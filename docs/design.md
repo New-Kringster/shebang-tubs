@@ -1,9 +1,9 @@
 # Shebang tub — design
 
 **Status:** decided by Braven in chat, 2026-11-13 (four question rounds).
-Restore spike and tubd core built and tested the same day (see "Spike
-results" and "tubd"). Routing, domains, the dashboard, MCP tools and
-templates are not built yet.
+Restore spike, tubd core and the dashboard built and tested the same day
+(see "Spike results", "tubd" and "Dashboard"). Routing, domains, MCP tools
+and templates are not built yet.
 
 ## The idea
 
@@ -223,16 +223,20 @@ $TUBD_DIR/
   .tubd/state.json        host port per tub, ports its other services hold
   .tubd/overrides/        the compose file tubd layers on each tub
   .tubd/api-key           the instance API key (also printed once at first start)
+  .tubd/owner.json        the owner's user name and scrypt password hash
+  .tubd/sessions.json     dashboard sessions, as sha256 of the cookie value
+  .tubd/setup-code        one-time owner setup code; deleted once used
   .tubd/staging/, exports/
 ```
 
-HTTP API, all routes behind `Authorization: Bearer <instance key>`:
+HTTP API. Agents send `Authorization: Bearer <instance key>`; the dashboard
+uses the owner's session cookie (see "Dashboard" for the owner-only routes):
 
 | Route | Does |
 |---|---|
 | `GET /v1/tubs`, `GET /v1/tubs/:name` | list, with each service's state |
 | `PUT /v1/tubs/:name` (zip body, `x-tub-passphrase` if encrypted) | **deploy**: a new name imports the zip, data and all; an existing name replaces code and images but keeps `data/`, `restore/` and `.env` (new `.env` keys are added) |
-| `POST /v1/tubs/:name/export` (`{offline?, passphrase?}`) | the tub zip |
+| `POST /v1/tubs/:name/export` (`{offline?, passphrase?, download?}`) | the tub zip; with `download`, a one-time link (`GET /v1/downloads/:token`, 15 minutes) so a browser saves it without holding it in memory |
 | `POST /v1/tubs/:name/start`, `/stop` | |
 | `GET /v1/tubs/:name/logs?service=&tail=` | |
 | `DELETE /v1/tubs/:name?confirm=:name` | stops it and deletes its folder, data and images |
@@ -262,9 +266,53 @@ it. Services that write there take it over at start: the notes app's
 entrypoint `chown`s its folder as root, then drops to the `node` user with
 `su-exec`. Templates should say so.
 
-Not built yet: the dashboard and local owner account (Q19), Cloudflare
-Tunnel and domains (Q18), the `tub_*` MCP tools, memory caps, digest pinning
-of public images, and nightly export backups.
+Changes (deploy, export, start, stop, delete) run one at a time. Reads
+(list, get, logs) don't wait for them, and each tub reports what tubd is
+doing to it (`activity`: deploying, exporting, ...), so the dashboard stays
+live through a long build.
+
+Not built yet: Cloudflare Tunnel and domains (Q18), the `tub_*` MCP tools,
+memory caps, digest pinning of public images, and nightly export backups.
+
+## Dashboard
+
+Served by tubd on its own port (`/`), from `tubd/web`: plain HTML, CSS and
+JavaScript, no build step, typechecked with `tsc -p web`. Shebang brand
+(dark ground, Archivo vendored under the OFL so it works offline, sentence
+case). Pages: tubs list; one tub (status, address, services, logs, start or
+stop, export, update code, delete with the name typed to confirm); deploy
+dialog with upload progress and the check's issues on failure; settings
+(change password, show, copy or replace the API key, instance details).
+
+**Owner account (Q19).** On first start tubd prints a one-time setup code in
+its log; the setup page needs it, so whoever reaches the dashboard first
+can't claim the instance. One owner per instance. Passwords: at least 10
+characters, scrypt (N=2^15). Sessions: random 32-byte token in an
+`HttpOnly; SameSite=Strict` cookie (`Secure` behind HTTPS), 30 days, stored
+hashed, survive restarts; changing the password signs out every other
+session. Ten failed sign-ins or setup attempts from one address in 15
+minutes lock that address out for the rest of the window.
+
+**CSRF.** Every request that changes something and isn't bearer-authenticated
+must carry `x-tubd-csrf: 1`. A page on another origin can't add that header
+without a CORS preflight, which tubd never grants. SameSite alone is not
+enough: a tub on a sibling subdomain (`notes.shebang.pro` beside the
+dashboard) counts as same-site.
+
+| Route | Who | Does |
+|---|---|---|
+| `GET /v1/setup`, `POST /v1/setup` (`{code, username, password}`) | anyone | whether setup is needed; create the owner and sign in |
+| `POST /v1/session` (`{username, password}`) | anyone | sign in |
+| `GET /v1/session`, `GET /v1/instance` | key or owner | who is calling; version, tub address, port range |
+| `DELETE /v1/session` | owner | sign out |
+| `POST /v1/owner/password` (`{current, next}`) | owner | change password |
+| `GET /v1/api-key`, `POST /v1/api-key/rotate` | owner | show or replace the API key; agents can't lock the owner out |
+
+Reaching it from other machines: the install binds `127.0.0.1` by default;
+set `TUBD_BIND=0.0.0.0` (and `TUBD_HOST_ADDRESS` to the LAN address) for
+LAN access. Over plain HTTP on a LAN the cookie is not `Secure`; put the
+dashboard behind HTTPS before exposing it beyond the LAN. "Sign in with
+shebang" for the owner is not built yet (build order item 5).
 
 ## Measured context (2026-11-13)
 
@@ -329,7 +377,8 @@ the base file's `ports:`; `tub.py` errors are raw tracebacks.
    fresh `supabase/postgres` before GoTrue runs its own migrations.
 2. tubd core: deploy/export/start/stop/logs/remove over HTTP, with the
    check. **Done 2026-11-13; see "tubd" and "Testing".**
-3. Dashboard with the local owner account (Q19).
+3. Dashboard with the local owner account (Q19). **Done 2026-11-13; see
+   "Dashboard".**
 4. Router, Cloudflare Tunnel and per-tub domains (Q18; Braven's instance
    may use the NPM path, through the infra-changes instance).
 5. Shebang auth wiring for tubs that opt in.
@@ -339,7 +388,11 @@ the base file's `ports:`; `tub.py` errors are raw tracebacks.
 ## Testing
 
 - `cd tubd && npm test`: unit tests for the tub.yaml parser, the check, the
-  override file, port allocation and `.env` merging. `npx tsc` typechecks.
+  override file, port allocation and `.env` merging; owner setup, sign-in,
+  sessions, lockout and key rotation (`test/auth.test.ts`); and the HTTP
+  layer against a stub store: who may call what, the CSRF header, cookies,
+  dashboard files and one-time downloads (`test/api.test.ts`). 31 tests.
+  `npm run typecheck` checks the server and the dashboard script.
 - `tubd/test/e2e.sh`: builds and starts tubd in Docker, then through the
   API deploys the notes example from source, adds a user, a note and a file,
   exports plain and encrypted zips, deploys each as a new tub and checks the
@@ -351,6 +404,13 @@ the base file's `ports:`; `tub.py` errors are raw tracebacks.
   2026-11-13: PASS on 4 of 5 runs. The one failure (an encrypted export
   that wasn't encrypted, before the test checked export status codes) wasn't
   reproduced; the test now prints the API's error if it happens again.
+  After the dashboard work: PASS.
+- Dashboard, by hand in a browser (Playwright) against a real instance,
+  2026-11-13: setup with the logged code, deploy the notes zip by upload,
+  tub page with services and logs, encrypted export downloaded through the
+  one-time link (entries encrypted except the guide; the server copy gone
+  after download), settings and API key, sign out, wrong password refused,
+  sign in, delete. Not automated yet.
 
 ## Not now
 

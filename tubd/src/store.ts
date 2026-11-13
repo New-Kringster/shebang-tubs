@@ -47,6 +47,8 @@ export interface TubInfo {
   url?: string;
   createdAt: string;
   services: ServiceStatus[];
+  /** What tubd is doing to the tub right now, if anything (deploying, exporting, ...). */
+  activity?: string;
 }
 
 /** Kept in place when a deploy replaces a tub's code. */
@@ -58,6 +60,7 @@ export class TubStore {
   private readonly cfg: StoreConfig;
   private readonly state: StateFile;
   private queue: Promise<unknown> = Promise.resolve();
+  private readonly activity = new Map<string, string>();
 
   constructor(cfg: StoreConfig) {
     this.cfg = cfg;
@@ -72,10 +75,22 @@ export class TubStore {
     }
   }
 
+  /**
+   * Runs changes one at a time. Reads (list, get, logs) skip the queue so the
+   * dashboard stays live during a long deploy or export.
+   */
   private exclusive<T>(fn: () => Promise<T>): Promise<T> {
     const next = this.queue.then(fn, fn);
     this.queue = next.catch(() => undefined);
     return next;
+  }
+
+  /** `exclusive`, recording what is happening to the tub until it finishes. */
+  private busy<T>(name: string, what: string, fn: () => Promise<T>): Promise<T> {
+    this.activity.set(name, what);
+    return this.exclusive(fn).finally(() => {
+      if (this.activity.get(name) === what) this.activity.delete(name);
+    });
   }
 
   private tubDir(name: string): string {
@@ -101,15 +116,13 @@ export class TubStore {
     return state;
   }
 
-  list(): Promise<TubInfo[]> {
-    return this.exclusive(async () => {
-      const state = await this.state.read();
-      return Promise.all(Object.keys(state.tubs).sort().map((n) => this.info(n, state)));
-    });
+  async list(): Promise<TubInfo[]> {
+    const state = await this.state.read();
+    return Promise.all(Object.keys(state.tubs).sort().map((n) => this.info(n, state)));
   }
 
-  get(name: string): Promise<TubInfo> {
-    return this.exclusive(async () => this.info(name, await this.known(name)));
+  async get(name: string): Promise<TubInfo> {
+    return this.info(name, await this.known(name));
   }
 
   private async info(name: string, state: InstanceState): Promise<TubInfo> {
@@ -120,7 +133,7 @@ export class TubStore {
     } catch {
       /* folder or compose problem: report no services */
     }
-    return { name, port: rec.port, url: this.url(rec.port), createdAt: rec.createdAt, services };
+    return { name, port: rec.port, url: this.url(rec.port), createdAt: rec.createdAt, services, activity: this.activity.get(name) };
   }
 
   /**
@@ -129,7 +142,7 @@ export class TubStore {
    * (new keys in the zip's .env are added).
    */
   deploy(name: string, zip: string, passphrase?: string): Promise<DeployResult> {
-    return this.exclusive(async () => {
+    return this.busy(name, 'deploying', async () => {
       if (!TUB_NAME.test(name)) throw new TubError(400, `tub names must match ${TUB_NAME}`);
       const state = await this.state.read();
       const live = this.tubDir(name);
@@ -219,7 +232,7 @@ export class TubStore {
 
   /** Export a tub to a zip under .tubd/exports. The caller deletes it when done. */
   export(name: string, opts: { offline?: boolean; passphrase?: string } = {}): Promise<string> {
-    return this.exclusive(async () => {
+    return this.busy(name, 'exporting', async () => {
       const state = await this.known(name);
       const dir = this.tubDir(name);
       const meta = await readMeta(dir);
@@ -254,29 +267,27 @@ export class TubStore {
   }
 
   start(name: string): Promise<void> {
-    return this.exclusive(async () => {
+    return this.busy(name, 'starting', async () => {
       const state = await this.known(name);
       await this.compose(name, this.tubDir(name), state.tubs[name].port).up();
     });
   }
 
   stop(name: string): Promise<void> {
-    return this.exclusive(async () => {
+    return this.busy(name, 'stopping', async () => {
       const state = await this.known(name);
       await this.compose(name, this.tubDir(name), state.tubs[name].port).stop();
     });
   }
 
-  logs(name: string, service: string | undefined, tail: number): Promise<string> {
-    return this.exclusive(async () => {
-      const state = await this.known(name);
-      return this.compose(name, this.tubDir(name), state.tubs[name].port).logs(service, tail);
-    });
+  async logs(name: string, service: string | undefined, tail: number): Promise<string> {
+    const state = await this.known(name);
+    return this.compose(name, this.tubDir(name), state.tubs[name].port).logs(service, tail);
   }
 
   /** Stops the tub and deletes its folder and data. Not reversible. */
   remove(name: string): Promise<void> {
-    return this.exclusive(async () => {
+    return this.busy(name, 'deleting', async () => {
       const state = await this.known(name);
       await this.compose(name, this.tubDir(name), state.tubs[name].port).down().catch(() => undefined);
       const built = await buildServicesOf(this.tubDir(name)).catch(() => []);

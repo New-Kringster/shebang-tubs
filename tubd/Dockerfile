@@ -5,5 +5,6 @@ WORKDIR /opt/tubd
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 COPY src ./src
+COPY web ./web
 EXPOSE 7070
 CMD ["node", "src/main.ts"]

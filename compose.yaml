@@ -1,11 +1,14 @@
 # Install: TUBD_DIR=$HOME/tubs docker compose up -d
 # tubd gets the Docker socket, and TUBD_DIR mounted at the same path inside
 # and outside its container, so tub folder mounts resolve on the host.
+# The dashboard and API listen on 127.0.0.1:7070. To reach the dashboard from
+# other machines on your network, set TUBD_BIND=0.0.0.0 (and TUBD_HOST_ADDRESS
+# to this machine's LAN address, so tub links work from there too).
 name: tubd
 services:
   tubd:
     build: tubd
-    image: shebang-tubs/tubd:0.1.0
+    image: shebang-tubs/tubd:0.2.0
     restart: unless-stopped
     environment:
       TUBD_DIR: ${TUBD_DIR:?set TUBD_DIR to an absolute path, for example TUBD_DIR=$HOME/tubs}
@@ -15,4 +18,4 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - ${TUBD_DIR}:${TUBD_DIR}
     ports:
-      - "127.0.0.1:${TUBD_PORT:-7070}:7070"
+      - "${TUBD_BIND:-127.0.0.1}:${TUBD_PORT:-7070}:7070"

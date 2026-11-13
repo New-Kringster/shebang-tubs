@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>shebang! tubs</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="preload" href="/fonts/Archivo-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <header class="topbar" hidden>
+      <a class="brand" href="#/" aria-label="shebang tubs, home">
+        <span class="app-name app-shebang">shebang<span class="suffix">!</span></span>
+        <span class="brand-sub">tubs</span>
+      </a>
+      <nav class="topnav" aria-label="Main">
+        <a href="#/" data-nav="tubs">Tubs</a>
+        <a href="#/settings" data-nav="settings">Settings</a>
+        <button type="button" class="btn btn-quiet" id="signout">Sign out</button>
+      </nav>
+    </header>
+    <main id="main" tabindex="-1">
+      <p class="loading">Loading</p>
+    </main>
+    <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+    <noscript><p class="loading">The dashboard needs JavaScript.</p></noscript>
+  </body>
+</html>

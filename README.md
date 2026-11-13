@@ -9,8 +9,8 @@ Nothing is built in that you can't swap: a tub picks its own database, auth
 and storage. Shebang auth ("Sign in with shebang") is an optional identity
 provider a tub can use instead of running its own.
 
-> Early. The tub format and tubd's core work and are tested; the dashboard,
-> public domains (Cloudflare Tunnel) and MCP tools are next. See
+> Early. The tub format, tubd and its dashboard work and are tested; public
+> domains (Cloudflare Tunnel) and MCP tools are next. See
 > [docs/design.md](docs/design.md).
 
 ## Install
@@ -20,15 +20,21 @@ Needs Docker with Compose 2.24.4 or later.
 ```
 git clone <this repo> shebang-tubs && cd shebang-tubs
 TUBD_DIR=$HOME/tubs docker compose up -d
-docker compose logs tubd    # shows the instance API key once
+docker compose logs tubd    # shows the API key and the owner setup code
 ```
 
-The API listens on `127.0.0.1:7070`. Tubs get host ports from 20000-20999.
+Open <http://localhost:7070>, enter the setup code and create the owner
+account. The dashboard deploys, exports, starts, stops and deletes tubs, shows
+their logs, and holds the API key for your agents.
+
+tubd listens on `127.0.0.1:7070`; tubs get host ports from 20000-20999. To use
+the dashboard from other machines on your network, start it with
+`TUBD_BIND=0.0.0.0 TUBD_HOST_ADDRESS=<this machine's LAN address>`.
 
 ## Use
 
 ```
-KEY=tubd_...    # from the log, or $TUBD_DIR/.tubd/api-key
+KEY=tubd_...    # from the log, or Settings in the dashboard
 
 # Deploy a tub: a new name imports it; an existing name updates its code and keeps its data.
 (cd examples/notes && 7z a -tzip ../../notes.zip . '-x!data' '-x!restore' '-x!.env')
@@ -58,8 +64,8 @@ Supabase Auth and PostgREST.
 
 ```
 cd tubd && npm install
-npm test          # unit tests
-npx tsc           # typecheck
+npm test          # unit and API tests
+npm run typecheck # server and dashboard
 test/e2e.sh       # full round trip in Docker, about 5 minutes
 ```
 
