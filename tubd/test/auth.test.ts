@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -27,33 +27,30 @@ describe('Auth', () => {
   });
   after(() => rm(dir, { recursive: true, force: true }));
 
-  it('creates a private API key and a setup code on first start', async () => {
+  it('creates a private API key on first start, and forgets an old setup code', async () => {
+    await writeFile(path.join(dir, 'setup-code'), 'ABCD-EFGH-JKLM\n');
     const auth = new Auth(dir);
     const init = await auth.init();
     assert.match(init.createdKey ?? '', /^tubd_/);
-    assert.match(init.setupCode ?? '', /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
     assert.equal((await stat(path.join(dir, 'api-key'))).mode & 0o777, 0o600);
     assert.equal(auth.checkKey(init.createdKey ?? ''), true);
     assert.equal(auth.checkKey('tubd_wrong'), false);
     assert.equal(auth.needsSetup, true);
-
-    // A restart keeps the key and the same setup code.
-    const again = await new Auth(dir).init();
-    assert.equal(again.createdKey, undefined);
-    assert.equal(again.setupCode, init.setupCode);
+    await assert.rejects(readFile(path.join(dir, 'setup-code')), { code: 'ENOENT' });
+    assert.equal((await new Auth(dir).init()).createdKey, undefined, 'a restart keeps the key');
   });
 
-  it('sets up the owner once, with the right code only', async () => {
+  it('sets up the owner once, with no code', async () => {
     const auth = new Auth(dir);
-    const { setupCode } = await auth.init();
-    await rejects(auth.setup('c1', 'WRONG-CODE-XXXX', 'braven', PW), 403);
-    await rejects(auth.setup('c1', setupCode ?? '', 'braven', 'short'), 400);
-    await rejects(auth.setup('c1', setupCode ?? '', 'bad name!', PW), 400);
-    const session = await auth.setup('c1', (setupCode ?? '').toLowerCase(), 'braven', PW);
+    await auth.init();
+    await rejects(auth.setup('braven', 'short'), 400);
+    await rejects(auth.setup('bad name!', PW), 400);
+    const session = await auth.setup('braven', PW);
     assert.equal(auth.checkSession(session), true);
     assert.equal(auth.needsSetup, false);
-    await rejects(auth.setup('c1', setupCode ?? '', 'other', PW), 409);
-    await assert.rejects(readFile(path.join(dir, 'setup-code')), { code: 'ENOENT' });
+    assert.deepEqual(auth.methods, { password: true, sherlock: false });
+    await rejects(auth.setup('other', PW), 409);
+    await rejects(auth.setupShebang({ sub: 'u-1' }), 409);
     const owner = JSON.parse(await readFile(path.join(dir, 'owner.json'), 'utf8'));
     assert.equal(owner.username, 'braven');
     assert.ok(!JSON.stringify(owner).includes(PW), 'the password is stored hashed');
@@ -95,6 +92,34 @@ describe('Auth', () => {
     for (let i = 0; i < 10; i++) await rejects(auth.login('attacker', 'braven', 'nope nope nope'), 401);
     await rejects(auth.login('attacker', 'braven', PW), 429);
     assert.ok(await auth.login('someone-else', 'braven', PW));
+  });
+
+  it('a shebang account can be linked, signs in alone, and others are refused', async () => {
+    const auth = new Auth(dir);
+    await auth.init();
+    await rejects(auth.loginShebang('c4', { sub: 'u-1', email: 'b@example.com' }), 403);
+    await rejects(auth.unlinkShebang(), 409);
+    await auth.linkShebang({ sub: 'u-1', email: 'b@example.com' });
+    assert.deepEqual(auth.methods, { password: true, sherlock: true });
+    assert.equal(auth.shebangEmail, 'b@example.com');
+    assert.ok(auth.checkSession(await auth.loginShebang('c4', { sub: 'u-1', email: 'b@example.com' })));
+    await rejects(auth.loginShebang('c4', { sub: 'u-2', email: 'eve@example.com' }), 403);
+    await auth.unlinkShebang();
+    await rejects(auth.loginShebang('c4', { sub: 'u-1' }), 403);
+  });
+
+  it('an owner made from a shebang account has no password until they set one', async () => {
+    const d = await mkdtemp(path.join(os.tmpdir(), 'tubd-auth-shebang-'));
+    const auth = new Auth(d);
+    await auth.init();
+    const s = await auth.setupShebang({ sub: 'u-9', email: 'owner@example.com' });
+    assert.equal(auth.username, 'owner@example.com');
+    assert.deepEqual(auth.methods, { password: false, sherlock: true });
+    await rejects(auth.login('c5', 'owner@example.com', ''), 401);
+    await rejects(auth.unlinkShebang(), 409);
+    await auth.changePassword('', 'first password 1', s);
+    assert.ok(await auth.login('c5', 'owner@example.com', 'first password 1'));
+    await rm(d, { recursive: true, force: true });
   });
 
   it('rotating the key stops the old one', async () => {

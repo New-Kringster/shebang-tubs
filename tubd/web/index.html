@@ -19,13 +19,14 @@
       <nav class="topnav" aria-label="Main">
         <a href="#/" data-nav="tubs">Tubs</a>
         <a href="#/settings" data-nav="settings">Settings</a>
+        <button type="button" class="navbtn" id="receipts" aria-haspopup="dialog">Receipts <span class="count" id="unseen" hidden>0</span></button>
         <button type="button" class="btn btn-quiet" id="signout">Sign out</button>
       </nav>
     </header>
     <main id="main" tabindex="-1">
       <p class="loading">Loading</p>
     </main>
-    <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+    <div class="slips" id="toasts" aria-live="polite"></div>
     <noscript><p class="loading">The dashboard needs JavaScript.</p></noscript>
   </body>
 </html>

@@ -1,0 +1,165 @@
+// "Sign in with shebang" for the owner: OpenID Connect against sherlock,
+// authorization code with PKCE as a public client (no secret to keep).
+//
+// tubd registers its client through sherlock's open client registration the
+// first time a dashboard address needs one, and again when a new address
+// appears (sherlock clients can't be edited), keeping every address it has
+// seen. sherlock only sends people back to https addresses or
+// http://localhost, so this works on the Tailscale https address, a public
+// address through the tunnel, or on the host itself.
+//
+// The flow's state is held in tubd and tied to the browser that started it
+// by a short-lived cookie, so a callback link can't be replayed elsewhere.
+import { createHash, randomBytes } from 'node:crypto';
+import { readFile, rename, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import type { ShebangIdentity } from './auth.ts';
+import { TubError } from './errors.ts';
+
+export type ShebangMode = 'setup' | 'login' | 'link';
+export const CALLBACK_PATH = '/v1/owner/shebang/callback';
+const PENDING_MS = 10 * 60_000;
+
+interface Discovery {
+  authorization_endpoint: string;
+  token_endpoint: string;
+  userinfo_endpoint: string;
+  registration_endpoint?: string;
+}
+
+interface Saved {
+  clientId: string;
+  redirects: string[];
+}
+
+type Fetch = typeof fetch;
+
+/** sherlock takes https redirect URIs, and http only for localhost. */
+export function shebangOriginAllowed(origin: string): boolean {
+  try {
+    const u = new URL(origin);
+    return u.protocol === 'https:' || (u.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(u.hostname));
+  } catch {
+    return false;
+  }
+}
+
+export class OwnerShebang {
+  private readonly file: string;
+  private readonly issuer: string;
+  private readonly fetch: Fetch;
+  private discovery?: Discovery;
+  private pending = new Map<string, { verifier: string; mode: ShebangMode; origin: string; browser: string; at: number }>();
+
+  constructor(stateDir: string, opts: { issuer: string; fetch?: Fetch }) {
+    this.file = path.join(stateDir, 'shebang-client.json');
+    this.issuer = opts.issuer.replace(/\/$/, '');
+    this.fetch = opts.fetch ?? fetch;
+  }
+
+  /**
+   * Where to send the browser to sign in. `origin` is the dashboard address
+   * the owner is using; the callback comes back there. Returns the URL and a
+   * value for the browser-binding cookie.
+   */
+  async start(origin: string, mode: ShebangMode): Promise<{ url: string; browser: string }> {
+    if (!shebangOriginAllowed(origin)) {
+      throw new TubError(400, `Sign in with shebang needs the dashboard on https or http://localhost; ${origin} is neither. Use the Tailscale https address or the public address.`);
+    }
+    const d = await this.disco();
+    const redirect = origin + CALLBACK_PATH;
+    const client = await this.client(redirect);
+    const now = Date.now();
+    for (const [k, v] of this.pending) if (now - v.at > PENDING_MS) this.pending.delete(k);
+    const state = randomBytes(18).toString('base64url');
+    const verifier = randomBytes(32).toString('base64url');
+    const browser = randomBytes(18).toString('base64url');
+    this.pending.set(state, { verifier, mode, origin, browser, at: now });
+    const q = new URLSearchParams({
+      response_type: 'code',
+      client_id: client,
+      redirect_uri: redirect,
+      scope: 'openid email profile',
+      state,
+      code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+      code_challenge_method: 'S256',
+    });
+    return { url: `${d.authorization_endpoint}?${q}`, browser };
+  }
+
+  /** Exchanges the code and asks sherlock who signed in. Each state works once, in the browser that started it. */
+  async finish(code: string, state: string, browser: string | undefined): Promise<{ who: ShebangIdentity; mode: ShebangMode; origin: string }> {
+    const p = this.pending.get(state);
+    this.pending.delete(state);
+    if (!p || Date.now() - p.at > PENDING_MS || !browser || browser !== p.browser) {
+      throw new TubError(400, 'this sign-in has expired or was started in another browser; start again');
+    }
+    if (!code) throw new TubError(400, 'sherlock sent no authorization code');
+    const d = await this.disco();
+    const saved = await this.saved();
+    const tok = await this.json<{ access_token?: string }>(d.token_endpoint, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code,
+        redirect_uri: p.origin + CALLBACK_PATH,
+        client_id: saved?.clientId ?? '',
+        code_verifier: p.verifier,
+      }),
+    });
+    if (!tok.access_token) throw new TubError(502, 'sherlock gave no access token');
+    const info = await this.json<{ sub?: string; email?: string }>(d.userinfo_endpoint, { headers: { authorization: `Bearer ${tok.access_token}` } });
+    if (!info.sub) throw new TubError(502, 'sherlock did not say who signed in');
+    return { who: { sub: info.sub, email: info.email }, mode: p.mode, origin: p.origin };
+  }
+
+  private async disco(): Promise<Discovery> {
+    this.discovery ??= await this.json<Discovery>(`${this.issuer}/.well-known/openid-configuration`, {});
+    return this.discovery;
+  }
+
+  private async saved(): Promise<Saved | undefined> {
+    const text = await readFile(this.file, 'utf8').catch(() => '');
+    return text ? (JSON.parse(text) as Saved) : undefined;
+  }
+
+  /** A client that accepts this redirect URI: the saved one, or a new one with every address so far. */
+  private async client(redirect: string): Promise<string> {
+    const saved = await this.saved();
+    if (saved?.redirects.includes(redirect)) return saved.clientId;
+    const d = await this.disco();
+    const redirects = [...(saved?.redirects ?? []), redirect];
+    const c = await this.json<{ client_id: string }>(d.registration_endpoint ?? `${this.issuer}/oauth/clients/register`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        client_name: 'shebang tubs dashboard',
+        redirect_uris: redirects,
+        token_endpoint_auth_method: 'none',
+        grant_types: ['authorization_code'],
+        response_types: ['code'],
+      }),
+    });
+    const next: Saved = { clientId: c.client_id, redirects };
+    const tmp = `${this.file}.tmp`;
+    await writeFile(tmp, JSON.stringify(next, null, 2) + '\n', { mode: 0o600 });
+    await rename(tmp, this.file);
+    return c.client_id;
+  }
+
+  private async json<T>(url: string, init: RequestInit): Promise<T> {
+    let res: Response;
+    try {
+      res = await this.fetch(url, { ...init, signal: AbortSignal.timeout(20_000) });
+    } catch (err) {
+      throw new TubError(502, `could not reach sherlock: ${(err as Error).message}`);
+    }
+    const body = (await res.json().catch(() => ({}))) as T & { error?: string; error_description?: string; msg?: string; message?: string };
+    if (!res.ok) {
+      const why = body.error_description ?? body.msg ?? body.message ?? body.error ?? String(res.status);
+      throw new TubError(res.status >= 500 ? 502 : 400, `sherlock answered ${res.status}: ${why}`);
+    }
+    return body;
+  }
+}

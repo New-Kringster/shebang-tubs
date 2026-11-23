@@ -8,12 +8,23 @@ name: tubd
 services:
   tubd:
     build: tubd
-    image: shebang-tubs/tubd:0.2.0
+    image: shebang-tubs/tubd:0.8.0
     restart: unless-stopped
     environment:
       TUBD_DIR: ${TUBD_DIR:?set TUBD_DIR to an absolute path, for example TUBD_DIR=$HOME/tubs}
       TUBD_HOST_ADDRESS: ${TUBD_HOST_ADDRESS:-localhost}
       TUBD_PORT_RANGE: ${TUBD_PORT_RANGE:-20000-20999}
+      # Labels tubs may not take as public addresses (default: www,mail,api,auth,dash,docs,admin,status).
+      TUBD_RESERVED_NAMES: ${TUBD_RESERVED_NAMES:-}
+      # sherlock's OIDC issuer, for sign-in with shebang accounts.
+      TUBD_SHERLOCK_ISSUER: ${TUBD_SHERLOCK_ISSUER:-}
+      # Connect Cloudflare: the OAuth client, and the relay page registered as its redirect URI.
+      TUBD_CLOUDFLARE_CLIENT_ID: ${TUBD_CLOUDFLARE_CLIENT_ID:-}
+      TUBD_OAUTH_RELAY: ${TUBD_OAUTH_RELAY:-}
+      # Shebang services (MQTT, TURN for tubs): default https://services.shebang.pro; "off" turns it off.
+      TUBD_SERVICES_URL: ${TUBD_SERVICES_URL:-}
+      # Also publish the dashboard at https://<label>.<domain> once the tunnel is on.
+      TUBD_DASHBOARD_LABEL: ${TUBD_DASHBOARD_LABEL:-}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ${TUBD_DIR}:${TUBD_DIR}

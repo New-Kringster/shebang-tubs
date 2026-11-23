@@ -2,12 +2,25 @@
 // tub folders themselves stay free of anything host-specific.
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import type { ProviderId } from './providers.ts';
 
 export interface TubRecord {
   port?: number;
   /** Host ports the tub's other services publish (LAN-only services such as MQTT). */
   fixedPorts: number[];
   createdAt: string;
+  /** Public hostname through the instance's tunnel, such as notes.example.com. */
+  domain?: string;
+  /** The sign-in client tubd made for the tub, and the callback URLs it holds. */
+  auth?: {
+    provider: ProviderId;
+    client?: string;
+    redirects: string[];
+    /** A Clerk application of the tub's own that the owner has not claimed yet: where they claim it. Secret. */
+    claimUrl?: string;
+  };
+  /** The tub's app on the owner's shebang services account. */
+  shebang?: { app: string; id: string };
 }
 
 export interface InstanceState {
@@ -32,7 +45,7 @@ export class StateFile {
   async write(state: InstanceState): Promise<void> {
     await mkdir(path.dirname(this.file), { recursive: true });
     const tmp = `${this.file}.${process.pid}.tmp`;
-    await writeFile(tmp, JSON.stringify(state, null, 2) + '\n');
+    await writeFile(tmp, JSON.stringify(state, null, 2) + '\n', { mode: 0o600 }); // holds Clerk claim links
     await rename(tmp, this.file);
   }
 }

@@ -34,9 +34,14 @@ export class TubCompose {
     return JSON.parse(await this.exec([...p, 'config', '--format', 'json'])) as ComposeConfig;
   }
 
-  /** Starts every service. Never builds: missing images are built by build() first. */
-  up(): Promise<string> {
-    return this.exec(['up', '-d', '--remove-orphans', '--no-build']);
+  /**
+   * Starts every service. Never builds: missing images are built by build() first.
+   * `recreate` after a code update: the tub's files were swapped for new ones,
+   * and a container compose would otherwise keep (its definition unchanged)
+   * still has the old, deleted files bind-mounted.
+   */
+  up(opts: { recreate?: boolean } = {}): Promise<string> {
+    return this.exec(['up', '-d', '--remove-orphans', '--no-build', ...(opts.recreate ? ['--force-recreate'] : [])]);
   }
   build(services: string[]): Promise<string> {
     return this.exec(['build', ...services]);

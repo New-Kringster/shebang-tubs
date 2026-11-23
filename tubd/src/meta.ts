@@ -2,6 +2,8 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parse } from 'yaml';
+import { isProvider, PROVIDERS, type ProviderId } from './providers.ts';
+import { isService, SERVICES, type ServiceId } from './shebang-services.ts';
 
 export interface TubMeta {
   name: string;
@@ -16,7 +18,19 @@ export interface TubMeta {
   };
   /** Command run in the tub folder when it arrives without a .env (creates secrets). */
   init?: string[];
+  /**
+   * Sign-in for the tub's users. tubd gives the tub credentials for this
+   * provider in its .env. `default` means the instance's default provider.
+   */
+  auth?: { provider: ProviderId | 'default'; callbacks: string[] };
+  /**
+   * Shebang services the tub uses (MQTT, TURN), on the owner's shebang
+   * account. tubd gives the tub an app and writes its credentials into .env.
+   */
+  shebang?: ServiceId[];
 }
+
+const DEFAULT_CALLBACK = '/auth/callback';
 
 export const TUB_NAME = /^[a-z][a-z0-9-]{1,30}[a-z0-9]$/;
 
@@ -53,6 +67,27 @@ export function parseMeta(text: string): TubMeta {
   }
 
   if (raw.init !== undefined) meta.init = stringList(raw.init, 'init');
+
+  if (raw.auth !== undefined) {
+    const a = typeof raw.auth === 'string' ? { provider: raw.auth } : raw.auth;
+    if (!isRecord(a) || !(isProvider(a.provider) || a.provider === 'default')) {
+      throw new MetaError(`tub.yaml auth needs provider: one of default, ${PROVIDERS.join(', ')}`);
+    }
+    const callbacks = a.callbacks === undefined ? [DEFAULT_CALLBACK] : stringList(a.callbacks, 'auth.callbacks');
+    for (const c of callbacks) {
+      if (!/^\/[A-Za-z0-9._~!$&'()*+,;=:@%\/-]*$/.test(c)) throw new MetaError(`tub.yaml auth callback ${c} must be a path starting with /`);
+    }
+    if (!meta.public) throw new MetaError('tub.yaml auth needs a public service to sign users in on');
+    meta.auth = { provider: a.provider, callbacks };
+  }
+
+  if (raw.shebang !== undefined) {
+    const list = typeof raw.shebang === 'string' ? [raw.shebang] : raw.shebang;
+    if (!Array.isArray(list) || !list.every(isService)) {
+      throw new MetaError(`tub.yaml shebang must list shebang services: ${SERVICES.join(', ')}`);
+    }
+    if (list.length) meta.shebang = [...new Set(list)];
+  }
   return meta;
 }
 

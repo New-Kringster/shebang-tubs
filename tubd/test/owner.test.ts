@@ -1,0 +1,138 @@
+// The owner account through HTTP: Sign in with shebang (against a stand-in
+// for sherlock) and the receipts every change leaves.
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { Activity } from '../src/activity.ts';
+import { createHandler, type Store } from '../src/api.ts';
+import { Auth } from '../src/auth.ts';
+import { Downloads } from '../src/downloads.ts';
+import { OwnerShebang, shebangOriginAllowed } from '../src/owner-shebang.ts';
+import { TubError } from '../src/store.ts';
+import { WebAssets } from '../src/web.ts';
+import { fakeSherlockOidc } from './fakes.ts';
+
+const webDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'web');
+const OWNER = { sub: 'user-braven', email: 'braven@example.com' };
+
+describe('owner sign-in with shebang, and receipts', () => {
+  let dir: string;
+  let base: string;
+  let server: http.Server;
+  let auth: Auth;
+  let activity: Activity;
+  const sherlock = fakeSherlockOidc();
+  const store = {
+    stop: async (name: string) => {
+      if (name !== 'notes') throw new TubError(404, `no tub named ${name}`);
+    },
+  } as unknown as Store;
+
+  before(async () => {
+    dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-owner-'));
+    auth = new Auth(dir);
+    await auth.init();
+    activity = new Activity(dir);
+    await activity.init();
+    server = http.createServer(
+      createHandler({
+        store,
+        auth,
+        web: await WebAssets.load(webDir),
+        downloads: new Downloads(),
+        instance: { version: 'test', hostAddress: 'localhost', portRange: [20000, 20999] },
+        onboarding: { done: false, finish: async () => undefined },
+        activity,
+        shebang: new OwnerShebang(dir, { issuer: 'https://auth.shebang.pro/auth/v1', fetch: sherlock.fetchFn as typeof fetch }),
+      }),
+    );
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+  after(async () => {
+    server.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const get = (p: string, headers: Record<string, string> = {}) => fetch(base + p, { redirect: 'manual', headers });
+  const cookieOf = (r: Response, name: string) =>
+    r.headers.getSetCookie().map((c) => c.split(';')[0]).find((c) => c.startsWith(`${name}=`) && c.length > name.length + 1);
+  /** Starts a flow, approves it as `who`, and follows sherlock's redirect back. */
+  const signIn = async (mode: string, who: { sub: string; email: string }, headers: Record<string, string> = {}) => {
+    const start = await get(`/v1/owner/shebang/start?mode=${mode}&origin=${encodeURIComponent(base)}`, headers);
+    assert.equal(start.status, 302, await start.clone().text());
+    const browser = cookieOf(start, 'tubd_shebang')!;
+    const back = sherlock.consent(start.headers.get('location')!, who);
+    return { back: await get(new URL(back).pathname + new URL(back).search, { cookie: browser }), back_url: back, browser };
+  };
+
+  it('only sherlock-accepted addresses can use it', () => {
+    assert.equal(shebangOriginAllowed('https://braven-agents.example.ts.net:7070'), true);
+    assert.equal(shebangOriginAllowed('http://localhost:7070'), true);
+    assert.equal(shebangOriginAllowed('http://192.168.1.5:7070'), false);
+  });
+
+  it('refuses to send people back anywhere but the address they came to', async () => {
+    const r = await get(`/v1/owner/shebang/start?mode=setup&origin=${encodeURIComponent('https://evil.example')}`);
+    assert.equal(r.status, 400);
+  });
+
+  it('creates the owner from a shebang account and signs them in', async () => {
+    assert.equal((await (await get('/v1/setup')).json()).shebang, true);
+    const { back } = await signIn('setup', OWNER);
+    assert.equal(back.status, 302);
+    assert.equal(back.headers.get('location'), '/#/');
+    const session = cookieOf(back, 'tubd_session')!;
+    assert.ok(session);
+    const me = await (await get('/v1/session', { cookie: session })).json();
+    assert.deepEqual(me, { kind: 'owner', username: OWNER.email, methods: { password: false, sherlock: true }, shebangEmail: OWNER.email });
+    assert.equal(sherlock.s.clients.at(-1)?.token_endpoint_auth_method, 'none', 'a public client: no secret to keep');
+    assert.deepEqual(sherlock.s.clients.at(-1)?.redirect_uris, [`${base}/v1/owner/shebang/callback`]);
+  });
+
+  it('a callback works once, only in the browser that started it', async () => {
+    const start = await get(`/v1/owner/shebang/start?mode=login&origin=${encodeURIComponent(base)}`);
+    const back = new URL(sherlock.consent(start.headers.get('location')!, OWNER));
+    const elsewhere = await get(back.pathname + back.search, { cookie: 'tubd_shebang=someone-else' });
+    assert.match(decodeURIComponent(elsewhere.headers.get('location') ?? ''), /\?error=.*another browser/);
+    assert.equal(cookieOf(elsewhere, 'tubd_session'), undefined);
+  });
+
+  it('signs the owner in again, and refuses every other shebang account', async () => {
+    const ok = await signIn('login', OWNER);
+    assert.ok(cookieOf(ok.back, 'tubd_session'));
+    assert.equal(sherlock.s.clients.length, 1, 'the same address reuses its client');
+    const eve = await signIn('login', { sub: 'user-eve', email: 'eve@example.com' });
+    assert.equal(cookieOf(eve.back, 'tubd_session'), undefined);
+    assert.match(decodeURIComponent(eve.back.headers.get('location') ?? ''), /eve@example\.com is not this instance's owner/);
+    const again = await get(`/v1/owner/shebang/start?mode=setup&origin=${encodeURIComponent(base)}`);
+    assert.match(decodeURIComponent(again.headers.get('location') ?? ''), /already has an owner/);
+  });
+
+  it('leaves a receipt for every change, by the owner or an agent, failed ones included', async () => {
+    const key = { authorization: `Bearer ${auth.apiKey}` };
+    assert.equal((await fetch(`${base}/v1/tubs/notes/stop`, { method: 'POST', headers: key })).status, 200);
+    assert.equal((await fetch(`${base}/v1/tubs/ghost/stop`, { method: 'POST', headers: key })).status, 404);
+    assert.equal((await fetch(`${base}/v1/api-key/rotate`, { method: 'POST', headers: key })).status, 403);
+    const list = await (await fetch(`${base}/v1/activity`, { headers: key })).json();
+    assert.deepEqual(
+      list.map((r: { actor: string; summary: string; ok: boolean; error?: string }) => [r.actor, r.summary, r.ok, r.error]),
+      [
+        ['agent', 'Replaced the API key', false, 'HTTP 403'],
+        ['agent', 'Stopped ghost', false, 'no tub named ghost'],
+        ['agent', 'Stopped notes', true, undefined],
+        ['owner', `Created the owner account (shebang: ${OWNER.email})`, true, undefined],
+      ],
+    );
+    const newest = list[0].id;
+    assert.deepEqual(await (await fetch(`${base}/v1/activity?after=${newest}`, { headers: key })).json(), []);
+    const restarted = new Activity(dir);
+    await restarted.init();
+    assert.equal(restarted.since().length, 4, 'receipts survive a restart');
+  });
+});
