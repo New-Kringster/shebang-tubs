@@ -30,7 +30,23 @@ interface Discovery {
 interface Saved {
   clientId: string;
   redirects: string[];
+  /** The icon the client was registered with, shown on sherlock's consent screen. */
+  logo?: string;
 }
+
+/** Where sherlock's embedded sign-in lives (the frame on the sign-in page). */
+export const SHERLOCK_EMBED = 'https://auth.shebang.pro';
+/** Where the frames lived before auth.shebang.pro. Still allowed to frame until shebang's phase 2 retires it. */
+export const SHERLOCK_EMBED_OLD = 'https://dash.shebang.pro';
+
+/**
+ * Theme tokens the embedded sign-in takes; anything else is dropped. sherlock
+ * checks the values itself (an invalid one falls back to its default).
+ */
+export const EMBED_TOKENS = ['buttonText', 'layout', 'size', 'mode', 'font', 'controls', 'radius', 'fieldRadius', 'shadow', 'border', 'align', 'heading', 'social', 'code', 'links', 'accent', 'accentText', 'bg', 'surface', 'field', 'text', 'muted', 'label', 'danger'] as const;
+
+/** The dashboard's app icon, served from the dashboard itself. */
+export const APP_ICON_PATH = '/app-icon.png';
 
 type Fetch = typeof fetch;
 
@@ -50,11 +66,14 @@ export class OwnerShebang {
   private readonly fetch: Fetch;
   private discovery?: Discovery;
   private pending = new Map<string, { verifier: string; mode: ShebangMode; origin: string; browser: string; at: number }>();
+  /** The origin of sherlock's embedded sign-in. */
+  readonly embedOrigin: string;
 
-  constructor(stateDir: string, opts: { issuer: string; fetch?: Fetch }) {
+  constructor(stateDir: string, opts: { issuer: string; fetch?: Fetch; embed?: string }) {
     this.file = path.join(stateDir, 'shebang-client.json');
     this.issuer = opts.issuer.replace(/\/$/, '');
     this.fetch = opts.fetch ?? fetch;
+    this.embedOrigin = new URL(opts.embed ?? SHERLOCK_EMBED).origin;
   }
 
   /**
@@ -62,7 +81,7 @@ export class OwnerShebang {
    * the owner is using; the callback comes back there. Returns the URL and a
    * value for the browser-binding cookie.
    */
-  async start(origin: string, mode: ShebangMode): Promise<{ url: string; browser: string }> {
+  async start(origin: string, mode: ShebangMode, embed?: Record<string, string>): Promise<{ url: string; browser: string }> {
     if (!shebangOriginAllowed(origin)) {
       throw new TubError(400, `Sign in with shebang needs the dashboard on https or http://localhost; ${origin} is neither. Use the Tailscale https address or the public address.`);
     }
@@ -84,6 +103,11 @@ export class OwnerShebang {
       code_challenge: createHash('sha256').update(verifier).digest('base64url'),
       code_challenge_method: 'S256',
     });
+    // Embedded: the same request to sherlock's frame, with the dashboard's look.
+    if (embed) {
+      for (const k of EMBED_TOKENS) if (embed[k] !== undefined) q.set(k, embed[k]!.slice(0, 64));
+      return { url: `${this.embedOrigin}/embed/signin?${q}`, browser };
+    }
     return { url: `${d.authorization_endpoint}?${q}`, browser };
   }
 
@@ -127,21 +151,24 @@ export class OwnerShebang {
   /** A client that accepts this redirect URI: the saved one, or a new one with every address so far. */
   private async client(redirect: string): Promise<string> {
     const saved = await this.saved();
-    if (saved?.redirects.includes(redirect)) return saved.clientId;
+    // The icon lives at the address the owner signs in from; sherlock's consent screen loads it in their browser.
+    const logo = new URL(redirect).origin + APP_ICON_PATH;
+    if (saved?.redirects.includes(redirect) && saved.logo) return saved.clientId;
     const d = await this.disco();
-    const redirects = [...(saved?.redirects ?? []), redirect];
+    const redirects = [...new Set([...(saved?.redirects ?? []), redirect])];
     const c = await this.json<{ client_id: string }>(d.registration_endpoint ?? `${this.issuer}/oauth/clients/register`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         client_name: 'shebang tubs dashboard',
+        logo_uri: logo,
         redirect_uris: redirects,
         token_endpoint_auth_method: 'none',
         grant_types: ['authorization_code'],
         response_types: ['code'],
       }),
     });
-    const next: Saved = { clientId: c.client_id, redirects };
+    const next: Saved = { clientId: c.client_id, redirects, logo };
     const tmp = `${this.file}.tmp`;
     await writeFile(tmp, JSON.stringify(next, null, 2) + '\n', { mode: 0o600 });
     await rename(tmp, this.file);

@@ -3,7 +3,7 @@
 // network reaches it the way cloudflared would. Run: node test/edge-docker.ts
 // (needs Docker, 7z and the notes example's images; takes a few minutes).
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -70,19 +70,120 @@ try {
   await store.setDomain('notes', 'my-notes');
   assert.deepEqual(cf.s.records.filter((r) => r.comment === 'shebang-tub:notes').map((r) => r.name), ['my-notes.example.com']);
 
-  step('a redeploy keeps the address');
+  step('more addresses route to the same public service, each with its own record');
+  await store.addAddress('notes', 'notes-archive');
+  await store.addAddress('notes', 'notes-old');
+  await assert.rejects(store.addAddress('notes', 'notes-old'), /already an address of notes/);
+  assert.deepEqual((await store.get('notes')).publics?.[0]?.addresses, ['my-notes.example.com', 'notes-archive.example.com', 'notes-old.example.com']);
+  assert.deepEqual(cf.s.ingress.get(tunnelId), [
+    { hostname: 'my-notes.example.com', service: 'http://tub-notes:3000' },
+    { hostname: 'notes-archive.example.com', service: 'http://tub-notes:3000' },
+    { hostname: 'notes-old.example.com', service: 'http://tub-notes:3000' },
+    { service: 'http_status:404' },
+  ]);
+  assert.deepEqual(cf.s.records.filter((r) => r.comment === 'shebang-tub:notes').map((r) => r.name).sort(), ['my-notes.example.com', 'notes-archive.example.com', 'notes-old.example.com']);
+  const env2 = await docker('inspect', '-f', '{{json .Config.Env}}', app);
+  assert.ok(env2.includes('TUB_PUBLIC_URL=https://my-notes.example.com'), 'the main address stays TUB_PUBLIC_URL');
+
+  step('a redeploy keeps every address');
   await store.deploy('notes', zip);
   assert.equal((await store.get('notes')).domain, 'my-notes.example.com');
+  assert.deepEqual((await store.get('notes')).publics?.[0]?.addresses, ['my-notes.example.com', 'notes-archive.example.com', 'notes-old.example.com']);
   assert.equal(await fetchOnEdge('http://tub-notes:3000/health'), '200');
 
-  step('making it private takes it off the edge network');
+  step('removing the main address makes the next one main; removing one deletes only its record');
+  await store.removeAddress('notes', 'my-notes');
+  assert.equal((await store.get('notes')).domain, 'notes-archive.example.com');
+  await store.removeAddress('notes', 'notes-old.example.com');
+  assert.deepEqual((await store.get('notes')).publics?.[0]?.addresses, ['notes-archive.example.com']);
+  assert.deepEqual(cf.s.records.filter((r) => r.comment === 'shebang-tub:notes').map((r) => r.name), ['notes-archive.example.com']);
+  assert.equal(await fetchOnEdge('http://tub-notes:3000/health'), '200', 'still on the edge network');
+  await store.addAddress('notes', 'notes-old');
+
+  step('making it private takes every address down and the tub off the edge network');
   await store.clearDomain('notes');
+  assert.deepEqual((await store.get('notes')).publics?.[0]?.addresses, []);
   assert.deepEqual(await networksOf(app), ['tub-notes_default']);
   assert.equal(cf.s.records.filter((r) => r.comment).length, 0);
   assert.deepEqual(cf.s.ingress.get(tunnelId), [{ service: 'http_status:404' }]);
 
-  step('turning off public addresses cleans up everything');
+  step('a tub with two public services: each gets its own LAN port and its own address');
+  const duo = path.join(root, 'duo');
+  await mkdir(duo, { recursive: true });
+  await writeFile(path.join(duo, 'tub.yaml'), 'name: duo\npublic:\n  - { service: web, port: 80 }\n  - { service: api, port: 80 }\n');
+  await writeFile(
+    path.join(duo, 'compose.yaml'),
+    [
+      'services:',
+      '  web:',
+      '    image: nginx:1.27-alpine',
+      '    command: ["sh", "-c", "echo web > /usr/share/nginx/html/index.html && exec nginx -g \'daemon off;\'"]',
+      '  api:',
+      '    image: nginx:1.27-alpine',
+      '    environment: { SELF: "${TUB_PUBLIC_URL_API:-}" }',
+      '    command: ["sh", "-c", "echo api > /usr/share/nginx/html/index.html && exec nginx -g \'daemon off;\'"]',
+      '',
+    ].join('\n'),
+  );
+  const duoZip = path.join(root, 'duo.zip');
+  await run('7z', ['a', '-tzip', '-bso0', '-bsp0', duoZip, '.'], { cwd: duo });
+  const d0 = await store.deploy('duo', duoZip);
+  const lan = (await store.get('duo')).publics!;
+  assert.deepEqual(lan.map((p) => p.service), ['web', 'api']);
+  assert.ok(lan[0]!.hostPort && lan[1]!.hostPort && lan[0]!.hostPort !== lan[1]!.hostPort, 'two LAN ports');
+  assert.equal((await fetch(lan[1]!.url!).then((r) => r.text())).trim(), 'api', 'each LAN port reaches its own service');
+  void d0;
+  await store.addAddress('duo', 'duo-api', 'api');
+  await assert.rejects(store.addAddress('duo', 'duo-x', 'nope'), /not a public service/);
+  let duoInfo = await store.get('duo');
+  assert.equal(duoInfo.domain, undefined, 'the main service can stay private while another is public');
+  assert.deepEqual(duoInfo.publics!.map((p) => p.addresses), [[], ['duo-api.example.com']]);
+  assert.equal((await fetchOnEdge('http://tub-duo-api:80/')), '200', 'the api service is on the edge as tub-duo-api');
+  assert.match(await fetchOnEdge('http://tub-duo:80/'), /^failed/, 'the private main service is not');
+  await store.addAddress('duo', 'duo');
+  duoInfo = await store.get('duo');
+  assert.equal(duoInfo.domain, 'duo.example.com');
+  const tunnel2 = [...cf.s.tunnels.keys()].at(-1)!;
+  const duoRoutes = (cf.s.ingress.get(tunnel2) as { hostname?: string; service: string }[]).filter((r) => r.hostname?.startsWith('duo'));
+  assert.deepEqual(duoRoutes, [
+    { hostname: 'duo-api.example.com', service: 'http://tub-duo-api:80' },
+    { hostname: 'duo.example.com', service: 'http://tub-duo:80' },
+  ]);
+  const apiEnv = await docker('inspect', '-f', '{{json .Config.Env}}', 'tub-duo-api-1');
+  assert.ok(apiEnv.includes('SELF=https://duo-api.example.com'), 'a public service sees its own address as TUB_PUBLIC_URL_<SERVICE>');
+  step('a redeploy keeps both services\' ports and addresses');
+  await store.deploy('duo', duoZip);
+  const again = await store.get('duo');
+  assert.deepEqual(again.publics!.map((p) => [p.hostPort, p.addresses]), lan.map((p, i) => [p.hostPort, i === 0 ? ['duo.example.com'] : ['duo-api.example.com']]));
+  step('a service left with no address leaves the edge network');
+  await store.removeAddress('duo', 'duo-api');
+  assert.match(await fetchOnEdge('http://tub-duo-api:80/'), /^failed/);
+  assert.equal(await fetchOnEdge('http://tub-duo:80/'), '200');
+  await store.addAddress('duo', 'duo-api', 'api');
+  await store.remove('duo');
+  assert.equal(cf.s.records.filter((r) => r.comment === 'shebang-tub:duo').length, 0, 'deleting the tub deletes every address');
+
+  step('a second domain: an address on it, then disconnecting it takes only that address down');
   await store.setDomain('notes');
+  await store.enableTunnel('example.org', 'token');
+  assert.deepEqual(edge.domains, ['example.com', 'example.org']);
+  const org = await store.addAddress('notes', 'notes', undefined, 'example.org');
+  assert.deepEqual(org.publics?.[0]?.addresses, ['notes.example.com', 'notes.example.org']);
+  const orgTunnel = [...cf.s.tunnels].find(([, t]) => !t.deleted && /-[a-f0-9]{4}$/.test(t.name))![0];
+  assert.equal(cf.s.records.find((r) => r.name === 'notes.example.org')?.content, `${orgTunnel}.cfargotunnel.com`);
+  assert.ok(cf.s.ingress.get(orgTunnel)?.some((r) => r.hostname === 'notes.example.org'));
+  await store.disableTunnel('example.org');
+  const after = await store.get('notes');
+  assert.equal(after.domain, 'notes.example.com', 'the main address stays');
+  assert.deepEqual(after.publics?.[0]?.addresses, ['notes.example.com']);
+  assert.ok(!cf.s.records.some((r) => r.name === 'notes.example.org'));
+  assert.equal(cf.s.tunnels.get(orgTunnel)?.deleted, true);
+  assert.deepEqual(edge.domains, ['example.com']);
+  await store.clearDomain('notes');
+
+  step('turning off public addresses cleans up everything, extra addresses too');
+  await store.setDomain('notes');
+  await store.addAddress('notes', 'notes-extra');
   await store.disableTunnel();
   assert.equal(cf.s.tunnels.get(tunnelId)?.deleted, true);
   assert.equal(cf.s.records.filter((r) => r.comment).length, 0);
@@ -108,6 +209,7 @@ try {
   console.log('PASS');
 } finally {
   await store.remove('notes').catch(() => undefined);
+  await store.remove('duo').catch(() => undefined);
   await docker('rm', '-f', edge.network.replace('-edge', '-tunnel')).catch(() => undefined);
   await docker('network', 'rm', edge.network).catch(() => undefined);
   // Database files belong to the containers' users; delete them from a container.

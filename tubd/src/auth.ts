@@ -5,6 +5,8 @@
 //   owner.json     the owner: a user name with a scrypt password hash, a
 //                  linked shebang account (sherlock), or both
 //   sessions.json  dashboard sessions, stored as sha256 of the cookie value
+//   recovery.json  a recovery code from the recover command (its hash), until
+//                  tubd picks it up
 //
 // The first visitor creates the owner (no setup code since 0.7.0): the
 // dashboard listens on 127.0.0.1 unless told otherwise, and it only goes on
@@ -51,6 +53,31 @@ export const MIN_PASSWORD = 10;
 const USERNAME = /^[A-Za-z0-9._@-]{1,64}$/;
 const SCRYPT = { N: 2 ** 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 const LOGIN_LIMIT = { failures: 10, windowMs: 15 * 60 * 1000 };
+/** Forgot password: a one-time code printed to tubd's console, so only someone with the machine can use it. */
+export const RECOVERY = { ttlMs: 15 * 60 * 1000, tries: 5, everyMs: 30 * 1000 };
+const CODE_CHARS = '23456789ABCDEFGHJKMNPQRSTVWXYZ'; // no 0/O, 1/I/L, U
+const RECOVERY_FILE = 'recovery.json';
+
+/** A fresh recovery code: the words to show (XXXX-XXXX) and the hash to keep. */
+function newRecoveryCode(): { code: string; hash: Buffer } {
+  const raw = [...randomBytes(8)].map((b) => CODE_CHARS[b % CODE_CHARS.length]).join('');
+  return { code: `${raw.slice(0, 4)}-${raw.slice(4)}`, hash: sha256(raw) };
+}
+
+/**
+ * The recover command (src/recover.ts): a code made by someone with a shell
+ * on the machine, beside the running tubd. Only its hash is left in .tubd;
+ * tubd picks it up when a code is entered on the sign-in page, and it voids
+ * any code asked for before it, as asking again on the page does.
+ */
+export async function writeRecoveryCode(stateDir: string): Promise<{ code: string; expiresAt: string }> {
+  if (!(await readText(path.join(stateDir, 'owner.json')))) throw new AuthError(409, 'this instance has no owner yet: open the dashboard to create one');
+  const { code, hash } = newRecoveryCode();
+  const issued = Date.now();
+  const expires = issued + RECOVERY.ttlMs;
+  await writeAtomic(path.join(stateDir, RECOVERY_FILE), JSON.stringify({ hash: hash.toString('hex'), issued, expires }) + '\n');
+  return { code, expiresAt: new Date(expires).toISOString() };
+}
 
 export interface AuthInit {
   /** Set when this start created the API key. */
@@ -64,6 +91,8 @@ export class Auth {
   private owner?: OwnerFile;
   private sessions: Sessions = {};
   private readonly failures = new Map<string, number[]>();
+  private recovery?: { hash: Buffer; expires: number; tries: number };
+  private recoveryAsked = 0;
 
   constructor(stateDir: string) {
     this.dir = stateDir;
@@ -130,6 +159,11 @@ export class Auth {
     return this.owner?.sherlock ? (this.owner.sherlock.email ?? this.owner.sherlock.sub) : undefined;
   }
 
+  /** The linked shebang account's sherlock id, which a phone's sherlock token must name. */
+  get shebangSub(): string | undefined {
+    return this.owner?.sherlock?.sub;
+  }
+
   /** Creates the owner with a user name and password, and signs them in. */
   async setup(username: string, password: string): Promise<string> {
     if (this.owner) throw new AuthError(409, 'this instance already has an owner');
@@ -149,14 +183,23 @@ export class Auth {
 
   /** Signs in the owner's linked shebang account; any other account is refused. */
   async loginShebang(client: string, who: ShebangIdentity): Promise<string> {
+    await this.checkShebangOwner(client, who);
+    return this.newSession();
+  }
+
+  /** Throws unless this is the owner's linked shebang account (counted like a failed sign-in). No session: the mobile API uses it. */
+  async checkShebangOwner(client: string, who: ShebangIdentity): Promise<void> {
     this.limit(client);
     if (!this.owner?.sherlock || this.owner.sherlock.sub !== who.sub) {
       this.fail(client);
-      throw new AuthError(403, `${who.email ?? 'that shebang account'} is not this instance's owner`);
+      // Apple's Hide My Email makes a new shebang account that matches nobody: say how to join it to the real one.
+      const relay = who.email?.toLowerCase().endsWith('@privaterelay.appleid.com')
+        ? '. Apple hid your email, so shebang made a new account for it. Sign in another way, then connect Apple under Sign-in methods on auth.shebang.pro/account'
+        : '';
+      throw new AuthError(403, `${who.email ?? 'that shebang account'} is not this instance's owner${relay}`);
     }
     if (who.email && who.email !== this.owner.sherlock.email) await this.saveOwner({ ...this.owner, sherlock: { sub: who.sub, email: who.email } });
     this.failures.delete(client);
-    return this.newSession();
   }
 
   /** Lets this shebang account sign in as the owner (replacing any linked before). */
@@ -180,6 +223,12 @@ export class Auth {
 
   /** Returns a new session token, or throws 401 / 429. */
   async login(client: string, username: string, password: string): Promise<string> {
+    await this.verifyOwner(client, username, password);
+    return this.newSession();
+  }
+
+  /** Throws 401 / 429 unless these are the owner's user name and password. No session: the mobile API uses it. */
+  async verifyOwner(client: string, username: string, password: string): Promise<void> {
     this.limit(client);
     const owner = this.owner;
     // Hash even when there is no owner or the name is wrong, so timing says nothing.
@@ -189,7 +238,6 @@ export class Auth {
       throw new AuthError(401, 'wrong user name or password');
     }
     this.failures.delete(client);
-    return this.newSession();
   }
 
   /**
@@ -204,6 +252,71 @@ export class Auth {
     const keep = hashHex(keepSession);
     this.sessions = this.sessions[keep] ? { [keep]: this.sessions[keep] } : {};
     await this.saveSessions();
+  }
+
+  // --- forgot password -----------------------------------------------------
+
+  /**
+   * A new one-time recovery code (any earlier one stops working), for the
+   * caller to print to the console and nowhere else. Asking again within
+   * RECOVERY.everyMs is refused, so the console cannot be flooded.
+   */
+  startRecovery(): { code: string; expiresAt: string } {
+    if (!this.owner) throw new AuthError(409, 'this instance has no owner yet: create one instead');
+    const now = Date.now();
+    const wait = Math.ceil((this.recoveryAsked + RECOVERY.everyMs - now) / 1000);
+    if (wait > 0) throw new AuthError(429, `a code was just printed; ask for another in ${wait}s`, wait);
+    const { code, hash } = newRecoveryCode();
+    this.recovery = { hash, expires: now + RECOVERY.ttlMs, tries: 0 };
+    this.recoveryAsked = now;
+    return { code, expiresAt: new Date(this.recovery.expires).toISOString() };
+  }
+
+  /** A code the recover command left, if it is newer than the one asked for here. The file is used up either way. */
+  private async pickUpRecovery(): Promise<void> {
+    const text = await readText(this.file(RECOVERY_FILE));
+    if (text === undefined) return;
+    await rm(this.file(RECOVERY_FILE), { force: true });
+    let f: { hash?: unknown; issued?: unknown; expires?: unknown };
+    try {
+      f = JSON.parse(text);
+    } catch {
+      return;
+    }
+    if (typeof f.hash !== 'string' || typeof f.issued !== 'number' || typeof f.expires !== 'number') return;
+    if (this.recovery && f.issued < this.recoveryAsked) return;
+    this.recovery = { hash: Buffer.from(f.hash, 'hex'), expires: f.expires, tries: 0 };
+    this.recoveryAsked = f.issued;
+  }
+
+  /**
+   * Uses a recovery code: the owner becomes a local account with this user
+   * name and password, the linked shebang account stops signing in (Shebang
+   * services are bound separately and stay as they are), and every session
+   * is signed out. Returns a session for the person recovering.
+   */
+  async finishRecovery(client: string, code: string, username: string, password: string): Promise<string> {
+    this.limit(client);
+    await this.pickUpRecovery();
+    const r = this.recovery;
+    if (!this.owner || !r || r.expires <= Date.now()) {
+      this.recovery = undefined;
+      throw new AuthError(410, 'that code has expired: ask for a new one');
+    }
+    const given = String(code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!equalHashes(sha256(given), r.hash)) {
+      this.fail(client);
+      if (++r.tries >= RECOVERY.tries) this.recovery = undefined;
+      throw new AuthError(403, this.recovery ? 'wrong code' : 'wrong code, too many times: ask for a new one');
+    }
+    // Checked after the code, so a wrong code says nothing else; a bad name or password keeps the code.
+    if (!USERNAME.test(username)) throw new AuthError(400, 'user names are 1-64 letters, digits, and . _ @ -');
+    checkPassword(password);
+    this.recovery = undefined;
+    this.failures.delete(client);
+    await this.saveOwner({ username, password: await hashPassword(password), createdAt: this.owner.createdAt });
+    this.sessions = {};
+    return this.newSession();
   }
 
   // --- sessions ------------------------------------------------------------

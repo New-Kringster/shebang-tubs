@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { Auth, AuthError, hashPassword, verifyPassword } from '../src/auth.ts';
+import { Auth, AuthError, hashPassword, verifyPassword, writeRecoveryCode } from '../src/auth.ts';
 
 const PW = 'correct horse battery';
 
@@ -104,6 +104,9 @@ describe('Auth', () => {
     assert.equal(auth.shebangEmail, 'b@example.com');
     assert.ok(auth.checkSession(await auth.loginShebang('c4', { sub: 'u-1', email: 'b@example.com' })));
     await rejects(auth.loginShebang('c4', { sub: 'u-2', email: 'eve@example.com' }), 403);
+    // Apple's Hide My Email makes another shebang account: the refusal says how to join them.
+    await assert.rejects(auth.loginShebang('c4', { sub: 'u-3', email: 'x7q@privaterelay.appleid.com' }), (e: unknown) => e instanceof AuthError && e.status === 403 && /connect Apple under Sign-in methods/.test(e.message));
+    await assert.rejects(auth.loginShebang('c4', { sub: 'u-2', email: 'eve@example.com' }), (e: unknown) => e instanceof AuthError && !/Apple/.test(e.message));
     await auth.unlinkShebang();
     await rejects(auth.loginShebang('c4', { sub: 'u-1' }), 403);
   });
@@ -119,6 +122,74 @@ describe('Auth', () => {
     await rejects(auth.unlinkShebang(), 409);
     await auth.changePassword('', 'first password 1', s);
     assert.ok(await auth.login('c5', 'owner@example.com', 'first password 1'));
+    await rm(d, { recursive: true, force: true });
+  });
+
+  it('forgot password: a console code makes the owner a local account, unlinks shebang and signs everyone out', async () => {
+    const d = await mkdtemp(path.join(os.tmpdir(), 'tubd-auth-recover-'));
+    const auth = new Auth(d);
+    await auth.init();
+    assert.throws(() => auth.startRecovery(), (e: unknown) => e instanceof AuthError && e.status === 409, 'no owner, nothing to recover');
+    const old = await auth.setupShebang({ sub: 'u-7', email: 'owner@example.com' });
+    const { code, expiresAt } = auth.startRecovery();
+    assert.match(code, /^[2-9A-Z]{4}-[2-9A-Z]{4}$/);
+    assert.ok(Date.parse(expiresAt) > Date.now());
+    assert.throws(() => auth.startRecovery(), (e: unknown) => e instanceof AuthError && e.status === 429, 'not twice in a row');
+    await rejects(auth.finishRecovery('c6', 'WRNG-CODE', 'braven', 'a new password 1'), 403);
+    // Right code, bad password: refused, and the code still works.
+    await rejects(auth.finishRecovery('c6', code, 'braven', 'short'), 400);
+    const s = await auth.finishRecovery('c6', code.toLowerCase().replace('-', ' '), 'braven', 'a new password 1');
+    assert.ok(auth.checkSession(s));
+    assert.equal(auth.checkSession(old), false, 'every other session is signed out');
+    assert.deepEqual(auth.methods, { password: true, sherlock: false });
+    assert.equal(auth.username, 'braven');
+    assert.ok(await auth.login('c6', 'braven', 'a new password 1'));
+    await rejects(auth.loginShebang('c6', { sub: 'u-7' }), 403);
+    await rejects(auth.finishRecovery('c6', code, 'eve', 'another password 1'), 410);
+    // A restart keeps the new account.
+    const again = new Auth(d);
+    await again.init();
+    assert.deepEqual(again.methods, { password: true, sherlock: false });
+    await rm(d, { recursive: true, force: true });
+  });
+
+  it('forgot password: the recover command leaves a code for the running tubd, and the newest code wins', async () => {
+    const d = await mkdtemp(path.join(os.tmpdir(), 'tubd-auth-recover-'));
+    await assert.rejects(writeRecoveryCode(d), (e: unknown) => e instanceof AuthError && e.status === 409, 'no owner, nothing to recover');
+    const auth = new Auth(d);
+    await auth.init();
+    await auth.setup('braven', PW);
+    // A code from the page, then one from the command: the command's is newer, so the page's stops working.
+    const page = auth.startRecovery();
+    await new Promise((r) => setTimeout(r, 5));
+    const cmd = await writeRecoveryCode(d);
+    assert.match(cmd.code, /^[2-9A-Z]{4}-[2-9A-Z]{4}$/);
+    assert.ok(!(await readFile(path.join(d, 'recovery.json'), 'utf8')).includes(cmd.code.replace('-', '')), 'only the hash is kept');
+    await rejects(auth.finishRecovery('c1', page.code, 'braven', 'a new password 1'), 403);
+    await assert.rejects(readFile(path.join(d, 'recovery.json')), 'picked up and used up');
+    await auth.finishRecovery('c1', cmd.code, 'braven', 'a new password 1');
+    assert.ok(await auth.login('c1', 'braven', 'a new password 1'));
+    await rejects(auth.finishRecovery('c1', cmd.code, 'braven', 'a new password 2'), 410);
+    // A command's code older than one asked for on the page is void.
+    const older = await writeRecoveryCode(d);
+    await new Promise((r) => setTimeout(r, 5));
+    (auth as unknown as { recoveryAsked: number }).recoveryAsked = 0; // the page's 30 s wait is not under test here
+    const newer = auth.startRecovery();
+    await rejects(auth.finishRecovery('c2', older.code, 'braven', 'a new password 3'), 403);
+    await auth.finishRecovery('c2', newer.code, 'braven', 'a new password 3');
+    await rm(d, { recursive: true, force: true });
+  });
+
+  it('forgot password: five wrong codes void it', async () => {
+    const d = await mkdtemp(path.join(os.tmpdir(), 'tubd-auth-recover-'));
+    const auth = new Auth(d);
+    await auth.init();
+    await auth.setup('braven', PW);
+    const { code } = auth.startRecovery();
+    for (let i = 0; i < 4; i++) await rejects(auth.finishRecovery(`c${i}`, 'ZZZZ-ZZZZ', 'braven', 'a new password 1'), 403);
+    await rejects(auth.finishRecovery('c9', 'ZZZZ-ZZZZ', 'braven', 'a new password 1'), 403);
+    await rejects(auth.finishRecovery('c9', code, 'braven', 'a new password 1'), 410);
+    assert.ok(await auth.login('c9', 'braven', PW), 'the old password still works');
     await rm(d, { recursive: true, force: true });
   });
 

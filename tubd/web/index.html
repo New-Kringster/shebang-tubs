@@ -11,22 +11,24 @@
     <script type="module" src="/app.js"></script>
   </head>
   <body>
-    <header class="topbar" hidden>
+    <canvas class="sea" id="sea" aria-hidden="true"></canvas>
+    <nav class="nav" aria-label="Main" hidden>
       <a class="brand" href="#/" aria-label="shebang tubs, home">
         <span class="app-name app-shebang">shebang<span class="suffix">!</span></span>
-        <span class="brand-sub">tubs</span>
+        <span class="brand-sub">tub<span class="brand-s">s</span></span>
+        <span class="brand-beta">Beta</span>
       </a>
-      <nav class="topnav" aria-label="Main">
-        <a href="#/" data-nav="tubs">Tubs</a>
-        <a href="#/settings" data-nav="settings">Settings</a>
-        <button type="button" class="navbtn" id="receipts" aria-haspopup="dialog">Receipts <span class="count" id="unseen" hidden>0</span></button>
-        <button type="button" class="btn btn-quiet" id="signout">Sign out</button>
-      </nav>
-    </header>
+      <a class="nav-item" href="#/" data-nav="overview" data-icon="compass"><span>Overview</span></a>
+      <a class="nav-item" href="#/tubs" data-nav="tubs" data-icon="grid"><span>Tubs</span></a>
+      <button type="button" class="nav-item" id="receipts" aria-haspopup="dialog" data-icon="clock"><span>Activity</span><span class="count" id="unseen" hidden>0</span></button>
+      <a class="nav-item" href="#/settings" data-nav="settings" data-icon="gear"><span>Settings</span></a>
+      <span class="nav-spacer"></span>
+      <button type="button" class="nav-item" id="signout" data-icon="logout"><span>Sign out</span></button>
+    </nav>
     <main id="main" tabindex="-1">
       <p class="loading">Loading</p>
     </main>
-    <div class="slips" id="toasts" aria-live="polite"></div>
+    <div class="toasts" id="toasts" aria-live="polite"></div>
     <noscript><p class="loading">The dashboard needs JavaScript.</p></noscript>
   </body>
 </html>

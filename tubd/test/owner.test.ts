@@ -93,6 +93,7 @@ describe('owner sign-in with shebang, and receipts', () => {
     assert.deepEqual(me, { kind: 'owner', username: OWNER.email, methods: { password: false, sherlock: true }, shebangEmail: OWNER.email });
     assert.equal(sherlock.s.clients.at(-1)?.token_endpoint_auth_method, 'none', 'a public client: no secret to keep');
     assert.deepEqual(sherlock.s.clients.at(-1)?.redirect_uris, [`${base}/v1/owner/shebang/callback`]);
+    assert.equal((sherlock.s.clients.at(-1) as { logo_uri?: string } | undefined)?.logo_uri, `${base}/app-icon.png`, 'the client carries the dashboard\'s app icon');
   });
 
   it('a callback works once, only in the browser that started it', async () => {
@@ -101,6 +102,22 @@ describe('owner sign-in with shebang, and receipts', () => {
     const elsewhere = await get(back.pathname + back.search, { cookie: 'tubd_shebang=someone-else' });
     assert.match(decodeURIComponent(elsewhere.headers.get('location') ?? ''), /\?error=.*another browser/);
     assert.equal(cookieOf(elsewhere, 'tubd_session'), undefined);
+  });
+
+  it('the embedded sign-in: the same flow through sherlock\'s frame, with the theme passed on and errors as a page', async () => {
+    assert.equal((await (await get('/v1/setup')).json()).embed, 'https://auth.shebang.pro');
+    const start = await get(`/v1/owner/shebang/embed?purpose=login&origin=${encodeURIComponent(base)}&mode=dark&layout=plain&accent=%23f7f3f1&evil=1`);
+    assert.equal(start.status, 302);
+    const to = new URL(start.headers.get('location')!);
+    assert.equal(`${to.origin}${to.pathname}`, 'https://auth.shebang.pro/embed/signin');
+    assert.deepEqual([to.searchParams.get('layout'), to.searchParams.get('mode'), to.searchParams.get('accent'), to.searchParams.get('evil'), to.searchParams.get('code_challenge_method')], ['plain', 'dark', '#f7f3f1', null, 'S256']);
+    const browser = cookieOf(start, 'tubd_shebang')!;
+    const back = new URL(sherlock.consent(to.toString(), OWNER));
+    const done = await get(back.pathname + back.search, { cookie: browser });
+    assert.ok(cookieOf(done, 'tubd_session'), 'the frame\'s code signs the owner in like the redirect\'s');
+    const bad = await get(`/v1/owner/shebang/embed?purpose=login&origin=${encodeURIComponent('https://evil.example')}`);
+    assert.deepEqual([bad.status, bad.headers.get('x-tubd-status'), bad.headers.get('content-type')], [200, '400', 'text/plain; charset=utf-8']);
+    assert.match(await bad.text(), /origin must be the dashboard address/);
   });
 
   it('signs the owner in again, and refuses every other shebang account', async () => {

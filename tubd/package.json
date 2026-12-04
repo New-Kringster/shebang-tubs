@@ -1,15 +1,25 @@
 {
   "name": "tubd",
-  "version": "0.8.0",
+  "version": "0.34.0",
   "private": true,
   "description": "Runs shebang tubs: deploy, export, import, start, stop.",
   "type": "module",
-  "engines": { "node": ">=22.18" },
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
     "start": "node src/main.ts",
     "test": "node --test test/*.test.ts",
-    "typecheck": "tsc && tsc -p web"
+    "typecheck": "tsc && tsc -p web",
+    "shots": "node test/ui/shots.ts"
   },
-  "dependencies": { "yaml": "^2.9.1" },
-  "devDependencies": { "@types/node": "^22.20.5", "typescript": "^7.0.2" }
+  "dependencies": {
+    "lucide-static": "^1.78.0",
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "playwright-core": "1.56",
+    "typescript": "^7.0.2"
+  }
 }

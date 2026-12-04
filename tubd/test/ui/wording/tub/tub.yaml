@@ -1,0 +1,7 @@
+# The wording tub: the dashboard's every screen with an editor for its words.
+# Made by tubd/test/ui/wording/pack.ts; the code is a copy of tubd's.
+name: wording
+public: { service: app, port: 8080 }
+icon: pencil-line
+color: '#7dd3fc'
+tags: [tools]

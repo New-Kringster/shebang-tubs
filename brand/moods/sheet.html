@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Tubbie's moods</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;700&display=swap');
+body { margin: 0; padding: 48px; background: oklch(0.135 0.006 22); color: oklch(0.97 0.004 30); font: 15px/1.4 Archivo, system-ui, sans-serif; }
+h1 { margin: 0 0 4px; font-size: 30px; } p.lede { margin: 0 0 32px; color: oklch(0.8 0.008 30); }
+h2 { margin: 40px 0 16px; font-size: 18px; color: oklch(0.8 0.008 30); font-weight: 600; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
+figure { margin: 0; padding: 18px 18px 16px; background: oklch(0.175 0.007 22); border: 1px solid oklch(1 0 0 / 0.09); border-radius: 16px; }
+img { display: block; width: 100%; aspect-ratio: 104 / 90; }
+figcaption { display: grid; gap: 2px; margin-top: 10px; } figcaption span { color: oklch(0.68 0.01 30); font-size: 12px; font-family: ui-monospace, monospace; }
+figcaption em { font-style: normal; color: oklch(0.8 0.008 30); font-size: 13px; }
+.sizes { display: flex; flex-wrap: wrap; gap: 24px; align-items: end; } .sizes img { width: auto; }
+</style></head><body>
+<h1>Tubbie's moods</h1>
+<p class="lede">Tubbie in his tub, for the moments around the dashboard. Red for releases; each has a blue -beta twin.</p>
+<div class="grid"><figure><img src="hello.svg" alt="Tubbie: Hello"><figcaption><b>Hello</b><span>hello.svg</span><em>Sign-in, first run, onboarding</em></figcaption></figure>
+<figure><img src="happy.svg" alt="Tubbie: Happy"><figcaption><b>Happy</b><span>happy.svg</span><em>Something worked; all healthy</em></figcaption></figure>
+<figure><img src="celebrate.svg" alt="Tubbie: Celebrate"><figcaption><b>Celebrate</b><span>celebrate.svg</span><em>First deploy, a big step done</em></figcaption></figure>
+<figure><img src="disappointed.svg" alt="Tubbie: Disappointed"><figcaption><b>Disappointed</b><span>disappointed.svg</span><em>An error; a deploy that failed</em></figcaption></figure>
+<figure><img src="lost.svg" alt="Tubbie: Lost"><figcaption><b>Lost</b><span>lost.svg</span><em>Not found (404); a missing tub or page</em></figcaption></figure>
+<figure><img src="searching.svg" alt="Tubbie: Searching"><figcaption><b>Searching</b><span>searching.svg</span><em>A search with no results; looking for something</em></figcaption></figure>
+<figure><img src="empty.svg" alt="Tubbie: Empty"><figcaption><b>Empty</b><span>empty.svg</span><em>Nothing here yet (no tubs, an empty list)</em></figcaption></figure>
+<figure><img src="thinking.svg" alt="Tubbie: Thinking"><figcaption><b>Thinking</b><span>thinking.svg</span><em>Loading, checking, waiting on something</em></figcaption></figure>
+<figure><img src="sleeping.svg" alt="Tubbie: Sleeping"><figcaption><b>Sleeping</b><span>sleeping.svg</span><em>A paused or stopped tub</em></figcaption></figure>
+<figure><img src="working.svg" alt="Tubbie: Working"><figcaption><b>Working</b><span>working.svg</span><em>Deploying, building, updating</em></figcaption></figure>
+<figure><img src="surprised.svg" alt="Tubbie: Surprised"><figcaption><b>Surprised</b><span>surprised.svg</span><em>Something unexpected; are you sure?</em></figcaption></figure>
+<figure><img src="offline.svg" alt="Tubbie: Offline"><figcaption><b>Offline</b><span>offline.svg</span><em>Lost connection; a machine or tunnel is down</em></figcaption></figure>
+<figure><img src="locked.svg" alt="Tubbie: Locked"><figcaption><b>Locked</b><span>locked.svg</span><em>Sign in needed; not allowed</em></figcaption></figure>
+<figure><img src="help.svg" alt="Tubbie: Help"><figcaption><b>Help</b><span>help.svg</span><em>Guides, docs, getting help</em></figcaption></figure></div>
+<h2>Small sizes</h2>
+<div class="sizes"><img src="disappointed.svg" style="height:160px"><img src="disappointed.svg" style="height:96px"><img src="disappointed.svg" style="height:64px"><img src="lost.svg" style="height:160px"><img src="lost.svg" style="height:96px"><img src="lost.svg" style="height:64px"><img src="empty.svg" style="height:160px"><img src="empty.svg" style="height:96px"><img src="empty.svg" style="height:64px"><img src="sleeping.svg" style="height:160px"><img src="sleeping.svg" style="height:96px"><img src="sleeping.svg" style="height:64px"></div>
+<h2>Beta</h2>
+<div class="grid"><figure><img src="hello-beta.svg" alt="Tubbie: Hello"><figcaption><b>Hello</b><span>hello-beta.svg</span><em>Sign-in, first run, onboarding</em></figcaption></figure>
+<figure><img src="happy-beta.svg" alt="Tubbie: Happy"><figcaption><b>Happy</b><span>happy-beta.svg</span><em>Something worked; all healthy</em></figcaption></figure>
+<figure><img src="celebrate-beta.svg" alt="Tubbie: Celebrate"><figcaption><b>Celebrate</b><span>celebrate-beta.svg</span><em>First deploy, a big step done</em></figcaption></figure>
+<figure><img src="disappointed-beta.svg" alt="Tubbie: Disappointed"><figcaption><b>Disappointed</b><span>disappointed-beta.svg</span><em>An error; a deploy that failed</em></figcaption></figure>
+<figure><img src="lost-beta.svg" alt="Tubbie: Lost"><figcaption><b>Lost</b><span>lost-beta.svg</span><em>Not found (404); a missing tub or page</em></figcaption></figure>
+<figure><img src="searching-beta.svg" alt="Tubbie: Searching"><figcaption><b>Searching</b><span>searching-beta.svg</span><em>A search with no results; looking for something</em></figcaption></figure>
+<figure><img src="empty-beta.svg" alt="Tubbie: Empty"><figcaption><b>Empty</b><span>empty-beta.svg</span><em>Nothing here yet (no tubs, an empty list)</em></figcaption></figure>
+<figure><img src="thinking-beta.svg" alt="Tubbie: Thinking"><figcaption><b>Thinking</b><span>thinking-beta.svg</span><em>Loading, checking, waiting on something</em></figcaption></figure>
+<figure><img src="sleeping-beta.svg" alt="Tubbie: Sleeping"><figcaption><b>Sleeping</b><span>sleeping-beta.svg</span><em>A paused or stopped tub</em></figcaption></figure>
+<figure><img src="working-beta.svg" alt="Tubbie: Working"><figcaption><b>Working</b><span>working-beta.svg</span><em>Deploying, building, updating</em></figcaption></figure>
+<figure><img src="surprised-beta.svg" alt="Tubbie: Surprised"><figcaption><b>Surprised</b><span>surprised-beta.svg</span><em>Something unexpected; are you sure?</em></figcaption></figure>
+<figure><img src="offline-beta.svg" alt="Tubbie: Offline"><figcaption><b>Offline</b><span>offline-beta.svg</span><em>Lost connection; a machine or tunnel is down</em></figcaption></figure>
+<figure><img src="locked-beta.svg" alt="Tubbie: Locked"><figcaption><b>Locked</b><span>locked-beta.svg</span><em>Sign in needed; not allowed</em></figcaption></figure>
+<figure><img src="help-beta.svg" alt="Tubbie: Help"><figcaption><b>Help</b><span>help-beta.svg</span><em>Guides, docs, getting help</em></figcaption></figure></div>
+</body></html>

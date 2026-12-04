@@ -4,13 +4,61 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { ProviderId } from './providers.ts';
 
+/** A public address. `service` names the public service it reaches; absent means the main one. */
+export interface Address {
+  host: string;
+  service?: string;
+}
+
+/** A way in from outside that tubd does not run: a reverse proxy, a port forward, another tunnel. */
+export interface External {
+  /** Where people reach it, such as https://notes.example.com. */
+  url: string;
+  /** What routes it, in a few words: "Nginx Proxy Manager", "port forward". */
+  via?: string;
+  /** The service it reaches; absent means the main one. */
+  service?: string;
+}
+
+/** A GitHub repository a tub follows: a new commit on the branch is deployed. */
+export interface Source {
+  /** owner/name. */
+  repo: string;
+  /** Where git fetches it from. */
+  url: string;
+  branch: string;
+  /** The tub's folder inside the repository; '' for its root. Must hold the tub.yaml and everything the tub needs. */
+  dir: string;
+  /** The GitHub commit the tub runs. */
+  sha?: string;
+  /** When tubd last asked GitHub for the branch. */
+  checkedAt?: string;
+  /** Why tubd could not reach the branch the last time it asked. */
+  error?: string;
+  /** A commit that would not deploy, and why. Tried again only for a newer commit, or on Deploy now. */
+  failed?: { sha: string; error: string; at: string };
+  /** The webhook tubd added so GitHub reports pushes at once, and where it points. */
+  hook?: { id: number; url: string };
+}
+
 export interface TubRecord {
+  /** The host port of the main public service. */
   port?: number;
+  /** Host ports of the other public services, by service. */
+  ports?: Record<string, number>;
   /** Host ports the tub's other services publish (LAN-only services such as MQTT). */
   fixedPorts: number[];
   createdAt: string;
-  /** Public hostname through the instance's tunnel, such as notes.example.com. */
+  /** Public hostname through the instance's tunnel, such as notes.example.com: the main service's main address. */
   domain?: string;
+  /** Every other public address: more for the main service, or any for another public service. */
+  addresses?: Address[];
+  /** Addresses that are paused: their records stay, but the tunnel does not route them. */
+  paused?: string[];
+  /** Addresses someone set up outside tubd (a reverse proxy, a port forward). Recorded, not routed. */
+  external?: External[];
+  /** Before 0.9.1: more addresses for the main service. Read as `addresses`. */
+  aliases?: string[];
   /** The sign-in client tubd made for the tub, and the callback URLs it holds. */
   auth?: {
     provider: ProviderId;
@@ -21,6 +69,18 @@ export interface TubRecord {
   };
   /** The tub's app on the owner's shebang services account. */
   shebang?: { app: string; id: string };
+  /** On the owner's tubs mesh: its own Tailscale sidecar, which reports this hostname (<tub>-<instance>) to this login server. */
+  mesh?: { hostname: string; loginServer: string };
+  /** Its own disk (btrfs subvolume or sparse file) under data/; absent: a plain folder. */
+  disk?: import('./disks.ts').TubDisk;
+  /** Fair or Capped (absent: Off). */
+  limits?: import('./limits.ts').Limits;
+  /** Kept off the mesh by the owner while the mesh is on for every tub. */
+  meshOff?: true;
+  /** The commit in the tub's history (.tubd/history) that its folder holds. */
+  version?: string;
+  /** The GitHub repository the tub follows. */
+  source?: Source;
 }
 
 export interface InstanceState {
@@ -35,7 +95,14 @@ export class StateFile {
 
   async read(): Promise<InstanceState> {
     try {
-      return JSON.parse(await readFile(this.file, 'utf8')) as InstanceState;
+      const state = JSON.parse(await readFile(this.file, 'utf8')) as InstanceState;
+      for (const rec of Object.values(state.tubs)) {
+        if (rec.aliases) {
+          rec.addresses = [...rec.aliases.map((host) => ({ host })), ...(rec.addresses ?? [])];
+          delete rec.aliases;
+        }
+      }
+      return state;
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { tubs: {} };
       throw err;
@@ -50,12 +117,23 @@ export class StateFile {
   }
 }
 
+/** Every public hostname of the tub, its main address first. */
+export function hostnamesOf(rec: Pick<TubRecord, 'domain' | 'addresses'> | undefined): string[] {
+  return [...(rec?.domain ? [rec.domain] : []), ...(rec?.addresses ?? []).map((a) => a.host)];
+}
+
+/** Every address with the service it reaches spelled out (`main` for those that name none). */
+export function addressesOf(rec: Pick<TubRecord, 'domain' | 'addresses'> | undefined, main: string): Required<Address>[] {
+  return [...(rec?.domain ? [{ host: rec.domain, service: main }] : []), ...(rec?.addresses ?? []).map((a) => ({ host: a.host, service: a.service ?? main }))];
+}
+
 /** Every host port held by a tub other than `except`, mapped to its holder. */
 export function takenPorts(state: InstanceState, except?: string): Map<number, string> {
   const taken = new Map<number, string>();
   for (const [name, rec] of Object.entries(state.tubs)) {
     if (name === except) continue;
     if (rec.port !== undefined) taken.set(rec.port, `tub ${name}`);
+    for (const p of Object.values(rec.ports ?? {})) taken.set(p, `tub ${name}`);
     for (const p of rec.fixedPorts) taken.set(p, `tub ${name}`);
   }
   return taken;

@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img">
+  <title>Tubbie in his beta sailor cap and clawfoot tub</title>
+  <rect width="128" height="128" rx="28" fill="#1e2029"/>
+
+  <!-- Water and the back of the tub -->
+  <ellipse cx="64" cy="84" rx="48" ry="12" fill="#eedabb"/>
+  <ellipse cx="64" cy="85" rx="42" ry="8" fill="#319b9c"/>
+
+  <!-- Cap ribbons -->
+  <path fill="#ff604d" d="M46 26C31 28 28 20 14 22l2 7c13-2 17 8 31 4ZM43 35c-13 7-19 1-29 5l4 6c10-4 14 1 28-5Z"/>
+
+  <!-- Dolphin profile and lighter jaw -->
+  <path fill="#4e8efa" d="M25 85c3-10 3-19 3-26 0-17 13-28 29-28 13 0 23 5 29 15 4 6 9 5 19 4 9-1 11 6 5 11-5 5-16 7-25 12-6 4-9 10-10 16Z"/>
+  <path fill="#8dc6ff" d="M67 63c11 3 24-6 44-7 0 2 0 4-3 6-6 4-16 7-23 11-5 3-8 8-9 13l-24-4c3-8 7-17 15-19Z"/>
+  <path fill="none" stroke="#263e70" stroke-width="3" stroke-linecap="round" d="M77 61c5 3 16-2 28-5"/>
+  <circle cx="70" cy="51" r="4.6" fill="#1e2029"/>
+  <circle cx="71.4" cy="49.5" r="1.35" fill="#fff3dc"/>
+  <g fill="#8dc6ff">
+    <circle cx="59" cy="61" r="1.7"/>
+    <circle cx="54" cy="65" r="1.5"/>
+    <circle cx="59" cy="67" r="1.2"/>
+  </g>
+
+  <!-- Sailor cap -->
+  <path fill="#fff3dc" d="M44 22c2-9 10-12 20-10 9 1 15 6 14 14Z"/>
+  <path fill="#d2bda2" d="M41 23c13-5 31-3 43 5l-3 8c-15-5-29-6-42-2Z"/>
+  <path fill="#fff3dc" d="M41 21c12-3 30-2 43 5 2 1 3 3 2 5l-2 4c-13-6-30-8-44-4l-1-5c-1-2 0-4 2-5Z"/>
+
+  <!-- Collar and neckerchief -->
+  <path fill="#fff3dc" d="M27 73c13 0 24 2 39 10l-2 9H23Z"/>
+  <path fill="#233968" d="M28 72c12 0 26 3 39 10l-4 6c-9-5-17-8-26-8l-4 8H23Z"/>
+  <path fill="none" stroke="#fff3dc" stroke-width="1.6" stroke-linecap="round" d="M28 86l5-9c12 0 23 3 30 7"/>
+  <path fill="#ff604d" d="m65 82 6 2 4 7-7 1-5-4Z"/>
+
+  <!-- Enamel basin and brass feet -->
+  <path fill="#c59560" d="m32 103 11 2-2 9c-1 3-10 4-11 0Zm56 2 11-2 2 10c1 4-8 4-10 1Z"/>
+  <path fill="#dec6a8" d="M16 87c20 10 73 11 96 0-4 16-17 22-48 22s-44-6-48-22Z"/>
+  <path fill="#fff3dc" d="M16 85c22 11 74 11 96 0 2-1 4 3 2 5-18 13-82 13-100 0-2-2 0-6 2-5Z"/>
+</svg>

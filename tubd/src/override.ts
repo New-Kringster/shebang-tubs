@@ -2,50 +2,139 @@
 // edits the tub's file. It does two things:
 // - gives every service the tub builds an image name unique to this tub, so
 //   two copies of one tub can't overwrite each other's images;
-// - replaces the public service's port mapping with the port tubd assigned;
-// - when the tub has a public address, puts the public service on the
-//   instance's edge network, where cloudflared reaches it as tub-<name>.
-import type { TubMeta } from './meta.ts';
+// - replaces each public service's port mapping with the port tubd assigned;
+// - puts each public service that has a public address on the instance's
+//   edge network, where cloudflared reaches it as tub-<name> (the main
+//   service) or tub-<name>-<service>;
+// - mounts the tub's deployment.yaml read-only into the services it builds
+//   and its public ones, labelled with a hash of where the tub runs, so they
+//   are recreated when it moves;
+// - when the tub is on the owner's tubs mesh, adds a Tailscale sidecar
+//   (tubd-mesh) and runs the main service in its network namespace: the
+//   sidecar takes over the main service's networks (answering to its name
+//   there), its port and its edge aliases, so nothing else notices, and the
+//   main service reaches other mesh machines by name (<machine>.tubs.internal);
+// - with limits on (Fair or Capped), puts every service, the mesh sidecar
+//   too, in the tub's own systemd slice (cgroup_parent), so one limit
+//   covers the whole tub;
+// - keeps the named volumes compose.yaml declares in the tub folder
+//   (data/volumes/<name>, a local volume bound there), so a plain compose
+//   project's data travels with the tub like everything else.
 
 export interface EdgeAttach {
   /** The edge network's Docker name. */
   network: string;
-  alias: string;
-  /**
-   * True when the tub's compose.yaml gives the public service no networks:
-   * it is then on `default` implicitly, and listing networks here would drop
-   * that unless `default` is listed too.
-   */
-  keepDefault: boolean;
+  /** Per public service on the edge network: its aliases there, and whether to keep it on `default`. */
+  services: Map<string, { aliases: string[]; keepDefault: boolean }>;
+}
+
+/**
+ * What this instance puts before a tub's name in Docker: its compose project
+ * and the images it builds. Two instances on one machine need different
+ * prefixes, or a tub on one would take over the other's tub of the same name.
+ */
+export let PROJECT_PREFIX = 'tub-';
+
+export function setProjectPrefix(prefix: string): void {
+  if (!/^[a-z0-9][a-z0-9_-]{0,30}-$/.test(prefix)) throw new Error('TUBD_PROJECT_PREFIX must be lowercase letters, digits, - or _, ending in -, such as testtub-');
+  PROJECT_PREFIX = prefix;
+}
+
+/** The mesh sidecar's service name in a tub's project, and its image. */
+export const MESH_SERVICE = 'tubd-mesh';
+export const MESH_IMAGE = 'tailscale/tailscale:stable';
+
+export interface MeshAttach {
+  /** The main service, which runs in the sidecar's network namespace. */
+  service: string;
+  /** What the sidecar reports to the mesh: <tub>-<instance>. */
+  hostname: string;
+  loginServer: string;
+  /** Where the sidecar keeps its Tailscale state (a host path), so it stays joined. */
+  stateDir: string;
+  /** The networks the main service lists in compose.yaml, or none: then it is on `default`. */
+  networks: string[];
 }
 
 export function builtImageName(tub: string, service: string): string {
-  return `tub-${tub}-${service}`.toLowerCase();
+  return `${PROJECT_PREFIX}${tub}-${service}`.toLowerCase();
 }
 
 export function buildOverride(
   tub: string,
-  meta: TubMeta,
-  hostPort: number | undefined,
+  /** Each public service's host port. */
+  hostPorts: ReadonlyMap<string, { hostPort: number; port: number }>,
   buildServices: readonly string[],
   edge?: EdgeAttach,
+  deployment?: { services: readonly string[]; mount: string; hash: string },
+  mesh?: MeshAttach,
+  /** Named volumes to keep in the tub folder, each with the host folder that holds it. */
+  volumes: readonly { name: string; device: string }[] = [],
+  /** The tub's slice, and every service of the tub, when it has limits. */
+  cgroup?: { slice: string; services: readonly string[] },
 ): string {
   const services = new Map<string, string[]>();
   const add = (svc: string, line: string) => services.set(svc, [...(services.get(svc) ?? []), line]);
   for (const svc of buildServices) add(svc, `    image: ${builtImageName(tub, svc)}`);
-  if (meta.public && hostPort !== undefined) {
+  for (const svc of deployment?.services ?? []) {
+    add(svc, `    volumes:\n      - type: bind\n        source: ./deployment.yaml\n        target: ${deployment!.mount}\n        read_only: true`);
+    add(svc, `    labels:\n      tub.deployment: ${JSON.stringify(deployment!.hash)}`);
+  }
+  for (const [svc, p] of hostPorts) {
+    if (svc === mesh?.service) continue; // the sidecar publishes it
     // `!override` (Compose 2.24.4+) replaces the base file's list instead of merging.
-    add(meta.public.service, `    ports: !override\n      - "${hostPort}:${meta.public.port}"`);
+    add(svc, `    ports: !override\n      - "${p.hostPort}:${p.port}"`);
   }
-  if (meta.public && edge) {
+  const attached = edge && edge.services.size > 0;
+  if (mesh) {
+    const main = mesh.service;
+    add(main, `    network_mode: "service:${MESH_SERVICE}"\n    networks: !reset {}\n    ports: !reset []`);
+    const sidecar = [
+      `    image: ${MESH_IMAGE}`,
+      '    restart: unless-stopped',
+      '    cap_add: ["NET_ADMIN", "NET_RAW"]',
+      '    devices: ["/dev/net/tun:/dev/net/tun"]',
+      '    environment:',
+      // The one-time key comes from tubd's environment when it joins, and is never written here.
+      '      TS_AUTHKEY: ${TUBD_MESH_AUTHKEY:-}',
+      `      TS_EXTRA_ARGS: ${JSON.stringify(`--login-server=${mesh.loginServer}`)}`,
+      `      TS_HOSTNAME: ${JSON.stringify(mesh.hostname)}`,
+      '      TS_STATE_DIR: /var/lib/tailscale',
+      '      TS_USERSPACE: "false"',
+      // Tailscale's resolver answers mesh names and forwards the rest to Docker's, so sibling services still resolve.
+      '      TS_ACCEPT_DNS: "true"',
+      `    volumes:\n      - ${JSON.stringify(`${mesh.stateDir}:/var/lib/tailscale`)}`,
+    ];
+    const p = hostPorts.get(main);
+    if (p) sidecar.push(`    ports:\n      - "${p.hostPort}:${p.port}"`);
+    // The main service's networks, where the sidecar answers to its name, and the edge network if it is public.
     const nets = ['    networks:'];
-    if (edge.keepDefault) nets.push('      default: {}');
-    nets.push('      tubd-edge:', `        aliases: [${JSON.stringify(edge.alias)}]`);
-    add(meta.public.service, nets.join('\n'));
+    for (const n of mesh.networks.length ? mesh.networks : ['default']) nets.push(`      ${JSON.stringify(n)}:`, `        aliases: ${JSON.stringify([main])}`);
+    const onEdge = edge?.services.get(main);
+    if (onEdge) nets.push('      tubd-edge:', `        aliases: ${JSON.stringify(onEdge.aliases)}`);
+    sidecar.push(nets.join('\n'));
+    for (const line of sidecar) add(MESH_SERVICE, line);
   }
-  if (services.size === 0) return 'services: {}\n';
+  for (const [svc, a] of edge?.services ?? []) {
+    if (svc === mesh?.service) continue; // the sidecar joins the edge network for it
+    // keepDefault: the service lists no networks, so it is on `default`
+    // implicitly, and listing networks here would drop that.
+    const nets = ['    networks:'];
+    if (a.keepDefault) nets.push('      default: {}');
+    nets.push('      tubd-edge:', `        aliases: ${JSON.stringify(a.aliases)}`);
+    add(svc, nets.join('\n'));
+  }
+  if (cgroup) for (const svc of [...cgroup.services, ...(mesh ? [MESH_SERVICE] : [])]) add(svc, `    cgroup_parent: ${JSON.stringify(cgroup.slice)}`);
+  if (services.size === 0 && !volumes.length) return 'services: {}\n';
   const lines = ['# Written by tubd. Not part of the tub; regenerated when it changes.', 'services:'];
+  if (services.size === 0) lines[1] = 'services: {}';
   for (const [svc, body] of services) lines.push(`  ${JSON.stringify(svc)}:`, ...body);
-  if (meta.public && edge) lines.push('networks:', '  tubd-edge:', `    name: ${JSON.stringify(edge.network)}`, '    external: true');
+  if (attached) lines.push('networks:', '  tubd-edge:', `    name: ${JSON.stringify(edge!.network)}`, '    external: true');
+  if (volumes.length) {
+    lines.push('volumes:');
+    for (const v of volumes) {
+      lines.push(`  ${JSON.stringify(v.name)}:`, '    driver: local', '    driver_opts:', '      type: none', '      o: bind', `      device: ${JSON.stringify(v.device)}`);
+    }
+  }
   return lines.join('\n') + '\n';
 }

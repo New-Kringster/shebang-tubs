@@ -1,0 +1,12 @@
+# The dashboard against a stand-in tubd, with the wording editor on top.
+# The changes made in it are kept in ./data/edits.json.
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      PORT: 8080
+      WORDING_DATA: /data
+    ports: ["8080"]
+    volumes:
+      - ./data:/data

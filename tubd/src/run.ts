@@ -16,6 +16,8 @@ export interface RunOptions {
   env?: Record<string, string | undefined>;
   /** Written to stdin, then stdin is closed. Used for passphrases, never argv. */
   input?: string;
+  /** Collect stderr into the output too, in the order it arrives (docker logs prints a container's stderr there). */
+  mergeStderr?: boolean;
 }
 
 export function run(cmd: string, args: string[], opts: RunOptions = {}): Promise<string> {
@@ -28,8 +30,13 @@ export function run(cmd: string, args: string[], opts: RunOptions = {}): Promise
     let out = '';
     let err = '';
     child.stdout.on('data', (d: Buffer) => (out += d));
-    child.stderr.on('data', (d: Buffer) => (err += d));
+    child.stderr.on('data', (d: Buffer) => {
+      err += d;
+      if (opts.mergeStderr) out += d;
+    });
     child.on('error', reject);
+    // A command that exits without reading stdin closes the pipe: EPIPE, not a failure of its own.
+    child.stdin.on('error', () => undefined);
     child.on('close', (code) => (code === 0 ? resolve(out) : reject(new RunError(`${cmd} ${args[0] ?? ''}`, code, err || out))));
     child.stdin.end(opts.input ?? '');
   });

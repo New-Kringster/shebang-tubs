@@ -9,6 +9,10 @@
 // and on deploy tubd gives it an app of its own on the account (named
 // <tub>@<instance id>), writing the app's key and MQTT login into its .env.
 // The app makes more MQTT logins and TURN credentials itself with its key.
+//
+// Any shebang account can connect, but the services are in beta: an account
+// outside it (access "public") gets the shebang account and nothing else
+// until the owner enters an access code (`redeem`) or Braven lets it in.
 import { createHash, randomBytes } from 'node:crypto';
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -19,6 +23,8 @@ export type ServiceId = (typeof SERVICES)[number];
 export const isService = (v: unknown): v is ServiceId => SERVICES.includes(v as ServiceId);
 
 export const SERVICES_URL = 'https://services.shebang.pro';
+/** What tubd says when the account is not in the beta. */
+export const BETA_NEEDED = 'Shebang services are in beta: enter your access code in Settings > Shebang services (or ask Braven to let your shebang account in)';
 export const SERVICES_CALLBACK = '/v1/services/callback';
 const PENDING_MS = 10 * 60_000;
 
@@ -44,10 +50,15 @@ export const SERVICES_GUIDE: Record<ServiceId, string> = {
     'per app at once at 500 kbit/s each; approved accounts have no limit.',
 };
 
+/** public: the shebang account only. beta: the services too. */
+export type ServicesAccess = 'public' | 'beta';
+
 interface Saved {
   key: string;
   email?: string;
   tier?: string;
+  /** As shebang services last said; absent from services before the beta gate, which let everyone in. */
+  access?: ServicesAccess;
   connectedAt: string;
 }
 
@@ -56,9 +67,144 @@ export interface ServicesStatus {
   url: string;
   email?: string;
   tier?: string;
+  /** Whether the connected account is in the beta; public accounts need an access code first. */
+  access?: ServicesAccess;
   limits?: unknown;
   services: { id: ServiceId; env: readonly string[]; guide: string }[];
   appEnv: readonly string[];
+}
+
+/** Whether a name can be the instance's on tubs.dev, as shebang services sees it. */
+export interface RelayCheck {
+  name: string;
+  hostname: string;
+  available: boolean;
+  /** invalid, reserved, offensive, taken, limit */
+  reason?: string;
+  message?: string;
+}
+
+/**
+ * A relay as connected. Since shebang services 0.2.0 it runs on frp: tubd's
+ * frpc logs in to frps with this user and token (derived, so asking again
+ * gives the same one). The whole frpc configuration comes from
+ * `frpcConfig`; tubd never builds it.
+ */
+export interface RelayConnection {
+  name: string;
+  domain: string;
+  hostname: string;
+  frp: { serverAddr: string; serverPort: number; user: string; token: string };
+}
+
+export interface RelayRoute {
+  hostname: string;
+  service: string;
+  tub: string;
+  /** Prefixes under the hostname that go elsewhere: /_shebang/ to tubd, for web analytics. */
+  paths?: { path: string; service: string }[];
+}
+
+/** A tub's analytics site on shebang services: beacons for it go to `collect` with the site id. */
+export interface AnalyticsSite {
+  site: string;
+  hostnames: string[];
+  collect: string;
+}
+
+/** Web analytics collected by shebang services, for this instance's tubs. */
+export interface AnalyticsApi {
+  /** Turns it on for a tub, or updates its hostnames; the site id stays. */
+  register(tub: string, hostnames: string[]): Promise<AnalyticsSite>;
+  /** The tub's report (`query`: range=24h|7d|30d|90d&tz=minutes east of UTC). */
+  report(tub: string, query: string): Promise<unknown>;
+  /** Each registered tub with its last 24 hours and live visitors. */
+  summary(): Promise<{ sites: { tub: string; site: string; visitors24h: number; pageviews24h: number; live: number }[] }>;
+  /** Turns it off for a tub and deletes what was collected. */
+  forget(tub: string): Promise<void>;
+  /** The same for every tub of the instance. */
+  forgetAll(): Promise<void>;
+}
+
+/** The relay as frps sees it: healthy (some proxy online), inactive (none), or unknown (with error). */
+export interface RelayHealth {
+  status?: string;
+  connections?: number;
+  edges?: { colo: string; since?: string }[];
+  routes?: (RelayRoute & { online?: boolean })[];
+  suspended?: boolean;
+  error?: string;
+}
+
+/** The tubs.dev relay calls, for the Edge. */
+export interface RelayApi {
+  check(name: string, instance: string): Promise<RelayCheck>;
+  create(name: string, instance: string): Promise<RelayConnection>;
+  health(name: string): Promise<RelayHealth>;
+  hostname(name: string, hostname: string): Promise<{ hostname: string; available: boolean; reason?: string; message?: string }>;
+  setRoutes(name: string, routes: RelayRoute[]): Promise<void>;
+  /** The relay's whole frpc.toml, token, routes and ports included. Fetch it again after any change. */
+  frpcConfig(name: string): Promise<string>;
+  remove(name: string): Promise<void>;
+}
+
+/** A one-time key for a machine to join the account's tubs mesh (Headscale): single-use, valid for an hour. */
+export interface MeshKey {
+  loginServer: string;
+  authKey: string;
+  expiresAt: string;
+  ephemeral: boolean;
+}
+
+/** A machine on the account's mesh. `hostname` is what the machine reported (TS_HOSTNAME); `name` gets a suffix on a clash. */
+export interface MeshNode {
+  id: string;
+  name: string;
+  hostname: string;
+  addresses: string[];
+  online: boolean;
+  lastSeen?: string;
+  createdAt?: string;
+}
+
+/** One limit on the owner's shebang services account, and how much of it is used. */
+export interface UsageItem {
+  id: string;
+  /** What it counts: "Mesh machines", "tubs.dev addresses". */
+  label: string;
+  /** How much is used, when anyone counts it. */
+  used?: number;
+  /** The most allowed; null: no limit. */
+  limit?: number | null;
+  /** A word on what the numbers mean, or the limit when it is a rate rather than a count. */
+  note?: string;
+  /** Counted only on this instance (the owner's other instances use the same allowance). */
+  local?: boolean;
+}
+
+export interface ServicesUsage {
+  tier?: string;
+  /** Approved accounts have no limits beyond safety caps. */
+  unlimited: boolean;
+  items: UsageItem[];
+  /** shebang services counts it all itself (GET /v1/account/usage); otherwise tubd counted what it can see. */
+  source: 'services' | 'tubd';
+}
+
+export interface MeshList {
+  loginServer: string;
+  /** A safety cap on machines per account, the same on every tier (waiting keys count). */
+  limit: number;
+  /** Shebang's relay: traffic that can't go direct is capped per machine; direct connections are unlimited. */
+  relay?: { capKbps: number };
+  nodes: MeshNode[];
+}
+
+/** tubs mesh calls: a private network across the owner's machines, joined with keys from the account. */
+export interface MeshApi {
+  key(): Promise<MeshKey>;
+  list(): Promise<MeshList>;
+  remove(id: string): Promise<void>;
 }
 
 export interface ProvisionedApp {
@@ -77,7 +223,7 @@ export class ShebangServices {
   private readonly instanceId: () => string;
   private readonly clientName: string;
   private saved?: Saved;
-  private pending = new Map<string, { verifier: string; origin: string; browser: string; at: number }>();
+  private pending = new Map<string, { verifier: string; origin: string; back?: string; browser: string; at: number }>();
 
   constructor(stateDir: string, opts: { url?: string; fetch?: Fetch; instanceId?: () => string; clientName?: string } = {}) {
     this.file = path.join(stateDir, 'shebang-services.json');
@@ -96,6 +242,11 @@ export class ShebangServices {
     return !!this.saved;
   }
 
+  /** Connected, and the account is in the beta, as far as tubd last heard. */
+  get beta(): boolean {
+    return !!this.saved && this.saved.access !== 'public';
+  }
+
   /** The app name a tub gets: unique across the owner's instances. */
   appName(tub: string): string {
     return `${tub}@${this.instanceId()}`;
@@ -108,19 +259,42 @@ export class ShebangServices {
       appEnv: SERVICES_ENV.app,
     };
     if (!this.saved) return { connected: false, ...base };
-    // Refresh the tier (Braven may have approved the account); fall back to what we knew.
-    const acct = await this.call<{ email?: string; tier?: string; limits?: unknown }>('GET', '/v1/account').catch(() => undefined);
-    return { connected: true, ...base, email: acct?.email ?? this.saved.email, tier: acct?.tier ?? this.saved.tier, limits: acct?.limits };
+    // Refresh the tier and access (Braven may have approved the account or let it in); fall back to what we knew.
+    const acct = await this.call<{ email?: string; tier?: string; access?: ServicesAccess; limits?: unknown }>('GET', '/v1/account').catch(() => undefined);
+    if (acct) await this.remember(acct);
+    return { connected: true, ...base, email: this.saved.email, tier: this.saved.tier, access: this.saved.access ?? 'beta', limits: acct?.limits };
   }
 
-  /** Where to send the owner's browser to connect, and a value for the cookie that binds the flow to it. */
-  start(origin: string): { url: string; browser: string } {
+  /**
+   * Lets the connected account into the beta with an access code from
+   * Braven. A wrong code is 400, and too many wrong ones 429, as services says.
+   */
+  async redeem(code: string): Promise<ServicesStatus> {
+    if (!this.saved) throw new TubError(409, 'connect your shebang account first');
+    const acct = await this.call<{ email?: string; tier?: string; access?: ServicesAccess }>('POST', '/v1/account/access-code', { code });
+    await this.remember(acct);
+    return this.status();
+  }
+
+  /** Keeps what services said about the account, writing only when it changed. */
+  private async remember(acct: { email?: string; tier?: string; access?: ServicesAccess }): Promise<void> {
+    if (!this.saved) return;
+    const next = { ...this.saved, ...(acct.email ? { email: acct.email } : {}), ...(acct.tier ? { tier: acct.tier } : {}), ...(acct.access ? { access: acct.access } : {}) };
+    if (next.email !== this.saved.email || next.tier !== this.saved.tier || next.access !== this.saved.access) await this.save(next);
+  }
+
+  /**
+   * Where to send the owner's browser to connect, and a value for the cookie
+   * that binds the flow to it. `back` is the dashboard page to return to
+   * (a #/ hash), Settings by default.
+   */
+  start(origin: string, back?: string): { url: string; browser: string } {
     const now = Date.now();
     for (const [k, v] of this.pending) if (now - v.at > PENDING_MS) this.pending.delete(k);
     const state = randomBytes(18).toString('base64url');
     const verifier = randomBytes(32).toString('base64url');
     const browser = randomBytes(18).toString('base64url');
-    this.pending.set(state, { verifier, origin, browser, at: now });
+    this.pending.set(state, { verifier, origin, back: back && /^#\/[a-z0-9/-]*$/.test(back) ? back : undefined, browser, at: now });
     const q = new URLSearchParams({
       client_name: `${this.clientName} (${this.instanceId()})`,
       redirect_uri: origin + SERVICES_CALLBACK,
@@ -132,17 +306,17 @@ export class ShebangServices {
   }
 
   /** Exchanges the code for an account key and keeps it. Returns the dashboard address to go back to. */
-  async finish(code: string, state: string, browser: string | undefined): Promise<{ origin: string; email?: string }> {
+  async finish(code: string, state: string, browser: string | undefined): Promise<{ origin: string; back?: string; email?: string }> {
     const p = this.pending.get(state);
     this.pending.delete(state);
     if (!p || Date.now() - p.at > PENDING_MS || !browser || browser !== p.browser) {
       throw new TubError(400, 'this connection has expired or was started in another browser; start again');
     }
-    const r = await this.call<{ key: string; account: { email?: string; tier?: string } }>('POST', '/v1/connect/token', { code, code_verifier: p.verifier }, false);
+    const r = await this.call<{ key: string; account: { email?: string; tier?: string; access?: ServicesAccess } }>('POST', '/v1/connect/token', { code, code_verifier: p.verifier }, false);
     // A key from an earlier connection is replaced: revoke it so it can't linger.
     if (this.saved) await this.call('DELETE', '/v1/account/key').catch(() => undefined);
-    await this.save({ key: r.key, email: r.account.email, tier: r.account.tier, connectedAt: new Date().toISOString() });
-    return { origin: p.origin, email: r.account.email };
+    await this.save({ key: r.key, email: r.account.email, tier: r.account.tier, ...(r.account.access ? { access: r.account.access } : {}), connectedAt: new Date().toISOString() });
+    return { origin: p.origin, back: p.back, email: r.account.email };
   }
 
   /** Forgets the key and revokes it. Apps already made keep working. */
@@ -183,6 +357,91 @@ export class ShebangServices {
     });
   }
 
+  /** The tubs.dev relay, through the connected account. */
+  readonly relay: RelayApi = {
+    check: (name, instance) => this.call<RelayCheck>('GET', `/v1/relay/names/${encodeURIComponent(name)}?instance=${encodeURIComponent(instance)}`),
+    create: async (name, instance) => {
+      try {
+        return await this.call<RelayConnection>('PUT', `/v1/relay/${encodeURIComponent(name)}`, { instance });
+      } catch (err) {
+        throw err instanceof TubError && err.status === 409 ? new TubError(409, err.message.replace(/^shebang services: /, '')) : err;
+      }
+    },
+    health: (name) => this.call<RelayHealth>('GET', `/v1/relay/${encodeURIComponent(name)}`).catch((e: Error) => ({ error: e.message })),
+    hostname: (name, hostname) => this.call('GET', `/v1/relay/${encodeURIComponent(name)}/hostnames/${encodeURIComponent(hostname)}`),
+    setRoutes: async (name, routes) => {
+      try {
+        await this.call('PUT', `/v1/relay/${encodeURIComponent(name)}/routes`, { routes });
+      } catch (err) {
+        throw err instanceof TubError && err.status === 409 ? new TubError(409, err.message.replace(/^shebang services: /, '')) : err;
+      }
+    },
+    frpcConfig: (name) => this.call<string>('GET', `/v1/relay/${encodeURIComponent(name)}/frpc.toml`, undefined, true, 'text'),
+    remove: async (name) => {
+      await this.call('DELETE', `/v1/relay/${encodeURIComponent(name)}`).catch((e: TubError) => {
+        if (e.status !== 404) throw e;
+      });
+    },
+  };
+
+  /** tubs mesh, through the connected account. */
+  /**
+   * What the account may use and has used. shebang services answers this
+   * itself once it has GET /v1/account/usage; until then tubd puts it
+   * together from the account, its apps and the mesh, and counts tubs.dev
+   * addresses on this instance (`relayAddresses`).
+   */
+  async usage(relayAddresses: number): Promise<ServicesUsage> {
+    const own = await this.call<{ tier?: string; items?: UsageItem[] }>('GET', '/v1/account/usage').catch(() => undefined);
+    if (own?.items) return { tier: own.tier, unlimited: own.tier !== undefined && own.tier !== 'free', items: own.items, source: 'services' };
+    const [acct, apps, mesh] = await Promise.all([
+      this.call<{ tier?: string; limits?: unknown }>('GET', '/v1/account').catch(() => undefined),
+      this.call<{ apps: unknown[] }>('GET', '/v1/apps').catch(() => undefined),
+      this.mesh.list().catch(() => undefined),
+    ]);
+    const tier = acct?.tier ?? this.saved?.tier;
+    const free = tier === undefined || tier === 'free';
+    const items: UsageItem[] = [];
+    if (mesh) items.push({ id: 'mesh', label: 'Mesh machines', used: mesh.nodes.length, limit: mesh.limit, note: 'A safety cap on every account' });
+    items.push({ id: 'relay-addresses', label: 'tubs.dev addresses', used: relayAddresses, limit: free ? 300 : null, local: true, note: free ? 'Across up to 10 instances' : undefined });
+    items.push({ id: 'relay-ports', label: 'tubs.dev ports', used: 0, limit: free ? 2 : null, local: true, note: 'TCP and UDP ports on edge.tubs.dev' });
+    if (apps) items.push({ id: 'apps', label: 'Apps', used: apps.apps.length, limit: 50, note: 'Tubs using MQTT, TURN or webhooks' });
+    items.push({ id: 'relay-speed', label: 'Relay speed', note: free ? '10 Mbit/s per tubs.dev address' : 'No cap' });
+    if (mesh?.relay) items.push({ id: 'mesh-relay', label: 'Mesh relay speed', note: `${Math.round(mesh.relay.capKbps / 1000)} Mbit/s per machine, only when it can't connect directly` });
+    items.push({ id: 'turn', label: 'TURN', note: free ? '3 relayed sessions per app at once, 500 kbit/s each' : 'No limit' });
+    items.push({ id: 'mqtt', label: 'MQTT', note: 'No traffic limit; 1,000 logins per app' });
+    return { tier, unlimited: !free, items, source: 'tubd' };
+  }
+
+  /** Web analytics collected by shebang, through the connected account. */
+  readonly analytics: AnalyticsApi = {
+    register: (tub, hostnames) => this.call<AnalyticsSite>('PUT', `/v1/analytics/${encodeURIComponent(this.instanceId())}/${encodeURIComponent(tub)}`, { hostnames }),
+    report: (tub, query) => this.call('GET', `/v1/analytics/${encodeURIComponent(this.instanceId())}/${encodeURIComponent(tub)}?${query}`),
+    summary: () => this.call('GET', `/v1/analytics/${encodeURIComponent(this.instanceId())}`),
+    forget: async (tub) => {
+      await this.call('DELETE', `/v1/analytics/${encodeURIComponent(this.instanceId())}/${encodeURIComponent(tub)}`);
+    },
+    forgetAll: async () => {
+      await this.call('DELETE', `/v1/analytics/${encodeURIComponent(this.instanceId())}`);
+    },
+  };
+
+  readonly mesh: MeshApi = {
+    key: async () => {
+      try {
+        return await this.call<MeshKey>('POST', '/v1/mesh/keys', { ephemeral: false });
+      } catch (err) {
+        throw err instanceof TubError && err.status === 409 ? new TubError(409, err.message.replace(/^shebang services: /, '')) : err;
+      }
+    },
+    list: () => this.call<MeshList>('GET', '/v1/mesh'),
+    remove: async (id) => {
+      await this.call('DELETE', `/v1/mesh/nodes/${encodeURIComponent(id)}`).catch((e: TubError) => {
+        if (e.status !== 404) throw e;
+      });
+    },
+  };
+
   private async save(s: Saved): Promise<void> {
     const tmp = `${this.file}.tmp`;
     await writeFile(tmp, JSON.stringify(s, null, 2) + '\n', { mode: 0o600 });
@@ -190,7 +449,7 @@ export class ShebangServices {
     this.saved = s;
   }
 
-  private async call<T>(method: string, p: string, body?: unknown, withKey = true): Promise<T> {
+  private async call<T>(method: string, p: string, body?: unknown, withKey = true, as: 'json' | 'text' = 'json'): Promise<T> {
     let res: Response;
     try {
       res = await this.fetch(this.url + p, {
@@ -202,8 +461,14 @@ export class ShebangServices {
     } catch (err) {
       throw new TubError(502, `could not reach shebang services: ${(err as Error).message}`);
     }
-    const out = (await res.json().catch(() => ({}))) as T & { error?: string };
+    if (as === 'text' && res.ok) return (await res.text()) as T;
+    const out = (await res.json().catch(() => ({}))) as T & { error?: string; reason?: string };
     if (res.status === 401 && withKey) throw new TubError(409, 'shebang services no longer accepts this instance\'s key: connect again in Settings');
+    // Out of the beta (never in, or taken out): remember it, so the dashboard asks for an access code.
+    if (res.status === 403 && out.reason === 'beta') {
+      if (this.saved && this.saved.access !== 'public') await this.save({ ...this.saved, access: 'public' }).catch(() => undefined);
+      throw new TubError(403, BETA_NEEDED);
+    }
     if (!res.ok) throw new TubError(res.status >= 500 ? 502 : res.status, `shebang services: ${out.error ?? res.status}`);
     return out;
   }

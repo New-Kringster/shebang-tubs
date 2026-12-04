@@ -32,10 +32,14 @@ export interface TunnelState {
   /** inactive (never connected), healthy, degraded or down. */
   status: string;
   connections: number;
+  /** Each connection the connector holds: the Cloudflare data centre it goes to, and since when. */
+  edges: { colo: string; since?: string }[];
 }
 
 export interface IngressRule {
   hostname?: string;
+  /** A regular expression the request's path must match; rules are tried in order. */
+  path?: string;
   service: string;
 }
 
@@ -135,8 +139,9 @@ export class Cloudflare {
   }
 
   async tunnel(accountId: string, id: string): Promise<TunnelState> {
-    const t = await this.call<{ status?: string; connections?: unknown[] }>('GET', `/accounts/${accountId}/cfd_tunnel/${id}`);
-    return { status: t.status ?? 'unknown', connections: t.connections?.length ?? 0 };
+    const t = await this.call<{ status?: string; connections?: { colo_name?: string; opened_at?: string }[] }>('GET', `/accounts/${accountId}/cfd_tunnel/${id}`);
+    const edges = (t.connections ?? []).map((c) => ({ colo: typeof c.colo_name === 'string' ? c.colo_name.slice(0, 12) : 'unknown', ...(typeof c.opened_at === 'string' ? { since: c.opened_at } : {}) }));
+    return { status: t.status ?? 'unknown', connections: edges.length, edges };
   }
 
   /** Replaces the tunnel's routes. The last rule must be a catch-all (no hostname). */

@@ -28,7 +28,7 @@ export function fakeCloudflare(goodToken: string) {
     /** Tokens that may not read zones (as a login certificate's might not). */
     noZoneRead: new Set<string>(),
     tunnels: new Map<string, { name: string; deleted: boolean }>(),
-    ingress: new Map<string, unknown[]>(),
+    ingress: new Map<string, { hostname?: string; service: string }[]>(),
     records: [
       { id: 'r-dash', type: 'A', name: 'dash.example.com', content: '192.0.2.1' },
       { id: 'r-old', type: 'CNAME', name: 'old.example.com', content: 'elsewhere.example.net' },
@@ -75,11 +75,13 @@ export function fakeCloudflare(goodToken: string) {
     if (!s.tokens.has(auth)) return fail(403, 'Authentication error');
     const p = url.pathname.replace('/client/v4', '');
     let m: RegExpExecArray | null;
-    if (p === '/zones/zone1' && method === 'GET') {
-      return s.noZoneRead.has(auth) ? fail(403, 'Unauthorized to access requested resource') : ok({ id: 'zone1', name: 'example.com', account: { id: 'acct1' } });
+    const ZONES = [{ id: 'zone1', name: 'example.com', account: { id: 'acct1' } }, { id: 'zone2', name: 'example.org', account: { id: 'acct1' } }];
+    const zoneName = (id: string) => ZONES.find((z) => z.id === id)?.name ?? '';
+    if ((m = /^\/zones\/(zone[12])$/.exec(p)) && method === 'GET') {
+      return s.noZoneRead.has(auth) ? fail(403, 'Unauthorized to access requested resource') : ok(ZONES.find((z) => z.id === m![1]));
     }
     if (p === '/zones' && method === 'GET') {
-      const zones = [{ id: 'zone1', name: 'example.com', account: { id: 'acct1' } }];
+      const zones = ZONES;
       const name = url.searchParams.get('name');
       return ok(name ? zones.filter((z) => z.name === name) : zones);
     }
@@ -98,18 +100,22 @@ export function fakeCloudflare(goodToken: string) {
       if (m[2] === '/configurations' && method === 'PUT') return (s.ingress.set(m[1], body.config.ingress), ok({}));
       if (m[2] === '/connections' && method === 'DELETE') return ok(null);
       if (!m[2] && method === 'DELETE') return (t.deleted = true, ok({ id: m[1] }));
-      if (!m[2] && method === 'GET') return ok({ id: m[1], status: 'healthy', connections: [{}, {}] });
+      if (!m[2] && method === 'GET') return ok({ id: m[1], status: 'healthy', connections: [{ colo_name: 'sin07', opened_at: '2026-11-24T01:00:00Z' }, { colo_name: 'sin12' }] });
     }
-    if (p === '/zones/zone1/dns_records' && method === 'GET') {
+    if ((m = /^\/zones\/(zone[12])\/dns_records$/.exec(p)) && method === 'GET') {
       const name = url.searchParams.get('name');
-      return ok(s.records.filter((r) => !name || r.name === name).map((r) => ({ ...r, zone_name: 'example.com' })));
+      const zn = zoneName(m[1]);
+      const inZone = (n: string) => n === zn || n.endsWith(`.${zn}`);
+      return ok(s.records.filter((r) => inZone(r.name) && (!name || r.name === name)).map((r) => ({ ...r, zone_name: zn })));
     }
-    if (p === '/zones/zone1/dns_records' && method === 'POST') {
+    if ((m = /^\/zones\/(zone[12])\/dns_records$/.exec(p)) && method === 'POST') {
+      const zn = zoneName(m[1]);
+      if (body.name !== zn && !String(body.name).endsWith(`.${zn}`)) return fail(400, `${body.name} is not in ${zn}`);
       const r = { id: `r-${++s.seq}`, ...body } as Rec;
       s.records.push(r);
       return ok(r);
     }
-    if ((m = /^\/zones\/zone1\/dns_records\/([^/]+)$/.exec(p)) && method === 'DELETE') {
+    if ((m = /^\/zones\/zone[12]\/dns_records\/([^/]+)$/.exec(p)) && method === 'DELETE') {
       s.records = s.records.filter((r) => r.id !== m![1]);
       return ok({ id: m[1] });
     }
@@ -162,7 +168,11 @@ export function fakeDocker() {
       if (!image) throw new Error('no such container');
       return args[2].includes('Running') ? `true ${image}` : 'running';
     }
-    if (cmd === 'run') return (containers.set(args[args.indexOf('--name') + 1], args[args.indexOf('TUNNEL_TOKEN') + 1]), 'cid');
+    if (cmd === 'run') {
+      // cloudflared: the image follows `-e TUNNEL_TOKEN`; frpc: it follows the mounted folder.
+      const image = args.includes('TUNNEL_TOKEN') ? args[args.indexOf('TUNNEL_TOKEN') + 1] : args[args.indexOf('-v') + 2];
+      return (containers.set(args[args.indexOf('--name') + 1], image), 'cid');
+    }
     if (cmd === 'rm') return (containers.delete(args.at(-1)!), '');
     return '';
   };
@@ -344,6 +354,9 @@ export function fakeShebangServices() {
     apps: new Map<string, { id: string; key: string; mqtt: { username: string; password: string } }>(),
     deleted: [] as string[],
     tier: 'free',
+    /** The account's access: public until an access code (accessCode) lets it in. */
+    access: 'beta',
+    accessCode: 'GOOD-CODE-123',
     seq: 0,
   };
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
@@ -373,11 +386,18 @@ export function fakeShebangServices() {
       if (challenge === undefined || createHash('sha256').update(body.code_verifier).digest('base64url') !== challenge) return json(400, { error: 'invalid or expired code' });
       const key = `shebang_acct_${++s.seq}`;
       s.keys.add(key);
-      return json(200, { key, account: { email: 'owner@example.com', tier: s.tier } });
+      return json(200, { key, account: { email: 'owner@example.com', tier: s.tier, access: s.access } });
     }
     const key = String((init?.headers as Record<string, string> | undefined)?.authorization ?? '').replace('Bearer ', '');
     if (!s.keys.has(key)) return json(401, { error: 'unknown or revoked account key' });
-    if (url.pathname === '/v1/account' && method === 'GET') return json(200, { email: 'owner@example.com', tier: s.tier, limits: {} });
+    if (url.pathname === '/v1/account' && method === 'GET') return json(200, { email: 'owner@example.com', tier: s.tier, access: s.access, limits: {} });
+    if (url.pathname === '/v1/account/access-code' && method === 'POST') {
+      const norm = (c: string) => c.toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (norm(String(body.code)) !== norm(s.accessCode)) return json(400, { error: 'that access code is not valid, or has been used up', reason: 'code' });
+      s.access = 'beta';
+      return json(200, { email: 'owner@example.com', tier: s.tier, access: s.access });
+    }
+    if (s.access === 'public' && method !== 'DELETE') return json(403, { error: 'shebang services are in beta', reason: 'beta' });
     if (url.pathname === '/v1/account/key' && method === 'DELETE') return (s.keys.delete(key), s.revoked.push(key), json(200, { revoked: true }));
     const m = /^\/v1\/apps\/([^/]+)(\/rotate)?$/.exec(url.pathname);
     if (m) {
@@ -400,4 +420,73 @@ export function fakeShebangServices() {
     return json(404, { error: 'not found' });
   };
   return { ...s, state: s, consent, fetchFn };
+}
+
+/**
+ * Just enough of GitHub: the device flow (`approve()` plays the owner
+ * typing the code on github.com), the REST calls tubd makes, and
+ * repositories as bare git repositories in `root`, cloned over file://.
+ */
+export function fakeGitHub(root: string) {
+  const s = {
+    token: 'gho_fake_token_0123456789abcdef',
+    approved: false,
+    denied: false,
+    deviceCodes: 0,
+    repos: new Map<string, { private: boolean; hooks: Map<number, { url: string; secret: string }> }>(),
+    hookSeq: 0,
+  };
+  const json = (status: number, body: unknown) => new Response(status === 204 ? null : JSON.stringify(body), { status });
+  const view = (full: string) => ({
+    full_name: full,
+    private: s.repos.get(full)!.private,
+    default_branch: 'main',
+    clone_url: `file://${root}/${full}.git`,
+    html_url: `https://github.com/${full}`,
+  });
+  const fetchFn = async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const method = init?.method ?? 'GET';
+    const headers = (init?.headers ?? {}) as Record<string, string>;
+    if (url.pathname === '/login/device/code') {
+      s.deviceCodes++;
+      return json(200, { device_code: 'dev-1', user_code: 'WDJB-MJHT', verification_uri: 'https://github.com/login/device', expires_in: 900, interval: 5 });
+    }
+    if (url.pathname === '/login/oauth/access_token') {
+      const form = new URLSearchParams(String(init?.body));
+      if (form.get('device_code') !== 'dev-1') return json(200, { error: 'incorrect_device_code' });
+      if (s.denied) return json(200, { error: 'access_denied' });
+      return json(200, s.approved ? { access_token: s.token, token_type: 'bearer', scope: 'repo' } : { error: 'authorization_pending' });
+    }
+    if (headers.authorization !== `Bearer ${s.token}`) return json(401, { message: 'Bad credentials' });
+    if (url.pathname === '/user') return json(200, { login: 'braven', id: 42, avatar_url: 'https://avatars.example/42' });
+    if (url.pathname === '/user/repos' && method === 'GET') return json(200, [...s.repos.keys()].map(view));
+    if (url.pathname === '/user/repos' && method === 'POST') {
+      const b = JSON.parse(String(init?.body)) as { name: string; private?: boolean };
+      const full = `braven/${b.name}`;
+      if (s.repos.has(full)) return json(422, { message: 'Repository creation failed.', errors: [{ message: 'name already exists on this account' }] });
+      const { execFileSync } = await import('node:child_process');
+      execFileSync('git', ['init', '-q', '--bare', '--initial-branch=main', `${root}/${full}.git`]);
+      s.repos.set(full, { private: b.private ?? false, hooks: new Map() });
+      return json(201, { ...view(full), size: 0 });
+    }
+    const m = /^\/repos\/([^/]+\/[^/]+)(\/branches|\/hooks(?:\/(\d+))?)?$/.exec(url.pathname);
+    const repo = m && s.repos.get(m[1]!);
+    if (!m || !repo) return json(404, { message: 'Not Found' });
+    if (!m[2]) return json(200, view(m[1]!));
+    if (m[2] === '/branches') {
+      const { execFileSync } = await import('node:child_process');
+      const out = execFileSync('git', ['--git-dir', `${root}/${m[1]}.git`, 'for-each-ref', '--format=%(refname:short)', 'refs/heads']).toString();
+      return json(200, out.split('\n').filter(Boolean).map((name) => ({ name })));
+    }
+    if (m[2] === '/hooks' && method === 'POST') {
+      const b = JSON.parse(String(init?.body)) as { config: { url: string; secret: string } };
+      const id = ++s.hookSeq;
+      repo.hooks.set(id, { url: b.config.url, secret: b.config.secret });
+      return json(201, { id });
+    }
+    if (m[3] && method === 'DELETE') return repo.hooks.delete(Number(m[3])) ? json(204, null) : json(404, { message: 'Not Found' });
+    return json(404, { message: 'Not Found' });
+  };
+  return { s, fetchFn, api: 'https://api.github.test', web: 'https://github.test' };
 }

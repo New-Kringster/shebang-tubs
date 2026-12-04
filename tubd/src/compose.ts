@@ -1,7 +1,10 @@
 // Docker Compose for one tub: its own compose.yaml plus tubd's override,
-// under the project name tub-<name>.
+// under the project name tub-<name> (TUBD_PROJECT_PREFIX changes tub-).
+import { spawn, type ChildProcess } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { ComposeConfig } from './lint.ts';
+import { PROJECT_PREFIX } from './override.ts';
 import { run } from './run.ts';
 
 export interface ServiceStatus {
@@ -18,15 +21,44 @@ export class TubCompose {
   private readonly env: Record<string, string>;
 
   constructor(name: string, tubDir: string, overrideFile: string, env: Record<string, string>) {
-    this.project = `tub-${name}`;
+    this.project = `${PROJECT_PREFIX}${name}`;
     this.tubDir = tubDir;
     this.overrideFile = overrideFile;
     this.env = env;
   }
 
+  private base(): string[] {
+    // compose.override.yaml is read by plain `docker compose up`, so it is read here too, before tubd's own.
+    const own = path.join(this.tubDir, 'compose.override.yaml');
+    return ['compose', '-p', this.project, '-f', path.join(this.tubDir, 'compose.yaml'), ...(existsSync(own) ? ['-f', own] : []), '-f', this.overrideFile];
+  }
+
   private exec(args: string[], input?: string): Promise<string> {
-    const base = ['compose', '-p', this.project, '-f', path.join(this.tubDir, 'compose.yaml'), '-f', this.overrideFile];
-    return run('docker', [...base, ...args], { cwd: this.tubDir, env: this.env, input });
+    return run('docker', [...this.base(), ...args], { cwd: this.tubDir, env: this.env, input });
+  }
+
+  /**
+   * A paused tub's containers are frozen: Docker won't stop, remove or
+   * recreate them. Anything that would is preceded by this, so a paused tub
+   * can still be stopped, updated or deleted.
+   */
+  private async thaw(): Promise<void> {
+    const paused = (await this.exec(['ps', '-q', '--status', 'paused']).catch(() => '')).trim();
+    if (paused) await this.exec(['unpause']).catch(() => undefined);
+  }
+
+  /** Freezes every process of the tub, memory and all (`docker pause`). */
+  pause(): Promise<string> {
+    return this.exec(['pause']);
+  }
+  /** Lets a paused tub carry on where it was. */
+  unpause(): Promise<string> {
+    return this.exec(['unpause']);
+  }
+
+  /** `docker compose logs --follow`: the caller reads stdout and kills it when done. */
+  followLogs(service: string | undefined, tail: number): ChildProcess {
+    return spawn('docker', [...this.base(), 'logs', '--no-color', '--follow', '--tail', String(tail), ...(service ? [service] : [])], { cwd: this.tubDir, env: { ...process.env, ...this.env }, stdio: ['ignore', 'pipe', 'pipe'] });
   }
 
   async config(profiles: string[] = []): Promise<ComposeConfig> {
@@ -40,26 +72,41 @@ export class TubCompose {
    * and a container compose would otherwise keep (its definition unchanged)
    * still has the old, deleted files bind-mounted.
    */
-  up(opts: { recreate?: boolean } = {}): Promise<string> {
+  async up(opts: { recreate?: boolean } = {}): Promise<string> {
+    await this.thaw();
     return this.exec(['up', '-d', '--remove-orphans', '--no-build', ...(opts.recreate ? ['--force-recreate'] : [])]);
   }
   build(services: string[]): Promise<string> {
     return this.exec(['build', ...services]);
   }
-  stop(services: string[] = []): Promise<string> {
+  async stop(services: string[] = []): Promise<string> {
+    await this.thaw();
     return this.exec(['stop', ...services]);
   }
   start(services: string[] = []): Promise<string> {
     return this.exec(['start', ...services]);
   }
-  down(): Promise<string> {
-    return this.exec(['down', '--remove-orphans']);
+  /** `volumes`: also the named volumes (tubd keeps their data in the tub folder, which goes separately). */
+  async down(opts: { volumes?: boolean } = {}): Promise<string> {
+    await this.thaw();
+    return this.exec(['down', '--remove-orphans', ...(opts.volumes ? ['--volumes'] : [])]);
   }
-  runOnce(profile: string, service: string): Promise<string> {
+  async runOnce(profile: string, service: string): Promise<string> {
+    await this.thaw();
     return this.exec(['--profile', profile, 'run', '--rm', service]);
   }
   logs(service: string | undefined, tail: number): Promise<string> {
     return this.exec(['logs', '--no-color', '--tail', String(tail), ...(service ? [service] : [])]);
+  }
+
+  /** The container running a service now, if any. */
+  async containerId(service: string): Promise<string | undefined> {
+    return (await this.exec(['ps', '-q', service]).catch(() => '')).trim().split('\n')[0] || undefined;
+  }
+
+  /** Every service's lines since a time, each with Docker's timestamp: `service-1  | 2026-…Z text`. */
+  logsSince(since: string, tail: number): Promise<string> {
+    return this.exec(['logs', '--no-color', '--timestamps', '--since', since, '--tail', String(tail)]);
   }
 
   async ps(): Promise<ServiceStatus[]> {

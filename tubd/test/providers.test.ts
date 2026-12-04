@@ -1,14 +1,14 @@
-// Sign-in providers against in-memory stand-ins for sherlock, Clerk and Auth0.
+// Sign-in providers against in-memory stand-ins for sherlock and Clerk.
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { TubError } from '../src/errors.ts';
-import { MetaError, parseMeta } from '../src/meta.ts';
-import { AUTH0_CLI_CLIENT_ID, AUTH0_TUBD_SCOPES, auth0TenantDomain, clerkFrontendApi, Providers, sherlockRedirects, tubAuthUrls } from '../src/providers.ts';
+import { accountRequired, MetaError, parseMeta } from '../src/meta.ts';
+import { clerkFrontendApi, Providers, sherlockRedirects, tubAuthUrls } from '../src/providers.ts';
 import { setEnv } from '../src/store.ts';
-import { AUTH0, AUTH0_USER_TOKEN, fakeAuthApis as fakeApis, jwt, PK, SK } from './fakes.ts';
+import { fakeAuthApis as fakeApis, PK, SK } from './fakes.ts';
 
 const rejectsWith = (p: Promise<unknown>, status: number, match?: RegExp) =>
   assert.rejects(p, (e: unknown) => e instanceof TubError && e.status === status && (!match || match.test(e.message)));
@@ -17,8 +17,22 @@ describe('tub.yaml auth', () => {
   const base = 'name: notes\npublic: {service: app, port: 3000}\n';
   it('takes a provider name, or a mapping with callbacks', () => {
     assert.deepEqual(parseMeta(base + 'auth: sherlock\n').auth, { provider: 'sherlock', callbacks: ['/auth/callback'] });
-    assert.deepEqual(parseMeta(base + 'auth: {provider: auth0, callbacks: [/login/cb, /cb]}\n').auth, { provider: 'auth0', callbacks: ['/login/cb', '/cb'] });
+    assert.deepEqual(parseMeta(base + 'auth: {provider: custom, callbacks: [/login/cb, /cb]}\n').auth, { provider: 'custom', callbacks: ['/login/cb', '/cb'] });
     assert.equal(parseMeta(base + 'auth: default\n').auth?.provider, 'default');
+    assert.equal(parseMeta(base + 'auth: shebang\n').auth?.provider, 'sherlock', 'shebang is the name people use');
+    assert.equal(parseMeta(base + 'auth: {provider: shebang}\naccount: /settings/account\n').account, '/settings/account');
+  });
+  it('needs an account page on deploy only when users sign in with their shebang account', () => {
+    const need = (yaml: string, fallback?: 'sherlock' | 'clerk') => accountRequired(parseMeta(base + yaml), fallback);
+    assert.match(need('auth: sherlock\n') ?? '', /account: \/settings\/account/);
+    assert.match(need('auth: default\n', 'sherlock') ?? '', /shebang account/);
+    assert.equal(need('auth: sherlock\naccount: /me\n'), undefined);
+    assert.equal(need('auth: default\n', 'clerk'), undefined);
+    assert.equal(need('auth: clerk\n'), undefined);
+    assert.equal(need('auth: custom\n'), undefined);
+    assert.equal(need(''), undefined);
+    assert.throws(() => parseMeta(base + 'account: settings\n'), MetaError);
+    assert.throws(() => parseMeta(base + 'account: https://evil.example/x\n'), MetaError);
   });
   it('refuses unknown providers, bad callbacks and auth without a public service', () => {
     assert.throws(() => parseMeta(base + 'auth: firebase\n'), MetaError);
@@ -28,11 +42,6 @@ describe('tub.yaml auth', () => {
 });
 
 describe('helpers', () => {
-  it('reads the tenant from an Auth0 Management API token', () => {
-    assert.equal(auth0TenantDomain(AUTH0_USER_TOKEN), AUTH0.domain);
-    assert.throws(() => auth0TenantDomain(jwt({ aud: 'https://evil.example/userinfo' })), TubError);
-    assert.throws(() => auth0TenantDomain('garbage'), TubError);
-  });
   it('decodes the Clerk frontend API from a publishable key', () => {
     assert.equal(clerkFrontendApi(PK), 'happy-cat-12.clerk.accounts.dev');
     assert.equal(clerkFrontendApi('pk_test_bm9wZQ=='), undefined);
@@ -51,8 +60,8 @@ describe('helpers', () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-env-'));
     const f = path.join(dir, '.env');
     await writeFile(f, '# secrets\nA=1\nTUB_AUTH_PROVIDER=clerk\nB=2\n');
-    await setEnv(f, { TUB_AUTH_PROVIDER: 'auth0', C: 'x=y' });
-    assert.equal(await readFile(f, 'utf8'), '# secrets\nA=1\nTUB_AUTH_PROVIDER=auth0\nB=2\nC=x=y\n');
+    await setEnv(f, { TUB_AUTH_PROVIDER: 'custom', C: 'x=y' });
+    assert.equal(await readFile(f, 'utf8'), '# secrets\nA=1\nTUB_AUTH_PROVIDER=custom\nB=2\nC=x=y\n');
     assert.equal((await stat(f)).mode & 0o777, 0o600);
     await rm(dir, { recursive: true });
   });
@@ -72,11 +81,11 @@ describe('Providers', () => {
   });
   after(() => rm(dir, { recursive: true, force: true }));
 
-  it('starts with sherlock (the default) and Clerk on, as neither needs setting up', async () => {
+  it('starts with every provider on and sherlock the default, as none needs setting up', async () => {
     const p = await make();
     const st = p.status();
     assert.equal(st.default, 'sherlock');
-    assert.deepEqual(st.providers.map((x) => [x.id, x.enabled]), [['sherlock', true], ['clerk', true], ['auth0', false]]);
+    assert.deepEqual(st.providers.map((x) => [x.id, x.enabled]), [['sherlock', true], ['clerk', true], ['custom', true]]);
     assert.ok(st.providers.every((x) => x.guide && x.env.includes('TUB_AUTH_PROVIDER')));
   });
 
@@ -137,83 +146,62 @@ describe('Providers', () => {
     assert.deepEqual((await p.provision('clerk', 'x', [], [])).env.CLERK_SECRET_KEY, SK);
   });
 
-  it('auth0: refuses bad credentials, then creates one application per tub on every connection', async () => {
+  it('custom: connects nothing, and gives each tub a secret of its own', async () => {
     const p = await make();
-    await rejectsWith(p.update({ enabled: ['sherlock', 'clerk', 'auth0'], auth0: { ...AUTH0, clientSecret: 'wrong' } }), 400, /Auth0 answered 401/);
-    await p.update({ enabled: ['sherlock', 'clerk', 'auth0'], auth0: { ...AUTH0, domain: 'https://Tenant.us.auth0.com/' } });
-    const r = await p.provision('auth0', 'notes', ['https://notes.example.com/auth/callback'], ['https://notes.example.com']);
-    assert.deepEqual(r.env, {
-      TUB_AUTH_PROVIDER: 'auth0',
-      AUTH0_DOMAIN: 'tenant.us.auth0.com',
-      AUTH0_ISSUER_BASE_URL: 'https://tenant.us.auth0.com',
-      AUTH0_CLIENT_ID: r.client,
-      AUTH0_CLIENT_SECRET: r.env.AUTH0_CLIENT_SECRET,
-    });
-    const c = api.s.auth0Clients.get(r.client!)!;
-    assert.equal(c.app_type, 'regular_web');
-    assert.deepEqual(c.callbacks, ['https://notes.example.com/auth/callback']);
-    assert.deepEqual(c.client_metadata, { 'shebang-tub': 'notes' });
-    assert.deepEqual(api.s.enabled.filter((e) => e.client === r.client).map((e) => e.conn), ['con-db', 'con-google']);
-
-    assert.equal(await p.readdress('auth0', 'notes', r.client, ['https://n2.example.com/cb'], ['https://n2.example.com']), undefined);
-    assert.deepEqual(c.callbacks, ['https://n2.example.com/cb']);
-    assert.deepEqual(c.web_origins, ['https://n2.example.com']);
-
-    await p.release('auth0', 'other-tub', r.client);
-    assert.ok(api.s.auth0Clients.has(r.client!), "never deletes another tub's application");
-    await p.release('auth0', 'notes', r.client);
-    assert.ok(!api.s.auth0Clients.has(r.client!));
+    await p.update({ enabled: ['sherlock', 'clerk', 'custom'] });
+    const before = api.s.sherlockClients.length;
+    const a = await p.provision('custom', 'notes', ['https://notes.example.com/cb'], ['https://notes.example.com']);
+    const b = await p.provision('custom', 'other', [], []);
+    assert.equal(a.env.TUB_AUTH_PROVIDER, 'custom');
+    assert.match(a.env.TUB_AUTH_SECRET ?? '', /^[A-Za-z0-9_-]{43}$/);
+    assert.notEqual(a.env.TUB_AUTH_SECRET, b.env.TUB_AUTH_SECRET);
+    assert.equal(a.client, undefined);
+    assert.equal(api.s.sherlockClients.length, before, 'no provider is called');
+    assert.equal(await p.readdress('custom', 'notes', undefined, ['https://n2.example.com/cb'], ['https://n2.example.com']), undefined, 'a new address keeps the secret');
   });
 
-  it('connect auth0: the owner approves, tubd makes its own application with only the access it needs', async () => {
-    const p = new Providers(dir, { fetch: api.fetchFn, instanceId: () => 'abc123' });
+  it('an instance from before Auth0 was removed loses it and gains custom', async () => {
+    const d = await mkdtemp(path.join(os.tmpdir(), 'tubd-providers-old-'));
+    await writeFile(path.join(d, 'auth-providers.json'), JSON.stringify({ default: 'auth0', enabled: ['sherlock', 'auth0'], auth0: { domain: 't.auth0.com', clientId: 'a', clientSecret: 'old-secret' } }));
+    const p = new Providers(d, { fetch: api.fetchFn });
     await p.init();
-    const started = await p.auth0Connect();
-    assert.equal(started.state, 'waiting');
-    assert.equal(started.code, 'ABCD-EFGH');
-    assert.match(started.url ?? '', /^https:\/\/auth0\.auth0\.com\/activate\?user_code=/);
-    assert.ok(!JSON.stringify(started).includes('dev-1'), 'the device code stays in tubd');
-    assert.deepEqual(api.s.deviceScope.split(' '), ['openid', 'read:clients', 'create:clients', 'delete:clients', 'create:client_grants']);
-    await new Promise((r) => setTimeout(r, 1200));
-    assert.equal(p.auth0ConnectStatus().state, 'waiting', 'nothing happens until the owner approves');
-
-    api.s.approved = true;
-    const done = async () => {
-      for (let i = 0; i < 40 && p.auth0ConnectStatus().state === 'waiting'; i++) await new Promise((r) => setTimeout(r, 100));
-      return p.auth0ConnectStatus();
-    };
-    assert.deepEqual(await done(), { state: 'connected' });
-    const mine = [...api.s.auth0Clients.values()].filter((c) => (c.client_metadata as Record<string, string>)?.['shebang-tubd'] === 'abc123');
-    assert.equal(mine.length, 1);
-    assert.equal(mine[0].app_type, 'non_interactive');
-    assert.deepEqual(api.s.grants.at(-1), { client_id: mine[0].client_id, audience: `https://${AUTH0.domain}/api/v2/`, scope: AUTH0_TUBD_SCOPES });
     const st = p.status();
-    assert.equal(st.providers.find((x) => x.id === 'auth0')?.enabled, true);
-    assert.equal(st.providers.find((x) => x.id === 'auth0')?.detail, AUTH0.domain);
-    const saved = await readFile(path.join(dir, 'auth-providers.json'), 'utf8');
-    assert.ok(saved.includes(String(mine[0].client_secret)) && !saved.includes(AUTH0_USER_TOKEN), "keeps tubd's application, not the owner's token");
+    assert.deepEqual(st.providers.map((x) => [x.id, x.enabled]), [['sherlock', true], ['clerk', false], ['custom', true]]);
+    assert.equal(st.default, 'sherlock');
+    await p.update({});
+    assert.ok(!(await readFile(path.join(d, 'auth-providers.json'), 'utf8')).includes('old-secret'), 'the Auth0 keys are forgotten');
+    await rm(d, { recursive: true, force: true });
+  });
 
-    const r = await p.provision('auth0', 'notes', ['https://notes.example.com/cb'], ['https://notes.example.com']);
-    assert.equal(r.env.AUTH0_DOMAIN, AUTH0.domain);
-    await p.release('auth0', 'notes', r.client);
-
-    // Connecting again replaces tubd's application instead of piling them up.
-    api.s.approved = false;
-    await p.auth0Connect();
-    api.s.approved = true;
-    assert.equal((await done()).state, 'connected');
-    const now = [...api.s.auth0Clients.values()].filter((c) => (c.client_metadata as Record<string, string>)?.['shebang-tubd'] === 'abc123');
-    assert.equal(now.length, 1);
-    assert.notEqual(now[0].client_id, mine[0].client_id);
-    assert.equal(AUTH0_CLI_CLIENT_ID.length, 32);
+  it('without the Shebang services agreement Sherlock is blocked: not on, not the default, not given to a tub', async () => {
+    const d = await mkdtemp(path.join(os.tmpdir(), 'tubd-providers-consent-'));
+    let agreed = false;
+    const p = new Providers(d, { fetch: api.fetchFn, consent: () => agreed });
+    await p.init();
+    let st = p.status();
+    const sherlock = () => st.providers.find((x) => x.id === 'sherlock')!;
+    assert.deepEqual([sherlock().enabled, sherlock().blocked], [false, true]);
+    assert.equal(st.default, 'clerk', 'the default moves to the next provider that is on');
+    await rejectsWith(p.provision('sherlock', 'notes', ['https://notes.example.com/cb'], []), 409, /Shebang services/);
+    // Saving while blocked leaves Sherlock as it was, so agreeing later brings it back.
+    st = await p.update({ enabled: ['clerk', 'custom'] });
+    agreed = true;
+    st = p.status();
+    assert.deepEqual([sherlock().enabled, sherlock().blocked, st.default], [true, undefined, 'sherlock']);
+    // Turned off while agreed, it can't be turned back on once the agreement is withdrawn.
+    st = await p.update({ enabled: ['clerk', 'custom'] });
+    agreed = false;
+    await rejectsWith(p.update({ enabled: ['sherlock', 'clerk'] }), 409, /agree to them first/);
+    await rejectsWith(p.update({ enabled: ['sherlock'] }), 409);
+    await rm(d, { recursive: true, force: true });
   });
 
   it('will not turn off a provider tubs use, and keeps one on', async () => {
     const p = await make();
-    await rejectsWith(p.update({ enabled: ['sherlock', 'auth0'] }, { clerk: ['notes'] }), 409, /used by notes/);
+    await rejectsWith(p.update({ enabled: ['sherlock', 'custom'] }, { clerk: ['notes'] }), 409, /used by notes/);
     await rejectsWith(p.update({ enabled: [] }), 400);
     await rejectsWith(p.update({ enabled: ['sherlock', 'okta'] }), 400, /unknown/);
-    const st = await p.update({ enabled: ['sherlock', 'auth0'] });
+    const st = await p.update({ enabled: ['sherlock', 'custom'] });
     assert.equal(st.default, 'sherlock', 'the default moves off a provider that was turned off');
     assert.ok(!(await readFile(path.join(dir, 'auth-providers.json'), 'utf8')).includes(SK), 'a turned-off provider forgets its keys');
   });

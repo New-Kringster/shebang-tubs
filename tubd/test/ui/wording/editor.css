@@ -1,0 +1,124 @@
+/* The wording editor's panel and its small editor, over the dashboard. They
+   use the dashboard's own colours and type, and stay out of its way. */
+
+#wd-host { display: contents; }
+.wd-editing body, .wd-editing body * { cursor: text; }
+.wd-editing #wd-host * { cursor: auto; }
+.wd-editing #wd-host button, .wd-editing #wd-host summary, .wd-editing #wd-host .wd-toggle { cursor: pointer; }
+#wd-host.wd-busy .wd-panel { pointer-events: none; opacity: 0.75; }
+
+.wd-panel, .wd-editor, .wd-mark {
+  position: fixed; margin: 0; padding: 0; border: 0; color: var(--ink-2); background: none;
+  font: 400 13px/1.45 var(--font-sans); overflow: visible;
+}
+
+/* The panel: bottom right, folding to a pill. */
+.wd-panel {
+  inset: auto 16px 16px auto; width: min(340px, calc(100vw - 16px)); max-height: min(72vh, 640px);
+  display: flex; flex-direction: column;
+  border: 1px solid var(--edge-hi); border-radius: 16px; background: var(--raised);
+  box-shadow: 0 24px 60px -18px oklch(0 0 0 / 0.9);
+}
+.wd-panel.wd-folded { width: auto; border-radius: var(--r-pill); }
+.wd-panel.wd-folded > :not(.wd-pill), .wd-panel:not(.wd-folded) > .wd-pill { display: none; }
+.wd-pill { padding: 10px 16px; border: 0; border-radius: inherit; background: none; color: var(--ink); font: 650 13px/1 var(--font-sans); }
+
+.wd-head { display: flex; align-items: center; gap: 10px; padding: 12px 10px 10px 16px; border-bottom: 1px solid var(--edge); }
+.wd-head h2 { margin: 0; flex: 1; color: var(--ink); font: 700 14px/1 var(--font-sans); }
+.wd-toggle { display: inline-flex; align-items: center; gap: 8px; color: var(--ink); font-weight: 600; }
+#wd-host .wd-switch {
+  appearance: none; position: relative; width: 32px; height: 18px; margin: 0; border-radius: 9px;
+  background: var(--edge-hi); transition: background 160ms var(--ease);
+}
+#wd-host .wd-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--ink-2); transition: translate 160ms var(--ease), background 160ms var(--ease); }
+#wd-host .wd-switch:checked { background: var(--ink); }
+#wd-host .wd-switch:checked::after { translate: 14px 0; background: var(--raised); }
+.wd-switch:focus-visible, #wd-host button:focus-visible, .wd-find:focus-visible, .wd-field:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+.wd-body { display: flex; flex-direction: column; gap: 10px; padding: 12px 16px 14px; overflow: auto; min-height: 0; }
+.wd-nav { display: flex; align-items: center; gap: 6px; }
+.wd-where { flex: 1; min-width: 0; display: grid; text-align: center; }
+.wd-screen-name { color: var(--ink); font: 650 14px/1.3 var(--font-mono); overflow-wrap: anywhere; }
+.wd-count { color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.wd-screen-note { margin: 0; color: var(--ink-2); text-align: center; text-wrap: pretty; }
+.wd-screen-note:empty { display: none; }
+
+.wd-icon {
+  display: inline-grid; place-items: center; flex: none; width: 30px; height: 30px; padding: 0;
+  border: 1px solid var(--edge); border-radius: 50%; background: var(--surface); color: var(--ink); font: 500 18px/1 var(--font-sans);
+}
+.wd-icon:hover { border-color: var(--edge-hi); }
+.wd-head .wd-icon { border: 0; background: none; }
+.wd-head .wd-icon::before { content: ""; width: 12px; height: 2px; border-radius: 1px; background: currentColor; }
+
+.wd-fold summary { color: var(--ink); font-weight: 600; padding: 4px 0; }
+.wd-find {
+  width: 100%; margin: 6px 0; min-height: 34px; padding: 0 10px; border-radius: var(--r-sm);
+  border: 1px solid var(--edge-hi); background: var(--well); color: var(--ink); font: inherit;
+}
+.wd-screens, .wd-changes { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.wd-screens { max-height: 220px; overflow: auto; }
+.wd-screen {
+  display: grid; gap: 1px; width: 100%; padding: 6px 8px; border: 0; border-radius: var(--r-sm);
+  background: none; color: var(--ink-2); text-align: left; font: inherit;
+}
+.wd-screen b { color: var(--ink); font: 600 12.5px/1.3 var(--font-mono); }
+.wd-screen span { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wd-screen:hover, .wd-screen.wd-on { background: var(--surface); }
+
+.wd-changes-head { display: flex; align-items: center; gap: 8px; padding-top: 8px; border-top: 1px solid var(--edge); }
+.wd-changes-head h3 { flex: 1; margin: 0; color: var(--ink); font: 650 13px/1 var(--font-sans); }
+.wd-changes-head .wd-count { margin-left: 2px; }
+.wd-change { display: flex; align-items: flex-start; gap: 6px; }
+.wd-change-open {
+  flex: 1; min-width: 0; display: grid; gap: 2px; padding: 6px 8px; border: 0; border-radius: var(--r-sm);
+  background: none; color: var(--ink-3); text-align: left; font: inherit;
+}
+.wd-change-open:hover { background: var(--surface); }
+.wd-change s { text-decoration-color: oklch(1 0 0 / 0.35); overflow-wrap: anywhere; }
+.wd-to { color: var(--ink); overflow-wrap: anywhere; }
+.wd-kind { color: var(--ink-3); font-size: 11.5px; font-weight: 600; }
+.wd-note { color: var(--ink-2); font-style: italic; }
+.wd-remove { width: 26px; height: 26px; margin-top: 4px; font-size: 16px; }
+.wd-empty { color: var(--ink-3); padding: 4px 0; }
+.wd-status { margin: 0; color: var(--ink-2); text-wrap: pretty; }
+.wd-status:empty { display: none; }
+.wd-status.wd-bad { color: var(--warn); }
+.wd-hint { margin: 0; color: var(--ink-3); font-size: 12px; }
+
+.wd-btn {
+  min-height: 32px; padding: 0 14px; border: 1px solid var(--edge-hi); border-radius: var(--r-pill);
+  background: var(--surface); color: var(--ink); font: 650 12.5px/1 var(--font-sans);
+}
+.wd-btn:disabled { opacity: 0.45; }
+.wd-btn.wd-primary { border-color: var(--ink); background: var(--ink); color: var(--ground); }
+.wd-btn.wd-quiet { border-color: transparent; background: none; }
+
+/* The small editor, under the words it changes. */
+.wd-editor {
+  inset: auto; width: min(380px, calc(100vw - 16px)); padding: 12px; display: grid; gap: 10px;
+  border: 1px solid var(--edge-hi); border-radius: 14px; background: var(--raised);
+  box-shadow: 0 24px 60px -18px oklch(0 0 0 / 0.9);
+}
+.wd-editor:not(:popover-open) { display: none; }
+.wd-row { display: grid; gap: 4px; }
+.wd-label { color: var(--ink-3); font-size: 12px; font-weight: 600; }
+.wd-label em { font-weight: 400; font-style: normal; }
+.wd-field {
+  width: 100%; padding: 7px 10px; border-radius: var(--r-sm); border: 1px solid var(--edge-hi);
+  background: var(--well); color: var(--ink); font: 400 14px/1.4 var(--font-sans); resize: vertical;
+}
+.wd-field-note { font-size: 13px; }
+.wd-actions { display: flex; align-items: center; gap: 6px; }
+.wd-keys { flex: 1; color: var(--ink-3); font-size: 11.5px; }
+
+/* What a click would edit. */
+.wd-mark {
+  inset: auto; border: 1.5px dashed oklch(1 0 0 / 0.55); border-radius: 5px; pointer-events: none;
+}
+.wd-mark[hidden], .wd-mark:not(:popover-open) { display: none; }
+.wd-scratch { position: fixed; left: -9999px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .wd-switch, .wd-switch::after { transition: none; }
+}

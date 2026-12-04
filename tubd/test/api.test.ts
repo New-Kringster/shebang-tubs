@@ -1,7 +1,9 @@
 // The HTTP layer with a stub store: who may call what, the CSRF header,
 // cookies, dashboard files and one-time downloads. tubd's real store is
 // covered by test/e2e.sh.
+import { IconLibrary } from '../src/icons.ts';
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -9,9 +11,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { createHandler, type Store } from '../src/api.ts';
+import { createHandler, createUpgradeHandler, type Store } from '../src/api.ts';
+import { Duplex } from 'node:stream';
+import { decodeFrames, encodeFrame, type ExecSession } from '../src/terminal.ts';
 import { Auth } from '../src/auth.ts';
 import { Downloads } from '../src/downloads.ts';
+import { AgentKeys } from '../src/agents.ts';
+import { InstanceSettings } from '../src/instance.ts';
 import { TubError } from '../src/store.ts';
 import { WebAssets } from '../src/web.ts';
 
@@ -25,6 +31,8 @@ describe('api', () => {
   let auth: Auth;
   let cookie = '';
   const calls: string[] = [];
+let consentAnswer: boolean | undefined;
+let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", public: true, state: "waiting" };
 
   const store: Store = {
     list: async () => [{ name: 'notes', port: 20000, createdAt: '2026-11-13T00:00:00Z', services: [] }],
@@ -33,7 +41,8 @@ describe('api', () => {
       return { name, createdAt: '', services: [] };
     },
     deploy: async (name) => (calls.push(`deploy ${name}`), { name, created: true, warnings: [], built: [] }),
-    export: async (name) => {
+    export: async (name, o = {}) => {
+      if (o.template) calls.push(`export ${name} template`);
       const f = path.join(dir, `${name}-${Date.now()}.zip`);
       await writeFile(f, 'PK fake zip');
       return f;
@@ -44,33 +53,157 @@ describe('api', () => {
     remove: async (name) => void calls.push(`remove ${name}`),
     setDomain: async (name, label) => (calls.push(`domain ${name} ${label ?? '-'}`), { name, createdAt: '', services: [], domain: `${label ?? name}.example.com` }),
     clearDomain: async (name) => (calls.push(`private ${name}`), { name, createdAt: '', services: [] }),
-    tunnelStatus: async () => ({ enabled: false, connect: true }),
+    addAddress: async (name, label) => (calls.push(`address ${name} ${label}`), { name, createdAt: '', services: [], domain: `${name}.example.com`, publics: [{ service: 'app', port: 3000, addresses: [`${name}.example.com`, `${label}.example.com`] }] }),
+    removeAddress: async (name, label) => (calls.push(`unaddress ${name} ${label}`), { name, createdAt: '', services: [], domain: `${name}.example.com` }),
+    pauseAddress: async (name, label, paused) => (calls.push(`${paused ? 'pause' : 'resume'} ${name} ${label}`), { name, createdAt: '', services: [], ...(paused ? { paused: [`${label}.example.com`] } : {}) }),
+    pauseTub: async (name, paused) => (calls.push(`${paused ? 'pause' : 'resume'} tub ${name}`), { name, createdAt: '', services: [] }),
+    setExternal: async (name, e) => (calls.push(`external ${name} ${e.url} ${e.via ?? '-'} ${e.service ?? '-'}`), { name, createdAt: '', services: [], external: [{ url: e.url, service: e.service ?? 'app' }] }),
+    clearExternal: async (name, which) => (calls.push(`unexternal ${name} ${which}`), { name, createdAt: '', services: [] }),
+    files: async (name, rel) => ({ path: rel, entries: [{ name: 'compose.yaml', kind: 'file' as const, size: 3, editable: true }] }),
+    file: async (name, rel) => ({ path: rel, size: 3, mtime: 'm1', text: 'a: 1', editable: true, lasts: 'update' as const }),
+    saveFile: async (name, rel, text, mtime) => (calls.push(`save ${name} ${rel} ${text} ${mtime ?? '-'}`), { path: rel, size: text.length, mtime: 'm2', text, editable: true, lasts: 'update' as const }),
+    servicesConsent: () => (consentAnswer === undefined ? {} : { agreed: consentAnswer }),
+    setServicesConsent: async (agreed) => (calls.push(`consent ${agreed}`), (consentAnswer = agreed), { agreed }),
+    iconFile: async (name) => {
+      const f = path.join(dir, `${name}-icon.svg`);
+      await writeFile(f, '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
+      return { file: f, type: 'image/svg+xml' };
+    },
+    setLook: async (name, look) => (calls.push(`look ${name} ${look.icon} ${look.color} ${look.image ? `${look.image.type}:${look.image.data.length}` : '-'}`), { name, createdAt: '', services: [] }),
+    tunnelStatus: async () => ({ enabled: false, connect: true, dashboardAddress: { name: 'tub', public: true, state: 'waiting' as const } }),
+    dashboardAddress: () => dashAnswer,
+    relayCheck: async () => ({ name: 'tub', hostname: 'tub.tubs.dev', available: true }),
+    enableRelay: async () => ({ enabled: true, connect: true }),
+    renameInstance: async (n) => (calls.push(`rename ${n}`), (dashAnswer = { ...dashAnswer, name: n })),
+    setDashboardPublic: async (on) => (calls.push(`dashboard public ${on}`), (dashAnswer = { ...dashAnswer, public: on })),
+    setMesh: async (n, on) => (calls.push(`mesh ${n} ${on}`), { name: n, mesh: on ? `${n}-tub` : undefined } as never),
+    meshInfo: async (n) => ({ on: false, hostname: `${n}-tub` }),
+    meshList: async () => ({ loginServer: 'https://mesh.example', limit: 10, nodes: [{ id: '7', name: 'notes-tub', hostname: 'notes-tub', addresses: ['100.64.0.7'], online: true, tub: 'notes' }] }),
+    meshRemove: async (id) => (calls.push(`mesh remove ${id}`), { deleted: id }),
+    meshStatus: () => ({ on: false, sync: { running: false, done: 0, total: 0, errors: {} } }),
+    setInstanceMesh: async (on) => (calls.push(`instance mesh ${on}`), { on, sync: { running: true, done: 0, total: 2, errors: {} } }),
+    organize: async (n, o) => (calls.push(`organize ${n} ${JSON.stringify(o)}`), { name: n, createdAt: '', services: [], ...(o.tags ? { tags: o.tags as string[] } : {}) }),
+    groups: async () => [{ name: 'media', tubs: ['notes'] }],
+    renameGroup: async (from, to) => (calls.push(`group ${from} -> ${String(to)}`), { name: String(to) }),
+    ungroup: async (g) => (calls.push(`ungroup ${g}`), { deleted: g }),
+    core: async () => [{ id: 'tubd-edge-x', kind: 'frpc' as const, label: 'tubs.dev relay connector', image: 'fatedier/frpc:v0.72.0', state: 'running', status: 'Up 2 hours' }],
+    coreLogs: async (id) => `logs of ${id}\n`,
+    coreRestart: async (id) => (calls.push(`core restart ${id}`), { id, kind: 'frpc' as const, label: '', image: '', state: 'running', status: 'Up 1 second' }),
+    bootLog: async (n) => ({ since: '2026-11-27T09:00:00.000Z', services: [{ service: 'web', state: 'running', health: '', exitCode: 0, startedAt: '2026-11-27T09:00:00.000Z', restarts: 0 }], lines: [{ at: '2026-11-27T09:00:01.000Z', service: 'web', text: `${n} listening` }], truncated: false }),
+    openTerminal: async (n, svc, size) => {
+      if (svc === 'db') throw new TubError(409, 'db is not running: start the tub first');
+      calls.push(`terminal ${n} ${svc} ${size.cols}x${size.rows}`);
+      // A shell that answers in capitals, and ends on "exit".
+      const stream = new Duplex({
+        read() {},
+        write(chunk: Buffer, _enc, cb) {
+          const t = chunk.toString();
+          if (t === 'exit' || t === '\x04') this.push(null);
+          else this.push(Buffer.from(t.toUpperCase()));
+          cb();
+        },
+        final(cb) {
+          this.push(null);
+          cb();
+        },
+      });
+      return { stream, resize: async (c, r) => void calls.push(`resize ${c}x${r}`), exitCode: async () => 0 } satisfies ExecSession;
+    },
+    followLogs: async (n) => {
+      const { PassThrough } = await import('node:stream');
+      const stream = new PassThrough();
+      stream.write(`${n} line 1\n`);
+      const t = setInterval(() => stream.write('tick\n'), 20);
+      return { stream, stop: () => (clearInterval(t), calls.push(`unfollow ${n}`), stream.end()) };
+    },
+    power: async (n, want) => (calls.push(`power ${n} ${want}`), { name: n, createdAt: '', services: [{ service: 'web', state: want === 'paused' ? 'paused' : 'running', health: '', exitCode: 0 }] }),
+    waitHealthy: async (n, o) => (calls.push(`wait ${n} ${o?.timeoutMs}`), n === 'broken' ? { state: 'failed' as const, service: 'web', reason: 'web keeps restarting', services: [], logs: 'boom\n', ms: 10 } : { state: 'healthy' as const, services: [], ms: 10 }),
+    stats: async (only) => ({ machine: { cpus: 4, cpuPercent: 12.5, load: [0.5, 0.4, 0.3], memory: { totalBytes: 8e9, availableBytes: 4e9 }, disk: { totalBytes: 1e11, freeBytes: 5e10 }, uptimeSeconds: 100 }, tubs: [{ name: only ?? 'notes', containers: 2, cpuPercent: 3.2, memoryBytes: 1.2e8, diskBytes: 5e7 }] }),
+    images: async () => ({ images: [{ id: 'abc123def456', bytes: 1000, created: '', why: 'an old build of notes' }], bytes: 1000 }),
+    pruneImages: async () => (calls.push('prune'), { removed: ['abc123def456'], bytes: 1000, failed: [] }),
+    machineDisks: async () => ({ kind: 'sparse' as const, on: true }),
+    setMachineDisks: async (on) => (calls.push(`disks ${on}`), { kind: 'sparse' as const, on }),
+    diskInfo: async () => ({ kind: 'sparse' as const, usedBytes: 1000, allocatedBytes: 4096, sizeBytes: 1e11, maxBytes: 1e11, mounted: true, machine: { kind: 'sparse' as const, on: true } }),
+    setDisk: async (n, o) => (calls.push(`disk ${n} ${JSON.stringify(o)}`), { kind: o.disk === false ? ('folder' as const) : ('sparse' as const), usedBytes: 1000, machine: { kind: 'sparse' as const, on: true } }),
+    limitsInfo: async () => ({ mode: 'off' as const, supported: true, inSlice: false, machine: { cpus: 4, memoryBytes: 8e9 } }),
+    setLimits: async (n, input) => {
+      calls.push(`limits ${n} ${JSON.stringify(input)}`);
+      const b = input as { mode?: string };
+      if (b.mode !== 'off' && b.mode !== 'fair' && b.mode !== 'capped') throw new TubError(400, 'mode is off, fair or capped');
+      return { mode: b.mode, supported: true, inSlice: b.mode !== 'off', machine: { cpus: 4, memoryBytes: 8e9 }, restarted: false };
+    },
+    terminalCheck: async (_n, svc) => (svc === 'db' ? { ok: false, reason: 'db is not running: start the tub first' } : { ok: true }),
+    servicesUsage: async () => ({ tier: 'free', unlimited: false, items: [{ id: 'mesh', label: 'Mesh machines', used: 1, limit: 100 }], source: 'tubd' as const }),
+    setMobileConnect: async (on) => (calls.push(`mobile ${on}`), { on, host: 'm-0123456789abcdef0123456789abcdef.tubs.dev', state: on ? ('connecting' as const) : ('off' as const) }),
+    mobileStatus: async () => ({ on: false, state: 'off' as const }),
+    deployment: async (name) => ({ tub: name, instance: { name: 'tub' }, public_urls: [], services: {}, timezone: 'UTC', changed_at: '2026-11-25T00:00:00Z' }),
     enableTunnel: async (domain, token) => (calls.push(`tunnel on ${domain} ${token ?? 'sign-in'}`), { enabled: true, connect: true, domain }),
     disableTunnel: async () => (calls.push('tunnel off'), { enabled: false, connect: true }),
     tunnelLogin: async () => (calls.push('login'), { enabled: false, connect: false, login: { state: 'waiting', url: 'https://dash.cloudflare.com/argotunnel?x' } }),
     tunnelConnect: (returnTo) => (calls.push(`connect ${returnTo}`), { url: 'https://dash.cloudflare.com/oauth2/auth?x' }),
     tunnelConnectFinish: async (code, state) => (calls.push(`finish ${code} ${state}`), { zones: ['example.com'] }),
-    auth0Connect: async () => (calls.push('auth0 connect'), { state: 'waiting', url: 'https://auth0.auth0.com/activate?user_code=A', code: 'A' }),
-    auth0ConnectStatus: () => ({ state: 'waiting' }),
     clerkClaim: async (name) => (calls.push(`claim ${name}`), { claimed: false, claimUrl: 'https://dashboard.clerk.com/apps/claim?token=t' }),
     authProviders: async () => ({ default: 'sherlock', providers: [], usedBy: {} }),
     updateAuthProviders: async (u) => (calls.push(`providers ${u.enabled?.join(',')} default ${u.default} clerk ${u.clerk?.secretKey ?? '-'}`), { default: 'sherlock', providers: [], usedBy: {} }),
+    versions: async () => ({ versions: [{ sha: 'a'.repeat(40), short: 'aaaaaaa', at: '2026-11-24T00:00:00Z', message: 'Deployed an upload', by: 'agent', files: ['tub.yaml'] }], version: 'a'.repeat(40) }),
+    revert: async (name, ref, by) => (calls.push(`revert ${name} ${ref} ${by}`), { name, created: false, warnings: [], built: [], version: 'b'.repeat(40) }),
+    snapshotList: async () => ({ snapshots: [], limits: { maxCount: 10, maxBytes: 2 ** 31, everyHours: 24, own: [] }, bytes: 0, hasData: true }),
+    snapshot: async (name, o = {}) => (calls.push(`snapshot ${name} ${o.by} ${o.note ?? '-'}`), { id: 's1', at: '2026-11-24T00:00:00Z', reason: 'manual' as const, bytes: 10 }),
+    restoreSnapshot: async (name, id, o = {}) => (calls.push(`restore ${name} ${id} ${o.code ? 'code' : 'data'} ${o.by}`), { restored: id, info: { name, createdAt: '', services: [] } }),
+    deleteSnapshot: async (name, id) => void calls.push(`unsnapshot ${name} ${id}`),
+    snapshotFile: async (name, id) => {
+      const f = path.join(dir, `${id}.zip`);
+      await writeFile(f, 'PK snapshot');
+      return { file: f, filename: `${name}-${id}.snapshot.zip` };
+    },
+    setSnapshotLimits: async (name, l) => (calls.push(`limits ${name} ${JSON.stringify(l)}`), { maxCount: 3, maxBytes: 2 ** 31, everyHours: 24, own: ['maxCount' as const] }),
+    snapshotDefaults: () => ({ maxCount: 10, maxBytes: 2 ** 31, everyHours: 24 }),
+    setSnapshotDefaults: async (l) => (calls.push(`defaults ${JSON.stringify(l)}`), { maxCount: 10, maxBytes: 2 ** 31, everyHours: 24, ...l }),
+    setSource: async (name, w, by) => (calls.push(`source ${name} ${w.repo} ${w.branch ?? '-'} ${w.dir || '/'} ${w.publish ?? false} ${by}`), { info: { name, createdAt: '', services: [] } }),
+    clearSource: async (name) => (calls.push(`unsource ${name}`), { name, createdAt: '', services: [] }),
+    checkSource: async (name, o = {}) => (calls.push(`check ${name} ${o.force ?? false}`), { deployed: false, info: { name, createdAt: '', services: [] } }),
+    githubPushed: async (repo, branch) => (calls.push(`pushed ${repo} ${branch}`), ['notes']),
+  };
+  const gh = {
+    hookSecret: 'hook-secret',
+    connected: false,
+    status: () => ({ connected: gh.connected, device: true, ...(gh.connected ? { login: 'braven' } : {}) }),
+    startDevice: async () => (calls.push('gh connect'), { connected: false, device: true, pending: { userCode: 'ABCD-1234', verificationUri: 'https://github.com/login/device', expiresAt: '' } }),
+    cancel: () => void calls.push('gh cancel'),
+    useToken: async (t: string) => (calls.push(`gh token ${t}`), (gh.connected = true), gh.status()),
+    disconnect: async () => (calls.push('gh disconnect'), (gh.connected = false), gh.status()),
+    repos: async (q: string) => (calls.push(`gh repos ${q}`), []),
+    createRepo: async (name: string, o: { private?: boolean }) => (calls.push(`gh create ${name} ${o.private}`), { fullName: `braven/${name}`, private: o.private ?? true, defaultBranch: 'main', cloneUrl: '', htmlUrl: '', empty: true }),
+    branches: async (repo: string) => (calls.push(`gh branches ${repo}`), ['main']),
+    verifyHook: (body: Buffer, sig: string | undefined) => sig === `sha256=${createHmac('sha256', gh.hookSecret).update(body).digest('hex')}`,
   };
   let onboarded = false;
+  let agents: AgentKeys;
+  let settings: InstanceSettings;
 
   before(async () => {
     dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-api-'));
     auth = new Auth(dir);
     await auth.init();
+    agents = new AgentKeys(dir);
+    await agents.init();
+    settings = new InstanceSettings(dir);
+    await settings.init();
     const handler = createHandler({
+      agents,
+      settings,
       store,
       auth,
       web: await WebAssets.load(webDir),
       downloads: new Downloads(),
       instance: { version: 'test', hostAddress: 'localhost', portRange: [20000, 20999] },
       onboarding: { get done() { return onboarded; }, finish: async () => void (onboarded = true) },
+      icons: await IconLibrary.load(),
+      github: gh,
     });
     server = http.createServer(handler);
+    const upgrade = createUpgradeHandler({ store, auth });
+    server.on('upgrade', (rq, sock, head) => void upgrade(rq, sock, head));
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   });
@@ -127,7 +260,8 @@ describe('api', () => {
     const set = r.headers.get('set-cookie') ?? '';
     assert.match(set, /^tubd_session=[^;]+; Path=\/; HttpOnly; SameSite=Strict; Max-Age=\d+$/);
     cookie = set.split(';')[0];
-    assert.deepEqual(await (await req('GET', '/v1/setup')).json(), { needed: false, methods: { password: true, sherlock: false }, shebang: false });
+    // Once set up, the sign-in page shows the instance's name.
+    assert.deepEqual(await (await req('GET', '/v1/setup')).json(), { needed: false, methods: { password: true, sherlock: false }, shebang: false, name: settings.name });
     assert.equal((await req('POST', '/v1/setup', { body, headers: { 'x-tubd-csrf': '1' } })).status, 409);
   });
 
@@ -195,11 +329,82 @@ describe('api', () => {
     assert.equal((await req('GET', '/v1/tubs', { headers: { cookie } })).status, 200, 'the first session is unaffected');
   });
 
+  it('external addresses are recorded and forgotten; files are listed, read and saved', async () => {
+    const r = await req('POST', '/v1/tubs/notes/external', { headers: key(), body: { url: 'https://notes.example.org', via: 'Nginx Proxy Manager' } });
+    assert.equal(r.status, 200);
+    assert.deepEqual((await r.json()).external, [{ url: 'https://notes.example.org', service: 'app' }]);
+    assert.equal((await req('POST', '/v1/tubs/notes/external', { headers: key(), body: {} })).status, 400);
+    assert.equal((await req('DELETE', '/v1/tubs/notes/external', { headers: key() })).status, 400);
+    assert.equal((await req('DELETE', '/v1/tubs/notes/external?url=notes.example.org', { headers: key() })).status, 200);
+    assert.equal((await (await req('GET', '/v1/tubs/notes/files?path=', { headers: key() })).json()).entries[0].name, 'compose.yaml');
+    assert.equal((await (await req('GET', '/v1/tubs/notes/file?path=compose.yaml', { headers: key() })).json()).text, 'a: 1');
+    assert.equal((await req('PUT', '/v1/tubs/notes/file?path=compose.yaml', { headers: key(), body: {} })).status, 400);
+    const saved = await req('PUT', '/v1/tubs/notes/file?path=conf/app.yaml', { headers: owner(), body: { text: 'a: 2', mtime: 'm1' } });
+    assert.equal((await saved.json()).mtime, 'm2');
+    assert.equal((await req('PUT', '/v1/tubs/notes/file?path=conf/app.yaml', { headers: owner(false), body: { text: 'a: 2' } })).status, 403, 'a page elsewhere cannot edit files');
+    assert.deepEqual(calls.splice(0), ['external notes https://notes.example.org Nginx Proxy Manager -', 'unexternal notes notes.example.org', 'save notes conf/app.yaml a: 2 m1']);
+  });
+
+  it('only the owner answers the Shebang services agreement; the instance reports it', async () => {
+    assert.equal((await req('PUT', '/v1/services/consent', { headers: key(), body: { agreed: true } })).status, 403);
+    assert.equal((await req('PUT', '/v1/services/consent', { headers: owner(false), body: { agreed: true } })).status, 403);
+    assert.equal((await req('PUT', '/v1/services/consent', { headers: owner(), body: { agreed: 'yes' } })).status, 400);
+    assert.deepEqual((await (await req('GET', '/v1/instance', { headers: key() })).json()).services, {});
+    assert.equal((await req('PUT', '/v1/services/consent', { headers: owner(), body: { agreed: true } })).status, 200);
+    assert.deepEqual((await (await req('GET', '/v1/instance', { headers: key() })).json()).services, { agreed: true });
+    assert.deepEqual(calls.splice(0), ['consent true']);
+  });
+
+  it('an address can be paused and resumed', async () => {
+    const r = await req('POST', '/v1/tubs/notes/addresses/notes-v2/pause', { headers: key() });
+    assert.equal(r.status, 200);
+    assert.deepEqual((await r.json()).paused, ['notes-v2.example.com']);
+    assert.equal((await req('POST', '/v1/tubs/notes/addresses/notes-v2/resume', { headers: key() })).status, 200);
+    assert.ok(calls.includes('pause notes notes-v2') && calls.includes('resume notes notes-v2'));
+    assert.equal((await req('POST', '/v1/tubs/notes/pause', { headers: key() })).status, 200);
+    assert.equal((await req('POST', '/v1/tubs/notes/resume', { headers: key() })).status, 200);
+    assert.ok(calls.includes('pause tub notes') && calls.includes('resume tub notes'));
+    calls.length = 0;
+  });
+
+  it('serves the icon library, and takes a tub\'s icon as a name, a colour or an image', async () => {
+    assert.equal((await req('GET', '/v1/icons')).status, 401, 'the library is for signed-in callers');
+    const lib = await (await req('GET', '/v1/icons', { headers: key() })).json();
+    assert.equal(lib.library, 'lucide');
+    assert.ok(lib.names.includes('rocket') && lib.names.length > 1000);
+    const svg = await req('GET', '/v1/icons/rocket.svg', { headers: key() });
+    assert.equal(svg.headers.get('content-type'), 'image/svg+xml');
+    assert.match(await svg.text(), /<svg/);
+    assert.equal((await req('GET', '/v1/icons/no-such-icon.svg', { headers: key() })).status, 404);
+
+    assert.equal((await req('PUT', '/v1/tubs/notes/icon', { body: { icon: 'rocket', color: '#FF5A36' }, headers: key() })).status, 200);
+    assert.ok(calls.includes('look notes rocket #FF5A36 -'));
+    const up = await fetch(base + '/v1/tubs/notes/icon', { method: 'PUT', headers: { ...key(), 'content-type': 'image/png' }, body: Buffer.from('fakepng') });
+    assert.equal(up.status, 200);
+    assert.ok(calls.includes('look notes undefined undefined image/png:7'));
+    const big = await fetch(base + '/v1/tubs/notes/icon', { method: 'PUT', headers: { ...key(), 'content-type': 'image/png' }, body: Buffer.alloc(600 * 1024) });
+    assert.equal(big.status, 413);
+    assert.equal((await req('DELETE', '/v1/tubs/notes/icon', { headers: key() })).status, 200);
+    assert.ok(calls.includes('look notes null null -'));
+
+    // A tub's own SVG can carry script: it is served so that it can never run.
+    const own = await req('GET', '/v1/tubs/notes/icon', { headers: key() });
+    assert.equal(own.status, 200);
+    assert.match(own.headers.get('content-security-policy') ?? '', /default-src 'none'.*sandbox/);
+    assert.equal(own.headers.get('x-content-type-options'), 'nosniff');
+    calls.length = 0;
+  });
+
   it('agents can publish tubs, but only the owner can set up the tunnel', async () => {
-    assert.deepEqual(await (await req('GET', '/v1/tunnel', { headers: key() })).json(), { enabled: false, connect: true });
+    assert.deepEqual(await (await req('GET', '/v1/tunnel', { headers: key() })).json(), { enabled: false, connect: true, dashboardAddress: { name: 'tub', public: true, state: 'waiting' } });
     const r = await req('PUT', '/v1/tubs/notes/domain', { body: { label: 'my-notes' }, headers: key() });
     assert.equal(r.status, 200);
     assert.equal((await r.json()).domain, 'my-notes.example.com');
+    const more = await req('POST', '/v1/tubs/notes/addresses', { body: { label: 'notes-v2' }, headers: key() });
+    assert.equal(more.status, 200);
+    assert.deepEqual((await more.json()).publics[0].addresses, ['notes.example.com', 'notes-v2.example.com']);
+    assert.equal((await req('DELETE', '/v1/tubs/notes/addresses/notes-v2', { headers: key() })).status, 200);
+    assert.equal((await req('POST', '/v1/tubs/notes/addresses', { body: {}, headers: key() })).status, 400, 'a label is required');
     assert.equal((await req('DELETE', '/v1/tubs/notes/domain', { headers: key() })).status, 200);
     const body = { domain: 'example.com', token: 'cf-token' };
     assert.equal((await req('PUT', '/v1/tunnel', { body, headers: key() })).status, 403);
@@ -207,16 +412,14 @@ describe('api', () => {
     assert.equal((await req('PUT', '/v1/tunnel', { body, headers: owner(false) })).status, 403, 'no CSRF header');
     assert.equal((await req('PUT', '/v1/tunnel', { body, headers: owner() })).status, 200);
     assert.equal((await req('DELETE', '/v1/tunnel', { headers: owner() })).status, 200);
-    assert.deepEqual(calls.splice(0), ['domain notes my-notes', 'private notes', 'tunnel on example.com cf-token', 'tunnel off']);
+    assert.deepEqual(calls.splice(0), ['domain notes my-notes', 'address notes notes-v2', 'unaddress notes notes-v2', 'private notes', 'tunnel on example.com cf-token', 'tunnel off']);
   });
 
-  it('only the owner signs in to Cloudflare and Auth0, or claims a Clerk app', async () => {
+  it('only the owner signs in to Cloudflare, or claims a Clerk app', async () => {
     const routes: [string, string, unknown?][] = [
       ['POST', '/v1/tunnel/login'],
       ['POST', '/v1/tunnel/connect', { returnTo: 'http://192.168.1.5:7070' }],
       ['POST', '/v1/tunnel/connect/finish', { code: 'c', state: 's' }],
-      ['POST', '/v1/auth-providers/auth0/connect'],
-      ['GET', '/v1/auth-providers/auth0/connect'],
       ['POST', '/v1/tubs/notes/clerk-claim'],
     ];
     for (const [method, p, body] of routes) {
@@ -227,9 +430,9 @@ describe('api', () => {
     const res = await Promise.all(routes.map(([method, p, body]) => req(method, p, { body, headers: owner() }).then((r) => r.json())));
     assert.equal(res[0].login.url, 'https://dash.cloudflare.com/argotunnel?x');
     assert.deepEqual(res[2], { zones: ['example.com'] });
-    assert.equal(res[5].claimUrl, 'https://dashboard.clerk.com/apps/claim?token=t');
+    assert.equal(res[3].claimUrl, 'https://dashboard.clerk.com/apps/claim?token=t');
     assert.equal((await req('PUT', '/v1/tunnel', { body: { domain: 'example.com' }, headers: owner() })).status, 200);
-    assert.deepEqual(calls.splice(0).sort(), ['auth0 connect', 'claim notes', 'connect http://192.168.1.5:7070', 'finish c s', 'login', 'tunnel on example.com sign-in']);
+    assert.deepEqual(calls.splice(0).sort(), ['claim notes', 'connect http://192.168.1.5:7070', 'finish c s', 'login', 'tunnel on example.com sign-in']);
   });
 
   it('agents read sign-in providers; only the owner connects them and finishes onboarding', async () => {
@@ -284,9 +487,326 @@ describe('api', () => {
     }
   });
 
+  it('agents read history and revert; snapshots are taken, listed, restored, downloaded and limited', async () => {
+    const h = await (await req('GET', '/v1/tubs/notes/history', { headers: key() })).json();
+    assert.equal(h.versions[0].message, 'Deployed an upload');
+    assert.equal((await req('POST', '/v1/tubs/notes/revert', { headers: key(), body: {} })).status, 400);
+    assert.equal((await req('POST', '/v1/tubs/notes/revert', { headers: key(), body: { version: 'abc1234' } })).status, 200);
+    assert.equal((await req('POST', '/v1/tubs/notes/snapshots', { headers: owner(), body: { note: 'before the upgrade' } })).status, 200);
+    assert.equal((await req('GET', '/v1/tubs/notes/snapshots', { headers: key() })).status, 200);
+    assert.equal((await req('POST', '/v1/tubs/notes/snapshots/s1/restore', { headers: key(), body: { code: true } })).status, 200);
+    assert.equal((await req('PUT', '/v1/tubs/notes/snapshots/limits', { headers: key(), body: { maxCount: 3, maxBytes: null } })).status, 200);
+    const dl = await req('GET', '/v1/tubs/notes/snapshots/s1/download', { headers: key() });
+    assert.equal(dl.status, 200);
+    assert.match(dl.headers.get('content-disposition') ?? '', /notes-s1\.snapshot\.zip/);
+    assert.equal(await dl.text(), 'PK snapshot');
+    assert.equal((await req('DELETE', '/v1/tubs/notes/snapshots/s1', { headers: key() })).status, 200);
+    assert.deepEqual(calls.splice(0), [
+      'revert notes abc1234 agent',
+      'snapshot notes owner before the upgrade',
+      'restore notes s1 code agent',
+      'limits notes {"maxCount":3,"maxBytes":null}',
+      'unsnapshot notes s1',
+    ]);
+    assert.equal((await req('PUT', '/v1/snapshots/defaults', { headers: key(), body: { maxCount: 5 } })).status, 403, 'instance defaults are the owner\'s');
+    assert.equal((await req('PUT', '/v1/snapshots/defaults', { headers: owner(), body: { maxCount: 5 } })).status, 200);
+    assert.deepEqual(calls.splice(0), ['defaults {"maxCount":5}']);
+  });
+
+  it('agents create repos and connect tubs to GitHub; only the owner connects the account', async () => {
+    assert.equal((await req('POST', '/v1/github/connect', { headers: key() })).status, 403);
+    assert.equal((await req('PUT', '/v1/github/token', { headers: key(), body: { token: 't' } })).status, 403);
+    assert.equal((await (await req('POST', '/v1/github/connect', { headers: owner() })).json()).pending.userCode, 'ABCD-1234');
+    assert.equal((await req('DELETE', '/v1/github/connect', { headers: owner() })).status, 200);
+    assert.equal((await (await req('PUT', '/v1/github/token', { headers: owner(), body: { token: 'ghp_x' } })).json()).login, 'braven');
+    assert.equal((await (await req('GET', '/v1/github', { headers: key() })).json()).connected, true);
+    assert.equal((await req('POST', '/v1/github/repos', { headers: key(), body: { name: 'notes' } })).status, 200);
+    assert.equal((await req('GET', '/v1/github/repos/braven/notes/branches', { headers: key() })).status, 200);
+    assert.equal((await req('PUT', '/v1/tubs/notes/source', { headers: key(), body: { repo: 'braven/notes', dir: 'apps/notes' } })).status, 200);
+    assert.equal((await req('POST', '/v1/tubs/notes/source/check', { headers: key(), body: { force: true } })).status, 200);
+    assert.equal((await req('DELETE', '/v1/tubs/notes/source', { headers: key() })).status, 200);
+    assert.equal((await req('DELETE', '/v1/github', { headers: owner() })).status, 200);
+    assert.deepEqual(calls.splice(0), [
+      'gh connect', 'gh cancel', 'gh token ghp_x', 'gh create notes true', 'gh branches braven/notes',
+      'source notes braven/notes - apps/notes false agent', 'check notes true', 'unsource notes', 'gh disconnect',
+    ]);
+  });
+
+  it('takes GitHub pushes only when signed with the webhook secret, without a session or CSRF header', async () => {
+    const body = JSON.stringify({ ref: 'refs/heads/main', repository: { full_name: 'braven/notes' } });
+    const sig = `sha256=${createHmac('sha256', gh.hookSecret).update(body).digest('hex')}`;
+    const post = (signature: string, event = 'push') =>
+      fetch(base + '/v1/github/webhook', { method: 'POST', headers: { 'x-github-event': event, 'x-hub-signature-256': signature, 'content-type': 'application/json' }, body });
+    assert.equal((await post('sha256=00')).status, 401);
+    assert.deepEqual(calls.splice(0), []);
+    const r = await post(sig);
+    assert.equal(r.status, 202);
+    assert.deepEqual(await r.json(), { checking: ['notes'] });
+    assert.equal((await post(sig, 'ping')).status, 200);
+    assert.deepEqual(calls.splice(0), ['pushed braven/notes main']);
+  });
+
   it('tub errors keep their status', async () => {
     const r = await req('GET', '/v1/tubs/missing', { headers: key() });
     assert.equal(r.status, 404);
     assert.deepEqual(await r.json(), { error: 'no tub named missing' });
+  });
+
+  it('agents sign in with a code the owner approves, and get keys of their own', async () => {
+    const start = await req('POST', '/v1/agent-login/device', { body: { name: 'claude@box', url: base } });
+    assert.equal(start.status, 200);
+    const d = (await start.json()) as { device_code: string; user_code: string; verification_uri_complete: string; interval: number };
+    assert.match(d.user_code, /^[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+    assert.equal(d.verification_uri_complete, `${base}/#/approve/${d.user_code}`);
+    const poll = async () => (await req('POST', '/v1/agent-login/token', { body: { device_code: d.device_code } })).json() as Promise<{ error?: string; access_token?: string }>;
+    assert.equal((await poll()).error, 'authorization_pending');
+    assert.equal((await poll()).error, 'slow_down', 'polling faster than the interval');
+    // Only the owner sees and approves it.
+    assert.equal((await req('GET', '/v1/agent-login/pending', { headers: key() })).status, 403);
+    const pending = (await (await req('GET', '/v1/agent-login/pending', { headers: owner(false) })).json()) as { userCode: string; name: string }[];
+    assert.deepEqual(pending.map((x) => [x.userCode, x.name]), [[d.user_code, 'claude@box']]);
+    assert.equal((await req('POST', '/v1/agent-login/approve', { body: { code: d.user_code.toLowerCase().replace('-', '') }, headers: owner() })).status, 200, 'codes are typed loosely');
+    const got = await poll();
+    assert.match(got.access_token ?? '', /^tubs_/);
+    assert.equal((await poll()).error, 'invalid_grant', 'a key is handed out once');
+    const mine = { authorization: `Bearer ${got.access_token}` };
+    const who = (await (await req('GET', '/v1/session', { headers: mine })).json()) as { kind: string; agent?: { name: string } };
+    assert.deepEqual([who.kind, who.agent?.name], ['key', 'claude@box']);
+    assert.equal((await req('POST', '/v1/tubs/notes/start', { headers: mine })).status, 200);
+    calls.splice(0);
+    const listed = (await (await req('GET', '/v1/agents', { headers: owner(false) })).json()) as { id: string; prefix: string }[];
+    assert.equal(listed.length, 1);
+    assert.ok(!JSON.stringify(listed).includes(got.access_token!), 'keys are never listed');
+    // The agent signs itself out; its key stops working.
+    assert.equal((await req('DELETE', '/v1/agents/self', { headers: mine })).status, 200);
+    assert.equal((await req('GET', '/v1/tubs', { headers: mine })).status, 401);
+
+    // A denied sign-in tells the agent so.
+    const d2 = (await (await req('POST', '/v1/agent-login/device', { body: { name: 'x', url: base } })).json()) as { device_code: string; user_code: string };
+    assert.equal((await req('POST', '/v1/agent-login/deny', { body: { code: d2.user_code }, headers: owner() })).status, 200);
+    assert.equal(((await (await req('POST', '/v1/agent-login/token', { body: { device_code: d2.device_code } })).json()) as { error: string }).error, 'access_denied');
+    // A url the request did not come to is not used for the approval link.
+    const d3 = (await (await req('POST', '/v1/agent-login/device', { body: { name: 'x', url: 'https://evil.example' } })).json()) as { verification_uri: string };
+    assert.equal(d3.verification_uri, `${base}/#/approve`);
+  });
+
+  it('names the instance, and keeps a private dashboard off its public address', async () => {
+    assert.equal((await req('PUT', '/v1/instance', { body: { name: 'home' }, headers: key() })).status, 403, 'owner only');
+    assert.equal((await req('PUT', '/v1/instance', { body: { name: 'home', dashboardPublic: false }, headers: owner() })).status, 200);
+    assert.deepEqual(calls.splice(0), ['rename home', 'dashboard public false']);
+    assert.equal((await req('PUT', '/v1/instance', { body: { mobileConnect: 'yes' }, headers: owner() })).status, 400);
+    assert.equal((await req('PUT', '/v1/instance', { body: { mobileConnect: true }, headers: key() })).status, 403, 'Mobile connect is the owner\'s');
+    const mob = (await (await req('PUT', '/v1/instance', { body: { mobileConnect: true }, headers: owner() })).json()) as { host: string };
+    assert.match(mob.host, /^m-[0-9a-f]{32}\.tubs\.dev$/);
+    assert.equal(((await (await req('GET', '/v1/mobile', { headers: owner() })).json()) as { state: string }).state, 'off');
+    assert.deepEqual(calls.splice(0), ['mobile true']);
+    // Mobile connect's address is one of the dashboard's: a private dashboard is private there too.
+    dashAnswer = { name: 'home', host: 'home.example.com', also: 'm-0123456789abcdef0123456789abcdef.tubs.dev', public: false, state: 'reserved' };
+    // fetch cannot set Host, so these go through node:http.
+    const at = (method: string, p: string, headers: Record<string, string> = {}, body?: string) =>
+      new Promise<{ status: number; text: string }>((resolve, reject) => {
+        const r = http.request(base + p, { method, headers: { host: 'home.example.com', ...headers } }, (res) => {
+          let text = '';
+          res.on('data', (c) => (text += c));
+          res.on('end', () => resolve({ status: res.statusCode ?? 0, text }));
+        });
+        r.on('error', reject);
+        r.end(body);
+      });
+    const page = await at('GET', '/');
+    assert.equal(page.status, 403);
+    assert.match(page.text, /This dashboard is private/);
+    assert.equal((await at('POST', '/v1/session', { 'x-tubd-csrf': '1', 'content-type': 'application/json' }, '{}')).status, 403, 'no signing in from the internet');
+    assert.equal((await at('GET', '/v1/tubs', key())).status, 200, 'agents with a key still work');
+    assert.equal((await at('POST', '/v1/agent-login/device', { 'content-type': 'application/json' }, '{"name":"a"}')).status, 200, 'and can sign in');
+    assert.equal((await req('GET', '/')).status, 200, 'the dashboard still opens on the local address');
+    const second = await new Promise<number>((resolve, reject) => {
+      http.request(base + '/', { headers: { host: 'm-0123456789abcdef0123456789abcdef.tubs.dev' } }, (res) => (res.resume(), resolve(res.statusCode ?? 0))).on('error', reject).end();
+    });
+    assert.equal(second, 403, 'the second address on tubs.dev is private too');
+    dashAnswer = { name: 'tub', public: true, state: 'waiting' };
+  });
+
+  it('puts a tub on the mesh for agents and the owner; only the owner removes machines', async () => {
+    assert.equal((await req('PUT', '/v1/tubs/notes/mesh', { body: { on: 'yes' }, headers: key() })).status, 400);
+    assert.equal((await req('PUT', '/v1/tubs/notes/mesh', { body: { on: true }, headers: key() })).status, 200);
+    assert.equal(((await (await req('GET', '/v1/tubs/notes/mesh', { headers: key() })).json()) as { hostname: string }).hostname, 'notes-tub');
+    const list = (await (await req('GET', '/v1/mesh', { headers: key() })).json()) as { nodes: { tub?: string }[] };
+    assert.equal(list.nodes[0]?.tub, 'notes');
+    assert.equal((await req('DELETE', '/v1/mesh/nodes/7', { headers: key() })).status, 403, 'agents can\'t remove machines');
+    assert.equal((await req('DELETE', '/v1/mesh/nodes/7', { headers: owner() })).status, 200);
+    assert.deepEqual(calls.splice(0), ['mesh notes true', 'mesh remove 7']);
+  });
+
+  it('switches the mesh on for every tub (owner only) and reports it in the instance', async () => {
+    assert.equal((await req('PUT', '/v1/instance', { body: { mesh: true }, headers: key() })).status, 403, 'agents can\'t switch the mesh for everyone');
+    assert.equal((await req('PUT', '/v1/instance', { body: { mesh: 'on' }, headers: owner() })).status, 400);
+    const r = (await (await req('PUT', '/v1/instance', { body: { mesh: true }, headers: owner() })).json()) as { on: boolean; sync: { total: number } };
+    assert.deepEqual([r.on, r.sync.total], [true, 2]);
+    const inst = (await (await req('GET', '/v1/instance', { headers: owner() })).json()) as { mesh?: { on: boolean } };
+    assert.equal(inst.mesh?.on, false, 'GET /v1/instance carries meshStatus()');
+    assert.deepEqual(calls.splice(0), ['instance mesh true']);
+  });
+
+  it('tags and groups tubs, lists tubd\'s core containers and the services usage', async () => {
+    const t = (await (await req('PUT', '/v1/tubs/notes/organize', { body: { tags: ['core'], group: 'media' }, headers: key() })).json()) as { tags?: string[] };
+    assert.deepEqual(t.tags, ['core']);
+    assert.deepEqual(await (await req('GET', '/v1/groups', { headers: key() })).json(), [{ name: 'media', tubs: ['notes'] }]);
+    assert.equal((await req('PUT', '/v1/groups/media', { body: { name: 'films' }, headers: key() })).status, 200);
+    assert.equal((await req('DELETE', '/v1/groups/films', { headers: key() })).status, 200);
+    const core = (await (await req('GET', '/v1/core', { headers: key() })).json()) as { kind: string }[];
+    assert.equal(core[0]?.kind, 'frpc');
+    assert.equal(await (await req('GET', '/v1/core/tubd-edge-x/logs', { headers: key() })).text(), 'logs of tubd-edge-x\n');
+    assert.equal((await req('POST', '/v1/core/tubd-edge-x/restart', { headers: key() })).status, 403, 'only the owner restarts core containers');
+    assert.equal((await req('POST', '/v1/core/tubd-edge-x/restart', { headers: owner() })).status, 200);
+    const usage = (await (await req('GET', '/v1/services/usage', { headers: owner() })).json()) as { items: { id: string }[] };
+    assert.equal(usage.items[0]?.id, 'mesh');
+    assert.deepEqual(calls.splice(0), ['organize notes {"tags":["core"],"group":"media"}', 'group media -> films', 'ungroup films', 'core restart tubd-edge-x']);
+  });
+
+  it('opens a terminal over a WebSocket: owner only, from the dashboard\'s own origin', async () => {
+    const port = (server.address() as AddressInfo).port;
+    /** Opens the WebSocket; resolves with the status, and the socket once switched. */
+    const open = (headers: Record<string, string>, q = '?service=web&cols=100&rows=30') =>
+      new Promise<{ status: number; sock?: import('node:net').Socket; head?: Buffer }>((resolve, reject) => {
+        const r = http.request({ host: '127.0.0.1', port, path: `/v1/tubs/notes/terminal${q}`, headers: { connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==', ...headers } });
+        r.on('upgrade', (res, sock, head) => resolve({ status: res.statusCode ?? 0, sock: sock as import('node:net').Socket, head }));
+        r.on('response', (res) => (res.resume(), resolve({ status: res.statusCode ?? 0 })));
+        r.on('error', reject);
+        r.end();
+      });
+    const origin = `http://127.0.0.1:${port}`;
+    assert.equal((await open({ cookie })).status, 403, 'no origin');
+    assert.equal((await open({ cookie, origin: 'https://evil.example' })).status, 403, 'another origin');
+    assert.equal((await open({ origin, ...key() })).status, 401, 'agents get no shell');
+    assert.equal((await open({ cookie, origin }, '?service=db')).status, 409, 'a stopped service');
+    const ok = await open({ cookie, origin });
+    assert.equal(ok.status, 101);
+    const sock = ok.sock!;
+    let got = ok.head ?? Buffer.alloc(0);
+    const next = () =>
+      new Promise<{ opcode: number; payload: Buffer }>((resolve) => {
+        const tryRead = () => {
+          const { frames, rest } = decodeFrames(got);
+          const f = frames.find((x) => x.opcode !== 0x9);
+          if (f) {
+            got = Buffer.from(rest);
+            return resolve(f);
+          }
+          sock.once('data', (d: Buffer) => ((got = Buffer.concat([got, d])), tryRead()));
+        };
+        tryRead();
+      });
+    sock.write(encodeFrame(0x2, Buffer.from('ls -la\r'), true));
+    assert.equal((await next()).payload.toString(), 'LS -LA\r');
+    sock.write(encodeFrame(0x1, Buffer.from(JSON.stringify({ type: 'resize', cols: 120, rows: 40 })), true));
+    sock.write(encodeFrame(0x2, Buffer.from('exit'), true));
+    const end = await next();
+    assert.equal(end.opcode, 0x1);
+    assert.deepEqual(JSON.parse(end.payload.toString()), { type: 'exit', code: 0 });
+    sock.destroy();
+    assert.deepEqual(calls.splice(0), ['terminal notes web 100x30', 'resize 120x40']);
+    assert.equal((await req('GET', '/v1/tubs/notes/terminal?service=web', { headers: key() })).status, 403, 'the check is the owner\'s too');
+    assert.equal((await req('GET', '/v1/tubs/notes/terminal?service=web', { headers: owner() })).status, 200);
+    assert.deepEqual(await (await req('GET', '/v1/tubs/notes/terminal?service=db', { headers: owner() })).json(), { ok: false, reason: 'db is not running: start the tub first' });
+    const boot = (await (await req('GET', '/v1/tubs/notes/boot', { headers: key() })).json()) as { lines: { text: string }[] };
+    assert.equal(boot.lines[0]?.text, 'notes listening', 'agents may read the boot log');
+  });
+
+  it('host tools for agents: follow logs, wait for health, stats, image clean-up, pause and resume', async () => {
+    const ctl = new AbortController();
+    const r = await fetch(`${base}/v1/tubs/notes/logs?follow=1`, { headers: key(), signal: ctl.signal });
+    assert.equal(r.status, 200);
+    const reader = r.body!.getReader();
+    let text = '';
+    while (!text.includes('tick')) text += new TextDecoder().decode((await reader.read()).value);
+    assert.match(text, /^notes line 1\n/);
+    ctl.abort();
+    await new Promise((res) => setTimeout(res, 50));
+    assert.equal((await (await req('GET', '/v1/tubs/notes/wait?timeout=60', { headers: key() })).json() as { state: string }).state, 'healthy');
+    const bad = (await (await req('GET', '/v1/tubs/broken/wait', { headers: key() })).json()) as { state: string; logs: string };
+    assert.deepEqual([bad.state, bad.logs], ['failed', 'boom\n']);
+    assert.equal(((await (await req('GET', '/v1/stats', { headers: key() })).json()) as { machine: { cpus: number } }).machine.cpus, 4);
+    assert.equal(((await (await req('GET', '/v1/tubs/films/stats', { headers: key() })).json()) as { tubs: { name: string }[] }).tubs[0]?.name, 'films');
+    assert.equal(((await (await req('GET', '/v1/images', { headers: key() })).json()) as { bytes: number }).bytes, 1000);
+    assert.equal((await req('POST', '/v1/images/prune', { headers: key() })).status, 200);
+    const paused = (await (await req('POST', '/v1/tubs/notes/power/pause', { headers: key() })).json()) as { services: { state: string }[] };
+    assert.equal(paused.services[0]?.state, 'paused');
+    assert.equal((await req('POST', '/v1/tubs/notes/power/resume', { headers: owner() })).status, 200);
+    assert.deepEqual(calls.splice(0), ['unfollow notes', 'wait notes 60000', 'wait broken 300000', 'prune', 'power notes paused', 'power notes running']);
+  });
+
+  it('disks: agents read and change a tub\'s; only the owner switches them for the machine', async () => {
+    assert.equal(((await (await req('GET', '/v1/tubs/notes/disk', { headers: key() })).json()) as { kind: string }).kind, 'sparse');
+    assert.equal((await req('PUT', '/v1/tubs/notes/disk', { body: { maxBytes: '200G' }, headers: key() })).status, 200);
+    assert.equal(((await (await req('PUT', '/v1/tubs/notes/disk', { body: { disk: false }, headers: key() })).json()) as { kind: string }).kind, 'folder');
+    assert.equal(((await (await req('GET', '/v1/disks', { headers: key() })).json()) as { on: boolean }).on, true);
+    assert.equal((await req('PUT', '/v1/instance', { body: { disks: false }, headers: key() })).status, 403);
+    assert.equal((await req('PUT', '/v1/instance', { body: { disks: 'no' }, headers: owner() })).status, 400);
+    assert.equal((await req('PUT', '/v1/instance', { body: { disks: false }, headers: owner() })).status, 200);
+    assert.deepEqual(calls.splice(0), ['disk notes {"maxBytes":"200G"}', 'disk notes {"disk":false}', 'disks false']);
+  });
+
+  it('limits: agents read and set them; a bad mode is refused', async () => {
+    assert.equal(((await (await req('GET', '/v1/tubs/notes/limits', { headers: key() })).json()) as { mode: string }).mode, 'off');
+    const r = await req('PUT', '/v1/tubs/notes/limits', { body: { mode: 'capped', cpus: 1.5, memory: '512M' }, headers: key() });
+    assert.equal(r.status, 200);
+    assert.equal(((await r.json()) as { inSlice: boolean }).inSlice, true);
+    assert.equal((await req('PUT', '/v1/tubs/notes/limits', { body: { mode: 'unlimited' }, headers: key() })).status, 400);
+    assert.deepEqual(calls.splice(0), ['limits notes {"mode":"capped","cpus":1.5,"memory":"512M"}', 'limits notes {"mode":"unlimited"}']);
+  });
+
+  it('exports a template or the whole tub, and serves the agent guide', async () => {
+    const t = await req('POST', '/v1/tubs/notes/export', { body: { kind: 'template' }, headers: key() });
+    assert.equal(t.status, 200);
+    assert.match(t.headers.get('content-disposition') ?? '', /notes-template\.tub\.zip/);
+    await t.arrayBuffer();
+    assert.equal((await req('POST', '/v1/tubs/notes/export', { body: { kind: 'bogus' }, headers: key() })).status, 400);
+    assert.deepEqual(calls.splice(0), ['export notes template']);
+    const g = await req('GET', '/v1/guide', { headers: key() });
+    assert.match(g.headers.get('content-type') ?? '', /markdown/);
+    const entry = await g.text();
+    assert.match(entry, /deployment\.yaml/);
+    assert.match(entry, /Read a topic file before you work on that area\.$/m);
+    assert.ok(!entry.includes('{{'), 'the instance is filled in');
+    assert.ok(entry.split('\n').length <= 60, 'the entry file stays short');
+    for (const t of ['accounts', 'services', 'data', 'ui', 'commands', 'format']) {
+      const r = await req('GET', `/v1/guide/${t}`, { headers: key() });
+      assert.equal(r.status, 200, t);
+      assert.ok(entry.includes(`\`${t}\``), `the entry file lists ${t}`);
+      assert.ok(!(await r.text()).includes('{{'), t);
+    }
+    assert.match(await (await req('GET', '/v1/guide/accounts', { headers: key() })).text(), /account: \/settings\/account/);
+    assert.equal((await req('GET', '/v1/guide/nope', { headers: key() })).status, 404);
+    assert.equal(((await (await req('GET', '/v1/tubs/notes/deployment', { headers: key() })).json()) as { tub: string }).tub, 'notes');
+  });
+
+  // Last: it replaces the owner and signs every session out.
+  it('forgot password: the code goes only to the console, and sets up a local account', async () => {
+    assert.equal((await req('POST', '/v1/recovery')).status, 403, 'needs the CSRF header');
+    const printed: string[] = [];
+    const log = console.log;
+    console.log = (...a: unknown[]) => void printed.push(a.join(' '));
+    let r: Response;
+    try {
+      r = await req('POST', '/v1/recovery', { headers: { 'x-tubd-csrf': '1' } });
+    } finally {
+      console.log = log;
+    }
+    assert.equal(r.status, 200);
+    const body = await r.text();
+    const code = /Recovery code: ([A-Z0-9]{4}-[A-Z0-9]{4})/.exec(printed.join('\n'))?.[1];
+    assert.ok(code, 'the code is printed');
+    assert.ok(!body.includes(code!), 'and never sent to the browser');
+    assert.equal((await req('POST', '/v1/recovery', { headers: { 'x-tubd-csrf': '1' } })).status, 429);
+    const wrong = await req('POST', '/v1/recovery/finish', { body: { code: 'ZZZZ-ZZZZ', username: 'braven2', password: 'a new password 1' }, headers: { 'x-tubd-csrf': '1' } });
+    assert.equal(wrong.status, 403);
+    const ok = await req('POST', '/v1/recovery/finish', { body: { code, username: 'braven2', password: 'a new password 1' }, headers: { 'x-tubd-csrf': '1' } });
+    assert.equal(ok.status, 200);
+    const fresh = (ok.headers.get('set-cookie') ?? '').split(';')[0];
+    assert.match(fresh, /^tubd_session=/);
+    assert.equal((await req('GET', '/v1/session', { headers: owner(false) })).status, 401, 'the old session is signed out');
+    assert.equal((await req('GET', '/v1/session', { headers: { cookie: fresh } })).status, 200);
+    assert.equal(auth.username, 'braven2');
   });
 });

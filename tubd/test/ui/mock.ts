@@ -1,0 +1,669 @@
+// A stand-in tubd for looking at the dashboard: the real files from web/,
+// served with tubd's own headers, and canned answers from the API. The state
+// comes from the `mock` cookie, so one server shows every situation:
+//
+//   setup       a new instance, no owner yet (the setup screen)
+//   signin      an owner exists, nobody signed in
+//   fresh       signed in, nothing connected, first run not finished
+//   empty       signed in, set up, no tubs yet
+//   no-services signed in, set up, but Shebang services declined (Sherlock blocked)
+//   public      signed in, set up, the shebang account connected but not in the beta (no access code yet)
+//   connecting  signed in, a domain connected and a second being connected
+//   github-wait signed in, everything connected but GitHub, which waits for the owner's approval
+//   no-github   signed in, everything connected but GitHub
+//   (none)      signed in, everything connected: two domains, four tubs, GitHub
+//               (notes follows a repo, beadreader's last commit failed), a Media
+//               group of three, homepage in tubs core, old-blog hidden, the mesh on
+//   mesh-sync   as (none), with the mesh switched on and tubs still joining
+//   mesh-off    as (none), with the mesh off for the instance
+//   slow        as (none), but the lists take a long time to answer (the loading placeholders)
+//   term-fail   as (none), but a terminal is refused (an image without a shell)
+//   no-limits   as (none), on a host where limits can't be set (Docker's cgroupfs driver)
+//   no-disks    as (none), where tubd can't see the host's mounts (no rslave): plain folders
+//   btrfs       as (none), with the tubs folder on btrfs: subvolumes
+//   signin-embed-down  as signin, but shebang's embedded sign-in can't start (the old button comes back)
+//   analytics-shebang  as (none), with analytics counted by shebang (not on this machine)
+//   analytics-off      as (none), with analytics off for the instance
+//   analytics-empty    as (none), counting, but no visit counted yet
+//   analytics-down     as analytics-shebang, but shebang can't be reached for the figures
+//
+// Sign in with shebang is sherlock's embedded sign-in in a frame: here a
+// stand-in page at /embed/signin that sends the frame's real messages.
+//
+// A terminal (the console) answers with a pretend shell over a WebSocket.
+//
+// Changes the dashboard sends are taken and answered, never kept past the
+// server. Used by test/ui/shots.ts; run it alone with `node test/ui/mock.ts`.
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { listDir, readText, writeText } from '../../src/files.ts';
+import { WebAssets } from '../../src/web.ts';
+import { acceptWebSocket, refuseUpgrade } from '../../src/terminal.ts';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const WEB = path.join(HERE, '../../web');
+const ICONS = path.join(HERE, '../../node_modules/lucide-static/icons');
+
+const lan = (p: number) => `http://192.168.1.5:${p}`;
+const SHA = (c: string) => c.repeat(4) + '1f3a9d2e7b6c4a5d8e9f0a1b2c3d4e5f6a7b8c'.slice(0, 36);
+
+function history(name: string) {
+  const v = (sha: string, msg: string, by: string, ms: number, files: string[], github?: string) => ({ sha, short: sha.slice(0, 7), at: ago(ms), message: msg, by, files, ...(github ? { github } : {}) });
+  const list = [
+    v(SHA('c'), 'Deployed braven/notes@9999c1f: Tag search and a darker editor', 'github', 300_000, ['apps/notes/src/editor.ts', 'apps/notes/src/search.ts', 'apps/notes/package.json'].map((f) => f.replace('apps/notes/', '')), `braven/notes@${SHA('9')}`),
+    v(SHA('a'), 'Edited config/app.json', 'owner', 7_200_000, ['config/app.json']),
+    v(SHA('7'), 'Changed the icon to notebook-pen, colour #ff9f1c', 'owner', 26 * 3_600_000, ['tub.yaml']),
+    v(SHA('5'), 'Reverted to 3333c1f (Deployed an upload)', 'owner', 50 * 3_600_000, ['compose.yaml', 'src/index.ts']),
+    v(SHA('3'), 'Deployed an upload', 'agent', 4 * 86_400_000, ['compose.yaml', 'tub.yaml', 'Dockerfile', 'src/index.ts', 'src/db.ts', 'package.json', 'package-lock.json']),
+  ];
+  return { versions: name === 'notes' ? list : list.slice(2), version: name === 'notes' ? SHA('c') : SHA('7') };
+}
+
+function snapshots(name: string) {
+  const s = (id: string, ms: number, reason: string, by: string, bytes: number, code: string, note?: string) => ({ id, at: ago(ms), reason, by, bytes, code, ...(note ? { note } : {}) });
+  const list = [
+    s('20261124T081500000Z-a1b2', 300_000, 'deploy', 'github', 18_400_000, SHA('a'), 'Deployed braven/notes@9999c1f'),
+    s('20261124T020000000Z-c3d4', 6 * 3_600_000, 'schedule', 'tubd', 18_100_000, SHA('a')),
+    s('20261123T191200000Z-e5f6', 13 * 3_600_000, 'manual', 'owner', 17_900_000, SHA('7'), 'Before the tag migration'),
+    s('20261122T020000000Z-0a1b', 54 * 3_600_000, 'schedule', 'tubd', 16_200_000, SHA('5')),
+  ];
+  const mine = name === 'notes' ? list : [];
+  return { snapshots: mine, limits: { maxCount: 10, maxBytes: 2 * 1024 ** 3, everyHours: 24, own: [] }, bytes: mine.reduce((n, x) => n + x.bytes, 0), hasData: name !== 'chiambucket-archive' };
+}
+const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+
+/** A tub's boot log: its services started 4 minutes ago, the db first, the web app waiting for it. */
+function bootLog(tub: Record<string, unknown>) {
+  const services = (tub.services as { service: string; state: string; health: string; exitCode: number }[]) ?? [];
+  if (!services.some((x) => x.state === 'running')) return { services: services.map((x) => ({ ...x, restarts: 0 })), lines: [], truncated: false };
+  const t0 = Date.now() - 240_000;
+  const at = (ms: number) => new Date(t0 + ms).toISOString();
+  const lines = [
+    [0, 'db', 'PostgreSQL Database directory appears to contain a database; Skipping initialization'],
+    [180, 'db', '2026-11-27 09:12:01.204 UTC [1] LOG:  starting PostgreSQL 17.2 on x86_64-pc-linux-musl'],
+    [260, 'db', '2026-11-27 09:12:01.290 UTC [1] LOG:  listening on IPv4 address "0.0.0.0", port 5432'],
+    [410, 'db', '2026-11-27 09:12:01.430 UTC [1] LOG:  database system is ready to accept connections'],
+    [900, 'web', '> notes@1.4.0 start'],
+    [905, 'web', '> node dist/server.js'],
+    [1400, 'web', 'waiting for db:5432 …'],
+    [1650, 'web', 'connected to db, 3 migrations already applied'],
+    [1700, 'web', 'public url https://notes.chiambucket.com (from deployment.yaml)'],
+    [1720, 'web', 'listening on :3000'],
+    [61_000, 'web', 'GET / 200 4ms'],
+    [61_200, 'web', 'GET /api/notes?tag=ideas 200 11ms'],
+    [125_000, 'db', '2026-11-27 09:14:06.002 UTC [27] LOG:  checkpoint starting: time'],
+    [125_400, 'db', '2026-11-27 09:14:06.410 UTC [27] LOG:  checkpoint complete: wrote 12 buffers (0.1%)'],
+    [180_300, 'web', 'POST /api/notes 201 18ms'],
+  ].map(([ms, service, text]) => ({ at: at(ms as number), service: services.some((x) => x.service === service) ? service : services[0]!.service, text }));
+  return { since: at(0), services: services.map((x, i) => ({ ...x, startedAt: at(i * 900), restarts: x.state === 'restarting' ? 4 : 0 })), lines, truncated: false };
+}
+
+/** A number that looks random but is the same every time for the same seed. */
+function wobble(seed: string, i: number): number {
+  let x = 2166136261;
+  for (const c of `${seed}:${i}`) x = Math.imul(x ^ c.charCodeAt(0), 16777619);
+  return ((x >>> 0) % 1000) / 1000;
+}
+
+/** Who collects, and which tubs are left out, for this page load (the analytics settings). */
+const analyticsMode = new Map<string, string>();
+const analyticsOff = new Map<string, Set<string>>();
+const anModeOf = (mode: string) => analyticsMode.get(mode) ?? (mode === 'analytics-off' ? 'off' : mode === 'analytics-shebang' || mode === 'analytics-down' ? 'shebang' : 'local');
+const anOffOf = (mode: string) => analyticsOff.get(mode) ?? analyticsOff.set(mode, new Set(['old-blog'])).get(mode)!;
+const AN_BUSY: Record<string, number> = { notes: 1, 'chiambucket-archive': 2.6, flashdeck: 0.7, jellyfin: 0.15 };
+
+/** A tub's figures as src/analytics-core.ts reports them: busy tubs have more. */
+function analyticsReport(tub: { name: unknown; publics?: { addresses: string[] }[] }, range: string, mode: string) {
+  const name = String(tub.name);
+  const hostnames = (tub.publics ?? []).flatMap((x) => x.addresses);
+  const am = anModeOf(mode);
+  const off = anOffOf(mode).has(name);
+  const base = { tub: name, mode: am, off, hostnames, tag: '<script defer src="/_shebang/analytics.js"></script>' };
+  if (am === 'off' || off) return { ...base, source: null };
+  if (mode === 'analytics-down') return { ...base, source: null, unavailable: 'shebang services did not answer (HTTP 502)' };
+  const busy = mode === 'analytics-empty' || !hostnames.length ? 0 : (AN_BUSY[name] ?? 0.3);
+  const hourly = range === '24h';
+  const n = hourly ? 24 : range === '7d' ? 7 : range === '30d' ? 30 : 90;
+  const step = hourly ? 3600_000 : 86400_000;
+  const end = Math.floor(Date.now() / step) * step + step;
+  const series = Array.from({ length: n }, (_, i) => {
+    const t = end - (n - i) * step;
+    const d = new Date(t);
+    // Busier in the day, quieter at weekends, a little growth over the range.
+    const shape = hourly ? 0.25 + Math.max(0, Math.sin(((d.getHours() - 6) / 24) * Math.PI * 2)) : [0.6, 1, 0.95, 1, 0.9, 0.8, 0.55][d.getDay()]!;
+    const visitors = Math.round(busy * (hourly ? 9 : 120) * shape * (0.75 + 0.5 * wobble(name, i)) * (0.8 + (0.4 * i) / n));
+    return { t: new Date(t).toISOString(), visitors, pageviews: Math.round(visitors * (1.6 + wobble(name, i + 99))) };
+  });
+  const visitors = Math.round(series.reduce((a, x) => a + x.visitors, 0) * (hourly ? 1 : 0.72));
+  const pageviews = series.reduce((a, x) => a + x.pageviews, 0);
+  const share = (rows: [string, number][]) => rows.map(([k, f]) => [k, Math.max(1, Math.round(visitors * f))] as const).filter(() => visitors > 0);
+  const live = busy ? Math.round(busy * 4.6) : 0;
+  return {
+    ...base,
+    source: am,
+    range,
+    from: series[0]?.t,
+    to: new Date(end).toISOString(),
+    tzOffset: 0,
+    totals: { visitors, pageviews, events: busy ? Math.round(visitors * 0.18) : 0, viewsPerVisitor: visitors ? Math.round((pageviews / visitors) * 100) / 100 : null },
+    previous: { visitors: Math.round(visitors * 0.84), pageviews: Math.round(pageviews * 0.9) },
+    series,
+    pages: share(name === 'notes' ? [['/', 0.62], ['/notes', 0.41], ['/notes/2026-12-01-quiet-tools', 0.22], ['/about', 0.11], ['/notes/how-tubs-works', 0.09], ['/search', 0.05]] : [['/', 0.7], ['/play', 0.4], ['/decks', 0.21], ['/settings', 0.06]]).map(([path, v]) => ({ path, pageviews: Math.round(v * 1.8), visitors: v })),
+    referrers: share([['Direct', 0.46], ['google.com', 0.24], ['news.ycombinator.com', 0.13], ['github.com', 0.08], ['bsky.app', 0.05]]).map(([source, v]) => ({ source, visitors: v })),
+    countries: share([['SG', 0.38], ['US', 0.22], ['MY', 0.12], ['GB', 0.08], ['DE', 0.06], ['Unknown', 0.03]]).map(([country, v]) => ({ country, visitors: v })),
+    devices: share([['desktop', 0.58], ['mobile', 0.38], ['tablet', 0.04]]).map(([d, v]) => ({ name: d, visitors: v })),
+    browsers: share([['Chrome', 0.52], ['Safari', 0.31], ['Firefox', 0.1], ['Edge', 0.06]]).map(([d, v]) => ({ name: d, visitors: v })),
+    systems: share([['macOS', 0.34], ['iOS', 0.27], ['Windows', 0.21], ['Android', 0.12], ['Linux', 0.06]]).map(([d, v]) => ({ name: d, visitors: v })),
+    events: busy
+      ? [
+          { name: name === 'notes' ? 'subscribe' : 'deck_finished', count: Math.round(visitors * 0.11), visitors: Math.round(visitors * 0.09), props: [{ key: name === 'notes' ? 'from' : 'deck', values: name === 'notes' ? [{ value: 'footer', count: Math.round(visitors * 0.07) }, { value: 'post', count: Math.round(visitors * 0.04) }] : [{ value: 'japanese-n5', count: 41 }, { value: 'capitals', count: 17 }] }] },
+          { name: 'search', count: Math.round(visitors * 0.07), visitors: Math.round(visitors * 0.05), props: [] },
+        ]
+      : [],
+    live: { visitors: live, pages: live ? [{ path: '/', visitors: Math.ceil(live / 2) }, { path: name === 'notes' ? '/notes/2026-12-01-quiet-tools' : '/play', visitors: Math.floor(live / 2) }].filter((x) => x.visitors) : [] },
+  };
+}
+
+function tubs() {
+  const vs = [1, 2, 3, 4, 5, 6, 7].map((n) => ({ service: `v${n}`, port: 8080, hostPort: n === 1 ? 20010 : 20000 + n, url: lan(n === 1 ? 20010 : 20000 + n), addresses: [`chiambucket-v${n}.ocrelo.com`] }));
+  vs[0]!.addresses.push('chiambucket-archive.ocrelo.com');
+  vs[3]!.addresses = [];
+  return {
+    flashdeck: { name: 'flashdeck', limits: { mode: 'capped', cpus: 1.5, memory: 1024 ** 3, memoryHigh: 768 * 1024 ** 2, pids: 500 }, port: 20011, url: lan(20011), domain: 'flashdeck.ocrelo.com', publicUrl: 'https://flashdeck.ocrelo.com', publics: [{ service: 'web', port: 3000, hostPort: 20011, url: lan(20011), addresses: ['flashdeck.ocrelo.com'] }], authProvider: 'clerk', icon: 'gamepad-2', color: '#ff9f1c', createdAt: '2026-11-18T10:00:00Z', services: [{ service: 'web', state: 'running', health: 'healthy', exitCode: 0 }, { service: 'db', state: 'restarting', health: '', exitCode: 1 }] },
+    beadreader: { name: 'beadreader', version: SHA('b'), source: { repo: 'braven/beadreader', url: '', branch: 'main', dir: '', sha: SHA('4'), checkedAt: ago(20_000), failed: { sha: SHA('e'), at: ago(600_000), error: 'the tub did not pass checks: compose.yaml: service app uses a named volume (db-data); keep data under the tub folder' }, htmlUrl: 'https://github.com/braven/beadreader/tree/main', webhook: false }, port: 20012, url: lan(20012), publics: [{ service: 'app', port: 80, hostPort: 20012, url: lan(20012), addresses: [] }], createdAt: '2026-11-10T10:00:00Z', services: [{ service: 'app', state: 'exited', health: '', exitCode: 0 }] },
+    'chiambucket-archive': { name: 'chiambucket-archive', port: 20010, url: lan(20010), domain: 'chiambucket-v1.ocrelo.com', publicUrl: 'https://chiambucket-v1.ocrelo.com', publics: vs, paused: ['chiambucket-v2.ocrelo.com'], icon: 'archive', color: '#4d9de0', createdAt: '2026-11-23T10:00:00Z', services: [...['site-v5', 'site-v6', 'site-v7'], ...vs.map((v) => v.service)].map((s) => ({ service: s, state: 'running', health: s.startsWith('site') ? 'healthy' : '', exitCode: 0 })) },
+    jellyfin: { name: 'jellyfin', limits: { mode: 'fair', priority: 'high' }, group: 'Media', icon: 'clapperboard', color: '#8b5cf6', port: 20020, url: lan(20020), domain: 'films.ocrelo.com', publicUrl: 'https://films.ocrelo.com', publics: [{ service: 'jellyfin', port: 8096, hostPort: 20020, url: lan(20020), addresses: ['films.ocrelo.com'] }], createdAt: '2026-11-25T10:00:00Z', services: [{ service: 'jellyfin', state: 'running', health: 'healthy', exitCode: 0 }] },
+    sonarr: { name: 'sonarr', group: 'Media', icon: 'tv', color: '#38bdf8', port: 20021, url: lan(20021), publics: [{ service: 'sonarr', port: 8989, hostPort: 20021, url: lan(20021), addresses: [] }], createdAt: '2026-11-25T10:00:00Z', services: [{ service: 'sonarr', state: 'running', health: '', exitCode: 0 }] },
+    radarr: { name: 'radarr', group: 'Media', icon: 'film', color: '#fbbf24', port: 20022, url: lan(20022), publics: [{ service: 'radarr', port: 7878, hostPort: 20022, url: lan(20022), addresses: [] }], createdAt: '2026-11-25T10:00:00Z', services: [{ service: 'radarr', state: 'exited', health: '', exitCode: 0 }] },
+    minecraft: { name: 'minecraft', icon: 'pickaxe', color: '#4ade80', port: 20025, url: lan(20025), publics: [{ service: 'server', port: 25565, hostPort: 20025, url: lan(20025), addresses: [] }], createdAt: '2026-11-26T10:00:00Z', services: [{ service: 'server', state: 'paused', health: '', exitCode: 0 }, { service: 'backup', state: 'paused', health: '', exitCode: 0 }] },
+    homepage: { name: 'homepage', tags: ['core'], icon: 'layout-dashboard', color: '#22c55e', port: 20023, url: lan(20023), publics: [{ service: 'homepage', port: 3000, hostPort: 20023, url: lan(20023), addresses: [] }], createdAt: '2026-11-21T10:00:00Z', services: [{ service: 'homepage', state: 'running', health: '', exitCode: 0 }] },
+    'old-blog': { name: 'old-blog', tags: ['hidden', 'archive'], icon: 'newspaper', port: 20024, url: lan(20024), publics: [{ service: 'web', port: 80, hostPort: 20024, url: lan(20024), addresses: [] }], createdAt: '2026-10-02T10:00:00Z', services: [{ service: 'web', state: 'exited', health: '', exitCode: 0 }] },
+    notes: { name: 'notes', disk: 'sparse', mesh: 'notes-tub', tags: ['writing'], version: SHA('c'), source: { repo: 'braven/notes', url: '', branch: 'main', dir: 'apps/notes', sha: SHA('9'), checkedAt: ago(40_000), htmlUrl: 'https://github.com/braven/notes/tree/main/apps/notes', webhook: true }, port: 20001, url: lan(20001), external: [{ url: 'https://notes.chiambucket.com', via: 'Nginx Proxy Manager', service: 'web' }], publics: [{ service: 'web', port: 3000, hostPort: 20001, url: lan(20001), addresses: [] }], authProvider: 'custom', createdAt: '2026-11-20T10:00:00Z', services: [{ service: 'web', state: 'running', health: '', exitCode: 0 }, { service: 'db', state: 'running', health: 'healthy', exitCode: 0 }] },
+  } as Record<string, Record<string, unknown>>;
+}
+
+/** The dashboard's address, per state: taken in dash-taken, private in dash-private. */
+function dashAddr(mode: string) {
+  if (mode === 'fresh') return { name: 'home', public: true, state: 'waiting' };
+  if (mode === 'dash-taken') return { name: 'tub', host: 'tub.ocrelo.com', public: true, state: 'taken', error: 'tub.ocrelo.com is taken: it already has a DNS record that tubd did not make. Choose another name.' };
+  return { name: 'tub', host: 'tub.ocrelo.com', public: mode !== 'dash-private', state: 'reserved' };
+}
+
+/** Onboarding states of the web addresses step: no domain and LAN only, no account yet, tubs.dev taken, tubs.dev on, own domain with tubs.dev to come, an account outside the beta. */
+const WEB_MODES = ['web-lan', 'web-account', 'web-taken', 'web-relay', 'web-extra', 'web-extra-on', 'web-own', 'web-public'];
+/** States where the connected shebang account is not in the Shebang services beta. */
+const isPublic = (mode: string) => mode === 'public' || mode === 'web-public';
+const fresh = (mode: string) => mode === 'fresh' || WEB_MODES.includes(mode);
+
+function tunnel(mode: string, agreed: boolean, mobile = false) {
+  const name = fresh(mode) ? 'sunny-tubs' : 'tub';
+  const relay = { domain: 'tubs.dev', name, connected: false, agreed, account: agreed && mode !== 'web-account' && mode !== 'fresh', beta: !isPublic(mode), mobile };
+  // tubs.dev runs on frp: frps reports healthy (or idle, with no addresses yet), one connection, no edges.
+  const relayOne = { domain: 'tubs.dev', via: 'relay', tunnelName: `tubsdev-${name}`, status: 'healthy', connections: 1, edges: [], connector: 'running' };
+  const dash = (host?: string) => (host ? { name, host, public: true, state: 'reserved' } : { name, public: true, state: 'waiting' });
+  if (mode === 'web-relay') return { enabled: true, connect: true, ...relayOne, tunnels: [relayOne], dashboard: `${name}.tubs.dev`, dashboardAddress: dash(`${name}.tubs.dev`), relay: { ...relay, connected: true } };
+  if (fresh(mode) && !mode.startsWith('web-extra')) return { enabled: false, connect: true, dashboardAddress: mode === 'fresh' ? dashAddr(mode) : dash(), relay };
+  const edges = [{ colo: 'sin07', since: ago(7_200_000) }, { colo: 'sin12', since: ago(7_200_000) }, { colo: 'kul01', since: ago(3_600_000) }, { colo: 'kul02', since: ago(3_600_000) }];
+  const one = { domain: 'ocrelo.com', via: 'login', tunnelName: 'tubd-cb17af', status: 'healthy', connections: 4, edges, connector: 'running' };
+  const two = { domain: 'shebang.pro', via: 'token', tunnelName: 'tubd-cb17af-3e9a', status: 'degraded', connections: 2, edges: edges.slice(0, 2), connector: 'running' };
+  if (mode === 'web-extra') return { enabled: true, connect: true, ...one, tunnels: [one], dashboard: `${name}.ocrelo.com`, dashboardAddress: dash(`${name}.ocrelo.com`), relay };
+  const also = {};
+  if (mode === 'web-extra-on') return { enabled: true, connect: true, ...one, tunnels: [one, relayOne], dashboard: `${name}.ocrelo.com`, dashboardAddress: { ...dash(`${name}.ocrelo.com`), ...also }, relay: { ...relay, connected: true } };
+  if (mode === 'connecting') return { enabled: true, connect: true, ...one, tunnels: [one], dashboard: 'tub.ocrelo.com', login: { state: 'setting-up' }, dashboardAddress: dashAddr(mode), relay };
+  if (mode === 'public') return { enabled: true, connect: true, ...one, tunnels: [one], dashboard: 'tub.ocrelo.com', dashboardAddress: dashAddr(mode), relay: { ...relay, account: true } };
+  // Settings: two domains of the owner's own, and tubs.dev beside them.
+  return { enabled: true, connect: true, ...one, tunnels: [one, two, relayOne], dashboard: 'tub.ocrelo.com', dashboardAddress: { ...dashAddr(mode), ...also }, relay: { ...relay, account: true, connected: true } };
+}
+
+async function fixture(): Promise<string> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-ui-files-'));
+  await mkdir(path.join(dir, 'config'));
+  await mkdir(path.join(dir, 'data'));
+  await writeFile(path.join(dir, 'tub.yaml'), 'name: notes\npublic: { service: web, port: 3000 }\nauth: custom\n');
+  await writeFile(path.join(dir, 'compose.yaml'), 'services:\n  web:\n    build: .\n    environment:\n      LOG_LEVEL: info\n  db:\n    image: postgres:17\n');
+  await writeFile(path.join(dir, '.env'), 'TUB_AUTH_PROVIDER=custom\nLOG_LEVEL=info\n');
+  await writeFile(path.join(dir, 'config', 'app.json'), '{\n  "theme": "dark",\n  "pageSize": 20\n}\n');
+  await writeFile(path.join(dir, 'data', 'notes.db'), Buffer.from([0, 1, 2, 3]));
+  return dir;
+}
+
+
+// ---- Widgets tubs offer (tub.yaml), their data, and the owner's grids ----------
+const WIDGETS: Record<string, { widgets: { id: string; title: string; kind: string; every: number; size: { w: number; h: number }; show: string[] }[]; pages: { id: string; title: string; widgets: string[] }[] }> = {
+  notes: {
+    widgets: [
+      { id: 'words', title: 'Words written', kind: 'number', every: 30, size: { w: 3, h: 2 }, show: ['glance', 'overview'] },
+      { id: 'sync', title: 'Sync', kind: 'status', every: 30, size: { w: 3, h: 2 }, show: ['overview'] },
+      { id: 'storage', title: 'Attachments', kind: 'meter', every: 60, size: { w: 3, h: 2 }, show: ['glance'] },
+      { id: 'drafts', title: 'Drafts', kind: 'list', every: 30, size: { w: 6, h: 3 }, show: ['glance'] },
+      { id: 'pace', title: 'Words per day', kind: 'chart', every: 300, size: { w: 6, h: 3 }, show: [] },
+      { id: 'help', title: 'Handy links', kind: 'links', every: 3600, size: { w: 4, h: 2 }, show: [] },
+      { id: 'backlinks', title: 'Backlinks', kind: 'number', every: 30, size: { w: 3, h: 2 }, show: [] },
+    ],
+    pages: [{ id: 'writing', title: 'Writing', widgets: ['words', 'pace', 'drafts', 'help', 'backlinks'] }],
+  },
+  flashdeck: {
+    widgets: [{ id: 'due', title: 'Cards due', kind: 'number', every: 30, size: { w: 3, h: 2 }, show: ['overview'] }],
+    pages: [],
+  },
+};
+const WIDGET_DATA: Record<string, unknown> = {
+  'notes/words': { kind: 'number', value: 48210, unit: 'words', change: 1204, label: 'Across 312 notes' },
+  'notes/sync': { kind: 'status', state: 'Synced', detail: 'Last sync 2 minutes ago, 3 devices', tone: 'ok' },
+  'notes/storage': { kind: 'meter', value: 3.2, max: 10, unit: 'GB', label: 'Images and files in notes' },
+  'notes/drafts': { kind: 'list', items: [
+    { title: 'Spring garden plan', detail: 'Edited 20 minutes ago', value: '1,840 words', url: 'https://notes.example/d/1' },
+    { title: 'Letter to the council', detail: 'Edited yesterday', value: '620 words', tone: 'warn' },
+    { title: 'Trip notes: Kyoto', detail: 'Edited 3 days ago', value: '4,112 words' },
+    { title: 'Reading list', detail: 'Edited last week', value: '310 words' },
+  ] },
+  'notes/pace': { kind: 'chart', points: [820, 1240, 400, 1900, 2210, 1500, 980, 1320, 2650, 1780, 1204, 1610, 2020, 1890], unit: 'words', label: 'The last two weeks' },
+  'notes/help': { kind: 'links', links: [{ title: 'Writing guide', url: 'https://notes.example/guide' }, { title: 'Keyboard shortcuts', url: 'https://notes.example/keys' }, { title: 'Export everything', url: 'https://notes.example/export' }] },
+  'flashdeck/due': { kind: 'number', value: 37, unit: 'cards', tone: 'warn', label: '12 overdue since yesterday' },
+};
+/** Layouts per mock mode, so screens taken side by side don't share one. */
+const layouts = new Map<string, unknown>();
+
+/**
+ * `web` serves another copy of the dashboard's files, `host` listens beyond
+ * this machine, and `extra` answers a request first when it returns true (the
+ * wording tub uses all three).
+ */
+export interface MockOptions {
+  web?: string;
+  host?: string;
+  extra?: (req: http.IncomingMessage, res: http.ServerResponse, url: URL) => Promise<boolean> | boolean;
+}
+
+export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url: string; close: () => Promise<void> }> {
+  const web = await WebAssets.load(opts.web ?? WEB);
+  // The beta build's files (blue marks, the page tagged beta), for the beta screens.
+  const webBeta = await WebAssets.load(opts.web ?? WEB, { beta: true });
+  const files = await fixture();
+  const all = tubs();
+  const providers = {
+    default: 'sherlock',
+    providers: [
+      { id: 'sherlock', enabled: true, detail: 'https://auth.shebang.pro/auth/v1', env: [], guide: '' },
+      { id: 'clerk', enabled: true, detail: 'a new Clerk application for each tub', shared: false, env: [], guide: '' },
+      { id: 'custom', enabled: true, detail: 'built into each tub', env: [], guide: '' },
+    ],
+    usedBy: { clerk: ['flashdeck'], custom: ['notes'] },
+  };
+  const activity = [
+    { id: 4, at: ago(60_000), actor: 'agent', agent: 'claude@braven-agents', summary: 'Exported notes', tub: 'notes', ok: true, ms: 2_210 },
+    { id: 3, at: ago(120_000), actor: 'agent', summary: 'Deployed flashdeck', tub: 'flashdeck', ok: true, ms: 48_211 },
+    { id: 2, at: ago(3_600_000), actor: 'owner', summary: 'Gave chiambucket-archive another address', tub: 'chiambucket-archive', ok: false, error: 'that address is taken', ms: 310 },
+    { id: 1, at: ago(86_000_000), actor: 'owner', summary: 'Created the owner account', ok: true, ms: 95 },
+  ];
+  /** The Shebang services agreement, per state: not answered on a first run, declined in no-services. */
+  const agreed: Record<string, boolean | undefined> = { fresh: undefined, 'no-services': false, 'web-lan': false };
+  const consent = (mode: string) => (mode in agreed ? agreed[mode] : true);
+  /** tubs.dev switched on or off on this page, per state; forgotten on every page load. */
+  const relayNow = new Map<string, boolean>();
+  /** Tubs switched on or off the mesh on this page, forgotten on every page load. */
+  const meshOn = new Map<string, boolean>();
+  /** The dashboard at <name>.tubs.dev as a second address, switched on, until the page is opened again. */
+  const relayDash = new Map<string, boolean>();
+  /** The mesh switch for every tub, per state, until the page is opened again. */
+  const meshAll = new Map<string, boolean>();
+  const meshStatus = (mode: string) => {
+    const on = meshAll.get(mode) ?? (mode !== 'mesh-off' && consent(mode) === true && !fresh(mode) && !isPublic(mode));
+    const running = mode === 'mesh-sync';
+    return { on, sync: { running, done: running ? 2 : 0, total: running ? 5 : 0, ...(running ? { current: 'jellyfin' } : {}), errors: running ? {} : on && mode === '' ? { 'old-blog': 'its web service sets network_mode: host, so it can\'t share a mesh sidecar' } : {} } };
+  };
+  const core = [
+    { id: 'tubd', kind: 'tubd', label: 'The tubs daemon: dashboard, API and every tub', image: 'ghcr.io/new-kringster/tubd:0.25.0', state: 'running', status: 'Up 3 days' },
+    { id: 'tubd-edge-cb17af', kind: 'cloudflared', label: 'Cloudflare Tunnel connector: your own domain', image: 'cloudflare/cloudflared:2025.11.1', state: 'running', status: 'Up 3 days' },
+    { id: 'tubd-edge-relay-tub', kind: 'frpc', label: 'tubs.dev relay connector', image: 'fatedier/frpc:v0.72.0', state: 'running', status: 'Up 5 hours' },
+  ];
+  const server = http.createServer(async (req, res) => {
+    const u = new URL(req.url ?? '/', 'http://mock');
+    const mode = /(?:^|;\s*)mock=([a-z-]+)/.exec(req.headers.cookie ?? '')?.[1] ?? '';
+    const json = (code: number, body: unknown) => {
+      res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+      res.end(JSON.stringify(body));
+    };
+    const body = async () => {
+      let t = '';
+      for await (const c of req) t += c;
+      return t ? (JSON.parse(t) as Record<string, unknown>) : {};
+    };
+    const p = u.pathname;
+    if (opts.extra && (await opts.extra(req, res, u))) return;
+    if (p === '/embed/signin') {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      return res.end(fakeEmbed(u.searchParams));
+    }
+    if (!p.startsWith('/v1/')) {
+      // Each page load starts over.
+      if (req.method === 'GET' && p === '/') (relayNow.delete(mode), relayDash.delete(mode), meshOn.clear(), meshAll.delete(mode), analyticsMode.delete(mode), analyticsOff.delete(mode));
+      if (req.method === 'GET' && (mode.endsWith('beta') ? webBeta : web).serve(p, res)) return;
+      res.writeHead(404);
+      return res.end();
+    }
+    try {
+      if (mode === 'slow' && ['/v1/tubs', '/v1/core', '/v1/services/usage', '/v1/tunnel', '/v1/mesh'].includes(p)) await new Promise((r) => setTimeout(r, 20_000));
+      // Behind an HTTPS proxy (the wording tub on the tailnet) the frame must be HTTPS too, or the browser blocks it.
+      if (p === '/v1/setup') return json(200, { needed: mode === 'setup', methods: { password: true, sherlock: true }, shebang: true, embed: `${req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${req.headers.host}`, ...(mode === 'setup' ? {} : { name: 'tub' }) });
+      if (p === '/v1/owner/shebang/embed') {
+        if (mode === 'signin-embed-down') {
+          res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', 'x-tubd-status': '502' });
+          return res.end('sherlock did not answer: fetch failed');
+        }
+        res.writeHead(302, { location: `/embed/signin?${u.searchParams}` });
+        return res.end();
+      }
+      if (p === '/v1/recovery') return json(200, { expiresAt: new Date(Date.now() + 15 * 60_000).toISOString() });
+      if (p === '/v1/recovery/finish') return json(403, { error: 'wrong code' });
+      if (mode === 'setup' || mode === 'signin' || mode === 'signin-beta' || mode === 'signin-embed-down') return json(401, { error: 'sign in first' });
+      if (p === '/v1/session') return json(200, { kind: 'owner', username: 'braven', methods: { password: true, sherlock: true } });
+      if (p === '/v1/instance' && req.method === 'PUT') {
+        const b = await body();
+        if (b.name === 'www') return json(409, { error: 'www is reserved; choose another name' });
+        if (typeof b.mobileConnect === 'boolean') {
+          relayDash.set(mode, b.mobileConnect);
+          return json(200, b.mobileConnect ? { on: true, host: 'm-3f2a9c1e0b4d4e8a9c7b1234567890ab.tubs.dev', state: 'connecting' } : { on: false, state: 'off' });
+        }
+        if (typeof b.mesh === 'boolean') {
+          meshAll.set(mode, b.mesh);
+          return json(200, { on: b.mesh, sync: { running: false, done: 5, total: 5, errors: {} } });
+        }
+        return json(200, { ...dashAddr(mode), ...(typeof b.name === 'string' ? { name: b.name } : {}), ...(typeof b.dashboardPublic === 'boolean' ? { public: b.dashboardPublic } : {}) });
+      }
+      if (p === '/v1/instance') {
+        const a = consent(mode);
+        const d = dashAddr(mode);
+        const name = fresh(mode) ? 'sunny-tubs' : d.name;
+        return json(200, { version: 'mock', name, named: !fresh(mode), dashboard: { ...d, name }, hostAddress: '192.168.1.5', portRange: [20000, 20999], onboarded: !fresh(mode), services: a === undefined ? {} : { agreed: a }, mesh: meshStatus(mode) });
+      }
+      if (p === '/v1/core') return json(200, fresh(mode) || mode === 'empty' ? [] : core);
+      const coreLog = /^\/v1\/core\/([^/]+)\/logs$/.exec(p);
+      if (coreLog) {
+        res.writeHead(200, { 'content-type': 'text/plain' });
+        return res.end('2026-11-27T09:12:01Z INF Starting tunnel tunnelID=cb17af\n2026-11-27T09:12:02Z INF Registered tunnel connection connIndex=0 location=sin07 protocol=quic\n2026-11-27T09:12:02Z INF Registered tunnel connection connIndex=1 location=sin12 protocol=quic\n');
+      }
+      const machineDisks = () => mode === 'no-disks' ? { kind: 'folder', reason: "tubd can't see mounts the host makes under the tubs folder: its bind mount needs propagation: rslave (see compose.yaml)", on: true } : { kind: mode === 'btrfs' ? 'btrfs' : 'sparse', on: true };
+      if (p === '/v1/disks') return json(200, machineDisks());
+      if (p === '/v1/mobile') return json(200, relayDash.get(mode) ? { on: true, host: 'm-3f2a9c1e0b4d4e8a9c7b1234567890ab.tubs.dev', state: 'healthy' } : { on: false, state: 'off' });
+      if (p === '/v1/stats') {
+        // Two hours of a quiet machine with a busy spell (a jellyfin transcode) forty minutes ago.
+        const now = Date.now();
+        const n = 240;
+        const at = Array.from({ length: n }, (_, i) => now - (n - 1 - i) * 30_000);
+        const cpuPercent = at.map((_, i) => Math.round((6 + 3 * Math.sin(i / 7) + 2 * Math.sin(i / 2.3) + (i > 140 && i < 165 ? 38 * Math.sin(((i - 140) / 25) * Math.PI) : 0)) * 10) / 10);
+        const memoryPercent = at.map((_, i) => Math.round((52 + 4 * Math.sin(i / 40) + (i > 140 && i < 170 ? 9 : 0) + (i > 200 ? 3 : 0)) * 10) / 10);
+        return json(200, { machine: { cpus: 24, cpuPercent: 7.5, load: [1.2, 1.1, 0.9], memory: { totalBytes: 24e9, availableBytes: 10e9 }, disk: { totalBytes: 2e11, freeBytes: 6e10 }, uptimeSeconds: 900_000 }, history: { at, cpuPercent, memoryPercent }, tubs: [
+          { name: 'flashdeck', containers: 2, cpuPercent: 61, memoryBytes: 905 * 1024 ** 2, diskBytes: 4e8 },
+          { name: 'jellyfin', containers: 1, cpuPercent: 140, memoryBytes: 1.4 * 1024 ** 3, diskBytes: 9e9 },
+          { name: 'notes', containers: 2, cpuPercent: 0.4, memoryBytes: 180 * 1024 ** 2, diskBytes: 6e7 },
+        ], docker: [{ type: 'Images', bytes: 22e9, reclaimableBytes: 9e9 }, { type: 'Containers', bytes: 4e8, reclaimableBytes: 0 }, { type: 'Local Volumes', bytes: 6e9, reclaimableBytes: 1e9 }, { type: 'Build Cache', bytes: 3e9, reclaimableBytes: 3e9 }] });
+      }
+      if (p === '/v1/groups') return json(200, [{ name: 'Media', tubs: ['jellyfin', 'radarr', 'sonarr'] }]);
+      if (p === '/v1/services/usage' && isPublic(mode)) return json(403, { error: 'Shebang services are in beta: enter your access code in Settings > Shebang services' });
+      if (p === '/v1/services/usage') {
+        return json(200, { tier: 'free', unlimited: false, source: 'tubd', items: [
+          { id: 'mesh', label: 'Mesh machines', used: 7, limit: 100, note: 'A safety cap on every account' },
+          { id: 'relay-addresses', label: 'tubs.dev addresses', used: 238, limit: 300, local: true, note: 'Across up to 10 instances' },
+          { id: 'relay-ports', label: 'tubs.dev ports', used: 2, limit: 2, local: true, note: 'TCP and UDP ports on edge.tubs.dev' },
+          { id: 'apps', label: 'Apps', used: 4, limit: 50, note: 'Tubs using MQTT, TURN or webhooks' },
+          { id: 'relay-speed', label: 'Relay speed', note: '10 Mbit/s per tubs.dev address' },
+          { id: 'mesh-relay', label: 'Mesh relay speed', note: "10 Mbit/s per machine, only when it can't connect directly" },
+          { id: 'turn', label: 'TURN', note: '3 relayed sessions per app at once, 500 kbit/s each' },
+          { id: 'mqtt', label: 'MQTT', note: 'No traffic limit; 1,000 logins per app' },
+        ] });
+      }
+      // Agents: one waiting in agent-wait, two signed in unless it is a first run.
+      if (p === '/v1/agent-login/pending') {
+        return json(200, mode === 'agent-wait' ? [{ userCode: 'KTRW-7XQM', name: 'claude@braven-agents', url: 'https://tub.ocrelo.com', createdAt: ago(40_000), expiresAt: new Date(Date.now() + 560_000).toISOString() }] : []);
+      }
+      if (p === '/v1/agents' && req.method === 'GET') {
+        return json(200, mode === 'fresh' ? [] : [
+          { id: 'a1b2c3d4', name: 'claude@braven-agents', prefix: 'tubs_Qm3xA', createdAt: ago(3 * 86_400_000), lastUsedAt: ago(60_000) },
+          { id: 'e5f6a7b8', name: 'codex@macbook', prefix: 'tubs_9fKe2', createdAt: ago(9 * 86_400_000), lastUsedAt: ago(2 * 86_400_000) },
+        ]);
+      }
+      if (p === '/v1/services/consent') {
+        const b = await body();
+        agreed[mode || 'all'] = b.agreed === true;
+        return json(200, { agreed: b.agreed === true });
+      }
+      if (p === '/v1/mesh') {
+        if (consent(mode) !== true) return json(409, { error: 'tubs mesh is a Shebang service' });
+        return json(200, { loginServer: 'https://mesh.shebang.pro', limit: 100, relay: { capKbps: 10000 }, nodes: [
+          { id: '7', name: 'notes-tub', hostname: 'notes-tub', addresses: ['100.64.0.7'], online: true, tub: 'notes' },
+          { id: '9', name: 'chat-homelab', hostname: 'chat-homelab', addresses: ['100.64.0.9'], online: false },
+        ] });
+      }
+      if (p === '/v1/activity') return json(200, activity.filter((r) => r.id > Number(u.searchParams.get('after') || 0)));
+      // tubs.dev taken away (choosing a domain of one's own, or its switch) or added back, until the page is opened again.
+      if (p === '/v1/tunnel' && req.method === 'DELETE') {
+        if (u.searchParams.get('domain') === 'tubs.dev') relayNow.set(mode, false);
+        return json(200, { ok: true });
+      }
+      if (p === '/v1/tunnel') {
+        const on = relayNow.get(mode);
+        const shown = mode === 'web-relay' && on === false ? 'web-own' : mode === 'web-extra' && on ? 'web-extra-on' : mode;
+        return json(200, tunnel(shown, consent(mode) === true, relayDash.get(mode) ?? false));
+      }
+      if (p === '/v1/tunnel/relay' && req.method === 'GET') {
+        return json(200, mode === 'web-taken' ? { name: 'sunny-tubs', hostname: 'sunny-tubs.tubs.dev', available: false, reason: 'taken', message: 'sunny-tubs.tubs.dev is taken. Choose another name.' } : { name: 'sunny-tubs', hostname: 'sunny-tubs.tubs.dev', available: true });
+      }
+      if (p === '/v1/tunnel/relay') {
+        relayNow.set(mode, true);
+        return json(200, tunnel('web-relay', true));
+      }
+      if (p === '/v1/instance/suggestion') return json(200, { name: 'breezy-tubs' });
+      if (p === '/v1/auth-providers') {
+        if (req.method === 'PUT') {
+          const b = await body();
+          providers.default = String(b.default ?? providers.default);
+          if (Array.isArray(b.enabled)) for (const x of providers.providers) x.enabled = b.enabled.includes(x.id);
+        }
+        // Sherlock is one of the Shebang services: blocked without the agreement.
+        const blocked = !consent(mode);
+        const list = providers.providers.map((x) => (x.id === 'sherlock' && blocked ? { ...x, enabled: false, blocked: true } : x));
+        const on = list.filter((x) => x.enabled).map((x) => x.id);
+        return json(200, { ...providers, providers: list, default: on.includes(providers.default) ? providers.default : on[0] });
+      }
+      if (p === '/v1/services') return json(200, { connected: mode !== 'fresh' && mode !== 'web-account', email: 'braven@example.com', tier: 'free', access: isPublic(mode) ? 'public' : 'beta', url: 'https://services.shebang.pro', services: [], appEnv: [] });
+      // The access code: GOOD-CODE-1234 lets the account in (for this answer only); anything else is wrong.
+      if (p === '/v1/services/access-code' && req.method === 'POST') {
+        const b = await body();
+        if (String(b.code).toUpperCase().replace(/[^A-Z0-9]/g, '') !== 'GOODCODE1234') return json(400, { error: 'shebang services: that access code is not valid, or has been used up' });
+        return json(200, { connected: true, email: 'braven@example.com', tier: 'free', access: 'beta', url: 'https://services.shebang.pro', services: [], appEnv: [] });
+      }
+      if (p === '/v1/api-key') return json(200, { key: 'tubd_mock_key' });
+      if (p === '/v1/github' || p.startsWith('/v1/github/connect')) {
+        if (mode === 'github-wait' || (p === '/v1/github/connect' && req.method === 'POST')) {
+          return json(200, { connected: false, device: true, pending: { userCode: 'WDJB-MJHT', verificationUri: 'https://github.com/login/device', expiresAt: new Date(Date.now() + 900_000).toISOString() } });
+        }
+        const off = ['fresh', 'empty', 'no-github'].includes(mode);
+        return json(200, off ? { connected: false, device: true } : { connected: true, login: 'braven', via: 'device', device: true });
+      }
+      if (p === '/v1/github/repos' && req.method === 'GET') {
+        return json(200, ['notes', 'beadreader', 'flashdeck', 'chiambucket', 'stackchan-lidar'].map((n, i) => ({ fullName: `braven/${n}`, private: i !== 3, defaultBranch: 'main', htmlUrl: `https://github.com/braven/${n}` })));
+      }
+      if (p === '/v1/snapshots/defaults') return json(200, { maxCount: 10, maxBytes: 2 * 1024 ** 3, everyHours: 24 });
+      if (p === '/v1/icons') return json(200, { library: 'lucide', names: (await readdir(ICONS)).filter((f) => f.endsWith('.svg')).map((f) => f.slice(0, -4)) });
+      const ic = /^\/v1\/icons\/([a-z0-9-]+)\.svg$/.exec(p);
+      if (ic) {
+        res.writeHead(200, { 'content-type': 'image/svg+xml' });
+        return res.end(await readFile(path.join(ICONS, `${ic[1]}.svg`)));
+      }
+      if (p === '/v1/widgets') return json(200, mode === 'fresh' || mode === 'empty' ? [] : Object.entries(WIDGETS).map(([tub, w]) => ({ tub, ...w })));
+      if (p.startsWith('/v1/layouts/')) {
+        const key = `${mode}:${decodeURIComponent(p.slice('/v1/layouts/'.length))}`;
+        if (req.method === 'PUT') return json(200, (layouts.set(key, await body()), layouts.get(key)));
+        if (req.method === 'DELETE') return json(200, (layouts.delete(key), null));
+        // A customized Overview: the Tubs panel wide, a tub's widgets beside it, mesh and Shebang services off.
+        if (mode === 'grid-custom' && key.endsWith(':overview')) return json(200, { items: [{ id: 'tubs', w: 8, h: 2 }, { id: 'flashdeck/due', w: 4, h: 2 }, { id: 'notes/words', w: 4, h: 2 }, { id: 'notes/sync', w: 4, h: 2 }, { id: 'web', w: 4, h: 2 }, { id: 'activity', w: 12, h: 3 }], seen: ['notes/words', 'notes/sync', 'flashdeck/due'] });
+        return json(200, layouts.get(key) ?? null);
+      }
+      if (p === '/v1/tubs') return json(200, mode === 'fresh' || mode === 'empty' ? [] : Object.values(all));
+      if (p === '/v1/analytics') {
+        if (req.method === 'PUT') analyticsMode.set(mode, String((await body()).mode));
+        const am = anModeOf(mode);
+        const list = mode === 'fresh' || mode === 'empty' ? [] : Object.values(all);
+        return json(200, {
+          mode: am,
+          shebang: mode === 'analytics-down' || isPublic(mode) ? { available: false, reason: 'Shebang services are in beta: enter your access code in Settings > Shebang services' } : { available: true },
+          tag: '<script defer src="/_shebang/analytics.js"></script>',
+          tubs: list.map((t) => {
+            const r = analyticsReport(t as { name: unknown; publics?: { addresses: string[] }[] }, '24h', mode) as { off: boolean; source: string | null; totals?: { visitors: number; pageviews: number }; live?: { visitors: number } };
+            const hostnames = ((t.publics ?? []) as { addresses: string[] }[]).flatMap((x) => x.addresses);
+            return { name: t.name, hostnames, off: r.off, ...(r.source && r.totals ? { visitors24h: r.totals.visitors, pageviews24h: r.totals.pageviews, live: r.live?.visitors ?? 0 } : {}) };
+          }),
+        });
+      }
+      const t = /^\/v1\/tubs\/([^/]+)(?:\/(.+))?$/.exec(p);
+      if (t) {
+        const tub = all[decodeURIComponent(t[1]!)];
+        if (!tub) return json(404, { error: `no tub named ${t[1]}` });
+        const rest = t[2];
+        if (!rest) return json(200, tub);
+        if (rest === 'widgets') return json(200, WIDGETS[String(tub.name)] ?? { widgets: [], pages: [] });
+        const wd = /^widgets\/([a-z0-9-]+)$/.exec(rest);
+        if (wd) {
+          const key = `${String(tub.name)}/${wd[1]}`;
+          const decl = WIDGETS[String(tub.name)]?.widgets.find((x) => x.id === wd[1]);
+          if (!decl) return json(404, { error: `${String(tub.name)} has no widget ${wd[1]}` });
+          const value = WIDGET_DATA[key];
+          return json(200, value ? { kind: decl.kind, value, at: new Date().toISOString() } : { kind: decl.kind, error: 'web answered /tubs/backlinks.json with HTTP 404', at: new Date().toISOString() });
+        }
+        if (rest === 'files') return json(200, await listDir(files, u.searchParams.get('path') ?? ''));
+        if (rest === 'boot') return json(200, bootLog(tub));
+        if (rest === 'analytics' && req.method === 'PUT') {
+          const off = (await body()).off === true;
+          const set = anOffOf(mode);
+          if (off) set.add(String(tub.name));
+          else set.delete(String(tub.name));
+          return json(200, { name: tub.name, off });
+        }
+        if (rest === 'analytics') return json(200, analyticsReport(tub as { name: unknown; publics?: { addresses: string[] }[] }, u.searchParams.get('range') ?? '7d', mode));
+        if (rest === 'disk') {
+          const b = req.method === 'PUT' ? await body() : {};
+          const has = b.disk === false ? false : b.disk === true || (tub.disk !== undefined && mode !== 'no-disks');
+          const kind = !has ? 'folder' : mode === 'btrfs' ? 'btrfs' : 'sparse';
+          const max = typeof b.maxBytes === 'string' ? Number.parseFloat(b.maxBytes) * 1024 ** 3 : 256 * 1024 ** 3;
+          return json(200, kind === 'sparse' ? { kind, usedBytes: 1.84 * 1024 ** 3, allocatedBytes: 1.9 * 1024 ** 3, sizeBytes: max * 0.985, maxBytes: max, mounted: true, machine: machineDisks() } : { kind, usedBytes: 1.84 * 1024 ** 3, machine: machineDisks() });
+        }
+        if (rest === 'limits') {
+          const l = (req.method === 'PUT' ? await body() : (tub.limits as Record<string, unknown> | undefined)) ?? { mode: 'off' };
+          const supported = mode !== 'no-limits';
+          const usage = tub.name === 'flashdeck' ? { cpuPercent: 61, memoryBytes: 905 * 1024 ** 2, pids: 187, memoryHighEvents: 14, memoryMaxEvents: 0, oomKills: 0, cpuThrottled: 3200 } : tub.name === 'jellyfin' ? { cpuPercent: 140, memoryBytes: 1.4 * 1024 ** 3, pids: 61, memoryHighEvents: 0, memoryMaxEvents: 0, oomKills: 0, cpuThrottled: 0 } : { cpuPercent: 0.4, memoryBytes: 180 * 1024 ** 2 };
+          return json(200, { ...l, supported, ...(supported ? {} : { reason: "limits need Docker's systemd cgroup driver; this Docker uses cgroupfs (on Docker Desktop, not yet supported)" }), inSlice: l.mode !== 'off', machine: { cpus: 24, memoryBytes: 24 * 1024 ** 3 }, usage, ...(req.method === 'PUT' ? { restarted: false } : {}) });
+        }
+        if (rest === 'terminal') return json(200, mode === 'term-fail' ? { ok: false, reason: "There is no shell (/bin/sh) in web's image, so it can't open a terminal. Its output is in the boot log and Logs." } : { ok: true });
+        if (rest === 'organize') {
+          const b = await body();
+          return json(200, { ...tub, ...(Array.isArray(b.tags) ? { tags: b.tags } : {}), ...(b.group !== undefined ? { group: b.group ?? undefined } : {}) });
+        }
+        if (rest === 'history') return json(200, history(String(tub.name)));
+        if (rest === 'snapshots') return json(200, snapshots(String(tub.name)));
+        // tubs mesh: notes is on it (online); the others are off until switched on on this page.
+        if (rest === 'mesh' && req.method === 'PUT') {
+          const b = await body();
+          meshOn.set(String(tub.name), b.on === true);
+          return json(200, { ...tub, mesh: b.on === true ? `${tub.name}-tub` : undefined });
+        }
+        if (rest === 'mesh') {
+          if (!meshStatus(mode).on && !meshOn.get(String(tub.name))) return json(200, { on: false });
+          if (mode === 'mesh-sync' && tub.name === 'flashdeck') return json(200, { on: true, hostname: 'flashdeck-tub', address: 'flashdeck-tub.tubs.internal', online: false, error: 'not on the mesh yet: its sidecar has not joined' });
+          const on = meshOn.get(String(tub.name)) ?? tub.name === 'notes';
+          return json(200, on ? { on: true, hostname: `${tub.name}-tub`, address: `${tub.name}-tub.tubs.internal`, addresses: ['100.64.0.7', 'fd7a:115c:a1e0::7'], online: true } : { on: false });
+        }
+        if (rest === 'file' && req.method === 'PUT') {
+          const b = await body();
+          return json(200, await writeText(files, u.searchParams.get('path') ?? '', String(b.text), b.mtime as string | undefined));
+        }
+        if (rest === 'file') return json(200, await readText(files, u.searchParams.get('path') ?? ''));
+        if (rest === 'logs') {
+          res.writeHead(200, { 'content-type': 'text/plain' });
+          return res.end('web-1  | listening on :3000\nweb-1  | GET / 200 4ms\n');
+        }
+        return json(200, tub);
+      }
+      if (req.method !== 'GET') return json(200, {});
+      return json(404, { error: `the mock has no ${p}` });
+    } catch (err) {
+      return json((err as { status?: number }).status ?? 500, { error: (err as Error).message });
+    }
+  });
+  // The console: a pretend shell that knows a few commands.
+  server.on('upgrade', (req, socket, head) => {
+    const mode = /(?:^|;\s*)mock=([a-z-]+)/.exec(req.headers.cookie ?? '')?.[1] ?? '';
+    const u = new URL(req.url ?? '/', 'http://mock');
+    const m = /^\/v1\/tubs\/([^/]+)\/terminal$/.exec(u.pathname);
+    if (!m) return refuseUpgrade(socket, 404, 'not found');
+    if (mode === 'term-fail') return refuseUpgrade(socket, 409, "this service's image has no shell (/bin/sh), so it can't open a terminal");
+    const ws = acceptWebSocket(req, socket, head);
+    if (!ws) return;
+    const svc = u.searchParams.get('service') ?? 'web';
+    const prompt = `\x1b[1;32mroot@${svc}\x1b[0m:\x1b[1;34m/app\x1b[0m# `;
+    const out = (t: string) => ws.send(Buffer.from(t));
+    out(prompt);
+    let line = '';
+    const answers: Record<string, string> = {
+      'ls -la': ['total 48', 'drwxr-xr-x 1 node node 4096 Nov 27 09:12 \x1b[1;34m.\x1b[0m', 'drwxr-xr-x 1 root root 4096 Nov 27 09:12 \x1b[1;34m..\x1b[0m', '-rw-r--r-- 1 node node  412 Nov 20 10:00 package.json', 'drwxr-xr-x 3 node node 4096 Nov 20 10:00 \x1b[1;34mdist\x1b[0m', 'drwxr-xr-x 2 node node 4096 Nov 27 09:12 \x1b[1;34mdata\x1b[0m', '-rw-r--r-- 1 node node 1180 Nov 20 10:00 server.js'].join('\r\n'),
+      ls: 'package.json  \x1b[1;34mdist\x1b[0m  \x1b[1;34mdata\x1b[0m  server.js',
+      'uname -a': 'Linux 6e3213d3bd4e 6.14.0-37-generic #37 SMP x86_64 GNU/Linux',
+      'node -v': 'v22.23.2',
+    };
+    ws.onMessage = (data, text) => {
+      if (text) return;
+      for (const ch of data.toString()) {
+        if (ch === '\r') {
+          const cmd = line.trim();
+          line = '';
+          if (cmd === 'exit') {
+            out('\r\nexit\r\n');
+            ws.send(JSON.stringify({ type: 'exit', code: 0 }));
+            return ws.close();
+          }
+          out(`\r\n${cmd ? (answers[cmd] ?? `sh: ${cmd.split(' ')[0]}: not found`) + '\r\n' : ''}${prompt}`);
+        } else if (ch === '\x7f') {
+          if (line) (line = line.slice(0, -1), out('\b \b'));
+        } else {
+          line += ch;
+          out(ch);
+        }
+      }
+    };
+  });
+  await new Promise<void>((r) => server.listen(port, opts.host ?? '127.0.0.1', r));
+  return {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    close: () => new Promise((r) => server.close(() => r())),
+  };
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const { url } = await startMock(Number(process.env.PORT ?? 7099));
+  console.log(`mock tubd at ${url} (set the mock cookie to setup, signin, fresh or connecting)`);
+}
+
+/** A stand-in for sherlock's embedded sign-in: its layout in the theme it was given, and the messages the real one sends. */
+function fakeEmbed(q: URLSearchParams): string {
+  const t = (k: string, d: string) => (q.get(k) ?? d).replace(/[<>"]/g, '');
+  const mode = q.get('mode');
+  return `<!doctype html><meta charset="utf-8"><style>
+  html,body{margin:0;background:${t('bg', 'transparent')};color:${t('text', '#f7f3f1')};font:15px/1.5 Archivo,system-ui,sans-serif;color-scheme:dark}
+  form{display:grid;gap:10px;padding:2px}
+  .btn{display:flex;align-items:center;justify-content:center;gap:9px;height:44px;border:0;border-radius:999px;background:${t('accent', '#fff')};color:${t('accentText', '#111')};font:650 15px Archivo,system-ui;cursor:pointer}
+  .btn i{width:18px;height:18px;border-radius:5px;background:#ec3013;display:inline-block}
+  label{font-size:13px;font-weight:650;color:${t('label', '#f7f3f1')}} input{height:40px;border-radius:${t('fieldRadius', '8')}px;border:1px solid rgba(255,255,255,.2);background:${t('field', '#0f0d0d')};color:inherit;padding:0 12px;font:inherit}
+  .row{display:flex;gap:8px}.row .alt{flex:1;height:40px;border-radius:999px;border:1px solid rgba(255,255,255,.2);background:transparent;color:inherit;font:600 13.5px Archivo,system-ui}
+  .muted{color:${t('muted', '#c6bebb')};font-size:13px;text-align:center}.foot{display:flex;justify-content:center;gap:6px;align-items:center;margin-top:8px;color:${t('muted', '#c6bebb')};font-size:12px}
+  .foot i{width:12px;height:12px;border-radius:3px;background:#ec3013;display:inline-block}
+  </style><form><label>Email<input type="email" value="" placeholder="you@example.com"></label><label>Password<input type="password"></label>
+  <button class="btn" type="button"><i></i>${t('buttonText', 'Sign in with shebang!')}</button>
+  <p class="muted" style="margin:0">or <u>email me a code</u> · <u>forgot?</u></p>
+  <div class="row"><button class="alt" type="button">Google</button><button class="alt" type="button">GitHub</button></div>
+  <div class="foot"><i></i>sherlock</div></form>
+  <script>parent.postMessage({source:'sherlock',type:'ready'},'*');parent.postMessage({source:'sherlock',type:'resize',height:document.documentElement.scrollHeight},'*');${mode === 'never' ? '' : ''}</script>`;
+}

@@ -31,6 +31,7 @@ describe('connecting shebang services and provisioning apps', () => {
   let dir: string;
   let base: string;
   let server: http.Server;
+  let agreed = true;
   let auth: Auth;
   let session: string;
   const fake = fakeShebangServices();
@@ -45,7 +46,7 @@ describe('connecting shebang services and provisioning apps', () => {
     await services.init();
     server = http.createServer(
       createHandler({
-        store: {} as Store,
+        store: { servicesConsent: () => (agreed ? { agreed: true } : {}) } as unknown as Store,
         auth,
         web: await WebAssets.load(webDir),
         downloads: new Downloads(),
@@ -75,6 +76,14 @@ describe('connecting shebang services and provisioning apps', () => {
     return { back, browser };
   }
 
+  it('connecting needs the owner to have agreed to Shebang services', async () => {
+    agreed = false;
+    const r = await fetch(`${base}/v1/services/connect`, { method: 'POST', headers: ownerHeaders(), body: JSON.stringify({ origin: base }) });
+    assert.equal(r.status, 409);
+    assert.match(((await r.json()) as { error: string }).error, /agree to Shebang services/);
+    agreed = true;
+  });
+
   it('only the owner connects, and only back to the address they came to', async () => {
     const asKey = await fetch(`${base}/v1/services/connect`, { method: 'POST', headers: { authorization: `Bearer ${auth.apiKey}`, 'content-type': 'application/json' }, body: JSON.stringify({ origin: base }) });
     assert.equal(asKey.status, 403);
@@ -96,7 +105,7 @@ describe('connecting shebang services and provisioning apps', () => {
     assert.equal(services.connected, true);
 
     const st = (await (await fetch(`${base}/v1/services`, { headers: { authorization: `Bearer ${auth.apiKey}` } })).json()) as { connected: boolean; email: string; tier: string; services: { id: string; guide: string }[] };
-    assert.deepEqual([st.connected, st.email, st.tier], [true, 'owner@example.com', 'free']);
+    assert.deepEqual([st.connected, st.email, st.tier, (st as { access?: string }).access], [true, 'owner@example.com', 'free', 'beta']);
     assert.deepEqual(st.services.map((x) => x.id), ['mqtt', 'turn']);
   });
 
@@ -123,11 +132,42 @@ describe('connecting shebang services and provisioning apps', () => {
     assert.deepEqual(fake.state.deleted, ['chat@e6d385']);
   });
 
+  it('a public account enters an access code before its tubs get services', async () => {
+    fake.state.access = 'public';
+    const again = await connect();
+    await fetch(base + again.back.pathname + again.back.search, { redirect: 'manual', headers: { cookie: again.browser } });
+    assert.equal(services.connected, true);
+    assert.equal(services.beta, false);
+    const status = async () => (await (await fetch(`${base}/v1/services`, { headers: ownerHeaders() })).json()) as { access: string };
+    assert.equal((await status()).access, 'public');
+    await assert.rejects(services.provision('cam', ['turn'], false), /beta: enter your access code in Settings/);
+
+    const redeem = (code: string, headers: Record<string, string> = ownerHeaders()) => fetch(`${base}/v1/services/access-code`, { method: 'POST', headers, body: JSON.stringify({ code }) });
+    assert.equal((await redeem('GOOD-CODE-123', { authorization: `Bearer ${auth.apiKey}`, 'content-type': 'application/json' })).status, 403, 'the owner, not an agent');
+    const wrong = await redeem('nope');
+    assert.equal(wrong.status, 400);
+    assert.match(((await wrong.json()) as { error: string }).error, /not valid/);
+    assert.equal((await redeem('  ')).status, 400);
+    const ok = await redeem('good code 123');
+    assert.equal(ok.status, 200);
+    assert.equal(((await ok.json()) as { access: string }).access, 'beta');
+    assert.equal(services.beta, true);
+    assert.equal((await services.provision('cam', ['turn'], false)).created, true);
+
+    // Taken out of the beta later: the next refusal says so, and tubd remembers.
+    fake.state.access = 'public';
+    await assert.rejects(services.provision('cam2', ['turn'], false), /beta/);
+    assert.equal(services.beta, false);
+    fake.state.access = 'beta';
+    assert.equal((await status()).access, 'beta');
+    assert.equal(services.beta, true);
+  });
+
   it('disconnecting revokes the key; provisioning then asks to connect', async () => {
     const r = await fetch(`${base}/v1/services`, { method: 'DELETE', headers: ownerHeaders() });
     assert.equal(r.status, 200);
     assert.equal(services.connected, false);
-    assert.equal(fake.state.revoked.length, 1);
+    assert.equal(fake.state.revoked.length, 2);
     await assert.rejects(services.provision('chat', ['mqtt'], false), /connect shebang services in Settings/);
   });
 });

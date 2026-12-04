@@ -1,0 +1,168 @@
+// Code history, snapshots and following GitHub, against real Docker with a
+// stand-in for GitHub (repositories are bare repos on disk, cloned over
+// file://). Deploys a one-page nginx tub, publishes it to a new private
+// repo, deploys a developer's push, snapshots and restores its data,
+// reverts it, pushes an upload back to GitHub, checks deployment.yaml inside
+// the container and what a template export leaves out. Run: node test/github-docker.ts
+// (needs Docker, git, 7z and nginx:1.27-alpine; takes about a minute).
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { GitHub } from '../src/github.ts';
+import { setProjectPrefix } from '../src/override.ts';
+import { run } from '../src/run.ts';
+import { POLL_MS, TubStore } from '../src/store.ts';
+import { fakeGitHub } from './fakes.ts';
+
+const root = await mkdtemp(path.join(os.tmpdir(), 'tubd-github-docker-'));
+setProjectPrefix('tubdtest-');
+const fake = fakeGitHub(path.join(root, 'github'));
+await mkdir(path.join(root, 'github', 'braven'), { recursive: true });
+await mkdir(path.join(root, '.tubd'), { recursive: true });
+const gh = new GitHub(path.join(root, '.tubd'), { api: fake.api, web: fake.web, fetch: fake.fetchFn as typeof fetch });
+const store = new TubStore({ dir: root, hostAddress: 'localhost', portRange: [21900, 21949], github: gh });
+const step = (s: string) => console.log(`- ${s}`);
+const src = path.join(root, 'src');
+const work = path.join(root, 'work');
+const git = (...args: string[]) => run('git', ['-C', work, ...args], { env: { GIT_AUTHOR_NAME: 'dev', GIT_AUTHOR_EMAIL: 'dev@example.com', GIT_COMMITTER_NAME: 'dev', GIT_COMMITTER_EMAIL: 'dev@example.com' } });
+const page = async (port: number) => {
+  for (let i = 0; i < 50; i++) {
+    const text = await fetch(`http://localhost:${port}/`).then((r) => r.text(), () => '');
+    if (text) return text.trim();
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  return 'unreachable';
+};
+const zipOf = async (dir: string) => {
+  const zip = path.join(root, `upload-${Date.now()}.zip`);
+  await run('7z', ['a', '-tzip', '-bso0', '-bsp0', zip, '.'], { cwd: dir });
+  return zip;
+};
+const poll = () => store.pollSources(Date.now() + 2 * POLL_MS);
+const remoteFile = (file: string) => run('git', ['--git-dir', path.join(root, 'github', 'braven', 'site.git'), 'show', `main:${file}`]).then((t) => t.trim());
+
+try {
+  await store.init();
+  await gh.init();
+  await gh.useToken(fake.s.token);
+
+  step('deploying a tub from an upload');
+  await mkdir(path.join(src, 'site'), { recursive: true });
+  await mkdir(path.join(src, 'data'), { recursive: true });
+  await writeFile(path.join(src, 'tub.yaml'), 'name: ghsite\npublic: { service: web, port: 80 }\n');
+  await writeFile(
+    path.join(src, 'compose.yaml'),
+    'services:\n  web:\n    image: nginx:1.27-alpine\n    volumes:\n      - ./site:/usr/share/nginx/html:ro\n      - ./data:/data\n',
+  );
+  await writeFile(path.join(src, 'site', 'index.html'), 'v1\n');
+  await writeFile(path.join(src, 'data', 'count'), '1\n');
+  await writeFile(path.join(src, '.env'), 'SECRET=never-pushed\n');
+  const first = await store.deploy('ghsite', await zipOf(src), undefined, 'agent');
+  assert.equal(await page(first.port!), 'v1');
+  assert.deepEqual((await store.versions('ghsite')).versions.map((v) => v.message), ['Deployed an upload']);
+
+  step('deployment.yaml says where it runs, inside the container too; a move keeps the old place');
+  const inside = () => run('docker', ['compose', '-p', 'tubdtest-ghsite', 'exec', '-T', 'web', 'cat', '/run/tub/deployment.yaml'], { cwd: path.join(root, 'tubs', 'ghsite') });
+  assert.match(await inside(), new RegExp(`public_url: http://localhost:${first.port}`));
+  assert.ok(!(await store.versions('ghsite')).versions[0]!.files.includes('deployment.yaml'), 'never in the history');
+  await store.setExternal('ghsite', { url: 'https://site.example.org', via: 'Caddy' });
+  const moved = await store.deployment('ghsite');
+  assert.equal(moved.public_url, 'https://site.example.org');
+  assert.equal(moved.previous?.public_url, `http://localhost:${first.port}`);
+  assert.match(await inside(), /public_url: https:\/\/site\.example\.org/, 'the container was recreated with the new file');
+  await store.clearExternal('ghsite', 'https://site.example.org');
+
+  step('a template export is the code only');
+  const tpl = await store.export('ghsite', { template: true });
+  const listing = await run('7z', ['l', '-slt', tpl]);
+  const names = [...listing.matchAll(/^Path = (.+)$/gm)].map((m) => m[1]!).slice(1);
+  assert.ok(names.includes('tub.yaml') && names.includes('HOW-TO-RUN.md') && names.some((n) => n.startsWith('site')), names.join(', '));
+  for (const gone of ['.env', 'deployment.yaml', 'data', 'restore']) assert.ok(!names.some((n) => n === gone || n.startsWith(`${gone}/`)), `${gone} left out`);
+  await rm(tpl, { force: true });
+
+  step('publishing it to a new private repository, in a folder of it');
+  const repo = await gh.createRepo('site');
+  assert.equal(repo.private, true);
+  const set = await store.setSource('ghsite', { repo: 'braven/site', dir: 'apps/site' }, 'agent');
+  assert.match(set.published ?? '', /^[0-9a-f]{40}$/);
+  assert.equal(await remoteFile('apps/site/site/index.html'), 'v1');
+  const tree = await run('git', ['--git-dir', path.join(root, 'github', 'braven', 'site.git'), 'ls-tree', '-r', '--name-only', 'main']);
+  assert.ok(!/\.env|data\//.test(tree), `no secrets or data on GitHub: ${tree}`);
+  const author = await run('git', ['--git-dir', path.join(root, 'github', 'braven', 'site.git'), 'log', '-1', '--format=%an <%ae>', 'main']);
+  assert.equal(author.trim(), 'braven <42+braven@users.noreply.github.com>');
+
+  step('deploying a developer\'s push on the next check');
+  await run('git', ['clone', '-q', `file://${root}/github/braven/site.git`, work]);
+  await writeFile(path.join(work, 'apps', 'site', 'site', 'index.html'), 'v2\n');
+  await writeFile(path.join(work, 'README.md'), 'outside the tub\n');
+  await git('add', '-A');
+  await git('commit', '-q', '-m', 'Say v2');
+  await git('push', '-q', 'origin', 'main');
+  await poll();
+  assert.equal(await page(first.port!), 'v2');
+  let info = await store.get('ghsite');
+  assert.equal(info.source?.sha, (await git('rev-parse', 'HEAD')).trim());
+  assert.match((await store.versions('ghsite')).versions[0]!.message, /^Deployed braven\/site@[0-9a-f]{7}: Say v2$/);
+  await poll();
+  assert.equal((await store.versions('ghsite')).versions.length, 2, 'the same commit is not deployed twice');
+
+  step('a snapshot, then its data put back');
+  const snap = await store.snapshot('ghsite', { by: 'owner', note: 'before the experiment' });
+  assert.equal(snap.code, info.version);
+  await writeFile(path.join(root, 'tubs', 'ghsite', 'data', 'count'), '2\n');
+  await writeFile(path.join(root, 'tubs', 'ghsite', '.env'), 'SECRET=changed\n');
+  const restored = await store.restoreSnapshot('ghsite', snap.id, { by: 'owner' });
+  assert.ok(restored.safety, 'a snapshot of the data before the restore');
+  assert.equal(await readFile(path.join(root, 'tubs', 'ghsite', 'data', 'count'), 'utf8'), '1\n');
+  assert.equal(await readFile(path.join(root, 'tubs', 'ghsite', '.env'), 'utf8'), 'SECRET=never-pushed\n');
+  assert.equal(await page(first.port!), 'v2');
+
+  step('reverting to the first version');
+  const versions = (await store.versions('ghsite')).versions;
+  const reverted = await store.revert('ghsite', versions.at(-1)!.short, 'owner');
+  assert.ok(reverted.snapshot, 'a snapshot of the data first');
+  assert.equal(await page(first.port!), 'v1');
+  assert.match((await store.versions('ghsite')).versions[0]!.message, /^Reverted to [0-9a-f]{7} \(Deployed an upload\)$/);
+
+  step('an upload to a tub that follows GitHub is pushed there');
+  await writeFile(path.join(src, 'site', 'index.html'), 'v3\n');
+  const up = await store.deploy('ghsite', await zipOf(src), undefined, 'agent');
+  assert.match(up.pushed ?? '', /^[0-9a-f]{40}$/, JSON.stringify(up.warnings));
+  assert.equal(await remoteFile('apps/site/site/index.html'), 'v3');
+  assert.equal(await remoteFile('README.md'), 'outside the tub', 'the rest of the repository stays');
+  await poll();
+  assert.equal(await page(first.port!), 'v3', 'tubd does not redeploy its own push');
+
+  step('an upload never overwrites a push tubd has not deployed');
+  await git('pull', '-q', '--rebase', 'origin', 'main');
+  await writeFile(path.join(work, 'apps', 'site', 'site', 'index.html'), 'v4\n');
+  await git('commit', '-q', '-am', 'Say v4');
+  await git('push', '-q', 'origin', 'main');
+  await writeFile(path.join(src, 'site', 'index.html'), 'v5\n');
+  const blocked = await store.deploy('ghsite', await zipOf(src), undefined, 'agent');
+  assert.equal(blocked.pushed, undefined);
+  assert.match(blocked.warnings.map((w) => w.message).join(), /has commits on main that tubd has not deployed/);
+  assert.equal(await remoteFile('apps/site/site/index.html'), 'v4');
+  await poll();
+  assert.equal(await page(first.port!), 'v4');
+
+  step('a commit that is not a tub is remembered as failed, and the tub keeps running');
+  // (Without tub.yaml it would still deploy, as a plain compose project: take compose.yaml away instead.)
+  await git('rm', '-q', 'apps/site/compose.yaml');
+  await git('commit', '-q', '-m', 'Break it');
+  await git('push', '-q', 'origin', 'main');
+  await poll();
+  info = await store.get('ghsite');
+  assert.match(info.source?.failed?.error ?? '', /no compose\.yaml/);
+  assert.equal(await page(first.port!), 'v4');
+
+  step('deleting the tub deletes its history and snapshots');
+  await store.remove('ghsite');
+  assert.equal(store.history.has('ghsite'), false);
+  assert.deepEqual(await store.snapshots.list('ghsite'), []);
+  console.log('ok');
+} finally {
+  await store.remove('ghsite').catch(() => undefined);
+  await rm(root, { recursive: true, force: true });
+}
