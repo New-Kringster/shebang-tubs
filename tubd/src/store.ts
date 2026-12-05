@@ -22,7 +22,7 @@ import { listDir, readText as readTubFile, writeText as writeTubFile, type FileL
 import { fixedHostPorts, lintTub, type LintIssue } from './lint.ts';
 import { accountRequired, readMeta, TUB_NAME, type TubMeta } from './meta.ts';
 import { Organizer, type Arrangement } from './organize.ts';
-import { builtImageName, buildOverride, MESH_SERVICE, PROJECT_PREFIX, type EdgeAttach, type MeshAttach } from './override.ts';
+import { builtImageName, buildOverride, MESH_DOCKERFILE, MESH_SERVICE, meshImage, PROJECT_PREFIX, type EdgeAttach, type MeshAttach } from './override.ts';
 import { run } from './run.ts';
 import { addressesOf, allocatePort, hostnamesOf, StateFile, takenPorts, type Address, type External, type InstanceState, type Source, type TubRecord } from './state.ts';
 import { BETA_NEEDED, SERVICES_ENV, type RelayCheck, type ShebangServices } from './shebang-services.ts';
@@ -64,7 +64,12 @@ export interface StoreConfig {
   disks?: DiskControl;
   /** Mobile connect: the dashboard through the owner's shebang account. */
   mobile?: MobileConnect;
+  /** Tubs join shebang's mesh hub (TUBD_MESH=hub) rather than the tubs mesh (Headscale); tubs on the other move over. */
+  meshHub?: boolean;
 }
+
+/** The network on the owner's mesh hub that tubs join: tubs on one network reach each other, as on the tubs mesh. */
+export const HUB_NETWORK = 'tubs';
 
 /** The dashboard's public address, as Web addresses shows it. */
 /** tubs.dev, the Shebang service for instances without a domain of their own. */
@@ -641,7 +646,10 @@ export class TubStore {
     if (rec.mesh && main) {
       const nets = await serviceNetworks(dir, main);
       if (nets === 'mode') console.error(`${name}: ${main} sets its own network_mode, so it can't go on the mesh`);
-      else mesh = { service: main, hostname: rec.mesh.hostname, loginServer: rec.mesh.loginServer, stateDir: this.meshDir(name), networks: nets };
+      else {
+        mesh = { service: main, hostname: rec.mesh.hostname, loginServer: rec.mesh.loginServer, stateDir: this.meshDir(name), networks: nets };
+        if (rec.mesh.hub) mesh.hub = { image: await this.meshImage(rec.mesh.hub.client) };
+      }
     }
     const volumes = (await this.volumeNames(dir)).map((v) => ({ name: v, device: path.join(this.tubDir(name), 'data', 'volumes', v) }));
     if (dir === this.tubDir(name)) await this.volumeDirs(name, dir);
@@ -664,6 +672,14 @@ export class TubStore {
     for (const v of await this.volumeNames(dir)) await mkdir(path.join(this.tubDir(name), 'data', 'volumes', v), { recursive: true });
   }
 
+  /** The shebang-mesh sidecar's image for a client build, built here the first time (docker build reads no folder). */
+  private async meshImage(client: { url: string; sha256: string }): Promise<string> {
+    const tag = meshImage(client.sha256);
+    const have = await run('docker', ['image', 'inspect', '--format', '{{.Id}}', tag]).then(() => true, () => false);
+    if (!have) await run('docker', ['build', '-q', '-t', tag, '--build-arg', `URL=${client.url}`, '--build-arg', `SUM=${client.sha256}`, '-'], { input: MESH_DOCKERFILE });
+    return tag;
+  }
+
   /** Where a tub's mesh sidecar keeps its Tailscale state: under the state folder, which has the same path on the host. */
   private meshDir(name: string): string {
     return path.join(this.stateDir, 'mesh', name);
@@ -675,12 +691,24 @@ export class TubStore {
     return `${name}-${inst}`.toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 63).replace(/-+$/, '');
   }
 
-  private meshApi() {
+  /** Shebang services, ready for the mesh: agreed to, connected and in the beta. */
+  private meshServices() {
     const svc = this.cfg.shebang;
     if (!svc) throw new TubError(501, 'this tubd was started without shebang services');
     if (!this.cfg.consent?.agreed || !svc.connected) throw new TubError(409, 'tubs mesh is a Shebang service: agree to Shebang services and connect your shebang account first');
     if (!svc.beta) throw new TubError(403, BETA_NEEDED);
-    return svc.mesh;
+    return svc;
+  }
+
+  /** The mesh this instance puts tubs on: the hub or the tubs mesh. */
+  private meshApi() {
+    const svc = this.meshServices();
+    return this.cfg.meshHub ? svc.hub : svc.mesh;
+  }
+
+  /** Whether a tub's machine is on the mesh this instance wants (not left on the other one). */
+  private onWantedMesh(rec: TubRecord): boolean {
+    return !!rec.mesh && !!rec.mesh.hub === !!this.cfg.meshHub;
   }
 
   /**
@@ -708,21 +736,39 @@ export class TubStore {
           chose = true;
         }
       }
-      if (on === !!rec.mesh) {
+      if (on ? this.onWantedMesh(rec) : !rec.mesh) {
         if (chose) await this.state.write(state);
         return this.info(name, state);
       }
-      const mesh = this.meshApi();
+      const svc = this.meshServices();
       if (on) {
         const main = meta.public?.service;
         if (!main) throw new TubError(400, 'this tub has no public service (public in tub.yaml) to put on the mesh');
         if ((await serviceNetworks(dir, main)) === 'mode') throw new TubError(409, `${main} sets its own network_mode in compose.yaml, so it can't share a mesh sidecar`);
-        const key = await mesh.key();
-        rec.mesh = { hostname: this.meshHostname(name), loginServer: key.loginServer };
+        // On the other mesh (the instance moved between them): off that one first, under the same name.
+        if (rec.mesh) {
+          const old = rec.mesh;
+          delete rec.mesh;
+          await this.state.write(state);
+          await this.leaveMesh(name, old);
+        }
+        const hostname = this.meshHostname(name);
+        let env: Record<string, string>;
+        if (this.cfg.meshHub) {
+          // A machine left from an earlier try would take the name: the tub's own machine keeps it.
+          for (const n of (await svc.hub.list()).nodes.filter((x) => x.hostname === hostname)) await svc.hub.remove(n.id);
+          const j = await svc.hub.join(hostname, HUB_NETWORK);
+          rec.mesh = { hostname, loginServer: j.server, hub: { client: j.client } };
+          env = { TUBD_MESH_CODE: j.code };
+        } else {
+          const key = await svc.mesh.key();
+          rec.mesh = { hostname, loginServer: key.loginServer };
+          env = { TUBD_MESH_AUTHKEY: key.authKey };
+        }
         try {
           await mkdir(this.meshDir(name), { recursive: true });
           await this.writeOverride(name, dir, meta, rec);
-          await this.compose(name, dir, rec, { TUBD_MESH_AUTHKEY: key.authKey }).up();
+          await this.compose(name, dir, rec, env).up();
         } catch (err) {
           delete rec.mesh;
           await this.writeOverride(name, dir, meta, rec).catch(() => undefined);
@@ -730,11 +776,11 @@ export class TubStore {
           throw err;
         }
       } else {
-        const hostname = rec.mesh!.hostname;
+        const old = rec.mesh!;
         delete rec.mesh;
         await this.writeOverride(name, dir, meta, rec);
         await this.compose(name, dir, rec).up();
-        await this.leaveMesh(name, hostname);
+        await this.leaveMesh(name, old);
       }
       await this.state.write(state);
       return this.info(name, state);
@@ -784,7 +830,7 @@ export class TubStore {
         const todo: { name: string; on: boolean }[] = [];
         for (const [name, rec] of Object.entries(state.tubs)) {
           const should = want && !rec.meshOff && (await this.meshable(name));
-          if (should !== !!rec.mesh) todo.push({ name, on: should });
+          if (should ? !this.onWantedMesh(rec) : !!rec.mesh) todo.push({ name, on: should });
         }
         const errors: Record<string, string> = {};
         if (want && todo.some((t) => t.on) && !(this.cfg.consent?.agreed && this.cfg.shebang?.connected)) {
@@ -852,7 +898,7 @@ export class TubStore {
     const relay = Object.values(state.tubs).flatMap((r) => hostnamesOf(r)).filter((h) => h.endsWith(`.${RELAY_DOMAIN}`)).length;
     const dash = this.dashboardAddress();
     const dashOnRelay = [dash.host, dash.also].filter((h) => h?.endsWith(`.${RELAY_DOMAIN}`)).length;
-    return svc.usage(relay + dashOnRelay);
+    return svc.usage(relay + dashOnRelay, { meshHub: this.cfg.meshHub });
   }
 
   /**
@@ -1163,11 +1209,11 @@ export class TubStore {
     return (await this.core()).find((c) => c.id === id) ?? found;
   }
 
-  /** Removes a tub's machine from the mesh (matched by the hostname it reported) and forgets its state. */
-  private async leaveMesh(name: string, hostname: string): Promise<void> {
-    const mesh = this.cfg.shebang?.mesh;
+  /** Removes a tub's machine from its mesh (matched by the hostname it reported) and forgets its state. */
+  private async leaveMesh(name: string, was: { hostname: string; hub?: unknown }): Promise<void> {
+    const mesh = was.hub ? this.cfg.shebang?.hub : this.cfg.shebang?.mesh;
     if (mesh && this.cfg.shebang?.connected) {
-      const nodes = (await mesh.list()).nodes.filter((n) => n.hostname === hostname);
+      const nodes = (await mesh.list()).nodes.filter((n) => n.hostname === was.hostname);
       for (const n of nodes) await mesh.remove(n.id);
     }
     // The sidecar wrote it as root: remove it from a throwaway container if tubd can't.
@@ -1180,11 +1226,14 @@ export class TubStore {
   async meshInfo(name: string): Promise<{ on: boolean; hostname?: string; address?: string; addresses?: string[]; online?: boolean; lastSeen?: string; error?: string }> {
     const rec = (await this.known(name)).tubs[name];
     if (!rec.mesh) return { on: false };
-    const out = { on: true, hostname: rec.mesh.hostname, address: `${rec.mesh.hostname}.tubs.internal` };
+    const domain = rec.mesh.hub ? 'mesh.internal' : 'tubs.internal';
+    const out = { on: true, hostname: rec.mesh.hostname, address: `${rec.mesh.hostname}.${domain}` };
     try {
-      const node = (await this.meshApi().list()).nodes.find((n) => n.hostname === rec.mesh!.hostname);
+      const svc = this.meshServices();
+      const list = await (rec.mesh.hub ? svc.hub : svc.mesh).list();
+      const node = list.nodes.find((n) => n.hostname === rec.mesh!.hostname);
       if (!node) return { ...out, online: false, error: 'not on the mesh yet: its sidecar has not joined' };
-      return { ...out, address: `${node.name}.tubs.internal`, addresses: node.addresses, online: node.online, ...(node.lastSeen ? { lastSeen: node.lastSeen } : {}) };
+      return { ...out, address: node.dnsName ?? `${node.name}.${list.domain ?? domain}`, addresses: node.addresses, online: node.online, ...(node.lastSeen ? { lastSeen: node.lastSeen } : {}) };
     } catch (err) {
       return { ...out, error: (err as Error).message };
     }
@@ -1194,7 +1243,7 @@ export class TubStore {
   async meshList(): Promise<{ loginServer: string; limit: number; relay?: { capKbps: number }; nodes: (import('./shebang-services.ts').MeshNode & { tub?: string })[] }> {
     const list = await this.meshApi().list();
     const state = await this.state.read();
-    const mine = new Map(Object.entries(state.tubs).filter(([, r]) => r.mesh).map(([n, r]) => [r.mesh!.hostname, n]));
+    const mine = new Map(Object.entries(state.tubs).filter(([, r]) => this.onWantedMesh(r)).map(([n, r]) => [r.mesh!.hostname, n]));
     return { ...list, nodes: list.nodes.map((n) => (mine.has(n.hostname) ? { ...n, tub: mine.get(n.hostname) } : n)) };
   }
 
@@ -2363,7 +2412,7 @@ export class TubStore {
       await this.compose(name, this.tubDir(name), state.tubs[name]).down({ volumes: true }).catch(() => undefined);
       if (state.tubs[name].limits) await this.cfg.cgroups?.revert(sliceName(PROJECT_PREFIX, name));
       const meshed = state.tubs[name].mesh;
-      if (meshed) await this.leaveMesh(name, meshed.hostname).catch((e: Error) => console.error(`could not take ${name} off the mesh: ${e.message}`));
+      if (meshed) await this.leaveMesh(name, meshed).catch((e: Error) => console.error(`could not take ${name} off the mesh: ${e.message}`));
       const auth = state.tubs[name].auth;
       if (auth) await this.cfg.providers?.release(auth.provider, name, auth.client).catch((e: Error) => console.error(`could not delete ${name}'s ${auth.provider} client: ${e.message}`));
       if (state.tubs[name].shebang) await this.cfg.shebang?.release(name).catch((e: Error) => console.error(`could not delete ${name}'s shebang services app: ${e.message}`));

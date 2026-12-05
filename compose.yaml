@@ -12,7 +12,7 @@ services:
       # The agent guide (Markdown, also in the npm package) lives at the repository's top level.
       additional_contexts:
         guide: guide
-    image: shebang-tubs/tubd:0.34.0
+    image: shebang-tubs/tubd:0.35.0
     restart: unless-stopped
     environment:
       TUBD_DIR: ${TUBD_DIR:?set TUBD_DIR to an absolute path, for example TUBD_DIR=$HOME/tubs}
@@ -29,6 +29,8 @@ services:
       TUBD_OAUTH_RELAY: ${TUBD_OAUTH_RELAY:-}
       # Shebang services (MQTT, TURN for tubs): default https://services.shebang.pro; "off" turns it off.
       TUBD_SERVICES_URL: ${TUBD_SERVICES_URL:-}
+      # Which mesh tubs join: "hub" for shebang's mesh hub (names <tub>-<instance>.mesh.internal); empty for the tubs mesh (Tailscale).
+      TUBD_MESH: ${TUBD_MESH:-}
       # The instance's name before you pick one in the dashboard; its address is https://<name>.<domain> (default tub; "off" never publishes it).
       TUBD_DASHBOARD_LABEL: ${TUBD_DASHBOARD_LABEL:-}
       # GitHub OAuth app for one-click Connect GitHub (device flow); "off" leaves connecting with a token.

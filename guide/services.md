@@ -49,7 +49,9 @@ tubd can't give it to a tub yet: don't put `inbox` in `shebang:` until
 A private network across the owner's machines. When the owner switches it
 on, every tub with a web app joins as a machine of its own and reaches the
 owner's other mesh tubs by name: `<tub>-<instance>.tubs.internal`, or the
-short name. Nothing in the tub changes for it, and there is no sign-in to
+short name. An instance on shebang's mesh hub answers
+`<tub>-<instance>.mesh.internal` too (`api GET /v1/mesh` gives each machine's
+`dnsName`). Nothing in the tub changes for it, and there is no sign-in to
 build. Use it for one tub calling another (an API, a database on another
 machine) instead of a public address.
 

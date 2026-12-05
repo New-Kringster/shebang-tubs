@@ -10,6 +10,7 @@
 //   TUBD_CLOUDFLARE_CLIENT_ID  OAuth client for Connect Cloudflare (default: shebang's; "off" turns it off)
 //   TUBD_OAUTH_RELAY   the relay page registered as that client's redirect URI (default shebang's)
 //   TUBD_SERVICES_URL  shebang services, MQTT and TURN for tubs (default https://services.shebang.pro; "off" turns it off)
+//   TUBD_MESH          which mesh tubs join: "hub" for shebang's mesh hub; otherwise the tubs mesh (Headscale)
 //   TUBD_DASHBOARD_LABEL  the instance's name before the owner picks one in the dashboard; the
 //                      dashboard's address is https://<name>.<domain> once a domain is connected
 //                      (default tub; in Docker only; "off" never publishes it)
@@ -122,7 +123,7 @@ const mobile = new MobileConnect({
   attach: () => edge.attachDashboard(),
   network: () => edge.network,
 });
-const store = new TubStore({ dir, hostAddress, portRange: [lo, hi], edge, providers, shebang: services, icons, consent, github, activity, instance: instanceSettings, version, mobile, cgroups: process.env.TUBD_LIMITS === 'off' ? undefined : new CgroupControl(), disks: process.env.TUBD_DISKS === 'off' ? undefined : new DiskControl({ stateDir: path.join(dir, '.tubd'), tubsDir: path.join(dir, 'tubs') }) });
+const store = new TubStore({ dir, hostAddress, portRange: [lo, hi], edge, providers, shebang: services, icons, consent, github, activity, instance: instanceSettings, version, mobile, meshHub: process.env.TUBD_MESH?.trim() === 'hub', cgroups: process.env.TUBD_LIMITS === 'off' ? undefined : new CgroupControl(), disks: process.env.TUBD_DISKS === 'off' ? undefined : new DiskControl({ stateDir: path.join(dir, '.tubd'), tubsDir: path.join(dir, 'tubs') }) });
 await store.init();
 await services?.init();
 // The agreement before the tunnels: tubs.dev's connector fetches its configuration only once Shebang services are agreed to.

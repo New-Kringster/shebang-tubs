@@ -165,6 +165,8 @@ export interface MeshNode {
   online: boolean;
   lastSeen?: string;
   createdAt?: string;
+  /** What the owner's other machines call it, such as notes-sunny.mesh.internal. */
+  dnsName?: string;
 }
 
 /** One limit on the owner's shebang services account, and how much of it is used. */
@@ -198,6 +200,32 @@ export interface MeshList {
   /** Shebang's relay: traffic that can't go direct is capped per machine; direct connections are unlimited. */
   relay?: { capKbps: number };
   nodes: MeshNode[];
+  /** The domain machines answer to: tubs.internal on the tubs mesh, mesh.internal on the mesh hub. */
+  domain?: string;
+}
+
+/**
+ * Joining shebang's mesh hub: a one-time code for one machine, and the
+ * shebang-mesh build to run (its address and SHA-256, from services itself).
+ */
+export interface HubJoin {
+  server: string;
+  code: string;
+  client: { url: string; sha256: string };
+}
+
+/** The mesh hub (shebang's own WireGuard network, services 0.7): machines join with codes and are named by them. */
+export interface HubMeshApi {
+  /** Puts the network `network` in place and makes a single-use code for a machine named `name` on it. */
+  join(name: string, network: string): Promise<HubJoin>;
+  list(): Promise<MeshList>;
+  remove(id: string): Promise<void>;
+}
+
+interface HubView {
+  limits: { machines: number; rateKbps?: number };
+  dns?: { domain: string };
+  nodes: { id: string; name: string; kind: string; address: string; hostname?: string; online: boolean; lastHandshakeAt?: string; dnsName?: string; network?: string }[];
 }
 
 /** tubs mesh calls: a private network across the owner's machines, joined with keys from the account. */
@@ -391,13 +419,13 @@ export class ShebangServices {
    * together from the account, its apps and the mesh, and counts tubs.dev
    * addresses on this instance (`relayAddresses`).
    */
-  async usage(relayAddresses: number): Promise<ServicesUsage> {
+  async usage(relayAddresses: number, opts: { meshHub?: boolean } = {}): Promise<ServicesUsage> {
     const own = await this.call<{ tier?: string; items?: UsageItem[] }>('GET', '/v1/account/usage').catch(() => undefined);
     if (own?.items) return { tier: own.tier, unlimited: own.tier !== undefined && own.tier !== 'free', items: own.items, source: 'services' };
     const [acct, apps, mesh] = await Promise.all([
       this.call<{ tier?: string; limits?: unknown }>('GET', '/v1/account').catch(() => undefined),
       this.call<{ apps: unknown[] }>('GET', '/v1/apps').catch(() => undefined),
-      this.mesh.list().catch(() => undefined),
+      (opts.meshHub ? this.hub : this.mesh).list().catch(() => undefined),
     ]);
     const tier = acct?.tier ?? this.saved?.tier;
     const free = tier === undefined || tier === 'free';
@@ -437,6 +465,45 @@ export class ShebangServices {
     list: () => this.call<MeshList>('GET', '/v1/mesh'),
     remove: async (id) => {
       await this.call('DELETE', `/v1/mesh/nodes/${encodeURIComponent(id)}`).catch((e: TubError) => {
+        if (e.status !== 404) throw e;
+      });
+    },
+  };
+
+  /** The mesh hub, through the connected account. */
+  readonly hub: HubMeshApi = {
+    join: async (name, network) => {
+      await this.call('PUT', `/v1/hub/networks/${encodeURIComponent(network)}`, { description: 'Tubs from shebang tubs: each tub with a web app is a machine here' });
+      const arch = process.arch === 'arm64' ? 'arm64' : 'amd64';
+      const file = `shebang-mesh-linux-${arch}`;
+      const sums = await this.call<string>('GET', '/hub/dl/SHA256SUMS', undefined, false, 'text');
+      const sha256 = sums.split('\n').map((l) => l.trim().split(/\s+/)).find((f) => f[1] === file)?.[0];
+      if (!sha256 || !/^[0-9a-f]{64}$/.test(sha256)) throw new TubError(502, `shebang services has no ${file} to run`);
+      const c = await this.call<{ code: string }>('POST', '/v1/hub/codes', { network, name, uses: 1, ttlMinutes: 60 });
+      return { server: this.url, code: c.code, client: { url: `${this.url}/hub/dl/${file}`, sha256 } };
+    },
+    list: async () => {
+      const v = await this.call<HubView>('GET', '/v1/hub');
+      return {
+        loginServer: this.url,
+        limit: v.limits.machines,
+        ...(v.limits.rateKbps ? { relay: { capKbps: v.limits.rateKbps } } : {}),
+        domain: v.dns?.domain ?? 'mesh.internal',
+        nodes: v.nodes
+          .filter((n) => n.kind === 'device')
+          .map((n) => ({
+            id: n.id,
+            name: n.name,
+            hostname: n.hostname ?? n.name,
+            addresses: [n.address],
+            online: n.online,
+            ...(n.lastHandshakeAt ? { lastSeen: n.lastHandshakeAt } : {}),
+            dnsName: n.dnsName ?? `${n.name}.${v.dns?.domain ?? 'mesh.internal'}`,
+          })),
+      };
+    },
+    remove: async (id) => {
+      await this.call('DELETE', `/v1/hub/nodes/${encodeURIComponent(id)}`).catch((e: TubError) => {
         if (e.status !== 404) throw e;
       });
     },

@@ -69,8 +69,13 @@ export interface TubRecord {
   };
   /** The tub's app on the owner's shebang services account. */
   shebang?: { app: string; id: string };
-  /** On the owner's tubs mesh: its own Tailscale sidecar, which reports this hostname (<tub>-<instance>) to this login server. */
-  mesh?: { hostname: string; loginServer: string };
+  /**
+   * On the owner's mesh: its own sidecar, which reports this hostname
+   * (<tub>-<instance>). Tailscale on the tubs mesh (loginServer is Headscale),
+   * or with `hub` shebang-mesh on the mesh hub (loginServer is services), run
+   * from the client build it names.
+   */
+  mesh?: { hostname: string; loginServer: string; hub?: { client: { url: string; sha256: string } } };
   /** Its own disk (btrfs subvolume or sparse file) under data/; absent: a plain folder. */
   disk?: import('./disks.ts').TubDisk;
   /** Fair or Capped (absent: Off). */

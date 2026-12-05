@@ -9,11 +9,13 @@
 // - mounts the tub's deployment.yaml read-only into the services it builds
 //   and its public ones, labelled with a hash of where the tub runs, so they
 //   are recreated when it moves;
-// - when the tub is on the owner's tubs mesh, adds a Tailscale sidecar
-//   (tubd-mesh) and runs the main service in its network namespace: the
-//   sidecar takes over the main service's networks (answering to its name
-//   there), its port and its edge aliases, so nothing else notices, and the
-//   main service reaches other mesh machines by name (<machine>.tubs.internal);
+// - when the tub is on the owner's mesh, adds a sidecar (tubd-mesh: Tailscale
+//   on the tubs mesh, shebang-mesh on the mesh hub) and runs the main service
+//   in its network namespace: the sidecar takes over the main service's
+//   networks (answering to its name there), its port and its edge aliases,
+//   so nothing else notices, and the main service reaches other mesh
+//   machines by name (<machine>.tubs.internal, or <machine>.mesh.internal on
+//   the hub);
 // - with limits on (Fair or Capped), puts every service, the mesh sidecar
 //   too, in the tub's own systemd slice (cgroup_parent), so one limit
 //   covers the whole tub;
@@ -50,11 +52,27 @@ export interface MeshAttach {
   /** What the sidecar reports to the mesh: <tub>-<instance>. */
   hostname: string;
   loginServer: string;
-  /** Where the sidecar keeps its Tailscale state (a host path), so it stays joined. */
+  /** Where the sidecar keeps its Tailscale or shebang-mesh state (a host path), so it stays joined. */
   stateDir: string;
   /** The networks the main service lists in compose.yaml, or none: then it is on `default`. */
   networks: string[];
+  /** On shebang's mesh hub rather than the tubs mesh (Tailscale): shebang-mesh in an image tubd built (meshImage). */
+  hub?: { image: string };
 }
+
+/** The image tubd builds for a shebang-mesh sidecar: one per client build, named by its SHA-256. */
+export function meshImage(sha256: string): string {
+  return `shebang-tubs/mesh:${sha256.slice(0, 12)}`;
+}
+
+/** How that image is built: Alpine with nftables (direct paths need it), and the client checked against its SHA-256. */
+export const MESH_DOCKERFILE = `FROM alpine:3.22
+RUN apk add --no-cache nftables iproute2 ca-certificates
+ARG URL
+ARG SUM
+RUN wget -qO /usr/local/bin/shebang-mesh "$URL" && echo "$SUM  /usr/local/bin/shebang-mesh" | sha256sum -c - && chmod 755 /usr/local/bin/shebang-mesh
+ENTRYPOINT ["shebang-mesh", "up", "--state", "/var/lib/shebang-mesh"]
+`;
 
 export function builtImageName(tub: string, service: string): string {
   return `${PROJECT_PREFIX}${tub}-${service}`.toLowerCase();
@@ -89,7 +107,20 @@ export function buildOverride(
   if (mesh) {
     const main = mesh.service;
     add(main, `    network_mode: "service:${MESH_SERVICE}"\n    networks: !reset {}\n    ports: !reset []`);
-    const sidecar = [
+    const sidecar = mesh.hub ? [
+      `    image: ${mesh.hub.image}`,
+      '    restart: unless-stopped',
+      // The machine's hostname at the hub, which is how tubd finds it there.
+      `    hostname: ${JSON.stringify(mesh.hostname)}`,
+      '    cap_add: ["NET_ADMIN", "NET_RAW"]',
+      '    devices: ["/dev/net/tun:/dev/net/tun"]',
+      '    environment:',
+      // The single-use code comes from tubd's environment when it joins, and is never written here.
+      '      SHEBANG_MESH_CODE: ${TUBD_MESH_CODE:-}',
+      `      SHEBANG_MESH_SERVER: ${JSON.stringify(mesh.loginServer)}`,
+      // shebang-mesh answers <machine>.mesh.internal itself and passes the rest to Docker's resolver, so sibling services still resolve.
+      `    volumes:\n      - ${JSON.stringify(`${mesh.stateDir}:/var/lib/shebang-mesh`)}`,
+    ] : [
       `    image: ${MESH_IMAGE}`,
       '    restart: unless-stopped',
       '    cap_add: ["NET_ADMIN", "NET_RAW"]',

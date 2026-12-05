@@ -4,7 +4,7 @@ import { parse } from 'yaml';
 import { fixedHostPorts, lintTub, type ComposeConfig } from '../src/lint.ts';
 import { groupName, MetaError, parseMeta, tagList } from '../src/meta.ts';
 import { containerPort, fixedContainerNames, guessPublics, namedVolumes, plainMeta } from '../src/compose-import.ts';
-import { buildOverride } from '../src/override.ts';
+import { buildOverride, MESH_DOCKERFILE, meshImage } from '../src/override.ts';
 import { allocatePort, takenPorts, type InstanceState } from '../src/state.ts';
 import { dockerBytes, mergeEnv } from '../src/store.ts';
 import { decodeFrames, encodeFrame } from '../src/terminal.ts';
@@ -156,6 +156,27 @@ describe('buildOverride', () => {
     // A service with no networks of its own is on `default`, where the sidecar answers to its name.
     const plain = parse(buildOverride('n', new Map(), [], undefined, undefined, { service: 'web', hostname: 'n-x', loginServer: 'https://m', stateDir: '/s', networks: [] }).replace(/!reset \{\}/g, '1').replace(/!reset \[\]/g, '1')) as { services: Record<string, { networks?: unknown }> };
     assert.deepEqual(plain.services['tubd-mesh']!.networks, { default: { aliases: ['web'] } });
+  });
+  it('on the mesh hub: shebang-mesh in tubd\'s own image, joined with a code from tubd\'s environment, named by its hostname', () => {
+    const text = buildOverride('notes', new Map([['app', { hostPort: 20001, port: 3000 }]]), [], undefined, undefined, {
+      service: 'app', hostname: 'notes-sunny', loginServer: 'https://services.shebang.pro', stateDir: '/srv/tubs/.tubd/mesh/notes', networks: [],
+      hub: { image: meshImage('ab12cd34ef56' + '0'.repeat(52)) },
+    });
+    const doc = parse(text.replace(/!reset \{\}/g, '1').replace(/!reset \[\]/g, '1').replace(/!override /g, '')) as { services: Record<string, Record<string, unknown>> };
+    assert.equal(doc.services.app!.network_mode, 'service:tubd-mesh');
+    const side = doc.services['tubd-mesh']!;
+    assert.equal(side.image, 'shebang-tubs/mesh:ab12cd34ef56');
+    assert.equal(side.hostname, 'notes-sunny');
+    assert.deepEqual(side.environment, { SHEBANG_MESH_CODE: '${TUBD_MESH_CODE:-}', SHEBANG_MESH_SERVER: 'https://services.shebang.pro' });
+    assert.deepEqual(side.volumes, ['/srv/tubs/.tubd/mesh/notes:/var/lib/shebang-mesh']);
+    assert.deepEqual(side.cap_add, ['NET_ADMIN', 'NET_RAW']);
+    assert.deepEqual(side.ports, ['20001:3000']);
+    assert.deepEqual(side.networks, { default: { aliases: ['app'] } });
+    assert.doesNotMatch(text, /TS_|tailscale/i);
+    // The image checks the client it downloads, and runs it in the foreground.
+    assert.match(MESH_DOCKERFILE, /sha256sum -c/);
+    assert.match(MESH_DOCKERFILE, /nftables/);
+    assert.match(MESH_DOCKERFILE, /ENTRYPOINT \["shebang-mesh", "up", "--state", "\/var\/lib\/shebang-mesh"\]/);
   });
 });
 

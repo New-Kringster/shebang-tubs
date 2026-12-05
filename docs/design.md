@@ -323,6 +323,24 @@ tubd side (inbox variables, heartbeat, status-page switch) is not wired yet.
    Suspension logs every machine out; switching off and on rejoins with a
    new key.
 
+   **On shebang's mesh hub instead** (0.35.0, Braven 2026-12-05: "move test
+   tub to run the new mesh", tried on testtub first; other instances stay on
+   the tubs mesh until he says). `TUBD_MESH=hub` puts the tubs on the mesh
+   hub (shebang services 0.7, WireGuard through shebang-sg1 with rules, and
+   direct paths where they're allowed). The sidecar is then shebang-mesh in
+   an image tubd builds itself (`shebang-tubs/mesh:<sha256 prefix>`: Alpine,
+   nftables for direct paths, and the client from services' `/hub/dl`,
+   checked against its SHA-256), joined with a single-use code for a machine
+   named `<tub>-<instance>` on the account's `tubs` network (made if
+   missing). Tubs on one network reach each other, as on the tubs mesh. The
+   code is passed only in the `docker compose up` environment
+   (`TUBD_MESH_CODE`). shebang-mesh answers `<machine>.mesh.internal`, and
+   `.tubs.internal` too, so names written for the tubs mesh keep working,
+   and sends everything else to Docker's resolver; sibling services resolve
+   first, as before. An instance switched to the hub moves its tubs over one
+   at a time at start (`syncMesh`): each leaves the tubs mesh and joins the
+   hub under the same name.
+
 ## Connecting accounts
 
 Decided 2026-11-16 (Braven: "click on a link to login and it gets the api

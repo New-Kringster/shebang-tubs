@@ -5617,7 +5617,7 @@ function meshMachines() {
   /** @type {number | undefined} */
   let timer;
   const draw = async () => {
-    /** @type {{ limit: number, relay?: { capKbps: number }, nodes: { id: string, name: string, hostname: string, addresses: string[], online: boolean, lastSeen?: string, tub?: string }[] }} */
+    /** @type {{ limit: number, relay?: { capKbps: number }, domain?: string, nodes: { id: string, name: string, hostname: string, addresses: string[], online: boolean, lastSeen?: string, tub?: string, dnsName?: string }[] }} */
     let m;
     /** @type {Instance} */
     let inst;
@@ -5709,7 +5709,7 @@ function meshMachines() {
                 'li',
                 { class: 'mesh-node' },
                 h('span', { class: 'state-dot', dataset: { tone: n.online ? 'ok' : 'off' } }),
-                h('span', { class: 'mesh-name' }, h('code', {}, `${n.name}.tubs.internal`), n.tub ? h('span', { class: 'tag' }, n.tub) : null),
+                h('span', { class: 'mesh-name' }, h('code', {}, n.dnsName ?? `${n.name}.${m.domain ?? 'tubs.internal'}`), n.tub ? h('span', { class: 'tag' }, n.tub) : null),
                 h('span', { class: 'muted small mono' }, n.addresses.find((a) => /^\d+\./.test(a)) ?? ''),
                 iconBtn('x', `Remove ${n.name} from the mesh`, { class: 'btn-quiet btn-small', onclick: () => remove(n) }),
               ),
