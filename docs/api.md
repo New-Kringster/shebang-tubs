@@ -325,6 +325,8 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 `tub.deploy` (raw body): Deploys a tub zip, or one plain compose file, as the body (a new tub, or a new version of this one; its data stays). A zip with no compose file is built with a build pack (a Dockerfile, plain files, or Railpack), which writes compose.yaml into the tub. Header x-tub-passphrase opens an encrypted zip. Over MCP, give the body as `body` (base64 for a zip, with bodyBase64: true).
 
 - `name` (string, path): the tub
+- `wait` (boolean, query, optional): wait until it is up or has failed (at most 5 minutes) and say how it went
+- `onFailure` (keep | revert, query, optional): keep (default) or revert: if it fails once up, go back to the version before (waits)
 - `pack` (auto | dockerfile | static | railpack, query, optional): build pack for a folder with no compose file: auto (default), dockerfile, static or railpack
 - `port` (integer, query, optional): the port the app listens on (default: EXPOSE, 80 for static, else 8080 given as PORT)
 - `root` (string, query, optional): static: the folder to serve
@@ -621,6 +623,21 @@ GitHub, build packs, pull-request previews.
 - `branch` (string, body, optional): default the repository's default branch
 - `dir` (string, body, optional): the folder holding the tub, default the top
 - `publish` (boolean, body, optional): push the tub's current code to the repository first
+- `autoDeploy` (boolean, body, optional): deploy each new commit (default); off, commits wait until source.check with force
+- `pack` (auto | dockerfile | static | railpack, body, optional): build pack for a folder with no compose file: auto (default), dockerfile, static or railpack
+- `port` (integer, body, optional): the port the app listens on (default: EXPOSE, 80 for static, else 8080 given as PORT)
+- `root` (string, body, optional): static: the folder to serve
+- `buildCmd` (string, body, optional): railpack: the build command
+- `startCmd` (string, body, optional): railpack: the start command
+- `dockerfile` (string, body, optional): dockerfile: its path, default Dockerfile
+
+### `PUT /v1/tubs/:name/source/settings`
+
+`tub.source.settings`: Without deploying: autoDeploy on or off, and the build pack settings used from the next deploy (pack auto alone forgets them). A commit with [skip cd] in its message, or one that leaves the tub's folder as it was, is never deployed by itself; source.check with force deploys it.
+
+- `name` (string, path): the tub
+- `autoDeploy` (boolean, body, optional): deploy each new commit
+- `onFailure` (keep | revert, body, optional): keep (default) or revert: a commit whose tub then fails goes back to the version before
 - `pack` (auto | dockerfile | static | railpack, body, optional): build pack for a folder with no compose file: auto (default), dockerfile, static or railpack
 - `port` (integer, body, optional): the port the app listens on (default: EXPOSE, 80 for static, else 8080 given as PORT)
 - `root` (string, body, optional): static: the folder to serve

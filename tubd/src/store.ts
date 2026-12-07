@@ -1837,6 +1837,28 @@ export class TubStore {
   }
 
   /**
+   * After a deploy: with `wait`, waits until the tub is up or has failed; with
+   * onFailure revert, a tub that fails goes back to the version before (its
+   * data stays as it is now). Each deploy can choose; the default is to keep
+   * the new version and not wait.
+   */
+  async settle<R extends DeployResult>(name: string, result: R, opts: { wait?: boolean; onFailure?: 'keep' | 'revert'; timeoutMs?: number; by?: string }): Promise<R & { health?: HealthWait; reverted?: DeployResult & { from: string } }> {
+    if (!opts.wait && opts.onFailure !== 'revert') return result;
+    const health = await this.waitHealthy(name, { timeoutMs: opts.timeoutMs ?? 300_000 });
+    if (health.state === 'healthy' || opts.onFailure !== 'revert' || result.created) return { ...result, health };
+    const before = (await this.versions(name, 5)).versions.find((v) => v.sha !== result.version);
+    if (!before) return { ...result, health };
+    const reverted = await this.revert(name, before.sha, opts.by);
+    void this.cfg.alerts?.emit('deploy.failed', {
+      tub: name,
+      title: `${name} failed after its deploy, so it went back to ${before.short}`,
+      detail: `${health.service ? `${health.service}: ` : ''}${health.reason ?? health.state}`,
+      key: `deploy.reverted:${name}:${result.version ?? ''}`,
+    });
+    return { ...result, health, reverted: { ...reverted, from: result.version ?? '' } };
+  }
+
+  /**
    * Puts an earlier version of the tub's code back, through a deploy: the
    * data stays as it is (a snapshot of it is taken first), and the revert is
    * itself a new version, so it can be undone the same way.
@@ -2059,7 +2081,7 @@ export class TubStore {
    * yet is deployed from it. An existing tub whose branch is empty (a new
    * repository), or with `publish`, has its code pushed there first.
    */
-  setSource(name: string, want: { repo: string; branch?: string; dir?: string; publish?: boolean; build?: BuildChoice | null }, by?: string): Promise<{ info: TubInfo; deploy?: DeployResult; published?: string }> {
+  setSource(name: string, want: { repo: string; branch?: string; dir?: string; publish?: boolean; build?: BuildChoice | null; autoDeploy?: boolean }, by?: string): Promise<{ info: TubInfo; deploy?: DeployResult; published?: string }> {
     return this.busy(name, 'connecting', async () => {
       if (!TUB_NAME.test(name)) throw new TubError(400, `tub names must match ${TUB_NAME}`);
       const gh = this.github();
@@ -2087,6 +2109,9 @@ export class TubStore {
       // null forgets the build settings; leaving it out keeps them.
       const build = want.build === null ? undefined : (want.build ?? prev?.build);
       if (build && Object.keys(build).length) src.build = build;
+      const auto = want.autoDeploy ?? prev?.autoDeploy;
+      if (auto === false) src.autoDeploy = false;
+      if (prev?.previews) src.previews = prev.previews;
       const remote = await this.remoteSha(src.url, branch);
       let out: { deploy?: DeployResult; published?: string } = {};
       if (rec && (want.publish || !remote)) {
@@ -2111,6 +2136,28 @@ export class TubStore {
     });
   }
 
+  /**
+   * Changes how the tub follows its repository without deploying: automatic
+   * deploys on or off, and the build pack settings (used from the next deploy).
+   */
+  setSourceSettings(name: string, want: { autoDeploy?: boolean; build?: BuildChoice | null; onFailure?: 'keep' | 'revert' }): Promise<TubInfo> {
+    return this.busy(name, 'updating', async () => {
+      const state = await this.known(name);
+      const src = state.tubs[name].source;
+      if (!src) throw new TubError(409, `${name} does not follow a GitHub repository`);
+      if (want.autoDeploy === true) {
+        delete src.autoDeploy;
+        delete src.pending;
+      } else if (want.autoDeploy === false) src.autoDeploy = false;
+      if (want.build === null) delete src.build;
+      else if (want.build) src.build = want.build;
+      if (want.onFailure === 'revert') src.onFailure = 'revert';
+      else if (want.onFailure === 'keep') delete src.onFailure;
+      await this.state.write(state);
+      return this.info(name, state);
+    });
+  }
+
   /** Stops following GitHub. The tub keeps the code it runs; the webhook goes. */
   clearSource(name: string): Promise<TubInfo> {
     return this.busy(name, 'updating', async () => {
@@ -2128,7 +2175,15 @@ export class TubStore {
    * Asks GitHub for the branch's tip and deploys it when it is new. With
    * `force`, deploys the tip even when the tub runs it or it failed before.
    */
-  checkSource(name: string, opts: { force?: boolean; by?: string } = {}): Promise<{ deployed: boolean; sha?: string; deploy?: DeployResult; info: TubInfo }> {
+  async checkSource(name: string, opts: { force?: boolean; by?: string } = {}): Promise<{ deployed: boolean; sha?: string; deploy?: DeployResult & { health?: HealthWait; reverted?: DeployResult }; skipped?: string; info: TubInfo }> {
+    const r = await this.checkSourceNow(name, opts);
+    const onFailure = (await this.state.read()).tubs[name]?.source?.onFailure;
+    if (!r.deploy || onFailure !== 'revert') return r;
+    const deploy = await this.settle(name, r.deploy, { onFailure, timeoutMs: 180_000, by: opts.by ?? 'tubd' });
+    return { ...r, deploy, info: await this.info(name, await this.state.read()) };
+  }
+
+  private checkSourceNow(name: string, opts: { force?: boolean; by?: string }): Promise<{ deployed: boolean; sha?: string; deploy?: DeployResult; skipped?: string; info: TubInfo }> {
     return this.busy(name, 'checking', async () => {
       const state = await this.known(name);
       const src = state.tubs[name].source;
@@ -2151,8 +2206,28 @@ export class TubStore {
         void this.cfg.alerts?.resolve(`source.failed:${name}`);
       }
       await this.state.write(state);
-      const skip = !sha || (!opts.force && (sha === src.sha || sha === src.failed?.sha));
+      const skip = !sha || (!opts.force && (sha === src.sha || sha === src.failed?.sha || sha === src.skipped?.sha));
       if (skip) return { deployed: false, ...(sha ? { sha } : {}), info: await this.info(name, state) };
+      if (!opts.force) {
+        // Off: the commit waits for someone to deploy it.
+        if (src.autoDeploy === false) {
+          if (src.pending?.sha !== sha) {
+            src.pending = { sha: sha!, at: new Date().toISOString() };
+            await this.state.write(state);
+          }
+          return { deployed: false, sha, skipped: 'automatic deploys are off: deploy it with force', info: await this.info(name, state) };
+        }
+        const why = await this.skipReason(name, src, sha!);
+        if (why) {
+          const s2 = await this.state.read();
+          const src2 = s2.tubs[name]!.source!;
+          src2.skipped = { sha: sha!, why, at: new Date().toISOString() };
+          // Its folder is what the tub runs already: the tub runs this commit too.
+          if (why.startsWith('the folder')) src2.sha = sha;
+          await this.state.write(s2);
+          return { deployed: false, sha, skipped: why, info: await this.info(name, s2) };
+        }
+      }
       this.activity.set(name, 'deploying');
       const began = Date.now();
       const receipt = (ok: boolean, error?: string) =>
@@ -2171,6 +2246,23 @@ export class TubStore {
     });
   }
 
+  /**
+   * Why a new commit needs no deploy: [skip cd] (or [skip tubs]) in its
+   * message, or the tub's folder the same as in the commit the tub runs.
+   */
+  private async skipReason(name: string, src: Source, sha: string): Promise<string | undefined> {
+    const fetched = await this.fetchSource(name, src);
+    if (fetched !== sha) return undefined;
+    const message = await this.history.git(name, ['log', '-1', '--format=%B', sha]).catch(() => '');
+    const tag = /\[(skip cd|cd skip|skip tubs|tubs skip)\]/i.exec(message);
+    if (tag) return `its message says ${tag[0]}`;
+    if (!src.sha) return undefined;
+    const tree = (c: string) => this.history.git(name, ['rev-parse', `${c}:${src.dir}`]).then((t) => t.trim(), () => undefined);
+    const [now, before] = await Promise.all([tree(sha), tree(src.sha)]);
+    if (now && before && now === before) return `the folder ${src.dir || '/'} is the same as in ${src.sha.slice(0, 7)}`;
+    return undefined;
+  }
+
   /** Fetches the branch and deploys the tub's folder in it. Runs inside busy(). */
   private async deploySource(name: string, src: Source, by?: string): Promise<DeployResult> {
     let sha: string | undefined;
@@ -2185,7 +2277,7 @@ export class TubStore {
       try {
         await this.history.extract(name, tree, staging);
         const now = new Date().toISOString();
-        const { failed: _f, error: _e, ...rest } = src;
+        const { failed: _f, error: _e, pending: _p, ...rest } = src;
         return await this.deployStaged(name, staging, {
           message: `Deployed ${src.repo}@${sha.slice(0, 7)}: ${subject}`,
           by: by ?? 'github',

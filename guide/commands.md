@@ -29,6 +29,9 @@ shebang-tubs request terminal --why "to read why the worker crashes"
   the new code and keeps its data, secrets and port. `--wait` returns once
   the tub is up or has failed, and exits 1 with the reason and the failing
   service's last lines. Use it every time, rather than guessing from `get`.
+  `--revert-on-failure` waits too, and if the new version fails once up it
+  puts the version before back (data stays as it is) and says so; the
+  answer's `reverted` names the version it left. Choose per deploy.
 - A plain Docker Compose project deploys as it is: without a tub.yaml tubd
   writes one, taking the services that publish a web port as the public
   ones. Write tub.yaml yourself when you can: it is how you name the web
@@ -120,7 +123,11 @@ shebang-tubs request terminal --why "to read why the worker crashes"
   pushed first). The folder must hold the whole tub, or an app a build pack
   builds (the same `--pack` and other flags as deploy). A push then deploys
   within a minute, and a deploy is pushed there too. `check <tub>` asks
-  GitHub now.
+  GitHub now. A commit whose message says `[skip cd]` or `[skip tubs]`, or
+  that leaves the tub's folder as it was, is skipped. `do tub.source.settings
+  name=<tub> autoDeploy=false` holds new commits as `pending` until `check
+  <tub> --force` deploys them (force deploys a skipped commit too); `onFailure=revert` puts the version before back when
+  a commit's deploy fails once up.
 - Pull-request previews: `do tub.previews.set name=<tub> on=true` gives
   each open pull request into the tub's branch a tub of its own,
   `<tub>-pr<N>`, built from its head commit with empty data and

@@ -42,6 +42,14 @@ export interface Source {
   /** The webhook tubd added so GitHub reports pushes at once, and where it points. */
   hook?: { id: number; url: string };  /** How to build the folder when it has no compose file: a build pack and its settings. */
   build?: BuildChoice;
+  /** revert: a commit that deploys but then fails goes back to the version before. Default keep. */
+  onFailure?: 'keep' | 'revert';
+  /** false: new commits wait in `pending` until someone deploys them (check with force). Default on. */
+  autoDeploy?: boolean;
+  /** A commit there that waits for a deploy, while autoDeploy is off. */
+  pending?: { sha: string; at: string };
+  /** The last commit not deployed on purpose: [skip cd] in its message, or the tub's folder unchanged. */
+  skipped?: { sha: string; why: string; at: string };
   /** A preview tub for each open pull request into the branch. */
   previews?: PreviewSettings;
   /** Pull requests whose preview would not deploy, by number: tried again for a newer commit. */

@@ -147,6 +147,38 @@ try {
   await poll();
   assert.equal(await page(first.port!), 'v4');
 
+  step('a commit outside the tub\'s folder, or with [skip cd], is not deployed');
+  const count = async () => (await store.versions('ghsite')).versions.length;
+  const had = await count();
+  await writeFile(path.join(work, 'README.md'), 'still outside the tub\n');
+  await git('commit', '-q', '-am', 'Only the readme');
+  await git('push', '-q', 'origin', 'main');
+  let checked = await store.checkSource('ghsite');
+  assert.equal(checked.deployed, false);
+  assert.match(checked.skipped ?? '', /the folder apps\/site is the same/);
+  assert.equal((await store.get('ghsite')).source?.sha, (await git('rev-parse', 'HEAD')).trim(), 'the tub runs that commit too');
+  await writeFile(path.join(work, 'apps', 'site', 'site', 'index.html'), 'v4 skipped\n');
+  await git('commit', '-q', '-am', 'Not yet [skip cd]');
+  await git('push', '-q', 'origin', 'main');
+  checked = await store.checkSource('ghsite');
+  assert.match(checked.skipped ?? '', /\[skip cd\]/);
+  assert.equal(await count(), had);
+  assert.equal(await page(first.port!), 'v4');
+
+  step('with automatic deploys off, a commit waits until someone deploys it');
+  await store.setSourceSettings('ghsite', { autoDeploy: false });
+  await writeFile(path.join(work, 'apps', 'site', 'site', 'index.html'), 'v4 waiting\n');
+  await git('commit', '-q', '-am', 'Waits');
+  await git('push', '-q', 'origin', 'main');
+  await poll();
+  assert.equal(await page(first.port!), 'v4');
+  assert.equal((await store.get('ghsite')).source?.pending?.sha, (await git('rev-parse', 'HEAD')).trim());
+  checked = await store.checkSource('ghsite', { force: true, by: 'agent' });
+  assert.equal(checked.deployed, true);
+  assert.equal(await page(first.port!), 'v4 waiting');
+  assert.equal((await store.get('ghsite')).source?.pending, undefined);
+  await store.setSourceSettings('ghsite', { autoDeploy: true });
+
   step('a commit that is not a tub is remembered as failed, and the tub keeps running');
   // (Without tub.yaml it would still deploy, as a plain compose project: take compose.yaml away instead.)
   await git('rm', '-q', 'apps/site/compose.yaml');
@@ -155,7 +187,7 @@ try {
   await poll();
   info = await store.get('ghsite');
   assert.match(info.source?.failed?.error ?? '', /no compose\.yaml/);
-  assert.equal(await page(first.port!), 'v4');
+  assert.equal(await page(first.port!), 'v4 waiting');
 
   step('a folder with only a Dockerfile follows GitHub through a build pack, as chosen');
   await mkdir(path.join(work, 'apps', 'plain'), { recursive: true });

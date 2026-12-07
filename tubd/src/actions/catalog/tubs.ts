@@ -52,14 +52,20 @@ export const tubActions: Action[] = [
     id: 'tub.deploy', method: 'PUT', path: '/v1/tubs/:name', group: 'apps', body: 'raw',
     title: 'Deploy {name}', done: 'Deployed {name}',
     doc: 'Deploys a tub zip, or one plain compose file, as the body (a new tub, or a new version of this one; its data stays). A zip with no compose file is built with a build pack (a Dockerfile, plain files, or Railpack), which writes compose.yaml into the tub. Header x-tub-passphrase opens an encrypted zip. Over MCP, give the body as `body` (base64 for a zip, with bodyBase64: true).',
-    input: { name, ...buildFields('query') },
+    input: {
+      name,
+      wait: s.opt(s.bool('wait until it is up or has failed (at most 5 minutes) and say how it went', { in: 'query' })),
+      onFailure: s.opt(s.str('keep (default) or revert: if it fails once up, go back to the version before (waits)', { enum: ['keep', 'revert'] as const, in: 'query' })),
+      ...buildFields('query'),
+    },
     run: async (i, c, d) => {
       const n = i.name;
       const dir = await tempDir('tubd-upload-');
       try {
         const zip = path.join(dir, 'upload.zip');
         await saveRaw(c.raw(), zip);
-        return await d.store.deploy(n, zip, c.header('x-tub-passphrase'), c.by, buildOf(i));
+        const r = await d.store.deploy(n, zip, c.header('x-tub-passphrase'), c.by, buildOf(i));
+        return await d.store.settle(n, r, { ...(i.wait ? { wait: true } : {}), ...(i.onFailure ? { onFailure: i.onFailure } : {}), by: c.by });
       } finally {
         await rm(dir, { recursive: true, force: true });
       }
@@ -305,12 +311,23 @@ export const tubActions: Action[] = [
     id: 'tub.source.set', method: 'PUT', path: '/v1/tubs/:name/source', group: 'builds',
     title: 'Connect {name} to GitHub', done: 'Connected {name} to GitHub',
     doc: 'Follows a GitHub repository: a new commit on the branch deploys. A new tub is deployed from it. A folder with no compose file is built with a build pack; give pack and the rest to choose, pack auto alone to go back to guessing, nothing to keep what was set.',
-    input: { name, repo: s.str('owner/name on GitHub'), branch: s.opt(s.str('default the repository\'s default branch')), dir: s.opt(s.str('the folder holding the tub, default the top')), publish: s.opt(s.bool('push the tub\'s current code to the repository first')), ...buildFields() },
+    input: { name, repo: s.str('owner/name on GitHub'), branch: s.opt(s.str('default the repository\'s default branch')), dir: s.opt(s.str('the folder holding the tub, default the top')), publish: s.opt(s.bool('push the tub\'s current code to the repository first')), autoDeploy: s.opt(s.bool('deploy each new commit (default); off, commits wait until source.check with force')), ...buildFields() },
     run: (i, c, d) => {
       if (!i.repo.trim()) throw new TubError(400, 'repo is required: owner/name on GitHub');
       const b = buildOf(i);
       const build = b && b.pack === 'auto' && Object.keys(b).length === 1 ? null : b;
-      return d.store.setSource(i.name, { repo: i.repo.trim(), branch: i.branch || undefined, dir: i.dir ?? '', publish: i.publish === true, ...(build !== undefined ? { build } : {}) }, c.by);
+      return d.store.setSource(i.name, { repo: i.repo.trim(), branch: i.branch || undefined, dir: i.dir ?? '', publish: i.publish === true, ...(build !== undefined ? { build } : {}), ...(i.autoDeploy !== undefined ? { autoDeploy: i.autoDeploy } : {}) }, c.by);
+    },
+  }),
+  action({
+    id: 'tub.source.settings', method: 'PUT', path: '/v1/tubs/:name/source/settings', group: 'builds',
+    title: 'Change how {name} follows GitHub', done: 'Changed how {name} follows GitHub',
+    doc: 'Without deploying: autoDeploy on or off, and the build pack settings used from the next deploy (pack auto alone forgets them). A commit with [skip cd] in its message, or one that leaves the tub\'s folder as it was, is never deployed by itself; source.check with force deploys it.',
+    input: { name, autoDeploy: s.opt(s.bool('deploy each new commit')), onFailure: s.opt(s.str('keep (default) or revert: a commit whose tub then fails goes back to the version before', { enum: ['keep', 'revert'] as const })), ...buildFields() },
+    run: (i, _c, d) => {
+      const b = buildOf(i);
+      const build = b && b.pack === 'auto' && Object.keys(b).length === 1 ? null : b;
+      return d.store.setSourceSettings(i.name, { ...(i.autoDeploy !== undefined ? { autoDeploy: i.autoDeploy } : {}), ...(build !== undefined ? { build } : {}), ...(i.onFailure ? { onFailure: i.onFailure } : {}) });
     },
   }),
   action({

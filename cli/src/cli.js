@@ -60,6 +60,7 @@ const OPTIONS = /** @type {const} */ ({
   force: { type: 'boolean' },
   open: { type: 'boolean' },
   'no-wait': { type: 'boolean' },
+  'revert-on-failure': { type: 'boolean' },
   follow: { type: 'boolean', short: 'f' },
   wait: { type: 'boolean' },
   timeout: { type: 'string' },
@@ -452,7 +453,7 @@ async function guide(args, flags) {
 
 /** @param {string[]} args @param {Flags} flags */
 async function deploy(args, flags) {
-  need(args, 1, 'deploy <dir> [--name n] [--passphrase-env VAR] [--pack auto|dockerfile|static|railpack] [--port p]');
+  need(args, 1, 'deploy <dir> [--name n] [--wait] [--revert-on-failure] [--passphrase-env VAR] [--pack auto|dockerfile|static|railpack] [--port p]');
   const dir = path.resolve(args[0]);
   if (!existsSync(dir) || !statSync(dir).isDirectory()) throw usageError(`${args[0]} is not a folder.`);
   const name = typeof flags.name === 'string' && flags.name ? flags.name : await tubName(dir);
@@ -473,6 +474,15 @@ async function deploy(args, flags) {
   /** @type {Record<string, string>} */
   const headers = { 'content-type': 'application/zip', 'content-length': String(zip.length) };
   if (phrase) headers['x-tub-passphrase'] = phrase;
+  if (flags['revert-on-failure']) {
+    // tubd waits, and puts the version before back if this one fails.
+    warn(`Deploying ${name}; if it fails once up, it goes back to the version before…`);
+    const res = await call(s, 'PUT', `${tub(name)}${query({ ...buildFlags(flags), onFailure: 'revert' })}`, { body: zip, headers });
+    const result = /** @type {Record<string, any>} */ ((await bodyOf(res)).data ?? {});
+    json(result);
+    if (result.health?.state !== 'healthy') process.exitCode = 1;
+    return;
+  }
   const res = await call(s, 'PUT', `${tub(name)}${query(buildFlags(flags))}`, { body: zip, headers });
   if (!flags.wait) return show(res);
   const result = /** @type {Record<string, unknown>} */ ((await bodyOf(res)).data ?? {});
@@ -863,7 +873,7 @@ const COMMANDS = {
   list: { usage: 'list', summary: 'Every tub and the state of its services.', run: simple(() => ['GET', '/v1/tubs']) },
   get: { usage: 'get <tub>', summary: 'One tub.', run: simple(needing(1, 'get <tub>', (a) => ['GET', tub(a[0])])) },
   deploy: {
-    usage: 'deploy <dir> [--name n] [--passphrase-env VAR] [--wait [--timeout s]]',
+    usage: 'deploy <dir> [--name n] [--passphrase-env VAR] [--wait [--timeout s]] [--revert-on-failure]',
     summary: 'Zip a tub folder and deploy it (name from tub.yaml). --wait: return once it is up or has failed (exit 1, with the reason and its last lines).',
     run: deploy,
   },
