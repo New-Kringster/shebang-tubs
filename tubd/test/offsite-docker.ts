@@ -70,12 +70,14 @@ try {
 
   step('sync copies what is missing; a wrong passphrase cannot read a copy');
   await offsite.set({ on: false });
+  const older = await store.snapshot('offy');
+  const middle = await store.snapshot('offy');
   const quiet = await store.snapshot('offy');
   await store.offsiteIdle();
-  assert.ok(!(await store.offsiteList('offy')).some((c) => c.id === quiet.id), 'off: not copied');
+  assert.ok(!(await store.offsiteList('offy')).some((c) => [older.id, middle.id, quiet.id].includes(c.id)), 'off: not copied');
   await offsite.set({ on: true });
   const synced = await store.offsiteSync();
-  assert.deepEqual(synced.copied, [`offy/${quiet.id}`]);
+  assert.deepEqual(synced.copied, [`offy/${quiet.id}`, `offy/${middle.id}`], 'only the newest keep (2): an older one would be let go as soon as it arrived');
   await offsite.set({ passphrase: 'not it' });
   const id = quiet.id;
   await store.deleteSnapshot('offy', id);

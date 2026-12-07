@@ -22,7 +22,7 @@
 //                      shebang's; "off" leaves only connecting with a token)
 import { IconLibrary } from './icons.ts';
 import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -59,6 +59,8 @@ if (!dir || !path.isAbsolute(dir)) {
   console.error('TUBD_DIR must be set to an absolute path');
   process.exit(1);
 }
+// A new instance starts with an empty folder: its state folder comes first, before anything saves into it.
+await mkdir(path.join(dir, '.tubd'), { recursive: true });
 const [lo, hi] = (process.env.TUBD_PORT_RANGE ?? '20000-20999').split('-').map(Number);
 if (!(lo > 0 && hi >= lo && hi < 65536)) {
   console.error('TUBD_PORT_RANGE must look like 20000-20999');
