@@ -460,6 +460,10 @@ export const SCREENS: Screen[] = [
     await p.locator('.off-fold summary').click();
     await p.waitForSelector('.off-copy');
   } },
+  // A deploy under way, shown in the top bar wherever you are.
+  { name: 'busy-chip', mode: 'busy', hash: '#/settings/about', ready: '.secnav', screenOnly: true, then: async (p) => {
+    await p.waitForSelector('#busy:not([hidden])', { state: 'attached' });
+  } },
   // Go to: Ctrl+K, empty, then narrowed to one tub's sections.
   { name: 'goto', hash: '#/tubs', ready: '.tile', screenOnly: true, then: async (p) => {
     await p.keyboard.press('Control+k');

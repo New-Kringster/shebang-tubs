@@ -1067,6 +1067,23 @@ async function pullReceipts() {
   setUnseen();
 }
 
+/** The top bar says what is under way right now, by anyone: a deploy an agent or a push set off shows wherever you are. */
+const busyChip = /** @type {HTMLAnchorElement} */ (document.getElementById('busy'));
+let busyTicks = 0;
+async function pullBusy() {
+  /** @type {Tub[] | null | undefined} */
+  const tubs = await api('GET', '/v1/tubs').catch(() => undefined);
+  if (!tubs) return;
+  const busy = tubs.filter((t) => t.activity);
+  busyChip.hidden = !busy.length;
+  if (!busy.length) return;
+  const one = busy.length === 1 ? busy[0] : undefined;
+  const words = one ? `${(one.activity ?? '').replace(/^./, (c) => c.toUpperCase())} ${one.name}` : `${busy.length} tubs busy`;
+  busyChip.href = one ? `#/tub/${encodeURIComponent(one.name)}` : '#/tubs';
+  busyChip.title = busy.map((t) => `${t.name}: ${t.activity}`).join('\n');
+  busyChip.replaceChildren(icon('loader', 15), h('span', {}, words));
+}
+
 function openReceipts() {
   const list = h('div', { class: 'list' });
   const draw = () =>
@@ -10860,10 +10877,13 @@ async function start() {
     if (receiptTimer === undefined) {
       await pullReceipts();
       await pullPending();
+      pullBusy();
       receiptTimer = window.setInterval(() => {
         if (!document.hidden && !topbar.hidden) {
           pullReceipts();
           pullPending();
+          // Every other time: the list of tubs costs more than the activity feed.
+          if ((busyTicks = (busyTicks + 1) % 2) === 0) pullBusy();
         }
       }, POLL_MS);
     }

@@ -639,7 +639,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         if (mode === 'grid-custom' && key.endsWith(':overview')) return json(200, { items: [{ id: 'tubs', w: 8, h: 2 }, { id: 'flashdeck/due', w: 4, h: 2 }, { id: 'notes/words', w: 4, h: 2 }, { id: 'notes/sync', w: 4, h: 2 }, { id: 'web', w: 4, h: 2 }, { id: 'activity', w: 12, h: 3 }], seen: ['notes/words', 'notes/sync', 'flashdeck/due'] });
         return json(200, layouts.get(key) ?? null);
       }
-      if (p === '/v1/tubs') return json(200, mode === 'fresh' || mode === 'empty' ? [] : Object.values(all));
+      if (p === '/v1/tubs') return json(200, mode === 'fresh' || mode === 'empty' ? [] : mode === 'busy' ? Object.values(all).map((t) => (t.name === 'notes' ? { ...t, activity: 'deploying' } : t)) : Object.values(all));
       if (p === '/v1/analytics') {
         if (req.method === 'PUT') analyticsMode.set(mode, String((await body()).mode));
         const am = anModeOf(mode);
