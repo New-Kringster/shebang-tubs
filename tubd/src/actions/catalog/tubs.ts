@@ -436,6 +436,33 @@ export const tubActions: Action[] = [
     run: (i, _c, d) => d.store.clerkClaim(i.name),
   }),
   action({
+    id: 'tub.exec', method: 'POST', path: '/v1/tubs/:name/exec', group: 'terminal',
+    title: 'Run a command in {name}', done: 'Ran a command in {name}\'s {service}',
+    doc: 'Runs one command in a running service and waits for it, without a terminal -> {exitCode, stdout, stderr, truncated?, timedOut?, ms}. command goes through /bin/sh -c; argv runs as it is, for images without a shell. Up to 1 MiB of each output is kept (the end).',
+    input: {
+      name,
+      service: s.str('the service, as in compose.yaml'),
+      command: s.opt(s.str('a shell command line', { max: 100_000 })),
+      argv: s.opt(s.strs('the program and its arguments, run without a shell')),
+      stdin: s.opt(s.str('fed to the command, then closed', { max: 10 * 1024 * 1024 })),
+      env: s.opt(s.strs('KEY=value pairs added to its environment')),
+      user: s.opt(s.str('run as this user (name or uid[:gid])')),
+      workdir: s.opt(s.str('the folder to run in')),
+      timeout: s.opt(s.int('seconds to wait (default 60, at most 3600)', { min: 1, max: 3600 })),
+    },
+    maxBody: 11 * 1024 * 1024,
+    run: (i, _c, d) => {
+      if ((i.command === undefined) === (i.argv === undefined)) throw new TubError(400, 'give command (a shell line) or argv (a list), one of them');
+      return d.store.exec(i.name, i.service, i.command ?? i.argv!, {
+        ...(i.stdin !== undefined ? { stdin: i.stdin } : {}),
+        ...(i.env ? { env: i.env } : {}),
+        ...(i.user ? { user: i.user } : {}),
+        ...(i.workdir ? { workdir: i.workdir } : {}),
+        timeoutMs: (i.timeout ?? 60) * 1000,
+      });
+    },
+  }),
+  action({
     id: 'tub.terminal.check', method: 'GET', path: '/v1/tubs/:name/terminal', group: 'terminal',
     title: 'Check a terminal in {name}', doc: 'Whether a terminal can open on a service: it runs and has a shell -> {ok, reason?}. The terminal itself is a WebSocket on the same path.',
     input: { name, service: s.str('the service') },

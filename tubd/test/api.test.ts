@@ -132,6 +132,10 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
       if (b.mode !== 'off' && b.mode !== 'fair' && b.mode !== 'capped') throw new TubError(400, 'mode is off, fair or capped');
       return { mode: b.mode, supported: true, inSlice: b.mode !== 'off', machine: { cpus: 4, memoryBytes: 8e9 }, restarted: false };
     },
+    exec: async (n, svc, cmd, o) => {
+      calls.push(`exec ${n} ${svc} ${JSON.stringify(cmd)} ${o?.timeoutMs}${o?.stdin ? ` stdin=${o.stdin}` : ''}`);
+      return { exitCode: 0, stdout: 'hi\n', stderr: '', ms: 1 };
+    },
     terminalCheck: async (_n, svc) => (svc === 'db' ? { ok: false, reason: 'db is not running: start the tub first' } : { ok: true }),
     servicesUsage: async () => ({ tier: 'free', unlimited: false, items: [{ id: 'mesh', label: 'Mesh machines', used: 1, limit: 100 }], source: 'tubd' as const }),
     setMobileConnect: async (on) => (calls.push(`mobile ${on}`), { on, host: 'm-0123456789abcdef0123456789abcdef.tubs.dev', state: on ? ('connecting' as const) : ('off' as const) }),
@@ -709,6 +713,14 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.equal((await req('GET', '/v1/tubs/notes/terminal?service=web', { headers: key() })).status, 403, 'the check is the owner\'s too');
     assert.equal((await req('GET', '/v1/tubs/notes/terminal?service=web', { headers: owner() })).status, 200);
     assert.deepEqual(await (await req('GET', '/v1/tubs/notes/terminal?service=db', { headers: owner() })).json(), { ok: false, reason: 'db is not running: start the tub first' });
+    // One command without a terminal: the terminal group too.
+    assert.equal((await req('POST', '/v1/tubs/notes/exec', { headers: key(), body: { service: 'web', command: 'echo hi' } })).status, 403);
+    const ran = await req('POST', '/v1/tubs/notes/exec', { headers: owner(), body: { service: 'web', command: 'echo hi', stdin: 'x', timeout: 5 } });
+    assert.equal(ran.status, 200);
+    assert.deepEqual(await ran.json(), { exitCode: 0, stdout: 'hi\n', stderr: '', ms: 1 });
+    assert.equal((await req('POST', '/v1/tubs/notes/exec', { headers: owner(), body: { service: 'web' } })).status, 400, 'command or argv');
+    assert.equal((await req('POST', '/v1/tubs/notes/exec', { headers: owner(), body: { service: 'web', command: 'a', argv: ['b'] } })).status, 400, 'not both');
+    assert.deepEqual(calls.splice(0), ['exec notes web "echo hi" 5000 stdin=x']);
     const boot = (await (await req('GET', '/v1/tubs/notes/boot', { headers: key() })).json()) as { lines: { text: string }[] };
     assert.equal(boot.lines[0]?.text, 'notes listening', 'agents may read the boot log');
   });

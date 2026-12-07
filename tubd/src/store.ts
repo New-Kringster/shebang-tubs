@@ -7,7 +7,7 @@ import path from 'node:path';
 import { parse, parseDocument } from 'yaml';
 import { extractTubZip, RUN_GUIDE, tempDir, writeTubZip } from './archive.ts';
 import { TubCompose, type ServiceStatus } from './compose.ts';
-import { dockerExec, SHELL, type ExecSession } from './terminal.ts';
+import { dockerExec, dockerRun, SHELL, type ExecOptions, type ExecResult, type ExecSession } from './terminal.ts';
 import { CgroupControl, parseLimits, parseSize, sliceName, type Limits as TubLimits, type SliceUsage } from './limits.ts';
 import { DiskControl, type DiskStatus, type MachineDisks, type TubDisk } from './disks.ts';
 import type { MobileConnect, MobileStatus } from './mobile.ts';
@@ -956,6 +956,16 @@ export class TubStore {
    */
   async openTerminal(name: string, service: string, size: { cols: number; rows: number }): Promise<ExecSession> {
     return dockerExec(await this.terminalContainer(name, service), SHELL, size);
+  }
+
+  /**
+   * Runs one command in a running service and waits for it, without a
+   * terminal: a string goes through /bin/sh -c, a list runs as it is.
+   */
+  async exec(name: string, service: string, command: string | string[], opts: ExecOptions = {}): Promise<ExecResult> {
+    const cmd = typeof command === 'string' ? ['/bin/sh', '-c', command] : command;
+    if (!cmd.length) throw new TubError(400, 'give a command to run');
+    return dockerRun(await this.terminalContainer(name, service), cmd, opts);
   }
 
   /**

@@ -258,6 +258,133 @@ export async function dockerExec(container: string, cmd: string[], o: { cols: nu
   };
 }
 
+/** What a command run without a terminal printed, and how it ended. */
+export interface ExecResult {
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+  /** Output past `maxOutput` was dropped (the end is kept). */
+  truncated?: true;
+  /** It ran past the timeout: tubd stopped listening; the process may still be running. */
+  timedOut?: true;
+  ms: number;
+}
+
+export interface ExecOptions {
+  stdin?: string;
+  env?: string[];
+  user?: string;
+  workdir?: string;
+  timeoutMs?: number;
+  /** The most of each of stdout and stderr kept, in bytes (default 1 MiB). */
+  maxOutput?: number;
+}
+
+/**
+ * Runs one command in a container without a TTY and waits for it: stdout and
+ * stderr apart, the exit code, nothing interactive. For agents and scripts;
+ * the dashboard's console is dockerExec.
+ */
+export async function dockerRun(container: string, cmd: string[], o: ExecOptions = {}, socketPath = DOCKER_SOCKET): Promise<ExecResult> {
+  const began = Date.now();
+  const created = await dockerApi<{ Id: string }>(
+    'POST',
+    `/containers/${encodeURIComponent(container)}/exec`,
+    { AttachStdin: o.stdin !== undefined, AttachStdout: true, AttachStderr: true, Tty: false, Cmd: cmd, ...(o.env?.length ? { Env: o.env } : {}), ...(o.user ? { User: o.user } : {}), ...(o.workdir ? { WorkingDir: o.workdir } : {}) },
+    socketPath,
+  ).catch((e: TubError) => {
+    throw new TubError(e.status === 404 ? 409 : e.status, /is not running/.test(e.message) ? 'that service is not running: start the tub first' : e.message);
+  });
+  const id = created.Id;
+  const stream = await new Promise<Duplex>((resolve, reject) => {
+    const body = JSON.stringify({ Detach: false, Tty: false });
+    const req = http.request({
+      socketPath,
+      method: 'POST',
+      path: `/exec/${id}/start`,
+      headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body), connection: 'Upgrade', upgrade: 'tcp' },
+    });
+    req.on('upgrade', (_res, socket, head) => {
+      if (head.length) socket.unshift(head);
+      resolve(socket);
+    });
+    req.on('response', (res) => {
+      let text = '';
+      res.on('data', (c: Buffer) => (text += c));
+      res.on('end', () => reject(new TubError(409, dockerMessage(text))));
+    });
+    req.on('error', (e) => reject(new TubError(502, `the Docker daemon did not answer: ${e.message}`)));
+    req.end(body);
+  });
+  const out = new Demux(o.maxOutput ?? 1024 * 1024);
+  const timedOut = await new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => {
+      stream.destroy();
+      resolve(true);
+    }, o.timeoutMs ?? 60_000);
+    stream.on('data', (d: Buffer) => out.push(d));
+    const done = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    stream.on('end', done);
+    stream.on('close', done);
+    stream.on('error', done);
+    if (o.stdin !== undefined) stream.write(o.stdin, () => (stream as Duplex & { end(): void }).end());
+  });
+  const exitCode = timedOut ? null : (await dockerApi<{ ExitCode: number | null }>('GET', `/exec/${id}/json`, undefined, socketPath).catch(() => ({ ExitCode: null }))).ExitCode;
+  const r = out.result();
+  if (timedOut) stream.destroy();
+  return { exitCode, stdout: r.stdout, stderr: r.stderr, ...(r.truncated ? { truncated: true as const } : {}), ...(timedOut ? { timedOut: true as const } : {}), ms: Date.now() - began };
+}
+
+/**
+ * Docker's stream without a TTY: frames of [kind (1 stdout, 2 stderr), 0, 0, 0,
+ * length (uint32 BE)] then the bytes. Keeps the last `max` bytes of each.
+ */
+export class Demux {
+  private pending: Buffer = Buffer.alloc(0);
+  private readonly parts: { 1: Buffer[]; 2: Buffer[] } = { 1: [], 2: [] };
+  private readonly size = { 1: 0, 2: 0 };
+  private cut = false;
+  private readonly max: number;
+  constructor(max: number) {
+    this.max = max;
+  }
+
+  push(chunk: Buffer): void {
+    this.pending = this.pending.length ? Buffer.concat([this.pending, chunk]) : chunk;
+    while (this.pending.length >= 8) {
+      const kind = this.pending[0] === 2 ? 2 : 1;
+      const len = this.pending.readUInt32BE(4);
+      if (this.pending.length < 8 + len) break;
+      this.keep(kind, this.pending.subarray(8, 8 + len));
+      this.pending = this.pending.subarray(8 + len);
+    }
+  }
+
+  private keep(kind: 1 | 2, b: Buffer): void {
+    this.parts[kind].push(Buffer.from(b));
+    this.size[kind] += b.length;
+    while (this.size[kind] > this.max && this.parts[kind].length) {
+      const first = this.parts[kind][0]!;
+      const over = this.size[kind] - this.max;
+      this.cut = true;
+      if (first.length <= over) {
+        this.parts[kind].shift();
+        this.size[kind] -= first.length;
+      } else {
+        this.parts[kind][0] = first.subarray(over);
+        this.size[kind] -= over;
+      }
+    }
+  }
+
+  result(): { stdout: string; stderr: string; truncated: boolean } {
+    return { stdout: Buffer.concat(this.parts[1]).toString('utf8'), stderr: Buffer.concat(this.parts[2]).toString('utf8'), truncated: this.cut };
+  }
+}
+
 function clampSize(n: number, fallback: number): number {
   return Number.isInteger(n) && n > 0 && n <= 1000 ? n : fallback;
 }

@@ -32,6 +32,7 @@ describe('the shebang-tubs tool against tubd', () => {
   const store = {
     list: async () => [{ name: 'notes', createdAt: '', services: [] }],
     start: async (name: string) => void calls.push(`start ${name}`),
+    exec: async (name: string, service: string, cmd: string | string[], o: { stdin?: string }) => (calls.push(`exec ${name} ${service} ${JSON.stringify(cmd)} ${o.stdin ?? ''}`), { exitCode: 3, stdout: 'hi\n', stderr: 'warn\n', ms: 1 }),
     versions: async (name: string, limit: number) => (calls.push(`history ${name} ${limit}`), { versions: [], version: null }),
     export: async (name: string, o: { template?: boolean } = {}) => {
       calls.push(`export ${name} ${o.template ? 'template' : 'full'}`);
@@ -159,5 +160,23 @@ describe('the shebang-tubs tool against tubd', () => {
     assert.deepEqual(answers[1].result.structuredContent, { started: 'notes' });
     assert.equal((await cli('logout')).code, 0);
   });
-});
 
+  it('runs one command in a tub, with its output and exit code', async () => {
+    calls.splice(0);
+    const asked = await cli('login', base, '--no-wait', '--name', 'runner');
+    const code = /\/#\/approve\/([A-Z2-9]{4}-[A-Z2-9]{4})/.exec(asked.out)![1];
+    assert.equal((await owner('/v1/agent-login/approve', { code })).status, 200);
+    assert.equal((await cli('login', base)).code, 0);
+    const refused = await cli('exec', 'notes', 'web', '--', 'echo hi');
+    assert.notEqual(refused.code, 0, 'scoped without terminal');
+    assert.match(refused.err, /terminal/);
+    assert.equal((await owner('/v1/access', { mode: 'full' }, 'PUT')).status, 200);
+    const ran = await cli('exec', 'notes', 'web', '--', 'ls', '-la');
+    assert.equal(ran.code, 3);
+    assert.equal(ran.out, 'hi\n');
+    assert.equal(ran.err, 'warn\n');
+    assert.deepEqual(calls.splice(0), ['exec notes web ["ls","-la"] ']);
+    assert.equal((await owner('/v1/access', { mode: 'scoped' }, 'PUT')).status, 200);
+    assert.equal((await cli('logout')).code, 0);
+  });
+});

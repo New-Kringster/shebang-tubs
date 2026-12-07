@@ -74,6 +74,7 @@ const OPTIONS = /** @type {const} */ ({
   secrets: { type: 'boolean' },
   why: { type: 'string' },
   json: { type: 'boolean' },
+  stdin: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
   version: { type: 'boolean', short: 'v' },
 });
@@ -785,6 +786,32 @@ async function mcp(_args, flags) {
 }
 
 /**
+ * One command in a running service, without a terminal: its output as it
+ * printed it, and its exit code as ours. One word after -- runs through the
+ * shell; more run as they are.
+ * @param {string[]} args @param {Flags} flags
+ */
+async function execCmd(args, flags) {
+  need(args, 3, 'exec <tub> <service> -- <command ...>');
+  const [name, service, ...cmd] = args;
+  const s = session(flags);
+  const stdin = flags.stdin ? await readStdin() : undefined;
+  const res = await call(s, 'POST', `${tub(name)}/exec`, {
+    json: { service, ...(cmd.length === 1 ? { command: cmd[0] } : { argv: cmd }), ...(stdin ? { stdin } : {}), ...(flags.timeout ? { timeout: Number(flags.timeout) } : {}) },
+  });
+  /** @type {{ exitCode: number | null, stdout: string, stderr: string, truncated?: boolean, timedOut?: boolean }} */
+  const r = await res.json();
+  if (flags.json) json(r);
+  else {
+    process.stdout.write(r.stdout);
+    process.stderr.write(r.stderr);
+    if (r.truncated) process.stderr.write('shebang-tubs: the output was long; only its end is shown\n');
+    if (r.timedOut) process.stderr.write('shebang-tubs: it ran past the timeout; it may still be running\n');
+  }
+  process.exitCode = r.exitCode ?? 124;
+}
+
+/**
  * A command that maps straight to one request.
  * @param {(args: string[], flags: Flags) => [string, string, unknown?]} build method, path, JSON body
  */
@@ -823,6 +850,11 @@ const COMMANDS = {
   logs: { usage: 'logs <tub> [--service s] [--tail n] [--follow]', summary: "A tub's recent logs, as text. --follow (-f): keep printing new lines until Ctrl-C.", run: logs },
   start: { usage: 'start <tub> [--wait [--timeout s]]', summary: 'Start a tub. --wait: return once it is up or has failed.', run: start },
   stop: { usage: 'stop <tub>', summary: 'Stop a tub.', run: simple(needing(1, 'stop <tub>', (a) => ['POST', `${tub(a[0])}/stop`])) },
+  exec: {
+    usage: 'exec <tub> <service> [--stdin] [--timeout s] [--json] -- <command ...>',
+    summary: "Run one command in a running service and wait: its output, and its exit code as this command's. --stdin passes what is piped in. One word runs through sh -c.",
+    run: execCmd,
+  },
   pause: { usage: 'pause <tub>', summary: 'Freeze every process of a tub with its memory; resume carries on at once.', run: simple(needing(1, 'pause <tub>', (a) => ['POST', `${tub(a[0])}/power/pause`])) },
   resume: { usage: 'resume <tub>', summary: 'Let a paused tub carry on where it was.', run: simple(needing(1, 'resume <tub>', (a) => ['POST', `${tub(a[0])}/power/resume`])) },
   stats: { usage: 'stats [tub]', summary: 'CPU, memory and disk: the machine and every tub (or one), and what Docker keeps on disk.', run: simple((a) => ['GET', a[0] ? `${tub(a[0])}/stats` : '/v1/stats']) },

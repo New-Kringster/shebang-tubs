@@ -724,6 +724,20 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, Shebang services, 
 
 Shells and commands inside running tubs.
 
+### `POST /v1/tubs/:name/exec`
+
+`tub.exec`: Runs one command in a running service and waits for it, without a terminal -> {exitCode, stdout, stderr, truncated?, timedOut?, ms}. command goes through /bin/sh -c; argv runs as it is, for images without a shell. Up to 1 MiB of each output is kept (the end).
+
+- `name` (string, path): the tub
+- `service` (string, body): the service, as in compose.yaml
+- `command` (string, body, optional): a shell command line
+- `argv` (string list, body, optional): the program and its arguments, run without a shell
+- `stdin` (string, body, optional): fed to the command, then closed
+- `env` (string list, body, optional): KEY=value pairs added to its environment
+- `user` (string, body, optional): run as this user (name or uid[:gid])
+- `workdir` (string, body, optional): the folder to run in
+- `timeout` (integer, body, optional): seconds to wait (default 60, at most 3600)
+
 ### `GET /v1/tubs/:name/terminal`
 
 `tub.terminal.check`: Whether a terminal can open on a service: it runs and has a shell -> {ok, reason?}. The terminal itself is a WebSocket on the same path.
