@@ -45,7 +45,7 @@ describe('proxy configuration', () => {
   it('direct Caddy: HTTPS for each address, its paths first', () => {
     const c = directCaddyConfig([notes], 'me@example.com') as { apps: { http: { servers: { tubs: { listen: string[]; routes: { match: unknown; handle: { routes: unknown[] }[] }[] } } }; tls: unknown } };
     const srv = c.apps.http.servers.tubs;
-    assert.deepEqual(srv.listen, [':443', ':80']);
+    assert.deepEqual(srv.listen, [':443'], 'plain HTTP is left to Caddy, which redirects it');
     assert.deepEqual(srv.routes[0]!.match, [{ host: ['notes.example.com'] }]);
     assert.deepEqual(srv.routes[0]!.handle[0]!.routes, [
       { match: [{ path: ['/_shebang/*'] }], handle: [{ handler: 'reverse_proxy', upstreams: [{ dial: 'tubd-dashboard:7070' }] }] },
@@ -274,6 +274,13 @@ describe('the Edge with proxy domains', () => {
     const edge = new Edge(path.join(dir, 'busy'), { docker: dk.run, caddyImage: 'caddy:test' });
     await edge.init();
     await rejectsWith(edge.addProxy({ domain: 'example.com', kind: 'direct' }), 409, /already taken/);
+    assert.deepEqual(await edge.proxySummaries(), [], 'a Caddy that could not start leaves the domain unconnected');
+    const reread = new Edge(path.join(dir, 'busy'), { docker: dk.run, caddyImage: 'caddy:test' });
+    await reread.init();
+    assert.deepEqual(await reread.proxySummaries(), [], 'and not saved');
+    dk.set80(false);
+    await edge.addProxy({ domain: 'example.com', kind: 'direct' });
+    assert.equal((await edge.proxySummaries())[0]?.connector, 'running', 'once the ports are free, trying again works');
   });
 
   it('gives the owner\'s Nginx Proxy Manager routes through the host\'s ports, or over the network once joined', async () => {
