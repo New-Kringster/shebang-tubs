@@ -15,20 +15,23 @@ never copy its look (colours, Geist, purple).
 
 Each phase is its own branch and PR, released to testtub when it lands.
 
-### 1. Monitoring and alerts (0.37)
+### 1. Monitoring and alerts (0.37.1, on testtub)
 
-- [ ] Metrics history: CPU, memory (and its limit), network per tub, and
+Cloudflare token expiry is not in expiry.soon yet (see the decision log); a
+dead token still shows as tunnel.down.
+
+- [x] Metrics history: CPU, memory (and its limit), network per tub, and
       CPU, memory, load and disk for the machine, every 30 s, 7 days, in
       SQLite (`.tubd/metrics.db`). Replaces the 2-hour in-memory sampler.
       Actions `metrics.get` and `tub.metrics` with ranges 5m to 7d.
-- [ ] Alerts: `tub.oom` (Docker's oom event), `tub.memory` (above the limit's
+- [x] Alerts: `tub.oom` (Docker's oom event), `tub.memory` (above the limit's
       threshold for 5 minutes), `snapshot.missing` (none in N hours),
       `tunnel.down` (a connector or the relay stopped), `expiry.soon`
       (GitHub token, Cloudflare token, agent keys with an expiry), each with
       settings in alerts.set.
-- [ ] Automatic image clean-up above a disk threshold (tubs' own images only).
-- [ ] Optional expiry on agent keys.
-- [ ] Dashboard: Metrics for a tub and for the machine (range picker, live
+- [x] Automatic image clean-up above a disk threshold (tubs' own images only).
+- [x] Optional expiry on agent keys.
+- [x] Dashboard: Metrics for a tub and for the machine (range picker, live
       toggle, CPU and memory charts).
 
 Done when, on testtub: `tub.metrics range=7d` returns points from before a
