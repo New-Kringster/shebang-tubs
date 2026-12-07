@@ -97,16 +97,28 @@ shebang-tubs request terminal --why "to read why the worker crashes"
 
 ## The machine
 
-- `stats [tub]`: CPU, memory and disk for the machine and each tub.
+- `stats [tub]`: CPU, memory and disk for the machine and each tub, now.
+- Over time: `do tub.metrics name=<tub> range=24h` gives the tub's CPU,
+  memory, memory pressure (how close to its limit) and network;
+  `do metrics.get range=7d` the machine's CPU, memory, load and disk. Ranges
+  5m to 2h come every 30 s; 12h, 24h and 7d are averaged. tubd
+  keeps a week. Look here first when a tub was slow or restarted overnight.
 - Alerts: tubd alerts when a deploy or preview fails, a service keeps
-  restarting, turns unhealthy or stops with an error, a scheduled snapshot
-  fails, GitHub can't be reached, or the disk is nearly full; and when the
-  problem is over. `do alerts.get` shows the recent ones and the settings.
+  restarting, turns unhealthy or stops with an error, a container is killed
+  for running out of memory, a tub stays close to its memory limit, a
+  scheduled snapshot fails or stops happening, a public address goes down,
+  an agent key or the GitHub token is about to expire, GitHub can't be
+  reached, or the disk is nearly full; and when the problem is over. Above
+  85 % of the disk (`pruneAbovePercent`), tubd removes old images by itself. `do alerts.get` shows the recent ones and the settings.
   `do alerts.channel.add url=https://ntfy.sh/<topic> format=ntfy` pushes
   them to a phone; `url=<your endpoint>` sends signed JSON (keep the secret
   it returns: `x-tubs-signature` is `t=<unix>,sha256=<HMAC of "<t>.<body>">`).
   `do alerts.set events='{"deploy.done":true}' quietMinutes=30` changes
-  which alert and how often one that keeps happening repeats.
+  which alert and how often one that keeps happening repeats; `memoryPercent`,
+  `memoryMinutes`, `diskPercent`, `pruneAbovePercent` and `expiryDays` move
+  the lines.
+- Agent keys can expire: `do agents.expiry id=<id> days=30` (leave days out
+  for never). The owner can set it when approving an agent.
 - `images` lists old builds tubd can delete; `images prune` deletes them.
   Look before deploying something large, and prune after many rebuilds.
 - Limits: `limits <tub>` shows its mode (off, fair or capped) and usage.

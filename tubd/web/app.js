@@ -699,6 +699,7 @@ const SECTION_WORDS = {
   env: 'Its .env, key by key: the settings and secrets its services read when they start.',
   tasks: 'Commands its tub.yaml runs on a schedule, and how each went.',
   limits: 'How much of this machine the tub may take. Off, a fair share, or a fixed box.',
+  metrics: 'Its CPU, memory and network over the last week, and how close it runs to its memory limit.',
   disk: 'Where its data/ lives: a disk of its own that grows as it is used, or a plain folder.',
   mesh: 'Its own machine on your private network, so your other tubs reach it by name.',
   history: 'Every version of its code. Put an earlier one back; the data stays.',
@@ -2097,6 +2098,7 @@ function openGoTo() {
   const base = /** @type {GoItem[]} */ ([
     { label: 'Overview', ic: 'compass', words: 'overview home', go: to('#/'), rank: 0 },
     { label: 'Tubs', ic: 'grid', words: 'tubs apps all', go: to('#/tubs'), rank: 0 },
+    { label: 'Metrics', sub: 'This machine\'s CPU, memory, load and disk over the last week', ic: 'chart', words: 'metrics usage monitoring cpu memory load disk graph over time', go: to('#/metrics'), rank: 0 },
     { label: 'Templates', sub: 'Ready-made apps to deploy', ic: 'box', words: 'templates apps ready-made catalogue install new', go: to('#/templates'), rank: 0 },
     { label: 'Settings', ic: 'gear', words: 'settings', go: to('#/settings'), rank: 0 },
     { label: 'Deploy a tub zip or compose file', ic: 'upload', words: 'deploy upload new zip compose add', go: () => deployDialog(), rank: 1 },
@@ -4059,7 +4061,7 @@ function svgEl(tag, attrs = {}) {
 }
 
 /** How long ago, roughly, for a graph's axis: "2 h ago", "40 min ago". @param {number} ms */
-const agoShort = (ms) => (ms >= 55 * 60_000 ? `${Math.round(ms / 3600_000)} h ago` : `${Math.max(1, Math.round(ms / 60_000))} min ago`);
+const agoShort = (ms) => (ms >= 47.5 * 3600_000 ? `${Math.round(ms / 86_400_000)} days ago` : ms >= 55 * 60_000 ? `${Math.round(ms / 3600_000)} h ago` : `${Math.max(1, Math.round(ms / 60_000))} min ago`);
 
 /**
  * A gauge for one share of the machine: a three-quarter ring that fills
@@ -4102,12 +4104,15 @@ function sysGauge(label) {
 const levelOf = (frac) => (frac === null ? 'off' : frac >= 0.95 ? 'bad' : frac >= 0.8 ? 'warn' : 'ok');
 
 /**
- * One share of the machine over the last two hours, 0-100%, with a
- * crosshair that reads it off at any moment. Gaps (tubd was not running)
- * stay gaps. One line, so its widget's title names it: no legend.
- * @param {string} name @param {'cpu' | 'mem'} cls
+ * A reading over time, with a crosshair that reads it off at any moment.
+ * Gaps (tubd was not running) stay gaps. One line, so its widget's title
+ * names it: no legend. By default a share, 0-100%; with `fmt` and `auto` any
+ * figure, scaled to its highest.
+ * @param {string} name @param {string} cls
+ * @param {{ fmt?: (v: number) => string, auto?: boolean, unit?: number }} [opts] unit: the scale rounds in these (1024 ** 2 for memory)
  */
-function sysGraph(name, cls) {
+function sysGraph(name, cls, opts = {}) {
+  const fmt = opts.fmt ?? ((/** @type {number} */ v) => `${Math.round(v)}%`);
   const svg = svgEl('svg', { viewBox: '0 0 100 100', preserveAspectRatio: 'none', class: 'sys-svg', 'aria-hidden': 'true' });
   for (const y of [0, 50, 100]) svg.append(svgEl('line', { x1: '0', x2: '100', y1: String(y), y2: String(y), class: 'sys-grid-line', 'vector-effect': 'non-scaling-stroke' }));
   const fillArea = svgEl('path', { class: `sys-fill sys-${cls}` });
@@ -4118,14 +4123,17 @@ function sysGraph(name, cls) {
   const tip = h('div', { class: 'sys-tip', hidden: true });
   const empty = h('p', { class: 'sys-wait muted small', hidden: true }, 'Collecting: this fills in over the next few minutes.');
   const area = h('div', { class: 'sys-area' }, svg, cross, dot, tip, empty);
-  const plot = h('div', { class: 'sys-plot', role: 'img' }, h('span', { class: 'sys-y', style: 'top: 0%' }, '100%'), h('span', { class: 'sys-y', style: 'top: 50%' }, '50%'), h('span', { class: 'sys-y', style: 'top: 100%' }, '0%'), area);
+  const yTop = h('span', { class: 'sys-y', style: 'top: 0%' }, fmt(100));
+  const yMid = h('span', { class: 'sys-y', style: 'top: 50%' }, fmt(50));
+  const plot = h('div', { class: 'sys-plot', role: 'img' }, yTop, yMid, h('span', { class: 'sys-y', style: 'top: 100%' }, fmt(0)), area);
   const from = h('span', {});
   const mid = h('span', {});
   const axis = h('div', { class: 'sys-x muted' }, from, mid, h('span', {}, 'now'));
   /** @type {number[]} */ let at = [];
   /** @type {number[]} */ let vals = [];
-  let t0 = 0, t1 = 1;
+  let t0 = 0, t1 = 1, top = 100;
   const xOf = (/** @type {number} */ t) => ((t - t0) / (t1 - t0 || 1)) * 100;
+  const yOf = (/** @type {number} */ v) => 100 - (Math.min(v, top) / top) * 100;
   const readAt = (/** @type {number} */ clientX) => {
     if (at.length < 2) return;
     const r = area.getBoundingClientRect();
@@ -4135,8 +4143,10 @@ function sysGraph(name, cls) {
     const x = xOf(/** @type {number} */ (at[i]));
     cross.hidden = dot.hidden = tip.hidden = false;
     cross.style.left = dot.style.left = tip.style.left = `${x}%`;
-    dot.style.top = `${100 - /** @type {number} */ (vals[i])}%`;
-    tip.replaceChildren(h('span', { class: 'sys-tip-time' }, new Date(/** @type {number} */ (at[i])).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })), h('span', { class: 'sys-tip-row' }, name, h('b', {}, `${Math.round(/** @type {number} */ (vals[i]))}%`)));
+    dot.style.top = `${yOf(/** @type {number} */ (vals[i]))}%`;
+    const when = new Date(/** @type {number} */ (at[i]));
+    const time = t1 - t0 > 20 * 3600_000 ? when.toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    tip.replaceChildren(h('span', { class: 'sys-tip-time' }, time), h('span', { class: 'sys-tip-row' }, name, h('b', {}, fmt(/** @type {number} */ (vals[i])))));
     // Beside the crosshair, on whichever side has room.
     tip.classList.toggle('flip', x > 62);
   };
@@ -4146,8 +4156,8 @@ function sysGraph(name, cls) {
   area.addEventListener('pointerleave', leave);
   return {
     el: h('div', { class: 'sys-graph' }, plot, axis),
-    /** @param {number[]} times @param {number[]} values */
-    set(times, values) {
+    /** @param {number[]} times @param {number[]} values @param {number} [step] the time between points, ms (30 s unless longer) */
+    set(times, values, step = 30_000) {
       at = times;
       vals = values;
       const n = at.length;
@@ -4158,14 +4168,21 @@ function sysGraph(name, cls) {
         from.textContent = mid.textContent = '';
         return;
       }
+      if (opts.auto) {
+        const unit = opts.unit ?? 1;
+        top = niceTop(Math.max(...vals) / unit) * unit;
+        setText(yTop, fmt(top));
+        setText(yMid, fmt(top / 2));
+      }
       t0 = /** @type {number} */ (at[0]);
       t1 = /** @type {number} */ (at[n - 1]);
+      // More than three points' time between two: tubd was not running, so no line across it.
+      const gapMs = Math.max(90_000, step * 3);
       let d = '', fillD = '', run = '';
       let runStart = 0;
       for (let i = 0; i < n; i++) {
-        const x = xOf(/** @type {number} */ (at[i])).toFixed(2), y = (100 - /** @type {number} */ (vals[i])).toFixed(2);
-        // More than a minute and a half between points: tubd was not running, so no line across it.
-        const gap = i === 0 || /** @type {number} */ (at[i]) - /** @type {number} */ (at[i - 1]) > 90_000;
+        const x = xOf(/** @type {number} */ (at[i])).toFixed(2), y = yOf(/** @type {number} */ (vals[i])).toFixed(2);
+        const gap = i === 0 || /** @type {number} */ (at[i]) - /** @type {number} */ (at[i - 1]) > gapMs;
         if (gap && run) fillD += `M${runStart},100${run}L${xOf(/** @type {number} */ (at[i - 1])).toFixed(2)},100Z`;
         if (gap) { run = ''; runStart = Number(x); }
         d += `${gap ? 'M' : 'L'}${x},${y}`;
@@ -4176,10 +4193,17 @@ function sysGraph(name, cls) {
       fillArea.setAttribute('d', fillD);
       from.textContent = agoShort(t1 - t0);
       mid.textContent = t1 - t0 >= 20 * 60_000 ? agoShort((t1 - t0) / 2) : '';
-      plot.setAttribute('aria-label', `${name} over the last ${agoShort(t1 - t0).replace(' ago', '')}: now ${Math.round(/** @type {number} */ (vals[n - 1]))}%, lowest ${Math.round(Math.min(...vals))}%, highest ${Math.round(Math.max(...vals))}%.`);
+      plot.setAttribute('aria-label', `${name} over the last ${agoShort(t1 - t0).replace(' ago', '')}: now ${fmt(/** @type {number} */ (vals[n - 1]))}, lowest ${fmt(Math.min(...vals))}, highest ${fmt(Math.max(...vals))}.`);
       if (!tip.hidden) leave();
     },
   };
+}
+
+/** A round top for a graph's scale: 1, 2 or 5 times a power of ten, at least the highest value. @param {number} v */
+function niceTop(v) {
+  if (!(v > 0)) return 1;
+  const p = 10 ** Math.floor(Math.log10(v));
+  return ([1, 2, 5, 10].find((m) => m * p >= v) ?? 10) * p;
 }
 
 /**
@@ -4196,6 +4220,152 @@ function machineStats() {
     p.catch(() => (machineAsk = null));
   }
   return machineAsk.p;
+}
+
+/**
+ * @typedef {{ range: string, step: number, at: number[], cpuPercent: number[], memoryBytes: number[], memoryPercent: (number | null)[], rxPerSecond?: number[], txPerSecond?: number[], load?: number[], diskPercent?: (number | null)[], memoryTotalBytes?: number }} Usage
+ */
+
+/** The ranges usage can be shown over, as metrics.get and tub.metrics take them. */
+const USAGE_RANGES = /** @type {const} */ ([['5m', '5 min'], ['30m', '30 min'], ['1h', '1 hour'], ['12h', '12 hours'], ['24h', '24 hours'], ['7d', '7 days']]);
+
+/**
+ * Usage over time, a tub's (with a name) or the machine's: a range to pick,
+ * Live to follow it as it comes in (for ranges up to an hour), and a chart
+ * per reading. start() loads it and follows; stop() stops following.
+ * @param {string | null} name @param {(u: Usage) => void} [onData] after each load
+ */
+function usageView(name, onData) {
+  const path = name ? `/v1/tubs/${encodeURIComponent(name)}/metrics` : '/v1/metrics';
+  let range = sessionStorage.getItem('tubs.usage.range') ?? '1h';
+  if (!USAGE_RANGES.some(([r]) => r === range)) range = '1h';
+  let live = true;
+  /** @type {number | undefined} */
+  let timer;
+  let on = false;
+  const liveBox = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: true, 'aria-label': 'Live' }));
+  const liveRow = h('label', { class: 'mx-live' }, liveBox, h('span', {}, 'Live'));
+  const ranges = h('div', { class: 'seg seg-small mx-ranges', role: 'radiogroup', 'aria-label': 'Over' },
+    USAGE_RANGES.map(([r, words]) => h('label', { class: 'seg-opt' }, h('input', { type: 'radio', name: `range-${name ?? 'machine'}`, value: r, checked: r === range }), h('span', {}, words))));
+  /** @param {string} title @param {string} cls @param {{ fmt?: (v: number) => string, auto?: boolean, unit?: number }} [opts] */
+  const card = (title, cls, opts) => {
+    const g = sysGraph(title, cls, opts);
+    const now = h('b', { class: 'mx-now' }, '–');
+    const el = h('section', { class: 'mx-card' }, h('div', { class: 'mx-head' }, h('h3', {}, title), now), g.el);
+    return {
+      el,
+      /** @param {number[]} at @param {(number | null)[]} vals @param {number} step @param {(v: number) => string} f */
+      set(at, vals, step, f) {
+        // A reading that is missing at some point (a tub with no limit then) leaves a gap.
+        const keep = vals.map((v, i) => [at[i], v]).filter((x) => x[1] !== null && x[1] !== undefined);
+        g.set(keep.map((x) => /** @type {number} */ (x[0])), keep.map((x) => /** @type {number} */ (x[1])), step);
+        const last = keep.at(-1)?.[1];
+        setText(now, last === undefined || last === null ? '–' : f(last));
+      },
+    };
+  };
+  const pct = (/** @type {number} */ v) => `${Math.round(v)}%`;
+  const rate = (/** @type {number} */ v) => `${bytes(Math.round(v))}/s`;
+  /** @type {Record<string, ReturnType<typeof card>>} */
+  const charts = name
+    ? {
+        cpu: card('CPU', 'cpu', { auto: true }),
+        memory: card('Memory', 'mem', { fmt: mem, auto: true, unit: 1024 ** 2 }),
+        pressure: card('Of its memory limit', 'mem'),
+        rx: card('Network in', 'net', { fmt: rate, auto: true, unit: 1024 }),
+        tx: card('Network out', 'net', { fmt: rate, auto: true, unit: 1024 }),
+      }
+    : {
+        cpu: card('CPU', 'cpu'),
+        memory: card('Memory', 'mem'),
+        load: card('Load', 'cpu', { fmt: (v) => v.toFixed(v >= 10 ? 0 : 1), auto: true }),
+        disk: card('Disk', 'disk'),
+      };
+  const note = h('p', { class: 'muted small mx-note' });
+  const grid = h('div', { class: 'mx-grid' }, Object.values(charts).map((c) => c.el));
+  const body = h('div', { class: 'mx-body' }, skelRows(3));
+  const el = h('div', { class: 'mx' }, h('div', { class: 'mx-bar' }, ranges, liveRow), body);
+
+  const load = async () => {
+    /** @type {Usage} */
+    const u = await api('GET', `${path}?range=${range}`);
+    if (!grid.isConnected) swap(body, grid, note);
+    const c = charts;
+    c.cpu?.set(u.at, u.cpuPercent, u.step, name ? (v) => `${cores(v)} ${v > 100 ? 'cores' : 'core'}` : pct);
+    if (name) {
+      c.memory?.set(u.at, u.memoryBytes, u.step, mem);
+      const limited = u.memoryPercent.some((v) => v !== null);
+      if (c.pressure) c.pressure.el.hidden = !limited;
+      if (limited) c.pressure?.set(u.at, u.memoryPercent, u.step, pct);
+      c.rx?.set(u.at, u.rxPerSecond ?? [], u.step, rate);
+      c.tx?.set(u.at, u.txPerSecond ?? [], u.step, rate);
+      setText(note, limited ? 'CPU: 100% is one core. Memory limit: its cap (Limits), or the tightest limit one of its containers sets.' : 'CPU: 100% is one core. It has no memory limit, so only the machine\'s memory holds it back.');
+    } else {
+      c.memory?.set(u.at, u.memoryPercent, u.step, pct);
+      c.load?.set(u.at, u.load ?? [], u.step, (v) => v.toFixed(1));
+      c.disk?.set(u.at, u.diskPercent ?? [], u.step, pct);
+      setText(note, u.memoryTotalBytes ? `Memory: of ${mem(u.memoryTotalBytes)}. Load: processes waiting for a core, over a minute.` : '');
+    }
+    const step = u.step >= 3600_000 ? 'hour' : u.step >= 60_000 ? `${Math.round(u.step / 60_000)} minutes` : '30 seconds';
+    grid.dataset.step = step;
+    onData?.(u);
+  };
+  const follow = () => {
+    clearTimeout(timer);
+    if (on && live && el.isConnected) timer = window.setTimeout(() => load().then(follow, follow), 15_000);
+  };
+  const reload = () => load().then(follow, (err) => swap(body, errorBox(err)));
+  ranges.addEventListener('change', (ev) => {
+    range = /** @type {HTMLInputElement} */ (ev.target).value;
+    sessionStorage.setItem('tubs.usage.range', range);
+    // Live follows what changes by the half minute: up to an hour.
+    const short = ['5m', '30m', '1h'].includes(range);
+    liveBox.disabled = !short;
+    liveRow.hidden = !short;
+    live = short && liveBox.checked;
+    void reload();
+  });
+  liveBox.addEventListener('change', () => {
+    live = liveBox.checked;
+    if (live) void reload();
+    else clearTimeout(timer);
+  });
+  liveBox.disabled = !['5m', '30m', '1h'].includes(range);
+  liveRow.hidden = liveBox.disabled;
+  live = !liveBox.disabled;
+  return {
+    el,
+    start() {
+      on = true;
+      void reload();
+    },
+    stop() {
+      on = false;
+      clearTimeout(timer);
+    },
+  };
+}
+
+/** A tub's usage over time, as a section of its page. @param {string} name */
+function metricsPanel(name) {
+  const f = fold('chart', 'Metrics');
+  f.el.classList.add('section', 'metrics-fold');
+  const view = usageView(name, (u) => {
+    const cpu = u.cpuPercent.at(-1), memNow = u.memoryBytes.at(-1), p = u.memoryPercent.at(-1);
+    if (cpu === undefined || memNow === undefined) return f.status('Collecting');
+    f.status(`${cores(cpu)} ${cpu > 100 ? 'cores' : 'core'} · ${mem(memNow)}${p !== null && p !== undefined ? ` · ${Math.round(p)}% of its limit` : ''}`, p !== null && p !== undefined && p >= 90 ? 'warn' : 'off');
+  });
+  f.body.append(view.el);
+  f.el.addEventListener('toggle', () => (f.el.open ? view.start() : view.stop()));
+  return { el: f.el };
+}
+
+/** The machine's usage over time: its own page. */
+async function showMetrics() {
+  const view = usageView(null);
+  render(h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Metrics'), h('p', { class: 'muted' }, 'This machine over the last week: CPU, memory, load and disk. Each tub has its own under Metrics on its page.'))), h('section', { class: 'panel' }, view.el));
+  pageTitle('Metrics');
+  view.start();
 }
 
 /**
@@ -4245,7 +4415,7 @@ function machinePart(part) {
   const side = h('div', { class: 'sys-busy' });
   const right = h('span', { class: 'muted small' });
   const body = h('div', { class: 'sys-body' }, skelRows(2));
-  const el = h('section', { class: `panel ov-sys ov-${part}` }, h('div', { class: 'ov-head' }, h('h2', {}, icon(part === 'disk' ? 'drive' : part, 18), TITLE), right), body);
+  const el = h('section', { class: `panel ov-sys ov-${part}` }, h('div', { class: 'ov-head' }, h('h2', {}, icon(part === 'disk' ? 'drive' : part, 18), TITLE), right, h('a', { class: 'ov-more small', href: '#/metrics' }, 'Over the week')), body);
   let drawn = false;
   const draw = async () => {
     const [st, list] = await machineStats();
@@ -4476,6 +4646,7 @@ async function showTub(name, section) {
   const env = envPanel(name);
   const tasks = tasksPanel(name);
   const deploys = deploysPanel(name);
+  const metrics = metricsPanel(name);
   // What the tub offers of its own: widgets for At a glance, and pages of its own in the sidebar.
   /** @type {TubWidgets} */
   const own = await api('GET', `/v1/tubs/${encodeURIComponent(name)}/widgets`).catch(() => ({ widgets: [], pages: [] }));
@@ -4489,6 +4660,7 @@ async function showTub(name, section) {
       { id: 'services', el: services.el, group: 'Running' },
       { id: 'console', el: console_.el, group: 'Running' },
       { id: 'logs', el: logs.el, group: 'Running' },
+      { id: 'metrics', el: metrics.el, group: 'Running' },
       { id: 'analytics', el: analytics.el, group: 'Running' },
       { id: 'deploys', el: deploys.el, group: 'Code' },
       { id: 'history', el: versions.el, group: 'Code' },
@@ -10867,6 +11039,8 @@ function route() {
             ? showCore(decodeURIComponent(core[1]))
             : settings
               ? showSettings(settings[1])
+              : hash.startsWith('#/metrics')
+                ? showMetrics()
               : hash.startsWith('#/templates')
                 ? showTemplates()
               : hash.startsWith('#/tubs')

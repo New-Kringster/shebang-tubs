@@ -1,7 +1,8 @@
 // Alerts against real Docker, delivered to a webhook receiver on this machine
 // that checks each signature: a deploy whose build fails, a service that
 // keeps restarting while the rest of its tub runs, and its recovery after a
-// fixed deploy. Run: node test/alerts-docker.ts (needs Docker, 7z and
+// fixed deploy; usage recorded against a memory limit, and a container
+// killed for running out of memory. Run: node test/alerts-docker.ts (needs Docker, 7z and
 // busybox:1.36; about a minute).
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -78,8 +79,39 @@ try {
   assert.match(back[0]!.title, /worker is running again/);
   const feed = await alerts.get();
   assert.deepEqual(feed.recent.map((a) => a.event).slice(0, 3), ['tub.recovered', 'tub.unhealthy', 'deploy.failed']);
+
+  step('usage is recorded, with memory pressure against a limit of its own');
+  await writeFile(path.join(src, 'compose.yaml'), [
+    'services:', '  web:', '    image: busybox:1.36', '    command: ["httpd", "-f", "-p", "80"]',
+    '  worker:', '    image: busybox:1.36', '    command: ["sleep", "3600"]', '    mem_limit: 64m', '',
+  ].join('\n'));
+  await store.deploy('alerty', await zipOf(), undefined, 'agent');
+  await store.metrics!.sample();
+  await new Promise((r) => setTimeout(r, 1000));
+  await store.metrics!.sample();
+  const use = await store.usage('alerty', '5m');
+  assert.ok(use.at.length >= 1, JSON.stringify(use));
+  assert.ok(use.memoryBytes.every((b) => b > 0), JSON.stringify(use));
+  assert.ok(use.memoryPercent.every((p) => p !== null && p >= 0 && p < 50), `the worker against its 64m: ${JSON.stringify(use.memoryPercent)}`);
+  const machine = await store.usage(null, '5m');
+  assert.ok(machine.memoryTotalBytes! > 0 && machine.cpuPercent.length >= 1);
+
+  step('a container killed for running out of memory alerts');
+  store.startEvents();
+  await new Promise((r) => setTimeout(r, 1000));
+  await writeFile(path.join(src, 'compose.yaml'), [
+    'services:', '  web:', '    image: busybox:1.36', '    command: ["httpd", "-f", "-p", "80"]',
+    '  hog:', '    image: busybox:1.36', '    command: ["sh", "-c", "sleep 2; x=$$(head -c 200m /dev/zero | tr \'\\\\0\' a); sleep 3600"]', '    mem_limit: 32m', '    memswap_limit: 32m', '',
+  ].join('\n'));
+  await store.deploy('alerty', await zipOf(), undefined, 'agent');
+  for (let i = 0; i < 30 && !received.some((r) => r.event === 'tub.oom'); i++) await new Promise((r) => setTimeout(r, 1000));
+  const oom = received.filter((r) => r.event === 'tub.oom');
+  assert.equal(oom.length, 1, JSON.stringify(received));
+  assert.equal(oom[0]!.title, 'alerty: hog ran out of memory and was killed');
+  assert.ok(oom[0]!.ok);
   console.log('ok');
 } finally {
+  store.stopEvents();
   await store.remove('alerty').catch(() => undefined);
   server.close();
   await rm(root, { recursive: true, force: true }).catch(() => undefined);

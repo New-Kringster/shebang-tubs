@@ -33,6 +33,8 @@ interface Saved {
   at: string;
   /** Signs the webhooks tubd adds to repositories. */
   hookSecret: string;
+  /** When the token stops working, if it has an expiry (fine-grained and some classic tokens): GitHub says so on every answer. */
+  expiresAt?: string;
 }
 
 export interface GitHubStatus {
@@ -41,6 +43,8 @@ export interface GitHubStatus {
   avatar?: string;
   via?: 'device' | 'token';
   at?: string;
+  /** When the token expires, if it does. */
+  expiresAt?: string;
   /** Whether the one-click connection is available (an OAuth app is configured). */
   device: boolean;
   /** A connection waiting for the owner on github.com. */
@@ -156,7 +160,7 @@ export class GitHub {
     const p = this.pending && this.pending.expiresAt > Date.now() ? this.pending : undefined;
     return {
       connected: !!this.saved,
-      ...(this.saved ? { login: this.saved.login, avatar: this.saved.avatar, via: this.saved.via, at: this.saved.at } : {}),
+      ...(this.saved ? { login: this.saved.login, avatar: this.saved.avatar, via: this.saved.via, at: this.saved.at, ...(this.saved.expiresAt ? { expiresAt: this.saved.expiresAt } : {}) } : {}),
       device: !!this.clientId,
       ...(p ? { pending: { userCode: p.userCode, verificationUri: p.verificationUri, expiresAt: new Date(p.expiresAt).toISOString() } } : {}),
       ...(this.lastError && !this.saved ? { error: this.lastError } : {}),
@@ -258,6 +262,7 @@ export class GitHub {
       via,
       at: new Date().toISOString(),
       hookSecret: this.saved?.hookSecret ?? randomBytes(32).toString('base64url'),
+      ...(this.expiry?.token === token ? { expiresAt: this.expiry.at } : {}),
     };
     const tmp = `${this.file}.${process.pid}.tmp`;
     await writeFile(tmp, JSON.stringify(saved, null, 2) + '\n', { mode: 0o600 });
@@ -381,6 +386,9 @@ export class GitHub {
     };
   }
 
+  /** The expiry GitHub last gave for a token. */
+  private expiry?: { token: string; at: string };
+
   private async call(method: string, at: string, body?: unknown, token = this.requireToken()): Promise<unknown> {
     let res: Response;
     try {
@@ -397,6 +405,14 @@ export class GitHub {
       });
     } catch (err) {
       throw new GitHubError(502, `could not reach GitHub: ${(err as Error).message}`);
+    }
+    const exp = tokenExpiry(res.headers.get('github-authentication-token-expiration'));
+    if (exp) {
+      this.expiry = { token, at: exp };
+      if (this.saved?.token === token && this.saved.expiresAt !== exp) {
+        this.saved.expiresAt = exp;
+        await writeFile(this.file, JSON.stringify(this.saved, null, 2) + '\n', { mode: 0o600 }).catch(() => undefined);
+      }
     }
     if (res.status === 204) return undefined;
     const data = (await res.json().catch(() => ({}))) as { message?: string; errors?: { message?: string }[] };
@@ -437,4 +453,13 @@ function toRepo(r: ApiRepo): Repo {
     ...(r.description ? { description: r.description } : {}),
     ...(r.size === 0 ? { empty: true } : {}),
   };
+}
+
+/** GitHub's token expiry header ("2026-12-31 00:00:00 UTC", or with an offset such as -0700) as ISO, or undefined. */
+export function tokenExpiry(h: string | null): string | undefined {
+  const m = h && /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}) (UTC|[+-]\d{4})$/.exec(h.trim());
+  if (!m) return undefined;
+  const zone = m[3] === 'UTC' ? 'Z' : `${m[3]!.slice(0, 3)}:${m[3]!.slice(3)}`;
+  const t = Date.parse(`${m[1]}T${m[2]}${zone}`);
+  return Number.isFinite(t) ? new Date(t).toISOString() : undefined;
 }

@@ -133,7 +133,7 @@ const mobile = new MobileConnect({
 const alerts = new Alerts(path.join(dir, '.tubd'));
 const offsite = new Offsite(path.join(dir, '.tubd'));
 const templates = new Templates(path.join(import.meta.dirname, '..', 'templates', 'coolify.json'), path.join(dir, '.tubd'));
-const store = new TubStore({ alerts, offsite, templates, dir, hostAddress, portRange: [lo, hi], edge, providers, shebang: services, icons, consent, github, activity, instance: instanceSettings, version, mobile, meshHub: process.env.TUBD_MESH?.trim() === 'hub', cgroups: process.env.TUBD_LIMITS === 'off' ? undefined : new CgroupControl(), disks: process.env.TUBD_DISKS === 'off' ? undefined : new DiskControl({ stateDir: path.join(dir, '.tubd'), tubsDir: path.join(dir, 'tubs') }) });
+const store = new TubStore({ alerts, agents, offsite, templates, dir, hostAddress, portRange: [lo, hi], edge, providers, shebang: services, icons, consent, github, activity, instance: instanceSettings, version, mobile, meshHub: process.env.TUBD_MESH?.trim() === 'hub', cgroups: process.env.TUBD_LIMITS === 'off' ? undefined : new CgroupControl(), disks: process.env.TUBD_DISKS === 'off' ? undefined : new DiskControl({ stateDir: path.join(dir, '.tubd'), tubsDir: path.join(dir, 'tubs') }) });
 await store.init();
 await services?.init();
 // The agreement before the tunnels: tubs.dev's connector fetches its configuration only once Shebang services are agreed to.
@@ -205,6 +205,10 @@ void store.startMesh().catch((e: Error) => console.error(`mesh: ${e.message}`));
 setInterval(() => void store.pollSources().catch((e: Error) => console.error(`GitHub check: ${e.message}`)), 10_000).unref();
 setInterval(() => void store.scheduledSnapshots().catch((e: Error) => console.error(`snapshots: ${e.message}`)), 5 * 60_000).unref();
 setTimeout(() => void store.scheduledSnapshots().catch(() => undefined), 60_000).unref();
+// Usage over time: the machine and every tub, each half minute, kept a week.
+store.metrics?.start();
+// Out-of-memory kills, as Docker reports them.
+store.startEvents();
 // Alerts: services down or unhealthy, and the disk, every minute.
 setInterval(() => void store.watch().catch((e: Error) => console.error(`alerts: ${e.message}`)), 60_000).unref();
 setInterval(() => void store.scheduledTasks().catch((e: Error) => console.error(`tasks: ${e.message}`)), 20_000).unref();

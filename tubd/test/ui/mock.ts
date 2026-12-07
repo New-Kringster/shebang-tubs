@@ -470,6 +470,21 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       const machineDisks = () => mode === 'no-disks' ? { kind: 'folder', reason: "tubd can't see mounts the host makes under the tubs folder: its bind mount needs propagation: rslave (see compose.yaml)", on: true } : { kind: mode === 'btrfs' ? 'btrfs' : 'sparse', on: true };
       if (p === '/v1/disks') return json(200, machineDisks());
       if (p === '/v1/mobile') return json(200, relayDash.get(mode) ? { on: true, host: 'm-3f2a9c1e0b4d4e8a9c7b1234567890ab.tubs.dev', state: 'healthy' } : { on: false, state: 'off' });
+      // Usage over time: the machine, or a tub (flashdeck runs near its memory limit; notes has none).
+      const metricsOf = /^\/v1\/(?:tubs\/([^/]+)\/)?metrics$/.exec(p);
+      if (metricsOf) {
+        const tub = metricsOf[1] ? decodeURIComponent(metricsOf[1]) : undefined;
+        const range = u.searchParams.get('range') ?? '1h';
+        const span = ({ '5m': 5, '30m': 30, '1h': 60, '2h': 120, '12h': 720, '24h': 1440, '7d': 10080 } as Record<string, number>)[range] ?? 60;
+        const step = span <= 120 ? 30_000 : span <= 720 ? 300_000 : span <= 1440 ? 600_000 : 3_600_000;
+        const now = Math.floor(Date.now() / step) * step;
+        const n = Math.round((span * 60_000) / step);
+        const at = Array.from({ length: n }, (_, i) => now - (n - 1 - i) * step);
+        const wave = (i: number, base: number, amp: number) => Math.round((base + amp * Math.sin(i / 6) + (amp / 2) * Math.sin(i / 1.7)) * 10) / 10;
+        if (!tub) return json(200, { range, step, at, cpuPercent: at.map((_, i) => wave(i, 9, 4)), memoryBytes: at.map((_, i) => 13e9 + 4e8 * Math.sin(i / 9)), memoryPercent: at.map((_, i) => wave(i, 54, 2)), load: at.map((_, i) => wave(i, 1.2, 0.3)), diskPercent: at.map((_, i) => Math.round((69 + i * (2 / n)) * 10) / 10), memoryTotalBytes: 24e9 });
+        const limited = tub !== 'notes';
+        return json(200, { range, step, at, cpuPercent: at.map((_, i) => wave(i, tub === 'jellyfin' ? 120 : 35, 15)), memoryBytes: at.map((_, i) => (850 + 60 * Math.sin(i / 8)) * 1024 ** 2), memoryPercent: at.map((_, i) => (limited ? wave(i, 82, 6) : null)), rxPerSecond: at.map((_, i) => Math.round(42_000 + 30_000 * Math.abs(Math.sin(i / 5)))), txPerSecond: at.map((_, i) => Math.round(180_000 + 120_000 * Math.abs(Math.sin(i / 4)))) });
+      }
       if (p === '/v1/stats') {
         // Two hours of a quiet machine with a busy spell (a jellyfin transcode) forty minutes ago.
         const now = Date.now();

@@ -1,0 +1,84 @@
+# tubd after 0.36: monitoring, Coolify's layout, Coolify's features
+
+Braven, 2026-12-07: "go with 1 [monitoring and alerts], and the tubs should
+have feature parity with coolify as well, please rework the ui to incorporate
+both coolify layouts and tubs color and themes." Parity scope: everything
+Coolify has, including image scanning, team members and multiple servers. On a
+tub's page the sidebar becomes the tub's menu, as in Coolify.
+
+Develop and test on testtub (`testtub-tubd-1`, 127.0.0.1:7071,
+testtub.ocrelo.com). Braven's own instance (port 7070, 0.24.0) stays as it is.
+Coolify is reference only: read its code through the GitHub API, never run it,
+never copy its look (colours, Geist, purple).
+
+## Phases, in order
+
+Each phase is its own branch and PR, released to testtub when it lands.
+
+### 1. Monitoring and alerts (0.37.1, on testtub)
+
+Cloudflare token expiry is not in expiry.soon yet (see the decision log); a
+dead token still shows as tunnel.down.
+
+- [x] Metrics history: CPU, memory (and its limit), network per tub, and
+      CPU, memory, load and disk for the machine, every 30 s, 7 days, in
+      SQLite (`.tubd/metrics.db`). Replaces the 2-hour in-memory sampler.
+      Actions `metrics.get` and `tub.metrics` with ranges 5m to 7d.
+- [x] Alerts: `tub.oom` (Docker's oom event), `tub.memory` (above the limit's
+      threshold for 5 minutes), `snapshot.missing` (none in N hours),
+      `tunnel.down` (a connector or the relay stopped), `expiry.soon`
+      (GitHub token, Cloudflare token, agent keys with an expiry), each with
+      settings in alerts.set.
+- [x] Automatic image clean-up above a disk threshold (tubs' own images only).
+- [x] Optional expiry on agent keys.
+- [x] Dashboard: Metrics for a tub and for the machine (range picker, live
+      toggle, CPU and memory charts).
+
+Done when, on testtub: `tub.metrics range=7d` returns points from before a
+tubd restart; an out-of-memory container sends `tub.oom` to a webhook within
+a minute; stopping a tunnel connector sends `tunnel.down`; unit tests cover
+memory pressure, missing snapshots, expiry and clean-up with a fake clock; npm
+test, the Docker tests and the screenshot run are clean.
+
+### 2. Coolify's layout, tubs' look (0.38)
+
+- Shell: a 14rem left sidebar (collapsible to icons, a sheet from the right
+  on phones) with grouped items and Search (Ctrl+K) at the top; a 48px top
+  bar with breadcrumb (instance / Tubs / tub with a switcher), status, deploy
+  indicator and the tub's split action button (Deploy or Redeploy, and in its
+  menu without cache, Restart, Stop, Pause).
+- A tub's page: the sidebar becomes the tub's menu, Coolify's groups:
+  Settings, Observe and troubleshoot, Deploy, Automation, Operations, Danger
+  zone; the open item lists its in-page sections.
+- Dashboard: starred tubs, tubs as cards or a table, the machine with usage,
+  running deploys in a right column. Monitoring page like Coolify's fleet
+  metrics: KPI tiles, trend charts, busiest tubs.
+- Tubs' colour tokens, Archivo, scarlet accent, receipts and empty states stay.
+
+Done when every screen in test/ui/screens.ts renders in the new shell on
+desktop and phone with no errors, the parity test passes, and Braven has
+looked at it on testtub.
+
+### 3. Coolify's features, workflow (0.39)
+
+Build without cache; required env keys; shared values across tubs; database
+export and restore helpers; snapshots kept by age; password or sign-in in
+front of a tub; alert channels Discord, Telegram, Pushover and email; a deploy
+webhook per tub for CI; maintenance mode; www and apex redirects; private
+registry logins; per-container limits without slices; a btrfs size cap;
+terminal session caps.
+
+### 4. Security scanning and team members (0.40)
+
+Image scanning with Trivy (per tub, nightly, a Security page); more people
+than the owner, with roles, beside the agents.
+
+### 5. Multiple servers (0.41)
+
+One dashboard for tubd instances on several machines over the mesh.
+
+## How each unit is checked
+
+Unit tests with fakes for clocks and Docker; a Docker test for anything that
+touches Docker; screenshots for anything visible; the parity test for every
+new action. Decisions: `.plan/decisions-agent-parity.tsv` (one row each).

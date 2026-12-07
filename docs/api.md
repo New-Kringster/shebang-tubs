@@ -105,6 +105,12 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 `stats.get`: The machine (CPU, memory, disk, load), each tub, and Docker's own disk use.
 
+### `GET /v1/metrics`
+
+`metrics.get`: The machine's CPU, memory, load and disk, oldest first; kept 7 days. range: 5m, 10m, 30m, 1h, 2h (every 30 s), 12h, 24h or 7d (averaged).
+
+- `range` (5m | 10m | 30m | 1h | 2h | 12h | 24h | 7d, query, optional): 5m, 10m, 30m, 1h, 2h, 12h, 24h or 7d; default 1h
+
 ### `GET /v1/disks`
 
 `disks.get`: This machine's disks: what a new tub gets {kind, reason?, on}.
@@ -201,6 +207,13 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 `tub.stats`: The machine and the tub: CPU, memory, disk.
 
 - `name` (string, path): the tub
+
+### `GET /v1/tubs/:name/metrics`
+
+`tub.metrics`: CPU (100 is one core), memory, memory pressure (how close to its limit, when it has one) and network per second, oldest first; kept 7 days. range: 5m, 10m, 30m, 1h, 2h (every 30 s), 12h, 24h or 7d (averaged).
+
+- `name` (string, path): the tub
+- `range` (5m | 10m | 30m | 1h | 2h | 12h | 24h | 7d, query, optional): 5m, 10m, 30m, 1h, 2h, 12h, 24h or 7d; default 1h
 
 ### `GET /v1/tubs/:name/tasks`
 
@@ -929,11 +942,15 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 
 ### `PUT /v1/alerts`
 
-`alerts.set`: events: {<event>: true|false} turns events on or off (deploy.done is off by default). quietMinutes: how long before an alert that keeps happening is sent again (default 60). diskPercent: disk.full above this (default 90).
+`alerts.set`: events: {<event>: true|false} turns events on or off (deploy.done and images.pruned are off by default). quietMinutes: how long before an alert that keeps happening is sent again (default 60). diskPercent: disk.full above this (default 90). memoryPercent and memoryMinutes: tub.memory when a tub stays at that share of its memory limit that long (default 90 % for 5 minutes). pruneAbovePercent: above this share of the disk used, old images are removed by themselves (default 85; 0 never). expiryDays: expiry.soon this many days before (default 7).
 
 - `events` (object, body, optional): {<event>: true|false}
 - `quietMinutes` (integer, body, optional): minutes
 - `diskPercent` (integer, body, optional): percent
+- `memoryPercent` (integer, body, optional): percent of the tub's memory limit
+- `memoryMinutes` (integer, body, optional): minutes
+- `pruneAbovePercent` (integer, body, optional): percent of the disk; 0 never
+- `expiryDays` (integer, body, optional): days
 
 ### `POST /v1/alerts/channels`
 
@@ -1007,6 +1024,7 @@ Approve, scope and revoke them.
 - `name` (string, body, optional): a name for it
 - `groups` (string list, body, optional): groups: apps, builds, settings, terminal, agents
 - `secrets` (boolean, body, optional): may see secrets
+- `expiresInDays` (integer, body, optional): the key stops working after this many days, 1 to 365; default never
 
 ### `POST /v1/agent-login/deny`
 
@@ -1027,6 +1045,13 @@ Approve, scope and revoke them.
 - `id` (string, path): the agent
 - `groups` (string list, body): its groups
 - `secrets` (boolean, body, optional): may see secrets
+
+### `PUT /v1/agents/:id/expiry`
+
+`agents.expiry`: days: the key stops working that many days from now (1 to 365); leave it out for never. tubd alerts (expiry.soon) a few days before.
+
+- `id` (string, path): the agent
+- `days` (integer, body, optional): 1 to 365; leave out for never
 
 ### `POST /v1/agents/:id/request`
 

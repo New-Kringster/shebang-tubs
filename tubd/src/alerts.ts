@@ -25,6 +25,12 @@ export const ALERT_EVENTS = {
   'disk.full': { on: true, words: 'The disk is nearly full' },
   'task.failed': { on: true, words: 'A scheduled task failed' },
   'offsite.failed': { on: true, words: 'A snapshot could not be copied off-site' },
+  'tub.oom': { on: true, words: 'A container ran out of memory and was killed' },
+  'tub.memory': { on: true, words: 'A tub stayed close to its memory limit' },
+  'snapshot.missing': { on: true, words: 'A tub\'s scheduled snapshots stopped happening' },
+  'tunnel.down': { on: true, words: 'A public address went down: its connector stopped, or Cloudflare reports the tunnel down' },
+  'expiry.soon': { on: true, words: 'An agent key or the GitHub token expires soon' },
+  'images.pruned': { on: false, words: 'Old images were removed to free disk space' },
   test: { on: true, words: 'A test from Settings' },
 } as const;
 export type AlertEvent = keyof typeof ALERT_EVENTS;
@@ -52,8 +58,27 @@ export interface AlertSettings {
   quietMinutes: number;
   /** disk.full above this share of the disk used, in percent. */
   diskPercent: number;
+  /** tub.memory: at or above this share of the tub's memory limit... */
+  memoryPercent: number;
+  /** ...for this many minutes. */
+  memoryMinutes: number;
+  /** Above this share of the disk used, tubd removes images it can clean up (old builds, gone tubs'); 0: never. */
+  pruneAbovePercent: number;
+  /** expiry.soon this many days before. */
+  expiryDays: number;
   channels: Channel[];
 }
+
+/** The number settings: their default and range. */
+export const NUMBERS = {
+  quietMinutes: { def: 60, min: 1, max: 7 * 24 * 60 },
+  diskPercent: { def: 90, min: 50, max: 99 },
+  memoryPercent: { def: 90, min: 50, max: 100 },
+  memoryMinutes: { def: 5, min: 1, max: 60 },
+  pruneAbovePercent: { def: 85, min: 0, max: 99 },
+  expiryDays: { def: 7, min: 1, max: 60 },
+} as const;
+export type NumberSetting = keyof typeof NUMBERS;
 
 export interface Alert {
   id: string;
@@ -67,7 +92,7 @@ export interface Alert {
   sent: string[];
 }
 
-const defaults = (): AlertSettings => ({ events: {}, quietMinutes: 60, diskPercent: 90, channels: [] });
+const defaults = (): AlertSettings => ({ events: {}, ...(Object.fromEntries(Object.entries(NUMBERS).map(([k, v]) => [k, v.def])) as Record<NumberSetting, number>), channels: [] });
 const KEEP = 200;
 
 export interface AlertInput {
@@ -124,19 +149,18 @@ export class Alerts {
     };
   }
 
-  async set(want: { events?: Partial<Record<string, boolean>>; quietMinutes?: number; diskPercent?: number }): Promise<AlertSettings> {
+  async set(want: { events?: Partial<Record<string, boolean>> } & Partial<Record<NumberSetting, number>>): Promise<AlertSettings> {
     const s = await this.load();
     for (const [e, on] of Object.entries(want.events ?? {})) {
       if (!(e in ALERT_EVENTS)) throw new TubError(400, `there is no event ${e}: ${Object.keys(ALERT_EVENTS).join(', ')}`);
       if (typeof on === 'boolean') s.events[e as AlertEvent] = on;
     }
-    if (want.quietMinutes !== undefined) {
-      if (!Number.isInteger(want.quietMinutes) || want.quietMinutes < 1 || want.quietMinutes > 7 * 24 * 60) throw new TubError(400, 'quietMinutes is 1 to 10080');
-      s.quietMinutes = want.quietMinutes;
-    }
-    if (want.diskPercent !== undefined) {
-      if (!(want.diskPercent >= 50 && want.diskPercent <= 99)) throw new TubError(400, 'diskPercent is 50 to 99');
-      s.diskPercent = want.diskPercent;
+    for (const [k, r] of Object.entries(NUMBERS) as [NumberSetting, (typeof NUMBERS)[NumberSetting]][]) {
+      const v = want[k];
+      if (v === undefined) continue;
+      if (!Number.isInteger(v) || v < r.min || v > r.max) throw new TubError(400, `${k} is ${r.min} to ${r.max}`);
+      if (k === 'pruneAbovePercent' && v > 0 && v < 50) throw new TubError(400, 'pruneAbovePercent is 0 (never) or 50 to 99');
+      s[k] = v;
     }
     await this.save();
     return s;

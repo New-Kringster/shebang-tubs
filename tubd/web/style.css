@@ -1356,7 +1356,26 @@ dialog.folder-dialog[open] { animation: folder-open 240ms var(--ease); }
 .ov-foot { margin: 0; }
 /* CPU, Memory and Disk: one part of the machine each. Its reading, a graph over time (a bar for the disk), and the tubs using the most;
    a gauge stands in for the graph in a narrow cell or on a phone, and on a wide one the list moves beside it. */
-.ov-sys { container-type: inline-size; --sys-cpu: #338ced; --sys-mem: #e24d8b; }
+.ov-sys, .mx { container-type: inline-size; --sys-cpu: #338ced; --sys-mem: #e24d8b; --sys-net: #2fb39a; --sys-disk: #d8a03a; }
+.ov-more { color: var(--ink-3); text-decoration: none; white-space: nowrap; }
+.ov-more:hover { color: var(--ink); }
+.ov-disk .ov-more { display: none; }
+/* Usage over time (a tub's Metrics, the machine's page): a range and Live above a grid of charts, each with its reading now. */
+.mx { display: grid; gap: 14px; }
+.mx-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.mx-ranges { flex: 0 1 auto; }
+.mx-live[hidden] { display: none; }
+.mx-live { display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 650; color: var(--ink-2); }
+.mx-body { display: grid; gap: 10px; }
+.mx-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 12px; }
+.mx-card { padding: 12px 14px 10px; border-radius: var(--r-md, 12px); border: 1px solid var(--edge); background: oklch(1 0 0 / 0.02); min-width: 0; }
+.mx-card[hidden] { display: none; }
+.mx-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.mx-head h3 { margin: 0; font-size: 13.5px; font-weight: 650; color: var(--ink-2); }
+.mx-now { font-size: 18px; font-weight: 750; font-variant-numeric: tabular-nums; color: var(--ink); }
+.mx .sys-plot { grid-template-columns: 64px minmax(0, 1fr); height: 150px; }
+.mx .sys-y { width: 58px; }
+.mx-note { margin: 0; }
 .sys-body { display: grid; gap: 14px; }
 .sys-main { display: grid; gap: 12px; min-width: 0; }
 .sys-read { display: flex; align-items: center; gap: 14px; }
@@ -1383,6 +1402,8 @@ dialog.folder-dialog[open] { animation: folder-open 240ms var(--ease); }
 .key-free i { background: transparent; box-shadow: inset 0 0 0 1.5px oklch(1 0 0 / 0.25); }
 .gauge.split .gauge-fill { stroke: var(--part-tubs); }
 .gauge-rest { fill: none; stroke-width: 9; stroke: var(--part-system); transition: stroke-dasharray 600ms var(--ease); }
+.sys-net { --k: var(--sys-net); }
+.sys-disk { --k: var(--sys-disk); }
 .sys-cpu { --k: var(--sys-cpu); }
 .sys-mem { --k: var(--sys-mem); }
 .sys-plot { position: relative; display: grid; grid-template-columns: 36px minmax(0, 1fr); height: 130px; }
@@ -1422,7 +1443,7 @@ dialog.folder-dialog[open] { animation: folder-open 240ms var(--ease); }
 .sys-use { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
 @container (max-width: 459px) {
   .sys-read .gauge { display: grid; }
-  .sys-graph, .split-bar { display: none; }
+  .ov-sys .sys-graph, .split-bar { display: none; }
   .split-legend { flex-direction: column; gap: 3px; }
   .sys-big { font-size: 22px; }
 }

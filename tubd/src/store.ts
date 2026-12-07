@@ -42,6 +42,12 @@ import type { Templates } from './templates.ts';
 import type { Alerts } from './alerts.ts';
 import { statfs } from 'node:fs/promises';
 import { History, type Version } from './history.ts';
+import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
+import type { AgentKeys } from './agents.ts';
+import { Watcher } from './watch.ts';
+import { dockerBytes, isRange, Metrics, parseDockerStat, RANGES, type Reading, type Series, type TubReading } from './metrics.ts';
+export { dockerBytes };
 import { Snapshots, type Limits, type Snapshot, type SnapshotReason } from './snapshots.ts';
 import type { InstanceSettings } from './instance.ts';
 import { DEPLOYMENT_FILE, DEPLOYMENT_MOUNT, deploymentEnv, nextDeployment, placeHash, readDeployment, renderDeployment, writeDeployment, type Deployment } from './deployment.ts';
@@ -72,6 +78,8 @@ export interface StoreConfig {
   consent?: ServicesConsent;
   /** The owner's GitHub account, for tubs that follow a repository. */
   github?: GitHub;
+  /** Agent keys: their expiry dates, for expiry.soon. */
+  agents?: Pick<AgentKeys, 'list'>;
   /** Receipts for what tubd does by itself: deploys GitHub set off, scheduled snapshots. */
   activity?: Pick<Activity, 'add'>;
   /** The instance's name (the dashboard's address) and whether the dashboard is open to the internet. */
@@ -324,17 +332,7 @@ export interface ImageCleanup {
 
 const round = (n: number) => Math.round(n * 10) / 10;
 
-/** "12.3MiB / 7.6GiB" (docker stats) -> bytes of the first figure. */
-export function dockerBytes(text: string): number {
-  const m = /^\s*([\d.]+)\s*([kKMGT]?i?B)?/.exec(text);
-  if (!m) return 0;
-  const unit = (m[2] ?? 'B').replace('i', '').toUpperCase();
-  const pow = { B: 0, KB: 1, MB: 2, GB: 3, TB: 4 }[unit] ?? 0;
-  const base = (m[2] ?? '').includes('i') ? 1024 : 1000;
-  return Math.round(Number(m[1]) * base ** pow);
-}
-
-async function containerStats(): Promise<{ project: string; cpu: number; mem: number }[]> {
+async function containerStats(): Promise<{ project: string; cpu: number; mem: number; memLimit: number; rx: number; tx: number }[]> {
   const projects = new Map(
     (await run('docker', ['ps', '--format', '{{.ID}}\t{{.Label "com.docker.compose.project"}}']).catch(() => ''))
       .trim().split('\n').filter(Boolean).map((l) => l.split('\t') as [string, string]),
@@ -343,10 +341,23 @@ async function containerStats(): Promise<{ project: string; cpu: number; mem: nu
   // Every running container at once: naming them all (dozens) makes some Docker versions fail with "EOF".
   const out = await run('docker', ['stats', '--no-stream', '--format', '{{json .}}']).catch(() => '');
   return out.trim().split('\n').filter(Boolean).map((l) => {
-    const r = JSON.parse(l) as { ID: string; Container?: string; CPUPerc: string; MemUsage: string };
+    const r = JSON.parse(l) as { ID: string; CPUPerc: string; MemUsage: string; NetIO: string };
     const id = [...projects.keys()].find((k) => r.ID.startsWith(k) || k.startsWith(r.ID)) ?? r.ID;
-    return { project: projects.get(id) ?? '', cpu: Number.parseFloat(r.CPUPerc) || 0, mem: dockerBytes(r.MemUsage) };
+    return { project: projects.get(id) ?? '', ...parseDockerStat({ CPUPerc: r.CPUPerc, MemUsage: r.MemUsage, NetIO: r.NetIO ?? '' }) };
   });
+}
+
+/**
+ * How close a tub is to the memory it may use, 0-100: against its Capped
+ * limit, else against the tightest limit one of its containers has of its
+ * own (compose's mem_limit). Null when nothing limits it: then only the
+ * machine's memory does, and that is the machine's alert.
+ */
+export function memoryPressure(containers: { mem: number; memLimit: number }[], cap: number | undefined, machineBytes: number): number | null {
+  if (cap) return round((100 * containers.reduce((x, c) => x + c.mem, 0)) / cap);
+  // A container without a limit of its own reports the machine's memory (or close to it) as its limit.
+  const own = containers.filter((c) => c.memLimit > 0 && (!machineBytes || c.memLimit < machineBytes * 0.95));
+  return own.length ? round(Math.max(...own.map((c) => (100 * c.mem) / c.memLimit))) : null;
 }
 
 async function machineStats(dir: string): Promise<MachineStats> {
@@ -372,57 +383,6 @@ async function machineStats(dir: string): Promise<MachineStats> {
     disk: fs ? { totalBytes: fs.blocks * fs.bsize, freeBytes: fs.bavail * fs.bsize } : null,
     uptimeSeconds: Number.isFinite(up) ? Math.round(up) : null,
   };
-}
-
-/**
- * Keeps the machine's CPU and memory over the last two hours, so the
- * dashboard can draw them over time as soon as it opens. Reads /proc every
- * 30 seconds (the CPU is the busy share since the last read); the timer
- * never keeps tubd running. In memory: a restart starts it again.
- */
-export class MachineSampler {
-  private readonly points: { at: number; cpu: number; mem: number }[] = [];
-  private last?: { idle: number; total: number };
-  private timer?: NodeJS.Timeout;
-  private readonly everyMs: number;
-  private readonly keepMs: number;
-  constructor(everyMs = 30_000, keepMs = 2 * 3600_000) {
-    this.everyMs = everyMs;
-    this.keepMs = keepMs;
-  }
-
-  start(): void {
-    if (this.timer) return;
-    void this.sample();
-    // The first point soon, then every half minute.
-    setTimeout(() => void this.sample(), 5_000).unref();
-    this.timer = setInterval(() => void this.sample(), this.everyMs);
-    this.timer.unref();
-  }
-
-  stop(): void {
-    if (this.timer) clearInterval(this.timer);
-    this.timer = undefined;
-  }
-
-  history(): MachineHistory {
-    return { at: this.points.map((p) => p.at), cpuPercent: this.points.map((p) => p.cpu), memoryPercent: this.points.map((p) => p.mem) };
-  }
-
-  async sample(now = Date.now()): Promise<void> {
-    const line = (await readFile('/proc/stat', 'utf8').catch(() => '')).split('\n')[0] ?? '';
-    const n = line.trim().split(/\s+/).slice(1).map(Number);
-    const times = n.length >= 4 ? { idle: n[3]! + (n[4] ?? 0), total: n.reduce((a, b) => a + b, 0) } : undefined;
-    const mem = await readFile('/proc/meminfo', 'utf8').catch(() => '');
-    const kb = (k: string) => Number(new RegExp(`^${k}:\\s+(\\d+)`, 'm').exec(mem)?.[1] ?? NaN);
-    const before = this.last;
-    this.last = times;
-    if (!times || !before || times.total <= before.total) return;
-    const total = kb('MemTotal'), free = kb('MemAvailable');
-    if (!Number.isFinite(total) || !Number.isFinite(free) || total <= 0) return;
-    this.points.push({ at: now, cpu: round(100 * (1 - (times.idle - before.idle) / (times.total - before.total))), mem: round(100 * (1 - free / total)) });
-    while (this.points.length && this.points[0]!.at < now - this.keepMs) this.points.shift();
-  }
 }
 
 /** A folder's size on disk (du), or null when it can't be measured in time. */
@@ -526,8 +486,14 @@ export class TubStore {
   private meshAgain = false;
   /** Sizes on disk change slowly and cost a du each: kept a minute, so the dashboard can poll the machine's figures. */
   private readonly sizes = new Map<string, { at: number; bytes: Promise<number | null> }>();
-  /** The machine's CPU and memory over time, for the dashboard's graph. */
-  readonly machine = new MachineSampler();
+  /** Usage over time, the machine's and each tub's: opened by init(), sampling once start() is called. */
+  metrics?: Metrics;
+  private cpuTimes?: { idle: number; total: number };
+  /** Memory, snapshots, tunnels, expiry and disk clean-up, each minute with the health checks. */
+  private watcher?: Watcher;
+  /** docker events, for out-of-memory kills. */
+  private events?: import('node:child_process').ChildProcess;
+  private eventsStopped = false;
 
   constructor(cfg: StoreConfig) {
     this.cfg = cfg;
@@ -549,7 +515,48 @@ export class TubStore {
     }
     await this.snapshots.init();
     await this.organizer.init();
-    this.machine.start();
+    this.metrics ??= new Metrics(path.join(this.stateDir, 'metrics.db'), { read: () => this.reading() });
+  }
+
+  /**
+   * One reading for the metrics: the machine (CPU busy since the last
+   * reading) and each tub's containers added up.
+   */
+  private async reading(): Promise<Reading> {
+    const [state, containers] = await Promise.all([this.state.read(), containerStats()]);
+    const line = (await readFile('/proc/stat', 'utf8').catch(() => '')).split('\n')[0] ?? '';
+    const n = line.trim().split(/\s+/).slice(1).map(Number);
+    const times = n.length >= 4 ? { idle: n[3]! + (n[4] ?? 0), total: n.reduce((a, b) => a + b, 0) } : undefined;
+    const before = this.cpuTimes;
+    this.cpuTimes = times;
+    const mem = await readFile('/proc/meminfo', 'utf8').catch(() => '');
+    const kb = (k: string) => Number(new RegExp(`^${k}:\\s+(\\d+)`, 'm').exec(mem)?.[1] ?? NaN) * 1024;
+    const total = kb('MemTotal'), free = kb('MemAvailable');
+    const fs = await statfs(this.tubsDir).catch(() => undefined);
+    const os = await import('node:os');
+    const tubs: Record<string, TubReading> = {};
+    for (const [name, rec] of Object.entries(state.tubs)) {
+      const mine = containers.filter((c) => c.project === `${PROJECT_PREFIX}${name}`);
+      if (!mine.length) continue;
+      tubs[name] = {
+        cpuPercent: mine.reduce((x, c) => x + c.cpu, 0),
+        memoryBytes: mine.reduce((x, c) => x + c.mem, 0),
+        memoryPressure: memoryPressure(mine, rec.limits?.mode === 'capped' ? rec.limits.memory : undefined, Number.isFinite(total) ? total : 0),
+        rxBytes: mine.reduce((x, c) => x + c.rx, 0),
+        txBytes: mine.reduce((x, c) => x + c.tx, 0),
+      };
+    }
+    return {
+      machine: {
+        // The first reading after a start has nothing to compare with: no CPU figure rather than 0.
+        cpuPercent: times && before && times.total > before.total ? 100 * (1 - (times.idle - before.idle) / (times.total - before.total)) : null,
+        memoryBytes: Number.isFinite(total) && Number.isFinite(free) ? total - free : 0,
+        memoryTotalBytes: Number.isFinite(total) ? total : 0,
+        load: os.loadavg()[0] ?? 0,
+        diskPercent: fs && fs.blocks > 0 ? 100 * (1 - fs.bavail / fs.blocks) : null,
+      },
+      tubs,
+    };
   }
 
   /**
@@ -2670,6 +2677,81 @@ export class TubStore {
     } catch {
       // statfs unsupported: no disk alerts
     }
+    this.watcher ??= new Watcher({
+      alerts,
+      tubs: async () => {
+        const st = await this.state.read();
+        return Promise.all(Object.entries(st.tubs).filter(([n]) => !this.activity.has(n)).map(async ([name, rec]) => ({
+          name,
+          createdAt: rec.createdAt,
+          hasData: Snapshots.hasData(this.tubDir(name)),
+          everyHours: this.snapshots.limits(name).everyHours,
+          newestSnapshot: (await this.snapshots.list(name))[0]?.at,
+        })));
+      },
+      pressed: (tub, percent, minutes) => this.metrics?.pressed(tub, percent, minutes),
+      latestPressure: (tub) => this.metrics?.series(tub, '5m').memoryPercent.at(-1),
+      tunnels: async () => {
+        const st = await this.cfg.edge?.status();
+        return [...(st?.tunnels ?? []), ...(st?.proxies ?? []).filter((p) => p.connector !== undefined)].map((t) => ({ domain: t.domain, connector: t.connector, status: 'status' in t ? t.status : undefined }));
+      },
+      expiries: async () => {
+        const out: { key: string; what: string; expiresAt: string; fix: string }[] = [];
+        for (const k of this.cfg.agents?.list() ?? []) {
+          if (k.expiresAt) out.push({ key: `agent:${k.id}`, what: `${k.name}'s agent key`, expiresAt: k.expiresAt, fix: `Give it more time (PUT /v1/agents/${k.id}/expiry), or let it sign in again when it stops working.` });
+        }
+        const gh = this.cfg.github?.status();
+        if (gh?.expiresAt) out.push({ key: 'github', what: `The GitHub token (${gh.login ?? 'GitHub'})`, expiresAt: gh.expiresAt, fix: 'Make a new token on GitHub and connect it in Settings > GitHub; tubs that follow GitHub stop updating when it expires.' });
+        return out;
+      },
+      diskUsed: async () => {
+        const fs = await statfs(this.tubsDir).catch(() => undefined);
+        return fs && fs.blocks > 0 ? 100 * (1 - fs.bavail / fs.blocks) : undefined;
+      },
+      prune: () => this.pruneImages(),
+    });
+    await this.watcher.tick();
+  }
+
+  /**
+   * Listens to Docker for containers killed for running out of memory, and
+   * alerts (tub.oom) for this instance's tubs. Started once; docker events
+   * starts again if it stops.
+   */
+  startEvents(): void {
+    if (this.events || !this.cfg.alerts || this.eventsStopped) return;
+    const child = spawn('docker', ['events', '--filter', 'type=container', '--filter', 'event=oom', '--format', '{{json .}}'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    this.events = child;
+    child.on('error', () => undefined);
+    createInterface({ input: child.stdout! }).on('line', (line) => void this.oom(line).catch((e: Error) => console.error(`oom: ${e.message}`)));
+    child.on('close', () => {
+      this.events = undefined;
+      setTimeout(() => this.startEvents(), 10_000).unref();
+    });
+  }
+
+  /** Stops listening (tests; tubd listens until it exits). */
+  stopEvents(): void {
+    this.eventsStopped = true;
+    this.events?.kill();
+  }
+
+  /** One oom event from docker events. */
+  async oom(line: string): Promise<void> {
+    const ev = JSON.parse(line) as { Actor?: { Attributes?: Record<string, string> } };
+    const a = ev.Actor?.Attributes ?? {};
+    const project = a['com.docker.compose.project'] ?? '';
+    if (!project.startsWith(PROJECT_PREFIX)) return;
+    const tub = project.slice(PROJECT_PREFIX.length);
+    const rec = (await this.state.read()).tubs[tub];
+    if (!rec) return;
+    const service = a['com.docker.compose.service'] ?? a.name ?? 'a container';
+    const cap = rec.limits?.mode === 'capped' && rec.limits.memory ? ` Its limit is ${Math.round(rec.limits.memory / 1024 ** 2)} MiB for the whole tub.` : '';
+    await this.cfg.alerts?.emit('tub.oom', {
+      tub, key: `tub.oom:${tub}:${service}`,
+      title: `${tub}: ${service} ran out of memory and was killed`,
+      detail: `${cap ? cap.trim() + ' ' : ''}Its memory over time: GET /v1/tubs/${tub}/metrics?range=1h. Give it more (PUT /v1/tubs/${tub}/limits) or find what grows.`,
+    });
   }
 
   // --- templates ---------------------------------------------------------------
@@ -3137,7 +3219,17 @@ export class TubStore {
         diskBytes: await this.sized(`tub:${n}`, () => folderBytes(this.tubDir(n))),
       });
     }
-    return only ? { machine, tubs } : { machine, history: this.machine.history(), tubs, docker: await this.sized('docker', dockerDisk) };
+    const h = this.metrics?.series(null, '2h');
+    const history: MachineHistory | undefined = h && { at: h.at, cpuPercent: h.cpuPercent, memoryPercent: h.memoryPercent.map((m) => m ?? 0) };
+    return only ? { machine, tubs } : { machine, ...(history ? { history } : {}), tubs, docker: await this.sized('docker', dockerDisk) };
+  }
+
+  /** Usage over a range: the machine's with no tub, else the tub's. */
+  async usage(name: string | null, range = '1h'): Promise<Series> {
+    if (name && !(await this.state.read()).tubs[name]) throw new TubError(404, `no tub named ${name}`);
+    if (!isRange(range)) throw new TubError(400, `range is one of ${Object.keys(RANGES).join(', ')}`);
+    if (!this.metrics) throw new TubError(503, 'usage history is not available yet');
+    return this.metrics.series(name, range);
   }
 
   /** A size worked out at most once a minute; a failed one is tried again next time. */
@@ -3241,6 +3333,7 @@ export class TubStore {
       await this.state.write(state);
       if (src?.hook) await this.dropHook(src, state);
       await this.history.remove(name);
+      this.metrics?.forget(name);
       await this.snapshots.removeAll(name);
       await this.deploys.remove(name).catch(() => undefined);
       await this.taskRuns.remove(name).catch(() => undefined);
