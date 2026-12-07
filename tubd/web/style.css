@@ -2561,3 +2561,63 @@ body.bare main { min-height: 100vh; padding-top: 40px; }
 @media (prefers-reduced-motion: reduce) {
   .side, .frame, body.side-open .side { transition: none; }
 }
+
+/* Tubs as a table, and the switch between cards and table. */
+.view-switch { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--edge); border-radius: var(--r-pill); background: color-mix(in oklab, var(--well) 70%, transparent); }
+.view-opt { display: grid; place-items: center; width: 34px; height: 32px; padding: 0; border: 0; border-radius: var(--r-pill); background: none; color: var(--ink-3); cursor: pointer; }
+.view-opt:hover { color: var(--ink); }
+.view-opt[aria-pressed="true"] { background: var(--current); color: var(--ink); }
+.tub-table-wrap { overflow-x: auto; border: 1px solid var(--glass-edge); border-radius: 18px; background: var(--pane); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); }
+.tub-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.tub-table th { padding: 12px 14px; color: var(--ink-3); font-size: 12.5px; font-weight: 600; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--line); }
+.tub-table td { padding: 8px 14px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.tub-table tbody tr:last-child td { border-bottom: 0; }
+.tub-table tbody tr:hover td { background: var(--hover); }
+.tub-table .tt-num { text-align: right; font-variant-numeric: tabular-nums; }
+.tt-name > div { display: flex; align-items: center; gap: 8px; }
+.tt-name a { display: inline-flex; align-items: center; gap: 10px; font-weight: 650; text-decoration: none; }
+.tt-name .mark { width: 28px; height: 28px; border-radius: 9px; }
+.tt-name .mark > i { width: 15px; height: 15px; }
+.tt-state .state { display: inline-flex; align-items: center; gap: 7px; color: var(--tone); font-weight: 600; }
+.tt-state .state-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--tone); }
+.tt-state [data-tone="ok"] { color: var(--ink-2); }
+.tt-where { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.tt-acts { width: 1%; }
+.tt-acts .tile-actions { display: flex; align-items: center; justify-content: flex-end; gap: 2px; }
+.tile-title { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.tile-star { display: inline-grid; color: var(--warn); }
+
+/* The dashboard: the main column, and deploys and changes beside it on a wide screen. */
+.dash { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: start; }
+@media (min-width: 1280px) { .dash { grid-template-columns: minmax(0, 1fr) 320px; } }
+.dash-main { min-width: 0; }
+.dash-starred { margin-bottom: 18px; }
+.dash-h { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; color: var(--ink-2); font-size: 14px; font-weight: 650; }
+.dash-h .icon { color: var(--warn); }
+.dash-stars { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.dash-col { position: sticky; top: calc(var(--top-h) + 20px); min-width: 0; }
+.dash-col .panel { padding: 18px; }
+.dash-now { display: grid; gap: 8px; margin: 0 0 12px; padding: 0 0 12px; list-style: none; border-bottom: 1px solid var(--line); }
+.dash-now li { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 14px; }
+.dash-now a { font-weight: 650; text-decoration: none; }
+.dash-act { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; color: var(--ink-2); font-size: 13px; }
+.dash-act .icon { animation: spin 1s linear infinite; }
+.dash-latest .receipt { grid-template-columns: auto minmax(0, 1fr); }
+.dash-latest .receipt .meta { grid-column: 2; }
+@media (max-width: 1279px) { .dash-col { position: static; } }
+@media (prefers-reduced-motion: reduce) { .dash-act .icon { animation: none; } }
+
+/* Monitoring: the machine now, in a row of figures (Coolify's KPI tiles). */
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.kpi { display: grid; gap: 4px; align-content: start; min-height: 112px; padding: 16px 18px; border: 1px solid var(--glass-edge); border-radius: 16px; background: var(--pane); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); }
+.kpi-label { color: var(--ink-3); font-size: 13px; font-weight: 600; }
+.kpi-value { font-size: 28px; font-weight: 720; letter-spacing: -0.025em; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.kpi-sub { color: var(--ink-3); font-size: 13px; }
+.kpi[data-tone="warn"] .kpi-sub, .kpi[data-tone="bad"] .kpi-sub { color: var(--tone); }
+.kpi-bar { display: block; height: 4px; margin-top: 6px; overflow: hidden; border-radius: 4px; background: var(--hover); }
+.kpi-bar > i { display: block; height: 100%; border-radius: inherit; background: var(--ink-2); }
+.kpi[data-tone="warn"] .kpi-bar > i, .kpi[data-tone="bad"] .kpi-bar > i { background: var(--tone); }
+.mon-busiest { margin-top: 16px; }
+.busiest-table td, .busiest-table th { padding-inline: 10px; }
+.busiest-table .ov-more { display: inline-flex; align-items: center; gap: 4px; text-decoration: none; white-space: nowrap; }
+.busiest { overflow-x: auto; }

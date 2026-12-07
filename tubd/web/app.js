@@ -1832,7 +1832,7 @@ function tubTile(t, refresh, o = {}) {
     'article',
     { class: `tile${o.compact ? ' compact' : ''}`, dataset: { tone: st.tone, tub: t.name } },
     tubMark(t, st),
-    h('div', { class: 'tile-main' }, h('a', { class: 'tile-name', href: `#/tub/${encodeURIComponent(t.name)}`, style: `view-transition-name: tub-${t.name}` }, t.name), where, limitLine(t)),
+    h('div', { class: 'tile-main' }, h('span', { class: 'tile-title' }, h('a', { class: 'tile-name', href: `#/tub/${encodeURIComponent(t.name)}`, style: `view-transition-name: tub-${t.name}` }, t.name), t.tags?.includes(STAR) ? h('span', { class: 'tile-star', 'aria-label': 'Starred' }, icon('star', 13)) : null), where, limitLine(t)),
     h(
       'div',
       { class: 'tile-actions' },
@@ -1849,6 +1849,7 @@ function tubTile(t, refresh, o = {}) {
         running && !busy ? { icon: 'pause', label: 'Pause (freeze in memory)', onclick: () => go('pause') } : null,
         frozen && !busy ? { icon: 'stop', label: 'Stop', onclick: () => go('stop') } : null,
         { icon: 'tag', label: 'Tags and group…', onclick: () => organizeDialog(t, refresh) },
+        { icon: 'star', label: t.tags?.includes(STAR) ? 'Unstar' : 'Star (first on the dashboard)', onclick: () => retag(t, (tags) => (tags.includes(STAR) ? tags.filter((x) => x !== STAR) : [...tags, STAR]), refresh) },
         place === 'hidden'
           ? { icon: 'eye', label: 'Show in the list', onclick: () => retag(t, (tags) => tags.filter((x) => x !== HIDDEN), refresh) }
           : place === 'list'
@@ -1871,11 +1872,50 @@ async function retag(t, change, refresh) {
   const tags = [...new Set(change(t.tags ?? []))];
   try {
     await api('PUT', `/v1/tubs/${encodeURIComponent(t.name)}/organize`, { tags });
-    toast(tags.includes(CORE) ? `${t.name} is in tubs core` : tags.includes(HIDDEN) ? `${t.name} is hidden` : `${t.name} is in the list`);
+    const was = t.tags ?? [];
+    toast(
+      tags.includes(STAR) !== was.includes(STAR)
+        ? tags.includes(STAR) ? `${t.name} is starred` : `${t.name} is no longer starred`
+        : tags.includes(CORE) ? `${t.name} is in tubs core` : tags.includes(HIDDEN) ? `${t.name} is hidden` : `${t.name} is in the list`,
+    );
   } catch {
     // the receipt says why
   }
   await refresh().catch(() => undefined);
+}
+
+/**
+ * The tubs as a table: each on a line with its state, where it answers,
+ * what it uses now and its group, and the same actions as its tile.
+ * @param {Tub[]} tubs @param {() => Promise<void>} refresh
+ */
+function tubTable(tubs, refresh) {
+  const row = (/** @type {Tub} */ t) => {
+    const st = tubStatus(t);
+    const hosts = t.publics?.flatMap((p) => p.addresses) ?? (t.domain ? [t.domain] : []);
+    const u = tubUsage.get(t.name);
+    const running = t.services.some((x) => x.state === 'running');
+    const tile = tubTile(t, refresh);
+    // The tile's own buttons, so the table does exactly what the cards do.
+    const acts = tile.querySelector('.tile-actions');
+    return h(
+      'tr',
+      { dataset: { tone: st.tone, tub: t.name } },
+      h('td', { class: 'tt-name' }, h('div', {}, h('a', { href: `#/tub/${encodeURIComponent(t.name)}` }, tubMark(t, st, 'mini'), h('span', {}, t.name)), t.tags?.includes(STAR) ? h('span', { class: 'tile-star', 'aria-label': 'Starred' }, icon('star', 12)) : null)),
+      h('td', { class: 'tt-state' }, h('span', { class: 'state', dataset: { tone: st.tone } }, h('span', { class: 'state-dot' }), st.tone === 'busy' ? pending(st.label) : st.label)),
+      h('td', { class: 'tt-where' }, hosts.length ? h('span', {}, hosts[0], hosts.length > 1 ? h('span', { class: 'muted' }, ` +${hosts.length - 1}`) : null) : h('span', { class: 'muted' }, t.external?.[0] ? bare(t.external[0].url) : 'Private')),
+      h('td', { class: 'tt-num' }, running && u ? `${cores(u.cpuPercent)}` : h('span', { class: 'muted' }, '–')),
+      h('td', { class: 'tt-num' }, running && u ? mem(u.memoryBytes) : h('span', { class: 'muted' }, '–')),
+      h('td', { class: 'tt-group' }, placeOf(t) === 'core' ? CORE_GROUP : (t.group ?? h('span', { class: 'muted' }, '–'))),
+      h('td', { class: 'tt-acts' }, acts),
+    );
+  };
+  return h(
+    'table',
+    { class: 'tub-table' },
+    h('thead', {}, h('tr', {}, ...['Tub', 'State', 'Web address', 'Cores', 'Memory', 'Group', ''].map((x, i) => h('th', { class: i === 3 || i === 4 ? 'tt-num' : undefined, scope: 'col' }, x ? x : h('span', { class: 'sr-only' }, 'Actions'))))),
+    h('tbody', {}, ...tubs.map(row)),
+  );
 }
 
 /**
@@ -2125,8 +2165,29 @@ async function showTubs() {
   const hiddenGrid = h('div', { class: 'tiles' });
   const hiddenCount = h('span', { class: 'fold-count' });
   const hidden = h('details', { class: 'hidden-tubs' }, h('summary', {}, icon('eye-off', 16), h('span', {}, 'Hidden'), hiddenCount, icon('chevron', 16)), hiddenGrid);
+  // Cards (the tiles, grouped) or a table (every tub on a line, with what it uses), as in Coolify; remembered here.
+  let view = localStorage.getItem('tubs.view') === 'table' ? 'table' : 'cards';
+  const views = h(
+    'div',
+    { class: 'view-switch', role: 'group', 'aria-label': 'Show tubs as' },
+    ...[['cards', 'grid', 'Cards'], ['table', 'table', 'Table']].map(([id, ic, word]) =>
+      h('button', { type: 'button', class: 'view-opt', 'aria-pressed': String(view === id), 'aria-label': word, 'data-tip': word, dataset: { view: id }, onclick: () => {
+        view = /** @type {string} */ (id);
+        try {
+          localStorage.setItem('tubs.view', view);
+        } catch {
+          // not remembered
+        }
+        for (const b of views.querySelectorAll('.view-opt')) b.setAttribute('aria-pressed', String(/** @type {HTMLElement} */ (b).dataset.view === view));
+        drawn = '';
+        usageAt = 0;
+        void refresh();
+      } }, icon(ic, 16)),
+    ),
+  );
+  const table = h('div', { class: 'tub-table-wrap' });
   render(
-    h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Tubs'), tally), h('div', { class: 'row' }, h('a', { class: 'btn', href: '#/templates' }, icon('box', 16), 'Templates'), btn('github', 'From GitHub', { class: 'btn', onclick: () => sourceDialog(undefined, undefined) }), btn('upload', 'Deploy', { class: 'btn btn-primary', onclick: () => deployDialog() }))),
+    h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Tubs'), tally), h('div', { class: 'row' }, views, h('a', { class: 'btn', href: '#/templates' }, icon('box', 16), 'Templates'), btn('github', 'From GitHub', { class: 'btn', onclick: () => sourceDialog(undefined, undefined) }), btn('upload', 'Deploy', { class: 'btn btn-primary', onclick: () => deployDialog() }))),
     body,
   );
   let drawn = '';
@@ -2134,8 +2195,8 @@ async function showTubs() {
 
   const refresh = async () => {
     const { tubs, core } = await tubsAndCore();
-    await freshUsage(tubs);
-    const key = JSON.stringify([tubs, core, [...transit.keys()], [...tubUsage]]);
+    await freshUsage(tubs, view === 'table');
+    const key = JSON.stringify([view, tubs, core, [...transit.keys()], [...tubUsage]]);
     if (key === drawn) return;
     drawn = key;
     if (!tubs.length && !core.length) {
@@ -2189,10 +2250,15 @@ async function showTubs() {
       ...loose.map((t) => tubTile(t, refresh)),
       ...(coreTubs.length || core.length ? [groupTile(CORE_GROUP, coreTubs, core, refresh)] : []),
     ];
-    renew(grid, ...tiles);
     renew(hiddenGrid, ...hid.map((t) => tubTile(t, refresh)));
     hiddenCount.textContent = String(hid.length);
     hidden.hidden = !hid.length;
+    if (view === 'table') {
+      renew(table, tubTable([...listed, ...coreTubs].sort(byRank), refresh));
+      if (!table.isConnected) body.replaceChildren(table, hidden);
+      return;
+    }
+    renew(grid, ...tiles);
     if (!grid.isConnected) body.replaceChildren(grid, hidden);
     if (first) arrive(tiles);
     first = false;
@@ -2782,9 +2848,9 @@ function diskPanel(name) {
 /** The latest usage of each tub, from /v1/stats. @type {Map<string, { cpuPercent: number, memoryBytes: number }>} */
 const tubUsage = new Map();
 let usageAt = 0;
-/** Refreshes tubUsage when it is older than 15 s and some tub has limits. @param {Tub[]} tubs */
-async function freshUsage(tubs) {
-  if (!tubs.some((t) => t.limits) || Date.now() - usageAt < 15_000) return false;
+/** Refreshes tubUsage when it is older than 15 s and some tub has limits (or always, for the table). @param {Tub[]} tubs @param {boolean} [all] */
+async function freshUsage(tubs, all = false) {
+  if ((!all && !tubs.some((t) => t.limits)) || Date.now() - usageAt < 15_000) return false;
   usageAt = Date.now();
   /** @type {{ tubs: { name: string, cpuPercent: number, memoryBytes: number }[] }} */
   const st = await api('GET', '/v1/stats').catch(() => ({ tubs: [] }));
@@ -4533,11 +4599,78 @@ function metricsPanel(name) {
 }
 
 /** The machine's usage over time: its own page. */
+/**
+ * Monitoring, Coolify's fleet metrics: the machine now in a row of figures,
+ * its week in charts, and the tubs using the most of it.
+ */
 async function showMetrics() {
   const view = usageView(null);
-  render(h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Metrics'), h('p', { class: 'muted' }, 'This machine over the last week: CPU, memory, load and disk. Each tub has its own under Metrics on its page.'))), h('section', { class: 'panel' }, view.el));
-  pageTitle('Metrics');
+  const kpis = h('div', { class: 'kpis' }, ...Array.from({ length: 5 }, () => h('div', { class: 'kpi' }, skel('skel-line w-40 thin'), skel('skel-line w-60 tall'))));
+  const busiest = h('div', { class: 'busiest' }, skelRows(3));
+  render(
+    h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Monitoring'), h('p', { class: 'muted' }, 'This machine now and over the last week, and the tubs using the most of it. Each tub has its own under Metrics on its page.'))),
+    kpis,
+    h('section', { class: 'panel' }, view.el),
+    h('section', { class: 'panel mon-busiest' }, h('div', { class: 'ov-head' }, h('h2', {}, icon('gauge', 18), 'Busiest tubs'), h('a', { class: 'ov-more small', href: '#/tubs' }, 'All tubs')), busiest),
+  );
+  pageTitle('Monitoring');
   view.start();
+  /** @param {string} label @param {string} value @param {string} sub @param {number | null} [frac] how full, for its bar @param {string} [tone] */
+  const kpi = (label, value, sub, frac = null, tone = 'off') =>
+    h('div', { class: 'kpi', dataset: { tone } }, h('span', { class: 'kpi-label' }, label), h('b', { class: 'kpi-value' }, value), h('span', { class: 'kpi-sub' }, sub), frac === null ? null : h('span', { class: 'kpi-bar', 'aria-hidden': 'true' }, h('i', { style: `width: ${Math.max(0, Math.min(100, frac * 100)).toFixed(1)}%` })));
+  /** @param {number | null} f */
+  const toneOf = (f) => (f === null ? 'off' : f >= 0.9 ? 'bad' : f >= 0.75 ? 'warn' : 'ok');
+  let drawn = '';
+  const refresh = async () => {
+    const [st, list] = await machineStats();
+    const m = st.machine;
+    const cpu = m.cpuPercent === null ? null : m.cpuPercent / 100;
+    const memUsed = m.memory ? m.memory.totalBytes - m.memory.availableBytes : null;
+    const diskUsed = m.disk ? m.disk.totalBytes - m.disk.freeBytes : null;
+    const running = list.filter((t) => t.services.some((x) => x.state === 'running')).length;
+    const trouble = list.filter((t) => ['bad', 'warn'].includes(tubStatus(t).tone)).length;
+    const key = JSON.stringify([m, st.tubs, running, trouble]);
+    if (key === drawn) return;
+    drawn = key;
+    renew(
+      kpis,
+      kpi('CPU', cpu === null ? '–' : `${Math.round(cpu * 100)}%`, `of ${m.cpus} cores`, cpu, toneOf(cpu)),
+      kpi('Memory', memUsed === null ? '–' : mem(memUsed), m.memory ? `of ${mem(m.memory.totalBytes)}` : 'Not measured', m.memory && memUsed !== null ? memUsed / m.memory.totalBytes : null, m.memory && memUsed !== null ? toneOf(memUsed / m.memory.totalBytes) : 'off'),
+      kpi('Disk', diskUsed === null ? '–' : diskSize(diskUsed), m.disk ? `of ${diskSize(m.disk.totalBytes)}` : 'Not measured', m.disk && diskUsed !== null ? diskUsed / m.disk.totalBytes : null, m.disk && diskUsed !== null ? toneOf(diskUsed / m.disk.totalBytes) : 'off'),
+      kpi('Load', m.load.length ? String(m.load[0]) : '–', m.load.length ? `${(m.load[0] / m.cpus).toFixed(2)} a core · ${m.load[2]} over 15 min` : 'Not measured', null, m.load.length && m.load[0] / m.cpus >= 1 ? 'warn' : 'off'),
+      kpi('Tubs', `${running} of ${list.length}`, trouble ? `running · ${trouble} need${trouble === 1 ? 's' : ''} a look` : 'running', null, trouble ? 'warn' : 'off'),
+    );
+    const byName = new Map(list.map((t) => [t.name, t]));
+    const top = st.tubs.filter((t) => t.containers > 0).sort((a, b) => b.cpuPercent - a.cpuPercent || b.memoryBytes - a.memoryBytes).slice(0, 8);
+    renew(
+      busiest,
+      top.length
+        ? h(
+            'table',
+            { class: 'tub-table busiest-table' },
+            h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Tub'), h('th', { scope: 'col', class: 'tt-num' }, 'Cores'), h('th', { scope: 'col', class: 'tt-num' }, 'Memory'), h('th', { scope: 'col', class: 'tt-num' }, 'On disk'), h('th', { scope: 'col' }, h('span', { class: 'sr-only' }, 'Its metrics')))),
+            h(
+              'tbody',
+              {},
+              ...top.map((u) => {
+                const t = byName.get(u.name);
+                return h(
+                  'tr',
+                  {},
+                  h('td', { class: 'tt-name' }, h('div', {}, h('a', { href: `#/tub/${encodeURIComponent(u.name)}` }, t ? tubMark(t, undefined, 'mini') : null, h('span', {}, u.name)))),
+                  h('td', { class: 'tt-num' }, cores(u.cpuPercent)),
+                  h('td', { class: 'tt-num' }, mem(u.memoryBytes)),
+                  h('td', { class: 'tt-num' }, u.diskBytes ? bytes(u.diskBytes) : h('span', { class: 'muted' }, '–')),
+                  h('td', { class: 'tt-acts' }, h('a', { class: 'ov-more small', href: `#/tub/${encodeURIComponent(u.name)}/metrics` }, 'Its week', icon('chevron', 14))),
+                );
+              }),
+            ),
+          )
+        : h('p', { class: 'muted small' }, 'Nothing is running.'),
+    );
+  };
+  await refresh().catch((err) => renew(busiest, errorBox(err)));
+  poll(refresh);
 }
 
 /**
@@ -4698,10 +4831,12 @@ async function showOverview() {
   const tools = h('div', { class: 'row' });
   const deploy = btn('upload', 'Deploy', { class: 'btn btn-primary', onclick: () => deployDialog() });
   const place = h('div', { class: 'overview' }, h('div', { class: 'wgrid' }, Array.from({ length: 3 }, () => h('div', { class: 'wcell wcell-skel' }, h('div', { class: 'panel' }, skelRows(3))))));
+  // Coolify's dashboard: starred tubs first, the panels, and what is being deployed and changed in a column of its own.
+  const starred = h('section', { class: 'dash-starred', hidden: true, 'aria-label': 'Starred tubs' });
+  const column = dashColumn();
   render(
     h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Dashboard'), sub), h('div', { class: 'row' }, tools, deploy)),
-    tubs.attention,
-    place,
+    h('div', { class: 'dash' }, h('div', { class: 'dash-main' }, tubs.attention, starred, place), column.el),
   );
   api('GET', '/v1/instance').then((/** @type {Instance} */ i) => swap(sub, `${i.name ?? 'This instance'} · tubd ${i.version}`), () => sub.replaceChildren());
   // What needs a look stays first and is not arranged: it is there only when something does.
@@ -4734,10 +4869,51 @@ async function showOverview() {
   tools.replaceChildren(grid.tools);
   await grid.load();
   place.replaceChildren(grid.el);
-  const refresh = async () => tubs.draw((await api('GET', '/v1/tubs')) ?? []);
-  if (list) tubs.draw(list);
+  let starKey = '';
+  /** @param {Tub[]} all */
+  const drawAll = (all) => {
+    tubs.draw(all);
+    column.draw(all);
+    const stars = all.filter((t) => t.tags?.includes(STAR)).sort((x, y) => x.name.localeCompare(y.name));
+    const key = JSON.stringify([stars, [...transit.keys()]]);
+    if (key === starKey) return;
+    starKey = key;
+    starred.hidden = !stars.length;
+    renew(starred, h('h2', { class: 'dash-h' }, icon('star', 16), 'Starred'), h('div', { class: 'tiles dash-stars' }, ...stars.map((t) => tubTile(t, refresh, { compact: true }))));
+  };
+  const refresh = async () => drawAll((await api('GET', '/v1/tubs')) ?? []);
+  if (list) drawAll(list);
   else await refresh().catch(() => undefined);
   poll(refresh);
+}
+
+/**
+ * The dashboard's right column, Coolify's deployments: what is being
+ * deployed or changed now, then the latest changes (yours, your agents' and
+ * tubd's own), each a receipt.
+ */
+function dashColumn() {
+  const now = h('ul', { class: 'dash-now' });
+  const latest = h('div', { class: 'list dash-latest' }, skelRows(4));
+  const el = h(
+    'aside',
+    { class: 'dash-col', 'aria-label': 'Deploys and changes' },
+    h('section', { class: 'panel' }, h('div', { class: 'ov-head' }, h('h2', {}, icon('rocket', 18), 'Deploys and changes'), h('button', { class: 'ov-more', type: 'button', onclick: () => openReceipts() }, 'All', icon('chevron', 14))), now, latest),
+  );
+  let drawn = '';
+  return {
+    el,
+    /** @param {Tub[]} tubs */
+    draw(tubs) {
+      const busy = tubs.filter((t) => t.activity);
+      const key = JSON.stringify([busy.map((t) => [t.name, t.activity]), receipts.slice(0, 8).map((r) => [r.id, ago(r.at)])]);
+      if (key === drawn) return;
+      drawn = key;
+      renew(now, ...busy.map((t) => h('li', {}, tubMark(t, undefined, 'mini'), h('a', { href: `#/tub/${encodeURIComponent(t.name)}` }, t.name), h('span', { class: 'dash-act' }, icon('loader', 14), t.activity ?? ''))));
+      now.hidden = !busy.length;
+      renew(latest, ...(receipts.length ? receipts.slice(0, 8).map(receiptRow) : [h('p', { class: 'muted small' }, 'Nothing yet. Every deploy and change shows up here, yours and your agents\'.')]));
+    },
+  };
 }
 
 // ---- Core containers ------------------------------------------------------------

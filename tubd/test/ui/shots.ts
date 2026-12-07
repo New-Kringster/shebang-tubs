@@ -53,9 +53,18 @@ try {
         await page.waitForSelector(s.ready, { timeout: 10_000 });
         if (s.then) await s.then(page);
         await page.waitForTimeout(900); // fonts, the sea's first frames, animations settling
-        // A full-page capture draws a fixed bar where the screen ended, over the middle of the page: put the phone's bottom bar at the foot instead.
+        // A full-page capture draws fixed things only where the screen was: stretch the sidebar down the whole page, as scrolling would show it.
         // (Through the CSSOM: tubd's Content-Security-Policy refuses an injected style tag, as it should.)
-        if (size.mobile && !s.screenOnly) await page.evaluate(() => document.querySelector<HTMLElement>('.nav')?.style.setProperty('position', 'static', 'important'));
+        if (!size.mobile && !s.screenOnly) {
+          await page.evaluate(() => {
+            const side = document.querySelector<HTMLElement>('.side');
+            if (!side || side.hidden) return;
+            side.style.setProperty('transition', 'none', 'important');
+            side.style.setProperty('position', 'absolute', 'important');
+            side.style.setProperty('bottom', 'auto', 'important');
+            side.style.setProperty('height', `${document.documentElement.scrollHeight}px`, 'important');
+          });
+        }
         const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
         if (size.mobile && wide > 0) problems.push(`${where}: scrolls sideways by ${wide}px`);
         const file = `${s.name}.${size.tag}.png`;

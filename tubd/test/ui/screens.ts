@@ -785,6 +785,11 @@ export const SCREENS: Screen[] = [
     await toggle.click();
     await p.waitForSelector('body.side-open .side .secnav-item');
   } },
+  // Tubs as a table, Coolify's other view: each on a line with what it uses.
+  { name: 'tubs-table', hash: '#/tubs', ready: '.tile', then: async (p) => {
+    await p.locator('.view-opt[data-view="table"]').click();
+    await p.waitForSelector('.tub-table tbody tr');
+  } },
   // The phone's sidebar sheet, from the top bar's menu button.
   { name: 'side-sheet', hash: '#/tubs', ready: '.tile', screenOnly: true, then: async (p) => {
     const open = p.locator('#side-open');
