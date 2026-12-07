@@ -460,6 +460,28 @@ export const SCREENS: Screen[] = [
     await p.locator('.off-fold summary').click();
     await p.waitForSelector('.off-copy');
   } },
+  // Go to: Ctrl+K, empty, then narrowed to one tub's sections.
+  { name: 'goto', hash: '#/tubs', ready: '.tile', screenOnly: true, then: async (p) => {
+    await p.keyboard.press('Control+k');
+    await p.waitForSelector('dialog.goto li[role="option"]');
+  } },
+  { name: 'goto-typed', hash: '#/tubs', ready: '.tile', screenOnly: true, then: async (p) => {
+    await p.keyboard.press('Control+k');
+    await p.waitForSelector('dialog.goto li[role="option"]');
+    await p.keyboard.type('notes env');
+    await p.waitForSelector('dialog.goto li:has-text("notes · Environment")');
+    await p.keyboard.press('ArrowDown');
+  } },
+  // Enter goes there: the tub's Environment section.
+  { name: 'goto-enter', hash: '#/tubs', ready: '.tile', screenOnly: true, then: async (p) => {
+    await p.keyboard.press('Control+k');
+    await p.waitForSelector('dialog.goto li[role="option"]');
+    await p.keyboard.type('notes env');
+    await p.waitForSelector('dialog.goto li:has-text("notes · Environment")');
+    await p.keyboard.press('Enter');
+    await p.waitForFunction(() => location.hash === '#/tub/notes/env' && !document.querySelector('dialog.goto'));
+    await p.waitForSelector('.env-row, .env-list, .secnav');
+  } },
   // The one confirmation dialog, here before removing a webhook.
   { name: 'confirm-dialog', hash: '#/settings/alerts', ready: '.channel', screenOnly: true, then: async (p) => {
     await p.locator('.channel').first().locator('button').last().click();

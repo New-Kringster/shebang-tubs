@@ -1096,6 +1096,7 @@ function openReceipts() {
   pullReceipts().then(draw);
 }
 document.getElementById('receipts')?.addEventListener('click', openReceipts);
+document.getElementById('goto')?.addEventListener('click', () => openGoTo());
 
 /**
  * A message for the person. Said right after a receipt for the same action,
@@ -2006,6 +2007,155 @@ async function showTubs() {
 }
 
 
+
+// ---- Go to ------------------------------------------------------------------------
+// Ctrl+K (or /) opens one box that finds any page, tub, section of a tub,
+// setting, template or thing to do, by typing a few letters of it.
+
+/** A tub's sections, in words. */
+const TUB_SECTION_NAMES = /** @type {[string, string][]} */ ([
+  ['glance', 'At a glance'], ['services', 'Services'], ['analytics', 'Analytics'], ['console', 'Console'], ['logs', 'Logs'],
+  ['deploys', 'Deploys'], ['env', 'Environment'], ['tasks', 'Tasks'], ['limits', 'Limits'], ['disk', 'Disk'],
+  ['mesh', 'Mesh'], ['history', 'History'], ['snapshots', 'Snapshots'], ['files', 'Files'],
+]);
+/** Settings' sections, in words. */
+const SETTINGS_NAMES = /** @type {[string, string][]} */ ([
+  ['public', 'Web addresses'], ['signin', 'Sign-in for your apps'], ['services', 'Shebang services'], ['analytics', 'Analytics'],
+  ['account', 'Your account'], ['github', 'GitHub'], ['snapshots', 'Snapshots'], ['offsite', 'Off-site copies'], ['alerts', 'Alerts'],
+  ['phones', 'Phones'], ['disks', 'Disks'], ['agents', 'Connect an agent'], ['key', 'Instance API key'], ['about', 'About this instance'],
+]);
+
+/** @typedef {{ label: string, sub?: string, ic: string, words: string, go: () => void, rank: number }} GoItem */
+
+/** @type {TemplateItem[] | undefined} */
+let templatesForGo;
+
+function openGoTo() {
+  if (document.querySelector('dialog.goto')) return;
+  const input = h('input', { type: 'search', placeholder: 'Go to a tub, a setting, a template, or something to do', 'aria-label': 'Go to', autocomplete: 'off', spellcheck: 'false', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'goto-list' });
+  const list = h('ul', { class: 'goto-list', id: 'goto-list', role: 'listbox' });
+  /** @type {GoItem[]} */
+  let items = [];
+  /** @type {GoItem[]} */
+  let shown = [];
+  let at = 0;
+  const d = h('dialog', { class: 'goto', 'aria-label': 'Go to' }, h('div', { class: 'goto-box' }, icon('search', 18), input, h('kbd', {}, 'Esc')), list);
+  d.addEventListener('close', () => d.remove());
+  d.addEventListener('click', (e) => e.target === d && d.close());
+  document.body.append(d);
+  d.showModal();
+  input.focus();
+
+  const go = (/** @type {GoItem | undefined} */ it) => {
+    if (!it) return;
+    d.close();
+    it.go();
+  };
+  const to = (/** @type {string} */ hash) => () => {
+    location.hash = hash;
+  };
+  const base = /** @type {GoItem[]} */ ([
+    { label: 'Overview', ic: 'compass', words: 'overview home', go: to('#/'), rank: 0 },
+    { label: 'Tubs', ic: 'grid', words: 'tubs apps all', go: to('#/tubs'), rank: 0 },
+    { label: 'Templates', sub: 'Ready-made apps to deploy', ic: 'box', words: 'templates apps ready-made catalogue install new', go: to('#/templates'), rank: 0 },
+    { label: 'Settings', ic: 'gear', words: 'settings', go: to('#/settings'), rank: 0 },
+    { label: 'Deploy a tub zip or compose file', ic: 'upload', words: 'deploy upload new zip compose add', go: () => deployDialog(), rank: 1 },
+    { label: 'Deploy from GitHub', ic: 'github', words: 'deploy github repository repo git new', go: () => sourceDialog(undefined, undefined), rank: 1 },
+    { label: 'Activity', sub: 'Every change, by you or an agent', ic: 'clock', words: 'activity changes receipts history log', go: () => openReceipts(), rank: 1 },
+    ...SETTINGS_NAMES.map(([id, w]) => ({ label: w, sub: 'Settings', ic: 'gear', words: `settings ${w} ${id} ${SECTION_WORDS[id] ?? ''}`, go: to(`#/settings/${id}`), rank: 2 })),
+  ]);
+  items = base;
+
+  const draw = () => {
+    const q = input.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const score = (/** @type {GoItem} */ it) => {
+      const label = it.label.toLowerCase();
+      if (!q.length) return it.rank < 2 && !it.label.includes(' · ') ? it.rank : -1;
+      const hay = `${label} ${(it.sub ?? '').toLowerCase()} ${it.words.toLowerCase()}`;
+      if (!q.every((w) => hay.includes(w))) return -1;
+      // Starts of the name first, then words in the name, then anything that matched.
+      return (label.startsWith(q[0] ?? '') ? 0 : q.every((w) => label.includes(w)) ? 10 : 20) + it.rank;
+    };
+    // Typed: best match first. Empty: as listed, pages and things to do before tubs.
+    shown = items
+      .map((it, i) => /** @type {[GoItem, number, number]} */ ([it, score(it), i]))
+      .filter(([, s]) => s >= 0)
+      .sort((x, y) => x[1] - y[1] || (q.length ? x[0].label.localeCompare(y[0].label) : x[2] - y[2]))
+      .slice(0, 40)
+      .map(([it]) => it);
+    at = Math.min(at, Math.max(0, shown.length - 1));
+    list.replaceChildren(
+      ...(shown.length
+        ? shown.map((it, i) =>
+            h(
+              'li',
+              { role: 'option', id: `goto-${i}`, 'aria-selected': String(i === at), onclick: () => go(it), onmousemove: () => i !== at && ((at = i), mark()) },
+              icon(it.ic, 16),
+              h('span', { class: 'goto-label' }, it.label),
+              it.sub ? h('span', { class: 'goto-sub' }, it.sub) : null,
+            ),
+          )
+        : [h('li', { class: 'goto-none' }, 'Nothing by that name. Try fewer letters.')]),
+    );
+    mark();
+  };
+  const mark = () => {
+    for (const [i, li] of [...list.children].entries()) li.setAttribute('aria-selected', String(i === at));
+    input.setAttribute('aria-activedescendant', shown.length ? `goto-${at}` : '');
+    list.children[at]?.scrollIntoView({ block: 'nearest' });
+  };
+  input.addEventListener('input', () => {
+    at = 0;
+    draw();
+    if (input.value.trim().length >= 2 && !templatesForGo) loadTemplates();
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!shown.length) return;
+      at = (at + (e.key === 'ArrowDown' ? 1 : -1) + shown.length) % shown.length;
+      mark();
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      go(shown[at]);
+    }
+  });
+
+  const loadTemplates = () => {
+    templatesForGo = [];
+    api('GET', '/v1/templates').then((/** @type {TemplateItem[] | null} */ t) => {
+      templatesForGo = t ?? [];
+      addTemplates();
+    }, () => (templatesForGo = undefined));
+  };
+  const addTemplates = () => {
+    items = [...items, ...(templatesForGo ?? []).map((t) => ({ label: t.title, sub: 'Template', ic: 'box', words: `template ${t.slug} ${t.about} ${t.category ?? ''} ${t.tags.join(' ')}`, go: () => templateDialog(t), rank: 4 }))];
+    if (d.open) draw();
+  };
+  if (templatesForGo?.length) addTemplates();
+
+  draw();
+  tubsAndCore().then(({ tubs }) => {
+    items = [
+      ...items,
+      ...tubs.flatMap((t) => [
+        { label: t.name, sub: t.group ? `Tub in ${t.group}` : 'Tub', ic: 'box', words: `tub ${t.name} ${t.group ?? ''} ${(t.tags ?? []).join(' ')}`, go: to(`#/tub/${encodeURIComponent(t.name)}`), rank: 1 },
+        ...TUB_SECTION_NAMES.map(([id, w]) => ({ label: `${t.name} · ${w}`, ic: 'chevron', words: `${t.name} ${w} ${id}`, go: to(`#/tub/${encodeURIComponent(t.name)}/${id}`), rank: 3 })),
+      ]),
+    ];
+    if (d.open) draw();
+  }, () => undefined);
+}
+
+document.addEventListener('keydown', (e) => {
+  if (document.body.classList.contains('onboarding') || document.querySelector('nav.nav')?.hasAttribute('hidden')) return;
+  const typing = e.target instanceof HTMLElement && (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || !!e.target.closest('.xterm'));
+  if ((e.key === 'k' && (e.ctrlKey || e.metaKey)) || (e.key === '/' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey)) {
+    if (document.querySelector('dialog[open]:not(.goto)')) return;
+    e.preventDefault();
+    openGoTo();
+  }
+});
 
 // ---- Templates ---------------------------------------------------------------------
 // Ready-made apps, converted from Coolify's templates: pick one, give it a name
