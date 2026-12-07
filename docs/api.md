@@ -157,6 +157,16 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 - `slug` (string, path): the template
 
+### `GET /v1/offsite`
+
+`offsite.get`: Where snapshots are copied off-site (an S3-compatible bucket): {on, endpoint, region, bucket, prefix, accessKeyId, secretAccessKey (whether set), encrypted, keep, last}. Each snapshot, once taken, is copied there; the newest keep per tub stay.
+
+### `GET /v1/offsite/copies`
+
+`offsite.list`: The snapshot copies in the bucket, newest first: [{tub, id, key, bytes, at, encrypted}], for one tub or every one (also tubs no longer here).
+
+- `tub` (string, query, optional): only this tub's
+
 ### `GET /v1/alerts`
 
 `alerts.get`: Alert settings (events on or off, quietMinutes, diskPercent, channels without their secrets), every event with its meaning, and the recent alerts, newest first.
@@ -558,6 +568,13 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 - `id` (string, path): the snapshot
 - `code` (boolean, body, optional): the code it ran too
 
+### `POST /v1/tubs/:name/offsite/:id/pull`
+
+`tub.offsite.pull`: Copies an off-site copy (offsite.list) back as one of the tub's snapshots; restore it with tub.snapshot.restore. Decrypts it with the passphrase set now.
+
+- `name` (string, path): the tub
+- `id` (string, path): the copy's id
+
 ### `GET /v1/tubs/:name/snapshots/:id/download`
 
 `tub.snapshot.download` (sensitive): The snapshot's zip (data and .env).
@@ -908,6 +925,28 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, Shebang services, 
 `mesh.node.remove` (destructive): Removes a machine from the mesh (one of this instance's tubs is switched off instead).
 
 - `id` (string, path): the machine
+
+### `PUT /v1/offsite`
+
+`offsite.set`: Sets where snapshots are copied: endpoint (https://s3.<region>.amazonaws.com, https://<account>.r2.cloudflarestorage.com, a MinIO URL), region (auto for R2), bucket, prefix (default tubs), accessKeyId, secretAccessKey, passphrase (encrypts each copy; keep it somewhere else too, as a copy can't be read without it), keep (copies per tub, default 30) and on. Fields left out keep their value. Run offsite.test after, then offsite.sync to copy the snapshots there now.
+
+- `on` (boolean, body, optional): copy each new snapshot
+- `endpoint` (string, body, optional): the storage's URL
+- `region` (string, body, optional): the bucket's region; auto for R2
+- `bucket` (string, body, optional): the bucket
+- `prefix` (string, body, optional): the folder in the bucket
+- `accessKeyId` (string, body, optional): the access key id
+- `secretAccessKey` (string, body, optional): the secret key; never shown again
+- `passphrase` (string, body, optional): encrypts the copies; empty: plain zips
+- `keep` (integer, body, optional): copies kept per tub
+
+### `POST /v1/offsite/test`
+
+`offsite.test`: Writes, reads back and deletes a small object in the bucket: {ok, ms}, or why it failed.
+
+### `POST /v1/offsite/sync`
+
+`offsite.sync`: Copies every snapshot not off-site yet, and waits: {copied: ["tub/id"]}.
 
 ### `PUT /v1/alerts`
 

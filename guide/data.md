@@ -54,6 +54,14 @@ with Postgres.
   Take one before anything risky: `snapshot <tub> --note "before migrating"`.
   `snapshots <tub>` lists them; `restore <tub> <id>` brings one back
   (`--code` restores the code it ran too).
+- Off-site copies: `do offsite.set endpoint=<url> region=<r> bucket=<b>
+  accessKeyId=<id> secretAccessKey=<secret> passphrase=<p> on=true` copies
+  every snapshot to an S3-compatible bucket (S3, R2, B2, MinIO), encrypted
+  with the passphrase; `do offsite.test` checks it and `do offsite.sync`
+  copies the ones already taken. The owner keeps the passphrase somewhere
+  else too: a copy can't be read without it. `do offsite.list` shows the
+  copies; `do tub.offsite.pull name=<tub> id=<id>` fetches one back as a
+  snapshot to restore. A copy that fails alerts.
 - Every deploy, saved file and icon change is a version: `history <tub>`,
   and `revert <tub> <version>` (the data stays).
 

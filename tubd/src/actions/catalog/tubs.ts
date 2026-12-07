@@ -449,6 +449,13 @@ export const tubActions: Action[] = [
     run: (i, c, d) => d.store.restoreSnapshot(i.name, i.id, { code: i.code === true, by: c.by }),
   }),
   action({
+    id: 'tub.offsite.pull', method: 'POST', path: '/v1/tubs/:name/offsite/:id/pull', group: 'apps',
+    title: 'Fetch snapshot {id} of {name} from off-site', done: 'Fetched snapshot {id} of {name} from off-site',
+    doc: 'Copies an off-site copy (offsite.list) back as one of the tub\'s snapshots; restore it with tub.snapshot.restore. Decrypts it with the passphrase set now.',
+    input: { name, id: s.str('the copy\'s id') },
+    run: (i, c, d) => d.store.offsitePull(i.name, i.id, c.by),
+  }),
+  action({
     id: 'tub.snapshot.download', method: 'GET', path: '/v1/tubs/:name/snapshots/:id/download', group: 'apps', sensitive: true,
     title: 'Download a snapshot of {name}', doc: 'The snapshot\'s zip (data and .env).',
     input: { name, id: s.str('the snapshot') },

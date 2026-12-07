@@ -61,6 +61,7 @@ import type { Widgets } from './widgets.ts';
 import type { TubAnalytics } from './analytics.ts';
 import { MOBILE_PREFIX, mobileRoute } from './mobile-api.ts';
 import type { Alerts } from './alerts.ts';
+import type { Offsite } from './offsite.ts';
 import { allowed, type Caller } from './access.ts';
 import { registry } from './actions/catalog/index.ts';
 import { fill, isReply, sensitiveFor, type Action, type CallCtx, type Reply } from './actions/registry.ts';
@@ -71,7 +72,7 @@ const COOKIE = 'tubd_session';
 export type Store = Pick<
   TubStore,
   | 'list' | 'get' | 'deploy' | 'export' | 'start' | 'stop' | 'logs' | 'remove'
-  | 'setDomain' | 'clearDomain' | 'addAddress' | 'removeAddress' | 'pauseAddress' | 'pauseTub' | 'setExternal' | 'clearExternal' | 'files' | 'file' | 'saveFile' | 'env' | 'setEnvKeys' | 'tasks' | 'runTask' | 'setTask' | 'iconFile' | 'setLook' | 'tunnelStatus' | 'enableTunnel' | 'disableTunnel'
+  | 'setDomain' | 'clearDomain' | 'addAddress' | 'removeAddress' | 'pauseAddress' | 'pauseTub' | 'setExternal' | 'clearExternal' | 'files' | 'file' | 'saveFile' | 'env' | 'setEnvKeys' | 'tasks' | 'runTask' | 'setTask' | 'offsiteSync' | 'offsiteList' | 'offsitePull' | 'iconFile' | 'setLook' | 'tunnelStatus' | 'enableTunnel' | 'disableTunnel'
   | 'authProviders' | 'updateAuthProviders' | 'tunnelConnect' | 'tunnelConnectFinish' | 'tunnelLogin'
   | 'clerkClaim' | 'servicesConsent' | 'setServicesConsent'
   | 'versions' | 'revert' | 'snapshotList' | 'snapshot' | 'restoreSnapshot' | 'deleteSnapshot' | 'snapshotFile' | 'setSnapshotLimits'
@@ -124,6 +125,8 @@ export interface HandlerDeps {
   analytics?: Pick<TubAnalytics, 'route' | 'settings' | 'setMode' | 'setTubOff' | 'report'>;
   /** Alerts: their settings, channels and the recent ones. */
   alerts?: Pick<Alerts, 'get' | 'set' | 'addChannel' | 'removeChannel' | 'test'>;
+  /** Off-site storage for snapshots: its settings and a test. */
+  offsite?: Pick<Offsite, 'get' | 'set' | 'test'>;
 }
 
 

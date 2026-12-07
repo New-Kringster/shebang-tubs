@@ -24,6 +24,7 @@ export const ALERT_EVENTS = {
   'preview.failed': { on: true, words: 'A pull request\'s preview would not deploy' },
   'disk.full': { on: true, words: 'The disk is nearly full' },
   'task.failed': { on: true, words: 'A scheduled task failed' },
+  'offsite.failed': { on: true, words: 'A snapshot could not be copied off-site' },
   test: { on: true, words: 'A test from Settings' },
 } as const;
 export type AlertEvent = keyof typeof ALERT_EVENTS;
