@@ -88,6 +88,15 @@ shebang-tubs request terminal --why "to read why the worker crashes"
 ## The machine
 
 - `stats [tub]`: CPU, memory and disk for the machine and each tub.
+- Alerts: tubd alerts when a deploy or preview fails, a service keeps
+  restarting, turns unhealthy or stops with an error, a scheduled snapshot
+  fails, GitHub can't be reached, or the disk is nearly full; and when the
+  problem is over. `do alerts.get` shows the recent ones and the settings.
+  `do alerts.channel.add url=https://ntfy.sh/<topic> format=ntfy` pushes
+  them to a phone; `url=<your endpoint>` sends signed JSON (keep the secret
+  it returns: `x-tubs-signature` is `t=<unix>,sha256=<HMAC of "<t>.<body>">`).
+  `do alerts.set events='{"deploy.done":true}' quietMinutes=30` changes
+  which alert and how often one that keeps happening repeats.
 - `images` lists old builds tubd can delete; `images prune` deletes them.
   Look before deploying something large, and prune after many rebuilds.
 - Limits: `limits <tub>` shows its mode (off, fair or capped) and usage.

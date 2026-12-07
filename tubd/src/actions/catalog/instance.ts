@@ -705,6 +705,41 @@ export const instanceActions: Action[] = [
       return d.store.deployTemplate(i.slug, { ...(i.name ? { name: i.name } : {}), env, by: c.by, wait: i.wait === true });
     },
   }),
+  action({
+    id: 'alerts.get', method: 'GET', path: '/v1/alerts', group: 'read',
+    title: 'Show alerts', doc: 'Alert settings (events on or off, quietMinutes, diskPercent, channels without their secrets), every event with its meaning, and the recent alerts, newest first.',
+    input: { limit: s.opt(s.int('recent alerts to show, default 50', { min: 0, max: 200 })) },
+    run: (i, _c, d) => alertsOf(d).get({ limit: i.limit ?? 50 }),
+  }),
+  action({
+    id: 'alerts.set', method: 'PUT', path: '/v1/alerts', group: 'settings',
+    title: 'Change alerts', done: 'Changed alerts',
+    doc: 'events: {<event>: true|false} turns events on or off (deploy.done is off by default). quietMinutes: how long before an alert that keeps happening is sent again (default 60). diskPercent: disk.full above this (default 90).',
+    input: { events: s.opt(s.obj('{<event>: true|false}')), quietMinutes: s.opt(s.int('minutes', { min: 1, max: 10080 })), diskPercent: s.opt(s.int('percent', { min: 50, max: 99 })) },
+    run: (i, _c, d) => alertsOf(d).set({ ...(i.events ? { events: i.events as Record<string, boolean> } : {}), ...(i.quietMinutes ? { quietMinutes: i.quietMinutes } : {}), ...(i.diskPercent ? { diskPercent: i.diskPercent } : {}) }),
+  }),
+  action({
+    id: 'alerts.channel.add', method: 'POST', path: '/v1/alerts/channels', group: 'settings',
+    title: 'Send alerts to {url}', done: 'Alerts go to {url}',
+    doc: 'A webhook that gets alerts. format json (default) is signed: header x-tubs-signature is t=<unix>,sha256=<hex HMAC-SHA256 of "<t>.<body>"> with the secret in the reply, which is shown only now. format ntfy posts to an ntfy topic URL (https://ntfy.sh/<topic> pushes to a phone); slack posts {text} (Slack, Discord\'s /slack URL, Mattermost). events limits it to some events.',
+    input: { url: s.str('where to POST'), format: s.opt(s.str('json, ntfy or slack', { enum: ['json', 'ntfy', 'slack'] as const })), events: s.opt(s.strs('only these events')), name: s.opt(s.str('a name for it')) },
+    run: (i, _c, d) => alertsOf(d).addChannel({ url: i.url, ...(i.format ? { format: i.format } : {}), ...(i.events ? { events: i.events } : {}), ...(i.name ? { name: i.name } : {}) }),
+  }),
+  action({
+    id: 'alerts.channel.remove', method: 'DELETE', path: '/v1/alerts/channels/:id', group: 'settings',
+    title: 'Stop sending alerts to channel {id}', done: 'Stopped sending alerts to channel {id}', doc: 'Removes a webhook channel.',
+    input: { id: s.str('the channel') },
+    run: async (i, _c, d) => {
+      await alertsOf(d).removeChannel(i.id);
+      return { removed: i.id };
+    },
+  }),
+  action({
+    id: 'alerts.channel.test', method: 'POST', path: '/v1/alerts/channels/:id/test', group: 'settings',
+    title: 'Test alert channel {id}', done: 'Tested alert channel {id}', doc: 'Sends a test alert to one channel now: {at, ok, status?, error?}.',
+    input: { id: s.str('the channel') },
+    run: (i, _c, d) => alertsOf(d).test(i.id),
+  }),
 ];
 
 type D = Parameters<Action['run']>[2];
@@ -719,6 +754,11 @@ function grants(d: D) {
 
 function dashOf(d: D) {
   return typeof d.store.dashboardAddress === 'function' ? d.store.dashboardAddress() : { name: 'tub', public: true, state: 'unavailable' as const, host: undefined, also: undefined };
+}
+
+function alertsOf(d: D): NonNullable<D['alerts']> {
+  if (!d.alerts) throw new TubError(501, 'alerts are not set up on this instance');
+  return d.alerts;
 }
 
 function guideBase(c: C, d: D): string {

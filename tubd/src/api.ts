@@ -60,6 +60,7 @@ import type { Devices, SherlockTokens } from './devices.ts';
 import type { Widgets } from './widgets.ts';
 import type { TubAnalytics } from './analytics.ts';
 import { MOBILE_PREFIX, mobileRoute } from './mobile-api.ts';
+import type { Alerts } from './alerts.ts';
 import { allowed, type Caller } from './access.ts';
 import { registry } from './actions/catalog/index.ts';
 import { fill, isReply, sensitiveFor, type Action, type CallCtx, type Reply } from './actions/registry.ts';
@@ -121,6 +122,8 @@ export interface HandlerDeps {
   widgets?: Pick<Widgets, 'route'>;
   /** Web analytics: the /_shebang/ paths on tub addresses, and the owner's figures and settings. */
   analytics?: Pick<TubAnalytics, 'route' | 'settings' | 'setMode' | 'setTubOff' | 'report'>;
+  /** Alerts: their settings, channels and the recent ones. */
+  alerts?: Pick<Alerts, 'get' | 'set' | 'addChannel' | 'removeChannel' | 'test'>;
 }
 
 
@@ -220,7 +223,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
       if (!devices) return send(res, 501, { error: 'the mobile API is not set up on this instance' });
       const client = await clientAddress(req, trustedProxy);
       return await mobileRoute(req, res, url, {
-        auth, devices, tokens: sherlockTokens, store, agents, activity, access: () => settings?.access ?? 'scoped',
+        auth, devices, tokens: sherlockTokens, store, agents, activity, alerts: deps.alerts, access: () => settings?.access ?? 'scoped',
         instance: { uuid: () => settings?.uuid ?? '', name: () => settings?.name ?? dash.name, version: instance.version },
       }, { client, privateHere: onDash && !dash.public });
     }

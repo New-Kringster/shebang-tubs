@@ -16,11 +16,13 @@
 // Signed (headers tubs-device, tubs-time, tubs-signature over requestMessage):
 //   GET    /mobile/v1/overview         -> {instance, tubs: [{name, state, url?, icon?, iconUrl?, color?, group?, activity?}], pending}
 //   GET    /mobile/v1/requests         -> {requests: [{id, kind, title, detail, createdAt, expiresAt}]}
+//   GET    /mobile/v1/alerts           -> {alerts: [{id, event, level, title, detail?, tub?, at}]}, newest first
 //   POST   /mobile/v1/requests/:id     {decision: approve|deny}, plus tubs-approval over approvalMessage -> {id, decision}
 //   GET    /mobile/v1/devices/self     -> {device}
 //   DELETE /mobile/v1/devices/self     signs this phone out -> {device}
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Activity } from './activity.ts';
+import type { Alerts } from './alerts.ts';
 import { GROUP_WORDS, LEGACY_GRANT, type AccessMode, type Group } from './access.ts';
 import type { AgentKeys } from './agents.ts';
 import type { Auth } from './auth.ts';
@@ -41,6 +43,8 @@ export interface MobileDeps {
   /** The agent access mode: grant requests only matter while scoped. */
   access?: () => AccessMode;
   activity?: Pick<Activity, 'add'>;
+  /** The alert feed the app shows. */
+  alerts?: Pick<Alerts, 'get'>;
   instance: { uuid: () => string; name: () => string; version: string };
 }
 
@@ -117,6 +121,10 @@ export async function mobileRoute(req: IncomingMessage, res: ServerResponse, url
     return send(res, 200, { instance: about(), tubs, pending: requests(agents, deps.access).length });
   }
   if (p === '/mobile/v1/requests' && method === 'GET') return send(res, 200, { requests: requests(agents, deps.access) });
+  if (p === '/mobile/v1/alerts' && method === 'GET') {
+    const recent = deps.alerts ? (await deps.alerts.get({ limit: 50 })).recent : [];
+    return send(res, 200, { alerts: recent.map(({ sent: _s, ...a }) => a) });
+  }
 
   const m = /^\/mobile\/v1\/requests\/([^/]+)$/.exec(p);
   if (m && method === 'POST') {

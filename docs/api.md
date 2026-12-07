@@ -157,6 +157,12 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 - `slug` (string, path): the template
 
+### `GET /v1/alerts`
+
+`alerts.get`: Alert settings (events on or off, quietMinutes, diskPercent, channels without their secrets), every event with its meaning, and the recent alerts, newest first.
+
+- `limit` (integer, query, optional): recent alerts to show, default 50
+
 ### `GET /v1/tubs`
 
 `tubs.list`: Every tub with its services and their states.
@@ -849,6 +855,35 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, Shebang services, 
 `mesh.node.remove` (destructive): Removes a machine from the mesh (one of this instance's tubs is switched off instead).
 
 - `id` (string, path): the machine
+
+### `PUT /v1/alerts`
+
+`alerts.set`: events: {<event>: true|false} turns events on or off (deploy.done is off by default). quietMinutes: how long before an alert that keeps happening is sent again (default 60). diskPercent: disk.full above this (default 90).
+
+- `events` (object, body, optional): {<event>: true|false}
+- `quietMinutes` (integer, body, optional): minutes
+- `diskPercent` (integer, body, optional): percent
+
+### `POST /v1/alerts/channels`
+
+`alerts.channel.add`: A webhook that gets alerts. format json (default) is signed: header x-tubs-signature is t=<unix>,sha256=<hex HMAC-SHA256 of "<t>.<body>"> with the secret in the reply, which is shown only now. format ntfy posts to an ntfy topic URL (https://ntfy.sh/<topic> pushes to a phone); slack posts {text} (Slack, Discord's /slack URL, Mattermost). events limits it to some events.
+
+- `url` (string, body): where to POST
+- `format` (json | ntfy | slack, body, optional): json, ntfy or slack
+- `events` (string list, body, optional): only these events
+- `name` (string, body, optional): a name for it
+
+### `DELETE /v1/alerts/channels/:id`
+
+`alerts.channel.remove`: Removes a webhook channel.
+
+- `id` (string, path): the channel
+
+### `POST /v1/alerts/channels/:id/test`
+
+`alerts.channel.test`: Sends a test alert to one channel now: {at, ok, status?, error?}.
+
+- `id` (string, path): the channel
 
 ### `POST /v1/tubs/:name/clerk-claim`
 

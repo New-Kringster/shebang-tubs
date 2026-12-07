@@ -1,0 +1,280 @@
+// Alerts: tubd tells the owner (and their agents) when something needs a look,
+// without anyone watching the dashboard. Each alert goes to every channel that
+// wants its event:
+//
+//   phone    the shebang tubs app's alert feed (GET /mobile/v1/alerts)
+//   webhook  any URL, as JSON signed with the channel's secret, or in ntfy's
+//            or Slack's format (ntfy.sh pushes to a phone with no setup)
+//
+// An alert that keeps happening is sent once, then again only after the quiet
+// period, and once more when it recovers. Which events alert, the quiet
+// period and the disk threshold are settings an agent can change.
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { TubError } from './errors.ts';
+
+export const ALERT_EVENTS = {
+  'deploy.failed': { on: true, words: 'A deploy failed' },
+  'deploy.done': { on: false, words: 'A deploy finished' },
+  'tub.unhealthy': { on: true, words: 'A service is down, restarting or unhealthy' },
+  'tub.recovered': { on: true, words: 'A service that was down is back' },
+  'snapshot.failed': { on: true, words: 'A scheduled snapshot failed' },
+  'source.failed': { on: true, words: 'GitHub could not be reached, or its branch is gone' },
+  'preview.failed': { on: true, words: 'A pull request\'s preview would not deploy' },
+  'disk.full': { on: true, words: 'The disk is nearly full' },
+  test: { on: true, words: 'A test from Settings' },
+} as const;
+export type AlertEvent = keyof typeof ALERT_EVENTS;
+export const FORMATS = ['json', 'ntfy', 'slack'] as const;
+export type Format = (typeof FORMATS)[number];
+
+export interface Channel {
+  id: string;
+  kind: 'webhook';
+  url: string;
+  format: Format;
+  /** Signs JSON deliveries (x-tubs-signature). Secret. */
+  secret: string;
+  /** Only these events; absent: every event that is on. */
+  events?: AlertEvent[];
+  name?: string;
+  /** How the last delivery went. */
+  last?: { at: string; ok: boolean; status?: number; error?: string };
+}
+
+export interface AlertSettings {
+  /** Per event, on or off; absent: its default. */
+  events: Partial<Record<AlertEvent, boolean>>;
+  /** Minutes before an alert that keeps happening is sent again. */
+  quietMinutes: number;
+  /** disk.full above this share of the disk used, in percent. */
+  diskPercent: number;
+  channels: Channel[];
+}
+
+export interface Alert {
+  id: string;
+  event: AlertEvent;
+  level: 'error' | 'warning' | 'info';
+  title: string;
+  detail?: string;
+  tub?: string;
+  at: string;
+  /** Sent to these channels (phone is the feed itself). */
+  sent: string[];
+}
+
+const defaults = (): AlertSettings => ({ events: {}, quietMinutes: 60, diskPercent: 90, channels: [] });
+const KEEP = 200;
+
+export interface AlertInput {
+  tub?: string;
+  title: string;
+  detail?: string;
+  level?: Alert['level'];
+  /** What makes two alerts the same problem (default: the event and tub). */
+  key?: string;
+}
+
+export class Alerts {
+  private settings?: AlertSettings;
+  private recent?: Alert[];
+  /** Open problems: key -> when last sent. */
+  private readonly open = new Map<string, number>();
+  private readonly file: string;
+  private readonly logFile: string;
+  private readonly fetchFn: typeof fetch;
+  private chain: Promise<unknown> = Promise.resolve();
+
+  constructor(stateDir: string, opts: { fetch?: typeof fetch } = {}) {
+    this.file = path.join(stateDir, 'alerts.json');
+    this.logFile = path.join(stateDir, 'alerts-log.json');
+    this.fetchFn = opts.fetch ?? fetch;
+  }
+
+  private async load(): Promise<AlertSettings> {
+    this.settings ??= { ...defaults(), ...(JSON.parse(await readFile(this.file, 'utf8').catch(() => '{}')) as Partial<AlertSettings>) };
+    return this.settings;
+  }
+  private async log(): Promise<Alert[]> {
+    this.recent ??= JSON.parse(await readFile(this.logFile, 'utf8').catch(() => '[]')) as Alert[];
+    return this.recent;
+  }
+  private async save(): Promise<void> {
+    await mkdir(path.dirname(this.file), { recursive: true });
+    const tmp = `${this.file}.tmp`;
+    await writeFile(tmp, JSON.stringify(this.settings, null, 2) + '\n', { mode: 0o600 });
+    await rename(tmp, this.file);
+  }
+  private async saveLog(): Promise<void> {
+    await mkdir(path.dirname(this.logFile), { recursive: true });
+    await writeFile(this.logFile, JSON.stringify(this.recent) + '\n');
+  }
+
+  /** Settings with each channel's secret left out, unless asked for. */
+  async get(opts: { secrets?: boolean; limit?: number } = {}): Promise<{ settings: AlertSettings; events: Record<AlertEvent, { on: boolean; words: string }>; recent: Alert[] }> {
+    const s = await this.load();
+    return {
+      settings: { ...s, channels: s.channels.map((c) => (opts.secrets ? c : { ...c, secret: '' })) },
+      events: Object.fromEntries(Object.entries(ALERT_EVENTS).map(([e, d]) => [e, { on: this.wants(s, e as AlertEvent), words: d.words }])) as Record<AlertEvent, { on: boolean; words: string }>,
+      recent: (await this.log()).slice(0, opts.limit ?? 50),
+    };
+  }
+
+  async set(want: { events?: Partial<Record<string, boolean>>; quietMinutes?: number; diskPercent?: number }): Promise<AlertSettings> {
+    const s = await this.load();
+    for (const [e, on] of Object.entries(want.events ?? {})) {
+      if (!(e in ALERT_EVENTS)) throw new TubError(400, `there is no event ${e}: ${Object.keys(ALERT_EVENTS).join(', ')}`);
+      if (typeof on === 'boolean') s.events[e as AlertEvent] = on;
+    }
+    if (want.quietMinutes !== undefined) {
+      if (!Number.isInteger(want.quietMinutes) || want.quietMinutes < 1 || want.quietMinutes > 7 * 24 * 60) throw new TubError(400, 'quietMinutes is 1 to 10080');
+      s.quietMinutes = want.quietMinutes;
+    }
+    if (want.diskPercent !== undefined) {
+      if (!(want.diskPercent >= 50 && want.diskPercent <= 99)) throw new TubError(400, 'diskPercent is 50 to 99');
+      s.diskPercent = want.diskPercent;
+    }
+    await this.save();
+    return s;
+  }
+
+  async addChannel(want: { url: string; format?: Format; events?: string[]; name?: string }): Promise<Channel> {
+    const s = await this.load();
+    let url: URL;
+    try {
+      url = new URL(want.url);
+    } catch {
+      throw new TubError(400, `${want.url} is not a URL`);
+    }
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new TubError(400, 'a webhook URL starts with https:// or http://');
+    const format = want.format ?? 'json';
+    if (!FORMATS.includes(format)) throw new TubError(400, `format is one of ${FORMATS.join(', ')}`);
+    for (const e of want.events ?? []) if (!(e in ALERT_EVENTS)) throw new TubError(400, `there is no event ${e}`);
+    if (s.channels.length >= 20) throw new TubError(409, 'at most 20 channels');
+    const ch: Channel = {
+      id: randomUUID().slice(0, 8),
+      kind: 'webhook',
+      url: url.toString(),
+      format,
+      secret: randomBytes(24).toString('base64url'),
+      ...(want.events?.length ? { events: want.events as AlertEvent[] } : {}),
+      ...(want.name ? { name: want.name } : {}),
+    };
+    s.channels.push(ch);
+    await this.save();
+    return ch;
+  }
+
+  async removeChannel(id: string): Promise<void> {
+    const s = await this.load();
+    const before = s.channels.length;
+    s.channels = s.channels.filter((c) => c.id !== id);
+    if (s.channels.length === before) throw new TubError(404, `there is no channel ${id}`);
+    await this.save();
+  }
+
+  /** Sends a test alert to one channel now and says how it went. */
+  async test(id: string): Promise<Channel['last']> {
+    const s = await this.load();
+    const ch = s.channels.find((c) => c.id === id);
+    if (!ch) throw new TubError(404, `there is no channel ${id}`);
+    const alert: Alert = { id: randomUUID(), event: 'test', level: 'info', title: 'A test alert from shebang tubs', detail: 'If you can read this, alerts reach you here.', at: new Date().toISOString(), sent: [ch.id] };
+    await this.deliver(ch, alert);
+    await this.save();
+    return ch.last;
+  }
+
+  private wants(s: AlertSettings, e: AlertEvent): boolean {
+    return s.events[e] ?? ALERT_EVENTS[e].on;
+  }
+
+  /**
+   * Something happened. Sent to the phone feed and every channel that wants
+   * the event, unless the same problem was sent within the quiet period.
+   * Never throws; resolves once delivered.
+   */
+  emit(event: AlertEvent, a: AlertInput): Promise<Alert | undefined> {
+    const run = async () => {
+      const s = await this.load();
+      if (!this.wants(s, event)) return undefined;
+      const key = a.key ?? `${event}:${a.tub ?? ''}`;
+      const last = this.open.get(key);
+      if (last !== undefined && Date.now() - last < s.quietMinutes * 60_000) return undefined;
+      this.open.set(key, Date.now());
+      const alert: Alert = { id: randomUUID(), event, level: a.level ?? 'error', title: a.title, ...(a.detail ? { detail: a.detail.slice(0, 2000) } : {}), ...(a.tub ? { tub: a.tub } : {}), at: new Date().toISOString(), sent: ['phone'] };
+      const targets = s.channels.filter((c) => !c.events || c.events.includes(event));
+      await Promise.all(targets.map((c) => this.deliver(c, alert).then(() => alert.sent.push(c.id))));
+      const log = await this.log();
+      log.unshift(alert);
+      log.length = Math.min(log.length, KEEP);
+      await this.saveLog().catch(() => undefined);
+      if (targets.length) await this.save().catch(() => undefined);
+      return alert;
+    };
+    const next = this.chain.then(run, run).catch((e: Error) => {
+      console.error(`alert not sent: ${e.message}`);
+      return undefined;
+    });
+    this.chain = next;
+    return next;
+  }
+
+  /** A problem is over: its next occurrence alerts at once. With `recovered`, says so. */
+  resolve(key: string, recovered?: AlertInput): Promise<Alert | undefined> {
+    if (!this.open.delete(key)) return Promise.resolve(undefined);
+    return recovered ? this.emit('tub.recovered', { level: 'info', ...recovered, key: `recovered:${key}:${Date.now()}` }) : Promise.resolve(undefined);
+  }
+
+  /** Whether a problem is open (sent and not resolved). */
+  isOpen(key: string): boolean {
+    return this.open.has(key);
+  }
+
+  private async deliver(ch: Channel, a: Alert): Promise<void> {
+    const { body, headers } = render(ch, a);
+    let last: Channel['last'];
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const res = await this.fetchFn(ch.url, { method: 'POST', headers, body, signal: AbortSignal.timeout(10_000) });
+        last = { at: new Date().toISOString(), ok: res.ok, status: res.status };
+        if (res.ok || res.status < 500) break;
+      } catch (err) {
+        last = { at: new Date().toISOString(), ok: false, error: (err as Error).message };
+      }
+      await new Promise((r) => setTimeout(r, 500 * 4 ** attempt));
+    }
+    ch.last = last;
+  }
+}
+
+/** The request a channel gets for an alert. JSON is signed: x-tubs-signature: t=<unix seconds>,sha256=<hex HMAC of "<t>.<body>">. */
+export function render(ch: Pick<Channel, 'format' | 'secret'>, a: Alert): { body: string; headers: Record<string, string> } {
+  if (ch.format === 'ntfy') {
+    return {
+      body: a.detail ? `${a.detail}` : a.title,
+      headers: { 'content-type': 'text/plain; charset=utf-8', title: asciiHeader(a.title), priority: a.level === 'error' ? 'high' : 'default', tags: a.level === 'error' ? 'warning' : a.level === 'info' ? 'white_check_mark' : 'information_source' },
+    };
+  }
+  if (ch.format === 'slack') {
+    return { body: JSON.stringify({ text: `*${a.title}*${a.detail ? `\n${a.detail}` : ''}` }), headers: { 'content-type': 'application/json' } };
+  }
+  const body = JSON.stringify({ id: a.id, event: a.event, level: a.level, title: a.title, detail: a.detail, tub: a.tub, at: a.at });
+  const t = Math.floor(Date.now() / 1000);
+  const sig = createHmac('sha256', ch.secret).update(`${t}.${body}`).digest('hex');
+  return { body, headers: { 'content-type': 'application/json', 'x-tubs-event': a.event, 'x-tubs-delivery': a.id, 'x-tubs-signature': `t=${t},sha256=${sig}`, 'user-agent': 'shebang-tubs-alerts' } };
+}
+
+/** HTTP headers carry Latin-1: ntfy's title drops the rest. */
+function asciiHeader(s: string): string {
+  return s.replace(/[^\x20-\x7e]/g, '').slice(0, 200);
+}
+
+/** Whether a signed delivery is genuine and recent (for a receiver, and the tests). */
+export function verifySignature(secret: string, body: string, header: string, now = Date.now(), toleranceS = 300): boolean {
+  const m = /^t=(\d+),sha256=([0-9a-f]{64})$/.exec(header);
+  if (!m) return false;
+  if (Math.abs(now / 1000 - Number(m[1])) > toleranceS) return false;
+  return createHmac('sha256', secret).update(`${m[1]}.${body}`).digest('hex') === m[2];
+}

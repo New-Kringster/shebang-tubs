@@ -36,6 +36,8 @@ import { checkPreviewSettings, overlayEnv, previewLabel, previewName, wanted, ty
 import { applyPack, usesFrontend, type BuildChoice } from './buildpacks.ts';
 import { Builders } from './builder.ts';
 import type { Templates } from './templates.ts';
+import type { Alerts } from './alerts.ts';
+import { statfs } from 'node:fs/promises';
 import { History, type Version } from './history.ts';
 import { Snapshots, type Limits, type Snapshot, type SnapshotReason } from './snapshots.ts';
 import type { InstanceSettings } from './instance.ts';
@@ -46,6 +48,8 @@ export interface StoreConfig {
   dir: string;
   /** The app templates catalogue. */
   templates?: Templates;
+  /** Where alerts go: the phone's feed and the owner's webhooks. */
+  alerts?: Pick<Alerts, 'emit' | 'resolve' | 'isOpen' | 'get'>;
   /** The BuildKit builder for Railpack plans (default one named <prefix>builder, made when first needed). */
   builders?: Pick<Builders, 'forFrontends'>;
   /** Host name or address used in tub URLs until a tub has a domain. */
@@ -1565,10 +1569,20 @@ export class TubStore {
       const r = await this.deployStagedNow(name, staging, opts, log);
       for (const w of r.warnings) log.step(`Warning${w.service ? ` (${w.service})` : ''}: ${w.message}`);
       await log.finish({ ok: true, ...(r.version ? { version: r.version } : {}), built: r.built });
+      const failedKey = `${opts.preview ? 'preview' : 'deploy'}.failed:${name}`;
+      void this.cfg.alerts?.resolve(failedKey);
+      void this.cfg.alerts?.emit('deploy.done', { tub: name, level: 'info', title: `Deployed ${name}`, detail: opts.message, key: `deploy.done:${name}:${log.id}` });
       return { ...r, deploy: log.id };
     } catch (err) {
       for (const i of err instanceof TubError ? (err.issues ?? []) : []) log.step(`${i.level === 'error' ? 'Error' : 'Warning'}${i.service ? ` (${i.service})` : ''}: ${i.message}`);
       await log.finish({ ok: false, error: (err as Error).message });
+      const ev = opts.preview ? 'preview.failed' : 'deploy.failed';
+      void this.cfg.alerts?.emit(ev, {
+        tub: opts.preview?.of ?? name,
+        title: opts.preview ? `The preview of #${opts.preview.pr} for ${opts.preview.of} would not deploy` : `${name} would not deploy`,
+        detail: `${(err as Error).message}\nIts log: GET /v1/tubs/${name}/deploys/${log.id}`,
+        key: `${ev}:${name}`,
+      });
       throw err;
     }
   }
@@ -2006,9 +2020,11 @@ export class TubStore {
           if (s.tubs[name]) await this.takeSnapshot(name, s.tubs[name], { reason: 'schedule', by: 'tubd' });
         });
         taken.push(name);
+        void this.cfg.alerts?.resolve(`snapshot.failed:${name}`);
         await this.cfg.activity?.add({ actor: 'tubd', summary: `Took the scheduled snapshot of ${name}`, tub: name, ok: true, ms: Date.now() - began });
       } catch (err) {
         console.error(`${name}: scheduled snapshot failed: ${(err as Error).message}`);
+        void this.cfg.alerts?.emit('snapshot.failed', { tub: name, title: `The scheduled snapshot of ${name} failed`, detail: (err as Error).message });
         await this.cfg.activity?.add({ actor: 'tubd', summary: `Took the scheduled snapshot of ${name}`, tub: name, ok: false, error: (err as Error).message, ms: 0 });
       }
     }
@@ -2124,10 +2140,16 @@ export class TubStore {
       } catch (err) {
         src.error = `could not reach ${src.repo}: ${(err as Error).message.split('\n').slice(-1)[0]}`;
         await this.state.write(state);
+        void this.cfg.alerts?.emit('source.failed', { tub: name, level: 'warning', title: `${name} can't reach ${src.repo}`, detail: src.error });
         throw new TubError(502, src.error);
       }
-      if (!sha) src.error = `${src.repo} has no branch ${src.branch}`;
-      else delete src.error;
+      if (!sha) {
+        src.error = `${src.repo} has no branch ${src.branch}`;
+        void this.cfg.alerts?.emit('source.failed', { tub: name, level: 'warning', title: `${src.repo} has no branch ${src.branch}`, detail: `${name} follows it and can't deploy until it is back, or the tub follows another branch` });
+      } else {
+        delete src.error;
+        void this.cfg.alerts?.resolve(`source.failed:${name}`);
+      }
       await this.state.write(state);
       const skip = !sha || (!opts.force && (sha === src.sha || sha === src.failed?.sha));
       if (skip) return { deployed: false, ...(sha ? { sha } : {}), info: await this.info(name, state) };
@@ -2238,6 +2260,48 @@ export class TubStore {
       await this.checkSource(name).catch((e: Error) => console.error(`${name}: ${e.message}`));
       const has = Object.values(state.tubs).some((r) => r.preview?.of === name);
       if (src.previews?.on || has) await this.syncPreviews(name).catch((e: Error) => console.error(`${name} previews: ${e.message}`));
+    }
+  }
+
+  // --- alerts -----------------------------------------------------------------
+
+  /**
+   * Looks at every tub and the disk, for alerts: a service restarting,
+   * unhealthy, or stopped with an error while the rest of its tub runs; and
+   * the disk above the alert threshold. Run every minute. A tub tubd is busy
+   * with, or that is stopped altogether, is left alone.
+   */
+  async watch(): Promise<void> {
+    const alerts = this.cfg.alerts;
+    if (!alerts) return;
+    const state = await this.state.read();
+    for (const [name, rec] of Object.entries(state.tubs)) {
+      if (this.activity.has(name)) continue;
+      let ps: Awaited<ReturnType<TubCompose['ps']>>;
+      try {
+        ps = await this.compose(name, this.tubDir(name), rec).ps();
+      } catch {
+        continue;
+      }
+      const running = ps.some((p) => p.state === 'running');
+      for (const p of ps) {
+        const key = `tub.unhealthy:${name}:${p.service}`;
+        const why = p.state === 'restarting' ? 'keeps restarting' : p.health === 'unhealthy' ? 'is unhealthy' : running && p.state === 'exited' && p.exitCode !== 0 ? `stopped with exit code ${p.exitCode}${p.exitCode === 137 ? ' (killed: out of memory, or stopped by force)' : ''}` : undefined;
+        if (why) {
+          if (!alerts.isOpen(key)) await alerts.emit('tub.unhealthy', { tub: name, title: `${name}: ${p.service} ${why}`, detail: `Its logs: GET /v1/tubs/${name}/logs?service=${p.service}`, key });
+        } else if (alerts.isOpen(key) && p.state === 'running') {
+          await alerts.resolve(key, { tub: name, title: `${name}: ${p.service} is running again` });
+        }
+      }
+    }
+    try {
+      const fs = await statfs(this.tubsDir);
+      const used = Math.round(100 * (1 - fs.bavail / fs.blocks));
+      const limit = (await alerts.get({ limit: 0 })).settings.diskPercent;
+      if (used >= limit) await alerts.emit('disk.full', { title: `The disk is ${used} % full`, detail: `Tubs live in ${this.tubsDir}. Free space: delete old snapshots, prune images (POST /v1/images/prune), or move data.`, key: 'disk.full' });
+      else if (alerts.isOpen('disk.full') && used < limit - 2) await alerts.resolve('disk.full', { title: `The disk is back under ${limit} % (${used} %)`, key: 'disk.full' });
+    } catch {
+      // statfs unsupported: no disk alerts
     }
   }
 
