@@ -1,8 +1,27 @@
 # Deploying and commands
 
-Every command prints JSON. `shebang-tubs help` lists them all, and
-`shebang-tubs api <METHOD> <path> [json]` calls any API route that has no
-command of its own.
+Every command prints JSON. `shebang-tubs help` lists them all. Anything
+the owner can do in the dashboard is also an action you can run, whether
+or not it has a command of its own:
+
+```
+shebang-tubs actions [filter]          # every action, and whether your key may run it
+shebang-tubs do tub.start name=notes   # run one by its id
+shebang-tubs do instance.set --input '{"name":"home"}'
+```
+
+## Access
+
+The owner chooses what agents may do. With full access you can do
+everything they can. Scoped, each agent has groups: apps, builds,
+settings, terminal, agents, and a switch for seeing secrets (`.env`
+files, full exports). Reading is always allowed. A refusal says which
+group is missing; ask for it, with a reason, and the owner answers in the
+dashboard or on their phone:
+
+```
+shebang-tubs request terminal --why "to read why the worker crashes"
+```
 
 ## Deploy
 
@@ -70,8 +89,22 @@ command of its own.
 Data, export, snapshots and disks are in the `data` topic; sign-in in
 `accounts`; MQTT, TURN and the mesh in `services`.
 
+## MCP
+
+Every action is also an MCP tool, named with underscores (`tub_start`),
+showing only the ones your access allows. Over HTTP it is {{url}}/mcp
+with your key as `Authorization: Bearer`; over stdio:
+
+```
+claude mcp add tubs -- npx -y shebang-tubs@latest mcp
+```
+
+A tool that returns a file (an export, a snapshot) gives a one-time
+download link instead.
+
 ## Raw API
 
-Every command is an HTTP call to {{url}}/v1/... with your key as
-`Authorization: Bearer`. The routes are listed at the top of
-https://github.com/New-Kringster/shebang-tubs/blob/main/tubd/src/api.ts.
+Every action is an HTTP call to {{url}}/v1/... with your key as
+`Authorization: Bearer`. `GET {{url}}/v1/actions` lists them with their
+inputs, and `shebang-tubs api <METHOD> <path> [json]` calls one. The
+whole list is docs/api.md at https://github.com/New-Kringster/shebang-tubs.

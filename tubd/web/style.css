@@ -2189,3 +2189,11 @@ dialog.wsheet[open] { display: flex; flex-direction: column; }
   .an-modes { flex-direction: column; }
   .an-modes .seg-opt { justify-content: flex-start; }
 }
+
+/* Agent access: the full/scoped choice and a scoped agent's groups. */
+.access-panel { margin: 4px 0 18px; }
+.access-panel .kinds { margin-bottom: 6px; }
+.grant-picker { display: grid; gap: 2px; margin: 4px 0 16px; padding: 0; border: 0; }
+.grant-picker legend { padding: 0; margin-bottom: 8px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.grant-picker .check { margin-bottom: 8px; }
+.grant-picker .check strong { font-weight: 600; }

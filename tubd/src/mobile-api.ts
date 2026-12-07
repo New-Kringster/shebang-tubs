@@ -21,6 +21,7 @@
 //   DELETE /mobile/v1/devices/self     signs this phone out -> {device}
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Activity } from './activity.ts';
+import { GROUP_WORDS, LEGACY_GRANT, type AccessMode, type Group } from './access.ts';
 import type { AgentKeys } from './agents.ts';
 import type { Auth } from './auth.ts';
 import { keysNonce, type Device, type Devices, type SherlockTokens } from './devices.ts';
@@ -36,7 +37,9 @@ export interface MobileDeps {
   /** sherlock ID tokens for the tubs app; without it phones sign in with the password only. */
   tokens?: Pick<SherlockTokens, 'issuer' | 'clientId' | 'check'>;
   store: { list(): Promise<TubInfo[]> };
-  agents?: Pick<AgentKeys, 'pending' | 'approve' | 'deny'>;
+  agents?: Pick<AgentKeys, 'pending' | 'approve' | 'deny'> & Partial<Pick<AgentKeys, 'list' | 'answer'>>;
+  /** The agent access mode: grant requests only matter while scoped. */
+  access?: () => AccessMode;
   activity?: Pick<Activity, 'add'>;
   instance: { uuid: () => string; name: () => string; version: string };
 }
@@ -47,7 +50,7 @@ export type TubState = 'running' | 'stopped' | 'partial' | 'unhealthy' | 'busy';
 export interface MobileRequest {
   /** <kind's short name>.<its own id>, e.g. agent.ABCD-EFGH. */
   id: string;
-  kind: 'agent-sign-in';
+  kind: 'agent-sign-in' | 'agent-grant';
   /** In tubd's words, what saying yes does. */
   title: string;
   detail: Record<string, string>;
@@ -111,9 +114,9 @@ export async function mobileRoute(req: IncomingMessage, res: ServerResponse, url
 
   if (p === '/mobile/v1/overview' && method === 'GET') {
     const tubs = (await store.list()).filter((t) => !t.tags?.includes('hidden')).map(glance);
-    return send(res, 200, { instance: about(), tubs, pending: requests(agents).length });
+    return send(res, 200, { instance: about(), tubs, pending: requests(agents, deps.access).length });
   }
-  if (p === '/mobile/v1/requests' && method === 'GET') return send(res, 200, { requests: requests(agents) });
+  if (p === '/mobile/v1/requests' && method === 'GET') return send(res, 200, { requests: requests(agents, deps.access) });
 
   const m = /^\/mobile\/v1\/requests\/([^/]+)$/.exec(p);
   if (m && method === 'POST') {
@@ -121,14 +124,17 @@ export async function mobileRoute(req: IncomingMessage, res: ServerResponse, url
     const decision = str(json(body).decision);
     if (decision !== 'approve' && decision !== 'deny') throw new TubError(400, 'decision is approve or deny');
     devices.checkApproval(device.id, { instance: instance.uuid(), request: id, decision, time: header(req, 'tubs-time') ?? '', signature: header(req, 'tubs-approval') ?? '' });
-    const want = requests(agents).find((r) => r.id === id);
+    const want = requests(agents, deps.access).find((r) => r.id === id);
     if (!want) throw new TubError(404, 'that request is no longer waiting: it was answered or it expired');
     const began = Date.now();
-    const what = `${decision === 'approve' ? 'Approved' : 'Denied'} agent ${want.detail.name} from phone ${device.name}`;
+    const what =
+      want.kind === 'agent-grant'
+        ? `${decision === 'approve' ? 'Gave' : 'Refused'} agent ${want.detail.name} ${want.detail.wants} from phone ${device.name}`
+        : `${decision === 'approve' ? 'Approved' : 'Denied'} agent ${want.detail.name} from phone ${device.name}`;
     try {
-      const code = id.slice('agent.'.length);
-      if (decision === 'approve') await agents!.approve(code);
-      else agents!.deny(code);
+      if (want.kind === 'agent-grant') await agents!.answer!(id.slice('grant.'.length), decision === 'approve', LEGACY_GRANT);
+      else if (decision === 'approve') await agents!.approve(id.slice('agent.'.length));
+      else agents!.deny(id.slice('agent.'.length));
     } catch (err) {
       await activity?.add({ actor: 'owner', summary: what, ok: false, error: (err as Error).message, ms: Date.now() - began });
       throw err;
@@ -146,11 +152,21 @@ export async function mobileRoute(req: IncomingMessage, res: ServerResponse, url
   return send(res, 404, { error: 'not_found' });
 }
 
-/** Everything waiting for the owner, newest first. Agent sign-ins for now; the owner's other requests join here. */
-function requests(agents: MobileDeps['agents']): MobileRequest[] {
-  return (agents?.pending() ?? [])
-    .map((a) => ({ id: `agent.${a.userCode}`, kind: 'agent-sign-in' as const, title: `Let agent ${a.name} sign in`, detail: { name: a.name, url: a.url, code: a.userCode }, createdAt: a.createdAt, expiresAt: a.expiresAt }))
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+/** Everything waiting for the owner, newest first: agents signing in, and scoped agents asking for more. */
+function requests(agents: MobileDeps['agents'], access: MobileDeps['access']): MobileRequest[] {
+  const signIns: MobileRequest[] = (agents?.pending() ?? []).map((a) => ({ id: `agent.${a.userCode}`, kind: 'agent-sign-in', title: `Let agent ${a.name} sign in`, detail: { name: a.name, url: a.url, code: a.userCode }, createdAt: a.createdAt, expiresAt: a.expiresAt }));
+  const scoped = (access?.() ?? 'scoped') === 'scoped';
+  const asks: MobileRequest[] = scoped
+    ? (agents?.list?.() ?? [])
+        .filter((k) => k.asked)
+        .map((k) => {
+          const a = k.asked!;
+          const wants = [...a.groups.map((g) => (GROUP_WORDS[g as Group] ?? g).split(':')[0]!.toLowerCase()), ...(a.secrets ? ['seeing secrets'] : [])].join(', ');
+          // A request waits until answered; the phone shows it for a week.
+          return { id: `grant.${k.id}`, kind: 'agent-grant', title: `Let agent ${k.name} do more: ${wants}`, detail: { name: k.name, wants, ...(a.why ? { why: a.why } : {}) }, createdAt: a.at, expiresAt: new Date(Date.parse(a.at) + 7 * 86_400_000).toISOString() };
+        })
+    : [];
+  return [...signIns, ...asks].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
 function glance(t: TubInfo): { name: string; state: TubState; url?: string; icon?: string; iconUrl?: string; color?: string; group?: string; activity?: string } {

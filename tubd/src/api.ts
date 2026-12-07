@@ -220,7 +220,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
       if (!devices) return send(res, 501, { error: 'the mobile API is not set up on this instance' });
       const client = await clientAddress(req, trustedProxy);
       return await mobileRoute(req, res, url, {
-        auth, devices, tokens: sherlockTokens, store, agents, activity,
+        auth, devices, tokens: sherlockTokens, store, agents, activity, access: () => settings?.access ?? 'scoped',
         instance: { uuid: () => settings?.uuid ?? '', name: () => settings?.name ?? dash.name, version: instance.version },
       }, { client, privateHere: onDash && !dash.public });
     }

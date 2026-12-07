@@ -22,7 +22,9 @@ import { aquarium } from './aquarium.js';
  * @typedef {{ enabled: boolean, connect: boolean, via?: 'login' | 'sign-in' | 'token', login?: { state: 'waiting' | 'setting-up' | 'failed', url?: string, error?: string }, zones?: string[], domain?: string, tunnelName?: string, status?: string, connections?: number, edges?: { colo: string, since?: string }[], connector?: string, error?: string, tunnels?: TunnelOne[], dashboard?: string, dashboardAddress?: DashAddr, relay?: Relay }} Tunnel
  * @typedef {{ domain: string, name: string, connected: boolean, agreed: boolean, account: boolean, beta?: boolean, mobile?: boolean }} Relay
  * @typedef {{ name: string, host?: string, also?: string, public: boolean, state: 'reserved' | 'taken' | 'waiting' | 'unavailable', error?: string }} DashAddr
- * @typedef {{ id: string, name: string, prefix: string, createdAt: string, lastUsedAt?: string }} AgentKey
+ * @typedef {{ groups: string[], secrets: boolean }} Grant
+ * @typedef {{ id: string, name: string, prefix: string, createdAt: string, lastUsedAt?: string, grant?: Grant, asked?: Grant & { why?: string, at: string } }} AgentKey
+ * @typedef {{ mode: 'full' | 'scoped', chosen: boolean, groups: { id: string, words: string }[], defaultGrant: Grant }} Access
  * @typedef {{ userCode: string, name: string, url: string, createdAt: string, expiresAt: string }} PendingLogin
  * @typedef {{ domain: string, via: 'login' | 'sign-in' | 'token' | 'relay', tunnelName: string, status?: string, connections?: number, edges?: { colo: string, since?: string }[], connector?: string, error?: string }} TunnelOne
  * @typedef {{ level: string, service?: string, message: string }} Issue
@@ -8793,16 +8795,141 @@ function agentCard() {
       h('span', { class: 'muted small' }, 'No key in it: the agent signs in and you approve it here.'),
     ),
     h('details', { class: 'alt section' }, h('summary', {}, 'See what is copied'), pre),
+    accessPanel(),
     agentList(),
   );
+}
+
+/** The access mode as last read: agent rows and the approval page word themselves by it. @type {Access | undefined} */
+let accessNow;
+
+/** A group's short name ("Apps"), from its words ("Apps: deploy, run, …"). @param {string} id */
+function groupName(id) {
+  const g = accessNow?.groups.find((x) => x.id === id);
+  return g ? (g.words.split(':')[0] ?? id) : id;
+}
+
+/** What a grant lets an agent do, in words. @param {Grant | undefined} g */
+function grantWords(g) {
+  if (accessNow?.mode === 'full') return 'everything (full access)';
+  if (!g) return 'apps and builds, secrets included (from before scopes)';
+  const names = g.groups.map(groupName);
+  return `${names.length ? names.join(', ') : 'only reading'}${g.secrets ? ', secrets included' : ''}`;
+}
+
+/**
+ * Full access or scoped: what agents may do. In onboarding and Settings > Agents.
+ * @param {() => void} [changed] after the mode changes
+ */
+function accessPanel(changed) {
+  const box = h('div', { class: 'access-panel' });
+  const draw = async () => {
+    /** @type {Access} */
+    const a = await api('GET', '/v1/access');
+    accessNow = a;
+    const error = h('div');
+    /** @param {'full' | 'scoped'} value @param {string} title @param {string} words @param {string} ic */
+    const opt = (value, title, words, ic) =>
+      h(
+        'label',
+        { class: 'kind' },
+        h('input', {
+          type: 'radio',
+          name: 'access-mode',
+          value,
+          checked: a.chosen && a.mode === value,
+          onchange: async () => {
+            error.replaceChildren();
+            try {
+              await api('PUT', '/v1/access', { mode: value });
+              await draw();
+              changed?.();
+            } catch (err) {
+              error.replaceChildren(errorBox(err));
+            }
+          },
+        }),
+        h('span', { class: 'kind-body' }, h('span', { class: 'kind-title' }, icon(ic, 16), title), h('span', { class: 'kind-words' }, words)),
+      );
+    box.replaceChildren(
+      h(
+        'fieldset',
+        { class: 'kinds' },
+        h('legend', {}, 'What agents may do'),
+        opt('full', 'Full access', 'Agents can do everything you can here, settings, other agents and your own sign-in included, so they never wait on you. You can take the instance back from the machine\'s console.', 'zap'),
+        opt('scoped', 'Scoped', 'You choose what each agent may do when you approve it. When it needs more, it asks, and you answer here or on your phone.', 'shield'),
+      ),
+      a.chosen ? h('span') : h('p', { class: 'muted small' }, 'Not chosen yet: agents keep what they could always do (apps and builds) until you pick.'),
+      error,
+    );
+  };
+  draw().catch((err) => box.replaceChildren(errorBox(err)));
+  return box;
+}
+
+/**
+ * Ticks for a scoped agent's groups and secrets switch.
+ * @param {Grant} start
+ * @returns {{ el: HTMLElement, value: () => Grant }}
+ */
+function grantPicker(start) {
+  const boxes = (accessNow?.groups ?? []).map((g) => /** @type {[string, HTMLInputElement]} */ ([g.id, /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', checked: start.groups.includes(g.id) }))]));
+  const secrets = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', checked: start.secrets }));
+  const el = h(
+    'fieldset',
+    { class: 'grant-picker' },
+    h('legend', {}, 'It may'),
+    ...boxes.map(([id, box]) => {
+      const words = accessNow?.groups.find((g) => g.id === id)?.words ?? id;
+      const [name, rest] = [words.split(':')[0], words.split(':').slice(1).join(':').trim()];
+      return h('label', { class: 'check' }, box, h('span', {}, h('strong', {}, name), rest ? h('span', { class: 'muted small' }, ` ${rest}`) : null));
+    }),
+    h('label', { class: 'check' }, secrets, h('span', {}, h('strong', {}, 'See secrets'), h('span', { class: 'muted small' }, ' .env files, full exports, snapshot downloads'))),
+  );
+  return { el, value: () => ({ groups: boxes.filter(([, b]) => b.checked).map(([id]) => id), secrets: secrets.checked }) };
+}
+
+/** Changes what a scoped agent may do. @param {AgentKey} k @param {() => Promise<void>} after */
+function grantDialog(k, after) {
+  dialog((close) => {
+    const error = h('div');
+    const pick = grantPicker(k.grant ?? { groups: ['apps', 'builds'], secrets: true });
+    const save = h(
+      'button',
+      {
+        class: 'btn btn-primary',
+        type: 'button',
+        onclick: async () => {
+          save.disabled = true;
+          try {
+            await api('PUT', `/v1/agents/${k.id}/grant`, pick.value());
+            close();
+            await after();
+          } catch (err) {
+            error.replaceChildren(errorBox(err));
+            save.disabled = false;
+          }
+        },
+      },
+      'Save',
+    );
+    return [
+      dlgTitle('shield', `What ${k.name} may do`),
+      h('p', { class: 'lead' }, 'Reading is always allowed. Anything else it tries is refused with a note saying how to ask you.'),
+      pick.el,
+      error,
+      h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), save),
+    ];
+  });
 }
 
 /** Agents waiting for approval, then the ones signed in, each revocable. Refreshes while shown. */
 function agentList() {
   const box = h('div', { class: 'agent-list', 'aria-live': 'polite' });
   const draw = async () => {
-    /** @type {[PendingLogin[], AgentKey[]]} */
-    const [waiting, keys] = await Promise.all([api('GET', '/v1/agent-login/pending'), api('GET', '/v1/agents')]);
+    /** @type {[PendingLogin[], AgentKey[], Access]} */
+    const [waiting, keys, access] = await Promise.all([api('GET', '/v1/agent-login/pending'), api('GET', '/v1/agents'), api('GET', '/v1/access')]);
+    accessNow = access;
     box.replaceChildren(
       h('h3', { class: 'group-head' }, icon('bot', 17), 'Agents'),
       ...(waiting ?? []).map((w) =>
@@ -8814,15 +8941,28 @@ function agentList() {
           h('a', { class: 'btn btn-small btn-primary', href: `#/approve/${w.userCode}` }, 'Review'),
         ),
       ),
-      ...(keys ?? []).map((k) =>
+      ...(keys ?? []).flatMap((k) => [
+        ...(k.asked && accessNow?.mode !== 'full'
+          ? [
+              h(
+                'div',
+                { class: 'agent-row waiting' },
+                disc('warn', 'shield', 'tiny'),
+                h('div', { class: 'agent-main' }, h('strong', {}, `${k.name} asks for more`), h('span', { class: 'muted small' }, `${[...k.asked.groups.map(groupName), ...(k.asked.secrets ? ['seeing secrets'] : [])].join(', ')}${k.asked.why ? ` · "${k.asked.why}"` : ''}`)),
+                h('button', { class: 'btn btn-small btn-quiet', type: 'button', onclick: () => answerRequest(k, false, draw) }, 'Refuse'),
+                h('button', { class: 'btn btn-small btn-primary', type: 'button', onclick: () => answerRequest(k, true, draw) }, 'Give it'),
+              ),
+            ]
+          : []),
         h(
           'div',
           { class: 'agent-row' },
           disc('ok', 'bot', 'tiny'),
-          h('div', { class: 'agent-main' }, h('strong', {}, k.name), h('span', { class: 'muted small' }, `signed in ${ago(k.createdAt)}${k.lastUsedAt ? ` · last used ${ago(k.lastUsedAt)}` : ''} · key ${k.prefix}…`)),
+          h('div', { class: 'agent-main' }, h('strong', {}, k.name), h('span', { class: 'muted small' }, `may do ${grantWords(k.grant)} · signed in ${ago(k.createdAt)}${k.lastUsedAt ? ` · last used ${ago(k.lastUsedAt)}` : ''} · key ${k.prefix}…`)),
+          accessNow?.mode === 'full' ? null : h('button', { class: 'btn btn-small btn-quiet', type: 'button', onclick: () => grantDialog(k, draw) }, 'Change'),
           h('button', { class: 'btn btn-small btn-quiet btn-danger', type: 'button', onclick: () => revokeAgent(k, draw) }, 'Revoke'),
         ),
-      ),
+      ]),
       ...(!waiting?.length && !keys?.length ? [h('p', { class: 'muted small agent-none' }, 'None yet. When an agent signs in, it shows up here for you to approve.')] : []),
     );
   };
@@ -8832,6 +8972,17 @@ function agentList() {
     if (!document.hidden) draw().catch(() => undefined);
   }, 4000);
   return box;
+}
+
+/** Gives an agent what it asked for, or refuses. @param {AgentKey} k @param {boolean} yes @param {() => Promise<void>} after */
+async function answerRequest(k, yes, after) {
+  try {
+    await api('POST', `/v1/agents/${k.id}/request`, { approve: yes });
+    toast(yes ? `${k.name} has what it asked for` : `Refused ${k.name}'s request`);
+  } catch (err) {
+    toast(err instanceof Error ? err.message : String(err), 'bad');
+  }
+  await after();
 }
 
 /** @param {AgentKey} k @param {() => Promise<void>} after */
@@ -8870,6 +9021,7 @@ function revokeAgent(k, after) {
 async function showApprove(code) {
   /** @type {PendingLogin[]} */
   const waiting = (await api('GET', '/v1/agent-login/pending')) ?? [];
+  accessNow = await api('GET', '/v1/access').catch(() => accessNow);
   const want = (code ?? '').toUpperCase();
   const it = waiting.find((w) => w.userCode === want) ?? (want ? undefined : waiting.length === 1 ? waiting[0] : undefined);
   const others = waiting.filter((w) => w !== it);
@@ -8878,11 +9030,13 @@ async function showApprove(code) {
   let card;
   if (it) {
     const name = /** @type {HTMLInputElement} */ (h('input', { type: 'text', value: it.name, maxLength: 80, autocomplete: 'off', spellcheck: 'false' }));
+    const scoped = accessNow?.mode === 'scoped';
+    const pick = scoped ? grantPicker(accessNow?.defaultGrant ?? { groups: ['apps', 'builds'], secrets: false }) : undefined;
     const decide = async (/** @type {boolean} */ yes) => {
       error.replaceChildren();
       for (const b of card instanceof HTMLElement ? card.querySelectorAll('button') : []) /** @type {HTMLButtonElement} */ (b).disabled = true;
       try {
-        if (yes) await api('POST', '/v1/agent-login/approve', { code: it.userCode, name: name.value.trim() || undefined });
+        if (yes) await api('POST', '/v1/agent-login/approve', { code: it.userCode, name: name.value.trim() || undefined, ...(pick ? pick.value() : {}) });
         else await api('POST', '/v1/agent-login/deny', { code: it.userCode });
         toast(yes ? `${name.value.trim() || it.name} can use this instance` : 'Sign-in refused');
         location.hash = '#/settings/agents';
@@ -8900,7 +9054,7 @@ async function showApprove(code) {
       h('div', { class: 'device-code approve-code', 'aria-label': `Code ${it.userCode.split('').join(' ')}` }, it.userCode),
       h('dl', { class: 'kv' }, h('dt', {}, 'Reached at'), h('dd', { class: 'mono' }, it.url), h('dt', {}, 'Asked'), h('dd', {}, ago(it.createdAt))),
       h('label', { class: 'field' }, h('span', {}, 'Name'), name, h('span', { class: 'hint' }, 'How it shows in Settings and in Activity.')),
-      h('p', { class: 'muted small' }, 'Approved, it can deploy, change and delete tubs here, as you can, until you revoke it.'),
+      pick ? pick.el : h('p', { class: 'muted small' }, 'Agents have full access: approved, it can do everything you can here, until you revoke it.'),
       error,
       h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => decide(false) }, 'Deny'), h('button', { class: 'btn btn-primary', type: 'button', onclick: () => decide(true) }, 'Approve')),
     );
@@ -8928,8 +9082,18 @@ async function pullPending() {
   const waiting = await api('GET', '/v1/agent-login/pending').catch(() => undefined);
   const first = waiting?.[0];
   const here = location.hash.startsWith('#/approve') || !!document.querySelector('main .agent-list');
-  agentBar.hidden = !first || here;
-  if (!first) return;
+  if (!first) {
+    // No sign-ins waiting: an agent asking for more access gets the bar instead.
+    /** @type {AgentKey[] | undefined} */
+    const keys = await api('GET', '/v1/agents').catch(() => undefined);
+    const asking = keys?.filter((k) => k.asked) ?? [];
+    agentBar.hidden = !asking.length || here || accessNow?.mode === 'full';
+    if (!asking.length) return;
+    agentBar.href = '#/settings/agents';
+    agentBar.replaceChildren(icon('shield', 16), h('span', {}, h('strong', {}, asking[0]?.name ?? 'An agent'), asking.length > 1 ? ` and ${asking.length - 1} more ask` : ' asks', ' for more access'), h('span', { class: 'agent-bar-go' }, 'Review'));
+    return;
+  }
+  agentBar.hidden = here;
   agentBar.href = `#/approve/${first.userCode}`;
   agentBar.replaceChildren(icon('bot', 16), h('span', {}, h('strong', {}, first.name), waiting.length > 1 ? ` and ${waiting.length - 1} more want` : ' wants', ' to sign in'), h('span', { class: 'agent-bar-go' }, 'Review'));
 }

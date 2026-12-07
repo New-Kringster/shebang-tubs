@@ -1,7 +1,7 @@
 // Actions on the instance: its settings, web addresses, integrations
 // (Cloudflare, GitHub, Shebang services, sign-in providers), the machine,
 // agents and phones, and the owner's own account.
-import { DEFAULT_GRANT, GRANTABLE, GROUP_WORDS, readGrant, type AccessMode } from '../../access.ts';
+import { DEFAULT_GRANT, GRANTABLE, LEGACY_GRANT, GROUP_WORDS, readGrant, type AccessMode } from '../../access.ts';
 import { agentGuide, GUIDE_TOPICS, isGuideTopic } from '../../agent-guide.ts';
 import { suggestName } from '../../names.ts';
 import { shebangOriginAllowed } from '../../owner-shebang.ts';
@@ -195,7 +195,7 @@ export const instanceActions: Action[] = [
     title: '{approve?Give:Refuse} an agent what it asked for', done: '{approve?Gave:Refused} an agent what it asked for',
     doc: 'Answers an agent\'s request for more: approve adds what it asked for to its groups.',
     input: { id: s.str('the agent'), approve: s.bool('give it or not') },
-    run: (i, _c, d) => grants(d).answer(i.id, i.approve, { groups: ['apps', 'builds'], secrets: true }),
+    run: (i, _c, d) => grants(d).answer(i.id, i.approve, LEGACY_GRANT),
   }),
   action({
     id: 'agents.self.request', method: 'POST', path: '/v1/agents/self/requests', group: 'read',

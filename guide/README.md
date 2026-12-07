@@ -10,7 +10,11 @@ npx -y shebang-tubs@latest login {{url}} --no-wait   # once: send the owner the 
 npx -y shebang-tubs@latest login {{url}}             # finishes once they approve
 npx -y shebang-tubs@latest guide <topic>             # a topic below
 npx -y shebang-tubs@latest help                      # every command
+npx -y shebang-tubs@latest actions                   # everything you may do here
 ```
+
+Everything the owner can do in the dashboard, you can do with `do <action>`
+or the MCP tools, as far as your access goes; the `commands` topic says how.
 
 ## Every tub, before you deploy
 
@@ -41,7 +45,7 @@ npx -y shebang-tubs@latest help                      # every command
 | `services` | MQTT, TURN, the webhook inbox and the mesh |
 | `data` | databases, volumes, export and restore, snapshots, disks |
 | `ui` | the app's pages |
-| `commands` | deploying, logs, addresses, limits, files, GitHub, the raw API |
+| `commands` | deploying, logs, addresses, limits, files, GitHub, access, MCP, the raw API |
 | `format` | every tub.yaml key, deployment.yaml, dashboard widgets |
 
 `shebang-tubs guide <topic>` prints one, `GET {{url}}/v1/guide/<topic>`
