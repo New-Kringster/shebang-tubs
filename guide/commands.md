@@ -106,6 +106,15 @@ shebang-tubs request terminal --why "to read why the worker crashes"
   builds (the same `--pack` and other flags as deploy). A push then deploys
   within a minute, and a deploy is pushed there too. `check <tub>` asks
   GitHub now.
+- Pull-request previews: `do tub.previews.set name=<tub> on=true` gives
+  each open pull request into the tub's branch a tub of its own,
+  `<tub>-pr<N>`, built from its head commit with empty data and
+  `.env.preview` laid over `.env`, at `<label>-pr<N>` when the tub has a
+  public address. A new commit updates it; closing the pull request removes
+  it. Fill a new one with data by giving `seedService` and `seedCommand`, or
+  with `exec` once it runs. Forks are off unless `forks=true`; `do
+  tub.preview.deploy name=<tub> pr=<N>` previews one by hand (a fork's you
+  have read). `do tub.previews name=<tub>` lists them and what failed.
 
 Data, export, snapshots and disks are in the `data` topic; sign-in in
 `accounts`; MQTT, TURN and the mesh in `services`.

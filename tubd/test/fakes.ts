@@ -433,7 +433,9 @@ export function fakeGitHub(root: string) {
     approved: false,
     denied: false,
     deviceCodes: 0,
-    repos: new Map<string, { private: boolean; hooks: Map<number, { url: string; secret: string }> }>(),
+    repos: new Map<string, { private: boolean; hooks: Map<number, { url: string; secret: string; events?: string[] }> }>(),
+    /** Open pull requests by repository; a test adds refs/pull/<n>/head to the bare repo itself. */
+    pulls: new Map<string, { number: number; title: string; sha: string; base: string; fork?: boolean; author?: string }[]>(),
     hookSeq: 0,
   };
   const json = (status: number, body: unknown) => new Response(status === 204 ? null : JSON.stringify(body), { status });
@@ -470,7 +472,7 @@ export function fakeGitHub(root: string) {
       s.repos.set(full, { private: b.private ?? false, hooks: new Map() });
       return json(201, { ...view(full), size: 0 });
     }
-    const m = /^\/repos\/([^/]+\/[^/]+)(\/branches|\/hooks(?:\/(\d+))?)?$/.exec(url.pathname);
+    const m = /^\/repos\/([^/]+\/[^/]+)(\/branches|\/pulls|\/hooks(?:\/(\d+))?)?$/.exec(url.pathname);
     const repo = m && s.repos.get(m[1]!);
     if (!m || !repo) return json(404, { message: 'Not Found' });
     if (!m[2]) return json(200, view(m[1]!));
@@ -479,10 +481,21 @@ export function fakeGitHub(root: string) {
       const out = execFileSync('git', ['--git-dir', `${root}/${m[1]}.git`, 'for-each-ref', '--format=%(refname:short)', 'refs/heads']).toString();
       return json(200, out.split('\n').filter(Boolean).map((name) => ({ name })));
     }
+    if (m[2] === '/pulls') {
+      const base = url.searchParams.get('base');
+      const list = (s.pulls.get(m[1]!) ?? []).filter((p) => !base || p.base === base);
+      return json(200, list.map((p) => ({ number: p.number, title: p.title, html_url: `https://github.com/${m[1]}/pull/${p.number}`, user: { login: p.author ?? 'dev' }, head: { sha: p.sha, ref: `pr-${p.number}`, repo: { full_name: p.fork ? `someone/${m[1]!.split('/')[1]}` : m[1] } } })));
+    }
+    if (m[3] && method === 'PATCH') {
+      const h = repo.hooks.get(Number(m[3]));
+      if (!h) return json(404, { message: 'Not Found' });
+      h.events = (JSON.parse(String(init?.body)) as { events: string[] }).events;
+      return json(200, { id: Number(m[3]) });
+    }
     if (m[2] === '/hooks' && method === 'POST') {
-      const b = JSON.parse(String(init?.body)) as { config: { url: string; secret: string } };
+      const b = JSON.parse(String(init?.body)) as { config: { url: string; secret: string }; events: string[] };
       const id = ++s.hookSeq;
-      repo.hooks.set(id, { url: b.config.url, secret: b.config.secret });
+      repo.hooks.set(id, { url: b.config.url, secret: b.config.secret, events: b.events });
       return json(201, { id });
     }
     if (m[3] && method === 'DELETE') return repo.hooks.delete(Number(m[3])) ? json(204, null) : json(404, { message: 'Not Found' });

@@ -326,6 +326,50 @@ export const tubActions: Action[] = [
     run: (i, c, d) => d.store.checkSource(i.name, { force: i.force === true, by: c.by }),
   }),
   action({
+    id: 'tub.previews', method: 'GET', path: '/v1/tubs/:name/previews', group: 'read',
+    title: 'Show {name}\'s previews', doc: 'Pull-request previews: {settings, previews: [{name, pr, sha, title, url, author, port, publicUrl, seeded}], failed: {<pr>: {sha, error}}}.',
+    input: { name },
+    run: (i, _c, d) => d.store.previews(i.name),
+  }),
+  action({
+    id: 'tub.previews.set', method: 'PUT', path: '/v1/tubs/:name/previews', group: 'builds',
+    title: '{on?Turn on previews for {name}:Turn off previews for {name}}', done: '{on?Turned on previews for {name}:Turned off previews for {name}}',
+    doc: 'A preview tub <name>-pr<N> for each open pull request into the branch the tub follows, with empty data and .env.preview laid over .env; removed when the pull request closes. Fields left out keep their value. seedService and seedCommand run once in each new preview to fill it with data; seedCommand null removes it. Applied in the background; tub.previews.sync waits.',
+    input: {
+      name,
+      on: s.bool('previews on or off'),
+      forks: s.opt(s.bool('also pull requests from forks (a stranger\'s code runs here); default off')),
+      drafts: s.opt(s.bool('also draft pull requests; default on')),
+      max: s.opt(s.int('at most this many at once, newest first; default 5', { min: 1, max: 20 })),
+      address: s.opt(s.bool('a public address <label>-pr<N> when the tub has one; default on')),
+      seedService: s.opt(s.str('the service the seed command runs in')),
+      seedCommand: s.opt({ ...s.str('a shell command run once in a new preview, to fill it with data'), nullable: true as const }),
+      seedTimeout: s.opt(s.int('seconds the seed command may take; default 300', { min: 1, max: 3600 })),
+    },
+    run: async (i, _c, d) => {
+      const { name: n, seedService, seedCommand, seedTimeout, ...rest } = i;
+      const seed = seedCommand === null ? null : seedCommand ? { service: seedService ?? '', command: seedCommand, ...(seedTimeout ? { timeout: seedTimeout } : {}) } : undefined;
+      if (seed && !seed.service) throw new TubError(400, 'seedService is required with seedCommand');
+      const settings = await d.store.setPreviews(n, { ...rest, ...(seed !== undefined ? { seed } : {}) });
+      void d.store.syncPreviews(n).catch((e: Error) => console.error(`${n} previews: ${e.message}`));
+      return { settings };
+    },
+  }),
+  action({
+    id: 'tub.previews.sync', method: 'POST', path: '/v1/tubs/:name/previews/sync', group: 'builds',
+    title: 'Update {name}\'s previews', done: 'Updated {name}\'s previews',
+    doc: 'Asks GitHub for open pull requests now and waits while previews are deployed or removed. force deploys each again, even an unchanged or failed one.',
+    input: { name, force: s.opt(s.bool('deploy every preview again')) },
+    run: (i, c, d) => d.store.syncPreviews(i.name, { force: i.force === true, by: c.by }),
+  }),
+  action({
+    id: 'tub.preview.deploy', method: 'POST', path: '/v1/tubs/:name/previews/:pr', group: 'builds',
+    title: 'Preview #{pr} of {name}', done: 'Deployed a preview of #{pr} for {name}',
+    doc: 'Deploys one pull request\'s preview now, whatever the settings say: a fork\'s pull request you have read, with previews off. It stays, updated with each new commit, until the pull request closes.',
+    input: { name, pr: s.int('the pull request number', { min: 1 }) },
+    run: (i, c, d) => d.store.previewPull(i.name, i.pr, c.by),
+  }),
+  action({
     id: 'tub.snapshots', method: 'GET', path: '/v1/tubs/:name/snapshots', group: 'read',
     title: 'List {name}\'s snapshots', doc: '{snapshots: [{id, at, reason, bytes, code?}], limits, bytes, hasData}.',
     input: { name },

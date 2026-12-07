@@ -172,6 +172,11 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     clearSource: async (name) => (calls.push(`unsource ${name}`), { name, createdAt: '', services: [] }),
     checkSource: async (name, o = {}) => (calls.push(`check ${name} ${o.force ?? false}`), { deployed: false, info: { name, createdAt: '', services: [] } }),
     githubPushed: async (repo, branch) => (calls.push(`pushed ${repo} ${branch}`), ['notes']),
+    githubPull: async (repo, base) => (calls.push(`pull ${repo} ${base}`), ['notes']),
+    previews: async () => ({ settings: { on: true }, previews: [], failed: {} }),
+    setPreviews: async (_n, want) => (calls.push(`previews ${JSON.stringify(want)}`), { on: want.on }),
+    syncPreviews: async () => ({ deployed: [], removed: [], failed: {} }),
+    previewPull: async (n, pr) => (calls.push(`preview ${n} ${pr}`), { name: `${n}-pr${pr}`, deploy: { name: `${n}-pr${pr}`, created: true, warnings: [], built: [] }, warnings: [] }),
   };
   const gh = {
     hookSecret: 'hook-secret',
@@ -553,6 +558,23 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.deepEqual(await r.json(), { checking: ['notes'] });
     assert.equal((await post(sig, 'ping')).status, 200);
     assert.deepEqual(calls.splice(0), ['pushed braven/notes main']);
+  });
+
+  it('takes pull request events for previews, and preview actions with a number in the path', async () => {
+    const body = JSON.stringify({ action: 'opened', number: 7, pull_request: { base: { ref: 'main' } }, repository: { full_name: 'braven/notes' } });
+    const sig = `sha256=${createHmac('sha256', gh.hookSecret).update(body).digest('hex')}`;
+    calls.splice(0);
+    const r = await fetch(base + '/v1/github/webhook', { method: 'POST', headers: { 'x-github-event': 'pull_request', 'x-hub-signature-256': sig, 'content-type': 'application/json' }, body });
+    assert.equal(r.status, 202);
+    assert.deepEqual(await r.json(), { previews: ['notes'] });
+    const p = await req('POST', '/v1/tubs/notes/previews/12', { headers: key() });
+    assert.equal(p.status, 200);
+    assert.equal(((await p.json()) as { name: string }).name, 'notes-pr12');
+    assert.equal((await req('POST', '/v1/tubs/notes/previews/twelve', { headers: key() })).status, 400);
+    const set = await req('PUT', '/v1/tubs/notes/previews', { headers: key(), body: { on: true, seedService: 'db', seedCommand: 'psql -f seed.sql' } });
+    assert.equal(set.status, 200);
+    assert.deepEqual(calls.splice(0), ['pull braven/notes main', 'preview notes 12', 'previews {"on":true,"seed":{"service":"db","command":"psql -f seed.sql"}}']);
+    assert.equal((await req('PUT', '/v1/tubs/notes/previews', { headers: key(), body: { on: true, seedCommand: 'x' } })).status, 400, 'a seed command needs its service');
   });
 
   it('tub errors keep their status', async () => {

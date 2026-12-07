@@ -74,7 +74,7 @@ export type Store = Pick<
   | 'authProviders' | 'updateAuthProviders' | 'tunnelConnect' | 'tunnelConnectFinish' | 'tunnelLogin'
   | 'clerkClaim' | 'servicesConsent' | 'setServicesConsent'
   | 'versions' | 'revert' | 'snapshotList' | 'snapshot' | 'restoreSnapshot' | 'deleteSnapshot' | 'snapshotFile' | 'setSnapshotLimits'
-  | 'snapshotDefaults' | 'setSnapshotDefaults' | 'setSource' | 'clearSource' | 'checkSource' | 'githubPushed'
+  | 'snapshotDefaults' | 'setSnapshotDefaults' | 'setSource' | 'clearSource' | 'checkSource' | 'githubPushed' | 'githubPull' | 'previews' | 'setPreviews' | 'syncPreviews' | 'previewPull'
   | 'dashboardAddress' | 'renameInstance' | 'setDashboardPublic' | 'setMobileConnect' | 'mobileStatus' | 'deployment' | 'relayCheck' | 'enableRelay'
   | 'setMesh' | 'meshInfo' | 'meshList' | 'meshRemove' | 'meshStatus' | 'setInstanceMesh'
   | 'organize' | 'groups' | 'renameGroup' | 'ungroup' | 'core' | 'coreLogs' | 'coreRestart' | 'servicesUsage' | 'bootLog' | 'openTerminal' | 'terminalCheck' | 'exec' | 'addProxy' | 'updateProxy' | 'removeProxy' | 'proxyConfig' | 'checkProxy' | 'followLogs' | 'power' | 'waitHealthy' | 'stats' | 'images' | 'pruneImages' | 'limitsInfo' | 'setLimits' | 'diskInfo' | 'setDisk' | 'machineDisks' | 'setMachineDisks'
@@ -266,15 +266,20 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
       if (!github.verifyHook(body, header(req, 'x-hub-signature-256'))) return send(res, 401, { error: 'bad signature' });
       const event = header(req, 'x-github-event');
       if (event === 'ping') return send(res, 200, { pong: true });
-      if (event !== 'push') return send(res, 202, { ignored: event ?? 'no event' });
-      let payload: { ref?: string; repository?: { full_name?: string } };
+      if (event !== 'push' && event !== 'pull_request') return send(res, 202, { ignored: event ?? 'no event' });
+      let payload: { ref?: string; repository?: { full_name?: string }; pull_request?: { base?: { ref?: string } } };
       try {
         payload = JSON.parse(body.toString('utf8')) as typeof payload;
       } catch {
         return send(res, 400, { error: 'body must be JSON' });
       }
-      const ref = payload.ref ?? '';
       const repo = payload.repository?.full_name ?? '';
+      if (event === 'pull_request') {
+        const base = payload.pull_request?.base?.ref ?? '';
+        if (!repo || !base) return send(res, 202, { ignored: 'pull_request without a base' });
+        return send(res, 202, { previews: await store.githubPull(repo, base) });
+      }
+      const ref = payload.ref ?? '';
       if (!ref.startsWith('refs/heads/') || !repo) return send(res, 202, { ignored: ref });
       return send(res, 202, { checking: await store.githubPushed(repo, ref.slice('refs/heads/'.length)) });
     }

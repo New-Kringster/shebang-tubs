@@ -72,6 +72,32 @@ interface ApiRepo {
   size?: number;
 }
 
+/** What tubd's webhook reports: pushes deploy, pull requests make previews. */
+export const HOOK_EVENTS = ['push', 'pull_request'];
+
+/** An open pull request, as previews need it. */
+export interface Pull {
+  number: number;
+  title: string;
+  /** The head commit. */
+  sha: string;
+  /** The head branch. */
+  branch: string;
+  author: string;
+  url: string;
+  /** From another repository (a fork): its code is a stranger's. */
+  fork: boolean;
+  draft: boolean;
+}
+interface ApiPull {
+  number: number;
+  title?: string;
+  html_url?: string;
+  draft?: boolean;
+  user?: { login?: string };
+  head?: { sha?: string; ref?: string; repo?: { full_name?: string } | null };
+}
+
 export class GitHubError extends Error {
   readonly status: number;
   constructor(status: number, message: string) {
@@ -288,10 +314,40 @@ export class GitHub {
     const r = (await this.call('POST', `/repos/${fullName}/hooks`, {
       name: 'web',
       active: true,
-      events: ['push'],
+      events: HOOK_EVENTS,
       config: { url, content_type: 'json', secret: this.saved?.hookSecret, insecure_ssl: '0' },
     })) as { id: number };
     return r.id;
+  }
+
+  /** Makes an existing webhook report the events tubd uses now (hooks from before previews report pushes only). */
+  async updateHook(fullName: string, id: number): Promise<void> {
+    checkRepoName(fullName);
+    await this.call('PATCH', `/repos/${fullName}/hooks/${id}`, { events: HOOK_EVENTS, active: true });
+  }
+
+  /** The open pull requests into `base`, newest first. */
+  async pulls(fullName: string, base: string): Promise<Pull[]> {
+    checkRepoName(fullName);
+    const out: Pull[] = [];
+    for (let page = 1; page <= 5; page++) {
+      const list = (await this.call('GET', `/repos/${fullName}/pulls?state=open&base=${encodeURIComponent(base)}&per_page=100&page=${page}`)) as ApiPull[];
+      for (const p of list) {
+        const head = p.head?.repo?.full_name ?? '';
+        out.push({
+          number: p.number,
+          title: p.title ?? '',
+          sha: p.head?.sha ?? '',
+          branch: p.head?.ref ?? '',
+          author: p.user?.login ?? '',
+          url: p.html_url ?? '',
+          fork: head.toLowerCase() !== fullName.toLowerCase(),
+          draft: p.draft === true,
+        });
+      }
+      if (list.length < 100) break;
+    }
+    return out;
   }
 
   async removeHook(fullName: string, id: number): Promise<void> {

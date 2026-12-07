@@ -187,6 +187,12 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 - `name` (string, path): the tub
 - `limit` (integer, query, optional): at most this many, up to 500
 
+### `GET /v1/tubs/:name/previews`
+
+`tub.previews`: Pull-request previews: {settings, previews: [{name, pr, sha, title, url, author, port, publicUrl, seeded}], failed: {<pr>: {sha, error}}}.
+
+- `name` (string, path): the tub
+
 ### `GET /v1/tubs/:name/snapshots`
 
 `tub.snapshots`: {snapshots: [{id, at, reason, bytes, code?}], limits, bytes, hasData}.
@@ -607,6 +613,34 @@ GitHub, build packs, pull-request previews.
 
 - `name` (string, path): the tub
 - `force` (boolean, body, optional): deploy even if nothing changed
+
+### `PUT /v1/tubs/:name/previews`
+
+`tub.previews.set`: A preview tub <name>-pr<N> for each open pull request into the branch the tub follows, with empty data and .env.preview laid over .env; removed when the pull request closes. Fields left out keep their value. seedService and seedCommand run once in each new preview to fill it with data; seedCommand null removes it. Applied in the background; tub.previews.sync waits.
+
+- `name` (string, path): the tub
+- `on` (boolean, body): previews on or off
+- `forks` (boolean, body, optional): also pull requests from forks (a stranger's code runs here); default off
+- `drafts` (boolean, body, optional): also draft pull requests; default on
+- `max` (integer, body, optional): at most this many at once, newest first; default 5
+- `address` (boolean, body, optional): a public address <label>-pr<N> when the tub has one; default on
+- `seedService` (string, body, optional): the service the seed command runs in
+- `seedCommand` (string, body, optional, nullable): a shell command run once in a new preview, to fill it with data
+- `seedTimeout` (integer, body, optional): seconds the seed command may take; default 300
+
+### `POST /v1/tubs/:name/previews/sync`
+
+`tub.previews.sync`: Asks GitHub for open pull requests now and waits while previews are deployed or removed. force deploys each again, even an unchanged or failed one.
+
+- `name` (string, path): the tub
+- `force` (boolean, body, optional): deploy every preview again
+
+### `POST /v1/tubs/:name/previews/:pr`
+
+`tub.preview.deploy`: Deploys one pull request's preview now, whatever the settings say: a fork's pull request you have read, with previews off. It stays, updated with each new commit, until the pull request closes.
+
+- `name` (string, path): the tub
+- `pr` (integer, path): the pull request number
 
 ## Instance settings and integrations (`settings`)
 

@@ -31,7 +31,8 @@ import { addressesOf, allocatePort, hostnamesOf, StateFile, takenPorts, type Add
 import { BETA_NEEDED, SERVICES_ENV, type RelayCheck, type ShebangServices } from './shebang-services.ts';
 import type { ServicesConsent } from './consent.ts';
 import type { Activity } from './activity.ts';
-import { checkRepoName, type GitHub } from './github.ts';
+import { checkRepoName, type GitHub, type Pull } from './github.ts';
+import { checkPreviewSettings, overlayEnv, previewLabel, previewName, wanted, type PreviewInput, type PreviewOf, type PreviewSettings } from './previews.ts';
 import { applyPack, usesFrontend, type BuildChoice } from './buildpacks.ts';
 import { Builders } from './builder.ts';
 import { History, type Version } from './history.ts';
@@ -132,6 +133,8 @@ interface StagedDeploy {
   reason?: SnapshotReason;
   /** How to build it when the folder has no compose file. */
   build?: BuildChoice;
+  /** A pull request's preview: .env.preview is laid over .env, and the tub remembers the pull request. */
+  preview?: PreviewOf;
 }
 
 /** .env keys tubd writes itself: a restored .env keeps today's values, so sign-in and services keep working. */
@@ -1599,6 +1602,12 @@ export class TubStore {
       } else if (!existsSync(path.join(staging, '.env')) && meta.init?.length) {
         await run(meta.init[0], meta.init.slice(1), { cwd: staging });
       }
+      if (opts.preview && existsSync(path.join(staging, '.env.preview'))) {
+        const laid = overlayEnv(await readText(path.join(staging, '.env')), await readText(path.join(staging, '.env.preview')));
+        await rm(path.join(staging, '.env'), { force: true });
+        await writeFile(path.join(staging, '.env'), laid, { mode: 0o600 });
+        log.step('Laid .env.preview over .env');
+      }
 
       const buildServices = await buildServicesOf(staging);
       const prevRec = state.tubs[name];
@@ -1665,6 +1674,7 @@ export class TubStore {
         ...(prevRec?.disk ? { disk: prevRec.disk } : {}),
         ...(prevRec?.version ? { version: prevRec.version } : {}),
         ...(source ? { source } : {}),
+        ...(opts.preview ? { preview: { ...opts.preview, ...(prevRec?.preview?.seeded ? { seeded: prevRec.preview.seeded } : {}) } } : prevRec?.preview ? { preview: prevRec.preview } : {}),
       };
       newClient = await this.syncAuth(name, staging, meta, draft);
       newApp = await this.syncShebang(name, staging, meta, draft);
@@ -2219,7 +2229,202 @@ export class TubStore {
       const every = src.hook ? HOOKED_POLL_MS : POLL_MS;
       if (src.checkedAt && now - Date.parse(src.checkedAt) < every - 2_000) continue;
       await this.checkSource(name).catch((e: Error) => console.error(`${name}: ${e.message}`));
+      const has = Object.values(state.tubs).some((r) => r.preview?.of === name);
+      if (src.previews?.on || has) await this.syncPreviews(name).catch((e: Error) => console.error(`${name} previews: ${e.message}`));
     }
+  }
+
+  // --- pull-request previews -------------------------------------------------
+
+  /** A tub's preview settings, its previews and the pull requests that would not deploy. */
+  async previews(name: string): Promise<{ settings: PreviewSettings; previews: (PreviewOf & { name: string; port?: number; url?: string; publicUrl?: string })[]; failed: Record<string, { sha: string; error: string; at: string }> }> {
+    const state = await this.known(name);
+    const src = state.tubs[name].source;
+    return {
+      settings: src?.previews ?? { on: false },
+      previews: Object.entries(state.tubs)
+        .filter(([, r]) => r.preview?.of === name)
+        .map(([n, r]) => ({ name: n, ...r.preview!, ...(r.port ? { port: r.port, url: this.url(r.port) } : {}), ...(r.domain ? { publicUrl: `https://${r.domain}` } : {}) }))
+        .sort((a, b) => b.pr - a.pr),
+      failed: src?.previewFailed ?? {},
+    };
+  }
+
+  /** Turns previews on or off for a tub that follows GitHub, or changes how they work. Off removes them on the next sync. */
+  async setPreviews(name: string, want: PreviewInput): Promise<PreviewSettings> {
+    const settings = await this.exclusive(async () => {
+      const state = await this.known(name);
+      const src = state.tubs[name].source;
+      if (!src) throw new TubError(409, `${name} does not follow a GitHub repository: connect one first`);
+      if (state.tubs[name].preview) throw new TubError(409, `${name} is itself a preview`);
+      src.previews = checkPreviewSettings(want, src.previews);
+      await this.state.write(state);
+      // Hooks from before previews report pushes only.
+      if (src.previews.on && src.hook) await this.github().updateHook(src.repo, src.hook.id).catch((e: Error) => console.error(`${name}: webhook not told about pull requests: ${e.message}`));
+      return src.previews;
+    });
+    return settings;
+  }
+
+  /**
+   * Brings the tub's previews in line with its open pull requests: a new or
+   * updated pull request is deployed, a closed one (or one previews no
+   * longer cover) is removed. A commit that failed is not tried again.
+   */
+  async syncPreviews(name: string, opts: { force?: boolean; by?: string } = {}): Promise<{ deployed: string[]; removed: string[]; failed: Record<string, string> }> {
+    const state = await this.known(name);
+    const src = state.tubs[name].source;
+    if (!src) throw new TubError(409, `${name} does not follow a GitHub repository`);
+    const settings = src.previews;
+    const mine = Object.entries(state.tubs).filter(([, r]) => r.preview?.of === name);
+    const open = settings?.on || mine.length ? await this.github().pulls(src.repo, src.branch) : [];
+    const pulls = settings?.on ? wanted(open, settings) : [];
+    // Previews deployed by hand stay while their pull request is open.
+    for (const [, r] of mine) {
+      const p = r.preview?.manual ? open.find((x) => x.number === r.preview!.pr) : undefined;
+      if (p && !pulls.includes(p)) pulls.push(p);
+    }
+    const keep = new Map(pulls.map((p) => [previewName(name, p.number), p]));
+    const out = { deployed: [] as string[], removed: [] as string[], failed: {} as Record<string, string> };
+    for (const [n, r] of Object.entries(state.tubs)) {
+      if (r.preview?.of !== name || keep.has(n)) continue;
+      await this.removeOne(n).then(
+        () => out.removed.push(n),
+        (e: Error) => (out.failed[n] = e.message),
+      );
+    }
+    for (const [n, p] of keep) {
+      const rec = state.tubs[n];
+      if (rec && !rec.preview) {
+        out.failed[n] = `a tub named ${n} already exists and is not a preview`;
+        continue;
+      }
+      const failed = src.previewFailed?.[String(p.number)];
+      if (!opts.force && (rec?.preview?.sha === p.sha || failed?.sha === p.sha)) continue;
+      try {
+        await this.deployPreview(name, p, opts.by);
+        out.deployed.push(n);
+      } catch (err) {
+        out.failed[n] = (err as Error).message;
+      }
+    }
+    // Failures of pull requests that are gone are forgotten.
+    const now = await this.state.read();
+    const s2 = now.tubs[name]?.source;
+    if (s2?.previewFailed) {
+      for (const k of Object.keys(s2.previewFailed)) if (!open.some((p) => String(p.number) === k)) delete s2.previewFailed[k];
+      if (!Object.keys(s2.previewFailed).length) delete s2.previewFailed;
+      await this.state.write(now);
+    }
+    return out;
+  }
+
+  /**
+   * Deploys one pull request's preview now, whatever the settings say (an
+   * agent can preview a fork's pull request it has read). A new preview gets
+   * an address beside the tub's and runs the seed command.
+   */
+  async previewPull(name: string, pr: number, by?: string): Promise<{ name: string; deploy: DeployResult; seeded?: PreviewOf['seeded']; address?: string; warnings: string[] }> {
+    const state = await this.known(name);
+    const src = state.tubs[name].source;
+    if (!src) throw new TubError(409, `${name} does not follow a GitHub repository`);
+    const pull = (await this.github().pulls(src.repo, src.branch)).find((p) => p.number === pr);
+    if (!pull) throw new TubError(404, `${src.repo} has no open pull request #${pr} into ${src.branch}`);
+    return this.deployPreview(name, pull, by, true);
+  }
+
+  private async deployPreview(parent: string, pull: Pull, by?: string, manual?: boolean): Promise<{ name: string; deploy: DeployResult; seeded?: PreviewOf['seeded']; address?: string; warnings: string[] }> {
+    const n = previewName(parent, pull.number);
+    const warnings: string[] = [];
+    let sha: string | undefined;
+    let deploy: DeployResult;
+    try {
+      deploy = await this.busy(n, 'deploying', async () => {
+        const state = await this.state.read();
+        const src = state.tubs[parent]?.source;
+        if (!src) throw new TubError(409, `${parent} no longer follows GitHub`);
+        const other = state.tubs[n];
+        if (other && other.preview?.of !== parent) throw new TubError(409, `a tub named ${n} already exists and is not ${parent}'s preview`);
+        await this.history.ensure(n);
+        const ref = `refs/remotes/github/pr-${pull.number}`;
+        await this.history.git(n, ['fetch', '-q', '--depth=1', '--no-tags', '--', src.url, `+refs/pull/${pull.number}/head:${ref}`], { env: this.github().gitEnv() });
+        sha = (await this.history.git(n, ['rev-parse', `${ref}^{commit}`])).trim();
+        const tree = `${sha}:${src.dir}`;
+        if ((await this.history.git(n, ['cat-file', '-t', tree]).catch(() => '')).trim() !== 'tree') throw new TubError(422, `pull request #${pull.number} has no folder ${src.dir || '/'}`);
+        const staging = this.stagingDir(n);
+        await mkdir(staging, { recursive: true });
+        try {
+          await this.history.extract(n, tree, staging);
+          return await this.deployStaged(n, staging, {
+            message: `Preview of #${pull.number}: ${pull.title} (${sha.slice(0, 7)})`,
+            by: by ?? 'github',
+            github: `${src.repo}@${sha}`,
+            snapshot: false,
+            ...(src.build ? { build: src.build } : {}),
+            preview: { of: parent, pr: pull.number, sha, title: pull.title, url: pull.url, author: pull.author, branch: pull.branch, ...(manual || other?.preview?.manual ? { manual: true } : {}) },
+          });
+        } finally {
+          await rm(staging, { recursive: true, force: true });
+        }
+      });
+    } catch (err) {
+      const state = await this.state.read();
+      const src = state.tubs[parent]?.source;
+      if (src) {
+        src.previewFailed = { ...src.previewFailed, [String(pull.number)]: { sha: sha ?? pull.sha, error: (err as Error).message.slice(0, 1000), at: new Date().toISOString() } };
+        await this.state.write(state);
+      }
+      throw err;
+    }
+    {
+      const state = await this.state.read();
+      const f = state.tubs[parent]?.source?.previewFailed;
+      if (f?.[String(pull.number)]) {
+        delete f[String(pull.number)];
+        await this.state.write(state);
+      }
+    }
+    const state = await this.state.read();
+    const settings = state.tubs[parent]?.source?.previews;
+    const parentHost = state.tubs[parent]?.domain;
+    let address: string | undefined;
+    if (deploy.created && settings?.address !== false && parentHost && this.cfg.edge?.enabled) {
+      const { label, domain } = previewLabel(parentHost, pull.number);
+      try {
+        address = (await this.setDomain(n, label, domain || undefined)).domain;
+      } catch (err) {
+        warnings.push(`no public address: ${(err as Error).message}`);
+      }
+    }
+    let seeded: PreviewOf['seeded'];
+    const seed = settings?.seed;
+    if (deploy.created && seed) {
+      try {
+        const r = await this.exec(n, seed.service, seed.command, { timeoutMs: (seed.timeout ?? 300) * 1000 });
+        const output = `${r.stdout}${r.stderr}`.slice(-4000);
+        seeded = { ok: r.exitCode === 0 && !r.timedOut, at: new Date().toISOString(), ...(output ? { output } : {}) };
+      } catch (err) {
+        seeded = { ok: false, at: new Date().toISOString(), output: (err as Error).message };
+      }
+      if (!seeded.ok) warnings.push(`the seed command failed: ${seeded.output ?? ''}`.trim());
+      const st = await this.state.read();
+      const rec = st.tubs[n];
+      if (rec?.preview) {
+        rec.preview.seeded = seeded;
+        await this.state.write(st);
+      }
+    }
+    return { name: n, deploy, ...(seeded ? { seeded } : {}), ...(address ? { address } : {}), warnings };
+  }
+
+  /** GitHub reported a pull request opening, changing or closing: syncs the previews of the tubs that follow its base branch. */
+  async githubPull(repo: string, base: string): Promise<string[]> {
+    const state = await this.state.read();
+    const names = Object.entries(state.tubs)
+      .filter(([n, r]) => r.source && r.source.repo.toLowerCase() === repo.toLowerCase() && r.source.branch === base && (r.source.previews?.on || Object.values(state.tubs).some((x) => x.preview?.of === n)))
+      .map(([n]) => n);
+    for (const n of names) void this.syncPreviews(n).catch((e: Error) => console.error(`${n} previews: ${e.message}`));
+    return names;
   }
 
   /** GitHub reported a push: checks the tubs that follow that branch at once. */
@@ -2512,7 +2717,14 @@ export class TubStore {
   }
 
   /** Stops the tub and deletes its folder and data. Not reversible. */
-  remove(name: string): Promise<void> {
+  async remove(name: string): Promise<void> {
+    const previews = Object.entries((await this.state.read()).tubs).filter(([, r]) => r.preview?.of === name).map(([n]) => n);
+    await this.removeOne(name);
+    // A tub's pull-request previews go with it.
+    for (const p of previews) await this.removeOne(p).catch((e: Error) => console.error(`${p}: not removed with ${name}: ${e.message}`));
+  }
+
+  private removeOne(name: string): Promise<void> {
     return this.busy(name, 'deleting', async () => {
       const state = await this.known(name);
       if (hostnamesOf(state.tubs[name]).length) {

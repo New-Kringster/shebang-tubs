@@ -3,6 +3,7 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { BuildChoice } from './buildpacks.ts';
+import type { PreviewOf, PreviewSettings } from './previews.ts';
 import type { ProviderId } from './providers.ts';
 
 /** A public address. `service` names the public service it reaches; absent means the main one. */
@@ -41,6 +42,10 @@ export interface Source {
   /** The webhook tubd added so GitHub reports pushes at once, and where it points. */
   hook?: { id: number; url: string };  /** How to build the folder when it has no compose file: a build pack and its settings. */
   build?: BuildChoice;
+  /** A preview tub for each open pull request into the branch. */
+  previews?: PreviewSettings;
+  /** Pull requests whose preview would not deploy, by number: tried again for a newer commit. */
+  previewFailed?: Record<string, { sha: string; error: string; at: string }>;
 }
 
 export interface TubRecord {
@@ -88,6 +93,8 @@ export interface TubRecord {
   version?: string;
   /** The GitHub repository the tub follows. */
   source?: Source;
+  /** A pull request's preview: the tub it previews and the pull request. */
+  preview?: PreviewOf;
 }
 
 export interface InstanceState {

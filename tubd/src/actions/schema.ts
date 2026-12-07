@@ -87,7 +87,7 @@ export function readInput(shape: Shape, params: readonly string[], method: strin
   for (const [name, f] of Object.entries(shape)) {
     const where = whereOf(name, f, params, method);
     let v: unknown;
-    if (where === 'path') v = src.path[name];
+    if (where === 'path') v = src.path[name] !== undefined && (f.t === 'integer' || f.t === 'number') && src.path[name] !== '' ? Number(src.path[name]) : src.path[name];
     else if (where === 'query') v = fromQuery(f, src.query, name);
     else v = src.body[name];
     if (v === undefined || (v === '' && where === 'query')) {
