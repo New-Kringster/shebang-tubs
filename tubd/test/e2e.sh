@@ -100,6 +100,7 @@ verify notes-enc "$(jq -r .port <<<"$r")" '["seed note"]'
 
 step "5. code update keeps data"
 sed -i "s#if (req.url === '/health') return res.end('ok');#if (req.url === '/health') return res.end('ok');\n      if (req.url === '/version') return res.end('v2');#" "$work/src/services/app/server.mjs"
+echo '-- updated' >> "$work/src/db/roles.sql"
 pack "$work/src" "$work/src2.zip"
 r=$(deploy notes "$work/src2.zip")
 [ "$(jq -r .created <<<"$r")" = false ] && [ "$(jq -r .port <<<"$r")" = "$port" ] || fail "update: $r"
@@ -109,6 +110,11 @@ verify notes-updated "$port" '["seed note"]'
 [ "$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:$(call "$api/v1/tubs/notes-copy" | jq -r .port)/version")" = 404 ] \
   || fail "notes-copy changed when notes was updated"
 echo "ok   /version is v2 on notes only"
+# A service whose definition didn't change must still see the new files it mounts.
+db=$(docker ps -q --filter label=com.docker.compose.project=tub-notes --filter label=com.docker.compose.service=db)
+docker exec "$db" tail -1 /docker-entrypoint-initdb.d/init-scripts/99-roles.sql | grep -qx -- '-- updated' \
+  || fail "db still has the old roles.sql mounted after the update"
+echo "ok   unchanged services were recreated onto the new files"
 
 step "6. lint"
 mkdir -p "$work/bad/svc" && cd "$work/bad"

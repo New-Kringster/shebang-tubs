@@ -1,0 +1,25 @@
+{
+  "name": "shebang-tubs",
+  "version": "0.27.0",
+  "description": "Command-line tool for AI agents working with a shebang tubs instance (tubd): device-flow login, deploys, logs, exports.",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "shebang-tubs": "./src/cli.js",
+    "tubs": "./src/cli.js"
+  },
+  "files": [
+    "src",
+    "guide",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "prepack": "rm -rf guide && cp -r ../guide guide",
+    "postpack": "rm -rf guide"
+  }
+}

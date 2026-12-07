@@ -1,0 +1,1095 @@
+// Public addresses through Cloudflare Tunnel.
+//
+// The owner connects Cloudflare: either "Connect Cloudflare" (an OAuth
+// sign-in, then picking one of their domains) or a domain and an API token
+// they made by hand. tubd then creates a tunnel for that domain and runs
+// cloudflared in a container on the instance's Docker network
+// (tubd-<id>-edge). More domains can be connected, each with a tunnel and
+// connector of its own on the same network; the first is the main one. A tub that gets a public
+// address joins that network under the alias tub-<name>, gains one tunnel
+// route (https://<label>.<domain> -> http://tub-<name>:<port>) and one proxied
+// CNAME to the tunnel. No port forward, reverse proxy or fixed IP is needed.
+//
+// tubd only touches DNS records it created: each one carries the comment
+// shebang-tub:<tub> and points at this instance's tunnel. A name that already
+// has any other record is refused.
+import { randomBytes } from 'node:crypto';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { Cloudflare, CloudflareError, type IngressRule, type Zone } from './cloudflare.ts';
+import type { CloudflareConnect, Grant } from './cloudflare-connect.ts';
+import { CloudflareLogin, type OriginCert } from './cloudflare-login.ts';
+import { TubError } from './errors.ts';
+import { run } from './run.ts';
+import { applyCaddy, applyNpm, applyTraefik, CADDY_IMAGE, checkProxy, directCaddyConfig, proxyTag, publicConfig, snippet, type Fetch, type ProxyConfig, type ProxyInput, type ProxyRoute } from './proxies.ts';
+import type { RelayApi } from './shebang-services.ts';
+
+export const CLOUDFLARED_IMAGE = 'cloudflare/cloudflared:2026.11.0';
+/** tubs.dev's connector since shebang services 0.2.0: frpc, logged in to frps on shebang-sg1. */
+export const FRPC_IMAGE = 'fatedier/frpc:v0.72.0';
+/** One DNS label: what goes before the domain. */
+export const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const DOMAIN = /^(?=.{3,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+/** Labels refused on every instance; TUBD_RESERVED_NAMES replaces this list. */
+export const DEFAULT_RESERVED = ['www', 'mail', 'api', 'auth', 'dash', 'docs', 'admin', 'status'];
+/** The domain shebang services lends to instances without one of their own. */
+export const RELAY_DOMAIN = 'tubs.dev';
+/** The key (and container suffix) of the tubs.dev tunnel. */
+const RELAY_KEY = 'tubsdev';
+
+export const recordComment = (tub: string) => `shebang-tub:${tub}`;
+export const tubAlias = (tub: string) => `tub-${tub}`;
+
+export interface Route {
+  tub: string;
+  hostname: string;
+  /** The container port of the tub's public service. */
+  port: number;
+  /** Where the tunnel sends it, when not the tub's alias (the dashboard). */
+  service?: string;
+  /** Path prefixes under the hostname that go elsewhere (/_shebang/ to tubd). */
+  paths?: { path: string; service: string }[];
+  /** The host port the service publishes: what a reverse proxy reaching through the host's ports uses. */
+  hostPort?: number;
+}
+
+/** What every tub address sends to tubd itself: web analytics' script and beacons (src/analytics.ts). */
+export const SHEBANG_PATH = '/_shebang/';
+
+const serviceOf = (r: Route): string => r.service ?? `http://${tubAlias(r.tub)}:${r.port}`;
+const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** The dashboard's alias on the edge network, and the tub name its DNS record carries (no tub can have it). */
+export const DASHBOARD_ALIAS = 'tubd-dashboard';
+export const DASHBOARD_TUB = '_dashboard';
+
+/** The tunnel's routes, in a stable order, ending with the catch-all Cloudflare requires. A hostname's paths come before it. */
+export function ingressRules(routes: readonly Route[]): IngressRule[] {
+  return [
+    ...[...routes]
+      .sort((a, b) => a.hostname.localeCompare(b.hostname))
+      .flatMap((r) => [
+        ...(r.paths ?? []).map((x) => ({ hostname: r.hostname, path: `^${escapeRe(x.path)}`, service: x.service })),
+        { hostname: r.hostname, service: serviceOf(r) },
+      ]),
+    { service: 'http_status:404' },
+  ];
+}
+
+interface TunnelConfig {
+  /** Which of the instance's tunnels: '' for the first (tubd-<id>), four hex digits for each one added after. */
+  key?: string;
+  /** An API token the owner made by hand, or */
+  token?: string;
+  /** the grant from an OAuth sign-in, refreshed as it expires; */
+  grant?: Grant;
+  /** true when `token` came from Connect Cloudflare (Cloudflare made it at the owner's login). */
+  login?: boolean;
+  /**
+   * tubs.dev, through shebang services: the relay's name is the instance's,
+   * the dashboard is <name>.tubs.dev and tubs are <label>-<name>.tubs.dev.
+   * Its names and routes go through shebang services, and its connector is
+   * frpc with the configuration services hands out (tunnelId is then only a
+   * key, `relay-<name>`, and tunnelToken is empty).
+   */
+  relay?: { name: string };
+  zone: Zone;
+  tunnelId: string;
+  tunnelName: string;
+  tunnelToken: string;
+}
+
+/** One connected domain's tunnel, as the dashboard shows it. */
+export interface TunnelSummary {
+  domain: string;
+  /** How it was connected: Connect Cloudflare, an OAuth sign-in, a hand-made API token, or Shebang services (tubs.dev). */
+  via: 'login' | 'sign-in' | 'token' | 'relay';
+  tunnelName: string;
+  /** Cloudflare's view of the tunnel: healthy, degraded, down or inactive. */
+  status?: string;
+  connections?: number;
+  /** Where each connection goes: a Cloudflare data centre code such as sin07, and since when. */
+  edges?: { colo: string; since?: string }[];
+  /** The cloudflared container: running, exited, missing, ... */
+  connector?: string;
+  /** Why the status could not be read, if it couldn't. */
+  error?: string;
+}
+
+/**
+ * The instance's public addresses. The top-level fields describe the first
+ * (main) tunnel, as they did when there could be only one; `tunnels` lists
+ * every connected domain, main first.
+ */
+export interface TunnelStatus extends Partial<Omit<TunnelSummary, 'domain'>> {
+  enabled: boolean;
+  /** Whether this instance offers Connect Cloudflare (an OAuth client is configured). */
+  connect: boolean;
+  /** Connect Cloudflare in progress: the link to open, or why it failed. */
+  login?: LoginState;
+  /** Domains from a finished Cloudflare sign-in, waiting for the owner to pick one. */
+  zones?: string[];
+  domain?: string;
+  tunnels?: TunnelSummary[];
+  /** Domains served through a reverse proxy instead of a tunnel (src/proxies.ts). */
+  proxies?: ProxySummary[];
+  /** The dashboard's own public address, set aside for it on the main domain. */
+  dashboard?: string;
+}
+
+/** A domain served through a reverse proxy, as the dashboard shows it: never its password. */
+export type ProxySummary = ReturnType<typeof publicConfig> & {
+  /** Direct: tubd's Caddy container (running, exited, missing, ...). */
+  connector?: string;
+};
+
+export interface LoginState {
+  /** waiting for the owner to authorize; setting up the tunnel; failed. */
+  state: 'waiting' | 'setting-up' | 'failed';
+  url?: string;
+  error?: string;
+}
+
+/** How long a Connect Cloudflare link stays good. */
+const LOGIN_MS = 15 * 60_000;
+
+export type Docker = (args: string[], env?: Record<string, string>) => Promise<string>;
+
+export interface EdgeOptions {
+  reserved?: readonly string[];
+  cloudflare?: (token: string) => Cloudflare;
+  /** OAuth sign-in (needs a registered client); without it, not offered. */
+  connect?: CloudflareConnect;
+  /** Connect Cloudflare, cloudflared's login. */
+  login?: CloudflareLogin;
+  /**
+   * Also publish the dashboard at <label>.<domain>: tubd's own container
+   * joins the edge network. Off unless set.
+   */
+  dashboard?: { label: string; container: string; port: number };
+  docker?: Docker;
+  image?: string;
+  /** frpc's image, for the tubs.dev connector. */
+  frpcImage?: string;
+  /** The tubs.dev relay, while Shebang services are agreed to and the account connected. */
+  relay?: () => RelayApi | undefined;
+  /** Keep tubd on the edge network when the dashboard's own address goes (Mobile connect still needs it). */
+  keepDashboard?: () => boolean;
+  /**
+   * Send /_shebang/ on every tub address to tubd (web analytics). tubd joins
+   * the edge network for it while any tub is public; it needs `dashboard`.
+   */
+  shebangPaths?: () => boolean;
+  /** The machine's address as reverse proxies reach it through its ports (TUBD_HOST_ADDRESS). */
+  hostAddress?: string;
+  /** The host port tubd's own API is published on, for /_shebang/ through a proxy that reaches the host. */
+  dashboardHostPort?: number;
+  /** Caddy's image, for direct addresses. */
+  caddyImage?: string;
+  /** For the owner's proxies' APIs. */
+  fetch?: Fetch;
+}
+
+export class Edge {
+  private readonly file: string;
+  private readonly idFile: string;
+  private readonly reserved: Set<string>;
+  private readonly cloudflare: (token: string) => Cloudflare;
+  private readonly connect?: CloudflareConnect;
+  private readonly cfLogin: CloudflareLogin;
+  private dashboard?: { label: string; container: string; port: number };
+  private connectorIps = new Map<string, string>();
+  private loginState?: LoginState;
+  private readonly docker: Docker;
+  private readonly image: string;
+  private readonly frpcImage: string;
+  /** Where frpc's configuration is written; frpc's container mounts this folder (a mounted file would keep its old contents after a rename). */
+  private readonly frpcDir: string;
+  private readonly relayApiOf: () => RelayApi | undefined;
+  private readonly keepDashboard: () => boolean;
+  private readonly shebangPaths: () => boolean;
+  /** Every connected domain's tunnel; the first is the main one. */
+  private cfgs: TunnelConfig[] = [];
+  /** Domains served through reverse proxies. */
+  private proxies: ProxyConfig[] = [];
+  /** What each proxy was last given, so an unchanged one is not asked again (and a broken one does not block the others). */
+  private proxyApplied = new Map<string, string>();
+  private readonly hostAddress: string;
+  private readonly dashboardHostPort?: number;
+  private readonly caddyImage: string;
+  private readonly caddyDir: string;
+  private readonly traefikDir: string;
+  private readonly fetchFn: Fetch;
+  private id = '';
+  /** A finished Cloudflare sign-in waiting for the owner to pick a domain. */
+  private signedIn?: { grant: Grant; zones: string[] };
+  private refreshing = new Map<string, Promise<void>>();
+
+  constructor(stateDir: string, opts: EdgeOptions = {}) {
+    this.file = path.join(stateDir, 'tunnel.json');
+    this.idFile = path.join(stateDir, 'instance-id');
+    this.reserved = new Set(opts.reserved ?? DEFAULT_RESERVED);
+    this.cloudflare = opts.cloudflare ?? ((t) => new Cloudflare(t));
+    this.connect = opts.connect;
+    this.cfLogin = opts.login ?? new CloudflareLogin();
+    this.dashboard = opts.dashboard;
+    if (this.dashboard) this.reserved.add(this.dashboard.label);
+    this.docker = opts.docker ?? ((args, env) => run('docker', args, { env }));
+    this.image = opts.image ?? CLOUDFLARED_IMAGE;
+    this.frpcImage = opts.frpcImage ?? FRPC_IMAGE;
+    this.frpcDir = path.join(stateDir, 'frpc');
+    this.relayApiOf = opts.relay ?? (() => undefined);
+    this.keepDashboard = opts.keepDashboard ?? (() => false);
+    this.shebangPaths = opts.shebangPaths ?? (() => false);
+    this.hostAddress = opts.hostAddress ?? 'localhost';
+    this.dashboardHostPort = opts.dashboardHostPort;
+    this.caddyImage = opts.caddyImage ?? CADDY_IMAGE;
+    this.caddyDir = path.join(stateDir, 'caddy');
+    this.traefikDir = path.join(stateDir, 'traefik');
+    this.fetchFn = opts.fetch ?? fetch;
+  }
+
+  /** Loads the saved tunnels, if any, and makes sure their connectors run. */
+  async init(): Promise<void> {
+    this.id = (await readFile(this.idFile, 'utf8').catch(() => '')).trim();
+    if (!/^[a-f0-9]{6}$/.test(this.id)) {
+      this.id = randomBytes(3).toString('hex');
+      await writeFile(this.idFile, this.id + '\n');
+    }
+    const text = await readFile(this.file, 'utf8').catch(() => '');
+    const saved = text ? (JSON.parse(text) as TunnelConfig | { tunnels: TunnelConfig[]; proxies?: ProxyConfig[] }) : undefined;
+    // Before 0.20 the file held the one tunnel itself.
+    this.cfgs = !saved ? [] : 'tunnels' in saved ? saved.tunnels : [{ ...saved, key: '' }];
+    this.proxies = saved && 'tunnels' in saved ? (saved.proxies ?? []) : [];
+    if (this.proxies.some((p) => p.kind === 'direct')) await this.startDirect().catch((err: Error) => console.error(`direct addresses: Caddy did not start: ${err.message}`));
+    for (const cfg of this.cfgs) {
+      await this.ensureConnector(cfg).catch((err: Error) => console.error(`tunnel connector for ${cfg.zone.name} did not start: ${err.message}`));
+    }
+  }
+
+  /** This instance's id: six hex digits, in container, network and tunnel names. */
+  get instanceId(): string {
+    return this.id;
+  }
+  get enabled(): boolean {
+    return this.cfgs.length > 0 || this.proxies.length > 0;
+  }
+  /** Whether a Cloudflare or tubs.dev tunnel is connected (the dashboard's own address needs one). */
+  get tunnelled(): boolean {
+    return this.cfgs.length > 0;
+  }
+  /** The main domain: the first tunnel's, else the first proxy's. */
+  get domain(): string | undefined {
+    return this.cfgs[0]?.zone.name ?? this.proxies[0]?.domain;
+  }
+  /** Every connected domain, tunnels first, the main one first. */
+  get domains(): string[] {
+    return [...this.cfgs.map((c) => c.zone.name), ...this.proxies.map((p) => p.domain)];
+  }
+  /** The instance's name on tubs.dev, when the relay is connected. */
+  get relayName(): string | undefined {
+    return this.cfgs.find((c) => c.relay)?.relay?.name;
+  }
+  /** Whether the relay can be used now (Shebang services agreed to and the account connected). */
+  get relayOffered(): boolean {
+    return this.relayApiOf() !== undefined;
+  }
+  private relayApi(): RelayApi {
+    const api = this.relayApiOf();
+    if (!api) throw new TubError(409, `${RELAY_DOMAIN} addresses are a Shebang service: agree to Shebang services and connect your shebang account first`);
+    return api;
+  }
+
+  /** The Docker network every connector and every public tub share. */
+  get network(): string {
+    return `tubd-${this.id}-edge`;
+  }
+  private container(cfg: TunnelConfig): string {
+    return cfg.key ? `tubd-${this.id}-tunnel-${cfg.key}` : `tubd-${this.id}-tunnel`;
+  }
+  private target(cfg: TunnelConfig): string {
+    return `${cfg.tunnelId}.cfargotunnel.com`;
+  }
+
+  private main(): TunnelConfig {
+    const cfg = this.cfgs[0];
+    if (!cfg) throw new TubError(409, 'public addresses are off: set up Cloudflare Tunnel in Settings first');
+    return cfg;
+  }
+
+  /** The tunnel a domain is connected with. */
+  private byDomain(domain: string): TunnelConfig {
+    const cfg = this.cfgs.find((c) => c.zone.name === domain);
+    if (!cfg) {
+      if (!this.cfgs.length) this.main();
+      throw new TubError(400, `${domain} is not connected; connected: ${this.domains.join(', ')}`);
+    }
+    return cfg;
+  }
+
+  /** The tunnel that serves a hostname: the connected domain it ends in (the longest, when domains nest). */
+  owner(hostname: string): TunnelConfig | undefined {
+    return [...this.cfgs].sort((a, b) => b.zone.name.length - a.zone.name.length).find((c) => hostname === c.zone.name || hostname.endsWith(`.${c.zone.name}`));
+  }
+  private ownerOf(hostname: string): TunnelConfig {
+    const cfg = this.owner(hostname);
+    if (!cfg) {
+      this.main();
+      throw new TubError(409, `${hostname} is on none of the connected domains (${this.domains.join(', ')})`);
+    }
+    return cfg;
+  }
+  /** The connected domain a hostname is on, if any. */
+  domainOf(hostname: string): string | undefined {
+    const cfg = this.owner(hostname);
+    const proxy = this.proxyFor(hostname);
+    if (cfg && proxy) return proxy.domain.length > cfg.zone.name.length ? proxy.domain : cfg.zone.name;
+    return cfg?.zone.name ?? proxy?.domain;
+  }
+
+  /** The reverse proxy that serves a hostname (the longest domain it ends in), when no tunnel's domain is longer. */
+  proxyFor(hostname: string): ProxyConfig | undefined {
+    const p = [...this.proxies].sort((a, b) => b.domain.length - a.domain.length).find((x) => hostname === x.domain || hostname.endsWith(`.${x.domain}`));
+    const cfg = this.owner(hostname);
+    return p && (!cfg || p.domain.length > cfg.zone.name.length) ? p : undefined;
+  }
+
+  /** `<label>.<domain>`, after checking the label is allowed. `domain` defaults to the main one. */
+  hostname(label: string, domain?: string): string {
+    const want = domain?.trim().toLowerCase() ?? (this.cfgs.length ? undefined : this.proxies[0]?.domain);
+    const proxy = want ? this.proxies.find((p) => p.domain === want) : undefined;
+    if (proxy) {
+      if (!LABEL.test(label)) throw new TubError(400, `an address must be lowercase letters, digits and dashes (${LABEL})`);
+      if (this.reserved.has(label)) throw new TubError(409, `${label}.${proxy.domain} is reserved`);
+      return `${label}.${proxy.domain}`;
+    }
+    const cfg = want ? this.byDomain(want) : this.main();
+    if (!LABEL.test(label)) throw new TubError(400, `an address must be lowercase letters, digits and dashes (${LABEL})`);
+    if (this.reserved.has(label)) throw new TubError(409, `${label}.${cfg.zone.name} is reserved`);
+    if (cfg.relay) {
+      // tubs.dev is one level deep: <label>-<instance name>.tubs.dev.
+      const full = `${label}-${cfg.relay.name}`;
+      if (!LABEL.test(full)) throw new TubError(400, `${full}.${cfg.zone.name} is longer than 63 characters before the domain: choose a shorter label`);
+      return `${full}.${cfg.zone.name}`;
+    }
+    return `${label}.${cfg.zone.name}`;
+  }
+
+  async status(): Promise<TunnelStatus> {
+    const connect = this.connect !== undefined;
+    const pending = { zones: this.signedIn?.zones, login: this.loginState && { ...this.loginState } };
+    const proxies = this.proxies.length ? { proxies: await this.proxySummaries() } : {};
+    if (!this.cfgs.length) return { enabled: this.proxies.length > 0, connect, ...(this.proxies.length ? { domain: this.proxies[0]!.domain } : {}), ...proxies, ...pending };
+    const tunnels = await Promise.all(this.cfgs.map((c) => this.summary(c)));
+    const [first] = tunnels as [TunnelSummary];
+    return { enabled: true, connect, ...first, tunnels, ...proxies, ...(this.dashboardHost ? { dashboard: this.dashboardHost } : {}), ...(pending.zones ? { zones: pending.zones } : {}), ...(pending.login ? { login: pending.login } : {}) };
+  }
+
+  private async summary(cfg: TunnelConfig): Promise<TunnelSummary> {
+    const via = cfg.relay ? 'relay' : cfg.grant ? 'sign-in' : cfg.login ? 'login' : 'token';
+    const out: TunnelSummary = { domain: cfg.zone.name, via, tunnelName: cfg.tunnelName };
+    out.connector = await this.docker(['inspect', '-f', '{{.State.Status}}', this.container(cfg)])
+      .then((s) => s.trim())
+      .catch(() => 'missing');
+    if (cfg.relay) {
+      const api = this.relayApiOf();
+      const h = api ? await api.health(cfg.relay.name) : { error: 'Shebang services are not connected, so its health can\'t be read' };
+      // frps counts proxies, not logins: frpc running with no addresses yet is ready, not down.
+      const status = h.status === 'inactive' && out.connector === 'running' && h.routes?.length === 0 ? 'idle' : h.suspended ? 'suspended' : h.status;
+      return { ...out, ...(status ? { status } : {}), connections: h.connections, edges: h.edges, ...(h.error ? { error: h.error } : {}) };
+    }
+    try {
+      const t = await (await this.client(cfg)).tunnel(cfg.zone.accountId, cfg.tunnelId);
+      out.status = t.status;
+      out.connections = t.connections;
+      out.edges = t.edges;
+    } catch (err) {
+      out.error = (err as Error).message;
+    }
+    return out;
+  }
+
+  /** Refuses a domain that is already connected. */
+  private notYet(domain: string): void {
+    if (this.cfgs.some((c) => c.zone.name === domain)) throw new TubError(409, `${domain} is already connected`);
+  }
+
+  /** The Cloudflare consent URL for Connect Cloudflare. */
+  connectUrl(returnTo: string): string {
+    if (!this.connect) throw new TubError(409, 'Connect Cloudflare is not set up on this instance; use an API token');
+    return this.connect.start(returnTo);
+  }
+
+  /** Finishes the Cloudflare sign-in and lists the domains it can use (those not connected yet). */
+  async connectFinish(code: string, state: string): Promise<{ zones: string[] }> {
+    if (!this.connect) throw new TubError(409, 'Connect Cloudflare is not set up on this instance');
+    const grant = await this.connect.finish(code, state);
+    const zones = (await this.cloudflare(grant.accessToken).zones()).filter((z) => !this.domains.includes(z));
+    if (this.signedIn) await this.connect.revoke(this.signedIn.grant.refreshToken);
+    this.signedIn = { grant, zones };
+    return { zones };
+  }
+
+  /**
+   * Connects a domain: checks access to its zone, creates a tunnel for it (or
+   * adopts the one an earlier setup left), and starts its connector. Uses
+   * `token` if given, otherwise the pending Cloudflare sign-in. The first
+   * domain connected is the main one.
+   */
+  async enable(domain: string, token?: string): Promise<TunnelStatus> {
+    domain = domain.trim().toLowerCase().replace(/\.$/, '');
+    token = token?.trim();
+    if (!DOMAIN.test(domain)) throw new TubError(400, 'enter a domain such as example.com');
+    this.notYet(domain);
+    let grant: Grant | undefined;
+    if (!token) {
+      if (!this.signedIn) throw new TubError(400, 'enter a Cloudflare API token, or connect Cloudflare first');
+      grant = await this.fresh(this.signedIn.grant);
+      this.signedIn = undefined;
+    }
+    const cf = this.cloudflare(grant?.accessToken ?? token!);
+    try {
+      return await this.setUp(cf, await cf.zone(domain), grant ? { grant } : { token });
+    } catch (err) {
+      if (err instanceof CloudflareError && [400, 401, 403, 404].includes(err.status)) {
+        if (grant) {
+          await this.connect?.revoke(grant.refreshToken);
+          throw new TubError(400, `${err.message}. Connect Cloudflare again and allow access to ${domain}.`);
+        }
+        throw new TubError(400, `${err.message}. The token needs Zone > Zone > Read and Zone > DNS > Edit on ${domain}, and Account > Cloudflare Tunnel > Edit.`);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Starts Connect Cloudflare: the link the owner opens to pick a domain and
+   * authorize, and a promise of what Cloudflare hands back (undefined if the
+   * link expires or a newer one replaces it). Pass the result to
+   * enableLogin().
+   */
+  login(): { url: string; done: Promise<OriginCert | undefined> } {
+    const { url, key } = this.cfLogin.start();
+    const mine: LoginState = { state: 'waiting', url };
+    this.loginState = mine;
+    const done = this.cfLogin.collect(key, Date.now() + LOGIN_MS, () => this.loginState !== mine).then((cert) => {
+      if (this.loginState !== mine) return undefined;
+      if (!cert) this.loginState = { state: 'failed', error: 'the Cloudflare link expired; start again' };
+      else mine.state = 'setting-up';
+      return cert;
+    });
+    return { url, done };
+  }
+
+  /** Connects the domain Connect Cloudflare collected. */
+  async enableLogin(cert: OriginCert): Promise<TunnelStatus> {
+    try {
+      const cf = this.cloudflare(cert.apiToken);
+      const name = await cf.zoneName(cert.zoneId);
+      this.notYet(name);
+      await this.setUp(cf, { id: cert.zoneId, name, accountId: cert.accountId }, { token: cert.apiToken, login: true });
+      this.loginState = undefined;
+      return this.status();
+    } catch (err) {
+      const why = err instanceof CloudflareError ? `${err.message} (the access Cloudflare's login gave tubd is not enough; use an API token instead)` : (err as Error).message;
+      this.loginState = { state: 'failed', error: why };
+      throw err;
+    }
+  }
+
+  /** Whether shebang services would give this instance <name>.tubs.dev. */
+  checkRelay(name: string) {
+    return this.relayApi().check(name, this.id);
+  }
+
+  /**
+   * Connects tubs.dev under the instance's name: shebang services makes (or
+   * hands back) a tunnel for it, and its connector starts here. It comes
+   * after the owner's own domains, so it is the main domain only when there
+   * is no other. The caller sets the routes.
+   */
+  async enableRelay(name: string): Promise<TunnelStatus> {
+    const api = this.relayApi();
+    const have = this.cfgs.find((c) => c.relay);
+    if (have && have.relay!.name !== name) throw new TubError(409, `${RELAY_DOMAIN} is already connected as ${have.relay!.name}`);
+    if (!have) this.notYet(RELAY_DOMAIN);
+    const r = await api.create(name, this.id);
+    const cfg: TunnelConfig = { key: RELAY_KEY, relay: { name: r.name }, zone: { id: '', name: r.domain, accountId: '' }, tunnelId: `relay-${r.name}`, tunnelName: `tubsdev-${r.name}`, tunnelToken: '' };
+    await this.save([...this.cfgs.filter((c) => !c.relay), cfg]);
+    await this.ensureConnector(cfg);
+    return this.status();
+  }
+
+  /** Marks Connect Cloudflare failed, for errors outside enableLogin. */
+  loginFailed(err: Error): void {
+    if (this.loginState?.state !== 'failed') this.loginState = { state: 'failed', error: err.message };
+  }
+
+  /**
+   * Creates the domain's tunnel (or adopts the one an interrupted setup
+   * left) in the zone's account, proves DNS access, and starts the connector.
+   */
+  private async setUp(cf: Cloudflare, zone: Zone, cred: Pick<TunnelConfig, 'token' | 'grant' | 'login'>): Promise<TunnelStatus> {
+    this.notYet(zone.name);
+    // The first tunnel keeps the name it always had; each one added after gets a key of its own.
+    let key = '';
+    if (this.cfgs.some((c) => !c.relay)) {
+      do key = randomBytes(2).toString('hex');
+      while (this.cfgs.some((c) => c.key === key));
+    }
+    const tunnelName = key ? `tubd-${this.id}-${key}` : `tubd-${this.id}`;
+    await cf.records(zone.id, zone.name); // proves DNS access before anything is created
+    const tunnel = (await cf.findTunnel(zone.accountId, tunnelName)) ?? (await cf.createTunnel(zone.accountId, tunnelName));
+    await cf.setIngress(zone.accountId, tunnel.id, ingressRules([]));
+    const cfg: TunnelConfig = { key, ...cred, zone, tunnelId: tunnel.id, tunnelName, tunnelToken: tunnel.token };
+    // A domain of the owner's own comes before tubs.dev: it becomes the main one.
+    await this.save([...this.cfgs.filter((c) => !c.relay), cfg, ...this.cfgs.filter((c) => c.relay)]);
+    await this.ensureConnector(cfg);
+    return this.status();
+  }
+
+  /**
+   * Disconnects one domain (or, without one, every domain): stops its
+   * connector, deletes its tunnel and forgets its credential. The caller
+   * removes the routes and records of its addresses first.
+   */
+  async disable(domain?: string): Promise<void> {
+    const proxy = domain ? this.proxies.find((p) => p.domain === domain) : undefined;
+    if (proxy || !domain) {
+      for (const p of proxy ? [proxy] : [...this.proxies]) await this.dropProxy(p);
+      if (proxy) return;
+    }
+    const gone = domain ? [this.byDomain(domain)] : [...this.cfgs];
+    if (!gone.length) {
+      if (!domain && !this.cfgs.length) return;
+      this.main();
+    }
+    for (const cfg of gone) {
+      await this.docker(['rm', '-f', this.container(cfg)]).catch(() => undefined);
+      this.connectorIps.delete(this.container(cfg));
+      if (cfg.relay) {
+        // Shebang services frees its names and ports; frpc's configuration (its token in it) goes too.
+        await this.relayApi().remove(cfg.relay.name);
+        await rm(this.frpcDir, { recursive: true, force: true });
+        await this.save(this.cfgs.filter((c) => c !== cfg));
+        continue;
+      }
+      try {
+        await (await this.client(cfg)).deleteTunnel(cfg.zone.accountId, cfg.tunnelId);
+      } catch (err) {
+        // Already deleted in Cloudflare's dashboard: nothing left to do there.
+        if (!(err instanceof CloudflareError && err.status === 404)) throw err;
+      }
+      if (cfg.grant) await this.connect?.revoke(cfg.grant.refreshToken);
+      await this.save(this.cfgs.filter((c) => c !== cfg));
+    }
+  }
+
+  /** Removes the edge network once no tub uses it. */
+  async removeNetwork(): Promise<void> {
+    await this.docker(['network', 'rm', this.network]).catch(() => undefined);
+  }
+
+  async ensureNetwork(): Promise<void> {
+    try {
+      await this.docker(['network', 'inspect', this.network]);
+    } catch {
+      await this.docker(['network', 'create', '--label', `tubd.instance=${this.id}`, this.network]);
+    }
+  }
+
+  /** Starts a tunnel's connector (the main one's, by default), replacing a container that runs another image. */
+  async ensureConnector(cfg: TunnelConfig = this.main()): Promise<void> {
+    await this.ensureNetwork();
+    if (cfg.relay) return this.ensureFrpc(cfg);
+    const name = this.container(cfg);
+    const found = await this.docker(['inspect', '-f', '{{.State.Running}} {{.Config.Image}}', name]).catch(() => '');
+    const [running, image] = found.trim().split(' ');
+    if (found && image === this.image) {
+      if (running !== 'true') await this.docker(['start', name]);
+      return;
+    }
+    if (found) await this.docker(['rm', '-f', name]);
+    this.connectorIps.delete(this.container(cfg));
+    // The token goes in through the environment, not argv.
+    await this.docker(
+      [
+        'run', '-d', '--name', name, '--restart', 'unless-stopped',
+        '--network', this.network, '--label', `tubd.instance=${this.id}`,
+        '-e', 'TUNNEL_TOKEN', this.image, 'tunnel', '--no-autoupdate', 'run',
+      ],
+      { TUNNEL_TOKEN: cfg.tunnelToken },
+    );
+  }
+
+  /**
+   * tubs.dev's connector: frpc, on the edge network beside the tubs, reading
+   * the configuration shebang services hands out (fetched afresh, so a token
+   * or route change since last time is picked up). Without Shebang services
+   * connected it starts with the configuration it last had.
+   */
+  private async ensureFrpc(cfg: TunnelConfig): Promise<void> {
+    const changed = await this.writeFrpcConfig(cfg).catch((err: Error) => {
+      console.error(`tubs.dev: frpc's configuration not fetched, using the last one: ${err.message}`);
+      return false;
+    });
+    const name = this.container(cfg);
+    const found = await this.docker(['inspect', '-f', '{{.State.Running}} {{.Config.Image}}', name]).catch(() => '');
+    const [running, image] = found.trim().split(' ');
+    if (found && image === this.frpcImage) {
+      if (running !== 'true') await this.docker(['start', name]);
+      else if (changed) await this.docker(['restart', name]);
+      return;
+    }
+    // Before shebang services 0.2.0 this was cloudflared: replace it.
+    if (found) await this.docker(['rm', '-f', name]);
+    this.connectorIps.delete(name);
+    await readFile(path.join(this.frpcDir, 'frpc.toml'), 'utf8').catch(() => {
+      throw new TubError(502, 'tubs.dev: frpc has no configuration yet; connect Shebang services and try again');
+    });
+    // tubd's state folder is mounted at the same path on the host, so this path works for the Docker daemon too.
+    await this.docker([
+      'run', '-d', '--name', name, '--restart', 'unless-stopped',
+      '--network', this.network, '--label', `tubd.instance=${this.id}`,
+      '-v', `${this.frpcDir}:/etc/frp:ro`,
+      this.frpcImage, '-c', '/etc/frp/frpc.toml',
+    ]);
+  }
+
+  /** Fetches frpc.toml from shebang services and writes it (owner-only: it holds the token). Returns whether it changed. */
+  private async writeFrpcConfig(cfg: TunnelConfig): Promise<boolean> {
+    const text = await this.relayApi().frpcConfig(cfg.relay!.name);
+    const file = path.join(this.frpcDir, 'frpc.toml');
+    if ((await readFile(file, 'utf8').catch(() => '')) === text) return false;
+    await mkdir(this.frpcDir, { recursive: true, mode: 0o700 });
+    const tmp = `${file}.${process.pid}.tmp`;
+    await writeFile(tmp, text, { mode: 0o600 });
+    await rename(tmp, file);
+    return true;
+  }
+
+  /**
+   * Replaces every tunnel's routes: each gets the routes for hostnames on its
+   * domain (the main one also the dashboard's, if it is published). A route on
+   * no connected domain is dropped.
+   */
+  async setRoutes(routes: readonly Route[]): Promise<void> {
+    if (!this.enabled) this.main();
+    const extra = this.relayDashboardHost;
+    // Analytics: tubd answers /_shebang/ on every tub address, over the edge network.
+    const tubd = this.dashboard && routes.length && this.shebangPaths() ? await this.attachDashboard() : undefined;
+    const tubs = tubd ? routes.map((r) => ({ ...r, paths: [{ path: SHEBANG_PATH, service: tubd }] })) : routes;
+    const all = [...tubs, ...(this.dashboardHost ? [this.dashboardRoute(this.dashboardHost)] : []), ...(extra ? [this.dashboardRoute(extra)] : [])];
+    for (const cfg of this.cfgs) {
+      const mine = all.filter((r) => this.owner(r.hostname) === cfg);
+      if (cfg.relay) {
+        // Shebang services sets the routes and keeps a DNS record for each.
+        const sorted = [...mine].sort((a, b) => a.hostname.localeCompare(b.hostname));
+        await this.relayApi().setRoutes(cfg.relay.name, sorted.map((r) => ({ hostname: r.hostname, service: serviceOf(r), tub: r.tub, ...(r.paths?.length ? { paths: r.paths } : {}) })));
+        // frpc only learns of routes from its configuration: fetch it again and restart frpc if it changed.
+        await this.ensureFrpc(cfg);
+        continue;
+      }
+      await (await this.client(cfg)).setIngress(cfg.zone.accountId, cfg.tunnelId, ingressRules(mine));
+    }
+    await this.applyProxies(all);
+  }
+
+  /** The dashboard's label (the instance's name), when this tubd can publish it. */
+  get dashboardLabel(): string | undefined {
+    return this.dashboard?.label;
+  }
+
+  /** Whether a label is free for the dashboard: not a reserved word, not taken by a tub (the caller checks tubs). */
+  checkDashboardLabel(label: string): void {
+    if (!LABEL.test(label)) throw new TubError(400, `a name is lowercase letters, digits and dashes (${LABEL})`);
+    if (label !== this.dashboard?.label && this.reserved.has(label)) throw new TubError(409, `${label} is reserved; choose another name`);
+  }
+
+  /**
+   * Gives the dashboard another label: <label>.<main domain>. With a tunnel
+   * on, the new DNS record is made first (a record tubd did not make there
+   * refuses the name), then the old one goes. The caller sets the routes.
+   */
+  async renameDashboard(label: string): Promise<void> {
+    if (!this.dashboard || label === this.dashboard.label) return;
+    this.checkDashboardLabel(label);
+    const before = this.dashboardHost;
+    const domain = this.cfgs[0]?.zone.name;
+    if (before && domain) {
+      const next = `${label}.${domain}`;
+      try {
+        await this.addRecord(DASHBOARD_TUB, next);
+      } catch (err) {
+        if (err instanceof TubError && err.status === 409) throw new TubError(409, `${next} is taken: it already has a DNS record that tubd did not make. Choose another name.`);
+        throw err;
+      }
+      await this.removeRecord(DASHBOARD_TUB, before).catch((e: Error) => console.error(`old dashboard record not deleted: ${e.message}`));
+    }
+    this.reserved.delete(this.dashboard.label);
+    this.dashboard = { ...this.dashboard, label };
+    this.reserved.add(label);
+  }
+
+  /** https://<label>.<domain> for the dashboard, on the main domain, when it is published and a tunnel is on. */
+  get dashboardHost(): string | undefined {
+    return this.dashboard && this.cfgs[0] ? `${this.dashboard.label}.${this.cfgs[0].zone.name}` : undefined;
+  }
+
+  /**
+   * <name>.tubs.dev, a second address for the dashboard: when tubs.dev is
+   * connected beside a domain of the owner's own (the dashboard's main
+   * address is there) and the owner turned it on. Shebang services keeps its
+   * DNS record with the route.
+   */
+  get relayDashboardHost(): string | undefined {
+    // Retired in 0.30: Mobile connect (src/mobile.ts) is the dashboard's second way in.
+    return undefined;
+  }
+
+  private dashboardRoute(hostname: string): Route {
+    return { tub: DASHBOARD_TUB, hostname, port: this.dashboard!.port, service: `http://${DASHBOARD_ALIAS}:${this.dashboard!.port}` };
+  }
+
+  /** Puts tubd's own container on the edge network and gives the dashboard its DNS record. The caller sets the routes. */
+  async publishDashboard(): Promise<void> {
+    const host = this.dashboardHost;
+    if (!host) return;
+    await this.ensureNetwork();
+    const on = await this.docker(['inspect', '-f', '{{json .NetworkSettings.Networks}}', this.dashboard!.container]).catch(() => '{}');
+    if (!(this.network in (JSON.parse(on || '{}') as object))) {
+      await this.docker(['network', 'connect', '--alias', DASHBOARD_ALIAS, this.network, this.dashboard!.container]);
+    }
+    await this.addRecord(DASHBOARD_TUB, host);
+  }
+
+  /**
+   * Puts tubd's own container on the edge network (as tubd-dashboard), for a
+   * connector that carries only the dashboard (Mobile connect). Returns the
+   * service it reaches, or undefined when tubd does not run in Docker.
+   */
+  async attachDashboard(): Promise<string | undefined> {
+    if (!this.dashboard) return undefined;
+    await this.ensureNetwork();
+    const on = await this.docker(['inspect', '-f', '{{json .NetworkSettings.Networks}}', this.dashboard.container]).catch(() => '{}');
+    if (!(this.network in (JSON.parse(on || '{}') as object))) {
+      await this.docker(['network', 'connect', '--alias', DASHBOARD_ALIAS, this.network, this.dashboard.container]);
+    }
+    return `http://${DASHBOARD_ALIAS}:${this.dashboard.port}`;
+  }
+
+  /** Deletes the dashboard's record and takes tubd off the edge network. */
+  async unpublishDashboard(): Promise<void> {
+    const host = this.dashboardHost;
+    if (!host) return;
+    await this.removeRecord(DASHBOARD_TUB, host);
+    // Mobile connect's connector still reaches the dashboard over the edge network.
+    if (!this.keepDashboard() && !this.shebangPaths()) await this.docker(['network', 'disconnect', this.network, this.dashboard!.container]).catch(() => undefined);
+  }
+
+  /**
+   * The connectors' addresses on the edge network: requests from them carry
+   * the visitor's address in CF-Connecting-IP. Nobody else's do.
+   */
+  async connectorAddresses(): Promise<string[]> {
+    const out: string[] = [];
+    for (const cfg of this.cfgs) {
+      let ip = this.connectorIps.get(this.container(cfg));
+      if (!ip) {
+        ip = (await this.docker(['inspect', '-f', `{{(index .NetworkSettings.Networks "${this.network}").IPAddress}}`, this.container(cfg)]).catch(() => '')).trim();
+        if (ip) this.connectorIps.set(this.container(cfg), ip);
+      }
+      if (ip) out.push(ip);
+    }
+    return out;
+  }
+
+  /** On tubs.dev: refuses a hostname shebang services won't give this instance. */
+  private async relayFree(cfg: TunnelConfig, hostname: string): Promise<void> {
+    const r = await this.relayApi().hostname(cfg.relay!.name, hostname);
+    if (!r.available) throw new TubError(409, r.message ?? `${hostname} is not available`);
+  }
+
+  /** Refuses a hostname that has any DNS record tubd did not make for this tub. */
+  async checkFree(tub: string, hostname: string): Promise<void> {
+    if (this.proxyFor(hostname)) return; // the owner's DNS: tubd makes no record there
+    const cfg = this.ownerOf(hostname);
+    if (cfg.relay) return this.relayFree(cfg, hostname);
+    const recs = await (await this.client(cfg)).records(cfg.zone.id, hostname);
+    if (recs.some((r) => !this.ours(cfg, tub, r))) {
+      throw new TubError(409, `${hostname} already has a DNS record that tubd did not create`);
+    }
+  }
+
+  /** Points the hostname at its domain's tunnel. Does nothing if tubd already did. */
+  async addRecord(tub: string, hostname: string): Promise<void> {
+    if (this.proxyFor(hostname)) return;
+    const cfg = this.ownerOf(hostname);
+    if (cfg.relay) return this.relayFree(cfg, hostname); // the record comes with the route
+    const cf = await this.client(cfg);
+    const recs = await cf.records(cfg.zone.id, hostname);
+    if (recs.some((r) => !this.ours(cfg, tub, r))) {
+      throw new TubError(409, `${hostname} already has a DNS record that tubd did not create`);
+    }
+    if (recs.length) return;
+    await cf.createRecord(cfg.zone.id, { type: 'CNAME', name: hostname, content: this.target(cfg), proxied: true, comment: recordComment(tub) });
+  }
+
+  /** Deletes the records tubd made for this tub at this hostname, and nothing else. A hostname on no connected domain has none. */
+  async removeRecord(tub: string, hostname: string): Promise<void> {
+    const cfg = this.owner(hostname);
+    if (!cfg || cfg.relay || this.proxyFor(hostname)) return; // on tubs.dev the record goes with the route
+    const cf = await this.client(cfg);
+    for (const r of await cf.records(cfg.zone.id, hostname)) {
+      if (this.ours(cfg, tub, r)) await cf.deleteRecord(cfg.zone.id, r.id);
+    }
+  }
+
+  /**
+   * A Cloudflare client with a working credential for one tunnel. A sign-in's
+   * access token is refreshed when it expires within a minute. Refresh tokens
+   * rotate and Cloudflare treats a reused one as stolen, so one refresh (and
+   * its save) runs at a time per tunnel and every caller waits for it.
+   */
+  private async client(cfg: TunnelConfig): Promise<Cloudflare> {
+    if (!cfg.grant) return this.cloudflare(cfg.token ?? '');
+    if (cfg.grant.expiresAt - Date.now() <= 60_000) {
+      const k = cfg.tunnelId;
+      if (!this.refreshing.has(k)) {
+        this.refreshing.set(
+          k,
+          (async () => {
+            const grant = await this.fresh(cfg.grant!);
+            const i = this.cfgs.indexOf(cfg);
+            if (i >= 0) {
+              const next = { ...cfg, grant };
+              await this.save(this.cfgs.map((c, j) => (j === i ? next : c)));
+            }
+          })().finally(() => this.refreshing.delete(k)),
+        );
+      }
+      await this.refreshing.get(k);
+    }
+    const now = this.cfgs.find((c) => c.tunnelId === cfg.tunnelId) ?? cfg;
+    return this.cloudflare(now.grant!.accessToken);
+  }
+
+  /** The grant, refreshed if it expires within a minute. */
+  private async fresh(grant: Grant): Promise<Grant> {
+    if (grant.expiresAt - Date.now() > 60_000) return grant;
+    if (!this.connect) throw new TubError(409, 'this tunnel was connected with a Cloudflare sign-in, which this instance is no longer set up for');
+    return this.connect.refresh(grant.refreshToken);
+  }
+
+  private async save(cfgs: TunnelConfig[], proxies: ProxyConfig[] = this.proxies): Promise<void> {
+    if (!cfgs.length && !proxies.length) {
+      await rm(this.file, { force: true });
+      this.cfgs = [];
+      this.proxies = [];
+      return;
+    }
+    const tmp = `${this.file}.tmp`;
+    // Owner-only: it holds tokens and proxy passwords.
+    await writeFile(tmp, JSON.stringify({ tunnels: cfgs, ...(proxies.length ? { proxies } : {}) }, null, 2) + '\n', { mode: 0o600 });
+    await rename(tmp, this.file);
+    this.cfgs = cfgs;
+    this.proxies = proxies;
+  }
+
+  // --- reverse proxies (src/proxies.ts) ----------------------------------------------
+
+  /** Every proxy domain, as the dashboard shows it. */
+  async proxySummaries(): Promise<ProxySummary[]> {
+    const direct = this.proxies.some((p) => p.kind === 'direct') ? (await this.docker(['inspect', '-f', '{{.State.Status}}', this.caddyName]).catch(() => 'missing')).trim() : undefined;
+    return this.proxies.map((p) => ({ ...publicConfig(p), ...(p.kind === 'direct' ? { connector: direct } : {}) }));
+  }
+
+  /**
+   * Serves a domain through a reverse proxy. A domain already connected (by a
+   * tunnel or a proxy) is refused; `replace` changes an existing proxy's
+   * settings (a password left out is kept). The caller sets the routes.
+   */
+  async addProxy(input: ProxyInput, replace = false): Promise<ProxyConfig> {
+    const domain = input.domain.trim().toLowerCase();
+    const was = this.proxies.find((p) => p.domain === domain);
+    if (replace && !was) throw new TubError(404, `${domain} is not served through a proxy`);
+    if (!replace && (was || this.cfgs.some((c) => c.zone.name === domain))) throw new TubError(409, `${domain} is already connected`);
+    const c = checkProxy({ ...(replace && was?.password && input.password === undefined ? { password: was.password } : {}), ...input });
+    if (c.kind === 'direct') {
+      const other = this.proxies.find((p) => p.kind === 'direct' && p.domain !== domain);
+      // One Caddy serves every direct domain; the first email given is its contact.
+      if (!c.email && other?.email) c.email = other.email;
+    }
+    if (c.reach === 'network' && c.container) await this.joinNetwork(c.container);
+    const next = was ? this.proxies.map((p) => (p === was ? c : p)) : [...this.proxies, c];
+    await this.save(this.cfgs, next);
+    this.proxyApplied.delete(domain);
+    if (c.kind === 'direct') await this.startDirect();
+    return c;
+  }
+
+  /** The configuration a proxy gets (to paste, for a manual one), for these routes. */
+  proxySnippet(domain: string, routes: readonly Route[]): { format: string; text: string } {
+    const p = this.proxies.find((x) => x.domain === domain);
+    if (!p) throw new TubError(404, `${domain} is not served through a proxy`);
+    return snippet(p, this.proxyRoutes(p, routes.filter((r) => this.proxyFor(r.hostname) === p)), proxyTag(this.id, p.domain));
+  }
+
+  private async dropProxy(p: ProxyConfig): Promise<void> {
+    // Take tubd's routes out of the owner's proxy first (best effort: it may be gone already).
+    if (!p.manual) await this.applyOne(p, []).catch((e: Error) => console.error(`${p.domain}: routes not removed from ${p.kind}: ${e.message}`));
+    if (p.reach === 'network' && p.container && !this.proxies.some((x) => x !== p && x.container === p.container)) {
+      await this.docker(['network', 'disconnect', this.network, p.container]).catch(() => undefined);
+    }
+    this.proxyApplied.delete(p.domain);
+    await this.save(this.cfgs, this.proxies.filter((x) => x !== p));
+    if (p.kind === 'direct' && !this.proxies.some((x) => x.kind === 'direct')) {
+      await this.docker(['rm', '-f', this.caddyName]).catch(() => undefined);
+    }
+  }
+
+  /** One proxy's addresses, with upstreams it can reach. */
+  private proxyRoutes(p: ProxyConfig, routes: readonly Route[]): ProxyRoute[] {
+    if (p.reach === 'network') return routes.map((r) => ({ tub: r.tub, hostname: r.hostname, upstream: serviceOf(r), paths: (r.paths ?? []).map((x) => ({ path: x.path, upstream: x.service })) }));
+    const host = p.host ?? this.hostAddress;
+    const base = (port: number) => `http://${host.includes(':') && !host.startsWith('[') ? `[${host}]` : host}:${port}`;
+    return routes.flatMap((r) => {
+      if (!r.hostPort) return []; // nothing published on the host for it
+      const paths = (r.paths ?? []).flatMap((x) => (x.service.includes(DASHBOARD_ALIAS) && this.dashboardHostPort ? [{ path: x.path, upstream: base(this.dashboardHostPort) }] : []));
+      return [{ tub: r.tub, hostname: r.hostname, upstream: base(r.hostPort), paths }];
+    });
+  }
+
+  /** Gives every proxy its routes: the ones that changed since they were last given. Reports every failure together. */
+  private async applyProxies(all: readonly Route[]): Promise<void> {
+    if (!this.proxies.length) return;
+    const errors: string[] = [];
+    let directChanged = false;
+    for (const p of this.proxies) {
+      const mine = this.proxyRoutes(p, all.filter((r) => this.proxyFor(r.hostname) === p));
+      const { appliedAt: _a, error: _e, ...settings } = p;
+      const key = JSON.stringify([settings, mine]);
+      if (this.proxyApplied.get(p.domain) === key) continue;
+      if (p.kind === 'direct') {
+        directChanged = true;
+        this.proxyApplied.set(p.domain, key);
+        continue;
+      }
+      if (p.manual) {
+        this.proxyApplied.set(p.domain, key);
+        continue;
+      }
+      try {
+        await this.applyOne(p, mine);
+        this.proxyApplied.set(p.domain, key);
+        await this.note(p, undefined);
+      } catch (err) {
+        errors.push(`${p.domain}: ${(err as Error).message}`);
+        await this.note(p, (err as Error).message);
+      }
+    }
+    if (directChanged) {
+      const direct = this.proxies.filter((p) => p.kind === 'direct');
+      try {
+        await this.startDirect(direct.flatMap((p) => this.proxyRoutes(p, all.filter((r) => this.proxyFor(r.hostname) === p))));
+        for (const p of direct) await this.note(p, undefined);
+      } catch (err) {
+        for (const p of direct) {
+          this.proxyApplied.delete(p.domain);
+          await this.note(p, (err as Error).message);
+        }
+        errors.push(`direct: ${(err as Error).message}`);
+      }
+    }
+    if (errors.length) throw new TubError(502, errors.join('; '));
+  }
+
+  private async applyOne(p: ProxyConfig, routes: ProxyRoute[]): Promise<void> {
+    const tag = proxyTag(this.id, p.domain);
+    if (p.reach === 'network' && p.container) await this.joinNetwork(p.container);
+    switch (p.kind) {
+      case 'npm':
+        return applyNpm(p, routes, tag, this.fetchFn);
+      case 'caddy':
+        return applyCaddy(p, routes, tag, this.fetchFn);
+      case 'traefik':
+        return applyTraefik(this.traefikFile(p), p, routes, tag);
+      case 'direct':
+        return;
+    }
+  }
+
+  /** Where Traefik's file for a domain is: in tubd's state folder, which has the same path on the host. */
+  traefikFile(p: Pick<ProxyConfig, 'domain'>): string {
+    return path.join(this.traefikDir, `${proxyTag(this.id, p.domain)}.yaml`);
+  }
+  get traefikFolder(): string {
+    return this.traefikDir;
+  }
+
+  private async note(p: ProxyConfig, error: string | undefined): Promise<void> {
+    const now = this.proxies.find((x) => x.domain === p.domain);
+    if (!now || (error !== undefined && now.error === error)) return;
+    const next = { ...now, ...(error ? { error } : { appliedAt: new Date().toISOString() }) };
+    if (!error) delete next.error;
+    await this.save(this.cfgs, this.proxies.map((x) => (x === now ? next : x)));
+  }
+
+  /** Puts a proxy's container on the edge network, so it reaches tubs by their aliases. */
+  private async joinNetwork(container: string): Promise<void> {
+    await this.ensureNetwork();
+    const on = await this.docker(['inspect', '-f', '{{json .NetworkSettings.Networks}}', container]).catch(() => {
+      throw new TubError(400, `there is no container named ${container} on this machine`);
+    });
+    if (!(this.network in (JSON.parse(on || '{}') as object))) await this.docker(['network', 'connect', this.network, container]);
+  }
+
+  private get caddyName(): string {
+    return `tubd-${this.id}-caddy`;
+  }
+
+  /**
+   * tubd's own Caddy for direct addresses: on the edge network, on the
+   * machine's ports 80 and 443. Writes its configuration (every direct
+   * address, or none yet) and starts it, or has the running one reload.
+   */
+  private async startDirect(routes: ProxyRoute[] = []): Promise<void> {
+    const direct = this.proxies.filter((p) => p.kind === 'direct');
+    if (!direct.length) return;
+    await this.ensureNetwork();
+    const etc = path.join(this.caddyDir, 'etc');
+    await mkdir(etc, { recursive: true });
+    const file = path.join(etc, 'caddy.json');
+    const tmp = `${file}.${process.pid}.tmp`;
+    await writeFile(tmp, JSON.stringify(directCaddyConfig(routes, direct.find((p) => p.email)?.email), null, 2) + '\n');
+    await rename(tmp, file);
+    const name = this.caddyName;
+    const found = await this.docker(['inspect', '-f', '{{.State.Running}} {{.Config.Image}}', name]).catch(() => '');
+    const [running, image] = found.trim().split(' ');
+    if (found && image === this.caddyImage && running === 'true') {
+      await this.docker(['exec', name, 'caddy', 'reload', '--config', '/etc/tubd-caddy/caddy.json']);
+      return;
+    }
+    if (found) await this.docker(['rm', '-f', name]);
+    try {
+      // tubd's state folder is mounted at the same path on the host, so these paths work for the Docker daemon too.
+      await this.docker([
+        'run', '-d', '--name', name, '--restart', 'unless-stopped',
+        '--network', this.network, '--label', `tubd.instance=${this.id}`,
+        '-p', '80:80', '-p', '443:443', '-p', '443:443/udp',
+        '-v', `${etc}:/etc/tubd-caddy:ro`, '-v', `${path.join(this.caddyDir, 'data')}:/data`, '-v', `${path.join(this.caddyDir, 'config')}:/config`,
+        this.caddyImage, 'caddy', 'run', '--config', '/etc/tubd-caddy/caddy.json',
+      ]);
+    } catch (err) {
+      await this.docker(['rm', '-f', name]).catch(() => undefined);
+      if (/port is already allocated|address already in use/i.test((err as Error).message)) {
+        throw new TubError(409, 'ports 80 and 443 on this machine are already taken, by another web server or proxy: connect that one instead (Nginx Proxy Manager, Caddy or Traefik)');
+      }
+      throw err;
+    }
+  }
+
+  private ours(cfg: TunnelConfig, tub: string, r: { type: string; content: string; comment?: string }): boolean {
+    return r.type === 'CNAME' && r.content === this.target(cfg) && r.comment === recordComment(tub);
+  }
+}

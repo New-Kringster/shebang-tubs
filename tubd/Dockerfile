@@ -1,9 +1,31 @@
 FROM node:22-alpine
-# docker CLI + compose + buildx to drive the host's Docker; 7-Zip for tub zips.
-RUN apk add --no-cache docker-cli docker-cli-compose docker-cli-buildx 7zip
+# docker CLI + compose + buildx to drive the host's Docker; 7-Zip for tub zips and snapshots; git for history and GitHub.
+RUN apk add --no-cache docker-cli docker-cli-compose docker-cli-buildx 7zip git
+# Railpack plans apps that arrive without a Dockerfile or compose file (build packs).
+# Keep its version in step with RAILPACK_VERSION in src/buildpacks.ts.
+ARG TARGETARCH
+RUN set -e; v=0.45.0; \
+  case "${TARGETARCH:-amd64}" in \
+    amd64) a=x86_64; sum=532518acd96b20b2589c91f64e55864a2db1920731b92baa78db3f23e5055fa2 ;; \
+    arm64) a=arm64; sum=83648f113ad80d698c2074adbd3bc1766e5482f1a0ce95bb9b0ea5a54d56aa4d ;; \
+    *) echo "no railpack for $TARGETARCH"; exit 1 ;; \
+  esac; \
+  wget -qO /tmp/railpack.tgz "https://github.com/railwayapp/railpack/releases/download/v$v/railpack-v$v-$a-unknown-linux-musl.tar.gz"; \
+  echo "$sum  /tmp/railpack.tgz" | sha256sum -c -; \
+  tar -xzf /tmp/railpack.tgz -C /usr/local/bin railpack; rm /tmp/railpack.tgz; railpack --version
 WORKDIR /opt/tubd
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev
+# Only the icons of the icon library are needed (Lucide, ISC licence).
+RUN npm ci --omit=dev \
+ && mv node_modules/lucide-static/icons ./icons \
+ && cp node_modules/lucide-static/LICENSE ./icons/LICENSE \
+ && rm -rf node_modules/lucide-static
 COPY src ./src
+# App templates, converted from Coolify's (Apache-2.0; see templates/NOTICE).
+COPY templates ./templates
+# `docker compose exec tubd recover` prints a recovery code (forgot password).
+RUN printf '#!/bin/sh\nexec node /opt/tubd/src/recover.ts "$@"\n' > /usr/local/bin/recover && chmod +x /usr/local/bin/recover
+COPY web ./web
+COPY --from=guide . ./guide
 EXPOSE 7070
 CMD ["node", "src/main.ts"]

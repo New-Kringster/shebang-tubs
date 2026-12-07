@@ -1,18 +1,53 @@
 # Install: TUBD_DIR=$HOME/tubs docker compose up -d
 # tubd gets the Docker socket, and TUBD_DIR mounted at the same path inside
 # and outside its container, so tub folder mounts resolve on the host.
+# The dashboard and API listen on 127.0.0.1:7070. To reach the dashboard from
+# other machines on your network, set TUBD_BIND=0.0.0.0 (and TUBD_HOST_ADDRESS
+# to this machine's LAN address, so tub links work from there too).
 name: tubd
 services:
   tubd:
-    build: tubd
-    image: shebang-tubs/tubd:0.1.0
+    build:
+      context: tubd
+      # The agent guide (Markdown, also in the npm package) lives at the repository's top level.
+      additional_contexts:
+        guide: guide
+    image: shebang-tubs/tubd:0.35.1
     restart: unless-stopped
     environment:
       TUBD_DIR: ${TUBD_DIR:?set TUBD_DIR to an absolute path, for example TUBD_DIR=$HOME/tubs}
       TUBD_HOST_ADDRESS: ${TUBD_HOST_ADDRESS:-localhost}
       TUBD_PORT_RANGE: ${TUBD_PORT_RANGE:-20000-20999}
+      # With TUBD_BIND opened: the port other machines reach tubd's API on, for /_shebang/ through
+      # a reverse proxy of yours that reaches tubs by their host ports.
+      TUBD_HOST_API_PORT: ${TUBD_HOST_API_PORT:-}
+      # Docker project and image prefix for tubs. A second instance on the same machine needs its own, such as testtub-.
+      TUBD_PROJECT_PREFIX: ${TUBD_PROJECT_PREFIX:-}
+      # Labels tubs may not take as public addresses (default: www,mail,api,auth,dash,docs,admin,status).
+      TUBD_RESERVED_NAMES: ${TUBD_RESERVED_NAMES:-}
+      # sherlock's OIDC issuer, for sign-in with shebang accounts.
+      TUBD_SHERLOCK_ISSUER: ${TUBD_SHERLOCK_ISSUER:-}
+      # Connect Cloudflare: the OAuth client, and the relay page registered as its redirect URI.
+      TUBD_CLOUDFLARE_CLIENT_ID: ${TUBD_CLOUDFLARE_CLIENT_ID:-}
+      TUBD_OAUTH_RELAY: ${TUBD_OAUTH_RELAY:-}
+      # Shebang services (MQTT, TURN for tubs): default https://services.shebang.pro; "off" turns it off.
+      TUBD_SERVICES_URL: ${TUBD_SERVICES_URL:-}
+      # Which mesh tubs join: "hub" for shebang's mesh hub (names <tub>-<instance>.mesh.internal); empty for the tubs mesh (Tailscale).
+      TUBD_MESH: ${TUBD_MESH:-}
+      # The instance's name before you pick one in the dashboard; its address is https://<name>.<domain> (default tub; "off" never publishes it).
+      TUBD_DASHBOARD_LABEL: ${TUBD_DASHBOARD_LABEL:-}
+      # GitHub OAuth app for one-click Connect GitHub (device flow); "off" leaves connecting with a token.
+      TUBD_GITHUB_CLIENT_ID: ${TUBD_GITHUB_CLIENT_ID:-}
+      # sherlock client for the shebang tubs iOS app (default shebang's); "off" leaves phones the password.
+      TUBD_MOBILE_CLIENT_ID: ${TUBD_MOBILE_CLIENT_ID:-}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      - ${TUBD_DIR}:${TUBD_DIR}
+      # rslave: tubd sees the disks the host mounts at tubs' data/ (a disk per
+      # tub, 0.29.0). Without it tubs keep plain folders.
+      - type: bind
+        source: ${TUBD_DIR}
+        target: ${TUBD_DIR}
+        bind:
+          propagation: rslave
     ports:
-      - "127.0.0.1:${TUBD_PORT:-7070}:7070"
+      - "${TUBD_BIND:-127.0.0.1}:${TUBD_PORT:-7070}:7070"

@@ -2,10 +2,13 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { parse } from 'yaml';
 import { fixedHostPorts, lintTub, type ComposeConfig } from '../src/lint.ts';
-import { MetaError, parseMeta } from '../src/meta.ts';
-import { buildOverride } from '../src/override.ts';
+import { groupName, MetaError, parseMeta, tagList } from '../src/meta.ts';
+import { containerPort, fixedContainerNames, guessPublics, namedVolumes, plainMeta } from '../src/compose-import.ts';
+import { buildOverride, MESH_DOCKERFILE, MESH_ENTRY, meshImage } from '../src/override.ts';
 import { allocatePort, takenPorts, type InstanceState } from '../src/state.ts';
-import { mergeEnv } from '../src/store.ts';
+import { dockerBytes, mergeEnv } from '../src/store.ts';
+import { decodeFrames, encodeFrame } from '../src/terminal.ts';
+import { CgroupControl, parseLimits, parseSize, sliceName, slicePath, systemdProperties } from '../src/limits.ts';
 
 const meta = parseMeta(`
 name: notes
@@ -19,6 +22,7 @@ describe('parseMeta', () => {
     assert.deepEqual(meta, {
       name: 'notes',
       public: { service: 'app', port: 3000 },
+      publics: [{ service: 'app', port: 3000 }],
       export: { quiesce: ['app'], exclude: ['data/db'] },
       init: ['node', 'init.mjs'],
     });
@@ -27,6 +31,13 @@ describe('parseMeta', () => {
     assert.throws(() => parseMeta('name: Notes'), MetaError);
     assert.throws(() => parseMeta('name: notes\npublic: { service: app, port: 70000 }'), MetaError);
     assert.throws(() => parseMeta('name: notes\nexport: { exclude: [../x] }'), MetaError);
+    assert.throws(() => parseMeta('name: notes\npublic: [{ service: a, port: 80 }, { service: a, port: 81 }]'), /twice/);
+  });
+  it('reads several public services, the first being the main one', () => {
+    const m = parseMeta('name: duo\npublic:\n  - { service: web, port: 8080 }\n  - { service: api, port: 3000 }\n');
+    assert.deepEqual(m.publics, [{ service: 'web', port: 8080 }, { service: 'api', port: 3000 }]);
+    assert.deepEqual(m.public, { service: 'web', port: 8080 });
+    assert.deepEqual(parseMeta('name: none\n').publics, []);
   });
 });
 
@@ -46,7 +57,7 @@ describe('lintTub', () => {
     assert.deepEqual(issues, []);
   });
 
-  it('blocks named volumes and binds outside the tub', () => {
+  it('blocks volumes that would not travel and binds outside the tub', () => {
     const issues = lintTub({
       tubDir: dir,
       meta,
@@ -58,11 +69,27 @@ describe('lintTub', () => {
             { type: 'volume', source: 'pg', target: '/var/lib/postgresql/data' },
             { type: 'bind', source: '/etc/passwd', target: '/x' },
             { type: 'bind', source: '/srv/tubs/notes-other/data', target: '/y' },
+            { type: 'bind', source: '/var/run/docker.sock', target: '/var/run/docker.sock' },
           ],
         },
       }),
     });
-    assert.equal(issues.filter((i) => i.level === 'error').length, 3);
+    assert.equal(issues.filter((i) => i.level === 'error').length, 4);
+    assert.match(issues.find((i) => i.message.includes('docker.sock'))!.message, /control of every tub/);
+  });
+
+  it('lets named volumes tubd keeps in the tub through, warns on anonymous ones, and ignores the host clock', () => {
+    const issues = lintTub({
+      tubDir: dir,
+      meta,
+      takenPorts: new Map(),
+      keptVolumes: new Set(['pg']),
+      config: config({
+        app: { volumes: [{ type: 'volume', target: '/app/node_modules' }, { type: 'bind', source: '/etc/localtime', target: '/etc/localtime' }] },
+        db: { volumes: [{ type: 'volume', source: 'pg', target: '/var/lib/postgresql/data' }] },
+      }),
+    });
+    assert.deepEqual(issues, [{ level: 'warning', service: 'app', message: 'anonymous volume at /app/node_modules is not kept with the tub; name it if its data matters' }]);
   });
 
   it("blocks another tub's host port but ignores the public service's own ports", () => {
@@ -93,7 +120,7 @@ describe('lintTub', () => {
 
 describe('buildOverride', () => {
   it('renames built images per tub and replaces the public ports', () => {
-    const text = buildOverride('notes', meta, 20001, ['app']);
+    const text = buildOverride('notes', new Map([['app', { hostPort: 20001, port: 3000 }]]), ['app']);
     assert.match(text, /ports: !override/);
     // The yaml library keeps unknown tags as plain values, enough to check the shape.
     const doc = parse(text, { customTags: [{ tag: '!override', resolve: (v: string) => v }] as never }) as {
@@ -103,7 +130,199 @@ describe('buildOverride', () => {
     assert.deepEqual(doc.services.app.ports, ['20001:3000']);
   });
   it('is empty when there is nothing to override', () => {
-    assert.equal(buildOverride('x', { name: 'x', export: { quiesce: [], exclude: [] } }, undefined, []), 'services: {}\n');
+    assert.equal(buildOverride('x', new Map(), []), 'services: {}\n');
+  });
+  it('on the mesh: the main service runs in the sidecar\'s network, which takes its networks, port and edge alias', () => {
+    const edge = { network: 'tubd-abc123-edge', services: new Map([['app', { aliases: ['tub-notes'], keepDefault: false }]]) };
+    const text = buildOverride('notes', new Map([['app', { hostPort: 20001, port: 3000 }]]), [], edge, undefined, {
+      service: 'app', hostname: 'notes-sunny', loginServer: 'https://mesh.shebang.pro', stateDir: '/srv/tubs/.tubd/mesh/notes', networks: ['front', 'back'],
+    });
+    assert.doesNotMatch(text, /tskey|authkey-/i, 'no key is ever written');
+    const tags = ['!override', '!reset'].map((tag) => ({ tag, resolve: (v: string) => v, collection: undefined }));
+    const doc = parse(text.replace(/!reset \{\}/g, '"reset-map"').replace(/!reset \[\]/g, '"reset-list"'), { customTags: tags as never }) as {
+      services: Record<string, Record<string, unknown>>;
+    };
+    assert.deepEqual(doc.services.app, { network_mode: 'service:tubd-mesh', networks: 'reset-map', ports: 'reset-list' });
+    const side = doc.services['tubd-mesh']!;
+    assert.deepEqual(side.ports, ['20001:3000']);
+    assert.deepEqual(side.networks, { front: { aliases: ['app'] }, back: { aliases: ['app'] }, 'tubd-edge': { aliases: ['tub-notes'] } });
+    const env = side.environment as Record<string, string>;
+    assert.equal(env.TS_AUTHKEY, '${TUBD_MESH_AUTHKEY:-}', 'the key comes from tubd\'s environment when it joins');
+    assert.equal(env.TS_HOSTNAME, 'notes-sunny');
+    assert.equal(env.TS_EXTRA_ARGS, '--login-server=https://mesh.shebang.pro');
+    assert.equal(env.TS_ACCEPT_DNS, 'true');
+    assert.deepEqual(side.volumes, ['/srv/tubs/.tubd/mesh/notes:/var/lib/tailscale']);
+    assert.deepEqual(side.devices, ['/dev/net/tun:/dev/net/tun']);
+    // A service with no networks of its own is on `default`, where the sidecar answers to its name.
+    const plain = parse(buildOverride('n', new Map(), [], undefined, undefined, { service: 'web', hostname: 'n-x', loginServer: 'https://m', stateDir: '/s', networks: [] }).replace(/!reset \{\}/g, '1').replace(/!reset \[\]/g, '1')) as { services: Record<string, { networks?: unknown }> };
+    assert.deepEqual(plain.services['tubd-mesh']!.networks, { default: { aliases: ['web'] } });
+  });
+  it('on the mesh hub: shebang-mesh in tubd\'s own image, joined with a code from tubd\'s environment, named by its hostname', () => {
+    const text = buildOverride('notes', new Map([['app', { hostPort: 20001, port: 3000 }]]), [], undefined, undefined, {
+      service: 'app', hostname: 'notes-sunny', loginServer: 'https://services.shebang.pro', stateDir: '/srv/tubs/.tubd/mesh/notes', networks: [],
+      hub: { image: meshImage('ab12cd34ef56' + '0'.repeat(52)) },
+    });
+    const doc = parse(text.replace(/!reset \{\}/g, '1').replace(/!reset \[\]/g, '1').replace(/!override /g, '')) as { services: Record<string, Record<string, unknown>> };
+    assert.equal(doc.services.app!.network_mode, 'service:tubd-mesh');
+    const side = doc.services['tubd-mesh']!;
+    assert.match(side.image as string, /^shebang-tubs\/mesh:ab12cd34ef56-[0-9a-f]{6}$/, 'named by the client and the recipe');
+    assert.equal(side.hostname, 'notes-sunny');
+    assert.deepEqual(side.environment, { SHEBANG_MESH_CODE: '${TUBD_MESH_CODE:-}', SHEBANG_MESH_SERVER: 'https://services.shebang.pro' });
+    assert.deepEqual(side.volumes, ['/srv/tubs/.tubd/mesh/notes:/var/lib/shebang-mesh']);
+    assert.deepEqual(side.cap_add, ['NET_ADMIN', 'NET_RAW']);
+    assert.deepEqual(side.ports, ['20001:3000']);
+    assert.deepEqual(side.networks, { default: { aliases: ['app'] } });
+    assert.doesNotMatch(text, /TS_|tailscale/i);
+    // The image checks the client it downloads, and runs it in the foreground.
+    assert.match(MESH_DOCKERFILE, /sha256sum -c/);
+    assert.match(MESH_DOCKERFILE, /nftables/);
+    assert.match(MESH_DOCKERFILE, /ENTRYPOINT \["tubd-mesh-entry"\]/);
+    assert.match(MESH_DOCKERFILE, new RegExp(Buffer.from(MESH_ENTRY).toString('base64')));
+    assert.match(MESH_ENTRY, /exec shebang-mesh up --state \/var\/lib\/shebang-mesh\n$/);
+    assert.doesNotMatch(text, /tubd-mesh:\n\s+name|TUBD_MESH_LAN/, 'no shared network unless tubd has one');
+  });
+  it('on the mesh hub with tubd-mesh: the sidecar joins the host\'s shared network, which it closes to all but WireGuard', () => {
+    const text = buildOverride('notes', new Map(), [], { network: 'tubd-edge-x', services: new Map([['app', { aliases: ['notes'], keepDefault: true }]]) }, undefined, {
+      service: 'app', hostname: 'notes-sunny', loginServer: 'https://services.shebang.pro', stateDir: '/s', networks: [],
+      hub: { image: 'shebang-tubs/mesh:x', lan: { network: 'tubd-mesh', subnet: '192.168.144.0/20' } },
+    });
+    const doc = parse(text.replace(/!reset \{\}/g, '1').replace(/!reset \[\]/g, '1')) as { services: Record<string, Record<string, any>>; networks: Record<string, unknown> };
+    const side = doc.services['tubd-mesh']!;
+    assert.equal(side.environment.TUBD_MESH_LAN, '192.168.144.0/20');
+    assert.deepEqual(side.networks, { default: { aliases: ['app'] }, 'tubd-edge': { aliases: ['notes'] }, 'tubd-mesh': { gw_priority: -1 } }, 'no aliases there (the tubs\' names stay on their own networks), and never the way out');
+    assert.deepEqual(doc.networks, { 'tubd-edge': { name: 'tubd-edge-x', external: true }, 'tubd-mesh': { name: 'tubd-mesh', external: true } });
+    // Only WireGuard's four message types get in on it; everything else from there is dropped, forwarded or not.
+    assert.match(MESH_ENTRY, /iifname "\$dev" meta l4proto udp @th,64,32 \{ 0x01000000, 0x02000000, 0x03000000, 0x04000000 \} accept\n\t\tiifname "\$dev" drop/);
+    assert.match(MESH_ENTRY, /hook forward priority -300; policy accept;\n\t\tiifname "\$dev" drop/);
+  });
+});
+
+describe('plain compose projects', () => {
+  const compose = parse(`
+services:
+  db:
+    image: postgres:16
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+  web:
+    image: ghcr.io/example/app
+    container_name: app
+    ports: ["127.0.0.1:8080:3000/tcp", "9229:9229/udp"]
+  admin:
+    image: adminer
+    ports: [{ target: 8080, published: 8081 }]
+  worker:
+    image: worker
+volumes:
+  pgdata:
+  cache: {}
+  nfs: { driver_opts: { type: nfs } }
+  shared: { external: true }
+`);
+
+  it('finds the web apps from their ports, skipping databases and UDP', () => {
+    assert.deepEqual(guessPublics(compose), [{ service: 'web', port: 3000 }, { service: 'admin', port: 8080 }]);
+    assert.deepEqual([containerPort('80'), containerPort(3000), containerPort('8000-8010:8000-8010'), containerPort('${P}:80'), containerPort('${P:-1}'), containerPort('53:53/udp')], [80, 3000, undefined, 80, undefined, undefined]);
+  });
+
+  it('keeps plain named volumes in the tub, not ones with a driver or external', () => {
+    assert.deepEqual(namedVolumes(compose), ['pgdata', 'cache']);
+    assert.deepEqual(fixedContainerNames(compose), [{ service: 'web', name: 'app' }]);
+  });
+
+  it('writes a tub.yaml that parses, private when nothing looks like a web app', () => {
+    assert.deepEqual(parseMeta(plainMeta('shop', [{ service: 'web', port: 3000 }])).publics, [{ service: 'web', port: 3000 }]);
+    assert.equal(parseMeta(plainMeta('shop', [{ service: 'web', port: 3000 }, { service: 'admin', port: 8080 }])).public?.service, 'web');
+    const priv = plainMeta('shop', []);
+    assert.equal(parseMeta(priv).public, undefined);
+    assert.match(priv, /# public: \{ service/);
+  });
+
+  it('keeps named volumes in the tub folder through the override', () => {
+    const out = parse(buildOverride('shop', new Map(), [], undefined, undefined, undefined, [{ name: 'pgdata', device: '/srv/tubs/shop/data/volumes/pgdata' }])) as { services: unknown; volumes: Record<string, unknown> };
+    assert.deepEqual(out.volumes.pgdata, { driver: 'local', driver_opts: { type: 'none', o: 'bind', device: '/srv/tubs/shop/data/volumes/pgdata' } });
+    assert.deepEqual(out.services, {});
+  });
+});
+
+describe('limits', () => {
+  it('reads sizes and checks what was asked for', () => {
+    assert.deepEqual([parseSize('512M', 'm'), parseSize('1.5g', 'm'), parseSize('256MiB', 'm'), parseSize(1024, 'm'), parseSize('', 'm')], [536870912, 1610612736, 268435456, 1024, undefined]);
+    assert.throws(() => parseSize('lots', 'memory'), /a size/);
+    assert.deepEqual(parseLimits({ mode: 'off', cpus: 2 }, 8), { mode: 'off' });
+    assert.deepEqual(parseLimits({ mode: 'fair' }, 8), { mode: 'fair', priority: 'normal' });
+    assert.deepEqual(parseLimits({ mode: 'capped', cpus: '1.5', memory: '1G', memoryHigh: '768M', memoryLow: '256M', pids: 200 }, 8), { mode: 'capped', cpus: 1.5, memory: 1073741824, memoryHigh: 805306368, memoryLow: 268435456, pids: 200 });
+    assert.throws(() => parseLimits({ mode: 'capped' }, 8), /at least one cap/);
+    assert.throws(() => parseLimits({ mode: 'capped', cpus: 9 }, 8), /this machine has 8/);
+    assert.throws(() => parseLimits({ mode: 'capped', memory: '16M' }, 8), /at least 32M/);
+    assert.throws(() => parseLimits({ mode: 'capped', memory: '512M', memoryHigh: '1G' }, 8), /must not be above/);
+    assert.throws(() => parseLimits({ mode: 'fair', priority: 'urgent' }, 8), /low, normal or high/);
+    assert.throws(() => parseLimits({ mode: 'max' }, 8), /off, fair or capped/);
+  });
+
+  it('names each tub\'s slice under its instance, escaping systemd\'s nesting dash', () => {
+    const s = sliceName('testtub-', 'chiambucket-archive');
+    assert.equal(s, 'tubs-testtub-chiambucket\\x2darchive.slice');
+    assert.equal(slicePath(s), 'tubs.slice/tubs-testtub.slice/tubs-testtub-chiambucket\\x2darchive.slice');
+    assert.equal(sliceName('tub-', 'notes'), 'tubs-tub-notes.slice');
+  });
+
+  it('sets every property each time, so switching modes leaves no old cap behind', () => {
+    assert.deepEqual(systemdProperties({ mode: 'off' }), ['CPUWeight=', 'IOWeight=', 'CPUQuota=', 'MemoryMax=infinity', 'MemoryHigh=infinity', 'MemoryLow=0', 'TasksMax=infinity']);
+    assert.deepEqual(systemdProperties({ mode: 'fair', priority: 'high' }).slice(0, 3), ['CPUWeight=200', 'IOWeight=200', 'CPUQuota=']);
+    assert.deepEqual(systemdProperties({ mode: 'capped', cpus: 1.5, memory: 536870912, pids: 100 }), ['CPUWeight=', 'IOWeight=', 'CPUQuota=150%', 'MemoryMax=536870912', 'MemoryHigh=infinity', 'MemoryLow=0', 'TasksMax=100']);
+  });
+
+  it('is available only with the systemd cgroup driver on cgroup v2', async () => {
+    const ask = (answer: string) => new CgroupControl({ runner: async () => answer }).supported();
+    assert.deepEqual(await ask('systemd 2\n'), { ok: true });
+    assert.match((await ask('cgroupfs 2\n')).reason ?? '', /systemd cgroup driver/);
+    assert.match((await ask('systemd 1\n')).reason ?? '', /cgroup v2/);
+  });
+
+  it('puts every service and the mesh sidecar in the tub\'s slice', () => {
+    const out = parse(buildOverride('notes', new Map(), [], undefined, undefined, undefined, [], { slice: 'tubs-tub-notes.slice', services: ['web', 'db'] })) as { services: Record<string, { cgroup_parent: string }> };
+    assert.deepEqual(Object.fromEntries(Object.entries(out.services).map(([k, v]) => [k, v.cgroup_parent])), { web: 'tubs-tub-notes.slice', db: 'tubs-tub-notes.slice' });
+  });
+});
+
+describe('docker sizes', () => {
+  it('reads docker stats and system df sizes', () => {
+    assert.deepEqual(['12.5MiB / 7.6GiB', '1.2GB', '512kB', '0B', '3.4GiB', 'garbage'].map(dockerBytes), [13107200, 1.2e9, 512000, 0, 3650722202, 0]);
+  });
+});
+
+describe('WebSocket frames', () => {
+  it('round-trips short, 16-bit and 64-bit lengths, masked or not, and waits for a frame that has not all arrived', () => {
+    for (const n of [0, 5, 125, 126, 300, 70_000]) {
+      const body = Buffer.alloc(n, 7);
+      for (const mask of [false, true]) {
+        const f = encodeFrame(0x2, body, mask);
+        const part = f.subarray(0, Math.min(3, f.length - 1));
+        const { frames, rest } = decodeFrames(Buffer.concat([f, part]));
+        assert.equal(frames.length, 1);
+        assert.deepEqual([frames[0]!.opcode, frames[0]!.fin, frames[0]!.payload.equals(body)], [2, true, true]);
+        assert.equal(rest.length, part.length);
+      }
+    }
+  });
+  it('refuses a frame over a megabyte', () => {
+    const big = Buffer.alloc(10);
+    big[0] = 0x82;
+    big[1] = 127;
+    big.writeBigUInt64BE(BigInt(2 * 1024 * 1024), 2);
+    assert.throws(() => decodeFrames(big), /too large/);
+  });
+});
+
+describe('tags and groups', () => {
+  it('normalizes tags and group names, and keeps tubs core for core tubs', () => {
+    assert.deepEqual(tagList(['Core', 'media', 'core']), ['core', 'media']);
+    assert.throws(() => tagList(['has space']), MetaError);
+    assert.equal(groupName('  Media   stack '), 'Media stack');
+    assert.equal(groupName(''), undefined);
+    assert.throws(() => groupName('Tubs core'), /tag the tub core/);
+    assert.deepEqual(parseMeta('name: shop\ntags: [core]\ngroup: infra\n').tags, ['core']);
   });
 });
 
@@ -131,5 +350,54 @@ describe('mergeEnv', () => {
     assert.equal(mergeEnv('A=1\nB=2\n', 'A=9\nC=3\n'), 'A=1\nB=2\nC=3\n');
     assert.equal(mergeEnv('A=1', 'A=2'), 'A=1\n');
     assert.equal(mergeEnv('', 'X=1\n'), 'X=1\n');
+  });
+});
+
+describe('state from before per-service addresses', () => {
+  it('reads aliases as more addresses of the main service', async () => {
+    const { mkdtemp, writeFile } = await import('node:fs/promises');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const { StateFile, addressesOf } = await import('../src/state.ts');
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-state-'));
+    await writeFile(path.join(dir, 'state.json'), JSON.stringify({ tubs: { a: { port: 20000, fixedPorts: [], createdAt: '', domain: 'a.example.com', aliases: ['b.example.com'] } } }));
+    const rec = (await new StateFile(dir).read()).tubs.a!;
+    assert.equal(rec.aliases, undefined);
+    assert.deepEqual(addressesOf(rec, 'web'), [
+      { host: 'a.example.com', service: 'web' },
+      { host: 'b.example.com', service: 'web' },
+    ]);
+  });
+});
+
+describe('project prefix', () => {
+  it('names a tub\'s images with the prefix, and refuses a bad one', async () => {
+    const { builtImageName, setProjectPrefix } = await import('../src/override.ts');
+    assert.equal(builtImageName('notes', 'app'), 'tub-notes-app');
+    setProjectPrefix('testtub-');
+    assert.equal(builtImageName('notes', 'app'), 'testtub-notes-app');
+    assert.throws(() => setProjectPrefix('Test'), /TUBD_PROJECT_PREFIX/);
+    setProjectPrefix('tub-');
+  });
+});
+
+describe('Shebang services agreement', () => {
+  it('a new instance has not answered; one set up before the question counts as agreed; an answer is kept', async () => {
+    const { mkdtemp, rm } = await import('node:fs/promises');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const { ServicesConsent } = await import('../src/consent.ts');
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-consent-'));
+    const fresh = new ServicesConsent(dir);
+    await fresh.init(false);
+    assert.deepEqual([fresh.choice, fresh.agreed], [undefined, false]);
+    const old = new ServicesConsent(dir);
+    await old.init(true);
+    assert.equal(old.agreed, true);
+    await old.set(false);
+    const again = new ServicesConsent(dir);
+    await again.init(true);
+    assert.deepEqual([again.choice, again.agreed], [false, false], 'a saved answer wins over the default for older instances');
+    await rm(dir, { recursive: true, force: true });
   });
 });

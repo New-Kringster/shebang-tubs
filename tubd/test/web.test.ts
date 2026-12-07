@@ -1,0 +1,46 @@
+// The dashboard's files: a beta build serves the beta marks under the usual names.
+import assert from 'node:assert/strict';
+import type { ServerResponse } from 'node:http';
+import path from 'node:path';
+import { describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { isBeta, WebAssets } from '../src/web.ts';
+
+const WEB = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'web');
+
+/** What serve() wrote, without a server. */
+function body(web: WebAssets, p: string): string {
+  let out = '';
+  const res = { writeHead: () => res, end: (b: Buffer) => void (out = b.toString('utf8')) } as unknown as ServerResponse;
+  assert.ok(web.serve(p, res), `${p} is served`);
+  return out;
+}
+
+describe('beta builds', () => {
+  it('tells a prerelease version from a release', () => {
+    assert.equal(isBeta('0.25.0-beta.1'), true);
+    assert.equal(isBeta('1.0.0-rc.2'), true);
+    assert.equal(isBeta('0.24.1'), false);
+  });
+
+  it('serve the blue marks under the usual names and tag the page; releases do not', async () => {
+    const release = await WebAssets.load(WEB);
+    const beta = await WebAssets.load(WEB, { beta: true });
+    assert.equal(body(beta, '/favicon.svg'), body(release, '/favicon-beta.svg'));
+    assert.equal(body(beta, '/brands/sailor-hat.svg'), body(release, '/brands/sailor-hat-beta.svg'));
+    assert.notEqual(body(release, '/favicon.svg'), body(release, '/favicon-beta.svg'));
+    assert.match(body(beta, '/'), /<html lang="en" data-channel="beta">/);
+    assert.doesNotMatch(body(release, '/'), /data-channel/);
+  });
+});
+
+describe('the dashboard\'s policy', () => {
+  it('frames only itself and sherlock\'s embedded sign-in', async () => {
+    let headers: Record<string, string> = {};
+    const res = { writeHead: (_: number, h: Record<string, string>) => ((headers = h), res), end: () => undefined } as unknown as ServerResponse;
+    (await WebAssets.load(WEB, { frameSrc: ['https://dash.shebang.pro/embed/signin'] })).serve('/', res);
+    assert.match(headers['content-security-policy'] ?? '', /frame-src 'self' https:\/\/dash\.shebang\.pro$/);
+    (await WebAssets.load(WEB)).serve('/', res);
+    assert.doesNotMatch(headers['content-security-policy'] ?? '', /frame-src/);
+  });
+});

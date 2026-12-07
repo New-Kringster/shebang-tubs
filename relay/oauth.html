@@ -1,0 +1,58 @@
+<!doctype html>
+<!--
+  Connect Cloudflare relay for shebang tubs.
+
+  Cloudflare only redirects to URLs registered on the OAuth client, but every
+  tubd dashboard lives at its own LAN address. tubd puts that address in the
+  OAuth `state` (<nonce>.<base64url origin>); this page sends the browser on
+  to it with the code in the URL fragment, which never reaches a server log.
+  The code is worthless without tubd's PKCE verifier.
+
+  It only forwards to addresses that look like a home network (localhost,
+  private IPv4 ranges, Tailscale's 100.64.0.0/10, and .local, .lan, .home.arpa,
+  .internal or .ts.net names), so it can't be used to bounce people to an
+  arbitrary site. Hosted once, at the URL registered as the client's
+  redirect URI (DEFAULT_OAUTH_RELAY in tubd/src/cloudflare-connect.ts).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Connecting Cloudflare</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; background: #000; color: #eee; display: grid; place-items: center; min-height: 100vh; margin: 0; }
+  main { max-width: 32rem; padding: 2rem; }
+  code { background: #222; padding: 0 .3em; border-radius: 4px; }
+</style>
+</head>
+<body>
+<main><p id="msg">Taking you back to your dashboard…</p></main>
+<script>
+(() => {
+  const msg = (t) => (document.getElementById('msg').textContent = t);
+  const q = new URLSearchParams(location.search);
+  const state = q.get('state') || '';
+  let target;
+  try {
+    const raw = state.split('.')[1] || '';
+    target = new URL(atob(raw.replace(/-/g, '+').replace(/_/g, '/')));
+  } catch {
+    return msg('This link is missing the dashboard address. Start again from your tubs dashboard.');
+  }
+  const origin = target.origin;
+  const host = target.hostname;
+  const ip = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(host);
+  const homeIp = ip && (ip[1] === '10' || ip[1] === '127' || (ip[1] === '192' && ip[2] === '168') ||
+    (ip[1] === '172' && +ip[2] >= 16 && +ip[2] <= 31) || (ip[1] === '100' && +ip[2] >= 64 && +ip[2] <= 127));
+  const homeName = host === 'localhost' || !host.includes('.') || /\.(local|lan|home\.arpa|internal|ts\.net)$/.test(host);
+  if (!/^https?:$/.test(target.protocol) || !(homeIp || homeName)) {
+    return msg('This page only returns to dashboards on a home network, and ' + (origin === 'null' ? target.protocol : origin) + ' is not one.');
+  }
+  const out = new URLSearchParams();
+  for (const k of ['code', 'state', 'error', 'error_description']) if (q.has(k)) out.set(k, q.get(k));
+  location.replace(origin + '/#/connect/cloudflare?' + out);
+})();
+</script>
+</body>
+</html>

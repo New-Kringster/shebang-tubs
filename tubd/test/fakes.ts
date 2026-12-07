@@ -1,0 +1,505 @@
+// Stand-ins for the Cloudflare API, sign-in providers and docker, shared by tests and manual checks.
+import { createHash } from 'node:crypto';
+
+interface Rec { id: string; type: string; name: string; content: string; comment?: string; proxied?: boolean }
+
+/** A request body as an object, whether it was sent as JSON or as a form. */
+function bodyOf(init?: RequestInit): any {
+  if (!init?.body) return undefined;
+  if (init.body instanceof URLSearchParams) return Object.fromEntries(init.body);
+  return JSON.parse(String(init.body));
+}
+
+/**
+ * Just enough of the Cloudflare API, for one account and the zone example.com,
+ * and of its OAuth server: `consent(url)` plays the owner approving on the
+ * consent page and returns the code.
+ */
+export function fakeCloudflare(goodToken: string) {
+  const s = {
+    tokens: new Set([goodToken]),
+    /** code -> PKCE challenge */
+    codes: new Map<string, string>(),
+    /** The refresh token that works now; earlier ones are spent. */
+    refresh: '',
+    revoked: [] as string[],
+    expiresIn: 3600,
+    refreshes: 0,
+    /** Tokens that may not read zones (as a login certificate's might not). */
+    noZoneRead: new Set<string>(),
+    tunnels: new Map<string, { name: string; deleted: boolean }>(),
+    ingress: new Map<string, { hostname?: string; service: string }[]>(),
+    records: [
+      { id: 'r-dash', type: 'A', name: 'dash.example.com', content: '192.0.2.1' },
+      { id: 'r-old', type: 'CNAME', name: 'old.example.com', content: 'elsewhere.example.net' },
+    ] as Rec[],
+    seq: 0,
+  };
+  const ok = (result: unknown) => new Response(JSON.stringify({ success: true, errors: [], result }), { status: 200 });
+  const fail = (status: number, message: string) =>
+    new Response(JSON.stringify({ success: false, errors: [{ code: 9999, message }] }), { status });
+  const grant = () => {
+    const n = ++s.seq;
+    s.tokens.add(`at-${n}`);
+    s.refresh = `rt-${n}`;
+    return new Response(JSON.stringify({ access_token: `at-${n}`, refresh_token: s.refresh, expires_in: s.expiresIn, token_type: 'bearer' }), { status: 200 });
+  };
+  const consent = (authorizeUrl: string) => {
+    const code = `code-${++s.seq}`;
+    s.codes.set(code, new URL(authorizeUrl).searchParams.get('code_challenge') ?? '');
+    return code;
+  };
+  const fetchFn = async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const method = init?.method ?? 'GET';
+    const body = bodyOf(init);
+    if (url.host === 'dash.cloudflare.com') {
+      if (url.pathname === '/oauth2/revoke') return (s.revoked.push(body.token), new Response('', { status: 200 }));
+      if (url.pathname !== '/oauth2/token') return fail(404, 'no route');
+      const bad = (e: string) => new Response(JSON.stringify({ error: e, error_description: e }), { status: 400 });
+      if (body.grant_type === 'authorization_code') {
+        const challenge = s.codes.get(body.code);
+        s.codes.delete(body.code);
+        if (challenge === undefined) return bad('invalid_grant');
+        if (createHash('sha256').update(body.code_verifier ?? '').digest('base64url') !== challenge) return bad('invalid_grant: PKCE');
+        return grant();
+      }
+      if (body.grant_type === 'refresh_token') {
+        if (body.refresh_token !== s.refresh) return bad('invalid_grant: refresh token reused');
+        s.refreshes++;
+        return grant();
+      }
+      return bad('unsupported_grant_type');
+    }
+    const auth = (init?.headers as Record<string, string>).authorization?.replace(/^Bearer /, '') ?? '';
+    if (!s.tokens.has(auth)) return fail(403, 'Authentication error');
+    const p = url.pathname.replace('/client/v4', '');
+    let m: RegExpExecArray | null;
+    const ZONES = [{ id: 'zone1', name: 'example.com', account: { id: 'acct1' } }, { id: 'zone2', name: 'example.org', account: { id: 'acct1' } }];
+    const zoneName = (id: string) => ZONES.find((z) => z.id === id)?.name ?? '';
+    if ((m = /^\/zones\/(zone[12])$/.exec(p)) && method === 'GET') {
+      return s.noZoneRead.has(auth) ? fail(403, 'Unauthorized to access requested resource') : ok(ZONES.find((z) => z.id === m![1]));
+    }
+    if (p === '/zones' && method === 'GET') {
+      const zones = ZONES;
+      const name = url.searchParams.get('name');
+      return ok(name ? zones.filter((z) => z.name === name) : zones);
+    }
+    if (p === '/accounts/acct1/cfd_tunnel' && method === 'POST') {
+      const id = `tun-${++s.seq}`;
+      s.tunnels.set(id, { name: body.name, deleted: false });
+      return ok({ id, name: body.name, token: `run-token-${id}` });
+    }
+    if (p === '/accounts/acct1/cfd_tunnel' && method === 'GET') {
+      return ok([...s.tunnels].filter(([, t]) => !t.deleted && t.name === url.searchParams.get('name')).map(([id, t]) => ({ id, name: t.name })));
+    }
+    if ((m = /^\/accounts\/acct1\/cfd_tunnel\/([^/]+)(\/token|\/configurations|\/connections)?$/.exec(p))) {
+      const t = s.tunnels.get(m[1]);
+      if (!t || t.deleted) return fail(404, 'tunnel not found');
+      if (m[2] === '/token') return ok(`run-token-${m[1]}`);
+      if (m[2] === '/configurations' && method === 'PUT') return (s.ingress.set(m[1], body.config.ingress), ok({}));
+      if (m[2] === '/connections' && method === 'DELETE') return ok(null);
+      if (!m[2] && method === 'DELETE') return (t.deleted = true, ok({ id: m[1] }));
+      if (!m[2] && method === 'GET') return ok({ id: m[1], status: 'healthy', connections: [{ colo_name: 'sin07', opened_at: '2026-11-24T01:00:00Z' }, { colo_name: 'sin12' }] });
+    }
+    if ((m = /^\/zones\/(zone[12])\/dns_records$/.exec(p)) && method === 'GET') {
+      const name = url.searchParams.get('name');
+      const zn = zoneName(m[1]);
+      const inZone = (n: string) => n === zn || n.endsWith(`.${zn}`);
+      return ok(s.records.filter((r) => inZone(r.name) && (!name || r.name === name)).map((r) => ({ ...r, zone_name: zn })));
+    }
+    if ((m = /^\/zones\/(zone[12])\/dns_records$/.exec(p)) && method === 'POST') {
+      const zn = zoneName(m[1]);
+      if (body.name !== zn && !String(body.name).endsWith(`.${zn}`)) return fail(400, `${body.name} is not in ${zn}`);
+      const r = { id: `r-${++s.seq}`, ...body } as Rec;
+      s.records.push(r);
+      return ok(r);
+    }
+    if ((m = /^\/zones\/zone[12]\/dns_records\/([^/]+)$/.exec(p)) && method === 'DELETE') {
+      s.records = s.records.filter((r) => r.id !== m![1]);
+      return ok({ id: m[1] });
+    }
+    return fail(404, `no route ${method} ${p}`);
+  };
+  return { s, fetchFn, consent };
+}
+
+/** A login certificate as Cloudflare's store hands it over. */
+export const originCertPem = (apiToken: string) =>
+  `-----BEGIN ARGO TUNNEL TOKEN-----\n${Buffer.from(JSON.stringify({ zoneID: 'zone1', accountID: 'acct1', apiToken })).toString('base64')}\n-----END ARGO TUNNEL TOKEN-----\n`;
+
+/**
+ * login.cloudflareaccess.org: 404 for a key until `authorize(key, pem)`, then
+ * the certificate, once.
+ */
+export function fakeLoginStore() {
+  const s = { ready: new Map<string, string>(), polls: 0 };
+  const fetchFn = async (input: string | URL | Request) => {
+    s.polls++;
+    const key = new URL(String(input)).pathname.slice(1);
+    const pem = s.ready.get(key);
+    if (!pem) return new Response('not found', { status: 404 });
+    s.ready.delete(key);
+    return new Response(pem, { status: 200 });
+  };
+  /** Plays the owner clicking Authorize on the link. */
+  const authorize = (loginUrl: string, pem: string) => {
+    const cb = new URL(loginUrl).searchParams.get('callback')!;
+    s.ready.set(new URL(cb).pathname.slice(1), pem);
+  };
+  return { s, fetchFn, authorize };
+}
+
+export function fakeDocker() {
+  const calls: { args: string[]; env?: Record<string, string> }[] = [];
+  const containers = new Map<string, string>(); // name -> image
+  const networks = new Set<string>();
+  const docker = async (args: string[], env?: Record<string, string>) => {
+    calls.push({ args, env });
+    const [cmd] = args;
+    if (cmd === 'network' && args[1] === 'inspect') {
+      if (!networks.has(args[2])) throw new Error('no such network');
+      return '[]';
+    }
+    if (cmd === 'network' && args[1] === 'create') return (networks.add(args.at(-1)!), 'id');
+    if (cmd === 'network' && args[1] === 'rm') return (networks.delete(args[2]), '');
+    if (cmd === 'inspect') {
+      const image = containers.get(args.at(-1)!);
+      if (!image) throw new Error('no such container');
+      return args[2].includes('Running') ? `true ${image}` : 'running';
+    }
+    if (cmd === 'run') {
+      // cloudflared: the image follows `-e TUNNEL_TOKEN`; frpc: it follows the mounted folder.
+      const image = args.includes('TUNNEL_TOKEN') ? args[args.indexOf('TUNNEL_TOKEN') + 1] : args[args.indexOf('-v') + 2];
+      return (containers.set(args[args.indexOf('--name') + 1], image), 'cid');
+    }
+    if (cmd === 'rm') return (containers.delete(args.at(-1)!), '');
+    return '';
+  };
+  return { calls, containers, networks, docker };
+}
+
+export const PK = `pk_test_${Buffer.from('happy-cat-12.clerk.accounts.dev$').toString('base64')}`;
+export const SK = 'sk_test_secret';
+export const AUTH0 = { domain: 'tenant.us.auth0.com', clientId: 'm2m-id', clientSecret: 'm2m-secret' };
+
+/** An unsigned JWT with this payload; tubd only reads the audience. */
+export const jwt = (payload: unknown) => `e30.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.sig`;
+/** The token Connect Auth0 gets once the owner approves. */
+export const AUTH0_USER_TOKEN = jwt({ aud: [`https://${AUTH0.domain}/api/v2/`, 'https://auth0.auth0.com/userinfo'] });
+
+/**
+ * sherlock's client registration, Clerk's users and keyless endpoints, and
+ * enough of Auth0, including the device flow of Connect Auth0: set
+ * `s.approved` to play the owner approving.
+ */
+export function fakeAuthApis() {
+  const s = {
+    clerkApps: [] as { sk: string; claimed: boolean }[],
+    approved: false,
+    deviceScope: '',
+    grants: [] as { client_id: string; audience: string; scope: string[] }[],
+    sherlockClients: [] as { client_id: string; redirect_uris: string[]; token_endpoint_auth_method: string }[],
+    auth0Clients: new Map<string, Record<string, unknown>>(),
+    enabled: [] as { conn: string; client: string }[],
+    seq: 0,
+  };
+  const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const fetchFn = async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const method = init?.method ?? 'GET';
+    const auth = (init?.headers as Record<string, string> | undefined)?.authorization;
+    const body = bodyOf(init);
+    if (url.host === 'auth.shebang.pro' && url.pathname === '/auth/v1/oauth/clients/register' && method === 'POST') {
+      if (body.redirect_uris.some((r: string) => r.startsWith('http://') && !r.startsWith('http://localhost'))) return json(400, { error: 'invalid_redirect_uri' });
+      const c = { client_id: `sh-${++s.seq}`, client_secret: `sh-secret-${s.seq}`, ...body };
+      s.sherlockClients.push(c);
+      return json(201, c);
+    }
+    if (url.host === 'api.clerk.com' && url.pathname === '/v1/accountless_applications' && method === 'POST') {
+      const n = ++s.seq;
+      const app = { sk: `sk_test_app${n}`, claimed: false };
+      s.clerkApps.push(app);
+      return json(201, {
+        object: 'accountless_application',
+        publishable_key: `pk_test_${Buffer.from(`app-${n}.clerk.accounts.dev$`).toString('base64')}`,
+        secret_key: app.sk,
+        claim_url: `https://dashboard.clerk.com/apps/claim?token=claim-${n}`,
+        api_keys_url: `https://dashboard.clerk.com/apps/app_${n}/instances/ins_${n}/api-keys`,
+      });
+    }
+    if (url.host === 'api.clerk.com' && url.pathname === '/v1/accountless_applications/complete') {
+      const app = s.clerkApps.find((a) => `Bearer ${a.sk}` === auth);
+      if (!app) return json(401, { errors: [{ message: 'Unauthorized' }] });
+      return app.claimed ? json(200, { publishable_key: 'pk' }) : json(404, { errors: [{ message: 'not claimed' }] });
+    }
+    if (url.host === 'auth0.auth0.com' && url.pathname === '/oauth/device/code') {
+      s.deviceScope = body.scope;
+      return json(200, { device_code: 'dev-1', user_code: 'ABCD-EFGH', verification_uri_complete: 'https://auth0.auth0.com/activate?user_code=ABCD-EFGH', expires_in: 900, interval: 0 });
+    }
+    if (url.host === 'auth0.auth0.com' && url.pathname === '/oauth/token') {
+      if (body.device_code !== 'dev-1') return json(403, { error: 'invalid_grant' });
+      return s.approved ? json(200, { access_token: AUTH0_USER_TOKEN }) : json(403, { error: 'authorization_pending' });
+    }
+    if (url.host === 'api.clerk.com' && url.pathname === '/v1/users') {
+      return auth === `Bearer ${SK}` ? json(200, []) : json(401, { errors: [{ message: 'Unauthorized', long_message: 'The provided secret key is invalid' }] });
+    }
+    if (url.host === AUTH0.domain) {
+      if (url.pathname === '/oauth/token') {
+        const made = s.auth0Clients.get(body.client_id);
+        const granted = made && made.client_secret === body.client_secret && s.grants.some((g) => g.client_id === body.client_id);
+        return (body.client_id === AUTH0.clientId && body.client_secret === AUTH0.clientSecret) || granted
+          ? json(200, { access_token: 'mgmt-token' })
+          : json(401, { error: 'access_denied', error_description: 'Unauthorized' });
+      }
+      if (auth !== 'Bearer mgmt-token' && auth !== `Bearer ${AUTH0_USER_TOKEN}`) return json(401, { message: 'bad token' });
+      const p = url.pathname.replace('/api/v2', '');
+      let m: RegExpExecArray | null;
+      if (p === '/clients' && method === 'GET') return json(200, [...s.auth0Clients.values()]);
+      if (p === '/clients' && method === 'POST') {
+        const c = { client_id: `a0-${++s.seq}`, client_secret: `a0-secret-${s.seq}`, ...body };
+        s.auth0Clients.set(c.client_id, c);
+        return json(201, c);
+      }
+      if ((m = /^\/clients\/([^/]+)$/.exec(p))) {
+        const c = s.auth0Clients.get(m[1]);
+        if (!c) return json(404, { message: 'not found' });
+        if (method === 'GET') return json(200, c);
+        if (method === 'PATCH') return (Object.assign(c, body), json(200, c));
+        if (method === 'DELETE') return (s.auth0Clients.delete(m[1]), new Response(null, { status: 204 }));
+      }
+      if (p === '/client-grants' && method === 'POST') return (s.grants.push(body), json(201, { id: `cg-${++s.seq}`, ...body }));
+      if (p === '/connections' && method === 'GET') return json(200, [{ id: 'con-db' }, { id: 'con-google' }]);
+      if ((m = /^\/connections\/([^/]+)\/clients$/.exec(p)) && method === 'PATCH') {
+        for (const x of body) s.enabled.push({ conn: m[1], client: x.client_id });
+        return new Response(null, { status: 204 });
+      }
+    }
+    return json(404, { message: `no route ${method} ${url}` });
+  };
+  return { s, fetchFn };
+}
+
+/**
+ * sherlock as an OpenID provider: discovery, open client registration
+ * (https or localhost redirects only), PKCE token exchange and userinfo.
+ * `consent(url, who)` plays a person approving and returns the redirect
+ * back to the dashboard.
+ */
+export function fakeSherlockOidc() {
+  const ISS = 'https://auth.shebang.pro/auth/v1';
+  const s = {
+    clients: [] as { client_id: string; redirect_uris: string[]; token_endpoint_auth_method: string }[],
+    codes: new Map<string, { client: string; redirect: string; challenge: string; who: { sub: string; email: string } }>(),
+    tokens: new Map<string, { sub: string; email: string }>(),
+    seq: 0,
+  };
+  const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const fetchFn = async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const p = url.pathname.replace('/auth/v1', '');
+    const body = bodyOf(init);
+    if (p === '/.well-known/openid-configuration') {
+      return json(200, {
+        issuer: ISS,
+        authorization_endpoint: `${ISS}/oauth/authorize`,
+        token_endpoint: `${ISS}/oauth/token`,
+        userinfo_endpoint: `${ISS}/oauth/userinfo`,
+        registration_endpoint: `${ISS}/oauth/clients/register`,
+      });
+    }
+    if (p === '/oauth/clients/register') {
+      if (body.redirect_uris.some((r: string) => !/^https:|^http:\/\/(localhost|127\.0\.0\.1)[:/]/.test(r))) return json(400, { error: 'invalid_redirect_uri' });
+      const c = { client_id: `owner-client-${++s.seq}`, ...body };
+      s.clients.push(c);
+      return json(201, c);
+    }
+    if (p === '/oauth/token') {
+      const c = s.codes.get(body.code);
+      s.codes.delete(body.code);
+      if (!c || c.client !== body.client_id || c.redirect !== body.redirect_uri) return json(400, { error: 'invalid_grant' });
+      if (createHash('sha256').update(body.code_verifier ?? '').digest('base64url') !== c.challenge) return json(400, { error: 'invalid_grant', error_description: 'PKCE' });
+      const t = `sh-at-${++s.seq}`;
+      s.tokens.set(t, c.who);
+      return json(200, { access_token: t, token_type: 'bearer' });
+    }
+    if (p === '/oauth/userinfo') {
+      const who = s.tokens.get(((init?.headers as Record<string, string>)?.authorization ?? '').replace('Bearer ', ''));
+      return who ? json(200, who) : json(401, { error: 'invalid_token' });
+    }
+    return json(404, { error: `no route ${p}` });
+  };
+  /** The person approves; returns where sherlock sends the browser. */
+  const consent = (authorizeUrl: string, who: { sub: string; email: string }) => {
+    const q = new URL(authorizeUrl).searchParams;
+    const client = s.clients.find((c) => c.client_id === q.get('client_id'));
+    if (!client?.redirect_uris.includes(q.get('redirect_uri') ?? '')) throw new Error('redirect_uri not registered');
+    const code = `code-${++s.seq}`;
+    s.codes.set(code, { client: client.client_id, redirect: q.get('redirect_uri')!, challenge: q.get('code_challenge')!, who });
+    return `${q.get('redirect_uri')}?code=${code}&state=${q.get('state')}`;
+  };
+  return { s, fetchFn, consent };
+}
+
+/**
+ * Just enough of shebang services (services.shebang.pro): the connect flow
+ * with PKCE (`consent(url)` plays the owner allowing it and returns where
+ * the browser goes back to), account keys, and apps with keys and MQTT logins.
+ */
+export function fakeShebangServices() {
+  const s = {
+    codes: new Map<string, string>(),
+    keys: new Set<string>(),
+    revoked: [] as string[],
+    apps: new Map<string, { id: string; key: string; mqtt: { username: string; password: string } }>(),
+    deleted: [] as string[],
+    tier: 'free',
+    /** The account's access: public until an access code (accessCode) lets it in. */
+    access: 'beta',
+    accessCode: 'GOOD-CODE-123',
+    seq: 0,
+  };
+  const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+  const consent = (connectUrl: string) => {
+    const u = new URL(connectUrl);
+    const code = `code-${++s.seq}`;
+    s.codes.set(code, u.searchParams.get('code_challenge') ?? '');
+    const back = new URL(u.searchParams.get('redirect_uri')!);
+    back.searchParams.set('code', code);
+    back.searchParams.set('state', u.searchParams.get('state')!);
+    return back.toString();
+  };
+  const newApp = (name: string) => {
+    const n = ++s.seq;
+    const app = { id: `a${n}`, key: `shebang_app_${n}`, mqtt: { username: `a${n}-main`, password: `pw-${n}` } };
+    s.apps.set(name, app);
+    return app;
+  };
+  const view = (id: string) => ({ id, mqtt: { url: 'mqtts://mqtt.test:8883', wsUrl: 'wss://mqtt.test', topicPrefix: `apps/${id}/` } });
+  const fetchFn = async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const method = init?.method ?? 'GET';
+    const body = bodyOf(init);
+    if (url.pathname === '/v1/connect/token' && method === 'POST') {
+      const challenge = s.codes.get(body.code);
+      s.codes.delete(body.code);
+      if (challenge === undefined || createHash('sha256').update(body.code_verifier).digest('base64url') !== challenge) return json(400, { error: 'invalid or expired code' });
+      const key = `shebang_acct_${++s.seq}`;
+      s.keys.add(key);
+      return json(200, { key, account: { email: 'owner@example.com', tier: s.tier, access: s.access } });
+    }
+    const key = String((init?.headers as Record<string, string> | undefined)?.authorization ?? '').replace('Bearer ', '');
+    if (!s.keys.has(key)) return json(401, { error: 'unknown or revoked account key' });
+    if (url.pathname === '/v1/account' && method === 'GET') return json(200, { email: 'owner@example.com', tier: s.tier, access: s.access, limits: {} });
+    if (url.pathname === '/v1/account/access-code' && method === 'POST') {
+      const norm = (c: string) => c.toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (norm(String(body.code)) !== norm(s.accessCode)) return json(400, { error: 'that access code is not valid, or has been used up', reason: 'code' });
+      s.access = 'beta';
+      return json(200, { email: 'owner@example.com', tier: s.tier, access: s.access });
+    }
+    if (s.access === 'public' && method !== 'DELETE') return json(403, { error: 'shebang services are in beta', reason: 'beta' });
+    if (url.pathname === '/v1/account/key' && method === 'DELETE') return (s.keys.delete(key), s.revoked.push(key), json(200, { revoked: true }));
+    const m = /^\/v1\/apps\/([^/]+)(\/rotate)?$/.exec(url.pathname);
+    if (m) {
+      const name = decodeURIComponent(m[1]!);
+      const have = s.apps.get(name);
+      if (!m[2] && method === 'PUT') {
+        if (have) return json(200, { app: view(have.id), created: false });
+        const a = newApp(name);
+        return json(201, { app: view(a.id), created: true, key: a.key, mqtt: a.mqtt });
+      }
+      if (!have) return json(404, { error: 'no such app' });
+      if (m[2] && method === 'POST') {
+        const n = ++s.seq;
+        have.key = `shebang_app_${n}`;
+        have.mqtt = { username: `${have.id}-r${n}`, password: `pw-${n}` };
+        return json(200, { app: view(have.id), key: have.key, mqtt: have.mqtt });
+      }
+      if (!m[2] && method === 'DELETE') return (s.apps.delete(name), s.deleted.push(name), json(200, { deleted: name }));
+    }
+    return json(404, { error: 'not found' });
+  };
+  return { ...s, state: s, consent, fetchFn };
+}
+
+/**
+ * Just enough of GitHub: the device flow (`approve()` plays the owner
+ * typing the code on github.com), the REST calls tubd makes, and
+ * repositories as bare git repositories in `root`, cloned over file://.
+ */
+export function fakeGitHub(root: string) {
+  const s = {
+    token: 'gho_fake_token_0123456789abcdef',
+    approved: false,
+    denied: false,
+    deviceCodes: 0,
+    repos: new Map<string, { private: boolean; hooks: Map<number, { url: string; secret: string; events?: string[] }> }>(),
+    /** Open pull requests by repository; a test adds refs/pull/<n>/head to the bare repo itself. */
+    pulls: new Map<string, { number: number; title: string; sha: string; base: string; fork?: boolean; author?: string }[]>(),
+    hookSeq: 0,
+  };
+  const json = (status: number, body: unknown) => new Response(status === 204 ? null : JSON.stringify(body), { status });
+  const view = (full: string) => ({
+    full_name: full,
+    private: s.repos.get(full)!.private,
+    default_branch: 'main',
+    clone_url: `file://${root}/${full}.git`,
+    html_url: `https://github.com/${full}`,
+  });
+  const fetchFn = async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const method = init?.method ?? 'GET';
+    const headers = (init?.headers ?? {}) as Record<string, string>;
+    if (url.pathname === '/login/device/code') {
+      s.deviceCodes++;
+      return json(200, { device_code: 'dev-1', user_code: 'WDJB-MJHT', verification_uri: 'https://github.com/login/device', expires_in: 900, interval: 5 });
+    }
+    if (url.pathname === '/login/oauth/access_token') {
+      const form = new URLSearchParams(String(init?.body));
+      if (form.get('device_code') !== 'dev-1') return json(200, { error: 'incorrect_device_code' });
+      if (s.denied) return json(200, { error: 'access_denied' });
+      return json(200, s.approved ? { access_token: s.token, token_type: 'bearer', scope: 'repo' } : { error: 'authorization_pending' });
+    }
+    if (headers.authorization !== `Bearer ${s.token}`) return json(401, { message: 'Bad credentials' });
+    if (url.pathname === '/user') return json(200, { login: 'braven', id: 42, avatar_url: 'https://avatars.example/42' });
+    if (url.pathname === '/user/repos' && method === 'GET') return json(200, [...s.repos.keys()].map(view));
+    if (url.pathname === '/user/repos' && method === 'POST') {
+      const b = JSON.parse(String(init?.body)) as { name: string; private?: boolean };
+      const full = `braven/${b.name}`;
+      if (s.repos.has(full)) return json(422, { message: 'Repository creation failed.', errors: [{ message: 'name already exists on this account' }] });
+      const { execFileSync } = await import('node:child_process');
+      execFileSync('git', ['init', '-q', '--bare', '--initial-branch=main', `${root}/${full}.git`]);
+      s.repos.set(full, { private: b.private ?? false, hooks: new Map() });
+      return json(201, { ...view(full), size: 0 });
+    }
+    const m = /^\/repos\/([^/]+\/[^/]+)(\/branches|\/pulls|\/hooks(?:\/(\d+))?)?$/.exec(url.pathname);
+    const repo = m && s.repos.get(m[1]!);
+    if (!m || !repo) return json(404, { message: 'Not Found' });
+    if (!m[2]) return json(200, view(m[1]!));
+    if (m[2] === '/branches') {
+      const { execFileSync } = await import('node:child_process');
+      const out = execFileSync('git', ['--git-dir', `${root}/${m[1]}.git`, 'for-each-ref', '--format=%(refname:short)', 'refs/heads']).toString();
+      return json(200, out.split('\n').filter(Boolean).map((name) => ({ name })));
+    }
+    if (m[2] === '/pulls') {
+      const base = url.searchParams.get('base');
+      const list = (s.pulls.get(m[1]!) ?? []).filter((p) => !base || p.base === base);
+      return json(200, list.map((p) => ({ number: p.number, title: p.title, html_url: `https://github.com/${m[1]}/pull/${p.number}`, user: { login: p.author ?? 'dev' }, head: { sha: p.sha, ref: `pr-${p.number}`, repo: { full_name: p.fork ? `someone/${m[1]!.split('/')[1]}` : m[1] } } })));
+    }
+    if (m[3] && method === 'PATCH') {
+      const h = repo.hooks.get(Number(m[3]));
+      if (!h) return json(404, { message: 'Not Found' });
+      h.events = (JSON.parse(String(init?.body)) as { events: string[] }).events;
+      return json(200, { id: Number(m[3]) });
+    }
+    if (m[2] === '/hooks' && method === 'POST') {
+      const b = JSON.parse(String(init?.body)) as { config: { url: string; secret: string }; events: string[] };
+      const id = ++s.hookSeq;
+      repo.hooks.set(id, { url: b.config.url, secret: b.config.secret, events: b.events });
+      return json(201, { id });
+    }
+    if (m[3] && method === 'DELETE') return repo.hooks.delete(Number(m[3])) ? json(204, null) : json(404, { message: 'Not Found' });
+    return json(404, { message: 'Not Found' });
+  };
+  return { s, fetchFn, api: 'https://api.github.test', web: 'https://github.test' };
+}

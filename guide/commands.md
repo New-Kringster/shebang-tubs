@@ -1,0 +1,172 @@
+# Deploying and commands
+
+Every command prints JSON. `shebang-tubs help` lists them all. Anything
+the owner can do in the dashboard is also an action you can run, whether
+or not it has a command of its own:
+
+```
+shebang-tubs actions [filter]          # every action, and whether your key may run it
+shebang-tubs do tub.start name=notes   # run one by its id
+shebang-tubs do instance.set --input '{"name":"home"}'
+```
+
+## Access
+
+The owner chooses what agents may do. With full access you can do
+everything they can. Scoped, each agent has groups: apps, builds,
+settings, terminal, agents, and a switch for seeing secrets (`.env`
+files, full exports). Reading is always allowed. A refusal says which
+group is missing; ask for it, with a reason, and the owner answers in the
+dashboard or on their phone:
+
+```
+shebang-tubs request terminal --why "to read why the worker crashes"
+```
+
+## Deploy
+
+- `deploy <folder> --wait`: a new name imports the tub; an existing one gets
+  the new code and keeps its data, secrets and port. `--wait` returns once
+  the tub is up or has failed, and exits 1 with the reason and the failing
+  service's last lines. Use it every time, rather than guessing from `get`.
+  Each deploy keeps the images it built for the last five versions, so
+  `revert` to one of them starts without building.
+  `--revert-on-failure` waits too, and if the new version fails once up it
+  puts the version before back (data stays as it is) and says so; the
+  answer's `reverted` names the version it left. Choose per deploy.
+- A plain Docker Compose project deploys as it is: without a tub.yaml tubd
+  writes one, taking the services that publish a web port as the public
+  ones. Write tub.yaml yourself when you can: it is how you name the web
+  app, the `init` secrets and the export.
+- A folder with no compose file at all deploys too, through a build pack
+  that writes compose.yaml and tub.yaml into the tub: a `Dockerfile` (port
+  from its EXPOSE), plain files with an `index.html` (served by Caddy), or
+  an app Railpack recognises (package.json, requirements.txt, go.mod and
+  the like; it gets `PORT=8080`). Choose with `--pack dockerfile|static|
+  railpack`, `--port`, `--root <folder>`, `--build-cmd`, `--start-cmd` or
+  `--dockerfile <path>`; the deploy log says what it guessed. Pass `--name`,
+  since there is no tub.yaml to read it from.
+- Ready-made apps: `templates <words>` finds one (about 340, converted from
+  Coolify's templates). `do template.get slug=<slug>` shows its files and the
+  values it asks for; `do template.deploy slug=<slug> name=<tub>
+  env='{"KEY":"value"}' wait=true` deploys it as an ordinary tub with fresh
+  secrets. A template is untested until it has come up healthy here once;
+  read its files first and fix what it needs, as for any tub.
+- `start [--wait]`, `stop`, `delete <tub> --confirm <tub>`.
+- `pause <tub>` freezes every process with its memory and `resume <tub>`
+  carries on at once. That is not `api POST /v1/tubs/<tub>/pause`, which only
+  takes the tub off the web and leaves it running.
+
+## Check it
+
+- `get <tub>`, `list`, `logs <tub> [--service s] [--follow]`.
+- The boot log, `api GET /v1/tubs/<tub>/boot`: every service's lines since
+  the tub last started, in order.
+- `deployment <tub>`: the current deployment.yaml.
+- `activity`: every change, yours and the owner's.
+- Every deploy keeps a log: each step, and the build's and docker compose's
+  own output. `do tub.deploys name=<tub>` lists them; `do tub.deploy.log
+  name=<tub> id=latest` shows one. A deploy's result names its log (deploy).
+  A build that fails changes nothing: the old version keeps running.
+- `exec <tub> <service> -- <command>` runs one command in a running service
+  and returns its output and exit code (the terminal group, when scoped).
+
+## Addresses
+
+- `domain <tub> [label]` gives the tub https://<label>.<domain>; `undomain
+  <tub>` takes it down. On tubs.dev (for owners without a domain) the
+  address is https://<label>-<instance name>.tubs.dev.
+- More addresses, or one for another public service:
+  `api POST /v1/tubs/<tub>/addresses '{"label":"x","service":"y"}'`.
+- A domain can come in through Cloudflare, tubs.dev, or a reverse proxy:
+  tubd's own Caddy on ports 80 and 443 (`direct`), or the owner's Nginx
+  Proxy Manager, Caddy or Traefik, which tubd configures itself.
+  `do proxy.add domain=example.com kind=npm url=http://192.168.1.10:81
+  user=... password=... email=...` connects one; `actions proxy.` lists
+  the rest (config shows what the proxy gets, check tests each address
+  from outside). Addresses on it then work like any other.
+- Routed by something tubd does not configure (a port forward, your own
+  tunnel)? Record it at once:
+  `api POST /v1/tubs/<tub>/external '{"url":"https://...","via":"Caddy"}'`.
+  It then counts as the tub's public address in deployment.yaml.
+
+## The machine
+
+- `stats [tub]`: CPU, memory and disk for the machine and each tub.
+- Alerts: tubd alerts when a deploy or preview fails, a service keeps
+  restarting, turns unhealthy or stops with an error, a scheduled snapshot
+  fails, GitHub can't be reached, or the disk is nearly full; and when the
+  problem is over. `do alerts.get` shows the recent ones and the settings.
+  `do alerts.channel.add url=https://ntfy.sh/<topic> format=ntfy` pushes
+  them to a phone; `url=<your endpoint>` sends signed JSON (keep the secret
+  it returns: `x-tubs-signature` is `t=<unix>,sha256=<HMAC of "<t>.<body>">`).
+  `do alerts.set events='{"deploy.done":true}' quietMinutes=30` changes
+  which alert and how often one that keeps happening repeats.
+- `images` lists old builds tubd can delete; `images prune` deletes them.
+  Look before deploying something large, and prune after many rebuilds.
+- Limits: `limits <tub>` shows its mode (off, fair or capped) and usage.
+  `limits <tub> fair [--priority low|normal|high]` gives it a share under
+  contention without capping anything. `limits <tub> capped --memory 1G
+  [--memory-high 768M] [--cpus 1.5] [--pids 500]` boxes it in. `limits <tub>
+  off` takes them away. They change while it runs (the first time, it
+  restarts once). Off is the default: cap a tub only when it needs it, or
+  the owner asks.
+
+## Files, icons and GitHub
+
+- Scheduled tasks (tub.yaml `tasks`): `do tub.tasks name=<tub>` shows each
+  with its next and last run and their output; `do tub.task.run name=<tub>
+  task=<t>` runs one now and waits; `do tub.task.set name=<tub> task=<t>
+  on=false` pauses its schedule. A scheduled run that fails alerts.
+- `env <tub>` lists the tub's .env keys (values with `--reveal`, which needs
+  the secrets switch in scoped mode); `env <tub> KEY=value --unset OLD
+  --apply` changes them and recreates the services that read them. Keys
+  tubd writes itself are marked managed: a deploy may write them again.
+- `files <tub> [path]`, `cat <tub> <path>`, `put-file <tub> <path> <local
+  file>` for config files. Stop and start the tub to apply them. A deploy
+  replaces everything but `data/`, `restore/` and `.env`, so lasting changes
+  go in the code.
+- `icon <tub> <name> --color '#rrggbb'` changes the icon without a deploy.
+- GitHub: `github` says whether the owner connected an account. If so, keep
+  each tub in a private repo: `github create <name>`, then `source <tub>
+  <owner/name> [--branch b] [--dir d]` (an empty repo gets the tub's code
+  pushed first). The folder must hold the whole tub, or an app a build pack
+  builds (the same `--pack` and other flags as deploy). A push then deploys
+  within a minute, and a deploy is pushed there too. `check <tub>` asks
+  GitHub now. A commit whose message says `[skip cd]` or `[skip tubs]`, or
+  that leaves the tub's folder as it was, is skipped. `do tub.source.settings
+  name=<tub> autoDeploy=false` holds new commits as `pending` until `check
+  <tub> --force` deploys them (force deploys a skipped commit too); `onFailure=revert` puts the version before back when
+  a commit's deploy fails once up.
+- Pull-request previews: `do tub.previews.set name=<tub> on=true` gives
+  each open pull request into the tub's branch a tub of its own,
+  `<tub>-pr<N>`, built from its head commit with empty data and
+  `.env.preview` laid over `.env`, at `<label>-pr<N>` when the tub has a
+  public address. A new commit updates it; closing the pull request removes
+  it. Fill a new one with data by giving `seedService` and `seedCommand`, or
+  with `exec` once it runs. Forks are off unless `forks=true`; `do
+  tub.preview.deploy name=<tub> pr=<N>` previews one by hand (a fork's you
+  have read). `do tub.previews name=<tub>` lists them and what failed.
+
+Data, export, snapshots and disks are in the `data` topic; sign-in in
+`accounts`; MQTT, TURN and the mesh in `services`.
+
+## MCP
+
+Every action is also an MCP tool, named with underscores (`tub_start`),
+showing only the ones your access allows. Over HTTP it is {{url}}/mcp
+with your key as `Authorization: Bearer`; over stdio:
+
+```
+claude mcp add tubs -- npx -y shebang-tubs@latest mcp
+```
+
+A tool that returns a file (an export, a snapshot) gives a one-time
+download link instead.
+
+## Raw API
+
+Every action is an HTTP call to {{url}}/v1/... with your key as
+`Authorization: Bearer`. `GET {{url}}/v1/actions` lists them with their
+inputs, and `shebang-tubs api <METHOD> <path> [json]` calls one. The
+whole list is docs/api.md at https://github.com/New-Kringster/shebang-tubs.

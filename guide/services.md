@@ -1,0 +1,63 @@
+# Shebang services: MQTT, TURN, the inbox and the mesh
+
+Services shebang hosts for tubs, on the owner's shebang account. tubd offers
+them only once the owner turns them on and agrees. `shebang-tubs services`
+says whether they did; if not, build without them or ask the owner.
+
+## Asking for them
+
+```yaml
+shebang: [mqtt, turn]   # or one of them
+```
+
+On deploy the tub gets an app of its own on the owner's account, and its
+credentials land in `.env`: `SHEBANG_SERVICES_URL` and `SHEBANG_APP_KEY` for
+the app, plus each service's own. Pass them on in compose.yaml. Never give
+`SHEBANG_APP_KEY` or `MQTT_PASSWORD` to a browser.
+
+## MQTT
+
+Connect to `MQTT_URL` (mqtts://, TLS on 8883) from servers and devices, or
+`MQTT_WS_URL` (wss://) from browsers, with `MQTT_USERNAME` and
+`MQTT_PASSWORD`. The app can use only topics under `MQTT_TOPIC_PREFIX`
+(`apps/<app id>/`); everything else is refused.
+
+For a browser or a device, make a login of its own: `POST
+$SHEBANG_SERVICES_URL/v1/mqtt/logins` with `Authorization: Bearer
+$SHEBANG_APP_KEY` and `{label?, ttl? (seconds), topics? (filters relative to
+the prefix, such as "rooms/42/#"), access? ("read" or "readwrite")}`. The
+answer is `{username, password, wsUrl, topicPrefix}`. `DELETE
+/v1/mqtt/logins/<username>` removes one. There is no traffic limit.
+
+## TURN
+
+For WebRTC. When a client is about to connect, the server side POSTs
+`SHEBANG_TURN_URL` with `Authorization: Bearer $SHEBANG_APP_KEY` and `{ttl?}`
+(seconds, default 3600), and passes the answer's `iceServers` to `new
+RTCPeerConnection({ iceServers })`. Free accounts get 3 relayed sessions per
+app at once, at 500 kbit/s each.
+
+## The webhook inbox
+
+Always-on public URLs that keep every request, so Stripe, GitHub and bot
+webhooks survive the machine being off. It is live in Shebang services, but
+tubd can't give it to a tub yet: don't put `inbox` in `shebang:` until
+`shebang-tubs services` lists it.
+
+## The mesh
+
+A private network across the owner's machines. When the owner switches it
+on, every tub with a web app joins as a machine of its own and reaches the
+owner's other mesh tubs by name: `<tub>-<instance>.tubs.internal`, or the
+short name. An instance on shebang's mesh hub answers
+`<tub>-<instance>.mesh.internal` too (`api GET /v1/mesh` gives each machine's
+`dnsName`). Nothing in the tub changes for it, and there is no sign-in to
+build. Use it for one tub calling another (an API, a database on another
+machine) instead of a public address.
+
+- `api GET /v1/mesh`: the machines on it.
+- `api GET /v1/tubs/<tub>/mesh` and `api PUT /v1/tubs/<tub>/mesh '{"on":true}'`:
+  one tub's machine.
+
+Direct connections are unlimited. Traffic that has to go through shebang's
+relay is limited to 10 Mbit/s per machine.
