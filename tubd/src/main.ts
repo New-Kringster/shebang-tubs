@@ -205,6 +205,8 @@ void store.startMesh().catch((e: Error) => console.error(`mesh: ${e.message}`));
 setInterval(() => void store.pollSources().catch((e: Error) => console.error(`GitHub check: ${e.message}`)), 10_000).unref();
 setInterval(() => void store.scheduledSnapshots().catch((e: Error) => console.error(`snapshots: ${e.message}`)), 5 * 60_000).unref();
 setTimeout(() => void store.scheduledSnapshots().catch(() => undefined), 60_000).unref();
+// Usage over time: the machine and every tub, each half minute, kept a week.
+store.metrics?.start();
 // Alerts: services down or unhealthy, and the disk, every minute.
 setInterval(() => void store.watch().catch((e: Error) => console.error(`alerts: ${e.message}`)), 60_000).unref();
 setInterval(() => void store.scheduledTasks().catch((e: Error) => console.error(`tasks: ${e.message}`)), 20_000).unref();

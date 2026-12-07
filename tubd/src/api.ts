@@ -79,7 +79,7 @@ export type Store = Pick<
   | 'snapshotDefaults' | 'setSnapshotDefaults' | 'setSource' | 'setSourceSettings' | 'settle' | 'clearSource' | 'checkSource' | 'githubPushed' | 'githubPull' | 'templateList' | 'template' | 'deployTemplate' | 'previews' | 'setPreviews' | 'syncPreviews' | 'previewPull'
   | 'dashboardAddress' | 'renameInstance' | 'setDashboardPublic' | 'setMobileConnect' | 'mobileStatus' | 'deployment' | 'relayCheck' | 'enableRelay'
   | 'setMesh' | 'meshInfo' | 'meshList' | 'meshRemove' | 'meshStatus' | 'setInstanceMesh'
-  | 'organize' | 'groups' | 'renameGroup' | 'ungroup' | 'core' | 'coreLogs' | 'coreRestart' | 'servicesUsage' | 'bootLog' | 'openTerminal' | 'terminalCheck' | 'exec' | 'addProxy' | 'updateProxy' | 'removeProxy' | 'proxyConfig' | 'checkProxy' | 'followLogs' | 'power' | 'waitHealthy' | 'stats' | 'images' | 'pruneImages' | 'limitsInfo' | 'setLimits' | 'diskInfo' | 'setDisk' | 'machineDisks' | 'setMachineDisks'
+  | 'organize' | 'groups' | 'renameGroup' | 'ungroup' | 'core' | 'coreLogs' | 'coreRestart' | 'servicesUsage' | 'bootLog' | 'openTerminal' | 'terminalCheck' | 'exec' | 'addProxy' | 'updateProxy' | 'removeProxy' | 'proxyConfig' | 'checkProxy' | 'followLogs' | 'power' | 'waitHealthy' | 'stats' | 'usage' | 'images' | 'pruneImages' | 'limitsInfo' | 'setLimits' | 'diskInfo' | 'setDisk' | 'machineDisks' | 'setMachineDisks'
 > & Partial<Pick<TubStore, 'deploys'>>;
 
 export interface Instance {

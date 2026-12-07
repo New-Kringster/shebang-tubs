@@ -126,6 +126,7 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     },
     power: async (n, want) => (calls.push(`power ${n} ${want}`), { name: n, createdAt: '', services: [{ service: 'web', state: want === 'paused' ? 'paused' : 'running', health: '', exitCode: 0 }] }),
     waitHealthy: async (n, o) => (calls.push(`wait ${n} ${o?.timeoutMs}`), n === 'broken' ? { state: 'failed' as const, service: 'web', reason: 'web keeps restarting', services: [], logs: 'boom\n', ms: 10 } : { state: 'healthy' as const, services: [], ms: 10 }),
+    usage: async (name, range = '1h') => ({ range: range as '1h', step: 30_000, at: [1, 2], cpuPercent: [5, 6], memoryBytes: [1e8, 1.1e8], memoryPercent: [null, null], ...(name ? { rxPerSecond: [0, 10], txPerSecond: [0, 5] } : { load: [0.1, 0.2], diskPercent: [40, 40] }) }),
     stats: async (only) => ({ machine: { cpus: 4, cpuPercent: 12.5, load: [0.5, 0.4, 0.3], memory: { totalBytes: 8e9, availableBytes: 4e9 }, disk: { totalBytes: 1e11, freeBytes: 5e10 }, uptimeSeconds: 100 }, tubs: [{ name: only ?? 'notes', containers: 2, cpuPercent: 3.2, memoryBytes: 1.2e8, diskBytes: 5e7 }] }),
     images: async () => ({ images: [{ id: 'abc123def456', bytes: 1000, created: '', why: 'an old build of notes' }], bytes: 1000 }),
     pruneImages: async () => (calls.push('prune'), { removed: ['abc123def456'], bytes: 1000, failed: [] }),

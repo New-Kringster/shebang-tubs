@@ -7,6 +7,7 @@ import { suggestName } from '../../names.ts';
 import { shebangOriginAllowed } from '../../owner-shebang.ts';
 import { SERVICES_CALLBACK } from '../../shebang-services.ts';
 import { TubError } from '../../errors.ts';
+import { RANGE_NAMES } from '../../metrics.ts';
 import { action, type Action } from '../registry.ts';
 import { s } from '../schema.ts';
 import { flowCookie, ICON_HEADERS, json, need, text } from '../util.ts';
@@ -564,6 +565,13 @@ export const instanceActions: Action[] = [
     title: 'Show usage', doc: 'The machine (CPU, memory, disk, load), each tub, and Docker\'s own disk use.',
     input: {},
     run: (_i, _c, d) => d.store.stats(),
+  }),
+  action({
+    id: 'metrics.get', method: 'GET', path: '/v1/metrics', group: 'read',
+    title: 'Show the machine\'s usage over time',
+    doc: 'The machine\'s CPU, memory, load and disk, oldest first; kept 7 days. range: 5m, 10m, 30m, 1h (every 30 s), 12h, 24h or 7d (averaged).',
+    input: { range: s.opt(s.str('5m, 10m, 30m, 1h, 12h, 24h or 7d; default 1h', { enum: RANGE_NAMES })) },
+    run: (i, _c, d) => d.store.usage(null, i.range),
   }),
   action({
     id: 'disks.get', method: 'GET', path: '/v1/disks', group: 'read',

@@ -105,6 +105,12 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 `stats.get`: The machine (CPU, memory, disk, load), each tub, and Docker's own disk use.
 
+### `GET /v1/metrics`
+
+`metrics.get`: The machine's CPU, memory, load and disk, oldest first; kept 7 days. range: 5m, 10m, 30m, 1h (every 30 s), 12h, 24h or 7d (averaged).
+
+- `range` (5m | 10m | 30m | 1h | 12h | 24h | 7d, query, optional): 5m, 10m, 30m, 1h, 12h, 24h or 7d; default 1h
+
 ### `GET /v1/disks`
 
 `disks.get`: This machine's disks: what a new tub gets {kind, reason?, on}.
@@ -201,6 +207,13 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 `tub.stats`: The machine and the tub: CPU, memory, disk.
 
 - `name` (string, path): the tub
+
+### `GET /v1/tubs/:name/metrics`
+
+`tub.metrics`: CPU (100 is one core), memory, memory pressure (how close to its limit, when it has one) and network per second, oldest first; kept 7 days. range: 5m, 10m, 30m, 1h (every 30 s), 12h, 24h or 7d (averaged).
+
+- `name` (string, path): the tub
+- `range` (5m | 10m | 30m | 1h | 12h | 24h | 7d, query, optional): 5m, 10m, 30m, 1h, 12h, 24h or 7d; default 1h
 
 ### `GET /v1/tubs/:name/tasks`
 
