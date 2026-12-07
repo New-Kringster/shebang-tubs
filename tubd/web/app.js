@@ -10488,7 +10488,7 @@ function groupName(id) {
 /** What a grant lets an agent do, in words. @param {Grant | undefined} g */
 function grantWords(g) {
   if (accessNow?.mode === 'full') return 'everything (full access)';
-  if (!g) return 'apps and builds, secrets included (from before scopes)';
+  if (!g) return grantWords(accessNow?.defaultGrant ?? { groups: ['apps', 'builds', 'settings', 'terminal'], secrets: true });
   const names = g.groups.map(groupName);
   return `${names.length ? names.join(', ') : 'only reading'}${g.secrets ? ', secrets included' : ''}`;
 }
@@ -10533,9 +10533,9 @@ function accessPanel(changed) {
         { class: 'kinds' },
         h('legend', {}, 'What agents may do'),
         opt('full', 'Full access', 'Agents can do everything you can here, settings, other agents and your own sign-in included, so they never wait on you. You can take the instance back from the machine\'s console.', 'zap'),
-        opt('scoped', 'Scoped', 'You choose what each agent may do when you approve it. When it needs more, it asks, and you answer here or on your phone.', 'shield'),
+        opt('scoped', 'Scoped', 'Agents build, deploy and change settings without asking. Only access waits for you: your own sign-in, and approving or limiting agents. You can narrow any agent when you approve it, or later.', 'shield'),
       ),
-      a.chosen ? h('span') : h('p', { class: 'muted small' }, 'Not chosen yet: agents keep what they could always do (apps and builds) until you pick.'),
+      a.chosen ? h('span') : h('p', { class: 'muted small' }, 'Not chosen yet: agents work as Scoped until you pick.'),
       error,
     );
   };
@@ -10569,7 +10569,7 @@ function grantPicker(start) {
 function grantDialog(k, after) {
   dialog((close) => {
     const error = h('div');
-    const pick = grantPicker(k.grant ?? { groups: ['apps', 'builds'], secrets: true });
+    const pick = grantPicker(k.grant ?? accessNow?.defaultGrant ?? { groups: ['apps', 'builds', 'settings', 'terminal'], secrets: true });
     const save = h(
       'button',
       {
@@ -10707,7 +10707,7 @@ async function showApprove(code) {
   if (it) {
     const name = /** @type {HTMLInputElement} */ (h('input', { type: 'text', value: it.name, maxLength: 80, autocomplete: 'off', spellcheck: 'false' }));
     const scoped = accessNow?.mode === 'scoped';
-    const pick = scoped ? grantPicker(accessNow?.defaultGrant ?? { groups: ['apps', 'builds'], secrets: false }) : undefined;
+    const pick = scoped ? grantPicker(accessNow?.defaultGrant ?? { groups: ['apps', 'builds', 'settings', 'terminal'], secrets: true }) : undefined;
     const decide = async (/** @type {boolean} */ yes) => {
       error.replaceChildren();
       for (const b of card instanceof HTMLElement ? card.querySelectorAll('button') : []) /** @type {HTMLButtonElement} */ (b).disabled = true;

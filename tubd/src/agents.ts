@@ -19,7 +19,7 @@ export interface AgentKey {
   prefix: string;
   createdAt: string;
   lastUsedAt?: string;
-  /** What it may do while agents are scoped; unset for keys from before 0.36 (the old split). */
+  /** What it may do while agents are scoped; unset for keys from before 0.36 (the default grant). */
   grant?: Grant;
   /** More it asked for, waiting for the owner. */
   asked?: GrantRequest;
