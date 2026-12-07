@@ -33,6 +33,14 @@ shebang-tubs request terminal --why "to read why the worker crashes"
   writes one, taking the services that publish a web port as the public
   ones. Write tub.yaml yourself when you can: it is how you name the web
   app, the `init` secrets and the export.
+- A folder with no compose file at all deploys too, through a build pack
+  that writes compose.yaml and tub.yaml into the tub: a `Dockerfile` (port
+  from its EXPOSE), plain files with an `index.html` (served by Caddy), or
+  an app Railpack recognises (package.json, requirements.txt, go.mod and
+  the like; it gets `PORT=8080`). Choose with `--pack dockerfile|static|
+  railpack`, `--port`, `--root <folder>`, `--build-cmd`, `--start-cmd` or
+  `--dockerfile <path>`; the deploy log says what it guessed. Pass `--name`,
+  since there is no tub.yaml to read it from.
 - `start [--wait]`, `stop`, `delete <tub> --confirm <tub>`.
 - `pause <tub>` freezes every process with its memory and `resume <tub>`
   carries on at once. That is not `api POST /v1/tubs/<tub>/pause`, which only
@@ -94,7 +102,8 @@ shebang-tubs request terminal --why "to read why the worker crashes"
 - GitHub: `github` says whether the owner connected an account. If so, keep
   each tub in a private repo: `github create <name>`, then `source <tub>
   <owner/name> [--branch b] [--dir d]` (an empty repo gets the tub's code
-  pushed first). The folder must hold the whole tub. A push then deploys
+  pushed first). The folder must hold the whole tub, or an app a build pack
+  builds (the same `--pack` and other flags as deploy). A push then deploys
   within a minute, and a deploy is pushed there too. `check <tub>` asks
   GitHub now.
 

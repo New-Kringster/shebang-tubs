@@ -75,6 +75,12 @@ const OPTIONS = /** @type {const} */ ({
   why: { type: 'string' },
   json: { type: 'boolean' },
   stdin: { type: 'boolean' },
+  pack: { type: 'string' },
+  port: { type: 'string' },
+  root: { type: 'string' },
+  'build-cmd': { type: 'string' },
+  'start-cmd': { type: 'string' },
+  dockerfile: { type: 'string' },
   help: { type: 'boolean', short: 'h' },
   version: { type: 'boolean', short: 'v' },
 });
@@ -446,7 +452,7 @@ async function guide(args, flags) {
 
 /** @param {string[]} args @param {Flags} flags */
 async function deploy(args, flags) {
-  need(args, 1, 'deploy <dir> [--name n] [--passphrase-env VAR]');
+  need(args, 1, 'deploy <dir> [--name n] [--passphrase-env VAR] [--pack auto|dockerfile|static|railpack] [--port p]');
   const dir = path.resolve(args[0]);
   if (!existsSync(dir) || !statSync(dir).isDirectory()) throw usageError(`${args[0]} is not a folder.`);
   const name = typeof flags.name === 'string' && flags.name ? flags.name : await tubName(dir);
@@ -467,12 +473,26 @@ async function deploy(args, flags) {
   /** @type {Record<string, string>} */
   const headers = { 'content-type': 'application/zip', 'content-length': String(zip.length) };
   if (phrase) headers['x-tub-passphrase'] = phrase;
-  const res = await call(s, 'PUT', tub(name), { body: zip, headers });
+  const res = await call(s, 'PUT', `${tub(name)}${query(buildFlags(flags))}`, { body: zip, headers });
   if (!flags.wait) return show(res);
   const result = /** @type {Record<string, unknown>} */ ((await bodyOf(res)).data ?? {});
   const health = await waitFor(s, /** @type {string} */ (result.name ?? name), flags);
   json({ ...result, health });
   if (health.state !== 'healthy') process.exitCode = 1;
+}
+
+/**
+ * How to build a folder with no compose file (a build pack), from the flags given.
+ * @param {Flags} flags @returns {Record<string, string>}
+ */
+function buildFlags(flags) {
+  /** @type {Record<string, string>} */
+  const out = {};
+  for (const [flag, key] of /** @type {const} */ ([['pack', 'pack'], ['port', 'port'], ['root', 'root'], ['build-cmd', 'buildCmd'], ['start-cmd', 'startCmd'], ['dockerfile', 'dockerfile']])) {
+    const v = flags[flag];
+    if (typeof v === 'string' && v) out[key] = v;
+  }
+  return out;
 }
 
 /**
@@ -904,9 +924,15 @@ const COMMANDS = {
   icon: { usage: "icon <tub> <name|image file> [--color '#rrggbb']", summary: 'Set the tub icon from the icon library, or upload an image.', run: icon },
   github: { usage: 'github [repos [q] | create <name> [--public] [--description d]]', summary: 'The GitHub connection; list or create repositories.', run: github },
   source: {
-    usage: 'source <tub> <owner/repo> [--branch b] [--dir d]',
-    summary: 'Make the tub follow a GitHub repository.',
-    run: simple(needing(2, 'source <tub> <owner/repo> [--branch b] [--dir d]', (a, f) => ['PUT', `${tub(a[0])}/source`, { repo: a[1], ...(f.branch ? { branch: f.branch } : {}), ...(f.dir ? { dir: f.dir } : {}) }])),
+    usage: 'source <tub> <owner/repo> [--branch b] [--dir d] [--pack p] [--port n] [--root d] [--build-cmd c] [--start-cmd c] [--dockerfile f]',
+    summary: 'Make the tub follow a GitHub repository. A folder with no compose file is built with a build pack.',
+    run: simple(
+      needing(2, 'source <tub> <owner/repo> [--branch b] [--dir d]', (a, f) => {
+        const b = buildFlags(f);
+        const port = b.port === undefined ? {} : { port: Number(b.port) };
+        return ['PUT', `${tub(a[0])}/source`, { repo: a[1], ...(f.branch ? { branch: f.branch } : {}), ...(f.dir ? { dir: f.dir } : {}), ...b, ...port }];
+      }),
+    ),
   },
   unsource: { usage: 'unsource <tub>', summary: 'Stop following the repository (the tub keeps its code).', run: simple(needing(1, 'unsource <tub>', (a) => ['DELETE', `${tub(a[0])}/source`])) },
   check: { usage: 'check <tub> [--force]', summary: 'Ask GitHub now and deploy a new commit.', run: simple(needing(1, 'check <tub> [--force]', (a, f) => ['POST', `${tub(a[0])}/source/check`, { force: f.force === true }])) },

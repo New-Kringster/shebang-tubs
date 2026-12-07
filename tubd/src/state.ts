@@ -2,6 +2,7 @@
 // tub folders themselves stay free of anything host-specific.
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import type { BuildChoice } from './buildpacks.ts';
 import type { ProviderId } from './providers.ts';
 
 /** A public address. `service` names the public service it reaches; absent means the main one. */
@@ -38,7 +39,8 @@ export interface Source {
   /** A commit that would not deploy, and why. Tried again only for a newer commit, or on Deploy now. */
   failed?: { sha: string; error: string; at: string };
   /** The webhook tubd added so GitHub reports pushes at once, and where it points. */
-  hook?: { id: number; url: string };
+  hook?: { id: number; url: string };  /** How to build the folder when it has no compose file: a build pack and its settings. */
+  build?: BuildChoice;
 }
 
 export interface TubRecord {

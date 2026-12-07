@@ -11,7 +11,7 @@ import { dockerExec, dockerRun, SHELL, type ExecOptions, type ExecResult, type E
 import { CgroupControl, parseLimits, parseSize, sliceName, type Limits as TubLimits, type SliceUsage } from './limits.ts';
 import { DiskControl, type DiskStatus, type MachineDisks, type TubDisk } from './disks.ts';
 import type { MobileConnect, MobileStatus } from './mobile.ts';
-import { adoptCompose, COMPOSE_NAMES, fixedContainerNames, namedVolumes } from './compose-import.ts';
+import { adoptCompose, fixedContainerNames, namedVolumes } from './compose-import.ts';
 import { RELAY_DOMAIN, tubAlias, type Edge, type Route, type TunnelStatus } from './edge.ts';
 import { normalName } from './names.ts';
 import { PROVIDER_ENV, sherlockRedirects, tubAuthUrls, type ProviderId, type Providers, type ProvidersStatus, type ProvidersUpdate } from './providers.ts';
@@ -32,6 +32,8 @@ import { BETA_NEEDED, SERVICES_ENV, type RelayCheck, type ShebangServices } from
 import type { ServicesConsent } from './consent.ts';
 import type { Activity } from './activity.ts';
 import { checkRepoName, type GitHub } from './github.ts';
+import { applyPack, usesFrontend, type BuildChoice } from './buildpacks.ts';
+import { Builders } from './builder.ts';
 import { History, type Version } from './history.ts';
 import { Snapshots, type Limits, type Snapshot, type SnapshotReason } from './snapshots.ts';
 import type { InstanceSettings } from './instance.ts';
@@ -40,6 +42,8 @@ import { DEPLOYMENT_FILE, DEPLOYMENT_MOUNT, deploymentEnv, nextDeployment, place
 export interface StoreConfig {
   /** Root folder; must be the same path inside and outside tubd's container. */
   dir: string;
+  /** The BuildKit builder for Railpack plans (default one named <prefix>builder, made when first needed). */
+  builders?: Pick<Builders, 'forFrontends'>;
   /** Host name or address used in tub URLs until a tub has a domain. */
   hostAddress: string;
   portRange: readonly [number, number];
@@ -126,6 +130,8 @@ interface StagedDeploy {
   snapshot?: boolean;
   /** Why the snapshot before it is taken. */
   reason?: SnapshotReason;
+  /** How to build it when the folder has no compose file. */
+  build?: BuildChoice;
 }
 
 /** .env keys tubd writes itself: a restored .env keeps today's values, so sign-in and services keep working. */
@@ -483,6 +489,7 @@ export class TubStore {
   readonly snapshots: Snapshots;
   /** Every deploy's steps and output. */
   readonly deploys: DeployLogs;
+  private readonly builders: Pick<Builders, 'forFrontends'>;
   /** Tags and groups, apart from state.json. */
   private readonly organizer: Organizer;
   /** Bringing every tub in line with the instance's mesh switch. */
@@ -502,6 +509,7 @@ export class TubStore {
     this.history = new History(this.stateDir);
     this.snapshots = new Snapshots(this.stateDir);
     this.deploys = new DeployLogs(this.stateDir);
+    this.builders = cfg.builders ?? new Builders(`${PROJECT_PREFIX}builder`);
     this.organizer = new Organizer(this.stateDir);
     if (cfg.disks) this.snapshots.removeSubvolume = (dir) => cfg.disks!.deleteSnapshot(dir);
   }
@@ -1504,7 +1512,7 @@ export class TubStore {
    * (new keys in the zip's .env are added). A tub that follows a GitHub
    * repository gets the new code pushed there too.
    */
-  deploy(name: string, zip: string, passphrase?: string, by?: string): Promise<DeployResult> {
+  deploy(name: string, zip: string, passphrase?: string, by?: string, build?: BuildChoice): Promise<DeployResult> {
     return this.busy(name, 'deploying', async () => {
       if (!TUB_NAME.test(name)) throw new TubError(400, `tub names must match ${TUB_NAME}`);
       const staging = this.stagingDir(name);
@@ -1525,7 +1533,7 @@ export class TubStore {
           await mkdir(staging, { recursive: true });
           await writeFile(path.join(staging, 'compose.yaml'), text);
         }
-        return await this.deployStaged(name, staging, { message: 'Deployed an upload', by, push: true });
+        return await this.deployStaged(name, staging, { message: 'Deployed an upload', by, push: true, ...(build ? { build } : {}) });
       } finally {
         await rm(staging, { recursive: true, force: true });
       }
@@ -1564,6 +1572,12 @@ export class TubStore {
     let newApp: string | undefined;
     try {
       await rm(path.join(staging, '.git'), { recursive: true, force: true });
+      // No compose file at all: a build pack writes one (and what it builds from) into the tub.
+      const packed = await applyPack(staging, name, opts.build ?? {}, { onOutput: log.output });
+      if (packed) {
+        for (const n of packed.notes) log.step(n);
+        log.step(`Wrote ${packed.wrote.join(', ')}`);
+      }
       // A plain compose project (no tub.yaml): tubd writes one.
       const adopted = await adoptCompose(staging, name);
       if (!existsSync(path.join(staging, 'compose.yaml'))) throw new TubError(400, 'there is no compose.yaml (or docker-compose.yml) in it');
@@ -1675,7 +1689,10 @@ export class TubStore {
       if (toBuild.length) {
         log.step(`Building ${toBuild.join(', ')}`);
         try {
-          await this.compose(name, staging, { port, ...recPorts, domain, addresses }).build(toBuild, log.output);
+          const services = (raw as { services?: Record<string, unknown> } | null)?.services ?? {};
+          const builder = toBuild.some((s) => usesFrontend(services[s])) ? await this.builders.forFrontends() : undefined;
+          if (builder) log.step(`Building with the BuildKit builder ${builder}: Docker here has no containerd image store`);
+          await this.compose(name, staging, { port, ...recPorts, domain, addresses }).build(toBuild, log.output, builder);
         } catch (err) {
           throw new TubError(422, `the build failed, so nothing changed: ${(err as Error).message}`);
         }
@@ -2009,7 +2026,7 @@ export class TubStore {
    * yet is deployed from it. An existing tub whose branch is empty (a new
    * repository), or with `publish`, has its code pushed there first.
    */
-  setSource(name: string, want: { repo: string; branch?: string; dir?: string; publish?: boolean }, by?: string): Promise<{ info: TubInfo; deploy?: DeployResult; published?: string }> {
+  setSource(name: string, want: { repo: string; branch?: string; dir?: string; publish?: boolean; build?: BuildChoice | null }, by?: string): Promise<{ info: TubInfo; deploy?: DeployResult; published?: string }> {
     return this.busy(name, 'connecting', async () => {
       if (!TUB_NAME.test(name)) throw new TubError(400, `tub names must match ${TUB_NAME}`);
       const gh = this.github();
@@ -2034,6 +2051,9 @@ export class TubStore {
         ...(prev?.hook ? { hook: prev.hook } : {}),
         ...(prev && prev.repo === repo.fullName && prev.branch === branch && prev.dir === dir && prev.sha ? { sha: prev.sha } : {}),
       };
+      // null forgets the build settings; leaving it out keeps them.
+      const build = want.build === null ? undefined : (want.build ?? prev?.build);
+      if (build && Object.keys(build).length) src.build = build;
       const remote = await this.remoteSha(src.url, branch);
       let out: { deploy?: DeployResult; published?: string } = {};
       if (rec && (want.publish || !remote)) {
@@ -2120,12 +2140,6 @@ export class TubStore {
       const tree = `${sha}:${src.dir}`;
       const kind = (await this.history.git(name, ['cat-file', '-t', tree]).catch(() => '')).trim();
       if (kind !== 'tree') throw new TubError(422, `${src.repo} has no folder ${src.dir || '/'} on ${src.branch}`);
-      const has = (file: string) => this.history.git(name, ['cat-file', '-e', `${sha}:${src.dir ? `${src.dir}/` : ''}${file}`]).then(() => true, () => false);
-      let found = await has('tub.yaml');
-      for (const f of COMPOSE_NAMES) found ||= await has(f);
-      if (!found) {
-        throw new TubError(422, `${src.repo}${src.dir ? `/${src.dir}` : ''} on ${src.branch} has no tub.yaml or compose file: the folder must hold the whole tub (compose.yaml, tub.yaml if it has one, and everything they use)`);
-      }
       const subject = (await this.history.git(name, ['log', '-1', '--format=%s', sha])).trim();
       const staging = this.stagingDir(name);
       await mkdir(staging, { recursive: true });
@@ -2138,6 +2152,7 @@ export class TubStore {
           by: by ?? 'github',
           github: `${src.repo}@${sha}`,
           source: { ...rest, sha, checkedAt: now },
+          ...(src.build ? { build: src.build } : {}),
         });
       } finally {
         await rm(staging, { recursive: true, force: true });

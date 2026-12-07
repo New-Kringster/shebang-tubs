@@ -76,9 +76,10 @@ export class TubCompose {
     await this.thaw();
     return this.exec(['up', '-d', '--remove-orphans', '--no-build', ...(opts.recreate ? ['--force-recreate'] : [])], undefined, opts.onOutput);
   }
-  build(services: string[], onOutput?: (chunk: string) => void): Promise<string> {
+  /** `builder`: a buildx builder to build with (see Builders), instead of the engine's own. */
+  build(services: string[], onOutput?: (chunk: string) => void, builder?: string): Promise<string> {
     // Plain progress: lines a log can hold, not a redrawn terminal.
-    return this.exec(['--progress', 'plain', 'build', ...services], undefined, onOutput);
+    return this.exec(['--progress', 'plain', 'build', ...(builder ? ['--builder', builder] : []), ...services], undefined, onOutput);
   }
   async stop(services: string[] = []): Promise<string> {
     await this.thaw();

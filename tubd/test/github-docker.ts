@@ -157,6 +157,18 @@ try {
   assert.match(info.source?.failed?.error ?? '', /no compose\.yaml/);
   assert.equal(await page(first.port!), 'v4');
 
+  step('a folder with only a Dockerfile follows GitHub through a build pack, as chosen');
+  await mkdir(path.join(work, 'apps', 'plain'), { recursive: true });
+  await writeFile(path.join(work, 'apps', 'plain', 'Dockerfile'), 'FROM nginx:1.27-alpine\nRUN echo plain > /usr/share/nginx/html/index.html\n');
+  await git('add', '-A');
+  await git('commit', '-q', '-m', 'A plain app');
+  await git('push', '-q', 'origin', 'main');
+  const plain = await store.setSource('ghplain', { repo: 'braven/site', dir: 'apps/plain', build: { pack: 'dockerfile', port: 80 } }, 'agent');
+  assert.equal(await page(plain.deploy!.port!), 'plain');
+  assert.deepEqual((await store.get('ghplain')).source?.build, { pack: 'dockerfile', port: 80 });
+  assert.match(await readFile(path.join(root, 'tubs', 'ghplain', 'compose.yaml'), 'utf8'), /build pack: dockerfile/);
+  await store.remove('ghplain');
+
   step('deleting the tub deletes its history and snapshots');
   await store.remove('ghsite');
   assert.equal(store.history.has('ghsite'), false);
@@ -164,5 +176,6 @@ try {
   console.log('ok');
 } finally {
   await store.remove('ghsite').catch(() => undefined);
+  await store.remove('ghplain').catch(() => undefined);
   await rm(root, { recursive: true, force: true });
 }

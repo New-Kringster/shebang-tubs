@@ -6,12 +6,34 @@ import { tempDir } from '../../archive.ts';
 import { FILE_MAX_BYTES } from '../../files.ts';
 import { ICON_MAX_BYTES } from '../../icons.ts';
 import { TubError } from '../../errors.ts';
+import { PACKS, type BuildChoice } from '../../buildpacks.ts';
 import { action, type Action } from '../registry.ts';
 import { s } from '../schema.ts';
 import { ICON_HEADERS, json, need, readAll, saveRaw, SECRET_FILE, text } from '../util.ts';
 
 const name = s.str('the tub');
 const sizeOrNull = (doc: string) => s.opt({ ...s.any(doc), nullable: true as const });
+
+/** How to build a folder with no compose file (a build pack); each is a default an agent may override. */
+const buildFields = (where?: 'query') => {
+  const w = where ? { in: where } : {};
+  return {
+    pack: s.opt(s.str('build pack for a folder with no compose file: auto (default), dockerfile, static or railpack', { enum: ['auto', ...PACKS] as const, ...w })),
+    port: s.opt(s.int('the port the app listens on (default: EXPOSE, 80 for static, else 8080 given as PORT)', { min: 1, max: 65535, ...w })),
+    root: s.opt(s.str('static: the folder to serve', w)),
+    buildCmd: s.opt(s.str('railpack: the build command', w)),
+    startCmd: s.opt(s.str('railpack: the start command', w)),
+    dockerfile: s.opt(s.str('dockerfile: its path, default Dockerfile', w)),
+  };
+};
+type BuildInput = { pack?: 'auto' | BuildChoice['pack']; port?: number; root?: string; buildCmd?: string; startCmd?: string; dockerfile?: string };
+/** The build settings given, or undefined when none were. */
+function buildOf(i: BuildInput): BuildChoice | undefined {
+  const out: BuildChoice = {};
+  if (i.pack) out.pack = i.pack;
+  for (const k of ['port', 'root', 'buildCmd', 'startCmd', 'dockerfile'] as const) if (i[k] !== undefined && i[k] !== '') (out as Record<string, unknown>)[k] = i[k];
+  return Object.keys(out).length ? out : undefined;
+}
 
 export const tubActions: Action[] = [
   action({
@@ -29,15 +51,15 @@ export const tubActions: Action[] = [
   action({
     id: 'tub.deploy', method: 'PUT', path: '/v1/tubs/:name', group: 'apps', body: 'raw',
     title: 'Deploy {name}', done: 'Deployed {name}',
-    doc: 'Deploys a tub zip, or one plain compose file, as the body (a new tub, or a new version of this one; its data stays). Header x-tub-passphrase opens an encrypted zip. Over MCP, give the body as `body` (base64 for a zip, with bodyBase64: true).',
-    input: { name },
+    doc: 'Deploys a tub zip, or one plain compose file, as the body (a new tub, or a new version of this one; its data stays). A zip with no compose file is built with a build pack (a Dockerfile, plain files, or Railpack), which writes compose.yaml into the tub. Header x-tub-passphrase opens an encrypted zip. Over MCP, give the body as `body` (base64 for a zip, with bodyBase64: true).',
+    input: { name, ...buildFields('query') },
     run: async (i, c, d) => {
       const n = i.name;
       const dir = await tempDir('tubd-upload-');
       try {
         const zip = path.join(dir, 'upload.zip');
         await saveRaw(c.raw(), zip);
-        return await d.store.deploy(n, zip, c.header('x-tub-passphrase'), c.by);
+        return await d.store.deploy(n, zip, c.header('x-tub-passphrase'), c.by, buildOf(i));
       } finally {
         await rm(dir, { recursive: true, force: true });
       }
@@ -282,11 +304,13 @@ export const tubActions: Action[] = [
   action({
     id: 'tub.source.set', method: 'PUT', path: '/v1/tubs/:name/source', group: 'builds',
     title: 'Connect {name} to GitHub', done: 'Connected {name} to GitHub',
-    doc: 'Follows a GitHub repository: a new commit on the branch deploys. A new tub is deployed from it.',
-    input: { name, repo: s.str('owner/name on GitHub'), branch: s.opt(s.str('default the repository\'s default branch')), dir: s.opt(s.str('the folder holding the tub, default the top')), publish: s.opt(s.bool('push the tub\'s current code to the repository first')) },
+    doc: 'Follows a GitHub repository: a new commit on the branch deploys. A new tub is deployed from it. A folder with no compose file is built with a build pack; give pack and the rest to choose, pack auto alone to go back to guessing, nothing to keep what was set.',
+    input: { name, repo: s.str('owner/name on GitHub'), branch: s.opt(s.str('default the repository\'s default branch')), dir: s.opt(s.str('the folder holding the tub, default the top')), publish: s.opt(s.bool('push the tub\'s current code to the repository first')), ...buildFields() },
     run: (i, c, d) => {
       if (!i.repo.trim()) throw new TubError(400, 'repo is required: owner/name on GitHub');
-      return d.store.setSource(i.name, { repo: i.repo.trim(), branch: i.branch || undefined, dir: i.dir ?? '', publish: i.publish === true }, c.by);
+      const b = buildOf(i);
+      const build = b && b.pack === 'auto' && Object.keys(b).length === 1 ? null : b;
+      return d.store.setSource(i.name, { repo: i.repo.trim(), branch: i.branch || undefined, dir: i.dir ?? '', publish: i.publish === true, ...(build !== undefined ? { build } : {}) }, c.by);
     },
   }),
   action({

@@ -289,9 +289,15 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 
 ### `PUT /v1/tubs/:name`
 
-`tub.deploy` (raw body): Deploys a tub zip, or one plain compose file, as the body (a new tub, or a new version of this one; its data stays). Header x-tub-passphrase opens an encrypted zip. Over MCP, give the body as `body` (base64 for a zip, with bodyBase64: true).
+`tub.deploy` (raw body): Deploys a tub zip, or one plain compose file, as the body (a new tub, or a new version of this one; its data stays). A zip with no compose file is built with a build pack (a Dockerfile, plain files, or Railpack), which writes compose.yaml into the tub. Header x-tub-passphrase opens an encrypted zip. Over MCP, give the body as `body` (base64 for a zip, with bodyBase64: true).
 
 - `name` (string, path): the tub
+- `pack` (auto | dockerfile | static | railpack, query, optional): build pack for a folder with no compose file: auto (default), dockerfile, static or railpack
+- `port` (integer, query, optional): the port the app listens on (default: EXPOSE, 80 for static, else 8080 given as PORT)
+- `root` (string, query, optional): static: the folder to serve
+- `buildCmd` (string, query, optional): railpack: the build command
+- `startCmd` (string, query, optional): railpack: the start command
+- `dockerfile` (string, query, optional): dockerfile: its path, default Dockerfile
 
 ### `DELETE /v1/tubs/:name`
 
@@ -575,13 +581,19 @@ GitHub, build packs, pull-request previews.
 
 ### `PUT /v1/tubs/:name/source`
 
-`tub.source.set`: Follows a GitHub repository: a new commit on the branch deploys. A new tub is deployed from it.
+`tub.source.set`: Follows a GitHub repository: a new commit on the branch deploys. A new tub is deployed from it. A folder with no compose file is built with a build pack; give pack and the rest to choose, pack auto alone to go back to guessing, nothing to keep what was set.
 
 - `name` (string, path): the tub
 - `repo` (string, body): owner/name on GitHub
 - `branch` (string, body, optional): default the repository's default branch
 - `dir` (string, body, optional): the folder holding the tub, default the top
 - `publish` (boolean, body, optional): push the tub's current code to the repository first
+- `pack` (auto | dockerfile | static | railpack, body, optional): build pack for a folder with no compose file: auto (default), dockerfile, static or railpack
+- `port` (integer, body, optional): the port the app listens on (default: EXPOSE, 80 for static, else 8080 given as PORT)
+- `root` (string, body, optional): static: the folder to serve
+- `buildCmd` (string, body, optional): railpack: the build command
+- `startCmd` (string, body, optional): railpack: the start command
+- `dockerfile` (string, body, optional): dockerfile: its path, default Dockerfile
 
 ### `DELETE /v1/tubs/:name/source`
 
