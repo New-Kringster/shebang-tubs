@@ -593,7 +593,7 @@ function fold(ic, title, open) {
  * Each section keeps its own look (data-section picks its colour and
  * treatment). A hidden section is closed, so it stops polling; showing it
  * opens it, which loads it.
- * @param {{ id: string, el: HTMLDetailsElement }[]} secs @param {(id: string) => string} hrefOf @param {string} label @param {Record<string, string>} [words]
+ * @param {{ id: string, el: HTMLDetailsElement, group?: string }[]} secs @param {(id: string) => string} hrefOf @param {string} label @param {Record<string, string>} [words]
  */
 function sectioned(secs, hrefOf, label, words = SECTION_WORDS) {
   const nav = h('nav', { class: 'secnav', 'aria-label': label });
@@ -610,6 +610,8 @@ function sectioned(secs, hrefOf, label, words = SECTION_WORDS) {
   /** @type {Map<string, HTMLAnchorElement>} */
   const items = new Map();
   let shown = '';
+  /** @type {string | undefined} */
+  let lastGroup;
   const drawHere = () => {
     const a = items.get(shown);
     if (a) renew(here, ...[...a.children].map((c) => settled(/** @type {Element} */ (c.cloneNode(true)))));
@@ -639,6 +641,9 @@ function sectioned(secs, hrefOf, label, words = SECTION_WORDS) {
     const line = words[sec.id];
     // Beside the body, not in it: a panel that redraws its body keeps the line.
     if (line) summary?.after(h('p', { class: 'sec-desc' }, line));
+    // A new group starts with its name, so a long list reads in parts.
+    if (sec.group && sec.group !== lastGroup) list.append(h('span', { class: 'secnav-group', 'aria-hidden': 'true' }, sec.group));
+    lastGroup = sec.group;
     list.append(a);
     items.set(sec.id, a);
   }
@@ -4461,19 +4466,19 @@ async function showTub(name, section) {
     [
       { id: 'glance', el: glance.el },
       ...pages,
-      { id: 'services', el: services.el },
-      { id: 'analytics', el: analytics.el },
-      { id: 'console', el: console_.el },
-      { id: 'logs', el: logs.el },
-      { id: 'deploys', el: deploys.el },
-      { id: 'env', el: env.el },
-      { id: 'tasks', el: tasks.el },
-      { id: 'limits', el: limits.el },
-      { id: 'disk', el: disk.el },
-      { id: 'mesh', el: mesh.el },
-      { id: 'history', el: versions.el },
-      { id: 'snapshots', el: snaps.el },
-      { id: 'files', el: files.el },
+      { id: 'services', el: services.el, group: 'Running' },
+      { id: 'console', el: console_.el, group: 'Running' },
+      { id: 'logs', el: logs.el, group: 'Running' },
+      { id: 'analytics', el: analytics.el, group: 'Running' },
+      { id: 'deploys', el: deploys.el, group: 'Code' },
+      { id: 'history', el: versions.el, group: 'Code' },
+      { id: 'env', el: env.el, group: 'Code' },
+      { id: 'tasks', el: tasks.el, group: 'Code' },
+      { id: 'files', el: files.el, group: 'Code' },
+      { id: 'snapshots', el: snaps.el, group: 'Data' },
+      { id: 'disk', el: disk.el, group: 'Data' },
+      { id: 'limits', el: limits.el, group: 'On this machine' },
+      { id: 'mesh', el: mesh.el, group: 'On this machine' },
     ],
     (id) => `#/tub/${encodeURIComponent(name)}/${id}`,
     `${name}'s sections`,
@@ -8482,20 +8487,20 @@ async function showSettings(open) {
   const asFold = (/** @type {HTMLElement} */ el) => /** @type {HTMLDetailsElement} */ (el);
   const page = sectioned(
     [
-      { id: 'public', el: asFold(tunnelCard(false)) },
-      { id: 'signin', el: asFold(providersCard(false)) },
-      { id: 'services', el: asFold(shebang.el) },
-      { id: 'analytics', el: asFold(analyticsCard(open === 'analytics')) },
-      { id: 'account', el: asFold(account.el) },
-      { id: 'github', el: asFold(githubCard(false)) },
-      { id: 'snapshots', el: asFold(snapshotsCard(false)) },
-      { id: 'offsite', el: asFold(offsiteCard(false)) },
-      { id: 'alerts', el: asFold(alertsCard(false)) },
-      { id: 'phones', el: asFold(phonesCard(false)) },
-      { id: 'disks', el: asFold(disksCard(false)) },
-      { id: 'agents', el: asFold(agents.el) },
-      { id: 'key', el: asFold(apiKey.el) },
-      { id: 'about', el: asFold(about.el) },
+      { id: 'public', el: asFold(tunnelCard(false)), group: 'Your apps' },
+      { id: 'signin', el: asFold(providersCard(false)), group: 'Your apps' },
+      { id: 'analytics', el: asFold(analyticsCard(open === 'analytics')), group: 'Your apps' },
+      { id: 'account', el: asFold(account.el), group: 'Accounts' },
+      { id: 'services', el: asFold(shebang.el), group: 'Accounts' },
+      { id: 'github', el: asFold(githubCard(false)), group: 'Accounts' },
+      { id: 'snapshots', el: asFold(snapshotsCard(false)), group: 'Data' },
+      { id: 'offsite', el: asFold(offsiteCard(false)), group: 'Data' },
+      { id: 'disks', el: asFold(disksCard(false)), group: 'Data' },
+      { id: 'alerts', el: asFold(alertsCard(false)), group: 'Alerts' },
+      { id: 'phones', el: asFold(phonesCard(false)), group: 'Alerts' },
+      { id: 'agents', el: asFold(agents.el), group: 'Agents and scripts' },
+      { id: 'key', el: asFold(apiKey.el), group: 'Agents and scripts' },
+      { id: 'about', el: asFold(about.el), group: 'This instance' },
     ],
     (id) => `#/settings/${id}`,
     'Settings',

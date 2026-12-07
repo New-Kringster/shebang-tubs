@@ -2404,3 +2404,7 @@ dialog.goto:not([open]) { display: none; }
 .nav-busy .icon { animation: spin 1s linear infinite; }
 @media (max-width: 760px) { .nav-busy { display: none; } }
 @media (prefers-reduced-motion: reduce) { .nav-busy .icon { animation: none; } }
+
+/* The section list in parts */
+.secnav-group { display: block; padding: 14px 12px 4px; color: var(--ink-3); font-size: 12px; font-weight: 600; letter-spacing: 0.01em; }
+.secnav-list > .secnav-group:first-child { padding-top: 4px; }
