@@ -6282,7 +6282,7 @@ function envPanel(name) {
   /** @type {Tub | undefined} */
   let tub;
   let drawn = '';
-  unsavedWork.add(() => (edits.size && f.el.isConnected ? `Your changes to ${poss(name)} environment` : undefined));
+  unsavedWork.add(() => (edits.size && f.el.isConnected ? `${poss(name)} environment` : undefined));
 
   const load = async () => {
     /** @type {{ vars: EnvVar[], missing: string[] }} */

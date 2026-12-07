@@ -497,6 +497,32 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('.env-row');
   } },
   // Values shown, one changed, one removed and one added: the unsaved bar.
+  // Leaving with changes not saved: asked first, it stays on Cancel and goes on Leave.
+  { name: 'leave-unsaved', hash: '#/tub/notes', ready: '.secnav', screenOnly: true, then: async (p) => {
+    await openSection(p, 'env');
+    await p.locator('.env-head .btn').click();
+    await p.waitForSelector('.env-row input.env-value');
+    await p.locator('.env-row input.env-value').nth(2).fill('smtp.fastmail.com');
+    await p.waitForSelector('.savebar:not([hidden])');
+    await p.evaluate(() => (location.hash = '#/settings'));
+    await p.waitForSelector('dialog.confirm-dialog');
+    if (await p.evaluate(() => location.hash) !== '#/tub/notes/env') throw new Error(`asking, it should stay: ${await p.evaluate(() => location.hash)}`);
+    await p.locator('dialog.confirm-dialog button', { hasText: 'Cancel' }).click();
+    await p.waitForSelector('dialog.confirm-dialog', { state: 'detached' });
+    if (!(await p.locator('.savebar:not([hidden])').count())) throw new Error('Cancel lost the edit');
+    await p.evaluate(() => (location.hash = '#/settings'));
+    await p.waitForSelector('dialog.confirm-dialog');
+  } },
+  { name: 'leave-unsaved-go', hash: '#/tub/notes', ready: '.secnav', screenOnly: true, then: async (p) => {
+    await openSection(p, 'env');
+    await p.locator('.env-head .btn').click();
+    await p.waitForSelector('.env-row input.env-value');
+    await p.locator('.env-row input.env-value').nth(2).fill('smtp.fastmail.com');
+    await p.waitForSelector('.savebar:not([hidden])');
+    await p.evaluate(() => (location.hash = '#/settings'));
+    await p.locator('dialog.confirm-dialog button', { hasText: 'Leave without saving' }).click();
+    await p.waitForFunction(() => location.hash === '#/settings' && !!document.querySelector('.secnav'));
+  } },
   { name: 'tub-env-edit', hash: '#/tub/notes', ready: '.secnav', then: async (p) => {
     await openSection(p, 'env');
     await p.locator('.env-head .btn').click();
