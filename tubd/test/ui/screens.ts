@@ -413,6 +413,42 @@ export const SCREENS: Screen[] = [
       await p.waitForSelector('dialog[open] select');
     },
   },
+  // Environment: values hidden, a needed key empty and marked.
+  { name: 'tub-env', hash: '#/tub/notes', ready: '.secnav', then: async (p) => {
+    await openSection(p, 'env');
+    await p.waitForSelector('.env-row');
+  } },
+  // Values shown, one changed, one removed and one added: the unsaved bar.
+  { name: 'tub-env-edit', hash: '#/tub/notes', ready: '.secnav', then: async (p) => {
+    await openSection(p, 'env');
+    await p.locator('.env-head .btn').click();
+    await p.waitForSelector('.env-row input.env-value');
+    await p.locator('.env-row input.env-value').nth(2).fill('smtp.fastmail.com');
+    await p.locator('.env-row').nth(3).locator('.env-actions button').last().click();
+    await p.locator('.env-add input').first().fill('MAX_UPLOAD_MB');
+    await p.locator('.env-add input').nth(1).fill('50');
+    await p.locator('.env-add button').click();
+    await p.waitForSelector('.savebar:not([hidden])');
+  } },
+  { name: 'tub-tasks', hash: '#/tub/notes', ready: '.secnav', then: async (p) => {
+    await openSection(p, 'tasks');
+    await p.waitForSelector('.task');
+    await p.locator('.task-run-list summary').nth(1).click();
+  } },
+  { name: 'tub-tasks-empty', hash: '#/tub/flashdeck', ready: '.secnav', then: async (p) => {
+    await openSection(p, 'tasks');
+    await p.waitForSelector('.tasks-empty');
+  } },
+  { name: 'tub-deploys', hash: '#/tub/notes', ready: '.secnav', then: async (p) => {
+    await openSection(p, 'deploys');
+    await p.waitForSelector('.deploy');
+    await p.waitForSelector('.preview-list');
+  } },
+  { name: 'tub-deploy-log', hash: '#/tub/notes', ready: '.secnav', screenOnly: true, then: async (p) => {
+    await openSection(p, 'deploys');
+    await p.locator('.deploy-open').first().click();
+    await p.waitForSelector('dialog.log-dialog .log-view:not(:empty)');
+  } },
   {
     name: 'tub-snapshots',
     hash: '#/tub/notes',

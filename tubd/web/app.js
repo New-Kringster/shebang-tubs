@@ -689,6 +689,9 @@ const SECTION_WORDS = {
   analytics: 'Who visits its web addresses, live and over time, its most popular pages, and events the app counts itself.',
   console: 'A shell inside a running service (bash if it has one, else sh; only you can open one), and everything the tub printed since it last started.',
   logs: 'The latest lines from its services, one or all.',
+  deploys: 'Each deploy with its full log, and the previews of its pull requests.',
+  env: 'Its .env, key by key: the settings and secrets its services read when they start.',
+  tasks: 'Commands its tub.yaml runs on a schedule, and how each went.',
   limits: 'How much of this machine the tub may take. Off, a fair share, or a fixed box.',
   disk: 'Where its data/ lives: a disk of its own that grows as it is used, or a plain folder.',
   mesh: 'Its own machine on your private network, so your other tubs reach it by name.',
@@ -4014,6 +4017,9 @@ async function showTub(name, section) {
   const limits = limitsPanel(name);
   const disk = diskPanel(name);
   const analytics = analyticsPanel(name);
+  const env = envPanel(name);
+  const tasks = tasksPanel(name);
+  const deploys = deploysPanel(name);
   // What the tub offers of its own: widgets for At a glance, and pages of its own in the sidebar.
   /** @type {TubWidgets} */
   const own = await api('GET', `/v1/tubs/${encodeURIComponent(name)}/widgets`).catch(() => ({ widgets: [], pages: [] }));
@@ -4028,6 +4034,9 @@ async function showTub(name, section) {
       { id: 'analytics', el: analytics.el },
       { id: 'console', el: console_.el },
       { id: 'logs', el: logs.el },
+      { id: 'deploys', el: deploys.el },
+      { id: 'env', el: env.el },
+      { id: 'tasks', el: tasks.el },
       { id: 'limits', el: limits.el },
       { id: 'disk', el: disk.el },
       { id: 'mesh', el: mesh.el },
@@ -4147,6 +4156,9 @@ async function showTub(name, section) {
     limits.update(tub);
     disk.update(tub);
     analytics.update();
+    env.update(tub);
+    tasks.update(tub);
+    deploys.update(tub);
     logs.setServices(tub.services.map((s) => s.service));
   };
 
@@ -5616,6 +5628,479 @@ function snapshotsPanel(name) {
       if (moved || !drawn) load().catch(() => undefined);
     },
   };
+}
+
+/** "in 3 h", "in 12 min", or a date further off. @param {string} iso */
+function until(iso) {
+  const s = Math.round((new Date(iso).getTime() - Date.now()) / 1000);
+  if (s < 45) return 'in a moment';
+  if (s < 3600) return `in ${Math.round(s / 60)} min`;
+  if (s < 86_400) return `in ${Math.round(s / 3600)} h`;
+  return when(iso);
+}
+
+/**
+ * Environment: the tub's .env key by key. Values stay hidden until asked
+ * for; keys its tub.yaml needs and keys tubd writes are marked. Changes
+ * collect in one bar and are saved together, with or without restarting
+ * what reads them.
+ * @param {string} name
+ */
+function envPanel(name) {
+  const base = `/v1/tubs/${encodeURIComponent(name)}`;
+  const f = fold('key', 'Environment');
+  f.el.classList.add('section');
+  const head = h('div', { class: 'env-head' });
+  const rows = h('div', { class: 'env-rows' });
+  const adder = h('form', { class: 'env-add' });
+  const bar = h('div', { class: 'savebar', hidden: true, role: 'region', 'aria-label': 'Unsaved changes' });
+  f.body.append(head, rows, adder, bar);
+  /** @typedef {{ key: string, set: boolean, length: number, value?: string, needed?: boolean, about?: string, managed?: boolean }} EnvVar */
+  /** @type {EnvVar[]} */
+  let vars = [];
+  let revealed = false;
+  /** New values by key; null removes the key. @type {Map<string, string | null>} */
+  const edits = new Map();
+  /** Keys whose value field is open while values are hidden. @type {Set<string>} */
+  const opened = new Set();
+  /** @type {Tub | undefined} */
+  let tub;
+  let drawn = '';
+  unsavedWork.add(() => (edits.size && f.el.isConnected ? `Your changes to ${poss(name)} environment` : undefined));
+
+  const load = async () => {
+    /** @type {{ vars: EnvVar[], missing: string[] }} */
+    const e = await api('GET', `${base}/env${revealed ? '?reveal=true' : ''}`);
+    if (!e) return;
+    vars = e.vars;
+    drawn = '';
+    draw();
+  };
+
+  const draw = () => {
+    const key = JSON.stringify([vars, revealed, [...edits], [...opened], tub?.activity]);
+    if (key === drawn) return;
+    drawn = key;
+    const missing = vars.filter((v) => v.needed && !(edits.has(v.key) ? !!edits.get(v.key) : v.set)).map((v) => v.key);
+    f.status(missing.length ? `${missing.length} needed ${missing.length === 1 ? 'key is' : 'keys are'} empty` : vars.length ? `${vars.length} key${vars.length === 1 ? '' : 's'}` : 'Empty', missing.length ? 'warn' : vars.length ? 'ok' : 'off');
+    head.replaceChildren(
+      ...[btn(revealed ? 'eye-off' : 'eye', revealed ? 'Hide values' : 'Show values', { class: 'btn btn-small btn-quiet', 'aria-pressed': String(revealed), onclick: () => ((revealed = !revealed), load().catch(() => undefined)) }),
+      missing.length ? h('span', { class: 'env-missing', dataset: { tone: 'warn' } }, icon('alert', 15), `${missing.join(', ')} ${missing.length === 1 ? 'has' : 'have'} no value, and ${name} needs ${missing.length === 1 ? 'it' : 'them'}.`) : null].filter((x) => x !== null),
+    );
+    const added = [...edits.keys()].filter((k) => !vars.some((v) => v.key === k));
+    const all = [...vars, ...added.map((k) => /** @type {EnvVar} */ ({ key: k, set: false, length: 0 }))];
+    if (!all.length) {
+      rows.replaceChildren(h('p', { class: 'muted env-empty' }, `${name} has no .env yet. Add a key below; the tub reads it when it next starts.`));
+    } else {
+      rows.replaceChildren(...all.map((v) => row(v, added.includes(v.key))));
+    }
+    drawAdder();
+    drawBar();
+  };
+
+  /** @param {EnvVar} v @param {boolean} isNew */
+  const row = (v, isNew) => {
+    const gone = edits.get(v.key) === null;
+    const changed = edits.has(v.key) && !gone;
+    const editing = revealed || opened.has(v.key) || isNew;
+    const now = changed ? /** @type {string} */ (edits.get(v.key)) : (v.value ?? '');
+    const field = editing && !gone
+      ? h('input', {
+          class: 'env-value mono',
+          type: 'text',
+          value: now,
+          spellcheck: 'false',
+          autocomplete: 'off',
+          placeholder: v.set && !revealed ? 'A new value' : 'Empty',
+          'aria-label': `${v.key}'s value`,
+          oninput: (/** @type {Event} */ e) => {
+            const val = /** @type {HTMLInputElement} */ (e.target).value;
+            if (!isNew && revealed && val === (v.value ?? '')) edits.delete(v.key);
+            else edits.set(v.key, val);
+            drawBar();
+          },
+        })
+      : h('span', { class: gone ? 'env-masked gone' : 'env-masked' }, gone ? 'Removed when you save' : v.set ? '•'.repeat(Math.min(Math.max(v.length, 4), 16)) : h('span', { class: 'muted' }, 'Empty'));
+    return h(
+      'div',
+      { class: `env-row${changed || isNew ? ' changed' : ''}${gone ? ' removed' : ''}`, dataset: { needed: v.needed && !v.set && !changed ? 'missing' : '' } },
+      h(
+        'div',
+        { class: 'env-key' },
+        h('span', { class: 'mono' }, v.key),
+        v.needed ? hint(h('span', { class: 'tag' }, 'Needed'), noteBody(`${name} needs it`, v.about ?? 'Its tub.yaml lists this key under needs: the app does not work without a value.')) : null,
+        v.managed ? hint(h('span', { class: 'tag tag-core' }, 'Set by tubs'), noteBody('Set by tubs', 'tubs writes this key itself (sign-in, Shebang services). A change here lasts until tubs writes it again.')) : null,
+        isNew ? h('span', { class: 'tag tag-ok' }, 'New') : null,
+      ),
+      field,
+      h(
+        'div',
+        { class: 'env-actions' },
+        !editing && !gone ? iconBtn('pencil', `Change ${v.key}`, { onclick: () => (opened.add(v.key), draw()) }) : null,
+        gone
+          ? btn('undo', 'Keep', { class: 'btn btn-small btn-quiet', onclick: () => (edits.delete(v.key), draw()) })
+          : iconBtn('trash', `Remove ${v.key}`, { onclick: () => (isNew ? edits.delete(v.key) : edits.set(v.key, null), draw()) }),
+      ),
+    );
+  };
+
+  const drawAdder = () => {
+    const k = h('input', { class: 'mono', type: 'text', placeholder: 'NEW_KEY', 'aria-label': 'New key', autocomplete: 'off', spellcheck: 'false', pattern: '[A-Za-z_][A-Za-z0-9_]*', required: true });
+    const val = h('input', { class: 'mono', type: 'text', placeholder: 'value', 'aria-label': 'Its value', autocomplete: 'off', spellcheck: 'false' });
+    adder.replaceChildren(k, val, btn('plus', 'Add', { class: 'btn btn-small', type: 'submit' }));
+    adder.onsubmit = (e) => {
+      e.preventDefault();
+      const key = k.value.trim();
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) return toast('A key is letters, digits and _, not starting with a digit.', 'bad');
+      if (vars.some((v) => v.key === key) && edits.get(key) !== null) return toast(`${key} is there already: change it in its row.`, 'bad');
+      edits.set(key, val.value);
+      draw();
+      /** @type {HTMLInputElement | null} */ (adder.querySelector('input'))?.focus();
+    };
+  };
+
+  const drawBar = () => {
+    bar.hidden = edits.size === 0;
+    if (!edits.size) return bar.replaceChildren();
+    const running = !!tub?.services.some((s) => s.state === 'running');
+    const n = edits.size;
+    bar.replaceChildren(
+      ...[h('span', { class: 'savebar-words' }, icon('pencil', 15), `${n} unsaved change${n === 1 ? '' : 's'} to the environment`),
+      btn('x', 'Discard', { class: 'btn btn-small btn-quiet', onclick: () => (edits.clear(), opened.clear(), draw()) }),
+      running ? btn('refresh', 'Save and restart', { class: 'btn btn-small btn-quiet', disabled: !!tub?.activity, title: 'Recreates the services that read these values, so they use them now', onclick: () => save(true) }) : null,
+      btn('check', 'Save', { class: 'btn btn-small btn-primary', disabled: !!tub?.activity, title: running ? 'The services read the new values when they next start' : undefined, onclick: () => save(false) })].filter((x) => x !== null),
+    );
+  };
+
+  /** @param {boolean} apply */
+  const save = async (apply) => {
+    const values = Object.fromEntries(edits);
+    const slip = printSlip(`${poss(name)} environment`);
+    try {
+      /** @type {{ applied: boolean, changed: string[] }} */
+      const r = await api('PUT', `${base}/env`, { values, ...(apply ? { apply: true } : {}) });
+      slip.done(true);
+      slip.note(r.changed.length ? `${r.changed.join(', ')}${r.applied ? ', and restarted what reads them' : ''}` : 'Nothing changed');
+      edits.clear();
+      opened.clear();
+    } catch (err) {
+      slip.done(false, err instanceof Error ? err.message : String(err));
+    }
+    await load();
+  };
+
+  f.el.addEventListener('toggle', () => f.el.open && load().catch(() => undefined));
+  return {
+    el: f.el,
+    /** @param {Tub} t */
+    update(t) {
+      const first = !tub;
+      tub = t;
+      if (first) load().catch(() => undefined);
+      else drawBar();
+    },
+  };
+}
+
+/**
+ * Scheduled tasks: the commands its tub.yaml runs on a schedule, each with
+ * when it runs next and how it went last, a way to run one now, and the
+ * latest runs with what they printed.
+ * @param {string} name
+ */
+function tasksPanel(name) {
+  const base = `/v1/tubs/${encodeURIComponent(name)}`;
+  const f = fold('clock', 'Tasks');
+  f.el.classList.add('section');
+  const list = h('ul', { class: 'tasks' });
+  const runs = h('div', { class: 'task-runs' });
+  f.body.append(list, runs);
+  /** @typedef {{ task: string, at: string, by: string, ok: boolean, exitCode?: number, timedOut?: boolean, ms: number, output: string, error?: string }} TaskRun */
+  /** @typedef {{ name: string, service: string, command: string | string[], schedule: string, timeout?: number, on: boolean, next?: string, last?: TaskRun, running: boolean }} TaskInfo */
+  let drawn = '';
+  /** @type {Tub | undefined} */
+  let tub;
+
+  const load = async () => {
+    /** @type {{ tasks: TaskInfo[], runs: TaskRun[] }} */
+    const t = await api('GET', `${base}/tasks`);
+    if (!t) return;
+    const key = JSON.stringify([t, tub?.activity]);
+    if (key === drawn) return;
+    drawn = key;
+    const failing = t.tasks.filter((x) => x.last && !x.last.ok);
+    f.status(!t.tasks.length ? 'None' : failing.length ? `${failing.length} failed last time` : `${t.tasks.length} task${t.tasks.length === 1 ? '' : 's'}`, !t.tasks.length ? 'off' : failing.length ? 'bad' : 'ok');
+    if (!t.tasks.length) {
+      list.replaceChildren(
+        h(
+          'li',
+          { class: 'tasks-empty' },
+          h('p', { class: 'muted' }, `${name} has no scheduled tasks. Add them to its tub.yaml, and tubs runs each in its service on time:`),
+          h('pre', { class: 'mono task-example' }, 'tasks:\n  - name: digest\n    service: app\n    command: php artisan digest\n    schedule: "0 8 * * *"   # each day at 8:00'),
+        ),
+      );
+      runs.replaceChildren();
+      return;
+    }
+    list.replaceChildren(...t.tasks.map(taskRow));
+    runs.replaceChildren(
+      ...(t.runs.length
+        ? [
+            h('h3', { class: 'task-runs-title' }, icon('history', 15), 'Latest runs'),
+            h(
+              'ol',
+              { class: 'task-run-list' },
+              ...t.runs.slice(0, 12).map((r) =>
+                h(
+                  'li',
+                  { dataset: { tone: r.ok ? 'ok' : 'bad' } },
+                  h(
+                    'details',
+                    {},
+                    h('summary', {}, h('span', { class: 'state-dot', dataset: { tone: r.ok ? 'ok' : 'bad' } }), h('b', {}, r.task), h('span', { class: 'muted' }, `${ago(r.at)} · ${byWho(r.by === 'schedule' ? 'tubd' : r.by).word} · ${took(r.ms)}`), r.ok ? null : h('span', { class: 'tag tag-bad' }, r.timedOut ? 'Timed out' : r.error ? 'Did not run' : `Exit ${r.exitCode}`)),
+                    h('pre', { class: 'task-output mono' }, r.error ?? (r.output || '(no output)')),
+                  ),
+                ),
+              ),
+            ),
+          ]
+        : []),
+    );
+  };
+
+  /** @param {TaskInfo} x */
+  const taskRow = (x) => {
+    const cmd = Array.isArray(x.command) ? x.command.join(' ') : x.command;
+    const last = x.last;
+    return h(
+      'li',
+      { class: x.on ? 'task' : 'task off' },
+      disc(x.running ? 'busy' : last && !last.ok ? 'bad' : x.on ? 'ok' : 'off', 'clock', 'tiny'),
+      h(
+        'div',
+        { class: 'task-main' },
+        h('span', { class: 'task-name' }, h('b', {}, x.name), hint(h('span', { class: 'tag mono' }, x.schedule), noteBody('Schedule', 'Cron, in this machine\'s time zone: minute, hour, day of the month, month, day of the week.', [['Runs in', x.service], ['Stops after', `${x.timeout ?? 600} s`]])), x.on ? null : h('span', { class: 'tag' }, 'Paused')),
+        h('span', { class: 'task-cmd mono' }, cmd),
+        h(
+          'span',
+          { class: 'task-meta muted small' },
+          x.running ? pending('Running now') : x.next ? `Next ${until(x.next)}` : x.on ? 'No next run' : 'Runs only when you run it',
+          last ? ` · last ${ago(last.at)}, ${last.ok ? 'fine' : last.timedOut ? 'timed out' : last.error ? 'did not run' : `exit ${last.exitCode}`}` : ' · never run yet',
+        ),
+      ),
+      btn('play', 'Run now', { class: 'btn btn-small', disabled: x.running || !!tub?.activity, onclick: () => runNow(x.name) }),
+      menu(`Task ${x.name}`, [{ icon: x.on ? 'pause' : 'play', label: x.on ? 'Pause its schedule' : 'Resume its schedule', onclick: () => setOn(x.name, !x.on) }]),
+    );
+  };
+
+  /** @param {string} task */
+  const runNow = async (task) => {
+    const slip = printSlip(`Task ${task} in ${name}`);
+    try {
+      /** @type {TaskRun} */
+      const r = await api('POST', `${base}/tasks/${encodeURIComponent(task)}/run`, {});
+      slip.done(r.ok, r.ok ? undefined : r.error ?? (r.timedOut ? 'It ran past its timeout' : `It stopped with exit code ${r.exitCode}`), r.ms);
+      if (r.output) slip.note(r.output.trim().split('\n').slice(-3).join('\n'));
+    } catch (err) {
+      slip.done(false, err instanceof Error ? err.message : String(err));
+    }
+    drawn = '';
+    await load();
+  };
+
+  /** @param {string} task @param {boolean} on */
+  const setOn = async (task, on) => {
+    try {
+      await api('PUT', `${base}/tasks/${encodeURIComponent(task)}`, { on });
+    } catch {
+      // the toast says why
+    }
+    drawn = '';
+    await load();
+  };
+
+  f.el.addEventListener('toggle', () => f.el.open && load().catch(() => undefined));
+  return {
+    el: f.el,
+    /** @param {Tub} t */
+    update(t) {
+      const first = !tub;
+      tub = t;
+      if (first || f.el.open) load().catch(() => undefined);
+    },
+  };
+}
+
+/**
+ * Deploys: each deploy of the tub, how it went and who made it, with its
+ * full log (search, follow while it runs, download). A tub that follows
+ * GitHub also shows its pull-request previews here.
+ * @param {string} name
+ */
+function deploysPanel(name) {
+  const base = `/v1/tubs/${encodeURIComponent(name)}`;
+  const f = fold('upload', 'Deploys');
+  f.el.classList.add('section');
+  const previews = h('div', { class: 'previews' });
+  const list = h('ul', { class: 'deploys' });
+  f.body.append(previews, list);
+  /** @typedef {{ id: string, message: string, by?: string, startedAt: string, finishedAt?: string, ok?: boolean, error?: string, version?: string, built?: string[] }} DeployRec */
+  let drawn = '';
+  let drawnPrev = '';
+  /** @type {Tub | undefined} */
+  let tub;
+
+  const load = async () => {
+    /** @type {DeployRec[]} */
+    const d = await api('GET', `${base}/deploys`);
+    if (!d) return;
+    const key = JSON.stringify(d);
+    if (key !== drawn) {
+      drawn = key;
+      const lastOne = d[0];
+      f.status(!lastOne ? 'None yet' : !lastOne.finishedAt ? 'Deploying now' : lastOne.ok ? `Last ${ago(lastOne.finishedAt)}` : 'The last one failed', !lastOne ? 'off' : !lastOne.finishedAt ? 'busy' : lastOne.ok ? 'ok' : 'bad');
+      list.replaceChildren(
+        ...(d.length
+          ? d.map((x) => {
+              const who = byWho(x.by);
+              const tone = !x.finishedAt ? 'busy' : x.ok ? 'ok' : 'bad';
+              return h(
+                'li',
+                { class: 'deploy', dataset: { tone } },
+                h(
+                  'button',
+                  { class: 'deploy-open', type: 'button', onclick: () => deployLogDialog(name, x.id), 'aria-label': `Open the log of ${x.message}` },
+                  h('span', { class: 'state-dot', dataset: { tone } }),
+                  h(
+                    'span',
+                    { class: 'deploy-main' },
+                    h('span', { class: 'deploy-msg' }, x.message),
+                    h('span', { class: 'deploy-meta muted small' }, icon(who.ic, 13), `${who.word} · ${ago(x.startedAt)}`, x.finishedAt ? ` · ${took(new Date(x.finishedAt).getTime() - new Date(x.startedAt).getTime())}` : ' · running', x.version ? h('span', { class: 'mono' }, ` · ${x.version.slice(0, 7)}`) : null, x.built?.length ? ` · built ${x.built.join(', ')}` : ''),
+                    x.error ? h('span', { class: 'deploy-error' }, x.error) : null,
+                  ),
+                  icon('chevron', 16),
+                ),
+              );
+            })
+          : [h('li', { class: 'muted deploys-empty' }, 'Every deploy, revert and push from GitHub shows here with its full log.')]),
+      );
+    }
+    if (tub?.source) await loadPreviews();
+    else previews.replaceChildren();
+  };
+
+  const loadPreviews = async () => {
+    /** @typedef {{ name: string, pr: number, title: string, url: string, author: string, branch: string, sha: string, manual?: boolean, publicUrl?: string, localUrl?: string }} PreviewRow */
+    /** @type {{ settings: { on: boolean, seed?: { service: string, command: string } }, previews: PreviewRow[], failed: Record<string, { sha: string, error: string, at: string }> }} */
+    const p = await api('GET', `${base}/previews`);
+    if (!p) return;
+    const key = JSON.stringify(p);
+    if (key === drawnPrev) return;
+    drawnPrev = key;
+    const failed = Object.entries(p.failed);
+    previews.replaceChildren(
+      ...[h(
+        'div',
+        { class: 'previews-head' },
+        h('h3', {}, icon('branch', 15), 'Pull-request previews'),
+        h('span', { class: 'muted small' }, p.settings.on ? `${p.previews.length} open${p.settings.seed ? ` · filled by ${p.settings.seed.service}` : ''}` : 'Off'),
+        btn(p.settings.on ? 'pause' : 'play', p.settings.on ? 'Turn off' : 'Turn on', {
+          class: 'btn btn-small btn-quiet',
+          title: p.settings.on ? 'Remove the previews, and make no more' : 'Each open pull request gets a tub of its own, with empty data',
+          onclick: async () => {
+            try {
+              await api('PUT', `${base}/previews`, { on: !p.settings.on });
+            } catch {
+              // the toast says why
+            }
+            drawnPrev = '';
+            await loadPreviews();
+          },
+        }),
+      ),
+      p.previews.length
+        ? h(
+            'ul',
+            { class: 'preview-list' },
+            ...p.previews.map((x) =>
+              h(
+                'li',
+                {},
+                h('a', { href: `#/tub/${encodeURIComponent(x.name)}` }, h('b', {}, `#${x.pr}`), ` ${x.title}`),
+                h('span', { class: 'muted small' }, `${x.author} · ${x.branch} · `, out(x.url, { class: 'mono' }, x.sha.slice(0, 7)), x.manual ? ' · by hand' : ''),
+                x.publicUrl || x.localUrl ? out(x.publicUrl ?? /** @type {string} */ (x.localUrl), { class: 'btn btn-small btn-quiet' }, icon('external', 14), 'Open') : null,
+              ),
+            ),
+          )
+        : null,
+      ...failed.map(([pr, why]) => h('p', { class: 'preview-failed', dataset: { tone: 'bad' } }, icon('alert', 14), `#${pr} would not deploy: ${why.error}`))].filter((x) => x !== null),
+    );
+  };
+
+  f.el.addEventListener('toggle', () => f.el.open && load().catch(() => undefined));
+  return {
+    el: f.el,
+    /** @param {Tub} t */
+    update(t) {
+      const moved = !tub || tub.version !== t.version || tub.activity !== t.activity;
+      tub = t;
+      if (moved || f.el.open) load().catch(() => undefined);
+    },
+  };
+}
+
+/**
+ * One deploy's log, large: every step and the build's output, with a search
+ * that keeps only the lines that match, following while it runs, and a
+ * download.
+ * @param {string} name @param {string} id
+ */
+function deployLogDialog(name, id) {
+  const url = `/v1/tubs/${encodeURIComponent(name)}/deploys/${encodeURIComponent(id)}`;
+  /** @type {number | undefined} */
+  let timer;
+  const dlg = dialog((close) => {
+    const title = h('h2', {}, icon('upload', 18), 'Deploy');
+    const meta = h('p', { class: 'muted small' });
+    const search = h('input', { type: 'search', placeholder: 'Find in the log', 'aria-label': 'Find in the log', class: 'log-search' });
+    const follow = h('input', { type: 'checkbox', checked: true });
+    const pre = h('pre', { class: 'log-view mono', tabindex: '0' });
+    const count = h('span', { class: 'muted small' });
+    let text = '';
+    const draw = () => {
+      const q = search.value.trim().toLowerCase();
+      const lines = text.split('\n');
+      const shown = q ? lines.filter((l) => l.toLowerCase().includes(q)) : lines;
+      pre.textContent = shown.join('\n');
+      setText(count, q ? `${shown.length} of ${lines.length} lines` : `${lines.length} lines`);
+      if (follow.checked && !q) pre.scrollTop = pre.scrollHeight;
+    };
+    const load = async () => {
+      /** @type {{ message: string, by?: string, startedAt: string, finishedAt?: string, ok?: boolean, error?: string, log: string }} */
+      const d = await api('GET', url);
+      title.replaceChildren(icon('upload', 18), d.message);
+      setText(meta, `${byWho(d.by).word} · started ${new Date(d.startedAt).toLocaleString()} · ${!d.finishedAt ? 'running' : d.ok ? `done in ${took(new Date(d.finishedAt).getTime() - new Date(d.startedAt).getTime())}` : `failed: ${d.error ?? ''}`}`);
+      text = d.log;
+      draw();
+      if (!d.finishedAt && follow.checked && title.isConnected) timer = window.setTimeout(() => void load().catch(() => undefined), 1500);
+    };
+    search.addEventListener('input', draw);
+    follow.addEventListener('change', () => follow.checked && load().catch(() => undefined));
+    const download = () => {
+      const a = h('a', { href: URL.createObjectURL(new Blob([text], { type: 'text/plain' })), download: `${name}-deploy-${id}.log` });
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    };
+    void load().catch((err) => (pre.textContent = err instanceof Error ? err.message : String(err)));
+    return [
+      h('div', { class: 'dlg-head' }, title, iconBtn('x', 'Close', { onclick: close })),
+      meta,
+      h('div', { class: 'log-tools' }, search, h('label', { class: 'check small' }, follow, 'Follow'), count, btn('download', 'Download', { class: 'btn btn-small btn-quiet', onclick: download }), btn('resize', 'Full screen', { class: 'btn btn-small btn-quiet', onclick: () => pre.closest('dialog')?.classList.toggle('full') })),
+      pre,
+    ];
+  });
+  dlg.classList.add('log-dialog');
+  dlg.addEventListener('close', () => clearTimeout(timer));
 }
 
 /**

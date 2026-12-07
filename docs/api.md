@@ -223,7 +223,7 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 ### `GET /v1/tubs/:name/previews`
 
-`tub.previews`: Pull-request previews: {settings, previews: [{name, pr, sha, title, url, author, port, publicUrl, seeded}], failed: {<pr>: {sha, error}}}.
+`tub.previews`: Pull-request previews: {settings, previews: [{name, pr, sha, title, url (the pull request), author, branch, manual?, port, localUrl, publicUrl?, seeded}], failed: {<pr>: {sha, error}}}.
 
 - `name` (string, path): the tub
 

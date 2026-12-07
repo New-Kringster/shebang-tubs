@@ -2711,14 +2711,14 @@ export class TubStore {
   // --- pull-request previews -------------------------------------------------
 
   /** A tub's preview settings, its previews and the pull requests that would not deploy. */
-  async previews(name: string): Promise<{ settings: PreviewSettings; previews: (PreviewOf & { name: string; port?: number; url?: string; publicUrl?: string })[]; failed: Record<string, { sha: string; error: string; at: string }> }> {
+  async previews(name: string): Promise<{ settings: PreviewSettings; previews: (PreviewOf & { name: string; port?: number; localUrl?: string; publicUrl?: string })[]; failed: Record<string, { sha: string; error: string; at: string }> }> {
     const state = await this.known(name);
     const src = state.tubs[name].source;
     return {
       settings: src?.previews ?? { on: false },
       previews: Object.entries(state.tubs)
         .filter(([, r]) => r.preview?.of === name)
-        .map(([n, r]) => ({ name: n, ...r.preview!, ...(r.port ? { port: r.port, url: this.url(r.port) } : {}), ...(r.domain ? { publicUrl: `https://${r.domain}` } : {}) }))
+        .map(([n, r]) => ({ name: n, ...r.preview!, ...(r.port ? { port: r.port, localUrl: this.url(r.port) } : {}), ...(r.domain ? { publicUrl: `https://${r.domain}` } : {}) }))
         .sort((a, b) => b.pr - a.pr),
       failed: src?.previewFailed ?? {},
     };

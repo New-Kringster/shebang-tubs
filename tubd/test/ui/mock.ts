@@ -63,6 +63,82 @@ function history(name: string) {
   return { versions: name === 'notes' ? list : list.slice(2), version: name === 'notes' ? SHA('c') : SHA('7') };
 }
 
+function envOf(name: string, reveal: boolean) {
+  const vars = name === 'notes'
+    ? [
+        { key: 'DATABASE_URL', value: 'postgres://notes:7f3kq9@db:5432/notes', managed: false },
+        { key: 'SECRET_KEY', value: 'b1e9c0d4a7f2e8c65d3a91b0e7c4f2a8' },
+        { key: 'SMTP_HOST', value: '', needed: true, about: 'The mail server notes sends sign-in links through, such as smtp.fastmail.com.' },
+        { key: 'LOG_LEVEL', value: 'info' },
+        { key: 'TUB_AUTH_CLIENT_ID', value: 'tubs_notes_4b1f', managed: true },
+      ]
+    : [{ key: 'PORT', value: '3000' }];
+  const out = vars.map((v) => ({ key: v.key, set: v.value !== '', length: v.value.length, ...(reveal ? { value: v.value } : {}), ...(v.needed ? { needed: true, about: v.about } : {}), ...(v.managed ? { managed: true } : {}) }));
+  return { vars: out, missing: out.filter((v) => v.needed && !v.set).map((v) => v.key) };
+}
+
+function tasksOf(name: string) {
+  if (name !== 'notes') return { tasks: [], runs: [] };
+  const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+  const runs = [
+    { task: 'digest', at: at(95), by: 'schedule', ok: true, exitCode: 0, ms: 1240, output: 'Sent 3 digests.\n' },
+    { task: 'vacuum', at: at(60 * 20), by: 'schedule', ok: false, exitCode: 1, ms: 310, output: 'vacuumdb: error: connection to server at "db" (172.18.0.3), port 5432 failed: FATAL:  password authentication failed for user "notes"\n' },
+    { task: 'digest', at: at(60 * 24 + 95), by: 'schedule', ok: true, exitCode: 0, ms: 1180, output: 'Sent 5 digests.\n' },
+  ];
+  return {
+    tasks: [
+      { name: 'digest', service: 'web', command: 'node scripts/digest.js', schedule: '0 8 * * *', on: true, next: new Date(Date.now() + 5 * 3600_000).toISOString(), last: runs[0], running: false },
+      { name: 'vacuum', service: 'db', command: ['vacuumdb', '--all', '--analyze'], schedule: '30 3 * * sun', timeout: 1800, on: true, next: new Date(Date.now() + 3 * 86_400_000).toISOString(), last: runs[1], running: false },
+      { name: 'export-csv', service: 'web', command: 'node scripts/export.js > /data/export.csv', schedule: '@monthly', on: false, running: false },
+    ],
+    runs,
+  };
+}
+
+function deploysOf(name: string) {
+  const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+  const after = (iso: string, s: number) => new Date(new Date(iso).getTime() + s * 1000).toISOString();
+  const list = [
+    { id: 'd5', message: 'Deployed 4be91c2 from GitHub (Add tag filters to the sidebar)', by: 'github', startedAt: at(42), ok: true, version: '4be91c2a7d1e', built: ['web'] },
+    { id: 'd4', message: 'Deployed 9a0d3f1 from GitHub (Upgrade to Postgres 17)', by: 'github', startedAt: at(60 * 5), ok: false, error: 'the build failed, so nothing changed: failed to solve: process "/bin/sh -c npm ci" did not complete successfully: exit code: 1' },
+    { id: 'd3', message: 'Reverted to 71c0e2b (Deployed an upload)', by: 'owner', startedAt: at(60 * 26), ok: true, version: '0c3e9b14f2a6', built: [] },
+    { id: 'd2', message: 'Deployed an upload', by: 'agent', startedAt: at(60 * 49), ok: true, version: '71c0e2b0aa31', built: ['web'] },
+  ];
+  return name === 'notes' ? list.map((d, i) => ({ ...d, finishedAt: after(d.startedAt, [58, 23, 9, 71][i]!) })) : [];
+}
+
+function deployLog(ok: boolean) {
+  const lines = [
+    '09:12:03 Deploy of notes, by github: Deployed 4be91c2 from GitHub',
+    '09:12:03 Checking notes: public on web:3000',
+    '09:12:04 Building web',
+    '#1 [internal] load build definition from Dockerfile',
+    '#1 transferring dockerfile: 412B done',
+    '#2 [internal] load metadata for docker.io/library/node:22-alpine',
+    '#3 [1/5] FROM docker.io/library/node:22-alpine',
+    '#4 [2/5] WORKDIR /app',
+    '#5 [3/5] COPY package*.json ./',
+    '#6 [4/5] RUN npm ci',
+    '#6 6.214 added 212 packages in 5s',
+    '#7 [5/5] COPY . .',
+    '#8 exporting to image',
+    '#8 naming to docker.io/library/tubs-notes-web done',
+  ];
+  return [...lines, ...(ok ? ['09:13:01 Taking a snapshot of the data', '09:13:01 Starting the new version', ' Container tubs-notes-web-1  Recreated', ' Container tubs-notes-web-1  Started', '09:13:02 Done in 58 s'] : ['09:12:27 The build failed: exit code 1'])].join('\n');
+}
+
+function previewsOf(name: string) {
+  if (name !== 'notes') return { settings: { on: false }, previews: [], failed: {} };
+  return {
+    settings: { on: true, seed: { service: 'web', command: 'node scripts/seed.js' } },
+    previews: [
+      { name: 'notes-pr42', of: 'notes', pr: 42, sha: '7d2e1f0c9b8a', title: 'Tag filters in the sidebar', url: 'https://github.com/braven/notes/pull/42', author: 'braven', branch: 'tag-filters', port: 21042, localUrl: 'http://tubs.local:21042', publicUrl: 'https://notes-pr42.tubs.dev' },
+      { name: 'notes-pr39', of: 'notes', pr: 39, sha: '1a9c4e7b2d0f', title: 'Dark mode for printing', url: 'https://github.com/braven/notes/pull/39', author: 'mika', branch: 'print-dark', manual: true, port: 21039, localUrl: 'http://tubs.local:21039' },
+    ],
+    failed: { '44': { sha: 'c0ffee1', error: 'the build failed, so nothing changed: npm ci exited with code 1', at: new Date().toISOString() } },
+  };
+}
+
 function snapshots(name: string) {
   const s = (id: string, ms: number, reason: string, by: string, bytes: number, code: string, note?: string) => ({ id, at: ago(ms), reason, by, bytes, code, ...(note ? { note } : {}) });
   const list = [
@@ -582,6 +658,24 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           const b = await body();
           return json(200, { ...tub, ...(Array.isArray(b.tags) ? { tags: b.tags } : {}), ...(b.group !== undefined ? { group: b.group ?? undefined } : {}) });
         }
+        // Environment: notes needs SMTP_HOST, which is empty; DATABASE_URL and SECRET_KEY are set.
+        if (rest === 'env' && req.method === 'PUT') {
+          const b = await body();
+          const values = (b.values ?? {}) as Record<string, string | null>;
+          return json(200, { ...envOf(String(tub.name), false), applied: b.apply === true, changed: Object.keys(values) });
+        }
+        if (rest === 'env') return json(200, envOf(String(tub.name), u.searchParams.get('reveal') === 'true'));
+        if (rest === 'tasks') return json(200, tasksOf(String(tub.name)));
+        const taskRun = /^tasks\/([^/]+)\/run$/.exec(rest);
+        if (taskRun) return json(200, { task: decodeURIComponent(taskRun[1]!), at: new Date().toISOString(), by: 'owner', ok: true, exitCode: 0, ms: 840, output: 'Sent 3 digests.\n' });
+        if (/^tasks\/[^/]+$/.test(rest)) return json(200, { task: rest.slice(6), on: (await body()).on === true });
+        if (rest === 'deploys') return json(200, deploysOf(String(tub.name)));
+        if (rest.startsWith('deploys/')) {
+          const d = deploysOf(String(tub.name)).find((x) => x.id === rest.slice(8)) ?? deploysOf(String(tub.name))[0];
+          return json(200, { ...d, log: deployLog(d?.ok !== false) });
+        }
+        if (rest === 'previews' && req.method === 'PUT') return json(200, { on: (await body()).on === true });
+        if (rest === 'previews') return json(200, previewsOf(String(tub.name)));
         if (rest === 'history') return json(200, history(String(tub.name)));
         if (rest === 'snapshots') return json(200, snapshots(String(tub.name)));
         // tubs mesh: notes is on it (online); the others are off until switched on on this page.

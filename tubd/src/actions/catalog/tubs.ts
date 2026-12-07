@@ -388,7 +388,7 @@ export const tubActions: Action[] = [
   }),
   action({
     id: 'tub.previews', method: 'GET', path: '/v1/tubs/:name/previews', group: 'read',
-    title: 'Show {name}\'s previews', doc: 'Pull-request previews: {settings, previews: [{name, pr, sha, title, url, author, port, publicUrl, seeded}], failed: {<pr>: {sha, error}}}.',
+    title: 'Show {name}\'s previews', doc: 'Pull-request previews: {settings, previews: [{name, pr, sha, title, url (the pull request), author, branch, manual?, port, localUrl, publicUrl?, seeded}], failed: {<pr>: {sha, error}}}.',
     input: { name },
     run: (i, _c, d) => d.store.previews(i.name),
   }),
