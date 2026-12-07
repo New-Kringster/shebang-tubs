@@ -93,3 +93,18 @@ Take from Coolify:
 
 Wording for changes moves from `describe()` in app.js into the registry, and
 the dashboard reads it from tubd.
+
+Where this stands (feat/agent-parity):
+
+- Built: 1 as **Go to** (pages, tubs, sections, settings, templates, and
+  start, stop, restart, pause or resume for each tub through the same
+  actions); 2 as a top-bar chip linking to the tub, without a list of
+  logs; 3, 4, 6, 7 (per section, as on Environment) and 9.
+- Grouped differently from the list above: a tub's sections are Running,
+  Code, Data and On this machine; Settings' are Your apps, Accounts, Data,
+  Alerts, Agents and scripts, and This instance.
+- Not built: 5 (the split primary action) and 8 (Activity stays a drawer),
+  and the wording still lives in `describe()`.
+- Also added for parity in the other direction (agent could, owner could
+  not): templates, alerts, off-site copies, phones, old images, how a tub
+  deploys from GitHub, and preview seeding.

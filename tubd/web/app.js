@@ -2052,6 +2052,24 @@ const SETTINGS_NAMES = /** @type {[string, string][]} */ ([
 /** @type {TemplateItem[] | undefined} */
 let templatesForGo;
 
+/**
+ * Start, stop, restart, pause or resume, as fits the tub's state now.
+ * @param {Tub} t @returns {[string, string, () => void][]}
+ */
+function runsFor(t) {
+  if (t.activity) return [];
+  const redraw = async () => undefined;
+  const paused = t.services.some((x) => x.state === 'paused');
+  const running = t.services.some((x) => x.state === 'running');
+  if (paused) return [['Resume', 'play', () => void startStop(t.name, 'resume', redraw)]];
+  if (!running) return [['Start', 'play', () => void startStop(t.name, 'start', redraw)]];
+  return [
+    ['Restart', 'refresh', () => void restartTub(t.name, redraw)],
+    ['Stop', 'stop', () => void startStop(t.name, 'stop', redraw)],
+    ['Pause', 'pause', () => void startStop(t.name, 'pause', redraw)],
+  ];
+}
+
 function openGoTo() {
   if (document.querySelector('dialog.goto')) return;
   const input = h('input', { type: 'search', placeholder: 'Go to a tub, a setting, a template, or something to do', 'aria-label': 'Go to', autocomplete: 'off', spellcheck: 'false', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'goto-list' });
@@ -2163,6 +2181,8 @@ function openGoTo() {
       ...tubs.flatMap((t) => [
         { label: t.name, sub: t.group ? `Tub in ${t.group}` : 'Tub', ic: 'box', words: `tub ${t.name} ${t.group ?? ''} ${(t.tags ?? []).join(' ')}`, go: to(`#/tub/${encodeURIComponent(t.name)}`), rank: 1 },
         ...TUB_SECTION_NAMES.map(([id, w]) => ({ label: `${t.name} · ${w}`, ic: 'chevron', words: `${t.name} ${w} ${id}`, go: to(`#/tub/${encodeURIComponent(t.name)}/${id}`), rank: 3 })),
+        // What can be done to it now, through the same actions an agent calls.
+        ...runsFor(t).map(([verb, ic, run]) => ({ label: `${verb} ${t.name}`, ic, words: `${verb} ${t.name}`, go: run, rank: 2 })),
       ]),
     ];
     if (d.open) draw();

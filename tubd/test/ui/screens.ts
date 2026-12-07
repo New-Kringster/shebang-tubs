@@ -476,6 +476,13 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('dialog.goto li:has-text("notes · Environment")');
     await p.keyboard.press('ArrowDown');
   } },
+  // Typing a verb offers it for the tubs it fits: restart for running ones.
+  { name: 'goto-run', hash: '#/tubs', ready: '.tile', screenOnly: true, then: async (p) => {
+    await p.keyboard.press('Control+k');
+    await p.waitForSelector('dialog.goto li[role="option"]');
+    await p.keyboard.type('restart no');
+    await p.waitForSelector('dialog.goto li:has-text("Restart notes")');
+  } },
   // Enter goes there: the tub's Environment section.
   { name: 'goto-enter', hash: '#/tubs', ready: '.tile', screenOnly: true, then: async (p) => {
     await p.keyboard.press('Control+k');
