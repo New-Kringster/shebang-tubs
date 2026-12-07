@@ -42,6 +42,10 @@ test('samples the machine and each tub, and turns network counters into rates', 
     r.set({ cpuPercent: 60 }, { web: { rxBytes: 500, txBytes: 100 } });
     await m.sample();
 
+    // tubd restarted: its first reading has no CPU, and leaves no point.
+    r.tick();
+    r.set({ cpuPercent: null });
+    await m.sample();
     const machine = m.series(null, '5m');
     assert.deepEqual(machine.cpuPercent, [20, 40, 60]);
     assert.deepEqual(machine.memoryPercent, [25, 25, 25], 'the machine\'s memory share');

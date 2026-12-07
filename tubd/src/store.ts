@@ -548,7 +548,8 @@ export class TubStore {
     }
     return {
       machine: {
-        cpuPercent: times && before && times.total > before.total ? 100 * (1 - (times.idle - before.idle) / (times.total - before.total)) : 0,
+        // The first reading after a start has nothing to compare with: no CPU figure rather than 0.
+        cpuPercent: times && before && times.total > before.total ? 100 * (1 - (times.idle - before.idle) / (times.total - before.total)) : null,
         memoryBytes: Number.isFinite(total) && Number.isFinite(free) ? total - free : 0,
         memoryTotalBytes: Number.isFinite(total) ? total : 0,
         load: os.loadavg()[0] ?? 0,

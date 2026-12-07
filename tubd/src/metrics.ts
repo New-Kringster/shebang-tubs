@@ -27,7 +27,7 @@ export interface TubReading {
 }
 
 export interface Reading {
-  machine: { cpuPercent: number; memoryBytes: number; memoryTotalBytes: number; load: number; diskPercent: number | null };
+  machine: { cpuPercent: number | null; memoryBytes: number; memoryTotalBytes: number; load: number; diskPercent: number | null };
   tubs: Record<string, TubReading>;
 }
 
@@ -104,7 +104,7 @@ export class Metrics {
       const m = r.machine;
       this.db.exec('BEGIN');
       try {
-        insert.run('', at, round(m.cpuPercent), m.memoryBytes, m.memoryTotalBytes > 0 ? round((100 * m.memoryBytes) / m.memoryTotalBytes) : null, null, null, m.memoryTotalBytes, round(m.load), m.diskPercent === null ? null : round(m.diskPercent));
+        insert.run('', at, m.cpuPercent === null ? null : round(m.cpuPercent), m.memoryBytes, m.memoryTotalBytes > 0 ? round((100 * m.memoryBytes) / m.memoryTotalBytes) : null, null, null, m.memoryTotalBytes, round(m.load), m.diskPercent === null ? null : round(m.diskPercent));
         for (const [tub, t] of Object.entries(r.tubs)) {
           const before = this.last?.tubs[tub];
           const rate = (now: number, then: number | undefined) => (then === undefined || dt <= 0 ? null : Math.max(0, Math.round((now - then) / dt)));
@@ -133,7 +133,9 @@ export class Metrics {
     const rows = this.db
       .prepare(`SELECT (CAST(at AS INTEGER) / CAST(? AS INTEGER)) * CAST(? AS INTEGER) AS b, avg(cpu) AS cpu, avg(mem) AS mem, avg(pressure) AS pressure, avg(rx) AS rx, avg(tx) AS tx, max(mem_total) AS total, avg(load) AS load, avg(disk) AS disk
         FROM samples WHERE tub = ? AND at >= ? GROUP BY b ORDER BY b`)
-      .all(step, step, tub ?? '', since) as { b: number; cpu: number | null; mem: number | null; pressure: number | null; rx: number | null; tx: number | null; total: number | null; load: number | null; disk: number | null }[];
+      .all(step, step, tub ?? '', since)
+      // A bucket with only a first reading after a start has no CPU: leave it out.
+      .filter((x) => (x as { cpu: number | null }).cpu !== null) as { b: number; cpu: number | null; mem: number | null; pressure: number | null; rx: number | null; tx: number | null; total: number | null; load: number | null; disk: number | null }[];
     const out: Series = {
       range,
       step,
