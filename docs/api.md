@@ -67,6 +67,12 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 `tunnel.get`: Public address setup (Cloudflare Tunnel, tubs.dev, direct, your own proxy) and its health.
 
+### `GET /v1/proxies/:domain/config`
+
+`proxy.config`: What the proxy gets for its addresses, in its own terms: a Caddyfile, Traefik's dynamic configuration (and the file tubd writes it to), or Nginx Proxy Manager's hosts. For a manual proxy, paste it. -> {domain, format, text, file?}
+
+- `domain` (string, path): the proxy's domain
+
 ### `GET /v1/tunnel/relay`
 
 `relay.check`: Whether the instance's name is free on tubs.dev: {name, hostname, available, reason?, message?}.
@@ -634,6 +640,56 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, Shebang services, 
 
 - `code` (string, body): from Cloudflare
 - `state` (string, body): from Cloudflare
+
+### `POST /v1/proxies`
+
+`proxy.add`: Connects a domain through a reverse proxy instead of a tunnel. kind direct: tubd runs Caddy on this machine's ports 80 and 443 with Let's Encrypt. npm, caddy, traefik: one the owner runs; tubd adds a route per address through its API (npm, caddy) or a file it watches (traefik, see proxy.config for the path). Point the domain's DNS (or *.domain) at the proxy. Then tub addresses can be <label>.<domain>. -> the address status, as tunnel.get.
+
+- `domain` (string, body): the domain, such as example.com
+- `kind` (direct | npm | caddy | traefik, body): direct, npm, caddy or traefik
+- `reach` (network | host, body, optional): how the proxy reaches tubs: network (a container on this machine, joined to the edge network) or host (through the ports tubs publish)
+- `container` (string, body, optional): network reach: the proxy's container name
+- `host` (string, body, optional): host reach: the address the proxy reaches this machine at (default: the instance's host address)
+- `email` (string, body, optional): Let's Encrypt contact (direct, npm)
+- `url` (string, body, optional): npm: its address (http://host:81); caddy: its admin API (http://caddy:2019)
+- `user` (string, body, optional): npm: the account tubd signs in with
+- `password` (string, body, optional): npm: that account's password (kept on this instance, never shown)
+- `ssl` (boolean, body, optional): npm: ask Let's Encrypt for a certificate per address (default true)
+- `server` (string, body, optional): caddy: which of its servers gets the routes (default: the one on :443)
+- `entryPoint` (string, body, optional): traefik: the entry point (default websecure)
+- `certResolver` (string, body, optional): traefik: the certificate resolver to use
+- `manual` (boolean, body, optional): tubd changes nothing in the proxy; it shows the configuration to paste (proxy.config)
+
+### `PUT /v1/proxies/:domain`
+
+`proxy.update`: Replaces a proxy's settings (a password left out stays) and gives it its routes again.
+
+- `domain` (string, path): the proxy's domain
+- `kind` (direct | npm | caddy | traefik, body): direct, npm, caddy or traefik
+- `reach` (network | host, body, optional): how the proxy reaches tubs: network (a container on this machine, joined to the edge network) or host (through the ports tubs publish)
+- `container` (string, body, optional): network reach: the proxy's container name
+- `host` (string, body, optional): host reach: the address the proxy reaches this machine at (default: the instance's host address)
+- `email` (string, body, optional): Let's Encrypt contact (direct, npm)
+- `url` (string, body, optional): npm: its address (http://host:81); caddy: its admin API (http://caddy:2019)
+- `user` (string, body, optional): npm: the account tubd signs in with
+- `password` (string, body, optional): npm: that account's password (kept on this instance, never shown)
+- `ssl` (boolean, body, optional): npm: ask Let's Encrypt for a certificate per address (default true)
+- `server` (string, body, optional): caddy: which of its servers gets the routes (default: the one on :443)
+- `entryPoint` (string, body, optional): traefik: the entry point (default websecure)
+- `certResolver` (string, body, optional): traefik: the certificate resolver to use
+- `manual` (boolean, body, optional): tubd changes nothing in the proxy; it shows the configuration to paste (proxy.config)
+
+### `DELETE /v1/proxies/:domain`
+
+`proxy.remove` (destructive): Takes tubd's routes out of the proxy and disconnects the domain: its addresses go down, as when a tunnel is disconnected.
+
+- `domain` (string, path): the proxy's domain
+
+### `POST /v1/proxies/:domain/check`
+
+`proxy.check`: Gives the proxy its routes again, then checks each address from here: its DNS and an HTTPS request. -> {domain, error?, addresses: [{tub, hostname, dns?, status?, problem?}]}
+
+- `domain` (string, path): the proxy's domain
 
 ### `PUT /v1/tunnel/relay`
 

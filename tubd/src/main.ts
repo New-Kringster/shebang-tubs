@@ -3,6 +3,8 @@
 //   TUBD_PORT          API and dashboard port (default 7070)
 //   TUBD_HOST_ADDRESS  host name used in tub URLs (default localhost)
 //   TUBD_PORT_RANGE    host ports handed to tubs (default 20000-20999)
+//   TUBD_HOST_API_PORT the host port tubd's API is reachable on from other machines, if it is (TUBD_BIND opened):
+//                      a reverse proxy that reaches tubs through host ports then also sends /_shebang/ (analytics) there
 //   TUBD_PROJECT_PREFIX  Docker project and image prefix for tubs (default tub-); a second instance on one machine needs its own
 //   TUBD_RESERVED_NAMES  comma-separated labels tubs may not take as public
 //                      addresses (default www,mail,api,auth,dash,docs,admin,status)
@@ -88,7 +90,7 @@ const dashboardLabel = labelEnv === 'off' || !inDocker ? undefined : instanceSet
 // In Docker the hostname is the container id, which `docker network connect` takes.
 const dashboard = dashboardLabel ? { label: dashboardLabel, container: os.hostname(), port: 7070 } : undefined;
 // tubs.dev is a Shebang service: offered only once the owner agreed and connected a shebang account that is in the beta.
-const edge = new Edge(path.join(dir, '.tubd'), { reserved, connect, dashboard, relay: () => (consent.agreed && services?.beta ? services.relay : undefined), keepDashboard: () => instanceSettings.mobileConnect, shebangPaths: () => true });
+const edge = new Edge(path.join(dir, '.tubd'), { reserved, connect, dashboard, relay: () => (consent.agreed && services?.beta ? services.relay : undefined), keepDashboard: () => instanceSettings.mobileConnect, shebangPaths: () => true, hostAddress, dashboardHostPort: Number(process.env.TUBD_HOST_API_PORT) || undefined });
 const consent = new ServicesConsent(path.join(dir, '.tubd'));
 const providers = new Providers(path.join(dir, '.tubd'), {
   sherlockIssuer: process.env.TUBD_SHERLOCK_ISSUER || undefined,

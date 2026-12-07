@@ -24,6 +24,8 @@ import { accountRequired, readMeta, TUB_NAME, type TubMeta } from './meta.ts';
 import { Organizer, type Arrangement } from './organize.ts';
 import { builtImageName, buildOverride, MESH_DOCKERFILE, MESH_LAN_NETWORK, MESH_SERVICE, meshImage, PROJECT_PREFIX, type EdgeAttach, type MeshAttach } from './override.ts';
 import { run } from './run.ts';
+import { lookup } from 'node:dns/promises';
+import type { ProxyInput } from './proxies.ts';
 import { addressesOf, allocatePort, hostnamesOf, StateFile, takenPorts, type Address, type External, type InstanceState, type Source, type TubRecord } from './state.ts';
 import { BETA_NEEDED, SERVICES_ENV, type RelayCheck, type ShebangServices } from './shebang-services.ts';
 import type { ServicesConsent } from './consent.ts';
@@ -1324,7 +1326,7 @@ export class TubStore {
 
   private requireEdge(): Edge {
     const e = this.cfg.edge;
-    if (!e?.enabled) throw new TubError(409, 'public addresses are off: set up Cloudflare Tunnel in Settings first');
+    if (!e?.enabled) throw new TubError(409, 'public addresses are off: connect a domain in Settings first (Cloudflare, tubs.dev, or a reverse proxy of your own)');
     return e;
   }
 
@@ -1412,7 +1414,8 @@ export class TubStore {
         if (rec.paused?.includes(a.host)) continue; // kept, but offline
         const p = meta.publics.find((x) => x.service === a.service);
         if (!p) continue; // the service stopped being public; deploy refuses that while it has addresses
-        out.push({ tub, hostname: a.host, port: p.port, ...(a.service === main ? {} : { service: `http://${serviceAlias(tub, a.service, main)}:${p.port}` }) });
+        const hostPort = a.service === main ? rec.port : rec.ports?.[a.service];
+        out.push({ tub, hostname: a.host, port: p.port, ...(hostPort ? { hostPort } : {}), ...(a.service === main ? {} : { service: `http://${serviceAlias(tub, a.service, main)}:${p.port}` }) });
       }
     }
     return out;
@@ -3199,6 +3202,77 @@ export class TubStore {
     await this.syncDashboard().catch((e: Error) => console.error(`dashboard not published: ${e.message}`));
     await this.syncHooks();
     return st;
+  }
+
+  /**
+   * Serves a domain through a reverse proxy: tubd's own Caddy (direct) or
+   * one the owner runs (Nginx Proxy Manager, Caddy, Traefik). Its addresses
+   * are then <label>.<domain>, as with a tunnel; the owner's DNS points them
+   * at the proxy.
+   */
+  async addProxy(input: ProxyInput): Promise<TunnelStatus> {
+    return this.exclusive(async () => {
+      if (!this.cfg.edge) throw new TubError(501, 'this tubd was started without public address support');
+      const edge = this.cfg.edge;
+      await edge.addProxy(input);
+      const state = await this.state.read();
+      await edge.setRoutes(await this.routes(state)).catch((e: Error) => console.error(`routes not updated: ${e.message}`));
+      return edge.status();
+    });
+  }
+
+  /** Changes a proxy's settings (a password left out stays) and gives it the routes again. */
+  async updateProxy(domain: string, input: Omit<ProxyInput, 'domain'>): Promise<TunnelStatus> {
+    return this.exclusive(async () => {
+      const edge = this.requireEdge();
+      await edge.addProxy({ ...input, domain }, true);
+      await edge.setRoutes(await this.routes(await this.state.read()));
+      return edge.status();
+    });
+  }
+
+  /** Stops serving a domain through its proxy: its addresses go down, as when a tunnel is disconnected. */
+  async removeProxy(domain: string): Promise<TunnelStatus> {
+    const edge = this.requireEdge();
+    if (!(await edge.proxySummaries()).some((p) => p.domain === domain)) throw new TubError(404, `${domain} is not served through a proxy`);
+    return this.disableTunnel(domain);
+  }
+
+  /** The configuration the proxy gets for its addresses: to paste into a manual one, or to see what tubd sends. */
+  async proxyConfig(domain: string): Promise<{ domain: string; format: string; text: string; file?: string }> {
+    const edge = this.requireEdge();
+    const out = edge.proxySnippet(domain, await this.routes(await this.state.read()));
+    const p = (await edge.proxySummaries()).find((x) => x.domain === domain)!;
+    return { domain, ...out, ...(p.kind === 'traefik' ? { file: edge.traefikFile(p) } : {}) };
+  }
+
+  /**
+   * Whether a proxy's addresses work from outside: each hostname's DNS and an
+   * HTTPS request to it, with the proxy's last error. Gives the routes again first.
+   */
+  async checkProxy(domain: string): Promise<{ domain: string; error?: string; addresses: { tub: string; hostname: string; dns?: string[]; status?: number; problem?: string }[] }> {
+    const edge = this.requireEdge();
+    if (!(await edge.proxySummaries()).some((p) => p.domain === domain)) throw new TubError(404, `${domain} is not served through a proxy`);
+    const state = await this.state.read();
+    let error: string | undefined;
+    await edge.setRoutes(await this.routes(state)).catch((e: Error) => (error = e.message));
+    const mine = (await this.routes(state)).filter((r) => edge.domainOf(r.hostname) === domain);
+    const addresses = await Promise.all(
+      mine.map(async (r) => {
+        const dns = await lookup(r.hostname, { all: true }).then((a) => a.map((x) => x.address), () => undefined);
+        if (!dns) return { tub: r.tub, hostname: r.hostname, problem: `${r.hostname} has no DNS record yet: point it (or *.${domain}) at the proxy` };
+        try {
+          const res = await fetch(`https://${r.hostname}/`, { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(10_000) });
+          await res.body?.cancel();
+          return { tub: r.tub, hostname: r.hostname, dns, status: res.status, ...(res.status === 502 || res.status === 504 ? { problem: 'the proxy answers but cannot reach the tub' } : {}) };
+        } catch (err) {
+          const why = (err as Error & { cause?: { code?: string; message?: string } }).cause;
+          return { tub: r.tub, hostname: r.hostname, dns, problem: `no HTTPS answer: ${why?.code ?? why?.message ?? (err as Error).message}` };
+        }
+      }),
+    );
+    const now = (await edge.proxySummaries()).find((p) => p.domain === domain);
+    return { domain, ...(error ?? now?.error ? { error: error ?? now?.error } : {}), addresses };
   }
 
   /**

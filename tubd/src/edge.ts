@@ -21,6 +21,7 @@ import type { CloudflareConnect, Grant } from './cloudflare-connect.ts';
 import { CloudflareLogin, type OriginCert } from './cloudflare-login.ts';
 import { TubError } from './errors.ts';
 import { run } from './run.ts';
+import { applyCaddy, applyNpm, applyTraefik, CADDY_IMAGE, checkProxy, directCaddyConfig, proxyTag, publicConfig, snippet, type Fetch, type ProxyConfig, type ProxyInput, type ProxyRoute } from './proxies.ts';
 import type { RelayApi } from './shebang-services.ts';
 
 export const CLOUDFLARED_IMAGE = 'cloudflare/cloudflared:2026.11.0';
@@ -48,6 +49,8 @@ export interface Route {
   service?: string;
   /** Path prefixes under the hostname that go elsewhere (/_shebang/ to tubd). */
   paths?: { path: string; service: string }[];
+  /** The host port the service publishes: what a reverse proxy reaching through the host's ports uses. */
+  hostPort?: number;
 }
 
 /** What every tub address sends to tubd itself: web analytics' script and beacons (src/analytics.ts). */
@@ -128,9 +131,17 @@ export interface TunnelStatus extends Partial<Omit<TunnelSummary, 'domain'>> {
   zones?: string[];
   domain?: string;
   tunnels?: TunnelSummary[];
+  /** Domains served through a reverse proxy instead of a tunnel (src/proxies.ts). */
+  proxies?: ProxySummary[];
   /** The dashboard's own public address, set aside for it on the main domain. */
   dashboard?: string;
 }
+
+/** A domain served through a reverse proxy, as the dashboard shows it: never its password. */
+export type ProxySummary = ReturnType<typeof publicConfig> & {
+  /** Direct: tubd's Caddy container (running, exited, missing, ...). */
+  connector?: string;
+};
 
 export interface LoginState {
   /** waiting for the owner to authorize; setting up the tunnel; failed. */
@@ -169,6 +180,14 @@ export interface EdgeOptions {
    * the edge network for it while any tub is public; it needs `dashboard`.
    */
   shebangPaths?: () => boolean;
+  /** The machine's address as reverse proxies reach it through its ports (TUBD_HOST_ADDRESS). */
+  hostAddress?: string;
+  /** The host port tubd's own API is published on, for /_shebang/ through a proxy that reaches the host. */
+  dashboardHostPort?: number;
+  /** Caddy's image, for direct addresses. */
+  caddyImage?: string;
+  /** For the owner's proxies' APIs. */
+  fetch?: Fetch;
 }
 
 export class Edge {
@@ -191,6 +210,16 @@ export class Edge {
   private readonly shebangPaths: () => boolean;
   /** Every connected domain's tunnel; the first is the main one. */
   private cfgs: TunnelConfig[] = [];
+  /** Domains served through reverse proxies. */
+  private proxies: ProxyConfig[] = [];
+  /** What each proxy was last given, so an unchanged one is not asked again (and a broken one does not block the others). */
+  private proxyApplied = new Map<string, string>();
+  private readonly hostAddress: string;
+  private readonly dashboardHostPort?: number;
+  private readonly caddyImage: string;
+  private readonly caddyDir: string;
+  private readonly traefikDir: string;
+  private readonly fetchFn: Fetch;
   private id = '';
   /** A finished Cloudflare sign-in waiting for the owner to pick a domain. */
   private signedIn?: { grant: Grant; zones: string[] };
@@ -212,6 +241,12 @@ export class Edge {
     this.relayApiOf = opts.relay ?? (() => undefined);
     this.keepDashboard = opts.keepDashboard ?? (() => false);
     this.shebangPaths = opts.shebangPaths ?? (() => false);
+    this.hostAddress = opts.hostAddress ?? 'localhost';
+    this.dashboardHostPort = opts.dashboardHostPort;
+    this.caddyImage = opts.caddyImage ?? CADDY_IMAGE;
+    this.caddyDir = path.join(stateDir, 'caddy');
+    this.traefikDir = path.join(stateDir, 'traefik');
+    this.fetchFn = opts.fetch ?? fetch;
   }
 
   /** Loads the saved tunnels, if any, and makes sure their connectors run. */
@@ -222,9 +257,11 @@ export class Edge {
       await writeFile(this.idFile, this.id + '\n');
     }
     const text = await readFile(this.file, 'utf8').catch(() => '');
-    const saved = text ? (JSON.parse(text) as TunnelConfig | { tunnels: TunnelConfig[] }) : undefined;
+    const saved = text ? (JSON.parse(text) as TunnelConfig | { tunnels: TunnelConfig[]; proxies?: ProxyConfig[] }) : undefined;
     // Before 0.20 the file held the one tunnel itself.
     this.cfgs = !saved ? [] : 'tunnels' in saved ? saved.tunnels : [{ ...saved, key: '' }];
+    this.proxies = saved && 'tunnels' in saved ? (saved.proxies ?? []) : [];
+    if (this.proxies.some((p) => p.kind === 'direct')) await this.startDirect().catch((err: Error) => console.error(`direct addresses: Caddy did not start: ${err.message}`));
     for (const cfg of this.cfgs) {
       await this.ensureConnector(cfg).catch((err: Error) => console.error(`tunnel connector for ${cfg.zone.name} did not start: ${err.message}`));
     }
@@ -235,15 +272,19 @@ export class Edge {
     return this.id;
   }
   get enabled(): boolean {
+    return this.cfgs.length > 0 || this.proxies.length > 0;
+  }
+  /** Whether a Cloudflare or tubs.dev tunnel is connected (the dashboard's own address needs one). */
+  get tunnelled(): boolean {
     return this.cfgs.length > 0;
   }
-  /** The main domain: the first connected. */
+  /** The main domain: the first tunnel's, else the first proxy's. */
   get domain(): string | undefined {
-    return this.cfgs[0]?.zone.name;
+    return this.cfgs[0]?.zone.name ?? this.proxies[0]?.domain;
   }
-  /** Every connected domain, the main one first. */
+  /** Every connected domain, tunnels first, the main one first. */
   get domains(): string[] {
-    return this.cfgs.map((c) => c.zone.name);
+    return [...this.cfgs.map((c) => c.zone.name), ...this.proxies.map((p) => p.domain)];
   }
   /** The instance's name on tubs.dev, when the relay is connected. */
   get relayName(): string | undefined {
@@ -300,12 +341,29 @@ export class Edge {
   }
   /** The connected domain a hostname is on, if any. */
   domainOf(hostname: string): string | undefined {
-    return this.owner(hostname)?.zone.name;
+    const cfg = this.owner(hostname);
+    const proxy = this.proxyFor(hostname);
+    if (cfg && proxy) return proxy.domain.length > cfg.zone.name.length ? proxy.domain : cfg.zone.name;
+    return cfg?.zone.name ?? proxy?.domain;
+  }
+
+  /** The reverse proxy that serves a hostname (the longest domain it ends in), when no tunnel's domain is longer. */
+  proxyFor(hostname: string): ProxyConfig | undefined {
+    const p = [...this.proxies].sort((a, b) => b.domain.length - a.domain.length).find((x) => hostname === x.domain || hostname.endsWith(`.${x.domain}`));
+    const cfg = this.owner(hostname);
+    return p && (!cfg || p.domain.length > cfg.zone.name.length) ? p : undefined;
   }
 
   /** `<label>.<domain>`, after checking the label is allowed. `domain` defaults to the main one. */
   hostname(label: string, domain?: string): string {
-    const cfg = domain ? this.byDomain(domain.trim().toLowerCase()) : this.main();
+    const want = domain?.trim().toLowerCase() ?? (this.cfgs.length ? undefined : this.proxies[0]?.domain);
+    const proxy = want ? this.proxies.find((p) => p.domain === want) : undefined;
+    if (proxy) {
+      if (!LABEL.test(label)) throw new TubError(400, `an address must be lowercase letters, digits and dashes (${LABEL})`);
+      if (this.reserved.has(label)) throw new TubError(409, `${label}.${proxy.domain} is reserved`);
+      return `${label}.${proxy.domain}`;
+    }
+    const cfg = want ? this.byDomain(want) : this.main();
     if (!LABEL.test(label)) throw new TubError(400, `an address must be lowercase letters, digits and dashes (${LABEL})`);
     if (this.reserved.has(label)) throw new TubError(409, `${label}.${cfg.zone.name} is reserved`);
     if (cfg.relay) {
@@ -320,10 +378,11 @@ export class Edge {
   async status(): Promise<TunnelStatus> {
     const connect = this.connect !== undefined;
     const pending = { zones: this.signedIn?.zones, login: this.loginState && { ...this.loginState } };
-    if (!this.cfgs.length) return { enabled: false, connect, ...pending };
+    const proxies = this.proxies.length ? { proxies: await this.proxySummaries() } : {};
+    if (!this.cfgs.length) return { enabled: this.proxies.length > 0, connect, ...(this.proxies.length ? { domain: this.proxies[0]!.domain } : {}), ...proxies, ...pending };
     const tunnels = await Promise.all(this.cfgs.map((c) => this.summary(c)));
     const [first] = tunnels as [TunnelSummary];
-    return { enabled: true, connect, ...first, tunnels, ...(this.dashboardHost ? { dashboard: this.dashboardHost } : {}), ...(pending.zones ? { zones: pending.zones } : {}), ...(pending.login ? { login: pending.login } : {}) };
+    return { enabled: true, connect, ...first, tunnels, ...proxies, ...(this.dashboardHost ? { dashboard: this.dashboardHost } : {}), ...(pending.zones ? { zones: pending.zones } : {}), ...(pending.login ? { login: pending.login } : {}) };
   }
 
   private async summary(cfg: TunnelConfig): Promise<TunnelSummary> {
@@ -495,8 +554,16 @@ export class Edge {
    * removes the routes and records of its addresses first.
    */
   async disable(domain?: string): Promise<void> {
+    const proxy = domain ? this.proxies.find((p) => p.domain === domain) : undefined;
+    if (proxy || !domain) {
+      for (const p of proxy ? [proxy] : [...this.proxies]) await this.dropProxy(p);
+      if (proxy) return;
+    }
     const gone = domain ? [this.byDomain(domain)] : [...this.cfgs];
-    if (!gone.length) this.main();
+    if (!gone.length) {
+      if (!domain && !this.cfgs.length) return;
+      this.main();
+    }
     for (const cfg of gone) {
       await this.docker(['rm', '-f', this.container(cfg)]).catch(() => undefined);
       this.connectorIps.delete(this.container(cfg));
@@ -607,7 +674,7 @@ export class Edge {
    * no connected domain is dropped.
    */
   async setRoutes(routes: readonly Route[]): Promise<void> {
-    this.main();
+    if (!this.enabled) this.main();
     const extra = this.relayDashboardHost;
     // Analytics: tubd answers /_shebang/ on every tub address, over the edge network.
     const tubd = this.dashboard && routes.length && this.shebangPaths() ? await this.attachDashboard() : undefined;
@@ -625,6 +692,7 @@ export class Edge {
       }
       await (await this.client(cfg)).setIngress(cfg.zone.accountId, cfg.tunnelId, ingressRules(mine));
     }
+    await this.applyProxies(all);
   }
 
   /** The dashboard's label (the instance's name), when this tubd can publish it. */
@@ -744,6 +812,7 @@ export class Edge {
 
   /** Refuses a hostname that has any DNS record tubd did not make for this tub. */
   async checkFree(tub: string, hostname: string): Promise<void> {
+    if (this.proxyFor(hostname)) return; // the owner's DNS: tubd makes no record there
     const cfg = this.ownerOf(hostname);
     if (cfg.relay) return this.relayFree(cfg, hostname);
     const recs = await (await this.client(cfg)).records(cfg.zone.id, hostname);
@@ -754,6 +823,7 @@ export class Edge {
 
   /** Points the hostname at its domain's tunnel. Does nothing if tubd already did. */
   async addRecord(tub: string, hostname: string): Promise<void> {
+    if (this.proxyFor(hostname)) return;
     const cfg = this.ownerOf(hostname);
     if (cfg.relay) return this.relayFree(cfg, hostname); // the record comes with the route
     const cf = await this.client(cfg);
@@ -768,7 +838,7 @@ export class Edge {
   /** Deletes the records tubd made for this tub at this hostname, and nothing else. A hostname on no connected domain has none. */
   async removeRecord(tub: string, hostname: string): Promise<void> {
     const cfg = this.owner(hostname);
-    if (!cfg || cfg.relay) return; // on tubs.dev the record goes with the route
+    if (!cfg || cfg.relay || this.proxyFor(hostname)) return; // on tubs.dev the record goes with the route
     const cf = await this.client(cfg);
     for (const r of await cf.records(cfg.zone.id, hostname)) {
       if (this.ours(cfg, tub, r)) await cf.deleteRecord(cfg.zone.id, r.id);
@@ -811,16 +881,212 @@ export class Edge {
     return this.connect.refresh(grant.refreshToken);
   }
 
-  private async save(cfgs: TunnelConfig[]): Promise<void> {
-    if (!cfgs.length) {
+  private async save(cfgs: TunnelConfig[], proxies: ProxyConfig[] = this.proxies): Promise<void> {
+    if (!cfgs.length && !proxies.length) {
       await rm(this.file, { force: true });
       this.cfgs = [];
+      this.proxies = [];
       return;
     }
     const tmp = `${this.file}.tmp`;
-    await writeFile(tmp, JSON.stringify({ tunnels: cfgs }, null, 2) + '\n', { mode: 0o600 });
+    // Owner-only: it holds tokens and proxy passwords.
+    await writeFile(tmp, JSON.stringify({ tunnels: cfgs, ...(proxies.length ? { proxies } : {}) }, null, 2) + '\n', { mode: 0o600 });
     await rename(tmp, this.file);
     this.cfgs = cfgs;
+    this.proxies = proxies;
+  }
+
+  // --- reverse proxies (src/proxies.ts) ----------------------------------------------
+
+  /** Every proxy domain, as the dashboard shows it. */
+  async proxySummaries(): Promise<ProxySummary[]> {
+    const direct = this.proxies.some((p) => p.kind === 'direct') ? (await this.docker(['inspect', '-f', '{{.State.Status}}', this.caddyName]).catch(() => 'missing')).trim() : undefined;
+    return this.proxies.map((p) => ({ ...publicConfig(p), ...(p.kind === 'direct' ? { connector: direct } : {}) }));
+  }
+
+  /**
+   * Serves a domain through a reverse proxy. A domain already connected (by a
+   * tunnel or a proxy) is refused; `replace` changes an existing proxy's
+   * settings (a password left out is kept). The caller sets the routes.
+   */
+  async addProxy(input: ProxyInput, replace = false): Promise<ProxyConfig> {
+    const domain = input.domain.trim().toLowerCase();
+    const was = this.proxies.find((p) => p.domain === domain);
+    if (replace && !was) throw new TubError(404, `${domain} is not served through a proxy`);
+    if (!replace && (was || this.cfgs.some((c) => c.zone.name === domain))) throw new TubError(409, `${domain} is already connected`);
+    const c = checkProxy({ ...(replace && was?.password && input.password === undefined ? { password: was.password } : {}), ...input });
+    if (c.kind === 'direct') {
+      const other = this.proxies.find((p) => p.kind === 'direct' && p.domain !== domain);
+      // One Caddy serves every direct domain; the first email given is its contact.
+      if (!c.email && other?.email) c.email = other.email;
+    }
+    if (c.reach === 'network' && c.container) await this.joinNetwork(c.container);
+    const next = was ? this.proxies.map((p) => (p === was ? c : p)) : [...this.proxies, c];
+    await this.save(this.cfgs, next);
+    this.proxyApplied.delete(domain);
+    if (c.kind === 'direct') await this.startDirect();
+    return c;
+  }
+
+  /** The configuration a proxy gets (to paste, for a manual one), for these routes. */
+  proxySnippet(domain: string, routes: readonly Route[]): { format: string; text: string } {
+    const p = this.proxies.find((x) => x.domain === domain);
+    if (!p) throw new TubError(404, `${domain} is not served through a proxy`);
+    return snippet(p, this.proxyRoutes(p, routes.filter((r) => this.proxyFor(r.hostname) === p)), proxyTag(this.id, p.domain));
+  }
+
+  private async dropProxy(p: ProxyConfig): Promise<void> {
+    // Take tubd's routes out of the owner's proxy first (best effort: it may be gone already).
+    if (!p.manual) await this.applyOne(p, []).catch((e: Error) => console.error(`${p.domain}: routes not removed from ${p.kind}: ${e.message}`));
+    if (p.reach === 'network' && p.container && !this.proxies.some((x) => x !== p && x.container === p.container)) {
+      await this.docker(['network', 'disconnect', this.network, p.container]).catch(() => undefined);
+    }
+    this.proxyApplied.delete(p.domain);
+    await this.save(this.cfgs, this.proxies.filter((x) => x !== p));
+    if (p.kind === 'direct' && !this.proxies.some((x) => x.kind === 'direct')) {
+      await this.docker(['rm', '-f', this.caddyName]).catch(() => undefined);
+    }
+  }
+
+  /** One proxy's addresses, with upstreams it can reach. */
+  private proxyRoutes(p: ProxyConfig, routes: readonly Route[]): ProxyRoute[] {
+    if (p.reach === 'network') return routes.map((r) => ({ tub: r.tub, hostname: r.hostname, upstream: serviceOf(r), paths: (r.paths ?? []).map((x) => ({ path: x.path, upstream: x.service })) }));
+    const host = p.host ?? this.hostAddress;
+    const base = (port: number) => `http://${host.includes(':') && !host.startsWith('[') ? `[${host}]` : host}:${port}`;
+    return routes.flatMap((r) => {
+      if (!r.hostPort) return []; // nothing published on the host for it
+      const paths = (r.paths ?? []).flatMap((x) => (x.service.includes(DASHBOARD_ALIAS) && this.dashboardHostPort ? [{ path: x.path, upstream: base(this.dashboardHostPort) }] : []));
+      return [{ tub: r.tub, hostname: r.hostname, upstream: base(r.hostPort), paths }];
+    });
+  }
+
+  /** Gives every proxy its routes: the ones that changed since they were last given. Reports every failure together. */
+  private async applyProxies(all: readonly Route[]): Promise<void> {
+    if (!this.proxies.length) return;
+    const errors: string[] = [];
+    let directChanged = false;
+    for (const p of this.proxies) {
+      const mine = this.proxyRoutes(p, all.filter((r) => this.proxyFor(r.hostname) === p));
+      const { appliedAt: _a, error: _e, ...settings } = p;
+      const key = JSON.stringify([settings, mine]);
+      if (this.proxyApplied.get(p.domain) === key) continue;
+      if (p.kind === 'direct') {
+        directChanged = true;
+        this.proxyApplied.set(p.domain, key);
+        continue;
+      }
+      if (p.manual) {
+        this.proxyApplied.set(p.domain, key);
+        continue;
+      }
+      try {
+        await this.applyOne(p, mine);
+        this.proxyApplied.set(p.domain, key);
+        await this.note(p, undefined);
+      } catch (err) {
+        errors.push(`${p.domain}: ${(err as Error).message}`);
+        await this.note(p, (err as Error).message);
+      }
+    }
+    if (directChanged) {
+      const direct = this.proxies.filter((p) => p.kind === 'direct');
+      try {
+        await this.startDirect(direct.flatMap((p) => this.proxyRoutes(p, all.filter((r) => this.proxyFor(r.hostname) === p))));
+        for (const p of direct) await this.note(p, undefined);
+      } catch (err) {
+        for (const p of direct) {
+          this.proxyApplied.delete(p.domain);
+          await this.note(p, (err as Error).message);
+        }
+        errors.push(`direct: ${(err as Error).message}`);
+      }
+    }
+    if (errors.length) throw new TubError(502, errors.join('; '));
+  }
+
+  private async applyOne(p: ProxyConfig, routes: ProxyRoute[]): Promise<void> {
+    const tag = proxyTag(this.id, p.domain);
+    if (p.reach === 'network' && p.container) await this.joinNetwork(p.container);
+    switch (p.kind) {
+      case 'npm':
+        return applyNpm(p, routes, tag, this.fetchFn);
+      case 'caddy':
+        return applyCaddy(p, routes, tag, this.fetchFn);
+      case 'traefik':
+        return applyTraefik(this.traefikFile(p), p, routes, tag);
+      case 'direct':
+        return;
+    }
+  }
+
+  /** Where Traefik's file for a domain is: in tubd's state folder, which has the same path on the host. */
+  traefikFile(p: Pick<ProxyConfig, 'domain'>): string {
+    return path.join(this.traefikDir, `${proxyTag(this.id, p.domain)}.yaml`);
+  }
+  get traefikFolder(): string {
+    return this.traefikDir;
+  }
+
+  private async note(p: ProxyConfig, error: string | undefined): Promise<void> {
+    const now = this.proxies.find((x) => x.domain === p.domain);
+    if (!now || (error !== undefined && now.error === error)) return;
+    const next = { ...now, ...(error ? { error } : { appliedAt: new Date().toISOString() }) };
+    if (!error) delete next.error;
+    await this.save(this.cfgs, this.proxies.map((x) => (x === now ? next : x)));
+  }
+
+  /** Puts a proxy's container on the edge network, so it reaches tubs by their aliases. */
+  private async joinNetwork(container: string): Promise<void> {
+    await this.ensureNetwork();
+    const on = await this.docker(['inspect', '-f', '{{json .NetworkSettings.Networks}}', container]).catch(() => {
+      throw new TubError(400, `there is no container named ${container} on this machine`);
+    });
+    if (!(this.network in (JSON.parse(on || '{}') as object))) await this.docker(['network', 'connect', this.network, container]);
+  }
+
+  private get caddyName(): string {
+    return `tubd-${this.id}-caddy`;
+  }
+
+  /**
+   * tubd's own Caddy for direct addresses: on the edge network, on the
+   * machine's ports 80 and 443. Writes its configuration (every direct
+   * address, or none yet) and starts it, or has the running one reload.
+   */
+  private async startDirect(routes: ProxyRoute[] = []): Promise<void> {
+    const direct = this.proxies.filter((p) => p.kind === 'direct');
+    if (!direct.length) return;
+    await this.ensureNetwork();
+    const etc = path.join(this.caddyDir, 'etc');
+    await mkdir(etc, { recursive: true });
+    const file = path.join(etc, 'caddy.json');
+    const tmp = `${file}.${process.pid}.tmp`;
+    await writeFile(tmp, JSON.stringify(directCaddyConfig(routes, direct.find((p) => p.email)?.email), null, 2) + '\n');
+    await rename(tmp, file);
+    const name = this.caddyName;
+    const found = await this.docker(['inspect', '-f', '{{.State.Running}} {{.Config.Image}}', name]).catch(() => '');
+    const [running, image] = found.trim().split(' ');
+    if (found && image === this.caddyImage && running === 'true') {
+      await this.docker(['exec', name, 'caddy', 'reload', '--config', '/etc/tubd-caddy/caddy.json']);
+      return;
+    }
+    if (found) await this.docker(['rm', '-f', name]);
+    try {
+      // tubd's state folder is mounted at the same path on the host, so these paths work for the Docker daemon too.
+      await this.docker([
+        'run', '-d', '--name', name, '--restart', 'unless-stopped',
+        '--network', this.network, '--label', `tubd.instance=${this.id}`,
+        '-p', '80:80', '-p', '443:443', '-p', '443:443/udp',
+        '-v', `${etc}:/etc/tubd-caddy:ro`, '-v', `${path.join(this.caddyDir, 'data')}:/data`, '-v', `${path.join(this.caddyDir, 'config')}:/config`,
+        this.caddyImage, 'caddy', 'run', '--config', '/etc/tubd-caddy/caddy.json',
+      ]);
+    } catch (err) {
+      await this.docker(['rm', '-f', name]).catch(() => undefined);
+      if (/port is already allocated|address already in use/i.test((err as Error).message)) {
+        throw new TubError(409, 'ports 80 and 443 on this machine are already taken, by another web server or proxy: connect that one instead (Nginx Proxy Manager, Caddy or Traefik)');
+      }
+      throw err;
+    }
   }
 
   private ours(cfg: TunnelConfig, tub: string, r: { type: string; content: string; comment?: string }): boolean {

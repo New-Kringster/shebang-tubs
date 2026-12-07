@@ -136,6 +136,11 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
       calls.push(`exec ${n} ${svc} ${JSON.stringify(cmd)} ${o?.timeoutMs}${o?.stdin ? ` stdin=${o.stdin}` : ''}`);
       return { exitCode: 0, stdout: 'hi\n', stderr: '', ms: 1 };
     },
+    addProxy: async (i) => (calls.push(`proxy add ${i.domain} ${i.kind}`), { enabled: true, connect: false, domain: i.domain }),
+    updateProxy: async (domain) => ({ enabled: true, connect: false, domain }),
+    removeProxy: async (domain) => (calls.push(`proxy remove ${domain}`), { enabled: false, connect: false }),
+    proxyConfig: async (domain) => ({ domain, format: 'Caddyfile', text: '' }),
+    checkProxy: async (domain) => ({ domain, addresses: [] }),
     terminalCheck: async (_n, svc) => (svc === 'db' ? { ok: false, reason: 'db is not running: start the tub first' } : { ok: true }),
     servicesUsage: async () => ({ tier: 'free', unlimited: false, items: [{ id: 'mesh', label: 'Mesh machines', used: 1, limit: 100 }], source: 'tubd' as const }),
     setMobileConnect: async (on) => (calls.push(`mobile ${on}`), { on, host: 'm-0123456789abcdef0123456789abcdef.tubs.dev', state: on ? ('connecting' as const) : ('off' as const) }),

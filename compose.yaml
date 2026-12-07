@@ -18,6 +18,9 @@ services:
       TUBD_DIR: ${TUBD_DIR:?set TUBD_DIR to an absolute path, for example TUBD_DIR=$HOME/tubs}
       TUBD_HOST_ADDRESS: ${TUBD_HOST_ADDRESS:-localhost}
       TUBD_PORT_RANGE: ${TUBD_PORT_RANGE:-20000-20999}
+      # With TUBD_BIND opened: the port other machines reach tubd's API on, for /_shebang/ through
+      # a reverse proxy of yours that reaches tubs by their host ports.
+      TUBD_HOST_API_PORT: ${TUBD_HOST_API_PORT:-}
       # Docker project and image prefix for tubs. A second instance on the same machine needs its own, such as testtub-.
       TUBD_PROJECT_PREFIX: ${TUBD_PROJECT_PREFIX:-}
       # Labels tubs may not take as public addresses (default: www,mail,api,auth,dash,docs,admin,status).
