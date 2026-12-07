@@ -40,6 +40,9 @@ export interface DeployWriter {
   finish(result: { ok: true; version?: string; built?: string[] } | { ok: false; error: string }): Promise<DeployRecord>;
 }
 
+/** When the last deploy started here, so the next id is always later. */
+let lastStart = 0;
+
 export class DeployLogs {
   private readonly dir: string;
 
@@ -53,7 +56,9 @@ export class DeployLogs {
 
   /** Starts a deploy's log. Writing never fails the deploy: a log that can't be written is lost, nothing else. */
   async start(tub: string, message: string, by?: string): Promise<DeployWriter> {
-    const id = `${new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '')}-${randomBytes(2).toString('hex')}`;
+    // Milliseconds, never repeated: ids sort in the order deploys started, even two in one second.
+    lastStart = Math.max(Date.now(), lastStart + 1);
+    const id = `${new Date(lastStart).toISOString().replace(/[-:.]/g, '')}-${randomBytes(2).toString('hex')}`;
     const dir = this.tubDir(tub);
     const rec: DeployRecord = { id, tub, message, ...(by ? { by } : {}), startedAt: new Date().toISOString() };
     await mkdir(dir, { recursive: true }).catch(() => undefined);

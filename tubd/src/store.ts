@@ -2248,13 +2248,24 @@ export class TubStore {
    * with its output, and alerts when the schedule ran it.
    */
   async runTask(name: string, task: string, by = 'tubd'): Promise<TaskRun> {
+    // Marked running before anything is awaited, so a run the schedule just
+    // started reads as running and two can't slip in at once; and until its
+    // result is kept, so "not running" means its run is in the list.
+    const key = `${name}/${task}`;
+    if (this.tasksRunning.has(key)) throw new TubError(409, `${task} is running already`);
+    this.tasksRunning.add(key);
+    try {
+      return await this.runTaskNow(name, task, by);
+    } finally {
+      this.tasksRunning.delete(key);
+    }
+  }
+
+  private async runTaskNow(name: string, task: string, by: string): Promise<TaskRun> {
     await this.known(name);
     const meta = await readMeta(this.tubDir(name)).catch(() => undefined);
     const t = meta?.tasks?.find((x) => x.name === task);
     if (!t) throw new TubError(404, `${name} has no task named ${task} in its tub.yaml`);
-    const key = `${name}/${task}`;
-    if (this.tasksRunning.has(key)) throw new TubError(409, `${task} is running already`);
-    this.tasksRunning.add(key);
     const at = new Date().toISOString();
     const began = Date.now();
     let run: TaskRun;
@@ -2264,8 +2275,6 @@ export class TubStore {
       run = { task, at, by, ok: r.exitCode === 0 && !r.timedOut, ...(r.exitCode !== null ? { exitCode: r.exitCode } : {}), ...(r.timedOut ? { timedOut: true } : {}), ms: r.ms, output };
     } catch (err) {
       run = { task, at, by, ok: false, ms: Date.now() - began, output: '', error: (err as Error).message };
-    } finally {
-      this.tasksRunning.delete(key);
     }
     await this.taskRuns.add(name, run);
     const alertKey = `task.failed:${name}:${task}`;
