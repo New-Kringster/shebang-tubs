@@ -29,6 +29,8 @@ shebang-tubs request terminal --why "to read why the worker crashes"
   the new code and keeps its data, secrets and port. `--wait` returns once
   the tub is up or has failed, and exits 1 with the reason and the failing
   service's last lines. Use it every time, rather than guessing from `get`.
+  Each deploy keeps the images it built for the last five versions, so
+  `revert` to one of them starts without building.
   `--revert-on-failure` waits too, and if the new version fails once up it
   puts the version before back (data stays as it is) and says so; the
   answer's `reverted` names the version it left. Choose per deploy.

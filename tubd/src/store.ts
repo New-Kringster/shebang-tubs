@@ -143,7 +143,12 @@ interface StagedDeploy {
   build?: BuildChoice;
   /** A pull request's preview: .env.preview is laid over .env, and the tub remembers the pull request. */
   preview?: PreviewOf;
+  /** Images kept from an earlier deploy of the same code (a revert): service -> image, used instead of building. */
+  images?: Map<string, string>;
 }
+
+/** How many of a tub's latest versions keep their built images, so going back to one needs no build. */
+const KEEP_IMAGE_VERSIONS = 5;
 
 /** .env keys tubd writes itself: a restored .env keeps today's values, so sign-in and services keep working. */
 const MANAGED_ENV = new Set<string>(['TUB_AUTH_PROVIDER', ...PROVIDER_ENV.sherlock, ...PROVIDER_ENV.clerk, ...Object.values(SERVICES_ENV).flat()]);
@@ -1615,6 +1620,13 @@ export class TubStore {
       if (existing) await this.keepLook(live, staging, meta);
       log.step(`Checking ${name}: ${meta.publics.length ? `public on ${meta.publics.map((p) => `${p.service}:${p.port}`).join(', ')}` : 'private'}`);
       const loaded = await loadImages(path.join(staging, 'images'));
+      const kept = new Set<string>();
+      for (const [svc, ref] of opts.images ?? []) {
+        if (!loaded.has(svc)) {
+          loaded.set(svc, ref);
+          kept.add(svc);
+        }
+      }
       await rm(path.join(staging, 'images'), { recursive: true, force: true });
 
       if (existing) {
@@ -1721,7 +1733,9 @@ export class TubStore {
         }
       }
       const toBuild = buildServices.filter((s) => !fromZip.has(s));
-      if (fromZip.size) log.step(`Using the images in the upload for ${[...fromZip].join(', ')}`);
+      const zipped = [...fromZip].filter((s) => !kept.has(s));
+      if (zipped.length) log.step(`Using the images in the upload for ${zipped.join(', ')}`);
+      if (kept.size) log.step(`Using the images kept from when this code last ran, for ${[...kept].join(', ')}: no build`);
       if (toBuild.length) {
         log.step(`Building ${toBuild.join(', ')}`);
         try {
@@ -1793,6 +1807,7 @@ export class TubStore {
       const compose = this.compose(name, live, { port, ...recPorts, domain, addresses });
       log.step(existing ? 'Starting the new version' : 'Starting it');
       await compose.up({ recreate: !!existing, onOutput: log.output });
+      if (draft.version && buildServices.length) await this.keepImages(name, draft.version, buildServices).catch((e: Error) => log.step(`The images were not kept for going back later: ${e.message}`));
       await this.reapplyLimits(name, draft).catch((e: Error) => issues.push({ level: 'warning', message: `its limits were not applied again: ${e.message}` }));
       // The public service's port may have changed.
       if (hosts.length) await this.requireEdge().setRoutes(await this.routes(state));
@@ -1882,7 +1897,9 @@ export class TubStore {
     await mkdir(staging, { recursive: true });
     try {
       await this.history.extract(name, sha, staging);
+      const images = await this.keptImages(name, sha, await buildServicesOf(staging).catch(() => []));
       return await this.deployStaged(name, staging, {
+        ...(images.size ? { images } : {}),
         message: opts.message ?? `Reverted to ${sha.slice(0, 7)} (${subject.replace(/^Reverted to \w+ \((.*)\)$/, '$1')})`,
         by: opts.by,
         reason: opts.reason,
@@ -1891,6 +1908,41 @@ export class TubStore {
     } finally {
       await rm(staging, { recursive: true, force: true });
     }
+  }
+
+  /** A version's code, as the key its kept images go by: the same code reverted to later has the same tree. */
+  private async treeOf(name: string, sha: string): Promise<string> {
+    return (await this.history.git(name, ['rev-parse', `${sha}^{tree}`])).trim().slice(0, 16);
+  }
+
+  /**
+   * Tags the images a deploy built with its code's tree, and lets go of
+   * those of versions older than the last KEEP_IMAGE_VERSIONS, so a revert
+   * to a recent version starts at once.
+   */
+  private async keepImages(name: string, version: string, services: string[]): Promise<void> {
+    const tree = await this.treeOf(name, version);
+    for (const svc of services) await run('docker', ['tag', builtImageName(name, svc), `${builtImageName(name, svc)}:tree-${tree}`]);
+    const recent = await this.history.list(name, KEEP_IMAGE_VERSIONS);
+    const keep = new Set([tree, ...(await Promise.all(recent.map((v) => this.treeOf(name, v.sha).catch(() => ''))))]);
+    for (const svc of services) {
+      const repo = builtImageName(name, svc);
+      const tags = (await run('docker', ['image', 'ls', '--format', '{{.Tag}}', repo])).split('\n').map((t) => t.trim()).filter((t) => t.startsWith('tree-'));
+      for (const t of tags) if (!keep.has(t.slice(5))) await run('docker', ['image', 'rm', `${repo}:${t}`]).catch(() => undefined);
+    }
+  }
+
+  /** The images kept for a version's code, service -> image, for those that still exist. */
+  private async keptImages(name: string, sha: string, services: string[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    if (!services.length) return out;
+    const tree = await this.treeOf(name, sha).catch(() => '');
+    if (!tree) return out;
+    for (const svc of services) {
+      const ref = `${builtImageName(name, svc)}:tree-${tree}`;
+      if (await run('docker', ['image', 'inspect', '--format', '{{.Id}}', ref]).then(() => true, () => false)) out.set(svc, ref);
+    }
+    return out;
   }
 
   /** Commits the tub's folder after a change made in place (a saved file, an icon). Never fails the change. */
@@ -2957,7 +3009,10 @@ export class TubStore {
       if (state.tubs[name].shebang) await this.cfg.shebang?.release(name).catch((e: Error) => console.error(`could not delete ${name}'s shebang services app: ${e.message}`));
       const built = await buildServicesOf(this.tubDir(name)).catch(() => []);
       for (const svc of built) {
-        await run('docker', ['image', 'rm', builtImageName(name, svc)]).catch(() => undefined);
+        const repo = builtImageName(name, svc);
+        const tags = (await run('docker', ['image', 'ls', '--format', '{{.Tag}}', repo]).catch(() => '')).split('\n').map((t) => t.trim()).filter((t) => t.startsWith('tree-'));
+        for (const t of tags) await run('docker', ['image', 'rm', `${repo}:${t}`]).catch(() => undefined);
+        await run('docker', ['image', 'rm', repo]).catch(() => undefined);
       }
       const src = state.tubs[name].source;
       const disk = state.tubs[name].disk;
