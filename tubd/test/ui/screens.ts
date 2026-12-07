@@ -780,7 +780,7 @@ export const SCREENS: Screen[] = [
       await p.waitForSelector('#pop:popover-open');
     },
   },
-  { name: 'settings-services', hash: '#/settings/services', ready: '.group-head' },
+  { name: 'settings-services', hash: '#/settings/services', ready: 'h3.group-head:has-text("What your account allows")' },
   { name: 'settings-account', hash: '#/settings/account', ready: '.linked' },
   // Deploy with a name already taken: the dialog says it replaces that tub's code.
   { name: 'deploy-existing-name', hash: '#/tubs', ready: '.tile', screenOnly: true, then: async (p) => {
