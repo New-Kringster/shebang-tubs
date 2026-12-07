@@ -175,8 +175,8 @@ export const tubActions: Action[] = [
   action({
     id: 'tub.metrics', method: 'GET', path: '/v1/tubs/:name/metrics', group: 'read',
     title: 'Show {name}\'s usage over time',
-    doc: 'CPU (100 is one core), memory, memory pressure (how close to its limit, when it has one) and network per second, oldest first; kept 7 days. range: 5m, 10m, 30m, 1h (every 30 s), 12h, 24h or 7d (averaged).',
-    input: { name, range: s.opt(s.str('5m, 10m, 30m, 1h, 12h, 24h or 7d; default 1h', { enum: RANGE_NAMES })) },
+    doc: 'CPU (100 is one core), memory, memory pressure (how close to its limit, when it has one) and network per second, oldest first; kept 7 days. range: 5m, 10m, 30m, 1h, 2h (every 30 s), 12h, 24h or 7d (averaged).',
+    input: { name, range: s.opt(s.str('5m, 10m, 30m, 1h, 2h, 12h, 24h or 7d; default 1h', { enum: RANGE_NAMES })) },
     run: (i, _c, d) => d.store.usage(i.name, i.range),
   }),
   action({

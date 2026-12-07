@@ -9,11 +9,11 @@
 import { DatabaseSync } from 'node:sqlite';
 import { TubError } from './errors.ts';
 
-export const RANGES = { '5m': 5 * 60_000, '10m': 10 * 60_000, '30m': 30 * 60_000, '1h': 3600_000, '12h': 12 * 3600_000, '24h': 24 * 3600_000, '7d': 7 * 24 * 3600_000 } as const;
+export const RANGES = { '5m': 5 * 60_000, '10m': 10 * 60_000, '30m': 30 * 60_000, '1h': 3600_000, '2h': 2 * 3600_000, '12h': 12 * 3600_000, '24h': 24 * 3600_000, '7d': 7 * 24 * 3600_000 } as const;
 export type Range = keyof typeof RANGES;
 export const RANGE_NAMES = Object.keys(RANGES) as Range[];
-/** The bucket for each range: raw samples up to an hour, then about 150 points. */
-const STEPS: Record<Range, number> = { '5m': 30_000, '10m': 30_000, '30m': 30_000, '1h': 30_000, '12h': 5 * 60_000, '24h': 10 * 60_000, '7d': 3600_000 };
+/** The bucket for each range: every sample up to two hours, then about 150 points. */
+const STEPS: Record<Range, number> = { '5m': 30_000, '10m': 30_000, '30m': 30_000, '1h': 30_000, '2h': 30_000, '12h': 5 * 60_000, '24h': 10 * 60_000, '7d': 3600_000 };
 
 export interface TubReading {
   /** Every container's CPU added up: 100 is one core. */

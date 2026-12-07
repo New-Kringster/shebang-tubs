@@ -101,7 +101,7 @@ shebang-tubs request terminal --why "to read why the worker crashes"
 - Over time: `do tub.metrics name=<tub> range=24h` gives the tub's CPU,
   memory, memory pressure (how close to its limit) and network;
   `do metrics.get range=7d` the machine's CPU, memory, load and disk. Ranges
-  5m, 10m, 30m and 1h come every 30 s; 12h, 24h and 7d are averaged. tubd
+  5m to 2h come every 30 s; 12h, 24h and 7d are averaged. tubd
   keeps a week. Look here first when a tub was slow or restarted overnight.
 - Alerts: tubd alerts when a deploy or preview fails, a service keeps
   restarting, turns unhealthy or stops with an error, a container is killed

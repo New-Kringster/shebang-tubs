@@ -290,6 +290,17 @@ export const SCREENS: Screen[] = [
     await p.locator('.an-modes .seg-opt', { hasText: 'On this machine' }).click();
     await p.waitForSelector('dialog[open]');
   } },
+  { name: 'tub-metrics', hash: '#/tub/flashdeck', ready: '.secnav', then: async (p) => {
+    await openSection(p, 'metrics');
+    await p.waitForSelector('.mx-grid .sys-line');
+  } },
+  { name: 'tub-metrics-week-unlimited', hash: '#/tub/notes', ready: '.secnav', then: async (p) => {
+    await openSection(p, 'metrics');
+    await p.waitForSelector('.mx-grid .sys-line');
+    await p.locator('.mx-ranges .seg-opt', { hasText: '7 days' }).click();
+    await p.waitForTimeout(400);
+  } },
+  { name: 'metrics', hash: '#/metrics', ready: '.mx-grid .sys-line' },
   { name: 'tub-limits', hash: '#/tub/flashdeck', ready: '.secnav', then: async (p) => {
     await openSection(p, 'limits');
     await p.waitForSelector('.limit-meter');

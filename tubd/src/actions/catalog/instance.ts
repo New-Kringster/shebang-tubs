@@ -576,8 +576,8 @@ export const instanceActions: Action[] = [
   action({
     id: 'metrics.get', method: 'GET', path: '/v1/metrics', group: 'read',
     title: 'Show the machine\'s usage over time',
-    doc: 'The machine\'s CPU, memory, load and disk, oldest first; kept 7 days. range: 5m, 10m, 30m, 1h (every 30 s), 12h, 24h or 7d (averaged).',
-    input: { range: s.opt(s.str('5m, 10m, 30m, 1h, 12h, 24h or 7d; default 1h', { enum: RANGE_NAMES })) },
+    doc: 'The machine\'s CPU, memory, load and disk, oldest first; kept 7 days. range: 5m, 10m, 30m, 1h, 2h (every 30 s), 12h, 24h or 7d (averaged).',
+    input: { range: s.opt(s.str('5m, 10m, 30m, 1h, 2h, 12h, 24h or 7d; default 1h', { enum: RANGE_NAMES })) },
     run: (i, _c, d) => d.store.usage(null, i.range),
   }),
   action({

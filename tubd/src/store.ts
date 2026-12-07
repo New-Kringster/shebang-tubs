@@ -3218,7 +3218,7 @@ export class TubStore {
         diskBytes: await this.sized(`tub:${n}`, () => folderBytes(this.tubDir(n))),
       });
     }
-    const h = this.metrics?.series(null, '1h');
+    const h = this.metrics?.series(null, '2h');
     const history: MachineHistory | undefined = h && { at: h.at, cpuPercent: h.cpuPercent, memoryPercent: h.memoryPercent.map((m) => m ?? 0) };
     return only ? { machine, tubs } : { machine, ...(history ? { history } : {}), tubs, docker: await this.sized('docker', dockerDisk) };
   }
