@@ -620,7 +620,7 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 
 ### `PUT /v1/tubs/:name/organize`
 
-`tub.organize`: Where the tub sits on the tubs page: tags (core and hidden keep it out of the main list) and group (null leaves its group).
+`tub.organize`: Where the tub sits on the tubs page: tags (core and hidden keep it out of the main list; starred puts it first on the dashboard) and group (null leaves its group).
 
 - `name` (string, path): the tub
 - `tags` (any, body, optional): a list of tags

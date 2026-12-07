@@ -182,6 +182,8 @@ export const SCREENS: Screen[] = [
   // A long press on a widget starts editing and lifts it; dragging it makes the others move aside.
   { name: 'overview-hold', hash: '#/', ready: '.usage-num', then: async (p) => {
     await p.waitForTimeout(900); // the page's own transition ends first
+    // Starred tubs come first now: on a phone the mesh cell starts below the screen.
+    await p.locator('.wcell[data-key="mesh"]').scrollIntoViewIfNeeded();
     const box = await p.locator('.wcell[data-key="mesh"]').boundingBox();
     if (!box) throw new Error('no mesh cell');
     await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -242,13 +244,13 @@ export const SCREENS: Screen[] = [
   } },
   // Paused: frozen with its memory; Resume carries on. Pause pressed: Pausing… until it is.
   { name: 'tub-paused', hash: '#/tub/minecraft', ready: '.hero .state[data-tone="paused"]' },
-  { name: 'tub-pausing', hash: '#/tub/notes', ready: '.hero .btn', then: async (p) => {
+  { name: 'tub-pausing', hash: '#/tub/notes', ready: '.top-actions .btn', then: async (p) => {
     await p.route('**/v1/tubs/*/power/pause', async (route) => {
       await new Promise((r) => setTimeout(r, 30_000));
       await route.continue().catch(() => undefined);
     });
-    await p.locator('.hero-actions .menu > button').click();
-    await p.locator('.hero-actions .menu-item', { hasText: 'Pause' }).click();
+    await p.locator('.top-actions .split-more').click();
+    await p.locator('.top-actions .menu-item', { hasText: 'Pause' }).click();
     await p.waitForSelector('.hero .pending');
   } },
   // Limits: capped (near its memory cap, slowed at the soft ceiling), fair, and a host that can't.
@@ -502,7 +504,7 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('dialog.goto li:has-text("notes · Environment")');
     await p.keyboard.press('Enter');
     await p.waitForFunction(() => location.hash === '#/tub/notes/env' && !document.querySelector('dialog.goto'));
-    await p.waitForSelector('.env-row, .env-list, .secnav');
+    await p.waitForSelector('.env-row, .env-list, .sec-stage');
   } },
   // The one confirmation dialog, here before removing a webhook.
   { name: 'confirm-dialog', hash: '#/settings/alerts', ready: '.channel', screenOnly: true, then: async (p) => {
@@ -638,7 +640,15 @@ export const SCREENS: Screen[] = [
       await p.waitForSelector('dialog[open] select');
     },
   },
-  { name: 'activity', hash: '#/tubs', ready: '.tile', then: (p) => p.locator('#receipts').click() },
+  // Activity is in the sidebar: on a phone, its sheet opens first.
+  { name: 'activity', hash: '#/tubs', ready: '.tile', then: async (p) => {
+    const open = p.locator('#side-open');
+    if (await open.isVisible()) {
+      await open.click();
+      await p.waitForSelector('body.side-open #receipts');
+    }
+    await p.locator('#receipts').click();
+  } },
   // The mesh off for the instance: a tub's Mesh says where to switch it on.
   { name: 'tub-mesh-off', mode: 'mesh-off', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
     await openSection(p, 'mesh');

@@ -42,18 +42,24 @@ test, the Docker tests and the screenshot run are clean.
 
 ### 2. Coolify's layout, tubs' look (0.38)
 
-- Shell: a 14rem left sidebar (collapsible to icons, a sheet from the right
-  on phones) with grouped items and Search (Ctrl+K) at the top; a 48px top
-  bar with breadcrumb (instance / Tubs / tub with a switcher), status, deploy
-  indicator and the tub's split action button (Deploy or Redeploy, and in its
-  menu without cache, Restart, Stop, Pause).
-- A tub's page: the sidebar becomes the tub's menu, Coolify's groups:
-  Settings, Observe and troubleshoot, Deploy, Automation, Operations, Danger
-  zone; the open item lists its in-page sections.
-- Dashboard: starred tubs, tubs as cards or a table, the machine with usage,
-  running deploys in a right column. Monitoring page like Coolify's fleet
-  metrics: KPI tiles, trend charts, busiest tubs.
-- Tubs' colour tokens, Archivo, scarlet accent, receipts and empty states stay.
+Not done here: the open item in a tub's menu does not list its in-page
+sections yet (each section is one page; Coolify's sub-pages map to them).
+
+- [x] Shell: a 14rem left sidebar (folds to icons, a sheet from the right
+      on phones) with Workspace, Infrastructure and Manage groups and Search
+      (Ctrl+K) on top; a 48px top bar with breadcrumb (instance / Tubs / tub
+      with a switcher), the tub's state, the deploy indicator and its split
+      action button (Start, Resume, Redeploy for a GitHub tub or Restart;
+      the menu holds Update code, Restart, Pause, Stop, the web, Star,
+      Export, Delete). Build without cache comes with phase 3.
+- [x] A tub's page: the sidebar becomes the tub's menu, Coolify's groups:
+      Settings, Observe and troubleshoot, Deploy, Automation, Operations,
+      and a Danger zone at the foot. Settings takes the sidebar over too.
+- [x] Dashboard: starred tubs (the `starred` tag), the panels, and deploys
+      under way with the latest changes in a right column. Tubs as cards or
+      a table. Monitoring: KPI tiles, the week's charts, busiest tubs.
+- [x] Tubs' colour tokens, Archivo, scarlet only for the mark and danger,
+      receipts and empty states stay.
 
 Done when every screen in test/ui/screens.ts renders in the new shell on
 desktop and phone with no errors, the parity test passes, and Braven has

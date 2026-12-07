@@ -501,7 +501,7 @@ export const tubActions: Action[] = [
   action({
     id: 'tub.organize', method: 'PUT', path: '/v1/tubs/:name/organize', group: 'apps',
     title: 'Organize {name}', done: 'Organized {name}',
-    doc: 'Where the tub sits on the tubs page: tags (core and hidden keep it out of the main list) and group (null leaves its group).',
+    doc: 'Where the tub sits on the tubs page: tags (core and hidden keep it out of the main list; starred puts it first on the dashboard) and group (null leaves its group).',
     input: { name, tags: s.opt(s.any('a list of tags')), group: s.opt(s.any('a group name, or null')) },
     run: (i, _c, d) => d.store.organize(i.name, { tags: i.tags, group: i.group }),
   }),

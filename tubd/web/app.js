@@ -1288,7 +1288,10 @@ function openReceipts() {
   setUnseen();
   pullReceipts().then(draw);
 }
-document.getElementById('receipts')?.addEventListener('click', openReceipts);
+document.getElementById('receipts')?.addEventListener('click', () => {
+  openSide(false);
+  openReceipts();
+});
 document.getElementById('goto')?.addEventListener('click', () => openGoTo());
 
 /**
