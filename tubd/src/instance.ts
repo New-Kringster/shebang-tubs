@@ -25,7 +25,7 @@ interface Saved {
   ownerOrigin?: string;
   /** The name offered until the owner picks one, kept so it stays the same. */
   suggested?: string;
-  /** What agents may do (src/access.ts); unset before 0.36: scoped, on the old split. */
+  /** What agents may do (src/access.ts); unset before 0.36: scoped, with the default grant. */
   access?: AccessMode;
 }
 

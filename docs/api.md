@@ -741,7 +741,7 @@ GitHub, build packs, pull-request previews.
 
 ## Instance settings and integrations (`settings`)
 
-Web addresses, Cloudflare, GitHub account, sign-in providers, Shebang services, phones.
+Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API key.
 
 ### `PUT /v1/instance`
 
@@ -761,11 +761,13 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, Shebang services, 
 
 `devices.list`: Phones signed in with the shebang tubs app: [{id, name, via, createdAt, lastUsedAt}].
 
-### `DELETE /v1/devices/:id`
+### `GET /v1/api-key`
 
-`devices.revoke` (destructive): Signs that phone out.
+`apikey.get` (sensitive): The instance API key.
 
-- `id` (string, path): the phone
+### `POST /v1/api-key/rotate`
+
+`apikey.rotate` (destructive): A new instance API key; the old one stops working.
 
 ### `PUT /v1/tunnel`
 
@@ -858,29 +860,6 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, Shebang services, 
 - `enabled` (string list, body, optional): providers tubs may use
 - `default` (string, body, optional): the default provider
 - `clerk` (object, body, optional): {publishableKey, secretKey, shared?}
-
-### `POST /v1/services/connect`
-
-`services.connect`: Connects Shebang services with the owner's shebang account: -> {url} for a person to open in the browser that made this call. back: a #/ page to return to.
-
-- `origin` (string, body): the dashboard address this request came to
-- `back` (string, body, optional): a #/ page to return to
-
-### `DELETE /v1/services`
-
-`services.disconnect` (destructive): Disconnects (tubs' apps keep working).
-
-### `PUT /v1/services/consent`
-
-`services.consent`: Agrees to Shebang services (Sherlock, MQTT, TURN), or withdraws.
-
-- `agreed` (boolean, body): agree or withdraw
-
-### `POST /v1/services/access-code`
-
-`services.access-code`: Lets the connected shebang account into the Shebang services beta.
-
-- `code` (string, body): the access code
 
 ### `POST /v1/github/connect`
 
@@ -1022,7 +1001,7 @@ Approve, scope and revoke them.
 
 ### `POST /v1/agent-login/approve`
 
-`agents.approve`: Gives the agent showing that code its key. While agents are scoped, groups and secrets say what it may do (default: apps and builds, no secrets).
+`agents.approve`: Gives the agent showing that code its key. While agents are scoped, groups and secrets say what it may do (default: everything but other agents, secrets included).
 
 - `code` (string, body): the code the agent shows
 - `name` (string, body, optional): a name for it
@@ -1058,13 +1037,19 @@ Approve, scope and revoke them.
 
 ## The owner's own account (`owner`)
 
-Password, sign-in, API key, access mode.
+Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 ### `PUT /v1/access`
 
 `access.set`: full: agents can do everything the owner can. scoped: each agent gets the groups it was given.
 
 - `mode` (full | scoped, body): full or scoped
+
+### `DELETE /v1/devices/:id`
+
+`devices.revoke` (destructive): Signs that phone out.
+
+- `id` (string, path): the phone
 
 ### `POST /v1/owner/password`
 
@@ -1077,10 +1062,25 @@ Password, sign-in, API key, access mode.
 
 `owner.shebang.unlink`: Stops the shebang account signing in (needs a password).
 
-### `GET /v1/api-key`
+### `POST /v1/services/connect`
 
-`apikey.get` (sensitive): The instance API key.
+`services.connect`: Connects Shebang services with the owner's shebang account: -> {url} for a person to open in the browser that made this call. back: a #/ page to return to.
 
-### `POST /v1/api-key/rotate`
+- `origin` (string, body): the dashboard address this request came to
+- `back` (string, body, optional): a #/ page to return to
 
-`apikey.rotate` (destructive): A new instance API key; the old one stops working.
+### `DELETE /v1/services`
+
+`services.disconnect` (destructive): Disconnects (tubs' apps keep working).
+
+### `PUT /v1/services/consent`
+
+`services.consent`: Agrees to Shebang services (Sherlock, MQTT, TURN), or withdraws.
+
+- `agreed` (boolean, body): agree or withdraw
+
+### `POST /v1/services/access-code`
+
+`services.access-code`: Lets the connected shebang account into the Shebang services beta.
+
+- `code` (string, body): the access code

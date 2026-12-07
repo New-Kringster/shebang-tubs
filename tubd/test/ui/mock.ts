@@ -512,10 +512,10 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         return json(200, { mode: mode === 'access-full' ? 'full' : 'scoped', chosen: mode !== 'fresh', groups: [
           { id: 'apps', words: 'Apps: deploy, start, stop, delete and configure tubs' },
           { id: 'builds', words: 'Builds and previews: build from Git, previews, templates' },
-          { id: 'settings', words: 'Instance settings: domains, sign-in, services, GitHub' },
+          { id: 'settings', words: 'Instance settings: domains, sign-in, GitHub, the API key' },
           { id: 'terminal', words: 'Terminal: run commands inside tubs' },
           { id: 'agents', words: 'Other agents: approve, change and revoke agents' },
-        ], defaultGrant: { groups: ['apps', 'builds'], secrets: false } });
+        ], defaultGrant: { groups: ['apps', 'builds', 'settings', 'terminal'], secrets: true } });
       }
       if (p === '/v1/access' && req.method === 'PUT') return json(200, await body());
       // Reverse proxies: what each would be given, and a check from here.

@@ -2051,14 +2051,17 @@ export class TubStore {
 
   /**
    * Copies each tub's snapshots that are not off-site yet (after switching
-   * it on, or after the storage was away), newest first, and waits.
+   * it on, or after the storage was away), newest first, and waits. Only the
+   * newest `keep` per tub count: the bucket keeps no more than that.
    */
   async offsiteSync(): Promise<{ copied: string[] }> {
     if (!this.cfg.offsite || !(await this.cfg.offsite.on())) throw new TubError(409, 'switch off-site copies on first (offsite.set)');
     const state = await this.state.read();
+    // Only the newest `keep` per tub: an older one would be let go as soon as it arrived.
+    const { keep } = await this.cfg.offsite.get();
     const copied: string[] = [];
     for (const name of Object.keys(state.tubs)) {
-      for (const s of await this.snapshots.list(name)) {
+      for (const s of (await this.snapshots.list(name)).slice(0, keep)) {
         if (s.offsite) continue;
         this.copyOffsite(name, s.id);
         copied.push(`${name}/${s.id}`);

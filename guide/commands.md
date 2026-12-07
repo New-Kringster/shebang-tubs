@@ -12,11 +12,16 @@ shebang-tubs do instance.set --input '{"name":"home"}'
 
 ## Access
 
-The owner chooses what agents may do. With full access you can do
-everything they can. Scoped, each agent has groups: apps, builds,
-settings, terminal, agents, and a switch for seeing secrets (`.env`
-files, full exports). Reading is always allowed. A refusal says which
-group is missing; ask for it, with a reason, and the owner answers in the
+You don't need the owner's go-ahead to build, deploy, change settings,
+open a terminal, read secrets or replace the API key: do it, and say what
+you did. Only access waits for the owner: their own account (password,
+sign-in, the shebang account, phones), approving or limiting agents, and
+the access mode. With full access, you can do those too.
+
+The owner can narrow an agent to some groups (apps, builds, settings,
+terminal, agents) and a switch for secrets (`.env` files, full exports).
+Reading is always allowed. A refusal says which group is missing; ask for
+it only if the task needs it, with a reason, and the owner answers in the
 dashboard or on their phone:
 
 ```
@@ -69,7 +74,7 @@ shebang-tubs request terminal --why "to read why the worker crashes"
   name=<tub> id=latest` shows one. A deploy's result names its log (deploy).
   A build that fails changes nothing: the old version keeps running.
 - `exec <tub> <service> -- <command>` runs one command in a running service
-  and returns its output and exit code (the terminal group, when scoped).
+  and returns its output and exit code (the terminal group, if the owner narrowed you).
 
 ## Addresses
 
@@ -119,7 +124,7 @@ shebang-tubs request terminal --why "to read why the worker crashes"
   task=<t>` runs one now and waits; `do tub.task.set name=<tub> task=<t>
   on=false` pauses its schedule. A scheduled run that fails alerts.
 - `env <tub>` lists the tub's .env keys (values with `--reveal`, which needs
-  the secrets switch in scoped mode); `env <tub> KEY=value --unset OLD
+  the secrets switch, if the owner narrowed you); `env <tub> KEY=value --unset OLD
   --apply` changes them and recreates the services that read them. Keys
   tubd writes itself are marked managed: a deploy may write them again.
 - `files <tub> [path]`, `cat <tub> <path>`, `put-file <tub> <path> <local

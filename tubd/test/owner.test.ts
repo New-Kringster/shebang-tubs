@@ -135,12 +135,12 @@ describe('owner sign-in with shebang, and receipts', () => {
     const key = { authorization: `Bearer ${auth.apiKey}` };
     assert.equal((await fetch(`${base}/v1/tubs/notes/stop`, { method: 'POST', headers: key })).status, 200);
     assert.equal((await fetch(`${base}/v1/tubs/ghost/stop`, { method: 'POST', headers: key })).status, 404);
-    assert.equal((await fetch(`${base}/v1/api-key/rotate`, { method: 'POST', headers: key })).status, 403);
+    assert.equal((await fetch(`${base}/v1/access`, { method: 'PUT', headers: { ...key, 'content-type': 'application/json' }, body: JSON.stringify({ mode: 'full' }) })).status, 403);
     const list = await (await fetch(`${base}/v1/activity`, { headers: key })).json();
     assert.deepEqual(
       list.map((r: { actor: string; summary: string; ok: boolean; error?: string }) => [r.actor, r.summary, r.ok, r.error]),
       [
-        ['agent', 'Replaced the API key', false, "only the owner, or an agent while agents have full access, can change the owner's own account"],
+        ['agent', 'Gave agents access', false, "only the owner, or an agent while agents have full access, can change the owner's own account"],
         ['agent', 'Stopped ghost', false, 'no tub named ghost'],
         ['agent', 'Stopped notes', true, undefined],
         ['owner', `Created the owner account (shebang: ${OWNER.email})`, true, undefined],

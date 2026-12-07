@@ -209,6 +209,7 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
   let onboarded = false;
   let agents: AgentKeys;
   let settings: InstanceSettings;
+  let narrowed = '';
 
   before(async () => {
     dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-api-'));
@@ -218,6 +219,12 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     await agents.init();
     settings = new InstanceSettings(dir);
     await settings.init();
+    // Most checks below use an agent the owner narrowed to apps and builds (secrets included): what agents could do before 0.36.
+    const login = agents.start('narrowed', 'http://localhost');
+    await agents.approve(login.userCode, 'narrowed', { groups: ['apps', 'builds'], secrets: true });
+    const t = await agents.token(login.deviceCode);
+    narrowed = t.ok ? t.key : '';
+    assert.ok(narrowed, JSON.stringify(t));
     const handler = createHandler({
       agents,
       settings,
@@ -231,7 +238,7 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
       github: gh,
     });
     server = http.createServer(handler);
-    const upgrade = createUpgradeHandler({ store, auth });
+    const upgrade = createUpgradeHandler({ store, auth, agents, settings });
     server.on('upgrade', (rq, sock, head) => void upgrade(rq, sock, head));
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -247,7 +254,9 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
       headers: { ...(opts.body !== undefined ? { 'content-type': 'application/json' } : {}), ...opts.headers },
       body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
     });
-  const key = () => ({ authorization: `Bearer ${auth.apiKey}` });
+  const key = () => ({ authorization: `Bearer ${narrowed}` });
+  /** The instance API key: the default grant, everything but access. */
+  const instanceKey = () => ({ authorization: `Bearer ${auth.apiKey}` });
   const owner = (csrf = true) => ({ cookie, ...(csrf ? { 'x-tubd-csrf': '1' } : {}) });
 
   it('serves the dashboard with a strict content security policy', async () => {
@@ -278,6 +287,16 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.deepEqual(calls.splice(0), ['start notes']);
     assert.equal((await req('GET', '/v1/api-key', { headers: key() })).status, 403);
     assert.equal((await req('POST', '/v1/api-key/rotate', { headers: key() })).status, 403);
+  });
+
+  it('by default agents do everything but access: no asking for settings, builds or keys', async () => {
+    assert.equal((await req('GET', '/v1/api-key', { headers: instanceKey() })).status, 200, 'the API key is a setting now');
+    assert.equal((await req('PUT', '/v1/snapshots/defaults', { headers: instanceKey(), body: { maxCount: 5 } })).status, 200);
+    assert.equal((await req('PUT', '/v1/auth-providers', { headers: instanceKey(), body: { enabled: ['shebang'], default: 'shebang' } })).status, 200);
+    assert.equal((await req('GET', '/v1/agent-login/pending', { headers: instanceKey() })).status, 403, 'approving agents is access');
+    assert.equal((await req('PUT', '/v1/access', { headers: instanceKey(), body: { mode: 'full' } })).status, 403, 'so is the access mode');
+    assert.equal((await req('POST', '/v1/owner/password', { headers: instanceKey(), body: { current: 'x', next: 'y' } })).status, 403, "and the owner's own sign-in");
+    assert.deepEqual(calls.splice(0), ['defaults {"maxCount":5}', 'providers shebang default shebang clerk -']);
   });
 
   it('setup needs the CSRF header, then signs the owner in', async () => {
@@ -625,7 +644,7 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.deepEqual([who.kind, who.agent?.name], ['key', 'claude@box']);
     assert.equal((await req('POST', '/v1/tubs/notes/start', { headers: mine })).status, 200);
     calls.splice(0);
-    const listed = (await (await req('GET', '/v1/agents', { headers: owner(false) })).json()) as { id: string; prefix: string }[];
+    const listed = ((await (await req('GET', '/v1/agents', { headers: owner(false) })).json()) as { id: string; name: string; prefix: string }[]).filter((a) => a.name !== 'narrowed');
     assert.equal(listed.length, 1);
     assert.ok(!JSON.stringify(listed).includes(got.access_token!), 'keys are never listed');
     // The agent signs itself out; its key stops working.

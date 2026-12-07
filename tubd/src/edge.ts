@@ -921,10 +921,19 @@ export class Edge {
       if (!c.email && other?.email) c.email = other.email;
     }
     if (c.reach === 'network' && c.container) await this.joinNetwork(c.container);
+    const before = this.proxies;
     const next = was ? this.proxies.map((p) => (p === was ? c : p)) : [...this.proxies, c];
     await this.save(this.cfgs, next);
     this.proxyApplied.delete(domain);
-    if (c.kind === 'direct') await this.startDirect();
+    if (c.kind === 'direct') {
+      try {
+        await this.startDirect();
+      } catch (err) {
+        // A Caddy that could not start (ports 80 and 443 taken) serves nothing: leave the domain as it was, so trying again works.
+        await this.save(this.cfgs, before);
+        throw err;
+      }
+    }
     return c;
   }
 

@@ -128,7 +128,8 @@ describe('the shebang-tubs tool against tubd', () => {
     const list = await cli('actions', 'tub.');
     assert.equal(list.code, 0, list.err);
     assert.match(list.out, /\+ tub\.start\s+POST \/v1\/tubs\/:name\/start\s+name/);
-    assert.match(list.out, /- tub\.terminal\.check/, 'a scoped key sees what it may not run');
+    assert.match(list.out, /\+ tub\.terminal\.check/, 'by default agents open terminals without asking');
+    assert.match((await cli('actions', 'access.')).out, /- access\.set/, 'a scoped key sees what it may not run');
 
     const started = await cli('do', 'tub.start', 'name=notes');
     assert.equal(started.code, 0, started.err);
@@ -167,16 +168,12 @@ describe('the shebang-tubs tool against tubd', () => {
     const code = /\/#\/approve\/([A-Z2-9]{4}-[A-Z2-9]{4})/.exec(asked.out)![1];
     assert.equal((await owner('/v1/agent-login/approve', { code })).status, 200);
     assert.equal((await cli('login', base)).code, 0);
-    const refused = await cli('exec', 'notes', 'web', '--', 'echo hi');
-    assert.notEqual(refused.code, 0, 'scoped without terminal');
-    assert.match(refused.err, /terminal/);
-    assert.equal((await owner('/v1/access', { mode: 'full' }, 'PUT')).status, 200);
+    // Scoped, with the default grant: commands in tubs need no asking.
     const ran = await cli('exec', 'notes', 'web', '--', 'ls', '-la');
     assert.equal(ran.code, 3);
     assert.equal(ran.out, 'hi\n');
     assert.equal(ran.err, 'warn\n');
     assert.deepEqual(calls.splice(0), ['exec notes web ["ls","-la"] ']);
-    assert.equal((await owner('/v1/access', { mode: 'scoped' }, 'PUT')).status, 200);
     assert.equal((await cli('logout')).code, 0);
   });
 });

@@ -23,7 +23,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Activity } from './activity.ts';
 import type { Alerts } from './alerts.ts';
-import { GROUP_WORDS, LEGACY_GRANT, type AccessMode, type Group } from './access.ts';
+import { GROUP_WORDS, DEFAULT_GRANT, type AccessMode, type Group } from './access.ts';
 import type { AgentKeys } from './agents.ts';
 import type { Auth } from './auth.ts';
 import { keysNonce, type Device, type Devices, type SherlockTokens } from './devices.ts';
@@ -140,7 +140,7 @@ export async function mobileRoute(req: IncomingMessage, res: ServerResponse, url
         ? `${decision === 'approve' ? 'Gave' : 'Refused'} agent ${want.detail.name} ${want.detail.wants} from phone ${device.name}`
         : `${decision === 'approve' ? 'Approved' : 'Denied'} agent ${want.detail.name} from phone ${device.name}`;
     try {
-      if (want.kind === 'agent-grant') await agents!.answer!(id.slice('grant.'.length), decision === 'approve', LEGACY_GRANT);
+      if (want.kind === 'agent-grant') await agents!.answer!(id.slice('grant.'.length), decision === 'approve', DEFAULT_GRANT);
       else if (decision === 'approve') await agents!.approve(id.slice('agent.'.length));
       else agents!.deny(id.slice('agent.'.length));
     } catch (err) {

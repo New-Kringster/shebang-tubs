@@ -184,7 +184,8 @@ export function directCaddyConfig(routes: readonly ProxyRoute[], email?: string)
     admin: { listen: 'localhost:2019' },
     logging: { logs: { default: { level: 'WARN' } } },
     apps: {
-      http: { servers: { tubs: { listen: [':443', ':80'], routes: caddyRoutes(routes) } } },
+      // Only :443: Caddy then adds its own :80 server that answers Let's Encrypt's challenges and redirects everything else to HTTPS.
+      http: { servers: { tubs: { listen: [':443'], routes: caddyRoutes(routes) } } },
       tls: { automation: { policies: [{ issuers: [{ module: 'acme', ...(email ? { email } : {}) }] }] } },
     },
   };

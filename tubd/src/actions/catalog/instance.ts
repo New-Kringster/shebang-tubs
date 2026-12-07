@@ -1,7 +1,7 @@
 // Actions on the instance: its settings, web addresses, integrations
 // (Cloudflare, GitHub, Shebang services, sign-in providers), the machine,
 // agents and phones, and the owner's own account.
-import { DEFAULT_GRANT, GRANTABLE, LEGACY_GRANT, GROUP_WORDS, readGrant, type AccessMode } from '../../access.ts';
+import { DEFAULT_GRANT, GRANTABLE, GROUP_WORDS, readGrant, type AccessMode } from '../../access.ts';
 import { agentGuide, GUIDE_TOPICS, isGuideTopic } from '../../agent-guide.ts';
 import { suggestName } from '../../names.ts';
 import { shebangOriginAllowed } from '../../owner-shebang.ts';
@@ -159,7 +159,7 @@ export const instanceActions: Action[] = [
   action({
     id: 'agents.approve', method: 'POST', path: '/v1/agent-login/approve', group: 'agents',
     title: 'Approve an agent', done: 'Approved agent {name}',
-    doc: 'Gives the agent showing that code its key. While agents are scoped, groups and secrets say what it may do (default: apps and builds, no secrets).',
+    doc: 'Gives the agent showing that code its key. While agents are scoped, groups and secrets say what it may do (default: everything but other agents, secrets included).',
     input: { code: s.str('the code the agent shows'), name: s.opt(s.str('a name for it')), groups: s.opt(s.strs(`groups: ${GRANTABLE.join(', ')}`)), secrets: s.opt(s.bool('may see secrets')) },
     run: (i, _c, d) => {
       if (!i.code) throw new TubError(400, 'code is required: the code the agent shows');
@@ -195,7 +195,7 @@ export const instanceActions: Action[] = [
     title: '{approve?Give:Refuse} an agent what it asked for', done: '{approve?Gave:Refused} an agent what it asked for',
     doc: 'Answers an agent\'s request for more: approve adds what it asked for to its groups.',
     input: { id: s.str('the agent'), approve: s.bool('give it or not') },
-    run: (i, _c, d) => grants(d).answer(i.id, i.approve, LEGACY_GRANT),
+    run: (i, _c, d) => grants(d).answer(i.id, i.approve, DEFAULT_GRANT),
   }),
   action({
     id: 'agents.self.request', method: 'POST', path: '/v1/agents/self/requests', group: 'read',
@@ -228,7 +228,7 @@ export const instanceActions: Action[] = [
     run: (_i, _c, d) => need(d.devices, NO_DEVICES).list(),
   }),
   action({
-    id: 'devices.revoke', method: 'DELETE', path: '/v1/devices/:id', group: 'settings', destructive: true,
+    id: 'devices.revoke', method: 'DELETE', path: '/v1/devices/:id', group: 'owner', destructive: true,
     title: 'Sign a phone out', done: 'Signed a phone out', doc: 'Signs that phone out.',
     input: { id: s.str('the phone') },
     run: (i, _c, d) => need(d.devices, NO_DEVICES).revoke(i.id),
@@ -258,13 +258,13 @@ export const instanceActions: Action[] = [
     run: async (_i, _c, d) => (await d.auth.unlinkShebang(), { methods: d.auth.methods }),
   }),
   action({
-    id: 'apikey.get', method: 'GET', path: '/v1/api-key', group: 'owner', sensitive: true,
+    id: 'apikey.get', method: 'GET', path: '/v1/api-key', group: 'settings', sensitive: true,
     title: 'Show the API key', doc: 'The instance API key.',
     input: {},
     run: (_i, _c, d) => ({ key: d.auth.apiKey }),
   }),
   action({
-    id: 'apikey.rotate', method: 'POST', path: '/v1/api-key/rotate', group: 'owner', destructive: true,
+    id: 'apikey.rotate', method: 'POST', path: '/v1/api-key/rotate', group: 'settings', destructive: true,
     title: 'Replace the API key', done: 'Replaced the API key', doc: 'A new instance API key; the old one stops working.',
     input: {},
     run: async (_i, _c, d) => ({ key: await d.auth.rotateKey() }),
@@ -424,7 +424,7 @@ export const instanceActions: Action[] = [
     run: (_i, _c, d) => d.store.servicesUsage(),
   }),
   action({
-    id: 'services.connect', method: 'POST', path: '/v1/services/connect', group: 'settings',
+    id: 'services.connect', method: 'POST', path: '/v1/services/connect', group: 'owner',
     title: 'Connect shebang services', done: 'Started connecting shebang services',
     doc: 'Connects Shebang services with the owner\'s shebang account: -> {url} for a person to open in the browser that made this call. back: a #/ page to return to.',
     input: { origin: s.str('the dashboard address this request came to'), back: s.opt(s.str('a #/ page to return to')) },
@@ -444,7 +444,7 @@ export const instanceActions: Action[] = [
     },
   }),
   action({
-    id: 'services.disconnect', method: 'DELETE', path: '/v1/services', group: 'settings', destructive: true,
+    id: 'services.disconnect', method: 'DELETE', path: '/v1/services', group: 'owner', destructive: true,
     title: 'Disconnect shebang services', done: 'Disconnected shebang services', doc: 'Disconnects (tubs\' apps keep working).',
     input: {},
     run: async (_i, _c, d) => {
@@ -457,14 +457,14 @@ export const instanceActions: Action[] = [
     },
   }),
   action({
-    id: 'services.consent', method: 'PUT', path: '/v1/services/consent', group: 'settings',
+    id: 'services.consent', method: 'PUT', path: '/v1/services/consent', group: 'owner',
     title: '{agreed?Agree to:Withdraw from} Shebang services', done: 'Answered the Shebang services agreement',
     doc: 'Agrees to Shebang services (Sherlock, MQTT, TURN), or withdraws.',
     input: { agreed: s.bool('agree or withdraw') },
     run: (i, _c, d) => d.store.setServicesConsent(i.agreed),
   }),
   action({
-    id: 'services.access-code', method: 'POST', path: '/v1/services/access-code', group: 'settings',
+    id: 'services.access-code', method: 'POST', path: '/v1/services/access-code', group: 'owner',
     title: 'Enter the access code', done: 'Entered a Shebang services access code', doc: 'Lets the connected shebang account into the Shebang services beta.',
     input: { code: s.str('the access code') },
     run: (i, _c, d) => {

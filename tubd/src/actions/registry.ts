@@ -204,12 +204,16 @@ export function sensitiveFor(a: Action, input: Record<string, unknown>): boolean
 
 /**
  * Fills a title or receipt: {name} is the input's name; {on?Put {name} on:Take {name} off}
- * picks by whether `on` is truthy. Missing fields become empty.
+ * picks by whether `on` is truthy. Missing fields are left out (a refused
+ * action's receipt has only its path), with the spaces around them.
  */
 export function fill(template: string, input: Record<string, unknown>): string {
   const pick = template.replace(/\{(\w+)\?([^:{}]*(?:\{\w+\}[^:{}]*)*):([^{}]*(?:\{\w+\}[^{}]*)*)\}/g, (_m, k: string, yes: string, no: string) => (input[k] ? yes : no));
-  return pick.replace(/\{(\w+)\}/g, (_m, k: string) => {
-    const v = input[k];
-    return v === undefined || v === null ? '' : String(v);
-  });
+  return pick
+    .replace(/\{(\w+)\}/g, (_m, k: string) => {
+      const v = input[k];
+      return v === undefined || v === null ? '' : String(v);
+    })
+    .replace(/ {2,}/g, ' ')
+    .trim();
 }
