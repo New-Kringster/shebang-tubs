@@ -62,7 +62,7 @@ try {
         await page.screenshot({ path: path.join(OUT, file), fullPage: !s.screenOnly });
         shots.push({ screen: s.name, tag: size.tag, file });
       } catch (err) {
-        problems.push(`${where}: ${(err as Error).message.split('\n')[0]}`);
+        problems.push(`${where}: ${process.env.SHOTS_FULL ? (err as Error).message : (err as Error).message.split('\n')[0]}`);
       }
       await ctx.close();
     }

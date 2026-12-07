@@ -842,6 +842,7 @@ img.auth-prov-logo[src$="sherlock.svg"] { padding: 6px; background: oklch(0.3 0.
 .source { margin-bottom: 18px; }
 .source-card { --tone: var(--off); display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: var(--r-md); border: 1px solid var(--glass-edge, var(--edge)); background: oklch(1 0 0 / 0.025); flex-wrap: wrap; }
 .source-card > img { flex: none; }
+.source-card:has(.menu.open) { position: relative; z-index: var(--z-tip); }
 .source-main { display: grid; gap: 3px; min-width: 0; flex: 1 1 260px; }
 .source-name { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-weight: 650; }
 .source-repo { font-weight: 650; text-decoration-color: transparent; overflow-wrap: anywhere; }
@@ -2349,3 +2350,15 @@ dialog.confirm-dialog { width: min(440px, calc(100vw - 32px)); }
 .tpl-file summary { cursor: pointer; padding: 4px 0; }
 .tpl-file pre { max-height: 320px; overflow: auto; margin: 6px 0 0; white-space: pre; }
 .tpl-asks { margin: 4px 0 14px; }
+
+/* How a tub deploys from GitHub, and previews */
+.build-form { max-width: none; }
+.build-form .check { align-items: flex-start; margin-bottom: 12px; }
+.build-form .check .hint, dialog .check .hint { display: block; }
+.build-head { margin: 22px 0 4px; font-size: 15px; }
+.build-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+@media (max-width: 560px) { .build-pair { grid-template-columns: 1fr; } }
+.seed-fields { margin-top: 8px; }
+.build-lede { margin: 0 0 14px; }
+.previews-intro { margin: 0 0 16px; }
+.previews-acts { margin-left: auto; gap: 4px; }

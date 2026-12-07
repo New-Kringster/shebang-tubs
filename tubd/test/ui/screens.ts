@@ -413,6 +413,20 @@ export const SCREENS: Screen[] = [
       await p.waitForSelector('dialog[open] select');
     },
   },
+  // How a tub deploys from GitHub: by itself or by hand, going back on failure, the build pack.
+  { name: 'tub-build-settings', hash: '#/tub/notes', ready: '.secnav', then: async (p) => {
+    await openSection(p, 'history');
+    await p.locator('.source-card .menu > button').click();
+    await p.locator('.menu.open .menu-item', { hasText: 'How it deploys' }).click();
+    await p.waitForSelector('dialog[open] .build-form');
+  } },
+  // Previews on, and how each new one is filled with data.
+  { name: 'tub-previews-fill', hash: '#/tub/notes', ready: '.secnav', screenOnly: true, then: async (p) => {
+    await openSection(p, 'deploys');
+    await p.waitForSelector('.preview-list');
+    await p.locator('.previews-head .btn', { hasText: 'Fill' }).click();
+    await p.waitForSelector('dialog[open] .seed-fields');
+  } },
   { name: 'settings-alerts', hash: '#/settings/alerts', ready: '.channel' },
   { name: 'settings-offsite', hash: '#/settings/offsite', ready: '.offsite-form' },
   // Templates: the catalogue, narrowed by a search, and one opened to deploy.

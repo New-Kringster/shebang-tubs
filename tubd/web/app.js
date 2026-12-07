@@ -40,7 +40,7 @@ import { aquarium } from './aquarium.js';
  * @typedef {{ id: string, at: string, reason: string, by?: string, bytes: number, code?: string, note?: string }} Snapshot
  * @typedef {{ maxCount: number, maxBytes: number, everyHours: number }} Limits
  * @typedef {{ snapshots: Snapshot[], limits: Limits & { own: string[] }, bytes: number, hasData: boolean }} SnapshotList
- * @typedef {{ repo: string, url: string, branch: string, dir: string, sha?: string, checkedAt?: string, error?: string, failed?: { sha: string, error: string, at: string }, htmlUrl: string, webhook: boolean }} TubSource
+ * @typedef {{ repo: string, url: string, branch: string, dir: string, sha?: string, checkedAt?: string, error?: string, failed?: { sha: string, error: string, at: string }, htmlUrl: string, webhook: boolean, build?: { pack?: string, port?: number, root?: string, buildCmd?: string, startCmd?: string, dockerfile?: string }, onFailure?: 'keep' | 'revert', autoDeploy?: boolean, pending?: { sha: string, at: string }, skipped?: { sha: string, why: string, at: string } }} TubSource
  * @typedef {{ connected: boolean, login?: string, avatar?: string, via?: 'device' | 'token', device: boolean, pending?: { userCode: string, verificationUri: string, expiresAt: string }, error?: string }} GitHubStatus
  * @typedef {{ fullName: string, private: boolean, defaultBranch: string, htmlUrl: string, pushedAt?: string, empty?: boolean }} Repo
  */
@@ -5558,13 +5558,15 @@ function historyPanel(name) {
     }
     const deploying = tub?.activity === 'deploying' || tub?.activity === 'checking';
     const failed = src.failed && src.failed.sha !== src.sha ? src.failed : undefined;
-    const tone = src.error ? 'warn' : failed ? 'bad' : 'ok';
+    const tone = src.error || src.pending ? 'warn' : failed ? 'bad' : 'ok';
     const state = deploying
       ? [icon('loader', 14), 'Checking GitHub']
       : src.error
         ? [h('span', { class: 'dot' }), src.error]
         : failed
           ? [h('span', { class: 'dot' }), `${failed.sha.slice(0, 7)} did not deploy`]
+          : src.pending
+            ? [h('span', { class: 'dot' }), `${src.pending.sha.slice(0, 7)} waits for Deploy now`]
           : [h('span', { class: 'dot' }), src.sha ? `Up to date with ${src.sha.slice(0, 7)}` : 'Waiting for the first check'];
     const check = async (/** @type {boolean} */ force) => {
       try {
@@ -5589,6 +5591,9 @@ function historyPanel(name) {
             out(src.htmlUrl, { class: 'source-repo' }, src.repo),
             h('span', { class: 'tag' }, icon('branch', 12), src.branch),
             src.dir ? hint(h('span', { class: 'tag mono' }, `/${src.dir}`), noteBody('The tub\'s folder', `tubd deploys only ${src.dir} of the repository. It holds the tub.yaml, compose.yaml and everything they use.`)) : null,
+            src.build?.pack && src.build.pack !== 'auto' ? h('span', { class: 'tag' }, icon('box', 12), PACK_WORDS[src.build.pack]?.[0] ?? src.build.pack) : null,
+            src.autoDeploy === false ? hint(h('span', { class: 'tag' }, icon('pause', 12), 'By hand'), noteBody('Deploys by hand', 'New commits wait until Deploy now. How it deploys, in the menu, turns this off.')) : null,
+            src.onFailure === 'revert' ? hint(h('span', { class: 'tag' }, icon('undo', 12), 'Goes back'), noteBody('Goes back when a commit breaks it', 'A commit that deploys but whose services then fail is replaced by the version before.')) : null,
           ),
           h(
             'span',
@@ -5606,10 +5611,11 @@ function historyPanel(name) {
             ),
           ),
         ),
-        btn('refresh', 'Deploy now', { class: 'btn btn-small', disabled: !!tub?.activity, title: 'Ask GitHub now and deploy the newest commit', onclick: () => check(!!failed) }),
+        btn('refresh', 'Deploy now', { class: 'btn btn-small', disabled: !!tub?.activity, title: 'Ask GitHub now and deploy the newest commit', onclick: () => check(!!failed || !!src.pending) }),
         menu('Repository', [
           { icon: 'external', label: 'Open on GitHub', href: src.htmlUrl },
           { icon: 'pencil', label: 'Change branch or folder', disabled: !!tub?.activity, onclick: () => sourceDialog(name, src, after) },
+          { icon: 'gear', label: 'How it deploys', onclick: () => buildSettingsDialog(name, src, after) },
           { icon: 'refresh', label: 'Deploy the newest commit again', disabled: !!tub?.activity, onclick: () => check(true) },
           'sep',
           {
@@ -5644,6 +5650,138 @@ function historyPanel(name) {
       if (moved || !drawnList) loadList().catch(() => undefined);
     },
   };
+}
+
+/** The build packs in words, for a folder with no compose file. */
+const PACK_WORDS = /** @type {Record<string, [string, string]>} */ ({
+  auto: ['Choose for me', 'A Dockerfile if there is one, then plain files with an index.html, then Railpack.'],
+  dockerfile: ['Its Dockerfile', 'Built with docker build.'],
+  static: ['Plain files', 'Served as they are: HTML, CSS, a built site.'],
+  railpack: ['Railpack', 'Works out how to build and start Node, Python, Go, Ruby, PHP, Java and more.'],
+});
+
+/**
+ * How a tub follows GitHub: whether each commit deploys by itself, what happens
+ * when one fails, and how a folder with no compose file is built.
+ * @param {string} name @param {TubSource} src @param {() => Promise<void>} after
+ */
+function buildSettingsDialog(name, src, after) {
+  dialog((close) => {
+    const error = h('div');
+    const b = src.build ?? {};
+    const auto = h('input', { type: 'checkbox', checked: src.autoDeploy !== false });
+    const revert = h('input', { type: 'checkbox', checked: src.onFailure === 'revert' });
+    const pack = h('select', { name: 'pack' }, ...Object.entries(PACK_WORDS).map(([v, [w]]) => h('option', { value: v, selected: (b.pack ?? 'auto') === v }, w)));
+    const packHint = h('span', { class: 'hint' });
+    const text = (/** @type {string} */ key, /** @type {string | number | undefined} */ value, /** @type {string} */ placeholder) =>
+      h('input', { type: key === 'port' ? 'number' : 'text', name: key, value: value === undefined ? '' : String(value), placeholder, autocomplete: 'off', spellcheck: 'false', ...(key === 'port' ? { min: '1', max: '65535' } : {}) });
+    const port = text('port', b.port, 'From EXPOSE, else 80 for plain files and 8080 for Railpack');
+    const dockerfile = text('dockerfile', b.dockerfile, 'Dockerfile');
+    const root = text('root', b.root, 'Found: ., public, dist, build…');
+    const buildCmd = text('buildCmd', b.buildCmd, 'Worked out from the code');
+    const startCmd = text('startCmd', b.startCmd, 'Worked out from the code');
+    const fields = {
+      dockerfile: h('label', { class: 'field' }, h('span', {}, 'Dockerfile'), dockerfile),
+      static: h('label', { class: 'field' }, h('span', {}, 'Folder to serve'), root),
+      railpack: h('div', { class: 'build-pair' }, h('label', { class: 'field' }, h('span', {}, 'Build command'), buildCmd), h('label', { class: 'field' }, h('span', {}, 'Start command'), startCmd)),
+    };
+    const shown = () => {
+      packHint.textContent = PACK_WORDS[pack.value]?.[1] ?? '';
+      for (const [k, el] of Object.entries(fields)) el.hidden = pack.value !== k;
+    };
+    pack.addEventListener('change', shown);
+    shown();
+    const save = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Save');
+    const form = h(
+      'form',
+      {
+        class: 'build-form',
+        onsubmit: async (/** @type {SubmitEvent} */ e) => {
+          e.preventDefault();
+          save.disabled = true;
+          const p = pack.value;
+          /** @type {Record<string, unknown>} */
+          const body = { autoDeploy: auto.checked, onFailure: revert.checked ? 'revert' : 'keep', pack: p };
+          if (port.value) body.port = Number(port.value);
+          if (p === 'dockerfile' && dockerfile.value.trim()) body.dockerfile = dockerfile.value.trim();
+          if (p === 'static' && root.value.trim()) body.root = root.value.trim();
+          if (p === 'railpack') {
+            if (buildCmd.value.trim()) body.buildCmd = buildCmd.value.trim();
+            if (startCmd.value.trim()) body.startCmd = startCmd.value.trim();
+          }
+          try {
+            await api('PUT', `/v1/tubs/${encodeURIComponent(name)}/source/settings`, body);
+            close();
+            toast('Saved. The next deploy uses it.');
+            await after();
+          } catch (err) {
+            error.replaceChildren(errorBox(err));
+            save.disabled = false;
+          }
+        },
+      },
+      error,
+      h('label', { class: 'check' }, auto, h('span', {}, 'Deploy each new commit', h('span', { class: 'hint' }, 'Off: new commits wait until you press Deploy now. A commit with [skip cd] in its message never deploys by itself.'))),
+      h('label', { class: 'check' }, revert, h('span', {}, 'Go back when a commit breaks it', h('span', { class: 'hint' }, 'If a new commit deploys but its services then fail, the version before is put back, data included.'))),
+      h('h3', { class: 'build-head' }, 'With no compose file'),
+      h('p', { class: 'muted small build-lede' }, 'A folder with a compose.yaml runs as it says. One without is built like this:'),
+      h('label', { class: 'field' }, h('span', {}, 'Build with'), pack, packHint),
+      fields.dockerfile,
+      fields.static,
+      fields.railpack,
+      h('label', { class: 'field' }, h('span', {}, 'Port the app listens on'), port),
+      h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), save),
+    );
+    return [dlgTitle('gear', 'Deploys from GitHub'), h('p', { class: 'lead' }, `How ${name} follows ${src.repo}.`), form];
+  });
+}
+
+/**
+ * Turn on pull-request previews, or change how each new one is filled with data.
+ * @param {string} name @param {{ on: boolean, seed?: { service: string, command: string, timeout?: number } }} settings @param {string[]} services @param {() => Promise<void>} after
+ */
+function previewsDialog(name, settings, services, after) {
+  dialog((close) => {
+    const error = h('div');
+    const seedOn = h('input', { type: 'checkbox', checked: !!settings.seed });
+    const service = h('select', { name: 'service' }, ...services.map((x) => h('option', { value: x, selected: settings.seed?.service === x }, x)));
+    const command = h('textarea', { rows: 3, class: 'paste mono', spellcheck: 'false', placeholder: 'npm run db:seed', 'aria-label': 'Command' });
+    command.value = settings.seed?.command ?? '';
+    const seedFields = h('div', { class: 'seed-fields' }, h('label', { class: 'field' }, h('span', {}, 'In the service'), service), h('label', { class: 'field' }, h('span', {}, 'Run'), command, h('span', { class: 'hint' }, 'Once, in each new preview, after it starts. It runs with sh -c, and may take up to 5 minutes.')));
+    const shown = () => (seedFields.hidden = !seedOn.checked);
+    seedOn.addEventListener('change', shown);
+    shown();
+    const go = h('button', { class: 'btn btn-primary', type: 'submit' }, settings.on ? 'Save' : 'Turn on');
+    const form = h(
+      'form',
+      {
+        class: 'build-form',
+        onsubmit: async (/** @type {SubmitEvent} */ e) => {
+          e.preventDefault();
+          if (seedOn.checked && !command.value.trim()) return void error.replaceChildren(h('p', { class: 'form-error' }, 'Give the command that fills a preview, or untick it.'));
+          go.disabled = true;
+          try {
+            await api('PUT', `/v1/tubs/${encodeURIComponent(name)}/previews`, {
+              on: true,
+              ...(seedOn.checked ? { seedService: service.value, seedCommand: command.value.trim() } : { seedCommand: null }),
+            });
+            close();
+            toast(settings.on ? 'Saved. New previews are filled this way.' : 'Previews are on. Open pull requests get theirs in a minute.');
+            await after();
+          } catch (err) {
+            error.replaceChildren(errorBox(err));
+            go.disabled = false;
+          }
+        },
+      },
+      error,
+      h('p', { class: 'previews-intro' }, 'Each open pull request into the branch gets a tub of its own, named like ', h('code', {}, `${name}-pr12`), ', with empty data and the .env.preview file laid over .env. It goes when the pull request closes.'),
+      h('label', { class: 'check' }, seedOn, h('span', {}, 'Fill each new preview with data', h('span', { class: 'hint' }, 'A seed command or a script in the repository that adds test data.'))),
+      seedFields,
+      h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), go),
+    );
+    return [dlgTitle('branch', settings.on ? 'Previews' : 'Turn on previews'), form];
+  });
 }
 
 /** @param {string} name @param {Version} v @param {() => Promise<void>} after */
@@ -6180,10 +6318,13 @@ function deploysPanel(name) {
         { class: 'previews-head' },
         h('h3', {}, icon('branch', 15), 'Pull-request previews'),
         h('span', { class: 'muted small' }, p.settings.on ? `${p.previews.length} open${p.settings.seed ? ` · filled by ${p.settings.seed.service}` : ''}` : 'Off'),
+        h('span', { class: 'row previews-acts' },
+        p.settings.on ? btn('gear', 'Fill', { class: 'btn btn-small btn-quiet', title: 'How each new preview is filled with data', onclick: () => previewsDialog(name, p.settings, (tub?.services ?? []).map((x) => x.service), async () => ((drawnPrev = ''), await loadPreviews())) }) : null,
         btn(p.settings.on ? 'pause' : 'play', p.settings.on ? 'Turn off' : 'Turn on', {
           class: 'btn btn-small btn-quiet',
           title: p.settings.on ? 'Remove the previews, and make no more' : 'Each open pull request gets a tub of its own, with empty data',
           onclick: async () => {
+            if (!p.settings.on) return previewsDialog(name, p.settings, (tub?.services ?? []).map((x) => x.service), async () => ((drawnPrev = ''), await loadPreviews()));
             try {
               await api('PUT', `${base}/previews`, { on: !p.settings.on });
             } catch {
@@ -6192,7 +6333,7 @@ function deploysPanel(name) {
             drawnPrev = '';
             await loadPreviews();
           },
-        }),
+        })),
       ),
       p.previews.length
         ? h(
