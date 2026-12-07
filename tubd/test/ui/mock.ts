@@ -600,6 +600,17 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           ],
         });
       }
+      if (p === '/v1/templates' && req.method === 'GET') {
+        const b = JSON.parse(await readFile(path.join(import.meta.dirname, '..', '..', 'templates', 'coolify.json'), 'utf8')) as { templates: { slug: string; files?: unknown; secrets?: unknown }[] };
+        const ran: Record<string, { at: string; tub: string }> = { 'it-tools': { at: new Date(Date.now() - 2 * 86400_000).toISOString(), tub: 'it-tools' }, miniflux: { at: new Date(Date.now() - 5 * 3600_000).toISOString(), tub: 'reader' } };
+        return json(200, b.templates.map(({ files: _f, secrets: _s, ...t }) => ({ ...t, ...(ran[t.slug] ? { tested: ran[t.slug] } : {}) })));
+      }
+      const tplOne = /^\/v1\/templates\/([a-z0-9-]+)$/.exec(p);
+      if (tplOne && req.method === 'GET') {
+        const b = JSON.parse(await readFile(path.join(import.meta.dirname, '..', '..', 'templates', 'coolify.json'), 'utf8')) as { templates: { slug: string }[] };
+        const t = b.templates.find((x) => x.slug === tplOne[1]);
+        return t ? json(200, t) : json(404, { error: `no template ${tplOne[1]}` });
+      }
       if (p === '/v1/offsite' && req.method === 'GET') return json(200, { on: true, endpoint: 'https://4f1c0a.r2.cloudflarestorage.com', region: 'auto', bucket: 'tubs-backups', prefix: 'tubs', accessKeyId: 'a71b3c09e2f44d5e', secretAccessKey: true, encrypted: true, keep: 30, last: { at: new Date(Date.now() - 42 * 60_000).toISOString(), ok: true, tub: 'notes', id: 'x' } });
       if (p === '/v1/icons') return json(200, { library: 'lucide', names: (await readdir(ICONS)).filter((f) => f.endsWith('.svg')).map((f) => f.slice(0, -4)) });
       const ic = /^\/v1\/icons\/([a-z0-9-]+)\.svg$/.exec(p);

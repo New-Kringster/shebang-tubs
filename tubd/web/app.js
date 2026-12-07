@@ -1929,7 +1929,7 @@ async function showTubs() {
   const hiddenCount = h('span', { class: 'fold-count' });
   const hidden = h('details', { class: 'hidden-tubs' }, h('summary', {}, icon('eye-off', 16), h('span', {}, 'Hidden'), hiddenCount, icon('chevron', 16)), hiddenGrid);
   render(
-    h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Tubs'), tally), h('div', { class: 'row' }, btn('github', 'From GitHub', { class: 'btn', onclick: () => sourceDialog(undefined, undefined) }), btn('upload', 'Deploy', { class: 'btn btn-primary', onclick: () => deployDialog() }))),
+    h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Tubs'), tally), h('div', { class: 'row' }, h('a', { class: 'btn', href: '#/templates' }, icon('box', 16), 'Templates'), btn('github', 'From GitHub', { class: 'btn', onclick: () => sourceDialog(undefined, undefined) }), btn('upload', 'Deploy', { class: 'btn btn-primary', onclick: () => deployDialog() }))),
     body,
   );
   let drawn = '';
@@ -1949,8 +1949,8 @@ async function showTubs() {
           { class: 'panel empty', dataset: { grow: 'grass' } },
           disc('off', 'box', 'big'),
           h('h2', {}, 'No tubs yet'),
-          h('p', {}, 'A tub is one app. Deploy a tub zip (one an agent built, or one exported from another instance), a plain Docker Compose file, or a folder of a GitHub repository.'),
-          h('div', { class: 'row' }, btn('upload', 'Deploy', { class: 'btn btn-primary', onclick: () => deployDialog() }), btn('github', 'From GitHub', { class: 'btn', onclick: () => sourceDialog(undefined, undefined) })),
+          h('p', {}, 'A tub is one app. Deploy a tub zip (one an agent built, or one exported from another instance), a plain Docker Compose file, a folder of a GitHub repository, or a ready-made app from the templates.'),
+          h('div', { class: 'row' }, btn('upload', 'Deploy', { class: 'btn btn-primary', onclick: () => deployDialog() }), btn('github', 'From GitHub', { class: 'btn', onclick: () => sourceDialog(undefined, undefined) }), h('a', { class: 'btn', href: '#/templates' }, icon('box', 16), 'Templates')),
         ),
       );
       return;
@@ -2005,6 +2005,182 @@ async function showTubs() {
 }
 
 
+
+// ---- Templates ---------------------------------------------------------------------
+// Ready-made apps, converted from Coolify's templates: pick one, give it a name
+// and the values it asks for, and it deploys as an ordinary tub.
+
+/**
+ * @typedef {{ slug: string, title: string, about: string, docs?: string, category?: string, tags: string[],
+ *   publics: { service: string, port: number }[], needs: string[], source: string,
+ *   tested?: { at: string, tub: string } }} TemplateItem
+ */
+
+/** A template category in words: ai → AI, home-automation → Home automation. @param {string} c */
+function catWords(c) {
+  const up = /** @type {Record<string, string>} */ ({ ai: 'AI', cms: 'CMS', rss: 'RSS', crm: 'CRM', erp: 'ERP', iot: 'IoT', vpn: 'VPN', dns: 'DNS', api: 'API', llm: 'LLM' });
+  return up[c.toLowerCase()] ?? c.replace(/-/g, ' ').replace(/^./, (x) => x.toUpperCase());
+}
+
+/** The templates page: search, a category to narrow by, and a card for each. */
+async function showTemplates() {
+  pageTitle('Templates');
+  const search = h('input', { type: 'search', placeholder: 'Search: notes, wiki, analytics, postgres…', 'aria-label': 'Search templates', autocomplete: 'off', spellcheck: 'false' });
+  const cats = h('div', { class: 'tpl-cats', role: 'group', 'aria-label': 'Category' });
+  const count = h('p', { class: 'muted small tpl-count' });
+  const grid = h('div', { class: 'tpl-grid' }, skelTiles(6));
+  render(
+    h('a', { class: 'back', href: '#/tubs' }, icon('back', 16), 'Tubs'),
+    h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Templates'), h('p', { class: 'muted' }, 'Ready-made apps. Each deploys as a tub of its own, with fresh secrets, that you can change like any other.'))),
+    h('div', { class: 'tpl-tools' }, search, cats),
+    count,
+    grid,
+  );
+  /** @type {TemplateItem[]} */
+  const all = (await api('GET', '/v1/templates')) ?? [];
+  /** @type {Map<string, number>} */
+  const byCat = new Map();
+  for (const t of all) if (t.category) byCat.set(t.category, (byCat.get(t.category) ?? 0) + 1);
+  let cat = '';
+  const chip = (/** @type {string} */ c, /** @type {string} */ words, /** @type {number} */ n) =>
+    h('button', { type: 'button', class: 'tpl-cat', 'aria-pressed': String(cat === c), onclick: () => ((cat = cat === c && c ? '' : c), draw()) }, words, h('span', {}, String(n)));
+  const SHOWN = 120;
+  let more = false;
+  const draw = () => {
+    const words = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const hits = all
+      .filter((t) => !cat || t.category === cat)
+      .filter((t) => words.every((w) => `${t.slug} ${t.title} ${t.about} ${t.category ?? ''} ${t.tags.join(' ')}`.toLowerCase().includes(w)))
+      // Ones that have run here first, then by name.
+      .sort((x, y) => Number(!!y.tested) - Number(!!x.tested) || x.title.localeCompare(y.title));
+    cats.replaceChildren(
+      chip('', 'All', all.length),
+      ...[...byCat].sort((x, y) => y[1] - x[1]).slice(0, 12).map(([c, n]) => chip(c, catWords(c), n)),
+    );
+    count.textContent = hits.length === all.length ? `${all.length} templates. Ones marked "Ran here" have deployed and come up healthy on this machine.` : `${hits.length} of ${all.length}`;
+    const shown = more ? hits : hits.slice(0, SHOWN);
+    grid.replaceChildren(
+      ...shown.map((t) => templateCard(t)),
+      ...(shown.length < hits.length ? [h('button', { type: 'button', class: 'btn tpl-more', onclick: () => ((more = true), draw()) }, `Show all ${hits.length}`)] : []),
+    );
+    if (!hits.length) grid.replaceChildren(h('div', { class: 'panel empty' }, disc('off', 'search', 'big'), h('h2', {}, 'Nothing matches'), h('p', {}, 'Try fewer words, or another category. A Docker Compose file of your own deploys too, from Deploy on the Tubs page.')));
+  };
+  search.addEventListener('input', () => ((more = false), draw()));
+  draw();
+  search.focus({ preventScroll: true });
+}
+
+/** One template as a card that opens its deploy dialog. @param {TemplateItem} t */
+function templateCard(t) {
+  return h(
+    'button',
+    { type: 'button', class: 'tpl-card', onclick: () => templateDialog(t) },
+    h('span', { class: 'tpl-mark', 'aria-hidden': 'true' }, t.title.slice(0, 1).toUpperCase()),
+    h(
+      'span',
+      { class: 'tpl-words' },
+      h('b', {}, t.title),
+      h('span', { class: 'tpl-about' }, t.about || 'No description.'),
+      h(
+        'span',
+        { class: 'tpl-meta' },
+        t.tested ? h('span', { class: 'tpl-ran' }, icon('check', 13), 'Ran here') : null,
+        t.category ? h('span', {}, catWords(t.category)) : null,
+        t.needs.length ? h('span', {}, t.needs.length === 1 ? 'Asks for 1 value' : `Asks for ${t.needs.length} values`) : null,
+      ),
+    ),
+  );
+}
+
+/** Deploy a template: its name, the values it asks for, and its files to read first. @param {TemplateItem} t */
+function templateDialog(t) {
+  dialog((close) => {
+    const error = h('div');
+    const name = h('input', { type: 'text', required: true, value: t.slug.slice(0, 32), pattern: '[a-z][a-z0-9\\-]{1,30}[a-z0-9]', autocomplete: 'off', spellcheck: 'false' });
+    const nameHint = h('span', { class: 'hint' }, 'Lowercase letters, digits and dashes.');
+    api('GET', '/v1/tubs').then((/** @type {Tub[] | null} */ list) => {
+      const taken = new Set((list ?? []).map((x) => x.name));
+      if (!taken.has(name.value)) return;
+      let n = 2;
+      while (taken.has(`${t.slug}-${n}`)) n++;
+      name.value = `${t.slug}-${n}`;
+      nameHint.textContent = `${t.slug} is already a tub, so this one is ${name.value}.`;
+    }, () => undefined);
+    const needs = t.needs.map((k) => /** @type {[string, HTMLInputElement]} */ ([k, h('input', { type: 'text', name: k, autocomplete: 'off', spellcheck: 'false' })]));
+    const files = h('div', { class: 'tpl-files' }, pending('Reading its files'));
+    const filesFold = h('details', { class: 'paste-fold' }, h('summary', {}, icon('file', 15), 'Read its files first'), files);
+    let loaded = false;
+    filesFold.addEventListener('toggle', () => {
+      if (loaded || !filesFold.open) return;
+      loaded = true;
+      api('GET', `/v1/templates/${encodeURIComponent(t.slug)}`).then(
+        (/** @type {{ files: Record<string, string>, secrets: Record<string, string> }} */ full) => {
+          const secrets = Object.keys(full.secrets ?? {});
+          files.replaceChildren(
+            ...(secrets.length ? [h('p', { class: 'muted small' }, `Made fresh for this tub and kept in its .env: ${secrets.join(', ')}.`)] : []),
+            ...Object.entries(full.files).map(([f, text]) => h('details', { class: 'tpl-file' }, h('summary', {}, h('code', {}, f)), h('pre', { class: 'logs' }, text))),
+          );
+        },
+        (err) => files.replaceChildren(errorBox(err)),
+      );
+    });
+    const note = h('p', { class: 'muted small' });
+    const submit = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Deploy');
+    const cancel = h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel');
+    const form = h(
+      'form',
+      {
+        onsubmit: async (/** @type {SubmitEvent} */ e) => {
+          e.preventDefault();
+          error.replaceChildren();
+          submit.disabled = true;
+          submit.setAttribute('aria-busy', 'true');
+          cancel.disabled = true;
+          note.replaceChildren(pending('Deploying. Pulling images and starting it can take a few minutes; it waits until it is up.'));
+          const slip = printSlip(`Deploy ${name.value} from the ${t.title} template`);
+          try {
+            /** @type {{ name: string, health?: { state: string, reason?: string } }} */
+            const r = await api('POST', `/v1/templates/${encodeURIComponent(t.slug)}/deploy`, {
+              name: name.value,
+              env: Object.fromEntries(needs.filter(([, i]) => i.value.trim()).map(([k, i]) => [k, i.value])),
+              wait: true,
+            });
+            const up = r.health?.state === 'healthy';
+            slip.done(up, up ? undefined : r.health?.reason ?? 'it did not come up in time');
+            close();
+            toast(up ? `${r.name} is up.` : `${r.name} is deployed but not up yet. Its page says why.`, up ? undefined : 'bad');
+            location.hash = `#/tub/${encodeURIComponent(r.name)}`;
+          } catch (err) {
+            slip.done(false, err instanceof Error ? err.message : String(err));
+            error.replaceChildren(errorBox(err));
+            submit.disabled = false;
+            submit.removeAttribute('aria-busy');
+            cancel.disabled = false;
+            note.replaceChildren();
+          }
+        },
+      },
+      error,
+      h('label', { class: 'field' }, h('span', {}, 'Name'), name, nameHint),
+      needs.length ? h('p', { class: 'muted small tpl-asks' }, 'It asks for these. Leave any you don\'t have yet empty: the tub\'s Environment section sets them later.') : null,
+      ...needs.map(([k, i]) => h('label', { class: 'field' }, h('span', {}, h('code', {}, k)), i)),
+      filesFold,
+      note,
+      h('div', { class: 'actions' }, cancel, submit),
+    );
+    return [
+      dlgTitle('box', t.title),
+      h('p', { class: 'lead' }, t.about || 'A ready-made app.'),
+      h(
+        'p',
+        { class: 'muted small tpl-ran-note' },
+        t.tested ? `Ran here as ${t.tested.tub}, ${ago(t.tested.at)}. ` : 'Not run here yet: it comes from Coolify\'s templates and may need a value or two changed. ',
+        t.docs ? h('a', { href: t.docs, target: '_blank', rel: 'noopener' }, 'Its documentation') : null,
+      ),
+      form,
+    ];
+  });
+}
 
 // ---- Disks ------------------------------------------------------------------------
 // A disk of its own for each tub, under the same data/: a btrfs subvolume
@@ -10145,7 +10321,7 @@ function route() {
   const hash = location.hash || '#/';
   const tub = /^#\/tub\/([^/]+)(?:\/([a-z][a-z0-9-]*))?$/.exec(hash);
   const core = /^#\/core\/([^/]+)$/.exec(hash);
-  const section = hash.startsWith('#/settings') ? 'settings' : tub || core || hash.startsWith('#/tubs') ? 'tubs' : 'overview';
+  const section = hash.startsWith('#/settings') ? 'settings' : tub || core || hash.startsWith('#/tubs') || hash.startsWith('#/templates') ? 'tubs' : 'overview';
   for (const a of document.querySelectorAll('[data-nav]')) {
     const nav = /** @type {HTMLElement} */ (a).dataset.nav;
     const on = nav === section;
@@ -10177,7 +10353,7 @@ function route() {
       location.hash = target;
     });
     for (const a of document.querySelectorAll('[data-nav]')) {
-      const prev = shownHash.startsWith('#/settings') ? 'settings' : /^#\/(tubs?|core)\b/.test(shownHash) ? 'tubs' : 'overview';
+      const prev = shownHash.startsWith('#/settings') ? 'settings' : /^#\/(tubs?|core|templates)\b/.test(shownHash) ? 'tubs' : 'overview';
       if (/** @type {HTMLElement} */ (a).dataset.nav === prev) a.setAttribute('aria-current', 'page');
       else a.removeAttribute('aria-current');
     }
@@ -10203,6 +10379,8 @@ function route() {
             ? showCore(decodeURIComponent(core[1]))
             : settings
               ? showSettings(settings[1])
+              : hash.startsWith('#/templates')
+                ? showTemplates()
               : hash.startsWith('#/tubs')
                 ? showTubs()
                 : showOverview();

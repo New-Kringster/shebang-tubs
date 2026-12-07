@@ -415,6 +415,23 @@ export const SCREENS: Screen[] = [
   },
   { name: 'settings-alerts', hash: '#/settings/alerts', ready: '.channel' },
   { name: 'settings-offsite', hash: '#/settings/offsite', ready: '.offsite-form' },
+  // Templates: the catalogue, narrowed by a search, and one opened to deploy.
+  { name: 'templates', hash: '#/templates', ready: '.tpl-card' },
+  { name: 'templates-search', hash: '#/templates', ready: '.tpl-card', screenOnly: true, then: async (p) => {
+    await p.fill('.tpl-tools input', 'rss');
+  } },
+  { name: 'template-dialog-needs', hash: '#/templates', ready: '.tpl-card', screenOnly: true, then: async (p) => {
+    await p.fill('.tpl-tools input', 'celld');
+    await p.locator('.tpl-card').first().click();
+    await p.waitForSelector('dialog .tpl-files', { state: 'attached' });
+  } },
+  { name: 'template-dialog', hash: '#/templates', ready: '.tpl-card', then: async (p) => {
+    await p.fill('.tpl-tools input', 'miniflux');
+    await p.locator('.tpl-card').first().click();
+    await p.waitForSelector('dialog .tpl-files', { state: 'attached' });
+    await p.locator('dialog details.paste-fold summary').click();
+    await p.waitForSelector('dialog .tpl-file');
+  } },
   // The one confirmation dialog, here before removing a webhook.
   { name: 'confirm-dialog', hash: '#/settings/alerts', ready: '.channel', screenOnly: true, then: async (p) => {
     await p.locator('.channel').first().locator('button').last().click();
