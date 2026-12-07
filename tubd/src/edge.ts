@@ -10,6 +10,11 @@
 // route (https://<label>.<domain> -> http://tub-<name>:<port>) and one proxied
 // CNAME to the tunnel. No port forward, reverse proxy or fixed IP is needed.
 //
+// With traffic analytics on (src/traffic.ts), the routes go to tubd's own
+// Caddy (tubd-<id>-caddy, on the same network) instead, which passes them to
+// the tubs and logs every request. If Caddy can't start, they go to the tubs
+// straight, as before.
+//
 // tubd only touches DNS records it created: each one carries the comment
 // shebang-tub:<tub> and points at this instance's tunnel. A name that already
 // has any other record is refused.
@@ -21,7 +26,7 @@ import type { CloudflareConnect, Grant } from './cloudflare-connect.ts';
 import { CloudflareLogin, type OriginCert } from './cloudflare-login.ts';
 import { TubError } from './errors.ts';
 import { run } from './run.ts';
-import { applyCaddy, applyNpm, applyTraefik, CADDY_IMAGE, checkProxy, directCaddyConfig, proxyTag, publicConfig, snippet, type Fetch, type ProxyConfig, type ProxyInput, type ProxyRoute } from './proxies.ts';
+import { applyCaddy, applyNpm, applyTraefik, CADDY_IMAGE, checkProxy, edgeCaddyConfig, FRONT_PORT, proxyTag, publicConfig, snippet, type Fetch, type ProxyConfig, type ProxyInput, type ProxyRoute } from './proxies.ts';
 import type { RelayApi } from './shebang-services.ts';
 
 export const CLOUDFLARED_IMAGE = 'cloudflare/cloudflared:2026.11.0';
@@ -135,6 +140,8 @@ export interface TunnelStatus extends Partial<Omit<TunnelSummary, 'domain'>> {
   proxies?: ProxySummary[];
   /** The dashboard's own public address, set aside for it on the main domain. */
   dashboard?: string;
+  /** tubd's Caddy in front of the tunnels' addresses, for traffic analytics (running, exited, missing, ...); absent when it is off. */
+  front?: string;
 }
 
 /** A domain served through a reverse proxy, as the dashboard shows it: never its password. */
@@ -180,6 +187,8 @@ export interface EdgeOptions {
    * the edge network for it while any tub is public; it needs `dashboard`.
    */
   shebangPaths?: () => boolean;
+  /** Whether tubd's Caddy goes in front of the tunnels' addresses and logs their requests (traffic analytics). */
+  front?: () => boolean;
   /** The machine's address as reverse proxies reach it through its ports (TUBD_HOST_ADDRESS). */
   hostAddress?: string;
   /** The host port tubd's own API is published on, for /_shebang/ through a proxy that reaches the host. */
@@ -208,6 +217,13 @@ export class Edge {
   private readonly relayApiOf: () => RelayApi | undefined;
   private readonly keepDashboard: () => boolean;
   private readonly shebangPaths: () => boolean;
+  private readonly front: () => boolean;
+  /** The routes last set, for changes to tubd's Caddy between them. */
+  private lastRoutes: Route[] = [];
+  /** Whether tubd's Caddy may be running: it is made, or was found at start. */
+  private caddyUp = false;
+  /** The configuration and ports tubd's Caddy was last brought up with: the same again changes nothing. */
+  private caddyApplied?: string;
   /** Every connected domain's tunnel; the first is the main one. */
   private cfgs: TunnelConfig[] = [];
   /** Domains served through reverse proxies. */
@@ -241,6 +257,7 @@ export class Edge {
     this.relayApiOf = opts.relay ?? (() => undefined);
     this.keepDashboard = opts.keepDashboard ?? (() => false);
     this.shebangPaths = opts.shebangPaths ?? (() => false);
+    this.front = opts.front ?? (() => false);
     this.hostAddress = opts.hostAddress ?? 'localhost';
     this.dashboardHostPort = opts.dashboardHostPort;
     this.caddyImage = opts.caddyImage ?? CADDY_IMAGE;
@@ -261,7 +278,13 @@ export class Edge {
     // Before 0.20 the file held the one tunnel itself.
     this.cfgs = !saved ? [] : 'tunnels' in saved ? saved.tunnels : [{ ...saved, key: '' }];
     this.proxies = saved && 'tunnels' in saved ? (saved.proxies ?? []) : [];
-    if (this.proxies.some((p) => p.kind === 'direct')) await this.startDirect().catch((err: Error) => console.error(`direct addresses: Caddy did not start: ${err.message}`));
+    // tubd's Caddy as it was: the routes, set next, bring its configuration up to date.
+    if (this.proxies.some((p) => p.kind === 'direct') || (this.front() && this.cfgs.length)) {
+      const found = (await this.docker(['inspect', '-f', '{{.State.Running}}', this.caddyName]).catch(() => '')).trim();
+      if (found) this.caddyUp = true;
+      if (found === 'false') await this.docker(['start', this.caddyName]).catch((err: Error) => console.error(`tubd's Caddy did not start: ${err.message}`));
+      else if (!found && this.proxies.some((p) => p.kind === 'direct')) await this.startCaddy([]).catch((err: Error) => console.error(`direct addresses: Caddy did not start: ${err.message}`));
+    }
     for (const cfg of this.cfgs) {
       await this.ensureConnector(cfg).catch((err: Error) => console.error(`tunnel connector for ${cfg.zone.name} did not start: ${err.message}`));
     }
@@ -382,7 +405,8 @@ export class Edge {
     if (!this.cfgs.length) return { enabled: this.proxies.length > 0, connect, ...(this.proxies.length ? { domain: this.proxies[0]!.domain } : {}), ...proxies, ...pending };
     const tunnels = await Promise.all(this.cfgs.map((c) => this.summary(c)));
     const [first] = tunnels as [TunnelSummary];
-    return { enabled: true, connect, ...first, tunnels, ...proxies, ...(this.dashboardHost ? { dashboard: this.dashboardHost } : {}), ...(pending.zones ? { zones: pending.zones } : {}), ...(pending.login ? { login: pending.login } : {}) };
+    const front = this.front() ? { front: (await this.docker(['inspect', '-f', '{{.State.Status}}', this.caddyName]).catch(() => 'missing')).trim() } : {};
+    return { enabled: true, connect, ...first, tunnels, ...proxies, ...front, ...(this.dashboardHost ? { dashboard: this.dashboardHost } : {}), ...(pending.zones ? { zones: pending.zones } : {}), ...(pending.login ? { login: pending.login } : {}) };
   }
 
   private async summary(cfg: TunnelConfig): Promise<TunnelSummary> {
@@ -583,6 +607,10 @@ export class Edge {
       if (cfg.grant) await this.connect?.revoke(cfg.grant.refreshToken);
       await this.save(this.cfgs.filter((c) => c !== cfg));
     }
+    if (!this.cfgs.length && !this.proxies.some((p) => p.kind === 'direct')) {
+      await this.docker(['rm', '-f', this.caddyName]).catch(() => undefined);
+      this.caddyApplied = undefined;
+    }
   }
 
   /** Removes the edge network once no tub uses it. */
@@ -680,8 +708,12 @@ export class Edge {
     const tubd = this.dashboard && routes.length && this.shebangPaths() ? await this.attachDashboard() : undefined;
     const tubs = tubd ? routes.map((r) => ({ ...r, paths: [{ path: SHEBANG_PATH, service: tubd }] })) : routes;
     const all = [...tubs, ...(this.dashboardHost ? [this.dashboardRoute(this.dashboardHost)] : []), ...(extra ? [this.dashboardRoute(extra)] : [])];
+    this.lastRoutes = all;
+    // tubd's Caddy first, so it knows every address before the connectors send them there.
+    const { fronted, error } = await this.syncCaddy(all);
     for (const cfg of this.cfgs) {
-      const mine = all.filter((r) => this.owner(r.hostname) === cfg);
+      // The dashboard goes to tubd straight: its sign-in and console don't need counting.
+      const mine = all.filter((r) => this.owner(r.hostname) === cfg).map((r) => (fronted && r.tub !== DASHBOARD_TUB ? { ...r, service: this.frontService, paths: undefined } : r));
       if (cfg.relay) {
         // Shebang services sets the routes and keeps a DNS record for each.
         const sorted = [...mine].sort((a, b) => a.hostname.localeCompare(b.hostname));
@@ -693,6 +725,7 @@ export class Edge {
       await (await this.client(cfg)).setIngress(cfg.zone.accountId, cfg.tunnelId, ingressRules(mine));
     }
     await this.applyProxies(all);
+    if (error && this.proxies.some((p) => p.kind === 'direct')) throw new TubError(502, `direct: ${error}`);
   }
 
   /** The dashboard's label (the instance's name), when this tubd can publish it. */
@@ -793,11 +826,13 @@ export class Edge {
    */
   async connectorAddresses(): Promise<string[]> {
     const out: string[] = [];
-    for (const cfg of this.cfgs) {
-      let ip = this.connectorIps.get(this.container(cfg));
+    // tubd's Caddy sets CF-Connecting-IP itself, to the visitor it saw.
+    const caddy = this.proxies.some((p) => p.kind === 'direct') || (this.front() && this.cfgs.length) ? [this.caddyName] : [];
+    for (const name of [...this.cfgs.map((c) => this.container(c)), ...caddy]) {
+      let ip = this.connectorIps.get(name);
       if (!ip) {
-        ip = (await this.docker(['inspect', '-f', `{{(index .NetworkSettings.Networks "${this.network}").IPAddress}}`, this.container(cfg)]).catch(() => '')).trim();
-        if (ip) this.connectorIps.set(this.container(cfg), ip);
+        ip = (await this.docker(['inspect', '-f', `{{(index .NetworkSettings.Networks "${this.network}").IPAddress}}`, name]).catch(() => '')).trim();
+        if (ip) this.connectorIps.set(name, ip);
       }
       if (ip) out.push(ip);
     }
@@ -927,7 +962,7 @@ export class Edge {
     this.proxyApplied.delete(domain);
     if (c.kind === 'direct') {
       try {
-        await this.startDirect();
+        await this.startCaddy(this.lastRoutes);
       } catch (err) {
         // A Caddy that could not start (ports 80 and 443 taken) serves nothing: leave the domain as it was, so trying again works.
         await this.save(this.cfgs, before);
@@ -953,7 +988,12 @@ export class Edge {
     this.proxyApplied.delete(p.domain);
     await this.save(this.cfgs, this.proxies.filter((x) => x !== p));
     if (p.kind === 'direct' && !this.proxies.some((x) => x.kind === 'direct')) {
-      await this.docker(['rm', '-f', this.caddyName]).catch(() => undefined);
+      // Still in front of the tunnels: without ports 80 and 443 now. Else gone.
+      if (this.front() && this.cfgs.length) await this.startCaddy(this.lastRoutes).catch((e: Error) => console.error(`tubd's Caddy: ${e.message}`));
+      else {
+        await this.docker(['rm', '-f', this.caddyName]).catch(() => undefined);
+        this.caddyApplied = undefined;
+      }
     }
   }
 
@@ -973,18 +1013,13 @@ export class Edge {
   private async applyProxies(all: readonly Route[]): Promise<void> {
     if (!this.proxies.length) return;
     const errors: string[] = [];
-    let directChanged = false;
     for (const p of this.proxies) {
       const mine = this.proxyRoutes(p, all.filter((r) => this.proxyFor(r.hostname) === p));
       const { appliedAt: _a, error: _e, ...settings } = p;
       const key = JSON.stringify([settings, mine]);
       if (this.proxyApplied.get(p.domain) === key) continue;
-      if (p.kind === 'direct') {
-        directChanged = true;
-        this.proxyApplied.set(p.domain, key);
-        continue;
-      }
-      if (p.manual) {
+      // Direct addresses are tubd's Caddy's (syncCaddy); manual ones the owner's to paste.
+      if (p.kind === 'direct' || p.manual) {
         this.proxyApplied.set(p.domain, key);
         continue;
       }
@@ -995,19 +1030,6 @@ export class Edge {
       } catch (err) {
         errors.push(`${p.domain}: ${(err as Error).message}`);
         await this.note(p, (err as Error).message);
-      }
-    }
-    if (directChanged) {
-      const direct = this.proxies.filter((p) => p.kind === 'direct');
-      try {
-        await this.startDirect(direct.flatMap((p) => this.proxyRoutes(p, all.filter((r) => this.proxyFor(r.hostname) === p))));
-        for (const p of direct) await this.note(p, undefined);
-      } catch (err) {
-        for (const p of direct) {
-          this.proxyApplied.delete(p.domain);
-          await this.note(p, (err as Error).message);
-        }
-        errors.push(`direct: ${(err as Error).message}`);
       }
     }
     if (errors.length) throw new TubError(502, errors.join('; '));
@@ -1057,38 +1079,99 @@ export class Edge {
     return `tubd-${this.id}-caddy`;
   }
 
+  private get frontService(): string {
+    return `http://${this.caddyName}:${FRONT_PORT}`;
+  }
+
+  /** Caddy's access log, on this machine (tubd's state folder has the same path on the host). */
+  get trafficLog(): string {
+    return path.join(this.caddyDir, 'logs', 'access.log');
+  }
+
   /**
-   * tubd's own Caddy for direct addresses: on the edge network, on the
-   * machine's ports 80 and 443. Writes its configuration (every direct
-   * address, or none yet) and starts it, or has the running one reload.
+   * Brings tubd's Caddy in step with the routes. Returns whether it is in
+   * front of the tunnels' addresses; when it can't start, they go to the
+   * tubs straight and the direct addresses note why.
    */
-  private async startDirect(routes: ProxyRoute[] = []): Promise<void> {
+  private async syncCaddy(all: readonly Route[]): Promise<{ fronted: boolean; error?: string }> {
     const direct = this.proxies.filter((p) => p.kind === 'direct');
-    if (!direct.length) return;
+    const front = this.front() && this.cfgs.length > 0;
+    if (!front && !direct.length) {
+      // Traffic analytics turned off, or the last tunnel gone: Caddy has nothing left to do.
+      if (this.caddyUp) await this.docker(['rm', '-f', this.caddyName]).catch(() => undefined);
+      this.caddyUp = false;
+      this.caddyApplied = undefined;
+      return { fronted: false };
+    }
+    try {
+      const changed = await this.startCaddy(all);
+      for (const p of direct) if (changed || p.error) await this.note(p, undefined);
+      return { fronted: front };
+    } catch (err) {
+      const error = (err as Error).message;
+      console.error(`tubd's Caddy: ${error}`);
+      for (const p of direct) await this.note(p, error);
+      return { fronted: false, error };
+    }
+  }
+
+  /**
+   * tubd's own Caddy, on the edge network: in front of the tunnels'
+   * addresses (with traffic analytics on), and on the machine's ports 80 and
+   * 443 for direct addresses. Writes its configuration and starts it, has the
+   * running one reload, or makes it again when the ports it needs changed.
+   */
+  private async startCaddy(all: readonly Route[]): Promise<boolean> {
+    const direct = this.proxies.filter((p) => p.kind === 'direct');
+    const front = this.front() && this.cfgs.length > 0;
+    if (!front && !direct.length) return false;
+    this.caddyUp = true;
+    const tubRoutes = all.filter((r) => r.tub !== DASHBOARD_TUB && this.owner(r.hostname));
+    const config = edgeCaddyConfig({
+      front: front ? tubRoutes.map((r) => ({ tub: r.tub, hostname: r.hostname, upstream: serviceOf(r), paths: (r.paths ?? []).map((x) => ({ path: x.path, upstream: x.service })) })) : undefined,
+      direct: direct.length ? direct.flatMap((p) => this.proxyRoutes(p, all.filter((r) => this.proxyFor(r.hostname) === p))) : undefined,
+      email: direct.find((p) => p.email)?.email,
+      log: this.front(),
+    });
+    const text = JSON.stringify(config, null, 2) + '\n';
+    const ports = direct.length ? '80,443' : '';
+    if (this.caddyApplied === ports + text) return false;
+    this.caddyApplied = undefined;
     await this.ensureNetwork();
     const etc = path.join(this.caddyDir, 'etc');
+    const logs = path.join(this.caddyDir, 'logs');
     await mkdir(etc, { recursive: true });
+    await mkdir(logs, { recursive: true });
     const file = path.join(etc, 'caddy.json');
-    const tmp = `${file}.${process.pid}.tmp`;
-    await writeFile(tmp, JSON.stringify(directCaddyConfig(routes, direct.find((p) => p.email)?.email), null, 2) + '\n');
-    await rename(tmp, file);
+    const same = (await readFile(file, 'utf8').catch(() => '')) === text;
+    if (!same) {
+      const tmp = `${file}.${process.pid}.tmp`;
+      await writeFile(tmp, text);
+      await rename(tmp, file);
+    }
     const name = this.caddyName;
-    const found = await this.docker(['inspect', '-f', '{{.State.Running}} {{.Config.Image}}', name]).catch(() => '');
-    const [running, image] = found.trim().split(' ');
-    if (found && image === this.caddyImage && running === 'true') {
-      await this.docker(['exec', name, 'caddy', 'reload', '--config', '/etc/tubd-caddy/caddy.json']);
-      return;
+    const found = await this.docker(['inspect', '-f', '{{.State.Running}} {{.Config.Image}} {{index .Config.Labels "tubd.caddy.ports"}}', name]).catch(() => '');
+    const [running, image, had = ''] = found.trim().split(' ');
+    if (found && image === this.caddyImage && had === ports) {
+      if (running !== 'true') await this.docker(['start', name]);
+      else if (!same) await this.docker(['exec', name, 'caddy', 'reload', '--config', '/etc/tubd-caddy/caddy.json']);
+      this.caddyApplied = ports + text;
+      return !same || running !== 'true';
     }
     if (found) await this.docker(['rm', '-f', name]);
+    this.connectorIps.delete(name);
     try {
       // tubd's state folder is mounted at the same path on the host, so these paths work for the Docker daemon too.
       await this.docker([
         'run', '-d', '--name', name, '--restart', 'unless-stopped',
-        '--network', this.network, '--label', `tubd.instance=${this.id}`,
-        '-p', '80:80', '-p', '443:443', '-p', '443:443/udp',
-        '-v', `${etc}:/etc/tubd-caddy:ro`, '-v', `${path.join(this.caddyDir, 'data')}:/data`, '-v', `${path.join(this.caddyDir, 'config')}:/config`,
+        '--network', this.network, '--label', `tubd.instance=${this.id}`, '--label', `tubd.caddy.ports=${ports}`,
+        ...(ports ? ['-p', '80:80', '-p', '443:443', '-p', '443:443/udp'] : []),
+        '-v', `${etc}:/etc/tubd-caddy:ro`, '-v', `${logs}:/var/log/tubd-caddy`,
+        '-v', `${path.join(this.caddyDir, 'data')}:/data`, '-v', `${path.join(this.caddyDir, 'config')}:/config`,
         this.caddyImage, 'caddy', 'run', '--config', '/etc/tubd-caddy/caddy.json',
       ]);
+      this.caddyApplied = ports + text;
+      return true;
     } catch (err) {
       await this.docker(['rm', '-f', name]).catch(() => undefined);
       if (/port is already allocated|address already in use/i.test((err as Error).message)) {

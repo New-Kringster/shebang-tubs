@@ -95,7 +95,9 @@ const dashboardLabel = labelEnv === 'off' || !inDocker ? undefined : instanceSet
 // In Docker the hostname is the container id, which `docker network connect` takes.
 const dashboard = dashboardLabel ? { label: dashboardLabel, container: os.hostname(), port: 7070 } : undefined;
 // tubs.dev is a Shebang service: offered only once the owner agreed and connected a shebang account that is in the beta.
-const edge = new Edge(path.join(dir, '.tubd'), { reserved, connect, dashboard, relay: () => (consent.agreed && services?.beta ? services.relay : undefined), keepDashboard: () => instanceSettings.mobileConnect, shebangPaths: () => true, hostAddress, dashboardHostPort: Number(process.env.TUBD_HOST_API_PORT) || undefined });
+// Traffic analytics (src/traffic.ts) says whether tubd's Caddy goes in front of the addresses; it is read once analytics has loaded.
+let trafficOn = (): boolean => true;
+const edge = new Edge(path.join(dir, '.tubd'), { front: () => trafficOn(), reserved, connect, dashboard, relay: () => (consent.agreed && services?.beta ? services.relay : undefined), keepDashboard: () => instanceSettings.mobileConnect, shebangPaths: () => true, hostAddress, dashboardHostPort: Number(process.env.TUBD_HOST_API_PORT) || undefined });
 const consent = new ServicesConsent(path.join(dir, '.tubd'));
 const providers = new Providers(path.join(dir, '.tubd'), {
   sherlockIssuer: process.env.TUBD_SHERLOCK_ISSUER || undefined,
@@ -163,8 +165,13 @@ const analytics = new TubAnalytics({
       ? { api: services.analytics, ready: consent.agreed && services.beta, reason: !consent.agreed ? 'agree to Shebang services first' : services.beta ? undefined : BETA_NEEDED }
       : undefined,
   clientAddress: (req) => clientAddress(req, trustedProxy),
+  trafficLog: edge.trafficLog,
+  onTraffic: () => store.syncRoutes(),
 });
 await analytics.init();
+trafficOn = () => analytics.traffic;
+// Caddy's log, counted every 10 seconds.
+setInterval(() => void analytics.ingest().catch((e: Error) => console.error(`traffic analytics: ${e.message}`)), 10_000).unref();
 setInterval(() => void analytics.tidy().catch((e: Error) => console.error(`analytics: ${e.message}`)), 10 * 60_000).unref();
 
 const handler = createHandler({

@@ -557,15 +557,29 @@ export const instanceActions: Action[] = [
   }),
   action({
     id: 'analytics.get', method: 'GET', path: '/v1/analytics', group: 'read',
-    title: 'Show web analytics', doc: 'Web analytics: {mode: local|shebang|off, shebang, tag, tubs: [...]}.',
+    title: 'Show web analytics',
+    doc: 'Web analytics: {mode: local|shebang|off (who collects the tag\'s pageviews and events), traffic (whether tubd\'s Caddy counts every request), shebang, tag, tubs: [{name, off, visitors24h?, pageviews24h?, requests24h?, trafficVisitors24h?}]}.',
     input: {},
     run: (_i, _c, d) => need(d.analytics, NO_ANALYTICS).settings(),
   }),
   action({
     id: 'analytics.set', method: 'PUT', path: '/v1/analytics', group: 'settings',
-    title: 'Change who collects analytics', done: 'Changed who collects analytics', doc: 'mode: local, shebang or off.',
-    input: { mode: s.any('local, shebang or off') },
-    run: (i, _c, d) => need(d.analytics, NO_ANALYTICS).setMode(i.mode as never),
+    title: 'Change analytics', done: 'Changed analytics',
+    doc: 'mode: who collects the tag\'s pageviews and events (local, shebang or off). traffic: true puts tubd\'s Caddy in front of every tunnel and tubs.dev address and counts each request (traffic analytics); false sends them to the tubs straight.',
+    input: { mode: s.opt(s.any('local, shebang or off')), traffic: s.opt(s.bool('count every request through tubd\'s Caddy')) },
+    run: async (i, _c, d) => {
+      const a = need(d.analytics, NO_ANALYTICS);
+      if (i.mode === undefined && i.traffic === undefined) throw new TubError(400, 'give mode, traffic or both');
+      if (i.traffic !== undefined) await a.setTraffic(i.traffic);
+      return i.mode === undefined ? a.settings() : a.setMode(i.mode as never);
+    },
+  }),
+  action({
+    id: 'analytics.traffic', method: 'GET', path: '/v1/analytics/traffic', group: 'read',
+    title: 'Show traffic across tubs',
+    doc: 'The last 24 hours through tubd\'s Caddy: {traffic (on), series: requests and 5xx errors per hour, tubs: [{tub, requests, visitors, bytesOut, s5xx, bots}] busiest first}.',
+    input: {},
+    run: (_i, _c, d) => need(d.analytics, NO_ANALYTICS).fleetTraffic(),
   }),
   action({
     id: 'stats.get', method: 'GET', path: '/v1/stats', group: 'read',

@@ -99,7 +99,11 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 ### `GET /v1/analytics`
 
-`analytics.get`: Web analytics: {mode: local|shebang|off, shebang, tag, tubs: [...]}.
+`analytics.get`: Web analytics: {mode: local|shebang|off (who collects the tag's pageviews and events), traffic (whether tubd's Caddy counts every request), shebang, tag, tubs: [{name, off, visitors24h?, pageviews24h?, requests24h?, trafficVisitors24h?}]}.
+
+### `GET /v1/analytics/traffic`
+
+`analytics.traffic`: The last 24 hours through tubd's Caddy: {traffic (on), series: requests and 5xx errors per hour, tubs: [{tub, requests, visitors, bytesOut, s5xx, bots}] busiest first}.
 
 ### `GET /v1/stats`
 
@@ -266,7 +270,7 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 ### `GET /v1/tubs/:name/analytics`
 
-`tub.analytics`: The tub's visitor figures from whoever collects them.
+`tub.analytics`: The tub's figures: the tag's (source local or shebang: visitors, pageviews, pages, referrers, events) at the top level, and traffic (every request through tubd's Caddy: requests, visitors, bandwidth, status codes, response times p50/p95/p99, paths, bots and AI agents). basis says which one the visitor figures come from: tag where the tub's pages carry it, else traffic.
 
 - `name` (string, path): the tub
 - `range` (24h | 7d | 30d | 90d, query, optional): 24h, 7d, 30d or 90d
@@ -902,9 +906,10 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 
 ### `PUT /v1/analytics`
 
-`analytics.set`: mode: local, shebang or off.
+`analytics.set`: mode: who collects the tag's pageviews and events (local, shebang or off). traffic: true puts tubd's Caddy in front of every tunnel and tubs.dev address and counts each request (traffic analytics); false sends them to the tubs straight.
 
-- `mode` (any, body): local, shebang or off
+- `mode` (any, body, optional): local, shebang or off
+- `traffic` (boolean, body, optional): count every request through tubd's Caddy
 
 ### `POST /v1/core/:id/restart`
 

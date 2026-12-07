@@ -11,8 +11,9 @@ import { aquarium } from './aquarium.js';
  * @typedef {{ kind: 'btrfs' | 'sparse' | 'folder', reason?: string, on: boolean }} MachineDisks
  * @typedef {{ kind: 'btrfs' | 'sparse' | 'folder', usedBytes: number | null, allocatedBytes?: number, sizeBytes?: number, maxBytes?: number, mounted?: boolean, machine: MachineDisks }} DiskInfo
  * @typedef {{ t: string, visitors: number, pageviews: number }} AnalyticsPoint
- * @typedef {{ tub: string, mode: 'local' | 'shebang' | 'off', off: boolean, hostnames: string[], tag: string, source: 'local' | 'shebang' | null, unavailable?: string, range: string, totals: { visitors: number, pageviews: number, events: number, viewsPerVisitor: number | null }, previous: { visitors: number, pageviews: number }, series: AnalyticsPoint[], pages: { path: string, pageviews: number, visitors: number }[], referrers: { source: string, visitors: number }[], countries: { country: string, visitors: number }[], devices: { name: string, visitors: number }[], browsers: { name: string, visitors: number }[], systems: { name: string, visitors: number }[], events: { name: string, count: number, visitors: number, props: { key: string, values: { value: string, count: number }[] }[] }[], live?: { visitors: number, pages: { path: string, visitors: number }[] } }} AnalyticsReport
- * @typedef {{ mode: 'local' | 'shebang' | 'off', shebang: { available: boolean, reason?: string }, tag: string, tubs: { name: string, hostnames: string[], off: boolean, visitors24h?: number, pageviews24h?: number, live?: number }[] }} AnalyticsSettings
+ * @typedef {{ range: string, totals: { requests: number, views: number, visitors: number, bots: number, bytesIn: number, bytesOut: number, s2xx: number, s3xx: number, s4xx: number, s5xx: number, errorRate: number | null, p50: number | null, p95: number | null, p99: number | null }, previous: { requests: number, views: number, visitors: number }, series: { t: string, requests: number, views: number, visitors: number, errors: number, bytesOut: number }[], paths: { path: string, requests: number, views: number, errors: number, bytesOut: number, avgMs: number }[], pages: { path: string, pageviews: number }[], statuses: { status: string, requests: number }[], bots: { name: string, requests: number, ai: boolean }[], referrers: { source: string, visitors: number }[], countries: { country: string, visitors: number }[], devices: { name: string, visitors: number }[], browsers: { name: string, visitors: number }[], systems: { name: string, visitors: number }[], live: { requests: number, visitors: number } }} TrafficReport
+ * @typedef {{ tub: string, mode: 'local' | 'shebang' | 'off', trafficOn?: boolean, basis?: 'tag' | 'traffic' | null, traffic?: TrafficReport | null, off: boolean, hostnames: string[], tag: string, source: 'local' | 'shebang' | null, unavailable?: string, range: string, totals: { visitors: number, pageviews: number, events: number, viewsPerVisitor: number | null }, previous: { visitors: number, pageviews: number }, series: AnalyticsPoint[], pages: { path: string, pageviews: number, visitors: number }[], referrers: { source: string, visitors: number }[], countries: { country: string, visitors: number }[], devices: { name: string, visitors: number }[], browsers: { name: string, visitors: number }[], systems: { name: string, visitors: number }[], events: { name: string, count: number, visitors: number, props: { key: string, values: { value: string, count: number }[] }[] }[], live?: { visitors: number, pages: { path: string, visitors: number }[] } }} AnalyticsReport
+ * @typedef {{ mode: 'local' | 'shebang' | 'off', traffic?: boolean, shebang: { available: boolean, reason?: string }, tag: string, tubs: { name: string, hostnames: string[], off: boolean, visitors24h?: number, pageviews24h?: number, live?: number, requests24h?: number, trafficVisitors24h?: number }[] }} AnalyticsSettings
  * @typedef {{ mode: 'off' | 'fair' | 'capped', priority?: 'low' | 'normal' | 'high', cpus?: number, memory?: number, memoryHigh?: number, memoryLow?: number, pids?: number }} TubLimits
  * @typedef {{ cpuPercent: number, memoryBytes: number, pids?: number, memoryHighEvents?: number, memoryMaxEvents?: number, oomKills?: number, cpuThrottled?: number }} LimitUsage
  * @typedef {TubLimits & { supported: boolean, reason?: string, inSlice: boolean, machine: { cpus: number, memoryBytes: number }, usage?: LimitUsage, restarted?: boolean }} LimitsInfo
@@ -861,7 +862,7 @@ const poss = (name) => (name.endsWith('s') ? `${name}'` : `${name}'s`);
 const SECTION_WORDS = {
   glance: 'What needs a look, where it answers, what it uses and what changed lately.',
   services: 'Each container of the tub, with its port on your network and its web addresses.',
-  analytics: 'Who visits its web addresses, live and over time, its most popular pages, and events the app counts itself.',
+  analytics: 'Who visits its web addresses, live and over time, its most popular pages, its requests, failures and bots, and events the app counts itself.',
   console: 'A shell inside a running service (bash if it has one, else sh; only you can open one), and everything the tub printed since it last started.',
   logs: 'The latest lines from its services, one or all.',
   deploys: 'Each deploy with its full log, and the previews of its pull requests.',
@@ -4898,9 +4899,11 @@ async function showOverview() {
 function dashColumn() {
   const now = h('ul', { class: 'dash-now' });
   const latest = h('div', { class: 'list dash-latest' }, skelRows(4));
+  const traffic = dashTraffic();
   const el = h(
     'aside',
-    { class: 'dash-col', 'aria-label': 'Deploys and changes' },
+    { class: 'dash-col', 'aria-label': 'Traffic, deploys and changes' },
+    traffic.el,
     h('section', { class: 'panel' }, h('div', { class: 'ov-head' }, h('h2', {}, icon('rocket', 18), 'Deploys and changes'), h('button', { class: 'ov-more', type: 'button', onclick: () => openReceipts() }, 'All', icon('chevron', 14))), now, latest),
   );
   let drawn = '';
@@ -4908,6 +4911,7 @@ function dashColumn() {
     el,
     /** @param {Tub[]} tubs */
     draw(tubs) {
+      traffic.update();
       const busy = tubs.filter((t) => t.activity);
       const key = JSON.stringify([busy.map((t) => [t.name, t.activity]), receipts.slice(0, 8).map((r) => [r.id, ago(r.at)])]);
       if (key === drawn) return;
@@ -4917,6 +4921,72 @@ function dashColumn() {
       renew(latest, ...(receipts.length ? receipts.slice(0, 8).map(receiptRow) : [h('p', { class: 'muted small' }, 'Nothing yet. Every deploy and change shows up here, yours and your agents\'.')]));
     },
   };
+}
+
+/**
+ * The dashboard's traffic card: every request through tubd's Caddy in the
+ * last 24 hours, by hour, and the busiest tubs. Hidden while traffic
+ * analytics is off. Read again once a minute at most.
+ */
+function dashTraffic() {
+  const el = h('section', { class: 'panel dash-traffic', hidden: true });
+  let at = 0;
+  const update = async () => {
+    if (Date.now() - at < 60_000) return;
+    at = Date.now();
+    /** @type {{ traffic: boolean, series: { t: string, requests: number, errors: number }[], tubs: { tub: string, requests: number, visitors: number, bytesOut: number, s5xx: number, bots: number }[] }} */
+    let f;
+    try {
+      f = await api('GET', '/v1/analytics/traffic');
+    } catch {
+      el.hidden = true;
+      return;
+    }
+    el.hidden = !f?.traffic;
+    if (!f?.traffic) return;
+    const total = f.tubs.reduce((n, t) => n + t.requests, 0);
+    const visitors = f.tubs.reduce((n, t) => n + t.visitors, 0);
+    const errors = f.tubs.reduce((n, t) => n + t.s5xx, 0);
+    const top = Math.max(1, ...f.series.map((p) => p.requests));
+    const W = f.series.length * 6;
+    const spark = svgEl('svg', { viewBox: `0 0 ${W} 40`, preserveAspectRatio: 'none', class: 'dash-spark', 'aria-hidden': 'true' });
+    f.series.forEach((p, i) => {
+      const hgt = (p.requests / top) * 38;
+      // The failed part of the hour's requests, on top of the rest: never less than a sliver, so one failure shows.
+      const ehgt = p.errors ? Math.max(1.5, (p.errors / top) * 38) : 0;
+      const g = svgEl('g');
+      const tip = svgEl('title');
+      tip.textContent = `${new Date(p.t).toLocaleTimeString(undefined, { hour: 'numeric' })}: ${anInt(p.requests)} requests${p.errors ? `, ${anInt(p.errors)} failed` : ''}`;
+      g.append(
+        tip,
+        svgEl('rect', { x: String(i * 6 + 0.5), y: String(40 - hgt), width: '5', height: String(Math.max(hgt, p.requests ? 1 : 0)), class: 'dash-spark-bar' }),
+        ...(ehgt ? [svgEl('rect', { x: String(i * 6 + 0.5), y: String(40 - hgt), width: '5', height: String(Math.min(ehgt, Math.max(hgt, 1))), class: 'dash-spark-err' })] : []),
+      );
+      spark.append(g);
+    });
+    renew(
+      el,
+      h('div', { class: 'ov-head' }, h('h2', {}, icon('route', 18), 'Traffic'), h('span', { class: 'muted small' }, 'Last 24 hours')),
+      h(
+        'div',
+        { class: 'dash-traffic-figs' },
+        h('div', {}, h('b', {}, anShort(total)), h('span', { class: 'muted small' }, total === 1 ? 'request' : 'requests')),
+        h('div', {}, h('b', {}, anShort(visitors)), h('span', { class: 'muted small' }, visitors === 1 ? 'visitor' : 'visitors')),
+        h('div', { dataset: { tone: errors ? 'warn' : '' } }, h('b', {}, anShort(errors)), h('span', { class: 'muted small' }, 'server errors')),
+      ),
+      spark,
+      f.tubs.length
+        ? h(
+            'ul',
+            { class: 'dash-traffic-tubs' },
+            ...f.tubs.slice(0, 5).map((t) =>
+              h('li', {}, h('a', { href: `#/tub/${encodeURIComponent(t.tub)}/analytics` }, t.tub), h('span', { class: 'muted small' }, `${anShort(t.visitors)} visitor${t.visitors === 1 ? '' : 's'}`), h('b', {}, anShort(t.requests))),
+            ),
+          )
+        : h('p', { class: 'muted small' }, 'No requests have reached your tubs’ web addresses today.'),
+    );
+  };
+  return { el, update: () => void update() };
 }
 
 // ---- Core containers ------------------------------------------------------------
@@ -5419,9 +5489,20 @@ function anChange(now, before) {
  * @param {AnalyticsReport} r
  */
 function anChart(r) {
-  const series = r.series;
+  return anColumns(r.range, r.series.map((s) => ({ t: s.t, back: s.pageviews, front: s.visitors })), { back: 'Pageviews', front: 'Visitors' });
+}
+
+/**
+ * Two figures over the range, a column for each hour or day: the larger one
+ * (pageviews, requests) behind, the smaller (visitors, errors) in front.
+ * @param {string} range @param {{ t: string, back: number, front: number }[]} points
+ * @param {{ back: string, front: string, tone?: 'warn' }} names
+ */
+function anColumns(range, points, names) {
+  const series = points.map((p) => ({ t: p.t, pageviews: p.back, visitors: p.front }));
+  const lower = (/** @type {string} */ w) => w.toLowerCase();
   const top = Math.max(1, ...series.map((s) => s.pageviews));
-  const hourly = r.range === '24h';
+  const hourly = range === '24h';
   const label = (/** @type {string} */ t) => {
     const d = new Date(t);
     return hourly ? d.toLocaleTimeString(undefined, { hour: 'numeric' }) : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
@@ -5432,7 +5513,7 @@ function anChart(r) {
   series.forEach((s, i) => {
     const g = svgEl('g', { class: 'an-col' });
     const tip = svgEl('title');
-    tip.textContent = `${hourly ? new Date(s.t).toLocaleString(undefined, { weekday: 'short', hour: 'numeric' }) : new Date(s.t).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}: ${anInt(s.visitors)} visitors, ${anInt(s.pageviews)} pageviews`;
+    tip.textContent = `${hourly ? new Date(s.t).toLocaleString(undefined, { weekday: 'short', hour: 'numeric' }) : new Date(s.t).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}: ${anInt(s.visitors)} ${lower(names.front)}, ${anInt(s.pageviews)} ${lower(names.back)}`;
     const vh = (s.pageviews / top) * 100;
     const uh = (s.visitors / top) * 100;
     g.append(
@@ -5446,11 +5527,12 @@ function anChart(r) {
   const mid = series[Math.floor(series.length / 2)];
   const first = series[0];
   const last = series.at(-1);
-  const busiest = series.reduce((a, b) => (b.visitors > a.visitors ? b : a), series[0] ?? { t: '', visitors: 0, pageviews: 0 });
+  const busiest = series.reduce((a, b) => (b.pageviews > a.pageviews ? b : a), series[0] ?? { t: '', visitors: 0, pageviews: 0 });
+  const sum = (/** @type {'visitors' | 'pageviews'} */ k) => series.reduce((n, s) => n + s[k], 0);
   return h(
     'figure',
-    { class: 'an-chart', role: 'img', 'aria-label': `Visitors and pageviews over ${AN_RANGES.find(([k]) => k === r.range)?.[1] ?? r.range}: ${anInt(r.totals.visitors)} visitors, ${anInt(r.totals.pageviews)} pageviews; the busiest ${hourly ? 'hour' : 'day'} had ${anInt(busiest.visitors)} visitors.` },
-    h('div', { class: 'an-chart-key' }, h('span', { class: 'an-key an-key-visitors' }, 'Visitors'), h('span', { class: 'an-key an-key-views' }, 'Pageviews'), h('span', { class: 'an-chart-top' }, `${anShort(top)} at most`)),
+    { class: 'an-chart', dataset: { tone: names.tone ?? '' }, role: 'img', 'aria-label': `${names.front} and ${lower(names.back)} over ${AN_RANGES.find(([k]) => k === range)?.[1] ?? range}: ${anInt(sum('pageviews'))} ${lower(names.back)}, ${anInt(sum('visitors'))} ${lower(names.front)}; the busiest ${hourly ? 'hour' : 'day'} had ${anInt(busiest.pageviews)} ${lower(names.back)}.` },
+    h('div', { class: 'an-chart-key' }, h('span', { class: 'an-key an-key-visitors' }, names.front), h('span', { class: 'an-key an-key-views' }, names.back), h('span', { class: 'an-chart-top' }, `${anShort(top)} at most`)),
     h('div', { class: 'an-chart-box' }, svg),
     h('div', { class: 'an-chart-axis' }, h('span', {}, first ? label(first.t) : ''), h('span', {}, mid ? label(mid.t) : ''), h('span', {}, last ? (hourly ? 'Now' : 'Today') : '')),
   );
@@ -5473,6 +5555,44 @@ function anBars(ic, title, rows, empty) {
           ...rows.map((r) => h('li', { style: `--frac: ${(r.value / most).toFixed(3)}`, title: r.title }, h('span', { class: 'an-bar-label' }, r.label), r.sub ? h('span', { class: 'an-bar-sub' }, r.sub) : null, h('b', {}, anInt(r.value)))),
         )
       : h('p', { class: 'muted small' }, empty),
+  );
+}
+
+/** A response time: ms under a second, else seconds. @param {number | null} n */
+const anMs = (n) => (n == null ? '—' : n < 1000 ? `${anInt(Math.round(n))} ms` : `${(n / 1000).toFixed(1)} s`);
+
+/**
+ * What only the requests show, on any tub: how many, the data they moved,
+ * failures, response times, paths, status codes, bots and AI agents.
+ * @param {string} range @param {TrafficReport} tr
+ */
+function anTraffic(range, tr) {
+  const t = tr.totals;
+  const words = AN_RANGES.find(([k]) => k === range)?.[1] ?? range;
+  if (!t.requests) {
+    return h('section', { class: 'an-traffic' }, h('h3', { class: 'an-traffic-head' }, icon('route', 16), 'Requests'), h('p', { class: 'muted small' }, `No requests reached it through tubd’s Caddy in the last ${words}.`));
+  }
+  const err = t.errorRate ?? 0;
+  return h(
+    'section',
+    { class: 'an-traffic' },
+    h('h3', { class: 'an-traffic-head' }, icon('route', 16), 'Requests', h('span', { class: 'muted small' }, 'Everything tubd’s Caddy passed to it: pages, files, API calls and bots')),
+    h(
+      'div',
+      { class: 'an-figures' },
+      h('div', { class: 'an-fig' }, h('span', { class: 'an-fig-label' }, 'Requests'), h('b', {}, anShort(t.requests)), anChange(t.requests, tr.previous.requests) ?? h('span', { class: 'an-fig-sub' }, `${anInt(t.bots)} from bots`)),
+      h('div', { class: 'an-fig' }, h('span', { class: 'an-fig-label' }, 'Data sent'), h('b', {}, bytes(t.bytesOut)), h('span', { class: 'an-fig-sub' }, `${bytes(t.bytesIn)} received`)),
+      h('div', { class: 'an-fig', dataset: { tone: err >= 1 ? 'warn' : '' } }, h('span', { class: 'an-fig-label' }, 'Server errors'), h('b', {}, `${err.toLocaleString(undefined, { maximumFractionDigits: 1 })}%`), h('span', { class: 'an-fig-sub' }, `${anInt(t.s5xx)} failed, ${anInt(t.s4xx)} not found or refused`)),
+      h('div', { class: 'an-fig' }, h('span', { class: 'an-fig-label' }, 'Response time'), h('b', {}, anMs(t.p50)), h('span', { class: 'an-fig-sub' }, `${anMs(t.p95)} for the slowest 5%, ${anMs(t.p99)} for 1%`)),
+    ),
+    anColumns(range, tr.series.map((p) => ({ t: p.t, back: p.requests, front: p.errors })), { back: 'Requests', front: 'Server errors', tone: 'warn' }),
+    h(
+      'div',
+      { class: 'an-grid' },
+      h('div', { class: 'an-wide' }, anBars('file', 'Busiest paths', tr.paths.map((p) => ({ label: h('code', {}, p.path), value: p.requests, sub: `${anMs(p.avgMs)} on average${p.errors ? `, ${anInt(p.errors)} failed` : ''}`, title: `${p.path}: ${anInt(p.requests)} requests, ${bytes(p.bytesOut)} sent` })), 'No requests in this range.')),
+      anBars('alert', 'Status codes', tr.statuses.map((x) => ({ label: h('code', {}, x.status), value: x.requests })), 'No requests in this range.'),
+      anBars('bot', 'Bots and AI agents', tr.bots.map((b) => ({ label: h('span', {}, b.name, b.ai ? h('span', { class: 'an-ai' }, 'AI') : null), value: b.requests })), 'No bots came by.'),
+    ),
   );
 }
 
@@ -5533,27 +5653,30 @@ function analyticsPanel(name) {
 
   /** @param {AnalyticsReport} r */
   const draw = (r) => {
-    const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !r.off, disabled: r.mode === 'off', 'aria-label': `Count visits to ${name}` }));
+    const nothing = r.mode === 'off' && !r.trafficOn;
+    const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !r.off, disabled: nothing, 'aria-label': `Count visits to ${name}` }));
     sw.addEventListener('change', () => {
       sw.disabled = true;
       void setOff(!sw.checked);
     });
-    const who = r.mode === 'local' ? 'Counted on this machine' : r.mode === 'shebang' ? 'Counted by shebang' : 'Off for this instance';
+    const tagWho = r.mode === 'local' ? 'The tag counted on this machine' : r.mode === 'shebang' ? 'The tag counted by shebang' : '';
+    const who = nothing ? 'Off for this instance' : [tagWho, r.trafficOn ? (tagWho ? 'every request by tubd’s Caddy' : 'Every request counted by tubd’s Caddy') : ''].filter(Boolean).join(', ');
     const head = h(
       'div',
       { class: 'an-head' },
       h('label', { class: 'an-switch' }, sw, h('span', {}, h('strong', {}, 'Count visits'), h('span', { class: 'muted small' }, who, ' · ', h('a', { href: '#/settings/analytics' }, 'Change')))),
-      r.source ? rangeSeg : null,
+      r.source || r.traffic ? rangeSeg : null,
     );
 
-    if (r.mode === 'off') {
+    if (nothing) {
       f.status('Off', 'off');
-      return swap(body, head, h('div', { class: 'an-empty' }, disc('off', 'chart', 'big'), h('div', {}, h('strong', {}, 'Analytics are off for this instance'), h('p', { class: 'muted' }, 'Turn them on in ', h('a', { href: '#/settings/analytics' }, 'Settings › Analytics'), ' to count who visits your tubs, on this machine or by shebang.'))));
+      return swap(body, head, h('div', { class: 'an-empty' }, disc('off', 'chart', 'big'), h('div', {}, h('strong', {}, 'Analytics are off for this instance'), h('p', { class: 'muted' }, 'Turn them on in ', h('a', { href: '#/settings/analytics' }, 'Settings › Analytics'), ' to count who visits your tubs: every request through tubd’s Caddy, and pageviews from the tag.'))));
     }
     if (r.off) {
       f.status('Off for this tub', 'off');
       return swap(body, head, h('div', { class: 'an-empty' }, disc('off', 'chart', 'big'), h('div', {}, h('strong', {}, `Visits to ${name} aren’t counted`), h('p', { class: 'muted' }, r.mode === 'shebang' ? 'What shebang collected for it was deleted when it was turned off. Turn it back on to start again.' : 'What was counted before stays until the tub is deleted. Turn it back on to carry on.'))));
     }
+    if (r.basis === 'traffic' && r.traffic) return drawTraffic(r, r.traffic, head);
     if (!r.source) {
       f.status('Waiting', 'warn');
       return swap(body, head, h('div', { class: 'an-empty' }, disc('warn', 'alert', 'big'), h('div', {}, h('strong', {}, 'Nothing to show yet'), h('p', { class: 'muted' }, r.unavailable ? `Analytics by shebang can’t run: ${r.unavailable}.` : 'Its analytics can’t be read now.', ' ', r.mode === 'shebang' ? h('a', { href: '#/settings/analytics' }, 'Choose who counts') : null))));
@@ -5620,7 +5743,64 @@ function analyticsPanel(name) {
         anBars('cpu', 'Systems', r.systems.map((x) => ({ label: x.name, value: x.visitors })), 'No systems yet.'),
         h('div', { class: 'an-wide' }, events),
       ),
-      h('details', { class: 'an-howto' }, h('summary', {}, icon('info', 15), 'How pages are counted'), anTagHelp(), h('p', { class: 'muted small' }, 'Visitors stay anonymous: no cookies, and nothing is kept on their device. Someone counts as live while a page of theirs is open, for up to five minutes after it last checked in.')),
+      r.traffic ? anTraffic(r.range, r.traffic) : null,
+      h('details', { class: 'an-howto' }, h('summary', {}, icon('info', 15), 'How pages are counted'), anTagHelp(), h('p', { class: 'muted small' }, 'Visitors stay anonymous: no cookies, and nothing is kept on their device. Someone counts as live while a page of theirs is open, for up to five minutes after it last checked in.'), r.traffic ? h('p', { class: 'muted small' }, 'Requests are counted from tubd’s Caddy, which every tunnel and tubs.dev address goes through: what the tag can’t see, such as files, API calls, failures and bots.') : null),
+    );
+  };
+
+  /**
+   * A tub whose pages don't carry the tag: its visitors, pages and where
+   * they come from, all from the requests tubd's Caddy passed to it.
+   * @param {AnalyticsReport} r @param {TrafficReport} tr @param {Node} head
+   */
+  const drawTraffic = (r, tr, head) => {
+    const t = tr.totals;
+    const words = AN_RANGES.find(([k]) => k === r.range)?.[1] ?? r.range;
+    const live = tr.live.visitors;
+    f.status(live ? `${anInt(live)} on it now` : `${anShort(t.visitors)} visitors in ${words}`, live || t.visitors ? 'ok' : 'off');
+    const figures = h(
+      'div',
+      { class: 'an-figures' },
+      h('div', { class: 'an-fig an-live', dataset: { on: live ? 'yes' : '' } }, h('span', { class: 'an-fig-label' }, h('span', { class: 'an-pulse' }), 'Live now'), h('b', {}, anInt(live)), h('span', { class: 'an-fig-sub' }, `${anInt(tr.live.requests)} request${tr.live.requests === 1 ? '' : 's'} in 5 minutes`)),
+      h('div', { class: 'an-fig' }, h('span', { class: 'an-fig-label' }, 'Unique visitors'), h('b', {}, anShort(t.visitors)), anChange(t.visitors, tr.previous.visitors) ?? h('span', { class: 'an-fig-sub' }, ' ')),
+      h('div', { class: 'an-fig' }, h('span', { class: 'an-fig-label' }, 'Pages served'), h('b', {}, anShort(t.views)), anChange(t.views, tr.previous.views) ?? h('span', { class: 'an-fig-sub' }, ' ')),
+      h('div', { class: 'an-fig' }, h('span', { class: 'an-fig-label' }, 'Requests'), h('b', {}, anShort(t.requests)), anChange(t.requests, tr.previous.requests) ?? h('span', { class: 'an-fig-sub' }, `${bytes(t.bytesOut)} sent`)),
+    );
+    const how = h(
+      'details',
+      { class: 'an-howto' },
+      h('summary', {}, icon('info', 15), 'How visits are counted'),
+      h('p', { class: 'muted small' }, 'From the requests tubd’s Caddy passed to it, so nothing has to change in the app. A visitor is a browser seen that day, kept anonymous: no addresses are stored. Countries come from Cloudflare, so only its tunnels’ addresses have them.'),
+      h('p', { class: 'muted small' }, 'For pageviews counted in the browser, and events the app counts itself, its pages can carry the tag instead:'),
+      anTagHelp(),
+    );
+    if (!t.requests) {
+      return swap(
+        body,
+        head,
+        figures,
+        h('div', { class: 'an-empty an-empty-tag' }, disc('off', 'chart', 'big'), h('div', {}, h('strong', {}, `No visits counted in the last ${words}`), r.hostnames.length ? h('p', { class: 'muted' }, 'Requests to ', ...r.hostnames.flatMap((x, i) => [i ? ', ' : '', out(`https://${x}`, {}, x)]), ' are counted here.') : h('p', { class: 'muted' }, `${name} has no web address yet, and only requests to one are counted.`))),
+        how,
+      );
+    }
+    const kinds = tr.devices.map((d) => ({ label: `${d.name[0]?.toUpperCase() ?? ''}${d.name.slice(1)}`, value: d.visitors }));
+    swap(
+      body,
+      head,
+      r.unavailable ? h('p', { class: 'muted small relay-note' }, icon('alert', 14), `The tag’s figures can’t be read: ${r.unavailable}. These come from the requests.`) : null,
+      figures,
+      anColumns(r.range, tr.series.map((p) => ({ t: p.t, back: p.views, front: p.visitors })), { back: 'Pages served', front: 'Visitors' }),
+      h(
+        'div',
+        { class: 'an-grid' },
+        h('div', { class: 'an-wide' }, anBars('file', 'Most popular pages', tr.pages.map((p) => ({ label: h('code', {}, p.path), value: p.pageviews })), 'No pages served to people in this range: its requests are files, API calls or bots.')),
+        anBars('route', 'Where they come from', tr.referrers.map((x) => ({ label: x.source === 'Direct' ? 'Direct or unknown' : x.source, value: x.visitors })), 'Nobody followed a link here.'),
+        anBars('globe', 'Countries', tr.countries.map((x) => ({ label: h('span', {}, flag(x.country) ? h('span', { class: 'an-flag', 'aria-hidden': 'true' }, flag(x.country)) : null, countryName(x.country)), value: x.visitors })), 'No countries yet.'),
+        anBars('layers', 'Devices', kinds, 'No devices yet.'),
+        anBars('compass', 'Browsers', tr.browsers.map((x) => ({ label: x.name, value: x.visitors })), 'No browsers yet.'),
+      ),
+      anTraffic(r.range, tr),
+      how,
     );
   };
 
@@ -8810,6 +8990,16 @@ function analyticsCard(open) {
     }
     await load();
   };
+  /** @param {boolean} on */
+  const setTraffic = async (on) => {
+    try {
+      await api('PUT', '/v1/analytics', { traffic: on });
+      toast(on ? 'Counting every request through tubd’s Caddy' : 'Requests are not counted now: addresses go to the tubs straight');
+    } catch {
+      // the toast says why
+    }
+    await load();
+  };
   /** @param {AnalyticsSettings} s @param {'local' | 'shebang' | 'off'} next */
   const choose = (s, next) => {
     if (s.mode !== 'shebang' || next === 'shebang') return void setMode(next);
@@ -8829,7 +9019,14 @@ function analyticsCard(open) {
   /** @param {AnalyticsSettings} s */
   const draw = (s) => {
     const cur = AN_MODES.find(([m]) => m === s.mode) ?? AN_MODES[0];
-    f.status(cur[2], s.mode === 'off' ? 'off' : 'ok');
+    const traffic = s.traffic !== false;
+    const nothing = s.mode === 'off' && !traffic;
+    f.status(nothing ? 'Off' : traffic ? (s.mode === 'off' ? 'Requests' : `Requests and the tag ${cur[2].toLowerCase()}`) : `The tag ${cur[2].toLowerCase()}`, nothing ? 'off' : 'ok');
+    const tsw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: traffic, 'aria-label': 'Count every request' }));
+    tsw.addEventListener('change', () => {
+      tsw.disabled = true;
+      void setTraffic(tsw.checked);
+    });
     const seg = h(
       'div',
       { class: 'seg an-modes', role: 'radiogroup', 'aria-label': 'Who counts visits' },
@@ -8846,18 +9043,29 @@ function analyticsCard(open) {
     const counted = s.tubs.filter((t) => !t.off);
     swap(
       body,
-      h('h3', { class: 'group-head' }, 'Who counts visits'),
+      h(
+        'label',
+        { class: 'an-traffic-switch' },
+        tsw,
+        h(
+          'span',
+          {},
+          h('strong', {}, 'Count every request'),
+          h('p', { class: 'muted small' }, 'tubd’s Caddy sits in front of every tunnel and tubs.dev address and counts what reaches each tub: visitors, pages, data, failures, response times, bots and AI agents. Nothing has to change in the tub. Off, the addresses go to the tubs straight and only the tag counts.'),
+        ),
+      ),
+      h('h3', { class: 'group-head' }, 'Who counts the tag’s pageviews'),
       seg,
       h('p', { class: 'muted an-mode-words' }, cur[3]),
       !s.shebang.available ? h('p', { class: 'muted small relay-note' }, icon('lock', 14), `By shebang needs Shebang services: ${s.shebang.reason ?? 'not available now'}. `, h('a', { href: '#/settings/services' }, 'Shebang services')) : null,
       h('hr', { class: 'group-rule' }),
-      h('h3', { class: 'group-head' }, 'Your tubs', h('span', { class: 'muted small an-count' }, s.mode === 'off' ? 'none counted' : `${counted.length} of ${s.tubs.length} counted`)),
+      h('h3', { class: 'group-head' }, 'Your tubs', h('span', { class: 'muted small an-count' }, nothing ? 'none counted' : `${counted.length} of ${s.tubs.length} counted`)),
       s.tubs.length
         ? h(
             'ul',
             { class: 'an-tubs' },
             ...s.tubs.map((t) => {
-              const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !t.off, disabled: s.mode === 'off', 'aria-label': `Count visits to ${t.name}` }));
+              const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !t.off, disabled: nothing, 'aria-label': `Count visits to ${t.name}` }));
               sw.addEventListener('change', async () => {
                 sw.disabled = true;
                 try {
@@ -8867,14 +9075,23 @@ function analyticsCard(open) {
                 }
                 await load();
               });
-              const figures = !t.off && s.mode !== 'off' && t.hostnames.length > 0 && t.visitors24h !== undefined;
+              // Visitors from the tag where its pages carry it, else from the requests.
+              const tagged = (t.pageviews24h ?? 0) > 0 || (t.live ?? 0) > 0;
+              const visitors = tagged ? t.visitors24h : t.trafficVisitors24h ?? t.visitors24h;
+              const figures = !t.off && !nothing && t.hostnames.length > 0 && visitors !== undefined;
               return h(
                 'li',
                 {},
                 h('a', { class: 'an-tub', href: `#/tub/${encodeURIComponent(t.name)}/analytics` }, h('strong', {}, t.name), h('span', { class: 'muted small' }, t.hostnames.length ? t.hostnames.join(', ') : 'No web address')),
                 figures
-                  ? h('span', { class: 'an-tub-figs' }, t.live ? h('span', { class: 'an-tub-live' }, h('span', { class: 'an-pulse' }), `${anInt(t.live)} now`) : null, h('span', {}, h('b', {}, anShort(t.visitors24h ?? 0)), ' visitors today'))
-                  : h('span', { class: 'an-tub-figs muted small' }, s.mode === 'off' ? '' : t.off ? 'Not counted' : !t.hostnames.length ? 'Counted once it has one' : ''),
+                  ? h(
+                      'span',
+                      { class: 'an-tub-figs' },
+                      t.live ? h('span', { class: 'an-tub-live' }, h('span', { class: 'an-pulse' }), `${anInt(t.live)} now`) : null,
+                      h('span', {}, h('b', {}, anShort(visitors ?? 0)), ' visitors today'),
+                      t.requests24h !== undefined ? h('span', {}, h('b', {}, anShort(t.requests24h)), ' requests') : null,
+                    )
+                  : h('span', { class: 'an-tub-figs muted small' }, nothing ? '' : t.off ? 'Not counted' : !t.hostnames.length ? 'Counted once it has one' : ''),
                 sw,
               );
             }),
@@ -9118,7 +9335,7 @@ async function showSettings(open) {
     ],
     (id) => `#/settings/${id}`,
     'Settings',
-    { ...SECTION_WORDS, services: 'What your shebang account brings: MQTT, TURN, the tubs mesh and tubs.dev, and what it allows.', account: 'Your password for this dashboard, and signing in with shebang.', analytics: 'Who counts visits to your tubs: this machine, shebang, or nobody. Each tub can be left out.', snapshots: 'How many snapshots each tub keeps, how large they may grow, and how often they are taken.', offsite: 'A bucket elsewhere that every snapshot is copied to, encrypted, so losing this machine does not lose your data.', alerts: 'What tubs tells you about, on your phone and at your own webhooks.', phones: 'The phones signed in with the shebang tubs app, which get alerts.', disks: 'Whether each new tub gets a disk of its own, and Docker images nothing uses any more.' },
+    { ...SECTION_WORDS, services: 'What your shebang account brings: MQTT, TURN, the tubs mesh and tubs.dev, and what it allows.', account: 'Your password for this dashboard, and signing in with shebang.', analytics: 'Every request through tubd’s Caddy, and pageviews from the tag: this machine, shebang, or nobody. Each tub can be left out.', snapshots: 'How many snapshots each tub keeps, how large they may grow, and how often they are taken.', offsite: 'A bucket elsewhere that every snapshot is copied to, encrypted, so losing this machine does not lose your data.', alerts: 'What tubs tells you about, on your phone and at your own webhooks.', phones: 'The phones signed in with the shebang tubs app, which get alerts.', disks: 'Whether each new tub gets a disk of its own, and Docker images nothing uses any more.' },
   );
   render(h('div', { class: 'page-head' }, h('h1', {}, 'Settings')), page.el);
   takeSide(page.nav, { back: ['#/', 'Dashboard'], head: h('p', { class: 'side-title' }, icon('gear', 18), 'Settings') });

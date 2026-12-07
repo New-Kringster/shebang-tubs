@@ -545,7 +545,8 @@ export const tubActions: Action[] = [
   }),
   action({
     id: 'tub.analytics', method: 'GET', path: '/v1/tubs/:name/analytics', group: 'read',
-    title: 'Show {name}\'s analytics', doc: 'The tub\'s visitor figures from whoever collects them.',
+    title: 'Show {name}\'s analytics',
+    doc: 'The tub\'s figures: the tag\'s (source local or shebang: visitors, pageviews, pages, referrers, events) at the top level, and traffic (every request through tubd\'s Caddy: requests, visitors, bandwidth, status codes, response times p50/p95/p99, paths, bots and AI agents). basis says which one the visitor figures come from: tag where the tub\'s pages carry it, else traffic.',
     input: { name, range: s.opt(s.str('24h, 7d, 30d or 90d', { enum: ['24h', '7d', '30d', '90d'] as const })), tz: s.opt(s.str('minutes east of UTC')) },
     run: (i, _c, d) => {
       const q = new URLSearchParams();

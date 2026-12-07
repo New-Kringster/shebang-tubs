@@ -311,8 +311,10 @@ and the rest under "Coming soon", so they stay on the list until they ship.
 - **Port relay** (milestone): a public host:port per tub for game servers
   such as Minecraft, SSH and anything else that isn't HTTP, for people behind
   NAT or CGNAT, through a small relay VPS.
-- **Analytics** (milestone): for the owner, each tub's visitor traffic and
-  the pages people open most, in the dashboard; for Braven, fleet-wide
+- **Analytics**: for the owner, each tub's visitor traffic and
+  the pages people open most, in the dashboard, from the tag a page carries
+  or, for tubs whose pages don't, from every request tubd's Caddy passes to
+  them (requests, data, failures, response times, bots and AI agents); for Braven, fleet-wide
   figures that identify no one, such as how many tubs are online and the
   average uptime. The owner can turn it off for each tub or entirely. Nothing
   is sent, and all analytics are off, unless the owner agrees to Shebang

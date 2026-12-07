@@ -284,6 +284,28 @@ tubd side (inbox variables, heartbeat, status-page switch) is not wired yet.
    turn analytics off for each tub or for the whole instance. The same hard
    rule: none of it without the owner's agreement, and withdrawing deletes
    it.
+
+   Two sources, merged per tub (0.39.0, Braven: "use coolify's way if the
+   tub does not support adding scripts"). The tag (`/_shebang/analytics.js`)
+   counts pageviews and the app's own events, on this machine or by
+   shebang. Traffic analytics is Coolify's way: tubd's own Caddy
+   (`tubd-<id>-caddy`, plain HTTP on :8080, edge network only) sits in front
+   of every tunnel and tubs.dev address (Braven picked "Caddy in front of
+   all"), logs each request as JSON to `.tubd/caddy/logs/access.log`, and
+   tubd counts the new lines every 10 seconds into `.tubd/traffic.db`
+   (src/traffic.ts): requests, pages served, visitors, data, status codes,
+   p50/p95/p99 response times, paths, referrers, countries (from
+   CF-IPCountry), devices, and bots with AI agents marked. Hourly, kept 90
+   days like the tag's events. A tub's report takes its visitor figures from
+   the tag when the tag has pageviews in the range, else from the requests;
+   the requests' own figures show either way. No addresses are kept: a
+   visitor is a hash with the day's salt, as with the tag. The owner can
+   turn traffic analytics off (the addresses then go to the tubs straight);
+   if Caddy can't start they do too. Direct addresses were already served by
+   the same Caddy and are counted as well; addresses on the owner's own
+   proxy (NPM, Caddy, Traefik) are not. Not done: Coolify's per-path p95,
+   its 395-day daily totals, an IP mode and GeoIP for tubs.dev and direct
+   addresses.
 6. **tubs mesh** (built 2026-11-27, Braven's call: per tub, no sign-in;
    since 0.25.0 one switch for the instance, Braven: "mesh should
    automatically enable per container as long as mesh is enabled"). With it

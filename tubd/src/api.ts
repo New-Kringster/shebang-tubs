@@ -122,7 +122,7 @@ export interface HandlerDeps {
   /** Widgets tubs offer, and the owner's grid layouts. */
   widgets?: Pick<Widgets, 'route'>;
   /** Web analytics: the /_shebang/ paths on tub addresses, and the owner's figures and settings. */
-  analytics?: Pick<TubAnalytics, 'route' | 'settings' | 'setMode' | 'setTubOff' | 'report'>;
+  analytics?: Pick<TubAnalytics, 'route' | 'settings' | 'setMode' | 'setTraffic' | 'setTubOff' | 'report' | 'fleetTraffic'>;
   /** Alerts: their settings, channels and the recent ones. */
   alerts?: Pick<Alerts, 'get' | 'set' | 'addChannel' | 'removeChannel' | 'test'>;
   /** Off-site storage for snapshots: its settings and a test. */

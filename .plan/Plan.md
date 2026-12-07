@@ -65,7 +65,36 @@ Done when every screen in test/ui/screens.ts renders in the new shell on
 desktop and phone with no errors, the parity test passes, and Braven has
 looked at it on testtub.
 
-### 3. Coolify's features, workflow (0.39)
+### 2b. Traffic analytics, Coolify's way, merged with the tag (0.39, on testtub)
+
+Braven: "switch to coolify's way of handling analytics", then "use coolify's
+way if the tub does not support adding scrips for analytics", and "Caddy in
+front of all".
+
+- [x] tubd's Caddy in front of every tunnel and tubs.dev address (plain HTTP
+      on :8080, edge network only; the dashboard stays straight). JSON access
+      log in `.tubd/caddy/logs`; if Caddy can't start, addresses go to the
+      tubs straight. Direct addresses share the same Caddy.
+- [x] `.tubd/traffic.db`: requests, pages served, visitors, data, 2xx-5xx,
+      p50/p95/p99, paths, statuses, bots and AI agents, referrers,
+      countries, devices; hourly, 90 days; no addresses kept.
+- [x] Merged report: visitor figures from the tag where it has pageviews,
+      else from the requests (`basis`); the requests' figures either way.
+- [x] Settings: Count every request (on by default; off takes Caddy out).
+      Dashboard: a Traffic card. Actions `analytics.set {traffic}` and
+      `analytics.traffic`.
+
+Not done: per-path p95 (average instead), Coolify's 395-day daily totals, an
+IP mode (none is kept, so there is nothing to show), GeoIP for tubs.dev and
+direct addresses, counting addresses on the owner's own proxy. The tubs.dev
+path is unit-tested only: testtub has no tub on tubs.dev.
+
+Done when, on testtub, a request through the tunnel shows up in the tub's
+report with the visitor's address hashed, the country, the referrer and the
+bot named; the tag's script and beacons still reach tubd through Caddy;
+turning it off takes Caddy out with the site still up.
+
+### 3. Coolify's features, workflow (0.40)
 
 Build without cache; required env keys; shared values across tubs; database
 export and restore helpers; snapshots kept by age; password or sign-in in
@@ -74,12 +103,12 @@ webhook per tub for CI; maintenance mode; www and apex redirects; private
 registry logins; per-container limits without slices; a btrfs size cap;
 terminal session caps.
 
-### 4. Security scanning and team members (0.40)
+### 4. Security scanning and team members (0.41)
 
 Image scanning with Trivy (per tub, nightly, a Security page); more people
 than the owner, with roles, beside the agents.
 
-### 5. Multiple servers (0.41)
+### 5. Multiple servers (0.42)
 
 One dashboard for tubd instances on several machines over the mesh.
 
