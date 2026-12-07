@@ -137,14 +137,7 @@ dialog.icon-dialog { width: min(560px, calc(100vw - 32px)); --c: var(--ink); }
 .swatches input[type="color"] { width: 36px; height: 36px; padding: 0; border: 0; background: none; cursor: pointer; }
 
 /* ---- Navigation ---------------------------------------------------------- */
-.nav {
-  position: sticky; top: 0; z-index: var(--z-nav); flex: none;
-  width: var(--nav-w); height: 100vh; padding: 22px 12px 14px;
-  display: flex; flex-direction: column; gap: 4px;
-  background: var(--well); border-right: 1px solid var(--edge);
-}
 .brand { display: inline-flex; align-items: baseline; gap: 7px; white-space: nowrap; color: var(--ink); font-size: 21px; text-decoration: none; }
-.nav .brand { padding: 0 12px 20px; }
 .app-name { font-weight: 800; letter-spacing: -0.035em; text-transform: lowercase; }
 .app-shebang .suffix { color: #ec3013; } /* the shebang "!" */
 .brand-sub { color: var(--ink-2); font-weight: 600; letter-spacing: -0.02em; }
@@ -170,16 +163,6 @@ main:focus-visible { outline: none; }
 .back:hover { color: var(--ink); }
 
 @media (max-width: 760px) {
-  body { flex-direction: column; }
-  .nav {
-    order: 2; position: fixed; inset: auto 0 0 0; top: auto; width: auto; height: auto;
-    flex-direction: row; justify-content: space-around; gap: 0;
-    padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); border-right: 0; border-top: 1px solid var(--edge);
-  }
-  .nav .brand, .nav-spacer { display: none; }
-  .nav-item { position: relative; flex: 1; flex-direction: column; gap: 3px; padding: 7px 4px; font-size: 11.5px; text-align: center; }
-  .nav-item .count { position: absolute; top: 2px; left: 50%; margin-left: 6px; }
-  main { padding: 22px 16px 110px; }
   h1 { font-size: 24px; }
 }
 
@@ -602,7 +585,7 @@ body.at-door .sea { opacity: 0.6; }
 .tile:hover { background: color-mix(in oklab, var(--raised) 58%, transparent); border-color: var(--edge-hi); }
 details.fold > summary:hover { background: oklch(1 0 0 / 0.05); }
 .notice { background: color-mix(in oklab, var(--raised) 46%, transparent); }
-.nav {
+.side {
   background: color-mix(in oklab, var(--well) 62%, transparent); border-color: var(--glass-edge);
   -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
 }
@@ -617,7 +600,7 @@ input[type="text"], input[type="password"], input[type="number"], input[type="ur
 .panel:hover, .tile:hover, details.fold:hover, .hero:hover { z-index: 2; }
 .panel:has(.menu.open), .tile:has(.menu.open), details.fold:has(.menu.open), .hero:has(.menu.open) { z-index: 5; }
 @supports not (backdrop-filter: blur(1px)) {
-  .card, .panel, .tile, details.fold, .nav { background: var(--surface); }
+  .card, .panel, .tile, details.fold, .side { background: var(--surface); }
   dialog, .menu-list, .toast { background: var(--raised); }
 }
 
@@ -678,7 +661,7 @@ main > * { flex: none; }
 .tile:nth-child(7n + 4)::before { right: auto; left: 64px; width: 30px; height: 22px; animation-duration: 9s; }
 details.fold:nth-child(4n + 2)::before { right: 84px; }
 @media (prefers-reduced-motion: reduce) { .tile::before, details.fold::before { animation: none; } }
-body.onboarding .nav { display: none; }
+body.onboarding .side, body.onboarding .top { display: none; }
 body.onboarding main { padding-top: 64px; }
 body.onboarding .steps, body.onboarding .wizard, body.onboarding .wizard-nav { margin-inline: auto; width: 100%; max-width: 640px; }
 
@@ -1594,35 +1577,9 @@ dialog.link-dialog { width: min(440px, calc(100vw - 32px)); }
 .tile[data-tone], .group-tile, .core-group { border-color: var(--glass-edge); border-style: solid; }
 .tile[data-tone="busy"] { border-color: var(--glass-edge); }
 
-/* ---- The top bar (wide screens; phones keep the bar at the bottom) ---------- */
-@media (min-width: 761px) {
-  body { flex-direction: column; }
-  .nav {
-    position: sticky; top: 12px; z-index: var(--z-nav); flex-direction: row; align-items: center; gap: 2px;
-    width: min(1280px, calc(100vw - 32px)); height: 60px; margin: 12px auto 0; padding: 0 10px 0 20px;
-    border: 1px solid var(--glass-edge); border-radius: 18px;
-    background: color-mix(in oklab, var(--well) 64%, transparent);
-    -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
-    box-shadow: 0 12px 40px -24px oklch(0 0 0 / 0.9);
-  }
-  .nav .brand { padding: 0 20px 0 0; margin-right: 8px; font-size: 19px; border-right: 1px solid var(--line); }
-  .nav-item { width: auto; padding: 8px 14px; gap: 9px; border-radius: var(--r-pill); font-size: 14.5px; color: var(--ink-2); }
-  .nav-item .icon { width: 18px; height: 18px; }
-  .nav-item:hover { background: var(--hover); }
-  .nav-item[aria-current="page"] { background: var(--current); color: var(--ink); }
-  .nav-item .count { margin-left: 2px; }
-  #signout { width: 42px; height: 42px; padding: 0; justify-content: center; }
-  #signout span { display: none; }
-  main { width: min(1280px, calc(100vw - 32px)); max-width: none; padding: 34px 8px 120px; }
-}
-
-/* ---- A page of sections: the floating sidebar and the stage ----------------- */
-.sectioned { display: grid; grid-template-columns: 252px minmax(0, 1fr); gap: 24px; align-items: start; }
-.secnav {
-  position: sticky; top: 92px; display: grid; gap: 1px; padding: 8px;
-  border: 1px solid var(--glass-edge); border-radius: 18px; background: var(--pane);
-  -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
-}
+/* ---- A page of sections: its menu in the sidebar, the stage in the page ----- */
+.sectioned { display: block; }
+.secnav { display: grid; gap: 1px; }
 .secnav-item {
   display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 12px;
   padding: 9px 12px; border-radius: 11px; color: var(--ink-2); text-decoration: none;
@@ -1694,13 +1651,8 @@ details.fold.sec .fold-body { padding: 0 34px 34px; }
 .glance-link { display: inline-flex; align-items: center; gap: 4px; justify-self: start; color: var(--ink-2); font-size: 13.5px; font-weight: 600; text-decoration: none; }
 .glance-link:hover { color: var(--ink); }
 
-/* ---- Phones: the sections in a strip that scrolls sideways ------------------- */
+/* ---- Phones: the stage's sections get smaller type -------------------------- */
 @media (max-width: 860px) {
-  .sectioned { grid-template-columns: 1fr; gap: 14px; }
-  .secnav { position: sticky; top: 8px; z-index: 3; display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; padding: 5px; border-radius: 16px; }
-  .secnav::-webkit-scrollbar { display: none; }
-  .secnav-item { grid-template-columns: auto auto auto; gap: 7px; padding: 7px 12px; flex: none; }
-  .secnav-status { display: none; }
   details.fold.sec > summary { padding: 22px 20px 4px; }
   details.fold.sec .fold-title { font-size: 26px; }
   details.fold.sec .fold-status { display: none; }
@@ -1718,11 +1670,12 @@ details.fold.sec .fold-body { padding: 0 34px 34px; }
 /* ---- Less glass when asked: reduced transparency or more contrast ------------- */
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   :root { --glass: var(--surface); --glass-strong: var(--raised); --glass-blur: none; --pane: var(--surface); --blur: none; }
-  .nav, .secnav, details.fold.sec, .card, .panel, .tile, details.fold, dialog, .menu-list, .toast,
+  .side, .top, details.fold.sec, .card, .panel, .tile, details.fold, dialog, .menu-list, .toast,
   .tunnel-eg, .tunnel-row, .auth-prov, .svc-inc, .source-card, .svc-account .row, .recovery-where, .social, .kind-body, .mesh-node {
     -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
   }
-  .nav { background: var(--well); }
+  .side { background: var(--well); }
+  .top { background: var(--ground); }
   .tunnel-eg, .tunnel-row, .auth-prov, .svc-inc, .source-card, .svc-account .row, .recovery-where, .social, .kind-body, .mesh-node { background: var(--surface); }
 }
 @media (prefers-contrast: more) {
@@ -1760,7 +1713,7 @@ details.fold.sec .fold-title { font-size: 28px; }
 /* The dot says it needs a look; the words say what, in plain ink. */
 .secnav-item[data-tone="bad"] .secnav-status, .secnav-item[data-tone="warn"] .secnav-status { color: var(--ink-2); }
 .secnav-toggle { display: none; }
-.secnav-list { display: contents; }
+.secnav-list { display: grid; gap: 1px; }
 
 /* ---- Overview: what needs a look first, then tubs, web and mesh, and the account last ---- */
 .ov-attention { margin-bottom: 14px; }
@@ -1776,26 +1729,19 @@ details.fold.sec .fold-title { font-size: 28px; }
 .ov-list .state-dot, .ov-mesh-state .state-dot { box-shadow: none; }
 .ov-count[data-tone="off"] .icon { color: var(--ink-3); }
 
-/* ---- Phones: one button names the section shown and opens the list, statuses and all ---- */
+/* ---- Phones: one button above the stage names the section shown and opens the menu ---- */
 @media (max-width: 860px) {
-  .secnav { display: block; overflow: visible; padding: 4px; }
-  .secnav-toggle {
-    display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 6px 12px 6px 0;
-    border: 0; border-radius: 12px; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer;
+  .sectioned > .secnav-toggle {
+    display: flex; align-items: center; gap: 10px; width: 100%; min-height: 56px; margin-bottom: 12px; padding: 6px 14px 6px 0;
+    border: 1px solid var(--glass-edge); border-radius: 16px; background: var(--pane); color: var(--ink); font: inherit; text-align: left; cursor: pointer;
+    -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
   }
-  .secnav-toggle > .icon { flex: none; color: var(--ink-3); transform: rotate(90deg); transition: transform 160ms var(--ease); }
-  .secnav.open .secnav-toggle > .icon { transform: rotate(-90deg); }
-  .secnav-here { flex: 1; min-width: 0; display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding-left: 12px; }
+  .secnav-toggle > .icon { flex: none; color: var(--ink-3); }
+  .secnav-here { flex: 1; min-width: 0; display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding-left: 14px; }
   .secnav-here .secnav-status { display: block; }
   .secnav-here .secnav-status:empty { display: none; }
   .secnav-here .state-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--tone); visibility: hidden; }
   .secnav-here [data-tone="bad"], .secnav-here [data-tone="warn"] { visibility: visible; }
-  .secnav-list { display: none; }
-  .secnav.open .secnav-list { display: grid; gap: 1px; margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
-  .secnav-item { grid-template-columns: 22px minmax(0, 1fr) auto; gap: 12px; padding: 8px 12px; flex: initial; }
-  .secnav-item .secnav-status { display: block; }
-  .secnav-item .secnav-status:empty { display: none; }
-  .secnav-item.waiting .secnav-status { display: block; }
   details.fold.sec > .sec-desc { margin: 0 20px 20px !important; }
   details.fold.sec .fold-title { font-size: 24px; }
 }
@@ -2396,7 +2342,6 @@ dialog.confirm-dialog { width: min(440px, calc(100vw - 32px)); }
 
 /* Go to: one box for any page, tub, setting, template or thing to do */
 .nav-find kbd { font: 500 11px/1 var(--font-sans); color: var(--ink-3); border: 1px solid var(--edge-hi); border-radius: 5px; padding: 3px 5px; }
-@media (max-width: 760px) { .nav-find { display: none; } }
 dialog.goto {
   width: min(640px, calc(100vw - 24px)); max-height: min(560px, calc(100vh - 120px)); margin: 12vh auto auto; padding: 0;
   display: flex; flex-direction: column; overflow: hidden;
@@ -2429,3 +2374,190 @@ dialog.goto:not([open]) { display: none; }
 /* The section list in parts */
 .secnav-group { display: block; padding: 14px 12px 4px; color: var(--ink-3); font-size: 12px; font-weight: 600; letter-spacing: 0.01em; }
 .secnav-list > .secnav-group:first-child { padding-top: 4px; }
+
+/* ===========================================================================
+   0.38: Coolify's layout in tubs' colours. A sidebar of every page, in three
+   named groups with Search on top; a 48 px top bar that says where you are
+   and holds a tub's state and actions; and on a page of sections (a tub's,
+   Settings) the sidebar becomes that page's menu, under a way back. Folded,
+   the sidebar keeps its icons; on a phone it is a sheet from the right.
+   =========================================================================== */
+:root { --side-w: 14rem; --side-mini: 64px; --top-h: 48px; }
+body { display: block; }
+.frame { min-height: 100vh; margin-left: var(--side-w); display: flex; flex-direction: column; transition: margin-left 180ms var(--ease); }
+body.bare .frame, body.onboarding .frame { margin-left: 0; }
+main { flex: 1; width: 100%; max-width: 1240px; min-height: calc(100vh - var(--top-h)); margin: 0 auto; padding: 28px clamp(16px, 3vw, 40px) 96px; }
+body.bare main { min-height: 100vh; padding-top: 40px; }
+
+/* The sidebar */
+.side {
+  position: fixed; inset: 0 auto 0 0; z-index: var(--z-nav); width: var(--side-w);
+  display: flex; flex-direction: column; gap: 2px; padding: 10px 10px 10px;
+  border-right: 1px solid var(--glass-edge); overflow: hidden;
+  transition: width 180ms var(--ease);
+}
+.side > * { flex-shrink: 0; }
+/* Only the menu scrolls: the head, Search and the foot stay put. */
+.side > .side-main, .side > .side-page { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--edge-hi) transparent; margin-inline: -4px; padding-inline: 4px; }
+.side-head { display: flex; align-items: center; gap: 4px; min-height: 40px; margin-bottom: 6px; padding-left: 8px; }
+.side-head .brand { flex: 1; min-width: 0; padding: 0; font-size: 18px; }
+.brand-mini { display: none; }
+.side-fold, .side-close, .top-menu {
+  flex: none; display: grid; place-items: center; width: 34px; height: 34px; padding: 0;
+  border: 0; border-radius: 10px; background: none; color: var(--ink-3); cursor: pointer;
+}
+.side-fold:hover, .side-close:hover, .top-menu:hover { color: var(--ink); background: var(--hover); }
+.side-fold .icon, .side-close .icon, .top-menu .icon { width: 18px; height: 18px; }
+.side-close, .top-menu { display: none; }
+.side-search {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; margin-bottom: 6px; padding: 0 8px 0 10px;
+  border: 1px solid var(--edge); border-radius: 10px; background: color-mix(in oklab, var(--well) 70%, transparent);
+  color: var(--ink-3); font: 500 14px/1 var(--font-sans); text-align: left; cursor: pointer;
+}
+.side-search > span { flex: 1; }
+.side-search:hover { color: var(--ink-2); border-color: var(--edge-hi); }
+.side-search .icon { width: 16px; height: 16px; }
+.side-main, .side-page { display: grid; gap: 1px; align-content: start; }
+.side-group { margin: 14px 0 3px; padding: 0 10px; color: var(--ink-3); font-size: 12px; font-weight: 600; letter-spacing: 0.01em; }
+.side-main > .side-group:first-child { margin-top: 6px; }
+.side .nav-item { gap: 11px; min-height: 34px; padding: 6px 10px; border-radius: 9px; font-size: 14px; font-weight: 550; white-space: nowrap; }
+.side .nav-item > span:not(.count) { overflow: hidden; text-overflow: ellipsis; }
+.side .nav-item .icon { width: 17px; height: 17px; color: var(--ink-3); }
+.side .nav-item:hover { background: var(--hover); }
+.side .nav-item:hover .icon, .side .nav-item[aria-current="page"] .icon { color: var(--ink); }
+.side .nav-item[aria-current="page"] { background: var(--current); color: var(--ink); }
+.side-foot { display: grid; gap: 1px; padding-top: 8px; border-top: 1px solid var(--line); }
+.side-foot .nav-item .count { margin-left: auto; }
+
+/* A page's menu in the sidebar: the way back, the page's name, then its sections in groups. */
+.side-back { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 4px 10px; border-radius: 9px; color: var(--ink-3); font-size: 13.5px; font-weight: 600; text-decoration: none; }
+.side-back:hover { color: var(--ink); background: var(--hover); }
+.side-tub, .side-title { display: flex; align-items: center; gap: 10px; min-height: 52px; margin: 2px 0 4px; padding: 8px 10px 10px; border-bottom: 1px solid var(--line); }
+.side-title { font-size: 15px; font-weight: 700; }
+.side-title .icon { color: var(--ink-3); }
+.side-tub-mark { display: grid; flex: none; }
+.side-tub-mark .mark { width: 32px; height: 32px; border-radius: 10px; }
+.side-tub-mark .mark > i { width: 17px; height: 17px; }
+.side-tub-text { display: grid; min-width: 0; line-height: 1.25; }
+.side-tub-text b { overflow: hidden; font-size: 15px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.side-tub-state { color: var(--ink-3); font-size: 12.5px; }
+.side-tub-state[data-tone="bad"], .side-tub-state[data-tone="warn"] { color: var(--tone); }
+.side .secnav-item { min-height: 40px; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 10px; padding: 5px 10px; border-radius: 9px; }
+.side .secnav-item .secnav-icon .icon { width: 16px; height: 16px; }
+.side .secnav-title { font-size: 14px; font-weight: 550; }
+.side .secnav-status { font-size: 11.5px; }
+.side .secnav-item.waiting .secnav-status { height: 7px; margin-top: 4px; }
+.side .secnav-group { padding: 12px 10px 3px; }
+.side .secnav-list > .secnav-group:first-child { padding-top: 4px; }
+.secnav-item[data-section="danger"] { margin-top: 10px; }
+.secnav-item[data-section="danger"] .secnav-title { color: color-mix(in oklab, var(--bad) 70%, var(--ink)); }
+.secnav-item[data-section="danger"] .secnav-icon { color: color-mix(in oklab, var(--bad) 80%, var(--ink-3)); }
+
+/* The top bar */
+.top {
+  position: sticky; top: 0; z-index: calc(var(--z-nav) - 1); display: flex; align-items: center; gap: 12px;
+  height: var(--top-h); padding: 0 clamp(12px, 2vw, 24px); border-bottom: 1px solid var(--glass-edge);
+  background: color-mix(in oklab, var(--ground) 70%, transparent);
+  -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
+}
+.crumbs { flex: 1; min-width: 0; }
+.crumbs ol { display: flex; align-items: center; margin: 0; padding: 0; list-style: none; min-width: 0; font-size: 14px; }
+.crumbs li { display: flex; align-items: center; min-width: 0; white-space: nowrap; }
+.crumbs li + li::before { content: "/"; margin: 0 9px; color: var(--ink-3); opacity: 0.7; }
+.crumbs a, .crumbs span { overflow: hidden; color: var(--ink-3); text-decoration: none; text-overflow: ellipsis; }
+.crumbs a:hover { color: var(--ink); }
+.crumbs [aria-current="page"] { color: var(--ink); font-weight: 600; }
+.crumbs .menu { display: inline-flex; }
+.crumb-switch {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 8px; margin: 0 -8px;
+  border: 0; border-radius: 8px; background: none; color: var(--ink); font: 650 14px/1 var(--font-sans); cursor: pointer;
+}
+.crumb-switch:hover, .crumb-switch[aria-expanded="true"] { background: var(--hover); }
+.crumb-switch .icon { color: var(--ink-3); transform: rotate(90deg); }
+.crumbs .menu-list { left: 0; right: auto; min-width: 220px; max-height: min(420px, 70vh); overflow-y: auto; }
+.menu-item.menu-here { color: var(--ink); font-weight: 650; }
+.top-slot { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.top-slot:empty { display: none; }
+.top-state .state { display: inline-flex; align-items: center; gap: 7px; color: var(--tone); font-size: 13.5px; font-weight: 600; white-space: nowrap; }
+.top-state .state-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--tone); }
+.top-actions { display: flex; align-items: center; gap: 6px; }
+.top-actions .btn { min-height: 34px; font-size: 13.5px; }
+.top-actions .menu-list { right: 0; left: auto; }
+.nav-busy { min-height: 30px; margin: 0; }
+
+/* The split button: the next thing to do, and the rest in its menu. */
+.split { display: inline-flex; align-items: stretch; }
+.split > .btn { border-top-right-radius: 0; border-bottom-right-radius: 0; padding-right: 14px; }
+.split > .menu { display: inline-flex; }
+.split .split-more {
+  min-width: 34px; padding: 0 9px; border-top-left-radius: 0; border-bottom-left-radius: 0;
+  border-left: 1px solid oklch(0.16 0.006 22 / 0.22);
+}
+.split .split-more .icon { transform: rotate(90deg); }
+
+/* Danger zone: each thing on its own line, what it loses beside it. */
+.danger-list { display: grid; gap: 0; border: 1px solid color-mix(in oklab, var(--bad) 30%, var(--glass-edge)); border-radius: 16px; }
+.danger-row { display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-wrap: wrap; padding: 18px 20px; }
+.danger-row + .danger-row { border-top: 1px solid var(--line); }
+.danger-row > div:first-child { flex: 1; min-width: 220px; display: grid; gap: 3px; }
+.danger-row p { font-size: 14px; max-width: 60ch; }
+.tag-star .icon { color: var(--warn); }
+
+/* Folded: icons only, each named on hover. */
+@media (min-width: 861px) {
+  body.side-mini { --side-w: var(--side-mini); }
+  body.side-mini .side { padding-inline: 10px; }
+  body.side-mini .side-head { flex-direction: column; gap: 6px; padding: 0; }
+  body.side-mini .side-head .brand { flex: none; justify-content: center; }
+  body.side-mini .brand-mini { display: block; }
+  body.side-mini .brand > span { display: none; }
+  body.side-mini .side-search { justify-content: center; padding: 0; }
+  body.side-mini .side-search > span, body.side-mini .side-search kbd { display: none; }
+  body.side-mini .side-group { height: 1px; margin: 10px 6px; padding: 0; overflow: hidden; background: var(--line); color: transparent; }
+  body.side-mini .side .nav-item { justify-content: center; padding: 6px 0; }
+  body.side-mini .side .nav-item > span:not(.count) { display: none; }
+  body.side-mini .side .nav-item .count { position: absolute; margin: -18px -22px 0 0; min-width: 16px; height: 16px; padding: 0 4px; font-size: 10px; }
+  body.side-mini .side .nav-item { position: relative; }
+  body.side-mini .side-back { justify-content: center; padding: 4px 0; }
+  body.side-mini .side-back > span { display: none; }
+  body.side-mini .side-tub, body.side-mini .side-title { justify-content: center; padding: 8px 0 10px; }
+  body.side-mini .side-tub-text, body.side-mini .side-title { font-size: 0; }
+  body.side-mini .side-tub-text { display: none; }
+  body.side-mini .side .secnav-item { grid-template-columns: 1fr; justify-items: center; min-height: 36px; padding: 6px 0; position: relative; }
+  body.side-mini .side .secnav-text { display: none; }
+  body.side-mini .side .secnav-item .state-dot { position: absolute; top: 6px; right: 8px; }
+  body.side-mini .side .secnav-group { height: 1px; margin: 8px 6px; padding: 0; overflow: hidden; background: var(--line); color: transparent; }
+}
+
+/* Phones and narrow windows: the sidebar is a sheet from the right, opened from the top bar. */
+@media (max-width: 860px) {
+  .frame { margin-left: 0; }
+  .side {
+    inset: 0 0 0 auto; z-index: var(--z-drawer); width: min(320px, 88vw); padding: 10px 12px calc(12px + env(safe-area-inset-bottom));
+    border-right: 0; border-left: 1px solid var(--glass-edge); background: var(--glass-strong);
+    transform: translateX(105%); visibility: hidden; transition: transform 220ms var(--ease), visibility 0s linear 220ms;
+  }
+  body.side-open .side { transform: none; visibility: visible; transition: transform 220ms var(--ease); box-shadow: -24px 0 60px -30px oklch(0 0 0 / 0.9); }
+  .side-scrim { position: fixed; inset: 0; z-index: calc(var(--z-drawer) - 1); background: oklch(0 0 0 / 0.5); }
+  .side-fold { display: none; }
+  .side-close, .top-menu { display: grid; }
+  .side-close { width: 40px; height: 40px; }
+  .top-menu { order: 3; width: 40px; height: 40px; margin-right: -6px; }
+  .side .nav-item, .side .secnav-item { min-height: 44px; }
+  .side-search { min-height: 44px; }
+  .side-search kbd { display: none; }
+  .top { gap: 8px; }
+  .crumbs ol:has(.menu) > li:not(:has(.menu)), .crumbs ol:not(:has(.menu)) > li:not(:last-child) { display: none; }
+  .crumbs li + li::before { display: none; }
+  .top-state { display: none; }
+  .top-open > span { display: none; }
+  .top-actions .btn { min-height: 38px; }
+  main { padding: 18px 14px 80px; }
+}
+@media (max-width: 420px) {
+  .split > .btn > span { display: none; }
+  .split > .btn { padding: 0 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .side, .frame, body.side-open .side { transition: none; }
+}

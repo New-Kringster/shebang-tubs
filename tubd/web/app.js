@@ -229,12 +229,156 @@ function h(tag, props = {}, ...children) {
 }
 
 const main = /** @type {HTMLElement} */ (document.getElementById('main'));
-const topbar = /** @type {HTMLElement} */ (document.querySelector('.nav'));
+
+// ---- The shell: a sidebar and a top bar -------------------------------------------
+// Coolify's layout in tubs' colours. The sidebar lists every page in three
+// groups (a sheet on phones, icons only when folded); on a page of sections
+// (a tub's, Settings) its menu takes the sidebar over, under a way back. The
+// top bar says where you are, and a tub's page puts its actions there.
+
+const side = /** @type {HTMLElement} */ (document.getElementById('side'));
+const sideMain = /** @type {HTMLElement} */ (document.getElementById('side-main'));
+const sidePage = /** @type {HTMLElement} */ (document.getElementById('side-page'));
+const topHead = /** @type {HTMLElement} */ (document.getElementById('top'));
+const crumbsEl = /** @type {HTMLElement} */ (document.getElementById('crumbs'));
+const topSlot = /** @type {HTMLElement} */ (document.getElementById('top-slot'));
+const scrim = /** @type {HTMLElement} */ (document.getElementById('side-scrim'));
+const sideOpen = /** @type {HTMLButtonElement} */ (document.getElementById('side-open'));
+const sideFold = /** @type {HTMLButtonElement} */ (document.getElementById('side-fold'));
+/** The instance's name, first in the breadcrumb. */
+let instName = 'tubs';
+
+/** The sidebar and top bar: hidden on the sign-in and set-up screens. @param {boolean} on */
+function chrome(on) {
+  side.hidden = !on;
+  topHead.hidden = !on;
+  document.body.classList.toggle('bare', !on);
+  if (!on) openSide(false);
+}
+
+/** On a phone the sidebar is a sheet from the right. @param {boolean} on */
+function openSide(on) {
+  if (document.body.classList.contains('side-open') === on) return;
+  document.body.classList.toggle('side-open', on);
+  scrim.hidden = !on;
+  sideOpen.setAttribute('aria-expanded', String(on));
+  if (on) /** @type {HTMLElement | null} */ (side.querySelector('[aria-current="page"]') ?? side.querySelector('a, button'))?.focus({ preventScroll: true });
+}
+sideOpen.addEventListener('click', () => openSide(true));
+document.getElementById('side-close')?.addEventListener('click', () => openSide(false));
+scrim.addEventListener('click', () => openSide(false));
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && document.body.classList.contains('side-open') && !document.querySelector('dialog[open]')) {
+    openSide(false);
+    sideOpen.focus();
+  }
+});
+
+/** Folded, the sidebar shows icons only (wide screens); remembered on this browser. @param {boolean} on */
+function foldSide(on) {
+  document.body.classList.toggle('side-mini', on);
+  sideFold.setAttribute('aria-pressed', String(on));
+  sideFold.setAttribute('aria-label', on ? 'Expand the sidebar' : 'Collapse the sidebar');
+  sideFold.dataset.tip = on ? 'Expand' : 'Collapse';
+  try {
+    localStorage.setItem('tubs.side.mini', on ? '1' : '0');
+  } catch {
+    // private mode: it just isn't remembered
+  }
+}
+sideFold.addEventListener('click', () => foldSide(!document.body.classList.contains('side-mini')));
+foldSide(localStorage.getItem('tubs.side.mini') === '1');
+// Folded, each item's name shows on hover.
+for (const a of side.querySelectorAll('.nav-item, .side-search')) a.setAttribute('data-tip-mini', a.textContent?.replace(/Ctrl K$/, '').trim() ?? '');
+
+/**
+ * A page of sections takes the sidebar over: a way back, the page's own
+ * head (a tub's mark and name), then its menu. Null gives the sidebar back.
+ * @param {HTMLElement | null} nav @param {{ back: [string, string], head?: Node }} [o]
+ */
+function takeSide(nav, o) {
+  if (!nav || !o) {
+    sidePage.hidden = true;
+    sidePage.replaceChildren();
+    sideMain.hidden = false;
+    return;
+  }
+  sidePage.replaceChildren(h('a', { class: 'side-back', href: o.back[0] }, icon('back', 16), h('span', {}, o.back[1])), ...(o.head ? [o.head] : []), nav);
+  sidePage.hidden = false;
+  sideMain.hidden = true;
+}
+
+/** What a page puts in the top bar, beside the breadcrumb: a tub's state and actions. @param {...(Node | null)} nodes */
+function setTop(...nodes) {
+  topSlot.replaceChildren(...nodes.filter((n) => n !== null));
+}
+
+/**
+ * The breadcrumb: the instance, then where you are. On a tub's page its
+ * name opens a list of the other tubs, so moving between them is one step.
+ */
+function placeCrumbs() {
+  const hash = location.hash || '#/';
+  const tub = /^#\/tub\/([^/]+)/.exec(hash);
+  const key = tub ? `tub:${decodeURIComponent(tub[1])}` : hash.startsWith('#/settings') ? 'settings' : '';
+  const section = key && sectionPage?.key === key ? sectionPage.title() : '';
+  /** @type {({ label: string, href?: string } | HTMLElement | null)[]} */
+  const parts = tub
+    ? [{ label: 'Tubs', href: '#/tubs' }, tubSwitch(decodeURIComponent(tub[1])), section ? { label: section } : null]
+    : hash.startsWith('#/settings')
+      ? [{ label: 'Settings', href: '#/settings' }, section ? { label: section } : null]
+      : hash.startsWith('#/core/')
+        ? [{ label: 'Tubs', href: '#/tubs' }, { label: CORE_GROUP }]
+        : hash.startsWith('#/templates')
+          ? [{ label: 'Tubs', href: '#/tubs' }, { label: 'Templates' }]
+          : hash.startsWith('#/tubs')
+            ? [{ label: 'Tubs' }]
+            : hash.startsWith('#/metrics')
+              ? [{ label: 'Monitoring' }]
+              : hash.startsWith('#/welcome')
+                ? [{ label: 'Set up' }]
+                : hash.startsWith('#/approve')
+                  ? [{ label: 'Approve an agent' }]
+                  : [{ label: 'Dashboard' }];
+  const all = [{ label: instName, href: '#/' }, ...parts].filter((x) => x !== null);
+  crumbsEl.replaceChildren(
+    h(
+      'ol',
+      {},
+      ...all.map((c, i) => {
+        const last = i === all.length - 1;
+        if (c instanceof HTMLElement) return h('li', {}, c);
+        const p = /** @type {{ label: string, href?: string }} */ (c);
+        return h('li', { class: i === 0 ? 'crumb-home' : undefined }, p.href && !last ? h('a', { href: p.href }, p.label) : h('span', { 'aria-current': last ? 'page' : undefined }, p.label));
+      }),
+    ),
+  );
+}
+
+/** A tub's name in the breadcrumb, opening a list of every tub. @param {string} name */
+function tubSwitch(name) {
+  const face = h('button', { type: 'button', class: 'crumb-switch', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': `${name}, switch to another tub` }, h('span', {}, name), icon('chevron', 14));
+  return menu(
+    'Switch tub',
+    async () => {
+      /** @type {Tub[]} */
+      const list = (await api('GET', '/v1/tubs').catch(() => [])) ?? [];
+      return list
+        .filter((t) => placeOf(t) !== 'hidden' || t.name === name)
+        .sort((x, y) => x.name.localeCompare(y.name))
+        .map((t) => ({ icon: t.name === name ? 'check' : 'box', label: t.name, href: `#/tub/${encodeURIComponent(t.name)}`, cls: t.name === name ? 'menu-here' : 'menu-same-tab' }));
+    },
+    '',
+    face,
+  );
+}
 
 /** @param {...Node} nodes */
 function render(...nodes) {
   atDoor(false);
   sectionPage = undefined;
+  takeSide(null);
+  setTop();
   main.replaceChildren(...nodes);
 }
 
@@ -328,6 +472,12 @@ const ICONS = {
   resize: ['M21 15v6h-6', 'M21 21l-7-7', 'M3 9V3h6', 'M3 3l7 7'],
   chart: ['M3 3v18h18', 'M7 15l4-4 3 3 6-6'],
   sparkle: ['M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z', 'M19 17l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z'],
+  sidebar: [['r', 3, 3, 18, 18, 2], 'M9 3v18'],
+  menu: ['M4 6h16', 'M4 12h16', 'M4 18h16'],
+  bell: ['M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9', 'M10.3 21a1.94 1.94 0 0 0 3.4 0'],
+  star: ['M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5-4.8-4.6 6.6-.9z'],
+  table: [['r', 3, 4, 18, 16, 2], 'M3 10h18', 'M3 15h18', 'M9 10v10'],
+  rocket: ['M4.5 16.5c-1.5 1.3-2 5-2 5s3.7-.5 5-2c.7-.8.7-2.1-.1-2.9a2.2 2.2 0 0 0-2.9-.1z', 'M12 15l-3-3a22 22 0 0 1 2-3.9A12.9 12.9 0 0 1 22 2c0 2.7-.8 7.5-6 11a22.4 22.4 0 0 1-4 2z', 'M9 12H4s.6-3 2-4c1.6-1.1 5 0 5 0', 'M12 15v5s3-.6 4-2c1.1-1.6 0-5 0-5'],
 };
 
 /** @param {string} name @param {number} [size] @returns {SVGSVGElement} */
@@ -440,7 +590,9 @@ function hideTip() {
 }
 /** @param {Element} el */
 function showTip(el) {
-  const words = el.getAttribute('data-tip');
+  // A folded sidebar names each item on hover, beside it.
+  const beside = !el.hasAttribute('data-tip') && document.body.classList.contains('side-mini') && innerWidth > 860;
+  const words = el.getAttribute('data-tip') ?? (beside ? el.getAttribute('data-tip-mini') : null);
   // An open menu covers its own button's name.
   if (!words || el.getAttribute('aria-expanded') === 'true') return hideTip();
   tipped = el;
@@ -449,18 +601,23 @@ function showTip(el) {
   const r = el.getBoundingClientRect();
   const w = tip.offsetWidth;
   const ht = tip.offsetHeight;
+  if (beside) {
+    tip.style.left = `${r.right + 10}px`;
+    tip.style.top = `${r.top + r.height / 2 - ht / 2}px`;
+    return;
+  }
   tip.style.left = `${Math.max(8, Math.min(r.left + r.width / 2 - w / 2, innerWidth - w - 8))}px`;
   tip.style.top = `${r.top - ht - 8 >= 8 ? r.top - ht - 8 : r.bottom + 8}px`;
 }
 document.addEventListener('pointerover', (e) => {
   if (e.pointerType === 'touch' || !(e.target instanceof Element)) return;
-  const el = e.target.closest('[data-tip]');
+  const el = e.target.closest('[data-tip], [data-tip-mini]');
   if (el && el !== tipped) showTip(el);
   else if (!el && tipped) hideTip();
 });
 document.addEventListener('pointerout', (e) => tipped && !(e.relatedTarget instanceof Node && tipped.contains(e.relatedTarget)) && hideTip());
 document.addEventListener('focusin', (e) => {
-  const el = e.target instanceof Element ? e.target.closest('[data-tip]') : null;
+  const el = e.target instanceof Element ? e.target.closest('[data-tip], [data-tip-mini]') : null;
   if (el?.matches(':focus-visible')) showTip(el);
 });
 document.addEventListener('focusout', () => tipped && hideTip());
@@ -488,16 +645,21 @@ function iconBtn(ic, label, props = {}) {
   return h('button', { type: 'button', 'aria-label': label, 'data-tip': label, ...props, class: `btn btn-icon ${props.class ?? ''}` }, icon(ic));
 }
 
+/** @typedef {{ icon: string, label: string, href?: string, onclick?: () => void, danger?: boolean, disabled?: boolean, cls?: string } | 'sep' | null | undefined | false} MenuItem */
 /**
  * A "more" button that opens a small menu. An item is a link (`href`) or an
- * action (`onclick`); 'sep' draws a line; anything falsy is skipped.
+ * action (`onclick`); 'sep' draws a line; anything falsy is skipped. Items
+ * can come from a function, asked each time the menu opens, and the button
+ * can be one of the caller's own (`face`). A link starting with # stays in
+ * this tab; any other opens a new one.
  * @param {string} label
- * @param {({ icon: string, label: string, href?: string, onclick?: () => void, danger?: boolean, disabled?: boolean, cls?: string } | 'sep' | null | undefined | false)[]} items
+ * @param {MenuItem[] | (() => Promise<MenuItem[]> | MenuItem[])} items
  * @param {string} [cls]
+ * @param {HTMLButtonElement} [face]
  */
-function menu(label, items, cls = 'btn-quiet') {
+function menu(label, items, cls = 'btn-quiet', face) {
   const list = h('div', { class: 'menu-list', role: 'menu', hidden: true });
-  const toggle = iconBtn('more', label, { class: cls, 'aria-haspopup': 'menu', 'aria-expanded': 'false' });
+  const toggle = face ?? iconBtn('more', label, { class: cls, 'aria-haspopup': 'menu', 'aria-expanded': 'false' });
   const el = h('span', { class: 'menu' }, toggle, list);
   const outside = (/** @type {Event} */ e) => {
     if (!(e.target instanceof Node) || !el.contains(e.target)) close();
@@ -515,8 +677,9 @@ function menu(label, items, cls = 'btn-quiet') {
     document.removeEventListener('keydown', esc);
   }
   const entries = () => /** @type {HTMLElement[]} */ ([...list.querySelectorAll('.menu-item:not(:disabled)')]).filter((x) => x.getClientRects().length > 0);
-  toggle.addEventListener('click', (e) => {
+  toggle.addEventListener('click', async (e) => {
     if (!list.hidden) return close();
+    if (typeof items === 'function') fill(await items());
     list.hidden = false;
     el.classList.add('open');
     toggle.setAttribute('aria-expanded', 'true');
@@ -539,17 +702,24 @@ function menu(label, items, cls = 'btn-quiet') {
     toggle.click();
     entries()[0]?.focus();
   });
-  for (const it of items) {
-    if (!it) continue;
-    if (it === 'sep') {
-      list.append(h('hr'));
-    } else if (it.href) {
-      list.append(out(it.href, { class: `menu-item ${it.cls ?? ''}`, role: 'menuitem', onclick: close }, icon(it.icon, 16), h('span', {}, it.label)));
-    } else {
-      const run = it.onclick;
-      list.append(h('button', { type: 'button', class: it.danger ? 'menu-item danger' : 'menu-item', role: 'menuitem', disabled: it.disabled, onclick: () => (close(), run?.()) }, icon(it.icon, 16), h('span', {}, it.label)));
+  /** @param {MenuItem[]} all */
+  function fill(all) {
+    list.replaceChildren();
+    for (const it of all) {
+      if (!it) continue;
+      if (it === 'sep') {
+        list.append(h('hr'));
+      } else if (it.href?.startsWith('#')) {
+        list.append(h('a', { href: it.href, class: `menu-item ${it.cls ?? ''}`, role: 'menuitem', onclick: close }, icon(it.icon, 16), h('span', {}, it.label)));
+      } else if (it.href) {
+        list.append(out(it.href, { class: `menu-item ${it.cls ?? ''}`, role: 'menuitem', onclick: close }, icon(it.icon, 16), h('span', {}, it.label)));
+      } else {
+        const run = it.onclick;
+        list.append(h('button', { type: 'button', class: it.danger ? 'menu-item danger' : 'menu-item', role: 'menuitem', disabled: it.disabled, onclick: () => (close(), run?.()) }, icon(it.icon, 16), h('span', {}, it.label)));
+      }
     }
   }
+  if (typeof items !== 'function') fill(items);
   return el;
 }
 
@@ -588,25 +758,20 @@ function fold(ic, title, open) {
 }
 
 /**
- * A page of sections (a tub's, Settings'): a floating sidebar lists them,
- * each with what it says now, and the stage shows the one chosen, large.
- * Each section keeps its own look (data-section picks its colour and
- * treatment). A hidden section is closed, so it stops polling; showing it
- * opens it, which loads it.
+ * A page of sections (a tub's, Settings'): its menu takes the sidebar over
+ * (takeSide), each section with what it says now, and the stage shows the
+ * one chosen, large. Each section keeps its own look (data-section picks its
+ * colour and treatment). A hidden section is closed, so it stops polling;
+ * showing it opens it, which loads it. On a phone a button above the stage
+ * names the section shown and opens the menu.
  * @param {{ id: string, el: HTMLDetailsElement, group?: string }[]} secs @param {(id: string) => string} hrefOf @param {string} label @param {Record<string, string>} [words]
  */
 function sectioned(secs, hrefOf, label, words = SECTION_WORDS) {
   const nav = h('nav', { class: 'secnav', 'aria-label': label });
-  // On a phone the list folds into one button that names the section shown and opens the rest.
   const here = h('span', { class: 'secnav-here' });
-  const toggle = h('button', { class: 'secnav-toggle', type: 'button', 'aria-expanded': 'false', onclick: () => setOpen(!nav.classList.contains('open')) }, here, icon('chevron', 18));
+  const toggle = h('button', { class: 'secnav-toggle', type: 'button', 'aria-label': `${label}: open the menu`, onclick: () => openSide(true) }, here, icon('chevron', 18));
   const list = h('div', { class: 'secnav-list' });
-  nav.append(toggle, list);
-  /** @param {boolean} on */
-  const setOpen = (on) => {
-    nav.classList.toggle('open', on);
-    toggle.setAttribute('aria-expanded', String(on));
-  };
+  nav.append(list);
   /** @type {Map<string, HTMLAnchorElement>} */
   const items = new Map();
   let shown = '';
@@ -622,7 +787,8 @@ function sectioned(secs, hrefOf, label, words = SECTION_WORDS) {
     const st = h('span', { class: 'secnav-status' });
     const dot = h('span', { class: 'state-dot' });
     const quiet = QUIET_SECTIONS.has(sec.id);
-    const a = h('a', { class: quiet ? 'secnav-item quiet' : 'secnav-item', href: hrefOf(sec.id), dataset: { section: sec.id }, onclick: () => setOpen(false) }, h('span', { class: 'secnav-icon' }, icon(sec.el.dataset.icon ?? 'box', 17)), h('span', { class: 'secnav-text' }, h('span', { class: 'secnav-title' }, sec.el.dataset.title ?? sec.id), st), dot);
+    const title = sec.el.dataset.title ?? sec.id;
+    const a = h('a', { class: quiet ? 'secnav-item quiet' : 'secnav-item', href: hrefOf(sec.id), dataset: { section: sec.id, tipMini: title }, onclick: () => openSide(false) }, h('span', { class: 'secnav-icon' }, icon(sec.el.dataset.icon ?? 'box', 17)), h('span', { class: 'secnav-text' }, h('span', { class: 'secnav-title' }, title), st), dot);
     const sync = () => {
       const said = sec.el.dataset.status;
       setText(st, said ?? '');
@@ -661,12 +827,15 @@ function sectioned(secs, hrefOf, label, words = SECTION_WORDS) {
       else items.get(sec.id)?.removeAttribute('aria-current');
     }
     drawHere();
-    setOpen(false);
+    openSide(false);
     if (focus) /** @type {HTMLElement | null} */ (target.el.querySelector(':scope > summary'))?.focus({ preventScroll: true });
     move(target.el, { opacity: [0, 1], transform: ['translateY(8px)', 'translateY(0)'] }, { duration: 0.24 });
   };
-  return { el: h('div', { class: 'sectioned' }, nav, stage), show, title: () => items.get(shown)?.querySelector('.secnav-title')?.textContent ?? '' };
+  return { el: h('div', { class: 'sectioned' }, toggle, stage), nav, show, title: () => items.get(shown)?.querySelector('.secnav-title')?.textContent ?? '' };
 }
+
+/** The last of a tub's sections, apart from the rest. */
+const DANGER_GROUP = 'Danger zone';
 
 /** Sections with nothing to say in the sidebar: no placeholder waits for their status. */
 const QUIET_SECTIONS = new Set(['logs', 'files', 'console', 'agents', 'key', 'about']);
@@ -705,6 +874,7 @@ const SECTION_WORDS = {
   history: 'Every version of its code. Put an earlier one back; the data stays.',
   snapshots: 'Saved copies of its data, taken before each deploy and on a schedule.',
   files: 'The tub\'s folder. Config files can be edited here.',
+  danger: 'What can\'t be undone. Each says what it takes with it.',
   public: 'Domains of your own and tubs.dev, and the tunnels that carry them.',
   signin: 'How people sign in to the apps you run.',
   github: 'Deploy from a repository, and keep each tub\'s code there.',
@@ -1418,7 +1588,7 @@ function oneWay(card, ways, first) {
  */
 async function showSignIn(setup) {
   stopPolling();
-  topbar.hidden = true;
+  chrome(false);
   const st = setup ?? (await api('GET', '/v1/setup').catch(() => undefined));
   if (st?.embed) sherlockOrigin = st.embed;
   const m = /** @type {Methods} */ (st?.methods ?? { password: true, sherlock: false });
@@ -1546,7 +1716,7 @@ function showRecovery(st) {
 /** @param {boolean} shebang whether this tubd offers Sign in with shebang */
 function showSetup(shebang) {
   stopPolling();
-  topbar.hidden = true;
+  chrome(false);
   const error = h('div');
   const user = h('input', { type: 'text', name: 'username', autocomplete: 'username', required: true, pattern: '[A-Za-z0-9._@\\-]{1,64}' });
   const pass = h('input', { type: 'password', name: 'password', autocomplete: 'new-password', required: true, minLength: 10 });
@@ -1606,6 +1776,8 @@ const bare = (/** @type {string} */ url) => url.replace(/^https?:\/\//, '');
 
 /** Tags that change where a tub is listed. */
 const CORE = 'core';
+/** A starred tub is first on the dashboard. */
+const STAR = 'starred';
 const HIDDEN = 'hidden';
 /** The group every core tub (and tubd's own containers) sits in. */
 const CORE_GROUP = 'tubs core';
@@ -2039,7 +2211,7 @@ async function showTubs() {
 const TUB_SECTION_NAMES = /** @type {[string, string][]} */ ([
   ['glance', 'At a glance'], ['services', 'Services'], ['analytics', 'Analytics'], ['console', 'Console'], ['logs', 'Logs'],
   ['deploys', 'Deploys'], ['env', 'Environment'], ['tasks', 'Tasks'], ['limits', 'Limits'], ['disk', 'Disk'],
-  ['mesh', 'Mesh'], ['history', 'History'], ['snapshots', 'Snapshots'], ['files', 'Files'],
+  ['mesh', 'Mesh'], ['history', 'History'], ['snapshots', 'Snapshots'], ['files', 'Files'], ['metrics', 'Metrics'], ['danger', 'Danger zone'],
 ]);
 /** Settings' sections, in words. */
 const SETTINGS_NAMES = /** @type {[string, string][]} */ ([
@@ -4527,7 +4699,7 @@ async function showOverview() {
   const deploy = btn('upload', 'Deploy', { class: 'btn btn-primary', onclick: () => deployDialog() });
   const place = h('div', { class: 'overview' }, h('div', { class: 'wgrid' }, Array.from({ length: 3 }, () => h('div', { class: 'wcell wcell-skel' }, h('div', { class: 'panel' }, skelRows(3))))));
   render(
-    h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Overview'), sub), h('div', { class: 'row' }, tools, deploy)),
+    h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Dashboard'), sub), h('div', { class: 'row' }, tools, deploy)),
     tubs.attention,
     place,
   );
@@ -4652,31 +4824,43 @@ async function showTub(name, section) {
   const own = await api('GET', `/v1/tubs/${encodeURIComponent(name)}/widgets`).catch(() => ({ widgets: [], pages: [] }));
   const glance = glancePanel(name, own.widgets);
   const pages = own.pages.map((pg) => tubPage(name, pg, own.widgets));
-  const back = h('a', { class: 'back', href: '#/tubs' }, icon('back', 16), 'Tubs');
+  const danger = dangerPanel(name);
+  // Coolify's groups: how it is set up, watching it, getting code in, what runs by itself, the machine it takes, and what can't be undone.
   const page = sectioned(
     [
       { id: 'glance', el: glance.el },
       ...pages,
-      { id: 'services', el: services.el, group: 'Running' },
-      { id: 'console', el: console_.el, group: 'Running' },
-      { id: 'logs', el: logs.el, group: 'Running' },
-      { id: 'metrics', el: metrics.el, group: 'Running' },
-      { id: 'analytics', el: analytics.el, group: 'Running' },
-      { id: 'deploys', el: deploys.el, group: 'Code' },
-      { id: 'history', el: versions.el, group: 'Code' },
-      { id: 'env', el: env.el, group: 'Code' },
-      { id: 'tasks', el: tasks.el, group: 'Code' },
-      { id: 'files', el: files.el, group: 'Code' },
-      { id: 'snapshots', el: snaps.el, group: 'Data' },
-      { id: 'disk', el: disk.el, group: 'Data' },
-      { id: 'limits', el: limits.el, group: 'On this machine' },
-      { id: 'mesh', el: mesh.el, group: 'On this machine' },
+      { id: 'services', el: services.el, group: 'Settings' },
+      { id: 'env', el: env.el, group: 'Settings' },
+      { id: 'disk', el: disk.el, group: 'Settings' },
+      { id: 'logs', el: logs.el, group: 'Observe and troubleshoot' },
+      { id: 'console', el: console_.el, group: 'Observe and troubleshoot' },
+      { id: 'files', el: files.el, group: 'Observe and troubleshoot' },
+      { id: 'metrics', el: metrics.el, group: 'Observe and troubleshoot' },
+      { id: 'analytics', el: analytics.el, group: 'Observe and troubleshoot' },
+      { id: 'deploys', el: deploys.el, group: 'Deploy' },
+      { id: 'history', el: versions.el, group: 'Deploy' },
+      { id: 'tasks', el: tasks.el, group: 'Automation' },
+      { id: 'snapshots', el: snaps.el, group: 'Automation' },
+      { id: 'limits', el: limits.el, group: 'Operations' },
+      { id: 'mesh', el: mesh.el, group: 'Operations' },
+      // Danger zone stands alone at the foot, as in Coolify.
+      { id: 'danger', el: danger.el },
     ],
     (id) => `#/tub/${encodeURIComponent(name)}/${id}`,
-    `${name}'s sections`,
+    `${name}'s menu`,
     { ...SECTION_WORDS, ...Object.fromEntries(own.pages.map((pg) => [`x-${pg.id}`, `A page ${name} made: its own widgets. Customize arranges them.`])) },
   );
-  render(back, head, page.el);
+  // The sidebar's head: the tub's mark and name, and its state in words.
+  const sideMark = h('span', { class: 'side-tub-mark' });
+  const sideState = h('span', { class: 'side-tub-state' });
+  const sideHead = h('div', { class: 'side-tub' }, sideMark, h('div', { class: 'side-tub-text' }, h('b', {}, name), sideState));
+  // The top bar: its state, Open, and the split action button.
+  const topState = h('span', { class: 'top-state' });
+  const acts = h('div', { class: 'top-actions' });
+  render(head, page.el);
+  takeSide(page.nav, { back: ['#/tubs', 'All tubs'], head: sideHead });
+  setTop(topState, acts);
   page.show(section);
   sectionPage = { key: `tub:${name}`, show: page.show, title: page.title };
   pageTitle(`${page.title()} · ${name}`);
@@ -4694,7 +4878,7 @@ async function showTub(name, section) {
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) {
         stopPolling();
-        render(back, h('div', { class: 'panel empty' }, disc('off', 'box', 'big'), h('h2', {}, `No tub named ${name}`)));
+        render(h('div', { class: 'panel empty' }, disc('off', 'box', 'big'), h('h2', {}, `No tub named ${name}`), h('a', { class: 'btn', href: '#/tubs' }, icon('back', 16), 'All tubs')));
         return;
       }
       throw err;
@@ -4718,12 +4902,12 @@ async function showTub(name, section) {
       }
       await refresh().catch(() => undefined);
     };
-    const key = JSON.stringify([st, running, open, tub.authProvider, tub.authClaimable, tub.createdAt, tub.icon, tub.iconUrl, tub.color, hosts.length, offWeb, tunnel?.enabled, tub.tags, tub.group, moving, tub.limits]);
+    const key = JSON.stringify([st, running, open, tub.authProvider, tub.authClaimable, tub.createdAt, tub.icon, tub.iconUrl, tub.color, hosts.length, offWeb, tunnel?.enabled, tub.tags, tub.group, moving, tub.limits, tub.source?.repo]);
     if (key !== drawn) {
       drawn = key;
       head.removeAttribute('aria-busy');
       const place = placeOf(tub);
-      const ownTags = (tub.tags ?? []).filter((x) => x !== CORE && x !== HIDDEN);
+      const ownTags = (tub.tags ?? []).filter((x) => x !== CORE && x !== HIDDEN && x !== STAR);
       renew(head, 
         h('button', { class: 'mark-btn', type: 'button', 'aria-label': 'Change icon', 'data-tip': 'Change icon', onclick: () => iconDialog(tub, refresh) }, tubMark(tub, st, 'big')),
         h(
@@ -4735,6 +4919,7 @@ async function showTub(name, section) {
             { class: 'hero-meta' },
             st.tone === 'busy' ? h('span', { class: 'state', dataset: { tone: 'busy' } }, pending(st.label)) : h('span', { class: 'state', dataset: { tone: st.tone } }, st.label),
             place === 'core' ? h('span', { class: 'tag tag-core' }, icon('layers', 13), 'tubs core') : place === 'hidden' ? h('span', { class: 'tag' }, icon('eye-off', 13), 'Hidden') : null,
+            (tub.tags ?? []).includes(STAR) ? h('span', { class: 'tag tag-star' }, icon('star', 13), 'Starred') : null,
             tub.group ? h('span', { class: 'tag' }, icon('folder', 13), tub.group) : null,
             tub.limits ? hint(h('span', { class: 'tag tag-limit' }, icon('gauge', 13), limitWords(tub.limits)), noteBody('Limits', 'Open Limits below to see what it uses and change them.')) : null,
             ...ownTags.map((x) => h('span', { class: 'tag' }, x)),
@@ -4745,36 +4930,64 @@ async function showTub(name, section) {
             hint(h('span', {}, icon('calendar', 15), `Created ${when(tub.createdAt)}`), noteBody('Created', new Date(tub.createdAt).toLocaleString())),
           ),
         ),
+      );
+      renew(sideMark, tubMark(tub, st, 'mini'));
+      setText(sideState, st.label);
+      sideState.dataset.tone = st.tone;
+      renew(topState, st.tone === 'busy' ? h('span', { class: 'state', dataset: { tone: 'busy' } }, pending(st.label)) : h('span', { class: 'state', dataset: { tone: st.tone } }, h('span', { class: 'state-dot' }), st.label));
+      const still = busy || !!moving;
+      // Coolify's split button: the next thing to do, and the rest in its menu.
+      const redeploy = async () => {
+        try {
+          const r = await api('POST', `/v1/tubs/${encodeURIComponent(name)}/source/check`, { force: true });
+          toast(r.deployed ? `Deployed ${r.sha.slice(0, 7)}` : 'Already up to date');
+        } catch {
+          // the toast says why
+        }
+        await refresh().catch(() => undefined);
+      };
+      const first = frozen
+        ? btn('play', 'Resume', { class: 'btn btn-primary', disabled: still, 'aria-busy': moving?.label === 'Resuming' ? 'true' : undefined, title: 'Carry on where it was', onclick: () => go('resume') })
+        : !running
+          ? btn('play', 'Start', { class: 'btn btn-primary', disabled: still, 'aria-busy': moving?.label === 'Starting' ? 'true' : undefined, onclick: () => go('start') })
+          : tub.source
+            ? btn('rocket', 'Redeploy', { class: 'btn btn-primary', disabled: still, title: `Build ${tub.source.repo} again from GitHub and deploy it`, onclick: redeploy })
+            : btn('refresh', 'Restart', { class: 'btn btn-primary', disabled: still, 'aria-busy': transit.get(name)?.label === 'Restarting' ? 'true' : undefined, onclick: () => restartTub(name, refresh) });
+      const face = h('button', { type: 'button', class: 'btn btn-primary split-more', 'aria-label': 'More actions', 'data-tip': 'More actions', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, icon('chevron', 16));
+      renew(
+        acts,
+        open && running ? out(open, { class: 'btn btn-quiet top-open' }, icon('external', 16), h('span', {}, 'Open')) : null,
         h(
-          'div',
-          { class: 'hero-actions' },
-          open && running ? out(open, { class: 'btn btn-primary' }, icon('external', 16), h('span', {}, 'Open')) : null,
-          frozen
-            ? btn('play', 'Resume', { class: 'btn btn-primary', disabled: busy || !!moving, 'aria-busy': moving?.label === 'Resuming' ? 'true' : undefined, title: 'Carry on where it was', onclick: () => go('resume') })
-            : !running
-              ? btn('play', 'Start', { class: 'btn btn-primary', disabled: busy || !!moving, 'aria-busy': moving?.label === 'Starting' ? 'true' : undefined, onclick: () => go('start') })
-              : btn('stop', 'Stop', { disabled: busy || !!moving, 'aria-busy': moving?.want === 'stopped' ? 'true' : undefined, onclick: () => go('stop') }),
-          // The same power action as its tile shows (Stop); pausing and restarting are in here.
-          menu('More', [
-            running ? { icon: 'pause', label: 'Pause (keeps its memory)', disabled: busy || !!moving, onclick: () => go('pause') } : null,
-            running ? { icon: 'refresh', label: 'Restart', disabled: busy || !!moving, onclick: () => restartTub(name, refresh) } : null,
-            frozen ? { icon: 'stop', label: 'Stop', disabled: busy || !!moving, onclick: () => go('stop') } : null,
-            running && hosts.length && tunnel?.enabled
-              ? offWeb
-                ? { icon: 'globe', label: 'Put back on the web', disabled: busy, onclick: () => web('resume') }
-                : { icon: 'globe', label: 'Take off the web (keeps running)', disabled: busy, onclick: () => web('pause') }
-              : null,
-            { icon: 'tag', label: 'Tags and group…', onclick: () => organizeDialog(tub, refresh) },
-            { icon: 'upload', label: 'Update code', disabled: busy, onclick: () => deployDialog(name) },
-            { icon: 'download', label: 'Export', disabled: busy, onclick: () => exportDialog(name) },
-            { icon: 'image', label: 'Change icon', onclick: () => iconDialog(tub, refresh) },
-            'sep',
-            hosts.length > 1 && tunnel?.enabled ? { icon: 'lock', label: 'Remove every web address', danger: true, disabled: busy, onclick: () => makePrivate(name, refresh) } : null,
-            { icon: 'trash', label: 'Delete', danger: true, disabled: busy, onclick: () => deleteDialog(name) },
-          ]),
+          'span',
+          { class: 'split' },
+          first,
+          menu(
+            'More actions',
+            [
+              { icon: 'upload', label: 'Update code…', disabled: busy, onclick: () => deployDialog(name) },
+              running && tub.source ? { icon: 'refresh', label: 'Restart', disabled: still, onclick: () => restartTub(name, refresh) } : null,
+              running ? { icon: 'pause', label: 'Pause (keeps its memory)', disabled: still, onclick: () => go('pause') } : null,
+              running || frozen ? { icon: 'stop', label: 'Stop', disabled: still, onclick: () => go('stop') } : null,
+              running && hosts.length && tunnel?.enabled
+                ? offWeb
+                  ? { icon: 'globe', label: 'Put back on the web', disabled: busy, onclick: () => web('resume') }
+                  : { icon: 'globe', label: 'Take off the web (keeps running)', disabled: busy, onclick: () => web('pause') }
+                : null,
+              'sep',
+              { icon: 'tag', label: 'Tags and group…', onclick: () => organizeDialog(tub, refresh) },
+              { icon: 'star', label: (tub.tags ?? []).includes(STAR) ? 'Unstar' : 'Star', onclick: () => retag(tub, (tags) => (tags.includes(STAR) ? tags.filter((x) => x !== STAR) : [...tags, STAR]), refresh) },
+              { icon: 'download', label: 'Export', disabled: busy, onclick: () => exportDialog(name) },
+              { icon: 'image', label: 'Change icon', onclick: () => iconDialog(tub, refresh) },
+              'sep',
+              { icon: 'trash', label: 'Delete', danger: true, disabled: busy, onclick: () => deleteDialog(name) },
+            ],
+            '',
+            face,
+          ),
         ),
       );
     }
+    danger.update(tub, hosts.length > 1 && !!tunnel?.enabled, refresh);
     glance.update(tub, refresh);
     services.update(tub, tunnel, refresh);
     versions.update(tub, refresh);
@@ -4795,6 +5008,36 @@ async function showTub(name, section) {
   poll(refresh);
 }
 
+
+/**
+ * Danger zone, the last of a tub's sections: what can't be undone, apart
+ * from everything else, each with what it loses.
+ * @param {string} name
+ */
+function dangerPanel(name) {
+  const f = fold('alert', DANGER_GROUP, false);
+  f.status('Delete, or take it off the web');
+  const body = h('div', { class: 'danger-list' });
+  f.body.append(body);
+  let drawn = '';
+  return {
+    el: /** @type {HTMLDetailsElement} */ (f.el),
+    /** @param {Tub} tub @param {boolean} manyAddresses @param {() => Promise<void>} refresh */
+    update(tub, manyAddresses, refresh) {
+      const busy = !!tub.activity;
+      const key = JSON.stringify([busy, manyAddresses]);
+      if (key === drawn) return;
+      drawn = key;
+      renew(
+        body,
+        manyAddresses
+          ? h('div', { class: 'danger-row' }, h('div', {}, h('h3', {}, 'Remove every web address'), h('p', { class: 'muted' }, `${name} keeps running and answers on your network only. Each address has to be added again to come back.`)), btn('lock', 'Remove addresses', { class: 'btn btn-danger', disabled: busy, onclick: () => makePrivate(name, refresh) }))
+          : null,
+        h('div', { class: 'danger-row' }, h('div', {}, h('h3', {}, `Delete ${name}`), h('p', { class: 'muted' }, 'Its containers, code, data, snapshots and web addresses go. Export it first to keep a copy.')), h('div', { class: 'row' }, btn('download', 'Export', { class: 'btn', disabled: busy, onclick: () => exportDialog(name) }), btn('trash', 'Delete', { class: 'btn btn-danger', disabled: busy, onclick: () => deleteDialog(name) }))),
+      );
+    },
+  };
+}
 
 /**
  * A tub at a glance, the first of its sections: what needs a look (loud),
@@ -8699,6 +8942,7 @@ async function showSettings(open) {
     { ...SECTION_WORDS, services: 'What your shebang account brings: MQTT, TURN, the tubs mesh and tubs.dev, and what it allows.', account: 'Your password for this dashboard, and signing in with shebang.', analytics: 'Who counts visits to your tubs: this machine, shebang, or nobody. Each tub can be left out.', snapshots: 'How many snapshots each tub keeps, how large they may grow, and how often they are taken.', offsite: 'A bucket elsewhere that every snapshot is copied to, encrypted, so losing this machine does not lose your data.', alerts: 'What tubs tells you about, on your phone and at your own webhooks.', phones: 'The phones signed in with the shebang tubs app, which get alerts.', disks: 'Whether each new tub gets a disk of its own, and Docker images nothing uses any more.' },
   );
   render(h('div', { class: 'page-head' }, h('h1', {}, 'Settings')), page.el);
+  takeSide(page.nav, { back: ['#/', 'Dashboard'], head: h('p', { class: 'side-title' }, icon('gear', 18), 'Settings') });
   page.show(settingsSection(open));
   sectionPage = { key: 'settings', show: (id, focus) => page.show(settingsSection(id), focus), title: page.title };
   pageTitle(`${page.title()} · Settings`);
@@ -10971,23 +11215,39 @@ async function finishCloudflare(q) {
 
 /** The address of the page showing, to go back to if leaving it is cancelled. */
 let shownHash = location.hash || '#/';
-const PAGE_TITLES = /** @type {Record<string, string>} */ ({ overview: 'Overview', tubs: 'Tubs', settings: 'Settings' });
-/** The tab's title: where you are, then the instance. @param {string} where */
+const PAGE_TITLES = /** @type {Record<string, string>} */ ({ overview: 'Dashboard', tubs: 'Tubs', settings: 'Settings', metrics: 'Monitoring', templates: 'Templates' });
+/** The tab's title: where you are, then the instance. The breadcrumb follows. @param {string} where */
 function pageTitle(where) {
   document.title = where ? `${where} · shebang! tubs` : 'shebang! tubs';
+  placeCrumbs();
+}
+
+/** Which of the sidebar's items an address is under. @param {string} hash */
+function navKeyOf(hash) {
+  const settings = /^#\/settings(?:\/([a-z]+))?/.exec(hash);
+  if (settings) return settings[1] && side.querySelector(`[data-nav="settings/${settings[1]}"]`) ? `settings/${settings[1]}` : 'settings';
+  if (/^#\/(tubs?|core)\b/.test(hash)) return 'tubs';
+  if (hash.startsWith('#/templates')) return 'templates';
+  if (hash.startsWith('#/metrics')) return 'metrics';
+  return 'overview';
+}
+
+/** Marks the sidebar's item for an address. @param {string} hash */
+function markNav(hash) {
+  const key = navKeyOf(hash);
+  for (const a of document.querySelectorAll('[data-nav]')) {
+    if (/** @type {HTMLElement} */ (a).dataset.nav === key) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  }
 }
 
 function route() {
   const hash = location.hash || '#/';
   const tub = /^#\/tub\/([^/]+)(?:\/([a-z][a-z0-9-]*))?$/.exec(hash);
   const core = /^#\/core\/([^/]+)$/.exec(hash);
-  const section = hash.startsWith('#/settings') ? 'settings' : tub || core || hash.startsWith('#/tubs') || hash.startsWith('#/templates') ? 'tubs' : 'overview';
-  for (const a of document.querySelectorAll('[data-nav]')) {
-    const nav = /** @type {HTMLElement} */ (a).dataset.nav;
-    const on = nav === section;
-    if (on) a.setAttribute('aria-current', 'page');
-    else a.removeAttribute('aria-current');
-  }
+  const section = hash.startsWith('#/settings') ? 'settings' : tub || core || hash.startsWith('#/tubs') ? 'tubs' : hash.startsWith('#/templates') ? 'templates' : hash.startsWith('#/metrics') ? 'metrics' : 'overview';
+  markNav(hash);
+  openSide(false);
   const welcome = /^#\/welcome(?:\/(\d))?$/.exec(hash);
   const settings = /^#\/settings(?:\/([a-z]+))?$/.exec(hash);
   const connect = /^#\/connect\/cloudflare\?(.*)$/.exec(hash);
@@ -11012,11 +11272,7 @@ function route() {
       unsavedWork.clear();
       location.hash = target;
     });
-    for (const a of document.querySelectorAll('[data-nav]')) {
-      const prev = shownHash.startsWith('#/settings') ? 'settings' : /^#\/(tubs?|core|templates)\b/.test(shownHash) ? 'tubs' : 'overview';
-      if (/** @type {HTMLElement} */ (a).dataset.nav === prev) a.setAttribute('aria-current', 'page');
-      else a.removeAttribute('aria-current');
-    }
+    markNav(shownHash);
     return;
   }
   unsavedWork.clear();
@@ -11072,13 +11328,13 @@ async function start() {
     if (setup.needed) return showSetup(setup.shebang);
     const me = await fetch('/v1/session', { credentials: 'same-origin' });
     if (!me.ok) return showSignIn(setup);
-    topbar.hidden = false;
+    chrome(true);
     if (receiptTimer === undefined) {
       await pullReceipts();
       await pullPending();
       pullBusy();
       receiptTimer = window.setInterval(() => {
-        if (!document.hidden && !topbar.hidden) {
+        if (!document.hidden && !side.hidden) {
           pullReceipts();
           pullPending();
           // Every other time: the list of tubs costs more than the activity feed.
@@ -11088,6 +11344,7 @@ async function start() {
     }
     /** @type {Instance} */
     const inst = await api('GET', '/v1/instance');
+    if (inst?.name) instName = inst.name;
     if (inst && !inst.onboarded && !location.hash.startsWith('#/welcome') && !location.hash.startsWith('#/connect/') && !location.hash.startsWith('#/approve')) {
       location.hash = '#/welcome';
       return; // hashchange routes
@@ -11107,7 +11364,7 @@ document.getElementById('signout')?.addEventListener('click', async () => {
   showSignIn();
 });
 window.addEventListener('hashchange', () => {
-  if (!topbar.hidden) {
+  if (!side.hidden) {
     route();
     pullPending();
   }

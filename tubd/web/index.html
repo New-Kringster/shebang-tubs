@@ -10,26 +10,54 @@
     <link rel="stylesheet" href="/style.css" />
     <script type="module" src="/app.js"></script>
   </head>
-  <body>
+  <body class="bare">
     <canvas class="sea" id="sea" aria-hidden="true"></canvas>
-    <nav class="nav" aria-label="Main" hidden>
-      <a class="brand" href="#/" aria-label="shebang tubs, home">
-        <span class="app-name app-shebang">shebang<span class="suffix">!</span></span>
-        <span class="brand-sub">tub<span class="brand-s">s</span></span>
-        <span class="brand-beta">Beta</span>
-      </a>
-      <a class="nav-item" href="#/" data-nav="overview" data-icon="compass"><span>Overview</span></a>
-      <a class="nav-item" href="#/tubs" data-nav="tubs" data-icon="grid"><span>Tubs</span></a>
-      <button type="button" class="nav-item" id="receipts" aria-haspopup="dialog" data-icon="clock"><span>Activity</span><span class="count" id="unseen" hidden>0</span></button>
-      <a class="nav-item" href="#/settings" data-nav="settings" data-icon="gear"><span>Settings</span></a>
-      <span class="nav-spacer"></span>
-      <a class="nav-busy" id="busy" hidden></a>
-      <button type="button" class="nav-item nav-find" id="goto" data-icon="search" aria-keyshortcuts="Control+K" title="Go to (Ctrl+K)"><span>Go to</span><kbd>Ctrl K</kbd></button>
-      <button type="button" class="nav-item" id="signout" data-icon="logout"><span>Sign out</span></button>
-    </nav>
-    <main id="main" tabindex="-1">
-      <p class="loading">Loading</p>
-    </main>
+    <aside class="side" id="side" aria-label="Main" hidden>
+      <div class="side-head">
+        <a class="brand" href="#/" aria-label="shebang tubs, home">
+          <img class="brand-mini" src="/favicon.svg" alt="" width="26" height="26" />
+          <span class="app-name app-shebang">shebang<span class="suffix">!</span></span>
+          <span class="brand-sub">tub<span class="brand-s">s</span></span>
+          <span class="brand-beta">Beta</span>
+        </a>
+        <button type="button" class="side-fold" id="side-fold" data-icon="sidebar" aria-label="Collapse the sidebar" aria-pressed="false"></button>
+        <button type="button" class="side-close" id="side-close" data-icon="x" aria-label="Close the menu"></button>
+      </div>
+      <button type="button" class="side-search nav-find" id="goto" data-icon="search" aria-keyshortcuts="Control+K" title="Search (Ctrl+K)"><span>Search</span><kbd>Ctrl K</kbd></button>
+      <nav class="side-main" id="side-main" aria-label="Pages">
+        <p class="side-group">Workspace</p>
+        <a class="nav-item" href="#/" data-nav="overview" data-icon="compass"><span>Dashboard</span></a>
+        <a class="nav-item" href="#/tubs" data-nav="tubs" data-icon="grid"><span>Tubs</span></a>
+        <a class="nav-item" href="#/metrics" data-nav="metrics" data-icon="chart"><span>Monitoring</span></a>
+        <a class="nav-item" href="#/templates" data-nav="templates" data-icon="box"><span>Templates</span></a>
+        <p class="side-group">Infrastructure</p>
+        <a class="nav-item" href="#/settings/public" data-nav="settings/public" data-icon="globe"><span>Web addresses</span></a>
+        <a class="nav-item" href="#/settings/github" data-nav="settings/github" data-icon="github"><span>GitHub</span></a>
+        <a class="nav-item" href="#/settings/disks" data-nav="settings/disks" data-icon="drive"><span>Disks</span></a>
+        <a class="nav-item" href="#/settings/offsite" data-nav="settings/offsite" data-icon="cloud"><span>Off-site copies</span></a>
+        <p class="side-group">Manage</p>
+        <a class="nav-item" href="#/settings/alerts" data-nav="settings/alerts" data-icon="bell"><span>Alerts</span></a>
+        <a class="nav-item" href="#/settings/agents" data-nav="settings/agents" data-icon="bot"><span>Agents and keys</span></a>
+        <a class="nav-item" href="#/settings" data-nav="settings" data-icon="gear"><span>Settings</span></a>
+      </nav>
+      <div class="side-page" id="side-page" hidden></div>
+      <div class="side-foot">
+        <button type="button" class="nav-item" id="receipts" aria-haspopup="dialog" data-icon="clock"><span>Activity</span><span class="count" id="unseen" hidden>0</span></button>
+        <button type="button" class="nav-item" id="signout" data-icon="logout"><span>Sign out</span></button>
+      </div>
+    </aside>
+    <div class="side-scrim" id="side-scrim" hidden></div>
+    <div class="frame">
+      <header class="top" id="top" hidden>
+        <button type="button" class="top-menu" id="side-open" data-icon="menu" aria-label="Open the menu" aria-controls="side" aria-expanded="false"></button>
+        <nav class="crumbs" id="crumbs" aria-label="Breadcrumb"></nav>
+        <div class="top-slot" id="top-slot"></div>
+        <a class="nav-busy" id="busy" hidden></a>
+      </header>
+      <main id="main" tabindex="-1">
+        <p class="loading">Loading</p>
+      </main>
+    </div>
     <div class="toasts" id="toasts" aria-live="polite"></div>
     <noscript><p class="loading">The dashboard needs JavaScript.</p></noscript>
   </body>
