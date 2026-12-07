@@ -37,7 +37,7 @@ import { aquarium } from './aquarium.js';
  * @typedef {{ id: number, at: string, actor: 'owner' | 'agent' | 'github' | 'tubd', agent?: string, summary: string, tub?: string, ok: boolean, error?: string, ms: number }} Receipt
  * @typedef {{ password: boolean, sherlock: boolean }} Methods
  * @typedef {{ sha: string, short: string, at: string, message: string, by?: string, files: string[], moreFiles?: number, github?: string }} Version
- * @typedef {{ id: string, at: string, reason: string, by?: string, bytes: number, code?: string, note?: string }} Snapshot
+ * @typedef {{ id: string, at: string, reason: string, by?: string, bytes: number, code?: string, note?: string, offsite?: string }} Snapshot
  * @typedef {{ maxCount: number, maxBytes: number, everyHours: number }} Limits
  * @typedef {{ snapshots: Snapshot[], limits: Limits & { own: string[] }, bytes: number, hasData: boolean }} SnapshotList
  * @typedef {{ repo: string, url: string, branch: string, dir: string, sha?: string, checkedAt?: string, error?: string, failed?: { sha: string, error: string, at: string }, htmlUrl: string, webhook: boolean, build?: { pack?: string, port?: number, root?: string, buildCmd?: string, startCmd?: string, dockerfile?: string }, onFailure?: 'keep' | 'revert', autoDeploy?: boolean, pending?: { sha: string, at: string }, skipped?: { sha: string, why: string, at: string } }} TubSource
@@ -313,6 +313,7 @@ const ICONS = {
   server: [['r', 2, 3, 20, 7, 2], ['r', 2, 14, 20, 7, 2], 'M6 6.5h.01', 'M6 17.5h.01'],
   layers: ['M12.8 2.2a2 2 0 0 0-1.6 0L2.6 6.1a1 1 0 0 0 0 1.8l8.6 3.9a2 2 0 0 0 1.6 0l8.6-3.9a1 1 0 0 0 0-1.8z', 'M2 12.5l9.2 4.2a2 2 0 0 0 1.6 0L22 12.5', 'M2 17.5l9.2 4.2a2 2 0 0 0 1.6 0L22 17.5'],
   cloud: ['M17.5 19H9a7 7 0 1 1 6.7-9h1.8a4.5 4.5 0 1 1 0 9z'],
+  phone: ['M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z', 'M12 18h.01'],
   gauge: ['M12 14l4-4', 'M3.3 19a10 10 0 1 1 17.4 0'],
   cpu: [['r', 4, 4, 16, 16, 2], ['r', 9, 9, 6, 6, 1], 'M15 2v2', 'M15 20v2', 'M2 15h2', 'M2 9h2', 'M20 15h2', 'M20 9h2', 'M9 2v2', 'M9 20v2'],
   memory: ['M6 19v-3', 'M10 19v-3', 'M14 19v-3', 'M18 19v-3', 'M8 11V9', 'M16 11V9', 'M12 11V9', 'M2 15h20', 'M2 7a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v1.1a2 2 0 0 0 0 3.84V17a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-5.06a2 2 0 0 0 0-3.84Z'],
@@ -2221,6 +2222,93 @@ function disksCard(open) {
       body,
       h('label', { class: 'relay-extra mesh-switch' }, h('span', {}, h('strong', {}, 'A disk of its own for each new tub'), h('span', { class: 'muted small' }, machineDiskWords(m))), sw),
       h('p', { class: 'muted small' }, 'Tubs that have one keep it either way. Give an existing tub one, or take it back to a folder, on its page under Disk.'),
+      oldImages(),
+    );
+  };
+  draw().catch((err) => swap(body, errorBox(err)));
+  return f.el;
+}
+
+/** Docker images tubd built that nothing uses: old builds, and builds of tubs that are gone. */
+function oldImages() {
+  const out = h('div', { class: 'old-images' });
+  const look = async () => {
+    out.replaceChildren(h('h3', {}, 'Old images'), pending('Looking'));
+    try {
+      /** @type {{ images: { id: string, tags?: string[], bytes: number, created: string, why: string }[], bytes: number }} */
+      const r = await api('GET', '/v1/images');
+      out.replaceChildren(...[
+        h('h3', {}, 'Old images'),
+        h('p', { class: 'muted small' }, r.images.length ? `${r.images.length} image${r.images.length === 1 ? '' : 's'} nothing uses, ${bytes(r.bytes)} in all. Each tub keeps its last few builds for going back quickly; those are not counted here.` : 'None: every image tubd built is in use or kept for going back.'),
+        r.images.length
+          ? h('ul', { class: 'old-image-list' }, ...r.images.slice(0, 8).map((i) => h('li', {}, h('span', { class: 'mono' }, i.tags?.[0] ?? i.id), h('span', { class: 'muted small' }, ` ${i.why} · ${bytes(i.bytes)}`))), r.images.length > 8 ? h('li', { class: 'muted small' }, `and ${r.images.length - 8} more`) : null)
+          : null,
+        r.images.length
+          ? btn('trash', `Remove them (${bytes(r.bytes)})`, {
+              class: 'btn btn-small',
+              onclick: async () => {
+                if (!(await confirmDialog({ title: 'Remove old images?', words: `${r.images.length} image${r.images.length === 1 ? '' : 's'} that no tub uses, ${bytes(r.bytes)}. A tub that needs one again builds or pulls it.`, act: 'Remove them', danger: true, icon: 'trash' }))) return;
+                const slip = printSlip('Clean up old images');
+                try {
+                  /** @type {{ removed: number, bytes: number }} */
+                  const done = await api('POST', '/v1/images/prune', {});
+                  slip.done(true);
+                  toast(`Removed ${done.removed}, ${bytes(done.bytes)} back.`);
+                } catch (err) {
+                  slip.done(false, err instanceof Error ? err.message : String(err));
+                }
+                await look();
+              },
+            })
+          : null,
+      ].filter((x) => x !== null));
+    } catch (err) {
+      out.replaceChildren(h('h3', {}, 'Old images'), errorBox(err));
+    }
+  };
+  out.append(h('h3', {}, 'Old images'), h('p', { class: 'muted small' }, 'Builds nothing uses any more take disk space until removed.'), btn('search', 'Look for them', { class: 'btn btn-small', onclick: () => look() }));
+  return out;
+}
+
+/** Settings: the phones signed in with the shebang tubs app, which get alerts as pushes. @param {boolean} [open] */
+function phonesCard(open) {
+  const f = fold('phone', 'Phones', open);
+  const body = h('div', { class: 'phones' }, skelRows(2));
+  f.body.append(body);
+  const draw = async () => {
+    /** @type {{ id: string, name: string, via?: string, createdAt: string, lastUsedAt?: string }[]} */
+    const list = await api('GET', '/v1/devices');
+    f.status(list.length ? `${list.length} signed in` : 'None', list.length ? 'ok' : 'off');
+    swap(
+      body,
+      h('p', { class: 'muted' }, 'Each gets alerts as notifications, and can do what this dashboard does.'),
+      list.length
+        ? h(
+            'ul',
+            { class: 'phone-list' },
+            ...list.map((d) =>
+              h(
+                'li',
+                {},
+                disc('ok', 'phone', 'tiny'),
+                h('span', { class: 'phone-main' }, h('b', {}, d.name), h('span', { class: 'muted small' }, `Signed in ${ago(d.createdAt)}${d.via ? ` with ${d.via}` : ''}${d.lastUsedAt ? ` · last seen ${ago(d.lastUsedAt)}` : ''}`)),
+                btn('logout', 'Sign out', {
+                  class: 'btn btn-small btn-quiet',
+                  onclick: async () => {
+                    if (!(await confirmDialog({ title: `Sign ${d.name} out?`, words: 'It stops getting alerts and can\'t reach this instance until it signs in again.', act: 'Sign out', danger: true, icon: 'logout' }))) return;
+                    try {
+                      await api('DELETE', `/v1/devices/${encodeURIComponent(d.id)}`);
+                      toast(`${d.name} is signed out.`);
+                    } catch {
+                      // the toast says why
+                    }
+                    await draw();
+                  },
+                }),
+              ),
+            ),
+          )
+        : h('p', { class: 'muted small' }, 'None yet. Install the shebang tubs app and sign in with this instance\'s address.'),
     );
   };
   draw().catch((err) => swap(body, errorBox(err)));
@@ -5835,7 +5923,52 @@ function snapshotsPanel(name) {
   f.el.classList.add('section');
   const head = h('div', { class: 'snap-head' });
   const list = h('ul', { class: 'snaps' });
-  f.body.append(head, list);
+  const offList = h('div', { class: 'off-copies' });
+  const off = h('details', { class: 'paste-fold off-fold', hidden: true }, h('summary', {}, icon('cloud', 15), 'Off-site copies'), offList);
+  f.body.append(head, list, off);
+  // Copies in the bucket that are not here: fetched back, one becomes a snapshot to restore as usual.
+  const loadOff = async () => {
+    offList.replaceChildren(pending('Asking the bucket'));
+    try {
+      /** @type {{ id: string, at: string, bytes: number, encrypted: boolean }[]} */
+      const copies = await api('GET', `/v1/offsite/copies?tub=${encodeURIComponent(name)}`);
+      const here = new Set(shownIds);
+      offList.replaceChildren(
+        h('p', { class: 'muted small' }, copies.length ? 'Each snapshot is copied to the bucket set in Settings. Fetch one to make it a snapshot here again, then restore it.' : 'No copies in the bucket yet.'),
+        ...copies.map((c) =>
+          h(
+            'div',
+            { class: 'off-copy' },
+            h('span', {}, hint(h('span', {}, ago(c.at)), noteBody('Taken', new Date(c.at).toLocaleString())), h('span', { class: 'muted small' }, ` · ${bytes(c.bytes)}${c.encrypted ? ' · encrypted' : ''}`)),
+            here.has(c.id)
+              ? h('span', { class: 'muted small' }, 'Here too')
+              : btn('download', 'Fetch', {
+                  class: 'btn btn-small btn-quiet',
+                  onclick: async () => {
+                    const slip = printSlip(`Fetch a copy of ${name} from off-site`);
+                    try {
+                      await api('POST', `${base}/offsite/${encodeURIComponent(c.id)}/pull`, {});
+                      slip.done(true);
+                      toast('Fetched. It is a snapshot here now: restore it from its menu.');
+                    } catch (err) {
+                      slip.done(false, err instanceof Error ? err.message : String(err));
+                    }
+                    await after();
+                    await loadOff();
+                  },
+                }),
+          ),
+        ),
+      );
+    } catch (err) {
+      offList.replaceChildren(errorBox(err));
+    }
+  };
+  off.addEventListener('toggle', () => off.open && loadOff());
+  /** @type {string[]} */
+  let shownIds = [];
+  // Shown only when copies go off-site.
+  api('GET', '/v1/offsite').then((/** @type {{ endpoint?: string } | null} */ o) => (off.hidden = !o?.endpoint), () => undefined);
   let drawn = '';
   /** @type {Tub | undefined} */
   let tub;
@@ -5864,6 +5997,7 @@ function snapshotsPanel(name) {
       ),
       btn('gear', 'Retention', { class: 'btn btn-small btn-quiet', onclick: () => limitsDialog(name, l, () => ((drawn = ''), load())) }),
     );
+    shownIds = s.snapshots.map((x) => x.id);
     if (!s.snapshots.length) {
       list.replaceChildren(h('li', { class: 'snaps-empty muted' }, s.hasData ? 'No snapshots yet. The first is taken before the next deploy, or now with Take a snapshot.' : 'This tub keeps no data, so there is nothing to snapshot.'));
       return;
@@ -5886,6 +6020,7 @@ function snapshotsPanel(name) {
               `${who.word} · ${bytes(x.bytes)}`,
               x.code ? h('span', {}, ' · code ', hint(h('span', { class: 'mono' }, x.code.slice(0, 7)), noteBody('The code it ran', 'The version of the code the tub ran when this was taken. Restore data and code puts that back too.'))) : null,
               x.note ? h('span', { class: 'snap-note' }, ` · ${x.note}`) : null,
+              x.offsite ? h('span', {}, ' · ', hint(h('span', { class: 'snap-off' }, icon('cloud', 13), 'off-site'), noteBody('Copied off-site', 'A copy is in the bucket set in Settings, so it survives losing this machine.'))) : null,
             ),
           ),
           menu('Snapshot', [
@@ -6319,6 +6454,25 @@ function deploysPanel(name) {
         h('h3', {}, icon('branch', 15), 'Pull-request previews'),
         h('span', { class: 'muted small' }, p.settings.on ? `${p.previews.length} open${p.settings.seed ? ` · filled by ${p.settings.seed.service}` : ''}` : 'Off'),
         h('span', { class: 'row previews-acts' },
+        p.settings.on
+          ? btn('refresh', 'Check now', {
+              class: 'btn btn-small btn-quiet',
+              title: 'Ask GitHub for open pull requests now',
+              onclick: async (/** @type {MouseEvent} */ e) => {
+                const b = /** @type {HTMLButtonElement} */ (e.currentTarget);
+                b.disabled = true;
+                const slip = printSlip(`Update ${name}'s previews`);
+                try {
+                  await api('POST', `${base}/previews/sync`, {});
+                  slip.done(true);
+                } catch (err) {
+                  slip.done(false, err instanceof Error ? err.message : String(err));
+                }
+                drawnPrev = '';
+                await loadPreviews();
+              },
+            })
+          : null,
         p.settings.on ? btn('gear', 'Fill', { class: 'btn btn-small btn-quiet', title: 'How each new preview is filled with data', onclick: () => previewsDialog(name, p.settings, (tub?.services ?? []).map((x) => x.service), async () => ((drawnPrev = ''), await loadPreviews())) }) : null,
         btn(p.settings.on ? 'pause' : 'play', p.settings.on ? 'Turn off' : 'Turn on', {
           class: 'btn btn-small btn-quiet',
@@ -8170,6 +8324,7 @@ async function showSettings(open) {
       { id: 'snapshots', el: asFold(snapshotsCard(false)) },
       { id: 'offsite', el: asFold(offsiteCard(false)) },
       { id: 'alerts', el: asFold(alertsCard(false)) },
+      { id: 'phones', el: asFold(phonesCard(false)) },
       { id: 'disks', el: asFold(disksCard(false)) },
       { id: 'agents', el: asFold(agents.el) },
       { id: 'key', el: asFold(apiKey.el) },
@@ -8177,7 +8332,7 @@ async function showSettings(open) {
     ],
     (id) => `#/settings/${id}`,
     'Settings',
-    { ...SECTION_WORDS, services: 'What your shebang account brings: MQTT, TURN, the tubs mesh and tubs.dev, and what it allows.', account: 'Your password for this dashboard, and signing in with shebang.', analytics: 'Who counts visits to your tubs: this machine, shebang, or nobody. Each tub can be left out.', snapshots: 'How many snapshots each tub keeps, how large they may grow, and how often they are taken.', offsite: 'A bucket elsewhere that every snapshot is copied to, encrypted, so losing this machine does not lose your data.', alerts: 'What tubs tells you about, on your phone and at your own webhooks.' },
+    { ...SECTION_WORDS, services: 'What your shebang account brings: MQTT, TURN, the tubs mesh and tubs.dev, and what it allows.', account: 'Your password for this dashboard, and signing in with shebang.', analytics: 'Who counts visits to your tubs: this machine, shebang, or nobody. Each tub can be left out.', snapshots: 'How many snapshots each tub keeps, how large they may grow, and how often they are taken.', offsite: 'A bucket elsewhere that every snapshot is copied to, encrypted, so losing this machine does not lose your data.', alerts: 'What tubs tells you about, on your phone and at your own webhooks.', phones: 'The phones signed in with the shebang tubs app, which get alerts.', disks: 'Whether each new tub gets a disk of its own, and Docker images nothing uses any more.' },
   );
   render(h('div', { class: 'page-head' }, h('h1', {}, 'Settings')), page.el);
   page.show(settingsSection(open));

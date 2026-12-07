@@ -2362,3 +2362,13 @@ dialog.confirm-dialog { width: min(440px, calc(100vw - 32px)); }
 .build-lede { margin: 0 0 14px; }
 .previews-intro { margin: 0 0 16px; }
 .previews-acts { margin-left: auto; gap: 4px; }
+.off-fold { margin-top: 14px; }
+.off-copies { display: grid; gap: 4px; margin-top: 8px; }
+.off-copy { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid var(--edge); }
+.snap-off { display: inline-flex; align-items: center; gap: 4px; }
+.old-images { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--edge); }
+.old-images h3 { margin: 0 0 6px; font-size: 15px; }
+.old-image-list { list-style: none; padding: 0; margin: 8px 0 12px; display: grid; gap: 4px; font-size: 13.5px; }
+.phone-list { list-style: none; padding: 0; margin: 12px 0 0; display: grid; gap: 4px; }
+.phone-list li { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
+.phone-main { display: grid; gap: 2px; flex: 1; min-width: 0; }

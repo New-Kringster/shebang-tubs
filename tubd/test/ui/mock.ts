@@ -147,7 +147,7 @@ function snapshots(name: string) {
     s('20261123T191200000Z-e5f6', 13 * 3_600_000, 'manual', 'owner', 17_900_000, SHA('7'), 'Before the tag migration'),
     s('20261122T020000000Z-0a1b', 54 * 3_600_000, 'schedule', 'tubd', 16_200_000, SHA('5')),
   ];
-  const mine = name === 'notes' ? list : [];
+  const mine = name === 'notes' ? list.map((x, i) => (i > 0 ? { ...x, offsite: x.at } : x)) : [];
   return { snapshots: mine, limits: { maxCount: 10, maxBytes: 2 * 1024 ** 3, everyHours: 24, own: [] }, bytes: mine.reduce((n, x) => n + x.bytes, 0), hasData: name !== 'chiambucket-archive' };
 }
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
@@ -611,6 +611,18 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         const t = b.templates.find((x) => x.slug === tplOne[1]);
         return t ? json(200, t) : json(404, { error: `no template ${tplOne[1]}` });
       }
+      if (p === '/v1/offsite/copies' && req.method === 'GET') {
+        const mine = snapshots(u.searchParams.get('tub') ?? 'notes').snapshots.slice(1).map((x) => ({ tub: 'notes', id: x.id, key: `tubs/notes/${x.id}.zip.enc`, bytes: x.bytes, at: x.at, encrypted: true }));
+        return json(200, [...mine, { tub: 'notes', id: '20261101T020000000Z-77aa', key: 'tubs/notes/20261101T020000000Z-77aa.zip.enc', bytes: 14_800_000, at: ago(26 * 86_400_000), encrypted: true }]);
+      }
+      if (p === '/v1/devices' && req.method === 'GET') return json(200, mode === 'fresh' ? [] : [
+        { id: 'd1', name: "Braven's iPhone", via: 'shebang', createdAt: ago(9 * 86_400_000), lastUsedAt: ago(20 * 60_000) },
+        { id: 'd2', name: 'Pixel 8', via: 'password', createdAt: ago(40 * 86_400_000), lastUsedAt: ago(12 * 86_400_000) },
+      ]);
+      if (p === '/v1/images' && req.method === 'GET') return json(200, { images: [
+        { id: '3f9a1c2b7d10', bytes: 412_000_000, created: ago(3 * 86_400_000), why: 'an old build of notes' },
+        { id: 'a01e77c45b9f', tags: ['tubs-flashcards-web:latest'], bytes: 288_000_000, created: ago(30 * 86_400_000), why: 'built for a tub that no longer exists' },
+      ], bytes: 700_000_000 });
       if (p === '/v1/offsite' && req.method === 'GET') return json(200, { on: true, endpoint: 'https://4f1c0a.r2.cloudflarestorage.com', region: 'auto', bucket: 'tubs-backups', prefix: 'tubs', accessKeyId: 'a71b3c09e2f44d5e', secretAccessKey: true, encrypted: true, keep: 30, last: { at: new Date(Date.now() - 42 * 60_000).toISOString(), ok: true, tub: 'notes', id: 'x' } });
       if (p === '/v1/icons') return json(200, { library: 'lucide', names: (await readdir(ICONS)).filter((f) => f.endsWith('.svg')).map((f) => f.slice(0, -4)) });
       const ic = /^\/v1\/icons\/([a-z0-9-]+)\.svg$/.exec(p);

@@ -446,6 +446,20 @@ export const SCREENS: Screen[] = [
     await p.locator('dialog details.paste-fold summary').click();
     await p.waitForSelector('dialog .tpl-file');
   } },
+  // Phones signed in with the app.
+  { name: 'settings-phones', hash: '#/settings/phones', ready: '.phone-list' },
+  // Disks, with the old images looked for.
+  { name: 'settings-disks-images', hash: '#/settings/disks', ready: '.old-images .btn', screenOnly: true, then: async (p) => {
+    await p.locator('.old-images .btn').click();
+    await p.waitForSelector('.old-image-list');
+  } },
+  // A tub's snapshots: which are off-site, and the copies in the bucket.
+  { name: 'tub-snapshots-offsite', hash: '#/tub/notes', ready: '.secnav', then: async (p) => {
+    await openSection(p, 'snapshots');
+    await p.waitForSelector('.snap');
+    await p.locator('.off-fold summary').click();
+    await p.waitForSelector('.off-copy');
+  } },
   // The one confirmation dialog, here before removing a webhook.
   { name: 'confirm-dialog', hash: '#/settings/alerts', ready: '.channel', screenOnly: true, then: async (p) => {
     await p.locator('.channel').first().locator('button').last().click();
