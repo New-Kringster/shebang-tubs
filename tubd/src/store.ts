@@ -42,6 +42,10 @@ import type { Templates } from './templates.ts';
 import type { Alerts } from './alerts.ts';
 import { statfs } from 'node:fs/promises';
 import { History, type Version } from './history.ts';
+import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
+import type { AgentKeys } from './agents.ts';
+import { Watcher } from './watch.ts';
 import { dockerBytes, isRange, Metrics, parseDockerStat, RANGES, type Reading, type Series, type TubReading } from './metrics.ts';
 export { dockerBytes };
 import { Snapshots, type Limits, type Snapshot, type SnapshotReason } from './snapshots.ts';
@@ -74,6 +78,8 @@ export interface StoreConfig {
   consent?: ServicesConsent;
   /** The owner's GitHub account, for tubs that follow a repository. */
   github?: GitHub;
+  /** Agent keys: their expiry dates, for expiry.soon. */
+  agents?: Pick<AgentKeys, 'list'>;
   /** Receipts for what tubd does by itself: deploys GitHub set off, scheduled snapshots. */
   activity?: Pick<Activity, 'add'>;
   /** The instance's name (the dashboard's address) and whether the dashboard is open to the internet. */
@@ -483,6 +489,11 @@ export class TubStore {
   /** Usage over time, the machine's and each tub's: opened by init(), sampling once start() is called. */
   metrics?: Metrics;
   private cpuTimes?: { idle: number; total: number };
+  /** Memory, snapshots, tunnels, expiry and disk clean-up, each minute with the health checks. */
+  private watcher?: Watcher;
+  /** docker events, for out-of-memory kills. */
+  private events?: import('node:child_process').ChildProcess;
+  private eventsStopped = false;
 
   constructor(cfg: StoreConfig) {
     this.cfg = cfg;
@@ -2665,6 +2676,81 @@ export class TubStore {
     } catch {
       // statfs unsupported: no disk alerts
     }
+    this.watcher ??= new Watcher({
+      alerts,
+      tubs: async () => {
+        const st = await this.state.read();
+        return Promise.all(Object.entries(st.tubs).filter(([n]) => !this.activity.has(n)).map(async ([name, rec]) => ({
+          name,
+          createdAt: rec.createdAt,
+          hasData: Snapshots.hasData(this.tubDir(name)),
+          everyHours: this.snapshots.limits(name).everyHours,
+          newestSnapshot: (await this.snapshots.list(name))[0]?.at,
+        })));
+      },
+      pressed: (tub, percent, minutes) => this.metrics?.pressed(tub, percent, minutes),
+      latestPressure: (tub) => this.metrics?.series(tub, '5m').memoryPercent.at(-1),
+      tunnels: async () => {
+        const st = await this.cfg.edge?.status();
+        return [...(st?.tunnels ?? []), ...(st?.proxies ?? []).filter((p) => p.connector !== undefined)].map((t) => ({ domain: t.domain, connector: t.connector, status: 'status' in t ? t.status : undefined }));
+      },
+      expiries: async () => {
+        const out: { key: string; what: string; expiresAt: string; fix: string }[] = [];
+        for (const k of this.cfg.agents?.list() ?? []) {
+          if (k.expiresAt) out.push({ key: `agent:${k.id}`, what: `${k.name}'s agent key`, expiresAt: k.expiresAt, fix: `Give it more time (PUT /v1/agents/${k.id}/expiry), or let it sign in again when it stops working.` });
+        }
+        const gh = this.cfg.github?.status();
+        if (gh?.expiresAt) out.push({ key: 'github', what: `The GitHub token (${gh.login ?? 'GitHub'})`, expiresAt: gh.expiresAt, fix: 'Make a new token on GitHub and connect it in Settings > GitHub; tubs that follow GitHub stop updating when it expires.' });
+        return out;
+      },
+      diskUsed: async () => {
+        const fs = await statfs(this.tubsDir).catch(() => undefined);
+        return fs && fs.blocks > 0 ? 100 * (1 - fs.bavail / fs.blocks) : undefined;
+      },
+      prune: () => this.pruneImages(),
+    });
+    await this.watcher.tick();
+  }
+
+  /**
+   * Listens to Docker for containers killed for running out of memory, and
+   * alerts (tub.oom) for this instance's tubs. Started once; docker events
+   * starts again if it stops.
+   */
+  startEvents(): void {
+    if (this.events || !this.cfg.alerts || this.eventsStopped) return;
+    const child = spawn('docker', ['events', '--filter', 'type=container', '--filter', 'event=oom', '--format', '{{json .}}'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    this.events = child;
+    child.on('error', () => undefined);
+    createInterface({ input: child.stdout! }).on('line', (line) => void this.oom(line).catch((e: Error) => console.error(`oom: ${e.message}`)));
+    child.on('close', () => {
+      this.events = undefined;
+      setTimeout(() => this.startEvents(), 10_000).unref();
+    });
+  }
+
+  /** Stops listening (tests; tubd listens until it exits). */
+  stopEvents(): void {
+    this.eventsStopped = true;
+    this.events?.kill();
+  }
+
+  /** One oom event from docker events. */
+  async oom(line: string): Promise<void> {
+    const ev = JSON.parse(line) as { Actor?: { Attributes?: Record<string, string> } };
+    const a = ev.Actor?.Attributes ?? {};
+    const project = a['com.docker.compose.project'] ?? '';
+    if (!project.startsWith(PROJECT_PREFIX)) return;
+    const tub = project.slice(PROJECT_PREFIX.length);
+    const rec = (await this.state.read()).tubs[tub];
+    if (!rec) return;
+    const service = a['com.docker.compose.service'] ?? a.name ?? 'a container';
+    const cap = rec.limits?.mode === 'capped' && rec.limits.memory ? ` Its limit is ${Math.round(rec.limits.memory / 1024 ** 2)} MiB for the whole tub.` : '';
+    await this.cfg.alerts?.emit('tub.oom', {
+      tub, key: `tub.oom:${tub}:${service}`,
+      title: `${tub}: ${service} ran out of memory and was killed`,
+      detail: `${cap ? cap.trim() + ' ' : ''}Its memory over time: GET /v1/tubs/${tub}/metrics?range=1h. Give it more (PUT /v1/tubs/${tub}/limits) or find what grows.`,
+    });
   }
 
   // --- templates ---------------------------------------------------------------

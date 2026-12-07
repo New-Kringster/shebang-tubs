@@ -161,11 +161,11 @@ export const instanceActions: Action[] = [
     id: 'agents.approve', method: 'POST', path: '/v1/agent-login/approve', group: 'agents',
     title: 'Approve an agent', done: 'Approved agent {name}',
     doc: 'Gives the agent showing that code its key. While agents are scoped, groups and secrets say what it may do (default: everything but other agents, secrets included).',
-    input: { code: s.str('the code the agent shows'), name: s.opt(s.str('a name for it')), groups: s.opt(s.strs(`groups: ${GRANTABLE.join(', ')}`)), secrets: s.opt(s.bool('may see secrets')) },
+    input: { code: s.str('the code the agent shows'), name: s.opt(s.str('a name for it')), groups: s.opt(s.strs(`groups: ${GRANTABLE.join(', ')}`)), secrets: s.opt(s.bool('may see secrets')), expiresInDays: s.opt(s.int('the key stops working after this many days, 1 to 365; default never')) },
     run: (i, _c, d) => {
       if (!i.code) throw new TubError(400, 'code is required: the code the agent shows');
       const grant = i.groups !== undefined || i.secrets !== undefined ? readGrant(i.groups ?? DEFAULT_GRANT.groups, i.secrets) : d.settings?.accessChosen ? DEFAULT_GRANT : undefined;
-      return need(d.agents, NO_AGENTS).approve(i.code, i.name || undefined, grant);
+      return need(d.agents, NO_AGENTS).approve(i.code, i.name || undefined, grant, i.expiresInDays);
     },
   }),
   action({
@@ -190,6 +190,13 @@ export const instanceActions: Action[] = [
     doc: `What the agent may do while agents are scoped: groups (${GRANTABLE.join(', ')}) and secrets. Answers any request it had waiting.`,
     input: { id: s.str('the agent'), groups: s.strs('its groups'), secrets: s.opt(s.bool('may see secrets')) },
     run: (i, _c, d) => grants(d).setGrant(i.id, readGrant(i.groups, i.secrets)),
+  }),
+  action({
+    id: 'agents.expiry', method: 'PUT', path: '/v1/agents/:id/expiry', group: 'agents',
+    title: 'Change when an agent\'s key expires', done: 'Changed when an agent\'s key expires',
+    doc: 'days: the key stops working that many days from now (1 to 365); leave it out for never. tubd alerts (expiry.soon) a few days before.',
+    input: { id: s.str('the agent'), days: s.opt(s.int('1 to 365; leave out for never')) },
+    run: (i, _c, d) => grants(d).setExpiry(i.id, i.days ?? null),
   }),
   action({
     id: 'agents.request.answer', method: 'POST', path: '/v1/agents/:id/request', group: 'agents',
@@ -765,9 +772,20 @@ export const instanceActions: Action[] = [
   action({
     id: 'alerts.set', method: 'PUT', path: '/v1/alerts', group: 'settings',
     title: 'Change alerts', done: 'Changed alerts',
-    doc: 'events: {<event>: true|false} turns events on or off (deploy.done is off by default). quietMinutes: how long before an alert that keeps happening is sent again (default 60). diskPercent: disk.full above this (default 90).',
-    input: { events: s.opt(s.obj('{<event>: true|false}')), quietMinutes: s.opt(s.int('minutes', { min: 1, max: 10080 })), diskPercent: s.opt(s.int('percent', { min: 50, max: 99 })) },
-    run: (i, _c, d) => alertsOf(d).set({ ...(i.events ? { events: i.events as Record<string, boolean> } : {}), ...(i.quietMinutes ? { quietMinutes: i.quietMinutes } : {}), ...(i.diskPercent ? { diskPercent: i.diskPercent } : {}) }),
+    doc: 'events: {<event>: true|false} turns events on or off (deploy.done and images.pruned are off by default). quietMinutes: how long before an alert that keeps happening is sent again (default 60). diskPercent: disk.full above this (default 90). memoryPercent and memoryMinutes: tub.memory when a tub stays at that share of its memory limit that long (default 90 % for 5 minutes). pruneAbovePercent: above this share of the disk used, old images are removed by themselves (default 85; 0 never). expiryDays: expiry.soon this many days before (default 7).',
+    input: {
+      events: s.opt(s.obj('{<event>: true|false}')),
+      quietMinutes: s.opt(s.int('minutes', { min: 1, max: 10080 })),
+      diskPercent: s.opt(s.int('percent', { min: 50, max: 99 })),
+      memoryPercent: s.opt(s.int('percent of the tub\'s memory limit', { min: 50, max: 100 })),
+      memoryMinutes: s.opt(s.int('minutes', { min: 1, max: 60 })),
+      pruneAbovePercent: s.opt(s.int('percent of the disk; 0 never', { min: 0, max: 99 })),
+      expiryDays: s.opt(s.int('days', { min: 1, max: 60 })),
+    },
+    run: (i, _c, d) => {
+      const { events, ...numbers } = i;
+      return alertsOf(d).set({ ...(events ? { events: events as Record<string, boolean> } : {}), ...numbers });
+    },
   }),
   action({
     id: 'alerts.channel.add', method: 'POST', path: '/v1/alerts/channels', group: 'settings',
@@ -799,8 +817,8 @@ type C = Parameters<Action['run']>[1];
 /** Agent keys with grants (every real instance; older test stand-ins lack them). */
 function grants(d: D) {
   const a = need(d.agents, NO_AGENTS);
-  if (!a.setGrant || !a.ask || !a.answer) throw new TubError(501, NO_AGENTS);
-  return { setGrant: a.setGrant.bind(a), ask: a.ask.bind(a), answer: a.answer.bind(a) };
+  if (!a.setGrant || !a.ask || !a.answer || !a.setExpiry) throw new TubError(501, NO_AGENTS);
+  return { setGrant: a.setGrant.bind(a), ask: a.ask.bind(a), answer: a.answer.bind(a), setExpiry: a.setExpiry.bind(a) };
 }
 
 function dashOf(d: D) {

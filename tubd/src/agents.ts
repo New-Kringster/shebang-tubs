@@ -23,6 +23,8 @@ export interface AgentKey {
   grant?: Grant;
   /** More it asked for, waiting for the owner. */
   asked?: GrantRequest;
+  /** When the key stops working; unset: never. tubd alerts (expiry.soon) a few days before. */
+  expiresAt?: string;
 }
 
 /** An agent asking for more than it was given. */
@@ -106,6 +108,7 @@ export class AgentKeys {
     const k = this.keys.find((x) => equal(Buffer.from(x.hash, 'hex'), h));
     if (!k) return undefined;
     const now = Date.now();
+    if (k.expiresAt && Date.parse(k.expiresAt) <= now) return undefined;
     if (!k.lastUsedAt || now - Date.parse(k.lastUsedAt) > TOUCH_MS) {
       k.lastUsedAt = new Date(now).toISOString();
       void this.save().catch(() => undefined);
@@ -134,6 +137,17 @@ export class AgentKeys {
     return pub;
   }
 
+  /** Sets when a key stops working, in days from now; null: never. */
+  async setExpiry(id: string, days: number | null): Promise<AgentKey> {
+    const k = this.keys.find((x) => x.id === id);
+    if (!k) throw new TubError(404, `no agent key ${id}`);
+    if (days === null) delete k.expiresAt;
+    else k.expiresAt = expiryIn(days);
+    await this.save();
+    const { hash: _h, ...pub } = k;
+    return pub;
+  }
+
   /** An agent asking for more; a newer request replaces an older one. */
   async ask(id: string, req: Omit<GrantRequest, 'at'>): Promise<GrantRequest> {
     const k = this.keys.find((x) => x.id === id);
@@ -157,10 +171,10 @@ export class AgentKeys {
     return pub;
   }
 
-  private async mint(name: string, grant?: Grant): Promise<{ key: string; id: string }> {
+  private async mint(name: string, grant?: Grant, expiresAt?: string): Promise<{ key: string; id: string }> {
     const key = `tubs_${randomBytes(32).toString('base64url')}`;
     const id = randomBytes(4).toString('hex');
-    this.keys.push({ id, name, prefix: key.slice(0, 10), createdAt: new Date().toISOString(), hash: sha256(key).toString('hex'), ...(grant ? { grant } : {}) });
+    this.keys.push({ id, name, prefix: key.slice(0, 10), createdAt: new Date().toISOString(), hash: sha256(key).toString('hex'), ...(grant ? { grant } : {}), ...(expiresAt ? { expiresAt } : {}) });
     await this.save();
     return { key, id };
   }
@@ -236,10 +250,10 @@ export class AgentKeys {
   }
 
   /** The owner approves: the agent's next poll collects its key. `name` renames the agent. */
-  async approve(userCode: string, name?: string, grant?: Grant): Promise<AgentKey> {
+  async approve(userCode: string, name?: string, grant?: Grant, expiresInDays?: number): Promise<AgentKey> {
     const d = this.find(userCode);
     if (name?.trim()) d.name = name.trim().slice(0, 80);
-    const { key, id } = await this.mint(d.name, grant);
+    const { key, id } = await this.mint(d.name, grant, expiresInDays === undefined ? undefined : expiryIn(expiresInDays));
     d.state = 'approved';
     d.key = key;
     d.keyId = id;
@@ -270,4 +284,10 @@ function sha256(s: string): Buffer {
 
 function equal(a: Buffer, b: Buffer): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/** A key's expiry, days from now (1 to 365). */
+function expiryIn(days: number): string {
+  if (!Number.isInteger(days) || days < 1 || days > 365) throw new TubError(400, 'days is 1 to 365 (or leave it out for never)');
+  return new Date(Date.now() + days * 86_400_000).toISOString();
 }
