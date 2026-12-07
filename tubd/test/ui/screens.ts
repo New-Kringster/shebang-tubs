@@ -515,6 +515,38 @@ export const SCREENS: Screen[] = [
   { name: 'settings', hash: '#/settings', ready: 'details.fold' },
   { name: 'settings-web', hash: '#/settings/public', ready: '.tunnel-row:not(.loading-row)' },
   { name: 'settings-web-connecting', mode: 'connecting', hash: '#/settings/public', ready: '.skeleton:not(.loading-row)' },
+  { name: 'settings-web-proxy-error', mode: 'proxy-error', hash: '#/settings/public', ready: '.proxy-logo' },
+  {
+    name: 'settings-web-proxy-add',
+    hash: '#/settings/public',
+    ready: '.proxy-logo',
+    then: async (p) => {
+      await p.locator('.prov', { hasText: 'Reverse proxies' }).getByRole('button', { name: 'Add another domain' }).click();
+      await p.locator('.kind', { hasText: 'Caddy' }).first().click();
+      await p.locator('.prov', { hasText: 'Reverse proxies' }).locator('.tunnel-add form').scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    name: 'settings-web-proxy-check',
+    hash: '#/settings/public',
+    ready: '.proxy-logo',
+    then: async (p) => {
+      await p.getByRole('button', { name: 'Check its addresses' }).first().click();
+      await p.waitForSelector('.proxy-checks');
+      await p.locator('.proxy-checks').first().scrollIntoViewIfNeeded();
+    },
+  },
+  {
+    name: 'settings-web-proxy-config',
+    hash: '#/settings/public',
+    ready: '.proxy-logo',
+    then: async (p) => {
+      const row = p.locator('.tunnel-row', { hasText: 'home.lan.example' });
+      await row.locator('summary').click();
+      await row.getByRole('button', { name: 'See the configuration' }).click();
+      await p.waitForSelector('dialog[open] .code-block');
+    },
+  },
   { name: 'settings-web-private', mode: 'dash-private', hash: '#/settings/public', ready: '.dash-row' },
   { name: 'settings-web-taken', mode: 'dash-taken', hash: '#/settings/public', ready: '.dash-taken' },
   {
@@ -545,6 +577,17 @@ export const SCREENS: Screen[] = [
     },
   },
   { name: 'settings-agents', hash: '#/settings/agents', ready: '.agent-list .agent-row' },
+  { name: 'settings-agents-ask', mode: 'agent-ask', hash: '#/settings/agents', ready: '.agent-list .agent-row.waiting' },
+  { name: 'settings-agents-full', mode: 'access-full', hash: '#/settings/agents', ready: '.agent-list .agent-row' },
+  {
+    name: 'settings-agents-change',
+    hash: '#/settings/agents',
+    ready: '.agent-list .agent-row',
+    then: async (p) => {
+      await p.locator('.agent-row', { hasText: 'claude@braven-agents' }).getByRole('button', { name: 'Change' }).click();
+      await p.waitForSelector('dialog[open] .grant-picker');
+    },
+  },
   { name: 'agent-approve', mode: 'agent-wait', hash: '#/approve/KTRW-7XQM', ready: '.approve-card .device-code' },
   { name: 'agent-approve-expired', hash: '#/approve/ABCD-EFGH', ready: '.approve-card' },
   { name: 'agent-waiting-bar', mode: 'agent-wait', hash: '#/', ready: '.agent-bar:not([hidden])' },

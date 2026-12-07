@@ -19,7 +19,8 @@ import { aquarium } from './aquarium.js';
  * @typedef {{ id: 'sherlock' | 'clerk' | 'custom', enabled: boolean, blocked?: boolean, detail?: string, shared?: boolean, env: string[], guide: string }} Provider
  * @typedef {{ default: string, providers: Provider[], usedBy: Record<string, string[] | undefined> }} Providers
  * @typedef {{ connected: boolean, url: string, email?: string, tier?: string, access?: 'public' | 'beta', services: { id: 'mqtt' | 'turn', env: string[], guide: string }[], appEnv: string[] }} ShebangServicesStatus
- * @typedef {{ enabled: boolean, connect: boolean, via?: 'login' | 'sign-in' | 'token', login?: { state: 'waiting' | 'setting-up' | 'failed', url?: string, error?: string }, zones?: string[], domain?: string, tunnelName?: string, status?: string, connections?: number, edges?: { colo: string, since?: string }[], connector?: string, error?: string, tunnels?: TunnelOne[], dashboard?: string, dashboardAddress?: DashAddr, relay?: Relay }} Tunnel
+ * @typedef {{ domain: string, kind: 'direct' | 'npm' | 'caddy' | 'traefik', reach: 'network' | 'host', host?: string, container?: string, email?: string, url?: string, user?: string, password?: true, ssl?: boolean, server?: string, entryPoint?: string, certResolver?: string, manual?: boolean, appliedAt?: string, error?: string, connector?: string }} Proxy
+ * @typedef {{ enabled: boolean, connect: boolean, proxies?: Proxy[], via?: 'login' | 'sign-in' | 'token', login?: { state: 'waiting' | 'setting-up' | 'failed', url?: string, error?: string }, zones?: string[], domain?: string, tunnelName?: string, status?: string, connections?: number, edges?: { colo: string, since?: string }[], connector?: string, error?: string, tunnels?: TunnelOne[], dashboard?: string, dashboardAddress?: DashAddr, relay?: Relay }} Tunnel
  * @typedef {{ domain: string, name: string, connected: boolean, agreed: boolean, account: boolean, beta?: boolean, mobile?: boolean }} Relay
  * @typedef {{ name: string, host?: string, also?: string, public: boolean, state: 'reserved' | 'taken' | 'waiting' | 'unavailable', error?: string }} DashAddr
  * @typedef {{ groups: string[], secrets: boolean }} Grant
@@ -4921,7 +4922,8 @@ function servicesPanel(name) {
         'aria-label': `Web address for ${p.service}`,
       });
       const submit = btn('check', first ? 'Put online' : 'Add', { class: 'btn btn-primary btn-small', type: 'submit', disabled: busy });
-      const domains = tunnel.tunnels?.map((x) => x.domain) ?? [tunnel.domain ?? ''];
+      const domains = [...(tunnel.tunnels?.map((x) => x.domain) ?? []), ...(tunnel.proxies?.map((x) => x.domain) ?? [])];
+      if (!domains.length) domains.push(tunnel.domain ?? '');
       const domainPick = h('select', { class: 'domain-pick', 'aria-label': 'Domain' }, domains.map((d) => h('option', { value: d }, d)));
       const cancel = iconBtn('x', 'Cancel', { class: 'btn-quiet btn-small' });
       const form = h(
@@ -7155,11 +7157,11 @@ function tunnelCard(open) {
     const t = await api('GET', '/v1/tunnel');
     if (!t) return;
     s.body.replaceChildren(...webAddresses(t, draw).filter((x) => x !== null));
-    stepDone((t.tunnels ?? []).some((x) => x.via !== 'relay'));
+    stepDone((t.tunnels ?? []).some((x) => x.via !== 'relay') || (t.proxies ?? []).length > 0);
     // Connect Cloudflare finishes on its own once the owner authorizes: keep looking.
     const busy = t.login?.state === 'waiting' || t.login?.state === 'setting-up';
-    const n = t.tunnels?.length ?? 0;
-    const sick = (t.tunnels ?? []).some((x) => x.error || x.status !== 'healthy');
+    const n = (t.tunnels?.length ?? 0) + (t.proxies?.length ?? 0);
+    const sick = (t.tunnels ?? []).some((x) => x.error || x.status !== 'healthy') || (t.proxies ?? []).some((x) => x.error);
     if (busy) s.status('Connecting', 'warn');
     else if (t.zones) s.status('Pick a domain', 'warn');
     else if (n) s.status(n === 1 ? (t.domain ?? 'On') : `${t.domain} and ${n - 1} more`, sick ? 'warn' : 'ok');
@@ -7667,10 +7669,286 @@ function webAddresses(t, redraw) {
     cloudflare,
     relaySection(t, redraw, isMain),
     mobileConnect(t.relay),
-    // Nothing that can't be used yet: a proxy of your own just points at a tub's port.
-    h('p', { class: 'muted small prov-own' }, icon('info', 14), 'Using a proxy of your own instead? Point it at a tub\'s port on your network. tubd won\'t set it up for you.'),
+    proxySection(t, redraw),
     reachedRows(t, redraw),
   ];
+}
+
+const PROXY_NAMES = { direct: 'This machine', npm: 'Nginx Proxy Manager', caddy: 'Caddy', traefik: 'Traefik' };
+const PROXY_LOGOS = { direct: 'caddy', npm: 'nginxproxymanager', caddy: 'caddy', traefik: 'traefikproxy' };
+const PROXY_WORDS = {
+  direct: 'tubd runs Caddy on this machine\'s ports 80 and 443, with certificates from Let\'s Encrypt. For a machine the internet reaches directly.',
+  npm: 'Your Nginx Proxy Manager: tubd adds a proxy host for each address and asks it for a certificate.',
+  caddy: 'Your Caddy: tubd adds its routes through the admin API, ahead of your own sites.',
+  traefik: 'Your Traefik: tubd writes a file its file provider watches, a router and service per address.',
+};
+
+/**
+ * Domains that come in through a reverse proxy instead of a tunnel: tubd's
+ * own Caddy, or one the owner already runs. Settings > Web addresses.
+ * @param {Tunnel} t @param {() => Promise<void>} redraw
+ */
+function proxySection(t, redraw) {
+  const proxies = t.proxies ?? [];
+  const adding = h('div', { class: 'tunnel-add', hidden: true });
+  const addBtn = btn('plus', proxies.length ? 'Add another domain' : 'Use a reverse proxy', {
+    class: 'btn btn-small btn-quiet',
+    onclick: () => {
+      adding.replaceChildren(proxyForm(undefined, async () => redraw(), () => {
+        adding.hidden = true;
+        addBtn.hidden = false;
+      }));
+      adding.hidden = false;
+      addBtn.hidden = true;
+    },
+  });
+  return h(
+    'section',
+    { class: 'prov prov-proxies' },
+    providerHead('custom', 'Reverse proxies', hint(h('span', { class: 'tag' }, 'Your DNS'), noteBody('Without Cloudflare', 'For a domain whose DNS you manage yourself: point it, or *.yourdomain, at the proxy. tubd then gives the proxy a route for each address you add, and takes it away again, without touching anything else it serves.'))),
+    proxies.length ? null : h('p', { class: 'muted small' }, 'Already running Nginx Proxy Manager, Caddy or Traefik, or does this machine have ports 80 and 443 open? Tubs can get addresses through that instead.'),
+    ...proxies.map((p) => proxyRow(p, redraw)),
+    h('div', { class: 'row' }, addBtn),
+    adding,
+  );
+}
+
+/** One proxy domain: how it is doing, and what can be done with it. @param {Proxy} p @param {() => Promise<void>} redraw */
+function proxyRow(p, redraw) {
+  const tone = p.error ? 'bad' : p.kind === 'direct' && p.connector !== 'running' ? 'warn' : 'ok';
+  const word = p.error ? 'Not applied' : p.manual ? 'You set it up' : p.kind === 'direct' ? (p.connector === 'running' ? 'Online' : `Caddy ${p.connector ?? 'missing'}`) : p.appliedAt ? `Updated ${ago(p.appliedAt)}` : 'Ready';
+  const results = h('div');
+  const check = async () => {
+    results.replaceChildren(h('p', { class: 'muted small' }, 'Checking each address from here…'));
+    try {
+      /** @type {{ error?: string, addresses: { tub: string, hostname: string, dns?: string[], status?: number, problem?: string }[] }} */
+      const r = await api('POST', `/v1/proxies/${encodeURIComponent(p.domain)}/check`);
+      results.replaceChildren(
+        ...(r.error ? [h('p', { class: 'error small' }, r.error)] : []),
+        r.addresses.length
+          ? h('ul', { class: 'proxy-checks' }, ...r.addresses.map((a) => h('li', { dataset: { tone: a.problem ? 'warn' : 'ok' } }, h('span', { class: 'dot' }), h('strong', {}, a.hostname), ' ', h('span', { class: 'muted small' }, a.problem ?? `answers ${a.status}${a.dns ? ` · ${a.dns.join(', ')}` : ''}`))))
+          : h('p', { class: 'muted small' }, `No tub has an address on ${p.domain} yet.`),
+      );
+    } catch (err) {
+      results.replaceChildren(errorBox(err));
+    }
+  };
+  const off = () =>
+    dialog((close) => {
+      const error = h('div');
+      const go = h('button', {
+        class: 'btn btn-primary', type: 'button',
+        onclick: async () => {
+          go.disabled = true;
+          try {
+            await api('DELETE', `/v1/proxies/${encodeURIComponent(p.domain)}`);
+            close();
+            await redraw();
+          } catch (err) {
+            error.replaceChildren(errorBox(err));
+            go.disabled = false;
+          }
+        },
+      }, 'Disconnect');
+      return [
+        dlgTitle('globe', `Disconnect ${p.domain}`, 'bad'),
+        h('p', { class: 'lead' }, `Every address on ${p.domain} goes down. ${p.manual ? 'Take its routes out of your proxy yourself.' : p.kind === 'direct' ? 'tubd\'s Caddy stops when no domain uses it.' : `tubd takes its routes out of ${PROXY_NAMES[p.kind]} and leaves the rest as it was.`} Tubs keep running on your network.`),
+        error,
+        h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), go),
+      ];
+    });
+  const change = () =>
+    dialog((close) => [
+      dlgTitle('pencil', `How ${p.domain} comes in`),
+      proxyForm(p, async () => {
+        close();
+        await redraw();
+      }, close),
+    ]);
+  return h(
+    'div',
+    { class: 'tunnel-row' },
+    h(
+      'div',
+      { class: 'tunnel' },
+      h('img', { class: 'proxy-logo', src: `/brands/${PROXY_LOGOS[p.kind]}.svg`, alt: '', width: 28, height: 28 }),
+      h(
+        'div',
+        { class: 'tunnel-main' },
+        h('div', { class: 'tunnel-domain' }, p.domain),
+        h('div', { class: 'tunnel-state', dataset: { tone } }, h('span', { class: 'dot' }), word, h('span', { class: 'muted' }, ` · ${PROXY_NAMES[p.kind]}`)),
+      ),
+      iconBtn('refresh', 'Check its addresses', { class: 'btn-quiet', onclick: () => void check() }),
+    ),
+    ...(p.error ? [h('p', { class: 'muted small' }, p.error)] : []),
+    results,
+    h(
+      'details',
+      { class: 'alt' },
+      h('summary', {}, 'Details'),
+      h(
+        'dl',
+        { class: 'kv' },
+        h('dt', {}, 'Reaches tubs'),
+        h('dd', {}, p.reach === 'network' ? (p.kind === 'direct' ? 'On this machine' : `Over Docker, as container ${p.container}`) : `Through ports on ${p.host ?? 'this machine\'s address'}`),
+        ...(p.url ? [h('dt', {}, p.kind === 'npm' ? 'Address' : 'Admin API'), h('dd', { class: 'mono' }, p.url)] : []),
+        ...(p.user ? [h('dt', {}, 'Signs in as'), h('dd', {}, p.user)] : []),
+        ...(p.kind === 'traefik' ? [h('dt', {}, 'Entry point'), h('dd', { class: 'mono' }, `${p.entryPoint ?? 'websecure'}${p.certResolver ? ` · ${p.certResolver}` : ''}`)] : []),
+      ),
+      h(
+        'div',
+        { class: 'row section' },
+        btn('file', p.manual ? 'What to paste' : 'See the configuration', { class: 'btn btn-small btn-quiet', onclick: () => proxyConfigDialog(p) }),
+        btn('pencil', 'Change', { class: 'btn btn-small btn-quiet', onclick: change }),
+        btn('x', `Disconnect ${p.domain}`, { class: 'btn btn-small btn-danger', onclick: off }),
+      ),
+    ),
+  );
+}
+
+/** What the proxy gets, in its own terms, to copy. @param {Proxy} p */
+async function proxyConfigDialog(p) {
+  /** @type {{ format: string, text: string, file?: string }} */
+  let c;
+  try {
+    c = await api('GET', `/v1/proxies/${encodeURIComponent(p.domain)}/config`);
+  } catch (err) {
+    toast(err instanceof Error ? err.message : String(err), 'bad');
+    return;
+  }
+  dialog((close) => [
+    dlgTitle('file', `${p.domain} in ${PROXY_NAMES[p.kind]}`),
+    p.kind === 'traefik' && c.file
+      ? h('p', { class: 'lead' }, 'tubd keeps this file up to date at ', h('code', {}, c.file), '. Mount its folder into Traefik and add ', h('code', {}, `--providers.file.directory=<that folder> --providers.file.watch=true`), '.')
+      : h('p', { class: 'lead' }, p.manual ? `Add this to ${PROXY_NAMES[p.kind]}. It changes when tubs get or lose addresses; look here again then.` : `What tubd gives ${PROXY_NAMES[p.kind]} for the addresses on ${p.domain}.`),
+    h('p', { class: 'muted small' }, c.format),
+    h('pre', { class: 'code-block' }, c.text || '(no addresses yet)'),
+    h(
+      'div',
+      { class: 'actions' },
+      h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => navigator.clipboard.writeText(c.text).then(() => toast('Copied'), () => toast('Copy is blocked here', 'bad')) }, 'Copy'),
+      h('button', { class: 'btn btn-primary', type: 'button', onclick: close }, 'Done'),
+    ),
+  ]);
+}
+
+/**
+ * Connects a domain through a proxy, or changes one: which proxy, how it
+ * reaches the tubs, and what tubd needs to talk to it.
+ * @param {Proxy | undefined} was @param {() => Promise<void>} done @param {() => void} cancel
+ */
+function proxyForm(was, done, cancel) {
+  const error = h('div');
+  const field = (/** @type {string} */ label, /** @type {HTMLElement} */ input, /** @type {string} */ words = '') => h('label', { class: 'field' }, h('span', {}, label), input, words ? h('span', { class: 'hint' }, words) : null);
+  const text = (/** @type {string} */ value = '', /** @type {string} */ placeholder = '', type = 'text') => /** @type {HTMLInputElement} */ (h('input', { type, value, placeholder, autocomplete: 'off', spellcheck: 'false' }));
+  const domain = text(was?.domain, 'example.com');
+  if (was) domain.disabled = true;
+  /** @type {'direct' | 'npm' | 'caddy' | 'traefik'} */
+  let kind = was?.kind ?? 'npm';
+  const kinds = h(
+    'fieldset',
+    { class: 'kinds' },
+    h('legend', {}, 'Through'),
+    ...(/** @type {const} */ (['npm', 'caddy', 'traefik', 'direct'])).map((k) =>
+      h(
+        'label',
+        { class: 'kind' },
+        h('input', { type: 'radio', name: 'proxy-kind', value: k, checked: k === kind, onchange: () => ((kind = k), show()) }),
+        h('span', { class: 'kind-body' }, h('span', { class: 'kind-title' }, h('img', { src: `/brands/${PROXY_LOGOS[k]}.svg`, alt: '', width: 16, height: 16 }), PROXY_NAMES[k]), h('span', { class: 'kind-words' }, PROXY_WORDS[k])),
+      ),
+    ),
+  );
+  /** @type {'network' | 'host'} */
+  let reach = was?.reach ?? 'host';
+  const reachSeg = h(
+    'div',
+    { class: 'seg seg-small', role: 'radiogroup', 'aria-label': 'Where the proxy runs' },
+    ...(/** @type {const} */ ([['host', 'Another machine, or any'], ['network', 'In Docker on this machine']])).map(([v, l]) =>
+      h('label', { class: 'seg-opt' }, h('input', { type: 'radio', name: 'proxy-reach', value: v, checked: v === reach, onchange: () => ((reach = v), show()) }), h('span', {}, l)),
+    ),
+  );
+  const container = text(was?.container, 'nginx-proxy-manager');
+  const host = text(was?.host, location.hostname);
+  const email = text(was?.email, 'you@example.com', 'email');
+  const url = text(was?.url, '');
+  const user = text(was?.user, 'admin@example.com');
+  const password = text('', was?.password ? 'unchanged' : '', 'password');
+  const ssl = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', checked: was?.ssl ?? true }));
+  const server = text(was?.server, 'srv0');
+  const entryPoint = text(was?.entryPoint, 'websecure');
+  const certResolver = text(was?.certResolver, 'letsencrypt');
+  const manual = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', checked: was?.manual ?? false, onchange: () => show() }));
+  const parts = {
+    reach: h('div', { class: 'field' }, h('span', {}, 'Where it runs'), reachSeg),
+    container: field('Its container', container, 'tubd puts it on the tubs\' Docker network, so it reaches each tub by name.'),
+    host: field('This machine, as the proxy reaches it', host, 'An address or name. The proxy reaches each tub at the port it publishes here.'),
+    email: field('Email for Let\'s Encrypt', email, 'Where Let\'s Encrypt writes about expiring certificates.'),
+    url: field('', url),
+    user: field('Signs in as', user, 'An account in Nginx Proxy Manager. tubd keeps its password on this machine.'),
+    password: field('Password', password),
+    ssl: h('label', { class: 'check' }, ssl, h('span', {}, 'Ask Let\'s Encrypt for a certificate for each address')),
+    server: field('Server', server, 'Leave empty for the one listening on :443.'),
+    entryPoint: field('Entry point', entryPoint),
+    certResolver: field('Certificate resolver', certResolver, 'As named in Traefik\'s static configuration. Empty: Traefik\'s default certificate.'),
+    manual: h('label', { class: 'check' }, manual, h('span', {}, h('strong', {}, 'I\'ll set it up myself'), h('span', { class: 'muted small' }, ' tubd shows what to paste, and changes nothing in the proxy'))),
+  };
+  const show = () => {
+    const direct = kind === 'direct';
+    const auto = !manual.checked;
+    parts.reach.hidden = direct;
+    parts.container.hidden = direct || reach !== 'network';
+    parts.host.hidden = direct || reach !== 'host';
+    parts.email.hidden = !(direct || (kind === 'npm' && ssl.checked && auto));
+    parts.url.hidden = !(kind === 'npm' || kind === 'caddy') || !auto;
+    /** @type {HTMLElement} */ (parts.url.firstChild).textContent = kind === 'npm' ? 'Nginx Proxy Manager\'s address' : 'Caddy\'s admin API';
+    url.placeholder = kind === 'npm' ? 'http://192.168.1.10:81' : 'http://caddy:2019';
+    parts.user.hidden = parts.password.hidden = parts.ssl.hidden = kind !== 'npm' || !auto;
+    parts.server.hidden = kind !== 'caddy' || !auto;
+    parts.entryPoint.hidden = parts.certResolver.hidden = kind !== 'traefik';
+    parts.manual.hidden = direct;
+  };
+  ssl.addEventListener('change', show);
+  show();
+  const submit = h('button', { class: 'btn btn-primary', type: 'submit' }, was ? 'Save' : 'Connect');
+  const form = h(
+    'form',
+    {
+      onsubmit: async (/** @type {SubmitEvent} */ e) => {
+        e.preventDefault();
+        error.replaceChildren();
+        submit.disabled = true;
+        const v = (/** @type {HTMLInputElement} */ i) => i.value.trim() || undefined;
+        const body = {
+          kind,
+          ...(kind !== 'direct' ? { reach } : {}),
+          ...(kind !== 'direct' && reach === 'network' ? { container: v(container) } : {}),
+          ...(kind !== 'direct' && reach === 'host' && v(host) ? { host: v(host) } : {}),
+          ...(!parts.email.hidden && v(email) ? { email: v(email) } : {}),
+          ...(!parts.url.hidden ? { url: v(url) } : {}),
+          ...(kind === 'npm' && !manual.checked ? { user: v(user), ...(v(password) ? { password: password.value } : {}), ssl: ssl.checked } : {}),
+          ...(kind === 'caddy' && !manual.checked && v(server) ? { server: v(server) } : {}),
+          ...(kind === 'traefik' ? { entryPoint: v(entryPoint) ?? 'websecure', ...(v(certResolver) ? { certResolver: v(certResolver) } : {}) } : {}),
+          ...(manual.checked && kind !== 'direct' ? { manual: true } : {}),
+        };
+        try {
+          if (was) await api('PUT', `/v1/proxies/${encodeURIComponent(was.domain)}`, body);
+          else await api('POST', '/v1/proxies', { domain: domain.value.trim().toLowerCase(), ...body });
+          toast(was ? `Saved how ${was.domain} comes in` : `${domain.value.trim()} comes in through ${PROXY_NAMES[kind]}`);
+          await done();
+        } catch (err) {
+          error.replaceChildren(errorBox(err));
+          submit.disabled = false;
+        }
+      },
+    },
+    error,
+    field('Domain', domain, 'Tubs get addresses like notes.example.com. Point its DNS (or *.example.com) at the proxy.'),
+    kinds,
+    ...Object.values(parts),
+    h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: cancel }, 'Cancel'), submit),
+  );
+  trackDirty(form);
+  return form;
 }
 
 /** Where onboarding comes back to after connecting the shebang account. */

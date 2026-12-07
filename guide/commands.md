@@ -54,7 +54,14 @@ shebang-tubs request terminal --why "to read why the worker crashes"
   address is https://<label>-<instance name>.tubs.dev.
 - More addresses, or one for another public service:
   `api POST /v1/tubs/<tub>/addresses '{"label":"x","service":"y"}'`.
-- Routed by something else (a reverse proxy, a port forward, your own
+- A domain can come in through Cloudflare, tubs.dev, or a reverse proxy:
+  tubd's own Caddy on ports 80 and 443 (`direct`), or the owner's Nginx
+  Proxy Manager, Caddy or Traefik, which tubd configures itself.
+  `do proxy.add domain=example.com kind=npm url=http://192.168.1.10:81
+  user=... password=... email=...` connects one; `actions proxy.` lists
+  the rest (config shows what the proxy gets, check tests each address
+  from outside). Addresses on it then work like any other.
+- Routed by something tubd does not configure (a port forward, your own
   tunnel)? Record it at once:
   `api POST /v1/tubs/<tub>/external '{"url":"https://...","via":"Caddy"}'`.
   It then counts as the tub's public address in deployment.yaml.

@@ -215,8 +215,12 @@ function tunnel(mode: string, agreed: boolean, mobile = false) {
   if (mode === 'web-extra-on') return { enabled: true, connect: true, ...one, tunnels: [one, relayOne], dashboard: `${name}.ocrelo.com`, dashboardAddress: { ...dash(`${name}.ocrelo.com`), ...also }, relay: { ...relay, connected: true } };
   if (mode === 'connecting') return { enabled: true, connect: true, ...one, tunnels: [one], dashboard: 'tub.ocrelo.com', login: { state: 'setting-up' }, dashboardAddress: dashAddr(mode), relay };
   if (mode === 'public') return { enabled: true, connect: true, ...one, tunnels: [one], dashboard: 'tub.ocrelo.com', dashboardAddress: dashAddr(mode), relay: { ...relay, account: true } };
-  // Settings: two domains of the owner's own, and tubs.dev beside them.
-  return { enabled: true, connect: true, ...one, tunnels: [one, two, relayOne], dashboard: 'tub.ocrelo.com', dashboardAddress: { ...dashAddr(mode), ...also }, relay: { ...relay, account: true, connected: true } };
+  // Settings: two domains of the owner's own, tubs.dev beside them, and two through reverse proxies.
+  const proxies = [
+    { domain: 'home.lan.example', kind: 'npm', reach: 'host', host: '192.168.1.20', url: 'http://192.168.1.10:81', user: 'admin@example.com', password: true, ssl: true, email: 'me@example.com', appliedAt: ago(3_600_000) },
+    { domain: 'braven.dev', kind: 'direct', reach: 'network', email: 'me@example.com', connector: 'running', error: mode === 'proxy-error' ? 'direct: ports 80 and 443 on this machine are already taken, by another web server or proxy' : undefined },
+  ];
+  return { enabled: true, connect: true, ...one, tunnels: [one, two, relayOne], proxies, dashboard: 'tub.ocrelo.com', dashboardAddress: { ...dashAddr(mode), ...also }, relay: { ...relay, account: true, connected: true } };
 }
 
 async function fixture(): Promise<string> {
@@ -423,10 +427,25 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       }
       if (p === '/v1/agents' && req.method === 'GET') {
         return json(200, mode === 'fresh' ? [] : [
-          { id: 'a1b2c3d4', name: 'claude@braven-agents', prefix: 'tubs_Qm3xA', createdAt: ago(3 * 86_400_000), lastUsedAt: ago(60_000) },
+          { id: 'a1b2c3d4', name: 'claude@braven-agents', prefix: 'tubs_Qm3xA', createdAt: ago(3 * 86_400_000), lastUsedAt: ago(60_000), grant: { groups: ['apps', 'builds'], secrets: false }, ...(mode === 'agent-ask' ? { asked: { groups: ['terminal'], secrets: false, why: 'to read why the worker crashes', at: ago(120_000) } } : {}) },
           { id: 'e5f6a7b8', name: 'codex@macbook', prefix: 'tubs_9fKe2', createdAt: ago(9 * 86_400_000), lastUsedAt: ago(2 * 86_400_000) },
         ]);
       }
+      // Agent access: scoped, with one agent asking for more in agent-ask.
+      if (p === '/v1/access' && req.method === 'GET') {
+        return json(200, { mode: mode === 'access-full' ? 'full' : 'scoped', chosen: mode !== 'fresh', groups: [
+          { id: 'apps', words: 'Apps: deploy, start, stop, delete and configure tubs' },
+          { id: 'builds', words: 'Builds and previews: build from Git, previews, templates' },
+          { id: 'settings', words: 'Instance settings: domains, sign-in, services, GitHub' },
+          { id: 'terminal', words: 'Terminal: run commands inside tubs' },
+          { id: 'agents', words: 'Other agents: approve, change and revoke agents' },
+        ], defaultGrant: { groups: ['apps', 'builds'], secrets: false } });
+      }
+      if (p === '/v1/access' && req.method === 'PUT') return json(200, await body());
+      // Reverse proxies: what each would be given, and a check from here.
+      const px = /^\/v1\/proxies\/([^/]+)\/(config|check)$/.exec(p);
+      if (px?.[2] === 'config') return json(200, { domain: px[1], format: 'Nginx Proxy Manager proxy hosts', text: 'notes.home.lan.example -> http 192.168.1.20 port 20001, websockets on, SSL: request a new certificate, force SSL\n  custom location /_shebang/ -> http 192.168.1.20 port 7070' });
+      if (px?.[2] === 'check') return json(200, { domain: px[1], addresses: [{ tub: 'notes', hostname: `notes.${px[1]}`, dns: ['203.0.113.7'], status: 200 }, { tub: 'shop', hostname: `shop.${px[1]}`, problem: `shop.${px[1]} has no DNS record yet: point it (or *.${px[1]}) at the proxy` }] });
       if (p === '/v1/services/consent') {
         const b = await body();
         agreed[mode || 'all'] = b.agreed === true;

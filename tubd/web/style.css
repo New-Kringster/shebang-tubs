@@ -2197,3 +2197,11 @@ dialog.wsheet[open] { display: flex; flex-direction: column; }
 .grant-picker legend { padding: 0; margin-bottom: 8px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
 .grant-picker .check { margin-bottom: 8px; }
 .grant-picker .check strong { font-weight: 600; }
+
+/* Reverse proxies in Settings > Web addresses. */
+.proxy-logo { width: 56px; height: 56px; box-sizing: border-box; padding: 12px; border-radius: 16px; background: oklch(1 0 0 / 0.06); flex: none; }
+.proxy-checks { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.proxy-checks li { display: flex; align-items: baseline; gap: 8px; overflow-wrap: anywhere; }
+.proxy-checks .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tone); align-self: center; }
+.code-block { max-height: 50vh; overflow: auto; margin: 0 0 16px; padding: 12px 14px; border-radius: var(--r-md); background: oklch(0 0 0 / 0.35); border: 1px solid var(--edge); white-space: pre-wrap; overflow-wrap: anywhere; }
+.prov-proxies { margin-top: 28px; }
