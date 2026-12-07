@@ -70,6 +70,10 @@ const OPTIONS = /** @type {const} */ ({
   'memory-low': { type: 'string' },
   pids: { type: 'string' },
   max: { type: 'string' },
+  input: { type: 'string' },
+  secrets: { type: 'boolean' },
+  why: { type: 'string' },
+  json: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
   version: { type: 'boolean', short: 'v' },
 });
@@ -657,6 +661,129 @@ async function api(args, flags) {
   return show(await call(s, method, p, { json: body }));
 }
 
+
+// --- any action: the registry ---------------------------------------------------
+
+/**
+ * Every action the instance offers (GET /v1/actions), with whether this key may run it.
+ * @param {{url: string, key: string}} s
+ * @returns {Promise<Array<{id: string, method: string, path: string, group: string, title: string, doc: string, input: {properties: Record<string, {type?: string | string[], description?: string}>, required: string[]}, where: Record<string, string>, body?: string, allowed?: boolean, reason?: string}>>}
+ */
+async function catalogue(s) {
+  return /** @type {any} */ (await (await call(s, 'GET', '/v1/actions')).json());
+}
+
+/** @param {string[]} args @param {Flags} flags */
+async function actions(args, flags) {
+  const s = session(flags);
+  const all = await catalogue(s);
+  const want = (args[0] ?? '').toLowerCase();
+  const shown = all.filter((a) => !want || a.id.includes(want) || a.title.toLowerCase().includes(want) || a.group === want);
+  if (flags.json) return json(shown);
+  for (const a of shown) {
+    const fields = Object.keys(a.input.properties).map((k) => (a.input.required.includes(k) ? k : `${k}?`)).join(' ');
+    out(`${a.allowed === false ? '-' : '+'} ${a.id.padEnd(26)} ${`${a.method} ${a.path}`.padEnd(48)} ${fields}`);
+  }
+  out(`\n+ you may run it, - your access doesn't cover it (${NPX} request <group> asks the owner). Run one: ${NPX} do <action> field=value ...`);
+}
+
+/** A field=value argument's value: JSON when it parses (numbers, true, lists), else the text. @param {string} v */
+function fieldValue(v) {
+  try {
+    return JSON.parse(v);
+  } catch {
+    return v;
+  }
+}
+
+/** @param {string[]} args @param {Flags} flags */
+async function doAction(args, flags) {
+  need(args, 1, 'do <action> [field=value ...] [--input json|@file]');
+  const s = session(flags);
+  const all = await catalogue(s);
+  const a = all.find((x) => x.id === args[0] || x.id.replace(/[.-]/g, '_') === args[0]);
+  if (!a) throw usageError(`No action ${args[0]}. ${NPX} actions lists them.`);
+  /** @type {Record<string, unknown>} */
+  let input = {};
+  if (typeof flags.input === 'string') {
+    const raw = flags.input.startsWith('@') ? await readFile(flags.input.slice(1), 'utf8') : flags.input;
+    try {
+      input = JSON.parse(raw);
+    } catch {
+      throw usageError('--input is JSON, or @file holding JSON.');
+    }
+  }
+  /** @type {Buffer | undefined} */
+  let rawBody;
+  for (const arg of args.slice(1)) {
+    const i = arg.indexOf('=');
+    if (i < 1) throw usageError(`${arg}: give fields as field=value`);
+    const k = arg.slice(0, i);
+    const v = arg.slice(i + 1);
+    if (k === 'body' && a.body === 'raw') {
+      rawBody = v.startsWith('@') ? await readFile(v.slice(1)) : Buffer.from(v);
+      continue;
+    }
+    input[k] = v.startsWith('@') ? await readFile(v.slice(1), 'utf8') : fieldValue(v);
+  }
+  let p = a.path.replace(/:([a-zA-Z]+)(\*)?/g, (_m, k, rest) => {
+    if (input[k] === undefined) throw usageError(`${a.id} needs ${k}: ${a.input.properties[k]?.description ?? ''}`);
+    const v = String(input[k]);
+    delete input[k];
+    return rest ? v.split('/').map(encodeURIComponent).join('/') : encodeURIComponent(v);
+  });
+  /** @type {Record<string, string>} */
+  const q = {};
+  /** @type {Record<string, unknown>} */
+  const body = {};
+  for (const [k, v] of Object.entries(input)) {
+    if ((a.where[k] ?? (a.method === 'GET' || a.method === 'DELETE' ? 'query' : 'body')) === 'query') q[k] = typeof v === 'string' ? v : JSON.stringify(v);
+    else body[k] = v;
+  }
+  p += query(q);
+  if (rawBody) return show(await call(s, a.method, p, { body: rawBody, headers: { 'content-type': 'application/octet-stream' } }));
+  return show(await call(s, a.method, p, Object.keys(body).length || (a.method !== 'GET' && a.method !== 'DELETE') ? { json: body } : {}));
+}
+
+/** @param {string[]} args @param {Flags} flags */
+async function request(args, flags) {
+  if (!args.length && !flags.secrets) throw usageError(`Usage: ${NPX} request <group ...> [--secrets] [--why text]. Groups: apps, builds, settings, terminal, agents.`);
+  const s = session(flags);
+  return show(await call(s, 'POST', '/v1/agents/self/requests', { json: { groups: args, ...(flags.secrets ? { secrets: true } : {}), ...(flags.why ? { why: flags.why } : {}) } }));
+}
+
+/**
+ * MCP over stdio for clients that want a command: each JSON-RPC line on stdin
+ * goes to the instance's /mcp with the saved key; answers come back on stdout.
+ * @param {string[]} _args @param {Flags} flags
+ */
+async function mcp(_args, flags) {
+  const s = session(flags);
+  const { createInterface } = await import('node:readline');
+  const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  let pending = Promise.resolve();
+  for await (const line of lines) {
+    if (!line.trim()) continue;
+    pending = pending.then(async () => {
+      let id = null;
+      try {
+        id = JSON.parse(line).id ?? null;
+      } catch {
+        // tubd answers the parse error
+      }
+      try {
+        const res = await fetch(`${s.url}/mcp`, { method: 'POST', headers: { authorization: `Bearer ${s.key}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'user-agent': UA }, body: line });
+        if (res.status === 202) return;
+        const text = await res.text();
+        process.stdout.write(text.trim() + '\n');
+      } catch (err) {
+        if (id !== null) process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32000, message: `could not reach ${s.url}: ${err instanceof Error ? err.message : err}` } }) + '\n');
+      }
+    });
+  }
+  await pending;
+}
+
 /**
  * A command that maps straight to one request.
  * @param {(args: string[], flags: Flags) => [string, string, unknown?]} build method, path, JSON body
@@ -755,6 +882,10 @@ const COMMANDS = {
   'auth-providers': { usage: 'auth-providers', summary: 'Sign-in providers tubs can use and how to wire each.', run: simple(() => ['GET', '/v1/auth-providers']) },
   activity: { usage: 'activity', summary: 'Every change, by the owner or an agent, newest first.', run: simple(() => ['GET', '/v1/activity']) },
   api: { usage: 'api <METHOD> <path> [json | @file]', summary: 'Call any API path with the saved key.', run: api },
+  actions: { usage: 'actions [filter] [--json]', summary: 'Everything the instance can do, and whether this key may: every dashboard action is here.', run: actions },
+  do: { usage: 'do <action> [field=value ...] [--input json|@file]', summary: 'Run any action by its id (from actions), e.g. do tub.start name=notes. A value is JSON when it parses; @file reads a file.', run: doAction },
+  request: { usage: 'request <group ...> [--secrets] [--why text]', summary: 'Ask the owner for more access (scoped agents): apps, builds, settings, terminal, agents; --secrets to see secrets.', run: request },
+  mcp: { usage: 'mcp', summary: 'MCP over stdio: every action as a tool, for MCP clients (Claude Code: claude mcp add tubs -- npx -y shebang-tubs mcp).', run: mcp },
 };
 
 function usage() {

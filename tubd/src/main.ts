@@ -198,7 +198,7 @@ setTimeout(() => void store.scheduledSnapshots().catch(() => undefined), 60_000)
 // are large); Node's 16 KB default would answer 431 on a public address.
 const server = http.createServer({ maxHeaderSize: 64 * 1024 }, handler);
 // The console's terminals: WebSockets on the same port.
-const upgrade = createUpgradeHandler({ store, auth, activity });
+const upgrade = createUpgradeHandler({ store, auth, activity, agents, settings: instanceSettings });
 server.on('upgrade', (req, socket, head) => void upgrade(req, socket, head).catch(() => socket.destroy()));
 server.listen(port, () => {
   console.log(`tubd ${version} listening on :${port}; tubs in ${store.tubsDir}`);

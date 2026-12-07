@@ -90,7 +90,7 @@ describe('owner sign-in with shebang, and receipts', () => {
     const session = cookieOf(back, 'tubd_session')!;
     assert.ok(session);
     const me = await (await get('/v1/session', { cookie: session })).json();
-    assert.deepEqual(me, { kind: 'owner', username: OWNER.email, methods: { password: false, sherlock: true }, shebangEmail: OWNER.email });
+    assert.deepEqual(me, { kind: 'owner', username: OWNER.email, methods: { password: false, sherlock: true }, shebangEmail: OWNER.email, access: 'scoped' });
     assert.equal(sherlock.s.clients.at(-1)?.token_endpoint_auth_method, 'none', 'a public client: no secret to keep');
     assert.deepEqual(sherlock.s.clients.at(-1)?.redirect_uris, [`${base}/v1/owner/shebang/callback`]);
     assert.equal((sherlock.s.clients.at(-1) as { logo_uri?: string } | undefined)?.logo_uri, `${base}/app-icon.png`, 'the client carries the dashboard\'s app icon');
@@ -140,7 +140,7 @@ describe('owner sign-in with shebang, and receipts', () => {
     assert.deepEqual(
       list.map((r: { actor: string; summary: string; ok: boolean; error?: string }) => [r.actor, r.summary, r.ok, r.error]),
       [
-        ['agent', 'Replaced the API key', false, 'HTTP 403'],
+        ['agent', 'Replaced the API key', false, "only the owner, or an agent while agents have full access, can change the owner's own account"],
         ['agent', 'Stopped ghost', false, 'no tub named ghost'],
         ['agent', 'Stopped notes', true, undefined],
         ['owner', `Created the owner account (shebang: ${OWNER.email})`, true, undefined],

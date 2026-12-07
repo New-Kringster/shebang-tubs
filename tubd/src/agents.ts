@@ -10,6 +10,7 @@ import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { TubError } from './errors.ts';
+import type { Grant, Grantable } from './access.ts';
 
 export interface AgentKey {
   id: string;
@@ -18,6 +19,18 @@ export interface AgentKey {
   prefix: string;
   createdAt: string;
   lastUsedAt?: string;
+  /** What it may do while agents are scoped; unset for keys from before 0.36 (the old split). */
+  grant?: Grant;
+  /** More it asked for, waiting for the owner. */
+  asked?: GrantRequest;
+}
+
+/** An agent asking for more than it was given. */
+export interface GrantRequest {
+  groups: Grantable[];
+  secrets: boolean;
+  why?: string;
+  at: string;
 }
 
 interface StoredKey extends AgentKey {
@@ -110,10 +123,44 @@ export class AgentKeys {
     return pub;
   }
 
-  private async mint(name: string): Promise<{ key: string; id: string }> {
+  /** Changes what an agent may do while agents are scoped; answers any request it had waiting. */
+  async setGrant(id: string, grant: Grant): Promise<AgentKey> {
+    const k = this.keys.find((x) => x.id === id);
+    if (!k) throw new TubError(404, `no agent key ${id}`);
+    k.grant = grant;
+    delete k.asked;
+    await this.save();
+    const { hash: _h, ...pub } = k;
+    return pub;
+  }
+
+  /** An agent asking for more; a newer request replaces an older one. */
+  async ask(id: string, req: Omit<GrantRequest, 'at'>): Promise<GrantRequest> {
+    const k = this.keys.find((x) => x.id === id);
+    if (!k) throw new TubError(404, `no agent key ${id}`);
+    k.asked = { ...req, at: new Date().toISOString() };
+    await this.save();
+    return k.asked;
+  }
+
+  /** The owner (or an agent allowed to) answers a request: approve adds what was asked to the grant. */
+  async answer(id: string, approve: boolean, base: Grant): Promise<AgentKey> {
+    const k = this.keys.find((x) => x.id === id);
+    if (!k?.asked) throw new TubError(404, `agent ${id} has no request waiting`);
+    if (approve) {
+      const was = k.grant ?? base;
+      k.grant = { groups: [...new Set([...was.groups, ...k.asked.groups])], secrets: was.secrets || k.asked.secrets };
+    }
+    delete k.asked;
+    await this.save();
+    const { hash: _h, ...pub } = k;
+    return pub;
+  }
+
+  private async mint(name: string, grant?: Grant): Promise<{ key: string; id: string }> {
     const key = `tubs_${randomBytes(32).toString('base64url')}`;
     const id = randomBytes(4).toString('hex');
-    this.keys.push({ id, name, prefix: key.slice(0, 10), createdAt: new Date().toISOString(), hash: sha256(key).toString('hex') });
+    this.keys.push({ id, name, prefix: key.slice(0, 10), createdAt: new Date().toISOString(), hash: sha256(key).toString('hex'), ...(grant ? { grant } : {}) });
     await this.save();
     return { key, id };
   }
@@ -189,10 +236,10 @@ export class AgentKeys {
   }
 
   /** The owner approves: the agent's next poll collects its key. `name` renames the agent. */
-  async approve(userCode: string, name?: string): Promise<AgentKey> {
+  async approve(userCode: string, name?: string, grant?: Grant): Promise<AgentKey> {
     const d = this.find(userCode);
     if (name?.trim()) d.name = name.trim().slice(0, 80);
-    const { key, id } = await this.mint(d.name);
+    const { key, id } = await this.mint(d.name, grant);
     d.state = 'approved';
     d.key = key;
     d.keyId = id;

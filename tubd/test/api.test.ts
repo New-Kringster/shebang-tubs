@@ -266,7 +266,7 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
   });
 
   it('the owner session works, and changes need the CSRF header', async () => {
-    assert.deepEqual(await (await req('GET', '/v1/session', { headers: owner(false) })).json(), { kind: 'owner', username: 'braven', methods: { password: true, sherlock: false } });
+    assert.deepEqual(await (await req('GET', '/v1/session', { headers: owner(false) })).json(), { kind: 'owner', username: 'braven', methods: { password: true, sherlock: false }, access: 'scoped' });
     assert.equal((await req('GET', '/v1/tubs', { headers: owner(false) })).status, 200, 'reads need no header');
     assert.equal((await req('POST', '/v1/tubs/notes/stop', { headers: owner(false) })).status, 403);
     assert.equal((await req('DELETE', '/v1/tubs/notes?confirm=notes', { headers: owner(false) })).status, 403);
@@ -678,7 +678,7 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     const origin = `http://127.0.0.1:${port}`;
     assert.equal((await open({ cookie })).status, 403, 'no origin');
     assert.equal((await open({ cookie, origin: 'https://evil.example' })).status, 403, 'another origin');
-    assert.equal((await open({ origin, ...key() })).status, 401, 'agents get no shell');
+    assert.equal((await open({ origin, ...key() })).status, 403, 'agents get no shell unless their access covers terminals');
     assert.equal((await open({ cookie, origin }, '?service=db')).status, 409, 'a stopped service');
     const ok = await open({ cookie, origin });
     assert.equal(ok.status, 101);

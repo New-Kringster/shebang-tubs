@@ -11,7 +11,8 @@
     "start": "node src/main.ts",
     "test": "node --test test/*.test.ts",
     "typecheck": "tsc && tsc -p web",
-    "shots": "node test/ui/shots.ts"
+    "shots": "node test/ui/shots.ts",
+    "docs": "node src/actions/doc.ts ../docs/api.md"
   },
   "dependencies": {
     "lucide-static": "^1.78.0",

@@ -31,6 +31,8 @@ describe('the shebang-tubs tool against tubd', () => {
   const calls: string[] = [];
   const store = {
     list: async () => [{ name: 'notes', createdAt: '', services: [] }],
+    start: async (name: string) => void calls.push(`start ${name}`),
+    versions: async (name: string, limit: number) => (calls.push(`history ${name} ${limit}`), { versions: [], version: null }),
     export: async (name: string, o: { template?: boolean } = {}) => {
       calls.push(`export ${name} ${o.template ? 'template' : 'full'}`);
       const f = path.join(dir, `${name}-${Date.now()}.zip`);
@@ -116,4 +118,46 @@ describe('the shebang-tubs tool against tubd', () => {
     assert.deepEqual(await (await owner('/v1/agents', undefined, 'GET')).json(), [], 'signing out revokes the key');
     assert.equal((await fetch(`${base}/v1/tubs`, { headers: { authorization: `Bearer ${key}` } })).status, 401);
   });
+  it('runs any action by id, lists them, asks for more, and speaks MCP over stdio', async () => {
+    const asked = await cli('login', base, '--no-wait', '--name', 'doer');
+    const code = /\/#\/approve\/([A-Z2-9]{4}-[A-Z2-9]{4})/.exec(asked.out)![1];
+    assert.equal((await owner('/v1/agent-login/approve', { code })).status, 200);
+    assert.equal((await cli('login', base)).code, 0);
+
+    const list = await cli('actions', 'tub.');
+    assert.equal(list.code, 0, list.err);
+    assert.match(list.out, /\+ tub\.start\s+POST \/v1\/tubs\/:name\/start\s+name/);
+    assert.match(list.out, /- tub\.terminal\.check/, 'a scoped key sees what it may not run');
+
+    const started = await cli('do', 'tub.start', 'name=notes');
+    assert.equal(started.code, 0, started.err);
+    assert.deepEqual(JSON.parse(started.out), { started: 'notes' });
+    const hist = await cli('do', 'tub_history', 'name=notes', 'limit=3');
+    assert.equal(hist.code, 0, hist.err);
+    assert.deepEqual(calls.splice(0), ['start notes', 'history notes 3'], 'a number field goes as a number in the query');
+    const missing = await cli('do', 'tub.start');
+    assert.notEqual(missing.code, 0);
+    assert.match(missing.err, /needs name/);
+
+    const req = await cli('request', 'settings', '--why', 'to rename the instance');
+    assert.equal(req.code, 0, req.err);
+    assert.deepEqual(JSON.parse(req.out).groups, ['settings']);
+
+    const lines = [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } },
+      { jsonrpc: '2.0', method: 'notifications/initialized' },
+      { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'tub_start', arguments: { name: 'notes' } } },
+    ].map((l) => JSON.stringify(l)).join('\n') + '\n';
+    const child = execFile(process.execPath, [CLI, 'mcp'], { cwd: dir, env: { ...process.env, XDG_CONFIG_HOME: path.join(dir, 'config'), SHEBANG_TUBS_URL: '', SHEBANG_TUBS_KEY: '' } });
+    let outText = '';
+    child.stdout!.on('data', (d) => (outText += d));
+    child.stdin!.end(lines);
+    await new Promise((r) => child.on('close', r));
+    const answers = outText.trim().split('\n').map((l) => JSON.parse(l));
+    assert.equal(answers.length, 2, outText);
+    assert.equal(answers[0].result.serverInfo.name, 'tubd');
+    assert.deepEqual(answers[1].result.structuredContent, { started: 'notes' });
+    assert.equal((await cli('logout')).code, 0);
+  });
 });
+

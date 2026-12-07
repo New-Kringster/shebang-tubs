@@ -873,6 +873,19 @@ function arrived(tub) {
   return false;
 }
 
+/** Where each run action goes, written out so test/parity.test.ts can check every one is an action. */
+const RUN_PATHS = {
+  start: (/** @type {string} */ n) => `/v1/tubs/${n}/start`,
+  stop: (/** @type {string} */ n) => `/v1/tubs/${n}/stop`,
+  pause: (/** @type {string} */ n) => `/v1/tubs/${n}/power/pause`,
+  resume: (/** @type {string} */ n) => `/v1/tubs/${n}/power/resume`,
+};
+/** Taking a tub off the web and back, written out for the same reason. */
+const WEB_PATHS = {
+  pause: (/** @type {string} */ n) => `/v1/tubs/${n}/pause`,
+  resume: (/** @type {string} */ n) => `/v1/tubs/${n}/resume`,
+};
+
 /**
  * Starts, stops, pauses or resumes a tub and waits until it has: the
  * caller's `redraw` runs at once (showing "Starting…", "Pausing…") and on
@@ -886,7 +899,7 @@ async function startStop(name, action, redraw, rank = 3) {
   transit.set(name, { want, label, until: Date.now() + 90_000, from: rank });
   await redraw().catch(() => undefined);
   try {
-    await api('POST', `/v1/tubs/${encodeURIComponent(name)}/${action === 'pause' || action === 'resume' ? `power/${action}` : action}`);
+    await api('POST', RUN_PATHS[action](encodeURIComponent(name)));
   } catch {
     transit.delete(name); // the receipt says why
   }
@@ -1547,7 +1560,7 @@ function showSetup(shebang) {
 /** Starts or stops a tub. @param {string} tub @param {'start' | 'stop'} action */
 async function act(tub, action) {
   try {
-    await api('POST', `/v1/tubs/${encodeURIComponent(tub)}/${action}`);
+    await api('POST', RUN_PATHS[action](encodeURIComponent(tub)));
   } catch {
     // the toast says why
   }
@@ -4059,7 +4072,7 @@ async function showTub(name, section) {
     const offWeb = hosts.length > 0 && hosts.every((x) => tub.paused?.includes(x));
     const web = async (/** @type {'pause' | 'resume'} */ a) => {
       try {
-        await api('POST', `/v1/tubs/${encodeURIComponent(name)}/${a}`);
+        await api('POST', WEB_PATHS[a](encodeURIComponent(name)));
       } catch {
         // the toast says why
       }

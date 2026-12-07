@@ -6,6 +6,7 @@ import { readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { suggestName } from './names.ts';
+import type { AccessMode } from './access.ts';
 
 interface Saved {
   name?: string;
@@ -24,6 +25,8 @@ interface Saved {
   ownerOrigin?: string;
   /** The name offered until the owner picks one, kept so it stays the same. */
   suggested?: string;
+  /** What agents may do (src/access.ts); unset before 0.36: scoped, on the old split. */
+  access?: AccessMode;
 }
 
 export class InstanceSettings {
@@ -98,6 +101,18 @@ export class InstanceSettings {
   /** Whether the owner has ever set the mesh switch (an older instance had tubs put on one by one). */
   get meshChosen(): boolean {
     return this.saved.mesh !== undefined;
+  }
+  /** What agents may do: full or scoped (src/access.ts). */
+  get access(): AccessMode {
+    return this.saved.access ?? 'scoped';
+  }
+  /** Whether the owner has chosen (onboarding asks until then). */
+  get accessChosen(): boolean {
+    return this.saved.access !== undefined;
+  }
+  async setAccess(mode: AccessMode): Promise<void> {
+    this.saved.access = mode;
+    await this.save();
   }
   get ownerOrigin(): string | undefined {
     return this.saved.ownerOrigin;
