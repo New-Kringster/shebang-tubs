@@ -74,7 +74,7 @@ export type Store = Pick<
   | 'authProviders' | 'updateAuthProviders' | 'tunnelConnect' | 'tunnelConnectFinish' | 'tunnelLogin'
   | 'clerkClaim' | 'servicesConsent' | 'setServicesConsent'
   | 'versions' | 'revert' | 'snapshotList' | 'snapshot' | 'restoreSnapshot' | 'deleteSnapshot' | 'snapshotFile' | 'setSnapshotLimits'
-  | 'snapshotDefaults' | 'setSnapshotDefaults' | 'setSource' | 'clearSource' | 'checkSource' | 'githubPushed' | 'githubPull' | 'previews' | 'setPreviews' | 'syncPreviews' | 'previewPull'
+  | 'snapshotDefaults' | 'setSnapshotDefaults' | 'setSource' | 'clearSource' | 'checkSource' | 'githubPushed' | 'githubPull' | 'templateList' | 'template' | 'deployTemplate' | 'previews' | 'setPreviews' | 'syncPreviews' | 'previewPull'
   | 'dashboardAddress' | 'renameInstance' | 'setDashboardPublic' | 'setMobileConnect' | 'mobileStatus' | 'deployment' | 'relayCheck' | 'enableRelay'
   | 'setMesh' | 'meshInfo' | 'meshList' | 'meshRemove' | 'meshStatus' | 'setInstanceMesh'
   | 'organize' | 'groups' | 'renameGroup' | 'ungroup' | 'core' | 'coreLogs' | 'coreRestart' | 'servicesUsage' | 'bootLog' | 'openTerminal' | 'terminalCheck' | 'exec' | 'addProxy' | 'updateProxy' | 'removeProxy' | 'proxyConfig' | 'checkProxy' | 'followLogs' | 'power' | 'waitHealthy' | 'stats' | 'images' | 'pruneImages' | 'limitsInfo' | 'setLimits' | 'diskInfo' | 'setDisk' | 'machineDisks' | 'setMachineDisks'

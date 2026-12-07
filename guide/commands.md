@@ -41,6 +41,12 @@ shebang-tubs request terminal --why "to read why the worker crashes"
   railpack`, `--port`, `--root <folder>`, `--build-cmd`, `--start-cmd` or
   `--dockerfile <path>`; the deploy log says what it guessed. Pass `--name`,
   since there is no tub.yaml to read it from.
+- Ready-made apps: `templates <words>` finds one (about 340, converted from
+  Coolify's templates). `do template.get slug=<slug>` shows its files and the
+  values it asks for; `do template.deploy slug=<slug> name=<tub>
+  env='{"KEY":"value"}' wait=true` deploys it as an ordinary tub with fresh
+  secrets. A template is untested until it has come up healthy here once;
+  read its files first and fix what it needs, as for any tub.
 - `start [--wait]`, `stop`, `delete <tub> --confirm <tub>`.
 - `pause <tub>` freezes every process with its memory and `resume <tub>`
   carries on at once. That is not `api POST /v1/tubs/<tub>/pause`, which only

@@ -145,6 +145,18 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 - `icon` (string, path): the icon
 
+### `GET /v1/templates`
+
+`templates.list`: Ready-made apps to deploy, from Coolify's templates: [{slug, title, about, category, tags, publics, needs, tested?}]. q filters by words. tested says it has deployed and come up healthy here; the rest are untested.
+
+- `q` (string, query, optional): words to look for
+
+### `GET /v1/templates/:slug`
+
+`template.get`: One template with its files (compose.yaml, tub.yaml, init.sh, config files), the secrets it generates and the values it needs.
+
+- `slug` (string, path): the template
+
 ### `GET /v1/tubs`
 
 `tubs.list`: Every tub with its services and their states.
@@ -292,6 +304,15 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 `layout.reset`: Back to the default.
 
 - `scope` (string, path): the layout
+
+### `POST /v1/templates/:slug/deploy`
+
+`template.deploy`: Deploys a template as a new tub (name, default the template's), with fresh secrets in .env and the values in env (each of `needs` you want set). wait waits until it is healthy, which marks the template tested. The tub is an ordinary tub from then on: change its files, env or anything else.
+
+- `slug` (string, path): the template
+- `name` (string, body, optional): the tub's name
+- `env` (object, body, optional): values for .env, such as {"SMTP_HOST": "mail.example.com"}
+- `wait` (boolean, body, optional): wait until it is up (at most 5 minutes)
 
 ### `PUT /v1/tubs/:name`
 

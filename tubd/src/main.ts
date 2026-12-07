@@ -45,6 +45,7 @@ import { AgentKeys } from './agents.ts';
 import { DEFAULT_MOBILE_CLIENT, Devices, SherlockTokens } from './devices.ts';
 import { InstanceSettings } from './instance.ts';
 import { DEFAULT_GITHUB_CLIENT, GitHub } from './github.ts';
+import { Templates } from './templates.ts';
 import { TubStore } from './store.ts';
 import { CgroupControl } from './limits.ts';
 import { DiskControl } from './disks.ts';
@@ -125,7 +126,8 @@ const mobile = new MobileConnect({
   attach: () => edge.attachDashboard(),
   network: () => edge.network,
 });
-const store = new TubStore({ dir, hostAddress, portRange: [lo, hi], edge, providers, shebang: services, icons, consent, github, activity, instance: instanceSettings, version, mobile, meshHub: process.env.TUBD_MESH?.trim() === 'hub', cgroups: process.env.TUBD_LIMITS === 'off' ? undefined : new CgroupControl(), disks: process.env.TUBD_DISKS === 'off' ? undefined : new DiskControl({ stateDir: path.join(dir, '.tubd'), tubsDir: path.join(dir, 'tubs') }) });
+const templates = new Templates(path.join(import.meta.dirname, '..', 'templates', 'coolify.json'), path.join(dir, '.tubd'));
+const store = new TubStore({ templates, dir, hostAddress, portRange: [lo, hi], edge, providers, shebang: services, icons, consent, github, activity, instance: instanceSettings, version, mobile, meshHub: process.env.TUBD_MESH?.trim() === 'hub', cgroups: process.env.TUBD_LIMITS === 'off' ? undefined : new CgroupControl(), disks: process.env.TUBD_DISKS === 'off' ? undefined : new DiskControl({ stateDir: path.join(dir, '.tubd'), tubsDir: path.join(dir, 'tubs') }) });
 await store.init();
 await services?.init();
 // The agreement before the tunnels: tubs.dev's connector fetches its configuration only once Shebang services are agreed to.

@@ -52,7 +52,8 @@ previous: { public_url: http://192.168.1.5:20001, until: 2026-11-25T10:00:00.000
 
 The same values reach compose.yaml as variables: `TUB_PUBLIC_URL`,
 `TUB_PUBLIC_URLS` (comma separated), `TUB_PUBLIC_URL_<SERVICE>` for other
-public services, `TUB_LAN_URL`, `TUB_NAME`, `TUB_INSTANCE`, `TUB_TIMEZONE`,
+public services, `TUB_PUBLIC_HOST` and `TUB_PUBLIC_HOST_<SERVICE>` (the same
+without `https://`), `TUB_LAN_URL`, `TUB_NAME`, `TUB_INSTANCE`, `TUB_TIMEZONE`,
 `TUB_DEPLOYMENT_FILE`, and `TUB_PREVIOUS_PUBLIC_URL` after a move. Pass what
 the app needs, with a default for running without shebang:
 

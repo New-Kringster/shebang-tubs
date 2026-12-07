@@ -674,6 +674,37 @@ export const instanceActions: Action[] = [
       return { reply: 'bytes', body: await d.icons.read(i.icon), type: 'image/svg+xml', cache: 'private, max-age=86400', headers: ICON_HEADERS };
     },
   }),
+  action({
+    id: 'templates.list', method: 'GET', path: '/v1/templates', group: 'read',
+    title: 'List app templates', doc: 'Ready-made apps to deploy, from Coolify\'s templates: [{slug, title, about, category, tags, publics, needs, tested?}]. q filters by words. tested says it has deployed and come up healthy here; the rest are untested.',
+    input: { q: s.opt(s.str('words to look for')) },
+    run: (i, _c, d) => d.store.templateList(i.q ?? ''),
+  }),
+  action({
+    id: 'template.get', method: 'GET', path: '/v1/templates/:slug', group: 'read',
+    title: 'Show the {slug} template', doc: 'One template with its files (compose.yaml, tub.yaml, init.sh, config files), the secrets it generates and the values it needs.',
+    input: { slug: s.str('the template') },
+    run: (i, _c, d) => d.store.template(i.slug),
+  }),
+  action({
+    id: 'template.deploy', method: 'POST', path: '/v1/templates/:slug/deploy', group: 'apps',
+    title: 'Deploy the {slug} template', done: 'Deployed the {slug} template',
+    doc: 'Deploys a template as a new tub (name, default the template\'s), with fresh secrets in .env and the values in env (each of `needs` you want set). wait waits until it is healthy, which marks the template tested. The tub is an ordinary tub from then on: change its files, env or anything else.',
+    input: {
+      slug: s.str('the template'),
+      name: s.opt(s.str('the tub\'s name')),
+      env: s.opt(s.obj('values for .env, such as {"SMTP_HOST": "mail.example.com"}')),
+      wait: s.opt(s.bool('wait until it is up (at most 5 minutes)')),
+    },
+    run: (i, c, d) => {
+      const env: Record<string, string> = {};
+      for (const [k, v] of Object.entries(i.env ?? {})) {
+        if (typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean') throw new TubError(400, `env.${k} must be a string`);
+        env[k] = String(v);
+      }
+      return d.store.deployTemplate(i.slug, { ...(i.name ? { name: i.name } : {}), env, by: c.by, wait: i.wait === true });
+    },
+  }),
 ];
 
 type D = Parameters<Action['run']>[2];

@@ -21,6 +21,8 @@ RUN npm ci --omit=dev \
  && cp node_modules/lucide-static/LICENSE ./icons/LICENSE \
  && rm -rf node_modules/lucide-static
 COPY src ./src
+# App templates, converted from Coolify's (Apache-2.0; see templates/NOTICE).
+COPY templates ./templates
 # `docker compose exec tubd recover` prints a recovery code (forgot password).
 RUN printf '#!/bin/sh\nexec node /opt/tubd/src/recover.ts "$@"\n' > /usr/local/bin/recover && chmod +x /usr/local/bin/recover
 COPY web ./web

@@ -172,6 +172,11 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     clearSource: async (name) => (calls.push(`unsource ${name}`), { name, createdAt: '', services: [] }),
     checkSource: async (name, o = {}) => (calls.push(`check ${name} ${o.force ?? false}`), { deployed: false, info: { name, createdAt: '', services: [] } }),
     githubPushed: async (repo, branch) => (calls.push(`pushed ${repo} ${branch}`), ['notes']),
+    templateList: async (q) => (calls.push(`templates ${q}`), []),
+    template: async (slug) => {
+      throw new TubError(404, `there is no template ${slug}`);
+    },
+    deployTemplate: async (slug, o) => (calls.push(`template ${slug} ${JSON.stringify(o)}`), { name: o?.name ?? slug, created: true, warnings: [], built: [], template: slug }),
     githubPull: async (repo, base) => (calls.push(`pull ${repo} ${base}`), ['notes']),
     previews: async () => ({ settings: { on: true }, previews: [], failed: {} }),
     setPreviews: async (_n, want) => (calls.push(`previews ${JSON.stringify(want)}`), { on: want.on }),

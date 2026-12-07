@@ -934,6 +934,7 @@ const COMMANDS = {
       }),
     ),
   },
+  templates: { usage: 'templates [words]', summary: 'Find a ready-made app to deploy (do template.deploy slug=<slug> to deploy it).', run: simple((a) => ['GET', `/v1/templates${query({ q: a.join(' ') || undefined })}`]) },
   unsource: { usage: 'unsource <tub>', summary: 'Stop following the repository (the tub keeps its code).', run: simple(needing(1, 'unsource <tub>', (a) => ['DELETE', `${tub(a[0])}/source`])) },
   check: { usage: 'check <tub> [--force]', summary: 'Ask GitHub now and deploy a new commit.', run: simple(needing(1, 'check <tub> [--force]', (a, f) => ['POST', `${tub(a[0])}/source/check`, { force: f.force === true }])) },
   services: { usage: 'services', summary: 'Shebang services (MQTT, TURN): connected, tier, how tubs use them.', run: simple(() => ['GET', '/v1/services']) },

@@ -35,6 +35,7 @@ import { checkRepoName, type GitHub, type Pull } from './github.ts';
 import { checkPreviewSettings, overlayEnv, previewLabel, previewName, wanted, type PreviewInput, type PreviewOf, type PreviewSettings } from './previews.ts';
 import { applyPack, usesFrontend, type BuildChoice } from './buildpacks.ts';
 import { Builders } from './builder.ts';
+import type { Templates } from './templates.ts';
 import { History, type Version } from './history.ts';
 import { Snapshots, type Limits, type Snapshot, type SnapshotReason } from './snapshots.ts';
 import type { InstanceSettings } from './instance.ts';
@@ -43,6 +44,8 @@ import { DEPLOYMENT_FILE, DEPLOYMENT_MOUNT, deploymentEnv, nextDeployment, place
 export interface StoreConfig {
   /** Root folder; must be the same path inside and outside tubd's container. */
   dir: string;
+  /** The app templates catalogue. */
+  templates?: Templates;
   /** The BuildKit builder for Railpack plans (default one named <prefix>builder, made when first needed). */
   builders?: Pick<Builders, 'forFrontends'>;
   /** Host name or address used in tub URLs until a tub has a domain. */
@@ -566,13 +569,17 @@ export class TubStore {
     const d = this.deployments.get(name);
     const env: Record<string, string> = { ...(d ? deploymentEnv(d) : {}), ...extra };
     const url = this.publicUrl(rec);
-    if (url) env.TUB_PUBLIC_URL = url;
+    if (url) {
+      env.TUB_PUBLIC_URL = url;
+      env.TUB_PUBLIC_HOST = new URL(url).host;
+    }
     // Every address, and each other public service's own, for compose.yaml to pass on.
     const all = hostnamesOf(rec).map((h) => `https://${h}`);
     if (all.length) env.TUB_PUBLIC_URLS = all.join(',');
     for (const [svc, port] of Object.entries(rec?.ports ?? {})) {
       const host = rec?.addresses?.find((a) => a.service === svc)?.host;
       env[`TUB_PUBLIC_URL_${envName(svc)}`] = host ? `https://${host}` : this.url(port)!;
+      env[`TUB_PUBLIC_HOST_${envName(svc)}`] = host ?? `${this.cfg.hostAddress}:${port}`;
     }
     return new TubCompose(name, dir, this.overrideFile(name), env);
   }
@@ -2232,6 +2239,54 @@ export class TubStore {
       const has = Object.values(state.tubs).some((r) => r.preview?.of === name);
       if (src.previews?.on || has) await this.syncPreviews(name).catch((e: Error) => console.error(`${name} previews: ${e.message}`));
     }
+  }
+
+  // --- templates ---------------------------------------------------------------
+
+  /** The template catalogue, filtered by words. */
+  templateList(q = ''): ReturnType<Templates['list']> {
+    if (!this.cfg.templates) throw new TubError(501, 'this tubd has no templates');
+    return this.cfg.templates.list(q);
+  }
+
+  /** One template with its files. */
+  template(slug: string): ReturnType<Templates['get']> {
+    if (!this.cfg.templates) throw new TubError(501, 'this tubd has no templates');
+    return this.cfg.templates.get(slug);
+  }
+
+  /**
+   * Deploys an app template as a new tub: its files, .env with fresh secrets
+   * and the values given. The template is marked tested once the tub comes
+   * up healthy; `wait` waits for that and says how it went.
+   */
+  async deployTemplate(slug: string, opts: { name?: string; env?: Record<string, string>; by?: string; wait?: boolean } = {}): Promise<DeployResult & { template: string; health?: HealthWait }> {
+    const templates = this.cfg.templates;
+    if (!templates) throw new TubError(501, 'this tubd has no templates');
+    const t = await templates.get(slug);
+    let name = opts.name ?? slug.slice(0, 32).replace(/-+$/, '');
+    if (name.length < 3) name = `${name}-app`;
+    if (!TUB_NAME.test(name)) throw new TubError(400, `tub names must match ${TUB_NAME}: give one with name`);
+    const result = await this.busy(name, 'deploying', async () => {
+      if ((await this.state.read()).tubs[name]) throw new TubError(409, `a tub named ${name} already exists: give another name`);
+      const staging = this.stagingDir(name);
+      await mkdir(staging, { recursive: true });
+      try {
+        await templates.write(slug, staging, name, opts.env ?? {});
+        return await this.deployStaged(name, staging, { message: `Deployed the ${t.title} template${t.tested ? '' : ' (untested)'}`, by: opts.by });
+      } finally {
+        await rm(staging, { recursive: true, force: true });
+      }
+    });
+    const check = this.waitHealthy(name, { timeoutMs: 300_000 }).then(async (h) => {
+      if (h.state === 'healthy') await templates.markTested(slug, name);
+      return h;
+    });
+    if (!opts.wait) {
+      void check.catch(() => undefined);
+      return { ...result, template: slug };
+    }
+    return { ...result, template: slug, health: await check };
   }
 
   // --- pull-request previews -------------------------------------------------
