@@ -18,6 +18,7 @@ auth: shebang                         # sign-in for the app's users; see the acc
 account: /settings/account            # the app's account page; required with auth: shebang
 shebang: [mqtt, turn]                 # Shebang services; see the services topic
 needs: [SMTP_HOST, {key: API_KEY, about: from the provider's settings}]  # .env keys the owner must fill
+tasks: [{name: digest, service: app, command: "php artisan digest", schedule: "0 8 * * *"}]  # scheduled commands
 tags: [media]                         # filing on the owner's tubs page
 group: Media
 widgets: [...]                        # see Widgets below
@@ -28,6 +29,11 @@ pages: [...]
   make (an outside API key, a mail server). A deploy with one empty warns,
   and the dashboard's environment editor asks for it. Set them with `env
   <tub> KEY=value --apply`.
+- `tasks` run a command in a running service on a schedule: five-field
+  cron (`*/15 * * * *`, `0 3 * * mon`) or `@hourly`, `@daily`, `@weekly`,
+  `@monthly`, in the instance's time zone. `command` is a shell line, or a
+  list for an image without a shell; `timeout` is seconds (default 600).
+  Use them instead of cron inside a container.
 - `icon` files are .svg, .png, .jpg or .webp, at most 512 KB. Give every
   tub an icon.
 - `tags` and `group` file a new tub; the owner can change both. The tag

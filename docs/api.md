@@ -192,6 +192,12 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 - `name` (string, path): the tub
 
+### `GET /v1/tubs/:name/tasks`
+
+`tub.tasks`: The tasks in the tub's tub.yaml (tasks: [{name, service, command, schedule, timeout?}], cron in the instance's time zone), each with on, next, last and running, and the recent runs: {task, at, by, ok, exitCode?, timedOut?, ms, output (the last 4 KB), error?}. Add or change tasks by editing tub.yaml.
+
+- `name` (string, path): the tub
+
 ### `GET /v1/tubs/:name/icon`
 
 `tub.icon.get`: The tub's own icon image, when it has one.
@@ -491,6 +497,21 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 - `name` (string, path): the tub
 - `values` (object, body): {"KEY": "value" or null}
 - `apply` (boolean, body, optional): recreate the running services now
+
+### `POST /v1/tubs/:name/tasks/:task/run`
+
+`tub.task.run`: Runs one of the tub's tasks now, even one switched off, and waits for it: the run, as in tub.tasks.
+
+- `name` (string, path): the tub
+- `task` (string, path): the task's name in tub.yaml
+
+### `PUT /v1/tubs/:name/tasks/:task`
+
+`tub.task.set`: Switches a task's schedule off (it then runs only when asked) or back on. Lasts across deploys.
+
+- `name` (string, path): the tub
+- `task` (string, path): the task's name in tub.yaml
+- `on` (boolean, body): run it on its schedule
 
 ### `PUT /v1/tubs/:name/file`
 

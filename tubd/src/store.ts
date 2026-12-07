@@ -33,6 +33,7 @@ import type { ServicesConsent } from './consent.ts';
 import type { Activity } from './activity.ts';
 import { checkRepoName, type GitHub, type Pull } from './github.ts';
 import { editEnv, envView, parseEnv, type EnvView } from './env.ts';
+import { cronMatches, nextRun, parseCron, TaskRuns, type TaskDecl, type TaskRun } from './tasks.ts';
 import { checkPreviewSettings, overlayEnv, previewLabel, previewName, wanted, type PreviewInput, type PreviewOf, type PreviewSettings } from './previews.ts';
 import { applyPack, usesFrontend, type BuildChoice } from './buildpacks.ts';
 import { Builders } from './builder.ts';
@@ -505,6 +506,12 @@ export class TubStore {
   readonly snapshots: Snapshots;
   /** Every deploy's steps and output. */
   readonly deploys: DeployLogs;
+  /** Each tub's scheduled task runs. */
+  readonly taskRuns: TaskRuns;
+  /** Tasks running now, as tub/task: one run of a task at a time. */
+  private readonly tasksRunning = new Set<string>();
+  /** The last minute the schedule was checked for, so a late tick runs what it missed once. */
+  private tasksTick?: number;
   private readonly builders: Pick<Builders, 'forFrontends'>;
   /** Tags and groups, apart from state.json. */
   private readonly organizer: Organizer;
@@ -525,6 +532,7 @@ export class TubStore {
     this.history = new History(this.stateDir);
     this.snapshots = new Snapshots(this.stateDir);
     this.deploys = new DeployLogs(this.stateDir);
+    this.taskRuns = new TaskRuns(this.stateDir);
     this.builders = cfg.builders ?? new Builders(`${PROJECT_PREFIX}builder`);
     this.organizer = new Organizer(this.stateDir);
     if (cfg.disks) this.snapshots.removeSubvolume = (dir) => cfg.disks!.deleteSnapshot(dir);
@@ -1707,12 +1715,16 @@ export class TubStore {
         ...(prevRec?.limits ? { limits: prevRec.limits } : {}),
         ...(prevRec?.disk ? { disk: prevRec.disk } : {}),
         ...(prevRec?.version ? { version: prevRec.version } : {}),
+        ...(prevRec?.tasksOff?.length ? { tasksOff: prevRec.tasksOff } : {}),
         ...(source ? { source } : {}),
         ...(opts.preview ? { preview: { ...opts.preview, ...(prevRec?.preview?.seeded ? { seeded: prevRec.preview.seeded } : {}) } } : prevRec?.preview ? { preview: prevRec.preview } : {}),
       };
       newClient = await this.syncAuth(name, staging, meta, draft);
       newApp = await this.syncShebang(name, staging, meta, draft);
       if (meta.shebang) issues.push(...(await shebangWarnings(staging, meta)));
+      for (const t of meta.tasks ?? []) {
+        if (!config.services?.[t.service]) issues.push({ level: 'warning', message: `task ${t.name} runs in ${t.service}, which compose.yaml has no service named` });
+      }
       if (meta.needs) {
         const { missing } = envView(await readText(path.join(staging, '.env')), { needs: meta.needs });
         if (missing.length) issues.push({ level: 'warning', message: `.env has no value for ${missing.join(', ')}, which tub.yaml needs: set ${missing.length === 1 ? 'it' : 'them'} with tub.env.set` });
@@ -2108,6 +2120,116 @@ export class TubStore {
       }
     }
     return taken;
+  }
+
+  // --- scheduled tasks -------------------------------------------------------
+
+  /** The tub's tasks from its tub.yaml: each with whether it is on, its next run and its last; and the recent runs. */
+  async tasks(name: string): Promise<{ tasks: (TaskDecl & { on: boolean; next?: string; last?: TaskRun; running: boolean })[]; runs: TaskRun[] }> {
+    const state = await this.known(name);
+    const meta = await readMeta(this.tubDir(name)).catch(() => undefined);
+    const runs = await this.taskRuns.list(name);
+    const off = new Set(state.tubs[name]!.tasksOff ?? []);
+    const now = new Date();
+    return {
+      tasks: (meta?.tasks ?? []).map((t) => {
+        const next = off.has(t.name) ? undefined : nextRun(parseCron(t.schedule), now);
+        const last = runs.find((r) => r.task === t.name);
+        return { ...t, on: !off.has(t.name), ...(next ? { next: next.toISOString() } : {}), ...(last ? { last } : {}), running: this.tasksRunning.has(`${name}/${t.name}`) };
+      }),
+      runs: runs.slice(0, 50),
+    };
+  }
+
+  /** Switches a task's schedule off or back on; it still runs when asked. */
+  setTask(name: string, task: string, on: boolean): Promise<{ task: string; on: boolean }> {
+    return this.exclusive(async () => {
+      const state = await this.known(name);
+      const meta = await readMeta(this.tubDir(name)).catch(() => undefined);
+      if (!meta?.tasks?.some((t) => t.name === task)) throw new TubError(404, `${name} has no task named ${task} in its tub.yaml`);
+      const rec = state.tubs[name]!;
+      const off = new Set(rec.tasksOff ?? []);
+      if (on) off.delete(task);
+      else off.add(task);
+      if (off.size) rec.tasksOff = [...off].sort();
+      else delete rec.tasksOff;
+      await this.state.write(state);
+      return { task, on };
+    });
+  }
+
+  /**
+   * Runs one of the tub's tasks now and waits for it. A run that fails
+   * (exits with an error, times out, or its service is not running) is kept
+   * with its output, and alerts when the schedule ran it.
+   */
+  async runTask(name: string, task: string, by = 'tubd'): Promise<TaskRun> {
+    await this.known(name);
+    const meta = await readMeta(this.tubDir(name)).catch(() => undefined);
+    const t = meta?.tasks?.find((x) => x.name === task);
+    if (!t) throw new TubError(404, `${name} has no task named ${task} in its tub.yaml`);
+    const key = `${name}/${task}`;
+    if (this.tasksRunning.has(key)) throw new TubError(409, `${task} is running already`);
+    this.tasksRunning.add(key);
+    const at = new Date().toISOString();
+    const began = Date.now();
+    let run: TaskRun;
+    try {
+      const r = await this.exec(name, t.service, t.command, { timeoutMs: (t.timeout ?? 600) * 1000 });
+      const output = `${r.stdout}${r.stderr ? `${r.stdout && !r.stdout.endsWith('\n') ? '\n' : ''}${r.stderr}` : ''}`.slice(-4096);
+      run = { task, at, by, ok: r.exitCode === 0 && !r.timedOut, ...(r.exitCode !== null ? { exitCode: r.exitCode } : {}), ...(r.timedOut ? { timedOut: true } : {}), ms: r.ms, output };
+    } catch (err) {
+      run = { task, at, by, ok: false, ms: Date.now() - began, output: '', error: (err as Error).message };
+    } finally {
+      this.tasksRunning.delete(key);
+    }
+    await this.taskRuns.add(name, run);
+    const alertKey = `task.failed:${name}:${task}`;
+    if (!run.ok && by === 'schedule') {
+      void this.cfg.alerts?.emit('task.failed', {
+        tub: name,
+        title: `${name}'s task ${task} failed`,
+        detail: run.error ?? (run.timedOut ? `stopped after ${t.timeout ?? 600} s` : `exit code ${run.exitCode}: ${run.output.slice(-500)}`),
+        key: alertKey,
+      });
+    } else if (run.ok && this.cfg.alerts?.isOpen(alertKey)) {
+      void this.cfg.alerts.resolve(alertKey, { tub: name, title: `${name}'s task ${task} ran again` });
+    }
+    return run;
+  }
+
+  /**
+   * Starts the tasks due since the last check (tubd calls it every minute):
+   * each at most once per minute it is due, never two runs of one task at a
+   * time, and none in a tub being deployed or changed. Answers what it started.
+   */
+  async scheduledTasks(now = Date.now()): Promise<string[]> {
+    const minute = Math.floor(now / 60_000);
+    const from = this.tasksTick === undefined ? minute : Math.max(this.tasksTick + 1, minute - 60);
+    this.tasksTick = minute;
+    if (from > minute) return [];
+    const state = await this.state.read();
+    const started: string[] = [];
+    for (const name of Object.keys(state.tubs)) {
+      if (this.activity.has(name)) continue;
+      const meta = await readMeta(this.tubDir(name)).catch(() => undefined);
+      const off = new Set(state.tubs[name]!.tasksOff ?? []);
+      for (const t of meta?.tasks ?? []) {
+        if (off.has(t.name) || this.tasksRunning.has(`${name}/${t.name}`)) continue;
+        let cron;
+        try {
+          cron = parseCron(t.schedule);
+        } catch {
+          continue;
+        }
+        let due = false;
+        for (let m = from; m <= minute && !due; m++) due = cronMatches(cron, new Date(m * 60_000));
+        if (!due) continue;
+        started.push(`${name}/${t.name}`);
+        void this.runTask(name, t.name, 'schedule').catch((e: Error) => console.error(`${name}: task ${t.name}: ${e.message}`));
+      }
+    }
+    return started;
   }
 
   // --- GitHub ---------------------------------------------------------------
@@ -3025,6 +3147,7 @@ export class TubStore {
       await this.history.remove(name);
       await this.snapshots.removeAll(name);
       await this.deploys.remove(name).catch(() => undefined);
+      await this.taskRuns.remove(name).catch(() => undefined);
       await this.organizer.forget(name);
     });
   }

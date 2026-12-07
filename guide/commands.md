@@ -114,6 +114,10 @@ shebang-tubs request terminal --why "to read why the worker crashes"
 
 ## Files, icons and GitHub
 
+- Scheduled tasks (tub.yaml `tasks`): `do tub.tasks name=<tub>` shows each
+  with its next and last run and their output; `do tub.task.run name=<tub>
+  task=<t>` runs one now and waits; `do tub.task.set name=<tub> task=<t>
+  on=false` pauses its schedule. A scheduled run that fails alerts.
 - `env <tub>` lists the tub's .env keys (values with `--reveal`, which needs
   the secrets switch in scoped mode); `env <tub> KEY=value --unset OLD
   --apply` changes them and recreates the services that read them. Keys

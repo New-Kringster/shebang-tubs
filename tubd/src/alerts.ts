@@ -23,6 +23,7 @@ export const ALERT_EVENTS = {
   'source.failed': { on: true, words: 'GitHub could not be reached, or its branch is gone' },
   'preview.failed': { on: true, words: 'A pull request\'s preview would not deploy' },
   'disk.full': { on: true, words: 'The disk is nearly full' },
+  'task.failed': { on: true, words: 'A scheduled task failed' },
   test: { on: true, words: 'A test from Settings' },
 } as const;
 export type AlertEvent = keyof typeof ALERT_EVENTS;

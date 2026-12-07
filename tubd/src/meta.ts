@@ -6,6 +6,7 @@ import { ICON_COLOR, ICON_NAME, isIconFile } from './icons.ts';
 import { isProvider, PROVIDERS, type ProviderId } from './providers.ts';
 import { ENV_KEY, type EnvNeed } from './env.ts';
 import { isService, SERVICES, type ServiceId } from './shebang-services.ts';
+import { parseTasks, type TaskDecl } from './tasks.ts';
 
 /** A service tubd can publish, and the container port it listens on. */
 export interface PublicService {
@@ -52,6 +53,8 @@ export interface TubMeta {
    * deploy with one empty warns, and the environment editor asks for it.
    */
   needs?: EnvNeed[];
+  /** Commands tubd runs in a service on a schedule (see src/tasks.ts). */
+  tasks?: TaskDecl[];
   /**
    * The tub's icon in the dashboard: the name of an icon in the public
    * library (GET /v1/icons), or an image file in the tub folder.
@@ -222,6 +225,15 @@ export function parseMeta(text: string): TubMeta {
       if (!needs.some((x) => x.key === key)) needs.push({ key, ...(about ? { about } : {}) });
     }
     if (needs.length) meta.needs = needs;
+  }
+
+  if (raw.tasks !== undefined && raw.tasks !== null) {
+    try {
+      const tasks = parseTasks(raw.tasks);
+      if (tasks.length) meta.tasks = tasks;
+    } catch (err) {
+      throw new MetaError((err as Error).message);
+    }
   }
 
   if (raw.icon !== undefined && raw.icon !== null) {

@@ -202,6 +202,7 @@ setInterval(() => void store.scheduledSnapshots().catch((e: Error) => console.er
 setTimeout(() => void store.scheduledSnapshots().catch(() => undefined), 60_000).unref();
 // Alerts: services down or unhealthy, and the disk, every minute.
 setInterval(() => void store.watch().catch((e: Error) => console.error(`alerts: ${e.message}`)), 60_000).unref();
+setInterval(() => void store.scheduledTasks().catch((e: Error) => console.error(`tasks: ${e.message}`)), 20_000).unref();
 
 // Browsers send every cookie for the parent domain (shebang sign-in cookies
 // are large); Node's 16 KB default would answer 431 on a public address.

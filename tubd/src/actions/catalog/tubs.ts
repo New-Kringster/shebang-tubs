@@ -278,6 +278,27 @@ export const tubActions: Action[] = [
     },
   }),
   action({
+    id: 'tub.tasks', method: 'GET', path: '/v1/tubs/:name/tasks', group: 'read',
+    title: 'Show {name}\'s scheduled tasks',
+    doc: 'The tasks in the tub\'s tub.yaml (tasks: [{name, service, command, schedule, timeout?}], cron in the instance\'s time zone), each with on, next, last and running, and the recent runs: {task, at, by, ok, exitCode?, timedOut?, ms, output (the last 4 KB), error?}. Add or change tasks by editing tub.yaml.',
+    input: { name },
+    run: (i, _c, d) => d.store.tasks(i.name),
+  }),
+  action({
+    id: 'tub.task.run', method: 'POST', path: '/v1/tubs/:name/tasks/:task/run', group: 'apps',
+    title: 'Run {name}\'s task {task}', done: 'Ran {name}\'s task {task}',
+    doc: 'Runs one of the tub\'s tasks now, even one switched off, and waits for it: the run, as in tub.tasks.',
+    input: { name, task: s.str('the task\'s name in tub.yaml') },
+    run: (i, c, d) => d.store.runTask(i.name, i.task, c.by),
+  }),
+  action({
+    id: 'tub.task.set', method: 'PUT', path: '/v1/tubs/:name/tasks/:task', group: 'apps',
+    title: '{on?Switch on:Switch off} {name}\'s task {task}', done: '{on?Switched on:Switched off} {name}\'s task {task}',
+    doc: 'Switches a task\'s schedule off (it then runs only when asked) or back on. Lasts across deploys.',
+    input: { name, task: s.str('the task\'s name in tub.yaml'), on: s.bool('run it on its schedule') },
+    run: (i, _c, d) => d.store.setTask(i.name, i.task, i.on),
+  }),
+  action({
     id: 'tub.file.save', method: 'PUT', path: '/v1/tubs/:name/file', group: 'apps', maxBody: FILE_MAX_BYTES * 2 + 4096,
     title: 'Save a file in {name}', done: 'Edited a file in {name}',
     doc: 'Saves a config file that exists (YAML, JSON, .env, …). mtime from the read refuses the save if it changed meanwhile.',
