@@ -61,6 +61,9 @@ const OPTIONS = /** @type {const} */ ({
   open: { type: 'boolean' },
   'no-wait': { type: 'boolean' },
   'revert-on-failure': { type: 'boolean' },
+  reveal: { type: 'boolean' },
+  apply: { type: 'boolean' },
+  unset: { type: 'string', multiple: true },
   follow: { type: 'boolean', short: 'f' },
   wait: { type: 'boolean' },
   timeout: { type: 'string' },
@@ -861,6 +864,25 @@ const needing = (n, usage, build) => (args, flags) => {
 };
 
 /**
+ * The request for `env`: a read without pairs, a change with them.
+ * @param {string[]} a @param {Flags} f @returns {[string, string, unknown?]}
+ */
+function envRequest(a, f) {
+  const [name, ...pairs] = a;
+  const unset = /** @type {string[] | undefined} */ (f.unset) ?? [];
+  if (!pairs.length && !unset.length) return ['GET', `${tub(name)}/env${query(f.reveal ? { reveal: 'true' } : {})}`];
+  /** @type {Record<string, string | null>} */
+  const values = {};
+  for (const p of pairs) {
+    const i = p.indexOf('=');
+    if (i < 1) throw usageError(`${p} is not KEY=value.`);
+    values[p.slice(0, i)] = p.slice(i + 1);
+  }
+  for (const k of unset) values[k] = null;
+  return ['PUT', `${tub(name)}/env`, { values, ...(f.apply ? { apply: true } : {}) }];
+}
+
+/**
  * @typedef {{usage: string, summary: string, run: (args: string[], flags: Flags) => Promise<void>}} Command
  * @type {Record<string, Command>}
  */
@@ -946,6 +968,11 @@ const COMMANDS = {
   },
   templates: { usage: 'templates [words]', summary: 'Find a ready-made app to deploy (do template.deploy slug=<slug> to deploy it).', run: simple((a) => ['GET', `/v1/templates${query({ q: a.join(' ') || undefined })}`]) },
   unsource: { usage: 'unsource <tub>', summary: 'Stop following the repository (the tub keeps its code).', run: simple(needing(1, 'unsource <tub>', (a) => ['DELETE', `${tub(a[0])}/source`])) },
+  env: {
+    usage: 'env <tub> [KEY=value …] [--unset KEY]… [--apply] [--reveal]',
+    summary: 'Show the tub\'s .env key by key (values with --reveal), or set and remove keys (--apply recreates what changed now).',
+    run: simple(needing(1, 'env <tub> [KEY=value …] [--unset KEY]… [--apply] [--reveal]', (a, f) => envRequest(a, f))),
+  },
   check: { usage: 'check <tub> [--force]', summary: 'Ask GitHub now and deploy a new commit.', run: simple(needing(1, 'check <tub> [--force]', (a, f) => ['POST', `${tub(a[0])}/source/check`, { force: f.force === true }])) },
   services: { usage: 'services', summary: 'Shebang services (MQTT, TURN): connected, tier, how tubs use them.', run: simple(() => ['GET', '/v1/services']) },
   'auth-providers': { usage: 'auth-providers', summary: 'Sign-in providers tubs can use and how to wire each.', run: simple(() => ['GET', '/v1/auth-providers']) },

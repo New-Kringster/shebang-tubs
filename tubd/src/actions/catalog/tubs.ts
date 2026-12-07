@@ -255,6 +255,29 @@ export const tubActions: Action[] = [
     run: (i, _c, d) => d.store.file(i.name, i.path),
   }),
   action({
+    id: 'tub.env', method: 'GET', path: '/v1/tubs/:name/env', group: 'apps',
+    sensitive: (i) => i.reveal === true,
+    title: 'Show {name}\'s environment',
+    doc: 'The tub\'s .env key by key: {vars: [{key, set, length, value?, needed?, about?, managed?}], missing}. Values only with reveal. needed: tub.yaml needs it; missing: the needed keys with no value; managed: tubd writes it (sign-in, shebang services).',
+    input: { name, reveal: s.opt(s.bool('include the values', { in: 'query' })) },
+    run: (i, _c, d) => d.store.env(i.name, i.reveal === true),
+  }),
+  action({
+    id: 'tub.env.set', method: 'PUT', path: '/v1/tubs/:name/env', group: 'apps',
+    title: 'Change {name}\'s environment', done: 'Changed {name}\'s environment',
+    doc: 'Sets .env keys ({"KEY": "value"}; null removes one), leaving the rest of the file as it is. apply recreates the services whose settings changed so they read the new values now (a stopped tub reads them when it starts); otherwise the next start or deploy does. Answers the new view without values, applied and changed.',
+    input: { name, values: s.obj('{"KEY": "value" or null}'), apply: s.opt(s.bool('recreate the running services now')) },
+    run: (i, c, d) => {
+      const change: Record<string, string | null> = {};
+      for (const [k, v] of Object.entries(i.values)) {
+        if (v !== null && typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean') throw new TubError(400, `${k} must be a string, or null to remove it`);
+        change[k] = v === null ? null : String(v);
+      }
+      if (!Object.keys(change).length) throw new TubError(400, 'values names no keys');
+      return d.store.setEnvKeys(i.name, change, { ...(i.apply ? { apply: true } : {}), by: c.by });
+    },
+  }),
+  action({
     id: 'tub.file.save', method: 'PUT', path: '/v1/tubs/:name/file', group: 'apps', maxBody: FILE_MAX_BYTES * 2 + 4096,
     title: 'Save a file in {name}', done: 'Edited a file in {name}',
     doc: 'Saves a config file that exists (YAML, JSON, .env, …). mtime from the read refuses the save if it changed meanwhile.',

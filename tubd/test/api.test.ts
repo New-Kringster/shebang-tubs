@@ -61,6 +61,8 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     clearExternal: async (name, which) => (calls.push(`unexternal ${name} ${which}`), { name, createdAt: '', services: [] }),
     files: async (name, rel) => ({ path: rel, entries: [{ name: 'compose.yaml', kind: 'file' as const, size: 3, editable: true }] }),
     file: async (name, rel) => ({ path: rel, size: 3, mtime: 'm1', text: 'a: 1', editable: true, lasts: 'update' as const }),
+    env: async () => ({ vars: [], missing: [] }),
+    setEnvKeys: async (name, change, o) => (calls.push(`env ${name} ${JSON.stringify(change)} ${o?.apply ? 'apply' : '-'}`), { vars: [], missing: [], applied: !!o?.apply, changed: Object.keys(change) }),
     saveFile: async (name, rel, text, mtime) => (calls.push(`save ${name} ${rel} ${text} ${mtime ?? '-'}`), { path: rel, size: text.length, mtime: 'm2', text, editable: true, lasts: 'update' as const }),
     servicesConsent: () => (consentAnswer === undefined ? {} : { agreed: consentAnswer }),
     setServicesConsent: async (agreed) => (calls.push(`consent ${agreed}`), (consentAnswer = agreed), { agreed }),
@@ -363,7 +365,10 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     const saved = await req('PUT', '/v1/tubs/notes/file?path=conf/app.yaml', { headers: owner(), body: { text: 'a: 2', mtime: 'm1' } });
     assert.equal((await saved.json()).mtime, 'm2');
     assert.equal((await req('PUT', '/v1/tubs/notes/file?path=conf/app.yaml', { headers: owner(false), body: { text: 'a: 2' } })).status, 403, 'a page elsewhere cannot edit files');
-    assert.deepEqual(calls.splice(0), ['external notes https://notes.example.org Nginx Proxy Manager -', 'unexternal notes notes.example.org', 'save notes conf/app.yaml a: 2 m1']);
+    assert.equal((await req('PUT', '/v1/tubs/notes/env', { headers: key(), body: { values: { SMTP_HOST: 'mail', OLD: null, PORT: 25 }, apply: true } })).status, 200);
+    assert.equal((await req('PUT', '/v1/tubs/notes/env', { headers: key(), body: { values: {} } })).status, 400);
+    assert.equal((await req('PUT', '/v1/tubs/notes/env', { headers: key(), body: { values: { A: { b: 1 } } } })).status, 400);
+    assert.deepEqual(calls.splice(0), ['external notes https://notes.example.org Nginx Proxy Manager -', 'unexternal notes notes.example.org', 'save notes conf/app.yaml a: 2 m1', 'env notes {"SMTP_HOST":"mail","OLD":null,"PORT":"25"} apply']);
   });
 
   it('only the owner answers the Shebang services agreement; the instance reports it', async () => {

@@ -477,6 +477,21 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 - `name` (string, path): the tub
 - `path` (string, query): the file, relative to the tub
 
+### `GET /v1/tubs/:name/env`
+
+`tub.env` (sensitive for some inputs): The tub's .env key by key: {vars: [{key, set, length, value?, needed?, about?, managed?}], missing}. Values only with reveal. needed: tub.yaml needs it; missing: the needed keys with no value; managed: tubd writes it (sign-in, shebang services).
+
+- `name` (string, path): the tub
+- `reveal` (boolean, query, optional): include the values
+
+### `PUT /v1/tubs/:name/env`
+
+`tub.env.set`: Sets .env keys ({"KEY": "value"}; null removes one), leaving the rest of the file as it is. apply recreates the services whose settings changed so they read the new values now (a stopped tub reads them when it starts); otherwise the next start or deploy does. Answers the new view without values, applied and changed.
+
+- `name` (string, path): the tub
+- `values` (object, body): {"KEY": "value" or null}
+- `apply` (boolean, body, optional): recreate the running services now
+
 ### `PUT /v1/tubs/:name/file`
 
 `tub.file.save`: Saves a config file that exists (YAML, JSON, .env, …). mtime from the read refuses the save if it changed meanwhile.

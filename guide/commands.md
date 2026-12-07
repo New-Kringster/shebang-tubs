@@ -112,6 +112,10 @@ shebang-tubs request terminal --why "to read why the worker crashes"
 
 ## Files, icons and GitHub
 
+- `env <tub>` lists the tub's .env keys (values with `--reveal`, which needs
+  the secrets switch in scoped mode); `env <tub> KEY=value --unset OLD
+  --apply` changes them and recreates the services that read them. Keys
+  tubd writes itself are marked managed: a deploy may write them again.
 - `files <tub> [path]`, `cat <tub> <path>`, `put-file <tub> <path> <local
   file>` for config files. Stop and start the tub to apply them. A deploy
   replaces everything but `data/`, `restore/` and `.env`, so lasting changes

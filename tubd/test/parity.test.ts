@@ -97,6 +97,7 @@ describe('access modes, secrets and MCP over HTTP', () => {
       return { name, createdAt: '', services: [] };
     },
     start: async (name: string) => void calls.push(`start ${name}`),
+    env: async (_n: string, reveal?: boolean) => ({ vars: [{ key: 'SECRET', set: true, length: 1, ...(reveal ? { value: '1' } : {}) }], missing: [] }),
     file: async (_n: string, rel: string) => ({ path: rel, size: 3, mtime: 'm', text: rel === '.env' ? 'SECRET=1' : 'a: 1', editable: true, lasts: 'update' }),
     export: async (name: string, o: { template?: boolean }) => {
       calls.push(`export ${name} ${o.template ? 'template' : 'full'}`);
@@ -190,8 +191,13 @@ describe('access modes, secrets and MCP over HTTP', () => {
     assert.equal((await env.json()).secrets, true);
     assert.equal((await req('POST', '/v1/tubs/notes/export', { body: { kind: 'full' }, headers: k })).status, 403);
     assert.equal((await req('POST', '/v1/tubs/notes/export', { body: { kind: 'template' }, headers: k })).status, 200);
+    const masked = await req('GET', '/v1/tubs/notes/env', { headers: k });
+    assert.equal(masked.status, 200, 'the keys without values need no secrets');
+    assert.equal((await masked.json()).vars[0].value, undefined);
+    assert.equal((await req('GET', '/v1/tubs/notes/env?reveal=true', { headers: k })).status, 403);
     const k2 = await signIn('trusted', { groups: ['apps'], secrets: true });
     assert.equal((await req('GET', '/v1/tubs/notes/file?path=.env', { headers: k2 })).status, 200);
+    assert.equal((await (await req('GET', '/v1/tubs/notes/env?reveal=true', { headers: k2 })).json()).vars[0].value, '1');
   });
 
   it('full: an agent can do what only the owner could, the owner\'s own account included', async () => {

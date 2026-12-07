@@ -4,6 +4,7 @@ import path from 'node:path';
 import { parse } from 'yaml';
 import { ICON_COLOR, ICON_NAME, isIconFile } from './icons.ts';
 import { isProvider, PROVIDERS, type ProviderId } from './providers.ts';
+import { ENV_KEY, type EnvNeed } from './env.ts';
 import { isService, SERVICES, type ServiceId } from './shebang-services.ts';
 
 /** A service tubd can publish, and the container port it listens on. */
@@ -46,6 +47,11 @@ export interface TubMeta {
    * account. tubd gives the tub an app and writes its credentials into .env.
    */
   shebang?: ServiceId[];
+  /**
+   * .env keys the app needs a value for, each a name or {key, about}. A
+   * deploy with one empty warns, and the environment editor asks for it.
+   */
+  needs?: EnvNeed[];
   /**
    * The tub's icon in the dashboard: the name of an icon in the public
    * library (GET /v1/icons), or an image file in the tub folder.
@@ -204,6 +210,18 @@ export function parseMeta(text: string): TubMeta {
       throw new MetaError(`tub.yaml shebang must list shebang services: ${SERVICES.join(', ')}`);
     }
     if (list.length) meta.shebang = [...new Set(list)];
+  }
+
+  if (raw.needs !== undefined && raw.needs !== null) {
+    const list = Array.isArray(raw.needs) ? raw.needs : [raw.needs];
+    const needs: EnvNeed[] = [];
+    for (const n of list) {
+      const key = typeof n === 'string' ? n : isRecord(n) && typeof n.key === 'string' ? n.key : '';
+      const about = isRecord(n) && typeof n.about === 'string' ? n.about.trim().slice(0, 300) : undefined;
+      if (!ENV_KEY.test(key)) throw new MetaError('tub.yaml needs must list .env keys, each a name like SMTP_HOST or {key: SMTP_HOST, about: "the mail server"}');
+      if (!needs.some((x) => x.key === key)) needs.push({ key, ...(about ? { about } : {}) });
+    }
+    if (needs.length) meta.needs = needs;
   }
 
   if (raw.icon !== undefined && raw.icon !== null) {

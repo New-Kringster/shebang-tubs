@@ -32,6 +32,7 @@ import { BETA_NEEDED, SERVICES_ENV, type RelayCheck, type ShebangServices } from
 import type { ServicesConsent } from './consent.ts';
 import type { Activity } from './activity.ts';
 import { checkRepoName, type GitHub, type Pull } from './github.ts';
+import { editEnv, envView, parseEnv, type EnvView } from './env.ts';
 import { checkPreviewSettings, overlayEnv, previewLabel, previewName, wanted, type PreviewInput, type PreviewOf, type PreviewSettings } from './previews.ts';
 import { applyPack, usesFrontend, type BuildChoice } from './buildpacks.ts';
 import { Builders } from './builder.ts';
@@ -1700,6 +1701,10 @@ export class TubStore {
       newClient = await this.syncAuth(name, staging, meta, draft);
       newApp = await this.syncShebang(name, staging, meta, draft);
       if (meta.shebang) issues.push(...(await shebangWarnings(staging, meta)));
+      if (meta.needs) {
+        const { missing } = envView(await readText(path.join(staging, '.env')), { needs: meta.needs });
+        if (missing.length) issues.push({ level: 'warning', message: `.env has no value for ${missing.join(', ')}, which tub.yaml needs: set ${missing.length === 1 ? 'it' : 'them'} with tub.env.set` });
+      }
       if (draft.auth?.provider === 'sherlock' && !draft.auth.client) {
         issues.push({ level: 'warning', message: 'sign-in with the shebang account starts working once the tub has a public address (it only sends people back to https addresses or http://localhost)' });
       }
@@ -3284,6 +3289,50 @@ export class TubStore {
   async file(name: string, rel: string): Promise<FileText> {
     await this.known(name);
     return readTubFile(this.tubDir(name), rel);
+  }
+
+  /**
+   * The tub's .env one key at a time: values only with `reveal`. Keys
+   * tub.yaml needs are listed even when .env lacks them, and `missing` names
+   * the ones with no value.
+   */
+  async env(name: string, reveal = false): Promise<EnvView> {
+    await this.known(name);
+    const dir = this.tubDir(name);
+    const meta = await readMeta(dir).catch(() => undefined);
+    return envView(await readText(path.join(dir, '.env')), { ...(meta?.needs ? { needs: meta.needs } : {}), managed: MANAGED_ENV, reveal });
+  }
+
+  /**
+   * Sets keys in the tub's .env (null removes one), keeping every other line
+   * as it is. With `apply`, services whose settings changed are recreated so
+   * they read the new values; otherwise the next start or deploy does.
+   */
+  setEnvKeys(name: string, change: Record<string, string | null>, opts: { apply?: boolean; by?: string } = {}): Promise<EnvView & { applied: boolean; changed: string[] }> {
+    return this.busy(name, 'saving', async () => {
+      const state = await this.known(name);
+      const dir = this.tubDir(name);
+      const file = path.join(dir, '.env');
+      const before = await readText(file);
+      const after = editEnv(before, change);
+      const was = parseEnv(before);
+      const now = parseEnv(after);
+      const changed = Object.keys(change).filter((k) => was.get(k) !== now.get(k));
+      if (after !== before) {
+        await rm(file, { force: true });
+        await writeFile(file, after, { mode: 0o600 });
+      }
+      let applied = false;
+      // A stopped tub stays stopped: it reads the values when it starts.
+      const compose = this.compose(name, dir, state.tubs[name]);
+      if (opts.apply && changed.length && (await compose.ps().catch(() => [])).some((x) => x.state === 'running' || x.state === 'restarting')) {
+        await compose.up();
+        await this.reapplyLimits(name, state.tubs[name]!);
+        applied = true;
+      }
+      const meta = await readMeta(dir).catch(() => undefined);
+      return { ...envView(after, { ...(meta?.needs ? { needs: meta.needs } : {}), managed: MANAGED_ENV }), applied, changed };
+    });
   }
 
   /** Saves a config file in the tub. It takes effect when the service that reads it restarts. */

@@ -17,12 +17,17 @@ color: '#3b82f6'
 auth: shebang                         # sign-in for the app's users; see the accounts topic
 account: /settings/account            # the app's account page; required with auth: shebang
 shebang: [mqtt, turn]                 # Shebang services; see the services topic
+needs: [SMTP_HOST, {key: API_KEY, about: from the provider's settings}]  # .env keys the owner must fill
 tags: [media]                         # filing on the owner's tubs page
 group: Media
 widgets: [...]                        # see Widgets below
 pages: [...]
 ```
 
+- `needs` lists the .env keys the app can't run without and init can't
+  make (an outside API key, a mail server). A deploy with one empty warns,
+  and the dashboard's environment editor asks for it. Set them with `env
+  <tub> KEY=value --apply`.
 - `icon` files are .svg, .png, .jpg or .webp, at most 512 KB. Give every
   tub an icon.
 - `tags` and `group` file a new tub; the owner can change both. The tag
