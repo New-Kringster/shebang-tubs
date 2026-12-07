@@ -413,6 +413,13 @@ export const SCREENS: Screen[] = [
       await p.waitForSelector('dialog[open] select');
     },
   },
+  { name: 'settings-alerts', hash: '#/settings/alerts', ready: '.channel' },
+  { name: 'settings-offsite', hash: '#/settings/offsite', ready: '.offsite-form' },
+  // The one confirmation dialog, here before removing a webhook.
+  { name: 'confirm-dialog', hash: '#/settings/alerts', ready: '.channel', screenOnly: true, then: async (p) => {
+    await p.locator('.channel').first().locator('button').last().click();
+    await p.waitForSelector('dialog.confirm-dialog');
+  } },
   // Environment: values hidden, a needed key empty and marked.
   { name: 'tub-env', hash: '#/tub/notes', ready: '.secnav', then: async (p) => {
     await openSection(p, 'env');

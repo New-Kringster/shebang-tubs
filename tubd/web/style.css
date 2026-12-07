@@ -221,7 +221,7 @@ main:focus-visible { outline: none; }
 }
 
 /* ---- Forms --------------------------------------------------------------- */
-input[type="text"], input[type="password"], input[type="number"], select {
+input[type="text"], input[type="password"], input[type="number"], input[type="url"], input[type="search"], select {
   width: 100%; min-height: 40px; padding: 0 12px; border-radius: var(--r-sm);
   border: 1px solid var(--edge-hi); background: var(--well); color: var(--ink);
   font: 400 var(--field-size)/1.3 var(--font-sans);
@@ -611,7 +611,7 @@ dialog, .menu-list, .toast {
   -webkit-backdrop-filter: blur(16px) saturate(1.3); backdrop-filter: blur(16px) saturate(1.3);
 }
 .btn-quiet:hover:not(:disabled) { background: oklch(1 0 0 / 0.08); }
-input[type="text"], input[type="password"], input[type="number"], select, .logs, .tree, .file-edit, .secret, .chip, .way { background: color-mix(in oklab, var(--well) 72%, transparent); }
+input[type="text"], input[type="password"], input[type="number"], input[type="url"], input[type="search"], select, .logs, .tree, .file-edit, .secret, .chip, .way { background: color-mix(in oklab, var(--well) 72%, transparent); }
 /* Glass makes each pane its own layer: lift the one in use, so its menu or tip clears the next pane. */
 .panel, .tile, details.fold, .hero { position: relative; }
 .panel:hover, .tile:hover, details.fold:hover, .hero:hover { z-index: 2; }
@@ -2288,3 +2288,25 @@ dialog.log-dialog.full { width: calc(100vw - 16px); height: calc(100dvh - 16px);
 }
 @keyframes pulse { 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .deploy[data-tone="busy"] .state-dot, .savebar { animation: none; } }
+
+/* ---- Settings: alerts and off-site copies -------------------------------- */
+.alerts-sub { font-size: 14px; margin: 22px 0 10px; color: var(--ink-2); }
+.alert-events { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 4px 18px; }
+.alert-events .check { margin: 0; padding: 4px 0; font-size: 14px; }
+.alert-numbers { gap: 16px; margin-top: 14px; flex-wrap: wrap; }
+.alert-numbers .field { margin: 0; min-width: 180px; }
+.channels, .alert-recent { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.channel, .alert-recent li { display: flex; align-items: center; gap: 12px; padding: 8px 6px; border-radius: var(--r-md); }
+.channel:hover { background: oklch(1 0 0 / 0.03); }
+.channel .state-dot, .alert-recent .state-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tone, var(--off)); box-shadow: 0 0 0 4px color-mix(in oklab, var(--tone, var(--off)) 22%, transparent); }
+.channel-main, .alert-recent li > div { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.channel-main .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.channel-add { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; max-width: 760px; }
+.channel-add input { flex: 1; min-width: 220px; width: auto; }
+.channel-add select { width: auto; }
+.offsite-form { max-width: 760px; }
+.offsite-form > .row { margin-top: 8px; }
+.offsite-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 0 18px; margin-top: 14px; }
+.offsite-grid .field { align-content: start; }
+.offsite-bad { color: var(--bad); }
+dialog.confirm-dialog { width: min(440px, calc(100vw - 32px)); }

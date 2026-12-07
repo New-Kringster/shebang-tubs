@@ -5032,7 +5032,7 @@ function servicesPanel(name) {
 
 /** Takes every address of a tub down for good. @param {string} name @param {() => Promise<void>} refresh */
 async function makePrivate(name, refresh) {
-  if (!confirm(`Remove every web address of ${name}? It keeps running on your network. To take it offline for a while, use Pause.`)) return;
+  if (!(await confirmDialog({ title: `Remove every web address of ${name}?`, words: 'It keeps running on your network, but nobody reaches it from the web until you give it an address again. To take it off the web for a while, use Pause instead.', act: 'Remove the addresses', danger: true, icon: 'lock' }))) return;
   try {
     await api('DELETE', `/v1/tubs/${encodeURIComponent(name)}/domain`);
   } catch {
@@ -5126,7 +5126,7 @@ function filesPanel(name) {
 
   /** @param {string} rel @param {HTMLElement} [row] */
   async function openFile(rel, row) {
-    if (dirty && !confirm('Leave this file without saving your changes?')) return;
+    if (dirty && !(await confirmDialog({ title: 'Leave this file?', words: 'Your changes to it are not saved, and leaving loses them.', act: 'Leave without saving', danger: true, icon: 'file' }))) return;
     dirty = false;
     f.status('', 'off');
     current?.classList.remove('current');
@@ -6799,6 +6799,253 @@ function snapshotsCard(open) {
   return s.el;
 }
 
+/**
+ * Settings > Alerts: what tubs tells you about and where: the phone's feed
+ * always, and webhooks (a signed JSON post, an ntfy topic, Slack).
+ * @param {boolean} [open]
+ */
+function alertsCard(open) {
+  const s = fold('alert', 'Alerts', open);
+  /** @typedef {{ id: string, url: string, format: string, name?: string, events?: string[], last?: { at: string, ok: boolean, status?: number, error?: string } }} Channel */
+  /** @typedef {{ id: string, event: string, level: string, title: string, detail?: string, tub?: string, at: string }} AlertRow */
+  const draw = async () => {
+    /** @type {{ settings: { quietMinutes: number, diskPercent: number, channels: Channel[] }, events: Record<string, { on: boolean, words: string }>, recent: AlertRow[] }} */
+    const a = await api('GET', '/v1/alerts?limit=8');
+    if (!a) return;
+    const on = Object.values(a.events).filter((e) => e.on).length;
+    const failing = a.settings.channels.filter((c) => c.last && !c.last.ok);
+    s.status(failing.length ? `${failing.length} channel${failing.length === 1 ? '' : 's'} not reached` : `${on} kinds on · ${a.settings.channels.length ? `${a.settings.channels.length} webhook${a.settings.channels.length === 1 ? '' : 's'}` : 'phone only'}`, failing.length ? 'warn' : 'ok');
+    /** @param {Record<string, unknown>} body */
+    const set = async (body) => {
+      try {
+        await api('PUT', '/v1/alerts', body);
+      } catch {
+        // the toast says why
+      }
+      await draw();
+    };
+    s.body.replaceChildren(
+      h('p', { class: 'muted' }, 'tubs tells you when something needs you: in the tubs app on your phone, and at any webhook you add here. A problem alerts once, then again only after the quiet time, or when it comes back after recovering.'),
+      h('h3', { class: 'alerts-sub' }, 'What to alert about'),
+      h(
+        'div',
+        { class: 'alert-events' },
+        ...Object.entries(a.events)
+          .filter(([e]) => e !== 'test')
+          .map(([e, d]) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: d.on, onchange: (/** @type {Event} */ ev) => set({ events: { [e]: /** @type {HTMLInputElement} */ (ev.target).checked } }) }), h('span', {}, d.words))),
+      ),
+      h(
+        'div',
+        { class: 'row alert-numbers' },
+        h('label', { class: 'field' }, h('span', {}, 'Quiet time'), h('select', { onchange: (/** @type {Event} */ ev) => set({ quietMinutes: Number(/** @type {HTMLSelectElement} */ (ev.target).value) }) }, ...[15, 60, 240, 1440].map((m) => h('option', { value: String(m), selected: m === a.settings.quietMinutes }, m < 60 ? `${m} minutes` : m < 1440 ? `${m / 60} hour${m === 60 ? '' : 's'}` : 'A day')))),
+        h('label', { class: 'field' }, h('span', {}, 'Disk nearly full at'), h('select', { onchange: (/** @type {Event} */ ev) => set({ diskPercent: Number(/** @type {HTMLSelectElement} */ (ev.target).value) }) }, ...[80, 85, 90, 95].map((p) => h('option', { value: String(p), selected: p === a.settings.diskPercent }, `${p}%`)))),
+      ),
+      h('h3', { class: 'alerts-sub' }, 'Webhooks'),
+      a.settings.channels.length
+        ? h(
+            'ul',
+            { class: 'channels' },
+            ...a.settings.channels.map((c) =>
+              h(
+                'li',
+                { class: 'channel' },
+                h('span', { class: 'state-dot', dataset: { tone: !c.last ? 'off' : c.last.ok ? 'ok' : 'bad' } }),
+                h('div', { class: 'channel-main' }, h('b', {}, c.name ?? new URL(c.url).host), h('span', { class: 'muted small mono' }, c.url), h('span', { class: 'muted small' }, `${c.format === 'json' ? 'Signed JSON' : c.format === 'ntfy' ? 'ntfy' : 'Slack'} · ${c.events?.length ? c.events.join(', ') : 'every kind that is on'}${c.last ? ` · last ${ago(c.last.at)}, ${c.last.ok ? 'delivered' : c.last.error ?? `answered ${c.last.status}`}` : ''}`)),
+                btn('zap', 'Test', {
+                  class: 'btn btn-small btn-quiet',
+                  onclick: async () => {
+                    try {
+                      const r = await api('POST', `/v1/alerts/channels/${encodeURIComponent(c.id)}/test`, {});
+                      toast(r.ok ? 'The test alert was delivered' : `Not delivered: ${r.error ?? `it answered ${r.status}`}`, r.ok ? 'ok' : 'bad');
+                    } catch {
+                      // the toast says why
+                    }
+                    await draw();
+                  },
+                }),
+                iconBtn('trash', `Remove ${c.name ?? c.url}`, {
+                  onclick: async () => {
+                    if (!(await confirmDialog({ title: 'Remove this webhook?', words: `${c.url} gets no more alerts.`, act: 'Remove', danger: true }))) return;
+                    try {
+                      await api('DELETE', `/v1/alerts/channels/${encodeURIComponent(c.id)}`);
+                    } catch {
+                      // the toast says why
+                    }
+                    await draw();
+                  },
+                }),
+              ),
+            ),
+          )
+        : h('p', { class: 'muted small' }, 'None yet. An ntfy topic (https://ntfy.sh/your-topic) pushes to any phone; a signed JSON webhook suits your own scripts.'),
+      channelForm(draw),
+      a.recent.length
+        ? h(
+            'div',
+            {},
+            h('h3', { class: 'alerts-sub' }, 'Lately'),
+            h('ul', { class: 'alert-recent' }, ...a.recent.map((r) => h('li', { dataset: { tone: r.level === 'error' ? 'bad' : r.level === 'warning' ? 'warn' : 'ok' } }, h('span', { class: 'state-dot' }), h('div', {}, h('b', {}, r.title), r.detail ? h('span', { class: 'muted small' }, r.detail) : null), h('span', { class: 'muted small' }, ago(r.at))))),
+          )
+        : h('span', {}),
+    );
+  };
+  draw().catch((err) => s.body.replaceChildren(errorBox(err)));
+  return s.el;
+}
+
+/** Adding a webhook; a signed one shows its secret once. @param {() => Promise<void>} after */
+function channelForm(after) {
+  const url = h('input', { type: 'url', required: true, placeholder: 'https://ntfy.sh/my-tubs', 'aria-label': 'Webhook URL' });
+  const format = h('select', { 'aria-label': 'What it speaks' }, h('option', { value: 'json' }, 'Signed JSON'), h('option', { value: 'ntfy' }, 'ntfy'), h('option', { value: 'slack' }, 'Slack, Discord, Mattermost'));
+  url.addEventListener('input', () => {
+    if (/ntfy\./.test(url.value)) format.value = 'ntfy';
+    else if (/hooks\.slack\.com|discord\.com\/api\/webhooks/.test(url.value)) format.value = 'slack';
+  });
+  const form = h(
+    'form',
+    {
+      class: 'channel-add',
+      onsubmit: async (/** @type {SubmitEvent} */ e) => {
+        e.preventDefault();
+        try {
+          /** @type {{ secret: string, format: string }} */
+          const c = await api('POST', '/v1/alerts/channels', { url: url.value.trim(), format: format.value });
+          form.reset();
+          if (c.format === 'json') {
+            dialog((close) => [
+              dlgTitle('key', 'Its signing secret'),
+              h('p', {}, 'Each alert comes with an x-tubs-signature header: t=<time>,sha256=<HMAC-SHA256 of "<time>.<body>"> made with this secret. It is shown only now.'),
+              h('code', { class: 'secret' }, c.secret),
+              h('div', { class: 'actions' }, btn('copy', 'Copy', { class: 'btn', onclick: () => navigator.clipboard.writeText(c.secret).then(() => toast('Secret copied'), () => toast('Copy is blocked here; select it and copy it', 'bad')) }), btn('check', 'Done', { class: 'btn btn-primary', onclick: close })),
+            ]);
+          } else toast('Added. Test sends one now.');
+        } catch {
+          // the toast says why
+        }
+        await after();
+      },
+    },
+    url,
+    format,
+    btn('plus', 'Add webhook', { class: 'btn btn-small', type: 'submit' }),
+  );
+  return form;
+}
+
+/**
+ * Settings > Off-site copies: a bucket (S3, R2, B2, MinIO) every snapshot is
+ * copied to, encrypted with a passphrase the owner keeps.
+ * @param {boolean} [open]
+ */
+function offsiteCard(open) {
+  const s = fold('cloud', 'Off-site copies', open);
+  /** @typedef {{ on: boolean, endpoint: string, region: string, bucket: string, prefix: string, accessKeyId: string, secretAccessKey: boolean, encrypted: boolean, keep: number, last?: { at: string, ok: boolean, tub?: string, error?: string } }} OffsiteView */
+  const draw = async () => {
+    /** @type {OffsiteView} */
+    const o = await api('GET', '/v1/offsite');
+    if (!o) return;
+    s.status(!o.on ? 'Off' : o.last && !o.last.ok ? 'The last copy failed' : `On · ${o.bucket}`, !o.on ? 'off' : o.last && !o.last.ok ? 'bad' : 'ok');
+    const error = h('div');
+    /** @param {string} label @param {string} key @param {Record<string, unknown>} props @param {string} [hintText] */
+    const field = (label, key, props, hintText) => h('label', { class: 'field' }, h('span', {}, label), h('input', { type: 'text', name: key, autocomplete: 'off', spellcheck: 'false', ...props }), hintText ? h('span', { class: 'hint' }, hintText) : null);
+    const form = h(
+      'form',
+      {
+        class: 'offsite-form',
+        onsubmit: async (/** @type {SubmitEvent} */ e) => {
+          e.preventDefault();
+          error.replaceChildren();
+          const data = new FormData(form);
+          /** @type {Record<string, unknown>} */
+          const body = {};
+          for (const k of ['endpoint', 'region', 'bucket', 'prefix', 'accessKeyId']) body[k] = String(data.get(k) ?? '');
+          for (const k of ['secretAccessKey', 'passphrase']) if (String(data.get(k) ?? '')) body[k] = String(data.get(k));
+          body.keep = Number(data.get('keep'));
+          body.on = data.get('on') === 'on';
+          try {
+            await api('PUT', '/v1/offsite', body);
+            toast('Saved');
+            await draw();
+          } catch (err) {
+            error.replaceChildren(errorBox(err));
+          }
+        },
+      },
+      error,
+      h('p', { class: 'muted' }, 'Each snapshot, once taken, is copied to a bucket somewhere else, so a lost disk or machine does not take your data with it. Any S3-compatible storage works: AWS S3, Cloudflare R2, Backblaze B2, MinIO.'),
+      h('div', { class: 'offsite-grid' },
+        field('Endpoint', 'endpoint', { type: 'url', value: o.endpoint, placeholder: 'https://<account>.r2.cloudflarestorage.com' }),
+        field('Region', 'region', { value: o.region, placeholder: 'auto' }, 'auto for R2; the bucket\'s region for S3 and B2'),
+        field('Bucket', 'bucket', { value: o.bucket, placeholder: 'tubs-backups' }),
+        field('Folder in it', 'prefix', { value: o.prefix, placeholder: 'tubs' }),
+        field('Access key ID', 'accessKeyId', { value: o.accessKeyId }),
+        field('Secret access key', 'secretAccessKey', { type: 'password', placeholder: o.secretAccessKey ? 'Saved; type to replace it' : '' }),
+        field('Passphrase', 'passphrase', { type: 'password', placeholder: o.encrypted ? 'Saved; type to replace it' : 'Recommended' }, 'Copies are encrypted with it. Keep it somewhere else too: without it, a copy can\'t be read.'),
+        field('Copies kept per tub', 'keep', { type: 'number', min: '1', max: '1000', value: String(o.keep) }),
+      ),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'on', checked: o.on }), h('span', {}, 'Copy each new snapshot')),
+      o.last ? h('p', { class: o.last.ok ? 'muted small' : 'small offsite-bad' }, o.last.ok ? `Last copy ${ago(o.last.at)}${o.last.tub ? `, of ${o.last.tub}` : ''}.` : `The last copy failed ${ago(o.last.at)}: ${o.last.error ?? ''}`) : null,
+      h(
+        'div',
+        { class: 'row' },
+        h('button', { class: 'btn btn-primary btn-small', type: 'submit' }, 'Save'),
+        btn('zap', 'Test', {
+          class: 'btn btn-small btn-quiet',
+          type: 'button',
+          disabled: !o.endpoint,
+          onclick: async () => {
+            const slip = printSlip('Off-site storage test');
+            try {
+              const r = await api('POST', '/v1/offsite/test', {});
+              slip.done(true, undefined, r.ms);
+            } catch (err) {
+              slip.done(false, err instanceof Error ? err.message : String(err));
+            }
+          },
+        }),
+        btn('upload', 'Copy every snapshot now', {
+          class: 'btn btn-small btn-quiet',
+          type: 'button',
+          disabled: !o.on,
+          onclick: async () => {
+            const slip = printSlip('Copying snapshots off-site');
+            try {
+              const r = await api('POST', '/v1/offsite/sync', {});
+              slip.done(true);
+              slip.note(r.copied.length ? `${r.copied.length} copied` : 'Every snapshot was there already');
+            } catch (err) {
+              slip.done(false, err instanceof Error ? err.message : String(err));
+            }
+            await draw();
+          },
+        }),
+      ),
+    );
+    s.body.replaceChildren(form);
+  };
+  draw().catch((err) => s.body.replaceChildren(errorBox(err)));
+  return s.el;
+}
+
+/**
+ * Asks before something that can't be had back, in words: what will happen,
+ * and a button named for it. Resolves true when the owner goes ahead.
+ * @param {{ title: string, words: string, act: string, danger?: boolean, icon?: string }} o
+ * @returns {Promise<boolean>}
+ */
+function confirmDialog(o) {
+  return new Promise((resolve) => {
+    let yes = false;
+    const d = dialog((close) => [
+      dlgTitle(o.icon ?? (o.danger ? 'alert' : 'info'), o.title, o.danger ? 'bad' : 'off'),
+      h('p', {}, o.words),
+      h('div', { class: 'actions' }, btn('x', 'Cancel', { class: 'btn btn-quiet', onclick: close }), btn(o.danger ? 'trash' : 'check', o.act, { class: o.danger ? 'btn btn-danger' : 'btn btn-primary', onclick: () => ((yes = true), close()) })),
+    ]);
+    d.classList.add('confirm-dialog');
+    d.addEventListener('close', () => resolve(yes));
+  });
+}
+
 // ---- Dialogs ----------------------------------------------------------------
 
 /**
@@ -7604,6 +7851,8 @@ async function showSettings(open) {
       { id: 'account', el: asFold(account.el) },
       { id: 'github', el: asFold(githubCard(false)) },
       { id: 'snapshots', el: asFold(snapshotsCard(false)) },
+      { id: 'offsite', el: asFold(offsiteCard(false)) },
+      { id: 'alerts', el: asFold(alertsCard(false)) },
       { id: 'disks', el: asFold(disksCard(false)) },
       { id: 'agents', el: asFold(agents.el) },
       { id: 'key', el: asFold(apiKey.el) },
@@ -7611,7 +7860,7 @@ async function showSettings(open) {
     ],
     (id) => `#/settings/${id}`,
     'Settings',
-    { ...SECTION_WORDS, services: 'What your shebang account brings: MQTT, TURN, the tubs mesh and tubs.dev, and what it allows.', account: 'Your password for this dashboard, and signing in with shebang.', analytics: 'Who counts visits to your tubs: this machine, shebang, or nobody. Each tub can be left out.', snapshots: 'How many snapshots each tub keeps, how large they may grow, and how often they are taken.' },
+    { ...SECTION_WORDS, services: 'What your shebang account brings: MQTT, TURN, the tubs mesh and tubs.dev, and what it allows.', account: 'Your password for this dashboard, and signing in with shebang.', analytics: 'Who counts visits to your tubs: this machine, shebang, or nobody. Each tub can be left out.', snapshots: 'How many snapshots each tub keeps, how large they may grow, and how often they are taken.', offsite: 'A bucket elsewhere that every snapshot is copied to, encrypted, so losing this machine does not lose your data.', alerts: 'What tubs tells you about, on your phone and at your own webhooks.' },
   );
   render(h('div', { class: 'page-head' }, h('h1', {}, 'Settings')), page.el);
   page.show(settingsSection(open));
@@ -9147,7 +9396,7 @@ function servicesBody(st, redraw) {
   const free = st.tier !== 'unlimited';
   const disconnect = h('button', { class: 'btn btn-small btn-quiet btn-danger', type: 'button' }, 'Disconnect');
   disconnect.addEventListener('click', async () => {
-    if (!confirm('Disconnect shebang services? Tubs keep their apps and credentials, but new tubs can no longer get them until you connect again.')) return;
+    if (!(await confirmDialog({ title: 'Disconnect Shebang services?', words: 'Tubs keep their apps and credentials, but new tubs can no longer get them until you connect again.', act: 'Disconnect', danger: true, icon: 'cloud' }))) return;
     try {
       await api('DELETE', '/v1/services');
       await redraw();
@@ -9918,8 +10167,15 @@ function route() {
   }
   // Leaving the page loses what was typed and not saved: ask first, and stay if not.
   const lost = lostWork();
-  if (lost && !confirm(`${lost} has changes that are not saved. Leave without saving them?`)) {
+  if (lost) {
+    const target = hash;
     history.replaceState(null, '', shownHash);
+    // Stays put while it asks; leaving after all goes on to where the reader was going.
+    void confirmDialog({ title: 'Leave without saving?', words: `${lost} has changes that are not saved. Leaving this page loses them.`, act: 'Leave without saving', danger: true, icon: 'pencil' }).then((go) => {
+      if (!go) return;
+      unsavedWork.clear();
+      location.hash = target;
+    });
     for (const a of document.querySelectorAll('[data-nav]')) {
       const prev = shownHash.startsWith('#/settings') ? 'settings' : /^#\/(tubs?|core)\b/.test(shownHash) ? 'tubs' : 'overview';
       if (/** @type {HTMLElement} */ (a).dataset.nav === prev) a.setAttribute('aria-current', 'page');
@@ -10002,7 +10258,7 @@ async function start() {
 document.getElementById('signout')?.addEventListener('click', async () => {
   // Signing out loses unsaved edits as surely as leaving the page does.
   const lost = lostWork();
-  if (lost && !confirm(`${lost} has changes that are not saved. Sign out without saving them?`)) return;
+  if (lost && !(await confirmDialog({ title: 'Sign out?', words: `${lost} has changes that are not saved. Signing out loses them.`, act: 'Sign out without saving', danger: true, icon: 'logout' }))) return;
   unsavedWork.clear();
   await api('DELETE', '/v1/session').catch(() => undefined);
   showSignIn();

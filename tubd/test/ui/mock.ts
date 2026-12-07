@@ -584,6 +584,23 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         return json(200, ['notes', 'beadreader', 'flashdeck', 'chiambucket', 'stackchan-lidar'].map((n, i) => ({ fullName: `braven/${n}`, private: i !== 3, defaultBranch: 'main', htmlUrl: `https://github.com/braven/${n}` })));
       }
       if (p === '/v1/snapshots/defaults') return json(200, { maxCount: 10, maxBytes: 2 * 1024 ** 3, everyHours: 24 });
+      if (p === '/v1/alerts' && req.method === 'GET') {
+        const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+        const words: Record<string, [boolean, string]> = { 'deploy.failed': [true, 'A deploy failed'], 'deploy.done': [false, 'A deploy finished'], 'tub.unhealthy': [true, 'A service is down, restarting or unhealthy'], 'tub.recovered': [true, 'A service that was down is back'], 'snapshot.failed': [true, 'A scheduled snapshot failed'], 'source.failed': [true, 'GitHub could not be reached, or its branch is gone'], 'preview.failed': [true, "A pull request's preview would not deploy"], 'disk.full': [true, 'The disk is nearly full'], 'task.failed': [true, 'A scheduled task failed'], 'offsite.failed': [true, 'A snapshot could not be copied off-site'], test: [true, 'A test from Settings'] };
+        return json(200, {
+          settings: { quietMinutes: 60, diskPercent: 90, channels: [
+            { id: 'c1', url: 'https://ntfy.sh/braven-tubs-7f3k', format: 'ntfy', secret: '', name: 'Phone (ntfy)', last: { at: ago(300), ok: true, status: 200 } },
+            { id: 'c2', url: 'https://hooks.example.com/tubs', format: 'json', secret: '', events: ['deploy.failed', 'task.failed'], last: { at: ago(1300), ok: false, status: 502, error: 'answered 502' } },
+          ] },
+          events: Object.fromEntries(Object.entries(words).map(([e, [on, w]]) => [e, { on, words: w }])),
+          recent: [
+            { id: 'a3', event: 'task.failed', level: 'error', title: "notes's task vacuum failed", detail: 'exit code 1: password authentication failed for user "notes"', tub: 'notes', at: ago(60 * 20), sent: ['phone', 'c1', 'c2'] },
+            { id: 'a2', event: 'tub.recovered', level: 'info', title: 'flashdeck: web is running again', tub: 'flashdeck', at: ago(60 * 30), sent: ['phone', 'c1'] },
+            { id: 'a1', event: 'deploy.failed', level: 'error', title: 'notes would not deploy', detail: 'the build failed, so nothing changed', tub: 'notes', at: ago(60 * 5), sent: ['phone', 'c1', 'c2'] },
+          ],
+        });
+      }
+      if (p === '/v1/offsite' && req.method === 'GET') return json(200, { on: true, endpoint: 'https://4f1c0a.r2.cloudflarestorage.com', region: 'auto', bucket: 'tubs-backups', prefix: 'tubs', accessKeyId: 'a71b3c09e2f44d5e', secretAccessKey: true, encrypted: true, keep: 30, last: { at: new Date(Date.now() - 42 * 60_000).toISOString(), ok: true, tub: 'notes', id: 'x' } });
       if (p === '/v1/icons') return json(200, { library: 'lucide', names: (await readdir(ICONS)).filter((f) => f.endsWith('.svg')).map((f) => f.slice(0, -4)) });
       const ic = /^\/v1\/icons\/([a-z0-9-]+)\.svg$/.exec(p);
       if (ic) {
