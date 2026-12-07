@@ -12,7 +12,7 @@ services:
       # The agent guide (Markdown, also in the npm package) lives at the repository's top level.
       additional_contexts:
         guide: guide
-    image: shebang-tubs/tubd:0.35.0
+    image: shebang-tubs/tubd:0.35.1
     restart: unless-stopped
     environment:
       TUBD_DIR: ${TUBD_DIR:?set TUBD_DIR to an absolute path, for example TUBD_DIR=$HOME/tubs}

@@ -341,6 +341,24 @@ tubd side (inbox variables, heartbeat, status-page switch) is not wired yet.
    at a time at start (`syncMesh`): each leaves the tubs mesh and joins the
    hub under the same name.
 
+   Tubs on one machine go direct (0.35.1, Braven 2026-12-06: "they are
+   running on the same machine why can't they directly talk to each
+   other?"). Each tub's own network is closed to the others, so at first two
+   tubs on one host met only through the hub in Singapore. Every hub sidecar
+   now also joins `tubd-mesh`, one Docker network for the whole host (made
+   if missing and left in place, since other instances may use it). The
+   sidecars report their address there among their LAN addresses and go
+   direct over the bridge: about 0.4 ms instead of 6, and gigabits a second.
+   The main service shares the sidecar's network, so the sidecar's entry
+   script shuts `tubd-mesh` to everything but WireGuard (its four message
+   types, by their first bytes) before the client starts; a tub can't reach
+   another around the mesh's rules, isolation or logs. The sidecar joins it
+   with `gw_priority: -1`, so its default route stays on the tub's own
+   network whatever the network names sort as; that needs Docker 28 (API
+   1.48), and on an older engine tubd leaves `tubd-mesh` out and the tubs
+   meet through the hub. tubd refreshes the sidecars of tubs already on the
+   hub at start.
+
 ## Connecting accounts
 
 Decided 2026-11-16 (Braven: "click on a link to login and it gets the api

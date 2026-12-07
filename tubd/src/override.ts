@@ -15,13 +15,17 @@
 //   networks (answering to its name there), its port and its edge aliases,
 //   so nothing else notices, and the main service reaches other mesh
 //   machines by name (<machine>.tubs.internal, or <machine>.mesh.internal on
-//   the hub);
+//   the hub). On the hub the sidecar also joins tubd-mesh, shared by every
+//   sidecar on the host and closed to all but WireGuard, so tubs on one
+//   machine go direct to each other instead of through the hub;
 // - with limits on (Fair or Capped), puts every service, the mesh sidecar
 //   too, in the tub's own systemd slice (cgroup_parent), so one limit
 //   covers the whole tub;
 // - keeps the named volumes compose.yaml declares in the tub folder
 //   (data/volumes/<name>, a local volume bound there), so a plain compose
 //   project's data travels with the tub like everything else.
+
+import { createHash } from 'node:crypto';
 
 export interface EdgeAttach {
   /** The edge network's Docker name. */
@@ -56,23 +60,69 @@ export interface MeshAttach {
   stateDir: string;
   /** The networks the main service lists in compose.yaml, or none: then it is on `default`. */
   networks: string[];
-  /** On shebang's mesh hub rather than the tubs mesh (Tailscale): shebang-mesh in an image tubd built (meshImage). */
-  hub?: { image: string };
+  /**
+   * On shebang's mesh hub rather than the tubs mesh (Tailscale): shebang-mesh in an image tubd
+   * built (meshImage), and the host's shared sidecar network (MESH_LAN_NETWORK) with its subnet.
+   */
+  hub?: { image: string; lan?: { network: string; subnet: string } };
 }
 
-/** The image tubd builds for a shebang-mesh sidecar: one per client build, named by its SHA-256. */
-export function meshImage(sha256: string): string {
-  return `shebang-tubs/mesh:${sha256.slice(0, 12)}`;
+/**
+ * The network every shebang-mesh sidecar on this host joins, whichever instance it belongs to.
+ * Each tub's own network is closed to the others (Docker drops traffic between bridges), so
+ * without it two tubs on one machine could only meet through the hub. On it, they find each
+ * other's address among the LAN addresses they report and go direct, over the bridge.
+ */
+export const MESH_LAN_NETWORK = 'tubd-mesh';
+
+/**
+ * How the sidecar starts: it shuts tubd-mesh to everything but WireGuard, then runs the client.
+ * The tub's main service shares the sidecar's network, so without this a tub could reach another
+ * tub's services around the mesh (its rules, isolation and logs). WireGuard is told by its first
+ * four bytes (message types 1 to 4, then three zero bytes); the client picks its own port.
+ */
+export const MESH_ENTRY = `#!/bin/sh
+set -e
+if [ -n "$TUBD_MESH_LAN" ]; then
+  dev=$(ip -4 route show "$TUBD_MESH_LAN" | awk '{for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit }}')
+  if [ -n "$dev" ]; then
+    nft -f - <<EOF
+table inet tubd_lan
+delete table inet tubd_lan
+table inet tubd_lan {
+\tchain in {
+\t\ttype filter hook input priority -300; policy accept;
+\t\tiifname "$dev" meta l4proto udp @th,64,32 { 0x01000000, 0x02000000, 0x03000000, 0x04000000 } accept
+\t\tiifname "$dev" drop
+\t}
+\tchain on {
+\t\ttype filter hook forward priority -300; policy accept;
+\t\tiifname "$dev" drop
+\t}
 }
+EOF
+    echo "tubd-mesh on $dev carries WireGuard only"
+  else
+    echo "tubd-mesh ($TUBD_MESH_LAN) isn't attached here: other tubs on this host are reached through the hub"
+  fi
+fi
+exec shebang-mesh up --state /var/lib/shebang-mesh
+`;
 
 /** How that image is built: Alpine with nftables (direct paths need it), and the client checked against its SHA-256. */
 export const MESH_DOCKERFILE = `FROM alpine:3.22
 RUN apk add --no-cache nftables iproute2 ca-certificates
+RUN echo ${Buffer.from(MESH_ENTRY).toString('base64')} | base64 -d > /usr/local/bin/tubd-mesh-entry && chmod 755 /usr/local/bin/tubd-mesh-entry
 ARG URL
 ARG SUM
 RUN wget -qO /usr/local/bin/shebang-mesh "$URL" && echo "$SUM  /usr/local/bin/shebang-mesh" | sha256sum -c - && chmod 755 /usr/local/bin/shebang-mesh
-ENTRYPOINT ["shebang-mesh", "up", "--state", "/var/lib/shebang-mesh"]
+ENTRYPOINT ["tubd-mesh-entry"]
 `;
+
+/** The image tubd builds for a shebang-mesh sidecar: one per client build and recipe, so changing either makes a new one. */
+export function meshImage(sha256: string): string {
+  return `shebang-tubs/mesh:${sha256.slice(0, 12)}-${createHash('sha256').update(MESH_DOCKERFILE).digest('hex').slice(0, 6)}`;
+}
 
 export function builtImageName(tub: string, service: string): string {
   return `${PROJECT_PREFIX}${tub}-${service}`.toLowerCase();
@@ -118,6 +168,7 @@ export function buildOverride(
       // The single-use code comes from tubd's environment when it joins, and is never written here.
       '      SHEBANG_MESH_CODE: ${TUBD_MESH_CODE:-}',
       `      SHEBANG_MESH_SERVER: ${JSON.stringify(mesh.loginServer)}`,
+      ...(mesh.hub.lan ? [`      TUBD_MESH_LAN: ${JSON.stringify(mesh.hub.lan.subnet)}`] : []),
       // shebang-mesh answers <machine>.mesh.internal itself and passes the rest to Docker's resolver, so sibling services still resolve.
       `    volumes:\n      - ${JSON.stringify(`${mesh.stateDir}:/var/lib/shebang-mesh`)}`,
     ] : [
@@ -143,6 +194,8 @@ export function buildOverride(
     for (const n of mesh.networks.length ? mesh.networks : ['default']) nets.push(`      ${JSON.stringify(n)}:`, `        aliases: ${JSON.stringify([main])}`);
     const onEdge = edge?.services.get(main);
     if (onEdge) nets.push('      tubd-edge:', `        aliases: ${JSON.stringify(onEdge.aliases)}`);
+    // Never the sidecar's way out: its own networks keep the default route, whatever the names sort as.
+    if (mesh.hub?.lan) nets.push('      tubd-mesh:', '        gw_priority: -1');
     sidecar.push(nets.join('\n'));
     for (const line of sidecar) add(MESH_SERVICE, line);
   }
@@ -160,7 +213,10 @@ export function buildOverride(
   const lines = ['# Written by tubd. Not part of the tub; regenerated when it changes.', 'services:'];
   if (services.size === 0) lines[1] = 'services: {}';
   for (const [svc, body] of services) lines.push(`  ${JSON.stringify(svc)}:`, ...body);
-  if (attached) lines.push('networks:', '  tubd-edge:', `    name: ${JSON.stringify(edge!.network)}`, '    external: true');
+  const external: string[] = [];
+  if (attached) external.push('  tubd-edge:', `    name: ${JSON.stringify(edge!.network)}`, '    external: true');
+  if (mesh?.hub?.lan) external.push('  tubd-mesh:', `    name: ${JSON.stringify(mesh.hub.lan.network)}`, '    external: true');
+  if (external.length) lines.push('networks:', ...external);
   if (volumes.length) {
     lines.push('volumes:');
     for (const v of volumes) {

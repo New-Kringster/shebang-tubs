@@ -22,7 +22,7 @@ import { listDir, readText as readTubFile, writeText as writeTubFile, type FileL
 import { fixedHostPorts, lintTub, type LintIssue } from './lint.ts';
 import { accountRequired, readMeta, TUB_NAME, type TubMeta } from './meta.ts';
 import { Organizer, type Arrangement } from './organize.ts';
-import { builtImageName, buildOverride, MESH_DOCKERFILE, MESH_SERVICE, meshImage, PROJECT_PREFIX, type EdgeAttach, type MeshAttach } from './override.ts';
+import { builtImageName, buildOverride, MESH_DOCKERFILE, MESH_LAN_NETWORK, MESH_SERVICE, meshImage, PROJECT_PREFIX, type EdgeAttach, type MeshAttach } from './override.ts';
 import { run } from './run.ts';
 import { addressesOf, allocatePort, hostnamesOf, StateFile, takenPorts, type Address, type External, type InstanceState, type Source, type TubRecord } from './state.ts';
 import { BETA_NEEDED, SERVICES_ENV, type RelayCheck, type ShebangServices } from './shebang-services.ts';
@@ -648,7 +648,10 @@ export class TubStore {
       if (nets === 'mode') console.error(`${name}: ${main} sets its own network_mode, so it can't go on the mesh`);
       else {
         mesh = { service: main, hostname: rec.mesh.hostname, loginServer: rec.mesh.loginServer, stateDir: this.meshDir(name), networks: nets };
-        if (rec.mesh.hub) mesh.hub = { image: await this.meshImage(rec.mesh.hub.client) };
+        if (rec.mesh.hub) {
+          const lan = await this.meshLan();
+          mesh.hub = { image: await this.meshImage(rec.mesh.hub.client), ...(lan ? { lan } : {}) };
+        }
       }
     }
     const volumes = (await this.volumeNames(dir)).map((v) => ({ name: v, device: path.join(this.tubDir(name), 'data', 'volumes', v) }));
@@ -678,6 +681,29 @@ export class TubStore {
     const have = await run('docker', ['image', 'inspect', '--format', '{{.Id}}', tag]).then(() => true, () => false);
     if (!have) await run('docker', ['build', '-q', '-t', tag, '--build-arg', `URL=${client.url}`, '--build-arg', `SUM=${client.sha256}`, '-'], { input: MESH_DOCKERFILE });
     return tag;
+  }
+
+  /**
+   * The host's shared sidecar network (MESH_LAN_NETWORK), made the first time, and its subnet,
+   * which the sidecar closes to all but WireGuard. Left in place once made: other instances on
+   * the host may use it. Without it the tubs still reach each other, through the hub.
+   */
+  private async meshLan(): Promise<{ network: string; subnet: string } | undefined> {
+    const subnet = () => run('docker', ['network', 'inspect', '--format', '{{range .IPAM.Config}}{{.Subnet}} {{end}}', MESH_LAN_NETWORK]).then((out) => out.split(/\s+/).find((x) => /^\d+\.\d+\.\d+\.\d+\/\d+$/.test(x)));
+    try {
+      // gw_priority (which keeps the default route off it) needs Docker 28, API 1.48.
+      const api = (await run('docker', ['version', '--format', '{{.Server.APIVersion}}'])).trim().split('.').map(Number);
+      if (!(api[0]! > 1 || (api[0] === 1 && api[1]! >= 48))) return undefined;
+      let found = await subnet().catch(() => undefined);
+      if (!found) {
+        await run('docker', ['network', 'create', '--label', 'tubd.mesh-lan=1', MESH_LAN_NETWORK]).catch(() => undefined); // another instance may have just made it
+        found = await subnet();
+      }
+      return found ? { network: MESH_LAN_NETWORK, subnet: found } : undefined;
+    } catch (err) {
+      console.error(`mesh: no ${MESH_LAN_NETWORK} network (${(err as Error).message}); tubs on this host meet through the hub`);
+      return undefined;
+    }
   }
 
   /** Where a tub's mesh sidecar keeps its Tailscale state: under the state folder, which has the same path on the host. */
@@ -877,6 +903,28 @@ export class TubStore {
       });
     }
     await this.syncMesh();
+    await this.refreshHubSidecars();
+  }
+
+  /**
+   * Brings the sidecar of every tub already on the hub up to date with this tubd (a new
+   * image, tubd-mesh), recreating it only where its override changed and the tub runs.
+   */
+  private async refreshHubSidecars(): Promise<void> {
+    const state = await this.state.read();
+    for (const [name, rec] of Object.entries(state.tubs)) {
+      if (!rec.mesh?.hub) continue;
+      await this.busy(name, 'updating', async () => {
+        const before = await readFile(this.overrideFile(name), 'utf8').catch(() => '');
+        const dir = this.tubDir(name);
+        const meta = await readMeta(dir).catch(() => undefined);
+        if (!meta) return;
+        await this.writeOverride(name, dir, meta, rec);
+        if ((await readFile(this.overrideFile(name), 'utf8').catch(() => '')) === before) return;
+        const compose = this.compose(name, dir, rec);
+        if ((await compose.ps().catch(() => [])).some((s) => s.state === 'running')) await compose.up();
+      }).catch((e: Error) => console.error(`${name}: mesh sidecar not refreshed: ${e.message}`));
+    }
   }
 
   /** Whether a tub can have a mesh machine: a web service that doesn't set its own network_mode. */
