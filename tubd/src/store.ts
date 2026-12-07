@@ -26,6 +26,7 @@ import { builtImageName, buildOverride, MESH_DOCKERFILE, MESH_LAN_NETWORK, MESH_
 import { run } from './run.ts';
 import { lookup } from 'node:dns/promises';
 import type { ProxyInput } from './proxies.ts';
+import { DeployLogs, type DeployWriter } from './deploy-log.ts';
 import { addressesOf, allocatePort, hostnamesOf, StateFile, takenPorts, type Address, type External, type InstanceState, type Source, type TubRecord } from './state.ts';
 import { BETA_NEEDED, SERVICES_ENV, type RelayCheck, type ShebangServices } from './shebang-services.ts';
 import type { ServicesConsent } from './consent.ts';
@@ -146,6 +147,8 @@ export interface DeployResult {
   snapshot?: string;
   /** The commit pushed to the tub's GitHub repository. */
   pushed?: string;
+  /** Its log: GET /v1/tubs/<name>/deploys/<deploy>. */
+  deploy?: string;
 }
 
 /** The repository a tub follows, as the dashboard shows it. */
@@ -478,6 +481,8 @@ export class TubStore {
   private readonly activity = new Map<string, string>();
   readonly history: History;
   readonly snapshots: Snapshots;
+  /** Every deploy's steps and output. */
+  readonly deploys: DeployLogs;
   /** Tags and groups, apart from state.json. */
   private readonly organizer: Organizer;
   /** Bringing every tub in line with the instance's mesh switch. */
@@ -496,6 +501,7 @@ export class TubStore {
     this.state = new StateFile(this.stateDir);
     this.history = new History(this.stateDir);
     this.snapshots = new Snapshots(this.stateDir);
+    this.deploys = new DeployLogs(this.stateDir);
     this.organizer = new Organizer(this.stateDir);
     if (cfg.disks) this.snapshots.removeSubvolume = (dir) => cfg.disks!.deleteSnapshot(dir);
   }
@@ -1536,6 +1542,21 @@ export class TubStore {
    * caller deletes the folder afterwards. Runs inside busy().
    */
   private async deployStaged(name: string, staging: string, opts: StagedDeploy): Promise<DeployResult> {
+    const log = await this.deploys.start(name, opts.message, opts.by);
+    try {
+      const r = await this.deployStagedNow(name, staging, opts, log);
+      for (const w of r.warnings) log.step(`Warning${w.service ? ` (${w.service})` : ''}: ${w.message}`);
+      await log.finish({ ok: true, ...(r.version ? { version: r.version } : {}), built: r.built });
+      return { ...r, deploy: log.id };
+    } catch (err) {
+      for (const i of err instanceof TubError ? (err.issues ?? []) : []) log.step(`${i.level === 'error' ? 'Error' : 'Warning'}${i.service ? ` (${i.service})` : ''}: ${i.message}`);
+      await log.finish({ ok: false, error: (err as Error).message });
+      throw err;
+    }
+  }
+
+  private async deployStagedNow(name: string, staging: string, opts: StagedDeploy, log: DeployWriter): Promise<DeployResult> {
+    log.step(opts.message);
     const state = await this.state.read();
     const live = this.tubDir(name);
     const existing = state.tubs[name] !== undefined && existsSync(live);
@@ -1553,6 +1574,7 @@ export class TubStore {
         throw new TubError(400, (err as Error).message);
       }
       if (existing) await this.keepLook(live, staging, meta);
+      log.step(`Checking ${name}: ${meta.publics.length ? `public on ${meta.publics.map((p) => `${p.service}:${p.port}`).join(', ')}` : 'private'}`);
       const loaded = await loadImages(path.join(staging, 'images'));
       await rm(path.join(staging, 'images'), { recursive: true, force: true });
 
@@ -1637,6 +1659,28 @@ export class TubStore {
         issues.push({ level: 'warning', message: 'sign-in with the shebang account starts working once the tub has a public address (it only sends people back to https addresses or http://localhost)' });
       }
 
+      // Built before anything changes, from the new version's own folder: a
+      // build that fails leaves the tub, its folder and its history as they were.
+      // Images that arrived in the zip become this tub's images; the rest are built.
+      const fromZip = new Set<string>();
+      for (const svc of buildServices) {
+        const ref = loaded.get(svc);
+        if (ref) {
+          await run('docker', ['tag', ref, builtImageName(name, svc)]);
+          fromZip.add(svc);
+        }
+      }
+      const toBuild = buildServices.filter((s) => !fromZip.has(s));
+      if (fromZip.size) log.step(`Using the images in the upload for ${[...fromZip].join(', ')}`);
+      if (toBuild.length) {
+        log.step(`Building ${toBuild.join(', ')}`);
+        try {
+          await this.compose(name, staging, { port, ...recPorts, domain, addresses }).build(toBuild, log.output);
+        } catch (err) {
+          throw new TubError(422, `the build failed, so nothing changed: ${(err as Error).message}`);
+        }
+      }
+
       // Before anything changes: the version that is there now (a tub from
       // before history was kept gets its first one), and a snapshot of the data.
       let snapshot: string | undefined;
@@ -1647,6 +1691,7 @@ export class TubStore {
         }
         if (opts.snapshot !== false && Snapshots.hasData(live)) {
           try {
+            log.step('Taking a snapshot of the data');
             snapshot = (await this.takeSnapshot(name, prevRec!, { reason: opts.reason ?? 'deploy', by: opts.by, note: opts.message })).id;
           } catch (err) {
             issues.push({ level: 'warning', message: `no snapshot of the data was taken before this deploy: ${(err as Error).message}` });
@@ -1691,20 +1736,10 @@ export class TubStore {
       newClient = undefined; // recorded: from here on it is the tub's
       newApp = undefined;
 
-      // Images that arrived in the zip become this tub's images; the rest are built.
-      const fromZip = new Set<string>();
-      for (const svc of buildServices) {
-        const ref = loaded.get(svc);
-        if (ref) {
-          await run('docker', ['tag', ref, builtImageName(name, svc)]);
-          fromZip.add(svc);
-        }
-      }
       await this.volumeDirs(name, live);
       const compose = this.compose(name, live, { port, ...recPorts, domain, addresses });
-      const toBuild = buildServices.filter((s) => !fromZip.has(s));
-      if (toBuild.length) await compose.build(toBuild);
-      await compose.up({ recreate: !!existing });
+      log.step(existing ? 'Starting the new version' : 'Starting it');
+      await compose.up({ recreate: !!existing, onOutput: log.output });
       await this.reapplyLimits(name, draft).catch((e: Error) => issues.push({ level: 'warning', message: `its limits were not applied again: ${e.message}` }));
       // The public service's port may have changed.
       if (hosts.length) await this.requireEdge().setRoutes(await this.routes(state));
@@ -2491,6 +2526,7 @@ export class TubStore {
       if (src?.hook) await this.dropHook(src, state);
       await this.history.remove(name);
       await this.snapshots.removeAll(name);
+      await this.deploys.remove(name).catch(() => undefined);
       await this.organizer.forget(name);
     });
   }

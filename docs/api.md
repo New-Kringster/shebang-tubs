@@ -232,6 +232,19 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 - `name` (string, path): the tub
 - `id` (string, path): the widget
 
+### `GET /v1/tubs/:name/deploys`
+
+`tub.deploys`: The tub's last deploys, newest first: what each was, who made it, how it ended -> [{id, message, by?, startedAt, finishedAt?, ok?, error?, version?, built?}]. One still running has no finishedAt.
+
+- `name` (string, path): the tub
+
+### `GET /v1/tubs/:name/deploys/:id`
+
+`tub.deploy.log`: One deploy with its log: each step tubd took and the build's and docker compose's own output. id is from tub.deploys, a deploy's result, or latest.
+
+- `name` (string, path): the tub
+- `id` (string, path): the deploy, or latest
+
 ## Apps (`apps`)
 
 Deploy, run, logs, addresses, files, snapshots, history, limits.

@@ -436,6 +436,20 @@ export const tubActions: Action[] = [
     run: (i, _c, d) => d.store.clerkClaim(i.name),
   }),
   action({
+    id: 'tub.deploys', method: 'GET', path: '/v1/tubs/:name/deploys', group: 'read',
+    title: 'Show {name}\'s deploys',
+    doc: 'The tub\'s last deploys, newest first: what each was, who made it, how it ended -> [{id, message, by?, startedAt, finishedAt?, ok?, error?, version?, built?}]. One still running has no finishedAt.',
+    input: { name },
+    run: (i, _c, d) => need(d.store.deploys, 'deploy logs are not kept on this instance').list(i.name),
+  }),
+  action({
+    id: 'tub.deploy.log', method: 'GET', path: '/v1/tubs/:name/deploys/:id', group: 'read',
+    title: 'Show a deploy of {name}',
+    doc: 'One deploy with its log: each step tubd took and the build\'s and docker compose\'s own output. id is from tub.deploys, a deploy\'s result, or latest.',
+    input: { name, id: s.str('the deploy, or latest') },
+    run: (i, _c, d) => need(d.store.deploys, 'deploy logs are not kept on this instance').get(i.name, i.id),
+  }),
+  action({
     id: 'tub.exec', method: 'POST', path: '/v1/tubs/:name/exec', group: 'terminal',
     title: 'Run a command in {name}', done: 'Ran a command in {name}\'s {service}',
     doc: 'Runs one command in a running service and waits for it, without a terminal -> {exitCode, stdout, stderr, truncated?, timedOut?, ms}. command goes through /bin/sh -c; argv runs as it is, for images without a shell. Up to 1 MiB of each output is kept (the end).',

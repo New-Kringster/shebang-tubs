@@ -45,7 +45,12 @@ shebang-tubs request terminal --why "to read why the worker crashes"
   the tub last started, in order.
 - `deployment <tub>`: the current deployment.yaml.
 - `activity`: every change, yours and the owner's.
-- There is no shell for agents: the console's terminal is the owner's alone.
+- Every deploy keeps a log: each step, and the build's and docker compose's
+  own output. `do tub.deploys name=<tub>` lists them; `do tub.deploy.log
+  name=<tub> id=latest` shows one. A deploy's result names its log (deploy).
+  A build that fails changes nothing: the old version keeps running.
+- `exec <tub> <service> -- <command>` runs one command in a running service
+  and returns its output and exit code (the terminal group, when scoped).
 
 ## Addresses
 

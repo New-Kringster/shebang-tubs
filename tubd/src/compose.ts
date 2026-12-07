@@ -33,8 +33,8 @@ export class TubCompose {
     return ['compose', '-p', this.project, '-f', path.join(this.tubDir, 'compose.yaml'), ...(existsSync(own) ? ['-f', own] : []), '-f', this.overrideFile];
   }
 
-  private exec(args: string[], input?: string): Promise<string> {
-    return run('docker', [...this.base(), ...args], { cwd: this.tubDir, env: this.env, input });
+  private exec(args: string[], input?: string, onOutput?: (chunk: string) => void): Promise<string> {
+    return run('docker', [...this.base(), ...args], { cwd: this.tubDir, env: this.env, input, ...(onOutput ? { onOutput } : {}) });
   }
 
   /**
@@ -72,12 +72,13 @@ export class TubCompose {
    * and a container compose would otherwise keep (its definition unchanged)
    * still has the old, deleted files bind-mounted.
    */
-  async up(opts: { recreate?: boolean } = {}): Promise<string> {
+  async up(opts: { recreate?: boolean; onOutput?: (chunk: string) => void } = {}): Promise<string> {
     await this.thaw();
-    return this.exec(['up', '-d', '--remove-orphans', '--no-build', ...(opts.recreate ? ['--force-recreate'] : [])]);
+    return this.exec(['up', '-d', '--remove-orphans', '--no-build', ...(opts.recreate ? ['--force-recreate'] : [])], undefined, opts.onOutput);
   }
-  build(services: string[]): Promise<string> {
-    return this.exec(['build', ...services]);
+  build(services: string[], onOutput?: (chunk: string) => void): Promise<string> {
+    // Plain progress: lines a log can hold, not a redrawn terminal.
+    return this.exec(['--progress', 'plain', 'build', ...services], undefined, onOutput);
   }
   async stop(services: string[] = []): Promise<string> {
     await this.thaw();
