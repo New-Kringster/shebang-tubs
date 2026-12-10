@@ -810,6 +810,7 @@ img.auth-prov-logo[src$="sherlock.svg"] { padding: 6px; background: oklch(0.3 0.
 .svc-inc img { padding: 5px; background: oklch(0.3 0.006 22); }
 .svc-inc strong { display: block; font-size: 15px; }
 .svc-inc span:not(.disc) { color: var(--ink-2); font-size: 13.5px; }
+.svc-tbc { margin: 2px 0 0; padding-left: 16px; color: var(--ink-3); font-size: 13.5px; }
 .svc-agree .consent { margin: 4px 0 0; font-size: 14px; color: var(--ink); }
 .auth-prov.blocked .auth-prov-logo { filter: grayscale(1); }
 .auth-prov.blocked input.switch { cursor: not-allowed; opacity: 0.5; }

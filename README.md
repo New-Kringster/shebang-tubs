@@ -56,9 +56,12 @@ with `TUBD_DIR=$HOME/testtub`, `TUBD_PORT=7071`,
 Shebang services are in beta. Any shebang account signs in to the dashboard
 and gives your tubs Sherlock sign-in. The rest (tubs.dev addresses, Mobile
 connect, MQTT, TURN, the webhook inbox, status pages and the mesh) needs an
-access code from Braven: enter it in onboarding's Shebang services step or
-in Settings > Shebang services, after connecting your shebang account.
-Braven can also let your account in directly.
+access code from Braven: enter it in Settings > Shebang services, after
+connecting your shebang account. Braven can also let your account in
+directly. Until the account is in, those services stay out of sight:
+onboarding and Settings list only the Shebang Identity Service (SbIS) and
+"More to come", and Web addresses, Mesh and Analytics offer only what runs
+on your own machine.
 
 ## Public addresses
 
@@ -123,7 +126,7 @@ Without a domain of your own, tubs can live on **tubs.dev**, a Shebang
 service: the dashboard at `https://<instance name>.tubs.dev` and each tub at
 `https://<label>-<instance name>.tubs.dev` (one level, so Cloudflare's
 certificate covers it). Turn on Shebang services, connect your shebang
-account, enter your beta access code (see below), and choose **I do NOT have a domain name** in the web addresses
+account, enter your beta access code in Settings (see below), and choose **I do NOT have a domain name** in the web addresses
 step; tubd asks shebang services whether the name is free there and sends
 you back to the name step if it is taken or not allowed (names are unique,
 first come first served, and reserved or offensive names are refused).
