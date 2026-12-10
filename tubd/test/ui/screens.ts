@@ -294,6 +294,20 @@ export const SCREENS: Screen[] = [
   { name: 'settings-analytics', hash: '#/settings/analytics', ready: '.an-tubs' },
   { name: 'settings-analytics-traffic-off', mode: 'traffic-off', hash: '#/settings/analytics', ready: '.an-tubs' },
   { name: 'settings-analytics-shebang', mode: 'analytics-shebang', hash: '#/settings/analytics', ready: '.an-tubs' },
+  // Settings › Mesh: where the mesh lives. On shebang's hub; this instance as its own head, with its codes,
+  // networks and rules; choosing to run one (the form); a join code made, shown once; and another instance's head.
+  { name: 'settings-mesh', hash: '#/settings/mesh', ready: '.mesh-heads' },
+  { name: 'settings-mesh-own', mode: 'mesh-own', hash: '#/settings/mesh', ready: '.mesh-rules' },
+  { name: 'settings-mesh-own-choose', hash: '#/settings/mesh', ready: '.mesh-heads', then: async (p) => {
+    await p.locator('.mesh-heads .seg-opt').nth(1).click();
+    await p.waitForSelector('.mesh-head-form .field');
+  } },
+  { name: 'settings-mesh-own-code', mode: 'mesh-own', hash: '#/settings/mesh', ready: '.mesh-codes', screenOnly: true, then: async (p) => {
+    await p.locator('.mesh-own-body .group-head .btn').click();
+    await p.locator('dialog[open] button[type="submit"]').click();
+    await p.waitForSelector('dialog[open] .secret');
+  } },
+  { name: 'settings-mesh-join', mode: 'mesh-join', hash: '#/settings/mesh', ready: '.mesh-list' },
   { name: 'settings-analytics-leave-shebang', mode: 'analytics-shebang', hash: '#/settings/analytics', ready: '.an-tubs', screenOnly: true, then: async (p) => {
     await p.locator('.an-modes .seg-opt', { hasText: 'On this machine' }).click();
     await p.waitForSelector('dialog[open]');
@@ -665,7 +679,7 @@ export const SCREENS: Screen[] = [
     await openSection(p, 'mesh');
     await p.waitForSelector('.mesh-wait .pending');
   } },
-  { name: 'settings-mesh-sync', mode: 'mesh-sync', hash: '#/settings/services', ready: '.mesh-sync .pending' },
+  { name: 'settings-mesh-sync', mode: 'mesh-sync', hash: '#/settings/mesh', ready: '.mesh-sync .pending' },
   {
     name: 'tub-export',
     hash: '#/tub/notes',

@@ -16,6 +16,8 @@
 //               group of three, homepage in tubs core, old-blog hidden, the mesh on
 //   mesh-sync   as (none), with the mesh switched on and tubs still joining
 //   mesh-off    as (none), with the mesh off for the instance
+//   mesh-own    as (none), with this instance as its own mesh head: codes, networks, rules
+//   mesh-join   as (none), with the tubs on a head another instance runs
 //   slow        as (none), but the lists take a long time to answer (the loading placeholders)
 //   term-fail   as (none), but a terminal is refused (an image without a shell)
 //   no-limits   as (none), on a host where limits can't be set (Docker's cgroupfs driver)
@@ -599,6 +601,48 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         const b = await body();
         agreed[mode || 'all'] = b.agreed === true;
         return json(200, { agreed: b.agreed === true });
+      }
+      // Where the mesh lives: shebang's hub, this instance's own head, or another instance's.
+      const ownHead = mode === 'mesh-own';
+      if (p === '/v1/mesh/head' && req.method === 'PUT') {
+        const { kind } = (await body()) as { kind?: string };
+        return json(200, { choice: kind === 'own' ? { kind: 'own', host: 'home.example.net', port: 51820, publicUrl: 'https://tub.example.net' } : { kind: kind ?? 'shebang' }, sync: { running: true, done: 0, total: 5, errors: {} } });
+      }
+      if (p === '/v1/mesh/head') {
+        const choice = ownHead ? { kind: 'own', host: 'home.example.net', port: 51820, publicUrl: 'https://tub.example.net' } : mode === 'mesh-join' ? { kind: 'join', server: 'https://tub.friend.example' } : { kind: 'shebang', via: 'hub' };
+        return json(200, { choice, own: ownHead ? { on: true, ready: true, settings: { endpoint: 'home.example.net:51820', port: 51820, publicUrl: 'https://tub.example.net' }, agent: 'running', machines: 6, available: true } : { on: false, ready: false, machines: 0, available: true }, defaults: { port: 51820, publicUrl: 'https://tub.example.net' } });
+      }
+      if (p === '/v1/mesh/head/codes' && req.method === 'POST') {
+        const code = 'K7QX-9MPA-R2TD';
+        const { network } = (await body()) as { network?: string };
+        return json(201, { id: 'c9', code, network: network ?? 'default', usesLeft: 1, expiresAt: new Date(Date.now() + 3_600_000).toISOString(), commands: { unix: `curl -fsSL https://tub.example.net/j/${code} | sudo sh`, join: `shebang-mesh join ${code} --server https://tub.example.net`, container: `shebang-mesh up --code ${code} --server https://tub.example.net --state /var/lib/shebang-mesh` } });
+      }
+      if (p === '/v1/mesh/head/codes') return json(200, { codes: ownHead ? [
+        { id: 'c1', name: 'laptop', network: 'default', usesLeft: 1, expiresAt: '2026-12-10T18:00:00Z' },
+        { id: 'c2', network: 'tubs', usesLeft: 8, expiresAt: '2026-12-16T12:00:00Z' },
+      ] : [] });
+      if (p.startsWith('/v1/mesh/head/codes/')) return json(200, { deleted: p.split('/').pop() });
+      if (p === '/v1/mesh/head/hub') return json(200, {
+        endpoint: 'home.example.net:51820', ready: true,
+        networks: [
+          { name: 'default', subnet: '100.96.16.0/24', isolated: false, machines: 2 },
+          { name: 'tubs', subnet: '100.96.17.0/24', isolated: false, machines: 4 },
+          { name: 'cameras', subnet: '100.96.18.0/24', isolated: true, machines: 0 },
+        ],
+        rules: [{ id: 'r1', from: 'default', to: 'tubs', ports: ['any'] }, { id: 'r2', from: 'node:laptop', to: 'cameras', ports: ['554/tcp', '80/tcp'] }],
+        nodes: [{ id: 'n1', name: 'laptop', kind: 'device' }, { id: 'n2', name: 'nas', kind: 'device' }],
+      });
+      if (p.startsWith('/v1/mesh/head/')) return json(200, { ok: true });
+      if (p === '/v1/mesh' && (ownHead || mode === 'mesh-join')) {
+        return json(200, { domain: 'mesh.internal', limit: 250, nodes: [
+          { id: 'n3', name: 'notes-tub', hostname: 'notes-tub', addresses: ['100.96.17.1'], online: true, tub: 'notes', dnsName: 'notes-tub.mesh.internal' },
+          { id: 'n4', name: 'jellyfin-tub', hostname: 'jellyfin-tub', addresses: ['100.96.17.2'], online: true, tub: 'jellyfin', dnsName: 'jellyfin-tub.mesh.internal' },
+          ...(ownHead ? [
+            { id: 'n1', name: 'laptop', hostname: 'braven-mbp', addresses: ['100.96.16.1'], online: true, dnsName: 'laptop.mesh.internal' },
+            { id: 'n2', name: 'nas', hostname: 'nas', addresses: ['100.96.16.2'], online: false, dnsName: 'nas.mesh.internal' },
+            { id: 'n5', name: 'photos-friend', hostname: 'photos-friend', addresses: ['100.96.17.3'], online: true, dnsName: 'photos-friend.mesh.internal' },
+          ] : []),
+        ] });
       }
       if (p === '/v1/mesh') {
         if (consent(mode) !== true) return json(409, { error: 'tubs mesh is a Shebang service' });

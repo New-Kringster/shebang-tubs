@@ -875,7 +875,7 @@ export class TubStore {
    * its machine leaves the mesh and the sidecar goes.
    */
   setMesh(name: string, on: boolean, opts: { auto?: boolean } = {}): Promise<TubInfo> {
-    if (on && !opts.auto && !this.meshOn) return Promise.reject(new TubError(409, 'tubs mesh is off for this instance: switch it on in Settings > Shebang services, and every tub joins'));
+    if (on && !opts.auto && !this.meshOn) return Promise.reject(new TubError(409, 'tubs mesh is off for this instance: switch it on in Settings > Mesh, and every tub joins'));
     return this.busy(name, on ? 'joining the mesh' : 'leaving the mesh', async () => {
       const state = await this.known(name);
       const rec = state.tubs[name];
