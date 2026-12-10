@@ -22,13 +22,15 @@ import { listDir, readText as readTubFile, writeText as writeTubFile, type FileL
 import { fixedHostPorts, lintTub, type LintIssue } from './lint.ts';
 import { accountRequired, readMeta, TUB_NAME, type TubMeta } from './meta.ts';
 import { Organizer, type Arrangement } from './organize.ts';
-import { builtImageName, buildOverride, MESH_DOCKERFILE, MESH_LAN_NETWORK, MESH_SERVICE, meshImage, PROJECT_PREFIX, type EdgeAttach, type MeshAttach } from './override.ts';
+import { builtImageName, buildOverride, MESH_DOCKERFILE, MESH_DOCKERFILE_LOCAL, MESH_LAN_NETWORK, MESH_SERVICE, meshImage, PROJECT_PREFIX, type EdgeAttach, type MeshAttach } from './override.ts';
 import { run } from './run.ts';
 import { lookup } from 'node:dns/promises';
 import type { ProxyInput } from './proxies.ts';
 import { DeployLogs, type DeployWriter } from './deploy-log.ts';
 import { addressesOf, allocatePort, hostnamesOf, StateFile, takenPorts, type Address, type External, type InstanceState, type Source, type TubRecord } from './state.ts';
-import { BETA_NEEDED, SERVICES_ENV, type RelayCheck, type ShebangServices } from './shebang-services.ts';
+import { BETA_NEEDED, SERVICES_ENV, type HubMeshApi, type RelayCheck, type ShebangServices } from './shebang-services.ts';
+import { DEFAULT_HEAD_PORT, joinedHead, OWN_HEAD_SERVER, type HeadStatus, type MeshHead } from './mesh-head.ts';
+import type { MeshHeadChoice } from './instance.ts';
 import type { ServicesConsent } from './consent.ts';
 import type { Activity } from './activity.ts';
 import { checkRepoName, type GitHub, type Pull } from './github.ts';
@@ -94,6 +96,24 @@ export interface StoreConfig {
   mobile?: MobileConnect;
   /** Tubs join shebang's mesh hub (TUBD_MESH=hub) rather than the tubs mesh (Headscale); tubs on the other move over. */
   meshHub?: boolean;
+  /** This instance as its own mesh head (src/mesh-head.ts), when the owner chose it. */
+  meshHead?: MeshHead;
+}
+
+/** Where the instance's tubs go on a mesh: a hub (shebang's, its own or another), or shebang's tubs mesh (Tailscale). */
+type MeshTarget =
+  | { kind: 'tubs'; api: import('./shebang-services.ts').MeshApi }
+  | { kind: 'shebang' | 'own' | 'join'; api: HubMeshApi; server: string };
+
+/** An http(s) address with no path, query or fragment, without its trailing slash; a 400 with `why` otherwise. */
+function httpUrl(v: string | undefined, why: string): string {
+  try {
+    const u = new URL((v ?? '').trim());
+    if ((u.protocol !== 'https:' && u.protocol !== 'http:') || u.username || u.password || u.search || u.hash || (u.pathname !== '/' && u.pathname !== '')) throw new Error();
+    return u.origin;
+  } catch {
+    throw new TubError(400, why);
+  }
 }
 
 /** The network on the owner's mesh hub that tubs join: tubs on one network reach each other, as on the tubs mesh. */
@@ -706,7 +726,7 @@ export class TubStore {
         mesh = { service: main, hostname: rec.mesh.hostname, loginServer: rec.mesh.loginServer, stateDir: this.meshDir(name), networks: nets };
         if (rec.mesh.hub) {
           const lan = await this.meshLan();
-          mesh.hub = { image: await this.meshImage(rec.mesh.hub.client), ...(lan ? { lan } : {}) };
+          mesh.hub = { image: await this.meshImage(rec.mesh.hub.client), ...(lan ? { lan } : {}), ...(rec.mesh.hub.head ? { head: rec.mesh.hub.head } : {}) };
         }
       }
     }
@@ -733,9 +753,17 @@ export class TubStore {
 
   /** The shebang-mesh sidecar's image for a client build, built here the first time (docker build reads no folder). */
   private async meshImage(client: { url: string; sha256: string }): Promise<string> {
-    const tag = meshImage(client.sha256);
+    const local = client.url.startsWith('local:') ? client.url.slice('local:'.length) : undefined;
+    const tag = meshImage(client.sha256, !!local);
     const have = await run('docker', ['image', 'inspect', '--format', '{{.Id}}', tag]).then(() => true, () => false);
-    if (!have) await run('docker', ['build', '-q', '-t', tag, '--build-arg', `URL=${client.url}`, '--build-arg', `SUM=${client.sha256}`, '-'], { input: MESH_DOCKERFILE });
+    if (have) return tag;
+    // The instance's own head: the build in tubd's image, sent as the build's only file.
+    if (local) {
+      if (!this.cfg.meshHead || !/^shebang-mesh-linux-[a-z0-9]+$/.test(local)) throw new TubError(501, `no ${local} in this tubd`);
+      await run('docker', ['build', '-q', '-t', tag, '--build-arg', `FILE=${local}`, '--build-arg', `SUM=${client.sha256}`, '-f', '-', path.join(this.cfg.meshHead.clientDir)], { input: MESH_DOCKERFILE_LOCAL });
+    } else {
+      await run('docker', ['build', '-q', '-t', tag, '--build-arg', `URL=${client.url}`, '--build-arg', `SUM=${client.sha256}`, '-'], { input: MESH_DOCKERFILE });
+    }
     return tag;
   }
 
@@ -782,15 +810,61 @@ export class TubStore {
     return svc;
   }
 
-  /** The mesh this instance puts tubs on: the hub or the tubs mesh. */
-  private meshApi() {
+  /**
+   * Where this instance puts tubs (Settings > Mesh): its own head, another head
+   * it joined with a code, or shebang's (the hub with TUBD_MESH=hub, else the
+   * tubs mesh). Shebang's need the services agreed to and connected; a 409 says so.
+   */
+  private meshTarget(): MeshTarget {
+    const c = this.cfg.instance?.meshHead;
+    if (c?.kind === 'own') {
+      const head = this.cfg.meshHead;
+      if (!head?.on) throw new TubError(409, 'this instance\'s own mesh head is off: turn it on in Settings > Mesh');
+      return { kind: 'own', api: head.api, server: OWN_HEAD_SERVER };
+    }
+    if (c?.kind === 'join') return { kind: 'join', api: this.joinedApi(c.server, c.code), server: c.server.replace(/\/$/, '') };
     const svc = this.meshServices();
-    return this.cfg.meshHub ? svc.hub : svc.mesh;
+    return this.cfg.meshHub ? { kind: 'shebang', api: svc.hub, server: svc.address } : { kind: 'tubs', api: svc.mesh };
   }
 
-  /** Whether a tub's machine is on the mesh this instance wants (not left on the other one). */
-  private onWantedMesh(rec: TubRecord): boolean {
-    return !!rec.mesh && !!rec.mesh.hub === !!this.cfg.meshHub;
+  /** The mesh calls for this instance's tubs on a head joined with a code (their sidecars hold their tokens). */
+  private joinedApi(server: string, code: string): HubMeshApi {
+    return joinedHead(server, code, async () => {
+      const state = await this.state.read();
+      return Object.entries(state.tubs).filter(([, r]) => r.mesh?.hub).map(([n, r]) => ({ dir: this.meshDir(n), hostname: r.mesh!.hostname }));
+    });
+  }
+
+  /** The mesh calls for wherever a tub's machine is now (it may be a head the owner since left), if tubd can reach it. */
+  private meshApiFor(mesh: { hub?: unknown; loginServer: string }): HubMeshApi | import('./shebang-services.ts').MeshApi | undefined {
+    const svc = this.cfg.shebang;
+    const shebang = !!(svc && this.cfg.consent?.agreed && svc.connected);
+    if (!mesh.hub) return shebang ? svc!.mesh : undefined;
+    if (mesh.loginServer === OWN_HEAD_SERVER) return this.cfg.meshHead?.on ? this.cfg.meshHead.api : undefined;
+    const server = mesh.loginServer.replace(/\/$/, '');
+    if (svc && server === svc.address.replace(/\/$/, '')) return shebang ? svc.hub : undefined;
+    // Any other head: what its sidecar keeps is enough to take it off (no code needed).
+    return this.joinedApi(server, '');
+  }
+
+  /** The mesh this instance puts tubs on. */
+  private meshApi() {
+    return this.meshTarget().api;
+  }
+
+  /** Whether a tub's machine is where this instance wants it (not left on another mesh or head). */
+  private onWantedMesh(rec: TubRecord, target?: MeshTarget): boolean {
+    if (!rec.mesh) return false;
+    let t = target;
+    if (!t) {
+      try {
+        t = this.meshTarget();
+      } catch {
+        return true; // nowhere to move it to: leave it be
+      }
+    }
+    if (t.kind === 'tubs') return !rec.mesh.hub;
+    return !!rec.mesh.hub && rec.mesh.loginServer.replace(/\/$/, '') === t.server;
   }
 
   /**
@@ -822,8 +896,8 @@ export class TubStore {
         if (chose) await this.state.write(state);
         return this.info(name, state);
       }
-      const svc = this.meshServices();
       if (on) {
+        const target = this.meshTarget();
         const main = meta.public?.service;
         if (!main) throw new TubError(400, 'this tub has no public service (public in tub.yaml) to put on the mesh');
         if ((await serviceNetworks(dir, main)) === 'mode') throw new TubError(409, `${main} sets its own network_mode in compose.yaml, so it can't share a mesh sidecar`);
@@ -836,14 +910,15 @@ export class TubStore {
         }
         const hostname = this.meshHostname(name);
         let env: Record<string, string>;
-        if (this.cfg.meshHub) {
+        if (target.kind !== 'tubs') {
           // A machine left from an earlier try would take the name: the tub's own machine keeps it.
-          for (const n of (await svc.hub.list()).nodes.filter((x) => x.hostname === hostname)) await svc.hub.remove(n.id);
-          const j = await svc.hub.join(hostname, HUB_NETWORK);
-          rec.mesh = { hostname, loginServer: j.server, hub: { client: j.client } };
+          // (On a head joined with a code tubd sees only machines whose sidecars are still here.)
+          if (target.kind !== 'join') for (const n of (await target.api.list()).nodes.filter((x) => x.hostname === hostname)) await target.api.remove(n.id);
+          const j = await target.api.join(hostname, HUB_NETWORK);
+          rec.mesh = { hostname, loginServer: j.server, hub: { client: j.client, ...(j.head ? { head: j.head } : {}) } };
           env = { TUBD_MESH_CODE: j.code };
         } else {
-          const key = await svc.mesh.key();
+          const key = await target.api.key();
           rec.mesh = { hostname, loginServer: key.loginServer };
           env = { TUBD_MESH_AUTHKEY: key.authKey };
         }
@@ -869,6 +944,56 @@ export class TubStore {
     });
   }
 
+  /** Which head the tubs join, and this instance's own head (whether it runs one or not). */
+  async meshHeadView(): Promise<{ choice: { kind: 'shebang'; via: 'hub' | 'tubs mesh' } | { kind: 'join'; server: string } | Extract<MeshHeadChoice, { kind: 'own' }>; own: HeadStatus & { available: boolean }; defaults: { port: number; publicUrl?: string } }> {
+    const c = this.cfg.instance?.meshHead;
+    const choice = !c || c.kind === 'shebang' ? { kind: 'shebang' as const, via: this.cfg.meshHub ? ('hub' as const) : ('tubs mesh' as const) } : c.kind === 'join' ? { kind: 'join' as const, server: c.server } : c;
+    const head = this.cfg.meshHead;
+    const own = head ? { ...(await head.status()), available: true } : { on: false, ready: false, machines: 0, available: false, error: 'a mesh head needs tubd to run in Docker' };
+    const dash = this.dashboardAddress();
+    return { choice, own, defaults: { port: DEFAULT_HEAD_PORT, ...(dash.host && dash.state === 'reserved' ? { publicUrl: `https://${dash.host}` } : {}) } };
+  }
+
+  /**
+   * Chooses the head the tubs join: shebang's, this instance's own (started
+   * here: the agent and its UDP port), or another head with a join code. With
+   * the mesh on, the tubs move over in the background (meshStatus); leaving
+   * the instance's own head stops it once they have.
+   */
+  async setMeshHead(i: { kind: string; host?: string; port?: number; publicUrl?: string; server?: string; code?: string }): Promise<{ choice: unknown; sync: MeshSync }> {
+    const inst = this.cfg.instance;
+    if (!inst) throw new TubError(501, 'this tubd has no instance settings');
+    let next: MeshHeadChoice;
+    if (i.kind === 'shebang') next = { kind: 'shebang' };
+    else if (i.kind === 'own') {
+      const head = this.cfg.meshHead;
+      if (!head) throw new TubError(501, 'a mesh head needs tubd to run in Docker');
+      const host = (i.host ?? '').trim().toLowerCase();
+      if (!/^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/.test(host) && !/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) throw new TubError(400, 'host is the address or name machines reach this host at, such as mesh.example.com or 203.0.113.7');
+      const port = i.port ?? DEFAULT_HEAD_PORT;
+      if (!Number.isInteger(port) || port < 1 || port > 65535) throw new TubError(400, 'port is a UDP port from 1 to 65535');
+      const publicUrl = httpUrl(i.publicUrl, 'publicUrl is where machines reach this instance, such as https://tub.example.com');
+      await head.start({ endpoint: `${host}:${port}`, port, publicUrl });
+      next = { kind: 'own', host, port, publicUrl };
+    } else if (i.kind === 'join') {
+      const server = httpUrl(i.server, 'server is the mesh head\'s address, such as https://tub.example.com');
+      const code = (i.code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (code.length !== 12) throw new TubError(400, 'code is the join code from that head: XXXX-XXXX-XXXX, with several uses');
+      next = { kind: 'join', server, code: `${code.slice(0, 4)}-${code.slice(4, 8)}-${code.slice(8)}` };
+      // Reachable, and hands out the client tubs need: checked now rather than at the first join.
+      await joinedHead(server, next.code, async () => []).join('', HUB_NETWORK);
+    } else throw new TubError(400, 'kind is shebang, own or join');
+    const was = inst.meshHead;
+    await inst.setMeshHead(next);
+    this.meshSync = { running: true, done: 0, total: 0, errors: {} };
+    void this.syncMesh()
+      .then(async () => {
+        if (was?.kind === 'own' && next.kind !== 'own') await this.cfg.meshHead?.stop();
+      })
+      .catch((e: Error) => console.error(`mesh: ${e.message}`));
+    return { choice: (await this.meshHeadView()).choice, sync: this.meshStatus().sync };
+  }
+
   /** Whether the owner switched the mesh on for this instance (every tub joins unless kept off). */
   get meshOn(): boolean {
     return this.cfg.instance?.mesh ?? false;
@@ -886,7 +1011,7 @@ export class TubStore {
    * change in the background; meshStatus() reports the progress.
    */
   async setInstanceMesh(on: boolean): Promise<{ on: boolean; sync: MeshSync }> {
-    if (on) this.meshApi(); // agreed and connected, or a 409 that says so
+    if (on) this.meshTarget(); // a head that is on, or shebang's agreed to and connected; else a 409 that says so
     await this.cfg.instance?.set({ mesh: on });
     // Tubs the owner kept off stay off: their choice outlives the switch.
     this.meshSync = { running: true, done: 0, total: 0, errors: {} };
@@ -915,13 +1040,15 @@ export class TubStore {
           if (should ? !this.onWantedMesh(rec) : !!rec.mesh) todo.push({ name, on: should });
         }
         const errors: Record<string, string> = {};
-        if (want && todo.some((t) => t.on) && !(this.cfg.consent?.agreed && this.cfg.shebang?.connected)) {
-          this.meshSync = { running: false, done: 0, total: todo.length, errors, error: 'Shebang services are not connected, so no tub can join: connect your shebang account in Settings' };
-          continue;
-        }
-        if (want && todo.some((t) => t.on) && !this.cfg.shebang?.beta) {
-          this.meshSync = { running: false, done: 0, total: todo.length, errors, error: BETA_NEEDED };
-          continue;
+        if (want && todo.some((t) => t.on)) {
+          try {
+            this.meshTarget();
+          } catch (err) {
+            const shebang = !this.cfg.instance?.meshHead || this.cfg.instance.meshHead.kind === 'shebang';
+            const why = shebang && !(this.cfg.consent?.agreed && this.cfg.shebang?.connected) ? 'Shebang services are not connected, so no tub can join: connect your shebang account in Settings' : (err as Error).message;
+            this.meshSync = { running: false, done: 0, total: todo.length, errors, error: why };
+            continue;
+          }
         }
         this.meshSync = { running: todo.length > 0, done: 0, total: todo.length, errors };
         for (const t of todo) {
@@ -948,6 +1075,9 @@ export class TubStore {
    */
   async startMesh(): Promise<void> {
     const inst = this.cfg.instance;
+    // This instance's own head first: its tubs join it.
+    const c = inst?.meshHead;
+    if (c?.kind === 'own' && this.cfg.meshHead) await this.cfg.meshHead.start({ endpoint: `${c.host}:${c.port}`, port: c.port, publicUrl: c.publicUrl }).catch((e: Error) => console.error(`mesh head: ${e.message}`));
     if (inst && inst.meshChosen === false) {
       await this.exclusive(async () => {
         const state = await this.state.read();
@@ -1324,9 +1454,9 @@ export class TubStore {
   }
 
   /** Removes a tub's machine from its mesh (matched by the hostname it reported) and forgets its state. */
-  private async leaveMesh(name: string, was: { hostname: string; hub?: unknown }): Promise<void> {
-    const mesh = was.hub ? this.cfg.shebang?.hub : this.cfg.shebang?.mesh;
-    if (mesh && this.cfg.shebang?.connected) {
+  private async leaveMesh(name: string, was: { hostname: string; loginServer: string; hub?: unknown }): Promise<void> {
+    const mesh = this.meshApiFor(was);
+    if (mesh) {
       const nodes = (await mesh.list()).nodes.filter((n) => n.hostname === was.hostname);
       for (const n of nodes) await mesh.remove(n.id);
     }
@@ -1343,8 +1473,9 @@ export class TubStore {
     const domain = rec.mesh.hub ? 'mesh.internal' : 'tubs.internal';
     const out = { on: true, hostname: rec.mesh.hostname, address: `${rec.mesh.hostname}.${domain}` };
     try {
-      const svc = this.meshServices();
-      const list = await (rec.mesh.hub ? svc.hub : svc.mesh).list();
+      const api = this.meshApiFor(rec.mesh);
+      if (!api) return { ...out, error: 'tubd can\'t reach the mesh this tub is on' };
+      const list = await api.list();
       const node = list.nodes.find((n) => n.hostname === rec.mesh!.hostname);
       if (!node) return { ...out, online: false, error: 'not on the mesh yet: its sidecar has not joined' };
       return { ...out, address: node.dnsName ?? `${node.name}.${list.domain ?? domain}`, addresses: node.addresses, online: node.online, ...(node.lastSeen ? { lastSeen: node.lastSeen } : {}) };

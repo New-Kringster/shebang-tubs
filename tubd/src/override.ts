@@ -64,7 +64,7 @@ export interface MeshAttach {
    * On shebang's mesh hub rather than the tubs mesh (Tailscale): shebang-mesh in an image tubd
    * built (meshImage), and the host's shared sidecar network (MESH_LAN_NETWORK) with its subnet.
    */
-  hub?: { image: string; lan?: { network: string; subnet: string } };
+  hub?: { image: string; lan?: { network: string; subnet: string }; head?: { network: string; endpoint: string } };
 }
 
 /**
@@ -119,9 +119,20 @@ RUN wget -qO /usr/local/bin/shebang-mesh "$URL" && echo "$SUM  /usr/local/bin/sh
 ENTRYPOINT ["tubd-mesh-entry"]
 `;
 
+/** The same, from a build in tubd's own image (its own mesh head): the build is the only file sent. */
+export const MESH_DOCKERFILE_LOCAL = `FROM alpine:3.22
+RUN apk add --no-cache nftables iproute2 ca-certificates
+RUN echo ${Buffer.from(MESH_ENTRY).toString('base64')} | base64 -d > /usr/local/bin/tubd-mesh-entry && chmod 755 /usr/local/bin/tubd-mesh-entry
+ARG FILE
+ARG SUM
+COPY \${FILE} /usr/local/bin/shebang-mesh
+RUN echo "$SUM  /usr/local/bin/shebang-mesh" | sha256sum -c - && chmod 755 /usr/local/bin/shebang-mesh
+ENTRYPOINT ["tubd-mesh-entry"]
+`;
+
 /** The image tubd builds for a shebang-mesh sidecar: one per client build and recipe, so changing either makes a new one. */
-export function meshImage(sha256: string): string {
-  return `shebang-tubs/mesh:${sha256.slice(0, 12)}-${createHash('sha256').update(MESH_DOCKERFILE).digest('hex').slice(0, 6)}`;
+export function meshImage(sha256: string, local = false): string {
+  return `shebang-tubs/mesh:${sha256.slice(0, 12)}-${createHash('sha256').update(local ? MESH_DOCKERFILE_LOCAL : MESH_DOCKERFILE).digest('hex').slice(0, 6)}`;
 }
 
 export function builtImageName(tub: string, service: string): string {
@@ -156,7 +167,8 @@ export function buildOverride(
   const attached = edge && edge.services.size > 0;
   if (mesh) {
     const main = mesh.service;
-    add(main, `    network_mode: "service:${MESH_SERVICE}"\n    networks: !reset {}\n    ports: !reset []`);
+    // In the sidecar's network namespace the main service may not expose or publish ports of its own (Docker refuses: "port exposing and the container type network mode").
+    add(main, `    network_mode: "service:${MESH_SERVICE}"\n    networks: !reset {}\n    ports: !reset []\n    expose: !reset []`);
     const sidecar = mesh.hub ? [
       `    image: ${mesh.hub.image}`,
       '    restart: unless-stopped',
@@ -169,6 +181,8 @@ export function buildOverride(
       '      SHEBANG_MESH_CODE: ${TUBD_MESH_CODE:-}',
       `      SHEBANG_MESH_SERVER: ${JSON.stringify(mesh.loginServer)}`,
       ...(mesh.hub.lan ? [`      TUBD_MESH_LAN: ${JSON.stringify(mesh.hub.lan.subnet)}`] : []),
+      // On the instance's own head: the agent over the head's network, not round the router.
+      ...(mesh.hub.head ? [`      SHEBANG_MESH_HUB_ENDPOINT: ${JSON.stringify(mesh.hub.head.endpoint)}`] : []),
       // shebang-mesh answers <machine>.mesh.internal itself and passes the rest to Docker's resolver, so sibling services still resolve.
       `    volumes:\n      - ${JSON.stringify(`${mesh.stateDir}:/var/lib/shebang-mesh`)}`,
     ] : [
@@ -196,6 +210,7 @@ export function buildOverride(
     if (onEdge) nets.push('      tubd-edge:', `        aliases: ${JSON.stringify(onEdge.aliases)}`);
     // Never the sidecar's way out: its own networks keep the default route, whatever the names sort as.
     if (mesh.hub?.lan) nets.push('      tubd-mesh:', '        gw_priority: -1');
+    if (mesh.hub?.head) nets.push(`      ${JSON.stringify(mesh.hub.head.network)}:`, ...(mesh.hub.lan ? ['        gw_priority: -1'] : []));
     sidecar.push(nets.join('\n'));
     for (const line of sidecar) add(MESH_SERVICE, line);
   }
@@ -216,6 +231,7 @@ export function buildOverride(
   const external: string[] = [];
   if (attached) external.push('  tubd-edge:', `    name: ${JSON.stringify(edge!.network)}`, '    external: true');
   if (mesh?.hub?.lan) external.push('  tubd-mesh:', `    name: ${JSON.stringify(mesh.hub.lan.network)}`, '    external: true');
+  if (mesh?.hub?.head) external.push(`  ${JSON.stringify(mesh.hub.head.network)}:`, `    name: ${JSON.stringify(mesh.hub.head.network)}`, '    external: true');
   if (external.length) lines.push('networks:', ...external);
   if (volumes.length) {
     lines.push('volumes:');
