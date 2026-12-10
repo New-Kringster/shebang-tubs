@@ -1,0 +1,13 @@
+{
+  "name": "tubs-bench",
+  "private": true,
+  "type": "module",
+  "description": "How far an agent gets from a prompt to a public, working app, on tubs and on Coolify.",
+  "scripts": {
+    "test": "node --test transcript.test.ts",
+    "run": "node run.ts"
+  },
+  "dependencies": {
+    "playwright-core": "1.56"
+  }
+}

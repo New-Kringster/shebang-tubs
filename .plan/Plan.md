@@ -1,3 +1,63 @@
+# tubs as the agent's companion (from 2026-12-10)
+
+Braven, 2026-12-10: "no Bullshit" simple UI that rarely needs to be opened,
+and then mostly to monitor; much less on screen. tubs is a simple companion
+for your agent to build self-hosted apps. The benchmark: how well it lets an
+agent one-shot a project from prompt to publicly available and usable without
+being blocked, compared against Coolify. The mesh lets several tubs instances
+be used together; a project spread across instances can share a volume, as
+painless for the user and the agent as possible.
+
+Decided the same day:
+
+- **Coolify is measured for real**, in a throwaway VM on braven-agents (qemu
+  and KVM, nowhere near ports 80 and 443 or newmain). This lifts "never run
+  Coolify" for that VM only; its code is still never copied and its look
+  never borrowed.
+- **The dashboard becomes a monitoring front**: tubs and their health, a tub
+  page with logs and deploys, alerts, and the few things only a person can do
+  (connect an agent, a domain, sign-in). Today's screens stay reachable behind
+  one "Advanced" link. The parity rule stays: the dashboard does nothing an
+  agent can't.
+- **Shared volumes: the agent chooses**, per volume, flexibility first. Modes:
+  `home` (files live on one instance, the others mount them over the mesh),
+  `sync` (a copy on each, synced, works offline, not for databases), and later
+  `replicated`. Default when unsaid: `home`.
+- **A project across instances is several tubs**, each still a plain folder,
+  joined by a project name in tub.yaml. The dashboard shows them together as
+  one project; opening it shows which part runs on which machine, linked
+  together, metaball style.
+
+## Done, as something checkable
+
+The benchmark (`bench/`) runs N prompts with Claude Code headless and only
+the tubs tool, and scores each run: public URL reachable from the internet
+and passing the prompt's own browser check, wall time, and every block (a
+person needed, a refusal the agent could not get past, a missing feature).
+Done is: every prompt passes on tubs with zero blocks after the agent's
+one-time login approval, tubs beats Coolify on blocks and time for each
+prompt, and the before and after scores are in `bench/results/`.
+
+## Phases, in order (this direction)
+
+A. **Benchmark harness and tubs baseline.** Prompts, runner, scorer, block
+   log; run on testtub before changing anything.
+B. **Coolify in a sandbox VM**, same prompts, same agent. The API token the
+   agent needs is created by a person in Coolify's UI: counted as a block, as
+   tubs' login approval is.
+C. **Remove what blocks agents**, driven by A and B's logs, rerunning the
+   benchmark after each fix.
+D. **The monitoring front** with Advanced behind it.
+E. **Projects across instances**: `project:` in tub.yaml, parts found by name
+   over the mesh, the project view in the dashboard.
+F. **Shared volumes**: `home` first, then `sync`; `replicated` once the first
+   two hold.
+
+The earlier phases 3 to 5 below wait on what the benchmark shows; multiple
+servers is now E.
+
+---
+
 # tubd after 0.36: monitoring, Coolify's layout, Coolify's features
 
 Braven, 2026-12-07: "go with 1 [monitoring and alerts], and the tubs should
