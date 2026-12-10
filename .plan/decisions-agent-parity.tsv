@@ -84,3 +84,5 @@ ts	phase	decision	why	evidence	result
 2026-12-10T03:59:27Z	2c mesh head M6	testtub on its own head at UDP 51821 (not 51820)	leave 51820 for Braven's instance should it ever run a head	scripts/mesh-head-lab.sh run: 7 PASS 0 failed; wrong-prefix run: 4 FAIL	verified
 2026-12-10T03:59:27Z	2c mesh head M6	switching testtub off shebang's hub removed its six machines there	a head switch leaves the old head with each machine's own connection	hub.list() with testtub's services connection: []	verified
 2026-12-10T03:59:27Z	2c mesh head M6	fixed: browserless could not join (expose conflicted with network_mode)	compose rejects exposed ports on a service using another's network	after 0.40.0 browserless-testtub on the mesh	verified
+2026-12-10T04:11:34Z	2c mesh head M5	Settings › Mesh as its own section; services keeps a pointer	the mesh no longer needs Shebang services unless the head is shebang's	shots settings-mesh*: 12 screens, 0 problems; tests 313/313; real-API writes on testtub 0.40.1	verified
+2026-12-10T04:11:34Z	2c mesh head	PRs: tubs #7 (stacked on #6), services #16	one shared package, two repos	lab 7/7 on 0.40.1; meshlab2 removed	open
