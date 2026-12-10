@@ -78,3 +78,6 @@ ts	phase	decision	why	evidence	result
 2026-12-07T15:17:43Z	2b traffic	Fall back to the tubs straight when Caddy can't start, and when traffic analytics is off	Caddy in front is a new single point; analytics must never take a site down	edge test 'when Caddy will not start'; testtub off/on: 200s throughout	VERIFIED
 2026-12-07T15:17:43Z	2b traffic	Caddy sets CF-Connecting-IP to the visitor it saw; tubd trusts Caddy's address	Beacons now arrive from Caddy; direct requests could otherwise claim any address	proxies.test.ts headers; testtub beacon 202 with country	VERIFIED
 2026-12-07T15:17:43Z	2b traffic	Dashboard stays off Caddy	Sign-in and console need no counting; fewer moving parts on the owner's way in	edge test ingress for tub.example.com	VERIFIED
+2026-12-10T03:28:25Z	2c mesh head	bundle shebang's hub, not Headscale	Braven's answer; keeps rules, flows, assist	AskUserQuestion 2026-12-10	chosen
+2026-12-10T03:28:25Z	2c mesh head	opt-in; own head or join any head	Braven's answer; nothing listens on UDP until chosen	AskUserQuestion 2026-12-10	chosen
+2026-12-10T03:28:25Z	2c mesh head	source of the hub in shebang-tubs mesh/, services vendors it	users clone tubs and build; a submodule would break git clone, a TS package can't run from node_modules (Node won't strip types there)	README Install; Node type-stripping rules	chosen
