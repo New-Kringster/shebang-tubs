@@ -9978,6 +9978,20 @@ function dashboardRow(d, domain, redraw) {
     disabled: d.state === 'taken',
     'aria-label': 'Public access to the dashboard',
     onchange: async () => {
+      // Closing the address this page came through locks the owner out of it: say so first.
+      if (!sw.checked && location.hostname === host) {
+        const ok = await confirmDialog({
+          title: 'Close the address you are using?',
+          words: `You opened this dashboard at ${host}. Once it is private, this page stops loading there and only opens on your network. To open it again, use the dashboard from your network, or an agent with the instance API key.`,
+          act: 'Make it private',
+          danger: true,
+          icon: 'lock',
+        });
+        if (!ok) {
+          sw.checked = true;
+          return;
+        }
+      }
       sw.disabled = true;
       try {
         await api('PUT', '/v1/instance', { dashboardPublic: sw.checked });

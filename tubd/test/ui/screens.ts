@@ -772,6 +772,19 @@ export const SCREENS: Screen[] = [
     },
   },
   { name: 'settings-web-private', mode: 'dash-private', hash: '#/settings/public', ready: '.dash-row' },
+  // Making the dashboard private from the address the page came through asks first, since it locks the owner out of that page.
+  { name: 'settings-web-private-confirm', hash: '#/settings/public', ready: '.tunnel-row:not(.loading-row)', screenOnly: true, then: async (p) => {
+    await p.route('**/v1/tunnel', async (route) => {
+      const res = await route.fetch();
+      const body = await res.json();
+      body.dashboardAddress = { ...body.dashboardAddress, host: new URL(p.url()).hostname, public: true, state: 'reserved' };
+      await route.fulfill({ response: res, json: body });
+    });
+    await p.reload();
+    await p.waitForSelector('.dash-row .switch:checked');
+    await p.locator('.dash-row .switch').click();
+    await p.waitForSelector('dialog[open]:has-text("Close the address you are using?")');
+  } },
   { name: 'settings-web-taken', mode: 'dash-taken', hash: '#/settings/public', ready: '.dash-taken' },
   {
     name: 'settings-web-dash-note',
