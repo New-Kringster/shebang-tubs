@@ -53,6 +53,37 @@ E. **Projects across instances**: `project:` in tub.yaml, parts found by name
 F. **Shared volumes**: `home` first, then `sync`; `replicated` once the first
    two hold.
 
+## Shared volumes: the shape (spike, 2026-12-10)
+
+A tub reaches the mesh only through its sidecar (the main service shares its
+network namespace); the host itself is not on the mesh. So Docker's own NFS
+or CIFS volume drivers, which the host kernel mounts, cannot reach another
+instance. Instead each instance runs one share container, a machine on the
+mesh like a tub's sidecar, and tubs get the shared files as a plain bind
+mount of `.tubd/shares/<project>/<volume>` on their own host:
+
+- `home`: the home instance's share container serves the folder over the
+  mesh; on the others it mounts it (FUSE, propagated to the host with
+  `rshared`). Always the same files; unreachable while the home is off.
+- `sync`: each instance keeps a copy in that folder and the share containers
+  keep the copies in step over the mesh. Works offline; conflicting edits
+  are kept side by side; not for databases.
+- `replicated`: later.
+
+What the agent writes stays portable: an ordinary named volume in
+compose.yaml, and in tub.yaml
+
+```yaml
+project: notes
+shared:
+  uploads: { mode: home }   # or sync; home defaults to where it was first deployed
+```
+
+Without tubs, the folder still runs with `docker compose up` and the volume
+is just local. The spike's open questions: the protocol behind `home` (SFTP
+or WebDAV with a FUSE client), what `sync` runs on, and how a tub on a
+machine without FUSE is told so before it deploys.
+
 The earlier phases 3 to 5 below wait on what the benchmark shows; multiple
 servers is now E.
 
