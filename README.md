@@ -320,7 +320,7 @@ and the rest under "Coming soon", so they stay on the list until they ship.
   is sent, and all analytics are off, unless the owner agrees to Shebang
   services; withdrawing deletes the instance's data.
 - **tubs mesh**: a private network across the owner's machines. Switch it
-  on in Settings > Shebang services and every tub with a web app gets a
+  on in Settings > Mesh and every tub with a web app gets a
   machine of its own on the network, new tubs too (a tub's Mesh panel keeps
   one off): it
   reaches the owner's other mesh tubs by name (`<tub>-<instance>.tubs.internal`,
@@ -328,10 +328,20 @@ and the rest under "Coming soon", so they stay on the list until they ship.
   sign-in: tubd asks shebang services for a one-time key with the owner's
   account. Direct connections between machines are unlimited; traffic that
   has to go through Shebang's relay is limited to 10 Mbit/s per machine (up to
-  100 machines per account). Settings > Shebang services lists the machines
-  and can remove one.
+  100 machines per account). Settings > Mesh lists the machines and can
+  remove one.
+  The mesh doesn't have to go through Shebang: in Settings > Mesh the owner
+  can make **this instance the head** (give the address and UDP port
+  machines reach it at; forward that port on a home router for machines
+  outside your network), then hand out join codes for laptops, servers or
+  other tubs instances, and set networks and the rules between them. Or
+  **join another head**, such as a friend's instance, with its address and
+  a join code from it.
   API: `PUT /v1/instance {mesh}` (the switch, owner only),
-  `PUT /v1/tubs/<name>/mesh {on}`, `GET /v1/tubs/<name>/mesh`, `GET /v1/mesh`.
+  `PUT /v1/tubs/<name>/mesh {on}`, `GET /v1/tubs/<name>/mesh`, `GET /v1/mesh`,
+  `GET`/`PUT /v1/mesh/head` (where the mesh lives), and on an own head
+  `/v1/mesh/head/codes`, `/v1/mesh/head/networks/<name>`,
+  `/v1/mesh/head/rules`, `/v1/mesh/head/nodes/<id>`.
 
 ## Agents
 

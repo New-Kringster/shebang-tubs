@@ -102,30 +102,39 @@ users host their own". His answers: bundle shebang's hub (not Headscale);
 off until the owner turns it on, then "run my own head" or "join a head"
 (shebang's or another instance's); one shared package, not a copy.
 
-- [ ] M1. `mesh/` at the repository's top level, the one source of the hub:
+- [x] M1. `mesh/` at the repository's top level, the one source of the hub:
       control (`hub.ts`, `hub-render.ts`, the routes, the join and assist
       scripts and page), the agent and its Dockerfile, and the Go client.
       Its seams: a state store (`view`, `update`), an account (`{sub}`),
       suspension, a SQLite handle for flows. shebang-services keeps a
       vendored copy (synced by a script, its source commit recorded) and its
       own adapter; its hub tests and hub-lab pass unchanged.
-- [ ] M2. tubd runs a head: the control side in tubd (`.tubd/mesh-head`),
+- [x] M2. tubd runs a head: the control side in tubd (`.tubd/mesh-head`),
       the agent as `tubd-<id>-hub` (NET_ADMIN, its own UDP port, default
       51820), machines' routes (`/hub/v1/*`, `/j/:code`, `/hub/dl/*`,
       assist) on tubd's port and on the dashboard's public address.
-- [ ] M3. Client builds in tubd's image (Go stage, six systems), served at
+- [x] M3. Client builds in tubd's image (Go stage, six systems), served at
       `/hub/dl`; the tubs' sidecar image uses them rather than services'.
-- [ ] M4. Settings › Mesh: off, run my own head (endpoint host and UDP
+- [x] M4. Settings › Mesh: off, run my own head (endpoint host and UDP
       port), or join a head (its address and a join code with several uses).
       Tubs join through locally made codes or that code. `TUBD_MESH=hub`
       keeps meaning shebang's hub. Tubs on the same host as their head use
       the agent's address on `tubd-mesh`, not a hairpin through the router.
-- [ ] M5. Dashboard and actions: machines, networks, rules, join codes with
+- [x] M5. Dashboard and actions: machines, networks, rules, join codes with
       their commands, flows. Every one an action (the parity test).
-- [ ] M6. testtub on its own head: two tubs reach each other by name, a
+- [x] M6. testtub on its own head: two tubs reach each other by name, a
       machine outside the host joins with a code over UDP, a second
       throwaway instance joins testtub's head. Braven's instance and
       shebang's hub are not touched.
+
+As built (2026-12-10): tubs on the head's host meet it over its own
+network `tubd-<id>-head`, not `tubd-mesh` (M4); "off" is the mesh switch,
+not a head choice, so the choices are shebang's hub, this instance or
+another head. Flows and traffic are actions (`mesh.head.flows`,
+`mesh.head.traffic`) without a screen yet (M5). M6 checked with
+`scripts/mesh-head-lab.sh` on testtub (UDP 51821) and a throwaway
+`meshlab2`: 7 checks pass; with a wrong prefix 4 fail. Switching testtub
+removed its six machines from shebang's hub.
 
 Not planned for 0.40: the live map and assist sessions in tubd's dashboard
 (the routes work; the screens come later), moving instances already on

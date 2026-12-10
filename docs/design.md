@@ -381,6 +381,45 @@ tubd side (inbox variables, heartbeat, status-page switch) is not wired yet.
    meet through the hub. tubd refreshes the sidecars of tubs already on the
    hub at start.
 
+   **Any instance can be the head** (0.40.0, Braven 2026-12-10: "i want the
+   mesh system to be bundled with tubs so the user can make that tubs
+   instance their own tubs mesh head system ... let the users host their
+   own"). The hub's code lives once, in `mesh/` at the repository's top
+   level (control, agent, Go client); shebang services builds from a synced
+   copy of it, and tubd runs it in its own process. Settings › Mesh chooses
+   where the mesh lives (`PUT /v1/mesh/head`): shebang's hub (as before, the
+   default), **this instance**, or **another head**. The mesh stays off
+   until the owner switches it on, as before.
+
+   - *This instance*: the control side runs in tubd, with its state in
+     `.tubd/mesh-head` (`hub.json`, `flows.db`, the agent's secret), and the
+     agent, WireGuard and nftables, runs as `tubd-<id>-hub` with the UDP
+     port the owner gave (default 51820) published on the host. The agent's
+     control API (secret-guarded) is on a port of tubd's that isn't
+     published on the host; the agent reaches it over the head's own Docker
+     network, `tubd-<id>-head`, which tubd joins as `tubd-head-control`. Tubs on this host join over the same network and
+     reach the head by its container name, with no hairpin through the
+     router; machines elsewhere join through the dashboard's public address
+     (`/hub/v1/*`, `/j/<code>`, `/hub/dl/*`, which tubd answers before
+     sign-in) and send WireGuard to the host and port the owner gave. The
+     clients for six systems are built into tubd's image and served at
+     `/hub/dl`, so the tubs' sidecar image is built from them, not from
+     services. The owner makes join codes (single use, or up to 1000 uses
+     for another instance; up to 30 days), networks and rules in Settings ›
+     Mesh, each one an action. Moving away from this head stops the agent
+     once the tubs have moved; its state stays for coming back.
+   - *Another head*: the owner gives its address and a join code with a
+     use for each tub. Each tub's sidecar joins with it and keeps its own
+     machine token; listing and leaving go through those tokens, since this
+     instance has no account there.
+
+   Changing heads moves each tub over in the background: it leaves the old
+   head (with the connection it joined with) and joins the new one under the
+   same name. `scripts/mesh-head-lab.sh` checks a head end to end on a real
+   host: two tubs by name, a machine on a network of its own joining through
+   the UDP port and being removed, and a second instance joining with a
+   code and leaving.
+
 ## Connecting accounts
 
 Decided 2026-11-16 (Braven: "click on a link to login and it gets the api
