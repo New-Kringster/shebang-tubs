@@ -26,8 +26,9 @@ wrangler.json
 
 Put the files in a subfolder (`"directory": "public"`) when the folder has
 anything that shouldn't be served. Every file is served with its type, an
-ETag and cache headers. Each tub keeps its own files; don't link to another
-tub's.
+ETag and cache headers. As on Cloudflare, a page answers at its name without
+`.html` (`/embed/card.html` redirects to `/embed/card`), so link to that. Each
+tub keeps its own files; don't link to another tub's.
 
 ## With functions
 
