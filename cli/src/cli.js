@@ -64,6 +64,7 @@ const OPTIONS = /** @type {const} */ ({
   output: { type: 'string', short: 'o' },
   note: { type: 'string' },
   domain: { type: 'string' },
+  start: { type: 'string' },
   color: { type: 'string' },
   description: { type: 'string' },
   branch: { type: 'string' },
@@ -73,6 +74,7 @@ const OPTIONS = /** @type {const} */ ({
   code: { type: 'boolean' },
   public: { type: 'boolean' },
   force: { type: 'boolean' },
+  fresh: { type: 'boolean' },
   open: { type: 'boolean' },
   'no-wait': { type: 'boolean' },
   'revert-on-failure': { type: 'boolean' },
@@ -883,6 +885,20 @@ async function execCmd(args, flags) {
  * A command that maps straight to one request.
  * @param {(args: string[], flags: Flags) => [string, string, unknown?]} build method, path, JSON body
  */
+/** @param {string[]} args @param {Flags} flags */
+async function testLogin(args, flags) {
+  need(args, 1, 'test-login <tub> [--start /path] [--fresh]');
+  const body = { ...(typeof flags.start === 'string' ? { start: flags.start } : {}), ...(flags.fresh ? { fresh: true } : {}) };
+  const res = await call(session(flags), 'POST', `${tub(args[0])}/test-login`, { json: body });
+  if (flags.json) return show(res);
+  const d = /** @type {{url: string, linkExpiresAt: string, user: {email: string, expiresAt: string}, start: string}} */ ((await bodyOf(res)).data);
+  out(`${d.url}
+
+Signs in as ${d.user.email}, a test user of this app alone (until ${d.user.expiresAt}).
+Open it before ${d.linkExpiresAt}: in a headless browser, or curl -sSL -c jar -b jar "<url>".
+It starts at ${d.start} and follows the app's own sign-in.`);
+}
+
 const simple = (build) => async (args, flags) => {
   const [method, p, body] = build(args, flags);
   const s = session(flags);
@@ -984,6 +1000,11 @@ const COMMANDS = {
     usage: 'domain <tub> [label] [--domain d]',
     summary: 'Give the tub a public address, https://<label>.<domain>.',
     run: simple(needing(1, 'domain <tub> [label] [--domain d]', (a, f) => ['PUT', `${tub(a[0])}/domain`, { ...(a[1] ? { label: a[1] } : {}), ...(f.domain ? { domain: f.domain } : {}) }])),
+  },
+  'test-login': {
+    usage: 'test-login <tub> [--start /path] [--fresh]',
+    summary: 'A link that signs a browser in to the tub as a test user, to check signed-in pages yourself.',
+    run: testLogin,
   },
   undomain: { usage: 'undomain <tub>', summary: "Take the tub's public addresses down.", run: simple(needing(1, 'undomain <tub>', (a) => ['DELETE', `${tub(a[0])}/domain`])) },
   files: { usage: 'files <tub> [path]', summary: 'List one folder of the tub.', run: simple(needing(1, 'files <tub> [path]', (a) => ['GET', `${tub(a[0])}/files${query({ path: a[1] })}`])) },

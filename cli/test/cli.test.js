@@ -21,6 +21,23 @@ function saveLogin(config, url, key = KEY) {
 }
 
 describe('login', () => {
+  test('test-login prints a sign-in link for a test user and how to open it', async () => {
+    const tubd = await fakeTubd();
+    const { dir, cleanup } = tempConfig();
+    try {
+      assert.equal((await run(['login', tubd.url, '--connect', 'tubc_good'], { config: dir })).code, 0);
+      const r = await run(['test-login', 'notes', '--start', '/login', '--fresh'], { config: dir });
+      assert.equal(r.code, 0, r.stderr);
+      assert.deepEqual(JSON.parse(tubd.seen.find((s) => s.path === '/v1/tubs/notes/test-login').body.toString()), { start: '/login', fresh: true });
+      assert.match(r.stdout, /^https:\/\/auth\.shebang\.pro\/oauth\/test-login\?ticket=t\n/);
+      assert.match(r.stdout, /test-1@test-users\.shebang\.invalid/);
+      assert.match(r.stdout, /starts at https:\/\/notes\.example\.com\/login/);
+    } finally {
+      cleanup();
+      await tubd.close();
+    }
+  });
+
   test('with the connect code: signed in at once, no approval, the key never printed; a wrong code says so', async () => {
     const tubd = await fakeTubd();
     const { dir, cleanup } = tempConfig();

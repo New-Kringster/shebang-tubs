@@ -687,6 +687,14 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 - `name` (string, path): the tub
 - `off` (boolean, body): off or on
 
+### `POST /v1/tubs/:name/test-login`
+
+`tub.test-login` (sensitive): A link that signs a browser in to the tub as a test user (shebang account sign-in only), to check sign-in and the signed-in pages yourself: {url, linkExpiresAt, user, start}. Open it within five minutes in a headless browser, or with curl -sSL -c jar -b jar. It starts at start (tub.yaml auth.login, default /) and follows the app's own sign-in. The test user signs in to this app alone, has no email and expires in a day; the same one is used again unless fresh.
+
+- `name` (string, path): the tub
+- `start` (string, body, optional): the path that starts sign-in, default tub.yaml auth.login or /
+- `fresh` (boolean, body, optional): make a new test user instead of using the last one
+
 ## Builds and previews (`builds`)
 
 GitHub, build packs, pull-request previews.

@@ -73,6 +73,8 @@ shebang-tubs request terminal --why "to read why the worker crashes"
   own output. `do tub.deploys name=<tub>` lists them; `do tub.deploy.log
   name=<tub> id=latest` shows one. A deploy's result names its log (deploy).
   A build that fails changes nothing: the old version keeps running.
+- `test-login <tub> [--start /path] [--fresh]` signs a browser in as a test user
+  (shebang account sign-in; topic `accounts`).
 - `exec <tub> <service> -- <command>` runs one command in a running service
   and returns its output and exit code (the terminal group, if the owner narrowed you).
 

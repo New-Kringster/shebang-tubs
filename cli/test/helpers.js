@@ -47,6 +47,10 @@ export async function fakeTubd(opts = {}) {
         instance: { name: 'Fake tubs', version: '9.9.9' },
       });
     }
+    if (s.path === '/v1/tubs/notes/test-login' && s.method === 'POST') {
+      const b = JSON.parse(s.body.toString() || '{}');
+      return send(200, { url: 'https://auth.shebang.pro/oauth/test-login?ticket=t', linkExpiresAt: '2026-12-11T00:05:00Z', user: { id: 'u1', email: 'test-1@test-users.shebang.invalid', name: 'Test user', expiresAt: '2026-12-12T00:00:00Z' }, start: `https://notes.example.com${b.start ?? '/'}`, fresh: b.fresh === true });
+    }
     if (s.path === '/v1/agent-login/code' && s.method === 'POST') {
       const b = JSON.parse(s.body.toString() || '{}');
       if (b.code !== 'tubc_good') return send(401, { error: 'invalid_code', message: 'that connect code is not this instance\'s' });

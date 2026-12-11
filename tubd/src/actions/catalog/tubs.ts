@@ -581,6 +581,17 @@ export const tubActions: Action[] = [
     run: (i, _c, d) => d.store.clerkClaim(i.name),
   }),
   action({
+    id: 'tub.test-login', method: 'POST', path: '/v1/tubs/:name/test-login', group: 'apps', sensitive: true,
+    title: 'Sign in to {name} as a test user', done: 'Made a test sign-in link for {name}',
+    doc: 'A link that signs a browser in to the tub as a test user (shebang account sign-in only), to check sign-in and the signed-in pages yourself: {url, linkExpiresAt, user, start}. Open it within five minutes in a headless browser, or with curl -sSL -c jar -b jar. It starts at start (tub.yaml auth.login, default /) and follows the app\'s own sign-in. The test user signs in to this app alone, has no email and expires in a day; the same one is used again unless fresh.',
+    input: {
+      name,
+      start: s.opt(s.str('the path that starts sign-in, default tub.yaml auth.login or /')),
+      fresh: s.opt(s.bool('make a new test user instead of using the last one')),
+    },
+    run: (i, _c, d) => d.store.testLogin(i.name, { start: i.start || undefined, fresh: i.fresh === true }),
+  }),
+  action({
     id: 'tub.deploys', method: 'GET', path: '/v1/tubs/:name/deploys', group: 'read',
     title: 'Show {name}\'s deploys',
     doc: 'The tub\'s last deploys, newest first: what each was, who made it, how it ended -> [{id, message, by?, startedAt, finishedAt?, ok?, error?, version?, built?}]. One still running has no finishedAt.',

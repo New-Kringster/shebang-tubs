@@ -74,6 +74,17 @@ interface Saved {
   version?: number;
 }
 
+interface TestUser { id: string; email: string; name: string | null; created_at: string; expires_at: string }
+
+/** A link that signs a browser in to a tub as one of its test users. */
+export interface TestLogin {
+  /** Open it within five minutes: it starts at `start` and ends signed in to the app. */
+  url: string;
+  linkExpiresAt: string;
+  user: { id: string; email: string; name: string | null; expiresAt: string };
+  start: string;
+}
+
 export interface ProviderStatus {
   id: ProviderId;
   enabled: boolean;
@@ -322,6 +333,36 @@ export class Providers {
     if (!skMode) throw new TubError(400, 'that is not a Clerk secret key (sk_test_... or sk_live_...)');
     if (pkMode !== skMode) throw new TubError(400, 'the publishable key and the secret key are from different Clerk instances (test and live)');
     await this.json('Clerk', 'https://api.clerk.com/v1/users?limit=1', { headers: { authorization: `Bearer ${sk}` } });
+  }
+
+  /**
+   * A sign-in link for a test user of a tub's sherlock app: an account that
+   * signs in to this app alone, made and used with the app's own client
+   * credentials (sherlock's /oauth/v1/test-users). Reuses the newest test
+   * user with at least ten minutes left unless `fresh`; makes room by
+   * deleting the oldest when the app already has its ten.
+   */
+  async sherlockTestLogin(client: { id: string; secret: string }, start: string, opts: { fresh?: boolean; now?: number } = {}): Promise<TestLogin> {
+    const base = `${new URL(this.sherlockIssuer).origin}/oauth/v1/test-users`;
+    const headers = { authorization: `Basic ${Buffer.from(`${client.id}:${client.secret}`).toString('base64')}`, 'content-type': 'application/json' };
+    const call = <T>(method: string, url: string, body?: unknown) =>
+      this.json<T>('sherlock', url, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }).catch((e: TubError) => {
+        if (/answered 404: (Not Found|404)$/.test(e.message)) throw new TubError(501, 'sherlock does not offer test users yet (it needs the shebang account release with test users)');
+        throw e;
+      });
+    const now = opts.now ?? Date.now();
+    const { test_users: users = [], limit = 10 } = await call<{ test_users?: TestUser[]; limit?: number }>('GET', base);
+    const live = users.filter((u) => Date.parse(u.expires_at) - now > 10 * 60_000).sort((a, b) => b.created_at.localeCompare(a.created_at));
+    let user = opts.fresh ? undefined : live[0];
+    if (!user) {
+      if (users.length >= limit) {
+        const oldest = [...users].sort((a, b) => a.created_at.localeCompare(b.created_at))[0];
+        await call('DELETE', `${base}/${encodeURIComponent(oldest.id)}`);
+      }
+      user = await call<TestUser>('POST', base, { name: 'Test user' });
+    }
+    const link = await call<{ url: string; expires_at: string }>('POST', `${base}/${encodeURIComponent(user.id)}/sign-in`, { start_url: start });
+    return { url: link.url, linkExpiresAt: link.expires_at, user: { id: user.id, email: user.email, name: user.name, expiresAt: user.expires_at }, start };
   }
 
   private registerSherlock(tub: string, redirects: string[]): Promise<{ client_id: string; client_secret: string }> {

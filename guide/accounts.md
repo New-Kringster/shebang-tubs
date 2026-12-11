@@ -16,8 +16,10 @@ account: /settings/account         # required with the shebang account; see belo
 or, with callback paths other than `/auth/callback`:
 
 ```yaml
-auth: { provider: shebang, callbacks: [/auth/callback, /login/done] }
+auth: { provider: shebang, callbacks: [/auth/callback, /login/done], login: /login }
 ```
+
+`login` is the page that starts sign-in, where a test sign-in begins (below).
 
 On deploy tubd writes the tub's credentials into its `.env` and keeps the
 callback addresses right as the tub's address changes. Pass them on in
@@ -57,6 +59,18 @@ A tub on the shebang account must have, in its own UI:
 tubd refuses the deploy without `account:`, and the CLI warns before it
 uploads. tubd puts the full address in deployment.yaml as `auth.account`, so
 the dashboard can link to it. Clerk and custom sign-in are not affected.
+
+### Test it signed in, yourself
+
+Don't ask the owner to sign in for you. `shebang-tubs test-login <tub>`
+gives a link that signs a browser in as a test user of this app alone (no
+email, no password, gone in a day). Open it within five minutes in a
+headless browser, or `curl -sSL -c jar -b jar "<url>"`. It starts at the
+page that starts sign-in, then follows the app's own sign-in to the
+callback and ends signed in. Name that page in tub.yaml (`auth: {provider:
+shebang, login: /login}`; default `/`), or pass `--start /path`. The same
+test user comes back each time, so its data stays; `--fresh` makes a new
+one. It works once the tub has its https address.
 
 ### The frames
 

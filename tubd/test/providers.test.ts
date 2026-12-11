@@ -38,6 +38,72 @@ describe('tub.yaml auth', () => {
     assert.throws(() => parseMeta(base + 'auth: firebase\n'), MetaError);
     assert.throws(() => parseMeta(base + 'auth: {provider: clerk, callbacks: [https://evil.example/cb]}\n'), MetaError);
     assert.throws(() => parseMeta('name: notes\nauth: sherlock\n'), MetaError);
+    assert.throws(() => parseMeta(base + 'auth: {provider: shebang, login: https://evil.example/}\n'), MetaError);
+  });
+  it('takes the path that starts sign-in, for test sign-ins', () => {
+    assert.equal(parseMeta(base + 'auth: {provider: shebang, login: /login}\naccount: /me\n').auth?.login, '/login');
+    assert.equal(parseMeta(base + 'auth: shebang\n').auth?.login, undefined);
+  });
+});
+
+describe('sherlock test users', () => {
+  // sherlock's /oauth/v1/test-users, in memory, for one client.
+  const fakeTestUsers = (opts: { missing?: boolean } = {}) => {
+    const users: { id: string; email: string; name: string; created_at: string; expires_at: string }[] = [];
+    const seen: string[] = [];
+    let n = 0;
+    const fetch = async (url: string | URL | Request, init?: RequestInit) => {
+      const u = new URL(String(url));
+      const method = init?.method ?? 'GET';
+      seen.push(`${method} ${u.pathname}`);
+      const auth = new Headers(init?.headers).get('authorization');
+      if (opts.missing) return new Response('<html>404</html>', { status: 404 });
+      if (auth !== `Basic ${Buffer.from('cid:sec').toString('base64')}`) return Response.json({ error: 'invalid_client', message: 'Authenticate as the app' }, { status: 401 });
+      const m = /^\/oauth\/v1\/test-users(?:\/([^/]+))?(\/sign-in)?$/.exec(u.pathname);
+      if (!m) return new Response('no', { status: 404 });
+      if (method === 'GET') return Response.json({ test_users: users, limit: 3 });
+      if (method === 'POST' && !m[1]) {
+        const t = Date.parse('2026-12-11T00:00:00Z') + ++n * 1000;
+        const user = { id: `u${n}`, email: `test-${n}@test-users.shebang.invalid`, name: 'Test user', created_at: new Date(t).toISOString(), expires_at: new Date(t + 86_400_000).toISOString() };
+        users.push(user);
+        return Response.json(user, { status: 201 });
+      }
+      if (method === 'DELETE') {
+        users.splice(users.findIndex((x) => x.id === m[1]), 1);
+        return Response.json({ deleted: true, id: m[1] });
+      }
+      const body = JSON.parse(String(init?.body));
+      return Response.json({ url: `https://auth.shebang.pro/oauth/test-login?ticket=${m[1]}:${body.start_url}`, expires_at: '2026-12-11T00:05:00Z' });
+    };
+    return { users, seen, fetch: fetch as typeof globalThis.fetch };
+  };
+  const now = Date.parse('2026-12-11T01:00:00Z');
+
+  it('makes a test user once, then uses it again, and links from the start page', async () => {
+    const f = fakeTestUsers();
+    const p = new Providers(os.tmpdir(), { fetch: f.fetch });
+    const first = await p.sherlockTestLogin({ id: 'cid', secret: 'sec' }, 'https://notes.example.com/login', { now });
+    assert.equal(first.user.id, 'u1');
+    assert.match(first.url, /ticket=u1:https:\/\/notes\.example\.com\/login$/);
+    assert.equal(first.linkExpiresAt, '2026-12-11T00:05:00Z');
+    const again = await p.sherlockTestLogin({ id: 'cid', secret: 'sec' }, 'https://notes.example.com/', { now });
+    assert.equal(again.user.id, 'u1', 'the same test user');
+    assert.equal(f.users.length, 1);
+    assert.equal((await p.sherlockTestLogin({ id: 'cid', secret: 'sec' }, 'https://notes.example.com/', { now, fresh: true })).user.id, 'u2');
+    assert.ok(f.seen.every((x) => x.startsWith('GET /oauth/v1/') || x.startsWith('POST /oauth/v1/')), 'only the test-users API, on the issuer\'s origin');
+  });
+  it('makes a new one when the last is about to expire, deleting the oldest at the limit', async () => {
+    const f = fakeTestUsers();
+    const p = new Providers(os.tmpdir(), { fetch: f.fetch });
+    for (let i = 0; i < 3; i++) await p.sherlockTestLogin({ id: 'cid', secret: 'sec' }, 'https://n.example.com/', { now, fresh: true });
+    const late = Date.parse('2026-12-11T23:55:00Z');
+    const r = await p.sherlockTestLogin({ id: 'cid', secret: 'sec' }, 'https://n.example.com/', { now: late });
+    assert.equal(r.user.id, 'u4');
+    assert.deepEqual(f.users.map((u) => u.id), ['u2', 'u3', 'u4'], 'the oldest made room');
+  });
+  it('says plainly when sherlock has no test users yet, or the credentials are wrong', async () => {
+    await rejectsWith(new Providers(os.tmpdir(), { fetch: fakeTestUsers({ missing: true }).fetch }).sherlockTestLogin({ id: 'cid', secret: 'sec' }, 'https://n.example.com/'), 501, /does not offer test users yet/);
+    await rejectsWith(new Providers(os.tmpdir(), { fetch: fakeTestUsers().fetch }).sherlockTestLogin({ id: 'cid', secret: 'bad' }, 'https://n.example.com/'), 400, /401/);
   });
 });
 

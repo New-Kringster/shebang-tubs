@@ -162,6 +162,7 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     tunnelLogin: async () => (calls.push('login'), { enabled: false, connect: false, login: { state: 'waiting', url: 'https://dash.cloudflare.com/argotunnel?x' } }),
     tunnelConnect: (returnTo) => (calls.push(`connect ${returnTo}`), { url: 'https://dash.cloudflare.com/oauth2/auth?x' }),
     tunnelConnectFinish: async (code, state) => (calls.push(`finish ${code} ${state}`), { zones: ['example.com'] }),
+    testLogin: async (name, o) => (calls.push(`test-login ${name} ${o?.start ?? '-'} ${o?.fresh ?? false}`), { url: 'https://auth.shebang.pro/oauth/test-login?ticket=t', linkExpiresAt: '2026-12-11T00:05:00Z', user: { id: 'u1', email: 'test-1@test-users.shebang.invalid', name: 'Test user', expiresAt: '2026-12-12T00:00:00Z' }, start: `https://notes.example.com${o?.start ?? '/'}` }),
     clerkClaim: async (name) => (calls.push(`claim ${name}`), { claimed: false, claimUrl: 'https://dashboard.clerk.com/apps/claim?token=t' }),
     authProviders: async () => ({ default: 'sherlock', providers: [], usedBy: {} }),
     updateAuthProviders: async (u) => (calls.push(`providers ${u.enabled?.join(',')} default ${u.default} clerk ${u.clerk?.secretKey ?? '-'}`), { default: 'sherlock', providers: [], usedBy: {} }),
@@ -687,6 +688,15 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.equal((await req('POST', '/v1/agent-login/code', { body: { code: c.code, name: 'late' } })).status, 401);
     assert.equal((await req('GET', '/v1/tubs', { headers: mine })).status, 200);
     assert.equal((await req('DELETE', '/v1/agents/self', { headers: mine })).status, 200);
+  });
+
+  it('gives agents a test sign-in link for a tub', async () => {
+    const r = await req('POST', '/v1/tubs/notes/test-login', { body: { start: '/login', fresh: true }, headers: key() });
+    assert.equal(r.status, 200);
+    const b = (await r.json()) as { url: string; user: { email: string } };
+    assert.match(b.url, /oauth\/test-login/);
+    assert.match(b.user.email, /shebang\.invalid$/);
+    assert.deepEqual(calls.splice(0), ['test-login notes /login true']);
   });
 
   it('keeps the owner\'s house rules, and every agent reads them first', async () => {

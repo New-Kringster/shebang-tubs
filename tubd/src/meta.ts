@@ -36,7 +36,8 @@ export interface TubMeta {
    * Sign-in for the tub's users. tubd gives the tub credentials for this
    * provider in its .env. `default` means the instance's default provider.
    */
-  auth?: { provider: ProviderId | 'default'; callbacks: string[] };
+  /** login: the path that starts sign-in, where a test sign-in begins (default /). */
+  auth?: { provider: ProviderId | 'default'; callbacks: string[]; login?: string };
   /**
    * The app's own page where a signed-in user manages their account (at
    * least sign out and delete it), as a path. Required on deploy when the
@@ -197,7 +198,14 @@ export function parseMeta(text: string): TubMeta {
       if (!/^\/[A-Za-z0-9._~!$&'()*+,;=:@%\/-]*$/.test(c)) throw new MetaError(`tub.yaml auth callback ${c} must be a path starting with /`);
     }
     if (!meta.public) throw new MetaError('tub.yaml auth needs a public service to sign users in on');
-    meta.auth = { provider: a.provider, callbacks };
+    let login: string | undefined;
+    if (a.login !== undefined) {
+      if (typeof a.login !== 'string' || a.login.length > 200 || !/^\/[A-Za-z0-9._~!$&'()*+,;=:@%\/?#-]*$/.test(a.login)) {
+        throw new MetaError('tub.yaml auth login must be the path that starts sign-in, starting with /, like /login');
+      }
+      login = a.login;
+    }
+    meta.auth = { provider: a.provider, callbacks, ...(login ? { login } : {}) };
   }
 
   if (raw.account !== undefined) {

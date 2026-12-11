@@ -679,6 +679,16 @@ owner's request is the approval for that too.
   not write the rules it works under). The guide's entry file starts with
   them (`{{rules}}`), so every agent reads them before anything else, and
   `shebang-tubs rules` prints them. Settings > House rules changes them.
+- **Test sign-in** (0.42). An agent checks the signed-in pages itself instead
+  of asking the owner to sign in: `shebang-tubs test-login <tub>` (`POST
+  /v1/tubs/:name/test-login`, group `apps`) uses the tub's own sherlock
+  client from its `.env` against sherlock's `/oauth/v1/test-users`, and
+  returns a five-minute link that starts at tub.yaml's `auth.login` (default
+  `/`) and ends signed in through the app's real callback. The test user
+  signs in to that app alone and expires in a day; tubd uses the newest
+  one again (so its data stays) unless `fresh`, and deletes the oldest when
+  the app has its ten. sherlock's side is in shebang-services
+  (`feat/oauth-test-users`); until it is deployed the action answers 501.
 
 ### History, snapshots and GitHub (0.22.0)
 

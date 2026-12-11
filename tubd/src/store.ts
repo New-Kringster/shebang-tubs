@@ -14,7 +14,7 @@ import type { MobileConnect, MobileStatus } from './mobile.ts';
 import { adoptCompose, fixedContainerNames, namedVolumes } from './compose-import.ts';
 import { RELAY_DOMAIN, tubAlias, type Edge, type Route, type TunnelStatus } from './edge.ts';
 import { normalName } from './names.ts';
-import { PROVIDER_ENV, sherlockRedirects, tubAuthUrls, type ProviderId, type Providers, type ProvidersStatus, type ProvidersUpdate } from './providers.ts';
+import { PROVIDER_ENV, sherlockRedirects, tubAuthUrls, type ProviderId, type Providers, type ProvidersStatus, type ProvidersUpdate, type TestLogin } from './providers.ts';
 import { runGuide } from './guide.ts';
 import { ICON_COLOR, ICON_MAX_BYTES, ICON_NAME, ICON_TYPES, isIconFile, UPLOADED_ICON, type IconLibrary } from './icons.ts';
 import { TubError } from './errors.ts';
@@ -3980,6 +3980,30 @@ export class TubStore {
       }
       return { claimed: false, claimUrl: auth.claimUrl };
     });
+  }
+
+  /**
+   * A link that signs a browser in to the tub as a test user, for an agent
+   * to check sign-in and the signed-in pages itself. Only tubs that sign in
+   * with the shebang account (sherlock), once they have an https address.
+   */
+  async testLogin(name: string, o: { start?: string; fresh?: boolean } = {}): Promise<TestLogin> {
+    const state = await this.known(name);
+    const rec = state.tubs[name];
+    const meta = await readMeta(this.tubDir(name)).catch(() => undefined);
+    if (!rec.auth || !meta?.auth) throw new TubError(409, `${name} has no sign-in: tub.yaml has no auth`);
+    if (rec.auth.provider !== 'sherlock') {
+      throw new TubError(409, `${name} signs users in with ${rec.auth.provider === 'custom' ? 'its own accounts: make one in the app' : rec.auth.provider}; test users are for the shebang account (auth: shebang)`);
+    }
+    const host = hostnamesOf(rec)[0];
+    if (!host) throw new TubError(409, `${name} has no https address yet, and the shebang account only signs in there: shebang-tubs domain ${name}`);
+    const env = await readText(path.join(this.tubDir(name), '.env'));
+    const id = /^SHEBANG_AUTH_CLIENT_ID=(.*)$/m.exec(env)?.[1]?.trim();
+    const secret = /^SHEBANG_AUTH_CLIENT_SECRET=(.*)$/m.exec(env)?.[1]?.trim();
+    if (!id || !secret) throw new TubError(409, `${name} has no shebang account credentials yet: deploy it again`);
+    const path_ = o.start ?? meta.auth.login ?? '/';
+    if (!/^\/[A-Za-z0-9._~!$&'()*+,;=:@%\/?#-]*$/.test(path_) || path_.startsWith('//')) throw new TubError(400, 'start must be a path on the tub, starting with /');
+    return this.providers().sherlockTestLogin({ id, secret }, `https://${host}${path_}`, { fresh: o.fresh });
   }
 
   private providers(): Providers {
