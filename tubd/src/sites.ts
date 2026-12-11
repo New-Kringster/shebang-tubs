@@ -6,9 +6,10 @@
 // cache headers, keeps KV on disk, reads secrets from .env and refuses
 // connections to private networks.
 //
-// A site with functions runs in a small workerd of its own (about 70 MB): in a
+// A site with functions runs in a small workerd of its own (12-14 MiB): in a
 // shared process one stuck function would freeze every other site, as
-// open-source workerd has no CPU limits. It needs no build: the image is
+// open-source workerd has no CPU limits. Files-only sites share one workerd
+// (src/shared-sites.ts). It needs no build: the image is
 // workerd on a small Debian, built here once per workerd version from the
 // binaries in tubd's own image (/opt/sites, see the Dockerfile).
 import { existsSync } from 'node:fs';
@@ -72,14 +73,19 @@ export function parseJsonc(text: string): unknown {
   return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'));
 }
 
+/** What a site answers for a path it has no file for (Cloudflare's assets.not_found_handling). */
+export const NOT_FOUND = ['none', '404-page', 'single-page-application'] as const;
+export type NotFound = (typeof NOT_FOUND)[number];
+
 interface Wrangler {
   main?: string;
-  assets?: { directory?: string };
+  compatibility_date?: unknown;
+  assets?: { directory?: string; not_found_handling?: string };
   kv_namespaces?: unknown[];
 }
 
 /** What tubd needs to know of a site, checked: a 422 that says what to fix. */
-export async function readSite(dir: string): Promise<{ file: string; functions: boolean; kv: boolean; assets?: string }> {
+export async function readSite(dir: string): Promise<{ file: string; functions: boolean; kv: boolean; assets?: string; notFound: NotFound }> {
   const file = wranglerFile(dir);
   if (!file) throw new TubError(422, 'a site needs a wrangler.json');
   let w: Wrangler;
@@ -98,13 +104,19 @@ export async function readSite(dir: string): Promise<{ file: string; functions: 
   if (w.main !== undefined) {
     if (typeof w.main !== 'string') throw new TubError(422, `${file}: main must be the path of the functions' entry file`);
     inside(w.main, 'main');
+    // workerd won't start functions without one (it would restart over and over).
+    if (typeof w.compatibility_date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(w.compatibility_date)) {
+      throw new TubError(422, `${file}: functions need "compatibility_date": "YYYY-MM-DD" (today's date is fine), the Workers API version they are written for`);
+    }
   }
   const assets = w.assets?.directory !== undefined ? inside(String(w.assets.directory), 'assets.directory') : undefined;
   if (assets && PRIVATE_DIRS.some((d) => assets === d || assets.startsWith(`${d}/`))) {
     throw new TubError(422, `${file}: assets.directory ${assets} holds the tub's data, which is never served: put the files in public/`);
   }
   if (w.main === undefined && assets === undefined) throw new TubError(422, `${file} needs main (functions), assets.directory (files), or both`);
-  return { file, functions: w.main !== undefined, kv: Array.isArray(w.kv_namespaces) && w.kv_namespaces.length > 0, ...(assets ? { assets } : {}) };
+  const nf = w.assets?.not_found_handling ?? 'none';
+  if (!(NOT_FOUND as readonly string[]).includes(nf)) throw new TubError(422, `${file}: assets.not_found_handling must be one of ${NOT_FOUND.join(', ')}`);
+  return { file, functions: w.main !== undefined, kv: Array.isArray(w.kv_namespaces) && w.kv_namespaces.length > 0, ...(assets ? { assets } : {}), notFound: nf as NotFound };
 }
 
 /**
@@ -165,12 +177,18 @@ export function siteImagesIn(composeText: string): string[] {
 export async function ensureSiteImages(composeFile: string, binDir: string | undefined, tub: string): Promise<void> {
   const wanted = siteImagesIn(await readFile(composeFile, 'utf8').catch(() => ''));
   for (const image of wanted) {
-    const have = await run('docker', ['image', 'inspect', '--format', '{{.Id}}', image]).then(() => true, () => false);
-    if (have) continue;
-    if (image !== SITES_IMAGE) throw new TubError(409, `${tub} runs on ${image}, which this tubd no longer has: deploy it again to move it to ${SITES_IMAGE}`);
-    if (!binDir || !existsSync(path.join(binDir, 'workerd'))) throw new TubError(501, 'this tubd has no site runtime (workerd): it runs in tubd\'s Docker image');
-    await run('docker', ['build', '-q', '-t', image, '-f', '-', binDir], { input: DOCKERFILE });
+    if (image === SITES_IMAGE) await ensureSitesImage(binDir);
+    else if (!(await hasImage(image))) throw new TubError(409, `${tub} runs on ${image}, which this tubd no longer has: deploy it again to move it to ${SITES_IMAGE}`);
   }
+}
+
+const hasImage = (image: string) => run('docker', ['image', 'inspect', '--format', '{{.Id}}', image]).then(() => true, () => false);
+
+/** Builds this tubd's sites image from `binDir` if Docker doesn't have it yet. */
+export async function ensureSitesImage(binDir: string | undefined): Promise<void> {
+  if (await hasImage(SITES_IMAGE)) return;
+  if (!binDir || !existsSync(path.join(binDir, 'workerd'))) throw new TubError(501, 'this tubd has no site runtime (workerd): it runs in tubd\'s Docker image');
+  await run('docker', ['build', '-q', '-t', SITES_IMAGE, '-f', '-', binDir], { input: DOCKERFILE });
 }
 
 /** tub.yaml for a site: the folder's own, if any, with the public service set to workerd. */
@@ -188,7 +206,7 @@ export async function siteMeta(dir: string, name: string, kv: boolean): Promise<
 export async function writeSiteFiles(dir: string, name: string): Promise<{ wrote: string[]; notes: string[] }> {
   const site = await readSite(dir);
   const notes = [
-    site.functions ? `It has functions (main in ${site.file}): workerd of its own, no build` : `Files only (no main in ${site.file}): no build`,
+    site.functions ? `It has functions (main in ${site.file}): workerd of its own, no build` : `Files only (no main in ${site.file}): served by the shared sites process, no build`,
     ...(site.kv ? [`KV is kept in ${SITE_STATE}/`] : []),
   ];
   const head = [

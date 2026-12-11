@@ -1,7 +1,7 @@
 // TubStore: every operation tubd performs on tubs. One operation at a time,
 // so ports and folders never race.
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parse, parseDocument } from 'yaml';
@@ -40,6 +40,7 @@ import { cronMatches, nextRun, parseCron, TaskRuns, type TaskDecl, type TaskRun 
 import { checkPreviewSettings, overlayEnv, previewLabel, previewName, wanted, type PreviewInput, type PreviewOf, type PreviewSettings } from './previews.ts';
 import { applyPack, usesFrontend, type BuildChoice } from './buildpacks.ts';
 import { ensureSiteImages, protectSiteFiles, siteImagesIn } from './sites.ts';
+import { runsShared, SharedSites, SiteCompose, SITE_COMPOSE_MARK } from './shared-sites.ts';
 import { Builders } from './builder.ts';
 import type { Templates } from './templates.ts';
 import type { Alerts } from './alerts.ts';
@@ -60,6 +61,8 @@ export interface StoreConfig {
   dir: string;
   /** workerd and esbuild for sites (src/sites.ts): /opt/sites in tubd's image. */
   sitesBin?: string;
+  /** Tests: a stand-in for the shared sites process. */
+  sharedSites?: SharedSites;
   /** The app templates catalogue. */
   templates?: Templates;
   /** Off-site copies of snapshots, to S3-compatible storage. */
@@ -487,6 +490,8 @@ export class TubStore {
   readonly tubsDir: string;
   readonly stateDir: string;
   private readonly cfg: StoreConfig;
+  /** Files-only sites, served together by one workerd (src/shared-sites.ts). */
+  readonly sites: SharedSites;
   private readonly state: StateFile;
   private queue: Promise<unknown> = Promise.resolve();
   private readonly activity = new Map<string, string>();
@@ -531,6 +536,7 @@ export class TubStore {
     this.taskRuns = new TaskRuns(this.stateDir);
     this.builders = cfg.builders ?? new Builders(`${PROJECT_PREFIX}builder`);
     this.organizer = new Organizer(this.stateDir);
+    this.sites = cfg.sharedSites ?? new SharedSites({ stateDir: this.stateDir, binDir: cfg.sitesBin, container: () => `tubd-${cfg.edge?.instanceId || 'local'}-sites` });
     if (cfg.disks) this.snapshots.removeSubvolume = (dir) => cfg.disks!.deleteSnapshot(dir);
   }
 
@@ -620,7 +626,7 @@ export class TubStore {
   /** The latest deployment.yaml of each tub, for its TUB_* variables. */
   private readonly deployments = new Map<string, Deployment>();
 
-  private compose(name: string, dir: string, rec: Pick<TubRecord, 'port' | 'ports' | 'domain' | 'addresses'> & Partial<Pick<TubRecord, 'external'>> | undefined, extra: Record<string, string> = {}): TubCompose {
+  private compose(name: string, dir: string, rec: Pick<TubRecord, 'port' | 'ports' | 'domain' | 'addresses'> & Partial<Pick<TubRecord, 'external' | 'mesh'>> | undefined, extra: Record<string, string> = {}): TubCompose {
     const d = this.deployments.get(name);
     const env: Record<string, string> = { ...(d ? deploymentEnv(d) : {}), ...extra };
     const url = this.publicUrl(rec);
@@ -636,7 +642,25 @@ export class TubStore {
       env[`TUB_PUBLIC_URL_${envName(svc)}`] = host ? `https://${host}` : this.url(port)!;
       env[`TUB_PUBLIC_HOST_${envName(svc)}`] = host ?? `${this.cfg.hostAddress}:${port}`;
     }
-    return new TubCompose(name, dir, this.overrideFile(name), env, { beforeUp: () => ensureSiteImages(path.join(dir, 'compose.yaml'), this.cfg.sitesBin, name) });
+    const file = path.join(dir, 'compose.yaml');
+    const opts = { beforeUp: () => ensureSiteImages(file, this.cfg.sitesBin, name) };
+    // The site pack's own compose file: a files-only site runs in the shared workerd instead.
+    let text = '';
+    try {
+      text = readFileSync(file, 'utf8');
+    } catch {
+      // No compose file yet (a tub being made): plain compose.
+    }
+    if (text.startsWith(SITE_COMPOSE_MARK) || this.sites.has(name)) {
+      return new SiteCompose({ name, dir, port: rec?.port, own: !!rec?.mesh || !text.startsWith(SITE_COMPOSE_MARK), shared: this.sites }, name, dir, this.overrideFile(name), env, opts);
+    }
+    return new TubCompose(name, dir, this.overrideFile(name), env, opts);
+  }
+
+  /** Starts the shared sites process if any files-only site should be open; forgets sites whose tubs are gone. */
+  async startSites(): Promise<void> {
+    const state = await this.state.read();
+    await this.sites.init((name) => name in state.tubs);
   }
 
   /** Host and container port of each public service. */
@@ -905,6 +929,7 @@ export class TubStore {
         const target = this.meshTarget();
         const main = meta.public?.service;
         if (!main) throw new TubError(400, 'this tub has no public service (public in tub.yaml) to put on the mesh');
+        if (await runsShared(dir)) throw new TubError(409, `${name} is a files-only site, served by the shared sites process: it doesn't go on the mesh`);
         if ((await serviceNetworks(dir, main)) === 'mode') throw new TubError(409, `${main} sets its own network_mode in compose.yaml, so it can't share a mesh sidecar`);
         // On the other mesh (the instance moved between them): off that one first, under the same name.
         if (rec.mesh) {
@@ -1124,6 +1149,8 @@ export class TubStore {
     const meta = await readMeta(dir).catch(() => undefined);
     const main = meta?.public?.service;
     if (!main) return false;
+    // A files-only site is a port on the shared sites process: nothing for the mesh to reach, and no container for a sidecar.
+    if (await runsShared(dir)) return false;
     return (await serviceNetworks(dir, main).catch(() => 'mode' as const)) !== 'mode';
   }
 
@@ -1595,6 +1622,7 @@ export class TubStore {
   /** The tunnel route of every tub with a public address. */
   private async routes(state: InstanceState): Promise<Route[]> {
     const out: Route[] = [];
+    let sharedRouted = false;
     for (const [tub, rec] of Object.entries(state.tubs)) {
       if (!hostnamesOf(rec).length) continue;
       const meta = await readMeta(this.tubDir(tub)).catch(() => undefined);
@@ -1605,8 +1633,16 @@ export class TubStore {
         const p = meta.publics.find((x) => x.service === a.service);
         if (!p) continue; // the service stopped being public; deploy refuses that while it has addresses
         const hostPort = a.service === main ? rec.port : rec.ports?.[a.service];
-        out.push({ tub, hostname: a.host, port: p.port, ...(hostPort ? { hostPort } : {}), ...(a.service === main ? {} : { service: `http://${serviceAlias(tub, a.service, main)}:${p.port}` }) });
+        // A files-only site is a port on the shared sites process, which joins the edge network for it.
+        const shared = a.service === main ? this.sites.service(tub) : undefined;
+        if (shared) sharedRouted = true;
+        out.push({ tub, hostname: a.host, port: p.port, ...(hostPort ? { hostPort } : {}), ...(shared ? { service: shared } : a.service === main ? {} : { service: `http://${serviceAlias(tub, a.service, main)}:${p.port}` }) });
       }
+    }
+    // The shared sites' twin on the edge network runs while one of them has an address there.
+    if (this.cfg.edge) {
+      const net = this.cfg.edge.network;
+      await (sharedRouted ? this.sites.attach(net) : this.sites.detach(net)).catch((e: Error) => console.error(`shared sites: edge network: ${e.message}`));
     }
     return out;
   }
@@ -4389,8 +4425,10 @@ export class TubStore {
           console.error(`could not take tub ${name} off the edge network: ${(err as Error).message}`);
         }
       }
-      if (!edge.enabled) await edge.removeNetwork();
-      else if (movesDashboard && edge.dashboardHost) {
+      if (!edge.enabled) {
+        await this.sites.detach(edge.network);
+        await edge.removeNetwork();
+      } else if (movesDashboard && edge.dashboardHost) {
         await edge.publishDashboard().catch((e: Error) => console.error(`dashboard not published: ${e.message}`));
         await edge.setRoutes(await this.routes(await this.state.read())).catch(() => undefined);
       }

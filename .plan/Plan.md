@@ -112,7 +112,7 @@ Decided (with the spike's numbers, scratchpad `wd/`):
   private network refused by default.
 - **Hybrid**: files-only sites share one process (they cannot get stuck; a
   few MB each, and no Docker network each, which ran out on testtub once);
-  a site with functions gets a small workerd of its own (~70 MB), because
+  a site with functions gets a small workerd of its own (12-14 MiB measured), because
   in one process a function stuck for 8 s froze another site for 7.5 s
   (open-source workerd has no CPU limits) and any functions change restarts
   the process. Neither builds an image.
@@ -120,9 +120,11 @@ Decided (with the spike's numbers, scratchpad `wd/`):
   inside the tub folder, so snapshots and export carry it.
 
 Phases: (1) sites with functions: a `site` pack, own container from the
-bundled workerd, no build; (2) files-only sites in the shared process;
+bundled workerd, no build (done, 0.43); (2) files-only sites in the shared
+process (done, 0.44.3: one workerd on the host network plus a twin on the
+edge network, reloading in place with `--watch`; see docs/design.md);
 (3) `shebang-tubs dev <folder>` runs a site locally with the same runtime
-(the no-SSH way of working), the `sites` guide topic and starters.
+(the no-SSH way of working) and starters.
 
 ## Shared volumes: the shape (spike, 2026-12-10)
 

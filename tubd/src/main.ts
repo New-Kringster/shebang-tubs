@@ -146,6 +146,8 @@ const onboarding = new Onboarding(store.stateDir);
 await onboarding.init();
 await consent.init(onboarding.done);
 await edge.init();
+// After the edge: the shared sites container is named after the instance id.
+await store.startSites().catch((e: Error) => console.error(`shared sites: ${e.message}`));
 await providers.init();
 const auth = new Auth(store.stateDir);
 const started = await auth.init();

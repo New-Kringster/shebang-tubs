@@ -27,10 +27,21 @@ wrangler.json
 Better, put the files in a subfolder (`"directory": "public"`). With `"."`,
 tubs adds an `.assetsignore` so `.env`, `data/` and its own files are never
 served. Your function code is served too then (secrets never are: they are
-in `.env`); list anything else private in `.assetsignore`. Every file is served with its type, an
-ETag and cache headers. As on Cloudflare, a page answers at its name without
-`.html` (`/embed/card.html` redirects to `/embed/card`), so link to that. Each
-tub keeps its own files; don't link to another tub's.
+in `.env`); list anything else private in `.assetsignore`. Every file is
+served with its type, an ETag and cache headers, and ranges for video. As on
+Cloudflare, a page answers at its name without `.html` (`/embed/card.html`
+redirects to `/embed/card`), so link to that. Each tub keeps its own files;
+don't link to another tub's.
+
+For a path with no file, set `assets.not_found_handling`: `"404-page"`
+serves the nearest `404.html`, `"single-page-application"` serves
+`index.html` (an app that routes in the browser). Files whose names start
+with a dot aren't served, except under `.well-known/`.
+
+A files-only site shares one small workerd with the instance's other
+files-only sites (about 10 MB for twenty), so it costs almost nothing. A
+deploy copies its files there, less anything ignored, and the new version
+answers at once.
 
 ## With functions
 
@@ -73,8 +84,8 @@ export default {
 - **No file system, no long jobs**: a function answers a request. Something
   that must run all the time, or on a schedule, is a compose app.
 
-A site with functions runs in a small workerd of its own, so a slow function
-holds up only its own site.
+A site with functions runs in a small workerd of its own (12-14 MB), so a
+slow function holds up only its own site.
 
 ## Deploying
 
@@ -84,5 +95,6 @@ a `tub.yaml` you bring: icon, init, needs). Then everything else works the
 same: `domain` puts it online, and history, revert, logs, snapshots and
 export work as for any tub.
 
-`shebang-tubs logs <tub>` shows workerd's errors: an exception in a
-function, or a `wrangler.json` it can't read.
+`shebang-tubs logs <tub>` shows workerd's errors for a site with functions:
+an exception in a function, or a `wrangler.json` it can't read. A files-only
+site has no log of its own.

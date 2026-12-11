@@ -681,9 +681,51 @@ its own tub.yaml.
 - **Why a container per site with functions**: in one workerd process a
   function busy for 8 s held another site for 7.5 s (open-source workerd
   has no CPU limits), and any change restarts the process. Measured cost:
-  12 MiB per site container. Files-only sites are to share one process
-  later, mostly to spare Docker networks (each compose project takes one,
-  and the address pools ran out on testtub once).
+  12 MiB per site container.
+
+### Files-only sites share one workerd (0.44)
+
+Braven, 2026-12-11: "it won't be really efficient to have one process for
+each file". A site with no `main` (src/shared-sites.ts) runs in one workerd
+for the whole instance, with a port per site: the tub's own host port.
+
+- **Two containers, one configuration.** `tubd-<id>-sites` runs on the
+  host's network and listens on the host ports itself; `tubd-<id>-sites-edge`
+  runs on the edge network, where tunnels and Caddy reach a site at
+  `http://tubd-<id>-sites-edge:<port>` (the route's `service`), only while
+  an edge network exists. Proxies that reach tubs through host ports find the
+  site where they always did. Both run `workerd serve --watch` on
+  `.tubd/sites/config.capnp`: adding, removing, stopping or starting a site
+  rewrites it and workerd reloads in place.
+- **Why not one container with published ports**: Docker can't add a port
+  to a running container, so each change meant a new container, and
+  docker-proxy's setup and teardown grow with the ports: 1.8 s offline for
+  every shared site at 23 ports, about 4 s at 60. With `--watch` a new site
+  cost the others one failed request in 335 (a 22 ms reload).
+- **The container never sees a tub folder.** A deploy copies the site's
+  files into `.tubd/sites/www/<tub>/` (hard links when the file is readable
+  by anyone, a 0644 copy otherwise, as workerd runs without
+  CAP_DAC_OVERRIDE), less `.assetsignore`, NEVER_SERVED for `"."`, symbolic
+  links and special files, then swaps the folder in with two renames. The
+  files service is rooted at `www/`, so a new version answers without a
+  reload. Secrets and data are not even mounted.
+- **One worker of tubd's** serves every site the way Cloudflare's assets do
+  (auto-trailing-slash, `not_found_handling`, types, a size-and-mtime ETag,
+  ranges). Each port injects `x-tubs-site`, which workerd sets over a
+  client's own. It refuses encoded slashes, backslashes and dot segments but
+  `.well-known`, and never sends a folder listing on.
+- **Hidden behind compose.** `SiteCompose` (a TubCompose) is what the store
+  gets for a tub whose compose.yaml the site pack wrote: `up` publishes a
+  files-only version (and downs a container of its own from before) or
+  runs the container for one with functions; `ps`, `stop`, `start`, pause,
+  logs and `down` answer from the shared registry (`.tubd/sites/sites.json`).
+  Files-only sites stay off the mesh: the automatic join skips them and a
+  join by hand is refused, as a sidecar needs a container of its own and
+  their address already reaches everything they have. (testtub, mesh on,
+  first put one in its own container with a sidecar: two containers for a
+  page.)
+- **Measured**: 22 sites in 16 MiB for the process; a site added in under a
+  second.
 
 ### One setup: the connect code and house rules (0.41)
 

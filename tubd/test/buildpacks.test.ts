@@ -49,7 +49,7 @@ describe('build packs', () => {
 
   it('run a site on workerd with no build, hardened, with KV in data/ and its own tub.yaml kept', async () => {
     const d = await folder({
-      'wrangler.jsonc': '{\n  // counter\n  "main": "worker.js", "assets": { "directory": "public" },\n  "kv_namespaces": [{ "binding": "KV", "id": "x" }],\n}\n',
+      'wrangler.jsonc': '{\n  // counter\n  "main": "worker.js", "compatibility_date": "2026-11-01", "assets": { "directory": "public" },\n  "kv_namespaces": [{ "binding": "KV", "id": "x" }],\n}\n',
       'worker.js': 'export default { fetch() { return new Response("hi") } }\n',
       'public/index.html': '<p>hi',
       'tub.yaml': 'name: other\nicon: rocket\n',
@@ -94,6 +94,8 @@ describe('build packs', () => {
     await refused({ 'wrangler.json': '{"main": "missing.js"}' }, /main missing\.js is not in the folder/);
     await refused({ 'wrangler.json': '{"assets": {"directory": "../etc"}}' }, /outside the folder/);
     await refused({ 'wrangler.json': '{"name": "x"}' }, /needs main.*assets\.directory/);
+    await refused({ 'wrangler.json': '{"main": "w.js"}', 'w.js': '' }, /functions need "compatibility_date"/);
+    await refused({ 'wrangler.json': '{"assets": {"directory": ".", "not_found_handling": "nope"}}' }, /not_found_handling must be one of/);
     assert.deepEqual(parseJsonc('{"a": "// not a comment", /* c */ "b": [1,],}'), { a: '// not a comment', b: [1] });
   });
 
