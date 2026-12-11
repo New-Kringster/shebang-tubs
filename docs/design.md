@@ -793,6 +793,14 @@ it, and a change would restyle live apps unseen), and a full token scale
 (spacing, type sizes, shadows), which agents handle well from the topic's
 rules once the colours, type and corners are fixed.
 
+Braven, 2026-12-12, on agents setting it without asking first: "yes,
+including altering the current design based on what the user likes" (0.46.2,
+CLI 0.37.1). The guide, `help design` and the action's description tell an
+agent to change the system whenever the owner says what they like or don't
+about how their apps look, put their words in the notes, and tell them what
+changed, rather than show a proposal and wait. `design set` takes the output
+of `design --json` as it is, so a change is read, edit, set.
+
 ### Starters: `shebang-tubs new` (CLI 0.35)
 
 Three folders in `starters/` that already follow the guide's checklist,

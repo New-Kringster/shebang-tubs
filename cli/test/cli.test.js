@@ -48,10 +48,16 @@ describe('design', () => {
       assert.equal(css.stdout, ':root {\n  --ds-accent: #2c5fd4;\n}\n', 'only the CSS, ready to redirect into a file');
       const json = await run(['design', '--json'], { config: dir });
       assert.equal(JSON.parse(json.stdout).set, true);
+      writeFileSync(file, json.stdout);
+      const again = await run(['design', 'set', file], { config: dir });
+      assert.equal(again.code, 0, again.stderr);
+      assert.deepEqual(JSON.parse(tubd.seen.filter((x) => x.path === '/v1/design' && x.method === 'PUT').at(-1).body.toString()), JSON.parse(json.stdout).design, 'design --json goes back in as it is');
       const cleared = await run(['design', 'clear'], { config: dir });
       assert.equal(cleared.code, 0, cleared.stderr);
       assert.match(cleared.stdout, /None set/);
-      assert.match((await run(['help', 'design'], { config: dir })).stdout, /"accentText": "#ffffff"/);
+      const help = (await run(['help', 'design'], { config: dir })).stdout;
+      assert.match(help, /"accentText": "#ffffff"/);
+      assert.match(help, /says what they like/);
     } finally {
       cleanup();
       await tubd.close();

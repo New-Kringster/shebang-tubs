@@ -138,7 +138,7 @@ export function designCss(d: DesignSystem): string {
 /** The guide's section (ui topic): the system, or a line saying there is none. */
 export function designMarkdown(d: DesignSystem | undefined, cli = 'shebang-tubs'): string {
   if (!d) {
-    return "## The owner's design system\n\nNone set: give each tub a look of its own that suits it, following this topic.";
+    return `## The owner's design system\n\nNone set: give each tub a look of its own that suits it, following this topic. When the owner says how they like their apps to look, set one up from what they said (\`${cli} help design\` shows the file).`;
   }
   const rows = (p: Palette) => COLOR_KEYS.map((k) => `| \`--ds-${kebab(k)}\` | ${p[k]} | ${COLOR_WORDS[k]} |`);
   return [
@@ -153,5 +153,7 @@ export function designMarkdown(d: DesignSystem | undefined, cli = 'shebang-tubs'
     ...rows(d.colors),
     ...(d.mode === 'both' && d.dark ? ['', '| Variable | Dark | For |', '|---|---|---|', ...rows(d.dark)] : []),
     ...(d.notes ? ['', 'In the owner\'s words:', '', ...d.notes.split('\n').map((l) => `> ${l}`)] : []),
+    '',
+    `When the owner says what they like or don't about how their apps look, change the system to match without waiting to be asked: save \`${cli} design --json\`, edit its \`design\` (add their words to the notes) and \`${cli} design set\` the file. Tell them what you changed; tubs pick it up when they are next built.`,
   ].join('\n');
 }

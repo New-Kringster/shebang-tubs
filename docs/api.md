@@ -803,7 +803,7 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 
 ### `PUT /v1/design`
 
-`design.set`: The look every tub's pages share. mode light, dark or both; colors (and dark, with both) each background, surface, text, muted, accent, accentText, danger as #rrggbb; fonts {heading, body, mono?} as family names; fontUrl (https stylesheet) if they load from one; radius in px (0-32); notes in plain text (up to 4000 characters): how it should feel, what to use and avoid.
+`design.set`: The look every tub's pages share. mode light, dark or both; colors (and dark, with both) each background, surface, text, muted, accent, accentText, danger as #rrggbb; fonts {heading, body, mono?} as family names; fontUrl (https stylesheet) if they load from one; radius in px (0-32); notes in plain text (up to 4000 characters): how it should feel, what to use and avoid. It replaces the whole system: to change one part, send design.get's design back with that part changed. Change it whenever the owner says what they like or don't about how their apps look (add their words to notes), and tell them what changed.
 
 - `name` (string, body, optional): what the owner calls it
 - `mode` (string, body, optional): light, dark or both (default light)

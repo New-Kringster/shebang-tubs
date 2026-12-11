@@ -11673,6 +11673,7 @@ function designCard(status) {
     'Ask me how they should look and feel (colours, fonts, light or dark, corners), show me what you have in mind, then save it with',
     '  shebang-tubs design set design.json',
     '(shebang-tubs help design shows the file). From then on the guide gives it to every agent that builds a page here.',
+    'When I later say what I like or don\'t about how an app looks, change the design system to match and tell me what you changed.',
   ].join('\n');
   const none = () => [
     h('p', { class: 'muted' }, 'Without one, each app gets a look that suits it. Have your agent ask you how your apps should look and set it up, or set it here.'),

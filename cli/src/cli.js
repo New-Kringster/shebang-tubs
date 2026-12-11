@@ -518,7 +518,10 @@ const DESIGN_HELP = [
   '    "notes": "Calm and roomy. No gradients. Buttons say what they do."',
   '  }',
   '',
-  'Show the owner what you have in mind before you set it: it changes how every tub built here looks.',
+  'To change the one that is set, save `design --json`, edit its "design" and set the file again: design',
+  'set takes that output as it is. Change it whenever the owner says what they like or do not like about',
+  'how their apps look (put their words in notes), and tell them what you changed: every tub built or',
+  'rebuilt after that follows it.',
 ].join('\n');
 
 /**
@@ -543,6 +546,8 @@ async function design(args, flags) {
     } catch {
       throw usageError(`${file} is not JSON: ${NPX} help design shows the fields.`);
     }
+    // The output of design --json goes back in as it is: its "design" holds the system.
+    if (body && typeof body === 'object' && 'set' in body && body.design && typeof body.design === 'object') body = body.design;
     view = /** @type {any} */ ((await bodyOf(await call(s, 'PUT', '/v1/design', { json: body }))).data);
   } else if (sub === 'clear') {
     view = /** @type {any} */ ((await bodyOf(await call(s, 'DELETE', '/v1/design'))).data);
@@ -1094,7 +1099,7 @@ function envRequest(a, f) {
 const COMMANDS = {
   login: { usage: 'login <instance url> [--connect <code>] [--name n] [--no-wait] [--open]', summary: "Signs in and saves this agent's key: at once with the owner's connect code (from their Connect an agent text), or by asking the owner to approve.", run: login },
   rules: { usage: 'rules', summary: "The owner's house rules: what you may do without asking, and what not to do.", run: rules },
-  design: { usage: 'design [--css] | design set <file.json> | design clear', summary: "The owner's design system, if they set one: colours, fonts and corners for every tub's pages. --css prints it as CSS variables to copy into the tub. set and clear when the owner asks you to set it up.", more: DESIGN_HELP, run: design },
+  design: { usage: 'design [--css] | design set <file.json> | design clear', summary: "The owner's design system, if they set one: colours, fonts and corners for every tub's pages. --css prints it as CSS variables to copy into the tub. set it when the owner asks for one or says what they like; clear when they ask.", more: DESIGN_HELP, run: design },
   logout: { usage: 'logout [url]', summary: 'Revoke the saved key on the instance and forget it.', run: logout },
   status: { usage: 'status', summary: 'Which instance and agent the saved key belongs to; exits 1 if not logged in.', run: status },
   guide: { usage: 'guide [topic]', summary: `How tubs are built, for an agent to read first (markdown); then a topic before working on it: ${GUIDE_TOPICS.join(', ')}. Works offline.`, run: guide },

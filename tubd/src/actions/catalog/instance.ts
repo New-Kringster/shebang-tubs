@@ -107,7 +107,7 @@ export const instanceActions: Action[] = [
     // Set up in Settings or by the owner's agent, when the owner wants one: never part of onboarding.
     id: 'design.set', method: 'PUT', path: '/v1/design', group: 'settings',
     title: 'Set the design system', done: 'Set the design system',
-    doc: `The look every tub's pages share. mode light, dark or both; colors (and dark, with both) each ${COLOR_KEYS.join(', ')} as #rrggbb; fonts {heading, body, mono?} as family names; fontUrl (https stylesheet) if they load from one; radius in px (0-32); notes in plain text (up to ${MAX_NOTES} characters): how it should feel, what to use and avoid.`,
+    doc: `The look every tub's pages share. mode light, dark or both; colors (and dark, with both) each ${COLOR_KEYS.join(', ')} as #rrggbb; fonts {heading, body, mono?} as family names; fontUrl (https stylesheet) if they load from one; radius in px (0-32); notes in plain text (up to ${MAX_NOTES} characters): how it should feel, what to use and avoid. It replaces the whole system: to change one part, send design.get's design back with that part changed. Change it whenever the owner says what they like or don't about how their apps look (add their words to notes), and tell them what changed.`,
     input: {
       name: s.opt(s.str('what the owner calls it')),
       mode: s.opt(s.str('light, dark or both (default light)')),

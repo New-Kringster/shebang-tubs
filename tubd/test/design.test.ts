@@ -73,6 +73,8 @@ describe('design system', () => {
     assert.match(md, /\| `--ds-accent` \| #2c5fd4 \| buttons, links and focus \|/);
     assert.match(md, /\| Variable \| Dark \| For \|/);
     assert.match(md, /> Calm\.\n> No gradients\./);
+    assert.match(md, /says what they like or don't .* without waiting to be asked: save `npx -y x design --json`/, 'agents change it to what the owner likes');
+    assert.match(designMarkdown(undefined, 'npx -y x'), /When the owner says how they like their apps to look, set one up .*`npx -y x help design`/);
     const ui = agentGuide({ url: 'https://tubs.example.com', version: '0.46.0', design: readDesign({ colors, fonts: { heading: 'Archivo', body: 'Archivo' } }, now) }, 'ui');
     assert.ok(ui.includes("## The owner's design system"), 'the ui topic carries it');
     assert.ok(!ui.includes('{{'), 'every placeholder is filled');
