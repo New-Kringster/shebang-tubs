@@ -20,6 +20,8 @@ The owner judges a tub by how its pages feel. The short version:
 - With the shebang account, the account page is part of the app's own
   settings, not a page apart (see the `accounts` topic).
 
+{{design}}
+
 The rest of this file is the long version, with the reasons. The tubd
 dashboard follows it too: `tubd/web/app.js` has the helpers it describes
 (`pending`, `skel`, `settle`, `startStop`, `move`).

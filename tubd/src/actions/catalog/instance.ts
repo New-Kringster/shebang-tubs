@@ -5,6 +5,8 @@ import { DEFAULT_GRANT, GRANTABLE, GROUP_WORDS, readGrant, type AccessMode } fro
 import { agentGuide, GUIDE_TOPICS, isGuideTopic } from '../../agent-guide.ts';
 import { cliPackage } from '../../cli-package.ts';
 import { DEFAULT_RULES, HOUSE_RULES, MAX_OWN_RULES, readRules, ruleTexts } from '../../house-rules.ts';
+import { cliCommand } from '../../cli-package.ts';
+import { COLOR_KEYS, designCss, designMarkdown, MAX_NOTES, readDesign, type DesignSystem } from '../../design.ts';
 import { suggestName } from '../../names.ts';
 import { shebangOriginAllowed } from '../../owner-shebang.ts';
 import { SERVICES_CALLBACK } from '../../shebang-services.ts';
@@ -57,7 +59,7 @@ export const instanceActions: Action[] = [
     id: 'guide.get', method: 'GET', path: '/v1/guide', group: 'read',
     title: 'Read the guide', doc: 'How to build tubs and use this instance, for agents (Markdown). Read it first.',
     input: {},
-    run: (_i, c, d) => ({ reply: 'markdown', text: agentGuide({ url: guideBase(c, d), version: d.instance.version, rules: d.settings?.rules }) }),
+    run: (_i, c, d) => ({ reply: 'markdown', text: agentGuide({ url: guideBase(c, d), version: d.instance.version, rules: d.settings?.rules, design: d.settings?.design }) }),
   }),
   action({
     id: 'guide.topic', method: 'GET', path: '/v1/guide/:topic', group: 'read',
@@ -65,7 +67,7 @@ export const instanceActions: Action[] = [
     input: { topic: s.str('the topic') },
     run: (i, c, d) => {
       if (!isGuideTopic(i.topic)) throw new TubError(404, `no guide topic ${i.topic}; the topics are ${GUIDE_TOPICS.join(', ')}`);
-      return { reply: 'markdown', text: agentGuide({ url: guideBase(c, d), version: d.instance.version, rules: d.settings?.rules }, i.topic) };
+      return { reply: 'markdown', text: agentGuide({ url: guideBase(c, d), version: d.instance.version, rules: d.settings?.rules, design: d.settings?.design }, i.topic) };
     },
   }),
   action({
@@ -93,6 +95,50 @@ export const instanceActions: Action[] = [
       }
       await set.call(d.settings, r);
       return { rules: ruleTexts(r), on: r.on, own: r.own, chosen: true, common: HOUSE_RULES };
+    },
+  }),
+  action({
+    id: 'design.get', method: 'GET', path: '/v1/design', group: 'read',
+    title: 'Read the design system', doc: "The owner's design system, if they set one: {set, design?, css?, markdown?}. css is ready to copy into a tub as design.css; the guide's ui topic carries it too.",
+    input: {},
+    run: (_i, c, d) => designView(d.settings?.design, cliCommand(guideBase(c, d))),
+  }),
+  action({
+    // Set up in Settings or by the owner's agent, when the owner wants one: never part of onboarding.
+    id: 'design.set', method: 'PUT', path: '/v1/design', group: 'settings',
+    title: 'Set the design system', done: 'Set the design system',
+    doc: `The look every tub's pages share. mode light, dark or both; colors (and dark, with both) each ${COLOR_KEYS.join(', ')} as #rrggbb; fonts {heading, body, mono?} as family names; fontUrl (https stylesheet) if they load from one; radius in px (0-32); notes in plain text (up to ${MAX_NOTES} characters): how it should feel, what to use and avoid.`,
+    input: {
+      name: s.opt(s.str('what the owner calls it')),
+      mode: s.opt(s.str('light, dark or both (default light)')),
+      colors: s.any('the colours: ' + COLOR_KEYS.join(', ') + ', each #rrggbb'),
+      dark: s.opt(s.any('the dark colours, with mode both')),
+      fonts: s.any('{heading, body, mono?}: font family names'),
+      fontUrl: s.opt(s.str('an https stylesheet the fonts load from')),
+      radius: s.opt(s.num('corner radius in px, 0-32 (default 8)')),
+      notes: s.opt(s.str('how it should feel, in plain text')),
+    },
+    run: async (i, c, d) => {
+      const set = need(d.settings?.setDesign, 'the design system is not set up on this instance');
+      let ds: DesignSystem;
+      try {
+        ds = readDesign(i);
+      } catch (err) {
+        throw new TubError(400, (err as Error).message);
+      }
+      await set.call(d.settings, ds);
+      return designView(ds, cliCommand(guideBase(c, d)));
+    },
+  }),
+  action({
+    id: 'design.clear', method: 'DELETE', path: '/v1/design', group: 'settings',
+    title: 'Remove the design system', done: 'Removed the design system',
+    doc: 'Removes the design system: each tub gets a look of its own again. Tubs keep the design.css they were given.',
+    input: {},
+    run: async (_i, c, d) => {
+      const set = need(d.settings?.setDesign, 'the design system is not set up on this instance');
+      await set.call(d.settings, undefined);
+      return designView(undefined, cliCommand(guideBase(c, d)));
     },
   }),
   action({
@@ -1017,4 +1063,9 @@ function alertsOf(d: D): NonNullable<D['alerts']> {
 function guideBase(c: C, d: D): string {
   const dash = dashOf(d);
   return dash.host && dash.state === 'reserved' ? `https://${dash.host}` : `${c.https ? 'https' : 'http'}://${c.host || 'localhost'}`;
+}
+
+/** The design system as the API gives it: what was set, the CSS to copy, and the guide's words. */
+function designView(ds: DesignSystem | undefined, cli: string) {
+  return ds ? { set: true, design: ds, css: designCss(ds), markdown: designMarkdown(ds, cli) } : { set: false, markdown: designMarkdown(undefined, cli) };
 }

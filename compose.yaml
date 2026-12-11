@@ -18,7 +18,7 @@ services:
         starters: starters
         # The mesh hub, its agent and the shebang-mesh client, kept at the top level (shebang services uses it too).
         mesh: mesh
-    image: shebang-tubs/tubd:0.45.2
+    image: shebang-tubs/tubd:0.46.1
     restart: unless-stopped
     environment:
       TUBD_DIR: ${TUBD_DIR:?set TUBD_DIR to an absolute path, for example TUBD_DIR=$HOME/tubs}

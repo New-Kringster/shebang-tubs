@@ -770,6 +770,29 @@ it as it is to `PUT /v1/tubs/<name>` (the dashboard's import) for a new
 name only, and `deploy` of a new tub notes that `data/` and `restore/` stay
 behind.
 
+### The owner's design system (0.46)
+
+Braven, 2026-12-11: "A design system is an option in Settings the owner
+sets up with their agent when they want; never part of onboarding." It is
+modelled on the house rules: kept in `instance.json` (src/design.ts reads and
+checks it), `design.get` for every agent, `design.set` and `design.clear` in
+the `settings` group, which the default grant has, so the owner can ask their
+agent to set it up. What it holds is small on purpose: light, dark or both,
+seven colours per scheme (page, surface, text, muted, accent, text on the
+accent, danger), heading, body and code fonts with an optional https font
+stylesheet, a corner radius and the owner's own words. The guide's `ui` topic
+carries it in place of `{{design}}` (or says there is none), and
+`shebang-tubs design --css` prints it as `--ds-*` CSS variables for the tub
+to copy: a tub keeps its own files, so a tub moved to another instance or
+exported still looks the same, and changing the system changes tubs only as
+agents rebuild them. Settings > Design system offers a prompt for the owner's
+agent or an editor with a live preview in the system's own colours (the
+dashboard loads no outside fonts, so a font shows when the device has it).
+Rejected: serving a shared stylesheet from the instance (ties every tub to
+it, and a change would restyle live apps unseen), and a full token scale
+(spacing, type sizes, shadows), which agents handle well from the topic's
+rules once the colours, type and corners are fixed.
+
 ### Starters: `shebang-tubs new` (CLI 0.35)
 
 Three folders in `starters/` that already follow the guide's checklist,

@@ -137,6 +137,14 @@ tubs at upgrade, one at a time; networks left show in instance info with a
 `networks.low` alert (0.45). And `import <zip>` in the CLI, with deploy noting
 that data stays behind, since deploys stay code only (CLI 0.36).
 
+### Design system in Settings (Braven, 2026-12-11)
+
+"A design system is an option in Settings the owner sets up with their agent
+when they want; never part of onboarding." Done in 0.46 (CLI 0.37): colours
+for light, dark or both, fonts, corners and the owner's notes; agents read it
+in the guide's `ui` topic and copy it with `design --css`; the owner sets it
+in Settings or asks their agent (`design set`). See docs/design.md.
+
 ## Shared volumes: the shape (spike, 2026-12-10)
 
 A tub reaches the mesh only through its sidecar (the main service shares its

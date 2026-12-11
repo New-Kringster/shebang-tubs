@@ -20,6 +20,45 @@ function saveLogin(config, url, key = KEY) {
   );
 }
 
+describe('design', () => {
+  test('reads, sets from a file, prints the CSS, and clears the design system', async () => {
+    const tubd = await fakeTubd();
+    const { dir, cleanup } = tempConfig();
+    try {
+      saveLogin(dir, tubd.url);
+      const none = await run(['design'], { config: dir });
+      assert.equal(none.code, 0, none.stderr);
+      assert.match(none.stdout, /None set/);
+      const noCss = await run(['design', '--css'], { config: dir });
+      assert.equal(noCss.code, 1);
+      assert.match(noCss.stderr, /set no design system/);
+      const file = path.join(dir, 'design.json');
+      writeFileSync(file, 'not json');
+      const bad = await run(['design', 'set', file], { config: dir });
+      assert.equal(bad.code, 2);
+      assert.match(bad.stderr, /is not JSON: .* help design shows the fields/);
+      const body = { mode: 'light', colors: { accent: '#2c5fd4' }, fonts: { heading: 'Archivo', body: 'Archivo' } };
+      writeFileSync(file, JSON.stringify(body));
+      const set = await run(['design', 'set', file], { config: dir });
+      assert.equal(set.code, 0, set.stderr);
+      assert.deepEqual(JSON.parse(tubd.seen.find((x) => x.path === '/v1/design' && x.method === 'PUT').body.toString()), body);
+      assert.match(set.stdout, /The owner chose this look/);
+      const css = await run(['design', '--css'], { config: dir });
+      assert.equal(css.code, 0, css.stderr);
+      assert.equal(css.stdout, ':root {\n  --ds-accent: #2c5fd4;\n}\n', 'only the CSS, ready to redirect into a file');
+      const json = await run(['design', '--json'], { config: dir });
+      assert.equal(JSON.parse(json.stdout).set, true);
+      const cleared = await run(['design', 'clear'], { config: dir });
+      assert.equal(cleared.code, 0, cleared.stderr);
+      assert.match(cleared.stdout, /None set/);
+      assert.match((await run(['help', 'design'], { config: dir })).stdout, /"accentText": "#ffffff"/);
+    } finally {
+      cleanup();
+      await tubd.close();
+    }
+  });
+});
+
 describe('login', () => {
   test('test-login prints a sign-in link for a test user and how to open it', async () => {
     const tubd = await fakeTubd();

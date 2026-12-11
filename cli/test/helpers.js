@@ -24,6 +24,8 @@ export async function fakeTubd(opts = {}) {
   /** @type {Seen[]} */
   const seen = [];
   const keys = new Set(opts.keys ?? [KEY]);
+  /** @type {{ set: boolean, design: unknown, css: string, markdown: string } | undefined} */
+  let design;
   const tokenReplies = [...(opts.tokenReplies ?? [[200, null]])];
   const server = createServer(async (req, res) => {
     const chunks = [];
@@ -68,6 +70,14 @@ export async function fakeTubd(opts = {}) {
     if (s.path === '/v1/agents/self' && s.method === 'DELETE') {
       keys.delete(bearer);
       return send(200, { revoked: true });
+    }
+    if (s.path === '/v1/design') {
+      if (s.method === 'PUT') {
+        const d = JSON.parse(s.body.toString() || '{}');
+        if (!d.colors) return send(400, { error: 'bad_request', message: 'colors is an object of colours' });
+        design = { set: true, design: d, css: `:root {\n  --ds-accent: ${d.colors.accent};\n}\n`, markdown: "## The owner's design system\n\nThe owner chose this look." };
+      } else if (s.method === 'DELETE') design = undefined;
+      return send(200, design ?? { set: false, markdown: "## The owner's design system\n\nNone set." });
     }
     if (s.path === '/v1/rules') return send(200, { rules: ['Never spend money or sign me up for anything.', 'Use Postgres.'] });
     if (s.path === '/v1/guide') return send(200, '# How tubs work\n\nRead this first.\n', 'text/markdown; charset=utf-8');

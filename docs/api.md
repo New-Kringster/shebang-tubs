@@ -31,6 +31,10 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 `rules.get`: The owner's house rules for agents: {rules: [text], on: [id], own: [text], chosen, common: [{id, text, on}]}. The guide starts with them.
 
+### `GET /v1/design`
+
+`design.get`: The owner's design system, if they set one: {set, design?, css?, markdown?}. css is ready to copy into a tub as design.css; the guide's ui topic carries it too.
+
 ### `GET /v1/activity`
 
 `activity.list`: Receipts: every change, by the owner or an agent, newest first.
@@ -796,6 +800,23 @@ GitHub, build packs, pull-request previews.
 ## Instance settings and integrations (`settings`)
 
 Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API key.
+
+### `PUT /v1/design`
+
+`design.set`: The look every tub's pages share. mode light, dark or both; colors (and dark, with both) each background, surface, text, muted, accent, accentText, danger as #rrggbb; fonts {heading, body, mono?} as family names; fontUrl (https stylesheet) if they load from one; radius in px (0-32); notes in plain text (up to 4000 characters): how it should feel, what to use and avoid.
+
+- `name` (string, body, optional): what the owner calls it
+- `mode` (string, body, optional): light, dark or both (default light)
+- `colors` (any, body): the colours: background, surface, text, muted, accent, accentText, danger, each #rrggbb
+- `dark` (any, body, optional): the dark colours, with mode both
+- `fonts` (any, body): {heading, body, mono?}: font family names
+- `fontUrl` (string, body, optional): an https stylesheet the fonts load from
+- `radius` (number, body, optional): corner radius in px, 0-32 (default 8)
+- `notes` (string, body, optional): how it should feel, in plain text
+
+### `DELETE /v1/design`
+
+`design.clear`: Removes the design system: each tub gets a look of its own again. Tubs keep the design.css they were given.
 
 ### `PUT /v1/instance`
 
