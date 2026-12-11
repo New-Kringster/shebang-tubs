@@ -9,8 +9,11 @@
 // When the agent stops, its public address is opened in a real browser and the
 // prompt's check decides whether the app is usable.
 //
-// Needs: the agent image (docker build -t tubs-bench-agent bench/agent), and a
-// Claude Code token in a file only root can read, named by BENCH_CLAUDE_TOKEN_FILE.
+// Needs: the agent image (docker build -t tubs-bench-agent bench/agent), and the
+// agent signed in to Claude: either once into the tubs-bench-claude volume
+// (docker run -it --rm -v tubs-bench-claude:/home/node/.claude tubs-bench-agent
+// claude auth login), or a token from claude setup-token in a root-only file named
+// by BENCH_CLAUDE_TOKEN_FILE.
 // Writes bench/.runs/<run>/ (transcript, screenshot; not committed) and
 // bench/results/<run>.json (committed).
 
@@ -39,7 +42,7 @@ const model = arg('model', 'sonnet') ?? 'sonnet';
 const budget = arg('budget', '5') ?? '5';
 const minutes = Number(arg('minutes', '40'));
 const tokenFile = process.env.BENCH_CLAUDE_TOKEN_FILE;
-if (!tokenFile) throw new Error('BENCH_CLAUDE_TOKEN_FILE: a file holding a Claude Code token (claude setup-token)');
+const loginVolume = process.env.BENCH_CLAUDE_VOLUME ?? 'tubs-bench-claude';
 
 const prompts = only ? PROMPTS.filter((p) => p.id === only) : PROMPTS;
 if (!prompts.length) throw new Error(`no prompt ${only}; there are ${PROMPTS.map((p) => p.id).join(', ')}`);
@@ -57,12 +60,13 @@ for (const p of prompts) {
     events.push({ at: Date.now() - started, who: 'owner', what });
     console.log(`  [${Math.round((Date.now() - started) / 1000)}s] owner: ${what}`);
   };
-  const message = `${target.preamble}\n\n${p.prompt}\n\n${PROTOCOL}`;
+  const prep = await target.prepare?.();
+  const message = `${[target.preamble, prep?.note].filter(Boolean).join('\n')}\n\n${p.prompt}\n\n${PROTOCOL}`;
   writeFileSync(path.join(dir, 'message.txt'), message);
 
   // Secrets reach the container through an env file only root and Docker read, removed after.
   const envFile = path.join(dir, 'agent.env');
-  const secretEnv = { CLAUDE_CODE_OAUTH_TOKEN: execFileSync('sudo', ['-n', 'cat', tokenFile], { encoding: 'utf8' }).trim(), ...target.env() };
+  const secretEnv = { ...(tokenFile ? { CLAUDE_CODE_OAUTH_TOKEN: execFileSync('sudo', ['-n', 'cat', tokenFile], { encoding: 'utf8' }).trim() } : {}), ...target.env() };
   writeFileSync(envFile, Object.entries(secretEnv).map(([k, v]) => `${k}=${v}`).join('\n') + '\n', { mode: 0o600 });
 
   console.log(`${runId}: running (${model}, up to ${minutes} min, $${budget})`);
@@ -71,7 +75,7 @@ for (const p of prompts) {
   const out = createWriteStream(transcriptPath);
   const name = `tubs-bench-${randomBytes(4).toString('hex')}`;
   const child = spawn('docker', [
-    'run', '--rm', '--name', name, '--env-file', envFile, '-v', `${work}:/work`, '-w', '/work', 'tubs-bench-agent',
+    'run', '--rm', '--name', name, '--env-file', envFile, '-v', `${work}:/work/${runId}`, ...(tokenFile ? [] : ['-v', `${loginVolume}:/home/node/.claude`]), '-w', `/work/${runId}`, 'tubs-bench-agent',
     'claude', '-p', message, '--output-format', 'stream-json', '--verbose', '--dangerously-skip-permissions', '--model', model, '--max-budget-usd', budget,
   ]);
   child.stdout.pipe(out);
@@ -111,6 +115,7 @@ for (const p of prompts) {
     check.screenshot = path.relative(here, shot);
     await browser.close();
   }
+  prep?.stop();
 
   const result = {
     run: runId,
