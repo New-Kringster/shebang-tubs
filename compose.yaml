@@ -14,9 +14,11 @@ services:
         guide: guide
         # The command line tool, packed into the image and served at /cli/<version>.tgz.
         cli: cli
+        # The starters `shebang-tubs new` writes, packed with it.
+        starters: starters
         # The mesh hub, its agent and the shebang-mesh client, kept at the top level (shebang services uses it too).
         mesh: mesh
-    image: shebang-tubs/tubd:0.44.4
+    image: shebang-tubs/tubd:0.44.6
     restart: unless-stopped
     environment:
       TUBD_DIR: ${TUBD_DIR:?set TUBD_DIR to an absolute path, for example TUBD_DIR=$HOME/tubs}

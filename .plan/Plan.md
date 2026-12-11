@@ -88,7 +88,8 @@ already says make it public then that's approval and just one shot it."
   on another machine without SSH (the CLI carries the dev tools to build and
   run a tub locally as tubd would, then ships it). The CLI and guide say which
   one applies.
-- **Starters**: ready skeletons for the common shapes.
+- **Starters**: ready skeletons for the common shapes (done, CLI 0.35:
+  `shebang-tubs new page|form|app <folder>`, from `starters/`).
 - **A design system** is an option in Settings the owner sets up with their
   agent when they want; never part of onboarding.
 - The benchmark waits until these are in.
@@ -125,7 +126,7 @@ process (done, 0.44.3: one workerd on the host network plus a twin on the
 edge network, reloading in place with `--watch`; see docs/design.md);
 (3) `shebang-tubs dev <folder>` runs a site locally with the same runtime
 (the no-SSH way of working; done, CLI 0.34, with "Where you work" in the
-commands topic) and starters (next).
+commands topic) and starters (done, CLI 0.35).
 
 ## Shared volumes: the shape (spike, 2026-12-10)
 

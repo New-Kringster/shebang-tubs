@@ -217,7 +217,9 @@ export async function writeSiteFiles(dir: string, name: string): Promise<{ wrote
   ].join('\n');
   await writeFile(path.join(dir, 'compose.yaml'), head + stringify({ services: { app: { ...siteService(), expose: [String(SITE_PORT)] } } }));
   await writeFile(path.join(dir, 'tub.yaml'), '# Written by shebang tubs: the site\'s public service (workerd) and its port.\n' + (await siteMeta(dir, name, site.kv)));
-  if (!existsSync(path.join(dir, '.env'))) await writeFile(path.join(dir, '.env'), '', { mode: 0o600 });
+  // workerd reads .env, so it must exist; a tub.yaml with init writes it itself (tubd runs init when .env is missing).
+  const own = existsSync(path.join(dir, 'tub.yaml')) ? ((parse(await readFile(path.join(dir, 'tub.yaml'), 'utf8')) as { init?: unknown } | null) ?? {}) : {};
+  if (!existsSync(path.join(dir, '.env')) && !own.init) await writeFile(path.join(dir, '.env'), '', { mode: 0o600 });
   const ignored = await protectSiteFiles(dir);
   if (ignored) notes.push('Its files are the whole folder: .assetsignore keeps .env, data/ and tubd\'s files from being served');
   return { wrote: ['compose.yaml', 'tub.yaml', ...(ignored ? ['.assetsignore'] : [])], notes };

@@ -19,6 +19,7 @@ import {
 } from './credentials.js';
 import { accountWarning, packTub, tubName } from './pack.js';
 import { runSite, SiteError } from './site.js';
+import { STARTERS, StarterError, writeStarter } from './starters.js';
 import { ZipTooLarge } from './zip.js';
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -511,6 +512,34 @@ async function dev(args, flags) {
   }
 }
 
+/**
+ * Copies a starter into a new folder, the tub's name filled in. No arguments: lists the starters.
+ * @param {string[]} args @param {Flags} flags
+ */
+async function newTub(args, flags) {
+  if (!args.length) {
+    out([`Starters (${NPX} new <starter> <folder> [--name n]):`, ...Object.entries(STARTERS).map(([k, v]) => `  ${k.padEnd(5)} ${v}`)].join('\n'));
+    return;
+  }
+  if (args.length !== 2) throw usageError(`Usage: ${NPX} new <starter> <folder> [--name n]`);
+  const [starter, folder] = args;
+  const name = typeof flags.name === 'string' && flags.name ? flags.name : path.basename(path.resolve(folder)).toLowerCase();
+  let files;
+  try {
+    files = writeStarter(starter, path.resolve(folder), name);
+  } catch (err) {
+    if (err instanceof StarterError) throw usageError(err.message);
+    throw err;
+  }
+  const site = starter !== 'app';
+  out([
+    `Wrote ${folder} (${files.length} files), the tub ${name} from the ${starter} starter. Its README says what to change.`,
+    '',
+    site ? `Try it here:  ${NPX} dev ${folder}` : `Try it here:  cd ${folder} && node init.mjs && docker compose up -d --build`,
+    `Deploy it:    ${NPX} deploy ${folder} --wait`,
+  ].join('\n'));
+}
+
 async function deploy(args, flags) {
   need(args, 1, 'deploy <dir> [--name n] [--wait] [--revert-on-failure] [--passphrase-env VAR] [--pack auto|dockerfile|site|static|railpack] [--port p]');
   const dir = path.resolve(args[0]);
@@ -969,6 +998,11 @@ const COMMANDS = {
     usage: 'deploy <dir> [--name n] [--passphrase-env VAR] [--wait [--timeout s]] [--revert-on-failure]',
     summary: 'Zip a tub folder and deploy it (name from tub.yaml). --wait: return once it is up or has failed (exit 1, with the reason and its last lines).',
     run: deploy,
+  },
+  new: {
+    usage: 'new [<starter> <folder> [--name n]]',
+    summary: `Start a tub from a starter, ready to deploy: ${Object.keys(STARTERS).join(', ')}. The name defaults to the folder's. No arguments: what each one is.`,
+    run: newTub,
   },
   dev: {
     usage: 'dev <dir> [--port 8787] [--host 127.0.0.1]',

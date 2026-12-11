@@ -1,6 +1,6 @@
 {
   "name": "shebang-tubs",
-  "version": "0.34.0",
+  "version": "0.35.1",
   "description": "Command-line tool for AI agents working with a shebang tubs instance (tubd): device-flow login, deploys, logs, exports.",
   "type": "module",
   "license": "MIT",
@@ -11,6 +11,7 @@
   "files": [
     "src",
     "guide",
+    "starters",
     "README.md",
     "LICENSE"
   ],
@@ -19,7 +20,7 @@
   },
   "scripts": {
     "test": "node --test test/*.test.js",
-    "prepack": "rm -rf guide && cp -r ../guide guide",
-    "postpack": "rm -rf guide"
+    "prepack": "rm -rf guide starters && cp -r ../guide guide && cp -r ../starters starters",
+    "postpack": "rm -rf guide starters"
   }
 }

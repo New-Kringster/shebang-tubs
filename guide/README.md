@@ -22,6 +22,11 @@ approve. Everything the owner can do in the dashboard, you can do with `do
 
 ## Every tub, before you deploy
 
+Starting from nothing? `shebang-tubs new` lists the starters, folders that
+already pass this list: a one-page site, a site with a form that keeps its
+entries, and a web app with Postgres whose export and restore work.
+`shebang-tubs new app my-app` writes one to change into yours.
+
 A page or a few, its files and small functions: a site (topic `sites`).
 
 - [ ] One folder: `compose.yaml` that runs with plain `docker compose up`, and

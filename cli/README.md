@@ -76,6 +76,7 @@ JSON on stdout; errors go to stderr with exit code 1, and usage mistakes exit 2.
 | `list` | Every tub and the state of its services. |
 | `get <tub>` | One tub. |
 | `deploy <dir> [--name n] [--passphrase-env VAR] [--wait [--timeout s]]` | Zips a tub folder and deploys it. The name comes from `tub.yaml` (a plain compose folder needs `--name`). With `--wait`, see below. |
+| `new [<starter> <folder> [--name n]]` | Writes a starter, ready to deploy, into a new folder with the tub's name filled in: `page` (a one-page site), `form` (a site with a form whose entries a function keeps in KV), `app` (a web app with Postgres, export and restore wired). Alone, lists them. No instance or login needed. |
 | `dev <dir> [--port 8787] [--host 127.0.0.1]` | Runs a site (a folder with `wrangler.json`) on this machine with workerd, the runtime tubs runs it with, reloading on every change. npm fetches workerd the first time; no instance or login needed. |
 | `logs <tub> [--service s] [--tail n] [--follow]` | Recent logs, as text. `--follow` (`-f`) keeps printing new lines until Ctrl-C. |
 | `start <tub> [--wait [--timeout s]]` | Starts a tub. |

@@ -1,6 +1,7 @@
 // Build packs: what tubd writes into a folder that has no compose file.
 import assert from 'node:assert/strict';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -45,6 +46,17 @@ describe('build packs', () => {
     assert.equal(detectPack(await folder({ 'wrangler.jsonc': '{}', 'index.html': '<p>hi' }))?.pack, 'site');
     assert.equal(needsPack(await folder({ 'tub.yaml': 'name: x\nicon: rocket\n', 'wrangler.json': '{}' })), true, 'a site with its own tub.yaml still gets its compose file');
     assert.equal(needsPack(await folder({ 'compose.yaml': 'services: {}\n', 'wrangler.json': '{}' })), false);
+  });
+
+  it('leave .env to a site\'s own init, and write an empty one when it has none', async () => {
+    const files = { 'wrangler.json': '{"main":"w.js","compatibility_date":"2026-11-01"}', 'w.js': 'export default {}\n' };
+    const withInit = await folder({ ...files, 'tub.yaml': 'name: x\ninit: [node, init.mjs]\n' });
+    await applyPack(withInit, 'x');
+    assert.equal(existsSync(path.join(withInit, '.env')), false, 'tubd runs init only when .env is missing');
+    assert.deepEqual((await yaml(withInit, 'tub.yaml')).init, ['node', 'init.mjs']);
+    const without = await folder(files);
+    await applyPack(without, 'y');
+    assert.equal(await readFile(path.join(without, '.env'), 'utf8'), '', 'workerd reads .env, so it must exist');
   });
 
   it('run a site on workerd with no build, hardened, with KV in data/ and its own tub.yaml kept', async () => {

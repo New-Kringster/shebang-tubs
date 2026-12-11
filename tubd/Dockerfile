@@ -9,12 +9,13 @@ RUN set -e; for t in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/a
       CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w" -o /out/shebang-mesh-$os-$arch$ext .; \
     done
 
-# The shebang-tubs command line tool with its guide, packed as npm would publish it; tubd serves it at
+# The shebang-tubs command line tool with its guide and starters, packed as npm would publish it; tubd serves it at
 # /cli/<version>.tgz so agents run the copy that matches this instance (src/cli-package.ts).
 FROM node:22-alpine AS clipack
 WORKDIR /src
 COPY --from=cli . ./cli
 COPY --from=guide . ./guide
+COPY --from=starters . ./starters
 RUN mkdir -p /out && cd cli && rm -rf node_modules test && npm pack --pack-destination /out && ls /out
 
 # workerd (Cloudflare Workers' runtime, Apache-2.0) and esbuild (MIT) for sites (src/sites.ts).

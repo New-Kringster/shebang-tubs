@@ -740,6 +740,19 @@ checks wrangler.json as a deploy does. The worker, ignore rules, versions and
 never-served list are copies of tubd's; a CLI test imports tubd's modules
 from the repository and fails if they drift.
 
+### Starters: `shebang-tubs new` (CLI 0.35)
+
+Three folders in `starters/` that already follow the guide's checklist,
+which the package carries (prepack copies them, as it does the guide) and
+`new <starter> <folder>` copies with `{{name}}` filled in: `page` (a
+files-only site with a 404 page: the shared process), `form` (a site whose
+function saves form entries to KV and lists them behind an `ADMIN_TOKEN`
+that its `init` writes) and `app` (Postgres 18 and a small Node server, with
+`init` writing the database password and the `export`/`restore` services of
+topic `data`). A site with `init` in its tub.yaml gets no empty `.env` from
+the site pack any more (tubd 0.44.5), since tubd runs `init` only when `.env`
+is missing. A CLI test writes each one and reads it with both readSites.
+
 ### One setup: the connect code and house rules (0.41)
 
 Braven, 2026-12-11: one setup when the instance is set up; after that an

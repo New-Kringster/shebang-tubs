@@ -11,6 +11,10 @@ A site is a Workers project, the format Cloudflare Workers uses: a
 workerd, Cloudflare Workers' open-source runtime, so what you know from
 Workers applies. You don't need wrangler or a Cloudflare account.
 
+`shebang-tubs new page <folder>` writes a one-page site to start from, and
+`shebang-tubs new form <folder>` one with a form whose function keeps the
+entries in KV.
+
 ## Files only
 
 ```

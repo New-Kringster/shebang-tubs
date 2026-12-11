@@ -1,0 +1,4 @@
+# Shebang-only details. init writes .env (ADMIN_TOKEN) when the tub arrives without one.
+name: {{name}}
+init: [node, init.mjs]
+icon: mail

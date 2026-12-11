@@ -1,0 +1,11 @@
+# Shebang-only details. compose.yaml runs without this file.
+name: {{name}}
+public: { service: app, port: 3000 }
+# Writes .env (the database password) when the tub arrives without one.
+init: [node, init.mjs]
+export:
+  # Stopped while the dump and files are copied, so they match.
+  quiesce: [app]
+  # The database's live files: the zip carries the dump in ./restore instead.
+  exclude: [data/db]
+icon: database

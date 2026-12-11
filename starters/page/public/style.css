@@ -1,0 +1,7 @@
+:root { color-scheme: light dark; font-family: system-ui, sans-serif; line-height: 1.5; }
+body { margin: 0; }
+main { max-width: 40rem; margin: 0 auto; padding: 3rem 1.25rem; }
+h1 { font-size: 2rem; line-height: 1.2; margin: 0 0 1rem; }
+code { font-size: 0.95em; }
+a { color: inherit; text-underline-offset: 0.2em; }
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
