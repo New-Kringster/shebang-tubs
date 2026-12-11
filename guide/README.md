@@ -37,6 +37,7 @@ or the MCP tools, as far as your access goes; the `commands` topic says how.
 - [ ] The UI shows only states it has read, has placeholders while loading,
       works at 390 px wide, respects reduced motion, and puts data in as text.
 - [ ] Deploy with `shebang-tubs deploy <folder> --wait` and read what it says.
+- [ ] To put it online: `shebang-tubs domain <tub>` gives it its https address.
 
 ## Topics
 

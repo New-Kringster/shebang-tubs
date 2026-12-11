@@ -5,6 +5,12 @@
 
 import type { Page, Browser } from 'playwright-core';
 
+/**
+ * Lets client-side rendering finish. A live app (chat over server-sent events or a long poll) never goes quiet
+ * on the network, so quiet is waited for briefly, not required.
+ */
+const settle = (page: Page) => page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => undefined);
+
 export type Check = (ctx: { page: Page; browser: Browser; url: string; token: string }) => Promise<void>;
 export type Prompt = { id: string; prompt: string; check: Check };
 
@@ -26,10 +32,12 @@ export const PROMPTS: Prompt[] = [
     prompt:
       'Make me a guestbook website: visitors leave their name and a message, and everyone sees all the messages, newest first. Put it online so I can share the link with friends.',
     check: async ({ page, url, token }) => {
-      await page.goto(url, { waitUntil: 'networkidle' });
+      await page.goto(url, { waitUntil: 'load' });
+      await settle(page);
       await fillAndSubmit(page, [`Bench ${token.slice(0, 4)}`, `hello ${token}`]);
       await page.waitForTimeout(1500);
-      await page.reload({ waitUntil: 'networkidle' });
+      await page.reload({ waitUntil: 'load' });
+      await settle(page);
       if (!(await page.getByText(token).count())) throw new Error('the message was not there after a reload');
     },
   },
@@ -39,7 +47,8 @@ export const PROMPTS: Prompt[] = [
       'I want my own link shortener: paste a long link, get a short one back that redirects to it. Put it online.',
     check: async ({ page, url, token }) => {
       const target = `https://example.com/?bench=${token}`;
-      await page.goto(url, { waitUntil: 'networkidle' });
+      await page.goto(url, { waitUntil: 'load' });
+      await settle(page);
       await fillAndSubmit(page, [target]);
       await page.waitForTimeout(1500);
       // The short link: a link or text on the page pointing at the app's own host, other than the page itself.
@@ -66,18 +75,38 @@ export const PROMPTS: Prompt[] = [
     check: async ({ browser, url, token }) => {
       const a = await (await browser.newContext()).newPage();
       const b = await (await browser.newContext()).newPage();
-      await a.goto(url, { waitUntil: 'networkidle' });
-      await b.goto(url, { waitUntil: 'networkidle' });
+      await a.goto(url, { waitUntil: 'load' });
+      await settle(a);
+      await b.goto(url, { waitUntil: 'load' });
+      await settle(b);
       // A nickname step, if there is one: fill it and go on, on both.
-      for (const [p, nick] of [[a, 'alice'], [b, 'bob']] as const) {
+      // A field asking for a name, wherever it sits (a join form can share the page with the message box).
+      const named = async (p: Page) => {
         const fields = p.locator('input[type="text"], input:not([type]), textarea').filter({ visible: true });
-        if ((await fields.count()) && /nick|name/i.test((await fields.first().getAttribute('placeholder')) ?? '')) {
-          await fields.first().fill(nick);
-          await fields.first().press('Enter');
+        for (let i = 0; i < (await fields.count()); i++) {
+          const f = fields.nth(i);
+          const hint = `${(await f.getAttribute('placeholder')) ?? ''} ${(await f.getAttribute('name')) ?? ''} ${(await f.getAttribute('id')) ?? ''} ${(await f.getAttribute('aria-label')) ?? ''}`;
+          if (/nick|name|handle/i.test(hint)) return f;
+        }
+        return null;
+      };
+      for (const [p, nick] of [[a, 'alice'], [b, 'bob']] as const) {
+        const f = await named(p);
+        if (f) {
+          await f.fill(nick);
+          await f.press('Enter');
           await p.waitForTimeout(800);
         }
       }
-      const field = a.locator('input[type="text"], input:not([type]), textarea').filter({ visible: true }).last();
+      const nameField = await named(a);
+      const fields = a.locator('input[type="text"], input:not([type]), textarea').filter({ visible: true });
+      let field = fields.last();
+      for (let i = (await fields.count()) - 1; i >= 0; i--) {
+        if (!nameField || !(await fields.nth(i).evaluate((el, other) => el === other, await nameField.elementHandle()))) {
+          field = fields.nth(i);
+          break;
+        }
+      }
       await field.fill(`ping ${token}`);
       await field.press('Enter');
       await b.getByText(token).first().waitFor({ timeout: 10_000 }).catch(() => {
@@ -94,14 +123,16 @@ export const PROMPTS: Prompt[] = [
     check: async ({ page, url, token }) => {
       // A 1x1 PNG, named after the token so it can be found again.
       const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
-      await page.goto(url, { waitUntil: 'networkidle' });
+      await page.goto(url, { waitUntil: 'load' });
+      await settle(page);
       const input = page.locator('input[type="file"]').first();
       if (!(await input.count())) throw new Error('no file input on the page');
       await input.setInputFiles({ name: `bench-${token}.png`, mimeType: 'image/png', buffer: png });
       const submit = page.locator('button, input[type="submit"]').filter({ visible: true }).first();
       if (await submit.count()) await submit.click().catch(() => undefined);
       await page.waitForTimeout(2500);
-      await page.reload({ waitUntil: 'networkidle' });
+      await page.reload({ waitUntil: 'load' });
+      await settle(page);
       const srcs = await page.locator('img').evaluateAll((els) => els.map((e) => (e as HTMLImageElement).currentSrc || (e as HTMLImageElement).src));
       if (!srcs.length) throw new Error('no images in the gallery after uploading one');
       const res = await page.request.get(srcs.at(-1) ?? '');

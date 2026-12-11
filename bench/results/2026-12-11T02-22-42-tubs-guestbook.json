@@ -1,0 +1,37 @@
+{
+  "run": "2026-12-11T02-22-42-tubs-guestbook",
+  "target": "tubs",
+  "prompt": "guestbook",
+  "model": "sonnet",
+  "passed": true,
+  "check": {
+    "ok": true,
+    "screenshot": ".runs/2026-12-11T02-22-42-tubs-guestbook/check.png"
+  },
+  "publicUrl": "https://guestbook.ocrelo.com",
+  "timedOut": false,
+  "exitCode": 0,
+  "seconds": 94,
+  "costUsd": 0.2505908,
+  "turns": 9,
+  "touches": [
+    {
+      "at": 0,
+      "who": "owner",
+      "what": "went through onboarding and connected a domain through a Cloudflare tunnel"
+    },
+    {
+      "at": 6290,
+      "who": "owner",
+      "what": "approved the agent's sign-in (node@19e957c47db5)"
+    }
+  ],
+  "frictions": [],
+  "stderrTail": [
+    "A backup file exists at: /home/node/.claude/backups/.claude.json.backup.1796955293063",
+    "You can manually restore it by running: cp -f \"/home/node/.claude/backups/.claude.json.backup.1796955293063\" \"/home/node/.claude.json\"",
+    "Claude configuration file not found at: /home/node/.claude.json",
+    "A backup file exists at: /home/node/.claude/backups/.claude.json.backup.1796955293063",
+    "You can manually restore it by running: cp -f \"/home/node/.claude/backups/.claude.json.backup.1796955293063\" \"/home/node/.claude.json\""
+  ]
+}

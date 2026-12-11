@@ -1,0 +1,47 @@
+{
+  "run": "2026-12-11T02-07-35-coolify-guestbook",
+  "target": "coolify",
+  "prompt": "guestbook",
+  "model": "sonnet",
+  "passed": true,
+  "check": {
+    "ok": true,
+    "screenshot": ".runs/2026-12-11T02-07-35-coolify-guestbook/check.png"
+  },
+  "publicUrl": "http://whats-suburban-bathroom-sacred.trycloudflare.com",
+  "timedOut": false,
+  "exitCode": 0,
+  "seconds": 308,
+  "costUsd": 0.34234619999999993,
+  "turns": 20,
+  "touches": [
+    {
+      "at": 0,
+      "who": "owner",
+      "what": "went through onboarding: this machine as the server, a first project"
+    },
+    {
+      "at": 0,
+      "who": "owner",
+      "what": "turned on API access in Settings, Advanced"
+    },
+    {
+      "at": 0,
+      "who": "owner",
+      "what": "made an API token (Root) and gave it to the agent"
+    },
+    {
+      "at": 0,
+      "who": "owner",
+      "what": "connected a domain through a Cloudflare tunnel to the server's proxy"
+    }
+  ],
+  "frictions": [],
+  "stderrTail": [
+    "A backup file exists at: /home/node/.claude/backups/.claude.json.backup.1796954033234",
+    "You can manually restore it by running: cp -f \"/home/node/.claude/backups/.claude.json.backup.1796954033234\" \"/home/node/.claude.json\"",
+    "Claude configuration file not found at: /home/node/.claude.json",
+    "A backup file exists at: /home/node/.claude/backups/.claude.json.backup.1796954033234",
+    "You can manually restore it by running: cp -f \"/home/node/.claude/backups/.claude.json.backup.1796954033234\" \"/home/node/.claude.json\""
+  ]
+}

@@ -1,0 +1,56 @@
+{
+  "run": "2026-12-11T02-22-51-coolify-chat",
+  "target": "coolify",
+  "prompt": "chat",
+  "model": "sonnet",
+  "passed": true,
+  "check": {
+    "ok": true,
+    "screenshot": ".runs/2026-12-11T02-22-51-coolify-chat/check.png"
+  },
+  "publicUrl": "https://reasonably-stages-luis-supporters.trycloudflare.com",
+  "timedOut": false,
+  "exitCode": 0,
+  "seconds": 654,
+  "costUsd": 0.38658420000000016,
+  "turns": 21,
+  "touches": [
+    {
+      "at": 0,
+      "who": "owner",
+      "what": "went through onboarding: this machine as the server, a first project"
+    },
+    {
+      "at": 0,
+      "who": "owner",
+      "what": "turned on API access in Settings, Advanced"
+    },
+    {
+      "at": 0,
+      "who": "owner",
+      "what": "made an API token (Root) and gave it to the agent"
+    },
+    {
+      "at": 0,
+      "who": "owner",
+      "what": "connected a domain through a Cloudflare tunnel to the server's proxy"
+    }
+  ],
+  "frictions": [
+    {
+      "command": "cd /work/2026-12-11T02-22-51-coolify-chat; H=\"Authorization: Bearer $COOLIFY_TOKEN\"; curl -s -H \"$H\" http://172.17.0.1:18000/api/v1/version; echo; curl -s -H \"$H\" http://172.17.0.1:18000/api/v1/servers | head -c 600; echo; curl -s -H \"$H\" http://172.17.0.1:18000/api/v1/projects | head -c 600; echo; ",
+      "output": "Exit code 1\n4.7.10\n[{\"uuid\":\"fqacsrfsrlfgjmezl2s261ft\",\"description\":\"This is the server where Coolify is running on. Don't delete this!\",\"name\":\"localhost\",\"ip\":\"host.docker.internal\",\"is_coolify_host\":true,\"is_reachable\":true,\"is_usable\":true,\"port\":22,\"proxy\":{\"redirect_enabled\":true},\"settings\":{\"id\":1,\"auto_security_updates_time\":\"03:00\",\"backup_compression_cpu_percentage\":25,\"cloudflare_tunnel_account_id\":null,\"cloudflare_tunnel_id\":null,\"cloudflare_tunnel_integration_token_id\":null,\"compose_version\":\"5.8.1\",\"compose_version_checked_at\":\"2026-12-11T01:57:04.000000Z\",\"concurrent_builds\":2"
+    },
+    {
+      "command": "H=\"Authorization: Bearer $COOLIFY_TOKEN\"; U=http://172.17.0.1:18000/api/v1\ncurl -s -H \"$H\" $U/applications/kttxnoyagdngekc2izw4bua6 | python3 -c \"import json,sys;a=json.load(sys.stdin);print(a['status'],a['fqdn'],a['ports_exposes'])\"\ncurl -s -H \"$H\" $U/deployments | python3 -c \"import json,sys;d=jso",
+      "output": "Exit code 6\nrunning:unknown http://reasonably-stages-luis-supporters.trycloudflare.com 80\nother 404\ntunnel-other 000"
+    }
+  ],
+  "stderrTail": [
+    "A backup file exists at: /home/node/.claude/backups/.claude.json.backup.1796955859261",
+    "You can manually restore it by running: cp -f \"/home/node/.claude/backups/.claude.json.backup.1796955859261\" \"/home/node/.claude.json\"",
+    "Claude configuration file not found at: /home/node/.claude.json",
+    "A backup file exists at: /home/node/.claude/backups/.claude.json.backup.1796955859261",
+    "You can manually restore it by running: cp -f \"/home/node/.claude/backups/.claude.json.backup.1796955859261\" \"/home/node/.claude.json\""
+  ]
+}

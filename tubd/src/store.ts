@@ -203,6 +203,8 @@ export interface DeployResult {
   pushed?: string;
   /** Its log: GET /v1/tubs/<name>/deploys/<deploy>. */
   deploy?: string;
+  /** What to do next, when there is something: a tub with a web service but no public address yet. */
+  next?: string;
 }
 
 /** The repository a tub follows, as the dashboard shows it. */
@@ -1988,6 +1990,8 @@ export class TubStore {
         port,
         url: this.url(port),
         publicUrl: domain ? `https://${domain}` : undefined,
+        // Agents asked for "online" kept hunting for how; the answer comes with the deploy.
+        ...(!domain && meta.public ? { next: `Only on the owner's network so far. To put it online: shebang-tubs domain ${name}` } : {}),
         warnings: issues.filter((i) => i.level === 'warning'),
         built: toBuild,
         ...(draft.version ? { version: draft.version } : {}),

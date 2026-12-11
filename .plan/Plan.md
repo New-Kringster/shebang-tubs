@@ -53,6 +53,17 @@ E. **Projects across instances**: `project:` in tub.yaml, parts found by name
 F. **Shared volumes**: `home` first, then `sync`; `replicated` once the first
    two hold.
 
+Status, 2026-12-11 (scores in `bench/RESULTS.md`):
+
+- A, B: done. Baseline tubs 0.40.4 scored 0 of 4 (the tool is not on npm);
+  Coolify 4.7.10 scored 4 of 4 in 5 to 11 minutes, with 3 failed commands.
+- C: tubs 0.40.5 serves its own tool at `/cli/<version>.tgz` and scored 4 of 4
+  in 94 to 145 s with no failed commands, past the predicate for these four
+  prompts. 0.40.6 puts "to put it online: `domain <tub>`" in the deploy result
+  and the guide, the one place agents still searched. More prompts (a
+  database-backed app, sign-in, a background worker) are what the benchmark
+  needs next to find the next block.
+
 ## Shared volumes: the shape (spike, 2026-12-10)
 
 A tub reaches the mesh only through its sidecar (the main service shares its
