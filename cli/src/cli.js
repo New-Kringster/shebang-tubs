@@ -22,7 +22,21 @@ import { ZipTooLarge } from './zip.js';
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const UA = `shebang-tubs/${VERSION}`;
-const NPX = 'npx -y shebang-tubs';
+/**
+ * How this copy was run, for the commands it suggests: `npx -y <address>` when npx installed it from an address
+ * (an instance serves its own copy at /cli/<version>.tgz; npx records the address in its install folder), else the
+ * npm name.
+ */
+const NPX = (() => {
+  try {
+    const install = new URL('../../../package.json', import.meta.url); // <npx folder>/node_modules/shebang-tubs/src/cli.js
+    const spec = JSON.parse(readFileSync(install, 'utf8')).dependencies?.['shebang-tubs'];
+    if (typeof spec === 'string' && /^https?:\/\/\S+$/.test(spec)) return `npx -y ${spec}`;
+  } catch {
+    // not run through npx from an address
+  }
+  return 'npx -y shebang-tubs';
+})();
 const MAX_ZIP = 1024 ** 3;
 
 class CliError extends Error {
@@ -449,7 +463,7 @@ async function guide(args, flags) {
   if (!GUIDE_DIR) throw new CliError(`The guide is not in this copy of shebang-tubs, and the instance did not answer (${why}).`);
   warn(`The guide bundled with shebang-tubs ${VERSION} (${why}). The instance's own may be newer.`);
   const text = readFileSync(path.join(GUIDE_DIR, topic ? `${topic}.md` : 'README.md'), 'utf8');
-  out(text.replaceAll('{{url}}', url ?? '<instance URL>').replaceAll('{{version}}', 'x.y.z').trimEnd());
+  out(text.replaceAll('{{cli}}', NPX).replaceAll('{{url}}', url ?? '<instance URL>').replaceAll('{{version}}', 'x.y.z').trimEnd());
 }
 
 // --- tub commands ----------------------------------------------------------
@@ -981,7 +995,7 @@ const COMMANDS = {
   actions: { usage: 'actions [filter] [--json]', summary: 'Everything the instance can do, and whether this key may: every dashboard action is here.', run: actions },
   do: { usage: 'do <action> [field=value ...] [--input json|@file]', summary: 'Run any action by its id (from actions), e.g. do tub.start name=notes. A value is JSON when it parses; @file reads a file.', run: doAction },
   request: { usage: 'request <group ...> [--secrets] [--why text]', summary: 'Ask the owner for more access (scoped agents): apps, builds, settings, terminal, agents; --secrets to see secrets.', run: request },
-  mcp: { usage: 'mcp', summary: 'MCP over stdio: every action as a tool, for MCP clients (Claude Code: claude mcp add tubs -- npx -y shebang-tubs mcp).', run: mcp },
+  mcp: { usage: 'mcp', summary: `MCP over stdio: every action as a tool, for MCP clients (Claude Code: claude mcp add tubs -- ${NPX} mcp).`, run: mcp },
 };
 
 function usage() {

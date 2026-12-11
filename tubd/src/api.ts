@@ -39,6 +39,7 @@
 import type { Duplex } from 'node:stream';
 import { acceptWebSocket, bridge, refuseUpgrade, type ExecSession } from './terminal.ts';
 import { createReadStream } from 'node:fs';
+import { cliPackage } from './cli-package.ts';
 import { rm } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { pipeline } from 'node:stream/promises';
@@ -210,6 +211,19 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
   const method = req.method ?? 'GET';
   try {
     if (p === '/health') return send(res, 200, { ok: true });
+    // The command line tool that matches this instance, for `npx -y <instance>/cli/<version>.tgz`: open, even on a
+    // private dashboard, since an agent needs it before it can sign in (cli-package.ts).
+    if (method === 'GET' && (p === '/cli.tgz' || p.startsWith('/cli/'))) {
+      const cli = cliPackage();
+      if (!cli) return send(res, 404, { error: 'this build of tubd has no command line tool; use npx -y shebang-tubs@latest' });
+      if (p === '/cli.tgz' || p === '/cli/latest.tgz') {
+        res.writeHead(302, { location: `/cli/${cli.version}.tgz`, 'cache-control': 'no-store' });
+        return void res.end();
+      }
+      if (p !== `/cli/${cli.version}.tgz`) return send(res, 404, { error: `this instance serves version ${cli.version}: /cli/${cli.version}.tgz` });
+      res.writeHead(200, { 'content-type': 'application/gzip', 'cache-control': 'public, max-age=31536000, immutable' });
+      return void (await pipeline(createReadStream(cli.file), res));
+    }
     // Machines on this instance's own mesh head (joining, their config, downloads, assist): their own tokens, and open
     // on a private dashboard too, as shebang services' are. False for any other path, or while the head is off.
     if (deps.meshHead && (await deps.meshHead.machines(req, res, url, method))) return;

@@ -3,6 +3,7 @@
 // agents and phones, and the owner's own account.
 import { DEFAULT_GRANT, GRANTABLE, GROUP_WORDS, readGrant, type AccessMode } from '../../access.ts';
 import { agentGuide, GUIDE_TOPICS, isGuideTopic } from '../../agent-guide.ts';
+import { cliPackage } from '../../cli-package.ts';
 import { suggestName } from '../../names.ts';
 import { shebangOriginAllowed } from '../../owner-shebang.ts';
 import { SERVICES_CALLBACK } from '../../shebang-services.ts';
@@ -89,6 +90,8 @@ export const instanceActions: Action[] = [
         ...(typeof d.store.meshStatus === 'function' ? { mesh: d.store.meshStatus() } : {}),
         access: d.settings?.access ?? 'scoped',
         accessChosen: d.settings?.accessChosen ?? false,
+        // The version of the command line tool this instance serves at /cli/<version>.tgz, or null.
+        cli: cliPackage()?.version ?? null,
       };
     },
   }),

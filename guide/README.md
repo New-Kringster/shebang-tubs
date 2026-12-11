@@ -3,14 +3,15 @@
 This instance: {{url}} (tubd {{version}}).
 
 Use the shebang-tubs command line tool for everything. It holds your key;
-never ask the owner for a key and never print one.
+never ask the owner for a key and never print one. Run it as `{{cli}}`;
+wherever this guide writes `shebang-tubs <command>`, that is what it means.
 
 ```
-npx -y shebang-tubs@latest login {{url}} --no-wait   # once: send the owner the link it prints
-npx -y shebang-tubs@latest login {{url}}             # finishes once they approve
-npx -y shebang-tubs@latest guide <topic>             # a topic below
-npx -y shebang-tubs@latest help                      # every command
-npx -y shebang-tubs@latest actions                   # everything you may do here
+{{cli}} login {{url}} --no-wait   # once: send the owner the link it prints
+{{cli}} login {{url}}             # finishes once they approve
+{{cli}} guide <topic>             # a topic below
+{{cli}} help                      # every command
+{{cli}} actions                   # everything you may do here
 ```
 
 Everything the owner can do in the dashboard, you can do with `do <action>`

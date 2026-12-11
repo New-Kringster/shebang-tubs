@@ -251,9 +251,10 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     await rm(dir, { recursive: true, force: true });
   });
 
-  const req = (method: string, p: string, opts: { body?: unknown; headers?: Record<string, string> } = {}) =>
+  const req = (method: string, p: string, opts: { body?: unknown; headers?: Record<string, string>; redirect?: RequestRedirect } = {}) =>
     fetch(base + p, {
       method,
+      redirect: opts.redirect,
       headers: { ...(opts.body !== undefined ? { 'content-type': 'application/json' } : {}), ...opts.headers },
       body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
     });
@@ -860,6 +861,33 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.match(await (await req('GET', '/v1/guide/accounts', { headers: key() })).text(), /account: \/settings\/account/);
     assert.equal((await req('GET', '/v1/guide/nope', { headers: key() })).status, 404);
     assert.equal(((await (await req('GET', '/v1/tubs/notes/deployment', { headers: key() })).json()) as { tub: string }).tub, 'notes');
+  });
+
+  it('serves its own command line tool, without a key, and the guide and instance name it', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-cli-'));
+    process.env.TUBD_CLI_DIR = dir;
+    try {
+      // A build without the tool: the npm package, and a 404 that says so.
+      assert.equal((await req('GET', '/cli.tgz')).status, 404);
+      assert.match(await (await req('GET', '/v1/guide', { headers: key() })).text(), /npx -y shebang-tubs@latest login/);
+      await writeFile(path.join(dir, 'shebang-tubs-1.2.3.tgz'), 'tarball bytes');
+      const latest = await req('GET', '/cli.tgz', { redirect: 'manual' });
+      assert.equal(latest.status, 302);
+      assert.equal(latest.headers.get('location'), '/cli/1.2.3.tgz');
+      const tgz = await req('GET', '/cli/1.2.3.tgz');
+      assert.equal(tgz.status, 200);
+      assert.equal(tgz.headers.get('content-type'), 'application/gzip');
+      assert.match(tgz.headers.get('cache-control') ?? '', /immutable/);
+      assert.equal(await tgz.text(), 'tarball bytes');
+      assert.equal((await req('GET', '/cli/1.2.2.tgz')).status, 404);
+      const guide = await (await req('GET', '/v1/guide', { headers: key() })).text();
+      assert.match(guide, /npx -y http:\/\/[^/\s]+\/cli\/1\.2\.3\.tgz login /);
+      assert.ok(!guide.includes('@latest'), 'the guide names the instance\'s copy only');
+      assert.equal(((await (await req('GET', '/v1/instance', { headers: key() })).json()) as { cli: string | null }).cli, '1.2.3');
+    } finally {
+      delete process.env.TUBD_CLI_DIR;
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   // Last: it replaces the owner and signs every session out.

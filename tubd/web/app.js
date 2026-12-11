@@ -31,7 +31,7 @@ import { aquarium } from './aquarium.js';
  * @typedef {{ domain: string, via: 'login' | 'sign-in' | 'token' | 'relay', tunnelName: string, status?: string, connections?: number, edges?: { colo: string, since?: string }[], connector?: string, error?: string }} TunnelOne
  * @typedef {{ level: string, service?: string, message: string }} Issue
  * @typedef {{ running: boolean, done: number, total: number, current?: string, errors: Record<string, string>, error?: string }} MeshSync
- * @typedef {{ version: string, hostAddress: string, portRange: [number, number], onboarded: boolean, name?: string, named?: boolean, dashboard?: DashAddr, services?: { agreed?: boolean, at?: string }, mesh?: { on: boolean, sync: MeshSync } }} Instance
+ * @typedef {{ version: string, hostAddress: string, portRange: [number, number], onboarded: boolean, name?: string, named?: boolean, dashboard?: DashAddr, services?: { agreed?: boolean, at?: string }, mesh?: { on: boolean, sync: MeshSync }, cli?: string | null }} Instance
  * @typedef {{ id: string, kind: 'tubd' | 'cloudflared' | 'frpc' | 'other', label: string, image: string, state: string, status: string, createdAt?: string }} CoreContainer
  * @typedef {{ id: string, label: string, used?: number, limit?: number | null, note?: string, local?: boolean }} UsageItem
  * @typedef {{ tier?: string, unlimited: boolean, items: UsageItem[], source: 'services' | 'tubd' }} ServicesUsage
@@ -11543,22 +11543,27 @@ async function showWelcome(step) {
  */
 function agentCard() {
   let url = location.origin;
+  /** @type {string | null} the version of the tool this instance serves at /cli/<version>.tgz */
+  let cliVersion = null;
+  // The instance's own copy of the tool when it has one, so it always matches; else the npm package.
+  const cli = () => (cliVersion ? `npx -y ${url}/cli/${cliVersion}.tgz` : 'npx -y shebang-tubs@latest');
   const text = () =>
     [
       `You can build and deploy apps on my shebang tubs instance at ${url}.`,
       'Sign in with its command line tool first:',
-      `  npx -y shebang-tubs@latest login ${url} --no-wait`,
+      `  ${cli()} login ${url} --no-wait`,
       'It prints a link and a code. Send me the link, then run the same command without --no-wait:',
       'it finishes once I approve, and the tool keeps the key for this instance on your machine.',
       'Never ask me for a key or print one.',
       'Then read the guide. It explains how a tub is built and every command:',
-      '  npx -y shebang-tubs@latest guide',
+      `  ${cli()} guide`,
     ].join('\n');
   const pre = h('pre', { class: 'logs agent-prompt', tabindex: '0' }, text());
   // Agents reach the dashboard's public address from anywhere; use it when it is reserved.
   api('GET', '/v1/instance')
     .then((/** @type {Instance} */ inst) => {
       if (inst?.dashboard?.host && inst.dashboard.state === 'reserved') url = `https://${inst.dashboard.host}`;
+      cliVersion = inst?.cli ?? null;
       pre.textContent = text();
     })
     .catch(() => undefined);

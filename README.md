@@ -348,11 +348,14 @@ and the rest under "Coming soon", so they stay on the list until they ship.
 
 ## Agents
 
-Agents use the `shebang-tubs` command line tool from npm, so no key goes in a
-prompt. Settings > Connect an agent copies the instructions: the agent runs
+Agents use the `shebang-tubs` command line tool, so no key goes in a prompt.
+Each instance serves its own copy at `/cli/<version>.tgz` (`/cli.tgz` redirects
+there), open even on a private dashboard, so the agent needs nothing but the
+instance to reach: no npm, and never a tool older or newer than the instance.
+Settings > Connect an agent copies the instructions: the agent runs
 
 ```
-npx -y shebang-tubs@latest login https://<your dashboard address> --no-wait
+npx -y https://<your dashboard address>/cli/<version>.tgz login https://<your dashboard address> --no-wait
 ```
 
 which prints a link and a code (then the same command without `--no-wait`,
@@ -364,8 +367,8 @@ tool keeps the agent's own key in `~/.config/shebang-tubs/credentials.json`
 prints how tubs are built: a short checklist every agent reads first, and
 topics (`shebang-tubs guide accounts`, `services`, `data`, `ui`, `commands`,
 `format`) it reads before working on that area. The same Markdown is in
-[guide/](guide), served by tubd at `GET /v1/guide[/<topic>]`, and shipped in
-the npm package, so it works offline. Each agent is listed in
+[guide/](guide), served by tubd at `GET /v1/guide[/<topic>]` with this
+instance's command filled in, and packed with the tool, so it works offline. Each agent is listed in
 Settings with when it last worked, and **Revoke** stops its key; its actions
 show under its name in Activity. The source is in [cli/](cli).
 

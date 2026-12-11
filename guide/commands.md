@@ -175,7 +175,7 @@ showing only the ones your access allows. Over HTTP it is {{url}}/mcp
 with your key as `Authorization: Bearer`; over stdio:
 
 ```
-claude mcp add tubs -- npx -y shebang-tubs@latest mcp
+claude mcp add tubs -- {{cli}} mcp
 ```
 
 A tool that returns a file (an export, a snapshot) gives a one-time

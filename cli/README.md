@@ -9,9 +9,14 @@ It needs Node 20 or later and has no dependencies.
 
 ## Log in
 
+Every instance serves the copy that matches it, so run it from there:
+
 ```sh
-npx -y shebang-tubs@latest login https://tubs.example.com
+npx -y https://tubs.example.com/cli.tgz login https://tubs.example.com
 ```
+
+The dashboard's "Connect an agent" text names the exact version
+(`/cli/<version>.tgz`); the tool then suggests commands the same way it was run.
 
 The command prints a short code and a link, then waits:
 
@@ -57,7 +62,7 @@ revokes the key on the instance and removes it from the file.
 
 ## Commands
 
-Run any of these as `npx -y shebang-tubs@latest <command>`. Every command
+Run any of these as `npx -y <instance>/cli/<version>.tgz <command>`. Every command
 takes `--url <url>` to pick a saved instance. JSON answers print as indented
 JSON on stdout; errors go to stderr with exit code 1, and usage mistakes exit 2.
 
