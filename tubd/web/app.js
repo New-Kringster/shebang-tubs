@@ -881,6 +881,7 @@ const SECTION_WORDS = {
   github: 'Deploy from a repository, and keep each tub\'s code there.',
   disks: 'Whether new tubs get a disk of their own.',
   agents: 'Let an agent deploy and manage tubs with a key of its own.',
+  rules: 'How agents work here: they read these first, so they go ahead instead of stopping to ask.',
   key: 'The key scripts use. Agents should sign in instead.',
   about: 'This instance: its name, version and ports.',
 };
@@ -9627,9 +9628,13 @@ async function showSettings(open) {
     keyBox,
   );
 
+  const rules = fold('list', 'House rules', open === 'rules');
+  rules.status('What agents do without asking');
+  rules.body.append(rulesCard());
+
   const agents = fold('bot', 'Connect an agent', open === 'agents');
   agents.status('Sign in with shebang-tubs');
-  agents.body.append(agentCard());
+  agents.body.append(agentCard({ renew: true }));
 
   const about = fold('info', 'About this instance', open === 'about');
   about.status(`${inst.name ?? ''} · version ${inst.version}`);
@@ -9657,6 +9662,7 @@ async function showSettings(open) {
       { id: 'disks', el: asFold(disksCard(false)), group: 'Data' },
       { id: 'alerts', el: asFold(alertsCard(false)), group: 'Alerts' },
       { id: 'phones', el: asFold(phonesCard(false)), group: 'Alerts' },
+      { id: 'rules', el: asFold(rules.el), group: 'Agents and scripts' },
       { id: 'agents', el: asFold(agents.el), group: 'Agents and scripts' },
       { id: 'key', el: asFold(apiKey.el), group: 'Agents and scripts' },
       { id: 'mesh', el: asFold(meshCard(open === 'mesh')), group: 'This instance' },
@@ -11422,12 +11428,12 @@ function stepDone(done) {
   b.className = `btn wizard-next ${done ? 'btn-primary' : 'btn-skip'}`;
 }
 
-const WELCOME_STEPS = ['Name', 'Services', 'Web addresses', 'Sign-in', 'GitHub', 'Agents'];
-const WELCOME_ICONS = ['home', 'shebang', 'globe', 'shield', 'github', 'bot'];
+const WELCOME_STEPS = ['Name', 'Services', 'Web addresses', 'Sign-in', 'GitHub', 'House rules', 'Agents'];
+const WELCOME_ICONS = ['home', 'shebang', 'globe', 'shield', 'github', 'list', 'bot'];
 /** Steps shown with a brand's logo rather than a line icon. @type {Record<string, string>} */
 const WELCOME_LOGOS = { shebang: '/brands/shebang.svg', github: '/brands/github.svg' };
 
-/** @param {number} step 1-6 */
+/** @param {number} step 1-7 */
 async function showWelcome(step) {
   step = Math.min(Math.max(step, 1), WELCOME_STEPS.length);
   // A form someone typed into but didn't submit would be lost by moving on.
@@ -11513,8 +11519,21 @@ async function showWelcome(step) {
       h('p', { class: 'lead' }, 'Connect GitHub and a tub updates itself each time you push to its repository\'s main branch.'),
       githubStep(),
     );
+  } else if (step === 6) {
+    // The rules as they start are a fine answer: moving on keeps them as chosen.
+    leaving = async () => {
+      try {
+        /** @type {{ on: string[], own: string[], chosen: boolean }} */
+        const r = await api('GET', '/v1/rules');
+        if (!r.chosen) await api('PUT', '/v1/rules', { on: r.on, own: r.own });
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    body = h('div', { class: 'wizard' }, h('h1', {}, 'House rules'), h('p', { class: 'lead' }, 'How your agents work here. They read these first, so they go ahead instead of stopping to ask.'), rulesCard());
   } else {
-    body = h('div', { class: 'wizard' }, h('h1', {}, 'Connect an agent'), h('p', { class: 'lead' }, 'Paste this into your agent. It signs in with the shebang-tubs tool, and you approve it here.'), agentCard());
+    body = h('div', { class: 'wizard' }, h('h1', {}, 'Connect an agent'), h('p', { class: 'lead' }, 'Paste this into your agent once. It signs in on its own, now and whenever it comes back.'), agentCard());
   }
   render(
     steps,
@@ -11537,36 +11556,131 @@ async function showWelcome(step) {
 }
 
 /**
- * The instructions an owner pastes into an agent: no key, only where this
- * instance is and how to sign in. Below them, the agents that signed in, and
- * any waiting for approval.
+ * The owner's house rules: the common ones as checkboxes, then the owner's own
+ * lines. Each change saves at once. In onboarding and Settings > House rules.
  */
-function agentCard() {
+function rulesCard() {
+  const box = h('div', { class: 'rules-card' }, skelRows(4));
+  /** @typedef {{ rules: string[], on: string[], own: string[], chosen: boolean, common: { id: string, text: string, on: boolean }[] }} Rules */
+  /** @param {string[]} on @param {string[]} own */
+  const save = async (on, own) => {
+    /** @type {Rules} */
+    const r = await api('PUT', '/v1/rules', { on, own });
+    draw(r);
+    stepDone(true);
+  };
+  /** @param {Rules} r */
+  const draw = (r) => {
+    const checks = r.common.map((c) =>
+      h(
+        'label',
+        { class: 'rule' },
+        h('input', {
+          type: 'checkbox',
+          checked: r.on.includes(c.id),
+          onchange: (/** @type {Event} */ e) => {
+            const on = /** @type {HTMLInputElement} */ (e.target).checked ? [...r.on, c.id] : r.on.filter((x) => x !== c.id);
+            save(on, r.own).catch(() => draw(r));
+          },
+        }),
+        h('span', {}, c.text),
+      ),
+    );
+    const own = r.own.map((line, i) =>
+      h(
+        'li',
+        { class: 'rule own' },
+        h('span', {}, line),
+        btn('x', 'Remove', { class: 'btn btn-quiet btn-small icon-only', 'aria-label': `Remove: ${line}`, onclick: () => save(r.on, r.own.filter((_, j) => j !== i)).catch(() => undefined) }),
+      ),
+    );
+    const input = /** @type {HTMLInputElement} */ (h('input', { type: 'text', maxlength: '300', placeholder: 'A rule of your own, such as: Use Postgres for databases.', 'aria-label': 'A rule of your own' }));
+    const add = h(
+      'form',
+      {
+        class: 'row rule-add',
+        onsubmit: (/** @type {SubmitEvent} */ e) => {
+          e.preventDefault();
+          const line = input.value.trim();
+          if (!line) return;
+          save(r.on, [...r.own, line]).catch(() => input.focus());
+        },
+      },
+      input,
+      btn('plus', 'Add', { class: 'btn', type: 'submit' }),
+    );
+    box.replaceChildren(...[h('div', { class: 'rules' }, ...checks), own.length ? h('ul', { class: 'rules-own' }, ...own) : null, add].filter((x) => x !== null));
+    stepDone(true);
+  };
+  api('GET', '/v1/rules')
+    .then(draw)
+    .catch((err) => box.replaceChildren(errorBox(err)));
+  return box;
+}
+
+/**
+ * The instructions an owner pastes into an agent, once: where this instance
+ * is, and its connect code, so any agent signs in without an approval (no key:
+ * each agent gets its own). Below them, the agents that signed in, and any
+ * waiting for approval (the device flow, for whoever prefers it).
+ * @param {{ renew?: boolean }} [o] renew: offer a new code (Settings)
+ */
+function agentCard(o = {}) {
   let url = location.origin;
   /** @type {string | null} the version of the tool this instance serves at /cli/<version>.tgz */
   let cliVersion = null;
+  /** @type {string | null} the connect code, once read */
+  let code = null;
   // The instance's own copy of the tool when it has one, so it always matches; else the npm package.
   const cli = () => (cliVersion ? `npx -y ${url}/cli/${cliVersion}.tgz` : 'npx -y shebang-tubs@latest');
   const text = () =>
-    [
-      `You can build and deploy apps on my shebang tubs instance at ${url}.`,
-      'Sign in with its command line tool first:',
-      `  ${cli()} login ${url} --no-wait`,
-      'It prints a link and a code. Send me the link, then run the same command without --no-wait:',
-      'it finishes once I approve, and the tool keeps the key for this instance on your machine.',
-      'Never ask me for a key or print one.',
-      'Then read the guide. It explains how a tub is built and every command:',
-      `  ${cli()} guide`,
-    ].join('\n');
+    code
+      ? [
+          `You can build and deploy apps on my shebang tubs instance at ${url}.`,
+          'Sign in once with its command line tool. It keeps a key of its own on this machine; never print the key or this code:',
+          `  ${cli()} login ${url} --connect ${code}`,
+          'Then read the guide. It starts with my house rules, and explains how a tub is built and every command:',
+          `  ${cli()} guide`,
+        ].join('\n')
+      : [
+          `You can build and deploy apps on my shebang tubs instance at ${url}.`,
+          'Sign in with its command line tool first:',
+          `  ${cli()} login ${url} --no-wait`,
+          'It prints a link and a code. Send me the link, then run the same command without --no-wait:',
+          'it finishes once I approve, and the tool keeps the key for this instance on your machine.',
+          'Never ask me for a key or print one.',
+          'Then read the guide. It starts with my house rules, and explains how a tub is built and every command:',
+          `  ${cli()} guide`,
+        ].join('\n');
   const pre = h('pre', { class: 'logs agent-prompt', tabindex: '0' }, text());
   // Agents reach the dashboard's public address from anywhere; use it when it is reserved.
-  api('GET', '/v1/instance')
-    .then((/** @type {Instance} */ inst) => {
+  const note = h('span', { class: 'muted small' }, 'Each agent that signs in gets a key of its own, which you can revoke below.');
+  Promise.all([api('GET', '/v1/instance'), api('GET', '/v1/agents/connect').catch(() => null)])
+    .then(([/** @type {Instance} */ inst, /** @type {{ code: string } | null} */ c]) => {
       if (inst?.dashboard?.host && inst.dashboard.state === 'reserved') url = `https://${inst.dashboard.host}`;
       cliVersion = inst?.cli ?? null;
+      code = c?.code ?? null;
+      if (!code) note.textContent = 'No key in it: the agent signs in and you approve it here.';
       pre.textContent = text();
     })
     .catch(() => undefined);
+  const renew = o.renew
+    ? btn('refresh', 'New code', {
+        class: 'btn btn-quiet btn-small',
+        title: 'The old code stops working; agents already signed in keep their keys',
+        onclick: async () => {
+          const ok = await confirmDialog({ title: 'Make a new connect code?', words: 'Agents can no longer sign in with the instructions you copied before. Agents already signed in keep working; revoke them below if you want them out.', act: 'Make a new code', icon: 'refresh' });
+          if (!ok) return;
+          try {
+            code = (/** @type {{ code: string }} */ (await api('POST', '/v1/agents/connect'))).code;
+            pre.textContent = text();
+            toast('New code made: copy the instructions again');
+          } catch {
+            // the toast says why
+          }
+        },
+      })
+    : null;
   return h(
     'div',
     { class: 'agent-card' },
@@ -11584,7 +11698,8 @@ function agentCard() {
           }
         },
       }),
-      h('span', { class: 'muted small' }, 'No key in it: the agent signs in and you approve it here.'),
+      note,
+      renew,
     ),
     h('details', { class: 'alt section' }, h('summary', {}, 'See what is copied'), pre),
     accessPanel(),
@@ -11649,7 +11764,7 @@ function accessPanel(changed) {
         { class: 'kinds' },
         h('legend', {}, 'What agents may do'),
         opt('full', 'Full access', 'Agents can do everything you can here, settings, other agents and your own sign-in included, so they never wait on you. You can take the instance back from the machine\'s console.', 'zap'),
-        opt('scoped', 'Scoped', 'Agents build, deploy and change settings without asking. Only access waits for you: your own sign-in, and approving or limiting agents. You can narrow any agent when you approve it, or later.', 'shield'),
+        opt('scoped', 'Scoped', 'Agents build, deploy and change settings without asking. Only access stays yours: your own sign-in, and managing other agents. You can narrow any agent at any time.', 'shield'),
       ),
       a.chosen ? h('span') : h('p', { class: 'muted small' }, 'Not chosen yet: agents work as Scoped until you pick.'),
       error,
@@ -11755,7 +11870,7 @@ function agentList() {
           h('button', { class: 'btn btn-small btn-quiet btn-danger', type: 'button', onclick: () => revokeAgent(k, draw) }, 'Revoke'),
         ),
       ]),
-      ...(!waiting?.length && !keys?.length ? [h('p', { class: 'muted small agent-none' }, 'None yet. When an agent signs in, it shows up here for you to approve.')] : []),
+      ...(!waiting?.length && !keys?.length ? [h('p', { class: 'muted small agent-none' }, 'None yet. Agents that sign in show up here.')] : []),
     );
   };
   draw().catch((err) => box.replaceChildren(errorBox(err)));

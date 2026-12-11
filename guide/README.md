@@ -7,15 +7,18 @@ never ask the owner for a key and never print one. Run it as `{{cli}}`;
 wherever this guide writes `shebang-tubs <command>`, that is what it means.
 
 ```
-{{cli}} login {{url}} --no-wait   # once: send the owner the link it prints
-{{cli}} login {{url}}             # finishes once they approve
+{{cli}} login {{url}} --connect <code>   # once, with the code in the owner's text
+{{cli}} rules                     # the owner's house rules (also below)
 {{cli}} guide <topic>             # a topic below
 {{cli}} help                      # every command
 {{cli}} actions                   # everything you may do here
 ```
 
-Everything the owner can do in the dashboard, you can do with `do <action>`
-or the MCP tools, as far as your access goes; the `commands` topic says how.
+No connect code? `login {{url}} --no-wait` prints a link for the owner to
+approve. Everything the owner can do in the dashboard, you can do with `do
+<action>` or the MCP tools, as far as your access goes (topic `commands`).
+
+{{rules}}
 
 ## Every tub, before you deploy
 
@@ -51,7 +54,6 @@ or the MCP tools, as far as your access goes; the `commands` topic says how.
 | `format` | every tub.yaml key, deployment.yaml, dashboard widgets |
 
 `shebang-tubs guide <topic>` prints one, `GET {{url}}/v1/guide/<topic>`
-serves it, and they are in `guide/` at
-https://github.com/New-Kringster/shebang-tubs.
+serves it, and they are in `guide/` at https://github.com/New-Kringster/shebang-tubs.
 
 Read a topic file before you work on that area.

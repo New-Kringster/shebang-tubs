@@ -64,6 +64,35 @@ Status, 2026-12-11 (scores in `bench/RESULTS.md`):
   database-backed app, sign-in, a background worker) are what the benchmark
   needs next to find the next block.
 
+## Foundation before more benchmarks (Braven, 2026-12-11)
+
+"For tubs, I only want 1 setup when I first set up the instance, and after
+that as long as the user says go build it or implies approval, don't request
+for more approval other than putting it public, and even at that, if the user
+already says make it public then that's approval and just one shot it."
+
+- **One setup.** Onboarding ends with the Connect an agent text, which carries
+  the instance's connect code. Any agent with it signs in at once and gets its
+  own key, listed and revocable; Settings makes a new code (the old one stops).
+  No per-agent approval. The device flow stays for anyone who prefers it.
+- **Going public is the person's word to the agent**, not a dashboard step: a
+  default house rule says "online when I ask, without asking again".
+- **House rules**, chosen in onboarding: common ones as checkboxes, plus the
+  owner's own lines. Every agent reads them first, in the guide, and
+  `GET /v1/rules` returns them. Changeable in Settings.
+- **Test logins** for apps with shebang sign-in: test users made per app,
+  signed in non-interactively through the app's own callback (shebang
+  services side delegated; tubd's `test-login <tub>` follows).
+- **Three ways an agent works with tubs**: on the instance's machine (build in
+  place); on another machine with SSH to it (work there, the CLI signs in);
+  on another machine without SSH (the CLI carries the dev tools to build and
+  run a tub locally as tubd would, then ships it). The CLI and guide say which
+  one applies.
+- **Starters**: ready skeletons for the common shapes.
+- **A design system** is an option in Settings the owner sets up with their
+  agent when they want; never part of onboarding.
+- The benchmark waits until these are in.
+
 ## Shared volumes: the shape (spike, 2026-12-10)
 
 A tub reaches the mesh only through its sidecar (the main service shares its

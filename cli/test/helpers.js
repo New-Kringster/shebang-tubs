@@ -47,6 +47,11 @@ export async function fakeTubd(opts = {}) {
         instance: { name: 'Fake tubs', version: '9.9.9' },
       });
     }
+    if (s.path === '/v1/agent-login/code' && s.method === 'POST') {
+      const b = JSON.parse(s.body.toString() || '{}');
+      if (b.code !== 'tubc_good') return send(401, { error: 'invalid_code', message: 'that connect code is not this instance\'s' });
+      return send(200, { access_token: KEY, token_type: 'bearer', key_id: 'key_1', name: b.name, instance: { name: 'Fake tubs', version: '9.9.9' } });
+    }
     if (s.path === '/v1/agent-login/token' && s.method === 'POST') {
       const [status, body] = tokenReplies.length > 1 ? tokenReplies.shift() : tokenReplies[0];
       return send(status, body ?? { access_token: KEY, token_type: 'bearer', key_id: 'key_1', name: 'tester@box', instance: { name: 'Fake tubs', version: '9.9.9' } });
@@ -60,6 +65,7 @@ export async function fakeTubd(opts = {}) {
       keys.delete(bearer);
       return send(200, { revoked: true });
     }
+    if (s.path === '/v1/rules') return send(200, { rules: ['Never spend money or sign me up for anything.', 'Use Postgres.'] });
     if (s.path === '/v1/guide') return send(200, '# How tubs work\n\nRead this first.\n', 'text/markdown; charset=utf-8');
     // An instance from before guide topics.
     if (s.path.startsWith('/v1/guide/')) return send(404, { error: 'not found' });

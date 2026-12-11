@@ -21,6 +21,30 @@ function saveLogin(config, url, key = KEY) {
 }
 
 describe('login', () => {
+  test('with the connect code: signed in at once, no approval, the key never printed; a wrong code says so', async () => {
+    const tubd = await fakeTubd();
+    const { dir, cleanup } = tempConfig();
+    try {
+      const r = await run(['login', tubd.url, '--connect', 'tubc_good', '--name', 'claude@laptop'], { config: dir });
+      assert.equal(r.code, 0, r.stderr);
+      assert.equal(tubd.seen.filter((s) => s.path === '/v1/agent-login/device').length, 0, 'no device flow');
+      assert.deepEqual(JSON.parse(tubd.seen.find((s) => s.path === '/v1/agent-login/code').body.toString()), { code: 'tubc_good', name: 'claude@laptop' });
+      assert.ok(r.stdout.includes(`Logged in to Fake tubs (${tubd.url}) as claude@laptop.`));
+      assert.ok(!r.stdout.includes(KEY) && !r.stderr.includes(KEY));
+      assert.equal(readCreds(dir).instances[tubd.url].key, KEY);
+      const rules = await run(['rules'], { config: dir });
+      assert.equal(rules.code, 0, rules.stderr);
+      assert.equal(rules.stdout.trim(), '- Never spend money or sign me up for anything.\n- Use Postgres.');
+
+      const bad = await run(['login', tubd.url, '--connect', 'tubc_old'], { config: tempConfig().dir });
+      assert.equal(bad.code, 1);
+      assert.match(bad.stderr, /Login with the connect code failed: that connect code is not this instance's/);
+    } finally {
+      cleanup();
+      await tubd.close();
+    }
+  });
+
   test('pending, then slow_down, then approved: saves the key 0600 in a 0700 folder and never prints it', { timeout: 30_000 }, async () => {
     const tubd = await fakeTubd({
       tokenReplies: [

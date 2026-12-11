@@ -63,7 +63,7 @@ import type { TubAnalytics } from './analytics.ts';
 import { MOBILE_PREFIX, mobileRoute } from './mobile-api.ts';
 import type { Alerts } from './alerts.ts';
 import type { Offsite } from './offsite.ts';
-import { allowed, type Caller } from './access.ts';
+import { allowed, DEFAULT_GRANT, type Caller } from './access.ts';
 import { registry } from './actions/catalog/index.ts';
 import { fill, isReply, sensitiveFor, type Action, type CallCtx, type Reply } from './actions/registry.ts';
 import { handleMcp, MCP_PATH } from './mcp.ts';
@@ -115,9 +115,9 @@ export interface HandlerDeps {
   /** The owner's GitHub account, for tubs that follow a repository. */
   github?: Pick<GitHub, 'status' | 'startDevice' | 'cancel' | 'useToken' | 'disconnect' | 'repos' | 'createRepo' | 'branches' | 'verifyHook'>;
   /** Agents that signed in with the command line tool, each with its own key. */
-  agents?: Pick<AgentKeys, 'check' | 'start' | 'token' | 'pending' | 'approve' | 'deny' | 'list' | 'revoke'> & Partial<Pick<AgentKeys, 'setGrant' | 'ask' | 'answer' | 'setExpiry'>>;
+  agents?: Pick<AgentKeys, 'check' | 'start' | 'token' | 'pending' | 'approve' | 'deny' | 'list' | 'revoke'> & Partial<Pick<AgentKeys, 'setGrant' | 'ask' | 'answer' | 'setExpiry' | 'connectCode' | 'newConnectCode' | 'signIn'>>;
   /** The instance's name, whether its dashboard opens from the internet, and what agents may do. */
-  settings?: Pick<InstanceSettings, 'name' | 'named' | 'dashboardPublic' | 'ownerOrigin' | 'sawOwnerAt'> & Partial<Pick<InstanceSettings, 'uuid' | 'access' | 'accessChosen' | 'setAccess'>>;
+  settings?: Pick<InstanceSettings, 'name' | 'named' | 'dashboardPublic' | 'ownerOrigin' | 'sawOwnerAt'> & Partial<Pick<InstanceSettings, 'uuid' | 'access' | 'accessChosen' | 'setAccess' | 'rules' | 'rulesChosen' | 'setRules'>>;
   /** Phones signed in with the shebang tubs app, and the mobile API they call. */
   devices?: Pick<Devices, 'enroll' | 'revoke' | 'revokeAll' | 'list' | 'checkRequest' | 'checkApproval'>;
   /** sherlock ID tokens for the tubs app's native client: phones sign in with shebang. */
@@ -235,7 +235,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
     const host = (req.headers.host ?? '').toLowerCase().replace(/:\d+$/, '');
     const onDash = !!dash.host && (host === dash.host || host === dash.also);
     if (onDash && !dash.public) {
-      const machine = p === GITHUB_HOOK_PATH || p.startsWith(MOBILE_PREFIX) || p.startsWith('/v1/agent-login/device') || p.startsWith('/v1/agent-login/token') || /^Bearer /.test(req.headers.authorization ?? '');
+      const machine = p === GITHUB_HOOK_PATH || p.startsWith(MOBILE_PREFIX) || p.startsWith('/v1/agent-login/device') || p.startsWith('/v1/agent-login/token') || p === '/v1/agent-login/code' || /^Bearer /.test(req.headers.authorization ?? '');
       if (!machine) {
         if (p.startsWith('/v1/') || p === MCP_PATH) return send(res, 403, { error: 'the dashboard is private: open it on your own network' });
         res.writeHead(403, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
@@ -253,6 +253,16 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
     }
     if (method === 'GET' && !p.startsWith('/v1/') && p !== MCP_PATH && web.serve(p, res)) return;
 
+    // An agent signing in with the instance's connect code: its key at once (the owner handed the code over at setup).
+    if (p === '/v1/agent-login/code' && method === 'POST') {
+      if (!agents?.signIn) return send(res, 501, { error: 'agent sign-in is not set up on this instance' });
+      const b = await readJson(req);
+      const grant = settings?.accessChosen ? DEFAULT_GRANT : undefined;
+      const t = await agents.signIn(str(b.code), str(b.name) || 'agent', grant);
+      if (!t) return send(res, 401, { error: 'invalid_code', message: 'that connect code is not this instance\'s, or the owner made a new one: ask them for the Connect an agent text again' });
+      await activity?.add({ actor: 'agent', agent: t.name, summary: `Signed in with the connect code`, ok: true, ms: 0 });
+      return send(res, 200, { access_token: t.key, token_type: 'bearer', key_id: t.id, name: t.name, instance: { name: settings?.name ?? dash.name, version: instance.version } });
+    }
     // Agents signing in with the command line tool: no session or key yet, so before the CSRF check.
     if ((p === '/v1/agent-login/device' || p === '/v1/agent-login/token') && method === 'POST') {
       if (!agents) return send(res, 501, { error: 'agent sign-in is not set up on this instance' });

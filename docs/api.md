@@ -27,6 +27,10 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 - `topic` (string, path): the topic
 
+### `GET /v1/rules`
+
+`rules.get`: The owner's house rules for agents: {rules: [text], on: [id], own: [text], chosen, common: [{id, text, on}]}. The guide starts with them.
+
 ### `GET /v1/activity`
 
 `activity.list`: Receipts: every change, by the owner or an agent, newest first.
@@ -1104,6 +1108,14 @@ Approve, scope and revoke them.
 
 `agents.list`: Signed-in agents: [{id, name, prefix, createdAt, lastUsedAt, grant?, asked?}].
 
+### `GET /v1/agents/connect`
+
+`agents.connect`: The code any agent signs in with, once, without an approval: {code, createdAt}. It goes in the Connect an agent text.
+
+### `POST /v1/agents/connect`
+
+`agents.connect.new` (destructive): The old code stops working; agents already signed in keep their keys (revoke those one by one).
+
 ### `GET /v1/agent-login/pending`
 
 `agents.pending`: Agents waiting for approval: [{userCode, name, url, createdAt, expiresAt}].
@@ -1155,6 +1167,13 @@ Approve, scope and revoke them.
 ## The owner's own account (`owner`)
 
 Password, sign-in, the shebang account and its agreement, phones, access mode.
+
+### `PUT /v1/rules`
+
+`rules.set`: Which common rules are on (ids from GET /v1/rules) and the owner's own lines (up to 20).
+
+- `on` (string list, body): the common rules that are on, by id
+- `own` (string list, body, optional): the owner's own rules, one per line
 
 ### `PUT /v1/access`
 

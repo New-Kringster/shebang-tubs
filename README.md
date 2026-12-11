@@ -352,15 +352,20 @@ Agents use the `shebang-tubs` command line tool, so no key goes in a prompt.
 Each instance serves its own copy at `/cli/<version>.tgz` (`/cli.tgz` redirects
 there), open even on a private dashboard, so the agent needs nothing but the
 instance to reach: no npm, and never a tool older or newer than the instance.
-Settings > Connect an agent copies the instructions: the agent runs
+Setup ends with Connect an agent (also in Settings), which copies
+instructions you paste into your agent once. They carry the instance's
+connect code, so the agent runs
 
 ```
-npx -y https://<your dashboard address>/cli/<version>.tgz login https://<your dashboard address> --no-wait
+npx -y https://<your dashboard address>/cli/<version>.tgz login https://<your dashboard address> --connect <code>
 ```
 
-which prints a link and a code (then the same command without `--no-wait`,
-which finishes once you approve). Open the link (or any page of the
-dashboard: a bar says an agent is waiting), check the code and approve. The
+and is signed in at once, with a key of its own: no approval, then or later.
+Settings makes a new code when you want the old one to stop working. (Without
+a code, `login --no-wait` prints a link for you to approve instead.) Before
+anything else the agent reads your **house rules**, chosen in setup and
+changeable in Settings: common ones as checkboxes, such as "put an app online
+as soon as I ask; that is my approval", plus lines of your own. The
 tool keeps the agent's own key in `~/.config/shebang-tubs/credentials.json`
 (mode 0600) on the agent's machine, and the agent then works through it
 (`shebang-tubs deploy <folder>`, `logs`, `export`, ...). `shebang-tubs guide`

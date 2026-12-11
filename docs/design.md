@@ -651,6 +651,35 @@ config file. Rules:
   `deployment.yaml`, nothing quiesced, and a run guide that starts with the
   tub's `init` command.
 
+
+### One setup: the connect code and house rules (0.41)
+
+Braven, 2026-12-11: one setup when the instance is set up; after that an
+agent the owner told to build goes ahead, and "make it public" in the
+owner's request is the approval for that too.
+
+- **The connect code.** Onboarding's last step (and Settings > Connect an
+  agent) copies instructions that carry the instance's connect code
+  (`tubc_`, 24 random bytes, in `.tubd/agent-connect.json`, 0600, so the
+  dashboard can show it again). `shebang-tubs login <url> --connect <code>`
+  calls `POST /v1/agent-login/code {code, name}`, open like the device flow
+  and through a private dashboard's address too, and gets a `tubs_` key of
+  its own at once, with the default grant: no approval. `GET
+  /v1/agents/connect` shows the code and `POST /v1/agents/connect` makes a
+  new one (group `agents`); the old code stops working, keys already given
+  keep working. The device flow stays for owners who want to approve each
+  agent, and for agents without the code.
+- **House rules**, onboarding's step before Connect an agent: common rules
+  as checkboxes (online when asked without asking again; sensible defaults,
+  stopping only for money, outside accounts and the owner's content; naming;
+  testing; rebuilding its own apps; asking before deleting people's data;
+  never spending money), all checked to start, plus up to 20 of the owner's
+  own lines. Saved in the instance settings (`src/house-rules.ts`); `GET
+  /v1/rules` (any agent) and `PUT /v1/rules` (group `owner`: an agent does
+  not write the rules it works under). The guide's entry file starts with
+  them (`{{rules}}`), so every agent reads them before anything else, and
+  `shebang-tubs rules` prints them. Settings > House rules changes them.
+
 ### History, snapshots and GitHub (0.22.0)
 
 **History.** Each tub has a git repository in `.tubd/history/<tub>.git`

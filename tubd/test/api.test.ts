@@ -664,6 +664,53 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.equal(d3.verification_uri, `${base}/#/approve`);
   });
 
+  it('agents sign in with the connect code at once, until the owner makes a new one', async () => {
+    // Only the owner (or an agent allowed to manage agents) sees the code.
+    assert.equal((await req('GET', '/v1/agents/connect', { headers: key() })).status, 403);
+    const c = (await (await req('GET', '/v1/agents/connect', { headers: owner(false) })).json()) as { code: string; createdAt: string };
+    assert.match(c.code, /^tubc_[A-Za-z0-9_-]{32}$/);
+    assert.equal(((await (await req('GET', '/v1/agents/connect', { headers: owner(false) })).json()) as { code: string }).code, c.code, 'the same code until a new one is made');
+    // No session, key or approval: the code is enough.
+    const r = await req('POST', '/v1/agent-login/code', { body: { code: c.code, name: 'claude@laptop' } });
+    assert.equal(r.status, 200);
+    const t = (await r.json()) as { access_token: string; name: string };
+    assert.match(t.access_token, /^tubs_/);
+    assert.equal(t.name, 'claude@laptop');
+    const mine = { authorization: `Bearer ${t.access_token}` };
+    assert.equal((await req('GET', '/v1/tubs', { headers: mine })).status, 200);
+    assert.equal((await req('POST', '/v1/agent-login/code', { body: { code: `${c.code}x`, name: 'x' } })).status, 401);
+    assert.equal((await req('POST', '/v1/agent-login/code', { body: { name: 'x' } })).status, 401);
+    // A new code: the old one stops working, keys already given keep working.
+    assert.equal((await req('POST', '/v1/agents/connect', { headers: key() })).status, 403);
+    const n = (await (await req('POST', '/v1/agents/connect', { headers: owner() })).json()) as { code: string };
+    assert.notEqual(n.code, c.code);
+    assert.equal((await req('POST', '/v1/agent-login/code', { body: { code: c.code, name: 'late' } })).status, 401);
+    assert.equal((await req('GET', '/v1/tubs', { headers: mine })).status, 200);
+    assert.equal((await req('DELETE', '/v1/agents/self', { headers: mine })).status, 200);
+  });
+
+  it('keeps the owner\'s house rules, and every agent reads them first', async () => {
+    const first = (await (await req('GET', '/v1/rules', { headers: key() })).json()) as { rules: string[]; on: string[]; own: string[]; chosen: boolean; common: { id: string }[] };
+    assert.equal(first.chosen, false);
+    assert.ok(first.on.includes('online') && first.on.includes('money'), 'the common rules start checked');
+    assert.match(await (await req('GET', '/v1/guide', { headers: key() })).text(), /## The owner's house rules[\s\S]*Put an app online as soon as I ask/);
+    // An agent does not write the rules it works under.
+    assert.equal((await req('PUT', '/v1/rules', { body: { on: [] }, headers: key() })).status, 403);
+    assert.equal((await req('PUT', '/v1/rules', { body: { on: ['nope'] }, headers: owner() })).status, 400);
+    assert.equal((await req('PUT', '/v1/rules', { body: { on: ['money'], own: ['x'.repeat(301)] }, headers: owner() })).status, 400);
+    const set = await req('PUT', '/v1/rules', { body: { on: ['money', 'online'], own: ['  Use  Postgres for databases. ', 'Use Postgres for databases.', ''] }, headers: owner() });
+    assert.equal(set.status, 200);
+    const r = (await set.json()) as { rules: string[]; on: string[]; own: string[] };
+    assert.deepEqual(r.on, ['online', 'money'], 'in their own order');
+    assert.deepEqual(r.own, ['Use Postgres for databases.'], 'tidied, without repeats or empties');
+    const guide = await (await req('GET', '/v1/guide', { headers: key() })).text();
+    assert.match(guide, /- Never spend money[^\n]*\n- Use Postgres for databases\./);
+    assert.ok(!guide.includes('Choose names and addresses yourself'), 'an unchecked rule is not there');
+    assert.equal(((await (await req('GET', '/v1/instance', { headers: owner(false) })).json()) as { rulesChosen: boolean }).rulesChosen, true);
+    assert.equal((await req('PUT', '/v1/rules', { body: { on: [], own: [] }, headers: owner() })).status, 200);
+    assert.match(await (await req('GET', '/v1/guide', { headers: key() })).text(), /## The owner's house rules\n\nNone set\./);
+  });
+
   it('names the instance, and keeps a private dashboard off its public address', async () => {
     assert.equal((await req('PUT', '/v1/instance', { body: { name: 'home' }, headers: key() })).status, 403, 'owner only');
     assert.equal((await req('PUT', '/v1/instance', { body: { name: 'home', dashboardPublic: false }, headers: owner() })).status, 200);
@@ -851,7 +898,8 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.match(entry, /deployment\.yaml/);
     assert.match(entry, /Read a topic file before you work on that area\.$/m);
     assert.ok(!entry.includes('{{'), 'the instance is filled in');
-    assert.ok(entry.split('\n').length <= 60, 'the entry file stays short');
+    const withoutRules = entry.replace(/\n## The owner's house rules[\s\S]*?(?=\n## )/, '');
+    assert.ok(withoutRules.split('\n').length <= 60, "the entry file stays short, besides the owner's own rules");
     for (const t of ['accounts', 'services', 'data', 'ui', 'commands', 'format']) {
       const r = await req('GET', `/v1/guide/${t}`, { headers: key() });
       assert.equal(r.status, 200, t);

@@ -2,10 +2,15 @@
 // key of its own, named, listed in Settings and revocable on its own, instead
 // of the owner pasting the instance key into a prompt.
 //
-// Signing in is a device flow (RFC 8628 in shape): the tool asks for a code,
-// prints a link for its human, and polls; the owner approves the code in the
-// dashboard; the next poll gets the key, once. Keys are stored as hashes in
-// .tubd/agent-keys.json; codes live in memory only.
+// Signing in takes the instance's connect code: the owner hands it over once,
+// in the Connect an agent text at setup, and any agent with it gets its key at
+// once (Settings makes a new code, and the old one stops working). Or, for
+// owners who want to approve each agent, a device flow (RFC 8628 in shape): the
+// tool asks for a code, prints a link for its human, and polls; the owner
+// approves the code in the dashboard; the next poll gets the key, once. Keys are
+// stored as hashes in .tubd/agent-keys.json; device codes live in memory only;
+// the connect code in .tubd/agent-connect.json (0600), so the dashboard can show
+// it again.
 import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -70,14 +75,24 @@ const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 /** How often a key's last use is written down. */
 const TOUCH_MS = 60_000;
 
+/** The instance's connect code, and when it was made. */
+export interface ConnectCode {
+  code: string;
+  createdAt: string;
+}
+
 export class AgentKeys {
   private readonly file: string;
+  private readonly connectFile: string;
+  private connect?: ConnectCode;
+  private making?: Promise<ConnectCode>;
   private keys: StoredKey[] = [];
   private devices: Device[] = [];
   private saving = Promise.resolve();
 
   constructor(stateDir: string) {
     this.file = path.join(stateDir, 'agent-keys.json');
+    this.connectFile = path.join(stateDir, 'agent-connect.json');
   }
 
   async init(): Promise<void> {
@@ -86,6 +101,40 @@ export class AgentKeys {
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
     }
+    try {
+      const c = JSON.parse(await readFile(this.connectFile, 'utf8')) as ConnectCode;
+      if (typeof c.code === 'string' && c.code.startsWith('tubc_')) this.connect = c;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    }
+  }
+
+  // --- the connect code -----------------------------------------------------
+
+  /** The connect code, made the first time it is asked for. */
+  async connectCode(): Promise<ConnectCode> {
+    if (this.connect) return this.connect;
+    // Two first asks at once make one code.
+    this.making ??= this.newConnectCode().finally(() => (this.making = undefined));
+    return this.making;
+  }
+
+  /** A new connect code; the old one stops working. Keys already given keep working. */
+  async newConnectCode(): Promise<ConnectCode> {
+    const c: ConnectCode = { code: `tubc_${randomBytes(24).toString('base64url')}`, createdAt: new Date().toISOString() };
+    const tmp = `${this.connectFile}.${process.pid}.tmp`;
+    await writeFile(tmp, JSON.stringify(c, null, 2) + '\n', { mode: 0o600 });
+    await rename(tmp, this.connectFile);
+    this.connect = c;
+    return c;
+  }
+
+  /** An agent signing in with the connect code: its own key at once, or undefined for a wrong code. */
+  async signIn(code: string, name: string, grant?: Grant): Promise<{ key: string; id: string; name: string } | undefined> {
+    if (!this.connect || !equal(sha256(code), sha256(this.connect.code))) return undefined;
+    const clean = name.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 80) || 'agent';
+    const { key, id } = await this.mint(clean, grant);
+    return { key, id, name: clean };
   }
 
   private save(): Promise<void> {

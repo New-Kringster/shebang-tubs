@@ -55,6 +55,7 @@ const notLoggedIn = (url) => new CliError(`Not logged in to ${url} (or the key w
 const OPTIONS = /** @type {const} */ ({
   url: { type: 'string' },
   name: { type: 'string' },
+  connect: { type: 'string' },
   'passphrase-env': { type: 'string' },
   service: { type: 'string' },
   tail: { type: 'string' },
@@ -287,6 +288,20 @@ async function login(args, flags) {
     throw usageError(err instanceof Error ? err.message : String(err));
   }
   const named = typeof flags.name === 'string' && flags.name.trim() ? flags.name.trim() : undefined;
+  // With the instance's connect code (the owner's Connect an agent text): signed in at once, nobody approves.
+  if (typeof flags.connect === 'string') {
+    const name = named ?? defaultAgentName();
+    const r = await postOpen(`${url}/v1/agent-login/code`, { code: flags.connect.trim(), name });
+    const d = r.data;
+    if (r.ok && d && typeof d.access_token === 'string') {
+      writePending(url, undefined);
+      await finishLogin(url, { name }, d);
+      return;
+    }
+    if (r.status === 404) throw new CliError(`${url} does not take connect codes (HTTP 404): it is older than tubd 0.41. Run ${NPX} login ${url} to sign in with the owner's approval instead.`);
+    const why = d && typeof d.message === 'string' ? d.message : d && typeof d.error === 'string' ? d.error : `HTTP ${r.status}`;
+    throw new CliError(`Login with the connect code failed: ${why}`);
+  }
   let pending = readPending(url);
   // Carrying on needs no --name; a different --name asks again under that name.
   if (pending && named && pending.name !== named) pending = undefined;
@@ -463,7 +478,13 @@ async function guide(args, flags) {
   if (!GUIDE_DIR) throw new CliError(`The guide is not in this copy of shebang-tubs, and the instance did not answer (${why}).`);
   warn(`The guide bundled with shebang-tubs ${VERSION} (${why}). The instance's own may be newer.`);
   const text = readFileSync(path.join(GUIDE_DIR, topic ? `${topic}.md` : 'README.md'), 'utf8');
-  out(text.replaceAll('{{cli}}', NPX).replaceAll('{{url}}', url ?? '<instance URL>').replaceAll('{{version}}', 'x.y.z').trimEnd());
+  out(text.replaceAll('{{rules}}', `## The owner's house rules\n\nRead them on the instance: ${NPX} rules`).replaceAll('{{cli}}', NPX).replaceAll('{{url}}', url ?? '<instance URL>').replaceAll('{{version}}', 'x.y.z').trimEnd());
+}
+
+/** @param {string[]} _args @param {Flags} flags */
+async function rules(_args, flags) {
+  const r = /** @type {{ rules?: string[] }} */ (await (await call(session(flags), 'GET', '/v1/rules')).json());
+  out(r.rules?.length ? r.rules.map((t) => `- ${t}`).join('\n') : 'The owner set no house rules.');
 }
 
 // --- tub commands ----------------------------------------------------------
@@ -901,7 +922,8 @@ function envRequest(a, f) {
  * @type {Record<string, Command>}
  */
 const COMMANDS = {
-  login: { usage: 'login <instance url> [--name n] [--no-wait] [--open]', summary: 'Ask the owner to approve this agent; saves the key it gets.', run: login },
+  login: { usage: 'login <instance url> [--connect <code>] [--name n] [--no-wait] [--open]', summary: "Signs in and saves this agent's key: at once with the owner's connect code (from their Connect an agent text), or by asking the owner to approve.", run: login },
+  rules: { usage: 'rules', summary: "The owner's house rules: what you may do without asking, and what not to do.", run: rules },
   logout: { usage: 'logout [url]', summary: 'Revoke the saved key on the instance and forget it.', run: logout },
   status: { usage: 'status', summary: 'Which instance and agent the saved key belongs to; exits 1 if not logged in.', run: status },
   guide: { usage: 'guide [topic]', summary: `How tubs are built, for an agent to read first (markdown); then a topic before working on it: ${GUIDE_TOPICS.join(', ')}. Works offline.`, run: guide },

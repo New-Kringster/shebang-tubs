@@ -2,11 +2,13 @@
 // topic before working on that area: GET /v1/guide/<topic>. The text is plain
 // Markdown in the repository's guide/ folder, readable on GitHub and shipped in
 // the npm package too; here it gets this instance's address and version, and
-// {{cli}} becomes the command that runs this instance's own copy of the tool.
+// {{cli}} becomes the command that runs this instance's own copy of the tool,
+// and {{rules}} the owner's house rules.
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cliCommand } from './cli-package.ts';
+import { DEFAULT_RULES, rulesMarkdown, type SavedRules } from './house-rules.ts';
 
 /** The topics besides the entry file (guide/README.md), each guide/<topic>.md. */
 export const GUIDE_TOPICS = ['accounts', 'services', 'data', 'ui', 'commands', 'format'] as const;
@@ -28,6 +30,10 @@ function read(file: string): string {
 }
 
 /** The entry file, or one topic, with this instance's address and version filled in. */
-export function agentGuide(o: { url: string; version: string }, topic?: GuideTopic): string {
-  return read(topic ? `${topic}.md` : 'README.md').replaceAll('{{cli}}', cliCommand(o.url)).replaceAll('{{url}}', o.url).replaceAll('{{version}}', o.version);
+export function agentGuide(o: { url: string; version: string; rules?: SavedRules }, topic?: GuideTopic): string {
+  return read(topic ? `${topic}.md` : 'README.md')
+    .replaceAll('{{rules}}', rulesMarkdown(o.rules ?? DEFAULT_RULES))
+    .replaceAll('{{cli}}', cliCommand(o.url))
+    .replaceAll('{{url}}', o.url)
+    .replaceAll('{{version}}', o.version);
 }

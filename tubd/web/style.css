@@ -2667,3 +2667,16 @@ body.bare main { min-height: 100vh; padding-top: 40px; }
 .dash-traffic-tubs a:hover { text-decoration: underline; }
 .dash-traffic-tubs b { font-variant-numeric: tabular-nums; min-width: 3ch; text-align: right; }
 .dash-col { display: grid; gap: 16px; align-content: start; }
+
+/* House rules: the common ones as checkboxes, then the owner's own lines. */
+.rules-card { display: grid; gap: 14px; }
+.rules { display: grid; gap: 2px; }
+.rule { display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; border-radius: var(--r-md); line-height: 1.45; cursor: pointer; }
+.rule:hover { background: oklch(1 0 0 / 0.03); }
+.rule input { margin: 3px 0 0; flex: none; accent-color: var(--ok); }
+.rule input:not(:checked) + span { color: var(--ink-3); }
+.rules-own { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.rule.own { cursor: default; justify-content: space-between; align-items: center; border: 1px solid var(--edge); }
+.rule.own span { overflow-wrap: anywhere; }
+.rule-add { gap: 8px; }
+.rule-add input { flex: 1; min-width: 0; }

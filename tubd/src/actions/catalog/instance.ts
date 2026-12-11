@@ -4,6 +4,7 @@
 import { DEFAULT_GRANT, GRANTABLE, GROUP_WORDS, readGrant, type AccessMode } from '../../access.ts';
 import { agentGuide, GUIDE_TOPICS, isGuideTopic } from '../../agent-guide.ts';
 import { cliPackage } from '../../cli-package.ts';
+import { DEFAULT_RULES, HOUSE_RULES, MAX_OWN_RULES, readRules, ruleTexts } from '../../house-rules.ts';
 import { suggestName } from '../../names.ts';
 import { shebangOriginAllowed } from '../../owner-shebang.ts';
 import { SERVICES_CALLBACK } from '../../shebang-services.ts';
@@ -56,7 +57,7 @@ export const instanceActions: Action[] = [
     id: 'guide.get', method: 'GET', path: '/v1/guide', group: 'read',
     title: 'Read the guide', doc: 'How to build tubs and use this instance, for agents (Markdown). Read it first.',
     input: {},
-    run: (_i, c, d) => ({ reply: 'markdown', text: agentGuide({ url: guideBase(c, d), version: d.instance.version }) }),
+    run: (_i, c, d) => ({ reply: 'markdown', text: agentGuide({ url: guideBase(c, d), version: d.instance.version, rules: d.settings?.rules }) }),
   }),
   action({
     id: 'guide.topic', method: 'GET', path: '/v1/guide/:topic', group: 'read',
@@ -64,7 +65,34 @@ export const instanceActions: Action[] = [
     input: { topic: s.str('the topic') },
     run: (i, c, d) => {
       if (!isGuideTopic(i.topic)) throw new TubError(404, `no guide topic ${i.topic}; the topics are ${GUIDE_TOPICS.join(', ')}`);
-      return { reply: 'markdown', text: agentGuide({ url: guideBase(c, d), version: d.instance.version }, i.topic) };
+      return { reply: 'markdown', text: agentGuide({ url: guideBase(c, d), version: d.instance.version, rules: d.settings?.rules }, i.topic) };
+    },
+  }),
+  action({
+    id: 'rules.get', method: 'GET', path: '/v1/rules', group: 'read',
+    title: 'Read the house rules', doc: "The owner's house rules for agents: {rules: [text], on: [id], own: [text], chosen, common: [{id, text, on}]}. The guide starts with them.",
+    input: {},
+    run: (_i, _c, d) => {
+      const r = d.settings?.rules ?? DEFAULT_RULES;
+      return { rules: ruleTexts(r), on: r.on, own: r.own, chosen: d.settings?.rulesChosen ?? false, common: HOUSE_RULES };
+    },
+  }),
+  action({
+    // The owner's: an agent does not write the rules it works under (unless agents have full access).
+    id: 'rules.set', method: 'PUT', path: '/v1/rules', group: 'owner',
+    title: 'Set the house rules', done: 'Set the house rules',
+    doc: `Which common rules are on (ids from GET /v1/rules) and the owner's own lines (up to ${MAX_OWN_RULES}).`,
+    input: { on: s.strs('the common rules that are on, by id'), own: s.opt(s.strs("the owner's own rules, one per line")) },
+    run: async (i, _c, d) => {
+      const set = need(d.settings?.setRules, 'house rules are not set up on this instance');
+      let r;
+      try {
+        r = readRules(i.on, i.own ?? []);
+      } catch (err) {
+        throw new TubError(400, (err as Error).message);
+      }
+      await set.call(d.settings, r);
+      return { rules: ruleTexts(r), on: r.on, own: r.own, chosen: true, common: HOUSE_RULES };
     },
   }),
   action({
@@ -92,6 +120,7 @@ export const instanceActions: Action[] = [
         accessChosen: d.settings?.accessChosen ?? false,
         // The version of the command line tool this instance serves at /cli/<version>.tgz, or null.
         cli: cliPackage()?.version ?? null,
+        rulesChosen: d.settings?.rulesChosen ?? false,
       };
     },
   }),
@@ -161,6 +190,19 @@ export const instanceActions: Action[] = [
     title: 'List agents', doc: 'Signed-in agents: [{id, name, prefix, createdAt, lastUsedAt, grant?, asked?}].',
     input: {},
     run: (_i, _c, d) => need(d.agents, NO_AGENTS).list(),
+  }),
+  action({
+    id: 'agents.connect', method: 'GET', path: '/v1/agents/connect', group: 'agents',
+    title: 'Show the connect code', doc: 'The code any agent signs in with, once, without an approval: {code, createdAt}. It goes in the Connect an agent text.',
+    input: {},
+    run: (_i, _c, d) => need(need(d.agents, NO_AGENTS).connectCode, NO_AGENTS).call(d.agents),
+  }),
+  action({
+    id: 'agents.connect.new', method: 'POST', path: '/v1/agents/connect', group: 'agents', destructive: true,
+    title: 'Make a new connect code', done: 'Made a new connect code',
+    doc: 'The old code stops working; agents already signed in keep their keys (revoke those one by one).',
+    input: {},
+    run: (_i, _c, d) => need(need(d.agents, NO_AGENTS).newConnectCode, NO_AGENTS).call(d.agents),
   }),
   action({
     id: 'agents.pending', method: 'GET', path: '/v1/agent-login/pending', group: 'agents',

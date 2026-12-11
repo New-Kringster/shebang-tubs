@@ -166,7 +166,8 @@ export const SCREENS: Screen[] = [
   { name: 'onboarding-github-token', mode: 'fresh', hash: '#/welcome/5', ready: '.wizard .gh-start', then: (p) => p.locator('.gh-alt > summary').click() },
   { name: 'onboarding-github-wait', mode: 'github-wait', hash: '#/welcome/5', ready: '.wizard .device-code' },
   { name: 'onboarding-github-done', hash: '#/welcome/5', ready: '.wizard .gh-done' },
-  { name: 'onboarding-agents', mode: 'fresh', hash: '#/welcome/6', ready: '.wizard .agent-list' },
+  { name: 'onboarding-rules', mode: 'fresh', hash: '#/welcome/6', ready: '.wizard .rules .rule' },
+  { name: 'onboarding-agents', mode: 'fresh', hash: '#/welcome/7', ready: '.wizard .agent-list' },
   // The overview: what Shebang services allow and use, the tubs, the web, the mesh, the latest activity.
   { name: 'overview', hash: '#/', ready: '.usage-num' },
   // CPU, Memory and Disk: reading the CPU graph at its busy spell (a phone shows gauges instead, so there is nothing to point at).
@@ -813,6 +814,7 @@ export const SCREENS: Screen[] = [
       await p.waitForSelector('dialog[open] input');
     },
   },
+  { name: 'settings-rules', hash: '#/settings/rules', ready: '.rules-card .rules-own .rule' },
   { name: 'settings-agents', hash: '#/settings/agents', ready: '.agent-list .agent-row' },
   { name: 'settings-agents-ask', mode: 'agent-ask', hash: '#/settings/agents', ready: '.agent-list .agent-row.waiting' },
   { name: 'settings-agents-full', mode: 'access-full', hash: '#/settings/agents', ready: '.agent-list .agent-row' },
