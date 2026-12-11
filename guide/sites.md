@@ -26,7 +26,8 @@ wrangler.json
 
 Better, put the files in a subfolder (`"directory": "public"`). With `"."`,
 tubs adds an `.assetsignore` so `.env`, `data/` and its own files are never
-served; list anything else private there too. Every file is served with its type, an
+served. Your function code is served too then (secrets never are: they are
+in `.env`); list anything else private in `.assetsignore`. Every file is served with its type, an
 ETag and cache headers. As on Cloudflare, a page answers at its name without
 `.html` (`/embed/card.html` redirects to `/embed/card`), so link to that. Each
 tub keeps its own files; don't link to another tub's.
