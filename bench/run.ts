@@ -22,6 +22,7 @@ import { mkdirSync, writeFileSync, createWriteStream, readFileSync, rmSync, chmo
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
+import { Resolver } from 'node:dns/promises';
 import { PROMPTS } from './prompts.ts';
 import { tubs, coolify, PROTOCOL, type Target } from './targets.ts';
 import { readTranscript } from './transcript.ts';
@@ -43,6 +44,18 @@ const budget = arg('budget', '5') ?? '5';
 const minutes = Number(arg('minutes', '40'));
 const tokenFile = process.env.BENCH_CLAUDE_TOKEN_FILE;
 const loginVolume = process.env.BENCH_CLAUDE_VOLUME ?? 'tubs-bench-claude';
+
+/**
+ * The check stands in for anyone on the internet, so it looks the app's name up in public DNS: a resolver on
+ * this network can still hold "no such name" for a name that was deleted and made again within its negative TTL.
+ */
+async function publicDns(url: string): Promise<string[]> {
+  const host = new URL(url).hostname;
+  const r = new Resolver();
+  r.setServers(['1.1.1.1', '8.8.8.8']);
+  const ips = await r.resolve4(host).catch(() => [] as string[]);
+  return ips.length ? [`--host-resolver-rules=MAP ${host} ${ips[0]}`] : [];
+}
 
 const prompts = only ? PROMPTS.filter((p) => p.id === only) : PROMPTS;
 if (!prompts.length) throw new Error(`no prompt ${only}; there are ${PROMPTS.map((p) => p.id).join(', ')}`);
@@ -101,7 +114,7 @@ for (const p of prompts) {
   /** @type {{ ok: boolean, error?: string }} */
   let check: { ok: boolean; error?: string; screenshot?: string } = { ok: false, error: 'no public address reported' };
   if (t.publicUrl) {
-    const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' });
+    const browser = await chromium.launch({ ...(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' }), args: await publicDns(t.publicUrl) });
     const page = await (await browser.newContext()).newPage();
     const token = randomBytes(6).toString('hex');
     try {

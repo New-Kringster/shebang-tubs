@@ -4,6 +4,18 @@ One run per prompt and target, Claude Code (Sonnet) in the sealed agent
 container, checked in a real browser on the public address. Raw results are in
 `results/`, one JSON file per run.
 
+## 2026-12-11: tubs 0.40.6, rerun
+
+4 of 4: guestbook 141 s ², shortener 97 s, chat room 202 s ², photo drop 107 s,
+$1.08 in all. No agent searched for how to go public: each ran `domain` right
+after `deploy`, from the guide's checklist.
+
+² The first check failed on this network's DNS, not the app: the names had
+been deleted after the previous run and looked up once, so the local resolver
+held "no such name" for its 30-minute negative TTL (the guestbook agent's own
+curl hit the same, its one failed command). Re-checked through public DNS,
+which the runner now uses for every check.
+
 ## 2026-12-11: tubs 0.40.5 against Coolify 4.7.10
 
 | | tubs | Coolify |

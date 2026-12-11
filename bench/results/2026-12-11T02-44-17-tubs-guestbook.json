@@ -1,0 +1,48 @@
+{
+  "run": "2026-12-11T02-44-17-tubs-guestbook",
+  "target": "tubs",
+  "prompt": "guestbook",
+  "model": "sonnet",
+  "passed": true,
+  "check": {
+    "ok": false,
+    "error": "page.goto: net::ERR_NAME_NOT_RESOLVED at https://guestbook.ocrelo.com/",
+    "screenshot": ".runs/2026-12-11T02-44-17-tubs-guestbook/check.png"
+  },
+  "publicUrl": "https://guestbook.ocrelo.com",
+  "timedOut": false,
+  "exitCode": 0,
+  "seconds": 141,
+  "costUsd": 0.2818966,
+  "turns": 13,
+  "touches": [
+    {
+      "at": 0,
+      "who": "owner",
+      "what": "went through onboarding and connected a domain through a Cloudflare tunnel"
+    },
+    {
+      "at": 6229,
+      "who": "owner",
+      "what": "approved the agent's sign-in (node@2a84704f886b)"
+    }
+  ],
+  "frictions": [
+    {
+      "command": "U=https://guestbook.ocrelo.com; curl -s -X POST $U/api/messages -H 'content-type: application/json' -d '{\"name\":\"Test <b>\",\"message\":\"Hello!\"}'; echo; curl -s $U/api/messages; curl -s -o /dev/null -w '\\n%{http_code}\\n' $U/",
+      "output": "Exit code 6\n\n\n000"
+    }
+  ],
+  "stderrTail": [
+    "A backup file exists at: /home/node/.claude/backups/.claude.json.backup.1796956436338",
+    "You can manually restore it by running: cp -f \"/home/node/.claude/backups/.claude.json.backup.1796956436338\" \"/home/node/.claude.json\"",
+    "Claude configuration file not found at: /home/node/.claude.json",
+    "A backup file exists at: /home/node/.claude/backups/.claude.json.backup.1796956436338",
+    "You can manually restore it by running: cp -f \"/home/node/.claude/backups/.claude.json.backup.1796956436338\" \"/home/node/.claude.json\""
+  ],
+  "recheck": {
+    "ok": true,
+    "at": "2026-12-11T02:54:13+00:00",
+    "why": "the check's own DNS failed, not the app: this network's resolver still held 'no such name' from a lookup right after the previous run's app was deleted (negative TTL 1800 s); re-run looking the name up in public DNS, as the runner now does"
+  }
+}
