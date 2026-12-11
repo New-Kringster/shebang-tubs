@@ -93,6 +93,37 @@ already says make it public then that's approval and just one shot it."
   agent when they want; never part of onboarding.
 - The benchmark waits until these are in.
 
+### Sites: one page, functions, files (Braven, 2026-12-11)
+
+"A simple cdn and functions bundled with tubs for those really extra simple
+deployments where it's just 1 html page, and also allows functions to run
+simple things that those html pages may need."
+
+Decided (with the spike's numbers, scratchpad `wd/`):
+
+- **A site is a tub**, listed, addressed, versioned and exported like any
+  other, and its folder is a standard Workers project: files (index.html,
+  images, iframes...) plus optional `wrangler.json` with `main` (functions)
+  and `kv_namespaces`. Each tub holds its own files; a shared files space
+  is only for special cases, later.
+- **Runtime: workerd** (Apache-2.0, Cloudflare Workers' open-source runtime;
+  linux x64/arm64, macOS, Windows). Tested: assets with types, ETag and
+  cache headers; the real KV API kept across restarts; .env secrets; the
+  private network refused by default.
+- **Hybrid**: files-only sites share one process (they cannot get stuck; a
+  few MB each, and no Docker network each, which ran out on testtub once);
+  a site with functions gets a small workerd of its own (~70 MB), because
+  in one process a function stuck for 8 s froze another site for 7.5 s
+  (open-source workerd has no CPU limits) and any functions change restarts
+  the process. Neither builds an image.
+- **Functions keep**: secrets (.env, init, needs) and a small KV per site,
+  inside the tub folder, so snapshots and export carry it.
+
+Phases: (1) sites with functions: a `site` pack, own container from the
+bundled workerd, no build; (2) files-only sites in the shared process;
+(3) `shebang-tubs dev <folder>` runs a site locally with the same runtime
+(the no-SSH way of working), the `sites` guide topic and starters.
+
 ## Shared volumes: the shape (spike, 2026-12-10)
 
 A tub reaches the mesh only through its sidecar (the main service shares its

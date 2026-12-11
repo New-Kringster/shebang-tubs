@@ -22,6 +22,8 @@ approve. Everything the owner can do in the dashboard, you can do with `do
 
 ## Every tub, before you deploy
 
+A page or a few, its files and small functions: a site (topic `sites`).
+
 - [ ] One folder: `compose.yaml` that runs with plain `docker compose up`, and
       `tub.yaml` with `name`, the `public` service and its container port, and
       an `icon`.
@@ -46,6 +48,7 @@ approve. Everything the owner can do in the dashboard, you can do with `do
 
 | Topic | Read it before you work on |
 |---|---|
+| `sites` | a page and its files, with small functions: no compose.yaml |
 | `accounts` | sign-in for the app's users, the shebang account frames and API |
 | `services` | MQTT, TURN, the webhook inbox and the mesh |
 | `data` | databases, volumes, export and restore, snapshots, disks |
@@ -53,7 +56,5 @@ approve. Everything the owner can do in the dashboard, you can do with `do
 | `commands` | deploying, logs, addresses, limits, files, GitHub, access, MCP, the raw API |
 | `format` | every tub.yaml key, deployment.yaml, dashboard widgets |
 
-`shebang-tubs guide <topic>` prints one, `GET {{url}}/v1/guide/<topic>`
-serves it, and they are in `guide/` at https://github.com/New-Kringster/shebang-tubs.
-
+`shebang-tubs guide <topic>` or `GET {{url}}/v1/guide/<topic>` prints one.
 Read a topic file before you work on that area.

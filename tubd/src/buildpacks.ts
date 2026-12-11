@@ -5,6 +5,8 @@
 //   dockerfile  a Dockerfile: compose.yaml builds it
 //   static      a site of plain files (index.html): a Dockerfile that serves
 //               them with Caddy
+//   site        a Workers project (wrangler.json): files, and functions if it
+//               has any, run by workerd with no build (src/sites.ts)
 //   railpack    an app Railpack recognises (Node, Python, Go, PHP, Ruby, Java,
 //               Rust, Elixir, Deno, a Vite or Astro site…): railpack-plan.json,
 //               which BuildKit builds through Railpack's frontend
@@ -19,8 +21,9 @@ import { stringify } from 'yaml';
 import { COMPOSE_NAMES } from './compose-import.ts';
 import { TubError } from './errors.ts';
 import { run } from './run.ts';
+import { SITE_PORT, wranglerFile, writeSiteFiles } from './sites.ts';
 
-export const PACKS = ['dockerfile', 'static', 'railpack'] as const;
+export const PACKS = ['dockerfile', 'site', 'static', 'railpack'] as const;
 export type Pack = (typeof PACKS)[number];
 
 /** How to build a folder that has no compose file. Everything is optional; tubd guesses the rest. */
@@ -60,14 +63,17 @@ const APP_FILES = ['package.json', 'requirements.txt', 'pyproject.toml', 'Pipfil
 
 /** The pack to use when the folder needs one, or undefined when it has its own compose file or tub.yaml. */
 export function needsPack(dir: string): boolean {
-  if (existsSync(path.join(dir, 'tub.yaml'))) return false;
-  return !COMPOSE_NAMES.some((n) => existsSync(path.join(dir, n)));
+  if (COMPOSE_NAMES.some((n) => existsSync(path.join(dir, n)))) return false;
+  // A site may bring its own tub.yaml (icon, init, needs): the pack keeps it.
+  return !existsSync(path.join(dir, 'tub.yaml')) || wranglerFile(dir) !== undefined;
 }
 
 /** What auto picks for a folder, and why. */
 export function detectPack(dir: string, choice: BuildChoice = {}): { pack: Pack; why: string } | undefined {
   const dockerfile = choice.dockerfile ?? 'Dockerfile';
   if (existsSync(path.join(dir, dockerfile))) return { pack: 'dockerfile', why: `it has a ${dockerfile}` };
+  const wrangler = wranglerFile(dir);
+  if (wrangler) return { pack: 'site', why: `it has a ${wrangler}` };
   const app = APP_FILES.find((f) => existsSync(path.join(dir, f)));
   if (!app) {
     const root = staticRoot(dir, choice.root);
@@ -118,23 +124,29 @@ export async function applyPack(dir: string, name: string, choice: BuildChoice =
   const notes: string[] = [];
   if (choice.pack && choice.pack !== 'auto') {
     pack = choice.pack;
-    notes.push(`Building it as ${packName(pack)}, as asked`);
+    notes.push(`${pack === 'site' ? 'Running' : 'Building'} it as ${packName(pack)}, as asked`);
   } else {
     const found = detectPack(dir, choice);
     if (!found) {
-      throw new TubError(422, 'there is no compose.yaml, tub.yaml, Dockerfile, index.html or app tubd recognises in it. Add a compose.yaml, or choose a build pack (dockerfile, static, railpack)');
+      throw new TubError(422, 'there is no compose.yaml, tub.yaml, Dockerfile, wrangler.json, index.html or app tubd recognises in it. Add a compose.yaml, or choose a build pack (dockerfile, site, static, railpack)');
     }
     pack = found.pack;
-    notes.push(`Building it as ${packName(pack)}: ${found.why}`);
+    notes.push(`${pack === 'site' ? 'Running' : 'Building'} it as ${packName(pack)}: ${found.why}`);
   }
   const port = checkPort(choice.port);
   if (pack === 'dockerfile') return { ...(await writeDockerfilePack(dir, name, choice, port, notes)), notes };
+  if (pack === 'site') {
+    if (choice.port !== undefined) notes.push('A site listens where workerd does: the port given is not used');
+    const site = await writeSiteFiles(dir, name);
+    notes.push(...site.notes);
+    return { pack, port: SITE_PORT, wrote: site.wrote, notes };
+  }
   if (pack === 'static') return { ...(await writeStaticPack(dir, name, choice, port, notes)), notes };
   return { ...(await writeRailpack(dir, name, choice, port, notes, tools)), notes };
 }
 
 export function packName(p: Pack): string {
-  return p === 'dockerfile' ? 'its Dockerfile' : p === 'static' ? 'a static site' : 'a Railpack app';
+  return p === 'dockerfile' ? 'its Dockerfile' : p === 'site' ? 'a site (workerd)' : p === 'static' ? 'a static site' : 'a Railpack app';
 }
 
 function checkPort(p: number | undefined): number | undefined {

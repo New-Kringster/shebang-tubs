@@ -11,7 +11,7 @@ import { cliCommand } from './cli-package.ts';
 import { DEFAULT_RULES, rulesMarkdown, type SavedRules } from './house-rules.ts';
 
 /** The topics besides the entry file (guide/README.md), each guide/<topic>.md. */
-export const GUIDE_TOPICS = ['accounts', 'services', 'data', 'ui', 'commands', 'format'] as const;
+export const GUIDE_TOPICS = ['sites', 'accounts', 'services', 'data', 'ui', 'commands', 'format'] as const;
 export type GuideTopic = (typeof GUIDE_TOPICS)[number];
 export const isGuideTopic = (t: string): t is GuideTopic => (GUIDE_TOPICS as readonly string[]).includes(t);
 

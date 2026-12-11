@@ -23,7 +23,7 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 ### `GET /v1/guide/:topic`
 
-`guide.topic`: One topic of the guide: accounts, services, data, ui, commands, format.
+`guide.topic`: One topic of the guide: sites, accounts, services, data, ui, commands, format.
 
 - `topic` (string, path): the topic
 
@@ -389,7 +389,7 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 - `name` (string, path): the tub
 - `wait` (boolean, query, optional): wait until it is up or has failed (at most 5 minutes) and say how it went
 - `onFailure` (keep | revert, query, optional): keep (default) or revert: if it fails once up, go back to the version before (waits)
-- `pack` (auto | dockerfile | static | railpack, query, optional): build pack for a folder with no compose file: auto (default), dockerfile, static or railpack
+- `pack` (auto | dockerfile | site | static | railpack, query, optional): build pack for a folder with no compose file: auto (default), dockerfile, site (wrangler.json: files and functions on workerd), static or railpack
 - `port` (integer, query, optional): the port the app listens on (default: EXPOSE, 80 for static, else 8080 given as PORT)
 - `root` (string, query, optional): static: the folder to serve
 - `buildCmd` (string, query, optional): railpack: the build command
@@ -731,7 +731,7 @@ GitHub, build packs, pull-request previews.
 - `dir` (string, body, optional): the folder holding the tub, default the top
 - `publish` (boolean, body, optional): push the tub's current code to the repository first
 - `autoDeploy` (boolean, body, optional): deploy each new commit (default); off, commits wait until source.check with force
-- `pack` (auto | dockerfile | static | railpack, body, optional): build pack for a folder with no compose file: auto (default), dockerfile, static or railpack
+- `pack` (auto | dockerfile | site | static | railpack, body, optional): build pack for a folder with no compose file: auto (default), dockerfile, site (wrangler.json: files and functions on workerd), static or railpack
 - `port` (integer, body, optional): the port the app listens on (default: EXPOSE, 80 for static, else 8080 given as PORT)
 - `root` (string, body, optional): static: the folder to serve
 - `buildCmd` (string, body, optional): railpack: the build command
@@ -745,7 +745,7 @@ GitHub, build packs, pull-request previews.
 - `name` (string, path): the tub
 - `autoDeploy` (boolean, body, optional): deploy each new commit
 - `onFailure` (keep | revert, body, optional): keep (default) or revert: a commit whose tub then fails goes back to the version before
-- `pack` (auto | dockerfile | static | railpack, body, optional): build pack for a folder with no compose file: auto (default), dockerfile, static or railpack
+- `pack` (auto | dockerfile | site | static | railpack, body, optional): build pack for a folder with no compose file: auto (default), dockerfile, site (wrangler.json: files and functions on workerd), static or railpack
 - `port` (integer, body, optional): the port the app listens on (default: EXPOSE, 80 for static, else 8080 given as PORT)
 - `root` (string, body, optional): static: the folder to serve
 - `buildCmd` (string, body, optional): railpack: the build command

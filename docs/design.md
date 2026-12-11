@@ -652,6 +652,34 @@ config file. Rules:
   tub's `init` command.
 
 
+### Sites: a page, its files, a few functions (0.43)
+
+Braven, 2026-12-11: "a simple cdn and functions bundled with tubs for those
+really extra simple deployments where it's just 1 html page". A site is a
+Workers project (`wrangler.json`: `assets.directory`, optional `main` and
+`kv_namespaces`) that the `site` build pack runs with workerd, Cloudflare
+Workers' open-source runtime (src/sites.ts). Auto picks it for a folder with
+a wrangler.json, after a Dockerfile and before Railpack; a site may bring
+its own tub.yaml.
+
+- **No build.** The compose service is `shebang-tubs/sites:<workerd
+  version>`: workerd and esbuild (carried in tubd's image at /opt/sites,
+  as workerd needs glibc) on distroless Debian, built by tubd the first
+  time a site needs it, before a deploy changes anything and before any
+  start (TubCompose's beforeUp), so a pruned image comes back.
+- **Hardened**: read-only root, all capabilities dropped, no new
+  privileges, the folder mounted at /site. workerd itself refuses
+  connections to private addresses.
+- **State**: KV in `data/workerd/` (out of history, in snapshots and
+  export); a site with KV is stopped for a snapshot (`export.quiesce`),
+  as KV is SQLite. Secrets come from `.env`.
+- **Why a container per site with functions**: in one workerd process a
+  function busy for 8 s held another site for 7.5 s (open-source workerd
+  has no CPU limits), and any change restarts the process. Measured cost:
+  12 MiB per site container. Files-only sites are to share one process
+  later, mostly to spare Docker networks (each compose project takes one,
+  and the address pools ran out on testtub once).
+
 ### One setup: the connect code and house rules (0.41)
 
 Braven, 2026-12-11: one setup when the instance is set up; after that an

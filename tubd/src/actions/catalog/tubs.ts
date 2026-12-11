@@ -19,7 +19,7 @@ const sizeOrNull = (doc: string) => s.opt({ ...s.any(doc), nullable: true as con
 const buildFields = (where?: 'query') => {
   const w = where ? { in: where } : {};
   return {
-    pack: s.opt(s.str('build pack for a folder with no compose file: auto (default), dockerfile, static or railpack', { enum: ['auto', ...PACKS] as const, ...w })),
+    pack: s.opt(s.str('build pack for a folder with no compose file: auto (default), dockerfile, site (wrangler.json: files and functions on workerd), static or railpack', { enum: ['auto', ...PACKS] as const, ...w })),
     port: s.opt(s.int('the port the app listens on (default: EXPOSE, 80 for static, else 8080 given as PORT)', { min: 1, max: 65535, ...w })),
     root: s.opt(s.str('static: the folder to serve', w)),
     buildCmd: s.opt(s.str('railpack: the build command', w)),

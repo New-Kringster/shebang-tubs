@@ -19,12 +19,15 @@ export class TubCompose {
   private readonly tubDir: string;
   private readonly overrideFile: string;
   private readonly env: Record<string, string>;
+  /** Runs before every start: makes images that aren't built from the folder (a site's workerd). */
+  private readonly beforeUp?: () => Promise<void>;
 
-  constructor(name: string, tubDir: string, overrideFile: string, env: Record<string, string>) {
+  constructor(name: string, tubDir: string, overrideFile: string, env: Record<string, string>, opts: { beforeUp?: () => Promise<void> } = {}) {
     this.project = `${PROJECT_PREFIX}${name}`;
     this.tubDir = tubDir;
     this.overrideFile = overrideFile;
     this.env = env;
+    this.beforeUp = opts.beforeUp;
   }
 
   private base(): string[] {
@@ -74,6 +77,7 @@ export class TubCompose {
    */
   async up(opts: { recreate?: boolean; onOutput?: (chunk: string) => void } = {}): Promise<string> {
     await this.thaw();
+    await this.beforeUp?.();
     return this.exec(['up', '-d', '--remove-orphans', '--no-build', ...(opts.recreate ? ['--force-recreate'] : [])], undefined, opts.onOutput);
   }
   /** `builder`: a buildx builder to build with (see Builders), instead of the engine's own. */

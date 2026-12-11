@@ -910,7 +910,7 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.ok(!entry.includes('{{'), 'the instance is filled in');
     const withoutRules = entry.replace(/\n## The owner's house rules[\s\S]*?(?=\n## )/, '');
     assert.ok(withoutRules.split('\n').length <= 60, "the entry file stays short, besides the owner's own rules");
-    for (const t of ['accounts', 'services', 'data', 'ui', 'commands', 'format']) {
+    for (const t of ['sites', 'accounts', 'services', 'data', 'ui', 'commands', 'format']) {
       const r = await req('GET', `/v1/guide/${t}`, { headers: key() });
       assert.equal(r.status, 200, t);
       assert.ok(entry.includes(`\`${t}\``), `the entry file lists ${t}`);

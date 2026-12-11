@@ -8,6 +8,7 @@ import { parse } from 'yaml';
 import { applyPack, detectPack, exposedPort, keepOutOfImage, needsPack, RAILPACK_FRONTEND, usesFrontend } from '../src/buildpacks.ts';
 import { Builders } from '../src/builder.ts';
 import { TubError } from '../src/errors.ts';
+import { parseJsonc, readSite, SITES_IMAGE, siteImagesIn } from '../src/sites.ts';
 
 const dirs: string[] = [];
 async function folder(files: Record<string, string>): Promise<string> {
@@ -37,6 +38,49 @@ describe('build packs', () => {
     assert.equal(detectPack(await folder({ 'index.html': '<p>hi', 'package.json': '{}' }))?.pack, 'railpack', 'a site with a build step is Railpack\'s');
     assert.equal(detectPack(await folder({ 'requirements.txt': 'flask\n' }))?.pack, 'railpack');
     assert.equal(detectPack(await folder({ 'README.md': 'hi' })), undefined);
+  });
+
+  it('take a Workers project (wrangler.json) as a site, before Railpack, and keep its own tub.yaml', async () => {
+    assert.equal(detectPack(await folder({ 'wrangler.json': '{}', 'package.json': '{}' }))?.pack, 'site');
+    assert.equal(detectPack(await folder({ 'wrangler.jsonc': '{}', 'index.html': '<p>hi' }))?.pack, 'site');
+    assert.equal(needsPack(await folder({ 'tub.yaml': 'name: x\nicon: rocket\n', 'wrangler.json': '{}' })), true, 'a site with its own tub.yaml still gets its compose file');
+    assert.equal(needsPack(await folder({ 'compose.yaml': 'services: {}\n', 'wrangler.json': '{}' })), false);
+  });
+
+  it('run a site on workerd with no build, hardened, with KV in data/ and its own tub.yaml kept', async () => {
+    const d = await folder({
+      'wrangler.jsonc': '{\n  // counter\n  "main": "worker.js", "assets": { "directory": "public" },\n  "kv_namespaces": [{ "binding": "KV", "id": "x" }],\n}\n',
+      'worker.js': 'export default { fetch() { return new Response("hi") } }\n',
+      'public/index.html': '<p>hi',
+      'tub.yaml': 'name: other\nicon: rocket\n',
+    });
+    const r = await applyPack(d, 'demo');
+    assert.equal(r?.pack, 'site');
+    assert.equal(r?.port, 8080);
+    assert.ok(r?.notes.some((n) => /functions/.test(n)) && r.notes.some((n) => /data\/workerd/.test(n)), r?.notes.join('; '));
+    const app = (await yaml(d, 'compose.yaml')).services.app;
+    assert.equal(app.image, SITES_IMAGE);
+    assert.equal(app.build, undefined, 'nothing to build');
+    assert.deepEqual(app.volumes, ['./:/site']);
+    assert.equal(app.read_only, true);
+    assert.deepEqual(app.cap_drop, ['ALL']);
+    assert.ok(app.command.includes('/site/data/workerd'));
+    const meta = await yaml(d, 'tub.yaml');
+    assert.equal(meta.icon, 'rocket', 'its own tub.yaml is kept');
+    assert.deepEqual(meta.public, { service: 'app', port: 8080 });
+    assert.deepEqual(meta.export, { quiesce: ['app'] }, 'KV is stopped for a snapshot');
+    assert.deepEqual(siteImagesIn(await readFile(path.join(d, 'compose.yaml'), 'utf8')), [SITES_IMAGE]);
+    assert.deepEqual(siteImagesIn('services: {a: {image: postgres:17}}\n'), []);
+  });
+
+  it('say what is wrong with a site before anything runs', async () => {
+    const refused = async (files: Record<string, string>, match: RegExp) =>
+      assert.rejects(readSite(await folder(files)), (e: unknown) => e instanceof TubError && e.status === 422 && match.test(e.message));
+    await refused({ 'wrangler.json': '{ nope' }, /not valid JSON/);
+    await refused({ 'wrangler.json': '{"main": "missing.js"}' }, /main missing\.js is not in the folder/);
+    await refused({ 'wrangler.json': '{"assets": {"directory": "../etc"}}' }, /outside the folder/);
+    await refused({ 'wrangler.json': '{"name": "x"}' }, /needs main.*assets\.directory/);
+    assert.deepEqual(parseJsonc('{"a": "// not a comment", /* c */ "b": [1,],}'), { a: '// not a comment', b: [1] });
   });
 
   it('read the port from EXPOSE', () => {

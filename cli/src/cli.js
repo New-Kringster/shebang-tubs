@@ -453,7 +453,7 @@ async function status(_args, flags) {
 
 /** The guide shipped in this package (guide/), or the repository's own while developing. */
 const GUIDE_DIR = [new URL('../guide/', import.meta.url), new URL('../../guide/', import.meta.url)].map((u) => u.pathname).find((d) => existsSync(path.join(d, 'README.md')));
-const GUIDE_TOPICS = ['accounts', 'services', 'data', 'ui', 'commands', 'format'];
+const GUIDE_TOPICS = ['sites', 'accounts', 'services', 'data', 'ui', 'commands', 'format'];
 
 /**
  * The instance's guide when logged in (it knows the instance's address and
@@ -493,7 +493,7 @@ async function rules(_args, flags) {
 
 /** @param {string[]} args @param {Flags} flags */
 async function deploy(args, flags) {
-  need(args, 1, 'deploy <dir> [--name n] [--wait] [--revert-on-failure] [--passphrase-env VAR] [--pack auto|dockerfile|static|railpack] [--port p]');
+  need(args, 1, 'deploy <dir> [--name n] [--wait] [--revert-on-failure] [--passphrase-env VAR] [--pack auto|dockerfile|site|static|railpack] [--port p]');
   const dir = path.resolve(args[0]);
   if (!existsSync(dir) || !statSync(dir).isDirectory()) throw usageError(`${args[0]} is not a folder.`);
   const name = typeof flags.name === 'string' && flags.name ? flags.name : await tubName(dir);

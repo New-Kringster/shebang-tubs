@@ -6698,8 +6698,9 @@ function historyPanel(name) {
 
 /** The build packs in words, for a folder with no compose file. */
 const PACK_WORDS = /** @type {Record<string, [string, string]>} */ ({
-  auto: ['Choose for me', 'A Dockerfile if there is one, then plain files with an index.html, then Railpack.'],
+  auto: ['Choose for me', 'A Dockerfile if there is one, then a wrangler.json, then plain files with an index.html, then Railpack.'],
   dockerfile: ['Its Dockerfile', 'Built with docker build.'],
+  site: ['A site', 'A wrangler.json: its files, and functions if it has them, run by workerd. No build.'],
   static: ['Plain files', 'Served as they are: HTML, CSS, a built site.'],
   railpack: ['Railpack', 'Works out how to build and start Node, Python, Go, Ruby, PHP, Java and more.'],
 });

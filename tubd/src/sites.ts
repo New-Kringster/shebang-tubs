@@ -1,0 +1,174 @@
+// Sites: the simplest tubs. A site is a Workers project (Cloudflare's format,
+// which agents know): files such as index.html, images and pages for iframes,
+// and, if it needs any, functions in `main` with a small KV store, all in a
+// wrangler.json. tubd runs it with workerd, Cloudflare Workers' open-source
+// runtime (Apache-2.0), which serves the files with their types, ETags and
+// cache headers, keeps KV on disk, reads secrets from .env and refuses
+// connections to private networks.
+//
+// A site with functions runs in a small workerd of its own (about 70 MB): in a
+// shared process one stuck function would freeze every other site, as
+// open-source workerd has no CPU limits. It needs no build: the image is
+// workerd on a small Debian, built here once per workerd version from the
+// binaries in tubd's own image (/opt/sites, see the Dockerfile).
+import { existsSync } from 'node:fs';
+import { readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { parse, stringify } from 'yaml';
+import { TubError } from './errors.ts';
+import { run } from './run.ts';
+
+/** workerd's npm version in tubd's image; keep it in step with the Dockerfile's sitesbin stage. */
+export const WORKERD_VERSION = '1.20261209.1';
+export const ESBUILD_VERSION = '0.28.2';
+/** The image every site runs on, made from tubd's own copy of workerd. */
+export const SITES_IMAGE = `shebang-tubs/sites:${WORKERD_VERSION}`;
+/** workerd needs glibc, so not tubd's Alpine: distroless's C runtime, pinned. */
+const SITES_BASE = 'gcr.io/distroless/cc-debian12@sha256:e5d81ddde149641e2a9ba55be4545bc125c67de07508b03ba4c22e6eb0ded5aa';
+/** The port workerd listens on inside the site's container. */
+export const SITE_PORT = 8080;
+/** Where workerd keeps KV and its cache: in the tub's data/, so snapshots and export carry it and history doesn't. */
+export const SITE_STATE = 'data/workerd';
+export const WRANGLER_NAMES = ['wrangler.json', 'wrangler.jsonc'];
+
+const DOCKERFILE = `FROM ${SITES_BASE}
+COPY workerd esbuild /opt/sites/
+COPY LICENSE-workerd LICENSE-esbuild /opt/sites/
+ENV WORKERD_ESBUILD=/opt/sites/esbuild
+ENTRYPOINT ["/opt/sites/workerd"]
+`;
+
+/** The folder's wrangler.json or wrangler.jsonc, if it has one. */
+export function wranglerFile(dir: string): string | undefined {
+  return WRANGLER_NAMES.find((n) => existsSync(path.join(dir, n)));
+}
+
+/** wrangler.json(c) as JSON: comments and trailing commas removed, strings kept. */
+export function parseJsonc(text: string): unknown {
+  let out = '';
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    if (c === '"') {
+      const start = i;
+      for (i++; i < text.length && text[i] !== '"'; i++) if (text[i] === '\\') i++;
+      out += text.slice(start, i + 1);
+    } else if (c === '/' && text[i + 1] === '/') {
+      while (i < text.length && text[i] !== '\n') i++;
+      out += '\n';
+    } else if (c === '/' && text[i + 1] === '*') {
+      i = text.indexOf('*/', i + 2);
+      if (i < 0) break;
+      i++;
+    } else out += c;
+  }
+  return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'));
+}
+
+interface Wrangler {
+  main?: string;
+  assets?: { directory?: string };
+  kv_namespaces?: unknown[];
+}
+
+/** What tubd needs to know of a site, checked: a 422 that says what to fix. */
+export async function readSite(dir: string): Promise<{ file: string; functions: boolean; kv: boolean; assets?: string }> {
+  const file = wranglerFile(dir);
+  if (!file) throw new TubError(422, 'a site needs a wrangler.json');
+  let w: Wrangler;
+  try {
+    w = parseJsonc(await readFile(path.join(dir, file), 'utf8')) as Wrangler;
+  } catch (err) {
+    throw new TubError(422, `${file} is not valid JSON: ${(err as Error).message}`);
+  }
+  if (!w || typeof w !== 'object') throw new TubError(422, `${file} must be an object`);
+  const inside = (p: string, what: string) => {
+    const n = path.posix.normalize(p.replace(/\\/g, '/'));
+    if (n.startsWith('..') || path.posix.isAbsolute(n)) throw new TubError(422, `${file}: ${what} ${p} is outside the folder`);
+    if (!existsSync(path.join(dir, n))) throw new TubError(422, `${file}: ${what} ${p} is not in the folder`);
+    return n;
+  };
+  if (w.main !== undefined) {
+    if (typeof w.main !== 'string') throw new TubError(422, `${file}: main must be the path of the functions' entry file`);
+    inside(w.main, 'main');
+  }
+  const assets = w.assets?.directory !== undefined ? inside(String(w.assets.directory), 'assets.directory') : undefined;
+  if (w.main === undefined && assets === undefined) throw new TubError(422, `${file} needs main (functions), assets.directory (files), or both`);
+  return { file, functions: w.main !== undefined, kv: Array.isArray(w.kv_namespaces) && w.kv_namespaces.length > 0, ...(assets ? { assets } : {}) };
+}
+
+/**
+ * The compose service that runs a site: workerd on the whole folder, as
+ * little allowed as it needs. The folder is mounted, not copied: a new
+ * version is a new folder, and the container is recreated with it.
+ */
+export function siteService(): Record<string, unknown> {
+  return {
+    image: SITES_IMAGE,
+    command: ['serve', '/site', '--experimental', '-s', `http=*:${SITE_PORT}`, '--data-dir', `/site/${SITE_STATE}`, '--env-file', '/site/.env'],
+    working_dir: '/site',
+    volumes: ['./:/site'],
+    read_only: true,
+    tmpfs: ['/tmp'],
+    cap_drop: ['ALL'],
+    security_opt: ['no-new-privileges:true'],
+    restart: 'unless-stopped',
+  };
+}
+
+/** Whether a compose file runs a site (its services use the sites image), and which versions. */
+export function siteImagesIn(composeText: string): string[] {
+  let doc: unknown;
+  try {
+    doc = parse(composeText);
+  } catch {
+    return [];
+  }
+  const services = (doc as { services?: Record<string, { image?: unknown }> } | null)?.services ?? {};
+  return [...new Set(Object.values(services).flatMap((s) => (typeof s?.image === 'string' && s.image.startsWith('shebang-tubs/sites:') ? [s.image] : [])))];
+}
+
+/**
+ * Makes sure the images a tub's compose file names from shebang-tubs/sites
+ * exist, building this tubd's version from `binDir` the first time. An older
+ * version that is gone can't be made again: the site is deployed anew.
+ */
+export async function ensureSiteImages(composeFile: string, binDir: string | undefined, tub: string): Promise<void> {
+  const wanted = siteImagesIn(await readFile(composeFile, 'utf8').catch(() => ''));
+  for (const image of wanted) {
+    const have = await run('docker', ['image', 'inspect', '--format', '{{.Id}}', image]).then(() => true, () => false);
+    if (have) continue;
+    if (image !== SITES_IMAGE) throw new TubError(409, `${tub} runs on ${image}, which this tubd no longer has: deploy it again to move it to ${SITES_IMAGE}`);
+    if (!binDir || !existsSync(path.join(binDir, 'workerd'))) throw new TubError(501, 'this tubd has no site runtime (workerd): it runs in tubd\'s Docker image');
+    await run('docker', ['build', '-q', '-t', image, '-f', '-', binDir], { input: DOCKERFILE });
+  }
+}
+
+/** tub.yaml for a site: the folder's own, if any, with the public service set to workerd. */
+export async function siteMeta(dir: string, name: string, kv: boolean): Promise<string> {
+  const file = path.join(dir, 'tub.yaml');
+  const own = existsSync(file) ? (parse(await readFile(file, 'utf8')) as Record<string, unknown> | null) ?? {} : {};
+  const meta: Record<string, unknown> = { name, ...own, public: { service: 'app', port: SITE_PORT } };
+  // KV lives in SQLite: a snapshot taken while workerd writes could catch it half-written.
+  if (kv && !(meta.export && typeof meta.export === 'object' && 'quiesce' in meta.export)) {
+    meta.export = { ...(meta.export && typeof meta.export === 'object' ? meta.export : {}), quiesce: ['app'] };
+  }
+  return stringify(meta);
+}
+
+export async function writeSiteFiles(dir: string, name: string): Promise<{ wrote: string[]; notes: string[] }> {
+  const site = await readSite(dir);
+  const notes = [
+    site.functions ? `It has functions (main in ${site.file}): workerd of its own, no build` : `Files only (no main in ${site.file}): no build`,
+    ...(site.kv ? [`KV is kept in ${SITE_STATE}/`] : []),
+  ];
+  const head = [
+    `# Written by shebang tubs from ${site.file} (build pack: site): workerd, Cloudflare Workers'`,
+    '# open-source runtime, serves this folder. It needs no build. Elsewhere, run the folder',
+    `# with \`npx workerd@${WORKERD_VERSION} serve . --experimental\` or \`npx wrangler dev\`.`,
+    '',
+  ].join('\n');
+  await writeFile(path.join(dir, 'compose.yaml'), head + stringify({ services: { app: { ...siteService(), expose: [String(SITE_PORT)] } } }));
+  await writeFile(path.join(dir, 'tub.yaml'), '# Written by shebang tubs: the site\'s public service (workerd) and its port.\n' + (await siteMeta(dir, name, site.kv)));
+  if (!existsSync(path.join(dir, '.env'))) await writeFile(path.join(dir, '.env'), '', { mode: 0o600 });
+  return { wrote: ['compose.yaml', 'tub.yaml'], notes };
+}

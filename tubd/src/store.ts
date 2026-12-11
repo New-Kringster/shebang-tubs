@@ -39,6 +39,7 @@ import type { Offsite, OffsiteCopy } from './offsite.ts';
 import { cronMatches, nextRun, parseCron, TaskRuns, type TaskDecl, type TaskRun } from './tasks.ts';
 import { checkPreviewSettings, overlayEnv, previewLabel, previewName, wanted, type PreviewInput, type PreviewOf, type PreviewSettings } from './previews.ts';
 import { applyPack, usesFrontend, type BuildChoice } from './buildpacks.ts';
+import { ensureSiteImages } from './sites.ts';
 import { Builders } from './builder.ts';
 import type { Templates } from './templates.ts';
 import type { Alerts } from './alerts.ts';
@@ -57,6 +58,8 @@ import { DEPLOYMENT_FILE, DEPLOYMENT_MOUNT, deploymentEnv, nextDeployment, place
 export interface StoreConfig {
   /** Root folder; must be the same path inside and outside tubd's container. */
   dir: string;
+  /** workerd and esbuild for sites (src/sites.ts): /opt/sites in tubd's image. */
+  sitesBin?: string;
   /** The app templates catalogue. */
   templates?: Templates;
   /** Off-site copies of snapshots, to S3-compatible storage. */
@@ -633,7 +636,7 @@ export class TubStore {
       env[`TUB_PUBLIC_URL_${envName(svc)}`] = host ? `https://${host}` : this.url(port)!;
       env[`TUB_PUBLIC_HOST_${envName(svc)}`] = host ?? `${this.cfg.hostAddress}:${port}`;
     }
-    return new TubCompose(name, dir, this.overrideFile(name), env);
+    return new TubCompose(name, dir, this.overrideFile(name), env, { beforeUp: () => ensureSiteImages(path.join(dir, 'compose.yaml'), this.cfg.sitesBin, name) });
   }
 
   /** Host and container port of each public service. */
@@ -1890,6 +1893,8 @@ export class TubStore {
         }
       }
       const toBuild = buildServices.filter((s) => !fromZip.has(s));
+      // A site's runtime image, made before anything changes, like a build.
+      await ensureSiteImages(path.join(staging, 'compose.yaml'), this.cfg.sitesBin, name);
       const zipped = [...fromZip].filter((s) => !kept.has(s));
       if (zipped.length) log.step(`Using the images in the upload for ${zipped.join(', ')}`);
       if (kept.size) log.step(`Using the images kept from when this code last ran, for ${[...kept].join(', ')}: no build`);
