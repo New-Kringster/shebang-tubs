@@ -18,6 +18,7 @@ import {
   saveInstance, writePending,
 } from './credentials.js';
 import { accountWarning, packTub, tubName } from './pack.js';
+import { runSite, SiteError } from './site.js';
 import { ZipTooLarge } from './zip.js';
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -98,6 +99,7 @@ const OPTIONS = /** @type {const} */ ({
   stdin: { type: 'boolean' },
   pack: { type: 'string' },
   port: { type: 'string' },
+  host: { type: 'string' },
   root: { type: 'string' },
   'build-cmd': { type: 'string' },
   'start-cmd': { type: 'string' },
@@ -492,6 +494,23 @@ async function rules(_args, flags) {
 // --- tub commands ----------------------------------------------------------
 
 /** @param {string[]} args @param {Flags} flags */
+/**
+ * @param {string[]} args
+ * @param {Record<string, any>} flags
+ */
+async function dev(args, flags) {
+  if (args.length !== 1) throw usageError(`Usage: ${NPX} dev <dir> [--port 8787] [--host 127.0.0.1]`);
+  const port = flags.port === undefined ? 8787 : Number(flags.port);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw usageError('--port is a port number, such as 8787');
+  try {
+    const code = await runSite(path.resolve(args[0]), { port, host: flags.host ?? '127.0.0.1', label: args[0], deploy: `${NPX} deploy ${args[0]} --wait` });
+    if (code) process.exitCode = 1;
+  } catch (err) {
+    if (err instanceof SiteError) throw new CliError(err.message, 1);
+    throw err;
+  }
+}
+
 async function deploy(args, flags) {
   need(args, 1, 'deploy <dir> [--name n] [--wait] [--revert-on-failure] [--passphrase-env VAR] [--pack auto|dockerfile|site|static|railpack] [--port p]');
   const dir = path.resolve(args[0]);
@@ -950,6 +969,11 @@ const COMMANDS = {
     usage: 'deploy <dir> [--name n] [--passphrase-env VAR] [--wait [--timeout s]] [--revert-on-failure]',
     summary: 'Zip a tub folder and deploy it (name from tub.yaml). --wait: return once it is up or has failed (exit 1, with the reason and its last lines).',
     run: deploy,
+  },
+  dev: {
+    usage: 'dev <dir> [--port 8787] [--host 127.0.0.1]',
+    summary: 'Run a site (a folder with wrangler.json) on this machine with the runtime tubs runs it with, reloading on every change; no instance needed. Then deploy it.',
+    run: dev,
   },
   logs: { usage: 'logs <tub> [--service s] [--tail n] [--follow]', summary: "A tub's recent logs, as text. --follow (-f): keep printing new lines until Ctrl-C.", run: logs },
   start: { usage: 'start <tub> [--wait [--timeout s]]', summary: 'Start a tub. --wait: return once it is up or has failed.', run: start },

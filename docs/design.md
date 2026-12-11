@@ -727,6 +727,19 @@ for the whole instance, with a port per site: the tub's own host port.
 - **Measured**: 22 sites in 16 MiB for the process; a site added in under a
   second.
 
+### Sites on the agent's machine: `shebang-tubs dev` (CLI 0.34)
+
+For an agent with no access to the instance's machine (Braven's third way of
+working: the CLI carries the dev tools, build locally, ship). `dev <folder>`
+(cli/src/site.js) runs a site as tubs would: npm fetches workerd and esbuild
+at tubd's versions (`npm exec --package=...`, cached, no global install),
+then a site with functions runs in wrangler mode with `--watch`, its `.env`
+and KV in `data/workerd/`, and a files-only site runs on tubs' own shared
+worker from a temporary copy of its files, re-copied on every change. It
+checks wrangler.json as a deploy does. The worker, ignore rules, versions and
+never-served list are copies of tubd's; a CLI test imports tubd's modules
+from the repository and fails if they drift.
+
 ### One setup: the connect code and house rules (0.41)
 
 Braven, 2026-12-11: one setup when the instance is set up; after that an

@@ -124,7 +124,8 @@ bundled workerd, no build (done, 0.43); (2) files-only sites in the shared
 process (done, 0.44.3: one workerd on the host network plus a twin on the
 edge network, reloading in place with `--watch`; see docs/design.md);
 (3) `shebang-tubs dev <folder>` runs a site locally with the same runtime
-(the no-SSH way of working) and starters.
+(the no-SSH way of working; done, CLI 0.34, with "Where you work" in the
+commands topic) and starters (next).
 
 ## Shared volumes: the shape (spike, 2026-12-10)
 

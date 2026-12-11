@@ -28,6 +28,18 @@ dashboard or on their phone:
 shebang-tubs request terminal --why "to read why the worker crashes"
 ```
 
+## Where you work
+
+The command line tool is all you need, wherever you run:
+
+- **On the instance's machine**: deploy the folder where it is.
+- **Over SSH to it, or anywhere else**: the same commands; the tool carries
+  your key, so nothing else on the machine needs to know it.
+- **No access to the machine at all**: build and try the app on your own
+  machine, then `deploy` uploads the folder and tubd builds it there. A site
+  runs locally with `dev <folder>` (topic `sites`); a compose app with
+  `docker compose up` if you have Docker.
+
 ## Deploy
 
 - `deploy <folder> --wait`: a new name imports the tub; an existing one gets

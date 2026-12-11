@@ -87,6 +87,18 @@ export default {
 A site with functions runs in a small workerd of its own (12-14 MB), so a
 slow function holds up only its own site.
 
+## Try it on your machine
+
+```
+shebang-tubs dev <folder>        # http://127.0.0.1:8787, --port to change it
+```
+
+`dev` runs the site with the runtime tubs runs it with (npm fetches workerd
+the first time; no instance or login needed): files only as the shared
+process serves them, functions with your `.env` and KV in `data/workerd/`.
+It reloads on every change and refuses what a deploy would refuse. Use it to
+check pages and functions before you deploy, then stop it with Ctrl-C.
+
 ## Deploying
 
 `shebang-tubs deploy <folder> --wait` as for any tub. tubs writes
