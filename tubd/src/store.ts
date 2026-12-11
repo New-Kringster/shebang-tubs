@@ -39,7 +39,7 @@ import type { Offsite, OffsiteCopy } from './offsite.ts';
 import { cronMatches, nextRun, parseCron, TaskRuns, type TaskDecl, type TaskRun } from './tasks.ts';
 import { checkPreviewSettings, overlayEnv, previewLabel, previewName, wanted, type PreviewInput, type PreviewOf, type PreviewSettings } from './previews.ts';
 import { applyPack, usesFrontend, type BuildChoice } from './buildpacks.ts';
-import { ensureSiteImages } from './sites.ts';
+import { ensureSiteImages, protectSiteFiles, siteImagesIn } from './sites.ts';
 import { Builders } from './builder.ts';
 import type { Templates } from './templates.ts';
 import type { Alerts } from './alerts.ts';
@@ -1893,8 +1893,13 @@ export class TubStore {
         }
       }
       const toBuild = buildServices.filter((s) => !fromZip.has(s));
-      // A site's runtime image, made before anything changes, like a build.
-      await ensureSiteImages(path.join(staging, 'compose.yaml'), this.cfg.sitesBin, name);
+      // A site's runtime image, made before anything changes, like a build; and
+      // its secrets and data kept from being served, whoever wrote its compose file.
+      const composeText = await readText(path.join(staging, 'compose.yaml'));
+      if (siteImagesIn(composeText).length) {
+        await ensureSiteImages(path.join(staging, 'compose.yaml'), this.cfg.sitesBin, name);
+        if (await protectSiteFiles(staging)) log.step('Its files are the whole folder: .assetsignore keeps .env, data/ and tubd\'s files from being served');
+      }
       const zipped = [...fromZip].filter((s) => !kept.has(s));
       if (zipped.length) log.step(`Using the images in the upload for ${zipped.join(', ')}`);
       if (kept.size) log.step(`Using the images kept from when this code last ran, for ${[...kept].join(', ')}: no build`);

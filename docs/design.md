@@ -670,6 +670,11 @@ its own tub.yaml.
 - **Hardened**: read-only root, all capabilities dropped, no new
   privileges, the folder mounted at /site. workerd itself refuses
   connections to private addresses.
+- **Never served**: with `assets.directory` "." the folder holds `.env`,
+  `data/` and tubd's files, and workerd would serve them (tested: `/.env`
+  answered 200). The pack, and every deploy of a site, merges them into
+  `.assetsignore`, which workerd honours; `data/`, `restore/` and `images/`
+  as the assets folder are refused.
 - **State**: KV in `data/workerd/` (out of history, in snapshots and
   export); a site with KV is stopped for a snapshot (`export.quiesce`),
   as KV is SQLite. Secrets come from `.env`.

@@ -30,6 +30,14 @@ export const SITE_PORT = 8080;
 /** Where workerd keeps KV and its cache: in the tub's data/, so snapshots and export carry it and history doesn't. */
 export const SITE_STATE = 'data/workerd';
 export const WRANGLER_NAMES = ['wrangler.json', 'wrangler.jsonc'];
+/**
+ * What a site never serves when its files are the whole folder: tubd's own
+ * files, its secrets and its data (Cloudflare's .assetsignore, which workerd
+ * honours). Without it, "directory": "." would serve .env and the KV database.
+ */
+export const NEVER_SERVED = ['.env', '.env.*', 'compose.yaml', 'compose.override.yaml', 'tub.yaml', 'deployment.yaml', 'wrangler.json', 'wrangler.jsonc', '.assetsignore', '.dockerignore', '.git', 'data/', 'restore/', 'images/', 'node_modules/'];
+/** Folders whose files are never a site's assets. */
+const PRIVATE_DIRS = ['data', 'restore', 'images', '.git'];
 
 const DOCKERFILE = `FROM ${SITES_BASE}
 COPY workerd esbuild /opt/sites/
@@ -92,8 +100,30 @@ export async function readSite(dir: string): Promise<{ file: string; functions: 
     inside(w.main, 'main');
   }
   const assets = w.assets?.directory !== undefined ? inside(String(w.assets.directory), 'assets.directory') : undefined;
+  if (assets && PRIVATE_DIRS.some((d) => assets === d || assets.startsWith(`${d}/`))) {
+    throw new TubError(422, `${file}: assets.directory ${assets} holds the tub's data, which is never served: put the files in public/`);
+  }
   if (w.main === undefined && assets === undefined) throw new TubError(422, `${file} needs main (functions), assets.directory (files), or both`);
   return { file, functions: w.main !== undefined, kv: Array.isArray(w.kv_namespaces) && w.kv_namespaces.length > 0, ...(assets ? { assets } : {}) };
+}
+
+/**
+ * Keeps tubd's files, secrets and data from being served when a site's
+ * assets are the whole folder: adds what .assetsignore lacks. Returns
+ * whether it wrote. Run on every deploy of a site, its own compose file or not.
+ */
+export async function protectSiteFiles(dir: string): Promise<boolean> {
+  if (!wranglerFile(dir)) return false;
+  const site = await readSite(dir);
+  if (site.assets !== '.') return false;
+  const file = path.join(dir, '.assetsignore');
+  const was = existsSync(file) ? await readFile(file, 'utf8') : '';
+  const have = new Set(was.split('\n').map((l) => l.trim()));
+  const add = NEVER_SERVED.filter((l) => !have.has(l));
+  if (!add.length) return false;
+  const sep = was && !was.endsWith('\n') ? '\n' : '';
+  await writeFile(file, `${was}${sep}${was ? '\n' : ''}# Added by shebang tubs: the tub's own files, secrets and data are never served.\n${add.join('\n')}\n`);
+  return true;
 }
 
 /**
@@ -170,5 +200,7 @@ export async function writeSiteFiles(dir: string, name: string): Promise<{ wrote
   await writeFile(path.join(dir, 'compose.yaml'), head + stringify({ services: { app: { ...siteService(), expose: [String(SITE_PORT)] } } }));
   await writeFile(path.join(dir, 'tub.yaml'), '# Written by shebang tubs: the site\'s public service (workerd) and its port.\n' + (await siteMeta(dir, name, site.kv)));
   if (!existsSync(path.join(dir, '.env'))) await writeFile(path.join(dir, '.env'), '', { mode: 0o600 });
-  return { wrote: ['compose.yaml', 'tub.yaml'], notes };
+  const ignored = await protectSiteFiles(dir);
+  if (ignored) notes.push('Its files are the whole folder: .assetsignore keeps .env, data/ and tubd\'s files from being served');
+  return { wrote: ['compose.yaml', 'tub.yaml', ...(ignored ? ['.assetsignore'] : [])], notes };
 }

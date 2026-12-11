@@ -8,7 +8,7 @@ import { parse } from 'yaml';
 import { applyPack, detectPack, exposedPort, keepOutOfImage, needsPack, RAILPACK_FRONTEND, usesFrontend } from '../src/buildpacks.ts';
 import { Builders } from '../src/builder.ts';
 import { TubError } from '../src/errors.ts';
-import { parseJsonc, readSite, SITES_IMAGE, siteImagesIn } from '../src/sites.ts';
+import { NEVER_SERVED, parseJsonc, protectSiteFiles, readSite, SITES_IMAGE, siteImagesIn } from '../src/sites.ts';
 
 const dirs: string[] = [];
 async function folder(files: Record<string, string>): Promise<string> {
@@ -71,6 +71,20 @@ describe('build packs', () => {
     assert.deepEqual(meta.export, { quiesce: ['app'] }, 'KV is stopped for a snapshot');
     assert.deepEqual(siteImagesIn(await readFile(path.join(d, 'compose.yaml'), 'utf8')), [SITES_IMAGE]);
     assert.deepEqual(siteImagesIn('services: {a: {image: postgres:17}}\n'), []);
+  });
+
+  it('never serve .env, data or tubd\'s files from a site whose files are the whole folder', async () => {
+    const d = await folder({ 'wrangler.json': '{"assets": {"directory": "."}}', 'index.html': '<p>hi', '.assetsignore': 'drafts/' });
+    const r = await applyPack(d, 'demo');
+    assert.ok(r?.wrote.includes('.assetsignore'));
+    const lines = (await readFile(path.join(d, '.assetsignore'), 'utf8')).split('\n');
+    for (const l of ['.env', 'data/', 'compose.yaml', 'tub.yaml', 'wrangler.json', 'deployment.yaml']) assert.ok(lines.includes(l), l);
+    assert.ok(lines.includes('drafts/'), 'the site\'s own lines are kept');
+    assert.equal(await protectSiteFiles(d), false, 'nothing more to add the second time');
+    const sub = await folder({ 'wrangler.json': '{"assets": {"directory": "public"}}', 'public/index.html': '<p>hi' });
+    assert.equal(await protectSiteFiles(sub), false, 'a subfolder holds none of them');
+    assert.ok(NEVER_SERVED.includes('.env.*'));
+    await assert.rejects(readSite(await folder({ 'wrangler.json': '{"assets": {"directory": "data"}}', 'data/x': '' })), /never served/);
   });
 
   it('say what is wrong with a site before anything runs', async () => {
