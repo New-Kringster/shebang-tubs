@@ -18,12 +18,14 @@ services:
         starters: starters
         # The mesh hub, its agent and the shebang-mesh client, kept at the top level (shebang services uses it too).
         mesh: mesh
-    image: shebang-tubs/tubd:0.44.6
+    image: shebang-tubs/tubd:0.45.2
     restart: unless-stopped
     environment:
       TUBD_DIR: ${TUBD_DIR:?set TUBD_DIR to an absolute path, for example TUBD_DIR=$HOME/tubs}
       TUBD_HOST_ADDRESS: ${TUBD_HOST_ADDRESS:-localhost}
       TUBD_PORT_RANGE: ${TUBD_PORT_RANGE:-20000-20999}
+      # The private range tub networks get a /26 each from (1024 in a /16); empty: a free 10.x /16 tubd picks.
+      TUBD_SUBNETS: ${TUBD_SUBNETS:-}
       # With TUBD_BIND opened: the port other machines reach tubd's API on, for /_shebang/ through
       # a reverse proxy of yours that reaches tubs by their host ports.
       TUBD_HOST_API_PORT: ${TUBD_HOST_API_PORT:-}

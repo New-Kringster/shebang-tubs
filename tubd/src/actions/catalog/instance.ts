@@ -103,7 +103,7 @@ export const instanceActions: Action[] = [
   }),
   action({
     id: 'instance.get', method: 'GET', path: '/v1/instance', group: 'read',
-    title: 'Show the instance', doc: 'Version, name, host address, port range, dashboard address, onboarding, Shebang services agreement, mesh, access mode.',
+    title: 'Show the instance', doc: 'Version, name, host address, port range, tub networks left, dashboard address, onboarding, Shebang services agreement, mesh, access mode.',
     input: {},
     run: async (_i, c, d) => {
       const dash = dashOf(d);
@@ -114,6 +114,7 @@ export const instanceActions: Action[] = [
         named: d.settings?.named ?? false,
         dashboard: dash,
         onboarded: d.onboarding.done,
+        ...(d.store.networks ? { networks: d.store.networks } : {}),
         services: d.store.servicesConsent(),
         ...(typeof d.store.meshStatus === 'function' ? { mesh: d.store.meshStatus() } : {}),
         access: d.settings?.access ?? 'scoped',

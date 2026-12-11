@@ -41,7 +41,7 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 ### `GET /v1/instance`
 
-`instance.get`: Version, name, host address, port range, dashboard address, onboarding, Shebang services agreement, mesh, access mode.
+`instance.get`: Version, name, host address, port range, tub networks left, dashboard address, onboarding, Shebang services agreement, mesh, access mode.
 
 ### `GET /v1/instance/suggestion`
 

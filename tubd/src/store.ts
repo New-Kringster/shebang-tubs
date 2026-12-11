@@ -22,6 +22,7 @@ import { listDir, readText as readTubFile, writeText as writeTubFile, type FileL
 import { fixedHostPorts, lintTub, type LintIssue } from './lint.ts';
 import { accountRequired, readMeta, TUB_NAME, type TubMeta } from './meta.ts';
 import { Organizer, type Arrangement } from './organize.ts';
+import { BLOCK_BITS, overlaps, parseCidr, SubnetError, Subnets, tubNetworks } from './subnets.ts';
 import { builtImageName, buildOverride, MESH_DOCKERFILE, MESH_DOCKERFILE_LOCAL, MESH_LAN_NETWORK, MESH_SERVICE, meshImage, PROJECT_PREFIX, type EdgeAttach, type MeshAttach } from './override.ts';
 import { run } from './run.ts';
 import { lookup } from 'node:dns/promises';
@@ -98,6 +99,8 @@ export interface StoreConfig {
   cgroups?: CgroupControl;
   /** Gives tubs disks of their own; without it data/ is always a plain folder. */
   disks?: DiskControl;
+  /** Small subnets for tub networks; absent (tests), Docker picks them from its pools. */
+  subnets?: Subnets;
   /** Mobile connect: the dashboard through the owner's shebang account. */
   mobile?: MobileConnect;
   /** Tubs join shebang's mesh hub (TUBD_MESH=hub) rather than the tubs mesh (Headscale); tubs on the other move over. */
@@ -762,7 +765,112 @@ export class TubStore {
     const volumes = (await this.volumeNames(dir)).map((v) => ({ name: v, device: path.join(this.tubDir(name), 'data', 'volumes', v) }));
     if (dir === this.tubDir(name)) await this.volumeDirs(name, dir);
     const cgroup = rec.limits && rec.limits.mode !== 'off' && (await this.cfg.cgroups?.supported())?.ok ? { slice: sliceName(PROJECT_PREFIX, name), services: await serviceNames(dir) } : undefined;
-    await writeFile(this.overrideFile(name), buildOverride(name, this.hostPorts(meta, rec), await buildServicesOf(dir), edge, { services: readers, mount: DEPLOYMENT_MOUNT, hash: placeHash(d) }, mesh, volumes, cgroup));
+    const subnets = await this.tubSubnets(name, dir, rec);
+    await writeFile(this.overrideFile(name), buildOverride(name, this.hostPorts(meta, rec), await buildServicesOf(dir), edge, { services: readers, mount: DEPLOYMENT_MOUNT, hash: placeHash(d) }, mesh, volumes, cgroup, subnets));
+  }
+
+  /**
+   * The subnet of each of the tub's own networks: the ones it has, else new /26s, kept in the
+   * tub's record. One another network took meanwhile (another instance here) is replaced.
+   */
+  private async tubSubnets(name: string, dir: string, rec: Partial<TubRecord>): Promise<Record<string, string>> {
+    const sn = this.cfg.subnets;
+    if (!sn || (await runsShared(dir))) return {};
+    let nets: string[] = [];
+    try {
+      const text = await readFile(path.join(dir, 'compose.yaml'), 'utf8').catch(() => '');
+      nets = text ? tubNetworks(parse(text)) : [];
+    } catch {
+      return rec.subnets ?? {};
+    }
+    // What the state file holds wins: a caller may hold a copy of the record read before another
+    // writeOverride gave it subnets, and would otherwise hand out new ones (and recreate the network).
+    const saved = { ...(rec.subnets ?? {}), ...((await this.state.read()).tubs[name]?.subnets ?? {}) };
+    const have: Record<string, string> = {};
+    for (const n of nets) if (saved[n]) have[n] = saved[n]!;
+    if (Object.keys(have).length) {
+      const mine = `${PROJECT_PREFIX}${name}_`;
+      const others = (await sn.dockerNetworks()).filter((x) => !x.name.startsWith(mine));
+      for (const [n, s] of Object.entries(have)) if (others.some((o) => overlaps(parseCidr(o.subnet), parseCidr(s)))) delete have[n];
+    }
+    let missing = nets.filter((n) => !have[n]);
+    if (missing.length) {
+      // A network of the tub's own that already has a block from the range (a record lost, say): keep it.
+      const range = await sn.range();
+      const own = await sn.dockerNetworks();
+      for (const n of missing) {
+        const found = own.find((x) => x.name === `${PROJECT_PREFIX}${name}_${n}`);
+        if (found && parseCidr(found.subnet).bits === BLOCK_BITS && overlaps(range, parseCidr(found.subnet))) have[n] = found.subnet;
+      }
+      missing = nets.filter((n) => !have[n]);
+    }
+    if (missing.length) {
+      const state = await this.state.read();
+      const recorded = Object.entries(state.tubs).filter(([n]) => n !== name).flatMap(([, r]) => Object.values(r.subnets ?? {}));
+      try {
+        for (const n of missing) have[n] = await sn.allocate([...recorded, ...Object.values(have)]);
+      } catch (err) {
+        if (err instanceof SubnetError) throw new TubError(507, err.message);
+        throw err;
+      }
+    }
+    const same = JSON.stringify(have) === JSON.stringify(rec.subnets ?? {});
+    if (!same) {
+      if (Object.keys(have).length) rec.subnets = have;
+      else delete rec.subnets;
+      // Kept at once: the caller may not write the state, and a block not kept would be handed out again.
+      const state = await this.state.read();
+      if (state.tubs[name]) {
+        if (rec.subnets) state.tubs[name].subnets = rec.subnets;
+        else delete state.tubs[name].subnets;
+        await this.state.write(state);
+      }
+    }
+    for (const s of Object.values(have)) sn.settle(s);
+    return have;
+  }
+
+  /**
+   * Moves every tub still on a network Docker sized onto a small one of tubd's, one at a time, so
+   * Docker's pools fill up no more. A running tub is brought up again (Compose recreates its
+   * network: a few seconds); a stopped one moves when it next starts; a paused one is left alone.
+   */
+  async moveNetworks(): Promise<void> {
+    if (!this.cfg.subnets) return;
+    const state = await this.state.read();
+    for (const [name, rec] of Object.entries(state.tubs)) {
+      await this.busy(name, 'moving to a smaller network', async () => {
+        const dir = this.tubDir(name);
+        if (await runsShared(dir)) return;
+        const meta = await readMeta(dir).catch(() => undefined);
+        if (!meta) return;
+        const before = JSON.stringify(rec.subnets ?? {});
+        const compose = this.compose(name, dir, rec);
+        const services = await compose.ps().catch(() => []);
+        if (services.some((s) => s.state === 'paused')) return;
+        await this.writeOverride(name, dir, meta, rec);
+        if (JSON.stringify(rec.subnets ?? {}) === before) return;
+        if (services.some((s) => s.state === 'running')) {
+          await this.compose(name, dir, rec).up();
+          console.error(`${name}: moved to ${Object.entries(rec.subnets ?? {}).map(([n, s]) => `${n} ${s}`).join(', ')}`);
+        }
+      }).catch((e: Error) => console.error(`${name}: network not moved: ${e.message}`));
+    }
+    await this.networkUsage().catch(() => undefined);
+  }
+
+  private lastNetworks?: { range: string; total: number; used: number; free: number; at: string };
+  /** How tubd's tub network range is used: networks free and in use. */
+  async networkUsage(): Promise<{ range: string; total: number; used: number; free: number } | undefined> {
+    if (!this.cfg.subnets) return undefined;
+    const state = await this.state.read();
+    const u = await this.cfg.subnets.usage(Object.values(state.tubs).flatMap((r) => Object.values(r.subnets ?? {})));
+    this.lastNetworks = { ...u, at: new Date().toISOString() };
+    return u;
+  }
+  /** The last count of tub networks (the alert check refreshes it every 15 minutes). */
+  get networks(): { range: string; total: number; used: number; free: number; at: string } | undefined {
+    return this.lastNetworks;
   }
 
   /** The named volumes compose.yaml in `dir` declares that tubd keeps in the tub folder. */
@@ -1859,7 +1967,9 @@ export class TubStore {
       }
       const recPorts = Object.keys(ports).length ? { ports } : {};
       // A tub on the mesh stays on it: its sidecar keeps its state, so no new key.
-      await this.writeOverride(name, staging, meta, { port, ...recPorts, domain, addresses, ...(prevRec?.mesh ? { mesh: prevRec.mesh } : {}) });
+      // The subnets it gets here go into the record below, or the next override would hand out new ones.
+      const overRec: Partial<TubRecord> = { port, ...recPorts, domain, addresses, ...(prevRec?.mesh ? { mesh: prevRec.mesh } : {}), ...(prevRec?.subnets ? { subnets: prevRec.subnets } : {}) };
+      await this.writeOverride(name, staging, meta, overRec);
 
       const config = await this.compose(name, staging, { port, ...recPorts, domain, addresses }).config();
       const raw = parse(await readFile(path.join(staging, 'compose.yaml'), 'utf8')) as unknown;
@@ -1898,6 +2008,7 @@ export class TubStore {
         ...(prevRec?.meshOff ? { meshOff: true as const } : {}),
         ...(prevRec?.limits ? { limits: prevRec.limits } : {}),
         ...(prevRec?.disk ? { disk: prevRec.disk } : {}),
+        ...(overRec.subnets ? { subnets: overRec.subnets } : {}),
         ...(prevRec?.version ? { version: prevRec.version } : {}),
         ...(prevRec?.tasksOff?.length ? { tasksOff: prevRec.tasksOff } : {}),
         ...(source ? { source } : {}),
@@ -2820,6 +2931,21 @@ export class TubStore {
 
   // --- alerts -----------------------------------------------------------------
 
+  private networksCheckedAt = 0;
+  /** Every 15 minutes: an alert when under a tenth of the tub network range (or under 10 networks) is left. */
+  private async watchNetworks(alerts: NonNullable<StoreConfig['alerts']>): Promise<void> {
+    if (Date.now() - this.networksCheckedAt < 15 * 60_000) return;
+    this.networksCheckedAt = Date.now();
+    const u = await this.networkUsage();
+    if (!u) return;
+    const low = u.free < Math.max(10, u.total / 10);
+    if (low && !alerts.isOpen('networks.low')) {
+      await alerts.emit('networks.low', { title: `Only ${u.free} of ${u.total} tub networks are left`, detail: `Tub networks come from ${u.range}. Set TUBD_SUBNETS to a larger private range (such as a /15), or delete tubs nothing uses.`, key: 'networks.low' });
+    } else if (!low && alerts.isOpen('networks.low')) {
+      await alerts.resolve('networks.low', { title: `${u.free} of ${u.total} tub networks are free again`, key: 'networks.low' });
+    }
+  }
+
   /**
    * Looks at every tub and the disk, for alerts: a service restarting,
    * unhealthy, or stopped with an error while the rest of its tub runs; and
@@ -2858,6 +2984,7 @@ export class TubStore {
     } catch {
       // statfs unsupported: no disk alerts
     }
+    await this.watchNetworks(alerts).catch((e: Error) => console.error(`tub networks: ${e.message}`));
     this.watcher ??= new Watcher({
       alerts,
       tubs: async () => {

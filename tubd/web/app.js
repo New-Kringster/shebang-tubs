@@ -31,7 +31,7 @@ import { aquarium } from './aquarium.js';
  * @typedef {{ domain: string, via: 'login' | 'sign-in' | 'token' | 'relay', tunnelName: string, status?: string, connections?: number, edges?: { colo: string, since?: string }[], connector?: string, error?: string }} TunnelOne
  * @typedef {{ level: string, service?: string, message: string }} Issue
  * @typedef {{ running: boolean, done: number, total: number, current?: string, errors: Record<string, string>, error?: string }} MeshSync
- * @typedef {{ version: string, hostAddress: string, portRange: [number, number], onboarded: boolean, name?: string, named?: boolean, dashboard?: DashAddr, services?: { agreed?: boolean, at?: string }, mesh?: { on: boolean, sync: MeshSync }, cli?: string | null }} Instance
+ * @typedef {{ version: string, hostAddress: string, portRange: [number, number], onboarded: boolean, name?: string, named?: boolean, dashboard?: DashAddr, services?: { agreed?: boolean, at?: string }, mesh?: { on: boolean, sync: MeshSync }, cli?: string | null, networks?: { range: string, total: number, used: number, free: number } }} Instance
  * @typedef {{ id: string, kind: 'tubd' | 'cloudflared' | 'frpc' | 'other', label: string, image: string, state: string, status: string, createdAt?: string }} CoreContainer
  * @typedef {{ id: string, label: string, used?: number, limit?: number | null, note?: string, local?: boolean }} UsageItem
  * @typedef {{ tier?: string, unlimited: boolean, items: UsageItem[], source: 'services' | 'tubd' }} ServicesUsage
@@ -9646,7 +9646,8 @@ async function showSettings(open) {
       h('dt', {}, 'Name'),
       h('dd', {}, inst.name ?? '', ' ', inst.dashboard ? btn('pencil', 'Rename', { class: 'btn btn-quiet btn-small', onclick: () => inst.dashboard && renameDialog(inst.dashboard, inst.dashboard.host?.split('.').slice(1).join('.'), () => showSettings('about')) }) : null),
       h('dt', {}, 'Version'),
-      h('dd', {}, inst.version), h('dt', {}, 'Tub address'), h('dd', {}, inst.hostAddress), h('dt', {}, 'Tub ports'), h('dd', {}, `${inst.portRange[0]}–${inst.portRange[1]}`)),
+      h('dd', {}, inst.version), h('dt', {}, 'Tub address'), h('dd', {}, inst.hostAddress), h('dt', {}, 'Tub ports'), h('dd', {}, `${inst.portRange[0]}–${inst.portRange[1]}`),
+      ...(inst.networks ? [h('dt', {}, 'Tub networks'), h('dd', {}, `${inst.networks.free} of ${inst.networks.total} free (${inst.networks.range})`)] : [])),
   );
 
   const asFold = (/** @type {HTMLElement} */ el) => /** @type {HTMLDetailsElement} */ (el);

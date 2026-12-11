@@ -6,7 +6,7 @@
 // which the agent never sees.
 
 import { spawn } from 'node:child_process';
-import { createWriteStream, existsSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
+import { createWriteStream, existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { hostname, userInfo, platform } from 'node:os';
 import path from 'node:path';
@@ -199,6 +199,21 @@ async function call(s, method, p, opts = {}) {
   if (res.status === 401) throw notLoggedIn(s.url);
   if (!res.ok) throw await failure(res);
   return res;
+}
+
+/** Whether the tub exists on the instance (any answer but 404 counts as yes, so nothing is assumed away). */
+async function tubExists(s, name) {
+  const res = await reach(s.url + tub(name), { method: 'GET', headers: { authorization: `Bearer ${s.key}` } });
+  if (res.status === 401) throw notLoggedIn(s.url);
+  await res.arrayBuffer().catch(() => undefined);
+  return res.status !== 404;
+}
+
+/** Files in <dir>/<sub>, at any depth (stops at the first). */
+function hasFiles(dir, sub) {
+  const d = path.join(dir, sub);
+  if (!existsSync(d) || !statSync(d).isDirectory()) return false;
+  return readdirSync(d, { recursive: true, withFileTypes: true }).some((e) => e.isFile());
 }
 
 /** Prints a response: JSON pretty, text as it is. */
@@ -540,6 +555,36 @@ async function newTub(args, flags) {
   ].join('\n'));
 }
 
+/**
+ * Makes a new tub from an export zip, as it is: its data, restore/ dumps and .env come along
+ * (deploy carries code only). The name: --name, else the file's (<name>.tub.zip).
+ * @param {string[]} args @param {Flags} flags
+ */
+async function importTub(args, flags) {
+  need(args, 1, 'import <zip> [--name n] [--passphrase-env VAR] [--wait [--timeout s]]');
+  const file = path.resolve(args[0]);
+  if (!existsSync(file) || !statSync(file).isFile()) throw usageError(`${args[0]} is not a file.`);
+  const base = path.basename(file).replace(/(-template)?(\.tub)?\.zip$/i, '').toLowerCase();
+  const name = typeof flags.name === 'string' && flags.name ? flags.name : base;
+  if (!/^[a-z][a-z0-9-]{1,30}[a-z0-9]$/.test(name)) throw usageError(`${name} can't be a tub name: 3 to 32 lowercase letters, digits and dashes, starting with a letter. Pass one with --name.`);
+  const zip = readFileSync(file);
+  if (zip.subarray(0, 2).toString('latin1') !== 'PK') throw usageError(`${args[0]} is not a zip file (an export from ${NPX} export).`);
+  if (zip.length > MAX_ZIP) throw new CliError(`${args[0]} is larger than the 1 GB an import takes.`);
+  const phrase = passphrase(flags);
+  const s = session(flags);
+  if (await tubExists(s, name)) throw usageError(`${name} already exists here: import makes a new tub. Give it another name with --name, or delete ${name} first.`);
+  /** @type {Record<string, string>} */
+  const headers = { 'content-type': 'application/zip', 'content-length': String(zip.length) };
+  if (phrase) headers['x-tub-passphrase'] = phrase;
+  warn(`Importing ${args[0]} as ${name}, with its data…`);
+  const res = await call(s, 'PUT', tub(name), { body: zip, headers });
+  if (!flags.wait) return show(res);
+  const result = /** @type {Record<string, unknown>} */ ((await bodyOf(res)).data ?? {});
+  const health = await waitFor(s, /** @type {string} */ (result.name ?? name), flags);
+  json({ ...result, health });
+  if (health.state !== 'healthy') process.exitCode = 1;
+}
+
 async function deploy(args, flags) {
   need(args, 1, 'deploy <dir> [--name n] [--wait] [--revert-on-failure] [--passphrase-env VAR] [--pack auto|dockerfile|site|static|railpack] [--port p]');
   const dir = path.resolve(args[0]);
@@ -550,6 +595,11 @@ async function deploy(args, flags) {
   }
   const phrase = passphrase(flags);
   const s = session(flags);
+  // Deploys carry code only, so a redeploy never overwrites live data: say so before a new tub starts empty.
+  const left = ['data', 'restore'].filter((d) => hasFiles(dir, d));
+  if (left.length && !(await tubExists(s, name))) {
+    warn(`Note: ${left.map((d) => `${d}/`).join(' and ')} stay${left.length === 1 ? 's' : ''} here: deploy carries code only, so ${name} starts with no data. To move a tub with its data, export it (${NPX} export <tub>) and import the zip (${NPX} import <file>).`);
+  }
   const noAccount = await accountWarning(dir);
   if (noAccount) warn(`Warning: ${noAccount}`);
   let zip;
@@ -1036,6 +1086,7 @@ const COMMANDS = {
     })),
   },
   export: { usage: 'export <tub> [--template] [--offline] [--passphrase-env VAR] [-o file]', summary: 'Download a tub as a zip (--template: code and settings without data).', run: exportTub },
+  import: { usage: 'import <zip> [--name n] [--passphrase-env VAR] [--wait [--timeout s]]', summary: "Make a new tub from an export zip, with its data, dumps and secrets (deploy carries code only). The name defaults to the file's.", run: importTub },
   deployment: { usage: 'deployment <tub>', summary: "The tub's per-deployment config on this instance.", run: simple(needing(1, 'deployment <tub>', (a) => ['GET', `${tub(a[0])}/deployment`])) },
   history: {
     usage: 'history <tub> [--limit n]',

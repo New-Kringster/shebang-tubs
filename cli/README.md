@@ -89,6 +89,7 @@ JSON on stdout; errors go to stderr with exit code 1, and usage mistakes exit 2.
 | `images [prune]` | Images tubd can clean up: old builds of this instance's tubs and builds for tubs that are gone. `prune` removes them. Pulled images and anything a container uses are never touched. |
 | `delete <tub> --confirm <tub>` | Deletes a tub and all its data. |
 | `export <tub> [--template] [--offline] [--passphrase-env VAR] [-o file]` | Downloads the tub as a zip, to `./<tub>.tub.zip` or `./<tub>-template.tub.zip`. |
+| `import <zip> [--name n] [--passphrase-env VAR] [--wait [--timeout s]]` | Makes a new tub from an export zip as it is, with its data, dumps and `.env` (`deploy` carries code only). The name defaults to the file's; an existing tub is refused. |
 | `deployment <tub>` | The tub's per-deployment config on this instance. |
 | `history <tub> [--limit n]` | The tub's code versions, newest first. |
 | `revert <tub> <version>` | Puts an earlier code version back. The data stays, and a snapshot is taken first. |

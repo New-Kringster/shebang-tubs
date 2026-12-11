@@ -95,6 +95,8 @@ export interface TubRecord {
   mesh?: { hostname: string; loginServer: string; hub?: { client: { url: string; sha256: string }; head?: { network: string; endpoint: string } } };
   /** Its own disk (btrfs subvolume or sparse file) under data/; absent: a plain folder. */
   disk?: import('./disks.ts').TubDisk;
+  /** Each of the tub's own networks and the small subnet tubd gave it (src/subnets.ts). */
+  subnets?: Record<string, string>;
   /** Fair or Capped (absent: Off). */
   limits?: import('./limits.ts').Limits;
   /** Kept off the mesh by the owner while the mesh is on for every tub. */

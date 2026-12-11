@@ -3,6 +3,7 @@
 //   TUBD_PORT          API and dashboard port (default 7070)
 //   TUBD_HOST_ADDRESS  host name used in tub URLs (default localhost)
 //   TUBD_PORT_RANGE    host ports handed to tubs (default 20000-20999)
+//   TUBD_SUBNETS       the private range tub networks get a /26 each from (default: a free 10.x /16 tubd picks)
 //   TUBD_HOST_API_PORT the host port tubd's API is reachable on from other machines, if it is (TUBD_BIND opened):
 //                      a reverse proxy that reaches tubs through host ports then also sends /_shebang/ (analytics) there
 //   TUBD_PROJECT_PREFIX  Docker project and image prefix for tubs (default tub-); a second instance on one machine needs its own
@@ -52,6 +53,8 @@ import { Offsite } from './offsite.ts';
 import { TubStore } from './store.ts';
 import { CgroupControl } from './limits.ts';
 import { DiskControl } from './disks.ts';
+import { Subnets } from './subnets.ts';
+import { run } from './run.ts';
 import { MobileConnect } from './mobile.ts';
 import { isBeta, WebAssets } from './web.ts';
 
@@ -98,7 +101,9 @@ const dashboard = dashboardLabel ? { label: dashboardLabel, container: os.hostna
 // tubs.dev is a Shebang service: offered only once the owner agreed and connected a shebang account that is in the beta.
 // Traffic analytics (src/traffic.ts) says whether tubd's Caddy goes in front of the addresses; it is read once analytics has loaded.
 let trafficOn = (): boolean => true;
-const edge = new Edge(path.join(dir, '.tubd'), { front: () => trafficOn(), reserved, connect, dashboard, relay: () => (consent.agreed && services?.beta ? services.relay : undefined), keepDashboard: () => instanceSettings.mobileConnect, shebangPaths: () => true, hostAddress, dashboardHostPort: Number(process.env.TUBD_HOST_API_PORT) || undefined });
+// Small subnets for tub networks (and tubd's own new ones), so Docker's 31-network pools never fill up.
+const subnets = inDocker || process.env.TUBD_SUBNETS ? new Subnets({ stateDir: path.join(dir, '.tubd'), docker: (args) => run('docker', args), range: process.env.TUBD_SUBNETS?.trim() || undefined }) : undefined;
+const edge = new Edge(path.join(dir, '.tubd'), { front: () => trafficOn(), reserved, connect, dashboard, relay: () => (consent.agreed && services?.beta ? services.relay : undefined), keepDashboard: () => instanceSettings.mobileConnect, shebangPaths: () => true, hostAddress, dashboardHostPort: Number(process.env.TUBD_HOST_API_PORT) || undefined, ...(subnets ? { subnet: () => subnets.allocate([]) } : {}) });
 const consent = new ServicesConsent(path.join(dir, '.tubd'));
 const providers = new Providers(path.join(dir, '.tubd'), {
   sherlockIssuer: process.env.TUBD_SHERLOCK_ISSUER || undefined,
@@ -137,8 +142,8 @@ const alerts = new Alerts(path.join(dir, '.tubd'));
 const offsite = new Offsite(path.join(dir, '.tubd'));
 const templates = new Templates(path.join(import.meta.dirname, '..', 'templates', 'coolify.json'), path.join(dir, '.tubd'));
 // This instance as its own mesh head, when the owner chooses it (Settings > Mesh): only in Docker, beside its agent.
-const meshHead = inDocker ? new MeshHead({ stateDir: path.join(dir, '.tubd'), id: () => edge.instanceId, self: os.hostname(), ownerName: () => instanceSettings.name }) : undefined;
-const store = new TubStore({ sitesBin: process.env.TUBD_SITES_DIR ?? (inDocker ? '/opt/sites' : undefined), alerts, agents, offsite, templates, dir, hostAddress, portRange: [lo, hi], edge, providers, shebang: services, icons, consent, github, activity, instance: instanceSettings, version, mobile, meshHub: process.env.TUBD_MESH?.trim() === 'hub', meshHead, cgroups: process.env.TUBD_LIMITS === 'off' ? undefined : new CgroupControl(), disks: process.env.TUBD_DISKS === 'off' ? undefined : new DiskControl({ stateDir: path.join(dir, '.tubd'), tubsDir: path.join(dir, 'tubs') }) });
+const meshHead = inDocker ? new MeshHead({ stateDir: path.join(dir, '.tubd'), id: () => edge.instanceId, self: os.hostname(), ownerName: () => instanceSettings.name, ...(subnets ? { subnet: () => subnets.allocate([]) } : {}) }) : undefined;
+const store = new TubStore({ sitesBin: process.env.TUBD_SITES_DIR ?? (inDocker ? '/opt/sites' : undefined), alerts, agents, offsite, templates, dir, hostAddress, portRange: [lo, hi], edge, providers, shebang: services, icons, consent, github, activity, instance: instanceSettings, version, mobile, meshHub: process.env.TUBD_MESH?.trim() === 'hub', meshHead, cgroups: process.env.TUBD_LIMITS === 'off' ? undefined : new CgroupControl(), disks: process.env.TUBD_DISKS === 'off' ? undefined : new DiskControl({ stateDir: path.join(dir, '.tubd'), tubsDir: path.join(dir, 'tubs') }), subnets });
 await store.init();
 await services?.init();
 // The agreement before the tunnels: tubs.dev's connector fetches its configuration only once Shebang services are agreed to.
@@ -148,6 +153,8 @@ await consent.init(onboarding.done);
 await edge.init();
 // After the edge: the shared sites container is named after the instance id.
 await store.startSites().catch((e: Error) => console.error(`shared sites: ${e.message}`));
+// In the background, one at a time: tubs Docker gave a /16 or /20 move to small networks of tubd's.
+void store.moveNetworks().catch((e: Error) => console.error(`moving tub networks: ${e.message}`));
 await providers.init();
 const auth = new Auth(store.stateDir);
 const started = await auth.init();

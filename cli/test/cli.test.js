@@ -355,6 +355,39 @@ describe('with a saved key', () => {
     assert.match(missing.stderr, /NOT_SET_ANYWHERE/);
   });
 
+  test('import sends an export zip as it is to a new tub, named after the file', async () => {
+    const zipFile = path.join(cfg.dir, 'missing.tub.zip');
+    writeFileSync(zipFile, Buffer.from('PK\u0003\u0004export-bytes'));
+    const r = await run(['import', zipFile, '--passphrase-env', 'TUB_PHRASE'], { config: cfg.dir, env: { TUB_PHRASE: 'p4ss' } });
+    assert.equal(r.code, 0, r.stderr);
+    const s = tubd.seen.at(-1);
+    assert.deepEqual([s.method, s.path, s.headers['content-type'], s.headers['x-tub-passphrase']], ['PUT', '/v1/tubs/missing', 'application/zip', 'p4ss']);
+    assert.deepEqual(s.body, readFileSync(zipFile), 'the zip as it is: data, dumps and .env included');
+    assert.match(r.stderr, /Importing .* as missing, with its data/);
+
+    const taken = path.join(cfg.dir, 'notes.tub.zip');
+    writeFileSync(taken, Buffer.from('PK\u0003\u0004x'));
+    const exists = await run(['import', taken], { config: cfg.dir });
+    assert.equal(exists.code, 2);
+    assert.match(exists.stderr, /notes already exists here: import makes a new tub/);
+    const notZip = path.join(cfg.dir, 'plain.zip');
+    writeFileSync(notZip, 'hello');
+    assert.match((await run(['import', notZip, '--name', 'missing'], { config: cfg.dir })).stderr, /is not a zip file/);
+  });
+
+  test('deploy says data/ and restore/ stay behind when the tub is new', async () => {
+    const dir = path.join(cfg.dir, 'withdata');
+    for (const [rel, text] of Object.entries({ 'tub.yaml': 'name: missing\n', 'compose.yaml': 'services: {}\n', 'restore/app.dump': 'dump' })) {
+      mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+      writeFileSync(path.join(dir, rel), text);
+    }
+    const r = await run(['deploy', dir], { config: cfg.dir });
+    assert.equal(r.code, 0, r.stderr);
+    assert.match(r.stderr, /restore\/ stays here: deploy carries code only, so missing starts with no data\. .*import the zip/);
+    const existing = await run(['deploy', dir, '--name', 'notes'], { config: cfg.dir });
+    assert.doesNotMatch(existing.stderr, /stays here/, 'an existing tub keeps its own data: nothing to say');
+  });
+
   test('deploy zips the folder, leaves out what it should, and names the tub from tub.yaml', async () => {
     const tub = path.join(cfg.dir, 'mytub');
     const files = {

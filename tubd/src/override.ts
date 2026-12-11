@@ -23,7 +23,9 @@
 //   covers the whole tub;
 // - keeps the named volumes compose.yaml declares in the tub folder
 //   (data/volumes/<name>, a local volume bound there), so a plain compose
-//   project's data travels with the tub like everything else.
+//   project's data travels with the tub like everything else;
+// - gives each of the tub's own networks a small subnet tubd picked
+//   (src/subnets.ts), instead of a /16 from Docker's pools.
 
 import { createHash } from 'node:crypto';
 
@@ -151,6 +153,8 @@ export function buildOverride(
   volumes: readonly { name: string; device: string }[] = [],
   /** The tub's slice, and every service of the tub, when it has limits. */
   cgroup?: { slice: string; services: readonly string[] },
+  /** Each of the tub's own networks and the subnet tubd gave it. */
+  subnets: Readonly<Record<string, string>> = {},
 ): string {
   const services = new Map<string, string[]>();
   const add = (svc: string, line: string) => services.set(svc, [...(services.get(svc) ?? []), line]);
@@ -224,7 +228,8 @@ export function buildOverride(
     add(svc, nets.join('\n'));
   }
   if (cgroup) for (const svc of [...cgroup.services, ...(mesh ? [MESH_SERVICE] : [])]) add(svc, `    cgroup_parent: ${JSON.stringify(cgroup.slice)}`);
-  if (services.size === 0 && !volumes.length) return 'services: {}\n';
+  const own = Object.entries(subnets).sort(([a], [b]) => a.localeCompare(b));
+  if (services.size === 0 && !volumes.length && !own.length) return 'services: {}\n';
   const lines = ['# Written by tubd. Not part of the tub; regenerated when it changes.', 'services:'];
   if (services.size === 0) lines[1] = 'services: {}';
   for (const [svc, body] of services) lines.push(`  ${JSON.stringify(svc)}:`, ...body);
@@ -232,6 +237,7 @@ export function buildOverride(
   if (attached) external.push('  tubd-edge:', `    name: ${JSON.stringify(edge!.network)}`, '    external: true');
   if (mesh?.hub?.lan) external.push('  tubd-mesh:', `    name: ${JSON.stringify(mesh.hub.lan.network)}`, '    external: true');
   if (mesh?.hub?.head) external.push(`  ${JSON.stringify(mesh.hub.head.network)}:`, `    name: ${JSON.stringify(mesh.hub.head.network)}`, '    external: true');
+  for (const [net, subnet] of own) external.push(`  ${JSON.stringify(net)}:`, '    ipam:', '      config:', `        - subnet: ${JSON.stringify(subnet)}`);
   if (external.length) lines.push('networks:', ...external);
   if (volumes.length) {
     lines.push('volumes:');

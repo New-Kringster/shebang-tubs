@@ -45,8 +45,22 @@ export:
   exclude: [data/db]   # live files the zip carries another way (the dumps)
 ```
 
-The notes example (`examples/notes` in the repository) does all of this
-with Postgres.
+The notes example (`examples/notes` in the repository) and the `app`
+starter (`shebang-tubs new app <folder>`) do all of this with Postgres.
+
+## Moving a tub with its data
+
+`deploy` carries code only: `data/`, `restore/` and `.env` stay where they
+are, so a redeploy can never overwrite live data, and a new tub deployed
+from a folder starts empty. To move a tub, or copy it, with its data:
+
+```
+shebang-tubs export notes                       # writes notes.tub.zip
+shebang-tubs import notes.tub.zip --name notes2 --wait
+```
+
+`import` makes a new tub from the zip as it is (with `--url` for another
+instance); its `restore` service loads the dumps on first start.
 
 ## Snapshots and history
 

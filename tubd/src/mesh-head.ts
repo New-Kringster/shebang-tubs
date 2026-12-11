@@ -70,6 +70,8 @@ export interface HeadDeps {
   /** tubd's own container, to put on the head's network; absent outside Docker (then there is no head). */
   self?: string;
   ownerName: () => string;
+  /** A small subnet for the head's network when tubd makes it (src/subnets.ts); absent, Docker picks one. */
+  subnet?: () => Promise<string>;
   meshRoot?: string;
   run?: typeof defaultRun;
   /** The agent's listener inside tubd (default 7174; 0 picks one, for tests). */
@@ -223,7 +225,10 @@ export class MeshHead {
   private async ensureAgent(port: number, secret: string): Promise<void> {
     const net = this.network;
     const exists = await this.run('docker', ['network', 'inspect', '--format', '{{.Id}}', net]).then(() => true, () => false);
-    if (!exists) await this.run('docker', ['network', 'create', '--label', `tubd.mesh-head=${this.deps.id()}`, net]).catch(() => undefined);
+    if (!exists) {
+      const subnet = await this.deps.subnet?.().catch(() => undefined);
+      await this.run('docker', ['network', 'create', '--label', `tubd.mesh-head=${this.deps.id()}`, ...(subnet ? ['--subnet', subnet] : []), net]).catch(() => undefined);
+    }
     const on = await this.run('docker', ['inspect', '--format', `{{if index .NetworkSettings.Networks "${net}"}}yes{{end}}`, this.deps.self!]).then((o) => o.trim() === 'yes', () => false);
     if (!on) await this.run('docker', ['network', 'connect', '--alias', CONTROL_ALIAS, net, this.deps.self!]);
     const image = await this.agentImage();

@@ -128,6 +128,15 @@ edge network, reloading in place with `--watch`; see docs/design.md);
 (the no-SSH way of working; done, CLI 0.34, with "Where you work" in the
 commands topic) and starters (done, CLI 0.35).
 
+### Networks and moving tubs (Braven, 2026-12-11)
+
+"I barely started on any projs and I've hit this? We need to find a way to
+prevent this in the final app": Docker's 31 default networks ran out. Agreed:
+tubd gives each tub network a /26 from a range of its own and moves existing
+tubs at upgrade, one at a time; networks left show in instance info with a
+`networks.low` alert (0.45). And `import <zip>` in the CLI, with deploy noting
+that data stays behind, since deploys stay code only (CLI 0.36).
+
 ## Shared volumes: the shape (spike, 2026-12-10)
 
 A tub reaches the mesh only through its sidecar (the main service shares its

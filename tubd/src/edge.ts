@@ -193,6 +193,8 @@ export interface EdgeOptions {
   hostAddress?: string;
   /** The host port tubd's own API is published on, for /_shebang/ through a proxy that reaches the host. */
   dashboardHostPort?: number;
+  /** A small subnet for the edge network when tubd makes it (src/subnets.ts); absent, Docker picks one. */
+  subnet?: () => Promise<string>;
   /** Caddy's image, for direct addresses. */
   caddyImage?: string;
   /** For the owner's proxies' APIs. */
@@ -232,6 +234,7 @@ export class Edge {
   private proxyApplied = new Map<string, string>();
   private readonly hostAddress: string;
   private readonly dashboardHostPort?: number;
+  private readonly subnet?: () => Promise<string>;
   private readonly caddyImage: string;
   private readonly caddyDir: string;
   private readonly traefikDir: string;
@@ -260,6 +263,7 @@ export class Edge {
     this.front = opts.front ?? (() => false);
     this.hostAddress = opts.hostAddress ?? 'localhost';
     this.dashboardHostPort = opts.dashboardHostPort;
+    this.subnet = opts.subnet;
     this.caddyImage = opts.caddyImage ?? CADDY_IMAGE;
     this.caddyDir = path.join(stateDir, 'caddy');
     this.traefikDir = path.join(stateDir, 'traefik');
@@ -622,7 +626,8 @@ export class Edge {
     try {
       await this.docker(['network', 'inspect', this.network]);
     } catch {
-      await this.docker(['network', 'create', '--label', `tubd.instance=${this.id}`, this.network]);
+      const subnet = await this.subnet?.().catch(() => undefined);
+      await this.docker(['network', 'create', '--label', `tubd.instance=${this.id}`, ...(subnet ? ['--subnet', subnet] : []), this.network]);
     }
   }
 

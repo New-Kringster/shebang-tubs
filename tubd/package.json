@@ -1,6 +1,6 @@
 {
   "name": "tubd",
-  "version": "0.44.6",
+  "version": "0.45.2",
   "private": true,
   "description": "Runs shebang tubs: deploy, export, import, start, stop.",
   "type": "module",

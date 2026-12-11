@@ -30,6 +30,7 @@ export const ALERT_EVENTS = {
   'snapshot.missing': { on: true, words: 'A tub\'s scheduled snapshots stopped happening' },
   'tunnel.down': { on: true, words: 'A public address went down: its connector stopped, or Cloudflare reports the tunnel down' },
   'expiry.soon': { on: true, words: 'An agent key or the GitHub token expires soon' },
+  'networks.low': { on: true, words: 'Few tub networks are left: new tubs would not get one' },
   'images.pruned': { on: false, words: 'Old images were removed to free disk space' },
   test: { on: true, words: 'A test from Settings' },
 } as const;

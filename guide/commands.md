@@ -47,8 +47,10 @@ The command line tool is all you need, wherever you run:
   whose function keeps form entries in KV), `app` (a web app with Postgres,
   export and restore wired). Each one's README says what to change. `new`
   alone describes them.
-- `deploy <folder> --wait`: a new name imports the tub; an existing one gets
-  the new code and keeps its data, secrets and port. `--wait` returns once
+- `deploy <folder> --wait`: a new name makes a new tub; an existing one gets
+  the new code and keeps its data, secrets and port. It carries code only
+  (`data/`, `restore/` and `.env` stay behind); `import <zip>` makes a tub
+  from an export with its data (topic `data`). `--wait` returns once
   the tub is up or has failed, and exits 1 with the reason and the failing
   service's last lines. Use it every time, rather than guessing from `get`.
   Each deploy keeps the images it built for the last five versions, so

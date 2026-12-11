@@ -740,6 +740,36 @@ checks wrangler.json as a deploy does. The worker, ignore rules, versions and
 never-served list are copies of tubd's; a CLI test imports tubd's modules
 from the repository and fails if they drift.
 
+### Small tub networks (0.45)
+
+Docker's default pools hold 31 networks (15 /16s and 16 /20s), and Compose
+gives every project one: Braven's machine, with a dozen tubs beside other
+Compose projects, ran out ("all predefined address pools have been fully
+subnetted"). tubd now gives each of a tub's own networks a /26 (62
+addresses) from a range of its own, in the override it writes anyway
+(src/subnets.ts): `TUBD_SUBNETS`, or the first of a few 10.x /16s that no
+host route (read from /proc/net/route in an alpine container on the host
+network) and no larger Docker network overlaps, kept in
+`.tubd/subnets.json`. A /16 holds 1024. Each block is checked against every
+Docker network on the host, so two instances on one machine share a range;
+the block is kept in the tub's record, and one another network took is
+replaced. On start tubd moves tubs Docker sized, one at a time: Compose
+recreates the network (a few seconds) for a running tub; a stopped one moves
+when it starts; a paused one is left. tubd's own new edge and mesh-head
+networks get blocks too (existing ones stay). Instance info shows the
+networks left, the `networks.low` alert fires under a tenth (or 10), and
+Docker's own network errors are explained. Rejected: changing Docker's
+`default-address-pools` (host-wide, restarts Docker, other projects) and one
+shared network for all tubs (tubs would reach each other's databases).
+
+### Moving a tub: `shebang-tubs import` (CLI 0.36)
+
+`deploy` carries code only, so a redeploy can't overwrite live data; an
+export zip carried data the CLI could not send back. `import <zip>` sends
+it as it is to `PUT /v1/tubs/<name>` (the dashboard's import) for a new
+name only, and `deploy` of a new tub notes that `data/` and `restore/` stay
+behind.
+
 ### Starters: `shebang-tubs new` (CLI 0.35)
 
 Three folders in `starters/` that already follow the guide's checklist,
