@@ -1,4 +1,4 @@
-# Shebang services: MQTT, TURN, the inbox and the mesh
+# Shebang services: MQTT, TURN, email, the inbox and the mesh
 
 Services shebang hosts for tubs, on the owner's shebang account. tubd offers
 them only once the owner turns them on and agrees. `shebang-tubs services`
@@ -7,7 +7,7 @@ says whether they did; if not, build without them or ask the owner.
 ## Asking for them
 
 ```yaml
-shebang: [mqtt, turn]   # or one of them
+shebang: [mqtt, turn, email]   # or some of them
 ```
 
 On deploy the tub gets an app of its own on the owner's account, and its
@@ -36,6 +36,20 @@ For WebRTC. When a client is about to connect, the server side POSTs
 (seconds, default 3600), and passes the answer's `iceServers` to `new
 RTCPeerConnection({ iceServers })`. Free accounts get 3 relayed sessions per
 app at once, at 500 kbit/s each.
+
+## Email
+
+For mail the app sends: sign-in links, receipts, notices. The server side
+POSTs `SHEBANG_EMAIL_URL` with `Authorization: Bearer $SHEBANG_APP_KEY` and
+`{to, subject, text and/or html, replyTo?, fromName?}` (`to` is an address
+or a list); the answer is `{id, sent, remainingToday}`. It goes out from
+shebang's address as "<fromName or the tub's name> via shebang"; set
+`replyTo` for replies. Free accounts reach 100 recipients a day, 10 per
+message (approved accounts 2000); past that the answer is 429 with
+`retryAfter` seconds, so queue and retry rather than drop. A 501 or 404 means
+shebang has not turned email on yet: use the owner's own provider then,
+through a shared key (`keys`). Nothing arrives yet: mail to the app is not
+built.
 
 ## The webhook inbox
 

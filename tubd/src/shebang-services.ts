@@ -1,10 +1,10 @@
-// Shebang services: MQTT and TURN that Braven hosts for tubs, tied to the
+// Shebang services: MQTT, TURN and email that Braven hosts for tubs, tied to the
 // owner's shebang account (services.shebang.pro).
 //
 // The owner connects once in Settings: an OAuth-shaped sign-in with PKCE,
 // after which tubd holds an account key. A tub then asks in tub.yaml:
 //
-//   services: [mqtt, turn]
+//   services: [mqtt, turn, email]
 //
 // and on deploy tubd gives it an app of its own on the account (named
 // <tub>@<instance id>), writing the app's key and MQTT login into its .env.
@@ -18,7 +18,7 @@ import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { TubError } from './errors.ts';
 
-export const SERVICES = ['mqtt', 'turn'] as const;
+export const SERVICES = ['mqtt', 'turn', 'email'] as const;
 export type ServiceId = (typeof SERVICES)[number];
 export const isService = (v: unknown): v is ServiceId => SERVICES.includes(v as ServiceId);
 
@@ -33,6 +33,7 @@ export const SERVICES_ENV: Record<'app' | ServiceId, readonly string[]> = {
   app: ['SHEBANG_SERVICES_URL', 'SHEBANG_APP_ID', 'SHEBANG_APP_KEY'],
   mqtt: ['MQTT_URL', 'MQTT_WS_URL', 'MQTT_USERNAME', 'MQTT_PASSWORD', 'MQTT_TOPIC_PREFIX'],
   turn: ['SHEBANG_TURN_URL'],
+  email: ['SHEBANG_EMAIL_URL'],
 };
 
 export const SERVICES_GUIDE: Record<ServiceId, string> = {
@@ -48,6 +49,12 @@ export const SERVICES_GUIDE: Record<ServiceId, string> = {
     'Authorization: Bearer SHEBANG_APP_KEY and {ttl? (seconds, default 3600)} and passes the answer\'s iceServers to ' +
     'new RTCPeerConnection({iceServers}). Never give SHEBANG_APP_KEY to a browser. Free accounts get 3 relayed sessions ' +
     'per app at once at 500 kbit/s each; approved accounts have no limit.',
+  email:
+    'Sending mail. The server side POSTs SHEBANG_EMAIL_URL with Authorization: Bearer SHEBANG_APP_KEY and ' +
+    '{to (an address or a list), subject, text and/or html, replyTo?, fromName?} and gets {id, sent, remainingToday}. ' +
+    'It goes out from shebang\'s address as "<fromName or the tub\'s name> via shebang"; replyTo takes the replies. ' +
+    'Free accounts send to 100 recipients a day (10 per message), approved 2000; past that, 429 with retryAfter seconds. ' +
+    '501 or 404 means shebang has not turned email on yet: use the owner\'s own mail provider then (a shared key, see keys).',
 };
 
 /** public: the shebang account only. beta: the services too. */
@@ -383,6 +390,7 @@ export class ShebangServices {
       if (r.mqtt) Object.assign(env, { MQTT_USERNAME: r.mqtt.username, MQTT_PASSWORD: r.mqtt.password });
     }
     if (uses.includes('turn')) env.SHEBANG_TURN_URL = `${this.url}/v1/turn/credentials`;
+    if (uses.includes('email')) env.SHEBANG_EMAIL_URL = `${this.url}/v1/email`;
     return { id: r.app.id, env, created };
   }
 

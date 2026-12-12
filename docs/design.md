@@ -208,7 +208,7 @@ public API at `services.shebang.pro` and Braven's own dashboard at
 
 ```yaml
 # tub.yaml
-shebang: [mqtt, turn]   # or one of them
+shebang: [mqtt, turn, email]   # or some of them
 ```
 
 - **Connecting.** Once, in Settings, the owner chooses Connect shebang
@@ -220,7 +220,11 @@ shebang: [mqtt, turn]   # or one of them
   the account, and tubd writes `SHEBANG_SERVICES_URL`, `SHEBANG_APP_ID`,
   `SHEBANG_APP_KEY`, and for MQTT `MQTT_URL` (mqtts://mqtt.shebang.pro:8883),
   `MQTT_WS_URL` (wss://mqtt.shebang.pro), `MQTT_USERNAME`, `MQTT_PASSWORD`,
-  `MQTT_TOPIC_PREFIX`, for TURN `SHEBANG_TURN_URL`, into its `.env`. Secrets
+  `MQTT_TOPIC_PREFIX`, for TURN `SHEBANG_TURN_URL`, for email
+  `SHEBANG_EMAIL_URL` (0.48.1: the app POSTs mail there with its key and it
+  goes out from shebang's address as "<name> via shebang", 100 recipients a
+  day on the free tier; it answers 501 until shebang turns email on), into
+  its `.env`. Secrets
   are only sent when the app is made; a redeploy whose `.env` lost them
   rotates them. Deleting the tub (or dropping `shebang:`) deletes the app.
 - **The app makes its own credentials** with its key: more MQTT logins

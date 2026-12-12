@@ -106,7 +106,7 @@ describe('connecting shebang services and provisioning apps', () => {
 
     const st = (await (await fetch(`${base}/v1/services`, { headers: { authorization: `Bearer ${auth.apiKey}` } })).json()) as { connected: boolean; email: string; tier: string; services: { id: string; guide: string }[] };
     assert.deepEqual([st.connected, st.email, st.tier, (st as { access?: string }).access], [true, 'owner@example.com', 'free', 'beta']);
-    assert.deepEqual(st.services.map((x) => x.id), ['mqtt', 'turn']);
+    assert.deepEqual(st.services.map((x) => x.id), ['mqtt', 'turn', 'email']);
   });
 
   it('gives a tub an app once, rotating only when its .env lost the secrets', async () => {
@@ -126,6 +126,11 @@ describe('connecting shebang services and provisioning apps', () => {
     const lost = await services.provision('chat', ['turn'], false);
     assert.notEqual(lost.env.SHEBANG_APP_KEY, first.env.SHEBANG_APP_KEY);
     assert.equal(lost.env.MQTT_URL, undefined, 'only the services the tub asks for');
+    assert.equal(lost.env.SHEBANG_EMAIL_URL, undefined);
+
+    const mail = await services.provision('chat', ['email'], true);
+    assert.equal(mail.env.SHEBANG_EMAIL_URL, 'https://services.test/v1/email');
+    assert.equal(mail.env.SHEBANG_TURN_URL, undefined);
 
     await services.release('chat');
     await services.release('chat'); // already gone is fine
