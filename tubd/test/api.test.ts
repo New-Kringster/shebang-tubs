@@ -159,6 +159,7 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     deployment: async (name) => ({ tub: name, instance: { name: 'tub' }, public_urls: [], services: {}, timezone: 'UTC', changed_at: '2026-11-25T00:00:00Z' }),
     enableTunnel: async (domain, token) => (calls.push(`tunnel on ${domain} ${token ?? 'sign-in'}`), { enabled: true, connect: true, domain }),
     disableTunnel: async () => (calls.push('tunnel off'), { enabled: false, connect: true }),
+    setMainDomain: async (domain) => (calls.push(`main ${domain}`), { enabled: true, connect: true, domain, dashboardAddress: { name: 'tub', host: `tub.${domain}`, public: true, state: 'reserved' as const } }),
     tunnelLogin: async () => (calls.push('login'), { enabled: false, connect: false, login: { state: 'waiting', url: 'https://dash.cloudflare.com/argotunnel?x' } }),
     tunnelConnect: (returnTo) => (calls.push(`connect ${returnTo}`), { url: 'https://dash.cloudflare.com/oauth2/auth?x' }),
     tunnelConnectFinish: async (code, state) => (calls.push(`finish ${code} ${state}`), { zones: ['example.com'] }),
@@ -468,7 +469,11 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.equal((await req('PUT', '/v1/tunnel', { body, headers: owner(false) })).status, 403, 'no CSRF header');
     assert.equal((await req('PUT', '/v1/tunnel', { body, headers: owner() })).status, 200);
     assert.equal((await req('DELETE', '/v1/tunnel', { headers: owner() })).status, 200);
-    assert.deepEqual(calls.splice(0), ['domain notes my-notes', 'address notes notes-v2', 'unaddress notes notes-v2', 'private notes', 'tunnel on example.com cf-token', 'tunnel off']);
+    assert.equal((await req('PUT', '/v1/tunnel/main', { body: { domain: 'example.org' }, headers: key() })).status, 403);
+    const main = await req('PUT', '/v1/tunnel/main', { body: { domain: 'example.org' }, headers: owner() });
+    assert.equal(main.status, 200);
+    assert.equal((await main.json()).dashboardAddress.host, 'tub.example.org', 'the answer says where the dashboard moved');
+    assert.deepEqual(calls.splice(0), ['domain notes my-notes', 'address notes notes-v2', 'unaddress notes notes-v2', 'private notes', 'tunnel on example.com cf-token', 'tunnel off', 'main example.org']);
   });
 
   it('only the owner signs in to Cloudflare, or claims a Clerk app', async () => {

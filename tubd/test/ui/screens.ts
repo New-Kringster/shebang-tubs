@@ -30,6 +30,19 @@ export interface Screen {
   screenOnly?: boolean;
 }
 
+/** Makes the page look opened at the dashboard's own address: GET /v1/tunnel says the dashboard is at the page's host. */
+async function openedAtDashboard(p: Page): Promise<void> {
+  await p.route('**/v1/tunnel', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue();
+    const res = await route.fetch();
+    const body = await res.json();
+    body.dashboardAddress = { ...body.dashboardAddress, host: new URL(p.url()).hostname, public: true, state: 'reserved' };
+    await route.fulfill({ response: res, json: body });
+  });
+  await p.reload();
+  await p.waitForSelector('.tunnel-row:not(.loading-row)');
+}
+
 export const SCREENS: Screen[] = [
   { name: 'setup', mode: 'setup', hash: '', ready: '.sherlock-embed:not(.loading) iframe' },
   { name: 'setup-info', mode: 'setup', hash: '', ready: '.auth', then: (p) => p.locator('.auth-head button').click() },
@@ -784,6 +797,29 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('.dash-row .switch:checked');
     await p.locator('.dash-row .switch').click();
     await p.waitForSelector('dialog[open]:has-text("Close the address you are using?")');
+  } },
+  // Disconnecting the domain the page came through warns first, names where the dashboard goes, then says so with a button to go there.
+  { name: 'settings-web-disconnect-here', hash: '#/settings/public', ready: '.tunnel-row:not(.loading-row)', screenOnly: true, then: async (p) => {
+    await openedAtDashboard(p);
+    const row = p.locator('.tunnel-row', { hasText: 'ocrelo.com' }).first();
+    await row.locator('summary').click();
+    await row.getByRole('button', { name: 'Disconnect ocrelo.com' }).click();
+    await p.waitForSelector('dialog[open] .notice-bad');
+  } },
+  { name: 'settings-web-moved', hash: '#/settings/public', ready: '.tunnel-row:not(.loading-row)', screenOnly: true, then: async (p) => {
+    await openedAtDashboard(p);
+    const row = p.locator('.tunnel-row', { hasText: 'ocrelo.com' }).first();
+    await row.locator('summary').click();
+    await row.getByRole('button', { name: 'Disconnect ocrelo.com' }).click();
+    await p.getByRole('button', { name: 'Disconnect and move' }).click();
+    await p.waitForSelector('.moved a.btn:has-text("Go to tub.shebang.pro")');
+  } },
+  // Another domain of the owner's own can become the main one, from its Details.
+  { name: 'settings-web-make-main', hash: '#/settings/public', ready: '.tunnel-row:not(.loading-row)', screenOnly: true, then: async (p) => {
+    const row = p.locator('.tunnel-row', { hasText: 'shebang.pro' }).first();
+    await row.locator('summary').click();
+    await row.getByRole('button', { name: 'Make main' }).click();
+    await p.waitForSelector('dialog[open]:has-text("Make shebang.pro the main domain?")');
   } },
   { name: 'settings-web-taken', mode: 'dash-taken', hash: '#/settings/public', ready: '.dash-taken' },
   {

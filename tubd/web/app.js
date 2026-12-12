@@ -160,6 +160,7 @@ function describe(method, path) {
   const words = {
     'PUT /v1/tunnel': 'Turn public addresses on',
     'DELETE /v1/tunnel': 'Turn public addresses off',
+    'PUT /v1/tunnel/main': 'Change the main domain',
     'POST /v1/tunnel/login': 'Connect Cloudflare',
     'PUT /v1/auth-providers': 'Save sign-in providers',
     'POST /v1/services/connect': 'Connect shebang services',
@@ -1563,6 +1564,30 @@ function authPage(title, info, card, mark) {
     ),
   );
   atDoor(true);
+}
+
+/**
+ * The dashboard left the address this page came through (its domain was
+ * disconnected, or another domain became the main one): this page stops
+ * working, so say where the dashboard is now, with a button to go there.
+ * @param {string | undefined} host its new address; undefined when no domain is left to carry it
+ */
+function showMoved(host) {
+  stopPolling();
+  chrome(false);
+  const card = h('div', { class: 'auth-body moved' });
+  authPage(host ? 'The dashboard has moved' : 'The dashboard is off the internet', false, card, instanceMark(''));
+  const was = location.hostname;
+  card.append(
+    ...(host
+      ? [
+          h('p', { class: 'lead' }, `${was} no longer opens this dashboard. It is now at:`),
+          h('code', { class: 'moved-host' }, host),
+          h('p', { class: 'muted small' }, 'It can take a minute to start answering there, and you sign in again on the new address.'),
+          h('div', { class: 'actions' }, h('a', { class: 'btn btn-primary', href: `https://${host}/` }, `Go to ${host}`)),
+        ]
+      : [h('p', { class: 'lead' }, `${was} no longer opens this dashboard, and no other domain is connected to carry it. It opens on your network, and an agent with the instance API key still reaches it.`)]),
+  );
 }
 
 /**
@@ -10213,7 +10238,7 @@ function webAddresses(t, redraw) {
     'section',
     { class: 'prov' },
     providerHead('cloudflare', 'Cloudflare Tunnels', tunnels.length > 1 ? h('span', { class: 'tag' }, `${tunnels.length} domains`) : null),
-    ...tunnels.map((one) => tunnelRow(one, isMain(one), redraw)),
+    ...tunnels.map((one) => tunnelRow(one, isMain(one), redraw, t)),
     creating ? tunnelSkeleton() : null,
     addBtn,
     adding,
@@ -10564,7 +10589,7 @@ function relaySection(t, redraw, isMain) {
     // Onboarding, beside a domain of their own: a switch that adds or removes tubs.dev at once.
     const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !!one, 'aria-label': 'Use tubs.dev too' }));
     // Where tubs.dev's row goes: the row itself, or its skeleton while it connects or disconnects.
-    const slot = h('div', { class: 'relay-slot' }, one ? tunnelRow(one, false, redraw) : null);
+    const slot = h('div', { class: 'relay-slot' }, one ? tunnelRow(one, false, redraw, t) : null);
     const before = [...slot.childNodes];
     sw.addEventListener('change', async () => {
       error.replaceChildren();
@@ -10601,7 +10626,7 @@ function relaySection(t, redraw, isMain) {
       slot,
     ];
   } else if (one) {
-    body = [tunnelRow(one, isMain(one), redraw)];
+    body = [tunnelRow(one, isMain(one), redraw, t)];
   } else {
     const label = `Use ${r.name}.tubs.dev too`;
     const go = btn('plus', label, {
@@ -10701,7 +10726,7 @@ function noDomain(t, redraw) {
   const r = t.relay;
   const one = (t.tunnels ?? []).find((x) => x.via === 'relay');
   if (one && r) {
-    return [tunnelRow(one, false, redraw), reachedRows(t, redraw)];
+    return [tunnelRow(one, false, redraw, t), reachedRows(t, redraw)];
   }
   // tubs.dev is a beta service: outside the beta, no domain means LAN only.
   if (!r || !relayBeta(r)) {
@@ -10786,13 +10811,100 @@ function webStep() {
   return el;
 }
 
-/** One connected domain: its state at a glance, the rest in Details. @param {TunnelOne} t @param {boolean} main @param {() => Promise<void>} redraw */
-function tunnelRow(t, main, redraw) {
+/**
+ * Where the dashboard goes when this domain stops being the main one: it
+ * lives at <name>.<main domain>, so it moves to the next domain (or to
+ * `to`), or off the internet when none is left. Undefined when the domain
+ * does not carry the dashboard.
+ * @param {Tunnel | undefined} whole @param {string} domain @param {string} [to] the domain becoming the main one
+ * @returns {{ from: string, to: string | undefined } | undefined}
+ */
+function dashboardMove(whole, domain, to) {
+  const d = whole?.dashboardAddress;
+  const all = whole?.tunnels ?? [];
+  if (!d?.host || all[0]?.domain !== domain) return undefined;
+  const next = to ?? all.find((x) => x.domain !== domain)?.domain;
+  return { from: d.host, to: next ? `${d.name}.${next}` : undefined };
+}
+
+/**
+ * Whether a failed request still went through: the page's own address went
+ * down under it (the network failed, or Cloudflare answered for a tunnel that
+ * is gone) rather than tubd refusing it.
+ * @param {unknown} err
+ */
+const lostOnTheWay = (err) => !(err instanceof ApiError) || err.status >= 500;
+
+/**
+ * One connected domain: its state at a glance, the rest in Details.
+ * @param {TunnelOne} t @param {boolean} main @param {() => Promise<void>} redraw @param {Tunnel} [whole] every domain, for where the dashboard goes
+ */
+function tunnelRow(t, main, redraw, whole) {
   // tubs.dev's relay (frp) also says idle: frpc is running, with no addresses on it yet.
   const healthy = t.status === 'healthy' || t.status === 'idle';
   const tone = t.error ? 'warn' : healthy ? 'ok' : t.status === 'degraded' || t.status === 'inactive' ? 'warn' : 'bad';
   const off = () =>
     dialog((close) => {
+      const move = dashboardMove(whole, t.domain);
+      // The page came through the address that goes: it stops working, so the warning comes first.
+      const here = move && location.hostname === move.from;
+      const act = here ? 'Disconnect and move' : 'Disconnect';
+      const error = h('div');
+      const go = h(
+        'button',
+        {
+          class: here ? 'btn btn-danger' : 'btn btn-primary',
+          type: 'button',
+          onclick: async () => {
+            go.disabled = true;
+            go.textContent = 'Disconnecting';
+            try {
+              await api('DELETE', `/v1/tunnel?domain=${encodeURIComponent(t.domain)}`);
+              close();
+              if (here) return showMoved(move.to);
+              await redraw();
+            } catch (err) {
+              // The tunnel carrying this page goes with the domain, and the answer often with it.
+              if (here && lostOnTheWay(err)) return (close(), showMoved(move.to));
+              error.replaceChildren(errorBox(err));
+              go.disabled = false;
+              go.textContent = act;
+            }
+          },
+        },
+        act,
+      );
+      return [
+        dlgTitle('globe', `Disconnect ${t.domain}`, 'bad'),
+        ...(here
+          ? [
+              h(
+                'div',
+                { class: 'notice notice-bad', role: 'alert' },
+                icon('alert', 16),
+                h(
+                  'span',
+                  {},
+                  h('strong', {}, `You are using this dashboard at ${move.from}. `),
+                  move.to
+                    ? `That address closes with ${t.domain}, and the dashboard moves to ${move.to}. This page stops working; you go there next and sign in again.`
+                    : `That address closes with ${t.domain}, and no other domain is left to carry the dashboard: it will open only on your network.`,
+                ),
+              ),
+            ]
+          : []),
+        h('p', { class: 'lead' }, `Every address on ${t.domain} goes down and its DNS record is deleted, then its tunnel. A tub keeps its addresses on your other domains, and keeps running on your network.${move && !here ? (move.to ? ` The dashboard moves from ${move.from} to ${move.to}.` : ` The dashboard's address ${move.from} goes too.`) : ''}${t.via === 'login' ? ' The key Cloudflare made stays in your Cloudflare profile (My Profile > API Tokens); delete it there if you are done with it.' : ''}`),
+        error,
+        h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), go),
+      ];
+    });
+  // Another domain of the owner's own can become the main one; tubs.dev is main only when it is alone.
+  const current = whole?.tunnels?.[0];
+  const canLead = !!current && current.domain !== t.domain && t.via !== 'relay';
+  const lead = () =>
+    dialog((close) => {
+      const move = current ? dashboardMove(whole, current.domain, t.domain) : undefined;
+      const here = move && location.hostname === move.from;
       const error = h('div');
       const go = h(
         'button',
@@ -10801,23 +10913,26 @@ function tunnelRow(t, main, redraw) {
           type: 'button',
           onclick: async () => {
             go.disabled = true;
-            go.textContent = 'Disconnecting';
             try {
-              await api('DELETE', `/v1/tunnel?domain=${encodeURIComponent(t.domain)}`);
+              /** @type {Tunnel} */
+              const r = await api('PUT', '/v1/tunnel/main', { domain: t.domain });
               close();
+              if (here) return showMoved(r.dashboardAddress?.host ?? move.to);
+              toast(`${t.domain} is the main domain${r.dashboardAddress?.host ? `; the dashboard is at ${r.dashboardAddress.host}` : ''}`);
               await redraw();
             } catch (err) {
+              if (here && lostOnTheWay(err)) return (close(), showMoved(move.to));
               error.replaceChildren(errorBox(err));
               go.disabled = false;
-              go.textContent = 'Disconnect';
             }
           },
         },
-        'Disconnect',
+        'Make it the main domain',
       );
       return [
-        dlgTitle('globe', `Disconnect ${t.domain}`, 'bad'),
-        h('p', { class: 'lead' }, `Every address on ${t.domain} goes down and its DNS record is deleted, then its tunnel. A tub keeps its addresses on your other domains, and keeps running on your network.${t.via === 'login' ? ' The key Cloudflare made stays in your Cloudflare profile (My Profile > API Tokens); delete it there if you are done with it.' : ''}`),
+        dlgTitle('star', `Make ${t.domain} the main domain?`),
+        h('p', { class: 'lead' }, `Tubs put online without a domain chosen get their addresses on ${t.domain}. Addresses tubs already have stay where they are.${move ? ` The dashboard moves from ${move.from} to ${move.to}, and GitHub's webhooks follow it.` : ''}`),
+        ...(here ? [h('div', { class: 'notice notice-bad', role: 'alert' }, icon('alert', 16), h('span', {}, h('strong', {}, `You are using this dashboard at ${move.from}. `), 'That address stops opening it: you go to the new one next and sign in again.'))] : []),
         error,
         h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), go),
       ];
@@ -10833,7 +10948,7 @@ function tunnelRow(t, main, redraw) {
       h(
         'div',
         { class: 'tunnel-main' },
-        h('div', { class: 'tunnel-domain' }, t.via === 'relay' && main ? `${t.tunnelName.replace(/^tubsdev-/, '')}.${t.domain}` : t.domain, main ? hint(h('span', { class: 'tag' }, 'Main'), noteBody('The main domain', 'The one connected first. A tub put online without a domain chosen gets its address here, and so does the dashboard when it is published.')) : null),
+        h('div', { class: 'tunnel-domain' }, t.via === 'relay' && main ? `${t.tunnelName.replace(/^tubsdev-/, '')}.${t.domain}` : t.domain, main ? hint(h('span', { class: 'tag' }, 'Main'), noteBody('The main domain', 'A tub put online without a domain chosen gets its address here, and so does the dashboard. To change it, open another domain\'s Details and choose Make main.')) : null),
         h(
           'div',
           { class: 'tunnel-state', dataset: { tone } },
@@ -10867,7 +10982,7 @@ function tunnelRow(t, main, redraw) {
         h('dt', {}, 'Connector'),
         h('dd', {}, `${t.via === 'relay' ? 'frpc' : 'cloudflared'} ${t.connector ?? 'unknown'}`),
       ),
-      h('div', { class: 'row section' }, btn('x', `Disconnect ${t.domain}`, { class: 'btn btn-small btn-danger', onclick: off })),
+      h('div', { class: 'row section' }, canLead ? btn('star', 'Make main', { class: 'btn btn-small', onclick: lead }) : null, btn('x', `Disconnect ${t.domain}`, { class: 'btn btn-small btn-danger', onclick: off })),
     ),
   );
 }

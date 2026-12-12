@@ -824,6 +824,12 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 
 - `domain` (string, query, optional): one domain
 
+### `PUT /v1/tunnel/main`
+
+`tunnel.main`: Tubs put online without a domain get their addresses there, and the dashboard moves to <name>.<domain>. A domain of your own, not tubs.dev.
+
+- `domain` (string, body): a connected domain
+
 ### `POST /v1/tunnel/login`
 
 `tunnel.login`: Connect Cloudflare: -> status with login.url for a person to open; it turns on by itself once they approve.
