@@ -161,8 +161,15 @@ Approved with "go ahead" after browse. Done in 0.48 (CLI 0.39): the owner
 or an agent keeps a key once on the instance (`keys set`, Settings › Shared
 keys); every tub whose tub.yaml `needs` names it gets it in .env, and
 replacing it replaces it everywhere it was. It is the "shared values across
-tubs" item of the Coolify list. Next: email for apps through Shebang
-services. See docs/design.md.
+tubs" item of the Coolify list. See docs/design.md.
+
+### Email for apps, outbound (2026-12-12)
+
+tubd 0.48.1: `shebang: [email]` gives a tub `SHEBANG_EMAIL_URL`; services
+PR #18 adds `POST /v1/email` (app key, Resend, one sender shown as "<name>
+via shebang", 100 recipients a day free). Off until Braven merges, deploys
+and sets `EMAIL_FROM` and `RESEND_API_KEY` on shebang-sg1; the dashboard
+keeps Email under "Coming soon" until then. Inbound mail is not built.
 
 ## Shared volumes: the shape (spike, 2026-12-10)
 
