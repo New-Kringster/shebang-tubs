@@ -112,7 +112,7 @@ describe('Widgets', async () => {
     const a = await w.answer('queue', 'jobs');
     assert.deepEqual(a.value, { kind: 'number', value: 7, unit: 'jobs' });
     assert.deepEqual(fetched, ['http://172.30.0.5:3000/tubs/jobs.json']);
-    assert.ok(calls.includes('network connect tub-queue_default tubd'));
+    assert.ok(calls.includes('network connect --gw-priority=-1 tub-queue_default tubd'), 'tubd joins the tub\'s network without moving its default route');
     await w.answer('queue', 'jobs');
     assert.equal(fetched.length, 1, 'the second ask within every uses the first answer');
   });

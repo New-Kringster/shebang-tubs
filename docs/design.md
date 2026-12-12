@@ -1167,7 +1167,13 @@ their own page. Decisions:
   for the edge network), and GETs the path with no redirects, a 4 s limit and
   64 KB at most. Answers are kept for the widget's `every` (5 s or more), so
   several pages asking cost one request. The endpoint needs no sign-in: only
-  tubd reaches it. Joining a tub's network means that tub's containers can
+  tubd reaches it. tubd joins at the lowest gateway priority
+  (`--gw-priority=-1`, Docker 28; src/docker-net.ts), as every join of
+  tubd's or of an owner's proxy does: a container with several networks
+  takes its default route from one of them, and a plain join could move
+  tubd's onto the tub's network, sending its own traffic out that way and
+  resetting the connections it was answering on its published port (seen
+  with `browse` in 0.47.0). An older Docker joins as before. Joining a tub's network means that tub's containers can
   reach tubd's port too; they could already through the edge network when
   public, and every route there still needs a session or a key.
 - *The owner's grid.* Twelve columns, six on a narrow screen, one on a

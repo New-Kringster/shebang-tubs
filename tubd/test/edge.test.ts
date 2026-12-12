@@ -460,7 +460,7 @@ describe('the dashboard at <label>.<domain>', () => {
     assert.throws(() => edge.hostname('tub'), (e: unknown) => e instanceof TubError && e.status === 409);
     await edge.publishDashboard();
     const connect = dk.calls.find((c) => c.args[0] === 'network' && c.args[1] === 'connect');
-    assert.deepEqual(connect?.args, ['network', 'connect', '--alias', 'tubd-dashboard', edge.network, 'tubd-self']);
+    assert.deepEqual(connect?.args, ['network', 'connect', '--alias', 'tubd-dashboard', '--gw-priority=-1', edge.network, 'tubd-self'], 'joins without taking the default route');
     const rec = cf.s.records.filter((r) => r.name === 'tub.example.com');
     assert.equal(rec.length, 1);
     assert.equal(rec[0].comment, 'shebang-tub:_dashboard');

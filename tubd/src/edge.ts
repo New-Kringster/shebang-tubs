@@ -28,6 +28,7 @@ import { TubError } from './errors.ts';
 import { run } from './run.ts';
 import { applyCaddy, applyNpm, applyTraefik, CADDY_IMAGE, checkProxy, edgeCaddyConfig, FRONT_PORT, proxyTag, publicConfig, snippet, type Fetch, type ProxyConfig, type ProxyInput, type ProxyRoute } from './proxies.ts';
 import type { RelayApi } from './shebang-services.ts';
+import { connectNetwork } from './docker-net.ts';
 
 export const CLOUDFLARED_IMAGE = 'cloudflare/cloudflared:2026.11.0';
 /** tubs.dev's connector since shebang services 0.2.0: frpc, logged in to frps on shebang-sg1. */
@@ -796,7 +797,7 @@ export class Edge {
     await this.ensureNetwork();
     const on = await this.docker(['inspect', '-f', '{{json .NetworkSettings.Networks}}', this.dashboard!.container]).catch(() => '{}');
     if (!(this.network in (JSON.parse(on || '{}') as object))) {
-      await this.docker(['network', 'connect', '--alias', DASHBOARD_ALIAS, this.network, this.dashboard!.container]);
+      await connectNetwork(this.docker, this.network, this.dashboard!.container, { alias: DASHBOARD_ALIAS });
     }
     await this.addRecord(DASHBOARD_TUB, host);
   }
@@ -811,7 +812,7 @@ export class Edge {
     await this.ensureNetwork();
     const on = await this.docker(['inspect', '-f', '{{json .NetworkSettings.Networks}}', this.dashboard.container]).catch(() => '{}');
     if (!(this.network in (JSON.parse(on || '{}') as object))) {
-      await this.docker(['network', 'connect', '--alias', DASHBOARD_ALIAS, this.network, this.dashboard.container]);
+      await connectNetwork(this.docker, this.network, this.dashboard.container, { alias: DASHBOARD_ALIAS });
     }
     return `http://${DASHBOARD_ALIAS}:${this.dashboard.port}`;
   }
@@ -1077,7 +1078,7 @@ export class Edge {
     const on = await this.docker(['inspect', '-f', '{{json .NetworkSettings.Networks}}', container]).catch(() => {
       throw new TubError(400, `there is no container named ${container} on this machine`);
     });
-    if (!(this.network in (JSON.parse(on || '{}') as object))) await this.docker(['network', 'connect', this.network, container]);
+    if (!(this.network in (JSON.parse(on || '{}') as object))) await connectNetwork(this.docker, this.network, container);
   }
 
   private get caddyName(): string {

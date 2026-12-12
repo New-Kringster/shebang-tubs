@@ -31,6 +31,7 @@ import { Hub, HUB_DEFAULTS } from '../../mesh/src/hub.ts';
 import { ClientBuilds, createHubAgentHandler, hubOwnerRoutes, hubPublicRoutes } from '../../mesh/src/hub-routes.ts';
 import { run as defaultRun } from './run.ts';
 import type { HubJoin, HubMeshApi, MeshList } from './shebang-services.ts';
+import { connectNetwork } from './docker-net.ts';
 
 /** The only account on an instance's own head. */
 export const OWNER = { sub: 'owner' };
@@ -230,7 +231,7 @@ export class MeshHead {
       await this.run('docker', ['network', 'create', '--label', `tubd.mesh-head=${this.deps.id()}`, ...(subnet ? ['--subnet', subnet] : []), net]).catch(() => undefined);
     }
     const on = await this.run('docker', ['inspect', '--format', `{{if index .NetworkSettings.Networks "${net}"}}yes{{end}}`, this.deps.self!]).then((o) => o.trim() === 'yes', () => false);
-    if (!on) await this.run('docker', ['network', 'connect', '--alias', CONTROL_ALIAS, net, this.deps.self!]);
+    if (!on) await connectNetwork((args) => this.run('docker', args), net, this.deps.self!, { alias: CONTROL_ALIAS });
     const image = await this.agentImage();
     const want = `${image} ${port}`;
     const have = await this.run('docker', ['inspect', '--format', '{{index .Config.Labels "tubd.mesh-head.want"}} {{.State.Status}}', this.container]).then((o) => o.trim(), () => '');

@@ -9,6 +9,7 @@
 // so the same browser carries the session to every page. The container goes when the check ends.
 import { randomBytes } from 'node:crypto';
 import { TubError } from './errors.ts';
+import { connectNetwork } from './docker-net.ts';
 
 /** Pinned, so every check runs the same Chrome. About 600 MB, pulled on the first check. */
 export const CHECK_IMAGE = 'chromedp/headless-shell:160.0.8195.19';
@@ -407,7 +408,7 @@ export class Checks {
       // joins the tub's: a container that joins a network can take its default route from it, and
       // the move resets the connections it is answering on its published port, this request's too.
       const reach = self ? await homeNetwork(docker, self) : network;
-      if (reach !== network) await docker(['network', 'connect', reach, container]);
+      if (reach !== network) await connectNetwork(docker, reach, container);
       const ip = (await docker(['inspect', '-f', `{{(index .NetworkSettings.Networks "${reach}").IPAddress}}`, container])).trim();
       if (!ip) throw new Error('the browser has no address');
       const http = `http://${ip}:${DEVTOOLS_PORT}`;

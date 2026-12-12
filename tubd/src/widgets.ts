@@ -19,6 +19,7 @@ import { GRID_COLS, GRID_ROWS, MetaError, readMeta, TUB_NAME, WIDGET_ID, type Pa
 import { PROJECT_PREFIX } from './override.ts';
 import { run } from './run.ts';
 import { TubError } from './errors.ts';
+import { connectNetwork } from './docker-net.ts';
 
 /** The largest answer a widget may give. */
 export const WIDGET_MAX_BYTES = 64 * 1024;
@@ -227,7 +228,7 @@ export class Widgets {
     // One tubd is on already, else the tub's own (not the edge network shared with other tubs).
     const net = names.find((n) => n in mine) ?? names.find((n) => n.startsWith(`${PROJECT_PREFIX}${tub}_`)) ?? names[0];
     if (!net) throw new Error(`${service} is on no network tubd can reach`);
-    if (this.self && !(net in mine)) await this.docker(['network', 'connect', net, this.self]).catch(() => undefined);
+    if (this.self && !(net in mine)) await connectNetwork(this.docker, net, this.self).catch(() => undefined);
     const ip = nets[net]!.IPAddress!;
     this.addresses.set(key, { at: Date.now(), ip });
     return ip;
