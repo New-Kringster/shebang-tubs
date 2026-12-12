@@ -724,15 +724,27 @@ internal.shebang.pro. shebang services enforces it (403 with reason
 
 tubd keeps the access shebang services last reported beside its key
 (`access`, absent from services older than the gate, which means in). A
-connected account that is `public` gets the access code form in the
-onboarding Shebang services step and at the top of Settings > Shebang
-services (`POST /v1/services/access-code`, owner only); tubs.dev, Mobile
-connect and the mesh say they are in beta and point there, and the
-overview's Shebang services panel asks for the code instead of showing
-meters. The code is optional in onboarding: the step counts as done once
-the account is connected. A 403 `beta` from any call flips the saved
-access to public, so an account Braven takes out of the beta is asked for
-a code again.
+403 `beta` from any call flips the saved access to public, so an account
+Braven takes out of the beta is asked for a code again.
+
+Out of sight until the code is in (0.40.3, Braven's call): the beta
+services are not shown to an account outside the beta at all, rather than
+shown greyed with a "needs an access code" note. Onboarding's Shebang
+services step lists the Shebang Identity Service (SbIS) and "More to come"
+and never asks for the code; users set the rest up in Settings when they
+need it. Settings > Shebang services is the one place the access code
+form appears (`POST /v1/services/access-code`, owner only, once the account
+is connected). Once in, the same row lists what the code opened (tubs.dev,
+MQTT, TURN, the webhook inbox, status pages, the mesh over shebang, and
+what is coming), then the mesh pointer, the allowance, and MQTT and TURN.
+Outside the beta: Web addresses has no tubs.dev or Mobile connect (a
+tubs.dev address already connected keeps its row), onboarding without a
+domain is LAN only, Settings > Mesh offers this instance and another head
+but not shebang's hub, Analytics offers this machine and off but not "By
+shebang", and the overview's Shebang services panel names SbIS instead of
+the meters. The dashboard decides with one check, `inServicesBeta` (agreed,
+connected, access not `public`); tubd and shebang services still refuse
+the calls themselves, so hiding is presentation, not the gate.
 
 ### Several domains (0.20.0)
 

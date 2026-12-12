@@ -876,7 +876,7 @@ const SECTION_WORDS = {
   snapshots: 'Saved copies of its data, taken before each deploy and on a schedule.',
   files: 'The tub\'s folder. Config files can be edited here.',
   danger: 'What can\'t be undone. Each says what it takes with it.',
-  public: 'Domains of your own and tubs.dev, and the tunnels that carry them.',
+  public: 'Domains of your own, and the tunnels and proxies that carry them.',
   signin: 'How people sign in to the apps you run.',
   github: 'Deploy from a repository, and keep each tub\'s code there.',
   disks: 'Whether new tubs get a disk of their own.',
@@ -1517,7 +1517,7 @@ function servicesInfo() {
       { class: 'ways' },
       way('brand', 'zap', ['With ', h('span', { class: 'app-name app-shebang' }, 'shebang', h('span', { class: 'suffix' }, '!'))], [
         'Sign in with your shebang account.',
-        'Your tubs can use Shebang services: sign-in with the shebang account, MQTT, TURN, and more to come.',
+        'Your tubs can use Shebang services: sign-in with the shebang account, and more to come.',
         'It just works... No fuss... Like FRFR',
       ]),
       way('off', 'home', ['Local account'], [
@@ -4143,27 +4143,15 @@ function servicesOverview() {
   (async () => {
     /** @type {[Instance, ShebangServicesStatus | null]} */
     const [inst, st] = await Promise.all([api('GET', '/v1/instance'), api('GET', '/v1/services').catch(() => null)]);
-    if (!inst?.services?.agreed || !st?.connected) {
+    // Outside the beta there is nothing to count yet: SbIS, and more to come.
+    if (!inServicesBeta(inst, st)) {
       swap(
         body,
         h(
           'div',
           { class: 'ov-empty' },
-          h('p', { class: 'muted' }, inst?.services?.agreed ? 'Connect your shebang account to see what your account allows: mesh machines, tubs.dev addresses, MQTT and TURN.' : 'MQTT, TURN, the tubs mesh and tubs.dev addresses come with Shebang services. Agree to them and connect your shebang account to use them here.'),
-          h('a', { class: 'btn btn-small', href: '#/settings/services' }, inst?.services?.agreed ? 'Connect your account' : 'Set up Shebang services'),
-        ),
-      );
-      return;
-    }
-    if (st.access === 'public') {
-      tier.replaceChildren(h('span', { class: 'tag tag-beta' }, 'Beta'));
-      swap(
-        body,
-        h(
-          'div',
-          { class: 'ov-empty' },
-          h('p', { class: 'muted' }, 'Shebang services are in beta. Enter the access code you were given to use MQTT, TURN, the tubs mesh and tubs.dev addresses.'),
-          h('a', { class: 'btn btn-small', href: '#/settings/services' }, 'Enter your access code'),
+          h('p', { class: 'muted' }, 'Sign-in for your apps with a shebang account, through the Shebang Identity Service (SbIS). More to come.'),
+          h('a', { class: 'btn btn-small', href: '#/settings/services' }, !inst?.services?.agreed ? 'Set up Shebang services' : !st?.connected ? 'Connect your account' : 'Shebang services settings'),
         ),
       );
       return;
@@ -4245,7 +4233,7 @@ function webOverview() {
   api('GET', '/v1/tunnel')
     .then((/** @type {Tunnel} */ t) => {
       const list = t.tunnels ?? (t.domain ? [/** @type {TunnelOne} */ ({ domain: t.domain, via: t.via ?? 'token', tunnelName: t.tunnelName ?? '', status: t.status, connections: t.connections })] : []);
-      if (!t.enabled || !list.length) return swap(body, h('p', { class: 'muted small' }, 'Your tubs answer on your network only. ', h('a', { href: '#/settings/public' }, 'Connect a domain or tubs.dev'), ' to give them web addresses.'));
+      if (!t.enabled || !list.length) return swap(body, h('p', { class: 'muted small' }, 'Your tubs answer on your network only. ', h('a', { href: '#/settings/public' }, 'Connect a domain'), ' to give them web addresses.'));
       swap(
         body,
         h(
@@ -4270,9 +4258,10 @@ function meshOverview() {
   const el = h('section', { class: 'panel ov-mesh' }, h('div', { class: 'ov-head' }, h('h2', {}, icon('route', 18), 'Mesh'), h('a', { class: 'ov-more', href: '#/settings/mesh' }, 'Settings', icon('chevron', 14))), body);
   const draw = async () => {
     /** @type {Instance} */
-    const inst = await api('GET', '/v1/instance');
+    /** @type {[Instance, MeshHeadView | null, ShebangServicesStatus | null]} */
+    const [inst, hv, st] = await Promise.all([api('GET', '/v1/instance'), api('GET', '/v1/mesh/head').catch(() => null), api('GET', '/v1/services').catch(() => null)]);
     const mesh = inst.mesh;
-    if (!inst.services?.agreed) return swap(body, h('p', { class: 'muted small' }, 'A private network across your tubs and machines. ', MESH_NEEDS));
+    if ((hv?.choice.kind ?? 'shebang') === 'shebang' && !inServicesBeta(inst, st)) return swap(body, h('p', { class: 'muted small' }, 'A private network across your tubs and machines. ', MESH_PICK));
     /** @type {{ limit: number, nodes: { online: boolean, tub?: string }[] } | null} */
     const m = await api('GET', '/v1/mesh').catch(() => null);
     const sync = mesh?.sync;
@@ -7576,19 +7565,23 @@ function meshCard(open) {
     let v;
     /** @type {Instance} */
     let inst;
+    /** @type {ShebangServicesStatus | null} */
+    let st;
     try {
-      [v, inst] = await Promise.all([api('GET', '/v1/mesh/head'), api('GET', '/v1/instance')]);
+      [v, inst, st] = await Promise.all([api('GET', '/v1/mesh/head'), api('GET', '/v1/instance'), api('GET', '/v1/services').catch(() => null)]);
     } catch (err) {
       f.status('Could not check', 'bad');
       return void swap(headEl, errorBox(err));
     }
     const c = v.choice;
     const n = v.own.machines;
+    // Shebang's hub is a beta service: outside the beta it is not offered, and not counted as chosen.
+    const beta = inServicesBeta(inst, st);
     f.status(
-      c.kind === 'own' ? (v.own.ready ? `This instance · ${n} machine${n === 1 ? '' : 's'}` : 'This instance · starting') : c.kind === 'join' ? `Joined ${bare(c.server)}` : 'Shebang’s hub',
+      c.kind === 'own' ? (v.own.ready ? `This instance · ${n} machine${n === 1 ? '' : 's'}` : 'This instance · starting') : c.kind === 'join' ? `Joined ${bare(c.server)}` : beta ? 'Shebang’s hub' : 'Not set up',
       c.kind === 'own' && !v.own.ready ? 'warn' : inst.mesh?.on ? 'ok' : 'off',
     );
-    swap(headEl, ...meshHeadChooser(v, inst, load));
+    swap(headEl, ...meshHeadChooser(v, inst, load, beta));
     machinesEl.replaceChildren(meshMachines());
     ownEl.replaceChildren(...(c.kind === 'own' && v.own.on ? [h('hr', { class: 'group-rule' }), ownMeshHead(v)] : []));
   };
@@ -7598,12 +7591,15 @@ function meshCard(open) {
 
 /**
  * The choice of head, with what each needs. Nothing changes until it is saved.
- * @param {MeshHeadView} v @param {Instance} inst @param {() => Promise<void>} reload
+ * Shebang's hub is offered only to an account in the Shebang services beta;
+ * outside it, this instance is the first choice.
+ * @param {MeshHeadView} v @param {Instance} inst @param {() => Promise<void>} reload @param {boolean} beta
  */
-function meshHeadChooser(v, inst, reload) {
+function meshHeadChooser(v, inst, reload, beta) {
   const c = v.choice;
+  const heads = MESH_HEADS.filter(([k]) => beta || k !== 'shebang');
   /** @type {MeshHeadChoice['kind']} */
-  let pick = c.kind;
+  let pick = heads.some(([k]) => k === c.kind) ? c.kind : 'own';
   const words = h('p', { class: 'muted an-mode-words' });
   const fields = h('div', { class: 'mesh-head-fields' });
   const error = h('div');
@@ -7667,8 +7663,8 @@ function meshHeadChooser(v, inst, reload) {
   const seg = h(
     'div',
     { class: 'seg mesh-heads', role: 'radiogroup', 'aria-label': 'Where the mesh lives' },
-    ...MESH_HEADS.map(([k, ic, label]) =>
-      h('label', { class: 'seg-opt' }, h('input', { type: 'radio', name: 'mesh-head', value: k, checked: k === c.kind, onchange: () => ((pick = k), draw()) }), icon(ic, 15), h('span', {}, label)),
+    ...heads.map(([k, ic, label]) =>
+      h('label', { class: 'seg-opt' }, h('input', { type: 'radio', name: 'mesh-head', value: k, checked: k === pick, onchange: () => ((pick = k), draw()) }), icon(ic, 15), h('span', {}, label)),
     ),
   );
   draw();
@@ -7872,7 +7868,8 @@ function meshRules(hub, redraw) {
 }
 
 /** What the mesh needs before it can be used, in one place. */
-const MESH_NEEDS = 'Part of Shebang services: agree to them and connect your shebang account first.';
+/** Before a head is chosen, outside the Shebang services beta. */
+const MESH_PICK = 'Make this instance the head, or join another, and your tubs can go on the mesh.';
 
 /**
  * Settings > Mesh: the switch that puts every tub on
@@ -7895,15 +7892,12 @@ function meshMachines() {
       const [i, st, hv] = await Promise.all([api('GET', '/v1/instance'), api('GET', '/v1/services').catch(() => null), api('GET', '/v1/mesh/head').catch(() => null)]);
       inst = i;
       head = hv?.choice ?? { kind: 'shebang', via: 'hub' };
-      if (head.kind === 'shebang') {
-        if (!inst?.services?.agreed || !st?.connected) return void swap(el, h('p', { class: 'muted small' }, MESH_NEEDS));
-        if (st.access === 'public') return void swap(el, betaNote('tubs mesh'));
-      }
+      if (head.kind === 'shebang' && !inServicesBeta(inst, st)) return void swap(el, h('p', { class: 'muted small' }, MESH_PICK));
       m = await api('GET', '/v1/mesh');
     } catch (err) {
       if (head.kind !== 'shebang') return void swap(el, errorBox(err));
-      if (err instanceof ApiError && err.status === 403 && /beta/.test(err.message)) return void swap(el, betaNote('tubs mesh'));
-      return void swap(el, err instanceof ApiError && err.status === 409 ? h('p', { class: 'muted small' }, MESH_NEEDS) : errorBox(err));
+      // Shebang's hub turned this instance away (out of the beta, or the account gone): choose another head.
+      return void swap(el, err instanceof ApiError && (err.status === 409 || (err.status === 403 && /beta/.test(err.message))) ? h('p', { class: 'muted small' }, MESH_PICK) : errorBox(err));
     }
     const mesh = inst.mesh ?? { on: false, sync: { running: false, done: 0, total: 0, errors: {} } };
     const sync = mesh.sync;
@@ -9365,11 +9359,12 @@ function analyticsCard(open) {
     const seg = h(
       'div',
       { class: 'seg an-modes', role: 'radiogroup', 'aria-label': 'Who counts visits' },
-      ...AN_MODES.map(([m, ic, label]) =>
+      // By shebang is a beta service (available means agreed, connected and in the beta): out of sight otherwise.
+      ...AN_MODES.filter(([m]) => m !== 'shebang' || s.shebang.available || s.mode === 'shebang').map(([m, ic, label]) =>
         h(
           'label',
           { class: 'seg-opt' },
-          h('input', { type: 'radio', name: 'an-mode', value: m, checked: m === s.mode, disabled: m === 'shebang' && !s.shebang.available && s.mode !== 'shebang', onchange: () => choose(s, m) }),
+          h('input', { type: 'radio', name: 'an-mode', value: m, checked: m === s.mode, onchange: () => choose(s, m) }),
           icon(ic, 15),
           h('span', {}, label),
         ),
@@ -9392,7 +9387,7 @@ function analyticsCard(open) {
       h('h3', { class: 'group-head' }, 'Who counts the tag’s pageviews'),
       seg,
       h('p', { class: 'muted an-mode-words' }, cur[3]),
-      !s.shebang.available ? h('p', { class: 'muted small relay-note' }, icon('lock', 14), `By shebang needs Shebang services: ${s.shebang.reason ?? 'not available now'}. `, h('a', { href: '#/settings/services' }, 'Shebang services')) : null,
+      s.mode === 'shebang' && !s.shebang.available ? h('p', { class: 'muted small relay-note' }, icon('lock', 14), `By shebang needs Shebang services: ${s.shebang.reason ?? 'not available now'}. `, h('a', { href: '#/settings/services' }, 'Shebang services')) : null,
       h('hr', { class: 'group-rule' }),
       h('h3', { class: 'group-head' }, 'Your tubs', h('span', { class: 'muted small an-count' }, nothing ? 'none counted' : `${counted.length} of ${s.tubs.length} counted`)),
       s.tubs.length
@@ -9561,32 +9556,30 @@ async function showSettings(open) {
   }
   hideKey();
 
-  // One row for everything tied to the owner's shebang account: who they are here, and MQTT and TURN.
+  // One row for everything tied to the owner's shebang account. Everyone gets the
+  // agreement, the account and SbIS; what the beta brings shows once it is in.
   const shebang = fold('zap', 'Shebang services', open === 'services');
   shebang.el.querySelector('summary .disc')?.replaceChildren(h('img', { src: '/brands/shebang.svg', alt: '', width: 24, height: 24 }));
   shebang.el.querySelector('summary .disc')?.classList.add('disc-brand');
-  const mqttTurn = servicesGroup((email) => {
-    shebang.status(email ? `Services account: ${email}` : 'Not connected', email ? 'ok' : 'off');
-  });
-  const agreement = await servicesAgreement({ compact: true });
-  // A connected account outside the beta: the access code goes first, above what it opens.
-  const betaSlot = h('div');
-  Promise.all([api('GET', '/v1/instance'), api('GET', '/v1/services').catch(() => null)]).then(([i, st]) => {
-    if (i?.services?.agreed && st?.connected && st.access === 'public') betaSlot.replaceChildren(h('hr', { class: 'group-rule' }), accessCodeForm(() => void showSettings('services')));
-  });
-  shebang.body.append(
-    agreement,
-    betaSlot,
-    h('hr', { class: 'group-rule' }),
-    h('h3', { class: 'group-head' }, h('img', { src: '/brands/mesh.svg', alt: '', width: 18, height: 18 }), 'tubs mesh'),
-    h('p', { class: 'muted small' }, 'Shebang’s hub is one place your mesh can live. Choose it, or run your own, in ', h('a', { href: '#/settings/mesh' }, 'Settings › Mesh'), '.'),
-    h('hr', { class: 'group-rule' }),
-    h('h3', { class: 'group-head' }, icon('gauge', 17), 'What your account allows'),
-    servicesRates(),
-    h('hr', { class: 'group-rule' }),
-    h('h3', { class: 'group-head' }, icon('zap', 17), 'MQTT and TURN by shebang', mqttTurn.state),
-    mqttTurn.el,
-  );
+  const agreement = await servicesAgreement({ compact: true, changed: () => void showSettings('services') });
+  /** @type {[Instance, ShebangServicesStatus | null]} */
+  const [svcInst, svc] = await Promise.all([api('GET', '/v1/instance'), api('GET', '/v1/services').catch(() => null)]);
+  shebang.status(!svcInst?.services?.agreed ? 'Off' : svc?.connected ? `Services account: ${svc.email ?? 'connected'}` : 'Not connected', svcInst?.services?.agreed && svc?.connected ? 'ok' : 'off');
+  shebang.body.append(agreement);
+  if (inServicesBeta(svcInst, svc)) {
+    const mqttTurn = servicesGroup();
+    shebang.body.append(
+      h('hr', { class: 'group-rule' }),
+      h('h3', { class: 'group-head' }, h('img', { src: '/brands/mesh.svg', alt: '', width: 18, height: 18 }), 'tubs mesh over shebang'),
+      h('p', { class: 'muted small' }, 'Shebang’s hub is one place your mesh can live. Choose it, or run your own, in ', h('a', { href: '#/settings/mesh' }, 'Settings › Mesh'), '.'),
+      h('hr', { class: 'group-rule' }),
+      h('h3', { class: 'group-head' }, icon('gauge', 17), 'What your account allows'),
+      servicesRates(),
+      h('hr', { class: 'group-rule' }),
+      h('h3', { class: 'group-head' }, icon('zap', 17), 'MQTT and TURN by shebang', mqttTurn.state),
+      mqttTurn.el,
+    );
+  }
 
   // Who signs in here, and how: kept apart from the services account, which is a different thing.
   const account = fold('user', 'Your account', open === 'account');
@@ -9671,7 +9664,7 @@ async function showSettings(open) {
     ],
     (id) => `#/settings/${id}`,
     'Settings',
-    { ...SECTION_WORDS, services: 'What your shebang account brings: MQTT, TURN, the tubs mesh and tubs.dev, and what it allows.', mesh: 'A private network for your tubs and your machines: on shebang’s hub, on this instance, or on a head someone else runs.', account: 'Your password for this dashboard, and signing in with shebang.', analytics: 'Every request through tubd’s Caddy, and pageviews from the tag: this machine, shebang, or nobody. Each tub can be left out.', snapshots: 'How many snapshots each tub keeps, how large they may grow, and how often they are taken.', offsite: 'A bucket elsewhere that every snapshot is copied to, encrypted, so losing this machine does not lose your data.', alerts: 'What tubs tells you about, on your phone and at your own webhooks.', phones: 'The phones signed in with the shebang tubs app, which get alerts.', disks: 'Whether each new tub gets a disk of its own, and Docker images nothing uses any more.' },
+    { ...SECTION_WORDS, services: 'Sign-in for your apps with a shebang account (SbIS), and more to come.', mesh: 'A private network for your tubs and your machines, with its head on this instance or on one someone else runs.', account: 'Your password for this dashboard, and signing in with shebang.', analytics: 'Every request through tubd’s Caddy, and pageviews from the tag: this machine, shebang, or nobody. Each tub can be left out.', snapshots: 'How many snapshots each tub keeps, how large they may grow, and how often they are taken.', offsite: 'A bucket elsewhere that every snapshot is copied to, encrypted, so losing this machine does not lose your data.', alerts: 'What tubs tells you about, on your phone and at your own webhooks.', phones: 'The phones signed in with the shebang tubs app, which get alerts.', disks: 'Whether each new tub gets a disk of its own, and Docker images nothing uses any more.' },
   );
   render(h('div', { class: 'page-head' }, h('h1', {}, 'Settings')), page.el);
   takeSide(page.nav, { back: ['#/', 'Dashboard'], head: h('p', { class: 'side-title' }, icon('gear', 18), 'Settings') });
@@ -9985,6 +9978,20 @@ function dashboardRow(d, domain, redraw) {
     disabled: d.state === 'taken',
     'aria-label': 'Public access to the dashboard',
     onchange: async () => {
+      // Closing the address this page came through locks the owner out of it: say so first.
+      if (!sw.checked && location.hostname === host) {
+        const ok = await confirmDialog({
+          title: 'Close the address you are using?',
+          words: `You opened this dashboard at ${host}. Once it is private, this page stops loading there and only opens on your network. To open it again, use the dashboard from your network, or an agent with the instance API key.`,
+          act: 'Make it private',
+          danger: true,
+          icon: 'lock',
+        });
+        if (!ok) {
+          sw.checked = true;
+          return;
+        }
+      }
       sw.disabled = true;
       try {
         await api('PUT', '/v1/instance', { dashboardPublic: sw.checked });
@@ -10542,6 +10549,8 @@ function relaySection(t, redraw, isMain) {
   const r = t.relay;
   if (!r) return null;
   const one = (t.tunnels ?? []).find((x) => x.via === 'relay');
+  // A beta service: out of sight until the access code is in, unless it is already connected.
+  if (!one && !relayBeta(r)) return null;
   const error = h('div');
   const welcome = location.hash.startsWith('#/welcome');
   const what = noteBody(
@@ -10551,7 +10560,7 @@ function relaySection(t, redraw, isMain) {
   const head = providerHead('tubsdev', 'tubs.dev', hint(h('span', { class: 'tag' }, 'Shebang service'), what));
   /** @type {(Node | null)[]} */
   let body;
-  if (welcome && r.agreed && r.account) {
+  if (welcome) {
     // Onboarding, beside a domain of their own: a switch that adds or removes tubs.dev at once.
     const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !!one, 'aria-label': 'Use tubs.dev too' }));
     // Where tubs.dev's row goes: the row itself, or its skeleton while it connects or disconnects.
@@ -10593,13 +10602,6 @@ function relaySection(t, redraw, isMain) {
     ];
   } else if (one) {
     body = [tunnelRow(one, isMain(one), redraw)];
-  } else if (!r.agreed) {
-    body = [h('p', { class: 'muted small relay-note' }, icon('lock', 14), 'Part of Shebang services. ', h('a', { href: welcome ? '#/welcome/2' : '#/settings/services' }, 'Turn them on'), ' to use it.')];
-  } else if (!r.account) {
-    const go = btn('user', 'Connect your shebang account', { class: 'btn btn-small', onclick: () => connectShebangAccount(welcome ? WEB_STEP : '#/settings/public').catch((e) => error.replaceChildren(errorBox(e))) });
-    body = [h('p', { class: 'muted small relay-note' }, `Connect your shebang account to get ${r.name}.tubs.dev.`), h('div', { class: 'row' }, go)];
-  } else if (r.beta === false) {
-    body = [betaNote('tubs.dev')];
   } else {
     const label = `Use ${r.name}.tubs.dev too`;
     const go = btn('plus', label, {
@@ -10643,7 +10645,8 @@ function mobileConnect(r) {
   const draw = async (/** @type {boolean} */ fresh) => {
     /** @type {{ on: boolean, host?: string, state: string, error?: string }} */
     const m = await api('GET', '/v1/mobile').catch(() => ({ on: false, state: 'unavailable' }));
-    const can = !!r?.agreed && !!r?.account && r.beta !== false;
+    const can = relayBeta(r);
+    if (!can && !m.on) return void el.replaceChildren();
     const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: m.on, disabled: !can && !m.on, 'aria-label': 'Mobile connect' }));
     const status = h('div', { class: 'mobile-state' });
     const show = (/** @type {typeof m} */ x) => {
@@ -10689,19 +10692,19 @@ function mobileConnect(r) {
 }
 
 /**
- * Onboarding, without a domain: tubs.dev as the main address when Shebang
- * services are on, otherwise LAN only. Sets tubs.dev up by itself once it
+ * Onboarding, without a domain: tubs.dev as the main address when the
+ * account is in the Shebang services beta, otherwise LAN only. Sets tubs.dev up by itself once it
  * can, and sends the owner back to the name step if the name is taken there.
  * @param {Tunnel} t @param {() => Promise<void>} redraw
  */
 function noDomain(t, redraw) {
   const r = t.relay;
   const one = (t.tunnels ?? []).find((x) => x.via === 'relay');
-  const error = h('div');
   if (one && r) {
     return [tunnelRow(one, false, redraw), reachedRows(t, redraw)];
   }
-  if (!r || !r.agreed) {
+  // tubs.dev is a beta service: outside the beta, no domain means LAN only.
+  if (!r || !relayBeta(r)) {
     return [
       h(
         'div',
@@ -10711,36 +10714,7 @@ function noDomain(t, redraw) {
           'div',
           {},
           h('h2', {}, 'LAN only'),
-          h('p', {}, 'Your tubs will only be accessible locally on your network.'),
-          r ? h('p', { class: 'muted' }, 'To put them on the web without a domain, turn on Shebang services: they include free addresses on tubs.dev.') : null,
-          r ? h('div', { class: 'row' }, h('a', { class: 'btn btn-small', href: '#/welcome/2' }, h('img', { src: '/brands/shebang.svg', alt: '', width: 15, height: 15 }), 'Turn on Shebang services')) : null,
-        ),
-      ),
-    ];
-  }
-  if (!r.account) {
-    const go = btn('user', 'Connect your shebang account', { class: 'btn btn-primary', onclick: () => connectShebangAccount(WEB_STEP).catch((e) => error.replaceChildren(errorBox(e))) });
-    return [
-      h(
-        'div',
-        { class: 'lan-only' },
-        h('img', { class: 'lan-mark', src: '/brands/tubsdev.svg', alt: '', width: 40, height: 40 }),
-        h('div', {}, h('h2', {}, `${r.name}.tubs.dev`), h('p', {}, 'Your tubs get free addresses on tubs.dev, tied to your shebang account. Connect it once and they are set up.'), error, h('div', { class: 'row' }, go)),
-      ),
-    ];
-  }
-  if (r.beta === false) {
-    return [
-      h(
-        'div',
-        { class: 'lan-only' },
-        h('img', { class: 'lan-mark', src: '/brands/tubsdev.svg', alt: '', width: 40, height: 40 }),
-        h(
-          'div',
-          {},
-          h('h2', {}, `${r.name}.tubs.dev`, ' ', h('span', { class: 'tag tag-beta' }, 'Beta')),
-          h('p', {}, 'tubs.dev is in beta. Enter the access code you were given in the Shebang services step, and your tubs get free addresses here. Until then they stay on your network.'),
-          h('div', { class: 'row' }, h('a', { class: 'btn btn-small', href: '#/welcome/2' }, 'Enter your access code')),
+          h('p', {}, 'Your tubs will only be accessible locally on your network. Get a domain later and connect it in Settings › Web addresses.'),
         ),
       ),
     ];
@@ -10763,8 +10737,8 @@ function noDomain(t, redraw) {
 
 /**
  * Onboarding's web addresses step: does the owner have a domain? With one,
- * the full setup (tubs.dev beside it when Shebang services are on); without,
- * tubs.dev or LAN only.
+ * the full setup (tubs.dev beside it in the Shebang services beta); without,
+ * tubs.dev in the beta, or LAN only.
  */
 function webStep() {
   const el = h('div', { class: 'web-step' }, h('p', { class: 'loading' }, 'Checking'));
@@ -10803,7 +10777,7 @@ function webStep() {
       'div',
       { class: 'web-choices', role: 'group', 'aria-label': 'Do you have a domain name?' },
       option('own', 'globe', 'I have a domain name', 'Set up with Cloudflare Tunnel or any popular reverse proxy.'),
-      option('none', 'home', 'I don\'t have a domain name', t.relay?.agreed && t.relay.beta !== false ? `Free addresses on tubs.dev, such as notes-${t.relay.name}.tubs.dev.` : 'Your tubs stay on your network (LAN only), or get tubs.dev with Shebang services.'),
+      option('none', 'home', 'I don\'t have a domain name', relayBeta(t.relay) ? `Free addresses on tubs.dev, such as notes-${t.relay?.name}.tubs.dev.` : 'Your tubs stay on your network (LAN only).'),
     );
     const below = choice === 'own' ? [tunnelCard(true)] : choice === 'none' ? noDomain(t, draw) : [];
     el.replaceChildren(choices, ...below);
@@ -10907,7 +10881,7 @@ function termsDialog(done) {
   let agreed = false;
   /** @type {[string, string | string[], string?][]} */
   const sections = [
-    ['1. The services', 'Shebang services are optional extras hosted by Shebang for tubs instances, such as tubs.dev addresses, shebang account identity, MQTT, TURN, the webhook inbox, status pages and analytics. They may change, gain limits or be withdrawn at any time. You will be notified of any changes by email.'],
+    ['1. The services', 'Shebang services are optional extras hosted by Shebang for tubs instances, such as shebang account identity, with more to come. They may change, gain limits or be withdrawn at any time. You will be notified of any changes by email.'],
     ['2. tubs works without Shebang', 'tubs is self-hosted and can function on its own. You can use it without Shebang services, turn them off at any time, and keep running your tubs; only the features these services provide stop.'],
     ['3. Your account', 'Some services need a shebang account. You keep it secure, and you are responsible for what your tubs do with the services.'],
     [
@@ -10943,10 +10917,29 @@ function termsDialog(done) {
 }
 
 /**
+ * Whether the owner's shebang account is in the Shebang services beta:
+ * agreed to, connected, and let in with an access code. Until then the only
+ * Shebang service anyone sees is the Shebang Identity Service (SbIS); the
+ * rest (tubs.dev, MQTT, TURN, status pages, the mesh on shebang's hub, and
+ * what is coming) stays out of sight.
+ * @param {Instance | null | undefined} inst @param {ShebangServicesStatus | null | undefined} st
+ */
+const inServicesBeta = (inst, st) => !!inst?.services?.agreed && !!st?.connected && st.access !== 'public';
+
+/** The same, asked of tubd. @returns {Promise<boolean>} */
+async function servicesBeta() {
+  const [inst, st] = await Promise.all([api('GET', '/v1/instance'), api('GET', '/v1/services').catch(() => null)]);
+  return inServicesBeta(inst, st);
+}
+
+/** The same, as tubs.dev's status tells it. @param {Relay | undefined} r */
+const relayBeta = (r) => !!r?.agreed && !!r.account && r.beta === true;
+
+/**
  * Shebang services are in beta. Any shebang account signs in and connects,
  * but only one in the beta gets the services themselves; the owner of a
- * public one enters the access code Braven gave them here (onboarding and
- * Settings), and `done` hears the new status.
+ * public one enters the access code Braven gave them here, in Settings only,
+ * and `done` hears the new status.
  * @param {(st: ShebangServicesStatus) => void} done
  */
 function accessCodeForm(done) {
@@ -10983,19 +10976,19 @@ function accessCodeForm(done) {
   );
 }
 
-/** A line for something that needs the beta, pointing at where the access code goes. @param {string} what */
-function betaNote(what) {
-  const welcome = location.hash.startsWith('#/welcome');
-  return h('p', { class: 'muted small relay-note' }, icon('lock', 14), `${what} is in beta. `, h('a', { href: welcome ? '#/welcome/2' : '#/settings/services' }, 'Enter your access code'), ' to use it.');
-}
-
 /**
  * What Shebang services are, and the owner's agreement to use them: a
  * switch, then Agree. While the switch is off the services are greyed out.
  * Turning it off after agreeing withdraws at once; that is refused while
- * they are in use, and the switch goes back with the reason. In onboarding,
- * once agreed, the shebang account can be connected here too.
- * @param {{ compact?: boolean }} [o]
+ * they are in use, and the switch goes back with the reason. Once agreed,
+ * the shebang account can be connected here too.
+ *
+ * Everyone sees SbIS and "More to come". What the beta brings shows only in
+ * Settings (`compact`), and only once the account is in the beta; the access
+ * code that lets it in is entered there too, never in onboarding. `changed`
+ * hears an agreement, an account or an access code change, for Settings to
+ * show what it opens.
+ * @param {{ compact?: boolean, changed?: () => void }} [o]
  */
 async function servicesAgreement(o = {}) {
   /** @type {Instance} */
@@ -11026,36 +11019,40 @@ async function servicesAgreement(o = {}) {
   const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: agreed, 'aria-label': 'Use Shebang services' }));
   const state = h('span', { class: 'tag' });
   const account = h('div', { class: 'svc-account' });
-  const list = o.compact
-    ? null
-    : h(
-        'div',
-        { class: 'svc-incs' },
-        item('/brands/sherlock.svg', 'Shebang Identity Service (SbIS)', 'SSO, with email, Google, GitHub or Apple. With no setup required.'),
-        h('h3', { class: 'svc-soon-head svc-beta-head' }, h('span', { class: 'tag tag-beta' }, 'Beta'), 'With an access code'),
-        item('/brands/tubsdev.svg', 'tubs.dev addresses', 'Free web addresses for your tubs when you have no domain of your own.'),
-        item('/brands/mqtt.svg', 'MQTT by shebang', 'For IoT applications.'),
-        item('/brands/webrtc.svg', 'TURN by shebang', 'WebRTC relay service for video streaming and calls, voice calls.', limits),
-        item('/brands/inbox.svg', 'Webhook inbox', 'A public address for webhooks that keeps them while a tub is offline and hands them over when it is back.'),
-        item('/brands/status.svg', 'Status pages', 'External uptime monitoring for your tubs, hosted by shebang. Includes a public page anyone can open to see whether they are online.'),
-        item('/brands/mesh.svg', 'tubs mesh', 'Your own virtual networking backbone to coordinate multi-node deployments and more. No extra sign-in.'),
-        h('h3', { class: 'svc-soon-head' }, 'Coming soon'),
-        h(
-          'div',
-          { class: 'svc-soon' },
-          item('/brands/email.svg', 'Email', 'Send and receive email from your tubs.'),
-          item('/brands/portrelay.svg', 'Port relay', 'Port forwarding for tubs that require it, such as Minecraft.'),
-          item('/brands/analytics.svg', 'Analytics', 'See your tubs\' traffic and which pages people open most. tubs also counts anonymous totals, such as how many tubs are online and their average uptime. Turn it off for each tub or entirely; off whenever Shebang services are off.'),
-        ),
-      );
+  const sbis = item('/brands/sherlock.svg', 'Shebang Identity Service (SbIS)', 'SSO, with email, Google, GitHub or Apple. With no setup required.');
+  const more = h('p', { class: 'svc-tbc' }, 'More to come…');
+  const list = h('div', { class: 'svc-incs' }, sbis, more);
+  /** What the access code opens, for Settings once the account is in the beta. */
+  const betaItems = () => [
+    h('h3', { class: 'svc-soon-head svc-beta-head' }, h('span', { class: 'tag tag-beta' }, 'Beta'), 'With your access code'),
+    item('/brands/tubsdev.svg', 'tubs.dev addresses', 'Free web addresses for your tubs when you have no domain of your own.'),
+    item('/brands/mqtt.svg', 'MQTT by shebang', 'For IoT applications.'),
+    item('/brands/webrtc.svg', 'TURN by shebang', 'WebRTC relay service for video streaming and calls, voice calls.', limits),
+    item('/brands/inbox.svg', 'Webhook inbox', 'A public address for webhooks that keeps them while a tub is offline and hands them over when it is back.'),
+    item('/brands/status.svg', 'Status pages', 'External uptime monitoring for your tubs, hosted by shebang. Includes a public page anyone can open to see whether they are online.'),
+    item('/brands/mesh.svg', 'tubs mesh over shebang', 'Your tubs\' mesh on shebang\'s hub, so there is no head to run yourself. No extra sign-in.'),
+    h('h3', { class: 'svc-soon-head' }, 'Coming soon'),
+    h(
+      'div',
+      { class: 'svc-soon' },
+      item('/brands/email.svg', 'Email', 'Send and receive email from your tubs.'),
+      item('/brands/portrelay.svg', 'Port relay', 'Port forwarding for tubs that require it, such as Minecraft.'),
+      item('/brands/analytics.svg', 'Analytics by shebang', 'Visits to your tubs counted by shebang, so your machine only serves the script. tubs also counts anonymous totals, such as how many tubs are online and their average uptime. Turn it off for each tub or entirely; off whenever Shebang services are off.'),
+    ),
+  ];
+  const settings = !!o.compact;
   const drawAccount = async () => {
     const welcome = location.hash.startsWith('#/welcome');
     if (welcome && !agreed) stepDone(false);
-    if (o.compact || !agreed || !welcome) return void account.replaceChildren();
+    if (!agreed) {
+      list.replaceChildren(sbis, more);
+      return void account.replaceChildren();
+    }
     /** @type {ShebangServicesStatus} */
     const st = await api('GET', '/v1/services').catch(() => null);
     if (!st) return void account.replaceChildren();
-    stepDone(st.connected);
+    if (welcome) stepDone(st.connected);
+    list.replaceChildren(sbis, ...(settings && inServicesBeta({ ...inst, services: { agreed } }, st) ? betaItems() : [more]));
     const disconnect = btn('x', 'Disconnect', {
       class: 'btn btn-small btn-quiet btn-danger',
       onclick: () =>
@@ -11072,7 +11069,8 @@ async function servicesAgreement(o = {}) {
                   await api('DELETE', '/v1/services');
                   close();
                   toast('Your shebang account is disconnected');
-                  await drawAccount();
+                  if (o.changed) o.changed();
+                  else await drawAccount();
                 } catch (e) {
                   err.replaceChildren(errorBox(e));
                   go.disabled = false;
@@ -11091,14 +11089,15 @@ async function servicesAgreement(o = {}) {
     });
     account.replaceChildren(
       st.connected
-        ? h('div', { class: 'row' }, h('span', { class: 'svc-connected' }, icon('check', 15), 'Connected as ', h('strong', {}, st.email ?? 'your shebang account'), st.access === 'public' ? null : h('span', { class: 'tag tag-beta' }, 'Beta')), disconnect)
+        ? h('div', { class: 'row' }, h('span', { class: 'svc-connected' }, icon('check', 15), 'Connected as ', h('strong', {}, st.email ?? 'your shebang account'), settings && st.access !== 'public' ? h('span', { class: 'tag tag-beta' }, 'Beta') : null), disconnect)
         : h(
             'div',
             { class: 'row' },
             h('span', { class: 'muted small' }, 'Please read the Terms of Service (ToS) carefully.'),
-            btn('user', 'Connect your shebang account', { class: 'btn btn-small', onclick: () => connectShebangAccount('#/welcome/2').catch((e) => error.replaceChildren(errorBox(e))) }),
+            btn('user', 'Connect your shebang account', { class: 'btn btn-small', onclick: () => connectShebangAccount(settings ? '#/settings/services' : '#/welcome/2').catch((e) => error.replaceChildren(errorBox(e))) }),
           ),
-      ...(st.connected && st.access === 'public' ? [accessCodeForm(() => void drawAccount())] : []),
+      // The access code is for Settings: onboarding stays on what everyone gets.
+      ...(settings && st.connected && st.access === 'public' ? [accessCodeForm(() => (o.changed ? o.changed() : void drawAccount()))] : []),
     );
   };
   const draw = () => {
@@ -11114,6 +11113,7 @@ async function servicesAgreement(o = {}) {
     try {
       await api('PUT', '/v1/services/consent', { agreed: on });
       agreed = on;
+      if (!on) o.changed?.();
     } catch (err) {
       error.replaceChildren(errorBox(err));
       sw.checked = agreed;
@@ -11128,6 +11128,7 @@ async function servicesAgreement(o = {}) {
       /** @type {ShebangServicesStatus} */
       const st = await api('GET', '/v1/services');
       if (!st?.connected) await connectShebangAccount(location.hash.startsWith('#/welcome') ? '#/welcome/2' : '#/settings/services');
+      else o.changed?.();
     } catch (err) {
       error.replaceChildren(errorBox(err));
     }
@@ -11159,72 +11160,34 @@ async function servicesAgreement(o = {}) {
 }
 
 /**
- * Settings: MQTT and TURN, inside the Shebang services row. `onStatus` hears
- * the connected account's email, for the row's status line.
- * @param {(email?: string) => void} onStatus
+ * Settings: MQTT and TURN, inside the Shebang services row, for an account in
+ * the beta. Connecting and disconnecting are on the account row above it.
  */
-function servicesGroup(onStatus) {
+function servicesGroup() {
   const el = h('div', { class: 'group-body' }, h('p', { class: 'loading' }, 'Loading'));
   const state = h('span', { class: 'tag' });
-  const draw = async () => {
+  (async () => {
     /** @type {ShebangServicesStatus} */
     const st = await api('GET', '/v1/services');
     if (!st) return;
-    state.textContent = st.connected ? 'Connected' : 'Not connected';
-    state.dataset.tone = st.connected ? 'ok' : 'off';
-    onStatus(st.connected ? st.email : undefined);
-    el.replaceChildren(...servicesBody(st, draw));
-  };
-  draw().catch((err) => {
+    const free = st.tier !== 'unlimited';
+    state.textContent = free ? 'Free tier' : 'No limits';
+    state.dataset.tone = free ? '' : 'ok';
+    el.replaceChildren(
+      h(
+        'p',
+        { class: 'muted' },
+        'Shebang hosts an MQTT broker and a TURN server for WebRTC. A tub that says ',
+        h('code', {}, 'shebang: [mqtt, turn]'),
+        ' in its tub.yaml gets an app of its own on your account, with its credentials in its .env.',
+      ),
+      free ? h('p', { class: 'muted' }, 'Free: TURN allows 3 relayed sessions per app at once, at 500 kbit/s each. MQTT has no traffic limit.') : h('p', { class: 'muted' }, 'Your account is approved: no limits.'),
+    );
+  })().catch((err) => {
     state.textContent = 'not available';
     el.replaceChildren(errorBox(err));
   });
   return { el, state };
-}
-
-/** @param {ShebangServicesStatus} st @param {() => Promise<void>} redraw */
-function servicesBody(st, redraw) {
-  const error = h('div');
-  const intro = h(
-    'p',
-    { class: 'muted' },
-    'Shebang hosts an MQTT broker and a TURN server for WebRTC. Connect your shebang account once; then a tub that says ',
-    h('code', {}, 'shebang: [mqtt, turn]'),
-    ' in its tub.yaml gets an app of its own on your account, with its credentials in its .env.',
-  );
-  if (!st.connected) {
-    const connect = h('button', { class: 'btn btn-primary', type: 'button' }, 'Connect shebang services');
-    connect.addEventListener('click', async () => {
-      error.replaceChildren();
-      try {
-        const r = await api('POST', '/v1/services/connect', { origin: location.origin });
-        if (r?.url) location.assign(r.url);
-      } catch (err) {
-        error.replaceChildren(errorBox(err));
-      }
-    });
-    return [intro, error, h('div', { class: 'actions' }, connect)];
-  }
-  const free = st.tier !== 'unlimited';
-  const disconnect = h('button', { class: 'btn btn-small btn-quiet btn-danger', type: 'button' }, 'Disconnect');
-  disconnect.addEventListener('click', async () => {
-    if (!(await confirmDialog({ title: 'Disconnect Shebang services?', words: 'Tubs keep their apps and credentials, but new tubs can no longer get them until you connect again.', act: 'Disconnect', danger: true, icon: 'cloud' }))) return;
-    try {
-      await api('DELETE', '/v1/services');
-      await redraw();
-    } catch (err) {
-      error.replaceChildren(errorBox(err));
-    }
-  });
-  return [
-    intro,
-    error,
-    st.access === 'public'
-      ? h('p', {}, 'Connected as ', h('strong', {}, st.email ?? 'your shebang account'), '. Not in the beta yet: enter your access code above to use MQTT and TURN.')
-      : h('p', {}, 'Connected as ', h('strong', {}, st.email ?? 'your shebang account'), free ? ' on the free tier.' : ', approved: no limits.'),
-    free && st.access !== 'public' ? h('p', { class: 'muted' }, 'Free: TURN allows 3 relayed sessions per app at once, at 500 kbit/s each. MQTT has no traffic limit.') : '',
-    h('div', { class: 'actions' }, disconnect),
-  ];
 }
 
 /** Settings and onboarding: which sign-in providers tubs may use. @param {boolean} [open] */
