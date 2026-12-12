@@ -501,7 +501,7 @@ export const tubActions: Action[] = [
   action({
     id: 'tub.organize', method: 'PUT', path: '/v1/tubs/:name/organize', group: 'apps',
     title: 'Organize {name}', done: 'Organized {name}',
-    doc: 'Where the tub sits on the tubs page: tags (core and hidden keep it out of the main list) and group (null leaves its group).',
+    doc: 'Where the tub sits on the tubs page: tags (core and hidden keep it out of the main list; starred puts it first on the dashboard) and group (null leaves its group).',
     input: { name, tags: s.opt(s.any('a list of tags')), group: s.opt(s.any('a group name, or null')) },
     run: (i, _c, d) => d.store.organize(i.name, { tags: i.tags, group: i.group }),
   }),
@@ -545,7 +545,8 @@ export const tubActions: Action[] = [
   }),
   action({
     id: 'tub.analytics', method: 'GET', path: '/v1/tubs/:name/analytics', group: 'read',
-    title: 'Show {name}\'s analytics', doc: 'The tub\'s visitor figures from whoever collects them.',
+    title: 'Show {name}\'s analytics',
+    doc: 'The tub\'s figures: the tag\'s (source local or shebang: visitors, pageviews, pages, referrers, events) at the top level, and traffic (every request through tubd\'s Caddy: requests, visitors, bandwidth, status codes, response times p50/p95/p99, paths, bots and AI agents). basis says which one the visitor figures come from: tag where the tub\'s pages carry it, else traffic.',
     input: { name, range: s.opt(s.str('24h, 7d, 30d or 90d', { enum: ['24h', '7d', '30d', '90d'] as const })), tz: s.opt(s.str('minutes east of UTC')) },
     run: (i, _c, d) => {
       const q = new URLSearchParams();

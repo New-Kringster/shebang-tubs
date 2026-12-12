@@ -284,6 +284,28 @@ tubd side (inbox variables, heartbeat, status-page switch) is not wired yet.
    turn analytics off for each tub or for the whole instance. The same hard
    rule: none of it without the owner's agreement, and withdrawing deletes
    it.
+
+   Two sources, merged per tub (0.39.0, Braven: "use coolify's way if the
+   tub does not support adding scripts"). The tag (`/_shebang/analytics.js`)
+   counts pageviews and the app's own events, on this machine or by
+   shebang. Traffic analytics is Coolify's way: tubd's own Caddy
+   (`tubd-<id>-caddy`, plain HTTP on :8080, edge network only) sits in front
+   of every tunnel and tubs.dev address (Braven picked "Caddy in front of
+   all"), logs each request as JSON to `.tubd/caddy/logs/access.log`, and
+   tubd counts the new lines every 10 seconds into `.tubd/traffic.db`
+   (src/traffic.ts): requests, pages served, visitors, data, status codes,
+   p50/p95/p99 response times, paths, referrers, countries (from
+   CF-IPCountry), devices, and bots with AI agents marked. Hourly, kept 90
+   days like the tag's events. A tub's report takes its visitor figures from
+   the tag when the tag has pageviews in the range, else from the requests;
+   the requests' own figures show either way. No addresses are kept: a
+   visitor is a hash with the day's salt, as with the tag. The owner can
+   turn traffic analytics off (the addresses then go to the tubs straight);
+   if Caddy can't start they do too. Direct addresses were already served by
+   the same Caddy and are counted as well; addresses on the owner's own
+   proxy (NPM, Caddy, Traefik) are not. Not done: Coolify's per-path p95,
+   its 395-day daily totals, an IP mode and GeoIP for tubs.dev and direct
+   addresses.
 6. **tubs mesh** (built 2026-11-27, Braven's call: per tub, no sign-in;
    since 0.25.0 one switch for the instance, Braven: "mesh should
    automatically enable per container as long as mesh is enabled"). With it
@@ -358,6 +380,45 @@ tubd side (inbox variables, heartbeat, status-page switch) is not wired yet.
    1.48), and on an older engine tubd leaves `tubd-mesh` out and the tubs
    meet through the hub. tubd refreshes the sidecars of tubs already on the
    hub at start.
+
+   **Any instance can be the head** (0.40.0, Braven 2026-12-10: "i want the
+   mesh system to be bundled with tubs so the user can make that tubs
+   instance their own tubs mesh head system ... let the users host their
+   own"). The hub's code lives once, in `mesh/` at the repository's top
+   level (control, agent, Go client); shebang services builds from a synced
+   copy of it, and tubd runs it in its own process. Settings › Mesh chooses
+   where the mesh lives (`PUT /v1/mesh/head`): shebang's hub (as before, the
+   default), **this instance**, or **another head**. The mesh stays off
+   until the owner switches it on, as before.
+
+   - *This instance*: the control side runs in tubd, with its state in
+     `.tubd/mesh-head` (`hub.json`, `flows.db`, the agent's secret), and the
+     agent, WireGuard and nftables, runs as `tubd-<id>-hub` with the UDP
+     port the owner gave (default 51820) published on the host. The agent's
+     control API (secret-guarded) is on a port of tubd's that isn't
+     published on the host; the agent reaches it over the head's own Docker
+     network, `tubd-<id>-head`, which tubd joins as `tubd-head-control`. Tubs on this host join over the same network and
+     reach the head by its container name, with no hairpin through the
+     router; machines elsewhere join through the dashboard's public address
+     (`/hub/v1/*`, `/j/<code>`, `/hub/dl/*`, which tubd answers before
+     sign-in) and send WireGuard to the host and port the owner gave. The
+     clients for six systems are built into tubd's image and served at
+     `/hub/dl`, so the tubs' sidecar image is built from them, not from
+     services. The owner makes join codes (single use, or up to 1000 uses
+     for another instance; up to 30 days), networks and rules in Settings ›
+     Mesh, each one an action. Moving away from this head stops the agent
+     once the tubs have moved; its state stays for coming back.
+   - *Another head*: the owner gives its address and a join code with a
+     use for each tub. Each tub's sidecar joins with it and keeps its own
+     machine token; listing and leaving go through those tokens, since this
+     instance has no account there.
+
+   Changing heads moves each tub over in the background: it leaves the old
+   head (with the connection it joined with) and joins the new one under the
+   same name. `scripts/mesh-head-lab.sh` checks a head end to end on a real
+   host: two tubs by name, a machine on a network of its own joining through
+   the UDP port and being removed, and a second instance joining with a
+   code and leaving.
 
 ## Connecting accounts
 
@@ -663,15 +724,27 @@ internal.shebang.pro. shebang services enforces it (403 with reason
 
 tubd keeps the access shebang services last reported beside its key
 (`access`, absent from services older than the gate, which means in). A
-connected account that is `public` gets the access code form in the
-onboarding Shebang services step and at the top of Settings > Shebang
-services (`POST /v1/services/access-code`, owner only); tubs.dev, Mobile
-connect and the mesh say they are in beta and point there, and the
-overview's Shebang services panel asks for the code instead of showing
-meters. The code is optional in onboarding: the step counts as done once
-the account is connected. A 403 `beta` from any call flips the saved
-access to public, so an account Braven takes out of the beta is asked for
-a code again.
+403 `beta` from any call flips the saved access to public, so an account
+Braven takes out of the beta is asked for a code again.
+
+Out of sight until the code is in (0.40.3, Braven's call): the beta
+services are not shown to an account outside the beta at all, rather than
+shown greyed with a "needs an access code" note. Onboarding's Shebang
+services step lists the Shebang Identity Service (SbIS) and "More to come"
+and never asks for the code; users set the rest up in Settings when they
+need it. Settings > Shebang services is the one place the access code
+form appears (`POST /v1/services/access-code`, owner only, once the account
+is connected). Once in, the same row lists what the code opened (tubs.dev,
+MQTT, TURN, the webhook inbox, status pages, the mesh over shebang, and
+what is coming), then the mesh pointer, the allowance, and MQTT and TURN.
+Outside the beta: Web addresses has no tubs.dev or Mobile connect (a
+tubs.dev address already connected keeps its row), onboarding without a
+domain is LAN only, Settings > Mesh offers this instance and another head
+but not shebang's hub, Analytics offers this machine and off but not "By
+shebang", and the overview's Shebang services panel names SbIS instead of
+the meters. The dashboard decides with one check, `inServicesBeta` (agreed,
+connected, access not `public`); tubd and shebang services still refuse
+the calls themselves, so hiding is presentation, not the gate.
 
 ### Several domains (0.20.0)
 

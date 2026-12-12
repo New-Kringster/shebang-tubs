@@ -66,6 +66,8 @@ import { allowed, type Caller } from './access.ts';
 import { registry } from './actions/catalog/index.ts';
 import { fill, isReply, sensitiveFor, type Action, type CallCtx, type Reply } from './actions/registry.ts';
 import { handleMcp, MCP_PATH } from './mcp.ts';
+import { HttpError as MeshError } from '../../mesh/src/http.ts';
+import type { MeshHead } from './mesh-head.ts';
 
 const COOKIE = 'tubd_session';
 
@@ -78,7 +80,7 @@ export type Store = Pick<
   | 'versions' | 'revert' | 'snapshotList' | 'snapshot' | 'restoreSnapshot' | 'deleteSnapshot' | 'snapshotFile' | 'setSnapshotLimits'
   | 'snapshotDefaults' | 'setSnapshotDefaults' | 'setSource' | 'setSourceSettings' | 'settle' | 'clearSource' | 'checkSource' | 'githubPushed' | 'githubPull' | 'templateList' | 'template' | 'deployTemplate' | 'previews' | 'setPreviews' | 'syncPreviews' | 'previewPull'
   | 'dashboardAddress' | 'renameInstance' | 'setDashboardPublic' | 'setMobileConnect' | 'mobileStatus' | 'deployment' | 'relayCheck' | 'enableRelay'
-  | 'setMesh' | 'meshInfo' | 'meshList' | 'meshRemove' | 'meshStatus' | 'setInstanceMesh'
+  | 'setMesh' | 'meshInfo' | 'meshList' | 'meshRemove' | 'meshStatus' | 'setInstanceMesh' | 'meshHeadView' | 'setMeshHead'
   | 'organize' | 'groups' | 'renameGroup' | 'ungroup' | 'core' | 'coreLogs' | 'coreRestart' | 'servicesUsage' | 'bootLog' | 'openTerminal' | 'terminalCheck' | 'exec' | 'addProxy' | 'updateProxy' | 'removeProxy' | 'proxyConfig' | 'checkProxy' | 'followLogs' | 'power' | 'waitHealthy' | 'stats' | 'usage' | 'images' | 'pruneImages' | 'limitsInfo' | 'setLimits' | 'diskInfo' | 'setDisk' | 'machineDisks' | 'setMachineDisks'
 > & Partial<Pick<TubStore, 'deploys'>>;
 
@@ -122,11 +124,13 @@ export interface HandlerDeps {
   /** Widgets tubs offer, and the owner's grid layouts. */
   widgets?: Pick<Widgets, 'route'>;
   /** Web analytics: the /_shebang/ paths on tub addresses, and the owner's figures and settings. */
-  analytics?: Pick<TubAnalytics, 'route' | 'settings' | 'setMode' | 'setTubOff' | 'report'>;
+  analytics?: Pick<TubAnalytics, 'route' | 'settings' | 'setMode' | 'setTraffic' | 'setTubOff' | 'report' | 'fleetTraffic'>;
   /** Alerts: their settings, channels and the recent ones. */
   alerts?: Pick<Alerts, 'get' | 'set' | 'addChannel' | 'removeChannel' | 'test'>;
   /** Off-site storage for snapshots: its settings and a test. */
   offsite?: Pick<Offsite, 'get' | 'set' | 'test'>;
+  /** This instance as its own mesh head: the machines' routes, and its hub for the owner's actions. */
+  meshHead?: Pick<MeshHead, 'hub' | 'machines'>;
 }
 
 
@@ -206,6 +210,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
   const method = req.method ?? 'GET';
   try {
     if (p === '/health') return send(res, 200, { ok: true });
+    // Machines on this instance's own mesh head (joining, their config, downloads, assist): their own tokens, and open
+    // on a private dashboard too, as shebang services' are. False for any other path, or while the head is off.
+    if (deps.meshHead && (await deps.meshHead.machines(req, res, url, method))) return;
     // Visitors of a tub's public address: its analytics script and beacons (edge.ts sends /_shebang/ here).
     if (p.startsWith('/_shebang/') && deps.analytics && (await deps.analytics.route(req, res, p, method))) return;
     // The dashboard's public address with public access off: only GitHub, agent sign-in and keys.
@@ -521,6 +528,7 @@ export function errorReply(err: unknown): { status: number; body: Record<string,
   if (err instanceof PassphraseError) return { status: 400, body: { error: message }, message };
   if (err instanceof CloudflareError) return { status: 502, body: { error: message }, message };
   if (err instanceof GitHubError) return { status: err.status, body: { error: message }, message };
+  if (err instanceof MeshError) return { status: err.status, body: { error: message, ...(err.extra ?? {}) }, message };
   console.error(err);
   return { status: 500, body: { error: message }, message };
 }

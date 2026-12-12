@@ -42,24 +42,109 @@ test, the Docker tests and the screenshot run are clean.
 
 ### 2. Coolify's layout, tubs' look (0.38)
 
-- Shell: a 14rem left sidebar (collapsible to icons, a sheet from the right
-  on phones) with grouped items and Search (Ctrl+K) at the top; a 48px top
-  bar with breadcrumb (instance / Tubs / tub with a switcher), status, deploy
-  indicator and the tub's split action button (Deploy or Redeploy, and in its
-  menu without cache, Restart, Stop, Pause).
-- A tub's page: the sidebar becomes the tub's menu, Coolify's groups:
-  Settings, Observe and troubleshoot, Deploy, Automation, Operations, Danger
-  zone; the open item lists its in-page sections.
-- Dashboard: starred tubs, tubs as cards or a table, the machine with usage,
-  running deploys in a right column. Monitoring page like Coolify's fleet
-  metrics: KPI tiles, trend charts, busiest tubs.
-- Tubs' colour tokens, Archivo, scarlet accent, receipts and empty states stay.
+Not done here: the open item in a tub's menu does not list its in-page
+sections yet (each section is one page; Coolify's sub-pages map to them).
+
+- [x] Shell: a 14rem left sidebar (folds to icons, a sheet from the right
+      on phones) with Workspace, Infrastructure and Manage groups and Search
+      (Ctrl+K) on top; a 48px top bar with breadcrumb (instance / Tubs / tub
+      with a switcher), the tub's state, the deploy indicator and its split
+      action button (Start, Resume, Redeploy for a GitHub tub or Restart;
+      the menu holds Update code, Restart, Pause, Stop, the web, Star,
+      Export, Delete). Build without cache comes with phase 3.
+- [x] A tub's page: the sidebar becomes the tub's menu, Coolify's groups:
+      Settings, Observe and troubleshoot, Deploy, Automation, Operations,
+      and a Danger zone at the foot. Settings takes the sidebar over too.
+- [x] Dashboard: starred tubs (the `starred` tag), the panels, and deploys
+      under way with the latest changes in a right column. Tubs as cards or
+      a table. Monitoring: KPI tiles, the week's charts, busiest tubs.
+- [x] Tubs' colour tokens, Archivo, scarlet only for the mark and danger,
+      receipts and empty states stay.
 
 Done when every screen in test/ui/screens.ts renders in the new shell on
 desktop and phone with no errors, the parity test passes, and Braven has
 looked at it on testtub.
 
-### 3. Coolify's features, workflow (0.39)
+### 2b. Traffic analytics, Coolify's way, merged with the tag (0.39, on testtub)
+
+Braven: "switch to coolify's way of handling analytics", then "use coolify's
+way if the tub does not support adding scrips for analytics", and "Caddy in
+front of all".
+
+- [x] tubd's Caddy in front of every tunnel and tubs.dev address (plain HTTP
+      on :8080, edge network only; the dashboard stays straight). JSON access
+      log in `.tubd/caddy/logs`; if Caddy can't start, addresses go to the
+      tubs straight. Direct addresses share the same Caddy.
+- [x] `.tubd/traffic.db`: requests, pages served, visitors, data, 2xx-5xx,
+      p50/p95/p99, paths, statuses, bots and AI agents, referrers,
+      countries, devices; hourly, 90 days; no addresses kept.
+- [x] Merged report: visitor figures from the tag where it has pageviews,
+      else from the requests (`basis`); the requests' figures either way.
+- [x] Settings: Count every request (on by default; off takes Caddy out).
+      Dashboard: a Traffic card. Actions `analytics.set {traffic}` and
+      `analytics.traffic`.
+
+Not done: per-path p95 (average instead), Coolify's 395-day daily totals, an
+IP mode (none is kept, so there is nothing to show), GeoIP for tubs.dev and
+direct addresses, counting addresses on the owner's own proxy. The tubs.dev
+path is unit-tested only: testtub has no tub on tubs.dev.
+
+Done when, on testtub, a request through the tunnel shows up in the tub's
+report with the visitor's address hashed, the country, the referrer and the
+bot named; the tag's script and beacons still reach tubd through Caddy;
+turning it off takes Caddy out with the site still up.
+
+### 2c. Every instance can be its own mesh head (0.40, on testtub)
+
+Braven, 2026-12-10: "i want the mesh system to be bundled with tubs so the
+user can make that tubs instance their own tubs mesh head system ... let the
+users host their own". His answers: bundle shebang's hub (not Headscale);
+off until the owner turns it on, then "run my own head" or "join a head"
+(shebang's or another instance's); one shared package, not a copy.
+
+- [x] M1. `mesh/` at the repository's top level, the one source of the hub:
+      control (`hub.ts`, `hub-render.ts`, the routes, the join and assist
+      scripts and page), the agent and its Dockerfile, and the Go client.
+      Its seams: a state store (`view`, `update`), an account (`{sub}`),
+      suspension, a SQLite handle for flows. shebang-services keeps a
+      vendored copy (synced by a script, its source commit recorded) and its
+      own adapter; its hub tests and hub-lab pass unchanged.
+- [x] M2. tubd runs a head: the control side in tubd (`.tubd/mesh-head`),
+      the agent as `tubd-<id>-hub` (NET_ADMIN, its own UDP port, default
+      51820), machines' routes (`/hub/v1/*`, `/j/:code`, `/hub/dl/*`,
+      assist) on tubd's port and on the dashboard's public address.
+- [x] M3. Client builds in tubd's image (Go stage, six systems), served at
+      `/hub/dl`; the tubs' sidecar image uses them rather than services'.
+- [x] M4. Settings › Mesh: off, run my own head (endpoint host and UDP
+      port), or join a head (its address and a join code with several uses).
+      Tubs join through locally made codes or that code. `TUBD_MESH=hub`
+      keeps meaning shebang's hub. Tubs on the same host as their head use
+      the agent's address on `tubd-mesh`, not a hairpin through the router.
+- [x] M5. Dashboard and actions: machines, networks, rules, join codes with
+      their commands, flows. Every one an action (the parity test).
+- [x] M6. testtub on its own head: two tubs reach each other by name, a
+      machine outside the host joins with a code over UDP, a second
+      throwaway instance joins testtub's head. Braven's instance and
+      shebang's hub are not touched.
+
+As built (2026-12-10): tubs on the head's host meet it over its own
+network `tubd-<id>-head`, not `tubd-mesh` (M4); "off" is the mesh switch,
+not a head choice, so the choices are shebang's hub, this instance or
+another head. Flows and traffic are actions (`mesh.head.flows`,
+`mesh.head.traffic`) without a screen yet (M5). M6 checked with
+`scripts/mesh-head-lab.sh` on testtub (UDP 51821) and a throwaway
+`meshlab2`: 7 checks pass; with a wrong prefix 4 fail. Switching testtub
+removed its six machines from shebang's hub.
+
+Not planned for 0.40: the live map and assist sessions in tubd's dashboard
+(the routes work; the screens come later), moving instances already on
+shebang's hub automatically.
+
+Done when M6 holds on testtub, `mesh/`'s tests pass in both repos, and the
+lab test (an outside machine joining a tubd head) passes from a clean
+checkout.
+
+### 3. Coolify's features, workflow (0.41)
 
 Build without cache; required env keys; shared values across tubs; database
 export and restore helpers; snapshots kept by age; password or sign-in in
@@ -68,12 +153,12 @@ webhook per tub for CI; maintenance mode; www and apex redirects; private
 registry logins; per-container limits without slices; a btrfs size cap;
 terminal session caps.
 
-### 4. Security scanning and team members (0.40)
+### 4. Security scanning and team members (0.42)
 
 Image scanning with Trivy (per tub, nightly, a Security page); more people
 than the owner, with roles, beside the agents.
 
-### 5. Multiple servers (0.41)
+### 5. Multiple servers (0.43)
 
 One dashboard for tubd instances on several machines over the mesh.
 

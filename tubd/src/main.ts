@@ -33,6 +33,7 @@ import { Auth } from './auth.ts';
 import { Downloads } from './downloads.ts';
 import { CloudflareConnect, DEFAULT_CLOUDFLARE_CLIENT, DEFAULT_OAUTH_RELAY } from './cloudflare-connect.ts';
 import { DEFAULT_RESERVED, Edge } from './edge.ts';
+import { MeshHead } from './mesh-head.ts';
 import { Onboarding } from './onboarding.ts';
 import { ServicesConsent } from './consent.ts';
 import { setProjectPrefix } from './override.ts';
@@ -95,7 +96,9 @@ const dashboardLabel = labelEnv === 'off' || !inDocker ? undefined : instanceSet
 // In Docker the hostname is the container id, which `docker network connect` takes.
 const dashboard = dashboardLabel ? { label: dashboardLabel, container: os.hostname(), port: 7070 } : undefined;
 // tubs.dev is a Shebang service: offered only once the owner agreed and connected a shebang account that is in the beta.
-const edge = new Edge(path.join(dir, '.tubd'), { reserved, connect, dashboard, relay: () => (consent.agreed && services?.beta ? services.relay : undefined), keepDashboard: () => instanceSettings.mobileConnect, shebangPaths: () => true, hostAddress, dashboardHostPort: Number(process.env.TUBD_HOST_API_PORT) || undefined });
+// Traffic analytics (src/traffic.ts) says whether tubd's Caddy goes in front of the addresses; it is read once analytics has loaded.
+let trafficOn = (): boolean => true;
+const edge = new Edge(path.join(dir, '.tubd'), { front: () => trafficOn(), reserved, connect, dashboard, relay: () => (consent.agreed && services?.beta ? services.relay : undefined), keepDashboard: () => instanceSettings.mobileConnect, shebangPaths: () => true, hostAddress, dashboardHostPort: Number(process.env.TUBD_HOST_API_PORT) || undefined });
 const consent = new ServicesConsent(path.join(dir, '.tubd'));
 const providers = new Providers(path.join(dir, '.tubd'), {
   sherlockIssuer: process.env.TUBD_SHERLOCK_ISSUER || undefined,
@@ -133,7 +136,9 @@ const mobile = new MobileConnect({
 const alerts = new Alerts(path.join(dir, '.tubd'));
 const offsite = new Offsite(path.join(dir, '.tubd'));
 const templates = new Templates(path.join(import.meta.dirname, '..', 'templates', 'coolify.json'), path.join(dir, '.tubd'));
-const store = new TubStore({ alerts, agents, offsite, templates, dir, hostAddress, portRange: [lo, hi], edge, providers, shebang: services, icons, consent, github, activity, instance: instanceSettings, version, mobile, meshHub: process.env.TUBD_MESH?.trim() === 'hub', cgroups: process.env.TUBD_LIMITS === 'off' ? undefined : new CgroupControl(), disks: process.env.TUBD_DISKS === 'off' ? undefined : new DiskControl({ stateDir: path.join(dir, '.tubd'), tubsDir: path.join(dir, 'tubs') }) });
+// This instance as its own mesh head, when the owner chooses it (Settings > Mesh): only in Docker, beside its agent.
+const meshHead = inDocker ? new MeshHead({ stateDir: path.join(dir, '.tubd'), id: () => edge.instanceId, self: os.hostname(), ownerName: () => instanceSettings.name }) : undefined;
+const store = new TubStore({ alerts, agents, offsite, templates, dir, hostAddress, portRange: [lo, hi], edge, providers, shebang: services, icons, consent, github, activity, instance: instanceSettings, version, mobile, meshHub: process.env.TUBD_MESH?.trim() === 'hub', meshHead, cgroups: process.env.TUBD_LIMITS === 'off' ? undefined : new CgroupControl(), disks: process.env.TUBD_DISKS === 'off' ? undefined : new DiskControl({ stateDir: path.join(dir, '.tubd'), tubsDir: path.join(dir, 'tubs') }) });
 await store.init();
 await services?.init();
 // The agreement before the tunnels: tubs.dev's connector fetches its configuration only once Shebang services are agreed to.
@@ -163,11 +168,17 @@ const analytics = new TubAnalytics({
       ? { api: services.analytics, ready: consent.agreed && services.beta, reason: !consent.agreed ? 'agree to Shebang services first' : services.beta ? undefined : BETA_NEEDED }
       : undefined,
   clientAddress: (req) => clientAddress(req, trustedProxy),
+  trafficLog: edge.trafficLog,
+  onTraffic: () => store.syncRoutes(),
 });
 await analytics.init();
+trafficOn = () => analytics.traffic;
+// Caddy's log, counted every 10 seconds.
+setInterval(() => void analytics.ingest().catch((e: Error) => console.error(`traffic analytics: ${e.message}`)), 10_000).unref();
 setInterval(() => void analytics.tidy().catch((e: Error) => console.error(`analytics: ${e.message}`)), 10 * 60_000).unref();
 
 const handler = createHandler({
+  meshHead,
   store,
   auth,
   web,

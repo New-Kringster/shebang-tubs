@@ -99,7 +99,11 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 ### `GET /v1/analytics`
 
-`analytics.get`: Web analytics: {mode: local|shebang|off, shebang, tag, tubs: [...]}.
+`analytics.get`: Web analytics: {mode: local|shebang|off (who collects the tag's pageviews and events), traffic (whether tubd's Caddy counts every request), shebang, tag, tubs: [{name, off, visitors24h?, pageviews24h?, requests24h?, trafficVisitors24h?}]}.
+
+### `GET /v1/analytics/traffic`
+
+`analytics.traffic`: The last 24 hours through tubd's Caddy: {traffic (on), series: requests and 5xx errors per hour, tubs: [{tub, requests, visitors, bytesOut, s5xx, bots}] busiest first}.
 
 ### `GET /v1/stats`
 
@@ -126,6 +130,31 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 ### `GET /v1/mesh`
 
 `mesh.list`: The machines on the owner's mesh: {loginServer, limit, nodes: [...]}.
+
+### `GET /v1/mesh/head`
+
+`mesh.head.get`: Which head the tubs join: {choice: {kind: shebang (via hub or tubs mesh) | own {host, port, publicUrl} | join {server}}}; this instance's own head: {own: {on, ready, settings, agent, machines, available, error?}}; {defaults}. A join code is never shown.
+
+### `GET /v1/mesh/head/hub`
+
+`mesh.head.hub`: Everything on this instance's own head: {endpoint, ready, block, networks, nodes, rules, limits, dns}.
+
+### `GET /v1/mesh/head/codes`
+
+`mesh.head.codes.list`: Join codes on this instance's own head that can still be used (never the codes themselves).
+
+### `GET /v1/mesh/head/flows`
+
+`mesh.head.flows`: Connections through this instance's own head, newest first: {since?, node?, verdict? (allowed | denied), limit?}.
+
+- `since` (string, query, optional): an ISO time
+- `node` (string, query, optional): a machine
+- `verdict` (allowed | denied, query, optional): allowed or denied
+- `limit` (integer, query, optional): at most
+
+### `GET /v1/mesh/head/traffic`
+
+`mesh.head.traffic`: Live: who is sending to whom through this instance's own head or directly, and denied attempts.
 
 ### `GET /v1/groups`
 
@@ -266,7 +295,7 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 ### `GET /v1/tubs/:name/analytics`
 
-`tub.analytics`: The tub's visitor figures from whoever collects them.
+`tub.analytics`: The tub's figures: the tag's (source local or shebang: visitors, pageviews, pages, referrers, events) at the top level, and traffic (every request through tubd's Caddy: requests, visitors, bandwidth, status codes, response times p50/p95/p99, paths, bots and AI agents). basis says which one the visitor figures come from: tag where the tub's pages carry it, else traffic.
 
 - `name` (string, path): the tub
 - `range` (24h | 7d | 30d | 90d, query, optional): 24h, 7d, 30d or 90d
@@ -620,7 +649,7 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 
 ### `PUT /v1/tubs/:name/organize`
 
-`tub.organize`: Where the tub sits on the tubs page: tags (core and hidden keep it out of the main list) and group (null leaves its group).
+`tub.organize`: Where the tub sits on the tubs page: tags (core and hidden keep it out of the main list; starred puts it first on the dashboard) and group (null leaves its group).
 
 - `name` (string, path): the tub
 - `tags` (any, body, optional): a list of tags
@@ -902,9 +931,10 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 
 ### `PUT /v1/analytics`
 
-`analytics.set`: mode: local, shebang or off.
+`analytics.set`: mode: who collects the tag's pageviews and events (local, shebang or off). traffic: true puts tubd's Caddy in front of every tunnel and tubs.dev address and counts each request (traffic analytics); false sends them to the tubs straight.
 
-- `mode` (any, body): local, shebang or off
+- `mode` (any, body, optional): local, shebang or off
+- `traffic` (boolean, body, optional): count every request through tubd's Caddy
 
 ### `POST /v1/core/:id/restart`
 
@@ -917,6 +947,68 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 `mesh.node.remove` (destructive): Removes a machine from the mesh (one of this instance's tubs is switched off instead).
 
 - `id` (string, path): the machine
+
+### `PUT /v1/mesh/head`
+
+`mesh.head.set`: Where the tubs join the mesh. shebang: shebang's (needs Shebang services). own: this instance is the head; give {host} (the address or name machines reach this host at), {port} (UDP, default 51820; open it on your router or firewall) and {publicUrl} (where machines reach this instance's API). join: another head; give its {server} and a join {code} with several uses (made on that head). With the mesh on, the tubs move over in the background; leaving the own head stops it once they have.
+
+- `kind` (shebang | own | join, body): shebang, own or join
+- `host` (string, body, optional): own: where machines reach this host (a public address or name)
+- `port` (integer, body, optional): own: the UDP port, default 51820
+- `publicUrl` (string, body, optional): own: where machines reach this instance, https://...
+- `server` (string, body, optional): join: the head's address, https://...
+- `code` (string, body, optional): join: a join code from that head (XXXX-XXXX-XXXX) with several uses
+
+### `POST /v1/mesh/head/codes`
+
+`mesh.head.codes.create` (sensitive): A code that puts machines on this instance's own head: {code, commands: {unix, join, container}}. {network} (default: default), {name} for one machine, {uses} (1 to 1000; another tubs instance joining needs several), {ttlMinutes} (default 60, up to 30 days).
+
+- `network` (string, body, optional): the network machines join
+- `name` (string, body, optional): the machine's name (single use only)
+- `uses` (integer, body, optional): how many machines may join with it
+- `ttlMinutes` (integer, body, optional): minutes it can be used for
+
+### `DELETE /v1/mesh/head/codes/:id`
+
+`mesh.head.codes.delete`: Stops a join code from being used.
+
+- `id` (string, path): the code's id
+
+### `PUT /v1/mesh/head/networks/:name`
+
+`mesh.head.network.put`: A network on this instance's own head: machines on it reach each other. {isolated}: cut off from every other network. {enforce}: its traffic always goes through the head. Up to 15.
+
+- `name` (string, path): the network
+- `isolated` (boolean, body, optional): cut off from every other network
+- `enforce` (boolean, body, optional): its traffic always goes through the head
+- `description` (string, body, optional): what it is for
+
+### `DELETE /v1/mesh/head/networks/:name`
+
+`mesh.head.network.delete` (destructive): Deletes a network with no machines, rules or sessions on it.
+
+- `name` (string, path): the network
+
+### `PUT /v1/mesh/head/nodes/:id`
+
+`mesh.head.node.update`: Renames a machine, moves it to another network (a new address) or switches it off ({disabled}).
+
+- `id` (string, path): the machine (id or name)
+- `name` (string, body, optional): its new name
+- `network` (string, body, optional): the network to move it to
+- `disabled` (boolean, body, optional): cut off, but kept
+
+### `DELETE /v1/mesh/head/nodes/:id`
+
+`mesh.head.node.remove` (destructive): Removes a machine from this instance's own head, and the rules that name it. One of this instance's tubs is better taken off with mesh.node.remove.
+
+- `id` (string, path): the machine (id or name)
+
+### `PUT /v1/mesh/head/rules`
+
+`mesh.head.rules.set`: Replaces every rule: [{from, to, ports?, description?}]. from and to: a network, node:<name> or * (every machine). ports: any (default), icmp, 22, 22/tcp, 53/udp, 8000-8100/tcp. Machines on one network reach each other without a rule.
+
+- `rules` (any, body): the rules, a list
 
 ### `PUT /v1/offsite`
 

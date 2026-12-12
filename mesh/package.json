@@ -1,0 +1,12 @@
+{
+  "name": "shebang-mesh",
+  "version": "0.7.0",
+  "private": true,
+  "description": "The mesh hub: its control side (run by shebang services or tubd), its agent and the shebang-mesh client.",
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc -p ."
+  }
+}

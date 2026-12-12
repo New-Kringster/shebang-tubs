@@ -9,7 +9,7 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { Edge } from '../src/edge.ts';
 import { TubError } from '../src/errors.ts';
-import { applyCaddy, applyNpm, applyTraefik, caddyfile, checkProxy, directCaddyConfig, npmMarker, snippet, type ProxyConfig, type ProxyRoute } from '../src/proxies.ts';
+import { applyCaddy, applyNpm, applyTraefik, caddyfile, checkProxy, directCaddyConfig, edgeCaddyConfig, npmMarker, snippet, type ProxyConfig, type ProxyRoute } from '../src/proxies.ts';
 
 const rejectsWith = (p: Promise<unknown>, status: number, match?: RegExp) =>
   assert.rejects(p, (e: unknown) => e instanceof TubError && e.status === status && (!match || match.test(e.message)));
@@ -47,11 +47,37 @@ describe('proxy configuration', () => {
     const srv = c.apps.http.servers.tubs;
     assert.deepEqual(srv.listen, [':443'], 'plain HTTP is left to Caddy, which redirects it');
     assert.deepEqual(srv.routes[0]!.match, [{ host: ['notes.example.com'] }]);
+    // Who the visitor is goes in CF-Connecting-IP, whatever the request claimed: tubd trusts its own Caddy's.
+    const who = { headers: { request: { set: { 'Cf-Connecting-Ip': ['{http.request.remote.host}'] } } } };
     assert.deepEqual(srv.routes[0]!.handle[0]!.routes, [
-      { match: [{ path: ['/_shebang/*'] }], handle: [{ handler: 'reverse_proxy', upstreams: [{ dial: 'tubd-dashboard:7070' }] }] },
-      { handle: [{ handler: 'reverse_proxy', upstreams: [{ dial: 'tub-notes:3000' }] }] },
+      { match: [{ path: ['/_shebang/*'] }], handle: [{ handler: 'reverse_proxy', upstreams: [{ dial: 'tubd-dashboard:7070' }], ...who }] },
+      { handle: [{ handler: 'reverse_proxy', upstreams: [{ dial: 'tub-notes:3000' }], ...who }] },
     ]);
     assert.deepEqual(c.apps.tls, { automation: { policies: [{ issuers: [{ module: 'acme', email: 'me@example.com' }] }] } });
+    assert.equal((c as unknown as { logging: { logs: Record<string, unknown> } }).logging.logs.access, undefined, 'no access log without traffic analytics');
+  });
+
+  it('Caddy in front of the tunnels: plain HTTP on the edge network, the visitor from the connector, every request logged', () => {
+    const c = edgeCaddyConfig({ front: [notes], direct: [blog], log: true }) as {
+      logging: { logs: { default: { exclude: string[] }; access: { writer: { filename: string; roll_gzip: boolean }; include: string[] } } };
+      apps: { http: { servers: Record<string, { listen: string[]; automatic_https?: { disable: boolean }; trusted_proxies?: { ranges: string[] }; client_ip_headers?: string[]; logs?: { default_logger_name: string }; routes: { match?: unknown; handle: { handler: string; routes?: { handle: { headers?: unknown }[] }[]; status_code?: number }[] }[] }> }; tls?: unknown };
+    };
+    const front = c.apps.http.servers.front!;
+    assert.deepEqual(front.listen, [':8080']);
+    assert.deepEqual(front.automatic_https, { disable: true }, 'no certificates or redirects: the connectors did TLS');
+    assert.ok(front.trusted_proxies!.ranges.includes('172.16.0.0/12'), "Docker's networks");
+    assert.deepEqual(front.client_ip_headers, ['Cf-Connecting-Ip', 'X-Forwarded-For'], 'tunnels say CF-Connecting-IP; tubs.dev X-Forwarded-For');
+    assert.deepEqual(front.logs, { default_logger_name: 'front' });
+    assert.deepEqual(front.routes[0]!.match, [{ host: ['notes.example.com'] }]);
+    assert.deepEqual(front.routes[0]!.handle[0]!.routes![1]!.handle[0]!.headers, { request: { set: { 'Cf-Connecting-Ip': ['{http.vars.client_ip}'] } } });
+    assert.deepEqual(front.routes.at(-1)!.handle[0], { handler: 'static_response', status_code: 404, body: 'no tub at this address' }, 'an address no tub has');
+    assert.deepEqual(c.apps.http.servers.tubs!.logs, { default_logger_name: 'direct' });
+    assert.deepEqual(c.logging.logs.access.include, ['http.log.access.front', 'http.log.access.direct']);
+    assert.deepEqual(c.logging.logs.default.exclude, c.logging.logs.access.include, 'requests only in access.log');
+    assert.equal(c.logging.logs.access.writer.filename, '/var/log/tubd-caddy/access.log');
+    assert.equal(c.logging.logs.access.writer.roll_gzip, false, 'a rolled file keeps its inode, so tubd can finish it');
+    assert.ok(c.apps.tls, 'direct addresses get certificates');
+    assert.equal((edgeCaddyConfig({ front: [notes] }) as { apps: { tls?: unknown } }).apps.tls, undefined, 'no TLS app without direct addresses');
   });
 
   it('a Caddyfile to paste', () => {
@@ -198,7 +224,7 @@ describe('the Edge with proxy domains', () => {
   /** Docker, recorded: containers by name with their image and whether they run. */
   function docker() {
     const calls: string[][] = [];
-    const containers = new Map<string, { image: string; networks: Set<string> }>();
+    const containers = new Map<string, { image: string; networks: Set<string>; ports?: string }>();
     containers.set('npm', { image: 'jc21/nginx-proxy-manager', networks: new Set(['bridge']) });
     const networks = new Set<string>();
     let busy80 = false;
@@ -216,13 +242,14 @@ describe('the Edge with proxy domains', () => {
         const c = containers.get(args.at(-1)!);
         if (!c) throw new Error('no such container');
         if (args[2]!.includes('Networks')) return JSON.stringify(Object.fromEntries([...c.networks].map((n) => [n, {}])));
-        if (args[2]!.includes('Running')) return `true ${c.image}`;
+        if (args[2]!.includes('Running')) return `true ${c.image}${args[2]!.includes('tubd.caddy.ports') ? ` ${c.ports ?? ''}` : ''}`;
         return 'running';
       }
       if (cmd === 'run') {
         if (busy80) throw new Error('Bind for 0.0.0.0:80 failed: port is already allocated');
         const image = args[args.indexOf('caddy', args.indexOf('--name') + 2) - 1]!;
-        return (containers.set(args[args.indexOf('--name') + 1]!, { image, networks: new Set() }), 'cid');
+        const ports = args.find((a) => a.startsWith('tubd.caddy.ports='))?.split('=')[1];
+        return (containers.set(args[args.indexOf('--name') + 1]!, { image, networks: new Set(), ports }), 'cid');
       }
       if (cmd === 'rm') return (containers.delete(args.at(-1)!), '');
       return '';
