@@ -218,6 +218,138 @@ is just local. The spike's open questions: the protocol behind `home` (SFTP
 or WebDAV with a FUSE client), what `sync` runs on, and how a tub on a
 machine without FUSE is told so before it deploys.
 
+## F, the plan (2026-12-13, Braven: "PLAN F")
+
+**Done, checkable.** Two instances in one project, joined through a mesh
+head. `scripts/shares-lab.sh` passes with 0 failures against testtub and a
+throwaway second instance:
+
+- `home`: a file one part writes is read by the part on the other instance,
+  and the other way round. With the home stopped, deploying the other part is
+  refused with a message that names the home; started again, it works.
+- `sync`: a file written on either side shows up on the other. Edits made
+  while the two are cut off meet again with both copies kept, and a sync
+  volume mounted by a database image is refused before deploy.
+- An instance with no parts in the project can't mount the share or read it.
+
+Unit tests and the typecheck pass, the lab's leftovers are gone, and
+design.md, the guide and this plan say what was built.
+
+**Rigour: high.** This holds people's files. A wrong design loses data or
+lets one machine read another project's files, so the riskiest unknown is
+proven in a throwaway lab before anything is built on it.
+
+**The shape, refined from the spike.** Each instance runs one share
+container, a machine on the mesh named `tubd-shares-<instance>`. A shared
+volume is still an ordinary named volume in compose.yaml. tubd's override
+binds it the same way it binds volumes now, only to a different place:
+
+| Where | The volume in the override |
+|---|---|
+| The home, or a `sync` copy | a bind of `.tubd/shares/<project>/<volume>`, the same as today's volumes |
+| Any other instance, for `home` | Docker's own `nfs` volume type: an NFS mount of `127.0.0.1:<port>` |
+
+On a mounting instance, the share container forwards that port over the mesh
+to the home's share container. The home's share container serves NFS, and
+only to the share machines of instances that have parts in that project. The
+hub already knows which instances those are.
+
+This answers the spike's three questions:
+
+- **The protocol behind `home` is NFS**, mounted by the host kernel through
+  Docker's local driver, and not FUSE. The host kernel can't reach the mesh,
+  but it can reach a port on loopback, and the share container does the
+  rest. This needs no SYS_ADMIN, no `/dev/fuse` and no mount propagation.
+  Docker mounts the share when the container starts and unmounts it when the
+  container goes. The override keeps the shape it has today.
+- **`sync` runs on Syncthing** inside the share container. It talks only to
+  the other share machines over the mesh: discovery, relays and NAT traversal
+  are off. Its conflict copies are the "kept side by side" the spike asked
+  for.
+- **A machine that can't mount is told before deploy.** tubd checks once
+  that the kernel can mount NFS, and checks that the home is online. Either
+  failure refuses the deploy with a reason, instead of a container that
+  fails to start.
+
+Fallback if F0 fails: rclone's FUSE mount in the share container, propagated
+to the host with `rslave` (the spike's original shape).
+
+**Decided, unless Braven says otherwise:**
+
+- **Where a share's home and members are kept: the mesh head**, as for
+  projects. It is the one thing every instance in a project already shares.
+  The first instance to deploy a part using a `home` volume becomes its
+  home, and the head settles a race between two instances.
+- **A mode clash is refused at deploy.** If one part says `home` and another
+  says `sync` for the same volume, the second deploy is refused (409).
+- **Deleting a tub never deletes a share.** The files stay in
+  `.tubd/shares/` and are listed. They go only through an explicit
+  `share delete`, and on the home that is refused while another instance
+  still mounts them.
+- **What doesn't change.** Without tubs the folder still runs with
+  `docker compose up`, and the volume is just local. A project on one
+  instance only needs no share container at all. A `shared:` volume
+  requires `project:`.
+- **Later, not in F:** moving a home to another instance, `replicated`, and
+  shares in off-site copies.
+
+**Units, riskiest first.** Each one is verified before the next starts.
+
+- **F0, the lab spike (throwaway, nothing kept)**
+  - Two containers on testtub's mesh head, one serving NFSv3 (rclone
+    `serve nfs`, or go-nfs) and one forwarding it to loopback.
+  - Docker's local driver mounts that as an `nfs` volume, and a container
+    writes and reads through it.
+  - Measure what happens when the home stops mid-write, comparing `hard`
+    and `soft` mounts, and whether `docker stop` still returns. That picks
+    the mount options.
+  - The same pair runs Syncthing, and a conflict appears as a side-by-side
+    copy.
+  - Verdict: VERIFIED, or the FUSE fallback.
+- **F1, the head (`mesh/src/hub.ts`)**
+  - A share machine declares its shares with its own token, as projects are
+    declared: `PUT/GET /hub/v1/node/shares`.
+  - The head settles homes and members, lists clashes, and gives each share
+    machine its allowlist and its peers' Syncthing IDs.
+  - Covered by unit tests in the style of the projects test.
+- **F2, the share container**
+  - A small Go daemon beside shebang-mesh in its own image.
+  - It serves NFS with an allowlist per export, forwards one loopback port
+    for each remote home, runs Syncthing for `sync` folders, and closes
+    everything else with nftables.
+  - It starts only when a remote instance needs it.
+  - Covered by Go tests.
+- **F3, `home` in tubd**
+  - `shared:` in tub.yaml, parsed and linted. Each key must be a named
+    volume in compose.yaml, the mode must be `home` or `sync`, and `home` is
+    the default.
+  - Shares are claimed at the head, and the override writes the bind or NFS
+    volume.
+  - The deploy checks above run before deploy.
+  - Agents get `GET /v1/shares` and `GET /v1/shares/:project/:volume`
+    through the action registry, so the CLI (`shares`) and MCP have them
+    too. `share delete` is included.
+  - The guide gets a section on shared volumes.
+  - Release as tubd 0.51.0, after the lab's `home` half passes.
+- **F4, the dashboard**
+  - The project page shows each shared volume on its home's blob, with a
+    strand to each instance that mounts it.
+  - The table and the tub page say where the files live and whether they
+    are reachable.
+  - An alert fires when a share's home goes unreachable.
+  - Two screenshots.
+- **F5, `sync`**
+  - Syncthing folders per volume, with their state (in step, N files behind,
+    conflicts) shown in `shares` and on the project page.
+  - Database images are refused for `sync`.
+  - Release as tubd 0.52.0, after the lab's `sync` half passes.
+
+**Production.** shebang's own hub needs E's and F1's `mesh/` changes synced
+into shebang-services and deployed. That is one services release, after
+Braven confirms. Until then, shares work on instances that run their own
+head. testtub.ocrelo.com still has no DNS record, so the lab joins the second
+instance through a local forwarder again, as in E.
+
 The earlier phases 3 to 5 below wait on what the benchmark shows; multiple
 servers is now E.
 
