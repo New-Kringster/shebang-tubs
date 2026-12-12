@@ -4111,6 +4111,31 @@ export class TubStore {
     });
   }
 
+  /**
+   * Makes a connected domain of the owner's own the main one; the dashboard
+   * moves to <name>.<domain>. Refused when a tub has that address.
+   */
+  setMainDomain(domain: string): Promise<TunnelStatus & { dashboardAddress: DashboardAddress }> {
+    return this.exclusive(async () => {
+      const edge = this.requireEdge();
+      if (!edge.domains.includes(domain)) throw new TubError(404, `${domain} is not connected`);
+      if (edge.dashboardLabel) {
+        const host = `${edge.dashboardLabel}.${domain}`;
+        const state = await this.state.read();
+        const tub = Object.entries(state.tubs).find(([, rec]) => hostnamesOf(rec).includes(host))?.[0];
+        if (tub) throw new TubError(409, `${host} is ${tub}'s address, and the dashboard would move there: rename this instance first`);
+      }
+      await edge.setMain(domain);
+      this.dashboardError = undefined;
+      await edge.setRoutes(await this.routes(await this.state.read()));
+    })
+      .then(async () => {
+        // GitHub's webhooks point at the dashboard's address.
+        await this.syncHooks().catch((e: Error) => console.error(`webhooks not updated: ${e.message}`));
+        return this.tunnelStatus();
+      });
+  }
+
   /** Whether the dashboard opens from the internet. Its address stays reserved, for GitHub and agents. */
   async setDashboardPublic(on: boolean): Promise<DashboardAddress> {
     await this.cfg.instance?.set({ dashboardPublic: on });

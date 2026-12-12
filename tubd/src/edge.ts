@@ -764,6 +764,31 @@ export class Edge {
     this.reserved.add(label);
   }
 
+  /**
+   * Makes a domain of the owner's own the main one: tubs put online without
+   * a domain chosen get their addresses there, and the dashboard moves to
+   * <label>.<domain>. The new DNS record is made first (a record tubd did not
+   * make there refuses the move), then the old one goes. tubs.dev stays
+   * after the owner's own domains. The caller sets the routes.
+   */
+  async setMain(domain: string): Promise<void> {
+    const cfg = this.byDomain(domain);
+    if (cfg === this.cfgs[0]) return;
+    if (cfg.relay) throw new TubError(409, `${RELAY_DOMAIN} is the main domain only while no domain of your own is connected`);
+    const before = this.dashboardHost;
+    if (before && this.dashboard) {
+      const next = `${this.dashboard.label}.${domain}`;
+      try {
+        await this.addRecord(DASHBOARD_TUB, next);
+      } catch (err) {
+        if (err instanceof TubError && err.status === 409) throw new TubError(409, `${next} is taken: it already has a DNS record that tubd did not make. Rename this instance first, or delete that record.`);
+        throw err;
+      }
+    }
+    await this.save([cfg, ...this.cfgs.filter((c) => c !== cfg)]);
+    if (before) await this.removeRecord(DASHBOARD_TUB, before).catch((e: Error) => console.error(`old dashboard record not deleted: ${e.message}`));
+  }
+
   /** https://<label>.<domain> for the dashboard, on the main domain, when it is published and a tunnel is on. */
   get dashboardHost(): string | undefined {
     return this.dashboard && this.cfgs[0] ? `${this.dashboard.label}.${this.cfgs[0].zone.name}` : undefined;

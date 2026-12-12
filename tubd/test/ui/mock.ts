@@ -657,6 +657,12 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         if (u.searchParams.get('domain') === 'tubs.dev') relayNow.set(mode, false);
         return json(200, { ok: true });
       }
+      // Another domain made the main one: the dashboard moves there.
+      if (p === '/v1/tunnel/main' && req.method === 'PUT') {
+        const { domain } = await body();
+        const t = tunnel(mode, consent(mode) === true);
+        return json(200, { ...t, dashboardAddress: { ...t.dashboardAddress, host: `${t.dashboardAddress.name}.${String(domain)}` } });
+      }
       if (p === '/v1/tunnel') {
         const on = relayNow.get(mode);
         const shown = mode === 'web-relay' && on === false ? 'web-own' : mode === 'web-extra' && on ? 'web-extra-on' : mode;

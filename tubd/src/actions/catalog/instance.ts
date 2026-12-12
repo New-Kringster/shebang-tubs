@@ -308,6 +308,13 @@ export const instanceActions: Action[] = [
     run: (i, _c, d) => d.store.disableTunnel(i.domain || undefined),
   }),
   action({
+    id: 'tunnel.main', method: 'PUT', path: '/v1/tunnel/main', group: 'settings',
+    title: 'Make {domain} the main domain', done: 'Made {domain} the main domain',
+    doc: 'Tubs put online without a domain get their addresses there, and the dashboard moves to <name>.<domain>. A domain of your own, not tubs.dev.',
+    input: { domain: s.str('a connected domain') },
+    run: (i, _c, d) => d.store.setMainDomain(i.domain),
+  }),
+  action({
     id: 'tunnel.login', method: 'POST', path: '/v1/tunnel/login', group: 'settings',
     title: 'Connect Cloudflare', done: 'Started Connect Cloudflare',
     doc: 'Connect Cloudflare: -> status with login.url for a person to open; it turns on by itself once they approve.',
