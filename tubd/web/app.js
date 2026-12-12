@@ -766,9 +766,11 @@ function fold(ic, title, open) {
  * colour and treatment). A hidden section is closed, so it stops polling;
  * showing it opens it, which loads it. On a phone a button above the stage
  * names the section shown and opens the menu.
- * @param {{ id: string, el: HTMLDetailsElement, group?: string }[]} secs @param {(id: string) => string} hrefOf @param {string} label @param {Record<string, string>} [words]
+ * Off Advanced, the menu lists only the sections `simple` names; the one
+ * showing is listed either way.
+ * @param {{ id: string, el: HTMLDetailsElement, group?: string }[]} secs @param {(id: string) => string} hrefOf @param {string} label @param {Record<string, string>} [words] @param {(id: string) => boolean} [simple]
  */
-function sectioned(secs, hrefOf, label, words = SECTION_WORDS) {
+function sectioned(secs, hrefOf, label, words = SECTION_WORDS, simple = (/** @type {string} */ _id) => true) {
   const nav = h('nav', { class: 'secnav', 'aria-label': label });
   const here = h('span', { class: 'secnav-here' });
   const toggle = h('button', { class: 'secnav-toggle', type: 'button', 'aria-label': `${label}: open the menu`, onclick: () => openSide(true) }, here, icon('chevron', 18));
@@ -812,9 +814,11 @@ function sectioned(secs, hrefOf, label, words = SECTION_WORDS) {
     // A new group starts with its name, so a long list reads in parts.
     if (sec.group && sec.group !== lastGroup) list.append(h('span', { class: 'secnav-group', 'aria-hidden': 'true' }, sec.group));
     lastGroup = sec.group;
+    if (!simple(sec.id)) a.dataset.adv = '';
     list.append(a);
     items.set(sec.id, a);
   }
+  list.append(advancedToggle());
   const stage = h('div', { class: 'sec-stage' }, ...secs.map((x) => x.el));
   /** @param {string | undefined} id @param {boolean} [focus] moved by the reader, so the keyboard follows */
   const show = (id, focus = false) => {
@@ -835,6 +839,12 @@ function sectioned(secs, hrefOf, label, words = SECTION_WORDS) {
   };
   return { el: h('div', { class: 'sectioned' }, toggle, stage), nav, show, title: () => items.get(shown)?.querySelector('.secnav-title')?.textContent ?? '' };
 }
+
+/** A tub's sections off Advanced: how it is, its logs and its deploys (and pages it made). */
+const TUB_SIMPLE = new Set(['glance', 'logs', 'deploys']);
+
+/** Settings' sections off Advanced: what only a person does, and alerts. */
+const SETTINGS_SIMPLE = new Set(['agents', 'public', 'signin', 'alerts']);
 
 /** The last of a tub's sections, apart from the rest. */
 const DANGER_GROUP = 'Danger zone';
@@ -1123,6 +1133,43 @@ async function restartTub(name, redraw, rank = 3) {
 }
 
 for (const el of document.querySelectorAll('[data-icon]')) el.prepend(icon(/** @type {HTMLElement} */ (el).dataset.icon ?? '', 20));
+
+// ---- Advanced ------------------------------------------------------------------
+// The dashboard is a monitoring front: off, the menus keep to watching tubs and
+// the few things only a person does (connect an agent, a web address, sign-in).
+// Advanced shows every screen again. A view on this browser only, not a setting:
+// nothing is turned off, search reaches everything, and a link to a section
+// shows it either way.
+
+/** Whether the full menus show. */
+function advancedOn() {
+  return document.body.classList.contains('advanced');
+}
+
+/** @param {boolean} on */
+function setAdvanced(on) {
+  document.body.classList.toggle('advanced', on);
+  for (const b of document.querySelectorAll('.adv-toggle')) b.setAttribute('aria-pressed', String(on));
+  try {
+    localStorage.setItem('tubs.advanced', on ? '1' : '0');
+  } catch {
+    // private mode: it just isn't remembered
+  }
+}
+
+/** The switch at the foot of a menu. */
+function advancedToggle() {
+  return h(
+    'button',
+    { type: 'button', class: 'nav-item adv-toggle', 'aria-pressed': String(advancedOn()), dataset: { tipMini: 'Advanced' }, onclick: () => setAdvanced(!advancedOn()) },
+    icon('layers', 20),
+    h('span', {}, 'Advanced'),
+    h('span', { class: 'adv-switch', 'aria-hidden': 'true' }),
+  );
+}
+
+setAdvanced(localStorage.getItem('tubs.advanced') === '1');
+document.getElementById('side-main')?.append(advancedToggle());
 
 // ---- Receipts -----------------------------------------------------------------
 
@@ -5091,6 +5138,7 @@ async function showTub(name, section) {
     (id) => `#/tub/${encodeURIComponent(name)}/${id}`,
     `${name}'s menu`,
     { ...SECTION_WORDS, ...Object.fromEntries(own.pages.map((pg) => [`x-${pg.id}`, `A page ${name} made: its own widgets. Customize arranges them.`])) },
+    (id) => TUB_SIMPLE.has(id) || id.startsWith('x-'),
   );
   // The sidebar's head: the tub's mark and name, and its state in words.
   const sideMark = h('span', { class: 'side-tub-mark' });
@@ -9684,6 +9732,7 @@ async function showSettings(open) {
     (id) => `#/settings/${id}`,
     'Settings',
     { ...SECTION_WORDS, services: 'Sign-in for your apps with a shebang account (SbIS), and more to come.', mesh: 'A private network for your tubs and your machines, with its head on this instance or on one someone else runs.', account: 'Your password for this dashboard, and signing in with shebang.', analytics: 'Every request through tubd’s Caddy, and pageviews from the tag: this machine, shebang, or nobody. Each tub can be left out.', snapshots: 'How many snapshots each tub keeps, how large they may grow, and how often they are taken.', offsite: 'A bucket elsewhere that every snapshot is copied to, encrypted, so losing this machine does not lose your data.', alerts: 'What tubs tells you about, on your phone and at your own webhooks.', phones: 'The phones signed in with the shebang tubs app, which get alerts.', disks: 'Whether each new tub gets a disk of its own, and Docker images nothing uses any more.', keys: 'API keys and passwords you give once, for every app that needs them.' },
+    (id) => SETTINGS_SIMPLE.has(id),
   );
   render(h('div', { class: 'page-head' }, h('h1', {}, 'Settings')), page.el);
   takeSide(page.nav, { back: ['#/', 'Dashboard'], head: h('p', { class: 'side-title' }, icon('gear', 18), 'Settings') });
@@ -11068,7 +11117,6 @@ async function servicesAgreement(o = {}) {
     h(
       'div',
       { class: 'svc-soon' },
-      item('/brands/email.svg', 'Receiving email', 'An address for each tub that hands incoming mail to it.'),
       item('/brands/portrelay.svg', 'Port relay', 'Port forwarding for tubs that require it, such as Minecraft.'),
       item('/brands/analytics.svg', 'Analytics by shebang', 'Visits to your tubs counted by shebang, so your machine only serves the script. tubs also counts anonymous totals, such as how many tubs are online and their average uptime. Turn it off for each tub or entirely; off whenever Shebang services are off.'),
     ),

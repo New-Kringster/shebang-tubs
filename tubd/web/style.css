@@ -2725,3 +2725,19 @@ body.bare main { min-height: 100vh; padding-top: 40px; }
 .dp-field { flex: 1; min-width: 100px; padding: 7px 10px; border-radius: var(--dp-radius); border: 1px solid color-mix(in srgb, var(--dp-muted) 60%, transparent); background: var(--dp-background); color: var(--dp-muted); font-size: 13px; }
 .dp-btn { padding: 7px 14px; border-radius: var(--dp-radius); background: var(--dp-accent); color: var(--dp-accent-text); font-size: 13px; font-weight: 650; }
 .dp-danger { padding: 7px 10px; color: var(--dp-danger); font-size: 13px; font-weight: 650; }
+
+/* Advanced: off, the menus keep to watching tubs and what only a person does (app.js, advancedToggle). */
+body:not(.advanced) .side-main [data-adv],
+body.advanced .side-main [data-simple],
+body:not(.advanced) .secnav-item[data-adv]:not([aria-current]),
+body:not(.advanced) .secnav-group { display: none; }
+.side .adv-toggle { margin-top: 12px; border-top: 1px solid var(--line); border-radius: 0 0 9px 9px; padding-top: 12px; }
+.adv-toggle .adv-switch {
+  position: relative; flex: none; width: 28px; height: 16px; margin-left: auto; border-radius: 999px;
+  background: oklch(1 0 0 / 0.14); border: 1px solid var(--edge-hi); transition: background 160ms var(--ease);
+}
+.adv-toggle .adv-switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 10px; height: 10px; border-radius: 50%; background: var(--ink-2); transition: translate 180ms var(--ease), background 160ms var(--ease); }
+.adv-toggle[aria-pressed="true"] .adv-switch { background: var(--ok); border-color: var(--ok); }
+.adv-toggle[aria-pressed="true"] .adv-switch::after { translate: 12px 0; background: oklch(0.16 0.006 22); }
+.adv-toggle:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+@media (prefers-reduced-motion: reduce) { .adv-toggle .adv-switch, .adv-toggle .adv-switch::after { transition: none; } }

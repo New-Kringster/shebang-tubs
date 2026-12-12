@@ -64,6 +64,11 @@ Status, 2026-12-11 (scores in `bench/RESULTS.md`):
   database-backed app, sign-in, a background worker) are what the benchmark
   needs next to find the next block.
 
+D, 2026-12-12 (Braven: "continue with the next"): 0.49 makes the menus the
+monitoring front, with an Advanced switch at their foot that shows every
+screen again (a view on that browser). See docs/design.md, "The monitoring
+front". E (projects across instances) is next, then F.
+
 ## Foundation before more benchmarks (Braven, 2026-12-11)
 
 "For tubs, I only want 1 setup when I first set up the instance, and after
@@ -171,8 +176,8 @@ via shebang", 100 recipients a day free). Live since services 0.9.0 on
 shebang-sg1 (2026-12-12), sending from `default@mail.shebang.pro`, a domain
 verified in Resend on its own; Resend accepted a real test send. tubd 0.48.2 moves Email
 out of "Coming soon" into the beta list with its limits, and adds it to the
-usage list. Inbound mail is not built; it stays under "Coming soon" as
-"Receiving email".
+usage list. Receiving email is dropped (Braven, 2026-12-12): not built and
+not listed.
 
 ## Shared volumes: the shape (spike, 2026-12-10)
 

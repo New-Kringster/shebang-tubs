@@ -14,7 +14,10 @@ import type { Page } from 'playwright-core';
 export async function openSection(p: Page, id: string): Promise<void> {
   const toggle = p.locator('.secnav-toggle');
   if (await toggle.isVisible()) await toggle.click();
-  await p.locator(`.secnav-item[data-section="${id}"]`).click();
+  const item = p.locator(`.secnav-item[data-section="${id}"]`);
+  // Off Advanced the menu lists only a few sections: switch it on, as a person would.
+  if (!(await item.isVisible())) await p.locator('.side .secnav-list .adv-toggle').click();
+  await item.click();
 }
 
 export interface Screen {
@@ -901,6 +904,22 @@ export const SCREENS: Screen[] = [
     if (!(await open.isVisible())) return;
     await open.click();
     await p.waitForSelector('body.side-open .side .nav-item');
+  } },
+  // Advanced on: every screen in the menus again, here on a tub's page.
+  { name: 'side-advanced', hash: '#/tub/flashdeck', ready: '.sec-stage', then: async (p) => {
+    const open = p.locator('#side-open');
+    if (await open.isVisible()) {
+      await open.click();
+      await p.waitForSelector('body.side-open .side .secnav-list .adv-toggle');
+    }
+    await p.locator('.side .secnav-list .adv-toggle').click();
+    await p.waitForSelector('body.advanced .side .secnav-item[data-section="limits"]');
+    if (!(await p.locator('.side .secnav-item[data-section="limits"]').isVisible())) throw new Error('Advanced did not show Limits');
+  } },
+  // Off Advanced, a link into a section the menu leaves out still opens it, and the menu lists it while it shows.
+  { name: 'tub-hidden-section', hash: '#/tub/flashdeck/limits', ready: '.sec[data-section="limits"]:not([hidden])', screenOnly: true, then: async (p) => {
+    if (await p.locator('body.advanced').count()) throw new Error('Advanced is on by default');
+    if (await p.locator('.side .secnav-item[data-section="mesh"]').isVisible()) throw new Error('Mesh is listed off Advanced');
   } },
   // Folded to icons, on a tub's page: the tub's menu as icons, each named on hover.
   { name: 'side-folded', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async (p) => {

@@ -1559,6 +1559,23 @@ LAN access. Over plain HTTP on a LAN the cookie is not `Secure`; put the
 dashboard behind HTTPS before exposing it beyond the LAN. "Sign in with
 shebang" for the owner is built (0.7.0; see "Owner account").
 
+### The monitoring front, Advanced behind it (0.49)
+
+Phase D of the agent-companion direction (.plan/Plan.md): the dashboard is
+mostly opened to watch, so its menus keep to that by default. The sidebar
+lists Dashboard, Tubs and Alerts, then "Only you can do": Connect an agent,
+Web addresses and Sign-in for your apps, the steps an agent cannot take for
+the owner. A tub's menu lists At a glance, Logs, Deploys and any pages the
+tub made; Settings' menu lists agents, web addresses, sign-in and alerts.
+An Advanced switch at the foot of each menu shows every screen again, as
+before; it is a view on that browser (`localStorage` `tubs.advanced`), not
+an instance setting, so it never takes anything away from an agent or
+another browser. Nothing is removed: search (Ctrl K) still reaches every
+screen, links into a hidden section (At a glance's Limits button, a search
+result) open it, and the section showing is always listed. Rejected: an
+instance-wide mode in Settings (one person's preference would hide screens
+from everyone), and a separate simple app (two dashboards to keep in step).
+
 ## tubs.dev, the web step and instance names (0.24.0)
 
 Decided by Braven in chat on 2026-11-25.
