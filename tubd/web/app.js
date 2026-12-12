@@ -11,8 +11,9 @@ import { aquarium } from './aquarium.js';
  * @typedef {{ kind: 'btrfs' | 'sparse' | 'folder', reason?: string, on: boolean }} MachineDisks
  * @typedef {{ kind: 'btrfs' | 'sparse' | 'folder', usedBytes: number | null, allocatedBytes?: number, sizeBytes?: number, maxBytes?: number, mounted?: boolean, machine: MachineDisks }} DiskInfo
  * @typedef {{ t: string, visitors: number, pageviews: number }} AnalyticsPoint
- * @typedef {{ tub: string, mode: 'local' | 'shebang' | 'off', off: boolean, hostnames: string[], tag: string, source: 'local' | 'shebang' | null, unavailable?: string, range: string, totals: { visitors: number, pageviews: number, events: number, viewsPerVisitor: number | null }, previous: { visitors: number, pageviews: number }, series: AnalyticsPoint[], pages: { path: string, pageviews: number, visitors: number }[], referrers: { source: string, visitors: number }[], countries: { country: string, visitors: number }[], devices: { name: string, visitors: number }[], browsers: { name: string, visitors: number }[], systems: { name: string, visitors: number }[], events: { name: string, count: number, visitors: number, props: { key: string, values: { value: string, count: number }[] }[] }[], live?: { visitors: number, pages: { path: string, visitors: number }[] } }} AnalyticsReport
- * @typedef {{ mode: 'local' | 'shebang' | 'off', shebang: { available: boolean, reason?: string }, tag: string, tubs: { name: string, hostnames: string[], off: boolean, visitors24h?: number, pageviews24h?: number, live?: number }[] }} AnalyticsSettings
+ * @typedef {{ range: string, totals: { requests: number, views: number, visitors: number, bots: number, bytesIn: number, bytesOut: number, s2xx: number, s3xx: number, s4xx: number, s5xx: number, errorRate: number | null, p50: number | null, p95: number | null, p99: number | null }, previous: { requests: number, views: number, visitors: number }, series: { t: string, requests: number, views: number, visitors: number, errors: number, bytesOut: number }[], paths: { path: string, requests: number, views: number, errors: number, bytesOut: number, avgMs: number }[], pages: { path: string, pageviews: number }[], statuses: { status: string, requests: number }[], bots: { name: string, requests: number, ai: boolean }[], referrers: { source: string, visitors: number }[], countries: { country: string, visitors: number }[], devices: { name: string, visitors: number }[], browsers: { name: string, visitors: number }[], systems: { name: string, visitors: number }[], live: { requests: number, visitors: number } }} TrafficReport
+ * @typedef {{ tub: string, mode: 'local' | 'shebang' | 'off', trafficOn?: boolean, basis?: 'tag' | 'traffic' | null, traffic?: TrafficReport | null, off: boolean, hostnames: string[], tag: string, source: 'local' | 'shebang' | null, unavailable?: string, range: string, totals: { visitors: number, pageviews: number, events: number, viewsPerVisitor: number | null }, previous: { visitors: number, pageviews: number }, series: AnalyticsPoint[], pages: { path: string, pageviews: number, visitors: number }[], referrers: { source: string, visitors: number }[], countries: { country: string, visitors: number }[], devices: { name: string, visitors: number }[], browsers: { name: string, visitors: number }[], systems: { name: string, visitors: number }[], events: { name: string, count: number, visitors: number, props: { key: string, values: { value: string, count: number }[] }[] }[], live?: { visitors: number, pages: { path: string, visitors: number }[] } }} AnalyticsReport
+ * @typedef {{ mode: 'local' | 'shebang' | 'off', traffic?: boolean, shebang: { available: boolean, reason?: string }, tag: string, tubs: { name: string, hostnames: string[], off: boolean, visitors24h?: number, pageviews24h?: number, live?: number, requests24h?: number, trafficVisitors24h?: number }[] }} AnalyticsSettings
  * @typedef {{ mode: 'off' | 'fair' | 'capped', priority?: 'low' | 'normal' | 'high', cpus?: number, memory?: number, memoryHigh?: number, memoryLow?: number, pids?: number }} TubLimits
  * @typedef {{ cpuPercent: number, memoryBytes: number, pids?: number, memoryHighEvents?: number, memoryMaxEvents?: number, oomKills?: number, cpuThrottled?: number }} LimitUsage
  * @typedef {TubLimits & { supported: boolean, reason?: string, inSlice: boolean, machine: { cpus: number, memoryBytes: number }, usage?: LimitUsage, restarted?: boolean }} LimitsInfo
@@ -861,7 +862,7 @@ const poss = (name) => (name.endsWith('s') ? `${name}'` : `${name}'s`);
 const SECTION_WORDS = {
   glance: 'What needs a look, where it answers, what it uses and what changed lately.',
   services: 'Each container of the tub, with its port on your network and its web addresses.',
-  analytics: 'Who visits its web addresses, live and over time, its most popular pages, and events the app counts itself.',
+  analytics: 'Who visits its web addresses, live and over time, its most popular pages, its requests, failures and bots, and events the app counts itself.',
   console: 'A shell inside a running service (bash if it has one, else sh; only you can open one), and everything the tub printed since it last started.',
   logs: 'The latest lines from its services, one or all.',
   deploys: 'Each deploy with its full log, and the previews of its pull requests.',
@@ -875,7 +876,7 @@ const SECTION_WORDS = {
   snapshots: 'Saved copies of its data, taken before each deploy and on a schedule.',
   files: 'The tub\'s folder. Config files can be edited here.',
   danger: 'What can\'t be undone. Each says what it takes with it.',
-  public: 'Domains of your own and tubs.dev, and the tunnels that carry them.',
+  public: 'Domains of your own, and the tunnels and proxies that carry them.',
   signin: 'How people sign in to the apps you run.',
   github: 'Deploy from a repository, and keep each tub\'s code there.',
   disks: 'Whether new tubs get a disk of their own.',
@@ -1516,7 +1517,7 @@ function servicesInfo() {
       { class: 'ways' },
       way('brand', 'zap', ['With ', h('span', { class: 'app-name app-shebang' }, 'shebang', h('span', { class: 'suffix' }, '!'))], [
         'Sign in with your shebang account.',
-        'Your tubs can use Shebang services: sign-in with the shebang account, MQTT, TURN, and more to come.',
+        'Your tubs can use Shebang services: sign-in with the shebang account, and more to come.',
         'It just works... No fuss... Like FRFR',
       ]),
       way('off', 'home', ['Local account'], [
@@ -4142,27 +4143,15 @@ function servicesOverview() {
   (async () => {
     /** @type {[Instance, ShebangServicesStatus | null]} */
     const [inst, st] = await Promise.all([api('GET', '/v1/instance'), api('GET', '/v1/services').catch(() => null)]);
-    if (!inst?.services?.agreed || !st?.connected) {
+    // Outside the beta there is nothing to count yet: SbIS, and more to come.
+    if (!inServicesBeta(inst, st)) {
       swap(
         body,
         h(
           'div',
           { class: 'ov-empty' },
-          h('p', { class: 'muted' }, inst?.services?.agreed ? 'Connect your shebang account to see what your account allows: mesh machines, tubs.dev addresses, MQTT and TURN.' : 'MQTT, TURN, the tubs mesh and tubs.dev addresses come with Shebang services. Agree to them and connect your shebang account to use them here.'),
-          h('a', { class: 'btn btn-small', href: '#/settings/services' }, inst?.services?.agreed ? 'Connect your account' : 'Set up Shebang services'),
-        ),
-      );
-      return;
-    }
-    if (st.access === 'public') {
-      tier.replaceChildren(h('span', { class: 'tag tag-beta' }, 'Beta'));
-      swap(
-        body,
-        h(
-          'div',
-          { class: 'ov-empty' },
-          h('p', { class: 'muted' }, 'Shebang services are in beta. Enter the access code you were given to use MQTT, TURN, the tubs mesh and tubs.dev addresses.'),
-          h('a', { class: 'btn btn-small', href: '#/settings/services' }, 'Enter your access code'),
+          h('p', { class: 'muted' }, 'Sign-in for your apps with a shebang account, through the Shebang Identity Service (SbIS). More to come.'),
+          h('a', { class: 'btn btn-small', href: '#/settings/services' }, !inst?.services?.agreed ? 'Set up Shebang services' : !st?.connected ? 'Connect your account' : 'Shebang services settings'),
         ),
       );
       return;
@@ -4244,7 +4233,7 @@ function webOverview() {
   api('GET', '/v1/tunnel')
     .then((/** @type {Tunnel} */ t) => {
       const list = t.tunnels ?? (t.domain ? [/** @type {TunnelOne} */ ({ domain: t.domain, via: t.via ?? 'token', tunnelName: t.tunnelName ?? '', status: t.status, connections: t.connections })] : []);
-      if (!t.enabled || !list.length) return swap(body, h('p', { class: 'muted small' }, 'Your tubs answer on your network only. ', h('a', { href: '#/settings/public' }, 'Connect a domain or tubs.dev'), ' to give them web addresses.'));
+      if (!t.enabled || !list.length) return swap(body, h('p', { class: 'muted small' }, 'Your tubs answer on your network only. ', h('a', { href: '#/settings/public' }, 'Connect a domain'), ' to give them web addresses.'));
       swap(
         body,
         h(
@@ -4266,12 +4255,13 @@ function webOverview() {
 /** The mesh at a glance: on or off, machines, and joining progress. */
 function meshOverview() {
   const body = h('div', {}, skelRows(2));
-  const el = h('section', { class: 'panel ov-mesh' }, h('div', { class: 'ov-head' }, h('h2', {}, icon('route', 18), 'Mesh'), h('a', { class: 'ov-more', href: '#/settings/services' }, 'Settings', icon('chevron', 14))), body);
+  const el = h('section', { class: 'panel ov-mesh' }, h('div', { class: 'ov-head' }, h('h2', {}, icon('route', 18), 'Mesh'), h('a', { class: 'ov-more', href: '#/settings/mesh' }, 'Settings', icon('chevron', 14))), body);
   const draw = async () => {
     /** @type {Instance} */
-    const inst = await api('GET', '/v1/instance');
+    /** @type {[Instance, MeshHeadView | null, ShebangServicesStatus | null]} */
+    const [inst, hv, st] = await Promise.all([api('GET', '/v1/instance'), api('GET', '/v1/mesh/head').catch(() => null), api('GET', '/v1/services').catch(() => null)]);
     const mesh = inst.mesh;
-    if (!inst.services?.agreed) return swap(body, h('p', { class: 'muted small' }, 'A private network across your tubs and machines. ', MESH_NEEDS));
+    if ((hv?.choice.kind ?? 'shebang') === 'shebang' && !inServicesBeta(inst, st)) return swap(body, h('p', { class: 'muted small' }, 'A private network across your tubs and machines. ', MESH_PICK));
     /** @type {{ limit: number, nodes: { online: boolean, tub?: string }[] } | null} */
     const m = await api('GET', '/v1/mesh').catch(() => null);
     const sync = mesh?.sync;
@@ -4898,9 +4888,11 @@ async function showOverview() {
 function dashColumn() {
   const now = h('ul', { class: 'dash-now' });
   const latest = h('div', { class: 'list dash-latest' }, skelRows(4));
+  const traffic = dashTraffic();
   const el = h(
     'aside',
-    { class: 'dash-col', 'aria-label': 'Deploys and changes' },
+    { class: 'dash-col', 'aria-label': 'Traffic, deploys and changes' },
+    traffic.el,
     h('section', { class: 'panel' }, h('div', { class: 'ov-head' }, h('h2', {}, icon('rocket', 18), 'Deploys and changes'), h('button', { class: 'ov-more', type: 'button', onclick: () => openReceipts() }, 'All', icon('chevron', 14))), now, latest),
   );
   let drawn = '';
@@ -4908,6 +4900,7 @@ function dashColumn() {
     el,
     /** @param {Tub[]} tubs */
     draw(tubs) {
+      traffic.update();
       const busy = tubs.filter((t) => t.activity);
       const key = JSON.stringify([busy.map((t) => [t.name, t.activity]), receipts.slice(0, 8).map((r) => [r.id, ago(r.at)])]);
       if (key === drawn) return;
@@ -4917,6 +4910,72 @@ function dashColumn() {
       renew(latest, ...(receipts.length ? receipts.slice(0, 8).map(receiptRow) : [h('p', { class: 'muted small' }, 'Nothing yet. Every deploy and change shows up here, yours and your agents\'.')]));
     },
   };
+}
+
+/**
+ * The dashboard's traffic card: every request through tubd's Caddy in the
+ * last 24 hours, by hour, and the busiest tubs. Hidden while traffic
+ * analytics is off. Read again once a minute at most.
+ */
+function dashTraffic() {
+  const el = h('section', { class: 'panel dash-traffic', hidden: true });
+  let at = 0;
+  const update = async () => {
+    if (Date.now() - at < 60_000) return;
+    at = Date.now();
+    /** @type {{ traffic: boolean, series: { t: string, requests: number, errors: number }[], tubs: { tub: string, requests: number, visitors: number, bytesOut: number, s5xx: number, bots: number }[] }} */
+    let f;
+    try {
+      f = await api('GET', '/v1/analytics/traffic');
+    } catch {
+      el.hidden = true;
+      return;
+    }
+    el.hidden = !f?.traffic;
+    if (!f?.traffic) return;
+    const total = f.tubs.reduce((n, t) => n + t.requests, 0);
+    const visitors = f.tubs.reduce((n, t) => n + t.visitors, 0);
+    const errors = f.tubs.reduce((n, t) => n + t.s5xx, 0);
+    const top = Math.max(1, ...f.series.map((p) => p.requests));
+    const W = f.series.length * 6;
+    const spark = svgEl('svg', { viewBox: `0 0 ${W} 40`, preserveAspectRatio: 'none', class: 'dash-spark', 'aria-hidden': 'true' });
+    f.series.forEach((p, i) => {
+      const hgt = (p.requests / top) * 38;
+      // The failed part of the hour's requests, on top of the rest: never less than a sliver, so one failure shows.
+      const ehgt = p.errors ? Math.max(1.5, (p.errors / top) * 38) : 0;
+      const g = svgEl('g');
+      const tip = svgEl('title');
+      tip.textContent = `${new Date(p.t).toLocaleTimeString(undefined, { hour: 'numeric' })}: ${anInt(p.requests)} requests${p.errors ? `, ${anInt(p.errors)} failed` : ''}`;
+      g.append(
+        tip,
+        svgEl('rect', { x: String(i * 6 + 0.5), y: String(40 - hgt), width: '5', height: String(Math.max(hgt, p.requests ? 1 : 0)), class: 'dash-spark-bar' }),
+        ...(ehgt ? [svgEl('rect', { x: String(i * 6 + 0.5), y: String(40 - hgt), width: '5', height: String(Math.min(ehgt, Math.max(hgt, 1))), class: 'dash-spark-err' })] : []),
+      );
+      spark.append(g);
+    });
+    renew(
+      el,
+      h('div', { class: 'ov-head' }, h('h2', {}, icon('route', 18), 'Traffic'), h('span', { class: 'muted small' }, 'Last 24 hours')),
+      h(
+        'div',
+        { class: 'dash-traffic-figs' },
+        h('div', {}, h('b', {}, anShort(total)), h('span', { class: 'muted small' }, total === 1 ? 'request' : 'requests')),
+        h('div', {}, h('b', {}, anShort(visitors)), h('span', { class: 'muted small' }, visitors === 1 ? 'visitor' : 'visitors')),
+        h('div', { dataset: { tone: errors ? 'warn' : '' } }, h('b', {}, anShort(errors)), h('span', { class: 'muted small' }, 'server errors')),
+      ),
+      spark,
+      f.tubs.length
+        ? h(
+            'ul',
+            { class: 'dash-traffic-tubs' },
+            ...f.tubs.slice(0, 5).map((t) =>
+              h('li', {}, h('a', { href: `#/tub/${encodeURIComponent(t.tub)}/analytics` }, t.tub), h('span', { class: 'muted small' }, `${anShort(t.visitors)} visitor${t.visitors === 1 ? '' : 's'}`), h('b', {}, anShort(t.requests))),
+            ),
+          )
+        : h('p', { class: 'muted small' }, 'No requests have reached your tubs’ web addresses today.'),
+    );
+  };
+  return { el, update: () => void update() };
 }
 
 // ---- Core containers ------------------------------------------------------------
@@ -5419,9 +5478,20 @@ function anChange(now, before) {
  * @param {AnalyticsReport} r
  */
 function anChart(r) {
-  const series = r.series;
+  return anColumns(r.range, r.series.map((s) => ({ t: s.t, back: s.pageviews, front: s.visitors })), { back: 'Pageviews', front: 'Visitors' });
+}
+
+/**
+ * Two figures over the range, a column for each hour or day: the larger one
+ * (pageviews, requests) behind, the smaller (visitors, errors) in front.
+ * @param {string} range @param {{ t: string, back: number, front: number }[]} points
+ * @param {{ back: string, front: string, tone?: 'warn' }} names
+ */
+function anColumns(range, points, names) {
+  const series = points.map((p) => ({ t: p.t, pageviews: p.back, visitors: p.front }));
+  const lower = (/** @type {string} */ w) => w.toLowerCase();
   const top = Math.max(1, ...series.map((s) => s.pageviews));
-  const hourly = r.range === '24h';
+  const hourly = range === '24h';
   const label = (/** @type {string} */ t) => {
     const d = new Date(t);
     return hourly ? d.toLocaleTimeString(undefined, { hour: 'numeric' }) : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
@@ -5432,7 +5502,7 @@ function anChart(r) {
   series.forEach((s, i) => {
     const g = svgEl('g', { class: 'an-col' });
     const tip = svgEl('title');
-    tip.textContent = `${hourly ? new Date(s.t).toLocaleString(undefined, { weekday: 'short', hour: 'numeric' }) : new Date(s.t).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}: ${anInt(s.visitors)} visitors, ${anInt(s.pageviews)} pageviews`;
+    tip.textContent = `${hourly ? new Date(s.t).toLocaleString(undefined, { weekday: 'short', hour: 'numeric' }) : new Date(s.t).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}: ${anInt(s.visitors)} ${lower(names.front)}, ${anInt(s.pageviews)} ${lower(names.back)}`;
     const vh = (s.pageviews / top) * 100;
     const uh = (s.visitors / top) * 100;
     g.append(
@@ -5446,11 +5516,12 @@ function anChart(r) {
   const mid = series[Math.floor(series.length / 2)];
   const first = series[0];
   const last = series.at(-1);
-  const busiest = series.reduce((a, b) => (b.visitors > a.visitors ? b : a), series[0] ?? { t: '', visitors: 0, pageviews: 0 });
+  const busiest = series.reduce((a, b) => (b.pageviews > a.pageviews ? b : a), series[0] ?? { t: '', visitors: 0, pageviews: 0 });
+  const sum = (/** @type {'visitors' | 'pageviews'} */ k) => series.reduce((n, s) => n + s[k], 0);
   return h(
     'figure',
-    { class: 'an-chart', role: 'img', 'aria-label': `Visitors and pageviews over ${AN_RANGES.find(([k]) => k === r.range)?.[1] ?? r.range}: ${anInt(r.totals.visitors)} visitors, ${anInt(r.totals.pageviews)} pageviews; the busiest ${hourly ? 'hour' : 'day'} had ${anInt(busiest.visitors)} visitors.` },
-    h('div', { class: 'an-chart-key' }, h('span', { class: 'an-key an-key-visitors' }, 'Visitors'), h('span', { class: 'an-key an-key-views' }, 'Pageviews'), h('span', { class: 'an-chart-top' }, `${anShort(top)} at most`)),
+    { class: 'an-chart', dataset: { tone: names.tone ?? '' }, role: 'img', 'aria-label': `${names.front} and ${lower(names.back)} over ${AN_RANGES.find(([k]) => k === range)?.[1] ?? range}: ${anInt(sum('pageviews'))} ${lower(names.back)}, ${anInt(sum('visitors'))} ${lower(names.front)}; the busiest ${hourly ? 'hour' : 'day'} had ${anInt(busiest.pageviews)} ${lower(names.back)}.` },
+    h('div', { class: 'an-chart-key' }, h('span', { class: 'an-key an-key-visitors' }, names.front), h('span', { class: 'an-key an-key-views' }, names.back), h('span', { class: 'an-chart-top' }, `${anShort(top)} at most`)),
     h('div', { class: 'an-chart-box' }, svg),
     h('div', { class: 'an-chart-axis' }, h('span', {}, first ? label(first.t) : ''), h('span', {}, mid ? label(mid.t) : ''), h('span', {}, last ? (hourly ? 'Now' : 'Today') : '')),
   );
@@ -5473,6 +5544,44 @@ function anBars(ic, title, rows, empty) {
           ...rows.map((r) => h('li', { style: `--frac: ${(r.value / most).toFixed(3)}`, title: r.title }, h('span', { class: 'an-bar-label' }, r.label), r.sub ? h('span', { class: 'an-bar-sub' }, r.sub) : null, h('b', {}, anInt(r.value)))),
         )
       : h('p', { class: 'muted small' }, empty),
+  );
+}
+
+/** A response time: ms under a second, else seconds. @param {number | null} n */
+const anMs = (n) => (n == null ? '—' : n < 1000 ? `${anInt(Math.round(n))} ms` : `${(n / 1000).toFixed(1)} s`);
+
+/**
+ * What only the requests show, on any tub: how many, the data they moved,
+ * failures, response times, paths, status codes, bots and AI agents.
+ * @param {string} range @param {TrafficReport} tr
+ */
+function anTraffic(range, tr) {
+  const t = tr.totals;
+  const words = AN_RANGES.find(([k]) => k === range)?.[1] ?? range;
+  if (!t.requests) {
+    return h('section', { class: 'an-traffic' }, h('h3', { class: 'an-traffic-head' }, icon('route', 16), 'Requests'), h('p', { class: 'muted small' }, `No requests reached it through tubd’s Caddy in the last ${words}.`));
+  }
+  const err = t.errorRate ?? 0;
+  return h(
+    'section',
+    { class: 'an-traffic' },
+    h('h3', { class: 'an-traffic-head' }, icon('route', 16), 'Requests', h('span', { class: 'muted small' }, 'Everything tubd’s Caddy passed to it: pages, files, API calls and bots')),
+    h(
+      'div',
+      { class: 'an-figures' },
+      h('div', { class: 'an-fig' }, h('span', { class: 'an-fig-label' }, 'Requests'), h('b', {}, anShort(t.requests)), anChange(t.requests, tr.previous.requests) ?? h('span', { class: 'an-fig-sub' }, `${anInt(t.bots)} from bots`)),
+      h('div', { class: 'an-fig' }, h('span', { class: 'an-fig-label' }, 'Data sent'), h('b', {}, bytes(t.bytesOut)), h('span', { class: 'an-fig-sub' }, `${bytes(t.bytesIn)} received`)),
+      h('div', { class: 'an-fig', dataset: { tone: err >= 1 ? 'warn' : '' } }, h('span', { class: 'an-fig-label' }, 'Server errors'), h('b', {}, `${err.toLocaleString(undefined, { maximumFractionDigits: 1 })}%`), h('span', { class: 'an-fig-sub' }, `${anInt(t.s5xx)} failed, ${anInt(t.s4xx)} not found or refused`)),
+      h('div', { class: 'an-fig' }, h('span', { class: 'an-fig-label' }, 'Response time'), h('b', {}, anMs(t.p50)), h('span', { class: 'an-fig-sub' }, `${anMs(t.p95)} for the slowest 5%, ${anMs(t.p99)} for 1%`)),
+    ),
+    anColumns(range, tr.series.map((p) => ({ t: p.t, back: p.requests, front: p.errors })), { back: 'Requests', front: 'Server errors', tone: 'warn' }),
+    h(
+      'div',
+      { class: 'an-grid' },
+      h('div', { class: 'an-wide' }, anBars('file', 'Busiest paths', tr.paths.map((p) => ({ label: h('code', {}, p.path), value: p.requests, sub: `${anMs(p.avgMs)} on average${p.errors ? `, ${anInt(p.errors)} failed` : ''}`, title: `${p.path}: ${anInt(p.requests)} requests, ${bytes(p.bytesOut)} sent` })), 'No requests in this range.')),
+      anBars('alert', 'Status codes', tr.statuses.map((x) => ({ label: h('code', {}, x.status), value: x.requests })), 'No requests in this range.'),
+      anBars('bot', 'Bots and AI agents', tr.bots.map((b) => ({ label: h('span', {}, b.name, b.ai ? h('span', { class: 'an-ai' }, 'AI') : null), value: b.requests })), 'No bots came by.'),
+    ),
   );
 }
 
@@ -5533,27 +5642,30 @@ function analyticsPanel(name) {
 
   /** @param {AnalyticsReport} r */
   const draw = (r) => {
-    const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !r.off, disabled: r.mode === 'off', 'aria-label': `Count visits to ${name}` }));
+    const nothing = r.mode === 'off' && !r.trafficOn;
+    const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !r.off, disabled: nothing, 'aria-label': `Count visits to ${name}` }));
     sw.addEventListener('change', () => {
       sw.disabled = true;
       void setOff(!sw.checked);
     });
-    const who = r.mode === 'local' ? 'Counted on this machine' : r.mode === 'shebang' ? 'Counted by shebang' : 'Off for this instance';
+    const tagWho = r.mode === 'local' ? 'The tag counted on this machine' : r.mode === 'shebang' ? 'The tag counted by shebang' : '';
+    const who = nothing ? 'Off for this instance' : [tagWho, r.trafficOn ? (tagWho ? 'every request by tubd’s Caddy' : 'Every request counted by tubd’s Caddy') : ''].filter(Boolean).join(', ');
     const head = h(
       'div',
       { class: 'an-head' },
       h('label', { class: 'an-switch' }, sw, h('span', {}, h('strong', {}, 'Count visits'), h('span', { class: 'muted small' }, who, ' · ', h('a', { href: '#/settings/analytics' }, 'Change')))),
-      r.source ? rangeSeg : null,
+      r.source || r.traffic ? rangeSeg : null,
     );
 
-    if (r.mode === 'off') {
+    if (nothing) {
       f.status('Off', 'off');
-      return swap(body, head, h('div', { class: 'an-empty' }, disc('off', 'chart', 'big'), h('div', {}, h('strong', {}, 'Analytics are off for this instance'), h('p', { class: 'muted' }, 'Turn them on in ', h('a', { href: '#/settings/analytics' }, 'Settings › Analytics'), ' to count who visits your tubs, on this machine or by shebang.'))));
+      return swap(body, head, h('div', { class: 'an-empty' }, disc('off', 'chart', 'big'), h('div', {}, h('strong', {}, 'Analytics are off for this instance'), h('p', { class: 'muted' }, 'Turn them on in ', h('a', { href: '#/settings/analytics' }, 'Settings › Analytics'), ' to count who visits your tubs: every request through tubd’s Caddy, and pageviews from the tag.'))));
     }
     if (r.off) {
       f.status('Off for this tub', 'off');
       return swap(body, head, h('div', { class: 'an-empty' }, disc('off', 'chart', 'big'), h('div', {}, h('strong', {}, `Visits to ${name} aren’t counted`), h('p', { class: 'muted' }, r.mode === 'shebang' ? 'What shebang collected for it was deleted when it was turned off. Turn it back on to start again.' : 'What was counted before stays until the tub is deleted. Turn it back on to carry on.'))));
     }
+    if (r.basis === 'traffic' && r.traffic) return drawTraffic(r, r.traffic, head);
     if (!r.source) {
       f.status('Waiting', 'warn');
       return swap(body, head, h('div', { class: 'an-empty' }, disc('warn', 'alert', 'big'), h('div', {}, h('strong', {}, 'Nothing to show yet'), h('p', { class: 'muted' }, r.unavailable ? `Analytics by shebang can’t run: ${r.unavailable}.` : 'Its analytics can’t be read now.', ' ', r.mode === 'shebang' ? h('a', { href: '#/settings/analytics' }, 'Choose who counts') : null))));
@@ -5620,7 +5732,64 @@ function analyticsPanel(name) {
         anBars('cpu', 'Systems', r.systems.map((x) => ({ label: x.name, value: x.visitors })), 'No systems yet.'),
         h('div', { class: 'an-wide' }, events),
       ),
-      h('details', { class: 'an-howto' }, h('summary', {}, icon('info', 15), 'How pages are counted'), anTagHelp(), h('p', { class: 'muted small' }, 'Visitors stay anonymous: no cookies, and nothing is kept on their device. Someone counts as live while a page of theirs is open, for up to five minutes after it last checked in.')),
+      r.traffic ? anTraffic(r.range, r.traffic) : null,
+      h('details', { class: 'an-howto' }, h('summary', {}, icon('info', 15), 'How pages are counted'), anTagHelp(), h('p', { class: 'muted small' }, 'Visitors stay anonymous: no cookies, and nothing is kept on their device. Someone counts as live while a page of theirs is open, for up to five minutes after it last checked in.'), r.traffic ? h('p', { class: 'muted small' }, 'Requests are counted from tubd’s Caddy, which every tunnel and tubs.dev address goes through: what the tag can’t see, such as files, API calls, failures and bots.') : null),
+    );
+  };
+
+  /**
+   * A tub whose pages don't carry the tag: its visitors, pages and where
+   * they come from, all from the requests tubd's Caddy passed to it.
+   * @param {AnalyticsReport} r @param {TrafficReport} tr @param {Node} head
+   */
+  const drawTraffic = (r, tr, head) => {
+    const t = tr.totals;
+    const words = AN_RANGES.find(([k]) => k === r.range)?.[1] ?? r.range;
+    const live = tr.live.visitors;
+    f.status(live ? `${anInt(live)} on it now` : `${anShort(t.visitors)} visitors in ${words}`, live || t.visitors ? 'ok' : 'off');
+    const figures = h(
+      'div',
+      { class: 'an-figures' },
+      h('div', { class: 'an-fig an-live', dataset: { on: live ? 'yes' : '' } }, h('span', { class: 'an-fig-label' }, h('span', { class: 'an-pulse' }), 'Live now'), h('b', {}, anInt(live)), h('span', { class: 'an-fig-sub' }, `${anInt(tr.live.requests)} request${tr.live.requests === 1 ? '' : 's'} in 5 minutes`)),
+      h('div', { class: 'an-fig' }, h('span', { class: 'an-fig-label' }, 'Unique visitors'), h('b', {}, anShort(t.visitors)), anChange(t.visitors, tr.previous.visitors) ?? h('span', { class: 'an-fig-sub' }, ' ')),
+      h('div', { class: 'an-fig' }, h('span', { class: 'an-fig-label' }, 'Pages served'), h('b', {}, anShort(t.views)), anChange(t.views, tr.previous.views) ?? h('span', { class: 'an-fig-sub' }, ' ')),
+      h('div', { class: 'an-fig' }, h('span', { class: 'an-fig-label' }, 'Requests'), h('b', {}, anShort(t.requests)), anChange(t.requests, tr.previous.requests) ?? h('span', { class: 'an-fig-sub' }, `${bytes(t.bytesOut)} sent`)),
+    );
+    const how = h(
+      'details',
+      { class: 'an-howto' },
+      h('summary', {}, icon('info', 15), 'How visits are counted'),
+      h('p', { class: 'muted small' }, 'From the requests tubd’s Caddy passed to it, so nothing has to change in the app. A visitor is a browser seen that day, kept anonymous: no addresses are stored. Countries come from Cloudflare, so only its tunnels’ addresses have them.'),
+      h('p', { class: 'muted small' }, 'For pageviews counted in the browser, and events the app counts itself, its pages can carry the tag instead:'),
+      anTagHelp(),
+    );
+    if (!t.requests) {
+      return swap(
+        body,
+        head,
+        figures,
+        h('div', { class: 'an-empty an-empty-tag' }, disc('off', 'chart', 'big'), h('div', {}, h('strong', {}, `No visits counted in the last ${words}`), r.hostnames.length ? h('p', { class: 'muted' }, 'Requests to ', ...r.hostnames.flatMap((x, i) => [i ? ', ' : '', out(`https://${x}`, {}, x)]), ' are counted here.') : h('p', { class: 'muted' }, `${name} has no web address yet, and only requests to one are counted.`))),
+        how,
+      );
+    }
+    const kinds = tr.devices.map((d) => ({ label: `${d.name[0]?.toUpperCase() ?? ''}${d.name.slice(1)}`, value: d.visitors }));
+    swap(
+      body,
+      head,
+      r.unavailable ? h('p', { class: 'muted small relay-note' }, icon('alert', 14), `The tag’s figures can’t be read: ${r.unavailable}. These come from the requests.`) : null,
+      figures,
+      anColumns(r.range, tr.series.map((p) => ({ t: p.t, back: p.views, front: p.visitors })), { back: 'Pages served', front: 'Visitors' }),
+      h(
+        'div',
+        { class: 'an-grid' },
+        h('div', { class: 'an-wide' }, anBars('file', 'Most popular pages', tr.pages.map((p) => ({ label: h('code', {}, p.path), value: p.pageviews })), 'No pages served to people in this range: its requests are files, API calls or bots.')),
+        anBars('route', 'Where they come from', tr.referrers.map((x) => ({ label: x.source === 'Direct' ? 'Direct or unknown' : x.source, value: x.visitors })), 'Nobody followed a link here.'),
+        anBars('globe', 'Countries', tr.countries.map((x) => ({ label: h('span', {}, flag(x.country) ? h('span', { class: 'an-flag', 'aria-hidden': 'true' }, flag(x.country)) : null, countryName(x.country)), value: x.visitors })), 'No countries yet.'),
+        anBars('layers', 'Devices', kinds, 'No devices yet.'),
+        anBars('compass', 'Browsers', tr.browsers.map((x) => ({ label: x.name, value: x.visitors })), 'No browsers yet.'),
+      ),
+      anTraffic(r.range, tr),
+      how,
     );
   };
 
@@ -7364,11 +7533,346 @@ function deployLogDialog(name, id) {
  * Every machine on the owner's tubs mesh, for Settings: which tub each of
  * this instance's is, whether it is online, and a way to take one off.
  */
-/** What the mesh needs before it can be used, in one place. */
-const MESH_NEEDS = 'Part of Shebang services: agree to them and connect your shebang account first.';
+/** Where the tubs' mesh lives: [kind, icon, label, what it means]. */
+const MESH_HEADS = /** @type {const} */ ([
+  ['shebang', 'zap', 'Shebang’s hub', 'Shebang runs the head, so there is nothing to set up here. It needs Shebang services and your shebang account.'],
+  ['own', 'server', 'This instance', 'This instance is the head. Machines and other tubs instances join it with a code, and nothing goes through Shebang.'],
+  ['join', 'route', 'Another head', 'Your tubs join a head someone else runs, such as another tubs instance, with its address and a join code from it.'],
+]);
 
 /**
- * Settings > Shebang services > tubs mesh: the switch that puts every tub on
+ * @typedef {{ kind: 'shebang', via: 'hub' | 'tubs mesh' } | { kind: 'own', host: string, port: number, publicUrl: string } | { kind: 'join', server: string }} MeshHeadChoice
+ * @typedef {{ choice: MeshHeadChoice, own: { on: boolean, ready: boolean, settings?: { endpoint: string, port: number, publicUrl: string }, agent?: string, machines: number, available: boolean, error?: string }, defaults: { port: number, publicUrl?: string } }} MeshHeadView
+ * @typedef {{ id: string, name?: string, network: string, usesLeft: number, expiresAt: string }} MeshCode
+ * @typedef {{ name: string, subnet?: string, isolated: boolean, machines: number }} MeshNetwork
+ * @typedef {{ id: string, from: string, to: string, ports: string[], description?: string }} MeshRule
+ */
+
+/**
+ * Settings > Mesh: where the tubs' private network lives (shebang's hub, this
+ * instance, or another head), the switch that puts every tub on it, and on
+ * this instance's own head its join codes, networks and rules.
+ * @param {boolean} [open]
+ */
+function meshCard(open) {
+  const f = fold('route', 'Mesh', open);
+  const headEl = h('div', { class: 'mesh-head' }, skelRows(2));
+  const machinesEl = h('div');
+  const ownEl = h('div', { class: 'mesh-own' });
+  f.body.append(headEl, h('hr', { class: 'group-rule' }), h('h3', { class: 'group-head' }, h('img', { src: '/brands/mesh.svg', alt: '', width: 18, height: 18 }), 'Your tubs on the mesh'), machinesEl, ownEl);
+  const load = async () => {
+    /** @type {MeshHeadView} */
+    let v;
+    /** @type {Instance} */
+    let inst;
+    /** @type {ShebangServicesStatus | null} */
+    let st;
+    try {
+      [v, inst, st] = await Promise.all([api('GET', '/v1/mesh/head'), api('GET', '/v1/instance'), api('GET', '/v1/services').catch(() => null)]);
+    } catch (err) {
+      f.status('Could not check', 'bad');
+      return void swap(headEl, errorBox(err));
+    }
+    const c = v.choice;
+    const n = v.own.machines;
+    // Shebang's hub is a beta service: outside the beta it is not offered, and not counted as chosen.
+    const beta = inServicesBeta(inst, st);
+    f.status(
+      c.kind === 'own' ? (v.own.ready ? `This instance · ${n} machine${n === 1 ? '' : 's'}` : 'This instance · starting') : c.kind === 'join' ? `Joined ${bare(c.server)}` : beta ? 'Shebang’s hub' : 'Not set up',
+      c.kind === 'own' && !v.own.ready ? 'warn' : inst.mesh?.on ? 'ok' : 'off',
+    );
+    swap(headEl, ...meshHeadChooser(v, inst, load, beta));
+    machinesEl.replaceChildren(meshMachines());
+    ownEl.replaceChildren(...(c.kind === 'own' && v.own.on ? [h('hr', { class: 'group-rule' }), ownMeshHead(v)] : []));
+  };
+  void load();
+  return f.el;
+}
+
+/**
+ * The choice of head, with what each needs. Nothing changes until it is saved.
+ * Shebang's hub is offered only to an account in the Shebang services beta;
+ * outside it, this instance is the first choice.
+ * @param {MeshHeadView} v @param {Instance} inst @param {() => Promise<void>} reload @param {boolean} beta
+ */
+function meshHeadChooser(v, inst, reload, beta) {
+  const c = v.choice;
+  const heads = MESH_HEADS.filter(([k]) => beta || k !== 'shebang');
+  /** @type {MeshHeadChoice['kind']} */
+  let pick = heads.some(([k]) => k === c.kind) ? c.kind : 'own';
+  const words = h('p', { class: 'muted an-mode-words' });
+  const fields = h('div', { class: 'mesh-head-fields' });
+  const error = h('div');
+  const input = (/** @type {Record<string, unknown>} */ props) => /** @type {HTMLInputElement} */ (h('input', { autocomplete: 'off', spellcheck: false, ...props }));
+  const hostIn = input({ type: 'text', value: c.kind === 'own' ? c.host : inst.hostAddress === 'localhost' ? '' : inst.hostAddress, placeholder: 'mesh.example.com or 203.0.113.7', required: true });
+  const portIn = input({ type: 'number', min: 1, max: 65535, value: String(c.kind === 'own' ? c.port : v.defaults.port), required: true });
+  const urlIn = input({ type: 'url', value: c.kind === 'own' ? c.publicUrl : v.defaults.publicUrl ?? '', placeholder: 'https://tub.example.com', required: true });
+  const serverIn = input({ type: 'url', value: c.kind === 'join' ? c.server : '', placeholder: 'https://tub.example.com', required: true });
+  const codeIn = input({ type: 'text', placeholder: 'XXXX-XXXX-XXXX', required: true });
+  const save = h('button', { class: 'btn btn-primary', type: 'submit' });
+  const field = (/** @type {string} */ label, /** @type {HTMLElement} */ el, /** @type {string} */ hint) => h('label', { class: 'field' }, h('span', {}, label), el, h('span', { class: 'hint' }, hint));
+  const draw = () => {
+    const same = pick === c.kind;
+    words.textContent = (MESH_HEADS.find(([k]) => k === pick) ?? MESH_HEADS[0])[3];
+    error.replaceChildren();
+    if (pick === 'shebang') {
+      save.textContent = 'Use shebang’s hub';
+      return void fields.replaceChildren(same ? h('p', { class: 'muted small' }, 'Your tubs use it now.') : h('div', { class: 'actions' }, save));
+    }
+    if (pick === 'own') {
+      if (!v.own.available) return void fields.replaceChildren(h('p', { class: 'muted small relay-note' }, icon('lock', 14), `Not on this instance: ${v.own.error ?? 'not available here'}.`));
+      save.textContent = same ? 'Save' : 'Make this instance the head';
+      return void fields.replaceChildren(
+        field('Address machines reach it at', hostIn, 'This machine’s public address, or a name that points to it. Tubs on this machine reach the head without it.'),
+        field('UDP port', portIn, 'WireGuard comes in on this port. Machines outside your network need it forwarded to this machine on your router.'),
+        field('Dashboard address', urlIn, 'Where machines download the client and join: this dashboard’s web address.'),
+        h('div', { class: 'actions' }, save),
+      );
+    }
+    save.textContent = same ? 'Join again' : 'Join this head';
+    fields.replaceChildren(
+      field('Head address', serverIn, 'The dashboard address of the instance that runs the head.'),
+      field('Join code', codeIn, same ? 'A new code from that head.' : 'Ask its owner for a code with a use for each of your tubs.'),
+      h('div', { class: 'actions' }, save),
+    );
+  };
+  const submit = async () => {
+    error.replaceChildren();
+    const body = pick === 'own' ? { kind: 'own', host: hostIn.value.trim(), port: Number(portIn.value), publicUrl: urlIn.value.trim() } : pick === 'join' ? { kind: 'join', server: serverIn.value.trim(), code: codeIn.value.trim() } : { kind: 'shebang' };
+    save.disabled = true;
+    save.setAttribute('aria-busy', 'true');
+    try {
+      await api('PUT', '/v1/mesh/head', body);
+      toast(pick === 'own' ? 'This instance is the mesh head' : pick === 'join' ? 'Joined the head' : 'Your tubs use shebang’s hub');
+      await reload();
+    } catch (err) {
+      error.replaceChildren(errorBox(err));
+      save.disabled = false;
+      save.removeAttribute('aria-busy');
+    }
+  };
+  // Leaving this instance's head cuts off whatever joined it with a code: say so first.
+  const go = () =>
+    c.kind === 'own' && pick !== 'own'
+      ? dialog((close) => [
+          dlgTitle('server', 'Stop this instance’s head', 'warn'),
+          h('p', { class: 'lead' }, 'Your tubs move to the new head, then this one stops. Machines and other instances that joined it with a code lose the mesh until they join somewhere else.'),
+          h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), h('button', { class: 'btn btn-primary', type: 'button', onclick: () => (close(), void submit()) }, 'Move the tubs')),
+        ])
+      : void submit();
+  const seg = h(
+    'div',
+    { class: 'seg mesh-heads', role: 'radiogroup', 'aria-label': 'Where the mesh lives' },
+    ...heads.map(([k, ic, label]) =>
+      h('label', { class: 'seg-opt' }, h('input', { type: 'radio', name: 'mesh-head', value: k, checked: k === pick, onchange: () => ((pick = k), draw()) }), icon(ic, 15), h('span', {}, label)),
+    ),
+  );
+  draw();
+  return [
+    h('h3', { class: 'group-head' }, 'Where your mesh lives'),
+    seg,
+    words,
+    h('form', { class: 'mesh-head-form', onsubmit: (/** @type {SubmitEvent} */ e) => (e.preventDefault(), go()) }, fields, error),
+  ];
+}
+
+/**
+ * This instance's own head: where it answers, its join codes, its networks and
+ * the rules between them.
+ * @param {MeshHeadView} v
+ */
+function ownMeshHead(v) {
+  const el = h('div', { class: 'mesh-own-body' }, skelRows(3));
+  const draw = async () => {
+    /** @type {{ codes: MeshCode[] }} */
+    let codes;
+    /** @type {{ networks: MeshNetwork[], rules: MeshRule[], nodes: { id: string, name: string, kind: string }[] }} */
+    let hub;
+    try {
+      [codes, hub] = await Promise.all([api('GET', '/v1/mesh/head/codes'), api('GET', '/v1/mesh/head/hub')]);
+    } catch (err) {
+      return void swap(el, errorBox(err));
+    }
+    const s = v.own.settings;
+    swap(
+      el,
+      h('h3', { class: 'group-head' }, icon('server', 17), 'This instance’s head'),
+      h(
+        'dl',
+        { class: 'kv' },
+        h('dt', {}, 'Machines connect to'),
+        h('dd', {}, h('code', {}, s?.endpoint ?? ''), h('span', { class: 'muted' }, ' (UDP)')),
+        h('dt', {}, 'They join at'),
+        h('dd', {}, h('code', {}, s?.publicUrl ?? '')),
+        h('dt', {}, 'Head'),
+        h('dd', {}, v.own.ready ? 'Running' : v.own.error ? h('span', { class: 'form-error' }, v.own.error) : 'Starting'),
+      ),
+      h('hr', { class: 'group-rule' }),
+      h('h3', { class: 'group-head' }, icon('key', 17), 'Join codes', btn('plus', 'Make a join code', { class: 'btn btn-small', onclick: () => meshCodeDialog(hub.networks, draw) })),
+      codes.codes.length
+        ? h(
+            'ul',
+            { class: 'mesh-list mesh-codes' },
+            ...codes.codes.map((x) =>
+              h(
+                'li',
+                { class: 'mesh-node' },
+                h('span', { class: 'mesh-name' }, h('strong', {}, x.name ?? 'Any machine'), h('span', { class: 'tag' }, x.network)),
+                h('span', { class: 'muted small' }, `${x.usesLeft} use${x.usesLeft === 1 ? '' : 's'} left · until ${new Date(x.expiresAt).toLocaleString()}`),
+                iconBtn('x', `Delete the code for ${x.name ?? 'any machine'}`, {
+                  class: 'btn-quiet btn-small',
+                  onclick: () => api('DELETE', `/v1/mesh/head/codes/${encodeURIComponent(x.id)}`).then(() => (toast('Code deleted'), draw()), () => undefined),
+                }),
+              ),
+            ),
+          )
+        : h('p', { class: 'muted small' }, 'No codes waiting. A code puts one machine (or several tubs instances) on a network of this head.'),
+      h('hr', { class: 'group-rule' }),
+      h('h3', { class: 'group-head' }, icon('layers', 17), 'Networks'),
+      h('p', { class: 'muted small' }, 'Machines on the same network reach each other, unless it is isolated. Between networks, only the rules below let traffic through.'),
+      meshNetworks(hub.networks, draw),
+      h('hr', { class: 'group-rule' }),
+      h('h3', { class: 'group-head' }, icon('shuffle', 17), 'Rules'),
+      meshRules(hub, draw),
+    );
+  };
+  void draw();
+  return el;
+}
+
+/** Make a join code, then show it once with the commands that use it. @param {MeshNetwork[]} networks @param {() => Promise<void>} done */
+function meshCodeDialog(networks, done) {
+  dialog((close) => {
+    const err = h('div');
+    const net = /** @type {HTMLSelectElement} */ (h('select', {}, ...networks.map((n) => h('option', { value: n.name, selected: n.name === 'default' }, n.name))));
+    const name = /** @type {HTMLInputElement} */ (h('input', { type: 'text', placeholder: 'laptop', autocomplete: 'off', spellcheck: false, pattern: '[a-z0-9\\-]{1,32}' }));
+    const uses = /** @type {HTMLInputElement} */ (h('input', { type: 'number', min: 1, max: 1000, value: '1' }));
+    const days = /** @type {HTMLSelectElement} */ (h('select', {}, ...[['60', 'An hour'], ['1440', 'A day'], ['10080', 'A week'], ['43200', '30 days']].map(([m, l]) => h('option', { value: m }, l))));
+    const body = h('div', { class: 'stack' });
+    const go = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Make the code');
+    const form = h(
+      'form',
+      {
+        onsubmit: async (/** @type {SubmitEvent} */ e) => {
+          e.preventDefault();
+          err.replaceChildren();
+          go.disabled = true;
+          try {
+            const n = Number(uses.value);
+            /** @type {{ code: string, commands: Record<string, string> }} */
+            const made = await api('POST', '/v1/mesh/head/codes', { network: net.value, ...(name.value.trim() && n === 1 ? { name: name.value.trim() } : {}), uses: n, ttlMinutes: Number(days.value) });
+            const cmd = (/** @type {string} */ label, /** @type {string} */ text) =>
+              h('div', { class: 'field' }, h('span', {}, label), h('code', { class: 'secret' }, text), h('div', { class: 'row' }, btn('copy', 'Copy', { class: 'btn btn-small', onclick: () => navigator.clipboard.writeText(text).then(() => toast('Copied'), () => toast('Copy is blocked here; select it and copy it', 'bad')) })));
+            form.replaceWith(
+              h(
+                'div',
+                { class: 'stack' },
+                h('p', { class: 'lead' }, 'Shown once. Anyone with it can join while it lasts.'),
+                cmd('Join code', made.code),
+                made.commands.unix ? cmd('On Linux or a Mac', made.commands.unix) : null,
+                made.commands.join ? cmd('With shebang-mesh installed', made.commands.join) : null,
+                h('div', { class: 'actions' }, btn('check', 'Done', { class: 'btn btn-primary', onclick: close })),
+              ),
+            );
+            void done();
+          } catch (e) {
+            err.replaceChildren(errorBox(e));
+            go.disabled = false;
+          }
+        },
+      },
+      h('label', { class: 'field' }, h('span', {}, 'Network'), net),
+      h('label', { class: 'field' }, h('span', {}, 'Machine name'), name, h('span', { class: 'hint' }, 'Optional, for a single use. Without it the machine is named after its hostname.')),
+      h('label', { class: 'field' }, h('span', {}, 'Uses'), uses, h('span', { class: 'hint' }, 'Another tubs instance joining needs a use for each of its tubs.')),
+      h('label', { class: 'field' }, h('span', {}, 'Lasts'), days),
+      err,
+      h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), go),
+    );
+    body.append(form);
+    return [dlgTitle('key', 'Make a join code'), body];
+  });
+}
+
+/** The head's networks, with a way to add one, isolate one or delete one. @param {MeshNetwork[]} networks @param {() => Promise<void>} redraw */
+function meshNetworks(networks, redraw) {
+  const err = h('div');
+  const name = /** @type {HTMLInputElement} */ (h('input', { type: 'text', placeholder: 'cameras', autocomplete: 'off', spellcheck: false, required: true, pattern: '[a-z0-9\\-]{1,32}', 'aria-label': 'New network name' }));
+  const put = (/** @type {string} */ n, /** @type {Record<string, unknown>} */ b) =>
+    api('PUT', `/v1/mesh/head/networks/${encodeURIComponent(n)}`, b).then(redraw, (e) => err.replaceChildren(errorBox(e)));
+  return h(
+    'div',
+    { class: 'mesh-nets' },
+    h(
+      'ul',
+      { class: 'mesh-list' },
+      ...networks.map((n) => {
+        const iso = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: n.isolated, 'aria-label': `Isolate ${n.name}` }));
+        iso.addEventListener('change', () => ((iso.disabled = true), void put(n.name, { isolated: iso.checked })));
+        return h(
+          'li',
+          { class: 'mesh-node' },
+          h('span', { class: 'mesh-name' }, h('strong', {}, n.name), h('span', { class: 'muted small mono' }, n.subnet ?? '')),
+          h('span', { class: 'muted small' }, `${n.machines} machine${n.machines === 1 ? '' : 's'}`),
+          h('label', { class: 'mesh-iso small' }, iso, 'Isolated'),
+          n.name === 'default' || n.name === 'tubs'
+            ? null
+            : iconBtn('trash', `Delete the network ${n.name}`, { class: 'btn-quiet btn-small', onclick: () => api('DELETE', `/v1/mesh/head/networks/${encodeURIComponent(n.name)}`).then(redraw, (e) => err.replaceChildren(errorBox(e))) }),
+        );
+      }),
+    ),
+    h('form', { class: 'row mesh-add', onsubmit: (/** @type {SubmitEvent} */ e) => (e.preventDefault(), void put(name.value.trim(), {})) }, name, h('button', { class: 'btn btn-small', type: 'submit' }, icon('plus', 15), 'Add a network')),
+    err,
+  );
+}
+
+/** The rules between networks and machines, with a way to add and delete one. @param {{ networks: MeshNetwork[], rules: MeshRule[], nodes: { id: string, name: string, kind: string }[] }} hub @param {() => Promise<void>} redraw */
+function meshRules(hub, redraw) {
+  const err = h('div');
+  const choices = [['*', 'Every machine'], ...hub.networks.map((n) => [n.name, `Network ${n.name}`]), ...hub.nodes.filter((n) => n.kind === 'device').map((n) => [`node:${n.name}`, n.name])];
+  const label = (/** @type {string} */ sel) => (choices.find(([v]) => v === sel) ?? [sel, sel])[1];
+  const pickOf = (/** @type {string} */ aria) => /** @type {HTMLSelectElement} */ (h('select', { 'aria-label': aria }, ...choices.map(([v, l]) => h('option', { value: v }, l))));
+  const from = pickOf('From');
+  const to = pickOf('To');
+  const ports = /** @type {HTMLInputElement} */ (h('input', { type: 'text', placeholder: 'any, or 22, 443, 8000-8100/tcp', autocomplete: 'off', spellcheck: false, 'aria-label': 'Ports' }));
+  const save = (/** @type {Omit<MeshRule, 'id'>[]} */ rules) => api('PUT', '/v1/mesh/head/rules', { rules }).then(redraw, (e) => err.replaceChildren(errorBox(e)));
+  const keep = hub.rules.map(({ from: f, to: t, ports: p, description: d }) => ({ from: f, to: t, ports: p, ...(d ? { description: d } : {}) }));
+  return h(
+    'div',
+    { class: 'mesh-rules' },
+    hub.rules.length
+      ? h(
+          'ul',
+          { class: 'mesh-list' },
+          ...hub.rules.map((r, i) =>
+            h(
+              'li',
+              { class: 'mesh-node' },
+              h('span', { class: 'mesh-name' }, h('strong', {}, label(r.from)), icon('chevron', 14), h('strong', {}, label(r.to))),
+              h('span', { class: 'muted small mono' }, r.ports.join(', ')),
+              iconBtn('x', `Delete the rule from ${label(r.from)} to ${label(r.to)}`, { class: 'btn-quiet btn-small', onclick: () => save(keep.filter((_, j) => j !== i)) }),
+            ),
+          ),
+        )
+      : h('p', { class: 'muted small' }, 'No rules: each network keeps to itself.'),
+    h(
+      'form',
+      { class: 'row mesh-add', onsubmit: (/** @type {SubmitEvent} */ e) => (e.preventDefault(), void save([...keep, { from: from.value, to: to.value, ports: ports.value.trim() ? ports.value.split(',').map((p) => p.trim()).filter(Boolean) : ['any'] }])) },
+      from,
+      icon('chevron', 14),
+      to,
+      ports,
+      h('button', { class: 'btn btn-small', type: 'submit' }, icon('plus', 15), 'Allow'),
+    ),
+    err,
+  );
+}
+
+/** What the mesh needs before it can be used, in one place. */
+/** Before a head is chosen, outside the Shebang services beta. */
+const MESH_PICK = 'Make this instance the head, or join another, and your tubs can go on the mesh.';
+
+/**
+ * Settings > Mesh: the switch that puts every tub on
  * the owner's private network, how far it has got, and the machines on it.
  */
 function meshMachines() {
@@ -7380,17 +7884,20 @@ function meshMachines() {
     let m;
     /** @type {Instance} */
     let inst;
+    /** @type {MeshHeadChoice} */
+    let head = { kind: 'shebang', via: 'hub' };
     try {
-      // Only with Shebang services agreed to and the account connected; otherwise say what it needs.
-      /** @type {[Instance, ShebangServicesStatus | null]} */
-      const [i, st] = await Promise.all([api('GET', '/v1/instance'), api('GET', '/v1/services').catch(() => null)]);
+      // On shebang's hub, only with Shebang services agreed to and the account connected; otherwise say what it needs.
+      /** @type {[Instance, ShebangServicesStatus | null, MeshHeadView | null]} */
+      const [i, st, hv] = await Promise.all([api('GET', '/v1/instance'), api('GET', '/v1/services').catch(() => null), api('GET', '/v1/mesh/head').catch(() => null)]);
       inst = i;
-      if (!inst?.services?.agreed || !st?.connected) return void swap(el, h('p', { class: 'muted small' }, MESH_NEEDS));
-      if (st.access === 'public') return void swap(el, betaNote('tubs mesh'));
+      head = hv?.choice ?? { kind: 'shebang', via: 'hub' };
+      if (head.kind === 'shebang' && !inServicesBeta(inst, st)) return void swap(el, h('p', { class: 'muted small' }, MESH_PICK));
       m = await api('GET', '/v1/mesh');
     } catch (err) {
-      if (err instanceof ApiError && err.status === 403 && /beta/.test(err.message)) return void swap(el, betaNote('tubs mesh'));
-      return void swap(el, err instanceof ApiError && err.status === 409 ? h('p', { class: 'muted small' }, MESH_NEEDS) : errorBox(err));
+      if (head.kind !== 'shebang') return void swap(el, errorBox(err));
+      // Shebang's hub turned this instance away (out of the beta, or the account gone): choose another head.
+      return void swap(el, err instanceof ApiError && (err.status === 409 || (err.status === 403 && /beta/.test(err.message))) ? h('p', { class: 'muted small' }, MESH_PICK) : errorBox(err));
     }
     const mesh = inst.mesh ?? { on: false, sync: { running: false, done: 0, total: 0, errors: {} } };
     const sync = mesh.sync;
@@ -7449,15 +7956,17 @@ function meshMachines() {
       h(
         'label',
         { class: 'relay-extra mesh-switch' },
-        h('span', {}, h('strong', {}, 'Every tub on the mesh'), h('span', { class: 'muted small' }, 'Each tub with a web app gets its own machine on your private network, new tubs too, and reaches the others by name. Joins with your shebang account; nothing to sign in to.')),
+        h('span', {}, h('strong', {}, 'Every tub on the mesh'), h('span', { class: 'muted small' }, `Each tub with a web app gets its own machine on your private network, new tubs too, and reaches the others by name. ${head.kind === 'own' ? 'Joins this instance’s own head' : head.kind === 'join' ? `Joins the head at ${bare(head.server)}` : 'Joins with your shebang account'}; nothing to sign in to.`)),
         sw,
       ),
       status,
-      h(
-        'p',
-        { class: 'muted small mesh-limits' },
-        `Direct connections between your machines are unlimited. Traffic that has to go through Shebang's relay is limited to ${m.relay ? `${Math.round(m.relay.capKbps / 1000)} Mbit/s` : 'a few Mbit/s'} per machine.`,
-      ),
+      head.kind === 'shebang'
+        ? h(
+            'p',
+            { class: 'muted small mesh-limits' },
+            `Direct connections between your machines are unlimited. Traffic that has to go through Shebang's relay is limited to ${m.relay ? `${Math.round(m.relay.capKbps / 1000)} Mbit/s` : 'a few Mbit/s'} per machine.`,
+          )
+        : null,
       h('div', { class: 'mesh-count' }, h('span', {}, `${m.nodes.length} of ${m.limit} machines`), h('div', { class: 'meter small' }, h('span', { class: 'meter-fill', style: `transform: scaleX(${Math.min(1, m.nodes.length / (m.limit || 1))})` }))),
       m.nodes.length
         ? h(
@@ -7540,7 +8049,7 @@ function meshPanel(name) {
     /** @type {(Node | null)[]} */
     let parts;
     if (!meshOn && !m.on) {
-      parts = [h('p', { class: 'muted small' }, 'The mesh is off for this instance. Switch it on in ', h('a', { href: '#/settings/services' }, 'Settings › Shebang services'), ' and every tub with a web app joins your private network.')];
+      parts = [h('p', { class: 'muted small' }, 'The mesh is off for this instance. Switch it on in ', h('a', { href: '#/settings/mesh' }, 'Settings › Mesh'), ' and every tub with a web app joins your private network.')];
     } else if (noWeb && !m.on) {
       parts = [h('p', { class: 'muted small' }, 'This tub has no web app (no public service in its tub.yaml), so it has no machine on the mesh.')];
     } else {
@@ -8810,6 +9319,16 @@ function analyticsCard(open) {
     }
     await load();
   };
+  /** @param {boolean} on */
+  const setTraffic = async (on) => {
+    try {
+      await api('PUT', '/v1/analytics', { traffic: on });
+      toast(on ? 'Counting every request through tubd’s Caddy' : 'Requests are not counted now: addresses go to the tubs straight');
+    } catch {
+      // the toast says why
+    }
+    await load();
+  };
   /** @param {AnalyticsSettings} s @param {'local' | 'shebang' | 'off'} next */
   const choose = (s, next) => {
     if (s.mode !== 'shebang' || next === 'shebang') return void setMode(next);
@@ -8829,15 +9348,23 @@ function analyticsCard(open) {
   /** @param {AnalyticsSettings} s */
   const draw = (s) => {
     const cur = AN_MODES.find(([m]) => m === s.mode) ?? AN_MODES[0];
-    f.status(cur[2], s.mode === 'off' ? 'off' : 'ok');
+    const traffic = s.traffic !== false;
+    const nothing = s.mode === 'off' && !traffic;
+    f.status(nothing ? 'Off' : traffic ? (s.mode === 'off' ? 'Requests' : `Requests and the tag ${cur[2].toLowerCase()}`) : `The tag ${cur[2].toLowerCase()}`, nothing ? 'off' : 'ok');
+    const tsw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: traffic, 'aria-label': 'Count every request' }));
+    tsw.addEventListener('change', () => {
+      tsw.disabled = true;
+      void setTraffic(tsw.checked);
+    });
     const seg = h(
       'div',
       { class: 'seg an-modes', role: 'radiogroup', 'aria-label': 'Who counts visits' },
-      ...AN_MODES.map(([m, ic, label]) =>
+      // By shebang is a beta service (available means agreed, connected and in the beta): out of sight otherwise.
+      ...AN_MODES.filter(([m]) => m !== 'shebang' || s.shebang.available || s.mode === 'shebang').map(([m, ic, label]) =>
         h(
           'label',
           { class: 'seg-opt' },
-          h('input', { type: 'radio', name: 'an-mode', value: m, checked: m === s.mode, disabled: m === 'shebang' && !s.shebang.available && s.mode !== 'shebang', onchange: () => choose(s, m) }),
+          h('input', { type: 'radio', name: 'an-mode', value: m, checked: m === s.mode, onchange: () => choose(s, m) }),
           icon(ic, 15),
           h('span', {}, label),
         ),
@@ -8846,18 +9373,29 @@ function analyticsCard(open) {
     const counted = s.tubs.filter((t) => !t.off);
     swap(
       body,
-      h('h3', { class: 'group-head' }, 'Who counts visits'),
+      h(
+        'label',
+        { class: 'an-traffic-switch' },
+        tsw,
+        h(
+          'span',
+          {},
+          h('strong', {}, 'Count every request'),
+          h('p', { class: 'muted small' }, 'tubd’s Caddy sits in front of every tunnel and tubs.dev address and counts what reaches each tub: visitors, pages, data, failures, response times, bots and AI agents. Nothing has to change in the tub. Off, the addresses go to the tubs straight and only the tag counts.'),
+        ),
+      ),
+      h('h3', { class: 'group-head' }, 'Who counts the tag’s pageviews'),
       seg,
       h('p', { class: 'muted an-mode-words' }, cur[3]),
-      !s.shebang.available ? h('p', { class: 'muted small relay-note' }, icon('lock', 14), `By shebang needs Shebang services: ${s.shebang.reason ?? 'not available now'}. `, h('a', { href: '#/settings/services' }, 'Shebang services')) : null,
+      s.mode === 'shebang' && !s.shebang.available ? h('p', { class: 'muted small relay-note' }, icon('lock', 14), `By shebang needs Shebang services: ${s.shebang.reason ?? 'not available now'}. `, h('a', { href: '#/settings/services' }, 'Shebang services')) : null,
       h('hr', { class: 'group-rule' }),
-      h('h3', { class: 'group-head' }, 'Your tubs', h('span', { class: 'muted small an-count' }, s.mode === 'off' ? 'none counted' : `${counted.length} of ${s.tubs.length} counted`)),
+      h('h3', { class: 'group-head' }, 'Your tubs', h('span', { class: 'muted small an-count' }, nothing ? 'none counted' : `${counted.length} of ${s.tubs.length} counted`)),
       s.tubs.length
         ? h(
             'ul',
             { class: 'an-tubs' },
             ...s.tubs.map((t) => {
-              const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !t.off, disabled: s.mode === 'off', 'aria-label': `Count visits to ${t.name}` }));
+              const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !t.off, disabled: nothing, 'aria-label': `Count visits to ${t.name}` }));
               sw.addEventListener('change', async () => {
                 sw.disabled = true;
                 try {
@@ -8867,14 +9405,23 @@ function analyticsCard(open) {
                 }
                 await load();
               });
-              const figures = !t.off && s.mode !== 'off' && t.hostnames.length > 0 && t.visitors24h !== undefined;
+              // Visitors from the tag where its pages carry it, else from the requests.
+              const tagged = (t.pageviews24h ?? 0) > 0 || (t.live ?? 0) > 0;
+              const visitors = tagged ? t.visitors24h : t.trafficVisitors24h ?? t.visitors24h;
+              const figures = !t.off && !nothing && t.hostnames.length > 0 && visitors !== undefined;
               return h(
                 'li',
                 {},
                 h('a', { class: 'an-tub', href: `#/tub/${encodeURIComponent(t.name)}/analytics` }, h('strong', {}, t.name), h('span', { class: 'muted small' }, t.hostnames.length ? t.hostnames.join(', ') : 'No web address')),
                 figures
-                  ? h('span', { class: 'an-tub-figs' }, t.live ? h('span', { class: 'an-tub-live' }, h('span', { class: 'an-pulse' }), `${anInt(t.live)} now`) : null, h('span', {}, h('b', {}, anShort(t.visitors24h ?? 0)), ' visitors today'))
-                  : h('span', { class: 'an-tub-figs muted small' }, s.mode === 'off' ? '' : t.off ? 'Not counted' : !t.hostnames.length ? 'Counted once it has one' : ''),
+                  ? h(
+                      'span',
+                      { class: 'an-tub-figs' },
+                      t.live ? h('span', { class: 'an-tub-live' }, h('span', { class: 'an-pulse' }), `${anInt(t.live)} now`) : null,
+                      h('span', {}, h('b', {}, anShort(visitors ?? 0)), ' visitors today'),
+                      t.requests24h !== undefined ? h('span', {}, h('b', {}, anShort(t.requests24h)), ' requests') : null,
+                    )
+                  : h('span', { class: 'an-tub-figs muted small' }, nothing ? '' : t.off ? 'Not counted' : !t.hostnames.length ? 'Counted once it has one' : ''),
                 sw,
               );
             }),
@@ -9009,32 +9556,30 @@ async function showSettings(open) {
   }
   hideKey();
 
-  // One row for everything tied to the owner's shebang account: who they are here, and MQTT and TURN.
+  // One row for everything tied to the owner's shebang account. Everyone gets the
+  // agreement, the account and SbIS; what the beta brings shows once it is in.
   const shebang = fold('zap', 'Shebang services', open === 'services');
   shebang.el.querySelector('summary .disc')?.replaceChildren(h('img', { src: '/brands/shebang.svg', alt: '', width: 24, height: 24 }));
   shebang.el.querySelector('summary .disc')?.classList.add('disc-brand');
-  const mqttTurn = servicesGroup((email) => {
-    shebang.status(email ? `Services account: ${email}` : 'Not connected', email ? 'ok' : 'off');
-  });
-  const agreement = await servicesAgreement({ compact: true });
-  // A connected account outside the beta: the access code goes first, above what it opens.
-  const betaSlot = h('div');
-  Promise.all([api('GET', '/v1/instance'), api('GET', '/v1/services').catch(() => null)]).then(([i, st]) => {
-    if (i?.services?.agreed && st?.connected && st.access === 'public') betaSlot.replaceChildren(h('hr', { class: 'group-rule' }), accessCodeForm(() => void showSettings('services')));
-  });
-  shebang.body.append(
-    agreement,
-    betaSlot,
-    h('hr', { class: 'group-rule' }),
-    h('h3', { class: 'group-head' }, h('img', { src: '/brands/mesh.svg', alt: '', width: 18, height: 18 }), 'tubs mesh'),
-    meshMachines(),
-    h('hr', { class: 'group-rule' }),
-    h('h3', { class: 'group-head' }, icon('gauge', 17), 'What your account allows'),
-    servicesRates(),
-    h('hr', { class: 'group-rule' }),
-    h('h3', { class: 'group-head' }, icon('zap', 17), 'MQTT and TURN by shebang', mqttTurn.state),
-    mqttTurn.el,
-  );
+  const agreement = await servicesAgreement({ compact: true, changed: () => void showSettings('services') });
+  /** @type {[Instance, ShebangServicesStatus | null]} */
+  const [svcInst, svc] = await Promise.all([api('GET', '/v1/instance'), api('GET', '/v1/services').catch(() => null)]);
+  shebang.status(!svcInst?.services?.agreed ? 'Off' : svc?.connected ? `Services account: ${svc.email ?? 'connected'}` : 'Not connected', svcInst?.services?.agreed && svc?.connected ? 'ok' : 'off');
+  shebang.body.append(agreement);
+  if (inServicesBeta(svcInst, svc)) {
+    const mqttTurn = servicesGroup();
+    shebang.body.append(
+      h('hr', { class: 'group-rule' }),
+      h('h3', { class: 'group-head' }, h('img', { src: '/brands/mesh.svg', alt: '', width: 18, height: 18 }), 'tubs mesh over shebang'),
+      h('p', { class: 'muted small' }, 'Shebang’s hub is one place your mesh can live. Choose it, or run your own, in ', h('a', { href: '#/settings/mesh' }, 'Settings › Mesh'), '.'),
+      h('hr', { class: 'group-rule' }),
+      h('h3', { class: 'group-head' }, icon('gauge', 17), 'What your account allows'),
+      servicesRates(),
+      h('hr', { class: 'group-rule' }),
+      h('h3', { class: 'group-head' }, icon('zap', 17), 'MQTT and TURN by shebang', mqttTurn.state),
+      mqttTurn.el,
+    );
+  }
 
   // Who signs in here, and how: kept apart from the services account, which is a different thing.
   const account = fold('user', 'Your account', open === 'account');
@@ -9114,11 +9659,12 @@ async function showSettings(open) {
       { id: 'phones', el: asFold(phonesCard(false)), group: 'Alerts' },
       { id: 'agents', el: asFold(agents.el), group: 'Agents and scripts' },
       { id: 'key', el: asFold(apiKey.el), group: 'Agents and scripts' },
+      { id: 'mesh', el: asFold(meshCard(open === 'mesh')), group: 'This instance' },
       { id: 'about', el: asFold(about.el), group: 'This instance' },
     ],
     (id) => `#/settings/${id}`,
     'Settings',
-    { ...SECTION_WORDS, services: 'What your shebang account brings: MQTT, TURN, the tubs mesh and tubs.dev, and what it allows.', account: 'Your password for this dashboard, and signing in with shebang.', analytics: 'Who counts visits to your tubs: this machine, shebang, or nobody. Each tub can be left out.', snapshots: 'How many snapshots each tub keeps, how large they may grow, and how often they are taken.', offsite: 'A bucket elsewhere that every snapshot is copied to, encrypted, so losing this machine does not lose your data.', alerts: 'What tubs tells you about, on your phone and at your own webhooks.', phones: 'The phones signed in with the shebang tubs app, which get alerts.', disks: 'Whether each new tub gets a disk of its own, and Docker images nothing uses any more.' },
+    { ...SECTION_WORDS, services: 'Sign-in for your apps with a shebang account (SbIS), and more to come.', mesh: 'A private network for your tubs and your machines, with its head on this instance or on one someone else runs.', account: 'Your password for this dashboard, and signing in with shebang.', analytics: 'Every request through tubd’s Caddy, and pageviews from the tag: this machine, shebang, or nobody. Each tub can be left out.', snapshots: 'How many snapshots each tub keeps, how large they may grow, and how often they are taken.', offsite: 'A bucket elsewhere that every snapshot is copied to, encrypted, so losing this machine does not lose your data.', alerts: 'What tubs tells you about, on your phone and at your own webhooks.', phones: 'The phones signed in with the shebang tubs app, which get alerts.', disks: 'Whether each new tub gets a disk of its own, and Docker images nothing uses any more.' },
   );
   render(h('div', { class: 'page-head' }, h('h1', {}, 'Settings')), page.el);
   takeSide(page.nav, { back: ['#/', 'Dashboard'], head: h('p', { class: 'side-title' }, icon('gear', 18), 'Settings') });
@@ -9432,6 +9978,20 @@ function dashboardRow(d, domain, redraw) {
     disabled: d.state === 'taken',
     'aria-label': 'Public access to the dashboard',
     onchange: async () => {
+      // Closing the address this page came through locks the owner out of it: say so first.
+      if (!sw.checked && location.hostname === host) {
+        const ok = await confirmDialog({
+          title: 'Close the address you are using?',
+          words: `You opened this dashboard at ${host}. Once it is private, this page stops loading there and only opens on your network. To open it again, use the dashboard from your network, or an agent with the instance API key.`,
+          act: 'Make it private',
+          danger: true,
+          icon: 'lock',
+        });
+        if (!ok) {
+          sw.checked = true;
+          return;
+        }
+      }
       sw.disabled = true;
       try {
         await api('PUT', '/v1/instance', { dashboardPublic: sw.checked });
@@ -9989,6 +10549,8 @@ function relaySection(t, redraw, isMain) {
   const r = t.relay;
   if (!r) return null;
   const one = (t.tunnels ?? []).find((x) => x.via === 'relay');
+  // A beta service: out of sight until the access code is in, unless it is already connected.
+  if (!one && !relayBeta(r)) return null;
   const error = h('div');
   const welcome = location.hash.startsWith('#/welcome');
   const what = noteBody(
@@ -9998,7 +10560,7 @@ function relaySection(t, redraw, isMain) {
   const head = providerHead('tubsdev', 'tubs.dev', hint(h('span', { class: 'tag' }, 'Shebang service'), what));
   /** @type {(Node | null)[]} */
   let body;
-  if (welcome && r.agreed && r.account) {
+  if (welcome) {
     // Onboarding, beside a domain of their own: a switch that adds or removes tubs.dev at once.
     const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !!one, 'aria-label': 'Use tubs.dev too' }));
     // Where tubs.dev's row goes: the row itself, or its skeleton while it connects or disconnects.
@@ -10040,13 +10602,6 @@ function relaySection(t, redraw, isMain) {
     ];
   } else if (one) {
     body = [tunnelRow(one, isMain(one), redraw)];
-  } else if (!r.agreed) {
-    body = [h('p', { class: 'muted small relay-note' }, icon('lock', 14), 'Part of Shebang services. ', h('a', { href: welcome ? '#/welcome/2' : '#/settings/services' }, 'Turn them on'), ' to use it.')];
-  } else if (!r.account) {
-    const go = btn('user', 'Connect your shebang account', { class: 'btn btn-small', onclick: () => connectShebangAccount(welcome ? WEB_STEP : '#/settings/public').catch((e) => error.replaceChildren(errorBox(e))) });
-    body = [h('p', { class: 'muted small relay-note' }, `Connect your shebang account to get ${r.name}.tubs.dev.`), h('div', { class: 'row' }, go)];
-  } else if (r.beta === false) {
-    body = [betaNote('tubs.dev')];
   } else {
     const label = `Use ${r.name}.tubs.dev too`;
     const go = btn('plus', label, {
@@ -10090,7 +10645,8 @@ function mobileConnect(r) {
   const draw = async (/** @type {boolean} */ fresh) => {
     /** @type {{ on: boolean, host?: string, state: string, error?: string }} */
     const m = await api('GET', '/v1/mobile').catch(() => ({ on: false, state: 'unavailable' }));
-    const can = !!r?.agreed && !!r?.account && r.beta !== false;
+    const can = relayBeta(r);
+    if (!can && !m.on) return void el.replaceChildren();
     const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: m.on, disabled: !can && !m.on, 'aria-label': 'Mobile connect' }));
     const status = h('div', { class: 'mobile-state' });
     const show = (/** @type {typeof m} */ x) => {
@@ -10136,19 +10692,19 @@ function mobileConnect(r) {
 }
 
 /**
- * Onboarding, without a domain: tubs.dev as the main address when Shebang
- * services are on, otherwise LAN only. Sets tubs.dev up by itself once it
+ * Onboarding, without a domain: tubs.dev as the main address when the
+ * account is in the Shebang services beta, otherwise LAN only. Sets tubs.dev up by itself once it
  * can, and sends the owner back to the name step if the name is taken there.
  * @param {Tunnel} t @param {() => Promise<void>} redraw
  */
 function noDomain(t, redraw) {
   const r = t.relay;
   const one = (t.tunnels ?? []).find((x) => x.via === 'relay');
-  const error = h('div');
   if (one && r) {
     return [tunnelRow(one, false, redraw), reachedRows(t, redraw)];
   }
-  if (!r || !r.agreed) {
+  // tubs.dev is a beta service: outside the beta, no domain means LAN only.
+  if (!r || !relayBeta(r)) {
     return [
       h(
         'div',
@@ -10158,36 +10714,7 @@ function noDomain(t, redraw) {
           'div',
           {},
           h('h2', {}, 'LAN only'),
-          h('p', {}, 'Your tubs will only be accessible locally on your network.'),
-          r ? h('p', { class: 'muted' }, 'To put them on the web without a domain, turn on Shebang services: they include free addresses on tubs.dev.') : null,
-          r ? h('div', { class: 'row' }, h('a', { class: 'btn btn-small', href: '#/welcome/2' }, h('img', { src: '/brands/shebang.svg', alt: '', width: 15, height: 15 }), 'Turn on Shebang services')) : null,
-        ),
-      ),
-    ];
-  }
-  if (!r.account) {
-    const go = btn('user', 'Connect your shebang account', { class: 'btn btn-primary', onclick: () => connectShebangAccount(WEB_STEP).catch((e) => error.replaceChildren(errorBox(e))) });
-    return [
-      h(
-        'div',
-        { class: 'lan-only' },
-        h('img', { class: 'lan-mark', src: '/brands/tubsdev.svg', alt: '', width: 40, height: 40 }),
-        h('div', {}, h('h2', {}, `${r.name}.tubs.dev`), h('p', {}, 'Your tubs get free addresses on tubs.dev, tied to your shebang account. Connect it once and they are set up.'), error, h('div', { class: 'row' }, go)),
-      ),
-    ];
-  }
-  if (r.beta === false) {
-    return [
-      h(
-        'div',
-        { class: 'lan-only' },
-        h('img', { class: 'lan-mark', src: '/brands/tubsdev.svg', alt: '', width: 40, height: 40 }),
-        h(
-          'div',
-          {},
-          h('h2', {}, `${r.name}.tubs.dev`, ' ', h('span', { class: 'tag tag-beta' }, 'Beta')),
-          h('p', {}, 'tubs.dev is in beta. Enter the access code you were given in the Shebang services step, and your tubs get free addresses here. Until then they stay on your network.'),
-          h('div', { class: 'row' }, h('a', { class: 'btn btn-small', href: '#/welcome/2' }, 'Enter your access code')),
+          h('p', {}, 'Your tubs will only be accessible locally on your network. Get a domain later and connect it in Settings › Web addresses.'),
         ),
       ),
     ];
@@ -10210,8 +10737,8 @@ function noDomain(t, redraw) {
 
 /**
  * Onboarding's web addresses step: does the owner have a domain? With one,
- * the full setup (tubs.dev beside it when Shebang services are on); without,
- * tubs.dev or LAN only.
+ * the full setup (tubs.dev beside it in the Shebang services beta); without,
+ * tubs.dev in the beta, or LAN only.
  */
 function webStep() {
   const el = h('div', { class: 'web-step' }, h('p', { class: 'loading' }, 'Checking'));
@@ -10250,7 +10777,7 @@ function webStep() {
       'div',
       { class: 'web-choices', role: 'group', 'aria-label': 'Do you have a domain name?' },
       option('own', 'globe', 'I have a domain name', 'Set up with Cloudflare Tunnel or any popular reverse proxy.'),
-      option('none', 'home', 'I don\'t have a domain name', t.relay?.agreed && t.relay.beta !== false ? `Free addresses on tubs.dev, such as notes-${t.relay.name}.tubs.dev.` : 'Your tubs stay on your network (LAN only), or get tubs.dev with Shebang services.'),
+      option('none', 'home', 'I don\'t have a domain name', relayBeta(t.relay) ? `Free addresses on tubs.dev, such as notes-${t.relay?.name}.tubs.dev.` : 'Your tubs stay on your network (LAN only).'),
     );
     const below = choice === 'own' ? [tunnelCard(true)] : choice === 'none' ? noDomain(t, draw) : [];
     el.replaceChildren(choices, ...below);
@@ -10354,7 +10881,7 @@ function termsDialog(done) {
   let agreed = false;
   /** @type {[string, string | string[], string?][]} */
   const sections = [
-    ['1. The services', 'Shebang services are optional extras hosted by Shebang for tubs instances, such as tubs.dev addresses, shebang account identity, MQTT, TURN, the webhook inbox, status pages and analytics. They may change, gain limits or be withdrawn at any time. You will be notified of any changes by email.'],
+    ['1. The services', 'Shebang services are optional extras hosted by Shebang for tubs instances, such as shebang account identity, with more to come. They may change, gain limits or be withdrawn at any time. You will be notified of any changes by email.'],
     ['2. tubs works without Shebang', 'tubs is self-hosted and can function on its own. You can use it without Shebang services, turn them off at any time, and keep running your tubs; only the features these services provide stop.'],
     ['3. Your account', 'Some services need a shebang account. You keep it secure, and you are responsible for what your tubs do with the services.'],
     [
@@ -10390,10 +10917,29 @@ function termsDialog(done) {
 }
 
 /**
+ * Whether the owner's shebang account is in the Shebang services beta:
+ * agreed to, connected, and let in with an access code. Until then the only
+ * Shebang service anyone sees is the Shebang Identity Service (SbIS); the
+ * rest (tubs.dev, MQTT, TURN, status pages, the mesh on shebang's hub, and
+ * what is coming) stays out of sight.
+ * @param {Instance | null | undefined} inst @param {ShebangServicesStatus | null | undefined} st
+ */
+const inServicesBeta = (inst, st) => !!inst?.services?.agreed && !!st?.connected && st.access !== 'public';
+
+/** The same, asked of tubd. @returns {Promise<boolean>} */
+async function servicesBeta() {
+  const [inst, st] = await Promise.all([api('GET', '/v1/instance'), api('GET', '/v1/services').catch(() => null)]);
+  return inServicesBeta(inst, st);
+}
+
+/** The same, as tubs.dev's status tells it. @param {Relay | undefined} r */
+const relayBeta = (r) => !!r?.agreed && !!r.account && r.beta === true;
+
+/**
  * Shebang services are in beta. Any shebang account signs in and connects,
  * but only one in the beta gets the services themselves; the owner of a
- * public one enters the access code Braven gave them here (onboarding and
- * Settings), and `done` hears the new status.
+ * public one enters the access code Braven gave them here, in Settings only,
+ * and `done` hears the new status.
  * @param {(st: ShebangServicesStatus) => void} done
  */
 function accessCodeForm(done) {
@@ -10430,19 +10976,19 @@ function accessCodeForm(done) {
   );
 }
 
-/** A line for something that needs the beta, pointing at where the access code goes. @param {string} what */
-function betaNote(what) {
-  const welcome = location.hash.startsWith('#/welcome');
-  return h('p', { class: 'muted small relay-note' }, icon('lock', 14), `${what} is in beta. `, h('a', { href: welcome ? '#/welcome/2' : '#/settings/services' }, 'Enter your access code'), ' to use it.');
-}
-
 /**
  * What Shebang services are, and the owner's agreement to use them: a
  * switch, then Agree. While the switch is off the services are greyed out.
  * Turning it off after agreeing withdraws at once; that is refused while
- * they are in use, and the switch goes back with the reason. In onboarding,
- * once agreed, the shebang account can be connected here too.
- * @param {{ compact?: boolean }} [o]
+ * they are in use, and the switch goes back with the reason. Once agreed,
+ * the shebang account can be connected here too.
+ *
+ * Everyone sees SbIS and "More to come". What the beta brings shows only in
+ * Settings (`compact`), and only once the account is in the beta; the access
+ * code that lets it in is entered there too, never in onboarding. `changed`
+ * hears an agreement, an account or an access code change, for Settings to
+ * show what it opens.
+ * @param {{ compact?: boolean, changed?: () => void }} [o]
  */
 async function servicesAgreement(o = {}) {
   /** @type {Instance} */
@@ -10473,36 +11019,40 @@ async function servicesAgreement(o = {}) {
   const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: agreed, 'aria-label': 'Use Shebang services' }));
   const state = h('span', { class: 'tag' });
   const account = h('div', { class: 'svc-account' });
-  const list = o.compact
-    ? null
-    : h(
-        'div',
-        { class: 'svc-incs' },
-        item('/brands/sherlock.svg', 'Shebang Identity Service (SbIS)', 'SSO, with email, Google, GitHub or Apple. With no setup required.'),
-        h('h3', { class: 'svc-soon-head svc-beta-head' }, h('span', { class: 'tag tag-beta' }, 'Beta'), 'With an access code'),
-        item('/brands/tubsdev.svg', 'tubs.dev addresses', 'Free web addresses for your tubs when you have no domain of your own.'),
-        item('/brands/mqtt.svg', 'MQTT by shebang', 'For IoT applications.'),
-        item('/brands/webrtc.svg', 'TURN by shebang', 'WebRTC relay service for video streaming and calls, voice calls.', limits),
-        item('/brands/inbox.svg', 'Webhook inbox', 'A public address for webhooks that keeps them while a tub is offline and hands them over when it is back.'),
-        item('/brands/status.svg', 'Status pages', 'External uptime monitoring for your tubs, hosted by shebang. Includes a public page anyone can open to see whether they are online.'),
-        item('/brands/mesh.svg', 'tubs mesh', 'Your own virtual networking backbone to coordinate multi-node deployments and more. No extra sign-in.'),
-        h('h3', { class: 'svc-soon-head' }, 'Coming soon'),
-        h(
-          'div',
-          { class: 'svc-soon' },
-          item('/brands/email.svg', 'Email', 'Send and receive email from your tubs.'),
-          item('/brands/portrelay.svg', 'Port relay', 'Port forwarding for tubs that require it, such as Minecraft.'),
-          item('/brands/analytics.svg', 'Analytics', 'See your tubs\' traffic and which pages people open most. tubs also counts anonymous totals, such as how many tubs are online and their average uptime. Turn it off for each tub or entirely; off whenever Shebang services are off.'),
-        ),
-      );
+  const sbis = item('/brands/sherlock.svg', 'Shebang Identity Service (SbIS)', 'SSO, with email, Google, GitHub or Apple. With no setup required.');
+  const more = h('p', { class: 'svc-tbc' }, 'More to come…');
+  const list = h('div', { class: 'svc-incs' }, sbis, more);
+  /** What the access code opens, for Settings once the account is in the beta. */
+  const betaItems = () => [
+    h('h3', { class: 'svc-soon-head svc-beta-head' }, h('span', { class: 'tag tag-beta' }, 'Beta'), 'With your access code'),
+    item('/brands/tubsdev.svg', 'tubs.dev addresses', 'Free web addresses for your tubs when you have no domain of your own.'),
+    item('/brands/mqtt.svg', 'MQTT by shebang', 'For IoT applications.'),
+    item('/brands/webrtc.svg', 'TURN by shebang', 'WebRTC relay service for video streaming and calls, voice calls.', limits),
+    item('/brands/inbox.svg', 'Webhook inbox', 'A public address for webhooks that keeps them while a tub is offline and hands them over when it is back.'),
+    item('/brands/status.svg', 'Status pages', 'External uptime monitoring for your tubs, hosted by shebang. Includes a public page anyone can open to see whether they are online.'),
+    item('/brands/mesh.svg', 'tubs mesh over shebang', 'Your tubs\' mesh on shebang\'s hub, so there is no head to run yourself. No extra sign-in.'),
+    h('h3', { class: 'svc-soon-head' }, 'Coming soon'),
+    h(
+      'div',
+      { class: 'svc-soon' },
+      item('/brands/email.svg', 'Email', 'Send and receive email from your tubs.'),
+      item('/brands/portrelay.svg', 'Port relay', 'Port forwarding for tubs that require it, such as Minecraft.'),
+      item('/brands/analytics.svg', 'Analytics by shebang', 'Visits to your tubs counted by shebang, so your machine only serves the script. tubs also counts anonymous totals, such as how many tubs are online and their average uptime. Turn it off for each tub or entirely; off whenever Shebang services are off.'),
+    ),
+  ];
+  const settings = !!o.compact;
   const drawAccount = async () => {
     const welcome = location.hash.startsWith('#/welcome');
     if (welcome && !agreed) stepDone(false);
-    if (o.compact || !agreed || !welcome) return void account.replaceChildren();
+    if (!agreed) {
+      list.replaceChildren(sbis, more);
+      return void account.replaceChildren();
+    }
     /** @type {ShebangServicesStatus} */
     const st = await api('GET', '/v1/services').catch(() => null);
     if (!st) return void account.replaceChildren();
-    stepDone(st.connected);
+    if (welcome) stepDone(st.connected);
+    list.replaceChildren(sbis, ...(settings && inServicesBeta({ ...inst, services: { agreed } }, st) ? betaItems() : [more]));
     const disconnect = btn('x', 'Disconnect', {
       class: 'btn btn-small btn-quiet btn-danger',
       onclick: () =>
@@ -10519,7 +11069,8 @@ async function servicesAgreement(o = {}) {
                   await api('DELETE', '/v1/services');
                   close();
                   toast('Your shebang account is disconnected');
-                  await drawAccount();
+                  if (o.changed) o.changed();
+                  else await drawAccount();
                 } catch (e) {
                   err.replaceChildren(errorBox(e));
                   go.disabled = false;
@@ -10538,14 +11089,15 @@ async function servicesAgreement(o = {}) {
     });
     account.replaceChildren(
       st.connected
-        ? h('div', { class: 'row' }, h('span', { class: 'svc-connected' }, icon('check', 15), 'Connected as ', h('strong', {}, st.email ?? 'your shebang account'), st.access === 'public' ? null : h('span', { class: 'tag tag-beta' }, 'Beta')), disconnect)
+        ? h('div', { class: 'row' }, h('span', { class: 'svc-connected' }, icon('check', 15), 'Connected as ', h('strong', {}, st.email ?? 'your shebang account'), settings && st.access !== 'public' ? h('span', { class: 'tag tag-beta' }, 'Beta') : null), disconnect)
         : h(
             'div',
             { class: 'row' },
             h('span', { class: 'muted small' }, 'Please read the Terms of Service (ToS) carefully.'),
-            btn('user', 'Connect your shebang account', { class: 'btn btn-small', onclick: () => connectShebangAccount('#/welcome/2').catch((e) => error.replaceChildren(errorBox(e))) }),
+            btn('user', 'Connect your shebang account', { class: 'btn btn-small', onclick: () => connectShebangAccount(settings ? '#/settings/services' : '#/welcome/2').catch((e) => error.replaceChildren(errorBox(e))) }),
           ),
-      ...(st.connected && st.access === 'public' ? [accessCodeForm(() => void drawAccount())] : []),
+      // The access code is for Settings: onboarding stays on what everyone gets.
+      ...(settings && st.connected && st.access === 'public' ? [accessCodeForm(() => (o.changed ? o.changed() : void drawAccount()))] : []),
     );
   };
   const draw = () => {
@@ -10561,6 +11113,7 @@ async function servicesAgreement(o = {}) {
     try {
       await api('PUT', '/v1/services/consent', { agreed: on });
       agreed = on;
+      if (!on) o.changed?.();
     } catch (err) {
       error.replaceChildren(errorBox(err));
       sw.checked = agreed;
@@ -10575,6 +11128,7 @@ async function servicesAgreement(o = {}) {
       /** @type {ShebangServicesStatus} */
       const st = await api('GET', '/v1/services');
       if (!st?.connected) await connectShebangAccount(location.hash.startsWith('#/welcome') ? '#/welcome/2' : '#/settings/services');
+      else o.changed?.();
     } catch (err) {
       error.replaceChildren(errorBox(err));
     }
@@ -10606,72 +11160,34 @@ async function servicesAgreement(o = {}) {
 }
 
 /**
- * Settings: MQTT and TURN, inside the Shebang services row. `onStatus` hears
- * the connected account's email, for the row's status line.
- * @param {(email?: string) => void} onStatus
+ * Settings: MQTT and TURN, inside the Shebang services row, for an account in
+ * the beta. Connecting and disconnecting are on the account row above it.
  */
-function servicesGroup(onStatus) {
+function servicesGroup() {
   const el = h('div', { class: 'group-body' }, h('p', { class: 'loading' }, 'Loading'));
   const state = h('span', { class: 'tag' });
-  const draw = async () => {
+  (async () => {
     /** @type {ShebangServicesStatus} */
     const st = await api('GET', '/v1/services');
     if (!st) return;
-    state.textContent = st.connected ? 'Connected' : 'Not connected';
-    state.dataset.tone = st.connected ? 'ok' : 'off';
-    onStatus(st.connected ? st.email : undefined);
-    el.replaceChildren(...servicesBody(st, draw));
-  };
-  draw().catch((err) => {
+    const free = st.tier !== 'unlimited';
+    state.textContent = free ? 'Free tier' : 'No limits';
+    state.dataset.tone = free ? '' : 'ok';
+    el.replaceChildren(
+      h(
+        'p',
+        { class: 'muted' },
+        'Shebang hosts an MQTT broker and a TURN server for WebRTC. A tub that says ',
+        h('code', {}, 'shebang: [mqtt, turn]'),
+        ' in its tub.yaml gets an app of its own on your account, with its credentials in its .env.',
+      ),
+      free ? h('p', { class: 'muted' }, 'Free: TURN allows 3 relayed sessions per app at once, at 500 kbit/s each. MQTT has no traffic limit.') : h('p', { class: 'muted' }, 'Your account is approved: no limits.'),
+    );
+  })().catch((err) => {
     state.textContent = 'not available';
     el.replaceChildren(errorBox(err));
   });
   return { el, state };
-}
-
-/** @param {ShebangServicesStatus} st @param {() => Promise<void>} redraw */
-function servicesBody(st, redraw) {
-  const error = h('div');
-  const intro = h(
-    'p',
-    { class: 'muted' },
-    'Shebang hosts an MQTT broker and a TURN server for WebRTC. Connect your shebang account once; then a tub that says ',
-    h('code', {}, 'shebang: [mqtt, turn]'),
-    ' in its tub.yaml gets an app of its own on your account, with its credentials in its .env.',
-  );
-  if (!st.connected) {
-    const connect = h('button', { class: 'btn btn-primary', type: 'button' }, 'Connect shebang services');
-    connect.addEventListener('click', async () => {
-      error.replaceChildren();
-      try {
-        const r = await api('POST', '/v1/services/connect', { origin: location.origin });
-        if (r?.url) location.assign(r.url);
-      } catch (err) {
-        error.replaceChildren(errorBox(err));
-      }
-    });
-    return [intro, error, h('div', { class: 'actions' }, connect)];
-  }
-  const free = st.tier !== 'unlimited';
-  const disconnect = h('button', { class: 'btn btn-small btn-quiet btn-danger', type: 'button' }, 'Disconnect');
-  disconnect.addEventListener('click', async () => {
-    if (!(await confirmDialog({ title: 'Disconnect Shebang services?', words: 'Tubs keep their apps and credentials, but new tubs can no longer get them until you connect again.', act: 'Disconnect', danger: true, icon: 'cloud' }))) return;
-    try {
-      await api('DELETE', '/v1/services');
-      await redraw();
-    } catch (err) {
-      error.replaceChildren(errorBox(err));
-    }
-  });
-  return [
-    intro,
-    error,
-    st.access === 'public'
-      ? h('p', {}, 'Connected as ', h('strong', {}, st.email ?? 'your shebang account'), '. Not in the beta yet: enter your access code above to use MQTT and TURN.')
-      : h('p', {}, 'Connected as ', h('strong', {}, st.email ?? 'your shebang account'), free ? ' on the free tier.' : ', approved: no limits.'),
-    free && st.access !== 'public' ? h('p', { class: 'muted' }, 'Free: TURN allows 3 relayed sessions per app at once, at 500 kbit/s each. MQTT has no traffic limit.') : '',
-    h('div', { class: 'actions' }, disconnect),
-  ];
 }
 
 /** Settings and onboarding: which sign-in providers tubs may use. @param {boolean} [open] */

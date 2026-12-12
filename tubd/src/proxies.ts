@@ -159,7 +159,9 @@ const dial = (upstream: string): string => {
 };
 
 /** Caddy routes for these addresses: one per hostname, its paths first. `tag` makes their @ids. */
-export function caddyRoutes(routes: readonly ProxyRoute[], tag?: string): object[] {
+export function caddyRoutes(routes: readonly ProxyRoute[], tag?: string, client?: string): object[] {
+  // tubd's own Caddy says who the visitor is in CF-Connecting-IP, as a tunnel's connector does, replacing what the request claimed.
+  const proxy = (upstream: string) => ({ handler: 'reverse_proxy', upstreams: [{ dial: dial(upstream) }], ...(client ? { headers: { request: { set: { 'Cf-Connecting-Ip': [client] } } } } : {}) });
   return [...routes]
     .sort((a, b) => a.hostname.localeCompare(b.hostname))
     .map((r) => ({
@@ -169,8 +171,8 @@ export function caddyRoutes(routes: readonly ProxyRoute[], tag?: string): object
         {
           handler: 'subroute',
           routes: [
-            ...r.paths.map((p) => ({ match: [{ path: [`${p.path}*`] }], handle: [{ handler: 'reverse_proxy', upstreams: [{ dial: dial(p.upstream) }] }] })),
-            { handle: [{ handler: 'reverse_proxy', upstreams: [{ dial: dial(r.upstream) }] }] },
+            ...r.paths.map((p) => ({ match: [{ path: [`${p.path}*`] }], handle: [proxy(p.upstream)] })),
+            { handle: [proxy(r.upstream)] },
           ],
         },
       ],
@@ -180,13 +182,67 @@ export function caddyRoutes(routes: readonly ProxyRoute[], tag?: string): object
 
 /** The whole configuration of tubd's own Caddy: HTTPS on 443 (and the redirect from 80) for every direct address. */
 export function directCaddyConfig(routes: readonly ProxyRoute[], email?: string): object {
+  return edgeCaddyConfig({ direct: routes, email });
+}
+
+/** Where tubd's Caddy writes its access log, inside its container (.tubd/caddy/logs on the host). */
+export const CADDY_LOG_DIR = '/var/log/tubd-caddy';
+/** The port tubd's Caddy listens on, on the edge network only, for the tunnels' and tubs.dev's connectors. */
+export const FRONT_PORT = 8080;
+/** Where requests come to the front from: the connectors, on Docker's private networks. */
+const PRIVATE = ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.0/8', 'fc00::/7', '::1/128'];
+
+/**
+ * tubd's Caddy in front of every public address (src/traffic.ts):
+ *
+ *   front   plain HTTP on :8080, on the edge network. The tunnels' and
+ *           tubs.dev's connectors send every tub address here instead of to
+ *           the tub. It trusts their X-Forwarded-* headers and takes the
+ *           visitor's address from CF-Connecting-IP or X-Forwarded-For.
+ *   direct  HTTPS on :443 (and Caddy's own redirect from :80) for direct
+ *           addresses, with Let's Encrypt certificates.
+ *
+ * With `log`, both write one JSON line per request to access.log, which tubd
+ * reads for traffic analytics. Rolled files stay uncompressed, so tubd can
+ * finish one it was halfway through.
+ */
+export function edgeCaddyConfig(o: { front?: readonly ProxyRoute[]; direct?: readonly ProxyRoute[]; email?: string; log?: boolean }): object {
+  const servers: Record<string, object> = {};
+  const logs = (name: string) => (o.log ? { logs: { default_logger_name: name } } : {});
+  if (o.front) {
+    servers.front = {
+      listen: [`:${FRONT_PORT}`],
+      routes: [...caddyRoutes(o.front, undefined, '{http.vars.client_ip}'), { handle: [{ handler: 'static_response', status_code: 404, body: 'no tub at this address' }] }],
+      // Plain HTTP: the connectors already did TLS. No certificates and no redirects for these names.
+      automatic_https: { disable: true },
+      trusted_proxies: { source: 'static', ranges: PRIVATE },
+      client_ip_headers: ['Cf-Connecting-Ip', 'X-Forwarded-For'],
+      ...logs('front'),
+    };
+  }
+  // Only :443: Caddy then adds its own :80 server that answers Let's Encrypt's challenges and redirects everything else to HTTPS.
+  if (o.direct) servers.tubs = { listen: [':443'], routes: caddyRoutes(o.direct, undefined, '{http.request.remote.host}'), ...logs('direct') };
+  const access = ['http.log.access.front', 'http.log.access.direct'];
   return {
     admin: { listen: 'localhost:2019' },
-    logging: { logs: { default: { level: 'WARN' } } },
+    logging: {
+      logs: {
+        default: { level: 'WARN', ...(o.log ? { exclude: access } : {}) },
+        ...(o.log
+          ? {
+              access: {
+                writer: { output: 'file', filename: `${CADDY_LOG_DIR}/access.log`, roll_size_mb: 20, roll_keep: 3, roll_keep_days: 3, roll_gzip: false },
+                encoder: { format: 'json' },
+                level: 'INFO',
+                include: access,
+              },
+            }
+          : {}),
+      },
+    },
     apps: {
-      // Only :443: Caddy then adds its own :80 server that answers Let's Encrypt's challenges and redirects everything else to HTTPS.
-      http: { servers: { tubs: { listen: [':443'], routes: caddyRoutes(routes) } } },
-      tls: { automation: { policies: [{ issuers: [{ module: 'acme', ...(email ? { email } : {}) }] }] } },
+      http: { servers },
+      ...(o.direct ? { tls: { automation: { policies: [{ issuers: [{ module: 'acme', ...(o.email ? { email: o.email } : {}) }] }] } } } : {}),
     },
   };
 }

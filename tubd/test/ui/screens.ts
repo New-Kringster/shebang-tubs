@@ -77,12 +77,18 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('dialog[open]');
   } },
   { name: 'onboarding-services-agreed', mode: 'web-account', hash: '#/welcome/2', ready: '.wizard .svc-account .btn' },
+  // Onboarding shows what everyone gets: SbIS, and more to come. Nothing from the beta.
+  { name: 'onboarding-services-sbis', mode: 'web-extra', hash: '#/welcome/2', ready: '.wizard .svc-connected', then: async (p) => {
+    await p.waitForSelector('.wizard .svc-tbc');
+    const items = await p.locator('.wizard .svc-inc').count();
+    if (items !== 1) throw new Error(`onboarding lists ${items} services, not SbIS alone`);
+    if (await p.locator('.wizard .tag-beta, .wizard .beta-code').count()) throw new Error('onboarding shows the beta');
+  } },
   {
-    name: 'onboarding-services-limits',
-    mode: 'web-account',
-    hash: '#/welcome/2',
+    name: 'settings-services-limits',
+    hash: '#/settings/services',
     // The account row comes a moment later and moves the list: wait for it before hovering.
-    ready: '.wizard .svc-account .btn',
+    ready: '.svc-account .btn',
     screenOnly: true,
     then: async (p) => {
       const tag = p.locator('.tag-limits');
@@ -96,13 +102,17 @@ export const SCREENS: Screen[] = [
       await p.waitForSelector('#pop:popover-open');
     },
   },
-  // Shebang services are in beta: a connected account outside it is asked for its access code.
-  { name: 'onboarding-services-public', mode: 'web-public', hash: '#/welcome/2', ready: '.wizard .beta-code' },
+  // Outside the beta, onboarding never asks for the access code: that is in Settings.
+  { name: 'onboarding-services-public', mode: 'web-public', hash: '#/welcome/2', ready: '.wizard .svc-connected', then: async (p) => {
+    await p.waitForSelector('.wizard .svc-tbc');
+    if (await p.locator('.wizard .beta-code').count()) throw new Error('onboarding asks for the access code');
+  } },
   { name: 'onboarding-web', mode: 'fresh', hash: '#/welcome/3', ready: '.wizard .web-choices' },
-  // No domain, and the account is not in the beta yet: tubs.dev waits for the access code.
+  // No domain, and the account is not in the beta: LAN only, with no word of tubs.dev.
   { name: 'onboarding-web-public', mode: 'web-public', hash: '#/welcome/3', ready: '.web-choice', then: async (p) => {
     await p.locator('.web-choice').nth(1).click();
-    await p.waitForSelector('.lan-only .tag-beta');
+    await p.waitForSelector('.lan-only');
+    if (await p.locator('.web-step :text("tubs.dev")').count()) throw new Error('tubs.dev shows outside the beta');
   } },
   { name: 'onboarding-web-own', mode: 'web-extra', hash: '#/welcome/3', ready: '.web-choice', then: async (p) => {
     await p.locator('.web-choice').first().click();
@@ -144,9 +154,11 @@ export const SCREENS: Screen[] = [
     await p.locator('.web-choice').nth(1).click();
     await p.waitForSelector('.lan-only');
   } },
+  // Agreed, but no account connected yet, so no beta: LAN only, with no word of tubs.dev.
   { name: 'onboarding-web-account', mode: 'web-account', hash: '#/welcome/3', ready: '.web-choice', then: async (p) => {
     await p.locator('.web-choice').nth(1).click();
-    await p.waitForSelector('.lan-only .btn');
+    await p.waitForSelector('.lan-only');
+    if (await p.locator('.web-step :text("tubs.dev")').count()) throw new Error('tubs.dev shows outside the beta');
   } },
   { name: 'onboarding-web-relay', mode: 'web-relay', hash: '#/welcome/3', ready: '.web-step .tunnel-row' },
   { name: 'onboarding-signin', mode: 'fresh', hash: '#/welcome/4', ready: '.wizard .auth-prov' },
@@ -171,7 +183,31 @@ export const SCREENS: Screen[] = [
   { name: 'overview-loading', mode: 'slow', hash: '#/', ready: '.overview .skel' },
   { name: 'overview-no-services', mode: 'no-services', hash: '#/', ready: '.ov-empty' },
   { name: 'overview-public', mode: 'public', hash: '#/', ready: '.ov-services .ov-empty' },
-  { name: 'settings-services-public', mode: 'public', hash: '#/settings/services', ready: '.beta-code' },
+  // Outside the beta, Settings is where the access code goes, with SbIS and nothing else from the beta.
+  { name: 'settings-services-public', mode: 'public', hash: '#/settings/services', ready: '.beta-code', then: async (p) => {
+    await p.waitForSelector('.svc-tbc');
+    if (await p.locator('.svc-inc').count() !== 1) throw new Error('Settings lists beta services outside the beta');
+    if (await p.locator('h3.group-head:has-text("MQTT and TURN")').count()) throw new Error('MQTT and TURN show outside the beta');
+  } },
+  // In the beta: what the access code opened, then the mesh, the allowance, MQTT and TURN.
+  { name: 'settings-services-beta', hash: '#/settings/services', ready: '.svc-beta-head', then: async (p) => {
+    if (await p.locator('.beta-code').count()) throw new Error('an account in the beta is asked for the code');
+  } },
+  // Outside the beta, Shebang's hub is not offered as a head, and this instance comes first.
+  { name: 'settings-mesh-public', mode: 'public', hash: '#/settings/mesh', ready: '.mesh-heads', then: async (p) => {
+    const kinds = await p.locator('.mesh-heads input').evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value));
+    if (kinds.includes('shebang')) throw new Error('shebang’s hub is offered outside the beta');
+    if (!(await p.locator('.mesh-heads input[value="own"]').isChecked())) throw new Error('this instance is not the first choice');
+  } },
+  // Web addresses outside the beta: no tubs.dev, no Mobile connect.
+  { name: 'settings-web-public', mode: 'public', hash: '#/settings/public', ready: '.tunnel-row:not(.loading-row)', then: async (p) => {
+    await p.waitForTimeout(300);
+    if (await p.locator('.prov.relay, .mobile-switch').count()) throw new Error('tubs.dev or Mobile connect shows outside the beta');
+  } },
+  // Analytics outside the beta: on this machine or off, no "By shebang".
+  { name: 'settings-analytics-public', mode: 'public', hash: '#/settings/analytics', ready: '.an-modes', then: async (p) => {
+    if (await p.locator('.an-modes input[value="shebang"]').count()) throw new Error('By shebang shows outside the beta');
+  } },
   { name: 'overview-empty', mode: 'empty', hash: '#/', ready: '.ov-tubs .muted' },
   // The Overview's grid: tubs' widgets, customizing, adding, and one the owner arranged.
   { name: 'overview-customize', hash: '#/', ready: '.usage-num', then: async (p) => {
@@ -263,7 +299,7 @@ export const SCREENS: Screen[] = [
     await openSection(p, 'analytics');
     await p.waitForSelector('.an-chart');
     await p.locator('.an-range .seg-opt', { hasText: '24 hours' }).click();
-    await p.waitForFunction(() => document.querySelectorAll('.an-chart .an-col').length === 24);
+    await p.waitForFunction(() => document.querySelector('.an-chart')?.querySelectorAll('.an-col').length === 24);
   } },
   { name: 'tub-analytics-empty', mode: 'analytics-empty', hash: '#/tub/flashdeck', ready: '.sec-stage', then: async (p) => {
     await openSection(p, 'analytics');
@@ -286,8 +322,28 @@ export const SCREENS: Screen[] = [
     await openSection(p, 'analytics');
     await p.waitForSelector('.an-empty');
   } },
+  // jellyfin's pages don't carry the tag: its visitors come from the requests tubd's Caddy saw.
+  { name: 'tub-analytics-traffic', hash: '#/tub/jellyfin', ready: '.sec-stage', then: async (p) => {
+    await openSection(p, 'analytics');
+    await p.waitForSelector('.an-traffic .an-chart');
+  } },
   { name: 'settings-analytics', hash: '#/settings/analytics', ready: '.an-tubs' },
+  { name: 'settings-analytics-traffic-off', mode: 'traffic-off', hash: '#/settings/analytics', ready: '.an-tubs' },
   { name: 'settings-analytics-shebang', mode: 'analytics-shebang', hash: '#/settings/analytics', ready: '.an-tubs' },
+  // Settings › Mesh: where the mesh lives. On shebang's hub; this instance as its own head, with its codes,
+  // networks and rules; choosing to run one (the form); a join code made, shown once; and another instance's head.
+  { name: 'settings-mesh', hash: '#/settings/mesh', ready: '.mesh-heads' },
+  { name: 'settings-mesh-own', mode: 'mesh-own', hash: '#/settings/mesh', ready: '.mesh-rules' },
+  { name: 'settings-mesh-own-choose', hash: '#/settings/mesh', ready: '.mesh-heads', then: async (p) => {
+    await p.locator('.mesh-heads .seg-opt').nth(1).click();
+    await p.waitForSelector('.mesh-head-form .field');
+  } },
+  { name: 'settings-mesh-own-code', mode: 'mesh-own', hash: '#/settings/mesh', ready: '.mesh-codes', screenOnly: true, then: async (p) => {
+    await p.locator('.mesh-own-body .group-head .btn').click();
+    await p.locator('dialog[open] button[type="submit"]').click();
+    await p.waitForSelector('dialog[open] .secret');
+  } },
+  { name: 'settings-mesh-join', mode: 'mesh-join', hash: '#/settings/mesh', ready: '.mesh-list' },
   { name: 'settings-analytics-leave-shebang', mode: 'analytics-shebang', hash: '#/settings/analytics', ready: '.an-tubs', screenOnly: true, then: async (p) => {
     await p.locator('.an-modes .seg-opt', { hasText: 'On this machine' }).click();
     await p.waitForSelector('dialog[open]');
@@ -659,7 +715,7 @@ export const SCREENS: Screen[] = [
     await openSection(p, 'mesh');
     await p.waitForSelector('.mesh-wait .pending');
   } },
-  { name: 'settings-mesh-sync', mode: 'mesh-sync', hash: '#/settings/services', ready: '.mesh-sync .pending' },
+  { name: 'settings-mesh-sync', mode: 'mesh-sync', hash: '#/settings/mesh', ready: '.mesh-sync .pending' },
   {
     name: 'tub-export',
     hash: '#/tub/notes',
@@ -716,6 +772,19 @@ export const SCREENS: Screen[] = [
     },
   },
   { name: 'settings-web-private', mode: 'dash-private', hash: '#/settings/public', ready: '.dash-row' },
+  // Making the dashboard private from the address the page came through asks first, since it locks the owner out of that page.
+  { name: 'settings-web-private-confirm', hash: '#/settings/public', ready: '.tunnel-row:not(.loading-row)', screenOnly: true, then: async (p) => {
+    await p.route('**/v1/tunnel', async (route) => {
+      const res = await route.fetch();
+      const body = await res.json();
+      body.dashboardAddress = { ...body.dashboardAddress, host: new URL(p.url()).hostname, public: true, state: 'reserved' };
+      await route.fulfill({ response: res, json: body });
+    });
+    await p.reload();
+    await p.waitForSelector('.dash-row .switch:checked');
+    await p.locator('.dash-row .switch').click();
+    await p.waitForSelector('dialog[open]:has-text("Close the address you are using?")');
+  } },
   { name: 'settings-web-taken', mode: 'dash-taken', hash: '#/settings/public', ready: '.dash-taken' },
   {
     name: 'settings-web-dash-note',
@@ -774,7 +843,7 @@ export const SCREENS: Screen[] = [
       await p.waitForSelector('#pop:popover-open');
     },
   },
-  { name: 'settings-services', hash: '#/settings/services', ready: '.group-head' },
+  { name: 'settings-services', hash: '#/settings/services', ready: 'h3.group-head:has-text("What your account allows")' },
   { name: 'settings-account', hash: '#/settings/account', ready: '.linked' },
   // Deploy with a name already taken: the dialog says it replaces that tub's code.
   { name: 'deploy-existing-name', hash: '#/tubs', ready: '.tile', screenOnly: true, then: async (p) => {

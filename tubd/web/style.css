@@ -810,6 +810,7 @@ img.auth-prov-logo[src$="sherlock.svg"] { padding: 6px; background: oklch(0.3 0.
 .svc-inc img { padding: 5px; background: oklch(0.3 0.006 22); }
 .svc-inc strong { display: block; font-size: 15px; }
 .svc-inc span:not(.disc) { color: var(--ink-2); font-size: 13.5px; }
+.svc-tbc { margin: 2px 0 0; padding-left: 16px; color: var(--ink-3); font-size: 13.5px; }
 .svc-agree .consent { margin: 4px 0 0; font-size: 14px; color: var(--ink); }
 .auth-prov.blocked .auth-prov-logo { filter: grayscale(1); }
 .auth-prov.blocked input.switch { cursor: not-allowed; opacity: 0.5; }
@@ -1143,6 +1144,18 @@ img.auth-prov-logo[src$="sherlock.svg"] { padding: 6px; background: oklch(0.3 0.
 .mesh-node .state-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tone); box-shadow: 0 0 0 4px color-mix(in oklab, var(--tone) 22%, transparent); }
 .mesh-node .mesh-name { display: inline-flex; align-items: center; gap: 8px; min-width: 0; flex: 1; flex-wrap: wrap; }
 .mesh-node code { font-family: var(--font-mono); font-size: 13px; overflow-wrap: anywhere; }
+.mesh-head { display: grid; gap: 12px; }
+.mesh-head .an-mode-words { margin: 0; }
+.mesh-head-form .field:last-of-type { margin-bottom: 12px; }
+.mesh-own-body { display: grid; gap: 12px; }
+.mesh-own-body .group-head { margin-bottom: 0; }
+.mesh-own-body .group-head .btn { margin-left: auto; }
+.mesh-own-body > p { margin: 0; }
+.mesh-iso { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); }
+.mesh-add { gap: 8px; max-width: 760px; }
+.mesh-add input[type='text'] { flex: 1; min-width: 12ch; }
+.mesh-add select { max-width: 14rem; }
+.mesh-rules, .mesh-nets { display: grid; gap: 10px; }
 
 /* ===========================================================================
    0.25: loading and settling, groups and tubs core, the overview, compose
@@ -2126,6 +2139,22 @@ dialog.wsheet[open] { display: flex; flex-direction: column; }
 .an-howto[open] > summary { margin-bottom: 12px; }
 .an-howto > p { margin: 12px 0 0; }
 
+.an-traffic { display: grid; gap: 16px; padding-top: 18px; border-top: 1px solid var(--line); }
+.an-traffic-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin: 0; font-size: 16px; font-weight: 650; }
+.an-traffic-head svg { align-self: center; color: var(--ink-3); }
+.an-traffic-head .muted { font-weight: 400; }
+.an-fig[data-tone="warn"] b { color: var(--warn); }
+/* Requests behind, server errors in front: errors read as trouble, not as the tub's colour. */
+.an-chart[data-tone="warn"] .an-bar-views { fill: color-mix(in oklab, var(--ink-3) 30%, var(--raised)); }
+.an-chart[data-tone="warn"] .an-key-views::before { background: color-mix(in oklab, var(--ink-3) 30%, var(--raised)); }
+.an-chart[data-tone="warn"] .an-bar-visitors, .an-chart[data-tone="warn"] .an-key-visitors::before { fill: var(--warn); background: var(--warn); }
+.an-chart[data-tone="warn"] .an-chart-box { height: 140px; }
+.an-ai { margin-left: 8px; padding: 1px 6px; border-radius: var(--r-pill); background: color-mix(in oklab, var(--scarlet-hot) 22%, transparent); color: var(--ink); font-size: 11px; font-weight: 650; vertical-align: 1px; }
+.an-traffic-switch { display: flex; align-items: flex-start; gap: 14px; padding: 14px 0; border-top: 1px solid var(--line); cursor: pointer; }
+.an-traffic-switch > span { display: grid; gap: 3px; }
+.an-traffic-switch strong { font-size: 15px; }
+.an-traffic-switch p { margin: 0; max-width: 70ch; }
+
 .an-settings { display: grid; gap: 14px; }
 .an-settings .group-head { margin: 0; }
 .an-modes .seg-opt { min-height: 40px; }
@@ -2621,3 +2650,20 @@ body.bare main { min-height: 100vh; padding-top: 40px; }
 .busiest-table td, .busiest-table th { padding-inline: 10px; }
 .busiest-table .ov-more { display: inline-flex; align-items: center; gap: 4px; text-decoration: none; white-space: nowrap; }
 .busiest { overflow-x: auto; }
+
+/* ---- 0.39: traffic on the dashboard -------------------------------------------- */
+.dash-traffic { display: grid; gap: 12px; }
+.dash-traffic .ov-head .muted { margin-left: auto; }
+.dash-traffic-figs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.dash-traffic-figs > div { display: grid; gap: 1px; }
+.dash-traffic-figs b { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.dash-traffic-figs > [data-tone="warn"] b { color: var(--warn); }
+.dash-spark { display: block; width: 100%; height: 40px; }
+.dash-spark-bar { fill: color-mix(in oklab, var(--scarlet-hot) 55%, var(--raised)); }
+.dash-spark-err { fill: var(--warn); }
+.dash-traffic-tubs { list-style: none; margin: 0; padding: 0; display: grid; }
+.dash-traffic-tubs li { display: flex; align-items: center; gap: 10px; min-height: 34px; border-top: 1px solid var(--line); font-size: 14px; }
+.dash-traffic-tubs a { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; text-decoration: none; color: var(--ink); }
+.dash-traffic-tubs a:hover { text-decoration: underline; }
+.dash-traffic-tubs b { font-variant-numeric: tabular-nums; min-width: 3ch; text-align: right; }
+.dash-col { display: grid; gap: 16px; align-content: start; }

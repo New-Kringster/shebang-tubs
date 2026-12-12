@@ -623,3 +623,88 @@ describe('tubs.dev through Shebang services', () => {
     assert.equal(edge.relayName, undefined);
   });
 });
+
+describe('traffic analytics: tubd\'s Caddy in front of the tunnels', () => {
+  let dir: string;
+  const TOKEN = 'cf-good-token';
+  let cf: ReturnType<typeof fakeCloudflare>;
+  let dk: ReturnType<typeof fakeDocker>;
+  let front = true;
+  const make = () =>
+    new Edge(dir, {
+      cloudflare: (t) => new Cloudflare(t, cf.fetchFn),
+      docker: dk.docker,
+      image: 'cloudflared:test',
+      caddyImage: 'caddy:test',
+      dashboard: { label: 'tub', container: 'tubd-self', port: 7070 },
+      shebangPaths: () => true,
+      front: () => front,
+    });
+  before(async () => {
+    dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-front-'));
+    cf = fakeCloudflare(TOKEN);
+    dk = fakeDocker();
+  });
+  after(() => rm(dir, { recursive: true, force: true }));
+
+  it('sends every tub address through Caddy, which logs it, and the dashboard straight to tubd', async () => {
+    const edge = make();
+    await edge.init();
+    await edge.enable('example.com', TOKEN);
+    await edge.publishDashboard();
+    await edge.setRoutes([{ tub: 'notes', hostname: 'notes.example.com', port: 3000 }]);
+    const caddy = `tubd-${edge.instanceId}-caddy`;
+    const [id] = [...cf.s.tunnels.keys()];
+    assert.deepEqual(cf.s.ingress.get(id), [
+      { hostname: 'notes.example.com', service: `http://${caddy}:8080` },
+      { hostname: 'tub.example.com', service: 'http://tubd-dashboard:7070' },
+      { service: 'http_status:404' },
+    ]);
+    const run = dk.calls.find((c) => c.args[0] === 'run' && c.args.includes(caddy))!.args;
+    assert.ok(!run.includes('-p'), 'no ports on the machine: the connectors reach it over the edge network');
+    assert.ok(run.includes(`${path.join(dir, 'caddy', 'logs')}:/var/log/tubd-caddy`), 'its log is where tubd reads it');
+    assert.equal(edge.trafficLog, path.join(dir, 'caddy', 'logs', 'access.log'));
+    const conf = JSON.parse(await readFile(path.join(dir, 'caddy', 'etc', 'caddy.json'), 'utf8')) as { apps: { http: { servers: { front: { routes: { match?: { host: string[] }[]; handle: { routes?: { match?: unknown; handle: { upstreams: { dial: string }[] }[] }[] }[] }[] } } } } };
+    const notes = conf.apps.http.servers.front.routes[0]!;
+    assert.deepEqual(notes.match, [{ host: ['notes.example.com'] }]);
+    assert.deepEqual(notes.handle[0]!.routes!.map((r) => r.handle[0]!.upstreams[0]!.dial), ['tubd-dashboard:7070', 'tub-notes:3000'], 'analytics\' path to tubd, the rest to the tub');
+    assert.equal(conf.apps.http.servers.front.routes.length, 2, 'the tub, then 404 for anything else: the dashboard is not in front');
+    assert.equal((await edge.status()).front, 'running');
+    // The same routes again: Caddy is left alone.
+    const n = dk.calls.length;
+    await edge.setRoutes([{ tub: 'notes', hostname: 'notes.example.com', port: 3000 }]);
+    assert.equal(dk.calls.slice(n).filter((c) => c.args.includes(caddy)).length, 0);
+    // A new address: Caddy reloads before the tunnel sends it there.
+    await edge.setRoutes([{ tub: 'notes', hostname: 'notes.example.com', port: 3000 }, { tub: 'blog', hostname: 'blog.example.com', port: 80 }]);
+    assert.deepEqual(dk.calls.at(-1)?.args.slice(0, 3), ['exec', caddy, 'caddy']);
+  });
+
+  it('sends them to the tubs straight when Caddy will not start, and when traffic analytics is off', async () => {
+    const edge = make();
+    await edge.init();
+    const caddy = `tubd-${edge.instanceId}-caddy`;
+    const [id] = [...cf.s.tunnels.keys()];
+    dk.containers.delete(caddy);
+    dk.failRun.add('caddy:test');
+    const was = console.error;
+    console.error = () => undefined;
+    try {
+      await edge.setRoutes([{ tub: 'notes', hostname: 'notes.example.com', port: 3000 }]);
+    } finally {
+      console.error = was;
+    }
+    assert.deepEqual(cf.s.ingress.get(id)?.[0], { hostname: 'notes.example.com', path: '^/_shebang/', service: 'http://tubd-dashboard:7070' });
+    assert.deepEqual(cf.s.ingress.get(id)?.[1], { hostname: 'notes.example.com', service: 'http://tub-notes:3000' });
+    dk.failRun.delete('caddy:test');
+    await edge.setRoutes([{ tub: 'notes', hostname: 'notes.example.com', port: 3000 }]);
+    assert.equal(cf.s.ingress.get(id)?.[0]?.service, `http://${caddy}:8080`, 'back in front once it starts');
+
+    front = false;
+    await edge.setRoutes([{ tub: 'notes', hostname: 'notes.example.com', port: 3000 }]);
+    assert.equal(cf.s.ingress.get(id)?.[1]?.service, 'http://tub-notes:3000');
+    assert.equal(dk.containers.has(caddy), false, 'Caddy goes: nothing is left for it');
+    assert.equal((await edge.status()).front, undefined);
+    front = true;
+  });
+});
+

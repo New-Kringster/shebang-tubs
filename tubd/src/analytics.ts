@@ -24,11 +24,19 @@
 // switched off) deletes what shebang services collected; disconnecting the
 // account does too, on their side. What this machine collected stays until
 // its tub is deleted.
+// Beside the tag, traffic analytics (src/traffic.ts) counts every request
+// tubd's Caddy passes to a tub, from its access log: Coolify's way, which
+// needs nothing in the tub's pages. A tub's report is built on the tag where
+// its pages carry it (it has pageviews) and on the requests where they don't;
+// either way it has the requests, bandwidth, errors, response times and bots
+// only the log sees. The owner can turn traffic analytics off; the tubs'
+// addresses then go to them straight, without Caddy (edge.ts).
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { AnalyticsStore, BEACON_MAX, parseBeacon, RANGES, trackerScript, type Range } from './analytics-core.ts';
+import { LogTail, parseAccessLine, TrafficStore, type Hit, type TrafficReport } from './traffic.ts';
 import { TubError } from './errors.ts';
 import type { AnalyticsApi, AnalyticsSite } from './shebang-services.ts';
 
@@ -48,6 +56,8 @@ interface Saved {
   mode: AnalyticsMode;
   /** Tubs the owner turned off. */
   off: string[];
+  /** Traffic analytics: Caddy in front of every address, its log counted. */
+  traffic: boolean;
 }
 
 export interface AnalyticsDeps {
@@ -60,6 +70,10 @@ export interface AnalyticsDeps {
   clientAddress: (req: IncomingMessage) => Promise<string>;
   /** A database in memory, for tests. */
   memory?: boolean;
+  /** Caddy's access log (src/traffic.ts); without one there are no traffic figures. */
+  trafficLog?: string;
+  /** Called after traffic analytics is turned on or off: the addresses change course. */
+  onTraffic?: () => Promise<void>;
 }
 
 export interface AnalyticsSettings {
@@ -68,15 +82,20 @@ export interface AnalyticsSettings {
   shebang: { available: boolean; reason?: string };
   /** The tag a tub's pages carry. */
   tag: string;
-  tubs: { name: string; hostnames: string[]; off: boolean; visitors24h?: number; pageviews24h?: number; live?: number }[];
+  /** Whether traffic analytics (tubd's Caddy in front, its log counted) is on. */
+  traffic: boolean;
+  tubs: { name: string; hostnames: string[]; off: boolean; visitors24h?: number; pageviews24h?: number; live?: number; requests24h?: number; trafficVisitors24h?: number }[];
 }
 
 export class TubAnalytics {
   private readonly deps: AnalyticsDeps;
   private readonly file: string;
-  private saved: Saved = { mode: 'local', off: [] };
+  private saved: Saved = { mode: 'local', off: [], traffic: true };
   private db?: DatabaseSync;
   private core?: AnalyticsStore;
+  private trafficDb?: DatabaseSync;
+  private trafficCore?: TrafficStore;
+  private reading = false;
   /** Sites registered with shebang services: tub -> site and when it was checked. */
   private sites = new Map<string, { site: AnalyticsSite; key: string; at: number }>();
   private tubCache?: { at: number; byHost: Map<string, string>; list: { name: string; hostnames: string[] }[] };
@@ -89,7 +108,11 @@ export class TubAnalytics {
   async init(): Promise<void> {
     try {
       const s = JSON.parse(await readFile(this.file, 'utf8')) as Partial<Saved>;
-      this.saved = { mode: MODES.includes(s.mode as AnalyticsMode) ? (s.mode as AnalyticsMode) : 'local', off: Array.isArray(s.off) ? s.off.filter((x) => typeof x === 'string') : [] };
+      this.saved = {
+        mode: MODES.includes(s.mode as AnalyticsMode) ? (s.mode as AnalyticsMode) : 'local',
+        off: Array.isArray(s.off) ? s.off.filter((x) => typeof x === 'string') : [],
+        traffic: s.traffic !== false,
+      };
     } catch {
       // Nothing saved yet: collect locally.
     }
@@ -97,6 +120,11 @@ export class TubAnalytics {
 
   get mode(): AnalyticsMode {
     return this.saved.mode;
+  }
+
+  /** Whether traffic analytics is on: edge.ts then puts Caddy in front of every address. */
+  get traffic(): boolean {
+    return this.saved.traffic;
   }
 
   /** The local database, opened on first use. */
@@ -107,6 +135,16 @@ export class TubAnalytics {
       this.core = new AnalyticsStore(this.db);
     }
     return this.core;
+  }
+
+  /** The traffic database, opened on first use. */
+  private trafficStore(): TrafficStore {
+    if (!this.trafficCore) {
+      this.trafficDb = new DatabaseSync(this.deps.memory ? ':memory:' : path.join(this.deps.stateDir, 'traffic.db'));
+      this.trafficDb.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
+      this.trafficCore = new TrafficStore(this.trafficDb);
+    }
+    return this.trafficCore;
   }
 
   private async save(s: Saved): Promise<void> {
@@ -154,13 +192,22 @@ export class TubAnalytics {
       const sum = await sb.api.summary().catch(() => undefined);
       glance = new Map((sum?.sites ?? []).map((s) => [s.tub, s]));
     }
+    const traffic = new Map(this.deps.trafficLog ? this.trafficStore().glance().map((g) => [g.tub, g]) : []);
     return {
       mode: this.mode,
       shebang: { available: !!sb.api, ...(sb.reason ? { reason: sb.reason } : {}) },
       tag: `<script defer src="${SCRIPT_PATH}"></script>`,
+      traffic: this.traffic,
       tubs: list.map((t) => {
         const g = glance.get(t.name);
-        return { name: t.name, hostnames: t.hostnames, off: this.saved.off.includes(t.name), ...(g ? { visitors24h: g.visitors24h, pageviews24h: g.pageviews24h, live: g.live } : {}) };
+        const tr = traffic.get(t.name);
+        return {
+          name: t.name,
+          hostnames: t.hostnames,
+          off: this.saved.off.includes(t.name),
+          ...(g ? { visitors24h: g.visitors24h, pageviews24h: g.pageviews24h, live: g.live } : {}),
+          ...(tr ? { requests24h: tr.requests, trafficVisitors24h: tr.visitors } : {}),
+        };
       }),
     };
   }
@@ -179,6 +226,16 @@ export class TubAnalytics {
       this.sites.clear();
     }
     await this.save({ ...this.saved, mode: next });
+    return this.settings();
+  }
+
+  /** Turns traffic analytics on or off: Caddy goes in front of every address, or comes out. */
+  async setTraffic(on: unknown): Promise<AnalyticsSettings> {
+    if (typeof on !== 'boolean') throw new TubError(400, 'traffic is true or false');
+    if (on !== this.traffic) {
+      await this.save({ ...this.saved, traffic: on });
+      await this.deps.onTraffic?.();
+    }
     return this.settings();
   }
 
@@ -206,18 +263,67 @@ export class TubAnalytics {
     if (!(range in RANGES)) throw new TubError(400, `range must be one of ${Object.keys(RANGES).join(', ')}`);
     const tz = Number(q.get('tz') ?? 0);
     if (!Number.isFinite(tz)) throw new TubError(400, 'tz is minutes east of UTC');
-    const base = { tub, mode: this.mode, off: this.saved.off.includes(tub), hostnames: t.hostnames, tag: `<script defer src="${SCRIPT_PATH}"></script>` };
-    if (this.mode === 'local') return { ...base, source: 'local', ...this.local().report(tub, range, { tzOffset: tz }) };
-    if (this.mode === 'shebang' && !base.off) {
+    const off = this.saved.off.includes(tub);
+    const traffic: TrafficReport | null = this.deps.trafficLog && this.traffic && !off ? this.trafficStore().report(tub, range, { tzOffset: tz }) : null;
+    const script = await this.scriptReport(tub, t.hostnames, range, tz, off);
+    // The tag where the tub's pages carry it; the requests where they don't.
+    const tagged = (script.source === 'local' || script.source === 'shebang') && (Number((script.totals as { pageviews?: number } | undefined)?.pageviews) > 0 || Number((script.live as { visitors?: number } | undefined)?.visitors) > 0);
+    const basis = tagged ? 'tag' : traffic ? 'traffic' : script.source ? 'tag' : null;
+    return { tub, mode: this.mode, trafficOn: !!this.deps.trafficLog && this.traffic, off, hostnames: t.hostnames, tag: `<script defer src="${SCRIPT_PATH}"></script>`, ...script, basis, traffic };
+  }
+
+  /** The tag's figures, from whoever collects them now. */
+  private async scriptReport(tub: string, hostnames: string[], range: Range, tz: number, off: boolean): Promise<Record<string, unknown>> {
+    if (this.mode === 'local') return { source: 'local', ...this.local().report(tub, range, { tzOffset: tz }) };
+    if (this.mode === 'shebang' && !off) {
       const sb = this.shebangNow();
-      if (!sb.api) return { ...base, source: null, unavailable: sb.reason };
+      if (!sb.api) return { source: null, unavailable: sb.reason };
       // Registering first means a tub nobody has visited yet shows zeros rather than an error.
-      if (t.hostnames.length) await this.site(sb.api, tub, t.hostnames);
-      else return { ...base, source: null, unavailable: 'the tub has no public address' };
+      if (hostnames.length) await this.site(sb.api, tub, hostnames);
+      else return { source: null, unavailable: 'the tub has no public address' };
       const r = (await sb.api.report(tub, new URLSearchParams({ range, tz: String(tz) }).toString())) as Record<string, unknown>;
-      return { ...base, ...r, source: 'shebang' };
+      return { ...r, source: 'shebang' };
     }
-    return { ...base, source: null };
+    return { source: null };
+  }
+
+  // --- traffic (Caddy's access log) ---------------------------------------------------------
+
+  /**
+   * Counts the log's new lines. A line for an address no tub has, or a tub
+   * that is off, is skipped; with traffic analytics off every line is.
+   * Returns how many requests were counted.
+   */
+  async ingest(): Promise<number> {
+    if (!this.deps.trafficLog || this.reading) return 0;
+    this.reading = true;
+    try {
+      const store = this.trafficStore();
+      const got = await new LogTail(this.deps.trafficLog).read(store.position());
+      if (!got) return 0;
+      const hits: { tub: string; hit: Hit }[] = [];
+      if (this.traffic && got.lines.length) {
+        const { byHost } = await this.tubs();
+        for (const line of got.lines) {
+          const hit = parseAccessLine(line);
+          const tub = hit && byHost.get(hit.host);
+          if (hit && tub && !this.saved.off.includes(tub)) hits.push({ tub, hit });
+        }
+      }
+      store.add(hits, got.pos);
+      return hits.length;
+    } finally {
+      this.reading = false;
+    }
+  }
+
+  /** Every tub's last 24 hours, busiest first, and the requests per hour: for the dashboard. */
+  async fleetTraffic(): Promise<{ traffic: boolean; series: { t: string; requests: number; errors: number }[]; tubs: { tub: string; requests: number; visitors: number; bytesOut: number; s5xx: number; bots: number }[] }> {
+    if (!this.deps.trafficLog) return { traffic: false, series: [], tubs: [] };
+    const { list } = await this.tubs();
+    const names = new Set(list.map((t) => t.name));
+    const store = this.trafficStore();
+    return { traffic: this.traffic, series: store.fleetSeries(), tubs: store.glance().filter((g) => names.has(g.tub)) };
   }
 
   // --- visitors (the /_shebang/ path on every tub address) -----------------------------------
@@ -285,6 +391,10 @@ export class TubAnalytics {
       for (const site of this.core.sites()) if (!names.has(site)) this.core.forget(site);
       this.core.sweep(() => LOCAL_KEEP_DAYS);
     }
+    if (this.trafficCore) {
+      for (const tub of this.trafficCore.tubs()) if (!names.has(tub)) this.trafficCore.forget(tub);
+      this.trafficCore.sweep(LOCAL_KEEP_DAYS);
+    }
     const off = this.saved.off.filter((t) => names.has(t));
     if (off.length !== this.saved.off.length) await this.save({ ...this.saved, off });
     const sb = this.shebangNow();
@@ -301,6 +411,7 @@ export class TubAnalytics {
 
   close(): void {
     this.db?.close();
+    this.trafficDb?.close();
   }
 }
 

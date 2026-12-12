@@ -56,9 +56,12 @@ with `TUBD_DIR=$HOME/testtub`, `TUBD_PORT=7071`,
 Shebang services are in beta. Any shebang account signs in to the dashboard
 and gives your tubs Sherlock sign-in. The rest (tubs.dev addresses, Mobile
 connect, MQTT, TURN, the webhook inbox, status pages and the mesh) needs an
-access code from Braven: enter it in onboarding's Shebang services step or
-in Settings > Shebang services, after connecting your shebang account.
-Braven can also let your account in directly.
+access code from Braven: enter it in Settings > Shebang services, after
+connecting your shebang account. Braven can also let your account in
+directly. Until the account is in, those services stay out of sight:
+onboarding and Settings list only the Shebang Identity Service (SbIS) and
+"More to come", and Web addresses, Mesh and Analytics offer only what runs
+on your own machine.
 
 ## Public addresses
 
@@ -123,7 +126,7 @@ Without a domain of your own, tubs can live on **tubs.dev**, a Shebang
 service: the dashboard at `https://<instance name>.tubs.dev` and each tub at
 `https://<label>-<instance name>.tubs.dev` (one level, so Cloudflare's
 certificate covers it). Turn on Shebang services, connect your shebang
-account, enter your beta access code (see below), and choose **I do NOT have a domain name** in the web addresses
+account, enter your beta access code in Settings (see below), and choose **I do NOT have a domain name** in the web addresses
 step; tubd asks shebang services whether the name is free there and sends
 you back to the name step if it is taken or not allowed (names are unique,
 first come first served, and reserved or offensive names are refused).
@@ -311,14 +314,16 @@ and the rest under "Coming soon", so they stay on the list until they ship.
 - **Port relay** (milestone): a public host:port per tub for game servers
   such as Minecraft, SSH and anything else that isn't HTTP, for people behind
   NAT or CGNAT, through a small relay VPS.
-- **Analytics** (milestone): for the owner, each tub's visitor traffic and
-  the pages people open most, in the dashboard; for Braven, fleet-wide
+- **Analytics**: for the owner, each tub's visitor traffic and
+  the pages people open most, in the dashboard, from the tag a page carries
+  or, for tubs whose pages don't, from every request tubd's Caddy passes to
+  them (requests, data, failures, response times, bots and AI agents); for Braven, fleet-wide
   figures that identify no one, such as how many tubs are online and the
   average uptime. The owner can turn it off for each tub or entirely. Nothing
   is sent, and all analytics are off, unless the owner agrees to Shebang
   services; withdrawing deletes the instance's data.
 - **tubs mesh**: a private network across the owner's machines. Switch it
-  on in Settings > Shebang services and every tub with a web app gets a
+  on in Settings > Mesh and every tub with a web app gets a
   machine of its own on the network, new tubs too (a tub's Mesh panel keeps
   one off): it
   reaches the owner's other mesh tubs by name (`<tub>-<instance>.tubs.internal`,
@@ -326,10 +331,20 @@ and the rest under "Coming soon", so they stay on the list until they ship.
   sign-in: tubd asks shebang services for a one-time key with the owner's
   account. Direct connections between machines are unlimited; traffic that
   has to go through Shebang's relay is limited to 10 Mbit/s per machine (up to
-  100 machines per account). Settings > Shebang services lists the machines
-  and can remove one.
+  100 machines per account). Settings > Mesh lists the machines and can
+  remove one.
+  The mesh doesn't have to go through Shebang: in Settings > Mesh the owner
+  can make **this instance the head** (give the address and UDP port
+  machines reach it at; forward that port on a home router for machines
+  outside your network), then hand out join codes for laptops, servers or
+  other tubs instances, and set networks and the rules between them. Or
+  **join another head**, such as a friend's instance, with its address and
+  a join code from it.
   API: `PUT /v1/instance {mesh}` (the switch, owner only),
-  `PUT /v1/tubs/<name>/mesh {on}`, `GET /v1/tubs/<name>/mesh`, `GET /v1/mesh`.
+  `PUT /v1/tubs/<name>/mesh {on}`, `GET /v1/tubs/<name>/mesh`, `GET /v1/mesh`,
+  `GET`/`PUT /v1/mesh/head` (where the mesh lives), and on an own head
+  `/v1/mesh/head/codes`, `/v1/mesh/head/networks/<name>`,
+  `/v1/mesh/head/rules`, `/v1/mesh/head/nodes/<id>`.
 
 ## Agents
 

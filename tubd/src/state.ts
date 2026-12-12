@@ -92,7 +92,7 @@ export interface TubRecord {
    * or with `hub` shebang-mesh on the mesh hub (loginServer is services), run
    * from the client build it names.
    */
-  mesh?: { hostname: string; loginServer: string; hub?: { client: { url: string; sha256: string } } };
+  mesh?: { hostname: string; loginServer: string; hub?: { client: { url: string; sha256: string }; head?: { network: string; endpoint: string } } };
   /** Its own disk (btrfs subvolume or sparse file) under data/; absent: a plain folder. */
   disk?: import('./disks.ts').TubDisk;
   /** Fair or Capped (absent: Off). */

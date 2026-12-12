@@ -153,7 +153,10 @@ export function fakeLoginStore() {
 export function fakeDocker() {
   const calls: { args: string[]; env?: Record<string, string> }[] = [];
   const containers = new Map<string, string>(); // name -> image
+  const ports = new Map<string, string>(); // tubd's Caddy: name -> the ports it was made with
   const networks = new Set<string>();
+  /** Fails `docker run` of an image, as a port already taken would. */
+  const failRun = new Set<string>();
   const docker = async (args: string[], env?: Record<string, string>) => {
     calls.push({ args, env });
     const [cmd] = args;
@@ -166,17 +169,23 @@ export function fakeDocker() {
     if (cmd === 'inspect') {
       const image = containers.get(args.at(-1)!);
       if (!image) throw new Error('no such container');
+      if (args[2].includes('tubd.caddy.ports')) return `true ${image} ${ports.get(args.at(-1)!) ?? ''}`;
       return args[2].includes('Running') ? `true ${image}` : 'running';
     }
     if (cmd === 'run') {
-      // cloudflared: the image follows `-e TUNNEL_TOKEN`; frpc: it follows the mounted folder.
-      const image = args.includes('TUNNEL_TOKEN') ? args[args.indexOf('TUNNEL_TOKEN') + 1] : args[args.indexOf('-v') + 2];
-      return (containers.set(args[args.indexOf('--name') + 1], image), 'cid');
+      // cloudflared: the image follows `-e TUNNEL_TOKEN`; Caddy: it comes before `caddy run`; frpc: it follows the mounted folder.
+      const caddy = args.lastIndexOf('caddy');
+      const image = args.includes('TUNNEL_TOKEN') ? args[args.indexOf('TUNNEL_TOKEN') + 1] : caddy > 0 && args[caddy + 1] === 'run' ? args[caddy - 1] : args[args.indexOf('-v') + 2];
+      if (failRun.has(image)) throw new Error('Bind for 0.0.0.0:80 failed: port is already allocated');
+      const name = args[args.indexOf('--name') + 1];
+      const label = args.find((a) => a.startsWith('tubd.caddy.ports='));
+      if (label) ports.set(name, label.split('=')[1]);
+      return (containers.set(name, image), 'cid');
     }
     if (cmd === 'rm') return (containers.delete(args.at(-1)!), '');
     return '';
   };
-  return { calls, containers, networks, docker };
+  return { calls, containers, networks, docker, failRun };
 }
 
 export const PK = `pk_test_${Buffer.from('happy-cat-12.clerk.accounts.dev$').toString('base64')}`;

@@ -4,7 +4,7 @@ import { parse } from 'yaml';
 import { fixedHostPorts, lintTub, type ComposeConfig } from '../src/lint.ts';
 import { groupName, MetaError, parseMeta, tagList } from '../src/meta.ts';
 import { containerPort, fixedContainerNames, guessPublics, namedVolumes, plainMeta } from '../src/compose-import.ts';
-import { buildOverride, MESH_DOCKERFILE, MESH_ENTRY, meshImage } from '../src/override.ts';
+import { buildOverride, MESH_DOCKERFILE, MESH_DOCKERFILE_LOCAL, MESH_ENTRY, meshImage } from '../src/override.ts';
 import { allocatePort, takenPorts, type InstanceState } from '../src/state.ts';
 import { dockerBytes, mergeEnv } from '../src/store.ts';
 import { decodeFrames, encodeFrame } from '../src/terminal.ts';
@@ -142,7 +142,7 @@ describe('buildOverride', () => {
     const doc = parse(text.replace(/!reset \{\}/g, '"reset-map"').replace(/!reset \[\]/g, '"reset-list"'), { customTags: tags as never }) as {
       services: Record<string, Record<string, unknown>>;
     };
-    assert.deepEqual(doc.services.app, { network_mode: 'service:tubd-mesh', networks: 'reset-map', ports: 'reset-list' });
+    assert.deepEqual(doc.services.app, { network_mode: 'service:tubd-mesh', networks: 'reset-map', ports: 'reset-list', expose: 'reset-list' });
     const side = doc.services['tubd-mesh']!;
     assert.deepEqual(side.ports, ['20001:3000']);
     assert.deepEqual(side.networks, { front: { aliases: ['app'] }, back: { aliases: ['app'] }, 'tubd-edge': { aliases: ['tub-notes'] } });
@@ -164,6 +164,7 @@ describe('buildOverride', () => {
     });
     const doc = parse(text.replace(/!reset \{\}/g, '1').replace(/!reset \[\]/g, '1').replace(/!override /g, '')) as { services: Record<string, Record<string, unknown>> };
     assert.equal(doc.services.app!.network_mode, 'service:tubd-mesh');
+    assert.match(text, /    ports: !reset \[\]\n    expose: !reset \[\]/, 'nothing exposed in the sidecar\'s namespace (Docker refuses it)');
     const side = doc.services['tubd-mesh']!;
     assert.match(side.image as string, /^shebang-tubs\/mesh:ab12cd34ef56-[0-9a-f]{6}$/, 'named by the client and the recipe');
     assert.equal(side.hostname, 'notes-sunny');
@@ -194,6 +195,25 @@ describe('buildOverride', () => {
     // Only WireGuard's four message types get in on it; everything else from there is dropped, forwarded or not.
     assert.match(MESH_ENTRY, /iifname "\$dev" meta l4proto udp @th,64,32 \{ 0x01000000, 0x02000000, 0x03000000, 0x04000000 \} accept\n\t\tiifname "\$dev" drop/);
     assert.match(MESH_ENTRY, /hook forward priority -300; policy accept;\n\t\tiifname "\$dev" drop/);
+  });
+  it('on the instance\'s own head: the sidecar joins the head\'s network and sends WireGuard to the agent there, never round the router', () => {
+    const head = { network: 'tubd-abc123-head', endpoint: 'tubd-abc123-hub:51820' };
+    const text = buildOverride('notes', new Map(), [], undefined, undefined, {
+      service: 'app', hostname: 'notes-sunny', loginServer: 'http://tubd-head-control:7070', stateDir: '/s', networks: [],
+      hub: { image: meshImage('c'.repeat(64), true), lan: { network: 'tubd-mesh', subnet: '192.168.144.0/20' }, head },
+    });
+    const doc = parse(text.replace(/!reset \{\}/g, '1').replace(/!reset \[\]/g, '1')) as { services: Record<string, Record<string, any>>; networks: Record<string, unknown> };
+    const side = doc.services['tubd-mesh']!;
+    assert.equal(side.environment.SHEBANG_MESH_SERVER, 'http://tubd-head-control:7070');
+    assert.equal(side.environment.SHEBANG_MESH_HUB_ENDPOINT, 'tubd-abc123-hub:51820');
+    assert.deepEqual(side.networks['tubd-abc123-head'], { gw_priority: -1 }, 'never the way out');
+    assert.deepEqual(doc.networks['tubd-abc123-head'], { name: 'tubd-abc123-head', external: true });
+    // Built from the client in tubd's own image, checked the same way, under a tag of its own.
+    assert.notEqual(meshImage('c'.repeat(64), true), meshImage('c'.repeat(64)));
+    assert.match(MESH_DOCKERFILE_LOCAL, /COPY \$\{FILE\} \/usr\/local\/bin\/shebang-mesh\nRUN echo "\$SUM  \/usr\/local\/bin\/shebang-mesh" \| sha256sum -c -/);
+    // On shebang's hub nothing of this is there.
+    const plain = buildOverride('notes', new Map(), [], undefined, undefined, { service: 'app', hostname: 'n', loginServer: 'https://services.shebang.pro', stateDir: '/s', networks: [], hub: { image: 'x' } });
+    assert.doesNotMatch(plain, /SHEBANG_MESH_HUB_ENDPOINT|-head/);
   });
 });
 

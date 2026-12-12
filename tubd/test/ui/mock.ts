@@ -16,6 +16,8 @@
 //               group of three, homepage in tubs core, old-blog hidden, the mesh on
 //   mesh-sync   as (none), with the mesh switched on and tubs still joining
 //   mesh-off    as (none), with the mesh off for the instance
+//   mesh-own    as (none), with this instance as its own mesh head: codes, networks, rules
+//   mesh-join   as (none), with the tubs on a head another instance runs
 //   slow        as (none), but the lists take a long time to answer (the loading placeholders)
 //   term-fail   as (none), but a terminal is refused (an image without a shell)
 //   no-limits   as (none), on a host where limits can't be set (Docker's cgroupfs driver)
@@ -26,6 +28,7 @@
 //   analytics-off      as (none), with analytics off for the instance
 //   analytics-empty    as (none), counting, but no visit counted yet
 //   analytics-down     as analytics-shebang, but shebang can't be reached for the figures
+//   traffic-off        as (none), with traffic analytics (tubd's Caddy in front) off; analytics-off has it off too
 //
 // Sign in with shebang is sherlock's embedded sign-in in a frame: here a
 // stand-in page at /embed/signin that sends the frame's real messages.
@@ -191,6 +194,60 @@ const analyticsOff = new Map<string, Set<string>>();
 const anModeOf = (mode: string) => analyticsMode.get(mode) ?? (mode === 'analytics-off' ? 'off' : mode === 'analytics-shebang' || mode === 'analytics-down' ? 'shebang' : 'local');
 const anOffOf = (mode: string) => analyticsOff.get(mode) ?? analyticsOff.set(mode, new Set(['old-blog'])).get(mode)!;
 const AN_BUSY: Record<string, number> = { notes: 1, 'chiambucket-archive': 2.6, flashdeck: 0.7, jellyfin: 0.15 };
+/** Traffic analytics on, for this page load. */
+const trafficSet = new Map<string, boolean>();
+const anTrafficOf = (mode: string) => trafficSet.get(mode) ?? !(mode === 'traffic-off' || mode === 'analytics-off');
+/** Tubs whose pages don't carry the tag (an app you didn't write): their visitors come from the requests. */
+const UNTAGGED = new Set(['jellyfin']);
+const TR_BUSY: Record<string, number> = { 'chiambucket-archive': 2.6, flashdeck: 0.7, jellyfin: 1.4 };
+
+/** A tub's traffic as src/traffic.ts reports it. */
+function trafficReport(name: string, hostnames: string[], range: string, mode: string) {
+  const busy = mode === 'analytics-empty' || !hostnames.length ? 0 : (TR_BUSY[name] ?? 0.3);
+  const hourly = range === '24h';
+  const n = hourly ? 24 : range === '7d' ? 7 : range === '30d' ? 30 : 90;
+  const step = hourly ? 3600_000 : 86400_000;
+  const end = Math.floor(Date.now() / step) * step + step;
+  const series = Array.from({ length: n }, (_, i) => {
+    const t = end - (n - i) * step;
+    const d = new Date(t);
+    // Films in the evening; quieter in the small hours.
+    const shape = hourly ? 0.15 + Math.max(0, Math.sin(((d.getHours() - 10) / 24) * Math.PI * 2)) : [1, 0.7, 0.65, 0.7, 0.75, 0.95, 1.1][d.getDay()]!;
+    const visitors = Math.round(busy * (hourly ? 3 : 40) * shape * (0.75 + 0.5 * wobble(name, i + 7)));
+    const requests = Math.round(visitors * (22 + 10 * wobble(name, i + 3)) + busy * (hourly ? 30 : 700));
+    const errors = wobble(name, i + 41) > 0.82 ? Math.max(1, Math.round(requests * 0.012)) : 0;
+    return { t: new Date(t).toISOString(), requests, views: Math.round(visitors * 2.1), visitors, errors, bytesOut: requests * 180_000 };
+  });
+  const sum = (k: 'requests' | 'views' | 'visitors' | 'errors' | 'bytesOut') => series.reduce((a, x) => a + x[k], 0);
+  const requests = sum('requests');
+  const visitors = Math.round(sum('visitors') * (hourly ? 1 : 0.7));
+  const s5xx = sum('errors');
+  const bots = Math.round(requests * 0.09);
+  const share = (rows: [string, number][], of: number) => (of ? rows.map(([k, f]) => [k, Math.max(1, Math.round(of * f))] as const) : []);
+  const film = name === 'jellyfin';
+  const paths: [string, number, number, number][] = film
+    ? [['/Videos/8f3c…/stream.mp4', 0.31, 0, 1480], ['/Items/8f3c…/Images/Primary', 0.22, 0, 38], ['/Sessions/Playing/Progress', 0.18, 0, 12], ['/web/index.html', 0.08, 0.08, 9], ['/System/Info/Public', 0.06, 0, 4], ['/Users/AuthenticateByName', 0.02, 0, 160]]
+    : [['/', 0.3, 0.3, 14], ['/assets/app.js', 0.22, 0, 3], ['/api/decks', 0.16, 0, 42], ['/play', 0.1, 0.1, 18], ['/favicon.ico', 0.05, 0, 1]];
+  return {
+    range,
+    from: series[0]?.t,
+    to: new Date(end).toISOString(),
+    tzOffset: 0,
+    totals: { requests, views: sum('views'), visitors, bots, bytesIn: Math.round(requests * 900), bytesOut: sum('bytesOut'), s2xx: Math.round(requests * 0.86), s3xx: Math.round(requests * 0.09), s4xx: Math.round(requests * 0.04), s5xx, errorRate: requests ? Math.round((1000 * s5xx) / requests) / 10 : null, p50: requests ? 24 : null, p95: requests ? 310 : null, p99: requests ? 1850 : null },
+    previous: { requests: Math.round(requests * 0.88), views: Math.round(sum('views') * 0.9), visitors: Math.round(visitors * 0.92) },
+    series,
+    paths: requests ? paths.map(([path, f, , ms]) => ({ path, requests: Math.round(requests * f), views: 0, errors: path.startsWith('/Users') ? 3 : 0, bytesOut: Math.round(sum('bytesOut') * f), avgMs: ms })) : [],
+    pages: requests ? paths.filter(([, , v]) => v > 0).map(([path, , v]) => ({ path, pageviews: Math.max(1, Math.round(sum('views') * v * 3)) })) : [],
+    statuses: share([['200', 0.8], ['206', 0.06], ['304', 0.09], ['404', 0.03], ['401', 0.01], ['502', 0.004]], requests).map(([status, r]) => ({ status, requests: r })),
+    bots: share([['Googlebot', 0.32], ['GPTBot (OpenAI)', 0.24], ['ClaudeBot (Anthropic)', 0.14], ['Uptime monitors', 0.18], ['Scripts', 0.12]], bots).map(([b, r]) => ({ name: b, requests: r, ai: /OpenAI|Anthropic/.test(b) })),
+    referrers: share([['Direct', 0.7], ['google.com', 0.14], ['reddit.com', 0.09], ['discord.com', 0.07]], visitors).map(([source, v]) => ({ source, visitors: v })),
+    countries: share([['SG', 0.52], ['MY', 0.21], ['AU', 0.1], ['US', 0.08], ['Unknown', 0.09]], visitors).map(([country, v]) => ({ country, visitors: v })),
+    devices: share([['desktop', 0.34], ['mobile', 0.41], ['tablet', 0.25]], visitors).map(([d, v]) => ({ name: d, visitors: v })),
+    browsers: share([['Chrome', 0.38], ['Safari', 0.33], ['Other', 0.21], ['Firefox', 0.08]], visitors).map(([d, v]) => ({ name: d, visitors: v })),
+    systems: share([['iOS', 0.31], ['Android', 0.24], ['macOS', 0.18], ['Windows', 0.15], ['Other', 0.12]], visitors).map(([d, v]) => ({ name: d, visitors: v })),
+    live: { requests: busy ? Math.round(busy * 120) : 0, visitors: busy ? Math.round(busy * 2.2) : 0 },
+  };
+}
 
 /** A tub's figures as src/analytics-core.ts reports them: busy tubs have more. */
 function analyticsReport(tub: { name: unknown; publics?: { addresses: string[] }[] }, range: string, mode: string) {
@@ -198,10 +255,12 @@ function analyticsReport(tub: { name: unknown; publics?: { addresses: string[] }
   const hostnames = (tub.publics ?? []).flatMap((x) => x.addresses);
   const am = anModeOf(mode);
   const off = anOffOf(mode).has(name);
-  const base = { tub: name, mode: am, off, hostnames, tag: '<script defer src="/_shebang/analytics.js"></script>' };
-  if (am === 'off' || off) return { ...base, source: null };
-  if (mode === 'analytics-down') return { ...base, source: null, unavailable: 'shebang services did not answer (HTTP 502)' };
-  const busy = mode === 'analytics-empty' || !hostnames.length ? 0 : (AN_BUSY[name] ?? 0.3);
+  const trafficOn = anTrafficOf(mode);
+  const traffic = trafficOn && !off ? trafficReport(name, hostnames, range, mode) : null;
+  const base = { tub: name, mode: am, trafficOn, off, hostnames, tag: '<script defer src="/_shebang/analytics.js"></script>', traffic };
+  if (am === 'off' || off) return { ...base, source: null, basis: traffic ? 'traffic' : null };
+  if (mode === 'analytics-down') return { ...base, source: null, unavailable: 'shebang services did not answer (HTTP 502)', basis: traffic ? 'traffic' : null };
+  const busy = mode === 'analytics-empty' || !hostnames.length || UNTAGGED.has(name) ? 0 : (AN_BUSY[name] ?? 0.3);
   const hourly = range === '24h';
   const n = hourly ? 24 : range === '7d' ? 7 : range === '30d' ? 30 : 90;
   const step = hourly ? 3600_000 : 86400_000;
@@ -221,6 +280,7 @@ function analyticsReport(tub: { name: unknown; publics?: { addresses: string[] }
   return {
     ...base,
     source: am,
+    basis: busy ? 'tag' : traffic ? 'traffic' : 'tag',
     range,
     from: series[0]?.t,
     to: new Date(end).toISOString(),
@@ -421,7 +481,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
     }
     if (!p.startsWith('/v1/')) {
       // Each page load starts over.
-      if (req.method === 'GET' && p === '/') (relayNow.delete(mode), relayDash.delete(mode), meshOn.clear(), meshAll.delete(mode), analyticsMode.delete(mode), analyticsOff.delete(mode));
+      if (req.method === 'GET' && p === '/') (relayNow.delete(mode), relayDash.delete(mode), meshOn.clear(), meshAll.delete(mode), analyticsMode.delete(mode), analyticsOff.delete(mode), trafficSet.delete(mode));
       if (req.method === 'GET' && (mode.endsWith('beta') ? webBeta : web).serve(p, res)) return;
       res.writeHead(404);
       return res.end();
@@ -542,6 +602,48 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         agreed[mode || 'all'] = b.agreed === true;
         return json(200, { agreed: b.agreed === true });
       }
+      // Where the mesh lives: shebang's hub, this instance's own head, or another instance's.
+      const ownHead = mode === 'mesh-own';
+      if (p === '/v1/mesh/head' && req.method === 'PUT') {
+        const { kind } = (await body()) as { kind?: string };
+        return json(200, { choice: kind === 'own' ? { kind: 'own', host: 'home.example.net', port: 51820, publicUrl: 'https://tub.example.net' } : { kind: kind ?? 'shebang' }, sync: { running: true, done: 0, total: 5, errors: {} } });
+      }
+      if (p === '/v1/mesh/head') {
+        const choice = ownHead ? { kind: 'own', host: 'home.example.net', port: 51820, publicUrl: 'https://tub.example.net' } : mode === 'mesh-join' ? { kind: 'join', server: 'https://tub.friend.example' } : { kind: 'shebang', via: 'hub' };
+        return json(200, { choice, own: ownHead ? { on: true, ready: true, settings: { endpoint: 'home.example.net:51820', port: 51820, publicUrl: 'https://tub.example.net' }, agent: 'running', machines: 6, available: true } : { on: false, ready: false, machines: 0, available: true }, defaults: { port: 51820, publicUrl: 'https://tub.example.net' } });
+      }
+      if (p === '/v1/mesh/head/codes' && req.method === 'POST') {
+        const code = 'K7QX-9MPA-R2TD';
+        const { network } = (await body()) as { network?: string };
+        return json(201, { id: 'c9', code, network: network ?? 'default', usesLeft: 1, expiresAt: new Date(Date.now() + 3_600_000).toISOString(), commands: { unix: `curl -fsSL https://tub.example.net/j/${code} | sudo sh`, join: `shebang-mesh join ${code} --server https://tub.example.net`, container: `shebang-mesh up --code ${code} --server https://tub.example.net --state /var/lib/shebang-mesh` } });
+      }
+      if (p === '/v1/mesh/head/codes') return json(200, { codes: ownHead ? [
+        { id: 'c1', name: 'laptop', network: 'default', usesLeft: 1, expiresAt: '2026-12-10T18:00:00Z' },
+        { id: 'c2', network: 'tubs', usesLeft: 8, expiresAt: '2026-12-16T12:00:00Z' },
+      ] : [] });
+      if (p.startsWith('/v1/mesh/head/codes/')) return json(200, { deleted: p.split('/').pop() });
+      if (p === '/v1/mesh/head/hub') return json(200, {
+        endpoint: 'home.example.net:51820', ready: true,
+        networks: [
+          { name: 'default', subnet: '100.96.16.0/24', isolated: false, machines: 2 },
+          { name: 'tubs', subnet: '100.96.17.0/24', isolated: false, machines: 4 },
+          { name: 'cameras', subnet: '100.96.18.0/24', isolated: true, machines: 0 },
+        ],
+        rules: [{ id: 'r1', from: 'default', to: 'tubs', ports: ['any'] }, { id: 'r2', from: 'node:laptop', to: 'cameras', ports: ['554/tcp', '80/tcp'] }],
+        nodes: [{ id: 'n1', name: 'laptop', kind: 'device' }, { id: 'n2', name: 'nas', kind: 'device' }],
+      });
+      if (p.startsWith('/v1/mesh/head/')) return json(200, { ok: true });
+      if (p === '/v1/mesh' && (ownHead || mode === 'mesh-join')) {
+        return json(200, { domain: 'mesh.internal', limit: 250, nodes: [
+          { id: 'n3', name: 'notes-tub', hostname: 'notes-tub', addresses: ['100.96.17.1'], online: true, tub: 'notes', dnsName: 'notes-tub.mesh.internal' },
+          { id: 'n4', name: 'jellyfin-tub', hostname: 'jellyfin-tub', addresses: ['100.96.17.2'], online: true, tub: 'jellyfin', dnsName: 'jellyfin-tub.mesh.internal' },
+          ...(ownHead ? [
+            { id: 'n1', name: 'laptop', hostname: 'braven-mbp', addresses: ['100.96.16.1'], online: true, dnsName: 'laptop.mesh.internal' },
+            { id: 'n2', name: 'nas', hostname: 'nas', addresses: ['100.96.16.2'], online: false, dnsName: 'nas.mesh.internal' },
+            { id: 'n5', name: 'photos-friend', hostname: 'photos-friend', addresses: ['100.96.17.3'], online: true, dnsName: 'photos-friend.mesh.internal' },
+          ] : []),
+        ] });
+      }
       if (p === '/v1/mesh') {
         if (consent(mode) !== true) return json(409, { error: 'tubs mesh is a Shebang service' });
         return json(200, { loginServer: 'https://mesh.shebang.pro', limit: 100, relay: { capKbps: 10000 }, nodes: [
@@ -656,19 +758,34 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       }
       if (p === '/v1/tubs') return json(200, mode === 'fresh' || mode === 'empty' ? [] : mode === 'busy' ? Object.values(all).map((t) => (t.name === 'notes' ? { ...t, activity: 'deploying' } : t)) : Object.values(all));
       if (p === '/v1/analytics') {
-        if (req.method === 'PUT') analyticsMode.set(mode, String((await body()).mode));
+        if (req.method === 'PUT') {
+          const b = (await body()) as { mode?: string; traffic?: boolean };
+          if (b.mode !== undefined) analyticsMode.set(mode, String(b.mode));
+          if (b.traffic !== undefined) trafficSet.set(mode, b.traffic);
+        }
         const am = anModeOf(mode);
         const list = mode === 'fresh' || mode === 'empty' ? [] : Object.values(all);
         return json(200, {
           mode: am,
           shebang: mode === 'analytics-down' || isPublic(mode) ? { available: false, reason: 'Shebang services are in beta: enter your access code in Settings > Shebang services' } : { available: true },
           tag: '<script defer src="/_shebang/analytics.js"></script>',
+          traffic: anTrafficOf(mode),
           tubs: list.map((t) => {
-            const r = analyticsReport(t as { name: unknown; publics?: { addresses: string[] }[] }, '24h', mode) as { off: boolean; source: string | null; totals?: { visitors: number; pageviews: number }; live?: { visitors: number } };
+            const r = analyticsReport(t as { name: unknown; publics?: { addresses: string[] }[] }, '24h', mode) as { off: boolean; source: string | null; totals?: { visitors: number; pageviews: number }; live?: { visitors: number }; traffic: ReturnType<typeof trafficReport> | null };
             const hostnames = ((t.publics ?? []) as { addresses: string[] }[]).flatMap((x) => x.addresses);
-            return { name: t.name, hostnames, off: r.off, ...(r.source && r.totals ? { visitors24h: r.totals.visitors, pageviews24h: r.totals.pageviews, live: r.live?.visitors ?? 0 } : {}) };
+            const tr = r.traffic && hostnames.length ? { requests24h: r.traffic.totals.requests, trafficVisitors24h: r.traffic.totals.visitors } : {};
+            return { name: t.name, hostnames, off: r.off, ...(r.source && r.totals ? { visitors24h: r.totals.visitors, pageviews24h: r.totals.pageviews, live: r.live?.visitors ?? 0 } : {}), ...tr };
           }),
         });
+      }
+      if (p === '/v1/analytics/traffic') {
+        if (!anTrafficOf(mode) || mode === 'fresh' || mode === 'empty') return json(200, { traffic: anTrafficOf(mode), series: [], tubs: [] });
+        const rows = Object.values(all)
+          .map((t) => ({ t, tr: trafficReport(String(t.name), ((t.publics ?? []) as { addresses: string[] }[]).flatMap((x) => x.addresses), '24h', mode) }))
+          .filter((x) => x.tr.totals.requests > 0)
+          .sort((a, b) => b.tr.totals.requests - a.tr.totals.requests);
+        const series = rows[0]?.tr.series.map((pt, i) => ({ t: pt.t, requests: rows.reduce((n, x) => n + x.tr.series[i]!.requests, 0), errors: rows.reduce((n, x) => n + x.tr.series[i]!.errors, 0) })) ?? [];
+        return json(200, { traffic: true, series, tubs: rows.map((x) => ({ tub: String(x.t.name), requests: x.tr.totals.requests, visitors: x.tr.totals.visitors, bytesOut: x.tr.totals.bytesOut, s5xx: x.tr.totals.s5xx, bots: x.tr.totals.bots })) });
       }
       const t = /^\/v1\/tubs\/([^/]+)(?:\/(.+))?$/.exec(p);
       if (t) {
