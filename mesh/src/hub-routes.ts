@@ -166,6 +166,11 @@ export async function hubPublicRoutes(hub: Hub | undefined, builds: ClientBuilds
     if (method === 'GET') return (send(res, 200, await hub.pollConfig(node, url.searchParams.get('etag') ?? undefined, seconds(url.searchParams.get('wait'), 25), url.searchParams.get('caps') ?? undefined)), true);
     if (method === 'DELETE') return (await hub.leave(node), send(res, 200, { left: true }), true);
   }
+  if (p === '/hub/v1/node/project') {
+    const node = hub.nodeByToken(bearer(req));
+    if (method === 'GET') return (send(res, 200, hub.projectOf(node)), true);
+    if (method === 'PUT') return (send(res, 200, await hub.setProject(node, await readBody(req))), true);
+  }
   if (p === '/hub/v1/node/report' && method === 'POST') return (send(res, 200, hub.nodeReport(hub.nodeByToken(bearer(req)), await readBody(req))), true);
   if (p === '/hub/v1/node/events' && method === 'POST') {
     await hub.guestEvent(hub.nodeByToken(bearer(req)), await readBody(req));

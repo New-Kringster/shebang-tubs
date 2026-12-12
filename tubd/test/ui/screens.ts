@@ -916,6 +916,13 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('body.advanced .side .secnav-item[data-section="limits"]');
     if (!(await p.locator('.side .secnav-item[data-section="limits"]').isVisible())) throw new Error('Advanced did not show Limits');
   } },
+  // A project across instances: each instance a blob with its parts, joined by strands; the parts below with where each runs.
+  { name: 'project', hash: '#/project/notes', ready: '.pmap-panel .pmap .pmap-part', then: async (p) => {
+    if ((await p.locator('.project-parts tbody tr').count()) !== 4) throw new Error('four parts listed');
+    if ((await p.locator('.pmap-panel .pmap-place').count()) !== 3) throw new Error('three instances drawn');
+  } },
+  // The Tubs page lists projects above the tubs.
+  { name: 'tubs-projects', hash: '#/tubs', ready: '.projects .project-tile .pmap', screenOnly: true },
   // Off Advanced, a link into a section the menu leaves out still opens it, and the menu lists it while it shows.
   { name: 'tub-hidden-section', hash: '#/tub/flashdeck/limits', ready: '.sec[data-section="limits"]:not([hidden])', screenOnly: true, then: async (p) => {
     if (await p.locator('body.advanced').count()) throw new Error('Advanced is on by default');

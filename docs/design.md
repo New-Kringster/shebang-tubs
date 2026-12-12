@@ -1861,6 +1861,63 @@ Next: Settings rows for phones; heartbeats from tubd and `GET
 /v1/me/instances` on services; then the app (on Braven's Mac, Xcode); then
 APNs pushes from services.
 
+## Projects across instances (0.50)
+
+**Built 2026-12-12** (Plan, phase E). One app spread over machines is several
+tubs that give the same `project:` in tub.yaml, each still a plain folder,
+deployed, exported and backed up on its own. Nothing splits a tub, so an
+export runs whole with `docker compose up` anywhere. This takes the place of
+Pods' one tub split with `x-place` (below), which stays unbuilt.
+
+- **The mesh head keeps the projects.** Every instance in a project already
+  shares the head its tubs joined (shebang's, one instance's own, or another
+  head joined with a code), so that is where a machine's project lives:
+  `project: {name, part, place}` on the hub's machine record. The machine
+  sets it itself, with its own token: `PUT /hub/v1/node/project` (`{name:
+  null}` leaves), and `GET /hub/v1/node/project` lists the project's parts
+  on the account, with each one's place, machine, address and whether the
+  head hears from it. tubd calls both with the token the tub's sidecar keeps
+  in `state.json`, so the same call works on every kind of head, with no
+  account key for a head joined with a code; this instance's own head
+  answers in process.
+- **Names.** In its config a machine in a project gets its siblings by part
+  name (the tub's name) as well as by machine name: `notes-db` and
+  `notes-db-office` both answer, at the bare name and under `mesh.internal`.
+  The client needs no change: these are more records of the kind it already
+  answers. Docker's resolver goes first, so a service of the tub's own
+  compose file with the same name still wins. A part name that two machines
+  share, or that is also some machine's name, gets no record: it would
+  point at the wrong one. The project lists it under `clashes`, and each
+  part stays reachable by its machine name.
+- **tubd tells the head**, not the sidecar: after a deploy, after a tub joins
+  or leaves the mesh, and at start, again every 15 s for up to 5 minutes
+  while a sidecar is still joining. What it told is kept in memory only (a
+  hash of token, head and project): a sidecar that joins again with a new
+  token is told again, and telling the head what it already knows changes
+  nothing. A head from before projects answers 404, and is then left alone
+  for an hour; the project shows this instance's parts and says why the rest
+  are missing.
+- **A part with no web service** (a database) joins the mesh through its
+  first service when it is in a project, so it needs no `public:` and gets no
+  LAN port.
+- **API and tools.** `GET /v1/projects` and `GET /v1/projects/<project>`
+  (actions `projects.list`, `project.get`), CLI `projects [project]`, and the
+  same as MCP tools. Read-only: a project changes by editing tub.yaml and
+  deploying.
+- **Dashboard.** The Tubs page lists projects above the tubs, each a small
+  map, and a tub in one says "Part of <project>". A project's page
+  (`#/project/<name>`) draws each instance as a blob holding its parts,
+  joined to the next by a strand (an SVG blur and alpha threshold melt the
+  circles together), and lists the parts: where each runs, its state, and
+  the name the others reach it by.
+
+Rejected: instances telling each other directly (a trust to set up for every
+pair, and addresses written into overrides that go stale until the next
+deploy); shebang services as the registry (only for shebang's hub, never an
+own head); the sidecar client carrying the project (it drops fields it
+doesn't know when it saves its state, and it would mean a new client on
+every machine).
+
 ## Pods
 
 **Decided by Braven, 2026-11-27. Not built.** Several instances that run

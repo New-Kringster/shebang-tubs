@@ -45,6 +45,23 @@ export const tubActions: Action[] = [
     run: (_i, _c, d) => d.store.list(),
   }),
   action({
+    id: 'projects.list', method: 'GET', path: '/v1/projects', group: 'read',
+    title: 'List projects',
+    doc: 'Projects the tubs here are part of (tub.yaml project:), each with every part wherever it runs: [{name, parts: [{part, place, here, state?, machine?, address?, online?}], clashes, note?}]. Parts reach each other by tub name over the mesh.',
+    input: {},
+    run: async (_i, _c, d) => (d.store.projects ? d.store.projects.list() : []),
+  }),
+  action({
+    id: 'project.get', method: 'GET', path: '/v1/projects/:project', group: 'read',
+    title: 'Show project {project}',
+    doc: 'One project: its parts on this instance and on others on the same mesh head, which instance each runs on, whether the head hears from it, and part names two machines share (clashes).',
+    input: { project: s.str('the project, as tub.yaml names it') },
+    run: (i, _c, d) => {
+      if (!d.store.projects) throw new TubError(404, `no tub here is part of a project named ${i.project}`);
+      return d.store.projects.get(i.project);
+    },
+  }),
+  action({
     id: 'tub.get', method: 'GET', path: '/v1/tubs/:name', group: 'read',
     title: 'Show {name}', doc: 'One tub: services, addresses, source, size.',
     input: { name },

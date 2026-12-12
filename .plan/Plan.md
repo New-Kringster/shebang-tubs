@@ -69,6 +69,14 @@ monitoring front, with an Advanced switch at their foot that shows every
 screen again (a view on that browser). See docs/design.md, "The monitoring
 front". E (projects across instances) is next, then F.
 
+E, 2026-12-12 (Braven: "start"): 0.50 builds projects across instances: the
+mesh head keeps each machine's project and gives the parts each other by
+tub name; tubd tells it with each sidecar's own token, `GET /v1/projects`
+lists them, and the dashboard shows each project as blobs per instance. See
+docs/design.md, "Projects across instances". shebang's own hub needs the
+mesh/ change synced into services and deployed before instances on it get
+projects; an own head has them now. F (shared volumes) is next.
+
 ## Foundation before more benchmarks (Braven, 2026-12-11)
 
 "For tubs, I only want 1 setup when I first set up the instance, and after

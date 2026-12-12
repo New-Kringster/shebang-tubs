@@ -67,6 +67,12 @@ export interface TubMeta {
   tags?: string[];
   /** The group a new tub joins on the tubs page. */
   group?: string;
+  /**
+   * The project the tub is a part of. Tubs with the same project, on this
+   * instance or another on the same mesh head, are shown together and reach
+   * each other by tub name over the mesh.
+   */
+  project?: string;
   /** Dashboard widgets the tub offers; tubd fetches their data, the dashboard draws them (src/widgets.ts). */
   widgets?: WidgetDecl[];
   /** Sections of the tub's own page, each a grid of its widgets. */
@@ -146,6 +152,8 @@ export function tagList(v: unknown): string[] {
 const DEFAULT_CALLBACK = '/auth/callback';
 
 export const TUB_NAME = /^[a-z][a-z0-9-]{1,30}[a-z0-9]$/;
+/** A project's name: lowercase letters, digits and -, up to 32 characters (the mesh head checks the same). */
+export const PROJECT_NAME = /^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/;
 
 export class MetaError extends Error {}
 
@@ -258,6 +266,10 @@ export function parseMeta(text: string): TubMeta {
   }
   const tags = tagList(raw.tags);
   if (tags.length) meta.tags = tags;
+  if (raw.project !== undefined && raw.project !== null && raw.project !== '') {
+    if (typeof raw.project !== 'string' || !PROJECT_NAME.test(raw.project)) throw new MetaError('tub.yaml project must be a project name: lowercase letters, digits and -, up to 32 characters, such as notes');
+    meta.project = raw.project;
+  }
   const group = groupName(raw.group);
   if (group) meta.group = group;
   if (raw.color !== undefined && raw.color !== null) {

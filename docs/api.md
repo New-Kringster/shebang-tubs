@@ -224,6 +224,16 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 `tubs.list`: Every tub with its services and their states.
 
+### `GET /v1/projects`
+
+`projects.list`: Projects the tubs here are part of (tub.yaml project:), each with every part wherever it runs: [{name, parts: [{part, place, here, state?, machine?, address?, online?}], clashes, note?}]. Parts reach each other by tub name over the mesh.
+
+### `GET /v1/projects/:project`
+
+`project.get`: One project: its parts on this instance and on others on the same mesh head, which instance each runs on, whether the head hears from it, and part names two machines share (clashes).
+
+- `project` (string, path): the project, as tub.yaml names it
+
 ### `GET /v1/tubs/:name`
 
 `tub.get`: One tub: services, addresses, source, size.

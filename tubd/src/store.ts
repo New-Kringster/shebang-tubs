@@ -30,6 +30,7 @@ import type { ProxyInput } from './proxies.ts';
 import { DeployLogs, type DeployWriter } from './deploy-log.ts';
 import { addressesOf, allocatePort, hostnamesOf, StateFile, takenPorts, type Address, type External, type InstanceState, type Source, type TubRecord } from './state.ts';
 import { BETA_NEEDED, SERVICES_ENV, type HubMeshApi, type RelayCheck, type ShebangServices } from './shebang-services.ts';
+import { Projects, type HeadProject, type LocalPart } from './projects.ts';
 import { DEFAULT_HEAD_PORT, joinedHead, OWN_HEAD_SERVER, type HeadStatus, type MeshHead } from './mesh-head.ts';
 import type { MeshHeadChoice } from './instance.ts';
 import type { ServicesConsent } from './consent.ts';
@@ -264,6 +265,8 @@ export interface TubInfo {
   tags?: string[];
   /** The group it sits in on the tubs page. */
   group?: string;
+  /** The project it is a part of (tub.yaml project:). */
+  project?: string;
   createdAt: string;
   services: ServiceStatus[];
   /** What tubd is doing to the tub right now, if anything (deploying, exporting, ...). */
@@ -296,6 +299,14 @@ export type LimitsInfo = TubLimits & {
   machine: { cpus: number; memoryBytes: number };
   usage?: SliceUsage | { cpuPercent: number; memoryBytes: number };
 };
+
+/**
+ * The service a tub's mesh sidecar shares its network with: the main public
+ * one, or for a part of a project with none (a database) its first service.
+ */
+async function meshService(dir: string, meta: TubMeta): Promise<string | undefined> {
+  return meta.public?.service ?? (meta.project ? (await serviceNames(dir))[0] : undefined);
+}
 
 /** Every service compose.yaml in `dir` names. */
 async function serviceNames(dir: string): Promise<string[]> {
@@ -516,6 +527,8 @@ export class TubStore {
   private readonly builders: Pick<Builders, 'forFrontends'>;
   /** Tags and groups, apart from state.json. */
   private readonly organizer: Organizer;
+  /** Projects across instances: told to the mesh head, listed for the project view. */
+  readonly projects: Projects;
   /** Bringing every tub in line with the instance's mesh switch. */
   private meshSync: MeshSync = { running: false, done: 0, total: 0, errors: {} };
   private meshSyncing?: Promise<void>;
@@ -542,6 +555,12 @@ export class TubStore {
     this.taskRuns = new TaskRuns(this.stateDir);
     this.builders = cfg.builders ?? new Builders(`${PROJECT_PREFIX}builder`);
     this.organizer = new Organizer(this.stateDir);
+    this.projects = new Projects({
+      local: () => this.projectParts(),
+      place: () => this.dashboardAddress().name,
+      call: (server, token, method, body) => this.headProjectCall(server, token, method, body),
+      log: (m) => console.error(m),
+    });
     this.sites = cfg.sharedSites ?? new SharedSites({ stateDir: this.stateDir, binDir: cfg.sitesBin, container: () => `tubd-${cfg.edge?.instanceId || 'local'}-sites` });
     if (cfg.disks) this.snapshots.removeSubvolume = (dir) => cfg.disks!.deleteSnapshot(dir);
   }
@@ -754,11 +773,12 @@ export class TubStore {
       edge = { network: e.network, services };
     }
     let mesh: MeshAttach | undefined;
-    if (rec.mesh && main) {
-      const nets = await serviceNetworks(dir, main);
-      if (nets === 'mode') console.error(`${name}: ${main} sets its own network_mode, so it can't go on the mesh`);
+    const meshMain = rec.mesh ? await meshService(dir, meta) : undefined;
+    if (rec.mesh && meshMain) {
+      const nets = await serviceNetworks(dir, meshMain);
+      if (nets === 'mode') console.error(`${name}: ${meshMain} sets its own network_mode, so it can't go on the mesh`);
       else {
-        mesh = { service: main, hostname: rec.mesh.hostname, loginServer: rec.mesh.loginServer, stateDir: this.meshDir(name), networks: nets };
+        mesh = { service: meshMain, hostname: rec.mesh.hostname, loginServer: rec.mesh.loginServer, stateDir: this.meshDir(name), networks: nets };
         if (rec.mesh.hub) {
           const lan = await this.meshLan();
           mesh.hub = { image: await this.meshImage(rec.mesh.hub.client), ...(lan ? { lan } : {}), ...(rec.mesh.hub.head ? { head: rec.mesh.hub.head } : {}) };
@@ -1038,8 +1058,8 @@ export class TubStore {
       }
       if (on) {
         const target = this.meshTarget();
-        const main = meta.public?.service;
-        if (!main) throw new TubError(400, 'this tub has no public service (public in tub.yaml) to put on the mesh');
+        const main = await meshService(dir, meta);
+        if (!main) throw new TubError(400, 'this tub has no public service (public in tub.yaml) to put on the mesh, and is in no project');
         if (await runsShared(dir)) throw new TubError(409, `${name} is a files-only site, served by the shared sites process: it doesn't go on the mesh`);
         if ((await serviceNetworks(dir, main)) === 'mode') throw new TubError(409, `${main} sets its own network_mode in compose.yaml, so it can't share a mesh sidecar`);
         // On the other mesh (the instance moved between them): off that one first, under the same name.
@@ -1081,8 +1101,52 @@ export class TubStore {
         await this.leaveMesh(name, old);
       }
       await this.state.write(state);
+      this.projects.kick();
       return this.info(name, state);
     });
+  }
+
+  /** This instance's tubs as projects need them: their project, their machine on a mesh head, their services. */
+  private async projectParts(): Promise<LocalPart[]> {
+    const state = await this.state.read();
+    return Promise.all(
+      Object.entries(state.tubs).map(async ([tub, rec]) => {
+        const dir = this.tubDir(tub);
+        const meta = await readMeta(dir).catch(() => undefined);
+        const services = meta?.project ? await this.compose(tub, dir, rec).ps().catch(() => []) : [];
+        return {
+          tub,
+          ...(meta?.project ? { project: meta.project } : {}),
+          ...(rec.mesh?.hub ? { head: { server: rec.mesh.loginServer.replace(/\/$/, ''), dir: this.meshDir(tub) } } : {}),
+          services,
+        };
+      }),
+    );
+  }
+
+  /**
+   * Asks a mesh head about a machine's project, or tells it, as that machine
+   * (its own token). This instance's own head answers in process; any other
+   * over HTTP, and one from before projects answers 501.
+   */
+  private async headProjectCall(server: string, token: string, method: 'GET' | 'PUT', body?: unknown): Promise<HeadProject> {
+    if (server === OWN_HEAD_SERVER) {
+      const hub = this.cfg.meshHead?.hub;
+      if (!hub) throw new TubError(409, 'this instance\'s own mesh head is off');
+      const node = hub.nodeByToken(token);
+      return (method === 'GET' ? hub.projectOf(node) : await hub.setProject(node, (body ?? {}) as Record<string, unknown>)) as HeadProject;
+    }
+    const r = await fetch(`${server}/hub/v1/node/project`, {
+      method,
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      signal: AbortSignal.timeout(10_000),
+    }).catch((e: Error) => {
+      throw new TubError(502, `can't reach the mesh head at ${server}: ${e.message}`);
+    });
+    if (r.status === 404 || r.status === 405) throw new TubError(501, `the mesh head at ${server} doesn't know projects yet`);
+    if (!r.ok) throw new TubError(502, `the mesh head at ${server} answered ${r.status}: ${(await r.text()).slice(0, 200)}`);
+    return (await r.json()) as HeadProject;
   }
 
   /** Which head the tubs join, and this instance's own head (whether it runs one or not). */
@@ -1231,6 +1295,7 @@ export class TubStore {
     }
     await this.syncMesh();
     await this.refreshHubSidecars();
+    this.projects.kick();
   }
 
   /**
@@ -1258,7 +1323,7 @@ export class TubStore {
   private async meshable(name: string): Promise<boolean> {
     const dir = this.tubDir(name);
     const meta = await readMeta(dir).catch(() => undefined);
-    const main = meta?.public?.service;
+    const main = meta ? await meshService(dir, meta) : undefined;
     if (!main) return false;
     // A files-only site is a port on the shared sites process: nothing for the mesh to reach, and no container for a sidecar.
     if (await runsShared(dir)) return false;
@@ -1895,6 +1960,7 @@ export class TubStore {
       ...(rec.limits ? { limits: rec.limits } : {}),
       ...(rec.disk ? { disk: rec.disk.kind } : {}),
       ...this.organizer.of(name),
+      ...(meta?.project ? { project: meta.project } : {}),
       authProvider: rec.auth?.provider,
       authClaimable: rec.auth?.claimUrl ? true : undefined,
       createdAt: rec.createdAt,
@@ -1963,6 +2029,7 @@ export class TubStore {
       const failedKey = `${opts.preview ? 'preview' : 'deploy'}.failed:${name}`;
       void this.cfg.alerts?.resolve(failedKey);
       void this.cfg.alerts?.emit('deploy.done', { tub: name, level: 'info', title: `Deployed ${name}`, detail: opts.message, key: `deploy.done:${name}:${log.id}` });
+      this.projects.kick();
       return { ...r, deploy: log.id };
     } catch (err) {
       for (const i of err instanceof TubError ? (err.issues ?? []) : []) log.step(`${i.level === 'error' ? 'Error' : 'Warning'}${i.service ? ` (${i.service})` : ''}: ${i.message}`);
@@ -2225,7 +2292,7 @@ export class TubStore {
         }
       }
       // With the mesh on for every tub, a new tub (or one that just gained a web service) joins once this deploy is done.
-      if (this.meshOn && !draft.mesh && !draft.meshOff && meta.public) setTimeout(() => void this.syncMesh().catch(() => undefined), 0);
+      if (this.meshOn && !draft.mesh && !draft.meshOff && (meta.public || meta.project)) setTimeout(() => void this.syncMesh().catch(() => undefined), 0);
 
       return {
         name,

@@ -1349,6 +1349,11 @@ const COMMANDS = {
     run: simple(needing(1, 'env <tub> [KEY=value …] [--unset KEY]… [--apply] [--reveal]', (a, f) => envRequest(a, f))),
   },
   check: { usage: 'check <tub> [--force]', summary: 'Ask GitHub now and deploy a new commit.', run: simple(needing(1, 'check <tub> [--force]', (a, f) => ['POST', `${tub(a[0])}/source/check`, { force: f.force === true }])) },
+  projects: {
+    usage: 'projects [project]',
+    summary: 'Projects the tubs here are part of (project: in tub.yaml), with every part on this instance and on others on the same mesh head. Parts reach each other by tub name.',
+    run: simple((a) => ['GET', a[0] ? `/v1/projects/${encodeURIComponent(a[0])}` : '/v1/projects']),
+  },
   services: { usage: 'services', summary: 'Shebang services (MQTT, TURN): connected, tier, how tubs use them.', run: simple(() => ['GET', '/v1/services']) },
   'auth-providers': { usage: 'auth-providers', summary: 'Sign-in providers tubs can use and how to wire each.', run: simple(() => ['GET', '/v1/auth-providers']) },
   activity: { usage: 'activity', summary: 'Every change, by the owner or an agent, newest first.', run: simple(() => ['GET', '/v1/activity']) },

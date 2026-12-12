@@ -7,7 +7,7 @@ import { aquarium } from './aquarium.js';
 
 /**
  * @typedef {{ service: string, state: string, health: string, exitCode: number }} Service
- * @typedef {{ name: string, port?: number, url?: string, domain?: string, publicUrl?: string, publics?: { service: string, port: number, hostPort?: number, url?: string, addresses: string[] }[], paused?: string[], external?: { url: string, via?: string, service: string }[], icon?: string, iconUrl?: string, color?: string, authProvider?: string, authClaimable?: boolean, createdAt: string, services: Service[], activity?: string, version?: string, source?: TubSource, mesh?: string, meshOff?: boolean, tags?: string[], group?: string, limits?: TubLimits, disk?: 'btrfs' | 'sparse' }} Tub
+ * @typedef {{ name: string, port?: number, url?: string, domain?: string, publicUrl?: string, publics?: { service: string, port: number, hostPort?: number, url?: string, addresses: string[] }[], paused?: string[], external?: { url: string, via?: string, service: string }[], icon?: string, iconUrl?: string, color?: string, authProvider?: string, authClaimable?: boolean, createdAt: string, services: Service[], activity?: string, version?: string, source?: TubSource, mesh?: string, meshOff?: boolean, tags?: string[], group?: string, project?: string, limits?: TubLimits, disk?: 'btrfs' | 'sparse' }} Tub
  * @typedef {{ kind: 'btrfs' | 'sparse' | 'folder', reason?: string, on: boolean }} MachineDisks
  * @typedef {{ kind: 'btrfs' | 'sparse' | 'folder', usedBytes: number | null, allocatedBytes?: number, sizeBytes?: number, maxBytes?: number, mounted?: boolean, machine: MachineDisks }} DiskInfo
  * @typedef {{ t: string, visitors: number, pageviews: number }} AnalyticsPoint
@@ -330,6 +330,8 @@ function placeCrumbs() {
       ? [{ label: 'Settings', href: '#/settings' }, section ? { label: section } : null]
       : hash.startsWith('#/core/')
         ? [{ label: 'Tubs', href: '#/tubs' }, { label: CORE_GROUP }]
+      : hash.startsWith('#/project/')
+        ? [{ label: 'Tubs', href: '#/tubs' }, { label: decodeURIComponent(hash.slice('#/project/'.length)) }]
         : hash.startsWith('#/templates')
           ? [{ label: 'Tubs', href: '#/tubs' }, { label: 'Templates' }]
           : hash.startsWith('#/tubs')
@@ -1886,7 +1888,7 @@ function tubTile(t, refresh, o = {}) {
     'article',
     { class: `tile${o.compact ? ' compact' : ''}`, dataset: { tone: st.tone, tub: t.name } },
     tubMark(t, st),
-    h('div', { class: 'tile-main' }, h('span', { class: 'tile-title' }, h('a', { class: 'tile-name', href: `#/tub/${encodeURIComponent(t.name)}`, style: `view-transition-name: tub-${t.name}` }, t.name), t.tags?.includes(STAR) ? h('span', { class: 'tile-star', 'aria-label': 'Starred' }, icon('star', 13)) : null), where, limitLine(t)),
+    h('div', { class: 'tile-main' }, h('span', { class: 'tile-title' }, h('a', { class: 'tile-name', href: `#/tub/${encodeURIComponent(t.name)}`, style: `view-transition-name: tub-${t.name}` }, t.name), t.tags?.includes(STAR) ? h('span', { class: 'tile-star', 'aria-label': 'Starred' }, icon('star', 13)) : null), t.project ? h('a', { class: 'tile-project', href: `#/project/${encodeURIComponent(t.project)}` }, icon('layers', 12), `Part of ${t.project}`) : null, where, limitLine(t)),
     h(
       'div',
       { class: 'tile-actions' },
@@ -2304,16 +2306,19 @@ async function showTubs() {
       ...loose.map((t) => tubTile(t, refresh)),
       ...(coreTubs.length || core.length ? [groupTile(CORE_GROUP, coreTubs, core, refresh)] : []),
     ];
+    /** @type {Project[]} */
+    const projects = tubs.some((t) => t.project) ? await api('GET', '/v1/projects').catch(() => []) : [];
+    const strip = projectStrip(projects);
     renew(hiddenGrid, ...hid.map((t) => tubTile(t, refresh)));
     hiddenCount.textContent = String(hid.length);
     hidden.hidden = !hid.length;
     if (view === 'table') {
       renew(table, tubTable([...listed, ...coreTubs].sort(byRank), refresh));
-      if (!table.isConnected) body.replaceChildren(table, hidden);
+      body.replaceChildren(...(strip ? [strip] : []), table, hidden);
       return;
     }
     renew(grid, ...tiles);
-    if (!grid.isConnected) body.replaceChildren(grid, hidden);
+    body.replaceChildren(...(strip ? [strip] : []), grid, hidden);
     if (first) arrive(tiles);
     first = false;
   };
@@ -2322,6 +2327,180 @@ async function showTubs() {
 }
 
 
+
+// ---- Projects ---------------------------------------------------------------------
+// A project is several tubs, here and on other instances on the same mesh head,
+// that name it in tub.yaml (project:). The Tubs page lists them above the tubs;
+// a project's page shows which part runs where: each instance a blob holding its
+// parts, joined to the others by a strand, the mesh that lets the parts reach
+// each other by name.
+
+/** @typedef {{ part: string, place?: string, here: boolean, state?: 'running' | 'partial' | 'stopped', machine?: string, address?: string, online?: boolean, lastHandshakeAt?: string }} ProjectPart */
+/** @typedef {{ name: string, parts: ProjectPart[], clashes: string[], note?: string }} Project */
+
+/** Where a part runs. @param {ProjectPart} p */
+const placeOfPart = (p) => p.place ?? 'another instance';
+
+/** A part's tone: here from its services, elsewhere from whether the mesh head hears from it. @param {ProjectPart} p */
+function partTone(p) {
+  if (p.here) return p.state === 'running' ? 'ok' : p.state === 'partial' ? 'warn' : 'off';
+  return p.online ? 'ok' : 'off';
+}
+
+/** A part's state, in words. @param {ProjectPart} p */
+function partWord(p) {
+  if (p.here) return p.state === 'running' ? 'Running' : p.state === 'partial' ? 'Partly running' : 'Stopped';
+  return p.online ? 'On the mesh' : p.lastHandshakeAt ? `Last heard ${ago(p.lastHandshakeAt)}` : 'Not heard from';
+}
+
+/** The places a project's parts run on, this instance first. @param {Project} p */
+function placesOf(p) {
+  return [...new Set(p.parts.map(placeOfPart))];
+}
+
+let mapIds = 0;
+/**
+ * A project as blobs: each instance a blob with its parts in it, joined to the
+ * next by a strand of the same stuff. Small on the Tubs page, large on the
+ * project's own.
+ * @param {Project} p @param {boolean} [small]
+ */
+function projectMap(p, small = false) {
+  const places = placesOf(p);
+  const n = Math.max(places.length, 1);
+  const W = small ? 240 : 760;
+  const H = small ? 92 : 250;
+  const R = small ? 26 : 74;
+  const dot = small ? 5 : 15;
+  const id = `goo-${++mapIds}`;
+  const el = (/** @type {string} */ tag, /** @type {Record<string, string | number>} */ attrs = {}, /** @type {(Element | string)[]} */ ...kids) => {
+    const e = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
+    for (const c of kids) e.append(c);
+    return e;
+  };
+  const centers = places.map((_, i) => ({ x: (W * (i + 0.5)) / n, y: small ? H / 2 : R + 30 }));
+  /** @type {{ p: ProjectPart, x: number, y: number }[]} */
+  const dots = [];
+  places.forEach((pl, i) => {
+    const mine = p.parts.filter((x) => placeOfPart(x) === pl);
+    const c = /** @type {{ x: number, y: number }} */ (centers[i]);
+    const ring = mine.length === 1 ? 0 : R * 0.5;
+    mine.forEach((x, k) => {
+      const a = -Math.PI / 2 + (2 * Math.PI * k) / mine.length;
+      dots.push({ p: x, x: c.x + ring * Math.cos(a), y: c.y + ring * Math.sin(a) });
+    });
+  });
+  const goo = el('g', { class: 'pmap-goo', filter: `url(#${id})` });
+  places.forEach((pl, i) => {
+    const c = /** @type {{ x: number, y: number }} */ (centers[i]);
+    const here = p.parts.some((x) => x.here && placeOfPart(x) === pl);
+    goo.append(el('circle', { cx: c.x, cy: c.y, r: R * 0.82, class: here ? 'pmap-blob here' : 'pmap-blob' }));
+  });
+  for (const d of dots) goo.append(el('circle', { cx: d.x, cy: d.y, r: dot * 2.1, class: d.p.here ? 'pmap-blob here' : 'pmap-blob' }));
+  // Strands: beads along the line from one instance to the next, which the filter melts into one.
+  for (let i = 0; i + 1 < centers.length; i++) {
+    const a = /** @type {{ x: number, y: number }} */ (centers[i]);
+    const b = /** @type {{ x: number, y: number }} */ (centers[i + 1]);
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    const step = R * 0.16;
+    for (let t = 0; t <= len; t += step) {
+      const f = t / len;
+      // Thinnest in the middle, as two drops pulling apart.
+      const r = R * ((small ? 0.2 : 0.15) + 0.12 * Math.abs(f - 0.5) * 2);
+      goo.append(el('circle', { cx: a.x + (b.x - a.x) * f, cy: a.y + (b.y - a.y) * f, r, class: 'pmap-blob' }));
+    }
+  }
+  const blur = small ? 3 : 9;
+  const svg = el(
+    'svg',
+    { viewBox: `0 0 ${W} ${H}`, class: small ? 'pmap small' : 'pmap', role: 'img', 'aria-label': `${p.name}: ${p.parts.length} ${p.parts.length === 1 ? 'part' : 'parts'} on ${places.join(', ')}` },
+    el('defs', {}, el('filter', { id, x: '-20%', y: '-40%', width: '140%', height: '180%' }, el('feGaussianBlur', { in: 'SourceGraphic', stdDeviation: blur, result: 'b' }), el('feColorMatrix', { in: 'b', mode: 'matrix', values: '1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -9', result: 'goo' }), el('feComposite', { in: 'SourceGraphic', in2: 'goo', operator: 'atop' }))),
+    goo,
+  );
+  for (const d of dots) {
+    const tone = partTone(d.p);
+    const g = el('g', { class: 'pmap-part', 'data-tone': tone }, el('title', {}, `${d.p.part} on ${placeOfPart(d.p)}: ${partWord(d.p)}`), el('circle', { cx: d.x, cy: d.y, r: dot, class: 'pmap-dot' }));
+    if (!small) g.append(el('text', { x: d.x, y: d.y + dot + 17, class: 'pmap-label' }, d.p.part));
+    svg.append(g);
+  }
+  if (!small) {
+    places.forEach((pl, i) => {
+      const c = /** @type {{ x: number, y: number }} */ (centers[i]);
+      const here = p.parts.some((x) => x.here && placeOfPart(x) === pl);
+      svg.append(el('text', { x: c.x, y: c.y + R + 52, class: here ? 'pmap-place here' : 'pmap-place' }, here ? `${pl} (this instance)` : pl));
+    });
+  }
+  return svg;
+}
+
+/** The project tiles above the tubs: one per project, linking to its page. @param {Project[]} list */
+function projectStrip(list) {
+  if (!list.length) return null;
+  return h(
+    'section',
+    { class: 'projects', 'aria-label': 'Projects' },
+    ...list.map((p) => {
+      const places = placesOf(p);
+      const bad = p.parts.filter((x) => partTone(x) !== 'ok').length;
+      return h(
+        'a',
+        { class: 'project-tile', href: `#/project/${encodeURIComponent(p.name)}` },
+        projectMap(p, true),
+        h('span', { class: 'project-tile-text' }, h('b', {}, p.name), h('span', { class: 'muted small' }, `${p.parts.length} ${p.parts.length === 1 ? 'part' : 'parts'} on ${places.length} ${places.length === 1 ? 'instance' : 'instances'}`), bad || p.clashes.length ? h('span', { class: 'small', dataset: { tone: 'warn' } }, icon('alert', 13), p.clashes.length ? 'Two parts share a name' : `${bad} ${bad === 1 ? 'needs' : 'need'} attention`) : null),
+      );
+    }),
+  );
+}
+
+/** @param {string} name */
+async function showProject(name) {
+  const back = h('a', { class: 'back', href: '#/tubs' }, icon('back', 16), 'Tubs');
+  const head = h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, name), h('p', { class: 'tally' }, skel('skel-line w-30 thin'))));
+  const body = h('div', { class: 'project-page' }, h('div', { class: 'panel' }, skel('skel-line w-60'), skel('skel-line w-40')));
+  render(back, head, body);
+  let drawn = '';
+  const draw = async () => {
+    /** @type {Project} */
+    let p;
+    try {
+      p = await api('GET', `/v1/projects/${encodeURIComponent(name)}`);
+    } catch (err) {
+      if (/** @type {any} */ (err)?.status !== 404) throw err;
+      return void render(back, h('div', { class: 'panel empty' }, disc('off', 'layers', 'big'), h('h2', {}, `No project named ${name}`), h('p', {}, 'A project is the tubs that say project: ', h('code', {}, name), ' in their tub.yaml. None here does.'), h('a', { class: 'btn', href: '#/tubs' }, icon('back', 16), 'All tubs')));
+    }
+    const key = JSON.stringify(p);
+    if (key === drawn) return;
+    drawn = key;
+    const places = placesOf(p);
+    head.replaceChildren(h('div', {}, h('h1', {}, p.name), h('p', { class: 'muted' }, `${p.parts.length} ${p.parts.length === 1 ? 'part' : 'parts'} on ${places.length} ${places.length === 1 ? 'instance' : 'instances'}. The parts reach each other by tub name over the mesh.`)));
+    const rows = p.parts.map((x) =>
+      h(
+        'tr',
+        {},
+        h('td', {}, x.here ? h('a', { href: `#/tub/${encodeURIComponent(x.part)}` }, x.part) : h('span', {}, x.part)),
+        h('td', {}, x.here ? h('span', {}, placeOfPart(x), h('span', { class: 'muted' }, ' (this instance)')) : placeOfPart(x)),
+        h('td', {}, h('span', { class: 'part-state', dataset: { tone: partTone(x) } }, h('i', { class: 'dot' }), partWord(x))),
+        h('td', {}, x.machine ? h('code', {}, p.clashes.includes(x.part) ? `${x.machine}.mesh.internal` : x.part) : h('span', { class: 'muted' }, x.here ? 'Not on the mesh' : '')),
+      ),
+    );
+    renew(
+      body,
+      h('div', { class: 'panel pmap-panel' }, projectMap(p)),
+      p.note ? h('p', { class: 'notice' }, icon('info', 16), h('span', {}, p.note)) : null,
+      p.clashes.length
+        ? h('p', { class: 'notice' }, icon('alert', 16), h('span', {}, `${p.clashes.join(', ')}: two parts share this name on different instances, so neither answers to it. Rename one of the tubs; until then each is reached by its machine name.`))
+        : null,
+      h(
+        'div',
+        { class: 'tub-table-wrap' },
+        h('table', { class: 'tub-table project-parts' }, h('thead', {}, h('tr', {}, h('th', {}, 'Part'), h('th', {}, 'Runs on'), h('th', {}, 'State'), h('th', {}, 'Reached as'))), h('tbody', {}, ...rows)),
+      ),
+    );
+  };
+  await draw();
+  poll(draw);
+}
 
 // ---- Go to ------------------------------------------------------------------------
 // Ctrl+K (or /) opens one box that finds any page, tub, section of a tub,
@@ -12463,7 +12642,7 @@ function pageTitle(where) {
 function navKeyOf(hash) {
   const settings = /^#\/settings(?:\/([a-z]+))?/.exec(hash);
   if (settings) return settings[1] && side.querySelector(`[data-nav="settings/${settings[1]}"]`) ? `settings/${settings[1]}` : 'settings';
-  if (/^#\/(tubs?|core)\b/.test(hash)) return 'tubs';
+  if (/^#\/(tubs?|core|project)\b/.test(hash)) return 'tubs';
   if (hash.startsWith('#/templates')) return 'templates';
   if (hash.startsWith('#/metrics')) return 'metrics';
   return 'overview';
@@ -12482,7 +12661,8 @@ function route() {
   const hash = location.hash || '#/';
   const tub = /^#\/tub\/([^/]+)(?:\/([a-z][a-z0-9-]*))?$/.exec(hash);
   const core = /^#\/core\/([^/]+)$/.exec(hash);
-  const section = hash.startsWith('#/settings') ? 'settings' : tub || core || hash.startsWith('#/tubs') ? 'tubs' : hash.startsWith('#/templates') ? 'templates' : hash.startsWith('#/metrics') ? 'metrics' : 'overview';
+  const project = /^#\/project\/([^/]+)$/.exec(hash);
+  const section = hash.startsWith('#/settings') ? 'settings' : tub || core || project || hash.startsWith('#/tubs') ? 'tubs' : hash.startsWith('#/templates') ? 'templates' : hash.startsWith('#/metrics') ? 'metrics' : 'overview';
   markNav(hash);
   openSide(false);
   const welcome = /^#\/welcome(?:\/(\d))?$/.exec(hash);
@@ -12530,6 +12710,8 @@ function route() {
           ? showTub(decodeURIComponent(tub[1]), tub[2])
           : core
             ? showCore(decodeURIComponent(core[1]))
+          : project
+            ? showProject(decodeURIComponent(project[1]))
             : settings
               ? showSettings(settings[1])
               : hash.startsWith('#/metrics')

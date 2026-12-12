@@ -717,6 +717,22 @@ test('SHEBANG_TUBS_URL and SHEBANG_TUBS_KEY together work without the file', asy
   }
 });
 
+test('projects: every project, or one by name', async () => {
+  const tubd = await fakeTubd();
+  const { dir, cleanup } = tempConfig();
+  try {
+    const env = { SHEBANG_TUBS_URL: tubd.url, SHEBANG_TUBS_KEY: KEY };
+    await run(['projects'], { config: dir, env });
+    assert.equal(tubd.seen.at(-1)?.path, '/v1/projects');
+    await run(['projects', 'notes'], { config: dir, env });
+    assert.equal(tubd.seen.at(-1)?.path, '/v1/projects/notes');
+    assert.equal(tubd.seen.at(-1)?.method, 'GET');
+  } finally {
+    cleanup();
+    await tubd.close();
+  }
+});
+
 test('guide: the instance copy when it answers, the bundled one when not, and topics', async () => {
   const tubd = await fakeTubd();
   const { dir, cleanup } = tempConfig();

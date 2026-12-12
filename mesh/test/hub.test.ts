@@ -379,6 +379,73 @@ test('names: each machine gets its account\'s machines by name, kept current; ot
   }
 });
 
+test('projects: a machine says its project by its own token; its siblings reach it by part name, and clashes are left out', async () => {
+  const t = await setup();
+  try {
+    const key = await t.keyFor('owner');
+    const code = async (name: string) => (await t.call('/v1/hub/codes', key, 'POST', { name })).body.code;
+    const db = await t.join(await code('db-home'), 1);
+    const web = await t.join(await code('web-office'), 2);
+    const lone = await t.join(await code('lone-home'), 3);
+    const other = await t.join((await t.call('/v1/hub/codes', await t.keyFor('someone-else'), 'POST', { name: 'db-theirs' })).body.code, 4);
+    const tok = { db: db.body.token, web: web.body.token, lone: lone.body.token, other: other.body.token };
+    const names = async (token: string) => (await t.call('/hub/v1/node', token)).body.dns.records.map((r: { name: string }) => r.name);
+
+    // No project yet: machine names only.
+    assert.deepEqual((await t.call('/hub/v1/node/project', tok.db)).body, { project: null, parts: [], clashes: [] });
+    const before = (await t.call('/hub/v1/node', tok.web)).body.etag;
+
+    // Bad input is refused, readable.
+    assert.equal((await t.call('/hub/v1/node/project', tok.db, 'PUT', { name: 'Notes!', part: 'db' })).status, 400);
+    assert.equal((await t.call('/hub/v1/node/project', tok.db, 'PUT', { name: 'notes', part: 'db.x' })).status, 400);
+    assert.equal((await t.call('/hub/v1/node/project', undefined, 'PUT', { name: 'notes', part: 'db' })).status, 401);
+
+    // Two parts of notes, on two instances; the other account's db says notes too.
+    const set = await t.call('/hub/v1/node/project', tok.db, 'PUT', { name: 'notes', part: 'db', place: 'home' });
+    assert.equal(set.status, 200);
+    assert.equal(set.body.project, 'notes');
+    await t.call('/hub/v1/node/project', tok.web, 'PUT', { name: 'notes', part: 'web', place: 'office' });
+    await t.call('/hub/v1/node/project', tok.other, 'PUT', { name: 'notes', part: 'db', place: 'theirs' });
+
+    // Each part reaches the other by part name; a machine outside the project doesn't get the aliases.
+    assert.deepEqual(await names(tok.web), ['db', 'db-home', 'lone-home', 'web', 'web-office']);
+    assert.deepEqual(await names(tok.db), ['db', 'db-home', 'lone-home', 'web', 'web-office']);
+    assert.deepEqual(await names(tok.lone), ['db-home', 'lone-home', 'web-office']);
+    assert.deepEqual(await names(tok.other), ['db', 'db-theirs']);
+    assert.notEqual((await t.call('/hub/v1/node', tok.web)).body.etag, before, 'siblings see the change at their next poll');
+    const dbAddr = db.body.node.address;
+    assert.equal((await t.call('/hub/v1/node', tok.web)).body.dns.records.find((r: { name: string }) => r.name === 'db').address, dbAddr);
+
+    // The project's parts, wherever they run; only the account's own.
+    const view = (await t.call('/hub/v1/node/project', tok.web)).body;
+    assert.equal(view.project, 'notes');
+    assert.deepEqual(view.parts.map((p: { part: string; place: string; machine: string; self: boolean }) => [p.part, p.place, p.machine, p.self]), [
+      ['db', 'home', 'db-home', false],
+      ['web', 'office', 'web-office', true],
+    ]);
+    assert.deepEqual(view.clashes, []);
+    assert.equal((await t.call('/v1/hub', key)).body.nodes.find((n: { name: string }) => n.name === 'db-home').project.part, 'db');
+
+    // A second machine claiming part db: neither gets the alias, and the clash is named.
+    await t.call('/hub/v1/node/project', tok.lone, 'PUT', { name: 'notes', part: 'db', place: 'home' });
+    assert.deepEqual(await names(tok.web), ['db-home', 'lone-home', 'web', 'web-office']);
+    assert.deepEqual((await t.call('/hub/v1/node/project', tok.web)).body.clashes, ['db']);
+
+    // A part named like a machine is left to the machine.
+    await t.call('/hub/v1/node/project', tok.lone, 'PUT', { name: 'notes', part: 'web-office' });
+    assert.equal((await t.call('/hub/v1/node', tok.db)).body.dns.records.filter((r: { name: string }) => r.name === 'web-office').length, 1);
+
+    // Leaving the project takes the aliases away; leaving the hub does too.
+    await t.call('/hub/v1/node/project', tok.lone, 'PUT', { name: null });
+    assert.equal((await t.call('/hub/v1/node/project', tok.lone)).body.project, null);
+    assert.deepEqual(await names(tok.web), ['db', 'db-home', 'lone-home', 'web', 'web-office']);
+    assert.equal((await t.call('/hub/v1/node', tok.db, 'DELETE')).status, 200);
+    assert.deepEqual(await names(tok.web), ['lone-home', 'web', 'web-office']);
+  } finally {
+    await t.pub.close();
+  }
+});
+
 test('wrong codes are limited per address', async () => {
   const t = await setup();
   try {

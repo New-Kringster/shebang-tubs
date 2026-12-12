@@ -21,6 +21,7 @@ needs: [SMTP_HOST, {key: API_KEY, about: from the provider's settings}]  # .env 
 tasks: [{name: digest, service: app, command: "php artisan digest", schedule: "0 8 * * *"}]  # scheduled commands
 tags: [media]                         # filing on the owner's tubs page
 group: Media
+project: notes                        # a project spread over tubs and instances; see the services topic (The mesh)
 widgets: [...]                        # see Widgets below
 pages: [...]
 ```

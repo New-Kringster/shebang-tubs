@@ -319,7 +319,7 @@ function tubs() {
     minecraft: { name: 'minecraft', icon: 'pickaxe', color: '#4ade80', port: 20025, url: lan(20025), publics: [{ service: 'server', port: 25565, hostPort: 20025, url: lan(20025), addresses: [] }], createdAt: '2026-11-26T10:00:00Z', services: [{ service: 'server', state: 'paused', health: '', exitCode: 0 }, { service: 'backup', state: 'paused', health: '', exitCode: 0 }] },
     homepage: { name: 'homepage', tags: ['core'], icon: 'layout-dashboard', color: '#22c55e', port: 20023, url: lan(20023), publics: [{ service: 'homepage', port: 3000, hostPort: 20023, url: lan(20023), addresses: [] }], createdAt: '2026-11-21T10:00:00Z', services: [{ service: 'homepage', state: 'running', health: '', exitCode: 0 }] },
     'old-blog': { name: 'old-blog', tags: ['hidden', 'archive'], icon: 'newspaper', port: 20024, url: lan(20024), publics: [{ service: 'web', port: 80, hostPort: 20024, url: lan(20024), addresses: [] }], createdAt: '2026-10-02T10:00:00Z', services: [{ service: 'web', state: 'exited', health: '', exitCode: 0 }] },
-    notes: { name: 'notes', disk: 'sparse', mesh: 'notes-tub', tags: ['writing', 'starred'], version: SHA('c'), source: { repo: 'braven/notes', url: '', branch: 'main', dir: 'apps/notes', sha: SHA('9'), checkedAt: ago(40_000), htmlUrl: 'https://github.com/braven/notes/tree/main/apps/notes', webhook: true, build: { pack: 'railpack', port: 3000, startCmd: 'node server.js' }, onFailure: 'revert' }, port: 20001, url: lan(20001), external: [{ url: 'https://notes.chiambucket.com', via: 'Nginx Proxy Manager', service: 'web' }], publics: [{ service: 'web', port: 3000, hostPort: 20001, url: lan(20001), addresses: [] }], authProvider: 'custom', createdAt: '2026-11-20T10:00:00Z', services: [{ service: 'web', state: 'running', health: '', exitCode: 0 }, { service: 'db', state: 'running', health: 'healthy', exitCode: 0 }] },
+    notes: { name: 'notes', disk: 'sparse', mesh: 'notes-tub', project: 'notes', tags: ['writing', 'starred'], version: SHA('c'), source: { repo: 'braven/notes', url: '', branch: 'main', dir: 'apps/notes', sha: SHA('9'), checkedAt: ago(40_000), htmlUrl: 'https://github.com/braven/notes/tree/main/apps/notes', webhook: true, build: { pack: 'railpack', port: 3000, startCmd: 'node server.js' }, onFailure: 'revert' }, port: 20001, url: lan(20001), external: [{ url: 'https://notes.chiambucket.com', via: 'Nginx Proxy Manager', service: 'web' }], publics: [{ service: 'web', port: 3000, hostPort: 20001, url: lan(20001), addresses: [] }], authProvider: 'custom', createdAt: '2026-11-20T10:00:00Z', services: [{ service: 'web', state: 'running', health: '', exitCode: 0 }, { service: 'db', state: 'running', health: 'healthy', exitCode: 0 }] },
   } as Record<string, Record<string, unknown>>;
 }
 
@@ -792,6 +792,20 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         if (mode === 'grid-custom' && key.endsWith(':overview')) return json(200, { items: [{ id: 'tubs', w: 8, h: 2 }, { id: 'flashdeck/due', w: 4, h: 2 }, { id: 'notes/words', w: 4, h: 2 }, { id: 'notes/sync', w: 4, h: 2 }, { id: 'web', w: 4, h: 2 }, { id: 'activity', w: 12, h: 3 }], seen: ['notes/words', 'notes/sync', 'flashdeck/due'] });
         return json(200, layouts.get(key) ?? null);
       }
+      // One project across instances: the app here, its database and a print relay at the office, a backup at a friend's.
+      const notesProject = {
+        name: 'notes',
+        parts: [
+          { part: 'notes', place: 'tubs', here: true, state: 'running', machine: 'notes-tubs', address: '100.96.0.4', online: true },
+          { part: 'notes-db', place: 'office', here: false, machine: 'notes-db-office', address: '100.96.0.9', online: true, lastHandshakeAt: ago(20_000) },
+          { part: 'notes-print', place: 'office', here: false, machine: 'notes-print-office', address: '100.96.0.10', online: true, lastHandshakeAt: ago(35_000) },
+          { part: 'notes-backup', place: 'cabin', here: false, machine: 'notes-backup-cabin', address: '100.96.0.14', online: false, lastHandshakeAt: ago(3 * 3600_000) },
+        ],
+        clashes: [],
+      };
+      if (p === '/v1/projects') return json(200, mode === 'fresh' || mode === 'empty' ? [] : [notesProject]);
+      if (p === '/v1/projects/notes') return json(200, notesProject);
+      if (p.startsWith('/v1/projects/')) return json(404, { error: `no tub here is part of a project named ${decodeURIComponent(p.slice(13))}` });
       if (p === '/v1/tubs') return json(200, mode === 'fresh' || mode === 'empty' ? [] : mode === 'busy' ? Object.values(all).map((t) => (t.name === 'notes' ? { ...t, activity: 'deploying' } : t)) : Object.values(all));
       if (p === '/v1/analytics') {
         if (req.method === 'PUT') {

@@ -76,7 +76,19 @@ export interface HubNode {
   /** For an assist guest: its session, and the host key of its built-in SSH server. */
   sessionId?: string;
   hostKey?: string;
+  /**
+   * The project this machine is a part of, as the tubs instance that runs it
+   * says (tub.yaml `project:`). The project's other parts reach it by `part`
+   * alone, wherever each runs; `place` is the instance it runs on.
+   */
+  project?: HubProject;
   createdAt: string;
+}
+
+export interface HubProject {
+  name: string;
+  part: string;
+  place?: string;
 }
 
 export interface HubRule {
@@ -170,6 +182,10 @@ export const HUB_DEFAULTS = {
 
 export const NODE_TOKEN_PREFIX = 'shebang_node_';
 const NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
+/** A project's name, as tub.yaml gives it. */
+const PROJECT = /^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/;
+/** A part's name: one DNS label, which is what its siblings look up. */
+const LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 /**
  * The names machines answer each other's addresses under: <machine>.mesh.internal,
  * answered by each machine's own shebang-mesh. tubs.internal too, so tubs that
@@ -588,6 +604,7 @@ export class Hub {
       dnsName: n.kind === 'device' ? `${n.name}.${MESH_DOMAIN}` : undefined,
       hostname: n.hostname,
       os: n.os,
+      ...(n.project ? { project: n.project } : {}),
       disabled: n.disabled,
       online: !n.disabled && this.online(n),
       lastHandshakeAt: s?.lastHandshake ? new Date(s.lastHandshake * 1000).toISOString() : undefined,
@@ -1151,7 +1168,7 @@ export class Hub {
       mtu: 1420,
       keepalive: 25,
       pollSeconds: n.kind === 'assist' ? 2 : 30,
-      ...(n.kind === 'device' ? { ...this.directConfig(n), dns: this.dnsConfig(n.sub) } : {}),
+      ...(n.kind === 'device' ? { ...this.directConfig(n), dns: this.dnsConfig(n.sub, n) } : {}),
       ...(s
         ? {
             assist: {
@@ -1168,13 +1185,86 @@ export class Hub {
     };
   }
 
-  /** The account's machines by name, for each machine to answer itself. Assist guests have no name here. */
-  private dnsConfig(sub: string) {
-    const records = this.nodesOf(sub)
-      .filter((x) => x.kind === 'device')
-      .map((x) => ({ name: x.name, address: x.address }))
-      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  /**
+   * The account's machines by name, for each machine to answer itself, and for
+   * a machine in a project its siblings by part name too (`db` as well as
+   * `db-home`). A part name that is also a machine's name, or that two
+   * machines in the project share, is left out: it would point at the wrong
+   * one. Assist guests have no name here.
+   */
+  private dnsConfig(sub: string, n?: HubNode) {
+    const devices = this.nodesOf(sub).filter((x) => x.kind === 'device');
+    const records = devices.map((x) => ({ name: x.name, address: x.address }));
+    if (n?.project) {
+      const machines = new Set(devices.map((x) => x.name));
+      for (const [part, ms] of this.partsOf(devices, n.project.name)) {
+        if (ms.length === 1 && !machines.has(part)) records.push({ name: part, address: ms[0]!.address });
+      }
+    }
+    records.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     return { domain: MESH_DOMAIN, also: MESH_DOMAIN_ALSO, records };
+  }
+
+  /** A project's machines among `nodes`, by part name. */
+  private partsOf(nodes: HubNode[], project: string): Map<string, HubNode[]> {
+    const parts = new Map<string, HubNode[]>();
+    for (const x of nodes) {
+      if (x.kind !== 'device' || x.project?.name !== project) continue;
+      parts.set(x.project.part, [...(parts.get(x.project.part) ?? []), x]);
+    }
+    return parts;
+  }
+
+  /**
+   * A machine says which project it is a part of, by its own token: {name,
+   * part, place?}, or {name: null} for none. Its siblings reach it by part name
+   * from their next config.
+   */
+  async setProject(n: HubNode, body: Record<string, unknown>) {
+    if (n.kind !== 'device') throw new HttpError(409, 'only a machine joined for good is part of a project');
+    let next: HubProject | undefined;
+    if (body.name !== null && body.name !== undefined && body.name !== '') {
+      const { name, part, place } = body;
+      if (typeof name !== 'string' || !PROJECT.test(name)) throw new HttpError(400, 'name: a project name, lowercase letters, digits and -, up to 32 characters');
+      if (typeof part !== 'string' || !LABEL.test(part)) throw new HttpError(400, 'part: the name its siblings use, one DNS label (lowercase letters, digits and -)');
+      if (place !== undefined && (typeof place !== 'string' || place.length > 63 || /[\u0000-\u001f]/.test(place))) throw new HttpError(400, 'place: where it runs, up to 63 characters');
+      next = { name, part, ...(place ? { place } : {}) };
+    }
+    const same = JSON.stringify(n.project ?? null) === JSON.stringify(next ?? null);
+    if (!same) {
+      await this.host.update((d) => {
+        const cur = d.hub.nodes[n.id];
+        if (!cur) throw new HttpError(410, 'this machine is no longer on the mesh hub', { reason: 'removed' });
+        if (next) cur.project = next;
+        else delete cur.project;
+      });
+      this.changed(n.sub);
+    }
+    return this.projectOf(this.data.nodes[n.id] ?? n);
+  }
+
+  /**
+   * The parts of a machine's project, wherever each runs: {project, parts:
+   * [{part, place, machine, address, online, lastHandshakeAt}], clashes}, where
+   * clashes lists part names two machines share (neither is reachable by it).
+   */
+  projectOf(n: HubNode) {
+    if (!n.project) return { project: null, parts: [], clashes: [] };
+    const parts = this.partsOf(this.nodesOf(n.sub), n.project.name);
+    const out = [...parts.values()].flat().map((x) => {
+      const s = this.stats.get(x.publicKey);
+      return {
+        part: x.project!.part,
+        ...(x.project!.place ? { place: x.project!.place } : {}),
+        machine: x.name,
+        address: x.address,
+        online: !x.disabled && this.online(x),
+        ...(s?.lastHandshake ? { lastHandshakeAt: new Date(s.lastHandshake * 1000).toISOString() } : {}),
+        self: x.id === n.id,
+      };
+    });
+    out.sort((a, b) => (a.part < b.part ? -1 : a.part > b.part ? 1 : a.machine < b.machine ? -1 : 1));
+    return { project: n.project.name, parts: out, clashes: [...parts].filter(([, ms]) => ms.length > 1).map(([p]) => p).sort() };
   }
 
   /** A machine's config, waiting up to `waitMs` for it to change from `etag`. */

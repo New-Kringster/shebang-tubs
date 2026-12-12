@@ -75,3 +75,27 @@ machine) instead of a public address.
 
 Direct connections are unlimited. Traffic that has to go through shebang's
 relay is limited to 10 Mbit/s per machine.
+
+### Projects across instances
+
+One app can run as several tubs, on this instance and on others joined to
+the same mesh head: the part that needs the office network (a printer, a
+door controller) at the office, the rest at home. Give every part the same
+`project:` in its tub.yaml. Each part is still a plain tub of its own,
+deployed, exported and backed up on its own.
+
+On the mesh the parts then reach each other by tub name alone: a tub
+`notes-db` on another instance answers at `notes-db` (and
+`notes-db.mesh.internal`), so write `postgres://notes-db:5432/...` in the
+app. A service of the tub's own compose.yaml with the same name answers
+first. Two parts with the same tub name on different instances clash, and
+neither answers by that name until one is renamed. A part joins the mesh
+through its `public` service, or its first service when it has none (a
+database part needs no `public`, and gets no LAN port).
+
+- `projects`: every project here, each part with where it runs and whether
+  the mesh head hears from it.
+- `projects <project>`: one of them, with any clashes.
+
+This needs the mesh hub (shebang's, this instance's own head, or another
+head it joined), not the tubs mesh.
