@@ -99,6 +99,7 @@ const OPTIONS = /** @type {const} */ ({
   input: { type: 'string' },
   secrets: { type: 'boolean' },
   why: { type: 'string' },
+  about: { type: 'string' },
   json: { type: 'boolean' },
   css: { type: 'boolean' },
   stdin: { type: 'boolean' },
@@ -563,6 +564,83 @@ async function design(args, flags) {
     return void process.stdout.write(view.css);
   }
   out(view.markdown);
+}
+
+const KEYS_USAGE = 'keys | keys set <NAME> [--about text] | keys rm <NAME>';
+
+/**
+ * Shared keys: kept once on the instance for every tub whose tub.yaml needs
+ * them. A value never goes on the command line (shell history, process
+ * lists): it is piped in, or typed at a prompt that does not echo it.
+ * @param {string[]} args @param {Flags} flags
+ */
+async function keys(args, flags) {
+  const s = session(flags);
+  const [sub, name] = args;
+  if (sub === undefined) {
+    const r = /** @type {{keys: {key: string, about?: string, length: number, setAt: string, tubs: string[]}[], wanted: {key: string, about?: string, tubs: string[]}[]}} */ ((await bodyOf(await call(s, 'GET', '/v1/keys'))).data);
+    if (flags.json) return json(r);
+    const lines = r.keys.length
+      ? ['Shared keys (values are never shown):', ...r.keys.map((k) => `  ${k.key}${k.about ? `  ${k.about}` : ''}  (${k.length} characters, ${k.tubs.length ? `in ${k.tubs.join(', ')}` : 'no tub uses it yet'})`)]
+      : ['No shared keys yet.'];
+    if (r.wanted.length) {
+      lines.push('', 'Needed by tubs, and nobody has given them yet (ask the owner once, then keys set):');
+      for (const w of r.wanted) lines.push(`  ${w.key}${w.about ? `  ${w.about}` : ''}  (${w.tubs.join(', ')})`);
+    }
+    return out(lines.join('\n'));
+  }
+  if (sub === 'set') {
+    if (!name || args.length > 2 || name.includes('=')) throw usageError(`Usage: ${NPX} keys set <NAME> [--about text], with the value piped in or typed at the prompt (never on the command line)`);
+    const value = (process.stdin.isTTY ? await askHidden(`Value for ${name} (not shown): `) : await readStdin()).replace(/\r?\n$/, '');
+    if (!value) throw usageError('No value given: pipe it in, or type it at the prompt.');
+    const r = /** @type {{key: string, replaced: boolean, tubs: {name: string, applied?: boolean, error?: string}[]}} */ ((await bodyOf(await call(s, 'PUT', `/v1/keys/${encodeURIComponent(name)}`, { json: { value, ...(typeof flags.about === 'string' ? { about: flags.about } : {}) } }))).data);
+    if (flags.json) return json(r);
+    const done = r.tubs.filter((t) => !t.error);
+    const failed = r.tubs.filter((t) => t.error);
+    out([
+      `${r.replaced ? 'Replaced' : 'Kept'} ${r.key}.`,
+      done.length ? `Now in ${done.map((t) => `${t.name}${t.applied ? ' (restarted)' : ''}`).join(', ')}.` : 'No tub needed it yet: tubs whose tub.yaml needs it get it when they deploy.',
+      ...failed.map((t) => `Not in ${t.name}: ${t.error}`),
+    ].join('\n'));
+    return;
+  }
+  if (sub === 'rm' || sub === 'remove') {
+    if (!name) throw usageError(`Usage: ${NPX} ${KEYS_USAGE}`);
+    const r = /** @type {{removed: string, keptBy: string[]}} */ ((await bodyOf(await call(s, 'DELETE', `/v1/keys/${encodeURIComponent(name)}`))).data);
+    if (flags.json) return json(r);
+    return out(`Forgot ${r.removed}.${r.keptBy.length ? ` ${r.keptBy.join(', ')} still ${r.keptBy.length === 1 ? 'has' : 'have'} it in .env.` : ''}`);
+  }
+  throw usageError(`Usage: ${NPX} ${KEYS_USAGE}`);
+}
+
+/** Reads a line from the terminal without echoing it. @param {string} prompt @returns {Promise<string>} */
+function askHidden(prompt) {
+  return new Promise((resolve, reject) => {
+    process.stderr.write(prompt);
+    const stdin = process.stdin;
+    stdin.setRawMode(true);
+    stdin.resume();
+    let got = '';
+    /** @param {Buffer} buf */
+    const onData = (buf) => {
+      for (const ch of buf.toString('utf8')) {
+        if (ch === '\r' || ch === '\n') return finish();
+        if (ch === '\u0003') return finish(new CliError('Cancelled.', 130));
+        if (ch === '\u007f' || ch === '\b') got = got.slice(0, -1);
+        else got += ch;
+      }
+    };
+    /** @param {Error} [err] */
+    const finish = (err) => {
+      stdin.off('data', onData);
+      stdin.setRawMode(false);
+      stdin.pause();
+      process.stderr.write('\n');
+      if (err) reject(err);
+      else resolve(got);
+    };
+    stdin.on('data', onData);
+  });
 }
 
 /** @param {string[]} _args @param {Flags} flags */
@@ -1260,6 +1338,11 @@ const COMMANDS = {
   },
   templates: { usage: 'templates [words]', summary: 'Find a ready-made app to deploy (do template.deploy slug=<slug> to deploy it).', run: simple((a) => ['GET', `/v1/templates${query({ q: a.join(' ') || undefined })}`]) },
   unsource: { usage: 'unsource <tub>', summary: 'Stop following the repository (the tub keeps its code).', run: simple(needing(1, 'unsource <tub>', (a) => ['DELETE', `${tub(a[0])}/source`])) },
+  keys: {
+    usage: KEYS_USAGE,
+    summary: "Keys kept once for every tub that needs them (API keys, passwords): list them (never their values), keep one (the value piped in or typed, never as an argument; tubs whose tub.yaml needs it get it in .env, and replacing it replaces it everywhere), or forget one. Ask the owner for a key once and keep it here rather than in one tub.",
+    run: keys,
+  },
   env: {
     usage: 'env <tub> [KEY=value …] [--unset KEY]… [--apply] [--reveal]',
     summary: 'Show the tub\'s .env key by key (values with --reveal), or set and remove keys (--apply recreates what changed now).',

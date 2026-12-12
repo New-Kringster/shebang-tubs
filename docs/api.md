@@ -210,6 +210,10 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 - `tub` (string, query, optional): only this tub's
 
+### `GET /v1/keys`
+
+`keys.list`: Keys kept once for every tub (an OpenAI or Stripe key, an SMTP password), never with their values: {keys: [{key, about?, length, setAt, setBy?, tubs}], wanted: [{key, tubs, about?}]}. tubs: the tubs whose .env holds that value. wanted: keys tubs' tub.yaml needs that neither their .env nor the shared keys have: ask the owner for those once and keys.set them.
+
 ### `GET /v1/alerts`
 
 `alerts.get`: Alert settings (events on or off, quietMinutes, diskPercent, channels without their secrets), every event with its meaning, and the recent alerts, newest first.
@@ -1076,6 +1080,20 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 ### `POST /v1/offsite/sync`
 
 `offsite.sync`: Copies every snapshot not off-site yet, and waits: {copied: ["tub/id"]}.
+
+### `PUT /v1/keys/:key`
+
+`keys.set`: Keeps a key for every tub that needs it: a tub gets it in .env when its tub.yaml needs lists the name and its .env has no value of its own (at once for tubs already deployed, and at every deploy). Replacing a key replaces it in every tub that had the old value, recreating their running services. The value is never shown again. Answers {key, about?, length, setAt, replaced, tubs: [{name, applied?, error?}]}.
+
+- `key` (string, path): the variable name, such as OPENAI_API_KEY
+- `value` (string, body): the key itself
+- `about` (string, body, optional): what it is, such as "OpenAI, Braven's account"; empty clears it
+
+### `DELETE /v1/keys/:key`
+
+`keys.remove`: Forgets a shared key. Tubs keep the value in their .env (keptBy names them): change it there with tub.env.set, or keys.set a new value first to replace it everywhere.
+
+- `key` (string, path): the variable name
 
 ### `PUT /v1/alerts`
 

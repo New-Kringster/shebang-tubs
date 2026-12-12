@@ -172,6 +172,15 @@ The command line tool is all you need, wherever you run:
   the secrets switch, if the owner narrowed you); `env <tub> KEY=value --unset OLD
   --apply` changes them and recreates the services that read them. Keys
   tubd writes itself are marked managed: a deploy may write them again.
+- `keys`: keys the owner gives once for every tub (an OpenAI or Stripe key,
+  a mail password), listed by name, never by value, with the tubs that use
+  each and the keys tubs need that nobody has given yet. A tub gets one in
+  its .env when its tub.yaml `needs` names it and it has no value of its
+  own. Ask the owner for a third-party key once: they add it in Settings ›
+  Shared keys, or you keep the one they give you with `printf %s "$VALUE" |
+  {{cli}} keys set NAME --about "what it is"` (piped or typed, never an
+  argument), rather than in one tub's .env. Replacing a key replaces it in
+  every tub that had it; `keys rm NAME` forgets it (tubs keep their copy).
 - `files <tub> [path]`, `cat <tub> <path>`, `put-file <tub> <path> <local
   file>` for config files. Stop and start the tub to apply them. A deploy
   replaces everything but `data/`, `restore/` and `.env`, so lasting changes

@@ -7063,7 +7063,7 @@ function envPanel(name) {
   const adder = h('form', { class: 'env-add' });
   const bar = h('div', { class: 'savebar', hidden: true, role: 'region', 'aria-label': 'Unsaved changes' });
   f.body.append(head, rows, adder, bar);
-  /** @typedef {{ key: string, set: boolean, length: number, value?: string, needed?: boolean, about?: string, managed?: boolean }} EnvVar */
+  /** @typedef {{ key: string, set: boolean, length: number, value?: string, needed?: boolean, about?: string, managed?: boolean, shared?: boolean }} EnvVar */
   /** @type {EnvVar[]} */
   let vars = [];
   let revealed = false;
@@ -7137,6 +7137,7 @@ function envPanel(name) {
         { class: 'env-key' },
         h('span', { class: 'mono' }, v.key),
         v.needed ? hint(h('span', { class: 'tag' }, 'Needed'), noteBody(`${name} needs it`, v.about ?? 'Its tub.yaml lists this key under needs: the app does not work without a value.')) : null,
+        v.shared ? hint(h('span', { class: 'tag tag-core' }, 'Shared key'), noteBody('A shared key', 'This value is the shared key of the same name, kept once for every app in Settings › Shared keys. Replacing it there replaces it here; a value of your own here keeps it out.')) : null,
         v.managed ? hint(h('span', { class: 'tag tag-core' }, 'Set by tubs'), noteBody('Set by tubs', 'tubs writes this key itself (sign-in, Shebang services). A change here lasts until tubs writes it again.')) : null,
         isNew ? h('span', { class: 'tag tag-ok' }, 'New') : null,
       ),
@@ -9635,6 +9636,9 @@ async function showSettings(open) {
   rules.status('What agents do without asking');
   rules.body.append(rulesCard());
 
+  const sharedKeys = fold('lock', 'Shared keys', open === 'keys');
+  sharedKeys.body.append(keysCard(sharedKeys.status));
+
   const design = fold('palette', 'Design system', open === 'design');
   design.body.append(designCard(design.status));
 
@@ -9662,6 +9666,7 @@ async function showSettings(open) {
       { id: 'signin', el: asFold(providersCard(false)), group: 'Your apps' },
       { id: 'analytics', el: asFold(analyticsCard(open === 'analytics')), group: 'Your apps' },
       { id: 'design', el: asFold(design.el), group: 'Your apps' },
+      { id: 'keys', el: asFold(sharedKeys.el), group: 'Your apps' },
       { id: 'account', el: asFold(account.el), group: 'Accounts' },
       { id: 'services', el: asFold(shebang.el), group: 'Accounts' },
       { id: 'github', el: asFold(githubCard(false)), group: 'Accounts' },
@@ -9678,7 +9683,7 @@ async function showSettings(open) {
     ],
     (id) => `#/settings/${id}`,
     'Settings',
-    { ...SECTION_WORDS, services: 'Sign-in for your apps with a shebang account (SbIS), and more to come.', mesh: 'A private network for your tubs and your machines, with its head on this instance or on one someone else runs.', account: 'Your password for this dashboard, and signing in with shebang.', analytics: 'Every request through tubd’s Caddy, and pageviews from the tag: this machine, shebang, or nobody. Each tub can be left out.', snapshots: 'How many snapshots each tub keeps, how large they may grow, and how often they are taken.', offsite: 'A bucket elsewhere that every snapshot is copied to, encrypted, so losing this machine does not lose your data.', alerts: 'What tubs tells you about, on your phone and at your own webhooks.', phones: 'The phones signed in with the shebang tubs app, which get alerts.', disks: 'Whether each new tub gets a disk of its own, and Docker images nothing uses any more.' },
+    { ...SECTION_WORDS, services: 'Sign-in for your apps with a shebang account (SbIS), and more to come.', mesh: 'A private network for your tubs and your machines, with its head on this instance or on one someone else runs.', account: 'Your password for this dashboard, and signing in with shebang.', analytics: 'Every request through tubd’s Caddy, and pageviews from the tag: this machine, shebang, or nobody. Each tub can be left out.', snapshots: 'How many snapshots each tub keeps, how large they may grow, and how often they are taken.', offsite: 'A bucket elsewhere that every snapshot is copied to, encrypted, so losing this machine does not lose your data.', alerts: 'What tubs tells you about, on your phone and at your own webhooks.', phones: 'The phones signed in with the shebang tubs app, which get alerts.', disks: 'Whether each new tub gets a disk of its own, and Docker images nothing uses any more.', keys: 'API keys and passwords you give once, for every app that needs them.' },
   );
   render(h('div', { class: 'page-head' }, h('h1', {}, 'Settings')), page.el);
   takeSide(page.nav, { back: ['#/', 'Dashboard'], head: h('p', { class: 'side-title' }, icon('gear', 18), 'Settings') });
@@ -11567,6 +11572,120 @@ async function showWelcome(step) {
  * The owner's house rules: the common ones as checkboxes, then the owner's own
  * lines. Each change saves at once. In onboarding and Settings > House rules.
  */
+/** @typedef {{ key: string, about?: string, length: number, setAt: string, setBy?: string, tubs: string[] }} SharedKey */
+/** @typedef {{ keys: SharedKey[], wanted: { key: string, about?: string, tubs: string[] }[] }} SharedKeys */
+
+/**
+ * Settings: keys kept once for every tub that needs them. Values go in and
+ * never come back out; each key says which apps use it.
+ * @param {(text: string, tone?: string) => void} status
+ */
+function keysCard(status) {
+  const box = h('div', { class: 'keys-card' }, skelRows(2));
+  const tubLinks = (/** @type {string[]} */ tubs) => tubs.flatMap((t, i) => [i ? ', ' : '', h('a', { href: `#/tub/${encodeURIComponent(t)}/env` }, t)]);
+  /** A form that keeps one key: its name (fixed when replacing), the value, what it is. @param {{ key?: string, about?: string, done: () => void }} o */
+  const form = (o) => {
+    const name = /** @type {HTMLInputElement} */ (h('input', { type: 'text', required: true, pattern: '[A-Za-z_][A-Za-z0-9_]*', placeholder: 'OPENAI_API_KEY', 'aria-label': 'Name', autocomplete: 'off', spellcheck: 'false', class: 'mono', value: o.key ?? '' }));
+    const value = /** @type {HTMLInputElement} */ (h('input', { type: 'password', required: true, placeholder: o.key ? 'The new value' : 'The key itself', 'aria-label': 'Value', autocomplete: 'off' }));
+    const about = /** @type {HTMLInputElement} */ (h('input', { type: 'text', maxlength: '200', placeholder: 'What it is, such as: OpenAI, my account', 'aria-label': 'What it is', value: o.about ?? '' }));
+    if (o.key) name.readOnly = true;
+    return h(
+      'form',
+      {
+        class: 'keys-form',
+        onsubmit: async (/** @type {SubmitEvent} */ e) => {
+          e.preventDefault();
+          try {
+            /** @type {{ key: string, replaced: boolean, tubs: { name: string, error?: string }[] }} */
+            const r = await api('PUT', `/v1/keys/${encodeURIComponent(name.value.trim())}`, { value: value.value, about: about.value.trim() });
+            const got = r.tubs.filter((t) => !t.error).map((t) => t.name);
+            toast(`${r.replaced ? 'Replaced' : 'Kept'} ${r.key}${got.length ? `: now in ${got.join(', ')}` : ''}`);
+            for (const t of r.tubs.filter((x) => x.error)) toast(`${r.key} is not in ${t.name} yet: ${t.error}`, 'bad');
+            o.done();
+          } catch {
+            value.focus();
+          }
+        },
+      },
+      h('label', {}, h('span', { class: 'small muted' }, 'Name'), name),
+      h('label', {}, h('span', { class: 'small muted' }, 'Value'), value),
+      h('label', {}, h('span', { class: 'small muted' }, 'What it is'), about),
+      h('div', { class: 'row' }, btn('check', o.key ? 'Replace' : 'Keep', { class: 'btn btn-primary', type: 'submit' }), o.key ? btn('x', 'Cancel', { class: 'btn btn-quiet', type: 'button', onclick: () => o.done() }) : null),
+    );
+  };
+  const load = async () => {
+    /** @type {SharedKeys} */
+    const r = await api('GET', '/v1/keys');
+    draw(r);
+  };
+  /** @param {SharedKeys} r */
+  const draw = (r) => {
+    status(r.keys.length ? `${r.keys.length} kept${r.wanted.length ? `, ${r.wanted.length} wanted` : ''}` : r.wanted.length ? `${r.wanted.length} wanted` : 'None', r.wanted.length ? 'warn' : r.keys.length ? 'ok' : 'off');
+    /** @type {string | undefined} */
+    let replacing;
+    const rows = () =>
+      r.keys.map((k) =>
+        replacing === k.key
+          ? h('li', { class: 'key-row' }, form({ key: k.key, about: k.about, done: () => void load() }))
+          : h(
+              'li',
+              { class: 'key-row' },
+              h('div', { class: 'key-main' }, h('span', { class: 'mono' }, k.key), k.about ? h('span', { class: 'muted' }, k.about) : null),
+              h('div', { class: 'small muted' }, k.tubs.length ? ['In ', ...tubLinks(k.tubs)] : 'No app uses it yet', ` · ${k.length} characters · kept ${ago(k.setAt)}${k.setBy ? ` by ${k.setBy}` : ''}`),
+              h(
+                'div',
+                { class: 'env-actions' },
+                iconBtn('pencil', `Replace ${k.key}`, { onclick: () => ((replacing = k.key), paint()) }),
+                iconBtn('trash', `Forget ${k.key}`, {
+                  onclick: async () => {
+                    const ok = await confirmDialog({ title: `Forget ${k.key}?`, words: k.tubs.length ? `${k.tubs.join(', ')} keep the value in their .env; change it there, or replace the key here first to change it everywhere.` : 'No app uses it.', act: 'Forget it', danger: true });
+                    if (!ok) return;
+                    try {
+                      await api('DELETE', `/v1/keys/${encodeURIComponent(k.key)}`);
+                      toast(`Forgot ${k.key}`);
+                      await load();
+                    } catch {
+                      // the toast says why
+                    }
+                  },
+                }),
+              ),
+            ),
+      );
+    const wanted = r.wanted.map((w) =>
+      h(
+        'li',
+        { class: 'key-row wanted' },
+        h('div', { class: 'key-main' }, h('span', { class: 'mono' }, w.key), w.about ? h('span', { class: 'muted' }, w.about) : null),
+        h('div', { class: 'small muted' }, 'Needed by ', ...tubLinks(w.tubs)),
+        h('div', { class: 'env-actions' }, btn('plus', 'Give it', { class: 'btn btn-small', onclick: () => ((replacing = undefined), paint(w.key)) })),
+      ),
+    );
+    /** @param {string} [fill] */
+    const paint = (fill) => {
+      const add = form({ done: () => void load() });
+      if (fill) {
+        const n = /** @type {HTMLInputElement} */ (add.querySelector('input'));
+        n.value = fill;
+        setTimeout(() => /** @type {HTMLInputElement} */ (add.querySelectorAll('input')[1]).focus());
+      }
+      box.replaceChildren(
+        ...[
+          h('p', { class: 'muted' }, 'Give a key once and every app whose tub.yaml ', h('code', {}, 'needs'), ' it gets it in its .env. Replacing a key replaces it in every app that has it. Values are never shown again, to you or to agents.'),
+          r.keys.length ? h('ul', { class: 'keys-list' }, ...rows()) : null,
+          wanted.length ? h('h3', { class: 'group-head' }, icon('alert', 17), 'Apps are waiting for these') : null,
+          wanted.length ? h('ul', { class: 'keys-list' }, ...wanted) : null,
+          h('h3', { class: 'group-head' }, icon('plus', 17), 'Keep a key'),
+          add,
+        ].filter((x) => x !== null),
+      );
+    };
+    paint();
+  };
+  load().catch((err) => box.replaceChildren(errorBox(err)));
+  return box;
+}
+
 function rulesCard() {
   const box = h('div', { class: 'rules-card' }, skelRows(4));
   /** @typedef {{ rules: string[], on: string[], own: string[], chosen: boolean, common: { id: string, text: string, on: boolean }[] }} Rules */

@@ -76,7 +76,7 @@ const COOKIE = 'tubd_session';
 export type Store = Pick<
   TubStore,
   | 'list' | 'get' | 'deploy' | 'export' | 'start' | 'stop' | 'logs' | 'remove'
-  | 'setDomain' | 'clearDomain' | 'addAddress' | 'removeAddress' | 'pauseAddress' | 'pauseTub' | 'setExternal' | 'clearExternal' | 'files' | 'file' | 'saveFile' | 'env' | 'setEnvKeys' | 'tasks' | 'runTask' | 'setTask' | 'offsiteSync' | 'offsiteList' | 'offsitePull' | 'iconFile' | 'setLook' | 'tunnelStatus' | 'enableTunnel' | 'disableTunnel'
+  | 'setDomain' | 'clearDomain' | 'addAddress' | 'removeAddress' | 'pauseAddress' | 'pauseTub' | 'setExternal' | 'clearExternal' | 'files' | 'file' | 'saveFile' | 'env' | 'setEnvKeys' | 'sharedKeys' | 'setSharedKey' | 'removeSharedKey' | 'tasks' | 'runTask' | 'setTask' | 'offsiteSync' | 'offsiteList' | 'offsitePull' | 'iconFile' | 'setLook' | 'tunnelStatus' | 'enableTunnel' | 'disableTunnel'
   | 'authProviders' | 'updateAuthProviders' | 'tunnelConnect' | 'tunnelConnectFinish' | 'tunnelLogin'
   | 'clerkClaim' | 'testLogin' | 'servicesConsent' | 'setServicesConsent'
   | 'versions' | 'revert' | 'snapshotList' | 'snapshot' | 'restoreSnapshot' | 'deleteSnapshot' | 'snapshotFile' | 'setSnapshotLimits'

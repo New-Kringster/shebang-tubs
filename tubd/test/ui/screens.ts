@@ -396,6 +396,12 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('.disk-kv');
   } },
   { name: 'settings-disks', hash: '#/settings/disks', ready: '.disks-body .switch' },
+  { name: 'settings-keys', hash: '#/settings/keys', ready: '.key-row' },
+  // Give it: the waiting key's name filled in, the value next.
+  { name: 'settings-keys-give', hash: '#/settings/keys', ready: '.key-row.wanted', then: async (p) => {
+    await p.locator('.key-row.wanted .btn').click();
+    await p.waitForFunction(() => (document.querySelector('.keys-card > form input') as HTMLInputElement | null)?.value === 'STRIPE_SECRET_KEY');
+  } },
   { name: 'settings-disks-unavailable', mode: 'no-disks', hash: '#/settings/disks', ready: '.disks-body .switch' },
   // The console: the boot log since the tub started, and a terminal on a service.
   { name: 'tub-console', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {

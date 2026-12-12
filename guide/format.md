@@ -17,7 +17,7 @@ color: '#3b82f6'
 auth: shebang                         # sign-in for the app's users; see the accounts topic
 account: /settings/account            # the app's account page; required with auth: shebang
 shebang: [mqtt, turn]                 # Shebang services; see the services topic
-needs: [SMTP_HOST, {key: API_KEY, about: from the provider's settings}]  # .env keys the owner must fill
+needs: [SMTP_HOST, {key: API_KEY, about: from the provider's settings}]  # .env keys the owner must fill; shared keys of these names fill them (keys)
 tasks: [{name: digest, service: app, command: "php artisan digest", schedule: "0 8 * * *"}]  # scheduled commands
 tags: [media]                         # filing on the owner's tubs page
 group: Media

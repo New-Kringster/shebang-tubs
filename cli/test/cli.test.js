@@ -65,6 +65,41 @@ describe('design', () => {
   });
 });
 
+describe('keys', () => {
+  test('keeps a key from stdin, never from the command line, lists names only, and forgets it', async () => {
+    const tubd = await fakeTubd();
+    const { dir, cleanup } = tempConfig();
+    try {
+      assert.equal((await run(['login', tubd.url, '--connect', 'tubc_good'], { config: dir })).code, 0);
+      const none = await run(['keys'], { config: dir });
+      assert.equal(none.code, 0, none.stderr);
+      assert.match(none.stdout, /^No shared keys yet\./);
+      assert.match(none.stdout, /STRIPE_KEY  Stripe secret key  \(shop\)/);
+
+      const set = await run(['keys', 'set', 'OPENAI_API_KEY', '--about', 'OpenAI'], { config: dir, input: 'sk-secret-value\n' });
+      assert.equal(set.code, 0, set.stderr);
+      assert.deepEqual(JSON.parse(tubd.seen.findLast((s) => s.path === '/v1/keys/OPENAI_API_KEY').body.toString()), { value: 'sk-secret-value', about: 'OpenAI' });
+      assert.match(set.stdout, /^Kept OPENAI_API_KEY\.\nNow in notes \(restarted\)\.\nNot in busy: busy deploying/);
+      assert.ok(!set.stdout.includes('sk-secret-value'));
+
+      const list = await run(['keys'], { config: dir });
+      assert.match(list.stdout, /OPENAI_API_KEY  OpenAI  \(15 characters, in notes\)/);
+      assert.ok(!list.stdout.includes('sk-secret-value'));
+
+      assert.equal((await run(['keys', 'set', 'OPENAI_API_KEY=sk-x'], { config: dir, input: '' })).code, 2, 'no value as an argument');
+      assert.equal((await run(['keys', 'set', 'EMPTY'], { config: dir, input: '' })).code, 2, 'no empty value');
+
+      const rm = await run(['keys', 'rm', 'OPENAI_API_KEY'], { config: dir });
+      assert.equal(rm.code, 0, rm.stderr);
+      assert.match(rm.stdout, /^Forgot OPENAI_API_KEY\. notes still has it in \.env\./);
+      assert.notEqual((await run(['keys', 'rm', 'OPENAI_API_KEY'], { config: dir })).code, 0);
+    } finally {
+      cleanup();
+      await tubd.close();
+    }
+  });
+});
+
 describe('browse', () => {
   test('lists what to fix on each page, exits 1 while there is something, and saves screenshots', async () => {
     const tubd = await fakeTubd();

@@ -73,10 +73,11 @@ function envOf(name: string, reveal: boolean) {
         { key: 'SECRET_KEY', value: 'b1e9c0d4a7f2e8c65d3a91b0e7c4f2a8' },
         { key: 'SMTP_HOST', value: '', needed: true, about: 'The mail server notes sends sign-in links through, such as smtp.fastmail.com.' },
         { key: 'LOG_LEVEL', value: 'info' },
+        { key: 'OPENAI_API_KEY', value: 'sk-proj-7Qm2xV9b0Lr4TyWn8eHj3uZa6cFd1Gk', needed: true, about: 'Summaries of long notes.', shared: true },
         { key: 'TUB_AUTH_CLIENT_ID', value: 'tubs_notes_4b1f', managed: true },
       ]
     : [{ key: 'PORT', value: '3000' }];
-  const out = vars.map((v) => ({ key: v.key, set: v.value !== '', length: v.value.length, ...(reveal ? { value: v.value } : {}), ...(v.needed ? { needed: true, about: v.about } : {}), ...(v.managed ? { managed: true } : {}) }));
+  const out = vars.map((v) => ({ key: v.key, set: v.value !== '', length: v.value.length, ...(reveal ? { value: v.value } : {}), ...(v.needed ? { needed: true, about: v.about } : {}), ...(v.managed ? { managed: true } : {}), ...('shared' in v && v.shared ? { shared: true } : {}) }));
   return { vars: out, missing: out.filter((v) => v.needed && !v.set).map((v) => v.key) };
 }
 
@@ -584,6 +585,24 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       }
       // The connect code the Connect an agent text carries (made up), and a new one.
       if (p === '/v1/agents/connect') return json(200, { code: req.method === 'POST' ? 'tubc_N3wC0deN3wC0deN3wC0deN3wC0deN3wC' : 'tubc_xK9pQ2mVb7sLr4TyWn8eHj3uZa6cFd1G', createdAt: ago(86_400_000) });
+      // No design system yet (Settings > Design system starts from nothing).
+      if (p === '/v1/design' && req.method === 'GET') return json(200, { set: false, markdown: "## The owner's design system\n\nNone set." });
+      // Shared keys: one kept and used, one kept and unused, one a tub waits for.
+      if (p === '/v1/keys' && req.method === 'GET') {
+        return json(200, mode === 'fresh' ? { keys: [], wanted: [] } : {
+          keys: [
+            { key: 'OPENAI_API_KEY', about: 'OpenAI, my account', length: 51, setAt: ago(5 * 86_400_000), setBy: 'owner', tubs: ['notes', 'wiki'] },
+            { key: 'RESEND_API_KEY', about: 'Resend, for mail from the apps', length: 36, setAt: ago(26 * 3_600_000), setBy: 'claude@braven-agents', tubs: [] },
+          ],
+          wanted: [{ key: 'STRIPE_SECRET_KEY', about: 'Stripe secret key, from the Stripe dashboard (Developers > API keys)', tubs: ['shop'] }],
+        });
+      }
+      if (/^\/v1\/keys\/[A-Za-z0-9_]+$/.test(p) && (req.method === 'PUT' || req.method === 'DELETE')) {
+        const key = p.split('/').pop()!;
+        if (req.method === 'DELETE') return json(200, { removed: key, keptBy: [] });
+        const b = (await body()) as { value: string; about?: string };
+        return json(200, { key, ...(b.about ? { about: b.about } : {}), length: b.value.length, setAt: new Date().toISOString(), replaced: false, tubs: key === 'STRIPE_SECRET_KEY' ? [{ name: 'shop', applied: true }] : [] });
+      }
       // House rules: the common ones as they start, plus one of the owner's own once chosen.
       if (p === '/v1/rules') {
         const common = [

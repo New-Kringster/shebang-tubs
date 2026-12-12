@@ -155,6 +155,15 @@ opens a tub's pages in a throwaway headless Chrome on the tub's network, at
 Named `browse` because `check <tub>` already asks GitHub for a new commit.
 See docs/design.md.
 
+### Shared keys (Braven's "keys vault", 2026-12-12)
+
+Approved with "go ahead" after browse. Done in 0.48 (CLI 0.39): the owner
+or an agent keeps a key once on the instance (`keys set`, Settings › Shared
+keys); every tub whose tub.yaml `needs` names it gets it in .env, and
+replacing it replaces it everywhere it was. It is the "shared values across
+tubs" item of the Coolify list. Next: email for apps through Shebang
+services. See docs/design.md.
+
 ## Shared volumes: the shape (spike, 2026-12-10)
 
 A tub reaches the mesh only through its sidecar (the main service shares its

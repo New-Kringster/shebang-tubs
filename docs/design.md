@@ -835,6 +835,41 @@ a browser library such as Playwright in tubd (the protocol calls needed are
 few, and tubd keeps two dependencies); browserless (2.6 GB). Named `browse`
 because `check <tub>` already asks GitHub for a new commit.
 
+### Shared keys (0.48, CLI 0.39)
+
+Third-party keys (OpenAI, Stripe, a mail password) used to go into one tub's
+.env at a time: the owner pasted the same key for each app, and a rotated key
+meant finding every copy. Now the owner gives a key once, in Settings ›
+Shared keys or through an agent (`keys set NAME`, the value piped in or typed
+at a hidden prompt, never an argument, so it stays out of shell history and
+process lists). It is kept in `.tubd/keys.json` (mode 600).
+
+- **Asking is tub.yaml `needs`**, which already existed: a tub that needs
+  `OPENAI_API_KEY` and has no value of its own gets the shared one written
+  into its .env at deploy, and at once when the key is first kept. A tub's own
+  value wins and is never overwritten.
+- **Replacing reaches every copy**: tubs whose .env holds the old value get
+  the new one and their running services are recreated. Whether a tub uses a
+  shared key is read from its .env (the value equals the shared one), so
+  there is no second record to drift; the env view marks those keys
+  `shared`.
+- **Values go one way.** No action returns them, to the owner or an agent:
+  `keys.list` shows names, what each is for, lengths and the tubs using them,
+  plus `wanted`, the keys tubs need that nobody has given, so an agent knows
+  what to ask the owner for once. A tub's own .env still shows values to
+  whoever may read secrets, as before.
+- **Forgetting** removes the key from the instance only; tubs keep their copy
+  (`keptBy` names them), so an app never loses a working key by surprise.
+- **Exports stay complete**: the value is in the tub's .env, so a zip still
+  runs elsewhere without tubd.
+
+Rejected: injecting values at container start without writing .env (exports
+and `docker compose` outside tubd would break); a `keys:` list in tub.yaml
+separate from `needs` (two ways to ask for one thing); encrypting the file
+with a key kept beside it (no gain over mode 600 on the same disk; the
+off-site copies of snapshots are encrypted already). Coolify's team, project
+and environment levels collapse to one level, since an instance has one owner.
+
 ### Starters: `shebang-tubs new` (CLI 0.35)
 
 Three folders in `starters/` that already follow the guide's checklist,

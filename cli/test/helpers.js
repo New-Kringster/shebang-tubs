@@ -26,6 +26,8 @@ export async function fakeTubd(opts = {}) {
   const keys = new Set(opts.keys ?? [KEY]);
   /** @type {{ set: boolean, design: unknown, css: string, markdown: string } | undefined} */
   let design;
+  /** @type {Map<string, {value: string, about?: string}>} */
+  const sharedKeys = new Map();
   const tokenReplies = [...(opts.tokenReplies ?? [[200, null]])];
   const server = createServer(async (req, res) => {
     const chunks = [];
@@ -90,6 +92,22 @@ export async function fakeTubd(opts = {}) {
       } else if (s.method === 'DELETE') design = undefined;
       return send(200, design ?? { set: false, markdown: "## The owner's design system\n\nNone set." });
     }
+    if (s.path === '/v1/keys' && s.method === 'GET') {
+      return send(200, { keys: [...sharedKeys].map(([key, k]) => ({ key, ...(k.about ? { about: k.about } : {}), length: k.value.length, setAt: '2026-12-12T00:00:00Z', tubs: key === 'OPENAI_API_KEY' ? ['notes'] : [] })), wanted: sharedKeys.has('STRIPE_KEY') ? [] : [{ key: 'STRIPE_KEY', about: 'Stripe secret key', tubs: ['shop'] }] });
+    }
+    const keyPath = /^\/v1\/keys\/([^/]+)$/.exec(s.path);
+    if (keyPath && s.method === 'PUT') {
+      const b = JSON.parse(s.body.toString() || '{}');
+      const key = decodeURIComponent(keyPath[1]);
+      const replaced = sharedKeys.has(key);
+      sharedKeys.set(key, { value: b.value, about: b.about });
+      return send(200, { key, length: b.value.length, setAt: '2026-12-12T00:00:00Z', replaced, tubs: key === 'OPENAI_API_KEY' ? [{ name: 'notes', applied: true }, { name: 'busy', error: 'busy deploying' }] : [] });
+    }
+    if (keyPath && s.method === 'DELETE') {
+      const key = decodeURIComponent(keyPath[1]);
+      if (!sharedKeys.delete(key)) return send(404, { error: 'not_found', message: `no shared key named ${key}` });
+      return send(200, { removed: key, keptBy: key === 'OPENAI_API_KEY' ? ['notes'] : [] });
+    }
     if (s.path === '/v1/rules') return send(200, { rules: ['Never spend money or sign me up for anything.', 'Use Postgres.'] });
     if (s.path === '/v1/guide') return send(200, '# How tubs work\n\nRead this first.\n', 'text/markdown; charset=utf-8');
     // An instance from before guide topics.
@@ -137,7 +155,7 @@ export function tempConfig() {
 /**
  * Runs the CLI as a child process (async, so the in-process fake keeps serving).
  * @param {string[]} args
- * @param {{config: string, env?: Record<string, string>, cwd?: string}} opts
+ * @param {{config: string, env?: Record<string, string>, cwd?: string, input?: string}} opts
  * @returns {Promise<{code: number | null, stdout: string, stderr: string}>}
  */
 export function run(args, opts) {
@@ -146,7 +164,8 @@ export function run(args, opts) {
   delete env.SHEBANG_TUBS_KEY;
   Object.assign(env, opts.env ?? {});
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [CLI, ...args], { env, cwd: opts.cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [CLI, ...args], { env, cwd: opts.cwd, stdio: [opts.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
+    if (opts.input !== undefined) child.stdin?.end(opts.input);
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (d) => (stdout += d));

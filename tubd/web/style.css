@@ -2681,6 +2681,21 @@ body.bare main { min-height: 100vh; padding-top: 40px; }
 .rule-add { gap: 8px; }
 .rule-add input { flex: 1; min-width: 0; }
 
+/* Shared keys (Settings > Shared keys): one row per key, its apps under it. */
+.keys-card { display: grid; gap: 14px; }
+.keys-card > p { margin: 0; max-width: 62ch; }
+.keys-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.key-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: center; padding: 8px 10px; border: 1px solid var(--edge); border-radius: var(--r-md); }
+.key-row .key-main { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; min-width: 0; overflow-wrap: anywhere; }
+.key-row > .small { grid-column: 1; }
+.key-row > .env-actions { grid-column: 2; grid-row: 1 / span 2; display: flex; gap: 4px; }
+.key-row.wanted { border-style: dashed; }
+.key-row > .keys-form { grid-column: 1 / -1; }
+.keys-form { display: grid; grid-template-columns: minmax(140px, 0.8fr) minmax(0, 1.2fr) minmax(0, 1.2fr); gap: 8px; align-items: end; }
+.keys-form label { display: grid; gap: 4px; min-width: 0; }
+.keys-form .row { grid-column: 1 / -1; gap: 8px; }
+@media (max-width: 640px) { .keys-form { grid-template-columns: 1fr; } }
+
 /* The owner's design system (Settings > Design system). The preview is drawn
    in the system's own colours, so it carries its own variables, not ours. */
 .design-card { display: grid; gap: 14px; }

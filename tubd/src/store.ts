@@ -36,6 +36,7 @@ import type { ServicesConsent } from './consent.ts';
 import type { Activity } from './activity.ts';
 import { checkRepoName, type GitHub, type Pull } from './github.ts';
 import { editEnv, envView, parseEnv, type EnvView } from './env.ts';
+import type { SharedKeys, SharedKeyView } from './keys.ts';
 import type { Offsite, OffsiteCopy } from './offsite.ts';
 import { cronMatches, nextRun, parseCron, TaskRuns, type TaskDecl, type TaskRun } from './tasks.ts';
 import { checkPreviewSettings, overlayEnv, previewLabel, previewName, wanted, type PreviewInput, type PreviewOf, type PreviewSettings } from './previews.ts';
@@ -81,6 +82,8 @@ export interface StoreConfig {
   providers?: Providers;
   /** Shebang services (MQTT, TURN) tubs can ask for in tub.yaml. */
   shebang?: ShebangServices;
+  /** Shared keys: values kept once for every tub whose tub.yaml needs them. */
+  keys?: SharedKeys;
   /** The public icon library tubs pick their icon from. */
   icons?: IconLibrary;
   /** Whether the owner agreed to Shebang services (Sherlock, MQTT, TURN). */
@@ -1727,6 +1730,88 @@ export class TubStore {
     return got.created ? name : undefined;
   }
 
+  private async sharedValues(): Promise<Map<string, string>> {
+    return (await this.cfg.keys?.values().catch(() => undefined)) ?? new Map();
+  }
+
+  /** Writes the shared keys tub.yaml needs into <dir>/.env where it has no value of its own. */
+  private async fillSharedKeys(dir: string, meta: TubMeta): Promise<string[]> {
+    if (!meta.needs?.length || !this.cfg.keys) return [];
+    const shared = await this.sharedValues();
+    const env = parseEnv(await readText(path.join(dir, '.env')));
+    const fill: Record<string, string> = {};
+    for (const { key } of meta.needs) {
+      const v = shared.get(key);
+      if (v !== undefined && !env.get(key)) fill[key] = v;
+    }
+    if (Object.keys(fill).length) await setEnv(path.join(dir, '.env'), fill);
+    return Object.keys(fill);
+  }
+
+  /** The shared keys, without values, each with the tubs that use it and the tubs that need it but have no value. */
+  async sharedKeys(): Promise<{ keys: (SharedKeyView & { tubs: string[] })[]; wanted: { key: string; tubs: string[]; about?: string }[] }> {
+    const keys = this.cfg.keys;
+    if (!keys) throw new TubError(501, 'this tubd was started without shared keys');
+    const list = await keys.list();
+    const shared = await keys.values();
+    const using = new Map<string, string[]>();
+    const wanted = new Map<string, { tubs: string[]; about?: string }>();
+    const state = await this.state.read();
+    for (const tub of Object.keys(state.tubs).sort()) {
+      const dir = this.tubDir(tub);
+      const meta = await readMeta(dir).catch(() => undefined);
+      const env = parseEnv(await readText(path.join(dir, '.env')).catch(() => ''));
+      for (const [k, v] of env) if (v !== '' && shared.get(k) === v) using.set(k, [...(using.get(k) ?? []), tub]);
+      for (const n of meta?.needs ?? []) {
+        if (env.get(n.key) || shared.has(n.key)) continue;
+        const w = wanted.get(n.key) ?? { tubs: [], ...(n.about ? { about: n.about } : {}) };
+        w.tubs.push(tub);
+        wanted.set(n.key, w);
+      }
+    }
+    return { keys: list.map((k) => ({ ...k, tubs: using.get(k.key) ?? [] })), wanted: [...wanted].map(([key, w]) => ({ key, ...w })) };
+  }
+
+  /**
+   * Keeps a shared key and hands it to the tubs: each tub whose tub.yaml
+   * needs it and that has no value, or still has the key's old value, gets
+   * the new one, and its running services are recreated to read it.
+   */
+  async setSharedKey(key: string, value: string, o: { about?: string | null; by?: string } = {}): Promise<SharedKeyView & { replaced: boolean; tubs: { name: string; applied?: boolean; error?: string }[] }> {
+    const keys = this.cfg.keys;
+    if (!keys) throw new TubError(501, 'this tubd was started without shared keys');
+    const before = (await keys.values()).get(key);
+    const saved = await keys.set(key, value, o);
+    const tubs: { name: string; applied?: boolean; error?: string }[] = [];
+    const state = await this.state.read();
+    for (const tub of Object.keys(state.tubs).sort()) {
+      const dir = this.tubDir(tub);
+      const meta = await readMeta(dir).catch(() => undefined);
+      const have = parseEnv(await readText(path.join(dir, '.env')).catch(() => '')).get(key) ?? '';
+      const needs = !!meta?.needs?.some((n) => n.key === key);
+      // A tub that took the old value from here gets the new one, needed or not; one with a value of its own keeps it.
+      if (!(have !== '' && have === before) && !(needs && have === '')) continue;
+      if (have === value) continue;
+      try {
+        const r = await this.setEnvKeys(tub, { [key]: value }, { apply: true, ...(o.by ? { by: o.by } : {}) });
+        tubs.push({ name: tub, applied: r.applied });
+      } catch (e) {
+        tubs.push({ name: tub, error: (e as Error).message });
+      }
+    }
+    return { ...saved, tubs };
+  }
+
+  /** Forgets a shared key. Tubs keep the value they have in their .env. */
+  async removeSharedKey(key: string): Promise<{ removed: string; keptBy: string[] }> {
+    const keys = this.cfg.keys;
+    if (!keys) throw new TubError(501, 'this tubd was started without shared keys');
+    const { keys: list } = await this.sharedKeys();
+    const keptBy = list.find((k) => k.key === key)?.tubs ?? [];
+    await keys.remove(key);
+    return { removed: key, keptBy };
+  }
+
   /** The tunnel route of every tub with a public address. */
   private async routes(state: InstanceState): Promise<Route[]> {
     const out: Route[] = [];
@@ -2016,13 +2101,14 @@ export class TubStore {
       };
       newClient = await this.syncAuth(name, staging, meta, draft);
       newApp = await this.syncShebang(name, staging, meta, draft);
+      await this.fillSharedKeys(staging, meta);
       if (meta.shebang) issues.push(...(await shebangWarnings(staging, meta)));
       for (const t of meta.tasks ?? []) {
         if (!config.services?.[t.service]) issues.push({ level: 'warning', message: `task ${t.name} runs in ${t.service}, which compose.yaml has no service named` });
       }
       if (meta.needs) {
         const { missing } = envView(await readText(path.join(staging, '.env')), { needs: meta.needs });
-        if (missing.length) issues.push({ level: 'warning', message: `.env has no value for ${missing.join(', ')}, which tub.yaml needs: set ${missing.length === 1 ? 'it' : 'them'} with tub.env.set` });
+        if (missing.length) issues.push({ level: 'warning', message: `.env has no value for ${missing.join(', ')}, which tub.yaml needs: set ${missing.length === 1 ? 'it' : 'them'} with tub.env.set, or with keys.set to keep ${missing.length === 1 ? 'it' : 'them'} for every tub that needs ${missing.length === 1 ? 'it' : 'them'}` });
       }
       if (draft.auth?.provider === 'sherlock' && !draft.auth.client) {
         issues.push({ level: 'warning', message: 'sign-in with the shebang account starts working once the tub has a public address (it only sends people back to https addresses or http://localhost)' });
@@ -3975,7 +4061,7 @@ export class TubStore {
     await this.known(name);
     const dir = this.tubDir(name);
     const meta = await readMeta(dir).catch(() => undefined);
-    return envView(await readText(path.join(dir, '.env')), { ...(meta?.needs ? { needs: meta.needs } : {}), managed: MANAGED_ENV, reveal });
+    return envView(await readText(path.join(dir, '.env')), { ...(meta?.needs ? { needs: meta.needs } : {}), managed: MANAGED_ENV, shared: await this.sharedValues(), reveal });
   }
 
   /**
@@ -4006,7 +4092,7 @@ export class TubStore {
         applied = true;
       }
       const meta = await readMeta(dir).catch(() => undefined);
-      return { ...envView(after, { ...(meta?.needs ? { needs: meta.needs } : {}), managed: MANAGED_ENV }), applied, changed };
+      return { ...envView(after, { ...(meta?.needs ? { needs: meta.needs } : {}), managed: MANAGED_ENV, shared: await this.sharedValues() }), applied, changed };
     });
   }
 
