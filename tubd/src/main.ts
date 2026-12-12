@@ -40,6 +40,7 @@ import { ServicesConsent } from './consent.ts';
 import { setProjectPrefix } from './override.ts';
 import { OwnerShebang, SHERLOCK_EMBED, SHERLOCK_EMBED_OLD } from './owner-shebang.ts';
 import { Widgets } from './widgets.ts';
+import { Checks } from './check.ts';
 import { Providers, SHERLOCK_ISSUER } from './providers.ts';
 import { BETA_NEEDED, ShebangServices } from './shebang-services.ts';
 import { Activity } from './activity.ts';
@@ -165,6 +166,13 @@ const web = await WebAssets.load(path.join(root, 'web'), { beta: isBeta(version)
 
 // Widgets tubs offer: tubd fetches their data inside each tub's network, which it joins when it runs in Docker.
 const widgets = new Widgets({ stateDir: store.stateDir, tubsDir: store.tubsDir, self: inDocker ? os.hostname() : undefined });
+const checks = new Checks({
+  docker: (args) => run('docker', args),
+  self: inDocker ? os.hostname() : undefined,
+  target: (tub) => store.checkTarget(tub),
+  testLogin: (tub, o) => store.testLogin(tub, o),
+});
+void checks.sweep();
 
 // The proxies whose CF-Connecting-IP names the visitor: the tunnels' connectors and Mobile connect's.
 const trustedProxy = async () => [...(await edge.connectorAddresses()), ...[await mobile.address()].filter((a): a is string => !!a)];
@@ -206,6 +214,7 @@ const handler = createHandler({
   devices,
   sherlockTokens: mobileClient ? new SherlockTokens({ issuer: sherlockIssuer, clientId: mobileClient }) : undefined,
   widgets,
+  checks,
   alerts,
   offsite,
 });

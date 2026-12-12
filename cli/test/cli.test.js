@@ -65,6 +65,40 @@ describe('design', () => {
   });
 });
 
+describe('browse', () => {
+  test('lists what to fix on each page, exits 1 while there is something, and saves screenshots', async () => {
+    const tubd = await fakeTubd();
+    const { dir, cleanup } = tempConfig();
+    try {
+      assert.equal((await run(['login', tubd.url, '--connect', 'tubc_good'], { config: dir })).code, 0);
+      const r = await run(['browse', 'notes'], { config: dir });
+      assert.equal(r.code, 1, 'something to fix');
+      assert.match(r.stdout, /^2 pages of notes at https:\/\/notes\.example\.com, signed out \(2\.4 s\), at 390 and 1280 px:/);
+      assert.match(r.stdout, /\n\/  200  0\.8 s  fine\n/);
+      assert.match(r.stdout, /\n\/settings  200  0\.8 s\n  - scrolls sideways at 390 px, by 120 px \(table\.list\)\n/);
+      assert.match(r.stdout, /1 thing to fix\.$/m);
+      assert.deepEqual(JSON.parse(tubd.seen.findLast((s) => s.path === '/v1/tubs/notes/browse').body.toString()), {});
+
+      const shots = path.join(dir, 'shots');
+      const one = await run(['browse', 'notes', '/', '--signed-in', '--fresh', '--start', '/login', '--pages', '3', '--shots', shots], { config: dir });
+      assert.equal(one.code, 0, one.stderr);
+      assert.deepEqual(JSON.parse(tubd.seen.findLast((s) => s.path === '/v1/tubs/notes/browse').body.toString()), { paths: ['/'], pages: 3, signedIn: true, fresh: true, start: '/login', shots: true });
+      assert.match(one.stdout, /signed in as test-1@test-users\.shebang\.invalid/);
+      assert.match(one.stdout, /Nothing to fix\.$/m);
+      assert.equal(readFileSync(path.join(shots, 'home-390.jpg')).toString('hex'), 'ffd8ffd9');
+      assert.ok(existsSync(path.join(shots, 'home-1280.jpg')));
+
+      const j = await run(['browse', 'notes', '--json', '--shots', shots], { config: dir });
+      assert.equal(j.code, 1);
+      assert.equal(JSON.parse(j.stdout).pages[0].phone.shot, path.join(shots, 'home-390.jpg'), 'the JSON names the saved file, not the base64');
+      assert.equal((await run(['browse', 'notes', '--pages', 'lots'], { config: dir })).code, 2);
+    } finally {
+      cleanup();
+      await tubd.close();
+    }
+  });
+});
+
 describe('login', () => {
   test('test-login prints a sign-in link for a test user and how to open it', async () => {
     const tubd = await fakeTubd();

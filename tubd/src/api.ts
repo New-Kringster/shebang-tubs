@@ -59,6 +59,7 @@ import type { InstanceSettings } from './instance.ts';
 import type { IconLibrary } from './icons.ts';
 import type { Devices, SherlockTokens } from './devices.ts';
 import type { Widgets } from './widgets.ts';
+import type { Checks } from './check.ts';
 import type { TubAnalytics } from './analytics.ts';
 import { MOBILE_PREFIX, mobileRoute } from './mobile-api.ts';
 import type { Alerts } from './alerts.ts';
@@ -124,6 +125,8 @@ export interface HandlerDeps {
   sherlockTokens?: Pick<SherlockTokens, 'issuer' | 'clientId' | 'check'>;
   /** Widgets tubs offer, and the owner's grid layouts. */
   widgets?: Pick<Widgets, 'route'>;
+  /** Browser checks of a tub's pages (src/check.ts). */
+  checks?: Pick<Checks, 'run'>;
   /** Web analytics: the /_shebang/ paths on tub addresses, and the owner's figures and settings. */
   analytics?: Pick<TubAnalytics, 'route' | 'settings' | 'setMode' | 'setTraffic' | 'setTubOff' | 'report' | 'fleetTraffic'>;
   /** Alerts: their settings, channels and the recent ones. */

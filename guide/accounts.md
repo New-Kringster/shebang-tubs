@@ -70,7 +70,8 @@ page that starts sign-in, then follows the app's own sign-in to the
 callback and ends signed in. Name that page in tub.yaml (`auth: {provider:
 shebang, login: /login}`; default `/`), or pass `--start /path`. The same
 test user comes back each time, so its data stays; `--fresh` makes a new
-one. It works once the tub has its https address.
+one. It works once the tub has its https address. `shebang-tubs browse <tub>
+--signed-in` does all of this for you and checks the signed-in pages too.
 
 ### The frames
 

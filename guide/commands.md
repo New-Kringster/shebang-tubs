@@ -99,6 +99,13 @@ The command line tool is all you need, wherever you run:
   A build that fails changes nothing: the old version keeps running.
 - `test-login <tub> [--start /path] [--fresh]` signs a browser in as a test user
   (shebang account sign-in; topic `accounts`).
+- `browse <tub> [/path ...] [--signed-in] [--shots dir]` opens the tub's pages
+  in a headless browser on the instance, at 390 and 1280 px, and lists what to
+  fix on each: console errors, failed requests, sideways scrolling, tap
+  targets under 40 px, low contrast, images without alt, unlabelled fields.
+  Without paths it follows the start page's links (never sign-out or delete
+  ones). `--signed-in` signs in as a test user first; `--shots` saves
+  screenshots to look at. It exits 1 while there is something to fix.
 - `exec <tub> <service> -- <command>` runs one command in a running service
   and returns its output and exit code (the terminal group, if the owner narrowed you).
 

@@ -8,6 +8,7 @@ import { ICON_MAX_BYTES } from '../../icons.ts';
 import { TubError } from '../../errors.ts';
 import { RANGE_NAMES } from '../../metrics.ts';
 import { PACKS, type BuildChoice } from '../../buildpacks.ts';
+import { CHECK_SECONDS, DESKTOP, MAX_PAGES, PHONE } from '../../check.ts';
 import { action, type Action } from '../registry.ts';
 import { s } from '../schema.ts';
 import { ICON_HEADERS, json, need, readAll, saveRaw, SECRET_FILE, text } from '../util.ts';
@@ -590,6 +591,29 @@ export const tubActions: Action[] = [
       fresh: s.opt(s.bool('make a new test user instead of using the last one')),
     },
     run: (i, _c, d) => d.store.testLogin(i.name, { start: i.start || undefined, fresh: i.fresh === true }),
+  }),
+  action({
+    id: 'tub.browse', method: 'POST', path: '/v1/tubs/:name/browse', group: 'apps',
+    title: 'Check {name}\'s pages in a browser', done: 'Checked {name}\'s pages in a browser',
+    doc: `Opens the tub's pages in a headless Chrome on this instance, at ${PHONE} px and ${DESKTOP} px wide, and says what is wrong on each -> {tub, base, signedIn, user?, pages: [{path, status, finalUrl?, title, ms, errors, failed, phone, desktop, issues}], problems, ms}: console errors and uncaught exceptions, failed requests, sideways scrolling, tap targets under 40 px, text under 4.5:1 contrast, images without alt, unlabelled fields, nameless buttons. Without paths it starts at / and follows the page's same-site links (never sign-out or delete ones), up to pages. signedIn signs in as a test user first (shebang account sign-in, as tub.test-login), so signed-in pages are checked too. shots adds a JPEG of each page's first screen at both widths (base64). The first check downloads the browser (about 600 MB); one check runs at a time, for at most ${CHECK_SECONDS} s.`,
+    input: {
+      name,
+      paths: s.opt(s.strs('paths to open, each starting with /; default: / and the links it has')),
+      pages: s.opt(s.int(`how many pages at most when following links (default 8)`, { min: 1, max: MAX_PAGES })),
+      signedIn: s.opt(s.bool('sign in as a test user first (shebang account sign-in)')),
+      fresh: s.opt(s.bool('with signedIn: a new test user instead of the last one')),
+      start: s.opt(s.str('with signedIn: the path that starts sign-in (default tub.yaml auth.login or /)')),
+      shots: s.opt(s.bool('add a screenshot of each page at both widths')),
+    },
+    run: (i, _c, d) =>
+      need(d.checks, 'browser checks are not set up on this instance').run(i.name, {
+        ...(i.paths ? { paths: i.paths } : {}),
+        ...(i.pages !== undefined ? { pages: i.pages } : {}),
+        signedIn: i.signedIn === true,
+        fresh: i.fresh === true,
+        ...(i.start ? { start: i.start } : {}),
+        shots: i.shots === true,
+      }),
   }),
   action({
     id: 'tub.deploys', method: 'GET', path: '/v1/tubs/:name/deploys', group: 'read',

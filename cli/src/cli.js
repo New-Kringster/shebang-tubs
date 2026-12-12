@@ -6,7 +6,7 @@
 // which the agent never sees.
 
 import { spawn } from 'node:child_process';
-import { createWriteStream, existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { hostname, userInfo, platform } from 'node:os';
 import path from 'node:path';
@@ -77,6 +77,9 @@ const OPTIONS = /** @type {const} */ ({
   public: { type: 'boolean' },
   force: { type: 'boolean' },
   fresh: { type: 'boolean' },
+  'signed-in': { type: 'boolean' },
+  pages: { type: 'string' },
+  shots: { type: 'string' },
   open: { type: 'boolean' },
   'no-wait': { type: 'boolean' },
   'revert-on-failure': { type: 'boolean' },
@@ -1058,6 +1061,62 @@ Open it before ${d.linkExpiresAt}: in a headless browser, or curl -sSL -c jar -b
 It starts at ${d.start} and follows the app's own sign-in.`);
 }
 
+/**
+ * Opens the tub's pages in a headless browser on the instance and prints what is wrong on each.
+ * Exits 1 when there is anything to fix, so it works as a test.
+ * @param {string[]} args @param {Flags} flags
+ */
+async function browse(args, flags) {
+  const usage = 'browse <tub> [/path ...] [--signed-in [--fresh] [--start /path]] [--pages n] [--shots dir]';
+  need(args, 1, usage);
+  const [name, ...paths] = args;
+  const pages = typeof flags.pages === 'string' ? Number(flags.pages) : undefined;
+  if (pages !== undefined && !(Number.isInteger(pages) && pages >= 1)) throw usageError('--pages is a whole number of pages, such as 8.');
+  const shots = typeof flags.shots === 'string' ? flags.shots : undefined;
+  const body = {
+    ...(paths.length ? { paths } : {}),
+    ...(pages !== undefined ? { pages } : {}),
+    ...(flags['signed-in'] ? { signedIn: true } : {}),
+    ...(flags.fresh ? { fresh: true } : {}),
+    ...(typeof flags.start === 'string' ? { start: flags.start } : {}),
+    ...(shots ? { shots: true } : {}),
+  };
+  if (!flags.json) process.stderr.write(`Checking ${name} in a browser on the instance…\n`);
+  const res = await call(session(flags), 'POST', `${tub(name)}/browse`, { json: body });
+  /** @type {{tub: string, base: string, signedIn: boolean, user?: {email?: string}, ms: number, problems: string[], pages: {path: string, status?: number, finalUrl?: string, ms: number, issues: string[], phone: {width: number, shot?: string}, desktop: {width: number, shot?: string}}[]}} */
+  const r = /** @type {any} */ ((await bodyOf(res)).data);
+  /** @type {string[]} */
+  const saved = [];
+  if (shots) {
+    mkdirSync(shots, { recursive: true });
+    for (const pg of r.pages) {
+      const slug = pg.path.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'home';
+      for (const w of [pg.phone, pg.desktop]) {
+        if (!w.shot) continue;
+        const file = path.join(shots, `${slug}-${w.width}.jpg`);
+        writeFileSync(file, Buffer.from(w.shot, 'base64'));
+        w.shot = file;
+        saved.push(file);
+      }
+    }
+  }
+  if (flags.json) json(r);
+  else {
+    const secs = (ms) => `${(ms / 1000).toFixed(1)} s`;
+    const lines = [`${r.pages.length} page${r.pages.length === 1 ? '' : 's'} of ${r.tub} at ${r.base}, ${r.signedIn ? `signed in as ${r.user?.email ?? 'a test user'}` : 'signed out'} (${secs(r.ms)}), at 390 and 1280 px:`, ''];
+    for (const pg of r.pages) {
+      lines.push(`${pg.path}  ${pg.status ?? '-'}  ${secs(pg.ms)}${pg.finalUrl ? `  -> ${pg.finalUrl}` : ''}${pg.issues.length ? '' : '  fine'}`);
+      for (const i of pg.issues) lines.push(`  - ${i}`);
+    }
+    const other = r.problems.filter((p) => !r.pages.some((pg) => pg.issues.some((i) => p === `${pg.path}: ${i}`)));
+    for (const p of other) lines.push(`- ${p}`);
+    if (saved.length) lines.push('', `Screenshots: ${saved.join(', ')}`);
+    lines.push('', r.problems.length ? `${r.problems.length} thing${r.problems.length === 1 ? '' : 's'} to fix.` : 'Nothing to fix.');
+    out(lines.join('\n'));
+  }
+  if (r.problems.length) process.exitCode = 1;
+}
+
 const simple = (build) => async (args, flags) => {
   const [method, p, body] = build(args, flags);
   const s = session(flags);
@@ -1176,6 +1235,11 @@ const COMMANDS = {
     usage: 'test-login <tub> [--start /path] [--fresh]',
     summary: 'A link that signs a browser in to the tub as a test user, to check signed-in pages yourself.',
     run: testLogin,
+  },
+  browse: {
+    usage: 'browse <tub> [/path ...] [--signed-in [--fresh] [--start /path]] [--pages n] [--shots dir]',
+    summary: "Open the tub's pages in a headless browser on the instance, at 390 and 1280 px, and list what to fix: console errors, failed requests, sideways scrolling, small tap targets, low contrast, missing labels. Exits 1 when there is something to fix.",
+    run: browse,
   },
   undomain: { usage: 'undomain <tub>', summary: "Take the tub's public addresses down.", run: simple(needing(1, 'undomain <tub>', (a) => ['DELETE', `${tub(a[0])}/domain`])) },
   files: { usage: 'files <tub> [path]', summary: 'List one folder of the tub.', run: simple(needing(1, 'files <tub> [path]', (a) => ['GET', `${tub(a[0])}/files${query({ path: a[1] })}`])) },

@@ -801,6 +801,40 @@ about how their apps look, put their words in the notes, and tell them what
 changed, rather than show a proposal and wait. `design set` takes the output
 of `design --json` as it is, so a change is read, edit, set.
 
+### Browser checks: `shebang-tubs browse` (0.47, CLI 0.38)
+
+An agent building a tub could curl its pages but not see them: console
+errors, a fetch that 404s, a table that makes the phone layout scroll
+sideways, a pale label. `tub.browse` (`browse <tub> [/path ...]`) runs a
+headless Chrome (`chromedp/headless-shell`, pinned, about 600 MB, pulled on
+the first check) in a container on one of the tub's own networks, drives it
+over the DevTools protocol with Node's WebSocket (no library; src/check.ts),
+and opens each page at 390 px, then 1280 px. It opens the tub's https
+address when it has one, as a visitor would, else its main public service
+on that network. Without paths it follows the start page's same-site links
+up to 8 pages (20 at most), never ones that look like sign-out or delete.
+`signedIn` first follows a test sign-in link (tub.test-login), so the
+browser carries the session to every page; a page that ends up on another
+host says the session didn't hold. Each page reports its status, console
+errors and uncaught exceptions, failed requests, sideways scrolling (with
+the element that pokes out furthest, not counting ones inside a box that
+scrolls), and what the guide's `ui` topic asks for that a script can see:
+tap targets under 40 px at 390 px (links in running text excepted), text
+under 4.5:1 (3:1 when large) against a solid background, images without
+alt, fields without a label, buttons and links without a name, and a
+missing title, lang or viewport. `shots` adds a JPEG of the first screen
+at each width; the CLI saves them with `--shots dir` so the agent can look.
+One check runs at a time, for at most 180 s, and the browser container goes
+when it ends (tubd removes any left over when it starts). The CLI exits 1
+while there is something to fix, so it can gate a deploy. It is in the
+`apps` group, like test-login: it starts a browser and can make a test user.
+Rejected: a browser in the CLI (agents without one, or in a sandbox, could
+not use it, and the guide's three ways of working include no-SSH agents);
+Chrome in the tubd image (600 MB for every instance whether used or not);
+a browser library such as Playwright in tubd (the protocol calls needed are
+few, and tubd keeps two dependencies); browserless (2.6 GB). Named `browse`
+because `check <tub>` already asks GitHub for a new commit.
+
 ### Starters: `shebang-tubs new` (CLI 0.35)
 
 Three folders in `starters/` that already follow the guide's checklist,

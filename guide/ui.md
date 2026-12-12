@@ -19,6 +19,9 @@ The owner judges a tub by how its pages feel. The short version:
 - API data goes in as text (`textContent`), never as HTML.
 - With the shebang account, the account page is part of the app's own
   settings, not a page apart (see the `accounts` topic).
+- After a deploy that changes a page, `shebang-tubs browse <tub>` (add
+  `--signed-in` for signed-in pages, `--shots dir` to look at them) checks
+  much of this list in a real browser. Fix what it lists.
 
 {{design}}
 

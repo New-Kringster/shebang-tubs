@@ -4179,6 +4179,41 @@ export class TubStore {
     return this.providers().sherlockTestLogin({ id, secret }, `https://${host}${path_}`, { fresh: o.fresh });
   }
 
+  /**
+   * Where a browser check opens the tub (src/check.ts): its https address when it has one, as a
+   * visitor would, else its main public service on the tub's own network; and a network of the
+   * tub's for the browser to join.
+   */
+  async checkTarget(name: string): Promise<{ base: string; network: string }> {
+    const state = await this.known(name);
+    const rec = state.tubs[name];
+    const meta = await readMeta(this.tubDir(name)).catch(() => undefined);
+    const host = rec.domain ?? hostnamesOf(rec)[0];
+    const docker = (args: string[]) => run('docker', args);
+    const ids = (await docker(['ps', '-q', '--filter', `label=com.docker.compose.project=${PROJECT_PREFIX}${name}`]).catch(() => '')).trim().split('\n').filter(Boolean);
+    // Each container's networks, following a service in the mesh sidecar's namespace to the sidecar.
+    const nets: { service: string; networks: Record<string, { IPAddress?: string }> }[] = [];
+    for (const id of ids) {
+      const [service = '', mode = ''] = (await docker(['inspect', '-f', '{{index .Config.Labels "com.docker.compose.service"}} {{.HostConfig.NetworkMode}}', id]).catch(() => '')).trim().split(' ');
+      const from = mode.startsWith('container:') ? mode.slice('container:'.length) : id;
+      const networks = JSON.parse((await docker(['inspect', '-f', '{{json .NetworkSettings.Networks}}', from]).catch(() => '{}')).trim() || '{}') as Record<string, { IPAddress?: string }>;
+      nets.push({ service, networks });
+    }
+    const own = (n: Record<string, unknown>) => Object.keys(n).find((k) => k.startsWith(`${PROJECT_PREFIX}${name}_`));
+    if (host) {
+      const network = nets.map((x) => own(x.networks)).find(Boolean) ?? 'bridge';
+      return { base: `https://${host}`, network };
+    }
+    const pub = meta?.public;
+    if (!pub) throw new TubError(409, `${name} has no page to open: no https address and no public service in tub.yaml`);
+    const svc = nets.find((x) => x.service === pub.service);
+    if (!svc) throw new TubError(409, `${name}'s ${pub.service} is not running: start it, or give it an https address (shebang-tubs domain ${name})`);
+    const network = own(svc.networks) ?? Object.keys(svc.networks).find((k) => svc.networks[k]?.IPAddress);
+    const ip = network ? svc.networks[network]?.IPAddress : undefined;
+    if (!network || !ip) throw new TubError(409, `${name}'s ${pub.service} is on no network a browser can join`);
+    return { base: `http://${ip}:${pub.port}`, network };
+  }
+
   private providers(): Providers {
     if (!this.cfg.providers) throw new TubError(501, 'this tubd was started without sign-in providers');
     return this.cfg.providers;

@@ -35,14 +35,14 @@ From nothing? `shebang-tubs new` lists starters that already pass this list.
       fresh values. Nothing secret in the code.
 - [ ] Export and restore work: a database has an `export` service that dumps
       into `restore/`, and a `restore` service that loads it on first start.
-- [ ] Sign-in with the shebang account (`auth: shebang`) needs sign-in in the
-      app and an account page with at least sign-out and account deletion,
-      named in tub.yaml as `account: /settings/account`. tubd refuses the
-      deploy without it.
+- [ ] Sign-in with the shebang account (`auth: shebang`) needs an account page
+      with at least sign-out and account deletion, named in tub.yaml as
+      `account: /settings/account`; tubd refuses the deploy without it.
 - [ ] The UI uses the owner's design system if they set one (topic `ui`),
       shows only states it has read, has placeholders while loading, works
       at 390 px wide, respects reduced motion, and puts data in as text.
-- [ ] Deploy with `shebang-tubs deploy <folder> --wait` and read what it says.
+- [ ] Deploy with `shebang-tubs deploy <folder> --wait` and read what it says;
+      then `shebang-tubs browse <tub>` and fix what it lists.
 - [ ] To put it online: `shebang-tubs domain <tub>` gives it its https address.
 
 ## Topics

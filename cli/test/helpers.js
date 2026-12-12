@@ -53,6 +53,17 @@ export async function fakeTubd(opts = {}) {
       const b = JSON.parse(s.body.toString() || '{}');
       return send(200, { url: 'https://auth.shebang.pro/oauth/test-login?ticket=t', linkExpiresAt: '2026-12-11T00:05:00Z', user: { id: 'u1', email: 'test-1@test-users.shebang.invalid', name: 'Test user', expiresAt: '2026-12-12T00:00:00Z' }, start: `https://notes.example.com${b.start ?? '/'}`, fresh: b.fresh === true });
     }
+    if (s.path === '/v1/tubs/notes/browse' && s.method === 'POST') {
+      const b = JSON.parse(s.body.toString() || '{}');
+      const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64');
+      const shot = b.shots ? { shot: jpeg } : {};
+      const pages = (b.paths ?? ['/', '/settings']).map((p) => ({
+        path: p, status: 200, title: 'Notes', ms: 820, errors: [], failed: [],
+        phone: { width: 390, ...shot }, desktop: { width: 1280, ...shot },
+        issues: p === '/settings' ? ['scrolls sideways at 390 px, by 120 px (table.list)'] : [],
+      }));
+      return send(200, { tub: 'notes', base: 'https://notes.example.com', signedIn: b.signedIn === true, ...(b.signedIn ? { user: { id: 'u1', email: 'test-1@test-users.shebang.invalid' } } : {}), pages, problems: pages.flatMap((pg) => pg.issues.map((i) => `${pg.path}: ${i}`)), ms: 2400 });
+    }
     if (s.path === '/v1/agent-login/code' && s.method === 'POST') {
       const b = JSON.parse(s.body.toString() || '{}');
       if (b.code !== 'tubc_good') return send(401, { error: 'invalid_code', message: 'that connect code is not this instance\'s' });

@@ -144,6 +144,16 @@ when they want; never part of onboarding." Done in 0.46 (CLI 0.37): colours
 for light, dark or both, fonts, corners and the owner's notes; agents read it
 in the guide's `ui` topic and copy it with `design --css`; the owner sets it
 in Settings or asks their agent (`design set`). See docs/design.md.
+Braven, 2026-12-12: agents may change it to what the owner likes, unasked
+(0.46.2).
+
+### Browser checks: `shebang-tubs browse` (Braven, 2026-12-12)
+
+Approved as the next item after test logins. Done in 0.47 (CLI 0.38): tubd
+opens a tub's pages in a throwaway headless Chrome on the tub's network, at
+390 and 1280 px, optionally signed in as a test user, and lists what to fix.
+Named `browse` because `check <tub>` already asks GitHub for a new commit.
+See docs/design.md.
 
 ## Shared volumes: the shape (spike, 2026-12-10)
 

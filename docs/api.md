@@ -699,6 +699,18 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 - `start` (string, body, optional): the path that starts sign-in, default tub.yaml auth.login or /
 - `fresh` (boolean, body, optional): make a new test user instead of using the last one
 
+### `POST /v1/tubs/:name/browse`
+
+`tub.browse`: Opens the tub's pages in a headless Chrome on this instance, at 390 px and 1280 px wide, and says what is wrong on each -> {tub, base, signedIn, user?, pages: [{path, status, finalUrl?, title, ms, errors, failed, phone, desktop, issues}], problems, ms}: console errors and uncaught exceptions, failed requests, sideways scrolling, tap targets under 40 px, text under 4.5:1 contrast, images without alt, unlabelled fields, nameless buttons. Without paths it starts at / and follows the page's same-site links (never sign-out or delete ones), up to pages. signedIn signs in as a test user first (shebang account sign-in, as tub.test-login), so signed-in pages are checked too. shots adds a JPEG of each page's first screen at both widths (base64). The first check downloads the browser (about 600 MB); one check runs at a time, for at most 180 s.
+
+- `name` (string, path): the tub
+- `paths` (string list, body, optional): paths to open, each starting with /; default: / and the links it has
+- `pages` (integer, body, optional): how many pages at most when following links (default 8)
+- `signedIn` (boolean, body, optional): sign in as a test user first (shebang account sign-in)
+- `fresh` (boolean, body, optional): with signedIn: a new test user instead of the last one
+- `start` (string, body, optional): with signedIn: the path that starts sign-in (default tub.yaml auth.login or /)
+- `shots` (boolean, body, optional): add a screenshot of each page at both widths
+
 ## Builds and previews (`builds`)
 
 GitHub, build packs, pull-request previews.
