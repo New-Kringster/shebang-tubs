@@ -91,7 +91,25 @@ export const SCREENS: Screen[] = [
     ready: '.svc-account .btn',
     screenOnly: true,
     then: async (p) => {
-      const tag = p.locator('.tag-limits');
+      const tag = p.locator('.tag-limits').first();
+      if ((p.viewportSize()?.width ?? 1000) < 600) await tag.tap();
+      else {
+        // From outside it, so the pointer enters it, once the page has settled (fonts move the list).
+        await p.waitForTimeout(600);
+        await p.mouse.move(1, 1);
+        await tag.hover({ position: { x: 20, y: 8 } });
+      }
+      await p.waitForSelector('#pop:popover-open');
+    },
+  },
+  {
+    name: 'settings-services-email-limits',
+    hash: '#/settings/services',
+    // The account row comes a moment later and moves the list: wait for it before hovering.
+    ready: '.svc-account .btn',
+    screenOnly: true,
+    then: async (p) => {
+      const tag = p.locator('.tag-limits').nth(1);
       if ((p.viewportSize()?.width ?? 1000) < 600) await tag.tap();
       else {
         // From outside it, so the pointer enters it, once the page has settled (fonts move the list).

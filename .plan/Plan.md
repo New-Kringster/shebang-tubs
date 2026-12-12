@@ -167,9 +167,12 @@ tubs" item of the Coolify list. See docs/design.md.
 
 tubd 0.48.1: `shebang: [email]` gives a tub `SHEBANG_EMAIL_URL`; services
 PR #18 adds `POST /v1/email` (app key, Resend, one sender shown as "<name>
-via shebang", 100 recipients a day free). Off until Braven merges, deploys
-and sets `EMAIL_FROM` and `RESEND_API_KEY` on shebang-sg1; the dashboard
-keeps Email under "Coming soon" until then. Inbound mail is not built.
+via shebang", 100 recipients a day free). Live since services 0.9.0 on
+shebang-sg1 (2026-12-12), sending from `default@mail.shebang.pro`, a domain
+verified in Resend on its own; Resend accepted a real test send. tubd 0.48.2 moves Email
+out of "Coming soon" into the beta list with its limits, and adds it to the
+usage list. Inbound mail is not built; it stays under "Coming soon" as
+"Receiving email".
 
 ## Shared volumes: the shape (spike, 2026-12-10)
 

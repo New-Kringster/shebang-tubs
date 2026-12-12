@@ -566,11 +566,12 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           { id: 'mesh', label: 'Mesh machines', used: 7, limit: 100, note: 'A safety cap on every account' },
           { id: 'relay-addresses', label: 'tubs.dev addresses', used: 238, limit: 300, local: true, note: 'Across up to 10 instances' },
           { id: 'relay-ports', label: 'tubs.dev ports', used: 2, limit: 2, local: true, note: 'TCP and UDP ports on edge.tubs.dev' },
-          { id: 'apps', label: 'Apps', used: 4, limit: 50, note: 'Tubs using MQTT, TURN or webhooks' },
+          { id: 'apps', label: 'Apps', used: 4, limit: 50, note: 'Tubs using MQTT, TURN, email or webhooks' },
           { id: 'relay-speed', label: 'Relay speed', note: '10 Mbit/s per tubs.dev address' },
           { id: 'mesh-relay', label: 'Mesh relay speed', note: "10 Mbit/s per machine, only when it can't connect directly" },
           { id: 'turn', label: 'TURN', note: '3 relayed sessions per app at once, 500 kbit/s each' },
           { id: 'mqtt', label: 'MQTT', note: 'No traffic limit; 1,000 logins per app' },
+          { id: 'email', label: 'Email', note: '100 recipients a day, up to 10 per message' },
         ] });
       }
       // Agents: one waiting in agent-wait, two signed in unless it is a first run.

@@ -9581,7 +9581,7 @@ async function showSettings(open) {
       h('h3', { class: 'group-head' }, icon('gauge', 17), 'What your account allows'),
       servicesRates(),
       h('hr', { class: 'group-rule' }),
-      h('h3', { class: 'group-head' }, icon('zap', 17), 'MQTT and TURN by shebang', mqttTurn.state),
+      h('h3', { class: 'group-head' }, icon('zap', 17), 'MQTT, TURN and email by shebang', mqttTurn.state),
       mqttTurn.el,
     );
   }
@@ -11035,6 +11035,19 @@ async function servicesAgreement(o = {}) {
       ],
     ),
   );
+  // Email has a daily allowance for every account; approval raises it.
+  const emailLimits = hint(
+    h('span', { class: 'tag tag-limits' }, 'Limits apply'),
+    noteBody(
+      'How much email your apps can send',
+      'Mail goes out from a shebang address under your app\'s name, and replies go where the app says. Every account has a daily allowance, counted in recipients over the last 24 hours. To raise it, contact Braven to get your shebang account approved.',
+      [
+        ['Each day', '100 recipients'],
+        ['Each message', 'up to 10 recipients'],
+        ['Approved', '2,000 a day, 50 per message'],
+      ],
+    ),
+  );
   const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: agreed, 'aria-label': 'Use Shebang services' }));
   const state = h('span', { class: 'tag' });
   const account = h('div', { class: 'svc-account' });
@@ -11047,6 +11060,7 @@ async function servicesAgreement(o = {}) {
     item('/brands/tubsdev.svg', 'tubs.dev addresses', 'Free web addresses for your tubs when you have no domain of your own.'),
     item('/brands/mqtt.svg', 'MQTT by shebang', 'For IoT applications.'),
     item('/brands/webrtc.svg', 'TURN by shebang', 'WebRTC relay service for video streaming and calls, voice calls.', limits),
+    item('/brands/email.svg', 'Email by shebang', 'Send email from your tubs, such as sign-in links, receipts and alerts.', emailLimits),
     item('/brands/inbox.svg', 'Webhook inbox', 'A public address for webhooks that keeps them while a tub is offline and hands them over when it is back.'),
     item('/brands/status.svg', 'Status pages', 'External uptime monitoring for your tubs, hosted by shebang. Includes a public page anyone can open to see whether they are online.'),
     item('/brands/mesh.svg', 'tubs mesh over shebang', 'Your tubs\' mesh on shebang\'s hub, so there is no head to run yourself. No extra sign-in.'),
@@ -11054,7 +11068,7 @@ async function servicesAgreement(o = {}) {
     h(
       'div',
       { class: 'svc-soon' },
-      item('/brands/email.svg', 'Email', 'Send and receive email from your tubs.'),
+      item('/brands/email.svg', 'Receiving email', 'An address for each tub that hands incoming mail to it.'),
       item('/brands/portrelay.svg', 'Port relay', 'Port forwarding for tubs that require it, such as Minecraft.'),
       item('/brands/analytics.svg', 'Analytics by shebang', 'Visits to your tubs counted by shebang, so your machine only serves the script. tubs also counts anonymous totals, such as how many tubs are online and their average uptime. Turn it off for each tub or entirely; off whenever Shebang services are off.'),
     ),
@@ -11196,11 +11210,11 @@ function servicesGroup() {
       h(
         'p',
         { class: 'muted' },
-        'Shebang hosts an MQTT broker and a TURN server for WebRTC. A tub that says ',
-        h('code', {}, 'shebang: [mqtt, turn]'),
+        'Shebang hosts an MQTT broker, a TURN server for WebRTC and outgoing email. A tub that says ',
+        h('code', {}, 'shebang: [mqtt, turn, email]'),
         ' in its tub.yaml gets an app of its own on your account, with its credentials in its .env.',
       ),
-      free ? h('p', { class: 'muted' }, 'Free: TURN allows 3 relayed sessions per app at once, at 500 kbit/s each. MQTT has no traffic limit.') : h('p', { class: 'muted' }, 'Your account is approved: no limits.'),
+      free ? h('p', { class: 'muted' }, 'Free: TURN allows 3 relayed sessions per app at once, at 500 kbit/s each. Email reaches 100 recipients a day, up to 10 per message. MQTT has no traffic limit.') : h('p', { class: 'muted' }, 'Your account is approved: no limits on MQTT and TURN, and email reaches 2,000 recipients a day, up to 50 per message.'),
     );
   })().catch((err) => {
     state.textContent = 'not available';
