@@ -211,7 +211,10 @@ export interface MeshList {
 export interface HubJoin {
   server: string;
   code: string;
+  /** The client build: an https address, or local:<file> for one in this tubd's image (its own head). */
   client: { url: string; sha256: string };
+  /** On this instance's own head: the head's network, which the sidecar joins, and the agent's address there. */
+  head?: { network: string; endpoint: string };
 }
 
 /** The mesh hub (shebang's own WireGuard network, services 0.7): machines join with codes and are named by them. */
@@ -273,6 +276,11 @@ export class ShebangServices {
   /** Connected, and the account is in the beta, as far as tubd last heard. */
   get beta(): boolean {
     return !!this.saved && this.saved.access !== 'public';
+  }
+
+  /** shebang services' address (its hub's server, as tubs' records name it). */
+  get address(): string {
+    return this.url;
   }
 
   /** The app name a tub gets: unique across the owner's instances. */

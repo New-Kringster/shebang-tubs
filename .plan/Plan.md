@@ -94,7 +94,57 @@ report with the visitor's address hashed, the country, the referrer and the
 bot named; the tag's script and beacons still reach tubd through Caddy;
 turning it off takes Caddy out with the site still up.
 
-### 3. Coolify's features, workflow (0.40)
+### 2c. Every instance can be its own mesh head (0.40, on testtub)
+
+Braven, 2026-12-10: "i want the mesh system to be bundled with tubs so the
+user can make that tubs instance their own tubs mesh head system ... let the
+users host their own". His answers: bundle shebang's hub (not Headscale);
+off until the owner turns it on, then "run my own head" or "join a head"
+(shebang's or another instance's); one shared package, not a copy.
+
+- [x] M1. `mesh/` at the repository's top level, the one source of the hub:
+      control (`hub.ts`, `hub-render.ts`, the routes, the join and assist
+      scripts and page), the agent and its Dockerfile, and the Go client.
+      Its seams: a state store (`view`, `update`), an account (`{sub}`),
+      suspension, a SQLite handle for flows. shebang-services keeps a
+      vendored copy (synced by a script, its source commit recorded) and its
+      own adapter; its hub tests and hub-lab pass unchanged.
+- [x] M2. tubd runs a head: the control side in tubd (`.tubd/mesh-head`),
+      the agent as `tubd-<id>-hub` (NET_ADMIN, its own UDP port, default
+      51820), machines' routes (`/hub/v1/*`, `/j/:code`, `/hub/dl/*`,
+      assist) on tubd's port and on the dashboard's public address.
+- [x] M3. Client builds in tubd's image (Go stage, six systems), served at
+      `/hub/dl`; the tubs' sidecar image uses them rather than services'.
+- [x] M4. Settings › Mesh: off, run my own head (endpoint host and UDP
+      port), or join a head (its address and a join code with several uses).
+      Tubs join through locally made codes or that code. `TUBD_MESH=hub`
+      keeps meaning shebang's hub. Tubs on the same host as their head use
+      the agent's address on `tubd-mesh`, not a hairpin through the router.
+- [x] M5. Dashboard and actions: machines, networks, rules, join codes with
+      their commands, flows. Every one an action (the parity test).
+- [x] M6. testtub on its own head: two tubs reach each other by name, a
+      machine outside the host joins with a code over UDP, a second
+      throwaway instance joins testtub's head. Braven's instance and
+      shebang's hub are not touched.
+
+As built (2026-12-10): tubs on the head's host meet it over its own
+network `tubd-<id>-head`, not `tubd-mesh` (M4); "off" is the mesh switch,
+not a head choice, so the choices are shebang's hub, this instance or
+another head. Flows and traffic are actions (`mesh.head.flows`,
+`mesh.head.traffic`) without a screen yet (M5). M6 checked with
+`scripts/mesh-head-lab.sh` on testtub (UDP 51821) and a throwaway
+`meshlab2`: 7 checks pass; with a wrong prefix 4 fail. Switching testtub
+removed its six machines from shebang's hub.
+
+Not planned for 0.40: the live map and assist sessions in tubd's dashboard
+(the routes work; the screens come later), moving instances already on
+shebang's hub automatically.
+
+Done when M6 holds on testtub, `mesh/`'s tests pass in both repos, and the
+lab test (an outside machine joining a tubd head) passes from a clean
+checkout.
+
+### 3. Coolify's features, workflow (0.41)
 
 Build without cache; required env keys; shared values across tubs; database
 export and restore helpers; snapshots kept by age; password or sign-in in
@@ -103,12 +153,12 @@ webhook per tub for CI; maintenance mode; www and apex redirects; private
 registry logins; per-container limits without slices; a btrfs size cap;
 terminal session caps.
 
-### 4. Security scanning and team members (0.41)
+### 4. Security scanning and team members (0.42)
 
 Image scanning with Trivy (per tub, nightly, a Security page); more people
 than the owner, with roles, beside the agents.
 
-### 5. Multiple servers (0.42)
+### 5. Multiple servers (0.43)
 
 One dashboard for tubd instances on several machines over the mesh.
 

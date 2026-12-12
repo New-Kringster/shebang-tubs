@@ -33,6 +33,7 @@ import { Auth } from './auth.ts';
 import { Downloads } from './downloads.ts';
 import { CloudflareConnect, DEFAULT_CLOUDFLARE_CLIENT, DEFAULT_OAUTH_RELAY } from './cloudflare-connect.ts';
 import { DEFAULT_RESERVED, Edge } from './edge.ts';
+import { MeshHead } from './mesh-head.ts';
 import { Onboarding } from './onboarding.ts';
 import { ServicesConsent } from './consent.ts';
 import { setProjectPrefix } from './override.ts';
@@ -135,7 +136,9 @@ const mobile = new MobileConnect({
 const alerts = new Alerts(path.join(dir, '.tubd'));
 const offsite = new Offsite(path.join(dir, '.tubd'));
 const templates = new Templates(path.join(import.meta.dirname, '..', 'templates', 'coolify.json'), path.join(dir, '.tubd'));
-const store = new TubStore({ alerts, agents, offsite, templates, dir, hostAddress, portRange: [lo, hi], edge, providers, shebang: services, icons, consent, github, activity, instance: instanceSettings, version, mobile, meshHub: process.env.TUBD_MESH?.trim() === 'hub', cgroups: process.env.TUBD_LIMITS === 'off' ? undefined : new CgroupControl(), disks: process.env.TUBD_DISKS === 'off' ? undefined : new DiskControl({ stateDir: path.join(dir, '.tubd'), tubsDir: path.join(dir, 'tubs') }) });
+// This instance as its own mesh head, when the owner chooses it (Settings > Mesh): only in Docker, beside its agent.
+const meshHead = inDocker ? new MeshHead({ stateDir: path.join(dir, '.tubd'), id: () => edge.instanceId, self: os.hostname(), ownerName: () => instanceSettings.name }) : undefined;
+const store = new TubStore({ alerts, agents, offsite, templates, dir, hostAddress, portRange: [lo, hi], edge, providers, shebang: services, icons, consent, github, activity, instance: instanceSettings, version, mobile, meshHub: process.env.TUBD_MESH?.trim() === 'hub', meshHead, cgroups: process.env.TUBD_LIMITS === 'off' ? undefined : new CgroupControl(), disks: process.env.TUBD_DISKS === 'off' ? undefined : new DiskControl({ stateDir: path.join(dir, '.tubd'), tubsDir: path.join(dir, 'tubs') }) });
 await store.init();
 await services?.init();
 // The agreement before the tunnels: tubs.dev's connector fetches its configuration only once Shebang services are agreed to.
@@ -175,6 +178,7 @@ setInterval(() => void analytics.ingest().catch((e: Error) => console.error(`tra
 setInterval(() => void analytics.tidy().catch((e: Error) => console.error(`analytics: ${e.message}`)), 10 * 60_000).unref();
 
 const handler = createHandler({
+  meshHead,
   store,
   auth,
   web,

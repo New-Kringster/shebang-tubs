@@ -810,6 +810,7 @@ img.auth-prov-logo[src$="sherlock.svg"] { padding: 6px; background: oklch(0.3 0.
 .svc-inc img { padding: 5px; background: oklch(0.3 0.006 22); }
 .svc-inc strong { display: block; font-size: 15px; }
 .svc-inc span:not(.disc) { color: var(--ink-2); font-size: 13.5px; }
+.svc-tbc { margin: 2px 0 0; padding-left: 16px; color: var(--ink-3); font-size: 13.5px; }
 .svc-agree .consent { margin: 4px 0 0; font-size: 14px; color: var(--ink); }
 .auth-prov.blocked .auth-prov-logo { filter: grayscale(1); }
 .auth-prov.blocked input.switch { cursor: not-allowed; opacity: 0.5; }
@@ -1143,6 +1144,18 @@ img.auth-prov-logo[src$="sherlock.svg"] { padding: 6px; background: oklch(0.3 0.
 .mesh-node .state-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tone); box-shadow: 0 0 0 4px color-mix(in oklab, var(--tone) 22%, transparent); }
 .mesh-node .mesh-name { display: inline-flex; align-items: center; gap: 8px; min-width: 0; flex: 1; flex-wrap: wrap; }
 .mesh-node code { font-family: var(--font-mono); font-size: 13px; overflow-wrap: anywhere; }
+.mesh-head { display: grid; gap: 12px; }
+.mesh-head .an-mode-words { margin: 0; }
+.mesh-head-form .field:last-of-type { margin-bottom: 12px; }
+.mesh-own-body { display: grid; gap: 12px; }
+.mesh-own-body .group-head { margin-bottom: 0; }
+.mesh-own-body .group-head .btn { margin-left: auto; }
+.mesh-own-body > p { margin: 0; }
+.mesh-iso { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); }
+.mesh-add { gap: 8px; max-width: 760px; }
+.mesh-add input[type='text'] { flex: 1; min-width: 12ch; }
+.mesh-add select { max-width: 14rem; }
+.mesh-rules, .mesh-nets { display: grid; gap: 10px; }
 
 /* ===========================================================================
    0.25: loading and settling, groups and tubs core, the overview, compose

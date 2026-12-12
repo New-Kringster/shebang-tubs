@@ -1,3 +1,14 @@
+# shebang-mesh, the mesh's client (mesh/client), for every system the instance's own mesh head hands it out to.
+FROM golang:1.27-alpine AS meshclient
+WORKDIR /src
+COPY --from=mesh client/go.mod client/go.sum ./
+RUN go mod download
+COPY --from=mesh client/ ./
+RUN set -e; for t in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do \
+      os=${t%/*}; arch=${t#*/}; ext=; [ "$os" = windows ] && ext=.exe; \
+      CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w" -o /out/shebang-mesh-$os-$arch$ext .; \
+    done
+
 FROM node:22-alpine
 # docker CLI + compose + buildx to drive the host's Docker; 7-Zip for tub zips and snapshots; git for history and GitHub.
 RUN apk add --no-cache docker-cli docker-cli-compose docker-cli-buildx 7zip git
@@ -27,5 +38,9 @@ COPY templates ./templates
 RUN printf '#!/bin/sh\nexec node /opt/tubd/src/recover.ts "$@"\n' > /usr/local/bin/recover && chmod +x /usr/local/bin/recover
 COPY web ./web
 COPY --from=guide . ./guide
+# The mesh hub (the repository's mesh/), beside tubd as in the repository: tubd imports ../../mesh/src.
+COPY --from=mesh package.json agent.Dockerfile /opt/mesh/
+COPY --from=mesh src /opt/mesh/src
+COPY --from=meshclient /out /opt/mesh/dist
 EXPOSE 7070
 CMD ["node", "src/main.ts"]

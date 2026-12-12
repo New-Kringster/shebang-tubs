@@ -8,6 +8,16 @@ import { randomUUID } from 'node:crypto';
 import { suggestName } from './names.ts';
 import type { AccessMode } from './access.ts';
 
+/**
+ * Which head the instance's tubs join (0.40). Absent: shebang's, as before
+ * (its hub with TUBD_MESH=hub, else the tubs mesh). own: this instance is its
+ * own head. join: another head, with a join code that has several uses.
+ */
+export type MeshHeadChoice =
+  | { kind: 'shebang' }
+  | { kind: 'own'; host: string; port: number; publicUrl: string }
+  | { kind: 'join'; server: string; code: string };
+
 interface Saved {
   name?: string;
   dashboardPublic?: boolean;
@@ -21,6 +31,7 @@ interface Saved {
   disks?: boolean;
   /** The tubs mesh for every tub: each joins with its own machine, unless the owner keeps it off. */
   mesh?: boolean;
+  meshHead?: MeshHeadChoice;
   /** The dashboard address the owner last used, for approval links. */
   ownerOrigin?: string;
   /** The name offered until the owner picks one, kept so it stays the same. */
@@ -72,7 +83,8 @@ export class InstanceSettings {
 
   private async save(): Promise<void> {
     const tmp = `${this.file}.${process.pid}.tmp`;
-    await writeFile(tmp, JSON.stringify(this.saved, null, 2) + '\n');
+    // The owner's only: it can hold a join code to another mesh head.
+    await writeFile(tmp, JSON.stringify(this.saved, null, 2) + '\n', { mode: 0o600 });
     await rename(tmp, this.file);
   }
 
@@ -101,6 +113,14 @@ export class InstanceSettings {
   /** Whether the owner has ever set the mesh switch (an older instance had tubs put on one by one). */
   get meshChosen(): boolean {
     return this.saved.mesh !== undefined;
+  }
+  /** Which head the tubs join; undefined is shebang's, as before. */
+  get meshHead(): MeshHeadChoice | undefined {
+    return this.saved.meshHead;
+  }
+  async setMeshHead(c: MeshHeadChoice): Promise<void> {
+    this.saved.meshHead = c;
+    await this.save();
   }
   /** What agents may do: full or scoped (src/access.ts). */
   get access(): AccessMode {

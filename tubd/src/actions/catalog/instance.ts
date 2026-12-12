@@ -9,6 +9,7 @@ import { SERVICES_CALLBACK } from '../../shebang-services.ts';
 import { TubError } from '../../errors.ts';
 import { RANGE_NAMES } from '../../metrics.ts';
 import { action, type Action } from '../registry.ts';
+import { OWNER, type MeshHead } from '../../mesh-head.ts';
 import { s } from '../schema.ts';
 import { flowCookie, ICON_HEADERS, json, need, text } from '../util.ts';
 
@@ -17,6 +18,13 @@ const NO_SERVICES = 'shebang services are not set up on this instance';
 const NO_AGENTS = 'agent sign-in is not set up on this instance';
 const NO_DEVICES = 'the mobile API is not set up on this instance';
 const NO_ANALYTICS = 'analytics are not set up on this instance';
+
+/** This instance's own mesh head's hub, or a 409 that says how to turn it on. */
+function ownHub(d: { meshHead?: Pick<MeshHead, 'hub'> }) {
+  const hub = d.meshHead?.hub;
+  if (!hub) throw new TubError(409, d.meshHead ? 'this instance\'s own mesh head is off: choose it in Settings > Mesh (mesh.head.set with kind own)' : 'a mesh head needs tubd to run in Docker');
+  return hub;
+}
 
 const limitsInput = {
   maxCount: s.opt(s.int('keep at most this many', { min: 1 })),
@@ -641,6 +649,117 @@ export const instanceActions: Action[] = [
     title: 'Remove a machine from the mesh', done: 'Removed a machine from the mesh', doc: 'Removes a machine from the mesh (one of this instance\'s tubs is switched off instead).',
     input: { id: s.str('the machine') },
     run: (i, _c, d) => d.store.meshRemove(i.id),
+  }),
+  // The mesh head (0.40): which head the tubs join, and this instance as a head of its own.
+  action({
+    id: 'mesh.head.get', method: 'GET', path: '/v1/mesh/head', group: 'read',
+    title: 'Show the mesh head',
+    doc: 'Which head the tubs join: {choice: {kind: shebang (via hub or tubs mesh) | own {host, port, publicUrl} | join {server}}}; this instance\'s own head: {own: {on, ready, settings, agent, machines, available, error?}}; {defaults}. A join code is never shown.',
+    input: {},
+    run: (_i, _c, d) => d.store.meshHeadView(),
+  }),
+  action({
+    id: 'mesh.head.set', method: 'PUT', path: '/v1/mesh/head', group: 'settings',
+    title: 'Choose the mesh head', done: 'Chose the mesh head ({kind})',
+    doc: 'Where the tubs join the mesh. shebang: shebang\'s (needs Shebang services). own: this instance is the head; give {host} (the address or name machines reach this host at), {port} (UDP, default 51820; open it on your router or firewall) and {publicUrl} (where machines reach this instance\'s API). join: another head; give its {server} and a join {code} with several uses (made on that head). With the mesh on, the tubs move over in the background; leaving the own head stops it once they have.',
+    input: {
+      kind: s.str('shebang, own or join', { enum: ['shebang', 'own', 'join'] }),
+      host: s.opt(s.str('own: where machines reach this host (a public address or name)', { max: 253 })),
+      port: s.opt(s.int('own: the UDP port, default 51820', { min: 1, max: 65535 })),
+      publicUrl: s.opt(s.str('own: where machines reach this instance, https://...', { max: 300 })),
+      server: s.opt(s.str('join: the head\'s address, https://...', { max: 300 })),
+      code: s.opt(s.str('join: a join code from that head (XXXX-XXXX-XXXX) with several uses', { max: 40 })),
+    },
+    run: (i, _c, d) => d.store.setMeshHead(i),
+  }),
+  action({
+    id: 'mesh.head.hub', method: 'GET', path: '/v1/mesh/head/hub', group: 'read',
+    title: 'Show this instance\'s mesh', doc: 'Everything on this instance\'s own head: {endpoint, ready, block, networks, nodes, rules, limits, dns}.',
+    input: {},
+    run: (_i, _c, d) => ownHub(d).open(OWNER),
+  }),
+  action({
+    id: 'mesh.head.codes.list', method: 'GET', path: '/v1/mesh/head/codes', group: 'read',
+    title: 'List join codes', doc: 'Join codes on this instance\'s own head that can still be used (never the codes themselves).',
+    input: {},
+    run: (_i, _c, d) => ({ codes: ownHub(d).codes(OWNER) }),
+  }),
+  action({
+    id: 'mesh.head.codes.create', method: 'POST', path: '/v1/mesh/head/codes', group: 'settings', sensitive: true,
+    title: 'Make a join code', done: 'Made a join code for the mesh',
+    doc: 'A code that puts machines on this instance\'s own head: {code, commands: {unix, join, container}}. {network} (default: default), {name} for one machine, {uses} (1 to 1000; another tubs instance joining needs several), {ttlMinutes} (default 60, up to 30 days).',
+    input: {
+      network: s.opt(s.str('the network machines join', { max: 32 })),
+      name: s.opt(s.str('the machine\'s name (single use only)', { max: 32 })),
+      uses: s.opt(s.int('how many machines may join with it', { min: 1, max: 1000 })),
+      ttlMinutes: s.opt(s.int('minutes it can be used for', { min: 1, max: 43200 })),
+    },
+    run: async (i, _c, d) => ({ reply: 'json', status: 201, body: await ownHub(d).createCode(OWNER, i) }),
+  }),
+  action({
+    id: 'mesh.head.codes.delete', method: 'DELETE', path: '/v1/mesh/head/codes/:id', group: 'settings',
+    title: 'Delete a join code', done: 'Deleted a join code', doc: 'Stops a join code from being used.',
+    input: { id: s.str('the code\'s id') },
+    run: async (i, _c, d) => (await ownHub(d).deleteCode(OWNER, i.id), { deleted: i.id }),
+  }),
+  action({
+    id: 'mesh.head.network.put', method: 'PUT', path: '/v1/mesh/head/networks/:name', group: 'settings',
+    title: 'Make or change a network', done: 'Saved network {name}',
+    doc: 'A network on this instance\'s own head: machines on it reach each other. {isolated}: cut off from every other network. {enforce}: its traffic always goes through the head. Up to 15.',
+    input: {
+      name: s.str('the network'),
+      isolated: s.opt(s.bool('cut off from every other network')),
+      enforce: s.opt(s.bool('its traffic always goes through the head')),
+      description: s.opt(s.str('what it is for', { max: 200 })),
+    },
+    run: async (i, _c, d) => (await ownHub(d).putNetwork(OWNER, i.name, i)).network,
+  }),
+  action({
+    id: 'mesh.head.network.delete', method: 'DELETE', path: '/v1/mesh/head/networks/:name', group: 'settings', destructive: true,
+    title: 'Delete a network', done: 'Deleted network {name}', doc: 'Deletes a network with no machines, rules or sessions on it.',
+    input: { name: s.str('the network') },
+    run: async (i, _c, d) => (await ownHub(d).deleteNetwork(OWNER, i.name), { deleted: i.name }),
+  }),
+  action({
+    id: 'mesh.head.node.update', method: 'PUT', path: '/v1/mesh/head/nodes/:id', group: 'settings',
+    title: 'Change a machine', done: 'Changed a machine on the mesh', doc: 'Renames a machine, moves it to another network (a new address) or switches it off ({disabled}).',
+    input: {
+      id: s.str('the machine (id or name)'),
+      name: s.opt(s.str('its new name', { max: 32 })),
+      network: s.opt(s.str('the network to move it to', { max: 32 })),
+      disabled: s.opt(s.bool('cut off, but kept')),
+    },
+    run: (i, _c, d) => ownHub(d).patchNode(OWNER, i.id, i),
+  }),
+  action({
+    id: 'mesh.head.node.remove', method: 'DELETE', path: '/v1/mesh/head/nodes/:id', group: 'settings', destructive: true,
+    title: 'Remove a machine', done: 'Removed a machine from the mesh', doc: 'Removes a machine from this instance\'s own head, and the rules that name it. One of this instance\'s tubs is better taken off with mesh.node.remove.',
+    input: { id: s.str('the machine (id or name)') },
+    run: async (i, _c, d) => (await ownHub(d).removeNode(OWNER, i.id), { deleted: i.id }),
+  }),
+  action({
+    id: 'mesh.head.rules.set', method: 'PUT', path: '/v1/mesh/head/rules', group: 'settings',
+    title: 'Set the mesh rules', done: 'Set the mesh rules',
+    doc: 'Replaces every rule: [{from, to, ports?, description?}]. from and to: a network, node:<name> or * (every machine). ports: any (default), icmp, 22, 22/tcp, 53/udp, 8000-8100/tcp. Machines on one network reach each other without a rule.',
+    input: { rules: s.any('the rules, a list') },
+    run: async (i, _c, d) => ({ rules: await ownHub(d).putRules(OWNER, i.rules) }),
+  }),
+  action({
+    id: 'mesh.head.flows', method: 'GET', path: '/v1/mesh/head/flows', group: 'read',
+    title: 'Show mesh flows', doc: 'Connections through this instance\'s own head, newest first: {since?, node?, verdict? (allowed | denied), limit?}.',
+    input: {
+      since: s.opt(s.str('an ISO time')),
+      node: s.opt(s.str('a machine')),
+      verdict: s.opt(s.str('allowed or denied', { enum: ['allowed', 'denied'] })),
+      limit: s.opt(s.int('at most', { min: 1, max: 1000 })),
+    },
+    run: (i, _c, d) => ownHub(d).flows(OWNER, new URLSearchParams(Object.entries(i).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v)]))),
+  }),
+  action({
+    id: 'mesh.head.traffic', method: 'GET', path: '/v1/mesh/head/traffic', group: 'read',
+    title: 'Show mesh traffic', doc: 'Live: who is sending to whom through this instance\'s own head or directly, and denied attempts.',
+    input: {},
+    run: (_i, _c, d) => ownHub(d).liveTraffic(OWNER),
   }),
 
   // --- the tubs page -------------------------------------------------------------
