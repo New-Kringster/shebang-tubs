@@ -733,27 +733,6 @@ test('projects: every project, or one by name', async () => {
   }
 });
 
-test('shares: the list, and delete only with the project repeated', async () => {
-  const tubd = await fakeTubd();
-  const { dir, cleanup } = tempConfig();
-  try {
-    const env = { SHEBANG_TUBS_URL: tubd.url, SHEBANG_TUBS_KEY: KEY };
-    await run(['shares'], { config: dir, env });
-    assert.equal(tubd.seen.at(-1)?.path, '/v1/shares');
-    const before = tubd.seen.length;
-    const refused = await run(['shares', 'delete', 'notes'], { config: dir, env });
-    assert.notEqual(refused.code, 0);
-    assert.equal(tubd.seen.length, before, 'nothing is sent without --confirm');
-    await run(['shares', 'delete', 'notes', '--confirm', 'notes'], { config: dir, env });
-    assert.equal(tubd.seen.at(-1)?.method, 'DELETE');
-    assert.equal(tubd.seen.at(-1)?.path, '/v1/shares/notes');
-    assert.deepEqual(Object.fromEntries(tubd.seen.at(-1).query), { confirm: 'notes' });
-  } finally {
-    cleanup();
-    await tubd.close();
-  }
-});
-
 test('guide: the instance copy when it answers, the bundled one when not, and topics', async () => {
   const tubd = await fakeTubd();
   const { dir, cleanup } = tempConfig();

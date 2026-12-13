@@ -802,16 +802,13 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       const notesProject = {
         name: 'notes',
         parts: [
-          { part: 'notes', place: 'tubs', here: true, state: 'running', machine: 'notes-tubs', address: '100.96.0.4', online: true, shared: ['uploads'] },
-          { part: 'notes-s3', place: 'tubs', here: true, state: 'running', machine: 'notes-s3-tubs', address: '100.96.0.5', online: true, system: 'store' },
+          { part: 'notes', place: 'tubs', here: true, state: 'running', machine: 'notes-tubs', address: '100.96.0.4', online: true },
           { part: 'notes-db', place: 'office', here: false, machine: 'notes-db-office', address: '100.96.0.9', online: true, lastHandshakeAt: ago(20_000) },
           { part: 'notes-print', place: 'office', here: false, machine: 'notes-print-office', address: '100.96.0.10', online: true, lastHandshakeAt: ago(35_000) },
           { part: 'notes-backup', place: 'cabin', here: false, machine: 'notes-backup-cabin', address: '100.96.0.14', online: false, lastHandshakeAt: ago(3 * 3600_000) },
         ],
         clashes: [],
-        share: { home: 'tubs', online: true, stale: false },
       };
-      if (p === '/v1/shares') return json(200, mode === 'fresh' || mode === 'empty' ? [] : [{ project: 'notes', volumes: ['uploads'], parts: ['notes'], store: 'notes-s3', home: 'tubs', here: true, port: 20990, online: true, stale: false }]);
       if (p === '/v1/projects') return json(200, mode === 'fresh' || mode === 'empty' ? [] : [notesProject]);
       if (p === '/v1/projects/notes') return json(200, notesProject);
       if (p.startsWith('/v1/projects/')) return json(404, { error: `no tub here is part of a project named ${decodeURIComponent(p.slice(13))}` });

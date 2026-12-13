@@ -337,6 +337,8 @@ cache and return sooner.
   the deploy is refused with a message naming the home. An instance with no
   part in the project can't read the bucket. Done when it reports 0 failures.
 
+**Archived (2026-12-13, Braven).** Removed from main in tubd 0.53.0 and CLI 0.42.0: "it's better for the agent creating the tub to figure it out, the mesh already creates a network between tubs that can facilitate data transfer." The S3 setup had too many moving parts (store tub, gateway tub, host volume plugin, FUSE, an AppArmor change). The code stays at tag `archive/shared-volumes` (6821f7d) and branch `feat/shared-volumes`; what follows is the record as built.
+
 **As built (2026-12-13, Braven: "start"), tubd 0.51.1 on testtub.**
 Merged into main as tubd 0.52.0, which adds main's choice of main domain (PR #9) to 0.51.1.
 
@@ -364,8 +366,8 @@ Merged into main as tubd 0.52.0, which adds main's choice of main domain (PR #9)
   refuses a plain delete; both instances end with no shares. The
   `share.unreachable` alert is unit-tested only.
 
-**Production.** shebang's own hub needs E's and F1's `mesh/` changes in one
-services release, after Braven confirms.
+**Production.** shebang's own hub needs E's `mesh/` changes in a services
+release, after Braven confirms (F1's were removed with the rest of F).
 
 The earlier phases 3 to 5 below wait on what the benchmark shows; multiple
 servers is now E.

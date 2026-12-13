@@ -62,24 +62,6 @@ export const tubActions: Action[] = [
     },
   }),
   action({
-    id: 'shares.list', method: 'GET', path: '/v1/shares', group: 'read',
-    title: 'List shared volumes',
-    doc: 'Projects\' shared volumes (tub.yaml shared:, with project:) as this instance sees them: [{project, volumes, parts, home, here, store?, gateway?, port, online, stale, note?}]. The files live in one S3 bucket on the home instance, in the store tub <project>-s3; other instances reach it through a gateway tub, <project>-s3gw. Parts get each volume mounted and S3_ENDPOINT, S3_BUCKET and the key (also as AWS_*). No keys here.',
-    input: {},
-    run: async (_i, _c, d) => (d.store.sharesList ? d.store.sharesList() : []),
-  }),
-  action({
-    id: 'share.delete', method: 'DELETE', path: '/v1/shares/:project', group: 'apps', destructive: true,
-    title: 'Delete {project}\'s shared files here', done: 'Deleted {project}\'s shared files here',
-    doc: 'On the home instance: deletes the store tub and every file in it, and the mesh head forgets the share. Elsewhere: removes the gateway only (the files stay on the home). Refused while a part here mounts the files, or on the home while a part elsewhere is in the project. confirm must repeat the project.',
-    input: { project: s.str('the project'), confirm: s.opt(s.str('the project again, to confirm')) },
-    run: async (i, _c, d) => {
-      if (i.confirm !== i.project) return json({ error: 'confirm_required', message: `add ?confirm=${i.project} to delete ${i.project}'s shared files here` }, 400);
-      if (!d.store.deleteShare) throw new TubError(501, 'this tubd has no shared volumes');
-      return d.store.deleteShare(i.project);
-    },
-  }),
-  action({
     id: 'tub.get', method: 'GET', path: '/v1/tubs/:name', group: 'read',
     title: 'Show {name}', doc: 'One tub: services, addresses, source, size.',
     input: { name },

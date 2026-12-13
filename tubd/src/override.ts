@@ -25,12 +25,7 @@
 //   (data/volumes/<name>, a local volume bound there), so a plain compose
 //   project's data travels with the tub like everything else;
 // - gives each of the tub's own networks a small subnet tubd picked
-//   (src/subnets.ts), instead of a /16 from Docker's pools;
-// - makes each shared volume (tub.yaml shared:) one of the rclone plugin's,
-//   mounting its folder of the project's bucket, and gives the services that
-//   mount one the bucket's S3 settings (src/shares.ts);
-// - publishes a store or gateway tub's S3 port on 127.0.0.1 only, where the
-//   volume plugin reaches it.
+//   (src/subnets.ts), instead of a /16 from Docker's pools.
 
 import { createHash } from 'node:crypto';
 
@@ -146,12 +141,6 @@ export function builtImageName(tub: string, service: string): string {
   return `${PROJECT_PREFIX}${tub}-${service}`.toLowerCase();
 }
 
-/** Shared volumes and the S3 settings that go with them; a system tub's port on 127.0.0.1. */
-export interface OverrideExtras {
-  shared?: { volumes: readonly { name: string; driver: string; options: Readonly<Record<string, string>> }[]; env: { services: readonly string[]; vars: Readonly<Record<string, string>> } };
-  loopback?: { service: string; hostPort: number; port: number };
-}
-
 export function buildOverride(
   tub: string,
   /** Each public service's host port. */
@@ -166,7 +155,6 @@ export function buildOverride(
   cgroup?: { slice: string; services: readonly string[] },
   /** Each of the tub's own networks and the subnet tubd gave it. */
   subnets: Readonly<Record<string, string>> = {},
-  extras: OverrideExtras = {},
 ): string {
   const services = new Map<string, string[]>();
   const add = (svc: string, line: string) => services.set(svc, [...(services.get(svc) ?? []), line]);
@@ -218,8 +206,7 @@ export function buildOverride(
       `    volumes:\n      - ${JSON.stringify(`${mesh.stateDir}:/var/lib/tailscale`)}`,
     ];
     const p = hostPorts.get(main);
-    const published = [...(p ? [`"${p.hostPort}:${p.port}"`] : []), ...(extras.loopback?.service === main ? [`"127.0.0.1:${extras.loopback.hostPort}:${extras.loopback.port}"`] : [])];
-    if (published.length) sidecar.push(`    ports:\n${published.map((x) => `      - ${x}`).join('\n')}`);
+    if (p) sidecar.push(`    ports:\n      - "${p.hostPort}:${p.port}"`);
     // The main service's networks, where the sidecar answers to its name, and the edge network if it is public.
     const nets = ['    networks:'];
     for (const n of mesh.networks.length ? mesh.networks : ['default']) nets.push(`      ${JSON.stringify(n)}:`, `        aliases: ${JSON.stringify([main])}`);
@@ -241,16 +228,8 @@ export function buildOverride(
     add(svc, nets.join('\n'));
   }
   if (cgroup) for (const svc of [...cgroup.services, ...(mesh ? [MESH_SERVICE] : [])]) add(svc, `    cgroup_parent: ${JSON.stringify(cgroup.slice)}`);
-  const lb = extras.loopback;
-  if (lb && lb.service !== mesh?.service) add(lb.service, `    ports: !override\n      - "127.0.0.1:${lb.hostPort}:${lb.port}"`);
-  const env = extras.shared?.env;
-  if (env && Object.keys(env.vars).length) {
-    const vars = Object.entries(env.vars).map(([k, v]) => `      ${k}: ${JSON.stringify(v)}`);
-    for (const svc of env.services) add(svc, ['    environment:', ...vars].join('\n'));
-  }
-  const shared = extras.shared?.volumes ?? [];
   const own = Object.entries(subnets).sort(([a], [b]) => a.localeCompare(b));
-  if (services.size === 0 && !volumes.length && !own.length && !shared.length) return 'services: {}\n';
+  if (services.size === 0 && !volumes.length && !own.length) return 'services: {}\n';
   const lines = ['# Written by tubd. Not part of the tub; regenerated when it changes.', 'services:'];
   if (services.size === 0) lines[1] = 'services: {}';
   for (const [svc, body] of services) lines.push(`  ${JSON.stringify(svc)}:`, ...body);
@@ -260,13 +239,10 @@ export function buildOverride(
   if (mesh?.hub?.head) external.push(`  ${JSON.stringify(mesh.hub.head.network)}:`, `    name: ${JSON.stringify(mesh.hub.head.network)}`, '    external: true');
   for (const [net, subnet] of own) external.push(`  ${JSON.stringify(net)}:`, '    ipam:', '      config:', `        - subnet: ${JSON.stringify(subnet)}`);
   if (external.length) lines.push('networks:', ...external);
-  if (volumes.length || shared.length) {
+  if (volumes.length) {
     lines.push('volumes:');
     for (const v of volumes) {
       lines.push(`  ${JSON.stringify(v.name)}:`, '    driver: local', '    driver_opts:', '      type: none', '      o: bind', `      device: ${JSON.stringify(v.device)}`);
-    }
-    for (const v of shared) {
-      lines.push(`  ${JSON.stringify(v.name)}:`, `    driver: ${JSON.stringify(v.driver)}`, '    driver_opts:', ...Object.entries(v.options).map(([k, x]) => `      ${JSON.stringify(k)}: ${JSON.stringify(x)}`));
     }
   }
   return lines.join('\n') + '\n';
