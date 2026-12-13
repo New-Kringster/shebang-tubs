@@ -246,7 +246,7 @@ binds it the same way it binds volumes now, only to a different place:
 
 | Where | The volume in the override |
 |---|---|
-| The home, or a `sync` copy | a bind of `.tubd/shares/<project>/<volume>`, the same as today's volumes |
+| The home, or a `sync` copy | a bind of `.tubd/shares/<project>/<volume>`, a disk of its own (below) |
 | Any other instance, for `home` | Docker's own `nfs` volume type: an NFS mount of `127.0.0.1:<port>` |
 
 On a mounting instance, the share container forwards that port over the mesh
@@ -276,6 +276,28 @@ to the host with `rslave` (the spike's original shape).
 
 **Decided, unless Braven says otherwise:**
 
+- **Every share is a disk of its own, automatically** (Braven, 2026-12-13:
+  "if a tub requires a share they will automatically use the disks
+  feature"). Where the files live, which is the home for `home` and every
+  instance for `sync`, `.tubd/shares/<project>/<volume>` is made a disk the
+  first time a part needs it. Nobody asks for it, and it is the same disk a
+  tub's data/ gets (see "Disks" in design.md): a btrfs subvolume, or a
+  sparse ext4 file at `.tubd/disks/shares/<project>/<volume>.ext4` with a
+  host mount unit ordered before Docker.
+  - So after a reboot the files are back before the share container or any
+    part starts.
+  - The empty folder under the mount is immutable, so a disk that fails to
+    mount makes writes fail instead of starting over on an empty folder.
+    The share container also refuses to serve a share that isn't mounted,
+    so other instances never see an empty home.
+  - The share container sees disks made after it started through an
+    `rslave` bind of `.tubd/shares`, as tubd itself does.
+  - Its size is shown and can be raised as a tub's can. On btrfs it gets
+    instant snapshots for later.
+  - Only a machine that can't make disks, or whose owner turned them off,
+    falls back to a plain folder. The deploy result says so.
+  - `share delete` removes the disk too.
+
 - **Where a share's home and members are kept: the mesh head**, as for
   projects. It is the one thing every instance in a project already shares.
   The first instance to deploy a part using a `home` volume becomes its
@@ -303,6 +325,9 @@ to the host with `rslave` (the spike's original shape).
   - Measure what happens when the home stops mid-write, comparing `hard`
     and `soft` mounts, and whether `docker stop` still returns. That picks
     the mount options.
+  - The home serves from a sparse disk mounted after its share container
+    started, so the `rslave` path is proven too. Unmounting that disk makes
+    the share stop serving instead of serving an empty folder.
   - The same pair runs Syncthing, and a conflict appears as a side-by-side
     copy.
   - Verdict: VERIFIED, or the FUSE fallback.
@@ -323,8 +348,9 @@ to the host with `rslave` (the spike's original shape).
   - `shared:` in tub.yaml, parsed and linted. Each key must be a named
     volume in compose.yaml, the mode must be `home` or `sync`, and `home` is
     the default.
-  - Shares are claimed at the head, and the override writes the bind or NFS
-    volume.
+  - Shares are claimed at the head. Each share is given its disk, with
+    `DiskControl` taught to make one for a share as well as a tub. The
+    override writes the bind or NFS volume.
   - The deploy checks above run before deploy.
   - Agents get `GET /v1/shares` and `GET /v1/shares/:project/:volume`
     through the action registry, so the CLI (`shares`) and MCP have them
