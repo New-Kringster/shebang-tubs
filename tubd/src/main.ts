@@ -50,6 +50,7 @@ import { InstanceSettings } from './instance.ts';
 import { DEFAULT_GITHUB_CLIENT, GitHub } from './github.ts';
 import { Templates } from './templates.ts';
 import { SharedKeys } from './keys.ts';
+import { Registries } from './registries.ts';
 import { Alerts } from './alerts.ts';
 import { Offsite } from './offsite.ts';
 import { TubStore } from './store.ts';
@@ -195,7 +196,12 @@ trafficOn = () => analytics.traffic;
 setInterval(() => void analytics.ingest().catch((e: Error) => console.error(`traffic analytics: ${e.message}`)), 10_000).unref();
 setInterval(() => void analytics.tidy().catch((e: Error) => console.error(`analytics: ${e.message}`)), 10 * 60_000).unref();
 
+// Private registry logins, back in Docker's config (it lives in this container, which is made anew).
+const registries = new Registries(path.join(dir, '.tubd'), (args, input) => run('docker', args, { input }));
+await registries.apply().catch((e: Error) => console.error(`registry logins: ${e.message}`));
+
 const handler = createHandler({
+  registries,
   meshHead,
   store,
   auth,

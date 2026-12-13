@@ -28,6 +28,7 @@
 //   /mobile/v1/*                          the phone's own API (src/mobile-api.ts)
 //   POST   /v1/agent-login/device|token   an agent signing in (device flow)
 //   POST   /v1/github/webhook             GitHub reporting a push (signed)
+//   POST   /v1/hooks/deploy/<tub>         CI asking for a deploy (the tub's hook token)
 //   GET    /v1/setup, POST /v1/setup      whether an owner exists; creating it
 //   POST   /v1/session, DELETE /v1/session  the owner signing in and out
 //   GET    /v1/owner/shebang/start|embed|callback  Sign in with shebang
@@ -36,6 +37,7 @@
 //   GET    /v1/downloads/:token           one-time export download
 //   POST   /mcp                           MCP (src/mcp.ts): the same actions as tools
 //   GET    /v1/tubs/:name/terminal        (WebSocket) a terminal, see createUpgradeHandler
+import type { Registries } from './registries.ts';
 import type { Duplex } from 'node:stream';
 import { acceptWebSocket, bridge, refuseUpgrade, type ExecSession } from './terminal.ts';
 import { createReadStream } from 'node:fs';
@@ -52,7 +54,7 @@ import type { Onboarding } from './onboarding.ts';
 import { CALLBACK_PATH, EMBED_TOKENS, type OwnerShebang, type ShebangMode } from './owner-shebang.ts';
 import { SERVICES_CALLBACK, type ShebangServices } from './shebang-services.ts';
 import { GitHubError, type GitHub } from './github.ts';
-import { GITHUB_HOOK_PATH, TubError, type TubStore } from './store.ts';
+import { DEPLOY_HOOK_PREFIX, GITHUB_HOOK_PATH, TubError, type TubStore } from './store.ts';
 import type { WebAssets } from './web.ts';
 import type { AgentKeys } from './agents.ts';
 import type { InstanceSettings } from './instance.ts';
@@ -76,6 +78,7 @@ const COOKIE = 'tubd_session';
 export type Store = Pick<
   TubStore,
   | 'list' | 'get' | 'deploy' | 'export' | 'start' | 'stop' | 'logs' | 'remove'
+  | 'redeploy' | 'createHook' | 'deleteHook' | 'runHook'
   | 'setDomain' | 'clearDomain' | 'addAddress' | 'removeAddress' | 'pauseAddress' | 'pauseTub' | 'setGate' | 'clearGate' | 'setMaintenance' | 'setExternal' | 'clearExternal' | 'files' | 'file' | 'saveFile' | 'env' | 'setEnvKeys' | 'sharedKeys' | 'setSharedKey' | 'removeSharedKey' | 'tasks' | 'runTask' | 'setTask' | 'offsiteSync' | 'offsiteList' | 'offsitePull' | 'iconFile' | 'setLook' | 'tunnelStatus' | 'enableTunnel' | 'disableTunnel' | 'setMainDomain'
   | 'authProviders' | 'updateAuthProviders' | 'tunnelConnect' | 'tunnelConnectFinish' | 'tunnelLogin'
   | 'clerkClaim' | 'testLogin' | 'servicesConsent' | 'setServicesConsent'
@@ -129,6 +132,8 @@ export interface HandlerDeps {
   checks?: Pick<Checks, 'run'>;
   /** Web analytics: the /_shebang/ paths on tub addresses, and the owner's figures and settings. */
   analytics?: Pick<TubAnalytics, 'route' | 'settings' | 'setMode' | 'setTraffic' | 'setTubOff' | 'report' | 'fleetTraffic'>;
+  /** Private registry logins (src/registries.ts). */
+  registries?: Pick<Registries, 'list' | 'set' | 'remove'>;
   /** Alerts: their settings, channels and the recent ones. */
   alerts?: Pick<Alerts, 'get' | 'set' | 'addChannel' | 'removeChannel' | 'test'>;
   /** Off-site storage for snapshots: its settings and a test. */
@@ -238,7 +243,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
     const host = (req.headers.host ?? '').toLowerCase().replace(/:\d+$/, '');
     const onDash = !!dash.host && (host === dash.host || host === dash.also);
     if (onDash && !dash.public) {
-      const machine = p === GITHUB_HOOK_PATH || p.startsWith(MOBILE_PREFIX) || p.startsWith('/v1/agent-login/device') || p.startsWith('/v1/agent-login/token') || p === '/v1/agent-login/code' || /^Bearer /.test(req.headers.authorization ?? '');
+      const machine = p === GITHUB_HOOK_PATH || p.startsWith(DEPLOY_HOOK_PREFIX) || p.startsWith(MOBILE_PREFIX) || p.startsWith('/v1/agent-login/device') || p.startsWith('/v1/agent-login/token') || p === '/v1/agent-login/code' || /^Bearer /.test(req.headers.authorization ?? '');
       if (!machine) {
         if (p.startsWith('/v1/') || p === MCP_PATH) return send(res, 403, { error: 'the dashboard is private: open it on your own network' });
         res.writeHead(403, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
@@ -299,6 +304,25 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
       });
     }
 
+    // CI asking for a deploy: the tub's hook token is the check (no session or key), so before the CSRF check.
+    if (p.startsWith(DEPLOY_HOOK_PREFIX) && method === 'POST') {
+      const name = decodeURIComponent(p.slice(DEPLOY_HOOK_PREFIX.length));
+      const bearer = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1];
+      const token = bearer ?? url.searchParams.get('token') ?? '';
+      if (!token) return send(res, 401, { error: 'the hook token goes in Authorization: Bearer <token>' });
+      const began = Date.now();
+      const wait = url.searchParams.get('wait') === '1' || url.searchParams.get('wait') === 'true';
+      try {
+        const r = await store.runHook(name, token, { wait });
+        await activity?.add({ actor: 'agent', agent: 'deploy hook', summary: wait ? `Deployed ${name} from its deploy hook` : `Started a deploy of ${name} from its deploy hook`, tub: name, ok: true, ms: Date.now() - began }).catch(() => undefined);
+        return send(res, wait ? 200 : 202, r);
+      } catch (err) {
+        const e = err as TubError;
+        // A wrong token says nothing about whether the tub exists, and is not logged against it.
+        if (e.status !== 401 && e.status !== 404) await activity?.add({ actor: 'agent', agent: 'deploy hook', summary: `Deploy ${name} from its deploy hook`, tub: name, ok: false, error: e.message, ms: Date.now() - began }).catch(() => undefined);
+        return send(res, e.status ?? 500, { error: e.message });
+      }
+    }
     // GitHub reporting a push: no session or key, so before the CSRF check; the signature is the check.
     if (p === GITHUB_HOOK_PATH && method === 'POST') {
       if (!github) return send(res, 404, { error: 'not_found' });

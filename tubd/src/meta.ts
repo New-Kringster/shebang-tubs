@@ -237,8 +237,10 @@ export function parseMeta(text: string): TubMeta {
     for (const n of list) {
       const key = typeof n === 'string' ? n : isRecord(n) && typeof n.key === 'string' ? n.key : '';
       const about = isRecord(n) && typeof n.about === 'string' ? n.about.trim().slice(0, 300) : undefined;
-      if (!ENV_KEY.test(key)) throw new MetaError('tub.yaml needs must list .env keys, each a name like SMTP_HOST or {key: SMTP_HOST, about: "the mail server"}');
-      if (!needs.some((x) => x.key === key)) needs.push({ key, ...(about ? { about } : {}) });
+      if (!ENV_KEY.test(key)) throw new MetaError('tub.yaml needs must list .env keys, each a name like SMTP_HOST or {key: SMTP_HOST, about: "the mail server", required: true}');
+      if (isRecord(n) && n.required !== undefined && typeof n.required !== 'boolean') throw new MetaError(`tub.yaml needs ${key}: required is true or false`);
+      const required = isRecord(n) && n.required === true;
+      if (!needs.some((x) => x.key === key)) needs.push({ key, ...(about ? { about } : {}), ...(required ? { required } : {}) });
     }
     if (needs.length) meta.needs = needs;
   }

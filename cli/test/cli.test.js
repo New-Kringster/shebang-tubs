@@ -374,6 +374,12 @@ describe('with a saved key', () => {
       [['password', 'notes', 'off'], 'DELETE', '/v1/tubs/notes/gate', {}],
       [['maintenance', 'notes', 'on', '--message', 'Back at 5'], 'POST', '/v1/tubs/notes/maintenance', {}, { message: 'Back at 5' }],
       [['maintenance', 'notes', 'off'], 'DELETE', '/v1/tubs/notes/maintenance', {}],
+      [['redeploy', 'notes'], 'POST', '/v1/tubs/notes/redeploy', {}, {}],
+      [['redeploy', 'notes', '--no-cache', '--wait', '--revert-on-failure'], 'POST', '/v1/tubs/notes/redeploy', {}, { noCache: true, wait: true, onFailure: 'revert' }],
+      [['hook', 'notes'], 'POST', '/v1/tubs/notes/hook', {}],
+      [['hook', 'notes', 'off'], 'DELETE', '/v1/tubs/notes/hook', {}],
+      [['registry'], 'GET', '/v1/registries', {}],
+      [['registry', 'ghcr.io', 'off'], 'DELETE', '/v1/registries/ghcr.io', {}],
       [['resume', 'notes'], 'POST', '/v1/tubs/notes/power/resume', {}],
       [['stats'], 'GET', '/v1/stats', {}],
       [['stats', 'notes'], 'GET', '/v1/tubs/notes/stats', {}],
@@ -397,6 +403,16 @@ describe('with a saved key', () => {
       assert.equal(s.path, p, args.join(' '));
       assert.deepEqual(Object.fromEntries(s.query), q, args.join(' '));
       if (body) assert.deepEqual(JSON.parse(s.body.toString()), body, args.join(' '));
+    }
+    {
+      const r = await run(['registry', 'ghcr.io', '--user', 'braven', '--password-env', 'REG_TOKEN'], { config: cfg.dir, env: { REG_TOKEN: 'ghp_secret' } });
+      assert.equal(r.code, 0, r.stderr);
+      const s = tubd.seen.at(-1);
+      assert.equal(s.method, 'PUT');
+      assert.equal(s.path, '/v1/registries');
+      assert.deepEqual(JSON.parse(s.body.toString()), { host: 'ghcr.io', username: 'braven', password: 'ghp_secret' });
+      const no = await run(['registry', 'ghcr.io', '--user', 'braven'], { config: cfg.dir });
+      assert.equal(no.code, 2, 'the password only from a variable');
     }
   });
 

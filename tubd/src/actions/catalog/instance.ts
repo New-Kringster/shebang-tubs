@@ -22,6 +22,7 @@ const NO_SERVICES = 'shebang services are not set up on this instance';
 const NO_AGENTS = 'agent sign-in is not set up on this instance';
 const NO_DEVICES = 'the mobile API is not set up on this instance';
 const NO_ANALYTICS = 'analytics are not set up on this instance';
+const NO_REGISTRIES = 'registry logins are not set up on this instance';
 
 /** This instance's own mesh head's hub, or a 409 that says how to turn it on. */
 function ownHub(d: { meshHead?: Pick<MeshHead, 'hub'> }) {
@@ -1061,6 +1062,25 @@ export const instanceActions: Action[] = [
     title: 'Test alert channel {id}', done: 'Tested alert channel {id}', doc: 'Sends a test alert to one channel now: {at, ok, status?, error?}.',
     input: { id: s.str('the channel') },
     run: (i, _c, d) => alertsOf(d).test(i.id),
+  }),
+  action({
+    id: 'registries.list', method: 'GET', path: '/v1/registries', group: 'read',
+    title: 'List registry logins', doc: 'The private registries tubd signs in to before pulling images: each host and user, never the password.',
+    input: {},
+    run: async (_i, _c, d) => ({ registries: await need(d.registries, NO_REGISTRIES).list() }),
+  }),
+  action({
+    id: 'registries.set', method: 'PUT', path: '/v1/registries', group: 'settings', sensitive: true,
+    title: 'Sign in to {host}', done: 'Signed in to {host}',
+    doc: 'A login for a private registry (ghcr.io, registry.gitlab.com, docker.io for private Docker Hub images), so tubs can use its images. tubd checks it with the registry first and keeps it in its state folder (mode 600); reads never show the password. Again to change it.',
+    input: { host: s.str('the registry: ghcr.io, registry.gitlab.com, docker.io, or host:port'), username: s.str('the user name'), password: s.str('the password or an access token with read access to packages') },
+    run: (i, c, d) => need(d.registries, NO_REGISTRIES).set(i.host, i.username, i.password, c.by),
+  }),
+  action({
+    id: 'registries.remove', method: 'DELETE', path: '/v1/registries/:host', group: 'settings',
+    title: 'Forget the login for {host}', done: 'Forgot the login for {host}', doc: 'tubd stops signing in to the registry; images already pulled stay.',
+    input: { host: s.str('the registry, as registries.list shows it') },
+    run: (i, _c, d) => need(d.registries, NO_REGISTRIES).remove(i.host),
   }),
 ];
 

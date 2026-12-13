@@ -75,6 +75,7 @@ export const tubActions: Action[] = [
       name,
       wait: s.opt(s.bool('wait until it is up or has failed (at most 5 minutes) and say how it went', { in: 'query' })),
       onFailure: s.opt(s.str('keep (default) or revert: if it fails once up, go back to the version before (waits)', { enum: ['keep', 'revert'] as const, in: 'query' })),
+      noCache: s.opt(s.bool('build every image from scratch, without Docker\'s build cache, pulling newer base images', { in: 'query' })),
       ...buildFields('query'),
     },
     run: async (i, c, d) => {
@@ -83,12 +84,37 @@ export const tubActions: Action[] = [
       try {
         const zip = path.join(dir, 'upload.zip');
         await saveRaw(c.raw(), zip);
-        const r = await d.store.deploy(n, zip, c.header('x-tub-passphrase'), c.by, buildOf(i));
+        const r = await d.store.deploy(n, zip, c.header('x-tub-passphrase'), c.by, buildOf(i), i.noCache ? { noCache: true } : {});
         return await d.store.settle(n, r, { ...(i.wait ? { wait: true } : {}), ...(i.onFailure ? { onFailure: i.onFailure } : {}), by: c.by });
       } finally {
         await rm(dir, { recursive: true, force: true });
       }
     },
+  }),
+  action({
+    id: 'tub.redeploy', method: 'POST', path: '/v1/tubs/:name/redeploy', group: 'apps',
+    title: 'Redeploy {name}', done: 'Redeployed {name}',
+    doc: 'Deploys the tub\'s current version again: pulls newer images for every service that is not built, and rebuilds the ones that are (noCache: from scratch). For a new image of the same tag, or a fresh build. Its data stays; a new version is recorded.',
+    input: {
+      name,
+      noCache: s.opt(s.bool('build without Docker\'s build cache, pulling newer base images')),
+      wait: s.opt(s.bool('wait until it is up or has failed (at most 5 minutes) and say how it went')),
+      onFailure: s.opt(s.str('keep (default) or revert: if it fails once up, go back to the version before (waits)', { enum: ['keep', 'revert'] as const })),
+    },
+    run: async (i, c, d) => d.store.settle(i.name, await d.store.redeploy(i.name, { ...(i.noCache ? { noCache: true } : {}), by: c.by }), { ...(i.wait ? { wait: true } : {}), ...(i.onFailure ? { onFailure: i.onFailure } : {}), by: c.by }),
+  }),
+  action({
+    id: 'tub.hook.create', method: 'POST', path: '/v1/tubs/:name/hook', group: 'apps', sensitive: true,
+    title: 'Make a deploy hook for {name}', done: 'Made a deploy hook for {name}',
+    doc: 'A URL CI can POST to, to deploy the tub: a tub that follows GitHub deploys its branch\'s newest commit, any other deploys its current version again with newer images. Send the token as Authorization: Bearer <token>; add ?wait=1 to answer when it is up. The token is shown this once; again makes a new one and stops the old.',
+    input: { name },
+    run: (i, _c, d) => d.store.createHook(i.name),
+  }),
+  action({
+    id: 'tub.hook.delete', method: 'DELETE', path: '/v1/tubs/:name/hook', group: 'apps',
+    title: 'Stop the deploy hook of {name}', done: 'Stopped the deploy hook of {name}', doc: 'The hook\'s token stops working.',
+    input: { name },
+    run: (i, _c, d) => d.store.deleteHook(i.name),
   }),
   action({
     id: 'tub.delete', method: 'DELETE', path: '/v1/tubs/:name', group: 'apps', destructive: true,

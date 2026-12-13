@@ -1,0 +1,115 @@
+// The deploy workflow without Docker: required keys in tub.yaml, the deploy
+// hook's token, and private registry logins (with a stand-in docker login).
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { parseMeta } from '../src/meta.ts';
+import { Registries, registryKey } from '../src/registries.ts';
+import { TubStore } from '../src/store.ts';
+
+describe('required keys', () => {
+  it('takes required: true on a need, and nothing else there', () => {
+    const meta = parseMeta('name: notes\nneeds: [SMTP_HOST, {key: API_KEY, about: "from the provider", required: true}]\n');
+    assert.deepEqual(meta.needs, [{ key: 'SMTP_HOST' }, { key: 'API_KEY', about: 'from the provider', required: true }]);
+    assert.deepEqual(parseMeta('name: notes\nneeds: [{key: A, required: false}]\n').needs, [{ key: 'A' }]);
+    assert.throws(() => parseMeta('name: notes\nneeds: [{key: A, required: "yes"}]\n'), /required is true or false/);
+  });
+});
+
+describe('deploy hooks', () => {
+  let dir: string;
+  let store: TubStore;
+  before(async () => {
+    dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-hooks-'));
+    store = new TubStore({ dir, hostAddress: 'localhost', portRange: [20000, 20999], edge: { dashboardHost: 'tubs.example.com' } as never });
+    await store.init();
+    await writeFile(path.join(store.stateDir, 'state.json'), JSON.stringify({ tubs: { notes: { fixedPorts: [], createdAt: '2026-12-13T00:00:00Z' } } }));
+  });
+  after(() => rm(dir, { recursive: true, force: true }));
+
+  it('hands out a token once and keeps only its hash', async () => {
+    const h = await store.createHook('notes');
+    assert.match(h.token, /^tubh_[A-Za-z0-9_-]{32}$/);
+    assert.equal(h.path, '/v1/hooks/deploy/notes');
+    assert.equal(h.url, 'https://tubs.example.com/v1/hooks/deploy/notes');
+    const saved = await readFile(path.join(store.stateDir, 'state.json'), 'utf8');
+    assert.ok(!saved.includes(h.token), 'the token itself is not kept');
+    assert.match(saved, /"hash": ?"[0-9a-f]{64}"/);
+    assert.ok((await store.get('notes')).hook?.since, 'the tub shows it has a hook');
+  });
+
+  it('refuses a wrong token, an old one, and a tub without a hook, all alike', async () => {
+    const first = (await store.createHook('notes')).token;
+    const second = (await store.createHook('notes')).token;
+    for (const [n, t] of [['notes', 'tubh_wrong'], ['notes', first], ['nope', second], ['../x', second]] as const) {
+      await assert.rejects(store.runHook(n, t), (e: Error & { status?: number }) => (e.status === 401 || e.status === 404) && !/exist/.test(e.message), `${n} ${t.slice(0, 8)}`);
+    }
+    // The right token gets past the check: with no version yet, the deploy itself says so.
+    await assert.rejects(store.runHook('notes', second, { wait: true }), /no version to deploy again/);
+    await store.deleteHook('notes');
+    await assert.rejects(store.runHook('notes', second), (e: Error & { status?: number }) => e.status === 401);
+    assert.equal((await store.get('notes')).hook, undefined);
+  });
+});
+
+describe('registry logins', () => {
+  let dir: string;
+  const calls: { args: string[]; input: string }[] = [];
+  let refuse = false;
+  const login = async (args: string[], input: string) => {
+    calls.push({ args, input });
+    if (refuse) throw new Error('Error response from daemon: Get "https://ghcr.io/v2/": denied: denied');
+    return 'Login Succeeded';
+  };
+  before(async () => void (dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-registries-'))));
+  after(() => rm(dir, { recursive: true, force: true }));
+
+  it('names registries the way Docker does', () => {
+    assert.equal(registryKey('ghcr.io'), 'ghcr.io');
+    assert.equal(registryKey('https://registry.gitlab.com/'), 'registry.gitlab.com');
+    assert.equal(registryKey('Docker.io'), 'https://index.docker.io/v1/');
+    assert.equal(registryKey('reg.example.com:5050'), 'reg.example.com:5050');
+    assert.throws(() => registryKey('not a host'), /not a registry host/);
+  });
+
+  it('checks a login with the password on stdin, keeps it privately, and writes it for docker', async () => {
+    const conf = path.join(dir, 'docker', 'config.json');
+    const r = new Registries(path.join(dir, 'state'), login, conf);
+    const v = await r.set('ghcr.io', 'braven', 'ghp_secret', 'owner');
+    assert.deepEqual(calls.at(-1), { args: ['login', 'ghcr.io', '--username', 'braven', '--password-stdin'], input: 'ghp_secret' });
+    assert.ok(!calls.at(-1)!.args.includes('ghp_secret'), 'never on the command line');
+    assert.equal(v.host, 'ghcr.io');
+    assert.ok(!JSON.stringify(v).includes('ghp_secret'));
+    assert.ok(!JSON.stringify(await r.list()).includes('ghp_secret'), 'reads never show it');
+    assert.equal((await stat(path.join(dir, 'state', 'registries.json'))).mode & 0o777, 0o600);
+    const docker = JSON.parse(await readFile(conf, 'utf8')) as { auths: Record<string, { auth: string }> };
+    assert.equal(Buffer.from(docker.auths['ghcr.io']!.auth, 'base64').toString(), 'braven:ghp_secret');
+    assert.equal((await stat(conf)).mode & 0o777, 0o600);
+  });
+
+  it('keeps what else is in docker\'s config, puts logins back at start, and forgets one', async () => {
+    const conf = path.join(dir, 'docker2', 'config.json');
+    const r = new Registries(path.join(dir, 'state2'), login, conf);
+    await r.set('docker.io', 'braven', 'dckr_pat');
+    await writeFile(conf, JSON.stringify({ auths: {}, currentContext: 'x' }));
+    await r.apply();
+    const after1 = JSON.parse(await readFile(conf, 'utf8')) as { auths: Record<string, unknown>; currentContext: string };
+    assert.equal(after1.currentContext, 'x');
+    assert.ok(after1.auths['https://index.docker.io/v1/'], 'back after the config was made anew');
+    assert.deepEqual((await r.list()).map((l) => l.host), ['docker.io']);
+    assert.deepEqual(await r.remove('docker.io'), { removed: 'docker.io' });
+    assert.deepEqual((JSON.parse(await readFile(conf, 'utf8')) as { auths: object }).auths, {});
+    await assert.rejects(r.remove('docker.io'), /no login/);
+  });
+
+  it('keeps nothing when the registry refuses the login', async () => {
+    refuse = true;
+    const r = new Registries(path.join(dir, 'state3'), login, path.join(dir, 'docker3', 'config.json'));
+    await assert.rejects(r.set('ghcr.io', 'braven', 'wrong'), /ghcr\.io did not accept that login: .*denied/);
+    assert.deepEqual(await r.list(), []);
+    await assert.rejects(r.set('ghcr.io', '', 'x'), /username is required/);
+    refuse = false;
+  });
+});

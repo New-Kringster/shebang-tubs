@@ -96,9 +96,13 @@ export class TubCompose {
     }
   }
   /** `builder`: a buildx builder to build with (see Builders), instead of the engine's own. */
-  build(services: string[], onOutput?: (chunk: string) => void, builder?: string): Promise<string> {
-    // Plain progress: lines a log can hold, not a redrawn terminal.
-    return this.exec(['--progress', 'plain', 'build', ...(builder ? ['--builder', builder] : []), ...services], undefined, onOutput);
+  build(services: string[], onOutput?: (chunk: string) => void, builder?: string, fresh?: boolean): Promise<string> {
+    // Plain progress: lines a log can hold, not a redrawn terminal. fresh: no layer cache, and base images pulled again.
+    return this.exec(['--progress', 'plain', 'build', ...(fresh ? ['--no-cache', '--pull'] : []), ...(builder ? ['--builder', builder] : []), ...services], undefined, onOutput);
+  }
+  /** Pulls the images of the services that aren't built here (a newer :latest, say). */
+  pull(onOutput?: (chunk: string) => void): Promise<string> {
+    return this.exec(['pull', '--ignore-buildable'], undefined, onOutput);
   }
   async stop(services: string[] = []): Promise<string> {
     await this.thaw();

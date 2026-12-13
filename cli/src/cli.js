@@ -85,6 +85,7 @@ const OPTIONS = /** @type {const} */ ({
   shots: { type: 'string' },
   open: { type: 'boolean' },
   'no-wait': { type: 'boolean' },
+  'no-cache': { type: 'boolean' },
   'revert-on-failure': { type: 'boolean' },
   reveal: { type: 'boolean' },
   apply: { type: 'boolean' },
@@ -260,6 +261,9 @@ function passphrase(flags) {
   if (!value) throw new CliError(`The environment variable ${name} (named by --passphrase-env) is not set or empty.`);
   return value;
 }
+
+/** --no-cache: build every image from scratch, pulling newer base images. */
+const noCacheFlag = (flags) => (flags['no-cache'] ? { noCache: 'true' } : {});
 
 /** The password from the variable --password-env names; never from argv. */
 function passwordFlag(flags) {
@@ -770,13 +774,13 @@ async function deploy(args, flags) {
   if (flags['revert-on-failure']) {
     // tubd waits, and puts the version before back if this one fails.
     warn(`Deploying ${name}; if it fails once up, it goes back to the version before…`);
-    const res = await call(s, 'PUT', `${tub(name)}${query({ ...buildFlags(flags), onFailure: 'revert' })}`, { body: zip, headers });
+    const res = await call(s, 'PUT', `${tub(name)}${query({ ...buildFlags(flags), ...noCacheFlag(flags), onFailure: 'revert' })}`, { body: zip, headers });
     const result = /** @type {Record<string, any>} */ ((await bodyOf(res)).data ?? {});
     json(result);
     if (result.health?.state !== 'healthy') process.exitCode = 1;
     return;
   }
-  const res = await call(s, 'PUT', `${tub(name)}${query(buildFlags(flags))}`, { body: zip, headers });
+  const res = await call(s, 'PUT', `${tub(name)}${query({ ...buildFlags(flags), ...noCacheFlag(flags) })}`, { body: zip, headers });
   if (!flags.wait) return show(res);
   const result = /** @type {Record<string, unknown>} */ ((await bodyOf(res)).data ?? {});
   const health = await waitFor(s, /** @type {string} */ (result.name ?? name), flags);
@@ -1257,9 +1261,39 @@ const COMMANDS = {
   list: { usage: 'list', summary: 'Every tub and the state of its services.', run: simple(() => ['GET', '/v1/tubs']) },
   get: { usage: 'get <tub>', summary: 'One tub.', run: simple(needing(1, 'get <tub>', (a) => ['GET', tub(a[0])])) },
   deploy: {
-    usage: 'deploy <dir> [--name n] [--passphrase-env VAR] [--wait [--timeout s]] [--revert-on-failure]',
-    summary: 'Zip a tub folder and deploy it (name from tub.yaml). --wait: return once it is up or has failed (exit 1, with the reason and its last lines).',
+    usage: 'deploy <dir> [--name n] [--passphrase-env VAR] [--wait [--timeout s]] [--revert-on-failure] [--no-cache]',
+    summary: 'Zip a tub folder and deploy it (name from tub.yaml). --wait: return once it is up or has failed (exit 1, with the reason and its last lines). --no-cache: build from scratch.',
     run: deploy,
+  },
+  redeploy: {
+    usage: 'redeploy <tub> [--no-cache] [--wait] [--revert-on-failure]',
+    summary: "Deploy the tub's current version again: newer images for services that are pulled, a rebuild for those that are built (--no-cache: from scratch).",
+    run: simple(needing(1, 'redeploy <tub> [--no-cache] [--wait] [--revert-on-failure]', (a, f) => ['POST', `${tub(a[0])}/redeploy`, {
+      ...(f['no-cache'] ? { noCache: true } : {}),
+      ...(f.wait ? { wait: true } : {}),
+      ...(f['revert-on-failure'] ? { onFailure: 'revert' } : {}),
+    }])),
+  },
+  hook: {
+    usage: 'hook <tub> [off]',
+    summary: 'Make a deploy hook for CI (a URL and a token, shown once; again replaces it), or stop it. CI POSTs to the URL with Authorization: Bearer <token>.',
+    run: simple(needing(1, 'hook <tub> [off]', (a) => {
+      if (a[1] === 'off') return ['DELETE', `${tub(a[0])}/hook`];
+      if (a[1] !== undefined) throw usageError(`hook ${a[0]}: the only word after the tub is off`);
+      return ['POST', `${tub(a[0])}/hook`];
+    })),
+  },
+  registry: {
+    usage: 'registry [<host> --user name --password-env VAR | <host> off]',
+    summary: 'Private registry logins for pulling images (ghcr.io, registry.gitlab.com, docker.io): list them, add one (checked with the registry first), or forget one.',
+    run: simple((a, f) => {
+      if (!a[0]) return ['GET', '/v1/registries'];
+      if (a[1] === 'off') return ['DELETE', `/v1/registries/${encodeURIComponent(a[0])}`];
+      if (a[1] !== undefined) throw usageError(`registry ${a[0]}: the only word after the host is off`);
+      const password = passwordFlag(f);
+      if (!f.user || !password) throw usageError('registry <host> --user name --password-env VAR: the password or token comes from that environment variable, never the command line.');
+      return ['PUT', '/v1/registries', { host: a[0], username: f.user, password }];
+    }),
   },
   new: {
     usage: 'new [<starter> <folder> [--name n]]',

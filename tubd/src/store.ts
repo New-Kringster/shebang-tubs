@@ -1,6 +1,6 @@
 // TubStore: every operation tubd performs on tubs. One operation at a time,
 // so ports and folders never race.
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -169,6 +169,8 @@ export const POLL_MS = 60_000;
 export const HOOKED_POLL_MS = 15 * 60_000;
 /** Where GitHub sends pushes, on the dashboard's public address. */
 export const GITHUB_HOOK_PATH = '/v1/github/webhook';
+/** CI asking for a deploy: POST here plus the tub's name, with the tub's hook token. */
+export const DEPLOY_HOOK_PREFIX = '/v1/hooks/deploy/';
 
 /** One deploy from a folder that holds the new version. */
 interface StagedDeploy {
@@ -192,6 +194,10 @@ interface StagedDeploy {
   preview?: PreviewOf;
   /** Images kept from an earlier deploy of the same code (a revert): service -> image, used instead of building. */
   images?: Map<string, string>;
+  /** Build without the layer cache, pulling base images again. */
+  noCache?: boolean;
+  /** Pull the images of services that aren't built (a newer :latest pushed by CI). */
+  pull?: boolean;
 }
 
 /** How many of a tub's latest versions keep their built images, so going back to one needs no build. */
@@ -241,6 +247,8 @@ export interface TubInfo {
   publics?: { service: string; port: number; hostPort?: number; url?: string; addresses: string[] }[];
   /** Addresses that are paused: kept, but offline until resumed. */
   paused?: string[];
+  /** A deploy hook for CI is set (its token was shown once). */
+  hook?: { since: string };
   /** A password in front of the public addresses: who signs in (never the password). */
   gate?: { user: string; since: string };
   /** Down for maintenance: the public addresses show a 503 page. */
@@ -1960,6 +1968,7 @@ export class TubStore {
       ...(publics.length ? { publics } : {}),
       ...(rec.paused?.length ? { paused: rec.paused } : {}),
       ...(rec.gate ? { gate: { user: rec.gate.user, since: rec.gate.since } } : {}),
+      ...(rec.hook ? { hook: { since: rec.hook.since } } : {}),
       ...(rec.maintenance ? { maintenance: rec.maintenance } : {}),
       ...(rec.external?.length ? { external: rec.external.map((e) => ({ url: e.url, ...(e.via ? { via: e.via } : {}), service: e.service ?? main ?? services[0]?.service ?? name })) } : {}),
       ...(await this.look(name, meta)),
@@ -1992,7 +2001,7 @@ export class TubStore {
    * (new keys in the zip's .env are added). A tub that follows a GitHub
    * repository gets the new code pushed there too.
    */
-  deploy(name: string, zip: string, passphrase?: string, by?: string, build?: BuildChoice): Promise<DeployResult> {
+  deploy(name: string, zip: string, passphrase?: string, by?: string, build?: BuildChoice, opts: { noCache?: boolean } = {}): Promise<DeployResult> {
     return this.busy(name, 'deploying', async () => {
       if (!TUB_NAME.test(name)) throw new TubError(400, `tub names must match ${TUB_NAME}`);
       const staging = this.stagingDir(name);
@@ -2013,7 +2022,7 @@ export class TubStore {
           await mkdir(staging, { recursive: true });
           await writeFile(path.join(staging, 'compose.yaml'), text);
         }
-        return await this.deployStaged(name, staging, { message: 'Deployed an upload', by, push: true, ...(build ? { build } : {}) });
+        return await this.deployStaged(name, staging, { message: 'Deployed an upload', by, push: true, ...(build ? { build } : {}), ...(opts.noCache ? { noCache: true } : {}) });
       } finally {
         await rm(staging, { recursive: true, force: true });
       }
@@ -2175,9 +2184,17 @@ export class TubStore {
         ...(source ? { source } : {}),
         ...(opts.preview ? { preview: { ...opts.preview, ...(prevRec?.preview?.seeded ? { seeded: prevRec.preview.seeded } : {}) } } : prevRec?.preview ? { preview: prevRec.preview } : {}),
       };
+      await this.fillSharedKeys(staging, meta);
+      // Before anything is made for it elsewhere (a sign-in client) or built: a required key with no value stops here.
+      const required = meta.needs?.filter((n) => n.required);
+      if (required?.length) {
+        const { missing } = envView(await readText(path.join(staging, '.env')), { needs: required });
+        if (missing.length) {
+          throw new TubError(422, `.env has no value for ${missing.join(', ')}, which tub.yaml needs (required), so nothing was deployed: put ${missing.length === 1 ? 'it' : 'them'} in the upload's .env, set ${missing.length === 1 ? 'it' : 'them'} with tub.env.set on a tub that exists, or with keys.set for every tub`);
+        }
+      }
       newClient = await this.syncAuth(name, staging, meta, draft);
       newApp = await this.syncShebang(name, staging, meta, draft);
-      await this.fillSharedKeys(staging, meta);
       if (meta.shebang) issues.push(...(await shebangWarnings(staging, meta)));
       for (const t of meta.tasks ?? []) {
         if (!config.services?.[t.service]) issues.push({ level: 'warning', message: `task ${t.name} runs in ${t.service}, which compose.yaml has no service named` });
@@ -2218,9 +2235,18 @@ export class TubStore {
           const services = (raw as { services?: Record<string, unknown> } | null)?.services ?? {};
           const builder = toBuild.some((s) => usesFrontend(services[s])) ? await this.builders.forFrontends() : undefined;
           if (builder) log.step(`Building with the BuildKit builder ${builder}: Docker here has no containerd image store`);
-          await this.compose(name, staging, { port, ...recPorts, domain, addresses }).build(toBuild, log.output, builder);
+          if (opts.noCache) log.step('Without the build cache, pulling base images again');
+          await this.compose(name, staging, { port, ...recPorts, domain, addresses }).build(toBuild, log.output, builder, opts.noCache);
         } catch (err) {
           throw new TubError(422, `the build failed, so nothing changed: ${(err as Error).message}`);
+        }
+      }
+      if (opts.pull) {
+        log.step('Pulling the images of the services that are not built here');
+        try {
+          await this.compose(name, staging, { port, ...recPorts, domain, addresses }).pull(log.output);
+        } catch (err) {
+          throw new TubError(422, `pulling the images failed, so nothing changed: ${(err as Error).message}`);
         }
       }
 
@@ -2357,6 +2383,64 @@ export class TubStore {
   }
 
   /**
+   * Deploys the tub's current version again: builds afresh (without the
+   * cache if asked) and pulls the images it doesn't build, such as a :latest
+   * that CI just pushed. Its data stays, with a snapshot first.
+   */
+  redeploy(name: string, opts: { noCache?: boolean; by?: string } = {}): Promise<DeployResult> {
+    return this.busy(name, 'deploying', async () => {
+      await this.known(name);
+      const sha = await this.history.head(name);
+      if (!sha) throw new TubError(409, `${name} has no version to deploy again yet: deploy it first`);
+      const subject = (await this.history.git(name, ['log', '-1', '--format=%s', sha])).trim();
+      return this.deployVersion(name, sha, { by: opts.by, reason: 'deploy', message: `Redeployed ${sha.slice(0, 7)} (${subject.replace(/^Redeployed \w+ \((.*)\)$/, '$1')})${opts.noCache ? ' without the build cache' : ''}`, fresh: { noCache: opts.noCache } });
+    });
+  }
+
+  /** A new deploy hook for CI (any earlier one stops working). The token is returned this once; only its sha256 is kept. */
+  async createHook(name: string): Promise<{ token: string; path: string; url?: string }> {
+    const token = `tubh_${randomBytes(24).toString('base64url')}`;
+    await this.busy(name, 'updating', async () => {
+      const state = await this.known(name);
+      state.tubs[name].hook = { hash: createHash('sha256').update(token).digest('hex'), since: new Date().toISOString() };
+      await this.state.write(state);
+    });
+    const p = `/v1/hooks/deploy/${name}`;
+    const host = this.cfg.edge?.dashboardHost;
+    return { token, path: p, ...(host ? { url: `https://${host}${p}` } : {}) };
+  }
+
+  /** Stops the tub's deploy hook. */
+  deleteHook(name: string): Promise<TubInfo> {
+    return this.busy(name, 'updating', async () => {
+      const state = await this.known(name);
+      delete state.tubs[name].hook;
+      await this.state.write(state);
+      return this.info(name, state);
+    });
+  }
+
+  /**
+   * CI calling the tub's deploy hook with its token: a tub that follows
+   * GitHub deploys the branch's newest commit, any other deploys its current
+   * version again, pulling newer images. Without `wait` it answers at once.
+   */
+  async runHook(name: string, token: string, opts: { wait?: boolean } = {}): Promise<{ accepted: true; deploy?: unknown }> {
+    if (!TUB_NAME.test(name)) throw new TubError(404, 'no such hook');
+    const rec = (await this.state.read()).tubs[name];
+    const want = rec?.hook?.hash;
+    const got = createHash('sha256').update(token).digest();
+    if (!want || !timingSafeEqual(Buffer.from(want, 'hex'), got)) throw new TubError(401, 'no such hook, or the token is wrong');
+    const go = async () => {
+      if (rec.source) return this.checkSource(name, { force: true, by: 'hook' });
+      return this.settle(name, await this.redeploy(name, { by: 'hook' }), { wait: true, by: 'hook' });
+    };
+    if (opts.wait) return { accepted: true, deploy: await go() };
+    void go().catch((err: Error) => console.error(`deploy hook for ${name}: ${err.message}`));
+    return { accepted: true };
+  }
+
+  /**
    * Puts an earlier version of the tub's code back, through a deploy: the
    * data stays as it is (a snapshot of it is taken first), and the revert is
    * itself a new version, so it can be undone the same way.
@@ -2369,15 +2453,17 @@ export class TubStore {
     });
   }
 
-  private async deployVersion(name: string, sha: string, opts: { by?: string; reason?: SnapshotReason; snapshot?: boolean; message?: string }): Promise<DeployResult> {
+  private async deployVersion(name: string, sha: string, opts: { by?: string; reason?: SnapshotReason; snapshot?: boolean; message?: string; fresh?: { noCache?: boolean } }): Promise<DeployResult> {
     const subject = (await this.history.git(name, ['log', '-1', '--format=%s', sha])).trim();
     const staging = this.stagingDir(name);
     await mkdir(staging, { recursive: true });
     try {
       await this.history.extract(name, sha, staging);
-      const images = await this.keptImages(name, sha, await buildServicesOf(staging).catch(() => []));
+      // A fresh redeploy builds again and pulls; a revert starts from the images it kept.
+      const images = opts.fresh ? new Map<string, string>() : await this.keptImages(name, sha, await buildServicesOf(staging).catch(() => []));
       return await this.deployStaged(name, staging, {
         ...(images.size ? { images } : {}),
+        ...(opts.fresh ? { pull: true, ...(opts.fresh.noCache ? { noCache: true } : {}) } : {}),
         message: opts.message ?? `Reverted to ${sha.slice(0, 7)} (${subject.replace(/^Reverted to \w+ \((.*)\)$/, '$1')})`,
         by: opts.by,
         reason: opts.reason,

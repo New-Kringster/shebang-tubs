@@ -220,6 +220,10 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 - `limit` (integer, query, optional): recent alerts to show, default 50
 
+### `GET /v1/registries`
+
+`registries.list`: The private registries tubd signs in to before pulling images: each host and user, never the password.
+
 ### `GET /v1/tubs`
 
 `tubs.list`: Every tub with its services and their states.
@@ -407,12 +411,34 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 - `name` (string, path): the tub
 - `wait` (boolean, query, optional): wait until it is up or has failed (at most 5 minutes) and say how it went
 - `onFailure` (keep | revert, query, optional): keep (default) or revert: if it fails once up, go back to the version before (waits)
+- `noCache` (boolean, query, optional): build every image from scratch, without Docker's build cache, pulling newer base images
 - `pack` (auto | dockerfile | site | static | railpack, query, optional): build pack for a folder with no compose file: auto (default), dockerfile, site (wrangler.json: files and functions on workerd), static or railpack
 - `port` (integer, query, optional): the port the app listens on (default: EXPOSE, 80 for static, else 8080 given as PORT)
 - `root` (string, query, optional): static: the folder to serve
 - `buildCmd` (string, query, optional): railpack: the build command
 - `startCmd` (string, query, optional): railpack: the start command
 - `dockerfile` (string, query, optional): dockerfile: its path, default Dockerfile
+
+### `POST /v1/tubs/:name/redeploy`
+
+`tub.redeploy`: Deploys the tub's current version again: pulls newer images for every service that is not built, and rebuilds the ones that are (noCache: from scratch). For a new image of the same tag, or a fresh build. Its data stays; a new version is recorded.
+
+- `name` (string, path): the tub
+- `noCache` (boolean, body, optional): build without Docker's build cache, pulling newer base images
+- `wait` (boolean, body, optional): wait until it is up or has failed (at most 5 minutes) and say how it went
+- `onFailure` (keep | revert, body, optional): keep (default) or revert: if it fails once up, go back to the version before (waits)
+
+### `POST /v1/tubs/:name/hook`
+
+`tub.hook.create` (sensitive): A URL CI can POST to, to deploy the tub: a tub that follows GitHub deploys its branch's newest commit, any other deploys its current version again with newer images. Send the token as Authorization: Bearer <token>; add ?wait=1 to answer when it is up. The token is shown this once; again makes a new one and stops the old.
+
+- `name` (string, path): the tub
+
+### `DELETE /v1/tubs/:name/hook`
+
+`tub.hook.delete`: The hook's token stops working.
+
+- `name` (string, path): the tub
 
 ### `DELETE /v1/tubs/:name`
 
@@ -1170,6 +1196,20 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 `alerts.channel.test`: Sends a test alert to one channel now: {at, ok, status?, error?}.
 
 - `id` (string, path): the channel
+
+### `PUT /v1/registries`
+
+`registries.set` (sensitive): A login for a private registry (ghcr.io, registry.gitlab.com, docker.io for private Docker Hub images), so tubs can use its images. tubd checks it with the registry first and keeps it in its state folder (mode 600); reads never show the password. Again to change it.
+
+- `host` (string, body): the registry: ghcr.io, registry.gitlab.com, docker.io, or host:port
+- `username` (string, body): the user name
+- `password` (string, body): the password or an access token with read access to packages
+
+### `DELETE /v1/registries/:host`
+
+`registries.remove`: tubd stops signing in to the registry; images already pulled stay.
+
+- `host` (string, path): the registry, as registries.list shows it
 
 ### `POST /v1/tubs/:name/clerk-claim`
 

@@ -74,6 +74,8 @@ export interface TubRecord {
   paused?: string[];
   /** A password in front of every public address (HTTP basic auth through tubd's Caddy). Only the bcrypt hash is kept. */
   gate?: { user: string; hash: string; since: string };
+  /** A deploy hook for CI: the sha256 of its token (the token is shown once). */
+  hook?: { hash: string; since: string };
   /** Down for maintenance: every public address shows a 503 page instead of the tub. */
   maintenance?: { message?: string; since: string };
   /** Addresses someone set up outside tubd (a reverse proxy, a port forward). Recorded, not routed. */

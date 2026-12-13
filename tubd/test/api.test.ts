@@ -59,6 +59,14 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     pauseTub: async (name, paused) => (calls.push(`${paused ? 'pause' : 'resume'} tub ${name}`), { name, createdAt: '', services: [] }),
     setGate: async (name, o) => (calls.push(`gate ${name} ${o?.user ?? 'guest'}`), { name, createdAt: '', services: [], gate: { user: o?.user ?? 'guest', since: '' }, ...(o?.password ? {} : { password: 'made-one' }) }),
     clearGate: async (name) => (calls.push(`ungate ${name}`), { name, createdAt: '', services: [] }),
+    redeploy: async (name, o) => (calls.push(`redeploy ${name} ${o?.noCache ? 'nocache' : ''}`.trim()), { name, sha: 'abc', version: 'abc', createdAt: '', services: [] } as never),
+    createHook: async (name) => (calls.push(`hook ${name}`), { token: 'tubh_x', path: `/v1/hooks/deploy/${name}` }),
+    deleteHook: async (name) => (calls.push(`unhook ${name}`), { name, createdAt: '', services: [] }),
+    runHook: async (name, token) => {
+      if (token !== 'tubh_good') throw new TubError(401, 'no such hook, or the token is wrong');
+      calls.push(`run hook ${name}`);
+      return { accepted: true as const };
+    },
     setMaintenance: async (name, on, message) => (calls.push(`maintenance ${name} ${on} ${message ?? ''}`.trim()), { name, createdAt: '', services: [] }),
     setExternal: async (name, e) => (calls.push(`external ${name} ${e.url} ${e.via ?? '-'} ${e.service ?? '-'}`), { name, createdAt: '', services: [], external: [{ url: e.url, service: e.service ?? 'app' }] }),
     clearExternal: async (name, which) => (calls.push(`unexternal ${name} ${which}`), { name, createdAt: '', services: [] }),
@@ -240,6 +248,11 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
       agents,
       settings,
       store,
+      registries: {
+        list: async () => [{ host: 'ghcr.io', username: 'braven', setAt: '' }],
+        set: async (host, username, password) => (calls.push(`registry ${host} ${username} ${password.length}`), { host, username, setAt: '' }),
+        remove: async (host) => (calls.push(`unregistry ${host}`), { removed: host }),
+      },
       auth,
       web: await WebAssets.load(webDir),
       downloads: new Downloads(),
@@ -601,6 +614,34 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     ]);
   });
 
+  it('deploys from a hook only with its token, without a session or CSRF header', async () => {
+    calls.splice(0);
+    const post = (p: string, headers: Record<string, string> = {}) => fetch(base + p, { method: 'POST', headers });
+    assert.equal((await post('/v1/hooks/deploy/notes')).status, 401, 'no token');
+    assert.equal((await post('/v1/hooks/deploy/notes', { authorization: 'Bearer tubh_bad' })).status, 401, 'wrong token');
+    assert.equal((await post('/v1/hooks/deploy/notes?token=tubh_bad')).status, 401);
+    assert.deepEqual(calls.splice(0), []);
+    const r = await post('/v1/hooks/deploy/notes', { authorization: 'Bearer tubh_good' });
+    assert.equal(r.status, 202);
+    assert.deepEqual(await r.json(), { accepted: true });
+    assert.equal((await post('/v1/hooks/deploy/notes?token=tubh_good&wait=1')).status, 200, 'the token in the query, waiting');
+    assert.deepEqual(calls.splice(0), ['run hook notes', 'run hook notes']);
+    assert.equal((await fetch(base + '/v1/hooks/deploy/notes', { headers: { authorization: 'Bearer tubh_good' } })).status, 401, 'only POST: a GET is an ordinary API call with a wrong key');
+  });
+
+  it('redeploys, makes deploy hooks and keeps registry logins through the API', async () => {
+    calls.splice(0);
+    assert.equal((await req('POST', '/v1/tubs/notes/redeploy', { headers: key(), body: { noCache: true } })).status, 200);
+    const hook = await req('POST', '/v1/tubs/notes/hook', { headers: key() });
+    assert.equal(hook.status, 200);
+    assert.equal(((await hook.json()) as { path: string }).path, '/v1/hooks/deploy/notes');
+    assert.equal((await req('DELETE', '/v1/tubs/notes/hook', { headers: key() })).status, 200);
+    assert.deepEqual(((await (await req('GET', '/v1/registries', { headers: key() })).json()) as { registries: unknown[] }).registries, [{ host: 'ghcr.io', username: 'braven', setAt: '' }]);
+    assert.equal((await req('PUT', '/v1/registries', { headers: owner(), body: { host: 'ghcr.io', username: 'braven', password: 'ghp_secret' } })).status, 200);
+    assert.equal((await req('DELETE', '/v1/registries/ghcr.io', { headers: owner() })).status, 200);
+    assert.deepEqual(calls.splice(0), ['redeploy notes nocache', 'hook notes', 'unhook notes', 'registry ghcr.io braven 10', 'unregistry ghcr.io']);
+  });
+
   it('takes GitHub pushes only when signed with the webhook secret, without a session or CSRF header', async () => {
     const body = JSON.stringify({ ref: 'refs/heads/main', repository: { full_name: 'braven/notes' } });
     const sig = `sha256=${createHmac('sha256', gh.hookSecret).update(body).digest('hex')}`;
@@ -783,6 +824,8 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.equal((await at('POST', '/v1/session', { 'x-tubd-csrf': '1', 'content-type': 'application/json' }, '{}')).status, 403, 'no signing in from the internet');
     assert.equal((await at('GET', '/v1/tubs', key())).status, 200, 'agents with a key still work');
     assert.equal((await at('POST', '/v1/agent-login/device', { 'content-type': 'application/json' }, '{"name":"a"}')).status, 200, 'and can sign in');
+    assert.equal((await at('POST', '/v1/hooks/deploy/notes', { authorization: 'Bearer tubh_good' })).status, 202, 'CI\'s deploy hook still works');
+    assert.deepEqual(calls.splice(0), ['run hook notes']);
     assert.equal((await req('GET', '/')).status, 200, 'the dashboard still opens on the local address');
     const second = await new Promise<number>((resolve, reject) => {
       http.request(base + '/', { headers: { host: 'm-0123456789abcdef0123456789abcdef.tubs.dev' } }, (res) => (res.resume(), resolve(res.statusCode ?? 0))).on('error', reject).end();
