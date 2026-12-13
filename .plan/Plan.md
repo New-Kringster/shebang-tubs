@@ -546,6 +546,18 @@ upgraded per PR after a backup; decision trail in
    when there are no systemd slices; a size cap on btrfs disks (qgroups).
 4. **Alerts and terminal:** Discord, Telegram, Pushover and email channels;
    terminal session caps (concurrent and idle).
+**Results.**
+
+- 1, front door: tubd 0.54.0, CLI 0.43.0 (a936330). On testtub with a
+  throwaway tub at gatecheck.bravenchiam.com, VERIFIED: 401 without or
+  with a wrong password and 200 with it; the maintenance page is a 503
+  with the message and Retry-After, while the LAN port still answers;
+  with analytics off Caddy starts for the password and goes with it; no
+  plaintext password in state.json or the activity log. Fail-closed
+  (Caddy down drops the address) is unit-tested only. www and apex
+  redirects moved to their own unit: tubs has no apex addresses yet, so
+  they need apex support first.
+
 5. **Checkpoint with Braven** before phase 4: team members change who can
    sign in (a one-way door for the auth model), and multiple servers needs
    its shape chosen. Trivy scanning can go ahead without it.
