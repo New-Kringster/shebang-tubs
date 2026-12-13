@@ -1918,6 +1918,80 @@ own head); the sidecar client carrying the project (it drops fields it
 doesn't know when it saves its state, and it would mean a new client on
 every machine).
 
+## Shared volumes (0.51)
+
+**Built 2026-12-13** (Plan, phase F). A project's parts share a named volume
+wherever each runs: tub.yaml `shared: { uploads: {} }` next to `project:`,
+and an ordinary named volume in compose.yaml, so the folder still runs alone
+with `docker compose up`. Braven's direction: S3 rather than a file protocol,
+the store on the home instance, Garage (MinIO's free edition stopped
+shipping images in October 2025), and each share on a disk of its own.
+
+- **The store is a tub.** The home is the first instance to deploy a part
+  with a shared volume. tubd writes and deploys `<project>-s3` there:
+  single-node Garage (sqlite, one replica) with its data under `data/`, so
+  it gets a disk of its own, snapshots, health and logs like any tub. It is
+  a part of the project on the mesh, so the other parts reach it as
+  `<project>-s3:3900`. Its record (`system: {kind: store, project, port,
+  key, home}`) keeps the key; Garage is set up with its CLI through
+  `docker exec` (a role for the node, the bucket, the key imported and
+  allowed), each step safe to repeat.
+- **The head settles the home.** `PUT /hub/v1/node/share` from the store's
+  machine claims the project's share: `{bucket, region, accessKeyId,
+  secretAccessKey}`. The first claim wins; the same machine may claim
+  again; a share whose store has left the head is taken over only from the
+  same home, or forgotten by a part (`DELETE`). `GET` gives the share, key
+  and all, only to machines in the project, by their own tokens. A
+  `role: gateway` machine reads it but is no part: no name for its
+  siblings, never a clash, not listed.
+- **Mounted.** The rclone Docker volume plugin (installed and enabled by
+  tubd the first time, with `--transfers=32 --checkers=32
+  --use-server-modtime` as plugin flags, since it refuses them per volume)
+  mounts the bucket's folder named after the volume, with a full local
+  cache and the F0 lab's options (`vfs-write-back 1s`, `dir-cache-time 30s`,
+  `no-modtime`, `vfs-fast-fingerprint`, `s3-no-head`,
+  `s3-no-check-bucket`). The plugin runs on the host's network, which is
+  not on the mesh, so it reaches the store at 127.0.0.1: the store's own
+  port (published on loopback only by its sidecar) on the home, and a
+  gateway tub's elsewhere, `<project>-s3gw`, socat forwarding over the mesh
+  to `<project>-s3` by part name.
+- **As S3.** Services that mount a shared volume get `S3_*` and `AWS_*`
+  with the endpoint `http://<project>-s3:3900`, which answers over the mesh
+  from the tub's main service.
+- **Deciding at deploy.** Before a part with shared volumes starts (and
+  before its ports are handed out), tubd: uses the store if it is here;
+  else asks the head with any machine of the project here, making the
+  gateway first when there is none; uses the home the head names (refused,
+  naming it, while the head doesn't hear from the store); or becomes the
+  home itself (store, Garage, claim), dropping the gateway, and giving way
+  to an instance that claimed first. This runs inside the deploy's lock, so
+  it deploys, joins and removes the system tubs with the unlocked
+  internals, then reads the state again. A volume Docker already holds with
+  other settings is taken down and made again; after `up`, a volume that
+  isn't the plugin's fails the deploy.
+- **Host.** The plugin needs `/dev/fuse` and its folders under
+  `/var/lib/docker-plugins/rclone`. On Ubuntu 25.04 AppArmor's fusermount3
+  profile denies `dac_override` and every mount fails with "bad mount
+  point: Permission denied", so tubd adds `capability dac_override,` to
+  `/etc/apparmor.d/local/fusermount3` and reloads the profile, once, through
+  a privileged helper in the host's mount namespace.
+- **API and tools.** `GET /v1/shares` and `DELETE /v1/shares/<project>`
+  (actions `shares.list`, `share.delete`), CLI `shares`, MCP tools. The
+  store and gateway refuse a plain tub delete. The project page says where
+  the files live; `share.unreachable` alerts after two minutes out of
+  reach.
+
+Measured (F0, one host, netem added to the WireGuard link): 2000 small files
+everywhere in 9.5 s at +20 ms and 13.7 s at +80 ms with the options above
+(21 minutes with rclone's defaults); a file shows on another instance
+within 0.4 to 1.6 s.
+
+Not done: replicated mode (a Garage node on each instance, Garage's own
+replication: local reads, and the files survive the home going away), and
+moving a share's home. Rejected: NFS or SMB from the home (the host kernel
+mounts them, and the host is not on the mesh), Syncthing (two copies that
+conflict), MinIO (no free images).
+
 ## Pods
 
 **Decided by Braven, 2026-11-27. Not built.** Several instances that run

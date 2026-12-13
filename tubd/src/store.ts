@@ -23,7 +23,7 @@ import { fixedHostPorts, lintTub, type LintIssue } from './lint.ts';
 import { accountRequired, readMeta, TUB_NAME, type TubMeta } from './meta.ts';
 import { Organizer, type Arrangement } from './organize.ts';
 import { BLOCK_BITS, overlaps, parseCidr, SubnetError, Subnets, tubNetworks } from './subnets.ts';
-import { builtImageName, buildOverride, MESH_DOCKERFILE, MESH_DOCKERFILE_LOCAL, MESH_LAN_NETWORK, MESH_SERVICE, meshImage, PROJECT_PREFIX, type EdgeAttach, type MeshAttach } from './override.ts';
+import { builtImageName, buildOverride, type OverrideExtras, MESH_DOCKERFILE, MESH_DOCKERFILE_LOCAL, MESH_LAN_NETWORK, MESH_SERVICE, meshImage, PROJECT_PREFIX, type EdgeAttach, type MeshAttach } from './override.ts';
 import { run } from './run.ts';
 import { lookup } from 'node:dns/promises';
 import type { ProxyInput } from './proxies.ts';
@@ -31,6 +31,7 @@ import { DeployLogs, type DeployWriter } from './deploy-log.ts';
 import { addressesOf, allocatePort, hostnamesOf, StateFile, takenPorts, type Address, type External, type InstanceState, type Source, type TubRecord } from './state.ts';
 import { BETA_NEEDED, SERVICES_ENV, type HubMeshApi, type RelayCheck, type ShebangServices } from './shebang-services.ts';
 import { Projects, type HeadProject, type LocalPart } from './projects.ts';
+import { gatewayName, isPluginDriver, PLUGIN_ALIAS, PLUGIN_ARGS, PLUGIN_DIRS, PLUGIN_VERSION, S3_PORT, servicesMounting, ShareHeadError, Shares, shareEnv, storeName, volumeOptions, type HeadShare, type ShareKey, type SystemTub } from './shares.ts';
 import { DEFAULT_HEAD_PORT, joinedHead, OWN_HEAD_SERVER, type HeadStatus, type MeshHead } from './mesh-head.ts';
 import type { MeshHeadChoice } from './instance.ts';
 import type { ServicesConsent } from './consent.ts';
@@ -190,6 +191,8 @@ interface StagedDeploy {
   preview?: PreviewOf;
   /** Images kept from an earlier deploy of the same code (a revert): service -> image, used instead of building. */
   images?: Map<string, string>;
+  /** A tub tubd runs for a project's shared files (its port is given here when 0). */
+  system?: SystemTub;
 }
 
 /** How many of a tub's latest versions keep their built images, so going back to one needs no build. */
@@ -267,6 +270,10 @@ export interface TubInfo {
   group?: string;
   /** The project it is a part of (tub.yaml project:). */
   project?: string;
+  /** Named volumes it shares with the project's other parts (tub.yaml shared:). */
+  shared?: string[];
+  /** tubd runs it for a project's shared files: the store that holds them, or this instance's gateway to it. */
+  system?: 'store' | 'gateway';
   createdAt: string;
   services: ServiceStatus[];
   /** What tubd is doing to the tub right now, if anything (deploying, exporting, ...). */
@@ -299,6 +306,29 @@ export type LimitsInfo = TubLimits & {
   machine: { cpus: number; memoryBytes: number };
   usage?: SliceUsage | { cpuPercent: number; memoryBytes: number };
 };
+
+/** A project's shared volumes, as this instance sees them (GET /v1/shares). */
+export interface ShareInfo {
+  project: string;
+  /** The named volumes its parts here share. */
+  volumes: string[];
+  /** The parts here that mount them. */
+  parts: string[];
+  /** The instance the files live on. */
+  home?: string;
+  /** They live here, in `store`. */
+  here?: boolean;
+  /** The store tub here, on the home. */
+  store?: string;
+  /** The gateway tub here, elsewhere. */
+  gateway?: string;
+  /** The port on 127.0.0.1 the volume plugin reaches the files through. */
+  port?: number;
+  /** Whether the head hears from the store; stale: its store has left the head. */
+  online?: boolean;
+  stale?: boolean;
+  note?: string;
+}
 
 /**
  * The service a tub's mesh sidecar shares its network with: the main public
@@ -529,6 +559,8 @@ export class TubStore {
   private readonly organizer: Organizer;
   /** Projects across instances: told to the mesh head, listed for the project view. */
   readonly projects: Projects;
+  /** Projects' shared volumes: where the files live, and the store or gateway tub here. */
+  readonly shares: Shares;
   /** Bringing every tub in line with the instance's mesh switch. */
   private meshSync: MeshSync = { running: false, done: 0, total: 0, errors: {} };
   private meshSyncing?: Promise<void>;
@@ -560,6 +592,21 @@ export class TubStore {
       place: () => this.dashboardAddress().name,
       call: (server, token, method, body) => this.headProjectCall(server, token, method, body),
       log: (m) => console.error(m),
+    });
+    this.shares = new Shares({
+      local: (project) => this.systemTubs(project),
+      token: (project, prefer) => this.projectToken(project, prefer),
+      deploy: (name, files, sys, log) => this.deploySystem(name, files, sys, log),
+      record: (name, sys) => this.recordSystem(name, sys),
+      // Inside the deploy that needs the files, which holds the lock: never busy() again.
+      remove: (name) => this.removeOneNow(name),
+      garage: (name) => async (args) => {
+        const r = await this.exec(name, 'garage', ['/garage', ...args], { timeoutMs: 30_000 });
+        return { code: r.exitCode, out: `${r.stdout}\n${r.stderr}` };
+      },
+      head: (token, method, body) => this.headShareCall(token, method, body),
+      place: () => this.dashboardAddress().name,
+      plugin: () => this.ensurePlugin(),
     });
     this.sites = cfg.sharedSites ?? new SharedSites({ stateDir: this.stateDir, binDir: cfg.sitesBin, container: () => `tubd-${cfg.edge?.instanceId || 'local'}-sites` });
     if (cfg.disks) this.snapshots.removeSubvolume = (dir) => cfg.disks!.deleteSnapshot(dir);
@@ -785,11 +832,34 @@ export class TubStore {
         }
       }
     }
-    const volumes = (await this.volumeNames(dir)).map((v) => ({ name: v, device: path.join(this.tubDir(name), 'data', 'volumes', v) }));
+    const sharedNames = meta.project && meta.shared?.length ? meta.shared : [];
+    const volumes = (await this.volumeNames(dir)).filter((v) => !sharedNames.includes(v)).map((v) => ({ name: v, device: path.join(this.tubDir(name), 'data', 'volumes', v) }));
     if (dir === this.tubDir(name)) await this.volumeDirs(name, dir);
+    const extras: OverrideExtras = {};
+    if (sharedNames.length) {
+      const conn = await this.shareConn(meta.project!);
+      if (conn) {
+        let doc: unknown;
+        try {
+          doc = parse(await readFile(path.join(dir, 'compose.yaml'), 'utf8'));
+        } catch {
+          doc = undefined;
+        }
+        const users = new Set(servicesMounting(doc, sharedNames));
+        if (mesh) users.add(mesh.service);
+        extras.shared = {
+          volumes: sharedNames.map((v) => ({ name: v, driver: PLUGIN_ALIAS, options: volumeOptions(conn.port, conn.key, v) })),
+          env: { services: [...users], vars: shareEnv(meta.project!, conn.key) },
+        };
+      }
+    }
+    if (rec.system?.port) {
+      const svc = await meshService(dir, meta);
+      if (svc) extras.loopback = { service: svc, hostPort: rec.system.port, port: S3_PORT };
+    }
     const cgroup = rec.limits && rec.limits.mode !== 'off' && (await this.cfg.cgroups?.supported())?.ok ? { slice: sliceName(PROJECT_PREFIX, name), services: await serviceNames(dir) } : undefined;
     const subnets = await this.tubSubnets(name, dir, rec);
-    await writeFile(this.overrideFile(name), buildOverride(name, this.hostPorts(meta, rec), await buildServicesOf(dir), edge, { services: readers, mount: DEPLOYMENT_MOUNT, hash: placeHash(d) }, mesh, volumes, cgroup, subnets));
+    await writeFile(this.overrideFile(name), buildOverride(name, this.hostPorts(meta, rec), await buildServicesOf(dir), edge, { services: readers, mount: DEPLOYMENT_MOUNT, hash: placeHash(d) }, mesh, volumes, cgroup, subnets, extras));
   }
 
   /**
@@ -1036,74 +1106,77 @@ export class TubStore {
    */
   setMesh(name: string, on: boolean, opts: { auto?: boolean } = {}): Promise<TubInfo> {
     if (on && !opts.auto && !this.meshOn) return Promise.reject(new TubError(409, 'tubs mesh is off for this instance: switch it on in Settings > Mesh, and every tub joins'));
-    return this.busy(name, on ? 'joining the mesh' : 'leaving the mesh', async () => {
-      const state = await this.known(name);
-      const rec = state.tubs[name];
-      const dir = this.tubDir(name);
-      const meta = await readMeta(dir);
-      // The owner's own choice for this tub (not the instance switch): remembered while the mesh is on.
-      let chose = false;
-      if (!opts.auto) {
-        if (on && rec.meshOff) {
-          delete rec.meshOff;
-          chose = true;
-        } else if (!on && this.meshOn && !rec.meshOff) {
-          rec.meshOff = true;
-          chose = true;
-        }
+    return this.busy(name, on ? 'joining the mesh' : 'leaving the mesh', () => this.setMeshNow(name, on, opts));
+  }
+
+  /** setMesh, under the lock its caller already holds. */
+  private async setMeshNow(name: string, on: boolean, opts: { auto?: boolean } = {}): Promise<TubInfo> {
+    const state = await this.known(name);
+    const rec = state.tubs[name];
+    const dir = this.tubDir(name);
+    const meta = await readMeta(dir);
+    // The owner's own choice for this tub (not the instance switch): remembered while the mesh is on.
+    let chose = false;
+    if (!opts.auto) {
+      if (on && rec.meshOff) {
+        delete rec.meshOff;
+        chose = true;
+      } else if (!on && this.meshOn && !rec.meshOff) {
+        rec.meshOff = true;
+        chose = true;
       }
-      if (on ? this.onWantedMesh(rec) : !rec.mesh) {
-        if (chose) await this.state.write(state);
-        return this.info(name, state);
-      }
-      if (on) {
-        const target = this.meshTarget();
-        const main = await meshService(dir, meta);
-        if (!main) throw new TubError(400, 'this tub has no public service (public in tub.yaml) to put on the mesh, and is in no project');
-        if (await runsShared(dir)) throw new TubError(409, `${name} is a files-only site, served by the shared sites process: it doesn't go on the mesh`);
-        if ((await serviceNetworks(dir, main)) === 'mode') throw new TubError(409, `${main} sets its own network_mode in compose.yaml, so it can't share a mesh sidecar`);
-        // On the other mesh (the instance moved between them): off that one first, under the same name.
-        if (rec.mesh) {
-          const old = rec.mesh;
-          delete rec.mesh;
-          await this.state.write(state);
-          await this.leaveMesh(name, old);
-        }
-        const hostname = this.meshHostname(name);
-        let env: Record<string, string>;
-        if (target.kind !== 'tubs') {
-          // A machine left from an earlier try would take the name: the tub's own machine keeps it.
-          // (On a head joined with a code tubd sees only machines whose sidecars are still here.)
-          if (target.kind !== 'join') for (const n of (await target.api.list()).nodes.filter((x) => x.hostname === hostname)) await target.api.remove(n.id);
-          const j = await target.api.join(hostname, HUB_NETWORK);
-          rec.mesh = { hostname, loginServer: j.server, hub: { client: j.client, ...(j.head ? { head: j.head } : {}) } };
-          env = { TUBD_MESH_CODE: j.code };
-        } else {
-          const key = await target.api.key();
-          rec.mesh = { hostname, loginServer: key.loginServer };
-          env = { TUBD_MESH_AUTHKEY: key.authKey };
-        }
-        try {
-          await mkdir(this.meshDir(name), { recursive: true });
-          await this.writeOverride(name, dir, meta, rec);
-          await this.compose(name, dir, rec, env).up();
-        } catch (err) {
-          delete rec.mesh;
-          await this.writeOverride(name, dir, meta, rec).catch(() => undefined);
-          await this.compose(name, dir, rec).up().catch(() => undefined);
-          throw err;
-        }
-      } else {
-        const old = rec.mesh!;
+    }
+    if (on ? this.onWantedMesh(rec) : !rec.mesh) {
+      if (chose) await this.state.write(state);
+      return this.info(name, state);
+    }
+    if (on) {
+      const target = this.meshTarget();
+      const main = await meshService(dir, meta);
+      if (!main) throw new TubError(400, 'this tub has no public service (public in tub.yaml) to put on the mesh, and is in no project');
+      if (await runsShared(dir)) throw new TubError(409, `${name} is a files-only site, served by the shared sites process: it doesn't go on the mesh`);
+      if ((await serviceNetworks(dir, main)) === 'mode') throw new TubError(409, `${main} sets its own network_mode in compose.yaml, so it can't share a mesh sidecar`);
+      // On the other mesh (the instance moved between them): off that one first, under the same name.
+      if (rec.mesh) {
+        const old = rec.mesh;
         delete rec.mesh;
-        await this.writeOverride(name, dir, meta, rec);
-        await this.compose(name, dir, rec).up();
+        await this.state.write(state);
         await this.leaveMesh(name, old);
       }
-      await this.state.write(state);
-      this.projects.kick();
-      return this.info(name, state);
-    });
+      const hostname = this.meshHostname(name);
+      let env: Record<string, string>;
+      if (target.kind !== 'tubs') {
+        // A machine left from an earlier try would take the name: the tub's own machine keeps it.
+        // (On a head joined with a code tubd sees only machines whose sidecars are still here.)
+        if (target.kind !== 'join') for (const n of (await target.api.list()).nodes.filter((x) => x.hostname === hostname)) await target.api.remove(n.id);
+        const j = await target.api.join(hostname, HUB_NETWORK);
+        rec.mesh = { hostname, loginServer: j.server, hub: { client: j.client, ...(j.head ? { head: j.head } : {}) } };
+        env = { TUBD_MESH_CODE: j.code };
+      } else {
+        const key = await target.api.key();
+        rec.mesh = { hostname, loginServer: key.loginServer };
+        env = { TUBD_MESH_AUTHKEY: key.authKey };
+      }
+      try {
+        await mkdir(this.meshDir(name), { recursive: true });
+        await this.writeOverride(name, dir, meta, rec);
+        await this.compose(name, dir, rec, env).up();
+      } catch (err) {
+        delete rec.mesh;
+        await this.writeOverride(name, dir, meta, rec).catch(() => undefined);
+        await this.compose(name, dir, rec).up().catch(() => undefined);
+        throw err;
+      }
+    } else {
+      const old = rec.mesh!;
+      delete rec.mesh;
+      await this.writeOverride(name, dir, meta, rec);
+      await this.compose(name, dir, rec).up();
+      await this.leaveMesh(name, old);
+    }
+    await this.state.write(state);
+    this.projects.kick();
+    return this.info(name, state);
   }
 
   /** This instance's tubs as projects need them: their project, their machine on a mesh head, their services. */
@@ -1117,6 +1190,9 @@ export class TubStore {
         return {
           tub,
           ...(meta?.project ? { project: meta.project } : {}),
+          ...(rec.system?.kind === 'gateway' ? { role: 'gateway' as const } : {}),
+          ...(rec.system ? { system: rec.system.kind } : {}),
+          ...(meta?.shared?.length ? { shared: meta.shared } : {}),
           ...(rec.mesh?.hub ? { head: { server: rec.mesh.loginServer.replace(/\/$/, ''), dir: this.meshDir(tub) } } : {}),
           services,
         };
@@ -1147,6 +1223,255 @@ export class TubStore {
     if (r.status === 404 || r.status === 405) throw new TubError(501, `the mesh head at ${server} doesn't know projects yet`);
     if (!r.ok) throw new TubError(502, `the mesh head at ${server} answered ${r.status}: ${(await r.text()).slice(0, 200)}`);
     return (await r.json()) as HeadProject;
+  }
+
+  // --- shared volumes (src/shares.ts) -----------------------------------------
+
+  /** Shared volumes travel over a mesh head: refused, readably, when this instance isn't on one. */
+  private shareReady(): void {
+    if (!this.meshOn) throw new TubError(409, 'shared volumes reach the project\'s other instances over the mesh: switch it on in Settings > Mesh (run this instance\'s own head, or join one)');
+    if (this.meshTarget().kind === 'tubs') throw new TubError(409, 'shared volumes need a mesh head (this instance\'s own, another instance\'s, or shebang\'s hub), not the Tailscale tubs mesh');
+  }
+
+  /** This instance's store and gateway for a project. */
+  private async systemTubs(project: string): Promise<{ store?: { tub: string; sys: SystemTub }; gateway?: { tub: string; sys: SystemTub } }> {
+    const out: { store?: { tub: string; sys: SystemTub }; gateway?: { tub: string; sys: SystemTub } } = {};
+    for (const [tub, rec] of Object.entries((await this.state.read()).tubs)) {
+      if (rec.system?.project === project) out[rec.system.kind] = { tub, sys: rec.system };
+    }
+    return out;
+  }
+
+  /** How a part here reaches its project's files: the store's or gateway's port on 127.0.0.1, and the key. */
+  private async shareConn(project: string): Promise<{ port: number; key: ShareKey } | undefined> {
+    const { store, gateway } = await this.systemTubs(project);
+    const t = store?.sys.key ? store : gateway?.sys.key ? gateway : undefined;
+    return t ? { port: t.sys.port, key: t.sys.key! } : undefined;
+  }
+
+  /** A machine token of a tub here in the project, `prefer` first, then its store, its gateway, its parts. The head is told their projects first. */
+  private async projectToken(project: string, prefer?: string): Promise<string | undefined> {
+    await this.projects.sync().catch(() => undefined);
+    const state = await this.state.read();
+    const parts = await Promise.all(Object.keys(state.tubs).map(async (t) => ((await readMeta(this.tubDir(t)).catch(() => undefined))?.project === project ? t : undefined)));
+    const order = [...new Set([prefer, storeName(project), gatewayName(project), ...parts].filter((t): t is string => !!t && !!state.tubs[t]?.mesh?.hub))];
+    for (const t of order) {
+      const s = JSON.parse(await readFile(path.join(this.meshDir(t), 'state.json'), 'utf8').catch(() => '{}')) as { token?: unknown };
+      if (typeof s.token === 'string' && s.token) return s.token;
+    }
+    return undefined;
+  }
+
+  /** Writes and deploys a store or gateway tub (unless it is here), puts it on the mesh, and waits for its machine to join. */
+  private async deploySystem(name: string, files: Record<string, string>, sys: SystemTub, log: (m: string) => void): Promise<void> {
+    const have = (await this.state.read()).tubs[name];
+    if (have && !have.system) throw new TubError(409, `a tub named ${name} is already here, and it isn't tubd's: rename it, since ${sys.project}'s shared files need that name`);
+    if (!have) {
+      // The deploy that needs the files holds the lock already.
+      const staging = this.stagingDir(name);
+      await mkdir(staging, { recursive: true });
+      try {
+        for (const [f, text] of Object.entries(files)) await writeFile(path.join(staging, f), text, f.endsWith('.toml') ? { mode: 0o600 } : {});
+        await this.deployStaged(name, staging, { message: `tubd made ${name} for ${sys.project}'s shared files`, by: 'tubd', system: sys });
+      } finally {
+        await rm(staging, { recursive: true, force: true });
+      }
+    } else if (sys.key && JSON.stringify(have.system?.key) !== JSON.stringify(sys.key)) {
+      await this.recordSystem(name, { ...have.system!, ...sys, port: have.system!.port });
+    }
+    await this.setMeshNow(name, true, { auto: true });
+    const until = Date.now() + 120_000;
+    for (;;) {
+      if (await this.projectToken(sys.project, name).then((t) => !!t && this.tokenOf(name).then((own) => own === t))) break;
+      if (Date.now() > until) throw new TubError(504, `${name} didn't join the mesh head within 2 minutes: its logs say why (GET /v1/tubs/${name}/logs?service=${MESH_SERVICE})`);
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+    log(`${name} is on the mesh`);
+  }
+
+  private async tokenOf(tub: string): Promise<string | undefined> {
+    const s = JSON.parse(await readFile(path.join(this.meshDir(tub), 'state.json'), 'utf8').catch(() => '{}')) as { token?: unknown };
+    return typeof s.token === 'string' && s.token ? s.token : undefined;
+  }
+
+  /** Keeps a system tub's record. Called inside the deploy that needs the files, which holds the lock. */
+  private async recordSystem(name: string, sys: SystemTub): Promise<void> {
+    const state = await this.state.read();
+    if (!state.tubs[name]) throw new TubError(404, `${name} is gone`);
+    state.tubs[name].system = sys;
+    await this.state.write(state);
+  }
+
+  /** The mesh head's share calls, as a machine of the project (its own token); this instance's own head answers in process. */
+  private async headShareCall(token: string, method: 'GET' | 'PUT' | 'DELETE', body?: ShareKey): Promise<{ share: HeadShare | null } | { deleted: boolean }> {
+    const target = this.meshTarget();
+    if (target.kind === 'tubs') throw new TubError(409, 'shared volumes need a mesh head, not the Tailscale tubs mesh');
+    if (target.server === OWN_HEAD_SERVER) {
+      const hub = this.cfg.meshHead?.hub;
+      if (!hub) throw new TubError(409, 'this instance\'s own mesh head is off');
+      try {
+        const node = hub.nodeByToken(token);
+        return (method === 'GET' ? hub.shareOf(node) : method === 'PUT' ? await hub.claimShare(node, { ...body }) : await hub.dropShare(node)) as { share: HeadShare | null } | { deleted: boolean };
+      } catch (err) {
+        const e = err as { status?: number; extra?: Record<string, string>; message: string };
+        if (typeof e.status === 'number') throw new ShareHeadError(e.status, e.message, e.extra ?? {});
+        throw err;
+      }
+    }
+    const server = target.server.replace(/\/$/, '');
+    const r = await fetch(`${server}/hub/v1/node/share`, {
+      method,
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      signal: AbortSignal.timeout(10_000),
+    }).catch((e: Error) => {
+      throw new TubError(502, `can't reach the mesh head at ${server}: ${e.message}`);
+    });
+    if (r.status === 404 || r.status === 405) throw new ShareHeadError(501, `the mesh head at ${server} doesn't know shared volumes yet`);
+    const j = (await r.json().catch(() => ({}))) as { error?: string; reason?: string; home?: string };
+    if (!r.ok) throw new ShareHeadError(r.status, j.error ?? `the mesh head at ${server} answered ${r.status}`, { ...(j.reason ? { reason: j.reason } : {}), ...(j.home ? { home: j.home } : {}) });
+    return j as { share: HeadShare | null } | { deleted: boolean };
+  }
+
+  private pluginReady?: Promise<void>;
+  /**
+   * The rclone volume plugin, installed and enabled the first time a part
+   * shares a volume. On the host first: its folders, and on Ubuntu with
+   * AppArmor, fusermount3 allowed dac_override (its profile denies it, and the
+   * plugin's mounts fail with "bad mount point: Permission denied").
+   */
+  private ensurePlugin(): Promise<void> {
+    this.pluginReady ??= this.installPlugin().catch((err) => {
+      this.pluginReady = undefined;
+      throw err;
+    });
+    return this.pluginReady;
+  }
+
+  private async installPlugin(): Promise<void> {
+    const have = (await run('docker', ['plugin', 'inspect', '-f', '{{.Enabled}}', PLUGIN_ALIAS]).catch(() => '')).trim();
+    if (have === 'true') return;
+    const host = `set -e
+mkdir -p ${PLUGIN_DIRS.join(' ')}
+[ -e /dev/fuse ] || { echo 'this machine has no /dev/fuse, which the volume plugin mounts with' >&2; exit 3; }
+if [ -f /etc/apparmor.d/fusermount3 ] && command -v apparmor_parser >/dev/null 2>&1 && ! grep -qs 'capability dac_override' /etc/apparmor.d/local/fusermount3; then
+  mkdir -p /etc/apparmor.d/local
+  printf '  capability dac_override,\n' >> /etc/apparmor.d/local/fusermount3
+  apparmor_parser -r /etc/apparmor.d/fusermount3
+  echo 'allowed fusermount3 dac_override (AppArmor), which the volume plugin needs'
+fi`;
+    try {
+      const said = await run('docker', ['run', '--rm', '--privileged', '--pid=host', '--net=none', 'alpine:3', 'nsenter', '-t', '1', '-m', '--', 'sh', '-c', host]);
+      if (said.trim()) console.error(`shares: ${said.trim()}`);
+    } catch (err) {
+      throw new TubError(501, `the host isn't ready for shared volumes: ${(err as Error).message.split('\n').slice(-2).join(' ')}`);
+    }
+    if (have === 'false') {
+      await run('docker', ['plugin', 'set', PLUGIN_ALIAS, `args=${PLUGIN_ARGS}`]).catch(() => undefined);
+      await run('docker', ['plugin', 'enable', PLUGIN_ALIAS]);
+      return;
+    }
+    const arch = (await run('docker', ['info', '-f', '{{.Architecture}}'])).trim();
+    const tag = arch === 'aarch64' || arch === 'arm64' ? 'arm64' : arch === 'x86_64' || arch === 'amd64' ? 'amd64' : '';
+    if (!tag) throw new TubError(501, `the rclone volume plugin isn't made for ${arch}`);
+    console.error(`shares: installing the rclone volume plugin (${tag}-${PLUGIN_VERSION})`);
+    await run('docker', ['plugin', 'install', '--alias', PLUGIN_ALIAS, '--grant-all-permissions', `rclone/docker-volume-rclone:${tag}-${PLUGIN_VERSION}`, `args=${PLUGIN_ARGS}`]);
+  }
+
+  /**
+   * Before a part with shared volumes starts: a volume Docker already has with
+   * other settings (a local one from before, an older key or port) is taken
+   * down and made again by the plugin. Its files are in the bucket, or for a
+   * local one in data/volumes, so none are lost.
+   */
+  private async readySharedVolumes(name: string, meta: TubMeta, compose: ReturnType<TubStore['compose']>, running: boolean, log: DeployWriter): Promise<void> {
+    const conn = await this.shareConn(meta.project!);
+    if (!conn) throw new TubError(500, `${meta.project}'s shared files aren't set up here`);
+    let down = false;
+    for (const v of meta.shared ?? []) {
+      const vol = `${PROJECT_PREFIX}${name}_${v}`;
+      const seen = (await run('docker', ['volume', 'inspect', '-f', '{{.Driver}} {{json .Options}}', vol]).catch(() => '')).trim();
+      if (!seen) continue;
+      const sp = seen.indexOf(' ');
+      const [driver, opts] = [seen.slice(0, sp), seen.slice(sp + 1)];
+      const want = volumeOptions(conn.port, conn.key, v);
+      const has = JSON.parse(opts || '{}') as Record<string, string> | null;
+      const same = isPluginDriver(driver) && JSON.stringify(Object.entries(has ?? {}).sort()) === JSON.stringify(Object.entries(want).sort());
+      if (same) continue;
+      if (running && !down) {
+        log.step('Stopping it to make its shared volumes again');
+        await compose.down();
+        down = true;
+      }
+      await run('docker', ['volume', 'rm', vol]);
+      log.step(`${v} is now ${meta.project}'s shared ${v} (it was ${isPluginDriver(driver) ? 'set up for an older key or port' : `a ${driver} volume; its files stay in data/volumes/${v}`})`);
+    }
+  }
+
+  /**
+   * Projects' shared volumes as this instance sees them: where the files live,
+   * the store or gateway here, and the parts here that mount them. No keys.
+   */
+  async sharesList(): Promise<ShareInfo[]> {
+    const state = await this.state.read();
+    const byProject = new Map<string, ShareInfo>();
+    const get = (p: string) => byProject.get(p) ?? (byProject.set(p, { project: p, volumes: [], parts: [] }), byProject.get(p)!);
+    for (const [tub, rec] of Object.entries(state.tubs)) {
+      if (rec.system) {
+        const i = get(rec.system.project);
+        i[rec.system.kind] = tub;
+        if (rec.system.home) i.home = rec.system.home;
+        i.here = rec.system.kind === 'store';
+        i.port = rec.system.port;
+        continue;
+      }
+      const meta = await readMeta(this.tubDir(tub)).catch(() => undefined);
+      if (!meta?.project || !meta.shared?.length) continue;
+      const i = get(meta.project);
+      i.parts.push(tub);
+      i.volumes = [...new Set([...i.volumes, ...meta.shared])].sort();
+    }
+    for (const i of byProject.values()) {
+      i.parts.sort();
+      const token = await this.projectToken(i.project).catch(() => undefined);
+      if (!token) continue;
+      try {
+        const r = (await this.headShareCall(token, 'GET')) as { share: HeadShare | null };
+        if (r.share) Object.assign(i, { home: r.share.home ?? i.home, online: r.share.online, stale: r.share.stale });
+        else i.note = 'the mesh head knows no home for these files yet';
+      } catch (err) {
+        i.note = `couldn't ask the mesh head: ${(err as Error).message}`;
+      }
+    }
+    return [...byProject.values()].sort((a, b) => a.project.localeCompare(b.project));
+  }
+
+  /**
+   * Deletes a project's shared files here: on the home the store and every
+   * file in it, and the head forgets the share; elsewhere only the gateway
+   * (the files stay on the home). Refused while a part here mounts them, or
+   * on the home while a part elsewhere is in the project.
+   */
+  async deleteShare(project: string): Promise<{ deleted: string[]; forgotten: boolean }> {
+    const info = (await this.sharesList()).find((i) => i.project === project);
+    if (!info || (!info.store && !info.gateway)) throw new TubError(404, `no tub here keeps ${project}'s shared files`);
+    if (info.parts.length) throw new TubError(409, `${info.parts.join(', ')} still ${info.parts.length === 1 ? 'mounts' : 'mount'} ${project}'s shared files: take shared: out of ${info.parts.length === 1 ? 'its' : 'their'} tub.yaml and deploy, or delete ${info.parts.length === 1 ? 'it' : 'them'}, first`);
+    let forgotten = false;
+    if (info.store) {
+      const elsewhere = (await this.projects.get(project).catch(() => undefined))?.parts.filter((p) => !p.here && p.part !== info.store) ?? [];
+      if (elsewhere.length) throw new TubError(409, `${elsewhere.map((p) => `${p.part}${p.place ? ` on ${p.place}` : ''}`).join(', ')} ${elsewhere.length === 1 ? 'is' : 'are'} still in ${project}, and may use its shared files: take ${elsewhere.length === 1 ? 'it' : 'them'} out of the project first`);
+      const token = await this.projectToken(project, info.store);
+      if (token) {
+        forgotten = ((await this.headShareCall(token, 'DELETE').catch(() => ({ deleted: false }))) as { deleted: boolean }).deleted;
+      }
+    }
+    const deleted: string[] = [];
+    for (const t of [info.gateway, info.store]) {
+      if (!t) continue;
+      await this.remove(t, { system: true });
+      deleted.push(t);
+    }
+    return { deleted, forgotten };
   }
 
   /** Which head the tubs join, and this instance's own head (whether it runs one or not). */
@@ -1961,6 +2286,8 @@ export class TubStore {
       ...(rec.disk ? { disk: rec.disk.kind } : {}),
       ...this.organizer.of(name),
       ...(meta?.project ? { project: meta.project } : {}),
+      ...(meta?.shared?.length ? { shared: meta.shared } : {}),
+      ...(rec.system ? { system: rec.system.kind } : {}),
       authProvider: rec.auth?.provider,
       authClaimable: rec.auth?.claimUrl ? true : undefined,
       createdAt: rec.createdAt,
@@ -2108,6 +2435,17 @@ export class TubStore {
           throw new TubError(409, `this version no longer publishes ${a.service}, which is public at ${a.host}: take that address down first`);
         }
       }
+      // Shared volumes: where the project's files live decided, and reachable from here, before the override names them
+      // and before ports are handed out (it may make a store or gateway, which take one).
+      if (meta.shared?.length && !opts.system && !prevRec?.system) {
+        const declared = new Set(namedVolumes(parse(await readFile(path.join(staging, 'compose.yaml'), 'utf8')) as unknown));
+        const undeclared = meta.shared.filter((v) => !declared.has(v));
+        if (undeclared.length) throw new TubError(422, 'the tub did not pass checks', undeclared.map((v) => ({ level: 'error' as const, message: `tub.yaml shared lists ${v}, which compose.yaml doesn't declare as a named volume (volumes: { ${v}: {} })` })));
+        this.shareReady();
+        await this.shares.ensure(meta.project!, (m) => log.step(m));
+        // The store or gateway it made are in state.json now: this deploy writes the state again below.
+        state.tubs = (await this.state.read()).tubs;
+      }
       // A LAN port for every public service: kept across deploys, new ones allocated.
       const port = meta.public ? (prevRec?.port ?? allocatePort(state, this.cfg.portRange)) : undefined;
       const ports: Record<string, number> = {};
@@ -2118,9 +2456,12 @@ export class TubStore {
         claimed.add(ports[p.service]!);
       }
       const recPorts = Object.keys(ports).length ? { ports } : {};
+      // A store or gateway tub keeps its port on 127.0.0.1, where the volume plugin reaches it.
+      let system: SystemTub | undefined = opts.system || prevRec?.system ? { ...prevRec?.system, ...opts.system } as SystemTub : undefined;
+      if (system && !system.port) system = { ...system, port: prevRec?.system?.port || allocatePort(state, this.cfg.portRange, claimed) };
       // A tub on the mesh stays on it: its sidecar keeps its state, so no new key.
       // The subnets it gets here go into the record below, or the next override would hand out new ones.
-      const overRec: Partial<TubRecord> = { port, ...recPorts, domain, addresses, ...(prevRec?.mesh ? { mesh: prevRec.mesh } : {}), ...(prevRec?.subnets ? { subnets: prevRec.subnets } : {}) };
+      const overRec: Partial<TubRecord> = { port, ...recPorts, domain, addresses, ...(prevRec?.mesh ? { mesh: prevRec.mesh } : {}), ...(prevRec?.subnets ? { subnets: prevRec.subnets } : {}), ...(system ? { system } : {}) };
       await this.writeOverride(name, staging, meta, overRec);
 
       const config = await this.compose(name, staging, { port, ...recPorts, domain, addresses }).config();
@@ -2136,7 +2477,8 @@ export class TubStore {
         });
       }
       for (const c of fixedContainerNames(raw)) issues.push({ level: 'warning', service: c.service, message: `container_name ${c.name} is fixed, so a second copy of this tub on the same machine would collide` });
-      if (namedVolumes(raw).length) issues.push({ level: 'warning', message: `named volumes (${namedVolumes(raw).join(', ')}) are kept in data/volumes, so they travel with the tub` });
+      const localVolumes = namedVolumes(raw).filter((v) => !meta.shared?.includes(v));
+      if (localVolumes.length) issues.push({ level: 'warning', message: `named volumes (${localVolumes.join(', ')}) are kept in data/volumes, so they travel with the tub` });
       const noAccount = accountRequired(meta, this.cfg.providers?.default);
       if (noAccount) issues.push({ level: 'error', message: noAccount });
       const errors = issues.filter((i) => i.level === 'error');
@@ -2163,6 +2505,7 @@ export class TubStore {
         ...(overRec.subnets ? { subnets: overRec.subnets } : {}),
         ...(prevRec?.version ? { version: prevRec.version } : {}),
         ...(prevRec?.tasksOff?.length ? { tasksOff: prevRec.tasksOff } : {}),
+        ...(system ? { system } : {}),
         ...(source ? { source } : {}),
         ...(opts.preview ? { preview: { ...opts.preview, ...(prevRec?.preview?.seeded ? { seeded: prevRec.preview.seeded } : {}) } } : prevRec?.preview ? { preview: prevRec.preview } : {}),
       };
@@ -2272,8 +2615,14 @@ export class TubStore {
 
       await this.volumeDirs(name, live);
       const compose = this.compose(name, live, { port, ...recPorts, domain, addresses });
+      if (meta.shared?.length && meta.project) await this.readySharedVolumes(name, meta, compose, !!existing, log);
       log.step(existing ? 'Starting the new version' : 'Starting it');
       await compose.up({ recreate: !!existing, onOutput: log.output });
+      // A volume Docker made some other way would leave the files on this machine alone: refused, not left to look shared.
+      for (const v of meta.project ? (meta.shared ?? []) : []) {
+        const driver = (await run('docker', ['volume', 'inspect', '-f', '{{.Driver}}', `${PROJECT_PREFIX}${name}_${v}`]).catch(() => '')).trim();
+        if (!isPluginDriver(driver)) throw new TubError(500, `${v} is not a shared volume: Docker made it ${driver ? `with the ${driver} driver` : 'not at all'}, not the rclone plugin`);
+      }
       if (draft.version && buildServices.length) await this.keepImages(name, draft.version, buildServices).catch((e: Error) => log.step(`The images were not kept for going back later: ${e.message}`));
       await this.reapplyLimits(name, draft).catch((e: Error) => issues.push({ level: 'warning', message: `its limits were not applied again: ${e.message}` }));
       // The public service's port may have changed.
@@ -3156,6 +3505,7 @@ export class TubStore {
         const st = await this.cfg.edge?.status();
         return [...(st?.tunnels ?? []), ...(st?.proxies ?? []).filter((p) => p.connector !== undefined)].map((t) => ({ domain: t.domain, connector: t.connector, status: 'status' in t ? t.status : undefined }));
       },
+      shares: () => this.sharesList(),
       expiries: async () => {
         const out: { key: string; what: string; expiresAt: string; fix: string }[] = [];
         for (const k of this.cfg.agents?.list() ?? []) {
@@ -3756,7 +4106,13 @@ export class TubStore {
   }
 
   /** Stops the tub and deletes its folder and data. Not reversible. */
-  async remove(name: string): Promise<void> {
+  async remove(name: string, opts: { system?: boolean } = {}): Promise<void> {
+    const sys = (await this.state.read()).tubs[name]?.system;
+    if (sys && !opts.system) {
+      throw new TubError(409, sys.kind === 'store'
+        ? `${name} holds ${sys.project}'s shared files: shares delete ${sys.project} deletes it, once no part uses them`
+        : `${name} is how ${sys.project}'s parts here reach its shared files: shares delete ${sys.project} removes it, once no part here uses them`);
+    }
     const previews = Object.entries((await this.state.read()).tubs).filter(([, r]) => r.preview?.of === name).map(([n]) => n);
     await this.removeOne(name);
     // A tub's pull-request previews go with it.
@@ -3764,42 +4120,45 @@ export class TubStore {
   }
 
   private removeOne(name: string): Promise<void> {
-    return this.busy(name, 'deleting', async () => {
-      const state = await this.known(name);
-      if (hostnamesOf(state.tubs[name]).length) {
-        // Take the addresses down first, so they never point at nothing.
-        await this.unpublish(name, state);
-        await this.state.write(state);
-      }
-      await this.compose(name, this.tubDir(name), state.tubs[name]).down({ volumes: true }).catch(() => undefined);
-      if (state.tubs[name].limits) await this.cfg.cgroups?.revert(sliceName(PROJECT_PREFIX, name));
-      const meshed = state.tubs[name].mesh;
-      if (meshed) await this.leaveMesh(name, meshed).catch((e: Error) => console.error(`could not take ${name} off the mesh: ${e.message}`));
-      const auth = state.tubs[name].auth;
-      if (auth) await this.cfg.providers?.release(auth.provider, name, auth.client).catch((e: Error) => console.error(`could not delete ${name}'s ${auth.provider} client: ${e.message}`));
-      if (state.tubs[name].shebang) await this.cfg.shebang?.release(name).catch((e: Error) => console.error(`could not delete ${name}'s shebang services app: ${e.message}`));
-      const built = await buildServicesOf(this.tubDir(name)).catch(() => []);
-      for (const svc of built) {
-        const repo = builtImageName(name, svc);
-        const tags = (await run('docker', ['image', 'ls', '--format', '{{.Tag}}', repo]).catch(() => '')).split('\n').map((t) => t.trim()).filter((t) => t.startsWith('tree-'));
-        for (const t of tags) await run('docker', ['image', 'rm', `${repo}:${t}`]).catch(() => undefined);
-        await run('docker', ['image', 'rm', repo]).catch(() => undefined);
-      }
-      const src = state.tubs[name].source;
-      const disk = state.tubs[name].disk;
-      if (disk) await this.cfg.disks?.remove(disk, path.join(this.tubDir(name), 'data')).catch((e: Error) => console.error(`${name}: its disk was not removed: ${e.message}`));
-      await rm(this.tubDir(name), { recursive: true, force: true });
-      await rm(this.overrideFile(name), { force: true });
-      delete state.tubs[name];
+    return this.busy(name, 'deleting', () => this.removeOneNow(name));
+  }
+
+  /** removeOne, under the lock its caller already holds. */
+  private async removeOneNow(name: string): Promise<void> {
+    const state = await this.known(name);
+    if (hostnamesOf(state.tubs[name]).length) {
+      // Take the addresses down first, so they never point at nothing.
+      await this.unpublish(name, state);
       await this.state.write(state);
-      if (src?.hook) await this.dropHook(src, state);
-      await this.history.remove(name);
-      this.metrics?.forget(name);
-      await this.snapshots.removeAll(name);
-      await this.deploys.remove(name).catch(() => undefined);
-      await this.taskRuns.remove(name).catch(() => undefined);
-      await this.organizer.forget(name);
-    });
+    }
+    await this.compose(name, this.tubDir(name), state.tubs[name]).down({ volumes: true }).catch(() => undefined);
+    if (state.tubs[name].limits) await this.cfg.cgroups?.revert(sliceName(PROJECT_PREFIX, name));
+    const meshed = state.tubs[name].mesh;
+    if (meshed) await this.leaveMesh(name, meshed).catch((e: Error) => console.error(`could not take ${name} off the mesh: ${e.message}`));
+    const auth = state.tubs[name].auth;
+    if (auth) await this.cfg.providers?.release(auth.provider, name, auth.client).catch((e: Error) => console.error(`could not delete ${name}'s ${auth.provider} client: ${e.message}`));
+    if (state.tubs[name].shebang) await this.cfg.shebang?.release(name).catch((e: Error) => console.error(`could not delete ${name}'s shebang services app: ${e.message}`));
+    const built = await buildServicesOf(this.tubDir(name)).catch(() => []);
+    for (const svc of built) {
+      const repo = builtImageName(name, svc);
+      const tags = (await run('docker', ['image', 'ls', '--format', '{{.Tag}}', repo]).catch(() => '')).split('\n').map((t) => t.trim()).filter((t) => t.startsWith('tree-'));
+      for (const t of tags) await run('docker', ['image', 'rm', `${repo}:${t}`]).catch(() => undefined);
+      await run('docker', ['image', 'rm', repo]).catch(() => undefined);
+    }
+    const src = state.tubs[name].source;
+    const disk = state.tubs[name].disk;
+    if (disk) await this.cfg.disks?.remove(disk, path.join(this.tubDir(name), 'data')).catch((e: Error) => console.error(`${name}: its disk was not removed: ${e.message}`));
+    await rm(this.tubDir(name), { recursive: true, force: true });
+    await rm(this.overrideFile(name), { force: true });
+    delete state.tubs[name];
+    await this.state.write(state);
+    if (src?.hook) await this.dropHook(src, state);
+    await this.history.remove(name);
+    this.metrics?.forget(name);
+    await this.snapshots.removeAll(name);
+    await this.deploys.remove(name).catch(() => undefined);
+    await this.taskRuns.remove(name).catch(() => undefined);
+    await this.organizer.forget(name);
   }
   /**
    * Gives the tub a public address, https://<label>.<domain>, through the

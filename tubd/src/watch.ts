@@ -1,7 +1,7 @@
 // What tubd checks every minute besides each service's health (store.watch):
 // memory pressure that lasts, scheduled snapshots that stopped, public
-// addresses that went down, keys about to expire, and a disk filling with
-// old images. Each problem alerts once when it starts and says so when it is
+// addresses that went down, projects' shared files out of reach, keys about
+// to expire, and a disk filling with old images. Each problem alerts once when it starts and says so when it is
 // over. The sources are functions, so tests can give their own and a clock.
 import type { Alerts, AlertSettings } from './alerts.ts';
 
@@ -25,6 +25,8 @@ export interface WatchSources {
   latestPressure: (tub: string) => number | null | undefined;
   /** Each public address's connector (running, exited, missing...) and Cloudflare's status of its tunnel. */
   tunnels: () => Promise<{ domain: string; connector?: string; status?: string }[]>;
+  /** Projects' shared volumes here, and whether the mesh head hears from the store that holds them. */
+  shares?: () => Promise<{ project: string; home?: string; here?: boolean; online?: boolean; stale?: boolean; parts: string[] }[]>;
   /** Things that stop working at a time: agent keys, the GitHub token. */
   expiries: () => Promise<{ key: string; what: string; expiresAt: string; fix: string }[]>;
   /** The share of the disk in use, 0-100. */
@@ -52,7 +54,7 @@ export class Watcher {
   /** One round of every check; one failing doesn't stop the others. */
   async tick(): Promise<void> {
     const settings = (await this.src.alerts.get({ limit: 0 })).settings;
-    for (const check of [this.memory, this.snapshots, this.tunnelsDown, this.expiry, this.diskCleanup]) {
+    for (const check of [this.memory, this.snapshots, this.tunnelsDown, this.sharesDown, this.expiry, this.diskCleanup]) {
       await check.call(this, settings).catch((e: Error) => console.error(`watch: ${e.message}`));
     }
   }
@@ -112,6 +114,29 @@ export class Watcher {
       } else {
         this.downTicks.delete(key);
         if (alerts.isOpen(key)) await alerts.resolve(key, { title: `${t.domain} is up again` });
+      }
+    }
+  }
+
+  /** A project's shared files out of reach two minutes running: its parts here can't read or write them. */
+  private async sharesDown(): Promise<void> {
+    const { alerts } = this.src;
+    for (const sh of (await this.src.shares?.()) ?? []) {
+      const key = `share.unreachable:${sh.project}`;
+      const where = sh.here ? 'this instance' : (sh.home ?? 'its home instance');
+      if (sh.online === false || sh.stale) {
+        const n = (this.downTicks.get(key) ?? 0) + 1;
+        this.downTicks.set(key, n);
+        if (n >= DOWN_TICKS && !alerts.isOpen(key)) {
+          await alerts.emit('share.unreachable', {
+            key,
+            title: `${sh.project}'s shared files can't be reached on ${where}`,
+            detail: `${sh.stale ? `Its store left the mesh head.` : `The mesh head doesn't hear from its store, ${sh.project}-s3.`} ${sh.parts.length ? `${sh.parts.join(', ')} here can't read or write them until it is back. ` : ''}Start ${sh.here ? `${sh.project}-s3` : where} again; GET /v1/shares says when the head hears from it.`,
+          });
+        }
+      } else if (sh.online === true) {
+        this.downTicks.delete(key);
+        if (alerts.isOpen(key)) await alerts.resolve(key, { title: `${sh.project}'s shared files can be reached again` });
       }
     }
   }

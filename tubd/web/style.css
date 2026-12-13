@@ -2774,3 +2774,6 @@ body:not(.advanced) .secnav-group { display: none; }
   .pmap-label { font-size: 24px; }
   .pmap-place { font-size: 22px; }
 }
+
+/* A project's shared files (0.51): the state dot, then the sentence. */
+.project-share p .part-state { margin-right: 0.5rem; vertical-align: middle; }

@@ -22,6 +22,8 @@ tasks: [{name: digest, service: app, command: "php artisan digest", schedule: "0
 tags: [media]                         # filing on the owner's tubs page
 group: Media
 project: notes                        # a project spread over tubs and instances; see the services topic (The mesh)
+shared:                               # named volumes every part of the project sees, wherever it runs (needs project:)
+  uploads: {}                         # see the services topic (Shared volumes)
 widgets: [...]                        # see Widgets below
 pages: [...]
 ```

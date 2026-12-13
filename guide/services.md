@@ -99,3 +99,54 @@ database part needs no `public`, and gets no LAN port).
 
 This needs the mesh hub (shebang's, this instance's own head, or another
 head it joined), not the tubs mesh.
+
+### Shared volumes
+
+Parts of one project can share files, wherever each runs. Declare an
+ordinary named volume in compose.yaml and list it under `shared:` in
+tub.yaml, next to `project:`:
+
+```yaml
+# compose.yaml
+services:
+  web:
+    volumes: ["uploads:/srv/uploads"]
+volumes:
+  uploads: {}
+# tub.yaml
+project: notes
+shared:
+  uploads: {}
+```
+
+Every part that does the same sees the same files at its own mount path.
+Without tubs the folder still runs with `docker compose up`, and the volume
+is just local.
+
+- **Where the files live.** The first instance to deploy a part with a
+  shared volume becomes the project's home: tubd runs a store tub there,
+  `<project>-s3` (one S3 bucket named after the project, its data on a disk
+  of its own). Other instances reach it over the mesh through a small
+  gateway tub, `<project>-s3gw`. tubd makes, joins and removes both; you
+  never deploy them.
+- **Two ways in.** Each volume is mounted (a full local cache, so the app
+  sees ordinary files; another instance sees a new file within a couple of
+  seconds). The services that mount a shared volume also get
+  `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`,
+  `S3_SECRET_ACCESS_KEY`, `S3_FORCE_PATH_STYLE=true`, and the same as
+  `AWS_*`, for apps that speak S3. A volume is the folder of the bucket
+  named after it (`uploads/`). S3_ENDPOINT answers over the mesh, so it
+  works from the tub's main service (the one on the mesh).
+- **The home must be up.** While the mesh head can't reach the store, a
+  deploy that needs the files is refused with a message naming the home,
+  and the alert `share.unreachable` fires.
+- **Not for databases.** A database wants its own volume on its own
+  instance; share uploads, media and exports.
+- `shares`: each project's shared volumes here, where they live, and the
+  parts that mount them. `shares delete <project> --confirm <project>`:
+  on the home, deletes the store and every file in it; elsewhere, only the
+  gateway. Refused while a part still mounts them.
+
+Shared volumes need the mesh switched on, on a mesh head. A part's
+existing local volume becomes the shared one on its next deploy; its old
+files stay in `data/volumes/<name>`, so copy them in if you need them.

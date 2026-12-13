@@ -337,6 +337,32 @@ cache and return sooner.
   the deploy is refused with a message naming the home. An instance with no
   part in the project can't read the bucket. Done when it reports 0 failures.
 
+**As built (2026-12-13, Braven: "start"), tubd 0.51.1 on testtub.**
+
+- F1 in `mesh/`: share records on the head, `role: gateway` for machines
+  that read the share but are no part (`mesh/test/hub.test.ts`, shares).
+- F2 in `tubd/src/shares.ts` and the store; F3 the project page's Shared
+  files panel, the tile's warning and the `share.unreachable` alert. See
+  docs/design.md, "Shared volumes (0.51)".
+- Found on testtub: `busy()` is one lock for the instance, so making the
+  store or gateway from inside a part's deploy waited on itself forever.
+  The shares step now runs inside the deploy's lock with unlocked internals
+  (`deployStaged`, `setMeshNow`, `removeOneNow`) and reads the state again
+  afterwards; it also runs before ports are handed out. 0.51.0 had the
+  deadlock and was only ever on testtub; 0.51.1 is the fix (tags are never
+  overwritten).
+- The deploy log of a first part on the home shows the cost of not knowing
+  the home yet: a gateway made to ask the head (about 7 s), then the store
+  (8 s), then the gateway dropped.
+
+- F4, `scripts/shares-lab.sh` on testtub and a throwaway second instance
+  (officetub): **24 checks, 0 failed** (2026-12-13), VERIFIED. Files cross
+  both ways through the mount and through S3; an outsider machine is
+  refused the share; with the store stopped the second instance's redeploy
+  is refused naming testtub; deleting a part keeps its files; the store
+  refuses a plain delete; both instances end with no shares. The
+  `share.unreachable` alert is unit-tested only.
+
 **Production.** shebang's own hub needs E's and F1's `mesh/` changes in one
 services release, after Braven confirms.
 

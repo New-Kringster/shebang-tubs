@@ -13,6 +13,12 @@ import { TubError } from './errors.ts';
 export interface LocalPart {
   tub: string;
   project?: string;
+  /** A gateway to the project's shared files: it reads the share but is no part (no name for its siblings). */
+  role?: 'gateway';
+  /** tubd runs it for the project's shared files. */
+  system?: 'store' | 'gateway';
+  /** Volumes it shares with the project's other parts. */
+  shared?: string[];
   /** Its machine on a mesh head: the head's address, the sidecar's folder (its token is in state.json there). */
   head?: { server: string; dir: string };
   services: { state: string }[];
@@ -23,6 +29,8 @@ export interface HeadProject {
   project: string | null;
   parts: { part: string; place?: string; machine: string; address: string; online: boolean; lastHandshakeAt?: string; self: boolean }[];
   clashes: string[];
+  /** The project's shared files: where they live, whether the head hears from the store. */
+  share?: { home?: string; machine: string | null; online: boolean; stale: boolean };
 }
 
 /** Calls the head as a machine, with that machine's token. A head that doesn't know projects answers 501. */
@@ -37,6 +45,10 @@ export interface ProjectPart {
   here: boolean;
   /** Here: running, partly running or stopped. */
   state?: 'running' | 'partial' | 'stopped';
+  /** tubd runs it for the project's shared files: the store that holds them, or the gateway here to it. */
+  system?: 'store' | 'gateway';
+  /** Volumes it shares with the project's other parts. */
+  shared?: string[];
   /** Its machine on the mesh, its address there, and whether the head hears from it. */
   machine?: string;
   address?: string;
@@ -50,6 +62,8 @@ export interface ProjectInfo {
   parts: ProjectPart[];
   /** Part names two machines share: neither is reachable by that name until one tub is renamed. */
   clashes: string[];
+  /** The project's shared files: the instance they live on, whether the head hears from their store (stale: it left). */
+  share?: { home?: string; online: boolean; stale: boolean };
   /** Why parts on other instances aren't shown, when they can't be. */
   note?: string;
 }
@@ -119,7 +133,7 @@ export class Projects {
         if (p.project) waiting++;
         continue;
       }
-      const want = p.project ? { name: p.project, part: p.tub, place } : { name: null };
+      const want = p.project ? { name: p.project, part: p.tub, place, ...(p.role ? { role: p.role } : {}) } : { name: null };
       const key = createHash('sha256').update(`${token}\n${server}\n${JSON.stringify(want)}`).digest('hex');
       if (this.told.get(p.tub) === key) continue;
       try {
@@ -186,7 +200,7 @@ export class Projects {
   private async build(name: string, local: LocalPart[]): Promise<ProjectInfo> {
     const place = this.deps.place();
     const mine = local.filter((p) => p.project === name);
-    const parts: ProjectPart[] = mine.map((p) => ({ part: p.tub, place, here: true, state: stateOf(p.services) }));
+    const parts: ProjectPart[] = mine.map((p) => ({ part: p.tub, place, here: true, state: stateOf(p.services), ...(p.system ? { system: p.system } : {}), ...(p.shared?.length ? { shared: p.shared } : {}) }));
     let note: string | undefined;
     let head: HeadProject | undefined;
     const asker = mine.find((p) => p.head);
@@ -214,6 +228,7 @@ export class Projects {
       else parts.push({ part: hp.part, ...(hp.place ? { place: hp.place } : {}), here: false, ...seen });
     }
     parts.sort((a, b) => Number(b.here) - Number(a.here) || (a.place ?? '').localeCompare(b.place ?? '') || a.part.localeCompare(b.part));
-    return { name, parts, clashes: head?.clashes ?? [], ...(note ? { note } : {}) };
+    const sh = head?.share;
+    return { name, parts, clashes: head?.clashes ?? [], ...(sh ? { share: { ...(sh.home ? { home: sh.home } : {}), online: sh.online, stale: sh.stale } } : {}), ...(note ? { note } : {}) };
   }
 }

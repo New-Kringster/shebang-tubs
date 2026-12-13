@@ -234,6 +234,10 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 - `project` (string, path): the project, as tub.yaml names it
 
+### `GET /v1/shares`
+
+`shares.list`: Projects' shared volumes (tub.yaml shared:, with project:) as this instance sees them: [{project, volumes, parts, home, here, store?, gateway?, port, online, stale, note?}]. The files live in one S3 bucket on the home instance, in the store tub <project>-s3; other instances reach it through a gateway tub, <project>-s3gw. Parts get each volume mounted and S3_ENDPOINT, S3_BUCKET and the key (also as AWS_*). No keys here.
+
 ### `GET /v1/tubs/:name`
 
 `tub.get`: One tub: services, addresses, source, size.
@@ -399,6 +403,13 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 - `name` (string, body, optional): the tub's name
 - `env` (object, body, optional): values for .env, such as {"SMTP_HOST": "mail.example.com"}
 - `wait` (boolean, body, optional): wait until it is up (at most 5 minutes)
+
+### `DELETE /v1/shares/:project`
+
+`share.delete` (destructive): On the home instance: deletes the store tub and every file in it, and the mesh head forgets the share. Elsewhere: removes the gateway only (the files stay on the home). Refused while a part here mounts the files, or on the home while a part elsewhere is in the project. confirm must repeat the project.
+
+- `project` (string, path): the project
+- `confirm` (string, query, optional): the project again, to confirm
 
 ### `PUT /v1/tubs/:name`
 
