@@ -2171,6 +2171,10 @@ export class TubStore {
         ...(domain ? { domain } : {}),
         ...(addresses?.length ? { addresses } : {}),
         ...(prevRec?.paused?.length ? { paused: prevRec.paused } : {}),
+        // The owner's choices about the tub outlive its versions: a deploy must not drop a password, maintenance or a CI hook.
+        ...(prevRec?.gate ? { gate: prevRec.gate } : {}),
+        ...(prevRec?.maintenance ? { maintenance: prevRec.maintenance } : {}),
+        ...(prevRec?.hook ? { hook: prevRec.hook } : {}),
         ...(prevRec?.external?.length ? { external: prevRec.external } : {}),
         ...(prevRec?.auth ? { auth: prevRec.auth } : {}),
         ...(prevRec?.shebang ? { shebang: prevRec.shebang } : {}),

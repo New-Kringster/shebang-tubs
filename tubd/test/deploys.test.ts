@@ -18,6 +18,24 @@ describe('required keys', () => {
   });
 });
 
+describe('a deploy keeps the tub\'s settings', () => {
+  it('names every field of a tub\'s record in the record a deploy writes', async () => {
+    // A deploy writes the record anew from the one before. A field left out is silently dropped
+    // by the next deploy (as gate, maintenance and hook were in 0.54/0.55.2): carry it, or list it here.
+    const NOT_CARRIED = new Set(['aliases']); // read once into addresses when state.json loads
+    const state = await readFile(new URL('../src/state.ts', import.meta.url), 'utf8');
+    const rec = state.slice(state.indexOf('export interface TubRecord'));
+    const fields = [...rec.slice(0, rec.indexOf('\n}\n')).matchAll(/^ {2}(\w+)\??:/gm)].map((m) => m[1]!);
+    assert.ok(fields.length > 15, 'found the record\'s fields');
+    const store = await readFile(new URL('../src/store.ts', import.meta.url), 'utf8');
+    const at = store.indexOf('const draft: TubRecord = {');
+    const draft = store.slice(at, store.indexOf('\n      };\n', at)).replace(/\/\/.*$/gm, '');
+    // As a key of the record: `gate: ...`, or shorthand `{ domain }`.
+    const missing = fields.filter((f) => !NOT_CARRIED.has(f) && !new RegExp(`[{\\s]${f}\\s*(:|,|})`).test(draft) && !(f === 'ports' && /\.\.\.recPorts/.test(draft)));
+    assert.deepEqual(missing, []);
+  });
+});
+
 describe('redeploy pulls', () => {
   it('only the tub\'s own services that run an image from a registry', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-pull-'));
