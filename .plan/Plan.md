@@ -557,6 +557,22 @@ upgraded per PR after a backup; decision trail in
   (Caddy down drops the address) is unit-tested only. www and apex
   redirects moved to their own unit: tubs has no apex addresses yet, so
   they need apex support first.
+- 2, deploys: tubd 0.55.3, CLI 0.44.0 (8399c64..8c21463). On testtub,
+  VERIFIED: a required key refuses a first deploy naming it, with no tub
+  or image made, and `deploy --add-env` fills it; a redeploy keeps the
+  build cache and `--no-cache` rebuilds (the page's build-time bytes
+  changed); the deploy hook answers 401 for no, wrong or another tub's
+  token, 202 at once and 200 with `?wait=1`, also through the public
+  dashboard address; a private image on a password-protected registry
+  fails to pull without a login, a wrong password is refused and nothing
+  kept, the right one is kept at mode 600 and the deploy then pulls; the
+  login survives tubd's container being made again (a redeploy pulled the
+  private image). No token or password in state.json, the activity log or
+  any output. Two bugs found live and fixed: redeploy pulled tubd's own
+  mesh sidecar image (0.55.2), and a deploy dropped the tub's password,
+  maintenance page and hook, which had been true since 0.54.0 (0.55.3; a
+  test now checks every record field is carried). No dashboard controls
+  yet for redeploy, the hook or registries: agents and the CLI have them.
 
 5. **Checkpoint with Braven** before phase 4: team members change who can
    sign in (a one-way door for the auth model), and multiple servers needs
