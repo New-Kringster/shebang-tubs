@@ -100,9 +100,9 @@ export class TubCompose {
     // Plain progress: lines a log can hold, not a redrawn terminal. fresh: no layer cache, and base images pulled again.
     return this.exec(['--progress', 'plain', 'build', ...(fresh ? ['--no-cache', '--pull'] : []), ...(builder ? ['--builder', builder] : []), ...services], undefined, onOutput);
   }
-  /** Pulls the images of the services that aren't built here (a newer :latest, say). */
-  pull(onOutput?: (chunk: string) => void): Promise<string> {
-    return this.exec(['pull', '--ignore-buildable'], undefined, onOutput);
+  /** Pulls the images of these services again (a newer :latest, say). */
+  pull(services: string[], onOutput?: (chunk: string) => void): Promise<string> {
+    return this.exec(['pull', ...services], undefined, onOutput);
   }
   async stop(services: string[] = []): Promise<string> {
     await this.thaw();

@@ -7,7 +7,7 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { parseMeta } from '../src/meta.ts';
 import { Registries, registryKey } from '../src/registries.ts';
-import { TubStore } from '../src/store.ts';
+import { pulledServicesOf, TubStore } from '../src/store.ts';
 
 describe('required keys', () => {
   it('takes required: true on a need, and nothing else there', () => {
@@ -15,6 +15,18 @@ describe('required keys', () => {
     assert.deepEqual(meta.needs, [{ key: 'SMTP_HOST' }, { key: 'API_KEY', about: 'from the provider', required: true }]);
     assert.deepEqual(parseMeta('name: notes\nneeds: [{key: A, required: false}]\n').needs, [{ key: 'A' }]);
     assert.throws(() => parseMeta('name: notes\nneeds: [{key: A, required: "yes"}]\n'), /required is true or false/);
+  });
+});
+
+describe('redeploy pulls', () => {
+  it('only the tub\'s own services that run an image from a registry', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-pull-'));
+    try {
+      await writeFile(path.join(dir, 'compose.yaml'), 'services:\n  web:\n    build: .\n  db:\n    image: postgres:17\n  both:\n    image: me/app:1\n    build: .\n  bare: {}\n');
+      assert.deepEqual(await pulledServicesOf(dir), ['db']);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 

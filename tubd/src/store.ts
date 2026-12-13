@@ -2245,10 +2245,12 @@ export class TubStore {
           throw new TubError(422, `the build failed, so nothing changed: ${(err as Error).message}`);
         }
       }
-      if (opts.pull) {
-        log.step('Pulling the images of the services that are not built here');
+      // Only the tub's own services that name an image: tubd's sidecars (the mesh) are built here and pulled from nowhere.
+      const toPull = opts.pull ? await pulledServicesOf(staging) : [];
+      if (toPull.length) {
+        log.step(`Pulling newer images: ${toPull.join(', ')}`);
         try {
-          await this.compose(name, staging, { port, ...recPorts, domain, addresses }).pull(log.output);
+          await this.compose(name, staging, { port, ...recPorts, domain, addresses }).pull(toPull, log.output);
         } catch (err) {
           throw new TubError(422, `pulling the images failed, so nothing changed: ${(err as Error).message}`);
         }
@@ -5044,6 +5046,14 @@ async function buildServicesOf(dir: string): Promise<string[]> {
   const raw = parse(await readFile(path.join(dir, 'compose.yaml'), 'utf8')) as { services?: Record<string, { build?: unknown }> };
   return Object.entries(raw.services ?? {})
     .filter(([, s]) => s && s.build !== undefined)
+    .map(([n]) => n);
+}
+
+/** The services of the tub's own compose.yaml that run an image from a registry (an image and no build). */
+export async function pulledServicesOf(dir: string): Promise<string[]> {
+  const raw = parse(await readFile(path.join(dir, 'compose.yaml'), 'utf8')) as { services?: Record<string, { build?: unknown; image?: unknown }> };
+  return Object.entries(raw.services ?? {})
+    .filter(([, s]) => s && s.build === undefined && typeof s.image === 'string' && s.image !== '')
     .map(([n]) => n);
 }
 

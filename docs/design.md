@@ -621,7 +621,9 @@ Coolify-parity, phase 3. Four small pieces of the deploy workflow.
 
 - **Redeploy** (`tub.redeploy`) deploys the version in the tub's history
   again through the same path as a revert, but pulls images
-  (`compose pull --ignore-buildable`) and keeps no prebuilt image, so a
+  (`compose pull` for the services of the tub's own compose.yaml that
+  name an image and have no build: tubd's sidecars, like the mesh, are
+  built here and no registry has them) and keeps no prebuilt image, so a
   service on `:latest` gets the new one and built services build again.
   `noCache` (also on `tub.deploy`) adds `build --no-cache --pull`.
 - **Deploy hook** (`tub.hook.create`): `POST /v1/hooks/deploy/<tub>` with a
