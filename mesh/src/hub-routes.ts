@@ -171,12 +171,6 @@ export async function hubPublicRoutes(hub: Hub | undefined, builds: ClientBuilds
     if (method === 'GET') return (send(res, 200, hub.projectOf(node)), true);
     if (method === 'PUT') return (send(res, 200, await hub.setProject(node, await readBody(req))), true);
   }
-  if (p === '/hub/v1/node/share') {
-    const node = hub.nodeByToken(bearer(req));
-    if (method === 'GET') return (send(res, 200, hub.shareOf(node)), true);
-    if (method === 'PUT') return (send(res, 200, await hub.claimShare(node, await readBody(req))), true);
-    if (method === 'DELETE') return (send(res, 200, await hub.dropShare(node)), true);
-  }
   if (p === '/hub/v1/node/report' && method === 'POST') return (send(res, 200, hub.nodeReport(hub.nodeByToken(bearer(req)), await readBody(req))), true);
   if (p === '/hub/v1/node/events' && method === 'POST') {
     await hub.guestEvent(hub.nodeByToken(bearer(req)), await readBody(req));
