@@ -954,8 +954,7 @@ export const SCREENS: Screen[] = [
   } },
   // A project across instances: each instance a blob with its parts, joined by strands; the parts below with where each runs.
   { name: 'project', hash: '#/project/notes', ready: '.pmap-panel .pmap .pmap-part', then: async (p) => {
-    if ((await p.locator('.project-parts tbody tr').count()) !== 5) throw new Error('five parts listed, the store among them');
-    if (!(await p.locator('.project-share').textContent())?.includes('live on tubs (this instance)')) throw new Error('the shared files say where they live');
+    if ((await p.locator('.project-parts tbody tr').count()) !== 4) throw new Error('four parts listed');
     if ((await p.locator('.pmap-panel .pmap-place').count()) !== 3) throw new Error('three instances drawn');
   } },
   // The Tubs page lists projects above the tubs.

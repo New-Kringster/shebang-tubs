@@ -2360,25 +2360,8 @@ async function showTubs() {
 // parts, joined to the others by a strand, the mesh that lets the parts reach
 // each other by name.
 
-/** @typedef {{ part: string, place?: string, here: boolean, state?: 'running' | 'partial' | 'stopped', machine?: string, address?: string, online?: boolean, lastHandshakeAt?: string, system?: 'store' | 'gateway', shared?: string[] }} ProjectPart */
-/** @typedef {{ name: string, parts: ProjectPart[], clashes: string[], note?: string, share?: { home?: string, online: boolean, stale: boolean } }} Project */
-
-/**
- * The project's shared files, in a sentence and a tone: where they live, and
- * whether the mesh head hears from the store that holds them.
- * @param {Project} p @returns {{ tone: string, words: string, volumes: string[] } | null}
- */
-function shareSummary(p) {
-  const volumes = [...new Set(p.parts.flatMap((x) => x.shared ?? []))].sort();
-  const store = p.parts.find((x) => x.system === 'store');
-  if (!volumes.length && !store && !p.share) return null;
-  const home = p.share?.home ?? (store ? placeOfPart(store) : undefined);
-  const here = !!store?.here;
-  const where = home ? (here ? `${home} (this instance)` : home) : 'an instance not known yet';
-  if (p.share?.stale) return { tone: 'bad', words: `The shared files were kept on ${where}, but its store has left the mesh. Parts can't read or write them until it is back.`, volumes };
-  if (p.share && !p.share.online) return { tone: 'bad', words: `The shared files live on ${where}, which the mesh head can't reach right now. Parts can't read or write them until it is back.`, volumes };
-  return { tone: 'ok', words: `The shared files live on ${where}, in ${p.name}-s3. Each part gets them as a folder and as S3.`, volumes };
-}
+/** @typedef {{ part: string, place?: string, here: boolean, state?: 'running' | 'partial' | 'stopped', machine?: string, address?: string, online?: boolean, lastHandshakeAt?: string }} ProjectPart */
+/** @typedef {{ name: string, parts: ProjectPart[], clashes: string[], note?: string }} Project */
 
 /** Where a part runs. @param {ProjectPart} p */
 const placeOfPart = (p) => p.place ?? 'another instance';
@@ -2485,12 +2468,11 @@ function projectStrip(list) {
     ...list.map((p) => {
       const places = placesOf(p);
       const bad = p.parts.filter((x) => partTone(x) !== 'ok').length;
-      const shareDown = shareSummary(p)?.tone === 'bad';
       return h(
         'a',
         { class: 'project-tile', href: `#/project/${encodeURIComponent(p.name)}` },
         projectMap(p, true),
-        h('span', { class: 'project-tile-text' }, h('b', {}, p.name), h('span', { class: 'muted small' }, `${p.parts.length} ${p.parts.length === 1 ? 'part' : 'parts'} on ${places.length} ${places.length === 1 ? 'instance' : 'instances'}`), bad || p.clashes.length || shareDown ? h('span', { class: 'small', dataset: { tone: 'warn' } }, icon('alert', 13), shareDown ? 'Shared files out of reach' : p.clashes.length ? 'Two parts share a name' : `${bad} ${bad === 1 ? 'needs' : 'need'} attention`) : null),
+        h('span', { class: 'project-tile-text' }, h('b', {}, p.name), h('span', { class: 'muted small' }, `${p.parts.length} ${p.parts.length === 1 ? 'part' : 'parts'} on ${places.length} ${places.length === 1 ? 'instance' : 'instances'}`), bad || p.clashes.length ? h('span', { class: 'small', dataset: { tone: 'warn' } }, icon('alert', 13), p.clashes.length ? 'Two parts share a name' : `${bad} ${bad === 1 ? 'needs' : 'need'} attention`) : null),
       );
     }),
   );
@@ -2521,7 +2503,7 @@ async function showProject(name) {
       h(
         'tr',
         {},
-        h('td', {}, x.here ? h('a', { href: `#/tub/${encodeURIComponent(x.part)}` }, x.part) : h('span', {}, x.part), x.system ? h('span', { class: 'muted small' }, x.system === 'store' ? ' holds the shared files' : ' reaches the shared files') : x.shared?.length ? h('span', { class: 'muted small' }, ` mounts ${x.shared.join(', ')}`) : null),
+        h('td', {}, x.here ? h('a', { href: `#/tub/${encodeURIComponent(x.part)}` }, x.part) : h('span', {}, x.part)),
         h('td', {}, x.here ? h('span', {}, placeOfPart(x), h('span', { class: 'muted' }, ' (this instance)')) : placeOfPart(x)),
         h('td', {}, h('span', { class: 'part-state', dataset: { tone: partTone(x) } }, h('i', { class: 'dot' }), partWord(x))),
         h('td', {}, x.machine ? h('code', {}, p.clashes.includes(x.part) ? `${x.machine}.mesh.internal` : x.part) : h('span', { class: 'muted' }, x.here ? 'Not on the mesh' : '')),
@@ -2531,16 +2513,6 @@ async function showProject(name) {
       body,
       h('div', { class: 'panel pmap-panel' }, projectMap(p)),
       p.note ? h('p', { class: 'notice' }, icon('info', 16), h('span', {}, p.note)) : null,
-      ((sh) =>
-        sh
-          ? h(
-              'div',
-              { class: 'panel project-share', dataset: { tone: sh.tone } },
-              h('h2', {}, 'Shared files'),
-              h('p', {}, h('span', { class: 'part-state', dataset: { tone: sh.tone } }, h('i', { class: 'dot' })), sh.words),
-              sh.volumes.length ? h('p', { class: 'muted small' }, `Volumes: ${sh.volumes.join(', ')}. Each is a folder of the ${p.name} bucket.`) : null,
-            )
-          : null)(shareSummary(p)),
       p.clashes.length
         ? h('p', { class: 'notice' }, icon('alert', 16), h('span', {}, `${p.clashes.join(', ')}: two parts share this name on different instances, so neither answers to it. Rename one of the tubs; until then each is reached by its machine name.`))
         : null,

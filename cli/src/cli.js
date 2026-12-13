@@ -1354,16 +1354,6 @@ const COMMANDS = {
     summary: 'Projects the tubs here are part of (project: in tub.yaml), with every part on this instance and on others on the same mesh head. Parts reach each other by tub name.',
     run: simple((a) => ['GET', a[0] ? `/v1/projects/${encodeURIComponent(a[0])}` : '/v1/projects']),
   },
-  shares: {
-    usage: 'shares [delete <project> --confirm <project>]',
-    summary: 'Shared volumes (shared: in tub.yaml, with project:): where each project\'s files live, the store or gateway here, the parts that mount them. delete removes them here: on the home the store and every file in it.',
-    run: simple((a, f) => {
-      if (!a.length) return ['GET', '/v1/shares'];
-      if (a[0] !== 'delete' || !a[1]) throw usageError(`${NPX} shares, or ${NPX} shares delete <project> --confirm <project>`);
-      if (f.confirm !== a[1]) throw usageError(`On the home this deletes ${a[1]}'s shared files for good. Repeat the project to confirm: ${NPX} shares delete ${a[1]} --confirm ${a[1]}`);
-      return ['DELETE', `/v1/shares/${encodeURIComponent(a[1])}${query({ confirm: a[1] })}`];
-    }),
-  },
   services: { usage: 'services', summary: 'Shebang services (MQTT, TURN): connected, tier, how tubs use them.', run: simple(() => ['GET', '/v1/services']) },
   'auth-providers': { usage: 'auth-providers', summary: 'Sign-in providers tubs can use and how to wire each.', run: simple(() => ['GET', '/v1/auth-providers']) },
   activity: { usage: 'activity', summary: 'Every change, by the owner or an agent, newest first.', run: simple(() => ['GET', '/v1/activity']) },

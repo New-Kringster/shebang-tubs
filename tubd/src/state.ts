@@ -107,8 +107,6 @@ export interface TubRecord {
   source?: Source;
   /** A pull request's preview: the tub it previews and the pull request. */
   preview?: PreviewOf;
-  /** A tub tubd runs for a project's shared files: its store or this instance's gateway to it (src/shares.ts). */
-  system?: import('./shares.ts').SystemTub;
 }
 
 export interface InstanceState {
@@ -163,7 +161,6 @@ export function takenPorts(state: InstanceState, except?: string): Map<number, s
     if (rec.port !== undefined) taken.set(rec.port, `tub ${name}`);
     for (const p of Object.values(rec.ports ?? {})) taken.set(p, `tub ${name}`);
     for (const p of rec.fixedPorts) taken.set(p, `tub ${name}`);
-    if (rec.system?.port) taken.set(rec.system.port, `tub ${name}`);
   }
   return taken;
 }

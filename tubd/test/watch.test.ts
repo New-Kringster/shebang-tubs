@@ -138,27 +138,6 @@ test('tunnels: down two minutes in a row before it alerts, then up again', async
   }
 });
 
-test('shares: out of reach two minutes running before it alerts, naming the home, then back', async () => {
-  const shares = [{ project: 'notes', home: 'home', here: false, online: true, stale: false, parts: ['notes-web'] }];
-  const r = await rig({ shares: async () => shares });
-  try {
-    await r.w.tick();
-    shares[0]!.online = false;
-    await r.w.tick();
-    assert.deepEqual(await r.sent(), [], 'one minute is a blip');
-    await r.w.tick();
-    await r.w.tick();
-    shares[0]!.online = true;
-    await r.w.tick();
-    const sent = await r.sent();
-    assert.equal(sent.length, 2);
-    assert.match(sent[0]!, /^share.unreachable: notes's shared files can't be reached on home/);
-    assert.match(sent[1]!, /notes's shared files can be reached again/);
-  } finally {
-    await r.done();
-  }
-});
-
 test('expiry: a warning inside the window, once, and again after a renewal nears its new date', async () => {
   const r = await rig();
   try {
