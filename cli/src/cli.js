@@ -6,7 +6,7 @@
 // which the agent never sees.
 
 import { spawn } from 'node:child_process';
-import { createWriteStream, existsSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { hostname, userInfo, platform } from 'node:os';
 import path from 'node:path';
@@ -18,11 +18,27 @@ import {
   saveInstance, writePending,
 } from './credentials.js';
 import { accountWarning, packTub, tubName } from './pack.js';
+import { runSite, SiteError } from './site.js';
+import { STARTERS, StarterError, writeStarter } from './starters.js';
 import { ZipTooLarge } from './zip.js';
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const UA = `shebang-tubs/${VERSION}`;
-const NPX = 'npx -y shebang-tubs';
+/**
+ * How this copy was run, for the commands it suggests: `npx -y <address>` when npx installed it from an address
+ * (an instance serves its own copy at /cli/<version>.tgz; npx records the address in its install folder), else the
+ * npm name.
+ */
+const NPX = (() => {
+  try {
+    const install = new URL('../../../package.json', import.meta.url); // <npx folder>/node_modules/shebang-tubs/src/cli.js
+    const spec = JSON.parse(readFileSync(install, 'utf8')).dependencies?.['shebang-tubs'];
+    if (typeof spec === 'string' && /^https?:\/\/\S+$/.test(spec)) return `npx -y ${spec}`;
+  } catch {
+    // not run through npx from an address
+  }
+  return 'npx -y shebang-tubs';
+})();
 const MAX_ZIP = 1024 ** 3;
 
 class CliError extends Error {
@@ -41,6 +57,7 @@ const notLoggedIn = (url) => new CliError(`Not logged in to ${url} (or the key w
 const OPTIONS = /** @type {const} */ ({
   url: { type: 'string' },
   name: { type: 'string' },
+  connect: { type: 'string' },
   'passphrase-env': { type: 'string' },
   service: { type: 'string' },
   tail: { type: 'string' },
@@ -49,6 +66,7 @@ const OPTIONS = /** @type {const} */ ({
   output: { type: 'string', short: 'o' },
   note: { type: 'string' },
   domain: { type: 'string' },
+  start: { type: 'string' },
   color: { type: 'string' },
   description: { type: 'string' },
   branch: { type: 'string' },
@@ -58,6 +76,10 @@ const OPTIONS = /** @type {const} */ ({
   code: { type: 'boolean' },
   public: { type: 'boolean' },
   force: { type: 'boolean' },
+  fresh: { type: 'boolean' },
+  'signed-in': { type: 'boolean' },
+  pages: { type: 'string' },
+  shots: { type: 'string' },
   open: { type: 'boolean' },
   'no-wait': { type: 'boolean' },
   'revert-on-failure': { type: 'boolean' },
@@ -77,10 +99,13 @@ const OPTIONS = /** @type {const} */ ({
   input: { type: 'string' },
   secrets: { type: 'boolean' },
   why: { type: 'string' },
+  about: { type: 'string' },
   json: { type: 'boolean' },
+  css: { type: 'boolean' },
   stdin: { type: 'boolean' },
   pack: { type: 'string' },
   port: { type: 'string' },
+  host: { type: 'string' },
   root: { type: 'string' },
   'build-cmd': { type: 'string' },
   'start-cmd': { type: 'string' },
@@ -181,6 +206,21 @@ async function call(s, method, p, opts = {}) {
   return res;
 }
 
+/** Whether the tub exists on the instance (any answer but 404 counts as yes, so nothing is assumed away). */
+async function tubExists(s, name) {
+  const res = await reach(s.url + tub(name), { method: 'GET', headers: { authorization: `Bearer ${s.key}` } });
+  if (res.status === 401) throw notLoggedIn(s.url);
+  await res.arrayBuffer().catch(() => undefined);
+  return res.status !== 404;
+}
+
+/** Files in <dir>/<sub>, at any depth (stops at the first). */
+function hasFiles(dir, sub) {
+  const d = path.join(dir, sub);
+  if (!existsSync(d) || !statSync(d).isDirectory()) return false;
+  return readdirSync(d, { recursive: true, withFileTypes: true }).some((e) => e.isFile());
+}
+
 /** Prints a response: JSON pretty, text as it is. */
 async function show(res) {
   const type = res.headers.get('content-type') ?? '';
@@ -273,6 +313,20 @@ async function login(args, flags) {
     throw usageError(err instanceof Error ? err.message : String(err));
   }
   const named = typeof flags.name === 'string' && flags.name.trim() ? flags.name.trim() : undefined;
+  // With the instance's connect code (the owner's Connect an agent text): signed in at once, nobody approves.
+  if (typeof flags.connect === 'string') {
+    const name = named ?? defaultAgentName();
+    const r = await postOpen(`${url}/v1/agent-login/code`, { code: flags.connect.trim(), name });
+    const d = r.data;
+    if (r.ok && d && typeof d.access_token === 'string') {
+      writePending(url, undefined);
+      await finishLogin(url, { name }, d);
+      return;
+    }
+    if (r.status === 404) throw new CliError(`${url} does not take connect codes (HTTP 404): it is older than tubd 0.41. Run ${NPX} login ${url} to sign in with the owner's approval instead.`);
+    const why = d && typeof d.message === 'string' ? d.message : d && typeof d.error === 'string' ? d.error : `HTTP ${r.status}`;
+    throw new CliError(`Login with the connect code failed: ${why}`);
+  }
   let pending = readPending(url);
   // Carrying on needs no --name; a different --name asks again under that name.
   if (pending && named && pending.name !== named) pending = undefined;
@@ -422,7 +476,7 @@ async function status(_args, flags) {
 
 /** The guide shipped in this package (guide/), or the repository's own while developing. */
 const GUIDE_DIR = [new URL('../guide/', import.meta.url), new URL('../../guide/', import.meta.url)].map((u) => u.pathname).find((d) => existsSync(path.join(d, 'README.md')));
-const GUIDE_TOPICS = ['accounts', 'services', 'data', 'ui', 'commands', 'format'];
+const GUIDE_TOPICS = ['sites', 'accounts', 'services', 'data', 'ui', 'commands', 'format'];
 
 /**
  * The instance's guide when logged in (it knows the instance's address and
@@ -449,14 +503,232 @@ async function guide(args, flags) {
   if (!GUIDE_DIR) throw new CliError(`The guide is not in this copy of shebang-tubs, and the instance did not answer (${why}).`);
   warn(`The guide bundled with shebang-tubs ${VERSION} (${why}). The instance's own may be newer.`);
   const text = readFileSync(path.join(GUIDE_DIR, topic ? `${topic}.md` : 'README.md'), 'utf8');
-  out(text.replaceAll('{{url}}', url ?? '<instance URL>').replaceAll('{{version}}', 'x.y.z').trimEnd());
+  out(text.replaceAll('{{rules}}', `## The owner's house rules\n\nRead them on the instance: ${NPX} rules`).replaceAll('{{design}}', `## The owner's design system\n\nRead it on the instance, if they set one: ${NPX} design`).replaceAll('{{cli}}', NPX).replaceAll('{{url}}', url ?? '<instance URL>').replaceAll('{{version}}', 'x.y.z').trimEnd());
+}
+
+/** What design set reads, for help design. */
+const DESIGN_HELP = [
+  'design set reads a JSON file like this. mode is light, dark or both; with both, "dark" holds the dark',
+  'colours (the same seven keys). mono, fontUrl, name and notes are optional; radius is 0 to 32 px.',
+  '',
+  '  {',
+  '    "name": "Studio",',
+  '    "mode": "light",',
+  '    "colors": { "background": "#ffffff", "surface": "#f2f3f5", "text": "#1d2026", "muted": "#6a707c",',
+  '                "accent": "#2c5fd4", "accentText": "#ffffff", "danger": "#c2352b" },',
+  '    "fonts": { "heading": "Fraunces", "body": "Archivo", "mono": "JetBrains Mono" },',
+  '    "fontUrl": "https://fonts.googleapis.com/css2?family=Fraunces&family=Archivo",',
+  '    "radius": 8,',
+  '    "notes": "Calm and roomy. No gradients. Buttons say what they do."',
+  '  }',
+  '',
+  'To change the one that is set, save `design --json`, edit its "design" and set the file again: design',
+  'set takes that output as it is. Change it whenever the owner says what they like or do not like about',
+  'how their apps look (put their words in notes), and tell them what you changed: every tub built or',
+  'rebuilt after that follows it.',
+].join('\n');
+
+/**
+ * The owner's design system: as the guide shows it, as CSS to copy into a tub (--css), or set
+ * from a JSON file (the owner's agent sets it up when they ask) and removed.
+ * @param {string[]} args @param {Flags} flags
+ */
+async function design(args, flags) {
+  const s = session(flags);
+  const [sub, file] = args;
+  /** @type {{ set: boolean, design?: unknown, css?: string, markdown: string }} */
+  let view;
+  if (sub === undefined) {
+    view = /** @type {any} */ ((await bodyOf(await call(s, 'GET', '/v1/design'))).data);
+  } else if (sub === 'set') {
+    if (!file) throw usageError(`Usage: ${NPX} design set <file.json | ->  (the fields: ${NPX} help design)`);
+    const text = file === '-' ? readFileSync(0, 'utf8') : existsSync(file) ? readFileSync(file, 'utf8') : undefined;
+    if (text === undefined) throw usageError(`${file} is not a file.`);
+    let body;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      throw usageError(`${file} is not JSON: ${NPX} help design shows the fields.`);
+    }
+    // The output of design --json goes back in as it is: its "design" holds the system.
+    if (body && typeof body === 'object' && 'set' in body && body.design && typeof body.design === 'object') body = body.design;
+    view = /** @type {any} */ ((await bodyOf(await call(s, 'PUT', '/v1/design', { json: body }))).data);
+  } else if (sub === 'clear') {
+    view = /** @type {any} */ ((await bodyOf(await call(s, 'DELETE', '/v1/design'))).data);
+  } else {
+    throw usageError(`Usage: ${NPX} design [--css] | design set <file.json> | design clear`);
+  }
+  if (flags.json) return json(view);
+  if (flags.css) {
+    if (!view.set || !view.css) throw new CliError('The owner has set no design system: give the tub a look of its own.', 1);
+    return void process.stdout.write(view.css);
+  }
+  out(view.markdown);
+}
+
+const KEYS_USAGE = 'keys | keys set <NAME> [--about text] | keys rm <NAME>';
+
+/**
+ * Shared keys: kept once on the instance for every tub whose tub.yaml needs
+ * them. A value never goes on the command line (shell history, process
+ * lists): it is piped in, or typed at a prompt that does not echo it.
+ * @param {string[]} args @param {Flags} flags
+ */
+async function keys(args, flags) {
+  const s = session(flags);
+  const [sub, name] = args;
+  if (sub === undefined) {
+    const r = /** @type {{keys: {key: string, about?: string, length: number, setAt: string, tubs: string[]}[], wanted: {key: string, about?: string, tubs: string[]}[]}} */ ((await bodyOf(await call(s, 'GET', '/v1/keys'))).data);
+    if (flags.json) return json(r);
+    const lines = r.keys.length
+      ? ['Shared keys (values are never shown):', ...r.keys.map((k) => `  ${k.key}${k.about ? `  ${k.about}` : ''}  (${k.length} characters, ${k.tubs.length ? `in ${k.tubs.join(', ')}` : 'no tub uses it yet'})`)]
+      : ['No shared keys yet.'];
+    if (r.wanted.length) {
+      lines.push('', 'Needed by tubs, and nobody has given them yet (ask the owner once, then keys set):');
+      for (const w of r.wanted) lines.push(`  ${w.key}${w.about ? `  ${w.about}` : ''}  (${w.tubs.join(', ')})`);
+    }
+    return out(lines.join('\n'));
+  }
+  if (sub === 'set') {
+    if (!name || args.length > 2 || name.includes('=')) throw usageError(`Usage: ${NPX} keys set <NAME> [--about text], with the value piped in or typed at the prompt (never on the command line)`);
+    const value = (process.stdin.isTTY ? await askHidden(`Value for ${name} (not shown): `) : await readStdin()).replace(/\r?\n$/, '');
+    if (!value) throw usageError('No value given: pipe it in, or type it at the prompt.');
+    const r = /** @type {{key: string, replaced: boolean, tubs: {name: string, applied?: boolean, error?: string}[]}} */ ((await bodyOf(await call(s, 'PUT', `/v1/keys/${encodeURIComponent(name)}`, { json: { value, ...(typeof flags.about === 'string' ? { about: flags.about } : {}) } }))).data);
+    if (flags.json) return json(r);
+    const done = r.tubs.filter((t) => !t.error);
+    const failed = r.tubs.filter((t) => t.error);
+    out([
+      `${r.replaced ? 'Replaced' : 'Kept'} ${r.key}.`,
+      done.length ? `Now in ${done.map((t) => `${t.name}${t.applied ? ' (restarted)' : ''}`).join(', ')}.` : 'No tub needed it yet: tubs whose tub.yaml needs it get it when they deploy.',
+      ...failed.map((t) => `Not in ${t.name}: ${t.error}`),
+    ].join('\n'));
+    return;
+  }
+  if (sub === 'rm' || sub === 'remove') {
+    if (!name) throw usageError(`Usage: ${NPX} ${KEYS_USAGE}`);
+    const r = /** @type {{removed: string, keptBy: string[]}} */ ((await bodyOf(await call(s, 'DELETE', `/v1/keys/${encodeURIComponent(name)}`))).data);
+    if (flags.json) return json(r);
+    return out(`Forgot ${r.removed}.${r.keptBy.length ? ` ${r.keptBy.join(', ')} still ${r.keptBy.length === 1 ? 'has' : 'have'} it in .env.` : ''}`);
+  }
+  throw usageError(`Usage: ${NPX} ${KEYS_USAGE}`);
+}
+
+/** Reads a line from the terminal without echoing it. @param {string} prompt @returns {Promise<string>} */
+function askHidden(prompt) {
+  return new Promise((resolve, reject) => {
+    process.stderr.write(prompt);
+    const stdin = process.stdin;
+    stdin.setRawMode(true);
+    stdin.resume();
+    let got = '';
+    /** @param {Buffer} buf */
+    const onData = (buf) => {
+      for (const ch of buf.toString('utf8')) {
+        if (ch === '\r' || ch === '\n') return finish();
+        if (ch === '\u0003') return finish(new CliError('Cancelled.', 130));
+        if (ch === '\u007f' || ch === '\b') got = got.slice(0, -1);
+        else got += ch;
+      }
+    };
+    /** @param {Error} [err] */
+    const finish = (err) => {
+      stdin.off('data', onData);
+      stdin.setRawMode(false);
+      stdin.pause();
+      process.stderr.write('\n');
+      if (err) reject(err);
+      else resolve(got);
+    };
+    stdin.on('data', onData);
+  });
+}
+
+/** @param {string[]} _args @param {Flags} flags */
+async function rules(_args, flags) {
+  const r = /** @type {{ rules?: string[] }} */ (await (await call(session(flags), 'GET', '/v1/rules')).json());
+  out(r.rules?.length ? r.rules.map((t) => `- ${t}`).join('\n') : 'The owner set no house rules.');
 }
 
 // --- tub commands ----------------------------------------------------------
 
 /** @param {string[]} args @param {Flags} flags */
+/**
+ * @param {string[]} args
+ * @param {Record<string, any>} flags
+ */
+async function dev(args, flags) {
+  if (args.length !== 1) throw usageError(`Usage: ${NPX} dev <dir> [--port 8787] [--host 127.0.0.1]`);
+  const port = flags.port === undefined ? 8787 : Number(flags.port);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw usageError('--port is a port number, such as 8787');
+  try {
+    const code = await runSite(path.resolve(args[0]), { port, host: flags.host ?? '127.0.0.1', label: args[0], deploy: `${NPX} deploy ${args[0]} --wait` });
+    if (code) process.exitCode = 1;
+  } catch (err) {
+    if (err instanceof SiteError) throw new CliError(err.message, 1);
+    throw err;
+  }
+}
+
+/**
+ * Copies a starter into a new folder, the tub's name filled in. No arguments: lists the starters.
+ * @param {string[]} args @param {Flags} flags
+ */
+async function newTub(args, flags) {
+  if (!args.length) {
+    out([`Starters (${NPX} new <starter> <folder> [--name n]):`, ...Object.entries(STARTERS).map(([k, v]) => `  ${k.padEnd(5)} ${v}`)].join('\n'));
+    return;
+  }
+  if (args.length !== 2) throw usageError(`Usage: ${NPX} new <starter> <folder> [--name n]`);
+  const [starter, folder] = args;
+  const name = typeof flags.name === 'string' && flags.name ? flags.name : path.basename(path.resolve(folder)).toLowerCase();
+  let files;
+  try {
+    files = writeStarter(starter, path.resolve(folder), name);
+  } catch (err) {
+    if (err instanceof StarterError) throw usageError(err.message);
+    throw err;
+  }
+  const site = starter !== 'app';
+  out([
+    `Wrote ${folder} (${files.length} files), the tub ${name} from the ${starter} starter. Its README says what to change.`,
+    '',
+    site ? `Try it here:  ${NPX} dev ${folder}` : `Try it here:  cd ${folder} && node init.mjs && docker compose up -d --build`,
+    `Deploy it:    ${NPX} deploy ${folder} --wait`,
+  ].join('\n'));
+}
+
+/**
+ * Makes a new tub from an export zip, as it is: its data, restore/ dumps and .env come along
+ * (deploy carries code only). The name: --name, else the file's (<name>.tub.zip).
+ * @param {string[]} args @param {Flags} flags
+ */
+async function importTub(args, flags) {
+  need(args, 1, 'import <zip> [--name n] [--passphrase-env VAR] [--wait [--timeout s]]');
+  const file = path.resolve(args[0]);
+  if (!existsSync(file) || !statSync(file).isFile()) throw usageError(`${args[0]} is not a file.`);
+  const base = path.basename(file).replace(/(-template)?(\.tub)?\.zip$/i, '').toLowerCase();
+  const name = typeof flags.name === 'string' && flags.name ? flags.name : base;
+  if (!/^[a-z][a-z0-9-]{1,30}[a-z0-9]$/.test(name)) throw usageError(`${name} can't be a tub name: 3 to 32 lowercase letters, digits and dashes, starting with a letter. Pass one with --name.`);
+  const zip = readFileSync(file);
+  if (zip.subarray(0, 2).toString('latin1') !== 'PK') throw usageError(`${args[0]} is not a zip file (an export from ${NPX} export).`);
+  if (zip.length > MAX_ZIP) throw new CliError(`${args[0]} is larger than the 1 GB an import takes.`);
+  const phrase = passphrase(flags);
+  const s = session(flags);
+  if (await tubExists(s, name)) throw usageError(`${name} already exists here: import makes a new tub. Give it another name with --name, or delete ${name} first.`);
+  /** @type {Record<string, string>} */
+  const headers = { 'content-type': 'application/zip', 'content-length': String(zip.length) };
+  if (phrase) headers['x-tub-passphrase'] = phrase;
+  warn(`Importing ${args[0]} as ${name}, with its data…`);
+  const res = await call(s, 'PUT', tub(name), { body: zip, headers });
+  if (!flags.wait) return show(res);
+  const result = /** @type {Record<string, unknown>} */ ((await bodyOf(res)).data ?? {});
+  const health = await waitFor(s, /** @type {string} */ (result.name ?? name), flags);
+  json({ ...result, health });
+  if (health.state !== 'healthy') process.exitCode = 1;
+}
+
 async function deploy(args, flags) {
-  need(args, 1, 'deploy <dir> [--name n] [--wait] [--revert-on-failure] [--passphrase-env VAR] [--pack auto|dockerfile|static|railpack] [--port p]');
+  need(args, 1, 'deploy <dir> [--name n] [--wait] [--revert-on-failure] [--passphrase-env VAR] [--pack auto|dockerfile|site|static|railpack] [--port p]');
   const dir = path.resolve(args[0]);
   if (!existsSync(dir) || !statSync(dir).isDirectory()) throw usageError(`${args[0]} is not a folder.`);
   const name = typeof flags.name === 'string' && flags.name ? flags.name : await tubName(dir);
@@ -465,6 +737,11 @@ async function deploy(args, flags) {
   }
   const phrase = passphrase(flags);
   const s = session(flags);
+  // Deploys carry code only, so a redeploy never overwrites live data: say so before a new tub starts empty.
+  const left = ['data', 'restore'].filter((d) => hasFiles(dir, d));
+  if (left.length && !(await tubExists(s, name))) {
+    warn(`Note: ${left.map((d) => `${d}/`).join(' and ')} stay${left.length === 1 ? 's' : ''} here: deploy carries code only, so ${name} starts with no data. To move a tub with its data, export it (${NPX} export <tub>) and import the zip (${NPX} import <file>).`);
+  }
   const noAccount = await accountWarning(dir);
   if (noAccount) warn(`Warning: ${noAccount}`);
   let zip;
@@ -848,6 +1125,76 @@ async function execCmd(args, flags) {
  * A command that maps straight to one request.
  * @param {(args: string[], flags: Flags) => [string, string, unknown?]} build method, path, JSON body
  */
+/** @param {string[]} args @param {Flags} flags */
+async function testLogin(args, flags) {
+  need(args, 1, 'test-login <tub> [--start /path] [--fresh]');
+  const body = { ...(typeof flags.start === 'string' ? { start: flags.start } : {}), ...(flags.fresh ? { fresh: true } : {}) };
+  const res = await call(session(flags), 'POST', `${tub(args[0])}/test-login`, { json: body });
+  if (flags.json) return show(res);
+  const d = /** @type {{url: string, linkExpiresAt: string, user: {email: string, expiresAt: string}, start: string}} */ ((await bodyOf(res)).data);
+  out(`${d.url}
+
+Signs in as ${d.user.email}, a test user of this app alone (until ${d.user.expiresAt}).
+Open it before ${d.linkExpiresAt}: in a headless browser, or curl -sSL -c jar -b jar "<url>".
+It starts at ${d.start} and follows the app's own sign-in.`);
+}
+
+/**
+ * Opens the tub's pages in a headless browser on the instance and prints what is wrong on each.
+ * Exits 1 when there is anything to fix, so it works as a test.
+ * @param {string[]} args @param {Flags} flags
+ */
+async function browse(args, flags) {
+  const usage = 'browse <tub> [/path ...] [--signed-in [--fresh] [--start /path]] [--pages n] [--shots dir]';
+  need(args, 1, usage);
+  const [name, ...paths] = args;
+  const pages = typeof flags.pages === 'string' ? Number(flags.pages) : undefined;
+  if (pages !== undefined && !(Number.isInteger(pages) && pages >= 1)) throw usageError('--pages is a whole number of pages, such as 8.');
+  const shots = typeof flags.shots === 'string' ? flags.shots : undefined;
+  const body = {
+    ...(paths.length ? { paths } : {}),
+    ...(pages !== undefined ? { pages } : {}),
+    ...(flags['signed-in'] ? { signedIn: true } : {}),
+    ...(flags.fresh ? { fresh: true } : {}),
+    ...(typeof flags.start === 'string' ? { start: flags.start } : {}),
+    ...(shots ? { shots: true } : {}),
+  };
+  if (!flags.json) process.stderr.write(`Checking ${name} in a browser on the instance…\n`);
+  const res = await call(session(flags), 'POST', `${tub(name)}/browse`, { json: body });
+  /** @type {{tub: string, base: string, signedIn: boolean, user?: {email?: string}, ms: number, problems: string[], pages: {path: string, status?: number, finalUrl?: string, ms: number, issues: string[], phone: {width: number, shot?: string}, desktop: {width: number, shot?: string}}[]}} */
+  const r = /** @type {any} */ ((await bodyOf(res)).data);
+  /** @type {string[]} */
+  const saved = [];
+  if (shots) {
+    mkdirSync(shots, { recursive: true });
+    for (const pg of r.pages) {
+      const slug = pg.path.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'home';
+      for (const w of [pg.phone, pg.desktop]) {
+        if (!w.shot) continue;
+        const file = path.join(shots, `${slug}-${w.width}.jpg`);
+        writeFileSync(file, Buffer.from(w.shot, 'base64'));
+        w.shot = file;
+        saved.push(file);
+      }
+    }
+  }
+  if (flags.json) json(r);
+  else {
+    const secs = (ms) => `${(ms / 1000).toFixed(1)} s`;
+    const lines = [`${r.pages.length} page${r.pages.length === 1 ? '' : 's'} of ${r.tub} at ${r.base}, ${r.signedIn ? `signed in as ${r.user?.email ?? 'a test user'}` : 'signed out'} (${secs(r.ms)}), at 390 and 1280 px:`, ''];
+    for (const pg of r.pages) {
+      lines.push(`${pg.path}  ${pg.status ?? '-'}  ${secs(pg.ms)}${pg.finalUrl ? `  -> ${pg.finalUrl}` : ''}${pg.issues.length ? '' : '  fine'}`);
+      for (const i of pg.issues) lines.push(`  - ${i}`);
+    }
+    const other = r.problems.filter((p) => !r.pages.some((pg) => pg.issues.some((i) => p === `${pg.path}: ${i}`)));
+    for (const p of other) lines.push(`- ${p}`);
+    if (saved.length) lines.push('', `Screenshots: ${saved.join(', ')}`);
+    lines.push('', r.problems.length ? `${r.problems.length} thing${r.problems.length === 1 ? '' : 's'} to fix.` : 'Nothing to fix.');
+    out(lines.join('\n'));
+  }
+  if (r.problems.length) process.exitCode = 1;
+}
+
 const simple = (build) => async (args, flags) => {
   const [method, p, body] = build(args, flags);
   const s = session(flags);
@@ -887,7 +1234,9 @@ function envRequest(a, f) {
  * @type {Record<string, Command>}
  */
 const COMMANDS = {
-  login: { usage: 'login <instance url> [--name n] [--no-wait] [--open]', summary: 'Ask the owner to approve this agent; saves the key it gets.', run: login },
+  login: { usage: 'login <instance url> [--connect <code>] [--name n] [--no-wait] [--open]', summary: "Signs in and saves this agent's key: at once with the owner's connect code (from their Connect an agent text), or by asking the owner to approve.", run: login },
+  rules: { usage: 'rules', summary: "The owner's house rules: what you may do without asking, and what not to do.", run: rules },
+  design: { usage: 'design [--css] | design set <file.json> | design clear', summary: "The owner's design system, if they set one: colours, fonts and corners for every tub's pages. --css prints it as CSS variables to copy into the tub. set it when the owner asks for one or says what they like; clear when they ask.", more: DESIGN_HELP, run: design },
   logout: { usage: 'logout [url]', summary: 'Revoke the saved key on the instance and forget it.', run: logout },
   status: { usage: 'status', summary: 'Which instance and agent the saved key belongs to; exits 1 if not logged in.', run: status },
   guide: { usage: 'guide [topic]', summary: `How tubs are built, for an agent to read first (markdown); then a topic before working on it: ${GUIDE_TOPICS.join(', ')}. Works offline.`, run: guide },
@@ -898,6 +1247,16 @@ const COMMANDS = {
     usage: 'deploy <dir> [--name n] [--passphrase-env VAR] [--wait [--timeout s]] [--revert-on-failure]',
     summary: 'Zip a tub folder and deploy it (name from tub.yaml). --wait: return once it is up or has failed (exit 1, with the reason and its last lines).',
     run: deploy,
+  },
+  new: {
+    usage: 'new [<starter> <folder> [--name n]]',
+    summary: `Start a tub from a starter, ready to deploy: ${Object.keys(STARTERS).join(', ')}. The name defaults to the folder's. No arguments: what each one is.`,
+    run: newTub,
+  },
+  dev: {
+    usage: 'dev <dir> [--port 8787] [--host 127.0.0.1]',
+    summary: 'Run a site (a folder with wrangler.json) on this machine with the runtime tubs runs it with, reloading on every change; no instance needed. Then deploy it.',
+    run: dev,
   },
   logs: { usage: 'logs <tub> [--service s] [--tail n] [--follow]', summary: "A tub's recent logs, as text. --follow (-f): keep printing new lines until Ctrl-C.", run: logs },
   start: { usage: 'start <tub> [--wait [--timeout s]]', summary: 'Start a tub. --wait: return once it is up or has failed.', run: start },
@@ -926,6 +1285,7 @@ const COMMANDS = {
     })),
   },
   export: { usage: 'export <tub> [--template] [--offline] [--passphrase-env VAR] [-o file]', summary: 'Download a tub as a zip (--template: code and settings without data).', run: exportTub },
+  import: { usage: 'import <zip> [--name n] [--passphrase-env VAR] [--wait [--timeout s]]', summary: "Make a new tub from an export zip, with its data, dumps and secrets (deploy carries code only). The name defaults to the file's.", run: importTub },
   deployment: { usage: 'deployment <tub>', summary: "The tub's per-deployment config on this instance.", run: simple(needing(1, 'deployment <tub>', (a) => ['GET', `${tub(a[0])}/deployment`])) },
   history: {
     usage: 'history <tub> [--limit n]',
@@ -949,6 +1309,16 @@ const COMMANDS = {
     summary: 'Give the tub a public address, https://<label>.<domain>.',
     run: simple(needing(1, 'domain <tub> [label] [--domain d]', (a, f) => ['PUT', `${tub(a[0])}/domain`, { ...(a[1] ? { label: a[1] } : {}), ...(f.domain ? { domain: f.domain } : {}) }])),
   },
+  'test-login': {
+    usage: 'test-login <tub> [--start /path] [--fresh]',
+    summary: 'A link that signs a browser in to the tub as a test user, to check signed-in pages yourself.',
+    run: testLogin,
+  },
+  browse: {
+    usage: 'browse <tub> [/path ...] [--signed-in [--fresh] [--start /path]] [--pages n] [--shots dir]',
+    summary: "Open the tub's pages in a headless browser on the instance, at 390 and 1280 px, and list what to fix: console errors, failed requests, sideways scrolling, small tap targets, low contrast, missing labels. Exits 1 when there is something to fix.",
+    run: browse,
+  },
   undomain: { usage: 'undomain <tub>', summary: "Take the tub's public addresses down.", run: simple(needing(1, 'undomain <tub>', (a) => ['DELETE', `${tub(a[0])}/domain`])) },
   files: { usage: 'files <tub> [path]', summary: 'List one folder of the tub.', run: simple(needing(1, 'files <tub> [path]', (a) => ['GET', `${tub(a[0])}/files${query({ path: a[1] })}`])) },
   cat: { usage: 'cat <tub> <path>', summary: 'Print one file of the tub.', run: cat },
@@ -968,12 +1338,32 @@ const COMMANDS = {
   },
   templates: { usage: 'templates [words]', summary: 'Find a ready-made app to deploy (do template.deploy slug=<slug> to deploy it).', run: simple((a) => ['GET', `/v1/templates${query({ q: a.join(' ') || undefined })}`]) },
   unsource: { usage: 'unsource <tub>', summary: 'Stop following the repository (the tub keeps its code).', run: simple(needing(1, 'unsource <tub>', (a) => ['DELETE', `${tub(a[0])}/source`])) },
+  keys: {
+    usage: KEYS_USAGE,
+    summary: "Keys kept once for every tub that needs them (API keys, passwords): list them (never their values), keep one (the value piped in or typed, never as an argument; tubs whose tub.yaml needs it get it in .env, and replacing it replaces it everywhere), or forget one. Ask the owner for a key once and keep it here rather than in one tub.",
+    run: keys,
+  },
   env: {
     usage: 'env <tub> [KEY=value …] [--unset KEY]… [--apply] [--reveal]',
     summary: 'Show the tub\'s .env key by key (values with --reveal), or set and remove keys (--apply recreates what changed now).',
     run: simple(needing(1, 'env <tub> [KEY=value …] [--unset KEY]… [--apply] [--reveal]', (a, f) => envRequest(a, f))),
   },
   check: { usage: 'check <tub> [--force]', summary: 'Ask GitHub now and deploy a new commit.', run: simple(needing(1, 'check <tub> [--force]', (a, f) => ['POST', `${tub(a[0])}/source/check`, { force: f.force === true }])) },
+  projects: {
+    usage: 'projects [project]',
+    summary: 'Projects the tubs here are part of (project: in tub.yaml), with every part on this instance and on others on the same mesh head. Parts reach each other by tub name.',
+    run: simple((a) => ['GET', a[0] ? `/v1/projects/${encodeURIComponent(a[0])}` : '/v1/projects']),
+  },
+  shares: {
+    usage: 'shares [delete <project> --confirm <project>]',
+    summary: 'Shared volumes (shared: in tub.yaml, with project:): where each project\'s files live, the store or gateway here, the parts that mount them. delete removes them here: on the home the store and every file in it.',
+    run: simple((a, f) => {
+      if (!a.length) return ['GET', '/v1/shares'];
+      if (a[0] !== 'delete' || !a[1]) throw usageError(`${NPX} shares, or ${NPX} shares delete <project> --confirm <project>`);
+      if (f.confirm !== a[1]) throw usageError(`On the home this deletes ${a[1]}'s shared files for good. Repeat the project to confirm: ${NPX} shares delete ${a[1]} --confirm ${a[1]}`);
+      return ['DELETE', `/v1/shares/${encodeURIComponent(a[1])}${query({ confirm: a[1] })}`];
+    }),
+  },
   services: { usage: 'services', summary: 'Shebang services (MQTT, TURN): connected, tier, how tubs use them.', run: simple(() => ['GET', '/v1/services']) },
   'auth-providers': { usage: 'auth-providers', summary: 'Sign-in providers tubs can use and how to wire each.', run: simple(() => ['GET', '/v1/auth-providers']) },
   activity: { usage: 'activity', summary: 'Every change, by the owner or an agent, newest first.', run: simple(() => ['GET', '/v1/activity']) },
@@ -981,7 +1371,7 @@ const COMMANDS = {
   actions: { usage: 'actions [filter] [--json]', summary: 'Everything the instance can do, and whether this key may: every dashboard action is here.', run: actions },
   do: { usage: 'do <action> [field=value ...] [--input json|@file]', summary: 'Run any action by its id (from actions), e.g. do tub.start name=notes. A value is JSON when it parses; @file reads a file.', run: doAction },
   request: { usage: 'request <group ...> [--secrets] [--why text]', summary: 'Ask the owner for more access (scoped agents): apps, builds, settings, terminal, agents; --secrets to see secrets.', run: request },
-  mcp: { usage: 'mcp', summary: 'MCP over stdio: every action as a tool, for MCP clients (Claude Code: claude mcp add tubs -- npx -y shebang-tubs mcp).', run: mcp },
+  mcp: { usage: 'mcp', summary: `MCP over stdio: every action as a tool, for MCP clients (Claude Code: claude mcp add tubs -- ${NPX} mcp).`, run: mcp },
 };
 
 function usage() {
@@ -1011,7 +1401,7 @@ function usage() {
 /** @param {string} name */
 function commandHelp(name) {
   const c = COMMANDS[name];
-  return `Usage: ${NPX} ${c.usage}\n\n${c.summary}`;
+  return `Usage: ${NPX} ${c.usage}\n\n${c.summary}${'more' in c && c.more ? `\n\n${c.more}` : ''}`;
 }
 
 async function main() {

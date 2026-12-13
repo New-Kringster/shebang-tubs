@@ -68,6 +68,9 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     tasks: async () => ({ tasks: [], runs: [] }),
     runTask: async (name, task, by) => (calls.push(`task ${name} ${task} ${by}`), { task, at: 'now', by: by ?? 'tubd', ok: true, exitCode: 0, ms: 1, output: 'done' }),
     setTask: async (name, task, on) => (calls.push(`task ${name} ${task} ${on ? 'on' : 'off'}`), { task, on }),
+    sharedKeys: async () => ({ keys: [{ key: 'OPENAI_API_KEY', length: 51, setAt: '2026-12-12T00:00:00Z', tubs: ['notes'] }], wanted: [] }),
+    setSharedKey: async (key, value, o) => (calls.push(`key ${key} ${value.length} ${o?.about ?? '-'}`), { key, length: value.length, setAt: '2026-12-12T00:00:00Z', replaced: false, tubs: [] }),
+    removeSharedKey: async (key) => (calls.push(`unkey ${key}`), { removed: key, keptBy: [] }),
     setEnvKeys: async (name, change, o) => (calls.push(`env ${name} ${JSON.stringify(change)} ${o?.apply ? 'apply' : '-'}`), { vars: [], missing: [], applied: !!o?.apply, changed: Object.keys(change) }),
     saveFile: async (name, rel, text, mtime) => (calls.push(`save ${name} ${rel} ${text} ${mtime ?? '-'}`), { path: rel, size: text.length, mtime: 'm2', text, editable: true, lasts: 'update' as const }),
     servicesConsent: () => (consentAnswer === undefined ? {} : { agreed: consentAnswer }),
@@ -163,6 +166,7 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     tunnelLogin: async () => (calls.push('login'), { enabled: false, connect: false, login: { state: 'waiting', url: 'https://dash.cloudflare.com/argotunnel?x' } }),
     tunnelConnect: (returnTo) => (calls.push(`connect ${returnTo}`), { url: 'https://dash.cloudflare.com/oauth2/auth?x' }),
     tunnelConnectFinish: async (code, state) => (calls.push(`finish ${code} ${state}`), { zones: ['example.com'] }),
+    testLogin: async (name, o) => (calls.push(`test-login ${name} ${o?.start ?? '-'} ${o?.fresh ?? false}`), { url: 'https://auth.shebang.pro/oauth/test-login?ticket=t', linkExpiresAt: '2026-12-11T00:05:00Z', user: { id: 'u1', email: 'test-1@test-users.shebang.invalid', name: 'Test user', expiresAt: '2026-12-12T00:00:00Z' }, start: `https://notes.example.com${o?.start ?? '/'}` }),
     clerkClaim: async (name) => (calls.push(`claim ${name}`), { claimed: false, claimUrl: 'https://dashboard.clerk.com/apps/claim?token=t' }),
     authProviders: async () => ({ default: 'sherlock', providers: [], usedBy: {} }),
     updateAuthProviders: async (u) => (calls.push(`providers ${u.enabled?.join(',')} default ${u.default} clerk ${u.clerk?.secretKey ?? '-'}`), { default: 'sherlock', providers: [], usedBy: {} }),
@@ -252,9 +256,10 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     await rm(dir, { recursive: true, force: true });
   });
 
-  const req = (method: string, p: string, opts: { body?: unknown; headers?: Record<string, string> } = {}) =>
+  const req = (method: string, p: string, opts: { body?: unknown; headers?: Record<string, string>; redirect?: RequestRedirect } = {}) =>
     fetch(base + p, {
       method,
+      redirect: opts.redirect,
       headers: { ...(opts.body !== undefined ? { 'content-type': 'application/json' } : {}), ...opts.headers },
       body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
     });
@@ -668,6 +673,84 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.equal(d3.verification_uri, `${base}/#/approve`);
   });
 
+  it('agents sign in with the connect code at once, until the owner makes a new one', async () => {
+    // Only the owner (or an agent allowed to manage agents) sees the code.
+    assert.equal((await req('GET', '/v1/agents/connect', { headers: key() })).status, 403);
+    const c = (await (await req('GET', '/v1/agents/connect', { headers: owner(false) })).json()) as { code: string; createdAt: string };
+    assert.match(c.code, /^tubc_[A-Za-z0-9_-]{32}$/);
+    assert.equal(((await (await req('GET', '/v1/agents/connect', { headers: owner(false) })).json()) as { code: string }).code, c.code, 'the same code until a new one is made');
+    // No session, key or approval: the code is enough.
+    const r = await req('POST', '/v1/agent-login/code', { body: { code: c.code, name: 'claude@laptop' } });
+    assert.equal(r.status, 200);
+    const t = (await r.json()) as { access_token: string; name: string };
+    assert.match(t.access_token, /^tubs_/);
+    assert.equal(t.name, 'claude@laptop');
+    const mine = { authorization: `Bearer ${t.access_token}` };
+    assert.equal((await req('GET', '/v1/tubs', { headers: mine })).status, 200);
+    assert.equal((await req('POST', '/v1/agent-login/code', { body: { code: `${c.code}x`, name: 'x' } })).status, 401);
+    assert.equal((await req('POST', '/v1/agent-login/code', { body: { name: 'x' } })).status, 401);
+    // A new code: the old one stops working, keys already given keep working.
+    assert.equal((await req('POST', '/v1/agents/connect', { headers: key() })).status, 403);
+    const n = (await (await req('POST', '/v1/agents/connect', { headers: owner() })).json()) as { code: string };
+    assert.notEqual(n.code, c.code);
+    assert.equal((await req('POST', '/v1/agent-login/code', { body: { code: c.code, name: 'late' } })).status, 401);
+    assert.equal((await req('GET', '/v1/tubs', { headers: mine })).status, 200);
+    assert.equal((await req('DELETE', '/v1/agents/self', { headers: mine })).status, 200);
+  });
+
+  it('gives agents a test sign-in link for a tub', async () => {
+    const r = await req('POST', '/v1/tubs/notes/test-login', { body: { start: '/login', fresh: true }, headers: key() });
+    assert.equal(r.status, 200);
+    const b = (await r.json()) as { url: string; user: { email: string } };
+    assert.match(b.url, /oauth\/test-login/);
+    assert.match(b.user.email, /shebang\.invalid$/);
+    assert.deepEqual(calls.splice(0), ['test-login notes /login true']);
+  });
+
+  it('keeps the owner\'s house rules, and every agent reads them first', async () => {
+    const first = (await (await req('GET', '/v1/rules', { headers: key() })).json()) as { rules: string[]; on: string[]; own: string[]; chosen: boolean; common: { id: string }[] };
+    assert.equal(first.chosen, false);
+    assert.ok(first.on.includes('online') && first.on.includes('money'), 'the common rules start checked');
+    assert.match(await (await req('GET', '/v1/guide', { headers: key() })).text(), /## The owner's house rules[\s\S]*Put an app online as soon as I ask/);
+    // An agent does not write the rules it works under.
+    assert.equal((await req('PUT', '/v1/rules', { body: { on: [] }, headers: key() })).status, 403);
+    assert.equal((await req('PUT', '/v1/rules', { body: { on: ['nope'] }, headers: owner() })).status, 400);
+    assert.equal((await req('PUT', '/v1/rules', { body: { on: ['money'], own: ['x'.repeat(301)] }, headers: owner() })).status, 400);
+    const set = await req('PUT', '/v1/rules', { body: { on: ['money', 'online'], own: ['  Use  Postgres for databases. ', 'Use Postgres for databases.', ''] }, headers: owner() });
+    assert.equal(set.status, 200);
+    const r = (await set.json()) as { rules: string[]; on: string[]; own: string[] };
+    assert.deepEqual(r.on, ['online', 'money'], 'in their own order');
+    assert.deepEqual(r.own, ['Use Postgres for databases.'], 'tidied, without repeats or empties');
+    const guide = await (await req('GET', '/v1/guide', { headers: key() })).text();
+    assert.match(guide, /- Never spend money[^\n]*\n- Use Postgres for databases\./);
+    assert.ok(!guide.includes('Choose names and addresses yourself'), 'an unchecked rule is not there');
+    assert.equal(((await (await req('GET', '/v1/instance', { headers: owner(false) })).json()) as { rulesChosen: boolean }).rulesChosen, true);
+    assert.equal((await req('PUT', '/v1/rules', { body: { on: [], own: [] }, headers: owner() })).status, 200);
+    assert.match(await (await req('GET', '/v1/guide', { headers: key() })).text(), /## The owner's house rules\n\nNone set\./);
+  });
+
+  it('keeps the owner\'s design system: every agent reads it, one with settings access sets it', async () => {
+    const none = (await (await req('GET', '/v1/design', { headers: key() })).json()) as { set: boolean; markdown: string };
+    assert.equal(none.set, false);
+    assert.match(none.markdown, /None set/);
+    const colors = { background: '#ffffff', surface: '#f2f3f5', text: '#1d2026', muted: '#6a707c', accent: '#2c5fd4', accentText: '#ffffff', danger: '#c2352b' };
+    const body = { name: 'Studio', colors, fonts: { heading: 'Archivo', body: 'Archivo' }, radius: 6 };
+    assert.equal((await req('PUT', '/v1/design', { body, headers: key() })).status, 403, 'setting it is in the settings group');
+    assert.equal((await req('PUT', '/v1/design', { body: { ...body, radius: 99 }, headers: owner() })).status, 400);
+    // The default grant has settings: the owner can ask their agent to set it up.
+    const set = await req('PUT', '/v1/design', { body, headers: instanceKey() });
+    assert.equal(set.status, 200);
+    const v = (await set.json()) as { set: boolean; design: { radius: number }; css: string };
+    assert.equal(v.design.radius, 6);
+    assert.match(v.css, /--ds-radius: 6px;/);
+    const read = (await (await req('GET', '/v1/design', { headers: key() })).json()) as { set: boolean; css: string };
+    assert.equal(read.set, true);
+    assert.match(await (await req('GET', '/v1/guide/ui', { headers: key() })).text(), /The owner chose "Studio"[\s\S]*\| `--ds-accent` \| #2c5fd4 \|/);
+    assert.equal((await req('DELETE', '/v1/design', { headers: key() })).status, 403);
+    assert.equal((await req('DELETE', '/v1/design', { headers: owner() })).status, 200);
+    assert.match(await (await req('GET', '/v1/guide/ui', { headers: key() })).text(), /## The owner's design system\n\nNone set/);
+  });
+
   it('names the instance, and keeps a private dashboard off its public address', async () => {
     assert.equal((await req('PUT', '/v1/instance', { body: { name: 'home' }, headers: key() })).status, 403, 'owner only');
     assert.equal((await req('PUT', '/v1/instance', { body: { name: 'home', dashboardPublic: false }, headers: owner() })).status, 200);
@@ -855,8 +938,9 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.match(entry, /deployment\.yaml/);
     assert.match(entry, /Read a topic file before you work on that area\.$/m);
     assert.ok(!entry.includes('{{'), 'the instance is filled in');
-    assert.ok(entry.split('\n').length <= 60, 'the entry file stays short');
-    for (const t of ['accounts', 'services', 'data', 'ui', 'commands', 'format']) {
+    const withoutRules = entry.replace(/\n## The owner's house rules[\s\S]*?(?=\n## )/, '');
+    assert.ok(withoutRules.split('\n').length <= 60, "the entry file stays short, besides the owner's own rules");
+    for (const t of ['sites', 'accounts', 'services', 'data', 'ui', 'commands', 'format']) {
       const r = await req('GET', `/v1/guide/${t}`, { headers: key() });
       assert.equal(r.status, 200, t);
       assert.ok(entry.includes(`\`${t}\``), `the entry file lists ${t}`);
@@ -865,6 +949,33 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.match(await (await req('GET', '/v1/guide/accounts', { headers: key() })).text(), /account: \/settings\/account/);
     assert.equal((await req('GET', '/v1/guide/nope', { headers: key() })).status, 404);
     assert.equal(((await (await req('GET', '/v1/tubs/notes/deployment', { headers: key() })).json()) as { tub: string }).tub, 'notes');
+  });
+
+  it('serves its own command line tool, without a key, and the guide and instance name it', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-cli-'));
+    process.env.TUBD_CLI_DIR = dir;
+    try {
+      // A build without the tool: the npm package, and a 404 that says so.
+      assert.equal((await req('GET', '/cli.tgz')).status, 404);
+      assert.match(await (await req('GET', '/v1/guide', { headers: key() })).text(), /npx -y shebang-tubs@latest login/);
+      await writeFile(path.join(dir, 'shebang-tubs-1.2.3.tgz'), 'tarball bytes');
+      const latest = await req('GET', '/cli.tgz', { redirect: 'manual' });
+      assert.equal(latest.status, 302);
+      assert.equal(latest.headers.get('location'), '/cli/1.2.3.tgz');
+      const tgz = await req('GET', '/cli/1.2.3.tgz');
+      assert.equal(tgz.status, 200);
+      assert.equal(tgz.headers.get('content-type'), 'application/gzip');
+      assert.match(tgz.headers.get('cache-control') ?? '', /immutable/);
+      assert.equal(await tgz.text(), 'tarball bytes');
+      assert.equal((await req('GET', '/cli/1.2.2.tgz')).status, 404);
+      const guide = await (await req('GET', '/v1/guide', { headers: key() })).text();
+      assert.match(guide, /npx -y http:\/\/[^/\s]+\/cli\/1\.2\.3\.tgz login /);
+      assert.ok(!guide.includes('@latest'), 'the guide names the instance\'s copy only');
+      assert.equal(((await (await req('GET', '/v1/instance', { headers: key() })).json()) as { cli: string | null }).cli, '1.2.3');
+    } finally {
+      delete process.env.TUBD_CLI_DIR;
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   // Last: it replaces the owner and signs every session out.

@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import type { ComposeConfig } from './lint.ts';
 import { PROJECT_PREFIX } from './override.ts';
-import { run } from './run.ts';
+import { run, RunError } from './run.ts';
 
 export interface ServiceStatus {
   service: string;
@@ -19,12 +19,15 @@ export class TubCompose {
   private readonly tubDir: string;
   private readonly overrideFile: string;
   private readonly env: Record<string, string>;
+  /** Runs before every start: makes images that aren't built from the folder (a site's workerd). */
+  private readonly beforeUp?: () => Promise<void>;
 
-  constructor(name: string, tubDir: string, overrideFile: string, env: Record<string, string>) {
+  constructor(name: string, tubDir: string, overrideFile: string, env: Record<string, string>, opts: { beforeUp?: () => Promise<void> } = {}) {
     this.project = `${PROJECT_PREFIX}${name}`;
     this.tubDir = tubDir;
     this.overrideFile = overrideFile;
     this.env = env;
+    this.beforeUp = opts.beforeUp;
   }
 
   private base(): string[] {
@@ -74,7 +77,23 @@ export class TubCompose {
    */
   async up(opts: { recreate?: boolean; onOutput?: (chunk: string) => void } = {}): Promise<string> {
     await this.thaw();
-    return this.exec(['up', '-d', '--remove-orphans', '--no-build', ...(opts.recreate ? ['--force-recreate'] : [])], undefined, opts.onOutput);
+    await this.beforeUp?.();
+    const up = () => this.exec(['up', '-d', '--remove-orphans', '--no-build', ...(opts.recreate ? ['--force-recreate'] : [])], undefined, opts.onOutput);
+    try {
+      return await up();
+    } catch (err) {
+      // Compose recreating a network (its subnet changed) under stopped containers can leave one it
+      // can't reconnect. The tub's data is in its folder: remove the containers and start afresh, once.
+      if (err instanceof RunError && /is not connected to the network/.test(err.stderr)) {
+        await this.exec(['down', '--remove-orphans']).catch(() => undefined);
+        try {
+          return await up();
+        } catch (again) {
+          throw explainNetworkError(again);
+        }
+      }
+      throw explainNetworkError(err);
+    }
   }
   /** `builder`: a buildx builder to build with (see Builders), instead of the engine's own. */
   build(services: string[], onOutput?: (chunk: string) => void, builder?: string): Promise<string> {
@@ -136,4 +155,28 @@ export class TubCompose {
     }
     return { built: [...built], pulled: [...pulled] };
   }
+}
+
+/**
+ * Docker's own words when a network can't be made, said in terms an agent can act on. tubd gives
+ * the tub's networks subnets of its own, so this means a network it doesn't cover (one
+ * compose.override.yaml adds) or one that took a tub's addresses a moment before.
+ */
+export function explainNetworkError(err: unknown): unknown {
+  const text = err instanceof Error ? err.message : String(err);
+  const tail = err instanceof RunError ? err.stderr : '';
+  const all = `${text}\n${tail}`;
+  // The same error, so callers still see its exit code and output, with the reason put first.
+  const say = (msg: string) => {
+    // Docker's own line (from its output, not the summary that quotes it).
+    const line = `${tail}\n${text}`.split('\n').find((l) => /subnetted|overlap/i.test(l))?.trim() ?? text;
+    if (err instanceof Error) {
+      err.message = `${msg} (Docker: ${line})`;
+      return err;
+    }
+    return new Error(`${msg} (Docker: ${line})`);
+  };
+  if (/fully subnetted/i.test(all)) return say("Docker has no addresses left for a network of this tub's own. tubd gives a tub's networks small subnets, but not one that compose.override.yaml declares: give it addresses (ipam) there, or remove networks nothing uses (docker network prune)");
+  if (/overlaps with other one|pool overlaps/i.test(all)) return say("another network took this tub's addresses just now; start or deploy it again and tubd picks new ones");
+  return err;
 }

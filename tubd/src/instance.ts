@@ -7,6 +7,8 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { suggestName } from './names.ts';
 import type { AccessMode } from './access.ts';
+import { DEFAULT_RULES, type SavedRules } from './house-rules.ts';
+import type { DesignSystem } from './design.ts';
 
 /**
  * Which head the instance's tubs join (0.40). Absent: shebang's, as before
@@ -38,6 +40,10 @@ interface Saved {
   suggested?: string;
   /** What agents may do (src/access.ts); unset before 0.36: scoped, with the default grant. */
   access?: AccessMode;
+  /** The owner's house rules (src/house-rules.ts); unset: the common ones that start checked. */
+  rules?: SavedRules;
+  /** The owner's design system (src/design.ts); unset: none, each tub has a look of its own. */
+  design?: DesignSystem;
 }
 
 export class InstanceSettings {
@@ -132,6 +138,26 @@ export class InstanceSettings {
   }
   async setAccess(mode: AccessMode): Promise<void> {
     this.saved.access = mode;
+    await this.save();
+  }
+  get rules(): SavedRules {
+    return this.saved.rules ?? DEFAULT_RULES;
+  }
+  /** Whether the owner has chosen (onboarding asks until then). */
+  get rulesChosen(): boolean {
+    return this.saved.rules !== undefined;
+  }
+  async setRules(r: SavedRules): Promise<void> {
+    this.saved.rules = r;
+    await this.save();
+  }
+  get design(): DesignSystem | undefined {
+    return this.saved.design;
+  }
+  /** Sets the design system, or with undefined removes it. */
+  async setDesign(d: DesignSystem | undefined): Promise<void> {
+    if (d) this.saved.design = d;
+    else delete this.saved.design;
     await this.save();
   }
   get ownerOrigin(): string | undefined {

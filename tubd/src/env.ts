@@ -18,6 +18,8 @@ export interface EnvVar {
   about?: string;
   /** tubd writes it (sign-in, shebang services): a change lasts until tubd writes it again. */
   managed?: boolean;
+  /** Its value is the instance's shared key of that name: replacing the shared key replaces it here. */
+  shared?: boolean;
 }
 
 export interface EnvNeed {
@@ -45,7 +47,7 @@ export function parseEnv(text: string): Map<string, string> {
   return out;
 }
 
-export function envView(text: string, o: { needs?: EnvNeed[]; managed?: Set<string>; reveal?: boolean } = {}): EnvView {
+export function envView(text: string, o: { needs?: EnvNeed[]; managed?: Set<string>; shared?: Map<string, string>; reveal?: boolean } = {}): EnvView {
   const values = parseEnv(text);
   const needs = new Map((o.needs ?? []).map((n) => [n.key, n] as const));
   const keys = [...values.keys(), ...[...needs.keys()].filter((k) => !values.has(k))];
@@ -59,6 +61,7 @@ export function envView(text: string, o: { needs?: EnvNeed[]; managed?: Set<stri
       ...(o.reveal && values.has(key) ? { value: v } : {}),
       ...(need ? { needed: true, ...(need.about ? { about: need.about } : {}) } : {}),
       ...(o.managed?.has(key) ? { managed: true } : {}),
+      ...(v !== '' && o.shared?.get(key) === v ? { shared: true } : {}),
     };
   });
   return { vars, missing: vars.filter((x) => x.needed && !x.set).map((x) => x.key) };

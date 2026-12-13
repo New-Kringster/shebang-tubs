@@ -31,6 +31,7 @@ import { Hub, HUB_DEFAULTS } from '../../mesh/src/hub.ts';
 import { ClientBuilds, createHubAgentHandler, hubOwnerRoutes, hubPublicRoutes } from '../../mesh/src/hub-routes.ts';
 import { run as defaultRun } from './run.ts';
 import type { HubJoin, HubMeshApi, MeshList } from './shebang-services.ts';
+import { connectNetwork } from './docker-net.ts';
 
 /** The only account on an instance's own head. */
 export const OWNER = { sub: 'owner' };
@@ -70,6 +71,8 @@ export interface HeadDeps {
   /** tubd's own container, to put on the head's network; absent outside Docker (then there is no head). */
   self?: string;
   ownerName: () => string;
+  /** A small subnet for the head's network when tubd makes it (src/subnets.ts); absent, Docker picks one. */
+  subnet?: () => Promise<string>;
   meshRoot?: string;
   run?: typeof defaultRun;
   /** The agent's listener inside tubd (default 7174; 0 picks one, for tests). */
@@ -223,9 +226,12 @@ export class MeshHead {
   private async ensureAgent(port: number, secret: string): Promise<void> {
     const net = this.network;
     const exists = await this.run('docker', ['network', 'inspect', '--format', '{{.Id}}', net]).then(() => true, () => false);
-    if (!exists) await this.run('docker', ['network', 'create', '--label', `tubd.mesh-head=${this.deps.id()}`, net]).catch(() => undefined);
+    if (!exists) {
+      const subnet = await this.deps.subnet?.().catch(() => undefined);
+      await this.run('docker', ['network', 'create', '--label', `tubd.mesh-head=${this.deps.id()}`, ...(subnet ? ['--subnet', subnet] : []), net]).catch(() => undefined);
+    }
     const on = await this.run('docker', ['inspect', '--format', `{{if index .NetworkSettings.Networks "${net}"}}yes{{end}}`, this.deps.self!]).then((o) => o.trim() === 'yes', () => false);
-    if (!on) await this.run('docker', ['network', 'connect', '--alias', CONTROL_ALIAS, net, this.deps.self!]);
+    if (!on) await connectNetwork((args) => this.run('docker', args), net, this.deps.self!, { alias: CONTROL_ALIAS });
     const image = await this.agentImage();
     const want = `${image} ${port}`;
     const have = await this.run('docker', ['inspect', '--format', '{{index .Config.Labels "tubd.mesh-head.want"}} {{.State.Status}}', this.container]).then((o) => o.trim(), () => '');

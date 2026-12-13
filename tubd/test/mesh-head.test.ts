@@ -73,7 +73,7 @@ test('own head: the agent with its port and image, tubd on the head\'s network, 
     await head.start({ endpoint: 'mesh.example.com:51821', port: 51821, publicUrl: 'https://tub.example.com/' });
     const said = docker.calls.map((c) => c.join(' '));
     assert.ok(said.includes('network create --label tubd.mesh-head=abc123 tubd-abc123-head'));
-    assert.ok(said.includes('network connect --alias tubd-head-control tubd-abc123-head tubd-container'), 'tubd answers the agent on the head\'s network');
+    assert.ok(said.includes('network connect --alias tubd-head-control --gw-priority=-1 tubd-abc123-head tubd-container'), 'tubd answers the agent on the head\'s network, keeping its own default route');
     assert.ok(said.some((c) => c.startsWith('build -q -t shebang-tubs/mesh-hub:') && c.endsWith(`agent.Dockerfile ${path.join(dir, 'mesh')}`)));
     const runArgs = docker.calls.find((c) => c[0] === 'run')!;
     assert.ok(runArgs.join(' ').includes('-p 51821:51820/udp'));

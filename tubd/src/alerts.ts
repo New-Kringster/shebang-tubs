@@ -28,8 +28,10 @@ export const ALERT_EVENTS = {
   'tub.oom': { on: true, words: 'A container ran out of memory and was killed' },
   'tub.memory': { on: true, words: 'A tub stayed close to its memory limit' },
   'snapshot.missing': { on: true, words: 'A tub\'s scheduled snapshots stopped happening' },
+  'share.unreachable': { on: true, words: 'A project\'s shared files can\'t be reached: the mesh head doesn\'t hear from the instance that holds them' },
   'tunnel.down': { on: true, words: 'A public address went down: its connector stopped, or Cloudflare reports the tunnel down' },
   'expiry.soon': { on: true, words: 'An agent key or the GitHub token expires soon' },
+  'networks.low': { on: true, words: 'Few tub networks are left: new tubs would not get one' },
   'images.pruned': { on: false, words: 'Old images were removed to free disk space' },
   test: { on: true, words: 'A test from Settings' },
 } as const;

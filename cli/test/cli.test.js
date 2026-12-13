@@ -20,7 +20,162 @@ function saveLogin(config, url, key = KEY) {
   );
 }
 
+describe('design', () => {
+  test('reads, sets from a file, prints the CSS, and clears the design system', async () => {
+    const tubd = await fakeTubd();
+    const { dir, cleanup } = tempConfig();
+    try {
+      saveLogin(dir, tubd.url);
+      const none = await run(['design'], { config: dir });
+      assert.equal(none.code, 0, none.stderr);
+      assert.match(none.stdout, /None set/);
+      const noCss = await run(['design', '--css'], { config: dir });
+      assert.equal(noCss.code, 1);
+      assert.match(noCss.stderr, /set no design system/);
+      const file = path.join(dir, 'design.json');
+      writeFileSync(file, 'not json');
+      const bad = await run(['design', 'set', file], { config: dir });
+      assert.equal(bad.code, 2);
+      assert.match(bad.stderr, /is not JSON: .* help design shows the fields/);
+      const body = { mode: 'light', colors: { accent: '#2c5fd4' }, fonts: { heading: 'Archivo', body: 'Archivo' } };
+      writeFileSync(file, JSON.stringify(body));
+      const set = await run(['design', 'set', file], { config: dir });
+      assert.equal(set.code, 0, set.stderr);
+      assert.deepEqual(JSON.parse(tubd.seen.find((x) => x.path === '/v1/design' && x.method === 'PUT').body.toString()), body);
+      assert.match(set.stdout, /The owner chose this look/);
+      const css = await run(['design', '--css'], { config: dir });
+      assert.equal(css.code, 0, css.stderr);
+      assert.equal(css.stdout, ':root {\n  --ds-accent: #2c5fd4;\n}\n', 'only the CSS, ready to redirect into a file');
+      const json = await run(['design', '--json'], { config: dir });
+      assert.equal(JSON.parse(json.stdout).set, true);
+      writeFileSync(file, json.stdout);
+      const again = await run(['design', 'set', file], { config: dir });
+      assert.equal(again.code, 0, again.stderr);
+      assert.deepEqual(JSON.parse(tubd.seen.filter((x) => x.path === '/v1/design' && x.method === 'PUT').at(-1).body.toString()), JSON.parse(json.stdout).design, 'design --json goes back in as it is');
+      const cleared = await run(['design', 'clear'], { config: dir });
+      assert.equal(cleared.code, 0, cleared.stderr);
+      assert.match(cleared.stdout, /None set/);
+      const help = (await run(['help', 'design'], { config: dir })).stdout;
+      assert.match(help, /"accentText": "#ffffff"/);
+      assert.match(help, /says what they like/);
+    } finally {
+      cleanup();
+      await tubd.close();
+    }
+  });
+});
+
+describe('keys', () => {
+  test('keeps a key from stdin, never from the command line, lists names only, and forgets it', async () => {
+    const tubd = await fakeTubd();
+    const { dir, cleanup } = tempConfig();
+    try {
+      assert.equal((await run(['login', tubd.url, '--connect', 'tubc_good'], { config: dir })).code, 0);
+      const none = await run(['keys'], { config: dir });
+      assert.equal(none.code, 0, none.stderr);
+      assert.match(none.stdout, /^No shared keys yet\./);
+      assert.match(none.stdout, /STRIPE_KEY  Stripe secret key  \(shop\)/);
+
+      const set = await run(['keys', 'set', 'OPENAI_API_KEY', '--about', 'OpenAI'], { config: dir, input: 'sk-secret-value\n' });
+      assert.equal(set.code, 0, set.stderr);
+      assert.deepEqual(JSON.parse(tubd.seen.findLast((s) => s.path === '/v1/keys/OPENAI_API_KEY').body.toString()), { value: 'sk-secret-value', about: 'OpenAI' });
+      assert.match(set.stdout, /^Kept OPENAI_API_KEY\.\nNow in notes \(restarted\)\.\nNot in busy: busy deploying/);
+      assert.ok(!set.stdout.includes('sk-secret-value'));
+
+      const list = await run(['keys'], { config: dir });
+      assert.match(list.stdout, /OPENAI_API_KEY  OpenAI  \(15 characters, in notes\)/);
+      assert.ok(!list.stdout.includes('sk-secret-value'));
+
+      assert.equal((await run(['keys', 'set', 'OPENAI_API_KEY=sk-x'], { config: dir, input: '' })).code, 2, 'no value as an argument');
+      assert.equal((await run(['keys', 'set', 'EMPTY'], { config: dir, input: '' })).code, 2, 'no empty value');
+
+      const rm = await run(['keys', 'rm', 'OPENAI_API_KEY'], { config: dir });
+      assert.equal(rm.code, 0, rm.stderr);
+      assert.match(rm.stdout, /^Forgot OPENAI_API_KEY\. notes still has it in \.env\./);
+      assert.notEqual((await run(['keys', 'rm', 'OPENAI_API_KEY'], { config: dir })).code, 0);
+    } finally {
+      cleanup();
+      await tubd.close();
+    }
+  });
+});
+
+describe('browse', () => {
+  test('lists what to fix on each page, exits 1 while there is something, and saves screenshots', async () => {
+    const tubd = await fakeTubd();
+    const { dir, cleanup } = tempConfig();
+    try {
+      assert.equal((await run(['login', tubd.url, '--connect', 'tubc_good'], { config: dir })).code, 0);
+      const r = await run(['browse', 'notes'], { config: dir });
+      assert.equal(r.code, 1, 'something to fix');
+      assert.match(r.stdout, /^2 pages of notes at https:\/\/notes\.example\.com, signed out \(2\.4 s\), at 390 and 1280 px:/);
+      assert.match(r.stdout, /\n\/  200  0\.8 s  fine\n/);
+      assert.match(r.stdout, /\n\/settings  200  0\.8 s\n  - scrolls sideways at 390 px, by 120 px \(table\.list\)\n/);
+      assert.match(r.stdout, /1 thing to fix\.$/m);
+      assert.deepEqual(JSON.parse(tubd.seen.findLast((s) => s.path === '/v1/tubs/notes/browse').body.toString()), {});
+
+      const shots = path.join(dir, 'shots');
+      const one = await run(['browse', 'notes', '/', '--signed-in', '--fresh', '--start', '/login', '--pages', '3', '--shots', shots], { config: dir });
+      assert.equal(one.code, 0, one.stderr);
+      assert.deepEqual(JSON.parse(tubd.seen.findLast((s) => s.path === '/v1/tubs/notes/browse').body.toString()), { paths: ['/'], pages: 3, signedIn: true, fresh: true, start: '/login', shots: true });
+      assert.match(one.stdout, /signed in as test-1@test-users\.shebang\.invalid/);
+      assert.match(one.stdout, /Nothing to fix\.$/m);
+      assert.equal(readFileSync(path.join(shots, 'home-390.jpg')).toString('hex'), 'ffd8ffd9');
+      assert.ok(existsSync(path.join(shots, 'home-1280.jpg')));
+
+      const j = await run(['browse', 'notes', '--json', '--shots', shots], { config: dir });
+      assert.equal(j.code, 1);
+      assert.equal(JSON.parse(j.stdout).pages[0].phone.shot, path.join(shots, 'home-390.jpg'), 'the JSON names the saved file, not the base64');
+      assert.equal((await run(['browse', 'notes', '--pages', 'lots'], { config: dir })).code, 2);
+    } finally {
+      cleanup();
+      await tubd.close();
+    }
+  });
+});
+
 describe('login', () => {
+  test('test-login prints a sign-in link for a test user and how to open it', async () => {
+    const tubd = await fakeTubd();
+    const { dir, cleanup } = tempConfig();
+    try {
+      assert.equal((await run(['login', tubd.url, '--connect', 'tubc_good'], { config: dir })).code, 0);
+      const r = await run(['test-login', 'notes', '--start', '/login', '--fresh'], { config: dir });
+      assert.equal(r.code, 0, r.stderr);
+      assert.deepEqual(JSON.parse(tubd.seen.find((s) => s.path === '/v1/tubs/notes/test-login').body.toString()), { start: '/login', fresh: true });
+      assert.match(r.stdout, /^https:\/\/auth\.shebang\.pro\/oauth\/test-login\?ticket=t\n/);
+      assert.match(r.stdout, /test-1@test-users\.shebang\.invalid/);
+      assert.match(r.stdout, /starts at https:\/\/notes\.example\.com\/login/);
+    } finally {
+      cleanup();
+      await tubd.close();
+    }
+  });
+
+  test('with the connect code: signed in at once, no approval, the key never printed; a wrong code says so', async () => {
+    const tubd = await fakeTubd();
+    const { dir, cleanup } = tempConfig();
+    try {
+      const r = await run(['login', tubd.url, '--connect', 'tubc_good', '--name', 'claude@laptop'], { config: dir });
+      assert.equal(r.code, 0, r.stderr);
+      assert.equal(tubd.seen.filter((s) => s.path === '/v1/agent-login/device').length, 0, 'no device flow');
+      assert.deepEqual(JSON.parse(tubd.seen.find((s) => s.path === '/v1/agent-login/code').body.toString()), { code: 'tubc_good', name: 'claude@laptop' });
+      assert.ok(r.stdout.includes(`Logged in to Fake tubs (${tubd.url}) as claude@laptop.`));
+      assert.ok(!r.stdout.includes(KEY) && !r.stderr.includes(KEY));
+      assert.equal(readCreds(dir).instances[tubd.url].key, KEY);
+      const rules = await run(['rules'], { config: dir });
+      assert.equal(rules.code, 0, rules.stderr);
+      assert.equal(rules.stdout.trim(), '- Never spend money or sign me up for anything.\n- Use Postgres.');
+
+      const bad = await run(['login', tubd.url, '--connect', 'tubc_old'], { config: tempConfig().dir });
+      assert.equal(bad.code, 1);
+      assert.match(bad.stderr, /Login with the connect code failed: that connect code is not this instance's/);
+    } finally {
+      cleanup();
+      await tubd.close();
+    }
+  });
+
   test('pending, then slow_down, then approved: saves the key 0600 in a 0700 folder and never prints it', { timeout: 30_000 }, async () => {
     const tubd = await fakeTubd({
       tokenReplies: [
@@ -314,6 +469,39 @@ describe('with a saved key', () => {
     assert.match(missing.stderr, /NOT_SET_ANYWHERE/);
   });
 
+  test('import sends an export zip as it is to a new tub, named after the file', async () => {
+    const zipFile = path.join(cfg.dir, 'missing.tub.zip');
+    writeFileSync(zipFile, Buffer.from('PK\u0003\u0004export-bytes'));
+    const r = await run(['import', zipFile, '--passphrase-env', 'TUB_PHRASE'], { config: cfg.dir, env: { TUB_PHRASE: 'p4ss' } });
+    assert.equal(r.code, 0, r.stderr);
+    const s = tubd.seen.at(-1);
+    assert.deepEqual([s.method, s.path, s.headers['content-type'], s.headers['x-tub-passphrase']], ['PUT', '/v1/tubs/missing', 'application/zip', 'p4ss']);
+    assert.deepEqual(s.body, readFileSync(zipFile), 'the zip as it is: data, dumps and .env included');
+    assert.match(r.stderr, /Importing .* as missing, with its data/);
+
+    const taken = path.join(cfg.dir, 'notes.tub.zip');
+    writeFileSync(taken, Buffer.from('PK\u0003\u0004x'));
+    const exists = await run(['import', taken], { config: cfg.dir });
+    assert.equal(exists.code, 2);
+    assert.match(exists.stderr, /notes already exists here: import makes a new tub/);
+    const notZip = path.join(cfg.dir, 'plain.zip');
+    writeFileSync(notZip, 'hello');
+    assert.match((await run(['import', notZip, '--name', 'missing'], { config: cfg.dir })).stderr, /is not a zip file/);
+  });
+
+  test('deploy says data/ and restore/ stay behind when the tub is new', async () => {
+    const dir = path.join(cfg.dir, 'withdata');
+    for (const [rel, text] of Object.entries({ 'tub.yaml': 'name: missing\n', 'compose.yaml': 'services: {}\n', 'restore/app.dump': 'dump' })) {
+      mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+      writeFileSync(path.join(dir, rel), text);
+    }
+    const r = await run(['deploy', dir], { config: cfg.dir });
+    assert.equal(r.code, 0, r.stderr);
+    assert.match(r.stderr, /restore\/ stays here: deploy carries code only, so missing starts with no data\. .*import the zip/);
+    const existing = await run(['deploy', dir, '--name', 'notes'], { config: cfg.dir });
+    assert.doesNotMatch(existing.stderr, /stays here/, 'an existing tub keeps its own data: nothing to say');
+  });
+
   test('deploy zips the folder, leaves out what it should, and names the tub from tub.yaml', async () => {
     const tub = path.join(cfg.dir, 'mytub');
     const files = {
@@ -523,6 +711,43 @@ test('SHEBANG_TUBS_URL and SHEBANG_TUBS_KEY together work without the file', asy
     assert.equal(st.code, 0, st.stderr);
     assert.match(st.stdout, /from SHEBANG_TUBS_KEY/);
     assert.ok(!st.stdout.includes(KEY));
+  } finally {
+    cleanup();
+    await tubd.close();
+  }
+});
+
+test('projects: every project, or one by name', async () => {
+  const tubd = await fakeTubd();
+  const { dir, cleanup } = tempConfig();
+  try {
+    const env = { SHEBANG_TUBS_URL: tubd.url, SHEBANG_TUBS_KEY: KEY };
+    await run(['projects'], { config: dir, env });
+    assert.equal(tubd.seen.at(-1)?.path, '/v1/projects');
+    await run(['projects', 'notes'], { config: dir, env });
+    assert.equal(tubd.seen.at(-1)?.path, '/v1/projects/notes');
+    assert.equal(tubd.seen.at(-1)?.method, 'GET');
+  } finally {
+    cleanup();
+    await tubd.close();
+  }
+});
+
+test('shares: the list, and delete only with the project repeated', async () => {
+  const tubd = await fakeTubd();
+  const { dir, cleanup } = tempConfig();
+  try {
+    const env = { SHEBANG_TUBS_URL: tubd.url, SHEBANG_TUBS_KEY: KEY };
+    await run(['shares'], { config: dir, env });
+    assert.equal(tubd.seen.at(-1)?.path, '/v1/shares');
+    const before = tubd.seen.length;
+    const refused = await run(['shares', 'delete', 'notes'], { config: dir, env });
+    assert.notEqual(refused.code, 0);
+    assert.equal(tubd.seen.length, before, 'nothing is sent without --confirm');
+    await run(['shares', 'delete', 'notes', '--confirm', 'notes'], { config: dir, env });
+    assert.equal(tubd.seen.at(-1)?.method, 'DELETE');
+    assert.equal(tubd.seen.at(-1)?.path, '/v1/shares/notes');
+    assert.deepEqual(Object.fromEntries(tubd.seen.at(-1).query), { confirm: 'notes' });
   } finally {
     cleanup();
     await tubd.close();

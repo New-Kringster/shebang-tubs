@@ -28,6 +28,7 @@ import { TubError } from './errors.ts';
 import { run } from './run.ts';
 import { applyCaddy, applyNpm, applyTraefik, CADDY_IMAGE, checkProxy, edgeCaddyConfig, FRONT_PORT, proxyTag, publicConfig, snippet, type Fetch, type ProxyConfig, type ProxyInput, type ProxyRoute } from './proxies.ts';
 import type { RelayApi } from './shebang-services.ts';
+import { connectNetwork } from './docker-net.ts';
 
 export const CLOUDFLARED_IMAGE = 'cloudflare/cloudflared:2026.11.0';
 /** tubs.dev's connector since shebang services 0.2.0: frpc, logged in to frps on shebang-sg1. */
@@ -193,6 +194,8 @@ export interface EdgeOptions {
   hostAddress?: string;
   /** The host port tubd's own API is published on, for /_shebang/ through a proxy that reaches the host. */
   dashboardHostPort?: number;
+  /** A small subnet for the edge network when tubd makes it (src/subnets.ts); absent, Docker picks one. */
+  subnet?: () => Promise<string>;
   /** Caddy's image, for direct addresses. */
   caddyImage?: string;
   /** For the owner's proxies' APIs. */
@@ -232,6 +235,7 @@ export class Edge {
   private proxyApplied = new Map<string, string>();
   private readonly hostAddress: string;
   private readonly dashboardHostPort?: number;
+  private readonly subnet?: () => Promise<string>;
   private readonly caddyImage: string;
   private readonly caddyDir: string;
   private readonly traefikDir: string;
@@ -260,6 +264,7 @@ export class Edge {
     this.front = opts.front ?? (() => false);
     this.hostAddress = opts.hostAddress ?? 'localhost';
     this.dashboardHostPort = opts.dashboardHostPort;
+    this.subnet = opts.subnet;
     this.caddyImage = opts.caddyImage ?? CADDY_IMAGE;
     this.caddyDir = path.join(stateDir, 'caddy');
     this.traefikDir = path.join(stateDir, 'traefik');
@@ -622,7 +627,8 @@ export class Edge {
     try {
       await this.docker(['network', 'inspect', this.network]);
     } catch {
-      await this.docker(['network', 'create', '--label', `tubd.instance=${this.id}`, this.network]);
+      const subnet = await this.subnet?.().catch(() => undefined);
+      await this.docker(['network', 'create', '--label', `tubd.instance=${this.id}`, ...(subnet ? ['--subnet', subnet] : []), this.network]);
     }
   }
 
@@ -816,7 +822,7 @@ export class Edge {
     await this.ensureNetwork();
     const on = await this.docker(['inspect', '-f', '{{json .NetworkSettings.Networks}}', this.dashboard!.container]).catch(() => '{}');
     if (!(this.network in (JSON.parse(on || '{}') as object))) {
-      await this.docker(['network', 'connect', '--alias', DASHBOARD_ALIAS, this.network, this.dashboard!.container]);
+      await connectNetwork(this.docker, this.network, this.dashboard!.container, { alias: DASHBOARD_ALIAS });
     }
     await this.addRecord(DASHBOARD_TUB, host);
   }
@@ -831,7 +837,7 @@ export class Edge {
     await this.ensureNetwork();
     const on = await this.docker(['inspect', '-f', '{{json .NetworkSettings.Networks}}', this.dashboard.container]).catch(() => '{}');
     if (!(this.network in (JSON.parse(on || '{}') as object))) {
-      await this.docker(['network', 'connect', '--alias', DASHBOARD_ALIAS, this.network, this.dashboard.container]);
+      await connectNetwork(this.docker, this.network, this.dashboard.container, { alias: DASHBOARD_ALIAS });
     }
     return `http://${DASHBOARD_ALIAS}:${this.dashboard.port}`;
   }
@@ -1097,7 +1103,7 @@ export class Edge {
     const on = await this.docker(['inspect', '-f', '{{json .NetworkSettings.Networks}}', container]).catch(() => {
       throw new TubError(400, `there is no container named ${container} on this machine`);
     });
-    if (!(this.network in (JSON.parse(on || '{}') as object))) await this.docker(['network', 'connect', this.network, container]);
+    if (!(this.network in (JSON.parse(on || '{}') as object))) await connectNetwork(this.docker, this.network, container);
   }
 
   private get caddyName(): string {

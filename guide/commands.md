@@ -28,10 +28,34 @@ dashboard or on their phone:
 shebang-tubs request terminal --why "to read why the worker crashes"
 ```
 
+## Where you work
+
+The command line tool is all you need, wherever you run:
+
+- **On the instance's machine**: deploy the folder where it is.
+- **Over SSH to it, or anywhere else**: the same commands; the tool carries
+  your key, so nothing else on the machine needs to know it.
+- **No access to the machine at all**: build and try the app on your own
+  machine, then `deploy` uploads the folder and tubd builds it there. A site
+  runs locally with `dev <folder>` (topic `sites`); a compose app with
+  `docker compose up` if you have Docker.
+
 ## Deploy
 
-- `deploy <folder> --wait`: a new name imports the tub; an existing one gets
-  the new code and keeps its data, secrets and port. `--wait` returns once
+- `new <starter> <folder> [--name n]`: writes a starter into a new folder as
+  the tub `<folder>` (or `--name`): `page` (one-page site), `form` (a site
+  whose function keeps form entries in KV), `app` (a web app with Postgres,
+  export and restore wired). Each one's README says what to change. `new`
+  alone describes them.
+- `design [--css]`: the owner's design system, if they set one (topic `ui`);
+  `--css` prints it as CSS variables to copy into the tub. `design set
+  <file.json>` when the owner asks for one, and to change it whenever they
+  say what they like or don't about how their apps look; `design clear`
+  when they ask (`help design` shows the file).
+- `deploy <folder> --wait`: a new name makes a new tub; an existing one gets
+  the new code and keeps its data, secrets and port. It carries code only
+  (`data/`, `restore/` and `.env` stay behind); `import <zip>` makes a tub
+  from an export with its data (topic `data`). `--wait` returns once
   the tub is up or has failed, and exits 1 with the reason and the failing
   service's last lines. Use it every time, rather than guessing from `get`.
   Each deploy keeps the images it built for the last five versions, so
@@ -73,6 +97,15 @@ shebang-tubs request terminal --why "to read why the worker crashes"
   own output. `do tub.deploys name=<tub>` lists them; `do tub.deploy.log
   name=<tub> id=latest` shows one. A deploy's result names its log (deploy).
   A build that fails changes nothing: the old version keeps running.
+- `test-login <tub> [--start /path] [--fresh]` signs a browser in as a test user
+  (shebang account sign-in; topic `accounts`).
+- `browse <tub> [/path ...] [--signed-in] [--shots dir]` opens the tub's pages
+  in a headless browser on the instance, at 390 and 1280 px, and lists what to
+  fix on each: console errors, failed requests, sideways scrolling, tap
+  targets under 40 px, low contrast, images without alt, unlabelled fields.
+  Without paths it follows the start page's links (never sign-out or delete
+  ones). `--signed-in` signs in as a test user first; `--shots` saves
+  screenshots to look at. It exits 1 while there is something to fix.
 - `exec <tub> <service> -- <command>` runs one command in a running service
   and returns its output and exit code (the terminal group, if the owner narrowed you).
 
@@ -139,6 +172,15 @@ shebang-tubs request terminal --why "to read why the worker crashes"
   the secrets switch, if the owner narrowed you); `env <tub> KEY=value --unset OLD
   --apply` changes them and recreates the services that read them. Keys
   tubd writes itself are marked managed: a deploy may write them again.
+- `keys`: keys the owner gives once for every tub (an OpenAI or Stripe key,
+  a mail password), listed by name, never by value, with the tubs that use
+  each and the keys tubs need that nobody has given yet. A tub gets one in
+  its .env when its tub.yaml `needs` names it and it has no value of its
+  own. Ask the owner for a third-party key once: they add it in Settings ›
+  Shared keys, or you keep the one they give you with `printf %s "$VALUE" |
+  {{cli}} keys set NAME --about "what it is"` (piped or typed, never an
+  argument), rather than in one tub's .env. Replacing a key replaces it in
+  every tub that had it; `keys rm NAME` forgets it (tubs keep their copy).
 - `files <tub> [path]`, `cat <tub> <path>`, `put-file <tub> <path> <local
   file>` for config files. Stop and start the tub to apply them. A deploy
   replaces everything but `data/`, `restore/` and `.env`, so lasting changes
@@ -175,7 +217,7 @@ showing only the ones your access allows. Over HTTP it is {{url}}/mcp
 with your key as `Authorization: Bearer`; over stdio:
 
 ```
-claude mcp add tubs -- npx -y shebang-tubs@latest mcp
+claude mcp add tubs -- {{cli}} mcp
 ```
 
 A tool that returns a file (an export, a snapshot) gives a one-time

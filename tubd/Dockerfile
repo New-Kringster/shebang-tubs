@@ -9,6 +9,28 @@ RUN set -e; for t in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/a
       CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w" -o /out/shebang-mesh-$os-$arch$ext .; \
     done
 
+# The shebang-tubs command line tool with its guide and starters, packed as npm would publish it; tubd serves it at
+# /cli/<version>.tgz so agents run the copy that matches this instance (src/cli-package.ts).
+FROM node:22-alpine AS clipack
+WORKDIR /src
+COPY --from=cli . ./cli
+COPY --from=guide . ./guide
+COPY --from=starters . ./starters
+RUN mkdir -p /out && cd cli && rm -rf node_modules test && npm pack --pack-destination /out && ls /out
+
+# workerd (Cloudflare Workers' runtime, Apache-2.0) and esbuild (MIT) for sites (src/sites.ts).
+# workerd needs glibc, so it doesn't run here: tubd builds shebang-tubs/sites from these on a small Debian when a site needs it.
+# Keep the versions in step with WORKERD_VERSION and ESBUILD_VERSION in src/sites.ts.
+FROM node:22-alpine AS sitesbin
+WORKDIR /src
+RUN set -e; npm i --silent --no-save workerd@1.20261209.1 esbuild@0.28.2; mkdir -p /out; \
+  cp node_modules/@cloudflare/workerd-linux-*/bin/workerd /out/workerd; \
+  cp node_modules/@esbuild/linux-*/bin/esbuild /out/esbuild; \
+  if [ -f node_modules/workerd/LICENSE ]; then cp node_modules/workerd/LICENSE /out/LICENSE-workerd; \
+  else echo 'workerd: Apache-2.0, https://github.com/cloudflare/workerd/blob/main/LICENSE' > /out/LICENSE-workerd; fi; \
+  cp node_modules/esbuild/LICENSE.md /out/LICENSE-esbuild; \
+  /out/esbuild --version
+
 FROM node:22-alpine
 # docker CLI + compose + buildx to drive the host's Docker; 7-Zip for tub zips and snapshots; git for history and GitHub.
 RUN apk add --no-cache docker-cli docker-cli-compose docker-cli-buildx 7zip git
@@ -38,6 +60,8 @@ COPY templates ./templates
 RUN printf '#!/bin/sh\nexec node /opt/tubd/src/recover.ts "$@"\n' > /usr/local/bin/recover && chmod +x /usr/local/bin/recover
 COPY web ./web
 COPY --from=guide . ./guide
+COPY --from=clipack /out ./cli
+COPY --from=sitesbin /out /opt/sites
 # The mesh hub (the repository's mesh/), beside tubd as in the repository: tubd imports ../../mesh/src.
 COPY --from=mesh package.json agent.Dockerfile /opt/mesh/
 COPY --from=mesh src /opt/mesh/src

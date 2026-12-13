@@ -208,7 +208,7 @@ public API at `services.shebang.pro` and Braven's own dashboard at
 
 ```yaml
 # tub.yaml
-shebang: [mqtt, turn]   # or one of them
+shebang: [mqtt, turn, email]   # or some of them
 ```
 
 - **Connecting.** Once, in Settings, the owner chooses Connect shebang
@@ -220,7 +220,11 @@ shebang: [mqtt, turn]   # or one of them
   the account, and tubd writes `SHEBANG_SERVICES_URL`, `SHEBANG_APP_ID`,
   `SHEBANG_APP_KEY`, and for MQTT `MQTT_URL` (mqtts://mqtt.shebang.pro:8883),
   `MQTT_WS_URL` (wss://mqtt.shebang.pro), `MQTT_USERNAME`, `MQTT_PASSWORD`,
-  `MQTT_TOPIC_PREFIX`, for TURN `SHEBANG_TURN_URL`, into its `.env`. Secrets
+  `MQTT_TOPIC_PREFIX`, for TURN `SHEBANG_TURN_URL`, for email
+  `SHEBANG_EMAIL_URL` (0.48.1: the app POSTs mail there with its key and it
+  goes out from shebang's address as "<name> via shebang", 100 recipients a
+  day on the free tier; it answers 501 until shebang turns email on), into
+  its `.env`. Secrets
   are only sent when the app is made; a redeploy whose `.env` lost them
   rotates them. Deleting the tub (or dropping `shebang:`) deletes the app.
 - **The app makes its own credentials** with its key: more MQTT logins
@@ -651,6 +655,276 @@ config file. Rules:
   `deployment.yaml`, nothing quiesced, and a run guide that starts with the
   tub's `init` command.
 
+
+### Sites: a page, its files, a few functions (0.43)
+
+Braven, 2026-12-11: "a simple cdn and functions bundled with tubs for those
+really extra simple deployments where it's just 1 html page". A site is a
+Workers project (`wrangler.json`: `assets.directory`, optional `main` and
+`kv_namespaces`) that the `site` build pack runs with workerd, Cloudflare
+Workers' open-source runtime (src/sites.ts). Auto picks it for a folder with
+a wrangler.json, after a Dockerfile and before Railpack; a site may bring
+its own tub.yaml.
+
+- **No build.** The compose service is `shebang-tubs/sites:<workerd
+  version>`: workerd and esbuild (carried in tubd's image at /opt/sites,
+  as workerd needs glibc) on distroless Debian, built by tubd the first
+  time a site needs it, before a deploy changes anything and before any
+  start (TubCompose's beforeUp), so a pruned image comes back.
+- **Hardened**: read-only root, all capabilities dropped, no new
+  privileges, the folder mounted at /site. workerd itself refuses
+  connections to private addresses.
+- **Never served**: with `assets.directory` "." the folder holds `.env`,
+  `data/` and tubd's files, and workerd would serve them (tested: `/.env`
+  answered 200). The pack, and every deploy of a site, merges them into
+  `.assetsignore`, which workerd honours; `data/`, `restore/` and `images/`
+  as the assets folder are refused.
+- **State**: KV in `data/workerd/` (out of history, in snapshots and
+  export); a site with KV is stopped for a snapshot (`export.quiesce`),
+  as KV is SQLite. Secrets come from `.env`.
+- **Why a container per site with functions**: in one workerd process a
+  function busy for 8 s held another site for 7.5 s (open-source workerd
+  has no CPU limits), and any change restarts the process. Measured cost:
+  12 MiB per site container.
+
+### Files-only sites share one workerd (0.44)
+
+Braven, 2026-12-11: "it won't be really efficient to have one process for
+each file". A site with no `main` (src/shared-sites.ts) runs in one workerd
+for the whole instance, with a port per site: the tub's own host port.
+
+- **Two containers, one configuration.** `tubd-<id>-sites` runs on the
+  host's network and listens on the host ports itself; `tubd-<id>-sites-edge`
+  runs on the edge network, where tunnels and Caddy reach a site at
+  `http://tubd-<id>-sites-edge:<port>` (the route's `service`), only while
+  an edge network exists. Proxies that reach tubs through host ports find the
+  site where they always did. Both run `workerd serve --watch` on
+  `.tubd/sites/config.capnp`: adding, removing, stopping or starting a site
+  rewrites it and workerd reloads in place.
+- **Why not one container with published ports**: Docker can't add a port
+  to a running container, so each change meant a new container, and
+  docker-proxy's setup and teardown grow with the ports: 1.8 s offline for
+  every shared site at 23 ports, about 4 s at 60. With `--watch` a new site
+  cost the others one failed request in 335 (a 22 ms reload).
+- **The container never sees a tub folder.** A deploy copies the site's
+  files into `.tubd/sites/www/<tub>/` (hard links when the file is readable
+  by anyone, a 0644 copy otherwise, as workerd runs without
+  CAP_DAC_OVERRIDE), less `.assetsignore`, NEVER_SERVED for `"."`, symbolic
+  links and special files, then swaps the folder in with two renames. The
+  files service is rooted at `www/`, so a new version answers without a
+  reload. Secrets and data are not even mounted.
+- **One worker of tubd's** serves every site the way Cloudflare's assets do
+  (auto-trailing-slash, `not_found_handling`, types, a size-and-mtime ETag,
+  ranges). Each port injects `x-tubs-site`, which workerd sets over a
+  client's own. It refuses encoded slashes, backslashes and dot segments but
+  `.well-known`, and never sends a folder listing on.
+- **Hidden behind compose.** `SiteCompose` (a TubCompose) is what the store
+  gets for a tub whose compose.yaml the site pack wrote: `up` publishes a
+  files-only version (and downs a container of its own from before) or
+  runs the container for one with functions; `ps`, `stop`, `start`, pause,
+  logs and `down` answer from the shared registry (`.tubd/sites/sites.json`).
+  Files-only sites stay off the mesh: the automatic join skips them and a
+  join by hand is refused, as a sidecar needs a container of its own and
+  their address already reaches everything they have. (testtub, mesh on,
+  first put one in its own container with a sidecar: two containers for a
+  page.)
+- **Measured**: 22 sites in 16 MiB for the process; a site added in under a
+  second.
+
+### Sites on the agent's machine: `shebang-tubs dev` (CLI 0.34)
+
+For an agent with no access to the instance's machine (Braven's third way of
+working: the CLI carries the dev tools, build locally, ship). `dev <folder>`
+(cli/src/site.js) runs a site as tubs would: npm fetches workerd and esbuild
+at tubd's versions (`npm exec --package=...`, cached, no global install),
+then a site with functions runs in wrangler mode with `--watch`, its `.env`
+and KV in `data/workerd/`, and a files-only site runs on tubs' own shared
+worker from a temporary copy of its files, re-copied on every change. It
+checks wrangler.json as a deploy does. The worker, ignore rules, versions and
+never-served list are copies of tubd's; a CLI test imports tubd's modules
+from the repository and fails if they drift.
+
+### Small tub networks (0.45)
+
+Docker's default pools hold 31 networks (15 /16s and 16 /20s), and Compose
+gives every project one: Braven's machine, with a dozen tubs beside other
+Compose projects, ran out ("all predefined address pools have been fully
+subnetted"). tubd now gives each of a tub's own networks a /26 (62
+addresses) from a range of its own, in the override it writes anyway
+(src/subnets.ts): `TUBD_SUBNETS`, or the first of a few 10.x /16s that no
+host route (read from /proc/net/route in an alpine container on the host
+network) and no larger Docker network overlaps, kept in
+`.tubd/subnets.json`. A /16 holds 1024. Each block is checked against every
+Docker network on the host, so two instances on one machine share a range;
+the block is kept in the tub's record, and one another network took is
+replaced. On start tubd moves tubs Docker sized, one at a time: Compose
+recreates the network (a few seconds) for a running tub; a stopped one moves
+when it starts; a paused one is left. tubd's own new edge and mesh-head
+networks get blocks too (existing ones stay). Instance info shows the
+networks left, the `networks.low` alert fires under a tenth (or 10), and
+Docker's own network errors are explained. Rejected: changing Docker's
+`default-address-pools` (host-wide, restarts Docker, other projects) and one
+shared network for all tubs (tubs would reach each other's databases).
+
+### Moving a tub: `shebang-tubs import` (CLI 0.36)
+
+`deploy` carries code only, so a redeploy can't overwrite live data; an
+export zip carried data the CLI could not send back. `import <zip>` sends
+it as it is to `PUT /v1/tubs/<name>` (the dashboard's import) for a new
+name only, and `deploy` of a new tub notes that `data/` and `restore/` stay
+behind.
+
+### The owner's design system (0.46)
+
+Braven, 2026-12-11: "A design system is an option in Settings the owner
+sets up with their agent when they want; never part of onboarding." It is
+modelled on the house rules: kept in `instance.json` (src/design.ts reads and
+checks it), `design.get` for every agent, `design.set` and `design.clear` in
+the `settings` group, which the default grant has, so the owner can ask their
+agent to set it up. What it holds is small on purpose: light, dark or both,
+seven colours per scheme (page, surface, text, muted, accent, text on the
+accent, danger), heading, body and code fonts with an optional https font
+stylesheet, a corner radius and the owner's own words. The guide's `ui` topic
+carries it in place of `{{design}}` (or says there is none), and
+`shebang-tubs design --css` prints it as `--ds-*` CSS variables for the tub
+to copy: a tub keeps its own files, so a tub moved to another instance or
+exported still looks the same, and changing the system changes tubs only as
+agents rebuild them. Settings > Design system offers a prompt for the owner's
+agent or an editor with a live preview in the system's own colours (the
+dashboard loads no outside fonts, so a font shows when the device has it).
+Rejected: serving a shared stylesheet from the instance (ties every tub to
+it, and a change would restyle live apps unseen), and a full token scale
+(spacing, type sizes, shadows), which agents handle well from the topic's
+rules once the colours, type and corners are fixed.
+
+Braven, 2026-12-12, on agents setting it without asking first: "yes,
+including altering the current design based on what the user likes" (0.46.2,
+CLI 0.37.1). The guide, `help design` and the action's description tell an
+agent to change the system whenever the owner says what they like or don't
+about how their apps look, put their words in the notes, and tell them what
+changed, rather than show a proposal and wait. `design set` takes the output
+of `design --json` as it is, so a change is read, edit, set.
+
+### Browser checks: `shebang-tubs browse` (0.47, CLI 0.38)
+
+An agent building a tub could curl its pages but not see them: console
+errors, a fetch that 404s, a table that makes the phone layout scroll
+sideways, a pale label. `tub.browse` (`browse <tub> [/path ...]`) runs a
+headless Chrome (`chromedp/headless-shell`, pinned, about 600 MB, pulled on
+the first check) in a container on one of the tub's own networks, drives it
+over the DevTools protocol with Node's WebSocket (no library; src/check.ts),
+and opens each page at 390 px, then 1280 px. It opens the tub's https
+address when it has one, as a visitor would, else its main public service
+on that network. Without paths it follows the start page's same-site links
+up to 8 pages (20 at most), never ones that look like sign-out or delete.
+`signedIn` first follows a test sign-in link (tub.test-login), so the
+browser carries the session to every page; a page that ends up on another
+host says the session didn't hold. Each page reports its status, console
+errors and uncaught exceptions, failed requests, sideways scrolling (with
+the element that pokes out furthest, not counting ones inside a box that
+scrolls), and what the guide's `ui` topic asks for that a script can see:
+tap targets under 40 px at 390 px (links in running text excepted), text
+under 4.5:1 (3:1 when large) against a solid background, images without
+alt, fields without a label, buttons and links without a name, and a
+missing title, lang or viewport. `shots` adds a JPEG of the first screen
+at each width; the CLI saves them with `--shots dir` so the agent can look.
+One check runs at a time, for at most 180 s, and the browser container goes
+when it ends (tubd removes any left over when it starts). The CLI exits 1
+while there is something to fix, so it can gate a deploy. It is in the
+`apps` group, like test-login: it starts a browser and can make a test user.
+Rejected: a browser in the CLI (agents without one, or in a sandbox, could
+not use it, and the guide's three ways of working include no-SSH agents);
+Chrome in the tubd image (600 MB for every instance whether used or not);
+a browser library such as Playwright in tubd (the protocol calls needed are
+few, and tubd keeps two dependencies); browserless (2.6 GB). Named `browse`
+because `check <tub>` already asks GitHub for a new commit.
+
+### Shared keys (0.48, CLI 0.39)
+
+Third-party keys (OpenAI, Stripe, a mail password) used to go into one tub's
+.env at a time: the owner pasted the same key for each app, and a rotated key
+meant finding every copy. Now the owner gives a key once, in Settings ›
+Shared keys or through an agent (`keys set NAME`, the value piped in or typed
+at a hidden prompt, never an argument, so it stays out of shell history and
+process lists). It is kept in `.tubd/keys.json` (mode 600).
+
+- **Asking is tub.yaml `needs`**, which already existed: a tub that needs
+  `OPENAI_API_KEY` and has no value of its own gets the shared one written
+  into its .env at deploy, and at once when the key is first kept. A tub's own
+  value wins and is never overwritten.
+- **Replacing reaches every copy**: tubs whose .env holds the old value get
+  the new one and their running services are recreated. Whether a tub uses a
+  shared key is read from its .env (the value equals the shared one), so
+  there is no second record to drift; the env view marks those keys
+  `shared`.
+- **Values go one way.** No action returns them, to the owner or an agent:
+  `keys.list` shows names, what each is for, lengths and the tubs using them,
+  plus `wanted`, the keys tubs need that nobody has given, so an agent knows
+  what to ask the owner for once. A tub's own .env still shows values to
+  whoever may read secrets, as before.
+- **Forgetting** removes the key from the instance only; tubs keep their copy
+  (`keptBy` names them), so an app never loses a working key by surprise.
+- **Exports stay complete**: the value is in the tub's .env, so a zip still
+  runs elsewhere without tubd.
+
+Rejected: injecting values at container start without writing .env (exports
+and `docker compose` outside tubd would break); a `keys:` list in tub.yaml
+separate from `needs` (two ways to ask for one thing); encrypting the file
+with a key kept beside it (no gain over mode 600 on the same disk; the
+off-site copies of snapshots are encrypted already). Coolify's team, project
+and environment levels collapse to one level, since an instance has one owner.
+
+### Starters: `shebang-tubs new` (CLI 0.35)
+
+Three folders in `starters/` that already follow the guide's checklist,
+which the package carries (prepack copies them, as it does the guide) and
+`new <starter> <folder>` copies with `{{name}}` filled in: `page` (a
+files-only site with a 404 page: the shared process), `form` (a site whose
+function saves form entries to KV and lists them behind an `ADMIN_TOKEN`
+that its `init` writes) and `app` (Postgres 18 and a small Node server, with
+`init` writing the database password and the `export`/`restore` services of
+topic `data`). A site with `init` in its tub.yaml gets no empty `.env` from
+the site pack any more (tubd 0.44.5), since tubd runs `init` only when `.env`
+is missing. A CLI test writes each one and reads it with both readSites.
+
+### One setup: the connect code and house rules (0.41)
+
+Braven, 2026-12-11: one setup when the instance is set up; after that an
+agent the owner told to build goes ahead, and "make it public" in the
+owner's request is the approval for that too.
+
+- **The connect code.** Onboarding's last step (and Settings > Connect an
+  agent) copies instructions that carry the instance's connect code
+  (`tubc_`, 24 random bytes, in `.tubd/agent-connect.json`, 0600, so the
+  dashboard can show it again). `shebang-tubs login <url> --connect <code>`
+  calls `POST /v1/agent-login/code {code, name}`, open like the device flow
+  and through a private dashboard's address too, and gets a `tubs_` key of
+  its own at once, with the default grant: no approval. `GET
+  /v1/agents/connect` shows the code and `POST /v1/agents/connect` makes a
+  new one (group `agents`); the old code stops working, keys already given
+  keep working. The device flow stays for owners who want to approve each
+  agent, and for agents without the code.
+- **House rules**, onboarding's step before Connect an agent: common rules
+  as checkboxes (online when asked without asking again; sensible defaults,
+  stopping only for money, outside accounts and the owner's content; naming;
+  testing; rebuilding its own apps; asking before deleting people's data;
+  never spending money), all checked to start, plus up to 20 of the owner's
+  own lines. Saved in the instance settings (`src/house-rules.ts`); `GET
+  /v1/rules` (any agent) and `PUT /v1/rules` (group `owner`: an agent does
+  not write the rules it works under). The guide's entry file starts with
+  them (`{{rules}}`), so every agent reads them before anything else, and
+  `shebang-tubs rules` prints them. Settings > House rules changes them.
+- **Test sign-in** (0.42). An agent checks the signed-in pages itself instead
+  of asking the owner to sign in: `shebang-tubs test-login <tub>` (`POST
+  /v1/tubs/:name/test-login`, group `apps`) uses the tub's own sherlock
+  client from its `.env` against sherlock's `/oauth/v1/test-users`, and
+  returns a five-minute link that starts at tub.yaml's `auth.login` (default
+  `/`) and ends signed in through the app's real callback. The test user
+  signs in to that app alone and expires in a day; tubd uses the newest
+  one again (so its data stays) unless `fresh`, and deletes the oldest when
+  the app has its ten. sherlock's side is in shebang-services
+  (`feat/oauth-test-users`); until it is deployed the action answers 501.
+
 ### History, snapshots and GitHub (0.22.0)
 
 **History.** Each tub has a git repository in `.tubd/history/<tub>.git`
@@ -932,7 +1206,13 @@ their own page. Decisions:
   for the edge network), and GETs the path with no redirects, a 4 s limit and
   64 KB at most. Answers are kept for the widget's `every` (5 s or more), so
   several pages asking cost one request. The endpoint needs no sign-in: only
-  tubd reaches it. Joining a tub's network means that tub's containers can
+  tubd reaches it. tubd joins at the lowest gateway priority
+  (`--gw-priority=-1`, Docker 28; src/docker-net.ts), as every join of
+  tubd's or of an owner's proxy does: a container with several networks
+  takes its default route from one of them, and a plain join could move
+  tubd's onto the tub's network, sending its own traffic out that way and
+  resetting the connections it was answering on its published port (seen
+  with `browse` in 0.47.0). An older Docker joins as before. Joining a tub's network means that tub's containers can
   reach tubd's port too; they could already through the edge network when
   public, and every route there still needs a session or a key.
 - *The owner's grid.* Twelve columns, six on a narrow screen, one on a
@@ -1279,6 +1559,23 @@ LAN access. Over plain HTTP on a LAN the cookie is not `Secure`; put the
 dashboard behind HTTPS before exposing it beyond the LAN. "Sign in with
 shebang" for the owner is built (0.7.0; see "Owner account").
 
+### The monitoring front, Advanced behind it (0.49)
+
+Phase D of the agent-companion direction (.plan/Plan.md): the dashboard is
+mostly opened to watch, so its menus keep to that by default. The sidebar
+lists Dashboard, Tubs and Alerts, then "Only you can do": Connect an agent,
+Web addresses and Sign-in for your apps, the steps an agent cannot take for
+the owner. A tub's menu lists At a glance, Logs, Deploys and any pages the
+tub made; Settings' menu lists agents, web addresses, sign-in and alerts.
+An Advanced switch at the foot of each menu shows every screen again, as
+before; it is a view on that browser (`localStorage` `tubs.advanced`), not
+an instance setting, so it never takes anything away from an agent or
+another browser. Nothing is removed: search (Ctrl K) still reaches every
+screen, links into a hidden section (At a glance's Limits button, a search
+result) open it, and the section showing is always listed. Rejected: an
+instance-wide mode in Settings (one person's preference would hide screens
+from everyone), and a separate simple app (two dashboards to keep in step).
+
 ## tubs.dev, the web step and instance names (0.24.0)
 
 Decided by Braven in chat on 2026-11-25.
@@ -1563,6 +1860,137 @@ is `POST /auth/v1/logout?scope=local`; GoTrue has no RFC 7009 endpoint.
 Next: Settings rows for phones; heartbeats from tubd and `GET
 /v1/me/instances` on services; then the app (on Braven's Mac, Xcode); then
 APNs pushes from services.
+
+## Projects across instances (0.50)
+
+**Built 2026-12-12** (Plan, phase E). One app spread over machines is several
+tubs that give the same `project:` in tub.yaml, each still a plain folder,
+deployed, exported and backed up on its own. Nothing splits a tub, so an
+export runs whole with `docker compose up` anywhere. This takes the place of
+Pods' one tub split with `x-place` (below), which stays unbuilt.
+
+- **The mesh head keeps the projects.** Every instance in a project already
+  shares the head its tubs joined (shebang's, one instance's own, or another
+  head joined with a code), so that is where a machine's project lives:
+  `project: {name, part, place}` on the hub's machine record. The machine
+  sets it itself, with its own token: `PUT /hub/v1/node/project` (`{name:
+  null}` leaves), and `GET /hub/v1/node/project` lists the project's parts
+  on the account, with each one's place, machine, address and whether the
+  head hears from it. tubd calls both with the token the tub's sidecar keeps
+  in `state.json`, so the same call works on every kind of head, with no
+  account key for a head joined with a code; this instance's own head
+  answers in process.
+- **Names.** In its config a machine in a project gets its siblings by part
+  name (the tub's name) as well as by machine name: `notes-db` and
+  `notes-db-office` both answer, at the bare name and under `mesh.internal`.
+  The client needs no change: these are more records of the kind it already
+  answers. Docker's resolver goes first, so a service of the tub's own
+  compose file with the same name still wins. A part name that two machines
+  share, or that is also some machine's name, gets no record: it would
+  point at the wrong one. The project lists it under `clashes`, and each
+  part stays reachable by its machine name.
+- **tubd tells the head**, not the sidecar: after a deploy, after a tub joins
+  or leaves the mesh, and at start, again every 15 s for up to 5 minutes
+  while a sidecar is still joining. What it told is kept in memory only (a
+  hash of token, head and project): a sidecar that joins again with a new
+  token is told again, and telling the head what it already knows changes
+  nothing. A head from before projects answers 404, and is then left alone
+  for an hour; the project shows this instance's parts and says why the rest
+  are missing.
+- **A part with no web service** (a database) joins the mesh through its
+  first service when it is in a project, so it needs no `public:` and gets no
+  LAN port.
+- **API and tools.** `GET /v1/projects` and `GET /v1/projects/<project>`
+  (actions `projects.list`, `project.get`), CLI `projects [project]`, and the
+  same as MCP tools. Read-only: a project changes by editing tub.yaml and
+  deploying.
+- **Dashboard.** The Tubs page lists projects above the tubs, each a small
+  map, and a tub in one says "Part of <project>". A project's page
+  (`#/project/<name>`) draws each instance as a blob holding its parts,
+  joined to the next by a strand (an SVG blur and alpha threshold melt the
+  circles together), and lists the parts: where each runs, its state, and
+  the name the others reach it by.
+
+Rejected: instances telling each other directly (a trust to set up for every
+pair, and addresses written into overrides that go stale until the next
+deploy); shebang services as the registry (only for shebang's hub, never an
+own head); the sidecar client carrying the project (it drops fields it
+doesn't know when it saves its state, and it would mean a new client on
+every machine).
+
+## Shared volumes (0.51)
+
+**Built 2026-12-13** (Plan, phase F). A project's parts share a named volume
+wherever each runs: tub.yaml `shared: { uploads: {} }` next to `project:`,
+and an ordinary named volume in compose.yaml, so the folder still runs alone
+with `docker compose up`. Braven's direction: S3 rather than a file protocol,
+the store on the home instance, Garage (MinIO's free edition stopped
+shipping images in October 2025), and each share on a disk of its own.
+
+- **The store is a tub.** The home is the first instance to deploy a part
+  with a shared volume. tubd writes and deploys `<project>-s3` there:
+  single-node Garage (sqlite, one replica) with its data under `data/`, so
+  it gets a disk of its own, snapshots, health and logs like any tub. It is
+  a part of the project on the mesh, so the other parts reach it as
+  `<project>-s3:3900`. Its record (`system: {kind: store, project, port,
+  key, home}`) keeps the key; Garage is set up with its CLI through
+  `docker exec` (a role for the node, the bucket, the key imported and
+  allowed), each step safe to repeat.
+- **The head settles the home.** `PUT /hub/v1/node/share` from the store's
+  machine claims the project's share: `{bucket, region, accessKeyId,
+  secretAccessKey}`. The first claim wins; the same machine may claim
+  again; a share whose store has left the head is taken over only from the
+  same home, or forgotten by a part (`DELETE`). `GET` gives the share, key
+  and all, only to machines in the project, by their own tokens. A
+  `role: gateway` machine reads it but is no part: no name for its
+  siblings, never a clash, not listed.
+- **Mounted.** The rclone Docker volume plugin (installed and enabled by
+  tubd the first time, with `--transfers=32 --checkers=32
+  --use-server-modtime` as plugin flags, since it refuses them per volume)
+  mounts the bucket's folder named after the volume, with a full local
+  cache and the F0 lab's options (`vfs-write-back 1s`, `dir-cache-time 30s`,
+  `no-modtime`, `vfs-fast-fingerprint`, `s3-no-head`,
+  `s3-no-check-bucket`). The plugin runs on the host's network, which is
+  not on the mesh, so it reaches the store at 127.0.0.1: the store's own
+  port (published on loopback only by its sidecar) on the home, and a
+  gateway tub's elsewhere, `<project>-s3gw`, socat forwarding over the mesh
+  to `<project>-s3` by part name.
+- **As S3.** Services that mount a shared volume get `S3_*` and `AWS_*`
+  with the endpoint `http://<project>-s3:3900`, which answers over the mesh
+  from the tub's main service.
+- **Deciding at deploy.** Before a part with shared volumes starts (and
+  before its ports are handed out), tubd: uses the store if it is here;
+  else asks the head with any machine of the project here, making the
+  gateway first when there is none; uses the home the head names (refused,
+  naming it, while the head doesn't hear from the store); or becomes the
+  home itself (store, Garage, claim), dropping the gateway, and giving way
+  to an instance that claimed first. This runs inside the deploy's lock, so
+  it deploys, joins and removes the system tubs with the unlocked
+  internals, then reads the state again. A volume Docker already holds with
+  other settings is taken down and made again; after `up`, a volume that
+  isn't the plugin's fails the deploy.
+- **Host.** The plugin needs `/dev/fuse` and its folders under
+  `/var/lib/docker-plugins/rclone`. On Ubuntu 25.04 AppArmor's fusermount3
+  profile denies `dac_override` and every mount fails with "bad mount
+  point: Permission denied", so tubd adds `capability dac_override,` to
+  `/etc/apparmor.d/local/fusermount3` and reloads the profile, once, through
+  a privileged helper in the host's mount namespace.
+- **API and tools.** `GET /v1/shares` and `DELETE /v1/shares/<project>`
+  (actions `shares.list`, `share.delete`), CLI `shares`, MCP tools. The
+  store and gateway refuse a plain tub delete. The project page says where
+  the files live; `share.unreachable` alerts after two minutes out of
+  reach.
+
+Measured (F0, one host, netem added to the WireGuard link): 2000 small files
+everywhere in 9.5 s at +20 ms and 13.7 s at +80 ms with the options above
+(21 minutes with rclone's defaults); a file shows on another instance
+within 0.4 to 1.6 s.
+
+Not done: replicated mode (a Garage node on each instance, Garage's own
+replication: local reads, and the files survive the home going away), and
+moving a share's home. Rejected: NFS or SMB from the home (the host kernel
+mounts them, and the host is not on the mesh), Syncthing (two copies that
+conflict), MinIO (no free images).
 
 ## Pods
 

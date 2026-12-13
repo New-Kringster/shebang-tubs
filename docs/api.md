@@ -23,9 +23,17 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 ### `GET /v1/guide/:topic`
 
-`guide.topic`: One topic of the guide: accounts, services, data, ui, commands, format.
+`guide.topic`: One topic of the guide: sites, accounts, services, data, ui, commands, format.
 
 - `topic` (string, path): the topic
+
+### `GET /v1/rules`
+
+`rules.get`: The owner's house rules for agents: {rules: [text], on: [id], own: [text], chosen, common: [{id, text, on}]}. The guide starts with them.
+
+### `GET /v1/design`
+
+`design.get`: The owner's design system, if they set one: {set, design?, css?, markdown?}. css is ready to copy into a tub as design.css; the guide's ui topic carries it too.
 
 ### `GET /v1/activity`
 
@@ -37,7 +45,7 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 ### `GET /v1/instance`
 
-`instance.get`: Version, name, host address, port range, dashboard address, onboarding, Shebang services agreement, mesh, access mode.
+`instance.get`: Version, name, host address, port range, tub networks left, dashboard address, onboarding, Shebang services agreement, mesh, access mode.
 
 ### `GET /v1/instance/suggestion`
 
@@ -202,6 +210,10 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 - `tub` (string, query, optional): only this tub's
 
+### `GET /v1/keys`
+
+`keys.list`: Keys kept once for every tub (an OpenAI or Stripe key, an SMTP password), never with their values: {keys: [{key, about?, length, setAt, setBy?, tubs}], wanted: [{key, tubs, about?}]}. tubs: the tubs whose .env holds that value. wanted: keys tubs' tub.yaml needs that neither their .env nor the shared keys have: ask the owner for those once and keys.set them.
+
 ### `GET /v1/alerts`
 
 `alerts.get`: Alert settings (events on or off, quietMinutes, diskPercent, channels without their secrets), every event with its meaning, and the recent alerts, newest first.
@@ -211,6 +223,20 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 ### `GET /v1/tubs`
 
 `tubs.list`: Every tub with its services and their states.
+
+### `GET /v1/projects`
+
+`projects.list`: Projects the tubs here are part of (tub.yaml project:), each with every part wherever it runs: [{name, parts: [{part, place, here, state?, machine?, address?, online?}], clashes, note?}]. Parts reach each other by tub name over the mesh.
+
+### `GET /v1/projects/:project`
+
+`project.get`: One project: its parts on this instance and on others on the same mesh head, which instance each runs on, whether the head hears from it, and part names two machines share (clashes).
+
+- `project` (string, path): the project, as tub.yaml names it
+
+### `GET /v1/shares`
+
+`shares.list`: Projects' shared volumes (tub.yaml shared:, with project:) as this instance sees them: [{project, volumes, parts, home, here, store?, gateway?, port, online, stale, note?}]. The files live in one S3 bucket on the home instance, in the store tub <project>-s3; other instances reach it through a gateway tub, <project>-s3gw. Parts get each volume mounted and S3_ENDPOINT, S3_BUCKET and the key (also as AWS_*). No keys here.
 
 ### `GET /v1/tubs/:name`
 
@@ -378,6 +404,13 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 - `env` (object, body, optional): values for .env, such as {"SMTP_HOST": "mail.example.com"}
 - `wait` (boolean, body, optional): wait until it is up (at most 5 minutes)
 
+### `DELETE /v1/shares/:project`
+
+`share.delete` (destructive): On the home instance: deletes the store tub and every file in it, and the mesh head forgets the share. Elsewhere: removes the gateway only (the files stay on the home). Refused while a part here mounts the files, or on the home while a part elsewhere is in the project. confirm must repeat the project.
+
+- `project` (string, path): the project
+- `confirm` (string, query, optional): the project again, to confirm
+
 ### `PUT /v1/tubs/:name`
 
 `tub.deploy` (raw body): Deploys a tub zip, or one plain compose file, as the body (a new tub, or a new version of this one; its data stays). A zip with no compose file is built with a build pack (a Dockerfile, plain files, or Railpack), which writes compose.yaml into the tub. Header x-tub-passphrase opens an encrypted zip. Over MCP, give the body as `body` (base64 for a zip, with bodyBase64: true).
@@ -385,7 +418,7 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 - `name` (string, path): the tub
 - `wait` (boolean, query, optional): wait until it is up or has failed (at most 5 minutes) and say how it went
 - `onFailure` (keep | revert, query, optional): keep (default) or revert: if it fails once up, go back to the version before (waits)
-- `pack` (auto | dockerfile | static | railpack, query, optional): build pack for a folder with no compose file: auto (default), dockerfile, static or railpack
+- `pack` (auto | dockerfile | site | static | railpack, query, optional): build pack for a folder with no compose file: auto (default), dockerfile, site (wrangler.json: files and functions on workerd), static or railpack
 - `port` (integer, query, optional): the port the app listens on (default: EXPOSE, 80 for static, else 8080 given as PORT)
 - `root` (string, query, optional): static: the folder to serve
 - `buildCmd` (string, query, optional): railpack: the build command
@@ -683,6 +716,26 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 - `name` (string, path): the tub
 - `off` (boolean, body): off or on
 
+### `POST /v1/tubs/:name/test-login`
+
+`tub.test-login` (sensitive): A link that signs a browser in to the tub as a test user (shebang account sign-in only), to check sign-in and the signed-in pages yourself: {url, linkExpiresAt, user, start}. Open it within five minutes in a headless browser, or with curl -sSL -c jar -b jar. It starts at start (tub.yaml auth.login, default /) and follows the app's own sign-in. The test user signs in to this app alone, has no email and expires in a day; the same one is used again unless fresh.
+
+- `name` (string, path): the tub
+- `start` (string, body, optional): the path that starts sign-in, default tub.yaml auth.login or /
+- `fresh` (boolean, body, optional): make a new test user instead of using the last one
+
+### `POST /v1/tubs/:name/browse`
+
+`tub.browse`: Opens the tub's pages in a headless Chrome on this instance, at 390 px and 1280 px wide, and says what is wrong on each -> {tub, base, signedIn, user?, pages: [{path, status, finalUrl?, title, ms, errors, failed, phone, desktop, issues}], problems, ms}: console errors and uncaught exceptions, failed requests, sideways scrolling, tap targets under 40 px, text under 4.5:1 contrast, images without alt, unlabelled fields, nameless buttons. Without paths it starts at / and follows the page's same-site links (never sign-out or delete ones), up to pages. signedIn signs in as a test user first (shebang account sign-in, as tub.test-login), so signed-in pages are checked too. shots adds a JPEG of each page's first screen at both widths (base64). The first check downloads the browser (about 600 MB); one check runs at a time, for at most 180 s.
+
+- `name` (string, path): the tub
+- `paths` (string list, body, optional): paths to open, each starting with /; default: / and the links it has
+- `pages` (integer, body, optional): how many pages at most when following links (default 8)
+- `signedIn` (boolean, body, optional): sign in as a test user first (shebang account sign-in)
+- `fresh` (boolean, body, optional): with signedIn: a new test user instead of the last one
+- `start` (string, body, optional): with signedIn: the path that starts sign-in (default tub.yaml auth.login or /)
+- `shots` (boolean, body, optional): add a screenshot of each page at both widths
+
 ## Builds and previews (`builds`)
 
 GitHub, build packs, pull-request previews.
@@ -719,7 +772,7 @@ GitHub, build packs, pull-request previews.
 - `dir` (string, body, optional): the folder holding the tub, default the top
 - `publish` (boolean, body, optional): push the tub's current code to the repository first
 - `autoDeploy` (boolean, body, optional): deploy each new commit (default); off, commits wait until source.check with force
-- `pack` (auto | dockerfile | static | railpack, body, optional): build pack for a folder with no compose file: auto (default), dockerfile, static or railpack
+- `pack` (auto | dockerfile | site | static | railpack, body, optional): build pack for a folder with no compose file: auto (default), dockerfile, site (wrangler.json: files and functions on workerd), static or railpack
 - `port` (integer, body, optional): the port the app listens on (default: EXPOSE, 80 for static, else 8080 given as PORT)
 - `root` (string, body, optional): static: the folder to serve
 - `buildCmd` (string, body, optional): railpack: the build command
@@ -733,7 +786,7 @@ GitHub, build packs, pull-request previews.
 - `name` (string, path): the tub
 - `autoDeploy` (boolean, body, optional): deploy each new commit
 - `onFailure` (keep | revert, body, optional): keep (default) or revert: a commit whose tub then fails goes back to the version before
-- `pack` (auto | dockerfile | static | railpack, body, optional): build pack for a folder with no compose file: auto (default), dockerfile, static or railpack
+- `pack` (auto | dockerfile | site | static | railpack, body, optional): build pack for a folder with no compose file: auto (default), dockerfile, site (wrangler.json: files and functions on workerd), static or railpack
 - `port` (integer, body, optional): the port the app listens on (default: EXPOSE, 80 for static, else 8080 given as PORT)
 - `root` (string, body, optional): static: the folder to serve
 - `buildCmd` (string, body, optional): railpack: the build command
@@ -784,6 +837,23 @@ GitHub, build packs, pull-request previews.
 ## Instance settings and integrations (`settings`)
 
 Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API key.
+
+### `PUT /v1/design`
+
+`design.set`: The look every tub's pages share. mode light, dark or both; colors (and dark, with both) each background, surface, text, muted, accent, accentText, danger as #rrggbb; fonts {heading, body, mono?} as family names; fontUrl (https stylesheet) if they load from one; radius in px (0-32); notes in plain text (up to 4000 characters): how it should feel, what to use and avoid. It replaces the whole system: to change one part, send design.get's design back with that part changed. Change it whenever the owner says what they like or don't about how their apps look (add their words to notes), and tell them what changed.
+
+- `name` (string, body, optional): what the owner calls it
+- `mode` (string, body, optional): light, dark or both (default light)
+- `colors` (any, body): the colours: background, surface, text, muted, accent, accentText, danger, each #rrggbb
+- `dark` (any, body, optional): the dark colours, with mode both
+- `fonts` (any, body): {heading, body, mono?}: font family names
+- `fontUrl` (string, body, optional): an https stylesheet the fonts load from
+- `radius` (number, body, optional): corner radius in px, 0-32 (default 8)
+- `notes` (string, body, optional): how it should feel, in plain text
+
+### `DELETE /v1/design`
+
+`design.clear`: Removes the design system: each tub gets a look of its own again. Tubs keep the design.css they were given.
 
 ### `PUT /v1/instance`
 
@@ -1038,6 +1108,20 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 
 `offsite.sync`: Copies every snapshot not off-site yet, and waits: {copied: ["tub/id"]}.
 
+### `PUT /v1/keys/:key`
+
+`keys.set`: Keeps a key for every tub that needs it: a tub gets it in .env when its tub.yaml needs lists the name and its .env has no value of its own (at once for tubs already deployed, and at every deploy). Replacing a key replaces it in every tub that had the old value, recreating their running services. The value is never shown again. Answers {key, about?, length, setAt, replaced, tubs: [{name, applied?, error?}]}.
+
+- `key` (string, path): the variable name, such as OPENAI_API_KEY
+- `value` (string, body): the key itself
+- `about` (string, body, optional): what it is, such as "OpenAI, Braven's account"; empty clears it
+
+### `DELETE /v1/keys/:key`
+
+`keys.remove`: Forgets a shared key. Tubs keep the value in their .env (keptBy names them): change it there with tub.env.set, or keys.set a new value first to replace it everywhere.
+
+- `key` (string, path): the variable name
+
 ### `PUT /v1/alerts`
 
 `alerts.set`: events: {<event>: true|false} turns events on or off (deploy.done and images.pruned are off by default). quietMinutes: how long before an alert that keeps happening is sent again (default 60). diskPercent: disk.full above this (default 90). memoryPercent and memoryMinutes: tub.memory when a tub stays at that share of its memory limit that long (default 90 % for 5 minutes). pruneAbovePercent: above this share of the disk used, old images are removed by themselves (default 85; 0 never). expiryDays: expiry.soon this many days before (default 7).
@@ -1110,6 +1194,14 @@ Approve, scope and revoke them.
 
 `agents.list`: Signed-in agents: [{id, name, prefix, createdAt, lastUsedAt, grant?, asked?}].
 
+### `GET /v1/agents/connect`
+
+`agents.connect`: The code any agent signs in with, once, without an approval: {code, createdAt}. It goes in the Connect an agent text.
+
+### `POST /v1/agents/connect`
+
+`agents.connect.new` (destructive): The old code stops working; agents already signed in keep their keys (revoke those one by one).
+
 ### `GET /v1/agent-login/pending`
 
 `agents.pending`: Agents waiting for approval: [{userCode, name, url, createdAt, expiresAt}].
@@ -1161,6 +1253,13 @@ Approve, scope and revoke them.
 ## The owner's own account (`owner`)
 
 Password, sign-in, the shebang account and its agreement, phones, access mode.
+
+### `PUT /v1/rules`
+
+`rules.set`: Which common rules are on (ids from GET /v1/rules) and the owner's own lines (up to 20).
+
+- `on` (string list, body): the common rules that are on, by id
+- `own` (string list, body, optional): the owner's own rules, one per line
 
 ### `PUT /v1/access`
 

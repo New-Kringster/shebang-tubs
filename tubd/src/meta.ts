@@ -1,6 +1,7 @@
 // tub.yaml: the shebang-only details of a tub. compose.yaml runs without it.
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { SHARE_PROJECT_MAX } from './shares.ts';
 import { parse } from 'yaml';
 import { ICON_COLOR, ICON_NAME, isIconFile } from './icons.ts';
 import { isProvider, PROVIDERS, type ProviderId } from './providers.ts';
@@ -36,7 +37,8 @@ export interface TubMeta {
    * Sign-in for the tub's users. tubd gives the tub credentials for this
    * provider in its .env. `default` means the instance's default provider.
    */
-  auth?: { provider: ProviderId | 'default'; callbacks: string[] };
+  /** login: the path that starts sign-in, where a test sign-in begins (default /). */
+  auth?: { provider: ProviderId | 'default'; callbacks: string[]; login?: string };
   /**
    * The app's own page where a signed-in user manages their account (at
    * least sign out and delete it), as a path. Required on deploy when the
@@ -66,6 +68,18 @@ export interface TubMeta {
   tags?: string[];
   /** The group a new tub joins on the tubs page. */
   group?: string;
+  /**
+   * The project the tub is a part of. Tubs with the same project, on this
+   * instance or another on the same mesh head, are shown together and reach
+   * each other by tub name over the mesh.
+   */
+  project?: string;
+  /**
+   * Named volumes the project's parts share, wherever each runs (tub.yaml
+   * shared:, which needs project:). Each is a folder of the project's bucket
+   * on its home instance, mounted here and given as S3 (src/shares.ts).
+   */
+  shared?: string[];
   /** Dashboard widgets the tub offers; tubd fetches their data, the dashboard draws them (src/widgets.ts). */
   widgets?: WidgetDecl[];
   /** Sections of the tub's own page, each a grid of its widgets. */
@@ -145,6 +159,8 @@ export function tagList(v: unknown): string[] {
 const DEFAULT_CALLBACK = '/auth/callback';
 
 export const TUB_NAME = /^[a-z][a-z0-9-]{1,30}[a-z0-9]$/;
+/** A project's name: lowercase letters, digits and -, up to 32 characters (the mesh head checks the same). */
+export const PROJECT_NAME = /^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/;
 
 export class MetaError extends Error {}
 
@@ -197,7 +213,14 @@ export function parseMeta(text: string): TubMeta {
       if (!/^\/[A-Za-z0-9._~!$&'()*+,;=:@%\/-]*$/.test(c)) throw new MetaError(`tub.yaml auth callback ${c} must be a path starting with /`);
     }
     if (!meta.public) throw new MetaError('tub.yaml auth needs a public service to sign users in on');
-    meta.auth = { provider: a.provider, callbacks };
+    let login: string | undefined;
+    if (a.login !== undefined) {
+      if (typeof a.login !== 'string' || a.login.length > 200 || !/^\/[A-Za-z0-9._~!$&'()*+,;=:@%\/?#-]*$/.test(a.login)) {
+        throw new MetaError('tub.yaml auth login must be the path that starts sign-in, starting with /, like /login');
+      }
+      login = a.login;
+    }
+    meta.auth = { provider: a.provider, callbacks, ...(login ? { login } : {}) };
   }
 
   if (raw.account !== undefined) {
@@ -250,6 +273,24 @@ export function parseMeta(text: string): TubMeta {
   }
   const tags = tagList(raw.tags);
   if (tags.length) meta.tags = tags;
+  if (raw.project !== undefined && raw.project !== null && raw.project !== '') {
+    if (typeof raw.project !== 'string' || !PROJECT_NAME.test(raw.project)) throw new MetaError('tub.yaml project must be a project name: lowercase letters, digits and -, up to 32 characters, such as notes');
+    meta.project = raw.project;
+  }
+  if (raw.shared !== undefined && raw.shared !== null) {
+    const names = Array.isArray(raw.shared) ? raw.shared : typeof raw.shared === 'object' ? Object.keys(raw.shared as object) : undefined;
+    if (!names) throw new MetaError('tub.yaml shared lists the named volumes the project\'s parts share, such as shared: { uploads: {} }');
+    if (names.length && !meta.project) throw new MetaError('tub.yaml shared needs project: the volumes are shared with the project\'s other parts');
+    if (meta.project && names.length && meta.project.length > SHARE_PROJECT_MAX) throw new MetaError(`tub.yaml project ${meta.project} is too long for shared volumes: up to ${SHARE_PROJECT_MAX} characters`);
+    for (const n of names) {
+      if (typeof n !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(n)) throw new MetaError(`tub.yaml shared: ${String(n)} must be a named volume of compose.yaml: lowercase letters, digits, - and _`);
+      const opts = Array.isArray(raw.shared) ? undefined : (raw.shared as Record<string, unknown>)[n];
+      if (opts !== undefined && opts !== null && (typeof opts !== 'object' || Object.entries(opts as object).some(([k, v]) => k !== 'mode' || v !== 'home'))) {
+        throw new MetaError(`tub.yaml shared: ${n} takes {} for now (mode: home is the only mode)`);
+      }
+    }
+    if (names.length) meta.shared = [...new Set(names as string[])].sort();
+  }
   const group = groupName(raw.group);
   if (group) meta.group = group;
   if (raw.color !== undefined && raw.color !== null) {

@@ -39,6 +39,7 @@
 import type { Duplex } from 'node:stream';
 import { acceptWebSocket, bridge, refuseUpgrade, type ExecSession } from './terminal.ts';
 import { createReadStream } from 'node:fs';
+import { cliPackage } from './cli-package.ts';
 import { rm } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { pipeline } from 'node:stream/promises';
@@ -58,11 +59,12 @@ import type { InstanceSettings } from './instance.ts';
 import type { IconLibrary } from './icons.ts';
 import type { Devices, SherlockTokens } from './devices.ts';
 import type { Widgets } from './widgets.ts';
+import type { Checks } from './check.ts';
 import type { TubAnalytics } from './analytics.ts';
 import { MOBILE_PREFIX, mobileRoute } from './mobile-api.ts';
 import type { Alerts } from './alerts.ts';
 import type { Offsite } from './offsite.ts';
-import { allowed, type Caller } from './access.ts';
+import { allowed, DEFAULT_GRANT, type Caller } from './access.ts';
 import { registry } from './actions/catalog/index.ts';
 import { fill, isReply, sensitiveFor, type Action, type CallCtx, type Reply } from './actions/registry.ts';
 import { handleMcp, MCP_PATH } from './mcp.ts';
@@ -74,15 +76,15 @@ const COOKIE = 'tubd_session';
 export type Store = Pick<
   TubStore,
   | 'list' | 'get' | 'deploy' | 'export' | 'start' | 'stop' | 'logs' | 'remove'
-  | 'setDomain' | 'clearDomain' | 'addAddress' | 'removeAddress' | 'pauseAddress' | 'pauseTub' | 'setExternal' | 'clearExternal' | 'files' | 'file' | 'saveFile' | 'env' | 'setEnvKeys' | 'tasks' | 'runTask' | 'setTask' | 'offsiteSync' | 'offsiteList' | 'offsitePull' | 'iconFile' | 'setLook' | 'tunnelStatus' | 'enableTunnel' | 'disableTunnel' | 'setMainDomain'
+  | 'setDomain' | 'clearDomain' | 'addAddress' | 'removeAddress' | 'pauseAddress' | 'pauseTub' | 'setExternal' | 'clearExternal' | 'files' | 'file' | 'saveFile' | 'env' | 'setEnvKeys' | 'sharedKeys' | 'setSharedKey' | 'removeSharedKey' | 'tasks' | 'runTask' | 'setTask' | 'offsiteSync' | 'offsiteList' | 'offsitePull' | 'iconFile' | 'setLook' | 'tunnelStatus' | 'enableTunnel' | 'disableTunnel' | 'setMainDomain'
   | 'authProviders' | 'updateAuthProviders' | 'tunnelConnect' | 'tunnelConnectFinish' | 'tunnelLogin'
-  | 'clerkClaim' | 'servicesConsent' | 'setServicesConsent'
+  | 'clerkClaim' | 'testLogin' | 'servicesConsent' | 'setServicesConsent'
   | 'versions' | 'revert' | 'snapshotList' | 'snapshot' | 'restoreSnapshot' | 'deleteSnapshot' | 'snapshotFile' | 'setSnapshotLimits'
   | 'snapshotDefaults' | 'setSnapshotDefaults' | 'setSource' | 'setSourceSettings' | 'settle' | 'clearSource' | 'checkSource' | 'githubPushed' | 'githubPull' | 'templateList' | 'template' | 'deployTemplate' | 'previews' | 'setPreviews' | 'syncPreviews' | 'previewPull'
   | 'dashboardAddress' | 'renameInstance' | 'setDashboardPublic' | 'setMobileConnect' | 'mobileStatus' | 'deployment' | 'relayCheck' | 'enableRelay'
   | 'setMesh' | 'meshInfo' | 'meshList' | 'meshRemove' | 'meshStatus' | 'setInstanceMesh' | 'meshHeadView' | 'setMeshHead'
   | 'organize' | 'groups' | 'renameGroup' | 'ungroup' | 'core' | 'coreLogs' | 'coreRestart' | 'servicesUsage' | 'bootLog' | 'openTerminal' | 'terminalCheck' | 'exec' | 'addProxy' | 'updateProxy' | 'removeProxy' | 'proxyConfig' | 'checkProxy' | 'followLogs' | 'power' | 'waitHealthy' | 'stats' | 'usage' | 'images' | 'pruneImages' | 'limitsInfo' | 'setLimits' | 'diskInfo' | 'setDisk' | 'machineDisks' | 'setMachineDisks'
-> & Partial<Pick<TubStore, 'deploys'>>;
+> & Partial<Pick<TubStore, 'deploys' | 'networks' | 'projects' | 'sharesList' | 'deleteShare'>>;
 
 export interface Instance {
   version: string;
@@ -114,15 +116,17 @@ export interface HandlerDeps {
   /** The owner's GitHub account, for tubs that follow a repository. */
   github?: Pick<GitHub, 'status' | 'startDevice' | 'cancel' | 'useToken' | 'disconnect' | 'repos' | 'createRepo' | 'branches' | 'verifyHook'>;
   /** Agents that signed in with the command line tool, each with its own key. */
-  agents?: Pick<AgentKeys, 'check' | 'start' | 'token' | 'pending' | 'approve' | 'deny' | 'list' | 'revoke'> & Partial<Pick<AgentKeys, 'setGrant' | 'ask' | 'answer' | 'setExpiry'>>;
+  agents?: Pick<AgentKeys, 'check' | 'start' | 'token' | 'pending' | 'approve' | 'deny' | 'list' | 'revoke'> & Partial<Pick<AgentKeys, 'setGrant' | 'ask' | 'answer' | 'setExpiry' | 'connectCode' | 'newConnectCode' | 'signIn'>>;
   /** The instance's name, whether its dashboard opens from the internet, and what agents may do. */
-  settings?: Pick<InstanceSettings, 'name' | 'named' | 'dashboardPublic' | 'ownerOrigin' | 'sawOwnerAt'> & Partial<Pick<InstanceSettings, 'uuid' | 'access' | 'accessChosen' | 'setAccess'>>;
+  settings?: Pick<InstanceSettings, 'name' | 'named' | 'dashboardPublic' | 'ownerOrigin' | 'sawOwnerAt'> & Partial<Pick<InstanceSettings, 'uuid' | 'access' | 'accessChosen' | 'setAccess' | 'rules' | 'rulesChosen' | 'setRules' | 'design' | 'setDesign'>>;
   /** Phones signed in with the shebang tubs app, and the mobile API they call. */
   devices?: Pick<Devices, 'enroll' | 'revoke' | 'revokeAll' | 'list' | 'checkRequest' | 'checkApproval'>;
   /** sherlock ID tokens for the tubs app's native client: phones sign in with shebang. */
   sherlockTokens?: Pick<SherlockTokens, 'issuer' | 'clientId' | 'check'>;
   /** Widgets tubs offer, and the owner's grid layouts. */
   widgets?: Pick<Widgets, 'route'>;
+  /** Browser checks of a tub's pages (src/check.ts). */
+  checks?: Pick<Checks, 'run'>;
   /** Web analytics: the /_shebang/ paths on tub addresses, and the owner's figures and settings. */
   analytics?: Pick<TubAnalytics, 'route' | 'settings' | 'setMode' | 'setTraffic' | 'setTubOff' | 'report' | 'fleetTraffic'>;
   /** Alerts: their settings, channels and the recent ones. */
@@ -210,6 +214,19 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
   const method = req.method ?? 'GET';
   try {
     if (p === '/health') return send(res, 200, { ok: true });
+    // The command line tool that matches this instance, for `npx -y <instance>/cli/<version>.tgz`: open, even on a
+    // private dashboard, since an agent needs it before it can sign in (cli-package.ts).
+    if (method === 'GET' && (p === '/cli.tgz' || p.startsWith('/cli/'))) {
+      const cli = cliPackage();
+      if (!cli) return send(res, 404, { error: 'this build of tubd has no command line tool; use npx -y shebang-tubs@latest' });
+      if (p === '/cli.tgz' || p === '/cli/latest.tgz') {
+        res.writeHead(302, { location: `/cli/${cli.version}.tgz`, 'cache-control': 'no-store' });
+        return void res.end();
+      }
+      if (p !== `/cli/${cli.version}.tgz`) return send(res, 404, { error: `this instance serves version ${cli.version}: /cli/${cli.version}.tgz` });
+      res.writeHead(200, { 'content-type': 'application/gzip', 'cache-control': 'public, max-age=31536000, immutable' });
+      return void (await pipeline(createReadStream(cli.file), res));
+    }
     // Machines on this instance's own mesh head (joining, their config, downloads, assist): their own tokens, and open
     // on a private dashboard too, as shebang services' are. False for any other path, or while the head is off.
     if (deps.meshHead && (await deps.meshHead.machines(req, res, url, method))) return;
@@ -221,7 +238,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
     const host = (req.headers.host ?? '').toLowerCase().replace(/:\d+$/, '');
     const onDash = !!dash.host && (host === dash.host || host === dash.also);
     if (onDash && !dash.public) {
-      const machine = p === GITHUB_HOOK_PATH || p.startsWith(MOBILE_PREFIX) || p.startsWith('/v1/agent-login/device') || p.startsWith('/v1/agent-login/token') || /^Bearer /.test(req.headers.authorization ?? '');
+      const machine = p === GITHUB_HOOK_PATH || p.startsWith(MOBILE_PREFIX) || p.startsWith('/v1/agent-login/device') || p.startsWith('/v1/agent-login/token') || p === '/v1/agent-login/code' || /^Bearer /.test(req.headers.authorization ?? '');
       if (!machine) {
         if (p.startsWith('/v1/') || p === MCP_PATH) return send(res, 403, { error: 'the dashboard is private: open it on your own network' });
         res.writeHead(403, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
@@ -239,6 +256,16 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
     }
     if (method === 'GET' && !p.startsWith('/v1/') && p !== MCP_PATH && web.serve(p, res)) return;
 
+    // An agent signing in with the instance's connect code: its key at once (the owner handed the code over at setup).
+    if (p === '/v1/agent-login/code' && method === 'POST') {
+      if (!agents?.signIn) return send(res, 501, { error: 'agent sign-in is not set up on this instance' });
+      const b = await readJson(req);
+      const grant = settings?.accessChosen ? DEFAULT_GRANT : undefined;
+      const t = await agents.signIn(str(b.code), str(b.name) || 'agent', grant);
+      if (!t) return send(res, 401, { error: 'invalid_code', message: 'that connect code is not this instance\'s, or the owner made a new one: ask them for the Connect an agent text again' });
+      await activity?.add({ actor: 'agent', agent: t.name, summary: `Signed in with the connect code`, ok: true, ms: 0 });
+      return send(res, 200, { access_token: t.key, token_type: 'bearer', key_id: t.id, name: t.name, instance: { name: settings?.name ?? dash.name, version: instance.version } });
+    }
     // Agents signing in with the command line tool: no session or key yet, so before the CSRF check.
     if ((p === '/v1/agent-login/device' || p === '/v1/agent-login/token') && method === 'POST') {
       if (!agents) return send(res, 501, { error: 'agent sign-in is not set up on this instance' });

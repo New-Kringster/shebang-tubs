@@ -8,6 +8,7 @@ import { ICON_MAX_BYTES } from '../../icons.ts';
 import { TubError } from '../../errors.ts';
 import { RANGE_NAMES } from '../../metrics.ts';
 import { PACKS, type BuildChoice } from '../../buildpacks.ts';
+import { CHECK_SECONDS, DESKTOP, MAX_PAGES, PHONE } from '../../check.ts';
 import { action, type Action } from '../registry.ts';
 import { s } from '../schema.ts';
 import { ICON_HEADERS, json, need, readAll, saveRaw, SECRET_FILE, text } from '../util.ts';
@@ -19,7 +20,7 @@ const sizeOrNull = (doc: string) => s.opt({ ...s.any(doc), nullable: true as con
 const buildFields = (where?: 'query') => {
   const w = where ? { in: where } : {};
   return {
-    pack: s.opt(s.str('build pack for a folder with no compose file: auto (default), dockerfile, static or railpack', { enum: ['auto', ...PACKS] as const, ...w })),
+    pack: s.opt(s.str('build pack for a folder with no compose file: auto (default), dockerfile, site (wrangler.json: files and functions on workerd), static or railpack', { enum: ['auto', ...PACKS] as const, ...w })),
     port: s.opt(s.int('the port the app listens on (default: EXPOSE, 80 for static, else 8080 given as PORT)', { min: 1, max: 65535, ...w })),
     root: s.opt(s.str('static: the folder to serve', w)),
     buildCmd: s.opt(s.str('railpack: the build command', w)),
@@ -42,6 +43,41 @@ export const tubActions: Action[] = [
     title: 'List tubs', doc: 'Every tub with its services and their states.',
     input: {},
     run: (_i, _c, d) => d.store.list(),
+  }),
+  action({
+    id: 'projects.list', method: 'GET', path: '/v1/projects', group: 'read',
+    title: 'List projects',
+    doc: 'Projects the tubs here are part of (tub.yaml project:), each with every part wherever it runs: [{name, parts: [{part, place, here, state?, machine?, address?, online?}], clashes, note?}]. Parts reach each other by tub name over the mesh.',
+    input: {},
+    run: async (_i, _c, d) => (d.store.projects ? d.store.projects.list() : []),
+  }),
+  action({
+    id: 'project.get', method: 'GET', path: '/v1/projects/:project', group: 'read',
+    title: 'Show project {project}',
+    doc: 'One project: its parts on this instance and on others on the same mesh head, which instance each runs on, whether the head hears from it, and part names two machines share (clashes).',
+    input: { project: s.str('the project, as tub.yaml names it') },
+    run: (i, _c, d) => {
+      if (!d.store.projects) throw new TubError(404, `no tub here is part of a project named ${i.project}`);
+      return d.store.projects.get(i.project);
+    },
+  }),
+  action({
+    id: 'shares.list', method: 'GET', path: '/v1/shares', group: 'read',
+    title: 'List shared volumes',
+    doc: 'Projects\' shared volumes (tub.yaml shared:, with project:) as this instance sees them: [{project, volumes, parts, home, here, store?, gateway?, port, online, stale, note?}]. The files live in one S3 bucket on the home instance, in the store tub <project>-s3; other instances reach it through a gateway tub, <project>-s3gw. Parts get each volume mounted and S3_ENDPOINT, S3_BUCKET and the key (also as AWS_*). No keys here.',
+    input: {},
+    run: async (_i, _c, d) => (d.store.sharesList ? d.store.sharesList() : []),
+  }),
+  action({
+    id: 'share.delete', method: 'DELETE', path: '/v1/shares/:project', group: 'apps', destructive: true,
+    title: 'Delete {project}\'s shared files here', done: 'Deleted {project}\'s shared files here',
+    doc: 'On the home instance: deletes the store tub and every file in it, and the mesh head forgets the share. Elsewhere: removes the gateway only (the files stay on the home). Refused while a part here mounts the files, or on the home while a part elsewhere is in the project. confirm must repeat the project.',
+    input: { project: s.str('the project'), confirm: s.opt(s.str('the project again, to confirm')) },
+    run: async (i, _c, d) => {
+      if (i.confirm !== i.project) return json({ error: 'confirm_required', message: `add ?confirm=${i.project} to delete ${i.project}'s shared files here` }, 400);
+      if (!d.store.deleteShare) throw new TubError(501, 'this tubd has no shared volumes');
+      return d.store.deleteShare(i.project);
+    },
   }),
   action({
     id: 'tub.get', method: 'GET', path: '/v1/tubs/:name', group: 'read',
@@ -579,6 +615,40 @@ export const tubActions: Action[] = [
     title: 'Check {name}\'s Clerk app', done: 'Checked {name}\'s Clerk claim', doc: 'Takes the tub\'s Clerk app into the owner\'s Clerk account: {claimed, claimUrl?}.',
     input: { name },
     run: (i, _c, d) => d.store.clerkClaim(i.name),
+  }),
+  action({
+    id: 'tub.test-login', method: 'POST', path: '/v1/tubs/:name/test-login', group: 'apps', sensitive: true,
+    title: 'Sign in to {name} as a test user', done: 'Made a test sign-in link for {name}',
+    doc: 'A link that signs a browser in to the tub as a test user (shebang account sign-in only), to check sign-in and the signed-in pages yourself: {url, linkExpiresAt, user, start}. Open it within five minutes in a headless browser, or with curl -sSL -c jar -b jar. It starts at start (tub.yaml auth.login, default /) and follows the app\'s own sign-in. The test user signs in to this app alone, has no email and expires in a day; the same one is used again unless fresh.',
+    input: {
+      name,
+      start: s.opt(s.str('the path that starts sign-in, default tub.yaml auth.login or /')),
+      fresh: s.opt(s.bool('make a new test user instead of using the last one')),
+    },
+    run: (i, _c, d) => d.store.testLogin(i.name, { start: i.start || undefined, fresh: i.fresh === true }),
+  }),
+  action({
+    id: 'tub.browse', method: 'POST', path: '/v1/tubs/:name/browse', group: 'apps',
+    title: 'Check {name}\'s pages in a browser', done: 'Checked {name}\'s pages in a browser',
+    doc: `Opens the tub's pages in a headless Chrome on this instance, at ${PHONE} px and ${DESKTOP} px wide, and says what is wrong on each -> {tub, base, signedIn, user?, pages: [{path, status, finalUrl?, title, ms, errors, failed, phone, desktop, issues}], problems, ms}: console errors and uncaught exceptions, failed requests, sideways scrolling, tap targets under 40 px, text under 4.5:1 contrast, images without alt, unlabelled fields, nameless buttons. Without paths it starts at / and follows the page's same-site links (never sign-out or delete ones), up to pages. signedIn signs in as a test user first (shebang account sign-in, as tub.test-login), so signed-in pages are checked too. shots adds a JPEG of each page's first screen at both widths (base64). The first check downloads the browser (about 600 MB); one check runs at a time, for at most ${CHECK_SECONDS} s.`,
+    input: {
+      name,
+      paths: s.opt(s.strs('paths to open, each starting with /; default: / and the links it has')),
+      pages: s.opt(s.int(`how many pages at most when following links (default 8)`, { min: 1, max: MAX_PAGES })),
+      signedIn: s.opt(s.bool('sign in as a test user first (shebang account sign-in)')),
+      fresh: s.opt(s.bool('with signedIn: a new test user instead of the last one')),
+      start: s.opt(s.str('with signedIn: the path that starts sign-in (default tub.yaml auth.login or /)')),
+      shots: s.opt(s.bool('add a screenshot of each page at both widths')),
+    },
+    run: (i, _c, d) =>
+      need(d.checks, 'browser checks are not set up on this instance').run(i.name, {
+        ...(i.paths ? { paths: i.paths } : {}),
+        ...(i.pages !== undefined ? { pages: i.pages } : {}),
+        signedIn: i.signedIn === true,
+        fresh: i.fresh === true,
+        ...(i.start ? { start: i.start } : {}),
+        shots: i.shots === true,
+      }),
   }),
   action({
     id: 'tub.deploys', method: 'GET', path: '/v1/tubs/:name/deploys', group: 'read',

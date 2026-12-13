@@ -379,6 +379,160 @@ test('names: each machine gets its account\'s machines by name, kept current; ot
   }
 });
 
+test('projects: a machine says its project by its own token; its siblings reach it by part name, and clashes are left out', async () => {
+  const t = await setup();
+  try {
+    const key = await t.keyFor('owner');
+    const code = async (name: string) => (await t.call('/v1/hub/codes', key, 'POST', { name })).body.code;
+    const db = await t.join(await code('db-home'), 1);
+    const web = await t.join(await code('web-office'), 2);
+    const lone = await t.join(await code('lone-home'), 3);
+    const other = await t.join((await t.call('/v1/hub/codes', await t.keyFor('someone-else'), 'POST', { name: 'db-theirs' })).body.code, 4);
+    const tok = { db: db.body.token, web: web.body.token, lone: lone.body.token, other: other.body.token };
+    const names = async (token: string) => (await t.call('/hub/v1/node', token)).body.dns.records.map((r: { name: string }) => r.name);
+
+    // No project yet: machine names only.
+    assert.deepEqual((await t.call('/hub/v1/node/project', tok.db)).body, { project: null, parts: [], clashes: [] });
+    const before = (await t.call('/hub/v1/node', tok.web)).body.etag;
+
+    // Bad input is refused, readable.
+    assert.equal((await t.call('/hub/v1/node/project', tok.db, 'PUT', { name: 'Notes!', part: 'db' })).status, 400);
+    assert.equal((await t.call('/hub/v1/node/project', tok.db, 'PUT', { name: 'notes', part: 'db.x' })).status, 400);
+    assert.equal((await t.call('/hub/v1/node/project', undefined, 'PUT', { name: 'notes', part: 'db' })).status, 401);
+
+    // Two parts of notes, on two instances; the other account's db says notes too.
+    const set = await t.call('/hub/v1/node/project', tok.db, 'PUT', { name: 'notes', part: 'db', place: 'home' });
+    assert.equal(set.status, 200);
+    assert.equal(set.body.project, 'notes');
+    await t.call('/hub/v1/node/project', tok.web, 'PUT', { name: 'notes', part: 'web', place: 'office' });
+    await t.call('/hub/v1/node/project', tok.other, 'PUT', { name: 'notes', part: 'db', place: 'theirs' });
+
+    // Each part reaches the other by part name; a machine outside the project doesn't get the aliases.
+    assert.deepEqual(await names(tok.web), ['db', 'db-home', 'lone-home', 'web', 'web-office']);
+    assert.deepEqual(await names(tok.db), ['db', 'db-home', 'lone-home', 'web', 'web-office']);
+    assert.deepEqual(await names(tok.lone), ['db-home', 'lone-home', 'web-office']);
+    assert.deepEqual(await names(tok.other), ['db', 'db-theirs']);
+    assert.notEqual((await t.call('/hub/v1/node', tok.web)).body.etag, before, 'siblings see the change at their next poll');
+    const dbAddr = db.body.node.address;
+    assert.equal((await t.call('/hub/v1/node', tok.web)).body.dns.records.find((r: { name: string }) => r.name === 'db').address, dbAddr);
+
+    // The project's parts, wherever they run; only the account's own.
+    const view = (await t.call('/hub/v1/node/project', tok.web)).body;
+    assert.equal(view.project, 'notes');
+    assert.deepEqual(view.parts.map((p: { part: string; place: string; machine: string; self: boolean }) => [p.part, p.place, p.machine, p.self]), [
+      ['db', 'home', 'db-home', false],
+      ['web', 'office', 'web-office', true],
+    ]);
+    assert.deepEqual(view.clashes, []);
+    assert.equal((await t.call('/v1/hub', key)).body.nodes.find((n: { name: string }) => n.name === 'db-home').project.part, 'db');
+
+    // A second machine claiming part db: neither gets the alias, and the clash is named.
+    await t.call('/hub/v1/node/project', tok.lone, 'PUT', { name: 'notes', part: 'db', place: 'home' });
+    assert.deepEqual(await names(tok.web), ['db-home', 'lone-home', 'web', 'web-office']);
+    assert.deepEqual((await t.call('/hub/v1/node/project', tok.web)).body.clashes, ['db']);
+
+    // A part named like a machine is left to the machine.
+    await t.call('/hub/v1/node/project', tok.lone, 'PUT', { name: 'notes', part: 'web-office' });
+    assert.equal((await t.call('/hub/v1/node', tok.db)).body.dns.records.filter((r: { name: string }) => r.name === 'web-office').length, 1);
+
+    // Leaving the project takes the aliases away; leaving the hub does too.
+    await t.call('/hub/v1/node/project', tok.lone, 'PUT', { name: null });
+    assert.equal((await t.call('/hub/v1/node/project', tok.lone)).body.project, null);
+    assert.deepEqual(await names(tok.web), ['db', 'db-home', 'lone-home', 'web', 'web-office']);
+    assert.equal((await t.call('/hub/v1/node', tok.db, 'DELETE')).status, 200);
+    assert.deepEqual(await names(tok.web), ['lone-home', 'web', 'web-office']);
+  } finally {
+    await t.pub.close();
+  }
+});
+
+test('shares: the first store to claim a project\'s files holds them; only the project\'s machines read the key; a gateway reads but is no part', async () => {
+  const t = await setup();
+  try {
+    const key = await t.keyFor('owner');
+    const code = async (name: string) => (await t.call('/v1/hub/codes', key, 'POST', { name })).body.code;
+    const store = await t.join(await code('notes-s3-home'), 1);
+    const rival = await t.join(await code('notes-s3-office'), 2);
+    const gw = await t.join(await code('notes-s3gw-office'), 3);
+    const web = await t.join(await code('notes-web-office'), 4);
+    const outsider = await t.join(await code('blog-home'), 5);
+    const other = await t.join((await t.call('/v1/hub/codes', await t.keyFor('someone-else'), 'POST', { name: 'notes-s3-theirs' })).body.code, 6);
+    const tok = { store: store.body.token, rival: rival.body.token, gw: gw.body.token, web: web.body.token, outsider: outsider.body.token, other: other.body.token };
+    const S = { bucket: 'notes', region: 'garage', accessKeyId: 'GK0123456789abcdef01234567', secretAccessKey: 'a'.repeat(64) };
+
+    // Not in a project: no share to read or claim.
+    assert.equal((await t.call('/hub/v1/node/share', tok.outsider)).status, 409);
+    assert.equal((await t.call('/hub/v1/node/share', tok.store, 'PUT', S)).status, 409);
+    for (const [tk, part, place, role] of [[tok.store, 'notes-s3', 'home'], [tok.rival, 'notes-s3', 'office'], [tok.gw, 'notes-s3gw', 'office', 'gateway'], [tok.web, 'notes-web', 'office'], [tok.other, 'notes-s3', 'theirs']] as const) {
+      assert.equal((await t.call('/hub/v1/node/project', tk, 'PUT', { name: 'notes', part, place, ...(role ? { role } : {}) })).status, 200);
+    }
+    assert.equal((await t.call('/hub/v1/node/project', tok.gw, 'PUT', { name: 'notes', part: 'notes-s3gw', role: 'boss' })).status, 400);
+    assert.deepEqual((await t.call('/hub/v1/node/share', tok.web)).body, { share: null });
+
+    // Bad input is refused; a gateway can't hold the files.
+    assert.equal((await t.call('/hub/v1/node/share', tok.store, 'PUT', { ...S, bucket: 'No_Such' })).status, 400);
+    assert.equal((await t.call('/hub/v1/node/share', tok.store, 'PUT', { ...S, secretAccessKey: 'short' })).status, 400);
+    assert.equal((await t.call('/hub/v1/node/share', tok.gw, 'PUT', S)).status, 409);
+
+    // The first claim wins; the rival is told where the files live.
+    const won = await t.call('/hub/v1/node/share', tok.store, 'PUT', S);
+    assert.equal(won.status, 200);
+    assert.equal(won.body.share.home, 'home');
+    assert.equal(won.body.share.machine, 'notes-s3-home');
+    const lost = await t.call('/hub/v1/node/share', tok.rival, 'PUT', { ...S, accessKeyId: 'GKffffffffffffffffffffffff' });
+    assert.equal(lost.status, 409);
+    assert.equal(lost.body.reason, 'taken');
+    assert.equal(lost.body.home, 'home');
+    // The same store may claim again (a new key).
+    assert.equal((await t.call('/hub/v1/node/share', tok.store, 'PUT', { ...S, secretAccessKey: 'b'.repeat(64) })).body.share.secretAccessKey, 'b'.repeat(64));
+
+    // Every machine in the project reads it, the gateway too, key and all; the other account's notes has none.
+    const seen = (await t.call('/hub/v1/node/share', tok.gw)).body.share;
+    assert.equal(seen.accessKeyId, S.accessKeyId);
+    assert.equal(seen.address, store.body.node.address);
+    assert.equal(seen.stale, false);
+    assert.equal((await t.call('/hub/v1/node/share', tok.web)).body.share.bucket, 'notes');
+    assert.deepEqual((await t.call('/hub/v1/node/share', tok.other)).body, { share: null });
+    // The project view names the home, without the key.
+    const view = (await t.call('/hub/v1/node/project', tok.web)).body;
+    assert.equal(view.share.home, 'home');
+    assert.equal(view.share.secretAccessKey, undefined);
+
+    // The gateway is no part: no name for its siblings, never listed.
+    assert.ok(!view.parts.some((p: { part: string }) => p.part === 'notes-s3gw'));
+    const names = (await t.call('/hub/v1/node', tok.web)).body.dns.records.map((r: { name: string }) => r.name);
+    assert.ok(!names.includes('notes-s3gw'));
+    // Two stores named notes-s3 clash, so neither answers by it while the rival is in the project.
+    assert.deepEqual(view.clashes, ['notes-s3']);
+    await t.call('/hub/v1/node/project', tok.rival, 'PUT', { name: null });
+    assert.ok((await t.call('/hub/v1/node', tok.web)).body.dns.records.some((r: { name: string }) => r.name === 'notes-s3'));
+
+    // Only the store forgets the share while it is on the mesh.
+    assert.equal((await t.call('/hub/v1/node/share', tok.web, 'DELETE')).status, 409);
+
+    // The store leaves: the share stays, stale, and only its home takes it over.
+    assert.equal((await t.call('/hub/v1/node', tok.store, 'DELETE')).status, 200);
+    const stale = (await t.call('/hub/v1/node/share', tok.web)).body.share;
+    assert.equal(stale.stale, true);
+    assert.equal(stale.online, false);
+    const back = await t.join(await code('notes-s3-home2'), 7);
+    await t.call('/hub/v1/node/project', back.body.token, 'PUT', { name: 'notes', part: 'notes-s3', place: 'home' });
+    await t.call('/hub/v1/node/project', tok.rival, 'PUT', { name: 'notes', part: 'notes-s3x', place: 'office' });
+    const elsewhere = await t.call('/hub/v1/node/share', tok.rival, 'PUT', S);
+    assert.equal(elsewhere.status, 409);
+    assert.equal(elsewhere.body.reason, 'stale');
+    assert.equal((await t.call('/hub/v1/node/share', back.body.token, 'PUT', S)).body.share.machine, 'notes-s3-home2');
+
+    // Once its store is gone, any part (not a gateway) may forget it.
+    assert.equal((await t.call('/hub/v1/node', back.body.token, 'DELETE')).status, 200);
+    assert.equal((await t.call('/hub/v1/node/share', tok.gw, 'DELETE')).status, 409);
+    assert.deepEqual((await t.call('/hub/v1/node/share', tok.web, 'DELETE')).body, { deleted: true });
+    assert.deepEqual((await t.call('/hub/v1/node/share', tok.web)).body, { share: null });
+  } finally {
+    await t.pub.close();
+  }
+});
+
 test('wrong codes are limited per address', async () => {
   const t = await setup();
   try {

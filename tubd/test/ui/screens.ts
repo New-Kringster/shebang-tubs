@@ -14,7 +14,10 @@ import type { Page } from 'playwright-core';
 export async function openSection(p: Page, id: string): Promise<void> {
   const toggle = p.locator('.secnav-toggle');
   if (await toggle.isVisible()) await toggle.click();
-  await p.locator(`.secnav-item[data-section="${id}"]`).click();
+  const item = p.locator(`.secnav-item[data-section="${id}"]`);
+  // Off Advanced the menu lists only a few sections: switch it on, as a person would.
+  if (!(await item.isVisible())) await p.locator('.side .secnav-list .adv-toggle').click();
+  await item.click();
 }
 
 export interface Screen {
@@ -104,7 +107,25 @@ export const SCREENS: Screen[] = [
     ready: '.svc-account .btn',
     screenOnly: true,
     then: async (p) => {
-      const tag = p.locator('.tag-limits');
+      const tag = p.locator('.tag-limits').first();
+      if ((p.viewportSize()?.width ?? 1000) < 600) await tag.tap();
+      else {
+        // From outside it, so the pointer enters it, once the page has settled (fonts move the list).
+        await p.waitForTimeout(600);
+        await p.mouse.move(1, 1);
+        await tag.hover({ position: { x: 20, y: 8 } });
+      }
+      await p.waitForSelector('#pop:popover-open');
+    },
+  },
+  {
+    name: 'settings-services-email-limits',
+    hash: '#/settings/services',
+    // The account row comes a moment later and moves the list: wait for it before hovering.
+    ready: '.svc-account .btn',
+    screenOnly: true,
+    then: async (p) => {
+      const tag = p.locator('.tag-limits').nth(1);
       if ((p.viewportSize()?.width ?? 1000) < 600) await tag.tap();
       else {
         // From outside it, so the pointer enters it, once the page has settled (fonts move the list).
@@ -179,7 +200,8 @@ export const SCREENS: Screen[] = [
   { name: 'onboarding-github-token', mode: 'fresh', hash: '#/welcome/5', ready: '.wizard .gh-start', then: (p) => p.locator('.gh-alt > summary').click() },
   { name: 'onboarding-github-wait', mode: 'github-wait', hash: '#/welcome/5', ready: '.wizard .device-code' },
   { name: 'onboarding-github-done', hash: '#/welcome/5', ready: '.wizard .gh-done' },
-  { name: 'onboarding-agents', mode: 'fresh', hash: '#/welcome/6', ready: '.wizard .agent-list' },
+  { name: 'onboarding-rules', mode: 'fresh', hash: '#/welcome/6', ready: '.wizard .rules .rule' },
+  { name: 'onboarding-agents', mode: 'fresh', hash: '#/welcome/7', ready: '.wizard .agent-list' },
   // The overview: what Shebang services allow and use, the tubs, the web, the mesh, the latest activity.
   { name: 'overview', hash: '#/', ready: '.usage-num' },
   // CPU, Memory and Disk: reading the CPU graph at its busy spell (a phone shows gauges instead, so there is nothing to point at).
@@ -408,6 +430,12 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('.disk-kv');
   } },
   { name: 'settings-disks', hash: '#/settings/disks', ready: '.disks-body .switch' },
+  { name: 'settings-keys', hash: '#/settings/keys', ready: '.key-row' },
+  // Give it: the waiting key's name filled in, the value next.
+  { name: 'settings-keys-give', hash: '#/settings/keys', ready: '.key-row.wanted', then: async (p) => {
+    await p.locator('.key-row.wanted .btn').click();
+    await p.waitForFunction(() => (document.querySelector('.keys-card > form input') as HTMLInputElement | null)?.value === 'STRIPE_SECRET_KEY');
+  } },
   { name: 'settings-disks-unavailable', mode: 'no-disks', hash: '#/settings/disks', ready: '.disks-body .switch' },
   // The console: the boot log since the tub started, and a terminal on a service.
   { name: 'tub-console', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
@@ -849,6 +877,7 @@ export const SCREENS: Screen[] = [
       await p.waitForSelector('dialog[open] input');
     },
   },
+  { name: 'settings-rules', hash: '#/settings/rules', ready: '.rules-card .rules-own .rule' },
   { name: 'settings-agents', hash: '#/settings/agents', ready: '.agent-list .agent-row' },
   { name: 'settings-agents-ask', mode: 'agent-ask', hash: '#/settings/agents', ready: '.agent-list .agent-row.waiting' },
   { name: 'settings-agents-full', mode: 'access-full', hash: '#/settings/agents', ready: '.agent-list .agent-row' },
@@ -911,6 +940,30 @@ export const SCREENS: Screen[] = [
     if (!(await open.isVisible())) return;
     await open.click();
     await p.waitForSelector('body.side-open .side .nav-item');
+  } },
+  // Advanced on: every screen in the menus again, here on a tub's page.
+  { name: 'side-advanced', hash: '#/tub/flashdeck', ready: '.sec-stage', then: async (p) => {
+    const open = p.locator('#side-open');
+    if (await open.isVisible()) {
+      await open.click();
+      await p.waitForSelector('body.side-open .side .secnav-list .adv-toggle');
+    }
+    await p.locator('.side .secnav-list .adv-toggle').click();
+    await p.waitForSelector('body.advanced .side .secnav-item[data-section="limits"]');
+    if (!(await p.locator('.side .secnav-item[data-section="limits"]').isVisible())) throw new Error('Advanced did not show Limits');
+  } },
+  // A project across instances: each instance a blob with its parts, joined by strands; the parts below with where each runs.
+  { name: 'project', hash: '#/project/notes', ready: '.pmap-panel .pmap .pmap-part', then: async (p) => {
+    if ((await p.locator('.project-parts tbody tr').count()) !== 5) throw new Error('five parts listed, the store among them');
+    if (!(await p.locator('.project-share').textContent())?.includes('live on tubs (this instance)')) throw new Error('the shared files say where they live');
+    if ((await p.locator('.pmap-panel .pmap-place').count()) !== 3) throw new Error('three instances drawn');
+  } },
+  // The Tubs page lists projects above the tubs.
+  { name: 'tubs-projects', hash: '#/tubs', ready: '.projects .project-tile .pmap', screenOnly: true },
+  // Off Advanced, a link into a section the menu leaves out still opens it, and the menu lists it while it shows.
+  { name: 'tub-hidden-section', hash: '#/tub/flashdeck/limits', ready: '.sec[data-section="limits"]:not([hidden])', screenOnly: true, then: async (p) => {
+    if (await p.locator('body.advanced').count()) throw new Error('Advanced is on by default');
+    if (await p.locator('.side .secnav-item[data-section="mesh"]').isVisible()) throw new Error('Mesh is listed off Advanced');
   } },
   // Folded to icons, on a tub's page: the tub's menu as icons, each named on hover.
   { name: 'side-folded', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async (p) => {

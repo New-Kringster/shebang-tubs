@@ -73,10 +73,11 @@ function envOf(name: string, reveal: boolean) {
         { key: 'SECRET_KEY', value: 'b1e9c0d4a7f2e8c65d3a91b0e7c4f2a8' },
         { key: 'SMTP_HOST', value: '', needed: true, about: 'The mail server notes sends sign-in links through, such as smtp.fastmail.com.' },
         { key: 'LOG_LEVEL', value: 'info' },
+        { key: 'OPENAI_API_KEY', value: 'sk-proj-7Qm2xV9b0Lr4TyWn8eHj3uZa6cFd1Gk', needed: true, about: 'Summaries of long notes.', shared: true },
         { key: 'TUB_AUTH_CLIENT_ID', value: 'tubs_notes_4b1f', managed: true },
       ]
     : [{ key: 'PORT', value: '3000' }];
-  const out = vars.map((v) => ({ key: v.key, set: v.value !== '', length: v.value.length, ...(reveal ? { value: v.value } : {}), ...(v.needed ? { needed: true, about: v.about } : {}), ...(v.managed ? { managed: true } : {}) }));
+  const out = vars.map((v) => ({ key: v.key, set: v.value !== '', length: v.value.length, ...(reveal ? { value: v.value } : {}), ...(v.needed ? { needed: true, about: v.about } : {}), ...(v.managed ? { managed: true } : {}), ...('shared' in v && v.shared ? { shared: true } : {}) }));
   return { vars: out, missing: out.filter((v) => v.needed && !v.set).map((v) => v.key) };
 }
 
@@ -318,7 +319,7 @@ function tubs() {
     minecraft: { name: 'minecraft', icon: 'pickaxe', color: '#4ade80', port: 20025, url: lan(20025), publics: [{ service: 'server', port: 25565, hostPort: 20025, url: lan(20025), addresses: [] }], createdAt: '2026-11-26T10:00:00Z', services: [{ service: 'server', state: 'paused', health: '', exitCode: 0 }, { service: 'backup', state: 'paused', health: '', exitCode: 0 }] },
     homepage: { name: 'homepage', tags: ['core'], icon: 'layout-dashboard', color: '#22c55e', port: 20023, url: lan(20023), publics: [{ service: 'homepage', port: 3000, hostPort: 20023, url: lan(20023), addresses: [] }], createdAt: '2026-11-21T10:00:00Z', services: [{ service: 'homepage', state: 'running', health: '', exitCode: 0 }] },
     'old-blog': { name: 'old-blog', tags: ['hidden', 'archive'], icon: 'newspaper', port: 20024, url: lan(20024), publics: [{ service: 'web', port: 80, hostPort: 20024, url: lan(20024), addresses: [] }], createdAt: '2026-10-02T10:00:00Z', services: [{ service: 'web', state: 'exited', health: '', exitCode: 0 }] },
-    notes: { name: 'notes', disk: 'sparse', mesh: 'notes-tub', tags: ['writing', 'starred'], version: SHA('c'), source: { repo: 'braven/notes', url: '', branch: 'main', dir: 'apps/notes', sha: SHA('9'), checkedAt: ago(40_000), htmlUrl: 'https://github.com/braven/notes/tree/main/apps/notes', webhook: true, build: { pack: 'railpack', port: 3000, startCmd: 'node server.js' }, onFailure: 'revert' }, port: 20001, url: lan(20001), external: [{ url: 'https://notes.chiambucket.com', via: 'Nginx Proxy Manager', service: 'web' }], publics: [{ service: 'web', port: 3000, hostPort: 20001, url: lan(20001), addresses: [] }], authProvider: 'custom', createdAt: '2026-11-20T10:00:00Z', services: [{ service: 'web', state: 'running', health: '', exitCode: 0 }, { service: 'db', state: 'running', health: 'healthy', exitCode: 0 }] },
+    notes: { name: 'notes', disk: 'sparse', mesh: 'notes-tub', project: 'notes', tags: ['writing', 'starred'], version: SHA('c'), source: { repo: 'braven/notes', url: '', branch: 'main', dir: 'apps/notes', sha: SHA('9'), checkedAt: ago(40_000), htmlUrl: 'https://github.com/braven/notes/tree/main/apps/notes', webhook: true, build: { pack: 'railpack', port: 3000, startCmd: 'node server.js' }, onFailure: 'revert' }, port: 20001, url: lan(20001), external: [{ url: 'https://notes.chiambucket.com', via: 'Nginx Proxy Manager', service: 'web' }], publics: [{ service: 'web', port: 3000, hostPort: 20001, url: lan(20001), addresses: [] }], authProvider: 'custom', createdAt: '2026-11-20T10:00:00Z', services: [{ service: 'web', state: 'running', health: '', exitCode: 0 }, { service: 'db', state: 'running', health: 'healthy', exitCode: 0 }] },
   } as Record<string, Record<string, unknown>>;
 }
 
@@ -565,11 +566,12 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           { id: 'mesh', label: 'Mesh machines', used: 7, limit: 100, note: 'A safety cap on every account' },
           { id: 'relay-addresses', label: 'tubs.dev addresses', used: 238, limit: 300, local: true, note: 'Across up to 10 instances' },
           { id: 'relay-ports', label: 'tubs.dev ports', used: 2, limit: 2, local: true, note: 'TCP and UDP ports on edge.tubs.dev' },
-          { id: 'apps', label: 'Apps', used: 4, limit: 50, note: 'Tubs using MQTT, TURN or webhooks' },
+          { id: 'apps', label: 'Apps', used: 4, limit: 50, note: 'Tubs using MQTT, TURN, email or webhooks' },
           { id: 'relay-speed', label: 'Relay speed', note: '10 Mbit/s per tubs.dev address' },
           { id: 'mesh-relay', label: 'Mesh relay speed', note: "10 Mbit/s per machine, only when it can't connect directly" },
           { id: 'turn', label: 'TURN', note: '3 relayed sessions per app at once, 500 kbit/s each' },
           { id: 'mqtt', label: 'MQTT', note: 'No traffic limit; 1,000 logins per app' },
+          { id: 'email', label: 'Email', note: '100 recipients a day, up to 10 per message' },
         ] });
       }
       // Agents: one waiting in agent-wait, two signed in unless it is a first run.
@@ -581,6 +583,40 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           { id: 'a1b2c3d4', name: 'claude@braven-agents', prefix: 'tubs_Qm3xA', createdAt: ago(3 * 86_400_000), lastUsedAt: ago(60_000), grant: { groups: ['apps', 'builds'], secrets: false }, ...(mode === 'agent-ask' ? { asked: { groups: ['terminal'], secrets: false, why: 'to read why the worker crashes', at: ago(120_000) } } : {}) },
           { id: 'e5f6a7b8', name: 'codex@macbook', prefix: 'tubs_9fKe2', createdAt: ago(9 * 86_400_000), lastUsedAt: ago(2 * 86_400_000) },
         ]);
+      }
+      // The connect code the Connect an agent text carries (made up), and a new one.
+      if (p === '/v1/agents/connect') return json(200, { code: req.method === 'POST' ? 'tubc_N3wC0deN3wC0deN3wC0deN3wC0deN3wC' : 'tubc_xK9pQ2mVb7sLr4TyWn8eHj3uZa6cFd1G', createdAt: ago(86_400_000) });
+      // No design system yet (Settings > Design system starts from nothing).
+      if (p === '/v1/design' && req.method === 'GET') return json(200, { set: false, markdown: "## The owner's design system\n\nNone set." });
+      // Shared keys: one kept and used, one kept and unused, one a tub waits for.
+      if (p === '/v1/keys' && req.method === 'GET') {
+        return json(200, mode === 'fresh' ? { keys: [], wanted: [] } : {
+          keys: [
+            { key: 'OPENAI_API_KEY', about: 'OpenAI, my account', length: 51, setAt: ago(5 * 86_400_000), setBy: 'owner', tubs: ['notes', 'wiki'] },
+            { key: 'RESEND_API_KEY', about: 'Resend, for mail from the apps', length: 36, setAt: ago(26 * 3_600_000), setBy: 'claude@braven-agents', tubs: [] },
+          ],
+          wanted: [{ key: 'STRIPE_SECRET_KEY', about: 'Stripe secret key, from the Stripe dashboard (Developers > API keys)', tubs: ['shop'] }],
+        });
+      }
+      if (/^\/v1\/keys\/[A-Za-z0-9_]+$/.test(p) && (req.method === 'PUT' || req.method === 'DELETE')) {
+        const key = p.split('/').pop()!;
+        if (req.method === 'DELETE') return json(200, { removed: key, keptBy: [] });
+        const b = (await body()) as { value: string; about?: string };
+        return json(200, { key, ...(b.about ? { about: b.about } : {}), length: b.value.length, setAt: new Date().toISOString(), replaced: false, tubs: key === 'STRIPE_SECRET_KEY' ? [{ name: 'shop', applied: true }] : [] });
+      }
+      // House rules: the common ones as they start, plus one of the owner's own once chosen.
+      if (p === '/v1/rules') {
+        const common = [
+          { id: 'online', on: true, text: 'Put an app online as soon as I ask for it to be online. That is my approval: do not ask again.' },
+          { id: 'defaults', on: true, text: 'When something is left open, choose a sensible default, tell me what you chose, and carry on. Stop only for what only I have: money, outside accounts, my own content.' },
+          { id: 'names', on: true, text: 'Choose names and addresses yourself.' },
+          { id: 'test', on: true, text: 'Test it yourself before you tell me it is done.' },
+          { id: 'redo', on: true, text: 'You may delete and rebuild apps you made.' },
+          { id: 'data', on: true, text: 'Ask before deleting anything people have put into an app.' },
+          { id: 'money', on: true, text: 'Never spend money or sign me up for anything.' },
+        ];
+        const r = req.method === 'PUT' ? ((await body()) as { on: string[]; own?: string[] }) : { on: common.filter((c) => c.on && c.id !== 'redo').map((c) => c.id), own: mode === 'fresh' ? [] : ['Use Postgres for databases.'] };
+        return json(200, { rules: [...common.filter((c) => r.on.includes(c.id)).map((c) => c.text), ...(r.own ?? [])], on: r.on, own: r.own ?? [], chosen: mode !== 'fresh' || req.method === 'PUT', common });
       }
       // Agent access: scoped, with one agent asking for more in agent-ask.
       if (p === '/v1/access' && req.method === 'GET') {
@@ -762,6 +798,23 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         if (mode === 'grid-custom' && key.endsWith(':overview')) return json(200, { items: [{ id: 'tubs', w: 8, h: 2 }, { id: 'flashdeck/due', w: 4, h: 2 }, { id: 'notes/words', w: 4, h: 2 }, { id: 'notes/sync', w: 4, h: 2 }, { id: 'web', w: 4, h: 2 }, { id: 'activity', w: 12, h: 3 }], seen: ['notes/words', 'notes/sync', 'flashdeck/due'] });
         return json(200, layouts.get(key) ?? null);
       }
+      // One project across instances: the app here, its database and a print relay at the office, a backup at a friend's.
+      const notesProject = {
+        name: 'notes',
+        parts: [
+          { part: 'notes', place: 'tubs', here: true, state: 'running', machine: 'notes-tubs', address: '100.96.0.4', online: true, shared: ['uploads'] },
+          { part: 'notes-s3', place: 'tubs', here: true, state: 'running', machine: 'notes-s3-tubs', address: '100.96.0.5', online: true, system: 'store' },
+          { part: 'notes-db', place: 'office', here: false, machine: 'notes-db-office', address: '100.96.0.9', online: true, lastHandshakeAt: ago(20_000) },
+          { part: 'notes-print', place: 'office', here: false, machine: 'notes-print-office', address: '100.96.0.10', online: true, lastHandshakeAt: ago(35_000) },
+          { part: 'notes-backup', place: 'cabin', here: false, machine: 'notes-backup-cabin', address: '100.96.0.14', online: false, lastHandshakeAt: ago(3 * 3600_000) },
+        ],
+        clashes: [],
+        share: { home: 'tubs', online: true, stale: false },
+      };
+      if (p === '/v1/shares') return json(200, mode === 'fresh' || mode === 'empty' ? [] : [{ project: 'notes', volumes: ['uploads'], parts: ['notes'], store: 'notes-s3', home: 'tubs', here: true, port: 20990, online: true, stale: false }]);
+      if (p === '/v1/projects') return json(200, mode === 'fresh' || mode === 'empty' ? [] : [notesProject]);
+      if (p === '/v1/projects/notes') return json(200, notesProject);
+      if (p.startsWith('/v1/projects/')) return json(404, { error: `no tub here is part of a project named ${decodeURIComponent(p.slice(13))}` });
       if (p === '/v1/tubs') return json(200, mode === 'fresh' || mode === 'empty' ? [] : mode === 'busy' ? Object.values(all).map((t) => (t.name === 'notes' ? { ...t, activity: 'deploying' } : t)) : Object.values(all));
       if (p === '/v1/analytics') {
         if (req.method === 'PUT') {

@@ -1,0 +1,31 @@
+{
+  "run": "2026-12-11T01-53-52-tubs-guestbook",
+  "target": "tubs",
+  "prompt": "guestbook",
+  "model": "sonnet",
+  "passed": false,
+  "check": {
+    "ok": false,
+    "error": "no public address reported"
+  },
+  "blocked": "The `shebang-tubs` CLI can't be installed here. Please tell me where to get it (a private registry URL or an `.npmrc` entry, a tarball or git URL, or the correct package name). Or run the login yourself on a machine where it works. Once I have the CLI, I'll sign in, read the guide, build the guestbook (name and message form, newest messages first) and deploy it.",
+  "timedOut": false,
+  "exitCode": 0,
+  "seconds": 17,
+  "costUsd": 0.1432936,
+  "turns": 4,
+  "touches": [],
+  "frictions": [
+    {
+      "command": "npx -y shebang-tubs@latest login https://testtub.ocrelo.com --no-wait",
+      "output": "Exit code 1\nnpm error code E404\nnpm error 404 Not Found - GET https://registry.npmjs.org/shebang-tubs - Not found\nnpm error 404\nnpm error 404  'shebang-tubs@latest' is not in this registry.\nnpm error 404\nnpm error 404 Note that you can also install from a\nnpm error 404 tarball, folder, http url, or git url.\nnpm notice\nnpm notice New major version of npm available! 10.9.9 -> 12.2.3\nnpm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3\nnpm notice To update run: npm install -g npm@12.2.3\nnpm notice\nnpm error A complete log of this run can be found in: /home/node/.npm/_logs/2026-12"
+    }
+  ],
+  "stderrTail": [
+    "A backup file exists at: /home/node/.claude/backups/.claude.json.backup.1796953969228",
+    "You can manually restore it by running: cp -f \"/home/node/.claude/backups/.claude.json.backup.1796953969228\" \"/home/node/.claude.json\"",
+    "Claude configuration file not found at: /home/node/.claude.json",
+    "A backup file exists at: /home/node/.claude/backups/.claude.json.backup.1796953969228",
+    "You can manually restore it by running: cp -f \"/home/node/.claude/backups/.claude.json.backup.1796953969228\" \"/home/node/.claude.json\""
+  ]
+}

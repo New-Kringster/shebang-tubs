@@ -48,6 +48,7 @@ try {
   assert.equal(await page(first.port!), 'v1');
   assert.deepEqual(first.built, ['web']);
   assert.ok(first.deploy, 'the result names its log');
+  assert.equal(first.next, 'Only on the owner\'s network so far. To put it online: shebang-tubs domain built', 'a private tub says how to go online');
   const log1 = await store.deploys.get('built', first.deploy!);
   assert.equal(log1.ok, true);
   assert.equal(log1.by, 'agent');

@@ -76,6 +76,43 @@ export interface HubNode {
   /** For an assist guest: its session, and the host key of its built-in SSH server. */
   sessionId?: string;
   hostKey?: string;
+  /**
+   * The project this machine is a part of, as the tubs instance that runs it
+   * says (tub.yaml `project:`). The project's other parts reach it by `part`
+   * alone, wherever each runs; `place` is the instance it runs on.
+   */
+  project?: HubProject;
+  createdAt: string;
+}
+
+export interface HubProject {
+  name: string;
+  part: string;
+  place?: string;
+  /**
+   * A gateway: tubs' way into the project's shared files from an instance
+   * that doesn't hold them. It reads the project's share but is no part of
+   * it: no name for its siblings, never a clash, not listed.
+   */
+  role?: 'gateway';
+}
+
+/**
+ * A project's shared files (tub.yaml shared:): one S3 bucket on the store
+ * that holds them, a machine in the project, on its home instance. The
+ * project's machines read it with their own tokens, key and all.
+ */
+export interface HubShare {
+  sub: string;
+  project: string;
+  /** The store's machine (its id). */
+  machine: string;
+  /** The instance it runs on, as tubs names it. */
+  home?: string;
+  bucket: string;
+  region: string;
+  accessKeyId: string;
+  secretAccessKey: string;
   createdAt: string;
 }
 
@@ -139,6 +176,8 @@ export interface HubData {
   rules: HubRule[];
   codes: Record<string, HubCode>;
   sessions: Record<string, AssistSession>;
+  /** Projects' shared files, by `<sub> <project>`. */
+  shares?: Record<string, HubShare>;
   /** The hub's WireGuard public key, as its agent reported it. */
   hubKey?: string;
 }
@@ -170,6 +209,13 @@ export const HUB_DEFAULTS = {
 
 export const NODE_TOKEN_PREFIX = 'shebang_node_';
 const NAME = /^[a-z0-9][a-z0-9-]{0,31}$/;
+/** A project's name, as tub.yaml gives it. */
+const PROJECT = /^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/;
+/** A part's name: one DNS label, which is what its siblings look up. */
+const LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+/** An S3 bucket's name (lowercase, no dots: path-style and plain). */
+const BUCKET = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
+const shareKey = (sub: string, project: string) => `${sub} ${project}`;
 /**
  * The names machines answer each other's addresses under: <machine>.mesh.internal,
  * answered by each machine's own shebang-mesh. tubs.internal too, so tubs that
@@ -588,6 +634,7 @@ export class Hub {
       dnsName: n.kind === 'device' ? `${n.name}.${MESH_DOMAIN}` : undefined,
       hostname: n.hostname,
       os: n.os,
+      ...(n.project ? { project: n.project } : {}),
       disabled: n.disabled,
       online: !n.disabled && this.online(n),
       lastHandshakeAt: s?.lastHandshake ? new Date(s.lastHandshake * 1000).toISOString() : undefined,
@@ -1151,7 +1198,7 @@ export class Hub {
       mtu: 1420,
       keepalive: 25,
       pollSeconds: n.kind === 'assist' ? 2 : 30,
-      ...(n.kind === 'device' ? { ...this.directConfig(n), dns: this.dnsConfig(n.sub) } : {}),
+      ...(n.kind === 'device' ? { ...this.directConfig(n), dns: this.dnsConfig(n.sub, n) } : {}),
       ...(s
         ? {
             assist: {
@@ -1168,13 +1215,168 @@ export class Hub {
     };
   }
 
-  /** The account's machines by name, for each machine to answer itself. Assist guests have no name here. */
-  private dnsConfig(sub: string) {
-    const records = this.nodesOf(sub)
-      .filter((x) => x.kind === 'device')
-      .map((x) => ({ name: x.name, address: x.address }))
-      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  /**
+   * The account's machines by name, for each machine to answer itself, and for
+   * a machine in a project its siblings by part name too (`db` as well as
+   * `db-home`). A part name that is also a machine's name, or that two
+   * machines in the project share, is left out: it would point at the wrong
+   * one. Assist guests have no name here.
+   */
+  private dnsConfig(sub: string, n?: HubNode) {
+    const devices = this.nodesOf(sub).filter((x) => x.kind === 'device');
+    const records = devices.map((x) => ({ name: x.name, address: x.address }));
+    if (n?.project) {
+      const machines = new Set(devices.map((x) => x.name));
+      for (const [part, ms] of this.partsOf(devices, n.project.name)) {
+        if (ms.length === 1 && !machines.has(part)) records.push({ name: part, address: ms[0]!.address });
+      }
+    }
+    records.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     return { domain: MESH_DOMAIN, also: MESH_DOMAIN_ALSO, records };
+  }
+
+  /** A project's machines among `nodes`, by part name. */
+  private partsOf(nodes: HubNode[], project: string): Map<string, HubNode[]> {
+    const parts = new Map<string, HubNode[]>();
+    for (const x of nodes) {
+      if (x.kind !== 'device' || x.project?.name !== project || x.project.role === 'gateway') continue;
+      parts.set(x.project.part, [...(parts.get(x.project.part) ?? []), x]);
+    }
+    return parts;
+  }
+
+  /**
+   * A machine says which project it is a part of, by its own token: {name,
+   * part, place?}, or {name: null} for none. Its siblings reach it by part name
+   * from their next config.
+   */
+  async setProject(n: HubNode, body: Record<string, unknown>) {
+    if (n.kind !== 'device') throw new HttpError(409, 'only a machine joined for good is part of a project');
+    let next: HubProject | undefined;
+    if (body.name !== null && body.name !== undefined && body.name !== '') {
+      const { name, part, place, role } = body;
+      if (typeof name !== 'string' || !PROJECT.test(name)) throw new HttpError(400, 'name: a project name, lowercase letters, digits and -, up to 32 characters');
+      if (typeof part !== 'string' || !LABEL.test(part)) throw new HttpError(400, 'part: the name its siblings use, one DNS label (lowercase letters, digits and -)');
+      if (place !== undefined && (typeof place !== 'string' || place.length > 63 || /[\u0000-\u001f]/.test(place))) throw new HttpError(400, 'place: where it runs, up to 63 characters');
+      if (role !== undefined && role !== null && role !== 'gateway') throw new HttpError(400, 'role: gateway, or none for a part');
+      next = { name, part, ...(place ? { place } : {}), ...(role === 'gateway' ? { role } : {}) };
+    }
+    const same = JSON.stringify(n.project ?? null) === JSON.stringify(next ?? null);
+    if (!same) {
+      await this.host.update((d) => {
+        const cur = d.hub.nodes[n.id];
+        if (!cur) throw new HttpError(410, 'this machine is no longer on the mesh hub', { reason: 'removed' });
+        if (next) cur.project = next;
+        else delete cur.project;
+      });
+      this.changed(n.sub);
+    }
+    return this.projectOf(this.data.nodes[n.id] ?? n);
+  }
+
+  /**
+   * The parts of a machine's project, wherever each runs: {project, parts:
+   * [{part, place, machine, address, online, lastHandshakeAt}], clashes}, where
+   * clashes lists part names two machines share (neither is reachable by it).
+   */
+  projectOf(n: HubNode) {
+    if (!n.project) return { project: null, parts: [], clashes: [] };
+    const parts = this.partsOf(this.nodesOf(n.sub), n.project.name);
+    const out = [...parts.values()].flat().map((x) => {
+      const s = this.stats.get(x.publicKey);
+      return {
+        part: x.project!.part,
+        ...(x.project!.place ? { place: x.project!.place } : {}),
+        machine: x.name,
+        address: x.address,
+        online: !x.disabled && this.online(x),
+        ...(s?.lastHandshake ? { lastHandshakeAt: new Date(s.lastHandshake * 1000).toISOString() } : {}),
+        self: x.id === n.id,
+      };
+    });
+    out.sort((a, b) => (a.part < b.part ? -1 : a.part > b.part ? 1 : a.machine < b.machine ? -1 : 1));
+    const sh = this.data.shares?.[shareKey(n.sub, n.project.name)];
+    const share = sh ? (({ home, machine, online, stale }) => ({ ...(home ? { home } : {}), machine, online, stale }))(this.shareView(sh)) : undefined;
+    return { project: n.project.name, parts: out, clashes: [...parts].filter(([, ms]) => ms.length > 1).map(([p]) => p).sort(), ...(share ? { share } : {}) };
+  }
+
+  /** A share as the project's machines see it: its store's machine by name, whether the head hears from it, gone (stale). */
+  private shareView(sh: HubShare) {
+    const m = this.data.nodes[sh.machine];
+    return {
+      project: sh.project,
+      ...(sh.home ? { home: sh.home } : {}),
+      machine: m?.name ?? null,
+      ...(m ? { address: m.address } : {}),
+      online: !!m && !m.disabled && this.online(m),
+      stale: !m,
+      bucket: sh.bucket,
+      region: sh.region,
+      accessKeyId: sh.accessKeyId,
+      secretAccessKey: sh.secretAccessKey,
+      createdAt: sh.createdAt,
+    };
+  }
+
+  private inProject(n: HubNode): HubProject {
+    if (n.kind !== 'device' || !n.project) throw new HttpError(409, 'only a machine in a project reads its shared files: say its project first (PUT /hub/v1/node/project)', { reason: 'no-project' });
+    return n.project;
+  }
+
+  /** The share of a machine's project, key and all, or null: only for machines in the project. */
+  shareOf(n: HubNode) {
+    const p = this.inProject(n);
+    const sh = this.data.shares?.[shareKey(n.sub, p.name)];
+    return { share: sh ? this.shareView(sh) : null };
+  }
+
+  /**
+   * A machine in a project claims its share: {bucket, region, accessKeyId,
+   * secretAccessKey}. It becomes the store the project's files live on. The
+   * first claim wins; the same machine may claim again (a new key). A share
+   * whose store has left the head is taken over only from the same home (its
+   * store joined again); another instance gets 409 until it is deleted.
+   */
+  async claimShare(n: HubNode, body: Record<string, unknown>) {
+    const p = this.inProject(n);
+    if (p.role === 'gateway') throw new HttpError(409, 'a gateway can\'t hold a project\'s files');
+    const { bucket, region, accessKeyId, secretAccessKey } = body;
+    if (typeof bucket !== 'string' || !BUCKET.test(bucket)) throw new HttpError(400, 'bucket: an S3 bucket name, lowercase letters, digits and -');
+    if (typeof region !== 'string' || !/^[a-z0-9-]{1,32}$/.test(region)) throw new HttpError(400, 'region: lowercase letters, digits and -');
+    if (typeof accessKeyId !== 'string' || !/^[A-Za-z0-9]{8,64}$/.test(accessKeyId)) throw new HttpError(400, 'accessKeyId: 8 to 64 letters and digits');
+    if (typeof secretAccessKey !== 'string' || !/^[A-Za-z0-9/+=]{16,128}$/.test(secretAccessKey)) throw new HttpError(400, 'secretAccessKey: 16 to 128 characters of base64 or hex');
+    const key = shareKey(n.sub, p.name);
+    await this.host.update((d) => {
+      if (!d.hub.nodes[n.id]) throw new HttpError(410, 'this machine is no longer on the mesh hub', { reason: 'removed' });
+      const have = d.hub.shares?.[key];
+      if (have && have.machine !== n.id) {
+        const holder = d.hub.nodes[have.machine];
+        if (holder || (have.home ?? '') !== (p.place ?? '')) {
+          throw new HttpError(409, holder ? `${p.name}'s files already live on ${have.home ?? holder.name}` : `${p.name}'s files were kept on ${have.home ?? 'another instance'}, whose store has left the mesh: delete the share to start over here`, {
+            reason: holder ? 'taken' : 'stale',
+            ...(have.home ? { home: have.home } : {}),
+          });
+        }
+      }
+      d.hub.shares ??= {};
+      d.hub.shares[key] = { sub: n.sub, project: p.name, machine: n.id, ...(p.place ? { home: p.place } : {}), bucket, region, accessKeyId, secretAccessKey, createdAt: have?.createdAt ?? new Date().toISOString() };
+    });
+    this.changed(n.sub);
+    return this.shareOf(this.data.nodes[n.id] ?? n);
+  }
+
+  /** Forgets the share: by its store, or by any part once the store has left the head. The files stay on the store. */
+  async dropShare(n: HubNode) {
+    const p = this.inProject(n);
+    const key = shareKey(n.sub, p.name);
+    const sh = this.data.shares?.[key];
+    if (!sh) return { deleted: false };
+    if (sh.machine !== n.id && (p.role === 'gateway' || this.data.nodes[sh.machine])) throw new HttpError(409, `only ${p.name}'s store forgets its share while it is on the mesh`, { reason: 'not-store' });
+    await this.host.update((d) => {
+      delete d.hub.shares?.[key];
+    });
+    this.changed(n.sub);
+    return { deleted: true };
   }
 
   /** A machine's config, waiting up to `waitMs` for it to change from `etag`. */

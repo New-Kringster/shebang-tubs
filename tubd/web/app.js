@@ -7,7 +7,7 @@ import { aquarium } from './aquarium.js';
 
 /**
  * @typedef {{ service: string, state: string, health: string, exitCode: number }} Service
- * @typedef {{ name: string, port?: number, url?: string, domain?: string, publicUrl?: string, publics?: { service: string, port: number, hostPort?: number, url?: string, addresses: string[] }[], paused?: string[], external?: { url: string, via?: string, service: string }[], icon?: string, iconUrl?: string, color?: string, authProvider?: string, authClaimable?: boolean, createdAt: string, services: Service[], activity?: string, version?: string, source?: TubSource, mesh?: string, meshOff?: boolean, tags?: string[], group?: string, limits?: TubLimits, disk?: 'btrfs' | 'sparse' }} Tub
+ * @typedef {{ name: string, port?: number, url?: string, domain?: string, publicUrl?: string, publics?: { service: string, port: number, hostPort?: number, url?: string, addresses: string[] }[], paused?: string[], external?: { url: string, via?: string, service: string }[], icon?: string, iconUrl?: string, color?: string, authProvider?: string, authClaimable?: boolean, createdAt: string, services: Service[], activity?: string, version?: string, source?: TubSource, mesh?: string, meshOff?: boolean, tags?: string[], group?: string, project?: string, limits?: TubLimits, disk?: 'btrfs' | 'sparse' }} Tub
  * @typedef {{ kind: 'btrfs' | 'sparse' | 'folder', reason?: string, on: boolean }} MachineDisks
  * @typedef {{ kind: 'btrfs' | 'sparse' | 'folder', usedBytes: number | null, allocatedBytes?: number, sizeBytes?: number, maxBytes?: number, mounted?: boolean, machine: MachineDisks }} DiskInfo
  * @typedef {{ t: string, visitors: number, pageviews: number }} AnalyticsPoint
@@ -19,7 +19,7 @@ import { aquarium } from './aquarium.js';
  * @typedef {TubLimits & { supported: boolean, reason?: string, inSlice: boolean, machine: { cpus: number, memoryBytes: number }, usage?: LimitUsage, restarted?: boolean }} LimitsInfo
  * @typedef {{ id: 'sherlock' | 'clerk' | 'custom', enabled: boolean, blocked?: boolean, detail?: string, shared?: boolean, env: string[], guide: string }} Provider
  * @typedef {{ default: string, providers: Provider[], usedBy: Record<string, string[] | undefined> }} Providers
- * @typedef {{ connected: boolean, url: string, email?: string, tier?: string, access?: 'public' | 'beta', services: { id: 'mqtt' | 'turn', env: string[], guide: string }[], appEnv: string[] }} ShebangServicesStatus
+ * @typedef {{ connected: boolean, url: string, email?: string, tier?: string, access?: 'public' | 'beta', services: { id: 'mqtt' | 'turn' | 'email', env: string[], guide: string }[], appEnv: string[] }} ShebangServicesStatus
  * @typedef {{ domain: string, kind: 'direct' | 'npm' | 'caddy' | 'traefik', reach: 'network' | 'host', host?: string, container?: string, email?: string, url?: string, user?: string, password?: true, ssl?: boolean, server?: string, entryPoint?: string, certResolver?: string, manual?: boolean, appliedAt?: string, error?: string, connector?: string }} Proxy
  * @typedef {{ enabled: boolean, connect: boolean, proxies?: Proxy[], via?: 'login' | 'sign-in' | 'token', login?: { state: 'waiting' | 'setting-up' | 'failed', url?: string, error?: string }, zones?: string[], domain?: string, tunnelName?: string, status?: string, connections?: number, edges?: { colo: string, since?: string }[], connector?: string, error?: string, tunnels?: TunnelOne[], dashboard?: string, dashboardAddress?: DashAddr, relay?: Relay }} Tunnel
  * @typedef {{ domain: string, name: string, connected: boolean, agreed: boolean, account: boolean, beta?: boolean, mobile?: boolean }} Relay
@@ -31,7 +31,7 @@ import { aquarium } from './aquarium.js';
  * @typedef {{ domain: string, via: 'login' | 'sign-in' | 'token' | 'relay', tunnelName: string, status?: string, connections?: number, edges?: { colo: string, since?: string }[], connector?: string, error?: string }} TunnelOne
  * @typedef {{ level: string, service?: string, message: string }} Issue
  * @typedef {{ running: boolean, done: number, total: number, current?: string, errors: Record<string, string>, error?: string }} MeshSync
- * @typedef {{ version: string, hostAddress: string, portRange: [number, number], onboarded: boolean, name?: string, named?: boolean, dashboard?: DashAddr, services?: { agreed?: boolean, at?: string }, mesh?: { on: boolean, sync: MeshSync } }} Instance
+ * @typedef {{ version: string, hostAddress: string, portRange: [number, number], onboarded: boolean, name?: string, named?: boolean, dashboard?: DashAddr, services?: { agreed?: boolean, at?: string }, mesh?: { on: boolean, sync: MeshSync }, cli?: string | null, networks?: { range: string, total: number, used: number, free: number } }} Instance
  * @typedef {{ id: string, kind: 'tubd' | 'cloudflared' | 'frpc' | 'other', label: string, image: string, state: string, status: string, createdAt?: string }} CoreContainer
  * @typedef {{ id: string, label: string, used?: number, limit?: number | null, note?: string, local?: boolean }} UsageItem
  * @typedef {{ tier?: string, unlimited: boolean, items: UsageItem[], source: 'services' | 'tubd' }} ServicesUsage
@@ -331,6 +331,8 @@ function placeCrumbs() {
       ? [{ label: 'Settings', href: '#/settings' }, section ? { label: section } : null]
       : hash.startsWith('#/core/')
         ? [{ label: 'Tubs', href: '#/tubs' }, { label: CORE_GROUP }]
+      : hash.startsWith('#/project/')
+        ? [{ label: 'Tubs', href: '#/tubs' }, { label: decodeURIComponent(hash.slice('#/project/'.length)) }]
         : hash.startsWith('#/templates')
           ? [{ label: 'Tubs', href: '#/tubs' }, { label: 'Templates' }]
           : hash.startsWith('#/tubs')
@@ -479,6 +481,7 @@ const ICONS = {
   bell: ['M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9', 'M10.3 21a1.94 1.94 0 0 0 3.4 0'],
   star: ['M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5-4.8-4.6 6.6-.9z'],
   table: [['r', 3, 4, 18, 16, 2], 'M3 10h18', 'M3 15h18', 'M9 10v10'],
+  palette: [['c', 13.5, 6.5, 0.5], ['c', 17.5, 10.5, 0.5], ['c', 8.5, 7.5, 0.5], ['c', 6.5, 12.5, 0.5], 'M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.93 0 1.65-.75 1.65-1.69 0-.44-.18-.84-.44-1.13-.29-.29-.44-.65-.44-1.13a1.64 1.64 0 0 1 1.67-1.67h2c3.05 0 5.55-2.5 5.55-5.55C21.97 6.01 17.46 2 12 2z'],
   rocket: ['M4.5 16.5c-1.5 1.3-2 5-2 5s3.7-.5 5-2c.7-.8.7-2.1-.1-2.9a2.2 2.2 0 0 0-2.9-.1z', 'M12 15l-3-3a22 22 0 0 1 2-3.9A12.9 12.9 0 0 1 22 2c0 2.7-.8 7.5-6 11a22.4 22.4 0 0 1-4 2z', 'M9 12H4s.6-3 2-4c1.6-1.1 5 0 5 0', 'M12 15v5s3-.6 4-2c1.1-1.6 0-5 0-5'],
 };
 
@@ -766,9 +769,11 @@ function fold(ic, title, open) {
  * colour and treatment). A hidden section is closed, so it stops polling;
  * showing it opens it, which loads it. On a phone a button above the stage
  * names the section shown and opens the menu.
- * @param {{ id: string, el: HTMLDetailsElement, group?: string }[]} secs @param {(id: string) => string} hrefOf @param {string} label @param {Record<string, string>} [words]
+ * Off Advanced, the menu lists only the sections `simple` names; the one
+ * showing is listed either way.
+ * @param {{ id: string, el: HTMLDetailsElement, group?: string }[]} secs @param {(id: string) => string} hrefOf @param {string} label @param {Record<string, string>} [words] @param {(id: string) => boolean} [simple]
  */
-function sectioned(secs, hrefOf, label, words = SECTION_WORDS) {
+function sectioned(secs, hrefOf, label, words = SECTION_WORDS, simple = (/** @type {string} */ _id) => true) {
   const nav = h('nav', { class: 'secnav', 'aria-label': label });
   const here = h('span', { class: 'secnav-here' });
   const toggle = h('button', { class: 'secnav-toggle', type: 'button', 'aria-label': `${label}: open the menu`, onclick: () => openSide(true) }, here, icon('chevron', 18));
@@ -812,9 +817,11 @@ function sectioned(secs, hrefOf, label, words = SECTION_WORDS) {
     // A new group starts with its name, so a long list reads in parts.
     if (sec.group && sec.group !== lastGroup) list.append(h('span', { class: 'secnav-group', 'aria-hidden': 'true' }, sec.group));
     lastGroup = sec.group;
+    if (!simple(sec.id)) a.dataset.adv = '';
     list.append(a);
     items.set(sec.id, a);
   }
+  list.append(advancedToggle());
   const stage = h('div', { class: 'sec-stage' }, ...secs.map((x) => x.el));
   /** @param {string | undefined} id @param {boolean} [focus] moved by the reader, so the keyboard follows */
   const show = (id, focus = false) => {
@@ -835,6 +842,12 @@ function sectioned(secs, hrefOf, label, words = SECTION_WORDS) {
   };
   return { el: h('div', { class: 'sectioned' }, toggle, stage), nav, show, title: () => items.get(shown)?.querySelector('.secnav-title')?.textContent ?? '' };
 }
+
+/** A tub's sections off Advanced: how it is, its logs and its deploys (and pages it made). */
+const TUB_SIMPLE = new Set(['glance', 'logs', 'deploys']);
+
+/** Settings' sections off Advanced: what only a person does, and alerts. */
+const SETTINGS_SIMPLE = new Set(['agents', 'public', 'signin', 'alerts']);
 
 /** The last of a tub's sections, apart from the rest. */
 const DANGER_GROUP = 'Danger zone';
@@ -882,6 +895,8 @@ const SECTION_WORDS = {
   github: 'Deploy from a repository, and keep each tub\'s code there.',
   disks: 'Whether new tubs get a disk of their own.',
   agents: 'Let an agent deploy and manage tubs with a key of its own.',
+  design: 'Optional: the colours, type and corners every app built here shares. Agents read it before they build a page.',
+  rules: 'How agents work here: they read these first, so they go ahead instead of stopping to ask.',
   key: 'The key scripts use. Agents should sign in instead.',
   about: 'This instance: its name, version and ports.',
 };
@@ -1121,6 +1136,43 @@ async function restartTub(name, redraw, rank = 3) {
 }
 
 for (const el of document.querySelectorAll('[data-icon]')) el.prepend(icon(/** @type {HTMLElement} */ (el).dataset.icon ?? '', 20));
+
+// ---- Advanced ------------------------------------------------------------------
+// The dashboard is a monitoring front: off, the menus keep to watching tubs and
+// the few things only a person does (connect an agent, a web address, sign-in).
+// Advanced shows every screen again. A view on this browser only, not a setting:
+// nothing is turned off, search reaches everything, and a link to a section
+// shows it either way.
+
+/** Whether the full menus show. */
+function advancedOn() {
+  return document.body.classList.contains('advanced');
+}
+
+/** @param {boolean} on */
+function setAdvanced(on) {
+  document.body.classList.toggle('advanced', on);
+  for (const b of document.querySelectorAll('.adv-toggle')) b.setAttribute('aria-pressed', String(on));
+  try {
+    localStorage.setItem('tubs.advanced', on ? '1' : '0');
+  } catch {
+    // private mode: it just isn't remembered
+  }
+}
+
+/** The switch at the foot of a menu. */
+function advancedToggle() {
+  return h(
+    'button',
+    { type: 'button', class: 'nav-item adv-toggle', 'aria-pressed': String(advancedOn()), dataset: { tipMini: 'Advanced' }, onclick: () => setAdvanced(!advancedOn()) },
+    icon('layers', 20),
+    h('span', {}, 'Advanced'),
+    h('span', { class: 'adv-switch', 'aria-hidden': 'true' }),
+  );
+}
+
+setAdvanced(localStorage.getItem('tubs.advanced') === '1');
+document.getElementById('side-main')?.append(advancedToggle());
 
 // ---- Receipts -----------------------------------------------------------------
 
@@ -1861,7 +1913,7 @@ function tubTile(t, refresh, o = {}) {
     'article',
     { class: `tile${o.compact ? ' compact' : ''}`, dataset: { tone: st.tone, tub: t.name } },
     tubMark(t, st),
-    h('div', { class: 'tile-main' }, h('span', { class: 'tile-title' }, h('a', { class: 'tile-name', href: `#/tub/${encodeURIComponent(t.name)}`, style: `view-transition-name: tub-${t.name}` }, t.name), t.tags?.includes(STAR) ? h('span', { class: 'tile-star', 'aria-label': 'Starred' }, icon('star', 13)) : null), where, limitLine(t)),
+    h('div', { class: 'tile-main' }, h('span', { class: 'tile-title' }, h('a', { class: 'tile-name', href: `#/tub/${encodeURIComponent(t.name)}`, style: `view-transition-name: tub-${t.name}` }, t.name), t.tags?.includes(STAR) ? h('span', { class: 'tile-star', 'aria-label': 'Starred' }, icon('star', 13)) : null), t.project ? h('a', { class: 'tile-project', href: `#/project/${encodeURIComponent(t.project)}` }, icon('layers', 12), `Part of ${t.project}`) : null, where, limitLine(t)),
     h(
       'div',
       { class: 'tile-actions' },
@@ -2279,16 +2331,19 @@ async function showTubs() {
       ...loose.map((t) => tubTile(t, refresh)),
       ...(coreTubs.length || core.length ? [groupTile(CORE_GROUP, coreTubs, core, refresh)] : []),
     ];
+    /** @type {Project[]} */
+    const projects = tubs.some((t) => t.project) ? await api('GET', '/v1/projects').catch(() => []) : [];
+    const strip = projectStrip(projects);
     renew(hiddenGrid, ...hid.map((t) => tubTile(t, refresh)));
     hiddenCount.textContent = String(hid.length);
     hidden.hidden = !hid.length;
     if (view === 'table') {
       renew(table, tubTable([...listed, ...coreTubs].sort(byRank), refresh));
-      if (!table.isConnected) body.replaceChildren(table, hidden);
+      body.replaceChildren(...(strip ? [strip] : []), table, hidden);
       return;
     }
     renew(grid, ...tiles);
-    if (!grid.isConnected) body.replaceChildren(grid, hidden);
+    body.replaceChildren(...(strip ? [strip] : []), grid, hidden);
     if (first) arrive(tiles);
     first = false;
   };
@@ -2297,6 +2352,208 @@ async function showTubs() {
 }
 
 
+
+// ---- Projects ---------------------------------------------------------------------
+// A project is several tubs, here and on other instances on the same mesh head,
+// that name it in tub.yaml (project:). The Tubs page lists them above the tubs;
+// a project's page shows which part runs where: each instance a blob holding its
+// parts, joined to the others by a strand, the mesh that lets the parts reach
+// each other by name.
+
+/** @typedef {{ part: string, place?: string, here: boolean, state?: 'running' | 'partial' | 'stopped', machine?: string, address?: string, online?: boolean, lastHandshakeAt?: string, system?: 'store' | 'gateway', shared?: string[] }} ProjectPart */
+/** @typedef {{ name: string, parts: ProjectPart[], clashes: string[], note?: string, share?: { home?: string, online: boolean, stale: boolean } }} Project */
+
+/**
+ * The project's shared files, in a sentence and a tone: where they live, and
+ * whether the mesh head hears from the store that holds them.
+ * @param {Project} p @returns {{ tone: string, words: string, volumes: string[] } | null}
+ */
+function shareSummary(p) {
+  const volumes = [...new Set(p.parts.flatMap((x) => x.shared ?? []))].sort();
+  const store = p.parts.find((x) => x.system === 'store');
+  if (!volumes.length && !store && !p.share) return null;
+  const home = p.share?.home ?? (store ? placeOfPart(store) : undefined);
+  const here = !!store?.here;
+  const where = home ? (here ? `${home} (this instance)` : home) : 'an instance not known yet';
+  if (p.share?.stale) return { tone: 'bad', words: `The shared files were kept on ${where}, but its store has left the mesh. Parts can't read or write them until it is back.`, volumes };
+  if (p.share && !p.share.online) return { tone: 'bad', words: `The shared files live on ${where}, which the mesh head can't reach right now. Parts can't read or write them until it is back.`, volumes };
+  return { tone: 'ok', words: `The shared files live on ${where}, in ${p.name}-s3. Each part gets them as a folder and as S3.`, volumes };
+}
+
+/** Where a part runs. @param {ProjectPart} p */
+const placeOfPart = (p) => p.place ?? 'another instance';
+
+/** A part's tone: here from its services, elsewhere from whether the mesh head hears from it. @param {ProjectPart} p */
+function partTone(p) {
+  if (p.here) return p.state === 'running' ? 'ok' : p.state === 'partial' ? 'warn' : 'off';
+  return p.online ? 'ok' : 'off';
+}
+
+/** A part's state, in words. @param {ProjectPart} p */
+function partWord(p) {
+  if (p.here) return p.state === 'running' ? 'Running' : p.state === 'partial' ? 'Partly running' : 'Stopped';
+  return p.online ? 'On the mesh' : p.lastHandshakeAt ? `Last heard ${ago(p.lastHandshakeAt)}` : 'Not heard from';
+}
+
+/** The places a project's parts run on, this instance first. @param {Project} p */
+function placesOf(p) {
+  return [...new Set(p.parts.map(placeOfPart))];
+}
+
+let mapIds = 0;
+/**
+ * A project as blobs: each instance a blob with its parts in it, joined to the
+ * next by a strand of the same stuff. Small on the Tubs page, large on the
+ * project's own.
+ * @param {Project} p @param {boolean} [small]
+ */
+function projectMap(p, small = false) {
+  const places = placesOf(p);
+  const n = Math.max(places.length, 1);
+  const W = small ? 240 : 760;
+  const H = small ? 92 : 250;
+  const R = small ? 26 : 74;
+  const dot = small ? 5 : 15;
+  const id = `goo-${++mapIds}`;
+  const el = (/** @type {string} */ tag, /** @type {Record<string, string | number>} */ attrs = {}, /** @type {(Element | string)[]} */ ...kids) => {
+    const e = document.createElementNS(SVG_NS, tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
+    for (const c of kids) e.append(c);
+    return e;
+  };
+  const centers = places.map((_, i) => ({ x: (W * (i + 0.5)) / n, y: small ? H / 2 : R + 30 }));
+  /** @type {{ p: ProjectPart, x: number, y: number }[]} */
+  const dots = [];
+  places.forEach((pl, i) => {
+    const mine = p.parts.filter((x) => placeOfPart(x) === pl);
+    const c = /** @type {{ x: number, y: number }} */ (centers[i]);
+    const ring = mine.length === 1 ? 0 : R * 0.5;
+    mine.forEach((x, k) => {
+      const a = -Math.PI / 2 + (2 * Math.PI * k) / mine.length;
+      dots.push({ p: x, x: c.x + ring * Math.cos(a), y: c.y + ring * Math.sin(a) });
+    });
+  });
+  const goo = el('g', { class: 'pmap-goo', filter: `url(#${id})` });
+  places.forEach((pl, i) => {
+    const c = /** @type {{ x: number, y: number }} */ (centers[i]);
+    const here = p.parts.some((x) => x.here && placeOfPart(x) === pl);
+    goo.append(el('circle', { cx: c.x, cy: c.y, r: R * 0.82, class: here ? 'pmap-blob here' : 'pmap-blob' }));
+  });
+  for (const d of dots) goo.append(el('circle', { cx: d.x, cy: d.y, r: dot * 2.1, class: d.p.here ? 'pmap-blob here' : 'pmap-blob' }));
+  // Strands: beads along the line from one instance to the next, which the filter melts into one.
+  for (let i = 0; i + 1 < centers.length; i++) {
+    const a = /** @type {{ x: number, y: number }} */ (centers[i]);
+    const b = /** @type {{ x: number, y: number }} */ (centers[i + 1]);
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    const step = R * 0.16;
+    for (let t = 0; t <= len; t += step) {
+      const f = t / len;
+      // Thinnest in the middle, as two drops pulling apart.
+      const r = R * ((small ? 0.2 : 0.15) + 0.12 * Math.abs(f - 0.5) * 2);
+      goo.append(el('circle', { cx: a.x + (b.x - a.x) * f, cy: a.y + (b.y - a.y) * f, r, class: 'pmap-blob' }));
+    }
+  }
+  const blur = small ? 3 : 9;
+  const svg = el(
+    'svg',
+    { viewBox: `0 0 ${W} ${H}`, class: small ? 'pmap small' : 'pmap', role: 'img', 'aria-label': `${p.name}: ${p.parts.length} ${p.parts.length === 1 ? 'part' : 'parts'} on ${places.join(', ')}` },
+    el('defs', {}, el('filter', { id, x: '-20%', y: '-40%', width: '140%', height: '180%' }, el('feGaussianBlur', { in: 'SourceGraphic', stdDeviation: blur, result: 'b' }), el('feColorMatrix', { in: 'b', mode: 'matrix', values: '1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -9', result: 'goo' }), el('feComposite', { in: 'SourceGraphic', in2: 'goo', operator: 'atop' }))),
+    goo,
+  );
+  for (const d of dots) {
+    const tone = partTone(d.p);
+    const g = el('g', { class: 'pmap-part', 'data-tone': tone }, el('title', {}, `${d.p.part} on ${placeOfPart(d.p)}: ${partWord(d.p)}`), el('circle', { cx: d.x, cy: d.y, r: dot, class: 'pmap-dot' }));
+    if (!small) g.append(el('text', { x: d.x, y: d.y + dot + 17, class: 'pmap-label' }, d.p.part));
+    svg.append(g);
+  }
+  if (!small) {
+    places.forEach((pl, i) => {
+      const c = /** @type {{ x: number, y: number }} */ (centers[i]);
+      const here = p.parts.some((x) => x.here && placeOfPart(x) === pl);
+      svg.append(el('text', { x: c.x, y: c.y + R + 52, class: here ? 'pmap-place here' : 'pmap-place' }, here ? `${pl} (this instance)` : pl));
+    });
+  }
+  return svg;
+}
+
+/** The project tiles above the tubs: one per project, linking to its page. @param {Project[]} list */
+function projectStrip(list) {
+  if (!list.length) return null;
+  return h(
+    'section',
+    { class: 'projects', 'aria-label': 'Projects' },
+    ...list.map((p) => {
+      const places = placesOf(p);
+      const bad = p.parts.filter((x) => partTone(x) !== 'ok').length;
+      const shareDown = shareSummary(p)?.tone === 'bad';
+      return h(
+        'a',
+        { class: 'project-tile', href: `#/project/${encodeURIComponent(p.name)}` },
+        projectMap(p, true),
+        h('span', { class: 'project-tile-text' }, h('b', {}, p.name), h('span', { class: 'muted small' }, `${p.parts.length} ${p.parts.length === 1 ? 'part' : 'parts'} on ${places.length} ${places.length === 1 ? 'instance' : 'instances'}`), bad || p.clashes.length || shareDown ? h('span', { class: 'small', dataset: { tone: 'warn' } }, icon('alert', 13), shareDown ? 'Shared files out of reach' : p.clashes.length ? 'Two parts share a name' : `${bad} ${bad === 1 ? 'needs' : 'need'} attention`) : null),
+      );
+    }),
+  );
+}
+
+/** @param {string} name */
+async function showProject(name) {
+  const back = h('a', { class: 'back', href: '#/tubs' }, icon('back', 16), 'Tubs');
+  const head = h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, name), h('p', { class: 'tally' }, skel('skel-line w-30 thin'))));
+  const body = h('div', { class: 'project-page' }, h('div', { class: 'panel' }, skel('skel-line w-60'), skel('skel-line w-40')));
+  render(back, head, body);
+  let drawn = '';
+  const draw = async () => {
+    /** @type {Project} */
+    let p;
+    try {
+      p = await api('GET', `/v1/projects/${encodeURIComponent(name)}`);
+    } catch (err) {
+      if (/** @type {any} */ (err)?.status !== 404) throw err;
+      return void render(back, h('div', { class: 'panel empty' }, disc('off', 'layers', 'big'), h('h2', {}, `No project named ${name}`), h('p', {}, 'A project is the tubs that say project: ', h('code', {}, name), ' in their tub.yaml. None here does.'), h('a', { class: 'btn', href: '#/tubs' }, icon('back', 16), 'All tubs')));
+    }
+    const key = JSON.stringify(p);
+    if (key === drawn) return;
+    drawn = key;
+    const places = placesOf(p);
+    head.replaceChildren(h('div', {}, h('h1', {}, p.name), h('p', { class: 'muted' }, `${p.parts.length} ${p.parts.length === 1 ? 'part' : 'parts'} on ${places.length} ${places.length === 1 ? 'instance' : 'instances'}. The parts reach each other by tub name over the mesh.`)));
+    const rows = p.parts.map((x) =>
+      h(
+        'tr',
+        {},
+        h('td', {}, x.here ? h('a', { href: `#/tub/${encodeURIComponent(x.part)}` }, x.part) : h('span', {}, x.part), x.system ? h('span', { class: 'muted small' }, x.system === 'store' ? ' holds the shared files' : ' reaches the shared files') : x.shared?.length ? h('span', { class: 'muted small' }, ` mounts ${x.shared.join(', ')}`) : null),
+        h('td', {}, x.here ? h('span', {}, placeOfPart(x), h('span', { class: 'muted' }, ' (this instance)')) : placeOfPart(x)),
+        h('td', {}, h('span', { class: 'part-state', dataset: { tone: partTone(x) } }, h('i', { class: 'dot' }), partWord(x))),
+        h('td', {}, x.machine ? h('code', {}, p.clashes.includes(x.part) ? `${x.machine}.mesh.internal` : x.part) : h('span', { class: 'muted' }, x.here ? 'Not on the mesh' : '')),
+      ),
+    );
+    renew(
+      body,
+      h('div', { class: 'panel pmap-panel' }, projectMap(p)),
+      p.note ? h('p', { class: 'notice' }, icon('info', 16), h('span', {}, p.note)) : null,
+      ((sh) =>
+        sh
+          ? h(
+              'div',
+              { class: 'panel project-share', dataset: { tone: sh.tone } },
+              h('h2', {}, 'Shared files'),
+              h('p', {}, h('span', { class: 'part-state', dataset: { tone: sh.tone } }, h('i', { class: 'dot' })), sh.words),
+              sh.volumes.length ? h('p', { class: 'muted small' }, `Volumes: ${sh.volumes.join(', ')}. Each is a folder of the ${p.name} bucket.`) : null,
+            )
+          : null)(shareSummary(p)),
+      p.clashes.length
+        ? h('p', { class: 'notice' }, icon('alert', 16), h('span', {}, `${p.clashes.join(', ')}: two parts share this name on different instances, so neither answers to it. Rename one of the tubs; until then each is reached by its machine name.`))
+        : null,
+      h(
+        'div',
+        { class: 'tub-table-wrap' },
+        h('table', { class: 'tub-table project-parts' }, h('thead', {}, h('tr', {}, h('th', {}, 'Part'), h('th', {}, 'Runs on'), h('th', {}, 'State'), h('th', {}, 'Reached as'))), h('tbody', {}, ...rows)),
+      ),
+    );
+  };
+  await draw();
+  poll(draw);
+}
 
 // ---- Go to ------------------------------------------------------------------------
 // Ctrl+K (or /) opens one box that finds any page, tub, section of a tub,
@@ -5113,6 +5370,7 @@ async function showTub(name, section) {
     (id) => `#/tub/${encodeURIComponent(name)}/${id}`,
     `${name}'s menu`,
     { ...SECTION_WORDS, ...Object.fromEntries(own.pages.map((pg) => [`x-${pg.id}`, `A page ${name} made: its own widgets. Customize arranges them.`])) },
+    (id) => TUB_SIMPLE.has(id) || id.startsWith('x-'),
   );
   // The sidebar's head: the tub's mark and name, and its state in words.
   const sideMark = h('span', { class: 'side-tub-mark' });
@@ -6722,8 +6980,9 @@ function historyPanel(name) {
 
 /** The build packs in words, for a folder with no compose file. */
 const PACK_WORDS = /** @type {Record<string, [string, string]>} */ ({
-  auto: ['Choose for me', 'A Dockerfile if there is one, then plain files with an index.html, then Railpack.'],
+  auto: ['Choose for me', 'A Dockerfile if there is one, then a wrangler.json, then plain files with an index.html, then Railpack.'],
   dockerfile: ['Its Dockerfile', 'Built with docker build.'],
+  site: ['A site', 'A wrangler.json: its files, and functions if it has them, run by workerd. No build.'],
   static: ['Plain files', 'Served as they are: HTML, CSS, a built site.'],
   railpack: ['Railpack', 'Works out how to build and start Node, Python, Go, Ruby, PHP, Java and more.'],
 });
@@ -7084,7 +7343,7 @@ function envPanel(name) {
   const adder = h('form', { class: 'env-add' });
   const bar = h('div', { class: 'savebar', hidden: true, role: 'region', 'aria-label': 'Unsaved changes' });
   f.body.append(head, rows, adder, bar);
-  /** @typedef {{ key: string, set: boolean, length: number, value?: string, needed?: boolean, about?: string, managed?: boolean }} EnvVar */
+  /** @typedef {{ key: string, set: boolean, length: number, value?: string, needed?: boolean, about?: string, managed?: boolean, shared?: boolean }} EnvVar */
   /** @type {EnvVar[]} */
   let vars = [];
   let revealed = false;
@@ -7158,6 +7417,7 @@ function envPanel(name) {
         { class: 'env-key' },
         h('span', { class: 'mono' }, v.key),
         v.needed ? hint(h('span', { class: 'tag' }, 'Needed'), noteBody(`${name} needs it`, v.about ?? 'Its tub.yaml lists this key under needs: the app does not work without a value.')) : null,
+        v.shared ? hint(h('span', { class: 'tag tag-core' }, 'Shared key'), noteBody('A shared key', 'This value is the shared key of the same name, kept once for every app in Settings › Shared keys. Replacing it there replaces it here; a value of your own here keeps it out.')) : null,
         v.managed ? hint(h('span', { class: 'tag tag-core' }, 'Set by tubs'), noteBody('Set by tubs', 'tubs writes this key itself (sign-in, Shebang services). A change here lasts until tubs writes it again.')) : null,
         isNew ? h('span', { class: 'tag tag-ok' }, 'New') : null,
       ),
@@ -9601,7 +9861,7 @@ async function showSettings(open) {
       h('h3', { class: 'group-head' }, icon('gauge', 17), 'What your account allows'),
       servicesRates(),
       h('hr', { class: 'group-rule' }),
-      h('h3', { class: 'group-head' }, icon('zap', 17), 'MQTT and TURN by shebang', mqttTurn.state),
+      h('h3', { class: 'group-head' }, icon('zap', 17), 'MQTT, TURN and email by shebang', mqttTurn.state),
       mqttTurn.el,
     );
   }
@@ -9652,9 +9912,19 @@ async function showSettings(open) {
     keyBox,
   );
 
+  const rules = fold('list', 'House rules', open === 'rules');
+  rules.status('What agents do without asking');
+  rules.body.append(rulesCard());
+
+  const sharedKeys = fold('lock', 'Shared keys', open === 'keys');
+  sharedKeys.body.append(keysCard(sharedKeys.status));
+
+  const design = fold('palette', 'Design system', open === 'design');
+  design.body.append(designCard(design.status));
+
   const agents = fold('bot', 'Connect an agent', open === 'agents');
   agents.status('Sign in with shebang-tubs');
-  agents.body.append(agentCard());
+  agents.body.append(agentCard({ renew: true }));
 
   const about = fold('info', 'About this instance', open === 'about');
   about.status(`${inst.name ?? ''} · version ${inst.version}`);
@@ -9665,7 +9935,8 @@ async function showSettings(open) {
       h('dt', {}, 'Name'),
       h('dd', {}, inst.name ?? '', ' ', inst.dashboard ? btn('pencil', 'Rename', { class: 'btn btn-quiet btn-small', onclick: () => inst.dashboard && renameDialog(inst.dashboard, inst.dashboard.host?.split('.').slice(1).join('.'), () => showSettings('about')) }) : null),
       h('dt', {}, 'Version'),
-      h('dd', {}, inst.version), h('dt', {}, 'Tub address'), h('dd', {}, inst.hostAddress), h('dt', {}, 'Tub ports'), h('dd', {}, `${inst.portRange[0]}–${inst.portRange[1]}`)),
+      h('dd', {}, inst.version), h('dt', {}, 'Tub address'), h('dd', {}, inst.hostAddress), h('dt', {}, 'Tub ports'), h('dd', {}, `${inst.portRange[0]}–${inst.portRange[1]}`),
+      ...(inst.networks ? [h('dt', {}, 'Tub networks'), h('dd', {}, `${inst.networks.free} of ${inst.networks.total} free (${inst.networks.range})`)] : [])),
   );
 
   const asFold = (/** @type {HTMLElement} */ el) => /** @type {HTMLDetailsElement} */ (el);
@@ -9674,6 +9945,8 @@ async function showSettings(open) {
       { id: 'public', el: asFold(tunnelCard(false)), group: 'Your apps' },
       { id: 'signin', el: asFold(providersCard(false)), group: 'Your apps' },
       { id: 'analytics', el: asFold(analyticsCard(open === 'analytics')), group: 'Your apps' },
+      { id: 'design', el: asFold(design.el), group: 'Your apps' },
+      { id: 'keys', el: asFold(sharedKeys.el), group: 'Your apps' },
       { id: 'account', el: asFold(account.el), group: 'Accounts' },
       { id: 'services', el: asFold(shebang.el), group: 'Accounts' },
       { id: 'github', el: asFold(githubCard(false)), group: 'Accounts' },
@@ -9682,6 +9955,7 @@ async function showSettings(open) {
       { id: 'disks', el: asFold(disksCard(false)), group: 'Data' },
       { id: 'alerts', el: asFold(alertsCard(false)), group: 'Alerts' },
       { id: 'phones', el: asFold(phonesCard(false)), group: 'Alerts' },
+      { id: 'rules', el: asFold(rules.el), group: 'Agents and scripts' },
       { id: 'agents', el: asFold(agents.el), group: 'Agents and scripts' },
       { id: 'key', el: asFold(apiKey.el), group: 'Agents and scripts' },
       { id: 'mesh', el: asFold(meshCard(open === 'mesh')), group: 'This instance' },
@@ -9689,7 +9963,8 @@ async function showSettings(open) {
     ],
     (id) => `#/settings/${id}`,
     'Settings',
-    { ...SECTION_WORDS, services: 'Sign-in for your apps with a shebang account (SbIS), and more to come.', mesh: 'A private network for your tubs and your machines, with its head on this instance or on one someone else runs.', account: 'Your password for this dashboard, and signing in with shebang.', analytics: 'Every request through tubd’s Caddy, and pageviews from the tag: this machine, shebang, or nobody. Each tub can be left out.', snapshots: 'How many snapshots each tub keeps, how large they may grow, and how often they are taken.', offsite: 'A bucket elsewhere that every snapshot is copied to, encrypted, so losing this machine does not lose your data.', alerts: 'What tubs tells you about, on your phone and at your own webhooks.', phones: 'The phones signed in with the shebang tubs app, which get alerts.', disks: 'Whether each new tub gets a disk of its own, and Docker images nothing uses any more.' },
+    { ...SECTION_WORDS, services: 'Sign-in for your apps with a shebang account (SbIS), and more to come.', mesh: 'A private network for your tubs and your machines, with its head on this instance or on one someone else runs.', account: 'Your password for this dashboard, and signing in with shebang.', analytics: 'Every request through tubd’s Caddy, and pageviews from the tag: this machine, shebang, or nobody. Each tub can be left out.', snapshots: 'How many snapshots each tub keeps, how large they may grow, and how often they are taken.', offsite: 'A bucket elsewhere that every snapshot is copied to, encrypted, so losing this machine does not lose your data.', alerts: 'What tubs tells you about, on your phone and at your own webhooks.', phones: 'The phones signed in with the shebang tubs app, which get alerts.', disks: 'Whether each new tub gets a disk of its own, and Docker images nothing uses any more.', keys: 'API keys and passwords you give once, for every app that needs them.' },
+    (id) => SETTINGS_SIMPLE.has(id),
   );
   render(h('div', { class: 'page-head' }, h('h1', {}, 'Settings')), page.el);
   takeSide(page.nav, { back: ['#/', 'Dashboard'], head: h('p', { class: 'side-title' }, icon('gear', 18), 'Settings') });
@@ -11131,6 +11406,19 @@ async function servicesAgreement(o = {}) {
       ],
     ),
   );
+  // Email has a daily allowance for every account; approval raises it.
+  const emailLimits = hint(
+    h('span', { class: 'tag tag-limits' }, 'Limits apply'),
+    noteBody(
+      'How much email your apps can send',
+      'Mail goes out from a shebang address under your app\'s name, and replies go where the app says. Every account has a daily allowance, counted in recipients over the last 24 hours. To raise it, contact Braven to get your shebang account approved.',
+      [
+        ['Each day', '100 recipients'],
+        ['Each message', 'up to 10 recipients'],
+        ['Approved', '2,000 a day, 50 per message'],
+      ],
+    ),
+  );
   const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: agreed, 'aria-label': 'Use Shebang services' }));
   const state = h('span', { class: 'tag' });
   const account = h('div', { class: 'svc-account' });
@@ -11143,6 +11431,7 @@ async function servicesAgreement(o = {}) {
     item('/brands/tubsdev.svg', 'tubs.dev addresses', 'Free web addresses for your tubs when you have no domain of your own.'),
     item('/brands/mqtt.svg', 'MQTT by shebang', 'For IoT applications.'),
     item('/brands/webrtc.svg', 'TURN by shebang', 'WebRTC relay service for video streaming and calls, voice calls.', limits),
+    item('/brands/email.svg', 'Email by shebang', 'Send email from your tubs, such as sign-in links, receipts and alerts.', emailLimits),
     item('/brands/inbox.svg', 'Webhook inbox', 'A public address for webhooks that keeps them while a tub is offline and hands them over when it is back.'),
     item('/brands/status.svg', 'Status pages', 'External uptime monitoring for your tubs, hosted by shebang. Includes a public page anyone can open to see whether they are online.'),
     item('/brands/mesh.svg', 'tubs mesh over shebang', 'Your tubs\' mesh on shebang\'s hub, so there is no head to run yourself. No extra sign-in.'),
@@ -11150,7 +11439,6 @@ async function servicesAgreement(o = {}) {
     h(
       'div',
       { class: 'svc-soon' },
-      item('/brands/email.svg', 'Email', 'Send and receive email from your tubs.'),
       item('/brands/portrelay.svg', 'Port relay', 'Port forwarding for tubs that require it, such as Minecraft.'),
       item('/brands/analytics.svg', 'Analytics by shebang', 'Visits to your tubs counted by shebang, so your machine only serves the script. tubs also counts anonymous totals, such as how many tubs are online and their average uptime. Turn it off for each tub or entirely; off whenever Shebang services are off.'),
     ),
@@ -11292,11 +11580,11 @@ function servicesGroup() {
       h(
         'p',
         { class: 'muted' },
-        'Shebang hosts an MQTT broker and a TURN server for WebRTC. A tub that says ',
-        h('code', {}, 'shebang: [mqtt, turn]'),
+        'Shebang hosts an MQTT broker, a TURN server for WebRTC and outgoing email. A tub that says ',
+        h('code', {}, 'shebang: [mqtt, turn, email]'),
         ' in its tub.yaml gets an app of its own on your account, with its credentials in its .env.',
       ),
-      free ? h('p', { class: 'muted' }, 'Free: TURN allows 3 relayed sessions per app at once, at 500 kbit/s each. MQTT has no traffic limit.') : h('p', { class: 'muted' }, 'Your account is approved: no limits.'),
+      free ? h('p', { class: 'muted' }, 'Free: TURN allows 3 relayed sessions per app at once, at 500 kbit/s each. Email reaches 100 recipients a day, up to 10 per message. MQTT has no traffic limit.') : h('p', { class: 'muted' }, 'Your account is approved: no limits on MQTT and TURN, and email reaches 2,000 recipients a day, up to 50 per message.'),
     );
   })().catch((err) => {
     state.textContent = 'not available';
@@ -11537,12 +11825,12 @@ function stepDone(done) {
   b.className = `btn wizard-next ${done ? 'btn-primary' : 'btn-skip'}`;
 }
 
-const WELCOME_STEPS = ['Name', 'Services', 'Web addresses', 'Sign-in', 'GitHub', 'Agents'];
-const WELCOME_ICONS = ['home', 'shebang', 'globe', 'shield', 'github', 'bot'];
+const WELCOME_STEPS = ['Name', 'Services', 'Web addresses', 'Sign-in', 'GitHub', 'House rules', 'Agents'];
+const WELCOME_ICONS = ['home', 'shebang', 'globe', 'shield', 'github', 'list', 'bot'];
 /** Steps shown with a brand's logo rather than a line icon. @type {Record<string, string>} */
 const WELCOME_LOGOS = { shebang: '/brands/shebang.svg', github: '/brands/github.svg' };
 
-/** @param {number} step 1-6 */
+/** @param {number} step 1-7 */
 async function showWelcome(step) {
   step = Math.min(Math.max(step, 1), WELCOME_STEPS.length);
   // A form someone typed into but didn't submit would be lost by moving on.
@@ -11628,8 +11916,21 @@ async function showWelcome(step) {
       h('p', { class: 'lead' }, 'Connect GitHub and a tub updates itself each time you push to its repository\'s main branch.'),
       githubStep(),
     );
+  } else if (step === 6) {
+    // The rules as they start are a fine answer: moving on keeps them as chosen.
+    leaving = async () => {
+      try {
+        /** @type {{ on: string[], own: string[], chosen: boolean }} */
+        const r = await api('GET', '/v1/rules');
+        if (!r.chosen) await api('PUT', '/v1/rules', { on: r.on, own: r.own });
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    body = h('div', { class: 'wizard' }, h('h1', {}, 'House rules'), h('p', { class: 'lead' }, 'How your agents work here. They read these first, so they go ahead instead of stopping to ask.'), rulesCard());
   } else {
-    body = h('div', { class: 'wizard' }, h('h1', {}, 'Connect an agent'), h('p', { class: 'lead' }, 'Paste this into your agent. It signs in with the shebang-tubs tool, and you approve it here.'), agentCard());
+    body = h('div', { class: 'wizard' }, h('h1', {}, 'Connect an agent'), h('p', { class: 'lead' }, 'Paste this into your agent once. It signs in on its own, now and whenever it comes back.'), agentCard());
   }
   render(
     steps,
@@ -11652,31 +11953,478 @@ async function showWelcome(step) {
 }
 
 /**
- * The instructions an owner pastes into an agent: no key, only where this
- * instance is and how to sign in. Below them, the agents that signed in, and
- * any waiting for approval.
+ * The owner's house rules: the common ones as checkboxes, then the owner's own
+ * lines. Each change saves at once. In onboarding and Settings > House rules.
  */
-function agentCard() {
+/** @typedef {{ key: string, about?: string, length: number, setAt: string, setBy?: string, tubs: string[] }} SharedKey */
+/** @typedef {{ keys: SharedKey[], wanted: { key: string, about?: string, tubs: string[] }[] }} SharedKeys */
+
+/**
+ * Settings: keys kept once for every tub that needs them. Values go in and
+ * never come back out; each key says which apps use it.
+ * @param {(text: string, tone?: string) => void} status
+ */
+function keysCard(status) {
+  const box = h('div', { class: 'keys-card' }, skelRows(2));
+  const tubLinks = (/** @type {string[]} */ tubs) => tubs.flatMap((t, i) => [i ? ', ' : '', h('a', { href: `#/tub/${encodeURIComponent(t)}/env` }, t)]);
+  /** A form that keeps one key: its name (fixed when replacing), the value, what it is. @param {{ key?: string, about?: string, done: () => void }} o */
+  const form = (o) => {
+    const name = /** @type {HTMLInputElement} */ (h('input', { type: 'text', required: true, pattern: '[A-Za-z_][A-Za-z0-9_]*', placeholder: 'OPENAI_API_KEY', 'aria-label': 'Name', autocomplete: 'off', spellcheck: 'false', class: 'mono', value: o.key ?? '' }));
+    const value = /** @type {HTMLInputElement} */ (h('input', { type: 'password', required: true, placeholder: o.key ? 'The new value' : 'The key itself', 'aria-label': 'Value', autocomplete: 'off' }));
+    const about = /** @type {HTMLInputElement} */ (h('input', { type: 'text', maxlength: '200', placeholder: 'What it is, such as: OpenAI, my account', 'aria-label': 'What it is', value: o.about ?? '' }));
+    if (o.key) name.readOnly = true;
+    return h(
+      'form',
+      {
+        class: 'keys-form',
+        onsubmit: async (/** @type {SubmitEvent} */ e) => {
+          e.preventDefault();
+          try {
+            /** @type {{ key: string, replaced: boolean, tubs: { name: string, error?: string }[] }} */
+            const r = await api('PUT', `/v1/keys/${encodeURIComponent(name.value.trim())}`, { value: value.value, about: about.value.trim() });
+            const got = r.tubs.filter((t) => !t.error).map((t) => t.name);
+            toast(`${r.replaced ? 'Replaced' : 'Kept'} ${r.key}${got.length ? `: now in ${got.join(', ')}` : ''}`);
+            for (const t of r.tubs.filter((x) => x.error)) toast(`${r.key} is not in ${t.name} yet: ${t.error}`, 'bad');
+            o.done();
+          } catch {
+            value.focus();
+          }
+        },
+      },
+      h('label', {}, h('span', { class: 'small muted' }, 'Name'), name),
+      h('label', {}, h('span', { class: 'small muted' }, 'Value'), value),
+      h('label', {}, h('span', { class: 'small muted' }, 'What it is'), about),
+      h('div', { class: 'row' }, btn('check', o.key ? 'Replace' : 'Keep', { class: 'btn btn-primary', type: 'submit' }), o.key ? btn('x', 'Cancel', { class: 'btn btn-quiet', type: 'button', onclick: () => o.done() }) : null),
+    );
+  };
+  const load = async () => {
+    /** @type {SharedKeys} */
+    const r = await api('GET', '/v1/keys');
+    draw(r);
+  };
+  /** @param {SharedKeys} r */
+  const draw = (r) => {
+    status(r.keys.length ? `${r.keys.length} kept${r.wanted.length ? `, ${r.wanted.length} wanted` : ''}` : r.wanted.length ? `${r.wanted.length} wanted` : 'None', r.wanted.length ? 'warn' : r.keys.length ? 'ok' : 'off');
+    /** @type {string | undefined} */
+    let replacing;
+    const rows = () =>
+      r.keys.map((k) =>
+        replacing === k.key
+          ? h('li', { class: 'key-row' }, form({ key: k.key, about: k.about, done: () => void load() }))
+          : h(
+              'li',
+              { class: 'key-row' },
+              h('div', { class: 'key-main' }, h('span', { class: 'mono' }, k.key), k.about ? h('span', { class: 'muted' }, k.about) : null),
+              h('div', { class: 'small muted' }, k.tubs.length ? ['In ', ...tubLinks(k.tubs)] : 'No app uses it yet', ` · ${k.length} characters · kept ${ago(k.setAt)}${k.setBy ? ` by ${k.setBy}` : ''}`),
+              h(
+                'div',
+                { class: 'env-actions' },
+                iconBtn('pencil', `Replace ${k.key}`, { onclick: () => ((replacing = k.key), paint()) }),
+                iconBtn('trash', `Forget ${k.key}`, {
+                  onclick: async () => {
+                    const ok = await confirmDialog({ title: `Forget ${k.key}?`, words: k.tubs.length ? `${k.tubs.join(', ')} keep the value in their .env; change it there, or replace the key here first to change it everywhere.` : 'No app uses it.', act: 'Forget it', danger: true });
+                    if (!ok) return;
+                    try {
+                      await api('DELETE', `/v1/keys/${encodeURIComponent(k.key)}`);
+                      toast(`Forgot ${k.key}`);
+                      await load();
+                    } catch {
+                      // the toast says why
+                    }
+                  },
+                }),
+              ),
+            ),
+      );
+    const wanted = r.wanted.map((w) =>
+      h(
+        'li',
+        { class: 'key-row wanted' },
+        h('div', { class: 'key-main' }, h('span', { class: 'mono' }, w.key), w.about ? h('span', { class: 'muted' }, w.about) : null),
+        h('div', { class: 'small muted' }, 'Needed by ', ...tubLinks(w.tubs)),
+        h('div', { class: 'env-actions' }, btn('plus', 'Give it', { class: 'btn btn-small', onclick: () => ((replacing = undefined), paint(w.key)) })),
+      ),
+    );
+    /** @param {string} [fill] */
+    const paint = (fill) => {
+      const add = form({ done: () => void load() });
+      if (fill) {
+        const n = /** @type {HTMLInputElement} */ (add.querySelector('input'));
+        n.value = fill;
+        setTimeout(() => /** @type {HTMLInputElement} */ (add.querySelectorAll('input')[1]).focus());
+      }
+      box.replaceChildren(
+        ...[
+          h('p', { class: 'muted' }, 'Give a key once and every app whose tub.yaml ', h('code', {}, 'needs'), ' it gets it in its .env. Replacing a key replaces it in every app that has it. Values are never shown again, to you or to agents.'),
+          r.keys.length ? h('ul', { class: 'keys-list' }, ...rows()) : null,
+          wanted.length ? h('h3', { class: 'group-head' }, icon('alert', 17), 'Apps are waiting for these') : null,
+          wanted.length ? h('ul', { class: 'keys-list' }, ...wanted) : null,
+          h('h3', { class: 'group-head' }, icon('plus', 17), 'Keep a key'),
+          add,
+        ].filter((x) => x !== null),
+      );
+    };
+    paint();
+  };
+  load().catch((err) => box.replaceChildren(errorBox(err)));
+  return box;
+}
+
+function rulesCard() {
+  const box = h('div', { class: 'rules-card' }, skelRows(4));
+  /** @typedef {{ rules: string[], on: string[], own: string[], chosen: boolean, common: { id: string, text: string, on: boolean }[] }} Rules */
+  /** @param {string[]} on @param {string[]} own */
+  const save = async (on, own) => {
+    /** @type {Rules} */
+    const r = await api('PUT', '/v1/rules', { on, own });
+    draw(r);
+    stepDone(true);
+  };
+  /** @param {Rules} r */
+  const draw = (r) => {
+    const checks = r.common.map((c) =>
+      h(
+        'label',
+        { class: 'rule' },
+        h('input', {
+          type: 'checkbox',
+          checked: r.on.includes(c.id),
+          onchange: (/** @type {Event} */ e) => {
+            const on = /** @type {HTMLInputElement} */ (e.target).checked ? [...r.on, c.id] : r.on.filter((x) => x !== c.id);
+            save(on, r.own).catch(() => draw(r));
+          },
+        }),
+        h('span', {}, c.text),
+      ),
+    );
+    const own = r.own.map((line, i) =>
+      h(
+        'li',
+        { class: 'rule own' },
+        h('span', {}, line),
+        btn('x', 'Remove', { class: 'btn btn-quiet btn-small icon-only', 'aria-label': `Remove: ${line}`, onclick: () => save(r.on, r.own.filter((_, j) => j !== i)).catch(() => undefined) }),
+      ),
+    );
+    const input = /** @type {HTMLInputElement} */ (h('input', { type: 'text', maxlength: '300', placeholder: 'A rule of your own, such as: Use Postgres for databases.', 'aria-label': 'A rule of your own' }));
+    const add = h(
+      'form',
+      {
+        class: 'row rule-add',
+        onsubmit: (/** @type {SubmitEvent} */ e) => {
+          e.preventDefault();
+          const line = input.value.trim();
+          if (!line) return;
+          save(r.on, [...r.own, line]).catch(() => input.focus());
+        },
+      },
+      input,
+      btn('plus', 'Add', { class: 'btn', type: 'submit' }),
+    );
+    box.replaceChildren(...[h('div', { class: 'rules' }, ...checks), own.length ? h('ul', { class: 'rules-own' }, ...own) : null, add].filter((x) => x !== null));
+    stepDone(true);
+  };
+  api('GET', '/v1/rules')
+    .then(draw)
+    .catch((err) => box.replaceChildren(errorBox(err)));
+  return box;
+}
+
+/** @typedef {'background' | 'surface' | 'text' | 'muted' | 'accent' | 'accentText' | 'danger'} ColorKey */
+/** @typedef {Record<ColorKey, string>} Palette */
+/** @typedef {{ name?: string, mode: 'light' | 'dark' | 'both', colors: Palette, dark?: Palette, fonts: { heading: string, body: string, mono?: string }, fontUrl?: string, radius: number, notes?: string, updatedAt?: string }} Design */
+/** @typedef {{ set: boolean, design?: Design, css?: string, markdown: string }} DesignView */
+
+/** The colours of a design system, in order, with what each is for. @type {[ColorKey, string][]} */
+const DESIGN_COLORS = [
+  ['background', 'Page'],
+  ['surface', 'Cards and inputs'],
+  ['text', 'Text'],
+  ['muted', 'Secondary text and borders'],
+  ['accent', 'Buttons and links'],
+  ['accentText', 'Text on buttons'],
+  ['danger', 'Errors'],
+];
+/** Where "set one up here" starts: plain and quiet, for the owner to make their own. @type {Design} */
+const DESIGN_START = {
+  mode: 'light',
+  colors: { background: '#ffffff', surface: '#f2f3f5', text: '#1d2026', muted: '#6a707c', accent: '#2c5fd4', accentText: '#ffffff', danger: '#c2352b' },
+  fonts: { heading: 'Archivo', body: 'Archivo' },
+  radius: 8,
+};
+const DESIGN_DARK = { background: '#14161a', surface: '#1e2127', text: '#e9ebef', muted: '#9298a3', accent: '#7ea2ff', accentText: '#0d1320', danger: '#ff6b5e' };
+
+/**
+ * The owner's design system, optional and never part of onboarding: none set,
+ * a way to have their agent set one up or to set it here. Once set, what it
+ * looks like, with Edit and Remove.
+ * @param {(text: string, tone?: string) => void} [status] the fold's status line
+ */
+function designCard(status) {
+  const box = h('div', { class: 'design-card' }, skelRows(3));
+  /** @param {DesignView} v */
+  const show = (v) => {
+    status?.(v.set && v.design ? (v.design.name ?? 'Set') : 'Not set', v.set ? 'ok' : 'off');
+    box.replaceChildren(...(v.set && v.design ? summary(v.design, v.css ?? '') : none()));
+  };
+  const reload = () =>
+    api('GET', '/v1/design')
+      .then(show)
+      .catch((err) => box.replaceChildren(errorBox(err)));
+
+  const prompt = [
+    'I want the apps on my shebang tubs instance to share one look.',
+    'Ask me how they should look and feel (colours, fonts, light or dark, corners), show me what you have in mind, then save it with',
+    '  shebang-tubs design set design.json',
+    '(shebang-tubs help design shows the file). From then on the guide gives it to every agent that builds a page here.',
+    'When I later say what I like or don\'t about how an app looks, change the design system to match and tell me what you changed.',
+  ].join('\n');
+  const none = () => [
+    h('p', { class: 'muted' }, 'Without one, each app gets a look that suits it. Have your agent ask you how your apps should look and set it up, or set it here.'),
+    h(
+      'div',
+      { class: 'row' },
+      btn('copy', 'Copy a prompt for your agent', {
+        class: 'btn',
+        onclick: async () => {
+          try {
+            await navigator.clipboard.writeText(prompt);
+            toast('Copied: paste it to your agent');
+          } catch {
+            toast('Copy is blocked here; select the text below and copy it', 'bad');
+          }
+        },
+      }),
+      btn('pencil', 'Set one up here', { class: 'btn btn-quiet', onclick: () => edit(undefined) }),
+    ),
+    h('details', { class: 'alt section' }, h('summary', {}, 'See what is copied'), h('pre', { class: 'logs agent-prompt', tabindex: '0' }, prompt)),
+  ];
+
+  /** @param {Design} d @param {string} css */
+  const summary = (d, css) => [
+    designPreview(d),
+    h(
+      'p',
+      { class: 'muted small' },
+      `${d.mode === 'both' ? 'Light and dark' : d.mode === 'dark' ? 'Dark' : 'Light'} · ${d.fonts.heading}${d.fonts.body !== d.fonts.heading ? ` and ${d.fonts.body}` : ''} · ${d.radius} px corners`,
+      d.updatedAt ? ` · set ${when(d.updatedAt)}` : '',
+    ),
+    d.notes ? h('blockquote', { class: 'design-notes' }, d.notes) : null,
+    h(
+      'div',
+      { class: 'row' },
+      btn('pencil', 'Edit', { class: 'btn', onclick: () => edit(d) }),
+      btn('copy', 'Copy CSS', {
+        class: 'btn btn-quiet',
+        onclick: async () => {
+          try {
+            await navigator.clipboard.writeText(css);
+            toast('Copied the CSS');
+          } catch {
+            toast('Copy is blocked here', 'bad');
+          }
+        },
+      }),
+      btn('trash', 'Remove', {
+        class: 'btn btn-quiet',
+        onclick: async () => {
+          const ok = await confirmDialog({ title: 'Remove the design system?', words: 'Agents give each new app a look of its own again. Apps already built keep the look they have.', act: 'Remove', danger: true });
+          if (!ok) return;
+          try {
+            show(await api('DELETE', '/v1/design'));
+            toast('Removed the design system');
+          } catch (err) {
+            toast(String(/** @type {any} */ (err)?.message ?? err), 'bad');
+          }
+        },
+      }),
+    ),
+  ].filter((x) => x !== null);
+
+  /** The editor, from what is set or from a plain start. @param {Design | undefined} cur */
+  const edit = (cur) => {
+    /** @type {Design} */
+    const d = structuredClone(cur ?? DESIGN_START);
+    if (!d.dark) d.dark = { ...DESIGN_DARK };
+    const preview = h('div', {});
+    const err = h('div', {});
+    const redraw = () => preview.replaceChildren(designPreview(d));
+    const text = (/** @type {string} */ label, /** @type {string} */ value, /** @type {(v: string) => void} */ set, /** @type {Record<string, any>} */ props = {}) =>
+      h('label', { class: 'field' }, h('span', {}, label), h('input', { type: 'text', value, ...props, oninput: (/** @type {Event} */ e) => (set(/** @type {HTMLInputElement} */ (e.target).value), redraw()) }));
+    /** @param {Palette} p @param {string} scheme */
+    const colourRows = (p, scheme) =>
+      DESIGN_COLORS.map(([k, label]) => {
+        const hex = /** @type {HTMLInputElement} */ (h('input', { type: 'text', value: p[k], maxlength: '7', spellcheck: 'false', class: 'mono', 'aria-label': `${label} (${scheme}), as #rrggbb` }));
+        const pick = /** @type {HTMLInputElement} */ (h('input', { type: 'color', value: p[k], 'aria-label': `${label} (${scheme})` }));
+        pick.oninput = () => ((p[k] = pick.value), (hex.value = pick.value), redraw());
+        hex.oninput = () => {
+          if (/^#[0-9a-fA-F]{6}$/.test(hex.value)) ((p[k] = hex.value.toLowerCase()), (pick.value = p[k]), redraw());
+        };
+        return h('div', { class: 'design-colour' }, pick, hex, h('span', {}, label));
+      });
+    const darkCol = h('div', { class: 'design-scheme' }, h('h4', {}, 'Dark'), ...colourRows(/** @type {Palette} */ (d.dark), 'dark'));
+    const lightTitle = h('h4', {}, d.mode === 'dark' ? 'Colours' : 'Light');
+    const showModes = () => {
+      darkCol.hidden = d.mode !== 'both';
+      lightTitle.textContent = d.mode === 'both' ? 'Light' : 'Colours';
+    };
+    showModes();
+    const modes = h(
+      'div',
+      { class: 'seg seg-small', role: 'radiogroup', 'aria-label': 'Light or dark' },
+      /** @type {[Design['mode'], string][]} */ ([['light', 'Light'], ['dark', 'Dark'], ['both', 'Both, following the device']]).map(([v, label]) =>
+        h('label', { class: 'seg-opt' }, h('input', { type: 'radio', name: 'design-mode', value: v, checked: d.mode === v, onchange: () => ((d.mode = v), showModes(), redraw()) }), h('span', {}, label)),
+      ),
+    );
+    const radiusOut = h('output', {}, `${d.radius} px`);
+    const radius = h('input', {
+      type: 'range', min: '0', max: '32', step: '1', value: String(d.radius), 'aria-label': 'Corner radius',
+      oninput: (/** @type {Event} */ e) => ((d.radius = Number(/** @type {HTMLInputElement} */ (e.target).value)), (radiusOut.textContent = `${d.radius} px`), redraw()),
+    });
+    const notes = /** @type {HTMLTextAreaElement} */ (h('textarea', { rows: '4', maxlength: '4000', placeholder: 'How things should feel, and anything agents should do or avoid. Such as: calm and roomy, no gradients, buttons say what they do.' }));
+    notes.value = d.notes ?? '';
+    notes.oninput = () => (d.notes = notes.value);
+    const save = btn('check', 'Save', { class: 'btn btn-primary', type: 'submit' });
+    const form = h(
+      'form',
+      {
+        class: 'design-edit',
+        onsubmit: async (/** @type {SubmitEvent} */ e) => {
+          e.preventDefault();
+          err.replaceChildren();
+          const body = {
+            ...(d.name?.trim() ? { name: d.name.trim() } : {}),
+            mode: d.mode,
+            colors: d.colors,
+            ...(d.mode === 'both' ? { dark: d.dark } : {}),
+            fonts: { heading: d.fonts.heading, body: d.fonts.body, ...(d.fonts.mono?.trim() ? { mono: d.fonts.mono } : {}) },
+            ...(d.fontUrl?.trim() ? { fontUrl: d.fontUrl.trim() } : {}),
+            radius: d.radius,
+            ...(d.notes?.trim() ? { notes: d.notes } : {}),
+          };
+          save.replaceWith(pending('Saving…'));
+          try {
+            show(await api('PUT', '/v1/design', body));
+            toast('Set the design system');
+          } catch (x) {
+            form.querySelector('.pending')?.replaceWith(save);
+            err.replaceChildren(errorBox(x));
+          }
+        },
+      },
+      text('Name (optional)', d.name ?? '', (v) => (d.name = v), { maxlength: '60', placeholder: 'Such as: Studio' }),
+      h('div', { class: 'field' }, h('span', {}, 'Light or dark'), modes),
+      h('div', { class: 'design-schemes' }, h('div', { class: 'design-scheme' }, lightTitle, ...colourRows(d.colors, 'light')), darkCol),
+      h(
+        'div',
+        { class: 'design-fonts' },
+        text('Headings font', d.fonts.heading, (v) => (d.fonts.heading = v.trim()), { required: true, maxlength: '60' }),
+        text('Text font', d.fonts.body, (v) => (d.fonts.body = v.trim()), { required: true, maxlength: '60' }),
+        text('Code font (optional)', d.fonts.mono ?? '', (v) => (d.fonts.mono = v.trim()), { maxlength: '60' }),
+      ),
+      text('Where the fonts load from (optional)', d.fontUrl ?? '', (v) => (d.fontUrl = v), { type: 'url', placeholder: 'https://fonts.googleapis.com/css2?family=…' }),
+      h('label', { class: 'field' }, h('span', {}, 'Corners'), h('div', { class: 'row' }, radius, radiusOut)),
+      h('label', { class: 'field' }, h('span', {}, 'In your words (optional)'), notes),
+      h('div', { class: 'field' }, h('span', {}, 'How it looks'), preview),
+      err,
+      h('div', { class: 'actions' }, btn('x', 'Cancel', { class: 'btn btn-quiet', onclick: () => reload() }), save),
+    );
+    redraw();
+    box.replaceChildren(form);
+  };
+
+  reload();
+  return box;
+}
+
+/**
+ * A small page in the design system's own colours, type and corners: a
+ * heading, text, a field and buttons, in light and dark side by side for both.
+ * The fonts show when this device has them (the dashboard loads no fonts from
+ * elsewhere).
+ * @param {Design} d
+ */
+function designPreview(d) {
+  /** @param {Palette} p @param {string} label */
+  const page = (p, label) => {
+    const el = h(
+      'div',
+      { class: 'design-preview', 'aria-label': `${label} preview` },
+      h('div', { class: 'dp-head' }, d.name || 'Your app'),
+      h('p', { class: 'dp-text' }, 'Body text sits on the page, ', h('span', { class: 'dp-muted' }, 'with quieter notes beside it.')),
+      h('div', { class: 'dp-card' }, h('span', { class: 'dp-field' }, 'An input'), h('span', { class: 'dp-btn' }, 'Save'), h('span', { class: 'dp-danger' }, 'Delete')),
+    );
+    for (const [k] of DESIGN_COLORS) el.style.setProperty(`--dp-${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`, p[k]);
+    el.style.setProperty('--dp-radius', `${d.radius}px`);
+    el.style.setProperty('--dp-heading', `"${d.fonts.heading}", system-ui, sans-serif`);
+    el.style.setProperty('--dp-body', `"${d.fonts.body}", system-ui, sans-serif`);
+    return el;
+  };
+  return d.mode === 'both' && d.dark ? h('div', { class: 'design-previews' }, page(d.colors, 'Light'), page(d.dark, 'Dark')) : h('div', { class: 'design-previews' }, page(d.colors, d.mode === 'dark' ? 'Dark' : 'Light'));
+}
+
+/**
+ * The instructions an owner pastes into an agent, once: where this instance
+ * is, and its connect code, so any agent signs in without an approval (no key:
+ * each agent gets its own). Below them, the agents that signed in, and any
+ * waiting for approval (the device flow, for whoever prefers it).
+ * @param {{ renew?: boolean }} [o] renew: offer a new code (Settings)
+ */
+function agentCard(o = {}) {
   let url = location.origin;
+  /** @type {string | null} the version of the tool this instance serves at /cli/<version>.tgz */
+  let cliVersion = null;
+  /** @type {string | null} the connect code, once read */
+  let code = null;
+  // The instance's own copy of the tool when it has one, so it always matches; else the npm package.
+  const cli = () => (cliVersion ? `npx -y ${url}/cli/${cliVersion}.tgz` : 'npx -y shebang-tubs@latest');
   const text = () =>
-    [
-      `You can build and deploy apps on my shebang tubs instance at ${url}.`,
-      'Sign in with its command line tool first:',
-      `  npx -y shebang-tubs@latest login ${url} --no-wait`,
-      'It prints a link and a code. Send me the link, then run the same command without --no-wait:',
-      'it finishes once I approve, and the tool keeps the key for this instance on your machine.',
-      'Never ask me for a key or print one.',
-      'Then read the guide. It explains how a tub is built and every command:',
-      '  npx -y shebang-tubs@latest guide',
-    ].join('\n');
+    code
+      ? [
+          `You can build and deploy apps on my shebang tubs instance at ${url}.`,
+          'Sign in once with its command line tool. It keeps a key of its own on this machine; never print the key or this code:',
+          `  ${cli()} login ${url} --connect ${code}`,
+          'Then read the guide. It starts with my house rules, and explains how a tub is built and every command:',
+          `  ${cli()} guide`,
+        ].join('\n')
+      : [
+          `You can build and deploy apps on my shebang tubs instance at ${url}.`,
+          'Sign in with its command line tool first:',
+          `  ${cli()} login ${url} --no-wait`,
+          'It prints a link and a code. Send me the link, then run the same command without --no-wait:',
+          'it finishes once I approve, and the tool keeps the key for this instance on your machine.',
+          'Never ask me for a key or print one.',
+          'Then read the guide. It starts with my house rules, and explains how a tub is built and every command:',
+          `  ${cli()} guide`,
+        ].join('\n');
   const pre = h('pre', { class: 'logs agent-prompt', tabindex: '0' }, text());
   // Agents reach the dashboard's public address from anywhere; use it when it is reserved.
-  api('GET', '/v1/instance')
-    .then((/** @type {Instance} */ inst) => {
+  const note = h('span', { class: 'muted small' }, 'Each agent that signs in gets a key of its own, which you can revoke below.');
+  Promise.all([api('GET', '/v1/instance'), api('GET', '/v1/agents/connect').catch(() => null)])
+    .then(([/** @type {Instance} */ inst, /** @type {{ code: string } | null} */ c]) => {
       if (inst?.dashboard?.host && inst.dashboard.state === 'reserved') url = `https://${inst.dashboard.host}`;
+      cliVersion = inst?.cli ?? null;
+      code = c?.code ?? null;
+      if (!code) note.textContent = 'No key in it: the agent signs in and you approve it here.';
       pre.textContent = text();
     })
     .catch(() => undefined);
+  const renew = o.renew
+    ? btn('refresh', 'New code', {
+        class: 'btn btn-quiet btn-small',
+        title: 'The old code stops working; agents already signed in keep their keys',
+        onclick: async () => {
+          const ok = await confirmDialog({ title: 'Make a new connect code?', words: 'Agents can no longer sign in with the instructions you copied before. Agents already signed in keep working; revoke them below if you want them out.', act: 'Make a new code', icon: 'refresh' });
+          if (!ok) return;
+          try {
+            code = (/** @type {{ code: string }} */ (await api('POST', '/v1/agents/connect'))).code;
+            pre.textContent = text();
+            toast('New code made: copy the instructions again');
+          } catch {
+            // the toast says why
+          }
+        },
+      })
+    : null;
   return h(
     'div',
     { class: 'agent-card' },
@@ -11694,7 +12442,8 @@ function agentCard() {
           }
         },
       }),
-      h('span', { class: 'muted small' }, 'No key in it: the agent signs in and you approve it here.'),
+      note,
+      renew,
     ),
     h('details', { class: 'alt section' }, h('summary', {}, 'See what is copied'), pre),
     accessPanel(),
@@ -11759,7 +12508,7 @@ function accessPanel(changed) {
         { class: 'kinds' },
         h('legend', {}, 'What agents may do'),
         opt('full', 'Full access', 'Agents can do everything you can here, settings, other agents and your own sign-in included, so they never wait on you. You can take the instance back from the machine\'s console.', 'zap'),
-        opt('scoped', 'Scoped', 'Agents build, deploy and change settings without asking. Only access waits for you: your own sign-in, and approving or limiting agents. You can narrow any agent when you approve it, or later.', 'shield'),
+        opt('scoped', 'Scoped', 'Agents build, deploy and change settings without asking. Only access stays yours: your own sign-in, and managing other agents. You can narrow any agent at any time.', 'shield'),
       ),
       a.chosen ? h('span') : h('p', { class: 'muted small' }, 'Not chosen yet: agents work as Scoped until you pick.'),
       error,
@@ -11865,7 +12614,7 @@ function agentList() {
           h('button', { class: 'btn btn-small btn-quiet btn-danger', type: 'button', onclick: () => revokeAgent(k, draw) }, 'Revoke'),
         ),
       ]),
-      ...(!waiting?.length && !keys?.length ? [h('p', { class: 'muted small agent-none' }, 'None yet. When an agent signs in, it shows up here for you to approve.')] : []),
+      ...(!waiting?.length && !keys?.length ? [h('p', { class: 'muted small agent-none' }, 'None yet. Agents that sign in show up here.')] : []),
     );
   };
   draw().catch((err) => box.replaceChildren(errorBox(err)));
@@ -12036,7 +12785,7 @@ function pageTitle(where) {
 function navKeyOf(hash) {
   const settings = /^#\/settings(?:\/([a-z]+))?/.exec(hash);
   if (settings) return settings[1] && side.querySelector(`[data-nav="settings/${settings[1]}"]`) ? `settings/${settings[1]}` : 'settings';
-  if (/^#\/(tubs?|core)\b/.test(hash)) return 'tubs';
+  if (/^#\/(tubs?|core|project)\b/.test(hash)) return 'tubs';
   if (hash.startsWith('#/templates')) return 'templates';
   if (hash.startsWith('#/metrics')) return 'metrics';
   return 'overview';
@@ -12055,7 +12804,8 @@ function route() {
   const hash = location.hash || '#/';
   const tub = /^#\/tub\/([^/]+)(?:\/([a-z][a-z0-9-]*))?$/.exec(hash);
   const core = /^#\/core\/([^/]+)$/.exec(hash);
-  const section = hash.startsWith('#/settings') ? 'settings' : tub || core || hash.startsWith('#/tubs') ? 'tubs' : hash.startsWith('#/templates') ? 'templates' : hash.startsWith('#/metrics') ? 'metrics' : 'overview';
+  const project = /^#\/project\/([^/]+)$/.exec(hash);
+  const section = hash.startsWith('#/settings') ? 'settings' : tub || core || project || hash.startsWith('#/tubs') ? 'tubs' : hash.startsWith('#/templates') ? 'templates' : hash.startsWith('#/metrics') ? 'metrics' : 'overview';
   markNav(hash);
   openSide(false);
   const welcome = /^#\/welcome(?:\/(\d))?$/.exec(hash);
@@ -12103,6 +12853,8 @@ function route() {
           ? showTub(decodeURIComponent(tub[1]), tub[2])
           : core
             ? showCore(decodeURIComponent(core[1]))
+          : project
+            ? showProject(decodeURIComponent(project[1]))
             : settings
               ? showSettings(settings[1])
               : hash.startsWith('#/metrics')

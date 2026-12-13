@@ -95,6 +95,8 @@ export interface TubRecord {
   mesh?: { hostname: string; loginServer: string; hub?: { client: { url: string; sha256: string }; head?: { network: string; endpoint: string } } };
   /** Its own disk (btrfs subvolume or sparse file) under data/; absent: a plain folder. */
   disk?: import('./disks.ts').TubDisk;
+  /** Each of the tub's own networks and the small subnet tubd gave it (src/subnets.ts). */
+  subnets?: Record<string, string>;
   /** Fair or Capped (absent: Off). */
   limits?: import('./limits.ts').Limits;
   /** Kept off the mesh by the owner while the mesh is on for every tub. */
@@ -105,6 +107,8 @@ export interface TubRecord {
   source?: Source;
   /** A pull request's preview: the tub it previews and the pull request. */
   preview?: PreviewOf;
+  /** A tub tubd runs for a project's shared files: its store or this instance's gateway to it (src/shares.ts). */
+  system?: import('./shares.ts').SystemTub;
 }
 
 export interface InstanceState {
@@ -159,6 +163,7 @@ export function takenPorts(state: InstanceState, except?: string): Map<number, s
     if (rec.port !== undefined) taken.set(rec.port, `tub ${name}`);
     for (const p of Object.values(rec.ports ?? {})) taken.set(p, `tub ${name}`);
     for (const p of rec.fixedPorts) taken.set(p, `tub ${name}`);
+    if (rec.system?.port) taken.set(rec.system.port, `tub ${name}`);
   }
   return taken;
 }
