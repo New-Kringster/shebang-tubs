@@ -7,7 +7,7 @@ import { aquarium } from './aquarium.js';
 
 /**
  * @typedef {{ service: string, state: string, health: string, exitCode: number }} Service
- * @typedef {{ name: string, port?: number, url?: string, domain?: string, publicUrl?: string, publics?: { service: string, port: number, hostPort?: number, url?: string, addresses: string[] }[], paused?: string[], external?: { url: string, via?: string, service: string }[], icon?: string, iconUrl?: string, color?: string, authProvider?: string, authClaimable?: boolean, createdAt: string, services: Service[], activity?: string, version?: string, source?: TubSource, mesh?: string, meshOff?: boolean, tags?: string[], group?: string, project?: string, limits?: TubLimits, disk?: 'btrfs' | 'sparse' }} Tub
+ * @typedef {{ name: string, port?: number, url?: string, domain?: string, publicUrl?: string, publics?: { service: string, port: number, hostPort?: number, url?: string, addresses: string[] }[], paused?: string[], gate?: { user: string, since: string }, maintenance?: { message?: string, since: string }, external?: { url: string, via?: string, service: string }[], icon?: string, iconUrl?: string, color?: string, authProvider?: string, authClaimable?: boolean, createdAt: string, services: Service[], activity?: string, version?: string, source?: TubSource, mesh?: string, meshOff?: boolean, tags?: string[], group?: string, project?: string, limits?: TubLimits, disk?: 'btrfs' | 'sparse' }} Tub
  * @typedef {{ kind: 'btrfs' | 'sparse' | 'folder', reason?: string, on: boolean }} MachineDisks
  * @typedef {{ kind: 'btrfs' | 'sparse' | 'folder', usedBytes: number | null, allocatedBytes?: number, sizeBytes?: number, maxBytes?: number, mounted?: boolean, machine: MachineDisks }} DiskInfo
  * @typedef {{ t: string, visitors: number, pageviews: number }} AnalyticsPoint
@@ -1899,10 +1899,12 @@ function tubTile(t, refresh, o = {}) {
         ? h(
             'span',
             { class: 'tile-where' },
-            ...(first && hosts.every((x) => t.paused?.includes(x))
+            ...(first && t.maintenance
+              ? [icon('alert', 14), hint(h('b', {}, 'Maintenance'), noteBody('Down for maintenance', t.maintenance.message || 'Visitors see a page saying it will be back shortly.', hosts.map((x) => ['Shows the page', x])))]
+              : first && hosts.every((x) => t.paused?.includes(x))
               ? [icon('pause', 14), h('b', {}, 'Off the web')]
               : first
-                ? [icon('globe', 14), h('b', {}, first), hosts.length > 1 ? hint(h('span', { class: 'more' }, `+${hosts.length - 1}`), noteBody(`${hosts.length} web addresses`, undefined, hosts.map((x) => [t.paused?.includes(x) ? 'Paused' : 'Online', x]))) : null]
+                ? [t.gate ? hint(h('span', { class: 'tile-gate' }, icon('key', 14)), noteBody('Password', `Visitors sign in as ${t.gate.user} before they see it.`)) : icon('globe', 14), h('b', {}, first), hosts.length > 1 ? hint(h('span', { class: 'more' }, `+${hosts.length - 1}`), noteBody(`${hosts.length} web addresses`, undefined, hosts.map((x) => [t.paused?.includes(x) ? 'Paused' : 'Online', x]))) : null]
                 : ext
                   ? [icon('route', 14), h('b', {}, bare(ext.url)), (t.external?.length ?? 0) > 1 ? h('span', { class: 'more' }, `+${(t.external?.length ?? 0) - 1}`) : null]
                   : [icon('lock', 14), hint(h('b', {}, 'Private'), noteBody('Private', 'It has no web address. It answers on your network only.', t.url ? [['On your network', bare(t.url)]] : []))]),
@@ -1984,7 +1986,7 @@ function tubTable(tubs, refresh) {
       { dataset: { tone: st.tone, tub: t.name } },
       h('td', { class: 'tt-name' }, h('div', {}, h('a', { href: `#/tub/${encodeURIComponent(t.name)}` }, tubMark(t, st, 'mini'), h('span', {}, t.name)), t.tags?.includes(STAR) ? h('span', { class: 'tile-star', 'aria-label': 'Starred' }, icon('star', 12)) : null)),
       h('td', { class: 'tt-state' }, h('span', { class: 'state', dataset: { tone: st.tone } }, h('span', { class: 'state-dot' }), st.tone === 'busy' ? pending(st.label) : st.label)),
-      h('td', { class: 'tt-where' }, hosts.length ? h('span', {}, hosts[0], hosts.length > 1 ? h('span', { class: 'muted' }, ` +${hosts.length - 1}`) : null) : h('span', { class: 'muted' }, t.external?.[0] ? bare(t.external[0].url) : 'Private')),
+      h('td', { class: 'tt-where' }, hosts.length ? h('span', {}, hosts[0], hosts.length > 1 ? h('span', { class: 'muted' }, ` +${hosts.length - 1}`) : null, t.maintenance ? h('span', { class: 'muted' }, ' · maintenance') : t.gate ? h('span', { class: 'muted' }, ' · password') : null) : h('span', { class: 'muted' }, t.external?.[0] ? bare(t.external[0].url) : 'Private')),
       h('td', { class: 'tt-num' }, running && u ? `${cores(u.cpuPercent)}` : h('span', { class: 'muted' }, '–')),
       h('td', { class: 'tt-num' }, running && u ? mem(u.memoryBytes) : h('span', { class: 'muted' }, '–')),
       h('td', { class: 'tt-group' }, placeOf(t) === 'core' ? CORE_GROUP : (t.group ?? h('span', { class: 'muted' }, '–'))),

@@ -85,6 +85,15 @@ The command line tool is all you need, wherever you run:
 - `pause <tub>` freezes every process with its memory and `resume <tub>`
   carries on at once. That is not `api POST /v1/tubs/<tub>/pause`, which only
   takes the tub off the web and leaves it running.
+- `password <tub>` puts a password in front of every public address (HTTP
+  basic auth, user `guest` unless `--user`); one is made and shown once,
+  or `--password-env VAR` names a variable holding yours. `password <tub>
+  off` takes it off. Use it for a preview someone shouldn't stumble on;
+  real sign-in belongs in the app.
+- `maintenance <tub> on [--message text]` shows a "down for maintenance"
+  page (HTTP 503) on the public addresses while you work on the tub;
+  `maintenance <tub> off` brings it back. The tub keeps running and its LAN
+  port still reaches it, so you can check it before opening up again.
 
 ## Check it
 

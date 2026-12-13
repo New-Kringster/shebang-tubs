@@ -6,7 +6,9 @@ for your agent to build self-hosted apps. The benchmark: how well it lets an
 agent one-shot a project from prompt to publicly available and usable without
 being blocked, compared against Coolify. The mesh lets several tubs instances
 be used together; a project spread across instances can share a volume, as
-painless for the user and the agent as possible.
+painless for the user and the agent as possible. (Shared volumes were built
+and then removed on 2026-12-13: an agent arranges a project's files itself
+over the mesh. See F below.)
 
 Decided the same day:
 
@@ -19,10 +21,6 @@ Decided the same day:
   (connect an agent, a domain, sign-in). Today's screens stay reachable behind
   one "Advanced" link. The parity rule stays: the dashboard does nothing an
   agent can't.
-- **Shared volumes: the agent chooses**, per volume, flexibility first. Modes:
-  `home` (files live on one instance, the others mount them over the mesh),
-  `sync` (a copy on each, synced, works offline, not for databases), and later
-  `replicated`. Default when unsaid: `home`.
 - **A project across instances is several tubs**, each still a plain folder,
   joined by a project name in tub.yaml. The dashboard shows them together as
   one project; opening it shows which part runs on which machine, linked
@@ -519,6 +517,38 @@ shebang's hub automatically.
 Done when M6 holds on testtub, `mesh/`'s tests pass in both repos, and the
 lab test (an outside machine joining a tubd head) passes from a clean
 checkout.
+
+## The Coolify-parity backlog, run (Braven, 2026-12-13: "Do 3")
+
+Phases 3, 4 and 5 below, written at 0.37 and still unbuilt at 0.53 (checked
+in the code: shared values shipped as shared keys; snapshots keep by count
+and size, not age; alerts go to a webhook or ntfy only).
+
+**Done, checkably.** Every item is an action in the registry (so the API,
+CLI and MCP get it, and the parity test holds), has unit tests, and has a
+live check on testtub recorded here with its result. `npm test`, both
+typechecks, the CLI tests and the screenshot run are clean at each PR. A
+verdict per item is VERIFIED, NOT VERIFIED or INCONCLUSIVE.
+
+**Units and order** (riskiest first; one branch and PR per group, testtub
+upgraded per PR after a backup; decision trail in
+`.plan/decisions-coolify-parity.tsv`):
+
+1. **Front door** (touches every public route): a password in front of a
+   tub, maintenance mode, www and apex redirects. All three live in tubd's
+   edge Caddy, which today runs only with traffic analytics; a route with
+   any of them goes through Caddy even when analytics is off.
+2. **Deploys:** build without cache; required env keys in tub.yaml (deploy
+   refuses, naming the missing ones); a deploy webhook per tub for CI;
+   private registry logins used for pulls and builds.
+3. **Data and limits:** database export and restore for Postgres, MySQL or
+   MariaDB and Mongo services; snapshots kept by age; per-container limits
+   when there are no systemd slices; a size cap on btrfs disks (qgroups).
+4. **Alerts and terminal:** Discord, Telegram, Pushover and email channels;
+   terminal session caps (concurrent and idle).
+5. **Checkpoint with Braven** before phase 4: team members change who can
+   sign in (a one-way door for the auth model), and multiple servers needs
+   its shape chosen. Trivy scanning can go ahead without it.
 
 ### 3. Coolify's features, workflow (0.41)
 

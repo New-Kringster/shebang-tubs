@@ -1,0 +1,4 @@
+ts	phase	decision	why	evidence	result
+2026-12-13T12:02:30Z	frame	checked every backlog item against the code before planning	the backlog was written at 0.37 and tubd is at 0.53	grep over tubd/src; Plan.md Coolify-parity run	only shared values exist; 13 phase-3 items to build
+2026-12-13T12:02:30Z	frame	front door first: password, maintenance, www redirects in the edge Caddy	it changes routing for every public tub, the riskiest unknown	tubd/src/proxies.ts:209 edgeCaddyConfig	open
+2026-12-13T12:02:30Z	frame	stop for Braven before team members and multiple servers	team members change who can sign in, a one-way door	.plan/Plan.md	open

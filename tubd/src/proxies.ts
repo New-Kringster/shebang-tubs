@@ -67,6 +67,44 @@ export interface ProxyRoute {
   hostname: string;
   upstream: string;
   paths: { path: string; upstream: string }[];
+  /** What tubd's own Caddy does first (other proxies never get rules: tubd refuses them there). */
+  rules?: FrontRules;
+}
+
+/** What tubd's Caddy does before a request reaches a tub. */
+export interface FrontRules {
+  /** The tub is down for maintenance: every request gets a 503 page instead. */
+  maintenance?: { tub: string; message?: string };
+  /** A password in front of the whole tub (HTTP basic auth); `hash` is bcrypt, as `caddy hash-password` writes it. */
+  gate?: { user: string; hash: string };
+}
+
+const esc = (t: string) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/** The page a tub in maintenance shows: plain, readable, no outside files. */
+export function maintenancePage(tub: string, message?: string): string {
+  const say = message?.trim() || 'It is being worked on and will be back shortly.';
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(tub)}: back soon</title>` +
+    '<style>body{margin:0;min-height:100vh;display:grid;place-items:center;font:17px/1.5 system-ui,sans-serif;background:#f6f5f4;color:#1a1817}@media(prefers-color-scheme:dark){body{background:#1a1817;color:#f5f3f2}}main{max-width:32rem;padding:2rem}h1{font-size:1.6rem;margin:0 0 .5rem}p{margin:0;opacity:.8}</style>' +
+    `</head><body><main><h1>${esc(tub)} is down for maintenance</h1><p>${esc(say)}</p></main></body></html>`;
+}
+
+/** The handlers a route's rules put before the proxy, or the one that replaces it. */
+function ruleHandlers(rules: FrontRules | undefined): { before: object[]; instead?: object } {
+  if (rules?.maintenance) {
+    return {
+      before: [],
+      instead: {
+        handler: 'static_response', status_code: 503,
+        headers: { 'Content-Type': ['text/html; charset=utf-8'], 'Retry-After': ['300'], 'Cache-Control': ['no-store'] },
+        body: maintenancePage(rules.maintenance.tub, rules.maintenance.message),
+      },
+    };
+  }
+  if (rules?.gate) {
+    return { before: [{ handler: 'authentication', providers: { http_basic: { accounts: [{ username: rules.gate.user, password: rules.gate.hash }], realm: 'restricted' } } }] };
+  }
+  return { before: [] };
 }
 
 export type Fetch = typeof fetch;
@@ -164,20 +202,26 @@ export function caddyRoutes(routes: readonly ProxyRoute[], tag?: string, client?
   const proxy = (upstream: string) => ({ handler: 'reverse_proxy', upstreams: [{ dial: dial(upstream) }], ...(client ? { headers: { request: { set: { 'Cf-Connecting-Ip': [client] } } } } : {}) });
   return [...routes]
     .sort((a, b) => a.hostname.localeCompare(b.hostname))
-    .map((r) => ({
-      ...(tag ? { '@id': `${tag}-${r.hostname.replace(/[^a-z0-9]/g, '-')}` } : {}),
-      match: [{ host: [r.hostname] }],
-      handle: [
-        {
-          handler: 'subroute',
-          routes: [
-            ...r.paths.map((p) => ({ match: [{ path: [`${p.path}*`] }], handle: [proxy(p.upstream)] })),
-            { handle: [proxy(r.upstream)] },
-          ],
-        },
-      ],
-      terminal: true,
-    }));
+    .map((r) => {
+      const { before, instead } = ruleHandlers(r.rules);
+      return {
+        ...(tag ? { '@id': `${tag}-${r.hostname.replace(/[^a-z0-9]/g, '-')}` } : {}),
+        match: [{ host: [r.hostname] }],
+        handle: instead
+          ? [instead]
+          : [
+              ...before,
+              {
+                handler: 'subroute',
+                routes: [
+                  ...r.paths.map((p) => ({ match: [{ path: [`${p.path}*`] }], handle: [proxy(p.upstream)] })),
+                  { handle: [proxy(r.upstream)] },
+                ],
+              },
+            ],
+        terminal: true,
+      };
+    });
 }
 
 /** The whole configuration of tubd's own Caddy: HTTPS on 443 (and the redirect from 80) for every direct address. */

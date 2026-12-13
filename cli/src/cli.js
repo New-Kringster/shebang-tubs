@@ -59,6 +59,9 @@ const OPTIONS = /** @type {const} */ ({
   name: { type: 'string' },
   connect: { type: 'string' },
   'passphrase-env': { type: 'string' },
+  'password-env': { type: 'string' },
+  user: { type: 'string' },
+  message: { type: 'string' },
   service: { type: 'string' },
   tail: { type: 'string' },
   limit: { type: 'string' },
@@ -255,6 +258,16 @@ function passphrase(flags) {
   if (typeof name !== 'string' || !name) throw usageError('--passphrase-env needs the name of an environment variable.');
   const value = process.env[name];
   if (!value) throw new CliError(`The environment variable ${name} (named by --passphrase-env) is not set or empty.`);
+  return value;
+}
+
+/** The password from the variable --password-env names; never from argv. */
+function passwordFlag(flags) {
+  const name = flags['password-env'];
+  if (name === undefined) return undefined;
+  if (typeof name !== 'string' || !name) throw usageError('--password-env needs the name of an environment variable.');
+  const value = process.env[name];
+  if (!value) throw new CliError(`The environment variable ${name} (named by --password-env) is not set or empty.`);
   return value;
 }
 
@@ -1318,6 +1331,25 @@ const COMMANDS = {
     usage: 'browse <tub> [/path ...] [--signed-in [--fresh] [--start /path]] [--pages n] [--shots dir]',
     summary: "Open the tub's pages in a headless browser on the instance, at 390 and 1280 px, and list what to fix: console errors, failed requests, sideways scrolling, small tap targets, low contrast, missing labels. Exits 1 when there is something to fix.",
     run: browse,
+  },
+  password: {
+    usage: 'password <tub> [off] [--user name] [--password-env VAR]',
+    summary: "Put a password in front of the tub's public addresses (one is made and shown once unless --password-env names a variable holding it), or take it off.",
+    run: simple(needing(1, 'password <tub> [off] [--user name] [--password-env VAR]', (a, f) => {
+      if (a[1] === 'off') return ['DELETE', `${tub(a[0])}/gate`];
+      if (a[1] !== undefined) throw usageError(`password ${a[0]}: the only word after the tub is off`);
+      const password = passwordFlag(f);
+      return ['PUT', `${tub(a[0])}/gate`, { ...(f.user ? { user: f.user } : {}), ...(password ? { password } : {}) }];
+    })),
+  },
+  maintenance: {
+    usage: 'maintenance <tub> on|off [--message text]',
+    summary: "Show a 'down for maintenance' page on the tub's public addresses instead of the tub, or stop.",
+    run: simple(needing(2, 'maintenance <tub> on|off [--message text]', (a, f) => {
+      if (a[1] === 'off') return ['DELETE', `${tub(a[0])}/maintenance`];
+      if (a[1] !== 'on') throw usageError('maintenance <tub> on|off [--message text]');
+      return ['POST', `${tub(a[0])}/maintenance`, f.message ? { message: f.message } : {}];
+    })),
   },
   undomain: { usage: 'undomain <tub>', summary: "Take the tub's public addresses down.", run: simple(needing(1, 'undomain <tub>', (a) => ['DELETE', `${tub(a[0])}/domain`])) },
   files: { usage: 'files <tub> [path]', summary: 'List one folder of the tub.', run: simple(needing(1, 'files <tub> [path]', (a) => ['GET', `${tub(a[0])}/files${query({ path: a[1] })}`])) },

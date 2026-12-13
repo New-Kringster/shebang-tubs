@@ -72,6 +72,10 @@ export interface TubRecord {
   addresses?: Address[];
   /** Addresses that are paused: their records stay, but the tunnel does not route them. */
   paused?: string[];
+  /** A password in front of every public address (HTTP basic auth through tubd's Caddy). Only the bcrypt hash is kept. */
+  gate?: { user: string; hash: string; since: string };
+  /** Down for maintenance: every public address shows a 503 page instead of the tub. */
+  maintenance?: { message?: string; since: string };
   /** Addresses someone set up outside tubd (a reverse proxy, a port forward). Recorded, not routed. */
   external?: External[];
   /** Before 0.9.1: more addresses for the main service. Read as `addresses`. */

@@ -588,6 +588,33 @@ until it is resumed. Pause and resume touch nothing but the tunnel's routes:
 no container restarts. Removing an address, making the tub private or
 turning the tunnel off forgets the pause with it.
 
+### A password or a maintenance page in front (0.54)
+
+Coolify-parity, phase 3 (Braven, 2026-12-13). `tub.gate.set` puts HTTP
+basic auth in front of every public address of a tub; `tub.maintenance.on`
+shows a 503 page with an optional message instead of the tub. Both are
+rules on the tub's routes, applied by tubd's own Caddy (the one traffic
+analytics and direct addresses use): with analytics off, Caddy now runs
+for just the addresses that have rules, and the others still go to their
+tubs straight. Maintenance wins over the password while both are set.
+
+- **Fail closed.** While Caddy can't start, an address with rules is left
+  out of the tunnel's routes (Cloudflare answers 404) rather than sent to
+  the tub without them.
+- **Only the hash is kept**: bcrypt from `caddy hash-password` in Caddy's
+  image, the password on stdin, never on a command line. A password tubd
+  makes is returned once. The tub's info shows the user, never the hash.
+- **Not on the owner's own proxy.** tubd only hands routes to Nginx Proxy
+  Manager, Traefik or the owner's Caddy, so it refuses rules for an address
+  one of them serves (and an address there for a tub with rules), naming
+  it. Direct addresses go through tubd's Caddy and get the rules.
+- The LAN port stays open: it is how the owner and agents check the tub
+  during maintenance.
+
+Rejected: a sign-in page of tubd's own (tubd in every request's path, and
+more to keep secure than basic auth over HTTPS); a maintenance switch that
+stops the tub (the point is to work on it while visitors see the page).
+
 ### External routes
 
 A service can be reached from outside by something tubd does not run: a

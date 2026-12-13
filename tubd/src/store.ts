@@ -26,7 +26,7 @@ import { BLOCK_BITS, overlaps, parseCidr, SubnetError, Subnets, tubNetworks } fr
 import { builtImageName, buildOverride, MESH_DOCKERFILE, MESH_DOCKERFILE_LOCAL, MESH_LAN_NETWORK, MESH_SERVICE, meshImage, PROJECT_PREFIX, type EdgeAttach, type MeshAttach } from './override.ts';
 import { run } from './run.ts';
 import { lookup } from 'node:dns/promises';
-import type { ProxyInput } from './proxies.ts';
+import { CADDY_IMAGE, type ProxyInput } from './proxies.ts';
 import { DeployLogs, type DeployWriter } from './deploy-log.ts';
 import { addressesOf, allocatePort, hostnamesOf, StateFile, takenPorts, type Address, type External, type InstanceState, type Source, type TubRecord } from './state.ts';
 import { BETA_NEEDED, SERVICES_ENV, type HubMeshApi, type RelayCheck, type ShebangServices } from './shebang-services.ts';
@@ -62,6 +62,8 @@ import { DEPLOYMENT_FILE, DEPLOYMENT_MOUNT, deploymentEnv, nextDeployment, place
 export interface StoreConfig {
   /** Root folder; must be the same path inside and outside tubd's container. */
   dir: string;
+  /** Tests: a stand-in for bcrypt (`caddy hash-password` in Caddy's image). */
+  hashPassword?: (password: string) => Promise<string>;
   /** workerd and esbuild for sites (src/sites.ts): /opt/sites in tubd's image. */
   sitesBin?: string;
   /** Tests: a stand-in for the shared sites process. */
@@ -239,6 +241,10 @@ export interface TubInfo {
   publics?: { service: string; port: number; hostPort?: number; url?: string; addresses: string[] }[];
   /** Addresses that are paused: kept, but offline until resumed. */
   paused?: string[];
+  /** A password in front of the public addresses: who signs in (never the password). */
+  gate?: { user: string; since: string };
+  /** Down for maintenance: the public addresses show a 503 page. */
+  maintenance?: { message?: string; since: string };
   /** Ways in that were set up outside tubd (a reverse proxy, a port forward), each with the service it reaches. */
   external?: { url: string; via?: string; service: string }[];
   /** The tub's icon from the public library (GET /v1/icons/<name>.svg). */
@@ -1894,7 +1900,8 @@ export class TubStore {
         // A files-only site is a port on the shared sites process, which joins the edge network for it.
         const shared = a.service === main ? this.sites.service(tub) : undefined;
         if (shared) sharedRouted = true;
-        out.push({ tub, hostname: a.host, port: p.port, ...(hostPort ? { hostPort } : {}), ...(shared ? { service: shared } : a.service === main ? {} : { service: `http://${serviceAlias(tub, a.service, main)}:${p.port}` }) });
+        const rules = rec.maintenance ? { maintenance: { tub, ...(rec.maintenance.message ? { message: rec.maintenance.message } : {}) } } : rec.gate ? { gate: { user: rec.gate.user, hash: rec.gate.hash } } : undefined;
+        out.push({ tub, hostname: a.host, port: p.port, ...(hostPort ? { hostPort } : {}), ...(shared ? { service: shared } : a.service === main ? {} : { service: `http://${serviceAlias(tub, a.service, main)}:${p.port}` }), ...(rules ? { rules } : {}) });
       }
     }
     // The shared sites' twin on the edge network runs while one of them has an address there.
@@ -1952,6 +1959,8 @@ export class TubStore {
       publicUrl: rec.domain ? `https://${rec.domain}` : undefined,
       ...(publics.length ? { publics } : {}),
       ...(rec.paused?.length ? { paused: rec.paused } : {}),
+      ...(rec.gate ? { gate: { user: rec.gate.user, since: rec.gate.since } } : {}),
+      ...(rec.maintenance ? { maintenance: rec.maintenance } : {}),
       ...(rec.external?.length ? { external: rec.external.map((e) => ({ url: e.url, ...(e.via ? { via: e.via } : {}), service: e.service ?? main ?? services[0]?.service ?? name })) } : {}),
       ...(await this.look(name, meta)),
       shebangApp: rec.shebang?.id,
@@ -3818,6 +3827,7 @@ export class TubStore {
       const prev = rec.domain;
       if (prev === hostname) return this.info(name, state);
       this.checkUnclaimed(state, name, hostname);
+      this.checkRules(name, state.tubs[name], hostname);
       await edge.checkFree(name, hostname);
 
       rec.domain = hostname;
@@ -3907,6 +3917,7 @@ export class TubStore {
       const meta = await readMeta(dir);
       const hostname = edge.hostname(label, domain);
       this.checkUnclaimed(state, name, hostname);
+      this.checkRules(name, state.tubs[name], hostname);
       await edge.checkFree(name, hostname);
       const rec = state.tubs[name];
       const before = rec.addresses;
@@ -3997,6 +4008,91 @@ export class TubStore {
       }
       await this.state.write(state);
       return this.info(name, state);
+    });
+  }
+
+  /** Refuses an address tubd's Caddy can't put the tub's password or maintenance page on. */
+  private checkRules(name: string, rec: TubRecord, hostname: string): void {
+    if (!rec.gate && !rec.maintenance) return;
+    const why = this.cfg.edge ? this.requireEdge().rulesRefusal(hostname) : undefined;
+    if (why) throw new TubError(409, `${name} has ${rec.gate ? 'a password' : 'a maintenance page'} in front of it, and ${why}`);
+  }
+
+  private async hash(password: string): Promise<string> {
+    if (this.cfg.hashPassword) return this.cfg.hashPassword(password);
+    // bcrypt, as Caddy checks it; the password goes in on stdin, never on a command line.
+    const out = (await run('docker', ['run', '--rm', '-i', '--network', 'none', CADDY_IMAGE, 'caddy', 'hash-password'], { input: `${password}\n` })).trim().split('\n').pop()!.trim();
+    if (!/^\$2[aby]\$\d\d\$.{53}$/.test(out)) throw new TubError(502, 'could not hash the password with Caddy');
+    return out;
+  }
+
+  /** Applies a change to a tub's rules, routing again when it is on the web; puts the record back if that fails. */
+  private rules(name: string, verb: string, change: (rec: TubRecord) => void): Promise<TubInfo> {
+    return this.busy(name, verb, async () => {
+      const state = await this.known(name);
+      const rec = state.tubs[name];
+      const { gate, maintenance } = rec;
+      const restore = () => {
+        if (gate) rec.gate = gate;
+        else delete rec.gate;
+        if (maintenance) rec.maintenance = maintenance;
+        else delete rec.maintenance;
+      };
+      change(rec);
+      const hosts = hostnamesOf(rec);
+      if (hosts.length && this.cfg.edge) {
+        const edge = this.requireEdge();
+        const why = rec.gate || rec.maintenance ? hosts.map((h) => edge.rulesRefusal(h)).find(Boolean) : undefined;
+        if (why) {
+          restore();
+          throw new TubError(409, why);
+        }
+        try {
+          await edge.setRoutes(await this.routes(state));
+        } catch (err) {
+          restore();
+          throw err;
+        }
+      }
+      await this.state.write(state);
+      return this.info(name, state);
+    });
+  }
+
+  /**
+   * Puts a password in front of every public address of the tub (HTTP basic
+   * auth in tubd's Caddy). With no password one is made; it is returned this
+   * once and only its bcrypt hash is kept.
+   */
+  async setGate(name: string, opts: { user?: string; password?: string } = {}): Promise<TubInfo & { password?: string }> {
+    const user = (opts.user ?? 'guest').trim();
+    if (!/^[A-Za-z0-9._@-]{1,64}$/.test(user)) throw new TubError(400, 'user is 1 to 64 letters, digits, dots, dashes, underscores or @');
+    const made = opts.password === undefined || opts.password === '';
+    const password = made ? randomBytes(12).toString('base64url') : opts.password!;
+    if (password.length < 8) throw new TubError(400, 'a password is at least 8 characters');
+    if (password.length > 72) throw new TubError(400, 'a password is at most 72 characters (bcrypt reads no further)');
+    await this.known(name);
+    const hash = await this.hash(password);
+    const info = await this.rules(name, 'locking', (rec) => {
+      rec.gate = { user, hash, since: new Date().toISOString() };
+    });
+    return made ? { ...info, password } : info;
+  }
+
+  /** Takes the password off the tub's public addresses. */
+  clearGate(name: string): Promise<TubInfo> {
+    return this.rules(name, 'unlocking', (rec) => {
+      delete rec.gate;
+    });
+  }
+
+  /** Down for maintenance (or back): every public address shows a 503 page with the message, instead of the tub. */
+  setMaintenance(name: string, on: boolean, message?: string): Promise<TubInfo> {
+    const text = message?.trim();
+    if (text && text.length > 500) throw new TubError(400, 'the message is at most 500 characters');
+    return this.rules(name, on ? 'closing' : 'opening', (rec) => {
+      if (on) rec.maintenance = { ...(text ? { message: text } : {}), since: rec.maintenance?.since ?? new Date().toISOString() };
+      else delete rec.maintenance;
     });
   }
 

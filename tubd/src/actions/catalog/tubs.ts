@@ -252,6 +252,33 @@ export const tubActions: Action[] = [
     run: (i, _c, d) => d.store.pauseTub(i.name, false),
   }),
   action({
+    id: 'tub.gate.set', method: 'PUT', path: '/v1/tubs/:name/gate', group: 'apps',
+    sensitive: (i) => !i.password,
+    title: 'Put a password on {name}', done: 'Put a password on {name}',
+    doc: 'A password in front of every public address of the tub (HTTP basic auth in tubd\'s Caddy); the LAN port stays open. Without password one is made and returned this once; only its hash is kept. Again to change it.',
+    input: { name, user: s.opt(s.str('who signs in; default guest')), password: s.opt(s.str('8 to 72 characters; default one is made')) },
+    run: (i, _c, d) => d.store.setGate(i.name, { ...(i.user ? { user: i.user } : {}), ...(i.password ? { password: i.password } : {}) }),
+  }),
+  action({
+    id: 'tub.gate.clear', method: 'DELETE', path: '/v1/tubs/:name/gate', group: 'apps',
+    title: 'Take the password off {name}', done: 'Took the password off {name}', doc: 'Anyone can open the tub\'s public addresses again.',
+    input: { name },
+    run: (i, _c, d) => d.store.clearGate(i.name),
+  }),
+  action({
+    id: 'tub.maintenance.on', method: 'POST', path: '/v1/tubs/:name/maintenance', group: 'apps',
+    title: 'Put {name} into maintenance', done: 'Put {name} into maintenance',
+    doc: 'Every public address shows a "down for maintenance" page (HTTP 503) with the message, instead of the tub; it keeps running and the LAN port still reaches it. Again to change the message.',
+    input: { name, message: s.opt(s.str('what visitors read, up to 500 characters')) },
+    run: (i, _c, d) => d.store.setMaintenance(i.name, true, i.message),
+  }),
+  action({
+    id: 'tub.maintenance.off', method: 'DELETE', path: '/v1/tubs/:name/maintenance', group: 'apps',
+    title: 'Bring {name} out of maintenance', done: 'Brought {name} out of maintenance', doc: 'The public addresses reach the tub again.',
+    input: { name },
+    run: (i, _c, d) => d.store.setMaintenance(i.name, false),
+  }),
+  action({
     id: 'tub.external.add', method: 'POST', path: '/v1/tubs/:name/external', group: 'apps',
     title: 'Record an external route for {name}', done: 'Recorded an external address for {name}',
     doc: 'Records a way in set up outside tubd (a reverse proxy, a port forward), so it shows with the tub.',

@@ -527,6 +527,33 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 
 - `name` (string, path): the tub
 
+### `PUT /v1/tubs/:name/gate`
+
+`tub.gate.set` (sensitive for some inputs): A password in front of every public address of the tub (HTTP basic auth in tubd's Caddy); the LAN port stays open. Without password one is made and returned this once; only its hash is kept. Again to change it.
+
+- `name` (string, path): the tub
+- `user` (string, body, optional): who signs in; default guest
+- `password` (string, body, optional): 8 to 72 characters; default one is made
+
+### `DELETE /v1/tubs/:name/gate`
+
+`tub.gate.clear`: Anyone can open the tub's public addresses again.
+
+- `name` (string, path): the tub
+
+### `POST /v1/tubs/:name/maintenance`
+
+`tub.maintenance.on`: Every public address shows a "down for maintenance" page (HTTP 503) with the message, instead of the tub; it keeps running and the LAN port still reaches it. Again to change the message.
+
+- `name` (string, path): the tub
+- `message` (string, body, optional): what visitors read, up to 500 characters
+
+### `DELETE /v1/tubs/:name/maintenance`
+
+`tub.maintenance.off`: The public addresses reach the tub again.
+
+- `name` (string, path): the tub
+
 ### `POST /v1/tubs/:name/external`
 
 `tub.external.add`: Records a way in set up outside tubd (a reverse proxy, a port forward), so it shows with the tub.
