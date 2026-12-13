@@ -64,6 +64,8 @@ The command line tool is all you need, wherever you run:
   puts the version before back (data stays as it is) and says so; the
   answer's `reverted` names the version it left. Choose per deploy.
   `--no-cache` builds every image from scratch and pulls newer base images.
+  `--add-env <file>` sends that file's values for keys the tub has none for
+  yet (a required key on a first deploy); it never replaces a value.
 - `redeploy <tub> [--no-cache] [--wait]` deploys the current version again:
   newer images for the services that pull one (a new `:latest`), a rebuild
   for those that are built. Use it when an image changed under the same tag

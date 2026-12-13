@@ -585,6 +585,25 @@ describe('with a saved key', () => {
     if (names) assert.deepEqual(names, [...zip.keys()].sort());
   });
 
+  test('deploy --add-env sends that file as the .env, and only then', async () => {
+    const dir = path.join(cfg.dir, 'withenv');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, 'tub.yaml'), 'name: notes\n');
+    writeFileSync(path.join(dir, 'compose.yaml'), 'services: {}\n');
+    writeFileSync(path.join(dir, '.env'), 'LOCAL=dev\n');
+    writeFileSync(path.join(cfg.dir, 'first.env'), 'API_KEY=k1\n');
+    const r = await run(['deploy', dir, '--add-env', path.join(cfg.dir, 'first.env'), '--no-cache'], { config: cfg.dir });
+    assert.equal(r.code, 0, r.stderr);
+    const s = tubd.seen.at(-1);
+    assert.equal(s.query.get('noCache'), 'true');
+    const zip = readZip(s.body);
+    assert.equal(zip.get('.env')?.data.toString(), 'API_KEY=k1\n', 'the named file, not the folder\'s .env');
+    assert.equal((zip.get('.env')?.mode ?? 0) & 0o777, 0o600);
+    await run(['deploy', dir], { config: cfg.dir });
+    assert.equal(readZip(tubd.seen.at(-1).body).has('.env'), false);
+    assert.equal((await run(['deploy', dir, '--add-env', path.join(cfg.dir, 'missing.env')], { config: cfg.dir })).code, 2);
+  });
+
   test('deploy --wait prints the deploy and its health, and exits 1 when the tub failed', async () => {
     const dir = path.join(cfg.dir, 'waiting');
     mkdirSync(dir, { recursive: true });

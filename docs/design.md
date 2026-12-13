@@ -641,7 +641,10 @@ Coolify-parity, phase 3. Four small pieces of the deploy workflow.
 - **Required keys**: `needs: [{key, required: true}]` in tub.yaml. After
   shared keys fill the .env and before any sign-in client is made or
   anything built, a required key with no value refuses the deploy with a
-  422 that names it.
+  422 that names it and says how to give it: for a tub that exists, `env`;
+  for a new one, `deploy --add-env <file>` (the CLI never sends the
+  folder's .env, and an uploaded .env only adds keys the tub lacks) or a
+  shared key.
 
 Rejected: a hook secret signed like GitHub's (CI tools differ in what they
 can sign; a bearer token over HTTPS works from all of them); keeping

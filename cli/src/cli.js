@@ -86,6 +86,7 @@ const OPTIONS = /** @type {const} */ ({
   open: { type: 'boolean' },
   'no-wait': { type: 'boolean' },
   'no-cache': { type: 'boolean' },
+  'add-env': { type: 'string' },
   'revert-on-failure': { type: 'boolean' },
   reveal: { type: 'boolean' },
   apply: { type: 'boolean' },
@@ -761,9 +762,15 @@ async function deploy(args, flags) {
   }
   const noAccount = await accountWarning(dir);
   if (noAccount) warn(`Warning: ${noAccount}`);
+  /** --add-env: values for keys the tub has no value for yet (a required key on a first deploy); never replaces one. */
+  let envFile;
+  if (flags['add-env'] !== undefined) {
+    if (typeof flags['add-env'] !== 'string' || !existsSync(flags['add-env'])) throw usageError(`--add-env ${flags['add-env']}: no such file.`);
+    envFile = readFileSync(flags['add-env']);
+  }
   let zip;
   try {
-    ({ zip } = await packTub(dir, { maxBytes: MAX_ZIP, warn }));
+    ({ zip } = await packTub(dir, { maxBytes: MAX_ZIP, warn, ...(envFile === undefined ? {} : { env: envFile }) }));
   } catch (err) {
     if (err instanceof ZipTooLarge) throw new CliError(`${args[0]} is too large to deploy: ${err.message} (the limit is 1 GB). Leave large files out with .tubignore.`);
     throw err;
@@ -1261,8 +1268,8 @@ const COMMANDS = {
   list: { usage: 'list', summary: 'Every tub and the state of its services.', run: simple(() => ['GET', '/v1/tubs']) },
   get: { usage: 'get <tub>', summary: 'One tub.', run: simple(needing(1, 'get <tub>', (a) => ['GET', tub(a[0])])) },
   deploy: {
-    usage: 'deploy <dir> [--name n] [--passphrase-env VAR] [--wait [--timeout s]] [--revert-on-failure] [--no-cache]',
-    summary: 'Zip a tub folder and deploy it (name from tub.yaml). --wait: return once it is up or has failed (exit 1, with the reason and its last lines). --no-cache: build from scratch.',
+    usage: 'deploy <dir> [--name n] [--passphrase-env VAR] [--wait [--timeout s]] [--revert-on-failure] [--no-cache] [--add-env f]',
+    summary: "Zip a tub folder and deploy it (name from tub.yaml); its .env stays here. --wait: return once it is up or has failed (exit 1, with the reason and its last lines). --no-cache: build from scratch. --add-env: values for keys the tub has none for yet, never replacing one.",
     run: deploy,
   },
   redeploy: {

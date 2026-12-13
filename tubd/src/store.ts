@@ -2190,7 +2190,11 @@ export class TubStore {
       if (required?.length) {
         const { missing } = envView(await readText(path.join(staging, '.env')), { needs: required });
         if (missing.length) {
-          throw new TubError(422, `.env has no value for ${missing.join(', ')}, which tub.yaml needs (required), so nothing was deployed: put ${missing.length === 1 ? 'it' : 'them'} in the upload's .env, set ${missing.length === 1 ? 'it' : 'them'} with tub.env.set on a tub that exists, or with keys.set for every tub`);
+          const it = missing.length === 1 ? 'it' : 'them';
+          const how = prevRec
+            ? `set ${it} with tub.env.set (CLI: env ${name} KEY=value) and deploy again`
+            : `send ${it} with the first deploy (CLI: deploy --add-env <file>; through the API, a .env in the zip), or keep ${it} as shared keys (keys.set) for every tub that needs ${it}`;
+          throw new TubError(422, `.env has no value for ${missing.join(', ')}, which tub.yaml needs (required), so nothing was deployed: ${how}`);
         }
       }
       newClient = await this.syncAuth(name, staging, meta, draft);
