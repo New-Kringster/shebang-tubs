@@ -476,6 +476,33 @@ describe('the dashboard at <label>.<domain>', () => {
     assert.ok(dk.calls.some((c) => c.args.join(' ') === `network disconnect ${edge.network} tubd-self`));
   });
 
+  it('moves to another domain made the main one: the new record first, then the old one goes', async () => {
+    const edge = make();
+    await edge.init(); // example.com is connected already, from the test before
+    await edge.enable('example.org', 't');
+    await edge.publishDashboard();
+    assert.equal(edge.dashboardHost, 'tub.example.com');
+    await edge.setMain('example.org');
+    assert.deepEqual(edge.domains, ['example.org', 'example.com']);
+    assert.equal(edge.dashboardHost, 'tub.example.org');
+    assert.equal(cf.s.records.filter((r) => r.name === 'tub.example.org').length, 1);
+    assert.equal(cf.s.records.filter((r) => r.name === 'tub.example.com').length, 0);
+    assert.equal(edge.hostname('notes'), 'notes.example.org', 'new addresses go to the main domain');
+    const again = make();
+    await again.init();
+    assert.equal(again.domain, 'example.org', 'the choice is saved');
+    await rejectsWith(edge.setMain('example.net'), 400, /not connected/);
+    // Someone else's record at the new name refuses the move, and nothing changes.
+    cf.s.records.push({ id: 'r-tub-com', type: 'A', name: 'tub.example.com', content: '192.0.2.9' });
+    await rejectsWith(edge.setMain('example.com'), 409, /tub\.example\.com is taken/);
+    assert.equal(edge.domain, 'example.org');
+    assert.equal(cf.s.records.filter((r) => r.name === 'tub.example.org').length, 1, 'the dashboard keeps its record');
+    cf.s.records = cf.s.records.filter((r) => r.id !== 'r-tub-com');
+    await edge.setMain('example.com');
+    await edge.unpublishDashboard();
+    await edge.disable('example.org');
+  });
+
   it('will not take over a name that already has a record', async () => {
     cf.s.records.push({ id: 'r-tub', type: 'A', name: 'tub.example.com', content: '192.0.2.9' });
     const edge = make();

@@ -172,6 +172,16 @@ try {
   const orgTunnel = [...cf.s.tunnels].find(([, t]) => !t.deleted && /-[a-f0-9]{4}$/.test(t.name))![0];
   assert.equal(cf.s.records.find((r) => r.name === 'notes.example.org')?.content, `${orgTunnel}.cfargotunnel.com`);
   assert.ok(cf.s.ingress.get(orgTunnel)?.some((r) => r.hostname === 'notes.example.org'));
+  step('another domain made the main one: new addresses go there, the ones tubs have stay');
+  const moved = await store.setMainDomain('example.org');
+  assert.deepEqual(moved.tunnels?.map((t) => t.domain), ['example.org', 'example.com']);
+  const extra = await store.addAddress('notes', 'notes-next');
+  assert.deepEqual(extra.publics?.[0]?.addresses, ['notes.example.com', 'notes.example.org', 'notes-next.example.org']);
+  assert.ok(cf.s.ingress.get(orgTunnel)?.some((r) => r.hostname === 'notes-next.example.org'));
+  await store.removeAddress('notes', 'notes-next');
+  await assert.rejects(store.setMainDomain('example.net'), /not connected/);
+  await store.setMainDomain('example.com');
+  assert.deepEqual(edge.domains, ['example.com', 'example.org']);
   await store.disableTunnel('example.org');
   const after = await store.get('notes');
   assert.equal(after.domain, 'notes.example.com', 'the main address stays');

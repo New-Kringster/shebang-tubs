@@ -338,6 +338,7 @@ cache and return sooner.
   part in the project can't read the bucket. Done when it reports 0 failures.
 
 **As built (2026-12-13, Braven: "start"), tubd 0.51.1 on testtub.**
+Merged into main as tubd 0.52.0, which adds main's choice of main domain (PR #9) to 0.51.1.
 
 - F1 in `mesh/`: share records on the head, `role: gateway` for machines
   that read the share but are no part (`mesh/test/hub.test.ts`, shares).
@@ -380,7 +381,7 @@ Coolify has, including image scanning, team members and multiple servers. On a
 tub's page the sidebar becomes the tub's menu, as in Coolify.
 
 Develop and test on testtub (`testtub-tubd-1`, 127.0.0.1:7071,
-testtub.ocrelo.com). Braven's own instance (port 7070, 0.24.0) stays as it is.
+testtub.bravenchiam.com; it moved from ocrelo.com on 2026-12-13). Braven's own instance (port 7070, 0.24.0) stays as it is.
 Coolify is reference only: read its code through the GitHub API, never run it,
 never copy its look (colours, Geist, purple).
 
