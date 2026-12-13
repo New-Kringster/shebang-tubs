@@ -281,6 +281,39 @@ mesh machine, and a forwarder machine.
   to show on another, since rclone caches directory listings.
 - **The verdict** sets the mount options and goes in design.md.
 
+**F0 result (2026-12-13), VERIFIED.** Everything ran on one host. The
+20 ms and 80 ms rows add round-trip time to the WireGuard link with netem.
+"Everywhere" is how long until the bucket holds every byte, which is when
+another instance sees the files. The app's own writes go to rclone's local
+cache and return sooner.
+
+| Path | 2000 × 8 KiB, everywhere | `ls -lR` cold | 2000 small read cold | 1 GiB, everywhere |
+|---|---|---|---|---|
+| Local disk | 4.2 s | 0.6 s | 0.9 s | 3.1 s |
+| Mesh + 20 ms, rclone defaults | 21 min | 31 s | 33 s | 16 s |
+| Mesh + 20 ms, tuned | 9.5 s | 1.3 s | 1.6 s | 15.8 s |
+| Mesh + 80 ms, tuned | 13.7 s | 3.2 s | 1.6 s | 25 s |
+
+- **The tuned settings.** These are the defaults F2 writes:
+  - per volume: `vfs-cache-mode=full`, `vfs-write-back=1s`,
+    `dir-cache-time=30s`, `no-modtime`, `vfs-fast-fingerprint`,
+    `s3-no-head`, `s3-no-check-bucket`;
+  - on the plugin itself, as global flags (they are refused per volume):
+    `--transfers=32 --checkers=32 --use-server-modtime`.
+- **S3 from the app** (the env vars) moved about 80 MB/s each way over the
+  mesh, with or without 20 ms added.
+- **A file written on one instance showed up on another** within 0.4 to
+  1.6 s.
+- **Ubuntu 25.04 blocks the plugin's mount** until fusermount3 is allowed
+  `dac_override`. Its AppArmor profile denies that, and the mount fails with
+  "bad mount point: Permission denied". The fix is one line,
+  `capability dac_override,`, in `/etc/apparmor.d/local/fusermount3`, then
+  reloading the profile. The lab host has it now. tubd must check for this
+  and set it up when it installs the plugin.
+- **The plugin silently falls back.** When it refuses an option, the volume
+  is never made, and `docker run -v name:/x` quietly creates a local volume
+  in its place. tubd must check the volume's driver before it starts a part.
+
 **Then:**
 
 - **F1, the head:** per-project share records (the home, the store's
