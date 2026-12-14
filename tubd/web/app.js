@@ -8742,13 +8742,12 @@ function limitsDialog(name, l, after) {
         sliderField(sched, { label: 'Schedule', symbol: 'clock', unit: 'hours',
           stops: [0, 1, 2, 3, 4, 6, 8, 12, 18, 24, 36, 48, 72, 96, 120, 144, 168, 336, 504, 720, 1440, 2160],
           describe: n => n ? every(n) : 'Off' }).el,
-        h('span', { class: 'muted small' }, 'Tubs also takes a snapshot before each deploy, revert or restore.'),
       ),
       h('div', { class: 'actions' }, reset, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), submit),
     );
     return [
       dlgTitle('camera', name ? `Snapshots of ${name}` : 'Snapshots for every tub'),
-      h('p', { class: 'lead' }, 'When a new snapshot would pass either limit, the oldest go first. The newest always stays.'),
+      h('p', { class: 'lead' }, 'Older snapshots will be removed to stay within the allocated space.'),
       form,
     ];
   });
@@ -9017,12 +9016,14 @@ function githubCard(open) {
     const [gh, t] = await Promise.all([api('GET', '/v1/github'), api('GET', '/v1/tunnel').catch(() => undefined)]);
     if (!gh) return;
     const reach = t?.dashboard
-      ? hint(h('p', { class: 'muted small' }, icon('zap', 13), ` Pushes reach tubd at once, through ${t.dashboard}.`), noteBody('Webhooks', `tubd adds a webhook to each repository a tub follows, pointing at https://${t.dashboard}. GitHub signs every delivery; tubd ignores anything unsigned.`))
+      ? h('p', { class: 'hint' }, icon('info', 14), 'Creates a new build every time you push to your repo, consult your agent to have it setup for your tubs.')
       : hint(h('p', { class: 'muted small' }, icon('clock', 13), ' tubd asks GitHub for new commits every minute.'), noteBody('Polling', 'The dashboard has no public address for GitHub to reach. Connect a domain under Web addresses and tubd publishes the dashboard at tub.<your domain>, so pushes arrive at once.'));
     if (gh.connected) {
       s.status(gh.login ?? 'Connected', 'ok');
       s.body.replaceChildren(
-        identityCard(ghAvatar(gh.avatar, 38), gh.login ?? 'GitHub', gh.via === 'token' ? 'GitHub · Personal token' : 'GitHub connected',
+        identityCard(ghAvatar(gh.avatar, 38),
+          gh.login ? out('https://github.com/' + encodeURIComponent(gh.login), { class: 'github-profile' }, gh.login, icon('external', 14)) : 'GitHub',
+          gh.via === 'token' ? 'GitHub · Personal token' : 'GitHub connected',
           h(
             'button',
             {
@@ -9086,7 +9087,7 @@ function snapshotsCard(open) {
         settingFact('layers', 'Copy limit per tub', String(l.maxCount), stack),
         settingFact('drive', 'Storage per tub', bytes(l.maxBytes), h('small', {}, 'Across all copies')),
         settingFact('calendar', 'Schedule', schedule, week)),
-      h('div', { class: 'settings-foot' }, h('span', { class: 'muted small' }, 'Tubs also takes a snapshot before each deploy. The oldest copies expire first.'),
+      h('div', { class: 'settings-foot' }, h('span', { class: 'muted small' }, 'Snapshots you can revert back to. 🙏'),
         btn('gear', 'Change', { class: 'btn btn-small', onclick: () => limitsDialog(undefined, l, draw) })));
   };
   draw().catch((err) => s.body.replaceChildren(errorBox(err)));
@@ -10032,7 +10033,7 @@ function shebangMark(size) {
   return h('img', { src: '/brands/shebang.svg', alt: '', width: size, height: size });
 }
 
-/** @param {Node} mark @param {string} title @param {string} detail @param {...Node} actions */
+/** @param {Node} mark @param {string | Node} title @param {string} detail @param {...Node} actions */
 function identityCard(mark, title, detail, ...actions) {
   return h('div', { class: 'linked identity-card' }, h('span', { class: 'identity-mark' }, mark),
     h('div', { class: 'identity-copy' }, h('strong', {}, title), h('small', {}, detail)),
@@ -11747,16 +11748,22 @@ async function servicesAgreement(o = {}) {
       item('/brands/analytics.svg', 'Analytics by shebang', 'Visits to your tubs counted by shebang, so your machine only serves the script. tubs also counts anonymous totals, such as how many tubs are online and their average uptime. Turn it off for each tub or entirely; off whenever Shebang services are off.'),
     ),
   ];
+  const info = h('p', { class: 'hint' }, icon('info', 14), 'Signing in to this dashboard with your shebang account is not a Shebang service. It works either way.');
+  const beta = btn('key', 'Enter beta code', { class: 'btn btn-small beta-open', onclick: () =>
+    setupDialog('key', 'Join the beta', close => accessCodeForm(() => { close(); if (o.changed) o.changed(); else void drawAccount(); })) });
+  beta.hidden = true;
   const settings = !!o.compact;
   const drawAccount = async () => {
     const welcome = location.hash.startsWith('#/welcome');
     if (welcome && !agreed) stepDone(false);
     if (!agreed) {
+      beta.hidden = true;
       list.replaceChildren(sbis, more);
       return void account.replaceChildren();
     }
     /** @type {ShebangServicesStatus} */
     const st = await api('GET', '/v1/services').catch(() => null);
+    beta.hidden = !settings || !st?.connected || st.access !== 'public';
     if (!st) return void account.replaceChildren();
     if (welcome) stepDone(st.connected);
     list.replaceChildren(sbis, ...(settings && inServicesBeta({ ...inst, services: { agreed } }, st) ? betaItems() : [more]));
@@ -11796,18 +11803,16 @@ async function servicesAgreement(o = {}) {
     });
     account.replaceChildren(
       st.connected && settings
-        ? identityCard(shebangMark(26), st.email ?? 'Shebang', st.access === 'public' ? 'Services connected' : 'Services connected · Beta', disconnect)
+        ? identityCard(shebangMark(26), st.email ?? 'Shebang', 'Shebang Services are bound to this account.',
+            ...(st.access === 'public' ? [] : [h('span', { class: 'tag tag-beta' }, 'Beta')]), disconnect)
         : st.connected
-        ? h('div', { class: 'row' }, h('span', { class: 'svc-connected' }, icon('check', 15), 'Connected as ', h('strong', {}, st.email ?? 'your shebang account'), settings && st.access !== 'public' ? h('span', { class: 'tag tag-beta' }, 'Beta') : null), disconnect)
+        ? h('div', { class: 'row' }, h('span', { class: 'svc-connected' }, icon('check', 15), 'Connected as ', h('strong', {}, st.email ?? 'your shebang account')), disconnect)
         : h(
             'div',
             { class: 'row' },
             h('span', { class: 'muted small' }, 'Please read the Terms of Service (ToS) carefully.'),
             btn('user', 'Connect your shebang account', { class: 'btn btn-small', onclick: () => connectShebangAccount(settings ? '#/settings/services' : '#/welcome/2').catch((e) => error.replaceChildren(errorBox(e))) }),
           ),
-      // The access code is for Settings: onboarding stays on what everyone gets.
-      ...(settings && st.connected && st.access === 'public' ? [btn('key', 'Enter beta code', { class: 'btn btn-small beta-open', onclick: () =>
-        setupDialog('key', 'Join the beta', close => accessCodeForm(() => { close(); if (o.changed) o.changed(); else void drawAccount(); })) })] : []),
     );
   };
   const draw = () => {
@@ -11861,9 +11866,10 @@ async function servicesAgreement(o = {}) {
     { class: 'svc-agree', onsubmit: (/** @type {SubmitEvent} */ e) => e.preventDefault() },
     h('label', { class: 'svc-switch' }, h('img', { src: '/brands/shebang.svg', alt: '', width: 22, height: 22 }), h('strong', {}, o.compact ? 'Use Shebang services' : 'Shebang services'), state, sw),
     settings ? account : list,
+    settings ? info : null,
     error,
     settings ? list : account,
-    h('p', { class: 'hint' }, icon('info', 14), 'Signing in to this dashboard with your shebang account is not a Shebang service. It works either way.'),
+    settings ? beta : info,
   );
   draw();
   return form;
@@ -12753,10 +12759,10 @@ function groupName(id) {
 
 /** What a grant lets an agent do, in words. @param {Grant | undefined} g */
 function grantWords(g) {
-  if (accessNow?.mode === 'full') return 'everything (full access)';
+  if (accessNow?.mode === 'full') return 'Full access';
   if (!g) return grantWords(accessNow?.defaultGrant ?? { groups: ['apps', 'builds', 'settings', 'terminal'], secrets: true });
   const names = g.groups.map(groupName);
-  return `${names.length ? names.join(', ') : 'only reading'}${g.secrets ? ', secrets included' : ''}`;
+  return `${names.length ? names.join(', ') : 'Read only'}${g.secrets ? ', secrets included' : ''}`;
 }
 
 /**
@@ -12900,7 +12906,13 @@ function agentList() {
           'div',
           { class: 'agent-row' },
           disc('ok', 'bot', 'tiny'),
-          h('div', { class: 'agent-main' }, h('strong', {}, k.name), h('span', { class: 'muted small' }, `may do ${grantWords(k.grant)} · signed in ${ago(k.createdAt)}${k.lastUsedAt ? ` · last used ${ago(k.lastUsedAt)}` : ''} · key ${k.prefix}…`)),
+          h('div', { class: 'agent-main' },
+            h('strong', {}, k.name),
+            h('span', { class: 'agent-access muted small' }, icon('shield', 15), grantWords(k.grant)),
+            h('dl', { class: 'agent-meta' },
+              h('div', {}, h('dt', {}, 'Signed in'), h('dd', {}, when(k.createdAt))),
+              h('div', {}, h('dt', {}, 'Last used'), h('dd', {}, k.lastUsedAt ? ago(k.lastUsedAt) : 'Never')),
+              h('div', {}, h('dt', {}, 'Key'), h('dd', { class: 'mono' }, k.prefix + '…')))),
           accessNow?.mode === 'full' ? null : h('button', { class: 'btn btn-small btn-quiet', type: 'button', onclick: () => grantDialog(k, draw) }, 'Change'),
           h('button', { class: 'btn btn-small btn-quiet btn-danger', type: 'button', onclick: () => revokeAgent(k, draw) }, 'Revoke'),
         ),

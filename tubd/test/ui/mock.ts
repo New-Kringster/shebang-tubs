@@ -44,6 +44,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { listDir, readText, writeText } from '../../src/files.ts';
+import { HOUSE_RULES } from '../../src/house-rules.ts';
 import { WebAssets } from '../../src/web.ts';
 import { parseLimits, parseSize } from '../../src/limits.ts';
 import { acceptWebSocket, refuseUpgrade } from '../../src/terminal.ts';
@@ -611,15 +612,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       }
       // House rules: the common ones as they start, plus one of the owner's own once chosen.
       if (p === '/v1/rules') {
-        const common = [
-          { id: 'online', on: true, text: 'Put an app online as soon as I ask for it to be online. That is my approval: do not ask again.' },
-          { id: 'defaults', on: true, text: 'When something is left open, choose a sensible default, tell me what you chose, and carry on. Stop only for what only I have: money, outside accounts, my own content.' },
-          { id: 'names', on: true, text: 'Choose names and addresses yourself.' },
-          { id: 'test', on: true, text: 'Test it yourself before you tell me it is done.' },
-          { id: 'redo', on: true, text: 'You may delete and rebuild apps you made.' },
-          { id: 'data', on: true, text: 'Ask before deleting anything people have put into an app.' },
-          { id: 'money', on: true, text: 'Never spend money or sign me up for anything.' },
-        ];
+        const common = HOUSE_RULES;
         const r = req.method === 'PUT' ? ((await body()) as { on: string[]; own?: string[] }) : { on: common.filter((c) => c.on && c.id !== 'redo').map((c) => c.id), own: mode === 'fresh' ? [] : ['Use Postgres for databases.'] };
         return json(200, { rules: [...common.filter((c) => r.on.includes(c.id)).map((c) => c.text), ...(r.own ?? [])], on: r.on, own: r.own ?? [], chosen: mode !== 'fresh' || req.method === 'PUT', common });
       }

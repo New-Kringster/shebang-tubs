@@ -50,6 +50,9 @@ try {
   await account.getByText('local-owner').waitFor();
   assert.equal(await account.getByText('Unlink').count(), 0);
   await visit('agents');
+  const metadata = page.locator('.agent-meta').first();
+  await metadata.waitFor();
+  assert.deepEqual(await metadata.locator('dt').allTextContents(), ['Signed in', 'Last used', 'Key']);
   assert.equal(codes, 0);
   await page.click('.agent-setup');
   await page.waitForSelector('dialog .agent-prompt', { state: 'attached' });
@@ -60,6 +63,11 @@ try {
   await page.click('.offsite-open');
   await page.waitForSelector('dialog .offsite-form');
   await page.keyboard.press('Escape');
+
+  await visit('github');
+  const profile = page.locator('.github-profile');
+  assert.equal(await profile.getAttribute('href'), 'https://github.com/' + await profile.innerText());
+  assert.equal(await profile.getAttribute('target'), '_blank');
 
   await visit('alerts');
   await page.locator('.event-group summary').first().click();
