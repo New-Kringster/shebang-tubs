@@ -25,6 +25,8 @@ export interface EnvVar {
 export interface EnvNeed {
   key: string;
   about?: string;
+  /** A deploy is refused while it has no value (otherwise it only warns). */
+  required?: boolean;
 }
 
 export interface EnvView {

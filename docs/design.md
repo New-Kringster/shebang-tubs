@@ -615,6 +615,44 @@ Rejected: a sign-in page of tubd's own (tubd in every request's path, and
 more to keep secure than basic auth over HTTPS); a maintenance switch that
 stops the tub (the point is to work on it while visitors see the page).
 
+### Redeploys, deploy hooks, registry logins and required keys (0.55)
+
+Coolify-parity, phase 3. Four small pieces of the deploy workflow.
+
+- **Redeploy** (`tub.redeploy`) deploys the version in the tub's history
+  again through the same path as a revert, but pulls images
+  (`compose pull` for the services of the tub's own compose.yaml that
+  name an image and have no build: tubd's sidecars, like the mesh, are
+  built here and no registry has them) and keeps no prebuilt image, so a
+  service on `:latest` gets the new one and built services build again.
+  `noCache` (also on `tub.deploy`) adds `build --no-cache --pull`.
+- **Deploy hook** (`tub.hook.create`): `POST /v1/hooks/deploy/<tub>` with a
+  token in `Authorization: Bearer` (or `?token=`, for CI that can't set a
+  header). One per tub; tubd keeps its sha256 and compares in constant
+  time; a new one replaces the old. A tub that follows GitHub checks the
+  branch (as a push would); any other redeploys. It answers 202 at once,
+  or with `?wait=1` when the deploy has settled. The route sits before
+  sign-in and CSRF, like GitHub's webhook, and is allowed through a
+  private dashboard's public address: the token is the check. A wrong
+  token, an old one and a tub without a hook all answer the same 401.
+- **Registry logins** (`registries.set`, settings group, sensitive):
+  checked with `docker login --password-stdin`, kept in
+  `.tubd/registries.json` (mode 600) and written into the Docker config
+  of tubd's container at every start, since that file is not in the state
+  folder. Reads show host and user only.
+- **Required keys**: `needs: [{key, required: true}]` in tub.yaml. After
+  shared keys fill the .env and before any sign-in client is made or
+  anything built, a required key with no value refuses the deploy with a
+  422 that names it and says how to give it: for a tub that exists, `env`;
+  for a new one, `deploy --add-env <file>` (the CLI never sends the
+  folder's .env, and an uploaded .env only adds keys the tub lacks) or a
+  shared key.
+
+Rejected: a hook secret signed like GitHub's (CI tools differ in what they
+can sign; a bearer token over HTTPS works from all of them); keeping
+registry passwords only in Docker's config (lost when tubd's container is
+made again).
+
 ### External routes
 
 A service can be reached from outside by something tubd does not run: a

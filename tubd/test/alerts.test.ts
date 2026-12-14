@@ -98,3 +98,24 @@ describe('alerts', () => {
     assert.ok(!verifySignature('s3', r.body, sig, Date.now() + 3600_000), 'an hour later it is refused');
   });
 });
+
+it('delivers native alerts without disclosing tokens on reads or updates', async () => {
+  const { alerts, got } = await setup();
+  for (const channel of [
+    { format: 'discord', url: 'https://discord.com/api/webhooks/private' },
+    { format: 'telegram', token: '123:private', target: 'chat' },
+    { format: 'pushover', token: 'private', target: 'user' },
+    { format: 'email', token: 'private', target: 'recipient@example.org', from: 'sender@example.org' },
+  ] as const) {
+    const added = await alerts.addChannel(channel);
+    assert.doesNotMatch(JSON.stringify(added), /private/);
+    await alerts.test(added.id);
+  }
+  assert.deepEqual(JSON.parse(got[0]!.body).allowed_mentions.parse, []);
+  assert.equal(got[1]!.url, 'https://api.telegram.org/bot123:private/sendMessage');
+  assert.equal(JSON.parse(got[1]!.body).chat_id, 'chat');
+  assert.equal(JSON.parse(got[2]!.body).token, 'private');
+  assert.equal(got[3]!.headers.authorization, 'Bearer private');
+  assert.deepEqual(JSON.parse(got[3]!.body).to, ['recipient@example.org']);
+  assert.doesNotMatch(JSON.stringify([await alerts.get(), await alerts.set({})]), /private/);
+});

@@ -1,6 +1,7 @@
 // Actions on the instance: its settings, web addresses, integrations
 // (Cloudflare, GitHub, Shebang services, sign-in providers), the machine,
 // agents and phones, and the owner's own account.
+import { FORMATS } from '../../alerts.ts';
 import { DEFAULT_GRANT, GRANTABLE, GROUP_WORDS, readGrant, type AccessMode } from '../../access.ts';
 import { agentGuide, GUIDE_TOPICS, isGuideTopic } from '../../agent-guide.ts';
 import { cliPackage } from '../../cli-package.ts';
@@ -22,6 +23,7 @@ const NO_SERVICES = 'shebang services are not set up on this instance';
 const NO_AGENTS = 'agent sign-in is not set up on this instance';
 const NO_DEVICES = 'the mobile API is not set up on this instance';
 const NO_ANALYTICS = 'analytics are not set up on this instance';
+const NO_REGISTRIES = 'registry logins are not set up on this instance';
 
 /** This instance's own mesh head's hub, or a 409 that says how to turn it on. */
 function ownHub(d: { meshHead?: Pick<MeshHead, 'hub'> }) {
@@ -31,7 +33,7 @@ function ownHub(d: { meshHead?: Pick<MeshHead, 'hub'> }) {
 }
 
 const limitsInput = {
-  maxCount: s.opt(s.int('keep at most this many', { min: 1 })),
+  maxAgeDays: s.opt(s.int('expire after days, 0 disables expiry', { min: 0 })), maxCount: s.opt(s.int('keep at most this many', { min: 1 })),
   maxBytes: s.opt(s.num('keep at most this many bytes', { min: 0 })),
   everyHours: s.opt(s.num('take one every so many hours; 0 never', { min: 0 })),
 };
@@ -44,7 +46,7 @@ export const instanceActions: Action[] = [
     input: {},
     run: (_i, c, d) =>
       c.caller.kind === 'owner'
-        ? { kind: 'owner', username: d.auth.username, methods: d.auth.methods, shebangEmail: d.auth.shebangEmail, access: d.settings?.access ?? 'scoped' }
+        ? { kind: 'owner', ...d.auth.profile(c.caller.session), access: d.settings?.access ?? 'scoped' }
         : { kind: 'key', ...(c.caller.agent ? { agent: { id: c.caller.agent.id, name: c.caller.agent.name, ...(c.caller.agent.grant ? { grant: c.caller.agent.grant } : {}), ...(c.caller.agent.asked ? { asked: c.caller.agent.asked } : {}) } } : {}), access: d.settings?.access ?? 'scoped' },
   }),
   action({
@@ -174,13 +176,13 @@ export const instanceActions: Action[] = [
   action({
     id: 'instance.set', method: 'PUT', path: '/v1/instance', group: 'settings',
     title: 'Change the instance', done: 'Changed the instance\'s settings',
-    doc: 'One of: {name} names the instance (its dashboard address); {dashboardPublic} opens or closes the dashboard to the internet; {mobileConnect} switches Mobile connect; {disks} gives new tubs a disk of their own; {mesh} switches the tubs mesh for every tub.',
+    doc: 'One of: {name} names the instance (its dashboard address); {dashboardPublic} opens or closes the dashboard to the internet; {mobileConnect} switches Mobile connect; {disks} gives new tubs a disk of their own; {mesh} permits opted-in tubs to join the mesh.',
     input: {
       name: s.opt(s.str('the instance\'s name')),
       dashboardPublic: s.opt(s.bool('open the dashboard to the internet')),
       mobileConnect: s.opt(s.bool('Mobile connect')),
       disks: s.opt(s.bool('a disk of its own for each new tub')),
-      mesh: s.opt(s.bool('the tubs mesh for every tub')),
+      mesh: s.opt(s.bool('enable mesh for opted-in tubs')),
     },
     run: async (i, _c, d) => {
       if (typeof i.mobileConnect === 'boolean') return d.store.setMobileConnect(i.mobileConnect);
@@ -350,6 +352,30 @@ export const instanceActions: Action[] = [
 
   // --- the owner's account -------------------------------------------------------
   action({
+    id: 'owners.list', method: 'GET', path: '/v1/owners', group: 'owner',
+    title: 'List equal owners', doc: 'Owner user names and creation dates. Each owner has full control.',
+    input: {}, run: (_i, _c, d) => d.auth.listOwners(),
+  }),
+  action({
+    id: 'owners.add', method: 'POST', path: '/v1/owners', group: 'owner', sensitive: true,
+    title: 'Add owner {username}', done: 'Added owner {username}', doc: 'Create another equal owner. Supply the initial password privately.',
+    input: { username: s.str('unique user name'), password: s.str('initial password, at least ten characters') },
+    run: (i, c, d) => d.auth.addOwner(i.username, i.password, c.caller.kind === 'owner' ? c.caller.session : undefined),
+  }),
+  action({
+    id: 'owners.remove', method: 'DELETE', path: '/v1/owners/:username', group: 'owner', destructive: true,
+    title: 'Remove owner {username}', done: 'Removed owner {username}', doc: 'Revokes this owner’s dashboard and phone access. At least one owner must remain.',
+    input: { username: s.str('owner'), confirm: s.str('repeat the name') },
+    run: async (i, _c, d) => {
+      if (i.confirm !== i.username) throw new TubError(400, 'confirm must repeat the user name');
+      const owners = await d.auth.removeOwner(i.username);
+      for (const device of d.devices?.list() ?? []) {
+        if (!d.auth.hasOwner(device.ownerId ?? 'legacy')) await d.devices!.revoke(device.id);
+      }
+      return owners;
+    },
+  }),
+  action({
     id: 'owner.password', method: 'POST', path: '/v1/owner/password', group: 'owner',
     title: 'Change the password', done: 'Changed the owner password',
     doc: 'Changes the owner\'s password (current is not needed when there is none yet) and signs out every other session.',
@@ -363,7 +389,11 @@ export const instanceActions: Action[] = [
     id: 'owner.shebang.unlink', method: 'POST', path: '/v1/owner/shebang/unlink', group: 'owner',
     title: 'Unlink the shebang account', done: 'Unlinked the shebang account', doc: 'Stops the shebang account signing in (needs a password).',
     input: {},
-    run: async (_i, _c, d) => (await d.auth.unlinkShebang(), { methods: d.auth.methods }),
+    run: async (_i, c, d) => {
+      const session = c.caller.kind === 'owner' ? c.caller.session : undefined;
+      await d.auth.unlinkShebang(session);
+      return { methods: d.auth.profile(session).methods };
+    },
   }),
   action({
     id: 'apikey.get', method: 'GET', path: '/v1/api-key', group: 'settings', sensitive: true,
@@ -660,7 +690,7 @@ export const instanceActions: Action[] = [
     id: 'snapshots.defaults.set', method: 'PUT', path: '/v1/snapshots/defaults', group: 'settings',
     title: 'Change snapshot defaults', done: 'Changed how many snapshots tubs keep', doc: 'The limits every tub keeps unless it sets its own.',
     input: limitsInput,
-    run: (i, _c, d) => d.store.setSnapshotDefaults({ maxCount: i.maxCount, maxBytes: i.maxBytes, everyHours: i.everyHours }),
+    run: (i, _c, d) => d.store.setSnapshotDefaults({ maxAgeDays: i.maxAgeDays, maxCount: i.maxCount, maxBytes: i.maxBytes, everyHours: i.everyHours }),
   }),
   action({
     id: 'analytics.get', method: 'GET', path: '/v1/analytics', group: 'read',
@@ -1017,6 +1047,17 @@ export const instanceActions: Action[] = [
     run: (i, _c, d) => d.store.removeSharedKey(i.key),
   }),
   action({
+    id: 'terminal.limits.get', method: 'GET', path: '/v1/terminal/limits', group: 'read',
+    title: 'Show terminal limits', doc: 'Instance-wide concurrent sessions and idle minutes for new terminals. Zero disables each limit.',
+    input: {}, run: (_i, _c, d) => need(d.settings?.terminalLimits, 'terminal settings unavailable'),
+  }),
+  action({
+    id: 'terminal.limits.set', method: 'PUT', path: '/v1/terminal/limits', group: 'settings',
+    title: 'Set terminal limits', done: 'Set terminal limits', doc: 'Applies to new WebSocket terminals. Only keyboard input resets the idle timer.',
+    input: { concurrent: s.int('sessions, 0 unlimited', { min: 0, max: 1000 }), idleMinutes: s.int('minutes, 0 unlimited', { min: 0, max: 10080 }) },
+    run: (i, _c, d) => need(d.settings?.setTerminalLimits, 'terminal settings unavailable').call(d.settings, i),
+  }),
+  action({
     id: 'alerts.get', method: 'GET', path: '/v1/alerts', group: 'read',
     title: 'Show alerts', doc: 'Alert settings (events on or off, quietMinutes, diskPercent, channels without their secrets), every event with its meaning, and the recent alerts, newest first.',
     input: { limit: s.opt(s.int('recent alerts to show, default 50', { min: 0, max: 200 })) },
@@ -1042,10 +1083,10 @@ export const instanceActions: Action[] = [
   }),
   action({
     id: 'alerts.channel.add', method: 'POST', path: '/v1/alerts/channels', group: 'settings',
-    title: 'Send alerts to {url}', done: 'Alerts go to {url}',
-    doc: 'A webhook that gets alerts. format json (default) is signed: header x-tubs-signature is t=<unix>,sha256=<hex HMAC-SHA256 of "<t>.<body>"> with the secret in the reply, which is shown only now. format ntfy posts to an ntfy topic URL (https://ntfy.sh/<topic> pushes to a phone); slack posts {text} (Slack, Discord\'s /slack URL, Mattermost). events limits it to some events.',
-    input: { url: s.str('where to POST'), format: s.opt(s.str('json, ntfy or slack', { enum: ['json', 'ntfy', 'slack'] as const })), events: s.opt(s.strs('only these events')), name: s.opt(s.str('a name for it')) },
-    run: (i, _c, d) => alertsOf(d).addChannel({ url: i.url, ...(i.format ? { format: i.format } : {}), ...(i.events ? { events: i.events } : {}), ...(i.name ? { name: i.name } : {}) }),
+    title: 'Add an alert channel', done: 'Added an alert channel',
+    doc: 'Discord uses a native webhook URL. Telegram and Pushover take token and target. Email uses Resend and also needs from. Webhook format json (default) is signed: header x-tubs-signature is t=<unix>,sha256=<hex HMAC-SHA256 of "<t>.<body>"> with the secret in the reply, which is shown only now. format ntfy posts to an ntfy topic URL (https://ntfy.sh/<topic> pushes to a phone); slack posts {text} (Slack, Discord\'s /slack URL, Mattermost). events limits it to some events.',
+    input: { url: s.opt(s.str('webhook, ntfy, Slack or Discord URL')), token: s.opt(s.str('Telegram bot token, Pushover application token or Resend API key')), target: s.opt(s.str('chat id, Pushover user key or recipient email')), from: s.opt(s.str('verified email sender')), format: s.opt(s.str('delivery format', { enum: FORMATS })), events: s.opt(s.strs('only these events')), name: s.opt(s.str('a name for it')) },
+    run: (i, _c, d) => alertsOf(d).addChannel(i),
   }),
   action({
     id: 'alerts.channel.remove', method: 'DELETE', path: '/v1/alerts/channels/:id', group: 'settings',
@@ -1061,6 +1102,25 @@ export const instanceActions: Action[] = [
     title: 'Test alert channel {id}', done: 'Tested alert channel {id}', doc: 'Sends a test alert to one channel now: {at, ok, status?, error?}.',
     input: { id: s.str('the channel') },
     run: (i, _c, d) => alertsOf(d).test(i.id),
+  }),
+  action({
+    id: 'registries.list', method: 'GET', path: '/v1/registries', group: 'read',
+    title: 'List registry logins', doc: 'The private registries tubd signs in to before pulling images: each host and user, never the password.',
+    input: {},
+    run: async (_i, _c, d) => ({ registries: await need(d.registries, NO_REGISTRIES).list() }),
+  }),
+  action({
+    id: 'registries.set', method: 'PUT', path: '/v1/registries', group: 'settings', sensitive: true,
+    title: 'Sign in to {host}', done: 'Signed in to {host}',
+    doc: 'A login for a private registry (ghcr.io, registry.gitlab.com, docker.io for private Docker Hub images), so tubs can use its images. tubd checks it with the registry first and keeps it in its state folder (mode 600); reads never show the password. Again to change it.',
+    input: { host: s.str('the registry: ghcr.io, registry.gitlab.com, docker.io, or host:port'), username: s.str('the user name'), password: s.str('the password or an access token with read access to packages') },
+    run: (i, c, d) => need(d.registries, NO_REGISTRIES).set(i.host, i.username, i.password, c.by),
+  }),
+  action({
+    id: 'registries.remove', method: 'DELETE', path: '/v1/registries/:host', group: 'settings',
+    title: 'Forget the login for {host}', done: 'Forgot the login for {host}', doc: 'tubd stops signing in to the registry; images already pulled stay.',
+    input: { host: s.str('the registry, as registries.list shows it') },
+    run: (i, _c, d) => need(d.registries, NO_REGISTRIES).remove(i.host),
   }),
 ];
 

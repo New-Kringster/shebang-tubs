@@ -81,7 +81,7 @@ export async function accountWarning(dir) {
 /**
  * Zips the folder in memory.
  * @param {string} dir
- * @param {{maxBytes?: number, warn?: (msg: string) => void}} [opts]
+ * @param {{maxBytes?: number, warn?: (msg: string) => void, env?: Buffer}} [opts]
  * @returns {Promise<{zip: Buffer, files: string[]}>}
  */
 export async function packTub(dir, opts = {}) {
@@ -121,5 +121,10 @@ export async function packTub(dir, opts = {}) {
   }
 
   await walk('');
+  // An .env given on purpose (deploy --add-env): tubd adds only the keys the tub doesn't have yet.
+  if (opts.env !== undefined) {
+    writer.add('.env', opts.env, { mode: 0o600, mtime: new Date() });
+    files.push('.env');
+  }
   return { zip: writer.finish(), files };
 }

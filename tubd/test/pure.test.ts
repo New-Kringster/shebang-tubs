@@ -277,7 +277,7 @@ describe('limits', () => {
     assert.throws(() => parseLimits({ mode: 'capped', memory: '16M' }, 8), /at least 32M/);
     assert.throws(() => parseLimits({ mode: 'capped', memory: '512M', memoryHigh: '1G' }, 8), /must not be above/);
     assert.throws(() => parseLimits({ mode: 'fair', priority: 'urgent' }, 8), /low, normal or high/);
-    assert.throws(() => parseLimits({ mode: 'max' }, 8), /off, fair or capped/);
+    assert.throws(() => parseLimits({ mode: 'max' }, 8), /off, fair, capped or container/);
   });
 
   it('names each tub\'s slice under its instance, escaping systemd\'s nesting dash', () => {

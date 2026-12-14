@@ -57,8 +57,17 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     removeAddress: async (name, label) => (calls.push(`unaddress ${name} ${label}`), { name, createdAt: '', services: [], domain: `${name}.example.com` }),
     pauseAddress: async (name, label, paused) => (calls.push(`${paused ? 'pause' : 'resume'} ${name} ${label}`), { name, createdAt: '', services: [], ...(paused ? { paused: [`${label}.example.com`] } : {}) }),
     pauseTub: async (name, paused) => (calls.push(`${paused ? 'pause' : 'resume'} tub ${name}`), { name, createdAt: '', services: [] }),
+    setRedirect: async (name) => ({ name, createdAt: '', services: [] }),
     setGate: async (name, o) => (calls.push(`gate ${name} ${o?.user ?? 'guest'}`), { name, createdAt: '', services: [], gate: { user: o?.user ?? 'guest', since: '' }, ...(o?.password ? {} : { password: 'made-one' }) }),
     clearGate: async (name) => (calls.push(`ungate ${name}`), { name, createdAt: '', services: [] }),
+    redeploy: async (name, o) => (calls.push(`redeploy ${name} ${o?.noCache ? 'nocache' : ''}`.trim()), { name, sha: 'abc', version: 'abc', createdAt: '', services: [] } as never),
+    createHook: async (name) => (calls.push(`hook ${name}`), { token: 'tubh_x', path: `/v1/hooks/deploy/${name}` }),
+    deleteHook: async (name) => (calls.push(`unhook ${name}`), { name, createdAt: '', services: [] }),
+    runHook: async (name, token) => {
+      if (token !== 'tubh_good') throw new TubError(401, 'no such hook, or the token is wrong');
+      calls.push(`run hook ${name}`);
+      return { accepted: true as const };
+    },
     setMaintenance: async (name, on, message) => (calls.push(`maintenance ${name} ${on} ${message ?? ''}`.trim()), { name, createdAt: '', services: [] }),
     setExternal: async (name, e) => (calls.push(`external ${name} ${e.url} ${e.via ?? '-'} ${e.service ?? '-'}`), { name, createdAt: '', services: [], external: [{ url: e.url, service: e.service ?? 'app' }] }),
     clearExternal: async (name, which) => (calls.push(`unexternal ${name} ${which}`), { name, createdAt: '', services: [] }),
@@ -106,6 +115,14 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     coreLogs: async (id) => `logs of ${id}\n`,
     coreRestart: async (id) => (calls.push(`core restart ${id}`), { id, kind: 'frpc' as const, label: '', image: '', state: 'running', status: 'Up 1 second' }),
     bootLog: async (n) => ({ since: '2026-11-27T09:00:00.000Z', services: [{ service: 'web', state: 'running', health: '', exitCode: 0, startedAt: '2026-11-27T09:00:00.000Z', restarts: 0 }], lines: [{ at: '2026-11-27T09:00:01.000Z', service: 'web', text: `${n} listening` }], truncated: false }),
+    scanInfo: async () => ({ nightly: false, running: false }),
+    setScan: async (_name, nightly) => ({ nightly }),
+    scanImages: async () => ({ at: '', images: [] }),
+    database: async (name, service, engine, file, restore) => {
+      calls.push([name, service, engine, restore ? 'restore' : 'export'].join(' '));
+      if (restore) assert.deepEqual(await readFile(file), Buffer.from([1, 0, 255]));
+      else await writeFile(file, Buffer.from([1, 0, 255]));
+    },
     openTerminal: async (n, svc, size) => {
       if (svc === 'db') throw new TubError(409, 'db is not running: start the tub first');
       calls.push(`terminal ${n} ${svc} ${size.cols}x${size.rows}`);
@@ -240,6 +257,11 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
       agents,
       settings,
       store,
+      registries: {
+        list: async () => [{ host: 'ghcr.io', username: 'braven', setAt: '' }],
+        set: async (host, username, password) => (calls.push(`registry ${host} ${username} ${password.length}`), { host, username, setAt: '' }),
+        remove: async (host) => (calls.push(`unregistry ${host}`), { removed: host }),
+      },
       auth,
       web: await WebAssets.load(webDir),
       downloads: new Downloads(),
@@ -601,6 +623,34 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     ]);
   });
 
+  it('deploys from a hook only with its token, without a session or CSRF header', async () => {
+    calls.splice(0);
+    const post = (p: string, headers: Record<string, string> = {}) => fetch(base + p, { method: 'POST', headers });
+    assert.equal((await post('/v1/hooks/deploy/notes')).status, 401, 'no token');
+    assert.equal((await post('/v1/hooks/deploy/notes', { authorization: 'Bearer tubh_bad' })).status, 401, 'wrong token');
+    assert.equal((await post('/v1/hooks/deploy/notes?token=tubh_bad')).status, 401);
+    assert.deepEqual(calls.splice(0), []);
+    const r = await post('/v1/hooks/deploy/notes', { authorization: 'Bearer tubh_good' });
+    assert.equal(r.status, 202);
+    assert.deepEqual(await r.json(), { accepted: true });
+    assert.equal((await post('/v1/hooks/deploy/notes?token=tubh_good&wait=1')).status, 200, 'the token in the query, waiting');
+    assert.deepEqual(calls.splice(0), ['run hook notes', 'run hook notes']);
+    assert.equal((await fetch(base + '/v1/hooks/deploy/notes', { headers: { authorization: 'Bearer tubh_good' } })).status, 401, 'only POST: a GET is an ordinary API call with a wrong key');
+  });
+
+  it('redeploys, makes deploy hooks and keeps registry logins through the API', async () => {
+    calls.splice(0);
+    assert.equal((await req('POST', '/v1/tubs/notes/redeploy', { headers: key(), body: { noCache: true } })).status, 200);
+    const hook = await req('POST', '/v1/tubs/notes/hook', { headers: key() });
+    assert.equal(hook.status, 200);
+    assert.equal(((await hook.json()) as { path: string }).path, '/v1/hooks/deploy/notes');
+    assert.equal((await req('DELETE', '/v1/tubs/notes/hook', { headers: key() })).status, 200);
+    assert.deepEqual(((await (await req('GET', '/v1/registries', { headers: key() })).json()) as { registries: unknown[] }).registries, [{ host: 'ghcr.io', username: 'braven', setAt: '' }]);
+    assert.equal((await req('PUT', '/v1/registries', { headers: owner(), body: { host: 'ghcr.io', username: 'braven', password: 'ghp_secret' } })).status, 200);
+    assert.equal((await req('DELETE', '/v1/registries/ghcr.io', { headers: owner() })).status, 200);
+    assert.deepEqual(calls.splice(0), ['redeploy notes nocache', 'hook notes', 'unhook notes', 'registry ghcr.io braven 10', 'unregistry ghcr.io']);
+  });
+
   it('takes GitHub pushes only when signed with the webhook secret, without a session or CSRF header', async () => {
     const body = JSON.stringify({ ref: 'refs/heads/main', repository: { full_name: 'braven/notes' } });
     const sig = `sha256=${createHmac('sha256', gh.hookSecret).update(body).digest('hex')}`;
@@ -783,6 +833,8 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.equal((await at('POST', '/v1/session', { 'x-tubd-csrf': '1', 'content-type': 'application/json' }, '{}')).status, 403, 'no signing in from the internet');
     assert.equal((await at('GET', '/v1/tubs', key())).status, 200, 'agents with a key still work');
     assert.equal((await at('POST', '/v1/agent-login/device', { 'content-type': 'application/json' }, '{"name":"a"}')).status, 200, 'and can sign in');
+    assert.equal((await at('POST', '/v1/hooks/deploy/notes', { authorization: 'Bearer tubh_good' })).status, 202, 'CI\'s deploy hook still works');
+    assert.deepEqual(calls.splice(0), ['run hook notes']);
     assert.equal((await req('GET', '/')).status, 200, 'the dashboard still opens on the local address');
     const second = await new Promise<number>((resolve, reject) => {
       http.request(base + '/', { headers: { host: 'm-0123456789abcdef0123456789abcdef.tubs.dev' } }, (res) => (res.resume(), resolve(res.statusCode ?? 0))).on('error', reject).end();
@@ -828,6 +880,36 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.deepEqual(calls.splice(0), ['organize notes {"tags":["core"],"group":"media"}', 'group media -> films', 'ungroup films', 'core restart tubd-edge-x']);
   });
 
+  it('restricts binary database transfers and checks confirmation before restoring', async () => {
+    const route = '/v1/tubs/notes/database/db/postgres';
+    assert.equal((await req('GET', route, { headers: key() })).status, 403);
+    const exported = await req('GET', route, { headers: owner() });
+    assert.equal(exported.status, 200);
+    const body = Buffer.from(await exported.arrayBuffer());
+    assert.deepEqual(body, Buffer.from([1, 0, 255]));
+    const restore = (name: string) => fetch(base + route + '?confirm=' + name, {
+      method: 'POST', headers: owner(), body,
+    });
+    assert.equal((await restore('wrong')).status, 400);
+    assert.equal((await restore('notes')).status, 200);
+    assert.deepEqual(calls.splice(0), ['notes db postgres export', 'notes db postgres restore']);
+  });
+
+  it('lets another owner administer the team and revokes only the removed owner', async () => {
+    const body = { username: 'second', password: 'a new owner password' };
+    assert.equal((await req('POST', '/v1/owners', { headers: key(), body })).status, 403);
+    const added = await req('POST', '/v1/owners', { headers: owner(), body });
+    assert.equal(added.status, 200);
+    assert.doesNotMatch(await added.text(), /password|scrypt/);
+    const login = await req('POST', '/v1/session', { headers: { 'x-tubd-csrf': '1' }, body });
+    assert.deepEqual(await login.json(), { username: 'second' });
+    const headers = { ...owner(), cookie: login.headers.get('set-cookie')!.split(';')[0]! };
+    assert.equal((await req('GET', '/v1/owners', { headers })).status, 200);
+    assert.equal((await req('DELETE', '/v1/owners/second?confirm=second', { headers: owner() })).status, 200);
+    assert.equal((await req('GET', '/v1/session', { headers })).status, 401);
+    assert.equal((await req('GET', '/v1/session', { headers: owner() })).status, 200);
+  });
+
   it('opens a terminal over a WebSocket: owner only, from the dashboard\'s own origin', async () => {
     const port = (server.address() as AddressInfo).port;
     /** Opens the WebSocket; resolves with the status, and the socket once switched. */
@@ -844,7 +926,9 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.equal((await open({ cookie, origin: 'https://evil.example' })).status, 403, 'another origin');
     assert.equal((await open({ origin, ...key() })).status, 403, 'agents get no shell unless their access covers terminals');
     assert.equal((await open({ cookie, origin }, '?service=db')).status, 409, 'a stopped service');
+    await settings.setTerminalLimits({ concurrent: 1, idleMinutes: 5 });
     const ok = await open({ cookie, origin });
+    assert.equal((await open({ cookie, origin })).status, 429);
     assert.equal(ok.status, 101);
     const sock = ok.sock!;
     let got = ok.head ?? Buffer.alloc(0);

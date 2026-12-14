@@ -45,6 +45,7 @@ const NEVER = ['data/lost+found'];
 
 export interface Limits {
   /** Keep at most this many; the oldest go first. */
+  maxAgeDays?: number;
   maxCount: number;
   /** Keep at most this many bytes in all; the oldest go first. The newest is always kept. */
   maxBytes: number;
@@ -107,7 +108,7 @@ export class Snapshots {
   /** A tub's own limits; null for a key goes back to the default. */
   async setLimits(name: string, l: { [K in keyof Limits]?: number | null }): Promise<Limits & { own: (keyof Limits)[] }> {
     const own = { ...this.settings.tubs[name] };
-    for (const key of ['maxCount', 'maxBytes', 'everyHours'] as const) {
+    for (const key of ['maxAgeDays', 'maxCount', 'maxBytes', 'everyHours'] as const) {
       if (l[key] === null) delete own[key];
       else if (l[key] !== undefined) Object.assign(own, checkLimits({ [key]: l[key] }));
     }
@@ -211,13 +212,13 @@ export class Snapshots {
   }
 
   /** Deletes the oldest snapshots past the tub's count and size limits. The newest always stays. */
-  async prune(name: string): Promise<string[]> {
-    const { maxCount, maxBytes } = this.limits(name);
+  async prune(name: string, now = Date.now()): Promise<string[]> {
+    const { maxCount, maxBytes, maxAgeDays } = this.limits(name);
     const all = await this.list(name);
     const gone: string[] = [];
     let total = all.reduce((n, s) => n + s.bytes, 0);
     for (let i = all.length - 1; i >= 1; i--) {
-      if (i + 1 <= maxCount && total <= maxBytes) break;
+      if (i + 1 <= maxCount && total <= maxBytes && (!maxAgeDays || now - Date.parse(all[i]!.at) <= maxAgeDays * 86400000)) break;
       total -= all[i]!.bytes;
       gone.push(all[i]!.id);
       await this.delete(name, all[i]!.id);
@@ -317,6 +318,10 @@ export class Snapshots {
 
 function checkLimits(l: Partial<Limits>): Partial<Limits> {
   const out: Partial<Limits> = {};
+  if (l.maxAgeDays !== undefined) {
+    if (!Number.isSafeInteger(l.maxAgeDays) || l.maxAgeDays < 0) throw new TubError(400, 'maxAgeDays must be whole days, 0 disables expiry');
+    out.maxAgeDays = l.maxAgeDays;
+  }
   if (l.maxCount !== undefined) {
     if (!Number.isInteger(l.maxCount) || l.maxCount < 1 || l.maxCount > 1000) throw new TubError(400, 'maxCount is a whole number from 1 to 1000');
     out.maxCount = l.maxCount;
