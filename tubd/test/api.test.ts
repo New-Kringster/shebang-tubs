@@ -57,6 +57,7 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     removeAddress: async (name, label) => (calls.push(`unaddress ${name} ${label}`), { name, createdAt: '', services: [], domain: `${name}.example.com` }),
     pauseAddress: async (name, label, paused) => (calls.push(`${paused ? 'pause' : 'resume'} ${name} ${label}`), { name, createdAt: '', services: [], ...(paused ? { paused: [`${label}.example.com`] } : {}) }),
     pauseTub: async (name, paused) => (calls.push(`${paused ? 'pause' : 'resume'} tub ${name}`), { name, createdAt: '', services: [] }),
+    setRedirect: async (name) => ({ name, createdAt: '', services: [] }),
     setGate: async (name, o) => (calls.push(`gate ${name} ${o?.user ?? 'guest'}`), { name, createdAt: '', services: [], gate: { user: o?.user ?? 'guest', since: '' }, ...(o?.password ? {} : { password: 'made-one' }) }),
     clearGate: async (name) => (calls.push(`ungate ${name}`), { name, createdAt: '', services: [] }),
     redeploy: async (name, o) => (calls.push(`redeploy ${name} ${o?.noCache ? 'nocache' : ''}`.trim()), { name, sha: 'abc', version: 'abc', createdAt: '', services: [] } as never),

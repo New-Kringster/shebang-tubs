@@ -507,6 +507,14 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 - `passphrase` (string, body, optional): encrypt the zip with this
 - `download` (boolean, body, optional): answer with a one-time download link
 
+### `PUT /v1/tubs/:name/redirect`
+
+`tub.redirect.set`: One 308 redirect per tub. First add @ and www as addresses of the same service with an explicit connected Cloudflare domain. The target keeps the original path and query.
+
+- `name` (string, path): the tub
+- `domain` (string, body): connected domain
+- `target` (apex | www | off, body): destination or off
+
 ### `PUT /v1/tubs/:name/domain`
 
 `tub.domain.set`: Gives the tub its public address https://<label>.<domain> (domain: one of the connected ones; default the main one).

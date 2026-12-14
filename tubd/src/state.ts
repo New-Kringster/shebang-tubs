@@ -79,6 +79,7 @@ export interface TubRecord {
   hook?: { hash: string; since: string };
   /** Down for maintenance: every public address shows a 503 page instead of the tub. */
   maintenance?: { message?: string; since: string };
+  redirect?: { from: string; to: string };
   /** Addresses someone set up outside tubd (a reverse proxy, a port forward). Recorded, not routed. */
   external?: External[];
   /** Before 0.9.1: more addresses for the main service. Read as `addresses`. */
@@ -143,6 +144,9 @@ export class StateFile {
   }
 
   async write(state: InstanceState): Promise<void> {
+    for (const rec of Object.values(state.tubs)) {
+      if (rec.redirect && ![rec.redirect.from, rec.redirect.to].every(host => hostnamesOf(rec).includes(host))) delete rec.redirect;
+    }
     await mkdir(path.dirname(this.file), { recursive: true });
     const tmp = `${this.file}.${process.pid}.tmp`;
     await writeFile(tmp, JSON.stringify(state, null, 2) + '\n', { mode: 0o600 }); // holds Clerk claim links

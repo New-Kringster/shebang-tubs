@@ -227,6 +227,13 @@ export const tubActions: Action[] = [
     run: (i, _c, d) => d.store.usage(i.name, i.range),
   }),
   action({
+    id: 'tub.redirect.set', method: 'PUT', path: '/v1/tubs/:name/redirect', group: 'apps',
+    title: 'Change the redirect for {name}', done: 'Changed the redirect for {name}',
+    doc: 'One 308 redirect per tub. First add @ and www as addresses of the same service with an explicit connected Cloudflare domain. The target keeps the original path and query.',
+    input: { name, domain: s.str('connected domain'), target: s.str('destination or off', { enum: ['apex', 'www', 'off'] as const }) },
+    run: (i, _c, d) => d.store.setRedirect(i.name, i.domain, i.target),
+  }),
+  action({
     id: 'tub.domain.set', method: 'PUT', path: '/v1/tubs/:name/domain', group: 'apps',
     title: 'Make {name} public', done: 'Made {name} public',
     doc: 'Gives the tub its public address https://<label>.<domain> (domain: one of the connected ones; default the main one).',

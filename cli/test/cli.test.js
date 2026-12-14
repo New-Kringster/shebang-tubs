@@ -374,6 +374,8 @@ describe('with a saved key', () => {
       [['password', 'notes', 'off'], 'DELETE', '/v1/tubs/notes/gate', {}],
       [['maintenance', 'notes', 'on', '--message', 'Back at 5'], 'POST', '/v1/tubs/notes/maintenance', {}, { message: 'Back at 5' }],
       [['maintenance', 'notes', 'off'], 'DELETE', '/v1/tubs/notes/maintenance', {}],
+      [["address", "notes", "@", "example.com"], "POST", "/v1/tubs/notes/addresses", {}, { label: "@", domain: "example.com" }],
+      [["redirect", "notes", "example.com", "www"], "PUT", "/v1/tubs/notes/redirect", {}, { domain: "example.com", target: "www" }],
       [["scan", "notes", "nightly"], "PUT", "/v1/tubs/notes/scan", {}, { nightly: true }],
       [["terminal-limits", "4", "15"], "PUT", "/v1/terminal/limits", {}, { concurrent: 4, idleMinutes: 15 }],
       [["retention", "notes", "14"], "PUT", "/v1/tubs/notes/snapshots/limits", {}, { maxAgeDays: 14 }],

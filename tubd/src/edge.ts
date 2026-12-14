@@ -21,7 +21,7 @@
 import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { Cloudflare, CloudflareError, type IngressRule, type Zone } from './cloudflare.ts';
+import { Cloudflare, CloudflareError, type DnsRecord, type IngressRule, type Zone } from './cloudflare.ts';
 import type { CloudflareConnect, Grant } from './cloudflare-connect.ts';
 import { CloudflareLogin, type OriginCert } from './cloudflare-login.ts';
 import { TubError } from './errors.ts';
@@ -207,6 +207,7 @@ export interface EdgeOptions {
 export class Edge {
   private readonly file: string;
   private readonly idFile: string;
+  private readonly explicitWww: boolean;
   private readonly reserved: Set<string>;
   private readonly cloudflare: (token: string) => Cloudflare;
   private readonly connect?: CloudflareConnect;
@@ -250,6 +251,7 @@ export class Edge {
   constructor(stateDir: string, opts: EdgeOptions = {}) {
     this.file = path.join(stateDir, 'tunnel.json');
     this.idFile = path.join(stateDir, 'instance-id');
+    this.explicitWww = !opts.reserved || opts.reserved === DEFAULT_RESERVED;
     this.reserved = new Set(opts.reserved ?? DEFAULT_RESERVED);
     this.cloudflare = opts.cloudflare ?? ((t) => new Cloudflare(t));
     this.connect = opts.connect;
@@ -394,6 +396,9 @@ export class Edge {
       return `${label}.${proxy.domain}`;
     }
     const cfg = want ? this.byDomain(want) : this.main();
+    // Only an explicitly selected owner zone can publish its root or override the default www reservation.
+    if (want && !cfg.relay && label === '@') return cfg.zone.name;
+    if (want && !cfg.relay && label === 'www' && this.explicitWww && this.dashboard?.label !== 'www') return 'www.' + cfg.zone.name;
     if (!LABEL.test(label)) throw new TubError(400, `an address must be lowercase letters, digits and dashes (${LABEL})`);
     if (this.reserved.has(label)) throw new TubError(409, `${label}.${cfg.zone.name} is reserved`);
     if (cfg.relay) {
@@ -887,7 +892,7 @@ export class Edge {
     const cfg = this.ownerOf(hostname);
     if (cfg.relay) return this.relayFree(cfg, hostname);
     const recs = await (await this.client(cfg)).records(cfg.zone.id, hostname);
-    if (recs.some((r) => !this.ours(cfg, tub, r))) {
+    if (recs.some(r => this.conflicts(cfg, tub, hostname, r))) {
       throw new TubError(409, `${hostname} already has a DNS record that tubd did not create`);
     }
   }
@@ -899,10 +904,10 @@ export class Edge {
     if (cfg.relay) return this.relayFree(cfg, hostname); // the record comes with the route
     const cf = await this.client(cfg);
     const recs = await cf.records(cfg.zone.id, hostname);
-    if (recs.some((r) => !this.ours(cfg, tub, r))) {
+    if (recs.some(r => this.conflicts(cfg, tub, hostname, r))) {
       throw new TubError(409, `${hostname} already has a DNS record that tubd did not create`);
     }
-    if (recs.length) return;
+    if (recs.some((r) => this.ours(cfg, tub, r))) return;
     await cf.createRecord(cfg.zone.id, { type: 'CNAME', name: hostname, content: this.target(cfg), proxied: true, comment: recordComment(tub) });
   }
 
@@ -1241,6 +1246,11 @@ export class Edge {
       }
       throw err;
     }
+  }
+
+  private conflicts(cfg: TunnelConfig, tub: string, host: string, record: DnsRecord): boolean {
+    if (host === cfg.zone.name && ['MX', 'TXT', 'CAA', 'NS', 'SOA'].includes(record.type)) return false;
+    return !this.ours(cfg, tub, record);
   }
 
   private ours(cfg: TunnelConfig, tub: string, r: { type: string; content: string; comment?: string }): boolean {

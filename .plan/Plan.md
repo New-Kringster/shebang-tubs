@@ -618,3 +618,8 @@ External delivery and testtub NOT VERIFIED.
 Image scanning, tubd 0.58.0 and CLI 0.47.0. VERIFIED locally with
 scan-docker.ts on a disposable Alpine container. Per-tub nightly scans
 are opt-in, after 02:00 UTC. A scheduled overnight run is NOT VERIFIED.
+
+Redirects, tubd 0.59.0 and CLI 0.48.0. VERIFIED with real Docker and
+Caddy using simulated Cloudflare. Both 308 directions kept /a?b=2. Unit
+checks keep existing apex TXT records and reject conflicting A records.
+Live DNS is NOT VERIFIED. See docs/backend-integration.md for the UI.

@@ -255,6 +255,7 @@ export interface TubInfo {
   gate?: { user: string; since: string };
   /** Down for maintenance: the public addresses show a 503 page. */
   maintenance?: { message?: string; since: string };
+  redirect?: { from: string; to: string };
   /** Ways in that were set up outside tubd (a reverse proxy, a port forward), each with the service it reaches. */
   external?: { url: string; via?: string; service: string }[];
   /** The tub's icon from the public library (GET /v1/icons/<name>.svg). */
@@ -1960,7 +1961,8 @@ export class TubStore {
       const meta = await readMeta(this.tubDir(tub)).catch(() => undefined);
       const main = meta?.public?.service;
       if (!meta || !main) continue;
-      for (const a of addressesOf(rec, main)) {
+      const addresses = addressesOf(rec, main);
+      for (const a of addresses) {
         if (rec.paused?.includes(a.host)) continue; // kept, but offline
         const p = meta.publics.find((x) => x.service === a.service);
         if (!p) continue; // the service stopped being public; deploy refuses that while it has addresses
@@ -1968,7 +1970,8 @@ export class TubStore {
         // A files-only site is a port on the shared sites process, which joins the edge network for it.
         const shared = a.service === main ? this.sites.service(tub) : undefined;
         if (shared) sharedRouted = true;
-        const rules = rec.maintenance ? { maintenance: { tub, ...(rec.maintenance.message ? { message: rec.maintenance.message } : {}) } } : rec.gate ? { gate: { user: rec.gate.user, hash: rec.gate.hash } } : undefined;
+        const redirect = rec.redirect?.from === a.host && addresses.some(x => x.host === rec.redirect!.to && x.service === a.service) ? rec.redirect.to : undefined;
+        const rules = rec.maintenance ? { maintenance: { tub, ...(rec.maintenance.message ? { message: rec.maintenance.message } : {}) } } : redirect ? { redirect } : rec.gate ? { gate: { user: rec.gate.user, hash: rec.gate.hash } } : undefined;
         out.push({ tub, hostname: a.host, port: p.port, ...(hostPort ? { hostPort } : {}), ...(shared ? { service: shared } : a.service === main ? {} : { service: `http://${serviceAlias(tub, a.service, main)}:${p.port}` }), ...(rules ? { rules } : {}) });
       }
     }
@@ -2029,6 +2032,7 @@ export class TubStore {
       ...(rec.paused?.length ? { paused: rec.paused } : {}),
       ...(rec.gate ? { gate: { user: rec.gate.user, since: rec.gate.since } } : {}),
       ...(rec.hook ? { hook: { since: rec.hook.since } } : {}),
+      ...(rec.redirect ? { redirect: rec.redirect } : {}),
       ...(rec.maintenance ? { maintenance: rec.maintenance } : {}),
       ...(rec.external?.length ? { external: rec.external.map((e) => ({ url: e.url, ...(e.via ? { via: e.via } : {}), service: e.service ?? main ?? services[0]?.service ?? name })) } : {}),
       ...(await this.look(name, meta)),
@@ -2234,6 +2238,7 @@ export class TubStore {
         // The owner's choices about the tub outlive its versions: a deploy must not drop a password, maintenance or a CI hook.
         ...(prevRec?.nightlyScan ? { nightlyScan: true } : {}),
         ...(prevRec?.gate ? { gate: prevRec.gate } : {}),
+        ...(prevRec?.redirect ? { redirect: prevRec.redirect } : {}),
         ...(prevRec?.maintenance ? { maintenance: prevRec.maintenance } : {}),
         ...(prevRec?.hook ? { hook: prevRec.hook } : {}),
         ...(prevRec?.external?.length ? { external: prevRec.external } : {}),
@@ -4187,13 +4192,37 @@ export class TubStore {
     return out;
   }
 
-  /** Applies a change to a tub's rules, routing again when it is on the web; puts the record back if that fails. */
+  /** Only a pair already assigned to this tub and service can redirect. */
+  setRedirect(name: string, domain: string, target: 'apex' | 'www' | 'off') {
+    return this.rules(name, 'changing redirect', (rec) => {
+      if (target === 'off') {
+        delete rec.redirect;
+        return;
+      }
+      const edge = this.requireEdge();
+      const apex = edge.hostname('@', domain);
+      const www = edge.hostname('www', domain);
+      const addresses = addressesOf(rec, '');
+      const root = addresses.find(a => a.host === apex);
+      if (!root || !addresses.some(a => a.host === www && a.service === root.service)) {
+        throw new TubError(409, 'add both @ and www on this domain to the same public service first');
+      }
+      const from = target === 'apex' ? www : apex;
+      const why = edge.rulesRefusal(from);
+      if (why) throw new TubError(409, why);
+      rec.redirect = { from, to: target === 'apex' ? apex : www };
+    });
+  }
+
+  /** Apply new rules to live addresses, rolling back if routing fails. */
   private rules(name: string, verb: string, change: (rec: TubRecord) => void): Promise<TubInfo> {
     return this.busy(name, verb, async () => {
       const state = await this.known(name);
       const rec = state.tubs[name];
-      const { gate, maintenance } = rec;
+      const { gate, maintenance, redirect } = rec;
       const restore = () => {
+        if (redirect) rec.redirect = redirect;
+        else delete rec.redirect;
         if (gate) rec.gate = gate;
         else delete rec.gate;
         if (maintenance) rec.maintenance = maintenance;
