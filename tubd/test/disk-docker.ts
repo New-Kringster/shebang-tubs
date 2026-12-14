@@ -136,6 +136,9 @@ const page = async (port: number) => {
     assert.equal(await page(r.port!), 'version 2');
     await s.restoreSnapshot('btrfs1', snap.id);
     assert.equal(await page(r.port!), 'version 1');
+    step('the restored btrfs disk still refuses writes over its cap');
+    await assert.rejects(asRoot(['dd', 'if=/dev/zero', 'of=' + path.join(data, 'overflow'), 'bs=1M', 'count=72', 'conv=fsync']), /quota exceeded/i);
+    await asRoot(['unlink', path.join(data, 'overflow')]);
     const dl = await s.snapshotFile('btrfs1', snap.id);
     assert.match(await run('7z', ['l', dl.file]), /data[/\\]site[/\\]index\.html/);
     await s.remove('btrfs1');

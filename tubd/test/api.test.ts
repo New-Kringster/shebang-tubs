@@ -118,7 +118,11 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     scanInfo: async () => ({ nightly: false, running: false }),
     setScan: async (_name, nightly) => ({ nightly }),
     scanImages: async () => ({ at: '', images: [] }),
-    database: async () => {},
+    database: async (name, service, engine, file, restore) => {
+      calls.push([name, service, engine, restore ? 'restore' : 'export'].join(' '));
+      if (restore) assert.deepEqual(await readFile(file), Buffer.from([1, 0, 255]));
+      else await writeFile(file, Buffer.from([1, 0, 255]));
+    },
     openTerminal: async (n, svc, size) => {
       if (svc === 'db') throw new TubError(409, 'db is not running: start the tub first');
       calls.push(`terminal ${n} ${svc} ${size.cols}x${size.rows}`);
@@ -874,6 +878,21 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     const usage = (await (await req('GET', '/v1/services/usage', { headers: owner() })).json()) as { items: { id: string }[] };
     assert.equal(usage.items[0]?.id, 'mesh');
     assert.deepEqual(calls.splice(0), ['organize notes {"tags":["core"],"group":"media"}', 'group media -> films', 'ungroup films', 'core restart tubd-edge-x']);
+  });
+
+  it('restricts binary database transfers and checks confirmation before restoring', async () => {
+    const route = '/v1/tubs/notes/database/db/postgres';
+    assert.equal((await req('GET', route, { headers: key() })).status, 403);
+    const exported = await req('GET', route, { headers: owner() });
+    assert.equal(exported.status, 200);
+    const body = Buffer.from(await exported.arrayBuffer());
+    assert.deepEqual(body, Buffer.from([1, 0, 255]));
+    const restore = (name: string) => fetch(base + route + '?confirm=' + name, {
+      method: 'POST', headers: owner(), body,
+    });
+    assert.equal((await restore('wrong')).status, 400);
+    assert.equal((await restore('notes')).status, 200);
+    assert.deepEqual(calls.splice(0), ['notes db postgres export', 'notes db postgres restore']);
   });
 
   it('opens a terminal over a WebSocket: owner only, from the dashboard\'s own origin', async () => {

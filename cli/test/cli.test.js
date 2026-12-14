@@ -439,6 +439,28 @@ describe('with a saved key', () => {
     assert.equal((await run(['start', 'notes', '--wait', '--timeout', 'soon'], { config: cfg.dir })).code, 2);
   });
 
+  test('database backups are private, never overwritten and require confirmation on restore', async () => {
+    const file = path.join(cfg.dir, 'backup.dump');
+    const db = ['database', 'notes', 'db', 'postgres'];
+    const options = { config: cfg.dir };
+    const exported = await run([...db, 'export', file], options);
+    assert.equal(exported.code, 0, exported.stderr);
+    assert.equal(statSync(file).mode & 0o777, 0o600);
+    const dump = Buffer.from([0, 255, 42]);
+    writeFileSync(file, dump);
+    assert.notEqual((await run([...db, 'export', file], options)).code, 0);
+    assert.deepEqual(readFileSync(file), dump);
+    const before = tubd.seen.length;
+    assert.equal((await run([...db, 'restore', file], options)).code, 2);
+    assert.equal(tubd.seen.length, before);
+    const restored = await run([...db, 'restore', file, '--confirm', 'notes'], options);
+    assert.equal(restored.code, 0, restored.stderr);
+    const request = tubd.seen.at(-1);
+    assert.equal(request.path, '/v1/tubs/notes/database/db/postgres');
+    assert.deepEqual(request.body, dump);
+    assert.equal(request.query.get('confirm'), 'notes');
+  });
+
   test('delete without a matching --confirm sends nothing', async () => {
     const before = tubd.seen.length;
     const r = await run(['delete', 'notes'], { config: cfg.dir });

@@ -319,7 +319,7 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 ### `GET /v1/tubs/:name/limits`
 
-`tub.limits.get`: {mode: off|fair|capped, priority?, cpus?, memory?, memoryHigh?, memoryLow?, pids?, supported, reason?, inSlice, machine, usage?}.
+`tub.limits.get`: {mode: off|fair|capped|container, priority?, cpus?, memory?, memoryHigh?, memoryLow?, pids?, supported, reason?, inSlice, machine, usage?}.
 
 - `name` (string, path): the tub
 
@@ -531,7 +531,7 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 
 ### `POST /v1/tubs/:name/addresses`
 
-`tub.address.add`: One more address, https://<label>.<domain>, for a public service.
+`tub.address.add`: One more address for a public service. With an explicit Cloudflare zone, @ selects its apex and www selects its www host.
 
 - `name` (string, path): the tub
 - `label` (string, body): the first part of the address
@@ -1218,7 +1218,7 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 
 ### `POST /v1/alerts/channels`
 
-`alerts.channel.add`: A webhook that gets alerts. format json (default) is signed: header x-tubs-signature is t=<unix>,sha256=<hex HMAC-SHA256 of "<t>.<body>"> with the secret in the reply, which is shown only now. format ntfy posts to an ntfy topic URL (https://ntfy.sh/<topic> pushes to a phone); slack posts {text} (Slack, Discord's /slack URL, Mattermost). events limits it to some events.
+`alerts.channel.add`: Discord uses a native webhook URL. Telegram and Pushover take token and target. Email uses Resend and also needs from. Webhook format json (default) is signed: header x-tubs-signature is t=<unix>,sha256=<hex HMAC-SHA256 of "<t>.<body>"> with the secret in the reply, which is shown only now. format ntfy posts to an ntfy topic URL (https://ntfy.sh/<topic> pushes to a phone); slack posts {text} (Slack, Discord's /slack URL, Mattermost). events limits it to some events.
 
 - `url` (string, body, optional): webhook, ntfy, Slack or Discord URL
 - `token` (string, body, optional): Telegram bot token, Pushover application token or Resend API key

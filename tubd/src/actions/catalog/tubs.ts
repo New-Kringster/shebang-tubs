@@ -249,7 +249,7 @@ export const tubActions: Action[] = [
   action({
     id: 'tub.address.add', method: 'POST', path: '/v1/tubs/:name/addresses', group: 'apps',
     title: 'Add an address to {name}', done: 'Gave {name} another address',
-    doc: 'One more address, https://<label>.<domain>, for a public service.',
+    doc: 'One more address for a public service. With an explicit Cloudflare zone, @ selects its apex and www selects its www host.',
     input: { name, label: s.str('the first part of the address'), service: s.opt(s.str('which public service; default the first')), domain: s.opt(s.str('a connected domain')) },
     run: (i, _c, d) => {
       const label = i.label.trim().toLowerCase();
@@ -631,7 +631,7 @@ export const tubActions: Action[] = [
   }),
   action({
     id: 'tub.limits.get', method: 'GET', path: '/v1/tubs/:name/limits', group: 'read',
-    title: 'Show {name}\'s limits', doc: '{mode: off|fair|capped, priority?, cpus?, memory?, memoryHigh?, memoryLow?, pids?, supported, reason?, inSlice, machine, usage?}.',
+    title: 'Show {name}\'s limits', doc: '{mode: off|fair|capped|container, priority?, cpus?, memory?, memoryHigh?, memoryLow?, pids?, supported, reason?, inSlice, machine, usage?}.',
     input: { name },
     run: (i, _c, d) => d.store.limitsInfo(i.name),
   }),

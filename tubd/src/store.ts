@@ -2812,11 +2812,11 @@ export class TubStore {
     const taken: string[] = [];
     const state = await this.state.read();
     for (const name of Object.keys(state.tubs)) {
-      if (this.activity.has(name) || !Snapshots.hasData(this.tubDir(name))) continue;
+      if (this.activity.has(name)) continue;
       if (this.snapshots.limits(name).maxAgeDays) {
         await this.busy(name, 'pruning snapshots', () => this.snapshots.prune(name, now)).catch((e: Error) => console.error(e.message));
       }
-      if (!(await this.snapshots.due(name, now))) continue;
+      if (!Snapshots.hasData(this.tubDir(name)) || !(await this.snapshots.due(name, now))) continue;
       try {
         const began = Date.now();
         await this.busy(name, 'snapshotting', async () => {

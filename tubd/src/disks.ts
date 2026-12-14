@@ -35,7 +35,7 @@ export interface TubDisk {
   kind: DiskKind;
   /** sparse: the image file. */
   image?: string;
-  /** sparse: how large the image may grow, bytes. */
+  /** Maximum image size or btrfs referenced-byte limit. */
   maxBytes?: number;
   /** sparse: the host's mount unit. */
   unit?: string;

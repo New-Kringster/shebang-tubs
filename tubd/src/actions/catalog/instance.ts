@@ -1056,7 +1056,7 @@ export const instanceActions: Action[] = [
   action({
     id: 'alerts.channel.add', method: 'POST', path: '/v1/alerts/channels', group: 'settings',
     title: 'Add an alert channel', done: 'Added an alert channel',
-    doc: 'A webhook that gets alerts. format json (default) is signed: header x-tubs-signature is t=<unix>,sha256=<hex HMAC-SHA256 of "<t>.<body>"> with the secret in the reply, which is shown only now. format ntfy posts to an ntfy topic URL (https://ntfy.sh/<topic> pushes to a phone); slack posts {text} (Slack, Discord\'s /slack URL, Mattermost). events limits it to some events.',
+    doc: 'Discord uses a native webhook URL. Telegram and Pushover take token and target. Email uses Resend and also needs from. Webhook format json (default) is signed: header x-tubs-signature is t=<unix>,sha256=<hex HMAC-SHA256 of "<t>.<body>"> with the secret in the reply, which is shown only now. format ntfy posts to an ntfy topic URL (https://ntfy.sh/<topic> pushes to a phone); slack posts {text} (Slack, Discord\'s /slack URL, Mattermost). events limits it to some events.',
     input: { url: s.opt(s.str('webhook, ntfy, Slack or Discord URL')), token: s.opt(s.str('Telegram bot token, Pushover application token or Resend API key')), target: s.opt(s.str('chat id, Pushover user key or recipient email')), from: s.opt(s.str('verified email sender')), format: s.opt(s.str('delivery format', { enum: FORMATS })), events: s.opt(s.strs('only these events')), name: s.opt(s.str('a name for it')) },
     run: (i, _c, d) => alertsOf(d).addChannel(i),
   }),

@@ -38,8 +38,8 @@ interface Saved {
   ownerOrigin?: string;
   /** The name offered until the owner picks one, kept so it stays the same. */
   suggested?: string;
-  /** What agents may do (src/access.ts); unset before 0.36: scoped, with the default grant. */
   terminalLimits?: { concurrent: number; idleMinutes: number };
+  /** What agents may do (src/access.ts); unset before 0.36: scoped, with the default grant. */
   access?: AccessMode;
   /** The owner's house rules (src/house-rules.ts); unset: the common ones that start checked. */
   rules?: SavedRules;
@@ -129,7 +129,6 @@ export class InstanceSettings {
     this.saved.meshHead = c;
     await this.save();
   }
-  /** What agents may do: full or scoped (src/access.ts). */
   get terminalLimits() {
     return this.saved.terminalLimits ?? { concurrent: 0, idleMinutes: 0 };
   }
@@ -138,6 +137,7 @@ export class InstanceSettings {
     await this.save();
     return limits;
   }
+  /** What agents may do: full or scoped (src/access.ts). */
   get access(): AccessMode {
     return this.saved.access ?? 'scoped';
   }

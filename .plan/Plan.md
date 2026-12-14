@@ -623,3 +623,11 @@ Redirects, tubd 0.59.0 and CLI 0.48.0. VERIFIED with real Docker and
 Caddy using simulated Cloudflare. Both 308 directions kept /a?b=2. Unit
 checks keep existing apex TXT records and reject conflicting A records.
 Live DNS is NOT VERIFIED. See docs/backend-integration.md for the UI.
+
+Follow-up checks on the complete backend stack. 397 tubd tests and 53
+CLI tests pass. Both TypeScript projects pass. The real database fixture
+also checks authenticated MongoDB with an apostrophe in its password.
+After restoring the btrfs snapshot, a 72 MiB write to the 64 MiB disk
+failed with quota exceeded. The CLI rejects an existing export destination.
+The scheduler test advances a clock across two days and checks that even
+a failed attempt counts for that day.

@@ -6,7 +6,7 @@
 // which the agent never sees.
 
 import { spawn } from 'node:child_process';
-import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { openAsBlob, linkSync, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { hostname, userInfo, platform } from 'node:os';
 import path from 'node:path';
@@ -863,7 +863,7 @@ async function limits(args, flags) {
   if (mode !== 'off' && mode !== 'fair' && mode !== 'capped' && mode !== 'container') throw usageError(`Usage: ${NPX} ${use}`);
   const str = (/** @type {string} */ k) => (typeof flags[k] === 'string' ? /** @type {string} */ (flags[k]) : undefined);
   const caps = { cpus: str('cpus') === undefined ? undefined : Number(str('cpus')), memory: str('memory'), memoryHigh: str('memory-high'), memoryLow: str('memory-low'), pids: str('pids') === undefined ? undefined : Number(str('pids')) };
-  if (mode === 'capped' && Object.values(caps).every((v) => v === undefined)) throw usageError('capped needs at least one of --cpus, --memory, --memory-high, --pids.');
+  if ((mode === 'capped' || mode === 'container') && Object.values(caps).every((v) => v === undefined)) throw usageError('Provide a CPU, memory or process limit.');
   const body = mode === 'fair' ? { mode, ...(str('priority') ? { priority: str('priority') } : {}) } : mode === 'capped' || mode === 'container' ? { mode, ...Object.fromEntries(Object.entries(caps).filter(([, v]) => v !== undefined)) } : { mode };
   await show(await call(s, 'PUT', `${tub(args[0])}/limits`, { json: body }));
 }
@@ -1325,10 +1325,10 @@ const COMMANDS = {
   stats: { usage: 'stats [tub]', summary: 'CPU, memory and disk: the machine and every tub (or one), and what Docker keeps on disk.', run: simple((a) => ['GET', a[0] ? `${tub(a[0])}/stats` : '/v1/stats']) },
   limits: {
     usage: 'limits <tub> [off | fair [--priority p] | capped|container [--cpus n] [--memory s] [--memory-high s] [--memory-low s] [--pids n]]',
-    summary: "A tub's limits and usage, or set them while it runs. Off: none. Fair: a share of CPU and disk under contention, no caps. Capped: a fixed box.",
+    summary: "A tub's limits and usage, or set them while it runs. Off: none. Fair: a share of CPU and disk under contention, no caps. Capped: one limit per tub. Container: a separate limit per service, without systemd.",
     run: limits,
   },
-  disk: { usage: 'disk <tub> [on | off] [--max 500G]', summary: "A tub's disk: what it holds and takes. on: a disk of its own (its data copied, the tub stopped meanwhile); off: a plain folder; --max: raise a sparse disk's maximum while it runs.", run: disk },
+  disk: { usage: 'disk <tub> [on | off] [--max 500G]', summary: "A tub's disk: what it holds and takes. on: a disk of its own (its data copied, the tub stopped meanwhile); off: a plain folder; --max: grow a sparse disk or set a btrfs quota.", run: disk },
   images: { usage: 'images [prune]', summary: 'Old images tubd can clean up (old builds, builds for deleted tubs); prune removes them.', run: images },
   delete: {
     usage: 'delete <tub> --confirm <tub>',
@@ -1374,13 +1374,13 @@ const COMMANDS = {
       const [name, service, engine, op, file] = args;
       const url = tub(name) + '/database/' + encodeURIComponent(service) + '/' + encodeURIComponent(engine);
       const s = session(flags);
-      if (op === 'restore' && flags.confirm === name) return show(await call(s, 'POST', url + '?confirm=' + encodeURIComponent(name), { body: readFileSync(file) }));
+      if (op === 'restore' && flags.confirm === name) return show(await call(s, 'POST', url + '?confirm=' + encodeURIComponent(name), { body: await openAsBlob(file) }));
       if (op !== 'export') throw usageError('Use export or restore --confirm ' + name);
       const res = await call(s, 'GET', url);
-      const tmp = file + '.' + process.pid + '.part';
+      const tmp = file + '.' + crypto.randomUUID() + '.part';
       try {
         await pipeline(Readable.fromWeb(/** @type {any} */ (res.body)), createWriteStream(tmp, { mode: 0o600, flags: 'wx' }));
-        renameSync(tmp, file);
+        linkSync(tmp, file); // Never replace an existing backup.
       } finally { rmSync(tmp, { force: true }); }
     },
   },
