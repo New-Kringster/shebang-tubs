@@ -125,6 +125,30 @@ describe('Auth', () => {
     await rm(d, { recursive: true, force: true });
   });
 
+  it('converts Shebang-only sign-in without a partially unlinked owner', async () => {
+    const d = await mkdtemp(path.join(os.tmpdir(), 'tubd-auth-local-'));
+    try {
+      const auth = new Auth(d);
+      await auth.init();
+      const who = { sub: 'u-8', email: 'owner@example.com' };
+      const session = await auth.setupShebang(who);
+      await rejects(auth.changePassword('', PW, session, 'bad name'), 400);
+      await rejects(auth.changePassword('', 'short', session, 'alex'), 400);
+      const other = await auth.loginShebang('client', who);
+      await auth.changePassword('', PW, session, 'alex');
+      assert.ok(auth.checkSession(session));
+      assert.equal(auth.checkSession(other), false);
+      await rejects(auth.changePassword('', PW, session, 'other'), 409);
+      const saved = new Auth(d);
+      await saved.init();
+      assert.deepEqual(saved.methods, { password: true, sherlock: false });
+      await rejects(saved.loginShebang('old', who), 403);
+      assert.ok(await saved.login('new', 'alex', PW));
+    } finally {
+      await rm(d, { recursive: true, force: true });
+    }
+  });
+
   it('forgot password: a console code makes the owner a local account, unlinks shebang and signs everyone out', async () => {
     const d = await mkdtemp(path.join(os.tmpdir(), 'tubd-auth-recover-'));
     const auth = new Auth(d);

@@ -244,11 +244,20 @@ export class Auth {
    * Changes the password (or sets the first one, for an owner who signed up
    * with shebang) and signs out every other session.
    */
-  async changePassword(current: string, next: string, keepSession: string): Promise<void> {
+  async changePassword(current: string, next: string, keepSession: string, localUsername?: string): Promise<void> {
     if (!this.owner) throw new AuthError(409, 'no owner yet');
-    if (this.owner.password && !(await verifyPassword(current, this.owner.password))) throw new AuthError(403, 'current password is wrong');
+    const owner = this.owner;
+    if (localUsername !== undefined) {
+      if (owner.password || !owner.sherlock) throw new AuthError(409, 'this owner already has local sign-in');
+      if (!USERNAME.test(localUsername)) throw new AuthError(400, 'user names are 1-64 letters, digits, and . _ @ -');
+    }
+    if (owner.password && !(await verifyPassword(current, owner.password))) throw new AuthError(403, 'current password is wrong');
     checkPassword(next);
-    await this.saveOwner({ ...this.owner, password: await hashPassword(next) });
+    const password = await hashPassword(next);
+    if (owner !== this.owner) throw new AuthError(409, 'sign-in changed, please reload');
+    // Converting a Shebang-only owner replaces the login in one atomic write.
+    await this.saveOwner(localUsername === undefined ? { ...owner, password }
+      : { username: localUsername, password, createdAt: owner.createdAt });
     const keep = hashHex(keepSession);
     this.sessions = this.sessions[keep] ? { [keep]: this.sessions[keep] } : {};
     await this.saveSessions();

@@ -16,7 +16,7 @@ export async function openSection(p: Page, id: string): Promise<void> {
   if (await toggle.isVisible()) await toggle.click();
   const item = p.locator(`.secnav-item[data-section="${id}"]`);
   // Off Advanced the menu lists only a few sections: switch it on, as a person would.
-  if (!(await item.isVisible())) await p.locator('.secnav-list .adv-toggle').click();
+  if (!(await item.isVisible())) await p.locator('.adv-toggle').click();
   await item.click();
 }
 
@@ -53,8 +53,8 @@ export const SCREENS: Screen[] = [
   // The embedded sign-in can't start: why, and the old button.
   { name: 'signin-embed-down', mode: 'signin-embed-down', hash: '', ready: '.sherlock-fallback:not([hidden]) .btn' },
   // Settings › Shebang services › Your account: linking shebang in a dialog, with the embedded sign-in.
-  { name: 'settings-link-shebang', hash: '#/settings/account', ready: '.linked .btn', screenOnly: true, then: async (p) => {
-    const link = p.locator('.linked .btn', { hasText: 'Link your shebang account' });
+  { name: 'settings-link-shebang', hash: '#/settings/account', ready: '[data-section=account] .linked .btn', screenOnly: true, then: async (p) => {
+    const link = p.locator('[data-section=account] .linked .btn', { hasText: 'Link account' });
     await link.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
     await link.click();
     await p.waitForSelector('dialog.link-dialog .sherlock-embed:not(.loading) iframe');
@@ -230,7 +230,7 @@ export const SCREENS: Screen[] = [
   { name: 'overview-no-services', mode: 'no-services', hash: '#/advanced', ready: '.ov-empty' },
   { name: 'overview-public', mode: 'public', hash: '#/advanced', ready: '.ov-services .ov-empty' },
   // Outside the beta, Settings is where the access code goes, with SbIS and nothing else from the beta.
-  { name: 'settings-services-public', mode: 'public', hash: '#/settings/services', ready: '.beta-code', then: async (p) => {
+  { name: 'settings-services-public', mode: 'public', hash: '#/settings/services', ready: '.beta-open', then: async (p) => {
     await p.waitForSelector('.svc-tbc');
     if (await p.locator('.svc-inc').count() !== 1) throw new Error('Settings lists beta services outside the beta');
     if (await p.locator('h3.group-head:has-text("MQTT and TURN")').count()) throw new Error('MQTT and TURN show outside the beta');
@@ -412,10 +412,10 @@ export const SCREENS: Screen[] = [
   } },
   { name: 'settings-disks', hash: '#/settings/disks', ready: '.disks-body .switch' },
   { name: 'settings-keys', hash: '#/settings/keys', ready: '.key-row' },
-  // Give it: the waiting key's name filled in, the value next.
+  // Add the waiting key's name filled in, the value next.
   { name: 'settings-keys-give', hash: '#/settings/keys', ready: '.key-row.wanted', then: async (p) => {
     await p.locator('.key-row.wanted .btn').click();
-    await p.waitForFunction(() => (document.querySelector('.keys-card > form input') as HTMLInputElement | null)?.value === 'STRIPE_SECRET_KEY');
+    await p.waitForFunction(() => (document.querySelector('dialog .keys-form input') as HTMLInputElement | null)?.value === 'STRIPE_SECRET_KEY');
   } },
   { name: 'settings-disks-unavailable', mode: 'no-disks', hash: '#/settings/disks', ready: '.disks-body .switch' },
   // The console: the boot log since the tub started, and a terminal on a service.
@@ -539,7 +539,7 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('dialog[open] .seed-fields');
   } },
   { name: 'settings-alerts', hash: '#/settings/alerts', ready: '.channel' },
-  { name: 'settings-offsite', hash: '#/settings/offsite', ready: '.offsite-form' },
+  { name: 'settings-offsite', hash: '#/settings/offsite', ready: '.offsite-open' },
   // Templates: the catalogue, narrowed by a search, and one opened to deploy.
   { name: 'templates', hash: '#/templates', ready: '.tpl-card' },
   { name: 'templates-search', hash: '#/templates', ready: '.tpl-card', screenOnly: true, then: async (p) => {
@@ -557,8 +557,58 @@ export const SCREENS: Screen[] = [
     await p.locator('dialog details.paste-fold summary').click();
     await p.waitForSelector('dialog .tpl-file');
   } },
-  // Phones signed in with the app.
-  { name: 'settings-phones', hash: '#/settings/phones', ready: '.phone-list' },
+  // Account and setup dialogs in Settings.
+  { name: 'settings-convert', mode: 'shebang-owner', hash: '#/settings/account', ready: '[data-section=account] .btn-danger', screenOnly: true, then: async p => {
+    await p.locator('[data-section=account] .btn-danger').click();
+    await p.waitForSelector('dialog input[name=username]');
+  } },
+  { name: 'settings-password', hash: '#/settings/account', ready: '[data-section=account] .btn:has-text("Change password")', screenOnly: true, then: async p => {
+    await p.locator('[data-section=account] .btn:has-text("Change password")').click();
+    await p.waitForSelector('dialog input[autocomplete=current-password]');
+  } },
+  { name: 'settings-beta-code', mode: 'public', hash: '#/settings/services', ready: '.beta-open', screenOnly: true, then: async p => {
+    await p.locator('.beta-open').click();
+    await p.waitForSelector('dialog .beta-code');
+  } },
+  { name: 'settings-agents-setup', hash: '#/settings/agents', ready: '.agent-setup', screenOnly: true, then: async p => {
+    await p.locator('.agent-setup').click();
+    await p.waitForSelector('dialog .access-panel .kind');
+  } },
+  { name: 'settings-offsite-setup', mode: 'offsite-empty', hash: '#/settings/offsite', ready: '.offsite-open', screenOnly: true, then: async p => {
+    await p.locator('.offsite-open').click();
+    await p.waitForSelector('dialog .offsite-form');
+  } },
+  { name: 'settings-keys-add', hash: '#/settings/keys', ready: '.key-add', screenOnly: true, then: async p => {
+    await p.locator('.key-add').click();
+    await p.waitForSelector('dialog .keys-form');
+  } },
+  { name: 'settings-keys-replace', hash: '#/settings/keys', ready: '[aria-label="Replace OPENAI_API_KEY"]', screenOnly: true, then: async p => {
+    await p.locator('[aria-label="Replace OPENAI_API_KEY"]').click();
+    await p.waitForSelector('dialog .keys-form');
+  } },
+  { name: 'settings-alerts-webhook', hash: '#/settings/alerts', ready: '.add-channel', screenOnly: true, then: async p => {
+    await p.locator('.add-channel').click();
+    await p.waitForSelector('dialog .channel-add');
+  } },
+  { name: 'settings-alerts-options', hash: '#/settings/alerts', ready: '.event-group:first-child summary', screenOnly: true, then: async p => {
+    await p.locator('.event-group:first-child summary').click();
+    await p.waitForSelector('.event-group[open] label');
+  } },
+  { name: 'settings-alerts-detail', hash: '#/settings/alerts', ready: '.alert-feed details:first-of-type summary', screenOnly: true, then: async p => {
+    await p.locator('.alert-feed details:first-of-type summary').click();
+    await p.waitForSelector('.alert-feed details[open] p');
+  } },
+  { name: 'settings-about', hash: '#/settings/about', ready: 'details[open] .settings-facts' },
+  { name: 'settings-design', hash: '#/settings/design', ready: '.design-card .btn' },
+  { name: 'settings-keys-empty', mode: 'keys-empty', hash: '#/settings/keys', ready: '.key-add' },
+  { name: 'settings-offsite-empty', mode: 'offsite-empty', hash: '#/settings/offsite', ready: '.offsite-open' },
+  { name: 'settings-shebang-owner', mode: 'shebang-owner', hash: '#/settings/account', ready: 'details[open] .linked' },
+  { name: 'settings-advanced', hash: '#/settings/signin', ready: '.auth-prov', then: async p => {
+    await p.locator('.settings-head .adv-toggle').click();
+    const menu = p.locator('.secnav-toggle');
+    if (await menu.isVisible()) await menu.click();
+    await p.waitForSelector('.secnav-item[data-section="about"]');
+  } },
   // Disks, with the old images looked for.
   { name: 'settings-disks-images', hash: '#/settings/disks', ready: '.old-images .btn', screenOnly: true, then: async (p) => {
     await p.locator('.old-images .btn').click();
@@ -910,7 +960,7 @@ export const SCREENS: Screen[] = [
     },
   },
   { name: 'settings-services', hash: '#/settings/services', ready: 'h3.group-head:has-text("What your account allows")' },
-  { name: 'settings-account', hash: '#/settings/account', ready: '.linked' },
+  { name: 'settings-account', hash: '#/settings/account', ready: 'details[open] .linked' },
   // Deploy with a name already taken: the dialog says it replaces that tub's code.
   { name: 'deploy-existing-name', hash: '#/tubs', ready: '.tile', screenOnly: true, then: async (p) => {
     await p.locator('.page-head .btn', { hasText: 'Deploy' }).click();
@@ -959,9 +1009,9 @@ export const SCREENS: Screen[] = [
   { name: 'settings-github', hash: '#/settings/github', ready: 'details[open] .linked' },
   { name: 'settings-github-off', mode: 'no-github', hash: '#/settings/github', ready: '.btn-github' },
   { name: 'settings-github-wait', mode: 'github-wait', hash: '#/settings/github', ready: '.device-code' },
-  { name: 'settings-snapshot-limits', hash: '#/settings/snapshots', ready: 'details[open] dl.kv', then: async (p) => {
+  { name: 'settings-snapshot-limits', hash: '#/settings/snapshots', ready: 'details[open] .snapshot-facts', then: async (p) => {
     await p.locator('details[open] .btn', { hasText: 'Change' }).click();
     await p.waitForSelector('dialog[open] .snapshot-sliders');
   } },
-  { name: 'settings-snapshots', hash: '#/settings/snapshots', ready: 'details[open] dl.kv' },
+  { name: 'settings-snapshots', hash: '#/settings/snapshots', ready: 'details[open] .snapshot-facts' },
 ];

@@ -1,0 +1,84 @@
+// Run with node test/ui/settings.ts. All writes use the stand-in server or local routes.
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright-core';
+import { startMock } from './mock.ts';
+
+const mock = await startMock();
+const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' });
+try {
+  const page = await browser.newPage({ reducedMotion: 'reduce', viewport: { width: 1050, height: 850 } });
+  page.setDefaultTimeout(8000);
+  const errors: string[] = [];
+  const writes: { path: string, data: unknown }[] = [];
+  let codes = 0;
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('request', req => { if (new URL(req.url()).pathname === '/v1/agents/connect') codes++; });
+  await page.route('**/v1/**', async route => {
+    const req = route.request();
+    if (req.url().endsWith('/v1/session') && writes.some(w => w.path === '/v1/owner/password')) {
+      return route.fulfill({ json: { kind: 'owner', username: 'local-owner', methods: { password: true } } });
+    }
+    if (req.method() === 'GET') return route.continue();
+    writes.push({ path: new URL(req.url()).pathname, data: req.postDataJSON() });
+    return route.fulfill({ json: { changed: true } });
+  });
+  const visit = async (id: string) => {
+    await page.goto(mock.url + '/#/settings/' + id);
+    await page.waitForSelector('details[open][data-section=' + id + ']');
+  };
+  await page.context().addCookies([{ name: 'mock', value: 'shebang-owner', url: mock.url }]);
+  await visit('account');
+  await page.click('.settings-head .adv-toggle');
+  await page.waitForSelector('body.advanced .secnav-item[data-section=about]');
+  const tops = await page.locator('.secnav-item:visible').evaluateAll(items => items.map(item => item.getBoundingClientRect().top));
+  assert.ok(tops.length > 10 && new Set(tops).size === 1);
+  assert.equal(await page.locator('[data-section=phones]').count(), 0);
+  const account = page.locator('details[data-section=account]');
+  assert.equal((await account.innerText()).match(/sam@example.com/g)?.length, 1);
+  await account.getByText('Unlink').click();
+  await page.fill('dialog input[name=username]', 'local-owner');
+  const passwords = page.locator('dialog input[type=password]');
+  await passwords.first().fill('stand-in password');
+  await passwords.last().fill('wrong password');
+  await page.click('dialog button[type=submit]');
+  await page.getByText('The passwords do not match.').waitFor();
+  assert.equal(writes.length, 0);
+  await passwords.last().fill('stand-in password');
+  await page.click('dialog button[type=submit]');
+  await page.waitForSelector('dialog[open]', { state: 'hidden' });
+  assert.deepEqual([...writes], [{ path: '/v1/owner/password', data: { localUsername: 'local-owner', next: 'stand-in password' } }]);
+  await account.getByText('local-owner').waitFor();
+  assert.equal(await account.getByText('Unlink').count(), 0);
+  await visit('agents');
+  assert.equal(codes, 0);
+  await page.click('.agent-setup');
+  await page.waitForSelector('dialog .agent-prompt', { state: 'attached' });
+  assert.equal(codes, 1);
+  await page.keyboard.press('Escape');
+  await visit('offsite');
+  assert.equal(await page.locator('.offsite-form').count(), 0);
+  await page.click('.offsite-open');
+  await page.waitForSelector('dialog .offsite-form');
+  await page.keyboard.press('Escape');
+
+  await visit('alerts');
+  await page.locator('.event-group summary').first().click();
+  const toggle = page.locator('.event-group[open] .switch').first();
+  const was = await toggle.isChecked();
+  await toggle.click();
+  await page.waitForSelector('.event-group[open] input:enabled');
+  assert.equal(writes.at(-1)?.path, '/v1/alerts');
+  assert.deepEqual(Object.values((writes.at(-1)?.data as { events: Record<string, boolean> }).events), [!was]);
+
+  await visit('services');
+  const consent = page.locator('[data-section=services] .fold-title input');
+  assert.equal(await consent.isChecked(), true);
+  await consent.click();
+  await page.waitForSelector('details[open][data-section=services]');
+  assert.deepEqual(writes.at(-1), { path: '/v1/services/consent', data: { agreed: false } });
+  assert.deepEqual(errors, []);
+  console.log('PASS Settings navigation, conversion, setup dialogs, alerts and service consent');
+} finally {
+  await browser.close();
+  await mock.close();
+}

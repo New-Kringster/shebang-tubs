@@ -1337,6 +1337,7 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 - `current` (string, body, optional): the current password
 - `next` (string, body): the new password
+- `localUsername` (string, body, optional): convert a Shebang-only owner to this local username and unlink Shebang
 
 ### `POST /v1/owner/shebang/unlink`
 

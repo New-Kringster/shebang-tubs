@@ -854,8 +854,9 @@ carries it in place of `{{design}}` (or says there is none), and
 `shebang-tubs design --css` prints it as `--ds-*` CSS variables for the tub
 to copy: a tub keeps its own files, so a tub moved to another instance or
 exported still looks the same, and changing the system changes tubs only as
-agents rebuild them. Settings > Design system offers a prompt for the owner's
-agent or an editor with a live preview in the system's own colours (the
+agents rebuild them. Settings > Design system gives the owner a prompt to
+send their agent. Once the agent creates a design, the owner can preview
+its colours, edit it or remove it (the
 dashboard loads no outside fonts, so a font shows when the device has it).
 Rejected: serving a shared stylesheet from the instance (ties every tub to
 it, and a change would restyle live apps unseen), and a full token scale
@@ -1240,12 +1241,19 @@ in-memory history, skipping container statistics and disk walks.
 
 **The layout and the look.** A graphite frame holds the main icon rail
 and the current page. The rail moves to the bottom on phones. Tubs and
-Settings share an icon strip with the selected section labeled. Hover or
+Settings share an icon strip. Advanced Settings puts the switch in the page
+header and gives every shortcut equal space in one row. Hover or
 focus shows each shortcut’s name and current status. On phones the section
 button opens a two-column menu. Warning dots mark sections that need a look.
 Activity opens in a drawer. Leaving a page with unsaved Files or Limits edits
 asks first. Deploying under a name already in use says it replaces
 that tub's code.
+
+**Settings.** Show the current connection, capacity or schedule first.
+Open setup forms in dialogs and fetch the agent code only when setup opens.
+Keep the dashboard login and the services connection separate. Group alert
+switches by topic and expand individual alerts to read the details.
+Run `node test/ui/settings.ts` from `tubd/` to exercise these flows.
 
 **Inside a tub.** The header stacks service failures and out-of-memory events
 above startup and throttling warnings, regardless of which reading arrives
@@ -1540,7 +1548,11 @@ any future `sandbox` would need `allow-popups`). The owner is matched on
 sherlock's `sub`, never the email. Apple with Hide My Email makes a new
 sherlock account (a `privaterelay.appleid.com` address) that matches nobody,
 so that refusal says to connect Apple to the real account on sherlock. When the embed can't load, the plain button returns; Settings adds the
-other later, and unlinking shebang needs a password to fall back on. There
+other later. Unlinking requires a local password. A Shebang-only owner
+can choose a username and password together in Settings. The signed-in
+owner sends `localUsername` with the new password to `/v1/owner/password`.
+One write replaces the Shebang login, preserving the current session and
+signing out the others. The services connection stays intact. There
 is no setup code any more (Braven's call): whoever reaches an unclaimed
 dashboard first claims it. That is safe because the dashboard binds
 `127.0.0.1` unless told otherwise, setup is refused through the tunnel, and

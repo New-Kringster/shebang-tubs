@@ -112,3 +112,8 @@ dialog p { margin-bottom:16px; }
   .mast a { padding-inline:4px; }
   #book .specimen h1 { font-size:15px; }
 }
+
+@media (max-width: 860px) {
+  .picker[aria-label="Example"] { width: 100%; display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); border-radius: 22px; }
+  .picker[aria-label="Example"] button { padding-inline: 1px; }
+}

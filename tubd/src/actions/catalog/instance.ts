@@ -354,9 +354,10 @@ export const instanceActions: Action[] = [
     id: 'owner.password', method: 'POST', path: '/v1/owner/password', group: 'owner',
     title: 'Change the password', done: 'Changed the owner password',
     doc: 'Changes the owner\'s password (current is not needed when there is none yet) and signs out every other session.',
-    input: { current: s.opt(s.str('the current password')), next: s.str('the new password') },
+    input: { current: s.opt(s.str('the current password')), next: s.str('the new password'), localUsername: s.opt(s.str('convert a Shebang-only owner to this local username and unlink Shebang')) },
     run: async (i, c, d) => {
-      await d.auth.changePassword(i.current ?? '', i.next, c.caller.kind === 'owner' ? c.caller.session : '');
+      if (i.localUsername !== undefined && c.caller.kind !== 'owner') throw new TubError(403, 'only the signed-in owner can switch to local sign-in');
+      await d.auth.changePassword(i.current ?? '', i.next, c.caller.kind === 'owner' ? c.caller.session : '', i.localUsername);
       return { changed: true };
     },
   }),

@@ -503,6 +503,9 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       if (p === '/v1/recovery') return json(200, { expiresAt: new Date(Date.now() + 15 * 60_000).toISOString() });
       if (p === '/v1/recovery/finish') return json(403, { error: 'wrong code' });
       if (mode === 'setup' || mode === 'signin' || mode === 'signin-beta' || mode === 'signin-embed-down') return json(401, { error: 'sign in first' });
+      if (p === '/v1/session' && mode === 'shebang-owner') return json(200, {
+        kind: 'owner', username: 'sam@example.com', shebangEmail: 'sam@example.com', methods: { password: false, sherlock: true },
+      });
       if (p === '/v1/session') return json(200, { kind: 'owner', username: 'braven', methods: { password: true, sherlock: true } });
       if (p === '/v1/instance' && req.method === 'PUT') {
         const b = await body();
@@ -521,7 +524,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         const a = consent(mode);
         const d = dashAddr(mode);
         const name = fresh(mode) ? 'sunny-tubs' : d.name;
-        return json(200, { version: 'mock', name, named: !fresh(mode), dashboard: { ...d, name }, hostAddress: '192.168.1.5', portRange: [20000, 20999], onboarded: !fresh(mode), services: a === undefined ? {} : { agreed: a }, mesh: meshStatus(mode) });
+        return json(200, { version: 'mock', name, named: !fresh(mode), dashboard: { ...d, name }, hostAddress: '192.168.1.5', portRange: [20000, 20999], networks: { used: 8, free: 1016, total: 1024, range: '10.123.0.0/16' }, onboarded: !fresh(mode), services: a === undefined ? {} : { agreed: a }, mesh: meshStatus(mode) });
       }
       if (p === '/v1/core') return json(200, fresh(mode) || mode === 'empty' ? [] : core);
       const coreLog = /^\/v1\/core\/([^/]+)\/logs$/.exec(p);
@@ -592,7 +595,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       if (p === '/v1/design' && req.method === 'GET') return json(200, { set: false, markdown: "## The owner's design system\n\nNone set." });
       // Shared keys: one kept and used, one kept and unused, one a tub waits for.
       if (p === '/v1/keys' && req.method === 'GET') {
-        return json(200, mode === 'fresh' ? { keys: [], wanted: [] } : {
+        return json(200, mode === 'fresh' || mode === 'keys-empty' ? { keys: [], wanted: [] } : {
           keys: [
             { key: 'OPENAI_API_KEY', about: 'OpenAI, my account', length: 51, setAt: ago(5 * 86_400_000), setBy: 'owner', tubs: ['notes', 'wiki'] },
             { key: 'RESEND_API_KEY', about: 'Resend, for mail from the apps', length: 36, setAt: ago(26 * 3_600_000), setBy: 'claude@braven-agents', tubs: [] },
@@ -800,6 +803,9 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         { id: '3f9a1c2b7d10', bytes: 412_000_000, created: ago(3 * 86_400_000), why: 'an old build of notes' },
         { id: 'a01e77c45b9f', tags: ['tubs-flashcards-web:latest'], bytes: 288_000_000, created: ago(30 * 86_400_000), why: 'built for a tub that no longer exists' },
       ], bytes: 700_000_000 });
+      if (p === '/v1/offsite' && mode === 'offsite-empty') return json(200, {
+        on: false, bucket: '', endpoint: '', prefix: 'tubs', region: 'auto', accessKeyId: '', secretAccessKey: false, encrypted: false, keep: 30,
+      });
       if (p === '/v1/offsite' && req.method === 'GET') return json(200, { on: true, endpoint: 'https://4f1c0a.r2.cloudflarestorage.com', region: 'auto', bucket: 'tubs-backups', prefix: 'tubs', accessKeyId: 'a71b3c09e2f44d5e', secretAccessKey: true, encrypted: true, keep: 30, last: { at: new Date(Date.now() - 42 * 60_000).toISOString(), ok: true, tub: 'notes', id: 'x' } });
       if (p === '/v1/icons') return json(200, { library: 'lucide', names: (await readdir(ICONS)).filter((f) => f.endsWith('.svg')).map((f) => f.slice(0, -4)) });
       const ic = /^\/v1\/icons\/([a-z0-9-]+)\.svg$/.exec(p);

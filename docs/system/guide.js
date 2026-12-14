@@ -118,7 +118,11 @@ $('#advanced').onchange = () => $('#advanced-copy').hidden = !$('#advanced').che
 updateMode();
 
 const captions = {
-  overview: 'Start with pressure and the tubs that need attention. On wide screens, use the extra column for services, addresses and mesh.',
+  'settings-advanced': 'Keep the Advanced switch beside the page title. Give every destination equal space in one row, then use a two-column menu on phones.',
+  'settings-alerts': 'Show how many alerts are enabled in each group. Open a group to change its switches or a recent alert to read the details.',
+  'settings-snapshots': 'Show copy and storage limits per tub. The seven blocks illustrate a week of scheduled backups.',
+  'settings-agents-setup': 'Keep connected agents visible. Open instructions and permissions only when someone starts setup.',
+  overview: 'Start with pressure and the tubs that need attention. On wide screens, use the extra column for apps and mesh.',
   'overview-advanced': 'Keep the same meter and navigation. Show which tubs use the selected resource and how much of each allowance remains.',
   tub: 'Keep the tub’s image, name and warnings together. Stack failures above slowdowns, then compare usage and traffic visually.',
   'tub-limits': 'Show current usage first. Place each exact value beside its slider on wide screens and above the track on phones.',

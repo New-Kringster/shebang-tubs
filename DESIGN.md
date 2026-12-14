@@ -44,7 +44,7 @@ components:
 
 An owner should see whether the machine has room to spare, which tub needs attention and what to open next. Give the most urgent issue the first position. Keep healthy services quiet.
 
-**Visual examples.** From `tubd/`, run `npm run shots` and then `npm run design-system`. Open `tubd/.shots/design-system.html` in a browser. Its four sections cover the live mascot, visual foundations, working controls and eight desktop and phone layouts. It uses sample data and never connects to a server. The build checks interactions and overflow at 320, 390 and 1440 pixels. Regenerate after changing the UI.
+**Visual examples.** From `tubd/`, run `npm run shots` and then `npm run design-system`. Open `tubd/.shots/design-system.html` in a browser. Its four sections cover the live mascot, visual foundations, working controls and eight layouts on desktop and phone. It uses sample data and never connects to a server. The build checks interactions and overflow at 320, 390 and 1440 pixels. Regenerate after changing the UI.
 
 ![Desktop and phone examples of Tubbie, foundations, controls and layouts](docs/system/examples.webp)
 
@@ -115,6 +115,15 @@ Keep Tubs core in the toolbar and folders above the grid. Dim paused and stopped
 ### Actions and navigation
 
 Use `icon(name, size)` on the 24-unit grid. Give icon buttons accessible names and visible keyboard focus. Keep tub portraits square and center artwork without stretching it. Keep short names below the portraits. Mark the current destination with a light fill. Give each form one primary action, with quieter secondary controls.
+
+### Settings
+
+Keep Advanced beside the page title. Use one row of equally spaced icons on desktop and a two-column menu on phones. Give every shortcut a name and expose status on focus.
+
+- Show the connected identity once with its provider mark and action. Keep sign-in and service connections separate.
+- Lead with saved settings. Put setup fields in a dialog and keep errors beside the fields.
+- Use small cards for limits, schedule and capacity. Label what each visual measures.
+- Group alert switches by topic. Show how many are on and let people open individual alerts to see the details.
 
 ### Numeric settings
 

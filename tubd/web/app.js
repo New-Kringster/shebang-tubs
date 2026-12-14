@@ -662,7 +662,7 @@ function sectioned(secs, hrefOf, label, words = SECTION_WORDS, simple = (/** @ty
     const st = h('span', { class: 'secnav-status' });
     const dot = h('span', { class: 'state-dot' });
     const quiet = QUIET_SECTIONS.has(sec.id);
-    const a = h('a', { class: quiet ? 'secnav-item quiet' : 'secnav-item', href: hrefOf(sec.id), dataset: { section: sec.id }, onclick: () => setOpen(false) }, h('span', { class: 'secnav-icon' }, icon(sec.el.dataset.icon ?? 'box', 17)), h('span', { class: 'secnav-text' }, h('span', { class: 'secnav-title' }, sec.el.dataset.title ?? sec.id), st), dot);
+    const a = h('a', { class: quiet ? 'secnav-item quiet' : 'secnav-item', href: hrefOf(sec.id), dataset: { section: sec.id }, onclick: () => setOpen(false) }, h('span', { class: 'secnav-icon' }, sec.id === 'services' && label === 'Settings' ? shebangMark(22) : icon(sec.el.dataset.icon ?? 'box', 17)), h('span', { class: 'secnav-text' }, h('span', { class: 'secnav-title' }, sec.el.dataset.title ?? sec.id), st), dot);
     a.setAttribute('aria-label', sec.el.dataset.title ?? sec.id);
     const sync = () => {
       const said = sec.el.dataset.status;
@@ -690,7 +690,7 @@ function sectioned(secs, hrefOf, label, words = SECTION_WORDS, simple = (/** @ty
     list.append(a);
     items.set(sec.id, a);
   }
-  list.append(advancedToggle());
+  if (label !== 'Settings') list.append(advancedToggle());
   const stage = h('div', { class: 'sec-stage' }, ...secs.map((x) => x.el));
   /** @param {string | undefined} id @param {boolean} [focus] moved by the reader, so the keyboard follows */
   const show = (id, focus = false) => {
@@ -2383,7 +2383,7 @@ const TUB_SECTION_NAMES = /** @type {[string, string][]} */ ([
 const SETTINGS_NAMES = /** @type {[string, string][]} */ ([
   ['public', 'Web addresses'], ['signin', 'Sign-in for your apps'], ['services', 'Shebang services'], ['analytics', 'Analytics'],
   ['account', 'Your account'], ['github', 'GitHub'], ['snapshots', 'Snapshots'], ['offsite', 'Off-site copies'], ['alerts', 'Alerts'],
-  ['phones', 'Phones'], ['disks', 'Disks'], ['agents', 'Connect an agent'], ['key', 'Instance API key'], ['about', 'About this instance'],
+  ['rules', 'House rules'], ['keys', 'Shared keys'], ['design', 'Design system'], ['mesh', 'Mesh'], ['disks', 'Disks'], ['agents', 'Connect an agent'], ['key', 'Instance API key'], ['about', 'About this instance'],
 ]);
 
 /** @typedef {{ label: string, sub?: string, ic: string, words: string, go: () => void, rank: number }} GoItem */
@@ -2800,51 +2800,6 @@ function oldImages() {
   };
   out.append(h('h3', {}, 'Old images'), h('p', { class: 'muted small' }, 'Builds nothing uses any more take disk space until removed.'), btn('search', 'Look for them', { class: 'btn btn-small', onclick: () => look() }));
   return out;
-}
-
-/** Settings: the phones signed in with the shebang tubs app, which get alerts as pushes. @param {boolean} [open] */
-function phonesCard(open) {
-  const f = fold('phone', 'Phones', open);
-  const body = h('div', { class: 'phones' }, skelRows(2));
-  f.body.append(body);
-  const draw = async () => {
-    /** @type {{ id: string, name: string, via?: string, createdAt: string, lastUsedAt?: string }[]} */
-    const list = await api('GET', '/v1/devices');
-    f.status(list.length ? `${list.length} signed in` : 'None', list.length ? 'ok' : 'off');
-    swap(
-      body,
-      h('p', { class: 'muted' }, 'Each gets alerts as notifications, and can do what this dashboard does.'),
-      list.length
-        ? h(
-            'ul',
-            { class: 'phone-list' },
-            ...list.map((d) =>
-              h(
-                'li',
-                {},
-                disc('ok', 'phone', 'tiny'),
-                h('span', { class: 'phone-main' }, h('b', {}, d.name), h('span', { class: 'muted small' }, `Signed in ${ago(d.createdAt)}${d.via ? ` with ${d.via}` : ''}${d.lastUsedAt ? ` · last seen ${ago(d.lastUsedAt)}` : ''}`)),
-                btn('logout', 'Sign out', {
-                  class: 'btn btn-small btn-quiet',
-                  onclick: async () => {
-                    if (!(await confirmDialog({ title: `Sign ${d.name} out?`, words: 'It stops getting alerts and can\'t reach this instance until it signs in again.', act: 'Sign out', danger: true, icon: 'logout' }))) return;
-                    try {
-                      await api('DELETE', `/v1/devices/${encodeURIComponent(d.id)}`);
-                      toast(`${d.name} is signed out.`);
-                    } catch {
-                      // the toast says why
-                    }
-                    await draw();
-                  },
-                }),
-              ),
-            ),
-          )
-        : h('p', { class: 'muted small' }, 'None yet. Install the shebang tubs app and sign in with this instance\'s address.'),
-    );
-  };
-  draw().catch((err) => swap(body, errorBox(err)));
-  return f.el;
 }
 
 /**
@@ -6047,8 +6002,8 @@ function glancePanel(name, widgets = []) {
 // counts itself. The owner chooses who collects in Settings › Analytics.
 
 const AN_RANGES = /** @type {const} */ ([['24h', '24 hours'], ['7d', '7 days'], ['30d', '30 days'], ['90d', '90 days']]);
-const AN_TAG = '<script defer src="/_shebang/analytics.js"></script>';
-const AN_TRACK = "shebang.track('signup', { plan: 'pro' })";
+
+
 const anInt = (/** @type {number} */ n) => n.toLocaleString();
 /** Whole visitors and pageviews read better short: 12.4k. @param {number} n */
 const anShort = (n) => (n >= 10_000 ? `${(n / 1000).toFixed(n >= 100_000 ? 0 : 1).replace(/\.0$/, '')}k` : anInt(n));
@@ -6158,13 +6113,13 @@ function anTraffic(range, tr) {
   const t = tr.totals;
   const words = AN_RANGES.find(([k]) => k === range)?.[1] ?? range;
   if (!t.requests) {
-    return h('section', { class: 'an-traffic' }, h('h3', { class: 'an-traffic-head' }, icon('route', 16), 'Requests'), h('p', { class: 'muted small' }, `No requests reached it through tubd’s Caddy in the last ${words}.`));
+    return h('section', { class: 'an-traffic' }, h('h3', { class: 'an-traffic-head' }, icon('route', 16), 'Requests'), h('p', { class: 'muted small' }, `No requests in the last ${words}.`));
   }
   const err = t.errorRate ?? 0;
   return h(
     'section',
     { class: 'an-traffic' },
-    h('h3', { class: 'an-traffic-head' }, icon('route', 16), 'Requests', h('span', { class: 'muted small' }, 'Everything tubd’s Caddy passed to it: pages, files, API calls and bots')),
+    h('h3', { class: 'an-traffic-head' }, icon('route', 16), 'Requests', h('span', { class: 'muted small' }, 'Includes pages, files, API calls and bots')),
     h(
       'div',
       { class: 'an-figures' },
@@ -6181,30 +6136,6 @@ function anTraffic(range, tr) {
       anBars('alert', 'Status codes', tr.statuses.map((x) => ({ label: h('code', {}, x.status), value: x.requests })), 'No requests in this range.'),
       anBars('bot', 'Bots and AI agents', tr.bots.map((b) => ({ label: h('span', {}, b.name, b.ai ? h('span', { class: 'an-ai' }, 'AI') : null), value: b.requests })), 'No bots came by.'),
     ),
-  );
-}
-
-/** How to count a tub's visits: the tag its pages carry, and custom events. */
-function anTagHelp() {
-  const copy = (/** @type {string} */ text, /** @type {string} */ what) =>
-    iconBtn('copy', `Copy ${what}`, {
-      class: 'btn-small',
-      onclick: async () => {
-        try {
-          await navigator.clipboard.writeText(text);
-          toast(`${what[0]?.toUpperCase()}${what.slice(1)} copied`);
-        } catch {
-          toast('Copy is blocked here; select it and copy it', 'bad');
-        }
-      },
-    });
-  return h(
-    'div',
-    { class: 'an-tag' },
-    h('p', {}, 'A page is counted once it carries this tag, on any of the tub’s web addresses:'),
-    h('div', { class: 'an-code' }, h('code', {}, AN_TAG), copy(AN_TAG, 'the tag')),
-    h('p', {}, 'The app can count events of its own too, with whatever it wants to know about each:'),
-    h('div', { class: 'an-code' }, h('code', {}, AN_TRACK), copy(AN_TRACK, 'the example')),
   );
 }
 
@@ -6247,8 +6178,8 @@ function analyticsPanel(name, onReport) {
       sw.disabled = true;
       void setOff(!sw.checked);
     });
-    const tagWho = r.mode === 'local' ? 'The tag counted on this machine' : r.mode === 'shebang' ? 'The tag counted by shebang' : '';
-    const who = nothing ? 'Off for this instance' : [tagWho, r.trafficOn ? (tagWho ? 'every request by tubd’s Caddy' : 'Every request counted by tubd’s Caddy') : ''].filter(Boolean).join(', ');
+    const pageSource = r.mode === 'local' ? 'Pageviews on this machine' : r.mode === 'shebang' ? 'Pageviews by Shebang' : '';
+    const who = nothing ? 'Off for this instance' : [pageSource, r.trafficOn ? 'All requests' : ''].filter(Boolean).join(' · ');
     const head = h(
       'div',
       { class: 'an-head' },
@@ -6258,7 +6189,7 @@ function analyticsPanel(name, onReport) {
 
     if (nothing) {
       f.status('Off', 'off');
-      return swap(body, head, h('div', { class: 'an-empty' }, disc('off', 'chart', 'big'), h('div', {}, h('strong', {}, 'Analytics are off for this instance'), h('p', { class: 'muted' }, 'Turn them on in ', h('a', { href: '#/settings/analytics' }, 'Settings › Analytics'), ' to count who visits your tubs: every request through tubd’s Caddy, and pageviews from the tag.'))));
+      return swap(body, head, h('div', { class: 'an-empty' }, disc('off', 'chart', 'big'), h('div', {}, h('strong', {}, 'Analytics are off for this instance'), h('p', { class: 'muted' }, 'Turn them on in ', h('a', { href: '#/settings/analytics' }, 'Settings › Analytics'), ' to start counting visits.'))));
     }
     if (r.off) {
       f.status('Off for this tub', 'off');
@@ -6287,7 +6218,7 @@ function analyticsPanel(name, onReport) {
         body,
         head,
         figures,
-        h('div', { class: 'an-empty an-empty-tag' }, disc('off', 'chart', 'big'), h('div', {}, h('strong', {}, `No visits counted in the last ${AN_RANGES.find(([k]) => k === r.range)?.[1]}`), r.hostnames.length ? h('p', { class: 'muted' }, 'Visits to ', ...r.hostnames.flatMap((x, i) => [i ? ', ' : '', out(`https://${x}`, {}, x)]), ' are counted here.') : h('p', { class: 'muted' }, `${name} has no web address yet, and only visits to one are counted.`), anTagHelp())),
+        h('div', { class: 'an-empty an-empty-tag' }, disc('off', 'chart', 'big'), h('div', {}, h('strong', {}, `No visits counted in the last ${AN_RANGES.find(([k]) => k === r.range)?.[1]}`), r.hostnames.length ? h('p', { class: 'muted' }, 'Visits to ', ...r.hostnames.flatMap((x, i) => [i ? ', ' : '', out(`https://${x}`, {}, x)]), ' are counted here.') : h('p', { class: 'muted' }, `${name} has no web address yet, and only visits to one are counted.`))),
       );
     }
     const pages = r.pages.map((p) => ({ label: h('code', {}, p.path), value: p.pageviews, sub: `${anShort(p.visitors)} visitor${p.visitors === 1 ? '' : 's'}`, title: `${p.path}: ${anInt(p.pageviews)} pageviews by ${anInt(p.visitors)} visitors` }));
@@ -6313,7 +6244,7 @@ function analyticsPanel(name, onReport) {
             ),
           ),
         )
-      : h('section', { class: 'an-card an-events' }, h('h3', {}, icon('sparkle', 16), 'Events the app counts'), h('p', { class: 'muted small' }, `${name} hasn’t counted any events of its own in this range. An app counts one with `, h('code', {}, AN_TRACK), '.'));
+      : h('section', { class: 'an-card an-events' }, h('h3', {}, icon('sparkle', 16), 'Events the app counts'), h('p', { class: 'muted small' }, `${name} hasn’t counted any events of its own in this range.`));
     swap(
       body,
       head,
@@ -6332,7 +6263,7 @@ function analyticsPanel(name, onReport) {
         h('div', { class: 'an-wide' }, events),
       ),
       r.traffic ? anTraffic(r.range, r.traffic) : null,
-      h('details', { class: 'an-howto' }, h('summary', {}, icon('info', 15), 'How pages are counted'), anTagHelp(), h('p', { class: 'muted small' }, 'Visitors stay anonymous: no cookies, and nothing is kept on their device. Someone counts as live while a page of theirs is open, for up to five minutes after it last checked in.'), r.traffic ? h('p', { class: 'muted small' }, 'Requests are counted from tubd’s Caddy, which every tunnel and tubs.dev address goes through: what the tag can’t see, such as files, API calls, failures and bots.') : null),
+      h('details', { class: 'an-howto' }, h('summary', {}, icon('info', 15), 'How pages are counted'), h('p', { class: 'muted small' }, 'Visitors stay anonymous: no cookies, and nothing is kept on their device. Someone counts as live while a page of theirs is open, for up to five minutes after it last checked in.'), r.traffic ? h('p', { class: 'muted small' }, 'Requests include files, API calls, errors and bots.') : null),
     );
   };
 
@@ -6358,9 +6289,7 @@ function analyticsPanel(name, onReport) {
       'details',
       { class: 'an-howto' },
       h('summary', {}, icon('info', 15), 'How visits are counted'),
-      h('p', { class: 'muted small' }, 'From the requests tubd’s Caddy passed to it, so nothing has to change in the app. A visitor is a browser seen that day, kept anonymous: no addresses are stored. Countries come from Cloudflare, so only its tunnels’ addresses have them.'),
-      h('p', { class: 'muted small' }, 'For pageviews counted in the browser, and events the app counts itself, its pages can carry the tag instead:'),
-      anTagHelp(),
+      h('p', { class: 'muted small' }, 'Visitors are counted once a day per browser. No personal addresses are stored. Country data is available for Cloudflare tunnels.'),
     );
     if (!t.requests) {
       return swap(
@@ -6375,7 +6304,7 @@ function analyticsPanel(name, onReport) {
     swap(
       body,
       head,
-      r.unavailable ? h('p', { class: 'muted small relay-note' }, icon('alert', 14), `The tag’s figures can’t be read: ${r.unavailable}. These come from the requests.`) : null,
+      r.unavailable ? h('p', { class: 'muted small relay-note' }, icon('alert', 14), 'Pageviews are unavailable. Showing visits based on requests.') : null,
       figures,
       anColumns(r.range, tr.series.map((p) => ({ t: p.t, back: p.views, front: p.visitors })), { back: 'Pages served', front: 'Visitors' }),
       h(
@@ -9093,11 +9022,7 @@ function githubCard(open) {
     if (gh.connected) {
       s.status(gh.login ?? 'Connected', 'ok');
       s.body.replaceChildren(
-        h(
-          'div',
-          { class: 'linked' },
-          ghAvatar(gh.avatar, 28),
-          h('span', {}, 'Connected as ', h('strong', {}, gh.login ?? ''), h('span', { class: 'muted' }, gh.via === 'token' ? ' with a token' : '')),
+        identityCard(ghAvatar(gh.avatar, 38), gh.login ?? 'GitHub', gh.via === 'token' ? 'GitHub · Personal token' : 'GitHub connected',
           h(
             'button',
             {
@@ -9117,7 +9042,7 @@ function githubCard(open) {
           ),
         ),
         reach,
-        h('p', { class: 'muted small' }, 'Agents can now make private repositories, keep each tub in one, and have tubd follow it.'),
+
       );
       return;
     }
@@ -9150,20 +9075,19 @@ function snapshotsCard(open) {
     const l = await api('GET', '/v1/snapshots/defaults');
     if (!l) return;
     s.status(`Keep ${l.maxCount} · ${bytes(l.maxBytes)} · ${every(l.everyHours)}`);
+    const schedule = l.everyHours ? every(l.everyHours).replace(/^./, c => c.toUpperCase()) : 'Off';
+    const stack = h('div', { class: 'snapshot-stack', 'aria-hidden': 'true' },
+      Array.from({ length: Math.min(l.maxCount, 32) }, () => h('i')));
+    // Illustrate a week starting with a scheduled copy, independent of calendar dates.
+    const week = h('div', { class: 'snapshot-week', 'aria-hidden': 'true' },
+      Array.from({ length: 7 }, (_, day) => h('i', { class: l.everyHours && Math.ceil(day * 24 / l.everyHours) * l.everyHours < (day + 1) * 24 ? 'scheduled' : '' })));
     s.body.replaceChildren(
-      h('p', { class: 'muted' }, 'Snapshots keep each tub\'s data (data/, restore/ and .env) on this machine, so you can put it back. One is taken before every deploy, and on this schedule. When a new one would pass a limit, the oldest go first.'),
-      h(
-        'dl',
-        { class: 'kv' },
-        h('dt', {}, 'Keep at most'),
-        h('dd', {}, `${l.maxCount} per tub`),
-        h('dt', {}, 'Using at most'),
-        h('dd', {}, `${bytes(l.maxBytes)} per tub`),
-        h('dt', {}, 'Schedule'),
-        h('dd', {}, every(l.everyHours).replace(/^./, (c) => c.toUpperCase())),
-      ),
-      h('div', { class: 'row section' }, btn('gear', 'Change', { class: 'btn btn-small', onclick: () => limitsDialog(undefined, l, draw) }), h('span', { class: 'muted small' }, 'A tub can keep its own limits; set them on its page.')),
-    );
+      h('div', { class: 'settings-facts snapshot-facts' },
+        settingFact('layers', 'Copy limit per tub', String(l.maxCount), stack),
+        settingFact('drive', 'Storage per tub', bytes(l.maxBytes), h('small', {}, 'Across all copies')),
+        settingFact('calendar', 'Schedule', schedule, week)),
+      h('div', { class: 'settings-foot' }, h('span', { class: 'muted small' }, 'Tubs also takes a snapshot before each deploy. The oldest copies expire first.'),
+        btn('gear', 'Change', { class: 'btn btn-small', onclick: () => limitsDialog(undefined, l, draw) })));
   };
   draw().catch((err) => s.body.replaceChildren(errorBox(err)));
   return s.el;
@@ -9182,9 +9106,11 @@ function alertsCard(open) {
     /** @type {{ settings: { quietMinutes: number, diskPercent: number, channels: Channel[] }, events: Record<string, { on: boolean, words: string }>, recent: AlertRow[] }} */
     const a = await api('GET', '/v1/alerts?limit=8');
     if (!a) return;
-    const on = Object.values(a.events).filter((e) => e.on).length;
+    const events = Object.entries(a.events).filter(([id]) => id !== 'test');
     const failing = a.settings.channels.filter((c) => c.last && !c.last.ok);
-    s.status(failing.length ? `${failing.length} channel${failing.length === 1 ? '' : 's'} not reached` : `${on} kinds on · ${a.settings.channels.length ? `${a.settings.channels.length} webhook${a.settings.channels.length === 1 ? '' : 's'}` : 'phone only'}`, failing.length ? 'warn' : 'ok');
+    const report = () => s.status(failing.length ? failing.length + ' unreachable' :
+      events.filter(([, item]) => item.on).length + ' alerts on', failing.length ? 'warn' : 'ok');
+    report();
     /** @param {Record<string, unknown>} body */
     const set = async (body) => {
       try {
@@ -9194,23 +9120,51 @@ function alertsCard(open) {
       }
       await draw();
     };
+    const groups = [
+      { title: 'Deployments', glyph: 'rocket', pattern: /^(deploy|source|preview)\./ },
+      { title: 'Apps', glyph: 'box', pattern: /^(tub|task)\./ },
+      { title: 'Backups', glyph: 'camera', pattern: /^(snapshot|offsite)\./ },
+      { title: 'Infrastructure', glyph: 'server', pattern: /.*/ },
+    ];
+    const categories = groups.map(group => {
+      const items = events.filter(([id]) => groups.find(g => g.pattern.test(id)) === group);
+      if (!items.length) return null;
+      const count = h('small');
+      const dots = h('span', { class: 'event-dots', 'aria-hidden': 'true' });
+      const update = () => {
+        count.textContent = items.filter(([, item]) => item.on).length + ' of ' + items.length + ' on';
+        dots.replaceChildren(...items.map(([, item]) => h('i', { class: item.on ? 'enabled' : '' })));
+      };
+      update();
+      return h('details', { class: 'event-group' },
+        h('summary', {}, icon(group.glyph, 19), h('strong', {}, group.title), dots, count, icon('chevron', 15)),
+        items.map(([id, item]) => {
+          const toggle = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: item.on });
+          toggle.onchange = async () => {
+            toggle.disabled = true;
+            try {
+              await api('PUT', '/v1/alerts', { events: { [id]: toggle.checked } });
+              item.on = toggle.checked;
+              update();
+              report();
+            } catch { toggle.checked = item.on; }
+            toggle.disabled = false;
+          };
+          return h('label', {}, h('span', {}, item.words), toggle);
+        }));
+    });
     s.body.replaceChildren(
-      h('p', { class: 'muted' }, 'tubs tells you when something needs you: in the tubs app on your phone, and at any webhook you add here. A problem alerts once, then again only after the quiet time, or when it comes back after recovering.'),
-      h('h3', { class: 'alerts-sub' }, 'What to alert about'),
-      h(
-        'div',
-        { class: 'alert-events' },
-        ...Object.entries(a.events)
-          .filter(([e]) => e !== 'test')
-          .map(([e, d]) => h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: d.on, onchange: (/** @type {Event} */ ev) => set({ events: { [e]: /** @type {HTMLInputElement} */ (ev.target).checked } }) }), h('span', {}, d.words))),
-      ),
+      h('div', { class: 'event-groups' }, categories),
       h(
         'div',
         { class: 'row alert-numbers' },
         h('label', { class: 'field' }, h('span', {}, 'Quiet time'), h('select', { onchange: (/** @type {Event} */ ev) => set({ quietMinutes: Number(/** @type {HTMLSelectElement} */ (ev.target).value) }) }, ...[15, 60, 240, 1440].map((m) => h('option', { value: String(m), selected: m === a.settings.quietMinutes }, m < 60 ? `${m} minutes` : m < 1440 ? `${m / 60} hour${m === 60 ? '' : 's'}` : 'A day')))),
         h('label', { class: 'field' }, h('span', {}, 'Disk nearly full at'), h('select', { onchange: (/** @type {Event} */ ev) => set({ diskPercent: Number(/** @type {HTMLSelectElement} */ (ev.target).value) }) }, ...[80, 85, 90, 95].map((p) => h('option', { value: String(p), selected: p === a.settings.diskPercent }, `${p}%`)))),
       ),
-      h('h3', { class: 'alerts-sub' }, 'Webhooks'),
+      h('div', { class: 'settings-foot' }, h('h3', {}, icon('route', 18), 'Webhooks'),
+        btn('plus', 'Add webhook', { class: 'btn btn-small add-channel', onclick: () =>
+          setupDialog('route', 'Add webhook', close => channelForm(async () => { close(); await draw(); })) })),
+
       a.settings.channels.length
         ? h(
             'ul',
@@ -9220,7 +9174,10 @@ function alertsCard(open) {
                 'li',
                 { class: 'channel' },
                 h('span', { class: 'state-dot', dataset: { tone: !c.last ? 'off' : c.last.ok ? 'ok' : 'bad' } }),
-                h('div', { class: 'channel-main' }, h('b', {}, c.name ?? new URL(c.url).host), h('span', { class: 'muted small mono' }, c.url), h('span', { class: 'muted small' }, `${c.format === 'json' ? 'Signed JSON' : c.format === 'ntfy' ? 'ntfy' : 'Slack'} · ${c.events?.length ? c.events.join(', ') : 'every kind that is on'}${c.last ? ` · last ${ago(c.last.at)}, ${c.last.ok ? 'delivered' : c.last.error ?? `answered ${c.last.status}`}` : ''}`)),
+                h('div', { class: 'channel-main' }, h('b', {}, c.name ?? new URL(c.url).host), h('span', { class: 'muted small' },
+                  [c.format === 'json' ? 'Signed JSON' : c.format === 'ntfy' ? 'ntfy' : 'Slack',
+                    c.events?.length ? c.events.length + ' events' : 'All enabled events',
+                    c.last ? (c.last.ok ? 'Delivered ' : 'Failed ') + ago(c.last.at) : 'Untested'].join(' · '))),
                 btn('zap', 'Test', {
                   class: 'btn btn-small btn-quiet',
                   onclick: async () => {
@@ -9247,16 +9204,15 @@ function alertsCard(open) {
               ),
             ),
           )
-        : h('p', { class: 'muted small' }, 'None yet. An ntfy topic (https://ntfy.sh/your-topic) pushes to any phone; a signed JSON webhook suits your own scripts.'),
-      channelForm(draw),
-      a.recent.length
-        ? h(
-            'div',
-            {},
-            h('h3', { class: 'alerts-sub' }, 'Lately'),
-            h('ul', { class: 'alert-recent' }, ...a.recent.map((r) => h('li', { dataset: { tone: r.level === 'error' ? 'bad' : r.level === 'warning' ? 'warn' : 'ok' } }, h('span', { class: 'state-dot' }), h('div', {}, h('b', {}, r.title), r.detail ? h('span', { class: 'muted small' }, r.detail) : null), h('span', { class: 'muted small' }, ago(r.at))))),
-          )
-        : h('span', {}),
+        : h('p', { class: 'muted small' }, 'No webhooks connected.'),
+      a.recent.length ? h('div', { class: 'alert-feed' },
+        h('h3', {}, icon('history', 18), 'Recent alerts'),
+        a.recent.map(r => {
+          const row = h(r.detail ? 'summary' : 'div', { class: 'alert-line' }, h('i', { class: 'state-dot' }),
+            h('strong', {}, r.title), h('small', {}, ago(r.at)), r.detail ? icon('chevron', 15) : null);
+          const tone = r.level === 'error' ? 'bad' : r.level === 'warning' ? 'warn' : 'ok';
+          return r.detail ? h('details', { dataset: { tone } }, row, h('p', {}, r.detail)) : h('div', { dataset: { tone } }, row);
+        })) : document.createDocumentFragment(),
     );
   };
   draw().catch((err) => s.body.replaceChildren(errorBox(err)));
@@ -9266,11 +9222,12 @@ function alertsCard(open) {
 /** Adding a webhook; a signed one shows its secret once. @param {() => Promise<void>} after */
 function channelForm(after) {
   const url = h('input', { type: 'url', required: true, placeholder: 'https://ntfy.sh/my-tubs', 'aria-label': 'Webhook URL' });
-  const format = h('select', { 'aria-label': 'What it speaks' }, h('option', { value: 'json' }, 'Signed JSON'), h('option', { value: 'ntfy' }, 'ntfy'), h('option', { value: 'slack' }, 'Slack, Discord, Mattermost'));
+  const format = h('select', { 'aria-label': 'Format' }, h('option', { value: 'json' }, 'Signed JSON'), h('option', { value: 'ntfy' }, 'ntfy'), h('option', { value: 'slack' }, 'Slack, Discord, Mattermost'));
   url.addEventListener('input', () => {
     if (/ntfy\./.test(url.value)) format.value = 'ntfy';
     else if (/hooks\.slack\.com|discord\.com\/api\/webhooks/.test(url.value)) format.value = 'slack';
   });
+  const error = h('div');
   const form = h(
     'form',
     {
@@ -9284,19 +9241,21 @@ function channelForm(after) {
           if (c.format === 'json') {
             dialog((close) => [
               dlgTitle('key', 'Its signing secret'),
-              h('p', {}, 'Each alert comes with an x-tubs-signature header: t=<time>,sha256=<HMAC-SHA256 of "<time>.<body>"> made with this secret. It is shown only now.'),
+              h('p', {}, 'Save this secret to verify incoming alerts. It is only shown once.'),
               h('code', { class: 'secret' }, c.secret),
               h('div', { class: 'actions' }, btn('copy', 'Copy', { class: 'btn', onclick: () => navigator.clipboard.writeText(c.secret).then(() => toast('Secret copied'), () => toast('Copy is blocked here; select it and copy it', 'bad')) }), btn('check', 'Done', { class: 'btn btn-primary', onclick: close })),
             ]);
           } else toast('Added. Test sends one now.');
-        } catch {
-          // the toast says why
+        } catch (err) {
+          error.replaceChildren(errorBox(err));
+          return;
         }
         await after();
       },
     },
-    url,
-    format,
+    h('label', { class: 'field' }, 'Webhook URL', url),
+    h('label', { class: 'field' }, 'Format', format),
+    error,
     btn('plus', 'Add webhook', { class: 'btn btn-small', type: 'submit' }),
   );
   return form;
@@ -9315,83 +9274,102 @@ function offsiteCard(open) {
     const o = await api('GET', '/v1/offsite');
     if (!o) return;
     s.status(!o.on ? 'Off' : o.last && !o.last.ok ? 'The last copy failed' : `On · ${o.bucket}`, !o.on ? 'off' : o.last && !o.last.ok ? 'bad' : 'ok');
-    const error = h('div');
     /** @param {string} label @param {string} key @param {Record<string, unknown>} props @param {string} [hintText] */
     const field = (label, key, props, hintText) => h('label', { class: 'field' }, h('span', {}, label), h('input', { type: 'text', name: key, autocomplete: 'off', spellcheck: 'false', ...props }), hintText ? h('span', { class: 'hint' }, hintText) : null);
-    const form = h(
-      'form',
-      {
-        class: 'offsite-form',
-        onsubmit: async (/** @type {SubmitEvent} */ e) => {
-          e.preventDefault();
-          error.replaceChildren();
-          const data = new FormData(form);
-          /** @type {Record<string, unknown>} */
-          const body = {};
-          for (const k of ['endpoint', 'region', 'bucket', 'prefix', 'accessKeyId']) body[k] = String(data.get(k) ?? '');
-          for (const k of ['secretAccessKey', 'passphrase']) if (String(data.get(k) ?? '')) body[k] = String(data.get(k));
-          body.keep = Number(data.get('keep'));
-          body.on = data.get('on') === 'on';
-          try {
-            await api('PUT', '/v1/offsite', body);
-            toast('Saved');
-            await draw();
-          } catch (err) {
-            error.replaceChildren(errorBox(err));
-          }
+    const configure = () => setupDialog('cloud', 'Off-site copies', close => {
+      const error = h('div');
+      const result = h('div', { role: 'status', class: 'small muted' });
+      const form = h(
+        'form',
+        {
+          class: 'offsite-form',
+          onsubmit: async (/** @type {SubmitEvent} */ e) => {
+            e.preventDefault();
+            error.replaceChildren();
+            const data = new FormData(form);
+            /** @type {Record<string, unknown>} */
+            const body = {};
+            for (const k of ['endpoint', 'region', 'bucket', 'prefix', 'accessKeyId']) body[k] = String(data.get(k) ?? '');
+            for (const k of ['secretAccessKey', 'passphrase']) if (String(data.get(k) ?? '')) body[k] = String(data.get(k));
+            body.keep = Number(data.get('keep'));
+            body.on = data.get('on') === 'on';
+            try {
+              await api('PUT', '/v1/offsite', body);
+              close();
+              toast('Saved');
+              await draw();
+            } catch (err) {
+              error.replaceChildren(errorBox(err));
+            }
+          },
         },
-      },
-      error,
-      h('p', { class: 'muted' }, 'Each snapshot, once taken, is copied to a bucket somewhere else, so a lost disk or machine does not take your data with it. Any S3-compatible storage works: AWS S3, Cloudflare R2, Backblaze B2, MinIO.'),
-      h('div', { class: 'offsite-grid' },
-        field('Endpoint', 'endpoint', { type: 'url', value: o.endpoint, placeholder: 'https://<account>.r2.cloudflarestorage.com' }),
-        field('Region', 'region', { value: o.region, placeholder: 'auto' }, 'auto for R2; the bucket\'s region for S3 and B2'),
-        field('Bucket', 'bucket', { value: o.bucket, placeholder: 'tubs-backups' }),
-        field('Folder in it', 'prefix', { value: o.prefix, placeholder: 'tubs' }),
-        field('Access key ID', 'accessKeyId', { value: o.accessKeyId }),
-        field('Secret access key', 'secretAccessKey', { type: 'password', placeholder: o.secretAccessKey ? 'Saved; type to replace it' : '' }),
-        field('Passphrase', 'passphrase', { type: 'password', placeholder: o.encrypted ? 'Saved; type to replace it' : 'Recommended' }, 'Copies are encrypted with it. Keep it somewhere else too: without it, a copy can\'t be read.'),
-        field('Copies kept per tub', 'keep', { type: 'number', min: '1', max: '1000', value: String(o.keep) }),
-      ),
-      h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'on', checked: o.on }), h('span', {}, 'Copy each new snapshot')),
-      o.last ? h('p', { class: o.last.ok ? 'muted small' : 'small offsite-bad' }, o.last.ok ? `Last copy ${ago(o.last.at)}${o.last.tub ? `, of ${o.last.tub}` : ''}.` : `The last copy failed ${ago(o.last.at)}: ${o.last.error ?? ''}`) : null,
-      h(
-        'div',
-        { class: 'row' },
-        h('button', { class: 'btn btn-primary btn-small', type: 'submit' }, 'Save'),
-        btn('zap', 'Test', {
-          class: 'btn btn-small btn-quiet',
-          type: 'button',
-          disabled: !o.endpoint,
-          onclick: async () => {
-            const slip = printSlip('Off-site storage test');
-            try {
-              const r = await api('POST', '/v1/offsite/test', {});
-              slip.done(true, undefined, r.ms);
-            } catch (err) {
-              slip.done(false, err instanceof Error ? err.message : String(err));
-            }
-          },
-        }),
-        btn('upload', 'Copy every snapshot now', {
-          class: 'btn btn-small btn-quiet',
-          type: 'button',
-          disabled: !o.on,
-          onclick: async () => {
-            const slip = printSlip('Copying snapshots off-site');
-            try {
-              const r = await api('POST', '/v1/offsite/sync', {});
-              slip.done(true);
-              slip.note(r.copied.length ? `${r.copied.length} copied` : 'Every snapshot was there already');
-            } catch (err) {
-              slip.done(false, err instanceof Error ? err.message : String(err));
-            }
-            await draw();
-          },
-        }),
-      ),
-    );
-    s.body.replaceChildren(form);
+        error,
+        h('p', { class: 'muted' }, 'Choose an S3-compatible bucket for your backups. Test and Copy use the last saved settings.'),
+        h('div', { class: 'offsite-grid' },
+          field('Endpoint', 'endpoint', { type: 'url', value: o.endpoint, placeholder: 'https://<account>.r2.cloudflarestorage.com' }),
+          field('Region', 'region', { value: o.region, placeholder: 'auto' }, 'auto for R2; the bucket\'s region for S3 and B2'),
+          field('Bucket', 'bucket', { value: o.bucket, placeholder: 'tubs-backups' }),
+          field('Folder in it', 'prefix', { value: o.prefix, placeholder: 'tubs' }),
+          field('Access key ID', 'accessKeyId', { value: o.accessKeyId }),
+          field('Secret access key', 'secretAccessKey', { type: 'password', placeholder: o.secretAccessKey ? 'Saved; type to replace it' : '' }),
+          field('Passphrase', 'passphrase', { type: 'password', placeholder: o.encrypted ? 'Saved; type to replace it' : 'Recommended' }, 'Copies are encrypted with it. Keep it somewhere else too: without it, a copy can\'t be read.'),
+          field('Copies kept per tub', 'keep', { type: 'number', min: '1', max: '1000', value: String(o.keep) }),
+        ),
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'on', checked: o.on }), h('span', {}, 'Copy each new snapshot')),
+        o.last ? h('p', { class: o.last.ok ? 'muted small' : 'small offsite-bad' }, o.last.ok ? `Last copy ${ago(o.last.at)}${o.last.tub ? `, of ${o.last.tub}` : ''}.` : `The last copy failed ${ago(o.last.at)}: ${o.last.error ?? ''}`) : null,
+        h(
+          'div',
+          { class: 'row' },
+          h('button', { class: 'btn btn-primary btn-small', type: 'submit' }, 'Save'),
+          btn('zap', 'Test', {
+            class: 'btn btn-small btn-quiet',
+            type: 'button',
+            disabled: !o.endpoint,
+            onclick: async () => {
+              result.textContent = 'Testing saved destination…';
+              const slip = printSlip('Off-site storage test');
+              try {
+                const r = await api('POST', '/v1/offsite/test', {});
+                slip.done(true, undefined, r.ms);
+                result.textContent = 'Connected in ' + r.ms + ' ms.';
+              } catch (err) {
+                result.replaceChildren(errorBox(err));
+                slip.done(false, err instanceof Error ? err.message : String(err));
+              }
+            },
+          }),
+          btn('upload', 'Copy every snapshot now', {
+            class: 'btn btn-small btn-quiet',
+            type: 'button',
+            disabled: !o.on,
+            onclick: async () => {
+              result.textContent = 'Copying snapshots…';
+              const slip = printSlip('Copying snapshots off-site');
+              try {
+                const r = await api('POST', '/v1/offsite/sync', {});
+                slip.done(true);
+                result.textContent = r.copied.length ? 'Copied ' + r.copied.length + ' snapshots.' : 'All snapshots are up to date.';
+                slip.note(result.textContent);
+              } catch (err) {
+                result.replaceChildren(errorBox(err));
+                slip.done(false, err instanceof Error ? err.message : String(err));
+              }
+              await draw();
+            },
+          }),
+        ),
+        result,
+      );
+      return form;
+    });
+    const status = o.last ? (o.last.ok ? 'Last copy ' : 'Copy failed ') + ago(o.last.at) : 'No copies yet';
+    s.body.replaceChildren(identityCard(icon('cloud', 24), o.bucket || 'Cloud storage',
+      o.bucket ? (o.on ? 'Automatic copies on' : 'Automatic copies off') : 'Back up snapshots in an S3-compatible bucket.',
+      btn('gear', o.bucket ? 'Manage' : 'Set up', { class: 'btn btn-primary btn-small offsite-open', onclick: configure })),
+      ...(o.bucket ? [h('div', { class: 'settings-facts' },
+        settingFact('layers', 'Copies per tub', String(o.keep)),
+        settingFact('shield', 'Encryption', o.encrypted ? 'Enabled' : 'Off'),
+        settingFact(o.last?.ok === false ? 'alert' : 'clock', 'Activity', status))] : []));
   };
   draw().catch((err) => s.body.replaceChildren(errorBox(err)));
   return s.el;
@@ -9898,14 +9876,14 @@ function servicesRates() {
 }
 
 const AN_MODES = /** @type {const} */ ([
-  ['local', 'home', 'On this machine', 'Visits come back through the tunnel to this machine and are kept here, so nothing leaves it. Every pageview, and a ping each minute from every open page, is a request your machine answers.'],
-  ['shebang', 'cloud', 'By shebang', 'Visitors’ browsers send visits straight to shebang services, so your machine only serves the script. Part of Shebang services: what they collect is deleted when you switch away or turn a tub off.'],
-  ['off', 'x', 'Off', 'Nothing is counted. Pages can keep their tag: it does nothing, and the app’s own events are ignored.'],
+  ['local', 'home', 'On this machine', 'Visit data stays on this machine.'],
+  ['shebang', 'cloud', 'By shebang', 'Shebang stores visits. Switching away or excluding a tub deletes its stored data.'],
+  ['off', 'x', 'Off', 'Pageviews and custom events are off.'],
 ]);
 
 /**
  * Settings › Analytics: who counts visits to the tubs (this machine,
- * shebang, or nobody), the tag a page needs, and each tub on or off.
+ * shebang, or nobody) and each tub on or off.
  * @param {boolean} open
  */
 function analyticsCard(open) {
@@ -9927,7 +9905,7 @@ function analyticsCard(open) {
   const setTraffic = async (on) => {
     try {
       await api('PUT', '/v1/analytics', { traffic: on });
-      toast(on ? 'Counting every request through tubd’s Caddy' : 'Requests are not counted now: addresses go to the tubs straight');
+      toast(on ? 'Counting requests' : 'Request counting off');
     } catch {
       // the toast says why
     }
@@ -9954,7 +9932,8 @@ function analyticsCard(open) {
     const cur = AN_MODES.find(([m]) => m === s.mode) ?? AN_MODES[0];
     const traffic = s.traffic !== false;
     const nothing = s.mode === 'off' && !traffic;
-    f.status(nothing ? 'Off' : traffic ? (s.mode === 'off' ? 'Requests' : `Requests and the tag ${cur[2].toLowerCase()}`) : `The tag ${cur[2].toLowerCase()}`, nothing ? 'off' : 'ok');
+    f.status(nothing ? 'Off' : s.mode === 'off' ? 'Requests' :
+      (traffic ? 'Requests and pageviews ' : 'Pageviews ') + cur[2].toLowerCase(), nothing ? 'off' : 'ok');
     const tsw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: traffic, 'aria-label': 'Count every request' }));
     tsw.addEventListener('change', () => {
       tsw.disabled = true;
@@ -9985,10 +9964,10 @@ function analyticsCard(open) {
           'span',
           {},
           h('strong', {}, 'Count every request'),
-          h('p', { class: 'muted small' }, 'tubd’s Caddy sits in front of every tunnel and tubs.dev address and counts what reaches each tub: visitors, pages, data, failures, response times, bots and AI agents. Nothing has to change in the tub. Off, the addresses go to the tubs straight and only the tag counts.'),
+          h('p', { class: 'muted small' }, 'Track visitors, response times, errors and bots on public web addresses.'),
         ),
       ),
-      h('h3', { class: 'group-head' }, 'Who counts the tag’s pageviews'),
+      h('h3', { class: 'group-head' }, 'Pageviews and events'),
       seg,
       h('p', { class: 'muted an-mode-words' }, cur[3]),
       s.mode === 'shebang' && !s.shebang.available ? h('p', { class: 'muted small relay-note' }, icon('lock', 14), `By shebang needs Shebang services: ${s.shebang.reason ?? 'not available now'}. `, h('a', { href: '#/settings/services' }, 'Shebang services')) : null,
@@ -10025,15 +10004,12 @@ function analyticsCard(open) {
                       h('span', {}, h('b', {}, anShort(visitors ?? 0)), ' visitors today'),
                       t.requests24h !== undefined ? h('span', {}, h('b', {}, anShort(t.requests24h)), ' requests') : null,
                     )
-                  : h('span', { class: 'an-tub-figs muted small' }, nothing ? '' : t.off ? 'Not counted' : !t.hostnames.length ? 'Counted once it has one' : ''),
+                  : h('span', { class: 'an-tub-figs muted small' }, !nothing && t.off ? 'Not counted' : ''),
                 sw,
               );
             }),
           )
         : h('p', { class: 'muted small' }, 'No tubs yet.'),
-      h('hr', { class: 'group-rule' }),
-      h('h3', { class: 'group-head' }, 'Counting a page'),
-      anTagHelp(),
     );
   };
 
@@ -10051,6 +10027,32 @@ function analyticsCard(open) {
   return f.el;
 }
 
+/** @param {number} size */
+function shebangMark(size) {
+  return h('img', { src: '/brands/shebang.svg', alt: '', width: size, height: size });
+}
+
+/** @param {Node} mark @param {string} title @param {string} detail @param {...Node} actions */
+function identityCard(mark, title, detail, ...actions) {
+  return h('div', { class: 'linked identity-card' }, h('span', { class: 'identity-mark' }, mark),
+    h('div', { class: 'identity-copy' }, h('strong', {}, title), h('small', {}, detail)),
+    h('div', { class: 'identity-actions' }, actions));
+}
+
+/** @param {string} glyph @param {string} label @param {string} value @param {Node | null} [visual] */
+function settingFact(glyph, label, value, visual = null) {
+  return h('div', { class: 'setting-fact' }, h('span', {}, icon(glyph, 18), label), h('strong', {}, value), visual);
+}
+
+/** @param {string} glyph @param {string} title @param {(close: () => void) => Node} contents */
+function setupDialog(glyph, title, contents) {
+  const d = dialog(close => [h('header', { class: 'setup-title' }, icon(glyph, 22), h('h2', {}, title),
+    iconBtn('x', 'Close', { onclick: close })), contents(close)]);
+  d.classList.add('setup-dialog');
+  d.setAttribute('aria-label', title);
+  return d;
+}
+
 /** @param {string} [open] the section to show open */
 async function showSettings(open) {
   /** @type {[{ username?: string, methods?: Methods, shebangEmail?: string }, Instance]} */
@@ -10058,38 +10060,35 @@ async function showSettings(open) {
   if (!me || !inst) return;
   const hasPassword = me.methods?.password !== false;
 
-  const pwError = h('div');
-  const current = h('input', { type: 'password', autocomplete: 'current-password', required: hasPassword });
-  const next = h('input', { type: 'password', autocomplete: 'new-password', required: true, minLength: 10 });
-  const again = h('input', { type: 'password', autocomplete: 'new-password', required: true });
-  const pwSubmit = h('button', { class: 'btn', type: 'submit' }, hasPassword ? 'Change password' : 'Set a password');
-  const pwForm = h(
-    'form',
-    {
-      onsubmit: async (/** @type {SubmitEvent} */ e) => {
-        e.preventDefault();
-        pwError.replaceChildren();
-        if (next.value !== again.value) return pwError.replaceChildren(errorBox(new ApiError(400, 'the new passwords do not match')));
-        pwSubmit.disabled = true;
-        try {
-          await api('POST', '/v1/owner/password', { current: current.value, next: next.value });
-          pwForm.reset();
-          toast('Other sessions were signed out.');
-          if (!hasPassword) await showSettings('account');
-        } catch (err) {
-          pwError.replaceChildren(errorBox(err));
-        }
-        pwSubmit.disabled = false;
-      },
-    },
-    pwError,
-    // Tells password managers which account this is.
-    h('input', { type: 'text', name: 'username', autocomplete: 'username', value: me.username ?? '', hidden: true, readOnly: true }),
-    hasPassword ? h('label', { class: 'field' }, h('span', {}, 'Current password'), current) : null,
-    h('label', { class: 'field' }, h('span', {}, 'New password'), next, h('span', { class: 'hint' }, 'At least 10 characters.')),
-    h('label', { class: 'field' }, h('span', {}, 'New password again'), again),
-    h('div', { class: 'actions' }, pwSubmit),
-  );
+  const passwordDialog = () => setupDialog('lock', hasPassword ? 'Change password' : 'Switch to local sign-in', close => {
+    const error = h('div');
+    const username = h('input', { type: 'text', name: 'username', autocomplete: 'username', required: true,
+      value: hasPassword ? me.username ?? '' : '', hidden: hasPassword, readOnly: hasPassword, maxLength: 64 });
+    const current = h('input', { type: 'password', autocomplete: 'current-password', required: hasPassword });
+    const next = h('input', { type: 'password', autocomplete: 'new-password', required: true, minLength: 10 });
+    const again = h('input', { type: 'password', autocomplete: 'new-password', required: true });
+    const submit = h('button', { class: 'btn btn-primary', type: 'submit' }, hasPassword ? 'Change password' : 'Create local account');
+    return h('form', { class: 'setup-fields', onsubmit: async (/** @type {SubmitEvent} */ e) => {
+      e.preventDefault();
+      if (next.value !== again.value) return error.replaceChildren(errorBox(new ApiError(400, 'The passwords do not match.')));
+      submit.disabled = true;
+      try {
+        await api('POST', '/v1/owner/password', hasPassword ? { current: current.value, next: next.value } :
+          { localUsername: username.value.trim(), next: next.value });
+        close();
+        toast(hasPassword ? 'Password changed. Other sessions were signed out.' : 'Local sign-in enabled. Shebang sign-in unlinked.');
+        await showSettings('account');
+      } catch (err) {
+        error.replaceChildren(errorBox(err));
+        submit.disabled = false;
+      }
+    } },
+    hasPassword ? username : h('p', { class: 'muted' }, 'This replaces Shebang sign-in for this dashboard and signs out other sessions. Your tubs and Shebang services stay connected.'),
+    hasPassword ? h('label', { class: 'field' }, 'Current password', current) : h('label', { class: 'field' }, 'Username', username),
+    h('label', { class: 'field' }, 'New password', next, h('span', { class: 'hint' }, 'At least 10 characters.')),
+    h('label', { class: 'field' }, 'Confirm password', again), error,
+    h('div', { class: 'actions' }, btn('x', 'Cancel', { onclick: close }), submit));
+  });
 
   const keyBox = h('div', { class: 'stack' });
   const showKey = async () => {
@@ -10169,6 +10168,12 @@ async function showSettings(open) {
   /** @type {[Instance, ShebangServicesStatus | null]} */
   const [svcInst, svc] = await Promise.all([api('GET', '/v1/instance'), api('GET', '/v1/services').catch(() => null)]);
   shebang.status(!svcInst?.services?.agreed ? 'Off' : svc?.connected ? `Services account: ${svc.email ?? 'connected'}` : 'Not connected', svcInst?.services?.agreed && svc?.connected ? 'ok' : 'off');
+  const consent = agreement.querySelector('.svc-switch input');
+  if (consent) {
+    consent.addEventListener('click', e => e.stopPropagation());
+    shebang.el.querySelector('.fold-title')?.append(consent);
+    agreement.querySelector('.svc-switch')?.remove();
+  }
   shebang.body.append(agreement);
   if (inServicesBeta(svcInst, svc)) {
     const mqttTurn = servicesGroup();
@@ -10187,47 +10192,28 @@ async function showSettings(open) {
 
   // Who signs in here, and how: kept apart from the services account, which is a different thing.
   const account = fold('user', 'Your account', open === 'account');
-  account.status(me.shebangEmail ? `${me.username ?? ''} · shebang linked` : me.username ?? '');
-  account.body.append(
-    h('p', { class: 'muted' }, 'Signed in as ', h('strong', {}, me.username ?? '')),
-    h(
-      'div',
-      { class: 'section' },
-      h('h3', {}, 'Dashboard sign-in with shebang'),
-      me.shebangEmail
-        ? h(
-            'div',
-            { class: 'linked' },
-            icon('check', 16),
-            h('span', {}, 'Linked to ', h('strong', {}, me.shebangEmail)),
-            h(
-              'button',
-              {
-                class: 'btn btn-small btn-danger',
-                type: 'button',
-                disabled: !hasPassword,
-                title: hasPassword ? undefined : 'Set a password first, or you could not sign in at all',
-                onclick: async () => {
-                  try {
-                    await api('POST', '/v1/owner/shebang/unlink');
-                    await showSettings('account');
-                  } catch {
-                    // the toast says why
-                  }
-                },
-              },
-              'Unlink',
-            ),
-          )
-        : h('div', { class: 'linked' }, h('span', { class: 'muted' }, 'Not linked.'), h('button', { class: 'btn', type: 'button', onclick: () => linkDialog() }, 'Link your shebang account')),
-    ),
-    h('div', { class: 'section' }, h('h3', {}, hasPassword ? 'Password' : 'Password (none yet)'), h('div', { style: 'margin-top: 12px' }, pwForm)),
-  );
+  account.status(me.shebangEmail ? 'Shebang linked' : 'Local account');
+  const unlink = async () => {
+    if (!hasPassword) return passwordDialog();
+    if (!await confirmDialog({ title: 'Unlink Shebang?', words: 'Use your local username and password to sign in from now on.', act: 'Unlink', danger: true })) return;
+    try {
+      await api('POST', '/v1/owner/shebang/unlink');
+      await showSettings('account');
+    } catch { /* the toast explains the failure */ }
+  };
+  if (hasPassword) account.body.append(identityCard(icon('user', 24), me.username || 'Local account', 'Local sign-in',
+    btn('lock', 'Change password', { class: 'btn btn-small', onclick: passwordDialog })));
+  account.body.append(me.shebangEmail
+    ? identityCard(shebangMark(26), me.shebangEmail, 'Shebang sign-in',
+        btn('x', 'Unlink', { class: 'btn btn-small btn-quiet btn-danger', onclick: unlink }))
+    : identityCard(shebangMark(26), 'Shebang', 'Sign in with your Shebang account',
+        btn('plus', 'Link account', { class: 'btn btn-small', onclick: () => linkDialog() })));
+  if (!hasPassword) account.body.append(btn('user', 'Switch to local sign-in', { class: 'btn btn-small', onclick: passwordDialog }));
 
   const apiKey = fold('key', 'Instance API key', open === 'key');
   apiKey.status('For scripts');
   apiKey.body.append(
-    h('p', { class: 'muted' }, 'Send it as ', h('code', {}, 'Authorization: Bearer <key>'), '.'),
+    h('p', { class: 'muted' }, 'Keep this key private. Anyone with it can manage this instance.'),
     keyBox,
   );
 
@@ -10243,20 +10229,23 @@ async function showSettings(open) {
 
   const agents = fold('bot', 'Connect an agent', open === 'agents');
   agents.status('Sign in with shebang-tubs');
-  agents.body.append(agentCard({ renew: true }));
+  agents.body.append(identityCard(icon('bot', 26), 'Agent access', 'Connection instructions and permissions',
+    btn('plus', 'Set up', { class: 'btn btn-primary btn-small agent-setup', onclick: () =>
+      setupDialog('bot', 'Connect an agent', () => agentCard({ renew: true })) })), agentList());
 
   const about = fold('info', 'About this instance', open === 'about');
   about.status(`${inst.name ?? ''} · version ${inst.version}`);
+  const pool = inst.networks;
+  const rename = btn('pencil', 'Rename', { class: 'btn btn-small', onclick: () =>
+    inst.dashboard && renameDialog(inst.dashboard, inst.dashboard.host?.split('.').slice(1).join('.'), () => showSettings('about')) });
   about.body.append(
-    h(
-      'dl',
-      { class: 'kv' },
-      h('dt', {}, 'Name'),
-      h('dd', {}, inst.name ?? '', ' ', inst.dashboard ? btn('pencil', 'Rename', { class: 'btn btn-quiet btn-small', onclick: () => inst.dashboard && renameDialog(inst.dashboard, inst.dashboard.host?.split('.').slice(1).join('.'), () => showSettings('about')) }) : null),
-      h('dt', {}, 'Version'),
-      h('dd', {}, inst.version), h('dt', {}, 'Tub address'), h('dd', {}, inst.hostAddress), h('dt', {}, 'Tub ports'), h('dd', {}, `${inst.portRange[0]}–${inst.portRange[1]}`),
-      ...(inst.networks ? [h('dt', {}, 'Tub networks'), h('dd', {}, `${inst.networks.free} of ${inst.networks.total} free (${inst.networks.range})`)] : [])),
-  );
+    identityCard(icon('server', 24), inst.name || 'This server', 'Tubs ' + inst.version, ...(inst.dashboard ? [rename] : [])),
+    h('div', { class: 'settings-facts' },
+      settingFact('globe', 'Tub address', inst.hostAddress, iconBtn('copy', 'Copy address', { onclick: () =>
+        navigator.clipboard.writeText(inst.hostAddress).then(() => toast('Address copied'), () => toast('Copy unavailable', 'bad')) })),
+      settingFact('route', 'Tub ports', inst.portRange.join('–'), h('small', {}, (inst.portRange[1] - inst.portRange[0] + 1) + ' ports')),
+      pool ? settingFact('grid', 'Networks', pool.free + ' of ' + pool.total + ' free',
+        h('div', { class: 'pool-visual' }, h('meter', { min: 0, max: pool.total, value: pool.free, 'aria-label': 'Free networks' }), h('small', {}, pool.range))) : null));
 
   const asFold = (/** @type {HTMLElement} */ el) => /** @type {HTMLDetailsElement} */ (el);
   const page = sectioned(
@@ -10273,7 +10262,6 @@ async function showSettings(open) {
       { id: 'offsite', el: asFold(offsiteCard(false)), group: 'Data' },
       { id: 'disks', el: asFold(disksCard(false)), group: 'Data' },
       { id: 'alerts', el: asFold(alertsCard(false)), group: 'Alerts' },
-      { id: 'phones', el: asFold(phonesCard(false)), group: 'Alerts' },
       { id: 'rules', el: asFold(rules.el), group: 'Agents and scripts' },
       { id: 'agents', el: asFold(agents.el), group: 'Agents and scripts' },
       { id: 'key', el: asFold(apiKey.el), group: 'Agents and scripts' },
@@ -10282,10 +10270,11 @@ async function showSettings(open) {
     ],
     (id) => `#/settings/${id}`,
     'Settings',
-    { ...SECTION_WORDS, services: 'Sign-in for your apps with a shebang account (SbIS), and more to come.', mesh: 'A private network for your tubs and your machines, with its head on this instance or on one someone else runs.', account: 'Your password for this dashboard, and signing in with shebang.', analytics: 'Every request through tubd’s Caddy, and pageviews from the tag: this machine, shebang, or nobody. Each tub can be left out.', snapshots: 'How many snapshots each tub keeps, how large they may grow, and how often they are taken.', offsite: 'A bucket elsewhere that every snapshot is copied to, encrypted, so losing this machine does not lose your data.', alerts: 'What tubs tells you about, on your phone and at your own webhooks.', phones: 'The phones signed in with the shebang tubs app, which get alerts.', disks: 'Whether each new tub gets a disk of its own, and Docker images nothing uses any more.', keys: 'API keys and passwords you give once, for every app that needs them.' },
+    { mesh: 'A private network for your tubs and devices.', disks: 'Storage for new tubs and unused Docker images.' },
     (id) => SETTINGS_SIMPLE.has(id),
   );
-  render(h('div', { class: 'page-head' }, h('h1', {}, 'Settings')), page.el);
+  page.el.classList.add('settings-page');
+  render(h('div', { class: 'page-head settings-head' }, h('h1', {}, 'Settings'), advancedToggle()), page.el);
   page.show(settingsSection(open));
   sectionPage = { key: 'settings', show: (id, focus) => page.show(settingsSection(id), focus), title: page.title };
   pageTitle(`${page.title()} · Settings`);
@@ -10791,8 +10780,7 @@ function providerHead(logo, name, extra) {
 const exampleDomain = (x, r) => (x.via === 'relay' && r ? { sep: '-', dom: `${r.name}.${x.domain}` } : x.domain);
 
 /**
- * Where tubs and the dashboard are reached: true whichever way they are
- * routed, so it comes after every way.
+ * Where tubs and the dashboard are reached: shown above the providers.
  * @param {Tunnel} t @param {() => Promise<void>} redraw
  */
 function reachedRows(t, redraw) {
@@ -10807,8 +10795,7 @@ function reachedRows(t, redraw) {
 
 /**
  * Settings and onboarding (with a domain): Cloudflare Tunnels (one row per
- * connected domain), tubs.dev, then what is coming, then where everything is
- * reached.
+ * connected domain), tubs.dev and reverse proxies.
  * @param {Tunnel} t @param {() => Promise<void>} redraw
  */
 function webAddresses(t, redraw) {
@@ -10837,11 +10824,11 @@ function webAddresses(t, redraw) {
     adding,
   );
   return [
+    reachedRows(t, redraw),
     cloudflare,
     relaySection(t, redraw, isMain),
     mobileConnect(t.relay),
     proxySection(t, redraw),
-    reachedRows(t, redraw),
   ];
 }
 
@@ -10879,7 +10866,7 @@ function proxySection(t, redraw) {
     providerHead('custom', 'Reverse proxies', hint(h('span', { class: 'tag' }, 'Your DNS'), noteBody('Without Cloudflare', 'For a domain whose DNS you manage yourself: point it, or *.yourdomain, at the proxy. tubd then gives the proxy a route for each address you add, and takes it away again, without touching anything else it serves.'))),
     proxies.length ? null : h('p', { class: 'muted small' }, 'Already running Nginx Proxy Manager, Caddy or Traefik, or does this machine have ports 80 and 443 open? Tubs can get addresses through that instead.'),
     ...proxies.map((p) => proxyRow(p, redraw)),
-    h('div', { class: 'row' }, addBtn),
+    addBtn,
     adding,
   );
 }
@@ -11676,8 +11663,7 @@ function accessCodeForm(done) {
         }
       },
     },
-    h('div', { class: 'beta-head' }, h('span', { class: 'tag tag-beta' }, 'Beta'), h('strong', {}, 'Enter your access code to use Beta features')),
-    h('p', { class: 'muted small' }, 'Your shebang account is connected. Most services are in early stages of development and are not publicly available yet. If you have been provided with an early access code, you may paste it below.'),
+    h('p', { class: 'muted small' }, 'Enter the access code for your Shebang account.'),
     h('div', { class: 'beta-row' }, input, go),
     error,
     h('p', { class: 'hint' }, icon('info', 14), 'No code? Ask Braven to let your shebang account in.'),
@@ -11809,7 +11795,9 @@ async function servicesAgreement(o = {}) {
         }),
     });
     account.replaceChildren(
-      st.connected
+      st.connected && settings
+        ? identityCard(shebangMark(26), st.email ?? 'Shebang', st.access === 'public' ? 'Services connected' : 'Services connected · Beta', disconnect)
+        : st.connected
         ? h('div', { class: 'row' }, h('span', { class: 'svc-connected' }, icon('check', 15), 'Connected as ', h('strong', {}, st.email ?? 'your shebang account'), settings && st.access !== 'public' ? h('span', { class: 'tag tag-beta' }, 'Beta') : null), disconnect)
         : h(
             'div',
@@ -11818,7 +11806,8 @@ async function servicesAgreement(o = {}) {
             btn('user', 'Connect your shebang account', { class: 'btn btn-small', onclick: () => connectShebangAccount(settings ? '#/settings/services' : '#/welcome/2').catch((e) => error.replaceChildren(errorBox(e))) }),
           ),
       // The access code is for Settings: onboarding stays on what everyone gets.
-      ...(settings && st.connected && st.access === 'public' ? [accessCodeForm(() => (o.changed ? o.changed() : void drawAccount()))] : []),
+      ...(settings && st.connected && st.access === 'public' ? [btn('key', 'Enter beta code', { class: 'btn btn-small beta-open', onclick: () =>
+        setupDialog('key', 'Join the beta', close => accessCodeForm(() => { close(); if (o.changed) o.changed(); else void drawAccount(); })) })] : []),
     );
   };
   const draw = () => {
@@ -11871,9 +11860,9 @@ async function servicesAgreement(o = {}) {
     'form',
     { class: 'svc-agree', onsubmit: (/** @type {SubmitEvent} */ e) => e.preventDefault() },
     h('label', { class: 'svc-switch' }, h('img', { src: '/brands/shebang.svg', alt: '', width: 22, height: 22 }), h('strong', {}, o.compact ? 'Use Shebang services' : 'Shebang services'), state, sw),
-    list,
+    settings ? account : list,
     error,
-    account,
+    settings ? list : account,
     h('p', { class: 'hint' }, icon('info', 14), 'Signing in to this dashboard with your shebang account is not a Shebang service. It works either way.'),
   );
   draw();
@@ -12285,12 +12274,13 @@ async function showWelcome(step) {
 function keysCard(status) {
   const box = h('div', { class: 'keys-card' }, skelRows(2));
   const tubLinks = (/** @type {string[]} */ tubs) => tubs.flatMap((t, i) => [i ? ', ' : '', h('a', { href: `#/tub/${encodeURIComponent(t)}/env` }, t)]);
-  /** A form that keeps one key: its name (fixed when replacing), the value, what it is. @param {{ key?: string, about?: string, done: () => void }} o */
+  /** A form that keeps one key: its name (fixed when replacing), the value, what it is. @param {{ key?: string, about?: string, replace?: boolean, done: () => void }} o */
   const form = (o) => {
     const name = /** @type {HTMLInputElement} */ (h('input', { type: 'text', required: true, pattern: '[A-Za-z_][A-Za-z0-9_]*', placeholder: 'OPENAI_API_KEY', 'aria-label': 'Name', autocomplete: 'off', spellcheck: 'false', class: 'mono', value: o.key ?? '' }));
     const value = /** @type {HTMLInputElement} */ (h('input', { type: 'password', required: true, placeholder: o.key ? 'The new value' : 'The key itself', 'aria-label': 'Value', autocomplete: 'off' }));
     const about = /** @type {HTMLInputElement} */ (h('input', { type: 'text', maxlength: '200', placeholder: 'What it is, such as: OpenAI, my account', 'aria-label': 'What it is', value: o.about ?? '' }));
     if (o.key) name.readOnly = true;
+    const error = h('div');
     return h(
       'form',
       {
@@ -12304,7 +12294,8 @@ function keysCard(status) {
             toast(`${r.replaced ? 'Replaced' : 'Kept'} ${r.key}${got.length ? `: now in ${got.join(', ')}` : ''}`);
             for (const t of r.tubs.filter((x) => x.error)) toast(`${r.key} is not in ${t.name} yet: ${t.error}`, 'bad');
             o.done();
-          } catch {
+          } catch (err) {
+            error.replaceChildren(errorBox(err));
             value.focus();
           }
         },
@@ -12312,7 +12303,7 @@ function keysCard(status) {
       h('label', {}, h('span', { class: 'small muted' }, 'Name'), name),
       h('label', {}, h('span', { class: 'small muted' }, 'Value'), value),
       h('label', {}, h('span', { class: 'small muted' }, 'What it is'), about),
-      h('div', { class: 'row' }, btn('check', o.key ? 'Replace' : 'Keep', { class: 'btn btn-primary', type: 'submit' }), o.key ? btn('x', 'Cancel', { class: 'btn btn-quiet', type: 'button', onclick: () => o.done() }) : null),
+      error, h('div', { class: 'actions' }, btn('check', o.replace ? 'Replace' : 'Save key', { class: 'btn btn-primary', type: 'submit' })),
     );
   };
   const load = async () => {
@@ -12323,24 +12314,26 @@ function keysCard(status) {
   /** @param {SharedKeys} r */
   const draw = (r) => {
     status(r.keys.length ? `${r.keys.length} kept${r.wanted.length ? `, ${r.wanted.length} wanted` : ''}` : r.wanted.length ? `${r.wanted.length} wanted` : 'None', r.wanted.length ? 'warn' : r.keys.length ? 'ok' : 'off');
-    /** @type {string | undefined} */
-    let replacing;
+    /** @param {string} [key] @param {string} [about] @param {boolean} [replace] */
+    const openKey = (key, about, replace = false) => setupDialog('key', replace ? 'Replace key' : 'Add shared key', close => {
+      const fields = form({ key, about, replace, done: () => { close(); void load(); } });
+      return h('div', { class: 'setup-fields' }, h('p', { class: 'muted small' },
+        replace ? 'This updates every app using this key.' : 'Apps that request this key receive it automatically. You can’t view its value again.'), fields);
+    });
     const rows = () =>
       r.keys.map((k) =>
-        replacing === k.key
-          ? h('li', { class: 'key-row' }, form({ key: k.key, about: k.about, done: () => void load() }))
-          : h(
+        h(
               'li',
               { class: 'key-row' },
               h('div', { class: 'key-main' }, h('span', { class: 'mono' }, k.key), k.about ? h('span', { class: 'muted' }, k.about) : null),
-              h('div', { class: 'small muted' }, k.tubs.length ? ['In ', ...tubLinks(k.tubs)] : 'No app uses it yet', ` · ${k.length} characters · kept ${ago(k.setAt)}${k.setBy ? ` by ${k.setBy}` : ''}`),
+              h('div', { class: 'small muted' }, k.tubs.length ? ['In ', ...tubLinks(k.tubs)] : 'No app uses it yet', ` · Updated ${ago(k.setAt)}${k.setBy ? ` by ${k.setBy}` : ''}`),
               h(
                 'div',
                 { class: 'env-actions' },
-                iconBtn('pencil', `Replace ${k.key}`, { onclick: () => ((replacing = k.key), paint()) }),
+                iconBtn('pencil', `Replace ${k.key}`, { onclick: () => openKey(k.key, k.about, true) }),
                 iconBtn('trash', `Forget ${k.key}`, {
                   onclick: async () => {
-                    const ok = await confirmDialog({ title: `Forget ${k.key}?`, words: k.tubs.length ? `${k.tubs.join(', ')} keep the value in their .env; change it there, or replace the key here first to change it everywhere.` : 'No app uses it.', act: 'Forget it', danger: true });
+                    const ok = await confirmDialog({ title: `Forget ${k.key}?`, words: k.tubs.length ? `${k.tubs.join(', ')} will keep the current value. Replace the key first if you want to update those apps.` : 'No app uses it.', act: 'Forget it', danger: true });
                     if (!ok) return;
                     try {
                       await api('DELETE', `/v1/keys/${encodeURIComponent(k.key)}`);
@@ -12360,29 +12353,16 @@ function keysCard(status) {
         { class: 'key-row wanted' },
         h('div', { class: 'key-main' }, h('span', { class: 'mono' }, w.key), w.about ? h('span', { class: 'muted' }, w.about) : null),
         h('div', { class: 'small muted' }, 'Needed by ', ...tubLinks(w.tubs)),
-        h('div', { class: 'env-actions' }, btn('plus', 'Give it', { class: 'btn btn-small', onclick: () => ((replacing = undefined), paint(w.key)) })),
+        h('div', { class: 'env-actions' }, btn('plus', 'Add key', { class: 'btn btn-small', onclick: () => openKey(w.key, w.about) })),
       ),
     );
-    /** @param {string} [fill] */
-    const paint = (fill) => {
-      const add = form({ done: () => void load() });
-      if (fill) {
-        const n = /** @type {HTMLInputElement} */ (add.querySelector('input'));
-        n.value = fill;
-        setTimeout(() => /** @type {HTMLInputElement} */ (add.querySelectorAll('input')[1]).focus());
-      }
-      box.replaceChildren(
-        ...[
-          h('p', { class: 'muted' }, 'Give a key once and every app whose tub.yaml ', h('code', {}, 'needs'), ' it gets it in its .env. Replacing a key replaces it in every app that has it. Values are never shown again, to you or to agents.'),
-          r.keys.length ? h('ul', { class: 'keys-list' }, ...rows()) : null,
-          wanted.length ? h('h3', { class: 'group-head' }, icon('alert', 17), 'Apps are waiting for these') : null,
-          wanted.length ? h('ul', { class: 'keys-list' }, ...wanted) : null,
-          h('h3', { class: 'group-head' }, icon('plus', 17), 'Keep a key'),
-          add,
-        ].filter((x) => x !== null),
-      );
-    };
-    paint();
+    box.replaceChildren(
+      identityCard(icon('key', 24), r.keys.length ? r.keys.length + (r.keys.length === 1 ? ' saved key' : ' saved keys') : 'No shared keys',
+        'Share a credential across apps that request it.',
+        btn('plus', 'Add key', { class: 'btn btn-small btn-primary key-add', onclick: () => openKey() })),
+      ...(wanted.length ? [h('h3', { class: 'group-head' }, icon('alert', 17), 'Requested by apps'), h('ul', { class: 'keys-list' }, ...wanted)] : []),
+      ...(wanted.length && r.keys.length ? [h('h3', { class: 'group-head' }, icon('key', 17), 'Saved keys')] : []),
+      ...(r.keys.length ? [h('ul', { class: 'keys-list' }, ...rows())] : []));
   };
   load().catch((err) => box.replaceChildren(errorBox(err)));
   return box;
@@ -12400,19 +12380,22 @@ function rulesCard() {
   };
   /** @param {Rules} r */
   const draw = (r) => {
+    /** @type {Record<string, string>} */
+    const marks = { online: 'globe', defaults: 'compass', names: 'tag', test: 'check', redo: 'refresh', data: 'shield', money: 'lock' };
     const checks = r.common.map((c) =>
       h(
         'label',
         { class: 'rule' },
+        icon(marks[c.id] ?? 'list', 19),
+        h('span', {}, c.text),
         h('input', {
-          type: 'checkbox',
+          type: 'checkbox', class: 'switch', role: 'switch',
           checked: r.on.includes(c.id),
           onchange: (/** @type {Event} */ e) => {
             const on = /** @type {HTMLInputElement} */ (e.target).checked ? [...r.on, c.id] : r.on.filter((x) => x !== c.id);
             save(on, r.own).catch(() => draw(r));
           },
         }),
-        h('span', {}, c.text),
       ),
     );
     const own = r.own.map((line, i) =>
@@ -12462,19 +12445,10 @@ const DESIGN_COLORS = [
   ['accentText', 'Text on buttons'],
   ['danger', 'Errors'],
 ];
-/** Where "set one up here" starts: plain and quiet, for the owner to make their own. @type {Design} */
-const DESIGN_START = {
-  mode: 'light',
-  colors: { background: '#ffffff', surface: '#f2f3f5', text: '#1d2026', muted: '#6a707c', accent: '#2c5fd4', accentText: '#ffffff', danger: '#c2352b' },
-  fonts: { heading: 'Archivo', body: 'Archivo' },
-  radius: 8,
-};
 const DESIGN_DARK = { background: '#14161a', surface: '#1e2127', text: '#e9ebef', muted: '#9298a3', accent: '#7ea2ff', accentText: '#0d1320', danger: '#ff6b5e' };
 
 /**
- * The owner's design system, optional and never part of onboarding: none set,
- * a way to have their agent set one up or to set it here. Once set, what it
- * looks like, with Edit and Remove.
+ * An agent creates the shared design. The owner can preview, edit or remove it.
  * @param {(text: string, tone?: string) => void} [status] the fold's status line
  */
 function designCard(status) {
@@ -12497,7 +12471,7 @@ function designCard(status) {
     'When I later say what I like or don\'t about how an app looks, change the design system to match and tell me what you changed.',
   ].join('\n');
   const none = () => [
-    h('p', { class: 'muted' }, 'Without one, each app gets a look that suits it. Have your agent ask you how your apps should look and set it up, or set it here.'),
+    h('p', { class: 'muted' }, 'Ask your agent to create a shared style for your apps.'),
     h(
       'div',
       { class: 'row' },
@@ -12512,7 +12486,6 @@ function designCard(status) {
           }
         },
       }),
-      btn('pencil', 'Set one up here', { class: 'btn btn-quiet', onclick: () => edit(undefined) }),
     ),
     h('details', { class: 'alt section' }, h('summary', {}, 'See what is copied'), h('pre', { class: 'logs agent-prompt', tabindex: '0' }, prompt)),
   ];
@@ -12558,10 +12531,10 @@ function designCard(status) {
     ),
   ].filter((x) => x !== null);
 
-  /** The editor, from what is set or from a plain start. @param {Design | undefined} cur */
+  /** Edit an existing design. @param {Design} cur */
   const edit = (cur) => {
     /** @type {Design} */
-    const d = structuredClone(cur ?? DESIGN_START);
+    const d = structuredClone(cur);
     if (!d.dark) d.dark = { ...DESIGN_DARK };
     const preview = h('div', {});
     const err = h('div', {});
@@ -12765,7 +12738,7 @@ function agentCard(o = {}) {
     ),
     h('details', { class: 'alt section' }, h('summary', {}, 'See what is copied'), pre),
     accessPanel(),
-    agentList(),
+    o.renew ? null : agentList(),
   );
 }
 

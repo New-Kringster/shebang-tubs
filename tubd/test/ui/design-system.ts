@@ -38,7 +38,8 @@ try {
     if (/^https?:/.test(request.url())) errors.push('External request ' + request.url());
   });
   const examples: Record<string, string> = {};
-  for (const screen of ['overview', 'overview-advanced', 'tub', 'tub-limits']) {
+  const screens = ['overview', 'overview-advanced', 'tub', 'tub-limits', 'settings-advanced', 'settings-alerts', 'settings-snapshots', 'settings-agents-setup'];
+  for (const screen of screens) {
     for (const device of ['desktop', 'mobile']) {
       const key = screen + '.' + device;
       const png = await inline('.shots/' + key + '.png', 'image/png');
@@ -106,7 +107,7 @@ try {
       if (name === 'layouts') {
         for (const device of ['mobile', 'desktop']) {
           await page.locator('[data-device="' + device + '"]').click();
-          for (const key of ['tub', 'tub-limits', 'overview-advanced', 'overview']) {
+          for (const key of [...screens].reverse()) {
             await page.locator('[data-screen="' + key + '"]').click();
             await page.locator('#sample').evaluate((img: HTMLImageElement) => img.decode());
             assert.equal(await page.locator('#sample').getAttribute('data-key'), key + '.' + device);
