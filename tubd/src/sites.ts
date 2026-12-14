@@ -146,7 +146,7 @@ export async function protectSiteFiles(dir: string): Promise<boolean> {
 export function siteService(): Record<string, unknown> {
   return {
     image: SITES_IMAGE,
-    command: ['serve', '/site', '--experimental', '-s', `http=*:${SITE_PORT}`, '--data-dir', `/site/${SITE_STATE}`, '--env-file', '/site/.env'],
+    command: ['serve', '/site', '--experimental', '-s', `http=*:${SITE_PORT}`, '--data-dir', `/site/${SITE_STATE}`, '--add-env', '/site/.env'],
     working_dir: '/site',
     volumes: ['./:/site'],
     read_only: true,

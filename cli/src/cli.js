@@ -6,7 +6,7 @@
 // which the agent never sees.
 
 import { spawn } from 'node:child_process';
-import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { openAsBlob, linkSync, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { hostname, userInfo, platform } from 'node:os';
 import path from 'node:path';
@@ -59,6 +59,9 @@ const OPTIONS = /** @type {const} */ ({
   name: { type: 'string' },
   connect: { type: 'string' },
   'passphrase-env': { type: 'string' },
+  'password-env': { type: 'string' },
+  user: { type: 'string' },
+  message: { type: 'string' },
   service: { type: 'string' },
   tail: { type: 'string' },
   limit: { type: 'string' },
@@ -82,6 +85,8 @@ const OPTIONS = /** @type {const} */ ({
   shots: { type: 'string' },
   open: { type: 'boolean' },
   'no-wait': { type: 'boolean' },
+  'no-cache': { type: 'boolean' },
+  'add-env': { type: 'string' },
   'revert-on-failure': { type: 'boolean' },
   reveal: { type: 'boolean' },
   apply: { type: 'boolean' },
@@ -255,6 +260,19 @@ function passphrase(flags) {
   if (typeof name !== 'string' || !name) throw usageError('--passphrase-env needs the name of an environment variable.');
   const value = process.env[name];
   if (!value) throw new CliError(`The environment variable ${name} (named by --passphrase-env) is not set or empty.`);
+  return value;
+}
+
+/** --no-cache: build every image from scratch, pulling newer base images. */
+const noCacheFlag = (flags) => (flags['no-cache'] ? { noCache: 'true' } : {});
+
+/** The password from the variable --password-env names; never from argv. */
+function passwordFlag(flags) {
+  const name = flags['password-env'];
+  if (name === undefined) return undefined;
+  if (typeof name !== 'string' || !name) throw usageError('--password-env needs the name of an environment variable.');
+  const value = process.env[name];
+  if (!value) throw new CliError(`The environment variable ${name} (named by --password-env) is not set or empty.`);
   return value;
 }
 
@@ -744,9 +762,15 @@ async function deploy(args, flags) {
   }
   const noAccount = await accountWarning(dir);
   if (noAccount) warn(`Warning: ${noAccount}`);
+  /** --add-env: values for keys the tub has no value for yet (a required key on a first deploy); never replaces one. */
+  let envFile;
+  if (flags['add-env'] !== undefined) {
+    if (typeof flags['add-env'] !== 'string' || !existsSync(flags['add-env'])) throw usageError(`--add-env ${flags['add-env']}: no such file.`);
+    envFile = readFileSync(flags['add-env']);
+  }
   let zip;
   try {
-    ({ zip } = await packTub(dir, { maxBytes: MAX_ZIP, warn }));
+    ({ zip } = await packTub(dir, { maxBytes: MAX_ZIP, warn, ...(envFile === undefined ? {} : { env: envFile }) }));
   } catch (err) {
     if (err instanceof ZipTooLarge) throw new CliError(`${args[0]} is too large to deploy: ${err.message} (the limit is 1 GB). Leave large files out with .tubignore.`);
     throw err;
@@ -757,13 +781,13 @@ async function deploy(args, flags) {
   if (flags['revert-on-failure']) {
     // tubd waits, and puts the version before back if this one fails.
     warn(`Deploying ${name}; if it fails once up, it goes back to the version before…`);
-    const res = await call(s, 'PUT', `${tub(name)}${query({ ...buildFlags(flags), onFailure: 'revert' })}`, { body: zip, headers });
+    const res = await call(s, 'PUT', `${tub(name)}${query({ ...buildFlags(flags), ...noCacheFlag(flags), onFailure: 'revert' })}`, { body: zip, headers });
     const result = /** @type {Record<string, any>} */ ((await bodyOf(res)).data ?? {});
     json(result);
     if (result.health?.state !== 'healthy') process.exitCode = 1;
     return;
   }
-  const res = await call(s, 'PUT', `${tub(name)}${query(buildFlags(flags))}`, { body: zip, headers });
+  const res = await call(s, 'PUT', `${tub(name)}${query({ ...buildFlags(flags), ...noCacheFlag(flags) })}`, { body: zip, headers });
   if (!flags.wait) return show(res);
   const result = /** @type {Record<string, unknown>} */ ((await bodyOf(res)).data ?? {});
   const health = await waitFor(s, /** @type {string} */ (result.name ?? name), flags);
@@ -831,16 +855,16 @@ async function start(args, flags) {
  * @param {string[]} args @param {Flags} flags
  */
 async function limits(args, flags) {
-  const use = 'limits <tub> [off | fair [--priority low|normal|high] | capped [--cpus n] [--memory 512M] [--memory-high s] [--memory-low s] [--pids n]]';
+  const use = 'limits <tub> [off | fair [--priority low|normal|high] | capped|container [--cpus n] [--memory 512M] [--memory-high s] [--memory-low s] [--pids n]]';
   need(args, 1, use);
   const s = session(flags);
   const mode = args[1];
   if (mode === undefined) return show(await call(s, 'GET', `${tub(args[0])}/limits`));
-  if (mode !== 'off' && mode !== 'fair' && mode !== 'capped') throw usageError(`Usage: ${NPX} ${use}`);
+  if (mode !== 'off' && mode !== 'fair' && mode !== 'capped' && mode !== 'container') throw usageError(`Usage: ${NPX} ${use}`);
   const str = (/** @type {string} */ k) => (typeof flags[k] === 'string' ? /** @type {string} */ (flags[k]) : undefined);
   const caps = { cpus: str('cpus') === undefined ? undefined : Number(str('cpus')), memory: str('memory'), memoryHigh: str('memory-high'), memoryLow: str('memory-low'), pids: str('pids') === undefined ? undefined : Number(str('pids')) };
-  if (mode === 'capped' && Object.values(caps).every((v) => v === undefined)) throw usageError('capped needs at least one of --cpus, --memory, --memory-high, --pids.');
-  const body = mode === 'fair' ? { mode, ...(str('priority') ? { priority: str('priority') } : {}) } : mode === 'capped' ? { mode, ...Object.fromEntries(Object.entries(caps).filter(([, v]) => v !== undefined)) } : { mode };
+  if ((mode === 'capped' || mode === 'container') && Object.values(caps).every((v) => v === undefined)) throw usageError('Provide a CPU, memory or process limit.');
+  const body = mode === 'fair' ? { mode, ...(str('priority') ? { priority: str('priority') } : {}) } : mode === 'capped' || mode === 'container' ? { mode, ...Object.fromEntries(Object.entries(caps).filter(([, v]) => v !== undefined)) } : { mode };
   await show(await call(s, 'PUT', `${tub(args[0])}/limits`, { json: body }));
 }
 
@@ -1244,9 +1268,39 @@ const COMMANDS = {
   list: { usage: 'list', summary: 'Every tub and the state of its services.', run: simple(() => ['GET', '/v1/tubs']) },
   get: { usage: 'get <tub>', summary: 'One tub.', run: simple(needing(1, 'get <tub>', (a) => ['GET', tub(a[0])])) },
   deploy: {
-    usage: 'deploy <dir> [--name n] [--passphrase-env VAR] [--wait [--timeout s]] [--revert-on-failure]',
-    summary: 'Zip a tub folder and deploy it (name from tub.yaml). --wait: return once it is up or has failed (exit 1, with the reason and its last lines).',
+    usage: 'deploy <dir> [--name n] [--passphrase-env VAR] [--wait [--timeout s]] [--revert-on-failure] [--no-cache] [--add-env f]',
+    summary: "Zip a tub folder and deploy it (name from tub.yaml); its .env stays here. --wait: return once it is up or has failed (exit 1, with the reason and its last lines). --no-cache: build from scratch. --add-env: values for keys the tub has none for yet, never replacing one.",
     run: deploy,
+  },
+  redeploy: {
+    usage: 'redeploy <tub> [--no-cache] [--wait] [--revert-on-failure]',
+    summary: "Deploy the tub's current version again: newer images for services that are pulled, a rebuild for those that are built (--no-cache: from scratch).",
+    run: simple(needing(1, 'redeploy <tub> [--no-cache] [--wait] [--revert-on-failure]', (a, f) => ['POST', `${tub(a[0])}/redeploy`, {
+      ...(f['no-cache'] ? { noCache: true } : {}),
+      ...(f.wait ? { wait: true } : {}),
+      ...(f['revert-on-failure'] ? { onFailure: 'revert' } : {}),
+    }])),
+  },
+  hook: {
+    usage: 'hook <tub> [off]',
+    summary: 'Make a deploy hook for CI (a URL and a token, shown once; again replaces it), or stop it. CI POSTs to the URL with Authorization: Bearer <token>.',
+    run: simple(needing(1, 'hook <tub> [off]', (a) => {
+      if (a[1] === 'off') return ['DELETE', `${tub(a[0])}/hook`];
+      if (a[1] !== undefined) throw usageError(`hook ${a[0]}: the only word after the tub is off`);
+      return ['POST', `${tub(a[0])}/hook`];
+    })),
+  },
+  registry: {
+    usage: 'registry [<host> --user name --password-env VAR | <host> off]',
+    summary: 'Private registry logins for pulling images (ghcr.io, registry.gitlab.com, docker.io): list them, add one (checked with the registry first), or forget one.',
+    run: simple((a, f) => {
+      if (!a[0]) return ['GET', '/v1/registries'];
+      if (a[1] === 'off') return ['DELETE', `/v1/registries/${encodeURIComponent(a[0])}`];
+      if (a[1] !== undefined) throw usageError(`registry ${a[0]}: the only word after the host is off`);
+      const password = passwordFlag(f);
+      if (!f.user || !password) throw usageError('registry <host> --user name --password-env VAR: the password or token comes from that environment variable, never the command line.');
+      return ['PUT', '/v1/registries', { host: a[0], username: f.user, password }];
+    }),
   },
   new: {
     usage: 'new [<starter> <folder> [--name n]]',
@@ -1270,11 +1324,11 @@ const COMMANDS = {
   resume: { usage: 'resume <tub>', summary: 'Let a paused tub carry on where it was.', run: simple(needing(1, 'resume <tub>', (a) => ['POST', `${tub(a[0])}/power/resume`])) },
   stats: { usage: 'stats [tub]', summary: 'CPU, memory and disk: the machine and every tub (or one), and what Docker keeps on disk.', run: simple((a) => ['GET', a[0] ? `${tub(a[0])}/stats` : '/v1/stats']) },
   limits: {
-    usage: 'limits <tub> [off | fair [--priority p] | capped [--cpus n] [--memory s] [--memory-high s] [--memory-low s] [--pids n]]',
-    summary: "A tub's limits and usage, or set them while it runs. Off: none. Fair: a share of CPU and disk under contention, no caps. Capped: a fixed box.",
+    usage: 'limits <tub> [off | fair [--priority p] | capped|container [--cpus n] [--memory s] [--memory-high s] [--memory-low s] [--pids n]]',
+    summary: "A tub's limits and usage, or set them while it runs. Off: none. Fair: a share of CPU and disk under contention, no caps. Capped: one limit per tub. Container: a separate limit per service, without systemd.",
     run: limits,
   },
-  disk: { usage: 'disk <tub> [on | off] [--max 500G]', summary: "A tub's disk: what it holds and takes. on: a disk of its own (its data copied, the tub stopped meanwhile); off: a plain folder; --max: raise a sparse disk's maximum while it runs.", run: disk },
+  disk: { usage: 'disk <tub> [on | off] [--max 500G]', summary: "A tub's disk: what it holds and takes. on: a disk of its own (its data copied, the tub stopped meanwhile); off: a plain folder; --max: grow a sparse disk or set a btrfs quota.", run: disk },
   images: { usage: 'images [prune]', summary: 'Old images tubd can clean up (old builds, builds for deleted tubs); prune removes them.', run: images },
   delete: {
     usage: 'delete <tub> --confirm <tub>',
@@ -1293,6 +1347,47 @@ const COMMANDS = {
     run: simple(needing(1, 'history <tub>', (a, f) => ['GET', `${tub(a[0])}/history${query({ limit: /** @type {string} */ (f.limit) })}`])),
   },
   revert: { usage: 'revert <tub> <version>', summary: 'Put an earlier code version back (data stays; a snapshot is taken first).', run: simple(needing(2, 'revert <tub> <version>', (a) => ['POST', `${tub(a[0])}/revert`, { version: a[1] }])) },
+  'terminal-limits': { usage: 'terminal-limits [concurrent idleMinutes]', summary: 'Show or set WebSocket limits. Zero disables a limit.', run: simple((a) => {
+    if (!a.length) return ['GET', '/v1/terminal/limits'];
+    if (a.length !== 2 || a.some(v => !/^\d+$/.test(v))) throw usageError('Expected concurrent and idleMinutes');
+    return ['PUT', '/v1/terminal/limits', { concurrent: Number(a[0]), idleMinutes: Number(a[1]) }];
+  }) },
+  channel: { usage: 'channel <add|test|remove> <JSON file|id>', summary: 'Add a channel from a private JSON file, test delivery or remove a channel.', run: simple(needing(2, 'channel <add|test|remove> <file|id>', (a) => {
+    const p = '/v1/alerts/channels';
+    if (a[0] === 'add') return ['POST', p, JSON.parse(readFileSync(a[1], 'utf8'))];
+    if (a[0] === 'test') return ['POST', p + '/' + encodeURIComponent(a[1]) + '/test'];
+    if (a[0] === 'remove') return ['DELETE', p + '/' + encodeURIComponent(a[1])];
+    throw usageError('Expected add, test or remove');
+  })) },
+  scan: { usage: 'scan <tub> [run|nightly|off]', summary: 'Show the latest Trivy report, scan now or change nightly scanning.', run: simple(needing(1, 'scan <tub> [run|nightly|off]', (a) => {
+    const p = tub(a[0]) + '/scan';
+    if (!a[1]) return ['GET', p];
+    if (a[1] === 'run') return ['POST', p];
+    if (a[1] === 'nightly' || a[1] === 'off') return ['PUT', p, { nightly: a[1] === 'nightly' }];
+    throw usageError('Expected run, nightly or off');
+  })) },
+  database: {
+    usage: 'database <tub> <service> <postgres|mysql|mariadb|mongo> <export|restore> <file> [--confirm tub]',
+    summary: 'Save a native dump or restore trusted data over matching objects. Back up before restoring.',
+    async run(args, flags) {
+      need(args, 5, 'database <tub> <service> <engine> <export|restore> <file>');
+      const [name, service, engine, op, file] = args;
+      const url = tub(name) + '/database/' + encodeURIComponent(service) + '/' + encodeURIComponent(engine);
+      const s = session(flags);
+      if (op === 'restore' && flags.confirm === name) return show(await call(s, 'POST', url + '?confirm=' + encodeURIComponent(name), { body: await openAsBlob(file) }));
+      if (op !== 'export') throw usageError('Use export or restore --confirm ' + name);
+      const res = await call(s, 'GET', url);
+      const tmp = file + '.' + crypto.randomUUID() + '.part';
+      try {
+        await pipeline(Readable.fromWeb(/** @type {any} */ (res.body)), createWriteStream(tmp, { mode: 0o600, flags: 'wx' }));
+        linkSync(tmp, file); // Never replace an existing backup.
+      } finally { rmSync(tmp, { force: true }); }
+    },
+  },
+  retention: { usage: 'retention <tub> <days|default>', summary: 'Expire older snapshots after whole days. Zero disables expiry. Always keeps the newest.', run: simple(needing(2, 'retention <tub> <days|default>', (a) => {
+    if (a[1] !== 'default' && !/^\d+$/.test(a[1])) throw usageError('Expected whole days or default');
+    return ['PUT', tub(a[0]) + '/snapshots/limits', { maxAgeDays: a[1] === 'default' ? null : Number(a[1]) }];
+  })) },
   snapshots: { usage: 'snapshots <tub>', summary: "The tub's data snapshots.", run: simple(needing(1, 'snapshots <tub>', (a) => ['GET', `${tub(a[0])}/snapshots`])) },
   snapshot: {
     usage: 'snapshot <tub> [--note text]',
@@ -1304,6 +1399,42 @@ const COMMANDS = {
     summary: "Put a snapshot's data back (--code: and the code it ran).",
     run: simple(needing(2, 'restore <tub> <id> [--code]', (a, f) => ['POST', `${tub(a[0])}/snapshots/${encodeURIComponent(a[1])}/restore`, { code: f.code === true }])),
   },
+  fleet: {
+    usage: 'fleet [pair | add <url> --password-env VAR | leave | remove <id> --confirm <id> | <id> <tub> <operation> [file]]',
+    summary: 'Manage workers from the controller. Operations include get, stats, logs, start, stop, pause, resume, deploy, redeploy, snapshot, scan, mesh, mesh-on and mesh-off.',
+    async run(args, flags) {
+      const s = session(flags);
+      const [id, name, op, file] = args;
+      const p = '/v1/fleet';
+      if (!id) return show(await call(s, 'GET', p));
+      if (id === 'pair') return show(await call(s, 'POST', p + '/pair'));
+      if (id === 'leave') return show(await call(s, 'DELETE', p + '/controller'));
+      if (id === 'add' && name && passwordFlag(flags)) return show(await call(s, 'POST', p + '/workers', { json: { url: name, code: passwordFlag(flags) } }));
+      if (id === 'remove' && name && flags.confirm === name) return show(await call(s, 'DELETE', p + '/workers/' + encodeURIComponent(name) + query({ confirm: name, forget: op === 'forget' ? '1' : undefined })));
+      if (!op || !name || ['add', 'remove'].includes(id)) throw usageError('See tubs help fleet for pairing, removal and worker operations');
+      const url = p + '/workers/' + encodeURIComponent(id) + '/tubs/' + encodeURIComponent(name);
+      if (op === 'deploy') {
+        if (!file) throw usageError('fleet <id> <tub> deploy <zip or compose file>');
+        return show(await call(s, 'PUT', url, { body: await openAsBlob(file) }));
+      }
+      return show(await call(s, 'POST', url, { json: { operation: op } }));
+    },
+  },
+  owners: { usage: 'owners [add <name> --password-env VAR | remove <name> --confirm <name>]', summary: 'List or manage equal owners with full access.', run: simple((a, f) => {
+    if (!a.length) return ['GET', '/v1/owners'];
+    const username = a[1];
+    if (a[0] === 'add' && username && passwordFlag(f)) return ['POST', '/v1/owners', { username, password: passwordFlag(f) }];
+    if (a[0] === 'remove' && username && f.confirm === username) return ['DELETE', '/v1/owners/' + encodeURIComponent(username) + query({ confirm: username })];
+    throw usageError('owners add <name> --password-env VAR | owners remove <name> --confirm <name>');
+  }) },
+  mesh: { usage: 'mesh <tub> [on|off]', summary: 'Show, request or disable a mesh sidecar for one tub.', run: simple(needing(1, 'mesh <tub> [on|off]', (a) => {
+    const p = tub(a[0]) + '/mesh';
+    if (!a[1]) return ['GET', p];
+    if (!['on', 'off'].includes(a[1])) throw usageError('Expected on or off');
+    return ['PUT', p, { on: a[1] === 'on' }];
+  })) },
+  address: { usage: 'address <tub> <label> <domain>', summary: 'Add a second address. Use @ for the domain itself.', run: simple(needing(3, 'address <tub> <label> <domain>', (a) => ['POST', tub(a[0]) + '/addresses', { label: a[1], domain: a[2] }])) },
+  redirect: { usage: 'redirect <tub> <domain> <apex|www|off>', summary: 'Choose the destination for a pair of @ and www addresses.', run: simple(needing(3, 'redirect <tub> <domain> <apex|www|off>', (a) => ['PUT', tub(a[0]) + '/redirect', { domain: a[1], target: a[2] }])) },
   domain: {
     usage: 'domain <tub> [label] [--domain d]',
     summary: 'Give the tub a public address, https://<label>.<domain>.',
@@ -1318,6 +1449,25 @@ const COMMANDS = {
     usage: 'browse <tub> [/path ...] [--signed-in [--fresh] [--start /path]] [--pages n] [--shots dir]',
     summary: "Open the tub's pages in a headless browser on the instance, at 390 and 1280 px, and list what to fix: console errors, failed requests, sideways scrolling, small tap targets, low contrast, missing labels. Exits 1 when there is something to fix.",
     run: browse,
+  },
+  password: {
+    usage: 'password <tub> [off] [--user name] [--password-env VAR]',
+    summary: "Put a password in front of the tub's public addresses (one is made and shown once unless --password-env names a variable holding it), or take it off.",
+    run: simple(needing(1, 'password <tub> [off] [--user name] [--password-env VAR]', (a, f) => {
+      if (a[1] === 'off') return ['DELETE', `${tub(a[0])}/gate`];
+      if (a[1] !== undefined) throw usageError(`password ${a[0]}: the only word after the tub is off`);
+      const password = passwordFlag(f);
+      return ['PUT', `${tub(a[0])}/gate`, { ...(f.user ? { user: f.user } : {}), ...(password ? { password } : {}) }];
+    })),
+  },
+  maintenance: {
+    usage: 'maintenance <tub> on|off [--message text]',
+    summary: "Show a 'down for maintenance' page on the tub's public addresses instead of the tub, or stop.",
+    run: simple(needing(2, 'maintenance <tub> on|off [--message text]', (a, f) => {
+      if (a[1] === 'off') return ['DELETE', `${tub(a[0])}/maintenance`];
+      if (a[1] !== 'on') throw usageError('maintenance <tub> on|off [--message text]');
+      return ['POST', `${tub(a[0])}/maintenance`, f.message ? { message: f.message } : {}];
+    })),
   },
   undomain: { usage: 'undomain <tub>', summary: "Take the tub's public addresses down.", run: simple(needing(1, 'undomain <tub>', (a) => ['DELETE', `${tub(a[0])}/domain`])) },
   files: { usage: 'files <tub> [path]', summary: 'List one folder of the tub.', run: simple(needing(1, 'files <tub> [path]', (a) => ['GET', `${tub(a[0])}/files${query({ path: a[1] })}`])) },

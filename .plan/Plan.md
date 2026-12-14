@@ -6,7 +6,9 @@ for your agent to build self-hosted apps. The benchmark: how well it lets an
 agent one-shot a project from prompt to publicly available and usable without
 being blocked, compared against Coolify. The mesh lets several tubs instances
 be used together; a project spread across instances can share a volume, as
-painless for the user and the agent as possible.
+painless for the user and the agent as possible. (Shared volumes were built
+and then removed on 2026-12-13: an agent arranges a project's files itself
+over the mesh. See F below.)
 
 Decided the same day:
 
@@ -19,10 +21,6 @@ Decided the same day:
   (connect an agent, a domain, sign-in). Today's screens stay reachable behind
   one "Advanced" link. The parity rule stays: the dashboard does nothing an
   agent can't.
-- **Shared volumes: the agent chooses**, per volume, flexibility first. Modes:
-  `home` (files live on one instance, the others mount them over the mesh),
-  `sync` (a copy on each, synced, works offline, not for databases), and later
-  `replicated`. Default when unsaid: `home`.
 - **A project across instances is several tubs**, each still a plain folder,
   joined by a project name in tub.yaml. The dashboard shows them together as
   one project; opening it shows which part runs on which machine, linked
@@ -520,6 +518,66 @@ Done when M6 holds on testtub, `mesh/`'s tests pass in both repos, and the
 lab test (an outside machine joining a tubd head) passes from a clean
 checkout.
 
+## The Coolify-parity backlog, run (Braven, 2026-12-13: "Do 3")
+
+Phases 3, 4 and 5 below, written at 0.37 and still unbuilt at 0.53 (checked
+in the code: shared values shipped as shared keys; snapshots keep by count
+and size, not age; alerts go to a webhook or ntfy only).
+
+**Done, checkably.** Every item is an action in the registry (so the API,
+CLI and MCP get it, and the parity test holds), has unit tests, and has a
+live check on testtub recorded here with its result. `npm test`, both
+typechecks, the CLI tests and the screenshot run are clean at each PR. A
+verdict per item is VERIFIED, NOT VERIFIED or INCONCLUSIVE.
+
+**Units and order** (riskiest first; one branch and PR per group, testtub
+upgraded per PR after a backup; decision trail in
+`.plan/decisions-coolify-parity.tsv`):
+
+1. **Front door** (touches every public route): a password in front of a
+   tub, maintenance mode, www and apex redirects. All three live in tubd's
+   edge Caddy, which today runs only with traffic analytics; a route with
+   any of them goes through Caddy even when analytics is off.
+2. **Deploys:** build without cache; required env keys in tub.yaml (deploy
+   refuses, naming the missing ones); a deploy webhook per tub for CI;
+   private registry logins used for pulls and builds.
+3. **Data and limits:** database export and restore for Postgres, MySQL or
+   MariaDB and Mongo services; snapshots kept by age; per-container limits
+   when there are no systemd slices; a size cap on btrfs disks (qgroups).
+4. **Alerts and terminal:** Discord, Telegram, Pushover and email channels;
+   terminal session caps (concurrent and idle).
+**Results.**
+
+- 1, front door: tubd 0.54.0, CLI 0.43.0 (a936330). On testtub with a
+  throwaway tub at gatecheck.bravenchiam.com, VERIFIED: 401 without or
+  with a wrong password and 200 with it; the maintenance page is a 503
+  with the message and Retry-After, while the LAN port still answers;
+  with analytics off Caddy starts for the password and goes with it; no
+  plaintext password in state.json or the activity log. Fail-closed
+  (Caddy down drops the address) is unit-tested only. www and apex
+  redirects moved to their own unit: tubs has no apex addresses yet, so
+  they need apex support first.
+- 2, deploys: tubd 0.55.3, CLI 0.44.0 (8399c64..8c21463). On testtub,
+  VERIFIED: a required key refuses a first deploy naming it, with no tub
+  or image made, and `deploy --add-env` fills it; a redeploy keeps the
+  build cache and `--no-cache` rebuilds (the page's build-time bytes
+  changed); the deploy hook answers 401 for no, wrong or another tub's
+  token, 202 at once and 200 with `?wait=1`, also through the public
+  dashboard address; a private image on a password-protected registry
+  fails to pull without a login, a wrong password is refused and nothing
+  kept, the right one is kept at mode 600 and the deploy then pulls; the
+  login survives tubd's container being made again (a redeploy pulled the
+  private image). No token or password in state.json, the activity log or
+  any output. Two bugs found live and fixed: redeploy pulled tubd's own
+  mesh sidecar image (0.55.2), and a deploy dropped the tub's password,
+  maintenance page and hook, which had been true since 0.54.0 (0.55.3; a
+  test now checks every record field is carried). No dashboard controls
+  yet for redeploy, the hook or registries: agents and the CLI have them.
+
+5. **Checkpoint with Braven** before phase 4: team members change who can
+   sign in (a one-way door for the auth model), and multiple servers needs
+   its shape chosen. Trivy scanning can go ahead without it.
+
 ### 3. Coolify's features, workflow (0.41)
 
 Build without cache; required env keys; shared values across tubs; database
@@ -543,3 +601,53 @@ One dashboard for tubd instances on several machines over the mesh.
 Unit tests with fakes for clocks and Docker; a Docker test for anything that
 touches Docker; screenshots for anything visible; the parity test for every
 new action. Decisions: `.plan/decisions-agent-parity.tsv` (one row each).
+
+### Backend checks, 2026-12-14
+
+Unit 3, tubd 0.56.0 and CLI 0.45.0. VERIFIED locally with Docker:
+database-docker.ts restored a deleted row or document on Postgres 17,
+MySQL 8.4, MariaDB 11 and Mongo 7. limits-docker.ts checked pids on both
+containers. disk-docker.ts set a 64 MiB qgroup and restored a snapshot.
+The age test retains the newest backup. NOT VERIFIED on testtub.
+
+Unit 4, tubd 0.57.0 and CLI 0.46.0. VERIFIED locally with mocked
+delivery for Discord, Telegram, Pushover and Resend. Verified terminal
+concurrency over a WebSocket and input-only expiry with a fake clock.
+External delivery and testtub NOT VERIFIED.
+
+Image scanning, tubd 0.58.0 and CLI 0.47.0. VERIFIED locally with
+scan-docker.ts on a disposable Alpine container. Per-tub nightly scans
+are opt-in, after 02:00 UTC. A scheduled overnight run is NOT VERIFIED.
+
+Redirects, tubd 0.59.0 and CLI 0.48.0. VERIFIED with real Docker and
+Caddy using simulated Cloudflare. Both 308 directions kept /a?b=2. Unit
+checks keep existing apex TXT records and reject conflicting A records.
+Live DNS is NOT VERIFIED. See docs/backend-integration.md for the UI.
+
+Follow-up checks on the complete backend stack. 397 tubd tests and 53
+CLI tests pass. Both TypeScript projects pass. The real database fixture
+also checks authenticated MongoDB with an apostrophe in its password.
+After restoring the btrfs snapshot, a 72 MiB write to the 64 MiB disk
+failed with quota exceeded. The CLI rejects an existing export destination.
+The scheduler test advances a clock across two days and checks that even
+a failed attempt counts for that day.
+
+### Mesh opt-in, equal owners and central worker management (2026-12-14)
+
+Braven chose equal owners and one controller with workers. New tubs stay
+off the mesh unless explicitly selected. Legacy membership had no record
+of why a tub joined, so an upgrade keeps active memberships.
+
+Verified locally with auth, mobile, API and CLI tests. Legacy numeric
+session expiries migrate. Another owner can administer the team. Removing
+one revokes their sessions and phone access and preserves other owners.
+The last owner cannot be removed. The authentication Docker suite passed.
+
+The controller test runs two HTTP handlers on separate state directories
+with the worker mesh address mapped to loopback. Verified pairing, Docker
+deployment to the worker, inventory, no mesh sidecar even with the instance
+switch enabled, stop, start and detachment without deleting workloads.
+Unit tests cover pairing expiry, incorrect credentials, restarts, remote
+revocation and one offline worker alongside an online one. Live cross-host
+reachability and the dashboard are not verified. No live accounts or
+testtub state changed. See docs/backend-integration.md.

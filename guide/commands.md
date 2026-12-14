@@ -63,6 +63,23 @@ The command line tool is all you need, wherever you run:
   `--revert-on-failure` waits too, and if the new version fails once up it
   puts the version before back (data stays as it is) and says so; the
   answer's `reverted` names the version it left. Choose per deploy.
+  `--no-cache` builds every image from scratch and pulls newer base images.
+  `--add-env <file>` sends that file's values for keys the tub has none for
+  yet (a required key on a first deploy); it never replaces a value.
+- `redeploy <tub> [--no-cache] [--wait]` deploys the current version again:
+  newer images for the services that pull one (a new `:latest`), a rebuild
+  for those that are built. Use it when an image changed under the same tag
+  or a build cache went stale; a new version is recorded and data stays.
+- `hook <tub>` makes a deploy hook for CI: a URL and a token, shown once
+  (again replaces it; `hook <tub> off` stops it). CI runs `curl -X POST -H
+  "Authorization: Bearer $TOKEN" <url>` (add `?wait=1` to answer when it is
+  up). A tub that follows GitHub deploys its branch's newest commit; any
+  other redeploys. Keep the token in CI's secrets, never in the repository.
+- Images from a private registry need a login first: `registry ghcr.io
+  --user <name> --password-env VAR` (a token with read access to packages,
+  from that variable; tubd checks it with the registry). `registry` lists
+  them, `registry <host> off` forgets one. Asking for it is the owner's
+  call: it is a settings action.
 - A plain Docker Compose project deploys as it is: without a tub.yaml tubd
   writes one, taking the services that publish a web port as the public
   ones. Write tub.yaml yourself when you can: it is how you name the web
@@ -85,6 +102,15 @@ The command line tool is all you need, wherever you run:
 - `pause <tub>` freezes every process with its memory and `resume <tub>`
   carries on at once. That is not `api POST /v1/tubs/<tub>/pause`, which only
   takes the tub off the web and leaves it running.
+- `password <tub>` puts a password in front of every public address (HTTP
+  basic auth, user `guest` unless `--user`); one is made and shown once,
+  or `--password-env VAR` names a variable holding yours. `password <tub>
+  off` takes it off. Use it for a preview someone shouldn't stumble on;
+  real sign-in belongs in the app.
+- `maintenance <tub> on [--message text]` shows a "down for maintenance"
+  page (HTTP 503) on the public addresses while you work on the tub;
+  `maintenance <tub> off` brings it back. The tub keeps running and its LAN
+  port still reaches it, so you can check it before opening up again.
 
 ## Check it
 

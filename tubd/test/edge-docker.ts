@@ -66,6 +66,20 @@ try {
   assert.equal(cf.s.records.filter((r) => r.comment === 'shebang-tub:notes').length, 1);
   assert.match(await fetchOnEdge('http://tub-notes-rest-1:3000/'), /^failed/, 'only the public service is on the edge network');
 
+  step('apex and www redirects keep path and query in both directions');
+  await store.addAddress('notes', '@', undefined, 'example.com');
+  await assert.rejects(store.setRedirect('notes', 'example.com', 'www'), /add both/);
+  await store.addAddress('notes', 'www', undefined, 'example.com');
+  for (const target of ['www', 'apex'] as const) {
+    const { redirect } = await store.setRedirect('notes', 'example.com', target);
+    const upstream = cf.s.ingress.get(tunnelId)!.find(r => r.hostname === redirect!.from)!.service;
+    const result = await docker('run', '--rm', '--network', edge.network, 'curlimages/curl:8.11.1', '--retry', '3', '--retry-connrefused', '-sS', '-o', '/dev/null', '-w', '%{http_code} %{redirect_url}', '-H', 'Host: ' + redirect!.from, upstream + '/a?b=2');
+    assert.equal(result.trim(), '308 https://' + redirect!.to + '/a?b=2');
+  }
+  await store.setRedirect('notes', 'example.com', 'off');
+  await store.removeAddress('notes', 'www.example.com');
+  await store.removeAddress('notes', 'example.com');
+
   step('moving the address deletes the old record');
   await store.setDomain('notes', 'my-notes');
   assert.deepEqual(cf.s.records.filter((r) => r.comment === 'shebang-tub:notes').map((r) => r.name), ['my-notes.example.com']);
@@ -222,7 +236,7 @@ try {
   await store.remove('duo').catch(() => undefined);
   await docker('rm', '-f', edge.network.replace('-edge', '-tunnel')).catch(() => undefined);
   await docker('network', 'rm', edge.network).catch(() => undefined);
-  // Database files belong to the containers' users; delete them from a container.
-  await docker('run', '--rm', '-v', `${root}:/x`, 'alpine:3', 'rm', '-rf', '/x/tubs').catch(() => undefined);
+  // Docker creates Caddy state and database files under this private fixture as other users.
+  await docker('run', '--rm', '--network=none', '-v', `${root}:/fixture`, 'alpine:3', 'chown', '-Rh', String(process.getuid!()), '/fixture');
   await rm(root, { recursive: true, force: true });
 }

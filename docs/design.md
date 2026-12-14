@@ -588,6 +588,71 @@ until it is resumed. Pause and resume touch nothing but the tunnel's routes:
 no container restarts. Removing an address, making the tub private or
 turning the tunnel off forgets the pause with it.
 
+### A password or a maintenance page in front (0.54)
+
+Coolify-parity, phase 3 (Braven, 2026-12-13). `tub.gate.set` puts HTTP
+basic auth in front of every public address of a tub; `tub.maintenance.on`
+shows a 503 page with an optional message instead of the tub. Both are
+rules on the tub's routes, applied by tubd's own Caddy (the one traffic
+analytics and direct addresses use): with analytics off, Caddy now runs
+for just the addresses that have rules, and the others still go to their
+tubs straight. Maintenance wins over the password while both are set.
+
+- **Fail closed.** While Caddy can't start, an address with rules is left
+  out of the tunnel's routes (Cloudflare answers 404) rather than sent to
+  the tub without them.
+- **Only the hash is kept**: bcrypt from `caddy hash-password` in Caddy's
+  image, the password on stdin, never on a command line. A password tubd
+  makes is returned once. The tub's info shows the user, never the hash.
+- **Not on the owner's own proxy.** tubd only hands routes to Nginx Proxy
+  Manager, Traefik or the owner's Caddy, so it refuses rules for an address
+  one of them serves (and an address there for a tub with rules), naming
+  it. Direct addresses go through tubd's Caddy and get the rules.
+- The LAN port stays open: it is how the owner and agents check the tub
+  during maintenance.
+
+Rejected: a sign-in page of tubd's own (tubd in every request's path, and
+more to keep secure than basic auth over HTTPS); a maintenance switch that
+stops the tub (the point is to work on it while visitors see the page).
+
+### Redeploys, deploy hooks, registry logins and required keys (0.55)
+
+Coolify-parity, phase 3. Four small pieces of the deploy workflow.
+
+- **Redeploy** (`tub.redeploy`) deploys the version in the tub's history
+  again through the same path as a revert, but pulls images
+  (`compose pull` for the services of the tub's own compose.yaml that
+  name an image and have no build: tubd's sidecars, like the mesh, are
+  built here and no registry has them) and keeps no prebuilt image, so a
+  service on `:latest` gets the new one and built services build again.
+  `noCache` (also on `tub.deploy`) adds `build --no-cache --pull`.
+- **Deploy hook** (`tub.hook.create`): `POST /v1/hooks/deploy/<tub>` with a
+  token in `Authorization: Bearer` (or `?token=`, for CI that can't set a
+  header). One per tub; tubd keeps its sha256 and compares in constant
+  time; a new one replaces the old. A tub that follows GitHub checks the
+  branch (as a push would); any other redeploys. It answers 202 at once,
+  or with `?wait=1` when the deploy has settled. The route sits before
+  sign-in and CSRF, like GitHub's webhook, and is allowed through a
+  private dashboard's public address: the token is the check. A wrong
+  token, an old one and a tub without a hook all answer the same 401.
+- **Registry logins** (`registries.set`, settings group, sensitive):
+  checked with `docker login --password-stdin`, kept in
+  `.tubd/registries.json` (mode 600) and written into the Docker config
+  of tubd's container at every start, since that file is not in the state
+  folder. Reads show host and user only.
+- **Required keys**: `needs: [{key, required: true}]` in tub.yaml. After
+  shared keys fill the .env and before any sign-in client is made or
+  anything built, a required key with no value refuses the deploy with a
+  422 that names it and says how to give it: for a tub that exists, `env`;
+  for a new one, `deploy --add-env <file>` (the CLI never sends the
+  folder's .env, and an uploaded .env only adds keys the tub lacks) or a
+  shared key.
+
+Rejected: a hook secret signed like GitHub's (CI tools differ in what they
+can sign; a bearer token over HTTPS works from all of them); keeping
+registry passwords only in Docker's config (lost when tubd's container is
+made again).
+
 ### External routes
 
 A service can be reached from outside by something tubd does not run: a

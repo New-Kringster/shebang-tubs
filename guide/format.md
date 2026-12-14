@@ -17,7 +17,7 @@ color: '#3b82f6'
 auth: shebang                         # sign-in for the app's users; see the accounts topic
 account: /settings/account            # the app's account page; required with auth: shebang
 shebang: [mqtt, turn, email]          # Shebang services; see the services topic
-needs: [SMTP_HOST, {key: API_KEY, about: from the provider's settings}]  # .env keys the owner must fill; shared keys of these names fill them (keys)
+needs: [SMTP_HOST, {key: API_KEY, about: from the provider's settings, required: true}]  # .env keys the owner must fill; shared keys of these names fill them (keys); required: no deploy without it
 tasks: [{name: digest, service: app, command: "php artisan digest", schedule: "0 8 * * *"}]  # scheduled commands
 tags: [media]                         # filing on the owner's tubs page
 group: Media
@@ -29,7 +29,11 @@ pages: [...]
 - `needs` lists the .env keys the app can't run without and init can't
   make (an outside API key, a mail server). A deploy with one empty warns,
   and the dashboard's environment editor asks for it. Set them with `env
-  <tub> KEY=value --apply`.
+  <tub> KEY=value --apply`. `{key: API_KEY, required: true}` makes it a
+  must: a deploy with it empty is refused, naming the key, before anything
+  is built or changed. Deploys never carry the folder's .env, so give a new
+  tub its value with `deploy <dir> --add-env <file>` (keys the tub has no
+  value for yet; it never replaces one) or as a shared key (`keys`).
 - `tasks` run a command in a running service on a schedule: five-field
   cron (`*/15 * * * *`, `0 3 * * mon`) or `@hourly`, `@daily`, `@weekly`,
   `@monthly`, in the instance's time zone. `command` is a shell line, or a

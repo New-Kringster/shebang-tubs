@@ -314,7 +314,7 @@ export async function runSite(dir, opts = {}) {
       }
     }
     await mkdir(path.join(dir, 'data', 'workerd'), { recursive: true });
-    args = ['serve', dir, '--experimental', '--watch', '-s', `http=${host}:${port}`, '--data-dir', path.join(dir, 'data', 'workerd'), ...(existsSync(path.join(dir, '.env')) ? ['--env-file', path.join(dir, '.env')] : [])];
+    args = ['serve', dir, '--experimental', '--watch', '-s', `http=${host}:${port}`, '--data-dir', path.join(dir, 'data', 'workerd'), ...(existsSync(path.join(dir, '.env')) ? ['--add-env', path.join(dir, '.env')] : [])];
     say(`${label}: functions (${site.file} main), as in a workerd of its own on tubs. KV is kept in data/workerd/, secrets come from .env.`);
   } else {
     const root = await mkdtemp(path.join(tmpdir(), 'shebang-tubs-dev-'));

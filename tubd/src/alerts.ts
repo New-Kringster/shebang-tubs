@@ -35,7 +35,7 @@ export const ALERT_EVENTS = {
   test: { on: true, words: 'A test from Settings' },
 } as const;
 export type AlertEvent = keyof typeof ALERT_EVENTS;
-export const FORMATS = ['json', 'ntfy', 'slack'] as const;
+export const FORMATS = ['json', 'ntfy', 'slack', 'discord', 'telegram', 'pushover', 'email'] as const;
 export type Format = (typeof FORMATS)[number];
 
 export interface Channel {
@@ -43,6 +43,8 @@ export interface Channel {
   kind: 'webhook';
   url: string;
   format: Format;
+  target?: string;
+  from?: string;
   /** Signs JSON deliveries (x-tubs-signature). Secret. */
   secret: string;
   /** Only these events; absent: every event that is on. */
@@ -144,7 +146,7 @@ export class Alerts {
   async get(opts: { secrets?: boolean; limit?: number } = {}): Promise<{ settings: AlertSettings; events: Record<AlertEvent, { on: boolean; words: string }>; recent: Alert[] }> {
     const s = await this.load();
     return {
-      settings: { ...s, channels: s.channels.map((c) => (opts.secrets ? c : { ...c, secret: '' })) },
+      settings: { ...s, channels: s.channels.map((c) => (opts.secrets ? c : publicChannel(c))) },
       events: Object.fromEntries(Object.entries(ALERT_EVENTS).map(([e, d]) => [e, { on: this.wants(s, e as AlertEvent), words: d.words }])) as Record<AlertEvent, { on: boolean; words: string }>,
       recent: (await this.log()).slice(0, opts.limit ?? 50),
     };
@@ -164,19 +166,25 @@ export class Alerts {
       s[k] = v;
     }
     await this.save();
-    return s;
+    return { ...s, channels: s.channels.map(publicChannel) };
   }
 
-  async addChannel(want: { url: string; format?: Format; events?: string[]; name?: string }): Promise<Channel> {
+  async addChannel(want: { url?: string; token?: string; target?: string; from?: string; format?: Format; events?: string[]; name?: string }): Promise<Channel> {
     const s = await this.load();
+    const format = want.format ?? 'json';
+    const provider = ['telegram', 'pushover', 'email'].includes(format);
+    if (provider && (!want.token || !want.target)) throw new TubError(400, 'token and target required');
+    if (format === 'email' && !want.from) throw new TubError(400, 'email requires a verified sender');
+    if (format === 'telegram' && !/^\d+:[a-zA-Z0-9_-]+$/.test(want.token!)) throw new TubError(400, 'invalid bot token');
     let url: URL;
     try {
-      url = new URL(want.url);
+      url = new URL(format === 'telegram' ? 'https://api.telegram.org' :
+        format === 'pushover' ? 'https://api.pushover.net/1/messages.json' :
+        format === 'email' ? 'https://api.resend.com/emails' : want.url ?? '');
     } catch {
-      throw new TubError(400, `${want.url} is not a URL`);
+      throw new TubError(400, 'invalid channel URL');
     }
     if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new TubError(400, 'a webhook URL starts with https:// or http://');
-    const format = want.format ?? 'json';
     if (!FORMATS.includes(format)) throw new TubError(400, `format is one of ${FORMATS.join(', ')}`);
     for (const e of want.events ?? []) if (!(e in ALERT_EVENTS)) throw new TubError(400, `there is no event ${e}`);
     if (s.channels.length >= 20) throw new TubError(409, 'at most 20 channels');
@@ -185,13 +193,14 @@ export class Alerts {
       kind: 'webhook',
       url: url.toString(),
       format,
-      secret: randomBytes(24).toString('base64url'),
+      ...(provider ? { target: want.target!, ...(want.from ? { from: want.from } : {}) } : {}),
+      secret: provider ? want.token! : randomBytes(24).toString('base64url'),
       ...(want.events?.length ? { events: want.events as AlertEvent[] } : {}),
       ...(want.name ? { name: want.name } : {}),
     };
     s.channels.push(ch);
     await this.save();
-    return ch;
+    return format === 'json' ? ch : publicChannel(ch);
   }
 
   async removeChannel(id: string): Promise<void> {
@@ -264,11 +273,11 @@ export class Alerts {
     let last: Channel['last'];
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        const res = await this.fetchFn(ch.url, { method: 'POST', headers, body, signal: AbortSignal.timeout(10_000) });
+        const res = await this.fetchFn(ch.format === 'telegram' ? `https://api.telegram.org/bot${ch.secret}/sendMessage` : ch.url, { redirect: 'error', method: 'POST', headers, body, signal: AbortSignal.timeout(10_000) });
         last = { at: new Date().toISOString(), ok: res.ok, status: res.status };
         if (res.ok || res.status < 500) break;
       } catch (err) {
-        last = { at: new Date().toISOString(), ok: false, error: (err as Error).message };
+        last = { at: new Date().toISOString(), ok: false, error: 'delivery failed' };
       }
       await new Promise((r) => setTimeout(r, 500 * 4 ** attempt));
     }
@@ -277,7 +286,13 @@ export class Alerts {
 }
 
 /** The request a channel gets for an alert. JSON is signed: x-tubs-signature: t=<unix seconds>,sha256=<hex HMAC of "<t>.<body>">. */
-export function render(ch: Pick<Channel, 'format' | 'secret'>, a: Alert): { body: string; headers: Record<string, string> } {
+export function render(ch: Pick<Channel, 'format' | 'secret' | 'target' | 'from'>, a: Alert): { body: string; headers: Record<string, string> } {
+  const message = [a.title, a.detail].filter(Boolean).join('\n');
+  const json = (payload: object, headers = {}) => ({ body: JSON.stringify(payload), headers: { 'content-type': 'application/json', ...headers } });
+  if (ch.format === 'discord') return json({ content: message.slice(0, 2000), allowed_mentions: { parse: [] } });
+  if (ch.format === 'telegram') return json({ chat_id: ch.target, text: message.slice(0, 4096) });
+  if (ch.format === 'pushover') return json({ user: ch.target, token: ch.secret, message: message.slice(0, 1024) });
+  if (ch.format === 'email') return json({ from: ch.from, to: [ch.target], subject: a.title.replace(/[\r\n]/g, ' '), text: message }, { authorization: 'Bearer ' + ch.secret });
   if (ch.format === 'ntfy') {
     return {
       body: a.detail ? `${a.detail}` : a.title,
@@ -304,4 +319,9 @@ export function verifySignature(secret: string, body: string, header: string, no
   if (!m) return false;
   if (Math.abs(now / 1000 - Number(m[1])) > toleranceS) return false;
   return createHmac('sha256', secret).update(`${m[1]}.${body}`).digest('hex') === m[2];
+}
+
+function publicChannel(c: Channel): Channel {
+  const { target, from, ...safe } = c;
+  return { ...safe, url: new URL(c.url).origin, secret: '' };
 }

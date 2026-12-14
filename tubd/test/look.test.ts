@@ -29,13 +29,22 @@ describe('icon and pause on a store', () => {
   let dir: string;
   let store: TubStore;
   let routes: Route[] = [];
+  let failRoutes = false;
+  const ownProxy = new Set<string>();
   const tub = () => path.join(dir, 'tubs', 'notes');
   const yaml = () => readFile(path.join(tub(), 'tub.yaml'), 'utf8');
 
   before(async () => {
     dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-look-'));
-    const edge = { enabled: true, setRoutes: async (r: Route[]) => void (routes = r) } as unknown as Edge;
-    store = new TubStore({ dir, hostAddress: 'localhost', portRange: [20000, 20999], edge, icons: await IconLibrary.load() });
+    const edge = {
+      enabled: true,
+      setRoutes: async (r: Route[]) => {
+        if (failRoutes) throw new Error('tunnel down');
+        routes = r;
+      },
+      rulesRefusal: (h: string) => (ownProxy.has(h) ? `${h} is served by your own npm` : undefined),
+    } as unknown as Edge;
+    store = new TubStore({ dir, hostAddress: 'localhost', portRange: [20000, 20999], edge, icons: await IconLibrary.load(), hashPassword: async (p) => `hashed:${p}` });
     await store.init();
     await mkdir(tub(), { recursive: true });
     await writeFile(path.join(tub(), 'tub.yaml'), '# my notes app\nname: notes\npublic: { service: app, port: 3000 } # the web app\n');
@@ -100,6 +109,43 @@ describe('icon and pause on a store', () => {
     const back = await store.pauseTub('notes', false);
     assert.equal(back.paused, undefined);
     assert.equal(routes.length, 2);
+  });
+
+  it('puts a password in front of every address, keeping only its hash, and makes one when none is given', async () => {
+    const made = await store.setGate('notes');
+    assert.match(made.password ?? '', /^[A-Za-z0-9_-]{16}$/, 'a made password is returned once');
+    assert.equal(made.gate?.user, 'guest');
+    assert.deepEqual(routes.map((r) => r.rules?.gate?.hash), [`hashed:${made.password}`, `hashed:${made.password}`]);
+    const chosen = await store.setGate('notes', { user: 'ana', password: 'correct horse' });
+    assert.equal(chosen.password, undefined, 'a chosen password is not echoed');
+    assert.deepEqual(chosen.gate && Object.keys(chosen.gate).sort(), ['since', 'user'], 'never the hash');
+    assert.deepEqual(routes[0]!.rules, { gate: { user: 'ana', hash: 'hashed:correct horse' } });
+    const state = JSON.parse(await readFile(path.join(store.stateDir, 'state.json'), 'utf8')) as { tubs: { notes: { gate: { hash: string } } } };
+    assert.equal(state.tubs.notes.gate.hash, 'hashed:correct horse');
+    await assert.rejects(store.setGate('notes', { password: 'short' }), /at least 8/);
+    await assert.rejects(store.setGate('notes', { user: 'a b' }), /user is/);
+  });
+
+  it('maintenance takes the place of the tub (and of its password) until it is off; a failed route change keeps things as they were', async () => {
+    const on = await store.setMaintenance('notes', true, 'Back at 5');
+    assert.equal(on.maintenance?.message, 'Back at 5');
+    assert.deepEqual(routes[0]!.rules, { maintenance: { tub: 'notes', message: 'Back at 5' } });
+    failRoutes = true;
+    await assert.rejects(store.setMaintenance('notes', false), /tunnel down/);
+    failRoutes = false;
+    assert.equal((await store.get('notes')).maintenance?.message, 'Back at 5', 'still in maintenance');
+    const off = await store.setMaintenance('notes', false);
+    assert.equal(off.maintenance, undefined);
+    assert.deepEqual(routes[0]!.rules, { gate: { user: 'ana', hash: 'hashed:correct horse' } }, 'the password is back in front');
+    assert.equal((await store.clearGate('notes')).gate, undefined);
+    assert.equal(routes[0]!.rules, undefined);
+  });
+
+  it('refuses a password where the owner\'s own proxy serves an address', async () => {
+    ownProxy.add('n2.example.com');
+    await assert.rejects(store.setGate('notes', { password: 'correct horse' }), /served by your own npm/);
+    assert.equal((await store.get('notes')).gate, undefined, 'nothing was kept');
+    ownProxy.clear();
   });
 
   it('records an external address for a service, updates it, and forgets it', async () => {
@@ -229,4 +275,13 @@ describe('tags, groups and the mesh switch on a store', () => {
     await assert.rejects(store.setMesh('notes', true), /switch it on in Settings/);
     assert.deepEqual(store.meshStatus(), { on: false, sync: { running: false, done: 0, total: 0, errors: {} } });
   });
+});
+
+it('does not infer mesh membership from a deployment', async () => {
+  const { meshRequested } = await import('../src/store.ts');
+  const mesh = { hostname: 'notes', loginServer: 'https://mesh' };
+  assert.equal(meshRequested({}), false);
+  assert.equal(meshRequested({ meshWanted: true }), true);
+  assert.equal(meshRequested({ mesh }), true);
+  assert.equal(meshRequested({ mesh, meshOff: true }), false);
 });

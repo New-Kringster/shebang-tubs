@@ -122,10 +122,28 @@ describe('Edge', () => {
   it('checks labels: format and reserved names', async () => {
     const edge = make();
     await edge.init();
+    assert.equal(edge.hostname('@', 'example.com'), 'example.com');
+    assert.equal(edge.hostname('www', 'example.com'), 'www.example.com');
     assert.equal(edge.hostname('my-notes'), 'my-notes.example.com');
     assert.throws(() => edge.hostname('Bad_Name'), (e: unknown) => e instanceof TubError && e.status === 400);
     assert.throws(() => edge.hostname('-x'), (e: unknown) => e instanceof TubError && e.status === 400);
     assert.throws(() => edge.hostname('www'), (e: unknown) => e instanceof TubError && e.status === 409);
+  });
+
+  it('keeps unrelated apex DNS records and refuses a conflicting address', async () => {
+    const edge = make();
+    await edge.init();
+    const txt = { type: 'TXT', name: 'example.com', content: 'verification', id: 'keep-me' };
+    cf.s.records.push(txt);
+    try {
+      await edge.addRecord('notes', 'example.com');
+      await edge.removeRecord('notes', 'example.com');
+      assert.ok(cf.s.records.includes(txt));
+      txt.type = 'A';
+      await assert.rejects(edge.checkFree('notes', 'example.com'), /already has/);
+    } finally {
+      cf.s.records = cf.s.records.filter(r => r.id !== txt.id);
+    }
   });
 
   it('creates a proxied CNAME marked with the tub, once', async () => {
@@ -731,6 +749,61 @@ describe('traffic analytics: tubd\'s Caddy in front of the tunnels', () => {
     assert.equal(cf.s.ingress.get(id)?.[1]?.service, 'http://tub-notes:3000');
     assert.equal(dk.containers.has(caddy), false, 'Caddy goes: nothing is left for it');
     assert.equal((await edge.status()).front, undefined);
+    front = true;
+  });
+
+  it('with analytics off, puts Caddy in front of only the addresses with a password or a maintenance page, and never lets them past it', async () => {
+    front = false;
+    const edge = make();
+    await edge.init();
+    const caddy = `tubd-${edge.instanceId}-caddy`;
+    const [id] = [...cf.s.tunnels.keys()];
+    const gate = { user: 'guest', hash: '$2a$14$' + 'x'.repeat(53) };
+    await edge.setRoutes([
+      { tub: 'notes', hostname: 'notes.example.com', port: 3000, rules: { gate } },
+      { tub: 'blog', hostname: 'blog.example.com', port: 80 },
+      { tub: 'shop', hostname: 'shop.example.com', port: 8080, rules: { maintenance: { tub: 'shop', message: 'Back at <5>' } } },
+    ]);
+    const ingress = cf.s.ingress.get(id)!;
+    const to = (h: string) => ingress.filter((r) => r.hostname === h).map((r) => r.service);
+    assert.deepEqual(to('notes.example.com'), [`http://${caddy}:8080`]);
+    assert.deepEqual(to('shop.example.com'), [`http://${caddy}:8080`]);
+    assert.ok(to('blog.example.com').includes('http://tub-blog:80'), 'an address without rules goes to its tub straight');
+    type H = { handler: string; status_code?: number; body?: string; providers?: { http_basic: { accounts: { username: string; password: string }[] } } };
+    const conf = JSON.parse(await readFile(path.join(dir, 'caddy', 'etc', 'caddy.json'), 'utf8')) as { apps: { http: { servers: { front: { routes: { match?: { host: string[] }[]; handle: H[] }[] } } } }; logging: { logs: Record<string, unknown> } };
+    const routes = conf.apps.http.servers.front.routes;
+    const of = (h: string) => routes.find((r) => r.match?.[0]?.host[0] === h);
+    assert.equal(of('blog.example.com'), undefined, 'Caddy only gets the ones with rules');
+    assert.equal(of('notes.example.com')!.handle[0]!.handler, 'authentication');
+    assert.deepEqual(of('notes.example.com')!.handle[0]!.providers!.http_basic.accounts, [{ username: 'guest', password: gate.hash }]);
+    const shop = of('shop.example.com')!.handle;
+    assert.equal(shop.length, 1, 'maintenance replaces the proxy');
+    assert.equal(shop[0]!.status_code, 503);
+    assert.match(shop[0]!.body!, /shop is down for maintenance/);
+    assert.match(shop[0]!.body!, /Back at &#60;5&#62;/, 'the message is escaped');
+    assert.equal(conf.logging.logs.access, undefined, 'no access log without analytics');
+
+    // Caddy won't start: the addresses with rules are left out, never sent to their tubs without them.
+    dk.containers.delete(caddy);
+    dk.failRun.add('caddy:test');
+    const was = console.error;
+    console.error = () => undefined;
+    try {
+      await edge.setRoutes([
+        { tub: 'notes', hostname: 'notes.example.com', port: 3000, rules: { gate } },
+        { tub: 'blog', hostname: 'blog.example.com', port: 80 },
+      ]);
+    } finally {
+      console.error = was;
+      dk.failRun.delete('caddy:test');
+    }
+    const after = cf.s.ingress.get(id)!;
+    assert.equal(after.some((r) => r.hostname === 'notes.example.com'), false);
+    assert.ok(after.some((r) => r.hostname === 'blog.example.com'));
+
+    // Rules gone: Caddy goes too.
+    await edge.setRoutes([{ tub: 'notes', hostname: 'notes.example.com', port: 3000 }]);
+    assert.equal(dk.containers.has(caddy), false);
     front = true;
   });
 });

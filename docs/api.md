@@ -214,11 +214,19 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 `keys.list`: Keys kept once for every tub (an OpenAI or Stripe key, an SMTP password), never with their values: {keys: [{key, about?, length, setAt, setBy?, tubs}], wanted: [{key, tubs, about?}]}. tubs: the tubs whose .env holds that value. wanted: keys tubs' tub.yaml needs that neither their .env nor the shared keys have: ask the owner for those once and keys.set them.
 
+### `GET /v1/terminal/limits`
+
+`terminal.limits.get`: Instance-wide concurrent sessions and idle minutes for new terminals. Zero disables each limit.
+
 ### `GET /v1/alerts`
 
 `alerts.get`: Alert settings (events on or off, quietMinutes, diskPercent, channels without their secrets), every event with its meaning, and the recent alerts, newest first.
 
 - `limit` (integer, query, optional): recent alerts to show, default 50
+
+### `GET /v1/registries`
+
+`registries.list`: The private registries tubd signs in to before pulling images: each host and user, never the password.
 
 ### `GET /v1/tubs`
 
@@ -291,6 +299,12 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 - `name` (string, path): the tub
 
+### `GET /v1/tubs/:name/scan`
+
+`tub.scan.get`: Last successful report, last attempt and error, running and nightly flags.
+
+- `name` (string, path): the tub
+
 ### `GET /v1/tubs/:name/snapshots`
 
 `tub.snapshots`: {snapshots: [{id, at, reason, bytes, code?}], limits, bytes, hasData}.
@@ -305,7 +319,7 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 ### `GET /v1/tubs/:name/limits`
 
-`tub.limits.get`: {mode: off|fair|capped, priority?, cpus?, memory?, memoryHigh?, memoryLow?, pids?, supported, reason?, inSlice, machine, usage?}.
+`tub.limits.get`: {mode: off|fair|capped|container, priority?, cpus?, memory?, memoryHigh?, memoryLow?, pids?, supported, reason?, inSlice, machine, usage?}.
 
 - `name` (string, path): the tub
 
@@ -407,12 +421,34 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 - `name` (string, path): the tub
 - `wait` (boolean, query, optional): wait until it is up or has failed (at most 5 minutes) and say how it went
 - `onFailure` (keep | revert, query, optional): keep (default) or revert: if it fails once up, go back to the version before (waits)
+- `noCache` (boolean, query, optional): build every image from scratch, without Docker's build cache, pulling newer base images
 - `pack` (auto | dockerfile | site | static | railpack, query, optional): build pack for a folder with no compose file: auto (default), dockerfile, site (wrangler.json: files and functions on workerd), static or railpack
 - `port` (integer, query, optional): the port the app listens on (default: EXPOSE, 80 for static, else 8080 given as PORT)
 - `root` (string, query, optional): static: the folder to serve
 - `buildCmd` (string, query, optional): railpack: the build command
 - `startCmd` (string, query, optional): railpack: the start command
 - `dockerfile` (string, query, optional): dockerfile: its path, default Dockerfile
+
+### `POST /v1/tubs/:name/redeploy`
+
+`tub.redeploy`: Deploys the tub's current version again: pulls newer images for every service that is not built, and rebuilds the ones that are (noCache: from scratch). For a new image of the same tag, or a fresh build. Its data stays; a new version is recorded.
+
+- `name` (string, path): the tub
+- `noCache` (boolean, body, optional): build without Docker's build cache, pulling newer base images
+- `wait` (boolean, body, optional): wait until it is up or has failed (at most 5 minutes) and say how it went
+- `onFailure` (keep | revert, body, optional): keep (default) or revert: if it fails once up, go back to the version before (waits)
+
+### `POST /v1/tubs/:name/hook`
+
+`tub.hook.create` (sensitive): A URL CI can POST to, to deploy the tub: a tub that follows GitHub deploys its branch's newest commit, any other deploys its current version again with newer images. Send the token as Authorization: Bearer <token>; add ?wait=1 to answer when it is up. The token is shown this once; again makes a new one and stops the old.
+
+- `name` (string, path): the tub
+
+### `DELETE /v1/tubs/:name/hook`
+
+`tub.hook.delete`: The hook's token stops working.
+
+- `name` (string, path): the tub
 
 ### `DELETE /v1/tubs/:name`
 
@@ -471,6 +507,14 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 - `passphrase` (string, body, optional): encrypt the zip with this
 - `download` (boolean, body, optional): answer with a one-time download link
 
+### `PUT /v1/tubs/:name/redirect`
+
+`tub.redirect.set`: One 308 redirect per tub. First add @ and www as addresses of the same service with an explicit connected Cloudflare domain. The target keeps the original path and query.
+
+- `name` (string, path): the tub
+- `domain` (string, body): connected domain
+- `target` (apex | www | off, body): destination or off
+
 ### `PUT /v1/tubs/:name/domain`
 
 `tub.domain.set`: Gives the tub its public address https://<label>.<domain> (domain: one of the connected ones; default the main one).
@@ -487,7 +531,7 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 
 ### `POST /v1/tubs/:name/addresses`
 
-`tub.address.add`: One more address, https://<label>.<domain>, for a public service.
+`tub.address.add`: One more address for a public service. With an explicit Cloudflare zone, @ selects its apex and www selects its www host.
 
 - `name` (string, path): the tub
 - `label` (string, body): the first part of the address
@@ -524,6 +568,33 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 ### `POST /v1/tubs/:name/resume`
 
 `tub.web.resume`: Brings every paused address back.
+
+- `name` (string, path): the tub
+
+### `PUT /v1/tubs/:name/gate`
+
+`tub.gate.set` (sensitive for some inputs): A password in front of every public address of the tub (HTTP basic auth in tubd's Caddy); the LAN port stays open. Without password one is made and returned this once; only its hash is kept. Again to change it.
+
+- `name` (string, path): the tub
+- `user` (string, body, optional): who signs in; default guest
+- `password` (string, body, optional): 8 to 72 characters; default one is made
+
+### `DELETE /v1/tubs/:name/gate`
+
+`tub.gate.clear`: Anyone can open the tub's public addresses again.
+
+- `name` (string, path): the tub
+
+### `POST /v1/tubs/:name/maintenance`
+
+`tub.maintenance.on`: Every public address shows a "down for maintenance" page (HTTP 503) with the message, instead of the tub; it keeps running and the LAN port still reaches it. Again to change the message.
+
+- `name` (string, path): the tub
+- `message` (string, body, optional): what visitors read, up to 500 characters
+
+### `DELETE /v1/tubs/:name/maintenance`
+
+`tub.maintenance.off`: The public addresses reach the tub again.
 
 - `name` (string, path): the tub
 
@@ -617,6 +688,19 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 - `name` (string, path): the tub
 - `version` (string, body): a commit id from tub.history
 
+### `POST /v1/tubs/:name/scan`
+
+`tub.scan.run`: Trivy checks installed packages in each distinct container image. All severity totals and the first 500 findings per image, most severe first.
+
+- `name` (string, path): the tub
+
+### `PUT /v1/tubs/:name/scan`
+
+`tub.scan.schedule`: Once daily from 02:00 UTC, with catch-up later that day.
+
+- `name` (string, path): the tub
+- `nightly` (boolean, body): scan every night
+
 ### `POST /v1/tubs/:name/snapshots`
 
 `tub.snapshot.take`: Takes a snapshot of data/, restore/ and .env now.
@@ -658,6 +742,7 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 `tub.snapshot.limits`: The tub's own snapshot limits; null for the instance's.
 
 - `name` (string, path): the tub
+- `maxAgeDays` (integer, body, optional, nullable): expire after days, 0 disables expiry
 - `maxCount` (integer, body, optional, nullable): keep at most this many
 - `maxBytes` (number, body, optional, nullable): keep at most this many bytes
 - `everyHours` (number, body, optional, nullable): take one every so many hours; 0 never
@@ -679,10 +764,10 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 
 ### `PUT /v1/tubs/:name/limits`
 
-`tub.limits.set`: Changes them while the tub runs: mode off|fair|capped; fair takes priority low|normal|high; capped takes cpus, memory, memoryHigh, memoryLow, pids (sizes as bytes or "512M").
+`tub.limits.set`: Changes them while the tub runs: mode off|fair|capped|container; container applies caps per service via Compose without systemd, recreates running containers and excludes memoryHigh; fair takes priority low|normal|high; capped takes cpus, memory, memoryHigh, memoryLow, pids (sizes as bytes or "512M").
 
 - `name` (string, path): the tub
-- `mode` (string, body, optional): off, fair or capped
+- `mode` (string, body, optional): off, fair, capped or container
 - `priority` (string, body, optional): fair: low, normal or high
 - `cpus` (any, body, optional, nullable): capped: CPUs, such as 1.5
 - `memory` (any, body, optional, nullable): capped: the most memory
@@ -692,7 +777,7 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 
 ### `PUT /v1/tubs/:name/disk`
 
-`tub.disk.set`: disk: true|false gives it a disk of its own or a plain folder (data copied, the tub stopped meanwhile); maxBytes raises a sparse disk's maximum ("200G" or bytes).
+`tub.disk.set`: disk: true|false gives it a disk of its own or a plain folder (data copied, the tub stopped meanwhile); maxBytes sets a btrfs referenced-byte quota or raises a sparse disk's maximum ("200G" or bytes).
 
 - `name` (string, path): the tub
 - `disk` (boolean, body, optional): a disk of its own
@@ -846,13 +931,13 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 
 ### `PUT /v1/instance`
 
-`instance.set`: One of: {name} names the instance (its dashboard address); {dashboardPublic} opens or closes the dashboard to the internet; {mobileConnect} switches Mobile connect; {disks} gives new tubs a disk of their own; {mesh} switches the tubs mesh for every tub.
+`instance.set`: One of: {name} names the instance (its dashboard address); {dashboardPublic} opens or closes the dashboard to the internet; {mobileConnect} switches Mobile connect; {disks} gives new tubs a disk of their own; {mesh} permits opted-in tubs to join the mesh.
 
 - `name` (string, body, optional): the instance's name
 - `dashboardPublic` (boolean, body, optional): open the dashboard to the internet
 - `mobileConnect` (boolean, body, optional): Mobile connect
 - `disks` (boolean, body, optional): a disk of its own for each new tub
-- `mesh` (boolean, body, optional): the tubs mesh for every tub
+- `mesh` (boolean, body, optional): enable mesh for opted-in tubs
 
 ### `POST /v1/onboarding`
 
@@ -990,6 +1075,7 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 
 `snapshots.defaults.set`: The limits every tub keeps unless it sets its own.
 
+- `maxAgeDays` (integer, body, optional): expire after days, 0 disables expiry
 - `maxCount` (integer, body, optional): keep at most this many
 - `maxBytes` (number, body, optional): keep at most this many bytes
 - `everyHours` (number, body, optional): take one every so many hours; 0 never
@@ -1111,6 +1197,13 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 
 - `key` (string, path): the variable name
 
+### `PUT /v1/terminal/limits`
+
+`terminal.limits.set`: Applies to new WebSocket terminals. Only keyboard input resets the idle timer.
+
+- `concurrent` (integer, body): sessions, 0 unlimited
+- `idleMinutes` (integer, body): minutes, 0 unlimited
+
 ### `PUT /v1/alerts`
 
 `alerts.set`: events: {<event>: true|false} turns events on or off (deploy.done and images.pruned are off by default). quietMinutes: how long before an alert that keeps happening is sent again (default 60). diskPercent: disk.full above this (default 90). memoryPercent and memoryMinutes: tub.memory when a tub stays at that share of its memory limit that long (default 90 % for 5 minutes). pruneAbovePercent: above this share of the disk used, old images are removed by themselves (default 85; 0 never). expiryDays: expiry.soon this many days before (default 7).
@@ -1125,10 +1218,13 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 
 ### `POST /v1/alerts/channels`
 
-`alerts.channel.add`: A webhook that gets alerts. format json (default) is signed: header x-tubs-signature is t=<unix>,sha256=<hex HMAC-SHA256 of "<t>.<body>"> with the secret in the reply, which is shown only now. format ntfy posts to an ntfy topic URL (https://ntfy.sh/<topic> pushes to a phone); slack posts {text} (Slack, Discord's /slack URL, Mattermost). events limits it to some events.
+`alerts.channel.add`: Discord uses a native webhook URL. Telegram and Pushover take token and target. Email uses Resend and also needs from. Webhook format json (default) is signed: header x-tubs-signature is t=<unix>,sha256=<hex HMAC-SHA256 of "<t>.<body>"> with the secret in the reply, which is shown only now. format ntfy posts to an ntfy topic URL (https://ntfy.sh/<topic> pushes to a phone); slack posts {text} (Slack, Discord's /slack URL, Mattermost). events limits it to some events.
 
-- `url` (string, body): where to POST
-- `format` (json | ntfy | slack, body, optional): json, ntfy or slack
+- `url` (string, body, optional): webhook, ntfy, Slack or Discord URL
+- `token` (string, body, optional): Telegram bot token, Pushover application token or Resend API key
+- `target` (string, body, optional): chat id, Pushover user key or recipient email
+- `from` (string, body, optional): verified email sender
+- `format` (json | ntfy | slack | discord | telegram | pushover | email, body, optional): delivery format
 - `events` (string list, body, optional): only these events
 - `name` (string, body, optional): a name for it
 
@@ -1144,6 +1240,20 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 
 - `id` (string, path): the channel
 
+### `PUT /v1/registries`
+
+`registries.set` (sensitive): A login for a private registry (ghcr.io, registry.gitlab.com, docker.io for private Docker Hub images), so tubs can use its images. tubd checks it with the registry first and keeps it in its state folder (mode 600); reads never show the password. Again to change it.
+
+- `host` (string, body): the registry: ghcr.io, registry.gitlab.com, docker.io, or host:port
+- `username` (string, body): the user name
+- `password` (string, body): the password or an access token with read access to packages
+
+### `DELETE /v1/registries/:host`
+
+`registries.remove`: tubd stops signing in to the registry; images already pulled stay.
+
+- `host` (string, path): the registry, as registries.list shows it
+
 ### `POST /v1/tubs/:name/clerk-claim`
 
 `tub.clerk.claim`: Takes the tub's Clerk app into the owner's Clerk account: {claimed, claimUrl?}.
@@ -1153,6 +1263,23 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 ## Terminal (`terminal`)
 
 Shells and commands inside running tubs.
+
+### `GET /v1/tubs/:name/database/:service/:engine`
+
+`tub.database.export` (sensitive): Native dump of the configured database, or all databases for Mongo. Requires database tools in the running service.
+
+- `name` (string, path): the tub
+- `service` (string, path): compose service
+- `engine` (postgres | mysql | mariadb | mongo, path): database engine
+
+### `POST /v1/tubs/:name/database/:service/:engine`
+
+`tub.database.restore` (destructive, sensitive, raw body): Send a trusted native dump as the body. Replaces matching objects. MySQL and Mongo may partially apply on failure. Back up first. confirm must repeat the tub name.
+
+- `name` (string, path): the tub
+- `service` (string, path): compose service
+- `engine` (postgres | mysql | mariadb | mongo, path): database engine
+- `confirm` (string, query): repeat the tub name
 
 ### `POST /v1/tubs/:name/exec`
 
@@ -1262,6 +1389,24 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 - `id` (string, path): the phone
 
+### `GET /v1/owners`
+
+`owners.list`: Owner user names and creation dates. Each owner has full control.
+
+### `POST /v1/owners`
+
+`owners.add` (sensitive): Create another equal owner. Supply the initial password privately.
+
+- `username` (string, body): unique user name
+- `password` (string, body): initial password, at least ten characters
+
+### `DELETE /v1/owners/:username`
+
+`owners.remove` (destructive): Revokes this owner’s dashboard and phone access. At least one owner must remain.
+
+- `username` (string, path): owner
+- `confirm` (string, query): repeat the name
+
 ### `POST /v1/owner/password`
 
 `owner.password`: Changes the owner's password (current is not needed when there is none yet) and signs out every other session.
@@ -1295,3 +1440,45 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 `services.access-code`: Lets the connected shebang account into the Shebang services beta.
 
 - `code` (string, body): the access code
+
+### `GET /v1/fleet`
+
+`fleet.list`: Live inventory of registered workers. An unreachable worker has online false and a separate error. Local tubs stay at GET /v1/tubs.
+
+### `POST /v1/fleet/pair`
+
+`fleet.pair` (sensitive): Run on a standalone worker. Code permits one controller to deploy and manage workloads. Expires in ten minutes.
+
+### `DELETE /v1/fleet/controller`
+
+`fleet.leave` (destructive): Run locally on a worker. Cancels pairing or revokes the controller immediately. Keeps running tubs.
+
+### `POST /v1/fleet/workers`
+
+`fleet.add` (sensitive): Run on the controller. Use a reachable mesh IP and port or an HTTPS origin and a one-use worker pairing code.
+
+- `url` (string, body): worker origin
+- `code` (string, body): pairing code
+
+### `DELETE /v1/fleet/workers/:id`
+
+`fleet.remove` (destructive): Revoke and forget this worker. With forget=true only discard the registration locally. Revoke separately on an offline worker.
+
+- `id` (string, path): worker instance ID
+- `confirm` (string, query): repeat the worker id
+- `forget` (boolean, query, optional): only forget locally
+
+### `POST /v1/fleet/workers/:id/tubs/:name`
+
+`fleet.run`: Run one supported operation on a named worker. Returns {result}. Logs include the last 200 lines.
+
+- `id` (string, path): worker instance ID
+- `name` (string, path): tub on the worker
+- `operation` (get | stats | logs | start | stop | pause | resume | redeploy | snapshot | scan | mesh | mesh-on | mesh-off, body): worker operation
+
+### `PUT /v1/fleet/workers/:id/tubs/:name`
+
+`fleet.deploy` (raw body): Send a tub zip or Compose file as the body. The selected worker deploys it locally. No app mesh sidecar is requested.
+
+- `id` (string, path): worker instance ID
+- `name` (string, path): tub on the worker

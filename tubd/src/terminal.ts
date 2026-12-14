@@ -394,11 +394,14 @@ function clampSize(n: number, fallback: number): number {
  * messages are JSON: {type: 'resize', cols, rows}. Out go the terminal's
  * bytes, and at the end a text message {type: 'exit', code}.
  */
-export function bridge(ws: WebSocketConn, exec: ExecSession, onEnd?: (code: number | null) => void): void {
+export function bridge(ws: WebSocketConn, exec: ExecSession, onEnd?: (code: number | null) => void, idleMs = 0): void {
+  const startIdle = () => idleMs ? setTimeout(() => ws.close(1008, 'idle timeout'), idleMs).unref() : undefined;
+  let idle = startIdle();
   let done = false;
   const finish = async () => {
     if (done) return;
     done = true;
+    clearTimeout(idle);
     const code = await exec.exitCode();
     ws.send(JSON.stringify({ type: 'exit', code }));
     ws.close();
@@ -409,6 +412,10 @@ export function bridge(ws: WebSocketConn, exec: ExecSession, onEnd?: (code: numb
   exec.stream.on('close', () => void finish());
   exec.stream.on('error', () => void finish());
   ws.onMessage = (data, text) => {
+    if (!text && data.length && !done && idle) {
+      clearTimeout(idle);
+      idle = startIdle();
+    }
     if (!text) return void exec.stream.write(data);
     try {
       const m = JSON.parse(data.toString()) as { type?: string; cols?: number; rows?: number };
@@ -419,6 +426,7 @@ export function bridge(ws: WebSocketConn, exec: ExecSession, onEnd?: (code: numb
   };
   // The page went away: end the shell as a closed terminal would (end of input), then let go.
   ws.onClose = () => {
+    clearTimeout(idle);
     if (exec.stream.writable) exec.stream.end('\x04');
     setTimeout(() => exec.stream.destroy(), 1000).unref();
   };

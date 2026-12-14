@@ -34,6 +34,7 @@ import { Auth } from './auth.ts';
 import { Downloads } from './downloads.ts';
 import { CloudflareConnect, DEFAULT_CLOUDFLARE_CLIENT, DEFAULT_OAUTH_RELAY } from './cloudflare-connect.ts';
 import { DEFAULT_RESERVED, Edge } from './edge.ts';
+import { Fleet } from './fleet.ts';
 import { MeshHead } from './mesh-head.ts';
 import { Onboarding } from './onboarding.ts';
 import { ServicesConsent } from './consent.ts';
@@ -50,6 +51,7 @@ import { InstanceSettings } from './instance.ts';
 import { DEFAULT_GITHUB_CLIENT, GitHub } from './github.ts';
 import { Templates } from './templates.ts';
 import { SharedKeys } from './keys.ts';
+import { Registries } from './registries.ts';
 import { Alerts } from './alerts.ts';
 import { Offsite } from './offsite.ts';
 import { TubStore } from './store.ts';
@@ -195,7 +197,15 @@ trafficOn = () => analytics.traffic;
 setInterval(() => void analytics.ingest().catch((e: Error) => console.error(`traffic analytics: ${e.message}`)), 10_000).unref();
 setInterval(() => void analytics.tidy().catch((e: Error) => console.error(`analytics: ${e.message}`)), 10 * 60_000).unref();
 
+// Private registry logins, back in Docker's config (it lives in this container, which is made anew).
+const registries = new Registries(path.join(dir, '.tubd'), (args, input) => run('docker', args, { input }));
+await registries.apply().catch((e: Error) => console.error(`registry logins: ${e.message}`));
+
+const fleet = new Fleet(store.stateDir, instanceSettings.uuid);
+await fleet.init();
 const handler = createHandler({
+  fleet,
+  registries,
   meshHead,
   store,
   auth,
@@ -233,6 +243,7 @@ void store.startMesh().catch((e: Error) => console.error(`mesh: ${e.message}`));
 
 // Tubs that follow GitHub: asked every minute (every 15 with a webhook). Scheduled snapshots: checked every 5.
 setInterval(() => void store.pollSources().catch((e: Error) => console.error(`GitHub check: ${e.message}`)), 10_000).unref();
+setInterval(() => void store.scheduledScans().catch((e: Error) => console.error('image scans', e.message)), 15 * 60_000).unref();
 setInterval(() => void store.scheduledSnapshots().catch((e: Error) => console.error(`snapshots: ${e.message}`)), 5 * 60_000).unref();
 setTimeout(() => void store.scheduledSnapshots().catch(() => undefined), 60_000).unref();
 // Usage over time: the machine and every tub, each half minute, kept a week.
