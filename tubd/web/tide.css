@@ -2874,6 +2874,32 @@ dialog.usage-history {
   width: 46px; height: 46px; display: grid; place-items: center; border-radius: 15px;
   color: #a0ebd0; background: #ffffff0e;
 }
+.identity-mark:has(.account-portrait) { background: transparent; }
+.account-portrait {
+  position: relative; display: inline-grid; place-items: center; width: 36px; height: 36px;
+  border-radius: 50%; flex: none; color: #b5f4dd; background: #304d47; font-size: 16px; font-weight: 650;
+}
+.identity-mark .account-portrait { width: 100%; height: 100%; font-size: 19px; }
+.account-photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
+.account-badge {
+  width: 46%; height: 46%; min-width: 16px; min-height: 16px; position: absolute; z-index: 1;
+  right: -2px; bottom: -2px; display: grid; place-items: center; background: #202123;
+  box-shadow: 0 0 0 1px #ffffff30; border-radius: 50%;
+}
+.account-badge img { width: 77%; height: auto; }
+.workspace .nav-item[data-nav=account]:has(.account-portrait) > .icon { display: none; }
+.workspace .nav-item[data-nav=account] > .account-portrait {
+  display: grid; position: absolute; inset: 12%; width: 76%; height: 76%;
+}
+.identity-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.setup-dialog:has(.account-panel) { width: min(696px, calc(100vw - 24px)); }
+.account-panel { display: grid; gap: 16px; min-width: 0; }
+.account-panel iframe { border: 0; width: 100%; height: 420px; color-scheme: dark; }
+.account-panel > a { display: flex; align-items: center; gap: 6px; }
+@media (max-width: 680px) {
+  .identity-card:has(.account-portrait) .identity-actions { grid-column: 1 / -1; }
+  .settings-page .identity-card:has(.account-portrait) { grid-template-columns: auto minmax(0,1fr); }
+}
 .identity-copy { display: grid; gap: 2px; overflow-wrap: anywhere; }
 .identity-copy strong { font-size: 17px; letter-spacing: -.02em; }
 .identity-copy small, .setting-fact small, .event-group small, .alert-line small { font-size: 13px; color: var(--ink-2); }

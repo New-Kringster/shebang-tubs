@@ -610,6 +610,14 @@ export const SCREENS: Screen[] = [
   { name: 'settings-design', hash: '#/settings/design', ready: '.design-card .btn' },
   { name: 'settings-keys-empty', mode: 'keys-empty', hash: '#/settings/keys', ready: '.key-add' },
   { name: 'settings-offsite-empty', mode: 'offsite-empty', hash: '#/settings/offsite', ready: '.offsite-open' },
+  { name: 'settings-shebang-manage', mode: 'shebang-owner', hash: '#/settings/account', ready: '.account-photo', screenOnly: true, then: async p => {
+    await p.getByRole('button', { name: 'Manage account' }).click();
+    await p.frameLocator('.account-panel iframe').getByText('Delete account').waitFor();
+  } },
+  { name: 'settings-shebang-fallback', mode: 'shebang-owner-fallback', hash: '#/settings/account', ready: '.account-portrait', screenOnly: true, then: async p => {
+    await p.getByRole('button', { name: 'Manage account' }).click();
+    await p.getByText('Delete account on Shebang').waitFor();
+  } },
   { name: 'settings-shebang-owner', mode: 'shebang-owner', hash: '#/settings/account', ready: 'details[open] .linked' },
   { name: 'settings-advanced', hash: '#/settings/signin', ready: '.auth-prov', then: async p => {
     await p.locator('.settings-head .adv-toggle').click();

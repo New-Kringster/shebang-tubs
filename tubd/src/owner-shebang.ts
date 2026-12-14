@@ -133,9 +133,30 @@ export class OwnerShebang {
       }),
     });
     if (!tok.access_token) throw new TubError(502, 'sherlock gave no access token');
-    const info = await this.json<{ sub?: string; email?: string }>(d.userinfo_endpoint, { headers: { authorization: `Bearer ${tok.access_token}` } });
+    const info = await this.json<{ sub?: string; email?: string; picture?: string; avatar_url?: string }>(d.userinfo_endpoint, { headers: { authorization: `Bearer ${tok.access_token}` } });
     if (!info.sub) throw new TubError(502, 'sherlock did not say who signed in');
-    return { who: { sub: info.sub, email: info.email }, mode: p.mode, origin: p.origin };
+    // The account photo can override the original provider's picture. Never
+    // retain a token or make a successful login depend on the profile service.
+    let avatar = info.picture ?? info.avatar_url;
+    if (new URL(this.issuer).origin === SHERLOCK_EMBED) {
+      try {
+        const init = { headers: { authorization: 'Bearer ' + tok.access_token }, redirect: 'error' as const, signal: AbortSignal.timeout(2500) };
+        let res = await this.fetch(SHERLOCK_EMBED + '/account/v1/avatar', init);
+        // Older account servers only expose the photo as part of /me.
+        if (res.status === 404 || res.status === 405) res = await this.fetch(SHERLOCK_EMBED + '/account/v1/me', init);
+        if (res.ok) {
+          const me = await res.json() as { id: string; avatar_url?: string | null };
+          if (me.id === info.sub && (me.avatar_url === null || typeof me.avatar_url === 'string')) avatar = me.avatar_url ?? undefined;
+        }
+      } catch { /* use the OIDC picture */ }
+    }
+    return { who: { sub: info.sub, email: info.email, avatar: avatar ?? null }, mode: p.mode, origin: p.origin };
+  }
+
+  /** Only the client already registered for this dashboard can host account settings. */
+  async accountClient(origin: string): Promise<string | undefined> {
+    const saved = await this.saved();
+    return saved?.redirects.includes(origin + CALLBACK_PATH) ? saved.clientId : undefined;
   }
 
   private async disco(): Promise<Discovery> {

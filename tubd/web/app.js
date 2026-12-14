@@ -21,7 +21,7 @@ import { aquarium } from './aquarium.js';
  * @typedef {TubLimits & { supported: boolean, reason?: string, inSlice: boolean, machine: { cpus: number, memoryBytes: number }, usage?: LimitUsage, restarted?: boolean }} LimitsInfo
  * @typedef {{ id: 'sherlock' | 'clerk' | 'custom', enabled: boolean, blocked?: boolean, detail?: string, shared?: boolean, env: string[], guide: string }} Provider
  * @typedef {{ default: string, providers: Provider[], usedBy: Record<string, string[] | undefined> }} Providers
- * @typedef {{ connected: boolean, url: string, email?: string, tier?: string, access?: 'public' | 'beta', services: { id: 'mqtt' | 'turn' | 'email', env: string[], guide: string }[], appEnv: string[] }} ShebangServicesStatus
+ * @typedef {{ connected: boolean, url: string, email?: string, avatar?: string, tier?: string, access?: 'public' | 'beta', services: { id: 'mqtt' | 'turn' | 'email', env: string[], guide: string }[], appEnv: string[] }} ShebangServicesStatus
  * @typedef {{ domain: string, kind: 'direct' | 'npm' | 'caddy' | 'traefik', reach: 'network' | 'host', host?: string, container?: string, email?: string, url?: string, user?: string, password?: true, ssl?: boolean, server?: string, entryPoint?: string, certResolver?: string, manual?: boolean, appliedAt?: string, error?: string, connector?: string }} Proxy
  * @typedef {{ enabled: boolean, connect: boolean, proxies?: Proxy[], via?: 'login' | 'sign-in' | 'token', login?: { state: 'waiting' | 'setting-up' | 'failed', url?: string, error?: string }, zones?: string[], domain?: string, tunnelName?: string, status?: string, connections?: number, edges?: { colo: string, since?: string }[], connector?: string, error?: string, tunnels?: TunnelOne[], dashboard?: string, dashboardAddress?: DashAddr, relay?: Relay }} Tunnel
  * @typedef {{ domain: string, name: string, connected: boolean, agreed: boolean, account: boolean, beta?: boolean, mobile?: boolean }} Relay
@@ -9720,7 +9720,7 @@ function tubMark(t, st, size = '') {
  */
 function dashboardMark(look = {}) {
   const custom = look.icon || look.iconUrl;
-  const mark = tubMark(custom ? look : { iconUrl: '/brands/sailor-hat.svg' }, undefined,
+  const mark = tubMark(custom ? look : { iconUrl: '/brands/instance-hat.svg' }, undefined,
     custom ? 'instance-mark' : 'instance-mark sailor');
   if (look.iconUrl) mark.querySelector('img')?.addEventListener('error', () => mark.replaceWith(dashboardMark()), { once: true });
   return mark;
@@ -10073,6 +10073,101 @@ function shebangMark(size) {
   return h('img', { src: '/brands/shebang.svg', alt: '', width: size, height: size });
 }
 
+/** @typedef {{ sub: string, clientId?: string }} ShebangAccount */
+/** @typedef {{ username?: string, methods?: Methods, shebangEmail?: string, shebangAvatar?: string, shebangAccount?: ShebangAccount }} DashboardOwner */
+/** @type {DashboardOwner} */
+let signedOwner = {};
+// The account frame can change the photo after the login snapshot was taken.
+/** @type {{ sub: string, url?: string } | undefined} */
+let framePhoto;
+
+/** The logo identifies the provider. The portrait identifies the person.
+ * @param {string} email @param {string} [url] */
+function accountPortrait(email, url) {
+  const owner = signedOwner.shebangAccount && signedOwner.shebangEmail === email;
+  if (owner && framePhoto) url = framePhoto.url;
+  const portrait = h('span', { class: 'account-portrait' + (owner ? ' owner-portrait' : ''), 'aria-hidden': 'true' },
+    h('span', { class: 'account-initial' }, email.trim().charAt(0).toUpperCase() || '?'),
+    h('span', { class: 'account-badge' }, shebangMark(14)));
+  if (url) {
+    try {
+      const src = new URL(url, location.origin);
+      const allowed = src.origin === location.origin || src.origin === 'https://avatars.githubusercontent.com' ||
+        src.origin === 'https://lh3.googleusercontent.com' ||
+        (src.origin === 'https://auth.shebang.pro' && src.pathname.startsWith('/storage/v1/object/public/avatars/'));
+      if (allowed && !src.username && !src.password) {
+        const photo = h('img', { class: 'account-photo', alt: '', referrerpolicy: 'no-referrer' });
+        photo.addEventListener('error', () => photo.remove(), { once: true });
+        photo.src = src.href;
+        portrait.append(photo);
+      }
+    } catch { /* Keep the initial if the provider returns an invalid URL. */ }
+  }
+  return portrait;
+}
+
+/** @param {DashboardOwner} me */
+function updateOwner(me) {
+  if (framePhoto && framePhoto.sub !== me.shebangAccount?.sub) framePhoto = undefined;
+  signedOwner = me;
+  const rail = document.querySelector('[data-nav=account]');
+  rail?.querySelector('.account-portrait')?.remove();
+  if (me.shebangAccount && me.shebangEmail) rail?.append(accountPortrait(me.shebangEmail, me.shebangAvatar));
+}
+
+/** The provider owns the fields, verification and deletion confirmation.
+ * @param {ShebangAccount} account */
+function manageShebang(account) {
+  const more = h('a', { class: 'btn btn-small', href: sherlockOrigin + '/account', target: '_blank', rel: 'noopener noreferrer' },
+    icon('external', 16), 'Open Shebang account');
+  const loading = h('p', { class: 'muted small', role: 'status' }, 'Loading account settings…');
+  const content = h('div', { class: 'account-panel' }, loading);
+  const d = setupDialog('user', 'Shebang account', () => content);
+  const fallback = () => content.replaceChildren(
+    h('div', { class: 'row' }, more, btn('logout', 'Sign out', { onclick: () => { d.close(); document.getElementById('signout')?.click(); } })),
+    h('a', { class: 'muted small', href: sherlockOrigin + '/account#delete-account', target: '_blank', rel: 'noopener noreferrer' },
+      'Delete account on Shebang', icon('external', 13)));
+  if (!account.clientId || !shebangHere()) return fallback();
+  const url = new URL('/embed/account', sherlockOrigin);
+  for (const [key, value] of Object.entries({ ...SHERLOCK_THEME, client_id: account.clientId, origin: location.origin, expect_sub: account.sub, share_avatar: 1 })) {
+    url.searchParams.set(key, String(value));
+  }
+  const frame = h('iframe', { src: url.href, title: 'Manage your Shebang account', referrerpolicy: 'no-referrer' });
+  const timer = setTimeout(fallback, 15000);
+  /** @param {MessageEvent} event */
+  const receive = event => {
+    if (!frame.isConnected || event.origin !== url.origin || event.source !== frame.contentWindow ||
+        event.data?.source !== 'shebang-account') return;
+    const { type, height, sub, avatar_url } = event.data;
+    if (type === 'avatar' && sub === account.sub && sub === signedOwner.shebangAccount?.sub &&
+        signedOwner.shebangEmail && (avatar_url === null || typeof avatar_url === 'string')) {
+      framePhoto = { sub, url: avatar_url ?? undefined };
+      for (const portrait of document.querySelectorAll('.owner-portrait')) {
+        portrait.replaceWith(accountPortrait(signedOwner.shebangEmail, framePhoto.url));
+      }
+    }
+    if (type === 'resize' && Number.isFinite(height)) frame.style.height = Math.min(12000, Math.max(120, Math.ceil(height))) + 'px';
+    if (type === 'ready') {
+      clearTimeout(timer);
+      loading.remove();
+    }
+    if (type === 'error') {
+      clearTimeout(timer);
+      fallback();
+    }
+    if (type === 'signed-out' && d.open) {
+      d.close();
+      void endSession();
+    }
+  };
+  window.addEventListener('message', receive);
+  d.addEventListener('close', () => {
+    clearTimeout(timer);
+    window.removeEventListener('message', receive);
+  }, { once: true });
+  content.append(frame);
+}
+
 /** @param {Node} mark @param {string | Node} title @param {string} detail @param {...Node} actions */
 function identityCard(mark, title, detail, ...actions) {
   return h('div', { class: 'linked identity-card' }, h('span', { class: 'identity-mark' }, mark),
@@ -10096,10 +10191,11 @@ function setupDialog(glyph, title, contents) {
 
 /** @param {string} [open] the section to show open */
 async function showSettings(open) {
-  /** @type {[{ username?: string, methods?: Methods, shebangEmail?: string }, Instance]} */
+  /** @type {[DashboardOwner, Instance]} */
   const [me, inst] = await Promise.all([api('GET', '/v1/session'), api('GET', '/v1/instance')]);
   if (!me || !inst) return;
   updateHomeMark(inst);
+  updateOwner(me);
   const hasPassword = me.methods?.password !== false;
 
   const passwordDialog = () => setupDialog('lock', hasPassword ? 'Change password' : 'Switch to local sign-in', close => {
@@ -10248,8 +10344,10 @@ async function showSettings(open) {
   };
   if (hasPassword) account.body.append(identityCard(icon('user', 24), me.username || 'Local account', 'Local sign-in',
     btn('lock', 'Change password', { class: 'btn btn-small', onclick: passwordDialog })));
+  const active = me.shebangAccount;
   account.body.append(me.shebangEmail
-    ? identityCard(shebangMark(26), me.shebangEmail, 'Shebang sign-in',
+    ? identityCard(accountPortrait(me.shebangEmail, me.shebangAvatar), me.shebangEmail, 'Shebang sign-in',
+        ...(active ? [btn('gear', 'Manage account', { class: 'btn btn-small', onclick: () => manageShebang(active) })] : []),
         btn('x', 'Unlink', { class: 'btn btn-small btn-quiet btn-danger', onclick: unlink }))
     : identityCard(shebangMark(26), 'Shebang', 'Sign in with your Shebang account',
         btn('plus', 'Link account', { class: 'btn btn-small', onclick: () => linkDialog() })));
@@ -10318,7 +10416,7 @@ async function showSettings(open) {
     (id) => `#/settings/${id}`,
     'Settings',
     { mesh: 'A private network for your tubs and devices.', disks: 'Storage for new tubs and unused Docker images.' },
-    (id) => SETTINGS_SIMPLE.has(id),
+    (id) => SETTINGS_SIMPLE.has(id) || (id === 'account' && !!me.shebangAccount),
   );
   page.el.classList.add('settings-page');
   render(h('div', { class: 'page-head settings-head' }, h('h1', {}, 'Settings'), advancedToggle()), page.el);
@@ -11808,7 +11906,7 @@ async function servicesAgreement(o = {}) {
       return void account.replaceChildren();
     }
     /** @type {ShebangServicesStatus} */
-    const st = await api('GET', '/v1/services').catch(() => null);
+    const st = await api('GET', '/v1/services?profile=true').catch(() => null);
     beta.hidden = !settings || !st?.connected || st.access !== 'public';
     if (!st) return void account.replaceChildren();
     if (welcome) stepDone(st.connected);
@@ -11847,12 +11945,14 @@ async function servicesAgreement(o = {}) {
           ];
         }),
     });
+    const avatar = st.avatar ?? (st.email && st.email === signedOwner.shebangEmail ? signedOwner.shebangAvatar : undefined);
+    const portrait = accountPortrait(st.email ?? 'Shebang', avatar);
     account.replaceChildren(
       st.connected && settings
-        ? identityCard(shebangMark(26), st.email ?? 'Shebang', 'Shebang Services are bound to this account.',
+        ? identityCard(portrait, st.email ?? 'Shebang', 'Shebang Services are bound to this account.',
             ...(st.access === 'public' ? [] : [h('span', { class: 'tag tag-beta' }, 'Beta')]), disconnect)
         : st.connected
-        ? h('div', { class: 'row' }, h('span', { class: 'svc-connected' }, icon('check', 15), 'Connected as ', h('strong', {}, st.email ?? 'your shebang account')), disconnect)
+        ? h('div', { class: 'row' }, h('span', { class: 'svc-connected' }, portrait, 'Connected as ', h('strong', {}, st.email ?? 'your shebang account')), disconnect)
         : h(
             'div',
             { class: 'row' },
@@ -13242,7 +13342,8 @@ async function start() {
     if (setup.embed) sherlockOrigin = setup.embed;
     if (setup.needed) return showSetup(setup.shebang);
     const me = await fetch('/v1/session', { credentials: 'same-origin' });
-    if (!me.ok) return showSignIn(setup);
+    if (!me.ok) { updateOwner({}); return showSignIn(setup); }
+    updateOwner(await me.json());
     chrome(true);
     if (receiptTimer === undefined) {
       await pullReceipts();
@@ -13274,10 +13375,15 @@ document.getElementById('signout')?.addEventListener('click', async () => {
   // Signing out loses unsaved edits as surely as leaving the page does.
   const lost = lostWork();
   if (lost && !(await confirmDialog({ title: 'Sign out?', words: `${lost} has changes that are not saved. Signing out loses them.`, act: 'Sign out without saving', danger: true, icon: 'logout' }))) return;
+  await endSession();
+});
+
+async function endSession() {
   unsavedWork.clear();
   await api('DELETE', '/v1/session').catch(() => undefined);
+  updateOwner({});
   showSignIn();
-});
+}
 window.addEventListener('hashchange', () => {
   if (!side.hidden) {
     route();

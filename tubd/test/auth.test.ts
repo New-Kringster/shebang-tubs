@@ -102,7 +102,15 @@ describe('Auth', () => {
     await auth.linkShebang({ sub: 'u-1', email: 'b@example.com' });
     assert.deepEqual(auth.methods, { password: true, sherlock: true });
     assert.equal(auth.shebangEmail, 'b@example.com');
-    assert.ok(auth.checkSession(await auth.loginShebang('c4', { sub: 'u-1', email: 'b@example.com' })));
+    const local = await auth.login('local', 'braven', PW);
+    const shebang = await auth.loginShebang('c4', { sub: 'u-1', email: 'b@example.com', avatar: 'https://avatars.githubusercontent.com/u/1' });
+    assert.ok(auth.checkSession(shebang));
+    assert.equal(auth.signedInWithShebang(local), false);
+    assert.equal(auth.signedInWithShebang(shebang), true);
+    const again = new Auth(dir);
+    await again.init();
+    assert.equal(again.signedInWithShebang(shebang), true);
+    assert.equal(again.shebangAvatar, 'https://avatars.githubusercontent.com/u/1');
     await rejects(auth.loginShebang('c4', { sub: 'u-2', email: 'eve@example.com' }), 403);
     // Apple's Hide My Email makes another shebang account: the refusal says how to join them.
     await assert.rejects(auth.loginShebang('c4', { sub: 'u-3', email: 'x7q@privaterelay.appleid.com' }), (e: unknown) => e instanceof AuthError && e.status === 403 && /connect Apple under Sign-in methods/.test(e.message));

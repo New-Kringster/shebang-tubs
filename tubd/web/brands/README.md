@@ -16,3 +16,6 @@ TURN is shown with the WebRTC mark: it is the relay WebRTC calls use.
 sailor-hat.svg and sailor-hat-beta.svg are Tubbie's sailor's cap for the
 wordmark (red ribbons for releases, blue for betas), drawn for tubd. The full
 brand set, icon and wordmark files included, is in `brand/` at the repo root.
+
+The instance-hat variants use the same ribbon colours without the dark outline.
+Use them for the default instance picture in navigation and Settings.

@@ -103,6 +103,9 @@ describe('connecting shebang services and provisioning apps', () => {
     assert.equal(done.status, 302);
     assert.equal(done.headers.get('location'), '/#/settings');
     assert.equal(services.connected, true);
+    const profile = await fetch(base + '/v1/services?profile=true', { headers: ownerHeaders() });
+    assert.equal((await profile.json()).avatar, 'https://avatars.githubusercontent.com/u/2');
+    assert.equal((await services.status()).avatar, undefined);
 
     const st = (await (await fetch(`${base}/v1/services`, { headers: { authorization: `Bearer ${auth.apiKey}` } })).json()) as { connected: boolean; email: string; tier: string; services: { id: string; guide: string }[] };
     assert.deepEqual([st.connected, st.email, st.tier, (st as { access?: string }).access], [true, 'owner@example.com', 'free', 'beta']);

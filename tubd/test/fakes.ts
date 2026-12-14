@@ -332,6 +332,10 @@ export function fakeSherlockOidc() {
       s.tokens.set(t, c.who);
       return json(200, { access_token: t, token_type: 'bearer' });
     }
+    if (p === '/account/v1/avatar') {
+      const who = s.tokens.get(new Headers(init?.headers).get('authorization')?.slice(7) ?? '');
+      return who ? json(200, { id: who.sub, avatar_url: 'https://auth.shebang.pro/storage/v1/object/public/avatars/' + who.sub + '/photo.png' }) : json(401, {});
+    }
     if (p === '/oauth/userinfo') {
       const who = s.tokens.get(((init?.headers as Record<string, string>)?.authorization ?? '').replace('Bearer ', ''));
       return who ? json(200, who) : json(401, { error: 'invalid_token' });
@@ -399,7 +403,7 @@ export function fakeShebangServices() {
     }
     const key = String((init?.headers as Record<string, string> | undefined)?.authorization ?? '').replace('Bearer ', '');
     if (!s.keys.has(key)) return json(401, { error: 'unknown or revoked account key' });
-    if (url.pathname === '/v1/account' && method === 'GET') return json(200, { email: 'owner@example.com', tier: s.tier, access: s.access, limits: {} });
+    if (url.pathname === '/v1/account' && method === 'GET') return json(200, { avatar_url: url.searchParams.has('profile') ? 'https://avatars.githubusercontent.com/u/2' : undefined, email: 'owner@example.com', tier: s.tier, access: s.access, limits: {} });
     if (url.pathname === '/v1/account/access-code' && method === 'POST') {
       const norm = (c: string) => c.toUpperCase().replace(/[^A-Z0-9]/g, '');
       if (norm(String(body.code)) !== norm(s.accessCode)) return json(400, { error: 'that access code is not valid, or has been used up', reason: 'code' });

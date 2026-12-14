@@ -45,9 +45,14 @@ export const instanceActions: Action[] = [
     id: 'session.get', method: 'GET', path: '/v1/session', group: 'read',
     title: 'Who am I', doc: 'Who is calling: the owner, or a key ({kind: key, agent?: {id, name, grant?}}), with the instance\'s access mode.',
     input: {},
-    run: (_i, c, d) =>
+    run: async (_i, c, d) =>
       c.caller.kind === 'owner'
-        ? { kind: 'owner', username: d.auth.username, methods: d.auth.methods, shebangEmail: d.auth.shebangEmail, access: d.settings?.access ?? 'scoped' }
+        ? { kind: 'owner', username: d.auth.username, methods: d.auth.methods, shebangEmail: d.auth.shebangEmail,
+            shebangAvatar: d.auth.shebangAvatar,
+            ...(d.auth.signedInWithShebang(c.caller.session) ? {
+              shebangAccount: { sub: d.auth.shebangSub, clientId: await d.shebang?.accountClient?.(c.origin ?? '').catch(() => undefined) },
+            } : {}),
+            access: d.settings?.access ?? 'scoped' }
         : { kind: 'key', ...(c.caller.agent ? { agent: { id: c.caller.agent.id, name: c.caller.agent.name, ...(c.caller.agent.grant ? { grant: c.caller.agent.grant } : {}), ...(c.caller.agent.asked ? { asked: c.caller.agent.asked } : {}) } } : {}), access: d.settings?.access ?? 'scoped' },
   }),
   action({
@@ -576,8 +581,8 @@ export const instanceActions: Action[] = [
   action({
     id: 'services.get', method: 'GET', path: '/v1/services', group: 'read',
     title: 'Show Shebang services', doc: 'Shebang services (MQTT, TURN, …): connected?, the account\'s tier and access, how tubs use them.',
-    input: {},
-    run: (_i, _c, d) => need(d.services, NO_SERVICES).status(),
+    input: { profile: s.opt(s.bool('include the connected account picture', { in: 'query' })) },
+    run: (i, c, d) => need(d.services, NO_SERVICES).status(c.caller.kind === 'owner' && i.profile === true),
   }),
   action({
     id: 'services.usage', method: 'GET', path: '/v1/services/usage', group: 'read',

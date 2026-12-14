@@ -70,6 +70,7 @@ interface Saved {
 }
 
 export interface ServicesStatus {
+  avatar?: string;
   connected: boolean;
   url: string;
   email?: string;
@@ -320,7 +321,7 @@ export class ShebangServices {
     return `${tub}@${this.instanceId()}`;
   }
 
-  async status(): Promise<ServicesStatus> {
+  async status(profile = false): Promise<ServicesStatus> {
     const base = {
       url: this.url,
       services: SERVICES.map((id) => ({ id, env: SERVICES_ENV[id], guide: SERVICES_GUIDE[id] })),
@@ -328,9 +329,9 @@ export class ShebangServices {
     };
     if (!this.saved) return { connected: false, ...base };
     // Refresh the tier and access (Braven may have approved the account or let it in); fall back to what we knew.
-    const acct = await this.call<{ email?: string; tier?: string; access?: ServicesAccess; limits?: unknown }>('GET', '/v1/account').catch(() => undefined);
+    const acct = await this.call<{ email?: string; tier?: string; access?: ServicesAccess; limits?: unknown; avatar_url?: string }>('GET', profile ? '/v1/account?profile=1' : '/v1/account').catch(() => undefined);
     if (acct) await this.remember(acct);
-    return { connected: true, ...base, email: this.saved.email, tier: this.saved.tier, access: this.saved.access ?? 'beta', limits: acct?.limits };
+    return { connected: true, ...base, ...(profile && acct?.avatar_url ? { avatar: acct.avatar_url } : {}), email: this.saved.email, tier: this.saved.tier, access: this.saved.access ?? 'beta', limits: acct?.limits };
   }
 
   /**

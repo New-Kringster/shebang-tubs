@@ -90,7 +90,9 @@ describe('owner sign-in with shebang, and receipts', () => {
     const session = cookieOf(back, 'tubd_session')!;
     assert.ok(session);
     const me = await (await get('/v1/session', { cookie: session })).json();
-    assert.deepEqual(me, { kind: 'owner', username: OWNER.email, methods: { password: false, sherlock: true }, shebangEmail: OWNER.email, access: 'scoped' });
+    assert.deepEqual(me, { kind: 'owner', username: OWNER.email, methods: { password: false, sherlock: true }, shebangEmail: OWNER.email,
+      shebangAvatar: 'https://auth.shebang.pro/storage/v1/object/public/avatars/user-braven/photo.png',
+      shebangAccount: { sub: OWNER.sub, clientId: sherlock.s.clients.at(-1)?.client_id }, access: 'scoped' });
     assert.equal(sherlock.s.clients.at(-1)?.token_endpoint_auth_method, 'none', 'a public client: no secret to keep');
     assert.deepEqual(sherlock.s.clients.at(-1)?.redirect_uris, [`${base}/v1/owner/shebang/callback`]);
     assert.equal((sherlock.s.clients.at(-1) as { logo_uri?: string } | undefined)?.logo_uri, `${base}/app-icon.png`, 'the client carries the dashboard\'s app icon');
@@ -129,6 +131,31 @@ describe('owner sign-in with shebang, and receipts', () => {
     assert.match(decodeURIComponent(eve.back.headers.get('location') ?? ''), /eve@example\.com is not this instance's owner/);
     const again = await get(`/v1/owner/shebang/start?mode=setup&origin=${encodeURIComponent(base)}`);
     assert.match(decodeURIComponent(again.headers.get('location') ?? ''), /already has an owner/);
+  });
+
+  it('accepts only this account’s photo, supports older providers and survives photo outages', async () => {
+    const photo = 'https://avatars.githubusercontent.com/u/42';
+    const who = { ...OWNER, picture: photo };
+    for (const mode of ['legacy', 'mismatch', 'down', 'removed']) {
+      const login = new OwnerShebang(dir, {
+        issuer: 'https://auth.shebang.pro/auth/v1',
+        fetch: async (input, init) => {
+          const path = new URL(String(input)).pathname;
+          if (path === '/account/v1/avatar') {
+            if (mode === 'legacy') return new Response(null, { status: 405 });
+            if (mode === 'down') throw new Error('unavailable');
+            if (mode === 'removed') return Response.json({ id: OWNER.sub, avatar_url: null });
+            return Response.json({ id: 'other', avatar_url: 'https://avatars.githubusercontent.com/u/7' });
+          }
+          if (path === '/account/v1/me') return Response.json({ id: OWNER.sub, avatar_url: photo + '?old' });
+          return sherlock.fetchFn(input, init);
+        },
+      });
+      const start = await login.start(base, 'login');
+      const back = new URL(sherlock.consent(start.url, who)).searchParams;
+      const result = await login.finish(back.get('code')!, back.get('state')!, start.browser);
+      assert.equal(result.who.avatar, mode === 'legacy' ? photo + '?old' : mode === 'removed' ? null : photo, mode);
+    }
   });
 
   it('leaves a receipt for every change, by the owner or an agent, failed ones included', async () => {

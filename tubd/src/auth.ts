@@ -29,6 +29,7 @@ export class AuthError extends Error {
 export interface ShebangIdentity {
   sub: string;
   email?: string;
+  avatar?: string | null;
 }
 
 interface OwnerFile {
@@ -46,7 +47,8 @@ export interface SignInMethods {
   sherlock: boolean;
 }
 
-type Sessions = Record<string, number>; // sha256(token) hex -> expiry, ms since epoch
+// Existing sessions and password sign-ins store just the expiry.
+type Sessions = Record<string, number | { expires: number; sub: string }>;
 
 export const SESSION_DAYS = 30;
 export const MIN_PASSWORD = 10;
@@ -159,6 +161,17 @@ export class Auth {
     return this.owner?.sherlock ? (this.owner.sherlock.email ?? this.owner.sherlock.sub) : undefined;
   }
 
+  get shebangAvatar(): string | undefined {
+    return this.owner?.sherlock?.avatar ?? undefined;
+  }
+
+  /** A linked account alone does not mean this browser used it to sign in. */
+  signedInWithShebang(token: string): boolean {
+    const session = this.sessions[hashHex(token)];
+    if (!session || !this.shebangSub) return false;
+    return typeof session === 'number' ? !this.owner?.password : session.sub === this.shebangSub;
+  }
+
   /** The linked shebang account's sherlock id, which a phone's sherlock token must name. */
   get shebangSub(): string | undefined {
     return this.owner?.sherlock?.sub;
@@ -177,14 +190,14 @@ export class Auth {
   async setupShebang(who: ShebangIdentity): Promise<string> {
     if (this.owner) throw new AuthError(409, 'this instance already has an owner');
     const username = who.email && USERNAME.test(who.email) ? who.email : 'owner';
-    await this.saveOwner({ username, sherlock: { sub: who.sub, email: who.email }, createdAt: new Date().toISOString() });
-    return this.newSession();
+    await this.saveOwner({ username, sherlock: { sub: who.sub, email: who.email, avatar: who.avatar }, createdAt: new Date().toISOString() });
+    return this.newSession(who.sub);
   }
 
   /** Signs in the owner's linked shebang account; any other account is refused. */
   async loginShebang(client: string, who: ShebangIdentity): Promise<string> {
     await this.checkShebangOwner(client, who);
-    return this.newSession();
+    return this.newSession(who.sub);
   }
 
   /** Throws unless this is the owner's linked shebang account (counted like a failed sign-in). No session: the mobile API uses it. */
@@ -198,14 +211,17 @@ export class Auth {
         : '';
       throw new AuthError(403, `${who.email ?? 'that shebang account'} is not this instance's owner${relay}`);
     }
-    if (who.email && who.email !== this.owner.sherlock.email) await this.saveOwner({ ...this.owner, sherlock: { sub: who.sub, email: who.email } });
+    const linked = this.owner.sherlock;
+    const email = who.email ?? linked.email;
+    const avatar = who.avatar === undefined ? linked.avatar : who.avatar;
+    if (email !== linked.email || avatar !== linked.avatar) await this.saveOwner({ ...this.owner, sherlock: { sub: who.sub, email, avatar } });
     this.failures.delete(client);
   }
 
   /** Lets this shebang account sign in as the owner (replacing any linked before). */
   async linkShebang(who: ShebangIdentity): Promise<void> {
     if (!this.owner) throw new AuthError(409, 'no owner yet');
-    await this.saveOwner({ ...this.owner, sherlock: { sub: who.sub, email: who.email } });
+    await this.saveOwner({ ...this.owner, sherlock: { sub: who.sub, email: who.email, avatar: who.avatar } });
   }
 
   /** Stops the shebang account signing in. Needs a password to fall back on. */
@@ -332,7 +348,7 @@ export class Auth {
 
   checkSession(token: string): boolean {
     const exp = this.sessions[hashHex(token)];
-    return exp !== undefined && exp > Date.now();
+    return exp !== undefined && (typeof exp === 'number' ? exp : exp.expires) > Date.now();
   }
 
   async logout(token: string): Promise<void> {
@@ -340,16 +356,17 @@ export class Auth {
     await this.saveSessions();
   }
 
-  private async newSession(): Promise<string> {
+  private async newSession(sub?: string): Promise<string> {
     const token = randomBytes(32).toString('base64url');
-    this.sessions[hashHex(token)] = Date.now() + SESSION_DAYS * 86_400_000;
+    const expires = Date.now() + SESSION_DAYS * 86_400_000;
+    this.sessions[hashHex(token)] = sub ? { expires, sub } : expires;
     await this.saveSessions();
     return token;
   }
 
   private async saveSessions(): Promise<void> {
     const now = Date.now();
-    for (const [k, exp] of Object.entries(this.sessions)) if (exp <= now) delete this.sessions[k];
+    for (const [k, exp] of Object.entries(this.sessions)) if ((typeof exp === 'number' ? exp : exp.expires) <= now) delete this.sessions[k];
     await writeAtomic(this.file('sessions.json'), JSON.stringify(this.sessions) + '\n');
   }
 

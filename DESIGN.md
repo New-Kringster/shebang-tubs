@@ -122,6 +122,7 @@ Keep Advanced beside the page title. Use one row of equally spaced icons on desk
 
 - Show the connected identity once with its provider mark and action. Keep sign-in and service connections separate. Place the Shebang account and sign-in note below all service controls.
 - Use the instance image on Home, on the phone’s Overview button and in About this instance. The sailor hat is the default. A camera badge marks the editable image in About. Reuse the tub icon picker for library icons, colours and uploads.
+- Pair the account holder’s photo or initial with a small Shebang badge at the lower right. Reserve the standalone logo for provider actions. Show Manage account for a Shebang session, and keep verification inside the provider’s own frame.
 - Lead with saved settings. Put setup fields in a dialog and keep errors beside the fields.
 - Use small cards for limits, schedule and capacity. Label what each visual measures.
 - Group alert switches by topic. Show how many are on and let people open individual alerts to see the details.

@@ -28,6 +28,8 @@ describe('beta builds', () => {
     const beta = await WebAssets.load(WEB, { beta: true });
     assert.equal(body(beta, '/favicon.svg'), body(release, '/favicon-beta.svg'));
     assert.equal(body(beta, '/brands/sailor-hat.svg'), body(release, '/brands/sailor-hat-beta.svg'));
+    assert.equal(body(beta, '/brands/instance-hat.svg'), body(release, '/brands/instance-hat-beta.svg'));
+    for (const build of [release, beta]) assert.doesNotMatch(body(build, '/brands/instance-hat.svg'), /#1f1b1a/);
     assert.notEqual(body(release, '/favicon.svg'), body(release, '/favicon-beta.svg'));
     assert.match(body(beta, '/'), /<html lang="en" data-channel="beta">/);
     assert.doesNotMatch(body(release, '/'), /data-channel/);

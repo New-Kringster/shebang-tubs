@@ -32,7 +32,7 @@ try {
       return route.fulfill({ response, json: { ...await response.json(), profile: instanceProfile } });
     }
     if (req.method() === 'GET') return route.continue();
-    writes.push({ path: new URL(req.url()).pathname, data: req.postDataJSON() });
+    writes.push({ path: new URL(req.url()).pathname, data: req.postData() ? req.postDataJSON() : undefined });
     return route.fulfill({ json: { changed: true } });
   });
   const visit = async (id: string) => {
@@ -48,6 +48,27 @@ try {
   assert.equal(await page.locator('[data-section=phones]').count(), 0);
   const account = page.locator('details[data-section=account]');
   assert.equal((await account.innerText()).match(/sam@example.com/g)?.length, 1);
+  await account.locator('.account-portrait .account-photo').waitFor();
+  await account.getByRole('button', { name: 'Manage account' }).click();
+  const frame = page.locator('.account-panel iframe');
+  const frameURL = new URL((await frame.getAttribute('src'))!);
+  assert.equal(frameURL.searchParams.get('expect_sub'), 'sam');
+  assert.equal(frameURL.searchParams.get('origin'), new URL(mock.url).origin);
+  assert.equal(frameURL.searchParams.get('client_id'), 'test-client');
+  await page.frameLocator('.account-panel iframe').getByText('Delete account').waitFor();
+  assert.equal(frameURL.searchParams.get('share_avatar'), '1');
+  const changePhoto = (sub: string, url: string | null) => page.frameLocator('.account-panel iframe').locator('body')
+    .evaluate((_, data) => parent.postMessage({ source: 'shebang-account', type: 'avatar', ...data }, location.origin), { sub, avatar_url: url });
+  await changePhoto('other', null);
+  await account.locator('.account-photo').waitFor();
+  await changePhoto('sam', null);
+  await page.waitForSelector('.owner-portrait .account-photo', { state: 'detached' });
+  await changePhoto('sam', '/mock-avatar.svg?v=2');
+  await account.locator('.account-photo[src$="?v=2"]').waitFor();
+  await page.locator('[data-nav=account] .account-photo[src$="?v=2"]').waitFor();
+  await page.evaluate(() => window.postMessage({ source: 'shebang-account', type: 'signed-out' }, location.origin));
+  await page.keyboard.press('Escape');
+  assert.ok(!writes.some(w => w.path === '/v1/session'));
   await account.getByText('Unlink').click();
   await page.fill('dialog input[name=username]', 'local-owner');
   const passwords = page.locator('dialog input[type=password]');
@@ -61,6 +82,7 @@ try {
   await page.waitForSelector('dialog[open]', { state: 'hidden' });
   assert.deepEqual([...writes], [{ path: '/v1/owner/password', data: { localUsername: 'local-owner', next: 'stand-in password' } }]);
   await account.getByText('local-owner').waitFor();
+  assert.equal(await page.getByText('Manage account').count(), 0);
   assert.equal(await account.getByText('Unlink').count(), 0);
   await visit('agents');
   const metadata = page.locator('.agent-meta').first();
@@ -119,11 +141,20 @@ try {
   assert.deepEqual(Object.values((writes.at(-1)?.data as { events: Record<string, boolean> }).events), [!was]);
 
   await visit('services');
+  await page.locator('.svc-footer .account-portrait .account-photo').waitFor();
   const consent = page.locator('[data-section=services] .fold-title input');
   assert.equal(await consent.isChecked(), true);
   await consent.click();
   await page.waitForSelector('details[open][data-section=services]');
   assert.deepEqual(writes.at(-1), { path: '/v1/services/consent', data: { agreed: false } });
+  writes.length = 0;
+  await page.goto('about:blank');
+  await visit('account');
+  await account.getByRole('button', { name: 'Manage account' }).click();
+  const signedOut = page.waitForRequest(req => req.method() === 'DELETE' && req.url().endsWith('/v1/session'));
+  await page.frameLocator('.account-panel iframe').getByText('Sign out', { exact: true }).click();
+  await signedOut;
+  await page.waitForSelector('[data-nav=account] .account-portrait', { state: 'detached' });
   assert.deepEqual(errors, []);
   console.log('PASS Settings navigation, instance icons, conversion, setup dialogs, alerts and service consent');
 } finally {

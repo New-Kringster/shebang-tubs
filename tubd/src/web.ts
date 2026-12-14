@@ -17,7 +17,7 @@ const TYPES: Record<string, string> = {
 
 export const SECURITY_HEADERS: Record<string, string> = {
   'content-security-policy':
-    "default-src 'self'; img-src 'self' data: https://avatars.githubusercontent.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    "default-src 'self'; img-src 'self' data: https://avatars.githubusercontent.com https://auth.shebang.pro/storage/v1/object/public/avatars/ https://lh3.googleusercontent.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'no-referrer',
   'x-frame-options': 'DENY',
@@ -37,6 +37,7 @@ const BETA_FILES: Record<string, string> = {
   '/favicon.svg': '/favicon-beta.svg',
   '/app-icon.png': '/app-icon-beta.png',
   '/brands/sailor-hat.svg': '/brands/sailor-hat-beta.svg',
+  '/brands/instance-hat.svg': '/brands/instance-hat-beta.svg',
 };
 
 /** Whether a version is a prerelease (0.25.0-beta.1): those get the beta marks. */

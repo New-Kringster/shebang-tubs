@@ -478,6 +478,29 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
     };
     const p = u.pathname;
     if (opts.extra && (await opts.extra(req, res, u))) return;
+    if (p === '/mock-avatar.svg') {
+      res.writeHead(200, { 'content-type': 'image/svg+xml' });
+      return res.end(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+        <path fill="#9badcf" d="M0 0h64v64H0z"/><path fill="#263450" d="M3 64q4-21 29-21t29 21"/>
+        <path fill="#ebac84" d="M25 38h14v9q-7 9-14 0z"/><ellipse cx="32" cy="28" rx="16" ry="18" fill="#ffd2ad"/>
+        <path fill="#31242e" d="M16 30Q7 8 25 8q23-10 25 12l-2 11-5-11q-12 7-22 3l-5 9Z"/>
+        <g stroke="#322831" fill="none" stroke-width="1.8"><circle cx="25" cy="30" r="5"/><circle cx="39" cy="30" r="5"/><path d="M30 30h4m-6 8q4 4 8 0"/></g></svg>`);
+    }
+    if (p === '/embed/account') {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      return res.end(`<!doctype html><meta name="viewport" content="width=device-width"><style>
+        html{color-scheme:dark;background:#323335}body{margin:0;font:14px system-ui;color:#f6f6f2}section,header{background:#242527;border-radius:16px;padding:16px;margin-bottom:12px}
+        header,div{display:flex;align-items:center;gap:12px}div+div{border-top:1px solid #ffffff18;padding-top:13px;margin-top:13px}
+        img{width:46px;border-radius:50%}small{display:block;color:#ccc;margin-top:4px}span{margin-left:auto;color:#ddd;font-size:13px}
+        h3{font-size:14px;margin:19px 0 8px}button{border:none;border-radius:24px;background:#444;color:white;padding:9px 14px;margin-left:auto}a{color:#ff948c}
+        </style><header><img src="/mock-avatar.svg"><strong>Sam<small>@sam</small></strong><span>Edit</span></header>
+        <h3>Sign-in and security</h3><section><div>Email<span>sam@example.com</span></div><div>Password<span>Change</span></div>
+        <div>Two-factor authentication<span>Off</span></div></section><section><div>Sign-in methods<span>Google</span></div>
+        <div>Connected apps<span>Tubs</span></div></section>
+        <section><div>Sessions<button>Sign out</button></div></section><section><a href="#delete-account">Delete account</a></section>
+        <script>const send = (type) => parent.postMessage({source:'shebang-account',type,height:document.body.scrollHeight},location.origin);
+        document.querySelector('button').onclick=()=>send('signed-out');send('resize');send('ready')</script>`);
+    }
     if (p === '/embed/signin') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       return res.end(fakeEmbed(u.searchParams));
@@ -504,7 +527,9 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       if (p === '/v1/recovery') return json(200, { expiresAt: new Date(Date.now() + 15 * 60_000).toISOString() });
       if (p === '/v1/recovery/finish') return json(403, { error: 'wrong code' });
       if (mode === 'setup' || mode === 'signin' || mode === 'signin-beta' || mode === 'signin-embed-down') return json(401, { error: 'sign in first' });
-      if (p === '/v1/session' && mode === 'shebang-owner') return json(200, {
+      if (p === '/v1/session' && mode.startsWith('shebang-owner')) return json(200, {
+        shebangAvatar: mode === 'shebang-owner' ? '/mock-avatar.svg' : undefined,
+        shebangAccount: { sub: 'sam', clientId: mode === 'shebang-owner' ? 'test-client' : undefined },
         kind: 'owner', username: 'sam@example.com', shebangEmail: 'sam@example.com', methods: { password: false, sherlock: true },
       });
       if (p === '/v1/session') return json(200, { kind: 'owner', username: 'braven', methods: { password: true, sherlock: true } });
@@ -739,7 +764,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         const on = list.filter((x) => x.enabled).map((x) => x.id);
         return json(200, { ...providers, providers: list, default: on.includes(providers.default) ? providers.default : on[0] });
       }
-      if (p === '/v1/services') return json(200, { connected: mode !== 'fresh' && mode !== 'web-account', email: 'braven@example.com', tier: 'free', access: isPublic(mode) ? 'public' : 'beta', url: 'https://services.shebang.pro', services: [], appEnv: [] });
+      if (p === '/v1/services') return json(200, { avatar: u.searchParams.has('profile') ? '/mock-avatar.svg' : undefined, connected: mode !== 'fresh' && mode !== 'web-account', email: 'braven@example.com', tier: 'free', access: isPublic(mode) ? 'public' : 'beta', url: 'https://services.shebang.pro', services: [], appEnv: [] });
       // The access code: GOOD-CODE-1234 lets the account in (for this answer only); anything else is wrong.
       if (p === '/v1/services/access-code' && req.method === 'POST') {
         const b = await body();
