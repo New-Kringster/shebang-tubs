@@ -236,7 +236,7 @@ try {
   await store.remove('duo').catch(() => undefined);
   await docker('rm', '-f', edge.network.replace('-edge', '-tunnel')).catch(() => undefined);
   await docker('network', 'rm', edge.network).catch(() => undefined);
-  // Database files belong to the containers' users; delete them from a container.
-  await docker('run', '--rm', '-v', `${root}:/x`, 'alpine:3', 'rm', '-rf', '/x/tubs').catch(() => undefined);
+  // Docker creates Caddy state and database files under this private fixture as other users.
+  await docker('run', '--rm', '--network=none', '-v', `${root}:/fixture`, 'alpine:3', 'chown', '-Rh', String(process.getuid!()), '/fixture');
   await rm(root, { recursive: true, force: true });
 }
