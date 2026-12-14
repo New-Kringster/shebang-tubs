@@ -42,6 +42,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { listDir, readText, writeText } from '../../src/files.ts';
 import { WebAssets } from '../../src/web.ts';
+import { parseLimits, parseSize } from '../../src/limits.ts';
 import { acceptWebSocket, refuseUpgrade } from '../../src/terminal.ts';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -391,13 +392,14 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       if (p === '/v1/disks') return json(200, machineDisks());
       if (p === '/v1/mobile') return json(200, relayDash.get(mode) ? { on: true, host: 'm-3f2a9c1e0b4d4e8a9c7b1234567890ab.tubs.dev', state: 'healthy' } : { on: false, state: 'off' });
       if (p === '/v1/stats') {
+        if (mode === 'no-stats') return json(200, { machine: { cpus: 0, cpuPercent: null, load: [], memory: null, disk: null, uptimeSeconds: null }, tubs: [] });
         // Two hours of a quiet machine with a busy spell (a jellyfin transcode) forty minutes ago.
         const now = Date.now();
         const n = 240;
         const at = Array.from({ length: n }, (_, i) => now - (n - 1 - i) * 30_000);
         const cpuPercent = at.map((_, i) => Math.round((6 + 3 * Math.sin(i / 7) + 2 * Math.sin(i / 2.3) + (i > 140 && i < 165 ? 38 * Math.sin(((i - 140) / 25) * Math.PI) : 0)) * 10) / 10);
         const memoryPercent = at.map((_, i) => Math.round((52 + 4 * Math.sin(i / 40) + (i > 140 && i < 170 ? 9 : 0) + (i > 200 ? 3 : 0)) * 10) / 10);
-        return json(200, { machine: { cpus: 24, cpuPercent: 7.5, load: [1.2, 1.1, 0.9], memory: { totalBytes: 24e9, availableBytes: 10e9 }, disk: { totalBytes: 2e11, freeBytes: 6e10 }, uptimeSeconds: 900_000 }, history: { at, cpuPercent, memoryPercent }, tubs: [
+        return json(200, { machine: { cpus: 24, cpuPercent: 7.5, load: [1.2, 1.1, 0.9], memory: { totalBytes: 24e9, availableBytes: 10e9 }, disk: { totalBytes: 2e11, freeBytes: mode === 'critical' ? 1e10 : 6e10 }, uptimeSeconds: 900_000 }, history: { at, cpuPercent, memoryPercent }, tubs: [
           { name: 'flashdeck', containers: 2, cpuPercent: 61, memoryBytes: 905 * 1024 ** 2, diskBytes: 4e8 },
           { name: 'jellyfin', containers: 1, cpuPercent: 140, memoryBytes: 1.4 * 1024 ** 3, diskBytes: 9e9 },
           { name: 'notes', containers: 2, cpuPercent: 0.4, memoryBytes: 180 * 1024 ** 2, diskBytes: 6e7 },
@@ -500,10 +502,9 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         const key = `${mode}:${decodeURIComponent(p.slice('/v1/layouts/'.length))}`;
         if (req.method === 'PUT') return json(200, (layouts.set(key, await body()), layouts.get(key)));
         if (req.method === 'DELETE') return json(200, (layouts.delete(key), null));
-        // A customized Overview: the Tubs panel wide, a tub's widgets beside it, mesh and Shebang services off.
-        if (mode === 'grid-custom' && key.endsWith(':overview')) return json(200, { items: [{ id: 'tubs', w: 8, h: 2 }, { id: 'flashdeck/due', w: 4, h: 2 }, { id: 'notes/words', w: 4, h: 2 }, { id: 'notes/sync', w: 4, h: 2 }, { id: 'web', w: 4, h: 2 }, { id: 'activity', w: 12, h: 3 }], seen: ['notes/words', 'notes/sync', 'flashdeck/due'] });
         return json(200, layouts.get(key) ?? null);
       }
+      if (p === '/v1/tubs' && mode === 'healthy') return json(200, [all.jellyfin, all.sonarr]);
       if (p === '/v1/tubs') return json(200, mode === 'fresh' || mode === 'empty' ? [] : Object.values(all));
       if (p === '/v1/analytics') {
         if (req.method === 'PUT') analyticsMode.set(mode, String((await body()).mode));
@@ -549,11 +550,11 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           const b = req.method === 'PUT' ? await body() : {};
           const has = b.disk === false ? false : b.disk === true || (tub.disk !== undefined && mode !== 'no-disks');
           const kind = !has ? 'folder' : mode === 'btrfs' ? 'btrfs' : 'sparse';
-          const max = typeof b.maxBytes === 'string' ? Number.parseFloat(b.maxBytes) * 1024 ** 3 : 256 * 1024 ** 3;
+          const max = typeof b.maxBytes === 'string' ? parseSize(b.maxBytes, 'maxBytes')! : 256 * 1024 ** 3;
           return json(200, kind === 'sparse' ? { kind, usedBytes: 1.84 * 1024 ** 3, allocatedBytes: 1.9 * 1024 ** 3, sizeBytes: max * 0.985, maxBytes: max, mounted: true, machine: machineDisks() } : { kind, usedBytes: 1.84 * 1024 ** 3, machine: machineDisks() });
         }
         if (rest === 'limits') {
-          const l = (req.method === 'PUT' ? await body() : (tub.limits as Record<string, unknown> | undefined)) ?? { mode: 'off' };
+          const l = (req.method === 'PUT' ? parseLimits(await body(), 24) : (tub.limits as Record<string, unknown> | undefined)) ?? { mode: 'off' };
           const supported = mode !== 'no-limits';
           const usage = tub.name === 'flashdeck' ? { cpuPercent: 61, memoryBytes: 905 * 1024 ** 2, pids: 187, memoryHighEvents: 14, memoryMaxEvents: 0, oomKills: 0, cpuThrottled: 3200 } : tub.name === 'jellyfin' ? { cpuPercent: 140, memoryBytes: 1.4 * 1024 ** 3, pids: 61, memoryHighEvents: 0, memoryMaxEvents: 0, oomKills: 0, cpuThrottled: 0 } : { cpuPercent: 0.4, memoryBytes: 180 * 1024 ** 2 };
           return json(200, { ...l, supported, ...(supported ? {} : { reason: "limits need Docker's systemd cgroup driver; this Docker uses cgroupfs (on Docker Desktop, not yet supported)" }), inSlice: l.mode !== 'off', machine: { cpus: 24, memoryBytes: 24 * 1024 ** 3 }, usage, ...(req.method === 'PUT' ? { restarted: false } : {}) });
@@ -564,6 +565,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           return json(200, { ...tub, ...(Array.isArray(b.tags) ? { tags: b.tags } : {}), ...(b.group !== undefined ? { group: b.group ?? undefined } : {}) });
         }
         if (rest === 'history') return json(200, history(String(tub.name)));
+        if (rest === 'snapshots/limits' && req.method === 'PUT') return json(200, await body());
         if (rest === 'snapshots') return json(200, snapshots(String(tub.name)));
         // tubs mesh: notes is on it (online); the others are off until switched on on this page.
         if (rest === 'mesh' && req.method === 'PUT') {

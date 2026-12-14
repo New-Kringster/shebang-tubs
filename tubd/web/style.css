@@ -1209,7 +1209,7 @@ input.switch:checked[aria-busy="true"]::after { background: conic-gradient(from 
 .meter-fill { position: absolute; inset: 0; transform-origin: left center; border-radius: inherit; background: var(--tone, var(--ink-2)); transition: transform 400ms var(--ease); }
 
 /* ---- The tubs page: groups, tubs core, hidden ----------------------------- */
-.tiles { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
+.tiles { grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); }
 .group-tile { grid-template-columns: auto minmax(0, 1fr) auto; cursor: pointer; }
 .group-peek { display: none; }
 @media (min-width: 1100px) {
@@ -1317,7 +1317,6 @@ dialog.folder-dialog[open] { animation: folder-open 240ms var(--ease); }
 .paste:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
 
 /* ---- Overview ------------------------------------------------------------- */
-/* The panels are placed by the owner's grid (.wgrid, below). */
 .wcell > .panel { display: grid; gap: 14px; align-content: start; }
 .ov-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .ov-head h2 { display: inline-flex; align-items: center; gap: 9px; margin: 0; }
@@ -1340,11 +1339,6 @@ dialog.folder-dialog[open] { animation: folder-open 240ms var(--ease); }
 @media (max-width: 560px) { .ov-rates { grid-template-columns: 1fr; } .ov-rates dd { margin-bottom: 6px; } }
 .ov-empty { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .ov-empty p { max-width: 60ch; }
-.ov-counts { display: flex; flex-wrap: wrap; gap: 8px; }
-.ov-count { display: inline-flex; align-items: center; gap: 7px; padding: 8px 12px; border-radius: var(--r-md); background: var(--well); border: 1px solid var(--edge); color: var(--ink-2); font-size: 13.5px; text-decoration: none; transition: border-color 150ms var(--ease); }
-.ov-count:hover { border-color: var(--edge-hi); color: var(--ink); }
-.ov-count .icon { color: var(--tone); }
-.ov-count b { color: var(--ink); font-size: 16px; font-variant-numeric: tabular-nums; }
 .ov-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .ov-list li { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 7px 4px; border-bottom: 1px solid var(--edge); font-size: 14px; }
 .ov-list li:last-child { border-bottom: 0; }
@@ -1353,35 +1347,7 @@ dialog.folder-dialog[open] { animation: folder-open 240ms var(--ease); }
 .ov-list .state-dot, .ov-mesh-state .state-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tone); box-shadow: 0 0 0 4px color-mix(in oklab, var(--tone) 22%, transparent); }
 .ov-domain { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ov-foot { margin: 0; }
-/* CPU, Memory and Disk: one part of the machine each. Its reading, a graph over time (a bar for the disk), and the tubs using the most;
-   a gauge stands in for the graph in a narrow cell or on a phone, and on a wide one the list moves beside it. */
-.ov-sys { container-type: inline-size; --sys-cpu: #338ced; --sys-mem: #e24d8b; }
-.sys-body { display: grid; gap: 14px; }
-.sys-main { display: grid; gap: 12px; min-width: 0; }
-.sys-read { display: flex; align-items: center; gap: 14px; }
-.sys-read .gauge { display: none; }
-.sys-now { display: grid; gap: 2px; min-width: 0; }
-.sys-now-line { display: flex; align-items: baseline; gap: 7px; flex-wrap: wrap; font-size: 13px; }
-.sys-big { font-size: 28px; font-weight: 750; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; color: var(--ink); line-height: 1.1; }
-.ov-sys[data-level="warn"] .sys-big, .ov-sys[data-level="bad"] .sys-big { color: var(--lvl); }
-.sys-note { margin: 0; }
-.sys-note:empty { display: none; }
-/* Memory and disk in parts: the tubs' share bright, the system's a quieter grey, what is free the empty track. Told apart by lightness and named in the legend. */
-.ov-sys { --part-tubs: var(--ink); --part-system: oklch(0.52 0.012 30); }
-.split-bar { display: flex; gap: 2px; height: 10px; border-radius: var(--r-pill); overflow: hidden; background: oklch(1 0 0 / 0.08); }
-.split-seg { flex: none; height: 100%; transition: width 500ms var(--ease); }
-.split-seg:last-child { border-radius: 0 var(--r-pill) var(--r-pill) 0; }
-.seg-tubs { background: var(--part-tubs); }
-.seg-system { background: var(--part-system); }
-.split-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 4px; font-size: 12.5px; color: var(--ink-2); }
-.split-key { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-.split-key i { width: 9px; height: 9px; border-radius: 3px; flex: none; }
-.split-key b { color: var(--ink); font-variant-numeric: tabular-nums; font-weight: 650; }
-.key-tubs i { background: var(--part-tubs); }
-.key-system i { background: var(--part-system); }
-.key-free i { background: transparent; box-shadow: inset 0 0 0 1.5px oklch(1 0 0 / 0.25); }
-.gauge.split .gauge-fill { stroke: var(--part-tubs); }
-.gauge-rest { fill: none; stroke-width: 9; stroke: var(--part-system); transition: stroke-dasharray 600ms var(--ease); }
+/* Full history and server details open on demand. */
 .sys-cpu { --k: var(--sys-cpu); }
 .sys-mem { --k: var(--sys-mem); }
 .sys-plot { position: relative; display: grid; grid-template-columns: 36px minmax(0, 1fr); height: 130px; }
@@ -1402,9 +1368,9 @@ dialog.folder-dialog[open] { animation: folder-open 240ms var(--ease); }
 .sys-wait { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; text-align: center; }
 .sys-wait[hidden], .sys-tip[hidden] { display: none; }
 .sys-x { display: flex; justify-content: space-between; margin: 6px 0 0 36px; font-size: 11px; }
-.ov-sys, .gauge { --lvl: var(--ink-2); }
-.ov-sys[data-level="warn"], .gauge[data-level="warn"] { --lvl: var(--warn); }
-.ov-sys[data-level="bad"], .gauge[data-level="bad"] { --lvl: var(--bad); }
+.gauge { --lvl: var(--ink-2); }
+.gauge[data-level="warn"] { --lvl: var(--warn); }
+.gauge[data-level="bad"] { --lvl: var(--bad); }
 .gauge { display: grid; justify-items: center; min-width: 0; flex: none; }
 .gauge-dial { position: relative; width: 96px; aspect-ratio: 1; }
 .gauge-dial svg { width: 100%; height: 100%; display: block; }
@@ -1415,21 +1381,8 @@ dialog.folder-dialog[open] { animation: folder-open 240ms var(--ease); }
 .gauge-mid { position: absolute; inset: 0; display: grid; place-items: center; }
 .gauge-num { font-size: 19px; font-weight: 750; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .gauge[data-level="warn"] .gauge-num, .gauge[data-level="bad"] .gauge-num { color: var(--lvl); }
-.sys-busy-title { margin: 0 0 2px; font-size: 13px; font-weight: 650; color: var(--ink-2); }
-.sys-busy .ov-list li { padding-block: 6px; }
-.sys-busy > .muted { margin: 4px 0 0; }
-.sys-use { margin-left: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
-@container (max-width: 459px) {
-  .sys-read .gauge { display: grid; }
-  .sys-graph, .split-bar { display: none; }
-  .split-legend { flex-direction: column; gap: 3px; }
-  .sys-big { font-size: 22px; }
-}
-@container (min-width: 900px) {
-  .sys-body { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); align-items: start; column-gap: 28px; }
-}
-@media (prefers-reduced-motion: reduce) { .gauge-fill, .gauge-rest, .split-seg { transition: none; } }
-@media (forced-colors: active) { .sys-line, .gauge-fill { stroke: CanvasText; } .gauge-rest { stroke: GrayText; } .sys-fill { fill: none; } .seg-tubs, .key-tubs i { background: CanvasText; } .seg-system, .key-system i { background: GrayText; } }
+@media (prefers-reduced-motion: reduce) { .gauge-fill { transition: none; } }
+@media (forced-colors: active) { .sys-line, .gauge-fill { stroke: CanvasText; } .sys-fill { fill: none; } }
 .ov-mesh-state { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 
 /* The mesh switch in Settings: progress while tubs join, and what went wrong. */
@@ -1509,9 +1462,7 @@ tubd-style { display: none; }
 .limit-words { margin-top: 6px; max-width: 64ch; }
 .seg-small .seg-opt { min-height: 32px; font-size: 13px; }
 .seg-opt:has(input:disabled) { opacity: 0.4; cursor: not-allowed; }
-.limit-caps { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px 14px; }
-.limit-caps .field { align-content: start; }
-.limit-caps .field input { font-family: var(--font-mono); }
+.limit-caps, .snapshot-sliders, .disk-grow { display: grid; gap: 8px; min-width: 0; }
 .limits-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .limits-usage { display: grid; gap: 10px; }
 .limit-meter .usage-num { font-size: 17px; }
@@ -1526,10 +1477,6 @@ tubd-style { display: none; }
 .disk-kv { max-width: 520px; }
 .disk-meter { max-width: 520px; }
 .disk-meter .meter-fill { background: var(--tone); }
-.disk-grow { max-width: 420px; }
-.disk-grow .field { margin: 0; }
-.disk-grow .row { flex-wrap: nowrap; }
-.disk-grow input { font-family: var(--font-mono); }
 .disk-actions { gap: 10px; }
 
 /* Services as a section like the others: its rows use the full width, the notices sit above them. */
@@ -1636,41 +1583,7 @@ details.fold.sec .fold-body { padding: 0 34px 34px; }
 /* History stays a timeline; snapshots a list of saved moments. */
 .sec[data-section="history"] .versions::before { background: var(--line); }
 
-/* ---- At a glance: what needs a look, then four facts in a row, divided by space and hairlines ---- */
-.glance-fold .fold-body { display: grid; gap: 0; }
-.glance-attention:empty { display: none; }
-.glance-attention { margin-bottom: 26px; }
-.glance-alert { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 16px; padding: 18px 20px; border-radius: 16px; background: oklch(1 0 0 / 0.05); color: var(--ink); }
-.glance-alert > .icon { color: var(--tone); }
-.glance-alert strong { font-size: 17px; font-weight: 680; }
-.glance-alert p { margin: 2px 0 0; color: var(--ink-2); font-size: 14px; }
-.glance-attention[data-tone="bad"] { --tone: var(--bad); }
-.glance-attention[data-tone="warn"] { --tone: var(--warn); }
-.glance-calm { display: flex; align-items: center; gap: 10px; color: var(--ink-2); font-size: 15px; }
-.glance-calm .icon { color: var(--tone, var(--ok)); }
-.glance-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-top: 1px solid var(--line); }
-.glance-card { display: grid; gap: 12px; align-content: start; padding: 24px 28px 26px 0; border-bottom: 1px solid var(--line); }
-.glance-card:nth-child(even) { padding: 24px 0 26px 28px; border-left: 1px solid var(--line); }
-.glance-card h3 { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--ink-3); font-size: 13px; font-weight: 600; }
-.glance-card h3 .icon { color: var(--ink-3); }
-.glance-svcs, .glance-where-list, .glance-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 9px; }
-.glance-svcs li { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.glance-svcs .state-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--tone); flex: none; }
-.glance-svcs code { font-family: var(--font-sans); font-size: 15px; font-weight: 600; }
-.glance-svcs li[data-tone="bad"] .muted, .glance-svcs li[data-tone="warn"] .muted { color: var(--tone); }
-.glance-where-list a { display: inline-flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
-.glance-where-list a .icon { color: var(--ink-3); flex: none; }
-.glance-where-list a.paused { color: var(--ink-3); }
-.glance-lan { margin: 0; color: var(--ink-3); font-size: 13px; }
-.glance-figures { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
-.glance-figures > div { display: grid; gap: 2px; }
-.glance-figures b { font-size: 28px; font-weight: 700; letter-spacing: -0.025em; font-variant-numeric: tabular-nums; }
-.glance-figures span { color: var(--ink-3); font-size: 13px; }
-.glance-list a { display: grid; gap: 1px; text-decoration: none; }
-.glance-list b { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.glance-list span { color: var(--ink-3); font-size: 13px; }
-.glance-link { display: inline-flex; align-items: center; gap: 4px; justify-self: start; color: var(--ink-2); font-size: 13.5px; font-weight: 600; text-decoration: none; }
-.glance-link:hover { color: var(--ink); }
+.glance-fold .fold-body { display: grid; }
 
 /* ---- Phones: the sections in a strip that scrolls sideways ------------------- */
 @media (max-width: 860px) {
@@ -1684,13 +1597,6 @@ details.fold.sec .fold-body { padding: 0 34px 34px; }
   details.fold.sec .fold-status { display: none; }
   details.fold.sec .fold-body { padding: 0 20px 24px; }
   .sec-desc { margin-bottom: 20px !important; font-size: 14px; }
-  .glance-grid { grid-template-columns: 1fr; }
-  .glance-card, .glance-card:nth-child(even) { padding: 20px 0; border-left: 0; }
-  .glance-figures b { font-size: 22px; }
-}
-@media (max-width: 640px) {
-  .glance-alert { grid-template-columns: auto minmax(0, 1fr); }
-  .glance-alert > .row { grid-column: 1 / -1; }
 }
 
 /* ---- Less glass when asked: reduced transparency or more contrast ------------- */
@@ -1740,19 +1646,7 @@ details.fold.sec .fold-title { font-size: 28px; }
 .secnav-toggle { display: none; }
 .secnav-list { display: contents; }
 
-/* ---- Overview: what needs a look first, then tubs, web and mesh, and the account last ---- */
-.ov-attention { margin-bottom: 14px; }
-.ov-attention:empty { display: none; }
-.ov-attn { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 16px; align-items: start; padding: 20px 22px; border-radius: 18px; background: var(--pane); border: 1px solid var(--glass-edge); }
-.ov-attn > .icon { color: var(--tone); margin-top: 1px; }
-.ov-attention[data-tone="bad"] { --tone: var(--bad); }
-.ov-attention[data-tone="warn"] { --tone: var(--warn); }
-.ov-attn strong { font-size: 18px; font-weight: 680; }
-.ov-attn-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 22px; }
-.ov-attn-list li { display: inline-flex; align-items: center; gap: 9px; font-size: 14.5px; }
-.ov-attn-list a { font-weight: 650; text-decoration: none; }
 .ov-list .state-dot, .ov-mesh-state .state-dot { box-shadow: none; }
-.ov-count[data-tone="off"] .icon { color: var(--ink-3); }
 
 /* ---- Phones: one button names the section shown and opens the list, statuses and all ---- */
 @media (max-width: 860px) {
@@ -1780,7 +1674,7 @@ details.fold.sec .fold-title { font-size: 28px; }
 
 /* ---- Phones: everything a finger presses is at least 40 px ---- */
 @media (max-width: 760px) {
-  .btn-small, .btn-icon, .back, .ov-more, .glance-link { min-height: 40px; }
+  .btn-small, .btn-icon, .back, .ov-more { min-height: 40px; }
   .btn-icon { min-width: 40px; }
   .back { display: inline-flex; align-items: center; }
   .link-btn, .text-btn { min-height: 40px; display: inline-flex; align-items: center; }
@@ -1823,8 +1717,6 @@ body:not(.at-door):not(.onboarding) .sea { opacity: 0.1; }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .sea, .seabed { display: none; }
 }
-.glance-attention + .glance-limit:not(:empty) { margin-top: -14px; }
-.glance-figures > div[data-tone="warn"] b { color: var(--warn); }
 /* The example address is words, not a field: no box around it. */
 .eg-code { border-color: transparent; background: none; padding: 0 2px; }
 .dash-link:hover .eg-code { border-color: transparent; text-decoration: underline; text-underline-offset: 3px; }
@@ -1960,7 +1852,6 @@ details.fold.sec .fold-body > .intro { display: none; }
 
 /* Add widget: a sheet of live previews, then one widget in its sizes. A bottom
    sheet on a phone, a panel elsewhere. */
-.ov-activity .list { display: grid; gap: 2px; }
 dialog.wsheet { width: min(860px, calc(100vw - 32px)); height: min(780px, calc(100dvh - 48px)); padding: 0; overflow: hidden; background: var(--surface); }
 dialog.wsheet[open] { display: flex; flex-direction: column; }
 .wsheet-grab { display: none; }
@@ -2188,4 +2079,35 @@ dialog.wsheet[open] { display: flex; flex-direction: column; }
   .an-empty { flex-direction: column; }
   .an-modes { flex-direction: column; }
   .an-modes .seg-opt { justify-content: flex-start; }
+}
+
+/* Server details and interactive history. */
+.stress-reading { display: flex; gap: 18px; align-items: center; padding: 19px 0; }
+.stress-reading .gauge-dial { width: 132px; }
+.stress-reading .gauge-num { font-size: 27px; }
+.stress-reading .gauge[data-level="ok"] { --lvl: var(--ok); }
+.stress-word { color: var(--tone); font-size: 21px; letter-spacing: -.02em; }
+.stress-resources { display: grid; gap: 18px; }
+.stress-caption { display: flex; align-items: center; gap: 8px; margin-bottom: 7px; font-size: 14px; font-variant-numeric: tabular-nums; }
+.stress-caption span { margin-left: auto; }
+.stress-caption b:last-child { text-align: right; min-width: 39px; }
+@media (max-width: 820px) {
+  .stress-reading { padding: 10px 0; gap: 14px; }
+  .stress-reading .gauge-dial { width: 100px; }
+  .stress-reading .gauge-num { font-size: 21px; }
+  .stress-resources { gap: 12px; }
+  .stress-caption { gap: 5px; font-size: 13px; }
+  .stress-caption .small { font-size: 12px; }
+}
+@media (max-width: 370px) {
+  .stress-caption .icon { display: none; }
+  .stress-word { font-size: 18px; }
+}
+
+.overview-trends { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px; margin-top: 16px; --sys-cpu: #55a7ff; --sys-mem: #eb74ab; }
+.overview-trends .ov-head { margin-bottom: 20px; }
+.overview-trends .ov-head span { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.overview-trends .sys-plot { height: 94px; }
+@media (max-width: 700px) {
+  .overview-trends { grid-template-columns: 1fr; gap: 24px; padding: 16px; }
 }

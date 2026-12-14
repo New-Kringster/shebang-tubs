@@ -38,7 +38,9 @@ export const SCREENS: Screen[] = [
   { name: 'signin-embed-down', mode: 'signin-embed-down', hash: '', ready: '.sherlock-fallback:not([hidden]) .btn' },
   // Settings › Shebang services › Your account: linking shebang in a dialog, with the embedded sign-in.
   { name: 'settings-link-shebang', hash: '#/settings/account', ready: '.linked .btn', screenOnly: true, then: async (p) => {
-    await p.locator('.linked .btn', { hasText: 'Link your shebang account' }).click();
+    const link = p.locator('.linked .btn', { hasText: 'Link your shebang account' });
+    await link.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await link.click();
     await p.waitForSelector('dialog.link-dialog .sherlock-embed:not(.loading) iframe');
   } },
   // A beta build: blue-ribboned cap and a Beta tag on the wordmark, blue Tubbie in the tab.
@@ -155,55 +157,24 @@ export const SCREENS: Screen[] = [
   { name: 'onboarding-github-wait', mode: 'github-wait', hash: '#/welcome/5', ready: '.wizard .device-code' },
   { name: 'onboarding-github-done', hash: '#/welcome/5', ready: '.wizard .gh-done' },
   { name: 'onboarding-agents', mode: 'fresh', hash: '#/welcome/6', ready: '.wizard .agent-list' },
-  // The overview: what Shebang services allow and use, the tubs, the web, the mesh, the latest activity.
-  { name: 'overview', hash: '#/', ready: '.usage-num' },
-  // CPU, Memory and Disk: reading the CPU graph at its busy spell (a phone shows gauges instead, so there is nothing to point at).
-  { name: 'overview-machine', hash: '#/', ready: '.ov-disk .sys-busy li', then: async (p) => {
-    await p.waitForTimeout(900); // the page's own transition, which would take the pointer
-    const area = p.locator('.ov-cpu .sys-area');
-    if (await area.isVisible()) {
-      await area.scrollIntoViewIfNeeded();
-      const box = await area.boundingBox();
-      if (box) await p.mouse.move(box.x + box.width * 0.63, box.y + box.height / 2);
-      await p.waitForSelector('.ov-cpu .sys-tip:not([hidden])');
-    } else await p.locator('.ov-cpu').scrollIntoViewIfNeeded();
-  }, screenOnly: true },
-  { name: 'overview-loading', mode: 'slow', hash: '#/', ready: '.overview .skel' },
-  { name: 'overview-no-services', mode: 'no-services', hash: '#/', ready: '.ov-empty' },
-  { name: 'overview-public', mode: 'public', hash: '#/', ready: '.ov-services .ov-empty' },
-  { name: 'settings-services-public', mode: 'public', hash: '#/settings/services', ready: '.beta-code' },
-  { name: 'overview-empty', mode: 'empty', hash: '#/', ready: '.ov-tubs .muted' },
-  // The Overview's grid: tubs' widgets, customizing, adding, and one the owner arranged.
-  { name: 'overview-customize', hash: '#/', ready: '.usage-num', then: async (p) => {
-    await p.getByRole('button', { name: 'Customize' }).click();
-    await p.waitForSelector('.wgrid.editing .wcell-del');
-    await p.waitForTimeout(300);
+  // Fixed overview, including existing bookmarks to the old grid.
+  { name: 'overview', hash: '#/', ready: '.stress-word' },
+  { name: 'overview-history', hash: '#/standard', ready: '.stress-word', then: async p => {
+    await p.click('[data-open="History"]');
+    await p.waitForSelector('dialog .sys-line');
   } },
-  // A long press on a widget starts editing and lifts it; dragging it makes the others move aside.
-  { name: 'overview-hold', hash: '#/', ready: '.usage-num', then: async (p) => {
-    await p.waitForTimeout(900); // the page's own transition ends first
-    const box = await p.locator('.wcell[data-key="mesh"]').boundingBox();
-    if (!box) throw new Error('no mesh cell');
-    await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await p.mouse.down();
-    await p.waitForSelector('.wcell.lifted', { timeout: 3000 });
-    await p.mouse.move(box.x + box.width / 2 + 60, box.y + box.height / 2 - 150, { steps: 8 });
-    await p.waitForTimeout(450);
-  } },
-  { name: 'overview-add', hash: '#/', ready: '.usage-num', then: async (p) => {
-    await p.getByRole('button', { name: 'Customize' }).click();
-    await p.getByRole('button', { name: 'Add widget' }).click();
-    await p.waitForSelector('dialog.wsheet .wtile .wg-body:not(:has(.skel))');
-    await p.waitForTimeout(400);
-  } },
-  { name: 'overview-add-widget', hash: '#/', ready: '.usage-num', then: async (p) => {
-    await p.getByRole('button', { name: 'Customize' }).click();
-    await p.getByRole('button', { name: 'Add widget' }).click();
-    await p.locator('dialog.wsheet .wtile', { hasText: 'Latest activity' }).click();
-    await p.waitForSelector('dialog.wsheet .wpager .wprev');
-    await p.waitForTimeout(600);
-  } },
-  { name: 'overview-custom', mode: 'grid-custom', hash: '#/', ready: '.wg .wg-num b' },
+  { name: 'overview-help', hash: '#/', ready: '.stress-word', then: async p => { await p.click('[data-open="Stress-o-meter"]'); } },
+  { name: 'overview-details', hash: '#/', ready: '.stress-word', then: async p => { await p.click('[data-open="Server"]'); } },
+  { name: 'overview-memory', hash: '#/', ready: '.stress-word', then: async p => { await p.locator('.resource').nth(1).click(); } },
+  { name: 'overview-idle', mode: 'empty', hash: '#/', ready: '.quick-tubs .btn' },
+  { name: 'overview-healthy', mode: 'healthy', hash: '#/', ready: '.stress-word' },
+  { name: 'overview-critical', mode: 'critical', hash: '#/', ready: '.stress-word' },
+  { name: 'overview-unavailable', mode: 'no-stats', hash: '#/', ready: '.stress-word' },
+  { name: 'overview-advanced', hash: '#/advanced', ready: '.usage-num' },
+  { name: 'overview-machine', hash: '#/widgets', ready: '.top-list a' },
+  { name: 'overview-loading', mode: 'slow', hash: '#/advanced', ready: '.overview .skel' },
+  { name: 'overview-no-services', mode: 'no-services', hash: '#/advanced', ready: '.ov-empty' },
+  { name: 'overview-public', mode: 'public', hash: '#/advanced', ready: '.ov-services .ov-empty' },
   // Tubs: a Media group (a folder of three), tubs core (tubd's containers and homepage), old-blog under Hidden.
   { name: 'tubs', hash: '#/tubs', ready: '.group-tile' },
   { name: 'tubs-loading', mode: 'slow', hash: '#/tubs', ready: '.tile-skel' },
@@ -211,6 +182,10 @@ export const SCREENS: Screen[] = [
   { name: 'tubs-hidden', hash: '#/tubs', ready: '.hidden-tubs', then: async (p) => {
     await p.locator('.hidden-tubs > summary').click();
     await p.waitForSelector('.hidden-tubs[open] .tile');
+  } },
+  { name: 'tubs-menu', hash: '#/tubs', ready: '.tile[data-tub="flashdeck"]', screenOnly: true, then: async p => {
+    await p.locator('.tile[data-tub="flashdeck"] .menu .btn').click();
+    await p.waitForSelector('.menu.open .menu-item:visible');
   } },
   { name: 'tubs-group', hash: '#/tubs', ready: '.group-tile', screenOnly: true, then: async (p) => {
     await p.locator('.group-tile', { hasText: 'Media' }).locator('.group-open').click();
@@ -355,9 +330,29 @@ export const SCREENS: Screen[] = [
   // One of tubd's own containers, from tubs core.
   { name: 'core', hash: '#/core/tubd-edge-cb17af', ready: '.logs' },
   { name: 'tub', hash: '#/tub/flashdeck', ready: '.glance-svcs li' },
+  { name: 'tub-traffic-point', hash: '#/tub/flashdeck', ready: '.traffic-point', then: async p => {
+    await p.locator('.traffic-point').nth(2).focus();
+    await p.waitForSelector('.traffic-point[data-selected]');
+  } },
+  { name: 'tub-uncapped', hash: '#/tub/jellyfin', ready: '.capacity-row' },
+  { name: 'tub-traffic-unavailable', mode: 'analytics-down', hash: '#/tub/notes', ready: '.traffic-empty' },
   // A tub's own widgets: on its At a glance, and a page it made.
   { name: 'tub-widgets', hash: '#/tub/notes', ready: '.glance-own .wg-list' },
   { name: 'tub-page', hash: '#/tub/notes/x-writing', ready: '.wg-chart' },
+  // A long press on a widget starts editing and lifts it; dragging it makes the others move aside.
+  { name: 'tub-page-hold', hash: '#/tub/notes/x-writing', ready: '.wg-chart', then: async (p) => {
+    await p.waitForTimeout(900); // the page's own transition ends first
+    const cell = p.locator('.sec:not([hidden]) .wcell').first();
+    // The fixed phone navigation can cover a card that is technically in view.
+    await cell.evaluate((card) => card.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    const box = await cell.boundingBox();
+    if (!box) throw new Error('no widget cell');
+    await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await p.mouse.down();
+    await p.waitForSelector('.wcell.lifted', { timeout: 3000 });
+    await p.mouse.move(box.x + box.width / 2 + 60, box.y + box.height / 2 - 150, { steps: 8 });
+    await p.waitForTimeout(450);
+  } },
   { name: 'tub-page-customize', hash: '#/tub/notes/x-writing', ready: '.wg-chart', then: async (p) => {
     await p.locator('.sec:not([hidden]) .tubpage-head').getByRole('button', { name: 'Customize' }).click();
     await p.waitForSelector('.wgrid.editing .wcell-del');
@@ -571,6 +566,9 @@ export const SCREENS: Screen[] = [
     await p.locator('dialog[open] input[pattern]').fill('notes');
     await p.waitForSelector('dialog[open] .deploy-replaces:not([hidden])');
   } },
+  { name: 'tub-limits-adjusted', hash: '#/tub/flashdeck/limits', ready: '.limit-caps .tide-slider', then: async (p) => {
+    await p.locator('.limit-caps input[name="memory"]').fill('1.5G');
+  } },
   // Unsaved limits: the sidebar says so, and Save becomes the primary action.
   { name: 'tub-limits-unsaved', hash: '#/tub/flashdeck/limits', ready: '.limits-form .seg', then: async (p) => {
     await p.locator('.limits-form input[name="cpus"]').fill('abc');
@@ -578,7 +576,7 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('.limits-form .form-error');
   } },
   // A phone's section list, opened.
-  { name: 'tub-sections-open', hash: '#/tub/flashdeck', ready: '.secnav', then: async (p) => {
+  { name: 'tub-sections-open', hash: '#/tub/flashdeck', ready: '.glance-svcs li', screenOnly: true, then: async (p) => {
     const toggle = p.locator('.secnav-toggle');
     if (!(await toggle.isVisible())) return;
     await toggle.click();
@@ -587,5 +585,9 @@ export const SCREENS: Screen[] = [
   { name: 'settings-github', hash: '#/settings/github', ready: 'details[open] .linked' },
   { name: 'settings-github-off', mode: 'no-github', hash: '#/settings/github', ready: '.btn-github' },
   { name: 'settings-github-wait', mode: 'github-wait', hash: '#/settings/github', ready: '.device-code' },
+  { name: 'settings-snapshot-limits', hash: '#/settings/snapshots', ready: 'details[open] dl.kv', then: async (p) => {
+    await p.locator('details[open] .btn', { hasText: 'Change' }).click();
+    await p.waitForSelector('dialog[open] .snapshot-sliders');
+  } },
   { name: 'settings-snapshots', hash: '#/settings/snapshots', ready: 'details[open] dl.kv' },
 ];

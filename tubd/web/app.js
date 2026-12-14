@@ -3,6 +3,8 @@
 // with `npx tsc -p web`. All text from the API goes in through textContent
 // (the h() helper), never innerHTML.
 
+import { drawSea } from './tide.js';
+import { pressure } from './pressure.js';
 import { aquarium } from './aquarium.js';
 
 /**
@@ -257,6 +259,7 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
  * @type {Record<string, (string | (string | number)[])[]>}
  */
 const ICONS = {
+  helm: [['c',12,12,8],['c',12,12,3],'M12 1v8m0 6v8M1 12h8m6 0h8M4 4l6 6m4 4 6 6M4 20l6-6m4-4 6-6'],
   grid: [['r', 3, 3, 7, 7, 1.5], ['r', 14, 3, 7, 7, 1.5], ['r', 3, 14, 7, 7, 1.5], ['r', 14, 14, 7, 7, 1.5]],
   clock: [['c', 12, 12, 9], 'M12 7v5l3 2'],
   gear: [
@@ -514,6 +517,7 @@ function menu(label, items, cls = 'btn-quiet') {
   toggle.addEventListener('click', (e) => {
     if (!list.hidden) return close();
     list.hidden = false;
+    hideTip();
     el.classList.add('open');
     toggle.setAttribute('aria-expanded', 'true');
     document.addEventListener('pointerdown', outside);
@@ -617,8 +621,10 @@ function sectioned(secs, hrefOf, label, words = SECTION_WORDS) {
     const dot = h('span', { class: 'state-dot' });
     const quiet = QUIET_SECTIONS.has(sec.id);
     const a = h('a', { class: quiet ? 'secnav-item quiet' : 'secnav-item', href: hrefOf(sec.id), dataset: { section: sec.id }, onclick: () => setOpen(false) }, h('span', { class: 'secnav-icon' }, icon(sec.el.dataset.icon ?? 'box', 17)), h('span', { class: 'secnav-text' }, h('span', { class: 'secnav-title' }, sec.el.dataset.title ?? sec.id), st), dot);
+    a.setAttribute('aria-label', sec.el.dataset.title ?? sec.id);
     const sync = () => {
       const said = sec.el.dataset.status;
+      a.dataset.tip = [sec.el.dataset.title, said].filter(Boolean).join(' · ');
       setText(st, said ?? '');
       // Until the section has said how it is, its line holds a placeholder, not a guess.
       a.classList.toggle('waiting', said === undefined && !quiet);
@@ -653,6 +659,7 @@ function sectioned(secs, hrefOf, label, words = SECTION_WORDS) {
     }
     drawHere();
     setOpen(false);
+    if (focus && stage.getBoundingClientRect().top < 0) stage.scrollIntoView({ block: 'start' });
     if (focus) /** @type {HTMLElement | null} */ (target.el.querySelector(':scope > summary'))?.focus({ preventScroll: true });
     move(target.el, { opacity: [0, 1], transform: ['translateY(8px)', 'translateY(0)'] }, { duration: 0.24 });
   };
@@ -922,6 +929,11 @@ async function restartTub(name, redraw, rank = 3) {
   await redraw().catch(() => undefined);
 }
 
+for (const item of document.querySelectorAll('.nav-item')) {
+  const label = item.querySelector('span')?.textContent ?? '';
+  item.setAttribute('aria-label',label);
+  item.setAttribute('title',label);
+}
 for (const el of document.querySelectorAll('[data-icon]')) el.prepend(icon(/** @type {HTMLElement} */ (el).dataset.icon ?? '', 20));
 
 // ---- Receipts -----------------------------------------------------------------
@@ -1124,6 +1136,7 @@ function tubStatus(tub) {
   const running = s.filter((x) => x.state === 'running');
   // Paused: frozen with its memory (docker pause), not stopped.
   if (s.some((x) => x.state === 'paused') && !running.length) return { label: 'Paused', tone: 'paused', icon: 'pause' };
+  if (!running.length && s.some((x) => x.state === 'restarting')) return { label: 'Restarting', tone: 'warn', icon: 'alert' };
   if (!s.length || !running.length) return { label: 'Stopped', tone: 'off', icon: 'stop' };
   if (running.some((x) => x.health === 'unhealthy')) return { label: 'Unhealthy', tone: 'bad', icon: 'alert' };
   if (s.some((x) => x.state === 'restarting' || (x.state === 'exited' && x.exitCode !== 0))) return { label: 'Needs attention', tone: 'warn', icon: 'alert' };
@@ -1153,14 +1166,18 @@ function serviceStatus(s) {
 
 /** @type {number | undefined} */
 let pollTimer;
+/** @type {(() => void) | undefined} */
+let overviewCleanup;
 /** @param {() => Promise<void>} fn */
 function poll(fn) {
-  stopPolling();
+  if (pollTimer !== undefined) clearInterval(pollTimer);
   pollTimer = window.setInterval(() => {
     if (!document.hidden && !document.querySelector('dialog[open]')) fn().catch(() => undefined);
   }, POLL_MS);
 }
 function stopPolling() {
+  overviewCleanup?.();
+  overviewCleanup = undefined;
   if (pollTimer !== undefined) clearInterval(pollTimer);
   pollTimer = undefined;
 }
@@ -1905,12 +1922,12 @@ function organizeDialog(t, after) {
 async function showTubs() {
   const tally = h('div', { class: 'tally' }, skel('skel-line w-30 thin'));
   const body = h('div', {}, skelTiles(4));
-  const grid = h('div', { class: 'tiles' });
+  const grid = h('div', { class: 'tiles fleet' });
   const hiddenGrid = h('div', { class: 'tiles' });
   const hiddenCount = h('span', { class: 'fold-count' });
   const hidden = h('details', { class: 'hidden-tubs' }, h('summary', {}, icon('eye-off', 16), h('span', {}, 'Hidden'), hiddenCount, icon('chevron', 16)), hiddenGrid);
   render(
-    h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Tubs'), tally), h('div', { class: 'row' }, btn('github', 'From GitHub', { class: 'btn', onclick: () => sourceDialog(undefined, undefined) }), btn('upload', 'Deploy', { class: 'btn btn-primary', onclick: () => deployDialog() }))),
+    h('div', { class: 'page-head fleet-head' }, h('div', {}, h('h1', {}, 'Tubs'), tally), h('div', { class: 'row' }, btn('github', 'From GitHub', { 'data-tip': 'From GitHub', class: 'btn', onclick: () => sourceDialog(undefined, undefined) }), btn('upload', 'Deploy', { 'data-tip': 'Deploy', class: 'btn btn-primary', onclick: () => deployDialog() }))),
     body,
   );
   let drawn = '';
@@ -1958,7 +1975,7 @@ async function showTubs() {
     ];
     /** @type {Record<string, string[]>} */
     const tonesOf = { warn: ['bad', 'warn'], busy: ['busy'], ok: ['ok'], paused: ['paused'], off: ['off'] };
-    renew(tally, 
+    renew(tally,
       ...tallies
         .filter(([n]) => n)
         .map(([n, tone, ic, word]) =>
@@ -2082,14 +2099,27 @@ function diskPanel(name) {
     }
     if (i.kind === 'sparse' && i.mounted === false) parts.push(h('p', { class: 'notice' }, icon('alert', 16), h('span', {}, 'The disk is not mounted, so data/ refuses writes (nothing is lost). Starting the tub mounts it again.')));
     if (i.kind === 'sparse') {
-      const grow = h('input', { type: 'text', placeholder: i.maxBytes ? `More than ${bytes(i.maxBytes)}, such as ${Math.ceil((i.maxBytes * 2) / 1024 ** 3)}G` : '500G', 'aria-label': 'New maximum', autocomplete: 'off' });
-      parts.push(
-        h(
-          'form',
-          { class: 'disk-grow', onsubmit: (/** @type {SubmitEvent} */ e) => (e.preventDefault(), grow.value.trim() && change({ maxBytes: grow.value.trim() }, 'Raising its maximum')) },
-          h('label', { class: 'field' }, h('span', {}, 'Raise the maximum'), h('span', { class: 'row' }, grow, h('button', { class: 'btn btn-small', type: 'submit' }, 'Raise')), h('span', { class: 'hint' }, 'While it runs. It still takes only what is written.')),
-        ),
-      );
+      const current = i.maxBytes ?? 0;
+      const grow = h('input', { type: 'text', placeholder: 'New size', autocomplete: 'off' });
+      const raise = h('button', { class: 'btn btn-small', type: 'submit', disabled: true }, 'Raise');
+      const step = current < 16 * GiB ? 256 * MiB : GiB;
+      const extra = sliderStops(Math.max(current * 3, 32 * GiB), [[16 * step, step], [64 * step, 4 * step], [512 * step, 16 * step], [4096 * step, 128 * step]]);
+      const maximum = sliderField(grow, {
+        label: 'Disk maximum', symbol: 'drive', size: true, empty: current ? sizeValue(current) : 'Current',
+        stops: extra.map(n => current + n),
+      });
+      maximum.el.addEventListener('input', () => {
+        raise.disabled = !grow.value.trim();
+        grow.setCustomValidity(raise.disabled || sizeBytes(grow.value) > current ? '' : 'Enter a size above ' + sizeValue(current) + ', using M or G.');
+      });
+      parts.push(h('form', {
+        class: 'disk-grow',
+        onsubmit: (/** @type {SubmitEvent} */ e) => {
+          e.preventDefault();
+          if (grow.value.trim()) change({ maxBytes: grow.value.trim() }, 'Raising its maximum');
+        },
+      }, maximum.el, h('div', { class: 'limits-actions' },
+        h('span', { class: 'muted small' }, 'The maximum can only increase. Only written data takes up space.'), raise)));
     }
     const actions = [];
     if (i.kind === 'folder' && i.machine.kind !== 'folder') actions.push(btn('box', 'Give it a disk of its own', { class: 'btn btn-small', onclick: () => confirmMove(true) }));
@@ -2174,12 +2204,199 @@ function limitLine(t) {
   return hint(h('span', { class: 'tile-limit', dataset: { tone: near ? 'warn' : 'off' } }, icon('gauge', 13), h('span', { class: 'tile-limit-text' }, parts.join(' · '))), noteBody(`Limits: ${limitWords(l)}`, l.mode === 'fair' ? 'Nothing is capped: under contention this tub gets its share of CPU and disk.' : 'A fixed box for the whole tub. Change it on the tub\'s page, while it runs.'));
 }
 
+// Slider stops favour small, commonly used values. The editable field stays
+// authoritative, including exact values between stops and beyond the track.
+const MiB = 1024 ** 2;
+const GiB = 1024 ** 3;
+
+/** @param {number} n */
+function sizeValue(n) {
+  if (n && n % GiB === 0) return n / GiB + 'G';
+  if (n && n % MiB === 0) return n / MiB + 'M';
+  return String(n);
+}
+
+/** Same binary units as parseSize in src/limits.ts. @param {string} raw */
+function sizeBytes(raw) {
+  const m = /^(\d+(?:\.\d+)?)\s*([kmgt])?(?:i?b)?$/i.exec(raw.trim());
+  if (!m) return NaN;
+  const power = m[2] ? 'kmgt'.indexOf(m[2].toLowerCase()) + 1 : 0;
+  return Math.round(Number(m[1]) * 1024 ** power);
+}
+
+/** @param {number} max @param {[number,number][]} bands [last value, step] */
+function sliderStops(max, bands) {
+  const stops = [];
+  let prev = 0;
+  for (const [end, step] of bands) {
+    for (let i = 1; prev + i * step < Math.min(end, max); i++) stops.push(+(prev + i * step).toFixed(6));
+    if (end >= max) break;
+    stops.push(end);
+    prev = end;
+  }
+  stops.push(max);
+  return stops;
+}
+
+/**
+ * Range and exact input share one value. A typed value gets its own stop,
+ * so focus, tabbing or saving never rounds it to a convenient preset.
+ * @param {HTMLInputElement} input
+ * @param {{label:string, symbol:string, stops:number[], unit?:string, empty?:string,
+ *   size?:boolean, hint?:string, describe?:(n:number)=>string}} opts
+ */
+function sliderField(input, opts) {
+  const { label, symbol, empty, unit, size } = opts;
+  const format = size ? sizeValue : String;
+  const describe =
+    opts.describe ??
+    ((/** @type {number} */ n) => (size ? sizeValue(n) : n.toLocaleString('en-US', { maximumFractionDigits: 10 })) + (unit ? ' ' + unit : ''));
+  const range = h('input', { type: 'range', class: 'tide-slider', min: 0, step: 1, 'aria-label': label });
+  const start = h('span');
+  const end = h('span');
+  const hint = h('span', { class: 'slider-hint' }, opts.hint);
+  input.classList.add('slider-exact');
+  input.setAttribute('aria-label', label + ' exact value' + (unit ? ' in ' + unit : ''));
+  const el = h(
+    'div',
+    { class: 'slider-field' },
+    h('div', { class: 'slider-label' }, icon(symbol, 17), label),
+    h('div', { class: 'slider-control' }, range, h('div', { class: 'slider-scale', 'aria-hidden': 'true' }, start, end)),
+    h('div', { class: 'slider-value' }, input, unit ? h('span', {}, unit) : null),
+    hint,
+  );
+  let stops = opts.stops;
+  /** @type {number[]} */
+  let values = [];
+  const offset = empty ? 1 : 0;
+  const paint = (/** @type {string} */ desc) => {
+    range.setAttribute('aria-valuetext', desc);
+    range.style.setProperty('--fill', (100 * Number(range.value)) / Math.max(1, Number(range.max)) + '%');
+    if (opts.describe) hint.textContent = desc;
+  };
+  const sync = () => {
+    const raw = input.value.trim();
+    const n = size ? sizeBytes(raw) : Number(raw);
+    const valid = raw !== '' && Number.isFinite(n) && n >= 0;
+    values = valid && !stops.includes(n) ? [...stops, n].sort((a, b) => a - b) : stops;
+    range.max = String(values.length - 1 + offset);
+    range.value = String(valid ? values.indexOf(n) + offset : 0);
+    start.textContent = empty ?? describe(values[0]);
+    end.textContent = describe(values[values.length - 1]);
+    paint(valid ? describe(n) : raw ? 'Invalid value' : empty || 'Enter a value');
+  };
+  input.addEventListener('input', sync);
+  range.addEventListener('input', () => {
+    const value = values[Number(range.value) - offset];
+    input.value = value === undefined ? '' : format(value);
+    // Keep the same stops while dragging past a custom value.
+    paint(value === undefined ? empty || '' : describe(value));
+  });
+  sync();
+  return {
+    el,
+    range,
+    setStops(/** @type {number[]} */ next) {
+      stops = next;
+      sync();
+    },
+  };
+}
+
+/** @param {LimitsInfo} i */
+function capControls(i) {
+  /** @param {string} name @param {number|undefined} n @param {boolean} [size] */
+  const exact = (name, n, size = false) =>
+    h('input', {
+      type: 'text',
+      name,
+      value: n === undefined ? '' : size ? sizeValue(n) : String(n),
+      placeholder: name === 'memoryLow' ? 'None' : 'No cap',
+      autocomplete: 'off',
+      spellcheck: 'false',
+      inputMode: size ? 'text' : name === 'cpus' ? 'decimal' : 'numeric',
+    });
+  const cpu = sliderField(exact('cpus', i.cpus), {
+    label: 'CPU',
+    symbol: 'cpu',
+    unit: 'cores',
+    empty: 'No cap',
+    stops: sliderStops(i.machine.cpus, [
+      [0.05, 0.05],
+      [0.1, 0.05],
+      [1, 0.1],
+      [4, 0.25],
+      [8, 0.5],
+      [64, 1],
+      [256, 4],
+      [1024, 16],
+    ]),
+  });
+  const ram = exact('memory', i.memory, true);
+  const host = Math.max(32 * MiB, Math.floor(i.machine.memoryBytes / MiB) * MiB);
+  /** @param {number} max */
+  const sizes = (max) =>
+    sliderStops(max, [
+      [32 * MiB, 32 * MiB],
+      [64 * MiB, 32 * MiB],
+      [GiB, 64 * MiB],
+      [4 * GiB, 256 * MiB],
+      [16 * GiB, GiB],
+      [64 * GiB, 4 * GiB],
+      [512 * GiB, 16 * GiB],
+      [4096 * GiB, 128 * GiB],
+    ]);
+  const memory = sliderField(ram, { label: 'Memory', symbol: 'memory', empty: 'No cap', size: true, stops: sizes(host) });
+  const subStops = () => sizes(Math.max(32 * MiB, sizeBytes(ram.value) || host));
+  const high = sliderField(exact('memoryHigh', i.memoryHigh, true), {
+    label: 'Soft ceiling',
+    symbol: 'gauge',
+    empty: 'No cap',
+    size: true,
+    stops: subStops(),
+    hint: 'Slows the tub above this level.',
+  });
+  const low = sliderField(exact('memoryLow', i.memoryLow, true), {
+    label: 'Reserved',
+    symbol: 'shield',
+    empty: 'None',
+    size: true,
+    stops: subStops(),
+    hint: 'Protected when memory runs low.',
+  });
+  const pids = sliderField(exact('pids', i.pids), {
+    label: 'Processes',
+    symbol: 'layers',
+    empty: 'No cap',
+    stops: sliderStops(1_000_000, [
+      [16, 16],
+      [20, 4],
+      [100, 10],
+      [1000, 25],
+      [10000, 500],
+      [100000, 5000],
+      [1000000, 50000],
+    ]),
+  });
+  // Moving the hard limit never silently changes another setting.
+  const resize = () => {
+    const next = subStops();
+    high.setStops(next);
+    low.setStops(next);
+  };
+  ram.addEventListener('input', resize);
+  memory.range.addEventListener('input', resize);
+  return h('div', { class: 'limit-caps' }, cpu.el, memory.el, high.el, low.el, pids.el);
+}
+
 /**
  * The tub's limits: Off, Fair or Capped, with what it uses now and how often
  * its limits held it back. Saving changes them at once, while it runs.
  * @param {string} name
+ * @param {(info: LimitsInfo|null) => void} onReading
  */
-function limitsPanel(name) {
+function limitsPanel(name, onReading) {
+  let checkedAt = 0;
   const base = `/v1/tubs/${encodeURIComponent(name)}/limits`;
   const f = fold('gauge', 'Limits');
   f.el.classList.add('section', 'limits-fold');
@@ -2196,6 +2413,7 @@ function limitsPanel(name) {
 
   const drawUsage = () => {
     if (!info) return;
+    onReading(info);
     const u = info.usage;
     if (!u) return swap(usage, h('p', { class: 'muted small' }, 'It is not running, so it uses nothing now.'));
     const l = info;
@@ -2239,18 +2457,7 @@ function limitsPanel(name) {
       h('label', { class: 'seg-opt' }, h('input', { type: 'radio', name: `${group}-${name}`, value: v, checked: v === cur, disabled }), icon(ic, 15), h('span', {}, label));
     const mode = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Limits' }, radio('mode', 'off', 'Off', i.mode, 'x'), radio('mode', 'fair', 'Fair', i.mode, 'gauge', !supported), radio('mode', 'capped', 'Capped', i.mode, 'box', !supported));
     const prio = h('div', { class: 'seg seg-small', role: 'radiogroup', 'aria-label': 'Share' }, radio('prio', 'low', 'Low', i.priority ?? 'normal', 'chevron'), radio('prio', 'normal', 'Normal', i.priority ?? 'normal', 'gauge'), radio('prio', 'high', 'High', i.priority ?? 'normal', 'zap'));
-    const num = (/** @type {string} */ id, /** @type {string} */ label, /** @type {string} */ value, /** @type {string} */ hintText, /** @type {Record<string, any>} */ extra = {}) =>
-      h('label', { class: 'field' }, h('span', {}, label), h('input', { type: 'text', name: id, value, placeholder: 'No cap', autocomplete: 'off', spellcheck: 'false', ...extra }), h('span', { class: 'hint' }, hintText));
-    const size = (/** @type {number | undefined} */ n) => (n === undefined ? '' : n % 1024 ** 3 === 0 ? `${n / 1024 ** 3}G` : `${Math.round(n / 1024 ** 2)}M`);
-    const caps = h(
-      'div',
-      { class: 'limit-caps' },
-      num('cpus', 'CPU', i.cpus === undefined ? '' : String(i.cpus), `Cores, such as 1.5 (this machine has ${i.machine.cpus})`, { inputMode: 'decimal' }),
-      num('memory', 'Memory', size(i.memory), `A hard ceiling, such as 512M or 2G (${mem(i.machine.memoryBytes)} here)`),
-      num('memoryHigh', 'Soft ceiling', size(i.memoryHigh), 'Above it the tub is slowed, not killed'),
-      num('memoryLow', 'Reserved', size(i.memoryLow), 'Kept for it when memory runs short', { placeholder: 'None' }),
-      num('pids', 'Processes', i.pids === undefined ? '' : String(i.pids), 'Processes and threads, such as 500', { inputMode: 'numeric' }),
-    );
+    const caps = capControls(i);
     const words = h('p', { class: 'muted small limit-words' });
     const fairBox = h('div', { class: 'field' }, h('span', {}, 'Share under contention'), prio);
     const error = h('div');
@@ -2270,11 +2477,12 @@ function limitsPanel(name) {
           ? 'No limits: the tub takes what it needs, as Docker does by default.'
           : m === 'fair'
             ? 'Caps nothing. An idle machine is all the tub\'s; when tubs compete, each gets its share of CPU and disk, however many containers it runs.'
-            : 'A box of a fixed size for the whole tub. Leave a field empty for no cap there.';
+            : 'Drag or type an exact value. Use M or G for memory. Clear a field to remove a limit.';
     };
     mode.addEventListener('change', () => (touch(), sync()));
     caps.addEventListener('input', () => {
       touch();
+      error.replaceChildren();
       for (const el of caps.querySelectorAll('[aria-invalid]')) el.removeAttribute('aria-invalid');
     });
     prio.addEventListener('change', touch);
@@ -2300,6 +2508,9 @@ function limitsPanel(name) {
           ['memoryLow', SIZE.test(val('memoryLow') ?? '1') ? '' : 'Reserved is a size, such as 256M'],
           ['pids', /^\s*\d+\s*$/.test(val('pids') ?? '1') ? '' : 'Processes is a whole number, such as 500'],
         ]).filter(([, w]) => w);
+        const hard = sizeBytes(val('memory') ?? '');
+        if (sizeBytes(val('memoryHigh') ?? '') > hard) bad.push(['memoryHigh', 'Soft ceiling cannot exceed memory']);
+        if (sizeBytes(val('memoryLow') ?? '') > hard) bad.push(['memoryLow', 'Reserved memory cannot exceed memory']);
         if (bad.length) {
           for (const [k] of bad) /** @type {HTMLInputElement} */ (form.elements.namedItem(k)).setAttribute('aria-invalid', 'true');
           error.replaceChildren(h('p', { class: 'form-error', role: 'alert' }, icon('alert', 15), bad.map(([, w]) => w).join('. ')));
@@ -2331,16 +2542,17 @@ function limitsPanel(name) {
       fairBox,
       caps,
       error,
-      h('div', { class: 'limits-actions' }, h('span', { class: 'muted small' }, i.mode === 'off' || !i.inSlice ? 'Changes apply at once. The first time, the tub restarts once to move into its own slice.' : 'Changes apply at once, while it runs.'), save),
+      h('div', { class: 'limits-actions' }, h('span', { class: 'muted small' }, i.mode === 'off' || !i.inSlice ? 'Changes apply at once. The first time, the tub restarts once to move into its own slice.' : 'Save to apply changes while the tub runs.'), save),
     );
     f.status(limitWords(i), i.mode === 'off' ? 'off' : 'ok');
   };
 
   const load = async () => {
+    checkedAt = Date.now();
     /** @type {LimitsInfo} */
     const next = await api('GET', base);
     info = next;
-    if (!editing) drawForm();
+    if (!editing && !form.contains(document.activeElement)) drawForm();
     drawUsage();
     clearTimeout(timer);
     if (f.el.open && f.el.isConnected) timer = window.setTimeout(() => load().catch(() => undefined), 5000);
@@ -2355,7 +2567,16 @@ function limitsPanel(name) {
     el: f.el,
     /** @param {Tub} t */
     update(t) {
-      if (!f.el.open) f.status(limitWords(t.limits), t.limits ? 'ok' : 'off');
+      if (f.el.open) return;
+      f.status(limitWords(t.limits), t.limits ? 'ok' : 'off');
+      // Keep the header current across sections without a second poll while Limits is visible.
+      if (Date.now() - checkedAt > 20_000) {
+        const started = Date.now();
+        checkedAt = started;
+        api('GET', base).catch(() => null).then(reading => {
+          if (checkedAt === started && !f.el.open) onReading(reading);
+        });
+      }
     },
   };
 }
@@ -3296,11 +3517,10 @@ function widgetPreview(e, size, maxH) {
 /**
  * The grid entries for a tub's widgets. Away from the tub's own page they
  * are named, and carry the tub's icon unless it is one of tubs core's own.
- * @param {string} tub @param {WidgetInfo[]} widgets @param {'glance' | 'overview' | null} place @param {boolean} [named] @param {Tub} [look] the tub, for its icon
+ * @param {string} tub @param {WidgetInfo[]} widgets @param {'glance' | null} place
  */
-function widgetEntries(tub, widgets, place, named = false, look) {
-  const mark = named && look && placeOf(look) !== 'core' ? look : undefined;
-  return widgets.map((w) => /** @type {GridEntry} */ ({ id: `${tub}/${w.id}`, title: w.title, tub, kind: w.kind, size: w.size, about: `${KIND_WORDS[w.kind]} from ${tub}, fresh every ${w.every < 60 ? `${w.every} seconds` : `${Math.round(w.every / 60)} minutes`}.`, offer: place ? w.show.includes(place) : false, make: () => tubWidget(tub, w, named, mark) }));
+function widgetEntries(tub, widgets, place) {
+  return widgets.map((w) => /** @type {GridEntry} */ ({ id: `${tub}/${w.id}`, title: w.title, tub, kind: w.kind, size: w.size, about: `${KIND_WORDS[w.kind]} from ${tub}, fresh every ${w.every < 60 ? `${w.every} seconds` : `${Math.round(w.every / 60)} minutes`}.`, offer: place ? w.show.includes(place) : false, make: () => tubWidget(tub, w) }));
 }
 
 // ---- A tub's widgets ----------------------------------------------------------
@@ -3309,14 +3529,14 @@ function widgetEntries(tub, widgets, place, named = false, look) {
  * One of a tub's widgets: its title and its data, drawn here in the
  * dashboard's own look (tubd fetched and checked it), kept current at the
  * pace the tub asked for while it is on screen.
- * @param {string} tub @param {WidgetInfo} w @param {boolean} [named] says which tub it is from @param {Tub} [mark] the tub whose icon leads the title
+ * @param {string} tub @param {WidgetInfo} w
  */
-function tubWidget(tub, w, named = false, mark) {
+function tubWidget(tub, w) {
   const body = h('div', { class: 'wg-body' }, skelRows(2));
   const el = h(
     'section',
     { class: 'panel wg', dataset: { kind: w.kind } },
-    h('div', { class: 'ov-head' }, h('h2', {}, mark ? tubMark(mark, undefined, 'mini') : null, w.title), named ? h('a', { class: 'ov-more', href: `#/tub/${encodeURIComponent(tub)}` }, tub, icon('chevron', 14)) : null),
+    h('div', { class: 'ov-head' }, h('h2', {}, w.title)),
     body,
   );
   const path = `/v1/tubs/${encodeURIComponent(tub)}/widgets/${encodeURIComponent(w.id)}`;
@@ -3458,71 +3678,9 @@ function servicesOverview() {
   return el;
 }
 
-/** The tubs at a glance: how many run, and the ones that need a look. */
-function tubsOverview() {
-  const body = h('div', {}, skelRows(3));
-  const el = h('section', { class: 'panel ov-tubs' }, h('div', { class: 'ov-head' }, h('h2', {}, icon('grid', 18), 'Tubs'), h('a', { class: 'ov-more', href: '#/tubs' }, 'All tubs', icon('chevron', 14))), body);
-  // What needs a look comes first on the page, above everything else; nothing when nothing does.
-  const attention = h('section', { class: 'ov-attention', 'aria-live': 'polite' });
-  return {
-    el,
-    attention,
-    /** @param {Tub[]} tubs */
-    draw(tubs) {
-      const all = tubs.map((t) => ({ t, st: tubStatus(t) }));
-      const n = (/** @type {string[]} */ ...tones) => all.filter((x) => tones.includes(x.st.tone)).length;
-      const trouble = all.filter((x) => x.st.tone === 'bad' || x.st.tone === 'warn');
-      const core = tubs.filter((t) => placeOf(t) === 'core').length;
-      const hidden = tubs.filter((t) => placeOf(t) === 'hidden').length;
-      const groups = new Set(tubs.map((t) => t.group).filter(Boolean)).size;
-      swap(
-        body,
-        h(
-          'div',
-          { class: 'ov-counts' },
-          ...[
-            [n('ok'), 'running', 'ok', 'check'],
-            [n('bad', 'warn'), n('bad', 'warn') === 1 ? 'needs attention' : 'need attention', 'warn', 'alert'],
-            [n('busy'), 'under way', 'busy', 'loader'],
-            [n('paused'), 'paused', 'paused', 'pause'],
-            [n('off'), 'stopped', 'off', 'stop'],
-          ]
-            .filter(([c], i) => c || i < 2)
-            // A count of nothing carries no colour.
-            .map(([c, word, tone, ic]) => h('a', { class: 'ov-count', href: '#/tubs', dataset: { tone: c ? /** @type {string} */ (tone) : 'off' } }, icon(/** @type {string} */ (ic), 16), h('b', {}, String(c)), h('span', {}, word))),
-        ),
-        trouble.length
-          ? null
-          : tubs.length
-            ? h('p', { class: 'muted small' }, 'Everything that should be running is.')
-            : h('p', { class: 'muted small' }, 'No tubs yet. ', h('a', { href: '#/tubs' }, 'Deploy one'), ' from a tub zip, a compose file or GitHub.'),
-        groups || core || hidden ? h('p', { class: 'muted small ov-foot' }, [groups ? `${groups} group${groups === 1 ? '' : 's'}` : '', core ? `${core} in tubs core` : '', hidden ? `${hidden} hidden` : ''].filter(Boolean).join(' · ')) : null,
-      );
-      const worst = trouble.some((x) => x.st.tone === 'bad') ? 'bad' : 'warn';
-      attention.dataset.tone = worst;
-      swap(
-        attention,
-        trouble.length
-          ? h(
-              'div',
-              { class: 'ov-attn' },
-              icon('alert', 22),
-              h('div', {}, h('strong', {}, trouble.length === 1 ? `${trouble[0]?.t.name} needs a look` : `${trouble.length} tubs need a look`), h('ul', { class: 'ov-attn-list' }, ...trouble.map(({ t, st }) => {
-                // What is wrong, in its services' words, not "needs attention" again.
-                const why = t.services.map((x) => ({ x, ss: serviceStatus(x) })).filter(({ ss }) => ss.tone === 'bad' || ss.tone === 'warn').map(({ x, ss }) => `${x.service}: ${ss.text ?? x.state}`).join(' · ');
-                return h('li', {}, tubMark(t, st, 'mini'), h('a', { href: `#/tub/${encodeURIComponent(t.name)}` }, t.name), h('span', { class: 'muted' }, why || st.label));
-              }))),
-            )
-          : null,
-      );
-    },
-  };
-}
-
-/** The web addresses at a glance: each domain's tunnel and whether it is healthy. */
 function webOverview() {
   const body = h('div', {}, skelRows(2));
-  const el = h('section', { class: 'panel ov-web' }, h('div', { class: 'ov-head' }, h('h2', {}, icon('globe', 18), 'Web addresses'), h('a', { class: 'ov-more', href: '#/settings/public' }, 'Settings', icon('chevron', 14))), body);
+  const el = h('section', { class: 'panel ov-web' }, h('div', { class: 'ov-head' }, h('h2', {}, icon('globe', 18), 'Web addresses'), h('a', { class: 'ov-more', href: '#/settings/public', 'aria-label': 'Open settings', 'data-tip': 'Settings' }, icon('gear', 17))), body);
   api('GET', '/v1/tunnel')
     .then((/** @type {Tunnel} */ t) => {
       const list = t.tunnels ?? (t.domain ? [/** @type {TunnelOne} */ ({ domain: t.domain, via: t.via ?? 'token', tunnelName: t.tunnelName ?? '', status: t.status, connections: t.connections })] : []);
@@ -3548,7 +3706,7 @@ function webOverview() {
 /** The mesh at a glance: on or off, machines, and joining progress. */
 function meshOverview() {
   const body = h('div', {}, skelRows(2));
-  const el = h('section', { class: 'panel ov-mesh' }, h('div', { class: 'ov-head' }, h('h2', {}, icon('route', 18), 'Mesh'), h('a', { class: 'ov-more', href: '#/settings/services' }, 'Settings', icon('chevron', 14))), body);
+  const el = h('section', { class: 'panel ov-mesh' }, h('div', { class: 'ov-head' }, h('h2', {}, icon('route', 18), 'Mesh'), h('a', { class: 'ov-more', href: '#/settings/services', 'aria-label': 'Open settings', 'data-tip': 'Settings' }, icon('gear', 17))), body);
   const draw = async () => {
     /** @type {Instance} */
     const inst = await api('GET', '/v1/instance');
@@ -3586,45 +3744,18 @@ function svgEl(tag, attrs = {}) {
 /** How long ago, roughly, for a graph's axis: "2 h ago", "40 min ago". @param {number} ms */
 const agoShort = (ms) => (ms >= 55 * 60_000 ? `${Math.round(ms / 3600_000)} h ago` : `${Math.max(1, Math.round(ms / 60_000))} min ago`);
 
-/**
- * A gauge for one share of the machine: a three-quarter ring that fills
- * to the value, the value in its middle. Plain ink while all is well, amber
- * when busy, red when nearly full.
- * @param {string} label
- */
-function sysGauge(label) {
-  const R = 40, C = 2 * Math.PI * R, ARC = C * 0.75;
-  const ring = (/** @type {string} */ cls) => svgEl('circle', { cx: '50', cy: '50', r: String(R), class: cls, transform: 'rotate(135 50 50)', 'stroke-dasharray': `${ARC} ${C}` });
-  const fill = ring('gauge-fill');
-  fill.setAttribute('stroke-dasharray', `0 ${C}`);
-  // With a split: the system's share drawn on after the tubs'.
-  const rest = ring('gauge-rest');
-  rest.setAttribute('stroke-dasharray', `0 ${C}`);
+/** @param {ReturnType<typeof pressure>['peak']} peak */
+function stressGauge(peak) {
+  const circumference = 2 * Math.PI * 40;
+  const arc = circumference * 0.75;
   const svg = svgEl('svg', { viewBox: '0 0 100 100', 'aria-hidden': 'true' });
-  svg.append(ring('gauge-track'), rest, fill);
-  const num = h('b', { class: 'gauge-num' }, '–');
-  const el = h('div', { class: 'gauge', role: 'img' }, h('div', { class: 'gauge-dial' }, svg, h('div', { class: 'gauge-mid' }, num)));
-  return {
-    el,
-    /** @param {number | null} frac @param {[number, number]} [split] the tubs' share and the system's, which add up to frac */
-    set(frac, split) {
-      const n = frac === null ? '–' : `${Math.round(frac * 100)}%`;
-      const clamp = (/** @type {number} */ x) => Math.max(0, Math.min(1, x));
-      setText(num, n);
-      el.dataset.level = levelOf(frac);
-      el.classList.toggle('split', !!split);
-      const first = split ? clamp(split[0]) : clamp(frac ?? 0);
-      fill.setAttribute('stroke-dasharray', `${ARC * first} ${C}`);
-      // The system's arc starts where the tubs' ends, a hair apart.
-      const second = split ? clamp(split[1]) : 0;
-      rest.setAttribute('stroke-dasharray', `0 ${ARC * first + (first > 0.005 ? 3 : 0)} ${Math.max(0, ARC * second - (first > 0.005 ? 3 : 0))} ${C}`);
-      el.setAttribute('aria-label', `${label}: ${n}${split ? `, tubs ${Math.round(split[0] * 100)}%, system ${Math.round(split[1] * 100)}%` : ''}`);
-    },
-  };
+  for (const [cls, fraction] of /** @type {const} */ ([['gauge-track', 1], ['gauge-fill', Math.min(1, peak?.value ?? 0)]])) {
+    svg.append(svgEl('circle', { class: cls, cx: '50', cy: '50', r: '40', transform: 'rotate(135 50 50)', 'stroke-dasharray': `${arc * fraction} ${circumference}` }));
+  }
+  const score = peak ? Math.round(peak.value * 100) + '%' : '–';
+  return h('div', { class: 'gauge', role: 'img', 'aria-label': 'Stress-o-meter ' + score, dataset: { level: peak?.tone ?? 'off' } },
+    h('div', { class: 'gauge-dial' }, svg, h('div', { class: 'gauge-mid' }, h('b', { class: 'gauge-num' }, score))));
 }
-
-/** Plain until busy (80%), amber until nearly full (95%), then red. @param {number | null} frac */
-const levelOf = (frac) => (frac === null ? 'off' : frac >= 0.95 ? 'bad' : frac >= 0.8 ? 'warn' : 'ok');
 
 /**
  * One share of the machine over the last two hours, 0-100%, with a
@@ -3712,222 +3843,300 @@ function sysGraph(name, cls) {
  * @typedef {{ machine: MachineNow, history?: { at: number[], cpuPercent: number[], memoryPercent: number[] }, tubs: { name: string, containers: number, cpuPercent: number, memoryBytes: number, diskBytes: number | null }[], docker?: { type: string, bytes: number, reclaimableBytes: number }[] }} MachineStatsAnswer
  */
 
-/** The CPU, Memory and Disk widgets share one answer: asked at most every 5 seconds, however many are on screen. @type {{ at: number, p: Promise<[MachineStatsAnswer, Tub[]]> } | null} */
-let machineAsk = null;
-function machineStats() {
-  if (!machineAsk || Date.now() - machineAsk.at > 5_000) {
-    const p = Promise.all([api('GET', '/v1/stats'), api('GET', '/v1/tubs').catch(() => [])]);
-    machineAsk = { at: Date.now(), p: /** @type {Promise<[MachineStatsAnswer, Tub[]]>} */ (p) };
-    p.catch(() => (machineAsk = null));
-  }
-  return machineAsk.p;
+/** @param {MachineNow} machine */
+function stressPanel(machine) {
+  const { peak, gauges } = pressure(machine);
+  const { memory, disk } = machine;
+  const detail = [
+    `5 min · ${machine.cpus} cores`,
+    memory && `${mem(memory.totalBytes - memory.availableBytes)} of ${mem(memory.totalBytes)}`,
+    disk && `${mem(disk.totalBytes - disk.freeBytes)} of ${mem(disk.totalBytes)}`,
+  ];
+  return [
+    h('div', { class: 'stress-reading' }, stressGauge(peak),
+      h('div', {}, h('b', { class: 'stress-word', dataset: { tone: peak?.tone } }, peak?.word ?? 'Unavailable'),
+        h('p', { class: 'muted small' }, peak ? `${peak.name} ${peak.value >= 1 ? 'reached capacity' : 'is closest to capacity'}` : 'No server readings yet'))),
+    h('div', { class: 'stress-resources' }, gauges.map(({ name, icon: symbol, value }, i) =>
+      h('div', { dataset: { tone: name === peak?.name ? peak.tone : undefined } },
+        h('div', { class: 'stress-caption' }, icon(symbol, 16), h('b', {}, name),
+          h('span', { class: 'muted small' }, value === null ? '' : detail[i]),
+          h('b', {}, value === null ? 'Unavailable' : `${Math.round(value * 100)}%`)),
+        value === null ? null : h('div', { class: 'meter' }, h('div', { class: 'meter-fill', style: `transform:scaleX(${Math.min(value, 1)})` }))))),
+  ];
 }
 
-/**
- * What fills memory or the disk, in parts: the tubs, the system (everything
- * else: the operating system, tubd itself, other programs and files) and
- * what is free. A bar of the parts and a legend with each one's size.
- * @param {string} systemWords what the system part is, for its note
- */
-function splitBar(systemWords) {
-  const segs = { tubs: h('span', { class: 'split-seg seg-tubs' }), system: h('span', { class: 'split-seg seg-system' }) };
-  const bar = h('div', { class: 'split-bar', 'aria-hidden': 'true' }, segs.tubs, segs.system);
-  const vals = { tubs: h('b', {}, '–'), system: h('b', {}, '–'), free: h('b', {}, '–') };
-  const item = (/** @type {'tubs' | 'system' | 'free'} */ k, /** @type {string} */ word) => h('span', { class: `split-key key-${k}` }, h('i', {}), k === 'system' ? hint(h('span', {}, word), noteBody('The system', systemWords)) : h('span', {}, word), vals[k]);
-  const legend = h('div', { class: 'split-legend' }, item('tubs', 'Tubs'), item('system', 'System'), item('free', 'Free'));
+/** @param {boolean} advanced */
+function overviewMode(advanced) {
+  return h('div', { class: 'modes overview-mode', role: 'group', 'aria-label': 'Overview mode' },
+    ['Standard', 'Advanced'].map((label, i) => h('a', {
+      href: i ? '#/advanced' : '#/standard',
+      'aria-current': Boolean(i) === advanced ? 'page' : undefined,
+    }, label)));
+}
+
+/** Keep the same plots mounted during refreshes so a pointer can inspect a sample. */
+function overviewTrends() {
+  const charts = [
+    { name: 'CPU usage', key: 'cpuPercent', graph: sysGraph('CPU', 'cpu'), peak: h('span') },
+    { name: 'Memory usage', key: 'memoryPercent', graph: sysGraph('Memory', 'mem'), peak: h('span') },
+  ];
+  const el = h('section', { class: 'panel overview-trends', hidden: true, 'aria-label': 'Recent usage' },
+    charts.map(({ name, graph, peak }) => h('div', {},
+      h('div', { class: 'ov-head' }, h('h2', {}, name), peak), graph.el)));
+  let last = -1;
   return {
-    bar,
-    legend,
-    /** @param {number} tubs @param {number} system @param {number} free @param {(n: number) => string} fmt */
-    set(tubs, system, free, fmt) {
-      const total = tubs + system + free || 1;
-      segs.tubs.style.width = `${(tubs / total) * 100}%`;
-      segs.system.style.width = `${(system / total) * 100}%`;
-      setText(vals.tubs, fmt(tubs));
-      setText(vals.system, fmt(system));
-      setText(vals.free, fmt(free));
+    el,
+    /** @param {MachineStatsAnswer['history']} history */
+    set(history) {
+      el.hidden = !history || history.at.length < 2;
+      if (!history || el.hidden || last === history.at.at(-1)) return;
+      last = history.at.at(-1) ?? 0;
+      for (const { key, graph, peak } of charts) {
+        const values = key === 'cpuPercent' ? history.cpuPercent : history.memoryPercent;
+        graph.set(history.at, values);
+        setText(peak, `Peak ${Math.round(Math.max(...values))}%`);
+      }
     },
   };
 }
 
-/**
- * One part of the machine on the Overview: CPU, memory or disk. Its reading
- * now, CPU and memory over the last two hours as a graph (a gauge when the
- * cell is narrow), and the three tubs using the most of it. Kept current
- * every 10 seconds while it is on screen; the numbers roll rather than redraw.
- * @param {'cpu' | 'memory' | 'disk'} part
- */
-function machinePart(part) {
-  const TITLE = { cpu: 'CPU', memory: 'Memory', disk: 'Disk' }[part];
-  const most = { cpu: 'Using the most CPU', memory: 'Using the most memory', disk: 'Using the most space' }[part];
-  const big = h('b', { class: 'sys-big' }, '–');
-  const of = h('span', { class: 'muted' });
-  const note = h('p', { class: 'muted small sys-note' });
-  const graph = part === 'disk' ? null : sysGraph(TITLE, part === 'cpu' ? 'cpu' : 'mem');
-  // Memory and the disk say which part is the tubs' and which the system's.
-  const split = part === 'cpu' ? null : splitBar(part === 'memory' ? 'The operating system, tubd itself and anything else running on this machine that is not a tub.' : 'The operating system, Docker\'s images and build cache, tubd and every other file on this disk that is not in a tub\'s folder.');
-  const gauge = sysGauge(TITLE);
-  const side = h('div', { class: 'sys-busy' });
-  const right = h('span', { class: 'muted small' });
-  const body = h('div', { class: 'sys-body' }, skelRows(2));
-  const el = h('section', { class: `panel ov-sys ov-${part}` }, h('div', { class: 'ov-head' }, h('h2', {}, icon(part === 'disk' ? 'drive' : part, 18), TITLE), right), body);
-  let drawn = false;
-  const draw = async () => {
-    const [st, list] = await machineStats();
-    const m = st.machine;
-    if (!drawn) {
-      drawn = true;
-      swap(
-        body,
-        h('div', { class: 'sys-main' }, h('div', { class: 'sys-read' }, gauge.el, h('div', { class: 'sys-now' }, h('div', { class: 'sys-now-line' }, big, of), split?.legend, note)), split?.bar, graph?.el),
-        side,
-      );
+/** The fixed overview never reads tub-provided widgets or saved grid layouts.
+ * @param {boolean} advanced */
+async function showOverview(advanced) {
+  const template = /** @type {HTMLTemplateElement} */ (document.querySelector('#tide-overview'));
+  const deck = /** @type {HTMLElement} */ (template.content.firstElementChild?.cloneNode(true));
+  const home = h('div', { class: 'overview' });
+  const find = (/** @type {string} */ selector) => /** @type {HTMLElement} */ (deck.querySelector(selector));
+  for (const el of deck.querySelectorAll('[data-icon]')) el.prepend(icon(el.getAttribute('data-icon') ?? '', 18));
+  find('.modes').replaceWith(overviewMode(advanced));
+  const summary = h('section', { class: 'panel tide-summary' }, skelRows(2));
+  const sides = h('aside', { class: 'tide-side', 'aria-label': 'Server and network' }, summary, webOverview(), meshOverview());
+  const board = h('div', { class: 'tide-board' }, h('div', { class: 'tide' }, deck), sides);
+  const roster = find('.profiles');
+  const warning = h('div', { class: 'tide-alert', hidden: true });
+  home.append(board, warning);
+  if (advanced) home.append(h('div', { class: 'tide-details' }, servicesOverview()));
+  render(home);
+  /** @type {Instance | null} */
+  let instance = null;
+  /** @type {Pick<MachineStatsAnswer, 'machine' | 'history'> | null} */
+  let stats = null;
+  /** @type {number|null} */
+  let value = null;
+  const resize = new ResizeObserver(() => {
+    // Keep the ranking immediately after the cards when the side column folds away.
+    if (advanced) {
+      const compact = getComputedStyle(find('.center')).display === 'contents';
+      if (compact && !deck.contains(summary)) deck.append(summary);
+      if (!compact && !sides.contains(summary)) sides.prepend(summary);
     }
-    /** @type {number | null} */
-    let frac = null;
-    /** @type {[number, number] | undefined} */
-    let parts;
-    /** @type {{ name: string, value: number, text: string }[]} */
-    let users = [];
-    if (part === 'cpu') {
-      frac = m.cpuPercent === null ? null : m.cpuPercent / 100;
-      setText(big, frac === null ? '–' : `${Math.round(/** @type {number} */ (m.cpuPercent))}%`);
-      setText(of, `of ${m.cpus} cores`);
-      setText(note, [m.load.length ? `Load ${m.load[0]}` : '', m.uptimeSeconds === null ? '' : `up ${upFor(m.uptimeSeconds)}`].filter(Boolean).join(' · ').replace(/^up/, 'Up'));
-      setText(right, '');
-      graph?.set(st.history?.at ?? [], st.history?.cpuPercent ?? []);
-      users = st.tubs.filter((t) => t.containers > 0 && t.cpuPercent >= 1).map((t) => ({ name: t.name, value: t.cpuPercent, text: `${cores(t.cpuPercent)} ${t.cpuPercent > 100 ? 'cores' : 'core'}` }));
-    } else if (part === 'memory') {
-      if (m.memory) {
-        const used = m.memory.totalBytes - m.memory.availableBytes;
-        frac = used / m.memory.totalBytes;
-        // The tubs' containers, counted by Docker; the rest of what is in use is the system's.
-        const tubs = Math.min(used, st.tubs.reduce((a, t) => a + (t.containers > 0 ? t.memoryBytes : 0), 0));
-        parts = [tubs / m.memory.totalBytes, (used - tubs) / m.memory.totalBytes];
-        split?.set(tubs, used - tubs, m.memory.availableBytes, mem);
-        setText(big, mem(used));
-        setText(of, `of ${mem(m.memory.totalBytes)}`);
-        setText(note, '');
-      } else {
-        setText(big, '–');
-        setText(of, '');
-        setText(note, 'Not measured on this machine');
-      }
-      graph?.set(st.history?.at ?? [], st.history?.memoryPercent ?? []);
-      users = st.tubs.filter((t) => t.containers > 0 && t.memoryBytes > 0).map((t) => ({ name: t.name, value: t.memoryBytes, text: mem(t.memoryBytes) }));
-    } else {
-      if (m.disk) {
-        const used = m.disk.totalBytes - m.disk.freeBytes;
-        frac = used / m.disk.totalBytes;
-        // The tubs' own folders (code and data); everything else on the disk is the system's.
-        const tubs = Math.min(used, st.tubs.reduce((a, t) => a + (t.diskBytes ?? 0), 0));
-        parts = [tubs / m.disk.totalBytes, (used - tubs) / m.disk.totalBytes];
-        split?.set(tubs, used - tubs, m.disk.freeBytes, (n) => (n >= 10 * 1024 ** 3 ? diskSize(n) : bytes(n)));
-        setText(big, diskSize(used));
-        setText(of, `of ${diskSize(m.disk.totalBytes)}`);
-        // What Docker keeps, when there is room to win back.
-        const docker = (st.docker ?? []).reduce((a, x) => ({ bytes: a.bytes + x.bytes, spare: a.spare + x.reclaimableBytes }), { bytes: 0, spare: 0 });
-        setText(note, docker.spare >= 1024 ** 3 ? `Docker keeps ${diskSize(docker.bytes)}, ${diskSize(docker.spare)} of it unused` : '');
-      } else {
-        setText(big, '–');
-        setText(of, '');
-        setText(note, 'Not measured on this machine');
-      }
-      users = st.tubs.filter((t) => (t.diskBytes ?? 0) > 0).map((t) => ({ name: t.name, value: /** @type {number} */ (t.diskBytes), text: bytes(/** @type {number} */ (t.diskBytes)) }));
-    }
-    el.dataset.level = levelOf(frac);
-    gauge.set(frac, parts);
-    const byName = new Map(list.map((t) => [t.name, t]));
-    const top = users.sort((a, b) => b.value - a.value).slice(0, 3);
-    swap(
-      side,
-      h('p', { class: 'sys-busy-title' }, most),
-      top.length
-        ? h('ul', { class: 'ov-list' }, ...top.map((u) => {
-            const tub = byName.get(u.name);
-            return h('li', { dataset: { tub: u.name } }, tub ? tubMark(tub, undefined, 'mini') : null, h('a', { href: `#/tub/${encodeURIComponent(u.name)}` }, u.name), h('span', { class: 'muted small sys-use' }, u.text));
-          }))
-        : h('p', { class: 'muted small' }, part === 'disk' ? 'No tub keeps much yet.' : 'Every tub is quiet.'),
-    );
-  };
-  let away = 0;
-  const tick = async () => {
-    // Off the page for two beats running (not just moved on the grid): stop.
-    if (!el.isConnected) {
-      if (++away > 1) return;
-    } else away = 0;
-    if (el.isConnected && !document.hidden && !document.querySelector('dialog[open]')) await draw().catch(() => undefined);
-    setTimeout(tick, 10_000);
-  };
-  draw()
-    .catch((err) => swap(body, errorBox(err)))
-    .finally(() => setTimeout(tick, 10_000));
-  return el;
-}
-
-/** The latest few receipts: not on the Overview at first, but Add puts it there. */
-function activityOverview() {
-  const body = h('div', { class: 'list' }, skelRows(3));
-  const el = h('section', { class: 'panel ov-activity' }, h('div', { class: 'ov-head' }, h('h2', {}, icon('clock', 18), 'Latest activity'), h('button', { class: 'ov-more', type: 'button', onclick: () => openReceipts() }, 'All activity', icon('chevron', 14))), body);
-  pullReceipts()
-    .then(() => swap(body, ...(receipts.length ? receipts.slice(0, 5).map(receiptRow) : [h('p', { class: 'muted small' }, 'Nothing yet. Every change you or an agent makes shows up here.')])))
-    .catch((err) => swap(body, errorBox(err)));
-  return el;
-}
-
-async function showOverview() {
-  const sub = h('p', { class: 'muted' }, skel('skel-line w-30 thin'));
-  const tubs = tubsOverview();
-  const tools = h('div', { class: 'row' });
-  const deploy = btn('upload', 'Deploy', { class: 'btn btn-primary', onclick: () => deployDialog() });
-  const place = h('div', { class: 'overview' }, h('div', { class: 'wgrid' }, Array.from({ length: 3 }, () => h('div', { class: 'wcell wcell-skel' }, h('div', { class: 'panel' }, skelRows(3))))));
-  render(
-    h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Overview'), sub), h('div', { class: 'row' }, tools, deploy)),
-    tubs.attention,
-    place,
-  );
-  api('GET', '/v1/instance').then((/** @type {Instance} */ i) => swap(sub, `${i.name ?? 'This instance'} · tubd ${i.version}`), () => sub.replaceChildren());
-  // What needs a look stays first and is not arranged: it is there only when something does.
-  /** @type {GridEntry[]} */
-  const builtIn = [
-    // One tubs panel stays live; its previews are copies of it.
-    { id: 'tubs', title: 'Tubs', size: { w: 6, h: 2 }, sizes: [{ w: 12, h: 2 }], about: 'How many tubs are running, need a look, are paused or stopped.', make: () => tubs.el, preview: () => /** @type {HTMLElement} */ (tubs.el.cloneNode(true)) },
-    { id: 'web', title: 'Web addresses', size: { w: 6, h: 3 }, sizes: [{ w: 12, h: 3 }], about: 'Your domains and tubs.dev, and whether each one answers.', make: webOverview },
-    { id: 'mesh', title: 'Mesh', size: { w: 6, h: 1 }, sizes: [{ w: 4, h: 2 }, { w: 12, h: 1 }], about: 'Whether the mesh is on, and how many machines are online.', make: meshOverview },
-    { id: 'services', title: 'Shebang services', size: { w: 12, h: 3 }, sizes: [{ w: 6, h: 5 }], about: 'What your Shebang services account uses of its allowance.', make: servicesOverview },
-    { id: 'activity', title: 'Latest activity', size: { w: 12, h: 3 }, sizes: [{ w: 6, h: 4 }], about: 'The last few changes, yours and your agents\'.', make: activityOverview },
-    // New in 0.34.0, one part of the machine each: offered, so they join an Overview someone already arranged, once.
-    { id: 'cpu', title: 'CPU', size: { w: 6, h: 3 }, sizes: [{ w: 4, h: 3 }, { w: 12, h: 3 }], about: 'How busy the processor is, over the last two hours, and the tubs using the most of it.', offer: true, make: () => machinePart('cpu') },
-    { id: 'memory', title: 'Memory', size: { w: 6, h: 3 }, sizes: [{ w: 4, h: 3 }, { w: 12, h: 3 }], about: 'How much memory is in use, over the last two hours, and the tubs holding the most.', offer: true, make: () => machinePart('memory') },
-    { id: 'disk', title: 'Disk', size: { w: 12, h: 2 }, sizes: [{ w: 4, h: 3 }, { w: 6, h: 3 }], about: 'How full the disk your tubs live on is, and the tubs keeping the most on it.', offer: true, make: () => machinePart('disk') },
-  ];
-  /** @type {[({ tub: string } & TubWidgets)[], Tub[] | null]} */
-  const [offers, list] = await Promise.all([api('GET', '/v1/widgets').catch(() => []), api('GET', '/v1/tubs').catch(() => null)]);
-  const looks = new Map((list ?? []).map((t) => [t.name, t]));
-  const fromTubs = offers.flatMap((t) => widgetEntries(t.tub, t.widgets, 'overview', true, looks.get(t.tub)));
-  const grid = arrangeable({
-    scope: 'overview',
-    label: 'the Overview',
-    entries: [...builtIn, ...fromTubs],
-    defaults: [{ id: 'tubs', w: 6, h: 2 }, { id: 'web', w: 6, h: 3 }, { id: 'mesh', w: 6, h: 1 }, { id: 'cpu', w: 6, h: 3 }, { id: 'memory', w: 6, h: 3 }, { id: 'disk', w: 12, h: 2 }, { id: 'services', w: 12, h: 3 }, ...fromTubs.filter((e) => e.offer).map((e) => ({ id: e.id, ...e.size }))],
-    empty: 'Nothing on the Overview. Customize, then Add, to put things here.',
-    // One primary button at a time: Done, while customizing.
-    onEdit: (/** @type {boolean} */ on) => (deploy.hidden = on),
+    drawSea(deck, value);
   });
-  tools.replaceChildren(grid.tools);
-  await grid.load();
-  place.replaceChildren(grid.el);
-  const refresh = async () => tubs.draw((await api('GET', '/v1/tubs')) ?? []);
-  if (list) tubs.draw(list);
-  else await refresh().catch(() => undefined);
-  poll(refresh);
+  resize.observe(find('.tide-sea'));
+  overviewCleanup = () => resize.disconnect();
+  api('GET', '/v1/instance').then((/** @type {Instance} */ info) => {
+    instance = info;
+    setText(find('.server h2'), info.name || 'This server');
+  }, () => {});
+  /** @param {string} title @param {Node[]} nodes */
+  function inspect(title, nodes) {
+    dialog(close => [h('header', {}, h('h2', {}, title)), ...nodes,
+      h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: close }, 'Close'))]);
+  }
+  function historyDialog() {
+    const plots = overviewTrends();
+    plots.set(stats?.history);
+    inspect('Usage history', [plots.el.hidden ? h('p', {}, stats ? 'Waiting for a second reading.' : 'Server readings unavailable.') : plots.el]);
+  }
+  find('[data-open="History"]').onclick = historyDialog;
+  find('[data-open="Stress-o-meter"]').onclick = () => inspect('Stress-o-meter', [
+    h('p', {}, 'The busiest resource sets the score. CPU load is averaged over five minutes and divided by the number of cores.'),
+    h('p', {}, 'Pressure turns amber at 60% and critical at 85%. The score measures demand on the server, not the probability of a crash.')]);
+  find('[data-open="Server"]').onclick = () => inspect(instance?.name || 'This server', [
+    h('p', {}, instance ? 'tubd ' + instance.version : 'Instance details unavailable.'),
+    ...(stats ? stressPanel(stats.machine) : [h('p', {}, 'Server readings unavailable.')])]);
+  find('[data-open="Tubs"]').onclick = () => { location.hash = '#/tubs'; };
+  find('[data-open="Activity"]').onclick = openReceipts;
+  const cards = ['CPU load', 'Memory', 'Disk'].map((label, i) => {
+    const percent = h('b', {}, '–');
+    const detail = h('span', { class: 'detail' });
+    const card = h('button', { class: 'resource', type: 'button', onclick: () => {
+      if (selected !== i) { manual = i; select(i); showSummary(); }
+      else if (i === 2) find('[data-open="Server"]').click();
+      else historyDialog();
+    } }, h('span', { class: 'metric' }, h('span', { class: 'line' }, icon(['cpu','memory','drive'][i]), label), percent), detail);
+    return { card, percent, detail };
+  });
+  // Standard counts individual services. Advanced follows the open resource
+  // card and ranks tubs, with no second copy of the machine readings.
+  /** @type {Tub[] | null} */
+  let rosterTubs = null;
+  /** @type {MachineStatsAnswer['tubs'] | undefined} */
+  let usage;
+  let lastSummary = '';
+  function showSummary() {
+    const key = JSON.stringify([advanced ? selected : -1, usage, rosterTubs?.map(t => [t.name, t.icon, t.color, t.iconUrl, t.services])]);
+    if (key === lastSummary) return;
+    lastSummary = key;
+    const heading = h('div', { class: 'ov-head' }, h('h2', {}, icon(advanced ? 'layers' : 'server', 18), advanced ? 'Top tubs' : 'Services'),
+      iconBtn('upload', 'Deploy', { onclick: () => deployDialog() }));
+    if (advanced) {
+      const unit = ['CPU', 'memory', 'disk'][selected];
+      heading.querySelector('h2')?.append(' by ' + unit);
+      const rows = (usage ?? []).map(t => ({
+        name: t.name, size: selected === 2 ? t.diskBytes : t.containers ? (selected ? t.memoryBytes : t.cpuPercent) : null,
+      })).filter(r => r.size != null && r.size > 0).sort((a,b) => Number(b.size) - Number(a.size)).slice(0, 4);
+      const top = Number(rows[0]?.size);
+      const byName = new Map(rosterTubs?.map(t => [t.name, t]));
+      summary.replaceChildren(heading, rows.length ? h('div', { class: 'top-list' }, rows.map(({name, size}) => {
+        const tub = byName.get(name);
+        return h('a', { href: '#/tub/' + encodeURIComponent(name) }, tub ? tubMark(tub, undefined, 'mini') : icon('box',16),
+          h('span', {}, name), h('b', {}, selected ? bytes(Number(size)) : cores(Number(size)) + ' cores'),
+          h('i', { style: 'width:' + (100 * Number(size) / top) + '%' }));
+      })) : h('p', { class: 'muted' }, usage ? 'No usage recorded.' : 'Tub usage unavailable.'));
+      return;
+    }
+    if (!rosterTubs) {
+      summary.replaceChildren(heading, h('p', {}, 'Services unavailable.'));
+      return;
+    }
+    const states = rosterTubs.flatMap(t => t.services.map(service => serviceStatus(service).tone));
+    const active = states.filter(tone => tone === 'ok').length;
+    const alerts = states.filter(tone => tone === 'bad' || tone === 'warn').length;
+    summary.replaceChildren(heading,
+      h('div', { class: 'service-total' }, h('b', {}, String(active)), 'of ' + states.length + ' running'),
+      h('div', { class: 'service-strip', 'aria-hidden': 'true' },
+        ['ok', 'warn', 'bad', 'paused', 'off'].flatMap(tone => {
+          const count = states.filter(t => t === tone).length;
+          // Group large fleets so the gaps never overflow the strip.
+          const parts = states.length <= 36 ? count : Math.ceil(count / states.length * 30);
+          return Array.from({ length: parts }, () => h('i', { dataset: { tone } }));
+        })),
+      h('div', { class: 'service-key' },
+        h('span', { dataset: { tone: 'warn' } }, icon('alert',15), alerts + (alerts === 1 ? ' needs attention' : ' need attention')),
+        h('span', { dataset: { tone: 'off' } }, icon('stop',15), (states.length - active - alerts) + ' inactive')));
+  }
+  let selected = 1;
+  /** @type {number | undefined} */
+  let manual;
+  /** @param {number} index */
+  function select(index) {
+    selected = index;
+    cards.forEach(({ card, detail }, i) => {
+      card.setAttribute('aria-expanded', String(index === i));
+      detail.setAttribute('aria-hidden', String(index !== i));
+    });
+  }
+  find('.resources').append(...cards.map(c => c.card));
+  select(selected);
+  const updateStats = async () => {
+    /** @type {MachineStatsAnswer | null} */
+    const reading = await api('GET', advanced ? '/v1/stats' : '/v1/stats?machine=1').catch(() => null);
+    stats = reading;
+    usage = reading?.tubs;
+    if (!home.isConnected) return;
+
+    const m = stats?.machine;
+    const { peak, gauges } = m ? pressure(m) : { peak: null, gauges: [] };
+    const next = peak?.value ?? null;
+    if (next !== value) { value = next; drawSea(deck, value); }
+    const caption = find('#condition');
+    caption.className = 'stress-word';
+    setText(caption, peak?.word ?? 'Unavailable');
+    find('.status').dataset.tone = peak?.tone ?? 'off';
+    find('#score').replaceChildren(...(peak ? [String(Math.round(peak.value * 100)), h('small', {}, '%')] : ['–']));
+    setText(find('#uptime'), m?.uptimeSeconds != null ? 'Up for ' + upFor(m.uptimeSeconds) : 'Uptime unavailable');
+    const memory = m?.memory, disk = m?.disk;
+    const descriptions = [
+      m && '5 min · ' + m.cpus + ' cores',
+      memory && mem(memory.totalBytes - memory.availableBytes) + ' of ' + mem(memory.totalBytes),
+      disk && diskSize(disk.totalBytes - disk.freeBytes) + ' of ' + diskSize(disk.totalBytes),
+    ];
+    cards.forEach(({ percent, detail }, i) => {
+      const ratio = gauges[i]?.value;
+      setText(percent, ratio == null ? '–' : Math.round(ratio * 100) + '%');
+      detail.replaceChildren(h('span', {}, ratio == null ? 'Reading unavailable' : descriptions[i]));
+      if (ratio == null) return;
+      if (i === 2 && disk) {
+        detail.append(h('span', { class: 'disk-stripes' }, h('i', { style: 'width:' + Math.min(100, ratio * 100) + '%' })),
+          h('span', {}, diskSize(disk.freeBytes) + ' free'));
+      } else {
+        const history = stats?.history;
+        const data = i ? history?.memoryPercent : history?.cpuPercent;
+        if (!data || data.length < 2 || !history) return;
+        const chart = svgEl('svg', { class: 'spark', viewBox: '0 0 200 44', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
+        const max = Math.max(...data), min = Math.min(...data);
+        const d = data.map((p, j) => (j ? 'L' : 'M') + (200*j/(data.length-1)).toFixed(1) + ' ' + (40-36*(p-min)/Math.max(10,max-min)).toFixed(1)).join('');
+        chart.append(svgEl('path', { d, stroke: 'currentColor', fill: 'none', 'stroke-width': '1.6', 'vector-effect': 'non-scaling-stroke' }));
+        detail.append(chart, h('span', { class: 'axis' }, agoShort(Date.now()-history.at[0]), h('span', {}, 'Peak ' + Math.round(max) + '%'), 'Now'));
+      }
+    });
+    select(manual ?? Math.max(0, gauges.findIndex(g => g.name === peak?.name)));
+  };
+  let last = '';
+  const updateTubs = async () => {
+    /** @type {Tub[] | null} */
+    const list = await api('GET', '/v1/tubs').catch(() => null);
+    if (!home.isConnected) return;
+    rosterTubs = list;
+    const rows = list?.map(t => ({ t, st: tubStatus(t) }))
+      .filter(({ t, st }) => placeOf(t) === 'list' || st.tone === 'bad' || st.tone === 'warn')
+      .sort((a,b) => RANK[a.st.tone]-RANK[b.st.tone]);
+    const key = JSON.stringify(rows?.map(({ t, st }) => [t.name,t.color,t.icon,t.iconUrl,st,t.services]) ?? null);
+    if (last === key) return;
+    last = key;
+    const count = find('#running');
+    warning.replaceChildren();
+    warning.hidden = true;
+    setText(count, rows?.length ? rows.filter(r => r.st.tone === 'ok').length + ' of ' + rows.length + ' running' : '');
+    if (!rows?.length) {
+      roster.replaceChildren(!list ? h('p', {}, 'Couldn’t check tubs. Retrying…') : list.length ? h('a', { href: '#/tubs' }, 'View all tubs') :
+        btn('upload','Deploy your first tub',{ class: 'btn btn-primary', onclick: () => deployDialog() }));
+      return;
+    }
+    const links = rows.map(({t,st}) => {
+      const href = '#/tub/' + encodeURIComponent(t.name);
+      const problem = t.services.find(s => ['bad','warn'].includes(serviceStatus(s).tone));
+      const reason = problem ? problem.service + ' · ' + serviceStatus(problem).text : st.label;
+      if (['warn','bad'].includes(st.tone)) {
+        warning.hidden = false;
+        warning.append(h('a', {href, dataset:{tone:st.tone}}, icon('alert'), h('strong',{}, t.name), reason, icon('chevron')));
+      }
+      const mark = tubMark(t);
+      mark.append(h('i', { class: 'dot', dataset:{tone:st.tone} }));
+      return h('a', { class:'quick-tub tub-link', href, title:t.name+' · '+reason, 'aria-label':t.name+' · '+reason, dataset:{tub:t.name} },
+        mark, h('span',{class:'tub-name'},t.name));
+    });
+    roster.replaceChildren(...links);
+  };
+  function activity() {
+    const latest = receipts[0];
+    setText(find('#latest'), latest?.summary ?? 'No changes yet');
+    setText(find('#when'), latest ? ago(latest.at) : '');
+    // Each bar counts receipts in a half-hour bucket, newest on the right.
+    const buckets = Array(24).fill(0);
+    for (const entry of receipts) {
+      const i = 23 - Math.floor((Date.now()-Date.parse(entry.at))/1800000);
+      if (i>=0 && i<24) buckets[i]++;
+    }
+    const peak = Math.max(1,...buckets);
+    find('.signal').replaceChildren(...buckets.map(n => h('span', {style:'height:'+Math.max(8,100*n/peak)+'%'})));
+  }
+  let busy = false;
+  const refresh = async () => {
+    if (busy) return;
+    busy = true;
+    try { activity(); await Promise.all([updateTubs(), updateStats()]); if (home.isConnected) showSummary(); } finally { busy=false; }
+  };
+  await refresh();
+  if (home.isConnected) poll(refresh);
 }
 
 // ---- Core containers ------------------------------------------------------------
 
 /** One of tubd's own containers: what it does, its state, its logs, and a restart. @param {string} id */
 async function showCore(id) {
-  const back = h('a', { class: 'back', href: '#/tubs' }, icon('back', 16), 'Tubs');
+  const back = h('a', { class: 'back', href: '#/tubs', 'aria-label': 'Back to tubs', 'data-tip': 'Back to tubs' }, icon('back', 19));
   const head = h('div', { class: 'hero', 'aria-busy': 'true' }, skel('skel-mark big'), h('div', { class: 'hero-text' }, skel('skel-line w-40 tall'), skel('skel-line w-30 thin')));
   const logs = h('pre', { class: 'logs' }, 'Loading');
   const logFold = fold('terminal', 'Logs', true);
@@ -3995,15 +4204,15 @@ async function showTub(name, section) {
   const snaps = snapshotsPanel(name);
   const mesh = meshPanel(name);
   const console_ = consolePanel(name);
-  const limits = limitsPanel(name);
   const disk = diskPanel(name);
-  const analytics = analyticsPanel(name);
   // What the tub offers of its own: widgets for At a glance, and pages of its own in the sidebar.
   /** @type {TubWidgets} */
   const own = await api('GET', `/v1/tubs/${encodeURIComponent(name)}/widgets`).catch(() => ({ widgets: [], pages: [] }));
   const glance = glancePanel(name, own.widgets);
+  const limits = limitsPanel(name, glance.showUsage);
+  const analytics = analyticsPanel(name, glance.showTraffic);
   const pages = own.pages.map((pg) => tubPage(name, pg, own.widgets));
-  const back = h('a', { class: 'back', href: '#/tubs' }, icon('back', 16), 'Tubs');
+  const back = h('a', { class: 'back', href: '#/tubs', 'aria-label': 'Back to tubs', 'data-tip': 'Back to tubs' }, icon('back', 19));
   const page = sectioned(
     [
       { id: 'glance', el: glance.el },
@@ -4023,7 +4232,7 @@ async function showTub(name, section) {
     `${name}'s sections`,
     { ...SECTION_WORDS, ...Object.fromEntries(own.pages.map((pg) => [`x-${pg.id}`, `A page ${name} made: its own widgets. Customize arranges them.`])) },
   );
-  render(back, head, page.el);
+  render(h('header', { class: 'tub-banner' }, back, head, glance.warnings.el), page.el);
   page.show(section);
   sectionPage = { key: `tub:${name}`, show: page.show, title: page.title };
   pageTitle(`${page.title()} · ${name}`);
@@ -4083,24 +4292,23 @@ async function showTub(name, section) {
             st.tone === 'busy' ? h('span', { class: 'state', dataset: { tone: 'busy' } }, pending(st.label)) : h('span', { class: 'state', dataset: { tone: st.tone } }, st.label),
             place === 'core' ? h('span', { class: 'tag tag-core' }, icon('layers', 13), 'tubs core') : place === 'hidden' ? h('span', { class: 'tag' }, icon('eye-off', 13), 'Hidden') : null,
             tub.group ? h('span', { class: 'tag' }, icon('folder', 13), tub.group) : null,
-            tub.limits ? hint(h('span', { class: 'tag tag-limit' }, icon('gauge', 13), limitWords(tub.limits)), noteBody('Limits', 'Open Limits below to see what it uses and change them.')) : null,
             ...ownTags.map((x) => h('span', { class: 'tag' }, x)),
             offWeb ? hint(h('span', { class: 'state', dataset: { tone: 'warn' } }, icon('pause', 15), 'Off the web'), noteBody('Off the web', 'Every web address of this tub is paused. It keeps running and still answers on your network. Resume brings the addresses back.')) : null,
             tub.authProvider
               ? h('span', {}, hint(h('span', { class: 'meta-item' }, icon('shield', 15), PROVIDER_NAMES[tub.authProvider] ?? tub.authProvider), noteBody('Sign-in', 'How people sign in to this app. The tub chose it in its tub.yaml, and tubd gave it the credentials.')), tub.authClaimable ? (claim ??= claimButton(tub.name, refresh)) : null)
               : null,
-            hint(h('span', {}, icon('calendar', 15), `Created ${when(tub.createdAt)}`), noteBody('Created', new Date(tub.createdAt).toLocaleString())),
+            hint(h('span', { class: 'created-date', 'aria-label': 'Created '+when(tub.createdAt) }, icon('calendar', 15)), noteBody('Created', new Date(tub.createdAt).toLocaleString())),
           ),
         ),
         h(
           'div',
           { class: 'hero-actions' },
-          open && running ? out(open, { class: 'btn btn-primary' }, icon('external', 16), h('span', {}, 'Open')) : null,
+          open && running ? out(open, { class: 'btn btn-primary', 'data-tip':'Open' }, icon('external', 16), h('span', {}, 'Open')) : null,
           frozen
-            ? btn('play', 'Resume', { class: 'btn btn-primary', disabled: busy || !!moving, 'aria-busy': moving?.label === 'Resuming' ? 'true' : undefined, title: 'Carry on where it was', onclick: () => go('resume') })
+            ? btn('play', 'Resume', { 'data-tip': 'Resume', class: 'btn btn-primary', disabled: busy || !!moving, 'aria-busy': moving?.label === 'Resuming' ? 'true' : undefined, title: 'Carry on where it was', onclick: () => go('resume') })
             : !running
-              ? btn('play', 'Start', { class: 'btn btn-primary', disabled: busy || !!moving, 'aria-busy': moving?.label === 'Starting' ? 'true' : undefined, onclick: () => go('start') })
-              : btn('stop', 'Stop', { disabled: busy || !!moving, 'aria-busy': moving?.want === 'stopped' ? 'true' : undefined, onclick: () => go('stop') }),
+              ? btn('play', 'Start', { 'data-tip': 'Start', class: 'btn btn-primary', disabled: busy || !!moving, 'aria-busy': moving?.label === 'Starting' ? 'true' : undefined, onclick: () => go('start') })
+              : btn('stop', 'Stop', { 'data-tip': 'Stop', disabled: busy || !!moving, 'aria-busy': moving?.want === 'stopped' ? 'true' : undefined, onclick: () => go('stop') }),
           // The same power action as its tile shows (Stop); pausing and restarting are in here.
           menu('More', [
             running ? { icon: 'pause', label: 'Pause (keeps its memory)', disabled: busy || !!moving, onclick: () => go('pause') } : null,
@@ -4130,7 +4338,7 @@ async function showTub(name, section) {
     console_.update(tub);
     limits.update(tub);
     disk.update(tub);
-    analytics.update();
+    analytics.update(glance.el.open);
     logs.setServices(tub.services.map((s) => s.service));
   };
 
@@ -4140,12 +4348,6 @@ async function showTub(name, section) {
 }
 
 
-/**
- * A tub at a glance, the first of its sections: what needs a look (loud),
- * where it answers, what it uses, and what happened to it lately. The rest of
- * its sections go deeper into each.
- * @param {string} name
- */
 /**
  * A page a tub made (tub.yaml pages): a section of its own in the sidebar,
  * a grid of its widgets the owner can arrange.
@@ -4168,20 +4370,179 @@ function tubPage(name, pg, widgets) {
   return { id: `x-${pg.id}`, el: /** @type {HTMLDetailsElement} */ (f.el) };
 }
 
-/** @param {string} name @param {WidgetInfo[]} [widgets] what the tub offers */
+// The header owns the alert order. Service state and resource readings arrive
+// independently, so sort by severity before inserting either set of rows.
+/** @param {string} name */
+function tubWarnings(name) {
+  const el = h('div', { class: 'tub-warnings', 'aria-live': 'polite', 'aria-label': 'Warnings', role: 'region' });
+  const path = '#/tub/' + encodeURIComponent(name) + '/';
+  /** @param {string} section @param {string} symbol @param {string} label */
+  const link = (section, symbol, label) =>
+    h('a', { class: 'btn btn-icon btn-quiet', href: path + section, 'aria-label': label, 'data-tip': label }, icon(symbol, 17));
+  /** @type {{ tone: string, title: string, kind: string }[]} */
+  let problems = [];
+  /** @type {{ tone: string, title: string, kind: string } | null} */
+  let pressure = null;
+  let previous = '';
+  /** @type {() => Promise<void>} */
+  let refresh = async () => undefined;
+  function draw() {
+    const rows = [...problems, ...(pressure ? [pressure] : [])].sort((a, b) => Number(b.tone === 'bad') - Number(a.tone === 'bad'));
+    const busy = transit.has(name);
+    const current = JSON.stringify([rows, busy]);
+    if (current === previous) return;
+    previous = current;
+    el.replaceChildren(
+      ...rows.map(({ tone, title, kind }) =>
+        h(
+          'div',
+          { class: 'tub-warning', dataset: { tone, kind } },
+          icon(kind === 'limits' ? 'gauge' : 'alert', 18),
+          h('strong', {}, title),
+          h(
+            'div',
+            { class: 'warning-tools' },
+            kind === 'limits'
+              ? link('limits', 'chevron', 'Review limits')
+              : [
+                  link('logs', 'list', 'Logs'),
+                  link('console', 'terminal', 'Console'),
+                  iconBtn('refresh', 'Restart tub', { class: 'btn-quiet', disabled: busy, onclick: () => restartTub(name, refresh) }),
+                ],
+          ),
+        ),
+      ),
+    );
+  }
+  return {
+    el,
+    /** @param {Tub} tub @param {() => Promise<void>} again */
+    services(tub, again) {
+      refresh = again;
+      const states = tub.services.map((s) => ({ name: s.service, ...serviceStatus(s) }));
+      problems = ['bad', 'warn'].flatMap((tone) => {
+        const messages = states.filter((s) => s.tone === tone).map((s) => s.name + ' · ' + s.text);
+        const title = messages.length > 2 ? messages[0] + ' and ' + (messages.length - 1) + ' more services' : messages.join('  /  ');
+        return messages.length ? [{ kind: 'services', tone, title }] : [];
+      });
+      draw();
+    },
+    /** @param {LimitsInfo | null} info */
+    limits(info) {
+      const u = info?.usage;
+      const near = u && info?.mode === 'capped' && info.memory && u.memoryBytes >= info.memory * 0.9;
+      const title = u?.oomKills
+        ? 'Out of memory · processes were killed'
+        : near
+          ? 'Memory is near its limit'
+          : u?.cpuThrottled && u.memoryHighEvents
+            ? 'CPU and memory limits slowed this tub'
+            : u?.cpuThrottled
+              ? 'CPU usage was throttled'
+              : u?.memoryHighEvents
+                ? 'Memory usage crossed the soft limit'
+                : '';
+      pressure = title ? { tone: u?.oomKills ? 'bad' : 'warn', title, kind: 'limits' } : null;
+      draw();
+    },
+  };
+}
+
+/** Render two series against one zero baseline. Hover, focus or tap a point
+ * to inspect that day without printing a number on every mark.
+ * @param {AnalyticsReport} report */
+function trafficPlot(report) {
+  const series = report.series;
+  const ceiling = Math.max(1, ...series.flatMap((p) => [p.pageviews, p.visitors]));
+  const graph = h('div', { class: 'traffic-plot' });
+  const area = svgEl('svg', { viewBox: '0 0 600 100', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
+  const totals = report.totals;
+  const views = h('b');
+  const visitors = h('b');
+  const date = h('span', { class: 'traffic-period' });
+  const range = AN_RANGES.find(([key]) => key === report.range)?.[1] ?? report.range;
+  const legend = h('div', { class: 'traffic-key' }, h('span', {}, views, 'Pageviews'), h('span', {}, visitors, 'Visitors'), date);
+  /** @param {string} t */
+  const label = (t) => new Date(t).toLocaleString(undefined, report.range === '24h' ? { hour: 'numeric' } : { day: 'numeric', month: 'short' });
+  /** @param {number} [index] */
+  const read = (index) => {
+    const point = index === undefined ? null : series[index];
+    graph.querySelector('[data-selected]')?.removeAttribute('data-selected');
+    if (index !== undefined) graph.children[index + 1]?.setAttribute('data-selected', '');
+    setText(views, anShort((point ?? totals).pageviews));
+    setText(visitors, anShort((point ?? totals).visitors));
+    setText(date, point ? label(point.t) : range);
+  };
+  read();
+  const step = 600 / series.length;
+  const y = (/** @type {number} */ value) => 98 - (value / ceiling) * 92;
+  for (const key of /** @type {const} */ (['pageviews', 'visitors'])) {
+    const points = series.map((p, i) => [step * (i + 0.5), y(p[key])]);
+    const line = points.map(([x, v], i) => (i ? 'L' : 'M') + x + ' ' + v).join(' ');
+    const last = points.at(-1);
+    if (!last) continue;
+    area.append(
+      svgEl('path', { class: key, d: line + ' V100 H' + step / 2 + 'Z', 'fill-opacity': '.12' }),
+      svgEl('path', {
+        class: key,
+        d: line,
+        fill: 'none',
+        'stroke-width': '2.5',
+        'stroke-linejoin': 'round',
+        'vector-effect': 'non-scaling-stroke',
+      }),
+    );
+  }
+  graph.append(area);
+  const axis = h('div', { class: 'traffic-axis' });
+  series.forEach((point, i) => {
+    const word = label(point.t);
+    const hit = h(
+      'span',
+      {
+        class: 'traffic-point',
+        tabindex: i === 0 ? '0' : '-1',
+        role: 'img',
+        'aria-label': word + ', ' + point.pageviews + ' pageviews, ' + point.visitors + ' visitors',
+        onpointerenter: () => read(i),
+        onfocus: () => read(i),
+        onblur: () => read(),
+        onpointerdown: () => read(i),
+      },
+      h('i', { class: 'pageviews', style: 'top:' + y(point.pageviews) + '%' }),
+      h('i', { class: 'visitors', style: 'top:' + y(point.visitors) + '%' }),
+    );
+    hit.addEventListener('keydown', (event) => {
+      if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+      event.preventDefault();
+      const next = event.key === 'ArrowLeft' ? hit.previousElementSibling : hit.nextElementSibling;
+      if (next instanceof HTMLElement) next.focus();
+    });
+    graph.append(hit);
+    if (i === 0 || i === series.length - 1 || i === Math.floor(series.length / 2)) axis.append(h('span', {}, word));
+  });
+  graph.addEventListener('pointerleave', () => {
+    if (!graph.contains(document.activeElement)) read();
+  });
+  return h('div', { class: 'traffic-chart' }, legend, graph, axis);
+}
+
+/** @param {string} name @param {WidgetInfo[]} [widgets] */
 function glancePanel(name, widgets = []) {
   const f = fold('sparkle', 'At a glance', true);
   f.el.classList.add('glance-fold');
-  const attention = h('div', { class: 'glance-attention' });
-  // Its limits holding it back is worth a look too: said here, not only in Limits.
-  const limitNote = h('div', { class: 'glance-attention glance-limit', dataset: { tone: 'warn' } });
-  /** @type {() => Promise<void>} */
-  let redraw = async () => undefined;
-  const where = h('section', { class: 'glance-card glance-where' }, h('h3', {}, icon('globe', 16), 'Where it answers'), skelRows(2));
-  const uses = h('section', { class: 'glance-card glance-uses' }, h('h3', {}, icon('gauge', 16), 'What it uses'), skelRows(2));
-  const lately = h('section', { class: 'glance-card glance-lately' }, h('h3', {}, icon('history', 16), 'Lately'), skelRows(3));
-  const services = h('section', { class: 'glance-card glance-services' }, h('h3', {}, icon('server', 16), 'Services'), skelRows(2));
-  f.body.append(attention, limitNote, h('div', { class: 'glance-grid' }, services, where, uses, lately));
+  const warnings = tubWarnings(name);
+  const path = '#/tub/' + encodeURIComponent(name) + '/';
+  const base = '/v1/tubs/' + encodeURIComponent(name);
+  /** @param {string} section @param {string} symbol @param {string} label */
+  const heading = (section, symbol, label) => h('h3', {}, h('a', { href: path + section }, icon(symbol, 18), label, icon('external', 16)));
+  const traffic = h('section', { class: 'glance-card glance-traffic' }, heading('analytics', 'chart', 'Traffic'), skelRows(2));
+  const bars = h('div', { class: 'capacity-bars' }, skelRows(3));
+  const storage = h('a', { class: 'storage-row', href: path + 'disk' }, icon('drive', 16), 'Disk', skel('skel-line w-30 thin'));
+  const uses = h('section', { class: 'glance-card glance-uses' }, heading('limits', 'gauge', 'Resources'), bars, storage);
+  const services = h('section', { class: 'glance-card glance-services' }, heading('services', 'server', 'Services'), skelRows(2));
+  const lately = h('section', { class: 'glance-card glance-lately' }, heading('history', 'history', 'Recent changes'), skelRows(2));
+  f.body.append(h('div', { class: 'glance-grid' }, traffic, uses, services, lately));
   // The tub's own widgets, under the facts tubd knows: the owner arranges them.
   if (widgets.length) {
     const entries = widgetEntries(name, widgets, 'glance');
@@ -4190,117 +4551,172 @@ function glancePanel(name, widgets = []) {
       label: `${poss(name)} At a glance`,
       entries,
       defaults: entries.filter((e) => e.offer).map((e) => ({ id: e.id, ...e.size })),
-      empty: `${name} offers widgets: Customize, then Add, to show them here.`,
+      empty: 'No widgets selected',
     });
-    f.body.append(h('section', { class: 'glance-own' }, h('div', { class: 'glance-own-head' }, h('h3', {}, icon('layout', 16), `From ${name}`), grid.tools), grid.el));
+    f.body.append(
+      h(
+        'section',
+        { class: 'glance-own' },
+        h('div', { class: 'glance-own-head' }, h('h3', {}, icon('layout', 16), `From ${name}`), grid.tools),
+        grid.el,
+      ),
+    );
     void grid.load();
   }
-  const base = `/v1/tubs/${encodeURIComponent(name)}`;
   let loadedAt = 0;
   let drawn = '';
-
-  /** The slower facts: usage, disk, the latest version and snapshot. Every 20 s while shown. */
-  const loadMore = async () => {
-    loadedAt = Date.now();
-    /** @type {[LimitsInfo | null, DiskInfo | null, { versions: Version[] } | null, SnapshotList | null]} */
-    const [lim, disk, hist, snaps] = await Promise.all([
-      api('GET', `${base}/limits`).catch(() => null),
-      api('GET', `${base}/disk`).catch(() => null),
-      api('GET', `${base}/history?limit=1`).catch(() => null),
-      api('GET', `${base}/snapshots`).catch(() => null),
-    ]);
-    const u = lim?.usage;
-    const memCap = lim?.mode === 'capped' ? lim.memory : undefined;
-    const memFrac = u && memCap ? u.memoryBytes / memCap : 0;
-    const held = /** @type {string[]} */ ([
-      u?.oomKills ? `${u.oomKills}× killed for memory` : '',
-      u?.memoryHighEvents ? `${u.memoryHighEvents}× slowed at its soft memory ceiling` : '',
-      u?.cpuThrottled ? `${u.cpuThrottled}× held back by its CPU cap` : '',
-    ]).filter(Boolean);
-    limitNote.dataset.tone = u?.oomKills ? 'bad' : 'warn';
-    swap(
-      limitNote,
-      held.length || memFrac >= 0.9
-        ? h(
-            'div',
-            { class: 'glance-alert' },
-            icon('gauge', 22),
-            h('div', {}, h('strong', {}, memFrac >= 0.9 && memCap && u ? `Using ${mem(u.memoryBytes)} of its ${mem(memCap)}` : 'Its limits are holding it back'), h('p', {}, held.join(' · ') || 'Close to its memory ceiling.')),
-            h('div', { class: 'row' }, h('a', { class: 'btn btn-small', href: `#/tub/${encodeURIComponent(name)}/limits` }, icon('gauge', 15), 'Limits')),
-          )
-        : null,
-    );
-    swap(
-      uses,
-      h('h3', {}, icon('gauge', 16), 'What it uses'),
-      h(
+  let lastUsage = '';
+  let lastTraffic = '';
+  /** @param {LimitsInfo|null} info */
+  function showUsage(info) {
+    warnings.limits(info);
+    const u = info?.usage;
+    const capped = info?.mode === 'capped';
+    const key = JSON.stringify([info?.mode, info?.cpus, info?.memory, info?.pids, u?.cpuPercent, u?.memoryBytes, u?.pids, !!info]);
+    if (lastUsage === key) return;
+    lastUsage = key;
+    const headingLink = uses.querySelector('h3 a');
+    headingLink?.querySelector('small')?.remove();
+    if (u) headingLink?.lastElementChild?.before(h('small', {}, capped ? '% of limit' : 'Uncapped'));
+    if (!u) return bars.replaceChildren(h('p', { class: 'muted' }, info ? 'No active usage' : 'Usage unavailable'));
+    /** @param {string} title @param {string} symbol @param {number} value @param {number|undefined} cap @param {string} raw */
+    function meter(title, symbol, value, cap, raw) {
+      const fraction = capped && cap && cap > 0 ? value / cap : null;
+      const label = fraction === null ? raw : Math.round(100 * fraction) + '%';
+      const detail = fraction === null ? raw + ' · No cap' : raw;
+      return h(
         'div',
-        { class: 'glance-figures' },
-        h('div', {}, h('b', {}, u ? cores(u.cpuPercent) : '—'), h('span', {}, lim?.mode === 'capped' && lim.cpus ? `of ${lim.cpus} cores` : 'cores')),
-        h('div', { dataset: { tone: memFrac >= 0.7 ? 'warn' : '' } }, h('b', {}, u ? mem(u.memoryBytes) : '—'), h('span', {}, memCap ? `of ${mem(memCap)}` : 'memory')),
-        h('div', {}, h('b', {}, disk?.usedBytes != null ? bytes(disk.usedBytes) : '—'), h('span', {}, disk?.kind === 'sparse' ? 'on its own disk' : disk?.kind === 'btrfs' ? 'on a subvolume' : 'in data/')),
+        {
+          class: 'capacity-row',
+          'data-tip': detail,
+          tabindex: 0,
+          role: 'img',
+          'aria-label': title + ' · ' + label + (fraction === null ? ' · No cap' : ' · ' + detail),
+        },
+        icon(symbol, 16),
+        h('span', {}, title),
+        fraction === null
+          ? h('span', { class: 'no-cap' }, capped ? 'No cap' : '')
+          : h(
+              'span',
+              { class: 'capacity-track' },
+              h('i', {
+                dataset: { level: fraction >= 0.9 ? 'high' : fraction >= 0.7 ? 'warm' : 'ok' },
+                style: 'width:' + Math.min(100, fraction * 100) + '%',
+              }),
+            ),
+        h('b', {}, label),
+      );
+    }
+    bars.replaceChildren(
+      meter(
+        'CPU',
+        'cpu',
+        u.cpuPercent,
+        info?.cpus ? info.cpus * 100 : undefined,
+        (u.cpuPercent > 0 && u.cpuPercent < 1 ? '<0.01' : cores(u.cpuPercent)) + (capped && info?.cpus ? ' of ' + info.cpus : '') + ' cores',
       ),
-      h('a', { class: 'glance-link', href: `#/tub/${encodeURIComponent(name)}/limits` }, `Limits: ${limitWords(lim ?? undefined)}`, icon('chevron', 14)),
+      meter('Memory', 'memory', u.memoryBytes, info?.memory, mem(u.memoryBytes) + (capped && info?.memory ? ' of ' + mem(info.memory) : '')),
     );
-    const v = hist?.versions[0];
-    const snap = snaps?.snapshots[0];
-    swap(
-      lately,
-      h('h3', {}, icon('history', 16), 'Lately'),
+    if (u.pids != null)
+      bars.append(meter('Processes', 'layers', u.pids, info?.pids, String(u.pids) + (capped && info?.pids ? ' of ' + info.pids : '')));
+  }
+
+  async function loadMore() {
+    loadedAt = Date.now();
+    /** @type {[DiskInfo|null, {versions: Version[]}|null, SnapshotList|null]} */
+    const [disk, hist, snaps] = await Promise.all([
+      api('GET', base + '/disk').catch(() => null),
+      api('GET', base + '/history?limit=1').catch(() => null),
+      api('GET', base + '/snapshots').catch(() => null),
+    ]);
+    storage.replaceChildren(
+      icon('drive', 16),
+      'Disk',
+      h('b', {}, disk?.usedBytes != null ? bytes(disk.usedBytes) : 'Unavailable'),
+      icon('chevron', 15),
+    );
+    const v = hist?.versions[0],
+      snap = snaps?.snapshots[0];
+    /** @param {string} section @param {string} symbol @param {string} text @param {string|undefined} time */
+    const item = (section, symbol, text, time) =>
+      h(
+        'li',
+        {},
+        h('a', { href: path + section }, icon(symbol, 17), h('b', { title: text }, text), time ? h('span', {}, ago(time)) : icon('chevron', 16)),
+      );
+    lately.replaceChildren(
+      heading('history', 'history', 'Recent changes'),
       h(
         'ul',
         { class: 'glance-list' },
-        v ? h('li', {}, h('a', { href: `#/tub/${encodeURIComponent(name)}/history` }, h('b', {}, v.message.split('\n')[0]?.slice(0, 80)), h('span', {}, `${ago(v.at)} · ${v.short}`))) : h('li', { class: 'muted small' }, 'No versions yet'),
-        snap ? h('li', {}, h('a', { href: `#/tub/${encodeURIComponent(name)}/snapshots` }, h('b', {}, `Snapshot${snap.note ? `: ${snap.note}` : ''}`), h('span', {}, `${ago(snap.at)} · ${bytes(snap.bytes)}`))) : h('li', {}, h('a', { href: `#/tub/${encodeURIComponent(name)}/snapshots` }, h('b', {}, 'No snapshot yet'), h('span', {}, 'Take one before anything risky'))),
+        item('history', 'upload', v?.message.split('\n')[0] || (hist ? 'No versions yet' : 'History unavailable'), v?.at),
+        item('snapshots', 'camera', snap ? snap.note || 'Snapshot' : snaps ? 'Take first snapshot' : 'Snapshots unavailable', snap?.at),
       ),
     );
-  };
-
+  }
   return {
     el: f.el,
-    /** @param {Tub} t @param {() => Promise<void>} [again] */
+    warnings,
+    showUsage,
+    /** @param {AnalyticsReport | null} r */
+    showTraffic(r) {
+      const message =
+        !r || r.unavailable
+          ? 'Traffic unavailable'
+          : r.off || r.mode === 'off'
+            ? 'Visit counting is off'
+            : !r.source || !r.series.length || !r.totals.pageviews
+              ? 'No visits recorded'
+              : '';
+      const key = JSON.stringify([message, r?.series, r?.totals, r?.range]);
+      if (key === lastTraffic) return;
+      lastTraffic = key;
+      traffic.replaceChildren(
+        heading('analytics', 'chart', 'Traffic'),
+        r && !message ? trafficPlot(r) : h('a', { class: 'traffic-empty', href: path + 'analytics' }, icon('chart', 30), message),
+      );
+    },
+    /** @param {Tub} t @param {() => Promise<void>} again */
     update(t, again) {
-      if (again) redraw = again;
+      warnings.services(t, again);
       const st = tubStatus(t);
-      const bad = t.services.map((x) => ({ x, s: serviceStatus(x) })).filter(({ s }) => s.tone === 'bad' || s.tone === 'warn');
-      const hosts = t.publics?.flatMap((p) => p.addresses.map((a) => ({ a, svc: p.service }))) ?? [];
-      const key = JSON.stringify([st, bad.map(({ x, s }) => [x.service, s.text]), hosts, t.external, t.url, t.services.map((x) => [x.service, x.state])]);
-      f.status(st.tone === 'ok' ? 'All good' : st.label, st.tone);
+      f.status(st.label, st.tone);
+      const key = JSON.stringify([t.services, t.publics, t.external, t.url, t.paused, t.domain]);
       if (key !== drawn) {
         drawn = key;
-        attention.dataset.tone = bad.length ? (bad.some(({ s }) => s.tone === 'bad') ? 'bad' : 'warn') : st.tone;
-        swap(
-          attention,
-          bad.length
-            ? h(
-                'div',
-                { class: 'glance-alert' },
-                icon('alert', 22),
-                h('div', {}, h('strong', {}, `${bad.length === 1 ? `${bad[0]?.x.service} needs a look` : `${bad.length} services need a look`}`), h('p', {}, bad.map(({ x, s }) => `${x.service}: ${s.text ?? x.state}`).join(' · '))),
-                h('div', { class: 'row' }, h('a', { class: 'btn btn-small', href: `#/tub/${encodeURIComponent(name)}/logs` }, icon('list', 15), 'Logs'), h('a', { class: 'btn btn-small', href: `#/tub/${encodeURIComponent(name)}/console` }, icon('terminal', 15), 'Console'), btn('refresh', 'Restart', { class: 'btn btn-small', disabled: !!transit.get(name), onclick: () => restartTub(name, redraw) })),
-              )
-            : h('div', { class: 'glance-calm' }, icon(st.tone === 'ok' ? 'check' : st.icon, 20), h('span', {}, st.tone === 'ok' ? 'Running, nothing needs a look.' : st.tone === 'paused' ? 'Paused, frozen with its memory. Resume carries on where it was.' : st.tone === 'busy' ? `${st.label}` : 'Stopped. Start it to bring its services up.')),
-        );
-        swap(
-          services,
-          h('h3', {}, icon('server', 16), 'Services'),
-          h('ul', { class: 'glance-svcs' }, ...t.services.map((x) => {
-            const ss = serviceStatus(x);
-            return h('li', { dataset: { tone: ss.tone } }, h('span', { class: 'state-dot', dataset: { tone: ss.tone } }), h('code', {}, x.service), h('span', { class: 'muted small' }, ss.text ?? 'Running'));
-          })),
-          h('a', { class: 'glance-link', href: `#/tub/${encodeURIComponent(name)}/services` }, 'Addresses and ports', icon('chevron', 14)),
-        );
-        const outside = (t.external ?? []).map((e) => e.url);
-        swap(
-          where,
-          h('h3', {}, icon('globe', 16), 'Where it answers'),
-          hosts.length || outside.length
-            ? h('ul', { class: 'glance-where-list' }, ...hosts.map(({ a }) => h('li', {}, out(`https://${a}`, { class: (t.paused ?? []).includes(a) ? 'paused' : '' }, icon((t.paused ?? []).includes(a) ? 'pause' : 'globe', 15), a))), ...outside.map((u) => h('li', {}, out(u, {}, icon('route', 15), bare(u)))))
-            : h('p', { class: 'muted small' }, 'No web address: it answers on your network only.'),
-          t.url ? h('p', { class: 'glance-lan' }, icon('home', 14), ' On your network ', out(t.url, {}, bare(t.url))) : null,
+        const hosts = t.publics?.flatMap((p) => p.addresses.map((a) => ({ name: p.service, host: a }))) ?? [];
+        const rows = h('ul', { class: 'glance-svcs' });
+        for (const s of t.services) {
+          const ss = serviceStatus(s);
+          const text = ss.text ?? 'Running';
+          rows.append(
+            h(
+              'li',
+              { dataset: { tone: ss.tone }, title: s.service + ' · ' + text },
+              icon(ss.tone === 'ok' ? 'check' : ss.tone === 'paused' ? 'pause' : ss.tone === 'off' ? 'stop' : 'alert', 16),
+              h('b', {}, s.service),
+              h('span', {}, ss.tone === 'bad' && s.state === 'restarting' ? 'Restarting' : text),
+            ),
+          );
+        }
+        const addresses = h('div', { class: 'glance-addresses' });
+        for (const { name: svc, host } of hosts)
+          addresses.append(out('https://' + host, { title: svc + ' · ' + host }, icon(t.paused?.includes(host) ? 'pause' : 'globe', 16), host));
+        if (!hosts.length && t.domain) addresses.append(out('https://' + t.domain, {}, icon('globe', 16), t.domain));
+        for (const e of t.external ?? []) addresses.append(out(e.url, {}, icon('route', 16), bare(e.url)));
+        if (t.url) addresses.append(out(t.url, {}, icon('home', 16), bare(t.url)));
+        services.replaceChildren(
+          heading('services', 'server', 'Services'),
+          h(
+            'div',
+            { class: 'service-map' },
+            rows,
+            addresses.childElementCount ? addresses : h('span', { class: 'muted small' }, 'No addresses'),
+          ),
         );
       }
-      if (f.el.open && Date.now() - loadedAt > 20_000) loadMore().catch(() => undefined);
+      if (f.el.open && Date.now() - loadedAt > 20_000) void loadMore();
     },
   };
 }
@@ -4422,8 +4838,8 @@ function anTagHelp() {
   );
 }
 
-/** @param {string} name */
-function analyticsPanel(name) {
+/** @param {string} name @param {(report: AnalyticsReport|null) => void} onReport */
+function analyticsPanel(name, onReport) {
   const f = fold('chart', 'Analytics', false);
   const base = `/v1/tubs/${encodeURIComponent(name)}/analytics`;
   /** @type {string} */
@@ -4554,8 +4970,10 @@ function analyticsPanel(name) {
     try {
       /** @type {AnalyticsReport} */
       const r = await api('GET', `${base}?range=${range}&tz=${tz}`);
+      onReport(r ?? null);
       if (r) draw(r);
     } catch (err) {
+      onReport(null);
       f.status('Can’t read', 'warn');
       swap(body, errorBox(err));
     } finally {
@@ -4563,15 +4981,16 @@ function analyticsPanel(name) {
       body.removeAttribute('aria-busy');
     }
   };
-  // Once now for the sidebar, then while shown: every 30 s, since live moves.
+  // One request supplies both the traffic preview and the full report.
   void load();
   f.el.addEventListener('toggle', () => {
     if (f.el.open && Date.now() - loadedAt > 5_000) void load();
   });
   return {
     el: f.el,
-    update() {
-      if (f.el.open && !f.el.hidden && Date.now() - loadedAt > 30_000) void load();
+    /** @param {boolean} glanceOpen */
+    update(glanceOpen) {
+      if ((glanceOpen || (f.el.open && !f.el.hidden)) && Date.now() - loadedAt > 30_000) void load();
     },
   };
 }
@@ -5258,8 +5677,6 @@ function every(h) {
   return `every ${h} h`;
 }
 
-const SCHEDULES = [[0, 'Only before deploys and when asked'], [6, 'Every 6 hours'], [12, 'Every 12 hours'], [24, 'Every day'], [168, 'Every week']];
-
 /**
  * The tub's code history, and where its code comes from: an upload, or a
  * GitHub repository it follows.
@@ -5893,10 +6310,8 @@ function limitsDialog(name, l, after) {
   dialog((close) => {
     const error = h('div');
     const count = h('input', { type: 'number', min: 1, max: 1000, step: 1, required: true, value: String(l.maxCount) });
-    const gb = h('input', { type: 'number', min: 0.01, step: 0.01, required: true, value: String(+(l.maxBytes / 1024 ** 3).toFixed(2)) });
-    const sched = h('select', {}, SCHEDULES.map(([v, label]) => h('option', { value: String(v), selected: v === l.everyHours }, label)));
-    if (!SCHEDULES.some(([v]) => v === l.everyHours)) sched.append(h('option', { value: String(l.everyHours), selected: true }, `Every ${l.everyHours} hours`));
-    const fields = { maxCount: count, maxBytes: gb, everyHours: sched };
+    const gb = h('input', { type: 'number', min: 1 / 1024, step: 'any', required: true, value: String(l.maxBytes / GiB) });
+    const sched = h('input', { type: 'number', min: 0, max: 2160, step: 'any', required: true, value: String(l.everyHours) });
     const submit = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Save');
     const own = name && l.own?.length;
     const reset = own
@@ -5938,11 +6353,15 @@ function limitsDialog(name, l, after) {
         },
       },
       error,
-      h('div', { class: 'grid-2' },
-        h('label', { class: 'field' }, h('span', {}, 'Keep at most'), h('span', { class: 'with-unit' }, fields.maxCount, h('span', { class: 'unit' }, 'snapshots'))),
-        h('label', { class: 'field' }, h('span', {}, 'Using at most'), h('span', { class: 'with-unit' }, fields.maxBytes, h('span', { class: 'unit' }, 'GB'))),
+      h('div', { class: 'snapshot-sliders' },
+        sliderField(count, { label: 'Snapshots to keep', symbol: 'camera', stops: sliderStops(1000, [[25, 1], [100, 5], [1000, 25]]) }).el,
+        sliderField(gb, { label: 'Storage budget', symbol: 'drive', unit: 'GB',
+          stops: sliderStops(128, [[0.01, 0.01], [0.1, 0.09], [1, 0.1], [4, 0.25], [16, 1], [128, 4]]) }).el,
+        sliderField(sched, { label: 'Schedule', symbol: 'clock', unit: 'hours',
+          stops: [0, 1, 2, 3, 4, 6, 8, 12, 18, 24, 36, 48, 72, 96, 120, 144, 168, 336, 504, 720, 1440, 2160],
+          describe: n => n ? every(n) : 'Off' }).el,
+        h('span', { class: 'muted small' }, 'Tubs also takes a snapshot before each deploy, revert or restore.'),
       ),
-      h('label', { class: 'field' }, h('span', {}, 'Take one'), fields.everyHours, h('span', { class: 'hint' }, 'Always before a deploy, a revert and a restore, too.')),
       h('div', { class: 'actions' }, reset, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), submit),
     );
     return [
@@ -8956,7 +9375,7 @@ function route() {
   const hash = location.hash || '#/';
   const tub = /^#\/tub\/([^/]+)(?:\/([a-z][a-z0-9-]*))?$/.exec(hash);
   const core = /^#\/core\/([^/]+)$/.exec(hash);
-  const section = hash.startsWith('#/settings') ? 'settings' : tub || core || hash.startsWith('#/tubs') ? 'tubs' : 'overview';
+  const section = hash === '#/settings/account' ? 'account' : hash.startsWith('#/settings') ? 'settings' : tub || core || hash.startsWith('#/tubs') ? 'tubs' : 'overview';
   for (const a of document.querySelectorAll('[data-nav]')) {
     const nav = /** @type {HTMLElement} */ (a).dataset.nav;
     const on = nav === section;
@@ -8981,7 +9400,7 @@ function route() {
   if (lost && !confirm(`${lost} has changes that are not saved. Leave without saving them?`)) {
     history.replaceState(null, '', shownHash);
     for (const a of document.querySelectorAll('[data-nav]')) {
-      const prev = shownHash.startsWith('#/settings') ? 'settings' : /^#\/(tubs?|core)\b/.test(shownHash) ? 'tubs' : 'overview';
+      const prev = shownHash === '#/settings/account' ? 'account' : shownHash.startsWith('#/settings') ? 'settings' : /^#\/(tubs?|core)\b/.test(shownHash) ? 'tubs' : 'overview';
       if (/** @type {HTMLElement} */ (a).dataset.nav === prev) a.setAttribute('aria-current', 'page');
       else a.removeAttribute('aria-current');
     }
@@ -8989,7 +9408,12 @@ function route() {
   }
   unsavedWork.clear();
   shownHash = hash;
-  pageTitle(welcome ? 'Set up' : PAGE_TITLES[section] ?? '');
+  // Old widget bookmarks keep working. Overview returns to the mode last chosen.
+  if (hash === '#/widgets' || hash === '#/advanced' || hash === '#/standard') {
+    localStorage.setItem('tubd.overview.mode', hash === '#/standard' ? 'standard' : 'advanced');
+  }
+  const advanced = section === 'overview' && localStorage.getItem('tubd.overview.mode') === 'advanced';
+  pageTitle(welcome ? 'Set up' : advanced ? 'Advanced overview' : PAGE_TITLES[section] ?? '');
   stopPolling();
   document.body.dataset.page = welcome ? 'welcome' : section;
   // First-run setup has no side menu, so a stray click can't leave it; Skip all and Done are the ways out.
@@ -9009,7 +9433,7 @@ function route() {
               ? showSettings(settings[1])
               : hash.startsWith('#/tubs')
                 ? showTubs()
-                : showOverview();
+                : showOverview(advanced);
     show.catch((err) => render(errorBox(err)));
     main.focus({ preventScroll: true });
   };

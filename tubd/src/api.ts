@@ -38,6 +38,7 @@
 //   PUT    /v1/tubs/:name/disk            {disk: true|false} gives it a disk of its own or a plain folder (its data copied, the tub stopped meanwhile);
 //                                         {maxBytes} raises a sparse disk's maximum while it runs ("200G" or bytes)
 //   GET    /v1/disks                      this machine's disks: what a new tub gets {kind, reason?, on}
+//   GET    /v1/stats?machine=1            machine readings and history, without querying Docker
 //   GET    /v1/stats                      the machine (CPU, memory, disk, load) and each tub (CPU, memory, disk), and Docker's own disk use
 //   GET    /v1/tubs/:name/stats           the machine and that tub
 //   GET    /v1/images                     images tubd can clean up: old builds of this instance's tubs and builds for tubs that are gone -> {images, bytes}
@@ -206,7 +207,7 @@ export type Store = Pick<
   | 'snapshotDefaults' | 'setSnapshotDefaults' | 'setSource' | 'clearSource' | 'checkSource' | 'githubPushed'
   | 'dashboardAddress' | 'renameInstance' | 'setDashboardPublic' | 'setMobileConnect' | 'mobileStatus' | 'deployment' | 'relayCheck' | 'enableRelay'
   | 'setMesh' | 'meshInfo' | 'meshList' | 'meshRemove' | 'meshStatus' | 'setInstanceMesh'
-  | 'organize' | 'groups' | 'renameGroup' | 'ungroup' | 'core' | 'coreLogs' | 'coreRestart' | 'servicesUsage' | 'bootLog' | 'openTerminal' | 'terminalCheck' | 'followLogs' | 'power' | 'waitHealthy' | 'stats' | 'images' | 'pruneImages' | 'limitsInfo' | 'setLimits' | 'diskInfo' | 'setDisk' | 'machineDisks' | 'setMachineDisks'
+  | 'organize' | 'groups' | 'renameGroup' | 'ungroup' | 'core' | 'coreLogs' | 'coreRestart' | 'servicesUsage' | 'bootLog' | 'openTerminal' | 'terminalCheck' | 'followLogs' | 'power' | 'waitHealthy' | 'stats' | 'machineStats' | 'images' | 'pruneImages' | 'limitsInfo' | 'setLimits' | 'diskInfo' | 'setDisk' | 'machineDisks' | 'setMachineDisks'
 >;
 
 export interface Instance {
@@ -720,7 +721,10 @@ async function handle(
       const limits = /^\/v1\/tubs\/([^/]+)\/limits$/.exec(p);
       if (limits && method === 'GET') return send(res, 200, await store.limitsInfo(decodeURIComponent(limits[1]!)));
       if (limits && method === 'PUT') return send(res, 200, await store.setLimits(decodeURIComponent(limits[1]!), await readJson(req)));
-      if (p === '/v1/stats' && method === 'GET') return send(res, 200, await store.stats());
+      if (p === '/v1/stats' && method === 'GET') {
+        if (url.searchParams.get('machine') === '1') return send(res, 200, await store.machineStats());
+        return send(res, 200, await store.stats());
+      }
       const tubStats = /^\/v1\/tubs\/([^/]+)\/stats$/.exec(p);
       if (tubStats && method === 'GET') return send(res, 200, await store.stats(decodeURIComponent(tubStats[1]!)));
       if (p === '/v1/images' && method === 'GET') return send(res, 200, await store.images());

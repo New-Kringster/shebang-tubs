@@ -770,29 +770,52 @@ JavaScript, no build step, typechecked with `tsc -p web`. Shebang brand
 (dark ground, Archivo vendored under the OFL so it works offline, sentence
 case).
 
-**The layout and the look (0.30.0, reviewed in 0.30.1).** A glass top bar
-switches the big areas (Overview, Tubs, Activity, Settings; a bar at the
-bottom on phones). A page with sections of its own (a tub, Settings) has a
-floating glass sidebar listing them, each with what it says now, and shows
-one section at a time on the stage, large: its name, one line on what it is
-for, then its body. On phones the sidebar folds into one button naming the
-section shown, which opens the list. Colour means state and nothing else:
-green, amber and red as small dots and words, scarlet for the mark and for
-danger, white for the one primary action on a screen; no section colours,
-no gradients, no glows, no coloured edges (a field with a wrong value is the
-one exception). Sections are told apart by their names, their line and the
-shape of what they hold. Glass falls back to opaque panes, and the
-background sea goes, under `prefers-reduced-transparency` and
-`prefers-contrast: more`. A section's status in the sidebar waits as a
-placeholder until the section has said it, never a guess. Leaving a page
-with unsaved Files or Limits edits asks first, and the sidebar says "Not
-saved" meanwhile. Deploying under a name already in use says it replaces
-that tub's code. The first section of a tub's page is At a glance: what
-needs a look (services, and limits holding it back), where it answers, what
-it uses, what changed lately. Overview leads with the tubs that need a look,
-then tubs, web addresses, mesh, and the Shebang services allowance last;
-activity lives on its own page and drawer, not on Overview (Braven,
-2026-12-03). Pages cross-fade with view transitions. A redraw never
+**Overview.** Standard (`#/standard`) shows the Stress-o-meter, one stack of
+resource cards, tub shortcuts, activity, service health, web addresses and
+mesh. The last three move alongside the deck when it has 1130 px available.
+Problems come first, including warnings from hidden and core tubs. The tub
+count covers the shortcuts shown. Service health counts individual services
+across all tubs.
+
+Advanced (`#/advanced`, also reached by old `#/widgets` bookmarks) uses
+`GET /v1/stats` to rank tubs by the expanded card’s resource. The ranking
+takes the place of service health. Account allowances appear below the deck.
+The browser remembers the mode in `tubd.overview.mode`. Neither mode requests
+widgets or layouts.
+
+The meter takes the largest measured ratio of five-minute load to core
+count, used memory to total memory and used space to capacity on the tubs
+filesystem. Amber starts at 60% and red at 85%. The water stops rising at critical pressure.
+The score can exceed 100%. Missing readings are excluded and labelled
+unavailable. `GET /v1/stats?machine=1` returns machine readings and the
+in-memory history, skipping container statistics and disk walks.
+
+**The layout and the look.** A graphite frame holds the main icon rail
+and the current page. The rail moves to the bottom on phones. Tubs and
+Settings share an icon strip with the selected section labeled. Hover or
+focus shows each shortcut’s name and current status. On phones the section
+button opens a two-column menu. Warning dots mark sections that need a look.
+Activity opens in a drawer. Leaving a page with unsaved Files or Limits edits
+asks first. Deploying under a name already in use says it replaces
+that tub's code.
+
+**Inside a tub.** The header stacks service failures and out-of-memory events
+above startup and throttling warnings, regardless of which reading arrives
+first. Its shortcuts stay available when switching sections. At a glance
+plots visitors and pageviews on the same scale. Focus a point and use the
+arrow keys to compare dates. The resource bars show each share of its own
+limit. Uncapped resources show quantities. Services, addresses and recent
+changes follow the charts. A tub can still provide its own widgets below.
+
+**Adjusting limits.** Use a slider for resource caps, sparse disk growth
+and snapshot settings. Each slider has a field for exact values. Steps are
+finer at the low end so common sizes are easy to pick. Clear a cap or drag
+to the left edge to remove it. The memory ceiling sets the range for soft
+and reserved memory. Changing it keeps both values until the owner edits
+them. Only Save or Raise sends the changes. Run `node test/ui/sliders.ts`
+from `tubd/` to check these interactions against the mock.
+
+Pages cross-fade with view transitions. A redraw never
 flashes: content fades in once, the first time it arrives; after that only
 words that changed move, rolling in place (the old up and out, the new in
 from below, the other way when a number falls; `swap`, `renew` and
@@ -801,10 +824,10 @@ turns animation off. 0.30.1 came from an independent reviewer clicking through
 every flow at desktop and phone sizes; `npm run shots` keeps each screen
 and state it found in `test/ui/shots.ts`.
 
-**Dashboards tubs make, and the owner's grid (0.31.0).** Braven: the
-Overview should be highly customizable in size, and tubs should make
-dashboards of their own, for the Overview, their At a glance, or a section of
-their own page. Decisions:
+**Dashboards tubs make.** A tub can offer widgets for its own At a glance
+and declare additional pages. The fixed Overview supersedes the original
+customizable grid on the home page.
+
 - *Declared, drawn by the dashboard (Braven's choice over frames).* A tub
   lists widgets in tub.yaml (`widgets`, `pages`; `src/meta.ts`) and serves
   their data as JSON. Seven kinds: number, meter, list, chart, status, text,
@@ -840,46 +863,19 @@ their own page. Decisions:
   shows each size it comes in (`sizes` on built-ins, `KIND_SIZES` for tub
   kinds). Done saves `PUT /v1/layouts/<scope>` (`.tubd/layouts.json`), and a grid put back
   to its default saves nothing (`DELETE`), so it keeps following the default.
-  Scopes: `overview`, `tub/<name>/glance`, `tub/<name>/x-<page>`.
-- *Where things start.* The Overview starts with Tubs, Web addresses, Mesh
-  and Shebang services; Latest activity is an Add away (Braven, 2026-12-03).
-  A widget with `show: [overview]` (or glance) is added there once; the
-  layout's `seen` list remembers it was offered, so removing it sticks.
-  What needs a look is above the grid and not arranged: it is there only
-  when something does.
+  The dashboard uses `tub/<name>/glance` and `tub/<name>/x-<page>`. The
+  old `overview` scope stays in storage for compatibility.
+- *Where things start.* A widget with `show: [glance]` appears once. The
+  layout’s `seen` list remembers it so removing it sticks.
 - *Polled where seen.* A widget asks again at its own pace only while its
   section is open, the tab visible and no dialog up; changed values roll in
   place like every other redraw.
 
-**The machine on the Overview, and whose widget is whose (0.34.0).** Braven
-asked for a system use figure and for a tub's widgets to show the tub's logo.
-*CPU*, *Memory* and *Disk* are three built-in widgets (`machinePart()` in
-`web/app.js`) over `GET /v1/stats`. A first version put all three in one
-System panel; Braven: "not mash all the stuff together, memory gets its own
-part showing what is using the most memory, same with disk and cpu". Each has
-its reading now, CPU and memory a graph of the last two hours ("use a graph
-for it, and a gauge for smaller screens"), disk a bar, and the three tubs
-using the most of that one thing (disk counts stopped tubs too, and says what
-Docker keeps beside them). Below 460 px of panel (a phone, a narrow cell) a
-gauge stands in for the graph or bar (a container query). The three share one
-answer, asked at most every 5 seconds, and each asks every 10 seconds while
-it is on screen. The history is tubd's own: `MachineSampler` reads /proc
-every 30 seconds and keeps two hours in memory, so a graph has a past the
-moment it opens and starts again after a restart; a gap of more than 90
-seconds stays a gap. CPU is blue and memory magenta (checked for colour-blind
-separation on the dark surface, clear of the amber and red that mean
-trouble); a crosshair reads either off at any time. Memory and Disk also say which
-part is the tubs' and which the system's (Braven: "show which parts are the
-system and which are actually tubs"): a bar and a gauge in three parts,
-tubs bright, the system a quieter grey, free the empty track, each named
-with its size. The tubs' memory is what Docker counts for their containers;
-their disk is their folders (code and data). The system is the rest of what
-is in use: the operating system, tubd, Docker's images and build cache, other
-programs and files. Gauges stay plain ink until 80% and 95%, where the number
-turns amber, then red. All three are in the default
-Overview and offered, so an Overview someone already arranged gets them once.
-Away from its own page, a tub's widget leads its title with the tub's icon,
-where a built-in panel has a line icon; tubs core's own tubs keep none.
+**History.** The history button opens two hours of CPU and memory plots.
+`MachineSampler` samples /proc every 30 seconds and keeps data in memory
+until restart. Gaps over 90 seconds break the line. The history dialog
+keeps the interactive plots separate from the current readings. Disk usage
+includes stopped tubs in the Advanced ranking.
 
 **The shebang account, and the guide in files (0.32.0).** Braven, through
 the shebang-services brief of 2026-12-02 (`platform/.plan/briefs/2026-12-02-tubs-shebang-account.md`
@@ -1064,15 +1060,6 @@ leaning back in the tub, cap on, collar and knot just above the water, eyes
 shut. Small panes that can sit straight
 on it are frosted, so fish never muddy their text. The full set, SVG and
 PNG, is in `brand/`.
-
-**Tubbie's moods (2026-12-04).** Fourteen poses of Tubbie in his clawfoot
-tub for the moments around the dashboard: hello, happy, celebrate,
-disappointed (errors), lost (not found), searching, empty, thinking
-(loading), sleeping (paused), working (deploying), surprised, offline,
-locked and help. `brand/moods/build.mjs` draws them all from the logo's own
-head, belly dots, top and cap, so they stay in step with the icon, and
-writes each in release and beta colours (`<mood>.svg`, `<mood>-beta.svg`)
-with a contact sheet (`--png` renders `sheet.png`).
 
 **Onboarding.** After the owner account is created, the dashboard walks the
 owner through three steps, each skippable and each also in Settings:
@@ -1583,6 +1570,27 @@ tubs together.
 11. **Pods** (see that section). Not built. Tubbies, a pod leader on Shebang
     services, `x-place` per service, names across the mesh, merged exports,
     then the pod file with `plan` and `apply`.
+12. **People on one instance** (Braven's call 2026-12-04: planned, not
+    built). Today an instance has one owner ("Owner account"). The owner
+    invites other people, each signing in with their own password or shebang
+    account, and gives each one a role:
+    - **Admin**: everything the owner can do except remove the owner or
+      hand over the instance.
+    - **Trusted friend**: deploys, updates and runs their own tubs, and the
+      tubs the owner shares with them; no host settings, connected accounts,
+      disks or limits.
+    - **Guest**: opens the tubs shared with them and sees whether they are
+      running; changes nothing.
+    - Possibly more: a **viewer** who also reads logs and stats, and a
+      **per-tub collaborator** who can deploy and use the console on one tub
+      only.
+
+    Roles are per instance, with sharing per tub on top. Open questions:
+    whether a tub's own sign-in ("Sign-in providers") should let these people
+    in by their instance role; what an agent signed in for a person may do
+    (no more than that person); and whether code from people other than the
+    owner should run under gVisor by default (Q1, and "Not now" on tubs from
+    untrusted users).
 
 ## Testing
 

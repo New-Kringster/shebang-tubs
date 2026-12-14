@@ -118,6 +118,7 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     },
     power: async (n, want) => (calls.push(`power ${n} ${want}`), { name: n, createdAt: '', services: [{ service: 'web', state: want === 'paused' ? 'paused' : 'running', health: '', exitCode: 0 }] }),
     waitHealthy: async (n, o) => (calls.push(`wait ${n} ${o?.timeoutMs}`), n === 'broken' ? { state: 'failed' as const, service: 'web', reason: 'web keeps restarting', services: [], logs: 'boom\n', ms: 10 } : { state: 'healthy' as const, services: [], ms: 10 }),
+    machineStats: async () => ({ machine: { cpus: 8, cpuPercent: null, load: [0, 1, 2], memory: null, disk: null, uptimeSeconds: 10 }, history: { at: [1], cpuPercent: [20], memoryPercent: [35] } }),
     stats: async (only) => ({ machine: { cpus: 4, cpuPercent: 12.5, load: [0.5, 0.4, 0.3], memory: { totalBytes: 8e9, availableBytes: 4e9 }, disk: { totalBytes: 1e11, freeBytes: 5e10 }, uptimeSeconds: 100 }, tubs: [{ name: only ?? 'notes', containers: 2, cpuPercent: 3.2, memoryBytes: 1.2e8, diskBytes: 5e7 }] }),
     images: async () => ({ images: [{ id: 'abc123def456', bytes: 1000, created: '', why: 'an old build of notes' }], bytes: 1000 }),
     pruneImages: async () => (calls.push('prune'), { removed: ['abc123def456'], bytes: 1000, failed: [] }),
@@ -726,6 +727,9 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.equal((await (await req('GET', '/v1/tubs/notes/wait?timeout=60', { headers: key() })).json() as { state: string }).state, 'healthy');
     const bad = (await (await req('GET', '/v1/tubs/broken/wait', { headers: key() })).json()) as { state: string; logs: string };
     assert.deepEqual([bad.state, bad.logs], ['failed', 'boom\n']);
+    assert.deepEqual(await (await req('GET', '/v1/stats?machine=1', { headers: key() })).json(), {
+      machine: { cpus: 8, cpuPercent: null, load: [0, 1, 2], memory: null, disk: null, uptimeSeconds: 10 }, history: { at: [1], cpuPercent: [20], memoryPercent: [35] },
+    });
     assert.equal(((await (await req('GET', '/v1/stats', { headers: key() })).json()) as { machine: { cpus: number } }).machine.cpus, 4);
     assert.equal(((await (await req('GET', '/v1/tubs/films/stats', { headers: key() })).json()) as { tubs: { name: string }[] }).tubs[0]?.name, 'films');
     assert.equal(((await (await req('GET', '/v1/images', { headers: key() })).json()) as { bytes: number }).bytes, 1000);

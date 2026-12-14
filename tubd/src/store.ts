@@ -2264,6 +2264,11 @@ export class TubStore {
     }
   }
 
+  /** The landing page needs no container stats, folder walks or Docker disk report. */
+  async machineStats(): Promise<{ machine: MachineStats; history: MachineHistory }> {
+    return { machine: await machineStats(this.tubsDir), history: this.machine.history() };
+  }
+
   /**
    * The machine and each tub: CPU, memory and disk. The machine's figures
    * are the host's (tubd reads /proc and the tubs folder's filesystem); each

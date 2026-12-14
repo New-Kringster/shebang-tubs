@@ -8,26 +8,172 @@
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="preload" href="/fonts/Archivo-latin.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/tide.css" />
     <script type="module" src="/app.js"></script>
   </head>
   <body>
     <canvas class="sea" id="sea" aria-hidden="true"></canvas>
-    <nav class="nav" aria-label="Main" hidden>
-      <a class="brand" href="#/" aria-label="shebang tubs, home">
-        <span class="app-name app-shebang">shebang<span class="suffix">!</span></span>
-        <span class="brand-sub">tub<span class="brand-s">s</span></span>
-        <span class="brand-beta">Beta</span>
-      </a>
-      <a class="nav-item" href="#/" data-nav="overview" data-icon="compass"><span>Overview</span></a>
-      <a class="nav-item" href="#/tubs" data-nav="tubs" data-icon="grid"><span>Tubs</span></a>
-      <button type="button" class="nav-item" id="receipts" aria-haspopup="dialog" data-icon="clock"><span>Activity</span><span class="count" id="unseen" hidden>0</span></button>
-      <a class="nav-item" href="#/settings" data-nav="settings" data-icon="gear"><span>Settings</span></a>
-      <span class="nav-spacer"></span>
-      <button type="button" class="nav-item" id="signout" data-icon="logout"><span>Sign out</span></button>
-    </nav>
-    <main id="main" tabindex="-1">
-      <p class="loading">Loading</p>
-    </main>
+    <div class="workspace">
+      <nav class="nav" aria-label="Main" hidden>
+        <a class="helm" href="#/" aria-label="shebang tubs, home" title="Overview" data-icon="helm"></a>
+        <div class="rail">
+          <a class="nav-item" href="#/" data-nav="overview" data-icon="compass"><span>Overview</span></a>
+          <a class="nav-item" href="#/tubs" data-nav="tubs" data-icon="grid"><span>Tubs</span></a>
+          <button type="button" class="nav-item" id="receipts" aria-haspopup="dialog" data-icon="clock">
+            <span>Activity</span><span class="count" id="unseen" hidden>0</span>
+          </button>
+          <a class="nav-item" href="#/settings" data-nav="settings" data-icon="gear"><span>Settings</span></a>
+          <a class="nav-item" href="#/settings/account" data-nav="account" data-icon="user"><span>Account</span></a>
+          <span class="nav-spacer"></span>
+          <button type="button" class="nav-item" id="signout" data-icon="logout"><span>Sign out</span></button>
+        </div>
+      </nav>
+      <main id="main" tabindex="-1">
+        <p class="loading">Loading</p>
+      </main>
+    </div>
+    <template id="tide-overview">
+      <div class="deck">
+        <div class="center">
+          <div class="tide-sea">
+            <div class="swimmers">
+              <svg id="tubbie" role="img" aria-label="Tubbie the dolphin in a sailor hat" viewBox="0 0 106 100">
+                <defs>
+                  <pattern id="led" patternUnits="userSpaceOnUse" width="2" height="2">
+                    <circle cx="1" cy="1" r=".89" fill="white" />
+                  </pattern>
+                  <mask id="matrix" maskUnits="userSpaceOnUse" x="0" y="0" width="106" height="100">
+                    <rect width="106" height="100" fill="url(#led)" />
+                  </mask>
+                  <linearGradient id="coral" x1=".27" y1=".05" x2=".44" y2=".96">
+                    <stop stop-color="#ff8166" />
+                    <stop offset=".45" stop-color="#ff5039" />
+                    <stop offset="1" stop-color="#de3228" />
+                  </linearGradient>
+                </defs>
+                <g class="float">
+                  <g class="pose" mask="url(#matrix)">
+                    <!-- A curved forehead, a long beak and a pale lower jaw. -->
+                    <g class="closed-jaw">
+                      <path
+                        fill="url(#coral)"
+                        d="M8 100 Q10 67 24 44 C33 29 45 21 60 22 Q79 23 84 42 Q85 45 89 44 L98 42 C105 41 106 48 100 51 Q101 55 95 58 C76 66 72 68 69 77 L68 100Z"
+                      />
+                      <path fill="#ffa28b" d="M61 52 C71 57 81 55 100 50 Q102 54 94 58 C76 66 71 69 68 81 L44 80 Q46 63 61 52" />
+                    </g>
+                    <g class="worried">
+                      <path
+                        fill="url(#coral)"
+                        d="M8 100 Q10 67 24 44 C33 29 45 21 60 22 Q74 24 80 41 Q82 43 87 42 L98 40 C106 38 108 47 100 48 L76 52 L72 54 Q89 54 100 59 Q107 60 104 65 Q101 69 92 66 Q73 65 69 77 L68 100Z"
+                      />
+                      <path
+                        fill="#ffa28b"
+                        d="M61 52 L72 54 Q89 54 100 59 Q107 60 104 65 Q101 69 92 66 Q73 65 69 77 L44 80 Q46 63 61 52"
+                      />
+                      <path fill="#421e28" d="M63 54 Q72 64 100 59 Q78 54 100 48Z" />
+                      <path fill="#ff7581" d="M75 59 Q83 53 88 59 Q81 63 75 59" />
+                    </g>
+                    <path fill="none" stroke="#ffb39b" stroke-width="3" stroke-linecap="round" d="M33 44 Q36 39 42 36" />
+                    <ellipse fill="#ff907e" cx="52" cy="53" rx="6" ry="3" />
+                    <g fill="none" stroke="#341d25" stroke-linecap="round" stroke-width="2.9">
+                      <path class="smile" d="M61 51 Q65 58 80 55 L101 50" />
+                    </g>
+                    <g class="eye">
+                      <ellipse cx="63" cy="41" rx="5.4" ry="6" fill="#191d26" />
+                      <circle cx="65" cy="39" r="1.8" fill="#fff" />
+                    </g>
+                    <path
+                      class="brow"
+                      d="M56 34 Q62 34 65 30"
+                      stroke="#402534"
+                      stroke-width="2.8"
+                      stroke-linecap="round"
+                      fill="none"
+                    />
+                    <path class="drop" fill="#8ce6ff" d="M47 31 C46 34 41 39 41 42 A5 5 0 0 0 51 42 C51 39 49 35 47 31Z" />
+                    <!-- White shirt, striped sailor collar and knotted neckerchief. -->
+                    <path fill="#fff8ea" d="M16 60 L69 72 Q66 86 72 100 H6Z" />
+                    <path fill="#366cd5" d="M17 56 Q48 60 71 71 L70 76 Q56 76 41 80 L32 96 L8 90 Q10 70 17 56Z" />
+                    <path fill="none" stroke="#add9ff" stroke-width="2.2" d="M15 61 Q42 65 65 73" />
+                    <path fill="#4d8ffe" d="M65 75 L57 90 L65 88 L68 79 L74 88 L79 87 L71 74Z" />
+                    <circle fill="#2351ac" cx="68" cy="75" r="5" />
+                    <path fill="#ff6047" d="M12 73 Q10 79 10 88 L24 91 L27 78Z" />
+                  </g>
+                </g>
+              </svg>
+              <!-- Same dot grid and registration as Tubbie, but free to drift independently. -->
+              <svg id="cap" aria-hidden="true" viewBox="0 0 106 100">
+                <g class="float">
+                  <g class="tilt" mask="url(#matrix)">
+                    <g transform="translate(7 0) rotate(3 52 21)">
+                      <path fill="none" stroke="#529cff" stroke-width="4.3" d="M36 22 C24 22 25 14 10 17 M36 21 C25 22 25 31 13 28" />
+                      <path fill="#fffbed" d="M33 18 C33 -3 71 -3 71 18Z" />
+                      <path fill="#e0e1e0" d="M54 4 Q64 8 62 18 H71 Q68 6 54 4" />
+                      <path fill="#fffdf4" d="M28 14 Q52 8 76 14 L71 29 Q54 24 33 29Z" />
+                      <path stroke="#426ed2" stroke-width="3" fill="none" d="M32 24 Q51 19 72 24" />
+                      <circle cx="52" cy="17" r="2.5" fill="#ffb340" />
+                    </g>
+                  </g>
+                </g>
+              </svg>
+            </div>
+            <svg id="water" aria-hidden="true"></svg>
+          </div>
+          <section class="tide-hero" id="overview" tabindex="-1">
+            <div class="head">
+              <div class="wordmark">
+                <span class="logo">tub<i>s</i></span
+                ><span>Overview</span>
+              </div>
+              <button class="round" data-open="History" title="Usage history" aria-label="Usage history" data-icon="history"></button>
+            </div>
+            <div class="reading">
+              <h1>Stress-o-meter</h1>
+              <div id="score" class="score">–</div>
+              <div class="status"><i class="dot"></i><span id="condition">Checking…</span></div>
+            </div>
+            <button
+              class="round help"
+              data-open="Stress-o-meter"
+              aria-label="How the Stress-o-meter works"
+              title="How the Stress-o-meter works"
+              data-icon="info"
+            ></button>
+          </section>
+          <section class="server">
+            <div>
+              <h2>This server</h2>
+              <p id="uptime" class="sub"></p>
+            </div>
+            <button data-open="Server">Details <span data-icon="external"></span></button>
+          </section>
+          <section class="block tubs">
+            <button class="between" data-open="Tubs">
+              <h2>Tubs</h2>
+              <span id="running" class="sub"></span><span class="arrow" data-icon="external"></span>
+            </button>
+            <div class="profiles quick-tubs"></div>
+          </section>
+        </div>
+        <div class="right">
+          <div class="top">
+            <div class="modes"></div>
+            <div class="resources" aria-label="Resources"></div>
+          </div>
+          <section class="block activity">
+            <button class="between" data-open="Activity">
+              <h2>Activity</h2>
+              <span class="arrow" data-icon="external"></span>
+            </button>
+            <div class="signal" aria-hidden="true"></div>
+            <div>
+              <strong id="latest"></strong>
+              <p id="when" class="sub"></p>
+            </div>
+          </section>
+        </div>
+      </div>
+    </template>
     <div class="toasts" id="toasts" aria-live="polite"></div>
     <noscript><p class="loading">The dashboard needs JavaScript.</p></noscript>
   </body>
