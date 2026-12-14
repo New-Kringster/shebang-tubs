@@ -30,10 +30,16 @@ try {
   assert.equal(await page.locator('.wgrid, .overview-trends').count(), 0);
   assert.equal(await page.locator('.resource').count(), 3);
   await page.waitForSelector('.mesh-peer');
-  assert.equal(await page.locator('.mesh-count').innerText(), '7 of 8 online');
-  assert.equal(await page.locator('.mesh-map > svg > path.online').count(), 7);
-  assert.equal(await page.locator('.mesh-peer[data-state=offline]').innerText(), 'nas');
-  assert.equal(await page.locator('.mesh-peer').first().getAttribute('href'), '#/tub/notes');
+  assert.equal(await page.locator('.mesh-count').innerText(), '6 of 8 online');
+  assert.equal(await page.locator('.mesh-net').count(), 2);
+  assert.equal(await page.locator('.mesh-peer').count(), 5);
+  assert.match(await page.locator('.mesh-rule').innerText(), /443/);
+  assert.equal(await page.locator('.signal span').count(), 168);
+  await page.locator('.mesh-peer').first().click();
+  assert.equal(await page.locator('.mesh-members > a').count(), 4);
+  assert.equal(await page.locator('.mesh-members [href="#/tub/homepage"]').count(), 0);
+  assert.match(await page.locator('.mesh-members [href="#/tub/beadreader"]').innerText(), /Stopped.*Disconnected/s);
+  await page.keyboard.press('Escape');
   const links = page.locator('.app-links a');
   assert.deepEqual(await links.locator('strong').allTextContents(), ['chiambucket-archive', 'flashdeck', 'homepage', 'jellyfin', 'notes', 'sonarr']);
   assert.equal(await links.locator('.mark').count(), 6);
@@ -44,13 +50,21 @@ try {
   await page.click('[data-open="History"]');
   await page.locator('dialog .sys-area').first().hover();
   await page.waitForSelector('dialog .sys-tip:not([hidden])');
+  assert.ok(await page.locator('dialog .sys-area').evaluate(el => el.clientWidth > 900 && el.clientHeight > 300));
+  await page.locator('.history-ranges').getByText('7d').click();
+  await page.locator('.history-tabs').getByText('Disk').click();
+  await page.waitForSelector('dialog .sys-line.sys-disk');
+  await page.keyboard.press('Escape');
+  await page.click('[data-open="Server"]');
+  await page.waitForSelector('dialog .stress-causes a');
+  assert.match(await page.locator('dialog .stress-causes').innerText(), /Largest tub folders/);
   await page.keyboard.press('Escape');
   unavailable = true;
   await page.waitForSelector('#condition:text("Unavailable")');
   assert.ok(await first.isVisible());
   assert.equal(await page.locator('#score').textContent(), '–');
   unavailable = false;
-  await page.waitForSelector('#condition:text("Sweating")');
+  await page.waitForSelector('#condition:text("Comfortable")');
   // The visible bottom row depends on the mode and whether there is an alert.
   async function checkViewport(width: number, height: number) {
     await page.setViewportSize({ width, height });

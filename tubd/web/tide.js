@@ -1,9 +1,9 @@
 // The wave and its cutouts follow the measured panel, including during resize.
-/** @param {HTMLElement} root @param {number|null} value */
-export function drawSea(root, value) {
+/** @param {HTMLElement} root @param {number|null} value @param {number} [severity] */
+export function drawSea(root, value, severity) {
   const $ = (/** @type {string} */ selector) => /** @type {HTMLElement} */ (root.querySelector(selector));
   const machine = value !== null;
-  const state = value === null ? 3 : value >= 0.85 ? 2 : value >= 0.6 ? 1 : 0;
+  const state = value === null ? 3 : severity ?? (value >= 0.85 ? 2 : value >= 0.6 ? 1 : 0);
 
   const box = $('.tide-sea'),
     bounds = box.getBoundingClientRect();
@@ -41,7 +41,7 @@ export function drawSea(root, value) {
   const water = $('#water'),
     dolphin = $('#tubbie');
   const stress = value ?? 0,
-    critical = stress >= 0.85,
+    critical = state === 2,
     cap = $('#cap');
   const level = H * (critical ? 0.48 : 0.744 - 0.248 * (stress - 0.46));
   const size = Math.min(w * 0.434, H * 0.634);

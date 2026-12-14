@@ -165,6 +165,9 @@ export interface MeshKey {
 
 /** A machine on the account's mesh. `hostname` is what the machine reported (TS_HOSTNAME); `name` gets a suffix on a clash. */
 export interface MeshNode {
+  network?: string;
+  project?: { name: string; part: string; place?: string };
+  disabled?: boolean;
   id: string;
   name: string;
   hostname: string;
@@ -200,7 +203,12 @@ export interface ServicesUsage {
   source: 'services' | 'tubd';
 }
 
-export interface MeshList {
+interface MeshTopology {
+  networks?: { name: string; isolated: boolean }[];
+  rules?: { from: string; to: string; ports: string[] }[];
+}
+
+export interface MeshList extends MeshTopology {
   loginServer: string;
   /** A safety cap on machines per account, the same on every tier (waiting keys count). */
   limit: number;
@@ -232,10 +240,27 @@ export interface HubMeshApi {
   remove(id: string): Promise<void>;
 }
 
-interface HubView {
+interface HubView extends MeshTopology {
   limits: { machines: number; rateKbps?: number };
   dns?: { domain: string };
-  nodes: { id: string; name: string; kind: string; address: string; hostname?: string; online: boolean; lastHandshakeAt?: string; dnsName?: string; network?: string }[];
+  nodes: { id: string; name: string; kind: string; address: string; hostname?: string; online: boolean; lastHandshakeAt?: string; dnsName?: string; network?: string; project?: MeshNode['project']; disabled?: boolean }[];
+}
+
+/** Keep the membership and access rules for the network map. Exclude hub management data. */
+export function meshTopology(v: HubView): Pick<MeshList, 'nodes' | 'networks' | 'rules'> {
+  return {
+    ...(v.networks && { networks: v.networks.map(({ name, isolated }) => ({ name, isolated })) }),
+    ...(v.rules && { rules: v.rules.map(({ from, to, ports }) => ({ from, to, ports })) }),
+    nodes: v.nodes.filter(n => n.kind === 'device').map(n => ({
+      id: n.id, name: n.name, hostname: n.hostname ?? n.name,
+      addresses: [n.address], online: n.online,
+      ...(n.disabled && { disabled: true }),
+      ...(n.network && { network: n.network }),
+      ...(n.project && { project: n.project }),
+      ...(n.lastHandshakeAt && { lastSeen: n.lastHandshakeAt }),
+      dnsName: n.dnsName ?? `${n.name}.${v.dns?.domain ?? 'mesh.internal'}`,
+    })),
+  };
 }
 
 /** tubs mesh calls: a private network across the owner's machines, joined with keys from the account. */
@@ -506,17 +531,7 @@ export class ShebangServices {
         limit: v.limits.machines,
         ...(v.limits.rateKbps ? { relay: { capKbps: v.limits.rateKbps } } : {}),
         domain: v.dns?.domain ?? 'mesh.internal',
-        nodes: v.nodes
-          .filter((n) => n.kind === 'device')
-          .map((n) => ({
-            id: n.id,
-            name: n.name,
-            hostname: n.hostname ?? n.name,
-            addresses: [n.address],
-            online: n.online,
-            ...(n.lastHandshakeAt ? { lastSeen: n.lastHandshakeAt } : {}),
-            dnsName: n.dnsName ?? `${n.name}.${v.dns?.domain ?? 'mesh.internal'}`,
-          })),
+        ...meshTopology(v),
       };
     },
     remove: async (id) => {

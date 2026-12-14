@@ -217,6 +217,10 @@ export const SCREENS: Screen[] = [
   { name: 'overview-healthy', mode: 'healthy', hash: '#/', ready: '.stress-word' },
   { name: 'overview-critical', mode: 'critical', hash: '#/', ready: '.stress-word' },
   { name: 'overview-unavailable', mode: 'no-stats', hash: '#/', ready: '.stress-word' },
+  { name: 'overview-mesh-host', mode: 'infra', hash: '#/advanced', ready: '.mesh-peer', then: async p => {
+    await p.locator('.mesh-peer').first().click();
+    await p.waitForSelector('dialog .mesh-members');
+  } },
   { name: 'overview-infra', mode: 'infra', hash: '#/advanced', ready: '.mesh-peer', then: async p => {
     await p.locator('.resource').first().click();
   } },
@@ -266,7 +270,7 @@ export const SCREENS: Screen[] = [
     await p.locator('.group-tile', { hasText: 'Media' }).locator('.group-open').click();
     await p.waitForSelector('dialog.folder-dialog .tile:not(.tile-skel)');
   } },
-  { name: 'tubs-core', hash: '#/tubs', ready: '.core-group', screenOnly: true, then: async (p) => {
+  { name: 'tubs-core', hash: '#/tubs', ready: '.core-group .group-open', screenOnly: true, then: async (p) => {
     await p.locator('.core-group .group-open').click();
     await p.waitForSelector('dialog.folder-dialog .core-tile');
   } },

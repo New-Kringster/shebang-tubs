@@ -151,6 +151,8 @@ test('own head: its tubs join over the head\'s network with a single-use code, a
 
     const list = await head.api.list();
     assert.equal(list.loginServer, 'https://tub.example.com');
+    assert.equal(list.nodes[0]?.network, 'tubs');
+    assert.ok(list.networks?.some(n => n.name === 'tubs'));
     assert.deepEqual(list.nodes.map((n) => [n.name, n.hostname, n.dnsName]), [['notes-tub', 'notes-tub', 'notes-tub.mesh.internal']]);
     await head.api.remove(list.nodes[0]!.id);
     assert.deepEqual((await head.api.list()).nodes, []);

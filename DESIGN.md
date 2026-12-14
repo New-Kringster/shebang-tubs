@@ -91,7 +91,7 @@ Keep related elements 4–8 px apart. Use 12–16 px between groups and 24–32 
 
 Keep the sailor hat attached to the final letter of the Tubs wordmark. Use the existing SVG and its uniform dot matrix for Tubbie. Keep the rest of the interface solid. Respect reduced motion and preserve all state changes when motion is disabled.
 
-[pressure](tubd/web/pressure.js) uses the largest available fraction of five-minute CPU load per core, memory in use and disk in use. It measures pressure. It cannot predict a failure.
+[pressure](tubd/web/pressure.js) ranks five-minute load per core, memory and disk by severity, then by percentage. A disk at 89% stays comfortable, so a memory warning at 70% takes priority. Disk enters Sweating at 90% and Critical at 95%. The percentages below apply to CPU and memory.
 
 | Reading | Status | Illustration |
 | --- | --- | --- |
@@ -106,7 +106,11 @@ Keep the sailor hat attached to the final letter of the Tubs wordmark. Use the e
 
 Scale resource charts to the space inside the stack. With enough height, add axes and a peak reading, and show a small trend on each closed card. CPU load per core and CPU usage are different readings. Label the history as usage. Show the Docker breakdown only in Advanced when the report is available.
 
-Apps links to one running web service per visible tub. Prefer an active public address, then an external link, then the local network. In Mesh, a solid branch means online and a dashed branch means offline. The center represents membership in the mesh. It does not indicate a traffic route.
+Apps links to one running web service per visible tub. Prefer an active public address, then an external link, then the local network. Mesh groups hosts by virtual network. Select a host for enabled tubs and their connection states. Show offline members with a dashed outline and exclude disabled members. Show cross-network access with its direction and ports.
+
+Activity uses seven rows of hourly squares, with today at the bottom. Open history for one full-width chart with a range selector, latest value, average and peak. Keep the two-hour CPU and memory samples consistent with the resource cards.
+
+Keep Tubs core in the toolbar and folders above the grid. Dim paused and stopped tubs while keeping their actions legible. Size action groups to fit their controls.
 
 ### Actions and navigation
 

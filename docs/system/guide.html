@@ -31,12 +31,12 @@
         </div>
         <div class="states">
           <h2>Tubbie at work</h2>
-          <p>Pick a reading to see how the water, expression and status change together.</p>
+          <p>Pick a CPU or memory reading to see how Tubbie responds.</p>
           <div id="presets"></div>
         </div>
       </div>
       <div class="rule-row">
-        <div><h2>One reading, three signals</h2><p>The highest of CPU load per core, memory use and disk use sets the level. Keep the number and status visible even when Tubbie goes under.</p></div>
+        <div><h2>One reading, three signals</h2><p>Show the most urgent reading. Disk warns at 90% and turns critical at 95%. Keep the number and status visible even when Tubbie goes under.</p></div>
         <div><h2>Where the dots belong</h2><p>Use evenly spaced dots for Tubbie and the sea. Keep the sailor hat on the wordmark, and use solid type and line icons everywhere else.</p></div>
       </div>
     </section>
@@ -96,7 +96,7 @@
   </div>
   <footer><span>Tubs design system</span><details><summary>Archivo font license</summary><pre><!-- font license --></pre></details></footer>
 </div>
-<dialog aria-labelledby="formula"><h2 id="formula">Reading the meter</h2><p>Divide the five-minute CPU load by the core count. Compare it with the fractions of memory and disk in use. The highest reading wins.</p><p>CPU load can exceed 100%. If all three readings are missing, show a dash. The score measures pressure and can’t predict when a server will fail.</p><button class="btn btn-primary">Got it</button></dialog>
+<dialog aria-labelledby="formula"><h2 id="formula">Reading the meter</h2><p>Divide the five-minute CPU load by the core count. Compare it with the fractions of memory and disk in use. Rank by severity first, then by percentage. CPU and memory warn at 60% and turn critical at 85%. Disk uses 90% and 95%.</p><p>CPU load can exceed 100%. If all three readings are missing, show a dash. The score measures pressure and can’t predict when a server will fail.</p><button class="btn btn-primary">Got it</button></dialog>
 <script>
 /* helpers */
 /* examples */

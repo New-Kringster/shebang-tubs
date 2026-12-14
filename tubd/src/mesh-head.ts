@@ -30,7 +30,7 @@ import { HttpError } from '../../mesh/src/http.ts';
 import { Hub, HUB_DEFAULTS } from '../../mesh/src/hub.ts';
 import { ClientBuilds, createHubAgentHandler, hubOwnerRoutes, hubPublicRoutes } from '../../mesh/src/hub-routes.ts';
 import { run as defaultRun } from './run.ts';
-import type { HubJoin, HubMeshApi, MeshList } from './shebang-services.ts';
+import { meshTopology, type HubJoin, type HubMeshApi, type MeshList } from './shebang-services.ts';
 import { connectNetwork } from './docker-net.ts';
 
 /** The only account on an instance's own head. */
@@ -285,17 +285,7 @@ export class MeshHead {
         loginServer: this.settings!.publicUrl,
         limit: v.limits.machines,
         domain: v.dns.domain,
-        nodes: v.nodes
-          .filter((n) => n.kind === 'device')
-          .map((n) => ({
-            id: n.id,
-            name: n.name,
-            hostname: n.hostname ?? n.name,
-            addresses: [n.address],
-            online: n.online,
-            ...(n.lastHandshakeAt ? { lastSeen: n.lastHandshakeAt } : {}),
-            dnsName: `${n.name}.${v.dns.domain}`,
-          })),
+        ...meshTopology(v),
       };
     },
     remove: async (id) => {
@@ -315,7 +305,7 @@ export class MeshHead {
 interface SidecarState {
   server?: string;
   token?: string;
-  config?: { node?: { id?: string; name?: string; address?: string } };
+  config?: { node?: { id?: string; name?: string; address?: string; network?: string } };
 }
 
 /**
@@ -362,6 +352,7 @@ export function joinedHead(server: string, code: string, sidecars: () => Promise
           id: n.id!,
           name: n.name ?? n.id!,
           hostname,
+          ...(n.network && { network: n.network }),
           addresses: n.address ? [n.address] : [],
           online: seen > Date.now() - 3 * 60_000,
           ...(seen ? { lastSeen: new Date(seen).toISOString() } : {}),

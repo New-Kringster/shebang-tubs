@@ -20,7 +20,7 @@ const helpers = [
   part(app, 'function h(tag', 'const main ='),
   part(app, 'const SVG_NS', '// ---- Hover notes'),
   part(app, '// Slider stops', "/**\n * The tub's limits: Off"),
-  ...(await Promise.all(['tide', 'pressure'].map(async name => (await read('web/' + name + '.js')).replace('export function', 'function')))),
+  ...(await Promise.all(['tide', 'pressure'].map(async name => (await read('web/' + name + '.js')).replaceAll('export function', 'function').replaceAll('export const', 'const')))),
 ].join('\n');
 const css = [await read('web/style.css'), await read('web/tide.css')].join('\n')
   .replaceAll('/fonts/Archivo-latin.woff2', await inline('web/fonts/Archivo-latin.woff2', 'font/woff2'))

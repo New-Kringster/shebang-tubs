@@ -29,7 +29,7 @@ import { lookup } from 'node:dns/promises';
 import { CADDY_IMAGE, type ProxyInput } from './proxies.ts';
 import { DeployLogs, type DeployWriter } from './deploy-log.ts';
 import { addressesOf, allocatePort, hostnamesOf, StateFile, takenPorts, type Address, type External, type InstanceState, type Source, type TubRecord } from './state.ts';
-import { BETA_NEEDED, SERVICES_ENV, type HubMeshApi, type RelayCheck, type ShebangServices } from './shebang-services.ts';
+import { BETA_NEEDED, SERVICES_ENV, type HubMeshApi, type MeshList, type MeshNode, type RelayCheck, type ShebangServices } from './shebang-services.ts';
 import { Projects, type HeadProject, type LocalPart } from './projects.ts';
 import { DEFAULT_HEAD_PORT, joinedHead, OWN_HEAD_SERVER, type HeadStatus, type MeshHead } from './mesh-head.ts';
 import type { MeshHeadChoice } from './instance.ts';
@@ -1707,7 +1707,7 @@ export class TubStore {
   }
 
   /** Every machine on the owner's mesh, with the tub each of this instance's is. */
-  async meshList(): Promise<{ loginServer: string; limit: number; relay?: { capKbps: number }; nodes: (import('./shebang-services.ts').MeshNode & { tub?: string })[] }> {
+  async meshList(): Promise<Omit<MeshList, 'nodes'> & { nodes: (MeshNode & { tub?: string })[] }> {
     const list = await this.meshApi().list();
     const state = await this.state.read();
     const mine = new Map(Object.entries(state.tubs).filter(([, r]) => this.onWantedMesh(r)).map(([n, r]) => [r.mesh!.hostname, n]));

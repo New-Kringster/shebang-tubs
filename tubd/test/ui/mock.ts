@@ -684,7 +684,9 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       }
       if (p === '/v1/mesh' && mode === 'infra') {
         const names = ['notes', 'jellyfin', 'sonarr', 'office-mac', 'desktop', 'nas', 'homepage', 'phone'];
-        return json(200, { limit: 100, nodes: names.map((name, i) => ({
+        return json(200, { limit: 100, networks: [{ name: 'tubs', isolated: false }, { name: 'office', isolated: false }],
+          rules: [{ from: 'office', to: 'tubs', ports: ['443/tcp'] }], nodes: names.map((name, i) => ({
+          network: i === 3 || i === 4 || i === 7 ? 'office' : 'tubs',
           id: String(i), name, hostname: name, online: name !== 'nas', addresses: ['100.64.0.' + (i + 1)],
           tub: all[name] ? name : undefined,
         })) });
@@ -695,6 +697,13 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           { id: '7', name: 'notes-tub', hostname: 'notes-tub', addresses: ['100.64.0.7'], online: true, tub: 'notes' },
           { id: '9', name: 'chat-homelab', hostname: 'chat-homelab', addresses: ['100.64.0.9'], online: false },
         ] });
+      }
+      if (p === '/v1/activity' && mode === 'infra') {
+        const changes = Array.from({ length: 224 }, (_, i) => ({
+          id: 224 - i, at: ago(60_000 + Math.floor(i ** 1.21 % 165) * 3600_000), actor: 'tubd',
+          summary: 'Took the scheduled snapshot of notes', ok: true,
+        }));
+        return json(200, changes.filter(r => r.id > Number(u.searchParams.get('after') || 0)));
       }
       if (p === '/v1/activity') return json(200, activity.filter((r) => r.id > Number(u.searchParams.get('after') || 0)));
       // tubs.dev taken away (choosing a domain of one's own, or its switch) or added back, until the page is opened again.
@@ -807,9 +816,11 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       }
       if (p === '/v1/tubs' && mode === 'infra') {
         return json(200, Object.values(all).map(t => {
-          if (t.name === 'sonarr') return { ...t, iconUrl: '/favicon.svg' };
+          if (t.name === 'homepage') return { ...t, meshOff: true };
+          if (t.name === 'beadreader') return { ...t, mesh: 'beadreader-tub' };
+          if (t.name === 'sonarr') return { ...t, mesh: 'sonarr-tub', iconUrl: '/favicon.svg' };
           if (t.name === 'radarr') return { ...t, services: [...t.services as unknown[], { service: 'worker', state: 'running' }] };
-          if (t.name === 'jellyfin') return { ...t, paused: [t.domain], external: [{ service: 'jellyfin', url: 'https://media.example.net' }] };
+          if (t.name === 'jellyfin') return { ...t, mesh: 'jellyfin-tub', paused: [t.domain], external: [{ service: 'jellyfin', url: 'https://media.example.net' }] };
           return t;
         }));
       }
