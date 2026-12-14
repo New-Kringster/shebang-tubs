@@ -45,6 +45,24 @@ try {
   await page.waitForSelector('body.advanced .secnav-item[data-section=about]');
   const tops = await page.locator('.secnav-item:visible').evaluateAll(items => items.map(item => item.getBoundingClientRect().top));
   assert.ok(tops.length > 10 && new Set(tops).size === 1);
+  // Both standard and advanced tiles should center the icon above the label.
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.click('.secnav-toggle');
+  for (const width of [320, 390, 440, 860]) {
+    await page.setViewportSize({ width, height: 800 });
+    const tiles = page.locator('.secnav.open .secnav-item:visible');
+    assert.equal(await tiles.count(), tops.length);
+    const misaligned = await tiles.evaluateAll(items =>
+      items.filter(item => {
+        const icon = item.querySelector('.secnav-icon')!.getBoundingClientRect();
+        const title = item.querySelector('.secnav-title')!.getBoundingClientRect();
+        return icon.bottom > title.top || Math.abs(icon.x + icon.width / 2 - title.x - title.width / 2) > 1 ||
+          item.scrollWidth > item.clientWidth;
+      }).map(item => item.getAttribute('data-section')));
+    assert.deepEqual(misaligned, [], 'Icon above each label at ' + width + 'px');
+  }
+  await page.click('.secnav-toggle');
+  await page.setViewportSize({ width: 1050, height: 850 });
   assert.equal(await page.locator('[data-section=phones]').count(), 0);
   const account = page.locator('details[data-section=account]');
   assert.equal((await account.innerText()).match(/sam@example.com/g)?.length, 1);

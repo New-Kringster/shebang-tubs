@@ -2427,11 +2427,15 @@ body:not(.at-door) dialog:not(.drawer) header {
     display: flex;
     flex-direction: column;
     gap: 5px;
-    justify-content: center;
+    justify-content: flex-start;
     position: relative;
     background: #ffffff08;
     text-align: center;
     min-width: 0;
+  }
+  /* Keep both icons on the same baseline when a longer label wraps. */
+  .workspace .sectioned .secnav-item .secnav-icon {
+    height: 22px;
   }
   .workspace .sectioned .secnav-item[aria-current] {
     background: #efefeb;
@@ -2691,7 +2695,6 @@ body.onboarding .workspace .nav { display: none; }
 }
 @media (max-width:860px) {
   .workspace .secnav .adv-toggle { margin: 6px; }
-  body.advanced .workspace .secnav-item[data-adv]:not([aria-current]) { display: grid; }
 }
 @media (min-width: 861px) {
   .workspace .secnav-toggle { display: none; }
