@@ -39,6 +39,7 @@ interface Saved {
   /** The name offered until the owner picks one, kept so it stays the same. */
   suggested?: string;
   /** What agents may do (src/access.ts); unset before 0.36: scoped, with the default grant. */
+  terminalLimits?: { concurrent: number; idleMinutes: number };
   access?: AccessMode;
   /** The owner's house rules (src/house-rules.ts); unset: the common ones that start checked. */
   rules?: SavedRules;
@@ -129,6 +130,14 @@ export class InstanceSettings {
     await this.save();
   }
   /** What agents may do: full or scoped (src/access.ts). */
+  get terminalLimits() {
+    return this.saved.terminalLimits ?? { concurrent: 0, idleMinutes: 0 };
+  }
+  async setTerminalLimits(limits: { concurrent: number; idleMinutes: number }) {
+    this.saved.terminalLimits = limits;
+    await this.save();
+    return limits;
+  }
   get access(): AccessMode {
     return this.saved.access ?? 'scoped';
   }

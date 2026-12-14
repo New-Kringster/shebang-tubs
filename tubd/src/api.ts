@@ -121,7 +121,7 @@ export interface HandlerDeps {
   /** Agents that signed in with the command line tool, each with its own key. */
   agents?: Pick<AgentKeys, 'check' | 'start' | 'token' | 'pending' | 'approve' | 'deny' | 'list' | 'revoke'> & Partial<Pick<AgentKeys, 'setGrant' | 'ask' | 'answer' | 'setExpiry' | 'connectCode' | 'newConnectCode' | 'signIn'>>;
   /** The instance's name, whether its dashboard opens from the internet, and what agents may do. */
-  settings?: Pick<InstanceSettings, 'name' | 'named' | 'dashboardPublic' | 'ownerOrigin' | 'sawOwnerAt'> & Partial<Pick<InstanceSettings, 'uuid' | 'access' | 'accessChosen' | 'setAccess' | 'rules' | 'rulesChosen' | 'setRules' | 'design' | 'setDesign'>>;
+  settings?: Pick<InstanceSettings, 'name' | 'named' | 'dashboardPublic' | 'ownerOrigin' | 'sawOwnerAt'> & Partial<Pick<InstanceSettings, 'terminalLimits' | 'setTerminalLimits' | 'uuid' | 'access' | 'accessChosen' | 'setAccess' | 'rules' | 'rulesChosen' | 'setRules' | 'design' | 'setDesign'>>;
   /** Phones signed in with the shebang tubs app, and the mobile API they call. */
   devices?: Pick<Devices, 'enroll' | 'revoke' | 'revokeAll' | 'list' | 'checkRequest' | 'checkApproval'>;
   /** sherlock ID tokens for the tubs app's native client: phones sign in with shebang. */
@@ -152,6 +152,7 @@ export interface HandlerDeps {
  */
 export function createUpgradeHandler(deps: Pick<HandlerDeps, 'store' | 'auth' | 'activity' | 'agents' | 'settings'>) {
   const { store, auth, activity } = deps;
+  let active = 0;
   return async (req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> => {
     const url = new URL(req.url ?? '/', 'http://tubd');
     const m = /^\/v1\/tubs\/([^/]+)\/terminal$/.exec(url.pathname);
@@ -180,6 +181,15 @@ export function createUpgradeHandler(deps: Pick<HandlerDeps, 'store' | 'auth' | 
     const name = decodeURIComponent(m[1]!);
     const service = url.searchParams.get('service') ?? '';
     const began = Date.now();
+    const limits = deps.settings?.terminalLimits;
+    if (limits?.concurrent && active >= limits.concurrent) return refuseUpgrade(socket, 429, 'terminal session limit reached');
+    active++;
+    let released = false;
+    const release = () => {
+      if (!released) active--;
+      released = true;
+    };
+    socket.once('close', release);
     let exec: ExecSession;
     try {
       exec = await store.openTerminal(name, service, { cols: Number(url.searchParams.get('cols')), rows: Number(url.searchParams.get('rows')) });
@@ -189,9 +199,10 @@ export function createUpgradeHandler(deps: Pick<HandlerDeps, 'store' | 'auth' | 
       return refuseUpgrade(socket, e.status ?? 500, e.message);
     }
     const ws = acceptWebSocket(req, socket, head);
-    if (!ws) return void exec.stream.destroy();
+    if (!ws || socket.destroyed) return void exec.stream.destroy();
+    bridge(ws, exec, release, (limits?.idleMinutes ?? 0) * 60000);
     await activity?.add({ actor, ...agent, summary: `Opened a terminal in ${name} (${service})`, tub: name, ok: true, ms: Date.now() - began });
-    bridge(ws, exec);
+
   };
 }
 

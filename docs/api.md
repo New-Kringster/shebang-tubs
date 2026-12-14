@@ -214,6 +214,10 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 `keys.list`: Keys kept once for every tub (an OpenAI or Stripe key, an SMTP password), never with their values: {keys: [{key, about?, length, setAt, setBy?, tubs}], wanted: [{key, tubs, about?}]}. tubs: the tubs whose .env holds that value. wanted: keys tubs' tub.yaml needs that neither their .env nor the shared keys have: ask the owner for those once and keys.set them.
 
+### `GET /v1/terminal/limits`
+
+`terminal.limits.get`: Instance-wide concurrent sessions and idle minutes for new terminals. Zero disables each limit.
+
 ### `GET /v1/alerts`
 
 `alerts.get`: Alert settings (events on or off, quietMinutes, diskPercent, channels without their secrets), every event with its meaning, and the recent alerts, newest first.
@@ -1166,6 +1170,13 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 
 - `key` (string, path): the variable name
 
+### `PUT /v1/terminal/limits`
+
+`terminal.limits.set`: Applies to new WebSocket terminals. Only keyboard input resets the idle timer.
+
+- `concurrent` (integer, body): sessions, 0 unlimited
+- `idleMinutes` (integer, body): minutes, 0 unlimited
+
 ### `PUT /v1/alerts`
 
 `alerts.set`: events: {<event>: true|false} turns events on or off (deploy.done and images.pruned are off by default). quietMinutes: how long before an alert that keeps happening is sent again (default 60). diskPercent: disk.full above this (default 90). memoryPercent and memoryMinutes: tub.memory when a tub stays at that share of its memory limit that long (default 90 % for 5 minutes). pruneAbovePercent: above this share of the disk used, old images are removed by themselves (default 85; 0 never). expiryDays: expiry.soon this many days before (default 7).
@@ -1182,8 +1193,11 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 
 `alerts.channel.add`: A webhook that gets alerts. format json (default) is signed: header x-tubs-signature is t=<unix>,sha256=<hex HMAC-SHA256 of "<t>.<body>"> with the secret in the reply, which is shown only now. format ntfy posts to an ntfy topic URL (https://ntfy.sh/<topic> pushes to a phone); slack posts {text} (Slack, Discord's /slack URL, Mattermost). events limits it to some events.
 
-- `url` (string, body): where to POST
-- `format` (json | ntfy | slack, body, optional): json, ntfy or slack
+- `url` (string, body, optional): webhook, ntfy, Slack or Discord URL
+- `token` (string, body, optional): Telegram bot token, Pushover application token or Resend API key
+- `target` (string, body, optional): chat id, Pushover user key or recipient email
+- `from` (string, body, optional): verified email sender
+- `format` (json | ntfy | slack | discord | telegram | pushover | email, body, optional): delivery format
 - `events` (string list, body, optional): only these events
 - `name` (string, body, optional): a name for it
 

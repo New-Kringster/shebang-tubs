@@ -609,3 +609,8 @@ database-docker.ts restored a deleted row or document on Postgres 17,
 MySQL 8.4, MariaDB 11 and Mongo 7. limits-docker.ts checked pids on both
 containers. disk-docker.ts set a 64 MiB qgroup and restored a snapshot.
 The age test retains the newest backup. NOT VERIFIED on testtub.
+
+Unit 4, tubd 0.57.0 and CLI 0.46.0. VERIFIED locally with mocked
+delivery for Discord, Telegram, Pushover and Resend. Verified terminal
+concurrency over a WebSocket and input-only expiry with a fake clock.
+External delivery and testtub NOT VERIFIED.

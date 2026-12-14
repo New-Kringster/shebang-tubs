@@ -888,7 +888,9 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.equal((await open({ cookie, origin: 'https://evil.example' })).status, 403, 'another origin');
     assert.equal((await open({ origin, ...key() })).status, 403, 'agents get no shell unless their access covers terminals');
     assert.equal((await open({ cookie, origin }, '?service=db')).status, 409, 'a stopped service');
+    await settings.setTerminalLimits({ concurrent: 1, idleMinutes: 5 });
     const ok = await open({ cookie, origin });
+    assert.equal((await open({ cookie, origin })).status, 429);
     assert.equal(ok.status, 101);
     const sock = ok.sock!;
     let got = ok.head ?? Buffer.alloc(0);

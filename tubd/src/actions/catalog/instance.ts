@@ -1,6 +1,7 @@
 // Actions on the instance: its settings, web addresses, integrations
 // (Cloudflare, GitHub, Shebang services, sign-in providers), the machine,
 // agents and phones, and the owner's own account.
+import { FORMATS } from '../../alerts.ts';
 import { DEFAULT_GRANT, GRANTABLE, GROUP_WORDS, readGrant, type AccessMode } from '../../access.ts';
 import { agentGuide, GUIDE_TOPICS, isGuideTopic } from '../../agent-guide.ts';
 import { cliPackage } from '../../cli-package.ts';
@@ -1018,6 +1019,17 @@ export const instanceActions: Action[] = [
     run: (i, _c, d) => d.store.removeSharedKey(i.key),
   }),
   action({
+    id: 'terminal.limits.get', method: 'GET', path: '/v1/terminal/limits', group: 'read',
+    title: 'Show terminal limits', doc: 'Instance-wide concurrent sessions and idle minutes for new terminals. Zero disables each limit.',
+    input: {}, run: (_i, _c, d) => need(d.settings?.terminalLimits, 'terminal settings unavailable'),
+  }),
+  action({
+    id: 'terminal.limits.set', method: 'PUT', path: '/v1/terminal/limits', group: 'settings',
+    title: 'Set terminal limits', done: 'Set terminal limits', doc: 'Applies to new WebSocket terminals. Only keyboard input resets the idle timer.',
+    input: { concurrent: s.int('sessions, 0 unlimited', { min: 0, max: 1000 }), idleMinutes: s.int('minutes, 0 unlimited', { min: 0, max: 10080 }) },
+    run: (i, _c, d) => need(d.settings?.setTerminalLimits, 'terminal settings unavailable').call(d.settings, i),
+  }),
+  action({
     id: 'alerts.get', method: 'GET', path: '/v1/alerts', group: 'read',
     title: 'Show alerts', doc: 'Alert settings (events on or off, quietMinutes, diskPercent, channels without their secrets), every event with its meaning, and the recent alerts, newest first.',
     input: { limit: s.opt(s.int('recent alerts to show, default 50', { min: 0, max: 200 })) },
@@ -1043,10 +1055,10 @@ export const instanceActions: Action[] = [
   }),
   action({
     id: 'alerts.channel.add', method: 'POST', path: '/v1/alerts/channels', group: 'settings',
-    title: 'Send alerts to {url}', done: 'Alerts go to {url}',
+    title: 'Add an alert channel', done: 'Added an alert channel',
     doc: 'A webhook that gets alerts. format json (default) is signed: header x-tubs-signature is t=<unix>,sha256=<hex HMAC-SHA256 of "<t>.<body>"> with the secret in the reply, which is shown only now. format ntfy posts to an ntfy topic URL (https://ntfy.sh/<topic> pushes to a phone); slack posts {text} (Slack, Discord\'s /slack URL, Mattermost). events limits it to some events.',
-    input: { url: s.str('where to POST'), format: s.opt(s.str('json, ntfy or slack', { enum: ['json', 'ntfy', 'slack'] as const })), events: s.opt(s.strs('only these events')), name: s.opt(s.str('a name for it')) },
-    run: (i, _c, d) => alertsOf(d).addChannel({ url: i.url, ...(i.format ? { format: i.format } : {}), ...(i.events ? { events: i.events } : {}), ...(i.name ? { name: i.name } : {}) }),
+    input: { url: s.opt(s.str('webhook, ntfy, Slack or Discord URL')), token: s.opt(s.str('Telegram bot token, Pushover application token or Resend API key')), target: s.opt(s.str('chat id, Pushover user key or recipient email')), from: s.opt(s.str('verified email sender')), format: s.opt(s.str('delivery format', { enum: FORMATS })), events: s.opt(s.strs('only these events')), name: s.opt(s.str('a name for it')) },
+    run: (i, _c, d) => alertsOf(d).addChannel(i),
   }),
   action({
     id: 'alerts.channel.remove', method: 'DELETE', path: '/v1/alerts/channels/:id', group: 'settings',

@@ -374,6 +374,8 @@ describe('with a saved key', () => {
       [['password', 'notes', 'off'], 'DELETE', '/v1/tubs/notes/gate', {}],
       [['maintenance', 'notes', 'on', '--message', 'Back at 5'], 'POST', '/v1/tubs/notes/maintenance', {}, { message: 'Back at 5' }],
       [['maintenance', 'notes', 'off'], 'DELETE', '/v1/tubs/notes/maintenance', {}],
+      [["terminal-limits", "4", "15"], "PUT", "/v1/terminal/limits", {}, { concurrent: 4, idleMinutes: 15 }],
+      [["retention", "notes", "14"], "PUT", "/v1/tubs/notes/snapshots/limits", {}, { maxAgeDays: 14 }],
       [['redeploy', 'notes'], 'POST', '/v1/tubs/notes/redeploy', {}, {}],
       [['redeploy', 'notes', '--no-cache', '--wait', '--revert-on-failure'], 'POST', '/v1/tubs/notes/redeploy', {}, { noCache: true, wait: true, onFailure: 'revert' }],
       [['hook', 'notes'], 'POST', '/v1/tubs/notes/hook', {}],

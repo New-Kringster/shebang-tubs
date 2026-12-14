@@ -1347,6 +1347,18 @@ const COMMANDS = {
     run: simple(needing(1, 'history <tub>', (a, f) => ['GET', `${tub(a[0])}/history${query({ limit: /** @type {string} */ (f.limit) })}`])),
   },
   revert: { usage: 'revert <tub> <version>', summary: 'Put an earlier code version back (data stays; a snapshot is taken first).', run: simple(needing(2, 'revert <tub> <version>', (a) => ['POST', `${tub(a[0])}/revert`, { version: a[1] }])) },
+  'terminal-limits': { usage: 'terminal-limits [concurrent idleMinutes]', summary: 'Show or set WebSocket limits. Zero disables a limit.', run: simple((a) => {
+    if (!a.length) return ['GET', '/v1/terminal/limits'];
+    if (a.length !== 2 || a.some(v => !/^\d+$/.test(v))) throw usageError('Expected concurrent and idleMinutes');
+    return ['PUT', '/v1/terminal/limits', { concurrent: Number(a[0]), idleMinutes: Number(a[1]) }];
+  }) },
+  channel: { usage: 'channel <add|test|remove> <JSON file|id>', summary: 'Add a channel from a private JSON file, test delivery or remove a channel.', run: simple(needing(2, 'channel <add|test|remove> <file|id>', (a) => {
+    const p = '/v1/alerts/channels';
+    if (a[0] === 'add') return ['POST', p, JSON.parse(readFileSync(a[1], 'utf8'))];
+    if (a[0] === 'test') return ['POST', p + '/' + encodeURIComponent(a[1]) + '/test'];
+    if (a[0] === 'remove') return ['DELETE', p + '/' + encodeURIComponent(a[1])];
+    throw usageError('Expected add, test or remove');
+  })) },
   database: {
     usage: 'database <tub> <service> <postgres|mysql|mariadb|mongo> <export|restore> <file> [--confirm tub]',
     summary: 'Save a native dump or restore trusted data over matching objects. Back up before restoring.',
