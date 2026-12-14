@@ -70,6 +70,8 @@ Use Archivo with a system fallback. The meter uses a variable 83–130 px score 
 
 ## Layout
 
+The workspace fills the browser window. Keep one gutter around the panels. The overview uses the space left after alerts and advanced details. On short screens, let the page scroll so controls stay readable.
+
 - **Standard** puts the Stress-o-meter beside one resource stack. Above 1130 px of available overview space, a side column holds service health, web addresses and mesh. Narrow layouts move supporting panels below.
 - **Advanced** keeps the meter in place. It adds the top consumers of the selected resource and account allowances. Both overviews have a fixed layout. Custom widgets belong to individual tubs.
 - **Tub detail** groups the profile image, name, actions and warnings in the header. Put service failures and out-of-memory events above startup and throttling warnings. Compare related traffic series on the same scale. Show usage against its own limit, with a quantity for uncapped resources.
