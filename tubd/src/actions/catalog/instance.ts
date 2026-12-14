@@ -1,6 +1,8 @@
 // Actions on the instance: its settings, web addresses, integrations
 // (Cloudflare, GitHub, Shebang services, sign-in providers), the machine,
 // agents and phones, and the owner's own account.
+import { randomUUID } from 'node:crypto';
+import { ICON_NAME, ICON_COLOR, ICON_TYPES, ICON_MAX_BYTES } from '../../icons.ts';
 import { DEFAULT_GRANT, GRANTABLE, GROUP_WORDS, readGrant, type AccessMode } from '../../access.ts';
 import { agentGuide, GUIDE_TOPICS, isGuideTopic } from '../../agent-guide.ts';
 import { cliPackage } from '../../cli-package.ts';
@@ -15,7 +17,7 @@ import { RANGE_NAMES } from '../../metrics.ts';
 import { action, type Action } from '../registry.ts';
 import { OWNER, type MeshHead } from '../../mesh-head.ts';
 import { s } from '../schema.ts';
-import { flowCookie, ICON_HEADERS, json, need, text } from '../util.ts';
+import { flowCookie, ICON_HEADERS, json, need, readAll, text } from '../util.ts';
 
 const NO_GITHUB = 'this tubd was started without GitHub support';
 const NO_SERVICES = 'shebang services are not set up on this instance';
@@ -154,9 +156,11 @@ export const instanceActions: Action[] = [
     input: {},
     run: async (_i, c, d) => {
       const dash = dashOf(d);
+      const profile = d.settings?.profile;
       if (c.caller.kind === 'owner' && c.origin && !c.onPrivateDash) await d.settings?.sawOwnerAt(c.origin);
       return {
         ...d.instance,
+        ...(profile ? { profile: 'revision' in profile ? { iconUrl: '/v1/instance/icon?v=' + profile.revision } : profile } : {}),
         name: d.settings?.name ?? dash.name,
         named: d.settings?.named ?? false,
         dashboard: dash,
@@ -191,6 +195,47 @@ export const instanceActions: Action[] = [
       if (typeof i.name === 'string') out = await d.store.renameInstance(i.name);
       if (typeof i.dashboardPublic === 'boolean') out = await d.store.setDashboardPublic(i.dashboardPublic);
       return out;
+    },
+  }),
+  action({
+    id: 'instance.icon.get', method: 'GET', path: '/v1/instance/icon', group: 'read',
+    title: 'Show the instance icon', doc: 'The uploaded dashboard image, when one is set.',
+    input: {},
+    run: (_i, _c, d) => {
+      const profile = d.settings?.profile;
+      if (!profile || !('base64' in profile)) throw new TubError(404, 'no instance image');
+      return { reply: 'bytes', body: Buffer.from(profile.base64, 'base64'), type: profile.type, cache: 'private, no-cache', headers: ICON_HEADERS };
+    },
+  }),
+  action({
+    id: 'instance.icon.set', method: 'PUT', path: '/v1/instance/icon', group: 'settings', body: 'raw',
+    title: 'Change the instance icon', done: 'Changed the instance icon',
+    doc: 'JSON {icon, color?} for a library icon, or an SVG, PNG, JPEG or WebP image up to 512 KB.',
+    input: { icon: s.opt(s.str('a library icon name')), color: s.opt(s.str('a hex colour')) },
+    run: async (i, c, d) => {
+      if (!d.settings?.setProfile) throw new TubError(501, 'instance settings are not set up');
+      const type = (c.header('content-type') ?? '').split(';')[0]!.trim().toLowerCase();
+      if (type.startsWith('image/')) {
+        if (!Object.values(ICON_TYPES).includes(type)) throw new TubError(415, 'choose an SVG, PNG, JPEG or WebP image');
+        const data = await readAll(c.raw(), ICON_MAX_BYTES, 'an icon image can be at most 512 KB; this');
+        if (!data.length) throw new TubError(400, 'the image is empty');
+        await d.settings.setProfile({ type, base64: data.toString('base64'), revision: randomUUID() });
+      } else {
+        if (!i.icon || !ICON_NAME.test(i.icon) || !d.icons?.has(i.icon)) throw new TubError(400, 'choose an icon from the library');
+        if (i.color !== undefined && !ICON_COLOR.test(i.color)) throw new TubError(400, 'choose a hex colour');
+        await d.settings.setProfile({ icon: i.icon, ...(i.color ? { color: i.color } : {}) });
+      }
+      return { saved: true };
+    },
+  }),
+  action({
+    id: 'instance.icon.reset', method: 'DELETE', path: '/v1/instance/icon', group: 'settings',
+    title: 'Restore the sailor hat', done: 'Restored the sailor hat', doc: 'Reset the dashboard to the Tubs sailor hat.',
+    input: {},
+    run: async (_i, _c, d) => {
+      if (!d.settings?.setProfile) throw new TubError(501, 'instance settings are not set up');
+      await d.settings.setProfile(undefined);
+      return { saved: true };
     },
   }),
   action({

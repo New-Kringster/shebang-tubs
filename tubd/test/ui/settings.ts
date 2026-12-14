@@ -11,12 +11,25 @@ try {
   const errors: string[] = [];
   const writes: { path: string, data: unknown }[] = [];
   let codes = 0;
+  let instanceProfile: { iconUrl?: string; icon?: string; color?: string } | undefined;
   page.on('pageerror', e => errors.push(e.message));
   page.on('request', req => { if (new URL(req.url()).pathname === '/v1/agents/connect') codes++; });
   await page.route('**/v1/**', async route => {
     const req = route.request();
     if (req.url().endsWith('/v1/session') && writes.some(w => w.path === '/v1/owner/password')) {
       return route.fulfill({ json: { kind: 'owner', username: 'local-owner', methods: { password: true } } });
+    }
+    if (req.url().endsWith('/v1/instance/icon')) {
+      if (req.method() === 'DELETE') instanceProfile = undefined;
+      else if (req.headers()['content-type'].startsWith('image/')) {
+        assert.equal(req.postData(), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+        instanceProfile = { iconUrl: '/favicon.svg' };
+      } else instanceProfile = req.postDataJSON();
+      return route.fulfill({ json: { saved: true } });
+    }
+    if (req.url().endsWith('/v1/instance') && req.method() === 'GET' && instanceProfile) {
+      const response = await route.fetch();
+      return route.fulfill({ response, json: { ...await response.json(), profile: instanceProfile } });
     }
     if (req.method() === 'GET') return route.continue();
     writes.push({ path: new URL(req.url()).pathname, data: req.postDataJSON() });
@@ -69,6 +82,33 @@ try {
   assert.equal(await profile.getAttribute('href'), 'https://github.com/' + await profile.innerText());
   assert.equal(await profile.getAttribute('target'), '_blank');
 
+  await visit('about');
+  await page.waitForSelector('.helm .sailor');
+  await page.click('.instance-edit');
+  await page.click('.icon-dialog [role=option][aria-label=rocket]');
+  await page.click('.icon-dialog [aria-label="Colour #3ddc97"]');
+  const saveIcon = page.getByRole('button', { name: 'Save', exact: true });
+  await saveIcon.click();
+  await page.waitForSelector('.helm .instance-mark > i');
+  assert.deepEqual(instanceProfile, { icon: 'rocket', color: '#3ddc97' });
+  await page.click('.instance-edit');
+  await page.setInputFiles('.icon-dialog input[type=file]', {
+    name: 'broken.png', mimeType: 'image/png', buffer: Buffer.from('invalid'),
+  });
+  await page.getByText('Choose a valid SVG, PNG, JPEG or WebP image.').waitFor();
+  await page.setInputFiles('.icon-dialog input[type=file]', {
+    name: 'test.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'),
+  });
+  await page.waitForSelector('.icon-dialog img[src^="data:"]');
+  await saveIcon.click();
+  await page.waitForSelector('.helm img[src="/favicon.svg"]');
+  await page.reload();
+  await page.waitForSelector('.instance-edit img[src="/favicon.svg"]');
+  await page.click('.instance-edit');
+  await page.getByRole('button', { name: 'Default', exact: true }).click();
+  await page.waitForSelector('.helm .sailor');
+  await page.waitForSelector('.instance-edit .sailor');
+
   await visit('alerts');
   await page.locator('.event-group summary').first().click();
   const toggle = page.locator('.event-group[open] .switch').first();
@@ -85,7 +125,7 @@ try {
   await page.waitForSelector('details[open][data-section=services]');
   assert.deepEqual(writes.at(-1), { path: '/v1/services/consent', data: { agreed: false } });
   assert.deepEqual(errors, []);
-  console.log('PASS Settings navigation, conversion, setup dialogs, alerts and service consent');
+  console.log('PASS Settings navigation, instance icons, conversion, setup dialogs, alerts and service consent');
 } finally {
   await browser.close();
   await mock.close();

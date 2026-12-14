@@ -20,7 +20,10 @@ export type MeshHeadChoice =
   | { kind: 'own'; host: string; port: number; publicUrl: string }
   | { kind: 'join'; server: string; code: string };
 
+type InstanceIcon = { icon: string; color?: string } | { type: string; base64: string; revision: string };
+
 interface Saved {
+  profile?: InstanceIcon;
   name?: string;
   dashboardPublic?: boolean;
   /** Before 0.30: the dashboard at <name>.tubs.dev too. Read once as mobileConnect. */
@@ -149,6 +152,16 @@ export class InstanceSettings {
   }
   async setRules(r: SavedRules): Promise<void> {
     this.saved.rules = r;
+    await this.save();
+  }
+  // Keep the bounded upload in the same atomic settings file. Only its versioned
+  // URL is included in instance metadata, never the image bytes.
+  get profile(): InstanceIcon | undefined {
+    return this.saved.profile;
+  }
+  async setProfile(profile: InstanceIcon | undefined): Promise<void> {
+    if (profile) this.saved.profile = profile;
+    else delete this.saved.profile;
     await this.save();
   }
   get design(): DesignSystem | undefined {

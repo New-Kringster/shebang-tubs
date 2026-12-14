@@ -47,6 +47,10 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 `instance.get`: Version, name, host address, port range, tub networks left, dashboard address, onboarding, Shebang services agreement, mesh, access mode.
 
+### `GET /v1/instance/icon`
+
+`instance.icon.get`: The uploaded dashboard image, when one is set.
+
 ### `GET /v1/instance/suggestion`
 
 `instance.suggestion`: Another name to offer: <adjective>-tubs.
@@ -908,6 +912,17 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 - `mobileConnect` (boolean, body, optional): Mobile connect
 - `disks` (boolean, body, optional): a disk of its own for each new tub
 - `mesh` (boolean, body, optional): the tubs mesh for every tub
+
+### `PUT /v1/instance/icon`
+
+`instance.icon.set` (raw body): JSON {icon, color?} for a library icon, or an SVG, PNG, JPEG or WebP image up to 512 KB.
+
+- `icon` (string, body, optional): a library icon name
+- `color` (string, body, optional): a hex colour
+
+### `DELETE /v1/instance/icon`
+
+`instance.icon.reset`: Reset the dashboard to the Tubs sailor hat.
 
 ### `POST /v1/onboarding`
 

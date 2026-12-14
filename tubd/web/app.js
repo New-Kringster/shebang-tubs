@@ -33,7 +33,8 @@ import { aquarium } from './aquarium.js';
  * @typedef {{ domain: string, via: 'login' | 'sign-in' | 'token' | 'relay', tunnelName: string, status?: string, connections?: number, edges?: { colo: string, since?: string }[], connector?: string, error?: string }} TunnelOne
  * @typedef {{ level: string, service?: string, message: string }} Issue
  * @typedef {{ running: boolean, done: number, total: number, current?: string, errors: Record<string, string>, error?: string }} MeshSync
- * @typedef {{ version: string, hostAddress: string, portRange: [number, number], onboarded: boolean, name?: string, named?: boolean, dashboard?: DashAddr, services?: { agreed?: boolean, at?: string }, mesh?: { on: boolean, sync: MeshSync }, cli?: string | null, networks?: { range: string, total: number, used: number, free: number } }} Instance
+ * @typedef {{ icon?: string, iconUrl?: string, color?: string }} IconLook
+ * @typedef {{ profile?: IconLook, version: string, hostAddress: string, portRange: [number, number], onboarded: boolean, name?: string, named?: boolean, dashboard?: DashAddr, services?: { agreed?: boolean, at?: string }, mesh?: { on: boolean, sync: MeshSync }, cli?: string | null, networks?: { range: string, total: number, used: number, free: number } }} Instance
  * @typedef {{ id: string, kind: 'tubd' | 'cloudflared' | 'frpc' | 'other', label: string, image: string, state: string, status: string, createdAt?: string }} CoreContainer
  * @typedef {{ id: string, label: string, used?: number, limit?: number | null, note?: string, local?: boolean }} UsageItem
  * @typedef {{ tier?: string, unlimited: boolean, items: UsageItem[], source: 'services' | 'tubd' }} ServicesUsage
@@ -131,6 +132,7 @@ async function api(method, path, body) {
  * @returns {string | undefined}
  */
 function describe(method, path) {
+  if (path === '/v1/instance/icon') return method === 'DELETE' ? 'Restore the sailor hat' : 'Change the instance icon';
   const pz = /^\/v1\/tubs\/([^/]+)\/addresses\/([^/]+)\/(pause|resume)$/.exec(path);
   if (pz) return `${pz[3] === 'pause' ? 'Pause' : 'Resume'} ${decodeURIComponent(pz[2])}`;
   const ic = /^\/v1\/tubs\/([^/]+)\/icon$/.exec(path);
@@ -269,7 +271,6 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
  * @type {Record<string, (string | (string | number)[])[]>}
  */
 const ICONS = {
-  helm: [['c',12,12,8],['c',12,12,3],'M12 1v8m0 6v8M1 12h8m6 0h8M4 4l6 6m4 4 6 6M4 20l6-6m4-4 6-6'],
   grid: [['r', 3, 3, 7, 7, 1.5], ['r', 14, 3, 7, 7, 1.5], ['r', 3, 14, 7, 7, 1.5], ['r', 14, 14, 7, 7, 1.5]],
   clock: [['c', 12, 12, 9], 'M12 7v5l3 2'],
   gear: [
@@ -9713,11 +9714,32 @@ function tubMark(t, st, size = '') {
   return el;
 }
 
-/** Pick a tub's icon: one from the library, or an image of your own, and a colour. @param {Tub} tub @param {() => Promise<void>} refresh */
-function iconDialog(tub, refresh) {
+/**
+ * The instance shares one mark between the Home link, About and the picker.
+ * @param {IconLook} [look]
+ */
+function dashboardMark(look = {}) {
+  const custom = look.icon || look.iconUrl;
+  const mark = tubMark(custom ? look : { iconUrl: '/brands/sailor-hat.svg' }, undefined,
+    custom ? 'instance-mark' : 'instance-mark sailor');
+  if (look.iconUrl) mark.querySelector('img')?.addEventListener('error', () => mark.replaceWith(dashboardMark()), { once: true });
+  return mark;
+}
+
+/** @param {Instance} inst */
+function updateHomeMark(inst) {
+  document.querySelector('.helm')?.replaceChildren(dashboardMark(inst.profile));
+  const overview = document.querySelector('[data-nav=overview]');
+  overview?.querySelector('.instance-mark')?.remove();
+  overview?.append(dashboardMark(inst.profile));
+}
+
+/** @param {IconLook & {name: string}} target @param {() => Promise<void>} refresh @param {boolean} [instance] */
+function iconDialog(target, refresh, instance = false) {
+  const path = instance ? '/v1/instance/icon' : '/v1/tubs/' + encodeURIComponent(target.name) + '/icon';
   const dialogEl = dialog((close) => {
-    /** @type {{ icon?: string, iconUrl?: string, color?: string }} */
-    const look = { icon: tub.icon, iconUrl: tub.iconUrl, color: tub.color };
+    /** @type {IconLook} */
+    const look = { icon: target.icon, iconUrl: target.iconUrl, color: target.color };
     /** @type {File | undefined} */
     let image;
     let changedIcon = false;
@@ -9730,7 +9752,11 @@ function iconDialog(tub, refresh) {
     /** @type {string[]} */
     let names = [];
 
-    const drawPreview = () => preview.replaceChildren(tubMark(look, undefined, 'big'));
+    const colourTitle = h('h3', { class: 'section' }, 'Colour');
+    const drawPreview = () => {
+      preview.replaceChildren(instance ? dashboardMark(look) : tubMark(look, undefined, 'big'));
+      colourTitle.hidden = swatches.hidden = instance && !look.icon;
+    };
     const drawGrid = () => {
       const q = search.value.trim().toLowerCase().replace(/\s+/g, '-');
       const found = q ? names.filter((n) => n.includes(q)) : STARTER_ICONS.filter((n) => names.includes(n));
@@ -9789,9 +9815,20 @@ function iconDialog(tub, refresh) {
       error.replaceChildren();
       if (f.size > ICON_MAX_BYTES) return error.replaceChildren(errorBox(new ApiError(413, `That image is ${(f.size / 1024).toFixed(0)} KB. An icon can be at most ${ICON_MAX_BYTES / 1024} KB.`)));
       const reader = new FileReader();
-      reader.onload = () => {
+      const unreadable = () => {
+        save.disabled = false;
+        error.replaceChildren(errorBox(new ApiError(400, 'Choose a valid SVG, PNG, JPEG or WebP image.')));
+      };
+      save.disabled = true;
+      reader.onerror = unreadable;
+      reader.onload = async () => {
+        const previewImage = new Image();
+        previewImage.src = String(reader.result);
+        try { await previewImage.decode(); } catch { return unreadable(); }
+        save.disabled = false;
         image = f;
-        look.iconUrl = String(reader.result);
+        look.icon = undefined;
+        look.iconUrl = previewImage.src;
         changedIcon = true;
         drawPreview();
         drawGrid();
@@ -9803,10 +9840,13 @@ function iconDialog(tub, refresh) {
     save.addEventListener('click', async () => {
       save.disabled = true;
       error.replaceChildren();
-      const path = `/v1/tubs/${encodeURIComponent(tub.name)}/icon`;
       try {
         if (image) await api('PUT', path, image);
-        await api('PUT', path, { ...(changedIcon && !image ? { icon: look.icon ?? null } : {}), color: look.color ?? null });
+        if (instance) {
+          if (look.icon && !look.iconUrl) await api('PUT', path, { icon: look.icon, color: look.color });
+        } else {
+          await api('PUT', path, { ...(changedIcon && !image ? { icon: look.icon ?? null } : {}), color: look.color ?? null });
+        }
         close();
         await refresh();
       } catch (err) {
@@ -9818,7 +9858,7 @@ function iconDialog(tub, refresh) {
       class: 'btn btn-quiet',
       onclick: async () => {
         try {
-          await api('DELETE', `/v1/tubs/${encodeURIComponent(tub.name)}/icon`);
+          await api('DELETE', path);
           close();
           await refresh();
         } catch (err) {
@@ -9837,12 +9877,12 @@ function iconDialog(tub, refresh) {
     drawSwatches();
     queueMicrotask(() => look.color && dialogEl.style.setProperty('--c', look.color));
     return [
-      h('h2', { class: 'dlg-title' }, preview, `Icon for ${tub.name}`),
+      h('h2', { class: 'dlg-title' }, preview, instance ? 'Instance icon' : `Icon for ${target.name}`),
       error,
       h('div', { class: 'row section' }, search, btn('upload', 'Upload image', { onclick: () => file.click() }), file),
       h('div', { class: 'row icon-count' }, count),
       grid,
-      h('h3', { class: 'section' }, 'Colour'),
+      colourTitle,
       swatches,
       h('div', { class: 'actions' }, reset, h('span', { class: 'nav-spacer' }), h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), save),
     ];
@@ -10059,6 +10099,7 @@ async function showSettings(open) {
   /** @type {[{ username?: string, methods?: Methods, shebangEmail?: string }, Instance]} */
   const [me, inst] = await Promise.all([api('GET', '/v1/session'), api('GET', '/v1/instance')]);
   if (!me || !inst) return;
+  updateHomeMark(inst);
   const hasPassword = me.methods?.password !== false;
 
   const passwordDialog = () => setupDialog('lock', hasPassword ? 'Change password' : 'Switch to local sign-in', close => {
@@ -10165,7 +10206,8 @@ async function showSettings(open) {
   const shebang = fold('zap', 'Shebang services', open === 'services');
   shebang.el.querySelector('summary .disc')?.replaceChildren(h('img', { src: '/brands/shebang.svg', alt: '', width: 24, height: 24 }));
   shebang.el.querySelector('summary .disc')?.classList.add('disc-brand');
-  const agreement = await servicesAgreement({ compact: true, changed: () => void showSettings('services') });
+  const serviceAccount = h('div', { class: 'svc-footer' });
+  const agreement = await servicesAgreement({ footer: serviceAccount, changed: () => void showSettings('services') });
   /** @type {[Instance, ShebangServicesStatus | null]} */
   const [svcInst, svc] = await Promise.all([api('GET', '/v1/instance'), api('GET', '/v1/services').catch(() => null)]);
   shebang.status(!svcInst?.services?.agreed ? 'Off' : svc?.connected ? `Services account: ${svc.email ?? 'connected'}` : 'Not connected', svcInst?.services?.agreed && svc?.connected ? 'ok' : 'off');
@@ -10190,6 +10232,8 @@ async function showSettings(open) {
       mqttTurn.el,
     );
   }
+
+  shebang.body.append(serviceAccount);
 
   // Who signs in here, and how: kept apart from the services account, which is a different thing.
   const account = fold('user', 'Your account', open === 'account');
@@ -10240,7 +10284,9 @@ async function showSettings(open) {
   const rename = btn('pencil', 'Rename', { class: 'btn btn-small', onclick: () =>
     inst.dashboard && renameDialog(inst.dashboard, inst.dashboard.host?.split('.').slice(1).join('.'), () => showSettings('about')) });
   about.body.append(
-    identityCard(icon('server', 24), inst.name || 'This server', 'Tubs ' + inst.version, ...(inst.dashboard ? [rename] : [])),
+    identityCard(h('button', { type: 'button', class: 'instance-edit', 'aria-label': 'Change instance icon',
+      'data-tip': 'Change instance icon', onclick: () => iconDialog({ ...inst.profile, name: inst.name || '' }, () => showSettings('about'), true) },
+      dashboardMark(inst.profile), h('span', { class: 'instance-camera' }, icon('camera', 12))), inst.name || 'This server', 'Tubs ' + inst.version, ...(inst.dashboard ? [rename] : [])),
     h('div', { class: 'settings-facts' },
       settingFact('globe', 'Tub address', inst.hostAddress, iconBtn('copy', 'Copy address', { onclick: () =>
         navigator.clipboard.writeText(inst.hostAddress).then(() => toast('Address copied'), () => toast('Copy unavailable', 'bad')) })),
@@ -11679,11 +11725,11 @@ function accessCodeForm(done) {
  * the shebang account can be connected here too.
  *
  * Everyone sees SbIS and "More to come". What the beta brings shows only in
- * Settings (`compact`), and only once the account is in the beta; the access
+ * Settings (which provides an account footer), and only once the account is in the beta; the access
  * code that lets it in is entered there too, never in onboarding. `changed`
  * hears an agreement, an account or an access code change, for Settings to
  * show what it opens.
- * @param {{ compact?: boolean, changed?: () => void }} [o]
+ * @param {{ footer?: HTMLElement, changed?: () => void }} [o]
  */
 async function servicesAgreement(o = {}) {
   /** @type {Instance} */
@@ -11752,7 +11798,7 @@ async function servicesAgreement(o = {}) {
   const beta = btn('key', 'Enter beta code', { class: 'btn btn-small beta-open', onclick: () =>
     setupDialog('key', 'Join the beta', close => accessCodeForm(() => { close(); if (o.changed) o.changed(); else void drawAccount(); })) });
   beta.hidden = true;
-  const settings = !!o.compact;
+  const settings = !!o.footer;
   const drawAccount = async () => {
     const welcome = location.hash.startsWith('#/welcome');
     if (welcome && !agreed) stepDone(false);
@@ -11864,13 +11910,13 @@ async function servicesAgreement(o = {}) {
   const form = h(
     'form',
     { class: 'svc-agree', onsubmit: (/** @type {SubmitEvent} */ e) => e.preventDefault() },
-    h('label', { class: 'svc-switch' }, h('img', { src: '/brands/shebang.svg', alt: '', width: 22, height: 22 }), h('strong', {}, o.compact ? 'Use Shebang services' : 'Shebang services'), state, sw),
-    settings ? account : list,
-    settings ? info : null,
+    h('label', { class: 'svc-switch' }, h('img', { src: '/brands/shebang.svg', alt: '', width: 22, height: 22 }), h('strong', {}, settings ? 'Use Shebang services' : 'Shebang services'), state, sw),
+    list,
     error,
-    settings ? list : account,
-    settings ? beta : info,
+    settings ? beta : account,
+    settings ? null : info,
   );
+  o.footer?.append(account, info);
   draw();
   return form;
 }
@@ -13213,6 +13259,7 @@ async function start() {
     }
     /** @type {Instance} */
     const inst = await api('GET', '/v1/instance');
+    if (inst) updateHomeMark(inst);
     if (inst && !inst.onboarded && !location.hash.startsWith('#/welcome') && !location.hash.startsWith('#/connect/') && !location.hash.startsWith('#/approve')) {
       location.hash = '#/welcome';
       return; // hashchange routes

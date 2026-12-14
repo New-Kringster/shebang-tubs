@@ -525,7 +525,8 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         const a = consent(mode);
         const d = dashAddr(mode);
         const name = fresh(mode) ? 'sunny-tubs' : d.name;
-        return json(200, { version: 'mock', name, named: !fresh(mode), dashboard: { ...d, name }, hostAddress: '192.168.1.5', portRange: [20000, 20999], networks: { used: 8, free: 1016, total: 1024, range: '10.123.0.0/16' }, onboarded: !fresh(mode), services: a === undefined ? {} : { agreed: a }, mesh: meshStatus(mode) });
+        const profile = mode === 'instance-image' ? { iconUrl: '/favicon.svg' } : undefined;
+        return json(200, { version: 'mock', profile, name, named: !fresh(mode), dashboard: { ...d, name }, hostAddress: '192.168.1.5', portRange: [20000, 20999], networks: { used: 8, free: 1016, total: 1024, range: '10.123.0.0/16' }, onboarded: !fresh(mode), services: a === undefined ? {} : { agreed: a }, mesh: meshStatus(mode) });
       }
       if (p === '/v1/core') return json(200, fresh(mode) || mode === 'empty' ? [] : core);
       const coreLog = /^\/v1\/core\/([^/]+)\/logs$/.exec(p);

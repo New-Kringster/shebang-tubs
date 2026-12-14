@@ -120,7 +120,8 @@ Use `icon(name, size)` on the 24-unit grid. Give icon buttons accessible names a
 
 Keep Advanced beside the page title. Use one row of equally spaced icons on desktop and a two-column menu on phones. Give every shortcut a name and expose status on focus.
 
-- Show the connected identity once with its provider mark and action. Keep sign-in and service connections separate.
+- Show the connected identity once with its provider mark and action. Keep sign-in and service connections separate. Place the Shebang account and sign-in note below all service controls.
+- Use the instance image on Home, on the phone’s Overview button and in About this instance. The sailor hat is the default. A camera badge marks the editable image in About. Reuse the tub icon picker for library icons, colours and uploads.
 - Lead with saved settings. Put setup fields in a dialog and keep errors beside the fields.
 - Use small cards for limits, schedule and capacity. Label what each visual measures.
 - Group alert switches by topic. Show how many are on and let people open individual alerts to see the details.

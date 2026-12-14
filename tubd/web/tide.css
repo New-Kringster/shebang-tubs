@@ -163,10 +163,30 @@ body.onboarding .workspace .nav {
   width: clamp(20px, 1.8vw, 25px);
   height: auto;
 }
-.workspace .helm .icon {
-  width: 57%;
+.workspace .helm {
+  background: #353639;
+  transition: transform 150ms var(--ease);
 }
-.workspace .helm,
+.workspace .helm:hover, .instance-edit:hover { transform: scale(1.05); }
+.instance-mark.mark {
+  width: 100%; height: 100%; border-radius: inherit; overflow: hidden;
+  box-shadow: inset 0 1px 1px #ffffff24;
+}
+.helm .instance-mark { position: absolute; inset: 0; }
+.instance-mark.mark > i { width: 55%; height: 55%; }
+.instance-mark.mark > img { position: absolute; inset: 0; object-fit: cover; }
+.instance-mark.sailor { background: linear-gradient(145deg,#494b4e,#303133); }
+.instance-mark.sailor > img { object-fit: contain; padding: 10%; }
+.instance-edit {
+  width: 100%; height: 100%; border-radius: inherit; border: none; background: transparent;
+  padding: 0; cursor: pointer; position: relative; display: grid; transition: transform 150ms var(--ease);
+}
+.instance-camera {
+  position: absolute; right: -4px; bottom: -4px; width: 20px; height: 20px;
+  display: grid; place-items: center; background: #efefeb; color: #212224;
+  border-radius: 50%; box-shadow: 0 0 0 2px var(--well);
+}
+.icon-dialog .instance-mark { width: 52px; height: 52px; border-radius: 50%; vertical-align: middle; }
 .workspace .nav-item[aria-current='page'] {
   background: #efefeb;
   color: #212224;
@@ -206,6 +226,10 @@ body.onboarding .workspace .nav {
     width: calc(100% - 16px);
     right: auto;
     z-index: var(--z-nav);
+  }
+  .workspace .nav [data-nav=overview]:has(.instance-mark) > .icon { display: none; }
+  .workspace .nav [data-nav=overview] > .instance-mark {
+    display: grid; position: absolute; inset: 9%; width: 82%; height: 82%;
   }
   .workspace .nav .helm,
   .workspace .nav .nav-spacer {
@@ -2854,7 +2878,8 @@ dialog.usage-history {
 .identity-copy strong { font-size: 17px; letter-spacing: -.02em; }
 .identity-copy small, .setting-fact small, .event-group small, .alert-line small { font-size: 13px; color: var(--ink-2); }
 .settings-page .identity-card + * { margin-top: 12px; }
-.settings-page :is(.svc-agree, [data-section=github] .fold-body) > .hint { max-width: none; }
+.svc-footer { display: grid; gap: 12px; margin-top: 20px; }
+.settings-page :is(.svc-footer, [data-section=github] .fold-body) > .hint { max-width: none; }
 .settings-page .svc-agree > .beta-open { justify-self: start; }
 .settings-page .svc-agree > :empty { display: none; }
 .github-profile { display: inline-flex; align-items: center; gap: 7px; text-decoration: none; max-width: 100%; }

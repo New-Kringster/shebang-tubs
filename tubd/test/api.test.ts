@@ -446,6 +446,41 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     calls.length = 0;
   });
 
+  it('shares the instance icon across sessions, with a protected image and a reset to the hat', async () => {
+    const path = '/v1/instance/icon';
+    const profile = async () => (await (await req('GET', '/v1/instance', { headers: key() })).json()).profile;
+    assert.equal(await profile(), undefined);
+    const body = { icon: 'rocket', color: '#3ddc97' };
+    assert.equal((await req('PUT', path, { headers: key(), body })).status, 403);
+    assert.equal((await req('PUT', path, { headers: owner(), body })).status, 200);
+    assert.deepEqual(await profile(), body);
+    for (const invalid of [{ icon: '../file' }, { icon: 'rocket', color: 'no' }]) {
+      assert.equal((await req('PUT', path, { headers: owner(), body: invalid })).status, 400);
+    }
+    const image = '<svg xmlns="http://www.w3.org/2000/svg"/>';
+    const upload = (data: string, type = 'image/svg+xml') => fetch(base + path, {
+      method: 'PUT', body: data, headers: { ...owner(), 'content-type': type },
+    });
+    assert.equal((await upload(image, 'image/gif')).status, 415);
+    assert.equal((await upload('')).status, 400);
+    assert.equal((await upload('a'.repeat(512 * 1024 + 1))).status, 413);
+    assert.deepEqual(await profile(), body);
+    assert.equal((await upload(image)).status, 200);
+    const info = await profile();
+    assert.deepEqual(Object.keys(info), ['iconUrl']);
+    assert.match(info.iconUrl, /^\/v1\/instance\/icon\?v=/);
+    assert.equal((await req('GET', info.iconUrl)).status, 401);
+    const res = await req('GET', info.iconUrl, { headers: owner(false) });
+    assert.match(res.headers.get('content-security-policy')!, /sandbox/);
+    assert.equal(await res.text(), image);
+    const again = new InstanceSettings(dir);
+    await again.init();
+    assert.deepEqual(again.profile, settings.profile);
+    assert.equal((await req('DELETE', path, { headers: owner() })).status, 200);
+    assert.equal(await profile(), undefined);
+    assert.equal((await req('GET', path, { headers: owner(false) })).status, 404);
+  });
+
   it('serves the icon library, and takes a tub\'s icon as a name, a colour or an image', async () => {
     assert.equal((await req('GET', '/v1/icons')).status, 401, 'the library is for signed-in callers');
     const lib = await (await req('GET', '/v1/icons', { headers: key() })).json();

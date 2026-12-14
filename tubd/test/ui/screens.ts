@@ -231,12 +231,14 @@ export const SCREENS: Screen[] = [
   { name: 'overview-public', mode: 'public', hash: '#/advanced', ready: '.ov-services .ov-empty' },
   // Outside the beta, Settings is where the access code goes, with SbIS and nothing else from the beta.
   { name: 'settings-services-public', mode: 'public', hash: '#/settings/services', ready: '.beta-open', then: async (p) => {
+    await p.waitForSelector('[data-section=services] .fold-body > .svc-footer:last-child .identity-card');
     await p.waitForSelector('.svc-tbc');
     if (await p.locator('.svc-inc').count() !== 1) throw new Error('Settings lists beta services outside the beta');
     if (await p.locator('h3.group-head:has-text("MQTT and TURN")').count()) throw new Error('MQTT and TURN show outside the beta');
   } },
   // In the beta: what the access code opened, then the mesh, the allowance, MQTT and TURN.
   { name: 'settings-services-beta', hash: '#/settings/services', ready: '.svc-beta-head', then: async (p) => {
+    await p.waitForSelector('[data-section=services] .fold-body > .svc-footer:last-child .identity-card');
     if (await p.locator('.beta-code').count()) throw new Error('an account in the beta is asked for the code');
   } },
   // Outside the beta, Shebang's hub is not offered as a head, and this instance comes first.
@@ -598,7 +600,13 @@ export const SCREENS: Screen[] = [
     await p.locator('.alert-feed details:first-of-type summary').click();
     await p.waitForSelector('.alert-feed details[open] p');
   } },
-  { name: 'settings-about', hash: '#/settings/about', ready: 'details[open] .settings-facts' },
+  { name: 'settings-about', hash: '#/settings/about', ready: '.instance-edit .sailor' },
+  { name: 'settings-about-custom', mode: 'instance-image', hash: '#/settings/about', ready: '.instance-edit img[src="/favicon.svg"]' },
+  { name: 'settings-about-icon', hash: '#/settings/about', ready: '.instance-edit', screenOnly: true, then: async p => {
+    await p.click('.instance-edit');
+    await p.click('.icon-dialog [role=option][aria-label=rocket]');
+    await p.click('.icon-dialog [aria-label="Colour #3ddc97"]');
+  } },
   { name: 'settings-design', hash: '#/settings/design', ready: '.design-card .btn' },
   { name: 'settings-keys-empty', mode: 'keys-empty', hash: '#/settings/keys', ready: '.key-add' },
   { name: 'settings-offsite-empty', mode: 'offsite-empty', hash: '#/settings/offsite', ready: '.offsite-open' },
