@@ -711,6 +711,7 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 `tub.snapshot.limits`: The tub's own snapshot limits; null for the instance's.
 
 - `name` (string, path): the tub
+- `maxAgeDays` (integer, body, optional, nullable): expire after days, 0 disables expiry
 - `maxCount` (integer, body, optional, nullable): keep at most this many
 - `maxBytes` (number, body, optional, nullable): keep at most this many bytes
 - `everyHours` (number, body, optional, nullable): take one every so many hours; 0 never
@@ -732,10 +733,10 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 
 ### `PUT /v1/tubs/:name/limits`
 
-`tub.limits.set`: Changes them while the tub runs: mode off|fair|capped; fair takes priority low|normal|high; capped takes cpus, memory, memoryHigh, memoryLow, pids (sizes as bytes or "512M").
+`tub.limits.set`: Changes them while the tub runs: mode off|fair|capped|container; container applies caps per service via Compose without systemd, recreates running containers and excludes memoryHigh; fair takes priority low|normal|high; capped takes cpus, memory, memoryHigh, memoryLow, pids (sizes as bytes or "512M").
 
 - `name` (string, path): the tub
-- `mode` (string, body, optional): off, fair or capped
+- `mode` (string, body, optional): off, fair, capped or container
 - `priority` (string, body, optional): fair: low, normal or high
 - `cpus` (any, body, optional, nullable): capped: CPUs, such as 1.5
 - `memory` (any, body, optional, nullable): capped: the most memory
@@ -745,7 +746,7 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 
 ### `PUT /v1/tubs/:name/disk`
 
-`tub.disk.set`: disk: true|false gives it a disk of its own or a plain folder (data copied, the tub stopped meanwhile); maxBytes raises a sparse disk's maximum ("200G" or bytes).
+`tub.disk.set`: disk: true|false gives it a disk of its own or a plain folder (data copied, the tub stopped meanwhile); maxBytes sets a btrfs referenced-byte quota or raises a sparse disk's maximum ("200G" or bytes).
 
 - `name` (string, path): the tub
 - `disk` (boolean, body, optional): a disk of its own
@@ -1043,6 +1044,7 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 
 `snapshots.defaults.set`: The limits every tub keeps unless it sets its own.
 
+- `maxAgeDays` (integer, body, optional): expire after days, 0 disables expiry
 - `maxCount` (integer, body, optional): keep at most this many
 - `maxBytes` (number, body, optional): keep at most this many bytes
 - `everyHours` (number, body, optional): take one every so many hours; 0 never
@@ -1220,6 +1222,23 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 ## Terminal (`terminal`)
 
 Shells and commands inside running tubs.
+
+### `GET /v1/tubs/:name/database/:service/:engine`
+
+`tub.database.export` (sensitive): Native dump of the configured database, or all databases for Mongo. Requires database tools in the running service.
+
+- `name` (string, path): the tub
+- `service` (string, path): compose service
+- `engine` (postgres | mysql | mariadb | mongo, path): database engine
+
+### `POST /v1/tubs/:name/database/:service/:engine`
+
+`tub.database.restore` (destructive, sensitive, raw body): Send a trusted native dump as the body. Replaces matching objects. MySQL and Mongo may partially apply on failure. Back up first. confirm must repeat the tub name.
+
+- `name` (string, path): the tub
+- `service` (string, path): compose service
+- `engine` (postgres | mysql | mariadb | mongo, path): database engine
+- `confirm` (string, query): repeat the tub name
 
 ### `POST /v1/tubs/:name/exec`
 

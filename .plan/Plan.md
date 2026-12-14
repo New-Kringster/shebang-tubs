@@ -601,3 +601,11 @@ One dashboard for tubd instances on several machines over the mesh.
 Unit tests with fakes for clocks and Docker; a Docker test for anything that
 touches Docker; screenshots for anything visible; the parity test for every
 new action. Decisions: `.plan/decisions-agent-parity.tsv` (one row each).
+
+### Backend checks, 2026-12-14
+
+Unit 3, tubd 0.56.0 and CLI 0.45.0. VERIFIED locally with Docker:
+database-docker.ts restored a deleted row or document on Postgres 17,
+MySQL 8.4, MariaDB 11 and Mongo 7. limits-docker.ts checked pids on both
+containers. disk-docker.ts set a 64 MiB qgroup and restored a snapshot.
+The age test retains the newest backup. NOT VERIFIED on testtub.

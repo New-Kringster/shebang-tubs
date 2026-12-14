@@ -128,6 +128,7 @@ const page = async (port: number) => {
     assert.equal(await page(r.port!), 'version 1');
 
     step('a snapshot is instant (a read-only subvolume, nothing copied); restore swaps it back in');
+    assert.equal((await s.setDisk('btrfs1', { maxBytes: '64M' })).maxBytes, 64 * 1024 ** 2);
     const snap = await s.snapshot('btrfs1', {});
     const meta = (await s.snapshotList('btrfs1')).snapshots.find((x) => x.id === snap.id)!;
     assert.equal(meta.instant, true);

@@ -137,6 +137,7 @@ export class DiskControl {
       try {
         // Reflinks: nothing is copied, the blocks are shared until changed.
         await this.btrfs(['sh', '-c', 'cp -a --reflink=always "$1"/. "$2"/', 'sh', dataDir, fresh]);
+        if (opts.maxBytes !== undefined) await this.quota(fresh, opts.maxBytes);
       } catch (err) {
         await this.btrfs(['btrfs', 'subvolume', 'delete', fresh]).catch(() => undefined);
         throw err;
@@ -145,7 +146,7 @@ export class DiskControl {
       await rename(dataDir, old);
       await rename(fresh, dataDir);
       await rm(old, { recursive: true, force: true });
-      return { kind: 'btrfs' };
+      return { kind: 'btrfs', ...opts };
     }
     // sparse: an ext4 image as large as the filesystem that holds it (it takes only what is written).
     await mkdir(this.disksDir, { recursive: true });
@@ -252,8 +253,19 @@ export class DiskControl {
   }
 
   /** Raises a sparse disk's maximum, while the tub runs (ext4 grows online). */
+  private async quota(dir: string, bytes: number) {
+    if (!Number.isSafeInteger(bytes) || bytes <= 0) throw new TubError(400, 'invalid disk size');
+    await this.btrfs(['btrfs', 'quota', 'enable', dir]);
+    await this.btrfs(['btrfs', 'quota', 'rescan', '-W', dir]);
+    await this.btrfs(['btrfs', 'qgroup', 'limit', String(bytes), dir]);
+  }
+
   async grow(d: TubDisk, dataDir: string, maxBytes: number): Promise<TubDisk> {
-    if (d.kind !== 'sparse' || !d.image) throw new TubError(409, d.kind === 'btrfs' ? 'a btrfs disk has no size to raise: it grows with the filesystem' : 'this tub has no disk of its own');
+    if (d.kind === 'btrfs') {
+      await this.quota(dataDir, maxBytes);
+      return { ...d, maxBytes };
+    }
+    if (d.kind !== 'sparse' || !d.image) throw new TubError(409, 'this tub has no disk of its own');
     if (maxBytes <= (d.maxBytes ?? 0)) throw new TubError(400, `the maximum only goes up: it is ${d.maxBytes} bytes now`);
     const dev = (await this.host(['findmnt', '-no', 'SOURCE', dataDir])).trim();
     if (!dev.startsWith('/dev/loop')) throw new TubError(409, 'the disk is not mounted: start the tub, then raise it');
@@ -274,7 +286,7 @@ export class DiskControl {
   /** What the disk holds and takes. */
   async status(d: TubDisk | undefined, dataDir: string, folderBytes: (dir: string) => Promise<number | null>): Promise<DiskStatus> {
     if (!d) return { kind: 'folder', usedBytes: await folderBytes(dataDir) };
-    if (d.kind === 'btrfs') return { kind: 'btrfs', usedBytes: await folderBytes(dataDir) };
+    if (d.kind === 'btrfs') return { kind: 'btrfs', ...(d.maxBytes ? { maxBytes: d.maxBytes } : {}), usedBytes: await folderBytes(dataDir) };
     const mounted = await mountedHere(dataDir);
     const fs = mounted ? await statfs(dataDir).catch(() => undefined) : undefined;
     const img = d.image ? await stat(d.image).catch(() => undefined) : undefined;
@@ -302,9 +314,17 @@ export class DiskControl {
   }
 
   /** Puts a snapshot back as data/: the old subvolume goes and a writable snapshot of the saved one takes its place, at once. */
-  async restoreSnapshot(src: string, dataDir: string): Promise<void> {
-    if (existsSync(dataDir)) await this.btrfs(['btrfs', 'subvolume', 'delete', dataDir]);
-    await this.btrfs(['btrfs', 'subvolume', 'snapshot', src, dataDir]);
+  async restoreSnapshot(src: string, dataDir: string, maxBytes?: number): Promise<void> {
+    const fresh = dataDir + '.restore-' + Date.now();
+    await this.btrfs(['btrfs', 'subvolume', 'snapshot', src, fresh]);
+    try {
+      if (maxBytes) await this.quota(fresh, maxBytes);
+      if (existsSync(dataDir)) await this.btrfs(['btrfs', 'subvolume', 'delete', dataDir]);
+      await rename(fresh, dataDir);
+    } catch (err) {
+      if (existsSync(dataDir)) await this.deleteSnapshot(fresh);
+      throw err;
+    }
   }
 
   async deleteSnapshot(src: string): Promise<void> {

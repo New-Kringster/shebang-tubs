@@ -7,6 +7,7 @@ import path from 'node:path';
 import { parse, parseDocument } from 'yaml';
 import { extractTubZip, RUN_GUIDE, tempDir, writeTubZip } from './archive.ts';
 import { TubCompose, type ServiceStatus } from './compose.ts';
+import { databaseTransfer } from './database.ts';
 import { dockerExec, dockerRun, SHELL, type ExecOptions, type ExecResult, type ExecSession } from './terminal.ts';
 import { CgroupControl, parseLimits, parseSize, sliceName, type Limits as TubLimits, type SliceUsage } from './limits.ts';
 import { DiskControl, type DiskStatus, type MachineDisks, type TubDisk } from './disks.ts';
@@ -801,7 +802,8 @@ export class TubStore {
     }
     const volumes = (await this.volumeNames(dir)).map((v) => ({ name: v, device: path.join(this.tubDir(name), 'data', 'volumes', v) }));
     if (dir === this.tubDir(name)) await this.volumeDirs(name, dir);
-    const cgroup = rec.limits && rec.limits.mode !== 'off' && (await this.cfg.cgroups?.supported())?.ok ? { slice: sliceName(PROJECT_PREFIX, name), services: await serviceNames(dir) } : undefined;
+    const cgroup = rec.limits?.mode === 'container' ? { limits: rec.limits, services: await serviceNames(dir) }
+      : rec.limits && rec.limits.mode !== 'off' && (await this.cfg.cgroups?.supported())?.ok ? { slice: sliceName(PROJECT_PREFIX, name), services: await serviceNames(dir) } : undefined;
     const subnets = await this.tubSubnets(name, dir, rec);
     await writeFile(this.overrideFile(name), buildOverride(name, this.hostPorts(meta, rec), await buildServicesOf(dir), edge, { services: readers, mount: DEPLOYMENT_MOUNT, hash: placeHash(d) }, mesh, volumes, cgroup, subnets));
   }
@@ -1393,6 +1395,12 @@ export class TubStore {
     return shell ? { ok: true } : { ok: false, reason: `There is no shell (/bin/sh) in ${service}'s image, so it can't open a terminal. Its output is in the boot log and Logs.` };
   }
 
+  database(name: string, service: string, engine: Parameters<typeof databaseTransfer>[1], file: string, restore: boolean) {
+    return this.busy(name, restore ? 'restoring database' : 'exporting database', async () => {
+      await databaseTransfer(await this.terminalContainer(name, service), engine, file, restore);
+    });
+  }
+
   /** The container a terminal opens in: the service's, which must be running. */
   private async terminalContainer(name: string, service: string): Promise<string> {
     const state = await this.known(name);
@@ -1487,12 +1495,25 @@ export class TubStore {
       const limits = parseLimits(input, os.availableParallelism());
       const control = this.cfg.cgroups;
       const support = (await control?.supported()) ?? { ok: false, reason: 'this tubd was started without limits' };
-      if (!support.ok && limits.mode !== 'off') throw new TubError(409, support.reason ?? 'limits are not available on this host');
+      if (!support.ok && limits.mode !== 'off' && limits.mode !== 'container') throw new TubError(409, support.reason ?? 'limits are not available on this host');
       const slice = sliceName(PROJECT_PREFIX, name);
       const dir = this.tubDir(name);
       const meta = await readMeta(dir);
       let restarted = false;
-      if (limits.mode === 'off') {
+      if (limits.mode === 'container' || rec.limits?.mode === 'container') {
+        const compose = this.compose(name, dir, rec);
+        const services = await compose.ps();
+        if (services.some((s) => s.state === 'paused')) throw new TubError(409, 'unpause before changing container limits');
+        if (limits.mode === 'off') delete rec.limits;
+        else rec.limits = limits;
+        if (limits.mode === 'fair' || limits.mode === 'capped') await control!.apply(slice, limits);
+        await this.writeOverride(name, dir, meta, rec);
+        if (services.some((s) => s.state === 'running')) {
+          await this.compose(name, dir, rec).up();
+          restarted = true;
+        }
+        if (support.ok && limits.mode === 'container') await control!.revert(slice);
+      } else if (limits.mode === 'off') {
         delete rec.limits;
         if (support.ok) {
           await control!.apply(slice, limits);
@@ -1525,7 +1546,7 @@ export class TubStore {
 
   /** Sets a tub's limits on the host again (after a start, a deploy, a reboot). */
   private async reapplyLimits(name: string, rec: TubRecord): Promise<void> {
-    if (!rec.limits || rec.limits.mode === 'off' || !this.cfg.cgroups || !(await this.cfg.cgroups.supported()).ok) return;
+    if (!rec.limits || rec.limits.mode === 'off' || rec.limits.mode === 'container' || !this.cfg.cgroups || !(await this.cfg.cgroups.supported()).ok) return;
     await this.cfg.cgroups.apply(sliceName(PROJECT_PREFIX, name), rec.limits);
   }
 
@@ -1547,7 +1568,7 @@ export class TubStore {
   private snapshotDisk(rec: TubRecord): { disk?: { snapshot: (d: string, dest: string) => Promise<void>; restore: (src: string, d: string) => Promise<void> } } {
     const disks = this.cfg.disks;
     if (!disks || !disks.instant(rec.disk)) return {};
-    return { disk: { snapshot: (d, dest) => disks.snapshot(d, dest), restore: (src, d) => disks.restoreSnapshot(src, d) } };
+    return { disk: { snapshot: (d, dest) => disks.snapshot(d, dest), restore: (src, d) => disks.restoreSnapshot(src, d, rec.disk?.maxBytes) } };
   }
 
   /** The machine's disks: whether new tubs get one, of what kind, or why not. */
@@ -2719,7 +2740,7 @@ export class TubStore {
   }
 
   /** The tub's own limits (null for a key goes back to the instance's). Prunes at once. */
-  setSnapshotLimits(name: string, l: { maxCount?: number | null; maxBytes?: number | null; everyHours?: number | null }): Promise<Limits & { own: (keyof Limits)[] }> {
+  setSnapshotLimits(name: string, l: { maxAgeDays?: number | null; maxCount?: number | null; maxBytes?: number | null; everyHours?: number | null }): Promise<Limits & { own: (keyof Limits)[] }> {
     return this.busy(name, 'updating', async () => {
       await this.known(name);
       const limits = await this.snapshots.setLimits(name, l);
@@ -2747,6 +2768,9 @@ export class TubStore {
     const state = await this.state.read();
     for (const name of Object.keys(state.tubs)) {
       if (this.activity.has(name) || !Snapshots.hasData(this.tubDir(name))) continue;
+      if (this.snapshots.limits(name).maxAgeDays) {
+        await this.busy(name, 'pruning snapshots', () => this.snapshots.prune(name, now)).catch((e: Error) => console.error(e.message));
+      }
       if (!(await this.snapshots.due(name, now))) continue;
       try {
         const began = Date.now();

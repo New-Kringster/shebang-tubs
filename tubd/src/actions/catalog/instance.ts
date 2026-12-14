@@ -32,7 +32,7 @@ function ownHub(d: { meshHead?: Pick<MeshHead, 'hub'> }) {
 }
 
 const limitsInput = {
-  maxCount: s.opt(s.int('keep at most this many', { min: 1 })),
+  maxAgeDays: s.opt(s.int('expire after days, 0 disables expiry', { min: 0 })), maxCount: s.opt(s.int('keep at most this many', { min: 1 })),
   maxBytes: s.opt(s.num('keep at most this many bytes', { min: 0 })),
   everyHours: s.opt(s.num('take one every so many hours; 0 never', { min: 0 })),
 };
@@ -661,7 +661,7 @@ export const instanceActions: Action[] = [
     id: 'snapshots.defaults.set', method: 'PUT', path: '/v1/snapshots/defaults', group: 'settings',
     title: 'Change snapshot defaults', done: 'Changed how many snapshots tubs keep', doc: 'The limits every tub keeps unless it sets its own.',
     input: limitsInput,
-    run: (i, _c, d) => d.store.setSnapshotDefaults({ maxCount: i.maxCount, maxBytes: i.maxBytes, everyHours: i.everyHours }),
+    run: (i, _c, d) => d.store.setSnapshotDefaults({ maxAgeDays: i.maxAgeDays, maxCount: i.maxCount, maxBytes: i.maxBytes, everyHours: i.everyHours }),
   }),
   action({
     id: 'analytics.get', method: 'GET', path: '/v1/analytics', group: 'read',

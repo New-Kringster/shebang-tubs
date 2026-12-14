@@ -95,6 +95,17 @@ describe('snapshots', () => {
     assert.deepEqual(await readdir(path.join(dir, 'data')), ['notes.db'], 'excluded live state is not in the snapshot');
   });
 
+  it('expires by age even when the newest is old', async () => {
+    const dir = await tub('age');
+    const snaps = new Snapshots(path.join(root, 'age-state'));
+    await snaps.init();
+    await snaps.setLimits('age', { maxAgeDays: 2 });
+    const first = await snaps.take('age', dir, { reason: 'deploy' });
+    await snaps.take('age', dir, { reason: 'deploy' });
+    assert.deepEqual(await snaps.prune('age', Date.now() + 3 * 86400000), [first.snapshot.id]);
+    assert.equal((await snaps.list('age')).length, 1);
+  });
+
   it('keeps at most maxCount, the newest first', async () => {
     const dir = await tub('s2');
     const snaps = new Snapshots(path.join(root, 'snap2'));

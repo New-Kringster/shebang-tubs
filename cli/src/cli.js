@@ -855,16 +855,16 @@ async function start(args, flags) {
  * @param {string[]} args @param {Flags} flags
  */
 async function limits(args, flags) {
-  const use = 'limits <tub> [off | fair [--priority low|normal|high] | capped [--cpus n] [--memory 512M] [--memory-high s] [--memory-low s] [--pids n]]';
+  const use = 'limits <tub> [off | fair [--priority low|normal|high] | capped|container [--cpus n] [--memory 512M] [--memory-high s] [--memory-low s] [--pids n]]';
   need(args, 1, use);
   const s = session(flags);
   const mode = args[1];
   if (mode === undefined) return show(await call(s, 'GET', `${tub(args[0])}/limits`));
-  if (mode !== 'off' && mode !== 'fair' && mode !== 'capped') throw usageError(`Usage: ${NPX} ${use}`);
+  if (mode !== 'off' && mode !== 'fair' && mode !== 'capped' && mode !== 'container') throw usageError(`Usage: ${NPX} ${use}`);
   const str = (/** @type {string} */ k) => (typeof flags[k] === 'string' ? /** @type {string} */ (flags[k]) : undefined);
   const caps = { cpus: str('cpus') === undefined ? undefined : Number(str('cpus')), memory: str('memory'), memoryHigh: str('memory-high'), memoryLow: str('memory-low'), pids: str('pids') === undefined ? undefined : Number(str('pids')) };
   if (mode === 'capped' && Object.values(caps).every((v) => v === undefined)) throw usageError('capped needs at least one of --cpus, --memory, --memory-high, --pids.');
-  const body = mode === 'fair' ? { mode, ...(str('priority') ? { priority: str('priority') } : {}) } : mode === 'capped' ? { mode, ...Object.fromEntries(Object.entries(caps).filter(([, v]) => v !== undefined)) } : { mode };
+  const body = mode === 'fair' ? { mode, ...(str('priority') ? { priority: str('priority') } : {}) } : mode === 'capped' || mode === 'container' ? { mode, ...Object.fromEntries(Object.entries(caps).filter(([, v]) => v !== undefined)) } : { mode };
   await show(await call(s, 'PUT', `${tub(args[0])}/limits`, { json: body }));
 }
 
@@ -1324,7 +1324,7 @@ const COMMANDS = {
   resume: { usage: 'resume <tub>', summary: 'Let a paused tub carry on where it was.', run: simple(needing(1, 'resume <tub>', (a) => ['POST', `${tub(a[0])}/power/resume`])) },
   stats: { usage: 'stats [tub]', summary: 'CPU, memory and disk: the machine and every tub (or one), and what Docker keeps on disk.', run: simple((a) => ['GET', a[0] ? `${tub(a[0])}/stats` : '/v1/stats']) },
   limits: {
-    usage: 'limits <tub> [off | fair [--priority p] | capped [--cpus n] [--memory s] [--memory-high s] [--memory-low s] [--pids n]]',
+    usage: 'limits <tub> [off | fair [--priority p] | capped|container [--cpus n] [--memory s] [--memory-high s] [--memory-low s] [--pids n]]',
     summary: "A tub's limits and usage, or set them while it runs. Off: none. Fair: a share of CPU and disk under contention, no caps. Capped: a fixed box.",
     run: limits,
   },
@@ -1347,6 +1347,28 @@ const COMMANDS = {
     run: simple(needing(1, 'history <tub>', (a, f) => ['GET', `${tub(a[0])}/history${query({ limit: /** @type {string} */ (f.limit) })}`])),
   },
   revert: { usage: 'revert <tub> <version>', summary: 'Put an earlier code version back (data stays; a snapshot is taken first).', run: simple(needing(2, 'revert <tub> <version>', (a) => ['POST', `${tub(a[0])}/revert`, { version: a[1] }])) },
+  database: {
+    usage: 'database <tub> <service> <postgres|mysql|mariadb|mongo> <export|restore> <file> [--confirm tub]',
+    summary: 'Save a native dump or restore trusted data over matching objects. Back up before restoring.',
+    async run(args, flags) {
+      need(args, 5, 'database <tub> <service> <engine> <export|restore> <file>');
+      const [name, service, engine, op, file] = args;
+      const url = tub(name) + '/database/' + encodeURIComponent(service) + '/' + encodeURIComponent(engine);
+      const s = session(flags);
+      if (op === 'restore' && flags.confirm === name) return show(await call(s, 'POST', url + '?confirm=' + encodeURIComponent(name), { body: readFileSync(file) }));
+      if (op !== 'export') throw usageError('Use export or restore --confirm ' + name);
+      const res = await call(s, 'GET', url);
+      const tmp = file + '.' + process.pid + '.part';
+      try {
+        await pipeline(Readable.fromWeb(/** @type {any} */ (res.body)), createWriteStream(tmp, { mode: 0o600, flags: 'wx' }));
+        renameSync(tmp, file);
+      } finally { rmSync(tmp, { force: true }); }
+    },
+  },
+  retention: { usage: 'retention <tub> <days|default>', summary: 'Expire older snapshots after whole days. Zero disables expiry. Always keeps the newest.', run: simple(needing(2, 'retention <tub> <days|default>', (a) => {
+    if (a[1] !== 'default' && !/^\d+$/.test(a[1])) throw usageError('Expected whole days or default');
+    return ['PUT', tub(a[0]) + '/snapshots/limits', { maxAgeDays: a[1] === 'default' ? null : Number(a[1]) }];
+  })) },
   snapshots: { usage: 'snapshots <tub>', summary: "The tub's data snapshots.", run: simple(needing(1, 'snapshots <tub>', (a) => ['GET', `${tub(a[0])}/snapshots`])) },
   snapshot: {
     usage: 'snapshot <tub> [--note text]',
