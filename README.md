@@ -454,6 +454,10 @@ cgroup v2 (most Linux hosts); elsewhere tubs stay Off and the page says why.
 
 ## Arranging tubs
 
+The [Tubs design system](DESIGN.md) covers dashboard layout, typography,
+controls and Tubbie’s states. It includes instructions for generating the
+interactive guide from the dashboard and its screenshots.
+
 Overview opens in **Standard** the first time. The Stress-o-meter sits
 beside CPU load, memory and disk. Select a resource to expand it. The history
 icon opens two hours of CPU and memory readings. Select a tub by its picture

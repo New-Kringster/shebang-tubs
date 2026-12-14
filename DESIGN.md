@@ -1,0 +1,119 @@
+---
+name: Tubs
+description: A graphite dashboard for checking machine pressure and the health of individual tubs.
+colors:
+  ground: "#1b1c1e"
+  surface: "#303133"
+  raised: "#414345"
+  well: "#202123"
+  ink: "#f6f6f2"
+  ink-secondary: "#d2d3d4"
+  ink-muted: "#b5b7bb"
+  action: "#f2f2ef"
+  slider-fill: "#a1e2cf"
+typography:
+  title:
+    fontFamily: "Archivo, system-ui, sans-serif"
+    fontSize: "28px"
+    fontWeight: 750
+    lineHeight: 1.15
+  body:
+    fontFamily: "Archivo, system-ui, sans-serif"
+    fontSize: "15px"
+    fontWeight: 400
+    lineHeight: 1.55
+rounded:
+  sm: "10px"
+  md: "15px"
+  lg: "24px"
+  pill: "999px"
+spacing:
+  tight: "4px"
+  related: "8px"
+  group: "16px"
+  section: "24px"
+components:
+  button-primary:
+    backgroundColor: "{colors.action}"
+    textColor: "{colors.well}"
+    rounded: "{rounded.pill}"
+---
+# Tubs design system
+
+## Overview
+
+An owner should see whether the machine has room to spare, which tub needs attention and what to open next. Give the most urgent issue the first position. Keep healthy services quiet.
+
+**Visual examples.** From `tubd/`, run `npm run shots` and then `npm run design-system`. Open `tubd/.shots/design-system.html` in a browser. Its four sections cover the live mascot, visual foundations, working controls and eight desktop and phone layouts. It uses sample data and never connects to a server. The build checks interactions and overflow at 320, 390 and 1440 pixels. Regenerate after changing the UI.
+
+![Desktop and phone examples of Tubbie, foundations, controls and layouts](docs/system/examples.webp)
+
+The [guide source](docs/system/guide.html) is a template. The [builder](tubd/test/ui/design-system.ts) embeds the actual dashboard styles, icon paths, mascot, pressure function and controls. The shipped code takes precedence if a value here drifts.
+
+## Colors
+
+Use the dashboard overrides in [tide.css](tubd/web/tide.css) for the frame, surfaces and text. Use [style.css](tubd/web/style.css) for semantic tones. Apply `data-tone` to the owning element and read `var(--tone)` inside it.
+
+| Role | CSS token | Example |
+| --- | --- | --- |
+| Frame and cutouts | `--ground` | Space between panels |
+| Surface, raised, inset | `--surface`, `--raised`, `--well` | Panel, selected segment, field |
+| Main, supporting, muted | `--ink`, `--ink-2`, `--ink-3` | Value, explanation, time |
+| Healthy, warning, critical | `--ok`, `--warn`, `--bad` | Tick, slowdown, failing service |
+| Paused and inactive | `--paused`, `--off` | Paused tub, missing reading |
+
+Pair a colored indicator with a label, icon or accessible description. Reserve red in controls for destructive actions and errors. Mint on a slider shows the selected range.
+
+## Typography
+
+Use Archivo with a system fallback. The meter uses a variable 83–130 px score on wide screens and 66–86 px in the narrow layout, with a raised percent sign at 46% of its size. Use proportional figures there and tabular figures for changing rows and settings. Page titles use 28 px, section headings 17 px, body text 15 px and supporting text 13 px. Keep editable fields at 16 px on phones. Use monospace for paths, commands and code.
+
+## Layout
+
+- **Standard** puts the Stress-o-meter beside one resource stack. Above 1130 px of available overview space, a side column holds service health, web addresses and mesh. Narrow layouts move supporting panels below.
+- **Advanced** keeps the meter in place. It adds the top consumers of the selected resource and account allowances. Both overviews have a fixed layout. Custom widgets belong to individual tubs.
+- **Tub detail** groups the profile image, name, actions and warnings in the header. Put service failures and out-of-memory events above startup and throttling warnings. Compare related traffic series on the same scale. Show usage against its own limit, with a quantity for uncapped resources.
+- **Phone** moves primary navigation to the bottom at 760 px and below. Below 680 px of dashboard space, stack the overview. Use the container width for a component that can also appear in a dialog.
+
+## Elevation & Depth
+
+Use the rim around the workspace and a quiet inset highlight on panels. Put fields and tracks in dark wells. Give menus and dialogs a solid surface and a shadow to separate them from the page. Reserve backdrop blur for an open dialog.
+
+## Shapes
+
+Keep related elements 4–8 px apart. Use 12–16 px between groups and 24–32 px for larger breaks. The workspace gutter scales from 10 to 16 px and panel corners from 18 to 30 px. For a curved cutout, share the adjacent corner’s center and add the gutter to its radius. [drawSea](tubd/web/tide.js) measures the panel and clips the water and artwork together on resize.
+
+## Components
+
+### Identity and pressure
+
+Keep the sailor hat attached to the final letter of the Tubs wordmark. Use the existing SVG and its uniform dot matrix for Tubbie. Keep the rest of the interface solid. Respect reduced motion and preserve all state changes when motion is disabled.
+
+[pressure](tubd/web/pressure.js) uses the largest available fraction of five-minute CPU load per core, memory in use and disk in use. It measures pressure. It cannot predict a failure.
+
+| Reading | Status | Illustration |
+| --- | --- | --- |
+| Below 25% | Barely awake | Low water |
+| 25% to below 60% | Comfortable | Calm, hat on |
+| 60% to below 85% | Sweating | Droplet on Tubbie |
+| 85% to below 100% | Critical | Submerged with snout up, mouth open and hat adrift |
+| 100% or higher | At capacity | Keep the critical pose and the actual figure |
+| No valid readings | Unavailable | Dim the illustration and show a dash |
+
+### Actions and navigation
+
+Use `icon(name, size)` on the 24-unit grid. Give icon buttons accessible names and visible keyboard focus. Keep short names below tub portraits. Mark the current destination with a light fill. Give each form one primary action, with quieter secondary controls.
+
+### Numeric settings
+
+Reuse `sliderField` and `sliderStops` in [app.js](tubd/web/app.js). The exact field owns the submitted value. Give common small values finer steps and describe the actual value with units for assistive technology. Typed values can sit between steps. At 585 px and below, put the track on its own row.
+
+Use a segmented choice for Off, Fair and Capped. Only Capped needs numeric limits. Keep port numbers and identifiers as exact fields. Show the unsaved state on change. Require Save or Raise before applying. A disk can only grow.
+
+## Do's and Don'ts
+
+- Keep the status word and score readable at every water level.
+- Show failures in context and link to the relevant action.
+- Preserve a typed value when another setting changes. Flag conflicts before saving.
+- Avoid repeating the same CPU or memory reading across multiple panels.
+- Never turn a missing sample into zero usage.

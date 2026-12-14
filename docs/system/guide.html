@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'">
+<title>Tubs design system</title>
+<style>
+/* dashboard CSS */
+/* guide CSS */
+</style>
+</head>
+<body>
+<div id="book">
+  <header class="mast">
+    <div class="tide"><div class="wordmark"><span class="logo">tub<i>s</i></span><span>Design system</span></div></div>
+    <nav aria-label="Design system">
+      <a href="#identity">Identity</a><a href="#foundations">Foundations</a><a href="#controls">Controls</a><a href="#layouts">Layouts</a>
+    </nav>
+  </header>
+  <div role="main">
+    <section id="identity">
+      <div class="spread">
+        <div class="tide specimen">
+          <div class="deck">
+            <div class="center">
+              <!-- artwork -->
+              <div class="tubs" hidden></div>
+            </div>
+          </div>
+        </div>
+        <div class="states">
+          <h2>Tubbie at work</h2>
+          <p>Pick a reading to see how the water, expression and status change together.</p>
+          <div id="presets"></div>
+        </div>
+      </div>
+      <div class="rule-row">
+        <div><h2>One reading, three signals</h2><p>The highest of CPU load per core, memory use and disk use sets the level. Keep the number and status visible even when Tubbie goes under.</p></div>
+        <div><h2>Where the dots belong</h2><p>Use evenly spaced dots for Tubbie and the sea. Keep the sailor hat on the wordmark, and use solid type and line icons everywhere else.</p></div>
+      </div>
+    </section>
+    <section id="foundations" hidden>
+      <div class="opening"><h1>Foundations</h1><p>Select a swatch for its CSS value. Use the same surface and type scale across every tub.</p></div>
+      <div class="foundation">
+        <div>
+          <h2>Surfaces and ink</h2><div class="swatches" id="neutrals"></div>
+          <h2>State colors</h2><div class="swatches" id="tones"></div>
+          <output id="css-value" aria-live="polite"></output>
+          <h2>Iconography</h2><p>Draw on a 24-unit grid with a 2-unit stroke. Label standalone actions for screen readers.</p>
+          <div id="icons"></div>
+        </div>
+        <div>
+          <h2>Archivo</h2>
+          <div class="type-line"><b class="display-size">72<small>%</small></b><code>Score · 550</code></div>
+          <div class="type-line"><b class="page-size">Overview</b><code>28 / 750</code></div>
+          <div class="type-line"><h2>Resource usage</h2><code>17 / 700</code></div>
+          <div class="type-line"><span>Running smoothly</span><code>15 / 400</code></div>
+          <div class="type-line"><span class="small">Updated just now</span><code>13 / 400</code></div>
+          <h2>Corner radius</h2><div id="radii"></div>
+          <h2>Spacing</h2><div id="spacing"></div>
+        </div>
+      </div>
+    </section>
+    <section id="controls" hidden>
+      <div class="opening"><h1>Controls</h1><p>Use a slider for a range, a switch for a yes or no, and a segmented control for a short list of choices.</p></div>
+      <div class="control-grid">
+        <div class="control-panel">
+          <div class="book-line"><h2>Resource limits</h2><button class="btn btn-small btn-quiet" id="reset">Reset</button></div>
+          <div class="seg" role="group" aria-label="Limits" id="mode"></div>
+          <div id="fields"></div>
+          <p id="advice"></p>
+          <div class="book-line"><output id="feedback" role="status">Sample values</output><button id="save" class="btn btn-small" disabled>Save</button></div>
+        </div>
+        <div class="notes">
+          <h2>Direct adjustment</h2>
+          <p>Drag for common sizes. Type in the adjacent field for an exact value. Use the arrow keys for one step, Home to clear a cap and End for the last step.</p>
+          <h2>Action hierarchy</h2>
+          <div class="examples"><button class="btn btn-primary">Save</button><button class="btn">Cancel</button><button class="btn btn-danger">Delete</button></div>
+          <p id="action-copy" aria-live="polite">Select an example to see when to use each action. These buttons only change this description.</p>
+          <div class="book-line"><label for="advanced">Advanced details</label><input type="checkbox" class="switch" id="advanced" role="switch"></div>
+          <p id="advanced-copy" hidden>Show the top consumers of the selected resource. Keep the overview fixed so readings stay in familiar places.</p>
+        </div>
+      </div>
+    </section>
+    <section id="layouts" hidden>
+      <div class="opening"><h1>Layouts</h1><p id="layout-copy"></p></div>
+      <div class="book-line pickers">
+        <div class="picker" aria-label="Example" role="group">
+          <button data-screen="overview">Standard</button><button data-screen="overview-advanced">Advanced</button><button data-screen="tub">Tub</button><button data-screen="tub-limits">Limits</button>
+        </div>
+        <div class="picker" aria-label="Device" role="group"><button data-device="desktop">Desktop</button><button data-device="mobile">Phone</button></div>
+      </div>
+      <figure><img id="sample" alt=""><figcaption>Dashboard examples use sample data.</figcaption></figure>
+    </section>
+  </div>
+  <footer><span>Tubs design system</span><details><summary>Archivo font license</summary><pre><!-- font license --></pre></details></footer>
+</div>
+<dialog aria-labelledby="formula"><h2 id="formula">Reading the meter</h2><p>Divide the five-minute CPU load by the core count. Compare it with the fractions of memory and disk in use. The highest reading wins.</p><p>CPU load can exceed 100%. If all three readings are missing, show a dash. The score measures pressure and can’t predict when a server will fail.</p><button class="btn btn-primary">Got it</button></dialog>
+<script>
+/* helpers */
+/* examples */
+/* guide JS */
+</script>
+</body>
+</html>
