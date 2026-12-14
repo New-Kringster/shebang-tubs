@@ -1,8 +1,8 @@
-# Dashboard integration for tubd 0.59
+# Dashboard integration for tubd 0.62
 
 See [the generated action catalogue](api.md) for field types and access groups.
 All paths below use the existing authenticated API. A tub path starts with
-`/v1/tubs/:name`. The examples use CLI 0.48.
+`/v1/tubs/:name`. The examples use CLI 0.51.
 
 ## Public addresses
 
@@ -118,3 +118,43 @@ never imply membership. Show meshWanted from tub info for the requested
 state and GET /v1/tubs/:name/mesh for the actual state. Set with PUT
 {"on":true} or {"on":false}, or use tubs mesh NAME on or off. Existing
 members are preserved because old records do not say why they joined.
+
+## One controller and multiple workers (0.62)
+
+Each server runs tubd with its own state directory and instance UUID. Keep
+the dashboard on the controller. The worker only needs a reachable tubd API
+over the host mesh. Bind the worker to its host mesh address with TUBD_BIND,
+or use an HTTPS origin. Use the address reachable from the controller's tubd
+container. Plain HTTP accepts literal addresses in 100.64.0.0/10 only. Use
+that option only when traffic actually traverses the encrypted mesh.
+Pairing never changes an app's network.
+
+1. On a standalone worker, POST `/v1/fleet/pair`. Show code and expiresAt
+   once. A new request replaces any outstanding code. The code expires after
+   ten minutes and does not survive a worker restart.
+2. On the controller, POST `/v1/fleet/workers` with url and code. A successful
+   pairing gives the controller deployment authority. The worker accepts one
+   controller. The controller stores the resulting per-worker credentials
+   in private fleet.json. Neither credentials nor codes belong in UI storage.
+3. GET `/v1/fleet` returns id, role, optional controller ID and workers.
+   Each worker has id, url and online. Online workers include name, version
+   and tubs. Offline workers have an error. Keep them visible. Combine with
+   the controller's local `GET /v1/tubs`, keyed by instance ID and tub name.
+4. POST `/v1/fleet/workers/:id/tubs/:name` with operation. The response wraps
+   the worker reply in result. Supported operations are get, stats, logs,
+   start, stop, pause, resume, redeploy, snapshot, scan, mesh, mesh-on and
+   mesh-off. Only mesh-on requests a sidecar. The worker's own mesh switch
+   must permit it. PUT the raw zip or plain Compose file to the same URL to
+   deploy to that worker. Check status after a timeout before retrying.
+5. DELETE `/v1/fleet/workers/:id?confirm=:id` detaches without stopping apps.
+   A worker can independently revoke access with DELETE `/v1/fleet/controller`.
+   If the worker cannot be reached, append &forget=1 on the controller and
+   revoke locally on the worker before reconnecting it.
+
+All fleet actions require the owner group. In the CLI, use an agent with
+full access and the correct instance selected. Run `tubs fleet pair` on the
+worker. On the controller use `tubs fleet add http://100.80.4.2:7070
+--password-env PAIR_CODE`, then `tubs fleet` and
+`tubs fleet WORKER_ID notes deploy notes.zip`. For a scoped instance use
+the owner's dashboard session. The controller sends operations directly
+to a selected worker. There is no automatic migration or failover.
