@@ -370,6 +370,7 @@ export function fakeShebangServices() {
     /** The account's access: public until an access code (accessCode) lets it in. */
     access: 'beta',
     accessCode: 'GOOD-CODE-123',
+    profile: { avatar_sub: 'owner-sub', avatar_url: 'https://avatars.githubusercontent.com/u/2' } as { avatar_sub?: string; avatar_url?: string | null },
     seq: 0,
   };
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
@@ -403,7 +404,7 @@ export function fakeShebangServices() {
     }
     const key = String((init?.headers as Record<string, string> | undefined)?.authorization ?? '').replace('Bearer ', '');
     if (!s.keys.has(key)) return json(401, { error: 'unknown or revoked account key' });
-    if (url.pathname === '/v1/account' && method === 'GET') return json(200, { avatar_url: url.searchParams.has('profile') ? 'https://avatars.githubusercontent.com/u/2' : undefined, email: 'owner@example.com', tier: s.tier, access: s.access, limits: {} });
+    if (url.pathname === '/v1/account' && method === 'GET') return json(200, { ...(url.searchParams.has('profile') ? s.profile : {}), email: 'owner@example.com', tier: s.tier, access: s.access, limits: {} });
     if (url.pathname === '/v1/account/access-code' && method === 'POST') {
       const norm = (c: string) => c.toUpperCase().replace(/[^A-Z0-9]/g, '');
       if (norm(String(body.code)) !== norm(s.accessCode)) return json(400, { error: 'that access code is not valid, or has been used up', reason: 'code' });

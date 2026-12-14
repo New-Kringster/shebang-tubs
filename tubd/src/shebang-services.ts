@@ -287,6 +287,7 @@ export class ShebangServices {
   private readonly instanceId: () => string;
   private readonly clientName: string;
   private saved?: Saved;
+  private portrait?: { sub: string; until: number; result: Promise<string | null | undefined> };
   private pending = new Map<string, { verifier: string; origin: string; back?: string; browser: string; at: number }>();
 
   constructor(stateDir: string, opts: { url?: string; fetch?: Fetch; instanceId?: () => string; clientName?: string } = {}) {
@@ -319,6 +320,27 @@ export class ShebangServices {
   /** The app name a tub gets: unique across the owner's instances. */
   appName(tub: string): string {
     return `${tub}@${this.instanceId()}`;
+  }
+
+  /** A dashboard session can outlive its sign-in photo. A separate Services
+   * connection is usable only when it proves it belongs to the same subject.
+   * null means removed, undefined means keep the sign-in snapshot. */
+  async ownerAvatar(sub: string): Promise<string | null | undefined> {
+    const key = this.saved?.key;
+    if (!key) return;
+    if (this.portrait?.sub !== sub || this.portrait.until <= Date.now()) {
+      const result = this.fetch(this.url + '/v1/account?profile=1', {
+        headers: { authorization: 'Bearer ' + key }, redirect: 'error', signal: AbortSignal.timeout(1500),
+      }).then(async res => {
+        if (!res.ok) return;
+        const profile = await res.json();
+        const url = profile.avatar_url;
+        if (profile.avatar_sub === sub && (url === null || typeof url === 'string')) return url;
+      }).catch(() => undefined);
+      this.portrait = { sub, until: Date.now() + 60_000, result };
+    }
+    const url = await this.portrait.result;
+    return this.saved?.key === key ? url : undefined;
   }
 
   async status(profile = false): Promise<ServicesStatus> {
@@ -392,6 +414,7 @@ export class ShebangServices {
   async disconnect(): Promise<void> {
     if (!this.saved) return;
     await this.call('DELETE', '/v1/account/key').catch(() => undefined);
+    this.portrait = undefined;
     this.saved = undefined;
     await rm(this.file, { force: true });
   }
@@ -546,6 +569,7 @@ export class ShebangServices {
     const tmp = `${this.file}.tmp`;
     await writeFile(tmp, JSON.stringify(s, null, 2) + '\n', { mode: 0o600 });
     await rename(tmp, this.file);
+    if (this.saved?.key !== s.key) this.portrait = undefined;
     this.saved = s;
   }
 

@@ -113,7 +113,7 @@ export interface HandlerDeps {
   /** Sign in with shebang for the owner; without it, only a password. */
   shebang?: Pick<OwnerShebang, 'start' | 'finish'> & Partial<Pick<OwnerShebang, 'embedOrigin' | 'accountClient'>>;
   /** Shebang services (MQTT, TURN) for tubs; without it tubs can't ask for them. */
-  services?: Pick<ShebangServices, 'status' | 'start' | 'finish' | 'disconnect' | 'redeem'>;
+  services?: Pick<ShebangServices, 'status' | 'ownerAvatar' | 'start' | 'finish' | 'disconnect' | 'redeem'>;
   /** The public icon library tubs pick their icon from. */
   icons?: IconLibrary;
   /** The owner's GitHub account, for tubs that follow a repository. */

@@ -45,15 +45,20 @@ export const instanceActions: Action[] = [
     id: 'session.get', method: 'GET', path: '/v1/session', group: 'read',
     title: 'Who am I', doc: 'Who is calling: the owner, or a key ({kind: key, agent?: {id, name, grant?}}), with the instance\'s access mode.',
     input: {},
-    run: async (_i, c, d) =>
-      c.caller.kind === 'owner'
-        ? { kind: 'owner', username: d.auth.username, methods: d.auth.methods, shebangEmail: d.auth.shebangEmail,
-            shebangAvatar: d.auth.shebangAvatar,
-            ...(d.auth.signedInWithShebang(c.caller.session) ? {
-              shebangAccount: { sub: d.auth.shebangSub, clientId: await d.shebang?.accountClient?.(c.origin ?? '').catch(() => undefined) },
-            } : {}),
-            access: d.settings?.access ?? 'scoped' }
-        : { kind: 'key', ...(c.caller.agent ? { agent: { id: c.caller.agent.id, name: c.caller.agent.name, ...(c.caller.agent.grant ? { grant: c.caller.agent.grant } : {}), ...(c.caller.agent.asked ? { asked: c.caller.agent.asked } : {}) } } : {}), access: d.settings?.access ?? 'scoped' },
+    run: async (_i, c, d) => {
+      if (c.caller.kind !== 'owner') return { kind: 'key', ...(c.caller.agent ? { agent: { id: c.caller.agent.id, name: c.caller.agent.name, ...(c.caller.agent.grant ? { grant: c.caller.agent.grant } : {}), ...(c.caller.agent.asked ? { asked: c.caller.agent.asked } : {}) } } : {}), access: d.settings?.access ?? 'scoped' };
+      const sub = d.auth.signedInWithShebang(c.caller.session) ? d.auth.shebangSub : undefined;
+      const [clientId, photo] = await Promise.all([
+        sub ? d.shebang?.accountClient?.(c.origin ?? '').catch(() => undefined) : undefined,
+        sub && d.services && d.store.servicesConsent().agreed ? d.services.ownerAvatar(sub) : undefined,
+      ]);
+      return {
+        kind: 'owner', username: d.auth.username, methods: d.auth.methods, shebangEmail: d.auth.shebangEmail,
+        shebangAvatar: photo === undefined ? d.auth.shebangAvatar : photo ?? undefined,
+        ...(sub ? { shebangAccount: { sub, clientId } } : {}),
+        access: d.settings?.access ?? 'scoped',
+      };
+    },
   }),
   action({
     id: 'actions.list', method: 'GET', path: '/v1/actions', group: 'read',
