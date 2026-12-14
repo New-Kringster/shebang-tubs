@@ -4503,54 +4503,121 @@ function servicesOverview() {
   return el;
 }
 
-function webOverview() {
-  const body = h('div', {}, skelRows(2));
-  const el = h('section', { class: 'panel ov-web' }, h('div', { class: 'ov-head' }, h('h2', {}, icon('globe', 18), 'Web addresses'), h('a', { class: 'ov-more', href: '#/settings/public', 'aria-label': 'Open settings', 'data-tip': 'Settings' }, icon('gear', 17))), body);
-  api('GET', '/v1/tunnel')
-    .then((/** @type {Tunnel} */ t) => {
-      const list = t.tunnels ?? (t.domain ? [/** @type {TunnelOne} */ ({ domain: t.domain, via: t.via ?? 'token', tunnelName: t.tunnelName ?? '', status: t.status, connections: t.connections })] : []);
-      if (!t.enabled || !list.length) return swap(body, h('p', { class: 'muted small' }, 'Your tubs answer on your network only. ', h('a', { href: '#/settings/public' }, 'Connect a domain'), ' to give them web addresses.'));
-      swap(
-        body,
-        h(
-          'ul',
-          { class: 'ov-list' },
-          ...list.map((x) => {
-            const tone = x.status === 'healthy' ? 'ok' : x.status === 'idle' || x.status === 'inactive' ? 'off' : x.status ? 'warn' : 'off';
-            const word = x.status === 'healthy' ? 'Healthy' : x.status === 'idle' ? 'Ready' : x.status === 'degraded' ? 'Degraded' : x.status ? x.status[0].toUpperCase() + x.status.slice(1) : 'Unknown';
-            return h('li', {}, h('span', { class: 'state-dot', dataset: { tone } }), h('span', { class: 'ov-domain' }, x.domain), h('span', { class: 'muted small' }, x.via === 'relay' ? 'Shebang relay' : 'Cloudflare Tunnel'), h('span', { class: 'tile-state', dataset: { tone } }, word));
-          }),
-        ),
-        t.dashboardAddress?.host ? h('p', { class: 'muted small ov-foot' }, 'Dashboard at ', h('code', {}, t.dashboardAddress.host), t.dashboardAddress.public ? '' : ' (private)') : null,
-      );
-    })
-    .catch((err) => swap(body, errorBox(err)));
-  return el;
+/** One live destination per tub. An unrelated running worker cannot serve a stopped app.
+ * @param {Tub} tub */
+function appAddress(tub) {
+  const running = new Set(tub.services.filter(s => s.state === 'running').map(s => s.service));
+  if (!running.size || placeOf(tub) === 'hidden') return;
+  const ports = tub.publics ?? [];
+  const active = ports.filter(p => running.has(p.service));
+  const hosts = active.flatMap(p => p.addresses).filter(host => !tub.paused?.includes(host));
+  const primary = !ports.length || (tub.domain && hosts.includes(tub.domain));
+  const choices = [
+    primary && !tub.paused?.includes(tub.domain ?? '') ? tub.publicUrl : undefined,
+    ...hosts.map(host => 'https://' + host),
+    ...(tub.external ?? []).filter(e => running.has(e.service)).map(e => e.url),
+    ...active.map(p => p.url),
+    ports.length ? undefined : tub.url,
+  ];
+  return choices.find(url => url && /^https?:\/\//i.test(url));
+}
+
+function appsOverview() {
+  const body = h('div', { class: 'app-links' }, skelRows(2));
+  const count = h('span', { class: 'app-count' });
+  const el = h('section', { class: 'panel ov-apps' },
+    h('div', { class: 'ov-head' }, h('h2', {}, icon('grid'), 'Apps', count),
+      h('a', { class: 'ov-more', href: '#/tubs', 'aria-label': 'View all tubs' }, icon('chevron'))), body);
+  let last = '';
+  return {
+    el,
+    /** @param {Tub[] | null} tubs */
+    set(tubs) {
+      const apps = (tubs ?? []).flatMap(t => {
+        const url = appAddress(t);
+        return url ? [{ name: t.name, icon: t.icon, iconUrl: t.iconUrl, color: t.color, url }] : [];
+      }).sort((a, b) => a.name.localeCompare(b.name));
+      const key = JSON.stringify(tubs ? apps : null);
+      if (key === last) return;
+      last = key;
+      setText(count, tubs ? String(apps.length) : '');
+      body.replaceChildren(...apps.map(app =>
+        out(app.url, { title: app.url, 'aria-label': 'Open ' + app.name + ' in a new tab' },
+          tubMark(app), h('span', {}, h('strong', {}, app.name), h('small', {}, bare(app.url))), icon('external'))));
+      if (!apps.length) body.append(h('p', { class: 'muted small' }, tubs ? 'No running apps with a web link.' : 'Couldn’t check apps. Retrying…'));
+    },
+  };
+}
+
+/** Mesh membership, not measured peer connections.
+ * @typedef {{ name: string, hostname: string, addresses: string[], online: boolean, tub?: string }} MeshPeer
+ * @param {MeshPeer[]} nodes */
+function meshMap(nodes) {
+  const paths = svgEl('svg', { viewBox: '0 0 100 100', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
+  const map = h('div', { class: 'mesh-map', role: 'group', 'aria-label': 'Mesh members' }, paths,
+    h('span', { class: 'mesh-hub' }, icon('route')));
+  // Reserve the last position for a link to the complete list on large networks.
+  const slots = Math.min(8, nodes.length);
+  for (let i = 0; i < slots; i++) {
+    const node = i === slots - 1 && nodes.length > slots ? null : nodes[i];
+    const right = i % 2;
+    const rows = Math.ceil((slots - right) / 2);
+    const y = 50 + ((Math.floor(i / 2) + 0.5) / rows - 0.5) * 90;
+    const x = right ? 71 : 29;
+    const state = !node ? 'more' : node.online ? 'online' : 'offline';
+    const label = node ? node.tub || node.name || node.hostname : '+' + (nodes.length - i);
+    const info = node ? [node.name || node.hostname, state, ...(node.addresses ?? [])].join(' · ') : 'View all machines';
+    paths.append(svgEl('path', { d: `M50 50 C${right ? 64 : 36} 50 ${right ? 57 : 43} ${y} ${x} ${y}`,
+      class: state, 'vector-effect': 'non-scaling-stroke' }));
+    map.append(h('a', {
+      href: node?.tub ? '#/tub/' + encodeURIComponent(node.tub) : '#/settings/mesh',
+      class: 'mesh-peer ' + (right ? 'right-peer' : 'left-peer'), style: 'top:' + y + '%',
+      dataset: { state }, title: info, 'aria-label': info,
+    }, h('span', {}, label), h('i', {}, icon(!node ? 'grid' : node.tub ? 'box' : 'server'))));
+  }
+  return map;
 }
 
 /** The mesh at a glance: on or off, machines, and joining progress. */
 function meshOverview() {
-  const body = h('div', {}, skelRows(2));
-  const el = h('section', { class: 'panel ov-mesh' }, h('div', { class: 'ov-head' }, h('h2', {}, icon('route', 18), 'Mesh'), h('a', { class: 'ov-more', href: '#/settings/mesh', 'aria-label': 'Open settings', 'data-tip': 'Settings' }, icon('gear', 17))), body);
+  const body = h('div', { class: 'mesh-body' }, skelRows(2));
+  const count = h('span', { class: 'mesh-count' });
+  const el = h('section', { class: 'panel ov-mesh' }, h('div', { class: 'ov-head' }, h('h2', {}, icon('route'), 'Mesh', count),
+    h('a', { class: 'ov-more', href: '#/settings/mesh', 'aria-label': 'Mesh settings', 'data-tip': 'Settings' }, icon('gear', 17))), body);
+  let last = '';
   const draw = async () => {
-    /** @type {Instance} */
     /** @type {[Instance, MeshHeadView | null, ShebangServicesStatus | null]} */
     const [inst, hv, st] = await Promise.all([api('GET', '/v1/instance'), api('GET', '/v1/mesh/head').catch(() => null), api('GET', '/v1/services').catch(() => null)]);
     const mesh = inst.mesh;
     if ((hv?.choice.kind ?? 'shebang') === 'shebang' && !inServicesBeta(inst, st)) return swap(body, h('p', { class: 'muted small' }, 'A private network across your tubs and machines. ', MESH_PICK));
-    /** @type {{ limit: number, nodes: { online: boolean, tub?: string }[] } | null} */
+    /** @type {{ nodes: MeshPeer[] } | null} */
     const m = await api('GET', '/v1/mesh').catch(() => null);
     const sync = mesh?.sync;
-    swap(
-      body,
-      h('div', { class: 'ov-mesh-state' }, h('span', { class: 'state-dot', dataset: { tone: sync && Object.keys(sync.errors).length ? 'warn' : mesh?.on ? 'ok' : 'off' } }), h('b', {}, mesh?.on ? 'On for every tub' : 'Off'), m ? h('span', { class: 'muted small' }, `${m.nodes.filter((x) => x.online).length} of ${m.nodes.length} machines online`) : null),
-      sync?.running ? pending(`${mesh?.on ? 'Joining' : 'Leaving'}: ${sync.done} of ${sync.total}${sync.current ? ` · ${sync.current}` : ''}`) : null,
-      sync && Object.keys(sync.errors).length ? h('p', { class: 'small tone', dataset: { tone: 'warn' } }, `${Object.keys(sync.errors).length} tub${Object.keys(sync.errors).length === 1 ? '' : 's'} could not ${mesh?.on ? 'join' : 'leave'}: see Settings`) : null,
-      !mesh?.on ? h('p', { class: 'muted small' }, 'Switch it on in Settings and each tub gets its own machine on your private network.') : null,
-    );
-    if (sync?.running) setTimeout(() => el.isConnected && draw().catch(() => undefined), 1500);
+    const key = JSON.stringify([mesh, m?.nodes]);
+    if (key !== last) {
+      last = key;
+      setText(count, m?.nodes.length ? m.nodes.filter(n => n.online).length + ' of ' + m.nodes.length + ' online' : '');
+      swap(body,
+        m?.nodes.length ? meshMap(m.nodes) : h('p', { class: 'muted small' }, !mesh?.on ? 'Mesh is off.' : m ? 'No machines have joined yet.' : 'Machine status unavailable.'),
+        sync?.running ? pending(`${mesh?.on ? 'Joining' : 'Leaving'}: ${sync.done} of ${sync.total}${sync.current ? ` · ${sync.current}` : ''}`) : null,
+        sync && Object.keys(sync.errors).length ? h('a', { class: 'small tone', href: '#/settings/mesh', dataset: { tone: 'warn' } },
+          `${Object.keys(sync.errors).length} tub${Object.keys(sync.errors).length === 1 ? '' : 's'} could not ${mesh?.on ? 'join' : 'leave'}`) : null,
+      );
+    }
+    return sync?.running ? 1500 : 30_000;
   };
-  draw().catch((err) => swap(body, errorBox(err)));
+  const refresh = async () => {
+    let delay = 30_000;
+    try {
+      delay = (await draw()) ?? 0;
+    } catch (err) {
+      last = '';
+      setText(count, '');
+      swap(body, errorBox(err));
+    }
+    if (delay && el.isConnected) setTimeout(() => el.isConnected && refresh(), delay);
+  };
+  refresh();
   return el;
 }
 
@@ -4972,7 +5039,8 @@ async function showOverview(advanced) {
   for (const el of deck.querySelectorAll('[data-icon]')) el.prepend(icon(el.getAttribute('data-icon') ?? '', 18));
   find('.modes').replaceWith(overviewMode(advanced));
   const summary = h('section', { class: 'panel tide-summary' }, skelRows(2));
-  const sides = h('aside', { class: 'tide-side', 'aria-label': 'Server and network' }, summary, webOverview(), meshOverview());
+  const apps = appsOverview();
+  const sides = h('aside', { class: 'tide-side', 'aria-label': 'Server and network' }, summary, apps.el, meshOverview());
   const board = h('div', { class: 'tide-board' }, h('div', { class: 'tide' }, deck), sides);
   const roster = find('.profiles');
   const warning = h('div', { class: 'tide-alert', hidden: true });
@@ -5019,15 +5087,19 @@ async function showOverview(advanced) {
     ...(stats ? stressPanel(stats.machine) : [h('p', {}, 'Server readings unavailable.')])]);
   find('[data-open="Tubs"]').onclick = () => { location.hash = '#/tubs'; };
   find('[data-open="Activity"]').onclick = openReceipts;
-  const cards = ['CPU load', 'Memory', 'Disk'].map((label, i) => {
+  const cards = ['CPU load', 'Memory', 'Disk'].map((title, i) => {
     const percent = h('b', {}, '–');
     const detail = h('span', { class: 'detail' });
+    const graph = i === 2 ? null : sysGraph(i ? 'Memory' : 'CPU usage', i ? 'mem' : 'cpu', { auto: true });
+    const label = h('span', { class: 'reading-label' });
+    const peak = h('span', {});
+    const chartHead = h('span', { class: 'chart-head' }, i ? 'Memory usage' : 'CPU usage', peak);
     const card = h('button', { class: 'resource', type: 'button', onclick: () => {
       if (selected !== i) { manual = i; select(i); showSummary(); }
       else if (i === 2) find('[data-open="Server"]').click();
       else historyDialog();
-    } }, h('span', { class: 'metric' }, h('span', { class: 'line' }, icon(['cpu','memory','drive'][i]), label), percent), detail);
-    return { card, percent, detail };
+    } }, h('span', { class: 'metric' }, h('span', { class: 'line' }, icon(['cpu','memory','drive'][i]), title), percent), detail);
+    return { card, percent, detail, graph, label, peak, chartHead };
   });
   // Standard counts individual services. Advanced follows the open resource
   // card and ranks tubs, with no second copy of the machine readings.
@@ -5114,23 +5186,29 @@ async function showOverview(advanced) {
       memory && mem(memory.totalBytes - memory.availableBytes) + ' of ' + mem(memory.totalBytes),
       disk && diskSize(disk.totalBytes - disk.freeBytes) + ' of ' + diskSize(disk.totalBytes),
     ];
-    cards.forEach(({ percent, detail }, i) => {
+    cards.forEach(({ percent, detail, graph, label, peak, chartHead }, i) => {
       const ratio = gauges[i]?.value;
       setText(percent, ratio == null ? '–' : Math.round(ratio * 100) + '%');
-      detail.replaceChildren(h('span', {}, ratio == null ? 'Reading unavailable' : descriptions[i]));
-      if (ratio == null) return;
+      setText(label, ratio == null ? 'Reading unavailable' : descriptions[i] ?? '');
+      if (ratio == null) return detail.replaceChildren(label);
       if (i === 2 && disk) {
-        detail.append(h('span', { class: 'disk-stripes' }, h('i', { style: 'width:' + Math.min(100, ratio * 100) + '%' })),
-          h('span', {}, diskSize(disk.freeBytes) + ' free'));
-      } else {
+        const meter = h('span', { class: 'disk-stripes' }, h('i', { style: 'width:' + Math.min(100, ratio * 100) + '%' }));
+        const free = h('span', { class: 'free-space' }, diskSize(disk.freeBytes) + ' free');
+        detail.replaceChildren(label, meter, free);
+        const items = advanced ? reading?.docker : undefined;
+        if (items?.length) {
+          const largest = Math.max(1, ...items.map(item => item.bytes));
+          detail.append(h('span', { class: 'disk-breakdown' }, h('strong', {}, 'Docker storage'),
+            items.map(item => h('span', { class: 'disk-row' }, item.type,
+              h('span', {}, h('i', { style: 'width:' + 100 * item.bytes / largest + '%' })), bytes(item.bytes)))));
+        }
+      } else if (graph) {
         const history = stats?.history;
         const data = i ? history?.memoryPercent : history?.cpuPercent;
-        if (!data || data.length < 2 || !history) return;
-        const chart = svgEl('svg', { class: 'spark', viewBox: '0 0 200 44', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
-        const max = Math.max(...data), min = Math.min(...data);
-        const d = data.map((p, j) => (j ? 'L' : 'M') + (200*j/(data.length-1)).toFixed(1) + ' ' + (40-36*(p-min)/Math.max(10,max-min)).toFixed(1)).join('');
-        chart.append(svgEl('path', { d, stroke: 'currentColor', fill: 'none', 'stroke-width': '1.6', 'vector-effect': 'non-scaling-stroke' }));
-        detail.append(chart, h('span', { class: 'axis' }, agoShort(Date.now()-history.at[0]), h('span', {}, 'Peak ' + Math.round(max) + '%'), 'Now'));
+        if (!data || data.length < 2 || !history) return detail.replaceChildren(label);
+        setText(peak, 'Peak ' + Math.round(Math.max(...data)) + '%');
+        if (!detail.contains(graph.el)) detail.replaceChildren(label, chartHead, graph.el);
+        graph.set(history.at, data);
       }
     });
     select(manual ?? Math.max(0, gauges.findIndex(g => g.name === peak?.name)));
@@ -5141,6 +5219,7 @@ async function showOverview(advanced) {
     const list = await api('GET', '/v1/tubs').catch(() => null);
     if (!home.isConnected) return;
     rosterTubs = list;
+    apps.set(list);
     const rows = list?.map(t => ({ t, st: tubStatus(t) }))
       .filter(({ t, st }) => placeOf(t) === 'list' || st.tone === 'bad' || st.tone === 'warn')
       .sort((a,b) => RANK[a.st.tone]-RANK[b.st.tone]);

@@ -100,7 +100,7 @@ code, pre, .mono { font-family: var(--font-mono); font-size: 13px; }
   background: color-mix(in oklab, var(--c) 16%, var(--surface));
 }
 .mark > i { width: 22px; height: 22px; background: var(--c); mask: center / contain no-repeat; -webkit-mask: center / contain no-repeat; }
-.mark > img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+.mark > img { width: 100%; height: 100%; object-fit: contain; border-radius: inherit; }
 .mark.big { width: 60px; height: 60px; border-radius: 18px; }
 .mark.big > i { width: 30px; height: 30px; }
 .badge {
@@ -1344,8 +1344,7 @@ dialog.folder-dialog[open] { animation: folder-open 240ms var(--ease); }
 .ov-list li:last-child { border-bottom: 0; }
 .ov-list a { font-weight: 650; text-decoration: none; }
 .ov-list .tile-state { margin-left: auto; white-space: nowrap; }
-.ov-list .state-dot, .ov-mesh-state .state-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tone); box-shadow: 0 0 0 4px color-mix(in oklab, var(--tone) 22%, transparent); }
-.ov-domain { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-list .state-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tone); box-shadow: 0 0 0 4px color-mix(in oklab, var(--tone) 22%, transparent); }
 .ov-foot { margin: 0; }
 /* CPU, Memory and Disk: one part of the machine each. Its reading, a graph over time (a bar for the disk), and the tubs using the most;
    a gauge stands in for the graph in a narrow cell or on a phone, and on a wide one the list moves beside it. */
@@ -1445,7 +1444,6 @@ dialog.folder-dialog[open] { animation: folder-open 240ms var(--ease); }
 }
 @media (prefers-reduced-motion: reduce) { .gauge-fill, .gauge-rest, .split-seg { transition: none; } }
 @media (forced-colors: active) { .sys-line, .gauge-fill { stroke: CanvasText; } .gauge-rest { stroke: GrayText; } .sys-fill { fill: none; } .seg-tubs, .key-tubs i { background: CanvasText; } .seg-system, .key-system i { background: GrayText; } }
-.ov-mesh-state { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 
 /* The mesh switch in Settings: progress while tubs join, and what went wrong. */
 .mesh-sync { display: grid; gap: 8px; }
@@ -1679,7 +1677,7 @@ details.fold.sec .fold-title { font-size: 28px; }
 .secnav-item.waiting .secnav-status { display: block; width: 58%; height: 9px; margin-top: 5px; border-radius: 4px; background: var(--hover); color: transparent; }
 /* The dot says it needs a look; the words say what, in plain ink. */
 .secnav-item[data-tone="bad"] .secnav-status, .secnav-item[data-tone="warn"] .secnav-status { color: var(--ink-2); }
-.ov-list .state-dot, .ov-mesh-state .state-dot { box-shadow: none; }
+.ov-list .state-dot { box-shadow: none; }
 
 /* ---- Phones: one button names the section shown and opens the list, statuses and all ---- */
 @media (max-width: 860px) {

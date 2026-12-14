@@ -18,6 +18,7 @@ try {
     if (unavailable) return route.fulfill({ status: 503, json: { error: 'unavailable' } });
     return route.continue();
   });
+  await page.context().addCookies([{ name: 'mock', value: 'infra', url: mock.url }]);
   await page.goto(mock.url);
   await page.waitForSelector('.service-strip');
   assert.equal(await page.locator('#score').textContent(), '70%');
@@ -28,6 +29,18 @@ try {
   assert.equal(await page.locator('.quick-tub[data-tub="old-blog"]').count(), 0);
   assert.equal(await page.locator('.wgrid, .overview-trends').count(), 0);
   assert.equal(await page.locator('.resource').count(), 3);
+  await page.waitForSelector('.mesh-peer');
+  assert.equal(await page.locator('.mesh-count').innerText(), '7 of 8 online');
+  assert.equal(await page.locator('.mesh-map > svg > path.online').count(), 7);
+  assert.equal(await page.locator('.mesh-peer[data-state=offline]').innerText(), 'nas');
+  assert.equal(await page.locator('.mesh-peer').first().getAttribute('href'), '#/tub/notes');
+  const links = page.locator('.app-links a');
+  assert.deepEqual(await links.locator('strong').allTextContents(), ['chiambucket-archive', 'flashdeck', 'homepage', 'jellyfin', 'notes', 'sonarr']);
+  assert.equal(await links.locator('.mark').count(), 6);
+  assert.equal(await links.nth(1).getAttribute('href'), 'https://flashdeck.ocrelo.com');
+  assert.equal(await links.nth(3).getAttribute('href'), 'https://media.example.net');
+  assert.match(await links.last().getAttribute('href') ?? '', /:20021/);
+  assert.equal(await links.last().getAttribute('target'), '_blank');
   await page.click('[data-open="History"]');
   await page.locator('dialog .sys-area').first().hover();
   await page.waitForSelector('dialog .sys-tip:not([hidden])');
@@ -65,6 +78,22 @@ try {
   await page.waitForSelector('.top-list a');
   await page.waitForSelector('.usage-num');
   await checkViewport(1920, 1080);
+  await checkViewport(2560, 1680);
+  assert.equal(await page.locator('.disk-breakdown .disk-row:visible').count(), 4);
+  assert.equal(await page.locator('.resource[aria-expanded=false] .sys-plot:visible').count(), 2);
+  await page.locator('.resource').first().click();
+  const plot = page.locator('.resource[aria-expanded=true] .sys-area');
+  assert.ok(await plot.evaluate(el => el.clientHeight > 200));
+  await plot.hover();
+  await page.waitForSelector('.resource .sys-tip:not([hidden])');
+  assert.equal(await page.locator('.top-list .mark i').first().evaluate(el => getComputedStyle(el).position), 'static');
+  assert.ok(await page.locator('.quick-tub .mark > i:not(.dot)').first().evaluate(el => el.clientWidth > 40));
+  assert.ok(await page.locator('.quick-tub img').evaluate(el => getComputedStyle(el).objectFit === 'contain'));
+  async function checkMarks() {
+    assert.ok(await page.locator('.overview .mark').evaluateAll(marks => marks.every(el =>
+      el.clientWidth > 0 && Math.abs(el.clientWidth - el.clientHeight) <= 1)));
+  }
+  await checkMarks();
   // Short windows must leave advanced details reachable by scrolling.
   await page.setViewportSize({ width: 1280, height: 720 });
   assert.ok(await page.locator('.deck').evaluate((deck) => deck.clientHeight > 500));
@@ -95,6 +124,7 @@ try {
       return document.querySelector('.tide-side')!.getBoundingClientRect().left > deck.right;
     });
     assert.equal(adjacent, width >= 1280);
+    await checkMarks();
   }
   await page.click('[data-open="Activity"]');
   await page.waitForSelector('dialog.drawer');
@@ -108,7 +138,7 @@ try {
   await page.click('[data-nav=settings]');
   await page.waitForSelector('.sec[data-section=public]:not([hidden])');
   assert.deepEqual(errors, []);
-  console.log('PASS fixed overview, outage recovery, history, advanced ranking, resizing and navigation');
+  console.log('PASS square portraits, live apps, mesh map, resource charts, outage recovery, history, advanced ranking, resizing and navigation');
 } finally {
   await browser.close();
   await mock.close();

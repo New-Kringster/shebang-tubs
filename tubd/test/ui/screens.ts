@@ -217,6 +217,9 @@ export const SCREENS: Screen[] = [
   { name: 'overview-healthy', mode: 'healthy', hash: '#/', ready: '.stress-word' },
   { name: 'overview-critical', mode: 'critical', hash: '#/', ready: '.stress-word' },
   { name: 'overview-unavailable', mode: 'no-stats', hash: '#/', ready: '.stress-word' },
+  { name: 'overview-infra', mode: 'infra', hash: '#/advanced', ready: '.mesh-peer', then: async p => {
+    await p.locator('.resource').first().click();
+  } },
   { name: 'overview-advanced', hash: '#/advanced', ready: '.usage-num' },
   { name: 'overview-machine', hash: '#/widgets', ready: '.top-list a' },
   { name: 'overview-loading', mode: 'slow', hash: '#/advanced', ready: '.overview .skel' },

@@ -72,7 +72,7 @@ Use Archivo with a system fallback. The meter uses a variable 83–130 px score 
 
 The workspace fills the browser window. Keep one gutter around the panels. The overview uses the space left after alerts and advanced details. On short screens, let the page scroll so controls stay readable.
 
-- **Standard** puts the Stress-o-meter beside one resource stack. Above 1130 px of available overview space, a side column holds service health, web addresses and mesh. Narrow layouts move supporting panels below.
+- **Standard** puts the Stress-o-meter beside one resource stack. Above 1130 px of available overview space, a side column holds service health, links to running apps and a map of mesh members. Narrow layouts move supporting panels below.
 - **Advanced** keeps the meter in place. It adds the top consumers of the selected resource and account allowances. Both overviews have a fixed layout. Custom widgets belong to individual tubs.
 - **Tub detail** groups the profile image, name, actions and warnings in the header. Put service failures and out-of-memory events above startup and throttling warnings. Compare related traffic series on the same scale. Show usage against its own limit, with a quantity for uncapped resources.
 - **Phone** moves primary navigation to the bottom at 760 px and below. Below 680 px of dashboard space, stack the overview. Use the container width for a component that can also appear in a dialog.
@@ -102,9 +102,15 @@ Keep the sailor hat attached to the final letter of the Tubs wordmark. Use the e
 | 100% or higher | At capacity | Keep the critical pose and the actual figure |
 | No valid readings | Unavailable | Dim the illustration and show a dash |
 
+### Overview panels
+
+Scale resource charts to the space inside the stack. With enough height, add axes and a peak reading, and show a small trend on each closed card. CPU load per core and CPU usage are different readings. Label the history as usage. Show the Docker breakdown only in Advanced when the report is available.
+
+Apps links to one running web service per visible tub. Prefer an active public address, then an external link, then the local network. In Mesh, a solid branch means online and a dashed branch means offline. The center represents membership in the mesh. It does not indicate a traffic route.
+
 ### Actions and navigation
 
-Use `icon(name, size)` on the 24-unit grid. Give icon buttons accessible names and visible keyboard focus. Keep short names below tub portraits. Mark the current destination with a light fill. Give each form one primary action, with quieter secondary controls.
+Use `icon(name, size)` on the 24-unit grid. Give icon buttons accessible names and visible keyboard focus. Keep tub portraits square and center artwork without stretching it. Keep short names below the portraits. Mark the current destination with a light fill. Give each form one primary action, with quieter secondary controls.
 
 ### Numeric settings
 

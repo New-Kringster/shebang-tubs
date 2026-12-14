@@ -682,6 +682,13 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           ] : []),
         ] });
       }
+      if (p === '/v1/mesh' && mode === 'infra') {
+        const names = ['notes', 'jellyfin', 'sonarr', 'office-mac', 'desktop', 'nas', 'homepage', 'phone'];
+        return json(200, { limit: 100, nodes: names.map((name, i) => ({
+          id: String(i), name, hostname: name, online: name !== 'nas', addresses: ['100.64.0.' + (i + 1)],
+          tub: all[name] ? name : undefined,
+        })) });
+      }
       if (p === '/v1/mesh') {
         if (consent(mode) !== true) return json(409, { error: 'tubs mesh is a Shebang service' });
         return json(200, { loginServer: 'https://mesh.shebang.pro', limit: 100, relay: { capKbps: 10000 }, nodes: [
@@ -797,6 +804,14 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         if (req.method === 'PUT') return json(200, (layouts.set(key, await body()), layouts.get(key)));
         if (req.method === 'DELETE') return json(200, (layouts.delete(key), null));
         return json(200, layouts.get(key) ?? null);
+      }
+      if (p === '/v1/tubs' && mode === 'infra') {
+        return json(200, Object.values(all).map(t => {
+          if (t.name === 'sonarr') return { ...t, iconUrl: '/favicon.svg' };
+          if (t.name === 'radarr') return { ...t, services: [...t.services as unknown[], { service: 'worker', state: 'running' }] };
+          if (t.name === 'jellyfin') return { ...t, paused: [t.domain], external: [{ service: 'jellyfin', url: 'https://media.example.net' }] };
+          return t;
+        }));
       }
       if (p === '/v1/tubs' && mode === 'healthy') return json(200, [all.jellyfin, all.sonarr]);
       // One project across instances: the app here, its database and a print relay at the office, a backup at a friend's.
