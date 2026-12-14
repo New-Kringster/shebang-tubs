@@ -227,6 +227,13 @@ export const tubActions: Action[] = [
     run: (i, _c, d) => d.store.usage(i.name, i.range),
   }),
   action({
+    id: 'tub.redirect.set', method: 'PUT', path: '/v1/tubs/:name/redirect', group: 'apps',
+    title: 'Change the redirect for {name}', done: 'Changed the redirect for {name}',
+    doc: 'One 308 redirect per tub. First add @ and www as addresses of the same service with an explicit connected Cloudflare domain. The target keeps the original path and query.',
+    input: { name, domain: s.str('connected domain'), target: s.str('destination or off', { enum: ['apex', 'www', 'off'] as const }) },
+    run: (i, _c, d) => d.store.setRedirect(i.name, i.domain, i.target),
+  }),
+  action({
     id: 'tub.domain.set', method: 'PUT', path: '/v1/tubs/:name/domain', group: 'apps',
     title: 'Make {name} public', done: 'Made {name} public',
     doc: 'Gives the tub its public address https://<label>.<domain> (domain: one of the connected ones; default the main one).',
@@ -242,7 +249,7 @@ export const tubActions: Action[] = [
   action({
     id: 'tub.address.add', method: 'POST', path: '/v1/tubs/:name/addresses', group: 'apps',
     title: 'Add an address to {name}', done: 'Gave {name} another address',
-    doc: 'One more address, https://<label>.<domain>, for a public service.',
+    doc: 'One more address for a public service. With an explicit Cloudflare zone, @ selects its apex and www selects its www host.',
     input: { name, label: s.str('the first part of the address'), service: s.opt(s.str('which public service; default the first')), domain: s.opt(s.str('a connected domain')) },
     run: (i, _c, d) => {
       const label = i.label.trim().toLowerCase();
@@ -513,6 +520,21 @@ export const tubActions: Action[] = [
     run: (i, c, d) => d.store.previewPull(i.name, i.pr, c.by),
   }),
   action({
+    id: 'tub.scan.get', method: 'GET', path: '/v1/tubs/:name/scan', group: 'read',
+    title: 'Show the latest image scan for {name}', doc: 'Last successful report, last attempt and error, running and nightly flags.',
+    input: { name }, run: (i, _c, d) => d.store.scanInfo(i.name),
+  }),
+  action({
+    id: 'tub.scan.run', method: 'POST', path: '/v1/tubs/:name/scan', group: 'apps',
+    title: 'Scan images for {name}', done: 'Scanned images for {name}', doc: 'Trivy checks installed packages in each distinct container image. All severity totals and the first 500 findings per image, most severe first.',
+    input: { name }, run: (i, _c, d) => d.store.scanImages(i.name),
+  }),
+  action({
+    id: 'tub.scan.schedule', method: 'PUT', path: '/v1/tubs/:name/scan', group: 'apps',
+    title: 'Set nightly image scans for {name}', done: 'Set nightly scans for {name}', doc: 'Once daily from 02:00 UTC, with catch-up later that day.',
+    input: { name, nightly: s.bool('scan every night') }, run: (i, _c, d) => d.store.setScan(i.name, i.nightly),
+  }),
+  action({
     id: 'tub.database.export', method: 'GET', path: '/v1/tubs/:name/database/:service/:engine', group: 'terminal', sensitive: true,
     title: 'Export {name} database', doc: 'Native dump of the configured database, or all databases for Mongo. Requires database tools in the running service.',
     input: { name, service: s.str('compose service'), engine: s.str('database engine', { enum: engines }) },
@@ -609,7 +631,7 @@ export const tubActions: Action[] = [
   }),
   action({
     id: 'tub.limits.get', method: 'GET', path: '/v1/tubs/:name/limits', group: 'read',
-    title: 'Show {name}\'s limits', doc: '{mode: off|fair|capped, priority?, cpus?, memory?, memoryHigh?, memoryLow?, pids?, supported, reason?, inSlice, machine, usage?}.',
+    title: 'Show {name}\'s limits', doc: '{mode: off|fair|capped|container, priority?, cpus?, memory?, memoryHigh?, memoryLow?, pids?, supported, reason?, inSlice, machine, usage?}.',
     input: { name },
     run: (i, _c, d) => d.store.limitsInfo(i.name),
   }),
