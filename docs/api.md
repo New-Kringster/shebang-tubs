@@ -299,6 +299,12 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 - `name` (string, path): the tub
 
+### `GET /v1/tubs/:name/scan`
+
+`tub.scan.get`: Last successful report, last attempt and error, running and nightly flags.
+
+- `name` (string, path): the tub
+
 ### `GET /v1/tubs/:name/snapshots`
 
 `tub.snapshots`: {snapshots: [{id, at, reason, bytes, code?}], limits, bytes, hasData}.
@@ -673,6 +679,19 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 
 - `name` (string, path): the tub
 - `version` (string, body): a commit id from tub.history
+
+### `POST /v1/tubs/:name/scan`
+
+`tub.scan.run`: Trivy checks installed packages in each distinct container image. All severity totals and the first 500 findings per image, most severe first.
+
+- `name` (string, path): the tub
+
+### `PUT /v1/tubs/:name/scan`
+
+`tub.scan.schedule`: Once daily from 02:00 UTC, with catch-up later that day.
+
+- `name` (string, path): the tub
+- `nightly` (boolean, body): scan every night
 
 ### `POST /v1/tubs/:name/snapshots`
 

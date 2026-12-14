@@ -1359,6 +1359,13 @@ const COMMANDS = {
     if (a[0] === 'remove') return ['DELETE', p + '/' + encodeURIComponent(a[1])];
     throw usageError('Expected add, test or remove');
   })) },
+  scan: { usage: 'scan <tub> [run|nightly|off]', summary: 'Show the latest Trivy report, scan now or change nightly scanning.', run: simple(needing(1, 'scan <tub> [run|nightly|off]', (a) => {
+    const p = tub(a[0]) + '/scan';
+    if (!a[1]) return ['GET', p];
+    if (a[1] === 'run') return ['POST', p];
+    if (a[1] === 'nightly' || a[1] === 'off') return ['PUT', p, { nightly: a[1] === 'nightly' }];
+    throw usageError('Expected run, nightly or off');
+  })) },
   database: {
     usage: 'database <tub> <service> <postgres|mysql|mariadb|mongo> <export|restore> <file> [--confirm tub]',
     summary: 'Save a native dump or restore trusted data over matching objects. Back up before restoring.',

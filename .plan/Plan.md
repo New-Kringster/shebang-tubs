@@ -614,3 +614,7 @@ Unit 4, tubd 0.57.0 and CLI 0.46.0. VERIFIED locally with mocked
 delivery for Discord, Telegram, Pushover and Resend. Verified terminal
 concurrency over a WebSocket and input-only expiry with a fake clock.
 External delivery and testtub NOT VERIFIED.
+
+Image scanning, tubd 0.58.0 and CLI 0.47.0. VERIFIED locally with
+scan-docker.ts on a disposable Alpine container. Per-tub nightly scans
+are opt-in, after 02:00 UTC. A scheduled overnight run is NOT VERIFIED.

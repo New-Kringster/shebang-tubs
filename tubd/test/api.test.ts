@@ -114,6 +114,9 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     coreLogs: async (id) => `logs of ${id}\n`,
     coreRestart: async (id) => (calls.push(`core restart ${id}`), { id, kind: 'frpc' as const, label: '', image: '', state: 'running', status: 'Up 1 second' }),
     bootLog: async (n) => ({ since: '2026-11-27T09:00:00.000Z', services: [{ service: 'web', state: 'running', health: '', exitCode: 0, startedAt: '2026-11-27T09:00:00.000Z', restarts: 0 }], lines: [{ at: '2026-11-27T09:00:01.000Z', service: 'web', text: `${n} listening` }], truncated: false }),
+    scanInfo: async () => ({ nightly: false, running: false }),
+    setScan: async (_name, nightly) => ({ nightly }),
+    scanImages: async () => ({ at: '', images: [] }),
     database: async () => {},
     openTerminal: async (n, svc, size) => {
       if (svc === 'db') throw new TubError(409, 'db is not running: start the tub first');

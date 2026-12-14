@@ -513,6 +513,21 @@ export const tubActions: Action[] = [
     run: (i, c, d) => d.store.previewPull(i.name, i.pr, c.by),
   }),
   action({
+    id: 'tub.scan.get', method: 'GET', path: '/v1/tubs/:name/scan', group: 'read',
+    title: 'Show the latest image scan for {name}', doc: 'Last successful report, last attempt and error, running and nightly flags.',
+    input: { name }, run: (i, _c, d) => d.store.scanInfo(i.name),
+  }),
+  action({
+    id: 'tub.scan.run', method: 'POST', path: '/v1/tubs/:name/scan', group: 'apps',
+    title: 'Scan images for {name}', done: 'Scanned images for {name}', doc: 'Trivy checks installed packages in each distinct container image. All severity totals and the first 500 findings per image, most severe first.',
+    input: { name }, run: (i, _c, d) => d.store.scanImages(i.name),
+  }),
+  action({
+    id: 'tub.scan.schedule', method: 'PUT', path: '/v1/tubs/:name/scan', group: 'apps',
+    title: 'Set nightly image scans for {name}', done: 'Set nightly scans for {name}', doc: 'Once daily from 02:00 UTC, with catch-up later that day.',
+    input: { name, nightly: s.bool('scan every night') }, run: (i, _c, d) => d.store.setScan(i.name, i.nightly),
+  }),
+  action({
     id: 'tub.database.export', method: 'GET', path: '/v1/tubs/:name/database/:service/:engine', group: 'terminal', sensitive: true,
     title: 'Export {name} database', doc: 'Native dump of the configured database, or all databases for Mongo. Requires database tools in the running service.',
     input: { name, service: s.str('compose service'), engine: s.str('database engine', { enum: engines }) },

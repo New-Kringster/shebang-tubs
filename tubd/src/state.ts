@@ -57,6 +57,7 @@ export interface Source {
 }
 
 export interface TubRecord {
+  nightlyScan?: boolean;
   /** Scheduled tasks (tub.yaml tasks) switched off: they run only when asked. */
   tasksOff?: string[];
   /** The host port of the main public service. */

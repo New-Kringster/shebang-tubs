@@ -239,6 +239,7 @@ void store.startMesh().catch((e: Error) => console.error(`mesh: ${e.message}`));
 
 // Tubs that follow GitHub: asked every minute (every 15 with a webhook). Scheduled snapshots: checked every 5.
 setInterval(() => void store.pollSources().catch((e: Error) => console.error(`GitHub check: ${e.message}`)), 10_000).unref();
+setInterval(() => void store.scheduledScans().catch((e: Error) => console.error('image scans', e.message)), 15 * 60_000).unref();
 setInterval(() => void store.scheduledSnapshots().catch((e: Error) => console.error(`snapshots: ${e.message}`)), 5 * 60_000).unref();
 setTimeout(() => void store.scheduledSnapshots().catch(() => undefined), 60_000).unref();
 // Usage over time: the machine and every tub, each half minute, kept a week.

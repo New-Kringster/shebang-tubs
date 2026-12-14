@@ -7,6 +7,7 @@ import path from 'node:path';
 import { parse, parseDocument } from 'yaml';
 import { extractTubZip, RUN_GUIDE, tempDir, writeTubZip } from './archive.ts';
 import { TubCompose, type ServiceStatus } from './compose.ts';
+import { ImageScans } from './scans.ts';
 import { databaseTransfer } from './database.ts';
 import { dockerExec, dockerRun, SHELL, type ExecOptions, type ExecResult, type ExecSession } from './terminal.ts';
 import { CgroupControl, parseLimits, parseSize, sliceName, type Limits as TubLimits, type SliceUsage } from './limits.ts';
@@ -521,6 +522,7 @@ const TEMPLATE_LEAVES_OUT = ['data', 'restore', '.env', DEPLOYMENT_FILE];
 export class TubStore {
   readonly tubsDir: string;
   readonly stateDir: string;
+  private readonly scans: ImageScans;
   private readonly cfg: StoreConfig;
   /** Files-only sites, served together by one workerd (src/shared-sites.ts). */
   readonly sites: SharedSites;
@@ -563,6 +565,7 @@ export class TubStore {
     this.cfg = cfg;
     this.tubsDir = path.join(cfg.dir, 'tubs');
     this.stateDir = path.join(cfg.dir, '.tubd');
+    this.scans = new ImageScans(this.stateDir);
     this.state = new StateFile(this.stateDir);
     this.history = new History(this.stateDir);
     this.snapshots = new Snapshots(this.stateDir);
@@ -1395,6 +1398,42 @@ export class TubStore {
     return shell ? { ok: true } : { ok: false, reason: `There is no shell (/bin/sh) in ${service}'s image, so it can't open a terminal. Its output is in the boot log and Logs.` };
   }
 
+  async scanInfo(name: string) {
+    const state = await this.known(name);
+    return { nightly: !!state.tubs[name]!.nightlyScan, ...await this.scans.get(name) };
+  }
+
+  setScan(name: string, nightly: boolean) {
+    return this.exclusive(async () => {
+      const state = await this.known(name);
+      state.tubs[name]!.nightlyScan = nightly;
+      await this.state.write(state);
+      return { nightly };
+    });
+  }
+
+  async scanImages(name: string) {
+    await this.known(name);
+    if (this.activity.has(name)) throw new TubError(409, 'tub is busy');
+    return this.scans.scan(name, PROJECT_PREFIX + name);
+  }
+
+  private scanning = false;
+  async scheduledScans(now = new Date()) {
+    if (this.scanning || now.getUTCHours() < 2) return;
+    this.scanning = true;
+    try {
+      for (const [name, rec] of Object.entries((await this.state.read()).tubs)) {
+        if (!rec.nightlyScan) continue;
+        const status = await this.scanInfo(name);
+        if (!status.nightly || status.attempted?.slice(0, 10) === now.toISOString().slice(0, 10)) continue;
+        await this.scanImages(name).catch((e: Error) => console.error(name, e.message));
+      }
+    } finally {
+      this.scanning = false;
+    }
+  }
+
   database(name: string, service: string, engine: Parameters<typeof databaseTransfer>[1], file: string, restore: boolean) {
     return this.busy(name, restore ? 'restoring database' : 'exporting database', async () => {
       await databaseTransfer(await this.terminalContainer(name, service), engine, file, restore);
@@ -2193,6 +2232,7 @@ export class TubStore {
         ...(addresses?.length ? { addresses } : {}),
         ...(prevRec?.paused?.length ? { paused: prevRec.paused } : {}),
         // The owner's choices about the tub outlive its versions: a deploy must not drop a password, maintenance or a CI hook.
+        ...(prevRec?.nightlyScan ? { nightlyScan: true } : {}),
         ...(prevRec?.gate ? { gate: prevRec.gate } : {}),
         ...(prevRec?.maintenance ? { maintenance: prevRec.maintenance } : {}),
         ...(prevRec?.hook ? { hook: prevRec.hook } : {}),
@@ -3895,6 +3935,7 @@ export class TubStore {
   private removeOne(name: string): Promise<void> {
     return this.busy(name, 'deleting', async () => {
       const state = await this.known(name);
+      await this.scans.forget(name);
       if (hostnamesOf(state.tubs[name]).length) {
         // Take the addresses down first, so they never point at nothing.
         await this.unpublish(name, state);
