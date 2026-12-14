@@ -7,6 +7,8 @@ import path from 'node:path';
 import { parse, parseDocument } from 'yaml';
 import { extractTubZip, RUN_GUIDE, tempDir, writeTubZip } from './archive.ts';
 import { TubCompose, type ServiceStatus } from './compose.ts';
+import { ImageScans } from './scans.ts';
+import { databaseTransfer } from './database.ts';
 import { dockerExec, dockerRun, SHELL, type ExecOptions, type ExecResult, type ExecSession } from './terminal.ts';
 import { CgroupControl, parseLimits, parseSize, sliceName, type Limits as TubLimits, type SliceUsage } from './limits.ts';
 import { DiskControl, type DiskStatus, type MachineDisks, type TubDisk } from './disks.ts';
@@ -253,6 +255,7 @@ export interface TubInfo {
   gate?: { user: string; since: string };
   /** Down for maintenance: the public addresses show a 503 page. */
   maintenance?: { message?: string; since: string };
+  redirect?: { from: string; to: string };
   /** Ways in that were set up outside tubd (a reverse proxy, a port forward), each with the service it reaches. */
   external?: { url: string; via?: string; service: string }[];
   /** The tub's icon from the public library (GET /v1/icons/<name>.svg). */
@@ -269,7 +272,8 @@ export interface TubInfo {
   shebangApp?: string;
   /** On the owner's tubs mesh: the hostname its sidecar reports (it answers at <hostname>.tubs.internal). */
   mesh?: string;
-  /** The owner kept it off the mesh while the mesh is on for every tub. */
+  /** Requested membership, even when the instance switch is off. */
+  meshWanted?: boolean;
   meshOff?: boolean;
   /** Fair or Capped, with its settings; absent for Off. */
   limits?: TubLimits;
@@ -320,6 +324,12 @@ export type LimitsInfo = TubLimits & {
  */
 async function meshService(dir: string, meta: TubMeta): Promise<string | undefined> {
   return meta.public?.service ?? (meta.project ? (await serviceNames(dir))[0] : undefined);
+}
+
+// Older records cannot distinguish a manual join from an automatic one.
+// Keep active connections, but never infer need from a port or project.
+export function meshRequested(rec: Pick<TubRecord, 'meshWanted' | 'meshOff' | 'mesh'>): boolean {
+  return !rec.meshOff && !!(rec.meshWanted || rec.mesh);
 }
 
 /** Every service compose.yaml in `dir` names. */
@@ -520,6 +530,7 @@ const TEMPLATE_LEAVES_OUT = ['data', 'restore', '.env', DEPLOYMENT_FILE];
 export class TubStore {
   readonly tubsDir: string;
   readonly stateDir: string;
+  private readonly scans: ImageScans;
   private readonly cfg: StoreConfig;
   /** Files-only sites, served together by one workerd (src/shared-sites.ts). */
   readonly sites: SharedSites;
@@ -562,6 +573,7 @@ export class TubStore {
     this.cfg = cfg;
     this.tubsDir = path.join(cfg.dir, 'tubs');
     this.stateDir = path.join(cfg.dir, '.tubd');
+    this.scans = new ImageScans(this.stateDir);
     this.state = new StateFile(this.stateDir);
     this.history = new History(this.stateDir);
     this.snapshots = new Snapshots(this.stateDir);
@@ -801,7 +813,8 @@ export class TubStore {
     }
     const volumes = (await this.volumeNames(dir)).map((v) => ({ name: v, device: path.join(this.tubDir(name), 'data', 'volumes', v) }));
     if (dir === this.tubDir(name)) await this.volumeDirs(name, dir);
-    const cgroup = rec.limits && rec.limits.mode !== 'off' && (await this.cfg.cgroups?.supported())?.ok ? { slice: sliceName(PROJECT_PREFIX, name), services: await serviceNames(dir) } : undefined;
+    const cgroup = rec.limits?.mode === 'container' ? { limits: rec.limits, services: await serviceNames(dir) }
+      : rec.limits && rec.limits.mode !== 'off' && (await this.cfg.cgroups?.supported())?.ok ? { slice: sliceName(PROJECT_PREFIX, name), services: await serviceNames(dir) } : undefined;
     const subnets = await this.tubSubnets(name, dir, rec);
     await writeFile(this.overrideFile(name), buildOverride(name, this.hostPorts(meta, rec), await buildServicesOf(dir), edge, { services: readers, mount: DEPLOYMENT_MOUNT, hash: placeHash(d) }, mesh, volumes, cgroup, subnets));
   }
@@ -1049,22 +1062,24 @@ export class TubStore {
    * its machine leaves the mesh and the sidecar goes.
    */
   setMesh(name: string, on: boolean, opts: { auto?: boolean } = {}): Promise<TubInfo> {
-    if (on && !opts.auto && !this.meshOn) return Promise.reject(new TubError(409, 'tubs mesh is off for this instance: switch it on in Settings > Mesh, and every tub joins'));
+    if (on && !opts.auto && !this.meshOn) return Promise.reject(new TubError(409, 'tubs mesh is off for this instance: switch it on in Settings > Mesh first'));
     return this.busy(name, on ? 'joining the mesh' : 'leaving the mesh', async () => {
       const state = await this.known(name);
       const rec = state.tubs[name];
       const dir = this.tubDir(name);
       const meta = await readMeta(dir);
-      // The owner's own choice for this tub (not the instance switch): remembered while the mesh is on.
-      let chose = false;
-      if (!opts.auto) {
-        if (on && rec.meshOff) {
-          delete rec.meshOff;
-          chose = true;
-        } else if (!on && this.meshOn && !rec.meshOff) {
-          rec.meshOff = true;
-          chose = true;
-        }
+      // Recheck queued work against the current record. A manual choice can
+      // change after the background sync calculated its work list.
+      if (opts.auto && on !== (this.meshOn && meshRequested(rec) && await this.meshable(name))) return this.info(name, state);
+      const chose = !opts.auto;
+      if (chose && on) {
+        rec.meshWanted = true;
+        delete rec.meshOff;
+      } else if (chose) {
+        delete rec.meshWanted;
+        rec.meshOff = true;
+      } else if (rec.mesh && !rec.meshOff) {
+        rec.meshWanted = true;
       }
       if (on ? this.onWantedMesh(rec) : !rec.mesh) {
         if (chose) await this.state.write(state);
@@ -1213,7 +1228,7 @@ export class TubStore {
     return { choice: (await this.meshHeadView()).choice, sync: this.meshStatus().sync };
   }
 
-  /** Whether the owner switched the mesh on for this instance (every tub joins unless kept off). */
+  /** Whether the owner switched the mesh on for this instance. */
   get meshOn(): boolean {
     return this.cfg.instance?.mesh ?? false;
   }
@@ -1223,12 +1238,7 @@ export class TubStore {
     return { on: this.meshOn, sync: { ...this.meshSync, errors: { ...this.meshSync.errors } } };
   }
 
-  /**
-   * Switches the mesh on or off for the whole instance. On: every tub with a
-   * web service joins (each gets its own machine), and so does every new
-   * one, unless the owner keeps it off. Off: every tub leaves. The tubs
-   * change in the background; meshStatus() reports the progress.
-   */
+  /** The instance switch permits opted-in tubs to join. Off disconnects them without losing their choices. */
   async setInstanceMesh(on: boolean): Promise<{ on: boolean; sync: MeshSync }> {
     if (on) this.meshTarget(); // a head that is on, or shebang's agreed to and connected; else a 409 that says so
     await this.cfg.instance?.set({ mesh: on });
@@ -1255,7 +1265,7 @@ export class TubStore {
         const state = await this.state.read();
         const todo: { name: string; on: boolean }[] = [];
         for (const [name, rec] of Object.entries(state.tubs)) {
-          const should = want && !rec.meshOff && (await this.meshable(name));
+          const should = want && meshRequested(rec) && (await this.meshable(name));
           if (should ? !this.onWantedMesh(rec) : !!rec.mesh) todo.push({ name, on: should });
         }
         const errors: Record<string, string> = {};
@@ -1393,6 +1403,48 @@ export class TubStore {
     return shell ? { ok: true } : { ok: false, reason: `There is no shell (/bin/sh) in ${service}'s image, so it can't open a terminal. Its output is in the boot log and Logs.` };
   }
 
+  async scanInfo(name: string) {
+    const state = await this.known(name);
+    return { nightly: !!state.tubs[name]!.nightlyScan, ...await this.scans.get(name) };
+  }
+
+  setScan(name: string, nightly: boolean) {
+    return this.exclusive(async () => {
+      const state = await this.known(name);
+      state.tubs[name]!.nightlyScan = nightly;
+      await this.state.write(state);
+      return { nightly };
+    });
+  }
+
+  async scanImages(name: string) {
+    await this.known(name);
+    if (this.activity.has(name)) throw new TubError(409, 'tub is busy');
+    return this.scans.scan(name, PROJECT_PREFIX + name);
+  }
+
+  private scanning = false;
+  async scheduledScans(now = new Date()) {
+    if (this.scanning || now.getUTCHours() < 2) return;
+    this.scanning = true;
+    try {
+      for (const [name, rec] of Object.entries((await this.state.read()).tubs)) {
+        if (!rec.nightlyScan) continue;
+        const status = await this.scanInfo(name);
+        if (!status.nightly || status.attempted?.slice(0, 10) === now.toISOString().slice(0, 10)) continue;
+        await this.scanImages(name).catch((e: Error) => console.error(name, e.message));
+      }
+    } finally {
+      this.scanning = false;
+    }
+  }
+
+  database(name: string, service: string, engine: Parameters<typeof databaseTransfer>[1], file: string, restore: boolean) {
+    return this.busy(name, restore ? 'restoring database' : 'exporting database', async () => {
+      await databaseTransfer(await this.terminalContainer(name, service), engine, file, restore);
+    });
+  }
+
   /** The container a terminal opens in: the service's, which must be running. */
   private async terminalContainer(name: string, service: string): Promise<string> {
     const state = await this.known(name);
@@ -1487,12 +1539,25 @@ export class TubStore {
       const limits = parseLimits(input, os.availableParallelism());
       const control = this.cfg.cgroups;
       const support = (await control?.supported()) ?? { ok: false, reason: 'this tubd was started without limits' };
-      if (!support.ok && limits.mode !== 'off') throw new TubError(409, support.reason ?? 'limits are not available on this host');
+      if (!support.ok && limits.mode !== 'off' && limits.mode !== 'container') throw new TubError(409, support.reason ?? 'limits are not available on this host');
       const slice = sliceName(PROJECT_PREFIX, name);
       const dir = this.tubDir(name);
       const meta = await readMeta(dir);
       let restarted = false;
-      if (limits.mode === 'off') {
+      if (limits.mode === 'container' || rec.limits?.mode === 'container') {
+        const compose = this.compose(name, dir, rec);
+        const services = await compose.ps();
+        if (services.some((s) => s.state === 'paused')) throw new TubError(409, 'unpause before changing container limits');
+        if (limits.mode === 'off') delete rec.limits;
+        else rec.limits = limits;
+        if (limits.mode === 'fair' || limits.mode === 'capped') await control!.apply(slice, limits);
+        await this.writeOverride(name, dir, meta, rec);
+        if (services.some((s) => s.state === 'running')) {
+          await this.compose(name, dir, rec).up();
+          restarted = true;
+        }
+        if (support.ok && limits.mode === 'container') await control!.revert(slice);
+      } else if (limits.mode === 'off') {
         delete rec.limits;
         if (support.ok) {
           await control!.apply(slice, limits);
@@ -1525,7 +1590,7 @@ export class TubStore {
 
   /** Sets a tub's limits on the host again (after a start, a deploy, a reboot). */
   private async reapplyLimits(name: string, rec: TubRecord): Promise<void> {
-    if (!rec.limits || rec.limits.mode === 'off' || !this.cfg.cgroups || !(await this.cfg.cgroups.supported()).ok) return;
+    if (!rec.limits || rec.limits.mode === 'off' || rec.limits.mode === 'container' || !this.cfg.cgroups || !(await this.cfg.cgroups.supported()).ok) return;
     await this.cfg.cgroups.apply(sliceName(PROJECT_PREFIX, name), rec.limits);
   }
 
@@ -1547,7 +1612,7 @@ export class TubStore {
   private snapshotDisk(rec: TubRecord): { disk?: { snapshot: (d: string, dest: string) => Promise<void>; restore: (src: string, d: string) => Promise<void> } } {
     const disks = this.cfg.disks;
     if (!disks || !disks.instant(rec.disk)) return {};
-    return { disk: { snapshot: (d, dest) => disks.snapshot(d, dest), restore: (src, d) => disks.restoreSnapshot(src, d) } };
+    return { disk: { snapshot: (d, dest) => disks.snapshot(d, dest), restore: (src, d) => disks.restoreSnapshot(src, d, rec.disk?.maxBytes) } };
   }
 
   /** The machine's disks: whether new tubs get one, of what kind, or why not. */
@@ -1900,7 +1965,8 @@ export class TubStore {
       const meta = await readMeta(this.tubDir(tub)).catch(() => undefined);
       const main = meta?.public?.service;
       if (!meta || !main) continue;
-      for (const a of addressesOf(rec, main)) {
+      const addresses = addressesOf(rec, main);
+      for (const a of addresses) {
         if (rec.paused?.includes(a.host)) continue; // kept, but offline
         const p = meta.publics.find((x) => x.service === a.service);
         if (!p) continue; // the service stopped being public; deploy refuses that while it has addresses
@@ -1908,7 +1974,8 @@ export class TubStore {
         // A files-only site is a port on the shared sites process, which joins the edge network for it.
         const shared = a.service === main ? this.sites.service(tub) : undefined;
         if (shared) sharedRouted = true;
-        const rules = rec.maintenance ? { maintenance: { tub, ...(rec.maintenance.message ? { message: rec.maintenance.message } : {}) } } : rec.gate ? { gate: { user: rec.gate.user, hash: rec.gate.hash } } : undefined;
+        const redirect = rec.redirect?.from === a.host && addresses.some(x => x.host === rec.redirect!.to && x.service === a.service) ? rec.redirect.to : undefined;
+        const rules = rec.maintenance ? { maintenance: { tub, ...(rec.maintenance.message ? { message: rec.maintenance.message } : {}) } } : redirect ? { redirect } : rec.gate ? { gate: { user: rec.gate.user, hash: rec.gate.hash } } : undefined;
         out.push({ tub, hostname: a.host, port: p.port, ...(hostPort ? { hostPort } : {}), ...(shared ? { service: shared } : a.service === main ? {} : { service: `http://${serviceAlias(tub, a.service, main)}:${p.port}` }), ...(rules ? { rules } : {}) });
       }
     }
@@ -1969,11 +2036,13 @@ export class TubStore {
       ...(rec.paused?.length ? { paused: rec.paused } : {}),
       ...(rec.gate ? { gate: { user: rec.gate.user, since: rec.gate.since } } : {}),
       ...(rec.hook ? { hook: { since: rec.hook.since } } : {}),
+      ...(rec.redirect ? { redirect: rec.redirect } : {}),
       ...(rec.maintenance ? { maintenance: rec.maintenance } : {}),
       ...(rec.external?.length ? { external: rec.external.map((e) => ({ url: e.url, ...(e.via ? { via: e.via } : {}), service: e.service ?? main ?? services[0]?.service ?? name })) } : {}),
       ...(await this.look(name, meta)),
       shebangApp: rec.shebang?.id,
       ...(rec.mesh ? { mesh: rec.mesh.hostname } : {}),
+      meshWanted: meshRequested(rec),
       ...(rec.meshOff ? { meshOff: true } : {}),
       ...(rec.limits ? { limits: rec.limits } : {}),
       ...(rec.disk ? { disk: rec.disk.kind } : {}),
@@ -2172,13 +2241,16 @@ export class TubStore {
         ...(addresses?.length ? { addresses } : {}),
         ...(prevRec?.paused?.length ? { paused: prevRec.paused } : {}),
         // The owner's choices about the tub outlive its versions: a deploy must not drop a password, maintenance or a CI hook.
+        ...(prevRec?.nightlyScan ? { nightlyScan: true } : {}),
         ...(prevRec?.gate ? { gate: prevRec.gate } : {}),
+        ...(prevRec?.redirect ? { redirect: prevRec.redirect } : {}),
         ...(prevRec?.maintenance ? { maintenance: prevRec.maintenance } : {}),
         ...(prevRec?.hook ? { hook: prevRec.hook } : {}),
         ...(prevRec?.external?.length ? { external: prevRec.external } : {}),
         ...(prevRec?.auth ? { auth: prevRec.auth } : {}),
         ...(prevRec?.shebang ? { shebang: prevRec.shebang } : {}),
         ...(prevRec?.mesh ? { mesh: prevRec.mesh } : {}),
+        ...(prevRec?.meshWanted ? { meshWanted: true as const } : {}),
         ...(prevRec?.meshOff ? { meshOff: true as const } : {}),
         ...(prevRec?.limits ? { limits: prevRec.limits } : {}),
         ...(prevRec?.disk ? { disk: prevRec.disk } : {}),
@@ -2336,8 +2408,7 @@ export class TubStore {
           issues.push({ level: 'warning', message: `not pushed to ${draft.source.repo}: ${(err as Error).message}` });
         }
       }
-      // With the mesh on for every tub, a new tub (or one that just gained a web service) joins once this deploy is done.
-      if (this.meshOn && !draft.mesh && !draft.meshOff && (meta.public || meta.project)) setTimeout(() => void this.syncMesh().catch(() => undefined), 0);
+      if (this.meshOn && meshRequested(draft)) setTimeout(() => void this.syncMesh().catch(() => undefined), 0);
 
       return {
         name,
@@ -2719,7 +2790,7 @@ export class TubStore {
   }
 
   /** The tub's own limits (null for a key goes back to the instance's). Prunes at once. */
-  setSnapshotLimits(name: string, l: { maxCount?: number | null; maxBytes?: number | null; everyHours?: number | null }): Promise<Limits & { own: (keyof Limits)[] }> {
+  setSnapshotLimits(name: string, l: { maxAgeDays?: number | null; maxCount?: number | null; maxBytes?: number | null; everyHours?: number | null }): Promise<Limits & { own: (keyof Limits)[] }> {
     return this.busy(name, 'updating', async () => {
       await this.known(name);
       const limits = await this.snapshots.setLimits(name, l);
@@ -2746,8 +2817,11 @@ export class TubStore {
     const taken: string[] = [];
     const state = await this.state.read();
     for (const name of Object.keys(state.tubs)) {
-      if (this.activity.has(name) || !Snapshots.hasData(this.tubDir(name))) continue;
-      if (!(await this.snapshots.due(name, now))) continue;
+      if (this.activity.has(name)) continue;
+      if (this.snapshots.limits(name).maxAgeDays) {
+        await this.busy(name, 'pruning snapshots', () => this.snapshots.prune(name, now)).catch((e: Error) => console.error(e.message));
+      }
+      if (!Snapshots.hasData(this.tubDir(name)) || !(await this.snapshots.due(name, now))) continue;
       try {
         const began = Date.now();
         await this.busy(name, 'snapshotting', async () => {
@@ -3871,6 +3945,7 @@ export class TubStore {
   private removeOne(name: string): Promise<void> {
     return this.busy(name, 'deleting', async () => {
       const state = await this.known(name);
+      await this.scans.forget(name);
       if (hostnamesOf(state.tubs[name]).length) {
         // Take the addresses down first, so they never point at nothing.
         await this.unpublish(name, state);
@@ -4122,13 +4197,37 @@ export class TubStore {
     return out;
   }
 
-  /** Applies a change to a tub's rules, routing again when it is on the web; puts the record back if that fails. */
+  /** Only a pair already assigned to this tub and service can redirect. */
+  setRedirect(name: string, domain: string, target: 'apex' | 'www' | 'off') {
+    return this.rules(name, 'changing redirect', (rec) => {
+      if (target === 'off') {
+        delete rec.redirect;
+        return;
+      }
+      const edge = this.requireEdge();
+      const apex = edge.hostname('@', domain);
+      const www = edge.hostname('www', domain);
+      const addresses = addressesOf(rec, '');
+      const root = addresses.find(a => a.host === apex);
+      if (!root || !addresses.some(a => a.host === www && a.service === root.service)) {
+        throw new TubError(409, 'add both @ and www on this domain to the same public service first');
+      }
+      const from = target === 'apex' ? www : apex;
+      const why = edge.rulesRefusal(from);
+      if (why) throw new TubError(409, why);
+      rec.redirect = { from, to: target === 'apex' ? apex : www };
+    });
+  }
+
+  /** Apply new rules to live addresses, rolling back if routing fails. */
   private rules(name: string, verb: string, change: (rec: TubRecord) => void): Promise<TubInfo> {
     return this.busy(name, verb, async () => {
       const state = await this.known(name);
       const rec = state.tubs[name];
-      const { gate, maintenance } = rec;
+      const { gate, maintenance, redirect } = rec;
       const restore = () => {
+        if (redirect) rec.redirect = redirect;
+        else delete rec.redirect;
         if (gate) rec.gate = gate;
         else delete rec.gate;
         if (maintenance) rec.maintenance = maintenance;

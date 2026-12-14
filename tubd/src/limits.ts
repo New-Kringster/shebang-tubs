@@ -1,7 +1,8 @@
-// Limits per tub: Off, Fair or Capped. Every service of a tub (its mesh
-// sidecar too) runs in one cgroup, a systemd slice of its own, so a limit
+// Fair and Capped put every service of a tub (its mesh
+// sidecar too) in one cgroup, a systemd slice of its own, so a limit
 // covers the whole tub however many containers it has:
 //
+// - Container: Docker sets each cap separately on each service, without a slice.
 // - Off: no slice, no limits; Docker's defaults, as before limits existed.
 // - Fair: caps nothing. The slice's cpu.weight and io.weight only, so an idle
 //   machine is all the tub's, and under contention each tub gets its share
@@ -11,7 +12,7 @@
 //   tub is slowed, not killed), memory.low (memory kept for it under
 //   pressure) and pids.max.
 //
-// All of it changes while the tub runs. tubd runs in a container, and the
+// Changing container limits recreates the services. Slice limits can change live. tubd runs in a container, and the
 // slice belongs to the host's systemd, so tubd sets the properties through a
 // short-lived helper container that runs `systemctl set-property --runtime`
 // on the host (tubd's Docker socket already allows this; nothing else is
@@ -20,7 +21,7 @@
 import { TubError } from './errors.ts';
 import { run } from './run.ts';
 
-export type LimitMode = 'off' | 'fair' | 'capped';
+export type LimitMode = 'off' | 'fair' | 'capped' | 'container';
 export type Priority = 'low' | 'normal' | 'high';
 
 export interface Limits {
@@ -57,7 +58,7 @@ export function parseSize(v: unknown, field: string): number | undefined {
 export function parseLimits(input: unknown, hostCpus: number): Limits {
   const b = (typeof input === 'object' && input !== null ? input : {}) as Record<string, unknown>;
   const mode = b.mode;
-  if (mode !== 'off' && mode !== 'fair' && mode !== 'capped') throw new TubError(400, 'mode is off, fair or capped');
+  if (mode !== 'off' && mode !== 'fair' && mode !== 'capped' && mode !== 'container') throw new TubError(400, 'mode is off, fair, capped or container');
   if (mode === 'off') return { mode };
   if (mode === 'fair') {
     const priority = b.priority ?? 'normal';
@@ -72,6 +73,7 @@ export function parseLimits(input: unknown, hostCpus: number): Limits {
   }
   const memory = parseSize(b.memory, 'memory');
   const memoryHigh = parseSize(b.memoryHigh, 'memoryHigh');
+  if (mode === 'container' && memoryHigh !== undefined) throw new TubError(400, 'memoryHigh needs a systemd slice');
   const memoryLow = parseSize(b.memoryLow, 'memoryLow');
   for (const [k, v] of [['memory', memory], ['memoryHigh', memoryHigh], ['memoryLow', memoryLow]] as const) {
     if (v !== undefined && v < MIN_MEMORY && k !== 'memoryLow') throw new TubError(400, `${k} is at least 32M: less and most apps can't start`);

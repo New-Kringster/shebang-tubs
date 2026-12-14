@@ -73,6 +73,7 @@ export interface ProxyRoute {
 
 /** What tubd's Caddy does before a request reaches a tub. */
 export interface FrontRules {
+  redirect?: string;
   /** The tub is down for maintenance: every request gets a 503 page instead. */
   maintenance?: { tub: string; message?: string };
   /** A password in front of the whole tub (HTTP basic auth); `hash` is bcrypt, as `caddy hash-password` writes it. */
@@ -100,6 +101,12 @@ function ruleHandlers(rules: FrontRules | undefined): { before: object[]; instea
         body: maintenancePage(rules.maintenance.tub, rules.maintenance.message),
       },
     };
+  }
+  if (rules?.redirect) {
+    return { before: [], instead: {
+      handler: 'static_response', status_code: 308,
+      headers: { Location: ['https://' + rules.redirect + '{http.request.uri}'] },
+    } };
   }
   if (rules?.gate) {
     return { before: [{ handler: 'authentication', providers: { http_basic: { accounts: [{ username: rules.gate.user, password: rules.gate.hash }], realm: 'restricted' } } }] };

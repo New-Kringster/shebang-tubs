@@ -152,7 +152,7 @@ export function buildOverride(
   /** Named volumes to keep in the tub folder, each with the host folder that holds it. */
   volumes: readonly { name: string; device: string }[] = [],
   /** The tub's slice, and every service of the tub, when it has limits. */
-  cgroup?: { slice: string; services: readonly string[] },
+  cgroup?: ({ slice: string } | { limits: import('./limits.ts').Limits }) & { services: readonly string[] },
   /** Each of the tub's own networks and the subnet tubd gave it. */
   subnets: Readonly<Record<string, string>> = {},
 ): string {
@@ -227,7 +227,15 @@ export function buildOverride(
     nets.push('      tubd-edge:', `        aliases: ${JSON.stringify(a.aliases)}`);
     add(svc, nets.join('\n'));
   }
-  if (cgroup) for (const svc of [...cgroup.services, ...(mesh ? [MESH_SERVICE] : [])]) add(svc, `    cgroup_parent: ${JSON.stringify(cgroup.slice)}`);
+  if (cgroup) for (const svc of [...cgroup.services, ...(mesh ? [MESH_SERVICE] : [])]) {
+    if ('slice' in cgroup) add(svc, `    cgroup_parent: ${JSON.stringify(cgroup.slice)}`);
+    else {
+      const l = cgroup.limits;
+      for (const [key, value] of Object.entries({ cpus: l.cpus, mem_limit: l.memory, mem_reservation: l.memoryLow, pids_limit: l.pids })) {
+        if (value !== undefined) add(svc, `    ${key}: ${value}`);
+      }
+    }
+  }
   const own = Object.entries(subnets).sort(([a], [b]) => a.localeCompare(b));
   if (services.size === 0 && !volumes.length && !own.length) return 'services: {}\n';
   const lines = ['# Written by tubd. Not part of the tub; regenerated when it changes.', 'services:'];

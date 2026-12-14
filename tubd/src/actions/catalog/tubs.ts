@@ -1,5 +1,8 @@
 // Actions on one tub: deploying, running, watching, addresses, files,
 // history, snapshots, limits and the rest of what a tub's page offers.
+import { randomUUID } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { engines } from '../../database.ts';
 import { readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { tempDir } from '../../archive.ts';
@@ -224,6 +227,13 @@ export const tubActions: Action[] = [
     run: (i, _c, d) => d.store.usage(i.name, i.range),
   }),
   action({
+    id: 'tub.redirect.set', method: 'PUT', path: '/v1/tubs/:name/redirect', group: 'apps',
+    title: 'Change the redirect for {name}', done: 'Changed the redirect for {name}',
+    doc: 'One 308 redirect per tub. First add @ and www as addresses of the same service with an explicit connected Cloudflare domain. The target keeps the original path and query.',
+    input: { name, domain: s.str('connected domain'), target: s.str('destination or off', { enum: ['apex', 'www', 'off'] as const }) },
+    run: (i, _c, d) => d.store.setRedirect(i.name, i.domain, i.target),
+  }),
+  action({
     id: 'tub.domain.set', method: 'PUT', path: '/v1/tubs/:name/domain', group: 'apps',
     title: 'Make {name} public', done: 'Made {name} public',
     doc: 'Gives the tub its public address https://<label>.<domain> (domain: one of the connected ones; default the main one).',
@@ -239,7 +249,7 @@ export const tubActions: Action[] = [
   action({
     id: 'tub.address.add', method: 'POST', path: '/v1/tubs/:name/addresses', group: 'apps',
     title: 'Add an address to {name}', done: 'Gave {name} another address',
-    doc: 'One more address, https://<label>.<domain>, for a public service.',
+    doc: 'One more address for a public service. With an explicit Cloudflare zone, @ selects its apex and www selects its www host.',
     input: { name, label: s.str('the first part of the address'), service: s.opt(s.str('which public service; default the first')), domain: s.opt(s.str('a connected domain')) },
     run: (i, _c, d) => {
       const label = i.label.trim().toLowerCase();
@@ -510,6 +520,49 @@ export const tubActions: Action[] = [
     run: (i, c, d) => d.store.previewPull(i.name, i.pr, c.by),
   }),
   action({
+    id: 'tub.scan.get', method: 'GET', path: '/v1/tubs/:name/scan', group: 'read',
+    title: 'Show the latest image scan for {name}', doc: 'Last successful report, last attempt and error, running and nightly flags.',
+    input: { name }, run: (i, _c, d) => d.store.scanInfo(i.name),
+  }),
+  action({
+    id: 'tub.scan.run', method: 'POST', path: '/v1/tubs/:name/scan', group: 'apps',
+    title: 'Scan images for {name}', done: 'Scanned images for {name}', doc: 'Trivy checks installed packages in each distinct container image. All severity totals and the first 500 findings per image, most severe first.',
+    input: { name }, run: (i, _c, d) => d.store.scanImages(i.name),
+  }),
+  action({
+    id: 'tub.scan.schedule', method: 'PUT', path: '/v1/tubs/:name/scan', group: 'apps',
+    title: 'Set nightly image scans for {name}', done: 'Set nightly scans for {name}', doc: 'Once daily from 02:00 UTC, with catch-up later that day.',
+    input: { name, nightly: s.bool('scan every night') }, run: (i, _c, d) => d.store.setScan(i.name, i.nightly),
+  }),
+  action({
+    id: 'tub.database.export', method: 'GET', path: '/v1/tubs/:name/database/:service/:engine', group: 'terminal', sensitive: true,
+    title: 'Export {name} database', doc: 'Native dump of the configured database, or all databases for Mongo. Requires database tools in the running service.',
+    input: { name, service: s.str('compose service'), engine: s.str('database engine', { enum: engines }) },
+    run: async (i, _c, d) => {
+      const file = path.join(tmpdir(), randomUUID());
+      await d.store.database(i.name, i.service, i.engine, file, false);
+      return { reply: 'file', file, filename: i.name + '.dump', type: 'application/octet-stream', remove: true };
+    },
+  }),
+  action({
+    id: 'tub.database.restore', method: 'POST', path: '/v1/tubs/:name/database/:service/:engine', group: 'terminal', sensitive: true, destructive: true, body: 'raw',
+    title: 'Restore {name} database', done: 'Restored {name} database',
+    doc: 'Send a trusted native dump as the body. Replaces matching objects. MySQL and Mongo may partially apply on failure. Back up first. confirm must repeat the tub name.',
+    input: { name, service: s.str('compose service'), engine: s.str('database engine', { enum: engines }), confirm: s.str('repeat the tub name', { in: 'query' }) },
+    run: async (i, c, d) => {
+      if (i.confirm !== i.name) throw new TubError(400, 'confirm must repeat the tub name');
+      const dir = await tempDir('tubd-restore-');
+      try {
+        const file = path.join(dir, 'dump');
+        await saveRaw(c.raw(), file);
+        await d.store.database(i.name, i.service, i.engine, file, true);
+        return { restored: true };
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+  }),
+  action({
     id: 'tub.snapshots', method: 'GET', path: '/v1/tubs/:name/snapshots', group: 'read',
     title: 'List {name}\'s snapshots', doc: '{snapshots: [{id, at, reason, bytes, code?}], limits, bytes, hasData}.',
     input: { name },
@@ -553,8 +606,8 @@ export const tubActions: Action[] = [
     id: 'tub.snapshot.limits', method: 'PUT', path: '/v1/tubs/:name/snapshots/limits', group: 'apps',
     title: 'Change how many snapshots {name} keeps', done: 'Changed how many snapshots {name} keeps',
     doc: 'The tub\'s own snapshot limits; null for the instance\'s.',
-    input: { name, maxCount: s.opt({ ...s.int('keep at most this many', { min: 1 }), nullable: true as const }), maxBytes: s.opt({ ...s.num('keep at most this many bytes', { min: 0 }), nullable: true as const }), everyHours: s.opt({ ...s.num('take one every so many hours; 0 never', { min: 0 }), nullable: true as const }) },
-    run: (i, _c, d) => d.store.setSnapshotLimits(i.name, { maxCount: i.maxCount, maxBytes: i.maxBytes, everyHours: i.everyHours }),
+    input: { name, maxAgeDays: s.opt({ ...s.int('expire after days, 0 disables expiry', { min: 0 }), nullable: true as const }), maxCount: s.opt({ ...s.int('keep at most this many', { min: 1 }), nullable: true as const }), maxBytes: s.opt({ ...s.num('keep at most this many bytes', { min: 0 }), nullable: true as const }), everyHours: s.opt({ ...s.num('take one every so many hours; 0 never', { min: 0 }), nullable: true as const }) },
+    run: (i, _c, d) => d.store.setSnapshotLimits(i.name, { maxAgeDays: i.maxAgeDays, maxCount: i.maxCount, maxBytes: i.maxBytes, everyHours: i.everyHours }),
   }),
   action({
     id: 'tub.mesh.get', method: 'GET', path: '/v1/tubs/:name/mesh', group: 'read',
@@ -578,17 +631,17 @@ export const tubActions: Action[] = [
   }),
   action({
     id: 'tub.limits.get', method: 'GET', path: '/v1/tubs/:name/limits', group: 'read',
-    title: 'Show {name}\'s limits', doc: '{mode: off|fair|capped, priority?, cpus?, memory?, memoryHigh?, memoryLow?, pids?, supported, reason?, inSlice, machine, usage?}.',
+    title: 'Show {name}\'s limits', doc: '{mode: off|fair|capped|container, priority?, cpus?, memory?, memoryHigh?, memoryLow?, pids?, supported, reason?, inSlice, machine, usage?}.',
     input: { name },
     run: (i, _c, d) => d.store.limitsInfo(i.name),
   }),
   action({
     id: 'tub.limits.set', method: 'PUT', path: '/v1/tubs/:name/limits', group: 'apps',
     title: 'Change {name}\'s limits', done: 'Changed {name}\'s limits',
-    doc: 'Changes them while the tub runs: mode off|fair|capped; fair takes priority low|normal|high; capped takes cpus, memory, memoryHigh, memoryLow, pids (sizes as bytes or "512M").',
+    doc: 'Changes them while the tub runs: mode off|fair|capped|container; container applies caps per service via Compose without systemd, recreates running containers and excludes memoryHigh; fair takes priority low|normal|high; capped takes cpus, memory, memoryHigh, memoryLow, pids (sizes as bytes or "512M").',
     input: {
       name,
-      mode: s.opt(s.str('off, fair or capped')),
+      mode: s.opt(s.str('off, fair, capped or container')),
       priority: s.opt(s.str('fair: low, normal or high')),
       cpus: sizeOrNull('capped: CPUs, such as 1.5'),
       memory: sizeOrNull('capped: the most memory'),
@@ -610,7 +663,7 @@ export const tubActions: Action[] = [
   action({
     id: 'tub.disk.set', method: 'PUT', path: '/v1/tubs/:name/disk', group: 'apps',
     title: 'Change {name}\'s disk', done: 'Changed {name}\'s disk',
-    doc: 'disk: true|false gives it a disk of its own or a plain folder (data copied, the tub stopped meanwhile); maxBytes raises a sparse disk\'s maximum ("200G" or bytes).',
+    doc: 'disk: true|false gives it a disk of its own or a plain folder (data copied, the tub stopped meanwhile); maxBytes sets a btrfs referenced-byte quota or raises a sparse disk\'s maximum ("200G" or bytes).',
     input: { name, disk: s.opt(s.bool('a disk of its own')), maxBytes: s.opt(s.any('the new maximum, "200G" or bytes')) },
     run: (i, _c, d) => d.store.setDisk(i.name, { disk: i.disk, maxBytes: i.maxBytes } as never),
   }),
