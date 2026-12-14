@@ -176,13 +176,13 @@ export const instanceActions: Action[] = [
   action({
     id: 'instance.set', method: 'PUT', path: '/v1/instance', group: 'settings',
     title: 'Change the instance', done: 'Changed the instance\'s settings',
-    doc: 'One of: {name} names the instance (its dashboard address); {dashboardPublic} opens or closes the dashboard to the internet; {mobileConnect} switches Mobile connect; {disks} gives new tubs a disk of their own; {mesh} switches the tubs mesh for every tub.',
+    doc: 'One of: {name} names the instance (its dashboard address); {dashboardPublic} opens or closes the dashboard to the internet; {mobileConnect} switches Mobile connect; {disks} gives new tubs a disk of their own; {mesh} permits opted-in tubs to join the mesh.',
     input: {
       name: s.opt(s.str('the instance\'s name')),
       dashboardPublic: s.opt(s.bool('open the dashboard to the internet')),
       mobileConnect: s.opt(s.bool('Mobile connect')),
       disks: s.opt(s.bool('a disk of its own for each new tub')),
-      mesh: s.opt(s.bool('the tubs mesh for every tub')),
+      mesh: s.opt(s.bool('enable mesh for opted-in tubs')),
     },
     run: async (i, _c, d) => {
       if (typeof i.mobileConnect === 'boolean') return d.store.setMobileConnect(i.mobileConnect);

@@ -31,7 +31,7 @@ interface Saved {
   uuid?: string;
   /** A disk of its own for each new tub (false: plain folders, as before). */
   disks?: boolean;
-  /** The tubs mesh for every tub: each joins with its own machine, unless the owner keeps it off. */
+  /** Allow opted-in tubs to join the mesh. */
   mesh?: boolean;
   meshHead?: MeshHeadChoice;
   /** The dashboard address the owner last used, for approval links. */

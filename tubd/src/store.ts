@@ -272,7 +272,8 @@ export interface TubInfo {
   shebangApp?: string;
   /** On the owner's tubs mesh: the hostname its sidecar reports (it answers at <hostname>.tubs.internal). */
   mesh?: string;
-  /** The owner kept it off the mesh while the mesh is on for every tub. */
+  /** Requested membership, even when the instance switch is off. */
+  meshWanted?: boolean;
   meshOff?: boolean;
   /** Fair or Capped, with its settings; absent for Off. */
   limits?: TubLimits;
@@ -323,6 +324,12 @@ export type LimitsInfo = TubLimits & {
  */
 async function meshService(dir: string, meta: TubMeta): Promise<string | undefined> {
   return meta.public?.service ?? (meta.project ? (await serviceNames(dir))[0] : undefined);
+}
+
+// Older records cannot distinguish a manual join from an automatic one.
+// Keep active connections, but never infer need from a port or project.
+export function meshRequested(rec: Pick<TubRecord, 'meshWanted' | 'meshOff' | 'mesh'>): boolean {
+  return !rec.meshOff && !!(rec.meshWanted || rec.mesh);
 }
 
 /** Every service compose.yaml in `dir` names. */
@@ -1055,22 +1062,24 @@ export class TubStore {
    * its machine leaves the mesh and the sidecar goes.
    */
   setMesh(name: string, on: boolean, opts: { auto?: boolean } = {}): Promise<TubInfo> {
-    if (on && !opts.auto && !this.meshOn) return Promise.reject(new TubError(409, 'tubs mesh is off for this instance: switch it on in Settings > Mesh, and every tub joins'));
+    if (on && !opts.auto && !this.meshOn) return Promise.reject(new TubError(409, 'tubs mesh is off for this instance: switch it on in Settings > Mesh first'));
     return this.busy(name, on ? 'joining the mesh' : 'leaving the mesh', async () => {
       const state = await this.known(name);
       const rec = state.tubs[name];
       const dir = this.tubDir(name);
       const meta = await readMeta(dir);
-      // The owner's own choice for this tub (not the instance switch): remembered while the mesh is on.
-      let chose = false;
-      if (!opts.auto) {
-        if (on && rec.meshOff) {
-          delete rec.meshOff;
-          chose = true;
-        } else if (!on && this.meshOn && !rec.meshOff) {
-          rec.meshOff = true;
-          chose = true;
-        }
+      // Recheck queued work against the current record. A manual choice can
+      // change after the background sync calculated its work list.
+      if (opts.auto && on !== (this.meshOn && meshRequested(rec) && await this.meshable(name))) return this.info(name, state);
+      const chose = !opts.auto;
+      if (chose && on) {
+        rec.meshWanted = true;
+        delete rec.meshOff;
+      } else if (chose) {
+        delete rec.meshWanted;
+        rec.meshOff = true;
+      } else if (rec.mesh && !rec.meshOff) {
+        rec.meshWanted = true;
       }
       if (on ? this.onWantedMesh(rec) : !rec.mesh) {
         if (chose) await this.state.write(state);
@@ -1219,7 +1228,7 @@ export class TubStore {
     return { choice: (await this.meshHeadView()).choice, sync: this.meshStatus().sync };
   }
 
-  /** Whether the owner switched the mesh on for this instance (every tub joins unless kept off). */
+  /** Whether the owner switched the mesh on for this instance. */
   get meshOn(): boolean {
     return this.cfg.instance?.mesh ?? false;
   }
@@ -1229,12 +1238,7 @@ export class TubStore {
     return { on: this.meshOn, sync: { ...this.meshSync, errors: { ...this.meshSync.errors } } };
   }
 
-  /**
-   * Switches the mesh on or off for the whole instance. On: every tub with a
-   * web service joins (each gets its own machine), and so does every new
-   * one, unless the owner keeps it off. Off: every tub leaves. The tubs
-   * change in the background; meshStatus() reports the progress.
-   */
+  /** The instance switch permits opted-in tubs to join. Off disconnects them without losing their choices. */
   async setInstanceMesh(on: boolean): Promise<{ on: boolean; sync: MeshSync }> {
     if (on) this.meshTarget(); // a head that is on, or shebang's agreed to and connected; else a 409 that says so
     await this.cfg.instance?.set({ mesh: on });
@@ -1261,7 +1265,7 @@ export class TubStore {
         const state = await this.state.read();
         const todo: { name: string; on: boolean }[] = [];
         for (const [name, rec] of Object.entries(state.tubs)) {
-          const should = want && !rec.meshOff && (await this.meshable(name));
+          const should = want && meshRequested(rec) && (await this.meshable(name));
           if (should ? !this.onWantedMesh(rec) : !!rec.mesh) todo.push({ name, on: should });
         }
         const errors: Record<string, string> = {};
@@ -2038,6 +2042,7 @@ export class TubStore {
       ...(await this.look(name, meta)),
       shebangApp: rec.shebang?.id,
       ...(rec.mesh ? { mesh: rec.mesh.hostname } : {}),
+      meshWanted: meshRequested(rec),
       ...(rec.meshOff ? { meshOff: true } : {}),
       ...(rec.limits ? { limits: rec.limits } : {}),
       ...(rec.disk ? { disk: rec.disk.kind } : {}),
@@ -2245,6 +2250,7 @@ export class TubStore {
         ...(prevRec?.auth ? { auth: prevRec.auth } : {}),
         ...(prevRec?.shebang ? { shebang: prevRec.shebang } : {}),
         ...(prevRec?.mesh ? { mesh: prevRec.mesh } : {}),
+        ...(prevRec?.meshWanted ? { meshWanted: true as const } : {}),
         ...(prevRec?.meshOff ? { meshOff: true as const } : {}),
         ...(prevRec?.limits ? { limits: prevRec.limits } : {}),
         ...(prevRec?.disk ? { disk: prevRec.disk } : {}),
@@ -2402,8 +2408,7 @@ export class TubStore {
           issues.push({ level: 'warning', message: `not pushed to ${draft.source.repo}: ${(err as Error).message}` });
         }
       }
-      // With the mesh on for every tub, a new tub (or one that just gained a web service) joins once this deploy is done.
-      if (this.meshOn && !draft.mesh && !draft.meshOff && (meta.public || meta.project)) setTimeout(() => void this.syncMesh().catch(() => undefined), 0);
+      if (this.meshOn && meshRequested(draft)) setTimeout(() => void this.syncMesh().catch(() => undefined), 0);
 
       return {
         name,

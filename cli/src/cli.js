@@ -1399,6 +1399,12 @@ const COMMANDS = {
     summary: "Put a snapshot's data back (--code: and the code it ran).",
     run: simple(needing(2, 'restore <tub> <id> [--code]', (a, f) => ['POST', `${tub(a[0])}/snapshots/${encodeURIComponent(a[1])}/restore`, { code: f.code === true }])),
   },
+  mesh: { usage: 'mesh <tub> [on|off]', summary: 'Show, request or disable a mesh sidecar for one tub.', run: simple(needing(1, 'mesh <tub> [on|off]', (a) => {
+    const p = tub(a[0]) + '/mesh';
+    if (!a[1]) return ['GET', p];
+    if (!['on', 'off'].includes(a[1])) throw usageError('Expected on or off');
+    return ['PUT', p, { on: a[1] === 'on' }];
+  })) },
   address: { usage: 'address <tub> <label> <domain>', summary: 'Add a second address. Use @ for the domain itself.', run: simple(needing(3, 'address <tub> <label> <domain>', (a) => ['POST', tub(a[0]) + '/addresses', { label: a[1], domain: a[2] }])) },
   redirect: { usage: 'redirect <tub> <domain> <apex|www|off>', summary: 'Choose the destination for a pair of @ and www addresses.', run: simple(needing(3, 'redirect <tub> <domain> <apex|www|off>', (a) => ['PUT', tub(a[0]) + '/redirect', { domain: a[1], target: a[2] }])) },
   domain: {

@@ -931,13 +931,13 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 
 ### `PUT /v1/instance`
 
-`instance.set`: One of: {name} names the instance (its dashboard address); {dashboardPublic} opens or closes the dashboard to the internet; {mobileConnect} switches Mobile connect; {disks} gives new tubs a disk of their own; {mesh} switches the tubs mesh for every tub.
+`instance.set`: One of: {name} names the instance (its dashboard address); {dashboardPublic} opens or closes the dashboard to the internet; {mobileConnect} switches Mobile connect; {disks} gives new tubs a disk of their own; {mesh} permits opted-in tubs to join the mesh.
 
 - `name` (string, body, optional): the instance's name
 - `dashboardPublic` (boolean, body, optional): open the dashboard to the internet
 - `mobileConnect` (boolean, body, optional): Mobile connect
 - `disks` (boolean, body, optional): a disk of its own for each new tub
-- `mesh` (boolean, body, optional): the tubs mesh for every tub
+- `mesh` (boolean, body, optional): enable mesh for opted-in tubs
 
 ### `POST /v1/onboarding`
 
