@@ -895,6 +895,21 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.deepEqual(calls.splice(0), ['notes db postgres export', 'notes db postgres restore']);
   });
 
+  it('lets another owner administer the team and revokes only the removed owner', async () => {
+    const body = { username: 'second', password: 'a new owner password' };
+    assert.equal((await req('POST', '/v1/owners', { headers: key(), body })).status, 403);
+    const added = await req('POST', '/v1/owners', { headers: owner(), body });
+    assert.equal(added.status, 200);
+    assert.doesNotMatch(await added.text(), /password|scrypt/);
+    const login = await req('POST', '/v1/session', { headers: { 'x-tubd-csrf': '1' }, body });
+    assert.deepEqual(await login.json(), { username: 'second' });
+    const headers = { ...owner(), cookie: login.headers.get('set-cookie')!.split(';')[0]! };
+    assert.equal((await req('GET', '/v1/owners', { headers })).status, 200);
+    assert.equal((await req('DELETE', '/v1/owners/second?confirm=second', { headers: owner() })).status, 200);
+    assert.equal((await req('GET', '/v1/session', { headers })).status, 401);
+    assert.equal((await req('GET', '/v1/session', { headers: owner() })).status, 200);
+  });
+
   it('opens a terminal over a WebSocket: owner only, from the dashboard\'s own origin', async () => {
     const port = (server.address() as AddressInfo).port;
     /** Opens the WebSocket; resolves with the status, and the socket once switched. */

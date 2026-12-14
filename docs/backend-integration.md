@@ -95,3 +95,26 @@ successful report. For each entry in report.images, show services, image
 digest, counts and total. The findings array contains at most 500 entries
 per image. Use id, package, version, severity and optional fixed.
 Scanning needs room for one image archive and a cached vulnerability database.
+
+## Equal owners and mesh membership (0.61)
+
+GET /v1/owners returns user names and creation times. POST the username
+and password to the same route. DELETE /v1/owners/:username?confirm=:username
+revokes that owner. Any owner can do this, including removing themselves
+while another remains. The registered owner actions also work for agents
+when the existing access mode is full. Scoped keys cannot manage owners.
+Shared automation keys remain instance credentials. Rotate them separately
+when someone who knew them leaves.
+
+Each dashboard session has a personal password and linked shebang identity.
+Changing a password leaves other owners signed in. Console recovery on a
+multi-owner instance needs the existing name to recover. It still signs out
+every session and phone. A legacy owner and existing sessions migrate on
+load. Back up the private state before upgrading.
+
+The instance mesh switch allows selected tubs to join. It no longer enrolls
+new apps. A web port, a project name and placement on a managed worker
+never imply membership. Show meshWanted from tub info for the requested
+state and GET /v1/tubs/:name/mesh for the actual state. Set with PUT
+{"on":true} or {"on":false}, or use tubs mesh NAME on or off. Existing
+members are preserved because old records do not say why they joined.

@@ -1389,6 +1389,24 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 - `id` (string, path): the phone
 
+### `GET /v1/owners`
+
+`owners.list`: Owner user names and creation dates. Each owner has full control.
+
+### `POST /v1/owners`
+
+`owners.add` (sensitive): Create another equal owner. Supply the initial password privately.
+
+- `username` (string, body): unique user name
+- `password` (string, body): initial password, at least ten characters
+
+### `DELETE /v1/owners/:username`
+
+`owners.remove` (destructive): Revokes this owner’s dashboard and phone access. At least one owner must remain.
+
+- `username` (string, path): owner
+- `confirm` (string, query): repeat the name
+
 ### `POST /v1/owner/password`
 
 `owner.password`: Changes the owner's password (current is not needed when there is none yet) and signs out every other session.

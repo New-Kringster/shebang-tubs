@@ -1399,6 +1399,13 @@ const COMMANDS = {
     summary: "Put a snapshot's data back (--code: and the code it ran).",
     run: simple(needing(2, 'restore <tub> <id> [--code]', (a, f) => ['POST', `${tub(a[0])}/snapshots/${encodeURIComponent(a[1])}/restore`, { code: f.code === true }])),
   },
+  owners: { usage: 'owners [add <name> --password-env VAR | remove <name> --confirm <name>]', summary: 'List or manage equal owners with full access.', run: simple((a, f) => {
+    if (!a.length) return ['GET', '/v1/owners'];
+    const username = a[1];
+    if (a[0] === 'add' && username && passwordFlag(f)) return ['POST', '/v1/owners', { username, password: passwordFlag(f) }];
+    if (a[0] === 'remove' && username && f.confirm === username) return ['DELETE', '/v1/owners/' + encodeURIComponent(username) + query({ confirm: username })];
+    throw usageError('owners add <name> --password-env VAR | owners remove <name> --confirm <name>');
+  }) },
   mesh: { usage: 'mesh <tub> [on|off]', summary: 'Show, request or disable a mesh sidecar for one tub.', run: simple(needing(1, 'mesh <tub> [on|off]', (a) => {
     const p = tub(a[0]) + '/mesh';
     if (!a[1]) return ['GET', p];
