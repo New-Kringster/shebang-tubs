@@ -34,6 +34,7 @@ import { Auth } from './auth.ts';
 import { Downloads } from './downloads.ts';
 import { CloudflareConnect, DEFAULT_CLOUDFLARE_CLIENT, DEFAULT_OAUTH_RELAY } from './cloudflare-connect.ts';
 import { DEFAULT_RESERVED, Edge } from './edge.ts';
+import { Fleet } from './fleet.ts';
 import { MeshHead } from './mesh-head.ts';
 import { Onboarding } from './onboarding.ts';
 import { ServicesConsent } from './consent.ts';
@@ -200,7 +201,10 @@ setInterval(() => void analytics.tidy().catch((e: Error) => console.error(`analy
 const registries = new Registries(path.join(dir, '.tubd'), (args, input) => run('docker', args, { input }));
 await registries.apply().catch((e: Error) => console.error(`registry logins: ${e.message}`));
 
+const fleet = new Fleet(store.stateDir, instanceSettings.uuid);
+await fleet.init();
 const handler = createHandler({
+  fleet,
   registries,
   meshHead,
   store,

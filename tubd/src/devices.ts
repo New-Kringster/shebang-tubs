@@ -20,6 +20,7 @@ import path from 'node:path';
 import { TubError } from './errors.ts';
 
 export interface Device {
+  ownerId?: string;
   id: string;
   name: string;
   /** How it proved it was the owner. */
@@ -83,14 +84,14 @@ export class Devices {
   }
 
   /** Adds a phone whose owner proof the caller has already checked. The same access key again replaces the old entry. */
-  async enroll(name: string, access: string, approve: string, via: Device['via']): Promise<Device> {
+  async enroll(name: string, access: string, approve: string, via: Device['via'], ownerId?: string): Promise<Device> {
     toKey(access);
     toKey(approve);
     if (access === approve) throw new TubError(400, 'the access and approve keys must differ');
     const rest = this.devices.filter((d) => d.access !== access);
     if (rest.length >= MAX_DEVICES) throw new TubError(409, `at most ${MAX_DEVICES} phones: remove one in Settings first`);
     const clean = name.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 80) || 'phone';
-    const d: StoredDevice = { id: randomBytes(6).toString('hex'), name: clean, via, createdAt: new Date().toISOString(), access, approve };
+    const d: StoredDevice = { ...(ownerId ? { ownerId } : {}), id: randomBytes(6).toString('hex'), name: clean, via, createdAt: new Date().toISOString(), access, approve };
     this.devices = [...rest, d];
     await this.save();
     return pub(d);

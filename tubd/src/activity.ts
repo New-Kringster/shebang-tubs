@@ -13,6 +13,7 @@ export interface Receipt {
   actor: 'owner' | 'agent' | 'github' | 'tubd';
   /** The agent's name, when it signed in with the command line tool. */
   agent?: string;
+  owner?: string;
   /** What was done, in words: "Deployed notes", "Made notes public". */
   summary: string;
   /** The tub it was about, if any. */

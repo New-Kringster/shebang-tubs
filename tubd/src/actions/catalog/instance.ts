@@ -46,7 +46,7 @@ export const instanceActions: Action[] = [
     input: {},
     run: (_i, c, d) =>
       c.caller.kind === 'owner'
-        ? { kind: 'owner', username: d.auth.username, methods: d.auth.methods, shebangEmail: d.auth.shebangEmail, access: d.settings?.access ?? 'scoped' }
+        ? { kind: 'owner', ...d.auth.profile(c.caller.session), access: d.settings?.access ?? 'scoped' }
         : { kind: 'key', ...(c.caller.agent ? { agent: { id: c.caller.agent.id, name: c.caller.agent.name, ...(c.caller.agent.grant ? { grant: c.caller.agent.grant } : {}), ...(c.caller.agent.asked ? { asked: c.caller.agent.asked } : {}) } } : {}), access: d.settings?.access ?? 'scoped' },
   }),
   action({
@@ -352,6 +352,30 @@ export const instanceActions: Action[] = [
 
   // --- the owner's account -------------------------------------------------------
   action({
+    id: 'owners.list', method: 'GET', path: '/v1/owners', group: 'owner',
+    title: 'List equal owners', doc: 'Owner user names and creation dates. Each owner has full control.',
+    input: {}, run: (_i, _c, d) => d.auth.listOwners(),
+  }),
+  action({
+    id: 'owners.add', method: 'POST', path: '/v1/owners', group: 'owner', sensitive: true,
+    title: 'Add owner {username}', done: 'Added owner {username}', doc: 'Create another equal owner. Supply the initial password privately.',
+    input: { username: s.str('unique user name'), password: s.str('initial password, at least ten characters') },
+    run: (i, c, d) => d.auth.addOwner(i.username, i.password, c.caller.kind === 'owner' ? c.caller.session : undefined),
+  }),
+  action({
+    id: 'owners.remove', method: 'DELETE', path: '/v1/owners/:username', group: 'owner', destructive: true,
+    title: 'Remove owner {username}', done: 'Removed owner {username}', doc: 'Revokes this owner’s dashboard and phone access. At least one owner must remain.',
+    input: { username: s.str('owner'), confirm: s.str('repeat the name') },
+    run: async (i, _c, d) => {
+      if (i.confirm !== i.username) throw new TubError(400, 'confirm must repeat the user name');
+      const owners = await d.auth.removeOwner(i.username);
+      for (const device of d.devices?.list() ?? []) {
+        if (!d.auth.hasOwner(device.ownerId ?? 'legacy')) await d.devices!.revoke(device.id);
+      }
+      return owners;
+    },
+  }),
+  action({
     id: 'owner.password', method: 'POST', path: '/v1/owner/password', group: 'owner',
     title: 'Change the password', done: 'Changed the owner password',
     doc: 'Changes the owner\'s password (current is not needed when there is none yet) and signs out every other session.',
@@ -365,7 +389,11 @@ export const instanceActions: Action[] = [
     id: 'owner.shebang.unlink', method: 'POST', path: '/v1/owner/shebang/unlink', group: 'owner',
     title: 'Unlink the shebang account', done: 'Unlinked the shebang account', doc: 'Stops the shebang account signing in (needs a password).',
     input: {},
-    run: async (_i, _c, d) => (await d.auth.unlinkShebang(), { methods: d.auth.methods }),
+    run: async (_i, c, d) => {
+      const session = c.caller.kind === 'owner' ? c.caller.session : undefined;
+      await d.auth.unlinkShebang(session);
+      return { methods: d.auth.profile(session).methods };
+    },
   }),
   action({
     id: 'apikey.get', method: 'GET', path: '/v1/api-key', group: 'settings', sensitive: true,
