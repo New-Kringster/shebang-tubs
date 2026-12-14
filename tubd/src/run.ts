@@ -18,6 +18,8 @@ export interface RunOptions {
   input?: string;
   /** Collect stderr into the output too, in the order it arrives (docker logs prints a container's stderr there). */
   mergeStderr?: boolean;
+  /** stdout and stderr as they arrive, for a log someone watches. */
+  onOutput?: (chunk: string) => void;
 }
 
 export function run(cmd: string, args: string[], opts: RunOptions = {}): Promise<string> {
@@ -29,10 +31,14 @@ export function run(cmd: string, args: string[], opts: RunOptions = {}): Promise
     });
     let out = '';
     let err = '';
-    child.stdout.on('data', (d: Buffer) => (out += d));
+    child.stdout.on('data', (d: Buffer) => {
+      out += d;
+      opts.onOutput?.(d.toString());
+    });
     child.stderr.on('data', (d: Buffer) => {
       err += d;
       if (opts.mergeStderr) out += d;
+      opts.onOutput?.(d.toString());
     });
     child.on('error', reject);
     // A command that exits without reading stdin closes the pipe: EPIPE, not a failure of its own.

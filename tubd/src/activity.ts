@@ -122,6 +122,7 @@ export function describe(method: string, p: string): { summary: string; tub?: st
   const words: Record<string, string> = {
     'PUT /v1/tunnel': 'Turned public addresses on',
     'DELETE /v1/tunnel': 'Turned public addresses off',
+    'PUT /v1/tunnel/main': 'Changed the main domain',
     'POST /v1/tunnel/login': 'Started Connect Cloudflare',
     'PUT /v1/auth-providers': 'Saved sign-in providers',
     'POST /v1/services/connect': 'Started connecting shebang services',

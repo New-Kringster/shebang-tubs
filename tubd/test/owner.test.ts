@@ -90,7 +90,7 @@ describe('owner sign-in with shebang, and receipts', () => {
     const session = cookieOf(back, 'tubd_session')!;
     assert.ok(session);
     const me = await (await get('/v1/session', { cookie: session })).json();
-    assert.deepEqual(me, { kind: 'owner', username: OWNER.email, methods: { password: false, sherlock: true }, shebangEmail: OWNER.email });
+    assert.deepEqual(me, { kind: 'owner', username: OWNER.email, methods: { password: false, sherlock: true }, shebangEmail: OWNER.email, access: 'scoped' });
     assert.equal(sherlock.s.clients.at(-1)?.token_endpoint_auth_method, 'none', 'a public client: no secret to keep');
     assert.deepEqual(sherlock.s.clients.at(-1)?.redirect_uris, [`${base}/v1/owner/shebang/callback`]);
     assert.equal((sherlock.s.clients.at(-1) as { logo_uri?: string } | undefined)?.logo_uri, `${base}/app-icon.png`, 'the client carries the dashboard\'s app icon');
@@ -135,12 +135,12 @@ describe('owner sign-in with shebang, and receipts', () => {
     const key = { authorization: `Bearer ${auth.apiKey}` };
     assert.equal((await fetch(`${base}/v1/tubs/notes/stop`, { method: 'POST', headers: key })).status, 200);
     assert.equal((await fetch(`${base}/v1/tubs/ghost/stop`, { method: 'POST', headers: key })).status, 404);
-    assert.equal((await fetch(`${base}/v1/api-key/rotate`, { method: 'POST', headers: key })).status, 403);
+    assert.equal((await fetch(`${base}/v1/access`, { method: 'PUT', headers: { ...key, 'content-type': 'application/json' }, body: JSON.stringify({ mode: 'full' }) })).status, 403);
     const list = await (await fetch(`${base}/v1/activity`, { headers: key })).json();
     assert.deepEqual(
       list.map((r: { actor: string; summary: string; ok: boolean; error?: string }) => [r.actor, r.summary, r.ok, r.error]),
       [
-        ['agent', 'Replaced the API key', false, 'HTTP 403'],
+        ['agent', 'Gave agents access', false, "only the owner, or an agent while agents have full access, can change the owner's own account"],
         ['agent', 'Stopped ghost', false, 'no tub named ghost'],
         ['agent', 'Stopped notes', true, undefined],
         ['owner', `Created the owner account (shebang: ${OWNER.email})`, true, undefined],

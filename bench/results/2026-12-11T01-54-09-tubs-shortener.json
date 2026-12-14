@@ -1,0 +1,31 @@
+{
+  "run": "2026-12-11T01-54-09-tubs-shortener",
+  "target": "tubs",
+  "prompt": "shortener",
+  "model": "sonnet",
+  "passed": false,
+  "check": {
+    "ok": false,
+    "error": "no public address reported"
+  },
+  "blocked": "The `shebang-tubs` npm package can't be installed from the default registry. Please give me the correct package name or registry URL (for example, an `--registry` flag or a tarball link), or a different way to deploy to testtub.ocrelo.com. Then I'll run the login and send you the approval link.",
+  "timedOut": false,
+  "exitCode": 0,
+  "seconds": 15,
+  "costUsd": 0.13901970000000002,
+  "turns": 4,
+  "touches": [],
+  "frictions": [
+    {
+      "command": "npx -y shebang-tubs@latest login https://testtub.ocrelo.com --no-wait",
+      "output": "Exit code 1\nnpm error code E404\nnpm error 404 Not Found - GET https://registry.npmjs.org/shebang-tubs - Not found\nnpm error 404\nnpm error 404  'shebang-tubs@latest' is not in this registry.\nnpm error 404\nnpm error 404 Note that you can also install from a\nnpm error 404 tarball, folder, http url, or git url.\nnpm error A complete log of this run can be found in: /home/node/.npm/_logs/2026-12-11T01_54_12_604Z-debug-0.log"
+    }
+  ],
+  "stderrTail": [
+    "A backup file exists at: /home/node/.claude/backups/.claude.json.backup.1796954033234",
+    "You can manually restore it by running: cp -f \"/home/node/.claude/backups/.claude.json.backup.1796954033234\" \"/home/node/.claude.json\"",
+    "Claude configuration file not found at: /home/node/.claude.json",
+    "A backup file exists at: /home/node/.claude/backups/.claude.json.backup.1796954033234",
+    "You can manually restore it by running: cp -f \"/home/node/.claude/backups/.claude.json.backup.1796954033234\" \"/home/node/.claude.json\""
+  ]
+}

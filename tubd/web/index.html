@@ -24,6 +24,7 @@
           </button>
           <a class="nav-item" href="#/settings" data-nav="settings" data-icon="gear"><span>Settings</span></a>
           <a class="nav-item" href="#/settings/account" data-nav="account" data-icon="user"><span>Account</span></a>
+          <button class="nav-item" id="goto" data-icon="search" aria-keyshortcuts="Control+K"><span>Search</span></button>
           <span class="nav-spacer"></span>
           <button type="button" class="nav-item" id="signout" data-icon="logout"><span>Sign out</span></button>
         </div>
@@ -174,6 +175,7 @@
         </div>
       </div>
     </template>
+    <a class="nav-busy" id="busy" hidden></a>
     <div class="toasts" id="toasts" aria-live="polite"></div>
     <noscript><p class="loading">The dashboard needs JavaScript.</p></noscript>
   </body>

@@ -1,4 +1,4 @@
-# Shebang services: MQTT, TURN, the inbox and the mesh
+# Shebang services: MQTT, TURN, email, the inbox and the mesh
 
 Services shebang hosts for tubs, on the owner's shebang account. tubd offers
 them only once the owner turns them on and agrees. `shebang-tubs services`
@@ -7,7 +7,7 @@ says whether they did; if not, build without them or ask the owner.
 ## Asking for them
 
 ```yaml
-shebang: [mqtt, turn]   # or one of them
+shebang: [mqtt, turn, email]   # or some of them
 ```
 
 On deploy the tub gets an app of its own on the owner's account, and its
@@ -37,6 +37,20 @@ For WebRTC. When a client is about to connect, the server side POSTs
 RTCPeerConnection({ iceServers })`. Free accounts get 3 relayed sessions per
 app at once, at 500 kbit/s each.
 
+## Email
+
+For mail the app sends: sign-in links, receipts, notices. The server side
+POSTs `SHEBANG_EMAIL_URL` with `Authorization: Bearer $SHEBANG_APP_KEY` and
+`{to, subject, text and/or html, replyTo?, fromName?}` (`to` is an address
+or a list); the answer is `{id, sent, remainingToday}`. It goes out from
+shebang's address as "<fromName or the tub's name> via shebang"; set
+`replyTo` for replies. Free accounts reach 100 recipients a day, 10 per
+message (approved accounts 2000); past that the answer is 429 with
+`retryAfter` seconds, so queue and retry rather than drop. A 501 or 404 means
+shebang has not turned email on yet: use the owner's own provider then,
+through a shared key (`keys`). Nothing arrives yet: mail to the app is not
+built.
+
 ## The webhook inbox
 
 Always-on public URLs that keep every request, so Stripe, GitHub and bot
@@ -49,7 +63,9 @@ tubd can't give it to a tub yet: don't put `inbox` in `shebang:` until
 A private network across the owner's machines. When the owner switches it
 on, every tub with a web app joins as a machine of its own and reaches the
 owner's other mesh tubs by name: `<tub>-<instance>.tubs.internal`, or the
-short name. Nothing in the tub changes for it, and there is no sign-in to
+short name. An instance on shebang's mesh hub answers
+`<tub>-<instance>.mesh.internal` too (`api GET /v1/mesh` gives each machine's
+`dnsName`). Nothing in the tub changes for it, and there is no sign-in to
 build. Use it for one tub calling another (an API, a database on another
 machine) instead of a public address.
 
@@ -59,3 +75,32 @@ machine) instead of a public address.
 
 Direct connections are unlimited. Traffic that has to go through shebang's
 relay is limited to 10 Mbit/s per machine.
+
+### Projects across instances
+
+One app can run as several tubs, on this instance and on others joined to
+the same mesh head: the part that needs the office network (a printer, a
+door controller) at the office, the rest at home. Give every part the same
+`project:` in its tub.yaml. Each part is still a plain tub of its own,
+deployed, exported and backed up on its own.
+
+On the mesh the parts then reach each other by tub name alone: a tub
+`notes-db` on another instance answers at `notes-db` (and
+`notes-db.mesh.internal`), so write `postgres://notes-db:5432/...` in the
+app. A service of the tub's own compose.yaml with the same name answers
+first. Two parts with the same tub name on different instances clash, and
+neither answers by that name until one is renamed. A part joins the mesh
+through its `public` service, or its first service when it has none (a
+database part needs no `public`, and gets no LAN port).
+
+- `projects`: every project here, each part with where it runs and whether
+  the mesh head hears from it.
+- `projects <project>`: one of them, with any clashes.
+
+Files that several parts need are yours to arrange: tubs doesn't copy or
+mount them between instances. Keep them in one part and let the others
+reach it by name over the mesh, for example through the app's own API or a
+small S3 service in that part's compose.yaml.
+
+This needs the mesh hub (shebang's, this instance's own head, or another
+head it joined), not the tubs mesh.

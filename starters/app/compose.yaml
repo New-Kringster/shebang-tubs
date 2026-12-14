@@ -1,0 +1,63 @@
+# {{name}}: a small web app with Postgres. Plain Docker Compose: it runs
+# anywhere with `node init.mjs && docker compose up -d`. All state is under
+# ./data, secrets in ./.env.
+services:
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run with the tub's .env}
+      POSTGRES_DB: app
+    volumes:
+      - ./data/db:/var/lib/postgresql
+    healthcheck:
+      test: [CMD, pg_isready, -U, postgres, -d, app]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  # One-shot: loads ./restore after an import, or db/schema.sql on a fresh
+  # tub. Never runs twice. The app waits for it.
+  restore:
+    image: postgres:18-alpine
+    restart: "no"
+    depends_on:
+      db: { condition: service_healthy }
+    entrypoint: [sh, /tub/restore.sh]
+    environment:
+      PGHOST: db
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: app
+    volumes:
+      - ./db/restore.sh:/tub/restore.sh:ro
+      - ./db/schema.sql:/tub/schema.sql:ro
+      - ./restore:/restore:ro
+
+  # Writes the dump that `restore` loads. tubs runs it on export, never otherwise.
+  export:
+    image: postgres:18-alpine
+    profiles: [tub-export]
+    restart: "no"
+    depends_on:
+      db: { condition: service_healthy }
+    entrypoint: [sh, -c, 'set -e; pg_dump -Fc -n public -f /restore/app.dump; echo export: done']
+    environment:
+      PGHOST: db
+      PGUSER: postgres
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: app
+    volumes:
+      - ./restore:/restore
+
+  app:
+    build: services/app
+    restart: unless-stopped
+    depends_on:
+      restore: { condition: service_completed_successfully }
+    environment:
+      PORT: 3000
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@db:5432/app
+      TUB_PUBLIC_URL: ${TUB_PUBLIC_URL:-http://localhost:8080}
+    ports:
+      - "${APP_PORT:-8080}:3000"

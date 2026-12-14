@@ -153,7 +153,10 @@ export function fakeLoginStore() {
 export function fakeDocker() {
   const calls: { args: string[]; env?: Record<string, string> }[] = [];
   const containers = new Map<string, string>(); // name -> image
+  const ports = new Map<string, string>(); // tubd's Caddy: name -> the ports it was made with
   const networks = new Set<string>();
+  /** Fails `docker run` of an image, as a port already taken would. */
+  const failRun = new Set<string>();
   const docker = async (args: string[], env?: Record<string, string>) => {
     calls.push({ args, env });
     const [cmd] = args;
@@ -166,17 +169,23 @@ export function fakeDocker() {
     if (cmd === 'inspect') {
       const image = containers.get(args.at(-1)!);
       if (!image) throw new Error('no such container');
+      if (args[2].includes('tubd.caddy.ports')) return `true ${image} ${ports.get(args.at(-1)!) ?? ''}`;
       return args[2].includes('Running') ? `true ${image}` : 'running';
     }
     if (cmd === 'run') {
-      // cloudflared: the image follows `-e TUNNEL_TOKEN`; frpc: it follows the mounted folder.
-      const image = args.includes('TUNNEL_TOKEN') ? args[args.indexOf('TUNNEL_TOKEN') + 1] : args[args.indexOf('-v') + 2];
-      return (containers.set(args[args.indexOf('--name') + 1], image), 'cid');
+      // cloudflared: the image follows `-e TUNNEL_TOKEN`; Caddy: it comes before `caddy run`; frpc: it follows the mounted folder.
+      const caddy = args.lastIndexOf('caddy');
+      const image = args.includes('TUNNEL_TOKEN') ? args[args.indexOf('TUNNEL_TOKEN') + 1] : caddy > 0 && args[caddy + 1] === 'run' ? args[caddy - 1] : args[args.indexOf('-v') + 2];
+      if (failRun.has(image)) throw new Error('Bind for 0.0.0.0:80 failed: port is already allocated');
+      const name = args[args.indexOf('--name') + 1];
+      const label = args.find((a) => a.startsWith('tubd.caddy.ports='));
+      if (label) ports.set(name, label.split('=')[1]);
+      return (containers.set(name, image), 'cid');
     }
     if (cmd === 'rm') return (containers.delete(args.at(-1)!), '');
     return '';
   };
-  return { calls, containers, networks, docker };
+  return { calls, containers, networks, docker, failRun };
 }
 
 export const PK = `pk_test_${Buffer.from('happy-cat-12.clerk.accounts.dev$').toString('base64')}`;
@@ -433,7 +442,9 @@ export function fakeGitHub(root: string) {
     approved: false,
     denied: false,
     deviceCodes: 0,
-    repos: new Map<string, { private: boolean; hooks: Map<number, { url: string; secret: string }> }>(),
+    repos: new Map<string, { private: boolean; hooks: Map<number, { url: string; secret: string; events?: string[] }> }>(),
+    /** Open pull requests by repository; a test adds refs/pull/<n>/head to the bare repo itself. */
+    pulls: new Map<string, { number: number; title: string; sha: string; base: string; fork?: boolean; author?: string }[]>(),
     hookSeq: 0,
   };
   const json = (status: number, body: unknown) => new Response(status === 204 ? null : JSON.stringify(body), { status });
@@ -470,7 +481,7 @@ export function fakeGitHub(root: string) {
       s.repos.set(full, { private: b.private ?? false, hooks: new Map() });
       return json(201, { ...view(full), size: 0 });
     }
-    const m = /^\/repos\/([^/]+\/[^/]+)(\/branches|\/hooks(?:\/(\d+))?)?$/.exec(url.pathname);
+    const m = /^\/repos\/([^/]+\/[^/]+)(\/branches|\/pulls|\/hooks(?:\/(\d+))?)?$/.exec(url.pathname);
     const repo = m && s.repos.get(m[1]!);
     if (!m || !repo) return json(404, { message: 'Not Found' });
     if (!m[2]) return json(200, view(m[1]!));
@@ -479,10 +490,21 @@ export function fakeGitHub(root: string) {
       const out = execFileSync('git', ['--git-dir', `${root}/${m[1]}.git`, 'for-each-ref', '--format=%(refname:short)', 'refs/heads']).toString();
       return json(200, out.split('\n').filter(Boolean).map((name) => ({ name })));
     }
+    if (m[2] === '/pulls') {
+      const base = url.searchParams.get('base');
+      const list = (s.pulls.get(m[1]!) ?? []).filter((p) => !base || p.base === base);
+      return json(200, list.map((p) => ({ number: p.number, title: p.title, html_url: `https://github.com/${m[1]}/pull/${p.number}`, user: { login: p.author ?? 'dev' }, head: { sha: p.sha, ref: `pr-${p.number}`, repo: { full_name: p.fork ? `someone/${m[1]!.split('/')[1]}` : m[1] } } })));
+    }
+    if (m[3] && method === 'PATCH') {
+      const h = repo.hooks.get(Number(m[3]));
+      if (!h) return json(404, { message: 'Not Found' });
+      h.events = (JSON.parse(String(init?.body)) as { events: string[] }).events;
+      return json(200, { id: Number(m[3]) });
+    }
     if (m[2] === '/hooks' && method === 'POST') {
-      const b = JSON.parse(String(init?.body)) as { config: { url: string; secret: string } };
+      const b = JSON.parse(String(init?.body)) as { config: { url: string; secret: string }; events: string[] };
       const id = ++s.hookSeq;
-      repo.hooks.set(id, { url: b.config.url, secret: b.config.secret });
+      repo.hooks.set(id, { url: b.config.url, secret: b.config.secret, events: b.events });
       return json(201, { id });
     }
     if (m[3] && method === 'DELETE') return repo.hooks.delete(Number(m[3])) ? json(204, null) : json(404, { message: 'Not Found' });

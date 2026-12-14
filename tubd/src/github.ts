@@ -33,6 +33,8 @@ interface Saved {
   at: string;
   /** Signs the webhooks tubd adds to repositories. */
   hookSecret: string;
+  /** When the token stops working, if it has an expiry (fine-grained and some classic tokens): GitHub says so on every answer. */
+  expiresAt?: string;
 }
 
 export interface GitHubStatus {
@@ -41,6 +43,8 @@ export interface GitHubStatus {
   avatar?: string;
   via?: 'device' | 'token';
   at?: string;
+  /** When the token expires, if it does. */
+  expiresAt?: string;
   /** Whether the one-click connection is available (an OAuth app is configured). */
   device: boolean;
   /** A connection waiting for the owner on github.com. */
@@ -70,6 +74,32 @@ interface ApiRepo {
   pushed_at?: string;
   description?: string | null;
   size?: number;
+}
+
+/** What tubd's webhook reports: pushes deploy, pull requests make previews. */
+export const HOOK_EVENTS = ['push', 'pull_request'];
+
+/** An open pull request, as previews need it. */
+export interface Pull {
+  number: number;
+  title: string;
+  /** The head commit. */
+  sha: string;
+  /** The head branch. */
+  branch: string;
+  author: string;
+  url: string;
+  /** From another repository (a fork): its code is a stranger's. */
+  fork: boolean;
+  draft: boolean;
+}
+interface ApiPull {
+  number: number;
+  title?: string;
+  html_url?: string;
+  draft?: boolean;
+  user?: { login?: string };
+  head?: { sha?: string; ref?: string; repo?: { full_name?: string } | null };
 }
 
 export class GitHubError extends Error {
@@ -130,7 +160,7 @@ export class GitHub {
     const p = this.pending && this.pending.expiresAt > Date.now() ? this.pending : undefined;
     return {
       connected: !!this.saved,
-      ...(this.saved ? { login: this.saved.login, avatar: this.saved.avatar, via: this.saved.via, at: this.saved.at } : {}),
+      ...(this.saved ? { login: this.saved.login, avatar: this.saved.avatar, via: this.saved.via, at: this.saved.at, ...(this.saved.expiresAt ? { expiresAt: this.saved.expiresAt } : {}) } : {}),
       device: !!this.clientId,
       ...(p ? { pending: { userCode: p.userCode, verificationUri: p.verificationUri, expiresAt: new Date(p.expiresAt).toISOString() } } : {}),
       ...(this.lastError && !this.saved ? { error: this.lastError } : {}),
@@ -232,6 +262,7 @@ export class GitHub {
       via,
       at: new Date().toISOString(),
       hookSecret: this.saved?.hookSecret ?? randomBytes(32).toString('base64url'),
+      ...(this.expiry?.token === token ? { expiresAt: this.expiry.at } : {}),
     };
     const tmp = `${this.file}.${process.pid}.tmp`;
     await writeFile(tmp, JSON.stringify(saved, null, 2) + '\n', { mode: 0o600 });
@@ -288,10 +319,40 @@ export class GitHub {
     const r = (await this.call('POST', `/repos/${fullName}/hooks`, {
       name: 'web',
       active: true,
-      events: ['push'],
+      events: HOOK_EVENTS,
       config: { url, content_type: 'json', secret: this.saved?.hookSecret, insecure_ssl: '0' },
     })) as { id: number };
     return r.id;
+  }
+
+  /** Makes an existing webhook report the events tubd uses now (hooks from before previews report pushes only). */
+  async updateHook(fullName: string, id: number): Promise<void> {
+    checkRepoName(fullName);
+    await this.call('PATCH', `/repos/${fullName}/hooks/${id}`, { events: HOOK_EVENTS, active: true });
+  }
+
+  /** The open pull requests into `base`, newest first. */
+  async pulls(fullName: string, base: string): Promise<Pull[]> {
+    checkRepoName(fullName);
+    const out: Pull[] = [];
+    for (let page = 1; page <= 5; page++) {
+      const list = (await this.call('GET', `/repos/${fullName}/pulls?state=open&base=${encodeURIComponent(base)}&per_page=100&page=${page}`)) as ApiPull[];
+      for (const p of list) {
+        const head = p.head?.repo?.full_name ?? '';
+        out.push({
+          number: p.number,
+          title: p.title ?? '',
+          sha: p.head?.sha ?? '',
+          branch: p.head?.ref ?? '',
+          author: p.user?.login ?? '',
+          url: p.html_url ?? '',
+          fork: head.toLowerCase() !== fullName.toLowerCase(),
+          draft: p.draft === true,
+        });
+      }
+      if (list.length < 100) break;
+    }
+    return out;
   }
 
   async removeHook(fullName: string, id: number): Promise<void> {
@@ -325,6 +386,9 @@ export class GitHub {
     };
   }
 
+  /** The expiry GitHub last gave for a token. */
+  private expiry?: { token: string; at: string };
+
   private async call(method: string, at: string, body?: unknown, token = this.requireToken()): Promise<unknown> {
     let res: Response;
     try {
@@ -341,6 +405,14 @@ export class GitHub {
       });
     } catch (err) {
       throw new GitHubError(502, `could not reach GitHub: ${(err as Error).message}`);
+    }
+    const exp = tokenExpiry(res.headers.get('github-authentication-token-expiration'));
+    if (exp) {
+      this.expiry = { token, at: exp };
+      if (this.saved?.token === token && this.saved.expiresAt !== exp) {
+        this.saved.expiresAt = exp;
+        await writeFile(this.file, JSON.stringify(this.saved, null, 2) + '\n', { mode: 0o600 }).catch(() => undefined);
+      }
     }
     if (res.status === 204) return undefined;
     const data = (await res.json().catch(() => ({}))) as { message?: string; errors?: { message?: string }[] };
@@ -381,4 +453,13 @@ function toRepo(r: ApiRepo): Repo {
     ...(r.description ? { description: r.description } : {}),
     ...(r.size === 0 ? { empty: true } : {}),
   };
+}
+
+/** GitHub's token expiry header ("2026-12-31 00:00:00 UTC", or with an offset such as -0700) as ISO, or undefined. */
+export function tokenExpiry(h: string | null): string | undefined {
+  const m = h && /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}) (UTC|[+-]\d{4})$/.exec(h.trim());
+  if (!m) return undefined;
+  const zone = m[3] === 'UTC' ? 'Z' : `${m[3]!.slice(0, 3)}:${m[3]!.slice(3)}`;
+  const t = Date.parse(`${m[1]}T${m[2]}${zone}`);
+  return Number.isFinite(t) ? new Date(t).toISOString() : undefined;
 }

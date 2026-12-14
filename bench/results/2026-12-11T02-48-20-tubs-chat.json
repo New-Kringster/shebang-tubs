@@ -1,0 +1,43 @@
+{
+  "run": "2026-12-11T02-48-20-tubs-chat",
+  "target": "tubs",
+  "prompt": "chat",
+  "model": "sonnet",
+  "passed": true,
+  "check": {
+    "ok": false,
+    "error": "page.goto: net::ERR_NAME_NOT_RESOLVED at https://chatroom.ocrelo.com/",
+    "screenshot": ".runs/2026-12-11T02-48-20-tubs-chat/check.png"
+  },
+  "publicUrl": "https://chatroom.ocrelo.com",
+  "timedOut": false,
+  "exitCode": 0,
+  "seconds": 202,
+  "costUsd": 0.3098677,
+  "turns": 14,
+  "touches": [
+    {
+      "at": 0,
+      "who": "owner",
+      "what": "went through onboarding and connected a domain through a Cloudflare tunnel"
+    },
+    {
+      "at": 6245,
+      "who": "owner",
+      "what": "approved the agent's sign-in (node@6dd3886ddaf8)"
+    }
+  ],
+  "frictions": [],
+  "stderrTail": [
+    "A backup file exists at: /home/node/.claude/backups/.claude.json.backup.1796957199242",
+    "You can manually restore it by running: cp -f \"/home/node/.claude/backups/.claude.json.backup.1796957199242\" \"/home/node/.claude.json\"",
+    "Claude configuration file not found at: /home/node/.claude.json",
+    "A backup file exists at: /home/node/.claude/backups/.claude.json.backup.1796957199242",
+    "You can manually restore it by running: cp -f \"/home/node/.claude/backups/.claude.json.backup.1796957199242\" \"/home/node/.claude.json\""
+  ],
+  "recheck": {
+    "ok": true,
+    "at": "2026-12-11T02:54:13+00:00",
+    "why": "the check's own DNS failed, not the app: this network's resolver still held 'no such name' from a lookup right after the previous run's app was deleted (negative TTL 1800 s); re-run looking the name up in public DNS, as the runner now does"
+  }
+}

@@ -9,9 +9,14 @@ It needs Node 20 or later and has no dependencies.
 
 ## Log in
 
+Every instance serves the copy that matches it, so run it from there:
+
 ```sh
-npx -y shebang-tubs@latest login https://tubs.example.com
+npx -y https://tubs.example.com/cli.tgz login https://tubs.example.com
 ```
+
+The dashboard's "Connect an agent" text names the exact version
+(`/cli/<version>.tgz`); the tool then suggests commands the same way it was run.
 
 The command prints a short code and a link, then waits:
 
@@ -57,7 +62,7 @@ revokes the key on the instance and removes it from the file.
 
 ## Commands
 
-Run any of these as `npx -y shebang-tubs@latest <command>`. Every command
+Run any of these as `npx -y <instance>/cli/<version>.tgz <command>`. Every command
 takes `--url <url>` to pick a saved instance. JSON answers print as indented
 JSON on stdout; errors go to stderr with exit code 1, and usage mistakes exit 2.
 
@@ -71,6 +76,8 @@ JSON on stdout; errors go to stderr with exit code 1, and usage mistakes exit 2.
 | `list` | Every tub and the state of its services. |
 | `get <tub>` | One tub. |
 | `deploy <dir> [--name n] [--passphrase-env VAR] [--wait [--timeout s]]` | Zips a tub folder and deploys it. The name comes from `tub.yaml` (a plain compose folder needs `--name`). With `--wait`, see below. |
+| `new [<starter> <folder> [--name n]]` | Writes a starter, ready to deploy, into a new folder with the tub's name filled in: `page` (a one-page site), `form` (a site with a form whose entries a function keeps in KV), `app` (a web app with Postgres, export and restore wired). Alone, lists them. No instance or login needed. |
+| `dev <dir> [--port 8787] [--host 127.0.0.1]` | Runs a site (a folder with `wrangler.json`) on this machine with workerd, the runtime tubs runs it with, reloading on every change. npm fetches workerd the first time; no instance or login needed. |
 | `logs <tub> [--service s] [--tail n] [--follow]` | Recent logs, as text. `--follow` (`-f`) keeps printing new lines until Ctrl-C. |
 | `start <tub> [--wait [--timeout s]]` | Starts a tub. |
 | `stop <tub>` | Stops a tub. |
@@ -82,6 +89,8 @@ JSON on stdout; errors go to stderr with exit code 1, and usage mistakes exit 2.
 | `images [prune]` | Images tubd can clean up: old builds of this instance's tubs and builds for tubs that are gone. `prune` removes them. Pulled images and anything a container uses are never touched. |
 | `delete <tub> --confirm <tub>` | Deletes a tub and all its data. |
 | `export <tub> [--template] [--offline] [--passphrase-env VAR] [-o file]` | Downloads the tub as a zip, to `./<tub>.tub.zip` or `./<tub>-template.tub.zip`. |
+| `design [--css]`, `design set <file.json>`, `design clear` | The owner's design system, if they set one: as the guide shows it, or with `--css` as CSS variables to copy into a tub. `set` and `clear` change it, with settings access; `help design` shows the file. |
+| `import <zip> [--name n] [--passphrase-env VAR] [--wait [--timeout s]]` | Makes a new tub from an export zip as it is, with its data, dumps and `.env` (`deploy` carries code only). The name defaults to the file's; an existing tub is refused. |
 | `deployment <tub>` | The tub's per-deployment config on this instance. |
 | `history <tub> [--limit n]` | The tub's code versions, newest first. |
 | `revert <tub> <version>` | Puts an earlier code version back. The data stays, and a snapshot is taken first. |

@@ -2324,3 +2324,32 @@ input.tide-slider {
   .limit-meter .meter { grid-column: 1 / -1; margin: 0; }
   .limit-meter .usage-num { font-size: 13px; }
 }
+
+/* Keep the section list in the dashboard rail layout at every menu depth. */
+.workspace .secnav-group { display: none; }
+.workspace .adv-toggle { margin-left: auto; align-self: center; }
+.workspace .adv-toggle[aria-pressed=true] { background: var(--raised); }
+.workspace .secnav-item[data-adv]:not([aria-current]) { display: none; }
+body.advanced .workspace .secnav-item[data-adv]:not([aria-current]) { display: flex; }
+body.onboarding .workspace .nav { display: none; }
+#busy { position: fixed; bottom: 16px; right: 20px; z-index: var(--z-nav); background: var(--surface); }
+@media (min-width:861px) {
+  .workspace .secnav-list { display: contents; }
+}
+@media (max-width:860px) {
+  .workspace .secnav .adv-toggle { margin: 6px; }
+  body.advanced .workspace .secnav-item[data-adv]:not([aria-current]) { display: grid; }
+}
+@media (min-width: 861px) {
+  .workspace .secnav-toggle { display: none; }
+}
+@media (max-width: 520px) {
+  .workspace .fleet-head .row { gap: 5px; }
+  .workspace .fleet-head .view-switch { flex: none; }
+  .workspace .fleet-head .view-opt { width: 29px; }
+  .workspace .fleet-head .btn:not(.btn-icon) { width: 39px; height: 39px; min-height: 39px; }
+}
+@media (max-width: 375px) {
+  .workspace .fleet-head .row { grid-column: 1 / -1; grid-row: 2; justify-content: space-between; }
+  .workspace .fleet-head .tally { grid-row: 3; }
+}

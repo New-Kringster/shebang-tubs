@@ -1,10 +1,10 @@
-// Shebang services: MQTT and TURN that Braven hosts for tubs, tied to the
+// Shebang services: MQTT, TURN and email that Braven hosts for tubs, tied to the
 // owner's shebang account (services.shebang.pro).
 //
 // The owner connects once in Settings: an OAuth-shaped sign-in with PKCE,
 // after which tubd holds an account key. A tub then asks in tub.yaml:
 //
-//   services: [mqtt, turn]
+//   services: [mqtt, turn, email]
 //
 // and on deploy tubd gives it an app of its own on the account (named
 // <tub>@<instance id>), writing the app's key and MQTT login into its .env.
@@ -18,7 +18,7 @@ import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { TubError } from './errors.ts';
 
-export const SERVICES = ['mqtt', 'turn'] as const;
+export const SERVICES = ['mqtt', 'turn', 'email'] as const;
 export type ServiceId = (typeof SERVICES)[number];
 export const isService = (v: unknown): v is ServiceId => SERVICES.includes(v as ServiceId);
 
@@ -33,6 +33,7 @@ export const SERVICES_ENV: Record<'app' | ServiceId, readonly string[]> = {
   app: ['SHEBANG_SERVICES_URL', 'SHEBANG_APP_ID', 'SHEBANG_APP_KEY'],
   mqtt: ['MQTT_URL', 'MQTT_WS_URL', 'MQTT_USERNAME', 'MQTT_PASSWORD', 'MQTT_TOPIC_PREFIX'],
   turn: ['SHEBANG_TURN_URL'],
+  email: ['SHEBANG_EMAIL_URL'],
 };
 
 export const SERVICES_GUIDE: Record<ServiceId, string> = {
@@ -48,6 +49,12 @@ export const SERVICES_GUIDE: Record<ServiceId, string> = {
     'Authorization: Bearer SHEBANG_APP_KEY and {ttl? (seconds, default 3600)} and passes the answer\'s iceServers to ' +
     'new RTCPeerConnection({iceServers}). Never give SHEBANG_APP_KEY to a browser. Free accounts get 3 relayed sessions ' +
     'per app at once at 500 kbit/s each; approved accounts have no limit.',
+  email:
+    'Sending mail. The server side POSTs SHEBANG_EMAIL_URL with Authorization: Bearer SHEBANG_APP_KEY and ' +
+    '{to (an address or a list), subject, text and/or html, replyTo?, fromName?} and gets {id, sent, remainingToday}. ' +
+    'It goes out from shebang\'s address as "<fromName or the tub\'s name> via shebang"; replyTo takes the replies. ' +
+    'Free accounts send to 100 recipients a day (10 per message), approved 2000; past that, 429 with retryAfter seconds. ' +
+    '501 or 404 means shebang has not turned email on yet: use the owner\'s own mail provider then (a shared key, see keys).',
 };
 
 /** public: the shebang account only. beta: the services too. */
@@ -165,6 +172,8 @@ export interface MeshNode {
   online: boolean;
   lastSeen?: string;
   createdAt?: string;
+  /** What the owner's other machines call it, such as notes-sunny.mesh.internal. */
+  dnsName?: string;
 }
 
 /** One limit on the owner's shebang services account, and how much of it is used. */
@@ -198,6 +207,35 @@ export interface MeshList {
   /** Shebang's relay: traffic that can't go direct is capped per machine; direct connections are unlimited. */
   relay?: { capKbps: number };
   nodes: MeshNode[];
+  /** The domain machines answer to: tubs.internal on the tubs mesh, mesh.internal on the mesh hub. */
+  domain?: string;
+}
+
+/**
+ * Joining shebang's mesh hub: a one-time code for one machine, and the
+ * shebang-mesh build to run (its address and SHA-256, from services itself).
+ */
+export interface HubJoin {
+  server: string;
+  code: string;
+  /** The client build: an https address, or local:<file> for one in this tubd's image (its own head). */
+  client: { url: string; sha256: string };
+  /** On this instance's own head: the head's network, which the sidecar joins, and the agent's address there. */
+  head?: { network: string; endpoint: string };
+}
+
+/** The mesh hub (shebang's own WireGuard network, services 0.7): machines join with codes and are named by them. */
+export interface HubMeshApi {
+  /** Puts the network `network` in place and makes a single-use code for a machine named `name` on it. */
+  join(name: string, network: string): Promise<HubJoin>;
+  list(): Promise<MeshList>;
+  remove(id: string): Promise<void>;
+}
+
+interface HubView {
+  limits: { machines: number; rateKbps?: number };
+  dns?: { domain: string };
+  nodes: { id: string; name: string; kind: string; address: string; hostname?: string; online: boolean; lastHandshakeAt?: string; dnsName?: string; network?: string }[];
 }
 
 /** tubs mesh calls: a private network across the owner's machines, joined with keys from the account. */
@@ -245,6 +283,11 @@ export class ShebangServices {
   /** Connected, and the account is in the beta, as far as tubd last heard. */
   get beta(): boolean {
     return !!this.saved && this.saved.access !== 'public';
+  }
+
+  /** shebang services' address (its hub's server, as tubs' records name it). */
+  get address(): string {
+    return this.url;
   }
 
   /** The app name a tub gets: unique across the owner's instances. */
@@ -347,6 +390,7 @@ export class ShebangServices {
       if (r.mqtt) Object.assign(env, { MQTT_USERNAME: r.mqtt.username, MQTT_PASSWORD: r.mqtt.password });
     }
     if (uses.includes('turn')) env.SHEBANG_TURN_URL = `${this.url}/v1/turn/credentials`;
+    if (uses.includes('email')) env.SHEBANG_EMAIL_URL = `${this.url}/v1/email`;
     return { id: r.app.id, env, created };
   }
 
@@ -391,13 +435,13 @@ export class ShebangServices {
    * together from the account, its apps and the mesh, and counts tubs.dev
    * addresses on this instance (`relayAddresses`).
    */
-  async usage(relayAddresses: number): Promise<ServicesUsage> {
+  async usage(relayAddresses: number, opts: { meshHub?: boolean } = {}): Promise<ServicesUsage> {
     const own = await this.call<{ tier?: string; items?: UsageItem[] }>('GET', '/v1/account/usage').catch(() => undefined);
     if (own?.items) return { tier: own.tier, unlimited: own.tier !== undefined && own.tier !== 'free', items: own.items, source: 'services' };
     const [acct, apps, mesh] = await Promise.all([
       this.call<{ tier?: string; limits?: unknown }>('GET', '/v1/account').catch(() => undefined),
       this.call<{ apps: unknown[] }>('GET', '/v1/apps').catch(() => undefined),
-      this.mesh.list().catch(() => undefined),
+      (opts.meshHub ? this.hub : this.mesh).list().catch(() => undefined),
     ]);
     const tier = acct?.tier ?? this.saved?.tier;
     const free = tier === undefined || tier === 'free';
@@ -405,11 +449,12 @@ export class ShebangServices {
     if (mesh) items.push({ id: 'mesh', label: 'Mesh machines', used: mesh.nodes.length, limit: mesh.limit, note: 'A safety cap on every account' });
     items.push({ id: 'relay-addresses', label: 'tubs.dev addresses', used: relayAddresses, limit: free ? 300 : null, local: true, note: free ? 'Across up to 10 instances' : undefined });
     items.push({ id: 'relay-ports', label: 'tubs.dev ports', used: 0, limit: free ? 2 : null, local: true, note: 'TCP and UDP ports on edge.tubs.dev' });
-    if (apps) items.push({ id: 'apps', label: 'Apps', used: apps.apps.length, limit: 50, note: 'Tubs using MQTT, TURN or webhooks' });
+    if (apps) items.push({ id: 'apps', label: 'Apps', used: apps.apps.length, limit: 50, note: 'Tubs using MQTT, TURN, email or webhooks' });
     items.push({ id: 'relay-speed', label: 'Relay speed', note: free ? '10 Mbit/s per tubs.dev address' : 'No cap' });
     if (mesh?.relay) items.push({ id: 'mesh-relay', label: 'Mesh relay speed', note: `${Math.round(mesh.relay.capKbps / 1000)} Mbit/s per machine, only when it can't connect directly` });
     items.push({ id: 'turn', label: 'TURN', note: free ? '3 relayed sessions per app at once, 500 kbit/s each' : 'No limit' });
     items.push({ id: 'mqtt', label: 'MQTT', note: 'No traffic limit; 1,000 logins per app' });
+    items.push({ id: 'email', label: 'Email', note: free ? '100 recipients a day, up to 10 per message' : '2,000 recipients a day, up to 50 per message' });
     return { tier, unlimited: !free, items, source: 'tubd' };
   }
 
@@ -437,6 +482,45 @@ export class ShebangServices {
     list: () => this.call<MeshList>('GET', '/v1/mesh'),
     remove: async (id) => {
       await this.call('DELETE', `/v1/mesh/nodes/${encodeURIComponent(id)}`).catch((e: TubError) => {
+        if (e.status !== 404) throw e;
+      });
+    },
+  };
+
+  /** The mesh hub, through the connected account. */
+  readonly hub: HubMeshApi = {
+    join: async (name, network) => {
+      await this.call('PUT', `/v1/hub/networks/${encodeURIComponent(network)}`, { description: 'Tubs from shebang tubs: each tub with a web app is a machine here' });
+      const arch = process.arch === 'arm64' ? 'arm64' : 'amd64';
+      const file = `shebang-mesh-linux-${arch}`;
+      const sums = await this.call<string>('GET', '/hub/dl/SHA256SUMS', undefined, false, 'text');
+      const sha256 = sums.split('\n').map((l) => l.trim().split(/\s+/)).find((f) => f[1] === file)?.[0];
+      if (!sha256 || !/^[0-9a-f]{64}$/.test(sha256)) throw new TubError(502, `shebang services has no ${file} to run`);
+      const c = await this.call<{ code: string }>('POST', '/v1/hub/codes', { network, name, uses: 1, ttlMinutes: 60 });
+      return { server: this.url, code: c.code, client: { url: `${this.url}/hub/dl/${file}`, sha256 } };
+    },
+    list: async () => {
+      const v = await this.call<HubView>('GET', '/v1/hub');
+      return {
+        loginServer: this.url,
+        limit: v.limits.machines,
+        ...(v.limits.rateKbps ? { relay: { capKbps: v.limits.rateKbps } } : {}),
+        domain: v.dns?.domain ?? 'mesh.internal',
+        nodes: v.nodes
+          .filter((n) => n.kind === 'device')
+          .map((n) => ({
+            id: n.id,
+            name: n.name,
+            hostname: n.hostname ?? n.name,
+            addresses: [n.address],
+            online: n.online,
+            ...(n.lastHandshakeAt ? { lastSeen: n.lastHandshakeAt } : {}),
+            dnsName: n.dnsName ?? `${n.name}.${v.dns?.domain ?? 'mesh.internal'}`,
+          })),
+      };
+    },
+    remove: async (id) => {
+      await this.call('DELETE', `/v1/hub/nodes/${encodeURIComponent(id)}`).catch((e: TubError) => {
         if (e.status !== 404) throw e;
       });
     },

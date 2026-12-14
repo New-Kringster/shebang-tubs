@@ -190,6 +190,33 @@ describe('mobile api', () => {
     assert.equal((await signed(ph, id, 'POST', p, { decision: 'approve' }, (t) => ({ 'tubs-approval': es256(ph.approve, approvalMessage(settings.uuid, want!.id, 'approve', t)) }))).status, 404);
   });
 
+  it('lets a scoped agent ask for more from the phone', async () => {
+    const { ph, id } = await enroll();
+    await settings.setAccess('scoped');
+    const start = (await (await post('/v1/agent-login/device', { name: 'needs terminal', url: base })).json()) as { device_code: string; user_code: string };
+    await agents.approve(start.user_code, undefined, { groups: ['apps'], secrets: false });
+    const tok = (await (await post('/v1/agent-login/token', { device_code: start.device_code })).json()) as { access_token: string };
+    const key = { authorization: `Bearer ${tok.access_token}`, 'content-type': 'application/json' };
+    const ask = await fetch(`${base}/v1/agents/self/requests`, { method: 'POST', headers: key, body: JSON.stringify({ groups: ['terminal'], why: 'to read a crash' }) });
+    assert.equal(ask.status, 200);
+    const list = (await (await signed(ph, id, 'GET', '/mobile/v1/requests')).json()) as { requests: { id: string; kind: string; title: string; detail: Record<string, string> }[] };
+    const want = list.requests.find((r) => r.kind === 'agent-grant' && r.detail.name === 'needs terminal');
+    assert.ok(want, 'the phone lists the request');
+    assert.equal(want.detail.why, 'to read a crash');
+    assert.match(want.title, /terminal/);
+    const ok = await signed(ph, id, 'POST', `/mobile/v1/requests/${want.id}`, { decision: 'approve' }, (t) => ({ 'tubs-approval': es256(ph.approve, approvalMessage(settings.uuid, want.id, 'approve', t)) }));
+    assert.equal(ok.status, 200);
+    const k = agents.list().find((x) => x.name === 'needs terminal')!;
+    assert.deepEqual(k.grant, { groups: ['apps', 'terminal'], secrets: false });
+    assert.equal(k.asked, undefined);
+    // Full access: nothing to ask, so nothing on the phone.
+    await fetch(`${base}/v1/agents/self/requests`, { method: 'POST', headers: key, body: JSON.stringify({ groups: ['settings'] }) });
+    await settings.setAccess('full');
+    const after = (await (await signed(ph, id, 'GET', '/mobile/v1/requests')).json()) as { requests: { kind: string }[] };
+    assert.equal(after.requests.some((r) => r.kind === 'agent-grant'), false);
+    await settings.setAccess('scoped');
+  });
+
   it('denies an agent', async () => {
     const { ph, id } = await enroll();
     const start = (await (await post('/v1/agent-login/device', { name: 'stranger', url: base })).json()) as { device_code: string; user_code: string };

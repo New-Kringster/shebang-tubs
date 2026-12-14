@@ -4,7 +4,9 @@ import path from 'node:path';
 import { parse } from 'yaml';
 import { ICON_COLOR, ICON_NAME, isIconFile } from './icons.ts';
 import { isProvider, PROVIDERS, type ProviderId } from './providers.ts';
+import { ENV_KEY, type EnvNeed } from './env.ts';
 import { isService, SERVICES, type ServiceId } from './shebang-services.ts';
+import { parseTasks, type TaskDecl } from './tasks.ts';
 
 /** A service tubd can publish, and the container port it listens on. */
 export interface PublicService {
@@ -34,7 +36,8 @@ export interface TubMeta {
    * Sign-in for the tub's users. tubd gives the tub credentials for this
    * provider in its .env. `default` means the instance's default provider.
    */
-  auth?: { provider: ProviderId | 'default'; callbacks: string[] };
+  /** login: the path that starts sign-in, where a test sign-in begins (default /). */
+  auth?: { provider: ProviderId | 'default'; callbacks: string[]; login?: string };
   /**
    * The app's own page where a signed-in user manages their account (at
    * least sign out and delete it), as a path. Required on deploy when the
@@ -47,6 +50,13 @@ export interface TubMeta {
    */
   shebang?: ServiceId[];
   /**
+   * .env keys the app needs a value for, each a name or {key, about}. A
+   * deploy with one empty warns, and the environment editor asks for it.
+   */
+  needs?: EnvNeed[];
+  /** Commands tubd runs in a service on a schedule (see src/tasks.ts). */
+  tasks?: TaskDecl[];
+  /**
    * The tub's icon in the dashboard: the name of an icon in the public
    * library (GET /v1/icons), or an image file in the tub folder.
    */
@@ -57,6 +67,12 @@ export interface TubMeta {
   tags?: string[];
   /** The group a new tub joins on the tubs page. */
   group?: string;
+  /**
+   * The project the tub is a part of. Tubs with the same project, on this
+   * instance or another on the same mesh head, are shown together and reach
+   * each other by tub name over the mesh.
+   */
+  project?: string;
   /** Dashboard widgets the tub offers; tubd fetches their data, the dashboard draws them (src/widgets.ts). */
   widgets?: WidgetDecl[];
   /** Sections of the tub's own page, each a grid of its widgets. */
@@ -136,6 +152,8 @@ export function tagList(v: unknown): string[] {
 const DEFAULT_CALLBACK = '/auth/callback';
 
 export const TUB_NAME = /^[a-z][a-z0-9-]{1,30}[a-z0-9]$/;
+/** A project's name: lowercase letters, digits and -, up to 32 characters (the mesh head checks the same). */
+export const PROJECT_NAME = /^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/;
 
 export class MetaError extends Error {}
 
@@ -188,7 +206,14 @@ export function parseMeta(text: string): TubMeta {
       if (!/^\/[A-Za-z0-9._~!$&'()*+,;=:@%\/-]*$/.test(c)) throw new MetaError(`tub.yaml auth callback ${c} must be a path starting with /`);
     }
     if (!meta.public) throw new MetaError('tub.yaml auth needs a public service to sign users in on');
-    meta.auth = { provider: a.provider, callbacks };
+    let login: string | undefined;
+    if (a.login !== undefined) {
+      if (typeof a.login !== 'string' || a.login.length > 200 || !/^\/[A-Za-z0-9._~!$&'()*+,;=:@%\/?#-]*$/.test(a.login)) {
+        throw new MetaError('tub.yaml auth login must be the path that starts sign-in, starting with /, like /login');
+      }
+      login = a.login;
+    }
+    meta.auth = { provider: a.provider, callbacks, ...(login ? { login } : {}) };
   }
 
   if (raw.account !== undefined) {
@@ -206,6 +231,29 @@ export function parseMeta(text: string): TubMeta {
     if (list.length) meta.shebang = [...new Set(list)];
   }
 
+  if (raw.needs !== undefined && raw.needs !== null) {
+    const list = Array.isArray(raw.needs) ? raw.needs : [raw.needs];
+    const needs: EnvNeed[] = [];
+    for (const n of list) {
+      const key = typeof n === 'string' ? n : isRecord(n) && typeof n.key === 'string' ? n.key : '';
+      const about = isRecord(n) && typeof n.about === 'string' ? n.about.trim().slice(0, 300) : undefined;
+      if (!ENV_KEY.test(key)) throw new MetaError('tub.yaml needs must list .env keys, each a name like SMTP_HOST or {key: SMTP_HOST, about: "the mail server", required: true}');
+      if (isRecord(n) && n.required !== undefined && typeof n.required !== 'boolean') throw new MetaError(`tub.yaml needs ${key}: required is true or false`);
+      const required = isRecord(n) && n.required === true;
+      if (!needs.some((x) => x.key === key)) needs.push({ key, ...(about ? { about } : {}), ...(required ? { required } : {}) });
+    }
+    if (needs.length) meta.needs = needs;
+  }
+
+  if (raw.tasks !== undefined && raw.tasks !== null) {
+    try {
+      const tasks = parseTasks(raw.tasks);
+      if (tasks.length) meta.tasks = tasks;
+    } catch (err) {
+      throw new MetaError((err as Error).message);
+    }
+  }
+
   if (raw.icon !== undefined && raw.icon !== null) {
     const icon = typeof raw.icon === 'string' ? raw.icon.trim() : '';
     if (isIconFile(icon)) {
@@ -220,6 +268,10 @@ export function parseMeta(text: string): TubMeta {
   }
   const tags = tagList(raw.tags);
   if (tags.length) meta.tags = tags;
+  if (raw.project !== undefined && raw.project !== null && raw.project !== '') {
+    if (typeof raw.project !== 'string' || !PROJECT_NAME.test(raw.project)) throw new MetaError('tub.yaml project must be a project name: lowercase letters, digits and -, up to 32 characters, such as notes');
+    meta.project = raw.project;
+  }
   const group = groupName(raw.group);
   if (group) meta.group = group;
   if (raw.color !== undefined && raw.color !== null) {

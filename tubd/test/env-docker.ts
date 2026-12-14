@@ -1,0 +1,62 @@
+// Environment by key against real Docker: a deploy warns about a key tub.yaml
+// needs, setting it with apply reaches the running app, and a stopped tub stays
+// stopped. Run: node test/env-docker.ts (needs Docker, 7z and busybox:1.36).
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { setProjectPrefix } from '../src/override.ts';
+import { run } from '../src/run.ts';
+import { TubStore } from '../src/store.ts';
+
+const root = await mkdtemp(path.join(os.tmpdir(), 'tubd-env-docker-'));
+setProjectPrefix('tubdtest-');
+const store = new TubStore({ dir: root, hostAddress: 'localhost', portRange: [21840, 21849] });
+const step = (s: string) => console.log(`- ${s}`);
+const src = path.join(root, 'src');
+const get = async (port: number) => {
+  for (let i = 0; i < 30; i++) {
+    const t = await fetch(`http://localhost:${port}/`).then((r) => r.text(), () => undefined);
+    if (t !== undefined) return t.trim();
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  return 'no answer';
+};
+
+try {
+  await store.init();
+  await mkdir(src, { recursive: true });
+  await writeFile(path.join(src, 'tub.yaml'), 'name: envy\npublic: { service: web, port: 80 }\nneeds: [{key: GREETING, about: "what the page says"}]\n');
+  await writeFile(path.join(src, 'compose.yaml'), ['services:', '  web:', '    image: busybox:1.36', '    environment:', '      GREETING: ${GREETING:-nothing}', '    command: ["sh", "-c", "mkdir -p /w; echo \\"$$GREETING\\" > /w/index.html; httpd -f -p 80 -h /w"]', ''].join('\n'));
+  const zip = path.join(root, 'up.zip');
+  await run('7z', ['a', '-tzip', '-bso0', '-bsp0', zip, '.'], { cwd: src });
+
+  step('a deploy without the needed key warns');
+  const d = await store.deploy('envy', zip, undefined, 'agent');
+  assert.ok(d.warnings.some((w) => /GREETING/.test(w.message)), JSON.stringify(d.warnings));
+  assert.deepEqual((await store.env('envy')).missing, ['GREETING']);
+  assert.equal(await get(d.port!), 'nothing');
+
+  step('set with apply reaches the running app');
+  const set = await store.setEnvKeys('envy', { GREETING: "hello $there 'friend'" }, { apply: true, by: 'agent' });
+  assert.equal(set.applied, true);
+  assert.deepEqual(set.missing, []);
+  assert.equal(await get(d.port!), "hello $there 'friend'");
+  assert.equal((await store.env('envy', true)).vars.find((v) => v.key === 'GREETING')?.value, "hello $there 'friend'");
+  assert.equal((await stat(path.join(root, 'tubs', 'envy', '.env'))).mode & 0o777, 0o600);
+
+  step('a stopped tub stays stopped and reads it when it starts');
+  await store.stop('envy');
+  const off = await store.setEnvKeys('envy', { GREETING: 'later' }, { apply: true });
+  assert.equal(off.applied, false);
+  await store.start('envy');
+  assert.equal(await get(d.port!), 'later');
+
+  step('the next deploy keeps the values');
+  await store.deploy('envy', zip, undefined, 'agent');
+  assert.match(await readFile(path.join(root, 'tubs', 'envy', '.env'), 'utf8'), /^GREETING=later$/m);
+  console.log('ok');
+} finally {
+  await store.remove('envy').catch(() => undefined);
+  await rm(root, { recursive: true, force: true }).catch(() => undefined);
+}

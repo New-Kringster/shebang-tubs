@@ -28,6 +28,8 @@ export interface Snapshot {
   note?: string;
   /** data/ was kept as an instant subvolume snapshot (<id>.data) beside the zip, not in it. */
   instant?: true;
+  /** When it was copied to off-site storage. */
+  offsite?: string;
 }
 
 /** How snapshots reach a tub's own disk (btrfs: instant subvolume snapshots). */
@@ -140,6 +142,24 @@ export class Snapshots {
     const s = (await this.list(name)).find((x) => x.id === id);
     if (!s) throw new TubError(404, `no snapshot ${id} of ${name}`);
     return s;
+  }
+
+  /** Adds to a snapshot's record (that it was copied off-site). */
+  async mark(name: string, id: string, patch: Pick<Snapshot, 'offsite'>): Promise<void> {
+    const s = await this.get(name, id);
+    await writeFile(path.join(this.tubDir(name), `${id}.json`), JSON.stringify({ ...s, ...patch }, null, 2) + '\n');
+  }
+
+  /** Takes in a snapshot's zip made elsewhere (an off-site copy pulled back): it lists and restores like the rest. */
+  async adopt(name: string, id: string, zip: string, s: Omit<Snapshot, 'id' | 'bytes'>): Promise<Snapshot> {
+    if (!/^[0-9A-Za-z-]{1,64}$/.test(id)) throw new TubError(400, 'bad snapshot id');
+    const dir = this.tubDir(name);
+    await mkdir(dir, { recursive: true });
+    if (existsSync(path.join(dir, `${id}.json`))) throw new TubError(409, `${name} has snapshot ${id} already`);
+    await rename(zip, path.join(dir, `${id}.zip`));
+    const snap: Snapshot = { ...s, id, bytes: (await stat(path.join(dir, `${id}.zip`))).size };
+    await writeFile(path.join(dir, `${id}.json`), JSON.stringify(snap, null, 2) + '\n');
+    return snap;
   }
 
   /** Whether the tub has anything to snapshot. */

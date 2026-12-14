@@ -3,6 +3,9 @@
 //   TUBD_PORT          API and dashboard port (default 7070)
 //   TUBD_HOST_ADDRESS  host name used in tub URLs (default localhost)
 //   TUBD_PORT_RANGE    host ports handed to tubs (default 20000-20999)
+//   TUBD_SUBNETS       the private range tub networks get a /26 each from (default: a free 10.x /16 tubd picks)
+//   TUBD_HOST_API_PORT the host port tubd's API is reachable on from other machines, if it is (TUBD_BIND opened):
+//                      a reverse proxy that reaches tubs through host ports then also sends /_shebang/ (analytics) there
 //   TUBD_PROJECT_PREFIX  Docker project and image prefix for tubs (default tub-); a second instance on one machine needs its own
 //   TUBD_RESERVED_NAMES  comma-separated labels tubs may not take as public
 //                      addresses (default www,mail,api,auth,dash,docs,admin,status)
@@ -10,6 +13,7 @@
 //   TUBD_CLOUDFLARE_CLIENT_ID  OAuth client for Connect Cloudflare (default: shebang's; "off" turns it off)
 //   TUBD_OAUTH_RELAY   the relay page registered as that client's redirect URI (default shebang's)
 //   TUBD_SERVICES_URL  shebang services, MQTT and TURN for tubs (default https://services.shebang.pro; "off" turns it off)
+//   TUBD_MESH          which mesh tubs join: "hub" for shebang's mesh hub; otherwise the tubs mesh (Headscale)
 //   TUBD_DASHBOARD_LABEL  the instance's name before the owner picks one in the dashboard; the
 //                      dashboard's address is https://<name>.<domain> once a domain is connected
 //                      (default tub; in Docker only; "off" never publishes it)
@@ -19,7 +23,7 @@
 //                      shebang's; "off" leaves only connecting with a token)
 import { IconLibrary } from './icons.ts';
 import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -30,11 +34,13 @@ import { Auth } from './auth.ts';
 import { Downloads } from './downloads.ts';
 import { CloudflareConnect, DEFAULT_CLOUDFLARE_CLIENT, DEFAULT_OAUTH_RELAY } from './cloudflare-connect.ts';
 import { DEFAULT_RESERVED, Edge } from './edge.ts';
+import { MeshHead } from './mesh-head.ts';
 import { Onboarding } from './onboarding.ts';
 import { ServicesConsent } from './consent.ts';
 import { setProjectPrefix } from './override.ts';
 import { OwnerShebang, SHERLOCK_EMBED, SHERLOCK_EMBED_OLD } from './owner-shebang.ts';
 import { Widgets } from './widgets.ts';
+import { Checks } from './check.ts';
 import { Providers, SHERLOCK_ISSUER } from './providers.ts';
 import { BETA_NEEDED, ShebangServices } from './shebang-services.ts';
 import { Activity } from './activity.ts';
@@ -42,9 +48,16 @@ import { AgentKeys } from './agents.ts';
 import { DEFAULT_MOBILE_CLIENT, Devices, SherlockTokens } from './devices.ts';
 import { InstanceSettings } from './instance.ts';
 import { DEFAULT_GITHUB_CLIENT, GitHub } from './github.ts';
+import { Templates } from './templates.ts';
+import { SharedKeys } from './keys.ts';
+import { Registries } from './registries.ts';
+import { Alerts } from './alerts.ts';
+import { Offsite } from './offsite.ts';
 import { TubStore } from './store.ts';
 import { CgroupControl } from './limits.ts';
 import { DiskControl } from './disks.ts';
+import { Subnets } from './subnets.ts';
+import { run } from './run.ts';
 import { MobileConnect } from './mobile.ts';
 import { isBeta, WebAssets } from './web.ts';
 
@@ -53,6 +66,8 @@ if (!dir || !path.isAbsolute(dir)) {
   console.error('TUBD_DIR must be set to an absolute path');
   process.exit(1);
 }
+// A new instance starts with an empty folder: its state folder comes first, before anything saves into it.
+await mkdir(path.join(dir, '.tubd'), { recursive: true });
 const [lo, hi] = (process.env.TUBD_PORT_RANGE ?? '20000-20999').split('-').map(Number);
 if (!(lo > 0 && hi >= lo && hi < 65536)) {
   console.error('TUBD_PORT_RANGE must look like 20000-20999');
@@ -87,7 +102,11 @@ const dashboardLabel = labelEnv === 'off' || !inDocker ? undefined : instanceSet
 // In Docker the hostname is the container id, which `docker network connect` takes.
 const dashboard = dashboardLabel ? { label: dashboardLabel, container: os.hostname(), port: 7070 } : undefined;
 // tubs.dev is a Shebang service: offered only once the owner agreed and connected a shebang account that is in the beta.
-const edge = new Edge(path.join(dir, '.tubd'), { reserved, connect, dashboard, relay: () => (consent.agreed && services?.beta ? services.relay : undefined), keepDashboard: () => instanceSettings.mobileConnect, shebangPaths: () => true });
+// Traffic analytics (src/traffic.ts) says whether tubd's Caddy goes in front of the addresses; it is read once analytics has loaded.
+let trafficOn = (): boolean => true;
+// Small subnets for tub networks (and tubd's own new ones), so Docker's 31-network pools never fill up.
+const subnets = inDocker || process.env.TUBD_SUBNETS ? new Subnets({ stateDir: path.join(dir, '.tubd'), docker: (args) => run('docker', args), range: process.env.TUBD_SUBNETS?.trim() || undefined }) : undefined;
+const edge = new Edge(path.join(dir, '.tubd'), { front: () => trafficOn(), reserved, connect, dashboard, relay: () => (consent.agreed && services?.beta ? services.relay : undefined), keepDashboard: () => instanceSettings.mobileConnect, shebangPaths: () => true, hostAddress, dashboardHostPort: Number(process.env.TUBD_HOST_API_PORT) || undefined, ...(subnets ? { subnet: () => subnets.allocate([]) } : {}) });
 const consent = new ServicesConsent(path.join(dir, '.tubd'));
 const providers = new Providers(path.join(dir, '.tubd'), {
   sherlockIssuer: process.env.TUBD_SHERLOCK_ISSUER || undefined,
@@ -122,7 +141,12 @@ const mobile = new MobileConnect({
   attach: () => edge.attachDashboard(),
   network: () => edge.network,
 });
-const store = new TubStore({ dir, hostAddress, portRange: [lo, hi], edge, providers, shebang: services, icons, consent, github, activity, instance: instanceSettings, version, mobile, cgroups: process.env.TUBD_LIMITS === 'off' ? undefined : new CgroupControl(), disks: process.env.TUBD_DISKS === 'off' ? undefined : new DiskControl({ stateDir: path.join(dir, '.tubd'), tubsDir: path.join(dir, 'tubs') }) });
+const alerts = new Alerts(path.join(dir, '.tubd'));
+const offsite = new Offsite(path.join(dir, '.tubd'));
+const templates = new Templates(path.join(import.meta.dirname, '..', 'templates', 'coolify.json'), path.join(dir, '.tubd'));
+// This instance as its own mesh head, when the owner chooses it (Settings > Mesh): only in Docker, beside its agent.
+const meshHead = inDocker ? new MeshHead({ stateDir: path.join(dir, '.tubd'), id: () => edge.instanceId, self: os.hostname(), ownerName: () => instanceSettings.name, ...(subnets ? { subnet: () => subnets.allocate([]) } : {}) }) : undefined;
+const store = new TubStore({ sitesBin: process.env.TUBD_SITES_DIR ?? (inDocker ? '/opt/sites' : undefined), alerts, agents, offsite, templates, dir, hostAddress, portRange: [lo, hi], edge, providers, shebang: services, keys: new SharedKeys(path.join(dir, '.tubd')), icons, consent, github, activity, instance: instanceSettings, version, mobile, meshHub: process.env.TUBD_MESH?.trim() === 'hub', meshHead, cgroups: process.env.TUBD_LIMITS === 'off' ? undefined : new CgroupControl(), disks: process.env.TUBD_DISKS === 'off' ? undefined : new DiskControl({ stateDir: path.join(dir, '.tubd'), tubsDir: path.join(dir, 'tubs') }), subnets });
 await store.init();
 await services?.init();
 // The agreement before the tunnels: tubs.dev's connector fetches its configuration only once Shebang services are agreed to.
@@ -130,6 +154,10 @@ const onboarding = new Onboarding(store.stateDir);
 await onboarding.init();
 await consent.init(onboarding.done);
 await edge.init();
+// After the edge: the shared sites container is named after the instance id.
+await store.startSites().catch((e: Error) => console.error(`shared sites: ${e.message}`));
+// In the background, one at a time: tubs Docker gave a /16 or /20 move to small networks of tubd's.
+void store.moveNetworks().catch((e: Error) => console.error(`moving tub networks: ${e.message}`));
 await providers.init();
 const auth = new Auth(store.stateDir);
 const started = await auth.init();
@@ -140,6 +168,13 @@ const web = await WebAssets.load(path.join(root, 'web'), { beta: isBeta(version)
 
 // Widgets tubs offer: tubd fetches their data inside each tub's network, which it joins when it runs in Docker.
 const widgets = new Widgets({ stateDir: store.stateDir, tubsDir: store.tubsDir, self: inDocker ? os.hostname() : undefined });
+const checks = new Checks({
+  docker: (args) => run('docker', args),
+  self: inDocker ? os.hostname() : undefined,
+  target: (tub) => store.checkTarget(tub),
+  testLogin: (tub, o) => store.testLogin(tub, o),
+});
+void checks.sweep();
 
 // The proxies whose CF-Connecting-IP names the visitor: the tunnels' connectors and Mobile connect's.
 const trustedProxy = async () => [...(await edge.connectorAddresses()), ...[await mobile.address()].filter((a): a is string => !!a)];
@@ -152,11 +187,22 @@ const analytics = new TubAnalytics({
       ? { api: services.analytics, ready: consent.agreed && services.beta, reason: !consent.agreed ? 'agree to Shebang services first' : services.beta ? undefined : BETA_NEEDED }
       : undefined,
   clientAddress: (req) => clientAddress(req, trustedProxy),
+  trafficLog: edge.trafficLog,
+  onTraffic: () => store.syncRoutes(),
 });
 await analytics.init();
+trafficOn = () => analytics.traffic;
+// Caddy's log, counted every 10 seconds.
+setInterval(() => void analytics.ingest().catch((e: Error) => console.error(`traffic analytics: ${e.message}`)), 10_000).unref();
 setInterval(() => void analytics.tidy().catch((e: Error) => console.error(`analytics: ${e.message}`)), 10 * 60_000).unref();
 
+// Private registry logins, back in Docker's config (it lives in this container, which is made anew).
+const registries = new Registries(path.join(dir, '.tubd'), (args, input) => run('docker', args, { input }));
+await registries.apply().catch((e: Error) => console.error(`registry logins: ${e.message}`));
+
 const handler = createHandler({
+  registries,
+  meshHead,
   store,
   auth,
   web,
@@ -175,6 +221,9 @@ const handler = createHandler({
   devices,
   sherlockTokens: mobileClient ? new SherlockTokens({ issuer: sherlockIssuer, clientId: mobileClient }) : undefined,
   widgets,
+  checks,
+  alerts,
+  offsite,
 });
 await store.syncDashboard().catch((e: Error) => console.error(`dashboard not published: ${e.message}`));
 await store.syncRoutes().catch((e: Error) => console.error(`routes not updated: ${e.message}`));
@@ -192,12 +241,19 @@ void store.startMesh().catch((e: Error) => console.error(`mesh: ${e.message}`));
 setInterval(() => void store.pollSources().catch((e: Error) => console.error(`GitHub check: ${e.message}`)), 10_000).unref();
 setInterval(() => void store.scheduledSnapshots().catch((e: Error) => console.error(`snapshots: ${e.message}`)), 5 * 60_000).unref();
 setTimeout(() => void store.scheduledSnapshots().catch(() => undefined), 60_000).unref();
+// Usage over time: the machine and every tub, each half minute, kept a week.
+store.metrics?.start();
+// Out-of-memory kills, as Docker reports them.
+store.startEvents();
+// Alerts: services down or unhealthy, and the disk, every minute.
+setInterval(() => void store.watch().catch((e: Error) => console.error(`alerts: ${e.message}`)), 60_000).unref();
+setInterval(() => void store.scheduledTasks().catch((e: Error) => console.error(`tasks: ${e.message}`)), 20_000).unref();
 
 // Browsers send every cookie for the parent domain (shebang sign-in cookies
 // are large); Node's 16 KB default would answer 431 on a public address.
 const server = http.createServer({ maxHeaderSize: 64 * 1024 }, handler);
 // The console's terminals: WebSockets on the same port.
-const upgrade = createUpgradeHandler({ store, auth, activity });
+const upgrade = createUpgradeHandler({ store, auth, activity, agents, settings: instanceSettings });
 server.on('upgrade', (req, socket, head) => void upgrade(req, socket, head).catch(() => socket.destroy()));
 server.listen(port, () => {
   console.log(`tubd ${version} listening on :${port}; tubs in ${store.tubsDir}`);

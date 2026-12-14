@@ -1,20 +1,20 @@
 // TubStore: every operation tubd performs on tubs. One operation at a time,
 // so ports and folders never race.
-import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parse, parseDocument } from 'yaml';
 import { extractTubZip, RUN_GUIDE, tempDir, writeTubZip } from './archive.ts';
 import { TubCompose, type ServiceStatus } from './compose.ts';
-import { dockerExec, SHELL, type ExecSession } from './terminal.ts';
+import { dockerExec, dockerRun, SHELL, type ExecOptions, type ExecResult, type ExecSession } from './terminal.ts';
 import { CgroupControl, parseLimits, parseSize, sliceName, type Limits as TubLimits, type SliceUsage } from './limits.ts';
 import { DiskControl, type DiskStatus, type MachineDisks, type TubDisk } from './disks.ts';
 import type { MobileConnect, MobileStatus } from './mobile.ts';
-import { adoptCompose, COMPOSE_NAMES, fixedContainerNames, namedVolumes } from './compose-import.ts';
+import { adoptCompose, fixedContainerNames, namedVolumes } from './compose-import.ts';
 import { RELAY_DOMAIN, tubAlias, type Edge, type Route, type TunnelStatus } from './edge.ts';
 import { normalName } from './names.ts';
-import { PROVIDER_ENV, sherlockRedirects, tubAuthUrls, type ProviderId, type Providers, type ProvidersStatus, type ProvidersUpdate } from './providers.ts';
+import { PROVIDER_ENV, sherlockRedirects, tubAuthUrls, type ProviderId, type Providers, type ProvidersStatus, type ProvidersUpdate, type TestLogin } from './providers.ts';
 import { runGuide } from './guide.ts';
 import { ICON_COLOR, ICON_MAX_BYTES, ICON_NAME, ICON_TYPES, isIconFile, UPLOADED_ICON, type IconLibrary } from './icons.ts';
 import { TubError } from './errors.ts';
@@ -22,14 +22,39 @@ import { listDir, readText as readTubFile, writeText as writeTubFile, type FileL
 import { fixedHostPorts, lintTub, type LintIssue } from './lint.ts';
 import { accountRequired, readMeta, TUB_NAME, type TubMeta } from './meta.ts';
 import { Organizer, type Arrangement } from './organize.ts';
-import { builtImageName, buildOverride, MESH_SERVICE, PROJECT_PREFIX, type EdgeAttach, type MeshAttach } from './override.ts';
+import { BLOCK_BITS, overlaps, parseCidr, SubnetError, Subnets, tubNetworks } from './subnets.ts';
+import { builtImageName, buildOverride, MESH_DOCKERFILE, MESH_DOCKERFILE_LOCAL, MESH_LAN_NETWORK, MESH_SERVICE, meshImage, PROJECT_PREFIX, type EdgeAttach, type MeshAttach } from './override.ts';
 import { run } from './run.ts';
+import { lookup } from 'node:dns/promises';
+import { CADDY_IMAGE, type ProxyInput } from './proxies.ts';
+import { DeployLogs, type DeployWriter } from './deploy-log.ts';
 import { addressesOf, allocatePort, hostnamesOf, StateFile, takenPorts, type Address, type External, type InstanceState, type Source, type TubRecord } from './state.ts';
-import { BETA_NEEDED, SERVICES_ENV, type RelayCheck, type ShebangServices } from './shebang-services.ts';
+import { BETA_NEEDED, SERVICES_ENV, type HubMeshApi, type RelayCheck, type ShebangServices } from './shebang-services.ts';
+import { Projects, type HeadProject, type LocalPart } from './projects.ts';
+import { DEFAULT_HEAD_PORT, joinedHead, OWN_HEAD_SERVER, type HeadStatus, type MeshHead } from './mesh-head.ts';
+import type { MeshHeadChoice } from './instance.ts';
 import type { ServicesConsent } from './consent.ts';
 import type { Activity } from './activity.ts';
-import { checkRepoName, type GitHub } from './github.ts';
+import { checkRepoName, type GitHub, type Pull } from './github.ts';
+import { editEnv, envView, parseEnv, type EnvView } from './env.ts';
+import type { SharedKeys, SharedKeyView } from './keys.ts';
+import type { Offsite, OffsiteCopy } from './offsite.ts';
+import { cronMatches, nextRun, parseCron, TaskRuns, type TaskDecl, type TaskRun } from './tasks.ts';
+import { checkPreviewSettings, overlayEnv, previewLabel, previewName, wanted, type PreviewInput, type PreviewOf, type PreviewSettings } from './previews.ts';
+import { applyPack, usesFrontend, type BuildChoice } from './buildpacks.ts';
+import { ensureSiteImages, protectSiteFiles, siteImagesIn } from './sites.ts';
+import { runsShared, SharedSites, SiteCompose, SITE_COMPOSE_MARK } from './shared-sites.ts';
+import { Builders } from './builder.ts';
+import type { Templates } from './templates.ts';
+import type { Alerts } from './alerts.ts';
+import { statfs } from 'node:fs/promises';
 import { History, type Version } from './history.ts';
+import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
+import type { AgentKeys } from './agents.ts';
+import { Watcher } from './watch.ts';
+import { dockerBytes, isRange, Metrics, parseDockerStat, RANGES, type Reading, type Series, type TubReading } from './metrics.ts';
+export { dockerBytes };
 import { Snapshots, type Limits, type Snapshot, type SnapshotReason } from './snapshots.ts';
 import type { InstanceSettings } from './instance.ts';
 import { DEPLOYMENT_FILE, DEPLOYMENT_MOUNT, deploymentEnv, nextDeployment, placeHash, readDeployment, renderDeployment, writeDeployment, type Deployment } from './deployment.ts';
@@ -37,6 +62,20 @@ import { DEPLOYMENT_FILE, DEPLOYMENT_MOUNT, deploymentEnv, nextDeployment, place
 export interface StoreConfig {
   /** Root folder; must be the same path inside and outside tubd's container. */
   dir: string;
+  /** Tests: a stand-in for bcrypt (`caddy hash-password` in Caddy's image). */
+  hashPassword?: (password: string) => Promise<string>;
+  /** workerd and esbuild for sites (src/sites.ts): /opt/sites in tubd's image. */
+  sitesBin?: string;
+  /** Tests: a stand-in for the shared sites process. */
+  sharedSites?: SharedSites;
+  /** The app templates catalogue. */
+  templates?: Templates;
+  /** Off-site copies of snapshots, to S3-compatible storage. */
+  offsite?: Offsite;
+  /** Where alerts go: the phone's feed and the owner's webhooks. */
+  alerts?: Pick<Alerts, 'emit' | 'resolve' | 'isOpen' | 'get'>;
+  /** The BuildKit builder for Railpack plans (default one named <prefix>builder, made when first needed). */
+  builders?: Pick<Builders, 'forFrontends'>;
   /** Host name or address used in tub URLs until a tub has a domain. */
   hostAddress: string;
   portRange: readonly [number, number];
@@ -46,12 +85,16 @@ export interface StoreConfig {
   providers?: Providers;
   /** Shebang services (MQTT, TURN) tubs can ask for in tub.yaml. */
   shebang?: ShebangServices;
+  /** Shared keys: values kept once for every tub whose tub.yaml needs them. */
+  keys?: SharedKeys;
   /** The public icon library tubs pick their icon from. */
   icons?: IconLibrary;
   /** Whether the owner agreed to Shebang services (Sherlock, MQTT, TURN). */
   consent?: ServicesConsent;
   /** The owner's GitHub account, for tubs that follow a repository. */
   github?: GitHub;
+  /** Agent keys: their expiry dates, for expiry.soon. */
+  agents?: Pick<AgentKeys, 'list'>;
   /** Receipts for what tubd does by itself: deploys GitHub set off, scheduled snapshots. */
   activity?: Pick<Activity, 'add'>;
   /** The instance's name (the dashboard's address) and whether the dashboard is open to the internet. */
@@ -62,9 +105,34 @@ export interface StoreConfig {
   cgroups?: CgroupControl;
   /** Gives tubs disks of their own; without it data/ is always a plain folder. */
   disks?: DiskControl;
+  /** Small subnets for tub networks; absent (tests), Docker picks them from its pools. */
+  subnets?: Subnets;
   /** Mobile connect: the dashboard through the owner's shebang account. */
   mobile?: MobileConnect;
+  /** Tubs join shebang's mesh hub (TUBD_MESH=hub) rather than the tubs mesh (Headscale); tubs on the other move over. */
+  meshHub?: boolean;
+  /** This instance as its own mesh head (src/mesh-head.ts), when the owner chose it. */
+  meshHead?: MeshHead;
 }
+
+/** Where the instance's tubs go on a mesh: a hub (shebang's, its own or another), or shebang's tubs mesh (Tailscale). */
+type MeshTarget =
+  | { kind: 'tubs'; api: import('./shebang-services.ts').MeshApi }
+  | { kind: 'shebang' | 'own' | 'join'; api: HubMeshApi; server: string };
+
+/** An http(s) address with no path, query or fragment, without its trailing slash; a 400 with `why` otherwise. */
+function httpUrl(v: string | undefined, why: string): string {
+  try {
+    const u = new URL((v ?? '').trim());
+    if ((u.protocol !== 'https:' && u.protocol !== 'http:') || u.username || u.password || u.search || u.hash || (u.pathname !== '/' && u.pathname !== '')) throw new Error();
+    return u.origin;
+  } catch {
+    throw new TubError(400, why);
+  }
+}
+
+/** The network on the owner's mesh hub that tubs join: tubs on one network reach each other, as on the tubs mesh. */
+export const HUB_NETWORK = 'tubs';
 
 /** The dashboard's public address, as Web addresses shows it. */
 /** tubs.dev, the Shebang service for instances without a domain of their own. */
@@ -101,6 +169,8 @@ export const POLL_MS = 60_000;
 export const HOOKED_POLL_MS = 15 * 60_000;
 /** Where GitHub sends pushes, on the dashboard's public address. */
 export const GITHUB_HOOK_PATH = '/v1/github/webhook';
+/** CI asking for a deploy: POST here plus the tub's name, with the tub's hook token. */
+export const DEPLOY_HOOK_PREFIX = '/v1/hooks/deploy/';
 
 /** One deploy from a folder that holds the new version. */
 interface StagedDeploy {
@@ -118,7 +188,20 @@ interface StagedDeploy {
   snapshot?: boolean;
   /** Why the snapshot before it is taken. */
   reason?: SnapshotReason;
+  /** How to build it when the folder has no compose file. */
+  build?: BuildChoice;
+  /** A pull request's preview: .env.preview is laid over .env, and the tub remembers the pull request. */
+  preview?: PreviewOf;
+  /** Images kept from an earlier deploy of the same code (a revert): service -> image, used instead of building. */
+  images?: Map<string, string>;
+  /** Build without the layer cache, pulling base images again. */
+  noCache?: boolean;
+  /** Pull the images of services that aren't built (a newer :latest pushed by CI). */
+  pull?: boolean;
 }
+
+/** How many of a tub's latest versions keep their built images, so going back to one needs no build. */
+const KEEP_IMAGE_VERSIONS = 5;
 
 /** .env keys tubd writes itself: a restored .env keeps today's values, so sign-in and services keep working. */
 const MANAGED_ENV = new Set<string>(['TUB_AUTH_PROVIDER', ...PROVIDER_ENV.sherlock, ...PROVIDER_ENV.clerk, ...Object.values(SERVICES_ENV).flat()]);
@@ -139,6 +222,10 @@ export interface DeployResult {
   snapshot?: string;
   /** The commit pushed to the tub's GitHub repository. */
   pushed?: string;
+  /** Its log: GET /v1/tubs/<name>/deploys/<deploy>. */
+  deploy?: string;
+  /** What to do next, when there is something: a tub with a web service but no public address yet. */
+  next?: string;
 }
 
 /** The repository a tub follows, as the dashboard shows it. */
@@ -160,6 +247,12 @@ export interface TubInfo {
   publics?: { service: string; port: number; hostPort?: number; url?: string; addresses: string[] }[];
   /** Addresses that are paused: kept, but offline until resumed. */
   paused?: string[];
+  /** A deploy hook for CI is set (its token was shown once). */
+  hook?: { since: string };
+  /** A password in front of the public addresses: who signs in (never the password). */
+  gate?: { user: string; since: string };
+  /** Down for maintenance: the public addresses show a 503 page. */
+  maintenance?: { message?: string; since: string };
   /** Ways in that were set up outside tubd (a reverse proxy, a port forward), each with the service it reaches. */
   external?: { url: string; via?: string; service: string }[];
   /** The tub's icon from the public library (GET /v1/icons/<name>.svg). */
@@ -186,6 +279,8 @@ export interface TubInfo {
   tags?: string[];
   /** The group it sits in on the tubs page. */
   group?: string;
+  /** The project it is a part of (tub.yaml project:). */
+  project?: string;
   createdAt: string;
   services: ServiceStatus[];
   /** What tubd is doing to the tub right now, if anything (deploying, exporting, ...). */
@@ -218,6 +313,14 @@ export type LimitsInfo = TubLimits & {
   machine: { cpus: number; memoryBytes: number };
   usage?: SliceUsage | { cpuPercent: number; memoryBytes: number };
 };
+
+/**
+ * The service a tub's mesh sidecar shares its network with: the main public
+ * one, or for a part of a project with none (a database) its first service.
+ */
+async function meshService(dir: string, meta: TubMeta): Promise<string | undefined> {
+  return meta.public?.service ?? (meta.project ? (await serviceNames(dir))[0] : undefined);
+}
 
 /** Every service compose.yaml in `dir` names. */
 async function serviceNames(dir: string): Promise<string[]> {
@@ -288,17 +391,7 @@ export interface ImageCleanup {
 
 const round = (n: number) => Math.round(n * 10) / 10;
 
-/** "12.3MiB / 7.6GiB" (docker stats) -> bytes of the first figure. */
-export function dockerBytes(text: string): number {
-  const m = /^\s*([\d.]+)\s*([kKMGT]?i?B)?/.exec(text);
-  if (!m) return 0;
-  const unit = (m[2] ?? 'B').replace('i', '').toUpperCase();
-  const pow = { B: 0, KB: 1, MB: 2, GB: 3, TB: 4 }[unit] ?? 0;
-  const base = (m[2] ?? '').includes('i') ? 1024 : 1000;
-  return Math.round(Number(m[1]) * base ** pow);
-}
-
-async function containerStats(): Promise<{ project: string; cpu: number; mem: number }[]> {
+async function containerStats(): Promise<{ project: string; cpu: number; mem: number; memLimit: number; rx: number; tx: number }[]> {
   const projects = new Map(
     (await run('docker', ['ps', '--format', '{{.ID}}\t{{.Label "com.docker.compose.project"}}']).catch(() => ''))
       .trim().split('\n').filter(Boolean).map((l) => l.split('\t') as [string, string]),
@@ -307,10 +400,23 @@ async function containerStats(): Promise<{ project: string; cpu: number; mem: nu
   // Every running container at once: naming them all (dozens) makes some Docker versions fail with "EOF".
   const out = await run('docker', ['stats', '--no-stream', '--format', '{{json .}}']).catch(() => '');
   return out.trim().split('\n').filter(Boolean).map((l) => {
-    const r = JSON.parse(l) as { ID: string; Container?: string; CPUPerc: string; MemUsage: string };
+    const r = JSON.parse(l) as { ID: string; CPUPerc: string; MemUsage: string; NetIO: string };
     const id = [...projects.keys()].find((k) => r.ID.startsWith(k) || k.startsWith(r.ID)) ?? r.ID;
-    return { project: projects.get(id) ?? '', cpu: Number.parseFloat(r.CPUPerc) || 0, mem: dockerBytes(r.MemUsage) };
+    return { project: projects.get(id) ?? '', ...parseDockerStat({ CPUPerc: r.CPUPerc, MemUsage: r.MemUsage, NetIO: r.NetIO ?? '' }) };
   });
+}
+
+/**
+ * How close a tub is to the memory it may use, 0-100: against its Capped
+ * limit, else against the tightest limit one of its containers has of its
+ * own (compose's mem_limit). Null when nothing limits it: then only the
+ * machine's memory does, and that is the machine's alert.
+ */
+export function memoryPressure(containers: { mem: number; memLimit: number }[], cap: number | undefined, machineBytes: number): number | null {
+  if (cap) return round((100 * containers.reduce((x, c) => x + c.mem, 0)) / cap);
+  // A container without a limit of its own reports the machine's memory (or close to it) as its limit.
+  const own = containers.filter((c) => c.memLimit > 0 && (!machineBytes || c.memLimit < machineBytes * 0.95));
+  return own.length ? round(Math.max(...own.map((c) => (100 * c.mem) / c.memLimit))) : null;
 }
 
 async function machineStats(dir: string): Promise<MachineStats> {
@@ -336,57 +442,6 @@ async function machineStats(dir: string): Promise<MachineStats> {
     disk: fs ? { totalBytes: fs.blocks * fs.bsize, freeBytes: fs.bavail * fs.bsize } : null,
     uptimeSeconds: Number.isFinite(up) ? Math.round(up) : null,
   };
-}
-
-/**
- * Keeps the machine's CPU and memory over the last two hours, so the
- * dashboard can draw them over time as soon as it opens. Reads /proc every
- * 30 seconds (the CPU is the busy share since the last read); the timer
- * never keeps tubd running. In memory: a restart starts it again.
- */
-export class MachineSampler {
-  private readonly points: { at: number; cpu: number; mem: number }[] = [];
-  private last?: { idle: number; total: number };
-  private timer?: NodeJS.Timeout;
-  private readonly everyMs: number;
-  private readonly keepMs: number;
-  constructor(everyMs = 30_000, keepMs = 2 * 3600_000) {
-    this.everyMs = everyMs;
-    this.keepMs = keepMs;
-  }
-
-  start(): void {
-    if (this.timer) return;
-    void this.sample();
-    // The first point soon, then every half minute.
-    setTimeout(() => void this.sample(), 5_000).unref();
-    this.timer = setInterval(() => void this.sample(), this.everyMs);
-    this.timer.unref();
-  }
-
-  stop(): void {
-    if (this.timer) clearInterval(this.timer);
-    this.timer = undefined;
-  }
-
-  history(): MachineHistory {
-    return { at: this.points.map((p) => p.at), cpuPercent: this.points.map((p) => p.cpu), memoryPercent: this.points.map((p) => p.mem) };
-  }
-
-  async sample(now = Date.now()): Promise<void> {
-    const line = (await readFile('/proc/stat', 'utf8').catch(() => '')).split('\n')[0] ?? '';
-    const n = line.trim().split(/\s+/).slice(1).map(Number);
-    const times = n.length >= 4 ? { idle: n[3]! + (n[4] ?? 0), total: n.reduce((a, b) => a + b, 0) } : undefined;
-    const mem = await readFile('/proc/meminfo', 'utf8').catch(() => '');
-    const kb = (k: string) => Number(new RegExp(`^${k}:\\s+(\\d+)`, 'm').exec(mem)?.[1] ?? NaN);
-    const before = this.last;
-    this.last = times;
-    if (!times || !before || times.total <= before.total) return;
-    const total = kb('MemTotal'), free = kb('MemAvailable');
-    if (!Number.isFinite(total) || !Number.isFinite(free) || total <= 0) return;
-    this.points.push({ at: now, cpu: round(100 * (1 - (times.idle - before.idle) / (times.total - before.total))), mem: round(100 * (1 - free / total)) });
-    while (this.points.length && this.points[0]!.at < now - this.keepMs) this.points.shift();
-  }
 }
 
 /** A folder's size on disk (du), or null when it can't be measured in time. */
@@ -466,21 +521,42 @@ export class TubStore {
   readonly tubsDir: string;
   readonly stateDir: string;
   private readonly cfg: StoreConfig;
+  /** Files-only sites, served together by one workerd (src/shared-sites.ts). */
+  readonly sites: SharedSites;
   private readonly state: StateFile;
   private queue: Promise<unknown> = Promise.resolve();
   private readonly activity = new Map<string, string>();
   readonly history: History;
   readonly snapshots: Snapshots;
+  /** Every deploy's steps and output. */
+  readonly deploys: DeployLogs;
+  /** Each tub's scheduled task runs. */
+  readonly taskRuns: TaskRuns;
+  /** Tasks running now, as tub/task: one run of a task at a time. */
+  private readonly tasksRunning = new Set<string>();
+  /** The last minute the schedule was checked for, so a late tick runs what it missed once. */
+  private tasksTick?: number;
+  /** Off-site copies, one after another. */
+  private offsiteQueue: Promise<void> = Promise.resolve();
+  private readonly builders: Pick<Builders, 'forFrontends'>;
   /** Tags and groups, apart from state.json. */
   private readonly organizer: Organizer;
+  /** Projects across instances: told to the mesh head, listed for the project view. */
+  readonly projects: Projects;
   /** Bringing every tub in line with the instance's mesh switch. */
   private meshSync: MeshSync = { running: false, done: 0, total: 0, errors: {} };
   private meshSyncing?: Promise<void>;
   private meshAgain = false;
   /** Sizes on disk change slowly and cost a du each: kept a minute, so the dashboard can poll the machine's figures. */
   private readonly sizes = new Map<string, { at: number; bytes: Promise<number | null> }>();
-  /** The machine's CPU and memory over time, for the dashboard's graph. */
-  readonly machine = new MachineSampler();
+  /** Usage over time, the machine's and each tub's: opened by init(), sampling once start() is called. */
+  metrics?: Metrics;
+  private cpuTimes?: { idle: number; total: number };
+  /** Memory, snapshots, tunnels, expiry and disk clean-up, each minute with the health checks. */
+  private watcher?: Watcher;
+  /** docker events, for out-of-memory kills. */
+  private events?: import('node:child_process').ChildProcess;
+  private eventsStopped = false;
 
   constructor(cfg: StoreConfig) {
     this.cfg = cfg;
@@ -489,7 +565,17 @@ export class TubStore {
     this.state = new StateFile(this.stateDir);
     this.history = new History(this.stateDir);
     this.snapshots = new Snapshots(this.stateDir);
+    this.deploys = new DeployLogs(this.stateDir);
+    this.taskRuns = new TaskRuns(this.stateDir);
+    this.builders = cfg.builders ?? new Builders(`${PROJECT_PREFIX}builder`);
     this.organizer = new Organizer(this.stateDir);
+    this.projects = new Projects({
+      local: () => this.projectParts(),
+      place: () => this.dashboardAddress().name,
+      call: (server, token, method, body) => this.headProjectCall(server, token, method, body),
+      log: (m) => console.error(m),
+    });
+    this.sites = cfg.sharedSites ?? new SharedSites({ stateDir: this.stateDir, binDir: cfg.sitesBin, container: () => `tubd-${cfg.edge?.instanceId || 'local'}-sites` });
     if (cfg.disks) this.snapshots.removeSubvolume = (dir) => cfg.disks!.deleteSnapshot(dir);
   }
 
@@ -499,7 +585,48 @@ export class TubStore {
     }
     await this.snapshots.init();
     await this.organizer.init();
-    this.machine.start();
+    this.metrics ??= new Metrics(path.join(this.stateDir, 'metrics.db'), { read: () => this.reading() });
+  }
+
+  /**
+   * One reading for the metrics: the machine (CPU busy since the last
+   * reading) and each tub's containers added up.
+   */
+  private async reading(): Promise<Reading> {
+    const [state, containers] = await Promise.all([this.state.read(), containerStats()]);
+    const line = (await readFile('/proc/stat', 'utf8').catch(() => '')).split('\n')[0] ?? '';
+    const n = line.trim().split(/\s+/).slice(1).map(Number);
+    const times = n.length >= 4 ? { idle: n[3]! + (n[4] ?? 0), total: n.reduce((a, b) => a + b, 0) } : undefined;
+    const before = this.cpuTimes;
+    this.cpuTimes = times;
+    const mem = await readFile('/proc/meminfo', 'utf8').catch(() => '');
+    const kb = (k: string) => Number(new RegExp(`^${k}:\\s+(\\d+)`, 'm').exec(mem)?.[1] ?? NaN) * 1024;
+    const total = kb('MemTotal'), free = kb('MemAvailable');
+    const fs = await statfs(this.tubsDir).catch(() => undefined);
+    const os = await import('node:os');
+    const tubs: Record<string, TubReading> = {};
+    for (const [name, rec] of Object.entries(state.tubs)) {
+      const mine = containers.filter((c) => c.project === `${PROJECT_PREFIX}${name}`);
+      if (!mine.length) continue;
+      tubs[name] = {
+        cpuPercent: mine.reduce((x, c) => x + c.cpu, 0),
+        memoryBytes: mine.reduce((x, c) => x + c.mem, 0),
+        memoryPressure: memoryPressure(mine, rec.limits?.mode === 'capped' ? rec.limits.memory : undefined, Number.isFinite(total) ? total : 0),
+        rxBytes: mine.reduce((x, c) => x + c.rx, 0),
+        txBytes: mine.reduce((x, c) => x + c.tx, 0),
+      };
+    }
+    return {
+      machine: {
+        // The first reading after a start has nothing to compare with: no CPU figure rather than 0.
+        cpuPercent: times && before && times.total > before.total ? 100 * (1 - (times.idle - before.idle) / (times.total - before.total)) : null,
+        memoryBytes: Number.isFinite(total) && Number.isFinite(free) ? total - free : 0,
+        memoryTotalBytes: Number.isFinite(total) ? total : 0,
+        load: os.loadavg()[0] ?? 0,
+        diskPercent: fs && fs.blocks > 0 ? 100 * (1 - fs.bavail / fs.blocks) : null,
+      },
+      tubs,
+    };
   }
 
   /**
@@ -538,19 +665,41 @@ export class TubStore {
   /** The latest deployment.yaml of each tub, for its TUB_* variables. */
   private readonly deployments = new Map<string, Deployment>();
 
-  private compose(name: string, dir: string, rec: Pick<TubRecord, 'port' | 'ports' | 'domain' | 'addresses'> & Partial<Pick<TubRecord, 'external'>> | undefined, extra: Record<string, string> = {}): TubCompose {
+  private compose(name: string, dir: string, rec: Pick<TubRecord, 'port' | 'ports' | 'domain' | 'addresses'> & Partial<Pick<TubRecord, 'external' | 'mesh'>> | undefined, extra: Record<string, string> = {}): TubCompose {
     const d = this.deployments.get(name);
     const env: Record<string, string> = { ...(d ? deploymentEnv(d) : {}), ...extra };
     const url = this.publicUrl(rec);
-    if (url) env.TUB_PUBLIC_URL = url;
+    if (url) {
+      env.TUB_PUBLIC_URL = url;
+      env.TUB_PUBLIC_HOST = new URL(url).host;
+    }
     // Every address, and each other public service's own, for compose.yaml to pass on.
     const all = hostnamesOf(rec).map((h) => `https://${h}`);
     if (all.length) env.TUB_PUBLIC_URLS = all.join(',');
     for (const [svc, port] of Object.entries(rec?.ports ?? {})) {
       const host = rec?.addresses?.find((a) => a.service === svc)?.host;
       env[`TUB_PUBLIC_URL_${envName(svc)}`] = host ? `https://${host}` : this.url(port)!;
+      env[`TUB_PUBLIC_HOST_${envName(svc)}`] = host ?? `${this.cfg.hostAddress}:${port}`;
     }
-    return new TubCompose(name, dir, this.overrideFile(name), env);
+    const file = path.join(dir, 'compose.yaml');
+    const opts = { beforeUp: () => ensureSiteImages(file, this.cfg.sitesBin, name) };
+    // The site pack's own compose file: a files-only site runs in the shared workerd instead.
+    let text = '';
+    try {
+      text = readFileSync(file, 'utf8');
+    } catch {
+      // No compose file yet (a tub being made): plain compose.
+    }
+    if (text.startsWith(SITE_COMPOSE_MARK) || this.sites.has(name)) {
+      return new SiteCompose({ name, dir, port: rec?.port, own: !!rec?.mesh || !text.startsWith(SITE_COMPOSE_MARK), shared: this.sites }, name, dir, this.overrideFile(name), env, opts);
+    }
+    return new TubCompose(name, dir, this.overrideFile(name), env, opts);
+  }
+
+  /** Starts the shared sites process if any files-only site should be open; forgets sites whose tubs are gone. */
+  async startSites(): Promise<void> {
+    const state = await this.state.read();
+    await this.sites.init((name) => name in state.tubs);
   }
 
   /** Host and container port of each public service. */
@@ -638,15 +787,127 @@ export class TubStore {
       edge = { network: e.network, services };
     }
     let mesh: MeshAttach | undefined;
-    if (rec.mesh && main) {
-      const nets = await serviceNetworks(dir, main);
-      if (nets === 'mode') console.error(`${name}: ${main} sets its own network_mode, so it can't go on the mesh`);
-      else mesh = { service: main, hostname: rec.mesh.hostname, loginServer: rec.mesh.loginServer, stateDir: this.meshDir(name), networks: nets };
+    const meshMain = rec.mesh ? await meshService(dir, meta) : undefined;
+    if (rec.mesh && meshMain) {
+      const nets = await serviceNetworks(dir, meshMain);
+      if (nets === 'mode') console.error(`${name}: ${meshMain} sets its own network_mode, so it can't go on the mesh`);
+      else {
+        mesh = { service: meshMain, hostname: rec.mesh.hostname, loginServer: rec.mesh.loginServer, stateDir: this.meshDir(name), networks: nets };
+        if (rec.mesh.hub) {
+          const lan = await this.meshLan();
+          mesh.hub = { image: await this.meshImage(rec.mesh.hub.client), ...(lan ? { lan } : {}), ...(rec.mesh.hub.head ? { head: rec.mesh.hub.head } : {}) };
+        }
+      }
     }
     const volumes = (await this.volumeNames(dir)).map((v) => ({ name: v, device: path.join(this.tubDir(name), 'data', 'volumes', v) }));
     if (dir === this.tubDir(name)) await this.volumeDirs(name, dir);
     const cgroup = rec.limits && rec.limits.mode !== 'off' && (await this.cfg.cgroups?.supported())?.ok ? { slice: sliceName(PROJECT_PREFIX, name), services: await serviceNames(dir) } : undefined;
-    await writeFile(this.overrideFile(name), buildOverride(name, this.hostPorts(meta, rec), await buildServicesOf(dir), edge, { services: readers, mount: DEPLOYMENT_MOUNT, hash: placeHash(d) }, mesh, volumes, cgroup));
+    const subnets = await this.tubSubnets(name, dir, rec);
+    await writeFile(this.overrideFile(name), buildOverride(name, this.hostPorts(meta, rec), await buildServicesOf(dir), edge, { services: readers, mount: DEPLOYMENT_MOUNT, hash: placeHash(d) }, mesh, volumes, cgroup, subnets));
+  }
+
+  /**
+   * The subnet of each of the tub's own networks: the ones it has, else new /26s, kept in the
+   * tub's record. One another network took meanwhile (another instance here) is replaced.
+   */
+  private async tubSubnets(name: string, dir: string, rec: Partial<TubRecord>): Promise<Record<string, string>> {
+    const sn = this.cfg.subnets;
+    if (!sn || (await runsShared(dir))) return {};
+    let nets: string[] = [];
+    try {
+      const text = await readFile(path.join(dir, 'compose.yaml'), 'utf8').catch(() => '');
+      nets = text ? tubNetworks(parse(text)) : [];
+    } catch {
+      return rec.subnets ?? {};
+    }
+    // What the state file holds wins: a caller may hold a copy of the record read before another
+    // writeOverride gave it subnets, and would otherwise hand out new ones (and recreate the network).
+    const saved = { ...(rec.subnets ?? {}), ...((await this.state.read()).tubs[name]?.subnets ?? {}) };
+    const have: Record<string, string> = {};
+    for (const n of nets) if (saved[n]) have[n] = saved[n]!;
+    if (Object.keys(have).length) {
+      const mine = `${PROJECT_PREFIX}${name}_`;
+      const others = (await sn.dockerNetworks()).filter((x) => !x.name.startsWith(mine));
+      for (const [n, s] of Object.entries(have)) if (others.some((o) => overlaps(parseCidr(o.subnet), parseCidr(s)))) delete have[n];
+    }
+    let missing = nets.filter((n) => !have[n]);
+    if (missing.length) {
+      // A network of the tub's own that already has a block from the range (a record lost, say): keep it.
+      const range = await sn.range();
+      const own = await sn.dockerNetworks();
+      for (const n of missing) {
+        const found = own.find((x) => x.name === `${PROJECT_PREFIX}${name}_${n}`);
+        if (found && parseCidr(found.subnet).bits === BLOCK_BITS && overlaps(range, parseCidr(found.subnet))) have[n] = found.subnet;
+      }
+      missing = nets.filter((n) => !have[n]);
+    }
+    if (missing.length) {
+      const state = await this.state.read();
+      const recorded = Object.entries(state.tubs).filter(([n]) => n !== name).flatMap(([, r]) => Object.values(r.subnets ?? {}));
+      try {
+        for (const n of missing) have[n] = await sn.allocate([...recorded, ...Object.values(have)]);
+      } catch (err) {
+        if (err instanceof SubnetError) throw new TubError(507, err.message);
+        throw err;
+      }
+    }
+    const same = JSON.stringify(have) === JSON.stringify(rec.subnets ?? {});
+    if (!same) {
+      if (Object.keys(have).length) rec.subnets = have;
+      else delete rec.subnets;
+      // Kept at once: the caller may not write the state, and a block not kept would be handed out again.
+      const state = await this.state.read();
+      if (state.tubs[name]) {
+        if (rec.subnets) state.tubs[name].subnets = rec.subnets;
+        else delete state.tubs[name].subnets;
+        await this.state.write(state);
+      }
+    }
+    for (const s of Object.values(have)) sn.settle(s);
+    return have;
+  }
+
+  /**
+   * Moves every tub still on a network Docker sized onto a small one of tubd's, one at a time, so
+   * Docker's pools fill up no more. A running tub is brought up again (Compose recreates its
+   * network: a few seconds); a stopped one moves when it next starts; a paused one is left alone.
+   */
+  async moveNetworks(): Promise<void> {
+    if (!this.cfg.subnets) return;
+    const state = await this.state.read();
+    for (const [name, rec] of Object.entries(state.tubs)) {
+      await this.busy(name, 'moving to a smaller network', async () => {
+        const dir = this.tubDir(name);
+        if (await runsShared(dir)) return;
+        const meta = await readMeta(dir).catch(() => undefined);
+        if (!meta) return;
+        const before = JSON.stringify(rec.subnets ?? {});
+        const compose = this.compose(name, dir, rec);
+        const services = await compose.ps().catch(() => []);
+        if (services.some((s) => s.state === 'paused')) return;
+        await this.writeOverride(name, dir, meta, rec);
+        if (JSON.stringify(rec.subnets ?? {}) === before) return;
+        if (services.some((s) => s.state === 'running')) {
+          await this.compose(name, dir, rec).up();
+          console.error(`${name}: moved to ${Object.entries(rec.subnets ?? {}).map(([n, s]) => `${n} ${s}`).join(', ')}`);
+        }
+      }).catch((e: Error) => console.error(`${name}: network not moved: ${e.message}`));
+    }
+    await this.networkUsage().catch(() => undefined);
+  }
+
+  private lastNetworks?: { range: string; total: number; used: number; free: number; at: string };
+  /** How tubd's tub network range is used: networks free and in use. */
+  async networkUsage(): Promise<{ range: string; total: number; used: number; free: number } | undefined> {
+    if (!this.cfg.subnets) return undefined;
+    const state = await this.state.read();
+    const u = await this.cfg.subnets.usage(Object.values(state.tubs).flatMap((r) => Object.values(r.subnets ?? {})));
+    this.lastNetworks = { ...u, at: new Date().toISOString() };
+    return u;
+  }
+  /** The last count of tub networks (the alert check refreshes it every 15 minutes). */
+  get networks(): { range: string; total: number; used: number; free: number; at: string } | undefined {
+    return this.lastNetworks;
   }
 
   /** The named volumes compose.yaml in `dir` declares that tubd keeps in the tub folder. */
@@ -664,6 +925,45 @@ export class TubStore {
     for (const v of await this.volumeNames(dir)) await mkdir(path.join(this.tubDir(name), 'data', 'volumes', v), { recursive: true });
   }
 
+  /** The shebang-mesh sidecar's image for a client build, built here the first time (docker build reads no folder). */
+  private async meshImage(client: { url: string; sha256: string }): Promise<string> {
+    const local = client.url.startsWith('local:') ? client.url.slice('local:'.length) : undefined;
+    const tag = meshImage(client.sha256, !!local);
+    const have = await run('docker', ['image', 'inspect', '--format', '{{.Id}}', tag]).then(() => true, () => false);
+    if (have) return tag;
+    // The instance's own head: the build in tubd's image, sent as the build's only file.
+    if (local) {
+      if (!this.cfg.meshHead || !/^shebang-mesh-linux-[a-z0-9]+$/.test(local)) throw new TubError(501, `no ${local} in this tubd`);
+      await run('docker', ['build', '-q', '-t', tag, '--build-arg', `FILE=${local}`, '--build-arg', `SUM=${client.sha256}`, '-f', '-', path.join(this.cfg.meshHead.clientDir)], { input: MESH_DOCKERFILE_LOCAL });
+    } else {
+      await run('docker', ['build', '-q', '-t', tag, '--build-arg', `URL=${client.url}`, '--build-arg', `SUM=${client.sha256}`, '-'], { input: MESH_DOCKERFILE });
+    }
+    return tag;
+  }
+
+  /**
+   * The host's shared sidecar network (MESH_LAN_NETWORK), made the first time, and its subnet,
+   * which the sidecar closes to all but WireGuard. Left in place once made: other instances on
+   * the host may use it. Without it the tubs still reach each other, through the hub.
+   */
+  private async meshLan(): Promise<{ network: string; subnet: string } | undefined> {
+    const subnet = () => run('docker', ['network', 'inspect', '--format', '{{range .IPAM.Config}}{{.Subnet}} {{end}}', MESH_LAN_NETWORK]).then((out) => out.split(/\s+/).find((x) => /^\d+\.\d+\.\d+\.\d+\/\d+$/.test(x)));
+    try {
+      // gw_priority (which keeps the default route off it) needs Docker 28, API 1.48.
+      const api = (await run('docker', ['version', '--format', '{{.Server.APIVersion}}'])).trim().split('.').map(Number);
+      if (!(api[0]! > 1 || (api[0] === 1 && api[1]! >= 48))) return undefined;
+      let found = await subnet().catch(() => undefined);
+      if (!found) {
+        await run('docker', ['network', 'create', '--label', 'tubd.mesh-lan=1', MESH_LAN_NETWORK]).catch(() => undefined); // another instance may have just made it
+        found = await subnet();
+      }
+      return found ? { network: MESH_LAN_NETWORK, subnet: found } : undefined;
+    } catch (err) {
+      console.error(`mesh: no ${MESH_LAN_NETWORK} network (${(err as Error).message}); tubs on this host meet through the hub`);
+      return undefined;
+    }
+  }
+
   /** Where a tub's mesh sidecar keeps its Tailscale state: under the state folder, which has the same path on the host. */
   private meshDir(name: string): string {
     return path.join(this.stateDir, 'mesh', name);
@@ -675,12 +975,70 @@ export class TubStore {
     return `${name}-${inst}`.toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 63).replace(/-+$/, '');
   }
 
-  private meshApi() {
+  /** Shebang services, ready for the mesh: agreed to, connected and in the beta. */
+  private meshServices() {
     const svc = this.cfg.shebang;
     if (!svc) throw new TubError(501, 'this tubd was started without shebang services');
     if (!this.cfg.consent?.agreed || !svc.connected) throw new TubError(409, 'tubs mesh is a Shebang service: agree to Shebang services and connect your shebang account first');
     if (!svc.beta) throw new TubError(403, BETA_NEEDED);
-    return svc.mesh;
+    return svc;
+  }
+
+  /**
+   * Where this instance puts tubs (Settings > Mesh): its own head, another head
+   * it joined with a code, or shebang's (the hub with TUBD_MESH=hub, else the
+   * tubs mesh). Shebang's need the services agreed to and connected; a 409 says so.
+   */
+  private meshTarget(): MeshTarget {
+    const c = this.cfg.instance?.meshHead;
+    if (c?.kind === 'own') {
+      const head = this.cfg.meshHead;
+      if (!head?.on) throw new TubError(409, 'this instance\'s own mesh head is off: turn it on in Settings > Mesh');
+      return { kind: 'own', api: head.api, server: OWN_HEAD_SERVER };
+    }
+    if (c?.kind === 'join') return { kind: 'join', api: this.joinedApi(c.server, c.code), server: c.server.replace(/\/$/, '') };
+    const svc = this.meshServices();
+    return this.cfg.meshHub ? { kind: 'shebang', api: svc.hub, server: svc.address } : { kind: 'tubs', api: svc.mesh };
+  }
+
+  /** The mesh calls for this instance's tubs on a head joined with a code (their sidecars hold their tokens). */
+  private joinedApi(server: string, code: string): HubMeshApi {
+    return joinedHead(server, code, async () => {
+      const state = await this.state.read();
+      return Object.entries(state.tubs).filter(([, r]) => r.mesh?.hub).map(([n, r]) => ({ dir: this.meshDir(n), hostname: r.mesh!.hostname }));
+    });
+  }
+
+  /** The mesh calls for wherever a tub's machine is now (it may be a head the owner since left), if tubd can reach it. */
+  private meshApiFor(mesh: { hub?: unknown; loginServer: string }): HubMeshApi | import('./shebang-services.ts').MeshApi | undefined {
+    const svc = this.cfg.shebang;
+    const shebang = !!(svc && this.cfg.consent?.agreed && svc.connected);
+    if (!mesh.hub) return shebang ? svc!.mesh : undefined;
+    if (mesh.loginServer === OWN_HEAD_SERVER) return this.cfg.meshHead?.on ? this.cfg.meshHead.api : undefined;
+    const server = mesh.loginServer.replace(/\/$/, '');
+    if (svc && server === svc.address.replace(/\/$/, '')) return shebang ? svc.hub : undefined;
+    // Any other head: what its sidecar keeps is enough to take it off (no code needed).
+    return this.joinedApi(server, '');
+  }
+
+  /** The mesh this instance puts tubs on. */
+  private meshApi() {
+    return this.meshTarget().api;
+  }
+
+  /** Whether a tub's machine is where this instance wants it (not left on another mesh or head). */
+  private onWantedMesh(rec: TubRecord, target?: MeshTarget): boolean {
+    if (!rec.mesh) return false;
+    let t = target;
+    if (!t) {
+      try {
+        t = this.meshTarget();
+      } catch {
+        return true; // nowhere to move it to: leave it be
+      }
+    }
+    if (t.kind === 'tubs') return !rec.mesh.hub;
+    return !!rec.mesh.hub && rec.mesh.loginServer.replace(/\/$/, '') === t.server;
   }
 
   /**
@@ -691,7 +1049,7 @@ export class TubStore {
    * its machine leaves the mesh and the sidecar goes.
    */
   setMesh(name: string, on: boolean, opts: { auto?: boolean } = {}): Promise<TubInfo> {
-    if (on && !opts.auto && !this.meshOn) return Promise.reject(new TubError(409, 'tubs mesh is off for this instance: switch it on in Settings > Shebang services, and every tub joins'));
+    if (on && !opts.auto && !this.meshOn) return Promise.reject(new TubError(409, 'tubs mesh is off for this instance: switch it on in Settings > Mesh, and every tub joins'));
     return this.busy(name, on ? 'joining the mesh' : 'leaving the mesh', async () => {
       const state = await this.known(name);
       const rec = state.tubs[name];
@@ -708,21 +1066,41 @@ export class TubStore {
           chose = true;
         }
       }
-      if (on === !!rec.mesh) {
+      if (on ? this.onWantedMesh(rec) : !rec.mesh) {
         if (chose) await this.state.write(state);
         return this.info(name, state);
       }
-      const mesh = this.meshApi();
       if (on) {
-        const main = meta.public?.service;
-        if (!main) throw new TubError(400, 'this tub has no public service (public in tub.yaml) to put on the mesh');
+        const target = this.meshTarget();
+        const main = await meshService(dir, meta);
+        if (!main) throw new TubError(400, 'this tub has no public service (public in tub.yaml) to put on the mesh, and is in no project');
+        if (await runsShared(dir)) throw new TubError(409, `${name} is a files-only site, served by the shared sites process: it doesn't go on the mesh`);
         if ((await serviceNetworks(dir, main)) === 'mode') throw new TubError(409, `${main} sets its own network_mode in compose.yaml, so it can't share a mesh sidecar`);
-        const key = await mesh.key();
-        rec.mesh = { hostname: this.meshHostname(name), loginServer: key.loginServer };
+        // On the other mesh (the instance moved between them): off that one first, under the same name.
+        if (rec.mesh) {
+          const old = rec.mesh;
+          delete rec.mesh;
+          await this.state.write(state);
+          await this.leaveMesh(name, old);
+        }
+        const hostname = this.meshHostname(name);
+        let env: Record<string, string>;
+        if (target.kind !== 'tubs') {
+          // A machine left from an earlier try would take the name: the tub's own machine keeps it.
+          // (On a head joined with a code tubd sees only machines whose sidecars are still here.)
+          if (target.kind !== 'join') for (const n of (await target.api.list()).nodes.filter((x) => x.hostname === hostname)) await target.api.remove(n.id);
+          const j = await target.api.join(hostname, HUB_NETWORK);
+          rec.mesh = { hostname, loginServer: j.server, hub: { client: j.client, ...(j.head ? { head: j.head } : {}) } };
+          env = { TUBD_MESH_CODE: j.code };
+        } else {
+          const key = await target.api.key();
+          rec.mesh = { hostname, loginServer: key.loginServer };
+          env = { TUBD_MESH_AUTHKEY: key.authKey };
+        }
         try {
           await mkdir(this.meshDir(name), { recursive: true });
           await this.writeOverride(name, dir, meta, rec);
-          await this.compose(name, dir, rec, { TUBD_MESH_AUTHKEY: key.authKey }).up();
+          await this.compose(name, dir, rec, env).up();
         } catch (err) {
           delete rec.mesh;
           await this.writeOverride(name, dir, meta, rec).catch(() => undefined);
@@ -730,15 +1108,109 @@ export class TubStore {
           throw err;
         }
       } else {
-        const hostname = rec.mesh!.hostname;
+        const old = rec.mesh!;
         delete rec.mesh;
         await this.writeOverride(name, dir, meta, rec);
         await this.compose(name, dir, rec).up();
-        await this.leaveMesh(name, hostname);
+        await this.leaveMesh(name, old);
       }
       await this.state.write(state);
+      this.projects.kick();
       return this.info(name, state);
     });
+  }
+
+  /** This instance's tubs as projects need them: their project, their machine on a mesh head, their services. */
+  private async projectParts(): Promise<LocalPart[]> {
+    const state = await this.state.read();
+    return Promise.all(
+      Object.entries(state.tubs).map(async ([tub, rec]) => {
+        const dir = this.tubDir(tub);
+        const meta = await readMeta(dir).catch(() => undefined);
+        const services = meta?.project ? await this.compose(tub, dir, rec).ps().catch(() => []) : [];
+        return {
+          tub,
+          ...(meta?.project ? { project: meta.project } : {}),
+          ...(rec.mesh?.hub ? { head: { server: rec.mesh.loginServer.replace(/\/$/, ''), dir: this.meshDir(tub) } } : {}),
+          services,
+        };
+      }),
+    );
+  }
+
+  /**
+   * Asks a mesh head about a machine's project, or tells it, as that machine
+   * (its own token). This instance's own head answers in process; any other
+   * over HTTP, and one from before projects answers 501.
+   */
+  private async headProjectCall(server: string, token: string, method: 'GET' | 'PUT', body?: unknown): Promise<HeadProject> {
+    if (server === OWN_HEAD_SERVER) {
+      const hub = this.cfg.meshHead?.hub;
+      if (!hub) throw new TubError(409, 'this instance\'s own mesh head is off');
+      const node = hub.nodeByToken(token);
+      return (method === 'GET' ? hub.projectOf(node) : await hub.setProject(node, (body ?? {}) as Record<string, unknown>)) as HeadProject;
+    }
+    const r = await fetch(`${server}/hub/v1/node/project`, {
+      method,
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      signal: AbortSignal.timeout(10_000),
+    }).catch((e: Error) => {
+      throw new TubError(502, `can't reach the mesh head at ${server}: ${e.message}`);
+    });
+    if (r.status === 404 || r.status === 405) throw new TubError(501, `the mesh head at ${server} doesn't know projects yet`);
+    if (!r.ok) throw new TubError(502, `the mesh head at ${server} answered ${r.status}: ${(await r.text()).slice(0, 200)}`);
+    return (await r.json()) as HeadProject;
+  }
+
+  /** Which head the tubs join, and this instance's own head (whether it runs one or not). */
+  async meshHeadView(): Promise<{ choice: { kind: 'shebang'; via: 'hub' | 'tubs mesh' } | { kind: 'join'; server: string } | Extract<MeshHeadChoice, { kind: 'own' }>; own: HeadStatus & { available: boolean }; defaults: { port: number; publicUrl?: string } }> {
+    const c = this.cfg.instance?.meshHead;
+    const choice = !c || c.kind === 'shebang' ? { kind: 'shebang' as const, via: this.cfg.meshHub ? ('hub' as const) : ('tubs mesh' as const) } : c.kind === 'join' ? { kind: 'join' as const, server: c.server } : c;
+    const head = this.cfg.meshHead;
+    const own = head ? { ...(await head.status()), available: true } : { on: false, ready: false, machines: 0, available: false, error: 'a mesh head needs tubd to run in Docker' };
+    const dash = this.dashboardAddress();
+    return { choice, own, defaults: { port: DEFAULT_HEAD_PORT, ...(dash.host && dash.state === 'reserved' ? { publicUrl: `https://${dash.host}` } : {}) } };
+  }
+
+  /**
+   * Chooses the head the tubs join: shebang's, this instance's own (started
+   * here: the agent and its UDP port), or another head with a join code. With
+   * the mesh on, the tubs move over in the background (meshStatus); leaving
+   * the instance's own head stops it once they have.
+   */
+  async setMeshHead(i: { kind: string; host?: string; port?: number; publicUrl?: string; server?: string; code?: string }): Promise<{ choice: unknown; sync: MeshSync }> {
+    const inst = this.cfg.instance;
+    if (!inst) throw new TubError(501, 'this tubd has no instance settings');
+    let next: MeshHeadChoice;
+    if (i.kind === 'shebang') next = { kind: 'shebang' };
+    else if (i.kind === 'own') {
+      const head = this.cfg.meshHead;
+      if (!head) throw new TubError(501, 'a mesh head needs tubd to run in Docker');
+      const host = (i.host ?? '').trim().toLowerCase();
+      if (!/^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/.test(host) && !/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) throw new TubError(400, 'host is the address or name machines reach this host at, such as mesh.example.com or 203.0.113.7');
+      const port = i.port ?? DEFAULT_HEAD_PORT;
+      if (!Number.isInteger(port) || port < 1 || port > 65535) throw new TubError(400, 'port is a UDP port from 1 to 65535');
+      const publicUrl = httpUrl(i.publicUrl, 'publicUrl is where machines reach this instance, such as https://tub.example.com');
+      await head.start({ endpoint: `${host}:${port}`, port, publicUrl });
+      next = { kind: 'own', host, port, publicUrl };
+    } else if (i.kind === 'join') {
+      const server = httpUrl(i.server, 'server is the mesh head\'s address, such as https://tub.example.com');
+      const code = (i.code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (code.length !== 12) throw new TubError(400, 'code is the join code from that head: XXXX-XXXX-XXXX, with several uses');
+      next = { kind: 'join', server, code: `${code.slice(0, 4)}-${code.slice(4, 8)}-${code.slice(8)}` };
+      // Reachable, and hands out the client tubs need: checked now rather than at the first join.
+      await joinedHead(server, next.code, async () => []).join('', HUB_NETWORK);
+    } else throw new TubError(400, 'kind is shebang, own or join');
+    const was = inst.meshHead;
+    await inst.setMeshHead(next);
+    this.meshSync = { running: true, done: 0, total: 0, errors: {} };
+    void this.syncMesh()
+      .then(async () => {
+        if (was?.kind === 'own' && next.kind !== 'own') await this.cfg.meshHead?.stop();
+      })
+      .catch((e: Error) => console.error(`mesh: ${e.message}`));
+    return { choice: (await this.meshHeadView()).choice, sync: this.meshStatus().sync };
   }
 
   /** Whether the owner switched the mesh on for this instance (every tub joins unless kept off). */
@@ -758,7 +1230,7 @@ export class TubStore {
    * change in the background; meshStatus() reports the progress.
    */
   async setInstanceMesh(on: boolean): Promise<{ on: boolean; sync: MeshSync }> {
-    if (on) this.meshApi(); // agreed and connected, or a 409 that says so
+    if (on) this.meshTarget(); // a head that is on, or shebang's agreed to and connected; else a 409 that says so
     await this.cfg.instance?.set({ mesh: on });
     // Tubs the owner kept off stay off: their choice outlives the switch.
     this.meshSync = { running: true, done: 0, total: 0, errors: {} };
@@ -784,16 +1256,18 @@ export class TubStore {
         const todo: { name: string; on: boolean }[] = [];
         for (const [name, rec] of Object.entries(state.tubs)) {
           const should = want && !rec.meshOff && (await this.meshable(name));
-          if (should !== !!rec.mesh) todo.push({ name, on: should });
+          if (should ? !this.onWantedMesh(rec) : !!rec.mesh) todo.push({ name, on: should });
         }
         const errors: Record<string, string> = {};
-        if (want && todo.some((t) => t.on) && !(this.cfg.consent?.agreed && this.cfg.shebang?.connected)) {
-          this.meshSync = { running: false, done: 0, total: todo.length, errors, error: 'Shebang services are not connected, so no tub can join: connect your shebang account in Settings' };
-          continue;
-        }
-        if (want && todo.some((t) => t.on) && !this.cfg.shebang?.beta) {
-          this.meshSync = { running: false, done: 0, total: todo.length, errors, error: BETA_NEEDED };
-          continue;
+        if (want && todo.some((t) => t.on)) {
+          try {
+            this.meshTarget();
+          } catch (err) {
+            const shebang = !this.cfg.instance?.meshHead || this.cfg.instance.meshHead.kind === 'shebang';
+            const why = shebang && !(this.cfg.consent?.agreed && this.cfg.shebang?.connected) ? 'Shebang services are not connected, so no tub can join: connect your shebang account in Settings' : (err as Error).message;
+            this.meshSync = { running: false, done: 0, total: todo.length, errors, error: why };
+            continue;
+          }
         }
         this.meshSync = { running: todo.length > 0, done: 0, total: todo.length, errors };
         for (const t of todo) {
@@ -820,6 +1294,9 @@ export class TubStore {
    */
   async startMesh(): Promise<void> {
     const inst = this.cfg.instance;
+    // This instance's own head first: its tubs join it.
+    const c = inst?.meshHead;
+    if (c?.kind === 'own' && this.cfg.meshHead) await this.cfg.meshHead.start({ endpoint: `${c.host}:${c.port}`, port: c.port, publicUrl: c.publicUrl }).catch((e: Error) => console.error(`mesh head: ${e.message}`));
     if (inst && inst.meshChosen === false) {
       await this.exclusive(async () => {
         const state = await this.state.read();
@@ -831,14 +1308,39 @@ export class TubStore {
       });
     }
     await this.syncMesh();
+    await this.refreshHubSidecars();
+    this.projects.kick();
+  }
+
+  /**
+   * Brings the sidecar of every tub already on the hub up to date with this tubd (a new
+   * image, tubd-mesh), recreating it only where its override changed and the tub runs.
+   */
+  private async refreshHubSidecars(): Promise<void> {
+    const state = await this.state.read();
+    for (const [name, rec] of Object.entries(state.tubs)) {
+      if (!rec.mesh?.hub) continue;
+      await this.busy(name, 'updating', async () => {
+        const before = await readFile(this.overrideFile(name), 'utf8').catch(() => '');
+        const dir = this.tubDir(name);
+        const meta = await readMeta(dir).catch(() => undefined);
+        if (!meta) return;
+        await this.writeOverride(name, dir, meta, rec);
+        if ((await readFile(this.overrideFile(name), 'utf8').catch(() => '')) === before) return;
+        const compose = this.compose(name, dir, rec);
+        if ((await compose.ps().catch(() => [])).some((s) => s.state === 'running')) await compose.up();
+      }).catch((e: Error) => console.error(`${name}: mesh sidecar not refreshed: ${e.message}`));
+    }
   }
 
   /** Whether a tub can have a mesh machine: a web service that doesn't set its own network_mode. */
   private async meshable(name: string): Promise<boolean> {
     const dir = this.tubDir(name);
     const meta = await readMeta(dir).catch(() => undefined);
-    const main = meta?.public?.service;
+    const main = meta ? await meshService(dir, meta) : undefined;
     if (!main) return false;
+    // A files-only site is a port on the shared sites process: nothing for the mesh to reach, and no container for a sidecar.
+    if (await runsShared(dir)) return false;
     return (await serviceNetworks(dir, main).catch(() => 'mode' as const)) !== 'mode';
   }
 
@@ -852,7 +1354,7 @@ export class TubStore {
     const relay = Object.values(state.tubs).flatMap((r) => hostnamesOf(r)).filter((h) => h.endsWith(`.${RELAY_DOMAIN}`)).length;
     const dash = this.dashboardAddress();
     const dashOnRelay = [dash.host, dash.also].filter((h) => h?.endsWith(`.${RELAY_DOMAIN}`)).length;
-    return svc.usage(relay + dashOnRelay);
+    return svc.usage(relay + dashOnRelay, { meshHub: this.cfg.meshHub });
   }
 
   /**
@@ -862,6 +1364,16 @@ export class TubStore {
    */
   async openTerminal(name: string, service: string, size: { cols: number; rows: number }): Promise<ExecSession> {
     return dockerExec(await this.terminalContainer(name, service), SHELL, size);
+  }
+
+  /**
+   * Runs one command in a running service and waits for it, without a
+   * terminal: a string goes through /bin/sh -c, a list runs as it is.
+   */
+  async exec(name: string, service: string, command: string | string[], opts: ExecOptions = {}): Promise<ExecResult> {
+    const cmd = typeof command === 'string' ? ['/bin/sh', '-c', command] : command;
+    if (!cmd.length) throw new TubError(400, 'give a command to run');
+    return dockerRun(await this.terminalContainer(name, service), cmd, opts);
   }
 
   /**
@@ -1163,11 +1675,11 @@ export class TubStore {
     return (await this.core()).find((c) => c.id === id) ?? found;
   }
 
-  /** Removes a tub's machine from the mesh (matched by the hostname it reported) and forgets its state. */
-  private async leaveMesh(name: string, hostname: string): Promise<void> {
-    const mesh = this.cfg.shebang?.mesh;
-    if (mesh && this.cfg.shebang?.connected) {
-      const nodes = (await mesh.list()).nodes.filter((n) => n.hostname === hostname);
+  /** Removes a tub's machine from its mesh (matched by the hostname it reported) and forgets its state. */
+  private async leaveMesh(name: string, was: { hostname: string; loginServer: string; hub?: unknown }): Promise<void> {
+    const mesh = this.meshApiFor(was);
+    if (mesh) {
+      const nodes = (await mesh.list()).nodes.filter((n) => n.hostname === was.hostname);
       for (const n of nodes) await mesh.remove(n.id);
     }
     // The sidecar wrote it as root: remove it from a throwaway container if tubd can't.
@@ -1180,11 +1692,15 @@ export class TubStore {
   async meshInfo(name: string): Promise<{ on: boolean; hostname?: string; address?: string; addresses?: string[]; online?: boolean; lastSeen?: string; error?: string }> {
     const rec = (await this.known(name)).tubs[name];
     if (!rec.mesh) return { on: false };
-    const out = { on: true, hostname: rec.mesh.hostname, address: `${rec.mesh.hostname}.tubs.internal` };
+    const domain = rec.mesh.hub ? 'mesh.internal' : 'tubs.internal';
+    const out = { on: true, hostname: rec.mesh.hostname, address: `${rec.mesh.hostname}.${domain}` };
     try {
-      const node = (await this.meshApi().list()).nodes.find((n) => n.hostname === rec.mesh!.hostname);
+      const api = this.meshApiFor(rec.mesh);
+      if (!api) return { ...out, error: 'tubd can\'t reach the mesh this tub is on' };
+      const list = await api.list();
+      const node = list.nodes.find((n) => n.hostname === rec.mesh!.hostname);
       if (!node) return { ...out, online: false, error: 'not on the mesh yet: its sidecar has not joined' };
-      return { ...out, address: `${node.name}.tubs.internal`, addresses: node.addresses, online: node.online, ...(node.lastSeen ? { lastSeen: node.lastSeen } : {}) };
+      return { ...out, address: node.dnsName ?? `${node.name}.${list.domain ?? domain}`, addresses: node.addresses, online: node.online, ...(node.lastSeen ? { lastSeen: node.lastSeen } : {}) };
     } catch (err) {
       return { ...out, error: (err as Error).message };
     }
@@ -1194,7 +1710,7 @@ export class TubStore {
   async meshList(): Promise<{ loginServer: string; limit: number; relay?: { capKbps: number }; nodes: (import('./shebang-services.ts').MeshNode & { tub?: string })[] }> {
     const list = await this.meshApi().list();
     const state = await this.state.read();
-    const mine = new Map(Object.entries(state.tubs).filter(([, r]) => r.mesh).map(([n, r]) => [r.mesh!.hostname, n]));
+    const mine = new Map(Object.entries(state.tubs).filter(([, r]) => this.onWantedMesh(r)).map(([n, r]) => [r.mesh!.hostname, n]));
     return { ...list, nodes: list.nodes.map((n) => (mine.has(n.hostname) ? { ...n, tub: mine.get(n.hostname) } : n)) };
   }
 
@@ -1217,7 +1733,7 @@ export class TubStore {
 
   private requireEdge(): Edge {
     const e = this.cfg.edge;
-    if (!e?.enabled) throw new TubError(409, 'public addresses are off: set up Cloudflare Tunnel in Settings first');
+    if (!e?.enabled) throw new TubError(409, 'public addresses are off: connect a domain in Settings first (Cloudflare, tubs.dev, or a reverse proxy of your own)');
     return e;
   }
 
@@ -1293,9 +1809,92 @@ export class TubStore {
     return got.created ? name : undefined;
   }
 
+  private async sharedValues(): Promise<Map<string, string>> {
+    return (await this.cfg.keys?.values().catch(() => undefined)) ?? new Map();
+  }
+
+  /** Writes the shared keys tub.yaml needs into <dir>/.env where it has no value of its own. */
+  private async fillSharedKeys(dir: string, meta: TubMeta): Promise<string[]> {
+    if (!meta.needs?.length || !this.cfg.keys) return [];
+    const shared = await this.sharedValues();
+    const env = parseEnv(await readText(path.join(dir, '.env')));
+    const fill: Record<string, string> = {};
+    for (const { key } of meta.needs) {
+      const v = shared.get(key);
+      if (v !== undefined && !env.get(key)) fill[key] = v;
+    }
+    if (Object.keys(fill).length) await setEnv(path.join(dir, '.env'), fill);
+    return Object.keys(fill);
+  }
+
+  /** The shared keys, without values, each with the tubs that use it and the tubs that need it but have no value. */
+  async sharedKeys(): Promise<{ keys: (SharedKeyView & { tubs: string[] })[]; wanted: { key: string; tubs: string[]; about?: string }[] }> {
+    const keys = this.cfg.keys;
+    if (!keys) throw new TubError(501, 'this tubd was started without shared keys');
+    const list = await keys.list();
+    const shared = await keys.values();
+    const using = new Map<string, string[]>();
+    const wanted = new Map<string, { tubs: string[]; about?: string }>();
+    const state = await this.state.read();
+    for (const tub of Object.keys(state.tubs).sort()) {
+      const dir = this.tubDir(tub);
+      const meta = await readMeta(dir).catch(() => undefined);
+      const env = parseEnv(await readText(path.join(dir, '.env')).catch(() => ''));
+      for (const [k, v] of env) if (v !== '' && shared.get(k) === v) using.set(k, [...(using.get(k) ?? []), tub]);
+      for (const n of meta?.needs ?? []) {
+        if (env.get(n.key) || shared.has(n.key)) continue;
+        const w = wanted.get(n.key) ?? { tubs: [], ...(n.about ? { about: n.about } : {}) };
+        w.tubs.push(tub);
+        wanted.set(n.key, w);
+      }
+    }
+    return { keys: list.map((k) => ({ ...k, tubs: using.get(k.key) ?? [] })), wanted: [...wanted].map(([key, w]) => ({ key, ...w })) };
+  }
+
+  /**
+   * Keeps a shared key and hands it to the tubs: each tub whose tub.yaml
+   * needs it and that has no value, or still has the key's old value, gets
+   * the new one, and its running services are recreated to read it.
+   */
+  async setSharedKey(key: string, value: string, o: { about?: string | null; by?: string } = {}): Promise<SharedKeyView & { replaced: boolean; tubs: { name: string; applied?: boolean; error?: string }[] }> {
+    const keys = this.cfg.keys;
+    if (!keys) throw new TubError(501, 'this tubd was started without shared keys');
+    const before = (await keys.values()).get(key);
+    const saved = await keys.set(key, value, o);
+    const tubs: { name: string; applied?: boolean; error?: string }[] = [];
+    const state = await this.state.read();
+    for (const tub of Object.keys(state.tubs).sort()) {
+      const dir = this.tubDir(tub);
+      const meta = await readMeta(dir).catch(() => undefined);
+      const have = parseEnv(await readText(path.join(dir, '.env')).catch(() => '')).get(key) ?? '';
+      const needs = !!meta?.needs?.some((n) => n.key === key);
+      // A tub that took the old value from here gets the new one, needed or not; one with a value of its own keeps it.
+      if (!(have !== '' && have === before) && !(needs && have === '')) continue;
+      if (have === value) continue;
+      try {
+        const r = await this.setEnvKeys(tub, { [key]: value }, { apply: true, ...(o.by ? { by: o.by } : {}) });
+        tubs.push({ name: tub, applied: r.applied });
+      } catch (e) {
+        tubs.push({ name: tub, error: (e as Error).message });
+      }
+    }
+    return { ...saved, tubs };
+  }
+
+  /** Forgets a shared key. Tubs keep the value they have in their .env. */
+  async removeSharedKey(key: string): Promise<{ removed: string; keptBy: string[] }> {
+    const keys = this.cfg.keys;
+    if (!keys) throw new TubError(501, 'this tubd was started without shared keys');
+    const { keys: list } = await this.sharedKeys();
+    const keptBy = list.find((k) => k.key === key)?.tubs ?? [];
+    await keys.remove(key);
+    return { removed: key, keptBy };
+  }
+
   /** The tunnel route of every tub with a public address. */
   private async routes(state: InstanceState): Promise<Route[]> {
     const out: Route[] = [];
+    let sharedRouted = false;
     for (const [tub, rec] of Object.entries(state.tubs)) {
       if (!hostnamesOf(rec).length) continue;
       const meta = await readMeta(this.tubDir(tub)).catch(() => undefined);
@@ -1305,8 +1904,18 @@ export class TubStore {
         if (rec.paused?.includes(a.host)) continue; // kept, but offline
         const p = meta.publics.find((x) => x.service === a.service);
         if (!p) continue; // the service stopped being public; deploy refuses that while it has addresses
-        out.push({ tub, hostname: a.host, port: p.port, ...(a.service === main ? {} : { service: `http://${serviceAlias(tub, a.service, main)}:${p.port}` }) });
+        const hostPort = a.service === main ? rec.port : rec.ports?.[a.service];
+        // A files-only site is a port on the shared sites process, which joins the edge network for it.
+        const shared = a.service === main ? this.sites.service(tub) : undefined;
+        if (shared) sharedRouted = true;
+        const rules = rec.maintenance ? { maintenance: { tub, ...(rec.maintenance.message ? { message: rec.maintenance.message } : {}) } } : rec.gate ? { gate: { user: rec.gate.user, hash: rec.gate.hash } } : undefined;
+        out.push({ tub, hostname: a.host, port: p.port, ...(hostPort ? { hostPort } : {}), ...(shared ? { service: shared } : a.service === main ? {} : { service: `http://${serviceAlias(tub, a.service, main)}:${p.port}` }), ...(rules ? { rules } : {}) });
       }
+    }
+    // The shared sites' twin on the edge network runs while one of them has an address there.
+    if (this.cfg.edge) {
+      const net = this.cfg.edge.network;
+      await (sharedRouted ? this.sites.attach(net) : this.sites.detach(net)).catch((e: Error) => console.error(`shared sites: edge network: ${e.message}`));
     }
     return out;
   }
@@ -1358,6 +1967,9 @@ export class TubStore {
       publicUrl: rec.domain ? `https://${rec.domain}` : undefined,
       ...(publics.length ? { publics } : {}),
       ...(rec.paused?.length ? { paused: rec.paused } : {}),
+      ...(rec.gate ? { gate: { user: rec.gate.user, since: rec.gate.since } } : {}),
+      ...(rec.hook ? { hook: { since: rec.hook.since } } : {}),
+      ...(rec.maintenance ? { maintenance: rec.maintenance } : {}),
       ...(rec.external?.length ? { external: rec.external.map((e) => ({ url: e.url, ...(e.via ? { via: e.via } : {}), service: e.service ?? main ?? services[0]?.service ?? name })) } : {}),
       ...(await this.look(name, meta)),
       shebangApp: rec.shebang?.id,
@@ -1366,6 +1978,7 @@ export class TubStore {
       ...(rec.limits ? { limits: rec.limits } : {}),
       ...(rec.disk ? { disk: rec.disk.kind } : {}),
       ...this.organizer.of(name),
+      ...(meta?.project ? { project: meta.project } : {}),
       authProvider: rec.auth?.provider,
       authClaimable: rec.auth?.claimUrl ? true : undefined,
       createdAt: rec.createdAt,
@@ -1388,7 +2001,7 @@ export class TubStore {
    * (new keys in the zip's .env are added). A tub that follows a GitHub
    * repository gets the new code pushed there too.
    */
-  deploy(name: string, zip: string, passphrase?: string, by?: string): Promise<DeployResult> {
+  deploy(name: string, zip: string, passphrase?: string, by?: string, build?: BuildChoice, opts: { noCache?: boolean } = {}): Promise<DeployResult> {
     return this.busy(name, 'deploying', async () => {
       if (!TUB_NAME.test(name)) throw new TubError(400, `tub names must match ${TUB_NAME}`);
       const staging = this.stagingDir(name);
@@ -1409,7 +2022,7 @@ export class TubStore {
           await mkdir(staging, { recursive: true });
           await writeFile(path.join(staging, 'compose.yaml'), text);
         }
-        return await this.deployStaged(name, staging, { message: 'Deployed an upload', by, push: true });
+        return await this.deployStaged(name, staging, { message: 'Deployed an upload', by, push: true, ...(build ? { build } : {}), ...(opts.noCache ? { noCache: true } : {}) });
       } finally {
         await rm(staging, { recursive: true, force: true });
       }
@@ -1426,6 +2039,32 @@ export class TubStore {
    * caller deletes the folder afterwards. Runs inside busy().
    */
   private async deployStaged(name: string, staging: string, opts: StagedDeploy): Promise<DeployResult> {
+    const log = await this.deploys.start(name, opts.message, opts.by);
+    try {
+      const r = await this.deployStagedNow(name, staging, opts, log);
+      for (const w of r.warnings) log.step(`Warning${w.service ? ` (${w.service})` : ''}: ${w.message}`);
+      await log.finish({ ok: true, ...(r.version ? { version: r.version } : {}), built: r.built });
+      const failedKey = `${opts.preview ? 'preview' : 'deploy'}.failed:${name}`;
+      void this.cfg.alerts?.resolve(failedKey);
+      void this.cfg.alerts?.emit('deploy.done', { tub: name, level: 'info', title: `Deployed ${name}`, detail: opts.message, key: `deploy.done:${name}:${log.id}` });
+      this.projects.kick();
+      return { ...r, deploy: log.id };
+    } catch (err) {
+      for (const i of err instanceof TubError ? (err.issues ?? []) : []) log.step(`${i.level === 'error' ? 'Error' : 'Warning'}${i.service ? ` (${i.service})` : ''}: ${i.message}`);
+      await log.finish({ ok: false, error: (err as Error).message });
+      const ev = opts.preview ? 'preview.failed' : 'deploy.failed';
+      void this.cfg.alerts?.emit(ev, {
+        tub: opts.preview?.of ?? name,
+        title: opts.preview ? `The preview of #${opts.preview.pr} for ${opts.preview.of} would not deploy` : `${name} would not deploy`,
+        detail: `${(err as Error).message}\nIts log: GET /v1/tubs/${name}/deploys/${log.id}`,
+        key: `${ev}:${name}`,
+      });
+      throw err;
+    }
+  }
+
+  private async deployStagedNow(name: string, staging: string, opts: StagedDeploy, log: DeployWriter): Promise<DeployResult> {
+    log.step(opts.message);
     const state = await this.state.read();
     const live = this.tubDir(name);
     const existing = state.tubs[name] !== undefined && existsSync(live);
@@ -1433,6 +2072,12 @@ export class TubStore {
     let newApp: string | undefined;
     try {
       await rm(path.join(staging, '.git'), { recursive: true, force: true });
+      // No compose file at all: a build pack writes one (and what it builds from) into the tub.
+      const packed = await applyPack(staging, name, opts.build ?? {}, { onOutput: log.output });
+      if (packed) {
+        for (const n of packed.notes) log.step(n);
+        log.step(`Wrote ${packed.wrote.join(', ')}`);
+      }
       // A plain compose project (no tub.yaml): tubd writes one.
       const adopted = await adoptCompose(staging, name);
       if (!existsSync(path.join(staging, 'compose.yaml'))) throw new TubError(400, 'there is no compose.yaml (or docker-compose.yml) in it');
@@ -1443,7 +2088,15 @@ export class TubStore {
         throw new TubError(400, (err as Error).message);
       }
       if (existing) await this.keepLook(live, staging, meta);
+      log.step(`Checking ${name}: ${meta.publics.length ? `public on ${meta.publics.map((p) => `${p.service}:${p.port}`).join(', ')}` : 'private'}`);
       const loaded = await loadImages(path.join(staging, 'images'));
+      const kept = new Set<string>();
+      for (const [svc, ref] of opts.images ?? []) {
+        if (!loaded.has(svc)) {
+          loaded.set(svc, ref);
+          kept.add(svc);
+        }
+      }
       await rm(path.join(staging, 'images'), { recursive: true, force: true });
 
       if (existing) {
@@ -1452,6 +2105,12 @@ export class TubStore {
         await writeFile(path.join(staging, '.env'), merged, { mode: 0o600 });
       } else if (!existsSync(path.join(staging, '.env')) && meta.init?.length) {
         await run(meta.init[0], meta.init.slice(1), { cwd: staging });
+      }
+      if (opts.preview && existsSync(path.join(staging, '.env.preview'))) {
+        const laid = overlayEnv(await readText(path.join(staging, '.env')), await readText(path.join(staging, '.env.preview')));
+        await rm(path.join(staging, '.env'), { force: true });
+        await writeFile(path.join(staging, '.env'), laid, { mode: 0o600 });
+        log.step('Laid .env.preview over .env');
       }
 
       const buildServices = await buildServicesOf(staging);
@@ -1478,7 +2137,9 @@ export class TubStore {
       }
       const recPorts = Object.keys(ports).length ? { ports } : {};
       // A tub on the mesh stays on it: its sidecar keeps its state, so no new key.
-      await this.writeOverride(name, staging, meta, { port, ...recPorts, domain, addresses, ...(prevRec?.mesh ? { mesh: prevRec.mesh } : {}) });
+      // The subnets it gets here go into the record below, or the next override would hand out new ones.
+      const overRec: Partial<TubRecord> = { port, ...recPorts, domain, addresses, ...(prevRec?.mesh ? { mesh: prevRec.mesh } : {}), ...(prevRec?.subnets ? { subnets: prevRec.subnets } : {}) };
+      await this.writeOverride(name, staging, meta, overRec);
 
       const config = await this.compose(name, staging, { port, ...recPorts, domain, addresses }).config();
       const raw = parse(await readFile(path.join(staging, 'compose.yaml'), 'utf8')) as unknown;
@@ -1510,6 +2171,10 @@ export class TubStore {
         ...(domain ? { domain } : {}),
         ...(addresses?.length ? { addresses } : {}),
         ...(prevRec?.paused?.length ? { paused: prevRec.paused } : {}),
+        // The owner's choices about the tub outlive its versions: a deploy must not drop a password, maintenance or a CI hook.
+        ...(prevRec?.gate ? { gate: prevRec.gate } : {}),
+        ...(prevRec?.maintenance ? { maintenance: prevRec.maintenance } : {}),
+        ...(prevRec?.hook ? { hook: prevRec.hook } : {}),
         ...(prevRec?.external?.length ? { external: prevRec.external } : {}),
         ...(prevRec?.auth ? { auth: prevRec.auth } : {}),
         ...(prevRec?.shebang ? { shebang: prevRec.shebang } : {}),
@@ -1517,14 +2182,82 @@ export class TubStore {
         ...(prevRec?.meshOff ? { meshOff: true as const } : {}),
         ...(prevRec?.limits ? { limits: prevRec.limits } : {}),
         ...(prevRec?.disk ? { disk: prevRec.disk } : {}),
+        ...(overRec.subnets ? { subnets: overRec.subnets } : {}),
         ...(prevRec?.version ? { version: prevRec.version } : {}),
+        ...(prevRec?.tasksOff?.length ? { tasksOff: prevRec.tasksOff } : {}),
         ...(source ? { source } : {}),
+        ...(opts.preview ? { preview: { ...opts.preview, ...(prevRec?.preview?.seeded ? { seeded: prevRec.preview.seeded } : {}) } } : prevRec?.preview ? { preview: prevRec.preview } : {}),
       };
+      await this.fillSharedKeys(staging, meta);
+      // Before anything is made for it elsewhere (a sign-in client) or built: a required key with no value stops here.
+      const required = meta.needs?.filter((n) => n.required);
+      if (required?.length) {
+        const { missing } = envView(await readText(path.join(staging, '.env')), { needs: required });
+        if (missing.length) {
+          const it = missing.length === 1 ? 'it' : 'them';
+          const how = prevRec
+            ? `set ${it} with tub.env.set (CLI: env ${name} KEY=value) and deploy again`
+            : `send ${it} with the first deploy (CLI: deploy --add-env <file>; through the API, a .env in the zip), or keep ${it} as shared keys (keys.set) for every tub that needs ${it}`;
+          throw new TubError(422, `.env has no value for ${missing.join(', ')}, which tub.yaml needs (required), so nothing was deployed: ${how}`);
+        }
+      }
       newClient = await this.syncAuth(name, staging, meta, draft);
       newApp = await this.syncShebang(name, staging, meta, draft);
       if (meta.shebang) issues.push(...(await shebangWarnings(staging, meta)));
+      for (const t of meta.tasks ?? []) {
+        if (!config.services?.[t.service]) issues.push({ level: 'warning', message: `task ${t.name} runs in ${t.service}, which compose.yaml has no service named` });
+      }
+      if (meta.needs) {
+        const { missing } = envView(await readText(path.join(staging, '.env')), { needs: meta.needs });
+        if (missing.length) issues.push({ level: 'warning', message: `.env has no value for ${missing.join(', ')}, which tub.yaml needs: set ${missing.length === 1 ? 'it' : 'them'} with tub.env.set, or with keys.set to keep ${missing.length === 1 ? 'it' : 'them'} for every tub that needs ${missing.length === 1 ? 'it' : 'them'}` });
+      }
       if (draft.auth?.provider === 'sherlock' && !draft.auth.client) {
         issues.push({ level: 'warning', message: 'sign-in with the shebang account starts working once the tub has a public address (it only sends people back to https addresses or http://localhost)' });
+      }
+
+      // Built before anything changes, from the new version's own folder: a
+      // build that fails leaves the tub, its folder and its history as they were.
+      // Images that arrived in the zip become this tub's images; the rest are built.
+      const fromZip = new Set<string>();
+      for (const svc of buildServices) {
+        const ref = loaded.get(svc);
+        if (ref) {
+          await run('docker', ['tag', ref, builtImageName(name, svc)]);
+          fromZip.add(svc);
+        }
+      }
+      const toBuild = buildServices.filter((s) => !fromZip.has(s));
+      // A site's runtime image, made before anything changes, like a build; and
+      // its secrets and data kept from being served, whoever wrote its compose file.
+      const composeText = await readText(path.join(staging, 'compose.yaml'));
+      if (siteImagesIn(composeText).length) {
+        await ensureSiteImages(path.join(staging, 'compose.yaml'), this.cfg.sitesBin, name);
+        if (await protectSiteFiles(staging)) log.step('Its files are the whole folder: .assetsignore keeps .env, data/ and tubd\'s files from being served');
+      }
+      const zipped = [...fromZip].filter((s) => !kept.has(s));
+      if (zipped.length) log.step(`Using the images in the upload for ${zipped.join(', ')}`);
+      if (kept.size) log.step(`Using the images kept from when this code last ran, for ${[...kept].join(', ')}: no build`);
+      if (toBuild.length) {
+        log.step(`Building ${toBuild.join(', ')}`);
+        try {
+          const services = (raw as { services?: Record<string, unknown> } | null)?.services ?? {};
+          const builder = toBuild.some((s) => usesFrontend(services[s])) ? await this.builders.forFrontends() : undefined;
+          if (builder) log.step(`Building with the BuildKit builder ${builder}: Docker here has no containerd image store`);
+          if (opts.noCache) log.step('Without the build cache, pulling base images again');
+          await this.compose(name, staging, { port, ...recPorts, domain, addresses }).build(toBuild, log.output, builder, opts.noCache);
+        } catch (err) {
+          throw new TubError(422, `the build failed, so nothing changed: ${(err as Error).message}`);
+        }
+      }
+      // Only the tub's own services that name an image: tubd's sidecars (the mesh) are built here and pulled from nowhere.
+      const toPull = opts.pull ? await pulledServicesOf(staging) : [];
+      if (toPull.length) {
+        log.step(`Pulling newer images: ${toPull.join(', ')}`);
+        try {
+          await this.compose(name, staging, { port, ...recPorts, domain, addresses }).pull(toPull, log.output);
+        } catch (err) {
+          throw new TubError(422, `pulling the images failed, so nothing changed: ${(err as Error).message}`);
+        }
       }
 
       // Before anything changes: the version that is there now (a tub from
@@ -1537,6 +2270,7 @@ export class TubStore {
         }
         if (opts.snapshot !== false && Snapshots.hasData(live)) {
           try {
+            log.step('Taking a snapshot of the data');
             snapshot = (await this.takeSnapshot(name, prevRec!, { reason: opts.reason ?? 'deploy', by: opts.by, note: opts.message })).id;
           } catch (err) {
             issues.push({ level: 'warning', message: `no snapshot of the data was taken before this deploy: ${(err as Error).message}` });
@@ -1581,20 +2315,11 @@ export class TubStore {
       newClient = undefined; // recorded: from here on it is the tub's
       newApp = undefined;
 
-      // Images that arrived in the zip become this tub's images; the rest are built.
-      const fromZip = new Set<string>();
-      for (const svc of buildServices) {
-        const ref = loaded.get(svc);
-        if (ref) {
-          await run('docker', ['tag', ref, builtImageName(name, svc)]);
-          fromZip.add(svc);
-        }
-      }
       await this.volumeDirs(name, live);
       const compose = this.compose(name, live, { port, ...recPorts, domain, addresses });
-      const toBuild = buildServices.filter((s) => !fromZip.has(s));
-      if (toBuild.length) await compose.build(toBuild);
-      await compose.up({ recreate: !!existing });
+      log.step(existing ? 'Starting the new version' : 'Starting it');
+      await compose.up({ recreate: !!existing, onOutput: log.output });
+      if (draft.version && buildServices.length) await this.keepImages(name, draft.version, buildServices).catch((e: Error) => log.step(`The images were not kept for going back later: ${e.message}`));
       await this.reapplyLimits(name, draft).catch((e: Error) => issues.push({ level: 'warning', message: `its limits were not applied again: ${e.message}` }));
       // The public service's port may have changed.
       if (hosts.length) await this.requireEdge().setRoutes(await this.routes(state));
@@ -1612,7 +2337,7 @@ export class TubStore {
         }
       }
       // With the mesh on for every tub, a new tub (or one that just gained a web service) joins once this deploy is done.
-      if (this.meshOn && !draft.mesh && !draft.meshOff && meta.public) setTimeout(() => void this.syncMesh().catch(() => undefined), 0);
+      if (this.meshOn && !draft.mesh && !draft.meshOff && (meta.public || meta.project)) setTimeout(() => void this.syncMesh().catch(() => undefined), 0);
 
       return {
         name,
@@ -1620,6 +2345,8 @@ export class TubStore {
         port,
         url: this.url(port),
         publicUrl: domain ? `https://${domain}` : undefined,
+        // Agents asked for "online" kept hunting for how; the answer comes with the deploy.
+        ...(!domain && meta.public ? { next: `Only on the owner's network so far. To put it online: shebang-tubs domain ${name}` } : {}),
         warnings: issues.filter((i) => i.level === 'warning'),
         built: toBuild,
         ...(draft.version ? { version: draft.version } : {}),
@@ -1644,6 +2371,86 @@ export class TubStore {
   }
 
   /**
+   * After a deploy: with `wait`, waits until the tub is up or has failed; with
+   * onFailure revert, a tub that fails goes back to the version before (its
+   * data stays as it is now). Each deploy can choose; the default is to keep
+   * the new version and not wait.
+   */
+  async settle<R extends DeployResult>(name: string, result: R, opts: { wait?: boolean; onFailure?: 'keep' | 'revert'; timeoutMs?: number; by?: string }): Promise<R & { health?: HealthWait; reverted?: DeployResult & { from: string } }> {
+    if (!opts.wait && opts.onFailure !== 'revert') return result;
+    const health = await this.waitHealthy(name, { timeoutMs: opts.timeoutMs ?? 300_000 });
+    if (health.state === 'healthy' || opts.onFailure !== 'revert' || result.created) return { ...result, health };
+    const before = (await this.versions(name, 5)).versions.find((v) => v.sha !== result.version);
+    if (!before) return { ...result, health };
+    const reverted = await this.revert(name, before.sha, opts.by);
+    void this.cfg.alerts?.emit('deploy.failed', {
+      tub: name,
+      title: `${name} failed after its deploy, so it went back to ${before.short}`,
+      detail: `${health.service ? `${health.service}: ` : ''}${health.reason ?? health.state}`,
+      key: `deploy.reverted:${name}:${result.version ?? ''}`,
+    });
+    return { ...result, health, reverted: { ...reverted, from: result.version ?? '' } };
+  }
+
+  /**
+   * Deploys the tub's current version again: builds afresh (without the
+   * cache if asked) and pulls the images it doesn't build, such as a :latest
+   * that CI just pushed. Its data stays, with a snapshot first.
+   */
+  redeploy(name: string, opts: { noCache?: boolean; by?: string } = {}): Promise<DeployResult> {
+    return this.busy(name, 'deploying', async () => {
+      await this.known(name);
+      const sha = await this.history.head(name);
+      if (!sha) throw new TubError(409, `${name} has no version to deploy again yet: deploy it first`);
+      const subject = (await this.history.git(name, ['log', '-1', '--format=%s', sha])).trim();
+      return this.deployVersion(name, sha, { by: opts.by, reason: 'deploy', message: `Redeployed ${sha.slice(0, 7)} (${subject.replace(/^Redeployed \w+ \((.*)\)$/, '$1')})${opts.noCache ? ' without the build cache' : ''}`, fresh: { noCache: opts.noCache } });
+    });
+  }
+
+  /** A new deploy hook for CI (any earlier one stops working). The token is returned this once; only its sha256 is kept. */
+  async createHook(name: string): Promise<{ token: string; path: string; url?: string }> {
+    const token = `tubh_${randomBytes(24).toString('base64url')}`;
+    await this.busy(name, 'updating', async () => {
+      const state = await this.known(name);
+      state.tubs[name].hook = { hash: createHash('sha256').update(token).digest('hex'), since: new Date().toISOString() };
+      await this.state.write(state);
+    });
+    const p = `/v1/hooks/deploy/${name}`;
+    const host = this.cfg.edge?.dashboardHost;
+    return { token, path: p, ...(host ? { url: `https://${host}${p}` } : {}) };
+  }
+
+  /** Stops the tub's deploy hook. */
+  deleteHook(name: string): Promise<TubInfo> {
+    return this.busy(name, 'updating', async () => {
+      const state = await this.known(name);
+      delete state.tubs[name].hook;
+      await this.state.write(state);
+      return this.info(name, state);
+    });
+  }
+
+  /**
+   * CI calling the tub's deploy hook with its token: a tub that follows
+   * GitHub deploys the branch's newest commit, any other deploys its current
+   * version again, pulling newer images. Without `wait` it answers at once.
+   */
+  async runHook(name: string, token: string, opts: { wait?: boolean } = {}): Promise<{ accepted: true; deploy?: unknown }> {
+    if (!TUB_NAME.test(name)) throw new TubError(404, 'no such hook');
+    const rec = (await this.state.read()).tubs[name];
+    const want = rec?.hook?.hash;
+    const got = createHash('sha256').update(token).digest();
+    if (!want || !timingSafeEqual(Buffer.from(want, 'hex'), got)) throw new TubError(401, 'no such hook, or the token is wrong');
+    const go = async () => {
+      if (rec.source) return this.checkSource(name, { force: true, by: 'hook' });
+      return this.settle(name, await this.redeploy(name, { by: 'hook' }), { wait: true, by: 'hook' });
+    };
+    if (opts.wait) return { accepted: true, deploy: await go() };
+    void go().catch((err: Error) => console.error(`deploy hook for ${name}: ${err.message}`));
+    return { accepted: true };
+  }
+
+  /**
    * Puts an earlier version of the tub's code back, through a deploy: the
    * data stays as it is (a snapshot of it is taken first), and the revert is
    * itself a new version, so it can be undone the same way.
@@ -1656,13 +2463,17 @@ export class TubStore {
     });
   }
 
-  private async deployVersion(name: string, sha: string, opts: { by?: string; reason?: SnapshotReason; snapshot?: boolean; message?: string }): Promise<DeployResult> {
+  private async deployVersion(name: string, sha: string, opts: { by?: string; reason?: SnapshotReason; snapshot?: boolean; message?: string; fresh?: { noCache?: boolean } }): Promise<DeployResult> {
     const subject = (await this.history.git(name, ['log', '-1', '--format=%s', sha])).trim();
     const staging = this.stagingDir(name);
     await mkdir(staging, { recursive: true });
     try {
       await this.history.extract(name, sha, staging);
+      // A fresh redeploy builds again and pulls; a revert starts from the images it kept.
+      const images = opts.fresh ? new Map<string, string>() : await this.keptImages(name, sha, await buildServicesOf(staging).catch(() => []));
       return await this.deployStaged(name, staging, {
+        ...(images.size ? { images } : {}),
+        ...(opts.fresh ? { pull: true, ...(opts.fresh.noCache ? { noCache: true } : {}) } : {}),
         message: opts.message ?? `Reverted to ${sha.slice(0, 7)} (${subject.replace(/^Reverted to \w+ \((.*)\)$/, '$1')})`,
         by: opts.by,
         reason: opts.reason,
@@ -1671,6 +2482,41 @@ export class TubStore {
     } finally {
       await rm(staging, { recursive: true, force: true });
     }
+  }
+
+  /** A version's code, as the key its kept images go by: the same code reverted to later has the same tree. */
+  private async treeOf(name: string, sha: string): Promise<string> {
+    return (await this.history.git(name, ['rev-parse', `${sha}^{tree}`])).trim().slice(0, 16);
+  }
+
+  /**
+   * Tags the images a deploy built with its code's tree, and lets go of
+   * those of versions older than the last KEEP_IMAGE_VERSIONS, so a revert
+   * to a recent version starts at once.
+   */
+  private async keepImages(name: string, version: string, services: string[]): Promise<void> {
+    const tree = await this.treeOf(name, version);
+    for (const svc of services) await run('docker', ['tag', builtImageName(name, svc), `${builtImageName(name, svc)}:tree-${tree}`]);
+    const recent = await this.history.list(name, KEEP_IMAGE_VERSIONS);
+    const keep = new Set([tree, ...(await Promise.all(recent.map((v) => this.treeOf(name, v.sha).catch(() => ''))))]);
+    for (const svc of services) {
+      const repo = builtImageName(name, svc);
+      const tags = (await run('docker', ['image', 'ls', '--format', '{{.Tag}}', repo])).split('\n').map((t) => t.trim()).filter((t) => t.startsWith('tree-'));
+      for (const t of tags) if (!keep.has(t.slice(5))) await run('docker', ['image', 'rm', `${repo}:${t}`]).catch(() => undefined);
+    }
+  }
+
+  /** The images kept for a version's code, service -> image, for those that still exist. */
+  private async keptImages(name: string, sha: string, services: string[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    if (!services.length) return out;
+    const tree = await this.treeOf(name, sha).catch(() => '');
+    if (!tree) return out;
+    for (const svc of services) {
+      const ref = `${builtImageName(name, svc)}:tree-${tree}`;
+      if (await run('docker', ['image', 'inspect', '--format', '{{.Id}}', ref]).then(() => true, () => false)) out.set(svc, ref);
+    }
+    return out;
   }
 
   /** Commits the tub's folder after a change made in place (a saved file, an icon). Never fails the change. */
@@ -1731,10 +2577,92 @@ export class TubStore {
       }
       const code = rec.version ?? (await this.history.head(name));
       const { snapshot } = await this.snapshots.take(name, dir, { ...opts, ...(code ? { code } : {}), exclude: meta.export.exclude, ...this.snapshotDisk(rec) });
+      this.copyOffsite(name, snapshot.id);
       return snapshot;
     } finally {
       if (paused.length) await compose.start(paused);
     }
+  }
+
+  /** Copies a snapshot off-site in the background, one at a time; a failure alerts. */
+  private copyOffsite(name: string, id: string): void {
+    const off = this.cfg.offsite;
+    if (!off) return;
+    this.offsiteQueue = this.offsiteQueue.then(async () => {
+      if (!(await off.on())) return;
+      try {
+        await off.upload(name, id, await this.snapshots.downloadOf(name, id));
+        await this.snapshots.mark(name, id, { offsite: new Date().toISOString() }).catch(() => undefined);
+        void this.cfg.alerts?.resolve('offsite.failed', { title: 'Snapshots are being copied off-site again' });
+      } catch (err) {
+        console.error(`${name}: snapshot ${id} not copied off-site: ${(err as Error).message}`);
+        void this.cfg.alerts?.emit('offsite.failed', { tub: name, title: `A snapshot of ${name} could not be copied off-site`, detail: (err as Error).message, key: 'offsite.failed' });
+      }
+    });
+  }
+
+  /** Waits until the off-site copies started so far are done (for tests and offsite.sync). */
+  offsiteIdle(): Promise<void> {
+    return this.offsiteQueue;
+  }
+
+  /**
+   * Copies each tub's snapshots that are not off-site yet (after switching
+   * it on, or after the storage was away), newest first, and waits. Only the
+   * newest `keep` per tub count: the bucket keeps no more than that.
+   */
+  async offsiteSync(): Promise<{ copied: string[] }> {
+    if (!this.cfg.offsite || !(await this.cfg.offsite.on())) throw new TubError(409, 'switch off-site copies on first (offsite.set)');
+    const state = await this.state.read();
+    // Only the newest `keep` per tub: an older one would be let go as soon as it arrived.
+    const { keep } = await this.cfg.offsite.get();
+    const copied: string[] = [];
+    for (const name of Object.keys(state.tubs)) {
+      for (const s of (await this.snapshots.list(name)).slice(0, keep)) {
+        if (s.offsite) continue;
+        this.copyOffsite(name, s.id);
+        copied.push(`${name}/${s.id}`);
+      }
+    }
+    await this.offsiteIdle();
+    const left = [];
+    for (const c of copied) {
+      const [n, id] = c.split('/') as [string, string];
+      if (!(await this.snapshots.get(n, id).catch(() => undefined))?.offsite) left.push(c);
+    }
+    if (left.length) throw new TubError(502, `${left.length} of ${copied.length} were not copied: see offsite.get for the last error`);
+    return { copied };
+  }
+
+  /** The off-site copies of a tub's snapshots (or every tub's), newest first. */
+  async offsiteList(name?: string): Promise<OffsiteCopy[]> {
+    if (!this.cfg.offsite) throw new TubError(501, 'this tubd has no off-site storage');
+    return this.cfg.offsite.list(name);
+  }
+
+  /** Fetches an off-site copy back as one of the tub's snapshots, to restore as usual. */
+  offsitePull(name: string, id: string, by?: string): Promise<Snapshot> {
+    const off = this.cfg.offsite;
+    if (!off) return Promise.reject(new TubError(501, 'this tubd has no off-site storage'));
+    return this.busy(name, 'fetching a snapshot', async () => {
+      await this.known(name);
+      const have = await this.snapshots.get(name, id).catch(() => undefined);
+      if (have) return have;
+      const tmp = path.join(this.stateDir, 'staging', `pull-${name}-${id}.zip`);
+      try {
+        await off.download(name, id, tmp);
+        const at = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(\d{3})Z/.exec(id);
+        return await this.snapshots.adopt(name, id, tmp, {
+          at: at ? `${at[1]}-${at[2]}-${at[3]}T${at[4]}:${at[5]}:${at[6]}.${at[7]}Z` : new Date().toISOString(),
+          reason: 'manual',
+          ...(by ? { by } : {}),
+          note: 'Fetched back from off-site storage',
+          offsite: new Date().toISOString(),
+        });
+      } finally {
+        await rm(tmp, { force: true });
+      }
+    });
   }
 
   /**
@@ -1827,13 +2755,134 @@ export class TubStore {
           if (s.tubs[name]) await this.takeSnapshot(name, s.tubs[name], { reason: 'schedule', by: 'tubd' });
         });
         taken.push(name);
+        void this.cfg.alerts?.resolve(`snapshot.failed:${name}`);
         await this.cfg.activity?.add({ actor: 'tubd', summary: `Took the scheduled snapshot of ${name}`, tub: name, ok: true, ms: Date.now() - began });
       } catch (err) {
         console.error(`${name}: scheduled snapshot failed: ${(err as Error).message}`);
+        void this.cfg.alerts?.emit('snapshot.failed', { tub: name, title: `The scheduled snapshot of ${name} failed`, detail: (err as Error).message });
         await this.cfg.activity?.add({ actor: 'tubd', summary: `Took the scheduled snapshot of ${name}`, tub: name, ok: false, error: (err as Error).message, ms: 0 });
       }
     }
     return taken;
+  }
+
+  // --- scheduled tasks -------------------------------------------------------
+
+  /** The tub's tasks from its tub.yaml: each with whether it is on, its next run and its last; and the recent runs. */
+  async tasks(name: string): Promise<{ tasks: (TaskDecl & { on: boolean; next?: string; last?: TaskRun; running: boolean })[]; runs: TaskRun[] }> {
+    const state = await this.known(name);
+    const meta = await readMeta(this.tubDir(name)).catch(() => undefined);
+    const runs = await this.taskRuns.list(name);
+    const off = new Set(state.tubs[name]!.tasksOff ?? []);
+    const now = new Date();
+    return {
+      tasks: (meta?.tasks ?? []).map((t) => {
+        const next = off.has(t.name) ? undefined : nextRun(parseCron(t.schedule), now);
+        const last = runs.find((r) => r.task === t.name);
+        return { ...t, on: !off.has(t.name), ...(next ? { next: next.toISOString() } : {}), ...(last ? { last } : {}), running: this.tasksRunning.has(`${name}/${t.name}`) };
+      }),
+      runs: runs.slice(0, 50),
+    };
+  }
+
+  /** Switches a task's schedule off or back on; it still runs when asked. */
+  setTask(name: string, task: string, on: boolean): Promise<{ task: string; on: boolean }> {
+    return this.exclusive(async () => {
+      const state = await this.known(name);
+      const meta = await readMeta(this.tubDir(name)).catch(() => undefined);
+      if (!meta?.tasks?.some((t) => t.name === task)) throw new TubError(404, `${name} has no task named ${task} in its tub.yaml`);
+      const rec = state.tubs[name]!;
+      const off = new Set(rec.tasksOff ?? []);
+      if (on) off.delete(task);
+      else off.add(task);
+      if (off.size) rec.tasksOff = [...off].sort();
+      else delete rec.tasksOff;
+      await this.state.write(state);
+      return { task, on };
+    });
+  }
+
+  /**
+   * Runs one of the tub's tasks now and waits for it. A run that fails
+   * (exits with an error, times out, or its service is not running) is kept
+   * with its output, and alerts when the schedule ran it.
+   */
+  async runTask(name: string, task: string, by = 'tubd'): Promise<TaskRun> {
+    // Marked running before anything is awaited, so a run the schedule just
+    // started reads as running and two can't slip in at once; and until its
+    // result is kept, so "not running" means its run is in the list.
+    const key = `${name}/${task}`;
+    if (this.tasksRunning.has(key)) throw new TubError(409, `${task} is running already`);
+    this.tasksRunning.add(key);
+    try {
+      return await this.runTaskNow(name, task, by);
+    } finally {
+      this.tasksRunning.delete(key);
+    }
+  }
+
+  private async runTaskNow(name: string, task: string, by: string): Promise<TaskRun> {
+    await this.known(name);
+    const meta = await readMeta(this.tubDir(name)).catch(() => undefined);
+    const t = meta?.tasks?.find((x) => x.name === task);
+    if (!t) throw new TubError(404, `${name} has no task named ${task} in its tub.yaml`);
+    const at = new Date().toISOString();
+    const began = Date.now();
+    let run: TaskRun;
+    try {
+      const r = await this.exec(name, t.service, t.command, { timeoutMs: (t.timeout ?? 600) * 1000 });
+      const output = `${r.stdout}${r.stderr ? `${r.stdout && !r.stdout.endsWith('\n') ? '\n' : ''}${r.stderr}` : ''}`.slice(-4096);
+      run = { task, at, by, ok: r.exitCode === 0 && !r.timedOut, ...(r.exitCode !== null ? { exitCode: r.exitCode } : {}), ...(r.timedOut ? { timedOut: true } : {}), ms: r.ms, output };
+    } catch (err) {
+      run = { task, at, by, ok: false, ms: Date.now() - began, output: '', error: (err as Error).message };
+    }
+    await this.taskRuns.add(name, run);
+    const alertKey = `task.failed:${name}:${task}`;
+    if (!run.ok && by === 'schedule') {
+      void this.cfg.alerts?.emit('task.failed', {
+        tub: name,
+        title: `${name}'s task ${task} failed`,
+        detail: run.error ?? (run.timedOut ? `stopped after ${t.timeout ?? 600} s` : `exit code ${run.exitCode}: ${run.output.slice(-500)}`),
+        key: alertKey,
+      });
+    } else if (run.ok && this.cfg.alerts?.isOpen(alertKey)) {
+      void this.cfg.alerts.resolve(alertKey, { tub: name, title: `${name}'s task ${task} ran again` });
+    }
+    return run;
+  }
+
+  /**
+   * Starts the tasks due since the last check (tubd calls it every minute):
+   * each at most once per minute it is due, never two runs of one task at a
+   * time, and none in a tub being deployed or changed. Answers what it started.
+   */
+  async scheduledTasks(now = Date.now()): Promise<string[]> {
+    const minute = Math.floor(now / 60_000);
+    const from = this.tasksTick === undefined ? minute : Math.max(this.tasksTick + 1, minute - 60);
+    this.tasksTick = minute;
+    if (from > minute) return [];
+    const state = await this.state.read();
+    const started: string[] = [];
+    for (const name of Object.keys(state.tubs)) {
+      if (this.activity.has(name)) continue;
+      const meta = await readMeta(this.tubDir(name)).catch(() => undefined);
+      const off = new Set(state.tubs[name]!.tasksOff ?? []);
+      for (const t of meta?.tasks ?? []) {
+        if (off.has(t.name) || this.tasksRunning.has(`${name}/${t.name}`)) continue;
+        let cron;
+        try {
+          cron = parseCron(t.schedule);
+        } catch {
+          continue;
+        }
+        let due = false;
+        for (let m = from; m <= minute && !due; m++) due = cronMatches(cron, new Date(m * 60_000));
+        if (!due) continue;
+        started.push(`${name}/${t.name}`);
+        void this.runTask(name, t.name, 'schedule').catch((e: Error) => console.error(`${name}: task ${t.name}: ${e.message}`));
+      }
+    }
+    return started;
   }
 
   // --- GitHub ---------------------------------------------------------------
@@ -1864,7 +2913,7 @@ export class TubStore {
    * yet is deployed from it. An existing tub whose branch is empty (a new
    * repository), or with `publish`, has its code pushed there first.
    */
-  setSource(name: string, want: { repo: string; branch?: string; dir?: string; publish?: boolean }, by?: string): Promise<{ info: TubInfo; deploy?: DeployResult; published?: string }> {
+  setSource(name: string, want: { repo: string; branch?: string; dir?: string; publish?: boolean; build?: BuildChoice | null; autoDeploy?: boolean }, by?: string): Promise<{ info: TubInfo; deploy?: DeployResult; published?: string }> {
     return this.busy(name, 'connecting', async () => {
       if (!TUB_NAME.test(name)) throw new TubError(400, `tub names must match ${TUB_NAME}`);
       const gh = this.github();
@@ -1889,6 +2938,12 @@ export class TubStore {
         ...(prev?.hook ? { hook: prev.hook } : {}),
         ...(prev && prev.repo === repo.fullName && prev.branch === branch && prev.dir === dir && prev.sha ? { sha: prev.sha } : {}),
       };
+      // null forgets the build settings; leaving it out keeps them.
+      const build = want.build === null ? undefined : (want.build ?? prev?.build);
+      if (build && Object.keys(build).length) src.build = build;
+      const auto = want.autoDeploy ?? prev?.autoDeploy;
+      if (auto === false) src.autoDeploy = false;
+      if (prev?.previews) src.previews = prev.previews;
       const remote = await this.remoteSha(src.url, branch);
       let out: { deploy?: DeployResult; published?: string } = {};
       if (rec && (want.publish || !remote)) {
@@ -1913,6 +2968,28 @@ export class TubStore {
     });
   }
 
+  /**
+   * Changes how the tub follows its repository without deploying: automatic
+   * deploys on or off, and the build pack settings (used from the next deploy).
+   */
+  setSourceSettings(name: string, want: { autoDeploy?: boolean; build?: BuildChoice | null; onFailure?: 'keep' | 'revert' }): Promise<TubInfo> {
+    return this.busy(name, 'updating', async () => {
+      const state = await this.known(name);
+      const src = state.tubs[name].source;
+      if (!src) throw new TubError(409, `${name} does not follow a GitHub repository`);
+      if (want.autoDeploy === true) {
+        delete src.autoDeploy;
+        delete src.pending;
+      } else if (want.autoDeploy === false) src.autoDeploy = false;
+      if (want.build === null) delete src.build;
+      else if (want.build) src.build = want.build;
+      if (want.onFailure === 'revert') src.onFailure = 'revert';
+      else if (want.onFailure === 'keep') delete src.onFailure;
+      await this.state.write(state);
+      return this.info(name, state);
+    });
+  }
+
   /** Stops following GitHub. The tub keeps the code it runs; the webhook goes. */
   clearSource(name: string): Promise<TubInfo> {
     return this.busy(name, 'updating', async () => {
@@ -1930,7 +3007,15 @@ export class TubStore {
    * Asks GitHub for the branch's tip and deploys it when it is new. With
    * `force`, deploys the tip even when the tub runs it or it failed before.
    */
-  checkSource(name: string, opts: { force?: boolean; by?: string } = {}): Promise<{ deployed: boolean; sha?: string; deploy?: DeployResult; info: TubInfo }> {
+  async checkSource(name: string, opts: { force?: boolean; by?: string } = {}): Promise<{ deployed: boolean; sha?: string; deploy?: DeployResult & { health?: HealthWait; reverted?: DeployResult }; skipped?: string; info: TubInfo }> {
+    const r = await this.checkSourceNow(name, opts);
+    const onFailure = (await this.state.read()).tubs[name]?.source?.onFailure;
+    if (!r.deploy || onFailure !== 'revert') return r;
+    const deploy = await this.settle(name, r.deploy, { onFailure, timeoutMs: 180_000, by: opts.by ?? 'tubd' });
+    return { ...r, deploy, info: await this.info(name, await this.state.read()) };
+  }
+
+  private checkSourceNow(name: string, opts: { force?: boolean; by?: string }): Promise<{ deployed: boolean; sha?: string; deploy?: DeployResult; skipped?: string; info: TubInfo }> {
     return this.busy(name, 'checking', async () => {
       const state = await this.known(name);
       const src = state.tubs[name].source;
@@ -1942,13 +3027,39 @@ export class TubStore {
       } catch (err) {
         src.error = `could not reach ${src.repo}: ${(err as Error).message.split('\n').slice(-1)[0]}`;
         await this.state.write(state);
+        void this.cfg.alerts?.emit('source.failed', { tub: name, level: 'warning', title: `${name} can't reach ${src.repo}`, detail: src.error });
         throw new TubError(502, src.error);
       }
-      if (!sha) src.error = `${src.repo} has no branch ${src.branch}`;
-      else delete src.error;
+      if (!sha) {
+        src.error = `${src.repo} has no branch ${src.branch}`;
+        void this.cfg.alerts?.emit('source.failed', { tub: name, level: 'warning', title: `${src.repo} has no branch ${src.branch}`, detail: `${name} follows it and can't deploy until it is back, or the tub follows another branch` });
+      } else {
+        delete src.error;
+        void this.cfg.alerts?.resolve(`source.failed:${name}`);
+      }
       await this.state.write(state);
-      const skip = !sha || (!opts.force && (sha === src.sha || sha === src.failed?.sha));
+      const skip = !sha || (!opts.force && (sha === src.sha || sha === src.failed?.sha || sha === src.skipped?.sha));
       if (skip) return { deployed: false, ...(sha ? { sha } : {}), info: await this.info(name, state) };
+      if (!opts.force) {
+        // Off: the commit waits for someone to deploy it.
+        if (src.autoDeploy === false) {
+          if (src.pending?.sha !== sha) {
+            src.pending = { sha: sha!, at: new Date().toISOString() };
+            await this.state.write(state);
+          }
+          return { deployed: false, sha, skipped: 'automatic deploys are off: deploy it with force', info: await this.info(name, state) };
+        }
+        const why = await this.skipReason(name, src, sha!);
+        if (why) {
+          const s2 = await this.state.read();
+          const src2 = s2.tubs[name]!.source!;
+          src2.skipped = { sha: sha!, why, at: new Date().toISOString() };
+          // Its folder is what the tub runs already: the tub runs this commit too.
+          if (why.startsWith('the folder')) src2.sha = sha;
+          await this.state.write(s2);
+          return { deployed: false, sha, skipped: why, info: await this.info(name, s2) };
+        }
+      }
       this.activity.set(name, 'deploying');
       const began = Date.now();
       const receipt = (ok: boolean, error?: string) =>
@@ -1967,6 +3078,23 @@ export class TubStore {
     });
   }
 
+  /**
+   * Why a new commit needs no deploy: [skip cd] (or [skip tubs]) in its
+   * message, or the tub's folder the same as in the commit the tub runs.
+   */
+  private async skipReason(name: string, src: Source, sha: string): Promise<string | undefined> {
+    const fetched = await this.fetchSource(name, src);
+    if (fetched !== sha) return undefined;
+    const message = await this.history.git(name, ['log', '-1', '--format=%B', sha]).catch(() => '');
+    const tag = /\[(skip cd|cd skip|skip tubs|tubs skip)\]/i.exec(message);
+    if (tag) return `its message says ${tag[0]}`;
+    if (!src.sha) return undefined;
+    const tree = (c: string) => this.history.git(name, ['rev-parse', `${c}:${src.dir}`]).then((t) => t.trim(), () => undefined);
+    const [now, before] = await Promise.all([tree(sha), tree(src.sha)]);
+    if (now && before && now === before) return `the folder ${src.dir || '/'} is the same as in ${src.sha.slice(0, 7)}`;
+    return undefined;
+  }
+
   /** Fetches the branch and deploys the tub's folder in it. Runs inside busy(). */
   private async deploySource(name: string, src: Source, by?: string): Promise<DeployResult> {
     let sha: string | undefined;
@@ -1975,24 +3103,19 @@ export class TubStore {
       const tree = `${sha}:${src.dir}`;
       const kind = (await this.history.git(name, ['cat-file', '-t', tree]).catch(() => '')).trim();
       if (kind !== 'tree') throw new TubError(422, `${src.repo} has no folder ${src.dir || '/'} on ${src.branch}`);
-      const has = (file: string) => this.history.git(name, ['cat-file', '-e', `${sha}:${src.dir ? `${src.dir}/` : ''}${file}`]).then(() => true, () => false);
-      let found = await has('tub.yaml');
-      for (const f of COMPOSE_NAMES) found ||= await has(f);
-      if (!found) {
-        throw new TubError(422, `${src.repo}${src.dir ? `/${src.dir}` : ''} on ${src.branch} has no tub.yaml or compose file: the folder must hold the whole tub (compose.yaml, tub.yaml if it has one, and everything they use)`);
-      }
       const subject = (await this.history.git(name, ['log', '-1', '--format=%s', sha])).trim();
       const staging = this.stagingDir(name);
       await mkdir(staging, { recursive: true });
       try {
         await this.history.extract(name, tree, staging);
         const now = new Date().toISOString();
-        const { failed: _f, error: _e, ...rest } = src;
+        const { failed: _f, error: _e, pending: _p, ...rest } = src;
         return await this.deployStaged(name, staging, {
           message: `Deployed ${src.repo}@${sha.slice(0, 7)}: ${subject}`,
           by: by ?? 'github',
           github: `${src.repo}@${sha}`,
           source: { ...rest, sha, checkedAt: now },
+          ...(src.build ? { build: src.build } : {}),
         });
       } finally {
         await rm(staging, { recursive: true, force: true });
@@ -2059,7 +3182,383 @@ export class TubStore {
       const every = src.hook ? HOOKED_POLL_MS : POLL_MS;
       if (src.checkedAt && now - Date.parse(src.checkedAt) < every - 2_000) continue;
       await this.checkSource(name).catch((e: Error) => console.error(`${name}: ${e.message}`));
+      const has = Object.values(state.tubs).some((r) => r.preview?.of === name);
+      if (src.previews?.on || has) await this.syncPreviews(name).catch((e: Error) => console.error(`${name} previews: ${e.message}`));
     }
+  }
+
+  // --- alerts -----------------------------------------------------------------
+
+  private networksCheckedAt = 0;
+  /** Every 15 minutes: an alert when under a tenth of the tub network range (or under 10 networks) is left. */
+  private async watchNetworks(alerts: NonNullable<StoreConfig['alerts']>): Promise<void> {
+    if (Date.now() - this.networksCheckedAt < 15 * 60_000) return;
+    this.networksCheckedAt = Date.now();
+    const u = await this.networkUsage();
+    if (!u) return;
+    const low = u.free < Math.max(10, u.total / 10);
+    if (low && !alerts.isOpen('networks.low')) {
+      await alerts.emit('networks.low', { title: `Only ${u.free} of ${u.total} tub networks are left`, detail: `Tub networks come from ${u.range}. Set TUBD_SUBNETS to a larger private range (such as a /15), or delete tubs nothing uses.`, key: 'networks.low' });
+    } else if (!low && alerts.isOpen('networks.low')) {
+      await alerts.resolve('networks.low', { title: `${u.free} of ${u.total} tub networks are free again`, key: 'networks.low' });
+    }
+  }
+
+  /**
+   * Looks at every tub and the disk, for alerts: a service restarting,
+   * unhealthy, or stopped with an error while the rest of its tub runs; and
+   * the disk above the alert threshold. Run every minute. A tub tubd is busy
+   * with, or that is stopped altogether, is left alone.
+   */
+  async watch(): Promise<void> {
+    const alerts = this.cfg.alerts;
+    if (!alerts) return;
+    const state = await this.state.read();
+    for (const [name, rec] of Object.entries(state.tubs)) {
+      if (this.activity.has(name)) continue;
+      let ps: Awaited<ReturnType<TubCompose['ps']>>;
+      try {
+        ps = await this.compose(name, this.tubDir(name), rec).ps();
+      } catch {
+        continue;
+      }
+      const running = ps.some((p) => p.state === 'running');
+      for (const p of ps) {
+        const key = `tub.unhealthy:${name}:${p.service}`;
+        const why = p.state === 'restarting' ? 'keeps restarting' : p.health === 'unhealthy' ? 'is unhealthy' : running && p.state === 'exited' && p.exitCode !== 0 ? `stopped with exit code ${p.exitCode}${p.exitCode === 137 ? ' (killed: out of memory, or stopped by force)' : ''}` : undefined;
+        if (why) {
+          if (!alerts.isOpen(key)) await alerts.emit('tub.unhealthy', { tub: name, title: `${name}: ${p.service} ${why}`, detail: `Its logs: GET /v1/tubs/${name}/logs?service=${p.service}`, key });
+        } else if (alerts.isOpen(key) && p.state === 'running') {
+          await alerts.resolve(key, { tub: name, title: `${name}: ${p.service} is running again` });
+        }
+      }
+    }
+    try {
+      const fs = await statfs(this.tubsDir);
+      const used = Math.round(100 * (1 - fs.bavail / fs.blocks));
+      const limit = (await alerts.get({ limit: 0 })).settings.diskPercent;
+      if (used >= limit) await alerts.emit('disk.full', { title: `The disk is ${used} % full`, detail: `Tubs live in ${this.tubsDir}. Free space: delete old snapshots, prune images (POST /v1/images/prune), or move data.`, key: 'disk.full' });
+      else if (alerts.isOpen('disk.full') && used < limit - 2) await alerts.resolve('disk.full', { title: `The disk is back under ${limit} % (${used} %)`, key: 'disk.full' });
+    } catch {
+      // statfs unsupported: no disk alerts
+    }
+    await this.watchNetworks(alerts).catch((e: Error) => console.error(`tub networks: ${e.message}`));
+    this.watcher ??= new Watcher({
+      alerts,
+      tubs: async () => {
+        const st = await this.state.read();
+        return Promise.all(Object.entries(st.tubs).filter(([n]) => !this.activity.has(n)).map(async ([name, rec]) => ({
+          name,
+          createdAt: rec.createdAt,
+          hasData: Snapshots.hasData(this.tubDir(name)),
+          everyHours: this.snapshots.limits(name).everyHours,
+          newestSnapshot: (await this.snapshots.list(name))[0]?.at,
+        })));
+      },
+      pressed: (tub, percent, minutes) => this.metrics?.pressed(tub, percent, minutes),
+      latestPressure: (tub) => this.metrics?.series(tub, '5m').memoryPercent.at(-1),
+      tunnels: async () => {
+        const st = await this.cfg.edge?.status();
+        return [...(st?.tunnels ?? []), ...(st?.proxies ?? []).filter((p) => p.connector !== undefined)].map((t) => ({ domain: t.domain, connector: t.connector, status: 'status' in t ? t.status : undefined }));
+      },
+      expiries: async () => {
+        const out: { key: string; what: string; expiresAt: string; fix: string }[] = [];
+        for (const k of this.cfg.agents?.list() ?? []) {
+          if (k.expiresAt) out.push({ key: `agent:${k.id}`, what: `${k.name}'s agent key`, expiresAt: k.expiresAt, fix: `Give it more time (PUT /v1/agents/${k.id}/expiry), or let it sign in again when it stops working.` });
+        }
+        const gh = this.cfg.github?.status();
+        if (gh?.expiresAt) out.push({ key: 'github', what: `The GitHub token (${gh.login ?? 'GitHub'})`, expiresAt: gh.expiresAt, fix: 'Make a new token on GitHub and connect it in Settings > GitHub; tubs that follow GitHub stop updating when it expires.' });
+        return out;
+      },
+      diskUsed: async () => {
+        const fs = await statfs(this.tubsDir).catch(() => undefined);
+        return fs && fs.blocks > 0 ? 100 * (1 - fs.bavail / fs.blocks) : undefined;
+      },
+      prune: () => this.pruneImages(),
+    });
+    await this.watcher.tick();
+  }
+
+  /**
+   * Listens to Docker for containers killed for running out of memory, and
+   * alerts (tub.oom) for this instance's tubs. Started once; docker events
+   * starts again if it stops.
+   */
+  startEvents(): void {
+    if (this.events || !this.cfg.alerts || this.eventsStopped) return;
+    const child = spawn('docker', ['events', '--filter', 'type=container', '--filter', 'event=oom', '--format', '{{json .}}'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    this.events = child;
+    child.on('error', () => undefined);
+    createInterface({ input: child.stdout! }).on('line', (line) => void this.oom(line).catch((e: Error) => console.error(`oom: ${e.message}`)));
+    child.on('close', () => {
+      this.events = undefined;
+      setTimeout(() => this.startEvents(), 10_000).unref();
+    });
+  }
+
+  /** Stops listening (tests; tubd listens until it exits). */
+  stopEvents(): void {
+    this.eventsStopped = true;
+    this.events?.kill();
+  }
+
+  /** One oom event from docker events. */
+  async oom(line: string): Promise<void> {
+    const ev = JSON.parse(line) as { Actor?: { Attributes?: Record<string, string> } };
+    const a = ev.Actor?.Attributes ?? {};
+    const project = a['com.docker.compose.project'] ?? '';
+    if (!project.startsWith(PROJECT_PREFIX)) return;
+    const tub = project.slice(PROJECT_PREFIX.length);
+    const rec = (await this.state.read()).tubs[tub];
+    if (!rec) return;
+    const service = a['com.docker.compose.service'] ?? a.name ?? 'a container';
+    const cap = rec.limits?.mode === 'capped' && rec.limits.memory ? ` Its limit is ${Math.round(rec.limits.memory / 1024 ** 2)} MiB for the whole tub.` : '';
+    await this.cfg.alerts?.emit('tub.oom', {
+      tub, key: `tub.oom:${tub}:${service}`,
+      title: `${tub}: ${service} ran out of memory and was killed`,
+      detail: `${cap ? cap.trim() + ' ' : ''}Its memory over time: GET /v1/tubs/${tub}/metrics?range=1h. Give it more (PUT /v1/tubs/${tub}/limits) or find what grows.`,
+    });
+  }
+
+  // --- templates ---------------------------------------------------------------
+
+  /** The template catalogue, filtered by words. */
+  templateList(q = ''): ReturnType<Templates['list']> {
+    if (!this.cfg.templates) throw new TubError(501, 'this tubd has no templates');
+    return this.cfg.templates.list(q);
+  }
+
+  /** One template with its files. */
+  template(slug: string): ReturnType<Templates['get']> {
+    if (!this.cfg.templates) throw new TubError(501, 'this tubd has no templates');
+    return this.cfg.templates.get(slug);
+  }
+
+  /**
+   * Deploys an app template as a new tub: its files, .env with fresh secrets
+   * and the values given. The template is marked tested once the tub comes
+   * up healthy; `wait` waits for that and says how it went.
+   */
+  async deployTemplate(slug: string, opts: { name?: string; env?: Record<string, string>; by?: string; wait?: boolean } = {}): Promise<DeployResult & { template: string; health?: HealthWait }> {
+    const templates = this.cfg.templates;
+    if (!templates) throw new TubError(501, 'this tubd has no templates');
+    const t = await templates.get(slug);
+    let name = opts.name ?? slug.slice(0, 32).replace(/-+$/, '');
+    if (name.length < 3) name = `${name}-app`;
+    if (!TUB_NAME.test(name)) throw new TubError(400, `tub names must match ${TUB_NAME}: give one with name`);
+    const result = await this.busy(name, 'deploying', async () => {
+      if ((await this.state.read()).tubs[name]) throw new TubError(409, `a tub named ${name} already exists: give another name`);
+      const staging = this.stagingDir(name);
+      await mkdir(staging, { recursive: true });
+      try {
+        await templates.write(slug, staging, name, opts.env ?? {});
+        return await this.deployStaged(name, staging, { message: `Deployed the ${t.title} template${t.tested ? '' : ' (untested)'}`, by: opts.by });
+      } finally {
+        await rm(staging, { recursive: true, force: true });
+      }
+    });
+    const check = this.waitHealthy(name, { timeoutMs: 300_000 }).then(async (h) => {
+      if (h.state === 'healthy') await templates.markTested(slug, name);
+      return h;
+    });
+    if (!opts.wait) {
+      void check.catch(() => undefined);
+      return { ...result, template: slug };
+    }
+    return { ...result, template: slug, health: await check };
+  }
+
+  // --- pull-request previews -------------------------------------------------
+
+  /** A tub's preview settings, its previews and the pull requests that would not deploy. */
+  async previews(name: string): Promise<{ settings: PreviewSettings; previews: (PreviewOf & { name: string; port?: number; localUrl?: string; publicUrl?: string })[]; failed: Record<string, { sha: string; error: string; at: string }> }> {
+    const state = await this.known(name);
+    const src = state.tubs[name].source;
+    return {
+      settings: src?.previews ?? { on: false },
+      previews: Object.entries(state.tubs)
+        .filter(([, r]) => r.preview?.of === name)
+        .map(([n, r]) => ({ name: n, ...r.preview!, ...(r.port ? { port: r.port, localUrl: this.url(r.port) } : {}), ...(r.domain ? { publicUrl: `https://${r.domain}` } : {}) }))
+        .sort((a, b) => b.pr - a.pr),
+      failed: src?.previewFailed ?? {},
+    };
+  }
+
+  /** Turns previews on or off for a tub that follows GitHub, or changes how they work. Off removes them on the next sync. */
+  async setPreviews(name: string, want: PreviewInput): Promise<PreviewSettings> {
+    const settings = await this.exclusive(async () => {
+      const state = await this.known(name);
+      const src = state.tubs[name].source;
+      if (!src) throw new TubError(409, `${name} does not follow a GitHub repository: connect one first`);
+      if (state.tubs[name].preview) throw new TubError(409, `${name} is itself a preview`);
+      src.previews = checkPreviewSettings(want, src.previews);
+      await this.state.write(state);
+      // Hooks from before previews report pushes only.
+      if (src.previews.on && src.hook) await this.github().updateHook(src.repo, src.hook.id).catch((e: Error) => console.error(`${name}: webhook not told about pull requests: ${e.message}`));
+      return src.previews;
+    });
+    return settings;
+  }
+
+  /**
+   * Brings the tub's previews in line with its open pull requests: a new or
+   * updated pull request is deployed, a closed one (or one previews no
+   * longer cover) is removed. A commit that failed is not tried again.
+   */
+  async syncPreviews(name: string, opts: { force?: boolean; by?: string } = {}): Promise<{ deployed: string[]; removed: string[]; failed: Record<string, string> }> {
+    const state = await this.known(name);
+    const src = state.tubs[name].source;
+    if (!src) throw new TubError(409, `${name} does not follow a GitHub repository`);
+    const settings = src.previews;
+    const mine = Object.entries(state.tubs).filter(([, r]) => r.preview?.of === name);
+    const open = settings?.on || mine.length ? await this.github().pulls(src.repo, src.branch) : [];
+    const pulls = settings?.on ? wanted(open, settings) : [];
+    // Previews deployed by hand stay while their pull request is open.
+    for (const [, r] of mine) {
+      const p = r.preview?.manual ? open.find((x) => x.number === r.preview!.pr) : undefined;
+      if (p && !pulls.includes(p)) pulls.push(p);
+    }
+    const keep = new Map(pulls.map((p) => [previewName(name, p.number), p]));
+    const out = { deployed: [] as string[], removed: [] as string[], failed: {} as Record<string, string> };
+    for (const [n, r] of Object.entries(state.tubs)) {
+      if (r.preview?.of !== name || keep.has(n)) continue;
+      await this.removeOne(n).then(
+        () => out.removed.push(n),
+        (e: Error) => (out.failed[n] = e.message),
+      );
+    }
+    for (const [n, p] of keep) {
+      const rec = state.tubs[n];
+      if (rec && !rec.preview) {
+        out.failed[n] = `a tub named ${n} already exists and is not a preview`;
+        continue;
+      }
+      const failed = src.previewFailed?.[String(p.number)];
+      if (!opts.force && (rec?.preview?.sha === p.sha || failed?.sha === p.sha)) continue;
+      try {
+        await this.deployPreview(name, p, opts.by);
+        out.deployed.push(n);
+      } catch (err) {
+        out.failed[n] = (err as Error).message;
+      }
+    }
+    // Failures of pull requests that are gone are forgotten.
+    const now = await this.state.read();
+    const s2 = now.tubs[name]?.source;
+    if (s2?.previewFailed) {
+      for (const k of Object.keys(s2.previewFailed)) if (!open.some((p) => String(p.number) === k)) delete s2.previewFailed[k];
+      if (!Object.keys(s2.previewFailed).length) delete s2.previewFailed;
+      await this.state.write(now);
+    }
+    return out;
+  }
+
+  /**
+   * Deploys one pull request's preview now, whatever the settings say (an
+   * agent can preview a fork's pull request it has read). A new preview gets
+   * an address beside the tub's and runs the seed command.
+   */
+  async previewPull(name: string, pr: number, by?: string): Promise<{ name: string; deploy: DeployResult; seeded?: PreviewOf['seeded']; address?: string; warnings: string[] }> {
+    const state = await this.known(name);
+    const src = state.tubs[name].source;
+    if (!src) throw new TubError(409, `${name} does not follow a GitHub repository`);
+    const pull = (await this.github().pulls(src.repo, src.branch)).find((p) => p.number === pr);
+    if (!pull) throw new TubError(404, `${src.repo} has no open pull request #${pr} into ${src.branch}`);
+    return this.deployPreview(name, pull, by, true);
+  }
+
+  private async deployPreview(parent: string, pull: Pull, by?: string, manual?: boolean): Promise<{ name: string; deploy: DeployResult; seeded?: PreviewOf['seeded']; address?: string; warnings: string[] }> {
+    const n = previewName(parent, pull.number);
+    const warnings: string[] = [];
+    let sha: string | undefined;
+    let deploy: DeployResult;
+    try {
+      deploy = await this.busy(n, 'deploying', async () => {
+        const state = await this.state.read();
+        const src = state.tubs[parent]?.source;
+        if (!src) throw new TubError(409, `${parent} no longer follows GitHub`);
+        const other = state.tubs[n];
+        if (other && other.preview?.of !== parent) throw new TubError(409, `a tub named ${n} already exists and is not ${parent}'s preview`);
+        await this.history.ensure(n);
+        const ref = `refs/remotes/github/pr-${pull.number}`;
+        await this.history.git(n, ['fetch', '-q', '--depth=1', '--no-tags', '--', src.url, `+refs/pull/${pull.number}/head:${ref}`], { env: this.github().gitEnv() });
+        sha = (await this.history.git(n, ['rev-parse', `${ref}^{commit}`])).trim();
+        const tree = `${sha}:${src.dir}`;
+        if ((await this.history.git(n, ['cat-file', '-t', tree]).catch(() => '')).trim() !== 'tree') throw new TubError(422, `pull request #${pull.number} has no folder ${src.dir || '/'}`);
+        const staging = this.stagingDir(n);
+        await mkdir(staging, { recursive: true });
+        try {
+          await this.history.extract(n, tree, staging);
+          return await this.deployStaged(n, staging, {
+            message: `Preview of #${pull.number}: ${pull.title} (${sha.slice(0, 7)})`,
+            by: by ?? 'github',
+            github: `${src.repo}@${sha}`,
+            snapshot: false,
+            ...(src.build ? { build: src.build } : {}),
+            preview: { of: parent, pr: pull.number, sha, title: pull.title, url: pull.url, author: pull.author, branch: pull.branch, ...(manual || other?.preview?.manual ? { manual: true } : {}) },
+          });
+        } finally {
+          await rm(staging, { recursive: true, force: true });
+        }
+      });
+    } catch (err) {
+      const state = await this.state.read();
+      const src = state.tubs[parent]?.source;
+      if (src) {
+        src.previewFailed = { ...src.previewFailed, [String(pull.number)]: { sha: sha ?? pull.sha, error: (err as Error).message.slice(0, 1000), at: new Date().toISOString() } };
+        await this.state.write(state);
+      }
+      throw err;
+    }
+    {
+      const state = await this.state.read();
+      const f = state.tubs[parent]?.source?.previewFailed;
+      if (f?.[String(pull.number)]) {
+        delete f[String(pull.number)];
+        await this.state.write(state);
+      }
+    }
+    const state = await this.state.read();
+    const settings = state.tubs[parent]?.source?.previews;
+    const parentHost = state.tubs[parent]?.domain;
+    let address: string | undefined;
+    if (deploy.created && settings?.address !== false && parentHost && this.cfg.edge?.enabled) {
+      const { label, domain } = previewLabel(parentHost, pull.number);
+      try {
+        address = (await this.setDomain(n, label, domain || undefined)).domain;
+      } catch (err) {
+        warnings.push(`no public address: ${(err as Error).message}`);
+      }
+    }
+    let seeded: PreviewOf['seeded'];
+    const seed = settings?.seed;
+    if (deploy.created && seed) {
+      try {
+        const r = await this.exec(n, seed.service, seed.command, { timeoutMs: (seed.timeout ?? 300) * 1000 });
+        const output = `${r.stdout}${r.stderr}`.slice(-4000);
+        seeded = { ok: r.exitCode === 0 && !r.timedOut, at: new Date().toISOString(), ...(output ? { output } : {}) };
+      } catch (err) {
+        seeded = { ok: false, at: new Date().toISOString(), output: (err as Error).message };
+      }
+      if (!seeded.ok) warnings.push(`the seed command failed: ${seeded.output ?? ''}`.trim());
+      const st = await this.state.read();
+      const rec = st.tubs[n];
+      if (rec?.preview) {
+        rec.preview.seeded = seeded;
+        await this.state.write(st);
+      }
+    }
+    return { name: n, deploy, ...(seeded ? { seeded } : {}), ...(address ? { address } : {}), warnings };
+  }
+
+  /** GitHub reported a pull request opening, changing or closing: syncs the previews of the tubs that follow its base branch. */
+  async githubPull(repo: string, base: string): Promise<string[]> {
+    const state = await this.state.read();
+    const names = Object.entries(state.tubs)
+      .filter(([n, r]) => r.source && r.source.repo.toLowerCase() === repo.toLowerCase() && r.source.branch === base && (r.source.previews?.on || Object.values(state.tubs).some((x) => x.preview?.of === n)))
+      .map(([n]) => n);
+    for (const n of names) void this.syncPreviews(n).catch((e: Error) => console.error(`${n} previews: ${e.message}`));
+    return names;
   }
 
   /** GitHub reported a push: checks the tubs that follow that branch at once. */
@@ -2264,9 +3763,15 @@ export class TubStore {
     }
   }
 
-  /** The landing page needs no container stats, folder walks or Docker disk report. */
-  async machineStats(): Promise<{ machine: MachineStats; history: MachineHistory }> {
-    return { machine: await machineStats(this.tubsDir), history: this.machine.history() };
+  /** Standard overview skips container stats, folder walks and the Docker disk report. */
+  async machineStats() {
+    return { machine: await machineStats(this.tubsDir), history: this.machineHistory() };
+  }
+
+  private machineHistory() {
+    const h = this.metrics?.series(null, '2h');
+    const history: MachineHistory | undefined = h && { at: h.at, cpuPercent: h.cpuPercent, memoryPercent: h.memoryPercent.map((m) => m ?? 0) };
+    return history;
   }
 
   /**
@@ -2291,7 +3796,16 @@ export class TubStore {
         diskBytes: await this.sized(`tub:${n}`, () => folderBytes(this.tubDir(n))),
       });
     }
-    return only ? { machine, tubs } : { machine, history: this.machine.history(), tubs, docker: await this.sized('docker', dockerDisk) };
+    const history = this.machineHistory();
+    return only ? { machine, tubs } : { machine, ...(history ? { history } : {}), tubs, docker: await this.sized('docker', dockerDisk) };
+  }
+
+  /** Usage over a range: the machine's with no tub, else the tub's. */
+  async usage(name: string | null, range = '1h'): Promise<Series> {
+    if (name && !(await this.state.read()).tubs[name]) throw new TubError(404, `no tub named ${name}`);
+    if (!isRange(range)) throw new TubError(400, `range is one of ${Object.keys(RANGES).join(', ')}`);
+    if (!this.metrics) throw new TubError(503, 'usage history is not available yet');
+    return this.metrics.series(name, range);
   }
 
   /** A size worked out at most once a minute; a failed one is tried again next time. */
@@ -2357,7 +3871,14 @@ export class TubStore {
   }
 
   /** Stops the tub and deletes its folder and data. Not reversible. */
-  remove(name: string): Promise<void> {
+  async remove(name: string): Promise<void> {
+    const previews = Object.entries((await this.state.read()).tubs).filter(([, r]) => r.preview?.of === name).map(([n]) => n);
+    await this.removeOne(name);
+    // A tub's pull-request previews go with it.
+    for (const p of previews) await this.removeOne(p).catch((e: Error) => console.error(`${p}: not removed with ${name}: ${e.message}`));
+  }
+
+  private removeOne(name: string): Promise<void> {
     return this.busy(name, 'deleting', async () => {
       const state = await this.known(name);
       if (hostnamesOf(state.tubs[name]).length) {
@@ -2368,13 +3889,16 @@ export class TubStore {
       await this.compose(name, this.tubDir(name), state.tubs[name]).down({ volumes: true }).catch(() => undefined);
       if (state.tubs[name].limits) await this.cfg.cgroups?.revert(sliceName(PROJECT_PREFIX, name));
       const meshed = state.tubs[name].mesh;
-      if (meshed) await this.leaveMesh(name, meshed.hostname).catch((e: Error) => console.error(`could not take ${name} off the mesh: ${e.message}`));
+      if (meshed) await this.leaveMesh(name, meshed).catch((e: Error) => console.error(`could not take ${name} off the mesh: ${e.message}`));
       const auth = state.tubs[name].auth;
       if (auth) await this.cfg.providers?.release(auth.provider, name, auth.client).catch((e: Error) => console.error(`could not delete ${name}'s ${auth.provider} client: ${e.message}`));
       if (state.tubs[name].shebang) await this.cfg.shebang?.release(name).catch((e: Error) => console.error(`could not delete ${name}'s shebang services app: ${e.message}`));
       const built = await buildServicesOf(this.tubDir(name)).catch(() => []);
       for (const svc of built) {
-        await run('docker', ['image', 'rm', builtImageName(name, svc)]).catch(() => undefined);
+        const repo = builtImageName(name, svc);
+        const tags = (await run('docker', ['image', 'ls', '--format', '{{.Tag}}', repo]).catch(() => '')).split('\n').map((t) => t.trim()).filter((t) => t.startsWith('tree-'));
+        for (const t of tags) await run('docker', ['image', 'rm', `${repo}:${t}`]).catch(() => undefined);
+        await run('docker', ['image', 'rm', repo]).catch(() => undefined);
       }
       const src = state.tubs[name].source;
       const disk = state.tubs[name].disk;
@@ -2385,7 +3909,10 @@ export class TubStore {
       await this.state.write(state);
       if (src?.hook) await this.dropHook(src, state);
       await this.history.remove(name);
+      this.metrics?.forget(name);
       await this.snapshots.removeAll(name);
+      await this.deploys.remove(name).catch(() => undefined);
+      await this.taskRuns.remove(name).catch(() => undefined);
       await this.organizer.forget(name);
     });
   }
@@ -2406,6 +3933,7 @@ export class TubStore {
       const prev = rec.domain;
       if (prev === hostname) return this.info(name, state);
       this.checkUnclaimed(state, name, hostname);
+      this.checkRules(name, state.tubs[name], hostname);
       await edge.checkFree(name, hostname);
 
       rec.domain = hostname;
@@ -2495,6 +4023,7 @@ export class TubStore {
       const meta = await readMeta(dir);
       const hostname = edge.hostname(label, domain);
       this.checkUnclaimed(state, name, hostname);
+      this.checkRules(name, state.tubs[name], hostname);
       await edge.checkFree(name, hostname);
       const rec = state.tubs[name];
       const before = rec.addresses;
@@ -2585,6 +4114,91 @@ export class TubStore {
       }
       await this.state.write(state);
       return this.info(name, state);
+    });
+  }
+
+  /** Refuses an address tubd's Caddy can't put the tub's password or maintenance page on. */
+  private checkRules(name: string, rec: TubRecord, hostname: string): void {
+    if (!rec.gate && !rec.maintenance) return;
+    const why = this.cfg.edge ? this.requireEdge().rulesRefusal(hostname) : undefined;
+    if (why) throw new TubError(409, `${name} has ${rec.gate ? 'a password' : 'a maintenance page'} in front of it, and ${why}`);
+  }
+
+  private async hash(password: string): Promise<string> {
+    if (this.cfg.hashPassword) return this.cfg.hashPassword(password);
+    // bcrypt, as Caddy checks it; the password goes in on stdin, never on a command line.
+    const out = (await run('docker', ['run', '--rm', '-i', '--network', 'none', CADDY_IMAGE, 'caddy', 'hash-password'], { input: `${password}\n` })).trim().split('\n').pop()!.trim();
+    if (!/^\$2[aby]\$\d\d\$.{53}$/.test(out)) throw new TubError(502, 'could not hash the password with Caddy');
+    return out;
+  }
+
+  /** Applies a change to a tub's rules, routing again when it is on the web; puts the record back if that fails. */
+  private rules(name: string, verb: string, change: (rec: TubRecord) => void): Promise<TubInfo> {
+    return this.busy(name, verb, async () => {
+      const state = await this.known(name);
+      const rec = state.tubs[name];
+      const { gate, maintenance } = rec;
+      const restore = () => {
+        if (gate) rec.gate = gate;
+        else delete rec.gate;
+        if (maintenance) rec.maintenance = maintenance;
+        else delete rec.maintenance;
+      };
+      change(rec);
+      const hosts = hostnamesOf(rec);
+      if (hosts.length && this.cfg.edge) {
+        const edge = this.requireEdge();
+        const why = rec.gate || rec.maintenance ? hosts.map((h) => edge.rulesRefusal(h)).find(Boolean) : undefined;
+        if (why) {
+          restore();
+          throw new TubError(409, why);
+        }
+        try {
+          await edge.setRoutes(await this.routes(state));
+        } catch (err) {
+          restore();
+          throw err;
+        }
+      }
+      await this.state.write(state);
+      return this.info(name, state);
+    });
+  }
+
+  /**
+   * Puts a password in front of every public address of the tub (HTTP basic
+   * auth in tubd's Caddy). With no password one is made; it is returned this
+   * once and only its bcrypt hash is kept.
+   */
+  async setGate(name: string, opts: { user?: string; password?: string } = {}): Promise<TubInfo & { password?: string }> {
+    const user = (opts.user ?? 'guest').trim();
+    if (!/^[A-Za-z0-9._@-]{1,64}$/.test(user)) throw new TubError(400, 'user is 1 to 64 letters, digits, dots, dashes, underscores or @');
+    const made = opts.password === undefined || opts.password === '';
+    const password = made ? randomBytes(12).toString('base64url') : opts.password!;
+    if (password.length < 8) throw new TubError(400, 'a password is at least 8 characters');
+    if (password.length > 72) throw new TubError(400, 'a password is at most 72 characters (bcrypt reads no further)');
+    await this.known(name);
+    const hash = await this.hash(password);
+    const info = await this.rules(name, 'locking', (rec) => {
+      rec.gate = { user, hash, since: new Date().toISOString() };
+    });
+    return made ? { ...info, password } : info;
+  }
+
+  /** Takes the password off the tub's public addresses. */
+  clearGate(name: string): Promise<TubInfo> {
+    return this.rules(name, 'unlocking', (rec) => {
+      delete rec.gate;
+    });
+  }
+
+  /** Down for maintenance (or back): every public address shows a 503 page with the message, instead of the tub. */
+  setMaintenance(name: string, on: boolean, message?: string): Promise<TubInfo> {
+    const text = message?.trim();
+    if (text && text.length > 500) throw new TubError(400, 'the message is at most 500 characters');
+    return this.rules(name, on ? 'closing' : 'opening', (rec) => {
+      if (on) rec.maintenance = { ...(text ? { message: text } : {}), since: rec.maintenance?.since ?? new Date().toISOString() };
+      else delete rec.maintenance;
     });
   }
 
@@ -2705,6 +4319,50 @@ export class TubStore {
   async file(name: string, rel: string): Promise<FileText> {
     await this.known(name);
     return readTubFile(this.tubDir(name), rel);
+  }
+
+  /**
+   * The tub's .env one key at a time: values only with `reveal`. Keys
+   * tub.yaml needs are listed even when .env lacks them, and `missing` names
+   * the ones with no value.
+   */
+  async env(name: string, reveal = false): Promise<EnvView> {
+    await this.known(name);
+    const dir = this.tubDir(name);
+    const meta = await readMeta(dir).catch(() => undefined);
+    return envView(await readText(path.join(dir, '.env')), { ...(meta?.needs ? { needs: meta.needs } : {}), managed: MANAGED_ENV, shared: await this.sharedValues(), reveal });
+  }
+
+  /**
+   * Sets keys in the tub's .env (null removes one), keeping every other line
+   * as it is. With `apply`, services whose settings changed are recreated so
+   * they read the new values; otherwise the next start or deploy does.
+   */
+  setEnvKeys(name: string, change: Record<string, string | null>, opts: { apply?: boolean; by?: string } = {}): Promise<EnvView & { applied: boolean; changed: string[] }> {
+    return this.busy(name, 'saving', async () => {
+      const state = await this.known(name);
+      const dir = this.tubDir(name);
+      const file = path.join(dir, '.env');
+      const before = await readText(file);
+      const after = editEnv(before, change);
+      const was = parseEnv(before);
+      const now = parseEnv(after);
+      const changed = Object.keys(change).filter((k) => was.get(k) !== now.get(k));
+      if (after !== before) {
+        await rm(file, { force: true });
+        await writeFile(file, after, { mode: 0o600 });
+      }
+      let applied = false;
+      // A stopped tub stays stopped: it reads the values when it starts.
+      const compose = this.compose(name, dir, state.tubs[name]);
+      if (opts.apply && changed.length && (await compose.ps().catch(() => [])).some((x) => x.state === 'running' || x.state === 'restarting')) {
+        await compose.up();
+        await this.reapplyLimits(name, state.tubs[name]!);
+        applied = true;
+      }
+      const meta = await readMeta(dir).catch(() => undefined);
+      return { ...envView(after, { ...(meta?.needs ? { needs: meta.needs } : {}), managed: MANAGED_ENV, shared: await this.sharedValues() }), applied, changed };
+    });
   }
 
   /** Saves a config file in the tub. It takes effect when the service that reads it restarts. */
@@ -2852,6 +4510,65 @@ export class TubStore {
     });
   }
 
+  /**
+   * A link that signs a browser in to the tub as a test user, for an agent
+   * to check sign-in and the signed-in pages itself. Only tubs that sign in
+   * with the shebang account (sherlock), once they have an https address.
+   */
+  async testLogin(name: string, o: { start?: string; fresh?: boolean } = {}): Promise<TestLogin> {
+    const state = await this.known(name);
+    const rec = state.tubs[name];
+    const meta = await readMeta(this.tubDir(name)).catch(() => undefined);
+    if (!rec.auth || !meta?.auth) throw new TubError(409, `${name} has no sign-in: tub.yaml has no auth`);
+    if (rec.auth.provider !== 'sherlock') {
+      throw new TubError(409, `${name} signs users in with ${rec.auth.provider === 'custom' ? 'its own accounts: make one in the app' : rec.auth.provider}; test users are for the shebang account (auth: shebang)`);
+    }
+    const host = hostnamesOf(rec)[0];
+    if (!host) throw new TubError(409, `${name} has no https address yet, and the shebang account only signs in there: shebang-tubs domain ${name}`);
+    const env = await readText(path.join(this.tubDir(name), '.env'));
+    const id = /^SHEBANG_AUTH_CLIENT_ID=(.*)$/m.exec(env)?.[1]?.trim();
+    const secret = /^SHEBANG_AUTH_CLIENT_SECRET=(.*)$/m.exec(env)?.[1]?.trim();
+    if (!id || !secret) throw new TubError(409, `${name} has no shebang account credentials yet: deploy it again`);
+    const path_ = o.start ?? meta.auth.login ?? '/';
+    if (!/^\/[A-Za-z0-9._~!$&'()*+,;=:@%\/?#-]*$/.test(path_) || path_.startsWith('//')) throw new TubError(400, 'start must be a path on the tub, starting with /');
+    return this.providers().sherlockTestLogin({ id, secret }, `https://${host}${path_}`, { fresh: o.fresh });
+  }
+
+  /**
+   * Where a browser check opens the tub (src/check.ts): its https address when it has one, as a
+   * visitor would, else its main public service on the tub's own network; and a network of the
+   * tub's for the browser to join.
+   */
+  async checkTarget(name: string): Promise<{ base: string; network: string }> {
+    const state = await this.known(name);
+    const rec = state.tubs[name];
+    const meta = await readMeta(this.tubDir(name)).catch(() => undefined);
+    const host = rec.domain ?? hostnamesOf(rec)[0];
+    const docker = (args: string[]) => run('docker', args);
+    const ids = (await docker(['ps', '-q', '--filter', `label=com.docker.compose.project=${PROJECT_PREFIX}${name}`]).catch(() => '')).trim().split('\n').filter(Boolean);
+    // Each container's networks, following a service in the mesh sidecar's namespace to the sidecar.
+    const nets: { service: string; networks: Record<string, { IPAddress?: string }> }[] = [];
+    for (const id of ids) {
+      const [service = '', mode = ''] = (await docker(['inspect', '-f', '{{index .Config.Labels "com.docker.compose.service"}} {{.HostConfig.NetworkMode}}', id]).catch(() => '')).trim().split(' ');
+      const from = mode.startsWith('container:') ? mode.slice('container:'.length) : id;
+      const networks = JSON.parse((await docker(['inspect', '-f', '{{json .NetworkSettings.Networks}}', from]).catch(() => '{}')).trim() || '{}') as Record<string, { IPAddress?: string }>;
+      nets.push({ service, networks });
+    }
+    const own = (n: Record<string, unknown>) => Object.keys(n).find((k) => k.startsWith(`${PROJECT_PREFIX}${name}_`));
+    if (host) {
+      const network = nets.map((x) => own(x.networks)).find(Boolean) ?? 'bridge';
+      return { base: `https://${host}`, network };
+    }
+    const pub = meta?.public;
+    if (!pub) throw new TubError(409, `${name} has no page to open: no https address and no public service in tub.yaml`);
+    const svc = nets.find((x) => x.service === pub.service);
+    if (!svc) throw new TubError(409, `${name}'s ${pub.service} is not running: start it, or give it an https address (shebang-tubs domain ${name})`);
+    const network = own(svc.networks) ?? Object.keys(svc.networks).find((k) => svc.networks[k]?.IPAddress);
+    const ip = network ? svc.networks[network]?.IPAddress : undefined;
+    if (!network || !ip) throw new TubError(409, `${name}'s ${pub.service} is on no network a browser can join`);
+    return { base: `http://${ip}:${pub.port}`, network };
+  }
+
   private providers(): Providers {
     if (!this.cfg.providers) throw new TubError(501, 'this tubd was started without sign-in providers');
     return this.cfg.providers;
@@ -2985,6 +4702,31 @@ export class TubStore {
     });
   }
 
+  /**
+   * Makes a connected domain of the owner's own the main one; the dashboard
+   * moves to <name>.<domain>. Refused when a tub has that address.
+   */
+  setMainDomain(domain: string): Promise<TunnelStatus & { dashboardAddress: DashboardAddress }> {
+    return this.exclusive(async () => {
+      const edge = this.requireEdge();
+      if (!edge.domains.includes(domain)) throw new TubError(404, `${domain} is not connected`);
+      if (edge.dashboardLabel) {
+        const host = `${edge.dashboardLabel}.${domain}`;
+        const state = await this.state.read();
+        const tub = Object.entries(state.tubs).find(([, rec]) => hostnamesOf(rec).includes(host))?.[0];
+        if (tub) throw new TubError(409, `${host} is ${tub}'s address, and the dashboard would move there: rename this instance first`);
+      }
+      await edge.setMain(domain);
+      this.dashboardError = undefined;
+      await edge.setRoutes(await this.routes(await this.state.read()));
+    })
+      .then(async () => {
+        // GitHub's webhooks point at the dashboard's address.
+        await this.syncHooks().catch((e: Error) => console.error(`webhooks not updated: ${e.message}`));
+        return this.tunnelStatus();
+      });
+  }
+
   /** Whether the dashboard opens from the internet. Its address stays reserved, for GitHub and agents. */
   async setDashboardPublic(on: boolean): Promise<DashboardAddress> {
     await this.cfg.instance?.set({ dashboardPublic: on });
@@ -3100,6 +4842,77 @@ export class TubStore {
   }
 
   /**
+   * Serves a domain through a reverse proxy: tubd's own Caddy (direct) or
+   * one the owner runs (Nginx Proxy Manager, Caddy, Traefik). Its addresses
+   * are then <label>.<domain>, as with a tunnel; the owner's DNS points them
+   * at the proxy.
+   */
+  async addProxy(input: ProxyInput): Promise<TunnelStatus> {
+    return this.exclusive(async () => {
+      if (!this.cfg.edge) throw new TubError(501, 'this tubd was started without public address support');
+      const edge = this.cfg.edge;
+      await edge.addProxy(input);
+      const state = await this.state.read();
+      await edge.setRoutes(await this.routes(state)).catch((e: Error) => console.error(`routes not updated: ${e.message}`));
+      return edge.status();
+    });
+  }
+
+  /** Changes a proxy's settings (a password left out stays) and gives it the routes again. */
+  async updateProxy(domain: string, input: Omit<ProxyInput, 'domain'>): Promise<TunnelStatus> {
+    return this.exclusive(async () => {
+      const edge = this.requireEdge();
+      await edge.addProxy({ ...input, domain }, true);
+      await edge.setRoutes(await this.routes(await this.state.read()));
+      return edge.status();
+    });
+  }
+
+  /** Stops serving a domain through its proxy: its addresses go down, as when a tunnel is disconnected. */
+  async removeProxy(domain: string): Promise<TunnelStatus> {
+    const edge = this.requireEdge();
+    if (!(await edge.proxySummaries()).some((p) => p.domain === domain)) throw new TubError(404, `${domain} is not served through a proxy`);
+    return this.disableTunnel(domain);
+  }
+
+  /** The configuration the proxy gets for its addresses: to paste into a manual one, or to see what tubd sends. */
+  async proxyConfig(domain: string): Promise<{ domain: string; format: string; text: string; file?: string }> {
+    const edge = this.requireEdge();
+    const out = edge.proxySnippet(domain, await this.routes(await this.state.read()));
+    const p = (await edge.proxySummaries()).find((x) => x.domain === domain)!;
+    return { domain, ...out, ...(p.kind === 'traefik' ? { file: edge.traefikFile(p) } : {}) };
+  }
+
+  /**
+   * Whether a proxy's addresses work from outside: each hostname's DNS and an
+   * HTTPS request to it, with the proxy's last error. Gives the routes again first.
+   */
+  async checkProxy(domain: string): Promise<{ domain: string; error?: string; addresses: { tub: string; hostname: string; dns?: string[]; status?: number; problem?: string }[] }> {
+    const edge = this.requireEdge();
+    if (!(await edge.proxySummaries()).some((p) => p.domain === domain)) throw new TubError(404, `${domain} is not served through a proxy`);
+    const state = await this.state.read();
+    let error: string | undefined;
+    await edge.setRoutes(await this.routes(state)).catch((e: Error) => (error = e.message));
+    const mine = (await this.routes(state)).filter((r) => edge.domainOf(r.hostname) === domain);
+    const addresses = await Promise.all(
+      mine.map(async (r) => {
+        const dns = await lookup(r.hostname, { all: true }).then((a) => a.map((x) => x.address), () => undefined);
+        if (!dns) return { tub: r.tub, hostname: r.hostname, problem: `${r.hostname} has no DNS record yet: point it (or *.${domain}) at the proxy` };
+        try {
+          const res = await fetch(`https://${r.hostname}/`, { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(10_000) });
+          await res.body?.cancel();
+          return { tub: r.tub, hostname: r.hostname, dns, status: res.status, ...(res.status === 502 || res.status === 504 ? { problem: 'the proxy answers but cannot reach the tub' } : {}) };
+        } catch (err) {
+          const why = (err as Error & { cause?: { code?: string; message?: string } }).cause;
+          return { tub: r.tub, hostname: r.hostname, dns, problem: `no HTTPS answer: ${why?.code ?? why?.message ?? (err as Error).message}` };
+        }
+      }),
+    );
+    const now = (await edge.proxySummaries()).find((p) => p.domain === domain);
+    return { domain, ...(error ?? now?.error ? { error: error ?? now?.error } : {}), addresses };
+  }
+
+  /**
    * Disconnects one domain: its addresses go down (a tub's main address moves
    * to its next one), then its tunnel is deleted. Without a domain, or for the
    * last one, every public address goes down and every tunnel with it.
@@ -3154,8 +4967,10 @@ export class TubStore {
           console.error(`could not take tub ${name} off the edge network: ${(err as Error).message}`);
         }
       }
-      if (!edge.enabled) await edge.removeNetwork();
-      else if (movesDashboard && edge.dashboardHost) {
+      if (!edge.enabled) {
+        await this.sites.detach(edge.network);
+        await edge.removeNetwork();
+      } else if (movesDashboard && edge.dashboardHost) {
         await edge.publishDashboard().catch((e: Error) => console.error(`dashboard not published: ${e.message}`));
         await edge.setRoutes(await this.routes(await this.state.read())).catch(() => undefined);
       }
@@ -3245,6 +5060,14 @@ async function buildServicesOf(dir: string): Promise<string[]> {
   const raw = parse(await readFile(path.join(dir, 'compose.yaml'), 'utf8')) as { services?: Record<string, { build?: unknown }> };
   return Object.entries(raw.services ?? {})
     .filter(([, s]) => s && s.build !== undefined)
+    .map(([n]) => n);
+}
+
+/** The services of the tub's own compose.yaml that run an image from a registry (an image and no build). */
+export async function pulledServicesOf(dir: string): Promise<string[]> {
+  const raw = parse(await readFile(path.join(dir, 'compose.yaml'), 'utf8')) as { services?: Record<string, { build?: unknown; image?: unknown }> };
+  return Object.entries(raw.services ?? {})
+    .filter(([, s]) => s && s.build === undefined && typeof s.image === 'string' && s.image !== '')
     .map(([n]) => n);
 }
 

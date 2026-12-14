@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{name}}</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main>
+    <h1>Get in touch</h1>
+    <form method="post" action="/api/entries">
+      <label>Your name <input name="name" maxlength="100" required autocomplete="name"></label>
+      <label>Message <textarea name="message" maxlength="2000" required></textarea></label>
+      <button type="submit">Send message</button>
+    </form>
+  </main>
+</body>
+</html>

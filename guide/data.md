@@ -45,8 +45,22 @@ export:
   exclude: [data/db]   # live files the zip carries another way (the dumps)
 ```
 
-The notes example (`examples/notes` in the repository) does all of this
-with Postgres.
+The notes example (`examples/notes` in the repository) and the `app`
+starter (`shebang-tubs new app <folder>`) do all of this with Postgres.
+
+## Moving a tub with its data
+
+`deploy` carries code only: `data/`, `restore/` and `.env` stay where they
+are, so a redeploy can never overwrite live data, and a new tub deployed
+from a folder starts empty. To move a tub, or copy it, with its data:
+
+```
+shebang-tubs export notes                       # writes notes.tub.zip
+shebang-tubs import notes.tub.zip --name notes2 --wait
+```
+
+`import` makes a new tub from the zip as it is (with `--url` for another
+instance); its `restore` service loads the dumps on first start.
 
 ## Snapshots and history
 
@@ -54,6 +68,14 @@ with Postgres.
   Take one before anything risky: `snapshot <tub> --note "before migrating"`.
   `snapshots <tub>` lists them; `restore <tub> <id>` brings one back
   (`--code` restores the code it ran too).
+- Off-site copies: `do offsite.set endpoint=<url> region=<r> bucket=<b>
+  accessKeyId=<id> secretAccessKey=<secret> passphrase=<p> on=true` copies
+  every snapshot to an S3-compatible bucket (S3, R2, B2, MinIO), encrypted
+  with the passphrase; `do offsite.test` checks it and `do offsite.sync`
+  copies the ones already taken. The owner keeps the passphrase somewhere
+  else too: a copy can't be read without it. `do offsite.list` shows the
+  copies; `do tub.offsite.pull name=<tub> id=<id>` fetches one back as a
+  snapshot to restore. A copy that fails alerts.
 - Every deploy, saved file and icon change is a version: `history <tub>`,
   and `revert <tub> <version>` (the data stays).
 

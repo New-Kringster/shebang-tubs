@@ -6,6 +6,19 @@ import { readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { suggestName } from './names.ts';
+import type { AccessMode } from './access.ts';
+import { DEFAULT_RULES, type SavedRules } from './house-rules.ts';
+import type { DesignSystem } from './design.ts';
+
+/**
+ * Which head the instance's tubs join (0.40). Absent: shebang's, as before
+ * (its hub with TUBD_MESH=hub, else the tubs mesh). own: this instance is its
+ * own head. join: another head, with a join code that has several uses.
+ */
+export type MeshHeadChoice =
+  | { kind: 'shebang' }
+  | { kind: 'own'; host: string; port: number; publicUrl: string }
+  | { kind: 'join'; server: string; code: string };
 
 interface Saved {
   name?: string;
@@ -20,10 +33,17 @@ interface Saved {
   disks?: boolean;
   /** The tubs mesh for every tub: each joins with its own machine, unless the owner keeps it off. */
   mesh?: boolean;
+  meshHead?: MeshHeadChoice;
   /** The dashboard address the owner last used, for approval links. */
   ownerOrigin?: string;
   /** The name offered until the owner picks one, kept so it stays the same. */
   suggested?: string;
+  /** What agents may do (src/access.ts); unset before 0.36: scoped, with the default grant. */
+  access?: AccessMode;
+  /** The owner's house rules (src/house-rules.ts); unset: the common ones that start checked. */
+  rules?: SavedRules;
+  /** The owner's design system (src/design.ts); unset: none, each tub has a look of its own. */
+  design?: DesignSystem;
 }
 
 export class InstanceSettings {
@@ -69,7 +89,8 @@ export class InstanceSettings {
 
   private async save(): Promise<void> {
     const tmp = `${this.file}.${process.pid}.tmp`;
-    await writeFile(tmp, JSON.stringify(this.saved, null, 2) + '\n');
+    // The owner's only: it can hold a join code to another mesh head.
+    await writeFile(tmp, JSON.stringify(this.saved, null, 2) + '\n', { mode: 0o600 });
     await rename(tmp, this.file);
   }
 
@@ -98,6 +119,46 @@ export class InstanceSettings {
   /** Whether the owner has ever set the mesh switch (an older instance had tubs put on one by one). */
   get meshChosen(): boolean {
     return this.saved.mesh !== undefined;
+  }
+  /** Which head the tubs join; undefined is shebang's, as before. */
+  get meshHead(): MeshHeadChoice | undefined {
+    return this.saved.meshHead;
+  }
+  async setMeshHead(c: MeshHeadChoice): Promise<void> {
+    this.saved.meshHead = c;
+    await this.save();
+  }
+  /** What agents may do: full or scoped (src/access.ts). */
+  get access(): AccessMode {
+    return this.saved.access ?? 'scoped';
+  }
+  /** Whether the owner has chosen (onboarding asks until then). */
+  get accessChosen(): boolean {
+    return this.saved.access !== undefined;
+  }
+  async setAccess(mode: AccessMode): Promise<void> {
+    this.saved.access = mode;
+    await this.save();
+  }
+  get rules(): SavedRules {
+    return this.saved.rules ?? DEFAULT_RULES;
+  }
+  /** Whether the owner has chosen (onboarding asks until then). */
+  get rulesChosen(): boolean {
+    return this.saved.rules !== undefined;
+  }
+  async setRules(r: SavedRules): Promise<void> {
+    this.saved.rules = r;
+    await this.save();
+  }
+  get design(): DesignSystem | undefined {
+    return this.saved.design;
+  }
+  /** Sets the design system, or with undefined removes it. */
+  async setDesign(d: DesignSystem | undefined): Promise<void> {
+    if (d) this.saved.design = d;
+    else delete this.saved.design;
+    await this.save();
   }
   get ownerOrigin(): string | undefined {
     return this.saved.ownerOrigin;

@@ -2,6 +2,8 @@
 // tub folders themselves stay free of anything host-specific.
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import type { BuildChoice } from './buildpacks.ts';
+import type { PreviewOf, PreviewSettings } from './previews.ts';
 import type { ProviderId } from './providers.ts';
 
 /** A public address. `service` names the public service it reaches; absent means the main one. */
@@ -38,10 +40,25 @@ export interface Source {
   /** A commit that would not deploy, and why. Tried again only for a newer commit, or on Deploy now. */
   failed?: { sha: string; error: string; at: string };
   /** The webhook tubd added so GitHub reports pushes at once, and where it points. */
-  hook?: { id: number; url: string };
+  hook?: { id: number; url: string };  /** How to build the folder when it has no compose file: a build pack and its settings. */
+  build?: BuildChoice;
+  /** revert: a commit that deploys but then fails goes back to the version before. Default keep. */
+  onFailure?: 'keep' | 'revert';
+  /** false: new commits wait in `pending` until someone deploys them (check with force). Default on. */
+  autoDeploy?: boolean;
+  /** A commit there that waits for a deploy, while autoDeploy is off. */
+  pending?: { sha: string; at: string };
+  /** The last commit not deployed on purpose: [skip cd] in its message, or the tub's folder unchanged. */
+  skipped?: { sha: string; why: string; at: string };
+  /** A preview tub for each open pull request into the branch. */
+  previews?: PreviewSettings;
+  /** Pull requests whose preview would not deploy, by number: tried again for a newer commit. */
+  previewFailed?: Record<string, { sha: string; error: string; at: string }>;
 }
 
 export interface TubRecord {
+  /** Scheduled tasks (tub.yaml tasks) switched off: they run only when asked. */
+  tasksOff?: string[];
   /** The host port of the main public service. */
   port?: number;
   /** Host ports of the other public services, by service. */
@@ -55,6 +72,12 @@ export interface TubRecord {
   addresses?: Address[];
   /** Addresses that are paused: their records stay, but the tunnel does not route them. */
   paused?: string[];
+  /** A password in front of every public address (HTTP basic auth through tubd's Caddy). Only the bcrypt hash is kept. */
+  gate?: { user: string; hash: string; since: string };
+  /** A deploy hook for CI: the sha256 of its token (the token is shown once). */
+  hook?: { hash: string; since: string };
+  /** Down for maintenance: every public address shows a 503 page instead of the tub. */
+  maintenance?: { message?: string; since: string };
   /** Addresses someone set up outside tubd (a reverse proxy, a port forward). Recorded, not routed. */
   external?: External[];
   /** Before 0.9.1: more addresses for the main service. Read as `addresses`. */
@@ -69,10 +92,17 @@ export interface TubRecord {
   };
   /** The tub's app on the owner's shebang services account. */
   shebang?: { app: string; id: string };
-  /** On the owner's tubs mesh: its own Tailscale sidecar, which reports this hostname (<tub>-<instance>) to this login server. */
-  mesh?: { hostname: string; loginServer: string };
+  /**
+   * On the owner's mesh: its own sidecar, which reports this hostname
+   * (<tub>-<instance>). Tailscale on the tubs mesh (loginServer is Headscale),
+   * or with `hub` shebang-mesh on the mesh hub (loginServer is services), run
+   * from the client build it names.
+   */
+  mesh?: { hostname: string; loginServer: string; hub?: { client: { url: string; sha256: string }; head?: { network: string; endpoint: string } } };
   /** Its own disk (btrfs subvolume or sparse file) under data/; absent: a plain folder. */
   disk?: import('./disks.ts').TubDisk;
+  /** Each of the tub's own networks and the small subnet tubd gave it (src/subnets.ts). */
+  subnets?: Record<string, string>;
   /** Fair or Capped (absent: Off). */
   limits?: import('./limits.ts').Limits;
   /** Kept off the mesh by the owner while the mesh is on for every tub. */
@@ -81,6 +111,8 @@ export interface TubRecord {
   version?: string;
   /** The GitHub repository the tub follows. */
   source?: Source;
+  /** A pull request's preview: the tub it previews and the pull request. */
+  preview?: PreviewOf;
 }
 
 export interface InstanceState {

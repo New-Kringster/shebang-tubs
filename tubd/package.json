@@ -1,6 +1,6 @@
 {
   "name": "tubd",
-  "version": "0.34.0",
+  "version": "0.55.3",
   "private": true,
   "description": "Runs shebang tubs: deploy, export, import, start, stop.",
   "type": "module",
@@ -12,7 +12,8 @@
     "test": "node --test test/*.test.ts",
     "typecheck": "tsc && tsc -p web",
     "shots": "node test/ui/shots.ts",
-    "design-system": "node test/ui/design-system.ts"
+    "design-system": "node test/ui/design-system.ts",
+    "docs": "node src/actions/doc.ts ../docs/api.md"
   },
   "dependencies": {
     "lucide-static": "^1.78.0",

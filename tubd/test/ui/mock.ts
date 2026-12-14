@@ -16,6 +16,8 @@
 //               group of three, homepage in tubs core, old-blog hidden, the mesh on
 //   mesh-sync   as (none), with the mesh switched on and tubs still joining
 //   mesh-off    as (none), with the mesh off for the instance
+//   mesh-own    as (none), with this instance as its own mesh head: codes, networks, rules
+//   mesh-join   as (none), with the tubs on a head another instance runs
 //   slow        as (none), but the lists take a long time to answer (the loading placeholders)
 //   term-fail   as (none), but a terminal is refused (an image without a shell)
 //   no-limits   as (none), on a host where limits can't be set (Docker's cgroupfs driver)
@@ -26,6 +28,7 @@
 //   analytics-off      as (none), with analytics off for the instance
 //   analytics-empty    as (none), counting, but no visit counted yet
 //   analytics-down     as analytics-shebang, but shebang can't be reached for the figures
+//   traffic-off        as (none), with traffic analytics (tubd's Caddy in front) off; analytics-off has it off too
 //
 // Sign in with shebang is sherlock's embedded sign-in in a frame: here a
 // stand-in page at /embed/signin that sends the frame's real messages.
@@ -64,6 +67,83 @@ function history(name: string) {
   return { versions: name === 'notes' ? list : list.slice(2), version: name === 'notes' ? SHA('c') : SHA('7') };
 }
 
+function envOf(name: string, reveal: boolean) {
+  const vars = name === 'notes'
+    ? [
+        { key: 'DATABASE_URL', value: 'postgres://notes:7f3kq9@db:5432/notes', managed: false },
+        { key: 'SECRET_KEY', value: 'b1e9c0d4a7f2e8c65d3a91b0e7c4f2a8' },
+        { key: 'SMTP_HOST', value: '', needed: true, about: 'The mail server notes sends sign-in links through, such as smtp.fastmail.com.' },
+        { key: 'LOG_LEVEL', value: 'info' },
+        { key: 'OPENAI_API_KEY', value: 'sk-proj-7Qm2xV9b0Lr4TyWn8eHj3uZa6cFd1Gk', needed: true, about: 'Summaries of long notes.', shared: true },
+        { key: 'TUB_AUTH_CLIENT_ID', value: 'tubs_notes_4b1f', managed: true },
+      ]
+    : [{ key: 'PORT', value: '3000' }];
+  const out = vars.map((v) => ({ key: v.key, set: v.value !== '', length: v.value.length, ...(reveal ? { value: v.value } : {}), ...(v.needed ? { needed: true, about: v.about } : {}), ...(v.managed ? { managed: true } : {}), ...('shared' in v && v.shared ? { shared: true } : {}) }));
+  return { vars: out, missing: out.filter((v) => v.needed && !v.set).map((v) => v.key) };
+}
+
+function tasksOf(name: string) {
+  if (name !== 'notes') return { tasks: [], runs: [] };
+  const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+  const runs = [
+    { task: 'digest', at: at(95), by: 'schedule', ok: true, exitCode: 0, ms: 1240, output: 'Sent 3 digests.\n' },
+    { task: 'vacuum', at: at(60 * 20), by: 'schedule', ok: false, exitCode: 1, ms: 310, output: 'vacuumdb: error: connection to server at "db" (172.18.0.3), port 5432 failed: FATAL:  password authentication failed for user "notes"\n' },
+    { task: 'digest', at: at(60 * 24 + 95), by: 'schedule', ok: true, exitCode: 0, ms: 1180, output: 'Sent 5 digests.\n' },
+  ];
+  return {
+    tasks: [
+      { name: 'digest', service: 'web', command: 'node scripts/digest.js', schedule: '0 8 * * *', on: true, next: new Date(Date.now() + 5 * 3600_000).toISOString(), last: runs[0], running: false },
+      { name: 'vacuum', service: 'db', command: ['vacuumdb', '--all', '--analyze'], schedule: '30 3 * * sun', timeout: 1800, on: true, next: new Date(Date.now() + 3 * 86_400_000).toISOString(), last: runs[1], running: false },
+      { name: 'export-csv', service: 'web', command: 'node scripts/export.js > /data/export.csv', schedule: '@monthly', on: false, running: false },
+    ],
+    runs,
+  };
+}
+
+function deploysOf(name: string) {
+  const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+  const after = (iso: string, s: number) => new Date(new Date(iso).getTime() + s * 1000).toISOString();
+  const list = [
+    { id: 'd5', message: 'Deployed 4be91c2 from GitHub (Add tag filters to the sidebar)', by: 'github', startedAt: at(42), ok: true, version: '4be91c2a7d1e', built: ['web'] },
+    { id: 'd4', message: 'Deployed 9a0d3f1 from GitHub (Upgrade to Postgres 17)', by: 'github', startedAt: at(60 * 5), ok: false, error: 'the build failed, so nothing changed: failed to solve: process "/bin/sh -c npm ci" did not complete successfully: exit code: 1' },
+    { id: 'd3', message: 'Reverted to 71c0e2b (Deployed an upload)', by: 'owner', startedAt: at(60 * 26), ok: true, version: '0c3e9b14f2a6', built: [] },
+    { id: 'd2', message: 'Deployed an upload', by: 'agent', startedAt: at(60 * 49), ok: true, version: '71c0e2b0aa31', built: ['web'] },
+  ];
+  return name === 'notes' ? list.map((d, i) => ({ ...d, finishedAt: after(d.startedAt, [58, 23, 9, 71][i]!) })) : [];
+}
+
+function deployLog(ok: boolean) {
+  const lines = [
+    '09:12:03 Deploy of notes, by github: Deployed 4be91c2 from GitHub',
+    '09:12:03 Checking notes: public on web:3000',
+    '09:12:04 Building web',
+    '#1 [internal] load build definition from Dockerfile',
+    '#1 transferring dockerfile: 412B done',
+    '#2 [internal] load metadata for docker.io/library/node:22-alpine',
+    '#3 [1/5] FROM docker.io/library/node:22-alpine',
+    '#4 [2/5] WORKDIR /app',
+    '#5 [3/5] COPY package*.json ./',
+    '#6 [4/5] RUN npm ci',
+    '#6 6.214 added 212 packages in 5s',
+    '#7 [5/5] COPY . .',
+    '#8 exporting to image',
+    '#8 naming to docker.io/library/tubs-notes-web done',
+  ];
+  return [...lines, ...(ok ? ['09:13:01 Taking a snapshot of the data', '09:13:01 Starting the new version', ' Container tubs-notes-web-1  Recreated', ' Container tubs-notes-web-1  Started', '09:13:02 Done in 58 s'] : ['09:12:27 The build failed: exit code 1'])].join('\n');
+}
+
+function previewsOf(name: string) {
+  if (name !== 'notes') return { settings: { on: false }, previews: [], failed: {} };
+  return {
+    settings: { on: true, seed: { service: 'web', command: 'node scripts/seed.js' } },
+    previews: [
+      { name: 'notes-pr42', of: 'notes', pr: 42, sha: '7d2e1f0c9b8a', title: 'Tag filters in the sidebar', url: 'https://github.com/braven/notes/pull/42', author: 'braven', branch: 'tag-filters', port: 21042, localUrl: 'http://tubs.local:21042', publicUrl: 'https://notes-pr42.tubs.dev' },
+      { name: 'notes-pr39', of: 'notes', pr: 39, sha: '1a9c4e7b2d0f', title: 'Dark mode for printing', url: 'https://github.com/braven/notes/pull/39', author: 'mika', branch: 'print-dark', manual: true, port: 21039, localUrl: 'http://tubs.local:21039' },
+    ],
+    failed: { '44': { sha: 'c0ffee1', error: 'the build failed, so nothing changed: npm ci exited with code 1', at: new Date().toISOString() } },
+  };
+}
+
 function snapshots(name: string) {
   const s = (id: string, ms: number, reason: string, by: string, bytes: number, code: string, note?: string) => ({ id, at: ago(ms), reason, by, bytes, code, ...(note ? { note } : {}) });
   const list = [
@@ -72,7 +152,7 @@ function snapshots(name: string) {
     s('20261123T191200000Z-e5f6', 13 * 3_600_000, 'manual', 'owner', 17_900_000, SHA('7'), 'Before the tag migration'),
     s('20261122T020000000Z-0a1b', 54 * 3_600_000, 'schedule', 'tubd', 16_200_000, SHA('5')),
   ];
-  const mine = name === 'notes' ? list : [];
+  const mine = name === 'notes' ? list.map((x, i) => (i > 0 ? { ...x, offsite: x.at } : x)) : [];
   return { snapshots: mine, limits: { maxCount: 10, maxBytes: 2 * 1024 ** 3, everyHours: 24, own: [] }, bytes: mine.reduce((n, x) => n + x.bytes, 0), hasData: name !== 'chiambucket-archive' };
 }
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
@@ -116,6 +196,60 @@ const analyticsOff = new Map<string, Set<string>>();
 const anModeOf = (mode: string) => analyticsMode.get(mode) ?? (mode === 'analytics-off' ? 'off' : mode === 'analytics-shebang' || mode === 'analytics-down' ? 'shebang' : 'local');
 const anOffOf = (mode: string) => analyticsOff.get(mode) ?? analyticsOff.set(mode, new Set(['old-blog'])).get(mode)!;
 const AN_BUSY: Record<string, number> = { notes: 1, 'chiambucket-archive': 2.6, flashdeck: 0.7, jellyfin: 0.15 };
+/** Traffic analytics on, for this page load. */
+const trafficSet = new Map<string, boolean>();
+const anTrafficOf = (mode: string) => trafficSet.get(mode) ?? !(mode === 'traffic-off' || mode === 'analytics-off');
+/** Tubs whose pages don't carry the tag (an app you didn't write): their visitors come from the requests. */
+const UNTAGGED = new Set(['jellyfin']);
+const TR_BUSY: Record<string, number> = { 'chiambucket-archive': 2.6, flashdeck: 0.7, jellyfin: 1.4 };
+
+/** A tub's traffic as src/traffic.ts reports it. */
+function trafficReport(name: string, hostnames: string[], range: string, mode: string) {
+  const busy = mode === 'analytics-empty' || !hostnames.length ? 0 : (TR_BUSY[name] ?? 0.3);
+  const hourly = range === '24h';
+  const n = hourly ? 24 : range === '7d' ? 7 : range === '30d' ? 30 : 90;
+  const step = hourly ? 3600_000 : 86400_000;
+  const end = Math.floor(Date.now() / step) * step + step;
+  const series = Array.from({ length: n }, (_, i) => {
+    const t = end - (n - i) * step;
+    const d = new Date(t);
+    // Films in the evening; quieter in the small hours.
+    const shape = hourly ? 0.15 + Math.max(0, Math.sin(((d.getHours() - 10) / 24) * Math.PI * 2)) : [1, 0.7, 0.65, 0.7, 0.75, 0.95, 1.1][d.getDay()]!;
+    const visitors = Math.round(busy * (hourly ? 3 : 40) * shape * (0.75 + 0.5 * wobble(name, i + 7)));
+    const requests = Math.round(visitors * (22 + 10 * wobble(name, i + 3)) + busy * (hourly ? 30 : 700));
+    const errors = wobble(name, i + 41) > 0.82 ? Math.max(1, Math.round(requests * 0.012)) : 0;
+    return { t: new Date(t).toISOString(), requests, views: Math.round(visitors * 2.1), visitors, errors, bytesOut: requests * 180_000 };
+  });
+  const sum = (k: 'requests' | 'views' | 'visitors' | 'errors' | 'bytesOut') => series.reduce((a, x) => a + x[k], 0);
+  const requests = sum('requests');
+  const visitors = Math.round(sum('visitors') * (hourly ? 1 : 0.7));
+  const s5xx = sum('errors');
+  const bots = Math.round(requests * 0.09);
+  const share = (rows: [string, number][], of: number) => (of ? rows.map(([k, f]) => [k, Math.max(1, Math.round(of * f))] as const) : []);
+  const film = name === 'jellyfin';
+  const paths: [string, number, number, number][] = film
+    ? [['/Videos/8f3c…/stream.mp4', 0.31, 0, 1480], ['/Items/8f3c…/Images/Primary', 0.22, 0, 38], ['/Sessions/Playing/Progress', 0.18, 0, 12], ['/web/index.html', 0.08, 0.08, 9], ['/System/Info/Public', 0.06, 0, 4], ['/Users/AuthenticateByName', 0.02, 0, 160]]
+    : [['/', 0.3, 0.3, 14], ['/assets/app.js', 0.22, 0, 3], ['/api/decks', 0.16, 0, 42], ['/play', 0.1, 0.1, 18], ['/favicon.ico', 0.05, 0, 1]];
+  return {
+    range,
+    from: series[0]?.t,
+    to: new Date(end).toISOString(),
+    tzOffset: 0,
+    totals: { requests, views: sum('views'), visitors, bots, bytesIn: Math.round(requests * 900), bytesOut: sum('bytesOut'), s2xx: Math.round(requests * 0.86), s3xx: Math.round(requests * 0.09), s4xx: Math.round(requests * 0.04), s5xx, errorRate: requests ? Math.round((1000 * s5xx) / requests) / 10 : null, p50: requests ? 24 : null, p95: requests ? 310 : null, p99: requests ? 1850 : null },
+    previous: { requests: Math.round(requests * 0.88), views: Math.round(sum('views') * 0.9), visitors: Math.round(visitors * 0.92) },
+    series,
+    paths: requests ? paths.map(([path, f, , ms]) => ({ path, requests: Math.round(requests * f), views: 0, errors: path.startsWith('/Users') ? 3 : 0, bytesOut: Math.round(sum('bytesOut') * f), avgMs: ms })) : [],
+    pages: requests ? paths.filter(([, , v]) => v > 0).map(([path, , v]) => ({ path, pageviews: Math.max(1, Math.round(sum('views') * v * 3)) })) : [],
+    statuses: share([['200', 0.8], ['206', 0.06], ['304', 0.09], ['404', 0.03], ['401', 0.01], ['502', 0.004]], requests).map(([status, r]) => ({ status, requests: r })),
+    bots: share([['Googlebot', 0.32], ['GPTBot (OpenAI)', 0.24], ['ClaudeBot (Anthropic)', 0.14], ['Uptime monitors', 0.18], ['Scripts', 0.12]], bots).map(([b, r]) => ({ name: b, requests: r, ai: /OpenAI|Anthropic/.test(b) })),
+    referrers: share([['Direct', 0.7], ['google.com', 0.14], ['reddit.com', 0.09], ['discord.com', 0.07]], visitors).map(([source, v]) => ({ source, visitors: v })),
+    countries: share([['SG', 0.52], ['MY', 0.21], ['AU', 0.1], ['US', 0.08], ['Unknown', 0.09]], visitors).map(([country, v]) => ({ country, visitors: v })),
+    devices: share([['desktop', 0.34], ['mobile', 0.41], ['tablet', 0.25]], visitors).map(([d, v]) => ({ name: d, visitors: v })),
+    browsers: share([['Chrome', 0.38], ['Safari', 0.33], ['Other', 0.21], ['Firefox', 0.08]], visitors).map(([d, v]) => ({ name: d, visitors: v })),
+    systems: share([['iOS', 0.31], ['Android', 0.24], ['macOS', 0.18], ['Windows', 0.15], ['Other', 0.12]], visitors).map(([d, v]) => ({ name: d, visitors: v })),
+    live: { requests: busy ? Math.round(busy * 120) : 0, visitors: busy ? Math.round(busy * 2.2) : 0 },
+  };
+}
 
 /** A tub's figures as src/analytics-core.ts reports them: busy tubs have more. */
 function analyticsReport(tub: { name: unknown; publics?: { addresses: string[] }[] }, range: string, mode: string) {
@@ -123,10 +257,12 @@ function analyticsReport(tub: { name: unknown; publics?: { addresses: string[] }
   const hostnames = (tub.publics ?? []).flatMap((x) => x.addresses);
   const am = anModeOf(mode);
   const off = anOffOf(mode).has(name);
-  const base = { tub: name, mode: am, off, hostnames, tag: '<script defer src="/_shebang/analytics.js"></script>' };
-  if (am === 'off' || off) return { ...base, source: null };
-  if (mode === 'analytics-down') return { ...base, source: null, unavailable: 'shebang services did not answer (HTTP 502)' };
-  const busy = mode === 'analytics-empty' || !hostnames.length ? 0 : (AN_BUSY[name] ?? 0.3);
+  const trafficOn = anTrafficOf(mode);
+  const traffic = trafficOn && !off ? trafficReport(name, hostnames, range, mode) : null;
+  const base = { tub: name, mode: am, trafficOn, off, hostnames, tag: '<script defer src="/_shebang/analytics.js"></script>', traffic };
+  if (am === 'off' || off) return { ...base, source: null, basis: traffic ? 'traffic' : null };
+  if (mode === 'analytics-down') return { ...base, source: null, unavailable: 'shebang services did not answer (HTTP 502)', basis: traffic ? 'traffic' : null };
+  const busy = mode === 'analytics-empty' || !hostnames.length || UNTAGGED.has(name) ? 0 : (AN_BUSY[name] ?? 0.3);
   const hourly = range === '24h';
   const n = hourly ? 24 : range === '7d' ? 7 : range === '30d' ? 30 : 90;
   const step = hourly ? 3600_000 : 86400_000;
@@ -146,6 +282,7 @@ function analyticsReport(tub: { name: unknown; publics?: { addresses: string[] }
   return {
     ...base,
     source: am,
+    basis: busy ? 'tag' : traffic ? 'traffic' : 'tag',
     range,
     from: series[0]?.t,
     to: new Date(end).toISOString(),
@@ -176,14 +313,14 @@ function tubs() {
   return {
     flashdeck: { name: 'flashdeck', limits: { mode: 'capped', cpus: 1.5, memory: 1024 ** 3, memoryHigh: 768 * 1024 ** 2, pids: 500 }, port: 20011, url: lan(20011), domain: 'flashdeck.ocrelo.com', publicUrl: 'https://flashdeck.ocrelo.com', publics: [{ service: 'web', port: 3000, hostPort: 20011, url: lan(20011), addresses: ['flashdeck.ocrelo.com'] }], authProvider: 'clerk', icon: 'gamepad-2', color: '#ff9f1c', createdAt: '2026-11-18T10:00:00Z', services: [{ service: 'web', state: 'running', health: 'healthy', exitCode: 0 }, { service: 'db', state: 'restarting', health: '', exitCode: 1 }] },
     beadreader: { name: 'beadreader', version: SHA('b'), source: { repo: 'braven/beadreader', url: '', branch: 'main', dir: '', sha: SHA('4'), checkedAt: ago(20_000), failed: { sha: SHA('e'), at: ago(600_000), error: 'the tub did not pass checks: compose.yaml: service app uses a named volume (db-data); keep data under the tub folder' }, htmlUrl: 'https://github.com/braven/beadreader/tree/main', webhook: false }, port: 20012, url: lan(20012), publics: [{ service: 'app', port: 80, hostPort: 20012, url: lan(20012), addresses: [] }], createdAt: '2026-11-10T10:00:00Z', services: [{ service: 'app', state: 'exited', health: '', exitCode: 0 }] },
-    'chiambucket-archive': { name: 'chiambucket-archive', port: 20010, url: lan(20010), domain: 'chiambucket-v1.ocrelo.com', publicUrl: 'https://chiambucket-v1.ocrelo.com', publics: vs, paused: ['chiambucket-v2.ocrelo.com'], icon: 'archive', color: '#4d9de0', createdAt: '2026-11-23T10:00:00Z', services: [...['site-v5', 'site-v6', 'site-v7'], ...vs.map((v) => v.service)].map((s) => ({ service: s, state: 'running', health: s.startsWith('site') ? 'healthy' : '', exitCode: 0 })) },
-    jellyfin: { name: 'jellyfin', limits: { mode: 'fair', priority: 'high' }, group: 'Media', icon: 'clapperboard', color: '#8b5cf6', port: 20020, url: lan(20020), domain: 'films.ocrelo.com', publicUrl: 'https://films.ocrelo.com', publics: [{ service: 'jellyfin', port: 8096, hostPort: 20020, url: lan(20020), addresses: ['films.ocrelo.com'] }], createdAt: '2026-11-25T10:00:00Z', services: [{ service: 'jellyfin', state: 'running', health: 'healthy', exitCode: 0 }] },
+    'chiambucket-archive': { name: 'chiambucket-archive', port: 20010, url: lan(20010), domain: 'chiambucket-v1.ocrelo.com', publicUrl: 'https://chiambucket-v1.ocrelo.com', publics: vs, paused: ['chiambucket-v2.ocrelo.com'], gate: { user: 'guest', since: '2026-12-13T10:00:00Z' }, icon: 'archive', color: '#4d9de0', createdAt: '2026-11-23T10:00:00Z', services: [...['site-v5', 'site-v6', 'site-v7'], ...vs.map((v) => v.service)].map((s) => ({ service: s, state: 'running', health: s.startsWith('site') ? 'healthy' : '', exitCode: 0 })) },
+    jellyfin: { name: 'jellyfin', tags: ['starred'], maintenance: { message: 'Moving the library to the new disk. Back by 6 pm.', since: '2026-12-13T10:00:00Z' }, limits: { mode: 'fair', priority: 'high' }, group: 'Media', icon: 'clapperboard', color: '#8b5cf6', port: 20020, url: lan(20020), domain: 'films.ocrelo.com', publicUrl: 'https://films.ocrelo.com', publics: [{ service: 'jellyfin', port: 8096, hostPort: 20020, url: lan(20020), addresses: ['films.ocrelo.com'] }], createdAt: '2026-11-25T10:00:00Z', services: [{ service: 'jellyfin', state: 'running', health: 'healthy', exitCode: 0 }] },
     sonarr: { name: 'sonarr', group: 'Media', icon: 'tv', color: '#38bdf8', port: 20021, url: lan(20021), publics: [{ service: 'sonarr', port: 8989, hostPort: 20021, url: lan(20021), addresses: [] }], createdAt: '2026-11-25T10:00:00Z', services: [{ service: 'sonarr', state: 'running', health: '', exitCode: 0 }] },
     radarr: { name: 'radarr', group: 'Media', icon: 'film', color: '#fbbf24', port: 20022, url: lan(20022), publics: [{ service: 'radarr', port: 7878, hostPort: 20022, url: lan(20022), addresses: [] }], createdAt: '2026-11-25T10:00:00Z', services: [{ service: 'radarr', state: 'exited', health: '', exitCode: 0 }] },
     minecraft: { name: 'minecraft', icon: 'pickaxe', color: '#4ade80', port: 20025, url: lan(20025), publics: [{ service: 'server', port: 25565, hostPort: 20025, url: lan(20025), addresses: [] }], createdAt: '2026-11-26T10:00:00Z', services: [{ service: 'server', state: 'paused', health: '', exitCode: 0 }, { service: 'backup', state: 'paused', health: '', exitCode: 0 }] },
     homepage: { name: 'homepage', tags: ['core'], icon: 'layout-dashboard', color: '#22c55e', port: 20023, url: lan(20023), publics: [{ service: 'homepage', port: 3000, hostPort: 20023, url: lan(20023), addresses: [] }], createdAt: '2026-11-21T10:00:00Z', services: [{ service: 'homepage', state: 'running', health: '', exitCode: 0 }] },
     'old-blog': { name: 'old-blog', tags: ['hidden', 'archive'], icon: 'newspaper', port: 20024, url: lan(20024), publics: [{ service: 'web', port: 80, hostPort: 20024, url: lan(20024), addresses: [] }], createdAt: '2026-10-02T10:00:00Z', services: [{ service: 'web', state: 'exited', health: '', exitCode: 0 }] },
-    notes: { name: 'notes', disk: 'sparse', mesh: 'notes-tub', tags: ['writing'], version: SHA('c'), source: { repo: 'braven/notes', url: '', branch: 'main', dir: 'apps/notes', sha: SHA('9'), checkedAt: ago(40_000), htmlUrl: 'https://github.com/braven/notes/tree/main/apps/notes', webhook: true }, port: 20001, url: lan(20001), external: [{ url: 'https://notes.chiambucket.com', via: 'Nginx Proxy Manager', service: 'web' }], publics: [{ service: 'web', port: 3000, hostPort: 20001, url: lan(20001), addresses: [] }], authProvider: 'custom', createdAt: '2026-11-20T10:00:00Z', services: [{ service: 'web', state: 'running', health: '', exitCode: 0 }, { service: 'db', state: 'running', health: 'healthy', exitCode: 0 }] },
+    notes: { name: 'notes', disk: 'sparse', mesh: 'notes-tub', project: 'notes', tags: ['writing', 'starred'], version: SHA('c'), source: { repo: 'braven/notes', url: '', branch: 'main', dir: 'apps/notes', sha: SHA('9'), checkedAt: ago(40_000), htmlUrl: 'https://github.com/braven/notes/tree/main/apps/notes', webhook: true, build: { pack: 'railpack', port: 3000, startCmd: 'node server.js' }, onFailure: 'revert' }, port: 20001, url: lan(20001), external: [{ url: 'https://notes.chiambucket.com', via: 'Nginx Proxy Manager', service: 'web' }], publics: [{ service: 'web', port: 3000, hostPort: 20001, url: lan(20001), addresses: [] }], authProvider: 'custom', createdAt: '2026-11-20T10:00:00Z', services: [{ service: 'web', state: 'running', health: '', exitCode: 0 }, { service: 'db', state: 'running', health: 'healthy', exitCode: 0 }] },
   } as Record<string, Record<string, unknown>>;
 }
 
@@ -216,8 +353,12 @@ function tunnel(mode: string, agreed: boolean, mobile = false) {
   if (mode === 'web-extra-on') return { enabled: true, connect: true, ...one, tunnels: [one, relayOne], dashboard: `${name}.ocrelo.com`, dashboardAddress: { ...dash(`${name}.ocrelo.com`), ...also }, relay: { ...relay, connected: true } };
   if (mode === 'connecting') return { enabled: true, connect: true, ...one, tunnels: [one], dashboard: 'tub.ocrelo.com', login: { state: 'setting-up' }, dashboardAddress: dashAddr(mode), relay };
   if (mode === 'public') return { enabled: true, connect: true, ...one, tunnels: [one], dashboard: 'tub.ocrelo.com', dashboardAddress: dashAddr(mode), relay: { ...relay, account: true } };
-  // Settings: two domains of the owner's own, and tubs.dev beside them.
-  return { enabled: true, connect: true, ...one, tunnels: [one, two, relayOne], dashboard: 'tub.ocrelo.com', dashboardAddress: { ...dashAddr(mode), ...also }, relay: { ...relay, account: true, connected: true } };
+  // Settings: two domains of the owner's own, tubs.dev beside them, and two through reverse proxies.
+  const proxies = [
+    { domain: 'home.lan.example', kind: 'npm', reach: 'host', host: '192.168.1.20', url: 'http://192.168.1.10:81', user: 'admin@example.com', password: true, ssl: true, email: 'me@example.com', appliedAt: ago(3_600_000) },
+    { domain: 'braven.dev', kind: 'direct', reach: 'network', email: 'me@example.com', connector: 'running', error: mode === 'proxy-error' ? 'direct: ports 80 and 443 on this machine are already taken, by another web server or proxy' : undefined },
+  ];
+  return { enabled: true, connect: true, ...one, tunnels: [one, two, relayOne], proxies, dashboard: 'tub.ocrelo.com', dashboardAddress: { ...dashAddr(mode), ...also }, relay: { ...relay, account: true, connected: true } };
 }
 
 async function fixture(): Promise<string> {
@@ -342,7 +483,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
     }
     if (!p.startsWith('/v1/')) {
       // Each page load starts over.
-      if (req.method === 'GET' && p === '/') (relayNow.delete(mode), relayDash.delete(mode), meshOn.clear(), meshAll.delete(mode), analyticsMode.delete(mode), analyticsOff.delete(mode));
+      if (req.method === 'GET' && p === '/') (relayNow.delete(mode), relayDash.delete(mode), meshOn.clear(), meshAll.delete(mode), analyticsMode.delete(mode), analyticsOff.delete(mode), trafficSet.delete(mode));
       if (req.method === 'GET' && (mode.endsWith('beta') ? webBeta : web).serve(p, res)) return;
       res.writeHead(404);
       return res.end();
@@ -391,6 +532,21 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       const machineDisks = () => mode === 'no-disks' ? { kind: 'folder', reason: "tubd can't see mounts the host makes under the tubs folder: its bind mount needs propagation: rslave (see compose.yaml)", on: true } : { kind: mode === 'btrfs' ? 'btrfs' : 'sparse', on: true };
       if (p === '/v1/disks') return json(200, machineDisks());
       if (p === '/v1/mobile') return json(200, relayDash.get(mode) ? { on: true, host: 'm-3f2a9c1e0b4d4e8a9c7b1234567890ab.tubs.dev', state: 'healthy' } : { on: false, state: 'off' });
+      // Usage over time: the machine, or a tub (flashdeck runs near its memory limit; notes has none).
+      const metricsOf = /^\/v1\/(?:tubs\/([^/]+)\/)?metrics$/.exec(p);
+      if (metricsOf) {
+        const tub = metricsOf[1] ? decodeURIComponent(metricsOf[1]) : undefined;
+        const range = u.searchParams.get('range') ?? '1h';
+        const span = ({ '5m': 5, '30m': 30, '1h': 60, '2h': 120, '12h': 720, '24h': 1440, '7d': 10080 } as Record<string, number>)[range] ?? 60;
+        const step = span <= 120 ? 30_000 : span <= 720 ? 300_000 : span <= 1440 ? 600_000 : 3_600_000;
+        const now = Math.floor(Date.now() / step) * step;
+        const n = Math.round((span * 60_000) / step);
+        const at = Array.from({ length: n }, (_, i) => now - (n - 1 - i) * step);
+        const wave = (i: number, base: number, amp: number) => Math.round((base + amp * Math.sin(i / 6) + (amp / 2) * Math.sin(i / 1.7)) * 10) / 10;
+        if (!tub) return json(200, { range, step, at, cpuPercent: at.map((_, i) => wave(i, 9, 4)), memoryBytes: at.map((_, i) => 13e9 + 4e8 * Math.sin(i / 9)), memoryPercent: at.map((_, i) => wave(i, 54, 2)), load: at.map((_, i) => wave(i, 1.2, 0.3)), diskPercent: at.map((_, i) => Math.round((69 + i * (2 / n)) * 10) / 10), memoryTotalBytes: 24e9 });
+        const limited = tub !== 'notes';
+        return json(200, { range, step, at, cpuPercent: at.map((_, i) => wave(i, tub === 'jellyfin' ? 120 : 35, 15)), memoryBytes: at.map((_, i) => (850 + 60 * Math.sin(i / 8)) * 1024 ** 2), memoryPercent: at.map((_, i) => (limited ? wave(i, 82, 6) : null)), rxPerSecond: at.map((_, i) => Math.round(42_000 + 30_000 * Math.abs(Math.sin(i / 5)))), txPerSecond: at.map((_, i) => Math.round(180_000 + 120_000 * Math.abs(Math.sin(i / 4)))) });
+      }
       if (p === '/v1/stats') {
         if (mode === 'no-stats') return json(200, { machine: { cpus: 0, cpuPercent: null, load: [], memory: null, disk: null, uptimeSeconds: null }, tubs: [] });
         // Two hours of a quiet machine with a busy spell (a jellyfin transcode) forty minutes ago.
@@ -412,11 +568,12 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           { id: 'mesh', label: 'Mesh machines', used: 7, limit: 100, note: 'A safety cap on every account' },
           { id: 'relay-addresses', label: 'tubs.dev addresses', used: 238, limit: 300, local: true, note: 'Across up to 10 instances' },
           { id: 'relay-ports', label: 'tubs.dev ports', used: 2, limit: 2, local: true, note: 'TCP and UDP ports on edge.tubs.dev' },
-          { id: 'apps', label: 'Apps', used: 4, limit: 50, note: 'Tubs using MQTT, TURN or webhooks' },
+          { id: 'apps', label: 'Apps', used: 4, limit: 50, note: 'Tubs using MQTT, TURN, email or webhooks' },
           { id: 'relay-speed', label: 'Relay speed', note: '10 Mbit/s per tubs.dev address' },
           { id: 'mesh-relay', label: 'Mesh relay speed', note: "10 Mbit/s per machine, only when it can't connect directly" },
           { id: 'turn', label: 'TURN', note: '3 relayed sessions per app at once, 500 kbit/s each' },
           { id: 'mqtt', label: 'MQTT', note: 'No traffic limit; 1,000 logins per app' },
+          { id: 'email', label: 'Email', note: '100 recipients a day, up to 10 per message' },
         ] });
       }
       // Agents: one waiting in agent-wait, two signed in unless it is a first run.
@@ -425,14 +582,105 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       }
       if (p === '/v1/agents' && req.method === 'GET') {
         return json(200, mode === 'fresh' ? [] : [
-          { id: 'a1b2c3d4', name: 'claude@braven-agents', prefix: 'tubs_Qm3xA', createdAt: ago(3 * 86_400_000), lastUsedAt: ago(60_000) },
+          { id: 'a1b2c3d4', name: 'claude@braven-agents', prefix: 'tubs_Qm3xA', createdAt: ago(3 * 86_400_000), lastUsedAt: ago(60_000), grant: { groups: ['apps', 'builds'], secrets: false }, ...(mode === 'agent-ask' ? { asked: { groups: ['terminal'], secrets: false, why: 'to read why the worker crashes', at: ago(120_000) } } : {}) },
           { id: 'e5f6a7b8', name: 'codex@macbook', prefix: 'tubs_9fKe2', createdAt: ago(9 * 86_400_000), lastUsedAt: ago(2 * 86_400_000) },
         ]);
       }
+      // The connect code the Connect an agent text carries (made up), and a new one.
+      if (p === '/v1/agents/connect') return json(200, { code: req.method === 'POST' ? 'tubc_N3wC0deN3wC0deN3wC0deN3wC0deN3wC' : 'tubc_xK9pQ2mVb7sLr4TyWn8eHj3uZa6cFd1G', createdAt: ago(86_400_000) });
+      // No design system yet (Settings > Design system starts from nothing).
+      if (p === '/v1/design' && req.method === 'GET') return json(200, { set: false, markdown: "## The owner's design system\n\nNone set." });
+      // Shared keys: one kept and used, one kept and unused, one a tub waits for.
+      if (p === '/v1/keys' && req.method === 'GET') {
+        return json(200, mode === 'fresh' ? { keys: [], wanted: [] } : {
+          keys: [
+            { key: 'OPENAI_API_KEY', about: 'OpenAI, my account', length: 51, setAt: ago(5 * 86_400_000), setBy: 'owner', tubs: ['notes', 'wiki'] },
+            { key: 'RESEND_API_KEY', about: 'Resend, for mail from the apps', length: 36, setAt: ago(26 * 3_600_000), setBy: 'claude@braven-agents', tubs: [] },
+          ],
+          wanted: [{ key: 'STRIPE_SECRET_KEY', about: 'Stripe secret key, from the Stripe dashboard (Developers > API keys)', tubs: ['shop'] }],
+        });
+      }
+      if (/^\/v1\/keys\/[A-Za-z0-9_]+$/.test(p) && (req.method === 'PUT' || req.method === 'DELETE')) {
+        const key = p.split('/').pop()!;
+        if (req.method === 'DELETE') return json(200, { removed: key, keptBy: [] });
+        const b = (await body()) as { value: string; about?: string };
+        return json(200, { key, ...(b.about ? { about: b.about } : {}), length: b.value.length, setAt: new Date().toISOString(), replaced: false, tubs: key === 'STRIPE_SECRET_KEY' ? [{ name: 'shop', applied: true }] : [] });
+      }
+      // House rules: the common ones as they start, plus one of the owner's own once chosen.
+      if (p === '/v1/rules') {
+        const common = [
+          { id: 'online', on: true, text: 'Put an app online as soon as I ask for it to be online. That is my approval: do not ask again.' },
+          { id: 'defaults', on: true, text: 'When something is left open, choose a sensible default, tell me what you chose, and carry on. Stop only for what only I have: money, outside accounts, my own content.' },
+          { id: 'names', on: true, text: 'Choose names and addresses yourself.' },
+          { id: 'test', on: true, text: 'Test it yourself before you tell me it is done.' },
+          { id: 'redo', on: true, text: 'You may delete and rebuild apps you made.' },
+          { id: 'data', on: true, text: 'Ask before deleting anything people have put into an app.' },
+          { id: 'money', on: true, text: 'Never spend money or sign me up for anything.' },
+        ];
+        const r = req.method === 'PUT' ? ((await body()) as { on: string[]; own?: string[] }) : { on: common.filter((c) => c.on && c.id !== 'redo').map((c) => c.id), own: mode === 'fresh' ? [] : ['Use Postgres for databases.'] };
+        return json(200, { rules: [...common.filter((c) => r.on.includes(c.id)).map((c) => c.text), ...(r.own ?? [])], on: r.on, own: r.own ?? [], chosen: mode !== 'fresh' || req.method === 'PUT', common });
+      }
+      // Agent access: scoped, with one agent asking for more in agent-ask.
+      if (p === '/v1/access' && req.method === 'GET') {
+        return json(200, { mode: mode === 'access-full' ? 'full' : 'scoped', chosen: mode !== 'fresh', groups: [
+          { id: 'apps', words: 'Apps: deploy, start, stop, delete and configure tubs' },
+          { id: 'builds', words: 'Builds and previews: build from Git, previews, templates' },
+          { id: 'settings', words: 'Instance settings: domains, sign-in, GitHub, the API key' },
+          { id: 'terminal', words: 'Terminal: run commands inside tubs' },
+          { id: 'agents', words: 'Other agents: approve, change and revoke agents' },
+        ], defaultGrant: { groups: ['apps', 'builds', 'settings', 'terminal'], secrets: true } });
+      }
+      if (p === '/v1/access' && req.method === 'PUT') return json(200, await body());
+      // Reverse proxies: what each would be given, and a check from here.
+      const px = /^\/v1\/proxies\/([^/]+)\/(config|check)$/.exec(p);
+      if (px?.[2] === 'config') return json(200, { domain: px[1], format: 'Nginx Proxy Manager proxy hosts', text: 'notes.home.lan.example -> http 192.168.1.20 port 20001, websockets on, SSL: request a new certificate, force SSL\n  custom location /_shebang/ -> http 192.168.1.20 port 7070' });
+      if (px?.[2] === 'check') return json(200, { domain: px[1], addresses: [{ tub: 'notes', hostname: `notes.${px[1]}`, dns: ['203.0.113.7'], status: 200 }, { tub: 'shop', hostname: `shop.${px[1]}`, problem: `shop.${px[1]} has no DNS record yet: point it (or *.${px[1]}) at the proxy` }] });
       if (p === '/v1/services/consent') {
         const b = await body();
         agreed[mode || 'all'] = b.agreed === true;
         return json(200, { agreed: b.agreed === true });
+      }
+      // Where the mesh lives: shebang's hub, this instance's own head, or another instance's.
+      const ownHead = mode === 'mesh-own';
+      if (p === '/v1/mesh/head' && req.method === 'PUT') {
+        const { kind } = (await body()) as { kind?: string };
+        return json(200, { choice: kind === 'own' ? { kind: 'own', host: 'home.example.net', port: 51820, publicUrl: 'https://tub.example.net' } : { kind: kind ?? 'shebang' }, sync: { running: true, done: 0, total: 5, errors: {} } });
+      }
+      if (p === '/v1/mesh/head') {
+        const choice = ownHead ? { kind: 'own', host: 'home.example.net', port: 51820, publicUrl: 'https://tub.example.net' } : mode === 'mesh-join' ? { kind: 'join', server: 'https://tub.friend.example' } : { kind: 'shebang', via: 'hub' };
+        return json(200, { choice, own: ownHead ? { on: true, ready: true, settings: { endpoint: 'home.example.net:51820', port: 51820, publicUrl: 'https://tub.example.net' }, agent: 'running', machines: 6, available: true } : { on: false, ready: false, machines: 0, available: true }, defaults: { port: 51820, publicUrl: 'https://tub.example.net' } });
+      }
+      if (p === '/v1/mesh/head/codes' && req.method === 'POST') {
+        const code = 'K7QX-9MPA-R2TD';
+        const { network } = (await body()) as { network?: string };
+        return json(201, { id: 'c9', code, network: network ?? 'default', usesLeft: 1, expiresAt: new Date(Date.now() + 3_600_000).toISOString(), commands: { unix: `curl -fsSL https://tub.example.net/j/${code} | sudo sh`, join: `shebang-mesh join ${code} --server https://tub.example.net`, container: `shebang-mesh up --code ${code} --server https://tub.example.net --state /var/lib/shebang-mesh` } });
+      }
+      if (p === '/v1/mesh/head/codes') return json(200, { codes: ownHead ? [
+        { id: 'c1', name: 'laptop', network: 'default', usesLeft: 1, expiresAt: '2026-12-10T18:00:00Z' },
+        { id: 'c2', network: 'tubs', usesLeft: 8, expiresAt: '2026-12-16T12:00:00Z' },
+      ] : [] });
+      if (p.startsWith('/v1/mesh/head/codes/')) return json(200, { deleted: p.split('/').pop() });
+      if (p === '/v1/mesh/head/hub') return json(200, {
+        endpoint: 'home.example.net:51820', ready: true,
+        networks: [
+          { name: 'default', subnet: '100.96.16.0/24', isolated: false, machines: 2 },
+          { name: 'tubs', subnet: '100.96.17.0/24', isolated: false, machines: 4 },
+          { name: 'cameras', subnet: '100.96.18.0/24', isolated: true, machines: 0 },
+        ],
+        rules: [{ id: 'r1', from: 'default', to: 'tubs', ports: ['any'] }, { id: 'r2', from: 'node:laptop', to: 'cameras', ports: ['554/tcp', '80/tcp'] }],
+        nodes: [{ id: 'n1', name: 'laptop', kind: 'device' }, { id: 'n2', name: 'nas', kind: 'device' }],
+      });
+      if (p.startsWith('/v1/mesh/head/')) return json(200, { ok: true });
+      if (p === '/v1/mesh' && (ownHead || mode === 'mesh-join')) {
+        return json(200, { domain: 'mesh.internal', limit: 250, nodes: [
+          { id: 'n3', name: 'notes-tub', hostname: 'notes-tub', addresses: ['100.96.17.1'], online: true, tub: 'notes', dnsName: 'notes-tub.mesh.internal' },
+          { id: 'n4', name: 'jellyfin-tub', hostname: 'jellyfin-tub', addresses: ['100.96.17.2'], online: true, tub: 'jellyfin', dnsName: 'jellyfin-tub.mesh.internal' },
+          ...(ownHead ? [
+            { id: 'n1', name: 'laptop', hostname: 'braven-mbp', addresses: ['100.96.16.1'], online: true, dnsName: 'laptop.mesh.internal' },
+            { id: 'n2', name: 'nas', hostname: 'nas', addresses: ['100.96.16.2'], online: false, dnsName: 'nas.mesh.internal' },
+            { id: 'n5', name: 'photos-friend', hostname: 'photos-friend', addresses: ['100.96.17.3'], online: true, dnsName: 'photos-friend.mesh.internal' },
+          ] : []),
+        ] });
       }
       if (p === '/v1/mesh') {
         if (consent(mode) !== true) return json(409, { error: 'tubs mesh is a Shebang service' });
@@ -446,6 +694,12 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       if (p === '/v1/tunnel' && req.method === 'DELETE') {
         if (u.searchParams.get('domain') === 'tubs.dev') relayNow.set(mode, false);
         return json(200, { ok: true });
+      }
+      // Another domain made the main one: the dashboard moves there.
+      if (p === '/v1/tunnel/main' && req.method === 'PUT') {
+        const { domain } = await body();
+        const t = tunnel(mode, consent(mode) === true);
+        return json(200, { ...t, dashboardAddress: { ...t.dashboardAddress, host: `${t.dashboardAddress.name}.${String(domain)}` } });
       }
       if (p === '/v1/tunnel') {
         const on = relayNow.get(mode);
@@ -491,6 +745,46 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         return json(200, ['notes', 'beadreader', 'flashdeck', 'chiambucket', 'stackchan-lidar'].map((n, i) => ({ fullName: `braven/${n}`, private: i !== 3, defaultBranch: 'main', htmlUrl: `https://github.com/braven/${n}` })));
       }
       if (p === '/v1/snapshots/defaults') return json(200, { maxCount: 10, maxBytes: 2 * 1024 ** 3, everyHours: 24 });
+      if (p === '/v1/alerts' && req.method === 'GET') {
+        const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+        const words: Record<string, [boolean, string]> = { 'deploy.failed': [true, 'A deploy failed'], 'deploy.done': [false, 'A deploy finished'], 'tub.unhealthy': [true, 'A service is down, restarting or unhealthy'], 'tub.recovered': [true, 'A service that was down is back'], 'snapshot.failed': [true, 'A scheduled snapshot failed'], 'source.failed': [true, 'GitHub could not be reached, or its branch is gone'], 'preview.failed': [true, "A pull request's preview would not deploy"], 'disk.full': [true, 'The disk is nearly full'], 'task.failed': [true, 'A scheduled task failed'], 'offsite.failed': [true, 'A snapshot could not be copied off-site'], test: [true, 'A test from Settings'] };
+        return json(200, {
+          settings: { quietMinutes: 60, diskPercent: 90, channels: [
+            { id: 'c1', url: 'https://ntfy.sh/braven-tubs-7f3k', format: 'ntfy', secret: '', name: 'Phone (ntfy)', last: { at: ago(300), ok: true, status: 200 } },
+            { id: 'c2', url: 'https://hooks.example.com/tubs', format: 'json', secret: '', events: ['deploy.failed', 'task.failed'], last: { at: ago(1300), ok: false, status: 502, error: 'answered 502' } },
+          ] },
+          events: Object.fromEntries(Object.entries(words).map(([e, [on, w]]) => [e, { on, words: w }])),
+          recent: [
+            { id: 'a3', event: 'task.failed', level: 'error', title: "notes's task vacuum failed", detail: 'exit code 1: password authentication failed for user "notes"', tub: 'notes', at: ago(60 * 20), sent: ['phone', 'c1', 'c2'] },
+            { id: 'a2', event: 'tub.recovered', level: 'info', title: 'flashdeck: web is running again', tub: 'flashdeck', at: ago(60 * 30), sent: ['phone', 'c1'] },
+            { id: 'a1', event: 'deploy.failed', level: 'error', title: 'notes would not deploy', detail: 'the build failed, so nothing changed', tub: 'notes', at: ago(60 * 5), sent: ['phone', 'c1', 'c2'] },
+          ],
+        });
+      }
+      if (p === '/v1/templates' && req.method === 'GET') {
+        const b = JSON.parse(await readFile(path.join(import.meta.dirname, '..', '..', 'templates', 'coolify.json'), 'utf8')) as { templates: { slug: string; files?: unknown; secrets?: unknown }[] };
+        const ran: Record<string, { at: string; tub: string }> = { 'it-tools': { at: new Date(Date.now() - 2 * 86400_000).toISOString(), tub: 'it-tools' }, miniflux: { at: new Date(Date.now() - 5 * 3600_000).toISOString(), tub: 'reader' } };
+        return json(200, b.templates.map(({ files: _f, secrets: _s, ...t }) => ({ ...t, ...(ran[t.slug] ? { tested: ran[t.slug] } : {}) })));
+      }
+      const tplOne = /^\/v1\/templates\/([a-z0-9-]+)$/.exec(p);
+      if (tplOne && req.method === 'GET') {
+        const b = JSON.parse(await readFile(path.join(import.meta.dirname, '..', '..', 'templates', 'coolify.json'), 'utf8')) as { templates: { slug: string }[] };
+        const t = b.templates.find((x) => x.slug === tplOne[1]);
+        return t ? json(200, t) : json(404, { error: `no template ${tplOne[1]}` });
+      }
+      if (p === '/v1/offsite/copies' && req.method === 'GET') {
+        const mine = snapshots(u.searchParams.get('tub') ?? 'notes').snapshots.slice(1).map((x) => ({ tub: 'notes', id: x.id, key: `tubs/notes/${x.id}.zip.enc`, bytes: x.bytes, at: x.at, encrypted: true }));
+        return json(200, [...mine, { tub: 'notes', id: '20261101T020000000Z-77aa', key: 'tubs/notes/20261101T020000000Z-77aa.zip.enc', bytes: 14_800_000, at: ago(26 * 86_400_000), encrypted: true }]);
+      }
+      if (p === '/v1/devices' && req.method === 'GET') return json(200, mode === 'fresh' ? [] : [
+        { id: 'd1', name: "Braven's iPhone", via: 'shebang', createdAt: ago(9 * 86_400_000), lastUsedAt: ago(20 * 60_000) },
+        { id: 'd2', name: 'Pixel 8', via: 'password', createdAt: ago(40 * 86_400_000), lastUsedAt: ago(12 * 86_400_000) },
+      ]);
+      if (p === '/v1/images' && req.method === 'GET') return json(200, { images: [
+        { id: '3f9a1c2b7d10', bytes: 412_000_000, created: ago(3 * 86_400_000), why: 'an old build of notes' },
+        { id: 'a01e77c45b9f', tags: ['tubs-flashcards-web:latest'], bytes: 288_000_000, created: ago(30 * 86_400_000), why: 'built for a tub that no longer exists' },
+      ], bytes: 700_000_000 });
+      if (p === '/v1/offsite' && req.method === 'GET') return json(200, { on: true, endpoint: 'https://4f1c0a.r2.cloudflarestorage.com', region: 'auto', bucket: 'tubs-backups', prefix: 'tubs', accessKeyId: 'a71b3c09e2f44d5e', secretAccessKey: true, encrypted: true, keep: 30, last: { at: new Date(Date.now() - 42 * 60_000).toISOString(), ok: true, tub: 'notes', id: 'x' } });
       if (p === '/v1/icons') return json(200, { library: 'lucide', names: (await readdir(ICONS)).filter((f) => f.endsWith('.svg')).map((f) => f.slice(0, -4)) });
       const ic = /^\/v1\/icons\/([a-z0-9-]+)\.svg$/.exec(p);
       if (ic) {
@@ -505,21 +799,50 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         return json(200, layouts.get(key) ?? null);
       }
       if (p === '/v1/tubs' && mode === 'healthy') return json(200, [all.jellyfin, all.sonarr]);
-      if (p === '/v1/tubs') return json(200, mode === 'fresh' || mode === 'empty' ? [] : Object.values(all));
+      // One project across instances: the app here, its database and a print relay at the office, a backup at a friend's.
+      const notesProject = {
+        name: 'notes',
+        parts: [
+          { part: 'notes', place: 'tubs', here: true, state: 'running', machine: 'notes-tubs', address: '100.96.0.4', online: true },
+          { part: 'notes-db', place: 'office', here: false, machine: 'notes-db-office', address: '100.96.0.9', online: true, lastHandshakeAt: ago(20_000) },
+          { part: 'notes-print', place: 'office', here: false, machine: 'notes-print-office', address: '100.96.0.10', online: true, lastHandshakeAt: ago(35_000) },
+          { part: 'notes-backup', place: 'cabin', here: false, machine: 'notes-backup-cabin', address: '100.96.0.14', online: false, lastHandshakeAt: ago(3 * 3600_000) },
+        ],
+        clashes: [],
+      };
+      if (p === '/v1/projects') return json(200, mode === 'fresh' || mode === 'empty' ? [] : [notesProject]);
+      if (p === '/v1/projects/notes') return json(200, notesProject);
+      if (p.startsWith('/v1/projects/')) return json(404, { error: `no tub here is part of a project named ${decodeURIComponent(p.slice(13))}` });
+      if (p === '/v1/tubs') return json(200, mode === 'fresh' || mode === 'empty' ? [] : mode === 'busy' ? Object.values(all).map((t) => (t.name === 'notes' ? { ...t, activity: 'deploying' } : t)) : Object.values(all));
       if (p === '/v1/analytics') {
-        if (req.method === 'PUT') analyticsMode.set(mode, String((await body()).mode));
+        if (req.method === 'PUT') {
+          const b = (await body()) as { mode?: string; traffic?: boolean };
+          if (b.mode !== undefined) analyticsMode.set(mode, String(b.mode));
+          if (b.traffic !== undefined) trafficSet.set(mode, b.traffic);
+        }
         const am = anModeOf(mode);
         const list = mode === 'fresh' || mode === 'empty' ? [] : Object.values(all);
         return json(200, {
           mode: am,
           shebang: mode === 'analytics-down' || isPublic(mode) ? { available: false, reason: 'Shebang services are in beta: enter your access code in Settings > Shebang services' } : { available: true },
           tag: '<script defer src="/_shebang/analytics.js"></script>',
+          traffic: anTrafficOf(mode),
           tubs: list.map((t) => {
-            const r = analyticsReport(t as { name: unknown; publics?: { addresses: string[] }[] }, '24h', mode) as { off: boolean; source: string | null; totals?: { visitors: number; pageviews: number }; live?: { visitors: number } };
+            const r = analyticsReport(t as { name: unknown; publics?: { addresses: string[] }[] }, '24h', mode) as { off: boolean; source: string | null; totals?: { visitors: number; pageviews: number }; live?: { visitors: number }; traffic: ReturnType<typeof trafficReport> | null };
             const hostnames = ((t.publics ?? []) as { addresses: string[] }[]).flatMap((x) => x.addresses);
-            return { name: t.name, hostnames, off: r.off, ...(r.source && r.totals ? { visitors24h: r.totals.visitors, pageviews24h: r.totals.pageviews, live: r.live?.visitors ?? 0 } : {}) };
+            const tr = r.traffic && hostnames.length ? { requests24h: r.traffic.totals.requests, trafficVisitors24h: r.traffic.totals.visitors } : {};
+            return { name: t.name, hostnames, off: r.off, ...(r.source && r.totals ? { visitors24h: r.totals.visitors, pageviews24h: r.totals.pageviews, live: r.live?.visitors ?? 0 } : {}), ...tr };
           }),
         });
+      }
+      if (p === '/v1/analytics/traffic') {
+        if (!anTrafficOf(mode) || mode === 'fresh' || mode === 'empty') return json(200, { traffic: anTrafficOf(mode), series: [], tubs: [] });
+        const rows = Object.values(all)
+          .map((t) => ({ t, tr: trafficReport(String(t.name), ((t.publics ?? []) as { addresses: string[] }[]).flatMap((x) => x.addresses), '24h', mode) }))
+          .filter((x) => x.tr.totals.requests > 0)
+          .sort((a, b) => b.tr.totals.requests - a.tr.totals.requests);
+        const series = rows[0]?.tr.series.map((pt, i) => ({ t: pt.t, requests: rows.reduce((n, x) => n + x.tr.series[i]!.requests, 0), errors: rows.reduce((n, x) => n + x.tr.series[i]!.errors, 0) })) ?? [];
+        return json(200, { traffic: true, series, tubs: rows.map((x) => ({ tub: String(x.t.name), requests: x.tr.totals.requests, visitors: x.tr.totals.visitors, bytesOut: x.tr.totals.bytesOut, s5xx: x.tr.totals.s5xx, bots: x.tr.totals.bots })) });
       }
       const t = /^\/v1\/tubs\/([^/]+)(?:\/(.+))?$/.exec(p);
       if (t) {
@@ -564,6 +887,24 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           const b = await body();
           return json(200, { ...tub, ...(Array.isArray(b.tags) ? { tags: b.tags } : {}), ...(b.group !== undefined ? { group: b.group ?? undefined } : {}) });
         }
+        // Environment: notes needs SMTP_HOST, which is empty; DATABASE_URL and SECRET_KEY are set.
+        if (rest === 'env' && req.method === 'PUT') {
+          const b = await body();
+          const values = (b.values ?? {}) as Record<string, string | null>;
+          return json(200, { ...envOf(String(tub.name), false), applied: b.apply === true, changed: Object.keys(values) });
+        }
+        if (rest === 'env') return json(200, envOf(String(tub.name), u.searchParams.get('reveal') === 'true'));
+        if (rest === 'tasks') return json(200, tasksOf(String(tub.name)));
+        const taskRun = /^tasks\/([^/]+)\/run$/.exec(rest);
+        if (taskRun) return json(200, { task: decodeURIComponent(taskRun[1]!), at: new Date().toISOString(), by: 'owner', ok: true, exitCode: 0, ms: 840, output: 'Sent 3 digests.\n' });
+        if (/^tasks\/[^/]+$/.test(rest)) return json(200, { task: rest.slice(6), on: (await body()).on === true });
+        if (rest === 'deploys') return json(200, deploysOf(String(tub.name)));
+        if (rest.startsWith('deploys/')) {
+          const d = deploysOf(String(tub.name)).find((x) => x.id === rest.slice(8)) ?? deploysOf(String(tub.name))[0];
+          return json(200, { ...d, log: deployLog(d?.ok !== false) });
+        }
+        if (rest === 'previews' && req.method === 'PUT') return json(200, { on: (await body()).on === true });
+        if (rest === 'previews') return json(200, previewsOf(String(tub.name)));
         if (rest === 'history') return json(200, history(String(tub.name)));
         if (rest === 'snapshots/limits' && req.method === 'PUT') return json(200, await body());
         if (rest === 'snapshots') return json(200, snapshots(String(tub.name)));
