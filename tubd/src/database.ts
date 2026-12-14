@@ -14,15 +14,22 @@ export function databaseCommand(engine: Engine, restore: boolean): string {
   ].join('\n');
   if (engine === 'mongo') return [
     'set -- --archive --gzip',
-    'if [ -n "$MONGO_INITDB_ROOT_USERNAME" ]; then set -- "$@" --authenticationDatabase admin -u "$MONGO_INITDB_ROOT_USERNAME" -p "$MONGO_INITDB_ROOT_PASSWORD"; fi',
-    restore ? 'exec mongorestore --drop --stopOnError "$@"' : 'exec mongodump "$@"',
+    'if [ -n "$MONGO_INITDB_ROOT_USERNAME" ]; then',
+    '  umask 077',
+    '  config=$(mktemp) || exit 1',
+    `  trap 'rm -f "$config"' EXIT`,
+    // YAML single-quoted scalars escape apostrophes by doubling them.
+    `  printf "password: '%s'\\n" "$(printf '%s' "$MONGO_INITDB_ROOT_PASSWORD" | sed "s/'/''/g")" > "$config" || exit 1`,
+    '  set -- "$@" --authenticationDatabase admin -u "$MONGO_INITDB_ROOT_USERNAME" --config "$config"',
+    'fi',
+    restore ? 'mongorestore --drop --stopOnError "$@"' : 'mongodump "$@"',
   ].join('\n');
   const client = engine === 'mysql' ? 'mysql' : 'mariadb';
   return [
     'export MYSQL_PWD="${MARIADB_ROOT_PASSWORD:-$MYSQL_ROOT_PASSWORD}"',
     'db="${MARIADB_DATABASE:-$MYSQL_DATABASE}"',
     'test -n "$db" || exit 2',
-    restore ? `exec ${client} --binary-mode -uroot -- "$db"` : `exec ${engine === "mysql" ? "mysqldump" : "mariadb-dump"} --single-transaction --quick --routines --events -uroot -- "$db"`,
+    restore ? `exec ${client} --binary-mode -uroot -- "$db"` : `exec ${engine === 'mysql' ? 'mysqldump' : 'mariadb-dump'} --single-transaction --quick --routines --events -uroot -- "$db"`,
   ].join('\n');
 }
 

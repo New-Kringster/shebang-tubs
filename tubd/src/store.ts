@@ -255,6 +255,7 @@ export interface TubInfo {
   gate?: { user: string; since: string };
   /** Down for maintenance: the public addresses show a 503 page. */
   maintenance?: { message?: string; since: string };
+  redirect?: { from: string; to: string };
   /** Ways in that were set up outside tubd (a reverse proxy, a port forward), each with the service it reaches. */
   external?: { url: string; via?: string; service: string }[];
   /** The tub's icon from the public library (GET /v1/icons/<name>.svg). */
@@ -271,7 +272,8 @@ export interface TubInfo {
   shebangApp?: string;
   /** On the owner's tubs mesh: the hostname its sidecar reports (it answers at <hostname>.tubs.internal). */
   mesh?: string;
-  /** The owner kept it off the mesh while the mesh is on for every tub. */
+  /** Requested membership, even when the instance switch is off. */
+  meshWanted?: boolean;
   meshOff?: boolean;
   /** Fair or Capped, with its settings; absent for Off. */
   limits?: TubLimits;
@@ -322,6 +324,12 @@ export type LimitsInfo = TubLimits & {
  */
 async function meshService(dir: string, meta: TubMeta): Promise<string | undefined> {
   return meta.public?.service ?? (meta.project ? (await serviceNames(dir))[0] : undefined);
+}
+
+// Older records cannot distinguish a manual join from an automatic one.
+// Keep active connections, but never infer need from a port or project.
+export function meshRequested(rec: Pick<TubRecord, 'meshWanted' | 'meshOff' | 'mesh'>): boolean {
+  return !rec.meshOff && !!(rec.meshWanted || rec.mesh);
 }
 
 /** Every service compose.yaml in `dir` names. */
@@ -1054,22 +1062,24 @@ export class TubStore {
    * its machine leaves the mesh and the sidecar goes.
    */
   setMesh(name: string, on: boolean, opts: { auto?: boolean } = {}): Promise<TubInfo> {
-    if (on && !opts.auto && !this.meshOn) return Promise.reject(new TubError(409, 'tubs mesh is off for this instance: switch it on in Settings > Mesh, and every tub joins'));
+    if (on && !opts.auto && !this.meshOn) return Promise.reject(new TubError(409, 'tubs mesh is off for this instance: switch it on in Settings > Mesh first'));
     return this.busy(name, on ? 'joining the mesh' : 'leaving the mesh', async () => {
       const state = await this.known(name);
       const rec = state.tubs[name];
       const dir = this.tubDir(name);
       const meta = await readMeta(dir);
-      // The owner's own choice for this tub (not the instance switch): remembered while the mesh is on.
-      let chose = false;
-      if (!opts.auto) {
-        if (on && rec.meshOff) {
-          delete rec.meshOff;
-          chose = true;
-        } else if (!on && this.meshOn && !rec.meshOff) {
-          rec.meshOff = true;
-          chose = true;
-        }
+      // Recheck queued work against the current record. A manual choice can
+      // change after the background sync calculated its work list.
+      if (opts.auto && on !== (this.meshOn && meshRequested(rec) && await this.meshable(name))) return this.info(name, state);
+      const chose = !opts.auto;
+      if (chose && on) {
+        rec.meshWanted = true;
+        delete rec.meshOff;
+      } else if (chose) {
+        delete rec.meshWanted;
+        rec.meshOff = true;
+      } else if (rec.mesh && !rec.meshOff) {
+        rec.meshWanted = true;
       }
       if (on ? this.onWantedMesh(rec) : !rec.mesh) {
         if (chose) await this.state.write(state);
@@ -1218,7 +1228,7 @@ export class TubStore {
     return { choice: (await this.meshHeadView()).choice, sync: this.meshStatus().sync };
   }
 
-  /** Whether the owner switched the mesh on for this instance (every tub joins unless kept off). */
+  /** Whether the owner switched the mesh on for this instance. */
   get meshOn(): boolean {
     return this.cfg.instance?.mesh ?? false;
   }
@@ -1228,12 +1238,7 @@ export class TubStore {
     return { on: this.meshOn, sync: { ...this.meshSync, errors: { ...this.meshSync.errors } } };
   }
 
-  /**
-   * Switches the mesh on or off for the whole instance. On: every tub with a
-   * web service joins (each gets its own machine), and so does every new
-   * one, unless the owner keeps it off. Off: every tub leaves. The tubs
-   * change in the background; meshStatus() reports the progress.
-   */
+  /** The instance switch permits opted-in tubs to join. Off disconnects them without losing their choices. */
   async setInstanceMesh(on: boolean): Promise<{ on: boolean; sync: MeshSync }> {
     if (on) this.meshTarget(); // a head that is on, or shebang's agreed to and connected; else a 409 that says so
     await this.cfg.instance?.set({ mesh: on });
@@ -1260,7 +1265,7 @@ export class TubStore {
         const state = await this.state.read();
         const todo: { name: string; on: boolean }[] = [];
         for (const [name, rec] of Object.entries(state.tubs)) {
-          const should = want && !rec.meshOff && (await this.meshable(name));
+          const should = want && meshRequested(rec) && (await this.meshable(name));
           if (should ? !this.onWantedMesh(rec) : !!rec.mesh) todo.push({ name, on: should });
         }
         const errors: Record<string, string> = {};
@@ -1960,7 +1965,8 @@ export class TubStore {
       const meta = await readMeta(this.tubDir(tub)).catch(() => undefined);
       const main = meta?.public?.service;
       if (!meta || !main) continue;
-      for (const a of addressesOf(rec, main)) {
+      const addresses = addressesOf(rec, main);
+      for (const a of addresses) {
         if (rec.paused?.includes(a.host)) continue; // kept, but offline
         const p = meta.publics.find((x) => x.service === a.service);
         if (!p) continue; // the service stopped being public; deploy refuses that while it has addresses
@@ -1968,7 +1974,8 @@ export class TubStore {
         // A files-only site is a port on the shared sites process, which joins the edge network for it.
         const shared = a.service === main ? this.sites.service(tub) : undefined;
         if (shared) sharedRouted = true;
-        const rules = rec.maintenance ? { maintenance: { tub, ...(rec.maintenance.message ? { message: rec.maintenance.message } : {}) } } : rec.gate ? { gate: { user: rec.gate.user, hash: rec.gate.hash } } : undefined;
+        const redirect = rec.redirect?.from === a.host && addresses.some(x => x.host === rec.redirect!.to && x.service === a.service) ? rec.redirect.to : undefined;
+        const rules = rec.maintenance ? { maintenance: { tub, ...(rec.maintenance.message ? { message: rec.maintenance.message } : {}) } } : redirect ? { redirect } : rec.gate ? { gate: { user: rec.gate.user, hash: rec.gate.hash } } : undefined;
         out.push({ tub, hostname: a.host, port: p.port, ...(hostPort ? { hostPort } : {}), ...(shared ? { service: shared } : a.service === main ? {} : { service: `http://${serviceAlias(tub, a.service, main)}:${p.port}` }), ...(rules ? { rules } : {}) });
       }
     }
@@ -2029,11 +2036,13 @@ export class TubStore {
       ...(rec.paused?.length ? { paused: rec.paused } : {}),
       ...(rec.gate ? { gate: { user: rec.gate.user, since: rec.gate.since } } : {}),
       ...(rec.hook ? { hook: { since: rec.hook.since } } : {}),
+      ...(rec.redirect ? { redirect: rec.redirect } : {}),
       ...(rec.maintenance ? { maintenance: rec.maintenance } : {}),
       ...(rec.external?.length ? { external: rec.external.map((e) => ({ url: e.url, ...(e.via ? { via: e.via } : {}), service: e.service ?? main ?? services[0]?.service ?? name })) } : {}),
       ...(await this.look(name, meta)),
       shebangApp: rec.shebang?.id,
       ...(rec.mesh ? { mesh: rec.mesh.hostname } : {}),
+      meshWanted: meshRequested(rec),
       ...(rec.meshOff ? { meshOff: true } : {}),
       ...(rec.limits ? { limits: rec.limits } : {}),
       ...(rec.disk ? { disk: rec.disk.kind } : {}),
@@ -2234,12 +2243,14 @@ export class TubStore {
         // The owner's choices about the tub outlive its versions: a deploy must not drop a password, maintenance or a CI hook.
         ...(prevRec?.nightlyScan ? { nightlyScan: true } : {}),
         ...(prevRec?.gate ? { gate: prevRec.gate } : {}),
+        ...(prevRec?.redirect ? { redirect: prevRec.redirect } : {}),
         ...(prevRec?.maintenance ? { maintenance: prevRec.maintenance } : {}),
         ...(prevRec?.hook ? { hook: prevRec.hook } : {}),
         ...(prevRec?.external?.length ? { external: prevRec.external } : {}),
         ...(prevRec?.auth ? { auth: prevRec.auth } : {}),
         ...(prevRec?.shebang ? { shebang: prevRec.shebang } : {}),
         ...(prevRec?.mesh ? { mesh: prevRec.mesh } : {}),
+        ...(prevRec?.meshWanted ? { meshWanted: true as const } : {}),
         ...(prevRec?.meshOff ? { meshOff: true as const } : {}),
         ...(prevRec?.limits ? { limits: prevRec.limits } : {}),
         ...(prevRec?.disk ? { disk: prevRec.disk } : {}),
@@ -2397,8 +2408,7 @@ export class TubStore {
           issues.push({ level: 'warning', message: `not pushed to ${draft.source.repo}: ${(err as Error).message}` });
         }
       }
-      // With the mesh on for every tub, a new tub (or one that just gained a web service) joins once this deploy is done.
-      if (this.meshOn && !draft.mesh && !draft.meshOff && (meta.public || meta.project)) setTimeout(() => void this.syncMesh().catch(() => undefined), 0);
+      if (this.meshOn && meshRequested(draft)) setTimeout(() => void this.syncMesh().catch(() => undefined), 0);
 
       return {
         name,
@@ -2807,11 +2817,11 @@ export class TubStore {
     const taken: string[] = [];
     const state = await this.state.read();
     for (const name of Object.keys(state.tubs)) {
-      if (this.activity.has(name) || !Snapshots.hasData(this.tubDir(name))) continue;
+      if (this.activity.has(name)) continue;
       if (this.snapshots.limits(name).maxAgeDays) {
         await this.busy(name, 'pruning snapshots', () => this.snapshots.prune(name, now)).catch((e: Error) => console.error(e.message));
       }
-      if (!(await this.snapshots.due(name, now))) continue;
+      if (!Snapshots.hasData(this.tubDir(name)) || !(await this.snapshots.due(name, now))) continue;
       try {
         const began = Date.now();
         await this.busy(name, 'snapshotting', async () => {
@@ -4187,13 +4197,37 @@ export class TubStore {
     return out;
   }
 
-  /** Applies a change to a tub's rules, routing again when it is on the web; puts the record back if that fails. */
+  /** Only a pair already assigned to this tub and service can redirect. */
+  setRedirect(name: string, domain: string, target: 'apex' | 'www' | 'off') {
+    return this.rules(name, 'changing redirect', (rec) => {
+      if (target === 'off') {
+        delete rec.redirect;
+        return;
+      }
+      const edge = this.requireEdge();
+      const apex = edge.hostname('@', domain);
+      const www = edge.hostname('www', domain);
+      const addresses = addressesOf(rec, '');
+      const root = addresses.find(a => a.host === apex);
+      if (!root || !addresses.some(a => a.host === www && a.service === root.service)) {
+        throw new TubError(409, 'add both @ and www on this domain to the same public service first');
+      }
+      const from = target === 'apex' ? www : apex;
+      const why = edge.rulesRefusal(from);
+      if (why) throw new TubError(409, why);
+      rec.redirect = { from, to: target === 'apex' ? apex : www };
+    });
+  }
+
+  /** Apply new rules to live addresses, rolling back if routing fails. */
   private rules(name: string, verb: string, change: (rec: TubRecord) => void): Promise<TubInfo> {
     return this.busy(name, verb, async () => {
       const state = await this.known(name);
       const rec = state.tubs[name];
-      const { gate, maintenance } = rec;
+      const { gate, maintenance, redirect } = rec;
       const restore = () => {
+        if (redirect) rec.redirect = redirect;
+        else delete rec.redirect;
         if (gate) rec.gate = gate;
         else delete rec.gate;
         if (maintenance) rec.maintenance = maintenance;

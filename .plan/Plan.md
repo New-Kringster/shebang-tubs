@@ -618,3 +618,36 @@ External delivery and testtub NOT VERIFIED.
 Image scanning, tubd 0.58.0 and CLI 0.47.0. VERIFIED locally with
 scan-docker.ts on a disposable Alpine container. Per-tub nightly scans
 are opt-in, after 02:00 UTC. A scheduled overnight run is NOT VERIFIED.
+
+Redirects, tubd 0.59.0 and CLI 0.48.0. VERIFIED with real Docker and
+Caddy using simulated Cloudflare. Both 308 directions kept /a?b=2. Unit
+checks keep existing apex TXT records and reject conflicting A records.
+Live DNS is NOT VERIFIED. See docs/backend-integration.md for the UI.
+
+Follow-up checks on the complete backend stack. 397 tubd tests and 53
+CLI tests pass. Both TypeScript projects pass. The real database fixture
+also checks authenticated MongoDB with an apostrophe in its password.
+After restoring the btrfs snapshot, a 72 MiB write to the 64 MiB disk
+failed with quota exceeded. The CLI rejects an existing export destination.
+The scheduler test advances a clock across two days and checks that even
+a failed attempt counts for that day.
+
+### Mesh opt-in, equal owners and central worker management (2026-12-14)
+
+Braven chose equal owners and one controller with workers. New tubs stay
+off the mesh unless explicitly selected. Legacy membership had no record
+of why a tub joined, so an upgrade keeps active memberships.
+
+Verified locally with auth, mobile, API and CLI tests. Legacy numeric
+session expiries migrate. Another owner can administer the team. Removing
+one revokes their sessions and phone access and preserves other owners.
+The last owner cannot be removed. The authentication Docker suite passed.
+
+The controller test runs two HTTP handlers on separate state directories
+with the worker mesh address mapped to loopback. Verified pairing, Docker
+deployment to the worker, inventory, no mesh sidecar even with the instance
+switch enabled, stop, start and detachment without deleting workloads.
+Unit tests cover pairing expiry, incorrect credentials, restarts, remote
+revocation and one offline worker alongside an online one. Live cross-host
+reachability and the dashboard are not verified. No live accounts or
+testtub state changed. See docs/backend-integration.md.

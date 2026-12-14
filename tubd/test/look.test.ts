@@ -276,3 +276,12 @@ describe('tags, groups and the mesh switch on a store', () => {
     assert.deepEqual(store.meshStatus(), { on: false, sync: { running: false, done: 0, total: 0, errors: {} } });
   });
 });
+
+it('does not infer mesh membership from a deployment', async () => {
+  const { meshRequested } = await import('../src/store.ts');
+  const mesh = { hostname: 'notes', loginServer: 'https://mesh' };
+  assert.equal(meshRequested({}), false);
+  assert.equal(meshRequested({ meshWanted: true }), true);
+  assert.equal(meshRequested({ mesh }), true);
+  assert.equal(meshRequested({ mesh, meshOff: true }), false);
+});

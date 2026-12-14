@@ -227,6 +227,13 @@ export const tubActions: Action[] = [
     run: (i, _c, d) => d.store.usage(i.name, i.range),
   }),
   action({
+    id: 'tub.redirect.set', method: 'PUT', path: '/v1/tubs/:name/redirect', group: 'apps',
+    title: 'Change the redirect for {name}', done: 'Changed the redirect for {name}',
+    doc: 'One 308 redirect per tub. First add @ and www as addresses of the same service with an explicit connected Cloudflare domain. The target keeps the original path and query.',
+    input: { name, domain: s.str('connected domain'), target: s.str('destination or off', { enum: ['apex', 'www', 'off'] as const }) },
+    run: (i, _c, d) => d.store.setRedirect(i.name, i.domain, i.target),
+  }),
+  action({
     id: 'tub.domain.set', method: 'PUT', path: '/v1/tubs/:name/domain', group: 'apps',
     title: 'Make {name} public', done: 'Made {name} public',
     doc: 'Gives the tub its public address https://<label>.<domain> (domain: one of the connected ones; default the main one).',
@@ -242,7 +249,7 @@ export const tubActions: Action[] = [
   action({
     id: 'tub.address.add', method: 'POST', path: '/v1/tubs/:name/addresses', group: 'apps',
     title: 'Add an address to {name}', done: 'Gave {name} another address',
-    doc: 'One more address, https://<label>.<domain>, for a public service.',
+    doc: 'One more address for a public service. With an explicit Cloudflare zone, @ selects its apex and www selects its www host.',
     input: { name, label: s.str('the first part of the address'), service: s.opt(s.str('which public service; default the first')), domain: s.opt(s.str('a connected domain')) },
     run: (i, _c, d) => {
       const label = i.label.trim().toLowerCase();
@@ -624,7 +631,7 @@ export const tubActions: Action[] = [
   }),
   action({
     id: 'tub.limits.get', method: 'GET', path: '/v1/tubs/:name/limits', group: 'read',
-    title: 'Show {name}\'s limits', doc: '{mode: off|fair|capped, priority?, cpus?, memory?, memoryHigh?, memoryLow?, pids?, supported, reason?, inSlice, machine, usage?}.',
+    title: 'Show {name}\'s limits', doc: '{mode: off|fair|capped|container, priority?, cpus?, memory?, memoryHigh?, memoryLow?, pids?, supported, reason?, inSlice, machine, usage?}.',
     input: { name },
     run: (i, _c, d) => d.store.limitsInfo(i.name),
   }),

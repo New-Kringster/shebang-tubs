@@ -374,6 +374,12 @@ describe('with a saved key', () => {
       [['password', 'notes', 'off'], 'DELETE', '/v1/tubs/notes/gate', {}],
       [['maintenance', 'notes', 'on', '--message', 'Back at 5'], 'POST', '/v1/tubs/notes/maintenance', {}, { message: 'Back at 5' }],
       [['maintenance', 'notes', 'off'], 'DELETE', '/v1/tubs/notes/maintenance', {}],
+      [["mesh", "notes", "on"], "PUT", "/v1/tubs/notes/mesh", {}, { on: true }],
+      [["owners"], "GET", "/v1/owners", {}, undefined],
+      [["fleet"], "GET", "/v1/fleet", {}, undefined],
+      [["fleet", "worker-1", "notes", "start"], "POST", "/v1/fleet/workers/worker-1/tubs/notes", {}, { operation: "start" }],
+      [["address", "notes", "@", "example.com"], "POST", "/v1/tubs/notes/addresses", {}, { label: "@", domain: "example.com" }],
+      [["redirect", "notes", "example.com", "www"], "PUT", "/v1/tubs/notes/redirect", {}, { domain: "example.com", target: "www" }],
       [["scan", "notes", "nightly"], "PUT", "/v1/tubs/notes/scan", {}, { nightly: true }],
       [["terminal-limits", "4", "15"], "PUT", "/v1/terminal/limits", {}, { concurrent: 4, idleMinutes: 15 }],
       [["retention", "notes", "14"], "PUT", "/v1/tubs/notes/snapshots/limits", {}, { maxAgeDays: 14 }],
@@ -435,6 +441,28 @@ describe('with a saved key', () => {
     assert.equal((await run(['limits', 'notes', 'capped'], { config: cfg.dir })).code, 2, 'capped with no cap');
     assert.equal((await run(['limits', 'notes', 'unlimited'], { config: cfg.dir })).code, 2);
     assert.equal((await run(['start', 'notes', '--wait', '--timeout', 'soon'], { config: cfg.dir })).code, 2);
+  });
+
+  test('database backups are private, never overwritten and require confirmation on restore', async () => {
+    const file = path.join(cfg.dir, 'backup.dump');
+    const db = ['database', 'notes', 'db', 'postgres'];
+    const options = { config: cfg.dir };
+    const exported = await run([...db, 'export', file], options);
+    assert.equal(exported.code, 0, exported.stderr);
+    assert.equal(statSync(file).mode & 0o777, 0o600);
+    const dump = Buffer.from([0, 255, 42]);
+    writeFileSync(file, dump);
+    assert.notEqual((await run([...db, 'export', file], options)).code, 0);
+    assert.deepEqual(readFileSync(file), dump);
+    const before = tubd.seen.length;
+    assert.equal((await run([...db, 'restore', file], options)).code, 2);
+    assert.equal(tubd.seen.length, before);
+    const restored = await run([...db, 'restore', file, '--confirm', 'notes'], options);
+    assert.equal(restored.code, 0, restored.stderr);
+    const request = tubd.seen.at(-1);
+    assert.equal(request.path, '/v1/tubs/notes/database/db/postgres');
+    assert.deepEqual(request.body, dump);
+    assert.equal(request.query.get('confirm'), 'notes');
   });
 
   test('delete without a matching --confirm sends nothing', async () => {

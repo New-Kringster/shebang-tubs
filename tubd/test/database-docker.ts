@@ -11,7 +11,7 @@ const cases = [
   ['postgres', 'postgres:17-bookworm', ['POSTGRES_PASSWORD=testing'], ['psql', '-U', 'postgres', '-c']],
   ['mysql', 'mysql:8.4', ['MYSQL_ROOT_PASSWORD=testing', 'MYSQL_DATABASE=sample'], ['mysql', '-uroot', '-ptesting', 'sample', '-e']],
   ['mariadb', 'mariadb:11', ['MARIADB_ROOT_PASSWORD=testing', 'MARIADB_DATABASE=sample'], ['mariadb', '-uroot', '-ptesting', 'sample', '-e']],
-  ['mongo', 'mongo:7', [], ['mongosh', '--quiet', '--eval']],
+  ['mongo', 'mongo:7', ['MONGO_INITDB_ROOT_USERNAME=sample', "MONGO_INITDB_ROOT_PASSWORD=test'ing"], ['mongosh', '--quiet', '-u', 'sample', '-p', "test'ing", '--authenticationDatabase', 'admin', '--eval']],
 ] as const;
 for (const [engine, image, env, cmd] of cases) {
   const dir = await mkdtemp(path.join(tmpdir(), 'dbtest-'));
@@ -24,7 +24,7 @@ for (const [engine, image, env, cmd] of cases) {
       try {
         await query(mongo ? 'db.version()' : 'select 1');
         // MySQL images start a temporary bootstrap daemon before exec.
-        if (mongo || /^(postgres|mysqld|mariadbd)/.test(await run('docker', ['exec', id, 'cat', '/proc/1/comm']))) break;
+        if (/^(postgres|mysqld|mariadbd|mongod)/.test(await run('docker', ['exec', id, 'cat', '/proc/1/comm']))) break;
       } catch { /* still initializing */ }
       await wait(1000);
     }
