@@ -176,7 +176,7 @@ body.onboarding .workspace .nav {
 .instance-mark.mark > i { width: 55%; height: 55%; }
 .instance-mark.mark > img { position: absolute; inset: 0; object-fit: cover; }
 .instance-mark.sailor { background: linear-gradient(145deg,#494b4e,#303133); }
-.instance-mark.sailor > img { object-fit: contain; padding: 10%; }
+.instance-mark.sailor > img { object-fit: contain; padding: 14%; }
 .instance-edit {
   width: 100%; height: 100%; border-radius: inherit; border: none; background: transparent;
   padding: 0; cursor: pointer; position: relative; display: grid; transition: transform 150ms var(--ease);
