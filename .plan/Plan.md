@@ -631,3 +631,23 @@ After restoring the btrfs snapshot, a 72 MiB write to the 64 MiB disk
 failed with quota exceeded. The CLI rejects an existing export destination.
 The scheduler test advances a clock across two days and checks that even
 a failed attempt counts for that day.
+
+### Mesh opt-in, equal owners and central worker management (2026-12-14)
+
+Braven chose equal owners and one controller with workers. New tubs stay
+off the mesh unless explicitly selected. Legacy membership had no record
+of why a tub joined, so an upgrade keeps active memberships.
+
+Verified locally with auth, mobile, API and CLI tests. Legacy numeric
+session expiries migrate. Another owner can administer the team. Removing
+one revokes their sessions and phone access and preserves other owners.
+The last owner cannot be removed. The authentication Docker suite passed.
+
+The controller test runs two HTTP handlers on separate state directories
+with the worker mesh address mapped to loopback. Verified pairing, Docker
+deployment to the worker, inventory, no mesh sidecar even with the instance
+switch enabled, stop, start and detachment without deleting workloads.
+Unit tests cover pairing expiry, incorrect credentials, restarts, remote
+revocation and one offline worker alongside an online one. Live cross-host
+reachability and the dashboard are not verified. No live accounts or
+testtub state changed. See docs/backend-integration.md.

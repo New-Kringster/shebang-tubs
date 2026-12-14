@@ -96,6 +96,7 @@ export interface Instance {
 }
 
 export interface HandlerDeps {
+  fleet?: import('./fleet.ts').Fleet;
   store: Store;
   auth: Auth;
   web: WebAssets;
@@ -190,6 +191,10 @@ export function createUpgradeHandler(deps: Pick<HandlerDeps, 'store' | 'auth' | 
       released = true;
     };
     socket.once('close', release);
+    if (caller.kind === 'owner') {
+      const unwatch = auth.watchSession(caller.session, () => socket.destroy());
+      socket.once('close', unwatch);
+    }
     let exec: ExecSession;
     try {
       exec = await store.openTerminal(name, service, { cols: Number(url.searchParams.get('cols')), rows: Number(url.searchParams.get('rows')) });
@@ -217,7 +222,7 @@ export function createHandler(deps: HandlerDeps) {
       // A receipt for every change someone was allowed to attempt, and for every one refused.
       if (ctx.receipt && activity && ctx.actor) {
         const ok = res.statusCode < 400;
-        await activity.add({ actor: ctx.actor, ...(ctx.agent ? { agent: ctx.agent } : {}), ...ctx.receipt, ok, ...(ok ? {} : { error: ctx.error ?? `HTTP ${res.statusCode}` }), ms: Date.now() - began });
+        await activity.add({ actor: ctx.actor, ...(ctx.owner ? { owner: ctx.owner } : {}), ...(ctx.agent ? { agent: ctx.agent } : {}), ...ctx.receipt, ok, ...(ok ? {} : { error: ctx.error ?? `HTTP ${res.statusCode}` }), ms: Date.now() - began });
       }
     }
   };
@@ -358,6 +363,23 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
       if (!ref.startsWith('refs/heads/') || !repo) return send(res, 202, { ignored: ref });
       return send(res, 202, { checking: await store.githubPushed(repo, ref.slice('refs/heads/'.length)) });
     }
+    const control = /^\/v1\/node-control\/([a-z]+)$/.exec(p);
+    if (control && method === 'POST' && deps.fleet) {
+      const key = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.authorization ?? '')?.[1];
+      if (!key) return send(res, 401, { error: 'controller credential required' });
+      const controller = header(req, 'x-tubs-controller') ?? '';
+      if (!/^[a-zA-Z0-9-]{1,64}$/.test(controller)) return send(res, 401, { error: 'invalid controller' });
+      const op = control[1]!;
+      const name = header(req, 'x-tubs-tub') ?? '';
+      const result = await deps.fleet.execute(store, { name: settings?.name ?? dash.name, version: deps.instance.version },
+        key, controller, header(req, 'x-tubs-worker') ?? '', op, name, req);
+      if (op !== 'inventory') {
+        ctx.actor = 'agent';
+        ctx.agent = 'controller ' + controller;
+        ctx.receipt = { summary: 'Controller: ' + op, ...(name ? { tub: name } : {}) };
+      }
+      return send(res, 200, result);
+    }
     const caller = identify(req, auth, agents);
     if (caller === 'bad-key') return send(res, 401, { error: 'unauthorized' });
     // MCP: keys only (an agent's tool), JSON-RPC in, JSON out.
@@ -371,6 +393,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
     const client = await clientAddress(req, trustedProxy);
     const viaProxy = client !== (req.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
     if (caller) ctx.actor = caller.kind === 'key' ? 'agent' : 'owner';
+    if (caller?.kind === 'owner') ctx.owner = auth.profile(caller.session).username;
     if (caller?.kind === 'key' && caller.agent) ctx.agent = caller.agent.name;
 
     // --- sign-in plumbing: before there is a caller ------------------------------
@@ -386,7 +409,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
       const session = await auth.setup(str(b.username), str(b.password));
       ctx.actor = 'owner';
       setCookie(req, res, session, SESSION_DAYS * 86_400);
-      return send(res, 200, { username: auth.username });
+      return send(res, 200, { username: auth.profile(session).username });
     }
       const embedded = p === '/v1/owner/shebang/embed';
       if ((p === '/v1/owner/shebang/start' || embedded) && method === 'GET') {
@@ -414,7 +437,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
         if (mode === 'link' && caller?.kind !== 'owner') return fail(403, 'sign in first');
         try {
           const theme = embedded ? Object.fromEntries([...url.searchParams].filter(([k]) => (EMBED_TOKENS as readonly string[]).includes(k))) : undefined;
-          const { url: to, browser } = await shebang.start(origin, mode, theme);
+          const { url: to, browser } = await shebang.start(origin, mode, theme, mode === 'link' && caller?.kind === 'owner' ? caller.session : undefined);
           res.setHeader('set-cookie', shebangCookie(req, browser, 600));
           res.writeHead(302, { location: to, 'cache-control': 'no-store' });
           return void res.end();
@@ -435,7 +458,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
           mode = done.mode;
           const started = Date.now();
           if (mode === 'link') {
-            await auth.linkShebang(done.who);
+            if (caller?.kind !== 'owner' || (done.ownerSession && done.ownerSession !== caller.session)) throw new TubError(403, 'sign in again before linking');
+            await auth.linkShebang(done.who, caller.session);
             await activity?.add({ actor: 'owner', summary: `Linked shebang account ${done.who.email ?? done.who.sub}`, ok: true, ms: Date.now() - started });
             return backTo(res, '/#/settings');
           }
@@ -488,13 +512,13 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
         await devices?.revokeAll();
         await activity?.add({ actor: 'owner', summary: `Recovered the owner account with a console code: now the local account ${auth.username}`, ok: true, ms: 0 });
         setCookie(req, res, session, SESSION_DAYS * 86_400);
-        return send(res, 200, { username: auth.username });
+        return send(res, 200, { username: auth.profile(session).username });
       }
       if (p === '/v1/session' && method === 'POST') {
         const b = await readJson(req);
         const session = await auth.login(client, str(b.username), str(b.password));
         setCookie(req, res, session, SESSION_DAYS * 86_400);
-        return send(res, 200, { username: auth.username });
+        return send(res, 200, { username: auth.profile(session).username });
       }
       const dl = /^\/v1\/downloads\/([A-Za-z0-9_-]+)$/.exec(p);
       if (dl && method === 'GET') {
@@ -654,7 +678,7 @@ export async function requestInfo(req: IncomingMessage, trustedProxy: HandlerDep
   };
 }
 
-type Ctx = { actor?: 'owner' | 'agent'; agent?: string; error?: string; receipt?: { summary: string; tub?: string } };
+type Ctx = { owner?: string; actor?: 'owner' | 'agent'; agent?: string; error?: string; receipt?: { summary: string; tub?: string } };
 
 /** What the dashboard's public address shows while the owner keeps the dashboard private. */
 const PRIVATE_PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Private</title>

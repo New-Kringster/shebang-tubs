@@ -1399,6 +1399,40 @@ const COMMANDS = {
     summary: "Put a snapshot's data back (--code: and the code it ran).",
     run: simple(needing(2, 'restore <tub> <id> [--code]', (a, f) => ['POST', `${tub(a[0])}/snapshots/${encodeURIComponent(a[1])}/restore`, { code: f.code === true }])),
   },
+  fleet: {
+    usage: 'fleet [pair | add <url> --password-env VAR | leave | remove <id> --confirm <id> | <id> <tub> <operation> [file]]',
+    summary: 'Manage workers from the controller. Operations include get, stats, logs, start, stop, pause, resume, deploy, redeploy, snapshot, scan, mesh, mesh-on and mesh-off.',
+    async run(args, flags) {
+      const s = session(flags);
+      const [id, name, op, file] = args;
+      const p = '/v1/fleet';
+      if (!id) return show(await call(s, 'GET', p));
+      if (id === 'pair') return show(await call(s, 'POST', p + '/pair'));
+      if (id === 'leave') return show(await call(s, 'DELETE', p + '/controller'));
+      if (id === 'add' && name && passwordFlag(flags)) return show(await call(s, 'POST', p + '/workers', { json: { url: name, code: passwordFlag(flags) } }));
+      if (id === 'remove' && name && flags.confirm === name) return show(await call(s, 'DELETE', p + '/workers/' + encodeURIComponent(name) + query({ confirm: name, forget: op === 'forget' ? '1' : undefined })));
+      if (!op || !name || ['add', 'remove'].includes(id)) throw usageError('See tubs help fleet for pairing, removal and worker operations');
+      const url = p + '/workers/' + encodeURIComponent(id) + '/tubs/' + encodeURIComponent(name);
+      if (op === 'deploy') {
+        if (!file) throw usageError('fleet <id> <tub> deploy <zip or compose file>');
+        return show(await call(s, 'PUT', url, { body: await openAsBlob(file) }));
+      }
+      return show(await call(s, 'POST', url, { json: { operation: op } }));
+    },
+  },
+  owners: { usage: 'owners [add <name> --password-env VAR | remove <name> --confirm <name>]', summary: 'List or manage equal owners with full access.', run: simple((a, f) => {
+    if (!a.length) return ['GET', '/v1/owners'];
+    const username = a[1];
+    if (a[0] === 'add' && username && passwordFlag(f)) return ['POST', '/v1/owners', { username, password: passwordFlag(f) }];
+    if (a[0] === 'remove' && username && f.confirm === username) return ['DELETE', '/v1/owners/' + encodeURIComponent(username) + query({ confirm: username })];
+    throw usageError('owners add <name> --password-env VAR | owners remove <name> --confirm <name>');
+  }) },
+  mesh: { usage: 'mesh <tub> [on|off]', summary: 'Show, request or disable a mesh sidecar for one tub.', run: simple(needing(1, 'mesh <tub> [on|off]', (a) => {
+    const p = tub(a[0]) + '/mesh';
+    if (!a[1]) return ['GET', p];
+    if (!['on', 'off'].includes(a[1])) throw usageError('Expected on or off');
+    return ['PUT', p, { on: a[1] === 'on' }];
+  })) },
   address: { usage: 'address <tub> <label> <domain>', summary: 'Add a second address. Use @ for the domain itself.', run: simple(needing(3, 'address <tub> <label> <domain>', (a) => ['POST', tub(a[0]) + '/addresses', { label: a[1], domain: a[2] }])) },
   redirect: { usage: 'redirect <tub> <domain> <apex|www|off>', summary: 'Choose the destination for a pair of @ and www addresses.', run: simple(needing(3, 'redirect <tub> <domain> <apex|www|off>', (a) => ['PUT', tub(a[0]) + '/redirect', { domain: a[1], target: a[2] }])) },
   domain: {

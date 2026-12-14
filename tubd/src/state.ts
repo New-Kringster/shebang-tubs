@@ -107,7 +107,9 @@ export interface TubRecord {
   subnets?: Record<string, string>;
   /** Fair or Capped (absent: Off). */
   limits?: import('./limits.ts').Limits;
-  /** Kept off the mesh by the owner while the mesh is on for every tub. */
+  /** Explicit membership survives a temporary instance-wide shutdown. */
+  meshWanted?: true;
+  /** Explicit opt-out, including records from before opt-in. */
   meshOff?: true;
   /** The commit in the tub's history (.tubd/history) that its folder holds. */
   version?: string;

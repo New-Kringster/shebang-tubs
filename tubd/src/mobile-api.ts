@@ -34,7 +34,7 @@ export const MOBILE_PREFIX = '/mobile/v1/';
 const MAX_BODY = 16 * 1024;
 
 export interface MobileDeps {
-  auth: Pick<Auth, 'needsSetup' | 'methods' | 'shebangSub' | 'verifyOwner' | 'checkShebangOwner'>;
+  auth: Pick<Auth, 'needsSetup' | 'hasOwner' | 'methods' | 'shebangSub' | 'verifyOwner' | 'checkShebangOwner'>;
   devices: Pick<Devices, 'enroll' | 'revoke' | 'checkRequest' | 'checkApproval'>;
   /** sherlock ID tokens for the tubs app; without it phones sign in with the password only. */
   tokens?: Pick<SherlockTokens, 'issuer' | 'clientId' | 'check'>;
@@ -85,22 +85,23 @@ export async function mobileRoute(req: IncomingMessage, res: ServerResponse, url
     const access = str(keys.access);
     const approve = str(keys.approve);
     const proof = isObj(b.proof) ? b.proof : {};
+    let ownerId: string;
     let via: Device['via'];
     if (auth.needsSetup) throw new TubError(409, 'this instance has no owner yet: create one in the dashboard first');
     if (isObj(proof.shebang)) {
       if (!tokens?.clientId) throw new TubError(501, 'signing in with shebang from the app is not set up on this instance');
       const who = await tokens.check(str(proof.shebang.idToken), keysNonce(access, approve));
-      await auth.checkShebangOwner(opts.client, who);
+      ownerId = await auth.checkShebangOwner(opts.client, who);
       via = 'shebang';
     } else if (isObj(proof.password)) {
       // Like the dashboard's own sign-in: a private dashboard takes passwords only on the owner's network.
       if (opts.privateHere) throw new TubError(403, 'the dashboard is private: add this phone from your own network, or sign in with shebang');
-      await auth.verifyOwner(opts.client, str(proof.password.username), str(proof.password.password));
+      ownerId = await auth.verifyOwner(opts.client, str(proof.password.username), str(proof.password.password));
       via = 'password';
     } else {
       throw new TubError(400, 'proof is {password: {username, password}} or {shebang: {idToken}}');
     }
-    const device = await devices.enroll(str(b.name), access, approve, via);
+    const device = await devices.enroll(str(b.name), access, approve, via, ownerId);
     await activity?.add({ actor: 'owner', summary: `Signed in phone ${device.name} (${via === 'shebang' ? 'with shebang' : 'with the password'})`, ok: true, ms: 0 });
     return send(res, 201, { device, instance: about() });
   }
@@ -116,6 +117,7 @@ export async function mobileRoute(req: IncomingMessage, res: ServerResponse, url
     body,
   });
 
+  if (!auth.hasOwner(device.ownerId ?? 'legacy')) throw new TubError(401, 'owner removed');
   if (p === '/mobile/v1/overview' && method === 'GET') {
     const tubs = (await store.list()).filter((t) => !t.tags?.includes('hidden')).map(glance);
     return send(res, 200, { instance: about(), tubs, pending: requests(agents, deps.access).length });

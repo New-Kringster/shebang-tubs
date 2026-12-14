@@ -931,13 +931,13 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 
 ### `PUT /v1/instance`
 
-`instance.set`: One of: {name} names the instance (its dashboard address); {dashboardPublic} opens or closes the dashboard to the internet; {mobileConnect} switches Mobile connect; {disks} gives new tubs a disk of their own; {mesh} switches the tubs mesh for every tub.
+`instance.set`: One of: {name} names the instance (its dashboard address); {dashboardPublic} opens or closes the dashboard to the internet; {mobileConnect} switches Mobile connect; {disks} gives new tubs a disk of their own; {mesh} permits opted-in tubs to join the mesh.
 
 - `name` (string, body, optional): the instance's name
 - `dashboardPublic` (boolean, body, optional): open the dashboard to the internet
 - `mobileConnect` (boolean, body, optional): Mobile connect
 - `disks` (boolean, body, optional): a disk of its own for each new tub
-- `mesh` (boolean, body, optional): the tubs mesh for every tub
+- `mesh` (boolean, body, optional): enable mesh for opted-in tubs
 
 ### `POST /v1/onboarding`
 
@@ -1389,6 +1389,24 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 - `id` (string, path): the phone
 
+### `GET /v1/owners`
+
+`owners.list`: Owner user names and creation dates. Each owner has full control.
+
+### `POST /v1/owners`
+
+`owners.add` (sensitive): Create another equal owner. Supply the initial password privately.
+
+- `username` (string, body): unique user name
+- `password` (string, body): initial password, at least ten characters
+
+### `DELETE /v1/owners/:username`
+
+`owners.remove` (destructive): Revokes this owner’s dashboard and phone access. At least one owner must remain.
+
+- `username` (string, path): owner
+- `confirm` (string, query): repeat the name
+
 ### `POST /v1/owner/password`
 
 `owner.password`: Changes the owner's password (current is not needed when there is none yet) and signs out every other session.
@@ -1422,3 +1440,45 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 `services.access-code`: Lets the connected shebang account into the Shebang services beta.
 
 - `code` (string, body): the access code
+
+### `GET /v1/fleet`
+
+`fleet.list`: Live inventory of registered workers. An unreachable worker has online false and a separate error. Local tubs stay at GET /v1/tubs.
+
+### `POST /v1/fleet/pair`
+
+`fleet.pair` (sensitive): Run on a standalone worker. Code permits one controller to deploy and manage workloads. Expires in ten minutes.
+
+### `DELETE /v1/fleet/controller`
+
+`fleet.leave` (destructive): Run locally on a worker. Cancels pairing or revokes the controller immediately. Keeps running tubs.
+
+### `POST /v1/fleet/workers`
+
+`fleet.add` (sensitive): Run on the controller. Use a reachable mesh IP and port or an HTTPS origin and a one-use worker pairing code.
+
+- `url` (string, body): worker origin
+- `code` (string, body): pairing code
+
+### `DELETE /v1/fleet/workers/:id`
+
+`fleet.remove` (destructive): Revoke and forget this worker. With forget=true only discard the registration locally. Revoke separately on an offline worker.
+
+- `id` (string, path): worker instance ID
+- `confirm` (string, query): repeat the worker id
+- `forget` (boolean, query, optional): only forget locally
+
+### `POST /v1/fleet/workers/:id/tubs/:name`
+
+`fleet.run`: Run one supported operation on a named worker. Returns {result}. Logs include the last 200 lines.
+
+- `id` (string, path): worker instance ID
+- `name` (string, path): tub on the worker
+- `operation` (get | stats | logs | start | stop | pause | resume | redeploy | snapshot | scan | mesh | mesh-on | mesh-off, body): worker operation
+
+### `PUT /v1/fleet/workers/:id/tubs/:name`
+
+`fleet.deploy` (raw body): Send a tub zip or Compose file as the body. The selected worker deploys it locally. No app mesh sidecar is requested.
+
+- `id` (string, path): worker instance ID
+- `name` (string, path): tub on the worker
