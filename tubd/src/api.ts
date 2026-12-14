@@ -96,6 +96,7 @@ export interface Instance {
 }
 
 export interface HandlerDeps {
+  fleet?: import('./fleet.ts').Fleet;
   store: Store;
   auth: Auth;
   web: WebAssets;
@@ -361,6 +362,23 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
       const ref = payload.ref ?? '';
       if (!ref.startsWith('refs/heads/') || !repo) return send(res, 202, { ignored: ref });
       return send(res, 202, { checking: await store.githubPushed(repo, ref.slice('refs/heads/'.length)) });
+    }
+    const control = /^\/v1\/node-control\/([a-z]+)$/.exec(p);
+    if (control && method === 'POST' && deps.fleet) {
+      const key = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.authorization ?? '')?.[1];
+      if (!key) return send(res, 401, { error: 'controller credential required' });
+      const controller = header(req, 'x-tubs-controller') ?? '';
+      if (!/^[a-zA-Z0-9-]{1,64}$/.test(controller)) return send(res, 401, { error: 'invalid controller' });
+      const op = control[1]!;
+      const name = header(req, 'x-tubs-tub') ?? '';
+      const result = await deps.fleet.execute(store, { name: settings?.name ?? dash.name, version: deps.instance.version },
+        key, controller, header(req, 'x-tubs-worker') ?? '', op, name, req);
+      if (op !== 'inventory') {
+        ctx.actor = 'agent';
+        ctx.agent = 'controller ' + controller;
+        ctx.receipt = { summary: 'Controller: ' + op, ...(name ? { tub: name } : {}) };
+      }
+      return send(res, 200, result);
     }
     const caller = identify(req, auth, agents);
     if (caller === 'bad-key') return send(res, 401, { error: 'unauthorized' });
