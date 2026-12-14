@@ -299,6 +299,12 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 - `name` (string, path): the tub
 
+### `GET /v1/tubs/:name/scan`
+
+`tub.scan.get`: Last successful report, last attempt and error, running and nightly flags.
+
+- `name` (string, path): the tub
+
 ### `GET /v1/tubs/:name/snapshots`
 
 `tub.snapshots`: {snapshots: [{id, at, reason, bytes, code?}], limits, bytes, hasData}.
@@ -313,7 +319,7 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 ### `GET /v1/tubs/:name/limits`
 
-`tub.limits.get`: {mode: off|fair|capped, priority?, cpus?, memory?, memoryHigh?, memoryLow?, pids?, supported, reason?, inSlice, machine, usage?}.
+`tub.limits.get`: {mode: off|fair|capped|container, priority?, cpus?, memory?, memoryHigh?, memoryLow?, pids?, supported, reason?, inSlice, machine, usage?}.
 
 - `name` (string, path): the tub
 
@@ -501,6 +507,14 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 - `passphrase` (string, body, optional): encrypt the zip with this
 - `download` (boolean, body, optional): answer with a one-time download link
 
+### `PUT /v1/tubs/:name/redirect`
+
+`tub.redirect.set`: One 308 redirect per tub. First add @ and www as addresses of the same service with an explicit connected Cloudflare domain. The target keeps the original path and query.
+
+- `name` (string, path): the tub
+- `domain` (string, body): connected domain
+- `target` (apex | www | off, body): destination or off
+
 ### `PUT /v1/tubs/:name/domain`
 
 `tub.domain.set`: Gives the tub its public address https://<label>.<domain> (domain: one of the connected ones; default the main one).
@@ -517,7 +531,7 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 
 ### `POST /v1/tubs/:name/addresses`
 
-`tub.address.add`: One more address, https://<label>.<domain>, for a public service.
+`tub.address.add`: One more address for a public service. With an explicit Cloudflare zone, @ selects its apex and www selects its www host.
 
 - `name` (string, path): the tub
 - `label` (string, body): the first part of the address
@@ -673,6 +687,19 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 
 - `name` (string, path): the tub
 - `version` (string, body): a commit id from tub.history
+
+### `POST /v1/tubs/:name/scan`
+
+`tub.scan.run`: Trivy checks installed packages in each distinct container image. All severity totals and the first 500 findings per image, most severe first.
+
+- `name` (string, path): the tub
+
+### `PUT /v1/tubs/:name/scan`
+
+`tub.scan.schedule`: Once daily from 02:00 UTC, with catch-up later that day.
+
+- `name` (string, path): the tub
+- `nightly` (boolean, body): scan every night
 
 ### `POST /v1/tubs/:name/snapshots`
 
@@ -904,13 +931,13 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 
 ### `PUT /v1/instance`
 
-`instance.set`: One of: {name} names the instance (its dashboard address); {dashboardPublic} opens or closes the dashboard to the internet; {mobileConnect} switches Mobile connect; {disks} gives new tubs a disk of their own; {mesh} switches the tubs mesh for every tub.
+`instance.set`: One of: {name} names the instance (its dashboard address); {dashboardPublic} opens or closes the dashboard to the internet; {mobileConnect} switches Mobile connect; {disks} gives new tubs a disk of their own; {mesh} permits opted-in tubs to join the mesh.
 
 - `name` (string, body, optional): the instance's name
 - `dashboardPublic` (boolean, body, optional): open the dashboard to the internet
 - `mobileConnect` (boolean, body, optional): Mobile connect
 - `disks` (boolean, body, optional): a disk of its own for each new tub
-- `mesh` (boolean, body, optional): the tubs mesh for every tub
+- `mesh` (boolean, body, optional): enable mesh for opted-in tubs
 
 ### `POST /v1/onboarding`
 
@@ -1191,7 +1218,7 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 
 ### `POST /v1/alerts/channels`
 
-`alerts.channel.add`: A webhook that gets alerts. format json (default) is signed: header x-tubs-signature is t=<unix>,sha256=<hex HMAC-SHA256 of "<t>.<body>"> with the secret in the reply, which is shown only now. format ntfy posts to an ntfy topic URL (https://ntfy.sh/<topic> pushes to a phone); slack posts {text} (Slack, Discord's /slack URL, Mattermost). events limits it to some events.
+`alerts.channel.add`: Discord uses a native webhook URL. Telegram and Pushover take token and target. Email uses Resend and also needs from. Webhook format json (default) is signed: header x-tubs-signature is t=<unix>,sha256=<hex HMAC-SHA256 of "<t>.<body>"> with the secret in the reply, which is shown only now. format ntfy posts to an ntfy topic URL (https://ntfy.sh/<topic> pushes to a phone); slack posts {text} (Slack, Discord's /slack URL, Mattermost). events limits it to some events.
 
 - `url` (string, body, optional): webhook, ntfy, Slack or Discord URL
 - `token` (string, body, optional): Telegram bot token, Pushover application token or Resend API key
@@ -1362,6 +1389,24 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 - `id` (string, path): the phone
 
+### `GET /v1/owners`
+
+`owners.list`: Owner user names and creation dates. Each owner has full control.
+
+### `POST /v1/owners`
+
+`owners.add` (sensitive): Create another equal owner. Supply the initial password privately.
+
+- `username` (string, body): unique user name
+- `password` (string, body): initial password, at least ten characters
+
+### `DELETE /v1/owners/:username`
+
+`owners.remove` (destructive): Revokes this owner’s dashboard and phone access. At least one owner must remain.
+
+- `username` (string, path): owner
+- `confirm` (string, query): repeat the name
+
 ### `POST /v1/owner/password`
 
 `owner.password`: Changes the owner's password (current is not needed when there is none yet) and signs out every other session.
@@ -1395,3 +1440,45 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 `services.access-code`: Lets the connected shebang account into the Shebang services beta.
 
 - `code` (string, body): the access code
+
+### `GET /v1/fleet`
+
+`fleet.list`: Live inventory of registered workers. An unreachable worker has online false and a separate error. Local tubs stay at GET /v1/tubs.
+
+### `POST /v1/fleet/pair`
+
+`fleet.pair` (sensitive): Run on a standalone worker. Code permits one controller to deploy and manage workloads. Expires in ten minutes.
+
+### `DELETE /v1/fleet/controller`
+
+`fleet.leave` (destructive): Run locally on a worker. Cancels pairing or revokes the controller immediately. Keeps running tubs.
+
+### `POST /v1/fleet/workers`
+
+`fleet.add` (sensitive): Run on the controller. Use a reachable mesh IP and port or an HTTPS origin and a one-use worker pairing code.
+
+- `url` (string, body): worker origin
+- `code` (string, body): pairing code
+
+### `DELETE /v1/fleet/workers/:id`
+
+`fleet.remove` (destructive): Revoke and forget this worker. With forget=true only discard the registration locally. Revoke separately on an offline worker.
+
+- `id` (string, path): worker instance ID
+- `confirm` (string, query): repeat the worker id
+- `forget` (boolean, query, optional): only forget locally
+
+### `POST /v1/fleet/workers/:id/tubs/:name`
+
+`fleet.run`: Run one supported operation on a named worker. Returns {result}. Logs include the last 200 lines.
+
+- `id` (string, path): worker instance ID
+- `name` (string, path): tub on the worker
+- `operation` (get | stats | logs | start | stop | pause | resume | redeploy | snapshot | scan | mesh | mesh-on | mesh-off, body): worker operation
+
+### `PUT /v1/fleet/workers/:id/tubs/:name`
+
+`fleet.deploy` (raw body): Send a tub zip or Compose file as the body. The selected worker deploys it locally. No app mesh sidecar is requested.
+
+- `id` (string, path): worker instance ID
+- `name` (string, path): tub on the worker

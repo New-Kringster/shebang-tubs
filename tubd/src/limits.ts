@@ -1,7 +1,8 @@
-// Limits per tub: Off, Fair or Capped. Every service of a tub (its mesh
-// sidecar too) runs in one cgroup, a systemd slice of its own, so a limit
+// Fair and Capped put every service of a tub (its mesh
+// sidecar too) in one cgroup, a systemd slice of its own, so a limit
 // covers the whole tub however many containers it has:
 //
+// - Container: Docker sets each cap separately on each service, without a slice.
 // - Off: no slice, no limits; Docker's defaults, as before limits existed.
 // - Fair: caps nothing. The slice's cpu.weight and io.weight only, so an idle
 //   machine is all the tub's, and under contention each tub gets its share
@@ -11,7 +12,7 @@
 //   tub is slowed, not killed), memory.low (memory kept for it under
 //   pressure) and pids.max.
 //
-// All of it changes while the tub runs. tubd runs in a container, and the
+// Changing container limits recreates the services. Slice limits can change live. tubd runs in a container, and the
 // slice belongs to the host's systemd, so tubd sets the properties through a
 // short-lived helper container that runs `systemctl set-property --runtime`
 // on the host (tubd's Docker socket already allows this; nothing else is

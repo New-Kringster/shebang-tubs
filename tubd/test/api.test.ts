@@ -57,6 +57,7 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     removeAddress: async (name, label) => (calls.push(`unaddress ${name} ${label}`), { name, createdAt: '', services: [], domain: `${name}.example.com` }),
     pauseAddress: async (name, label, paused) => (calls.push(`${paused ? 'pause' : 'resume'} ${name} ${label}`), { name, createdAt: '', services: [], ...(paused ? { paused: [`${label}.example.com`] } : {}) }),
     pauseTub: async (name, paused) => (calls.push(`${paused ? 'pause' : 'resume'} tub ${name}`), { name, createdAt: '', services: [] }),
+    setRedirect: async (name) => ({ name, createdAt: '', services: [] }),
     setGate: async (name, o) => (calls.push(`gate ${name} ${o?.user ?? 'guest'}`), { name, createdAt: '', services: [], gate: { user: o?.user ?? 'guest', since: '' }, ...(o?.password ? {} : { password: 'made-one' }) }),
     clearGate: async (name) => (calls.push(`ungate ${name}`), { name, createdAt: '', services: [] }),
     redeploy: async (name, o) => (calls.push(`redeploy ${name} ${o?.noCache ? 'nocache' : ''}`.trim()), { name, sha: 'abc', version: 'abc', createdAt: '', services: [] } as never),
@@ -114,7 +115,14 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     coreLogs: async (id) => `logs of ${id}\n`,
     coreRestart: async (id) => (calls.push(`core restart ${id}`), { id, kind: 'frpc' as const, label: '', image: '', state: 'running', status: 'Up 1 second' }),
     bootLog: async (n) => ({ since: '2026-11-27T09:00:00.000Z', services: [{ service: 'web', state: 'running', health: '', exitCode: 0, startedAt: '2026-11-27T09:00:00.000Z', restarts: 0 }], lines: [{ at: '2026-11-27T09:00:01.000Z', service: 'web', text: `${n} listening` }], truncated: false }),
-    database: async () => {},
+    scanInfo: async () => ({ nightly: false, running: false }),
+    setScan: async (_name, nightly) => ({ nightly }),
+    scanImages: async () => ({ at: '', images: [] }),
+    database: async (name, service, engine, file, restore) => {
+      calls.push([name, service, engine, restore ? 'restore' : 'export'].join(' '));
+      if (restore) assert.deepEqual(await readFile(file), Buffer.from([1, 0, 255]));
+      else await writeFile(file, Buffer.from([1, 0, 255]));
+    },
     openTerminal: async (n, svc, size) => {
       if (svc === 'db') throw new TubError(409, 'db is not running: start the tub first');
       calls.push(`terminal ${n} ${svc} ${size.cols}x${size.rows}`);
@@ -870,6 +878,36 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     const usage = (await (await req('GET', '/v1/services/usage', { headers: owner() })).json()) as { items: { id: string }[] };
     assert.equal(usage.items[0]?.id, 'mesh');
     assert.deepEqual(calls.splice(0), ['organize notes {"tags":["core"],"group":"media"}', 'group media -> films', 'ungroup films', 'core restart tubd-edge-x']);
+  });
+
+  it('restricts binary database transfers and checks confirmation before restoring', async () => {
+    const route = '/v1/tubs/notes/database/db/postgres';
+    assert.equal((await req('GET', route, { headers: key() })).status, 403);
+    const exported = await req('GET', route, { headers: owner() });
+    assert.equal(exported.status, 200);
+    const body = Buffer.from(await exported.arrayBuffer());
+    assert.deepEqual(body, Buffer.from([1, 0, 255]));
+    const restore = (name: string) => fetch(base + route + '?confirm=' + name, {
+      method: 'POST', headers: owner(), body,
+    });
+    assert.equal((await restore('wrong')).status, 400);
+    assert.equal((await restore('notes')).status, 200);
+    assert.deepEqual(calls.splice(0), ['notes db postgres export', 'notes db postgres restore']);
+  });
+
+  it('lets another owner administer the team and revokes only the removed owner', async () => {
+    const body = { username: 'second', password: 'a new owner password' };
+    assert.equal((await req('POST', '/v1/owners', { headers: key(), body })).status, 403);
+    const added = await req('POST', '/v1/owners', { headers: owner(), body });
+    assert.equal(added.status, 200);
+    assert.doesNotMatch(await added.text(), /password|scrypt/);
+    const login = await req('POST', '/v1/session', { headers: { 'x-tubd-csrf': '1' }, body });
+    assert.deepEqual(await login.json(), { username: 'second' });
+    const headers = { ...owner(), cookie: login.headers.get('set-cookie')!.split(';')[0]! };
+    assert.equal((await req('GET', '/v1/owners', { headers })).status, 200);
+    assert.equal((await req('DELETE', '/v1/owners/second?confirm=second', { headers: owner() })).status, 200);
+    assert.equal((await req('GET', '/v1/session', { headers })).status, 401);
+    assert.equal((await req('GET', '/v1/session', { headers: owner() })).status, 200);
   });
 
   it('opens a terminal over a WebSocket: owner only, from the dashboard\'s own origin', async () => {

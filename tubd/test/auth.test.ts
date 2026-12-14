@@ -204,3 +204,51 @@ describe('Auth', () => {
     assert.equal((await readFile(path.join(dir, 'api-key'), 'utf8')).trim(), next);
   });
 });
+
+it('equal owners keep independent sessions, identities and passwords across restart and removal', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'owners-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const auth = new Auth(dir);
+  await auth.init();
+  const first = await auth.setup('first', PW);
+  await auth.addOwner('second', PW + '2', first);
+  await rejects(auth.addOwner('SECOND', PW + '3'), 409);
+  const second = await auth.login('b', 'second', PW + '2');
+  await auth.linkShebang({ sub: 'b' }, second);
+  await rejects(auth.linkShebang({ sub: 'b' }, first), 409);
+  const other = await auth.loginShebang('b', { sub: 'b' });
+  assert.equal(auth.profile(other).username, 'second');
+  await auth.changePassword(PW + '2', PW + 'changed', second);
+  assert.equal(auth.checkSession(first), true);
+  assert.equal(auth.checkSession(other), false);
+  const again = new Auth(dir);
+  await again.init();
+  assert.equal(again.profile(second).username, 'second');
+  assert.equal(again.profile(first).methods.sherlock, false);
+  let closed = false;
+  const unwatch = again.watchSession(first, () => { closed = true; });
+  await again.removeOwner('first');
+  assert.equal(closed, true);
+  unwatch();
+  await rejects(again.removeOwner('second'), 409);
+  assert.equal(again.checkSession(first), false);
+  await again.addOwner('first', PW, second);
+  assert.equal(again.checkSession(first), false);
+  assert.equal(again.checkSession(second), true);
+});
+
+it('migrates a single owner with numeric session expiries without reassigning old cookies', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'legacy-owner-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const { createHash } = await import('node:crypto');
+  const token = 'pre-upgrade-cookie';
+  const hash = createHash('sha256').update(token).digest('hex');
+  await writeFile(path.join(dir, 'owner.json'), JSON.stringify({ username: 'original', password: await hashPassword(PW), createdAt: '' }));
+  await writeFile(path.join(dir, 'sessions.json'), JSON.stringify({ [hash]: Date.now() + 60000 }));
+  const auth = new Auth(dir);
+  await auth.init();
+  assert.equal(auth.profile(token).username, 'original');
+  await auth.addOwner('new', PW, token);
+  await auth.removeOwner('original');
+  assert.equal(auth.checkSession(token), false);
+});
