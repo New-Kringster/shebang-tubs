@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-src 'none'"
+    />
+    <title>Tubs Desktop</title>
+    <link rel="stylesheet" href="assets/tubs.css" />
+    <link rel="stylesheet" href="desktop.css" />
+    <script type="module" src="desktop.js"></script>
+  </head>
+  <body>
+    <div id="controls" hidden></div>
+    <div class="workspace">
+      <nav class="nav" aria-label="Main"></nav>
+      <main tabindex="-1"></main>
+    </div>
+    <canvas id="still" aria-hidden="true" hidden></canvas>
+    <div id="switch-menu" popover="auto" role="menu" aria-label="Switch machine"></div>
+    <dialog id="closer">
+      <form method="dialog"><button class="round" type="submit" aria-label="Close" title="Close"><img class="icon" src="assets/x.svg" alt=""></button></form>
+      <div class="closer-body"></div>
+    </dialog>
+    <div id="notice" role="status" hidden></div>
+    <dialog id="leave-setup" aria-labelledby="end-title" aria-describedby="end-description">
+      <h2 id="end-title">End setup?</h2>
+      <p id="end-description">This pairing will close. You’ll need to start again to finish setting up the machine.</p>
+      <div class="actions">
+        <button type="button" class="btn btn-primary" autofocus data-answer="stay">Keep setting up</button>
+        <button type="button" class="btn" data-answer="end">End setup</button>
+      </div>
+    </dialog>
+    <dialog id="disconnect-fleet" aria-labelledby="disconnect-title" aria-describedby="disconnect-description">
+      <h2 id="disconnect-title"></h2>
+      <div id="disconnect-route"></div>
+      <p id="disconnect-description"></p>
+      <div class="actions">
+        <button type="button" class="btn" autofocus data-answer="stay">Cancel</button>
+        <button type="button" class="btn btn-danger" data-answer="end"></button>
+      </div>
+    </dialog>
+    <dialog id="palette" aria-label="Search">
+      <input type="search" role="combobox" aria-expanded="true" aria-controls="found" aria-label="Find a machine, app or tool" placeholder="Find a machine, app or tool" autocomplete="off" spellcheck="false" autofocus />
+      <ul id="found" role="listbox"></ul>
+    </dialog>
+    <dialog id="service-terms" aria-labelledby="terms-title">
+      <h2 id="terms-title">Shebang services terms</h2>
+      <div class="terms-body" tabindex="0"></div>
+      <form method="dialog"><button class="btn" autofocus type="submit">Close</button></form>
+    </dialog>
+  </body>
+</html>
