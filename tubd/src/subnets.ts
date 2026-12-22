@@ -95,9 +95,18 @@ export class Subnets {
 
   /** Every IPv4 subnet of every Docker network on the host, with each network's name. */
   async dockerNetworks(): Promise<{ name: string; subnet: string }[]> {
-    const ids = (await this.opts.docker(['network', 'ls', '-q'])).split(/\s+/).filter(Boolean);
-    if (!ids.length) return [];
-    const out = await this.opts.docker(['network', 'inspect', '--format', '{{.Name}} {{range .IPAM.Config}}{{.Subnet}} {{end}}', ...ids]);
+    let out = '';
+    for (let left = 4; ; left--) {
+      const ids = (await this.opts.docker(['network', 'ls', '-q'])).split(/\s+/).filter(Boolean);
+      if (!ids.length) return [];
+      try {
+        out = await this.opts.docker(['network', 'inspect', '--format', '{{.Name}} {{range .IPAM.Config}}{{.Subnet}} {{end}}', ...ids]);
+        break;
+      } catch (err) {
+        // Anything on this machine may remove a network after it was listed: list again.
+        if (!left || !/network \S+ not found/i.test((err as Error).message)) throw err;
+      }
+    }
     const nets: { name: string; subnet: string }[] = [];
     for (const line of out.split('\n')) {
       const [name, ...subnets] = line.trim().split(/\s+/);

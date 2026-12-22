@@ -50,6 +50,23 @@ describe('subnets', () => {
     assert.deepEqual(parseRoutes(text), ['172.17.0.0/16', '192.168.1.0/24', '10.123.0.0/16']);
   });
 
+  it('list networks again when one goes away in between, and report any other failure', async () => {
+    let gone = 2;
+    const base = docker({ here: '10.123.0.0/26' });
+    const s = new Subnets({ stateDir: await stateDir(), docker: async (args) => {
+      if (args[1] === 'inspect' && gone-- > 0) throw new RunError('docker network', 1, 'Error response from daemon: network df7ff2830527 not found\n');
+      return base(args);
+    } });
+    assert.deepEqual(await s.dockerNetworks(), [{ name: 'here', subnet: '10.123.0.0/26' }]);
+    let asked = 0;
+    const down = new Subnets({ stateDir: await stateDir(), docker: async (args) => {
+      if (args[1] === 'inspect') { asked++; throw new RunError('docker network', 1, 'permission denied'); }
+      return base(args);
+    } });
+    await assert.rejects(down.dockerNetworks(), /permission denied/);
+    assert.equal(asked, 1);
+  });
+
   it('pick the first range the host does not route, and keep it', async () => {
     const dir = await stateDir();
     const s = new Subnets({ stateDir: dir, docker: docker({}), hostRoutes: async () => ['192.168.1.0/24', '10.123.0.0/16'] });
