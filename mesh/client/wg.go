@@ -43,7 +43,7 @@ type peerSpec struct {
 }
 
 func specOf(cfg *Config) (peerSpec, error) {
-	addr, err := net.ResolveUDPAddr("udp4", hubEndpoint(cfg))
+	addr, err := net.ResolveUDPAddr("udp", hubEndpoint(cfg))
 	if err != nil {
 		return peerSpec{}, fmt.Errorf("can't find the hub %s: %w", hubEndpoint(cfg), err)
 	}
@@ -116,7 +116,7 @@ func ipcPeers(dev *device.Device, privB64 string, changed []peerConf, removed []
 		fmt.Fprintf(&b, "public_key=%s\n", h)
 		if p.Endpoint != "" {
 			// An address that won't resolve leaves the peer where it was rather than failing the whole change.
-			if ep, err := net.ResolveUDPAddr("udp4", p.Endpoint); err == nil {
+			if ep, err := net.ResolveUDPAddr("udp", p.Endpoint); err == nil {
 				fmt.Fprintf(&b, "endpoint=%s\n", ep)
 			}
 		}
@@ -178,7 +178,7 @@ func ipcStats(dev *device.Device) (map[string]peerStat, int) {
 // hubPeer is the hub as a peer: it carries the whole account block, so whatever
 // can't go direct goes through it.
 func hubPeer(cfg *Config) (peerConf, error) {
-	addr, err := net.ResolveUDPAddr("udp4", hubEndpoint(cfg))
+	addr, err := net.ResolveUDPAddr("udp", hubEndpoint(cfg))
 	if err != nil {
 		return peerConf{}, fmt.Errorf("can't find the hub %s: %w", hubEndpoint(cfg), err)
 	}

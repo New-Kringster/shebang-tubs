@@ -15,6 +15,10 @@ export interface Account {
  * saves them before it resolves; the hub never writes anywhere else.
  */
 export interface HubHost {
+  connected?(sub:string):boolean;
+  /** Private Connect heads share the owning account's hosted relay allowance. */
+  relayOwner?(sub: string): string;
+  deferAllocation?(sub: string): boolean;
   readonly view: { hub: HubData };
   update<T>(fn: (d: { hub: HubData }) => T): Promise<T>;
   /** An account cut off from the hub: its machines are dropped and it can't join or change anything. */

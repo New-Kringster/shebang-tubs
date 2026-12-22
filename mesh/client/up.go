@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -65,7 +66,16 @@ func cmdUp(server, code, dir string) {
 	}
 	requireRoot("up")
 	st, err := loadState(dir)
-	if err != nil || st.Token == "" {
+	if err == nil && st.Removed {
+		fail("This machine was removed. Run shebang-mesh join with a new code to enroll it again.")
+	}
+	if err != nil && !os.IsNotExist(err) {
+		fail("Could not read mesh state: %v", err)
+	}
+	if err == nil && (st.Token == "" || st.Config == nil || st.PrivateKey == "") {
+		fail("Incomplete mesh state. Join explicitly to enroll again.")
+	}
+	if err != nil {
 		if code == "" {
 			fail("This machine hasn't joined yet. Run `shebang-mesh up --code XXXX-XXXX-XXXX` or `shebang-mesh join <code>`.")
 		}
@@ -80,15 +90,19 @@ func runTunnel(st *State, dir string) {
 	// What this program can do here: direct paths need the filter that checks what comes in over them.
 	caps := []string{}
 	if directWanted() && filterReady() {
-		caps = []string{"direct"}
+		caps = []string{"direct", "direct-ipv6"}
 	}
 	cfg := st.Config
+	var controlStale atomic.Bool
 	if fresh, err := apiPoll(st.Server, st.Token, "", 0, caps...); err == nil {
 		cfg = fresh
 	} else if errors.Is(err, errRemoved) {
 		removed(dir)
 	} else {
-		fmt.Fprintf(os.Stderr, "services didn't answer (%v); starting with the last config\n", err)
+		// A cached config can reach the hub, but its direct grants may have
+		// been revoked while the client was stopped.
+		controlStale.Store(true)
+		fmt.Fprintf(os.Stderr, "services didn't answer (%v); starting through the hub only\n", err)
 	}
 	mtu := cfg.MTU
 	if mtu == 0 {
@@ -139,9 +153,12 @@ func runTunnel(st *State, dir string) {
 	}
 	ownFilter(cfg)
 	m.update(cfg, hub)
+	if controlStale.Load() {
+		m.dropPaths()
+	}
 	_ = m.tick()
 	via := "through the hub only"
-	if m.canDirect() {
+	if m.canDirect() && !controlStale.Load() {
 		via = "direct to other machines where it can, otherwise through the hub"
 	}
 	fmt.Printf("Tunnel up on %s (%s WireGuard) as %s (%s), %s at %s.\n", name, dev.Mode(), cfg.Node.Name, cfg.Node.Address, via, cfg.Hub.Endpoint)
@@ -167,7 +184,7 @@ func runTunnel(st *State, dir string) {
 	go func() {
 		for {
 			stats, _ := dev.stats()
-			saveStatus(dir, Status{PID: os.Getpid(), Interface: name, Mode: dev.Mode(), LastHandshake: stats[m.hubKey()].LastHandshake, Direct: m.status(), UpdatedAt: time.Now().Unix()})
+			saveStatus(dir, Status{PID: os.Getpid(), Interface: name, Mode: dev.Mode(), LastHandshake: stats[m.hubKey()].LastHandshake, Direct: m.status(), ControlStale: controlStale.Load(), UpdatedAt: time.Now().Unix()})
 			time.Sleep(2 * time.Second)
 		}
 	}()
@@ -188,7 +205,7 @@ func runTunnel(st *State, dir string) {
 	lastResolve := time.Now()
 	// Direct peers last only as long as services keeps confirming them: a rule taken away while
 	// this machine can't hear about it mustn't stay open on a direct path.
-	lastOK, cut := time.Now(), false
+	lastOK := time.Now()
 	for {
 		next, err := apiPoll(st.Server, st.Token, etag, 25, m.capList()...)
 		if errors.Is(err, errRemoved) {
@@ -197,8 +214,10 @@ func runTunnel(st *State, dir string) {
 			removed(dir)
 		}
 		if err != nil {
-			if !cut && time.Since(lastOK) > unconfirmedFor {
-				cut = true
+			var denied *apiError
+			unauthorized := errors.As(err, &denied) && (denied.Status == 401 || denied.Status == 403)
+			if !controlStale.Load() && (unauthorized || time.Since(lastOK) > unconfirmedFor) {
+				controlStale.Store(true)
 				m.dropPaths()
 				_ = m.tick()
 				fmt.Fprintf(os.Stderr, "can't reach %s to confirm the rules; everything goes through the hub until it can\n", st.Server)
@@ -209,10 +228,10 @@ func runTunnel(st *State, dir string) {
 		}
 		backoff, lastOK = time.Second, time.Now()
 		// The hub's address may move: look it up again every ten minutes even without a change.
-		if next.Etag == etag && time.Since(lastResolve) < 10*time.Minute && !cut {
+		if next.Etag == etag && time.Since(lastResolve) < 10*time.Minute && !controlStale.Load() {
 			continue
 		}
-		cut = false
+		controlStale.Store(false)
 		etag, lastResolve = next.Etag, time.Now()
 		if h, err := hubPeer(next); err == nil {
 			hub = h
@@ -249,9 +268,13 @@ func runTunnel(st *State, dir string) {
 // removed: the owner took this machine off the hub. Its key and service go; nothing restarts it.
 func removed(dir string) {
 	fmt.Println("This machine was removed from the mesh hub by its owner. Removing its key and service.")
+	// Replace credentials atomically before stopping the service. A supervisor
+	// can restart "up" with the original multi-use code still in its environment.
+	if err := markRemoved(dir); err != nil {
+		fmt.Fprintf(os.Stderr, "Could not clear removed credentials: %v\n", err)
+	}
 	nameService.close()
 	_ = removeService()
-	_ = os.RemoveAll(dir)
 	os.Exit(0)
 }
 
@@ -276,6 +299,9 @@ func cmdStatus(dir string) {
 		fmt.Println("          switched off at the hub by the owner")
 	}
 	if ok && time.Since(time.Unix(s.UpdatedAt, 0)) <= 15*time.Second {
+		if s.ControlStale {
+			fmt.Println("The head has stopped confirming rules and DNS. Check the control connection.")
+		}
 		for i, d := range s.Direct {
 			label := "          "
 			if i == 0 {

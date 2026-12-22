@@ -103,11 +103,13 @@ export function parsePort(s: string): PortSpec {
 }
 
 export interface RenderInput {
+  bridges?: {sub:string;remoteOwner?:string;remote:string[];local:Map<string,string>}[];
+  shared?:(sub:string)=>Allowance[];
   pool: Pool;
   data: HubData;
   /** Accounts whose machines are cut off (suspended): their peers and rules are left out. */
   suspended: Set<string>;
-  /** Accounts whose machines are capped (the free tier), with the cap per machine; 0 or absent means none. */
+  /** Accounts whose machines are capped (the free tier), with one cap across both directions; 0 or absent means none. */
   capKbps: (sub: string) => number;
   listenPort: number;
 }
@@ -117,7 +119,7 @@ export interface AgentState {
   listenPort: number;
   /** The hub's own address with the pool's length, given to the interface: 100.80.0.1/12. */
   address: string;
-  peers: { publicKey: string; allowedIps: string[]; node: string }[];
+  peers: { publicKey: string; allowedIps: string[]; endpoint?:string; node: string }[];
   /** The whole nftables ruleset for `nft -f`, replacing the previous one in one step. */
   nft: string;
 }
@@ -159,7 +161,7 @@ export function resolveSelector(sel: string, nodes: HubNode[]): string[] {
  * effect on connections already open: nothing is let through just for being
  * established. An "any" makes the rest moot.
  */
-function ctPortMatches(specs: PortSpec[]): string[] {
+export function ctPortMatches(specs: PortSpec[]): string[] {
   if (specs.some((s) => s.proto === 'any')) return [''];
   const out: string[] = [];
   const range = (s: PortSpec) => (s.from === s.to ? String(s.from) : `${s.from}-${s.to}`);
@@ -177,18 +179,18 @@ function ctPortMatches(specs: PortSpec[]): string[] {
  * wrong way round, so it's matched on the reply direction instead. Never a SYN: a machine
  * can't open a connection this way, only carry on one the rules allowed.
  */
-function ctReverseTcp(specs: PortSpec[]): string | undefined {
+export function ctReverseTcp(specs: PortSpec[]): string | undefined {
   if (specs.some((s) => s.proto === 'any')) return 'ct protocol tcp';
   const range = (s: PortSpec) => (s.from === s.to ? String(s.from) : `${s.from}-${s.to}`);
   const tcp = specs.filter((s) => s.proto === 'tcp' || s.proto === 'tcpudp').map(range);
   return tcp.length ? `ct protocol tcp ct reply proto-dst { ${[...new Set(tcp)].join(', ')} }` : undefined;
 }
 
-type EffectiveRule = Pick<HubRule, 'from' | 'to' | 'ports'> & { kind: 'rule' | 'assist' };
+type EffectiveRule = Pick<HubRule, 'from' | 'to' | 'ports' | 'strict'> & { kind: 'rule' | 'assist' };
 
 /** The rules that apply to an account: its own, plus one per live assist session letting its helpers reach the guest's SSH. */
 export function effectiveRules(sub: string, data: HubData): EffectiveRule[] {
-  const own = data.rules.filter((r) => r.sub === sub).map((r) => ({ kind: 'rule' as const, from: r.from, to: r.to, ports: r.ports }));
+  const own = data.rules.filter((r) => r.sub === sub).map((r) => ({ kind: 'rule' as const, from: r.from, to: r.to, ports: r.ports, ...(r.strict ? { strict: true } : {}) }));
   const assist = Object.values(data.sessions)
     .filter((s) => s.sub === sub && s.state === 'connected' && s.nodeId && data.nodes[s.nodeId])
     .flatMap((s) => s.from.map((from) => ({ kind: 'assist' as const, from, to: `node:${data.nodes[s.nodeId!]!.name}`, ports: ['22/tcp'] })));
@@ -206,10 +208,10 @@ export interface Allowance {
 
 /**
  * Everything an account's machines may do to each other, with networks and
- * isolation worked in. Machines on one network reach each other. An isolated
+ * isolation worked in. Machines on one network reach each other unless defaultDeny is set. An isolated
  * network is cut off from every other network (and from assist guests): its
  * machines reach only each other, and rules to or from it wait until it is
- * no longer isolated. Ping follows access: whoever may reach a machine on
+ * no longer isolated. Unless strict, ping follows access: whoever may reach a machine on
  * some port may ping it, to see the path's latency. Both the hub's ruleset
  * and each machine's own filter for direct traffic are made from this.
  */
@@ -221,14 +223,14 @@ export function allowances(sub: string, data: HubData, nodes: HubNode[]): Allowa
   const out: Allowance[] = [];
   for (const net of nets) {
     const members = resolveSelector(net.name, mine);
-    if (members.length > 1) out.push({ kind: 'network', from: members, to: members, specs: [{ proto: 'any' }] });
+    if (!net.defaultDeny && members.length > 1) out.push({ kind: 'network', from: members, to: members, specs: [{ proto: 'any' }] });
   }
   for (const rule of effectiveRules(sub, data)) {
     const from = resolveSelector(rule.from, mine).filter((a) => !cutOff.has(a));
     const to = resolveSelector(rule.to, mine).filter((a) => !cutOff.has(a));
     if (!from.length || !to.length) continue;
     const specs = rule.ports.map(parsePort);
-    if (!specs.some((p) => p.proto === 'icmp' || p.proto === 'any')) specs.push({ proto: 'icmp' });
+    if (!rule.strict && !specs.some((p) => p.proto === 'icmp' || p.proto === 'any')) specs.push({ proto: 'icmp' });
     out.push({ kind: rule.kind, from, to, specs });
   }
   return out;
@@ -263,20 +265,22 @@ export function renderAgentState(input: RenderInput): AgentState {
   const sets: string[] = [];
   const chains: string[] = [];
   const vmap: string[] = [];
-  const capped: string[] = [];
-  let capRate = 0;
+  const inbound:string[]=[],pre=new Set<string>(),post=new Set<string>();
+  const ranges = new Map<string, Set<string>>();
+  function charge(sub: string, address: string) {
+    if (!ranges.has(sub)) ranges.set(sub, new Set());
+    ranges.get(sub)!.add(address);
+  }
+  for (const link of input.bridges ?? []) {
+    if (link.remoteOwner) for (const ip of link.remote) charge(link.remoteOwner, ip);
+  }
 
   for (const sub of subs) {
     const block = data.accounts[sub]!.block;
     const cidr = blockCidr(pool, block);
     const chain = `acct_${block}`;
     vmap.push(`${cidr} : jump ${chain}`);
-    const cap = input.capKbps(sub);
-    if (cap > 0) {
-      capped.push(cidr);
-      // One cap for every capped account: the free tier's.
-      capRate = capRate ? Math.min(capRate, cap) : cap;
-    }
+    charge(sub, cidr);
 
     // Named sets per list of addresses, so each is written once.
     const setNames = new Map<string, string>();
@@ -290,8 +294,23 @@ export function renderAgentState(input: RenderInput): AgentState {
       return name;
     };
 
-    // Anything addressed outside the account is denied first: counted for this account's log, then dropped.
-    const lines = [`\t\tip daddr != ${cidr} goto denied`];
+    const links=input.bridges?.filter(c=>c.sub===sub)??[];
+    const remote=links.flatMap(c=>c.remote);
+    if(remote.length){
+      const sources=setFor(remote);
+      inbound.push(`\t\tip saddr @${sources} ip daddr ${cidr} goto ${chain}`);
+      for(const c of links)for(const [ip,alias] of c.local){
+        pre.add(`iifname "${HUB_INTERFACE}" ip saddr @${sources} ip daddr ${alias} ip daddr set ${ip}`);
+        post.add(`oifname "${HUB_INTERFACE}" ip saddr ${ip} ip daddr @${sources} ip saddr set ${alias}`);
+      }
+    }
+    // Check explicit cross-account pairs before the account boundary, including replies.
+    const lines:string[] = [];
+    for(const a of input.shared?.(sub)??[]) {
+      const from=setFor(a.from),to=setFor(a.to);
+      for(const m of ctPortMatches(a.specs)) lines.push(`\t\tct original ip saddr @${from} ct original ip daddr @${to} ${m?m+' ':''}accept`);
+    }
+    lines.push(`\t\tip daddr != ${cidr} goto denied`);
     // Every packet is checked against who opened its connection and to which port, so a
     // change (a rule deleted, a network isolated) cuts connections already open too.
     for (const a of allowances(sub, data, nodes)) {
@@ -307,18 +326,40 @@ export function renderAgentState(input: RenderInput): AgentState {
     chains.push(`\tchain ${chain} {\n${lines.join('\n')}\n\t}`);
   }
 
-  const kbytes = Math.max(1, Math.round(capRate / 8));
+  // Run after the forwarding policy. Denied packets cannot spend another
+  // account's allowance. Both directions jump to the same bucket, once per
+  // account, even when a packet never leaves its owner's address block.
+  const outgoing: string[] = [], incoming: string[] = [];
+  let index = 0;
+  for (const [sub, addresses] of ranges) {
+    const cap = input.capKbps(sub);
+    if (!cap) continue;
+    const id = index++;
+    const bytes = Math.max(1, Math.floor(cap * 125));
+    for (const address of addresses) {
+      outgoing.push(`${address} : jump rate_${id}`);
+      incoming.push(`${address} : jump receive_${id}`);
+    }
+    chains.push(`\tchain rate_${id} {
+\t\tlimit rate over ${bytes} bytes/second burst 32768 bytes counter drop
+\t}
+\tchain receive_${id} {
+\t\tip saddr != { ${[...addresses].join(', ')} } goto rate_${id}
+\t}`);
+  }
+  if (outgoing.length) {
+    chains.push(`\tchain relay_budget {
+\t\ttype filter hook forward priority filter + 1; policy accept;
+\t\tiifname "${HUB_INTERFACE}" oifname "${HUB_INTERFACE}" ip saddr vmap { ${outgoing.join(', ')} }
+\t\tiifname "${HUB_INTERFACE}" oifname "${HUB_INTERFACE}" ip daddr vmap { ${incoming.join(', ')} }
+\t}`);
+  }
+
   const mesh = [
     // First, so switching a machine off cuts its open connections too.
     ...(disabled.length ? ['\t\tip saddr @disabled drop', '\t\tip daddr @disabled drop'] : []),
-    // The cap drops what is over the rate rather than queueing it, so it never adds delay.
-    ...(capped.length
-      ? [
-          `\t\tip saddr @capped add @rate_out { ip saddr limit rate over ${kbytes} kbytes/second burst ${kbytes * 2} kbytes } drop`,
-          `\t\tip daddr @capped add @rate_in { ip daddr limit rate over ${kbytes} kbytes/second burst ${kbytes * 2} kbytes } drop`,
-        ]
-      : []),
     '\t\tct state invalid drop',
+    ...inbound,
     ...(vmap.length ? [`\t\tip saddr vmap { ${vmap.join(', ')} }`] : []),
     '\t\tdrop',
   ];
@@ -329,22 +370,6 @@ delete table inet shebang_hub
 table inet shebang_hub {
 \tset disabled {
 \t\ttype ipv4_addr${disabled.length ? `\n\t\telements = { ${disabled.join(', ')} }` : ''}
-\t}
-\tset capped {
-\t\ttype ipv4_addr
-\t\tflags interval${capped.length ? `\n\t\telements = { ${capped.join(', ')} }` : ''}
-\t}
-\tset rate_out {
-\t\ttype ipv4_addr
-\t\tflags dynamic, timeout
-\t\ttimeout 1m
-\t\tsize 65535
-\t}
-\tset rate_in {
-\t\ttype ipv4_addr
-\t\tflags dynamic, timeout
-\t\ttimeout 1m
-\t\tsize 65535
 \t}
 \tset denied_ports {
 \t\ttype ipv4_addr . ipv4_addr . inet_proto . inet_service
@@ -361,6 +386,14 @@ table inet shebang_hub {
 \t\tcounter
 \t}
 ${sets.join('\n')}
+${pre.size?`chain from_bridge {
+ type filter hook prerouting priority raw; policy accept;
+ ${[...pre].join('\n ')}
+}
+chain to_bridge {
+ type filter hook postrouting priority 110; policy accept;
+ ${[...post].join('\n ')}
+}`:''}
 \tchain input {
 \t\ttype filter hook input priority filter; policy accept;
 \t\tiifname "${HUB_INTERFACE}" ct state established,related accept

@@ -25,10 +25,12 @@
 // State is kept by the host (src/host.ts: services.json in services,
 // .tubd/mesh-head in tubd), flows in the host's SQLite (hub_flows).
 // Secrets are kept only as SHA-256 hashes: codes, node tokens, page tokens.
+import { gatewayPlan, leaseMs, type Gateway } from './gateway.ts';
+import { isIPv4, isIPv6 } from 'node:net';
 import { randomBytes, randomInt } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { HttpError } from './http.ts';
-import { allowances, ASSIST_SUBNET, blockCidr, blockCount, freeAddress, hubAddress, inboundFor, inSubnet, mayTalk, parsePool, parsePort, renderAgentState, subnetCidr, type AgentState, type Allowance, type Pool } from './hub-render.ts';
+import { allowances, ASSIST_SUBNET, blockCidr, blockCount, freeAddress, hubAddress, inboundFor, inSubnet, mayTalk, resolveSelector, parsePool, parsePort, renderAgentState, subnetCidr, type AgentState, type Allowance, type Pool } from './hub-render.ts';
 import { hashKey, randomId, type Account, type HubHost } from './host.ts';
 
 export interface HubAccount {
@@ -52,13 +54,26 @@ export interface HubNetwork {
    * they can, and each checks what comes in over a direct path itself.
    */
   enforce?: boolean;
+  /** Optional display color, independent of addressing and access policy. */
+  color?: string;
+  defaultDeny?: boolean;
   /** Which of the account block's subnets its machines take addresses from (0 to 14; 15 is for assist guests). */
   subnet: number;
   description?: string;
   createdAt: string;
 }
 
+function deviceType(value: unknown) {
+  if (value !== 'tub' && value !== 'external') throw new HttpError(400, 'deviceType must be tub or external');
+  return value;
+}
+
 export interface HubNode {
+  /** Owner-supplied display metadata only. Never a policy selector. */
+  deviceType?: 'tub' | 'external';
+  tubInstance?: string;
+  /** Enrolled internally by the Tubs instance hosting this head. */
+  onHead?: boolean;
   id: string;
   sub: string;
   name: string;
@@ -92,16 +107,28 @@ export interface HubProject {
 }
 
 export interface HubRule {
+  /** All rules between these selectors share one transport in both directions. */
+  viaHub?: boolean;
   id: string;
   sub: string;
   from: string;
   to: string;
   ports: string[];
+  strict?: boolean;
   description?: string;
   createdAt: string;
 }
 
+function connectionKey(rule: Pick<HubRule, 'from' | 'to'>): string {
+  return JSON.stringify([rule.from, rule.to].sort());
+}
+
 export interface HubCode {
+  /** Owner-supplied display metadata only. Never a policy selector. */
+  deviceType?: 'tub' | 'external';
+  tubInstance?: string;
+  /** Enrolled internally by the Tubs instance hosting this head. */
+  onHead?: boolean;
   id: string;
   sub: string;
   hash: string;
@@ -144,7 +171,11 @@ export interface AssistSession {
   events: AssistEvent[];
 }
 
+import { privateConnections, hostedConnections, localView, publication, updateLinks, type BrokerView } from './private-bridge.ts';
+import { type Link, sharedRules, routesFor, editTunnel, tunnelsFor, type Tunnel } from './tunnels.ts';
 export interface HubData {
+  tunnels?:Tunnel[];
+  privateLinks?:Record<string,Link[]>;
   accounts: Record<string, HubAccount>;
   networks: HubNetwork[];
   nodes: Record<string, HubNode>;
@@ -165,7 +196,7 @@ export interface HubConfig {
   listenPort: number;
   maxNodes: number;
   maxSessions: number;
-  /** Per machine, for accounts that aren't approved; 0 for none. */
+  /** Across all relayed traffic per account, for accounts that aren't approved; 0 for none. */
   rateKbps: number;
   flowDays: number;
 }
@@ -176,7 +207,7 @@ export const HUB_DEFAULTS = {
   listenPort: 51820,
   maxNodes: 100,
   maxSessions: 5,
-  rateKbps: 20_000,
+  rateKbps: 10_000,
   flowDays: 7,
 };
 
@@ -334,8 +365,12 @@ const DENIED_PROTOS = new Set(['tcp', 'udp', 'icmp', 'icmpv6', 'sctp', 'gre', 'e
 const REPORT_MIN_MS = 2_000;
 
 const hostOf = (endpoint: string | undefined): string | undefined => endpoint?.replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
-/** An IPv4 address and port: direct paths are IPv4 only, so a machine the hub sees over IPv6 stays on the hub. */
-const V4_ENDPOINT = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}:\d{1,5}$/;
+// Only advertise numeric endpoints observed by WireGuard. Older clients resolve IPv4 only.
+function usableEndpoint(value: string | undefined, ipv6: boolean): boolean {
+  const match = /^(?:\[([a-fA-F0-9:.]+)\]|([0-9.]+)):(\d{1,5})$/.exec(value ?? '');
+  if (!match || Number(match[3]) < 1 || Number(match[3]) > 65535) return false;
+  return match[1] ? ipv6 && isIPv6(match[1]) : isIPv4(match[2]);
+}
 const PRIVATE_V4 = /^(10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})$/;
 
 const FLOW_SCHEMA = `
@@ -558,7 +593,8 @@ export class Hub {
       }
     }
     if (r.description !== undefined && (typeof r.description !== 'string' || r.description.length > 200)) throw new HttpError(400, `${at}description must be text up to 200 characters`);
-    return { from, to, ports: ports as string[], ...(r.description ? { description: r.description as string } : {}) };
+    if (r.strict !== undefined && typeof r.strict !== 'boolean') throw new HttpError(400, at + 'strict must be boolean');
+    return { from, to, ports: ports as string[], ...(r.strict ? { strict: true } : {}), ...(r.description ? { description: r.description as string } : {}) };
   }
 
   private checkSshKeys(keys: unknown, field: string): string[] {
@@ -585,15 +621,30 @@ export class Hub {
     return !!f && Date.now() - f.at <= 10 * 60_000 && f.n >= 20;
   }
 
+  // A WireGuard handshake can stay fresh while the client is cut off from
+  // DNS and rule updates. Match the client's unconfirmedFor grace period.
+  private controlStale(n: HubNode): boolean {
+    const last = this.seen.get(n.id);
+    return !n.disabled && this.online(n) && last !== undefined && Date.now() - last > 90_000;
+  }
+
   private online(n: HubNode): boolean {
-    const s = this.stats.get(n.publicKey);
+    const s = this.stats.get(this.gatewayOf(n)?.key ?? n.publicKey);
     return !!s && s.lastHandshake > 0 && Date.now() - s.lastHandshake * 1000 < ONLINE_MS;
   }
 
   // --- views -------------------------------------------------------------------
 
+  private transportStats(n: HubNode) {
+    const gateway = this.gatewayOf(n);
+    const stats = this.stats.get(gateway?.key ?? n.publicKey);
+    if (!gateway || !stats) return stats;
+    // Never duplicate the entire gateway's byte totals on each tub.
+    return { ...stats, ...(gateway.counters[n.id] ?? { rx: 0, tx: 0, rxBps: 0, txBps: 0 }) };
+  }
+
   nodeView(n: HubNode) {
-    const s = this.stats.get(n.publicKey);
+    const s = this.transportStats(n);
     return {
       id: n.id,
       name: n.name,
@@ -604,9 +655,12 @@ export class Hub {
       dnsName: n.kind === 'device' ? `${n.name}.${MESH_DOMAIN}` : undefined,
       hostname: n.hostname,
       os: n.os,
+      ...(n.deviceType && { deviceType: n.deviceType }),
+      ...(n.deviceType === 'tub' && n.tubInstance && { tubInstance: n.tubInstance }),
       ...(n.project ? { project: n.project } : {}),
       disabled: n.disabled,
       online: !n.disabled && this.online(n),
+      ...(this.controlStale(n) && { controlStale: true }),
       lastHandshakeAt: s?.lastHandshake ? new Date(s.lastHandshake * 1000).toISOString() : undefined,
       endpoint: s?.endpoint,
       // Hub to machine and back; machine to machine through the hub is about the sum of the two machines' times.
@@ -667,9 +721,60 @@ export class Hub {
    */
   async open(account: Account) {
     if (!this.data.accounts[account.sub] && !this.host.suspended(account.sub)) {
+      // Public visitors can browse without consuming a scarce address block.
+      // The first write provisions the real default network through ensure().
+      if (this.host.deferAllocation?.(account.sub)) {
+        const view = this.view(account);
+        view.networks.push(this.networkView({ sub: account.sub, name: 'default', isolated: false, subnet: 0, createdAt: '' }, undefined, []));
+        return view;
+      }
       await this.host.update((d) => void this.ensure(d.hub, account.sub));
     }
     return this.view(account);
+  }
+
+  private brokerRows:BrokerView[]=[];
+  private brokerLease?:NodeJS.Timeout;
+  private brokerEnabled=false;
+  private connections(){
+    return this.host.connected?hostedConnections(this.data,this.host):privateConnections(this.data,this.brokerRows);
+  }
+  private shared(sub:string){
+    return this.host.connected?sharedRules(this.data,this.host,sub):this.connections().filter(c=>c.sub===sub).flatMap(c=>c.rules);
+  }
+  brokerChanged(){this.changed();}
+  publishHead(attach?:{id:string;target:unknown}){
+    let data=this.data;
+    if(attach){
+      data={...data,privateLinks:structuredClone(data.privateLinks??{})};
+      updateLinks(data,attach.id,'attach',attach.target);
+    }
+    if(!this.data.hubKey)throw new HttpError(409,'The head is still starting.');
+    return {publicKey:this.data.hubKey,port:Number(this.cfg.endpoint.split(':').pop()),publications:publication(data)};
+  }
+  async linkHead(id:string,op:string,target:unknown){
+    if(!this.brokerRows.some(t=>t.id===id && !t.pending))throw new HttpError(409,'Wait for your friend to join.');
+    await this.host.update(d=>updateLinks(d.hub,id,op,target));
+    this.changed();
+  }
+  async receiveHead(rows:BrokerView[],enabled=true){
+    clearTimeout(this.brokerLease);
+    if(enabled)this.brokerLease=setTimeout(()=>void this.receiveHead([],false),45000).unref();
+    this.brokerEnabled=enabled;
+    if(JSON.stringify(rows)!==JSON.stringify(this.brokerRows)){
+      this.brokerRows=rows;
+      this.changed();
+    }
+    if(enabled && Object.keys(this.data.privateLinks??{}).some(id=>!rows.some(t=>t.id===id))){
+      await this.host.update(d=>{for(const id of Object.keys(d.hub.privateLinks??{})) if(!rows.some(t=>t.id===id))delete d.hub.privateLinks![id];});
+    }
+  }
+
+  async tunnel(account:Account, body:Record<string,unknown>, photo?:string) {
+    this.live(account);
+    const result=await this.host.update(d=>editTunnel(d.hub,this.host,account.sub,body,photo));
+    this.changed();
+    return result;
   }
 
   view(account: Account) {
@@ -678,8 +783,9 @@ export class Hub {
     return {
       endpoint: this.cfg.endpoint,
       ready: !!this.data.hubKey,
+      ...(this.host.connected ? {connect:this.host.connected(account.sub),tunnels:tunnelsFor(this.data,this.host,account.sub)} : account.sub==="owner"?{connect:this.brokerEnabled,tunnels:localView(this.data,this.brokerRows)}:{}),
       block: a ? blockCidr(this.pool, a.block) : undefined,
-      limits: { machines: this.cfg.maxNodes, assistSessions: this.cfg.maxSessions, rateKbps: this.host.uncapped(account.sub) ? 0 : this.cfg.rateKbps },
+      limits: { machines: this.cfg.maxNodes || null, assistSessions: this.cfg.maxSessions || null, rateKbps: this.host.uncapped(account.sub) ? 0 : this.cfg.rateKbps },
       networks: this.data.networks.filter((n) => n.sub === account.sub).map((n) => this.networkView(n, a, nodes)),
       assistSubnet: a ? subnetCidr(this.pool, a.block, ASSIST_SUBNET) : undefined,
       nodes: nodes.map((n) => this.nodeView(n)),
@@ -696,6 +802,8 @@ export class Hub {
       subnet: a ? subnetCidr(this.pool, a.block, n.subnet) : undefined,
       isolated: n.isolated,
       enforce: !!n.enforce,
+      defaultDeny: !!n.defaultDeny,
+      ...(n.color && { color: n.color }),
       description: n.description,
       machines: nodes.filter((x) => x.kind === 'device' && x.network === n.name).length,
     };
@@ -703,25 +811,66 @@ export class Hub {
 
   // --- owner: networks, machines, rules, keys -------------------------------------
 
-  async putNetwork(account: Account, name: string, body: { isolated?: unknown; enforce?: unknown; description?: unknown }) {
+  /** Evaluate a new, directional connection with the same allowances as the hub. */
+  checkPath(account: Account, from: string, to: string, protocol: string, port?: number) {
+    if (!['tcp', 'udp', 'icmp'].includes(protocol) ||
+        (protocol === 'icmp' ? port !== undefined : !Number.isInteger(port) || port! < 1 || port! > 65535))
+      throw new HttpError(400, 'use tcp or udp with port 1-65535, or icmp without a port');
+    this.live(account);
+    const src = this.nodeNamed(account.sub, from);
+    const dst = this.nodeNamed(account.sub, to);
+    if (src === dst) throw new HttpError(400, 'choose two distinct machines');
+    const nodes = this.nodesOf(account.sub).filter(n => !n.disabled);
+    const match = allowances(account.sub, this.data, nodes).find(a =>
+      a.from.includes(src.address) && a.to.includes(dst.address) &&
+      a.specs.some(p => p.proto === 'any' || (protocol === 'icmp' ? p.proto === 'icmp' :
+        (p.proto === protocol || p.proto === 'tcpudp') && p.from! <= port! && port! <= p.to!)));
+    const disabled = src.disabled || dst.disabled;
+    return { from: src.name, to: dst.name, protocol, port, allowed: !disabled && !!match,
+      reason: disabled ? 'disabled' : match?.kind ?? 'no matching allowance' };
+  }
+
+  async putNetwork(account: Account, name: string, body: { subnet?: unknown; defaultDeny?: unknown; isolated?: unknown; enforce?: unknown; color?: unknown; description?: unknown }) {
     this.live(account);
     if (!NAME.test(name) || RESERVED_NETWORKS.has(name)) throw new HttpError(400, 'a network name is 1 to 32 lowercase letters, digits and dashes (not assist, all, any, none or hub)');
+    if (body.defaultDeny !== undefined && typeof body.defaultDeny !== 'boolean') throw new HttpError(400, 'defaultDeny must be boolean');
     if (body.isolated !== undefined && typeof body.isolated !== 'boolean') throw new HttpError(400, 'isolated must be true or false');
+    if (body.color !== undefined && body.color !== null &&
+        (typeof body.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(body.color))) {
+      throw new HttpError(400, 'color must be a six-digit hex color or null for automatic');
+    }
     if (body.enforce !== undefined && typeof body.enforce !== 'boolean') throw new HttpError(400, 'enforce must be true or false');
     if (body.description !== undefined && body.description !== null && (typeof body.description !== 'string' || body.description.length > 200)) throw new HttpError(400, 'description must be text up to 200 characters');
     const out = await this.host.update((d) => {
       this.ensure(d.hub, account.sub);
       let net = d.hub.networks.find((n) => n.sub === account.sub && n.name === name);
       const created = !net;
+      let requested: number | undefined;
+      if (body.subnet !== undefined) {
+        const { block } = d.hub.accounts[account.sub];
+        requested = Array.from({ length: ASSIST_SUBNET }, (_, i) => i)
+          .find(i => subnetCidr(this.pool, block, i) === body.subnet);
+        if (requested === undefined) throw new HttpError(400, 'choose a network subnet inside ' + blockCidr(this.pool, block) + ' excluding the assist subnet');
+        if (d.hub.networks.some(n => n.sub === account.sub && n !== net && n.subnet === requested))
+          throw new HttpError(409, 'subnet already in use');
+        if (net && net.subnet !== requested) {
+          if (this.nodesOf(account.sub, d.hub).some(n => n.network === name))
+            throw new HttpError(409, 'move the machines off this network before changing its subnet');
+          net.subnet = requested;
+        }
+      }
       if (!net) {
-        const subnet = this.freeSubnet(d.hub, account.sub);
+        const subnet = requested ?? this.freeSubnet(d.hub, account.sub);
         if (subnet === undefined) throw new HttpError(409, `an account can have ${ASSIST_SUBNET} networks, one per subnet`, { reason: 'limit' });
         net = { sub: account.sub, name, isolated: false, subnet, createdAt: new Date().toISOString() };
         d.hub.networks.push(net);
       }
+      if (typeof body.defaultDeny === 'boolean') net.defaultDeny = body.defaultDeny;
       if (typeof body.isolated === 'boolean') net.isolated = body.isolated;
       if (body.enforce === true) net.enforce = true;
       else if (body.enforce === false) delete net.enforce;
+      if (body.color === null) delete net.color;
+      else if (typeof body.color === 'string') net.color = body.color.toLowerCase();
       if (body.description === null) delete net.description;
       else if (typeof body.description === 'string') net.description = body.description;
       return { created, network: this.networkView(net, d.hub.accounts[account.sub], this.nodesOf(account.sub, d.hub)) };
@@ -742,17 +891,25 @@ export class Hub {
       if (rules.length) throw new HttpError(409, `rules use ${name} (${rules.map((r) => r.id).join(', ')}); change them first`, { reason: 'in-use' });
       const sessions = Object.values(d.hub.sessions).filter((s) => s.sub === account.sub && s.state !== 'ended' && s.from.includes(name));
       if (sessions.length) throw new HttpError(409, `assist sessions let ${name} in; end them first`, { reason: 'in-use' });
+      for(const t of d.hub.tunnels??[]) for(const side of [t.owner,t.friend])
+        if(side?.sub===account.sub) side.links=side.links.filter(l=>!('network' in l && l.network===name));
+      for(const [id,links] of Object.entries(d.hub.privateLinks??{}))
+        d.hub.privateLinks![id]=links.filter(l=>!('network' in l && l.network===name));
       d.hub.networks.splice(i, 1);
       for (const c of Object.values(d.hub.codes)) if (c.sub === account.sub && c.network === name) delete d.hub.codes[c.id];
     });
     this.changed(account.sub);
   }
 
-  async patchNode(account: Account, id: string, body: { name?: unknown; network?: unknown; disabled?: unknown }) {
+  async patchNode(account: Account, id: string, body: { name?: unknown; network?: unknown; disabled?: unknown; deviceType?: unknown }) {
     this.live(account);
     const out = await this.host.update((d) => {
       const n = this.nodeNamed(account.sub, id, d.hub);
-      if (n.kind !== 'device' && (body.name !== undefined || body.network !== undefined)) throw new HttpError(409, 'an assist guest belongs to its session; end the session instead', { reason: 'assist' });
+      if (n.kind !== 'device' && (body.deviceType !== undefined || body.name !== undefined || body.network !== undefined)) throw new HttpError(409, 'an assist guest belongs to its session; end the session instead', { reason: 'assist' });
+      if (body.deviceType !== undefined) {
+        if (body.deviceType === null) delete n.deviceType;
+        else n.deviceType = deviceType(body.deviceType);
+      }
       if (body.name !== undefined) {
         if (typeof body.name !== 'string' || !NAME.test(body.name)) throw new HttpError(400, 'a machine name is 1 to 32 lowercase letters, digits and dashes');
         if (this.nodesOf(account.sub, d.hub).some((x) => x.name === body.name && x.id !== n.id)) throw new HttpError(409, `another machine is named ${body.name}`, { reason: 'taken' });
@@ -793,6 +950,10 @@ export class Hub {
 
   /** Removes a machine and every rule that names it, so a later machine with the same name gets none of its access. */
   private dropNode(d: HubData, n: HubNode): void {
+    for(const t of d.tunnels??[]) for(const side of [t.owner,t.friend])
+      if(side?.sub===n.sub) side.links=side.links.filter(l=>!('node' in l && l.node===n.id));
+    for(const [id,links] of Object.entries(d.privateLinks??{}))
+      d.privateLinks![id]=links.filter(l=>!('node' in l && l.node===n.id));
     delete d.nodes[n.id];
     const sel = `node:${n.name}`;
     d.rules = d.rules.filter((r) => !(r.sub === n.sub && (r.from === sel || r.to === sel)));
@@ -806,8 +967,22 @@ export class Hub {
     const out = await this.host.update((d) => {
       this.ensure(d.hub, account.sub);
       const clean = rules.map((r, i) => this.cleanRule(d.hub, account.sub, r as Record<string, unknown>, i));
+      const routed = new Set(d.hub.rules.filter(r => r.sub === account.sub && r.viaHub).map(connectionKey));
+      for (const rule of clean) if (routed.has(connectionKey(rule))) rule.viaHub = true;
       const now = new Date().toISOString();
-      d.hub.rules = [...d.hub.rules.filter((r) => r.sub !== account.sub), ...clean.map((r) => ({ id: randomId('r'), sub: account.sub, ...r, createdAt: now }))];
+      // Older dashboards send only selectors, ports and description when editing
+      // another rule. Keep strict policies and stable IDs for unchanged entries.
+      const previous = d.hub.rules.filter(r => r.sub === account.sub);
+      const key = (r: Pick<HubRule, 'from' | 'to' | 'ports'>) => JSON.stringify([r.from, r.to, r.ports]);
+      const strict = new Set(previous.filter(r => r.strict).map(key));
+      const next = clean.map((r, i) => {
+        const k = key(r);
+        if (rules[i].strict === undefined && strict.has(k)) r.strict = true;
+        const index = previous.findIndex(old => key(old) === k && old.strict === r.strict);
+        const old = index < 0 ? undefined : previous.splice(index, 1)[0];
+        return { id: old?.id ?? randomId('r'), sub: account.sub, ...r, createdAt: old?.createdAt ?? now };
+      });
+      d.hub.rules = [...d.hub.rules.filter(r => r.sub !== account.sub), ...next];
       return d.hub.rules.filter((r) => r.sub === account.sub).map(({ sub: _s, ...r }) => r);
     });
     this.changed(account.sub);
@@ -818,10 +993,82 @@ export class Hub {
     this.live(account);
     const out = await this.host.update((d) => {
       this.ensure(d.hub, account.sub);
-      if (d.hub.rules.filter((r) => r.sub === account.sub).length >= 500) throw new HttpError(409, 'an account can have 500 rules', { reason: 'limit' });
-      const r: HubRule = { id: randomId('r'), sub: account.sub, ...this.cleanRule(d.hub, account.sub, body), createdAt: new Date().toISOString() };
+      if (body?.bothWays !== undefined && typeof body.bothWays !== 'boolean') throw new HttpError(400, 'bothWays must be true or false');
+      if (body?.viaHub !== undefined && typeof body.viaHub !== 'boolean') throw new HttpError(400, 'viaHub must be true or false');
+      const clean = this.cleanRule(d.hub, account.sub, body);
+      const pair = connectionKey(clean);
+      const existing = d.hub.rules.filter(r => r.sub === account.sub && connectionKey(r) === pair);
+      if (body.viaHub || existing.some(r => r.viaHub)) clean.viaHub = true;
+      const reverse = body.bothWays && clean.from !== clean.to;
+      // A two-way cable must never leave a half-open link at the account limit.
+      if (d.hub.rules.filter((r) => r.sub === account.sub).length + (reverse ? 2 : 1) > 500) throw new HttpError(409, 'an account can have 500 rules', { reason: 'limit' });
+      // The route belongs to the entire pair, even when adding one port or direction.
+      if (clean.viaHub) for (const rule of existing) rule.viaHub = true;
+      const r: HubRule = { id: randomId('r'), sub: account.sub, ...clean, createdAt: new Date().toISOString() };
       d.hub.rules.push(r);
+      if (reverse) d.hub.rules.push({ ...r, id: randomId('r'), from: r.to, to: r.from });
       const { sub: _s, ...view } = r;
+      return view;
+    });
+    this.changed(account.sub);
+    return out;
+  }
+
+  /** A direct peer carries every port in both directions. Never change the VLAN's policy here. */
+  async setLinkRoute(account: Account, id: string, viaHub: unknown) {
+    this.live(account);
+    if (typeof viaHub !== 'boolean') throw new HttpError(400, 'viaHub must be true or false');
+    await this.host.update(d => {
+      const mine = d.hub.rules.filter(r => r.sub === account.sub);
+      const rule = mine.find(r => r.id === id);
+      if (!rule) throw new HttpError(404, 'no such rule');
+      const pair = connectionKey(rule);
+      for (const r of mine) {
+        if (connectionKey(r) !== pair) continue;
+        if (viaHub) r.viaHub = true;
+        else delete r.viaHub;
+      }
+    });
+    this.changed(account.sub);
+    return { viaHub };
+  }
+
+  /** Update one rule and optionally its reverse in the same transaction. */
+  async updateRulePorts(account: Account, id: string, body: Record<string, unknown>) {
+    this.live(account);
+    const out = await this.host.update((d) => {
+      const rule = d.hub.rules.find(r => r.sub === account.sub && r.id === id);
+      if (!rule) throw new HttpError(404, 'no such rule');
+      if (!Array.isArray(body?.ports)) throw new HttpError(400, 'provide a list of ports');
+      if (JSON.stringify(body.previousPorts) !== JSON.stringify(rule.ports) ||
+          (body.previousDescription ?? '') !== (rule.description ?? '')) {
+        throw new HttpError(409, 'This rule has changed. Close the editor and try again.');
+      }
+      const reverse = body.reverseId === undefined ? undefined : d.hub.rules.find(r =>
+        r.sub === account.sub && r.id === body.reverseId && r !== rule && r.from === rule.to && r.to === rule.from);
+      if (body.reverseId !== undefined && (!reverse ||
+          JSON.stringify(body.previousReversePorts) !== JSON.stringify(reverse.ports))) {
+        throw new HttpError(409, 'The reverse rule has changed. Close the editor and try again.');
+      }
+      // Validate both updates before mutating either rule. Only an explicit removal
+      // can delete a rule when its last port goes away.
+      const prepare = (target: HubRule, ports: unknown) => {
+        if (!Array.isArray(ports)) throw new HttpError(400, 'provide a list of ports');
+        if (!ports.length && body.removeLast === true && target.ports.length === 1) return null;
+        return this.cleanRule(d.hub, account.sub, { ...target, ports,
+          description: target === rule ? body.description ?? rule.description : target.description });
+      };
+      const clean = prepare(rule, body.ports);
+      const other = reverse && prepare(reverse, body.reversePorts);
+      if (clean) {
+        rule.ports = clean.ports;
+        if (clean.description) rule.description = clean.description;
+        else delete rule.description;
+      } else d.hub.rules = d.hub.rules.filter(r => r !== rule);
+      if (reverse && other) reverse.ports = other.ports;
+      else if (reverse) d.hub.rules = d.hub.rules.filter(r => r !== reverse);
+      if (!clean) return { removed: true };
+      const { sub: _s, ...view } = rule;
       return view;
     });
     this.changed(account.sub);
@@ -846,7 +1093,7 @@ export class Hub {
     const clean: Record<string, { x: number; y: number }> = {};
     for (const [k, v] of entries) {
       const p = v as { x?: unknown; y?: unknown };
-      if (!/^(?:hub|assist|(?:net|node):[a-z0-9-]{1,40})$/.test(k)) throw new HttpError(400, `positions: "${k}" is not hub, assist, net:<name> or node:<id>`);
+      if (!/^(?:hub|assist|(?:net|node|tunnel):[a-z0-9-]{1,40})$/.test(k)) throw new HttpError(400, `positions: "${k}" is not hub, assist, net:<name> or node:<id>`);
       if (typeof p?.x !== 'number' || typeof p?.y !== 'number' || !Number.isFinite(p.x) || !Number.isFinite(p.y) || Math.abs(p.x) > 1e5 || Math.abs(p.y) > 1e5) throw new HttpError(400, `positions["${k}"] must be {x, y} numbers`);
       clean[k] = { x: Math.round(p.x), y: Math.round(p.y) };
     }
@@ -854,7 +1101,7 @@ export class Hub {
       const a = this.ensure(d.hub, account.sub);
       const nets = new Set(d.hub.networks.filter((n) => n.sub === account.sub).map((n) => `net:${n.name}`));
       const nodes = new Set(this.nodesOf(account.sub, d.hub).map((n) => `node:${n.id}`));
-      a.layout = Object.fromEntries(Object.entries(clean).filter(([k]) => k === 'hub' || k === 'assist' || nets.has(k) || nodes.has(k)));
+      a.layout = Object.fromEntries(Object.entries(clean).filter(([k]) => k === 'hub' || k === 'assist' || nets.has(k) || nodes.has(k) || (this.host.connected?tunnelsFor(d.hub,this.host,account.sub):this.brokerRows).some(t=>k==="tunnel:"+t.id)));
       return a.layout;
     });
   }
@@ -880,8 +1127,11 @@ export class Hub {
     };
   }
 
-  async createCode(account: Account, body: { network?: unknown; name?: unknown; uses?: unknown; ttlMinutes?: unknown }) {
+  async createCode(account: Account, body: { tubInstance?: unknown; deviceType?: unknown; network?: unknown; name?: unknown; uses?: unknown; ttlMinutes?: unknown }, onHead = false) {
     this.live(account);
+    const tubInstance = body.tubInstance;
+    if (tubInstance !== undefined && (body.deviceType !== 'tub' || typeof tubInstance !== 'string' || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(tubInstance)))
+      throw new HttpError(400, 'Invalid Tubs instance name');
     const network = body.network === undefined ? 'default' : body.network;
     if (typeof network !== 'string') throw new HttpError(400, 'network must be a network name');
     if (body.name !== undefined && (typeof body.name !== 'string' || !NAME.test(body.name))) throw new HttpError(400, 'a machine name is 1 to 32 lowercase letters, digits and dashes');
@@ -902,6 +1152,9 @@ export class Hub {
         hash: hashCode(code),
         kind: 'device',
         network,
+        ...(body.deviceType !== undefined && { deviceType: deviceType(body.deviceType) }),
+        ...(tubInstance && { tubInstance }),
+        ...(onHead && { onHead: true }),
         ...(body.name ? { name: body.name as string } : {}),
         usesLeft: uses as number,
         expiresAt: new Date(Date.now() + (ttl as number) * 60_000).toISOString(),
@@ -952,7 +1205,7 @@ export class Hub {
       const keys = body.sshKeys === undefined ? a.sshKeys : this.checkSshKeys(body.sshKeys, 'sshKeys');
       if (!keys.length) throw new HttpError(400, 'give sshKeys (the public keys helpers connect with), or set the account\'s default keys with PUT /v1/hub/ssh-keys');
       const open = Object.values(d.hub.sessions).filter((x) => x.sub === account.sub && x.state !== 'ended').length;
-      if (open >= this.cfg.maxSessions) throw new HttpError(409, `an account can have ${this.cfg.maxSessions} assist sessions open at once; end one first`, { reason: 'limit' });
+      if (this.cfg.maxSessions > 0 && open >= this.cfg.maxSessions) throw new HttpError(409, `an account can have ${this.cfg.maxSessions} assist sessions open at once; end one first`, { reason: 'limit' });
       const now = new Date();
       const expiresAt = new Date(now.getTime() + (ttl as number) * 60_000).toISOString();
       const id = randomId('s');
@@ -1110,11 +1363,11 @@ export class Hub {
     const token = NODE_TOKEN_PREFIX + randomBytes(32).toString('base64url');
     const node = await this.host.update((d) => {
       const c = d.hub.codes[found.id];
-      if (!c || c.hash !== h || c.usesLeft < 1) throw new HttpError(404, 'this code is unknown, used up or expired');
-      if (Object.values(d.hub.nodes).some((n) => n.publicKey === publicKey)) throw new HttpError(409, 'a machine with this key is already on the hub', { reason: 'key' });
+      if (!c || c.hash !== h || c.usesLeft < 1 || Date.parse(c.expiresAt) <= Date.now()) throw new HttpError(404, 'this code is unknown, used up or expired');
+      if (this.gateways.has(publicKey) || Object.values(d.hub.nodes).some((n) => n.publicKey === publicKey)) throw new HttpError(409, 'a machine with this key is already on the hub', { reason: 'key' });
       this.ensure(d.hub, c.sub);
       const mine = this.nodesOf(c.sub, d.hub);
-      if (c.kind === 'device' && mine.filter((n) => n.kind === 'device').length >= this.cfg.maxNodes) throw new HttpError(409, `an account can have ${this.cfg.maxNodes} machines on the hub`, { reason: 'limit' });
+      if (this.cfg.maxNodes > 0 && c.kind === 'device' && mine.filter((n) => n.kind === 'device').length >= this.cfg.maxNodes) throw new HttpError(409, `an account can have ${this.cfg.maxNodes} machines on the hub`, { reason: 'limit' });
       const address = this.addressFor(d.hub, { sub: c.sub, kind: c.kind, network: c.kind === 'device' ? (c.network ?? 'default') : '' });
       const s = c.sessionId ? d.hub.sessions[c.sessionId] : undefined;
       if (c.kind === 'assist' && (!s || s.state !== 'waiting')) throw new HttpError(410, 'this assist session has ended');
@@ -1124,6 +1377,9 @@ export class Hub {
         sub: c.sub,
         name: c.kind === 'assist' ? this.uniqueName(d.hub, c.sub, `guest-${s!.id.slice(1, 7)}`) : this.uniqueName(d.hub, c.sub, c.name ?? sanitizeName(hostname)),
         kind: c.kind,
+        ...(c.deviceType && { deviceType: c.deviceType }),
+        ...(c.tubInstance && { tubInstance: c.tubInstance }),
+        ...(c.onHead && { onHead: true }),
         network: c.kind === 'device' ? (c.network ?? 'default') : '',
         address,
         publicKey,
@@ -1164,7 +1420,7 @@ export class Hub {
     const suspended = this.host.suspended(n.sub);
     return {
       node: { id: n.id, name: n.name, kind: n.kind, network: n.network || undefined, address: n.address, disabled: n.disabled || suspended },
-      hub: { publicKey: this.data.hubKey, endpoint: this.cfg.endpoint, address: hubAddress(this.pool), allowedIps: [blockCidr(this.pool, a.block), `${hubAddress(this.pool)}/32`] },
+      hub: { publicKey: this.data.hubKey, endpoint: this.cfg.endpoint, address: hubAddress(this.pool), allowedIps: [blockCidr(this.pool, a.block), `${hubAddress(this.pool)}/32`, ...routesFor(this.shared(n.sub),n.address).map(ip=>ip+"/32")] },
       mtu: 1420,
       keepalive: 25,
       pollSeconds: n.kind === 'assist' ? 2 : 30,
@@ -1194,11 +1450,11 @@ export class Hub {
    */
   private dnsConfig(sub: string, n?: HubNode) {
     const devices = this.nodesOf(sub).filter((x) => x.kind === 'device');
-    const records = devices.map((x) => ({ name: x.name, address: x.address }));
+    const records: { name: string; address: string; alias?: true }[] = devices.map((x) => ({ name: x.name, address: x.address }));
     if (n?.project) {
       const machines = new Set(devices.map((x) => x.name));
       for (const [part, ms] of this.partsOf(devices, n.project.name)) {
-        if (ms.length === 1 && !machines.has(part)) records.push({ name: part, address: ms[0]!.address });
+        if (ms.length === 1 && !machines.has(part)) records.push({ name: part, address: ms[0]!.address, alias: true });
       }
     }
     records.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
@@ -1252,13 +1508,14 @@ export class Hub {
     if (!n.project) return { project: null, parts: [], clashes: [] };
     const parts = this.partsOf(this.nodesOf(n.sub), n.project.name);
     const out = [...parts.values()].flat().map((x) => {
-      const s = this.stats.get(x.publicKey);
+      const s = this.stats.get(this.gatewayOf(x)?.key ?? x.publicKey);
       return {
         part: x.project!.part,
         ...(x.project!.place ? { place: x.project!.place } : {}),
         machine: x.name,
         address: x.address,
         online: !x.disabled && this.online(x),
+        ...(this.controlStale(x) && { controlStale: true }),
         ...(s?.lastHandshake ? { lastHandshakeAt: new Date(s.lastHandshake * 1000).toISOString() } : {}),
         self: x.id === n.id,
       };
@@ -1320,7 +1577,7 @@ export class Hub {
   // with the same allowances the hub uses.
 
   private setCaps(n: HubNode, caps: string): void {
-    const next = new Set(caps.split(',').map((c) => c.trim()).filter((c) => /^[a-z-]{1,20}$/.test(c)).slice(0, 10));
+    const next = new Set(caps.split(',').map((c) => c.trim()).filter((c) => /^[a-z0-9-]{1,20}$/.test(c)).slice(0, 10));
     const prev = this.caps.get(n.id);
     if (prev && prev.size === next.size && [...next].every((c) => prev.has(c))) return;
     this.caps.set(n.id, next);
@@ -1332,7 +1589,7 @@ export class Hub {
     if (n.kind !== 'device') return 'guest';
     if (n.disabled || this.host.suspended(n.sub)) return 'off';
     if (d.networks.find((x) => x.sub === n.sub && x.name === n.network)?.enforce) return 'enforced';
-    if (!this.caps.get(n.id)?.has('direct')) return 'client';
+    if (this.gatewayOf(n) || !this.caps.get(n.id)?.has('direct')) return 'client';
     return undefined;
   }
 
@@ -1348,19 +1605,36 @@ export class Hub {
 
   /** What a device needs for direct paths: its own filter, and the peers it may reach directly. */
   private directConfig(n: HubNode) {
-    const allow = this.allowancesOf(n.sub);
+    const allow = [...this.allowancesOf(n.sub), ...this.shared(n.sub)];
     const filter = { address: n.address, hub: hubAddress(this.pool), inbound: n.disabled ? [] : inboundFor(n.address, allow) };
     const reason = this.relayReason(n);
     if (reason) return { filter, direct: { reason, peers: [] } };
-    const mine = hostOf(this.stats.get(n.publicKey)?.endpoint);
-    const peers = this.nodesOf(n.sub)
-      .filter((m) => m.id !== n.id && !this.relayReason(m) && this.online(m) && V4_ENDPOINT.test(this.stats.get(m.publicKey)?.endpoint ?? '') && mayTalk(allow, n.address, m.address))
+    const mine = hostOf(this.stats.get(this.gatewayOf(n)?.key ?? n.publicKey)?.endpoint);
+    const ipv6 = this.caps.get(n.id)?.has('direct-ipv6') ?? false;
+    const head = hostOf(this.cfg.endpoint);
+    const nodes = this.nodesOf(n.sub);
+    // A matching hub route wins even if another rule or the shared VLAN also grants access.
+    const routed = new Set<string>();
+    for (const rule of this.data.rules) {
+      if (rule.sub !== n.sub || !rule.viaHub) continue;
+      const from = resolveSelector(rule.from, nodes), to = resolveSelector(rule.to, nodes);
+      if (from.includes(n.address)) for (const addr of to) routed.add(addr);
+      if (to.includes(n.address)) for (const addr of from) routed.add(addr);
+    }
+    const peers = nodes
+      .filter((m) => m.id !== n.id && !routed.has(m.address) && !this.relayReason(m) && this.online(m) && usableEndpoint(this.stats.get(m.publicKey)?.endpoint, ipv6) && mayTalk(allow, n.address, m.address))
       .sort((a, b) => a.address.localeCompare(b.address))
       .map((m) => {
         const endpoint = this.stats.get(m.publicKey)!.endpoint!;
         const r = this.reportOf(m.id);
         // Behind the same public address, the LAN is the way: many routers won't send a machine's packets back in to its neighbour.
         const lan = mine && hostOf(endpoint) === mine && r?.listenPort ? r.lan.slice(0, 3).map((ip) => `${ip}:${r.listenPort}`) : [];
+        // A local sidecar talks to the head on its Docker bridge. For a remote
+        // IPv6 peer, try the host's public address with the observed UDP port.
+        // WireGuard must complete a handshake before moving data off the hub.
+        if (m.onHead && ipv6 && mine && isIPv6(mine) && head && isIPv6(head) && PRIVATE_V4.test(hostOf(endpoint) ?? '')) {
+          lan.push(`[${head}]:${endpoint.split(':')[1]}`);
+        }
         return { id: m.id, name: m.name, publicKey: m.publicKey, address: m.address, endpoints: [...lan, endpoint] };
       });
     return { filter, direct: { keepalive: DIRECT_KEEPALIVE, peers } };
@@ -1379,7 +1653,7 @@ export class Hub {
       ids.add(n.id);
       if (only && n.sub !== only) continue;
       const r = this.reportOf(n.id);
-      const sig = [this.relayReason(n) ?? '', this.online(n) ? 1 : 0, this.stats.get(n.publicKey)?.endpoint ?? '', r?.listenPort ?? '', r?.lan.join(',') ?? ''].join('|');
+      const sig = [this.relayReason(n) ?? '', this.online(n) ? 1 : 0, this.stats.get(this.gatewayOf(n)?.key ?? n.publicKey)?.endpoint ?? '', r?.listenPort ?? '', r?.lan.join(',') ?? ''].join('|');
       if (this.directSig.get(n.id) === sig) continue;
       this.directSig.set(n.id, sig);
       subs.add(n.sub);
@@ -1438,6 +1712,42 @@ export class Hub {
 
   /** How a machine's traffic travels: whether it may go direct, and how each of its direct peers is doing. */
   private directView(n: HubNode) {
+    const g = this.gatewayOf(n);
+    if (g && !n.disabled) {
+      const rules = this.allowancesOf(n.sub);
+      const peers = this.nodesOf(n.sub).flatMap<{
+        id: string;
+        state: 'direct' | 'failed';
+        endpoint?: string;
+        local: boolean;
+        via?: string;
+        rttMs?: number;
+        loss: number;
+        switches: number;
+      }>((m) => {
+        const other = this.gatewayOf(m);
+        if (m.id === n.id || m.disabled || !mayTalk(rules, n.address, m.address)) return [];
+        if (other === g && g.local?.some(([a, b]) => a === n.address && b === m.address))
+          return [{ id: m.id, state: 'direct' as const, endpoint: undefined, local: true, via: undefined, rttMs: undefined, loss: 0, switches: 0 }];
+        const l = other && g.links[other.key];
+        if (!l || m.disabled || !other) return [];
+        const relay = l.relay && this.gateways.get(l.relay);
+        const via = relay && this.data.nodes[relay.ids[0]!];
+        return [
+          {
+            id: m.id,
+            state: l.loss >= 0.5 ? ('failed' as const) : ('direct' as const),
+            endpoint: undefined,
+            local: false,
+            via: via ? via.tubInstance || via.name : undefined,
+            rttMs: l.rtt,
+            loss: l.loss,
+            switches: l.switches,
+          },
+        ];
+      });
+      return { peers, gateway: g.slot };
+    }
     const reason = this.relayReason(n);
     const r = this.reportOf(n.id);
     return {
@@ -1448,7 +1758,7 @@ export class Hub {
 
   /** A machine's own receive and send rates, through the hub and direct together. */
   private rates(n: HubNode): { inBps: number; outBps: number } {
-    const s = this.stats.get(n.publicKey);
+    const s = this.transportStats(n);
     let inBps = s?.txBps ?? 0;
     let outBps = s?.rxBps ?? 0;
     for (const p of this.reportOf(n.id)?.peers.values() ?? []) {
@@ -1461,19 +1771,147 @@ export class Hub {
 
   // --- the hub agent ----------------------------------------------------------------
 
+  // Never infer gateway ownership from a hostname, display label or source IP.
+  // Leases disappear on restart, so a stopped gateway can't retain a /32.
+  private gateways = new Map<string, Gateway>();
+  private gatewayOf(n: HubNode) {
+    return [...this.gateways.values()].find((g) => g.sub === n.sub && g.ids.includes(n.id));
+  }
+
+  gateway(body: Record<string, unknown>) {
+    const { key, proof, tokens, links } = body;
+    if (
+      typeof key !== 'string' ||
+      !WG_KEY.test(key) ||
+      key === this.data.hubKey ||
+      key === Buffer.alloc(32).toString('base64') ||
+      typeof proof !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(proof) ||
+      !Array.isArray(tokens) ||
+      !tokens.length ||
+      (this.cfg.maxNodes > 0 && tokens.length > this.cfg.maxNodes)
+    )
+      throw new HttpError(400, 'invalid gateway credentials');
+    const byToken = new Map(Object.values(this.data.nodes).map((n) => [n.tokenHash, n]));
+    const nodes = tokens.map((token) => {
+      const n = typeof token === 'string' && token.startsWith(NODE_TOKEN_PREFIX) && byToken.get(hashKey(token));
+      if (!n) throw new HttpError(410, 'invalid or revoked gateway member');
+      return n;
+    });
+    const sub = nodes[0]!.sub;
+    if (this.host.suspended(sub) || nodes.some((n) => n.sub !== sub || n.kind !== 'device'))
+      throw new HttpError(403, 'one account and permanent devices only');
+    const old = this.gateways.get(key);
+    if (old && (old.sub !== sub || old.proof !== hashKey(proof))) throw new HttpError(403, 'gateway key in use');
+    if (Object.values(this.data.nodes).some((n) => n.publicKey === key) || nodes.some((n) => (this.gatewayOf(n)?.key ?? key) !== key))
+      throw new HttpError(409, 'device or key in use');
+    const ids = [...new Set(nodes.map((n) => n.id))].sort();
+    const now = Date.now();
+    const all = [...this.gateways.values()].filter((g) => g.sub === sub);
+    let slot = old?.slot ?? 1;
+    if (!old) while (all.some((g) => g.slot === slot)) slot++;
+    if (slot > 16000) throw new HttpError(409, 'gateway pool full');
+    const g: Gateway = {
+      key,
+      sub,
+      ids,
+      slot,
+      proof: hashKey(proof),
+      at: now,
+      links: {},
+      counters: {},
+      transit: body.transit === true,
+      lan: Array.isArray(body.lan)
+        ? body.lan.filter((ip): ip is string => typeof ip === 'string' && isIPv4(ip) && PRIVATE_V4.test(ip)).slice(0, 3)
+        : [],
+    };
+    const counters = body.counters as Record<string, { rx: number; tx: number }> | undefined;
+    for (const id of ids) {
+      const c = counters?.[id],
+        prev = old?.counters[id];
+      if (!c || !Number.isSafeInteger(c.rx) || !Number.isSafeInteger(c.tx) || c.rx < 0 || c.tx < 0) continue;
+      const rate = (n: number, before: number | undefined) =>
+        old && now - old.at > 250 && before !== undefined ? Math.max(0, Math.round((1000 * (n - before)) / (now - old.at))) : 0;
+      g.counters[id] = { rx: c.rx, tx: c.tx, rxBps: rate(c.rx, prev?.rx), txBps: rate(c.tx, prev?.tx) };
+    }
+    if (links && typeof links === 'object')
+      for (const [k, v] of Object.entries(links)) {
+        if (!all.some((x) => x.key === k) || !v || !Number.isFinite(v.rtt) || !Number.isFinite(v.loss)) continue;
+        const relay = all.find((x) => x.key === v.relay);
+        g.links[k] = {
+          rtt: Math.max(0, Math.min(v.rtt, 60000)),
+          loss: Math.max(0, Math.min(v.loss, 1)),
+          switches: Number.isSafeInteger(v.switches) ? v.switches : 0,
+          ...(relay ? { relay: relay.key } : {}),
+        };
+      }
+    this.gateways.set(key, g);
+    for (const n of nodes) this.seen.set(n.id, now);
+    if (old?.ids.join() !== ids.join()) this.changed(sub);
+    const endpoint = (k: string) => {
+      const s = this.stats.get(k);
+      return s && now - s.lastHandshake * 1000 < ONLINE_MS && usableEndpoint(s.endpoint, true) ? s.endpoint : undefined;
+    };
+    const plan = gatewayPlan(
+      this.data,
+      [...this.gateways.values()],
+      g,
+      endpoint,
+      { key: this.data.hubKey!, endpoint: this.cfg.endpoint, address: hubAddress(this.pool) },
+      blockCidr(this.pool, this.data.accounts[sub]!.block),
+    );
+    const shared=this.shared(sub);
+    const own=new Set(nodes.map(n=>n.address));
+    plan.rules.push(...shared.filter(r=>[...r.from,...r.to].some(ip=>own.has(ip))));
+    plan.remote=[...new Set(nodes.flatMap(n=>routesFor(shared,n.address)))];
+    g.local = plan.local;
+    return {
+      plan,
+      lastHandshake: this.stats.get(key)?.lastHandshake ?? 0,
+      nodes: nodes.map((n) => ({ remote:routesFor(shared,n.address), id: n.id, name: n.name, network: n.network, address: n.address, disabled: n.disabled, dns: this.dnsConfig(sub, n) })),
+    };
+  }
+
   agentState(): AgentState {
-    return renderAgentState({
+    const bridges=this.connections();
+    const state = renderAgentState({
+      bridges,
       pool: this.pool,
       data: this.data,
+      shared:sub=>this.shared(sub),
       suspended: new Set(Object.keys(this.data.accounts).filter((sub) => this.host.suspended(sub))),
       capKbps: (sub) => (this.host.uncapped(sub) ? 0 : this.cfg.rateKbps),
       listenPort: this.cfg.listenPort,
     });
+    const grouped = new Map<string, AgentState['peers'][number]>();
+    for (const peer of state.peers) {
+      const g = this.gatewayOf(this.data.nodes[peer.node]!);
+      const key = g?.key ?? peer.publicKey;
+      const existing = grouped.get(key);
+      if (existing) existing.allowedIps.push(...peer.allowedIps);
+      else grouped.set(key, { ...peer, publicKey: key });
+    }
+    const localKeys=new Set(grouped.keys());
+    for(const c of bridges){
+      if(localKeys.has(c.key)||c.key===this.data.hubKey)continue;
+      const peer=grouped.get(c.key)??{publicKey:c.key,node:'bridge',allowedIps:[],endpoint:c.endpoint};
+      peer.allowedIps=[...new Set([...peer.allowedIps,...c.remote.map(ip=>ip+'/32')])];
+      grouped.set(c.key,peer);
+    }
+    state.peers = [...grouped.values()];
+    return state;
   }
 
   /** The agent's long poll: returns at once when its version is behind, otherwise when something changes. */
+  private connectState = '';
   async pollAgent(after: number | undefined, waitMs: number): Promise<{ version: number; state: AgentState }> {
     if (after === this.version && waitMs > 0) await this.waiters.wait('agent', waitMs);
+    // A Connect lease can lapse without a mesh edit. Reconcile on long polls too.
+    const state=JSON.stringify((this.data.tunnels??[]).filter(t=>t.friend && (!t.owner.bridge||t.owner.bridge.until>Date.now()) && (!t.friend.bridge||t.friend.bridge.until>Date.now()) && this.host.connected?.(t.owner.sub) && this.host.connected?.(t.friend.sub)).map(t=>t.id));
+    if(this.connectState!==state){
+      if(this.connectState) this.changed();
+      this.connectState=state;
+    }
     return { version: this.version, state: this.agentState() };
   }
 
@@ -1588,6 +2026,21 @@ export class Hub {
   }
 
   /** The account's flows, newest first. */
+  /** Completed byte counters, grouped by the endpoints recorded at connection time. */
+  conversations(account: Account, since: string) {
+    const start = Date.parse(since);
+    if (!Number.isFinite(start)) throw new HttpError(400, 'since must be an ISO timestamp');
+    const links = this.db.prepare(`
+      SELECT src_node AS source, dst_node AS destination, src, dst, proto, dport AS port,
+        sum(verdict = 'allowed') AS allowed, sum(verdict = 'denied') AS denied,
+        sum(open) AS active, sum(bytes_out) AS sent, sum(bytes_in) AS received
+      FROM hub_flows WHERE sub = ? AND started >= ?
+      GROUP BY src_node, dst_node, src, dst, proto, dport
+      ORDER BY sum(bytes_out + bytes_in) DESC, max(started) DESC LIMIT 1001
+    `).all(account.sub, start);
+    return { since, truncated: links.length > 1000, links: links.slice(0, 1000) };
+  }
+
   flows(account: Account, q: URLSearchParams) {
     const limit = Math.min(1000, Math.max(1, Number(q.get('limit') ?? 200) || 200));
     const sinceRaw = q.get('since');
@@ -1695,7 +2148,7 @@ export class Hub {
       })),
       denied: [...denied.values()].map((x) => ({ from: who(x.from), to: who(x.to), attempts: x.attempts, ports: [...x.ports].slice(0, 5), lastAt: new Date(x.lastAt).toISOString() })),
       nodes: mine.map((n) => {
-        const st = this.stats.get(n.publicKey);
+        const st = this.transportStats(n);
         return { id: n.id, name: n.name, rxBps: st?.rxBps ?? 0, txBps: st?.txBps ?? 0, ...this.rates(n) };
       }),
     };
@@ -1715,6 +2168,10 @@ export class Hub {
 
   /** Expired codes and sessions go; guests that stopped checking in end their session. Every few seconds. */
   async sweep(now = Date.now()): Promise<void> {
+    for (const [key,g] of this.gateways) if (now-g.at > leaseMs) {
+      this.gateways.delete(key);
+      this.changed(g.sub);
+    }
     const d0 = this.data;
     const expiredCodes = Object.values(d0.codes).filter((c) => Date.parse(c.expiresAt) <= now && c.kind === 'device');
     const ending = Object.values(d0.sessions).filter((s) => s.state !== 'ended' && Date.parse(s.expiresAt) <= now);

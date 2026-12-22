@@ -74,6 +74,33 @@ func TestNamesUnknownAndOtherTypes(t *testing.T) {
 	}
 }
 
+func TestReverseNamesOnlyForKnownMeshAddresses(t *testing.T) {
+	r := testNames()
+	const address = "100.80.16.2"
+	q := query(t, "2.16.80.100.in-addr.arpa.", dnsmessage.TypePTR)
+	d := &DNSInfo{Domain: "mesh.internal", Records: []dnsRecord{
+		{Name: "db", Address: address, Alias: true},
+		{Name: "db-home", Address: address},
+	}}
+	r.set(d)
+	h, ans := parse(t, r.resolve(q, false))
+	if !h.Authoritative || len(ans) != 1 || ans[0].Body.(*dnsmessage.PTRResource).PTR.String() != "db-home.mesh.internal." {
+		t.Fatalf("wrong canonical PTR: %+v %+v", h, ans)
+	}
+	if _, ok := r.answer(query(t, "9.16.80.100.in-addr.arpa.", dnsmessage.TypePTR)); ok {
+		t.Fatal("answered for another address")
+	}
+	d.Records[0].Alias = false
+	r.set(d)
+	if _, ok := r.answer(q); ok {
+		t.Fatal("guessed which record was the alias on a legacy head")
+	}
+	r.set(&DNSInfo{Domain: "mesh.internal"})
+	if _, ok := r.answer(q); ok {
+		t.Fatal("still answering after removal")
+	}
+}
+
 func TestNamesPassesOnTheRest(t *testing.T) {
 	r := testNames()
 	for _, name := range []string{"example.com.", "db.", "xmesh.internal."} {

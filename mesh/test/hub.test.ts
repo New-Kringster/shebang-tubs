@@ -229,8 +229,12 @@ test('ruleset: suspended accounts are left out, switched-off machines keep their
   assert.ok(!st.nft.includes('limit rate over'));
   assert.ok(!chainOf(render(data()).nft, 'mesh').includes('@disabled'));
   st = render(data(), [], 8000);
-  assert.match(st.nft, /elements = \{ 100\.80\.4\.0\/22, 100\.80\.8\.0\/22 \}/);
-  assert.match(st.nft, /limit rate over 1000 kbytes\/second/);
+  assert.equal(st.nft.match(/limit rate over 1000000 bytes\/second/g)?.length, 2);
+  assert.ok(st.nft.includes('100.80.4.0/22 : jump rate_0'));
+  assert.ok(st.nft.includes('100.80.4.0/22 : jump receive_0'));
+  assert.ok(st.nft.includes('ip saddr != { 100.80.4.0/22 } goto rate_0'));
+  assert.ok(st.nft.includes('100.80.8.0/22 : jump rate_1'));
+  assert.ok(st.nft.includes('priority filter + 1'));
 });
 
 test('ruleset: an assist guest is reachable on 22/tcp from its session\'s helpers only while connected, and not from an isolated network', () => {
@@ -299,6 +303,26 @@ test('without HUB_ENDPOINT the hub answers 501, and until the agent checks in ma
     const r = await t.join(code, 1);
     assert.equal(r.status, 503);
     assert.equal((await t.call('/v1/hub', key)).body.ready, false);
+  } finally {
+    await t.pub.close();
+  }
+});
+
+test('VLAN colors survive unrelated edits and can be reset without changing policy', async () => {
+  const t = await setup();
+  try {
+    const key = await t.keyFor('owner');
+    const put = (body: object) => t.call('/v1/hub/networks/studio', key, 'PUT', body);
+    const made = await put({ color: '#AABbF0', isolated: true, enforce: true });
+    assert.equal(made.body.color, '#aabbf0');
+    for (const color of ['red', '#000', '#ffaa00;display:none', 10, false]) {
+      assert.equal((await put({ color })).status, 400);
+    }
+    const edited = (await put({ description: 'Studio' })).body;
+    assert.equal(edited.color, '#aabbf0');
+    const reset = (await put({ color: null })).body;
+    assert.equal(reset.color, undefined);
+    assert.deepEqual({ ...reset, color: edited.color }, edited);
   } finally {
     await t.pub.close();
   }
@@ -529,6 +553,27 @@ test('the agent\'s long poll returns as soon as something changes, and its state
   }
 });
 
+test('an IPv6 peer gets the head address only for internally enrolled local tubs', async () => {
+  const t = await setup();
+  try {
+    const key = await t.keyFor('a');
+    t.hub.cfg.endpoint = '[2001:db8::1]:51820';
+    const local = await t.hub.createCode({ sub: 'a' }, { name: 'local', deviceType: 'tub' }, true);
+    await t.join(local.code, 1);
+    const remote = await t.join((await t.call('/v1/hub/codes', key, 'POST', {})).body.code, 2);
+    // Owner-supplied labels and extra request fields cannot claim host placement.
+    await t.join((await t.call('/v1/hub/codes', key, 'POST', { name: 'other', deviceType: 'tub', onHead: true })).body.code, 3);
+    for (const n of Object.values(t.store.view.hub.nodes)) await t.hub.pollConfig(n, undefined, 0, 'direct,direct-ipv6');
+    t.hub.agentReport({ peers: ['10.1.0.4:41001', '[2001:db8::2]:41002', '10.1.0.5:41003'].map((endpoint, i) =>
+      ({ endpoint, publicKey: WG(i + 1), lastHandshake: Math.floor(Date.now() / 1000), rx: 1, tx: 1 })) });
+    const peers = (await t.call('/hub/v1/node?caps=direct,direct-ipv6', remote.body.token)).body.direct.peers;
+    assert.deepEqual(peers.find((p: { name: string }) => p.name === 'local').endpoints, ['[2001:db8::1]:41001', '10.1.0.4:41001']);
+    assert.deepEqual(peers.find((p: { name: string }) => p.name === 'other').endpoints, ['10.1.0.5:41003']);
+  } finally {
+    await t.pub.close();
+  }
+});
+
 test('direct paths: machines that can, and may reach each other, get each other as peers; the rest go through the hub', async () => {
   const t = await setup();
   try {
@@ -553,6 +598,9 @@ test('direct paths: machines that can, and may reach each other, get each other 
     await cfg(laptop);
     await cfg(desk);
     await cfg(pg);
+    seen({ 1: '203.0.113.5:41000', 2: '[2001:db8::7]:51820', 3: '198.51.100.7:40001' });
+    assert.deepEqual((await cfg(laptop)).direct.peers, [], 'IPv4-only clients stay on the hub');
+    assert.deepEqual((await cfg(laptop, 'direct,direct-ipv6')).direct.peers[0].endpoints, ['[2001:db8::7]:51820']);
     seen({ 1: '203.0.113.5:41000', 2: '198.51.100.7:51820', 3: '198.51.100.7:40001' });
     c = await cfg(laptop);
     assert.equal(c.direct.keepalive, 5);
@@ -568,6 +616,24 @@ test('direct paths: machines that can, and may reach each other, get each other 
     const deskPeers = (await cfg(desk)).direct.peers;
     assert.deepEqual(deskPeers.find((p: { name: string }) => p.name === 'pg').endpoints, ['192.168.1.20:40001', '198.51.100.7:40001'], 'LAN first, and only private addresses');
     assert.deepEqual((await cfg(laptop)).direct.peers.find((p: { name: string }) => p.name === 'pg').endpoints, ['198.51.100.7:40001'], 'no LAN addresses across public addresses');
+
+    // One cable, independently of the implicit same-VLAN grant and the link to db.
+    const pair = { from: 'node:laptop', to: 'node:desk', ports: ['22/tcp'], bothWays: true };
+    const link = (await t.call('/v1/hub/rules', key, 'POST', pair)).body;
+    const route = '/v1/hub/rules/' + link.id + '/route';
+    assert.equal((await t.call(route, key, 'PUT', { viaHub: 'no' })).status, 400);
+    assert.equal((await t.call(route, await t.keyFor('other'), 'PUT', { viaHub: true })).status, 404);
+    const old = await cfg(laptop);
+    assert.equal((await t.call(route, key, 'PUT', { viaHub: true })).status, 200);
+    assert.deepEqual((await cfg(laptop)).direct.peers.map((p: { name: string }) => p.name), ['pg']);
+    assert.deepEqual((await cfg(desk)).direct.peers.map((p: { name: string }) => p.name), ['pg']);
+    assert.deepEqual((await cfg(laptop)).filter, old.filter);
+    await t.call('/v1/hub/rules', key, 'POST', { ...pair, ports: ['443/tcp'], bothWays: false });
+    const routed = (await t.call('/v1/hub', key)).body.rules.filter((r: {viaHub?: boolean}) => r.viaHub);
+    assert.equal(routed.length, 3);
+    assert.equal((await t.call(route, key, 'PUT', { viaHub: false })).status, 200);
+    assert.deepEqual((await cfg(laptop)).direct, old.direct);
+    for (const rule of routed) await t.call('/v1/hub/rules/' + rule.id, key, 'DELETE');
 
     // Enforcing rules on db puts pg back through the hub, and its peers drop it at once.
     const before = (await cfg(laptop)).etag;
@@ -819,5 +885,47 @@ test('scripts: the join script needs root and checks the build; unknown codes ex
     assert.match((await t.call(`/j/${code}.ps1`)).text, /not available yet/);
   } finally {
     await t.pub.close();
+  }
+});
+
+test('network center keeps device labels separate from access and adds both directions atomically', async () => {
+  const t = await setup();
+  try {
+    const key = await t.keyFor('owner');
+    const post = (path: string, body: unknown) => t.call('/v1/hub/' + path, key, 'POST', body);
+    await t.call('/v1/hub/networks/apps', key, 'PUT', {});
+    assert.equal((await post('codes', { deviceType: 'assist' })).status, 400);
+    for (const [i, deviceType, network] of [[1, 'tub', 'apps'], [2, 'external', 'default']] as const) {
+      const c = await post('codes', { deviceType, network, ...(deviceType === 'tub' && { tubInstance: 'studio' }) });
+      await t.join(c.body.code, i, { deviceType: 'untrusted' });
+    }
+    const view = () => t.hub.view({ sub: 'owner' });
+    assert.equal(view().nodes.find(n => n.deviceType === 'tub')?.tubInstance, 'studio');
+    assert.equal((await post('codes', { deviceType: 'external', tubInstance: 'studio' })).status, 400);
+    assert.deepEqual(view().nodes.map(n => n.deviceType).sort(), ['external', 'tub']);
+    const node = view().nodes.find(n => n.deviceType === 'external')!;
+    const change = (deviceType: unknown) => t.call('/v1/hub/nodes/' + node.id, key, 'PATCH', { deviceType });
+    assert.equal((await change('admin')).status, 400);
+    assert.equal((await change(null)).body.deviceType, undefined);
+    assert.equal((await change('external')).body.deviceType, 'external');
+    const rule = { from: 'node:host-2', to: 'node:host-1', ports: ['443/tcp'] };
+    assert.equal((await post('rules', { ...rule, bothWays: true })).status, 201);
+    assert.deepEqual(view().rules.map(r => [r.from, r.to, r.ports]), [[rule.from, rule.to, rule.ports], [rule.to, rule.from, rule.ports]]);
+    const [forward, reverse] = view().rules;
+    const edit = { previousPorts: rule.ports, ports: ['53/udp'], description: 'DNS' };
+    const path = '/v1/hub/rules/' + forward!.id;
+    assert.equal((await t.call(path, key, 'PUT', { ...edit, ports: [] })).status, 400);
+    assert.equal((await t.call(path, key, 'PUT', edit)).status, 200);
+    assert.deepEqual(view().rules, [{ ...forward, ports: edit.ports, description: 'DNS' }, reverse]);
+    assert.equal((await t.call(path, key, 'PUT', edit)).status, 409);
+    assert.equal((await post('rules', { from: 'default', to: 'apps', bothWays: 'false' })).status, 400);
+    assert.equal((await post('rules', { from: 'default', to: 'apps', bothWays: true })).status, 201);
+    assert.equal(view().rules.length, 4);
+    await t.hub.putRules({ sub: 'owner' }, Array(499).fill(rule));
+    assert.equal((await post('rules', { from: 'default', to: 'apps', bothWays: true })).status, 409);
+    assert.equal(view().rules.length, 499);
+  } finally {
+    await t.pub.close();
+    t.db.close();
   }
 });

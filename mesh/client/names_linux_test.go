@@ -11,3 +11,22 @@ func TestParseResolv(t *testing.T) {
 		t.Fatalf("%v %v %v", servers, search, options)
 	}
 }
+
+func TestMeshSearchDomains(t *testing.T) {
+	zones := []string{"mesh.internal"}
+	for _, tt := range []struct {
+		server string
+		search []string
+		want   []string
+	}{
+		{"127.0.0.11", []string{"."}, []string{"."}},
+		{"127.0.0.11", nil, nil},
+		{"127.0.0.11", []string{"lan"}, []string{"lan"}},
+		{"192.0.2.1", []string{".", "lan", "mesh.internal"}, []string{"mesh.internal", "lan"}},
+	} {
+		got := searchDomains([]string{tt.server}, tt.search, zones)
+		if !reflect.DeepEqual(got, tt.want) {
+			t.Errorf("%s %v: got %v, want %v", tt.server, tt.search, got, tt.want)
+		}
+	}
+}

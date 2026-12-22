@@ -88,8 +88,8 @@ func takeResolvConf(stateDir string, zones []string) (string, []string, func(), 
 	var b strings.Builder
 	b.WriteString(resolvMark + "\n")
 	b.WriteString("nameserver " + namesAddr + "\n")
-	if len(zones) > 0 {
-		b.WriteString("search " + strings.Join(append([]string{zones[0]}, search...), " ") + "\n")
+	if suffixes := searchDomains(servers, search, zones); len(suffixes) != 0 {
+		b.WriteString("search " + strings.Join(suffixes, " ") + "\n")
 	}
 	for _, o := range options {
 		b.WriteString("options " + o + "\n")
@@ -102,6 +102,28 @@ func takeResolvConf(stateDir string, zones []string) (string, []string, func(), 
 		_ = os.Remove(saved)
 	}
 	return "resolv.conf", upstream, undo, nil
+}
+
+// Docker already sends bare names to its embedded resolver. resolve() then
+// checks mesh peers after Compose siblings. Adding a search suffix here makes
+// BusyBox skip bare names, and "search mesh.internal ." produces an invalid
+// double dot in nslookup. Keep Docker's own list as-is.
+func searchDomains(servers, search, zones []string) []string {
+	for _, server := range servers {
+		if server == "127.0.0.11" {
+			return search
+		}
+	}
+	if len(zones) == 0 {
+		return search
+	}
+	out := []string{zones[0]}
+	for _, suffix := range search {
+		if suffix != "." && suffix != zones[0] {
+			out = append(out, suffix)
+		}
+	}
+	return out
 }
 
 // parseResolv: the nameservers, search domains and options lines of a resolv.conf.

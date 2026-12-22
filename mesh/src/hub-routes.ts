@@ -4,7 +4,7 @@
 // Bearer shebang_acct_...), on the public API. 501 when the hub is not set up,
 // 403 when the account is suspended:
 //   GET    /v1/hub                       everything: {endpoint, ready, block, assistSubnet, limits, networks, nodes, rules, sshKeys, layout}
-//   PUT    /v1/hub/networks/:name        {isolated?, enforce?, description?} makes (201) or changes (200) a network; each
+//   PUT    /v1/hub/networks/:name        {isolated?, enforce?, color?, description?} makes (201) or changes (200) a network; each
 //                                        network gets a subnet of the account's block (15 at most; the 16th is for assist
 //                                        guests). isolated: cut off from every other network. enforce: its traffic always
 //                                        goes through the hub rather than straight between machines
@@ -12,17 +12,19 @@
 //   GET    /v1/hub/nodes                 -> {nodes: [{id, name, kind, network, address, online, lastHandshakeAt,
 //                                            endpoint, rxBytes, txBytes, inBps, outBps, disabled,
 //                                            direct: {relay?: guest|off|enforced|client, peers: [{id, state, endpoint}]}, ...}]}
-//   PATCH  /v1/hub/nodes/:id|:name       {name?, network?, disabled?}; a new network means a new address in its subnet
+//   PATCH  /v1/hub/nodes/:id|:name       {name?, network?, disabled?, deviceType?}; a new network means a new address in its subnet
 //   DELETE /v1/hub/nodes/:id|:name       removes the machine and the rules that name it
 //   GET    /v1/hub/rules
 //   PUT    /v1/hub/rules                 {rules: [{from, to, ports?, description?}]} replaces them all, checked first
-//   POST   /v1/hub/rules                 {from, to, ports?, description?} adds one (201)
+//   POST   /v1/hub/rules                 {from, to, ports?, description?, bothWays?, viaHub?} adds a rule and optionally its reverse atomically (201)
+//   PUT /v1/hub/rules/:id/route {viaHub} applies to both directions
+//   PUT /v1/hub/rules/:id
 //   DELETE /v1/hub/rules/:id
 //                                        from/to: a network name, node:<name>, or * (every device);
 //                                        ports: any (default), icmp, 22 (tcp and udp), 22/tcp, 53/udp, 8000-8100/tcp
 //   PUT    /v1/hub/ssh-keys              {keys: [ssh public key]} the account's default keys for assist sessions
 //   GET    /v1/hub/codes                 join codes still usable (never the codes themselves)
-//   POST   /v1/hub/codes                 {network?, name?, uses?, ttlMinutes?} -> {code, commands: {unix, join, container}, ...} (201)
+//   POST   /v1/hub/codes                 {network?, name?, uses?, ttlMinutes?, deviceType?} -> {code, commands: {unix, join, container}, ...} (201)
 //   DELETE /v1/hub/codes/:id
 //   GET    /v1/hub/assist                the account's assist sessions, newest first
 //   POST   /v1/hub/assist                {label?, ownerName?, ttlMinutes?, from?, sshKeys?, forwards?: [{port, name}]}
@@ -96,7 +98,10 @@ export async function hubOwnerRoutes(hub: Hub | undefined, account: Account, req
     if (method === 'PATCH') return send(res, 200, await hub.patchNode(account, id, await readBody(req)));
     if (method === 'DELETE') return (await hub.removeNode(account, id), send(res, 200, { deleted: true }));
   }
+  m = /^\/v1\/hub\/rules\/([^/]+)\/route$/.exec(p);
+  if (m && method === 'PUT') return send(res, 200, await hub.setLinkRoute(account, decodeURIComponent(m[1]!), (await readBody(req)).viaHub));
   m = /^\/v1\/hub\/rules\/([^/]+)$/.exec(p);
+  if (m && method === 'PUT') return send(res, 200, await hub.updateRulePorts(account, decodeURIComponent(m[1]!), await readBody(req)));
   if (m && method === 'DELETE') return (await hub.deleteRule(account, decodeURIComponent(m[1]!)), send(res, 200, { deleted: true }));
   m = /^\/v1\/hub\/codes\/([^/]+)$/.exec(p);
   if (m && method === 'DELETE') return (await hub.deleteCode(account, decodeURIComponent(m[1]!)), send(res, 200, { deleted: true }));
@@ -160,7 +165,17 @@ export async function hubPublicRoutes(hub: Hub | undefined, builds: ClientBuilds
   if (!hub) throw new HttpError(501, 'the mesh hub is not set up');
   const server = hub.cfg.publicUrl;
 
+  // Validate without consuming a use. Keep codes out of request URLs and logs.
+  if (p === '/hub/v1/join/check' && method === 'POST') {
+    const { code } = await readBody(req);
+    if (typeof code !== 'string' || !hub.codeUsable(code, 'device', clientIp(req)))
+      throw new HttpError(400, 'This join code is invalid, expired or used up. Ask the head owner for a new code.');
+    send(res, 200, { usable: true });
+    return true;
+  }
   if (p === '/hub/v1/join' && method === 'POST') return (send(res, 201, await hub.join(await readBody(req), clientIp(req))), true);
+  if (p === '/hub/v1/gateway' && method === 'GET') return (send(res, 200, { version: 1 }), true);
+  if (p === '/hub/v1/gateway' && method === 'POST') return (send(res, 200, hub.gateway(await readBody(req, 2 * 1024 * 1024))), true);
   if (p === '/hub/v1/node') {
     const node = hub.nodeByToken(bearer(req));
     if (method === 'GET') return (send(res, 200, await hub.pollConfig(node, url.searchParams.get('etag') ?? undefined, seconds(url.searchParams.get('wait'), 25), url.searchParams.get('caps') ?? undefined)), true);
