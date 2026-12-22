@@ -13,7 +13,7 @@ import { agentHostPanel } from './agent-host.js';
 
 /**
  * @typedef {{ service: string, state: string, health: string, exitCode: number }} Service
- * @typedef {{ name: string, port?: number, url?: string, domain?: string, publicUrl?: string, leaderUrl?: string, publics?: { service: string, port: number, hostPort?: number, url?: string, addresses: string[] }[], paused?: string[], gate?: { user: string, since: string }, maintenance?: { message?: string, since: string }, external?: { url: string, via?: string, service: string }[], icon?: string, iconUrl?: string, color?: string, authProvider?: string, authClaimable?: boolean, createdAt: string, services: Service[], activity?: string, version?: string, source?: TubSource, mesh?: string, meshOff?: boolean, tags?: string[], group?: string, project?: string, limits?: TubLimits, disk?: 'btrfs' | 'sparse' }} Tub
+ * @typedef {{ name: string, port?: number, url?: string, domain?: string, publicUrl?: string, leaderUrl?: string, publics?: { service: string, port: number, hostPort?: number, url?: string, addresses: string[] }[], paused?: string[], gate?: { user: string, since: string }, maintenance?: { message?: string, since: string }, external?: { url: string, via?: string, service: string }[], icon?: string, iconUrl?: string, color?: string, authProvider?: string, authClaimable?: boolean, createdAt: string, services: Service[], activity?: string, version?: string, source?: TubSource, mesh?: string, meshWanted?: boolean, meshOff?: boolean, tags?: string[], group?: string, project?: string, limits?: TubLimits, disk?: 'btrfs' | 'sparse' }} Tub
  * @typedef {{ kind: 'btrfs' | 'sparse' | 'folder', reason?: string, on: boolean }} MachineDisks
  * @typedef {{ kind: 'btrfs' | 'sparse' | 'folder', usedBytes: number | null, allocatedBytes?: number, sizeBytes?: number, maxBytes?: number, mounted?: boolean, machine: MachineDisks }} DiskInfo
  * @typedef {{ t: string, visitors: number, pageviews: number }} AnalyticsPoint
@@ -8272,7 +8272,7 @@ function meshCard(open) {
     sw.onchange = async () => {
       sw.checked = true;
       if (!await confirmDialog({ title: 'Turn off mesh?', act: 'Turn off', danger: true,
-        words: 'Your tubs will leave the mesh and their direct rules may be removed.' +
+        words: 'Tubs on the mesh will disconnect, but each tub keeps its Mesh setting. Direct rules may be removed.' +
           (c.kind === 'own' ? ' This also stops the local head and disconnects its other devices.' : '') })) return;
       sw.disabled = true;
       try {
@@ -8351,7 +8351,7 @@ function meshHeadChooser(v, inst, reload, canHost, active, close) {
     save.textContent = same ? 'Join again' : 'Join this head';
     fields.replaceChildren(
       field('Head address', serverIn, 'The dashboard address of the instance that runs the head.'),
-      field('Join code', codeIn, same ? 'A new code from that head.' : 'Ask its owner for a code with a use for each of your tubs.'),
+      field('Join code', codeIn, same ? 'A new code from that head.' : 'Ask its owner for a code with one use for each tub you want to connect.'),
       actions(),
     );
   };
@@ -8366,7 +8366,7 @@ function meshHeadChooser(v, inst, reload, canHost, active, close) {
     save.setAttribute('aria-busy', 'true');
     try {
       await api('PUT', '/v1/mesh/head', { ...body, ...(!active && { enable: true }) });
-      toast(pick === 'own' ? 'This instance is the mesh head' : pick === 'join' ? 'Joined the head' : 'Your tubs use shebang’s hub');
+      toast(pick === 'own' ? 'This instance is the mesh head' : pick === 'join' ? 'Joined the head' : 'Mesh is ready. Choose which tubs join on their own pages.');
       await reload();
     } catch (err) {
       error.replaceChildren(errorBox(err));
@@ -8379,7 +8379,7 @@ function meshHeadChooser(v, inst, reload, canHost, active, close) {
     active && c.kind === 'own' && pick !== 'own'
       ? dialog((close) => [
           dlgTitle('server', 'Stop this instance’s head', 'warn'),
-          h('p', { class: 'lead' }, 'Your tubs move to the new head, then this one stops. Machines and other instances that joined it with a code lose the mesh until they join somewhere else.'),
+          h('p', { class: 'lead' }, 'Tubs already on the mesh move to the new head, then this one stops. Machines and other instances that joined it with a code lose the mesh until they join somewhere else.'),
           h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), h('button', { class: 'btn btn-primary', type: 'button', onclick: () => (close(), void submit()) }, 'Move the tubs')),
         ])
       : void submit();
@@ -8535,7 +8535,7 @@ function meshPanel(name) {
     const meshOn = !!inst?.mesh?.on;
     const joining = working ?? (tub?.activity === 'joining the mesh' ? 'Joining the mesh' : tub?.activity === 'leaving the mesh' ? 'Leaving the mesh' : undefined);
     // Waiting for the sync to reach this tub, or just joined and not yet seen: connecting, not offline.
-    const queued = meshOn && !m.on && !tub?.meshOff && !!inst.mesh?.sync.running && !!tub?.publics?.length;
+    const queued = meshOn && !m.on && !!tub?.meshWanted && !!inst.mesh?.sync.running && !!tub?.publics?.length;
     if (m.on && !m.online && !connectingUntil) connectingUntil = Date.now() + 90_000;
     if (m.online) connectingUntil = 0;
     const connecting = !node?.disabled && m.on && !m.online && Date.now() < connectingUntil;
@@ -8561,7 +8561,7 @@ function meshPanel(name) {
     let parts;
     membership.replaceChildren();
     if (!meshOn && !m.on) {
-      parts = [h('p', { class: 'muted small' }, 'The mesh is off for this instance. Switch it on in ', h('a', { href: '#/settings/mesh' }, 'Settings › Mesh'), ' and every tub with a web app joins your private network.')];
+      parts = [h('p', { class: 'muted small' }, 'The mesh is off for this instance. Turn it on in ', h('a', { href: '#/settings/mesh' }, 'Settings › Mesh'), ', then choose which tubs join on each tub’s page.')];
     } else if (noWeb && !m.on) {
       parts = [h('p', { class: 'muted small' }, 'This tub has no web app (no public service in its tub.yaml), so it has no machine on the mesh.')];
     } else {
@@ -10327,7 +10327,7 @@ function leadershipPanel(status, st, native, refresh) {
     const start = btn('network', 'Host Mesh', { class: compact, onclick: async () => {
       const server = new URL(address);
       if (!await confirmDialog({ title: 'Host Mesh here?', act: 'Start hosting',
-        words: 'Tubs will start WireGuard on UDP port 51820 and connect your local apps. Other devices need to reach ' +
+        words: 'Tubs will start WireGuard on UDP port 51820. Only tubs with Mesh turned on will connect. Other devices need to reach ' +
           server.hostname + ' on that port. You can adjust the address in Mesh settings.' })) return;
       start.disabled = true;
       try {
@@ -10339,8 +10339,8 @@ function leadershipPanel(status, st, native, refresh) {
     group.append(identityCard(icon('route', 20), 'Host your fleet’s Mesh', 'Use this leader for private connections.', start));
   } else if (status.meshReady) {
     const enable = btn('network', 'Use Mesh', { class: compact, onclick: async () => {
-      if (!await confirmDialog({ title: 'Connect apps to Mesh?', act: 'Turn on Mesh',
-        words: 'Eligible apps on this machine will join your private network. Tubs automatically prefers your own leaders.' })) return;
+      if (!await confirmDialog({ title: 'Turn on Mesh for this machine?', act: 'Turn on Mesh',
+        words: 'Choose which tubs join your private network on each tub’s page. Tubs automatically prefers your own leaders.' })) return;
       enable.disabled = true;
       try { await api('PUT', '/v1/mesh/head', { kind: 'fleet', enable: true }); refresh(); }
       catch (e) { report(e); }
