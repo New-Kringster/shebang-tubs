@@ -12,14 +12,17 @@
     "test": "node --test test/*.test.ts",
     "typecheck": "tsc && tsc -p web",
     "shots": "node test/ui/shots.ts",
+    "design-system": "node test/ui/design-system.ts",
     "docs": "node src/actions/doc.ts ../docs/api.md"
   },
   "dependencies": {
     "lucide-static": "^1.78.0",
+    "ws": "8.23.2",
     "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@types/node": "^22.20.5",
+    "@types/ws": "8.18.2",
     "playwright-core": "1.56",
     "typescript": "^7.0.2"
   }

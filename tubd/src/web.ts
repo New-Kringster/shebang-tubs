@@ -1,5 +1,6 @@
 // The dashboard's files (tubd/web), served as they are: no build step. Read
 // once at start; the set is small and fixed.
+import { createHash } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import type { ServerResponse } from 'node:http';
 import path from 'node:path';
@@ -17,7 +18,7 @@ const TYPES: Record<string, string> = {
 
 export const SECURITY_HEADERS: Record<string, string> = {
   'content-security-policy':
-    "default-src 'self'; img-src 'self' data: https://avatars.githubusercontent.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    "default-src 'self'; img-src 'self' data: https://avatars.githubusercontent.com https://auth.shebang.pro/storage/v1/object/public/avatars/ https://lh3.googleusercontent.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'no-referrer',
   'x-frame-options': 'DENY',
@@ -37,6 +38,7 @@ const BETA_FILES: Record<string, string> = {
   '/favicon.svg': '/favicon-beta.svg',
   '/app-icon.png': '/app-icon-beta.png',
   '/brands/sailor-hat.svg': '/brands/sailor-hat-beta.svg',
+  '/brands/instance-hat.svg': '/brands/instance-hat-beta.svg',
 };
 
 /** Whether a version is a prerelease (0.25.0-beta.1): those get the beta marks. */
@@ -58,6 +60,22 @@ export class WebAssets {
       const rel = '/' + path.relative(dir, full).split(path.sep).join('/');
       web.files.set(rel, { body: await readFile(full), type });
     }
+    // Proxies can cache JS and CSS for hours despite no-cache. Version the
+    // whole editor directory so relative module imports stay on the same build.
+    const editor = web.files.get('/mesh/index.html');
+    if (editor) {
+      const paths = [...web.files.keys()].filter(p => /^\/mesh\/[^/]+\.(js|mjs|css)$/.test(p)).sort();
+      const hash = createHash('sha256');
+      for (const p of paths) hash.update(p).update(web.files.get(p)!.body);
+      const prefix = '/mesh/' + hash.digest('hex').slice(0, 16) + '/';
+      let html = editor.body.toString('utf8');
+      for (const p of paths) {
+        const versioned = prefix + path.basename(p);
+        web.files.set(versioned, web.files.get(p)!);
+        html = html.replaceAll('"' + p + '"', '"' + versioned + '"');
+      }
+      editor.body = Buffer.from(html);
+    }
     if (opts.beta) {
       for (const [name, beta] of Object.entries(BETA_FILES)) {
         const asset = web.files.get(beta);
@@ -73,9 +91,15 @@ export class WebAssets {
   serve(pathname: string, res: ServerResponse): boolean {
     const asset = this.files.get(pathname === '/' ? '/index.html' : pathname);
     if (!asset) return false;
+    // Only the local editor can be embedded by the dashboard on this origin.
+    const editor = pathname === '/mesh/index.html';
+    let policy = SECURITY_HEADERS['content-security-policy'];
+    if (editor) policy = policy.replace("frame-ancestors 'none'", "frame-ancestors 'self'");
+    if (this.frameSrc.length) policy += `; frame-src 'self' ${this.frameSrc.join(' ')}`;
     res.writeHead(200, {
       ...SECURITY_HEADERS,
-      ...(this.frameSrc.length ? { 'content-security-policy': `${SECURITY_HEADERS['content-security-policy']}; frame-src 'self' ${this.frameSrc.join(' ')}` } : {}),
+      'content-security-policy': policy,
+      'x-frame-options': editor ? 'SAMEORIGIN' : 'DENY',
       'content-type': asset.type,
       'content-length': asset.body.length,
       // Fonts never change; everything else revalidates so updates show at once.

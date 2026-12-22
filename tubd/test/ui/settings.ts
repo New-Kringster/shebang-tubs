@@ -1,0 +1,200 @@
+// Run with node test/ui/settings.ts. All writes use the stand-in server or local routes.
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright-core';
+import { startMock } from './mock.ts';
+
+const mock = await startMock();
+const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' });
+try {
+  const page = await browser.newPage({ reducedMotion: 'reduce', viewport: { width: 1050, height: 850 } });
+  page.setDefaultTimeout(8000);
+  const errors: string[] = [];
+  const writes: { path: string, data: unknown }[] = [];
+  let codes = 0;
+  let instanceProfile: { iconUrl?: string; icon?: string; color?: string } | undefined;
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('request', req => { if (new URL(req.url()).pathname === '/v1/agents/connect') codes++; });
+  await page.route('**/v1/**', async route => {
+    const req = route.request();
+    if (req.url().endsWith('/v1/session') && writes.some(w => w.path === '/v1/owner/password')) {
+      return route.fulfill({ json: { kind: 'owner', username: 'local-owner', methods: { password: true } } });
+    }
+    if (req.url().endsWith('/v1/instance/icon')) {
+      if (req.method() === 'DELETE') instanceProfile = undefined;
+      else if (req.headers()['content-type'].startsWith('image/')) {
+        assert.equal(req.postData(), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+        instanceProfile = { iconUrl: '/favicon.svg' };
+      } else instanceProfile = req.postDataJSON();
+      return route.fulfill({ json: { saved: true } });
+    }
+    if (req.url().endsWith('/v1/instance') && req.method() === 'GET' && instanceProfile) {
+      const response = await route.fetch();
+      return route.fulfill({ response, json: { ...await response.json(), profile: instanceProfile } });
+    }
+    if (req.method() === 'GET') return route.continue();
+    writes.push({ path: new URL(req.url()).pathname, data: req.postData() ? req.postDataJSON() : undefined });
+    return route.fulfill({ json: { changed: true } });
+  });
+  const visit = async (id: string) => {
+    await page.goto(mock.url + '/#/settings/' + id);
+    await page.waitForSelector('details[open][data-section=' + id + ']');
+  };
+  // A quick jump to a tub can interrupt the animation into Settings.
+  // Keep motion enabled here so an unhandled transition rejection fails the test.
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto(mock.url + '/#/tubs');
+  await page.locator('.tile').first().waitFor();
+  await page.evaluate(() => {
+    location.hash = '#/settings/about';
+    location.hash = '#/tub/notes/env';
+  });
+  await page.waitForSelector('details[open][data-section=env]');
+  assert.equal(new URL(page.url()).hash, '#/tub/notes/env');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.context().addCookies([{ name: 'mock', value: 'shebang-owner', url: mock.url }]);
+  await visit('account');
+  await page.click('.secnav .adv-toggle');
+  await page.waitForSelector('body.advanced .secnav-item[data-section=about]');
+  const count = await page.locator('.secnav-item:visible').count();
+  assert.ok(count > 10);
+  assert.deepEqual(await page.locator('.tool-heading:visible').allTextContents(), ['Your apps', 'Access', 'This machine']);
+  await page.keyboard.press('Escape');
+  assert(await page.locator('.section-more:focus').count());
+  assert.deepEqual(await page.locator('.secnav-item:visible').evaluateAll(items => items.map(i => i.getAttribute('data-section'))),
+    ['public', 'signin', 'alerts', 'connect', 'agents', 'account']);
+  await page.keyboard.press('Enter');
+  await page.locator('.secnav-item[data-section=about]').waitFor();
+  // All sections remain named, grouped and reachable without horizontal scrolling.
+  for (const width of [1440, 1050, 861, 860, 440, 390, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    const toggle = page.locator('.secnav-toggle');
+    if (await toggle.isVisible() && await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+    const tiles = page.locator('.secnav-item:visible');
+    assert.equal(await tiles.count(), count);
+    const issues = await tiles.evaluateAll(items => items.filter(item => {
+      const icon = item.querySelector('.secnav-icon')!.getBoundingClientRect();
+      const title = item.querySelector('.secnav-title')!.getBoundingClientRect();
+      return !title.width || !title.height || icon.right > title.left + 1 || item.scrollWidth > item.clientWidth;
+    }).map(item => item.getAttribute('data-section')));
+    assert.deepEqual(issues, [], 'Visible icon and label at ' + width + 'px');
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  }
+  await page.click('.secnav-toggle');
+  await page.setViewportSize({ width: 1050, height: 850 });
+
+  assert.equal(await page.locator('[data-section=phones]').count(), 0);
+  const account = page.locator('details[data-section=account]');
+  assert.equal((await account.innerText()).match(/sam@example.com/g)?.length, 1);
+  await account.locator('.account-portrait .account-photo').waitFor();
+  await account.getByRole('button', { name: 'Manage account' }).click();
+  const frame = page.locator('.account-panel iframe');
+  const frameURL = new URL((await frame.getAttribute('src'))!);
+  assert.equal(frameURL.searchParams.get('expect_sub'), 'sam');
+  assert.equal(frameURL.searchParams.get('origin'), new URL(mock.url).origin);
+  assert.equal(frameURL.searchParams.get('client_id'), 'test-client');
+  await page.frameLocator('.account-panel iframe').getByText('Delete account').waitFor();
+  assert.equal(frameURL.searchParams.get('share_avatar'), '1');
+  const changePhoto = (sub: string, url: string | null) => page.frameLocator('.account-panel iframe').locator('body')
+    .evaluate((_, data) => parent.postMessage({ source: 'shebang-account', type: 'avatar', ...data }, location.origin), { sub, avatar_url: url });
+  await changePhoto('other', null);
+  await account.locator('.account-photo').waitFor();
+  await changePhoto('sam', null);
+  await page.waitForSelector('.owner-portrait .account-photo', { state: 'detached' });
+  await changePhoto('sam', '/mock-avatar.svg?v=2');
+  await account.locator('.account-photo[src$="?v=2"]').waitFor();
+  await page.locator('[data-nav=account] .account-photo[src$="?v=2"]').waitFor();
+  await page.evaluate(() => window.postMessage({ source: 'shebang-account', type: 'signed-out' }, location.origin));
+  await page.keyboard.press('Escape');
+  assert.ok(!writes.some(w => w.path === '/v1/session'));
+  await account.getByText('Unlink').click();
+  await page.fill('dialog input[name=username]', 'local-owner');
+  const passwords = page.locator('dialog input[type=password]');
+  await passwords.first().fill('stand-in password');
+  await passwords.last().fill('wrong password');
+  await page.click('dialog button[type=submit]');
+  await page.getByText('The passwords do not match.').waitFor();
+  assert.equal(writes.length, 0);
+  await passwords.last().fill('stand-in password');
+  await page.click('dialog button[type=submit]');
+  await page.waitForSelector('dialog[open]', { state: 'hidden' });
+  assert.deepEqual([...writes], [{ path: '/v1/owner/password', data: { localUsername: 'local-owner', next: 'stand-in password' } }]);
+  await account.getByText('local-owner').waitFor();
+  assert.equal(await page.getByText('Manage account').count(), 0);
+  assert.equal(await account.getByText('Unlink').count(), 0);
+  await visit('agents');
+  const metadata = page.locator('.agent-meta').first();
+  await metadata.waitFor();
+  assert.deepEqual(await metadata.locator('dt').allTextContents(), ['Signed in', 'Last used', 'Key']);
+  assert.equal(codes, 0);
+  await page.click('.agent-setup');
+  await page.waitForSelector('dialog .agent-prompt', { state: 'attached' });
+  assert.equal(codes, 1);
+  await page.keyboard.press('Escape');
+  await visit('offsite');
+  assert.equal(await page.locator('.offsite-form').count(), 0);
+  await page.click('.offsite-open');
+  await page.waitForSelector('dialog .offsite-form');
+  await page.keyboard.press('Escape');
+
+  await visit('github');
+  const profile = page.locator('.github-profile');
+  assert.equal(await profile.getAttribute('href'), 'https://github.com/' + await profile.innerText());
+  assert.equal(await profile.getAttribute('target'), '_blank');
+
+  await visit('about');
+  await page.waitForSelector('.helm .sailor');
+  await page.click('.instance-edit');
+  await page.click('.icon-dialog [role=option][aria-label=rocket]');
+  await page.click('.icon-dialog [aria-label="Colour #3ddc97"]');
+  const saveIcon = page.getByRole('button', { name: 'Save', exact: true });
+  await saveIcon.click();
+  await page.waitForSelector('.helm .instance-mark > i');
+  assert.deepEqual(instanceProfile, { icon: 'rocket', color: '#3ddc97' });
+  await page.click('.instance-edit');
+  await page.setInputFiles('.icon-dialog input[type=file]', {
+    name: 'broken.png', mimeType: 'image/png', buffer: Buffer.from('invalid'),
+  });
+  await page.getByText('Choose a valid SVG, PNG, JPEG or WebP image.').waitFor();
+  await page.setInputFiles('.icon-dialog input[type=file]', {
+    name: 'test.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'),
+  });
+  await page.waitForSelector('.icon-dialog img[src^="data:"]');
+  await saveIcon.click();
+  await page.waitForSelector('.helm img[src="/favicon.svg"]');
+  await page.reload();
+  await page.waitForSelector('.instance-edit img[src="/favicon.svg"]');
+  await page.click('.instance-edit');
+  await page.getByRole('button', { name: 'Default', exact: true }).click();
+  await page.waitForSelector('.helm .sailor');
+  await page.waitForSelector('.instance-edit .sailor');
+
+  await visit('alerts');
+  await page.locator('.event-group summary').first().click();
+  const toggle = page.locator('.event-group[open] .switch').first();
+  const was = await toggle.isChecked();
+  await toggle.click();
+  await page.waitForSelector('.event-group[open] input:enabled');
+  assert.equal(writes.at(-1)?.path, '/v1/alerts');
+  assert.deepEqual(Object.values((writes.at(-1)?.data as { events: Record<string, boolean> }).events), [!was]);
+
+  await visit('services');
+  await page.locator('.svc-footer .account-portrait .account-photo').waitFor();
+  const consent = page.locator('[data-section=services] .fold-title input');
+  assert.equal(await consent.isChecked(), true);
+  await consent.click();
+  await page.waitForSelector('details[open][data-section=services]');
+  assert.deepEqual(writes.at(-1), { path: '/v1/services/consent', data: { agreed: false } });
+  writes.length = 0;
+  await page.goto('about:blank');
+  await visit('account');
+  await account.getByRole('button', { name: 'Manage account' }).click();
+  const signedOut = page.waitForRequest(req => req.method() === 'DELETE' && req.url().endsWith('/v1/session'));
+  await page.frameLocator('.account-panel iframe').getByText('Sign out', { exact: true }).click();
+  await signedOut;
+  await page.waitForSelector('[data-nav=account] .account-portrait', { state: 'detached' });
+  assert.deepEqual(errors, []);
+  console.log('PASS Settings navigation, instance icons, conversion, setup dialogs, alerts and service consent');
+} finally {
+  await browser.close();
+  await mock.close();
+}

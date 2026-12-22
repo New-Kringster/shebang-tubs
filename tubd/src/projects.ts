@@ -21,7 +21,7 @@ export interface LocalPart {
 /** What a mesh head says about a machine's project (GET /hub/v1/node/project). */
 export interface HeadProject {
   project: string | null;
-  parts: { part: string; place?: string; machine: string; address: string; online: boolean; lastHandshakeAt?: string; self: boolean }[];
+  parts: { part: string; place?: string; machine: string; address: string; online: boolean; controlStale?: boolean; lastHandshakeAt?: string; self: boolean }[];
   clashes: string[];
 }
 
@@ -41,6 +41,7 @@ export interface ProjectPart {
   machine?: string;
   address?: string;
   online?: boolean;
+  controlStale?: boolean;
   lastHandshakeAt?: string;
 }
 
@@ -189,9 +190,10 @@ export class Projects {
     const parts: ProjectPart[] = mine.map((p) => ({ part: p.tub, place, here: true, state: stateOf(p.services) }));
     let note: string | undefined;
     let head: HeadProject | undefined;
+    const missing = mine.filter(p => !p.head).map(p => p.tub);
     const asker = mine.find((p) => p.head);
     if (!asker) {
-      note = 'No part here is on a mesh head, so parts on other instances can\'t be seen or reached. Switch the mesh on in Settings > Mesh.';
+      note = 'Switch the mesh on in Settings > Mesh if needed. Each part also needs to join.';
     } else {
       try {
         head = await this.ask(name, asker);
@@ -208,12 +210,17 @@ export class Projects {
       }
     }
     for (const hp of head?.parts ?? []) {
-      const seen = { machine: hp.machine, address: hp.address, online: hp.online, ...(hp.lastHandshakeAt ? { lastHandshakeAt: hp.lastHandshakeAt } : {}) };
+      const seen = { machine: hp.machine, address: hp.address, online: hp.online, ...(hp.controlStale && { controlStale: true }), ...(hp.lastHandshakeAt ? { lastHandshakeAt: hp.lastHandshakeAt } : {}) };
       const here = parts.find((x) => x.here && x.part === hp.part && (hp.self || hp.place === place));
       if (here && !here.machine) Object.assign(here, seen);
       else parts.push({ part: hp.part, ...(hp.place ? { place: hp.place } : {}), here: false, ...seen });
     }
     parts.sort((a, b) => Number(b.here) - Number(a.here) || (a.place ?? '').localeCompare(b.place ?? '') || a.part.localeCompare(b.part));
-    return { name, parts, clashes: head?.clashes ?? [], ...(note ? { note } : {}) };
+    const stale = parts.filter(p => p.controlStale).map(p => p.machine);
+    const notes = [note];
+    if (missing.length) notes.push(`Enable mesh for ${missing.join(', ')} in each tub’s settings or run ${missing.map(t => `shebang-tubs mesh ${t} on`).join(', ')}.`);
+    if (stale.length) notes.push(`Check the connection to the head for ${stale.join(', ')}. DNS and rules may be out of date.`);
+    const message = notes.filter(Boolean).join(' ');
+    return { name, parts, clashes: head?.clashes ?? [], ...(message ? { note: message } : {}) };
   }
 }

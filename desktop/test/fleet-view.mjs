@@ -1,0 +1,248 @@
+// Several machines in one window: the dashboard for all of them, the switcher
+// that picks one, and settings that apply everywhere or say who differs.
+import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { _electron } from 'playwright-core';
+import { runtime } from '../tools/runtime.mjs';
+import { fleetFixture } from '../../../shebang-services/test/fleet-fixture.mjs';
+import { windowShot } from './window-shot.mjs';
+
+const f = await fleetFixture();
+const out = resolve('.shots/fleet-view');
+await mkdir(out, { recursive: true });
+const errors = [];
+let app, page, win;
+async function launch(profile) {
+  await app?.close();
+  const args = ['--user-data-dir=' + join(f.root, profile), '--disable-background-networking', '--disable-dev-shm-usage',
+    '--disable-gpu', '--hide-scrollbars', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'];
+  if (process.platform === 'linux') args.push('--ozone-platform=x11', '--password-store=basic');
+  if (process.platform === 'darwin') args.push('--use-mock-keychain');
+  app = await _electron.launch({ executablePath: runtime(), chromiumSandbox: true, args: [...args, resolve('test/harness.mjs')],
+    env: { ...process.env, TEST_ORIGIN: f.origin, TEST_PORTAL: f.portal, TEST_NODE: '1', DOCKER_HOST: 'unix://' + join(f.root, 'no-engine.sock'), DOCKER_CONTEXT: '' } });
+  page = await app.firstWindow();
+  page.setDefaultTimeout(12000);
+  page.on('pageerror', e => errors.push(e.stack));
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  win = await app.browserWindow(page);
+  await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 1 }); });
+}
+const click = (key, id) => page.locator('[data-key="' + key + '"]' + (id === undefined ? '' : '[data-id="' + id + '"]') + ':visible').first().click();
+const title = name => page.getByRole('heading', { name, exact: true }).first().waitFor();
+const read = async () => page.evaluate(async () => (await window.desktop.read()).state);
+const viewing = () => page.locator('#machine-switcher .instance-info b').innerText();
+async function until(test, label) {
+  for (let i = 0; i < 200; i++) { if (await test()) return; await delay(75); }
+  assert.fail(label);
+}
+const sizes = [[390, 844, '-phone'], [760, 1024, '-window'], [1440, 900, '-wide'], [1120, 790, '']];
+async function shot(name) {
+  for (const [width, height, suffix] of sizes) {
+    await win.evaluate((w, size) => w.setContentSize(...size), [width, height]);
+    await page.waitForFunction(w => innerWidth === w, width);
+    await page.evaluate(() => document.fonts.ready);
+    await delay(400);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), name + ' overflows at ' + width);
+    assert.deepEqual(await page.evaluate(() => [...document.images].filter(i => !i.complete || !i.naturalWidth).map(i => i.src)), []);
+    await page.screenshot({ path: join(out, name + suffix + '.png'), fullPage: true });
+  }
+}
+async function pick(name) {
+  await page.locator('#machine-switcher').click();
+  await page.locator('#switch-menu:popover-open').waitFor();
+  await page.locator('#switch-menu [role=menuitemradio]').filter({ hasText: name }).click();
+}
+
+try {
+  const gb = 1e9, made = {};
+  const list = names => ({ async list() { return names.map(([name, state, color, icon, health]) => ({ name, color, icon, createdAt: new Date(Date.now() - 9e8).toISOString(),
+    services: ['web', 'db'].map(service => ({ service, state: state === 'running' ? 'running' : 'exited', exitCode: 0, ...(health && service === 'db' ? { health } : {}) })) })); },
+    async start() {}, async stop() {} });
+  const machine = (name, look, workloads, numbers) => f.machine(name, true, { coordinated: true, live: true, look, workloads, numbers }).then(m => made[name] = m);
+  await machine('studio', { icon: 'monitor', color: '#4d9de0' }, list([['notes', 'running', '#f5d547', 'notebook-pen'], ['jellyfin', 'running', '#9b7bff', 'clapperboard'], ['old-blog', 'stopped', '#ff6fae', 'rss']]),
+    { cpus: 10, load: [1.4, 1.2, 1], memory: { totalBytes: 32 * gb, availableBytes: 17 * gb }, disk: { totalBytes: 500 * gb, freeBytes: 310 * gb } });
+  await machine('nas', { icon: 'hard-drive', color: '#ff9f1c' }, list([['photos', 'running', '#3ddc97', 'image'], ['backups', 'running', '#4d9de0', 'archive', 'unhealthy']]),
+    { cpus: 4, load: [2.2, 2.1, 2], memory: { totalBytes: 16 * gb, availableBytes: 5 * gb }, disk: { totalBytes: 8000 * gb, freeBytes: 1100 * gb } });
+  await machine('cloud', { icon: 'server', color: '#ff6fae' }, list([['website', 'running', '#ff4d3d', 'globe'], ['api', 'running', '#2ec4b6', 'cable']]),
+    { cpus: 2, load: [.3, .3, .2], memory: { totalBytes: 4 * gb, availableBytes: 2.6 * gb }, disk: { totalBytes: 80 * gb, freeBytes: 52 * gb } });
+  await launch('home');
+  await title('How will you use Tubs?');
+  assert.equal(await page.locator('[name=mode]:checked').getAttribute('value'), 'remote', 'Remote control is the default');
+  await shot('welcome');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await title('Remote control');
+  await shot('remote');
+  await click('setup-later');
+  // A direct sign-in to each machine.
+  for (const m of Object.values(made)) {
+    await click('add');
+    await title('Add machine');
+    await click('existing');
+    await page.locator('#attach [name=origin]').fill(m.url);
+    await page.getByRole('button', { name: 'Open dashboard' }).click();
+    await until(async () => (await read()).machines.find(r => r.origin === m.url)?.direct, 'Sign in to ' + m.url);
+    await page.locator('.live.overview').waitFor();
+    await click('fleet');
+    await title('Machines');
+  }
+  await shot('machines');
+
+  // Everything together.
+  await pick('Fleet');
+  await page.locator('.overview[data-scope=fleet]').waitFor();
+  assert.equal(await viewing(), 'Fleet');
+  await page.waitForFunction(() => /\d/.test(document.querySelector('#score')?.textContent) && document.querySelectorAll('.quick-tub').length === 7);
+  await until(async () => await page.locator('.busiest').innerText() === 'nas', 'The busiest machine is named');
+  await page.locator('#tubbie').waitFor();
+  await shot('overview-fleet');
+  assert(await page.evaluate(() => !document.querySelector('iframe')) && !(await read()).dashboard?.failed);
+
+  // The menu, then one machine.
+  await page.locator('#machine-switcher').click();
+  await page.locator('#switch-menu:popover-open').waitFor();
+  assert.equal(await page.locator('#switch-menu [role=menuitemradio]').count(), 4);
+  assert(await page.evaluate(() => document.activeElement.getAttribute('aria-checked') === 'true'));
+  await delay(400);
+  await page.screenshot({ path: join(out, 'menu.png') });
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await page.locator('.overview[data-scope=machine]').waitFor();
+  assert.equal(await viewing(), 'studio');
+  await page.locator('.glance .line').first().waitFor({ state: 'attached' });
+  await shot('overview-machine');
+
+  // Opening a tub from the fleet moves the switcher to its machine and back.
+  await pick('Fleet');
+  await page.locator('.overview[data-scope=fleet]').waitFor();
+  await page.locator('.quick-tub[title="photos on nas"]').click();
+  await title('photos');
+  assert.equal(await viewing(), 'nas');
+  await shot('app');
+  await click('go-back');
+  await page.locator('.overview[data-scope=fleet]').waitFor();
+  assert.equal(await viewing(), 'Fleet');
+  await click('go-tubs');
+  await title('Tubs');
+  assert.equal(await page.locator('.group').count(), 3);
+  await page.locator('.group-head').filter({ hasText: 'nas' }).filter({ hasText: '1 needs attention' }).waitFor();
+  await shot('tubs-fleet');
+  await click('go-overview');
+  await click('live-history');
+  await page.locator('#closer[open] .plot .line').nth(5).waitFor({ state: 'attached' });
+  await page.locator('#chart-all-cpu').hover();
+  await page.screenshot({ path: join(out, 'history.png') });
+  await page.keyboard.press('Escape');
+
+  // Settings everywhere. A machine that differs leaves the switch in between.
+  await click('go-settings');
+  await title('Settings');
+  const disks = page.locator('[data-part=disks] > .setting-main [data-key=setting], [data-part=disks] .setting-main [data-key=setting]').first();
+  await until(async () => await disks.getAttribute('aria-checked') === 'true', 'All machines agree');
+  await page.locator('[data-key=setting-open][data-id=disks]').click();
+  await page.locator('.setting-machines [data-key=setting]').nth(1).click();
+  await until(async () => await disks.getAttribute('aria-checked') === 'mixed' && !await page.locator('[data-busy]').count(), 'One machine differs');
+  assert.deepEqual(Object.values(made).map(m => m.shared.disks).filter(on => !on).length, 1);
+  await shot('settings-mixed');
+  await page.locator('[data-key=setting-open][data-id=disks]').click();
+  await click('setting-difference');
+  assert.equal(await page.locator('[data-key=setting-open][data-id=disks]').getAttribute('aria-expanded'), 'true');
+  assert.equal(await disks.getAttribute('aria-checked'), 'mixed');
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.id), 'disks');
+  await page.screenshot({ path: join(out, 'settings-switch.png') });
+  await disks.click();
+  await until(() => Object.values(made).every(m => m.shared.disks), 'In between turns on everywhere');
+  await until(async () => await disks.getAttribute('aria-checked') === 'true' && !await page.locator('[data-busy]').count(), 'Settled');
+  made.nas.refuse = 'This machine is updating.';
+  await disks.click();
+  await page.locator('.setting-problem').waitFor();
+  assert.match(await page.locator('.setting-problem').innerText(), /^nas: /);
+  assert.equal(await disks.getAttribute('aria-checked'), 'mixed');
+  assert(made.nas.shared.disks && !made.cloud.shared.disks);
+  await page.screenshot({ path: join(out, 'settings-refused.png'), fullPage: true });
+  made.nas.refuse = undefined;
+
+  // The same page for one machine.
+  await pick('cloud');
+  await until(async () => await viewing() === 'cloud' && await page.locator('[data-part=disks] [role=switch][aria-checked=false]').count(), 'Settings for one machine');
+  await shot('settings-machine');
+
+  // Its own dashboard, with the menu over a still picture of it.
+  await page.getByRole('button', { name: 'Everything else on cloud' }).click();
+  await until(async () => (await read()).dashboard?.navigation, 'The full settings open');
+  assert.equal(await viewing(), 'cloud');
+  await windowShot(win, join(out, 'section.png'));
+  await page.locator('#machine-switcher').click();
+  await page.locator('#switch-menu:popover-open').waitFor();
+  assert(await page.locator('#still').isVisible());
+  await windowShot(win, join(out, 'section-menu.png'));
+  await page.keyboard.press('Escape');
+  await page.locator('#still').waitFor({ state: 'hidden' });
+  await pick('studio');
+  await until(async () => await viewing() === 'studio' && await page.locator('.settings-page, .overview').count(), 'The menu leaves the dashboard');
+
+  // Signed in and linked, the fleet picks its own leader. A person can name
+  // another, and one that goes offline is replaced without being asked.
+  await click('account');
+  await click('signIn');
+  await until(async () => (await read()).account, 'Signed in');
+  for (const m of Object.values(made)) {
+    const { id } = (await read()).machines.find(r => r.origin === m.url);
+    const reply = await page.evaluate(id => window.desktop.fleetAccess({ id, scope: 'manage', role: 'node', agree: true }), id);
+    assert(!reply.error, reply.error);
+  }
+  await pick('Fleet');
+  await click('go-settings');
+  const leaderIs = async () => {
+    await page.evaluate(() => window.desktop.refresh());
+    return (await read()).machines.find(m => m.leads)?.name;
+  };
+  await until(leaderIs, 'A leader is chosen');
+  await page.locator('.setting-leader').filter({ hasText: /Automatic · \w+ leads now/ }).waitFor();
+  await shot('leader-row');
+  await page.locator('.setting-leader .setting-open').click();
+  const choices = page.locator('.leader-choices [role=radio]');
+  await choices.first().waitFor();
+  assert.equal(await choices.count(), 4);
+  assert.equal(await choices.first().getAttribute('aria-checked'), 'true', 'Automatic to begin with');
+  await page.getByRole('radio', { name: /^cloud/ }).click();
+  await until(async () => await leaderIs() === 'cloud' && await page.getByRole('radio', { name: /^cloud/ }).getAttribute('aria-checked') === 'true', 'The named machine leads');
+  await page.locator('.leader-choices').scrollIntoViewIfNeeded();
+  await shot('leader');
+  made.cloud.deps.fleetLeader.connect.close();
+  await until(async () => { const now = await leaderIs(); return now && now !== 'cloud'; }, 'Another machine takes over');
+  await choices.filter({ hasText: 'Takes over when it’s back' }).waitFor();
+  made.cloud.deps.fleetLeader.connect.start();
+  await until(async () => await leaderIs() === 'cloud', 'The named one returns');
+  await choices.first().click();
+  await until(async () => !(await read()).machines.some(m => m.chosenLeader) && await choices.first().getAttribute('aria-checked') === 'true', 'Automatic again');
+  assert(await leaderIs());
+
+  // One machine drops out. The rest of the fleet carries on.
+  await pick('Fleet');
+  await click('go-overview');
+  await page.locator('.overview[data-scope=fleet]').waitFor();
+  made.nas.away = true;
+  await until(async () => (await read()).machines.find(m => m.name === 'nas').direct === false, 'The address stops answering');
+  await delay(6000);
+  assert.equal(await page.locator('.busiest').innerText(), 'nas', 'a linked machine carries on through Connect');
+  made.nas.remote.close();
+  await until(async () => /Offline|Slow/.test(await page.locator('.member').filter({ hasText: 'nas' }).innerText()), 'A lost machine says so');
+  await until(async () => await page.locator('.busiest').innerText() !== 'nas', 'The score follows who is left');
+  await shot('overview-offline');
+  made.nas.away = false;
+  await click('scope', (await read()).machines.find(m => m.name === 'cloud').id);
+  await launch('home');
+  await page.locator('.overview[data-scope=machine]').waitFor();
+  assert.equal(await viewing(), 'cloud', 'the next start returns to the same machine');
+  assert.deepEqual(errors, []);
+  console.log('One dashboard for every machine, one switcher and shared settings passed.');
+} catch (error) {
+  console.log((await page?.locator('body').innerText().catch(() => ''))?.slice(0, 1500), errors, JSON.stringify((await read().catch(() => ({}))).machines?.map(m => [m.name, m.status, m.direct])));
+  await page?.screenshot({ path: join(out, 'failure.png') }).catch(() => {});
+  throw error;
+} finally {
+  await app?.close().catch(() => {});
+  await f.close();
+}

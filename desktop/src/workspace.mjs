@@ -1,0 +1,26 @@
+// The trusted shell owns the window frame. Only these existing Tubs actions
+// can be projected into it. No markup, labels, URLs or IPC commands from a
+// server become shell controls.
+const pages = ['overview', 'tubs', 'cdn', 'mesh', 'settings'];
+const tools = ['search', 'activity', 'owner'];
+
+export function workspaceNavigation(value) {
+  if (!value || !Array.isArray(value.keys) || !value.keys.includes('overview') || !value.keys.includes('tubs'))
+    return;
+  const keys = [...pages, ...tools].filter(key => value.keys.includes(key));
+  const current = pages.includes(value.current) && keys.includes(value.current) ? value.current :
+    value.current === 'account' && keys.includes('owner') ? 'owner' : undefined;
+  const unread = keys.includes('activity') && typeof value.unread === 'string' && /^(?:[1-9]\d?|99\+)$/.test(value.unread)
+    ? value.unread : '';
+  return { keys, current, unread, failed: !!unread && value.failed === true };
+}
+
+// CSS pixels in the shell at its fixed zoom. Reserve the entire rail here so
+// a machine can never draw over the picker or the native controls.
+export function dashboardBounds(width, height, expanded = false) {
+  const narrow = width <= 760;
+  const x = narrow ? 0 : 90;
+  const y = 56;
+  const bottom = narrow ? (expanded ? 148 : 82) : 0;
+  return { x, y, width: Math.max(0, width - x), height: Math.max(0, height - y - bottom) };
+}

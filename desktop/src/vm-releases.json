@@ -1,0 +1,106 @@
+{
+  "disk": {
+    "arm64": {
+      "url": "https://github.com/abiosoft/colima-core/releases/download/v0.10.4/ubuntu-24.04-minimal-cloudimg-arm64-docker.raw.gz",
+      "size": 332354401,
+      "sha256": "1fc0354f4f99734ce3886628cc7af8b0437c1a1d391b126bd09cba0df35ee53f"
+    },
+    "x64": {
+      "url": "https://github.com/abiosoft/colima-core/releases/download/v0.10.4/ubuntu-24.04-minimal-cloudimg-amd64-docker.raw.gz",
+      "size": 358298593,
+      "sha256": "4cd967d2c58aa6971621343d372255b14ffbfe28a185cda0e3c34ac8a1eb15e6"
+    }
+  },
+  "darwin": {
+    "arm64": {
+      "colima": {
+        "url": "https://github.com/abiosoft/colima/releases/download/v0.10.3/colima-Darwin-arm64",
+        "size": 15656320,
+        "sha256": "980ad8bf61a4ca370243f4cb41401a61276dcd2c2502bee7b9b86f9250169f34"
+      },
+      "lima": {
+        "url": "https://github.com/lima-vm/lima/releases/download/v2.3.1/lima-2.3.1-Darwin-arm64.tar.gz",
+        "size": 52824492,
+        "sha256": "79d2b6c357cfd1c4a93ead440d7f545c5b5e159d1c2090c4a2b418cfa4198bc1"
+      },
+      "docker": {
+        "url": "https://download.docker.com/mac/static/stable/aarch64/docker-29.10.2.tgz",
+        "size": 10342428,
+        "sha256": "d014808f55a299eb8f61c8c13c47fc673bf8092a92ff87c48b33dc975fe895f6"
+      },
+      "buildx": {
+        "url": "https://github.com/docker/buildx/releases/download/v0.39.1/buildx-v0.39.1.darwin-arm64",
+        "size": 65238528,
+        "sha256": "7a7f10602f0826d36b046e8db012b4cbfaa4ba56f9d2a5d374fe5bb7ae864fc4"
+      }
+    },
+    "x64": {
+      "colima": {
+        "url": "https://github.com/abiosoft/colima/releases/download/v0.10.3/colima-Darwin-x86_64",
+        "size": 16954240,
+        "sha256": "3082737fe8a98afda11cba7d9a20b6e56fe80c6153464beda04bec630758770b"
+      },
+      "lima": {
+        "url": "https://github.com/lima-vm/lima/releases/download/v2.3.1/lima-2.3.1-Darwin-x86_64.tar.gz",
+        "size": 39578512,
+        "sha256": "56a2c9f6a78267d333ebd48da3e254898dc5dce81eb16757e8908404de909baf"
+      },
+      "docker": {
+        "url": "https://download.docker.com/mac/static/stable/x86_64/docker-29.10.2.tgz",
+        "size": 11242426,
+        "sha256": "9c6e016313cca6e838e902a8506e3da2aed0ebcbe0f1d40ca483e65e5523a14d"
+      },
+      "buildx": {
+        "url": "https://github.com/docker/buildx/releases/download/v0.39.1/buildx-v0.39.1.darwin-amd64",
+        "size": 70487664,
+        "sha256": "52f6c18ba57d1d103aaaecd9c38087af124909c83aa8aa66fd6f130fc6c0619d"
+      }
+    }
+  },
+  "linux": {
+    "arm64": {
+      "colima": {
+        "url": "https://github.com/abiosoft/colima/releases/download/v0.10.3/colima-Linux-aarch64",
+        "size": 15068215,
+        "sha256": "ebb69208007484ac36b8a6ba72a797189b0daa88f8b31bc2b563e82b9c91cb70"
+      },
+      "lima": {
+        "url": "https://github.com/lima-vm/lima/releases/download/v2.3.1/lima-2.3.1-Linux-aarch64.tar.gz",
+        "size": 35125420,
+        "sha256": "95860913c46c8e6be92c56fa12e878fd81d37f072edae4456bde10433146e1fc"
+      },
+      "docker": {
+        "url": "https://download.docker.com/linux/static/stable/aarch64/docker-29.10.2.tgz",
+        "size": 70818434,
+        "sha256": "99b00c61e432feedd1c723fb95c9d8b639e7d46948d527346764f467611d205f"
+      },
+      "buildx": {
+        "url": "https://github.com/docker/buildx/releases/download/v0.39.1/buildx-v0.39.1.linux-arm64",
+        "size": 63570080,
+        "sha256": "05c88e0f9152825e609a1cdb391faf14d5f94d23d071eaecb87bae69d98da8b8"
+      }
+    },
+    "x64": {
+      "colima": {
+        "url": "https://github.com/abiosoft/colima/releases/download/v0.10.3/colima-Linux-x86_64",
+        "size": 16160826,
+        "sha256": "54ea35f4847815d0a1445dbc2bc3dd6469518a38a9e960449e96b044d248d00d"
+      },
+      "lima": {
+        "url": "https://github.com/lima-vm/lima/releases/download/v2.3.1/lima-2.3.1-Linux-x86_64.tar.gz",
+        "size": 39281750,
+        "sha256": "7689effbf7725295236084c620d8f6c53e3a5a8d262f14c92fd2e19459e51f13"
+      },
+      "docker": {
+        "url": "https://download.docker.com/linux/static/stable/x86_64/docker-29.10.2.tgz",
+        "size": 78853339,
+        "sha256": "6813af07af22b513006ef8c5a06ce9de8e19342274fdd300999ebd11ef5501d9"
+      },
+      "buildx": {
+        "url": "https://github.com/docker/buildx/releases/download/v0.39.1/buildx-v0.39.1.linux-amd64",
+        "size": 68296864,
+        "sha256": "903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4"
+      }
+    }
+  }
+}

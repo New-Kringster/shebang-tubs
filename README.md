@@ -16,6 +16,16 @@ add sign-in to any tub without asking you for keys.
 > not yet against the real services. MCP tools are next. See
 > [docs/design.md](docs/design.md).
 
+## Desktop and headless setup
+
+The [Desktop development build](desktop/README.md) can run private apps here
+or deploy them to another machine. **Full Tubs → Set up Docker** installs a
+background Docker Engine. You can also keep using an existing local engine.
+**Remote control** skips Docker setup. Both modes include Fleet for managing
+other Desktops and headless installations. For a new Linux server, use the
+[one-command installer](setup/README.md) and finish in Desktop or a browser.
+Both paths keep local setup available without a Shebang account.
+
 ## Install
 
 Needs Docker with Compose 2.24.4 or later.
@@ -53,15 +63,10 @@ with `TUBD_DIR=$HOME/testtub`, `TUBD_PORT=7071`,
 
 ## Shebang services beta
 
-Shebang services are in beta. Any shebang account signs in to the dashboard
-and gives your tubs Sherlock sign-in. The rest (tubs.dev addresses, Mobile
-connect, MQTT, TURN, the webhook inbox, status pages and the mesh) needs an
-access code from Braven: enter it in Settings > Shebang services, after
-connecting your shebang account. Braven can also let your account in
-directly. Until the account is in, those services stay out of sight:
-onboarding and Settings list only the Shebang Identity Service (SbIS) and
-"More to come", and Web addresses, Mesh and Analytics offer only what runs
-on your own machine.
+An active account can use Shebang MESH and claim one web address. Separate
+app hostnames, Mobile connect, MQTT, TURN, the webhook inbox and status
+pages require beta access. Enter an access code in Settings > Shebang
+services after connecting your account.
 
 ## Public addresses
 
@@ -122,14 +127,19 @@ soon.
 
 ### No domain? tubs.dev
 
-Without a domain of your own, tubs can live on **tubs.dev**, a Shebang
-service: the dashboard at `https://<instance name>.tubs.dev` and each tub at
-`https://<label>-<instance name>.tubs.dev` (one level, so Cloudflare's
-certificate covers it). Turn on Shebang services, connect your shebang
-account, enter your beta access code in Settings (see below), and choose **I do NOT have a domain name** in the web addresses
-step; tubd asks shebang services whether the name is free there and sends
-you back to the name step if it is taken or not allowed (names are unique,
-first come first served, and reserved or offensive names are refused).
+Connect your Shebang account and choose **Settings → Web addresses**
+to claim one free address. An instance called `sunny` can publish
+`https://sunny.tubs.dev/notes/` and `https://sunny.tubs.dev/shop/` on
+the same host. Set each app's base path to match its label. Tubs preserves
+the path and query. Compose can pass `TUB_PUBLIC_URL` and `TUB_PUBLIC_PATH`
+to your service. These apps share an origin and a 10 Mbps limit. Only
+publish apps you trust together. Your dashboard stays off this address.
+
+Beta accounts keep separate addresses at `<label>-<instance>.tubs.dev`
+and can use `<instance>.tubs.dev` for their dashboard. When you join beta,
+an existing path-based address keeps its paths. You can also connect other
+instances. [Report abuse](https://report.tubs.dev/) without signing in.
+
 Shebang services keeps the names on tubs.dev for you and hands tubd an frpc
 configuration; tubd runs frpc (`fatedier/frpc`) beside your tubs, and it
 keeps one TLS connection out to Shebang's relay server (frps on
@@ -477,13 +487,27 @@ cgroup v2 (most Linux hosts); elsewhere tubs stay Off and the page says why.
 
 ## Arranging tubs
 
-The Overview page leads with any tub that needs a look, then the tubs, web
-addresses, mesh, the machine's CPU, memory and disk (each with the tubs
-using the most of it; CPU and memory as graphs of the last two hours, gauges
-on a phone) and what Shebang services allow.
-A tub's widgets carry its icon. It is a grid you arrange
-the way a phone's home screen is: press and hold anything (or **Customize**)
-and the grid starts to jiggle. Drag a widget to move it, drag its curved
+The [Tubs design system](DESIGN.md) covers dashboard layout, typography,
+controls and Tubbie’s states. It includes instructions for generating the
+interactive guide from the dashboard and its screenshots.
+
+Overview opens in **Standard** the first time. The Stress-o-meter sits
+beside CPU load, memory and disk. Select a resource to expand it. The history
+icon opens two hours of CPU and memory readings. Select a tub by its picture
+and name to inspect it. Tubs that need attention come first.
+
+The **Stress-o-meter** follows the highest of five-minute load per CPU core,
+memory use and disk use. Amber starts at 60% and red at 85%. A load above
+100% means more work than cores. The score measures resource pressure.
+
+Wide screens show service health, web addresses and mesh beside the meter.
+On smaller screens these panels follow it. **Advanced** replaces service
+health with the top tubs using the selected resource and adds account
+allowances. Your browser remembers which mode you last chose.
+
+Both modes have a fixed layout. You can arrange widgets on a tub’s own
+**At a glance** and custom pages. Press and hold a widget or select
+**Customize**. Drag a widget to move it, drag its curved
 corner to resize it (twelve columns wide, rows tall; six columns on a narrow
 screen, one on a phone), tap the minus to remove it, and **Add widget** opens
 a gallery of what isn't there, with live previews, search and a page per
@@ -512,7 +536,7 @@ widgets:
     from: web/tubs/queue.json # <service>[:<port>]/<path>; the port is optional for a public service
     every: 30s                # how often tubd asks, at least 5 s
     size: 3x2                 # columns (of 12) x rows, until the owner changes it
-    show: [glance, overview]  # where it starts: the tub's At a glance, the Overview
+    show: [glance]  # add it to the tub’s At a glance
   - id: worker
     title: Worker
     kind: status
@@ -545,11 +569,10 @@ run or treated as markup.
 answer is at most 64 KB and must come within 4 seconds. The endpoint is reached
 only from tubd, so it needs no sign-in; keep it off the tub's public address.
 
-The owner decides where widgets go. A widget that asks for the Overview arrives
-there once, and stays away if the owner removes it. At a glance and each page
-are grids of their own, arranged the same way. API: `GET /v1/widgets`, `GET
-/v1/tubs/<name>/widgets[/<id>]`, `GET|PUT|DELETE /v1/layouts/<scope>` (scopes:
-`overview`, `tub/<name>/glance`, `tub/<name>/x-<page>`).
+Each tub has its own layouts under `tub/<name>/glance` and
+`tub/<name>/x-<page>`. The dashboard uses `GET /v1/tubs/<name>/widgets[/<id>]`
+and `GET|PUT|DELETE /v1/layouts/<scope>`. Older manifests and saved layouts
+can still contain `overview`. The fixed Overview ignores them.
 
 ## What makes a folder a tub
 

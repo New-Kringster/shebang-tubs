@@ -32,6 +32,7 @@ type DNSInfo struct {
 type dnsRecord struct {
 	Name    string `json:"name"`
 	Address string `json:"address"`
+	Alias   bool   `json:"alias,omitempty"`
 }
 
 // namesAddr: a loopback address of its own, so port 53 is free here even where
@@ -44,6 +45,7 @@ type names struct {
 	mu       sync.RWMutex
 	zones    []string              // "mesh.internal", lower case, no trailing dot
 	hosts    map[string]netip.Addr // "laptop" -> 100.80.16.2
+	reverse  map[string]string     // Known mesh addresses only, by their PTR query name.
 	upstream []string              // "127.0.0.11:53": where everything else goes
 	udp      *net.UDPConn
 	tcp      net.Listener
@@ -105,13 +107,25 @@ func (r *names) set(d *DNSInfo) {
 		}
 	}
 	hosts := map[string]netip.Addr{}
+	reverse := map[string]string{}
 	for _, rec := range d.Records {
 		if a, err := netip.ParseAddr(rec.Address); err == nil && a.Is4() {
-			hosts[strings.ToLower(rec.Name)] = a
+			label := strings.ToLower(rec.Name)
+			hosts[label] = a
+			if !rec.Alias && len(zones) != 0 {
+				ip := a.As4()
+				key := fmt.Sprintf("%d.%d.%d.%d.in-addr.arpa", ip[3], ip[2], ip[1], ip[0])
+				// Older heads don't label aliases. Avoid choosing between ambiguous names.
+				if _, duplicate := reverse[key]; duplicate {
+					reverse[key] = ""
+				} else {
+					reverse[key] = label + "." + zones[0] + "."
+				}
+			}
 		}
 	}
 	r.mu.Lock()
-	r.zones, r.hosts = zones, hosts
+	r.zones, r.hosts, r.reverse = zones, hosts, reverse
 	r.mu.Unlock()
 }
 
@@ -167,14 +181,15 @@ func (r *names) answerAs(q []byte, as string) (resp []byte, ok bool) {
 			break
 		}
 	}
-	if zone == "" {
+	ptr := r.reverse[name]
+	if zone == "" && (ptr == "" || question.Type != dnsmessage.TypePTR || question.Class != dnsmessage.ClassINET) {
 		return nil, false
 	}
 	rh := dnsmessage.Header{ID: h.ID, Response: true, Authoritative: true, RecursionDesired: h.RecursionDesired, RecursionAvailable: true}
 	label := strings.TrimSuffix(strings.TrimSuffix(name, zone), ".")
 	addr, found := r.hosts[label]
 	switch {
-	case label == "":
+	case label == "" || ptr != "":
 		// The domain itself: there, with nothing to give.
 	case strings.Contains(label, ".") || !found:
 		rh.RCode = dnsmessage.RCodeNameError
@@ -184,6 +199,13 @@ func (r *names) answerAs(q []byte, as string) (resp []byte, ok bool) {
 	_ = b.StartQuestions()
 	_ = b.Question(question)
 	_ = b.StartAnswers()
+	if ptr != "" {
+		target, err := dnsmessage.NewName(ptr)
+		if err != nil {
+			return nil, false
+		}
+		_ = b.PTRResource(dnsmessage.ResourceHeader{Name: question.Name, Class: dnsmessage.ClassINET, TTL: namesTTL}, dnsmessage.PTRResource{PTR: target})
+	}
 	if found && label != "" && (question.Type == dnsmessage.TypeA || question.Type == dnsmessage.TypeALL) && question.Class == dnsmessage.ClassINET {
 		_ = b.AResource(dnsmessage.ResourceHeader{Name: question.Name, Class: dnsmessage.ClassINET, TTL: namesTTL}, dnsmessage.AResource{A: addr.As4()})
 	}

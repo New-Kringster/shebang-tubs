@@ -4,7 +4,7 @@ import { parse } from 'yaml';
 import { fixedHostPorts, lintTub, type ComposeConfig } from '../src/lint.ts';
 import { groupName, MetaError, parseMeta, tagList } from '../src/meta.ts';
 import { containerPort, fixedContainerNames, guessPublics, namedVolumes, plainMeta } from '../src/compose-import.ts';
-import { buildOverride, MESH_DOCKERFILE, MESH_DOCKERFILE_LOCAL, MESH_ENTRY, meshImage } from '../src/override.ts';
+import { buildOverride, MESH_ENTRY_LOCAL, MESH_DOCKERFILE, MESH_DOCKERFILE_LOCAL, MESH_ENTRY, meshImage } from '../src/override.ts';
 import { allocatePort, takenPorts, type InstanceState } from '../src/state.ts';
 import { dockerBytes, mergeEnv } from '../src/store.ts';
 import { decodeFrames, encodeFrame } from '../src/terminal.ts';
@@ -157,7 +157,7 @@ describe('buildOverride', () => {
     const plain = parse(buildOverride('n', new Map(), [], undefined, undefined, { service: 'web', hostname: 'n-x', loginServer: 'https://m', stateDir: '/s', networks: [] }).replace(/!reset \{\}/g, '1').replace(/!reset \[\]/g, '1')) as { services: Record<string, { networks?: unknown }> };
     assert.deepEqual(plain.services['tubd-mesh']!.networks, { default: { aliases: ['web'] } });
   });
-  it('on the mesh hub: shebang-mesh in tubd\'s own image, joined with a code from tubd\'s environment, named by its hostname', () => {
+  it('on the mesh hub: shebang-mesh in tubd\'s own image, enrolled before the container starts, named by its hostname', () => {
     const text = buildOverride('notes', new Map([['app', { hostPort: 20001, port: 3000 }]]), [], undefined, undefined, {
       service: 'app', hostname: 'notes-sunny', loginServer: 'https://services.shebang.pro', stateDir: '/srv/tubs/.tubd/mesh/notes', networks: [],
       hub: { image: meshImage('ab12cd34ef56' + '0'.repeat(52)) },
@@ -167,8 +167,8 @@ describe('buildOverride', () => {
     assert.match(text, /    ports: !reset \[\]\n    expose: !reset \[\]/, 'nothing exposed in the sidecar\'s namespace (Docker refuses it)');
     const side = doc.services['tubd-mesh']!;
     assert.match(side.image as string, /^shebang-tubs\/mesh:ab12cd34ef56-[0-9a-f]{6}$/, 'named by the client and the recipe');
-    assert.equal(side.hostname, 'notes-sunny');
-    assert.deepEqual(side.environment, { SHEBANG_MESH_CODE: '${TUBD_MESH_CODE:-}', SHEBANG_MESH_SERVER: 'https://services.shebang.pro' });
+    assert.equal(side.hostname, undefined, 'Docker must not publish the mesh name on shared networks');
+    assert.deepEqual(side.environment, { SHEBANG_MESH_SERVER: 'https://services.shebang.pro' });
     assert.deepEqual(side.volumes, ['/srv/tubs/.tubd/mesh/notes:/var/lib/shebang-mesh']);
     assert.deepEqual(side.cap_add, ['NET_ADMIN', 'NET_RAW']);
     assert.deepEqual(side.ports, ['20001:3000']);
@@ -197,7 +197,7 @@ describe('buildOverride', () => {
     assert.match(MESH_ENTRY, /hook forward priority -300; policy accept;\n\t\tiifname "\$dev" drop/);
   });
   it('on the instance\'s own head: the sidecar joins the head\'s network and sends WireGuard to the agent there, never round the router', () => {
-    const head = { network: 'tubd-abc123-head', endpoint: 'tubd-abc123-hub:51820' };
+    const head = { network: 'tubd-abc123-head', endpoint: 'tubd-abc123-hub:51820', subnet: '10.0.0.0/26' };
     const text = buildOverride('notes', new Map(), [], undefined, undefined, {
       service: 'app', hostname: 'notes-sunny', loginServer: 'http://tubd-head-control:7070', stateDir: '/s', networks: [],
       hub: { image: meshImage('c'.repeat(64), true), lan: { network: 'tubd-mesh', subnet: '192.168.144.0/20' }, head },
@@ -206,6 +206,11 @@ describe('buildOverride', () => {
     const side = doc.services['tubd-mesh']!;
     assert.equal(side.environment.SHEBANG_MESH_SERVER, 'http://tubd-head-control:7070');
     assert.equal(side.environment.SHEBANG_MESH_HUB_ENDPOINT, 'tubd-abc123-hub:51820');
+    assert.equal(side.environment.TUBD_MESH_HEAD, head.subnet);
+    assert.equal(side.hostname, undefined);
+    assert.match(MESH_ENTRY_LOCAL, /ct direction reply ct state established,related accept/);
+    assert.match(MESH_ENTRY_LOCAL, /hook forward priority -150; policy accept;\n    iifname "\$dev" drop/);
+    assert.ok(MESH_DOCKERFILE_LOCAL.includes(Buffer.from(MESH_ENTRY_LOCAL).toString('base64')));
     assert.deepEqual(side.networks['tubd-abc123-head'], { gw_priority: -1 }, 'never the way out');
     assert.deepEqual(doc.networks['tubd-abc123-head'], { name: 'tubd-abc123-head', external: true });
     // Built from the client in tubd's own image, checked the same way, under a tag of its own.

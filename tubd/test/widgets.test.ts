@@ -117,6 +117,28 @@ describe('Widgets', async () => {
     assert.equal(fetched.length, 1, 'the second ask within every uses the first answer');
   });
 
+  it('prefers the published IPv4 bridge over a service’s IPv6-only private bridge', async () => {
+    const mixed = new Widgets({ stateDir: path.join(dir, '.tubd'), tubsDir: tubs, self: 'tubd',
+      docker: async args => args.at(-1) === 'c0ffee' && args[2]?.includes('NetworkSettings')
+        ? JSON.stringify({ 'tub-queue_default': { GlobalIPv6Address: 'fd00::7' }, 'tub-queue_tubd-v4-web': { IPAddress: '10.123.0.2' } }) : docker(args),
+      fetch: (async (url: string | URL) => {
+        assert.equal(String(url), 'http://10.123.0.2:3000/tubs/jobs.json');
+        return Response.json({ value: 8, unit: 'jobs' });
+      }) as typeof fetch });
+    assert.equal((await mixed.answer('queue', 'jobs')).value?.kind, 'number');
+  });
+
+  it('brackets an IPv6-only widget address', async () => {
+    const v6 = new Widgets({ stateDir: path.join(dir, '.tubd'), tubsDir: tubs, self: 'tubd',
+      docker: async args => args.at(-1) === 'c0ffee' && args[2]?.includes('NetworkSettings')
+        ? JSON.stringify({ 'tub-queue_default': { IPAddress: '', GlobalIPv6Address: 'fd00::7' } }) : docker(args),
+      fetch: (async (url: string | URL) => {
+        assert.equal(String(url), 'http://[fd00::7]:3000/tubs/jobs.json');
+        return Response.json({ value: 8, unit: 'jobs' });
+      }) as typeof fetch });
+    assert.equal((await v6.answer('queue', 'jobs')).value?.kind, 'number');
+  });
+
   it('serves fixed data without asking the tub', async () => {
     const before = fetched.length;
     assert.deepEqual((await w.answer('queue', 'note')).value, { kind: 'text', text: 'Hello' });

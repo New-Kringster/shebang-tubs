@@ -43,14 +43,14 @@ async function screenNotes(): Promise<Map<string, string>> {
 /** screens.ts for the browser: the same list, each `then` as the code it is. */
 async function screensModule(): Promise<string> {
   const notes = await screenNotes();
-  const items = SCREENS.map((s) => {
+  const items = SCREENS.filter(s => !s.loopbackOnly).map((s) => {
     const fields = [
       `name: ${JSON.stringify(s.name)}`,
       `mode: ${JSON.stringify(s.mode ?? 'all')}`,
       `hash: ${JSON.stringify(s.hash)}`,
       `ready: ${JSON.stringify(s.ready)}`,
       notes.get(s.name) ? `note: ${JSON.stringify(notes.get(s.name))}` : '',
-      s.then ? `then: ${s.then.toString()}` : '',
+      s.editorThen ? `then: ${s.editorThen.toString()}` : s.then ? `then: ${s.then.toString()}` : '',
     ].filter(Boolean);
     return `  { ${fields.join(',\n    ')} }`;
   });
@@ -64,10 +64,12 @@ async function webWithEditor(): Promise<string> {
   await mkdir(path.join(dir, 'wording'), { recursive: true });
   for (const f of ['editor.js', 'editor.css']) await cp(path.join(HERE, f), path.join(dir, 'wording', f));
   await writeFile(path.join(dir, 'wording', 'screens.js'), await screensModule());
-  const index = path.join(dir, 'index.html');
-  const html = await readFile(index, 'utf8');
-  if (!html.includes('</body>')) throw new Error('index.html has no </body> to put the editor before');
-  await writeFile(index, html.replace('</head>', '  <link rel="stylesheet" href="/wording/editor.css">\n</head>').replace('</body>', '  <script type="module" src="/wording/editor.js"></script>\n</body>'));
+  for (const file of ['index.html', 'mesh/index.html']) {
+    const index = path.join(dir, file);
+    const html = (await readFile(index, 'utf8')).replace('<html lang="en" data-tubd>', '<html lang="en" data-tubd data-wording>');
+    if (!html.includes('</body>')) throw new Error(file + ' has no </body> to put the editor before');
+    await writeFile(index, html.replace('</head>', '  <link rel="stylesheet" href="/wording/editor.css">\n</head>').replace('</body>', '  <script type="module" src="/wording/editor.js"></script>\n</body>'));
+  }
   return dir;
 }
 

@@ -1,0 +1,6 @@
+{
+  "name": "tubs-desktop-runtime",
+  "private": true,
+  "type": "module",
+  "dependencies": { "electron": "40.10.2" }
+}

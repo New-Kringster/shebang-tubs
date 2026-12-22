@@ -91,12 +91,21 @@ async function apply(state: AgentState): Promise<void> {
   await run('nft', ['-f', '-'], state.nft);
   lastDenied.clear();
   const conf = [`[Interface]`, `PrivateKey = ${priv}`, `ListenPort = ${state.listenPort}`, ''];
-  for (const p of state.peers) conf.push('[Peer]', `PublicKey = ${p.publicKey}`, `AllowedIPs = ${p.allowedIps.join(', ')}`, '');
+  for(const p of state.peers){
+    conf.push('[Peer]',`PublicKey = ${p.publicKey}`,`AllowedIPs = ${p.allowedIps.join(', ')}`);
+    if(p.endpoint){
+      if(!/^[a-zA-Z0-9.:[\]-]+$/.test(p.endpoint))throw Error('Invalid bridge endpoint');
+      conf.push('Endpoint = '+p.endpoint,'PersistentKeepalive = 15');
+    }
+    conf.push('');
+  }
   const confFile = path.join(stateDir, 'wg.conf');
   await writeFile(confFile, conf.join('\n'), { mode: 0o600 });
   await run('wg', ['syncconf', iface, confFile]);
   await run('ip', ['address', 'replace', state.address, 'dev', iface]);
   await run('ip', ['link', 'set', iface, 'mtu', '1420', 'up']);
+  // Only the private head's isolated namespace routes broker addresses.
+  if(state.peers.some(p=>p.endpoint))await run('ip',['route','replace','100.80.0.0/12','dev',iface]);
   lastState = state;
   console.log(`applied: ${state.peers.length} peer${state.peers.length === 1 ? '' : 's'}`);
 }

@@ -117,6 +117,9 @@ describe('helpers', () => {
     const { redirects, origins } = tubAuthUrls(['https://notes.example.com', 'http://192.168.1.5:20001'], ['/auth/callback']);
     assert.deepEqual(redirects, ['https://notes.example.com/auth/callback', 'http://192.168.1.5:20001/auth/callback']);
     assert.deepEqual(origins, ['https://notes.example.com', 'http://192.168.1.5:20001']);
+    assert.deepEqual(tubAuthUrls(['https://home.tubs.dev/notes/'], ['/auth/callback']), {
+      redirects: ['https://home.tubs.dev/notes/auth/callback'], origins: ['https://home.tubs.dev'],
+    });
     assert.deepEqual(sherlockRedirects([...redirects, 'http://localhost:20001/auth/callback']), [
       'https://notes.example.com/auth/callback',
       'http://localhost:20001/auth/callback',

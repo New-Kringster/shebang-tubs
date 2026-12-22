@@ -409,9 +409,9 @@ export class Checks {
       // the move resets the connections it is answering on its published port, this request's too.
       const reach = self ? await homeNetwork(docker, self) : network;
       if (reach !== network) await connectNetwork(docker, reach, container);
-      const ip = (await docker(['inspect', '-f', `{{(index .NetworkSettings.Networks "${reach}").IPAddress}}`, container])).trim();
+      const ip = (await docker(['inspect', '-f', `{{with index .NetworkSettings.Networks "${reach}"}}{{or .IPAddress .GlobalIPv6Address}}{{end}}`, container])).trim();
       if (!ip) throw new Error('the browser has no address');
-      const http = `http://${ip}:${DEVTOOLS_PORT}`;
+      const http = `http://${ip.includes(':') ? `[${ip}]` : ip}:${DEVTOOLS_PORT}`;
       const until = Date.now() + 15_000;
       for (;;) {
         const ok = await fetch(`${http}/json/version`, { signal: AbortSignal.timeout(1000) }).then((r) => r.ok, () => false);

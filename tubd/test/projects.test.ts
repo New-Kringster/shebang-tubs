@@ -3,7 +3,7 @@
 // holding the state.json the real one keeps; the WireGuard side is the lab
 // (scripts/projects-lab.sh).
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -137,6 +137,7 @@ test('without a mesh head, or with one from before projects, the project shows t
   const p = await off.get('notes');
   assert.deepEqual(p.parts.map((x) => x.part), ['web']);
   assert.match(p.note ?? '', /Switch the mesh on/);
+  assert.match(p.note ?? '', /mesh web on/);
 
   const web = await t.join('web', 'home');
   let tries = 0;
@@ -149,6 +150,25 @@ test('without a mesh head, or with one from before projects, the project shows t
   await legacy.sync();
   assert.equal(tries, 1, 'left alone after the first 501');
   assert.match((await legacy.get('notes')).note ?? '', /doesn't know projects yet/);
+});
+
+test('calls out stale project DNS even when a WireGuard handshake is recent', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'project-stale-'));
+  try {
+    await writeFile(path.join(dir, 'state.json'), JSON.stringify({ token: 'local' }));
+    const p = new Projects({
+      local: async () => [{ tub: 'web', project: 'notes', head: { server: HEAD, dir }, services: up }],
+      place: () => 'home',
+      call: async () => ({ project: 'notes', clashes: [], parts: [
+        { part: 'web', machine: 'web-home', self: true, online: true, address: '100.96.16.1', controlStale: true },
+      ] }),
+    });
+    const project = await p.get('notes');
+    assert.equal(project.parts[0]?.controlStale, true);
+    assert.match(project.note ?? '', /web-home.*DNS/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test('two machines claiming one part name: the project names the clash', async () => {

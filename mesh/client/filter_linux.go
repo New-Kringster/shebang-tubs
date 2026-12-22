@@ -45,6 +45,10 @@ func renderFilter(iface string, f *Filter) string {
 	}
 	// Replies to this machine's own connections.
 	fmt.Fprintf(&b, "\t\tct original ip saddr %s accept\n", f.Address)
+	// Docker's masquerade leaves the container address in conntrack's original
+	// tuple. Only accept the return leg translated to this mesh address. Check
+	// the original direction of inbound sessions against current policy below.
+	fmt.Fprintf(&b, "\t\tct direction reply ct state established,related ct status snat ct reply ip daddr %s accept\n", f.Address)
 	for _, in := range f.Inbound {
 		if len(in.From) == 0 {
 			continue

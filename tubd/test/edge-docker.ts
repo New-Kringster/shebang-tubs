@@ -10,6 +10,8 @@ import { fileURLToPath } from 'node:url';
 import { Cloudflare } from '../src/cloudflare.ts';
 import { CloudflareLogin } from '../src/cloudflare-login.ts';
 import { Edge } from '../src/edge.ts';
+import { setProjectPrefix } from '../src/override.ts';
+import { Subnets } from '../src/subnets.ts';
 import { run } from '../src/run.ts';
 import { TubStore } from '../src/store.ts';
 import { fakeCloudflare, fakeLoginStore, originCertPem } from './fakes.ts';
@@ -18,11 +20,16 @@ const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const root = await mkdtemp(path.join(os.tmpdir(), 'tubd-edge-docker-'));
 const cf = fakeCloudflare('token');
 const loginStore = fakeLoginStore();
+const subnets = new Subnets({ stateDir: path.join(root, '.tubd'), docker: args => run('docker', args) });
 const edge = new Edge(path.join(root, '.tubd'), {
+  subnet: () => subnets.allocate([]),
   cloudflare: (t) => new Cloudflare(t, cf.fetchFn),
   login: new CloudflareLogin({ fetch: loginStore.fetchFn as typeof fetch, storeUrl: 'https://store.example/' }),
 });
-const store = new TubStore({ dir: root, hostAddress: 'localhost', portRange: [21200, 21299], edge });
+// Parallel Docker tests and local Tubs instances must never adopt each other's containers.
+const prefix = `edge-${process.pid}-`;
+setProjectPrefix(prefix);
+const store = new TubStore({ dir: root, hostAddress: 'localhost', portRange: [28200, 28299], edge, subnets });
 const docker = (...args: string[]) => run('docker', args);
 const step = (s: string) => console.log(`- ${s}`);
 const fetchOnEdge = (url: string) =>
@@ -39,11 +46,11 @@ try {
   await run('7z', ['a', '-tzip', '-bso0', '-bsp0', zip, '.', '-x!data', '-x!restore', '-x!.env', '-x!images'], { cwd: path.join(repo, 'examples', 'notes') });
   step('deploying notes');
   await store.deploy('notes', zip);
-  const app = 'tub-notes-app-1';
+  const app = `${prefix}notes-app-1`;
 
   step('a private tub is not on an edge network');
   await assert.rejects(store.setDomain('notes'), /public addresses are off/);
-  assert.deepEqual(await networksOf(app), ['tub-notes_default']);
+  assert.deepEqual(await networksOf(app), [`${prefix}notes_default`]);
 
   step('turning on public addresses starts cloudflared on the edge network');
   const st = await store.enableTunnel('example.com', 'token');
@@ -54,7 +61,7 @@ try {
   step('making notes public');
   const info = await store.setDomain('notes');
   assert.equal(info.publicUrl, 'https://notes.example.com');
-  assert.deepEqual((await networksOf(app)).sort(), [edge.network, 'tub-notes_default'].sort());
+  assert.deepEqual((await networksOf(app)).sort(), [edge.network, `${prefix}notes_default`].sort());
   assert.equal(await fetchOnEdge('http://tub-notes:3000/health'), '200', 'cloudflared can reach the tub');
   const env = await docker('inspect', '-f', '{{json .Config.Env}}', app);
   assert.ok(env.includes('TUB_PUBLIC_URL=https://notes.example.com'), 'the tub sees its public address');
@@ -64,7 +71,7 @@ try {
     { service: 'http_status:404' },
   ]);
   assert.equal(cf.s.records.filter((r) => r.comment === 'shebang-tub:notes').length, 1);
-  assert.match(await fetchOnEdge('http://tub-notes-rest-1:3000/'), /^failed/, 'only the public service is on the edge network');
+  assert.match(await fetchOnEdge(`http://${prefix}notes-rest-1:3000/`), /^failed/, 'only the public service is on the edge network');
 
   step('apex and www redirects keep path and query in both directions');
   await store.addAddress('notes', '@', undefined, 'example.com');
@@ -117,7 +124,7 @@ try {
   step('making it private takes every address down and the tub off the edge network');
   await store.clearDomain('notes');
   assert.deepEqual((await store.get('notes')).publics?.[0]?.addresses, []);
-  assert.deepEqual(await networksOf(app), ['tub-notes_default']);
+  assert.deepEqual(await networksOf(app), [`${prefix}notes_default`]);
   assert.equal(cf.s.records.filter((r) => r.comment).length, 0);
   assert.deepEqual(cf.s.ingress.get(tunnelId), [{ service: 'http_status:404' }]);
 
@@ -163,7 +170,7 @@ try {
     { hostname: 'duo-api.example.com', service: 'http://tub-duo-api:80' },
     { hostname: 'duo.example.com', service: 'http://tub-duo:80' },
   ]);
-  const apiEnv = await docker('inspect', '-f', '{{json .Config.Env}}', 'tub-duo-api-1');
+  const apiEnv = await docker('inspect', '-f', '{{json .Config.Env}}', `${prefix}duo-api-1`);
   assert.ok(apiEnv.includes('SELF=https://duo-api.example.com'), 'a public service sees its own address as TUB_PUBLIC_URL_<SERVICE>');
   step('a redeploy keeps both services\' ports and addresses');
   await store.deploy('duo', duoZip);
@@ -211,7 +218,7 @@ try {
   await store.disableTunnel();
   assert.equal(cf.s.tunnels.get(tunnelId)?.deleted, true);
   assert.equal(cf.s.records.filter((r) => r.comment).length, 0);
-  assert.deepEqual(await networksOf(app), ['tub-notes_default']);
+  assert.deepEqual(await networksOf(app), [`${prefix}notes_default`]);
   assert.equal((await docker('network', 'ls', '-q', '--filter', `name=${edge.network}`)).trim(), '', 'the edge network is gone');
   assert.equal((await docker('ps', '-aq', '--filter', `label=tubd.instance`, '--filter', `name=${edge.network.replace('-edge', '-tunnel')}`)).trim(), '');
 

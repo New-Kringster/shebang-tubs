@@ -4,7 +4,7 @@
 // (wording/server.ts) replays them in a browser so the words can be edited.
 //
 // A screen's `then` also runs in the browser, through wording/editor.js's
-// small stand-in for Playwright's Page: keep it to locator(), getByRole(),
+// small stand-in for Playwright's Page: use locator(), click(), frameLocator(), getByRole(),
 // waitForSelector(), waitForTimeout(), waitForFunction(), mouse, keyboard,
 // route() and viewportSize(), and to plain JavaScript inside it (no helper
 // but openSection, no imports).
@@ -16,7 +16,11 @@ export async function openSection(p: Page, id: string): Promise<void> {
   if (await toggle.isVisible()) await toggle.click();
   const item = p.locator(`.secnav-item[data-section="${id}"]`);
   // Off Advanced the menu lists only a few sections: switch it on, as a person would.
-  if (!(await item.isVisible())) await p.locator('.side .secnav-list .adv-toggle').click();
+  if (!(await item.isVisible())) {
+    const more = p.locator('.section-more');
+    if (await more.isVisible()) await more.click();
+    else await p.locator('.adv-toggle').click();
+  }
   await item.click();
 }
 
@@ -27,10 +31,13 @@ export interface Screen {
   hash: string;
   /** What to do once the page is up: open a section, a file, a drawer. */
   then?: (page: Page) => Promise<void>;
+  editorThen?: (page: Pick<Page, 'locator' | 'getByRole' | 'waitForSelector'>) => Promise<void>;
   /** What the page shows when it is ready. */
   ready: string;
   /** Capture only the screen, not the whole page: a full-page capture scrolls, which closes a hover note. */
   screenOnly?: boolean;
+  /** This fixture exists only on the loopback test server. */
+  loopbackOnly?: boolean;
 }
 
 /** Makes the page look opened at the dashboard's own address: GET /v1/tunnel says the dashboard is at the page's host. */
@@ -46,15 +53,51 @@ async function openedAtDashboard(p: Page): Promise<void> {
   await p.waitForSelector('.tunnel-row:not(.loading-row)');
 }
 
+// Loopback-only screens can use helpers that the wording editor never loads.
+async function showHostPanel(p: Page) {
+  await p.locator('.agent-host').evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+}
+
+async function reviewFullAccess(p: Page) {
+  await p.locator('.host-ssh').click();
+  await p.locator('.host-sudo').click();
+  await p.locator('.host-review').click();
+  await p.locator('.host-approve').click();
+  await p.waitForSelector('.host-accept');
+}
+
+async function approveFullAccess(p: Page) {
+  await reviewFullAccess(p);
+  await p.locator('.host-accept').click();
+  await p.locator('.host-confirm').click();
+  await p.waitForSelector('.host-revoke');
+}
+
 export const SCREENS: Screen[] = [
+  { name: 'remote-off', mode: 'remote-off', hash: 'v1/remote-dashboard', ready: 'form input' },
+  { name: 'remote-error', mode: 'remote-off', loopbackOnly: true, hash: 'v1/remote-dashboard', ready: 'form input', then: async (p) => {
+    await p.locator('form input').fill('incomplete');
+    await p.locator('form button').click();
+    await p.waitForSelector('#error:not(:empty)');
+  } },
+  { name: 'remote-waiting', mode: 'remote-waiting', hash: 'v1/remote-dashboard', ready: 'form button' },
+  { name: 'remote-online', mode: 'remote-online', hash: 'v1/remote-dashboard', ready: 'form button' },
+  { name: 'remote-disconnect', mode: 'remote-online', loopbackOnly: true, hash: 'v1/remote-dashboard', ready: 'form button', screenOnly: true, then: async p => {
+    await p.locator('form button').click();
+    await p.waitForSelector('dialog[open] .link-break');
+  } },
+  { name: 'setup-installer', mode: 'installer', loopbackOnly: true, hash: '_setup', ready: '#code' },
   { name: 'setup', mode: 'setup', hash: '', ready: '.sherlock-embed:not(.loading) iframe' },
   { name: 'setup-info', mode: 'setup', hash: '', ready: '.auth', then: (p) => p.locator('.auth-head button').click() },
+  { name: 'signin-desktop', mode: 'signin-desktop', hash: '', ready: '.auth-body .identity-card' },
   { name: 'signin', mode: 'signin', hash: '', ready: '.sherlock-embed:not(.loading) iframe' },
   // The embedded sign-in can't start: why, and the old button.
   { name: 'signin-embed-down', mode: 'signin-embed-down', hash: '', ready: '.sherlock-fallback:not([hidden]) .btn' },
   // Settings › Shebang services › Your account: linking shebang in a dialog, with the embedded sign-in.
-  { name: 'settings-link-shebang', hash: '#/settings/account', ready: '.linked .btn', screenOnly: true, then: async (p) => {
-    await p.locator('.linked .btn', { hasText: 'Link your shebang account' }).click();
+  { name: 'settings-link-shebang', hash: '#/settings/account', ready: '[data-section=account] .linked .btn', screenOnly: true, then: async (p) => {
+    const link = p.locator('[data-section=account] .linked .btn', { hasText: 'Link account' });
+    await link.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await link.click();
     await p.waitForSelector('dialog.link-dialog .sherlock-embed:not(.loading) iframe');
   } },
   // A beta build: blue-ribboned cap and a Beta tag on the wordmark, blue Tubbie in the tab.
@@ -64,6 +107,15 @@ export const SCREENS: Screen[] = [
   { name: 'signin-forgot', mode: 'signin', hash: '', ready: '.auth-forgot', then: async (p) => {
     await p.locator('.auth-forgot').click();
     await p.waitForSelector('.recovery-where');
+  } },
+  { name: 'signin-desktop-recover', mode: 'signin-desktop', hash: '', ready: '.auth-forgot', then: async p => {
+    await p.locator('.auth-forgot').click();
+    await p.waitForSelector('.recovery-where');
+  } },
+  { name: 'signin-desktop-logs', mode: 'signin-desktop-password', hash: '', ready: '.auth-forgot', then: async p => {
+    await p.locator('.auth-forgot').click();
+    await p.locator('.recovery .btn-primary').click();
+    await p.waitForSelector('.recovery-sent');
   } },
   { name: 'signin-recovery', mode: 'signin', hash: '', ready: '.auth-forgot', then: async (p) => {
     await p.locator('.auth-forgot').click();
@@ -93,9 +145,9 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('dialog[open]');
   } },
   { name: 'onboarding-services-agreed', mode: 'web-account', hash: '#/welcome/2', ready: '.wizard .svc-account .btn' },
-  // Onboarding shows what everyone gets: SbIS, and more to come. Nothing from the beta.
+  // Onboarding shows what everyone gets: SbIS. Nothing from the beta.
   { name: 'onboarding-services-sbis', mode: 'web-extra', hash: '#/welcome/2', ready: '.wizard .svc-connected', then: async (p) => {
-    await p.waitForSelector('.wizard .svc-tbc');
+    await p.waitForSelector('.wizard .svc-inc');
     const items = await p.locator('.wizard .svc-inc').count();
     if (items !== 1) throw new Error(`onboarding lists ${items} services, not SbIS alone`);
     if (await p.locator('.wizard .tag-beta, .wizard .beta-code').count()) throw new Error('onboarding shows the beta');
@@ -107,7 +159,9 @@ export const SCREENS: Screen[] = [
     ready: '.svc-account .btn',
     screenOnly: true,
     then: async (p) => {
+      await p.locator('.svc-included > summary').click();
       const tag = p.locator('.tag-limits').first();
+      await tag.evaluate(el => el.scrollIntoView({ block: 'center' }));
       if ((p.viewportSize()?.width ?? 1000) < 600) await tag.tap();
       else {
         // From outside it, so the pointer enters it, once the page has settled (fonts move the list).
@@ -125,7 +179,9 @@ export const SCREENS: Screen[] = [
     ready: '.svc-account .btn',
     screenOnly: true,
     then: async (p) => {
+      await p.locator('.svc-included > summary').click();
       const tag = p.locator('.tag-limits').nth(1);
+      await tag.evaluate(el => el.scrollIntoView({ block: 'center' }));
       if ((p.viewportSize()?.width ?? 1000) < 600) await tag.tap();
       else {
         // From outside it, so the pointer enters it, once the page has settled (fonts move the list).
@@ -138,15 +194,14 @@ export const SCREENS: Screen[] = [
   },
   // Outside the beta, onboarding never asks for the access code: that is in Settings.
   { name: 'onboarding-services-public', mode: 'web-public', hash: '#/welcome/2', ready: '.wizard .svc-connected', then: async (p) => {
-    await p.waitForSelector('.wizard .svc-tbc');
+    await p.waitForSelector('.wizard .svc-inc');
     if (await p.locator('.wizard .beta-code').count()) throw new Error('onboarding asks for the access code');
   } },
   { name: 'onboarding-web', mode: 'fresh', hash: '#/welcome/3', ready: '.wizard .web-choices' },
-  // No domain, and the account is not in the beta: LAN only, with no word of tubs.dev.
+  // Claiming a public hostname is opt-in.
   { name: 'onboarding-web-public', mode: 'web-public', hash: '#/welcome/3', ready: '.web-choice', then: async (p) => {
     await p.locator('.web-choice').nth(1).click();
-    await p.waitForSelector('.lan-only');
-    if (await p.locator('.web-step :text("tubs.dev")').count()) throw new Error('tubs.dev shows outside the beta');
+    await p.waitForSelector('.web-step .prov.relay button.btn');
   } },
   { name: 'onboarding-web-own', mode: 'web-extra', hash: '#/welcome/3', ready: '.web-choice', then: async (p) => {
     await p.locator('.web-choice').first().click();
@@ -201,95 +256,237 @@ export const SCREENS: Screen[] = [
   { name: 'onboarding-github-wait', mode: 'github-wait', hash: '#/welcome/5', ready: '.wizard .device-code' },
   { name: 'onboarding-github-done', hash: '#/welcome/5', ready: '.wizard .gh-done' },
   { name: 'onboarding-rules', mode: 'fresh', hash: '#/welcome/6', ready: '.wizard .rules .rule' },
-  { name: 'onboarding-agents', mode: 'fresh', hash: '#/welcome/7', ready: '.wizard .agent-list' },
-  // The overview: what Shebang services allow and use, the tubs, the web, the mesh, the latest activity.
-  { name: 'overview', hash: '#/', ready: '.usage-num' },
-  // CPU, Memory and Disk: reading the CPU graph at its busy spell (a phone shows gauges instead, so there is nothing to point at).
-  { name: 'overview-machine', hash: '#/', ready: '.ov-disk .sys-busy li', then: async (p) => {
-    await p.waitForTimeout(900); // the page's own transition, which would take the pointer
-    const area = p.locator('.ov-cpu .sys-area');
-    if (await area.isVisible()) {
-      await area.scrollIntoViewIfNeeded();
-      const box = await area.boundingBox();
-      if (box) await p.mouse.move(box.x + box.width * 0.63, box.y + box.height / 2);
-      await p.waitForSelector('.ov-cpu .sys-tip:not([hidden])');
-    } else await p.locator('.ov-cpu').scrollIntoViewIfNeeded();
-  }, screenOnly: true },
-  { name: 'overview-loading', mode: 'slow', hash: '#/', ready: '.overview .skel' },
-  { name: 'overview-no-services', mode: 'no-services', hash: '#/', ready: '.ov-empty' },
-  { name: 'overview-public', mode: 'public', hash: '#/', ready: '.ov-services .ov-empty' },
-  // Outside the beta, Settings is where the access code goes, with SbIS and nothing else from the beta.
-  { name: 'settings-services-public', mode: 'public', hash: '#/settings/services', ready: '.beta-code', then: async (p) => {
-    await p.waitForSelector('.svc-tbc');
-    if (await p.locator('.svc-inc').count() !== 1) throw new Error('Settings lists beta services outside the beta');
-    if (await p.locator('h3.group-head:has-text("MQTT and TURN")').count()) throw new Error('MQTT and TURN show outside the beta');
+  { name: 'onboarding-agents', mode: 'fresh', hash: '#/welcome/7', ready: '.wizard .agent-host' },
+  { name: 'onboarding-agents-host', mode: 'agent-host', loopbackOnly: true, hash: '#/welcome/7', ready: '.host-review' },
+  { name: 'onboarding-agents-host-review', mode: 'agent-host', loopbackOnly: true, hash: '#/welcome/7', ready: '.host-review', then: async p => {
+    await p.locator('.host-ssh').click();
+    await p.locator('.host-review').click();
+    await p.waitForSelector('.host-approve');
   } },
-  // In the beta: what the access code opened, then the mesh, the allowance, MQTT and TURN.
-  { name: 'settings-services-beta', hash: '#/settings/services', ready: '.svc-beta-head', then: async (p) => {
+  { name: 'onboarding-agents-host-full', mode: 'agent-host', loopbackOnly: true, hash: '#/welcome/7', ready: '.host-review', then: async p => {
+    await reviewFullAccess(p);
+  } },
+  { name: 'settings-agents-host-ssh', mode: 'agent-host', loopbackOnly: true, hash: '#/settings/agents', ready: '.host-review', screenOnly: true, then: async p => {
+    await p.locator('.host-ssh').click();
+    await p.locator('.host-review').click();
+    await p.locator('.host-approve').click();
+    await p.waitForSelector('.host-revoke');
+    await showHostPanel(p);
+  } },
+  { name: 'settings-agents-host', mode: 'agent-host', loopbackOnly: true, hash: '#/settings/agents', ready: '.host-review', screenOnly: true, then: async p => {
+    await approveFullAccess(p);
+    await showHostPanel(p);
+  } },
+  { name: 'settings-agents-host-downgraded', mode: 'agent-host', loopbackOnly: true, hash: '#/settings/agents', ready: '.host-review', screenOnly: true, then: async p => {
+    await approveFullAccess(p);
+    await p.locator('.host-sudo').click();
+    await p.locator('.agent-host [role=status]', { hasText: 'SSH only' }).waitFor();
+    await showHostPanel(p);
+  } },
+  { name: 'settings-agents-host-expired', mode: 'agent-host-expired', loopbackOnly: true, hash: '#/settings/agents', ready: '.host-review', screenOnly: true, then: showHostPanel },
+  { name: 'settings-agents-host-revoked', mode: 'agent-host', loopbackOnly: true, hash: '#/settings/agents', ready: '.host-review', screenOnly: true, then: async p => {
+    await approveFullAccess(p);
+    await p.locator('.host-revoke').click();
+    await p.waitForSelector('.host-revoked');
+    await showHostPanel(p);
+  } },
+  // Fixed overview, including existing bookmarks to the old grid.
+  { name: 'overview', hash: '#/', ready: '.stress-word' },
+  { name: 'overview-history', hash: '#/standard', ready: '.stress-word', then: async p => {
+    await p.click('[data-open="History"]');
+    await p.waitForSelector('dialog .sys-line');
+  } },
+  { name: 'overview-help', hash: '#/', ready: '.stress-word', then: async p => { await p.click('[data-open="Stress-o-meter"]'); } },
+  { name: 'overview-details', hash: '#/', ready: '.stress-word', then: async p => { await p.click('[data-open="Server"]'); } },
+  { name: 'overview-memory', hash: '#/', ready: '.stress-word', then: async p => { await p.locator('.resource').nth(1).click(); } },
+  { name: 'overview-idle', mode: 'empty', hash: '#/', ready: '.quick-tubs .btn' },
+  { name: 'overview-healthy', mode: 'healthy', hash: '#/', ready: '.stress-word' },
+  { name: 'overview-critical', mode: 'critical', hash: '#/', ready: '.stress-word' },
+  { name: 'overview-unavailable', mode: 'no-stats', hash: '#/', ready: '.stress-word' },
+  // The network center on this instance's mesh head, including external machines and a paused link.
+  { name: 'network-nav', mode: 'mesh-own', hash: '#/', ready: '#network-center[href="#/mesh"]', screenOnly: true },
+  { name: 'account-actions', mode: 'mesh-own', hash: '#/', ready: '.stress-word', screenOnly: true, then: async p => {
+    await p.click('[data-nav=account]');
+    await p.waitForSelector('#account-actions:popover-open');
+  } },
+  { name: 'network-hosted', mode: 'mesh-hosted', hash: 'mesh/index.html', ready: '.head-capacity' },
+  { name: 'network-hosted-tubs', mode: 'mesh-hosted', hash: 'mesh/index.html#/mesh/devices', ready: '.machines', editorThen: async p => {
+    await p.locator('.filters .seg-btn').nth(1).click();
+  } },
+  { name: 'network-center', mode: 'mesh-own', hash: 'mesh/index.html', ready: '.router' },
+  { name: 'network-enforced', mode: 'mesh-enforced', hash: 'mesh/index.html', ready: '.lead-proxy' },
+  { name: 'network-joined', mode: 'mesh-join', hash: 'mesh/index.html', ready: '.router' },
+  { name: 'network-placed', mode: 'mesh-placed', hash: 'mesh/index.html', ready: '.lead.unplugged' },
+  { name: 'network-unplug', mode: 'mesh-own', hash: 'mesh/index.html', ready: '.router', editorThen: async p => {
+    await p.locator('[data-lead="notes-tub"] rect').click({ timeout: 4000 });
+    await p.waitForSelector('dialog[open]');
+  } },
+  { name: 'network-vlan-cable', mode: 'mesh-own', hash: 'mesh/index.html#/mesh/rules', ready: '.link-row', editorThen: async p => {
+    await p.locator('.link-row', { hasText: 'default' }).first().click();
+    await p.waitForSelector('.end-chip.big.vlan-accent');
+  } },
+  { name: 'network-vlan-color', mode: 'mesh-own', hash: 'mesh/index.html', ready: '.router', editorThen: async p => {
+    await p.locator('.router[data-target="tubs"]').press('Enter');
+    await p.locator('.color-trigger').click();
+    await p.getByRole('button', { name: 'Purple', exact: true }).click();
+  } },
+  { name: 'network-vlan-create', mode: 'mesh-own', hash: 'mesh/index.html', ready: '.router', editorThen: async p => {
+    await p.getByRole('button', { name: 'New VLAN', exact: true }).click();
+  } },
+  { name: 'network-vlan-panel', mode: 'mesh-own', hash: 'mesh/index.html', ready: '.router', editorThen: async p => {
+    await p.locator('.router[data-target="tubs"]').press('Enter');
+    await p.waitForSelector('.pane-head.vlan-accent');
+  } },
+  { name: 'network-cable', mode: 'mesh-own', hash: 'mesh/index.html#/mesh/rules', ready: '.link-row', editorThen: async p => {
+    await p.locator('.link-row', { hasText: 'notes-tub' }).first().click();
+    await p.waitForSelector('.cable-lanes');
+  } },
+  { name: 'network-cable-matching', mode: 'mesh-matching', hash: 'mesh/index.html#/mesh/rules', ready: '.link-row', editorThen: async p => {
+    await p.locator('.link-row', { hasText: 'notes-tub' }).first().click();
+    await p.waitForSelector('.cable-lane + .cable-lane');
+  } },
+  { name: 'network-cable-hub', mode: 'mesh-routed', hash: 'mesh/index.html#/mesh/rules', ready: '.link-row', editorThen: async p => {
+    await p.locator('.link-row', { hasText: 'notes-tub' }).first().click();
+    await p.waitForSelector('.cable-lanes');
+  } },
+  { name: 'network-cable-editor', mode: 'mesh-own', hash: 'mesh/index.html#/mesh/rules', ready: '.link-row', editorThen: async p => {
+    await p.locator('.link-row', { hasText: 'notes-tub' }).first().click();
+    await p.locator('.cable-add').last().click();
+  } },
+  { name: 'network-cable-edit-existing', mode: 'mesh-matching', hash: 'mesh/index.html#/mesh/rules', ready: '.link-row', editorThen: async p => {
+    await p.locator('.link-row', { hasText: 'notes-tub' }).first().click();
+    await p.locator('.cable-port').first().click();
+  } },
+  { name: 'network-details', mode: 'mesh-own', hash: 'mesh/index.html', ready: '.tile[data-node]', editorThen: async p => {
+    await p.locator('.tile[data-node="notes-tub"]').click({ timeout: 4000 });
+    await p.waitForSelector('.panel-open .pane-head');
+  } },
+  ...['devices', 'rules', 'traffic'].map(page => ({
+    name: 'network-' + page, mode: 'mesh-own', hash: 'mesh/index.html#/mesh/' + page, ready: '#page[data-showing="' + page + '"] .filters',
+  })),
+  { name: 'network-tunnel-account', mode: 'mesh-own', hash: 'mesh/index.html', ready: '.router', editorThen: async p => {
+    await p.getByRole('button', { name: 'Tunnel', exact: true }).click();
+    await p.getByRole('link', { name: 'Your account' }).waitFor();
+  } },
+  { name: 'network-device', mode: 'mesh-own', hash: 'mesh/index.html', ready: '.router', editorThen: async p => {
+    await p.getByRole('button', { name: 'Add device', exact: true }).click();
+  } },
+  { name: 'network-vlan-join', mode: 'mesh-own', hash: 'mesh/index.html', ready: '.router', editorThen: async p => {
+    await p.getByRole('button', { name: 'Add device', exact: true }).click();
+    await p.locator('dialog .endpoint-trigger').click();
+    await p.waitForSelector('.endpoint-menu:popover-open');
+  } },
+  { name: 'network-vlan-move', mode: 'mesh-own', hash: 'mesh/index.html', ready: '.tile[data-node]', editorThen: async p => {
+    await p.locator('.tile[data-node="notes-tub"]').click({ timeout: 4000 });
+    await p.locator('.fact .endpoint-trigger').click();
+    await p.waitForSelector('.endpoint-menu:popover-open');
+  } },
+  { name: 'network-direct-enforced', mode: 'mesh-own', hash: 'mesh/index.html', ready: '.router', editorThen: async p => {
+    await p.locator('.tile[data-node="notes-tub"]').press("Space");
+    await p.locator('.destination', { hasText: 'laptop' }).click();
+    await p.getByRole('checkbox', { name: 'Enforced' }).click();
+    await p.waitForSelector('.link-enforcement input:checked');
+  } },
+  { name: 'network-direct-inherited', mode: 'mesh-enforced', hash: 'mesh/index.html', ready: '.router', editorThen: async p => {
+    await p.locator('.tile[data-node="notes-tub"]').press("Space");
+    await p.locator('.destination', { hasText: 'laptop' }).click();
+    await p.waitForSelector('.link-enforcement input:disabled');
+  } },
+  { name: 'network-link', mode: 'mesh-own', hash: 'mesh/index.html', ready: '.router', editorThen: async p => {
+    await p.getByRole('button', { name: 'Allow traffic', exact: true }).click();
+    await p.locator('.endpoint-trigger').first().click();
+    await p.locator('.endpoint-list button', { hasText: 'notes-tub' }).first().click();
+    await p.locator('.endpoint-trigger').last().click();
+    await p.locator('.endpoint-list button', { hasText: 'homepage-tub' }).last().click();
+  } },
+  { name: 'network-ports', mode: 'mesh-own', hash: 'mesh/index.html', ready: '.router', editorThen: async p => {
+    await p.getByRole('button', { name: 'Allow traffic', exact: true }).click();
+    await p.getByRole('radio', { name: 'Specific ports', exact: true }).click();
+    await p.getByRole('button', { name: 'Web', exact: true }).click();
+    await p.locator('.rule-notes summary').click();
+  } },
+  { name: 'network-picker', mode: 'mesh-own', hash: 'mesh/index.html', ready: '.router', editorThen: async p => {
+    await p.getByRole('button', { name: 'Allow traffic', exact: true }).click();
+    await p.locator('.endpoint-trigger').first().click();
+    await p.locator('.endpoint-list button', { hasText: 'notes-tub' }).first().click();
+    await p.locator('.endpoint-trigger').last().click();
+    await p.locator('.endpoint-list button', { hasText: 'homepage-tub' }).last().click();
+    await p.locator('.endpoint-trigger').last().click();
+  } },
+  { name: 'overview-mesh-map', mode: 'mesh-own', hash: '#/', ready: '.mesh-preview', then: async p => {
+    await p.locator('.mesh-preview').scrollIntoViewIfNeeded();
+    await p.frameLocator('.mesh-preview iframe').locator('.router').first().waitFor();
+  } },
+  { name: 'overview-infra', mode: 'infra', hash: '#/advanced', ready: '.mesh-preview', then: async p => {
+    await p.locator('.resource').first().click();
+  } },
+  { name: 'overview-advanced', hash: '#/advanced', ready: '.usage-num' },
+  { name: 'overview-machine', hash: '#/widgets', ready: '.top-list a' },
+  { name: 'overview-loading', mode: 'slow', hash: '#/advanced', ready: '.overview .skel' },
+  { name: 'overview-no-services', mode: 'no-services', hash: '#/advanced', ready: '.ov-empty' },
+  { name: 'overview-public', mode: 'public', hash: '#/advanced', ready: '.ov-services .ov-empty' },
+  // Outside the beta, Settings is where the access code goes, with SbIS and nothing else from the beta.
+  { name: 'settings-services-public', mode: 'public', hash: '#/settings/services', ready: '.beta-open', then: async (p) => {
+    await p.waitForSelector('[data-section=services] .svc-footer .identity-card');
+    await p.locator('.svc-included > summary').click();
+    await p.waitForSelector('.svc-inc');
+    if (await p.locator('.svc-inc').count() !== 2) throw new Error('Settings lists beta services outside the beta');
+    if (await p.locator('h3.group-head', { hasText: 'MQTT and TURN' }).count()) throw new Error('MQTT and TURN show outside the beta');
+  } },
+  { name: 'settings-services-guide', hash: '#/settings/services', ready: '.svc-usage', then: async p => {
+    await p.locator('.svc-usage > summary').click();
+    await p.locator('.svc-usage .group-body').waitFor();
+  } },
+  { name: 'settings-services-beta', hash: '#/settings/services', ready: '.svc-footer .identity-card', then: async (p) => {
+    await p.locator('.svc-included > summary').click();
+    await p.waitForSelector('.svc-beta-head');
     if (await p.locator('.beta-code').count()) throw new Error('an account in the beta is asked for the code');
   } },
-  // Outside the beta, Shebang's hub is not offered as a head, and this instance comes first.
-  { name: 'settings-mesh-public', mode: 'public', hash: '#/settings/mesh', ready: '.mesh-heads', then: async (p) => {
+  // A public account can choose the hosted hub.
+  { name: 'settings-mesh-public', mode: 'public', hash: '#/settings/mesh', ready: '.mesh-setup-open', screenOnly: true, then: async (p) => {
+    await p.click('.mesh-setup-open');
     const kinds = await p.locator('.mesh-heads input').evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value));
-    if (kinds.includes('shebang')) throw new Error('shebang’s hub is offered outside the beta');
-    if (!(await p.locator('.mesh-heads input[value="own"]').isChecked())) throw new Error('this instance is not the first choice');
+    if (!kinds.includes('shebang')) throw new Error('Public accounts need Shebang MESH');
+
   } },
-  // Web addresses outside the beta: no tubs.dev, no Mobile connect.
+  { name: 'settings-free-paths', mode: 'free-paths', hash: '#/settings/public', ready: '.prov.relay .tunnel-row' },
+  { name: 'tub-free-paths', mode: 'free-paths', hash: '#/tub/notes/services', ready: '.svc', then: async p => {
+    await p.locator('.svc-menu button').first().click();
+    await p.locator('button.menu-item', { hasText: 'Put online' }).first().click();
+    await p.waitForSelector('.chip-form:not([hidden])');
+  } },
+  // Web addresses outside the beta: free paths without Mobile connect.
   { name: 'settings-web-public', mode: 'public', hash: '#/settings/public', ready: '.tunnel-row:not(.loading-row)', then: async (p) => {
     await p.waitForTimeout(300);
-    if (await p.locator('.prov.relay, .mobile-switch').count()) throw new Error('tubs.dev or Mobile connect shows outside the beta');
+    await p.waitForSelector('.prov.relay');
+    if (await p.locator('.mobile-switch').count()) throw new Error('Mobile connect shows outside the beta');
   } },
   // Analytics outside the beta: on this machine or off, no "By shebang".
   { name: 'settings-analytics-public', mode: 'public', hash: '#/settings/analytics', ready: '.an-modes', then: async (p) => {
     if (await p.locator('.an-modes input[value="shebang"]').count()) throw new Error('By shebang shows outside the beta');
   } },
-  { name: 'overview-empty', mode: 'empty', hash: '#/', ready: '.ov-tubs .muted' },
-  // The Overview's grid: tubs' widgets, customizing, adding, and one the owner arranged.
-  { name: 'overview-customize', hash: '#/', ready: '.usage-num', then: async (p) => {
-    await p.getByRole('button', { name: 'Customize' }).click();
-    await p.waitForSelector('.wgrid.editing .wcell-del');
-    await p.waitForTimeout(300);
-  } },
-  // A long press on a widget starts editing and lifts it; dragging it makes the others move aside.
-  { name: 'overview-hold', hash: '#/', ready: '.usage-num', then: async (p) => {
-    await p.waitForTimeout(900); // the page's own transition ends first
-    // Starred tubs come first now: on a phone the mesh cell starts below the screen.
-    await p.locator('.wcell[data-key="mesh"]').scrollIntoViewIfNeeded();
-    const box = await p.locator('.wcell[data-key="mesh"]').boundingBox();
-    if (!box) throw new Error('no mesh cell');
-    await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-    await p.mouse.down();
-    await p.waitForSelector('.wcell.lifted', { timeout: 3000 });
-    await p.mouse.move(box.x + box.width / 2 + 60, box.y + box.height / 2 - 150, { steps: 8 });
-    await p.waitForTimeout(450);
-  } },
-  { name: 'overview-add', hash: '#/', ready: '.usage-num', then: async (p) => {
-    await p.getByRole('button', { name: 'Customize' }).click();
-    await p.getByRole('button', { name: 'Add widget' }).click();
-    await p.waitForSelector('dialog.wsheet .wtile .wg-body:not(:has(.skel))');
-    await p.waitForTimeout(400);
-  } },
-  { name: 'overview-add-widget', hash: '#/', ready: '.usage-num', then: async (p) => {
-    await p.getByRole('button', { name: 'Customize' }).click();
-    await p.getByRole('button', { name: 'Add widget' }).click();
-    await p.locator('dialog.wsheet .wtile', { hasText: 'Latest activity' }).click();
-    await p.waitForSelector('dialog.wsheet .wpager .wprev');
-    await p.waitForTimeout(600);
-  } },
-  { name: 'overview-custom', mode: 'grid-custom', hash: '#/', ready: '.wg .wg-num b' },
   // Tubs: a Media group (a folder of three), tubs core (tubd's containers and homepage), old-blog under Hidden.
   { name: 'tubs', hash: '#/tubs', ready: '.group-tile' },
   { name: 'tubs-loading', mode: 'slow', hash: '#/tubs', ready: '.tile-skel' },
-  { name: 'tubs-empty', mode: 'empty', hash: '#/tubs', ready: '.empty' },
+  { name: 'tubs-empty', mode: 'empty', hash: '#/tubs', ready: '.first-tub' },
+  { name: 'tubs-core-only', mode: 'core-only', hash: '#/tubs', ready: '.first-tub', then: async p => {
+    await p.locator('.core-group .group-open').waitFor();
+    if (await p.locator('.fleet-head .view-switch').isVisible()) throw Error('Showing table controls for an empty machine');
+    if (await p.locator('.fleet-head .btn:visible').count() !== 1) throw Error('Repeated deploy actions');
+  } },
   { name: 'tubs-hidden', hash: '#/tubs', ready: '.hidden-tubs', then: async (p) => {
     await p.locator('.hidden-tubs > summary').click();
     await p.waitForSelector('.hidden-tubs[open] .tile');
+  } },
+  { name: 'tubs-menu', hash: '#/tubs', ready: '.tile[data-tub="flashdeck"]', screenOnly: true, then: async p => {
+    await p.locator('.tile[data-tub="flashdeck"] .menu .btn').click();
+    await p.waitForSelector('.menu.open .menu-item:visible');
   } },
   { name: 'tubs-group', hash: '#/tubs', ready: '.group-tile', screenOnly: true, then: async (p) => {
     await p.locator('.group-tile', { hasText: 'Media' }).locator('.group-open').click();
     await p.waitForSelector('dialog.folder-dialog .tile:not(.tile-skel)');
   } },
-  { name: 'tubs-core', hash: '#/tubs', ready: '.core-group', screenOnly: true, then: async (p) => {
+  { name: 'tubs-core', mode: 'mesh-own', hash: '#/tubs', ready: '.core-group .group-open', screenOnly: true, then: async (p) => {
     await p.locator('.core-group .group-open').click();
     await p.waitForSelector('dialog.folder-dialog .core-tile');
   } },
@@ -315,13 +512,13 @@ export const SCREENS: Screen[] = [
   } },
   // Paused: frozen with its memory; Resume carries on. Pause pressed: Pausing… until it is.
   { name: 'tub-paused', hash: '#/tub/minecraft', ready: '.hero .state[data-tone="paused"]' },
-  { name: 'tub-pausing', hash: '#/tub/notes', ready: '.top-actions .btn', then: async (p) => {
+  { name: 'tub-pausing', hash: '#/tub/notes', ready: '.hero-actions .btn', then: async (p) => {
     await p.route('**/v1/tubs/*/power/pause', async (route) => {
       await new Promise((r) => setTimeout(r, 30_000));
       await route.continue().catch(() => undefined);
     });
-    await p.locator('.top-actions .split-more').click();
-    await p.locator('.top-actions .menu-item', { hasText: 'Pause' }).click();
+    await p.locator('.hero-actions [aria-haspopup="menu"]').click();
+    await p.locator('.hero-actions .menu-item', { hasText: 'Pause' }).click();
     await p.waitForSelector('.hero .pending');
   } },
   // Limits: capped (near its memory cap, slowed at the soft ceiling), fair, and a host that can't.
@@ -367,18 +564,31 @@ export const SCREENS: Screen[] = [
   { name: 'settings-analytics-shebang', mode: 'analytics-shebang', hash: '#/settings/analytics', ready: '.an-tubs' },
   // Settings › Mesh: where the mesh lives. On shebang's hub; this instance as its own head, with its codes,
   // networks and rules; choosing to run one (the form); a join code made, shown once; and another instance's head.
-  { name: 'settings-mesh', hash: '#/settings/mesh', ready: '.mesh-heads' },
-  { name: 'settings-mesh-own', mode: 'mesh-own', hash: '#/settings/mesh', ready: '.mesh-rules' },
-  { name: 'settings-mesh-own-choose', hash: '#/settings/mesh', ready: '.mesh-heads', then: async (p) => {
-    await p.locator('.mesh-heads .seg-opt').nth(1).click();
+  { name: 'settings-mesh', hash: '#/settings/mesh', ready: '.mesh-current' },
+  { name: 'settings-mesh-off', mode: 'mesh-off', hash: '#/settings/mesh', ready: '.mesh-setup-open' },
+  { name: 'settings-mesh-setup', mode: 'mesh-off', hash: '#/settings/mesh', ready: '.mesh-setup-open', screenOnly: true, then: async p => {
+    await p.click('.mesh-setup-open');
+  } },
+  { name: 'settings-mesh-remote', mode: 'mesh-off', hash: '#/settings/mesh', ready: '.mesh-setup-open', screenOnly: true, then: async p => {
+    await p.click('.mesh-setup-open');
+    await p.locator('.mesh-heads .seg-opt').last().click();
     await p.waitForSelector('.mesh-head-form .field');
   } },
-  { name: 'settings-mesh-own-code', mode: 'mesh-own', hash: '#/settings/mesh', ready: '.mesh-codes', screenOnly: true, then: async (p) => {
-    await p.locator('.mesh-own-body .group-head .btn').click();
-    await p.locator('dialog[open] button[type="submit"]').click();
-    await p.waitForSelector('dialog[open] .secret');
+  { name: 'settings-mesh-fleet', mode: 'mesh-fleet', hash: '#/settings/mesh', ready: '.mesh-current' },
+  { name: 'settings-mesh-automatic', mode: 'mesh-fleet', hash: '#/settings/mesh', ready: '.mesh-configure', screenOnly: true, then: async p => {
+    await p.click('.mesh-configure');
+    await p.locator('.mesh-setup .mesh-heads').waitFor();
   } },
-  { name: 'settings-mesh-join', mode: 'mesh-join', hash: '#/settings/mesh', ready: '.mesh-list' },
+  { name: 'settings-mesh-own', mode: 'mesh-own', hash: '#/settings/mesh', ready: '.mesh-capacity' },
+  { name: 'settings-mesh-own-choose', mode: 'mesh-own', hash: '#/settings/mesh', ready: '.mesh-configure', screenOnly: true, then: async p => {
+    await p.click('.mesh-configure');
+    await p.waitForSelector('.mesh-head-form .field');
+  } },
+  { name: 'settings-mesh-disable', mode: 'mesh-own', hash: '#/settings/mesh', ready: '.mesh-current', screenOnly: true, then: async p => {
+    await p.click('.mesh-settings .switch');
+    await p.waitForSelector('dialog.confirm-dialog');
+  } },
+  { name: 'settings-mesh-join', mode: 'mesh-join', hash: '#/settings/mesh', ready: '.mesh-current' },
   { name: 'settings-analytics-leave-shebang', mode: 'analytics-shebang', hash: '#/settings/analytics', ready: '.an-tubs', screenOnly: true, then: async (p) => {
     await p.locator('.an-modes .seg-opt', { hasText: 'On this machine' }).click();
     await p.waitForSelector('dialog[open]');
@@ -431,10 +641,10 @@ export const SCREENS: Screen[] = [
   } },
   { name: 'settings-disks', hash: '#/settings/disks', ready: '.disks-body .switch' },
   { name: 'settings-keys', hash: '#/settings/keys', ready: '.key-row' },
-  // Give it: the waiting key's name filled in, the value next.
+  // Add the waiting key's name filled in, the value next.
   { name: 'settings-keys-give', hash: '#/settings/keys', ready: '.key-row.wanted', then: async (p) => {
     await p.locator('.key-row.wanted .btn').click();
-    await p.waitForFunction(() => (document.querySelector('.keys-card > form input') as HTMLInputElement | null)?.value === 'STRIPE_SECRET_KEY');
+    await p.waitForFunction(() => (document.querySelector('dialog .keys-form input') as HTMLInputElement | null)?.value === 'STRIPE_SECRET_KEY');
   } },
   { name: 'settings-disks-unavailable', mode: 'no-disks', hash: '#/settings/disks', ready: '.disks-body .switch' },
   // The console: the boot log since the tub started, and a terminal on a service.
@@ -465,9 +675,29 @@ export const SCREENS: Screen[] = [
   // One of tubd's own containers, from tubs core.
   { name: 'core', hash: '#/core/tubd-edge-cb17af', ready: '.logs' },
   { name: 'tub', hash: '#/tub/flashdeck', ready: '.glance-svcs li' },
+  { name: 'tub-traffic-point', hash: '#/tub/flashdeck', ready: '.traffic-point', then: async p => {
+    await p.locator('.traffic-point').nth(2).focus();
+    await p.waitForSelector('.traffic-point[data-selected]');
+  } },
+  { name: 'tub-uncapped', hash: '#/tub/jellyfin', ready: '.capacity-row' },
+  { name: 'tub-traffic-unavailable', mode: 'analytics-down', hash: '#/tub/notes', ready: '.traffic-empty' },
   // A tub's own widgets: on its At a glance, and a page it made.
   { name: 'tub-widgets', hash: '#/tub/notes', ready: '.glance-own .wg-list' },
   { name: 'tub-page', hash: '#/tub/notes/x-writing', ready: '.wg-chart' },
+  // A long press on a widget starts editing and lifts it; dragging it makes the others move aside.
+  { name: 'tub-page-hold', hash: '#/tub/notes/x-writing', ready: '.wg-chart', then: async (p) => {
+    await p.waitForTimeout(900); // the page's own transition ends first
+    const cell = p.locator('.sec:not([hidden]) .wcell').first();
+    // The fixed phone navigation can cover a card that is technically in view.
+    await cell.evaluate((card) => card.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    const box = await cell.boundingBox();
+    if (!box) throw new Error('no widget cell');
+    await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await p.mouse.down();
+    await p.waitForSelector('.wcell.lifted', { timeout: 3000 });
+    await p.mouse.move(box.x + box.width / 2 + 60, box.y + box.height / 2 - 150, { steps: 8 });
+    await p.waitForTimeout(450);
+  } },
   { name: 'tub-page-customize', hash: '#/tub/notes/x-writing', ready: '.wg-chart', then: async (p) => {
     await p.locator('.sec:not([hidden]) .tubpage-head').getByRole('button', { name: 'Customize' }).click();
     await p.waitForSelector('.wgrid.editing .wcell-del');
@@ -538,7 +768,7 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('dialog[open] .seed-fields');
   } },
   { name: 'settings-alerts', hash: '#/settings/alerts', ready: '.channel' },
-  { name: 'settings-offsite', hash: '#/settings/offsite', ready: '.offsite-form' },
+  { name: 'settings-offsite', hash: '#/settings/offsite', ready: '.offsite-open' },
   // Templates: the catalogue, narrowed by a search, and one opened to deploy.
   { name: 'templates', hash: '#/templates', ready: '.tpl-card' },
   { name: 'templates-search', hash: '#/templates', ready: '.tpl-card', screenOnly: true, then: async (p) => {
@@ -556,8 +786,73 @@ export const SCREENS: Screen[] = [
     await p.locator('dialog details.paste-fold summary').click();
     await p.waitForSelector('dialog .tpl-file');
   } },
-  // Phones signed in with the app.
-  { name: 'settings-phones', hash: '#/settings/phones', ready: '.phone-list' },
+  // Account and setup dialogs in Settings.
+  { name: 'settings-convert', mode: 'shebang-owner', hash: '#/settings/account', ready: '[data-section=account] .btn-danger', screenOnly: true, then: async p => {
+    await p.locator('[data-section=account] .btn-danger').click();
+    await p.waitForSelector('dialog input[name=username]');
+  } },
+  { name: 'settings-password', hash: '#/settings/account', ready: '[data-section=account] .btn:has-text("Change password")', screenOnly: true, then: async p => {
+    await p.locator('[data-section=account] .btn:has-text("Change password")').click();
+    await p.waitForSelector('dialog input[autocomplete=current-password]');
+  } },
+  { name: 'settings-beta-code', mode: 'public', hash: '#/settings/services', ready: '.beta-open', screenOnly: true, then: async p => {
+    await p.locator('.beta-open').click();
+    await p.waitForSelector('dialog .beta-code');
+  } },
+  { name: 'settings-agents-setup', hash: '#/settings/agents', ready: '.agent-setup', screenOnly: true, then: async p => {
+    await p.locator('.agent-setup').click();
+    await p.waitForSelector('dialog .access-panel .kind');
+  } },
+  { name: 'settings-offsite-setup', mode: 'offsite-empty', hash: '#/settings/offsite', ready: '.offsite-open', screenOnly: true, then: async p => {
+    await p.locator('.offsite-open').click();
+    await p.waitForSelector('dialog .offsite-form');
+  } },
+  { name: 'settings-keys-add', hash: '#/settings/keys', ready: '.key-add', screenOnly: true, then: async p => {
+    await p.locator('.key-add').click();
+    await p.waitForSelector('dialog .keys-form');
+  } },
+  { name: 'settings-keys-replace', hash: '#/settings/keys', ready: '[aria-label="Replace OPENAI_API_KEY"]', screenOnly: true, then: async p => {
+    await p.locator('[aria-label="Replace OPENAI_API_KEY"]').click();
+    await p.waitForSelector('dialog .keys-form');
+  } },
+  { name: 'settings-alerts-webhook', hash: '#/settings/alerts', ready: '.add-channel', screenOnly: true, then: async p => {
+    await p.locator('.add-channel').click();
+    await p.waitForSelector('dialog .channel-add');
+  } },
+  { name: 'settings-alerts-options', hash: '#/settings/alerts', ready: '.event-group:first-child summary', screenOnly: true, then: async p => {
+    await p.locator('.event-group:first-child summary').click();
+    await p.waitForSelector('.event-group[open] label');
+  } },
+  { name: 'settings-alerts-detail', hash: '#/settings/alerts', ready: '.alert-feed details:first-of-type summary', screenOnly: true, then: async p => {
+    await p.locator('.alert-feed details:first-of-type summary').click();
+    await p.waitForSelector('.alert-feed details[open] p');
+  } },
+  { name: 'settings-about', hash: '#/settings/about', ready: '.instance-edit .sailor' },
+  { name: 'settings-about-custom', mode: 'instance-image', hash: '#/settings/about', ready: '.instance-edit img[src="/favicon.svg"]' },
+  { name: 'settings-about-icon', hash: '#/settings/about', ready: '.instance-edit', screenOnly: true, then: async p => {
+    await p.click('.instance-edit');
+    await p.click('.icon-dialog [role=option][aria-label=rocket]');
+    await p.click('.icon-dialog [aria-label="Colour #3ddc97"]');
+  } },
+  { name: 'settings-design', hash: '#/settings/design', ready: '.design-card .btn' },
+  { name: 'settings-keys-empty', mode: 'keys-empty', hash: '#/settings/keys', ready: '.key-add' },
+  { name: 'settings-offsite-empty', mode: 'offsite-empty', hash: '#/settings/offsite', ready: '.offsite-open' },
+  { name: 'settings-shebang-manage', mode: 'shebang-owner', hash: '#/settings/account', ready: '.account-photo', screenOnly: true, then: async p => {
+    await p.getByRole('button', { name: 'Manage account' }).click();
+    await p.frameLocator('.account-panel iframe').getByText('Delete account').waitFor();
+  } },
+  { name: 'settings-shebang-fallback', mode: 'shebang-owner-fallback', hash: '#/settings/account', ready: '.account-portrait', screenOnly: true, then: async p => {
+    await p.getByRole('button', { name: 'Manage account' }).click();
+    await p.getByText('Delete account on Shebang').waitFor();
+  } },
+  { name: 'settings-shebang-owner', mode: 'shebang-owner', hash: '#/settings/account', ready: 'details[open] .linked' },
+  { name: 'settings-advanced', hash: '#/settings/signin', ready: '.auth-prov', screenOnly: true, then: async p => {
+    await p.waitForTimeout(350);
+    const menu = p.locator('.secnav-toggle');
+    if (await menu.isVisible()) await menu.click();
+    await p.locator('.secnav .adv-toggle').click();
+    await p.waitForSelector('.secnav-item[data-section="about"]');
+  } },
   // Disks, with the old images looked for.
   { name: 'settings-disks-images', hash: '#/settings/disks', ready: '.old-images .btn', screenOnly: true, then: async (p) => {
     await p.locator('.old-images .btn').click();
@@ -578,6 +873,12 @@ export const SCREENS: Screen[] = [
   { name: 'goto', hash: '#/tubs', ready: '.tile', screenOnly: true, then: async (p) => {
     await p.keyboard.press('Control+k');
     await p.waitForSelector('dialog.goto li[role="option"]');
+  } },
+  // Desktop search shares the machine's search box and only lists tools after typing.
+  { name: 'goto-desktop', mode: 'workspace', hash: '#/tubs', ready: '.tile', screenOnly: true, then: async (p) => {
+    await p.locator('#goto').click();
+    await p.locator('dialog.goto input').fill('desktop');
+    await p.waitForSelector('dialog.goto [data-desktop-tool="fleet"]');
   } },
   { name: 'goto-typed', hash: '#/tubs', ready: '.tile', screenOnly: true, then: async (p) => {
     await p.keyboard.press('Control+k');
@@ -680,6 +981,46 @@ export const SCREENS: Screen[] = [
     },
   },
   // tubs mesh: notes is on it; beadreader switching on shows the join in progress.
+  { name: 'tub-mesh-settings', mode: 'mesh-own', hash: '#/tub/notes', ready: '.sec-stage', then: async p => {
+    await openSection(p, 'mesh');
+    await p.waitForSelector('.tub-peer');
+  } },
+  { name: 'tub-mesh-vlan', mode: 'mesh-own', hash: '#/tub/notes', ready: '.sec-stage', then: async p => {
+    await openSection(p, 'mesh');
+    await p.waitForSelector('.tub-peer');
+    await p.click('.tub-network .endpoint-trigger');
+  } },
+  { name: 'tub-mesh-connection', mode: 'mesh-own', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async p => {
+    await openSection(p, 'mesh');
+    await p.waitForSelector('.tub-peer');
+    await p.click('.tub-peer');
+    await p.frameLocator('.tub-connection-dialog iframe').locator('.cable-pair').waitFor();
+  } },
+  { name: 'tub-mesh-unplug-link', mode: 'mesh-own', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async p => {
+    await openSection(p, 'mesh');
+    await p.click('.tub-peer');
+    const frame = p.frameLocator('.tub-connection-dialog iframe');
+    await frame.locator('.cable-unplug').click();
+    await frame.locator('dialog[open] .link-break').waitFor();
+  } },
+  { name: 'tub-mesh-unplug-device', mode: 'mesh-own', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async p => {
+    await openSection(p, 'mesh');
+    await p.click('.tub-net-head .btn');
+    await p.waitForSelector('.confirm-dialog .link-break');
+  } },
+  { name: 'tub-tools', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async p => {
+    await p.waitForTimeout(350); // Let the page entrance settle before clicking the navigation.
+    const toggle = p.locator('.secnav-toggle');
+    if (await toggle.isVisible()) await toggle.click();
+    await p.locator('.secnav .adv-toggle').click();
+    await p.waitForSelector('.section-tools .secnav-item[data-section=mesh]');
+  } },
+  { name: 'tub-mesh-connect', mode: 'mesh-own', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async p => {
+    await openSection(p, 'mesh');
+    await p.waitForSelector('.tub-peer');
+    await p.click('.tub-connect');
+    await p.frameLocator('.tub-connection-dialog iframe').locator('.direction-row').waitFor();
+  } },
   {
     name: 'tub-mesh',
     hash: '#/tub/notes',
@@ -909,12 +1250,95 @@ export const SCREENS: Screen[] = [
     },
   },
   { name: 'settings-services', hash: '#/settings/services', ready: 'h3.group-head:has-text("What your account allows")' },
-  { name: 'settings-account', hash: '#/settings/account', ready: '.linked' },
+  { name: 'settings-desktop', mode: 'desktop-owner', hash: '#/settings/account', ready: 'details[open] .identity-card' },
+  { name: 'settings-desktop-password', mode: 'desktop-owner', hash: '#/settings/account', ready: 'details[open] .identity-card', screenOnly: true, then: async p => {
+    await p.getByRole('button', { name: 'Switch to a password' }).click();
+    await p.waitForSelector('dialog[open] .setup-fields');
+  } },
+  { name: 'settings-services-connected', mode: 'connect-show', hash: '#/settings/services', ready: '[data-section=services] .fold-title input', then: async p => {
+    await p.locator('[data-section=services] .fold-title input').click();
+    await p.locator('a.review-connect').waitFor();
+  } },
+  // In Desktop, the selected machine shares Fleet's access controls.
+  { name: 'settings-workspace', mode: 'workspace', hash: '#/settings/connect', ready: '.connect-rows [data-open-connect]' },
+  { name: 'settings-workspace-linked', mode: 'workspace-linked', hash: '#/settings/connect', ready: '.connect-rows [data-open-connect]' },
+  { name: 'settings-connect', mode: 'connect-off', hash: '#/settings/connect', ready: '.connect-rows .btn-primary' },
+  { name: 'settings-connect-role', mode: 'connect-off', hash: '#/settings/connect', ready: '.leader-controls', screenOnly: true, then: async p => {
+    await p.getByRole('button', { name: 'Choose role' }).click();
+    await p.locator('.setup-dialog .fleet-roles').waitFor();
+  } },
+  { name: 'settings-connect-join', mode: 'connect-off', hash: '#/settings/connect', ready: '.leader-controls', screenOnly: true, then: async p => {
+    await p.getByRole('button', { name: 'Join a leader' }).click();
+    await p.locator('.setup-dialog input').first().waitFor();
+  } },
+  { name: 'settings-connect-leader', mode: 'fleet-host', hash: '#/settings/connect', ready: '.leader-controls', then: async p => {
+    await p.locator('.leader-controls summary').click();
+    await p.locator('.leader-controls details .identity-card').first().waitFor();
+  } },
+  { name: 'settings-connect-invite', mode: 'fleet-host', hash: '#/settings/connect', ready: '.leader-controls', screenOnly: true, then: async p => {
+    await p.getByRole('button', { name: 'Invite a device' }).click();
+    await p.locator('.setup-dialog input').first().waitFor();
+  } },
+  { name: 'settings-connect-invitation', mode: 'fleet-host', hash: '#/settings/connect', ready: '.leader-controls', screenOnly: true, then: async p => {
+    await p.getByRole('button', { name: 'Invite a device' }).click();
+    await p.getByRole('button', { name: 'Create invitation' }).click();
+    await p.getByRole('button', { name: 'Copy invitation' }).waitFor();
+  } },
+  { name: 'settings-connect-host-mesh', mode: 'fleet-capable', hash: '#/settings/connect', ready: '.leader-controls' },
+  { name: 'settings-connect-start-head', mode: 'fleet-capable', hash: '#/settings/connect', ready: '.leader-controls', screenOnly: true, then: async p => {
+    await p.getByRole('button', { name: 'Host Mesh' }).click();
+    await p.locator('dialog').waitFor();
+  } },
+  { name: 'settings-connect-use-mesh', mode: 'fleet-use', hash: '#/settings/connect', ready: '.leader-controls' },
+  { name: 'settings-connect-mesh-confirm', mode: 'fleet-use', hash: '#/settings/connect', ready: '.leader-controls', screenOnly: true, then: async p => {
+    await p.getByRole('button', { name: 'Use Mesh' }).click();
+    await p.locator('dialog').waitFor();
+  } },
+  { name: 'settings-connect-proxy', mode: 'fleet-proxy', hash: '#/settings/connect', ready: '.leader-apps', then: async p => {
+    await p.locator('.leader-apps summary').click();
+  } },
+  { name: 'settings-connect-publish', mode: 'fleet-proxy', hash: '#/settings/connect', ready: '.leader-apps', screenOnly: true, then: async p => {
+    await p.locator('.leader-apps summary').click();
+    await p.getByRole('button', { name: 'Use leader · garden' }).click();
+    await p.locator('dialog').waitFor();
+  } },
+  { name: 'settings-connect-remove', mode: 'fleet-host', hash: '#/settings/connect', ready: '.leader-controls', screenOnly: true, then: async p => {
+    await p.locator('.leader-controls summary').click();
+    await p.getByRole('button', { name: 'Disconnect kitchen' }).click();
+    await p.locator('dialog').waitFor();
+  } },
+  { name: 'settings-connect-node', mode: 'fleet-joined', hash: '#/settings/connect', ready: '.leader-controls' },
+  { name: 'settings-connect-backup', mode: 'fleet-backup', hash: '#/settings/connect', ready: '.leader-controls' },
+  { name: 'settings-connect-conflict', mode: 'fleet-conflict', hash: '#/settings/connect', ready: '.leader-controls' },
+  { name: 'settings-connect-leave', mode: 'fleet-joined', hash: '#/settings/connect', ready: '.leader-controls', screenOnly: true, then: async p => {
+    await p.getByRole('button', { name: 'Leave direct fleet' }).click();
+    await p.locator('dialog').waitFor();
+  } },
+  { name: 'settings-connect-terms', mode: 'connect-off', hash: '#/settings/connect', ready: '.connect-rows .linkish', screenOnly: true, then: async p => {
+    await p.locator('.connect-rows .linkish').click();
+    await p.waitForSelector('dialog[open] .terms');
+  } },
+  { name: 'settings-connect-show', mode: 'connect-show', hash: '#/settings/connect', ready: '.connect-rows .switch' },
+  { name: 'settings-connect-manage', mode: 'connect-manage', hash: '#/settings/connect', ready: '.connect-rows .switch:checked' },
+  { name: 'settings-connect-starting', mode: 'connect-starting', hash: '#/settings/connect', ready: '.connect-rows .switch:checked' },
+  { name: 'settings-connect-retiring', mode: 'connect-retiring', hash: '#/settings/connect', ready: '.connect-rows .identity-card' },
+  { name: 'settings-connect-hide', mode: 'connect-manage', hash: '#/settings/connect', ready: '.connect-rows .switch', screenOnly: true, then: async p => {
+    await p.locator('.connect-rows .identity-card .btn').click();
+    await p.waitForSelector('dialog[open] .link-break');
+  } },
+  { name: 'settings-connect-revoke', mode: 'connect-manage', hash: '#/settings/connect', ready: '.connect-rows .switch', screenOnly: true, then: async p => {
+    await p.locator('.connect-rows .switch').click();
+    await p.waitForSelector('dialog[open] .link-break');
+  } },
+  { name: 'settings-account', hash: '#/settings/account', ready: 'details[open] .linked' },
   // Deploy with a name already taken: the dialog says it replaces that tub's code.
   { name: 'deploy-existing-name', hash: '#/tubs', ready: '.tile', screenOnly: true, then: async (p) => {
     await p.locator('.page-head .btn', { hasText: 'Deploy' }).click();
     await p.locator('dialog[open] input[pattern]').fill('notes');
     await p.waitForSelector('dialog[open] .deploy-replaces:not([hidden])');
+  } },
+  { name: 'tub-limits-adjusted', hash: '#/tub/flashdeck/limits', ready: '.limit-caps .tide-slider', then: async (p) => {
+    await p.locator('.limit-caps input[name="memory"]').fill('1.5G');
   } },
   // Unsaved limits: the sidebar says so, and Save becomes the primary action.
   { name: 'tub-limits-unsaved', hash: '#/tub/flashdeck/limits', ready: '.limits-form .seg', then: async (p) => {
@@ -922,35 +1346,24 @@ export const SCREENS: Screen[] = [
     await p.locator('.limits-form button[type="submit"]').click();
     await p.waitForSelector('.limits-form .form-error');
   } },
-  // A phone's tub menu: the sidebar's sheet, opened from the button above the stage.
-  { name: 'tub-sections-open', hash: '#/tub/flashdeck', ready: '.sec-stage', screenOnly: true, then: async (p) => {
+  // A phone's section list, opened.
+  { name: 'tub-sections-open', hash: '#/tub/flashdeck', ready: '.glance-svcs li', screenOnly: true, then: async (p) => {
     const toggle = p.locator('.secnav-toggle');
     if (!(await toggle.isVisible())) return;
     await toggle.click();
-    await p.waitForSelector('body.side-open .side .secnav-item');
+    await p.waitForSelector('.secnav.open .secnav-item');
   } },
   // Tubs as a table, Coolify's other view: each on a line with what it uses.
   { name: 'tubs-table', hash: '#/tubs', ready: '.tile', then: async (p) => {
     await p.locator('.view-opt[data-view="table"]').click();
     await p.waitForSelector('.tub-table tbody tr');
   } },
-  // The phone's sidebar sheet, from the top bar's menu button.
-  { name: 'side-sheet', hash: '#/tubs', ready: '.tile', screenOnly: true, then: async (p) => {
-    const open = p.locator('#side-open');
-    if (!(await open.isVisible())) return;
-    await open.click();
-    await p.waitForSelector('body.side-open .side .nav-item');
-  } },
-  // Advanced on: every screen in the menus again, here on a tub's page.
-  { name: 'side-advanced', hash: '#/tub/flashdeck', ready: '.sec-stage', then: async (p) => {
-    const open = p.locator('#side-open');
-    if (await open.isVisible()) {
-      await open.click();
-      await p.waitForSelector('body.side-open .side .secnav-list .adv-toggle');
-    }
-    await p.locator('.side .secnav-list .adv-toggle').click();
-    await p.waitForSelector('body.advanced .side .secnav-item[data-section="limits"]');
-    if (!(await p.locator('.side .secnav-item[data-section="limits"]').isVisible())) throw new Error('Advanced did not show Limits');
+  { name: 'side-advanced', hash: '#/tub/flashdeck', ready: '.sec-stage', screenOnly: true, then: async (p) => {
+    await p.waitForTimeout(350);
+    const open = p.locator('.secnav-toggle');
+    if (await open.isVisible()) await open.click();
+    await p.locator('.secnav-list .adv-toggle').click();
+    await p.waitForSelector('body.advanced .secnav-item[data-section="limits"]');
   } },
   // A project across instances: each instance a blob with its parts, joined by strands; the parts below with where each runs.
   { name: 'project', hash: '#/project/notes', ready: '.pmap-panel .pmap .pmap-part', then: async (p) => {
@@ -962,18 +1375,14 @@ export const SCREENS: Screen[] = [
   // Off Advanced, a link into a section the menu leaves out still opens it, and the menu lists it while it shows.
   { name: 'tub-hidden-section', hash: '#/tub/flashdeck/limits', ready: '.sec[data-section="limits"]:not([hidden])', screenOnly: true, then: async (p) => {
     if (await p.locator('body.advanced').count()) throw new Error('Advanced is on by default');
-    if (await p.locator('.side .secnav-item[data-section="mesh"]').isVisible()) throw new Error('Mesh is listed off Advanced');
-  } },
-  // Folded to icons, on a tub's page: the tub's menu as icons, each named on hover.
-  { name: 'side-folded', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async (p) => {
-    const fold = p.locator('#side-fold');
-    if (!(await fold.isVisible())) return;
-    await fold.click();
-    await p.locator('.side .secnav-item[data-section="logs"]').hover();
-    await p.waitForTimeout(300);
+    if (await p.locator('.secnav-item[data-section="mesh"]').isVisible()) throw new Error('Mesh is listed off Advanced');
   } },
   { name: 'settings-github', hash: '#/settings/github', ready: 'details[open] .linked' },
   { name: 'settings-github-off', mode: 'no-github', hash: '#/settings/github', ready: '.btn-github' },
   { name: 'settings-github-wait', mode: 'github-wait', hash: '#/settings/github', ready: '.device-code' },
-  { name: 'settings-snapshots', hash: '#/settings/snapshots', ready: 'details[open] dl.kv' },
+  { name: 'settings-snapshot-limits', hash: '#/settings/snapshots', ready: 'details[open] .snapshot-facts', then: async (p) => {
+    await p.locator('details[open] .btn', { hasText: 'Change' }).click();
+    await p.waitForSelector('dialog[open] .snapshot-sliders');
+  } },
+  { name: 'settings-snapshots', hash: '#/settings/snapshots', ready: 'details[open] .snapshot-facts' },
 ];

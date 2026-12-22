@@ -15,6 +15,7 @@ export interface PublicService {
 }
 
 export interface TubMeta {
+  network?: import('./subnets.ts').NetworkMode;
   name: string;
   template?: string;
   /** The main public service: the first of `publics`. */
@@ -165,6 +166,11 @@ export function parseMeta(text: string): TubMeta {
     throw new MetaError(`tub.yaml name must match ${TUB_NAME}`);
   }
   const meta: TubMeta = { name, publics: [], export: { quiesce: [], exclude: [] } };
+  if (raw.network !== undefined) {
+    const mode = raw.network;
+    if (mode !== 'auto' && mode !== 'ipv4' && mode !== 'ipv6' && mode !== 'dual') throw new MetaError('tub.yaml network must be auto, ipv4, ipv6 or dual');
+    meta.network = mode;
+  }
   if (typeof raw.template === 'string') meta.template = raw.template;
 
   if (raw.public !== undefined) {

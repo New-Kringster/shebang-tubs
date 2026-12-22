@@ -125,14 +125,18 @@ func call(method, u, token string, body any, out any) error {
 	}
 	defer res.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(res.Body, 4<<20))
-	if res.StatusCode == http.StatusGone || (res.StatusCode == http.StatusUnauthorized && token != "") {
-		return errRemoved
-	}
 	if res.StatusCode >= 300 {
 		var e struct {
-			Error string `json:"error"`
+			Error  string `json:"error"`
+			Reason string `json:"reason"`
 		}
 		_ = json.Unmarshal(data, &e)
+		// A dashboard or proxy can return 401 or 410 during a restart.
+		// Only the head's explicit node removal may erase an enrollment.
+		if token != "" && res.StatusCode == http.StatusGone &&
+			(e.Reason == "removed" || e.Error == errRemoved.Error()) {
+			return errRemoved
+		}
 		if e.Error == "" {
 			e.Error = fmt.Sprintf("services answered %d", res.StatusCode)
 		}

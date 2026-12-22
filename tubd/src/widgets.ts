@@ -222,14 +222,15 @@ export class Widgets {
     // A service in another's network namespace (the mesh sidecar's): ask that container instead.
     const mode = (await this.docker(['inspect', '-f', '{{.HostConfig.NetworkMode}}', id]).catch(() => '')).trim();
     if (mode.startsWith('container:')) id = mode.slice('container:'.length);
-    const nets = JSON.parse((await this.docker(['inspect', '-f', '{{json .NetworkSettings.Networks}}', id]).catch(() => '{}')).trim() || '{}') as Record<string, { IPAddress?: string }>;
+    const nets = JSON.parse((await this.docker(['inspect', '-f', '{{json .NetworkSettings.Networks}}', id]).catch(() => '{}')).trim() || '{}') as Record<string, { IPAddress?: string; GlobalIPv6Address?: string }>;
     const mine = this.self ? JSON.parse((await this.docker(['inspect', '-f', '{{json .NetworkSettings.Networks}}', this.self]).catch(() => '{}')).trim() || '{}') as Record<string, unknown> : {};
-    const names = Object.keys(nets).filter((n) => nets[n]?.IPAddress);
+    const names = Object.keys(nets).filter((n) => nets[n]?.IPAddress || nets[n]?.GlobalIPv6Address);
     // One tubd is on already, else the tub's own (not the edge network shared with other tubs).
-    const net = names.find((n) => n in mine) ?? names.find((n) => n.startsWith(`${PROJECT_PREFIX}${tub}_`)) ?? names[0];
+    const own = names.filter(n => n.startsWith(`${PROJECT_PREFIX}${tub}_`));
+    const net = names.find(n => n in mine) ?? own.find(n => nets[n]?.IPAddress) ?? own[0] ?? names[0];
     if (!net) throw new Error(`${service} is on no network tubd can reach`);
     if (this.self && !(net in mine)) await connectNetwork(this.docker, net, this.self).catch(() => undefined);
-    const ip = nets[net]!.IPAddress!;
+    const ip = nets[net]!.IPAddress || nets[net]!.GlobalIPv6Address!;
     this.addresses.set(key, { at: Date.now(), ip });
     return ip;
   }

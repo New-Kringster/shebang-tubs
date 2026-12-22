@@ -60,18 +60,14 @@ tubd can't give it to a tub yet: don't put `inbox` in `shebang:` until
 
 ## The mesh
 
-A private network across the owner's machines. When the owner switches it
-on, every tub with a web app joins as a machine of its own and reaches the
-owner's other mesh tubs by name: `<tub>-<instance>.tubs.internal`, or the
-short name. An instance on shebang's mesh hub answers
-`<tub>-<instance>.mesh.internal` too (`api GET /v1/mesh` gives each machine's
-`dnsName`). Nothing in the tub changes for it, and there is no sign-in to
-build. Use it for one tub calling another (an API, a database on another
-machine) instead of a public address.
+Set up a head in Settings > Mesh. On each participating instance, deploy the
+tub, then run `mesh <tub> on` or use the switch in that tub’s settings.
+This opts in only that tub. A project name, a public port and pairing a
+worker with a controller all leave new tubs off the mesh.
 
-- `api GET /v1/mesh`: the machines on it.
-- `api GET /v1/tubs/<tub>/mesh` and `api PUT /v1/tubs/<tub>/mesh '{"on":true}'`:
-  one tub's machine.
+- `mesh <tub>` shows its membership and mesh address. `mesh <tub> off` disconnects it.
+- `api GET /v1/mesh` lists machines. Use the returned `dnsName` for a full name.
+- `api PUT /v1/tubs/<tub>/mesh '{"on":true}'` also enables one tub.
 
 Direct connections are unlimited. Traffic that has to go through shebang's
 relay is limited to 10 Mbit/s per machine.
@@ -84,14 +80,19 @@ door controller) at the office, the rest at home. Give every part the same
 `project:` in its tub.yaml. Each part is still a plain tub of its own,
 deployed, exported and backed up on its own.
 
-On the mesh the parts then reach each other by tub name alone: a tub
-`notes-db` on another instance answers at `notes-db` (and
-`notes-db.mesh.internal`), so write `postgres://notes-db:5432/...` in the
-app. A service of the tub's own compose.yaml with the same name answers
-first. Two parts with the same tub name on different instances clash, and
-neither answers by that name until one is renamed. A part joins the mesh
-through its `public` service, or its first service when it has none (a
-database part needs no `public`, and gets no LAN port).
+After deploying both parts, run `mesh notes-db on` on the database instance
+and `mesh notes-web on` on the web instance. Check `projects notes` on each.
+Wait for both parts and test an actual request from one service to the other.
+Joining can restart the main service. A recent handshake shows tunnel activity.
+If the client cannot refresh DNS and rules, check its route to the head.
+
+Use the service’s container port, for example `postgres://notes-db:5432/...`.
+A Compose service with the same name takes precedence. If two parts share
+a tub name across instances, neither gets the short alias until one is renamed.
+The mesh uses the main `public` service or, for a private project part, the
+first Compose service. That part needs no LAN port. Its mesh listener must
+accept IPv4 even with `network: ipv6`. Use a dual-stack listener when it also
+serves IPv6 neighbors. See `guide format`.
 
 - `projects`: every project here, each part with where it runs and whether
   the mesh head hears from it.

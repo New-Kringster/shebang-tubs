@@ -13,7 +13,7 @@ export interface HouseRule {
 
 export const HOUSE_RULES: readonly HouseRule[] = [
   { id: 'online', on: true, text: 'Put an app online as soon as I ask for it to be online. That is my approval: do not ask again.' },
-  { id: 'defaults', on: true, text: 'When something is left open, choose a sensible default, tell me what you chose, and carry on. Stop only for what only I have: money, outside accounts, my own content.' },
+  { id: 'defaults', on: true, text: 'Make decisions for me, then let me know what you have chosen, do not block yourself. Stop only for personal stuff like money, outside accounts, my own content' },
   { id: 'names', on: true, text: 'Choose names and addresses yourself.' },
   { id: 'test', on: true, text: 'Test it yourself before you tell me it is done.' },
   { id: 'redo', on: true, text: 'You may delete and rebuild apps you made.' },

@@ -9,6 +9,7 @@ import (
 
 // State is what a joined machine keeps: its key, its token and the last config it had.
 type State struct {
+	Removed    bool    `json:"removed,omitempty"`
 	Server     string  `json:"server"`
 	Token      string  `json:"token"`
 	PrivateKey string  `json:"privateKey"`
@@ -52,13 +53,17 @@ type Status struct {
 	Interface     string         `json:"interface"`
 	Mode          string         `json:"mode"`
 	LastHandshake int64          `json:"lastHandshake"`
+	ControlStale  bool           `json:"controlStale,omitempty"`
 	Direct        []directStatus `json:"direct,omitempty"`
 	UpdatedAt     int64          `json:"updatedAt"`
 }
 
 func saveStatus(dir string, s Status) {
 	b, _ := json.Marshal(s)
-	_ = os.WriteFile(filepath.Join(dir, "status.json"), b, 0o600)
+	tmp := filepath.Join(dir, "status.json.tmp")
+	if os.WriteFile(tmp, b, 0o600) == nil {
+		_ = os.Rename(tmp, filepath.Join(dir, "status.json"))
+	}
 }
 
 func loadStatus(dir string) (Status, bool) {
@@ -68,4 +73,12 @@ func loadStatus(dir string) (Status, bool) {
 		return s, false
 	}
 	return s, json.Unmarshal(b, &s) == nil
+}
+
+func markRemoved(dir string) error {
+	if err := saveState(dir, &State{Removed: true}); err != nil {
+		return err
+	}
+	_ = os.Remove(filepath.Join(dir, "status.json"))
+	return nil
 }

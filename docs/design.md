@@ -358,9 +358,9 @@ tubd side (inbox variables, heartbeat, status-page switch) is not wired yet.
    nftables for direct paths, and the client from services' `/hub/dl`,
    checked against its SHA-256), joined with a single-use code for a machine
    named `<tub>-<instance>` on the account's `tubs` network (made if
-   missing). Tubs on one network reach each other, as on the tubs mesh. The
-   code is passed only in the `docker compose up` environment
-   (`TUBD_MESH_CODE`). shebang-mesh answers `<machine>.mesh.internal`, and
+   missing). Tubs on one network reach each other, as on the tubs mesh. Tubs
+   exchanges the code before starting Compose and mounts only the
+   enrolled machine’s state into the sidecar. shebang-mesh answers `<machine>.mesh.internal`, and
    `.tubs.internal` too, so names written for the tubs mesh keep working,
    and sends everything else to Docker's resolver; sibling services resolve
    first, as before. An instance switched to the hub moves its tubs over one
@@ -376,7 +376,8 @@ tubd side (inbox variables, heartbeat, status-page switch) is not wired yet.
    sidecars report their address there among their LAN addresses and go
    direct over the bridge: about 0.4 ms instead of 6, and gigabits a second.
    The main service shares the sidecar's network, so the sidecar's entry
-   script shuts `tubd-mesh` to everything but WireGuard (its four message
+   script allows IPv6 neighbor discovery on dual-stack bridges and
+   otherwise limits the shared interface to WireGuard (its four message
    types, by their first bytes) before the client starts; a tub can't reach
    another around the mesh's rules, isolation or logs. The sidecar joins it
    with `gw_priority: -1`, so its default route stays on the tub's own
@@ -416,6 +417,39 @@ tubd side (inbox variables, heartbeat, status-page switch) is not wired yet.
      use for each tub. Each tub's sidecar joins with it and keeps its own
      machine token; listing and leaving go through those tokens, since this
      instance has no account there.
+
+   **Network center.** The network icon beside Tubs opens the active
+   head's map in both Standard and Advanced views. Joined instances
+   see only their own machines in a read-only view. Overview and
+   Settings › Mesh also link to the editor when available.
+   Both local and Shebang MESH heads open `#/mesh` in the dashboard.
+   Local controls use `/v1/mesh/head/*`. Hosted controls use the same
+   permission checks at `/v1/mesh/hosted/*`. Only tubd holds the account
+   credential. Selecting Shebang MESH in setup requests the WireGuard hub
+   explicitly. Existing Headscale users can choose when to move.
+   A joined instance has
+   no owner permissions on the remote head. The legacy Headscale service
+   has no VLAN controls. Neither shows a link to an unrelated editor.
+
+   Drag **+** between routers to authorize VLANs or between two machines
+   for a rule naming only them. Existing grants and same-VLAN access remain
+   in force. Choose a separate VLAN when adding an external device that
+   should reach only one tub. Moving a machine to a router changes its
+   subnet. Drop a machine on empty space to pin its position. Auto arrange
+   clears pins. Unplugging a colored lead disables the machine and keeps
+   its registration. Unplugging a policy link removes its rules in both
+   directions, after confirmation. New local and
+   hosted tub sidecars carry a display label through the join code.
+
+   When the head uses the dashboard address, its installer and join
+   commands follow the published host through renames and domain changes.
+   A custom URL stays fixed. Older settings matching the current dashboard
+   are upgraded at startup. For an older installation with an already stale
+   address, save the current dashboard URL once in Settings › Mesh.
+
+   The UI source lives in `shebang-services/web/mesh`. Update the local copy
+   with `scripts/sync-network-center.sh /path/to/shebang-services`.
+   Changes to the hub core travel the other way via services' sync script.
 
    Changing heads moves each tub over in the background: it leaves the old
    head (with the connection it joined with) and joins the new one under the
@@ -854,8 +888,9 @@ carries it in place of `{{design}}` (or says there is none), and
 `shebang-tubs design --css` prints it as `--ds-*` CSS variables for the tub
 to copy: a tub keeps its own files, so a tub moved to another instance or
 exported still looks the same, and changing the system changes tubs only as
-agents rebuild them. Settings > Design system offers a prompt for the owner's
-agent or an editor with a live preview in the system's own colours (the
+agents rebuild them. Settings > Design system gives the owner a prompt to
+send their agent. Once the agent creates a design, the owner can preview
+its colours, edit it or remove it (the
 dashboard loads no outside fonts, so a font shows when the device has it).
 Rejected: serving a shared stylesheet from the instance (ties every tub to
 it, and a change would restyle live apps unseen), and a full token scale
@@ -1218,29 +1253,59 @@ JavaScript, no build step, typechecked with `tsc -p web`. Shebang brand
 (dark ground, Archivo vendored under the OFL so it works offline, sentence
 case).
 
-**The layout and the look (0.30.0, reviewed in 0.30.1).** A glass top bar
-switches the big areas (Overview, Tubs, Activity, Settings; a bar at the
-bottom on phones). A page with sections of its own (a tub, Settings) has a
-floating glass sidebar listing them, each with what it says now, and shows
-one section at a time on the stage, large: its name, one line on what it is
-for, then its body. On phones the sidebar folds into one button naming the
-section shown, which opens the list. Colour means state and nothing else:
-green, amber and red as small dots and words, scarlet for the mark and for
-danger, white for the one primary action on a screen; no section colours,
-no gradients, no glows, no coloured edges (a field with a wrong value is the
-one exception). Sections are told apart by their names, their line and the
-shape of what they hold. Glass falls back to opaque panes, and the
-background sea goes, under `prefers-reduced-transparency` and
-`prefers-contrast: more`. A section's status in the sidebar waits as a
-placeholder until the section has said it, never a guess. Leaving a page
-with unsaved Files or Limits edits asks first, and the sidebar says "Not
-saved" meanwhile. Deploying under a name already in use says it replaces
-that tub's code. The first section of a tub's page is At a glance: what
-needs a look (services, and limits holding it back), where it answers, what
-it uses, what changed lately. Overview leads with the tubs that need a look,
-then tubs, web addresses, mesh, and the Shebang services allowance last;
-activity lives on its own page and drawer, not on Overview (Braven,
-2026-12-03). Pages cross-fade with view transitions. A redraw never
+**Overview.** Standard (`#/standard`) shows the Stress-o-meter, one stack of
+resource cards, tub shortcuts, activity, service health, web addresses and
+mesh. The last three move alongside the deck when it has 1130 px available.
+Problems come first, including warnings from hidden and core tubs. The tub
+count covers the shortcuts shown. Service health counts individual services
+across all tubs.
+
+Advanced (`#/advanced`, also reached by old `#/widgets` bookmarks) uses
+`GET /v1/stats` to rank tubs by the expanded card’s resource. The ranking
+takes the place of service health. Account allowances appear below the deck.
+The browser remembers the mode in `tubd.overview.mode`. Neither mode requests
+widgets or layouts.
+
+The meter takes the largest measured ratio of five-minute load to core
+count, used memory to total memory and used space to capacity on the tubs
+filesystem. Amber starts at 60% and red at 85%. The water stops rising at critical pressure.
+The score can exceed 100%. Missing readings are excluded and labelled
+unavailable. `GET /v1/stats?machine=1` returns machine readings and the
+in-memory history, skipping container statistics and disk walks.
+
+**The layout and the look.** A graphite frame holds the main icon rail
+and the current page. The rail moves to the bottom on phones. Tubs and
+Settings share an icon strip. Advanced Settings puts the switch in the page
+header and gives every shortcut equal space in one row. Hover or
+focus shows each shortcut’s name and current status. On phones the section
+button opens a two-column menu. Warning dots mark sections that need a look.
+Activity opens in a drawer. Leaving a page with unsaved Files or Limits edits
+asks first. Deploying under a name already in use says it replaces
+that tub's code.
+
+**Settings.** Show the current connection, capacity or schedule first.
+Open setup forms in dialogs and fetch the agent code only when setup opens.
+Keep the dashboard login and the services connection separate. Group alert
+switches by topic and expand individual alerts to read the details.
+Run `node test/ui/settings.ts` from `tubd/` to exercise these flows.
+
+**Inside a tub.** The header stacks service failures and out-of-memory events
+above startup and throttling warnings, regardless of which reading arrives
+first. Its shortcuts stay available when switching sections. At a glance
+plots visitors and pageviews on the same scale. Focus a point and use the
+arrow keys to compare dates. The resource bars show each share of its own
+limit. Uncapped resources show quantities. Services, addresses and recent
+changes follow the charts. A tub can still provide its own widgets below.
+
+**Adjusting limits.** Use a slider for resource caps, sparse disk growth
+and snapshot settings. Each slider has a field for exact values. Steps are
+finer at the low end so common sizes are easy to pick. Clear a cap or drag
+to the left edge to remove it. The memory ceiling sets the range for soft
+and reserved memory. Changing it keeps both values until the owner edits
+them. Only Save or Raise sends the changes. Run `node test/ui/sliders.ts`
+from `tubd/` to check these interactions against the mock.
+
+Pages cross-fade with view transitions. A redraw never
 flashes: content fades in once, the first time it arrives; after that only
 words that changed move, rolling in place (the old up and out, the new in
 from below, the other way when a number falls; `swap`, `renew` and
@@ -1249,10 +1314,10 @@ turns animation off. 0.30.1 came from an independent reviewer clicking through
 every flow at desktop and phone sizes; `npm run shots` keeps each screen
 and state it found in `test/ui/shots.ts`.
 
-**Dashboards tubs make, and the owner's grid (0.31.0).** Braven: the
-Overview should be highly customizable in size, and tubs should make
-dashboards of their own, for the Overview, their At a glance, or a section of
-their own page. Decisions:
+**Dashboards tubs make.** A tub can offer widgets for its own At a glance
+and declare additional pages. The fixed Overview supersedes the original
+customizable grid on the home page.
+
 - *Declared, drawn by the dashboard (Braven's choice over frames).* A tub
   lists widgets in tub.yaml (`widgets`, `pages`; `src/meta.ts`) and serves
   their data as JSON. Seven kinds: number, meter, list, chart, status, text,
@@ -1294,46 +1359,19 @@ their own page. Decisions:
   shows each size it comes in (`sizes` on built-ins, `KIND_SIZES` for tub
   kinds). Done saves `PUT /v1/layouts/<scope>` (`.tubd/layouts.json`), and a grid put back
   to its default saves nothing (`DELETE`), so it keeps following the default.
-  Scopes: `overview`, `tub/<name>/glance`, `tub/<name>/x-<page>`.
-- *Where things start.* The Overview starts with Tubs, Web addresses, Mesh
-  and Shebang services; Latest activity is an Add away (Braven, 2026-12-03).
-  A widget with `show: [overview]` (or glance) is added there once; the
-  layout's `seen` list remembers it was offered, so removing it sticks.
-  What needs a look is above the grid and not arranged: it is there only
-  when something does.
+  The dashboard uses `tub/<name>/glance` and `tub/<name>/x-<page>`. The
+  old `overview` scope stays in storage for compatibility.
+- *Where things start.* A widget with `show: [glance]` appears once. The
+  layout’s `seen` list remembers it so removing it sticks.
 - *Polled where seen.* A widget asks again at its own pace only while its
   section is open, the tab visible and no dialog up; changed values roll in
   place like every other redraw.
 
-**The machine on the Overview, and whose widget is whose (0.34.0).** Braven
-asked for a system use figure and for a tub's widgets to show the tub's logo.
-*CPU*, *Memory* and *Disk* are three built-in widgets (`machinePart()` in
-`web/app.js`) over `GET /v1/stats`. A first version put all three in one
-System panel; Braven: "not mash all the stuff together, memory gets its own
-part showing what is using the most memory, same with disk and cpu". Each has
-its reading now, CPU and memory a graph of the last two hours ("use a graph
-for it, and a gauge for smaller screens"), disk a bar, and the three tubs
-using the most of that one thing (disk counts stopped tubs too, and says what
-Docker keeps beside them). Below 460 px of panel (a phone, a narrow cell) a
-gauge stands in for the graph or bar (a container query). The three share one
-answer, asked at most every 5 seconds, and each asks every 10 seconds while
-it is on screen. The history is tubd's own: `MachineSampler` reads /proc
-every 30 seconds and keeps two hours in memory, so a graph has a past the
-moment it opens and starts again after a restart; a gap of more than 90
-seconds stays a gap. CPU is blue and memory magenta (checked for colour-blind
-separation on the dark surface, clear of the amber and red that mean
-trouble); a crosshair reads either off at any time. Memory and Disk also say which
-part is the tubs' and which the system's (Braven: "show which parts are the
-system and which are actually tubs"): a bar and a gauge in three parts,
-tubs bright, the system a quieter grey, free the empty track, each named
-with its size. The tubs' memory is what Docker counts for their containers;
-their disk is their folders (code and data). The system is the rest of what
-is in use: the operating system, tubd, Docker's images and build cache, other
-programs and files. Gauges stay plain ink until 80% and 95%, where the number
-turns amber, then red. All three are in the default
-Overview and offered, so an Overview someone already arranged gets them once.
-Away from its own page, a tub's widget leads its title with the tub's icon,
-where a built-in panel has a line icon; tubs core's own tubs keep none.
+**History.** The history button opens two hours of CPU and memory plots.
+`MachineSampler` samples /proc every 30 seconds and keeps data in memory
+until restart. Gaps over 90 seconds break the line. The history dialog
+keeps the interactive plots separate from the current readings. Disk usage
+includes stopped tubs in the Advanced ranking.
 
 **The shebang account, and the guide in files (0.32.0).** Braven, through
 the shebang-services brief of 2026-12-02 (`platform/.plan/briefs/2026-12-02-tubs-shebang-account.md`
@@ -1519,15 +1557,6 @@ shut. Small panes that can sit straight
 on it are frosted, so fish never muddy their text. The full set, SVG and
 PNG, is in `brand/`.
 
-**Tubbie's moods (2026-12-04).** Fourteen poses of Tubbie in his clawfoot
-tub for the moments around the dashboard: hello, happy, celebrate,
-disappointed (errors), lost (not found), searching, empty, thinking
-(loading), sleeping (paused), working (deploying), surprised, offline,
-locked and help. `brand/moods/build.mjs` draws them all from the logo's own
-head, belly dots, top and cap, so they stay in step with the icon, and
-writes each in release and beta colours (`<mood>.svg`, `<mood>-beta.svg`)
-with a contact sheet (`--png` renders `sheet.png`).
-
 **Onboarding.** After the owner account is created, the dashboard walks the
 owner through three steps, each skippable and each also in Settings:
 public addresses (Connect Cloudflare; or a token), sign-in
@@ -1553,7 +1582,11 @@ any future `sandbox` would need `allow-popups`). The owner is matched on
 sherlock's `sub`, never the email. Apple with Hide My Email makes a new
 sherlock account (a `privaterelay.appleid.com` address) that matches nobody,
 so that refusal says to connect Apple to the real account on sherlock. When the embed can't load, the plain button returns; Settings adds the
-other later, and unlinking shebang needs a password to fall back on. There
+other later. Unlinking requires a local password. A Shebang-only owner
+can choose a username and password together in Settings. The signed-in
+owner sends `localUsername` with the new password to `/v1/owner/password`.
+One write replaces the Shebang login, preserving the current session and
+signing out the others. The services connection stays intact. There
 is no setup code any more (Braven's call): whoever reaches an unclaimed
 dashboard first claims it. That is safe because the dashboard binds
 `127.0.0.1` unless told otherwise, setup is refused through the tunnel, and
@@ -1566,6 +1599,21 @@ characters, scrypt (N=2^15). Sessions: random 32-byte token in an
 hashed, survive restarts; changing the password signs out every other
 session. Ten failed sign-ins (password or shebang) from one address in 15
 minutes lock that address out for the rest of the window.
+
+**Tubs Desktop sessions.** Each direct dashboard uses a separate
+persistent cookie store. With the dashboard in front and recent user
+activity, Desktop can send `POST /v1/session/renew` with the current
+owner cookie and `x-tubd-csrf: 1`. The route rejects requests carrying
+an Origin header and rejects agent keys. It returns only the remaining
+lifetime in seconds. After at least a day, tubd can extend the session to
+30 days from now, capped at 90 days from the original sign-in. The cap
+and sign-in method survive a restart. Neither a revoked cookie nor an
+expired one can renew. Background Fleet checks do not renew sessions.
+
+The Desktop account used to find machines has a separate lifetime.
+Desktop uses Shebang's refresh token and the system keychain to keep
+that account available across restarts. Hiding connected machines
+pauses discovery while keeping the account signed in.
 
 **Forgot password (2026-11-26).** The sign-in page offers "Forgot
 password?" ("Forgot password, or shebang is down?" when a shebang account
@@ -1994,6 +2042,53 @@ the agent building a tub arranges its own files, since the mesh already
 joins the parts. The code is at tag `archive/shared-volumes`, and
 .plan/Plan.md (phase F) keeps the record and the F0 measurements.
 
+## Tub leaders and fleet services
+
+Full Tubs hosts the ordinary controller. Remote control keeps the Desktop
+tools for development and managing other machines. A **Tub leader**
+coordinates membership, shared defaults and available services. A **node**
+can host the same apps. A role has no bearing on SSH, sudo, app control,
+whether a dashboard is public or whether an app should start. The separate
+Pods proposal below concerns distributing an app.
+
+- **Connect.** Approved controllers open an outbound coordination channel
+  separate from remote control. The account service keeps the directory
+  and revision history. It prefers an up-to-date leader copy for reads,
+  tries the next approved leader on failure and can use its own backup.
+  It elects the leader among online machines that can take over by
+  themselves, preferring ones that stay on. The owner can name one.
+  Only machines that can lead receive the saved roster and four opt-in
+  preferences.
+  A visible-only device can run this channel. Existing grants without a
+  role continue working.
+- **Direct.** A leader issues a single-use private HTTPS invitation for
+  30 minutes. The joining controller registers its own verification key
+  and signs subsequent peer requests. A normal invitation can only enroll
+  a node. Allowing a backup leader explicitly permits a replica. Set a
+  reachable backup address for existing members to reach it. A standby
+  can serve members for up to 24 hours from its last replication. The
+  primary handles membership. Separate changes to defaults can need
+  conflict resolution. A direct fleet does not require Connect.
+- **Routing.** `fleet-routing.ts` selects Mesh and proxy providers
+  independently. It checks availability every 15 seconds, confirms
+  failures and recovery, cools down failed routes for 90 seconds, and
+  discards late results after a provider is withdrawn. User machines
+  come before the authorized hosted Mesh fallback. Explicitly selected
+  heads and disabled Mesh stay as configured. Before switching active
+  workloads, `mesh-switch.ts` checks new enrollment and preserves the
+  previous configuration for recovery. Stopped workloads stay stopped.
+- **Publishing.** Hosting a Mesh head or adding an app address still
+  needs owner action. A capable leader can offer its reverse proxy.
+  `fleet-proxy.ts` and `fleet-tunnel.ts` issue short-lived tickets and
+  tunnel only eligible public apps selected by the owner. The upstream
+  is chosen on the node. A leader address supplements the original web
+  address. No DNS record or private app is silently published.
+
+See `test/fleet-direct.test.ts`, `test/fleet-routing.test.ts` and the
+Docker exercises `node test/fleet-mesh-docker.ts --outage` and
+`node test/fleet-proxy-docker.ts` from `tubd/`. Run the matching broker
+suite with `npm run test:leaders` in the sibling services checkout.
+
 ## Pods
 
 **Decided by Braven, 2026-11-27. Not built.** Several instances that run
@@ -2122,6 +2217,27 @@ tubs together.
 11. **Pods** (see that section). Not built. Tubbies, a pod leader on Shebang
     services, `x-place` per service, names across the mesh, merged exports,
     then the pod file with `plan` and `apply`.
+12. **People on one instance** (Braven's call 2026-12-04: planned, not
+    built). Today an instance has one owner ("Owner account"). The owner
+    invites other people, each signing in with their own password or shebang
+    account, and gives each one a role:
+    - **Admin**: everything the owner can do except remove the owner or
+      hand over the instance.
+    - **Trusted friend**: deploys, updates and runs their own tubs, and the
+      tubs the owner shares with them; no host settings, connected accounts,
+      disks or limits.
+    - **Guest**: opens the tubs shared with them and sees whether they are
+      running; changes nothing.
+    - Possibly more: a **viewer** who also reads logs and stats, and a
+      **per-tub collaborator** who can deploy and use the console on one tub
+      only.
+
+    Roles are per instance, with sharing per tub on top. Open questions:
+    whether a tub's own sign-in ("Sign-in providers") should let these people
+    in by their instance role; what an agent signed in for a person may do
+    (no more than that person); and whether code from people other than the
+    owner should run under gVisor by default (Q1, and "Not now" on tubs from
+    untrusted users).
 
 ## Testing
 

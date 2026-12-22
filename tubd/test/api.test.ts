@@ -20,6 +20,9 @@ import { AgentKeys } from '../src/agents.ts';
 import { InstanceSettings } from '../src/instance.ts';
 import { TubError } from '../src/store.ts';
 import { WebAssets } from '../src/web.ts';
+import { DatabaseSync } from 'node:sqlite';
+import { JsonHubHost } from '../../mesh/src/host.ts';
+import { Hub, HUB_DEFAULTS } from '../../mesh/src/hub.ts';
 
 const PW = 'owner password 1';
 const webDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'web');
@@ -101,9 +104,14 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     setDashboardPublic: async (on) => (calls.push(`dashboard public ${on}`), (dashAnswer = { ...dashAnswer, public: on })),
     setMesh: async (n, on) => (calls.push(`mesh ${n} ${on}`), { name: n, mesh: on ? `${n}-tub` : undefined } as never),
     meshInfo: async (n) => ({ on: false, hostname: `${n}-tub` }),
+    managedMesh: async (method, path, data) => {
+      calls.push('hosted ' + method + ' ' + path + ' ' + JSON.stringify(data));
+      return path ? { ok: true } : { sshKeys: ['private'], nodes: [{ kind: 'device', hostname: 'notes-tub' }] };
+    },
+    meshTubs: async () => new Map([['notes-tub', { tub: 'notes', look: { icon: 'book' } }]]),
     meshList: async () => ({ loginServer: 'https://mesh.example', limit: 10, nodes: [{ id: '7', name: 'notes-tub', hostname: 'notes-tub', addresses: ['100.64.0.7'], online: true, tub: 'notes' }] }),
     meshRemove: async (id) => (calls.push(`mesh remove ${id}`), { deleted: id }),
-    meshHeadView: async () => ({ choice: { kind: 'shebang' as const, via: 'hub' as const }, own: { on: false, ready: false, machines: 0, available: true }, defaults: { port: 51820 } }),
+    meshHeadView: async () => ({ choice: { kind: 'shebang' as const, via: 'hub' as const }, own: { on: false, ready: false, machines: 0, available: true }, defaults: { port: 51820, maxDevices: 250, capacity: 3810 } }),
     setMeshHead: async (i) => (calls.push(`mesh head ${i.kind}`), { choice: { kind: i.kind }, sync: { running: true, done: 0, total: 0, errors: {} } }),
     meshStatus: () => ({ on: false, sync: { running: false, done: 0, total: 0, errors: {} } }),
     setInstanceMesh: async (on) => (calls.push(`instance mesh ${on}`), { on, sync: { running: true, done: 0, total: 2, errors: {} } }),
@@ -151,6 +159,7 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     },
     power: async (n, want) => (calls.push(`power ${n} ${want}`), { name: n, createdAt: '', services: [{ service: 'web', state: want === 'paused' ? 'paused' : 'running', health: '', exitCode: 0 }] }),
     waitHealthy: async (n, o) => (calls.push(`wait ${n} ${o?.timeoutMs}`), n === 'broken' ? { state: 'failed' as const, service: 'web', reason: 'web keeps restarting', services: [], logs: 'boom\n', ms: 10 } : { state: 'healthy' as const, services: [], ms: 10 }),
+    machineStats: async () => ({ machine: { cpus: 8, cpuPercent: null, load: [0, 1, 2], memory: null, disk: null, uptimeSeconds: 10 }, history: { at: [1], cpuPercent: [20], memoryPercent: [35] } }),
     usage: async (name, range = '1h') => ({ range: range as '1h', step: 30_000, at: [1, 2], cpuPercent: [5, 6], memoryBytes: [1e8, 1.1e8], memoryPercent: [null, null], ...(name ? { rxPerSecond: [0, 10], txPerSecond: [0, 5] } : { load: [0.1, 0.2], diskPercent: [40, 40] }) }),
     stats: async (only) => ({ machine: { cpus: 4, cpuPercent: 12.5, load: [0.5, 0.4, 0.3], memory: { totalBytes: 8e9, availableBytes: 4e9 }, disk: { totalBytes: 1e11, freeBytes: 5e10 }, uptimeSeconds: 100 }, tubs: [{ name: only ?? 'notes', containers: 2, cpuPercent: 3.2, memoryBytes: 1.2e8, diskBytes: 5e7 }] }),
     images: async () => ({ images: [{ id: 'abc123def456', bytes: 1000, created: '', why: 'an old build of notes' }], bytes: 1000 }),
@@ -238,6 +247,8 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
   let agents: AgentKeys;
   let settings: InstanceSettings;
   let narrowed = '';
+  const db = new DatabaseSync(':memory:');
+  const hub = new Hub(new JsonHubHost(), db, { ...HUB_DEFAULTS, publicUrl: 'https://head.test', endpoint: 'hub.test:51820' });
 
   before(async () => {
     dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-api-'));
@@ -253,7 +264,9 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     const t = await agents.token(login.deviceCode);
     narrowed = t.ok ? t.key : '';
     assert.ok(narrowed, JSON.stringify(t));
+    await hub.agentHello(Buffer.alloc(32, 200).toString('base64'));
     const handler = createHandler({
+      meshHead: { hub, machines: async () => false },
       agents,
       settings,
       store,
@@ -278,6 +291,7 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
   });
   after(async () => {
     server.close();
+    db.close();
     await rm(dir, { recursive: true, force: true });
   });
 
@@ -347,6 +361,37 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.equal((await req('POST', '/v1/setup', { body, headers: { 'x-tubd-csrf': '1' } })).status, 409);
   });
 
+  it('a native renewal needs the owner cookie and CSRF header and never returns the credential', async () => {
+    const renew = (headers: Record<string, string>) => req('POST', '/v1/session/renew', { headers });
+    assert.equal((await renew({ 'x-tubd-csrf': '1' })).status, 401);
+    assert.equal((await renew(owner(false))).status, 403);
+    assert.equal((await renew(key())).status, 403);
+    assert.equal((await renew(instanceKey())).status, 403);
+    assert.equal((await renew({ ...owner(), origin: base })).status, 403);
+    const response = await renew(owner());
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.equal(response.headers.get('set-cookie'), null);
+    const result = await response.json() as { seconds: number };
+    assert.deepEqual(Object.keys(result), ['seconds']);
+    assert(result.seconds <= 30 * 86400 && result.seconds > 29 * 86400);
+  });
+
+  it('accepts only a host-bound session on tubs.dev dashboards', async () => {
+    const relay = (method: string, session = '') => new Promise<http.IncomingMessage>((resolve, reject) => {
+      const request = http.request(base + '/v1/session', { method, headers: {
+        host: 'home.tubs.dev', 'x-forwarded-proto': 'https', 'x-tubd-csrf': '1', cookie: session, 'content-type': 'application/json',
+      } }, res => { res.resume(); resolve(res); });
+      request.on('error', reject);
+      request.end(method === 'POST' ? JSON.stringify({ username: 'braven', password: PW }) : undefined);
+    });
+    const fresh = await relay('POST');
+    const set = fresh.headers['set-cookie']![0];
+    assert.match(set, /^__Host-tubd_session=[^;]+; Path=\/; HttpOnly; SameSite=Strict; Max-Age=\d+; Secure$/);
+    assert.equal((await relay('GET', set.split(';')[0])).statusCode, 200);
+    assert.equal((await relay('GET', cookie)).statusCode, 401);
+  });
+
   it('the owner session works, and changes need the CSRF header', async () => {
     assert.deepEqual(await (await req('GET', '/v1/session', { headers: owner(false) })).json(), { kind: 'owner', username: 'braven', methods: { password: true, sherlock: false }, access: 'scoped' });
     assert.equal((await req('GET', '/v1/tubs', { headers: owner(false) })).status, 200, 'reads need no header');
@@ -355,6 +400,68 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.deepEqual(calls, []);
     assert.equal((await req('POST', '/v1/tubs/notes/stop', { headers: owner() })).status, 200);
     assert.deepEqual(calls.splice(0), ['stop notes']);
+  });
+
+  it('routes hosted network edits through the same owner and CSRF checks', async () => {
+    const base = '/v1/mesh/hosted';
+    const get = await req('GET', base + '/hub', { headers: owner() });
+    assert.equal(get.status, 200);
+    assert.deepEqual(await get.json(), { nodes: [{ kind: 'device', hostname: 'notes-tub', deviceType: 'tub', localTub: 'notes', look: { icon: 'book' } }] });
+    const body = { network: 'studio' };
+    for (const headers of [owner(false), key()]) assert.equal((await req('PUT', base + '/nodes/n1', { headers, body })).status, 403);
+    assert.equal((await req('PUT', base + '/nodes/n1', { headers: owner(), body })).status, 200);
+    assert.equal((await req('GET', base + '/flows?limit=3', { headers: owner() })).status, 200);
+    assert.equal((await req('GET', base + '/keys', { headers: owner() })).status, 404);
+    assert.deepEqual(calls.splice(0), ['hosted GET  undefined', 'hosted PATCH /nodes/n1 {"network":"studio"}', 'hosted GET /flows?limit=3 undefined']);
+  });
+
+  it('the network center on an own head uses settings permissions and owner CSRF', async () => {
+    const path = '/v1/mesh/head';
+    assert.match(await (await req('GET', '/mesh/index.html')).text(), /data-tubd/);
+    const change = (method: string, p: string, body?: unknown) => req(method, path + p, { headers: owner(), body });
+    assert.equal((await change('PUT', '/networks/tubs', {})).status, 200);
+    const paint = (color: string | null) => change('PUT', '/networks/tubs', { color });
+    assert.equal((await paint('invalid')).status, 400);
+    assert.equal((await (await paint('#aabbcc')).json() as { color: string }).color, '#aabbcc');
+    assert.equal((await (await paint(null)).json() as { color?: string }).color, undefined);
+    const body = { from: 'default', to: 'tubs', bothWays: true, viaHub: true, ports: ['443/tcp'] };
+    for (const headers of [owner(false), key()]) {
+      assert.equal((await req('POST', path + '/rules', { headers, body })).status, 403);
+    }
+    assert.equal((await change('POST', '/rules', body)).status, 200);
+    const positions = { 'net:tubs': { x: 120, y: 120 } };
+    assert.deepEqual(await (await change('PUT', '/layout', { positions })).json(), { positions });
+    const view = await (await change('GET', '/hub')).json() as { rules: { id: string; from: string }[] };
+    assert.deepEqual(view.rules.map(r => r.from), ['default', 'tubs']);
+    assert.deepEqual(view.rules.map((r: { id: string; viaHub?: boolean }) => r.viaHub), [true, true]);
+    const route = '/rules/' + view.rules[0]!.id + '/route';
+    assert.equal((await change('PUT', route, { viaHub: true })).status, 200);
+    const routed = await (await change('GET', '/hub')).json() as { rules: { viaHub?: boolean }[] };
+    assert.deepEqual(routed.rules.map(r => r.viaHub), [true, true]);
+    assert.equal((await change('PUT', route, { viaHub: false })).status, 200);
+    const pair = { ports: ['53/udp'], previousPorts: body.ports, reverseId: view.rules[1]!.id,
+      previousReversePorts: body.ports, reversePorts: ['53/udp'] };
+    const first = '/rules/' + view.rules[0]!.id;
+    assert.equal((await change('PUT', first, { ...pair, previousReversePorts: ['1'] })).status, 409);
+    assert.equal((await change('PUT', first, { ...pair, reversePorts: ['bad'] })).status, 400);
+    assert.equal((await change('PUT', first, pair)).status, 200);
+    const edited = await (await change('GET', '/hub')).json() as { rules: { ports: string[] }[] };
+    assert.deepEqual(edited.rules.map(r => r.ports), [['53/udp'], ['53/udp']]);
+    const update = { ports: ['22/tcp'], previousPorts: pair.ports };
+    assert.equal((await change('PUT', '/rules/' + view.rules[0]!.id, update)).status, 200);
+    assert.equal((await change('PUT', '/rules/' + view.rules[0]!.id, update)).status, 409);
+    assert.equal((await change('DELETE', '/rules/' + view.rules[0]!.id)).status, 200);
+    const c = await (await change('POST', '/codes', { deviceType: 'external', name: 'laptop' })).json() as { code: string };
+    await hub.join({ code: c.code, publicKey: Buffer.alloc(32, 1).toString('base64') }, '127.0.0.1');
+    const result = await change('PUT', '/nodes/laptop', { network: 'tubs' });
+    assert.equal((await result.json() as { deviceType: string }).deviceType, 'external');
+    const legacy = await (await change('POST', '/codes', { name: 'notes-tub' })).json() as { code: string };
+    await hub.join({ code: legacy.code, hostname: 'notes-tub', publicKey: Buffer.alloc(32, 2).toString('base64') }, '127.0.0.1');
+    const inventory = await (await change('GET', '/hub')).json() as { nodes: { name: string; deviceType?: string; look?: { icon?: string } }[] };
+    assert.equal(inventory.nodes.find(n => n.name === 'notes-tub')?.deviceType, 'tub');
+    assert.equal(inventory.nodes.find(n => n.name === 'notes-tub')?.look?.icon, 'book');
+    assert.equal(inventory.nodes.find(n => n.name === 'laptop')?.deviceType, 'external');
+    assert.equal((await change('PUT', '/nodes/laptop', { deviceType: null })).status, 200);
   });
 
   it('the owner can read and rotate the API key', async () => {
@@ -407,6 +514,7 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     const out = await req('DELETE', '/v1/session', { headers: { cookie: second, 'x-tubd-csrf': '1' } });
     assert.equal(out.status, 200);
     assert.match(out.headers.get('set-cookie') ?? '', /Max-Age=0/);
+    assert.equal((await req('POST', '/v1/session/renew', { headers: { ...owner(), cookie: second } })).status, 401);
     assert.equal((await req('GET', '/v1/tubs', { headers: { cookie: second } })).status, 401);
     assert.equal((await req('GET', '/v1/tubs', { headers: { cookie } })).status, 200, 'the first session is unaffected');
   });
@@ -452,6 +560,41 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.equal((await req('POST', '/v1/tubs/notes/resume', { headers: key() })).status, 200);
     assert.ok(calls.includes('pause tub notes') && calls.includes('resume tub notes'));
     calls.length = 0;
+  });
+
+  it('shares the instance icon across sessions, with a protected image and a reset to the hat', async () => {
+    const path = '/v1/instance/icon';
+    const profile = async () => (await (await req('GET', '/v1/instance', { headers: key() })).json()).profile;
+    assert.equal(await profile(), undefined);
+    const body = { icon: 'rocket', color: '#3ddc97' };
+    assert.equal((await req('PUT', path, { headers: key(), body })).status, 403);
+    assert.equal((await req('PUT', path, { headers: owner(), body })).status, 200);
+    assert.deepEqual(await profile(), body);
+    for (const invalid of [{ icon: '../file' }, { icon: 'rocket', color: 'no' }]) {
+      assert.equal((await req('PUT', path, { headers: owner(), body: invalid })).status, 400);
+    }
+    const image = '<svg xmlns="http://www.w3.org/2000/svg"/>';
+    const upload = (data: string, type = 'image/svg+xml') => fetch(base + path, {
+      method: 'PUT', body: data, headers: { ...owner(), 'content-type': type },
+    });
+    assert.equal((await upload(image, 'image/gif')).status, 415);
+    assert.equal((await upload('')).status, 400);
+    assert.equal((await upload('a'.repeat(512 * 1024 + 1))).status, 413);
+    assert.deepEqual(await profile(), body);
+    assert.equal((await upload(image)).status, 200);
+    const info = await profile();
+    assert.deepEqual(Object.keys(info), ['iconUrl']);
+    assert.match(info.iconUrl, /^\/v1\/instance\/icon\?v=/);
+    assert.equal((await req('GET', info.iconUrl)).status, 401);
+    const res = await req('GET', info.iconUrl, { headers: owner(false) });
+    assert.match(res.headers.get('content-security-policy')!, /sandbox/);
+    assert.equal(await res.text(), image);
+    const again = new InstanceSettings(dir);
+    await again.init();
+    assert.deepEqual(again.profile, settings.profile);
+    assert.equal((await req('DELETE', path, { headers: owner() })).status, 200);
+    assert.equal(await profile(), undefined);
+    assert.equal((await req('GET', path, { headers: owner(false) })).status, 404);
   });
 
   it('serves the icon library, and takes a tub\'s icon as a name, a colour or an image', async () => {
@@ -982,6 +1125,9 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.equal((await (await req('GET', '/v1/tubs/notes/wait?timeout=60', { headers: key() })).json() as { state: string }).state, 'healthy');
     const bad = (await (await req('GET', '/v1/tubs/broken/wait', { headers: key() })).json()) as { state: string; logs: string };
     assert.deepEqual([bad.state, bad.logs], ['failed', 'boom\n']);
+    assert.deepEqual(await (await req('GET', '/v1/stats?machine=1', { headers: key() })).json(), {
+      machine: { cpus: 8, cpuPercent: null, load: [0, 1, 2], memory: null, disk: null, uptimeSeconds: 10 }, history: { at: [1], cpuPercent: [20], memoryPercent: [35] },
+    });
     assert.equal(((await (await req('GET', '/v1/stats', { headers: key() })).json()) as { machine: { cpus: number } }).machine.cpus, 4);
     assert.equal(((await (await req('GET', '/v1/tubs/films/stats', { headers: key() })).json()) as { tubs: { name: string }[] }).tubs[0]?.name, 'films');
     assert.equal(((await (await req('GET', '/v1/images', { headers: key() })).json()) as { bytes: number }).bytes, 1000);

@@ -35,6 +35,7 @@ async function tree(d: string, rel = ''): Promise<string[]> {
 /** Docker as far as the shared sites need it: which containers run, and every call. */
 function fakeDocker() {
   const running = new Map<string, string>();
+  const published = new Map<string, Record<string, { HostIp: string; HostPort: string }[]>>();
   const calls: string[][] = [];
   const docker = async (args: string[]): Promise<string> => {
     calls.push(args);
@@ -42,15 +43,24 @@ function fakeDocker() {
     if (cmd === 'inspect') {
       const name = rest.at(-1)!;
       if (!running.has(name)) throw new Error('no such container');
+      if (rest.some(x => x.includes('PortBindings'))) return JSON.stringify(published.get(name) ?? {});
       return rest.some((x) => x.includes('Config.Image')) ? `true ${running.get(name)}\n` : 'true\n';
     }
-    if (cmd === 'run') running.set(rest[rest.indexOf('--name') + 1]!, SITES_IMAGE);
+    if (cmd === 'run') {
+      const name = rest[rest.indexOf('--name') + 1]!;
+      running.set(name, SITES_IMAGE);
+      const ports = rest.filter((_, i) => rest[i - 1] === '--publish');
+      published.set(name, Object.fromEntries(ports.map(p => {
+        const [HostIp, HostPort, port] = p.split(':');
+        return [port + '/tcp', [{ HostIp, HostPort }]];
+      })));
+    }
     if (cmd === 'rm') for (const n of rest.filter((x) => x !== '-f')) running.delete(n);
     if (cmd === 'image') return 'sha256:x\n';
     if (cmd === 'logs') return 'Reloading due to config change...\n' + [...Array(30)].map((_, i) => `Listening on http://localhost:${21000 + i}\n`).join('');
     return '';
   };
-  return { docker, running, calls };
+  return { docker, running, calls, published };
 }
 
 describe('the ignore list', () => {
@@ -97,6 +107,31 @@ describe('workerd configuration', () => {
 describe('the shared sites process', () => {
   const site = (files: Record<string, string> = {}) => folder({ 'wrangler.json': '{"assets":{"directory":"."}}', 'index.html': '<h1>hi</h1>', '.env': 'SECRET=1', ...files });
 
+  it('checks and builds a missing site image on the same Docker engine as the container', async () => {
+    const binDir = await folder({ workerd: 'fixture' });
+    const d = fakeDocker();
+    const steps: string[] = [];
+    const s = new SharedSites({
+      stateDir: await folder(), container: () => 'tubd-abc-sites', binDir,
+      docker: async (args, input) => {
+        if (args[0] === 'image') {
+          steps.push('inspect ' + args.at(-1));
+          throw new Error('no such image');
+        }
+        if (args[0] === 'build') {
+          steps.push('build');
+          assert.deepEqual(args.slice(1), ['-q', '-t', SITES_IMAGE, '-f', '-', binDir]);
+          assert.match(input ?? '', /COPY workerd esbuild/);
+          return 'sha256:x';
+        }
+        if (args[0] === 'run') steps.push('run');
+        return d.docker(args);
+      },
+    });
+    await s.publish('blog', await site(), 21001);
+    assert.deepEqual(steps, ['inspect ' + SITES_IMAGE, 'build', 'run']);
+  });
+
   it('copies a site in, runs workerd on the host network watching its configuration, and adds sites without a new container', async () => {
     const state = await folder();
     const d = fakeDocker();
@@ -115,6 +150,53 @@ describe('the shared sites process', () => {
     await s.publish('docs', await site(), 21002);
     assert.equal(d.calls.filter((c) => c[0] === 'run').length, 1, 'the running workerd reloads instead');
     assert.match(await readFile(path.join(state, 'sites/config.capnp'), 'utf8'), /\*:21002/);
+  });
+
+  it('publishes only active Docker Desktop sites on loopback and reuses unchanged bindings', async () => {
+    const d = fakeDocker();
+    const name = 'tubd-mac-sites';
+    const opts = { stateDir: await folder(), container: () => name, docker: d.docker, loopback: true };
+    const s = new SharedSites(opts);
+    await s.publish('blog', await site(), 21001);
+    const run = d.calls.find(c => c[0] === 'run')!;
+    assert.ok(!run.includes('host'));
+    assert.deepEqual(d.published.get(name), { '21001/tcp': [{ HostIp: '127.0.0.1', HostPort: '21001' }] });
+    await s.publish('blog', await site({ 'index.html': 'new' }), 21001);
+    await new SharedSites(opts).init();
+    assert.equal(d.calls.filter(c => c[0] === 'run').length, 1);
+    await s.publish('docs', await site(), 21002);
+    assert.deepEqual(Object.keys(d.published.get(name)!), ['21001/tcp', '21002/tcp']);
+    await s.attach('tubd-mac-edge');
+    assert.deepEqual(d.published.get(s.edgeContainer), {});
+    await s.stop('docs');
+    assert.deepEqual(Object.keys(d.published.get(name)!), ['21001/tcp']);
+    await s.start('docs');
+    await s.remove('blog');
+    assert.deepEqual(Object.keys(d.published.get(name)!), ['21002/tcp']);
+    await s.remove('docs');
+    assert.equal(d.running.size, 0);
+  });
+
+  it('restores the other sites if Docker Desktop cannot bind an added port, then allows a retry', async () => {
+    const d = fakeDocker();
+    const name = 'tubd-mac-sites';
+    let busy = true;
+    const s = new SharedSites({
+      stateDir: await folder(), container: () => name, loopback: true,
+      docker: async args => {
+        if (busy && args.includes('127.0.0.1:21002:21002')) throw new Error('port is already allocated');
+        return d.docker(args);
+      },
+    });
+    await s.publish('blog', await site(), 21001);
+    await assert.rejects(s.publish('docs', await site(), 21002), /already allocated/);
+    assert.equal(await s.state('blog'), 'running');
+    assert.equal(await s.state('docs'), 'exited');
+    assert.deepEqual(Object.keys(d.published.get(name)!), ['21001/tcp']);
+    busy = false;
+    await s.start('docs');
+    assert.equal(await s.state('docs'), 'running');
+    assert.deepEqual(Object.keys(d.published.get(name)!), ['21001/tcp', '21002/tcp']);
   });
 
   it('closes a stopped site\'s port, and removes the container when no site is open', async () => {

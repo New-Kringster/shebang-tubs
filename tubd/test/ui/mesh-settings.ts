@@ -1,0 +1,76 @@
+// Exercise all three setup choices without modifying a real network.
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright-core';
+import { startMock } from './mock.ts';
+
+const mock = await startMock();
+const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' });
+try {
+  const page = await browser.newPage({ reducedMotion: 'reduce' });
+  page.setDefaultTimeout(6000);
+  const errors: Error[] = [];
+  page.on('pageerror', e => errors.push(e));
+  await page.context().addCookies([{ name: 'mock', value: 'mesh-off', url: mock.url }]);
+  await page.goto(mock.url + '/#/settings/mesh');
+  const setup = async (name: string) => {
+    await page.locator('.mesh-setup-open').click();
+    await page.locator('.mesh-heads .seg-opt').filter({ hasText: name }).click();
+  };
+  const disable = async () => {
+    await page.locator('.mesh-settings .switch').click();
+    await page.getByRole('button', { name: 'Turn off', exact: true }).click();
+    await page.locator('.mesh-setup-open').waitFor();
+  };
+  const save = page.locator('.mesh-head-form button[type=submit]');
+  const limit = page.getByLabel('Maximum devices');
+  await setup('This machine');
+  await page.locator('.mesh-heads img[src="/brands/shebang.svg"]').waitFor();
+  for (const width of [390, 561, 1280]) {
+    await page.setViewportSize({ width, height: 860 });
+    // Read both boxes in one frame, even while the dialog is animating.
+    assert.ok(await limit.evaluate(field => {
+      const a = document.querySelector('.mesh-heads')!.getBoundingClientRect();
+      const b = field.getBoundingClientRect();
+      return Math.abs(a.x - b.x) < 1 && Math.abs(a.width - b.width) < 1;
+    }));
+  }
+  await page.getByLabel('Head address').fill('mesh.example.net');
+  await limit.fill('12');
+  await save.click();
+  await page.locator('.mesh-capacity strong', { hasText: '12' }).waitFor();
+  await page.getByText('Mesh head hosted here').waitFor();
+  await page.locator('.mesh-configure').click();
+  await limit.fill('10');
+  await save.click();
+  await page.locator('.mesh-capacity strong', { hasText: '10' }).waitFor();
+  assert.doesNotMatch(await page.locator('.mesh-settings').innerText(), /Join codes|Your tubs on the mesh|Rules|Networks/);
+  await page.goto(mock.url + '/#/tubs');
+  await page.locator('.core-group .group-open').click();
+  await page.getByText('Tubs Mesh', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await page.goto(mock.url + '/#/settings/mesh');
+  await disable();
+  await setup('Remote head');
+  await page.getByLabel('Head address').fill('https://remote.example.net');
+  await page.getByLabel('Join code').fill('XXXX-XXXX-XXXX');
+  await save.click();
+  await page.locator('.mesh-current', { hasText: 'remote.example.net' }).waitFor();
+  await disable();
+  await setup('Shebang MESH');
+  await save.click();
+  await page.locator('.mesh-current', { hasText: 'Shebang MESH' }).waitFor();
+  await page.locator('.mesh-current img[src="/brands/shebang.svg"]').waitFor();
+  await page.locator('.mesh-current a[href="#/mesh"]').click();
+  const editor = page.frameLocator('.mesh-editor');
+  await editor.getByText('4 slots left').waitFor();
+  await page.locator('a[href="#/mesh/devices"]').click();
+  await editor.getByRole('radio', { name: 'Tubs', exact: true }).click();
+  await editor.getByText('notes-tub', { exact: true }).first().click();
+  await editor.locator('a[href="/#/tub/notes"]').waitFor();
+  assert.equal(await editor.locator('tr[data-key="node:laptop"]').count(), 0);
+  assert.deepEqual(errors, []);
+  console.log('PASS mesh setup, capacity, Core, disable, remote and managed heads');
+} finally {
+  await browser.close();
+  await mock.close();
+}

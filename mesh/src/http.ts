@@ -20,12 +20,12 @@ export function send(res: ServerResponse, status: number, body: unknown, headers
 const MAX_BODY = 64 * 1024;
 
 /** The request body as a JSON object (an empty body is {}). A urlencoded form is read too. */
-export async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+export async function readBody(req: IncomingMessage, limit = MAX_BODY): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const c of req) {
     size += (c as Buffer).length;
-    if (size > MAX_BODY) throw new HttpError(413, 'request body too large');
+    if (size > limit) throw new HttpError(413, 'request body too large');
     chunks.push(c as Buffer);
   }
   const text = Buffer.concat(chunks).toString('utf8');

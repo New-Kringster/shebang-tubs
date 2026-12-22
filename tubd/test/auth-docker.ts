@@ -11,6 +11,7 @@ import { parse } from 'yaml';
 import { Cloudflare } from '../src/cloudflare.ts';
 import { TubError } from '../src/errors.ts';
 import { Edge } from '../src/edge.ts';
+import { setProjectPrefix } from '../src/override.ts';
 import { Providers } from '../src/providers.ts';
 import { run } from '../src/run.ts';
 import { TubStore } from '../src/store.ts';
@@ -22,7 +23,10 @@ const cf = fakeCloudflare('token');
 const apis = fakeAuthApis();
 const edge = new Edge(path.join(root, '.tubd'), { cloudflare: (t) => new Cloudflare(t, cf.fetchFn) });
 const providers = new Providers(path.join(root, '.tubd'), { fetch: apis.fetchFn });
-const store = new TubStore({ dir: root, hostAddress: 'localhost', portRange: [21400, 21499], edge, providers });
+// Parallel Docker tests and local Tubs instances must never adopt each other's containers.
+const prefix = `auth-${process.pid}-`;
+setProjectPrefix(prefix);
+const store = new TubStore({ dir: root, hostAddress: 'localhost', portRange: [28400, 28499], edge, providers });
 const step = (s: string) => console.log(`- ${s}`);
 const env = async () =>
   Object.fromEntries(
@@ -61,7 +65,7 @@ try {
   assert.equal(e.TUB_AUTH_PROVIDER, 'sherlock');
   assert.equal(e.SHEBANG_AUTH_CLIENT_ID, 'sh-1');
   assert.ok(e.SHEBANG_AUTH_CLIENT_SECRET, 'the secret is in .env');
-  assert.deepEqual(apis.s.sherlockClients[0].redirect_uris, ['http://localhost:21400/auth/callback']);
+  assert.deepEqual(apis.s.sherlockClients[0].redirect_uris, ['http://localhost:28400/auth/callback']);
   assert.ok(e.POSTGRES_PASSWORD, "the tub's own secrets are still there");
   assert.equal((await store.get('notes')).authProvider, 'sherlock');
 
@@ -75,7 +79,7 @@ try {
   await store.setDomain('notes');
   e = await env();
   assert.equal(e.SHEBANG_AUTH_CLIENT_ID, 'sh-2');
-  assert.deepEqual(apis.s.sherlockClients[1].redirect_uris, ['https://notes.example.com/auth/callback', 'http://localhost:21400/auth/callback']);
+  assert.deepEqual(apis.s.sherlockClients[1].redirect_uris, ['https://notes.example.com/auth/callback', 'http://localhost:28400/auth/callback']);
   const dep = parse(await readFile(path.join(store.tubsDir, 'notes', 'deployment.yaml'), 'utf8')) as { auth?: { account?: string } };
   assert.equal(dep.auth?.account, 'https://notes.example.com/settings/account', 'deployment.yaml has the account page');
 

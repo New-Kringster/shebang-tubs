@@ -40,8 +40,15 @@ services:
       TUBD_OAUTH_RELAY: ${TUBD_OAUTH_RELAY:-}
       # Shebang services (MQTT, TURN for tubs): default https://services.shebang.pro; "off" turns it off.
       TUBD_SERVICES_URL: ${TUBD_SERVICES_URL:-}
+      # Makes the local Connect control available. No registration or
+      # remote actions until the owner chooses them. Set 0 to omit it.
+      TUBD_REMOTE_DASHBOARD: ${TUBD_REMOTE_DASHBOARD:-1}
       # Which mesh tubs join: "hub" for shebang's mesh hub (names <tub>-<instance>.mesh.internal); empty for the tubs mesh (Tailscale).
       TUBD_MESH: ${TUBD_MESH:-}
+      # Auto-detect shared gateways on compatible heads. Set 0 for legacy clients.
+      TUBD_MESH_GATEWAY: ${TUBD_MESH_GATEWAY:-auto}
+      # Relay encrypted traffic for other authorized gateways on this account.
+      TUBD_MESH_TRANSIT: ${TUBD_MESH_TRANSIT:-1}
       # The instance's name before you pick one in the dashboard; its address is https://<name>.<domain> (default tub; "off" never publishes it).
       TUBD_DASHBOARD_LABEL: ${TUBD_DASHBOARD_LABEL:-}
       # GitHub OAuth app for one-click Connect GitHub (device flow); "off" leaves connecting with a token.

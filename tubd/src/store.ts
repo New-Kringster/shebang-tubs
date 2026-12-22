@@ -1,5 +1,6 @@
 // TubStore: every operation tubd performs on tubs. One operation at a time,
 // so ports and folders never race.
+import { isIPv6 } from 'node:net';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
@@ -24,16 +25,19 @@ import { listDir, readText as readTubFile, writeText as writeTubFile, type FileL
 import { fixedHostPorts, lintTub, type LintIssue } from './lint.ts';
 import { accountRequired, readMeta, TUB_NAME, type TubMeta } from './meta.ts';
 import { Organizer, type Arrangement } from './organize.ts';
-import { BLOCK_BITS, overlaps, parseCidr, SubnetError, Subnets, tubNetworks } from './subnets.ts';
+import { BLOCK_BITS, overlaps, parseCidr, SubnetError, Subnets, planNetworks, type NetworkPlan } from './subnets.ts';
 import { builtImageName, buildOverride, MESH_DOCKERFILE, MESH_DOCKERFILE_LOCAL, MESH_LAN_NETWORK, MESH_SERVICE, meshImage, PROJECT_PREFIX, type EdgeAttach, type MeshAttach } from './override.ts';
 import { run } from './run.ts';
 import { lookup } from 'node:dns/promises';
 import { CADDY_IMAGE, type ProxyInput } from './proxies.ts';
 import { DeployLogs, type DeployWriter } from './deploy-log.ts';
 import { addressesOf, allocatePort, hostnamesOf, StateFile, takenPorts, type Address, type External, type InstanceState, type Source, type TubRecord } from './state.ts';
-import { BETA_NEEDED, SERVICES_ENV, type HubMeshApi, type RelayCheck, type ShebangServices } from './shebang-services.ts';
+import { BETA_NEEDED, SERVICES_ENV, type HubMeshApi, type MeshList, type MeshNode, type RelayCheck, type ShebangServices } from './shebang-services.ts';
 import { Projects, type HeadProject, type LocalPart } from './projects.ts';
-import { DEFAULT_HEAD_PORT, joinedHead, OWN_HEAD_SERVER, type HeadStatus, type MeshHead } from './mesh-head.ts';
+import { Departures, handshake, prepareGateway, scopeFor, waitForHandshake } from './mesh-switch.ts';
+import type { FleetMesh } from './fleet-routing.ts';
+import { gatewayAttachment, gatewaySupported, removeGatewayLink } from './mesh-gateway.ts';
+import { DEFAULT_HEAD_DEVICES, MAX_HEAD_DEVICES, DEFAULT_HEAD_PORT, checkJoinCode, enrollSidecar, joinedHead, OWN_HEAD_SERVER, type HeadStatus, type MeshHead } from './mesh-head.ts';
 import type { MeshHeadChoice } from './instance.ts';
 import type { ServicesConsent } from './consent.ts';
 import type { Activity } from './activity.ts';
@@ -68,6 +72,8 @@ export interface StoreConfig {
   hashPassword?: (password: string) => Promise<string>;
   /** workerd and esbuild for sites (src/sites.ts): /opt/sites in tubd's image. */
   sitesBin?: string;
+  /** Docker Desktop's host network ends at the VM. Publish site ports to the computer instead. */
+  siteLoopback?: boolean;
   /** Tests: a stand-in for the shared sites process. */
   sharedSites?: SharedSites;
   /** The app templates catalogue. */
@@ -120,9 +126,13 @@ export interface StoreConfig {
 /** Where the instance's tubs go on a mesh: a hub (shebang's, its own or another), or shebang's tubs mesh (Tailscale). */
 type MeshTarget =
   | { kind: 'tubs'; api: import('./shebang-services.ts').MeshApi }
-  | { kind: 'shebang' | 'own' | 'join'; api: HubMeshApi; server: string };
+  | { kind: 'shebang' | 'own' | 'join' | 'fleet'; api: HubMeshApi; server: string };
 
 /** An http(s) address with no path, query or fragment, without its trailing slash; a 400 with `why` otherwise. */
+function meshEndpoint(host: string, port: number): string {
+  return isIPv6(host) ? `[${host}]:${port}` : `${host}:${port}`;
+}
+
 function httpUrl(v: string | undefined, why: string): string {
   try {
     const u = new URL((v ?? '').trim());
@@ -146,7 +156,8 @@ export interface RelayStatus {
   /** Whether the owner agreed to Shebang services, and connected their shebang account. */
   agreed: boolean;
   account: boolean;
-  /** Whether that account is in the Shebang services beta (tubs.dev needs it; public accounts enter an access code first). */
+  /** Shared app paths on one hostname. */
+  pathBased?: boolean;
   beta: boolean;
   /** Mobile connect is on (the dashboard at m-<uuid>.tubs.dev, through the owner's shebang account). */
   mobile: boolean;
@@ -245,6 +256,8 @@ export interface TubInfo {
   domain?: string;
   /** https://<domain>, when the tub has a public address. */
   publicUrl?: string;
+  /** A verified additional web address served by a fleet leader. */
+  leaderUrl?: string;
   /** Each public service, main first: its LAN address and its public addresses. */
   publics?: { service: string; port: number; hostPort?: number; url?: string; addresses: string[] }[];
   /** Addresses that are paused: kept, but offline until resumed. */
@@ -272,8 +285,11 @@ export interface TubInfo {
   shebangApp?: string;
   /** On the owner's tubs mesh: the hostname its sidecar reports (it answers at <hostname>.tubs.internal). */
   mesh?: string;
+  /** The service that shares the mesh address, including private project parts. */
+  meshService?: string;
   /** Requested membership, even when the instance switch is off. */
   meshWanted?: boolean;
+  /** The owner kept it off the mesh. */
   meshOff?: boolean;
   /** Fair or Capped, with its settings; absent for Off. */
   limits?: TubLimits;
@@ -285,6 +301,9 @@ export interface TubInfo {
   group?: string;
   /** The project it is a part of (tub.yaml project:). */
   project?: string;
+  /** Requested private network mode and the managed IPv4 allocations, including compatibility bridges. */
+  network?: TubMeta['network'];
+  subnets?: Record<string, string>;
   createdAt: string;
   services: ServiceStatus[];
   /** What tubd is doing to the tub right now, if anything (deploying, exporting, ...). */
@@ -503,7 +522,7 @@ export interface MeshSync {
 export interface CoreContainer {
   /** Its Docker name. */
   id: string;
-  kind: 'tubd' | 'cloudflared' | 'frpc' | 'other';
+  kind: 'tubd' | 'cloudflared' | 'frpc' | 'mesh' | 'other';
   /** What it does, in a few words. */
   label: string;
   image: string;
@@ -514,11 +533,11 @@ export interface CoreContainer {
   createdAt?: string;
 }
 
-function coreView(r: Record<string, unknown>, self: string | undefined): CoreContainer {
+function coreView(r: Record<string, unknown>, self: string | undefined, mesh = false): CoreContainer {
   const id = String(r.Names ?? r.ID ?? '');
   const image = String(r.Image ?? '');
-  const kind: CoreContainer['kind'] = self && String(r.ID ?? '').startsWith(self) ? 'tubd' : /cloudflared/.test(image) ? 'cloudflared' : /frpc/.test(image) ? 'frpc' : 'other';
-  const label = { tubd: 'The tubs daemon: dashboard, API and every tub', cloudflared: 'Cloudflare Tunnel connector: your own domain', frpc: 'tubs.dev relay connector', other: 'Started by tubd' }[kind];
+  const kind: CoreContainer['kind'] = mesh ? 'mesh' : self && String(r.ID ?? '').startsWith(self) ? 'tubd' : /cloudflared/.test(image) ? 'cloudflared' : /frpc/.test(image) ? 'frpc' : 'other';
+  const label = { mesh: 'WireGuard agent for this mesh head', tubd: 'The tubs daemon: dashboard, API and every tub', cloudflared: 'Cloudflare Tunnel connector: your own domain', frpc: 'tubs.dev relay connector', other: 'Started by tubd' }[kind];
   return { id, kind, label, image, state: String(r.State ?? ''), status: String(r.Status ?? ''), ...(r.CreatedAt ? { createdAt: String(r.CreatedAt) } : {}) };
 }
 
@@ -558,6 +577,31 @@ export class TubStore {
   private meshSync: MeshSync = { running: false, done: 0, total: 0, errors: {} };
   private meshSyncing?: Promise<void>;
   private meshAgain = false;
+  private fleetMesh?: FleetMesh;
+  private managedFleet?: 'direct' | 'connect';
+  private withdrawing = false;
+  setFleetSource(source?: 'direct' | 'connect') {
+    const old = this.managedFleet;
+    this.managedFleet = source;
+    if (!old || source || !this.usesFleetMesh) return;
+    // Clearing a grant is different from a failed heartbeat. A former
+    // fleet's sidecars must not be silently moved onto a legacy account.
+    this.fleetMesh = undefined;
+    this.withdrawing = true;
+    void this.withdrawFleet().catch(() => { /* Recheck on restart. */ });
+  }
+  private async withdrawFleet() {
+    try {
+      const state = await this.state.read();
+      if (this.managedFleet || !this.usesFleetMesh ||
+          !Object.values(state.tubs).some(rec => rec.mesh?.fleet)) return;
+      await this.cfg.instance?.set({ mesh: false });
+      await this.syncMesh();
+    } finally { this.withdrawing = false; }
+  }
+  fleetAddress?: (name: string, createdAt: string, domain?: string) => string | undefined;
+  private departures: Departures;
+  private discoveryPending = false;
   /** Sizes on disk change slowly and cost a du each: kept a minute, so the dashboard can poll the machine's figures. */
   private readonly sizes = new Map<string, { at: number; bytes: Promise<number | null> }>();
   /** Usage over time, the machine's and each tub's: opened by init(), sampling once start() is called. */
@@ -573,6 +617,7 @@ export class TubStore {
     this.cfg = cfg;
     this.tubsDir = path.join(cfg.dir, 'tubs');
     this.stateDir = path.join(cfg.dir, '.tubd');
+    this.departures = new Departures(this.stateDir);
     this.scans = new ImageScans(this.stateDir);
     this.state = new StateFile(this.stateDir);
     this.history = new History(this.stateDir);
@@ -587,7 +632,7 @@ export class TubStore {
       call: (server, token, method, body) => this.headProjectCall(server, token, method, body),
       log: (m) => console.error(m),
     });
-    this.sites = cfg.sharedSites ?? new SharedSites({ stateDir: this.stateDir, binDir: cfg.sitesBin, container: () => `tubd-${cfg.edge?.instanceId || 'local'}-sites` });
+    this.sites = cfg.sharedSites ?? new SharedSites({ stateDir: this.stateDir, binDir: cfg.sitesBin, loopback: cfg.siteLoopback, container: () => `tubd-${cfg.edge?.instanceId || 'local'}-sites` });
     if (cfg.disks) this.snapshots.removeSubvolume = (dir) => cfg.disks!.deleteSnapshot(dir);
   }
 
@@ -677,13 +722,14 @@ export class TubStore {
   /** The latest deployment.yaml of each tub, for its TUB_* variables. */
   private readonly deployments = new Map<string, Deployment>();
 
-  private compose(name: string, dir: string, rec: Pick<TubRecord, 'port' | 'ports' | 'domain' | 'addresses'> & Partial<Pick<TubRecord, 'external' | 'mesh'>> | undefined, extra: Record<string, string> = {}): TubCompose {
+  private compose(name: string, dir: string, rec: Partial<TubRecord> | undefined, extra: Record<string, string> = {}): TubCompose {
     const d = this.deployments.get(name);
     const env: Record<string, string> = { ...(d ? deploymentEnv(d) : {}), ...extra };
     const url = this.publicUrl(rec);
     if (url) {
       env.TUB_PUBLIC_URL = url;
       env.TUB_PUBLIC_HOST = new URL(url).host;
+      env.TUB_PUBLIC_PATH = new URL(url).pathname;
     }
     // Every address, and each other public service's own, for compose.yaml to pass on.
     const all = hostnamesOf(rec).map((h) => `https://${h}`);
@@ -691,10 +737,24 @@ export class TubStore {
     for (const [svc, port] of Object.entries(rec?.ports ?? {})) {
       const host = rec?.addresses?.find((a) => a.service === svc)?.host;
       env[`TUB_PUBLIC_URL_${envName(svc)}`] = host ? `https://${host}` : this.url(port)!;
-      env[`TUB_PUBLIC_HOST_${envName(svc)}`] = host ?? `${this.cfg.hostAddress}:${port}`;
+      env[`TUB_PUBLIC_HOST_${envName(svc)}`] = host ? new URL('https://' + host).host : `${this.cfg.hostAddress}:${port}`;
+      env[`TUB_PUBLIC_PATH_${envName(svc)}`] = host ? new URL('https://' + host).pathname : '/';
     }
     const file = path.join(dir, 'compose.yaml');
-    const opts = { beforeUp: () => ensureSiteImages(file, this.cfg.sitesBin, name) };
+    const opts = {
+      beforeUp: () => ensureSiteImages(file, this.cfg.sitesBin, name),
+      replanSubnets: async (output: string) => {
+        if (!this.cfg.subnets || !rec?.subnets || dir !== this.tubDir(name)) return false;
+        // Docker reserves an IPAM block before its network is visible to inspect.
+        // Exclude that block even if the competing create is still in flight.
+        const failed = /failed to create network (\S+?):?\s.*(?:pool overlaps|overlaps with other one)/i.exec(output)?.[1];
+        const entry = Object.entries(rec.subnets).find(([net]) => failed === `${PROJECT_PREFIX}${name}_${net}`);
+        if (!entry) return false;
+        const [net, conflict] = entry;
+        await this.writeOverride(name, dir, await readMeta(dir), rec, conflict);
+        return !!rec.subnets?.[net] && rec.subnets[net] !== conflict;
+      },
+    };
     // The site pack's own compose file: a files-only site runs in the shared workerd instead.
     let text = '';
     try {
@@ -781,7 +841,7 @@ export class TubStore {
   }
 
   /** Writes tubd's compose override for the tub in `dir`, and its deployment.yaml. */
-  private async writeOverride(name: string, dir: string, meta: TubMeta, rec: Partial<TubRecord>): Promise<void> {
+  private async writeOverride(name: string, dir: string, meta: TubMeta, rec: Partial<TubRecord>, conflict?: string, preflight = false): Promise<string | undefined> {
     const d = await this.writeDeploymentFile(name, dir, meta, rec);
     const readers = [...new Set([...(await buildServicesOf(dir)), ...meta.publics.map((p) => p.service)])];
     let edge: EdgeAttach | undefined;
@@ -804,10 +864,23 @@ export class TubStore {
       const nets = await serviceNetworks(dir, meshMain);
       if (nets === 'mode') console.error(`${name}: ${meshMain} sets its own network_mode, so it can't go on the mesh`);
       else {
-        mesh = { service: meshMain, hostname: rec.mesh.hostname, loginServer: rec.mesh.loginServer, stateDir: this.meshDir(name), networks: nets };
+        mesh = { service: meshMain, hostname: rec.mesh.hostname, loginServer: rec.mesh.loginServer, stateDir: this.meshDir(name, rec.mesh), networks: nets };
         if (rec.mesh.hub) {
-          const lan = await this.meshLan();
-          mesh.hub = { image: await this.meshImage(rec.mesh.hub.client), ...(lan ? { lan } : {}), ...(rec.mesh.hub.head ? { head: rec.mesh.hub.head } : {}) };
+          if (this.cfg.subnets && await gatewaySupported(mesh.loginServer, existsSync(path.join(mesh.stateDir, 'uplink.json')))) {
+            const recorded = Object.values((await this.state.read()).tubs).flatMap(r => Object.values(r.subnets ?? {}));
+            mesh.hub = await gatewayAttachment(path.dirname(mesh.stateDir), name, mesh.loginServer, this.cfg.subnets, recorded, rec.mesh.hub.head);
+            if (preflight && mesh.hub.gateway) await prepareGateway(mesh.stateDir, mesh.hub.gateway);
+          } else {
+            if (existsSync(path.join(mesh.stateDir, 'uplink.json'))) {
+              await rm(path.join(mesh.stateDir, 'uplink.json'), { force: true });
+              await removeGatewayLink(path.dirname(mesh.stateDir), name);
+            }
+            const lan = await this.meshLan();
+            const head = rec.mesh.hub.head;
+            const subnet = head && await this.bridgeSubnet(head.network);
+            if (head && !subnet) throw new TubError(503, 'Cannot identify the local mesh head network. Check the head before starting this tub.');
+            mesh.hub = { image: await this.meshImage(rec.mesh.hub.client), ...(lan ? { lan } : {}), ...(head && subnet ? { head: { ...head, subnet } } : {}) };
+          }
         }
       }
     }
@@ -815,29 +888,39 @@ export class TubStore {
     if (dir === this.tubDir(name)) await this.volumeDirs(name, dir);
     const cgroup = rec.limits?.mode === 'container' ? { limits: rec.limits, services: await serviceNames(dir) }
       : rec.limits && rec.limits.mode !== 'off' && (await this.cfg.cgroups?.supported())?.ok ? { slice: sliceName(PROJECT_PREFIX, name), services: await serviceNames(dir) } : undefined;
-    const subnets = await this.tubSubnets(name, dir, rec);
-    await writeFile(this.overrideFile(name), buildOverride(name, this.hostPorts(meta, rec), await buildServicesOf(dir), edge, { services: readers, mount: DEPLOYMENT_MOUNT, hash: placeHash(d) }, mesh, volumes, cgroup, subnets));
+    const ports = this.hostPorts(meta, rec);
+    const composeText = await readFile(path.join(dir, 'compose.yaml'), 'utf8');
+    const published = new Set([...ports.keys()].filter(s => !edge?.services.has(s)));
+    // A private project part still needs an outbound route to the head. The
+    // shared mesh LAN is WireGuard-only and must never be its default route.
+    if (mesh && !edge?.services.has(mesh.service)) published.add(mesh.service);
+    let plan: NetworkPlan;
+    try {
+      plan = planNetworks(parse(composeText), meta.network, published);
+    } catch (err) {
+      if (err instanceof SubnetError) throw new TubError(400, err.message);
+      throw err;
+    }
+    const subnets = await this.tubSubnets(name, dir, rec, plan, conflict);
+    await writeFile(this.overrideFile(name), buildOverride(name, ports, await buildServicesOf(dir), edge, { services: readers, mount: DEPLOYMENT_MOUNT, hash: placeHash(d) }, mesh, volumes, cgroup, subnets, plan));
+    return mesh?.hub?.image;
   }
 
   /**
    * The subnet of each of the tub's own networks: the ones it has, else new /26s, kept in the
    * tub's record. One another network took meanwhile (another instance here) is replaced.
    */
-  private async tubSubnets(name: string, dir: string, rec: Partial<TubRecord>): Promise<Record<string, string>> {
+  private async tubSubnets(name: string, dir: string, rec: Partial<TubRecord>, plan: NetworkPlan, conflict?: string): Promise<Record<string, string>> {
     const sn = this.cfg.subnets;
     if (!sn || (await runsShared(dir))) return {};
-    let nets: string[] = [];
-    try {
-      const text = await readFile(path.join(dir, 'compose.yaml'), 'utf8').catch(() => '');
-      nets = text ? tubNetworks(parse(text)) : [];
-    } catch {
-      return rec.subnets ?? {};
-    }
+    const nets = plan.ipv4;
+    const compatibility = new Set(Array.from(plan.compatibility.values(), c => c.network));
+    const bits = (net: string): 26 | 29 => compatibility.has(net) ? 29 : BLOCK_BITS;
     // What the state file holds wins: a caller may hold a copy of the record read before another
     // writeOverride gave it subnets, and would otherwise hand out new ones (and recreate the network).
     const saved = { ...(rec.subnets ?? {}), ...((await this.state.read()).tubs[name]?.subnets ?? {}) };
     const have: Record<string, string> = {};
-    for (const n of nets) if (saved[n]) have[n] = saved[n]!;
+    for (const n of nets) if (saved[n] && saved[n] !== conflict && parseCidr(saved[n]!).bits === bits(n)) have[n] = saved[n]!;
     if (Object.keys(have).length) {
       const mine = `${PROJECT_PREFIX}${name}_`;
       const others = (await sn.dockerNetworks()).filter((x) => !x.name.startsWith(mine));
@@ -850,22 +933,26 @@ export class TubStore {
       const own = await sn.dockerNetworks();
       for (const n of missing) {
         const found = own.find((x) => x.name === `${PROJECT_PREFIX}${name}_${n}`);
-        if (found && parseCidr(found.subnet).bits === BLOCK_BITS && overlaps(range, parseCidr(found.subnet))) have[n] = found.subnet;
+        if (found && found.subnet !== conflict && parseCidr(found.subnet).bits === bits(n) && overlaps(range, parseCidr(found.subnet))) have[n] = found.subnet;
       }
       missing = nets.filter((n) => !have[n]);
     }
     if (missing.length) {
       const state = await this.state.read();
       const recorded = Object.entries(state.tubs).filter(([n]) => n !== name).flatMap(([, r]) => Object.values(r.subnets ?? {}));
+      if (conflict) recorded.push(conflict);
       try {
-        for (const n of missing) have[n] = await sn.allocate([...recorded, ...Object.values(have)]);
+        for (const n of missing) have[n] = await sn.allocate([...recorded, ...Object.values(have)], bits(n));
       } catch (err) {
+        // A later allocation may fail after one or more smaller blocks were reserved.
+        for (const n of missing) if (have[n]) sn.settle(have[n]!);
         if (err instanceof SubnetError) throw new TubError(507, err.message);
         throw err;
       }
     }
     const same = JSON.stringify(have) === JSON.stringify(rec.subnets ?? {});
     if (!same) {
+      this.lastNetworks = undefined;
       if (Object.keys(have).length) rec.subnets = have;
       else delete rec.subnets;
       // Kept at once: the caller may not write the state, and a block not kept would be handed out again.
@@ -889,6 +976,9 @@ export class TubStore {
     if (!this.cfg.subnets) return;
     const state = await this.state.read();
     for (const [name, rec] of Object.entries(state.tubs)) {
+      // Hub sidecars reconcile their bridges and client together after the
+      // head starts. Do not consume that override change in a competing pass.
+      if (rec.mesh?.hub) continue;
       await this.busy(name, 'moving to a smaller network', async () => {
         const dir = this.tubDir(name);
         if (await runsShared(dir)) return;
@@ -941,17 +1031,25 @@ export class TubStore {
   /** The shebang-mesh sidecar's image for a client build, built here the first time (docker build reads no folder). */
   private async meshImage(client: { url: string; sha256: string }): Promise<string> {
     const local = client.url.startsWith('local:') ? client.url.slice('local:'.length) : undefined;
-    const tag = meshImage(client.sha256, !!local);
+    // A locally enrolled tub keeps its identity across upgrades. Rebuild from
+    // this tubd's bundled client, even after the old Docker image is pruned.
+    // Remote head downloads stay pinned to the checksum from enrollment.
+    const sha256 = local && this.cfg.meshHead ? (await this.cfg.meshHead.builds.get())[local] ?? client.sha256 : client.sha256;
+    const tag = meshImage(sha256, !!local);
     const have = await run('docker', ['image', 'inspect', '--format', '{{.Id}}', tag]).then(() => true, () => false);
     if (have) return tag;
     // The instance's own head: the build in tubd's image, sent as the build's only file.
     if (local) {
       if (!this.cfg.meshHead || !/^shebang-mesh-linux-[a-z0-9]+$/.test(local)) throw new TubError(501, `no ${local} in this tubd`);
-      await run('docker', ['build', '-q', '-t', tag, '--build-arg', `FILE=${local}`, '--build-arg', `SUM=${client.sha256}`, '-f', '-', path.join(this.cfg.meshHead.clientDir)], { input: MESH_DOCKERFILE_LOCAL });
+      await run('docker', ['build', '-q', '-t', tag, '--build-arg', `FILE=${local}`, '--build-arg', `SUM=${sha256}`, '-f', '-', path.join(this.cfg.meshHead.clientDir)], { input: MESH_DOCKERFILE_LOCAL });
     } else {
       await run('docker', ['build', '-q', '-t', tag, '--build-arg', `URL=${client.url}`, '--build-arg', `SUM=${client.sha256}`, '-'], { input: MESH_DOCKERFILE });
     }
     return tag;
+  }
+
+  private bridgeSubnet(network: string): Promise<string | undefined> {
+    return run('docker', ['network', 'inspect', '--format', '{{range .IPAM.Config}}{{.Subnet}} {{end}}', network]).then((out) => out.split(/\s+/).find((x) => /^\d+\.\d+\.\d+\.\d+\/\d+$/.test(x)));
   }
 
   /**
@@ -960,14 +1058,14 @@ export class TubStore {
    * the host may use it. Without it the tubs still reach each other, through the hub.
    */
   private async meshLan(): Promise<{ network: string; subnet: string } | undefined> {
-    const subnet = () => run('docker', ['network', 'inspect', '--format', '{{range .IPAM.Config}}{{.Subnet}} {{end}}', MESH_LAN_NETWORK]).then((out) => out.split(/\s+/).find((x) => /^\d+\.\d+\.\d+\.\d+\/\d+$/.test(x)));
+    const subnet = () => this.bridgeSubnet(MESH_LAN_NETWORK);
     try {
       // gw_priority (which keeps the default route off it) needs Docker 28, API 1.48.
       const api = (await run('docker', ['version', '--format', '{{.Server.APIVersion}}'])).trim().split('.').map(Number);
       if (!(api[0]! > 1 || (api[0] === 1 && api[1]! >= 48))) return undefined;
       let found = await subnet().catch(() => undefined);
       if (!found) {
-        await run('docker', ['network', 'create', '--label', 'tubd.mesh-lan=1', MESH_LAN_NETWORK]).catch(() => undefined); // another instance may have just made it
+        await run('docker', ['network', 'create', ...(process.env.TUBD_MESH_IPV6 === '1' ? ['--ipv6'] : []), '--label', 'tubd.mesh-lan=1', MESH_LAN_NETWORK]).catch(() => undefined); // another instance may have just made it
         found = await subnet();
       }
       return found ? { network: MESH_LAN_NETWORK, subnet: found } : undefined;
@@ -978,8 +1076,14 @@ export class TubStore {
   }
 
   /** Where a tub's mesh sidecar keeps its Tailscale state: under the state folder, which has the same path on the host. */
-  private meshDir(name: string): string {
-    return path.join(this.stateDir, 'mesh', name);
+  private meshDir(name: string, mesh?: { scope?: string }): string {
+    const scope = mesh?.scope;
+    if (scope && !/^[a-f0-9]{24}$/.test(scope)) throw new TubError(409, 'Check the local Mesh state.');
+    return path.join(this.stateDir, scope ? 'mesh-' + scope : 'mesh', name);
+  }
+
+  private meshRefreshFile(name: string, mesh?: { scope?: string }): string {
+    return path.join(this.meshDir(name, mesh), 'refresh-pending');
   }
 
   /** What a tub reports to the mesh: <tub>-<instance>, one DNS label. */
@@ -988,12 +1092,12 @@ export class TubStore {
     return `${name}-${inst}`.toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 63).replace(/-+$/, '');
   }
 
-  /** Shebang services, ready for the mesh: agreed to, connected and in the beta. */
-  private meshServices() {
+  /** Hosted MESH requires consent and a connected account. Legacy Headscale still requires beta access. */
+  private meshServices(hosted = this.useHostedHub) {
     const svc = this.cfg.shebang;
     if (!svc) throw new TubError(501, 'this tubd was started without shebang services');
     if (!this.cfg.consent?.agreed || !svc.connected) throw new TubError(409, 'tubs mesh is a Shebang service: agree to Shebang services and connect your shebang account first');
-    if (!svc.beta) throw new TubError(403, BETA_NEEDED);
+    if (!hosted && !svc.beta) throw new TubError(403, BETA_NEEDED);
     return svc;
   }
 
@@ -1002,6 +1106,33 @@ export class TubStore {
    * it joined with a code, or shebang's (the hub with TUBD_MESH=hub, else the
    * tubs mesh). Shebang's need the services agreed to and connected; a 409 says so.
    */
+  // Only the automatically selected path may change. Never overwrite
+  // the owner's explicit head or turn on a disabled Mesh.
+  get usesFleetMesh() {
+    const choice = this.cfg.instance?.meshHead;
+    return (!choice || choice.kind === 'shebang') && !!this.cfg.instance?.role;
+  }
+  waitForFleet() { this.discoveryPending = true; }
+  async fleetLinkUsable(server: string): Promise<boolean> {
+    if (!this.meshOn || !this.usesFleetMesh || this.fleetMesh?.server !== server || this.meshSyncing) return true;
+    let stale = false;
+    for (const [name, rec] of Object.entries((await this.state.read()).tubs)) {
+      if (!rec.mesh?.fleet || rec.mesh.loginServer !== server || rec.meshOff || this.activity.has(name)) continue;
+      const status = await readFile(path.join(this.meshDir(name, rec.mesh), 'status.json'), 'utf8')
+        .then(raw => handshake(JSON.parse(raw))).catch(() => 'unknown');
+      if (status === 'live') return true;
+      if (status === 'stale') stale = true;
+    }
+    return !stale;
+  }
+  async followMesh(target?: FleetMesh) {
+    const changed = this.fleetMesh?.id !== target?.id || this.fleetMesh?.server !== target?.server;
+    const pending = this.discoveryPending;
+    this.discoveryPending = false;
+    if (changed) this.fleetMesh = target;
+    else if (target && this.fleetMesh) this.fleetMesh.name = target.name;
+    if (this.meshOn && this.usesFleetMesh && (changed || pending)) await this.syncMesh();
+  }
   private meshTarget(): MeshTarget {
     const c = this.cfg.instance?.meshHead;
     if (c?.kind === 'own') {
@@ -1010,28 +1141,57 @@ export class TubStore {
       return { kind: 'own', api: head.api, server: OWN_HEAD_SERVER };
     }
     if (c?.kind === 'join') return { kind: 'join', api: this.joinedApi(c.server, c.code), server: c.server.replace(/\/$/, '') };
+    if (this.usesFleetMesh && this.fleetMesh) {
+      const route = this.fleetMesh;
+      const api = this.joinedApi(route.server, '');
+      // The enrollment origin may be a user's appliance. Never fetch
+      // executable code from a head selected in the background.
+      api.join = async name => {
+        if (!this.cfg.meshHead) throw new TubError(501, 'Tubs needs Docker for the Mesh client.');
+        const client = await this.cfg.meshHead.bundledClient();
+        const code = await route.code(name);
+        return { server: route.server, code, client };
+      };
+      return { kind: 'fleet', api, server: route.server };
+    }
+    if (this.withdrawing && this.usesFleetMesh) throw new TubError(409, 'Disconnecting the previous fleet.');
+    if (this.discoveryPending && this.usesFleetMesh) throw new TubError(503, 'Checking your Tub leaders.');
+    if (this.usesFleetMesh && this.managedFleet)
+      throw new TubError(503, this.managedFleet === 'direct' ? 'Waiting for a direct leader with Mesh.' : 'Waiting for your leaders or Shebang Mesh.');
     const svc = this.meshServices();
-    return this.cfg.meshHub ? { kind: 'shebang', api: svc.hub, server: svc.address } : { kind: 'tubs', api: svc.mesh };
+    return this.useHostedHub ? { kind: 'shebang', api: svc.hub, server: svc.address } : { kind: 'tubs', api: svc.mesh };
   }
 
   /** The mesh calls for this instance's tubs on a head joined with a code (their sidecars hold their tokens). */
   private joinedApi(server: string, code: string): HubMeshApi {
     return joinedHead(server, code, async () => {
       const state = await this.state.read();
-      return Object.entries(state.tubs).filter(([, r]) => r.mesh?.hub).map(([n, r]) => ({ dir: this.meshDir(n), hostname: r.mesh!.hostname }));
+      return Object.entries(state.tubs).filter(([, r]) => r.mesh?.hub).map(([n, r]) => ({ dir: this.meshDir(n, r.mesh), hostname: r.mesh!.hostname }));
     });
   }
 
   /** The mesh calls for wherever a tub's machine is now (it may be a head the owner since left), if tubd can reach it. */
-  private meshApiFor(mesh: { hub?: unknown; loginServer: string }): HubMeshApi | import('./shebang-services.ts').MeshApi | undefined {
+  private meshApiFor(mesh: { hub?: unknown; loginServer: string; fleet?: boolean }, sidecar?: { dir: string; hostname: string }): HubMeshApi | import('./shebang-services.ts').MeshApi | undefined {
     const svc = this.cfg.shebang;
     const shebang = !!(svc && this.cfg.consent?.agreed && svc.connected);
     if (!mesh.hub) return shebang ? svc!.mesh : undefined;
     if (mesh.loginServer === OWN_HEAD_SERVER) return this.cfg.meshHead?.on ? this.cfg.meshHead.api : undefined;
     const server = mesh.loginServer.replace(/\/$/, '');
-    if (svc && server === svc.address.replace(/\/$/, '')) return shebang ? svc.hub : undefined;
+    if (!mesh.fleet && svc && server === svc.address.replace(/\/$/, '')) return shebang ? svc.hub : undefined;
     // Any other head: what its sidecar keeps is enough to take it off (no code needed).
-    return this.joinedApi(server, '');
+    return sidecar ? joinedHead(server, '', async () => [sidecar]) : this.joinedApi(server, '');
+  }
+
+  // Existing Headscale enrollments stay put until the owner explicitly selects the hosted hub.
+  private get useHostedHub() {
+    const choice = this.cfg.instance?.meshHead;
+    return !!this.cfg.meshHub || (choice?.kind === 'shebang' && choice.via === 'hub');
+  }
+
+  managedMesh(method: string, path: string, body?: unknown) {
+    if (!this.meshOn || this.meshTarget().kind !== 'shebang')
+      throw new TubError(409, 'Select Shebang MESH in Mesh settings first');
+    return this.meshServices().manageHub(method, path, body);
   }
 
   /** The mesh this instance puts tubs on. */
@@ -1091,45 +1251,80 @@ export class TubStore {
         if (!main) throw new TubError(400, 'this tub has no public service (public in tub.yaml) to put on the mesh, and is in no project');
         if (await runsShared(dir)) throw new TubError(409, `${name} is a files-only site, served by the shared sites process: it doesn't go on the mesh`);
         if ((await serviceNetworks(dir, main)) === 'mode') throw new TubError(409, `${main} sets its own network_mode in compose.yaml, so it can't share a mesh sidecar`);
-        // On the other mesh (the instance moved between them): off that one first, under the same name.
-        if (rec.mesh) {
-          const old = rec.mesh;
-          delete rec.mesh;
-          await this.state.write(state);
-          await this.leaveMesh(name, old);
+        if (target.kind === 'join') {
+          const choice = this.cfg.instance?.meshHead;
+          if (choice?.kind === 'join') await checkJoinCode(choice.server, choice.code);
         }
+        const old = rec.mesh;
+        const automatic = !!opts.auto && (target.kind === 'fleet' || !!old?.fleet);
+        if (automatic) {
+          const services = await this.compose(name, dir, rec).ps();
+          if (!services.some(s => s.state === 'running') || services.some(s => s.state === 'paused'))
+            return this.info(name, state);
+        }
+        const route = target.kind === 'fleet' ? this.fleetMesh : undefined;
         const hostname = this.meshHostname(name);
         let env: Record<string, string>;
+        let enrollment: { code: string; server: string } | undefined;
         if (target.kind !== 'tubs') {
-          // A machine left from an earlier try would take the name: the tub's own machine keeps it.
-          // (On a head joined with a code tubd sees only machines whose sidecars are still here.)
-          if (target.kind !== 'join') for (const n of (await target.api.list()).nodes.filter((x) => x.hostname === hostname)) await target.api.remove(n.id);
-          const j = await target.api.join(hostname, HUB_NETWORK);
+          const j = await target.api.join(hostname, HUB_NETWORK, target.kind === 'shebang' ? this.dashboardAddress().name || undefined : undefined);
           rec.mesh = { hostname, loginServer: j.server, hub: { client: j.client, ...(j.head ? { head: j.head } : {}) } };
-          env = { TUBD_MESH_CODE: j.code };
+          enrollment = j;
+          env = {};
         } else {
           const key = await target.api.key();
           rec.mesh = { hostname, loginServer: key.loginServer };
           env = { TUBD_MESH_AUTHKEY: key.authKey };
         }
+        if (old || route) rec.mesh.scope = scopeFor(rec.mesh.loginServer);
+        if (route) rec.mesh.fleet = true;
+        const next = this.meshDir(name, rec.mesh);
+        if (old && next === this.meshDir(name, old)) throw new TubError(409, 'Check the current Mesh selection first.');
+        let rollback: (() => Promise<void>) | undefined;
+        let preparing = false;
+        let started = false;
         try {
-          await mkdir(this.meshDir(name), { recursive: true });
-          await this.writeOverride(name, dir, meta, rec);
+          await mkdir(next, { recursive: true });
+          if (enrollment) rollback = await enrollSidecar(enrollment, hostname, next);
+          if (route && route !== this.fleetMesh) throw new TubError(409, 'The active leader changed.');
+          preparing = true;
+          await this.writeOverride(name, dir, meta, rec, undefined, automatic && !!enrollment);
+          if (route && route !== this.fleetMesh) throw new TubError(409, 'The active leader changed.');
+          const since = Date.now();
+          started = true;
           await this.compose(name, dir, rec, env).up();
+          if (automatic && enrollment) {
+            try { await waitForHandshake(next, since); }
+            catch (error) {
+              if (route && route === this.fleetMesh) route.failed();
+              throw error;
+            }
+          }
+          if (route && route !== this.fleetMesh) throw new TubError(409, 'The active leader changed.');
+          // Commit the new state only after the replacement is operational.
+          await this.state.write(state);
         } catch (err) {
-          delete rec.mesh;
-          await this.writeOverride(name, dir, meta, rec).catch(() => undefined);
-          await this.compose(name, dir, rec).up().catch(() => undefined);
+          if (route && route === this.fleetMesh && !started) route.failed();
+          if (rollback) await rollback().catch(() => undefined);
+          if (old) rec.mesh = old;
+          else delete rec.mesh;
+          if (preparing) await this.writeOverride(name, dir, meta, rec).catch(() => undefined);
+          if (started) await this.compose(name, dir, rec).up({ repair: true }).catch(() => undefined);
+          if (enrollment && this.cfg.subnets) await removeGatewayLink(path.dirname(next), name).catch(() => undefined);
+          if (old) await rm(next, { recursive: true, force: true }).catch(() => undefined);
           throw err;
         }
+        if (old) await this.leaveMesh(name, old, true).catch(() => console.error('Mesh: could not retire an old enrollment for ' + name));
       } else {
         const old = rec.mesh!;
+        const services = old.fleet && opts.auto ? await this.compose(name, dir, rec).ps() : undefined;
         delete rec.mesh;
         await this.writeOverride(name, dir, meta, rec);
-        await this.compose(name, dir, rec).up();
-        await this.leaveMesh(name, old);
+        if (!services || (services.some(s => s.state === 'running') && !services.some(s => s.state === 'paused')))
+          await this.compose(name, dir, rec).up();
+        await this.leaveMesh(name, old, !!old.fleet);
+        await this.state.write(state);
       }
-      await this.state.write(state);
       this.projects.kick();
       return this.info(name, state);
     });
@@ -1146,7 +1341,7 @@ export class TubStore {
         return {
           tub,
           ...(meta?.project ? { project: meta.project } : {}),
-          ...(rec.mesh?.hub ? { head: { server: rec.mesh.loginServer.replace(/\/$/, ''), dir: this.meshDir(tub) } } : {}),
+          ...(rec.mesh?.hub ? { head: { server: rec.mesh.loginServer.replace(/\/$/, ''), dir: this.meshDir(tub, rec.mesh) } } : {}),
           services,
         };
       }),
@@ -1178,14 +1373,25 @@ export class TubStore {
     return (await r.json()) as HeadProject;
   }
 
+  private meshDashboardUrl(): string {
+    const dash = this.dashboardAddress();
+    return dash.host && dash.state === 'reserved' ? 'https://' + dash.host : '';
+  }
+
   /** Which head the tubs join, and this instance's own head (whether it runs one or not). */
-  async meshHeadView(): Promise<{ choice: { kind: 'shebang'; via: 'hub' | 'tubs mesh' } | { kind: 'join'; server: string } | Extract<MeshHeadChoice, { kind: 'own' }>; own: HeadStatus & { available: boolean }; defaults: { port: number; publicUrl?: string } }> {
+  async meshHeadView(): Promise<{ choice: { kind: 'shebang'; via: 'hub' | 'tubs mesh' } | { kind: 'join'; server: string; headName?: string; automatic?: boolean } | Extract<MeshHeadChoice, { kind: 'own' }>; own: HeadStatus & { available: boolean }; defaults: { port: number; maxDevices: number; capacity: number; publicUrl?: string; fleet?: string } }> {
     const c = this.cfg.instance?.meshHead;
-    const choice = !c || c.kind === 'shebang' ? { kind: 'shebang' as const, via: this.cfg.meshHub ? ('hub' as const) : ('tubs mesh' as const) } : c.kind === 'join' ? { kind: 'join' as const, server: c.server } : c;
+    const route = this.fleetMesh;
+    // Keep the existing read-only network map for automatic followers.
+    // Never surface an enrollment code or pretend the node administers it.
+    const choice = route && this.usesFleetMesh
+      ? { kind: 'join' as const, server: route.server, headName: route.name, automatic: true }
+      : !c || c.kind === 'shebang' ? { kind: 'shebang' as const, via: this.useHostedHub ? ('hub' as const) : ('tubs mesh' as const) } : c.kind === 'join' ? { kind: 'join' as const, server: c.server, headName: c.headName } :
+      c.followDashboard ? { ...c, publicUrl: this.meshDashboardUrl() } : c;
     const head = this.cfg.meshHead;
     const own = head ? { ...(await head.status()), available: true } : { on: false, ready: false, machines: 0, available: false, error: 'a mesh head needs tubd to run in Docker' };
     const dash = this.dashboardAddress();
-    return { choice, own, defaults: { port: DEFAULT_HEAD_PORT, ...(dash.host && dash.state === 'reserved' ? { publicUrl: `https://${dash.host}` } : {}) } };
+    return { choice, own, defaults: { ...(route && { fleet: route.name }), port: DEFAULT_HEAD_PORT, maxDevices: DEFAULT_HEAD_DEVICES, capacity: MAX_HEAD_DEVICES, ...(dash.host && dash.state === 'reserved' ? { publicUrl: `https://${dash.host}` } : {}) } };
   }
 
   /**
@@ -1194,31 +1400,47 @@ export class TubStore {
    * the mesh on, the tubs move over in the background (meshStatus); leaving
    * the instance's own head stops it once they have.
    */
-  async setMeshHead(i: { kind: string; host?: string; port?: number; publicUrl?: string; server?: string; code?: string }): Promise<{ choice: unknown; sync: MeshSync }> {
+  async setMeshHead(i: { kind: string; hosted?: boolean; enable?: boolean; maxDevices?: number; host?: string; port?: number; publicUrl?: string; server?: string; code?: string }): Promise<{ choice: unknown; sync: MeshSync }> {
     const inst = this.cfg.instance;
     if (!inst) throw new TubError(501, 'this tubd has no instance settings');
     let next: MeshHeadChoice;
-    if (i.kind === 'shebang') next = { kind: 'shebang' };
+    if (i.maxDevices !== undefined && i.kind !== 'own') throw new TubError(400, 'Only the local head can set its device limit');
+    if (i.kind === 'fleet') {
+      if (!this.fleetMesh || !inst.role) throw new TubError(409, 'Wait for a fleet Mesh service.');
+      next = { kind: 'shebang', via: 'hub' };
+    }
+    else if (i.kind === 'shebang') {
+      // Verify account access before disconnecting the current head.
+      if (i.hosted) await this.meshServices(true).hub.list();
+      else if (i.enable) this.meshServices();
+      next = { kind: 'shebang', ...(i.hosted && { via: 'hub' as const }) };
+    }
     else if (i.kind === 'own') {
       const head = this.cfg.meshHead;
       if (!head) throw new TubError(501, 'a mesh head needs tubd to run in Docker');
-      const host = (i.host ?? '').trim().toLowerCase();
-      if (!/^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/.test(host) && !/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) throw new TubError(400, 'host is the address or name machines reach this host at, such as mesh.example.com or 203.0.113.7');
+      const rawHost = (i.host ?? '').trim().toLowerCase();
+      const host = rawHost.startsWith('[') && rawHost.endsWith(']') && isIPv6(rawHost.slice(1, -1)) ? rawHost.slice(1, -1) : rawHost;
+      if (!/^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/.test(host) && (!isIPv6(host) || host.includes('%'))) throw new TubError(400, 'host is the address or name machines reach this host at, such as mesh.example.com or 203.0.113.7');
       const port = i.port ?? DEFAULT_HEAD_PORT;
       if (!Number.isInteger(port) || port < 1 || port > 65535) throw new TubError(400, 'port is a UDP port from 1 to 65535');
       const publicUrl = httpUrl(i.publicUrl, 'publicUrl is where machines reach this instance, such as https://tub.example.com');
-      await head.start({ endpoint: `${host}:${port}`, port, publicUrl });
-      next = { kind: 'own', host, port, publicUrl };
+      const followDashboard = publicUrl === this.meshDashboardUrl();
+      const maxDevices = i.maxDevices ?? (inst.meshHead?.kind === 'own' ? inst.meshHead.maxDevices : undefined) ?? DEFAULT_HEAD_DEVICES;
+      if (!Number.isInteger(maxDevices) || maxDevices < 1 || maxDevices > MAX_HEAD_DEVICES) throw new TubError(400, 'Maximum devices must be between 1 and ' + MAX_HEAD_DEVICES);
+      await head.start({ endpoint: meshEndpoint(host, port), port, publicUrl, maxDevices }, followDashboard ? () => this.meshDashboardUrl() : undefined);
+      next = { kind: 'own', host, port, publicUrl, followDashboard, maxDevices };
     } else if (i.kind === 'join') {
       const server = httpUrl(i.server, 'server is the mesh head\'s address, such as https://tub.example.com');
       const code = (i.code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
       if (code.length !== 12) throw new TubError(400, 'code is the join code from that head: XXXX-XXXX-XXXX, with several uses');
       next = { kind: 'join', server, code: `${code.slice(0, 4)}-${code.slice(4, 8)}-${code.slice(8)}` };
       // Reachable, and hands out the client tubs need: checked now rather than at the first join.
-      await joinedHead(server, next.code, async () => []).join('', HUB_NETWORK);
+      await checkJoinCode(server, next.code);
+      const joined = await joinedHead(server, next.code, async () => []).join('', HUB_NETWORK);
+      if (joined.headName) next.headName = joined.headName;
     } else throw new TubError(400, 'kind is shebang, own or join');
     const was = inst.meshHead;
-    await inst.setMeshHead(next);
+    await inst.setMeshHead(next, i.enable ? true : undefined);
     this.meshSync = { running: true, done: 0, total: 0, errors: {} };
     void this.syncMesh()
       .then(async () => {
@@ -1240,11 +1462,23 @@ export class TubStore {
 
   /** The instance switch permits opted-in tubs to join. Off disconnects them without losing their choices. */
   async setInstanceMesh(on: boolean): Promise<{ on: boolean; sync: MeshSync }> {
-    if (on) this.meshTarget(); // a head that is on, or shebang's agreed to and connected; else a 409 that says so
-    await this.cfg.instance?.set({ mesh: on });
-    // Tubs the owner kept off stay off: their choice outlives the switch.
+    const inst = this.cfg.instance;
+    const c = inst?.meshHead;
+    if (on && c?.kind === 'own' && c.paused) {
+      await this.setMeshHead({ ...c, publicUrl: c.followDashboard ? this.meshDashboardUrl() : c.publicUrl, enable: true });
+      return this.meshStatus();
+    }
+    if (on && !this.meshOn && c?.kind === 'join') await checkJoinCode(c.server, c.code);
+    if (on) this.meshTarget();
+    // Explicit shutdown persists across restarts. Older standalone heads may
+    // be hosting other devices even when no local tubs were enrolled.
+    if (!on && c?.kind === 'own') await inst!.setMeshHead({ ...c, paused: true }, false);
+    else await inst?.set({ mesh: on });
     this.meshSync = { running: true, done: 0, total: 0, errors: {} };
-    void this.syncMesh().catch((e: Error) => console.error(`mesh: ${e.message}`));
+    void this.syncMesh().then(async () => {
+      const current = inst?.meshHead;
+      if (!on && current?.kind === 'own' && current.paused) await this.cfg.meshHead?.stop();
+    }).catch((e: Error) => console.error(`mesh: ${e.message}`));
     return this.meshStatus();
   }
 
@@ -1274,7 +1508,7 @@ export class TubStore {
             this.meshTarget();
           } catch (err) {
             const shebang = !this.cfg.instance?.meshHead || this.cfg.instance.meshHead.kind === 'shebang';
-            const why = shebang && !(this.cfg.consent?.agreed && this.cfg.shebang?.connected) ? 'Shebang services are not connected, so no tub can join: connect your shebang account in Settings' : (err as Error).message;
+            const why = shebang && !this.managedFleet && !(this.cfg.consent?.agreed && this.cfg.shebang?.connected) ? 'Shebang services are not connected, so no tub can join: connect your shebang account in Settings' : (err as Error).message;
             this.meshSync = { running: false, done: 0, total: todo.length, errors, error: why };
             continue;
           }
@@ -1303,10 +1537,19 @@ export class TubStore {
    * is brought in line.
    */
   async startMesh(): Promise<void> {
+    void this.departures.sweep();
     const inst = this.cfg.instance;
     // This instance's own head first: its tubs join it.
     const c = inst?.meshHead;
-    if (c?.kind === 'own' && this.cfg.meshHead) await this.cfg.meshHead.start({ endpoint: `${c.host}:${c.port}`, port: c.port, publicUrl: c.publicUrl }).catch((e: Error) => console.error(`mesh head: ${e.message}`));
+    // Finish a shutdown interrupted before the agent container was removed.
+    if (c?.kind === 'own' && c.paused) await this.cfg.meshHead?.stop();
+    if (inst && c?.kind === 'own' && !c.paused && this.cfg.meshHead) {
+      // Upgrade matching legacy defaults, leaving other addresses under owner control.
+      const follow = c.followDashboard ?? (c.publicUrl === this.meshDashboardUrl());
+      if (follow && !c.followDashboard) await inst.setMeshHead({ ...c, followDashboard: true });
+      await this.cfg.meshHead.start({ endpoint: meshEndpoint(c.host, c.port), port: c.port, publicUrl: c.publicUrl, maxDevices: c.maxDevices },
+        follow ? () => this.meshDashboardUrl() : undefined).catch((e: Error) => console.error(`mesh head: ${e.message}`));
+    }
     if (inst && inst.meshChosen === false) {
       await this.exclusive(async () => {
         const state = await this.state.read();
@@ -1317,6 +1560,7 @@ export class TubStore {
         await inst.set({ mesh: true });
       });
     }
+    if (!this.managedFleet && !this.fleetMesh && this.usesFleetMesh) await this.withdrawFleet();
     await this.syncMesh();
     await this.refreshHubSidecars();
     this.projects.kick();
@@ -1324,21 +1568,40 @@ export class TubStore {
 
   /**
    * Brings the sidecar of every tub already on the hub up to date with this tubd (a new
-   * image, tubd-mesh), recreating it only where its override changed and the tub runs.
+   * image or networks). Leave paused and stopped tubs alone. Resume interrupted updates.
    */
   private async refreshHubSidecars(): Promise<void> {
     const state = await this.state.read();
-    for (const [name, rec] of Object.entries(state.tubs)) {
-      if (!rec.mesh?.hub) continue;
+    for (const [name, previous] of Object.entries(state.tubs)) {
+      if (!previous.mesh?.hub) continue;
       await this.busy(name, 'updating', async () => {
+        // A queued stop, unenrollment or redeploy may have changed this tub.
+        const rec = (await this.state.read()).tubs[name];
+        if (!rec?.mesh?.hub) return;
         const before = await readFile(this.overrideFile(name), 'utf8').catch(() => '');
         const dir = this.tubDir(name);
         const meta = await readMeta(dir).catch(() => undefined);
         if (!meta) return;
-        await this.writeOverride(name, dir, meta, rec);
-        if ((await readFile(this.overrideFile(name), 'utf8').catch(() => '')) === before) return;
         const compose = this.compose(name, dir, rec);
-        if ((await compose.ps().catch(() => [])).some((s) => s.state === 'running')) await compose.up();
+        const services = await compose.ps().catch(() => undefined);
+        if (services?.some(s => s.state === 'paused')) return;
+        const image = await this.writeOverride(name, dir, meta, rec);
+        // Compose can stop the last service before an interruption. Only an
+        // unfinished refresh of a running tub authorizes resuming it here.
+        const pending = this.meshRefreshFile(name, rec.mesh);
+        const resuming = existsSync(pending);
+        const current = services ?? await compose.ps();
+        if (current.some(s => s.state === 'paused') || (!resuming && !current.some(s => s.state === 'running'))) return;
+        // The override can already contain the new image if the controller
+        // stopped between writing it and replacing the running sidecar.
+        if (!resuming && (await readFile(this.overrideFile(name), 'utf8')) === before) {
+          if (!image) return;
+          const id = await compose.containerId(MESH_SERVICE);
+          if (id && (await run('docker', ['inspect', '--format', '{{.Config.Image}}', id])).trim() === image) return;
+        }
+        await writeFile(pending, '', { mode: 0o600 });
+        await compose.up({ repair: true });
+        await rm(pending, { force: true });
       }).catch((e: Error) => console.error(`${name}: mesh sidecar not refreshed: ${e.message}`));
     }
   }
@@ -1359,12 +1622,11 @@ export class TubStore {
     const svc = this.cfg.shebang;
     if (!svc) throw new TubError(501, 'this tubd was started without shebang services');
     if (!this.cfg.consent?.agreed || !svc.connected) throw new TubError(409, 'agree to Shebang services and connect your shebang account first');
-    if (!svc.beta) throw new TubError(403, BETA_NEEDED);
     const state = await this.state.read();
-    const relay = Object.values(state.tubs).flatMap((r) => hostnamesOf(r)).filter((h) => h.endsWith(`.${RELAY_DOMAIN}`)).length;
+    const relay = this.cfg.edge?.pathRelay ? 1 : Object.values(state.tubs).flatMap((r) => hostnamesOf(r)).filter((h) => h.endsWith(`.${RELAY_DOMAIN}`)).length;
     const dash = this.dashboardAddress();
     const dashOnRelay = [dash.host, dash.also].filter((h) => h?.endsWith(`.${RELAY_DOMAIN}`)).length;
-    return svc.usage(relay + dashOnRelay, { meshHub: this.cfg.meshHub });
+    return svc.usage(relay + dashOnRelay, { meshHub: this.useHostedHub });
   }
 
   /**
@@ -1719,7 +1981,10 @@ export class TubStore {
       const mine = parse(await run('docker', ['ps', '-a', '--filter', `id=${self}`, '--format', '{{json .}}']).catch(() => ''));
       rows.unshift(...mine.filter((m) => !rows.some((r) => r.ID === m.ID)));
     }
-    return rows.map((r) => coreView(r, self));
+    // The head agent has its own instance label, including on older installations.
+    const agents = id ? parse(await run('docker', ['ps', '-a', '--filter', `label=tubd.mesh-head=${id}`, '--format', '{{json .}}']).catch(() => '')) : [];
+    const result = rows.filter(r => !agents.some(a => a.ID === r.ID)).map(r => coreView(r, self));
+    return result.concat(agents.map(r => coreView(r, self, true)));
   }
 
   /** The last lines a core container printed. */
@@ -1740,21 +2005,35 @@ export class TubStore {
     return (await this.core()).find((c) => c.id === id) ?? found;
   }
 
-  /** Removes a tub's machine from its mesh (matched by the hostname it reported) and forgets its state. */
-  private async leaveMesh(name: string, was: { hostname: string; loginServer: string; hub?: unknown }): Promise<void> {
-    const mesh = this.meshApiFor(was);
-    if (mesh) {
-      const nodes = (await mesh.list()).nodes.filter((n) => n.hostname === was.hostname);
+  // Hostnames can collide across instances. Only the enrolled ID proves ownership on a hub.
+  private async sidecarId(name: string, server: string, mesh?: { scope?: string }): Promise<string | undefined> {
+    const raw = await readFile(path.join(this.meshDir(name, mesh), 'state.json'), 'utf8').catch((e: NodeJS.ErrnoException) => {
+      if (e.code !== 'ENOENT') throw e;
+      return '';
+    });
+    if (!raw) return;
+    const state = JSON.parse(raw);
+    if (state.server?.replace(/\/$/, '') === server.replace(/\/$/, '')) return state.config?.node?.id;
+  }
+
+  private async leaveMesh(name: string, was: { scope?: string; hostname: string; loginServer: string; hub?: unknown }, moved = false): Promise<void> {
+    const dir = this.meshDir(name, was);
+    const mesh = this.meshApiFor(was, { dir, hostname: was.hostname });
+    if (moved && was.hub && was.loginServer !== OWN_HEAD_SERVER) await this.departures.queue(dir, was.loginServer);
+    else if (mesh) {
+      const id = was.hub && await this.sidecarId(name, was.loginServer, was);
+      const nodes = (await mesh.list()).nodes.filter((n) => was.hub ? n.id === id : n.hostname === was.hostname);
       for (const n of nodes) await mesh.remove(n.id);
     }
+    if (was.hub && this.cfg.subnets) await removeGatewayLink(path.dirname(dir), name);
     // The sidecar wrote it as root: remove it from a throwaway container if tubd can't.
-    await rm(this.meshDir(name), { recursive: true, force: true }).catch(() =>
-      run('docker', ['run', '--rm', '-v', `${path.dirname(this.meshDir(name))}:/m`, 'alpine:3', 'rm', '-rf', `/m/${name}`]).catch(() => undefined),
+    await rm(dir, { recursive: true, force: true }).catch(() =>
+      run('docker', ['run', '--rm', '-v', `${path.dirname(dir)}:/m`, 'alpine:3', 'rm', '-rf', `/m/${name}`]).catch(() => undefined),
     );
   }
 
   /** The tub's machine on the mesh, as the mesh sees it: its name there, addresses and whether it is online. */
-  async meshInfo(name: string): Promise<{ on: boolean; hostname?: string; address?: string; addresses?: string[]; online?: boolean; lastSeen?: string; error?: string }> {
+  async meshInfo(name: string): Promise<{ on: boolean; nodeId?: string; network?: string; hostname?: string; address?: string; addresses?: string[]; online?: boolean; controlStale?: boolean; lastSeen?: string; error?: string }> {
     const rec = (await this.known(name)).tubs[name];
     if (!rec.mesh) return { on: false };
     const domain = rec.mesh.hub ? 'mesh.internal' : 'tubs.internal';
@@ -1763,20 +2042,34 @@ export class TubStore {
       const api = this.meshApiFor(rec.mesh);
       if (!api) return { ...out, error: 'tubd can\'t reach the mesh this tub is on' };
       const list = await api.list();
-      const node = list.nodes.find((n) => n.hostname === rec.mesh!.hostname);
+      const id = rec.mesh.hub && await this.sidecarId(name, rec.mesh.loginServer, rec.mesh);
+      const node = list.nodes.find((n) => rec.mesh!.hub ? n.id === id : n.hostname === rec.mesh!.hostname);
+      if (!node && rec.mesh.hub && !id) return { ...out, online: false, error: 'This tub was removed from the mesh. Turn its mesh off and back on to enroll it again.' };
       if (!node) return { ...out, online: false, error: 'not on the mesh yet: its sidecar has not joined' };
-      return { ...out, address: node.dnsName ?? `${node.name}.${list.domain ?? domain}`, addresses: node.addresses, online: node.online, ...(node.lastSeen ? { lastSeen: node.lastSeen } : {}) };
+      return { ...out, nodeId: node.id, network: node.network, address: node.dnsName ?? `${node.name}.${list.domain ?? domain}`, addresses: node.addresses, online: node.online,
+        ...(node.controlStale && { controlStale: true, error: 'The mesh client cannot refresh DNS or rules. Check its connection to the head.' }),
+        ...(node.lastSeen ? { lastSeen: node.lastSeen } : {}) };
     } catch (err) {
       return { ...out, error: (err as Error).message };
     }
   }
 
-  /** Every machine on the owner's mesh, with the tub each of this instance's is. */
-  async meshList(): Promise<{ loginServer: string; limit: number; relay?: { capKbps: number }; nodes: (import('./shebang-services.ts').MeshNode & { tub?: string })[] }> {
-    const list = await this.meshApi().list();
+  /** Match hub enrollments by ID and legacy Headscale machines by hostname. */
+  async meshTubs() {
     const state = await this.state.read();
-    const mine = new Map(Object.entries(state.tubs).filter(([, r]) => this.onWantedMesh(r)).map(([n, r]) => [r.mesh!.hostname, n]));
-    return { ...list, nodes: list.nodes.map((n) => (mine.has(n.hostname) ? { ...n, tub: mine.get(n.hostname) } : n)) };
+    const local = Object.entries(state.tubs).filter(([, rec]) => this.onWantedMesh(rec));
+    return new Map(await Promise.all(local.map(async ([tub, rec]) => {
+      const meta = await readMeta(this.tubDir(tub)).catch(() => undefined);
+      const key = rec.mesh!.hub ? 'node:' + (await this.sidecarId(tub, rec.mesh!.loginServer, rec.mesh) ?? '') : rec.mesh!.hostname;
+      return [key, { tub, look: await this.look(tub, meta) }] as const;
+    })));
+  }
+
+  /** Every machine on the owner's mesh, with the tub each of this instance's is. */
+  async meshList(): Promise<Omit<MeshList, 'nodes'> & { nodes: (MeshNode & { tub?: string; look?: Pick<TubInfo, 'icon' | 'iconUrl' | 'color'> })[] }> {
+    const list = await this.meshApi().list();
+    const mine = await this.meshTubs();
+    return { ...list, nodes: list.nodes.map((n) => ({ ...n, ...(mine.get('node:' + n.id) ?? mine.get(n.hostname)) })) };
   }
 
   /** Removes a machine from the mesh; one of this instance's tubs is taken off it properly instead. */
@@ -1994,6 +2287,23 @@ export class TubStore {
     return state;
   }
 
+  // Only the main, already published web app is eligible. Bind a grant to
+  // this particular tub and address. Never accept a destination or port
+  // from a peer, route an admin page or step around a gate or pause.
+  async fleetApps(only?: string) {
+    const state = await this.state.read();
+    const apps = [];
+    for (const [name, rec] of Object.entries(state.tubs)) {
+      if (only && name !== only || !rec.domain || rec.maintenance || rec.gate || rec.paused?.includes(rec.domain) ||
+          rec.domain.includes('/') || !this.cfg.edge?.domainOf(rec.domain) || this.sites.service(name)) continue;
+      const meta = await readMeta(this.tubDir(name)).catch(() => undefined);
+      if (!meta?.public) continue;
+      if (!addressesOf(rec, meta.public.service).some(a => a.host === rec.domain && a.service === meta.public!.service)) continue;
+      apps.push({ name, domain: rec.domain, createdAt: rec.createdAt, port: meta.public.port });
+    }
+    return apps;
+  }
+
   /** Every tub with the hostnames it is public on (paused ones left out), from the state alone: cheap enough per request. */
   async publicHostnames(): Promise<{ name: string; hostnames: string[] }[]> {
     const state = await this.state.read();
@@ -2032,6 +2342,8 @@ export class TubStore {
       url: this.url(rec.port),
       domain: rec.domain,
       publicUrl: rec.domain ? `https://${rec.domain}` : undefined,
+      ...(!rec.maintenance && !rec.gate && rec.domain && !rec.paused?.includes(rec.domain) && this.fleetAddress
+        ? { leaderUrl: this.fleetAddress(name, rec.createdAt, rec.domain) } : {}),
       ...(publics.length ? { publics } : {}),
       ...(rec.paused?.length ? { paused: rec.paused } : {}),
       ...(rec.gate ? { gate: { user: rec.gate.user, since: rec.gate.since } } : {}),
@@ -2041,13 +2353,15 @@ export class TubStore {
       ...(rec.external?.length ? { external: rec.external.map((e) => ({ url: e.url, ...(e.via ? { via: e.via } : {}), service: e.service ?? main ?? services[0]?.service ?? name })) } : {}),
       ...(await this.look(name, meta)),
       shebangApp: rec.shebang?.id,
-      ...(rec.mesh ? { mesh: rec.mesh.hostname } : {}),
+      ...(rec.mesh ? { mesh: rec.mesh.hostname, meshService: meta ? await meshService(this.tubDir(name), meta) : undefined } : {}),
       meshWanted: meshRequested(rec),
       ...(rec.meshOff ? { meshOff: true } : {}),
       ...(rec.limits ? { limits: rec.limits } : {}),
       ...(rec.disk ? { disk: rec.disk.kind } : {}),
       ...this.organizer.of(name),
       ...(meta?.project ? { project: meta.project } : {}),
+      ...(meta?.network ? { network: meta.network } : {}),
+      ...(rec.subnets ? { subnets: rec.subnets } : {}),
       authProvider: rec.auth?.provider,
       authClaimable: rec.auth?.claimUrl ? true : undefined,
       createdAt: rec.createdAt,
@@ -2070,9 +2384,12 @@ export class TubStore {
    * (new keys in the zip's .env are added). A tub that follows a GitHub
    * repository gets the new code pushed there too.
    */
-  deploy(name: string, zip: string, passphrase?: string, by?: string, build?: BuildChoice, opts: { noCache?: boolean } = {}): Promise<DeployResult> {
+  deploy(name: string, zip: string, passphrase?: string, by?: string, build?: BuildChoice, opts: { noCache?: boolean; createOnly?: boolean } = {}): Promise<DeployResult> {
     return this.busy(name, 'deploying', async () => {
       if (!TUB_NAME.test(name)) throw new TubError(400, `tub names must match ${TUB_NAME}`);
+      // Checked here, where nothing else can add it in between.
+      if (opts.createOnly && ((await this.state.read()).tubs[name] || existsSync(this.tubDir(name))))
+        throw new TubError(412, 'a tub or folder with this name already exists');
       const staging = this.stagingDir(name);
       try {
         // A tub zip, or one plain compose file (then the tub is just that file, and tubd writes its tub.yaml).
@@ -2388,7 +2705,7 @@ export class TubStore {
       newApp = undefined;
 
       await this.volumeDirs(name, live);
-      const compose = this.compose(name, live, { port, ...recPorts, domain, addresses });
+      const compose = this.compose(name, live, draft);
       log.step(existing ? 'Starting the new version' : 'Starting it');
       await compose.up({ recreate: !!existing, onOutput: log.output });
       if (draft.version && buildServices.length) await this.keepImages(name, draft.version, buildServices).catch((e: Error) => log.step(`The images were not kept for going back later: ${e.message}`));
@@ -3316,6 +3633,7 @@ export class TubStore {
     } catch {
       // statfs unsupported: no disk alerts
     }
+    void this.departures.sweep();
     await this.watchNetworks(alerts).catch((e: Error) => console.error(`tub networks: ${e.message}`));
     this.watcher ??= new Watcher({
       alerts,
@@ -3742,14 +4060,20 @@ export class TubStore {
       // Brings deployment.yaml (and the override) up to date first: the tub may have moved while it was stopped.
       const meta = await readMeta(dir).catch(() => undefined);
       if (meta) await this.writeOverride(name, dir, meta, state.tubs[name]!).catch((e: Error) => console.error(`${name}: override not rewritten: ${e.message}`));
-      await this.compose(name, dir, state.tubs[name]).up();
+      const pending = this.meshRefreshFile(name, state.tubs[name]?.mesh);
+      const repair = !!state.tubs[name]?.mesh?.hub && existsSync(pending);
+      await this.compose(name, dir, state.tubs[name]).up({ repair });
+      if (repair) await rm(pending, { force: true });
       await this.reapplyLimits(name, state.tubs[name]!);
+      if (this.meshOn && this.usesFleetMesh) void this.syncMesh().catch(() => {});
     });
   }
 
   stop(name: string): Promise<void> {
     return this.busy(name, 'stopping', async () => {
       const state = await this.known(name);
+      // An explicit stop supersedes an interrupted automatic upgrade.
+      if (state.tubs[name]?.mesh?.hub) await rm(this.meshRefreshFile(name, state.tubs[name]?.mesh), { force: true });
       await this.compose(name, this.tubDir(name), state.tubs[name]).stop();
     });
   }
@@ -3799,6 +4123,9 @@ export class TubStore {
     const state = await this.known(name);
     const compose = this.compose(name, this.tubDir(name), state.tubs[name]);
     const began = Date.now();
+    // A successful one-shot is fine for a migration, never for a service
+    // expected to accept requests. A surviving helper cannot serve its port.
+    let listeners: Map<string, string> | undefined;
     const timeout = Math.max(1000, Math.min(o.timeoutMs ?? 300_000, 30 * 60_000));
     const settle = o.settleMs ?? 5000;
     const restarts = async () => {
@@ -3812,17 +4139,33 @@ export class TubStore {
     for (;;) {
       // A deploy or start still under way: wait for it to finish first.
       const busyWith = this.activity.get(name);
+      // A deploy replaces the folder. Load the new manifest after the swap.
+      if (busyWith) listeners = undefined;
+      else if (!listeners) {
+        const dir = this.tubDir(name);
+        const meta = await readMeta(dir);
+        listeners = new Map(meta.publics.map(p => [p.service, 'its published port']));
+        if (!meta.public && (await this.known(name)).tubs[name]?.mesh) {
+          const main = await meshService(dir, meta);
+          if (main) listeners.set(main, 'the mesh');
+        }
+      }
       const services = (await compose.ps().catch(() => [])).filter((s) => s.service !== MESH_SERVICE);
       const now = await restarts();
       const failed = busyWith ? undefined : services.find((s) =>
-        s.health === 'unhealthy' || s.state === 'restarting' || (s.state === 'exited' && s.exitCode !== 0) || (now.get(s.service) ?? 0) > (first.get(s.service) ?? 0));
+        s.health === 'unhealthy' || s.state === 'restarting' || (s.state === 'exited' && (s.exitCode !== 0 || listeners?.has(s.service))) || (now.get(s.service) ?? 0) > (first.get(s.service) ?? 0));
       const view = services.map((s) => ({ service: s.service, state: s.state, health: s.health, exitCode: s.exitCode }));
       if (failed) {
-        const why = failed.health === 'unhealthy' ? 'fails its health check' : failed.state === 'restarting' || (now.get(failed.service) ?? 0) > (first.get(failed.service) ?? 0) ? 'keeps restarting' : `exited with code ${failed.exitCode}`;
+        const why = failed.health === 'unhealthy' ? 'fails its health check' : failed.state === 'restarting' || (now.get(failed.service) ?? 0) > (first.get(failed.service) ?? 0) ? 'keeps restarting' :
+          failed.exitCode === 0 ? `exited successfully but must stay running to serve ${listeners?.get(failed.service)}` : `exited with code ${failed.exitCode}`;
         const logs = await compose.logs(failed.service, 30).catch(() => '');
         return { state: 'failed', service: failed.service, reason: `${failed.service} ${why}`, services: view, logs, ms: Date.now() - began };
       }
-      const ok = !busyWith && services.length > 0 && services.every((s) => (s.state === 'running' && s.health !== 'starting' && s.health !== 'unhealthy') || (s.state === 'exited' && s.exitCode === 0)) && services.some((s) => s.state === 'running');
+      const missing = [...(listeners?.keys() ?? [])].find(name => !services.some(s => s.service === name));
+      if (!busyWith && missing && services.length && Date.now() - began >= settle) {
+        return { state: 'failed', service: missing, reason: `${missing} is missing and cannot serve ${listeners?.get(missing)}. Check its Compose profile and service name.`, services: view, ms: Date.now() - began };
+      }
+      const ok = !busyWith && !missing && services.length > 0 && services.every((s) => (s.state === 'running' && s.health !== 'starting' && s.health !== 'unhealthy') || (s.state === 'exited' && s.exitCode === 0)) && services.some((s) => s.state === 'running');
       if (ok) {
         okSince ??= Date.now();
         if (Date.now() - okSince >= settle) return { state: 'healthy', services: view, ms: Date.now() - began };
@@ -3835,6 +4178,17 @@ export class TubStore {
       }
       await new Promise((r) => setTimeout(r, o.everyMs ?? 1000));
     }
+  }
+
+  /** Standard overview skips container stats, folder walks and the Docker disk report. */
+  async machineStats() {
+    return { machine: await machineStats(this.tubsDir), history: this.machineHistory() };
+  }
+
+  private machineHistory() {
+    const h = this.metrics?.series(null, '2h');
+    const history: MachineHistory | undefined = h && { at: h.at, cpuPercent: h.cpuPercent, memoryPercent: h.memoryPercent.map((m) => m ?? 0) };
+    return history;
   }
 
   /**
@@ -3859,8 +4213,7 @@ export class TubStore {
         diskBytes: await this.sized(`tub:${n}`, () => folderBytes(this.tubDir(n))),
       });
     }
-    const h = this.metrics?.series(null, '2h');
-    const history: MachineHistory | undefined = h && { at: h.at, cpuPercent: h.cpuPercent, memoryPercent: h.memoryPercent.map((m) => m ?? 0) };
+    const history = this.machineHistory();
     return only ? { machine, tubs } : { machine, ...(history ? { history } : {}), tubs, docker: await this.sized('docker', dockerDisk) };
   }
 
@@ -3971,6 +4324,7 @@ export class TubStore {
       await rm(this.tubDir(name), { recursive: true, force: true });
       await rm(this.overrideFile(name), { force: true });
       delete state.tubs[name];
+      this.lastNetworks = undefined;
       await this.state.write(state);
       if (src?.hook) await this.dropHook(src, state);
       await this.history.remove(name);
@@ -4122,7 +4476,7 @@ export class TubStore {
    */
   async removeAddress(name: string, label: string): Promise<TubInfo> {
     const hosts = hostnamesOf((await this.known(name)).tubs[name]);
-    const hostname = hosts.find((h) => h === label || h.split('.')[0] === label);
+    const hostname = hosts.find((h) => h === label || (h.includes('/') ? h.split('/')[1] : h.split('.')[0]) === label);
     if (!hostname) throw new TubError(404, `${name} has no address ${label}`);
     if (hosts.length === 1) return this.clearDomain(name);
     return this.busy(name, 'unpublishing', async () => {
@@ -4162,7 +4516,7 @@ export class TubStore {
     return this.busy(name, paused ? 'pausing' : 'resuming', async () => {
       const state = await this.known(name);
       const rec = state.tubs[name];
-      const hostname = hostnamesOf(rec).find((h) => h === label || h.split('.')[0] === label);
+      const hostname = hostnamesOf(rec).find((h) => h === label || (h.includes('/') ? h.split('/')[1] : h.split('.')[0]) === label);
       if (!hostname) throw new TubError(404, `${name} has no address ${label}`);
       const was = rec.paused?.includes(hostname) ?? false;
       if (was === paused) return this.info(name, state);
@@ -4636,14 +4990,19 @@ export class TubStore {
     const docker = (args: string[]) => run('docker', args);
     const ids = (await docker(['ps', '-q', '--filter', `label=com.docker.compose.project=${PROJECT_PREFIX}${name}`]).catch(() => '')).trim().split('\n').filter(Boolean);
     // Each container's networks, following a service in the mesh sidecar's namespace to the sidecar.
-    const nets: { service: string; networks: Record<string, { IPAddress?: string }> }[] = [];
+    const nets: { service: string; networks: Record<string, { IPAddress?: string; GlobalIPv6Address?: string }> }[] = [];
     for (const id of ids) {
       const [service = '', mode = ''] = (await docker(['inspect', '-f', '{{index .Config.Labels "com.docker.compose.service"}} {{.HostConfig.NetworkMode}}', id]).catch(() => '')).trim().split(' ');
       const from = mode.startsWith('container:') ? mode.slice('container:'.length) : id;
-      const networks = JSON.parse((await docker(['inspect', '-f', '{{json .NetworkSettings.Networks}}', from]).catch(() => '{}')).trim() || '{}') as Record<string, { IPAddress?: string }>;
+      const networks = JSON.parse((await docker(['inspect', '-f', '{{json .NetworkSettings.Networks}}', from]).catch(() => '{}')).trim() || '{}') as Record<string, { IPAddress?: string; GlobalIPv6Address?: string }>;
       nets.push({ service, networks });
     }
-    const own = (n: Record<string, unknown>) => Object.keys(n).find((k) => k.startsWith(`${PROJECT_PREFIX}${name}_`));
+    // Prefer the family used by the published LAN port. Docker lists the
+    // IPv6-only bridge before the public service's IPv4 bridge on many hosts.
+    const own = (n: typeof nets[number]['networks']) => {
+      const names = Object.keys(n).filter(k => k.startsWith(`${PROJECT_PREFIX}${name}_`));
+      return names.find(k => n[k]?.IPAddress) ?? names.find(k => n[k]?.GlobalIPv6Address);
+    };
     if (host) {
       const network = nets.map((x) => own(x.networks)).find(Boolean) ?? 'bridge';
       return { base: `https://${host}`, network };
@@ -4652,10 +5011,10 @@ export class TubStore {
     if (!pub) throw new TubError(409, `${name} has no page to open: no https address and no public service in tub.yaml`);
     const svc = nets.find((x) => x.service === pub.service);
     if (!svc) throw new TubError(409, `${name}'s ${pub.service} is not running: start it, or give it an https address (shebang-tubs domain ${name})`);
-    const network = own(svc.networks) ?? Object.keys(svc.networks).find((k) => svc.networks[k]?.IPAddress);
-    const ip = network ? svc.networks[network]?.IPAddress : undefined;
+    const network = own(svc.networks) ?? Object.keys(svc.networks).find((k) => svc.networks[k]?.IPAddress || svc.networks[k]?.GlobalIPv6Address);
+    const ip = network ? svc.networks[network]?.IPAddress || svc.networks[network]?.GlobalIPv6Address : undefined;
     if (!network || !ip) throw new TubError(409, `${name}'s ${pub.service} is on no network a browser can join`);
-    return { base: `http://${ip}:${pub.port}`, network };
+    return { base: `http://${isIPv6(ip) ? `[${ip}]` : ip}:${pub.port}`, network };
   }
 
   private providers(): Providers {
@@ -4701,6 +5060,7 @@ export class TubStore {
           agreed: this.cfg.consent?.agreed ?? false,
           account: this.cfg.shebang.connected,
           beta: this.cfg.shebang.beta,
+          pathBased: edge.relayName ? edge.pathRelay : !this.cfg.shebang.beta,
           mobile: this.cfg.instance?.mobileConnect ?? false,
         }
       : undefined;

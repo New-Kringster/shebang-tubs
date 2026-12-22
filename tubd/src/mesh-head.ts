@@ -19,8 +19,8 @@
 //
 // Off keeps the state (machines come back when it is on again) and removes the
 // agent, so nothing listens on UDP.
-import { randomBytes } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
@@ -30,7 +30,7 @@ import { HttpError } from '../../mesh/src/http.ts';
 import { Hub, HUB_DEFAULTS } from '../../mesh/src/hub.ts';
 import { ClientBuilds, createHubAgentHandler, hubOwnerRoutes, hubPublicRoutes } from '../../mesh/src/hub-routes.ts';
 import { run as defaultRun } from './run.ts';
-import type { HubJoin, HubMeshApi, MeshList } from './shebang-services.ts';
+import { meshTopology, type HubJoin, type HubMeshApi, type MeshList } from './shebang-services.ts';
 import { connectNetwork } from './docker-net.ts';
 
 /** The only account on an instance's own head. */
@@ -38,6 +38,9 @@ export const OWNER = { sub: 'owner' };
 /** Not shebang's pool (100.80.0.0/12), so a laptop on both meshes gets no clashing routes. */
 export const HEAD_PREFIX = '100.96.0.0/12';
 export const DEFAULT_HEAD_PORT = 51820;
+export const DEFAULT_HEAD_DEVICES = 250;
+// A /20 per owner, fifteen device /24s and one reserved for Assist.
+export const MAX_HEAD_DEVICES = 15 * 254;
 const AGENT_PORT = 7174;
 const CONTROL_ALIAS = 'tubd-head-control';
 /** Where the head's own tubs reach its API, on the head's network: what their records say they joined. */
@@ -46,6 +49,7 @@ export const OWN_HEAD_SERVER = `http://${CONTROL_ALIAS}:7070`;
 export const MESH_ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../../mesh');
 
 export interface HeadSettings {
+  maxDevices?: number;
   /** Where machines send WireGuard, as they reach this host: a public address or name, and the port. */
   endpoint: string;
   /** The UDP port on this host. */
@@ -121,6 +125,8 @@ export class MeshHead {
     return this.settings ? this.hubObj : undefined;
   }
 
+  private followsDashboard = false;
+
   get on(): boolean {
     return !!this.settings;
   }
@@ -130,16 +136,27 @@ export class MeshHead {
    * the hub's state is read once and kept, the agent is (re)made when its port
    * or image changed. Safe to call again at every start.
    */
-  async start(s: HeadSettings): Promise<void> {
+  async start(s: HeadSettings, dashboardUrl?: () => string): Promise<void> {
     if (!this.deps.self) throw new HttpError(501, 'a mesh head needs tubd to run in Docker');
-    const cfg = { ...HUB_DEFAULTS, prefix: HEAD_PREFIX, publicUrl: s.publicUrl.replace(/\/$/, ''), endpoint: s.endpoint, rateKbps: 0, maxNodes: 250 };
+    const cfg = { ...HUB_DEFAULTS, prefix: HEAD_PREFIX, get publicUrl() { return dashboardUrl ? dashboardUrl() : s.publicUrl.replace(/\/$/, ''); }, endpoint: s.endpoint, rateKbps: 0, maxNodes: s.maxDevices ?? DEFAULT_HEAD_DEVICES };
+    if (!Number.isInteger(cfg.maxNodes) || cfg.maxNodes < 1 || cfg.maxNodes > MAX_HEAD_DEVICES)
+      throw new HttpError(400, 'Maximum devices must be between 1 and ' + MAX_HEAD_DEVICES);
     await mkdir(this.dir, { recursive: true });
     if (!this.host) this.host = await new JsonHubHost(path.join(this.dir, 'hub.json'), { uncapped: () => true, ownerName: () => this.deps.ownerName() }).init();
     if (!this.db) this.db = new DatabaseSync(path.join(this.dir, 'flows.db'));
-    // The hub reads its config once: a new endpoint or address means a new Hub on the same state.
-    if (!this.hubObj || this.hubObj.cfg.endpoint !== cfg.endpoint || this.hubObj.cfg.publicUrl !== cfg.publicUrl) {
-      this.hubObj = new Hub(this.host, this.db, cfg);
-      await this.hubObj.init();
+    // Read the published URL at use time, including for previously issued install links.
+    // A switch between a pinned address and dashboard tracking can have the same URL.
+    if (!this.hubObj || this.hubObj.cfg.endpoint !== cfg.endpoint || this.hubObj.cfg.publicUrl !== cfg.publicUrl || this.followsDashboard !== !!dashboardUrl) {
+      const hub = new Hub(this.host, this.db, cfg);
+      await hub.init();
+      const used = hub.view(OWNER).nodes.filter(n => n.kind === 'device').length;
+      if (cfg.maxNodes < used) throw new HttpError(409, 'Remove devices first. This head has ' + used + ' enrolled devices.');
+      this.followsDashboard = !!dashboardUrl;
+      this.hubObj = hub;
+    } else if (this.hubObj.cfg.maxNodes !== cfg.maxNodes) {
+      const used = this.hubObj.view(OWNER).nodes.filter(n => n.kind === 'device').length;
+      if (cfg.maxNodes < used) throw new HttpError(409, 'Remove devices first. This head has ' + used + ' enrolled devices.');
+      this.hubObj.cfg.maxNodes = cfg.maxNodes;
     }
     const secret = await this.secret();
     if (!this.listener) {
@@ -158,7 +175,7 @@ export class MeshHead {
       this.sweeper = setInterval(() => void this.hubObj?.sweep().catch((e: Error) => console.error(`mesh head: ${e.message}`)), 5_000);
       this.sweeper.unref();
     }
-    this.settings = { ...s, publicUrl: cfg.publicUrl };
+    this.settings = { ...s, maxDevices: cfg.maxNodes, publicUrl: cfg.publicUrl };
     try {
       await this.ensureAgent(s.port, secret);
       this.lastError = undefined;
@@ -194,7 +211,7 @@ export class MeshHead {
     return {
       on: true,
       ready: v.ready,
-      settings: this.settings,
+      settings: { ...this.settings, publicUrl: this.hubObj.cfg.publicUrl },
       agent,
       machines: v.nodes.filter((n) => n.kind === 'device').length,
       ...(this.lastError ? { error: this.lastError } : {}),
@@ -228,7 +245,7 @@ export class MeshHead {
     const exists = await this.run('docker', ['network', 'inspect', '--format', '{{.Id}}', net]).then(() => true, () => false);
     if (!exists) {
       const subnet = await this.deps.subnet?.().catch(() => undefined);
-      await this.run('docker', ['network', 'create', '--label', `tubd.mesh-head=${this.deps.id()}`, ...(subnet ? ['--subnet', subnet] : []), net]).catch(() => undefined);
+      await this.run('docker', ['network', 'create', ...(process.env.TUBD_MESH_IPV6 === '1' ? ['--ipv6'] : []), '--label', `tubd.mesh-head=${this.deps.id()}`, ...(subnet ? ['--subnet', subnet] : []), net]).catch(() => undefined);
     }
     const on = await this.run('docker', ['inspect', '--format', `{{if index .NetworkSettings.Networks "${net}"}}yes{{end}}`, this.deps.self!]).then((o) => o.trim() === 'yes', () => false);
     if (!on) await connectNetwork((args) => this.run('docker', args), net, this.deps.self!, { alias: CONTROL_ALIAS });
@@ -257,9 +274,16 @@ export class MeshHead {
     return hubOwnerRoutes(this.hub, OWNER, req, res, url, method);
   }
 
-  /** Machines' routes; false for any other path, or while the head is off. */
+  /** Machine API requests stay distinct from dashboard requests even while starting. */
   async machines(req: IncomingMessage, res: ServerResponse, url: URL, method: string): Promise<boolean> {
-    if (!this.hub) return false;
+    if (!this.hub) {
+      // Never let a polling machine fall through to dashboard authentication
+      // during startup. Older clients interpret a 401 as permanent removal.
+      if (url.pathname.startsWith('/hub/v1/')) throw new HttpError(503, 'Mesh head is unavailable. Retry shortly.');
+      return false;
+    }
+    if (url.pathname === '/hub/dl/SHA256SUMS') res.setHeader('X-Tubs-Head', this.deps.ownerName());
+    if (url.pathname.startsWith('/j/') && !this.hub.cfg.publicUrl) throw new HttpError(409, 'Publish the dashboard or set a custom mesh address first');
     return hubPublicRoutes(this.hub, this.builds, req, res, url, method);
   }
 
@@ -267,35 +291,41 @@ export class MeshHead {
    * How this instance's own tubs join it: codes made here, the client build in
    * the image, and tubd and the agent reached on the head's own network.
    */
+  async fleetCode(name: string, server: string) {
+    const hub = this.need();
+    const state = await this.status();
+    if (state.agent !== 'running' || !state.ready || state.settings?.publicUrl.replace(/\/$/, '') !== server)
+      throw new HttpError(503, 'The leader’s Mesh is unavailable.');
+    await hub.putNetwork(OWNER, 'tubs', {});
+    const alias = name.slice(0, 32).replace(/-+$/, '');
+    const issued = await hub.createCode(OWNER, { network: 'tubs', name: alias, deviceType: 'tub', uses: 1, ttlMinutes: 2 });
+    return issued.code;
+  }
+
+  async bundledClient() {
+    const arch = process.arch === 'arm64' ? 'arm64' : 'amd64';
+    const file = 'shebang-mesh-linux-' + arch;
+    const sha256 = (await this.builds.get())[file];
+    if (!sha256) throw new HttpError(501, 'This Tubs build does not include the Mesh client.');
+    return { url: 'local:' + file, sha256 };
+  }
+
   readonly api: HubMeshApi = {
     join: async (name, network): Promise<HubJoin> => {
       const hub = this.need();
       await hub.putNetwork(OWNER, network, { description: 'Tubs on this instance: each tub with a web app is a machine here' });
-      const arch = process.arch === 'arm64' ? 'arm64' : 'amd64';
-      const file = `shebang-mesh-linux-${arch}`;
-      const sha256 = (await this.builds.get())[file];
-      if (!sha256) throw new HttpError(501, `this tubd has no ${file} to run (it was built without mesh/client)`);
-      const c = await hub.createCode(OWNER, { network, name, uses: 1, ttlMinutes: 60 });
-      return { server: OWN_HEAD_SERVER, code: c.code, client: { url: `local:${file}`, sha256 }, head: { network: this.network, endpoint: `${this.container}:${HUB_DEFAULTS.listenPort}` } };
+      const client = await this.bundledClient();
+      const c = await hub.createCode(OWNER, { network, name, deviceType: 'tub', uses: 1, ttlMinutes: 60 }, true);
+      return { server: OWN_HEAD_SERVER, code: c.code, client, head: { network: this.network, endpoint: `${this.container}:${HUB_DEFAULTS.listenPort}` } };
     },
     list: async (): Promise<MeshList> => {
       const hub = this.need();
       const v = hub.view(OWNER);
       return {
-        loginServer: this.settings!.publicUrl,
+        loginServer: hub.cfg.publicUrl,
         limit: v.limits.machines,
         domain: v.dns.domain,
-        nodes: v.nodes
-          .filter((n) => n.kind === 'device')
-          .map((n) => ({
-            id: n.id,
-            name: n.name,
-            hostname: n.hostname ?? n.name,
-            addresses: [n.address],
-            online: n.online,
-            ...(n.lastHandshakeAt ? { lastSeen: n.lastHandshakeAt } : {}),
-            dnsName: `${n.name}.${v.dns.domain}`,
-          })),
+        ...meshTopology(v),
       };
     },
     remove: async (id) => {
@@ -311,11 +341,70 @@ export class MeshHead {
   }
 }
 
+const badCode = 'This join code is invalid, expired or used up. Ask the head owner for a new code.';
+
+async function enrollmentRequest(url: string, body: object) {
+  return fetch(url, {
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
+    headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  }).catch(() => { throw new HttpError(502, 'Could not reach the mesh head. Check its address and try again.'); });
+}
+
+export async function checkJoinCode(server: string, code: string) {
+  const r = await enrollmentRequest(server + '/hub/v1/join/check', { code });
+  if (r.status === 404 || r.status === 405) {
+    // Older heads have only the installer endpoint. Inspect its code assignment
+    // without running the response or following redirects.
+    const script = await fetch(server + '/j/' + encodeURIComponent(code), { redirect: 'error', signal: AbortSignal.timeout(15000) })
+      .catch(() => { throw new HttpError(502, 'Could not verify the code on this head.'); });
+    if (script.ok && (await script.text()).split('\n').includes("code='" + code + "'")) return;
+  } else if (r.ok && ((await r.json().catch(() => null)) as { usable?: boolean } | null)?.usable === true) return;
+  if (r.status >= 500 || r.status === 429) throw new HttpError(503, 'The mesh head cannot verify this code right now. Try again later.');
+  throw new HttpError(400, badCode);
+}
+
+/** Register before starting Compose. Only the per-node state reaches Docker.
+ * The client reads these same fields in mesh/client/state.go. */
+export async function enrollSidecar(join: { server: string; code: string }, hostname: string, dir: string) {
+  const { privateKey, publicKey } = generateKeyPairSync('x25519');
+  const key = privateKey.export({ format: 'jwk' }).d!;
+  const pub = publicKey.export({ format: 'jwk' }).x!;
+  const r = await enrollmentRequest(join.server + '/hub/v1/join', {
+    code: join.code, publicKey: Buffer.from(pub, 'base64url').toString('base64'), hostname, os: 'Linux',
+  });
+  if (!r.ok) {
+    if (r.status === 404) throw new HttpError(400, badCode);
+    const reason = (await r.json().catch(() => ({}))) as { reason?: string };
+    if (r.status === 409 && reason.reason === 'limit') throw new HttpError(409, 'This mesh is full. Remove a device or raise the device limit.');
+    throw new HttpError(r.status, 'The mesh head refused enrollment. Check the join code and device limit.');
+  }
+  const { token, ...config } = await r.json() as { token: string; node: { id: string } };
+  if (!token || !config.node?.id) throw new HttpError(502, 'The mesh head returned incomplete enrollment data.');
+  const tmp = path.join(dir, 'join-' + randomBytes(8).toString('hex'));
+  const dest = path.join(dir, 'state.json');
+  const revoke = async () => {
+    await fetch(join.server + '/hub/v1/node', { method: 'DELETE', headers: { authorization: 'Bearer ' + token }, redirect: 'error', signal: AbortSignal.timeout(10000) }).catch(() => undefined);
+  };
+  try {
+    await writeFile(tmp, JSON.stringify({ server: join.server, token, privateKey: Buffer.from(key, 'base64url').toString('base64'), config }), { flag: 'wx', mode: 0o600 });
+    await rm(path.join(dir, 'status.json'), { force: true });
+    await rename(tmp, dest);
+  } catch (err) {
+    await revoke();
+    await rm(tmp, { force: true }).catch(() => undefined);
+    throw err;
+  }
+  return async () => {
+    await revoke();
+    await rm(dest, { force: true }).catch(() => undefined);
+  };
+}
+
 /** A tub's machine as its sidecar keeps it (shebang-mesh's state.json and status.json). */
 interface SidecarState {
   server?: string;
   token?: string;
-  config?: { node?: { id?: string; name?: string; address?: string } };
+  config?: { node?: { id?: string; name?: string; address?: string; network?: string; disabled?: boolean } };
 }
 
 /**
@@ -328,14 +417,15 @@ export function joinedHead(server: string, code: string, sidecars: () => Promise
   const base = server.replace(/\/$/, '');
   const read = async (dir: string) => {
     const state = JSON.parse(await readFile(path.join(dir, 'state.json'), 'utf8').catch(() => '{}')) as SidecarState;
-    const status = JSON.parse(await readFile(path.join(dir, 'status.json'), 'utf8').catch(() => '{}')) as { lastHandshake?: number };
+    const status = JSON.parse(await readFile(path.join(dir, 'status.json'), 'utf8').catch(() => '{}')) as { lastHandshake?: number; controlStale?: boolean; updatedAt?: number; node?: NonNullable<SidecarState['config']>['node'] };
+    if (status.node?.id && state.config?.node?.id === status.node.id) state.config.node = status.node;
     return { state, status };
   };
   const mine = async () => {
-    const out: { state: SidecarState; hostname: string; lastHandshake?: number }[] = [];
+    const out: { state: SidecarState; hostname: string; lastHandshake?: number; controlStale?: boolean; updatedAt?: number }[] = [];
     for (const { dir, hostname } of await sidecars()) {
       const { state, status } = await read(dir);
-      if (state.server?.replace(/\/$/, '') === base && state.token && state.config?.node?.id) out.push({ state, hostname, lastHandshake: status.lastHandshake });
+      if (state.server?.replace(/\/$/, '') === base && state.token && state.config?.node?.id) out.push({ state, hostname, lastHandshake: status.lastHandshake, controlStale: status.controlStale, updatedAt: status.updatedAt });
     }
     return out;
   };
@@ -349,21 +439,24 @@ export function joinedHead(server: string, code: string, sidecars: () => Promise
       if (!r.ok) throw new HttpError(502, `the mesh head at ${base} answered ${r.status} for its client builds`);
       const sha256 = (await r.text()).split('\n').map((l) => l.trim().split(/\s+/)).find((f) => f[1] === file)?.[0];
       if (!sha256 || !/^[0-9a-f]{64}$/.test(sha256)) throw new HttpError(502, `the mesh head at ${base} has no ${file} to run`);
-      return { server: base, code, client: { url: `${base}/hub/dl/${file}`, sha256 } };
+      const headName = r.headers.get('x-tubs-head');
+      return { ...(headName && /^[a-z0-9-]{1,63}$/.test(headName) ? { headName } : {}), server: base, code, client: { url: `${base}/hub/dl/${file}`, sha256 } };
     },
     list: async () => ({
       loginServer: base,
       limit: 0,
       domain: 'mesh.internal',
-      nodes: (await mine()).map(({ state, hostname, lastHandshake }) => {
+      nodes: (await mine()).map(({ state, hostname, lastHandshake, controlStale, updatedAt }) => {
         const n = state.config!.node!;
         const seen = lastHandshake ? lastHandshake * 1000 : 0;
         return {
           id: n.id!,
           name: n.name ?? n.id!,
           hostname,
+          ...(n.network && { network: n.network }),
           addresses: n.address ? [n.address] : [],
-          online: seen > Date.now() - 3 * 60_000,
+          online: !n.disabled && seen > Date.now() - 3 * 60_000 && (!updatedAt || updatedAt * 1000 > Date.now() - 15_000),
+          ...(controlStale && { controlStale: true }),
           ...(seen ? { lastSeen: new Date(seen).toISOString() } : {}),
           dnsName: `${n.name}.mesh.internal`,
         };

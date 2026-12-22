@@ -10,9 +10,8 @@
 // <tub>@<instance id>), writing the app's key and MQTT login into its .env.
 // The app makes more MQTT logins and TURN credentials itself with its key.
 //
-// Any shebang account can connect, but the services are in beta: an account
-// outside it (access "public") gets the shebang account and nothing else
-// until the owner enters an access code (`redeem`) or Braven lets it in.
+// Public accounts get hosted MESH and a path-based web relay. App services
+// and multi-host relays require beta access.
 import { createHash, randomBytes } from 'node:crypto';
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -70,6 +69,7 @@ interface Saved {
 }
 
 export interface ServicesStatus {
+  avatar?: string;
   connected: boolean;
   url: string;
   email?: string;
@@ -98,6 +98,7 @@ export interface RelayCheck {
  * `frpcConfig`; tubd never builds it.
  */
 export interface RelayConnection {
+  pathBased?: boolean;
   name: string;
   domain: string;
   hostname: string;
@@ -165,6 +166,10 @@ export interface MeshKey {
 
 /** A machine on the account's mesh. `hostname` is what the machine reported (TS_HOSTNAME); `name` gets a suffix on a clash. */
 export interface MeshNode {
+  controlStale?: boolean;
+  network?: string;
+  project?: { name: string; part: string; place?: string };
+  disabled?: boolean;
   id: string;
   name: string;
   hostname: string;
@@ -200,11 +205,16 @@ export interface ServicesUsage {
   source: 'services' | 'tubd';
 }
 
-export interface MeshList {
+interface MeshTopology {
+  networks?: { name: string; color?: string; isolated: boolean }[];
+  rules?: { from: string; to: string; ports: string[] }[];
+}
+
+export interface MeshList extends MeshTopology {
   loginServer: string;
-  /** A safety cap on machines per account, the same on every tier (waiting keys count). */
-  limit: number;
-  /** Shebang's relay: traffic that can't go direct is capped per machine; direct connections are unlimited. */
+  /** A null limit means there is no account quota. */
+  limit: number | null;
+  /** Shebang's relay: hosted relay capacity is shared by the account; direct connections are unlimited. */
   relay?: { capKbps: number };
   nodes: MeshNode[];
   /** The domain machines answer to: tubs.internal on the tubs mesh, mesh.internal on the mesh hub. */
@@ -216,6 +226,7 @@ export interface MeshList {
  * shebang-mesh build to run (its address and SHA-256, from services itself).
  */
 export interface HubJoin {
+  headName?: string;
   server: string;
   code: string;
   /** The client build: an https address, or local:<file> for one in this tubd's image (its own head). */
@@ -227,15 +238,33 @@ export interface HubJoin {
 /** The mesh hub (shebang's own WireGuard network, services 0.7): machines join with codes and are named by them. */
 export interface HubMeshApi {
   /** Puts the network `network` in place and makes a single-use code for a machine named `name` on it. */
-  join(name: string, network: string): Promise<HubJoin>;
+  join(name: string, network: string, tubInstance?: string): Promise<HubJoin>;
   list(): Promise<MeshList>;
   remove(id: string): Promise<void>;
 }
 
-interface HubView {
-  limits: { machines: number; rateKbps?: number };
+interface HubView extends MeshTopology {
+  limits: { machines: number | null; rateKbps?: number };
   dns?: { domain: string };
-  nodes: { id: string; name: string; kind: string; address: string; hostname?: string; online: boolean; lastHandshakeAt?: string; dnsName?: string; network?: string }[];
+  nodes: { id: string; name: string; kind: string; address: string; hostname?: string; online: boolean; controlStale?: boolean; lastHandshakeAt?: string; dnsName?: string; network?: string; project?: MeshNode['project']; disabled?: boolean }[];
+}
+
+/** Keep the membership and access rules for the network map. Exclude hub management data. */
+export function meshTopology(v: HubView): Pick<MeshList, 'nodes' | 'networks' | 'rules'> {
+  return {
+    ...(v.networks && { networks: v.networks.map(({ name, color, isolated }) => ({ name, ...(color && { color }), isolated })) }),
+    ...(v.rules && { rules: v.rules.map(({ from, to, ports }) => ({ from, to, ports })) }),
+    nodes: v.nodes.filter(n => n.kind === 'device').map(n => ({
+      id: n.id, name: n.name, hostname: n.hostname ?? n.name,
+      addresses: [n.address], online: n.online,
+      ...(n.controlStale && { controlStale: true }),
+      ...(n.disabled && { disabled: true }),
+      ...(n.network && { network: n.network }),
+      ...(n.project && { project: n.project }),
+      ...(n.lastHandshakeAt && { lastSeen: n.lastHandshakeAt }),
+      dnsName: n.dnsName ?? `${n.name}.${v.dns?.domain ?? 'mesh.internal'}`,
+    })),
+  };
 }
 
 /** tubs mesh calls: a private network across the owner's machines, joined with keys from the account. */
@@ -261,6 +290,7 @@ export class ShebangServices {
   private readonly instanceId: () => string;
   private readonly clientName: string;
   private saved?: Saved;
+  private portrait?: { sub: string; until: number; result: Promise<string | null | undefined> };
   private pending = new Map<string, { verifier: string; origin: string; back?: string; browser: string; at: number }>();
 
   constructor(stateDir: string, opts: { url?: string; fetch?: Fetch; instanceId?: () => string; clientName?: string } = {}) {
@@ -295,7 +325,28 @@ export class ShebangServices {
     return `${tub}@${this.instanceId()}`;
   }
 
-  async status(): Promise<ServicesStatus> {
+  /** A dashboard session can outlive its sign-in photo. A separate Services
+   * connection is usable only when it proves it belongs to the same subject.
+   * null means removed, undefined means keep the sign-in snapshot. */
+  async ownerAvatar(sub: string): Promise<string | null | undefined> {
+    const key = this.saved?.key;
+    if (!key) return;
+    if (this.portrait?.sub !== sub || this.portrait.until <= Date.now()) {
+      const result = this.fetch(this.url + '/v1/account?profile=1', {
+        headers: { authorization: 'Bearer ' + key }, redirect: 'error', signal: AbortSignal.timeout(1500),
+      }).then(async res => {
+        if (!res.ok) return;
+        const profile = await res.json();
+        const url = profile.avatar_url;
+        if (profile.avatar_sub === sub && (url === null || typeof url === 'string')) return url;
+      }).catch(() => undefined);
+      this.portrait = { sub, until: Date.now() + 60_000, result };
+    }
+    const url = await this.portrait.result;
+    return this.saved?.key === key ? url : undefined;
+  }
+
+  async status(profile = false): Promise<ServicesStatus> {
     const base = {
       url: this.url,
       services: SERVICES.map((id) => ({ id, env: SERVICES_ENV[id], guide: SERVICES_GUIDE[id] })),
@@ -303,9 +354,9 @@ export class ShebangServices {
     };
     if (!this.saved) return { connected: false, ...base };
     // Refresh the tier and access (Braven may have approved the account or let it in); fall back to what we knew.
-    const acct = await this.call<{ email?: string; tier?: string; access?: ServicesAccess; limits?: unknown }>('GET', '/v1/account').catch(() => undefined);
+    const acct = await this.call<{ email?: string; tier?: string; access?: ServicesAccess; limits?: unknown; avatar_url?: string }>('GET', profile ? '/v1/account?profile=1' : '/v1/account').catch(() => undefined);
     if (acct) await this.remember(acct);
-    return { connected: true, ...base, email: this.saved.email, tier: this.saved.tier, access: this.saved.access ?? 'beta', limits: acct?.limits };
+    return { connected: true, ...base, ...(profile && acct?.avatar_url ? { avatar: acct.avatar_url } : {}), email: this.saved.email, tier: this.saved.tier, access: this.saved.access ?? 'beta', limits: acct?.limits };
   }
 
   /**
@@ -366,6 +417,7 @@ export class ShebangServices {
   async disconnect(): Promise<void> {
     if (!this.saved) return;
     await this.call('DELETE', '/v1/account/key').catch(() => undefined);
+    this.portrait = undefined;
     this.saved = undefined;
     await rm(this.file, { force: true });
   }
@@ -438,6 +490,10 @@ export class ShebangServices {
   async usage(relayAddresses: number, opts: { meshHub?: boolean } = {}): Promise<ServicesUsage> {
     const own = await this.call<{ tier?: string; items?: UsageItem[] }>('GET', '/v1/account/usage').catch(() => undefined);
     if (own?.items) return { tier: own.tier, unlimited: own.tier !== undefined && own.tier !== 'free', items: own.items, source: 'services' };
+    if (!this.beta) return { tier: 'free', unlimited: false, source: 'tubd', items: [
+      { id: 'relay-addresses', label: 'tubs.dev addresses', used: relayAddresses, limit: 1, local: true },
+      { id: 'relay-speed', label: 'Relay speed', note: '10 Mbit/s shared by all paths' },
+    ] };
     const [acct, apps, mesh] = await Promise.all([
       this.call<{ tier?: string; limits?: unknown }>('GET', '/v1/account').catch(() => undefined),
       this.call<{ apps: unknown[] }>('GET', '/v1/apps').catch(() => undefined),
@@ -446,12 +502,12 @@ export class ShebangServices {
     const tier = acct?.tier ?? this.saved?.tier;
     const free = tier === undefined || tier === 'free';
     const items: UsageItem[] = [];
-    if (mesh) items.push({ id: 'mesh', label: 'Mesh machines', used: mesh.nodes.length, limit: mesh.limit, note: 'A safety cap on every account' });
+    if (mesh) items.push({ id: 'mesh', label: 'Mesh machines', used: mesh.nodes.length, limit: mesh.limit, note: mesh.limit === null ? 'No account limit' : 'Device capacity' });
     items.push({ id: 'relay-addresses', label: 'tubs.dev addresses', used: relayAddresses, limit: free ? 300 : null, local: true, note: free ? 'Across up to 10 instances' : undefined });
     items.push({ id: 'relay-ports', label: 'tubs.dev ports', used: 0, limit: free ? 2 : null, local: true, note: 'TCP and UDP ports on edge.tubs.dev' });
     if (apps) items.push({ id: 'apps', label: 'Apps', used: apps.apps.length, limit: 50, note: 'Tubs using MQTT, TURN, email or webhooks' });
     items.push({ id: 'relay-speed', label: 'Relay speed', note: free ? '10 Mbit/s per tubs.dev address' : 'No cap' });
-    if (mesh?.relay) items.push({ id: 'mesh-relay', label: 'Mesh relay speed', note: `${Math.round(mesh.relay.capKbps / 1000)} Mbit/s per machine, only when it can't connect directly` });
+    if (mesh?.relay) items.push({ id: 'mesh-relay', label: 'Mesh relay speed', note: `${Math.round(mesh.relay.capKbps / 1000)} Mbps ${opts.meshHub ? 'shared by the account' : 'per machine'} for relayed traffic only` });
     items.push({ id: 'turn', label: 'TURN', note: free ? '3 relayed sessions per app at once, 500 kbit/s each' : 'No limit' });
     items.push({ id: 'mqtt', label: 'MQTT', note: 'No traffic limit; 1,000 logins per app' });
     items.push({ id: 'email', label: 'Email', note: free ? '100 recipients a day, up to 10 per message' : '2,000 recipients a day, up to 50 per message' });
@@ -488,15 +544,19 @@ export class ShebangServices {
   };
 
   /** The mesh hub, through the connected account. */
+  manageHub(method: string, path: string, body?: unknown) {
+    return this.call(method, '/v1/hub' + path, body);
+  }
+
   readonly hub: HubMeshApi = {
-    join: async (name, network) => {
+    join: async (name, network, tubInstance) => {
       await this.call('PUT', `/v1/hub/networks/${encodeURIComponent(network)}`, { description: 'Tubs from shebang tubs: each tub with a web app is a machine here' });
       const arch = process.arch === 'arm64' ? 'arm64' : 'amd64';
       const file = `shebang-mesh-linux-${arch}`;
       const sums = await this.call<string>('GET', '/hub/dl/SHA256SUMS', undefined, false, 'text');
       const sha256 = sums.split('\n').map((l) => l.trim().split(/\s+/)).find((f) => f[1] === file)?.[0];
       if (!sha256 || !/^[0-9a-f]{64}$/.test(sha256)) throw new TubError(502, `shebang services has no ${file} to run`);
-      const c = await this.call<{ code: string }>('POST', '/v1/hub/codes', { network, name, uses: 1, ttlMinutes: 60 });
+      const c = await this.call<{ code: string }>('POST', '/v1/hub/codes', { network, name, deviceType: 'tub', tubInstance, uses: 1, ttlMinutes: 60 });
       return { server: this.url, code: c.code, client: { url: `${this.url}/hub/dl/${file}`, sha256 } };
     },
     list: async () => {
@@ -506,17 +566,7 @@ export class ShebangServices {
         limit: v.limits.machines,
         ...(v.limits.rateKbps ? { relay: { capKbps: v.limits.rateKbps } } : {}),
         domain: v.dns?.domain ?? 'mesh.internal',
-        nodes: v.nodes
-          .filter((n) => n.kind === 'device')
-          .map((n) => ({
-            id: n.id,
-            name: n.name,
-            hostname: n.hostname ?? n.name,
-            addresses: [n.address],
-            online: n.online,
-            ...(n.lastHandshakeAt ? { lastSeen: n.lastHandshakeAt } : {}),
-            dnsName: n.dnsName ?? `${n.name}.${v.dns?.domain ?? 'mesh.internal'}`,
-          })),
+        ...meshTopology(v),
       };
     },
     remove: async (id) => {
@@ -530,6 +580,7 @@ export class ShebangServices {
     const tmp = `${this.file}.tmp`;
     await writeFile(tmp, JSON.stringify(s, null, 2) + '\n', { mode: 0o600 });
     await rename(tmp, this.file);
+    if (this.saved?.key !== s.key) this.portrait = undefined;
     this.saved = s;
   }
 

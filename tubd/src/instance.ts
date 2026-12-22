@@ -16,11 +16,17 @@ import type { DesignSystem } from './design.ts';
  * own head. join: another head, with a join code that has several uses.
  */
 export type MeshHeadChoice =
-  | { kind: 'shebang' }
-  | { kind: 'own'; host: string; port: number; publicUrl: string }
-  | { kind: 'join'; server: string; code: string };
+  | { kind: 'shebang'; via?: 'hub' }
+  | { kind: 'own'; maxDevices?: number; paused?: boolean; host: string; port: number; publicUrl: string; followDashboard?: boolean }
+  | { kind: 'join'; server: string; code: string; headName?: string };
+
+type InstanceIcon = { icon: string; color?: string } | { type: string; base64: string; revision: string };
+
+export type FleetRole = 'leader' | 'node';
 
 interface Saved {
+  role?: FleetRole;
+  profile?: InstanceIcon;
   name?: string;
   dashboardPublic?: boolean;
   /** Before 0.30: the dashboard at <name>.tubs.dev too. Read once as mobileConnect. */
@@ -114,6 +120,13 @@ export class InstanceSettings {
   get disks(): boolean {
     return this.saved.disks ?? true;
   }
+  // Legacy installs have no implicit election or permission to share data.
+  get role(): FleetRole | undefined { return this.saved.role; }
+  async setRole(role: FleetRole) {
+    if (role !== 'leader' && role !== 'node') throw Error('Choose a Tub leader or node.');
+    this.saved.role = role;
+    await this.save();
+  }
   get mesh(): boolean {
     return this.saved.mesh ?? false;
   }
@@ -125,7 +138,8 @@ export class InstanceSettings {
   get meshHead(): MeshHeadChoice | undefined {
     return this.saved.meshHead;
   }
-  async setMeshHead(c: MeshHeadChoice): Promise<void> {
+  async setMeshHead(c: MeshHeadChoice, enabled?: boolean): Promise<void> {
+    if (enabled !== undefined) this.saved.mesh = enabled;
     this.saved.meshHead = c;
     await this.save();
   }
@@ -158,6 +172,16 @@ export class InstanceSettings {
   }
   async setRules(r: SavedRules): Promise<void> {
     this.saved.rules = r;
+    await this.save();
+  }
+  // Keep the bounded upload in the same atomic settings file. Only its versioned
+  // URL is included in instance metadata, never the image bytes.
+  get profile(): InstanceIcon | undefined {
+    return this.saved.profile;
+  }
+  async setProfile(profile: InstanceIcon | undefined): Promise<void> {
+    if (profile) this.saved.profile = profile;
+    else delete this.saved.profile;
     await this.save();
   }
   get design(): DesignSystem | undefined {

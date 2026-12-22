@@ -14,6 +14,25 @@ export interface ServiceStatus {
   exitCode: number;
 }
 
+/**
+ * During a replacement Compose first creates <old-ID>_<normal-name>.
+ * If interrupted, the next up can try to replace both containers and
+ * leave a dependency in Created. Only discard a never-started duplicate
+ * whose original container and replacement label both match this project.
+ */
+export function interruptedReplacements(project: string, listing: string): string[] {
+  const rows = listing.trim().split('\n').map(line => line.split(' '));
+  const originals = new Map(rows.map(([id, name]) => [name, id]));
+  const leftovers: string[] = [];
+  for (const [id, name, state, replacement] of rows) {
+    if (!id || !/^[a-f0-9]{64}$/.test(id) || state !== 'created' || !replacement) continue;
+    const original = `${project}-${replacement}`;
+    const oldId = originals.get(original);
+    if (oldId && oldId !== id && name === `${oldId.slice(0, 12)}_${original}`) leftovers.push(id);
+  }
+  return leftovers;
+}
+
 export class TubCompose {
   readonly project: string;
   private readonly tubDir: string;
@@ -21,13 +40,15 @@ export class TubCompose {
   private readonly env: Record<string, string>;
   /** Runs before every start: makes images that aren't built from the folder (a site's workerd). */
   private readonly beforeUp?: () => Promise<void>;
+  private readonly replanSubnets?: (output: string) => Promise<boolean>;
 
-  constructor(name: string, tubDir: string, overrideFile: string, env: Record<string, string>, opts: { beforeUp?: () => Promise<void> } = {}) {
+  constructor(name: string, tubDir: string, overrideFile: string, env: Record<string, string>, opts: { beforeUp?: () => Promise<void>; replanSubnets?: (output: string) => Promise<boolean> } = {}) {
     this.project = `${PROJECT_PREFIX}${name}`;
     this.tubDir = tubDir;
     this.overrideFile = overrideFile;
     this.env = env;
     this.beforeUp = opts.beforeUp;
+    this.replanSubnets = opts.replanSubnets;
   }
 
   private base(): string[] {
@@ -75,24 +96,50 @@ export class TubCompose {
    * and a container compose would otherwise keep (its definition unchanged)
    * still has the old, deleted files bind-mounted.
    */
-  async up(opts: { recreate?: boolean; onOutput?: (chunk: string) => void } = {}): Promise<string> {
+  async up(opts: { recreate?: boolean; repair?: boolean; onOutput?: (chunk: string) => void } = {}): Promise<string> {
     await this.thaw();
     await this.beforeUp?.();
-    const up = () => this.exec(['up', '-d', '--remove-orphans', '--no-build', ...(opts.recreate ? ['--force-recreate'] : [])], undefined, opts.onOutput);
-    try {
-      return await up();
-    } catch (err) {
-      // Compose recreating a network (its subnet changed) under stopped containers can leave one it
-      // can't reconnect. The tub's data is in its folder: remove the containers and start afresh, once.
-      if (err instanceof RunError && /is not connected to the network/.test(err.stderr)) {
-        await this.exec(['down', '--remove-orphans']).catch(() => undefined);
-        try {
-          return await up();
-        } catch (again) {
-          throw explainNetworkError(again);
-        }
+    if (opts.recreate || opts.repair) {
+      const listing = await run('docker', ['ps', '-a', '--no-trunc', '--filter', `label=com.docker.compose.project=${this.project}`,
+        '--format', '{{.ID}} {{.Names}} {{.State}} {{.Label "com.docker.compose.replace"}}']);
+      const leftovers = interruptedReplacements(this.project, listing);
+      if (leftovers.length) {
+        opts.onOutput?.('Cleaning up unstarted replacements from an interrupted deployment.\n');
+        await run('docker', ['rm', ...leftovers]); // Never force or remove volumes.
       }
-      throw explainNetworkError(err);
+    }
+    const up = async () => {
+      const output = await this.exec(['up', '-d', '--remove-orphans', '--no-build', ...(opts.recreate ? ['--force-recreate'] : [])], undefined, opts.onOutput);
+      // Compose leaves networks omitted from the new config behind on redeploy.
+      // Only collect empty compatibility bridges belonging to this exact project.
+      const ids = await run('docker', ['network', 'ls', '-q', '--no-trunc', '--filter', 'dangling=true',
+        '--filter', `label=tubd.ipv4-compat=${this.project}`, '--filter', `label=com.docker.compose.project=${this.project}`]).catch(() => '');
+      if (ids.trim()) await run('docker', ['network', 'rm', ...ids.trim().split(/\s+/)]).catch(() => undefined);
+      return output;
+    };
+    let reconnected = false;
+    let replans = 0;
+    for (;;) {
+      try {
+        return await up();
+      } catch (err) {
+        // Docker creates networks before containers. Another instance may have taken a
+        // planned block between inspection and creation. Retry only a changed plan,
+        // without replaying the build, data hooks or the rest of the deployment.
+        if (err instanceof RunError && /pool overlaps|overlaps with other one/i.test(err.stderr) &&
+            replans < 3 && await this.replanSubnets?.(err.stderr)) {
+          replans++;
+          opts.onOutput?.('Another Docker network took a subnet. Retrying with a free block.\n');
+          continue;
+        }
+        // A subnet change under stopped containers can leave a stale connection.
+        if (!reconnected && err instanceof RunError && /is not connected to the network/.test(err.stderr)) {
+          reconnected = true;
+          await this.exec(['down', '--remove-orphans']).catch(() => undefined);
+          continue;
+        }
+        throw explainNetworkError(err);
+      }
     }
   }
   /** `builder`: a buildx builder to build with (see Builders), instead of the engine's own. */

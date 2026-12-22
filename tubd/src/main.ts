@@ -1,3 +1,7 @@
+import { DesktopLink } from './desktop-link.ts';
+import { FleetLeader } from './fleet-leader.ts';
+import { RemoteDashboard } from './remote-dashboard.ts';
+import {MeshConnect} from './mesh-connect.ts';
 // tubd entry point. Configured by environment:
 //   TUBD_DIR           root folder (required, absolute; same path inside and outside the container)
 //   TUBD_PORT          API and dashboard port (default 7070)
@@ -37,6 +41,7 @@ import { DEFAULT_RESERVED, Edge } from './edge.ts';
 import { Fleet } from './fleet.ts';
 import { MeshHead } from './mesh-head.ts';
 import { Onboarding } from './onboarding.ts';
+import { viewSource } from './view-source.ts';
 import { ServicesConsent } from './consent.ts';
 import { setProjectPrefix } from './override.ts';
 import { OwnerShebang, SHERLOCK_EMBED, SHERLOCK_EMBED_OLD } from './owner-shebang.ts';
@@ -102,12 +107,12 @@ await instanceSettings.init();
 const dashboardLabel = labelEnv === 'off' || !inDocker ? undefined : instanceSettings.name;
 // In Docker the hostname is the container id, which `docker network connect` takes.
 const dashboard = dashboardLabel ? { label: dashboardLabel, container: os.hostname(), port: 7070 } : undefined;
-// tubs.dev is a Shebang service: offered only once the owner agreed and connected a shebang account that is in the beta.
+// tubs.dev is a Shebang service: offered once the owner agrees and connects their account. Services chooses the relay mode.
 // Traffic analytics (src/traffic.ts) says whether tubd's Caddy goes in front of the addresses; it is read once analytics has loaded.
 let trafficOn = (): boolean => true;
 // Small subnets for tub networks (and tubd's own new ones), so Docker's 31-network pools never fill up.
 const subnets = inDocker || process.env.TUBD_SUBNETS ? new Subnets({ stateDir: path.join(dir, '.tubd'), docker: (args) => run('docker', args), range: process.env.TUBD_SUBNETS?.trim() || undefined }) : undefined;
-const edge = new Edge(path.join(dir, '.tubd'), { front: () => trafficOn(), reserved, connect, dashboard, relay: () => (consent.agreed && services?.beta ? services.relay : undefined), keepDashboard: () => instanceSettings.mobileConnect, shebangPaths: () => true, hostAddress, dashboardHostPort: Number(process.env.TUBD_HOST_API_PORT) || undefined, ...(subnets ? { subnet: () => subnets.allocate([]) } : {}) });
+const edge = new Edge(path.join(dir, '.tubd'), { front: () => trafficOn(), reserved, connect, dashboard, relay: () => (consent.agreed && services?.connected ? services.relay : undefined), keepDashboard: () => instanceSettings.mobileConnect, shebangPaths: () => true, hostAddress, dashboardHostPort: Number(process.env.TUBD_HOST_API_PORT) || undefined, ...(subnets ? { subnet: () => subnets.allocate([]) } : {}) });
 const consent = new ServicesConsent(path.join(dir, '.tubd'));
 const providers = new Providers(path.join(dir, '.tubd'), {
   sherlockIssuer: process.env.TUBD_SHERLOCK_ISSUER || undefined,
@@ -147,7 +152,9 @@ const offsite = new Offsite(path.join(dir, '.tubd'));
 const templates = new Templates(path.join(import.meta.dirname, '..', 'templates', 'coolify.json'), path.join(dir, '.tubd'));
 // This instance as its own mesh head, when the owner chooses it (Settings > Mesh): only in Docker, beside its agent.
 const meshHead = inDocker ? new MeshHead({ stateDir: path.join(dir, '.tubd'), id: () => edge.instanceId, self: os.hostname(), ownerName: () => instanceSettings.name, ...(subnets ? { subnet: () => subnets.allocate([]) } : {}) }) : undefined;
-const store = new TubStore({ sitesBin: process.env.TUBD_SITES_DIR ?? (inDocker ? '/opt/sites' : undefined), alerts, agents, offsite, templates, dir, hostAddress, portRange: [lo, hi], edge, providers, shebang: services, keys: new SharedKeys(path.join(dir, '.tubd')), icons, consent, github, activity, instance: instanceSettings, version, mobile, meshHub: process.env.TUBD_MESH?.trim() === 'hub', meshHead, cgroups: process.env.TUBD_LIMITS === 'off' ? undefined : new CgroupControl(), disks: process.env.TUBD_DISKS === 'off' ? undefined : new DiskControl({ stateDir: path.join(dir, '.tubd'), tubsDir: path.join(dir, 'tubs') }), subnets });
+const store = new TubStore({
+  siteLoopback: process.env.TUBD_DESKTOP === '1' && process.env.TUBD_SITE_LOOPBACK === '1',
+  sitesBin: process.env.TUBD_SITES_DIR ?? (inDocker ? '/opt/sites' : undefined), alerts, agents, offsite, templates, dir, hostAddress, portRange: [lo, hi], edge, providers, shebang: services, keys: new SharedKeys(path.join(dir, '.tubd')), icons, consent, github, activity, instance: instanceSettings, version, mobile, meshHub: process.env.TUBD_MESH?.trim() === 'hub', meshHead, cgroups: process.env.TUBD_LIMITS === 'off' ? undefined : new CgroupControl(), disks: process.env.TUBD_DISKS === 'off' ? undefined : new DiskControl({ stateDir: path.join(dir, '.tubd'), tubsDir: path.join(dir, 'tubs') }), subnets });
 await store.init();
 await services?.init();
 // The agreement before the tunnels: tubs.dev's connector fetches its configuration only once Shebang services are agreed to.
@@ -162,6 +169,11 @@ void store.moveNetworks().catch((e: Error) => console.error(`moving tub networks
 await providers.init();
 const auth = new Auth(store.stateDir);
 const started = await auth.init();
+if (process.env.TUBD_DESKTOP === '1') {
+  if (auth.needsSetup) throw Error('Initialize this Desktop instance before starting.');
+  const { desktopSessions } = await import('./desktop-owner.ts');
+  await desktopSessions(auth);
+}
 const sherlockIssuer = process.env.TUBD_SHERLOCK_ISSUER || SHERLOCK_ISSUER;
 // Where sherlock's embedded sign-in lives: the sign-in page frames it (and only it).
 const sherlockEmbed = process.env.TUBD_SHERLOCK_EMBED || SHERLOCK_EMBED;
@@ -201,10 +213,40 @@ setInterval(() => void analytics.tidy().catch((e: Error) => console.error(`analy
 const registries = new Registries(path.join(dir, '.tubd'), (args, input) => run('docker', args, { input }));
 await registries.apply().catch((e: Error) => console.error(`registry logins: ${e.message}`));
 
+const meshConnect = meshHead && sherlockIssuer === SHERLOCK_ISSUER && (!servicesEnv || servicesEnv === 'https://services.shebang.pro')
+  ? new MeshConnect(store.stateDir,()=>auth.shebangSub,()=>instanceSettings.meshHead?.kind==='own'?meshHead.hub:undefined) : undefined;
+meshConnect?.start();
+let fleetLeader: FleetLeader | undefined;
+// Where the owner's Tubs Desktop can reach this machine without Connect.
+const desktop = new DesktopLink({ auth, addresses: () => {
+  const dash = store.dashboardAddress();
+  return [instanceSettings.ownerOrigin, dash.public && dash.host ? 'https://' + dash.host : undefined,
+    hostAddress === 'localhost' ? undefined : `http://${hostAddress}:${process.env.TUBD_HOST_API_PORT || port}`];
+} });
+const remoteDashboard = process.env.TUBD_REMOTE_DASHBOARD === '1' && sherlockIssuer === SHERLOCK_ISSUER &&
+  (!servicesEnv || servicesEnv === 'https://services.shebang.pro')
+  ? new RemoteDashboard({ dir: store.stateDir, owner: () => auth.fleetSubject, consent: () => consent.agreed,
+      bind: (sub, session) => auth.bindFleet(sub, session), agree: async () => { await store.setServicesConsent(true); },
+      name: () => instanceSettings.name, profile: () => instanceSettings.profile,
+      allowFleet: role => fleetLeader?.allowConnect(role), setRole: role => instanceSettings.setRole(role),
+      changed: () => void fleetLeader?.changed().catch(() => {}), store, activity, desktop, view: viewSource(store, activity) }) : undefined;
+auth.remoteControl = () => remoteDashboard?.controlled ?? false;
+// Remote access must never prevent local startup.
+await remoteDashboard?.init().catch(() => console.error('Remote Dashboard unavailable. Check the local settings.'));
+fleetLeader = new FleetLeader({ dir: store.stateDir, store, settings: instanceSettings, remote: remoteDashboard, mesh: meshHead, edge: inDocker ? edge : undefined,
+  steady: () => !auth.methods.desktop });
+try { await fleetLeader.init(); } catch {
+  fleetLeader.close();
+  fleetLeader = undefined;
+  console.error('Fleet unavailable. Check the local fleet settings.');
+}
 const fleet = new Fleet(store.stateDir, instanceSettings.uuid);
 await fleet.init();
 const handler = createHandler({
   fleet,
+  fleetLeader,
+  remoteDashboard,
+  meshConnect,
   registries,
   meshHead,
   store,
@@ -223,6 +265,7 @@ const handler = createHandler({
   agents,
   settings: instanceSettings,
   devices,
+  desktop,
   sherlockTokens: mobileClient ? new SherlockTokens({ issuer: sherlockIssuer, clientId: mobileClient }) : undefined,
   widgets,
   checks,
@@ -258,11 +301,12 @@ setInterval(() => void store.scheduledTasks().catch((e: Error) => console.error(
 // are large); Node's 16 KB default would answer 431 on a public address.
 const server = http.createServer({ maxHeaderSize: 64 * 1024 }, handler);
 // The console's terminals: WebSockets on the same port.
-const upgrade = createUpgradeHandler({ store, auth, activity, agents, settings: instanceSettings });
+const upgrade = createUpgradeHandler({ desktop, fleetLeader, store, auth, activity, agents, settings: instanceSettings });
+desktop.attach(server);
 server.on('upgrade', (req, socket, head) => void upgrade(req, socket, head).catch(() => socket.destroy()));
 server.listen(port, () => {
   console.log(`tubd ${version} listening on :${port}; tubs in ${store.tubsDir}`);
   // The state folder is root-owned when tubd runs in Docker, so show these here.
-  if (started.createdKey) console.log(`created API key (also in ${path.join(store.stateDir, 'api-key')}): ${started.createdKey}`);
-  if (auth.needsSetup) console.log('no owner yet: open the dashboard to create one');
+  if (started.createdKey && !auth.bootstrap.protected) console.log(`created API key (also in ${path.join(store.stateDir, 'api-key')}): ${started.createdKey}`);
+  if (auth.needsSetup) console.log(auth.bootstrap.protected ? 'open the private link printed by the installer' : 'no owner yet: open the dashboard to create one');
 });

@@ -103,10 +103,35 @@ describe('connecting shebang services and provisioning apps', () => {
     assert.equal(done.status, 302);
     assert.equal(done.headers.get('location'), '/#/settings');
     assert.equal(services.connected, true);
+    const profile = await fetch(base + '/v1/services?profile=true', { headers: ownerHeaders() });
+    assert.equal((await profile.json()).avatar, 'https://avatars.githubusercontent.com/u/2');
+    assert.equal((await services.status()).avatar, undefined);
 
     const st = (await (await fetch(`${base}/v1/services`, { headers: { authorization: `Bearer ${auth.apiKey}` } })).json()) as { connected: boolean; email: string; tier: string; services: { id: string; guide: string }[] };
     assert.deepEqual([st.connected, st.email, st.tier, (st as { access?: string }).access], [true, 'owner@example.com', 'free', 'beta']);
     assert.deepEqual(st.services.map((x) => x.id), ['mqtt', 'turn', 'email']);
+  });
+
+  it('refreshes a pre-photo session only from matching, consented Services accounts', async () => {
+    const linked = { sub: 'owner-sub', email: 'owner@example.com' };
+    await auth.linkShebang(linked);
+    const cookie = 'tubd_session=' + await auth.loginShebang('browser', linked);
+    const photo = async () => (await (await fetch(base + '/v1/session', { headers: { cookie } })).json()).shebangAvatar;
+    assert.equal(auth.shebangAvatar, undefined);
+    assert.equal(await photo(), fake.state.profile.avatar_url);
+    assert.equal((await (await fetch(base + '/v1/session', { headers: ownerHeaders() })).json()).shebangAvatar, undefined);
+    agreed = false;
+    assert.equal(await photo(), undefined);
+    agreed = true;
+    assert.equal(await services.ownerAvatar('different-sub'), undefined);
+    const original = fake.state.profile;
+    fake.state.profile = { avatar_sub: linked.sub, avatar_url: null };
+    assert.equal(await services.ownerAvatar(linked.sub), null);
+    fake.state.profile = {};
+    assert.equal(await services.ownerAvatar('different-sub'), undefined);
+    assert.equal(await services.ownerAvatar(linked.sub), undefined);
+    fake.state.profile = original;
+    await auth.unlinkShebang();
   });
 
   it('gives a tub an app once, rotating only when its .env lost the secrets', async () => {

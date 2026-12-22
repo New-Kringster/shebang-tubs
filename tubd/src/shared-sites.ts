@@ -10,8 +10,8 @@
 // what .assetsignore and NEVER_SERVED leave out, so secrets, data and tubd's
 // files are not even mounted in it. workerd reads that folder live: a new
 // version replaces the old one in two renames, without touching the process.
-// Only adding, removing, stopping or starting a site changes its ports, and
-// then the container is made again (a second or so for every shared site).
+// workerd reloads its ports in place. Docker Desktop also needs a new
+// container when the set of ports forwarded out of its VM changes.
 //
 // One small worker of tubd's, the same for every site, serves the files the
 // way Cloudflare's assets do: types, ETags, ranges, /page for page.html and
@@ -25,8 +25,7 @@ import { chmod, copyFile, link, lstat, mkdir, readdir, readFile, rename, rm, wri
 import path from 'node:path';
 import { TubCompose, type ServiceStatus } from './compose.ts';
 import { TubError } from './errors.ts';
-import { run } from './run.ts';
-import { ensureSitesImage, NEVER_SERVED, readSite, SITES_IMAGE, wranglerFile, type NotFound } from './sites.ts';
+import { ensureSitesImage, NEVER_SERVED, readSite, siteDocker, SITES_IMAGE, wranglerFile, type NotFound } from './sites.ts';
 
 /** The first line of the compose file the site pack writes: only those run shared, never a compose file of the tub's own. */
 export const SITE_COMPOSE_MARK = '# Written by shebang tubs from ';
@@ -53,7 +52,7 @@ interface Registry {
   network?: string;
 }
 
-type Docker = (args: string[]) => Promise<string>;
+type Docker = typeof siteDocker;
 
 export interface SharedSitesOptions {
   /** tubd's state folder (.tubd): the sites live in its sites/. Mounted at the same path on the host. */
@@ -62,6 +61,8 @@ export interface SharedSitesOptions {
   container: () => string;
   /** Where workerd's binaries are (tubd's /opt/sites), to build the image the first time. */
   binDir?: string;
+  /** Publish ports on the computer's loopback when host networking stops at a VM. */
+  loopback?: boolean;
   docker?: Docker;
 }
 
@@ -139,8 +140,7 @@ export class SharedSites {
   constructor(opts: SharedSitesOptions) {
     this.opts = opts;
     this.root = path.join(opts.stateDir, 'sites');
-    // docker logs prints a container's stderr, where workerd writes, on its own stderr.
-    this.docker = opts.docker ?? ((args) => run('docker', args, { mergeStderr: args[0] === 'logs' }));
+    this.docker = opts.docker ?? siteDocker;
   }
 
   /** The container on the host's network, which answers on the host ports. */
@@ -199,11 +199,7 @@ export class SharedSites {
       await rm(fresh, { recursive: true, force: true });
       throw err;
     }
-    const failed = await this.serial(async () => {
-      this.reg.sites[name] = { port, notFound: site.notFound };
-      await this.save();
-      return this.ensure();
-    });
+    const failed = await this.serial(() => this.change(name, { port, notFound: site.notFound }));
     if (failed.includes(name)) throw new TubError(409, `${name}: port ${port} is taken on this machine, so the shared sites process can't listen on it`);
   }
 
@@ -216,14 +212,29 @@ export class SharedSites {
 
   private async set(name: string, stopped: boolean): Promise<void> {
     await this.load();
-    const s = this.reg.sites[name];
-    if (!s || !!s.stopped === stopped) return;
     await this.serial(async () => {
-      if (stopped) s.stopped = true;
-      else delete s.stopped;
-      await this.save();
-      await this.ensure();
+      const s = this.reg.sites[name];
+      if (!s || !!s.stopped === stopped) return;
+      await this.change(name, { port: s.port, notFound: s.notFound, ...(stopped && { stopped }) });
     });
+  }
+
+  private async change(name: string, next: SharedSite): Promise<string[]> {
+    const previous = this.reg.sites[name];
+    this.reg.sites[name] = next;
+    await this.save();
+    try {
+      return await this.ensure();
+    } catch (err) {
+      // Docker rejects the whole container if a single new port is taken.
+      // Restore the last working set and leave the failed site retryable.
+      if (this.opts.loopback) {
+        this.reg.sites[name] = previous ?? { ...next, stopped: true };
+        await this.save();
+        await this.ensure().catch((e: Error) => console.error(`shared sites could not recover: ${e.message}`));
+      }
+      throw err;
+    }
   }
 
   /** Takes a site out altogether, its copied files too. */
@@ -305,8 +316,8 @@ export class SharedSites {
    * workerd on the host's network and, with an edge network, its twin there,
    * both reading the same configuration. workerd watches it (--watch) and
    * reloads in place when it changes, ports and all, in some tens of
-   * milliseconds: adding or removing a site touches no container. Only a new
-   * image (a tubd upgrade) makes them again.
+   * milliseconds. Only a new image or a change to Docker Desktop's
+   * published ports requires replacing a container.
    */
   private async ensure(): Promise<string[]> {
     const sites = this.active();
@@ -315,22 +326,35 @@ export class SharedSites {
       await this.docker(['rm', '-f', host, edge]).catch(() => undefined);
       return [];
     }
-    await ensureSitesImage(this.opts.binDir);
+    await ensureSitesImage(this.opts.binDir, this.docker);
     // Written in place, not renamed over: workerd watches the files it read.
     const config = workerdConfig(sites);
     const changed = await writeIfChanged(path.join(this.root, 'worker.js'), WORKER) | await writeIfChanged(path.join(this.root, 'config.capnp'), config);
     const since = new Date(Date.now() - 1000).toISOString();
-    const started = await this.run(host, ['--network', 'host']);
+    const ports = sites.map(([, s]) => s.port);
+    const started = this.opts.loopback
+      ? await this.run(host, ports.flatMap(p => ['--publish', `127.0.0.1:${p}:${p}`]), ports)
+      : await this.run(host, ['--network', 'host']);
     if (this.reg.network) await this.run(edge, ['--network', this.reg.network]);
     else await this.docker(['rm', '-f', edge]).catch(() => undefined);
     // A running workerd reloads after a short wait: the new site answers once it says so.
-    return changed && !started ? this.listening(host, since, sites.map(([, s]) => s.port)) : [];
+    return changed && !started ? this.listening(host, since, ports) : [];
   }
 
-  /** Starts `name` unless it runs this image already; returns whether it made it. */
-  private async run(name: string, network: string[]): Promise<boolean> {
+  /** Docker's published ports can't be edited on a running container. */
+  private async published(name: string, ports: number[]): Promise<boolean> {
+    const raw = await this.docker(['inspect', '-f', '{{json .HostConfig.PortBindings}}', name]);
+    const bindings = JSON.parse(raw) as Record<string, { HostIp: string; HostPort: string }[]> | null;
+    return !!bindings && Object.keys(bindings).length === ports.length && ports.every(p => {
+      const list = bindings[`${p}/tcp`];
+      return list?.length === 1 && list[0].HostIp === '127.0.0.1' && list[0].HostPort === String(p);
+    });
+  }
+
+  /** Starts `name` unless it runs this image with the requested ports already. */
+  private async run(name: string, network: string[], ports?: number[]): Promise<boolean> {
     const found = (await this.docker(['inspect', '-f', '{{.State.Running}} {{.Config.Image}}', name]).catch(() => '')).trim();
-    if (found === `true ${SITES_IMAGE}`) return false;
+    if (found === `true ${SITES_IMAGE}` && (!ports || await this.published(name, ports))) return false;
     if (found) await this.docker(['rm', '-f', name]);
     // tubd's state folder is at the same path on the host, so the Docker daemon finds it. Read-only: workerd only reads.
     await this.docker([

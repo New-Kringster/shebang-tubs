@@ -65,7 +65,7 @@ func (t *kernelTunnel) apply(privB64 string, changed []peerConf, removed []strin
 		pc := wgtypes.PeerConfig{PublicKey: pub, ReplaceAllowedIPs: true, AllowedIPs: []net.IPNet{}}
 		if p.Endpoint != "" {
 			// An address that won't resolve leaves the peer where it was rather than holding up every other change.
-			if ep, err := net.ResolveUDPAddr("udp4", p.Endpoint); err == nil {
+			if ep, err := net.ResolveUDPAddr("udp", p.Endpoint); err == nil {
 				pc.Endpoint = ep
 			}
 		}
