@@ -78,6 +78,9 @@ try {
   for (const [f, v] of [['memory.max', 'max'], ['pids.max', 'max'], ['cpu.max', 'max 100000'], ['cpu.weight', '100']] as const) assert.equal(await file(f), v, f);
   assert.doesNotMatch(await readFile(path.join(root, '.tubd', 'overrides', 'limitcheck.yaml'), 'utf8'), /cgroup_parent/);
 
+  await store.setLimits('limitcheck', { mode: 'container', pids: 42 });
+  assert.deepEqual((await run('docker', ['inspect', '-f', '{{.HostConfig.PidsLimit}}', ...(await ids())])).trim().split('\n'), ['42', '42']);
+  await store.setLimits('limitcheck', { mode: 'off' });
   step('deleting the tub forgets its slice');
   await store.setLimits('limitcheck', { mode: 'fair' });
   await store.remove('limitcheck');

@@ -122,10 +122,28 @@ describe('Edge', () => {
   it('checks labels: format and reserved names', async () => {
     const edge = make();
     await edge.init();
+    assert.equal(edge.hostname('@', 'example.com'), 'example.com');
+    assert.equal(edge.hostname('www', 'example.com'), 'www.example.com');
     assert.equal(edge.hostname('my-notes'), 'my-notes.example.com');
     assert.throws(() => edge.hostname('Bad_Name'), (e: unknown) => e instanceof TubError && e.status === 400);
     assert.throws(() => edge.hostname('-x'), (e: unknown) => e instanceof TubError && e.status === 400);
     assert.throws(() => edge.hostname('www'), (e: unknown) => e instanceof TubError && e.status === 409);
+  });
+
+  it('keeps unrelated apex DNS records and refuses a conflicting address', async () => {
+    const edge = make();
+    await edge.init();
+    const txt = { type: 'TXT', name: 'example.com', content: 'verification', id: 'keep-me' };
+    cf.s.records.push(txt);
+    try {
+      await edge.addRecord('notes', 'example.com');
+      await edge.removeRecord('notes', 'example.com');
+      assert.ok(cf.s.records.includes(txt));
+      txt.type = 'A';
+      await assert.rejects(edge.checkFree('notes', 'example.com'), /already has/);
+    } finally {
+      cf.s.records = cf.s.records.filter(r => r.id !== txt.id);
+    }
   });
 
   it('creates a proxied CNAME marked with the tub, once', async () => {

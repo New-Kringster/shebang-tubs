@@ -66,7 +66,7 @@ export class OwnerShebang {
   private readonly issuer: string;
   private readonly fetch: Fetch;
   private discovery?: Discovery;
-  private pending = new Map<string, { verifier: string; mode: ShebangMode; origin: string; browser: string; at: number; fleet?: FleetChoice }>();
+  private pending = new Map<string, { verifier: string; mode: ShebangMode; origin: string; browser: string; ownerSession?: string; at: number; fleet?: FleetChoice }>();
   /** The origin of sherlock's embedded sign-in. */
   readonly embedOrigin: string;
 
@@ -82,7 +82,7 @@ export class OwnerShebang {
    * the owner is using; the callback comes back there. Returns the URL and a
    * value for the browser-binding cookie.
    */
-  async start(origin: string, mode: ShebangMode, embed?: Record<string, string>, fleet?: FleetChoice): Promise<{ url: string; browser: string }> {
+  async start(origin: string, mode: ShebangMode, embed?: Record<string, string>, ownerSession?: string, fleet?: FleetChoice): Promise<{ url: string; browser: string }> {
     if (!shebangOriginAllowed(origin)) {
       throw new TubError(400, `Sign in with shebang needs the dashboard on https or http://localhost; ${origin} is neither. Use the Tailscale https address or the public address.`);
     }
@@ -94,7 +94,7 @@ export class OwnerShebang {
     const state = randomBytes(18).toString('base64url');
     const verifier = randomBytes(32).toString('base64url');
     const browser = randomBytes(18).toString('base64url');
-    this.pending.set(state, { verifier, mode, origin, browser, at: now, fleet });
+    this.pending.set(state, { verifier, mode, origin, browser, ownerSession, at: now, fleet });
     const q = new URLSearchParams({
       response_type: 'code',
       client_id: client,
@@ -114,7 +114,7 @@ export class OwnerShebang {
 
   /** Exchanges the code and asks sherlock who signed in. Each state works once, in the browser that started it. */
   async finish(code: string, state: string, browser: string | undefined,
-    approve?: (choice: FleetChoice, subject: string, accessToken: string) => Promise<void>): Promise<{ who: ShebangIdentity; mode: ShebangMode; origin: string }> {
+    approve?: (choice: FleetChoice, subject: string, accessToken: string) => Promise<void>): Promise<{ who: ShebangIdentity; mode: ShebangMode; origin: string; ownerSession?: string }> {
     const p = this.pending.get(state);
     this.pending.delete(state);
     if (!p || Date.now() - p.at > PENDING_MS || !browser || browser !== p.browser) {
@@ -157,7 +157,7 @@ export class OwnerShebang {
         }
       } catch { /* use the OIDC picture */ }
     }
-    return { who: { sub: info.sub, email: info.email, avatar: avatar ?? null }, mode: p.mode, origin: p.origin };
+    return { who: { sub: info.sub, email: info.email, avatar: avatar ?? null }, mode: p.mode, origin: p.origin, ...(p.ownerSession ? { ownerSession: p.ownerSession } : {}) };
   }
 
   /** Only the client already registered for this dashboard can host account settings. */

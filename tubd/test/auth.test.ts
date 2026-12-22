@@ -320,3 +320,108 @@ it('switching to a password cannot create an unrequested Fleet binding', async t
   await auth.changePassword('', PW, session, 'owner');
   assert.equal(auth.fleetSubject, undefined);
 });
+
+it('equal owners keep independent sessions, identities and passwords across restart and removal', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'owners-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const auth = new Auth(dir);
+  await auth.init();
+  const first = await auth.setup('first', PW);
+  await auth.addOwner('second', PW + '2', first);
+  await rejects(auth.addOwner('SECOND', PW + '3'), 409);
+  const second = await auth.login('b', 'second', PW + '2');
+  await auth.linkShebang({ sub: 'b' }, second);
+  await rejects(auth.linkShebang({ sub: 'b' }, first), 409);
+  const other = await auth.loginShebang('b', { sub: 'b' });
+  assert.equal(auth.profile(other).username, 'second');
+  await auth.changePassword(PW + '2', PW + 'changed', second);
+  assert.equal(auth.checkSession(first), true);
+  assert.equal(auth.checkSession(other), false);
+  const again = new Auth(dir);
+  await again.init();
+  assert.equal(again.profile(second).username, 'second');
+  assert.equal(again.profile(first).methods.sherlock, false);
+  let closed = false;
+  const unwatch = again.watchSession(first, () => { closed = true; });
+  await again.removeOwner('first');
+  assert.equal(closed, true);
+  unwatch();
+  await rejects(again.removeOwner('second'), 409);
+  assert.equal(again.checkSession(first), false);
+  await again.addOwner('first', PW, second);
+  assert.equal(again.checkSession(first), false);
+  assert.equal(again.checkSession(second), true);
+});
+
+it('migrates a single owner with numeric session expiries without reassigning old cookies', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'legacy-owner-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const { createHash } = await import('node:crypto');
+  const token = 'pre-upgrade-cookie';
+  const hash = createHash('sha256').update(token).digest('hex');
+  await writeFile(path.join(dir, 'owner.json'), JSON.stringify({ username: 'original', password: await hashPassword(PW), createdAt: '' }));
+  await writeFile(path.join(dir, 'sessions.json'), JSON.stringify({ [hash]: Date.now() + 60000 }));
+  const auth = new Auth(dir);
+  await auth.init();
+  assert.equal(auth.profile(token).username, 'original');
+  await auth.addOwner('new', PW, token);
+  await auth.removeOwner('original');
+  assert.equal(auth.checkSession(token), false);
+});
+
+it('remote control stays with the owner and account it was approved for', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'owners-fleet-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const auth = new Auth(dir);
+  await auth.init();
+  auth.remoteControl = () => true;
+  const first = await auth.setup('first', PW);
+  await auth.addOwner('second', PW + '2', first);
+  const second = await auth.login('b', 'second', PW + '2');
+  // An account nobody linked needs to be told apart by who approved it.
+  await rejects(auth.bindFleet('fleet-account'), 403);
+  await auth.bindFleet('fleet-account', second);
+  await rejects(auth.bindFleet('someone-else', first), 403);
+  // Another owner linking their own account never inherits the approval.
+  await auth.linkShebang({ sub: 'first-account' }, first);
+  assert.equal(auth.shebangSub, 'first-account');
+  assert.equal(auth.fleetSubject, 'fleet-account');
+  await rejects(auth.openLinkSession('first-account'), 403);
+  const { token } = await auth.openLinkSession('fleet-account');
+  assert.equal(auth.profile(token).username, 'second');
+  assert.equal(auth.signedInWithShebang(token), false);
+  const again = new Auth(dir);
+  await again.init();
+  again.remoteControl = () => true;
+  assert.equal(again.checkSession(token), true);
+  // One owner's password change leaves the other owner's sessions alone.
+  await again.changePassword(PW, PW + 'new', first);
+  assert.equal(again.checkSession(token), true);
+  let closed = false;
+  again.watchSession(token, () => { closed = true; });
+  await again.removeOwner('second');
+  assert.equal(closed, true);
+  assert.equal(again.checkSession(token), false);
+  await rejects(again.openLinkSession('fleet-account'), 403);
+});
+it('keeps Desktop and account sessions written before there were several owners', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'owners-old-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const { createHash } = await import('node:crypto');
+  const id = (token: string) => createHash('sha256').update(token).digest('hex');
+  const expires = Date.now() + 60_000;
+  await writeFile(path.join(dir, 'owner.json'), JSON.stringify({ username: 'o', password: await hashPassword(PW), fleetSubject: 'me', sherlock: { sub: 'me' }, createdAt: '' }));
+  await writeFile(path.join(dir, 'sessions.json'), JSON.stringify({
+    [id('password')]: expires, [id('account')]: { expires, sub: 'me' }, [id('link')]: { expires, until: expires, sub: 'me', link: true } }));
+  const auth = new Auth(dir);
+  await auth.init();
+  assert.equal(auth.checkSession('password'), true);
+  assert.equal(auth.sessionAccount('password'), undefined);
+  assert.equal(auth.sessionAccount('account'), 'me');
+  assert.equal(auth.checkSession('link'), false);
+  auth.remoteControl = () => true;
+  assert.equal(auth.checkSession('link'), true);
+  await auth.endLinkSessions();
+  assert.equal(auth.checkSession('link'), false);
+  assert.equal(auth.checkSession('account'), true);
+});

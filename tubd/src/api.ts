@@ -86,14 +86,14 @@ export type Store = Pick<
   TubStore,
   | 'list' | 'get' | 'deploy' | 'export' | 'start' | 'stop' | 'logs' | 'remove'
   | 'redeploy' | 'createHook' | 'deleteHook' | 'runHook'
-  | 'setDomain' | 'clearDomain' | 'addAddress' | 'removeAddress' | 'pauseAddress' | 'pauseTub' | 'setGate' | 'clearGate' | 'setMaintenance' | 'setExternal' | 'clearExternal' | 'files' | 'file' | 'saveFile' | 'env' | 'setEnvKeys' | 'sharedKeys' | 'setSharedKey' | 'removeSharedKey' | 'tasks' | 'runTask' | 'setTask' | 'offsiteSync' | 'offsiteList' | 'offsitePull' | 'iconFile' | 'setLook' | 'tunnelStatus' | 'enableTunnel' | 'disableTunnel' | 'setMainDomain'
+  | 'setDomain' | 'clearDomain' | 'addAddress' | 'removeAddress' | 'pauseAddress' | 'pauseTub' | 'setRedirect' | 'setGate' | 'clearGate' | 'setMaintenance' | 'setExternal' | 'clearExternal' | 'files' | 'file' | 'saveFile' | 'env' | 'setEnvKeys' | 'sharedKeys' | 'setSharedKey' | 'removeSharedKey' | 'tasks' | 'runTask' | 'setTask' | 'offsiteSync' | 'offsiteList' | 'offsitePull' | 'iconFile' | 'setLook' | 'tunnelStatus' | 'enableTunnel' | 'disableTunnel' | 'setMainDomain'
   | 'authProviders' | 'updateAuthProviders' | 'tunnelConnect' | 'tunnelConnectFinish' | 'tunnelLogin'
   | 'clerkClaim' | 'testLogin' | 'servicesConsent' | 'setServicesConsent'
   | 'versions' | 'revert' | 'snapshotList' | 'snapshot' | 'restoreSnapshot' | 'deleteSnapshot' | 'snapshotFile' | 'setSnapshotLimits'
   | 'snapshotDefaults' | 'setSnapshotDefaults' | 'setSource' | 'setSourceSettings' | 'settle' | 'clearSource' | 'checkSource' | 'githubPushed' | 'githubPull' | 'templateList' | 'template' | 'deployTemplate' | 'previews' | 'setPreviews' | 'syncPreviews' | 'previewPull'
   | 'dashboardAddress' | 'renameInstance' | 'setDashboardPublic' | 'setMobileConnect' | 'mobileStatus' | 'deployment' | 'relayCheck' | 'enableRelay'
   | 'setMesh' | 'meshInfo' | 'meshList' | 'meshTubs' | 'managedMesh' | 'meshRemove' | 'meshStatus' | 'setInstanceMesh' | 'meshHeadView' | 'setMeshHead'
-  | 'organize' | 'groups' | 'renameGroup' | 'ungroup' | 'core' | 'coreLogs' | 'coreRestart' | 'servicesUsage' | 'bootLog' | 'openTerminal' | 'terminalCheck' | 'exec' | 'addProxy' | 'updateProxy' | 'removeProxy' | 'proxyConfig' | 'checkProxy' | 'followLogs' | 'power' | 'waitHealthy' | 'stats' | 'machineStats' | 'usage' | 'images' | 'pruneImages' | 'limitsInfo' | 'setLimits' | 'diskInfo' | 'setDisk' | 'machineDisks' | 'setMachineDisks'
+  | 'organize' | 'groups' | 'renameGroup' | 'ungroup' | 'core' | 'coreLogs' | 'coreRestart' | 'servicesUsage' | 'bootLog' | 'scanInfo' | 'setScan' | 'scanImages' | 'database' | 'openTerminal' | 'terminalCheck' | 'exec' | 'addProxy' | 'updateProxy' | 'removeProxy' | 'proxyConfig' | 'checkProxy' | 'followLogs' | 'power' | 'waitHealthy' | 'stats' | 'machineStats' | 'usage' | 'images' | 'pruneImages' | 'limitsInfo' | 'setLimits' | 'diskInfo' | 'setDisk' | 'machineDisks' | 'setMachineDisks'
 > & Partial<Pick<TubStore, 'deploys' | 'networks' | 'networkUsage' | 'projects'>>;
 
 export interface Instance {
@@ -106,6 +106,7 @@ export interface HandlerDeps {
   fleetLeader?: import('./fleet-leader.ts').FleetLeader;
   remoteDashboard?: Pick<import('./remote-dashboard.ts').RemoteDashboard, 'status' | 'change' | 'directoryId' | 'connection' | 'connect' | 'approve'>;
   meshConnect?: import('./mesh-connect.ts').MeshConnect;
+  fleet?: import('./fleet.ts').Fleet;
   store: Store;
   auth: Auth;
   web: WebAssets;
@@ -131,7 +132,7 @@ export interface HandlerDeps {
   /** Agents that signed in with the command line tool, each with its own key. */
   agents?: Pick<AgentKeys, 'check' | 'start' | 'token' | 'pending' | 'approve' | 'deny' | 'list' | 'revoke'> & Partial<Pick<AgentKeys, 'setGrant' | 'ask' | 'answer' | 'setExpiry' | 'connectCode' | 'newConnectCode' | 'signIn'>>;
   /** The instance's name, whether its dashboard opens from the internet, and what agents may do. */
-  settings?: Pick<InstanceSettings, 'name' | 'named' | 'dashboardPublic' | 'ownerOrigin' | 'sawOwnerAt'> & Partial<Pick<InstanceSettings, 'role' | 'setRole' | 'uuid' | 'access' | 'accessChosen' | 'setAccess' | 'rules' | 'rulesChosen' | 'setRules' | 'design' | 'setDesign' | 'profile' | 'setProfile'>>;
+  settings?: Pick<InstanceSettings, 'name' | 'named' | 'dashboardPublic' | 'ownerOrigin' | 'sawOwnerAt'> & Partial<Pick<InstanceSettings, 'terminalLimits' | 'setTerminalLimits' | 'role' | 'setRole' | 'uuid' | 'access' | 'accessChosen' | 'setAccess' | 'rules' | 'rulesChosen' | 'setRules' | 'design' | 'setDesign' | 'profile' | 'setProfile'>>;
   /** Phones signed in with the shebang tubs app, and the mobile API they call. */
   devices?: Pick<Devices, 'enroll' | 'revoke' | 'revokeAll' | 'list' | 'checkRequest' | 'checkApproval'>;
   /** sherlock ID tokens for the tubs app's native client: phones sign in with shebang. */
@@ -165,6 +166,7 @@ export interface HandlerDeps {
  */
 export function createUpgradeHandler(deps: Pick<HandlerDeps, 'store' | 'auth' | 'activity' | 'agents' | 'settings' | 'fleetLeader' | 'desktop'>) {
   const { store, auth, activity } = deps;
+  let active = 0;
   return async (req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> => {
     const url = new URL(req.url ?? '/', 'http://tubd');
     if (url.pathname === '/fleet/v1/proxy') {
@@ -203,6 +205,19 @@ export function createUpgradeHandler(deps: Pick<HandlerDeps, 'store' | 'auth' | 
     const name = decodeURIComponent(m[1]!);
     const service = url.searchParams.get('service') ?? '';
     const began = Date.now();
+    const limits = deps.settings?.terminalLimits;
+    if (limits?.concurrent && active >= limits.concurrent) return refuseUpgrade(socket, 429, 'terminal session limit reached');
+    active++;
+    let released = false;
+    const release = () => {
+      if (!released) active--;
+      released = true;
+    };
+    socket.once('close', release);
+    if (caller.kind === 'owner') {
+      const unwatch = auth.watchSession(caller.session, () => socket.destroy());
+      socket.once('close', unwatch);
+    }
     let exec: ExecSession;
     try {
       exec = await store.openTerminal(name, service, { cols: Number(url.searchParams.get('cols')), rows: Number(url.searchParams.get('rows')) });
@@ -212,9 +227,10 @@ export function createUpgradeHandler(deps: Pick<HandlerDeps, 'store' | 'auth' | 
       return refuseUpgrade(socket, e.status ?? 500, e.message);
     }
     const ws = acceptWebSocket(req, socket, head);
-    if (!ws) return void exec.stream.destroy();
+    if (!ws || socket.destroyed) return void exec.stream.destroy();
+    bridge(ws, exec, release, (limits?.idleMinutes ?? 0) * 60000);
     await activity?.add({ actor, ...agent, summary: `Opened a terminal in ${name} (${service})`, tub: name, ok: true, ms: Date.now() - began });
-    bridge(ws, exec);
+
   };
 }
 
@@ -229,7 +245,7 @@ export function createHandler(deps: HandlerDeps) {
       // A receipt for every change someone was allowed to attempt, and for every one refused.
       if (ctx.receipt && activity && ctx.actor) {
         const ok = res.statusCode < 400;
-        await activity.add({ actor: ctx.actor, ...(ctx.agent ? { agent: ctx.agent } : {}), ...ctx.receipt, ok, ...(ok ? {} : { error: ctx.error ?? `HTTP ${res.statusCode}` }), ms: Date.now() - began });
+        await activity.add({ actor: ctx.actor, ...(ctx.owner ? { owner: ctx.owner } : {}), ...(ctx.agent ? { agent: ctx.agent } : {}), ...ctx.receipt, ok, ...(ok ? {} : { error: ctx.error ?? `HTTP ${res.statusCode}` }), ms: Date.now() - began });
       }
     }
   };
@@ -384,6 +400,23 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
       if (!ref.startsWith('refs/heads/') || !repo) return send(res, 202, { ignored: ref });
       return send(res, 202, { checking: await store.githubPushed(repo, ref.slice('refs/heads/'.length)) });
     }
+    const control = /^\/v1\/node-control\/([a-z]+)$/.exec(p);
+    if (control && method === 'POST' && deps.fleet) {
+      const key = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.authorization ?? '')?.[1];
+      if (!key) return send(res, 401, { error: 'controller credential required' });
+      const controller = header(req, 'x-tubs-controller') ?? '';
+      if (!/^[a-zA-Z0-9-]{1,64}$/.test(controller)) return send(res, 401, { error: 'invalid controller' });
+      const op = control[1]!;
+      const name = header(req, 'x-tubs-tub') ?? '';
+      const result = await deps.fleet.execute(store, { name: settings?.name ?? dash.name, version: deps.instance.version },
+        key, controller, header(req, 'x-tubs-worker') ?? '', op, name, req);
+      if (op !== 'inventory') {
+        ctx.actor = 'agent';
+        ctx.agent = 'controller ' + controller;
+        ctx.receipt = { summary: 'Controller: ' + op, ...(name ? { tub: name } : {}) };
+      }
+      return send(res, 200, result);
+    }
     const caller = identify(req, auth, agents);
     if (caller === 'bad-key') return send(res, 401, { error: 'unauthorized' });
     // MCP: keys only (an agent's tool), JSON-RPC in, JSON out.
@@ -399,6 +432,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
     const client = peer ? 'Tubs Desktop' : await clientAddress(req, trustedProxy);
     const viaProxy = !peer && client !== (req.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
     if (caller) ctx.actor = caller.kind === 'key' ? 'agent' : 'owner';
+    if (caller?.kind === 'owner') ctx.owner = auth.profile(caller.session).username;
     if (caller?.kind === 'key' && caller.agent) ctx.agent = caller.agent.name;
 
     if (p === '/v1/desktop/session' && deps.desktop) {
@@ -444,7 +478,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
         if (!shebang || (input.scope !== 'show' && input.scope !== 'manage') || req.headers.origin !== origin)
           throw new TubError(403, 'Choose Connect from the private dashboard.');
         if (input.role !== undefined && input.role !== 'leader' && input.role !== 'node') throw new TubError(400, 'Choose a fleet role.');
-        const flow = await shebang.start(origin, 'fleet', undefined, {
+        const flow = await shebang.start(origin, 'fleet', undefined, undefined, {
           role: input.role, scope: input.scope, session: caller.session, agree: input.agree === true, view: input.view === true && input.scope === 'manage',
         });
         res.setHeader('set-cookie', shebangCookie(req, flow.browser, 600));
@@ -452,7 +486,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
       }
       ctx.receipt = { summary: input.scope === 'hide' ? 'Turned off Shebang Connect' : input.scope === 'manage'
         ? 'Allowed full remote control' : input.scope === 'revoke' ? 'Revoked remote control' : 'Connected to Fleet' };
-      return send(res, 200, await deps.remoteDashboard.connect(input));
+      return send(res, 200, await deps.remoteDashboard.connect(input, caller.session));
     }
     if (p === '/v1/remote-dashboard' && deps.remoteDashboard) {
       if (!caller) return send(res, 401, { error: 'Sign in locally first.' });
@@ -513,7 +547,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
       const session = await auth.setup(str(b.username), str(b.password));
       ctx.actor = 'owner';
       setCookie(req, res, session, SESSION_DAYS * 86_400);
-      return send(res, 200, { username: auth.username });
+      return send(res, 200, { username: auth.profile(session).username });
     }
       const embedded = p === '/v1/owner/shebang/embed';
       if ((p === '/v1/owner/shebang/start' || embedded) && method === 'GET') {
@@ -541,7 +575,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
         if (mode === 'link' && caller?.kind !== 'owner') return fail(403, 'sign in first');
         try {
           const theme = embedded ? Object.fromEntries([...url.searchParams].filter(([k]) => (EMBED_TOKENS as readonly string[]).includes(k))) : undefined;
-          const { url: to, browser } = await shebang.start(origin, mode, theme);
+          const { url: to, browser } = await shebang.start(origin, mode, theme, mode === 'link' && caller?.kind === 'owner' ? caller.session : undefined);
           res.setHeader('set-cookie', shebangCookie(req, browser, 600));
           res.writeHead(302, { location: to, 'cache-control': 'no-store' });
           return void res.end();
@@ -576,7 +610,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
           if (mode === 'fleet') return backTo(res, '/#/settings/connect');
           const started = Date.now();
           if (mode === 'link') {
-            await auth.linkShebang(done.who);
+            if (caller?.kind !== 'owner' || (done.ownerSession && done.ownerSession !== caller.session)) throw new TubError(403, 'sign in again before linking');
+            await auth.linkShebang(done.who, caller.session);
             await activity?.add({ actor: 'owner', summary: `Linked shebang account ${done.who.email ?? done.who.sub}`, ok: true, ms: Date.now() - started });
             return backTo(res, '/#/settings');
           }
@@ -630,13 +665,13 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
         await devices?.revokeAll();
         await activity?.add({ actor: 'owner', summary: `Recovered the owner account with a console code: now the local account ${auth.username}`, ok: true, ms: 0 });
         setCookie(req, res, session, SESSION_DAYS * 86_400);
-        return send(res, 200, { username: auth.username });
+        return send(res, 200, { username: auth.profile(session).username });
       }
       if (p === '/v1/session' && method === 'POST') {
         const b = await readJson(req);
         const session = await auth.login(client, str(b.username), str(b.password));
         setCookie(req, res, session, SESSION_DAYS * 86_400);
-        return send(res, 200, { username: auth.username });
+        return send(res, 200, { username: auth.profile(session).username });
       }
       const dl = /^\/v1\/downloads\/([A-Za-z0-9_-]+)$/.exec(p);
       if (dl && method === 'GET') {
@@ -807,7 +842,7 @@ export async function requestInfo(req: IncomingMessage, trustedProxy: HandlerDep
   };
 }
 
-type Ctx = { actor?: 'owner' | 'agent'; agent?: string; error?: string; receipt?: { summary: string; tub?: string } };
+type Ctx = { owner?: string; actor?: 'owner' | 'agent'; agent?: string; error?: string; receipt?: { summary: string; tub?: string } };
 
 /** What the dashboard's public address shows while the owner keeps the dashboard private. */
 const PRIVATE_PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Private</title>

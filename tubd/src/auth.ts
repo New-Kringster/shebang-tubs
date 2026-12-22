@@ -2,8 +2,9 @@
 // to the dashboard. Everything lives in .tubd beside the instance state:
 //
 //   api-key        the instance API key (agents)
-//   owner.json     the owner: a user name with a scrypt password hash, a
-//                  linked shebang account (sherlock), or both
+//   owner.json     the first owner: a user name with a scrypt password hash, a
+//                  linked shebang account (sherlock), or both. `others` holds
+//                  the other owners, who are equal
 //   sessions.json  dashboard sessions, stored as sha256 of the cookie value
 //   recovery.json  a recovery code from the recover command (its hash), until
 //                  tubd picks it up
@@ -34,6 +35,7 @@ export interface ShebangIdentity {
 }
 
 interface OwnerFile {
+  id: string;
   username: string;
   /** scrypt$N$r$p$salt$hash, salt and hash base64url. Absent for an owner who only signs in with shebang. */
   password?: string;
@@ -53,9 +55,12 @@ export interface SignInMethods {
   desktop?: true;
 }
 
-// Older sessions and new password sign-ins store just the expiry.
+// sha256(token) hex -> whose it is and when it ends, ms since epoch. `sub` is the shebang account that opened it.
 // `link` marks one that Tubs Desktop got through remote control.
-type Sessions = Record<string, number | { expires: number; sub?: string; until?: number; link?: true }>;
+interface Session { owner: string; expires: number; sub?: string; until?: number; link?: true }
+type Sessions = Record<string, Session>;
+/** The first owner's id, also for files written before an instance could have several. */
+const FIRST = 'legacy';
 
 export const SESSION_DAYS = 30;
 const DESKTOP_SESSION_DAYS = 90;
@@ -101,9 +106,12 @@ export class Auth {
   private readonly dir: string;
   private key = '';
   private keyHash: Buffer = Buffer.alloc(0);
-  private owner?: OwnerFile;
+  private owners: OwnerFile[] = [];
+  private get owner(): OwnerFile | undefined { return this.owners[0]; }
+  private writing = false;
   private sessions: Sessions = {};
   private savingSessions = Promise.resolve();
+  private readonly watchers = new Set<() => void>();
   private readonly failures = new Map<string, number[]>();
   private recovery?: { hash: Buffer; expires: number; tries: number };
   private recoveryAsked = 0;
@@ -126,9 +134,15 @@ export class Auth {
     else out.createdKey = await this.rotateKey();
 
     const owner = await readText(this.file('owner.json'));
-    this.owner = owner ? (JSON.parse(owner) as OwnerFile) : undefined;
-    const sessions = await readText(this.file('sessions.json'));
-    this.sessions = sessions ? (JSON.parse(sessions) as Sessions) : {};
+    if (owner) {
+      const { others = [], ...first } = JSON.parse(owner) as OwnerFile & { others?: OwnerFile[] };
+      this.owners = [{ ...first, id: first.id ?? FIRST }, ...others];
+    }
+    // Older files hold just the expiry, or a session without its owner. Both are from a single owner's time.
+    const sessions = JSON.parse(await readText(this.file('sessions.json')) ?? '{}') as Record<string, number | Omit<Session, 'owner'> & { owner?: string }>;
+    for (const [id, value] of Object.entries(sessions)) {
+      this.sessions[id] = typeof value === 'number' ? { owner: FIRST, expires: value } : { ...value, owner: value.owner ?? FIRST };
+    }
 
     await rm(this.file('setup-code'), { force: true }); // left by 0.6.0 and earlier
     return out;
@@ -168,7 +182,8 @@ export class Auth {
   }
 
   get methods(): SignInMethods {
-    return { password: !!this.owner?.password, sherlock: !!this.owner?.sherlock, ...(this.owner?.desktopHash ? { desktop: true } : {}) };
+    return { password: this.owners.some(o => !!o.password), sherlock: this.owners.some(o => !!o.sherlock),
+      ...(this.owners.some(o => !!o.desktopHash) ? { desktop: true as const } : {}) };
   }
 
   /** The linked shebang account's email, for the owner's own settings page. */
@@ -180,28 +195,45 @@ export class Auth {
     return this.owner?.sherlock?.avatar ?? undefined;
   }
 
-  /** A linked account alone does not mean this browser used it to sign in. */
-  signedInWithShebang(token: string): boolean {
+  /** The shebang account this browser signed in with. A linked account alone does not mean it used it. */
+  sessionAccount(token: string): string | undefined {
     const session = this.sessions[hashHex(token)];
-    if (!session || !this.shebangSub) return false;
-    return typeof session === 'number' ? !this.owner?.password && !this.owner?.desktopHash : session.sub === this.shebangSub;
+    const owner = session && this.owners.find(o => o.id === session.owner);
+    if (!owner?.sherlock) return;
+    const used = session.sub ? session.sub === owner.sherlock.sub : !owner.password && !owner.desktopHash;
+    return used ? owner.sherlock.sub : undefined;
+  }
+
+  signedInWithShebang(token: string): boolean {
+    return !!this.sessionAccount(token);
   }
 
   /** The linked shebang account's sherlock id, which a phone's sherlock token must name. */
   get shebangSub(): string | undefined {
-    return this.owner?.sherlock?.sub;
+    return this.owners.find(o => o.sherlock)?.sherlock?.sub;
   }
 
+  /** The account Fleet is linked to. An approval stays with its account, whichever accounts other owners link. */
   get fleetSubject(): string | undefined {
-    return this.shebangSub ?? this.owner?.fleetSubject;
+    return this.owners.find(o => o.fleetSubject)?.fleetSubject ?? this.shebangSub;
   }
 
-  async bindFleet(subject?: string): Promise<void> {
+  /** The owner that account acts as through remote control. */
+  private fleetOwner(sub: string): OwnerFile | undefined {
+    return this.owners.find(o => o.fleetSubject === sub) ?? this.owners.find(o => o.sherlock?.sub === sub);
+  }
+
+  /** `session` is the owner who approved it. */
+  async bindFleet(subject?: string, session?: string): Promise<void> {
     if (!this.owner || (subject && this.fleetSubject && this.fleetSubject !== subject))
       throw new AuthError(403, 'Use the Shebang account linked to this machine.');
     // Fleet is a separate, explicit grant. Remember it even when the
     // current dashboard login happens to use the same account.
-    if (subject !== this.owner.fleetSubject) await this.saveOwner({ ...this.owner, fleetSubject: subject });
+    const bound = this.owners.find(o => o.fleetSubject);
+    if (subject === bound?.fleetSubject) return;
+    if (!subject) return void await this.replace(bound!, { ...bound!, fleetSubject: undefined });
+    const owner = this.owners.find(o => o.sherlock?.sub === subject) ?? this.current(session);
+    await this.replace(owner, { ...owner, fleetSubject: subject });
   }
 
   // Publish a complete owner file without ever replacing another claim.
@@ -211,7 +243,7 @@ export class Auth {
     try {
       await writeFile(tmp, JSON.stringify(owner, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
       await link(tmp, this.file('owner.json'));
-      this.owner = owner;
+      this.owners = [owner];
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'EEXIST') throw new AuthError(409, 'this instance already has an owner');
       throw err;
@@ -225,50 +257,55 @@ export class Auth {
   async createDesktopOwner(proof: string): Promise<void> {
     if (this.owner || this.bootstrap.protected || !/^[\w-]{43}$/.test(proof))
       throw new AuthError(409, 'Check this Desktop profile.');
-    await this.claim({ username: 'owner', desktopHash: hashHex(proof), createdAt: new Date().toISOString() });
+    await this.claim({ id: FIRST, username: 'owner', desktopHash: hashHex(proof), createdAt: new Date().toISOString() });
+  }
+
+  private desktopOwner(proof: string): OwnerFile | undefined {
+    if (!/^[\w-]{43}$/.test(proof)) return;
+    return this.owners.find(o => !!o.desktopHash && equalHashes(sha256(proof), Buffer.from(o.desktopHash, 'hex')));
   }
 
   isDesktopOwner(proof: string): boolean {
-    return !!this.owner?.desktopHash && /^[\w-]{43}$/.test(proof) &&
-      equalHashes(sha256(proof), Buffer.from(this.owner.desktopHash, 'hex'));
+    return !!this.desktopOwner(proof);
   }
 
   // This proof is never accepted by the HTTP API, the CLI or Connect.
   async desktopSession(proof: string): Promise<string> {
-    if (!this.isDesktopOwner(proof)) throw new AuthError(403, 'Use this computer’s Desktop profile.');
-    return this.newSession();
+    const owner = this.desktopOwner(proof);
+    if (!owner) throw new AuthError(403, 'Use this computer’s Desktop profile.');
+    return this.newSession(owner.id);
   }
 
   async createPasswordOwner(username: string, password: string): Promise<void> {
     if (this.owner) throw new AuthError(409, 'this instance already has an owner');
     if (!USERNAME.test(username)) throw new AuthError(400, 'user names are 1-64 letters, digits, and . _ @ -');
     checkPassword(password);
-    await this.claim({ username, password: await hashPassword(password), createdAt: new Date().toISOString() });
+    await this.claim({ id: FIRST, username, password: await hashPassword(password), createdAt: new Date().toISOString() });
   }
 
   async setup(username: string, password: string): Promise<string> {
     await this.createPasswordOwner(username, password);
-    return this.newSession();
+    return this.newSession(FIRST);
   }
 
   /** Creates the owner from a shebang account, and signs them in. */
   async setupShebang(who: ShebangIdentity): Promise<string> {
     if (this.owner) throw new AuthError(409, 'this instance already has an owner');
     const username = who.email && USERNAME.test(who.email) ? who.email : 'owner';
-    await this.claim({ username, sherlock: { sub: who.sub, email: who.email, avatar: who.avatar }, createdAt: new Date().toISOString() });
-    return this.newSession(who.sub);
+    await this.claim({ id: FIRST, username, sherlock: { sub: who.sub, email: who.email, avatar: who.avatar }, createdAt: new Date().toISOString() });
+    return this.newSession(FIRST, who.sub);
   }
 
   /** Signs in the owner's linked shebang account; any other account is refused. */
   async loginShebang(client: string, who: ShebangIdentity): Promise<string> {
-    await this.checkShebangOwner(client, who);
-    return this.newSession(who.sub);
+    return this.newSession(await this.checkShebangOwner(client, who), who.sub);
   }
 
   /** Throws unless this is the owner's linked shebang account (counted like a failed sign-in). No session: the mobile API uses it. */
-  async checkShebangOwner(client: string, who: ShebangIdentity): Promise<void> {
+  async checkShebangOwner(client: string, who: ShebangIdentity): Promise<string> {
     this.limit(client);
-    if (!this.owner?.sherlock || this.owner.sherlock.sub !== who.sub) {
+    const owner = this.owners.find(o => o.sherlock?.sub === who.sub);
+    if (!owner?.sherlock) {
       this.fail(client);
       // Apple's Hide My Email makes a new shebang account that matches nobody: say how to join it to the real one.
       const relay = who.email?.toLowerCase().endsWith('@privaterelay.appleid.com')
@@ -276,74 +313,138 @@ export class Auth {
         : '';
       throw new AuthError(403, `${who.email ?? 'that shebang account'} is not this instance's owner${relay}`);
     }
-    const linked = this.owner.sherlock;
+    const linked = owner.sherlock;
     const email = who.email ?? linked.email;
     const avatar = who.avatar === undefined ? linked.avatar : who.avatar;
-    if (email !== linked.email || avatar !== linked.avatar) await this.saveOwner({ ...this.owner, sherlock: { sub: who.sub, email, avatar } });
+    if (email !== linked.email || avatar !== linked.avatar) await this.replace(owner, { ...owner, sherlock: { sub: who.sub, email, avatar } });
     this.failures.delete(client);
+    return owner.id;
+  }
+
+  hasOwner(id: string): boolean {
+    return this.owners.some(o => o.id === id);
+  }
+
+  private current(session?: string): OwnerFile {
+    const owner = session ? this.owners.find(o => o.id === this.sessions[hashHex(session)]?.owner) : this.owner;
+    if (!owner || (session && !this.checkSession(session))) throw new AuthError(401, 'sign in again');
+    if (!session && this.owners.length > 1) throw new AuthError(403, 'use a personal owner session');
+    return owner;
+  }
+
+  /** What the owner behind a session sees of their own account. */
+  profile(session?: string) {
+    const o = this.current(session);
+    const methods: SignInMethods = { password: !!o.password, sherlock: !!o.sherlock, ...(o.desktopHash ? { desktop: true } : {}) };
+    return { username: o.username, methods, shebangEmail: o.sherlock?.email ?? o.sherlock?.sub, shebangAvatar: o.sherlock?.avatar ?? undefined };
+  }
+
+  listOwners() {
+    return this.owners.map(({ username, createdAt }) => ({ username, createdAt }));
+  }
+
+  async addOwner(username: string, password: string, session?: string) {
+    if (!USERNAME.test(username) || username === '.' || username === '..') throw new AuthError(400, 'invalid user name');
+    checkPassword(password);
+    const hash = await hashPassword(password);
+    if (session) this.current(session);
+    if (!this.owner || this.nameTaken(username)) throw new AuthError(409, 'owner unavailable or already exists');
+    await this.saveOwners([...this.owners, { id: randomBytes(16).toString('hex'), username, password: hash, createdAt: new Date().toISOString() }]);
+    return this.listOwners();
+  }
+
+  private nameTaken(username: string, except?: OwnerFile): boolean {
+    return this.owners.some(o => o !== except && o.username.toLowerCase() === username.toLowerCase());
+  }
+
+  /** Their sessions end with them, and so does remote control for the account they linked to Fleet. */
+  async removeOwner(username: string) {
+    const owner = this.owners.find(o => o.username === username);
+    if (!owner) throw new AuthError(404, 'unknown owner');
+    if (this.owners.length === 1) throw new AuthError(409, 'cannot remove the last owner');
+    await this.saveOwners(this.owners.filter(o => o !== owner));
+    await this.revokeSessions(owner.id);
+    return this.listOwners();
   }
 
   /** Lets this shebang account sign in as the owner (replacing any linked before). */
-  async linkShebang(who: ShebangIdentity): Promise<void> {
-    if (!this.owner) throw new AuthError(409, 'no owner yet');
-    if (this.owner.fleetSubject && this.owner.fleetSubject !== who.sub)
+  async linkShebang(who: ShebangIdentity, session?: string): Promise<void> {
+    const owner = this.current(session);
+    if (this.owners.some(o => o !== owner && o.sherlock?.sub === who.sub)) throw new AuthError(409, 'account already linked');
+    if (owner.fleetSubject && owner.fleetSubject !== who.sub)
       throw new AuthError(409, 'Disconnect this machine from Fleet before switching accounts.');
-    await this.saveOwner({ ...this.owner, sherlock: { sub: who.sub, email: who.email, avatar: who.avatar } });
+    await this.replace(owner, { ...owner, sherlock: { sub: who.sub, email: who.email, avatar: who.avatar } });
   }
 
   /** Stops the shebang account signing in. Needs a password to fall back on. */
-  async unlinkShebang(): Promise<void> {
-    if (!this.owner?.sherlock) throw new AuthError(409, 'no shebang account is linked');
-    if (!this.owner.password && !this.owner.desktopHash) throw new AuthError(409, 'set a password first, or you could not sign in at all');
-    const { sherlock: _, ...rest } = this.owner;
-    await this.saveOwner(rest);
+  async unlinkShebang(session?: string): Promise<void> {
+    const owner = this.current(session);
+    if (!owner.sherlock) throw new AuthError(409, 'no shebang account is linked');
+    if (!owner.password && !owner.desktopHash) throw new AuthError(409, 'set a password first, or you could not sign in at all');
+    const { sherlock: _, ...rest } = owner;
+    await this.replace(owner, rest);
   }
 
-  private async saveOwner(owner: OwnerFile): Promise<void> {
-    await writeAtomic(this.file('owner.json'), JSON.stringify(owner, null, 2) + '\n');
-    this.owner = owner;
+  private async replace(owner: OwnerFile, next: OwnerFile): Promise<void> {
+    if (!this.owners.includes(owner)) throw new AuthError(409, 'sign-in changed, please reload');
+    await this.saveOwners(this.owners.map(o => o === owner ? next : o));
+  }
+
+  private async saveOwners(owners: OwnerFile[]): Promise<void> {
+    if (this.writing) throw new AuthError(409, 'another owner change is in progress');
+    this.writing = true;
+    try {
+      const [first, ...others] = owners;
+      await writeAtomic(this.file('owner.json'), JSON.stringify({ ...first, ...(others.length ? { others } : {}) }, null, 2) + '\n');
+      this.owners = owners;
+    } finally {
+      this.writing = false;
+    }
+    this.checkWatchers();
   }
 
   /** Returns a new session token, or throws 401 / 429. */
   async login(client: string, username: string, password: string): Promise<string> {
-    await this.verifyOwner(client, username, password);
-    return this.newSession();
+    return this.newSession(await this.verifyOwner(client, username, password));
   }
 
   /** Throws 401 / 429 unless these are the owner's user name and password. No session: the mobile API uses it. */
-  async verifyOwner(client: string, username: string, password: string): Promise<void> {
+  async verifyOwner(client: string, username: string, password: string): Promise<string> {
     this.limit(client);
-    const owner = this.owner;
+    const owner = this.owners.find(o => o.username === username);
     // Hash even when there is no owner or the name is wrong, so timing says nothing.
     const ok = await verifyPassword(password, owner?.password ?? DUMMY_HASH);
-    if (!owner?.password || !ok || username !== owner.username) {
+    if (!owner?.password || !ok || !this.owners.includes(owner)) {
       this.fail(client);
       throw new AuthError(401, 'wrong user name or password');
     }
     this.failures.delete(client);
+    return owner.id;
   }
 
   /**
    * Changes the password (or sets the first one, for an owner who signed up
-   * with shebang) and signs out every other session.
+   * with shebang) and signs out that owner's other sessions.
    */
   async changePassword(current: string, next: string, keepSession: string, localUsername?: string): Promise<void> {
-    if (!this.owner) throw new AuthError(409, 'no owner yet');
-    const owner = this.owner;
+    const owner = this.current(keepSession);
     if (owner.desktopHash && !localUsername) throw new AuthError(400, 'choose a username for password sign-in');
     if (localUsername !== undefined) {
       if (owner.password || (!owner.sherlock && !owner.desktopHash)) throw new AuthError(409, 'this owner already has local sign-in');
       if (!USERNAME.test(localUsername)) throw new AuthError(400, 'user names are 1-64 letters, digits, and . _ @ -');
+      if (this.nameTaken(localUsername, owner)) throw new AuthError(409, 'that user name is taken');
     }
     if (owner.password && !(await verifyPassword(current, owner.password))) throw new AuthError(403, 'current password is wrong');
     checkPassword(next);
     const password = await hashPassword(next);
-    if (owner !== this.owner) throw new AuthError(409, 'sign-in changed, please reload');
     // Converting a Shebang-only owner replaces the login in one atomic write.
-    await this.saveOwner(localUsername === undefined ? { ...owner, password }
-      : { username: localUsername, password, createdAt: owner.createdAt, fleetSubject: owner.fleetSubject });
-    const keep = hashHex(keepSession);
-    this.sessions = this.sessions[keep] ? { [keep]: this.sessions[keep] } : {};
+    await this.replace(owner, localUsername === undefined ? { ...owner, password }
+      : { id: owner.id, username: localUsername, password, createdAt: owner.createdAt, fleetSubject: owner.fleetSubject });
+    await this.revokeSessions(owner.id, hashHex(keepSession));
+  }
+
+  private async revokeSessions(owner: string, keep?: string): Promise<void> {
+    for (const [id, entry] of Object.entries(this.sessions)) if (entry.owner === owner && id !== keep) delete this.sessions[id];
     await this.saveSessions();
   }
 
@@ -405,11 +506,13 @@ export class Auth {
     // Checked after the code, so a wrong code says nothing else; a bad name or password keeps the code.
     if (!USERNAME.test(username)) throw new AuthError(400, 'user names are 1-64 letters, digits, and . _ @ -');
     checkPassword(password);
+    const target = this.owners.length === 1 ? this.owner : this.owners.find(o => o.username === username);
+    if (!target) throw new AuthError(400, 'enter an existing owner name to recover that account');
     this.recovery = undefined;
     this.failures.delete(client);
-    await this.saveOwner({ username, password: await hashPassword(password), createdAt: this.owner.createdAt });
+    await this.replace(target, { id: target.id, username, password: await hashPassword(password), createdAt: target.createdAt });
     this.sessions = {};
-    return this.newSession();
+    return this.newSession(target.id);
   }
 
   // --- sessions ------------------------------------------------------------
@@ -417,10 +520,20 @@ export class Auth {
   checkSession(token: string): boolean {
     return this.valid(this.sessions[hashHex(token)]);
   }
-  private valid(entry: Sessions[string] | undefined): boolean {
-    if (entry === undefined) return false;
-    if (typeof entry === 'number') return entry > Date.now();
-    return entry.expires > Date.now() && (!entry.link || this.remoteControl() && !!entry.sub && entry.sub === this.fleetSubject);
+  private valid(entry: Session | undefined): boolean {
+    return !!entry && entry.expires > Date.now() && this.hasOwner(entry.owner) &&
+      (!entry.link || this.remoteControl() && !!entry.sub && entry.sub === this.fleetSubject);
+  }
+
+  /** Calls `close` once the session no longer counts. Returns a function that stops watching. */
+  watchSession(token: string, close: () => void): () => void {
+    const check = () => { if (!this.checkSession(token)) close(); };
+    this.watchers.add(check);
+    check();
+    return () => this.watchers.delete(check);
+  }
+  private checkWatchers(): void {
+    for (const check of [...this.watchers]) check();
   }
 
   // --- Tubs Desktop through remote control ----------------------------------
@@ -430,19 +543,20 @@ export class Auth {
 
   /** For the linked account only. The caller has checked who is asking (src/desktop-link.ts). */
   async openLinkSession(sub: string): Promise<{ token: string; seconds: number }> {
-    if (!this.owner || !this.remoteControl() || !sub || this.fleetSubject !== sub) throw new AuthError(403, 'Use the Shebang account linked to this machine.');
+    const owner = sub && this.fleetSubject === sub ? this.fleetOwner(sub) : undefined;
+    if (!owner || !this.remoteControl()) throw new AuthError(403, 'Use the Shebang account linked to this machine.');
     const links = this.linkSessions().sort((a, b) => a[1].expires - b[1].expires);
     for (const [id] of links.slice(0, Math.max(0, links.length + 1 - LINK.most))) delete this.sessions[id];
     const token = randomBytes(32).toString('base64url');
     const now = Date.now();
-    this.sessions[hashHex(token)] = { expires: now + LINK.hours * 3_600_000, until: now + LINK.days * DAY, sub, link: true };
+    this.sessions[hashHex(token)] = { owner: owner.id, expires: now + LINK.hours * 3_600_000, until: now + LINK.days * DAY, sub, link: true };
     await this.saveSessions();
     return { token, seconds: LINK.hours * 3600 };
   }
   /** Seconds left after adding time, or nothing when it has to be opened again. */
   async extendLinkSession(token: string): Promise<number | undefined> {
     const entry = this.sessions[hashHex(token)];
-    if (typeof entry !== 'object' || !entry.link || !this.valid(entry)) return;
+    if (!entry?.link || !this.valid(entry)) return;
     const expires = Math.min(Date.now() + LINK.hours * 3_600_000, entry.until ?? 0);
     // Written at most once an hour.
     if (expires - entry.expires > 3_600_000) {
@@ -453,7 +567,7 @@ export class Auth {
     return left > 60 ? left : undefined;
   }
   private linkSessions() {
-    return Object.entries(this.sessions).filter((e): e is [string, Exclude<Sessions[string], number>] => typeof e[1] === 'object' && !!e[1].link);
+    return Object.entries(this.sessions).filter(([, entry]) => !!entry.link);
   }
   /** Whether a link may stay: for one session, one account, or anyone at all. */
   linkActive(sub?: string, session?: string): boolean {
@@ -480,21 +594,19 @@ export class Auth {
     const id = hashHex(token);
     const entry = this.sessions[id];
     const now = Date.now();
-    if (!entry) return;
-    const expires = typeof entry === 'number' ? entry : entry.expires;
-    if (expires <= now) return;
-    if (typeof entry === 'object' && entry.link) return this.extendLinkSession(token);
-    const until = (typeof entry === 'object' && entry.until) || expires + (DESKTOP_SESSION_DAYS - SESSION_DAYS) * DAY;
+    if (!entry || entry.expires <= now || !this.hasOwner(entry.owner)) return;
+    if (entry.link) return this.extendLinkSession(token);
+    const until = entry.until || entry.expires + (DESKTOP_SESSION_DAYS - SESSION_DAYS) * DAY;
     const next = Math.min(now + SESSION_DAYS * DAY, until);
     // Checkpoint at most once a day, keeping the original sign-in method.
-    if (next - expires >= DAY) {
-      const sub = this.signedInWithShebang(token) ? this.shebangSub : undefined;
-      this.sessions[id] = { expires: next, until, ...(sub ? { sub } : {}) };
+    if (next - entry.expires >= DAY) {
+      const sub = this.sessionAccount(token);
+      this.sessions[id] = { owner: entry.owner, expires: next, until, ...(sub ? { sub } : {}) };
       await this.saveSessions();
     }
     const current = this.sessions[id];
     if (!current) return;
-    const remaining = Math.floor(((typeof current === 'number' ? current : current.expires) - Date.now()) / 1000);
+    const remaining = Math.floor((current.expires - Date.now()) / 1000);
     return remaining > 0 ? remaining : undefined;
   }
 
@@ -503,17 +615,17 @@ export class Auth {
     await this.saveSessions();
   }
 
-  private async newSession(sub?: string): Promise<string> {
+  private async newSession(owner: string, sub?: string): Promise<string> {
     const token = randomBytes(32).toString('base64url');
-    const expires = Date.now() + SESSION_DAYS * DAY;
-    this.sessions[hashHex(token)] = sub ? { expires, sub } : expires;
+    this.sessions[hashHex(token)] = { owner, expires: Date.now() + SESSION_DAYS * DAY, ...(sub ? { sub } : {}) };
     await this.saveSessions();
     return token;
   }
 
   private async saveSessions(): Promise<void> {
     const now = Date.now();
-    for (const [k, exp] of Object.entries(this.sessions)) if ((typeof exp === 'number' ? exp : exp.expires) <= now) delete this.sessions[k];
+    for (const [k, exp] of Object.entries(this.sessions)) if (exp.expires <= now || !this.hasOwner(exp.owner)) delete this.sessions[k];
+    this.checkWatchers();
     // A simultaneous sign-out must always be the last write for its session.
     const save = () => writeAtomic(this.file('sessions.json'), JSON.stringify(this.sessions) + '\n');
     this.savingSessions = this.savingSessions.then(save, save);

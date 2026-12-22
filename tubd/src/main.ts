@@ -38,6 +38,7 @@ import { Auth } from './auth.ts';
 import { Downloads } from './downloads.ts';
 import { CloudflareConnect, DEFAULT_CLOUDFLARE_CLIENT, DEFAULT_OAUTH_RELAY } from './cloudflare-connect.ts';
 import { DEFAULT_RESERVED, Edge } from './edge.ts';
+import { Fleet } from './fleet.ts';
 import { MeshHead } from './mesh-head.ts';
 import { Onboarding } from './onboarding.ts';
 import { viewSource } from './view-source.ts';
@@ -225,7 +226,7 @@ const desktop = new DesktopLink({ auth, addresses: () => {
 const remoteDashboard = process.env.TUBD_REMOTE_DASHBOARD === '1' && sherlockIssuer === SHERLOCK_ISSUER &&
   (!servicesEnv || servicesEnv === 'https://services.shebang.pro')
   ? new RemoteDashboard({ dir: store.stateDir, owner: () => auth.fleetSubject, consent: () => consent.agreed,
-      bind: sub => auth.bindFleet(sub), agree: async () => { await store.setServicesConsent(true); },
+      bind: (sub, session) => auth.bindFleet(sub, session), agree: async () => { await store.setServicesConsent(true); },
       name: () => instanceSettings.name, profile: () => instanceSettings.profile,
       allowFleet: role => fleetLeader?.allowConnect(role), setRole: role => instanceSettings.setRole(role),
       changed: () => void fleetLeader?.changed().catch(() => {}), store, activity, desktop, view: viewSource(store, activity) }) : undefined;
@@ -239,7 +240,10 @@ try { await fleetLeader.init(); } catch {
   fleetLeader = undefined;
   console.error('Fleet unavailable. Check the local fleet settings.');
 }
+const fleet = new Fleet(store.stateDir, instanceSettings.uuid);
+await fleet.init();
 const handler = createHandler({
+  fleet,
   fleetLeader,
   remoteDashboard,
   meshConnect,
@@ -282,6 +286,7 @@ void store.startMesh().catch((e: Error) => console.error(`mesh: ${e.message}`));
 
 // Tubs that follow GitHub: asked every minute (every 15 with a webhook). Scheduled snapshots: checked every 5.
 setInterval(() => void store.pollSources().catch((e: Error) => console.error(`GitHub check: ${e.message}`)), 10_000).unref();
+setInterval(() => void store.scheduledScans().catch((e: Error) => console.error('image scans', e.message)), 15 * 60_000).unref();
 setInterval(() => void store.scheduledSnapshots().catch((e: Error) => console.error(`snapshots: ${e.message}`)), 5 * 60_000).unref();
 setTimeout(() => void store.scheduledSnapshots().catch(() => undefined), 60_000).unref();
 // Usage over time: the machine and every tub, each half minute, kept a week.
