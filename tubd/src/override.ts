@@ -66,7 +66,7 @@ export interface MeshAttach {
    * On shebang's mesh hub rather than the tubs mesh (Tailscale): shebang-mesh in an image tubd
    * built (meshImage), and the host's shared sidecar network (MESH_LAN_NETWORK) with its subnet.
    */
-  hub?: { image: string; lan?: { network: string; subnet: string }; head?: { network: string; endpoint: string } };
+  hub?: { image: string; gateway?: { network:string; router:string; via:string }; lan?: { network: string; subnet: string }; head?: { network: string; endpoint: string; subnet: string } };
 }
 
 /**
@@ -75,7 +75,7 @@ export interface MeshAttach {
  * without it two tubs on one machine could only meet through the hub. On it, they find each
  * other's address among the LAN addresses they report and go direct, over the bridge.
  */
-export const MESH_LAN_NETWORK = 'tubd-mesh';
+export const MESH_LAN_NETWORK = process.env.TUBD_MESH_IPV6 === '1' ? 'tubd-mesh-dual' : 'tubd-mesh';
 
 /**
  * How the sidecar starts: it shuts tubd-mesh to everything but WireGuard, then runs the client.
@@ -83,9 +83,10 @@ export const MESH_LAN_NETWORK = 'tubd-mesh';
  * tub's services around the mesh (its rules, isolation and logs). WireGuard is told by its first
  * four bytes (message types 1 to 4, then three zero bytes); the client picks its own port.
  */
-export const MESH_ENTRY = `#!/bin/sh
+function meshEntry(headGuard = '') {
+  return `#!/bin/sh
 set -e
-if [ -n "$TUBD_MESH_LAN" ]; then
+${headGuard}if [ -n "$TUBD_MESH_LAN" ]; then
   dev=$(ip -4 route show "$TUBD_MESH_LAN" | awk '{for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit }}')
   if [ -n "$dev" ]; then
     nft -f - <<EOF
@@ -94,6 +95,7 @@ delete table inet tubd_lan
 table inet tubd_lan {
 \tchain in {
 \t\ttype filter hook input priority -300; policy accept;
+\t\tiifname "$dev" ip6 hoplimit 255 icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } accept
 \t\tiifname "$dev" meta l4proto udp @th,64,32 { 0x01000000, 0x02000000, 0x03000000, 0x04000000 } accept
 \t\tiifname "$dev" drop
 \t}
@@ -108,8 +110,17 @@ EOF
     echo "tubd-mesh ($TUBD_MESH_LAN) isn't attached here: other tubs on this host are reached through the hub"
   fi
 fi
+# Keep the application network namespace alive after an owner removes the node.
+# Only an explicit enrollment by tubd can replace its credentials.
+state=/var/lib/shebang-mesh/state.json
+if [ ! -s "$state" ] || grep -q '"removed": true' "$state"; then
+  echo "Mesh enrollment removed. Waiting for explicit enrollment from Tubs."
+  exec sleep infinity
+fi
 exec shebang-mesh up --state /var/lib/shebang-mesh
 `;
+}
+export const MESH_ENTRY = meshEntry();
 
 /** How that image is built: Alpine with nftables (direct paths need it), and the client checked against its SHA-256. */
 export const MESH_DOCKERFILE = `FROM alpine:3.22
@@ -121,10 +132,38 @@ RUN wget -qO /usr/local/bin/shebang-mesh "$URL" && echo "$SUM  /usr/local/bin/sh
 ENTRYPOINT ["tubd-mesh-entry"]
 `;
 
+// Only local sidecars share the head bridge. Let the hub and controller
+// reply and carry WireGuard, without exposing application listeners to
+// another tub on that bridge. Fail closed if the interface cannot be found.
+export const HEAD_GUARD = `if [ -n "$TUBD_MESH_HEAD" ]; then
+  dev=$(ip -4 route show "$TUBD_MESH_HEAD" | awk '{for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit }}')
+  [ -n "$dev" ] || { echo "Missing mesh head interface" >&2; exit 1; }
+  nft -f - <<EOF
+table inet tubd_head
+delete table inet tubd_head
+table inet tubd_head {
+  chain in {
+    type filter hook input priority -150; policy accept;
+    iifname "$dev" ip6 hoplimit 255 icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } accept
+    iifname "$dev" ct direction reply ct state established,related accept
+    iifname "$dev" meta l4proto udp @th,64,32 { 0x01000000, 0x02000000, 0x03000000, 0x04000000 } accept
+    iifname "$dev" drop
+  }
+  chain on {
+    type filter hook forward priority -150; policy accept;
+    iifname "$dev" drop
+  }
+}
+EOF
+fi
+`;
+
+export const MESH_ENTRY_LOCAL = meshEntry(HEAD_GUARD);
+
 /** The same, from a build in tubd's own image (its own mesh head): the build is the only file sent. */
 export const MESH_DOCKERFILE_LOCAL = `FROM alpine:3.22
 RUN apk add --no-cache nftables iproute2 ca-certificates
-RUN echo ${Buffer.from(MESH_ENTRY).toString('base64')} | base64 -d > /usr/local/bin/tubd-mesh-entry && chmod 755 /usr/local/bin/tubd-mesh-entry
+RUN echo ${Buffer.from(MESH_ENTRY_LOCAL).toString('base64')} | base64 -d > /usr/local/bin/tubd-mesh-entry && chmod 755 /usr/local/bin/tubd-mesh-entry
 ARG FILE
 ARG SUM
 COPY \${FILE} /usr/local/bin/shebang-mesh
@@ -155,6 +194,7 @@ export function buildOverride(
   cgroup?: { slice: string; services: readonly string[] },
   /** Each of the tub's own networks and the subnet tubd gave it. */
   subnets: Readonly<Record<string, string>> = {},
+  plan?: import('./subnets.ts').NetworkPlan,
 ): string {
   const services = new Map<string, string[]>();
   const add = (svc: string, line: string) => services.set(svc, [...(services.get(svc) ?? []), line]);
@@ -173,20 +213,32 @@ export function buildOverride(
     const main = mesh.service;
     // In the sidecar's network namespace the main service may not expose or publish ports of its own (Docker refuses: "port exposing and the container type network mode").
     add(main, `    network_mode: "service:${MESH_SERVICE}"\n    networks: !reset {}\n    ports: !reset []\n    expose: !reset []`);
-    const sidecar = mesh.hub ? [
+    const gateway = mesh.hub?.gateway;
+    const sidecar = gateway ? [
+      `    image: ${mesh.hub!.image}`,
+      '    restart: unless-stopped',
+      '    command: ["shebang-mesh", "leaf"]',
+      '    cap_add: ["NET_ADMIN"]',
+      '    environment:',
+      `      TUBD_ROUTER: ${gateway.router}`,
+      `      TUBD_LINK: ${gateway.via}`,
+      `    volumes:\n      - ${JSON.stringify(mesh.stateDir + ':/var/lib/shebang-mesh')}`,
+    ] : mesh.hub ? [
       `    image: ${mesh.hub.image}`,
       '    restart: unless-stopped',
-      // The machine's hostname at the hub, which is how tubd finds it there.
-      `    hostname: ${JSON.stringify(mesh.hostname)}`,
+      // The hub already has the machine name from enrollment. Setting it as
+      // Docker's hostname would also publish it on the shared bridges, ahead
+      // of the peer's mesh record in Docker's DNS.
       '    cap_add: ["NET_ADMIN", "NET_RAW"]',
       '    devices: ["/dev/net/tun:/dev/net/tun"]',
       '    environment:',
-      // The single-use code comes from tubd's environment when it joins, and is never written here.
-      '      SHEBANG_MESH_CODE: ${TUBD_MESH_CODE:-}',
       `      SHEBANG_MESH_SERVER: ${JSON.stringify(mesh.loginServer)}`,
       ...(mesh.hub.lan ? [`      TUBD_MESH_LAN: ${JSON.stringify(mesh.hub.lan.subnet)}`] : []),
       // On the instance's own head: the agent over the head's network, not round the router.
-      ...(mesh.hub.head ? [`      SHEBANG_MESH_HUB_ENDPOINT: ${JSON.stringify(mesh.hub.head.endpoint)}`] : []),
+      ...(mesh.hub.head ? [
+        `      SHEBANG_MESH_HUB_ENDPOINT: ${JSON.stringify(mesh.hub.head.endpoint)}`,
+        `      TUBD_MESH_HEAD: ${JSON.stringify(mesh.hub.head.subnet)}`,
+      ] : []),
       // shebang-mesh answers <machine>.mesh.internal itself and passes the rest to Docker's resolver, so sibling services still resolve.
       `    volumes:\n      - ${JSON.stringify(`${mesh.stateDir}:/var/lib/shebang-mesh`)}`,
     ] : [
@@ -210,9 +262,12 @@ export function buildOverride(
     // The main service's networks, where the sidecar answers to its name, and the edge network if it is public.
     const nets = ['    networks:'];
     for (const n of mesh.networks.length ? mesh.networks : ['default']) nets.push(`      ${JSON.stringify(n)}:`, `        aliases: ${JSON.stringify([main])}`);
+    const compat = plan?.compatibility.get(main);
+    if (compat) nets.push(`      ${JSON.stringify(compat.network)}: {}`);
     const onEdge = edge?.services.get(main);
     if (onEdge) nets.push('      tubd-edge:', `        aliases: ${JSON.stringify(onEdge.aliases)}`);
     // Never the sidecar's way out: its own networks keep the default route, whatever the names sort as.
+    if (gateway) nets.push('      tubd-uplink:', `        ipv4_address: ${gateway.via}`);
     if (mesh.hub?.lan) nets.push('      tubd-mesh:', '        gw_priority: -1');
     if (mesh.hub?.head) nets.push(`      ${JSON.stringify(mesh.hub.head.network)}:`, ...(mesh.hub.lan ? ['        gw_priority: -1'] : []));
     sidecar.push(nets.join('\n'));
@@ -223,21 +278,39 @@ export function buildOverride(
     // keepDefault: the service lists no networks, so it is on `default`
     // implicitly, and listing networks here would drop that.
     const nets = ['    networks:'];
+    const compat = plan?.compatibility.get(svc);
+    if (compat) nets.push(`      ${JSON.stringify(compat.network)}: {}`);
     if (a.keepDefault) nets.push('      default: {}');
     nets.push('      tubd-edge:', `        aliases: ${JSON.stringify(a.aliases)}`);
     add(svc, nets.join('\n'));
   }
   if (cgroup) for (const svc of [...cgroup.services, ...(mesh ? [MESH_SERVICE] : [])]) add(svc, `    cgroup_parent: ${JSON.stringify(cgroup.slice)}`);
-  const own = Object.entries(subnets).sort(([a], [b]) => a.localeCompare(b));
+  for (const [svc, { network, implicit }] of plan?.compatibility ?? []) {
+    if (mesh?.service === svc || edge?.services.has(svc)) continue;
+    add(svc, `    networks:\n${implicit ? '      default: {}\n' : ''}      ${JSON.stringify(network)}: {}`);
+  }
+  const compatNetworks = new Set(Array.from(plan?.compatibility.values() ?? [], c => c.network));
+  const own = [...new Set([...Object.keys(subnets), ...(plan?.ipv6 ?? []), ...compatNetworks])].sort();
   if (services.size === 0 && !volumes.length && !own.length) return 'services: {}\n';
   const lines = ['# Written by tubd. Not part of the tub; regenerated when it changes.', 'services:'];
   if (services.size === 0) lines[1] = 'services: {}';
   for (const [svc, body] of services) lines.push(`  ${JSON.stringify(svc)}:`, ...body);
   const external: string[] = [];
   if (attached) external.push('  tubd-edge:', `    name: ${JSON.stringify(edge!.network)}`, '    external: true');
+  if (mesh?.hub?.gateway) external.push('  tubd-uplink:', `    name: ${JSON.stringify(mesh.hub.gateway.network)}`, '    external: true');
   if (mesh?.hub?.lan) external.push('  tubd-mesh:', `    name: ${JSON.stringify(mesh.hub.lan.network)}`, '    external: true');
   if (mesh?.hub?.head) external.push(`  ${JSON.stringify(mesh.hub.head.network)}:`, `    name: ${JSON.stringify(mesh.hub.head.network)}`, '    external: true');
-  for (const [net, subnet] of own) external.push(`  ${JSON.stringify(net)}:`, '    ipam:', '      config:', `        - subnet: ${JSON.stringify(subnet)}`);
+  for (const net of own) {
+    const subnet = subnets[net];
+    const v6 = plan?.ipv6.has(net);
+    external.push(`  ${JSON.stringify(net)}:`);
+    if (compatNetworks.has(net)) external.push('    labels:', `      tubd.ipv4-compat: ${JSON.stringify(PROJECT_PREFIX + tub)}`);
+    if (v6) {
+      external.push('    enable_ipv6: true');
+      if (!plan?.ipv4.includes(net)) external.push('    enable_ipv4: false');
+    }
+    if (subnet) external.push('    ipam:', '      config:', `        - subnet: ${JSON.stringify(subnet)}`);
+  }
   if (external.length) lines.push('networks:', ...external);
   if (volumes.length) {
     lines.push('volumes:');

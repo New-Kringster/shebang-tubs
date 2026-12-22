@@ -100,7 +100,7 @@ interface TunnelConfig {
    * frpc with the configuration services hands out (tunnelId is then only a
    * key, `relay-<name>`, and tunnelToken is empty).
    */
-  relay?: { name: string };
+  relay?: { name: string; pathBased?: boolean };
   zone: Zone;
   tunnelId: string;
   tunnelName: string;
@@ -225,6 +225,8 @@ export class Edge {
   private readonly front: () => boolean;
   /** The routes last set, for changes to tubd's Caddy between them. */
   private lastRoutes: Route[] = [];
+  private fleet: ProxyRoute[] = [];
+  private caddyWork: Promise<unknown> = Promise.resolve();
   /** Whether tubd's Caddy may be running: it is made, or was found at start. */
   private caddyUp = false;
   /** The configuration and ports tubd's Caddy was last brought up with: the same again changes nothing. */
@@ -320,6 +322,10 @@ export class Edge {
   get relayName(): string | undefined {
     return this.cfgs.find((c) => c.relay)?.relay?.name;
   }
+  get pathRelay(): boolean {
+    return this.cfgs.some(c => c.relay?.pathBased);
+  }
+
   /** Whether the relay can be used now (Shebang services agreed to and the account connected). */
   get relayOffered(): boolean {
     return this.relayApiOf() !== undefined;
@@ -359,6 +365,13 @@ export class Edge {
 
   /** The tunnel that serves a hostname: the connected domain it ends in (the longest, when domains nest). */
   owner(hostname: string): TunnelConfig | undefined {
+    // Address records keep the complete public address (without https://).
+    // Only our path relay can claim an address containing a path.
+    if (hostname.includes('/')) {
+      const [host, label, end, ...rest] = hostname.split('/');
+      return this.cfgs.find(c => c.relay?.pathBased && host === `${c.relay.name}.${c.zone.name}` &&
+        !!label && LABEL.test(label) && end === '' && !rest.length);
+    }
     return [...this.cfgs].sort((a, b) => b.zone.name.length - a.zone.name.length).find((c) => hostname === c.zone.name || hostname.endsWith(`.${c.zone.name}`));
   }
   private ownerOf(hostname: string): TunnelConfig {
@@ -395,6 +408,7 @@ export class Edge {
     }
     const cfg = want ? this.byDomain(want) : this.main();
     if (!LABEL.test(label)) throw new TubError(400, `an address must be lowercase letters, digits and dashes (${LABEL})`);
+    if (cfg.relay?.pathBased) return `${cfg.relay.name}.${cfg.zone.name}/${label}/`;
     if (this.reserved.has(label)) throw new TubError(409, `${label}.${cfg.zone.name} is reserved`);
     if (cfg.relay) {
       // tubs.dev is one level deep: <label>-<instance name>.tubs.dev.
@@ -545,7 +559,7 @@ export class Edge {
     if (have && have.relay!.name !== name) throw new TubError(409, `${RELAY_DOMAIN} is already connected as ${have.relay!.name}`);
     if (!have) this.notYet(RELAY_DOMAIN);
     const r = await api.create(name, this.id);
-    const cfg: TunnelConfig = { key: RELAY_KEY, relay: { name: r.name }, zone: { id: '', name: r.domain, accountId: '' }, tunnelId: `relay-${r.name}`, tunnelName: `tubsdev-${r.name}`, tunnelToken: '' };
+    const cfg: TunnelConfig = { key: RELAY_KEY, relay: { name: r.name, pathBased: r.pathBased }, zone: { id: '', name: r.domain, accountId: '' }, tunnelId: `relay-${r.name}`, tunnelName: `tubsdev-${r.name}`, tunnelToken: '' };
     await this.save([...this.cfgs.filter((c) => !c.relay), cfg]);
     await this.ensureConnector(cfg);
     return this.status();
@@ -713,13 +727,24 @@ export class Edge {
     if (!this.enabled) this.main();
     const extra = this.relayDashboardHost;
     // Analytics: tubd answers /_shebang/ on every tub address, over the edge network.
-    const tubd = this.dashboard && routes.length && this.shebangPaths() ? await this.attachDashboard() : undefined;
-    const tubs = tubd ? routes.map((r) => ({ ...r, paths: [{ path: SHEBANG_PATH, service: tubd }] })) : routes;
+    const shared = (r: Route) => !!this.owner(r.hostname)?.relay?.pathBased;
+    const tubd = this.dashboard && routes.some(r => !shared(r)) && this.shebangPaths() ? await this.attachDashboard() : undefined;
+    const tubs = tubd ? routes.map((r) => shared(r) ? r : ({ ...r, paths: [{ path: SHEBANG_PATH, service: tubd }] })) : routes;
     const all = [...tubs, ...(this.dashboardHost ? [this.dashboardRoute(this.dashboardHost)] : []), ...(extra ? [this.dashboardRoute(extra)] : [])];
     this.lastRoutes = all;
     // tubd's Caddy first, so it knows every address before the connectors send them there.
     const { fronted, error } = await this.syncCaddy(all);
     for (const cfg of this.cfgs) {
+      if (cfg.relay?.pathBased) {
+        // No dashboard, analytics side door or direct-to-tub fallback on this host.
+        const active = routes.some(r => this.owner(r.hostname) === cfg && r.hostname.includes('/'));
+        const hostname = `${cfg.relay.name}.${cfg.zone.name}`;
+        await this.relayApi().setRoutes(cfg.relay.name, active && fronted
+          ? [{ hostname, service: this.frontService, tub: '_router' }] : []);
+        await this.ensureFrpc(cfg);
+        if (active && !fronted) throw new TubError(502, error ?? 'Local path routing is unavailable');
+        continue;
+      }
       // The dashboard goes to tubd straight: its sign-in and console don't need counting.
       // A route with rules never goes to its tub straight: while Caddy is down it is left out (fail closed, not open).
       const mine = all
@@ -802,7 +827,7 @@ export class Edge {
 
   /** https://<label>.<domain> for the dashboard, on the main domain, when it is published and a tunnel is on. */
   get dashboardHost(): string | undefined {
-    return this.dashboard && this.cfgs[0] ? `${this.dashboard.label}.${this.cfgs[0].zone.name}` : undefined;
+    return this.dashboard && this.cfgs[0] && !this.cfgs[0].relay?.pathBased ? `${this.dashboard.label}.${this.cfgs[0].zone.name}` : undefined;
   }
 
   /**
@@ -877,6 +902,7 @@ export class Edge {
 
   /** On tubs.dev: refuses a hostname shebang services won't give this instance. */
   private async relayFree(cfg: TunnelConfig, hostname: string): Promise<void> {
+    if (cfg.relay?.pathBased) return; // Paths are unique locally. Services has already reserved the host.
     const r = await this.relayApi().hostname(cfg.relay!.name, hostname);
     if (!r.available) throw new TubError(409, r.message ?? `${hostname} is not available`);
   }
@@ -1118,12 +1144,12 @@ export class Edge {
    * one with traffic analytics on, else for the ones with rules.
    */
   private fronts(all: readonly Route[] | undefined = this.lastRoutes): boolean {
-    return this.cfgs.length > 0 && (this.front() || !!all?.some((r) => r.rules && this.owner(r.hostname)));
+    return this.cfgs.length > 0 && (this.front() || this.pathRelay || !!all?.some((r) => r.rules && this.owner(r.hostname)));
   }
 
   /** Whether a route goes through tubd's Caddy on its way from a tunnel. */
   private frontedRoute(r: Route): boolean {
-    return r.tub !== DASHBOARD_TUB && (this.front() || !!r.rules);
+    return r.tub !== DASHBOARD_TUB && (this.front() || !!r.rules || !!this.owner(r.hostname)?.relay?.pathBased);
   }
 
   /**
@@ -1155,7 +1181,33 @@ export class Edge {
    * front of the tunnels' addresses; when it can't start, they go to the
    * tubs straight and the direct addresses note why.
    */
-  private async syncCaddy(all: readonly Route[]): Promise<{ fronted: boolean; error?: string }> {
+  private syncCaddy(all: readonly Route[]) {
+    const next = this.caddyWork.then(() => this.updateCaddy(all));
+    this.caddyWork = next.catch(() => {});
+    return next;
+  }
+
+  // A leader can only use its own running Direct Caddy domain, never
+  // someone else's reverse proxy, an account relay or new open ports.
+  async fleetDomain() {
+    if (!this.proxies.some(p => p.kind === 'direct')) return;
+    return (await this.proxySummaries()).find(p => p.kind === 'direct' && p.connector === 'running' && !p.error)?.domain;
+  }
+  async fleetRoutes(routes: { hostname: string; socket: string; proof: string }[]) {
+    const seen = new Set<string>();
+    const fleet = routes.map(({ hostname, socket, proof }) => {
+      if (!/^fleet-[a-f0-9]{24}\.sock$/.test(socket) || !/^[\w-]{43}$/.test(proof) ||
+          this.proxyFor(hostname)?.kind !== 'direct' || this.lastRoutes.some(r => r.hostname === hostname) ||
+          seen.has(hostname)) throw new TubError(409, 'This web address is unavailable.');
+      seen.add(hostname);
+      return { hostname, tub: '_fleet', paths: [], upstream: 'unix//etc/tubd-caddy/' + socket, fleetProof: proof };
+    });
+    this.fleet = fleet;
+    const { error } = await this.syncCaddy(this.lastRoutes);
+    if (error) throw new TubError(503, 'Could not update the leader’s web proxy.');
+  }
+
+  private async updateCaddy(all: readonly Route[]): Promise<{ fronted: boolean; error?: string }> {
     const direct = this.proxies.filter((p) => p.kind === 'direct');
     const front = this.fronts(all);
     if (!front && !direct.length) {
@@ -1188,10 +1240,20 @@ export class Edge {
     const front = this.fronts(all);
     if (!front && !direct.length) return false;
     this.caddyUp = true;
-    const tubRoutes = all.filter((r) => r.tub !== DASHBOARD_TUB && this.owner(r.hostname));
+    const tubRoutes = all.filter(r => {
+      const owner = this.owner(r.hostname);
+      return r.tub !== DASHBOARD_TUB && owner && (!owner.relay?.pathBased || r.hostname.includes('/'));
+    });
     const config = edgeCaddyConfig({
-      front: front ? tubRoutes.filter((r) => this.frontedRoute(r)).map((r) => ({ tub: r.tub, hostname: r.hostname, upstream: serviceOf(r), paths: (r.paths ?? []).map((x) => ({ path: x.path, upstream: x.service })), ...(r.rules ? { rules: r.rules } : {}) })) : undefined,
-      direct: direct.length ? direct.flatMap((p) => this.proxyRoutes(p, all.filter((r) => this.proxyFor(r.hostname) === p))) : undefined,
+      front: front ? tubRoutes.filter(r => this.frontedRoute(r)).map(r => {
+        const [hostname, label] = r.hostname.split('/');
+        return { tub: r.tub, hostname, ...(label ? { mount: '/' + label } : {}), upstream: serviceOf(r),
+          paths: (r.paths ?? []).map(x => ({ path: x.path, upstream: x.service })), rules: r.rules };
+      }) : undefined,
+      direct: direct.length ? [
+        ...direct.flatMap((p) => this.proxyRoutes(p, all.filter((r) => this.proxyFor(r.hostname) === p))),
+        ...this.fleet.filter(r => this.proxyFor(r.hostname)?.kind === 'direct' && !all.some(other => r.hostname === other.hostname)),
+      ] : undefined,
       email: direct.find((p) => p.email)?.email,
       log: this.front(),
     });

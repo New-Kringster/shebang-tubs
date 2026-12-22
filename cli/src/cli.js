@@ -1263,7 +1263,7 @@ const COMMANDS = {
   design: { usage: 'design [--css] | design set <file.json> | design clear', summary: "The owner's design system, if they set one: colours, fonts and corners for every tub's pages. --css prints it as CSS variables to copy into the tub. set it when the owner asks for one or says what they like; clear when they ask.", more: DESIGN_HELP, run: design },
   logout: { usage: 'logout [url]', summary: 'Revoke the saved key on the instance and forget it.', run: logout },
   status: { usage: 'status', summary: 'Which instance and agent the saved key belongs to; exits 1 if not logged in.', run: status },
-  guide: { usage: 'guide [topic]', summary: `How tubs are built, for an agent to read first (markdown); then a topic before working on it: ${GUIDE_TOPICS.join(', ')}. Works offline.`, run: guide },
+  guide: { usage: 'guide [topic]', summary: `Read first. See format for IPv6 and services for mesh. Topics: ${GUIDE_TOPICS.join(', ')}. Works offline.`, run: guide },
   instance: { usage: 'instance', summary: 'The instance: version, host address, port range, services.', run: simple(() => ['GET', '/v1/instance']) },
   list: { usage: 'list', summary: 'Every tub and the state of its services.', run: simple(() => ['GET', '/v1/tubs']) },
   get: { usage: 'get <tub>', summary: 'One tub.', run: simple(needing(1, 'get <tub>', (a) => ['GET', tub(a[0])])) },
@@ -1422,9 +1422,15 @@ const COMMANDS = {
     run: simple(needing(1, 'env <tub> [KEY=value …] [--unset KEY]… [--apply] [--reveal]', (a, f) => envRequest(a, f))),
   },
   check: { usage: 'check <tub> [--force]', summary: 'Ask GitHub now and deploy a new commit.', run: simple(needing(1, 'check <tub> [--force]', (a, f) => ['POST', `${tub(a[0])}/source/check`, { force: f.force === true }])) },
+  mesh: { usage: 'mesh <tub> [on|off]', summary: 'Show, request or disable a mesh sidecar for one tub.', run: simple(needing(1, 'mesh <tub> [on|off]', (a) => {
+    const p = tub(a[0]) + '/mesh';
+    if (!a[1]) return ['GET', p];
+    if (!['on', 'off'].includes(a[1])) throw usageError('Expected on or off');
+    return ['PUT', p, { on: a[1] === 'on' }];
+  })) },
   projects: {
     usage: 'projects [project]',
-    summary: 'Projects the tubs here are part of (project: in tub.yaml), with every part on this instance and on others on the same mesh head. Parts reach each other by tub name.',
+    summary: 'Projects the tubs here are part of (project: in tub.yaml), with every part on this instance and on others on the same mesh head. After mesh <tub> on for each part, they reach each other by tub name.',
     run: simple((a) => ['GET', a[0] ? `/v1/projects/${encodeURIComponent(a[0])}` : '/v1/projects']),
   },
   services: { usage: 'services', summary: 'Shebang services (MQTT, TURN): connected, tier, how tubs use them.', run: simple(() => ['GET', '/v1/services']) },

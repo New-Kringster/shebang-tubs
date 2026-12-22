@@ -19,16 +19,20 @@
         <div class="rail">
           <a class="nav-item" href="#/" data-nav="overview" data-icon="compass"><span>Overview</span></a>
           <a class="nav-item" href="#/tubs" data-nav="tubs" data-icon="grid"><span>Tubs</span></a>
+          <a class="nav-item" id="network-center" data-nav="mesh" href="#/settings/mesh" data-icon="network"><span>Network center</span></a>
           <button type="button" class="nav-item" id="receipts" aria-haspopup="dialog" data-icon="clock">
             <span>Activity</span><span class="count" id="unseen" hidden>0</span>
           </button>
           <a class="nav-item" href="#/settings" data-nav="settings" data-icon="gear"><span>Settings</span></a>
-          <a class="nav-item" href="#/settings/account" data-nav="account" data-icon="user"><span>Account</span></a>
           <button class="nav-item" id="goto" data-icon="search" aria-keyshortcuts="Control+K"><span>Search</span></button>
           <span class="nav-spacer"></span>
-          <button type="button" class="nav-item" id="signout" data-icon="logout"><span>Sign out</span></button>
+          <button type="button" class="nav-item" data-nav="account" data-icon="user" popovertarget="account-actions"><span>Account</span></button>
         </div>
       </nav>
+      <div class="menu-list" id="account-actions" popover>
+        <a class="menu-item" href="#/settings/account" data-icon="user">Account settings</a>
+        <button type="button" class="menu-item" id="signout" data-icon="logout">Sign out</button>
+      </div>
       <main id="main" tabindex="-1">
         <p class="loading">Loading</p>
       </main>

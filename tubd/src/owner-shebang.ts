@@ -16,7 +16,8 @@ import path from 'node:path';
 import type { ShebangIdentity } from './auth.ts';
 import { TubError } from './errors.ts';
 
-export type ShebangMode = 'setup' | 'login' | 'link';
+export type ShebangMode = 'setup' | 'login' | 'link' | 'fleet';
+type FleetChoice = { role?: 'leader' | 'node'; scope: 'show' | 'manage'; agree: boolean; session: string; view?: boolean };
 export const CALLBACK_PATH = '/v1/owner/shebang/callback';
 const PENDING_MS = 10 * 60_000;
 
@@ -65,7 +66,7 @@ export class OwnerShebang {
   private readonly issuer: string;
   private readonly fetch: Fetch;
   private discovery?: Discovery;
-  private pending = new Map<string, { verifier: string; mode: ShebangMode; origin: string; browser: string; at: number }>();
+  private pending = new Map<string, { verifier: string; mode: ShebangMode; origin: string; browser: string; at: number; fleet?: FleetChoice }>();
   /** The origin of sherlock's embedded sign-in. */
   readonly embedOrigin: string;
 
@@ -81,7 +82,7 @@ export class OwnerShebang {
    * the owner is using; the callback comes back there. Returns the URL and a
    * value for the browser-binding cookie.
    */
-  async start(origin: string, mode: ShebangMode, embed?: Record<string, string>): Promise<{ url: string; browser: string }> {
+  async start(origin: string, mode: ShebangMode, embed?: Record<string, string>, fleet?: FleetChoice): Promise<{ url: string; browser: string }> {
     if (!shebangOriginAllowed(origin)) {
       throw new TubError(400, `Sign in with shebang needs the dashboard on https or http://localhost; ${origin} is neither. Use the Tailscale https address or the public address.`);
     }
@@ -93,7 +94,7 @@ export class OwnerShebang {
     const state = randomBytes(18).toString('base64url');
     const verifier = randomBytes(32).toString('base64url');
     const browser = randomBytes(18).toString('base64url');
-    this.pending.set(state, { verifier, mode, origin, browser, at: now });
+    this.pending.set(state, { verifier, mode, origin, browser, at: now, fleet });
     const q = new URLSearchParams({
       response_type: 'code',
       client_id: client,
@@ -112,7 +113,8 @@ export class OwnerShebang {
   }
 
   /** Exchanges the code and asks sherlock who signed in. Each state works once, in the browser that started it. */
-  async finish(code: string, state: string, browser: string | undefined): Promise<{ who: ShebangIdentity; mode: ShebangMode; origin: string }> {
+  async finish(code: string, state: string, browser: string | undefined,
+    approve?: (choice: FleetChoice, subject: string, accessToken: string) => Promise<void>): Promise<{ who: ShebangIdentity; mode: ShebangMode; origin: string }> {
     const p = this.pending.get(state);
     this.pending.delete(state);
     if (!p || Date.now() - p.at > PENDING_MS || !browser || browser !== p.browser) {
@@ -135,6 +137,11 @@ export class OwnerShebang {
     if (!tok.access_token) throw new TubError(502, 'sherlock gave no access token');
     const info = await this.json<{ sub?: string; email?: string; picture?: string; avatar_url?: string }>(d.userinfo_endpoint, { headers: { authorization: `Bearer ${tok.access_token}` } });
     if (!info.sub) throw new TubError(502, 'sherlock did not say who signed in');
+    if (p.mode === 'fleet') {
+      if (!approve || !p.fleet) throw new TubError(403, 'Open Connect from the local dashboard.');
+      await approve(p.fleet, info.sub, tok.access_token);
+      return { who: { sub: info.sub }, mode: p.mode, origin: p.origin };
+    }
     // The account photo can override the original provider's picture. Never
     // retain a token or make a successful login depend on the profile service.
     let avatar = info.picture ?? info.avatar_url;

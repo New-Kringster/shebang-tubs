@@ -10,7 +10,10 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { joinedHead, MESH_ROOT, MeshHead, OWN_HEAD_SERVER } from '../src/mesh-head.ts';
+import { InstanceSettings } from '../src/instance.ts';
+import { TubStore } from '../src/store.ts';
+import { ShebangServices } from '../src/shebang-services.ts';
+import { checkJoinCode, enrollSidecar, joinedHead, MESH_ROOT, MeshHead, OWN_HEAD_SERVER } from '../src/mesh-head.ts';
 
 const WG = (n: number) => Buffer.alloc(32, n).toString('base64');
 
@@ -118,16 +121,22 @@ test('own head: its tubs join over the head\'s network with a single-use code, a
     const url = new URL(req.url ?? '/', 'http://tubd');
     void head.machines(req, res, url, req.method ?? 'GET').then((done) => {
       if (!done) res.writeHead(404).end('tubd');
-    }, (e: { status?: number; message: string }) => res.writeHead(e.status ?? 500).end(e.message));
+    }, (e: { status?: number; message: string; extra?: object }) => res.writeHead(e.status ?? 500).end(JSON.stringify({ error: e.message, ...e.extra })));
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   try {
     await assert.rejects(head.api.join('notes-tub', 'tubs'), /mesh head is off/);
+    for (const [method, route] of [['GET', 'node'], ['POST', 'node/report'], ['GET', 'node/project']] as const) {
+      const unavailable = await fetch(`${base}/hub/v1/${route}`, { method, headers: { authorization: 'Bearer shebang_node_test' } });
+      assert.equal(unavailable.status, 503, 'a starting head must not send machines to dashboard sign-in');
+    }
     assert.equal((await fetch(`${base}/hub/dl/SHA256SUMS`)).status, 404, 'off: not the head\'s path');
     await head.start({ endpoint: 'mesh.example.com:51820', port: 51820, publicUrl: 'https://tub.example.com' });
     await head.hub!.agentHello(WG(200));
 
+    let address = 'https://tub.example.com';
+    await head.start({ endpoint: 'mesh.example.com:51820', port: 51820, publicUrl: address }, () => address);
     const j = await head.api.join('notes-tub', 'tubs');
     assert.equal(j.server, OWN_HEAD_SERVER);
     assert.equal(j.server, 'http://tubd-head-control:7070');
@@ -135,7 +144,17 @@ test('own head: its tubs join over the head\'s network with a single-use code, a
     const arch = process.arch === 'arm64' ? 'arm64' : 'amd64';
     assert.deepEqual(j.client, { url: `local:shebang-mesh-linux-${arch}`, sha256: createHash('sha256').update(`build ${arch}`).digest('hex') });
 
-    const sums = await (await fetch(`${base}/hub/dl/SHA256SUMS`)).text();
+    const builds = await fetch(`${base}/hub/dl/SHA256SUMS`);
+    assert.equal(builds.headers.get('x-tubs-head'), 'braven');
+    const sums = await builds.text();
+    address = 'https://renamed.example.org';
+    for (const command of Object.values(head.hub!.commands(j.code))) assert.ok(command.includes(address));
+    assert.equal((await head.status()).settings?.publicUrl, address);
+    await checkJoinCode(base, j.code);
+    await checkJoinCode(base, j.code);
+    const script = await (await fetch(`${base}/j/${j.code}`)).text();
+    assert.ok(script.includes(address) && !script.includes('tub.example.com'));
+    address = 'https://tub.example.com';
     assert.match(sums, new RegExp(`^${j.client.sha256}  shebang-mesh-linux-${arch}$`, 'm'));
     assert.equal((await fetch(`${base}/v1/tubs`)).status, 404, 'anything else is tubd\'s');
 
@@ -144,11 +163,39 @@ test('own head: its tubs join over the head\'s network with a single-use code, a
     assert.equal(joined.status, 201);
     const cfg = (await joined.json()) as { node: { name: string; address: string }; hub: { endpoint: string } };
     assert.equal(cfg.node.name, 'notes-tub');
+    assert.equal(head.hub!.view({ sub: 'owner' }).nodes[0]?.deviceType, 'tub');
     assert.match(cfg.node.address, /^100\.(9[6-9]|10\d|11[01])\./, 'the own head\'s pool, not shebang\'s');
     assert.equal(cfg.hub.endpoint, 'mesh.example.com:51820');
     const again = await fetch(`${base}/hub/v1/join`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: j.code, publicKey: WG(2) }) });
     assert.equal(again.status, 404, 'single use');
+    await assert.rejects(checkJoinCode(base, j.code), /used up/);
+    const join = { server: base, code: (await head.hub!.createCode({ sub: 'owner' }, { network: 'tubs', uses: 2 })).code };
+    const release = await enrollSidecar(join, 'remote', dir);
+    const saved = await import('node:fs/promises').then(fs => fs.readFile(path.join(dir, 'state.json'), 'utf8'));
+    assert.ok(!saved.includes(join.code));
+    const enrollment = JSON.parse(saved);
+    assert.equal(Buffer.from(enrollment.privateKey, 'base64').length, 32);
+    assert.equal(enrollment.config.node.name, 'remote');
+    assert.equal(enrollment.config.token, undefined);
+    await release();
+    assert.equal(head.hub!.view({ sub: 'owner' }).nodes.length, 1);
+    await checkJoinCode(base, join.code);
+    await assert.rejects(enrollSidecar(join, 'rollback', path.join(dir, 'missing')), /ENOENT/);
+    assert.equal(head.hub!.view({ sub: 'owner' }).nodes.length, 1);
+    await assert.rejects(checkJoinCode(base, join.code), /used up/);
 
+    assert.equal((await head.api.list()).limit, 250);
+    const settings = { endpoint: 'mesh.example.com:51820', port: 51820, publicUrl: address };
+    await head.start({ ...settings, maxDevices: 1 }, () => address);
+    const second = await head.api.join('second-tub', 'tubs');
+    const joinAnother = () => fetch(`${base}/hub/v1/join`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: second.code, publicKey: WG(3), hostname: 'second-tub' }) });
+    await assert.rejects(enrollSidecar({ server: base, code: second.code }, 'full', dir), /full/);
+    assert.equal((await joinAnother()).status, 409, 'an offline device occupies its slot');
+    await head.start({ ...settings, maxDevices: 2 }, () => address);
+    assert.equal((await joinAnother()).status, 201, 'raising the cap allows the waiting join');
+    await assert.rejects(head.start({ ...settings, maxDevices: 1 }, () => address), /Remove devices/);
+    assert.equal((await head.api.list()).limit, 2);
+    await head.api.remove((await head.api.list()).nodes.find(n => n.hostname === 'second-tub')!.id);
     const list = await head.api.list();
     assert.equal(list.loginServer, 'https://tub.example.com');
     assert.equal(list.nodes[0]?.network, 'tubs');
@@ -205,6 +252,17 @@ test('a head joined with a code: the client from that head, its machines from wh
     const list = await api.list();
     assert.deepEqual(list.nodes.map((n) => [n.id, n.hostname, n.addresses[0], n.online]), [['n1', 'notes-home', '100.96.16.2', true], ['n2', 'chat-home', '100.96.16.3', false]], 'only machines on this head, online by their last handshake');
 
+    await writeFile(path.join(dir, 'notes', 'status.json'), JSON.stringify({ lastHandshake: Math.floor(Date.now() / 1000), controlStale: true }));
+    assert.equal((await api.list()).nodes.find(n => n.id === 'n1')?.controlStale, true);
+    await writeFile(path.join(dir, 'notes', 'status.json'), JSON.stringify({ lastHandshake: Math.floor(Date.now() / 1000), updatedAt: Math.floor(Date.now() / 1000) - 60 }));
+    assert.equal((await api.list()).nodes.find(n => n.id === 'n1')?.online, false, 'stopped sidecar with a recent handshake');
+
+    // A recent handshake can predate the head switching this machine off.
+    sidecars.push(await sidecar('paused', {
+      server: 'https://head.example.com', token: 'paused-token',
+      config: { node: { id: 'n4', name: 'paused-home', disabled: true } },
+    }, { lastHandshake: Math.floor(Date.now() / 1000) }));
+    assert.equal((await api.list()).nodes.find((n) => n.id === 'n4')?.online, false);
     await api.remove('n2');
     assert.ok(asked.includes('DELETE https://head.example.com/hub/v1/node Bearer shebang_node_2'), 'with the machine\'s own token');
     await assert.rejects(api.remove('n3'), /no machine/);
@@ -213,6 +271,85 @@ test('a head joined with a code: the client from that head, its machines from wh
       throw new Error('connect ECONNREFUSED');
     }) as typeof fetch);
     await assert.rejects(down.join('', 'tubs'), /can't reach the mesh head at https:\/\/down.example.com: connect ECONNREFUSED/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a local head follows the published dashboard across domain changes and restarts, preserving custom URLs', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-address-'));
+  const instance = new InstanceSettings(dir);
+  const head = new MeshHead({ stateDir: dir, id: () => 'abc123', self: 'tubd-container', ownerName: () => 'studio', meshRoot: await meshRoot(dir), run: fakeDocker().run, agentPort: 0 });
+  const edge = { dashboardLabel: 'studio', dashboardHost: 'studio.old.example' };
+  const store = new TubStore({ dir, hostAddress: 'localhost', portRange: [20000, 20999], instance, meshHead: head, edge: edge as never });
+  try {
+    await instance.init();
+    const own = { kind: 'own' as const, host: '192.0.2.2', port: 51820, publicUrl: 'https://studio.old.example' };
+    await instance.setMeshHead({ ...own, maxDevices: 11 });
+    await store.startMesh();
+    assert.equal(head.hub?.cfg.maxNodes, 11);
+    await store.setInstanceMesh(false);
+    await store.syncMesh();
+    await store.startMesh();
+    assert.equal(head.on, false);
+    await store.setInstanceMesh(true);
+    await store.syncMesh();
+    assert.equal(head.hub?.cfg.maxNodes, 11);
+    edge.dashboardHost = 'studio.new.example';
+    assert.equal((await store.meshHeadView()).own.settings?.publicUrl, 'https://studio.new.example');
+    assert.ok(head.hub!.commands('example').unix.includes('https://studio.new.example/j/'));
+    await store.startMesh();
+    assert.equal(head.hub!.cfg.publicUrl, 'https://studio.new.example');
+    await store.setMeshHead({ ...own, publicUrl: 'https://private.example:8443' });
+    await store.syncMesh();
+    edge.dashboardHost = 'renamed.new.example';
+    assert.equal(head.hub!.cfg.publicUrl, 'https://private.example:8443');
+    await store.setMeshHead({ ...own, publicUrl: 'https://renamed.new.example' });
+    await store.syncMesh();
+    edge.dashboardHost = 'renamed.latest.example';
+    assert.equal(head.hub!.cfg.publicUrl, 'https://renamed.latest.example');
+    for (const host of ['2001:db8::7', '[2001:db8::7]']) {
+      await store.setMeshHead({ ...own, host });
+      await store.syncMesh();
+      assert.equal(head.hub!.cfg.endpoint, '[2001:db8::7]:51820');
+      await store.startMesh();
+      assert.equal(head.hub!.cfg.endpoint, '[2001:db8::7]:51820');
+    }
+    await assert.rejects(store.setMeshHead({ ...own, host: '[2001:db8::7]:99' }), /host is the address/);
+  } finally {
+    await head.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('the hosted editor uses the connected account only on the selected, enabled hub', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-hosted-'));
+  const instance = new InstanceSettings(dir);
+  const requests: string[] = [];
+  const consent = { agreed: true };
+  try {
+    await instance.init();
+    await writeFile(path.join(dir, 'shebang-services.json'), JSON.stringify({ key: 'test-key', access: 'beta' }));
+    const shebang = new ShebangServices(dir, { url: 'https://services.example', fetch: async (url, init) => {
+      requests.push([init?.method, url, new Headers(init?.headers).get('authorization')].join(' '));
+      return Response.json({ nodes: [], limits: { machines: 10 } });
+    } });
+    await shebang.init();
+    const store = new TubStore({ dir, hostAddress: 'localhost', portRange: [20000, 20999], instance, shebang, consent: consent as never });
+    const read = () => Promise.resolve().then(() => store.managedMesh('GET', ''));
+    await instance.setMeshHead({ kind: 'shebang' }, true);
+    await assert.rejects(read(), /Select Shebang/);
+    await store.setMeshHead({ kind: 'shebang', hosted: true, enable: true });
+    await store.syncMesh();
+    await read();
+    consent.agreed = false;
+    await assert.rejects(read(), /agree to Shebang/);
+    consent.agreed = true;
+    await instance.setMeshHead({ kind: 'join', server: 'https://other.example', code: 'abcd' }, true);
+    await assert.rejects(read(), /Select Shebang/);
+    await instance.setMeshHead({ kind: 'shebang', via: 'hub' }, false);
+    await assert.rejects(read(), /Select Shebang/);
+    assert.deepEqual(requests, Array(2).fill('GET https://services.example/v1/hub Bearer test-key'));
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

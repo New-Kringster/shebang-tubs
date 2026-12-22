@@ -16,6 +16,17 @@ function body(web: WebAssets, p: string): string {
   return out;
 }
 
+it('loads the network center styles and relative module imports from one versioned directory', async () => {
+  const web = await WebAssets.load(WEB);
+  const html = body(web, '/mesh/index.html');
+  const prefix = html.match(/src="(\/mesh\/[a-f0-9]{16}\/)mesh\.js"/)?.[1];
+  assert.ok(prefix);
+  for (const file of ['mesh.css', 'tide.css']) assert.ok(html.includes('href="' + prefix + file + '"'));
+  for (const file of ['mesh.js', 'ui.js', 'map.js', 'mesh.css', 'tide.css']) {
+    assert.equal(body(web, prefix + file), body(web, '/mesh/' + file));
+  }
+});
+
 describe('beta builds', () => {
   it('tells a prerelease version from a release', () => {
     assert.equal(isBeta('0.25.0-beta.1'), true);
@@ -44,5 +55,10 @@ describe('the dashboard\'s policy', () => {
     assert.match(headers['content-security-policy'] ?? '', /frame-src 'self' https:\/\/dash\.shebang\.pro$/);
     (await WebAssets.load(WEB)).serve('/', res);
     assert.doesNotMatch(headers['content-security-policy'] ?? '', /frame-src/);
+    assert.equal(headers['x-frame-options'], 'DENY');
+    assert.match(headers['content-security-policy'], /frame-ancestors 'none'/);
+    (await WebAssets.load(WEB)).serve('/mesh/index.html', res);
+    assert.equal(headers['x-frame-options'], 'SAMEORIGIN');
+    assert.match(headers['content-security-policy'], /frame-ancestors 'self'/);
   });
 });

@@ -141,16 +141,16 @@ export class Subnets {
   }
 
   /**
-   * A free /26 in the range for a tub network, overlapping no host route, no Docker network and
+   * A free block in the range for a tub network, overlapping no host route, no Docker network and
    * none of `recorded` (blocks the instance has handed out, whether or not their networks exist).
    */
-  async allocate(recorded: Iterable<string>): Promise<string> {
+  async allocate(recorded: Iterable<string>, bits: 26 | 29 = BLOCK_BITS): Promise<string> {
     const range = await this.range();
     const { routes, networks } = await this.taken();
     const busy = [...routes, ...networks, ...[...recorded, ...this.pending].map(parseCidr)];
-    const step = 2 ** (32 - BLOCK_BITS);
+    const step = 2 ** (32 - bits);
     for (let base = range.base; base + step <= range.base + size(range); base += step) {
-      const c = { base, bits: BLOCK_BITS };
+      const c = { base, bits };
       if (busy.some((b) => overlaps(b, c))) continue;
       const s = formatCidr(c);
       this.pending.add(s);
@@ -197,4 +197,57 @@ export function tubNetworks(compose: unknown): string[] {
     if (!d) return n === 'default' || n in declared;
     return !d.external && (d.driver === undefined || d.driver === 'bridge') && !(d.ipam && typeof d.ipam === 'object' && 'config' in d.ipam);
   }).sort();
+}
+
+export type NetworkMode = 'auto' | 'ipv4' | 'ipv6' | 'dual';
+export interface NetworkPlan {
+  ipv4: string[];
+  ipv6: Set<string>;
+  /** A separate IPv4 bridge only for a service needing compatibility on an IPv6-only network. */
+  compatibility: Map<string, { network: string; implicit: boolean }>;
+}
+
+/** Docker assigns families per bridge. Never change external, custom IPAM or non-bridge networks. */
+export function planNetworks(compose: unknown, mode: NetworkMode = 'auto', published = new Set<string>()): NetworkPlan {
+  type Service = { networks?: string[] | Record<string, unknown>; network_mode?: string; 'x-tubs'?: { network?: NetworkMode } };
+  const c = (compose ?? {}) as { services?: Record<string, Service | null>; networks?: Record<string, Record<string, unknown> | null> };
+  const declared = c.networks ?? {};
+  const services = new Map<string, { mode: NetworkMode; nets: string[]; implicit: boolean }>();
+  for (const [name, svc] of Object.entries(c.services ?? {})) {
+    if (!svc || svc.network_mode !== undefined) continue;
+    const choice = svc['x-tubs']?.network ?? mode;
+    if (!['auto', 'ipv4', 'ipv6', 'dual'].includes(choice)) throw new SubnetError(`${name}: x-tubs.network must be auto, ipv4, ipv6 or dual`);
+    const nets = !svc.networks ? ['default'] : Array.isArray(svc.networks) ? svc.networks : Object.keys(svc.networks);
+    services.set(name, { mode: choice, nets, implicit: !svc.networks });
+  }
+  const ipv4: string[] = [];
+  const ipv6 = new Set<string>();
+  const compatibility: NetworkPlan['compatibility'] = new Map();
+  for (const net of tubNetworks(compose)) {
+    const d = declared[net];
+    const choices = new Set([...services.values()].filter(s => s.nets.includes(net)).map(s => s.mode));
+    const only = choices.has('ipv6') || (d?.enable_ipv4 === false && d.enable_ipv6 === true);
+    const v6 = only || choices.has('dual');
+    if ((v6 || d?.enable_ipv6 === true || d?.enable_ipv4 === false) && choices.has('ipv4')) throw new SubnetError(`${net}: ipv4 and IPv6 services need separate bridges. Use dual for a shared bridge.`);
+    if (only && d?.enable_ipv4 !== false && choices.has('auto')) {
+      throw new SubnetError(`${net}: services sharing an IPv6-only network must select ipv6 or dual. Use dual for services needing IPv4.`);
+    }
+    if (v6 && (d?.enable_ipv6 === false || (only && d?.enable_ipv4 === true))) {
+      throw new SubnetError(`${net}: Compose address settings conflict with the requested Tubs network mode`);
+    }
+    if (v6) ipv6.add(net);
+    if (!only && d?.enable_ipv4 !== false) ipv4.push(net);
+  }
+  for (const [name, service] of services) {
+    if (!published.has(name) && service.mode !== 'dual') continue;
+    if (!service.nets.length || !service.nets.every(n => ipv6.has(n) && !ipv4.includes(n))) continue;
+    if (service.nets.every(n => declared[n]?.internal)) {
+      throw new SubnetError(`${name}: IPv4 compatibility would bypass an internal-only network. Attach a non-internal bridge explicitly.`);
+    }
+    const network = 'tubd-v4-' + name;
+    if (Object.hasOwn(declared, network)) throw new SubnetError(`${network} is reserved for IPv4 compatibility`);
+    compatibility.set(name, { network, implicit: service.implicit });
+    ipv4.push(network);
+  }
+  return { ipv4, ipv6, compatibility };
 }

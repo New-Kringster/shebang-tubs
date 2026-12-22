@@ -46,6 +46,58 @@ pages: [...]
   reverse proxy, a DNS server, a backup job), and `hidden` puts it under
   Hidden.
 
+## Private networks
+
+Leave `network` out of `tub.yaml` for the existing IPv4 default. Set
+`network: dual` to try IPv6 alongside IPv4. Once services listen on IPv6
+and their dependencies support it, use `network: ipv6` to save IPv4 space.
+`network: auto` follows the existing Compose settings. `network: ipv4`
+selects the legacy default. Redeploy to apply changes. Docker may briefly
+restart containers when it replaces a bridge.
+
+```yaml
+# tub.yaml
+name: notes
+network: ipv6
+public: { service: web, port: 80 }
+```
+
+On an IPv6-only bridge, listen on `::` and call siblings by Compose service
+name. Use `[::1]` for an IPv6 loopback health check. A published port or a
+mesh address still receives IPv4 connections. For a service that needs both,
+listen on `::` with IPv4 enabled (in Node, `ipv6Only: false`), or bind both
+families explicitly. Use `browse <tub>` and test a real request to its backend.
+`deploy --wait` checks the containers and their configured health checks.
+
+Docker assigns a private IPv6 subnet to each managed bridge. An IPv6-only
+backend uses no IPv4 subnet. Published services keep IPv4 through the edge
+or a separate small bridge. The mesh client also needs an outbound route
+to refresh names and rules, including for a private project part. It can
+use a small IPv4 bridge without publishing a host port. See `get <tub>` for
+the requested network mode and allocated IPv4 subnets.
+
+To give a worker IPv4 egress as well, set
+`x-tubs` on that service in `compose.yaml`.
+
+```yaml
+services:
+  worker:
+    image: my-worker
+    x-tubs:
+      network: dual
+```
+
+On a shared IPv6-only bridge, the worker receives an additional private
+IPv4 bridge. With Tubs subnet allocation enabled it uses a /29. Services
+still need IPv6 to talk to their neighbors on the IPv6-only bridge.
+External networks, custom IPAM, non-bridge drivers and mesh addresses
+remain under their existing configuration. An internal-only network cannot
+gain an outbound compatibility bridge automatically.
+
+Tested with Docker Engine 28.2.2 and Compose 2.37.1. No IPv6 internet subscription is needed for local communication.
+Internet access needs working host routing for the selected family.
+Tubs does not translate IPv6 requests to IPv4-only destinations.
+
 ## deployment.yaml
 
 Never hardcode an address, a port or a domain. Before every start tubd

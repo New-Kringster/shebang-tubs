@@ -4,6 +4,7 @@
 //
 //   npm run shots                  every screen
 //   npm run shots -- settings tub  only screens whose name contains a word
+//   SHOTS_WORKERS=4 npm run shots  parallel captures with separate mock servers
 //
 // Writes .shots/<screen>.<desktop|mobile>.png and .shots/index.html (a
 // contact sheet), and fails when a page throws, logs an error, or scrolls
@@ -32,13 +33,19 @@ if (!screens.length) {
 
 await rm(OUT, { recursive: true, force: true });
 await mkdir(OUT, { recursive: true });
-const mock = await startMock();
+const workerCount = Number(process.env.SHOTS_WORKERS ?? 1);
+if (!Number.isInteger(workerCount) || workerCount < 1 || workerCount > 8) throw new Error('SHOTS_WORKERS must be between 1 and 8');
 const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' });
 const problems: string[] = [];
 const shots: { screen: string; tag: string; file: string }[] = [];
-try {
-  for (const size of SIZES) {
-    for (const s of screens) {
+// Workers take one job at a time, with a private mock so actions in one
+// page cannot change what a concurrent capture sees.
+const jobs = SIZES.flatMap(size => screens.map(s => ({ size, s })));
+async function capture() {
+  const mock = await startMock();
+  try {
+    for (let job; (job = jobs.shift()); ) {
+      const { size, s } = job;
       const ctx = await browser.newContext({ viewport: { width: size.width, height: size.height }, isMobile: size.mobile, hasTouch: size.mobile, deviceScaleFactor: size.mobile ? 2 : 1 });
       await ctx.addCookies([{ name: 'mock', value: s.mode ?? 'all', url: mock.url }]);
       const page = await ctx.newPage();
@@ -49,8 +56,15 @@ try {
         if (m.type() === 'error' && !/status of 401/.test(m.text())) problems.push(`${where}: console: ${m.text()}`);
       });
       try {
-        await page.goto(mock.url + '/' + s.hash);
-        await page.waitForSelector(s.ready, { timeout: 10_000 });
+        // Wording opens the editor directly. Photograph it in the actual dashboard.
+        const editor = s.hash.startsWith('mesh/index.html');
+        await page.goto(mock.url + '/' + (editor ? s.hash.slice('mesh/index.html'.length) || '#/mesh' : s.hash));
+        if (editor) {
+          const frame = await (await page.waitForSelector('iframe.mesh-editor')).contentFrame();
+          if (!frame) throw new Error('Network center did not open');
+          await frame.waitForSelector(s.ready, { timeout: 10_000 });
+          if (s.editorThen) await s.editorThen(frame);
+        } else await page.waitForSelector(s.ready, { timeout: 10_000 });
         if (s.then) await s.then(page);
         await page.waitForTimeout(900); // fonts, the sea's first frames, animations settling
         // A full-page capture draws fixed things only where the screen was: stretch the sidebar down the whole page, as scrolling would show it.
@@ -70,15 +84,20 @@ try {
         const file = `${s.name}.${size.tag}.png`;
         await page.screenshot({ path: path.join(OUT, file), fullPage: !s.screenOnly });
         shots.push({ screen: s.name, tag: size.tag, file });
+        if (shots.length % 50 === 0) console.log(`Captured ${shots.length} of ${screens.length * SIZES.length} screens`);
       } catch (err) {
         problems.push(`${where}: ${process.env.SHOTS_FULL ? (err as Error).message : (err as Error).message.split('\n')[0]}`);
       }
       await ctx.close();
     }
+  } finally {
+    await mock.close();
   }
+}
+try {
+  await Promise.all(Array.from({ length: Math.min(workerCount, jobs.length) }, capture));
 } finally {
   await browser.close();
-  await mock.close();
 }
 
 const rows = screens

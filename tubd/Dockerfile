@@ -63,7 +63,7 @@ COPY --from=guide . ./guide
 COPY --from=clipack /out ./cli
 COPY --from=sitesbin /out /opt/sites
 # The mesh hub (the repository's mesh/), beside tubd as in the repository: tubd imports ../../mesh/src.
-COPY --from=mesh package.json agent.Dockerfile /opt/mesh/
+COPY --from=mesh package.json agent.Dockerfile gateway.Dockerfile /opt/mesh/
 COPY --from=mesh src /opt/mesh/src
 COPY --from=meshclient /out /opt/mesh/dist
 EXPOSE 7070

@@ -98,7 +98,9 @@ export interface TubRecord {
    * or with `hub` shebang-mesh on the mesh hub (loginServer is services), run
    * from the client build it names.
    */
-  mesh?: { hostname: string; loginServer: string; hub?: { client: { url: string; sha256: string }; head?: { network: string; endpoint: string } } };
+  // A move uses a separate state folder and gateway per destination.
+  // Existing installations keep their original location until they move.
+  mesh?: { scope?: string; fleet?: boolean; hostname: string; loginServer: string; hub?: { client: { url: string; sha256: string }; head?: { network: string; endpoint: string } } };
   /** Its own disk (btrfs subvolume or sparse file) under data/; absent: a plain folder. */
   disk?: import('./disks.ts').TubDisk;
   /** Each of the tub's own networks and the small subnet tubd gave it (src/subnets.ts). */

@@ -29,17 +29,18 @@ try {
   assert.equal(await page.locator('.quick-tub[data-tub="old-blog"]').count(), 0);
   assert.equal(await page.locator('.wgrid, .overview-trends').count(), 0);
   assert.equal(await page.locator('.resource').count(), 3);
-  await page.waitForSelector('.mesh-peer');
-  assert.equal(await page.locator('.mesh-count').innerText(), '6 of 8 online');
-  assert.equal(await page.locator('.mesh-net').count(), 2);
-  assert.equal(await page.locator('.mesh-peer').count(), 5);
-  assert.match(await page.locator('.mesh-rule').innerText(), /443/);
+  const map = page.frameLocator('.mesh-preview iframe');
+  await map.locator('.router').first().waitFor();
+  assert.equal(await page.locator('.ov-mesh h2').innerText(), 'Mesh');
+  // The current hub fixture includes an empty cameras VLAN and six named
+  // devices. Only the NAS is offline.
+  assert.deepEqual(await map.locator('.router').evaluateAll(nodes => nodes.map(n => n.getAttribute('data-target')).sort()),
+    ['cameras', 'default', 'tubs']);
+  assert.deepEqual(await map.locator('.tile').evaluateAll(nodes => nodes.map(n => n.getAttribute('data-node')).sort()),
+    ['homepage-tub', 'jellyfin-tub', 'laptop', 'nas', 'notes-tub', 'photos-friend']);
+  assert.equal(await map.locator('.tile.down').getAttribute('data-node'), 'nas');
+  assert.ok(await map.locator('[data-wire-from]').count());
   assert.equal(await page.locator('.signal span').count(), 168);
-  await page.locator('.mesh-peer').first().click();
-  assert.equal(await page.locator('.mesh-members > a').count(), 4);
-  assert.equal(await page.locator('.mesh-members [href="#/tub/homepage"]').count(), 0);
-  assert.match(await page.locator('.mesh-members [href="#/tub/beadreader"]').innerText(), /Stopped.*Disconnected/s);
-  await page.keyboard.press('Escape');
   const links = page.locator('.app-links a');
   assert.deepEqual(await links.locator('strong').allTextContents(), ['chiambucket-archive', 'flashdeck', 'homepage', 'jellyfin', 'notes', 'sonarr']);
   assert.equal(await links.locator('.mark').count(), 6);
@@ -148,9 +149,19 @@ try {
   await page.click('.secnav-item[data-section=services]');
   await page.waitForSelector('.sec[data-section=services] .svc');
   await page.click('[data-nav=account]');
+  await page.click('#account-actions a[href="#/settings/account"]');
   await page.waitForSelector('.sec[data-section=account]:not([hidden])');
   await page.click('[data-nav=settings]');
   await page.waitForSelector('.sec[data-section=public]:not([hidden])');
+  for (const [mode, count] of [['mesh-placed', 6], ['mesh-join', 2]] as const) {
+    await page.context().addCookies([{ name: 'mock', value: mode, url: mock.url }]);
+    await page.goto(mock.url + '/#/');
+    await page.reload();
+    await map.locator('.router').first().waitFor();
+    assert.equal(await map.locator('.tile').count(), count);
+    await page.locator('.mesh-preview').click();
+    await page.frameLocator('.mesh-editor').locator('.router').first().waitFor();
+  }
   assert.deepEqual(errors, []);
   console.log('PASS square portraits, live apps, mesh map, resource charts, outage recovery, history, advanced ranking, resizing and navigation');
 } finally {

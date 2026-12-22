@@ -111,6 +111,15 @@ try {
   const imgs = await store.images();
   assert.ok(Array.isArray(imgs.images) && imgs.images.every((i) => /old build|no longer exists/.test(i.why)));
 
+  step('a published service must stay running, even when a helper remains up');
+  const exited = path.join(root, 'exited.yml');
+  await writeFile(exited, 'services:\n  web:\n    image: alpine:3\n    ports: ["8080"]\n    command: ["true"]\n  helper:\n    image: alpine:3\n    command: ["sleep", "120"]\n');
+  await store.deploy('exitcheck', exited);
+  const result = await store.waitHealthy('exitcheck', { timeoutMs: 15_000, settleMs: 500 });
+  assert.equal(result.state, 'failed', JSON.stringify(result));
+  assert.equal(result.service, 'web');
+  assert.match(result.reason ?? '', /published port/);
+
   step('deploy --wait on a tub that crashes: failed, with its last lines');
   const crash = path.join(root, 'crash.yml');
   await writeFile(crash, 'services:\n  app:\n    image: alpine:3\n    restart: unless-stopped\n    command: ["sh", "-c", "echo crashing now; exit 1"]\n');
@@ -122,6 +131,7 @@ try {
   console.log('PASS');
 } finally {
   await store.remove('consolecheck').catch(() => undefined);
+  await store.remove('exitcheck').catch(() => undefined);
   await store.remove('crashcheck').catch(() => undefined);
   await rm(root, { recursive: true, force: true }).catch(() => undefined);
 }

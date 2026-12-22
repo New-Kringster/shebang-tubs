@@ -20,6 +20,40 @@ describe('passwords', () => {
   });
 });
 
+it('Desktop renews active sessions across restarts with a hard limit and cannot revive sign-outs', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-active-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const day = 86_400_000;
+  const start = Date.now();
+  t.mock.timers.enable({ apis: ['Date'], now: start });
+  const first = new Auth(dir);
+  await first.init();
+  const local = await first.setup('braven', PW);
+  const idle = await first.login('another', 'braven', PW);
+  await first.linkShebang({ sub: 'user' });
+  const connected = await first.loginShebang('here', { sub: 'user' });
+  const loggedOut = await first.login('leaving', 'braven', PW);
+  t.mock.timers.setTime(start + day / 2);
+  assert.equal(await first.renewSession(local), 29.5 * 86400);
+  t.mock.timers.setTime(start + 25 * day);
+  assert.equal(await first.renewSession(local), 30 * 86400);
+  assert.equal(await first.renewSession(connected), 30 * 86400);
+  await Promise.all([first.renewSession(loggedOut), first.logout(loggedOut)]);
+  const next = new Auth(dir);
+  await next.init();
+  assert.equal(await next.renewSession(loggedOut), undefined);
+  assert.equal(next.signedInWithShebang(local), false);
+  assert.equal(next.signedInWithShebang(connected), true);
+  t.mock.timers.setTime(start + 51 * day);
+  assert.equal(await next.renewSession(idle), undefined);
+  assert.equal(await next.renewSession(connected), 30 * 86400);
+  t.mock.timers.setTime(start + 80 * day);
+  assert.equal(await next.renewSession(connected), 10 * 86400);
+  t.mock.timers.setTime(start + 90 * day);
+  assert.equal(next.checkSession(connected), false);
+  assert.equal(await next.renewSession(connected), undefined);
+});
+
 describe('Auth', () => {
   let dir: string;
   before(async () => {
@@ -235,4 +269,54 @@ describe('Auth', () => {
     assert.equal(auth.checkKey(next), true);
     assert.equal((await readFile(path.join(dir, 'api-key'), 'utf8')).trim(), next);
   });
+});
+
+it('isolates the Desktop proof, the Fleet binding and the ordinary dashboard login', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tubs-owner-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const auth = new Auth(dir);
+  await auth.init();
+  const proof = 'p'.repeat(43);
+  await auth.createDesktopOwner(proof);
+  assert.equal(auth.needsSetup, false);
+  assert.deepEqual(auth.methods, { password: false, sherlock: false, desktop: true });
+  assert(!(await readFile(path.join(dir, 'owner.json'), 'utf8')).includes(proof));
+  await rejects(auth.desktopSession('q'.repeat(43)), 403);
+  await rejects(auth.createDesktopOwner(proof), 409);
+  const keep = await auth.desktopSession(proof);
+  const other = await auth.desktopSession(proof);
+  assert(!auth.signedInWithShebang(keep));
+  assert.equal(auth.shebangSub, undefined);
+  await auth.bindFleet('first');
+  assert.equal(auth.shebangSub, undefined);
+  await rejects(auth.linkShebang({ sub: 'different' }), 409);
+  await auth.linkShebang({ sub: 'first' });
+  await auth.unlinkShebang();
+  assert.equal(auth.shebangSub, undefined);
+  assert.equal(auth.fleetSubject, 'first');
+  await auth.linkShebang({ sub: 'first' });
+  await rejects(auth.changePassword('', PW, keep), 400);
+  await auth.changePassword('', PW, keep, 'alex');
+  assert.deepEqual(auth.methods, { password: true, sherlock: false });
+  await rejects(auth.desktopSession(proof), 403);
+  assert(auth.checkSession(keep));
+  assert(!auth.checkSession(other));
+  const reload = new Auth(dir);
+  await reload.init();
+  assert.equal(reload.fleetSubject, 'first');
+  assert.equal(reload.shebangSub, undefined);
+  await reload.bindFleet(undefined);
+  assert.equal(reload.fleetSubject, undefined);
+});
+it('switching to a password cannot create an unrequested Fleet binding', async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tubs-owner-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const auth = new Auth(dir);
+  await auth.init();
+  const proof = 'p'.repeat(43);
+  await auth.createDesktopOwner(proof);
+  const session = await auth.desktopSession(proof);
+  await auth.linkShebang({ sub: 'dashboard-only' });
+  await auth.changePassword('', PW, session, 'owner');
+  assert.equal(auth.fleetSubject, undefined);
 });

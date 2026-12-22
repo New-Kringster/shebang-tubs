@@ -51,11 +51,11 @@ From nothing? `shebang-tubs new` lists starters that already pass this list.
 |---|---|
 | `sites` | a page and its files, with small functions: no compose.yaml |
 | `accounts` | sign-in for the app's users, the shebang account frames and API |
-| `services` | MQTT, TURN, the webhook inbox and the mesh |
+| `services` | MQTT, TURN, webhook inbox, mesh projects (run `mesh <tub> on` on each part) |
 | `data` | databases, volumes, export and restore, snapshots, disks |
 | `ui` | the app's pages, and the owner's design system |
 | `commands` | deploying, logs, addresses, limits, files, GitHub, access, MCP, the raw API |
-| `format` | every tub.yaml key, deployment.yaml, dashboard widgets |
+| `format` | tub.yaml, IPv6 (listen on `::` with dual stack), deployment.yaml, widgets |
 
 `shebang-tubs guide <topic>` or `GET {{url}}/v1/guide/<topic>` prints one.
 Read a topic file before you work on that area.

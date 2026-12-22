@@ -39,18 +39,22 @@
 //   GET    /v1/tubs/:name/terminal        (WebSocket) a terminal, see createUpgradeHandler
 import type { Registries } from './registries.ts';
 import type { Duplex } from 'node:stream';
+import { linkPath, type DesktopLink } from './desktop-link.ts';
 import { acceptWebSocket, bridge, refuseUpgrade, type ExecSession } from './terminal.ts';
 import { createReadStream } from 'node:fs';
 import { cliPackage } from './cli-package.ts';
 import { rm } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { pipeline } from 'node:stream/promises';
+import { hostname } from 'node:os';
 import { PassphraseError } from './archive.ts';
 import type { Activity } from './activity.ts';
+import { browserLink, finishBootstrap, privateHost } from './bootstrap.ts';
 import { AuthError, RECOVERY, SESSION_DAYS, type Auth } from './auth.ts';
 import { CloudflareError } from './cloudflare.ts';
 import type { Downloads } from './downloads.ts';
 import type { Onboarding } from './onboarding.ts';
+import { remotePage } from './remote-page.ts';
 import { CALLBACK_PATH, EMBED_TOKENS, type OwnerShebang, type ShebangMode } from './owner-shebang.ts';
 import { SERVICES_CALLBACK, type ShebangServices } from './shebang-services.ts';
 import { GitHubError, type GitHub } from './github.ts';
@@ -73,7 +77,10 @@ import { handleMcp, MCP_PATH } from './mcp.ts';
 import { HttpError as MeshError } from '../../mesh/src/http.ts';
 import type { MeshHead } from './mesh-head.ts';
 
-const COOKIE = 'tubd_session';
+// A sibling on tubs.dev must not be able to supply a parent-domain dashboard cookie.
+function sessionName(req: IncomingMessage): string {
+  return /\.tubs\.dev\.?(?::\d+)?$/i.test(req.headers.host ?? '') ? '__Host-tubd_session' : 'tubd_session';
+}
 
 export type Store = Pick<
   TubStore,
@@ -85,9 +92,9 @@ export type Store = Pick<
   | 'versions' | 'revert' | 'snapshotList' | 'snapshot' | 'restoreSnapshot' | 'deleteSnapshot' | 'snapshotFile' | 'setSnapshotLimits'
   | 'snapshotDefaults' | 'setSnapshotDefaults' | 'setSource' | 'setSourceSettings' | 'settle' | 'clearSource' | 'checkSource' | 'githubPushed' | 'githubPull' | 'templateList' | 'template' | 'deployTemplate' | 'previews' | 'setPreviews' | 'syncPreviews' | 'previewPull'
   | 'dashboardAddress' | 'renameInstance' | 'setDashboardPublic' | 'setMobileConnect' | 'mobileStatus' | 'deployment' | 'relayCheck' | 'enableRelay'
-  | 'setMesh' | 'meshInfo' | 'meshList' | 'meshRemove' | 'meshStatus' | 'setInstanceMesh' | 'meshHeadView' | 'setMeshHead'
+  | 'setMesh' | 'meshInfo' | 'meshList' | 'meshTubs' | 'managedMesh' | 'meshRemove' | 'meshStatus' | 'setInstanceMesh' | 'meshHeadView' | 'setMeshHead'
   | 'organize' | 'groups' | 'renameGroup' | 'ungroup' | 'core' | 'coreLogs' | 'coreRestart' | 'servicesUsage' | 'bootLog' | 'openTerminal' | 'terminalCheck' | 'exec' | 'addProxy' | 'updateProxy' | 'removeProxy' | 'proxyConfig' | 'checkProxy' | 'followLogs' | 'power' | 'waitHealthy' | 'stats' | 'machineStats' | 'usage' | 'images' | 'pruneImages' | 'limitsInfo' | 'setLimits' | 'diskInfo' | 'setDisk' | 'machineDisks' | 'setMachineDisks'
-> & Partial<Pick<TubStore, 'deploys' | 'networks' | 'projects'>>;
+> & Partial<Pick<TubStore, 'deploys' | 'networks' | 'networkUsage' | 'projects'>>;
 
 export interface Instance {
   version: string;
@@ -96,6 +103,9 @@ export interface Instance {
 }
 
 export interface HandlerDeps {
+  fleetLeader?: import('./fleet-leader.ts').FleetLeader;
+  remoteDashboard?: Pick<import('./remote-dashboard.ts').RemoteDashboard, 'status' | 'change' | 'directoryId' | 'connection' | 'connect' | 'approve'>;
+  meshConnect?: import('./mesh-connect.ts').MeshConnect;
   store: Store;
   auth: Auth;
   web: WebAssets;
@@ -121,11 +131,13 @@ export interface HandlerDeps {
   /** Agents that signed in with the command line tool, each with its own key. */
   agents?: Pick<AgentKeys, 'check' | 'start' | 'token' | 'pending' | 'approve' | 'deny' | 'list' | 'revoke'> & Partial<Pick<AgentKeys, 'setGrant' | 'ask' | 'answer' | 'setExpiry' | 'connectCode' | 'newConnectCode' | 'signIn'>>;
   /** The instance's name, whether its dashboard opens from the internet, and what agents may do. */
-  settings?: Pick<InstanceSettings, 'name' | 'named' | 'dashboardPublic' | 'ownerOrigin' | 'sawOwnerAt'> & Partial<Pick<InstanceSettings, 'uuid' | 'access' | 'accessChosen' | 'setAccess' | 'rules' | 'rulesChosen' | 'setRules' | 'design' | 'setDesign' | 'profile' | 'setProfile'>>;
+  settings?: Pick<InstanceSettings, 'name' | 'named' | 'dashboardPublic' | 'ownerOrigin' | 'sawOwnerAt'> & Partial<Pick<InstanceSettings, 'role' | 'setRole' | 'uuid' | 'access' | 'accessChosen' | 'setAccess' | 'rules' | 'rulesChosen' | 'setRules' | 'design' | 'setDesign' | 'profile' | 'setProfile'>>;
   /** Phones signed in with the shebang tubs app, and the mobile API they call. */
   devices?: Pick<Devices, 'enroll' | 'revoke' | 'revokeAll' | 'list' | 'checkRequest' | 'checkApproval'>;
   /** sherlock ID tokens for the tubs app's native client: phones sign in with shebang. */
   sherlockTokens?: Pick<SherlockTokens, 'issuer' | 'clientId' | 'check'>;
+  /** Full remote control from the owner's Tubs Desktop. */
+  desktop?: Pick<DesktopLink, 'peer' | 'session' | 'accept'>;
   /** Widgets tubs offer, and the owner's grid layouts. */
   widgets?: Pick<Widgets, 'route'>;
   /** Browser checks of a tub's pages (src/check.ts). */
@@ -144,16 +156,30 @@ export interface HandlerDeps {
 
 
 /**
- * WebSocket upgrades: a terminal on a running service, and nothing else. The
+ * WebSocket upgrades: a terminal on a running service. The
  * owner from the dashboard's own origin (a WebSocket carries cookies from any
  * page, and can't carry the CSRF header), not through a private dashboard's
  * public address; or an agent with a key whose access covers terminals (a
- * header a page can't set, so no origin check).
+ * header a page can't set, so no origin check). The owner's Tubs Desktop also
+ * opens its encrypted link here (src/desktop-link.ts).
  */
-export function createUpgradeHandler(deps: Pick<HandlerDeps, 'store' | 'auth' | 'activity' | 'agents' | 'settings'>) {
+export function createUpgradeHandler(deps: Pick<HandlerDeps, 'store' | 'auth' | 'activity' | 'agents' | 'settings' | 'fleetLeader' | 'desktop'>) {
   const { store, auth, activity } = deps;
   return async (req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> => {
     const url = new URL(req.url ?? '/', 'http://tubd');
+    if (url.pathname === '/fleet/v1/proxy') {
+      if (!isHttps(req) || !await deps.fleetLeader?.proxy?.host.accept(req, socket, head))
+        return refuseUpgrade(socket, 403, 'A private fleet approval is required.');
+      return;
+    }
+    const dash = typeof store.dashboardAddress === 'function' ? store.dashboardAddress() : undefined;
+    const host = (req.headers.host ?? '').toLowerCase();
+    const bare = host.replace(/:\d+$/, '');
+    const closed = !!dash?.host && !dash.public && (bare === dash.host || bare === dash.also);
+    if (url.pathname === linkPath) {
+      if (closed || url.search || !deps.desktop?.accept(req, socket, head)) refuseUpgrade(socket, 403, 'Open this machine in Tubs Desktop.');
+      return;
+    }
     const m = /^\/v1\/tubs\/([^/]+)\/terminal$/.exec(url.pathname);
     if (!m) return refuseUpgrade(socket, 404, 'not found');
     const caller = identify(req, auth, deps.agents);
@@ -162,7 +188,6 @@ export function createUpgradeHandler(deps: Pick<HandlerDeps, 'store' | 'auth' | 
       const verdict = allowed(deps.settings?.access ?? 'scoped', caller, { group: 'terminal', sensitive: false }, caller.agent?.grant);
       if (!verdict.ok) return refuseUpgrade(socket, 403, verdict.reason);
     } else {
-      const host = (req.headers.host ?? '').toLowerCase();
       let origin = '';
       try {
         origin = new URL(header(req, 'origin') ?? '').host.toLowerCase();
@@ -170,9 +195,7 @@ export function createUpgradeHandler(deps: Pick<HandlerDeps, 'store' | 'auth' | 
         // no or bad origin: refused below
       }
       if (!origin || origin !== host) return refuseUpgrade(socket, 403, 'a terminal opens only from the dashboard itself');
-      const dash = typeof store.dashboardAddress === 'function' ? store.dashboardAddress() : undefined;
-      const bare = host.replace(/:\d+$/, '');
-      if (dash?.host && !dash.public && (bare === dash.host || bare === dash.also)) return refuseUpgrade(socket, 403, 'the dashboard is private: open it on your own network');
+      if (closed) return refuseUpgrade(socket, 403, 'the dashboard is private: open it on your own network');
       if (!caller) return refuseUpgrade(socket, 401, 'sign in first');
     }
     const actor = caller.kind === 'key' ? 'agent' : 'owner';
@@ -219,6 +242,20 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
   const method = req.method ?? 'GET';
   try {
     if (p === '/health') return send(res, 200, { ok: true });
+    if (p.startsWith('/fleet/v1') && deps.fleetLeader) {
+      // Available independently of the public dashboard. Only the exact
+      // protocol, never a dashboard cookie, browser call or general proxy.
+      if (url.search || req.headers.origin || req.headers.cookie || !isHttps(req))
+        return send(res, 403, { error: 'Use a secure machine connection.' });
+      if (method === 'GET' && p === '/fleet/v1/health') return send(res, 200, await deps.fleetLeader.health());
+      if (method !== 'POST' || p !== '/fleet/v1' ||
+          req.headers['content-type']?.split(';')[0].trim() !== 'application/json')
+        return send(res, 404, { error: 'Unavailable.' });
+      const invite = req.headers.authorization;
+      if (invite && !/^Invite [\w-]{43}$/.test(invite)) return send(res, 403, { error: 'Check the invitation.' });
+      const result = await deps.fleetLeader.direct.receive(await readJson(req, 32768), invite?.slice(7));
+      return send(res, 200, result);
+    }
     // The command line tool that matches this instance, for `npx -y <instance>/cli/<version>.tgz`: open, even on a
     // private dashboard, since an agent needs it before it can sign in (cli-package.ts).
     if (method === 'GET' && (p === '/cli.tgz' || p.startsWith('/cli/'))) {
@@ -357,19 +394,120 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
     if (method !== 'GET' && method !== 'HEAD' && caller?.kind !== 'key' && req.headers['x-tubd-csrf'] !== '1') {
       return send(res, 403, { error: 'missing x-tubd-csrf header' });
     }
-    const client = await clientAddress(req, trustedProxy);
-    const viaProxy = client !== (req.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
+    // The owner's Tubs Desktop, through its own link: as private as this machine's own address.
+    const peer = deps.desktop?.peer(req);
+    const client = peer ? 'Tubs Desktop' : await clientAddress(req, trustedProxy);
+    const viaProxy = !peer && client !== (req.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
     if (caller) ctx.actor = caller.kind === 'key' ? 'agent' : 'owner';
     if (caller?.kind === 'key' && caller.agent) ctx.agent = caller.agent.name;
 
+    if (p === '/v1/desktop/session' && deps.desktop) {
+      if (!peer || method !== 'POST') return send(res, 404, { error: 'not_found' });
+      const session = await deps.desktop.session(peer, caller?.kind === 'owner' ? caller.session : undefined);
+      res.setHeader('cache-control', 'no-store');
+      if (session && 'token' in session) ctx.actor = 'owner', ctx.receipt = { summary: 'Signed in from Tubs Desktop' };
+      return send(res, session ? 200 : 401, session ?? { error: 'unauthorized' });
+    }
+    const privateConnect = !onDash && !viaProxy && privateHost(req);
+    // A direct dashboard session can sync its four allowlisted preferences.
+    // Invitations, membership and permissions still require the private site.
+    if (p === '/v1/leader/defaults' && deps.fleetLeader) {
+      if (caller?.kind !== 'owner') return send(res, caller ? 403 : 401, { error: 'Sign in as the owner.' });
+      if (method === 'GET') return send(res, 200, await deps.fleetLeader.preferences());
+      if (method !== 'POST') return send(res, 405, { error: 'method_not_allowed' });
+      const input = await readJson(req, 1024);
+      ctx.receipt = { summary: 'Updated direct fleet preferences' };
+      return send(res, 200, await deps.fleetLeader.preferences(input));
+    }
+    if (p === '/v1/leader' && deps.fleetLeader) {
+      if (!caller) return send(res, 401, { error: 'Sign in as the owner.' });
+      if (caller.kind !== 'owner') return send(res, 403, { error: 'Only the owner can manage a fleet.' });
+      if (method === 'GET') return send(res, 200, await deps.fleetLeader.status());
+      if (method !== 'POST') return send(res, 405, { error: 'method_not_allowed' });
+      if (!privateConnect)
+        return send(res, 403, { error: 'Open the private dashboard to change the fleet.' });
+      const input = await readJson(req, 4096);
+      if (input.action !== 'defaults' || input.defaults !== undefined) ctx.receipt = {
+        summary: input.action === 'invite' ? 'Created a private fleet invitation' : 'Updated this machine’s fleet options',
+      };
+      return send(res, 200, await deps.fleetLeader.change(input));
+    }
+    if ((p === '/v1/connect' || p === '/v1/connect/sign-in') && deps.remoteDashboard) {
+      if (!caller) return send(res, 401, { error: 'Sign in locally first.' });
+      if (caller.kind !== 'owner' || !privateConnect)
+        return send(res, 403, { error: 'Open Connect from the private dashboard as its owner.' });
+      if (method === 'GET' && p === '/v1/connect') return send(res, 200, await deps.remoteDashboard.connection());
+      if (method !== 'POST') return send(res, 405, { error: 'method_not_allowed' });
+      const input = await readJson(req, 1024);
+      if (p === '/v1/connect/sign-in') {
+        const origin = (isHttps(req) ? 'https://' : 'http://') + req.headers.host;
+        if (!shebang || (input.scope !== 'show' && input.scope !== 'manage') || req.headers.origin !== origin)
+          throw new TubError(403, 'Choose Connect from the private dashboard.');
+        if (input.role !== undefined && input.role !== 'leader' && input.role !== 'node') throw new TubError(400, 'Choose a fleet role.');
+        const flow = await shebang.start(origin, 'fleet', undefined, {
+          role: input.role, scope: input.scope, session: caller.session, agree: input.agree === true, view: input.view === true && input.scope === 'manage',
+        });
+        res.setHeader('set-cookie', shebangCookie(req, flow.browser, 600));
+        return send(res, 200, { url: flow.url });
+      }
+      ctx.receipt = { summary: input.scope === 'hide' ? 'Turned off Shebang Connect' : input.scope === 'manage'
+        ? 'Allowed full remote control' : input.scope === 'revoke' ? 'Revoked remote control' : 'Connected to Fleet' };
+      return send(res, 200, await deps.remoteDashboard.connect(input));
+    }
+    if (p === '/v1/remote-dashboard' && deps.remoteDashboard) {
+      if (!caller) return send(res, 401, { error: 'Sign in locally first.' });
+      if (caller.kind !== 'owner' || !privateConnect)
+        return send(res, 403, { error: 'Open the local dashboard as the owner on localhost or a forwarded loopback port.' });
+      if (method === 'GET') return remotePage(res, deps.remoteDashboard.status(), settings?.name);
+      if (method !== 'POST') return send(res, 405, { error: 'method_not_allowed' });
+      const input = await readJson(req, 1024);
+      ctx.receipt = { summary: input.enabled ? 'Allowed Remote Dashboard' : 'Disconnected Remote Dashboard' };
+      return send(res, 200, await deps.remoteDashboard.change(input));
+    }
+
     // --- sign-in plumbing: before there is a caller ------------------------------
+    const mayClaim = async () => !viaProxy && (!auth.bootstrap.protected ||
+      (privateHost(req) && await auth.bootstrap.allows('browser', cookie(req, 'tubd_setup'))));
+    if (auth.needsSetup && auth.bootstrap.protected && !viaProxy && privateHost(req)) {
+      if (p === '/_setup' && method === 'GET' && await auth.bootstrap.browserAvailable()) return browserLink(res);
+      if ((p === '/v1/bootstrap/browser' || p === '/v1/bootstrap') && method === 'POST') {
+        const b = await readJson(req, 8192);
+        const browser = p.endsWith('/browser');
+        const proof = str(b.proof);
+        if (browser) {
+          const token = await auth.bootstrap.confirm(proof, str(b.code));
+          if (!token) return send(res, 403, { error: 'invalid or expired setup proof' });
+          res.setHeader('set-cookie', `tubd_setup=${token}; Path=/v1/; HttpOnly; SameSite=Lax; Max-Age=600`);
+          return send(res, 200, { ok: true });
+        }
+        if (!await auth.bootstrap.allows('installer', proof)) return send(res, 403, { error: 'invalid or expired setup proof' });
+        if (b.op === 'check') return send(res, 200, { pending: true });
+        if (b.op === 'cancel') {
+          await auth.bootstrap.cancel(proof);
+          return send(res, 200, { cancelled: true });
+        }
+        if (b.op === 'attempt') return send(res, 200, { allowed: await auth.bootstrap.attempt('installer', proof) });
+        if (b.op !== 'finish') return send(res, 400, { error: 'unknown setup operation' });
+        ctx.receipt = { summary: 'Created the owner account from Desktop' };
+        ctx.actor = 'owner';
+        return send(res, 200, await finishBootstrap(deps, b));
+      }
+    }
     if (p === '/v1/setup' && method === 'GET') {
+      // Private installer links start offline, without loading a hosted sign-in frame.
+      if (auth.needsSetup && auth.bootstrap.protected) return send(res, 200, { needed: true, methods: auth.methods, shebang: false });
       // Once set up, the sign-in page is titled with the instance's name (its address already shows it).
-      return send(res, 200, { needed: auth.needsSetup, methods: auth.methods, shebang: !!shebang, ...(shebang?.embedOrigin ? { embed: shebang.embedOrigin } : {}), ...(auth.needsSetup || !settings ? {} : { name: settings.name }) });
+      // A Desktop controller isn't a Compose service. Give its local owner
+      // the correct Logs target even after they switch to a password.
+      const desktopHost = process.env.TUBD_DESKTOP === '1';
+      const controller = desktopHost && !onDash && !viaProxy && privateHost(req) &&
+        /^[0-9a-f]{12}$/.test(hostname()) ? hostname() : undefined;
+      return send(res, 200, { needed: auth.needsSetup, methods: auth.methods, shebang: !!shebang,
+        ...(desktopHost ? { desktopHost, controller } : {}), ...(shebang?.embedOrigin ? { embed: shebang.embedOrigin } : {}), ...(auth.needsSetup || !settings ? {} : { name: settings.name }) });
     }
     if (p === '/v1/setup' && method === 'POST') {
       // The tunnel only exists once there is an owner, but never let the internet claim an instance.
-      if (viaProxy) return send(res, 403, { error: 'create the owner from your own network' });
+      if (!await mayClaim()) return send(res, 403, { error: auth.bootstrap.protected ? 'open the private link printed by the installer' : 'create the owner from your own network' });
       const b = await readJson(req);
       ctx.receipt = { summary: 'Created the owner account' };
       const session = await auth.setup(str(b.username), str(b.password));
@@ -399,7 +537,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
           // checked below
         }
         if (!host || host !== req.headers.host) return fail(400, 'origin must be the dashboard address this request came to');
-        if (mode === 'setup' && (!auth.needsSetup || viaProxy)) return embedded ? fail(409, 'this instance already has an owner') : backTo(res, '/', 'this instance already has an owner');
+        if (mode === 'setup' && (!auth.needsSetup || !await mayClaim())) return embedded ? fail(409, 'this instance already has an owner') : backTo(res, '/', 'this instance already has an owner');
         if (mode === 'link' && caller?.kind !== 'owner') return fail(403, 'sign in first');
         try {
           const theme = embedded ? Object.fromEntries([...url.searchParams].filter(([k]) => (EMBED_TOKENS as readonly string[]).includes(k))) : undefined;
@@ -420,21 +558,36 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
           if (url.searchParams.get('error')) {
             throw new TubError(400, url.searchParams.get('error_description') || (url.searchParams.get('error') === 'access_denied' ? 'you declined in sherlock' : url.searchParams.get('error')!));
           }
-          const done = await shebang.finish(url.searchParams.get('code') ?? '', url.searchParams.get('state') ?? '', cookie(req, 'tubd_shebang'));
+          const done = await shebang.finish(url.searchParams.get('code') ?? '', url.searchParams.get('state') ?? '', cookie(req, 'tubd_shebang'),
+            async (choice, sub, token) => {
+              mode = 'fleet';
+              // The Lax flow cookie and OIDC state bind the browser. The
+              // owner cookie is Strict and may not accompany this redirect.
+              // Revalidate the very session that initiated the CSRF-protected
+              // request. Never accept a revoked or switched owner session.
+              if (!deps.remoteDashboard || !auth.checkSession(choice.session) ||
+                  (caller && (caller.kind !== 'owner' || caller.session !== choice.session)) ||
+                  onDash || viaProxy || !privateHost(req)) throw new TubError(403, 'Return to the same local dashboard to connect.');
+              ctx.actor = 'owner';
+              ctx.receipt = { summary: choice.scope === 'manage' ? 'Allowed remote control' : 'Connected to Fleet' };
+              await deps.remoteDashboard.approve(choice, sub, token);
+            });
           mode = done.mode;
+          if (mode === 'fleet') return backTo(res, '/#/settings/connect');
           const started = Date.now();
           if (mode === 'link') {
             await auth.linkShebang(done.who);
             await activity?.add({ actor: 'owner', summary: `Linked shebang account ${done.who.email ?? done.who.sub}`, ok: true, ms: Date.now() - started });
             return backTo(res, '/#/settings');
           }
-          if (mode === 'setup' && viaProxy) throw new TubError(403, 'create the owner from your own network');
+          if (mode === 'setup' && !await mayClaim()) throw new TubError(403, 'create the owner from your own network');
           const session = mode === 'setup' ? await auth.setupShebang(done.who) : await auth.loginShebang(client, done.who);
           if (mode === 'setup') await activity?.add({ actor: 'owner', summary: `Created the owner account (shebang: ${done.who.email ?? done.who.sub})`, ok: true, ms: Date.now() - started });
           res.setHeader('set-cookie', [shebangCookie(req, '', 0), sessionCookie(req, session, SESSION_DAYS * 86_400)]);
           return backTo(res, '/#/');
         } catch (err) {
           if (!(err instanceof TubError || err instanceof AuthError)) console.error(err);
+          if ((mode as ShebangMode) === 'fleet') return backTo(res, '/#/settings/connect', 'Could not connect. Check the linked account and try again.');
           return backTo(res, mode === 'link' ? '/#/settings' : '/', (err as Error).message);
         }
       }
@@ -502,6 +655,15 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
         return;
       }
 
+    if (p === '/v1/session/renew' && method === 'POST') {
+      if (!caller) return send(res, 401, { error: 'unauthorized' });
+      if (caller.kind !== 'owner' || req.headers.origin !== undefined) return send(res, 403, { error: 'Desktop owner session required' });
+      const seconds = await auth.renewSession(caller.session);
+      if (!seconds) return send(res, 401, { error: 'unauthorized' });
+      res.setHeader('cache-control', 'no-store');
+      return send(res, 200, { seconds });
+    }
+
     if (p === '/v1/session' && method === 'DELETE') {
       if (caller?.kind !== 'owner') return send(res, caller ? 403 : 401, { error: caller ? 'an agent signs out with DELETE /v1/agents/self' : 'unauthorized' });
       await auth.logout(caller.session);
@@ -551,6 +713,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
       client,
       viaProxy,
       onPrivateDash: onDash && !dash.public,
+      ...(peer ? { linked: true } : {}),
+      privateConnect,
       header: (n) => header(req, n),
       cookie: (n) => cookie(req, n),
       raw: () => req,
@@ -680,7 +844,7 @@ function identify(req: IncomingMessage, auth: Auth, agents?: Pick<AgentKeys, 'ch
     const agent = agents?.check(bearer[1]!);
     return agent ? { kind: 'key', agent } : 'bad-key';
   }
-  const session = cookie(req, COOKIE);
+  const session = cookie(req, sessionName(req));
   if (session && auth.checkSession(session)) return { kind: 'owner', session };
   return undefined;
 }
@@ -708,8 +872,8 @@ function setCookie(req: IncomingMessage, res: ServerResponse, value: string, max
 function sessionCookie(req: IncomingMessage, value: string, maxAge: number): string {
   // Secure only over HTTPS (directly or through a proxy that says so): on a
   // LAN-only instance over plain HTTP a Secure cookie would never be sent.
-  const parts = [`${COOKIE}=${value}`, 'Path=/', 'HttpOnly', 'SameSite=Strict', `Max-Age=${maxAge}`];
-  if (isHttps(req)) parts.push('Secure');
+  const parts = [`${sessionName(req)}=${value}`, 'Path=/', 'HttpOnly', 'SameSite=Strict', `Max-Age=${maxAge}`];
+  if (isHttps(req) || sessionName(req).startsWith('__Host-')) parts.push('Secure');
   return parts.join('; ');
 }
 

@@ -63,10 +63,14 @@ export interface ProxyConfig {
 
 /** What a proxy sends where: one address. Upstreams are http://host:port. */
 export interface ProxyRoute {
+  /** First URL segment on a shared public host, including the leading slash. */
+  mount?: string;
   tub: string;
   hostname: string;
   upstream: string;
   paths: { path: string; upstream: string }[];
+  /** Active, local fleet sockets only. Never supplied by a dashboard or peer. */
+  fleetProof?: string;
   /** What tubd's own Caddy does first (other proxies never get rules: tubd refuses them there). */
   rules?: FrontRules;
 }
@@ -192,6 +196,7 @@ export function proxyTag(instance: string, domain: string): string {
 
 /** host:port for Caddy, the port always given (URL drops a default one, and Caddy would dial port 0). */
 const dial = (upstream: string): string => {
+  if (/^unix\/\/etc\/tubd-caddy\/fleet-[a-f0-9]{24}\.sock$/.test(upstream)) return upstream;
   const u = new URL(upstream);
   return `${u.hostname}:${u.port || (u.protocol === 'https:' ? 443 : 80)}`;
 };
@@ -206,7 +211,7 @@ export function caddyRoutes(routes: readonly ProxyRoute[], tag?: string, client?
       const { before, instead } = ruleHandlers(r.rules);
       return {
         ...(tag ? { '@id': `${tag}-${r.hostname.replace(/[^a-z0-9]/g, '-')}` } : {}),
-        match: [{ host: [r.hostname] }],
+        match: [{ host: [r.hostname], ...(r.mount ? { path: [r.mount, r.mount + '/*'] } : {}) }],
         handle: instead
           ? [instead]
           : [
@@ -214,6 +219,10 @@ export function caddyRoutes(routes: readonly ProxyRoute[], tag?: string, client?
               {
                 handler: 'subroute',
                 routes: [
+                  ...(r.fleetProof ? [{ match: [{ path: ['/.well-known/tubs-fleet'] }],
+                    handle: [{ handler: 'static_response', status_code: 204, headers: {
+                      'Cache-Control': ['no-store'], 'X-Tubs-Fleet': [r.fleetProof],
+                    } }], terminal: true }] : []),
                   ...r.paths.map((p) => ({ match: [{ path: [`${p.path}*`] }], handle: [proxy(p.upstream)] })),
                   { handle: [proxy(r.upstream)] },
                 ],

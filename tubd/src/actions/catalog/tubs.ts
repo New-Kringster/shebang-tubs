@@ -70,7 +70,7 @@ export const tubActions: Action[] = [
   action({
     id: 'tub.deploy', method: 'PUT', path: '/v1/tubs/:name', group: 'apps', body: 'raw',
     title: 'Deploy {name}', done: 'Deployed {name}',
-    doc: 'Deploys a tub zip, or one plain compose file, as the body (a new tub, or a new version of this one; its data stays). A zip with no compose file is built with a build pack (a Dockerfile, plain files, or Railpack), which writes compose.yaml into the tub. Header x-tub-passphrase opens an encrypted zip. Over MCP, give the body as `body` (base64 for a zip, with bodyBase64: true).',
+    doc: 'Deploys a tub zip, or one plain compose file, as the body (a new tub, or a new version of this one; its data stays). A zip with no compose file is built with a build pack (a Dockerfile, plain files, or Railpack), which writes compose.yaml into the tub. Header x-tub-passphrase opens an encrypted zip. Header If-None-Match: * adds a new tub only, and answers 412 if the name is taken. Over MCP, give the body as `body` (base64 for a zip, with bodyBase64: true).',
     input: {
       name,
       wait: s.opt(s.bool('wait until it is up or has failed (at most 5 minutes) and say how it went', { in: 'query' })),
@@ -84,7 +84,8 @@ export const tubActions: Action[] = [
       try {
         const zip = path.join(dir, 'upload.zip');
         await saveRaw(c.raw(), zip);
-        const r = await d.store.deploy(n, zip, c.header('x-tub-passphrase'), c.by, buildOf(i), i.noCache ? { noCache: true } : {});
+        const r = await d.store.deploy(n, zip, c.header('x-tub-passphrase'), c.by, buildOf(i),
+          { ...(i.noCache ? { noCache: true } : {}), ...(c.header('if-none-match') === '*' ? { createOnly: true } : {}) });
         return await d.store.settle(n, r, { ...(i.wait ? { wait: true } : {}), ...(i.onFailure ? { onFailure: i.onFailure } : {}), by: c.by });
       } finally {
         await rm(dir, { recursive: true, force: true });

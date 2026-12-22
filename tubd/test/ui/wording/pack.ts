@@ -26,6 +26,8 @@ await copy('package.json', 'package.json');
 await copy('package-lock.json', 'package-lock.json');
 await copy('src', 'src');
 await copy('web', 'web');
+// The mock reads the template catalogue at runtime. Include its licence and notices.
+await copy('templates', 'templates');
 for (const f of ['mock.ts', 'screens.ts']) await copy(`test/ui/${f}`, `test/ui/${f}`);
 for (const f of ['server.ts', 'editor.js', 'editor.css']) await copy(`test/ui/wording/${f}`, `test/ui/wording/${f}`);
 for (const f of ['tub.yaml', 'compose.yaml', 'Dockerfile']) await cp(path.join(HERE, 'tub', f), path.join(to, f));

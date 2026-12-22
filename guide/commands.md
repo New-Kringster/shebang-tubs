@@ -138,8 +138,11 @@ The command line tool is all you need, wherever you run:
 ## Addresses
 
 - `domain <tub> [label]` gives the tub https://<label>.<domain>; `undomain
-  <tub>` takes it down. On tubs.dev (for owners without a domain) the
-  address is https://<label>-<instance name>.tubs.dev.
+  <tub>` takes it down. Public accounts get one `https://<instance>.tubs.dev/<label>/`
+  address space. Set the app's base path to `/<label>/`. Paths reach the
+  app unchanged. Compose can pass `TUB_PUBLIC_URL` and `TUB_PUBLIC_PATH`
+  to the app. Use only mutually trusted apps on this origin. Beta relays
+  use `https://<label>-<instance>.tubs.dev`.
 - More addresses, or one for another public service:
   `api POST /v1/tubs/<tub>/addresses '{"label":"x","service":"y"}'`.
 - A domain can come in through Cloudflare, tubs.dev, or a reverse proxy:
@@ -255,3 +258,10 @@ Every action is an HTTP call to {{url}}/v1/... with your key as
 `Authorization: Bearer`. `GET {{url}}/v1/actions` lists them with their
 inputs, and `shebang-tubs api <METHOD> <path> [json]` calls one. The
 whole list is docs/api.md at https://github.com/New-Kringster/shebang-tubs.
+
+## Networking across instances
+
+Use `guide format` for IPv6 listeners and `guide services` for projects.
+Enable each participating tub with `mesh <tub> on`. A URL with `localhost`
+or `127.0.0.1` is local to the Tubs host. From another machine, use
+`browse <tub>`, `exec` or a reachable address to verify it.

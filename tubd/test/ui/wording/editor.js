@@ -295,6 +295,15 @@ class Locator {
       await sleep(60);
     }
   }
+  async waitFor() {
+    await this.el();
+  }
+  /** @param {string} key */
+  async press(key) {
+    const el = /** @type {HTMLElement | SVGElement} */ (await this.el());
+    el.focus();
+    await page.keyboard.press(key === 'Space' ? ' ' : key);
+  }
   async isVisible() {
     return this.find().some(visible);
   }
@@ -365,15 +374,28 @@ class Locator {
 }
 
 const page = {
+  /** @param {string} sel */
+  click: (sel) => new Locator(() => css(document, sel)).click(),
+  /** @param {string} sel @param {string} value */
+  fill: (sel, value) => new Locator(() => css(document, sel)).fill(value),
+  /** @param {string} selector */
+  frameLocator: (selector) => ({
+    /** @param {string} sel */
+    locator: (sel) => new Locator(() => {
+      const frame = /** @type {HTMLIFrameElement | null} */ (document.querySelector(selector));
+      return frame?.contentDocument ? css(frame.contentDocument, sel) : [];
+    }),
+  }),
   /** @param {string} sel @param {{ hasText?: string }} [o] */
   locator: (sel, o) => new Locator(() => css(document, sel, o)),
   /** @param {string} role @param {{ name?: string, exact?: boolean }} [o] */
   getByRole: (role, o) => new Locator(() => byRole(document, role, o)),
-  /** @param {string} sel @param {{ timeout?: number }} [o] */
+  /** @param {string} sel @param {{ timeout?: number, state?: 'attached' | 'visible' }} [o] */
   async waitForSelector(sel, o = {}) {
     const end = Date.now() + (o.timeout ?? 10_000);
     for (;;) {
-      const el = css(document, sel).find(visible);
+      const found = css(document, sel);
+      const el = o.state === 'attached' ? found[0] : found.find(visible);
       if (el) return el;
       if (Date.now() > end) throw new Error(`${sel} did not show`);
       await sleep(60);

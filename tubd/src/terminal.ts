@@ -94,9 +94,12 @@ export class WebSocketConn {
   private readonly ping: NodeJS.Timeout;
   onMessage: (data: Buffer, text: boolean) => void = () => undefined;
   onClose: () => void = () => undefined;
+  /** The page has caught up after `behind`. */
+  onDrain: () => void = () => undefined;
 
   constructor(socket: Duplex) {
     this.socket = socket;
+    socket.on('drain', () => this.onDrain());
     socket.on('data', (d: Buffer) => this.read(d));
     socket.on('close', () => this.ended());
     socket.on('error', () => this.ended());
@@ -108,6 +111,11 @@ export class WebSocketConn {
   send(data: Buffer | string): void {
     this.write(typeof data === 'string' ? 0x1 : 0x2, typeof data === 'string' ? Buffer.from(data) : data);
   }
+
+  /** More is waiting to go out than the connection takes. */
+  get behind(): boolean { return !this.closed && this.socket.writableNeedDrain; }
+  /** True stops reading from the page, false goes on. */
+  hold(on: boolean): void { if (on) this.socket.pause(); else this.socket.resume(); }
 
   close(code = 1000, reason = ''): void {
     if (this.closed) return;
@@ -404,12 +412,21 @@ export function bridge(ws: WebSocketConn, exec: ExecSession, onEnd?: (code: numb
     ws.close();
     onEnd?.(code);
   };
-  exec.stream.on('data', (d: Buffer) => ws.send(d));
+  // A slow connection slows the command down, as a real terminal would.
+  exec.stream.on('data', (d: Buffer) => {
+    ws.send(d);
+    if (ws.behind) exec.stream.pause();
+  });
+  ws.onDrain = () => exec.stream.resume();
+  exec.stream.on('drain', () => ws.hold(false));
   exec.stream.on('end', () => void finish());
   exec.stream.on('close', () => void finish());
   exec.stream.on('error', () => void finish());
   ws.onMessage = (data, text) => {
-    if (!text) return void exec.stream.write(data);
+    if (!text) {
+      if (!exec.stream.write(data)) ws.hold(true);
+      return;
+    }
     try {
       const m = JSON.parse(data.toString()) as { type?: string; cols?: number; rows?: number };
       if (m.type === 'resize') void exec.resize(Number(m.cols), Number(m.rows));
@@ -419,6 +436,7 @@ export function bridge(ws: WebSocketConn, exec: ExecSession, onEnd?: (code: numb
   };
   // The page went away: end the shell as a closed terminal would (end of input), then let go.
   ws.onClose = () => {
+    exec.stream.resume();
     if (exec.stream.writable) exec.stream.end('\x04');
     setTimeout(() => exec.stream.destroy(), 1000).unref();
   };

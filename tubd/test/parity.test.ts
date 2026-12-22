@@ -29,6 +29,12 @@ const webDir = path.join(here, '..', 'web');
 /** Requests the dashboard makes that come before there is a caller, or are the browser's own. */
 const PLUMBING = [
   'GET /v1/setup', 'POST /v1/setup', 'POST /v1/session', 'DELETE /v1/session', 'POST /v1/recovery', 'POST /v1/recovery/finish',
+  // Local owner identity and remote-control approvals require the actual
+  // browser session. An agent key must never enroll another account.
+  // A fleet invitation or role can bind the entire machine to another
+  // owner. Only the signed-in owner can make or accept that decision.
+  'GET /v1/leader', 'POST /v1/leader',
+  'GET /v1/connect', 'POST /v1/connect', 'POST /v1/connect/sign-in', 'GET /v1/remote-dashboard',
   'GET /v1/owner/shebang/start', 'GET /v1/owner/shebang/embed', 'GET /v1/downloads/x',
 ];
 
@@ -124,6 +130,9 @@ describe('access modes, secrets and MCP over HTTP', () => {
     server = http.createServer(
       createHandler({
         agents, settings, store, auth, activity,
+        fleetLeader: {
+          status: async () => ({ role: 'leader' }), change: async () => ({}), preferences: async () => ({}),
+        } as unknown as import('../src/fleet-leader.ts').FleetLeader,
         web: await WebAssets.load(webDir),
         downloads: new Downloads(),
         instance: { version: 'test', hostAddress: 'localhost', portRange: [20000, 20999] },
@@ -207,6 +216,19 @@ describe('access modes, secrets and MCP over HTTP', () => {
     assert.equal((await req('GET', '/v1/api-key', { headers: k })).status, 200);
     assert.equal((await req('GET', '/v1/agents', { headers: k })).status, 200);
     assert.equal((await req('PUT', '/v1/instance', { body: { name: 'agents-run-this' }, headers: k })).status, 200);
+    // The device step should only offer roles on the same private routes
+    // that accept the subsequent owner approval.
+    const flags = async (headers: Record<string, string>) => (await req('GET', '/v1/instance', { headers })).json();
+    assert.equal((await flags(owner())).canManageFleet, true);
+    assert.equal((await flags({ ...owner(), 'x-forwarded-for': '192.0.2.11' })).canManageFleet, false);
+    assert.equal((await flags(k)).canManageFleet, undefined);
+    for (const path of ['/v1/leader', '/v1/leader/defaults']) {
+      assert.equal((await req('GET', path)).status, 401);
+      assert.equal((await req('GET', path, { headers: owner() })).status, 200);
+      assert.equal((await req('GET', path, { headers: k })).status, 403);
+      assert.equal((await req('POST', path, { headers: k, body: { action: 'invite' } })).status, 403);
+    }
+    assert.equal((await req('POST', '/v1/leader', { headers: { cookie }, body: { action: 'invite' } })).status, 403);
     // An agent may even switch agents back to scoped.
     assert.equal((await req('PUT', '/v1/access', { body: { mode: 'scoped' }, headers: k })).status, 200);
     assert.equal((await req('GET', '/v1/api-key', { headers: k })).status, 403);

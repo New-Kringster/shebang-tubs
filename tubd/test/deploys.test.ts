@@ -1,10 +1,12 @@
 // The deploy workflow without Docker: required keys in tub.yaml, the deploy
 // hook's token, and private registry logins (with a stand-in docker login).
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { after, before, describe, it } from 'node:test';
+import { registry } from '../src/actions/catalog/index.ts';
 import { parseMeta } from '../src/meta.ts';
 import { Registries, registryKey } from '../src/registries.ts';
 import { pulledServicesOf, TubStore } from '../src/store.ts';
@@ -68,6 +70,24 @@ describe('deploy hooks', () => {
     assert.ok(!saved.includes(h.token), 'the token itself is not kept');
     assert.match(saved, /"hash": ?"[0-9a-f]{64}"/);
     assert.ok((await store.get('notes')).hook?.since, 'the tub shows it has a hook');
+  });
+
+  it('adds a tub only where the name is free, when asked to', async () => {
+    const zip = path.join(dir, 'compose.yaml');
+    await writeFile(zip, 'services:\n  web:\n    image: nginx\n');
+    const taken = (e: Error & { status?: number }) => e.status === 412;
+    await assert.rejects(store.deploy('notes', zip, undefined, 'owner', undefined, { createOnly: true }), taken);
+    await mkdir(path.join(dir, 'tubs', 'folder-only'), { recursive: true });
+    await assert.rejects(store.deploy('folder-only', zip, undefined, 'owner', undefined, { createOnly: true }), taken);
+    assert.ok(!(await store.list()).some(t => t.name === 'folder-only'));
+  });
+
+  it('takes that wish from the request', async () => {
+    const seen: unknown[] = [];
+    const deps = { store: { deploy: async (...a: unknown[]) => { seen.push(a[5]); return {}; }, settle: async () => ({}) } };
+    for (const match of ['*', undefined]) await registry.actions.find(x => x.id === 'tub.deploy')!.run({ name: 'notes' } as never,
+      { raw: () => Readable.from([Buffer.from('x')]), by: 'owner', header: (n: string) => n === 'if-none-match' ? match : undefined } as never, deps as never);
+    assert.deepEqual(seen, [{ createOnly: true }, {}]);
   });
 
   it('refuses a wrong token, an old one, and a tub without a hook, all alike', async () => {

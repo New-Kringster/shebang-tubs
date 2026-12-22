@@ -7,14 +7,20 @@ import { startMock } from './mock.ts';
 const mock = await startMock();
 const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' });
 try {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce', hasTouch: true });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce', hasTouch: true, locale: 'en-US' });
   page.setDefaultTimeout(8000);
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   const url = mock.url + '/#/tub/flashdeck';
   const alerts = page.locator('.tub-banner .tub-warning');
   const order = () => alerts.evaluateAll(rows => rows.map(r => r.getAttribute('data-tone')));
+  // The mock varies traffic by weekday. Check keyboard and touch against
+  // the same seven-day response that the dashboard received.
+  const response = page.waitForResponse(r => new URL(r.url()).pathname === '/v1/tubs/flashdeck/analytics');
   await page.goto(url);
+  const report = await (await response).json();
+  assert.equal(report.series.length, 7);
+  const pair = (p: {pageviews: number; visitors: number}) => [p.pageviews, p.visitors].map(n => n.toLocaleString('en-US'));
   await page.waitForSelector('.capacity-track');
   assert.deepEqual(await order(), ['bad', 'warn']);
   assert.match(await alerts.first().innerText(), /db.*restarting/i);
@@ -24,14 +30,14 @@ try {
   const points = page.locator('.traffic-point');
   const values = page.locator('.traffic-key b');
   await points.first().focus();
-  assert.deepEqual(await values.allTextContents(), ['106', '52']);
+  assert.deepEqual(await values.allTextContents(), pair(report.series[0]));
   await page.keyboard.press('ArrowRight');
-  assert.deepEqual(await values.allTextContents(), ['186', '81']);
+  assert.deepEqual(await values.allTextContents(), pair(report.series[1]));
   await page.keyboard.press('Tab');
-  assert.deepEqual(await values.allTextContents(), ['966', '338']);
+  assert.deepEqual(await values.allTextContents(), pair(report.totals));
   await page.setViewportSize({ width: 390, height: 844 });
   await points.first().tap();
-  assert.deepEqual(await values.allTextContents(), ['106', '52']);
+  assert.deepEqual(await values.allTextContents(), pair(report.series[0]));
   await alerts.first().getByRole('link', { name: 'Logs' }).click();
   await page.waitForSelector('.sec[data-section="logs"]:not([hidden])');
   assert.deepEqual(await order(), ['bad', 'warn']);

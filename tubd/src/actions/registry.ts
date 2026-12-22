@@ -33,6 +33,10 @@ export interface CallCtx {
   viaProxy: boolean;
   /** Whether it came to a private dashboard's public address. */
   onPrivateDash: boolean;
+  /** It came through the owner's Tubs Desktop, so its address is only meaningful on their computer. */
+  linked?: boolean;
+  /** This request arrived over a route that accepts private owner fleet changes. */
+  privateConnect?: boolean;
   header(name: string): string | undefined;
   cookie(name: string): string | undefined;
   /** A raw body, for actions that take one (`body: 'raw'`). */

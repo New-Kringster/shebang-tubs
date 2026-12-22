@@ -182,13 +182,16 @@ export async function ensureSiteImages(composeFile: string, binDir: string | und
   }
 }
 
-const hasImage = (image: string) => run('docker', ['image', 'inspect', '--format', '{{.Id}}', image]).then(() => true, () => false);
+// Image lookup and build must use the same Docker client as the site
+// containers. workerd logs go to stderr, including its startup messages.
+export const siteDocker = (args: string[], input?: string) => run('docker', args, { input, mergeStderr: args[0] === 'logs' });
+const hasImage = (image: string, docker = siteDocker) => docker(['image', 'inspect', '--format', '{{.Id}}', image]).then(() => true, () => false);
 
 /** Builds this tubd's sites image from `binDir` if Docker doesn't have it yet. */
-export async function ensureSitesImage(binDir: string | undefined): Promise<void> {
-  if (await hasImage(SITES_IMAGE)) return;
+export async function ensureSitesImage(binDir: string | undefined, docker = siteDocker): Promise<void> {
+  if (await hasImage(SITES_IMAGE, docker)) return;
   if (!binDir || !existsSync(path.join(binDir, 'workerd'))) throw new TubError(501, 'this tubd has no site runtime (workerd): it runs in tubd\'s Docker image');
-  await run('docker', ['build', '-q', '-t', SITES_IMAGE, '-f', '-', binDir], { input: DOCKERFILE });
+  await docker(['build', '-q', '-t', SITES_IMAGE, '-f', '-', binDir], DOCKERFILE);
 }
 
 /** tub.yaml for a site: the folder's own, if any, with the public service set to workerd. */

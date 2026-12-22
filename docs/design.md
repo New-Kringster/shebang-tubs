@@ -358,9 +358,9 @@ tubd side (inbox variables, heartbeat, status-page switch) is not wired yet.
    nftables for direct paths, and the client from services' `/hub/dl`,
    checked against its SHA-256), joined with a single-use code for a machine
    named `<tub>-<instance>` on the account's `tubs` network (made if
-   missing). Tubs on one network reach each other, as on the tubs mesh. The
-   code is passed only in the `docker compose up` environment
-   (`TUBD_MESH_CODE`). shebang-mesh answers `<machine>.mesh.internal`, and
+   missing). Tubs on one network reach each other, as on the tubs mesh. Tubs
+   exchanges the code before starting Compose and mounts only the
+   enrolled machine’s state into the sidecar. shebang-mesh answers `<machine>.mesh.internal`, and
    `.tubs.internal` too, so names written for the tubs mesh keep working,
    and sends everything else to Docker's resolver; sibling services resolve
    first, as before. An instance switched to the hub moves its tubs over one
@@ -376,7 +376,8 @@ tubd side (inbox variables, heartbeat, status-page switch) is not wired yet.
    sidecars report their address there among their LAN addresses and go
    direct over the bridge: about 0.4 ms instead of 6, and gigabits a second.
    The main service shares the sidecar's network, so the sidecar's entry
-   script shuts `tubd-mesh` to everything but WireGuard (its four message
+   script allows IPv6 neighbor discovery on dual-stack bridges and
+   otherwise limits the shared interface to WireGuard (its four message
    types, by their first bytes) before the client starts; a tub can't reach
    another around the mesh's rules, isolation or logs. The sidecar joins it
    with `gw_priority: -1`, so its default route stays on the tub's own
@@ -416,6 +417,39 @@ tubd side (inbox variables, heartbeat, status-page switch) is not wired yet.
      use for each tub. Each tub's sidecar joins with it and keeps its own
      machine token; listing and leaving go through those tokens, since this
      instance has no account there.
+
+   **Network center.** The network icon beside Tubs opens the active
+   head's map in both Standard and Advanced views. Joined instances
+   see only their own machines in a read-only view. Overview and
+   Settings › Mesh also link to the editor when available.
+   Both local and Shebang MESH heads open `#/mesh` in the dashboard.
+   Local controls use `/v1/mesh/head/*`. Hosted controls use the same
+   permission checks at `/v1/mesh/hosted/*`. Only tubd holds the account
+   credential. Selecting Shebang MESH in setup requests the WireGuard hub
+   explicitly. Existing Headscale users can choose when to move.
+   A joined instance has
+   no owner permissions on the remote head. The legacy Headscale service
+   has no VLAN controls. Neither shows a link to an unrelated editor.
+
+   Drag **+** between routers to authorize VLANs or between two machines
+   for a rule naming only them. Existing grants and same-VLAN access remain
+   in force. Choose a separate VLAN when adding an external device that
+   should reach only one tub. Moving a machine to a router changes its
+   subnet. Drop a machine on empty space to pin its position. Auto arrange
+   clears pins. Unplugging a colored lead disables the machine and keeps
+   its registration. Unplugging a policy link removes its rules in both
+   directions, after confirmation. New local and
+   hosted tub sidecars carry a display label through the join code.
+
+   When the head uses the dashboard address, its installer and join
+   commands follow the published host through renames and domain changes.
+   A custom URL stays fixed. Older settings matching the current dashboard
+   are upgraded at startup. For an older installation with an already stale
+   address, save the current dashboard URL once in Settings › Mesh.
+
+   The UI source lives in `shebang-services/web/mesh`. Update the local copy
+   with `scripts/sync-network-center.sh /path/to/shebang-services`.
+   Changes to the hub core travel the other way via services' sync script.
 
    Changing heads moves each tub over in the background: it leaves the old
    head (with the connection it joined with) and joins the new one under the
@@ -1566,6 +1600,21 @@ hashed, survive restarts; changing the password signs out every other
 session. Ten failed sign-ins (password or shebang) from one address in 15
 minutes lock that address out for the rest of the window.
 
+**Tubs Desktop sessions.** Each direct dashboard uses a separate
+persistent cookie store. With the dashboard in front and recent user
+activity, Desktop can send `POST /v1/session/renew` with the current
+owner cookie and `x-tubd-csrf: 1`. The route rejects requests carrying
+an Origin header and rejects agent keys. It returns only the remaining
+lifetime in seconds. After at least a day, tubd can extend the session to
+30 days from now, capped at 90 days from the original sign-in. The cap
+and sign-in method survive a restart. Neither a revoked cookie nor an
+expired one can renew. Background Fleet checks do not renew sessions.
+
+The Desktop account used to find machines has a separate lifetime.
+Desktop uses Shebang's refresh token and the system keychain to keep
+that account available across restarts. Hiding connected machines
+pauses discovery while keeping the account signed in.
+
 **Forgot password (2026-11-26).** The sign-in page offers "Forgot
 password?" ("Forgot password, or shebang is down?" when a shebang account
 is linked). It asks tubd to print a one-time code to its console (`docker
@@ -1992,6 +2041,53 @@ checks) but had too many moving parts for what it gave. Braven's direction:
 the agent building a tub arranges its own files, since the mesh already
 joins the parts. The code is at tag `archive/shared-volumes`, and
 .plan/Plan.md (phase F) keeps the record and the F0 measurements.
+
+## Tub leaders and fleet services
+
+Full Tubs hosts the ordinary controller. Remote control keeps the Desktop
+tools for development and managing other machines. A **Tub leader**
+coordinates membership, shared defaults and available services. A **node**
+can host the same apps. A role has no bearing on SSH, sudo, app control,
+whether a dashboard is public or whether an app should start. The separate
+Pods proposal below concerns distributing an app.
+
+- **Connect.** Approved controllers open an outbound coordination channel
+  separate from remote control. The account service keeps the directory
+  and revision history. It prefers an up-to-date leader copy for reads,
+  tries the next approved leader on failure and can use its own backup.
+  It elects the leader among online machines that can take over by
+  themselves, preferring ones that stay on. The owner can name one.
+  Only machines that can lead receive the saved roster and four opt-in
+  preferences.
+  A visible-only device can run this channel. Existing grants without a
+  role continue working.
+- **Direct.** A leader issues a single-use private HTTPS invitation for
+  30 minutes. The joining controller registers its own verification key
+  and signs subsequent peer requests. A normal invitation can only enroll
+  a node. Allowing a backup leader explicitly permits a replica. Set a
+  reachable backup address for existing members to reach it. A standby
+  can serve members for up to 24 hours from its last replication. The
+  primary handles membership. Separate changes to defaults can need
+  conflict resolution. A direct fleet does not require Connect.
+- **Routing.** `fleet-routing.ts` selects Mesh and proxy providers
+  independently. It checks availability every 15 seconds, confirms
+  failures and recovery, cools down failed routes for 90 seconds, and
+  discards late results after a provider is withdrawn. User machines
+  come before the authorized hosted Mesh fallback. Explicitly selected
+  heads and disabled Mesh stay as configured. Before switching active
+  workloads, `mesh-switch.ts` checks new enrollment and preserves the
+  previous configuration for recovery. Stopped workloads stay stopped.
+- **Publishing.** Hosting a Mesh head or adding an app address still
+  needs owner action. A capable leader can offer its reverse proxy.
+  `fleet-proxy.ts` and `fleet-tunnel.ts` issue short-lived tickets and
+  tunnel only eligible public apps selected by the owner. The upstream
+  is chosen on the node. A leader address supplements the original web
+  address. No DNS record or private app is silently published.
+
+See `test/fleet-direct.test.ts`, `test/fleet-routing.test.ts` and the
+Docker exercises `node test/fleet-mesh-docker.ts --outage` and
+`node test/fleet-proxy-docker.ts` from `tubd/`. Run the matching broker
+suite with `npm run test:leaders` in the sibling services checkout.
 
 ## Pods
 
