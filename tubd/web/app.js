@@ -11694,7 +11694,7 @@ function relaySection(t, redraw, isMain) {
   const r = t.relay;
   if (!r) return null;
   const one = (t.tunnels ?? []).find((x) => x.via === 'relay');
-  if (!one && !(r.agreed && r.account)) return null;
+  if (!one && !relayBeta(r)) return null;
   const publicNote = `One free address per account. Publish apps at paths like ${r.name}.tubs.dev/notes/. They share browser storage and 10 Mbps. Only publish apps you trust together.`;
   const error = h('div');
   const welcome = location.hash.startsWith('#/welcome');
@@ -11848,10 +11848,6 @@ function noDomain(t, redraw) {
   if (one && r) {
     return [tunnelRow(one, false, redraw, t), reachedRows(t, redraw)];
   }
-  if (r?.pathBased && r.agreed && r.account) {
-    const section = relaySection(t, redraw, () => false);
-    if (section) return [section];
-  }
   // A local-only instance can opt into Shebang services later.
   if (!r || !relayBeta(r)) {
     return [
@@ -11926,7 +11922,7 @@ function webStep() {
       'div',
       { class: 'web-choices', role: 'group', 'aria-label': 'Do you have a domain name?' },
       option('own', 'globe', 'I have a domain name', 'Set up with Cloudflare Tunnel or any popular reverse proxy.'),
-      option('none', 'home', 'I don\'t have a domain name', relayBeta(t.relay) ? `Free addresses on tubs.dev, such as notes-${t.relay?.name}.tubs.dev.` : t.relay?.account && t.relay.agreed ? `One free address at ${t.relay.name}.tubs.dev with a path for each app.` : 'Your tubs stay on your network (LAN only).'),
+      option('none', 'home', 'I don\'t have a domain name', relayBeta(t.relay) ? `Free addresses on tubs.dev, such as notes-${t.relay?.name}.tubs.dev.` : 'Your tubs stay on your network (LAN only).'),
     );
     const below = choice === 'own' ? [tunnelCard(true)] : choice === 'none' ? noDomain(t, draw) : [];
     el.replaceChildren(choices, ...below);
@@ -12295,8 +12291,7 @@ async function servicesAgreement(o = {}) {
     beta.hidden = !settings || !st?.connected || st.access !== 'public';
     if (!st) return void account.replaceChildren();
     if (welcome) stepDone(st.connected);
-    const freeAddress = item('/brands/tubsdev.svg', 'One free tubs.dev address', 'Publish apps under separate paths in Web addresses.');
-    list.replaceChildren(sbis, ...(st.connected && st.access === 'public' ? [freeAddress] : []), ...(settings && inServicesBeta({ ...inst, services: { agreed } }, st) ? betaItems() : []));
+    list.replaceChildren(sbis, ...(settings && inServicesBeta({ ...inst, services: { agreed } }, st) ? betaItems() : []));
     const disconnect = btn('x', 'Disconnect', {
       class: 'btn btn-small btn-quiet btn-danger',
       onclick: () =>

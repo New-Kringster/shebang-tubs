@@ -5060,7 +5060,7 @@ export class TubStore {
           agreed: this.cfg.consent?.agreed ?? false,
           account: this.cfg.shebang.connected,
           beta: this.cfg.shebang.beta,
-          pathBased: edge.relayName ? edge.pathRelay : !this.cfg.shebang.beta,
+          pathBased: edge.relayName ? edge.pathRelay : false,
           mobile: this.cfg.instance?.mobileConnect ?? false,
         }
       : undefined;
