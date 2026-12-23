@@ -63,8 +63,6 @@ export interface ProxyConfig {
 
 /** What a proxy sends where: one address. Upstreams are http://host:port. */
 export interface ProxyRoute {
-  /** First URL segment on a shared public host, including the leading slash. */
-  mount?: string;
   tub: string;
   hostname: string;
   upstream: string;
@@ -218,7 +216,7 @@ export function caddyRoutes(routes: readonly ProxyRoute[], tag?: string, client?
       const { before, instead } = ruleHandlers(r.rules);
       return {
         ...(tag ? { '@id': `${tag}-${r.hostname.replace(/[^a-z0-9]/g, '-')}` } : {}),
-        match: [{ host: [r.hostname], ...(r.mount ? { path: [r.mount, r.mount + '/*'] } : {}) }],
+        match: [{ host: [r.hostname] }],
         handle: instead
           ? [instead]
           : [

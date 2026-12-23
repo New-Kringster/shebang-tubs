@@ -156,8 +156,6 @@ export interface RelayStatus {
   /** Whether the owner agreed to Shebang services, and connected their shebang account. */
   agreed: boolean;
   account: boolean;
-  /** Shared app paths on one hostname. */
-  pathBased?: boolean;
   beta: boolean;
   /** Mobile connect is on (the dashboard at m-<uuid>.tubs.dev, through the owner's shebang account). */
   mobile: boolean;
@@ -1623,7 +1621,7 @@ export class TubStore {
     if (!svc) throw new TubError(501, 'this tubd was started without shebang services');
     if (!this.cfg.consent?.agreed || !svc.connected) throw new TubError(409, 'agree to Shebang services and connect your shebang account first');
     const state = await this.state.read();
-    const relay = this.cfg.edge?.pathRelay ? 1 : Object.values(state.tubs).flatMap((r) => hostnamesOf(r)).filter((h) => h.endsWith(`.${RELAY_DOMAIN}`)).length;
+    const relay = Object.values(state.tubs).flatMap((r) => hostnamesOf(r)).filter((h) => h.endsWith(`.${RELAY_DOMAIN}`)).length;
     const dash = this.dashboardAddress();
     const dashOnRelay = [dash.host, dash.also].filter((h) => h?.endsWith(`.${RELAY_DOMAIN}`)).length;
     return svc.usage(relay + dashOnRelay, { meshHub: this.useHostedHub });
@@ -2295,7 +2293,7 @@ export class TubStore {
     const apps = [];
     for (const [name, rec] of Object.entries(state.tubs)) {
       if (only && name !== only || !rec.domain || rec.maintenance || rec.gate || rec.paused?.includes(rec.domain) ||
-          rec.domain.includes('/') || !this.cfg.edge?.domainOf(rec.domain) || this.sites.service(name)) continue;
+          !this.cfg.edge?.domainOf(rec.domain) || this.sites.service(name)) continue;
       const meta = await readMeta(this.tubDir(name)).catch(() => undefined);
       if (!meta?.public) continue;
       if (!addressesOf(rec, meta.public.service).some(a => a.host === rec.domain && a.service === meta.public!.service)) continue;
@@ -4476,7 +4474,7 @@ export class TubStore {
    */
   async removeAddress(name: string, label: string): Promise<TubInfo> {
     const hosts = hostnamesOf((await this.known(name)).tubs[name]);
-    const hostname = hosts.find((h) => h === label || (h.includes('/') ? h.split('/')[1] : h.split('.')[0]) === label);
+    const hostname = hosts.find((h) => h === label || h.split('.')[0] === label);
     if (!hostname) throw new TubError(404, `${name} has no address ${label}`);
     if (hosts.length === 1) return this.clearDomain(name);
     return this.busy(name, 'unpublishing', async () => {
@@ -4516,7 +4514,7 @@ export class TubStore {
     return this.busy(name, paused ? 'pausing' : 'resuming', async () => {
       const state = await this.known(name);
       const rec = state.tubs[name];
-      const hostname = hostnamesOf(rec).find((h) => h === label || (h.includes('/') ? h.split('/')[1] : h.split('.')[0]) === label);
+      const hostname = hostnamesOf(rec).find((h) => h === label || h.split('.')[0] === label);
       if (!hostname) throw new TubError(404, `${name} has no address ${label}`);
       const was = rec.paused?.includes(hostname) ?? false;
       if (was === paused) return this.info(name, state);
@@ -5060,7 +5058,6 @@ export class TubStore {
           agreed: this.cfg.consent?.agreed ?? false,
           account: this.cfg.shebang.connected,
           beta: this.cfg.shebang.beta,
-          pathBased: edge.relayName ? edge.pathRelay : false,
           mobile: this.cfg.instance?.mobileConnect ?? false,
         }
       : undefined;

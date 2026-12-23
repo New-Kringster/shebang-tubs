@@ -336,16 +336,15 @@ function dashAddr(mode: string) {
 /** Onboarding states of the web addresses step: no domain and LAN only, no account yet, tubs.dev taken, tubs.dev on, own domain with tubs.dev to come, an account outside the beta. */
 const WEB_MODES = ['web-lan', 'web-account', 'web-taken', 'web-relay', 'web-extra', 'web-extra-on', 'web-own', 'web-public'];
 /** States where the connected shebang account is not in the Shebang services beta. */
-const isPublic = (mode: string) => mode === 'public' || mode === 'web-public' || mode === 'free-paths';
+const isPublic = (mode: string) => mode === 'public' || mode === 'web-public';
 const fresh = (mode: string) => mode === 'fresh' || WEB_MODES.includes(mode);
 
 function tunnel(mode: string, agreed: boolean, mobile = false) {
   const name = fresh(mode) ? 'sunny-tubs' : 'tub';
-  const relay = { domain: 'tubs.dev', name, connected: false, agreed, account: agreed && mode !== 'web-account' && mode !== 'fresh', beta: !isPublic(mode), pathBased: isPublic(mode), mobile };
+  const relay = { domain: 'tubs.dev', name, connected: false, agreed, account: agreed && mode !== 'web-account' && mode !== 'fresh', beta: !isPublic(mode), mobile };
   // tubs.dev runs on frp: frps reports healthy (or idle, with no addresses yet), one connection, no edges.
   const relayOne = { domain: 'tubs.dev', via: 'relay', tunnelName: `tubsdev-${name}`, status: 'healthy', connections: 1, edges: [], connector: 'running' };
   const dash = (host?: string) => (host ? { name, host, public: true, state: 'reserved' } : { name, public: true, state: 'waiting' });
-  if (mode === 'free-paths') return { enabled: true, connect: true, ...relayOne, tunnels: [relayOne], dashboardAddress: dash(), relay: { ...relay, connected: true } };
   if (mode === 'web-relay') return { enabled: true, connect: true, ...relayOne, tunnels: [relayOne], dashboard: `${name}.tubs.dev`, dashboardAddress: dash(`${name}.tubs.dev`), relay: { ...relay, connected: true } };
   if (fresh(mode) && !mode.startsWith('web-extra')) return { enabled: false, connect: true, dashboardAddress: mode === 'fresh' ? dashAddr(mode) : dash(), relay };
   const edges = [{ colo: 'sin07', since: ago(7_200_000) }, { colo: 'sin12', since: ago(7_200_000) }, { colo: 'kul01', since: ago(3_600_000) }, { colo: 'kul02', since: ago(3_600_000) }];
@@ -868,7 +867,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       }
       if (p === '/v1/tunnel') {
         const on = relayNow.get(mode);
-        const shown = mode === 'web-public' && on ? 'free-paths' : mode === 'web-relay' && on === false ? 'web-own' : mode === 'web-extra' && on ? 'web-extra-on' : mode;
+        const shown = mode === 'web-relay' && on === false ? 'web-own' : mode === 'web-extra' && on ? 'web-extra-on' : mode;
         return json(200, tunnel(shown, consent(mode) === true, relayDash.get(mode) ?? false));
       }
       if (p === '/v1/tunnel/relay' && req.method === 'GET') {

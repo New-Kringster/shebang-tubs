@@ -10,8 +10,8 @@
 // <tub>@<instance id>), writing the app's key and MQTT login into its .env.
 // The app makes more MQTT logins and TURN credentials itself with its key.
 //
-// Public accounts get hosted MESH and a path-based web relay. App services
-// and multi-host relays require beta access.
+// Public accounts get hosted MESH. App services and tubs.dev relays require
+// beta access.
 import { createHash, randomBytes } from 'node:crypto';
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -98,7 +98,6 @@ export interface RelayCheck {
  * `frpcConfig`; tubd never builds it.
  */
 export interface RelayConnection {
-  pathBased?: boolean;
   name: string;
   domain: string;
   hostname: string;

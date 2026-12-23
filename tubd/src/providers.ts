@@ -401,6 +401,5 @@ export function sherlockRedirects(redirects: string[]): string[] {
 
 /** Full callback URLs and origins for a tub's addresses. */
 export function tubAuthUrls(bases: string[], callbacks: string[]): { redirects: string[]; origins: string[] } {
-  const redirects = bases.flatMap(b => callbacks.map(c => b.replace(/\/$/, '') + c));
-  return { redirects, origins: [...new Set(bases.map(b => new URL(b).origin))] };
+  return { redirects: bases.flatMap((b) => callbacks.map((c) => b + c)), origins: bases };
 }

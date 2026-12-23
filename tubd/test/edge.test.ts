@@ -597,42 +597,6 @@ describe('tubs.dev through Shebang services', () => {
     assert.equal(edge.enabled, false);
   });
 
-  it('routes public paths locally behind one HTTP proxy even with analytics off', async () => {
-    const tmp = await mkdtemp(path.join(os.tmpdir(), 'tubd-paths-'));
-    const fake = relay();
-    const create = fake.api.create;
-    fake.api.create = async (...args) => ({ ...await create(...args), pathBased: true });
-    const makeEdge = () => new Edge(tmp, { docker: fakeDocker().docker, relay: () => fake.api, shebangPaths: () => true,
-      dashboard: { label: 'home', container: 'tubd-self', port: 7070 } });
-    try {
-      const edge = makeEdge();
-      await edge.init();
-      await edge.enableRelay('home');
-      assert.equal(edge.dashboardHost, undefined);
-      assert.equal(edge.hostname('notes'), 'home.tubs.dev/notes/');
-      assert.equal(edge.domainOf('home.tubs.dev/notes/'), 'tubs.dev');
-      assert.equal(edge.owner('other.tubs.dev/notes/'), undefined);
-      assert.throws(() => edge.hostname('foo/bar'));
-      const routes = ['notes', 'notes2'].map(tub => ({ tub, hostname: edge.hostname(tub), port: 3000 }));
-      await edge.setRoutes(routes);
-      const proxy = [{ hostname: 'home.tubs.dev', service: `http://tubd-${edge.instanceId}-caddy:8080`, tub: '_router' }];
-      assert.deepEqual(fake.s.relays.get('home')!.routes, proxy);
-      const config = async () => JSON.parse(await readFile(path.join(tmp, 'caddy/etc/caddy.json'), 'utf8')).apps.http.servers.front.routes;
-      const local = await config();
-      assert.deepEqual(local[0].match, [{ host: ['home.tubs.dev'], path: ['/notes', '/notes/*'] }]);
-      assert.equal(local[2].handle[0].status_code, 404);
-      assert.doesNotMatch(JSON.stringify(local), /dashboard|_shebang/);
-      const again = makeEdge();
-      await again.init();
-      assert.equal(again.hostname('notes'), routes[0].hostname);
-      await again.setRoutes(routes.slice(1));
-      assert.deepEqual(fake.s.relays.get('home')!.routes, proxy);
-      assert.doesNotMatch(JSON.stringify(await config()), /tub-notes:/);
-      await again.setRoutes([]);
-      assert.deepEqual(fake.s.relays.get('home')!.routes, []);
-    } finally { await rm(tmp, { recursive: true, force: true }); }
-  });
-
   it('runs frpc with the configuration shebang services hands out; tubs are <label>-<name>.tubs.dev and the dashboard <name>.tubs.dev', async () => {
     const edge = make();
     await edge.init();
