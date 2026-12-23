@@ -1,0 +1,16 @@
+services:
+  app:
+    image: node:22-alpine
+    working_dir: /app
+    command: [node, server.mjs]
+    restart: unless-stopped
+    environment:
+      BOARD_OWNER: ${BOARD_OWNER:?run node init.mjs}
+    volumes:
+      - ./server.mjs:/app/server.mjs:ro
+      - ./collab.mjs:/app/collab.mjs:ro
+      - ./index.html:/app/index.html:ro
+      - ./board.js:/app/board.js:ro
+      - ./data:/app/data
+    ports:
+      - "${APP_PORT:-8080}:3000"

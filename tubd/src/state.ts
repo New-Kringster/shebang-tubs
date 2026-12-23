@@ -92,7 +92,7 @@ export interface TubRecord {
     /** A Clerk application of the tub's own that the owner has not claimed yet: where they claim it. Secret. */
     claimUrl?: string;
   };
-  /** The tub's app on the owner's shebang services account. */
+  /** The tub's hosted app or its fleet relay app (relay:host/node/tub). */
   shebang?: { app: string; id: string };
   /**
    * On the owner's mesh: its own sidecar, which reports this hostname

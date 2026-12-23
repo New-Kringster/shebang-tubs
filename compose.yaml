@@ -49,6 +49,15 @@ services:
       TUBD_MESH_GATEWAY: ${TUBD_MESH_GATEWAY:-auto}
       # Relay encrypted traffic for other authorized gateways on this account.
       TUBD_MESH_TRANSIT: ${TUBD_MESH_TRANSIT:-1}
+      # The CDN's address on a connected domain, such as cdn.example.com (default cdn-<name> on the main domain).
+      TUBD_CDN_HOST: ${TUBD_CDN_HOST:-}
+      # Serve the CDN from an address you point at tubd yourself, such as https://files.example.com; tubd then makes no DNS record.
+      TUBD_CDN_ORIGIN: ${TUBD_CDN_ORIGIN:-}
+      # "off" stops usage totals from being sent to shebang (docs/telemetry.md).
+      TUBD_TELEMETRY: ${TUBD_TELEMETRY:-}
+      # A private HTTPS name in front of this dashboard, such as tailscale serve's on its tailnet HTTPS name, and the address tubd sees that proxy come from.
+      TUBD_CONNECT_SERVE_HOST: ${TUBD_CONNECT_SERVE_HOST:-}
+      TUBD_CONNECT_SERVE_PROXY: ${TUBD_CONNECT_SERVE_PROXY:-}
       # The instance's name before you pick one in the dashboard; its address is https://<name>.<domain> (default tub; "off" never publishes it).
       TUBD_DASHBOARD_LABEL: ${TUBD_DASHBOARD_LABEL:-}
       # GitHub OAuth app for one-click Connect GitHub (device flow); "off" leaves connecting with a token.

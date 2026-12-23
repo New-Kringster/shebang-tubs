@@ -50,6 +50,8 @@ export interface TubMeta {
    * account. tubd gives the tub an app and writes its credentials into .env.
    */
   shebang?: ServiceId[];
+  /** Use the fleet relay for these services. Never fall back to a hosted account. */
+  relay?: ('mqtt' | 'turn')[];
   /**
    * .env keys the app needs a value for, each a name or {key, about}. A
    * deploy with one empty warns, and the environment editor asks for it.
@@ -178,7 +180,7 @@ export function parseMeta(text: string): TubMeta {
     const list = Array.isArray(raw.public) ? raw.public : [raw.public];
     for (const pub of list) {
       if (!isRecord(pub) || typeof pub.service !== 'string' || !isPort(pub.port)) {
-        throw new MetaError('tub.yaml public needs service (string) and port (1-65535), or a list of them');
+        throw new MetaError('tub.yaml public needs a Compose service name and container port (1-65535). Use public: { service: app, port: 3000 } with your values, or a list of these entries.');
       }
       if (meta.publics.some((p) => p.service === pub.service)) throw new MetaError(`tub.yaml public lists ${pub.service} twice`);
       meta.publics.push({ service: pub.service, port: pub.port });
@@ -227,6 +229,15 @@ export function parseMeta(text: string): TubMeta {
       throw new MetaError('tub.yaml account must be the path of the app\'s account page, starting with /, like /settings/account');
     }
     meta.account = raw.account;
+  }
+
+  if (raw.relay !== undefined) {
+    if (raw.shebang !== undefined) throw new MetaError('Choose relay or shebang in tub.yaml. They share app credentials.');
+    const list = typeof raw.relay === 'string' ? [raw.relay] : raw.relay;
+    if (!Array.isArray(list) || !list.length || !list.every(s => s === 'mqtt' || s === 'turn')) {
+      throw new MetaError('tub.yaml relay must list mqtt, turn or both');
+    }
+    meta.relay = [...new Set(list)];
   }
 
   if (raw.shebang !== undefined) {

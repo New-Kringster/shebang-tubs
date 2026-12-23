@@ -13,6 +13,7 @@ export const STARTERS_DIR = [new URL('../starters/', import.meta.url), new URL('
 export const STARTERS = {
   page: 'A one-page site: HTML, CSS and a 404 page, served from the shared files process (a few MB).',
   form: 'A site with a form whose entries a function saves to KV, and a token-protected list of them.',
+  whiteboard: 'Shared sticky notes with a temporary agent key and live updates.',
   app: 'A web app with Postgres: secrets made on first deploy, export and restore already wired.',
 };
 

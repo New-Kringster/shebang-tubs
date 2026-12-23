@@ -53,7 +53,7 @@ async function capture() {
       page.on('pageerror', (e) => problems.push(`${where}: ${e.message}`));
       page.on('console', (m) => {
         // A 401 is how the sign-in screens find out nobody is signed in.
-        if (m.type() === 'error' && !/status of 401/.test(m.text())) problems.push(`${where}: console: ${m.text()}`);
+        if (m.type() === 'error' && !/status of 401/.test(m.text()) && !(s.name === 'github-rejected' && /status of 424/.test(m.text()))) problems.push(`${where}: console: ${m.text()}`);
       });
       try {
         // Wording opens the editor directly. Photograph it in the actual dashboard.

@@ -40,6 +40,10 @@ it('expires and consumes pairing codes and rejects a stale or misdirected contro
   await assert.rejects(request(key, 'controller', 'other'), /invalid/);
   await assert.rejects(request(key, 'controller', 'worker', 'owners'), /unsupported/);
   assert.deepEqual(await request(key, 'controller', 'worker'), { name: 'test', version: '1', tubs: [] });
+  const withImage = await restored.execute({ list: async () => [] } as unknown as Store,
+    { name: 'test', version: '1', profile: { type: 'image/png', base64: 'YQ==', revision: 'one' } },
+    key, 'controller', 'worker', 'inventory', '', (async function* () {})());
+  assert.deepEqual(withImage, { name: 'test', version: '1', tubs: [], profile: { iconUrl: 'data:image/png;base64,YQ==' } });
   await restored.leave();
   await assert.rejects(request(key, 'controller', 'worker'), /invalid/);
 });
@@ -60,7 +64,8 @@ it('keeps independent workers and isolates an outage across a controller restart
     }
     assert.equal(bearer, 'Bearer ' + key);
     if (id === 'offline') throw new Error('disconnected');
-    return Response.json({ name: id, version: '1', tubs: [] });
+    const profile = new Headers(init?.headers).has('x-tubs-profile') ? { icon: 'trees', color: '#ccbbee' } : undefined;
+    return Response.json({ name: id, version: '1', tubs: [], profile });
   };
   const fleet = new Fleet(dir, 'control', transport);
   await fleet.add('https://offline.example', code);
@@ -71,6 +76,8 @@ it('keeps independent workers and isolates an outage across a controller restart
   const view = await restored.inventory();
   assert.deepEqual(view.workers.map(w => w.online), [false, true]);
   assert.ok(!JSON.stringify(view).includes(key));
+  assert.equal(view.workers[1]?.profile, undefined);
+  assert.deepEqual((await restored.inventory(true)).workers[1]?.profile, { icon: 'trees', color: '#ccbbee' });
   await assert.rejects(restored.remove('offline', false), /unreachable/);
   assert.equal(restored.status().workers.length, 2);
   await restored.remove('offline', true);

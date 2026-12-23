@@ -57,11 +57,11 @@ try {
   await page.waitForSelector('body.advanced .secnav-item[data-section=about]');
   const count = await page.locator('.secnav-item:visible').count();
   assert.ok(count > 10);
-  assert.deepEqual(await page.locator('.tool-heading:visible').allTextContents(), ['Your apps', 'Access', 'This machine']);
+  assert.deepEqual(await page.locator('.tool-heading:visible').allTextContents(), ['Your apps', 'This machine']);
   await page.keyboard.press('Escape');
   assert(await page.locator('.section-more:focus').count());
   assert.deepEqual(await page.locator('.secnav-item:visible').evaluateAll(items => items.map(i => i.getAttribute('data-section'))),
-    ['public', 'signin', 'alerts', 'connect', 'agents', 'account']);
+    ['public', 'signin', 'connect', 'agents', 'account', 'sharing', 'updates', 'about']);
   await page.keyboard.press('Enter');
   await page.locator('.secnav-item[data-section=about]').waitFor();
   // All sections remain named, grouped and reachable without horizontal scrolling.
@@ -85,7 +85,7 @@ try {
   assert.equal(await page.locator('[data-section=phones]').count(), 0);
   const account = page.locator('details[data-section=account]');
   assert.equal((await account.innerText()).match(/sam@example.com/g)?.length, 1);
-  await account.locator('.account-portrait .account-photo').waitFor();
+  await account.locator('.account-portrait .account-photo').first().waitFor();
   await account.getByRole('button', { name: 'Manage account' }).click();
   const frame = page.locator('.account-panel iframe');
   const frameURL = new URL((await frame.getAttribute('src'))!);
@@ -97,11 +97,11 @@ try {
   const changePhoto = (sub: string, url: string | null) => page.frameLocator('.account-panel iframe').locator('body')
     .evaluate((_, data) => parent.postMessage({ source: 'shebang-account', type: 'avatar', ...data }, location.origin), { sub, avatar_url: url });
   await changePhoto('other', null);
-  await account.locator('.account-photo').waitFor();
+  await account.locator('.account-photo').first().waitFor();
   await changePhoto('sam', null);
   await page.waitForSelector('.owner-portrait .account-photo', { state: 'detached' });
   await changePhoto('sam', '/mock-avatar.svg?v=2');
-  await account.locator('.account-photo[src$="?v=2"]').waitFor();
+  await account.locator('.account-photo[src$="?v=2"]').first().waitFor();
   await page.locator('[data-nav=account] .account-photo[src$="?v=2"]').waitFor();
   await page.evaluate(() => window.postMessage({ source: 'shebang-account', type: 'signed-out' }, location.origin));
   await page.keyboard.press('Escape');
@@ -141,6 +141,42 @@ try {
   assert.equal(await profile.getAttribute('href'), 'https://github.com/' + await profile.innerText());
   assert.equal(await profile.getAttribute('target'), '_blank');
 
+  await visit('updates');
+  const updates = page.locator('.update-panel');
+  const saveUpdates=updates.getByText('Save settings');
+  assert.equal(await updates.locator('.release-section h3').innerText(),'Release channel');
+  assert.equal(await updates.locator('.release-choice img').first().getAttribute('src'),'/favicon-beta.svg');
+  assert.equal(await updates.locator(':scope > button:last-child').innerText(),'Save settings');
+  assert.equal(await saveUpdates.isVisible(),false);
+  await updates.getByLabel('Nightly Beta',{exact:true}).check();
+  assert.equal(await saveUpdates.isVisible(),true);
+  await updates.getByLabel('Stable Beta',{exact:true}).check();
+  assert.equal(await saveUpdates.isVisible(),false);
+  await updates.getByLabel('Start hour UTC').selectOption('22');
+  await updates.getByText('22 hours · ends next day').waitFor();
+  await updates.getByLabel('Start hour UTC').selectOption('20');
+  assert.equal(await saveUpdates.isDisabled(),true);
+  await updates.getByLabel('Start hour UTC').selectOption('18');
+  assert.equal(await updates.locator('.release-section h3').innerText(),'Release channel');
+  assert.equal(await updates.locator('.release-choice img').first().getAttribute('src'),'/favicon-beta.svg');
+  assert.equal(await updates.locator(':scope > button:last-child').innerText(),'Save settings');
+  assert.equal(await saveUpdates.isVisible(),false);
+  await updates.getByLabel('Nightly Beta',{exact:true}).check();
+  await updates.getByLabel('Automatic updates').uncheck();
+  await updates.getByLabel('notes updates').selectOption('manual');
+  assert.equal(await updates.getByText('Update now').isDisabled(),true);
+  await updates.getByText('Save settings').click();
+  await page.waitForSelector('.update-panel button:not([disabled])');
+  await page.waitForFunction(()=>!document.querySelector('.update-panel button[disabled]'));
+  assert.deepEqual(writes.at(-1),{path:'/v1/updates',data:{channel:'nightly',automatic:false,start:18,end:20,overrides:{notes:'manual'}}});
+  await updates.getByText('Update now').click();
+  await page.locator('.confirm-dialog').getByText('Cancel').click();
+  assert.equal(writes.filter(w=>w.path==='/v1/updates/request').length,0);
+  await updates.getByText('Roll back').click();
+  await page.locator('.confirm-dialog').getByRole('button',{name:'Roll back'}).click();
+  await page.waitForTimeout(150);
+  assert.deepEqual(writes.at(-1),{path:'/v1/updates/request',data:{command:'rollback'}});
+  writes.length=0;
   await visit('about');
   await page.waitForSelector('.helm .sailor');
   await page.click('.instance-edit');
@@ -181,7 +217,9 @@ try {
   await page.locator('.svc-footer .account-portrait .account-photo').waitFor();
   const consent = page.locator('[data-section=services] .fold-title input');
   assert.equal(await consent.isChecked(), true);
+  const consentSent = page.waitForRequest(r => r.url().endsWith('/v1/services/consent'));
   await consent.click();
+  await consentSent;
   await page.waitForSelector('details[open][data-section=services]');
   assert.deepEqual(writes.at(-1), { path: '/v1/services/consent', data: { agreed: false } });
   writes.length = 0;

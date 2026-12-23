@@ -68,16 +68,18 @@ JSON on stdout; errors go to stderr with exit code 1, and usage mistakes exit 2.
 
 | Command | What it does |
 | --- | --- |
-| `login <url> [--name n] [--no-wait] [--open]` | Asks the owner to approve this agent and saves the key it gets. |
+| `login <url> [--connect <code>] [--name n] [--no-wait] [--open]` | Signs in using the owner's connect code or requests approval and saves the agent key. |
 | `logout [url]` | Revokes the saved key on the instance and forgets it. |
-| `status` | Shows the instance, the agent name and the key's first characters; exits 1 when not logged in. |
+| `status` or `whoami` | Shows the instance, the agent name and the key's first characters. Exits 1 when signed out. |
 | `guide` | How tubs work, in markdown. Read it first. |
 | `instance` | The instance's version, host address, port range and services. |
 | `list` | Every tub and the state of its services. |
 | `get <tub>` | One tub. |
-| `deploy <dir> [--name n] [--passphrase-env VAR] [--wait [--timeout s]]` | Zips a tub folder and deploys it. The name comes from `tub.yaml` (a plain compose folder needs `--name`). With `--wait`, see below. |
+| `health <tub> [--timeout s]` | Checks an existing tub without changing it. Prints the health result and exits 1 on failure or timeout. Defaults to 30 seconds. Test the URL separately. |
+| `deploy <dir> [--name n] [--passphrase-env VAR] [--wait [--timeout s]] [--revert-on-failure]` | Uses `--name`, then `tub.yaml`, then a Workers site's `wrangler.json` or `wrangler.jsonc`. Use `--name` for a plain Compose project or a standalone Dockerfile. |
+| `redeploy <tub> [--no-cache] [--wait] [--revert-on-failure]` | Rebuilds the current code and refreshes registry images. Keeps locally provisioned site images. |
 | `new [<starter> <folder> [--name n]]` | Writes a starter, ready to deploy, into a new folder with the tub's name filled in: `page` (a one-page site), `form` (a site with a form whose entries a function keeps in KV), `app` (a web app with Postgres, export and restore wired). Alone, lists them. No instance or login needed. |
-| `dev <dir> [--port 8787] [--host 127.0.0.1]` | Runs a site (a folder with `wrangler.json`) on this machine with workerd, the runtime tubs runs it with, reloading on every change. npm fetches workerd the first time; no instance or login needed. |
+| `dev <dir> [--port 8787] [--host 127.0.0.1]` | Runs a local Workers site with automatic reload. npm fetches workerd on first use. Use `--port 0` for a free port and wait for the printed URL before testing. |
 | `logs <tub> [--service s] [--tail n] [--follow]` | Recent logs, as text. `--follow` (`-f`) keeps printing new lines until Ctrl-C. |
 | `start <tub> [--wait [--timeout s]]` | Starts a tub. |
 | `stop <tub>` | Stops a tub. |
@@ -117,21 +119,23 @@ JSON on stdout; errors go to stderr with exit code 1, and usage mistakes exit 2.
 
 ### Waiting for a deploy
 
-`deploy --wait` (and `start --wait`) returns once the tub is up or has
-failed, instead of as soon as tubd has started it. Up means every service is
+`deploy --wait`, `redeploy --wait` and `start --wait` return once the tub
+is up or has failed. Up means every service is
 running, healthy where it has a health check, or a one-shot that finished
 with 0, and stays so for a few seconds. Failed means a service fails its
 health check, keeps restarting or exits with an error. The output is the
 deploy's JSON with a `health` field: `{state: healthy | failed | timeout,
 reason, service, logs}`, where `logs` holds the failed service's last
 lines. The exit code is 1 unless it is healthy. `--timeout` is in seconds
-(default 300).
+(default 300). On a code update, `--revert-on-failure` also waits.
+If Tubs restores the previous release, the failed update still exits 1.
 
 ### What deploy uploads
 
 `deploy` zips the folder in memory and uploads it. It leaves out `data/`,
 `restore/`, `images/`, `.env` and `deployment.yaml` at the top of the folder,
 and `.git/` and `node_modules/` anywhere. Symlinks are skipped with a warning.
+The CLI stops before upload if its sign-in directory would be included.
 A `.tubignore` file in the folder can leave out more: one path prefix per
 line, relative to the folder, with `#` comments. A zip over 1 GB is refused.
 

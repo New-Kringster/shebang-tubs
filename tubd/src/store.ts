@@ -1,5 +1,6 @@
 // TubStore: every operation tubd performs on tubs. One operation at a time,
 // so ports and folders never race.
+import { relaySwitches } from './relay/switches.ts';
 import { isIPv6 } from 'node:net';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
@@ -32,6 +33,8 @@ import { lookup } from 'node:dns/promises';
 import { CADDY_IMAGE, type ProxyInput } from './proxies.ts';
 import { DeployLogs, type DeployWriter } from './deploy-log.ts';
 import { addressesOf, allocatePort, hostnamesOf, StateFile, takenPorts, type Address, type External, type InstanceState, type Source, type TubRecord } from './state.ts';
+import { usesHostedRelay } from './relay/dashboard.ts';
+import { relayClient } from './relay/client.ts';
 import { BETA_NEEDED, SERVICES_ENV, type HubMeshApi, type MeshList, type MeshNode, type RelayCheck, type ShebangServices } from './shebang-services.ts';
 import { Projects, type HeadProject, type LocalPart } from './projects.ts';
 import { Departures, handshake, prepareGateway, scopeFor, waitForHandshake } from './mesh-switch.ts';
@@ -48,7 +51,7 @@ import type { Offsite, OffsiteCopy } from './offsite.ts';
 import { cronMatches, nextRun, parseCron, TaskRuns, type TaskDecl, type TaskRun } from './tasks.ts';
 import { checkPreviewSettings, overlayEnv, previewLabel, previewName, wanted, type PreviewInput, type PreviewOf, type PreviewSettings } from './previews.ts';
 import { applyPack, usesFrontend, type BuildChoice } from './buildpacks.ts';
-import { ensureSiteImages, protectSiteFiles, siteImagesIn } from './sites.ts';
+import { siteResources, ensureSiteImages, isSiteImage, protectSiteFiles, repairSiteCompose, siteImagesIn } from './sites.ts';
 import { runsShared, SharedSites, SiteCompose, SITE_COMPOSE_MARK } from './shared-sites.ts';
 import { Builders } from './builder.ts';
 import type { Templates } from './templates.ts';
@@ -247,6 +250,7 @@ export interface SourceInfo extends Source {
 }
 
 export interface TubInfo {
+  site?: Awaited<ReturnType<typeof siteResources>>;
   name: string;
   port?: number;
   /** On the LAN, through the port tubd assigned. */
@@ -372,6 +376,8 @@ export interface HealthWait {
 }
 
 export interface TubStats {
+  rxBytes?: number;
+  txBytes?: number;
   name: string;
   containers: number;
   /** Of one CPU: 250 is two and a half cores busy. */
@@ -615,8 +621,8 @@ export class TubStore {
     this.cfg = cfg;
     this.tubsDir = path.join(cfg.dir, 'tubs');
     this.stateDir = path.join(cfg.dir, '.tubd');
-    this.departures = new Departures(this.stateDir);
     this.scans = new ImageScans(this.stateDir);
+    this.departures = new Departures(this.stateDir);
     this.state = new StateFile(this.stateDir);
     this.history = new History(this.stateDir);
     this.snapshots = new Snapshots(this.stateDir);
@@ -761,6 +767,7 @@ export class TubStore {
       // No compose file yet (a tub being made): plain compose.
     }
     if (text.startsWith(SITE_COMPOSE_MARK) || this.sites.has(name)) {
+      env.TUBD_SITE_USER = `${process.getuid?.() ?? 0}:${process.getgid?.() ?? 0}`;
       return new SiteCompose({ name, dir, port: rec?.port, own: !!rec?.mesh || !text.startsWith(SITE_COMPOSE_MARK), shared: this.sites }, name, dir, this.overrideFile(name), env, opts);
     }
     return new TubCompose(name, dir, this.overrideFile(name), env, opts);
@@ -811,6 +818,7 @@ export class TubStore {
       services,
       ...(rec.auth ? { auth: { provider: rec.auth.provider, callbacks: rec.auth.redirects, ...(meta.account && this.publicUrl(rec) ? { account: new URL(meta.account, this.publicUrl(rec)).href } : {}) } } : {}),
       ...(meta.shebang?.length ? { shebang: meta.shebang } : {}),
+      ...(meta.relay ? { relay: meta.relay } : {}),
       timezone: process.env.TZ || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
     };
   }
@@ -1090,8 +1098,9 @@ export class TubStore {
     return `${name}-${inst}`.toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 63).replace(/-+$/, '');
   }
 
-  /** Hosted MESH requires consent and a connected account. Legacy Headscale still requires beta access. */
-  private meshServices(hosted = this.useHostedHub) {
+  /** Hosted MESH needs a connected account. Legacy mesh and app services also require beta access. */
+  private meshServices(forMesh = true, hosted = forMesh && this.useHostedHub) {
+    if (forMesh && this.cfg.consent?.disabled?.includes('mesh')) throw new TubError(409, 'Turn on Shebang MESH in Shebang services first.');
     const svc = this.cfg.shebang;
     if (!svc) throw new TubError(501, 'this tubd was started without shebang services');
     if (!this.cfg.consent?.agreed || !svc.connected) throw new TubError(409, 'tubs mesh is a Shebang service: agree to Shebang services and connect your shebang account first');
@@ -1409,7 +1418,7 @@ export class TubStore {
     }
     else if (i.kind === 'shebang') {
       // Verify account access before disconnecting the current head.
-      if (i.hosted) await this.meshServices(true).hub.list();
+      if (i.hosted) await this.meshServices(true, true).hub.list();
       else if (i.enable) this.meshServices();
       next = { kind: 'shebang', ...(i.hosted && { via: 'hub' as const }) };
     }
@@ -1791,9 +1800,10 @@ export class TubStore {
    * restarts them once. Off takes every limit away at once; the containers
    * leave the slice at their next restart.
    */
-  setLimits(name: string, input: unknown): Promise<LimitsInfo & { restarted: boolean }> {
+  setLimits(name: string, input: unknown, expected?: string): Promise<LimitsInfo & { restarted: boolean }> {
     return this.busy(name, 'changing limits', async () => {
       const state = await this.known(name);
+      if (expected && state.tubs[name]!.createdAt !== expected) throw new TubError(409, 'deployment changed');
       const rec = state.tubs[name]!;
       const os = await import('node:os');
       const limits = parseLimits(input, os.availableParallelism());
@@ -2140,29 +2150,118 @@ export class TubStore {
     return { provider: want, client: fresh.client };
   }
 
-  /**
-   * Gives the tub its app on the owner's shebang services account when
-   * tub.yaml asks for services, writing the credentials into <dir>/.env, and
-   * deletes the app when it no longer does. Updates `rec` in memory. Returns
-   * the tub name when it made a new app, so a failed deploy can delete it.
-   */
-  private async syncShebang(name: string, dir: string, meta: TubMeta, rec: TubRecord): Promise<string | undefined> {
-    const svc = this.cfg.shebang;
-    if (!meta.shebang?.length) {
-      if (rec.shebang) {
-        await svc?.release(name).catch((e: Error) => console.error(`could not delete ${name}'s shebang services app: ${e.message}`));
+  private async relayGrant(name:string,rec:TubRecord) {
+    if (!rec.shebang) return;
+    const dir=this.tubDir(name);
+    const meta=await readMeta(dir);
+    const requested = meta.relay ?? meta.shebang;
+    if (!requested?.length) return;
+    const env=await readText(path.join(dir,'.env'));
+    const services=requested.filter(k=>k==='mqtt' ? /^MQTT_PASSWORD=.+/m.test(env)
+      : k==='email' ? /^SHEBANG_EMAIL_URL=.+/m.test(env) : /^SHEBANG_TURN_URL=.+/m.test(env));
+    return {name,grant:rec.shebang.id,hosted:!rec.shebang.app.startsWith('relay:'),services};
+  }
+
+  async relayApps() {
+    const state=await this.state.read();
+    // Report provider names only. Tub-specific mail configuration stays in the tub.
+    const records=await Promise.all(Object.entries(state.tubs).map(async ([name,rec])=>{
+      const env=parseEnv(await readText(path.join(this.tubDir(name),'.env')).catch(()=>''));
+      const providers=[];
+      if (['SMTP_HOST','SMTP_URL','SMTP_SERVER','MAIL_HOST','EMAIL_HOST','EMAIL_SERVER_HOST'].some(k=>env.get(k)?.trim()) ||
+          /^smtps?:\/\//i.test(env.get('MAIL_URL')??'')) providers.push('SMTP');
+      if (env.get('RESEND_API_KEY')?.trim()) providers.push('Resend');
+      return { name, providers, grant:await this.relayGrant(name,rec) };
+    }));
+    const apps=records.map(r=>r.grant);
+    // Fetch once per provider and match by grant ID. An older or unreachable
+    // broker must never prevent the owner from reviewing and revoking access.
+    const [remote,local]=await Promise.all([
+      apps.some(a=>a?.hosted) && this.cfg.shebang?.connected && this.cfg.consent?.agreed
+        ? this.cfg.shebang.relayAppUsage?.().catch(()=>[]) : [],
+      apps.some(a=>a && !a.hosted)
+        ? relayClient(this.stateDir).then(c=>c?.appUsage()).catch(()=>[]) : [],
+    ]);
+    const grants=apps.flatMap(app=>{
+      if (!app) return [];
+      const usage=(app.hosted?remote:local)?.find(u=>u.id===app.grant);
+      return [{...app,...(usage?{usage}:{})}];
+    });
+    return [...grants,...records.flatMap(({name,providers})=>providers.map(provider=>({
+      name, provider, hosted:false, services:['email']
+    })))];
+  }
+
+  revokeRelayApp(name:string,service:string,grant:string) {
+    return this.exclusive(async()=>{
+      const state=await this.known(name);
+      const rec=state.tubs[name]!;
+      const app=await this.relayGrant(name,rec);
+      if (!app || app.grant!==grant || !rec.shebang || (service!=='all' && !app.services.some(k=>k===service)))
+        throw new TubError(409,'Access changed. Refresh the app list.');
+      const provider=app.hosted ? this.cfg.shebang : await relayClient(this.stateDir);
+      if (!provider || provider.appName(name)!==rec.shebang.app || (app.hosted && !this.cfg.shebang?.connected))
+        throw new TubError(409,'Reconnect the original relay before revoking this grant.');
+      if (app.hosted && service!=='all') throw new TubError(409,'Hosted apps share one credential. Confirm removal of all relay access.');
+      const remaining=service==='all' ? [] : app.services.filter(k=>k!==service);
+      const file=path.join(this.tubDir(name),'.env');
+      const env=await readText(file);
+      const clear=Object.fromEntries(Object.values(SERVICES_ENV).flat().map(k=>[k,null]));
+      if (!remaining.length) {
+        await provider.release(name);
+        await writeFile(file,editEnv(env,clear),{mode:0o600});
         delete rec.shebang;
+      } else {
+        const updated=await provider.provision(name,remaining,true);
+        await writeFile(file,editEnv(env,{...clear,...updated.env}),{mode:0o600});
+        rec.shebang.id=updated.id;
       }
-      return undefined;
+      await this.state.write(state);
+      return {removed:true};
+    });
+  }
+
+  private async releaseApp(name: string, app: string) {
+    const svc = app.startsWith('relay:') ? await relayClient(this.stateDir) : this.cfg.shebang;
+    if (!svc || svc.appName(name) !== app) {
+      console.error('Could not release ' + name + ' on its previous service provider');
+      return;
     }
-    if (!svc) throw new TubError(501, 'this tubd was started without shebang services');
-    const env = await readText(path.join(dir, '.env'));
+    await svc.release(name);
+  }
+
+  /** Return a cleanup action for a new app until the deploy records it. */
+  private async syncShebang(name: string, dir: string, meta: TubMeta, rec: TubRecord): Promise<(() => Promise<void>) | undefined> {
+    const uses = meta.relay ?? meta.shebang;
+    if (!uses?.length && !rec.shebang) return;
+    const file = path.join(dir, '.env');
+    const env = await readText(file);
+    const previousRelay = rec.shebang?.app.startsWith('relay:');
+    const cleared = Object.fromEntries(Object.values(SERVICES_ENV).flat().map(k => [k, null]));
+    if (!uses?.length) {
+      if (previousRelay) await writeFile(file, editEnv(env, cleared), { mode: 0o600 });
+      delete rec.shebang;
+      return;
+    }
+    if (meta.relay) {
+      const flags = relaySwitches(path.join(this.stateDir,'relay'));
+      for (const service of meta.relay) if ((service==='mqtt' || service==='turn') && !flags[service])
+        throw new TubError(409,service.toUpperCase()+' is off. Turn it on in Settings → Mesh and relay.');
+    }
+    const hosted = !!meta.relay && usesHostedRelay(this.stateDir);
+    if (hosted || !meta.relay) {
+      const off = uses.find(id => this.cfg.consent?.disabled?.includes(id));
+      if (off) throw new TubError(409, 'Turn on ' + off.toUpperCase() + ' in Shebang services first.');
+    }
+    const svc = hosted ? this.meshServices(false) : meta.relay ? await relayClient(this.stateDir) : this.cfg.shebang;
+    if (!svc) throw new TubError(409, meta.relay ? 'Set up a fleet relay first in Settings > Mesh' : 'this tubd was started without shebang services');
     const app = svc.appName(name);
-    const haveSecrets = rec.shebang?.app === app && /^SHEBANG_APP_KEY=./m.test(env) && (!meta.shebang.includes('mqtt') || /^MQTT_PASSWORD=./m.test(env));
-    const got = await svc.provision(name, meta.shebang, haveSecrets);
-    await setEnv(path.join(dir, '.env'), got.env);
+    const haveSecrets = rec.shebang?.app === app && /^SHEBANG_APP_KEY=./m.test(env) && (!uses.includes('mqtt') || /^MQTT_PASSWORD=./m.test(env));
+    const got = await svc.provision(name, uses, haveSecrets);
+    if ((meta.relay && !hosted) || previousRelay) await writeFile(file, editEnv(env, { ...cleared, ...got.env }), { mode: 0o600 });
+    else await setEnv(file, got.env);
     rec.shebang = { app, id: got.id };
-    return got.created ? name : undefined;
+    return got.created ? () => svc.release(name) : undefined;
   }
 
   private async sharedValues(): Promise<Map<string, string>> {
@@ -2328,6 +2427,7 @@ export class TubStore {
       /* folder or compose problem: report no services */
     }
     const meta = await readMeta(this.tubDir(name)).catch(() => undefined);
+    const site = await siteResources(this.tubDir(name)).catch(() => undefined);
     const main = meta?.public?.service;
     const addresses = main ? addressesOf(rec, main) : [];
     const publics = (meta?.publics ?? []).map((p, i) => {
@@ -2340,6 +2440,7 @@ export class TubStore {
       url: this.url(rec.port),
       domain: rec.domain,
       publicUrl: rec.domain ? `https://${rec.domain}` : undefined,
+      ...(site ? { site } : {}),
       ...(!rec.maintenance && !rec.gate && rec.domain && !rec.paused?.includes(rec.domain) && this.fleetAddress
         ? { leaderUrl: this.fleetAddress(name, rec.createdAt, rec.domain) } : {}),
       ...(publics.length ? { publics } : {}),
@@ -2382,9 +2483,14 @@ export class TubStore {
    * (new keys in the zip's .env are added). A tub that follows a GitHub
    * repository gets the new code pushed there too.
    */
-  deploy(name: string, zip: string, passphrase?: string, by?: string, build?: BuildChoice, opts: { noCache?: boolean; createOnly?: boolean } = {}): Promise<DeployResult> {
+  deploy(name: string, zip: string, passphrase?: string, by?: string, build?: BuildChoice, opts: { noCache?: boolean; createOnly?: boolean; expectedCreatedAt?: string } = {}): Promise<DeployResult> {
     return this.busy(name, 'deploying', async () => {
       if (!TUB_NAME.test(name)) throw new TubError(400, `tub names must match ${TUB_NAME}`);
+      if (opts.expectedCreatedAt) {
+        const prev = (await this.known(name)).tubs[name]!;
+        if (prev.createdAt !== opts.expectedCreatedAt || prev.source || prev.hook)
+          throw new TubError(409, 'replica replaced or externally managed');
+      }
       // Checked here, where nothing else can add it in between.
       if (opts.createOnly && ((await this.state.read()).tubs[name] || existsSync(this.tubDir(name))))
         throw new TubError(412, 'a tub or folder with this name already exists');
@@ -2453,7 +2559,7 @@ export class TubStore {
     const live = this.tubDir(name);
     const existing = state.tubs[name] !== undefined && existsSync(live);
     let newClient: { provider: ProviderId; client?: string } | undefined;
-    let newApp: string | undefined;
+    let newApp: (() => Promise<void>) | undefined;
     try {
       await rm(path.join(staging, '.git'), { recursive: true, force: true });
       // No compose file at all: a build pack writes one (and what it builds from) into the tub.
@@ -2461,10 +2567,14 @@ export class TubStore {
       if (packed) {
         for (const n of packed.notes) log.step(n);
         log.step(`Wrote ${packed.wrote.join(', ')}`);
+      } else if (await repairSiteCompose(staging)) {
+        log.step('Updated the generated site command to load .env with --env-file');
       }
       // A plain compose project (no tub.yaml): tubd writes one.
       const adopted = await adoptCompose(staging, name);
-      if (!existsSync(path.join(staging, 'compose.yaml'))) throw new TubError(400, 'there is no compose.yaml (or docker-compose.yml) in it');
+      if (!existsSync(path.join(staging, 'compose.yaml'))) {
+        throw new TubError(400, `there is no compose.yaml (or docker-compose.yml) in it. A project with tub.yaml needs a Compose file to define its services and storage. For a stateless Dockerfile or app, deploy a folder without tub.yaml using --name ${name}. Workers sites use wrangler.json or wrangler.jsonc.`);
+      }
       let meta: TubMeta;
       try {
         meta = await readMeta(staging);
@@ -2528,6 +2638,12 @@ export class TubStore {
       const config = await this.compose(name, staging, { port, ...recPorts, domain, addresses }).config();
       const raw = parse(await readFile(path.join(staging, 'compose.yaml'), 'utf8')) as unknown;
       const issues = lintTub({ tubDir: staging, config, meta, takenPorts: takenPorts(state, name), keptVolumes: new Set(namedVolumes(raw)) });
+      if (packed?.pack === 'dockerfile' || packed?.pack === 'railpack') {
+        issues.push({
+          level: 'warning',
+          message: 'This build pack has no persistent volume. Local writes can disappear on redeploy. If the app saves files, include compose.yaml with a mount such as ./data:/app/data for writes to /app/data.',
+        });
+      }
       if (adopted.renamed) issues.push({ level: 'warning', message: `${adopted.renamed} was renamed compose.yaml, the name shebang tubs reads; docker compose finds it either way` });
       if (adopted.wroteMeta) {
         issues.push({
@@ -2590,7 +2706,7 @@ export class TubStore {
       }
       newClient = await this.syncAuth(name, staging, meta, draft);
       newApp = await this.syncShebang(name, staging, meta, draft);
-      if (meta.shebang) issues.push(...(await shebangWarnings(staging, meta)));
+      if (meta.shebang || meta.relay) issues.push(...(await shebangWarnings(staging, meta)));
       for (const t of meta.tasks ?? []) {
         if (!config.services?.[t.service]) issues.push({ level: 'warning', message: `task ${t.name} runs in ${t.service}, which compose.yaml has no service named` });
       }
@@ -2618,6 +2734,11 @@ export class TubStore {
       // its secrets and data kept from being served, whoever wrote its compose file.
       const composeText = await readText(path.join(staging, 'compose.yaml'));
       if (siteImagesIn(composeText).length) {
+        // A folder with an already generated Compose file skips the build pack.
+        // The CLI omits .env. Wait until after init and never replace a secret.
+        if (composeText.startsWith(SITE_COMPOSE_MARK) && !existsSync(path.join(staging, '.env'))) {
+          await writeFile(path.join(staging, '.env'), '', { flag: 'wx', mode: 0o600 });
+        }
         await ensureSiteImages(path.join(staging, 'compose.yaml'), this.cfg.sitesBin, name);
         if (await protectSiteFiles(staging)) log.step('Its files are the whole folder: .assetsignore keeps .env, data/ and tubd\'s files from being served');
       }
@@ -2701,6 +2822,9 @@ export class TubStore {
       if (!prevRec) await this.organizer.adopt(name, meta).catch(() => undefined);
       newClient = undefined; // recorded: from here on it is the tub's
       newApp = undefined;
+      if (prevRec?.shebang && prevRec.shebang.app !== draft.shebang?.app) {
+        await this.releaseApp(name, prevRec.shebang.app).catch((e: Error) => console.error(e.message));
+      }
 
       await this.volumeDirs(name, live);
       const compose = this.compose(name, live, draft);
@@ -2741,7 +2865,7 @@ export class TubStore {
       };
     } catch (err) {
       if (newClient) await this.cfg.providers?.release(newClient.provider, name, newClient.client).catch(() => undefined);
-      if (newApp) await this.cfg.shebang?.release(newApp).catch(() => undefined);
+      if (newApp) await newApp().catch(() => undefined);
       throw err;
     }
   }
@@ -4014,7 +4138,7 @@ export class TubStore {
    * A template is the code only: no data, secrets or deployment.yaml, so it
    * can be shared and deployed as a fresh tub; nothing is paused for it.
    */
-  export(name: string, opts: { offline?: boolean; passphrase?: string; template?: boolean } = {}): Promise<string> {
+  export(name: string, opts: { moving?: boolean; offline?: boolean; passphrase?: string; template?: boolean } = {}): Promise<string> {
     return this.busy(name, 'exporting', async () => {
       const state = await this.known(name);
       const dir = this.tubDir(name);
@@ -4024,6 +4148,18 @@ export class TubStore {
       const hasExport = !template && 'export' in (await compose.config(['tub-export'])).services;
 
       const running = new Set((await compose.ps()).filter((s) => s.state === 'running').map((s) => s.service));
+      if (opts.moving) {
+        const rec = state.tubs[name]!;
+        const config = await compose.config();
+        const anonymous = Object.values(config.services).some(s => s.volumes?.some(v => v.type === 'volume' && !v.source));
+        if (!running.size || hasExport || meta.export.exclude.length || meta.tasks?.length || anonymous ||
+            rec.mesh || meshRequested(rec) || rec.source || rec.hook || rec.domain || rec.addresses?.length ||
+            rec.external?.length || rec.gate || rec.auth || rec.shebang || rec.maintenance)
+          throw new TubError(409, 'move requires a running private tub without integrations, tasks, anonymous volumes, export hooks or exclusions');
+        // Keeping containers stopped is insufficient for restart: always. Remove
+        // the runtime while retaining the source folder and all named volumes.
+        await compose.down();
+      }
       const paused = meta.export.quiesce.filter((s) => running.has(s));
       const extras = await tempDir('tubd-export-');
       try {
@@ -4051,9 +4187,10 @@ export class TubStore {
     });
   }
 
-  start(name: string): Promise<void> {
+  start(name: string, expected?: string): Promise<void> {
     return this.busy(name, 'starting', async () => {
       const state = await this.known(name);
+      if (expected && state.tubs[name]!.createdAt !== expected) throw new TubError(409, 'deployment changed');
       const dir = this.tubDir(name);
       // Brings deployment.yaml (and the override) up to date first: the tub may have moved while it was stopped.
       const meta = await readMeta(dir).catch(() => undefined);
@@ -4067,9 +4204,10 @@ export class TubStore {
     });
   }
 
-  stop(name: string): Promise<void> {
+  stop(name: string, expected?: string): Promise<void> {
     return this.busy(name, 'stopping', async () => {
       const state = await this.known(name);
+      if (expected && state.tubs[name]!.createdAt !== expected) throw new TubError(409, 'deployment changed');
       // An explicit stop supersedes an interrupted automatic upgrade.
       if (state.tubs[name]?.mesh?.hub) await rm(this.meshRefreshFile(name, state.tubs[name]?.mesh), { force: true });
       await this.compose(name, this.tubDir(name), state.tubs[name]).stop();
@@ -4206,6 +4344,8 @@ export class TubStore {
       tubs.push({
         name: n,
         containers: mine.length,
+        rxBytes: mine.reduce((x, c) => x + c.rx, 0),
+        txBytes: mine.reduce((x, c) => x + c.tx, 0),
         cpuPercent: round(mine.reduce((x, c) => x + c.cpu, 0)),
         memoryBytes: mine.reduce((x, c) => x + c.mem, 0),
         diskBytes: await this.sized(`tub:${n}`, () => folderBytes(this.tubDir(n))),
@@ -4308,7 +4448,7 @@ export class TubStore {
       if (meshed) await this.leaveMesh(name, meshed).catch((e: Error) => console.error(`could not take ${name} off the mesh: ${e.message}`));
       const auth = state.tubs[name].auth;
       if (auth) await this.cfg.providers?.release(auth.provider, name, auth.client).catch((e: Error) => console.error(`could not delete ${name}'s ${auth.provider} client: ${e.message}`));
-      if (state.tubs[name].shebang) await this.cfg.shebang?.release(name).catch((e: Error) => console.error(`could not delete ${name}'s shebang services app: ${e.message}`));
+      if (state.tubs[name].shebang) await this.releaseApp(name, state.tubs[name].shebang.app).catch((e: Error) => console.error(`could not delete ${name}'s shebang services app: ${e.message}`));
       const built = await buildServicesOf(this.tubDir(name)).catch(() => []);
       for (const svc of built) {
         const repo = builtImageName(name, svc);
@@ -4341,6 +4481,7 @@ export class TubStore {
   setDomain(name: string, label?: string, domain?: string): Promise<TubInfo> {
     return this.busy(name, 'publishing', async () => {
       const state = await this.known(name);
+      await this.cfg.edge?.refreshFriend().catch(err => { if (!this.cfg.edge?.domains.length) throw err; });
       const edge = this.requireEdge();
       const dir = this.tubDir(name);
       const meta = await readMeta(dir);
@@ -4435,6 +4576,7 @@ export class TubStore {
     if (svc === main && !(await this.known(name)).tubs[name].domain) return this.setDomain(name, label, domain);
     return this.busy(name, 'publishing', async () => {
       const state = await this.known(name);
+      await this.cfg.edge?.refreshFriend().catch(err => { if (!this.cfg.edge?.domains.length) throw err; });
       const edge = this.requireEdge();
       const dir = this.tubDir(name);
       const meta = await readMeta(dir);
@@ -4983,8 +5125,9 @@ export class TubStore {
   async checkTarget(name: string): Promise<{ base: string; network: string }> {
     const state = await this.known(name);
     const rec = state.tubs[name];
-    const meta = await readMeta(this.tubDir(name)).catch(() => undefined);
     const host = rec.domain ?? hostnamesOf(rec)[0];
+    if (!host && this.sites.has(name)) return this.sites.checkTarget(name);
+    const meta = await readMeta(this.tubDir(name)).catch(() => undefined);
     const docker = (args: string[]) => run('docker', args);
     const ids = (await docker(['ps', '-q', '--filter', `label=com.docker.compose.project=${PROJECT_PREFIX}${name}`]).catch(() => '')).trim().split('\n').filter(Boolean);
     // Each container's networks, following a service in the mesh sidecar's namespace to the sidecar.
@@ -5020,10 +5163,44 @@ export class TubStore {
     return this.cfg.providers;
   }
 
+  async setHostedService(id: string, enabled: boolean) {
+    return this.exclusive(async () => {
+      const c = this.cfg.consent;
+      if (!c?.agreed) throw new TubError(409, 'Turn on Shebang services first.');
+      const svc = this.cfg.shebang;
+      if (id === 'mesh' && !svc?.connected) throw new TubError(409, 'Connect your Shebang account first.');
+      if (id !== 'sbis' && id !== 'mesh' && (!svc?.connected || !svc.beta)) throw new TubError(403, BETA_NEEDED);
+      const disabled = c.disabled.filter(k => k !== id);
+      if (!enabled) {
+        disabled.push(id);
+        if (id === 'sbis') {
+          const apps = usedBy(await this.state.read()).sherlock ?? [];
+          if (apps.length) throw new TubError(409, 'Change the sign-in provider first for ' + apps.join(', ') + '.');
+        }
+        if (id === 'addresses' && this.cfg.edge?.relayName)
+          throw new TubError(409, 'Disconnect tubs.dev in Web addresses first so you keep access to this dashboard.');
+        if (id === 'mesh' && this.meshOn && (this.cfg.instance?.meshHead?.kind ?? 'shebang') === 'shebang')
+          throw new TubError(409, 'Switch off the hosted mesh or choose another head in Mesh and relay first.');
+        if (id === 'ports' && this.cfg.edge?.relayName && (await svc!.relayPorts(this.cfg.edge.relayName)).ports.length)
+          throw new TubError(409, 'Remove published ports in Mesh and relay first.');
+      }
+      const appServices = ['mqtt','turn','email','inbox'];
+      const sync = (ids:string[]) => svc!.setAppServices(ids.filter(k => appServices.includes(k)));
+      const remote = appServices.includes(id);
+      if (remote) await sync(disabled);
+      try { await c.set(true, disabled, c.when); }
+      catch (err) {
+        if (remote) await sync(c.disabled);
+        throw err;
+      }
+      return this.servicesConsent();
+    });
+  }
+
   /** The owner's answer on Shebang services: true, false, or undefined while not asked yet. */
-  servicesConsent(): { agreed?: boolean; at?: string } {
+  servicesConsent(): { agreed?: boolean; at?: string; disabled?: string[] } {
     const c = this.cfg.consent;
-    return c?.choice === undefined ? {} : { agreed: c.choice, ...(c.when ? { at: c.when } : {}) };
+    return c?.choice === undefined ? {} : { agreed: c.choice, ...(c.disabled?.length ? {disabled:c.disabled} : {}), ...(c.when ? { at: c.when } : {}) };
   }
 
   /**
@@ -5055,7 +5232,7 @@ export class TubStore {
           domain: RELAY_DOMAIN,
           name: edge.relayName ?? this.cfg.instance?.name ?? 'tub',
           connected: edge.relayName !== undefined,
-          agreed: this.cfg.consent?.agreed ?? false,
+          agreed: this.cfg.consent?.allows('addresses') ?? false,
           account: this.cfg.shebang.connected,
           beta: this.cfg.shebang.beta,
           mobile: this.cfg.instance?.mobileConnect ?? false,
@@ -5219,6 +5396,17 @@ export class TubStore {
    * the tunnel turns on.
    */
   /** Sets every tunnel's routes again from the state (at start, so a new tubd's routing reaches existing addresses). */
+  publishCdn(): Promise<void> {
+    return this.exclusive(async () => {
+      const edge = this.cfg.edge;
+      if (!edge?.cdnHost || edge.cdnReady) return;
+      const state = await this.state.read();
+      if (Object.values(state.tubs).some(t => hostnamesOf(t).includes(edge.cdnHost!)))
+        throw new TubError(409, edge.cdnHost + ' is already assigned to a tub.');
+      await edge.publishCdn(await this.routes(state));
+    });
+  }
+
   syncRoutes(): Promise<void> {
     return this.exclusive(async () => {
       const edge = this.cfg.edge;
@@ -5374,7 +5562,7 @@ export class TubStore {
       const edge = this.requireEdge();
       if (domain && !edge.domains.includes(domain)) throw new TubError(404, `${domain} is not connected`);
       const all = !domain || edge.domains.length === 1;
-      const going = (h: string) => all || edge.domainOf(h) === domain;
+      const going = (h: string) => !edge.friendAssignments()[h] && (all || edge.domainOf(h) === domain);
       const state = await this.state.read();
       const touched = Object.keys(state.tubs).filter((n) => hostnamesOf(state.tubs[n]).some(going));
       // The dashboard lives on the main domain: take it down if that domain goes, and put it back on the next.
@@ -5476,9 +5664,9 @@ async function authWarnings(dir: string, meta: TubMeta, providers: Providers | u
 /** Warns when compose.yaml never passes a requested service's credentials to a service. */
 async function shebangWarnings(dir: string, meta: TubMeta): Promise<LintIssue[]> {
   const text = await readText(path.join(dir, 'compose.yaml'));
-  return (meta.shebang ?? [])
+  return (meta.relay ?? meta.shebang ?? [])
     .filter((s) => !SERVICES_ENV[s].some((k) => text.includes(k)))
-    .map((s) => ({ level: 'warning' as const, message: `tub.yaml asks for shebang ${s}, but compose.yaml never passes ${SERVICES_ENV[s].join(', ')} to a service` }));
+    .map((s) => ({ level: 'warning' as const, message: `tub.yaml asks for ${meta.relay ? 'relay' : 'shebang'} ${s}, but compose.yaml never passes ${SERVICES_ENV[s].join(', ')} to a service` }));
 }
 
 /** Whether the tub's own compose.yaml lists networks (or a network mode) for this service. */
@@ -5509,11 +5697,11 @@ async function buildServicesOf(dir: string): Promise<string[]> {
     .map(([n]) => n);
 }
 
-/** The services of the tub's own compose.yaml that run an image from a registry (an image and no build). */
+/** A fresh redeploy refreshes registry images. Locally built sites are prepared by ensureSiteImages. */
 export async function pulledServicesOf(dir: string): Promise<string[]> {
-  const raw = parse(await readFile(path.join(dir, 'compose.yaml'), 'utf8')) as { services?: Record<string, { build?: unknown; image?: unknown }> };
+  const raw = parse(await readFile(path.join(dir, 'compose.yaml'), 'utf8')) as { services?: Record<string, { build?: unknown; image?: unknown; pull_policy?: unknown }> };
   return Object.entries(raw.services ?? {})
-    .filter(([, s]) => s && s.build === undefined && typeof s.image === 'string' && s.image !== '')
+    .filter(([, s]) => s && s.build === undefined && s.pull_policy !== 'never' && typeof s.image === 'string' && s.image !== '' && !isSiteImage(s.image))
     .map(([n]) => n);
 }
 

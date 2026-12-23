@@ -55,7 +55,12 @@ async function start() {
   } else state.me = await fetch('/mesh/auth/me', { credentials: 'same-origin' }).then((r) => r.json()).catch(() => ({ signedIn: false }));
   if (!state.me.signedIn) return renderSignedOut();
   renderShell();
-  await refresh();
+  // Joined heads only expose local sidecars. Match names from the project
+  // when a head omits metadata, without adding any machines to its map.
+  const membership = project && api('/v1/projects/' + encodeURIComponent(project))
+    .then(p => p.parts.forEach(part => { if (part.machine) projectMachines.add(part.machine); }))
+    .catch(() => {});
+  await Promise.all([refresh(), membership]);
   if (ownHead && !state.hub) {
     clear(app).append(h('div', { class: 'booting' }, hosted ? 'Could not reach Shebang MESH. Check your account in ' : 'This instance’s mesh head is unavailable. ', h('a', { href: '/#/settings/mesh', target: '_parent' }, 'Mesh settings')));
     return;
@@ -81,6 +86,7 @@ function renderSignedOut() {
   );
 }
 
+/** Signed in, but the account is not in the beta yet: the access code, or a word to Braven. */
 function wordmark() {
   return h('div', { class: 'wordmark' }, h('span', { class: 'app-name' }, 'shebang', h('span', { class: 'suffix' }, '!')), h('span', { class: 'brand-sub' }, 'mesh'));
 }
@@ -1541,7 +1547,9 @@ function pageTopology(page) {
   if (state.remote && !state.hub.nodes.length) {
     holder.append(emptyState('network', 'No machines here', 'This instance has no tubs on the head yet.'));
   }
+  if (project && !state.hub.nodes.some(inProject)) toast('No machines from ' + project + ' are visible on this mesh.');
   map = createMap(holder, {
+    projectMember: project ? inProject : null,
     data: () => state.hub,
     traffic: () => state.traffic,
     showTraffic: () => state.showTraffic,
@@ -2024,6 +2032,7 @@ function pageSettings(page) {
         ['Assist sessions', d.limits.assistSessions ?? 'No account limit'],
         ['Direct connections', 'Uncapped'],
         ['Relay speed', d.limits.rateKbps ? `${d.limits.rateKbps / 1000} Mbps shared across all devices and both directions` : 'Uncapped'],
+
       ])),
       group('SSH keys', 'Helpers connect to the people they help with these, unless a session names its own. One public key per line.',
         keys,
@@ -2090,6 +2099,11 @@ async function tubConnection(params, owner) {
 }
 
 const params = new URLSearchParams(location.search);
+const project = ownHead && params.get('project');
+const projectMachines = new Set();
+function inProject(node) {
+  return node.project ? node.project.name === project : projectMachines.has(node.name);
+}
 const editorOwner = ownHead && params.has('connection') && window.frameElement?.closest('dialog');
 if (editorOwner) void tubConnection(params, editorOwner);
 // Overview owns polling and supplies only the topology it may see.

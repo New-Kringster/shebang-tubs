@@ -10,9 +10,9 @@ import { fileURLToPath } from 'node:url';
 import { Cloudflare } from '../src/cloudflare.ts';
 import { CloudflareLogin } from '../src/cloudflare-login.ts';
 import { Edge } from '../src/edge.ts';
-import { setProjectPrefix } from '../src/override.ts';
 import { Subnets } from '../src/subnets.ts';
 import { run } from '../src/run.ts';
+import { setProjectPrefix } from '../src/override.ts';
 import { TubStore } from '../src/store.ts';
 import { fakeCloudflare, fakeLoginStore, originCertPem } from './fakes.ts';
 
@@ -152,7 +152,14 @@ try {
   const lan = (await store.get('duo')).publics!;
   assert.deepEqual(lan.map((p) => p.service), ['web', 'api']);
   assert.ok(lan[0]!.hostPort && lan[1]!.hostPort && lan[0]!.hostPort !== lan[1]!.hostPort, 'two LAN ports');
-  assert.equal((await fetch(lan[1]!.url!).then((r) => r.text())).trim(), 'api', 'each LAN port reaches its own service');
+  // Docker may publish the socket before nginx accepts connections.
+  let response: Response | undefined;
+  for (let attempt = 0; attempt < 20 && !response; attempt++) {
+    response = await fetch(lan[1]!.url!).catch(() => undefined);
+    if (!response) await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert.ok(response, 'the second LAN service started');
+  assert.equal((await response.text()).trim(), 'api', 'each LAN port reaches its own service');
   void d0;
   await store.addAddress('duo', 'duo-api', 'api');
   await assert.rejects(store.addAddress('duo', 'duo-x', 'nope'), /not a public service/);

@@ -530,7 +530,7 @@ export function createMap(host, ctx) {
           rowMarks.push(...everyBadges(sel2, every, rx, tile.cy, sel));
         }
         g.append(
-          s('g', { class: ['tile', state, busy && 'busy', isSel && 'selected', m.kind === 'assist' && 'guest'], dataset: { node: m.name, target: m.kind === 'device' ? sel2 : '' }, tabindex: 0, role: 'button', 'aria-label': `${m.name}, ${about}` },
+          s('g', { class: ['tile', state, busy && 'busy', isSel && 'selected', ctx.projectMember?.(m) && 'project-focus', m.kind === 'assist' && 'guest'], dataset: { node: m.name, target: m.kind === 'device' ? sel2 : '' }, tabindex: 0, role: 'button', 'aria-label': `${m.name}, ${about}` },
             s('title', {}, `${m.name}: ${about}`),
             s('rect', { x: r.x, y: r.y, width: r.w, height: r.h, rx: 8 }),
             mapGlyph(machineIcon(m), r.x + 17, tile.cy - 10, 20, 'tile-icon'),
@@ -603,9 +603,14 @@ export function createMap(host, ctx) {
     shape = nextShape;
   }
 
-  function bounds() {
-    const rects = obstacles();
-    for (const l of [layers.wires, layers.pills]) {
+  function bounds(all) {
+    // Start with the project's racks in view. Fit all still includes every cable.
+    const focused = !all && ctx.projectMember
+      ? [...geo.boxes.values()].filter(b => b.members.some(ctx.projectMember)) : [];
+    const rects = focused.length ? focused : obstacles();
+    if (focused.length) {
+      for (const t of geo.tiles.values()) if (t.pinned && ctx.projectMember(t.node)) rects.push(t.rect);
+    } else for (const l of [layers.wires, layers.pills]) {
       const b = l.childNodes.length ? l.getBBox() : null;
       if (b?.width) rects.push({ x: b.x, y: b.y, w: b.width, h: b.height });
     }
@@ -620,7 +625,7 @@ export function createMap(host, ctx) {
   function fitView(all = false) {
     const r = svg.getBoundingClientRect();
     if (!r.width || !geo.boxes.size) return;
-    const b = bounds();
+    const b = bounds(all);
     const w = b.maxX - b.minX;
     const hgt = b.maxY - b.minY;
     // Clear of the gauges at the top left, the zoom buttons on the right.
@@ -630,7 +635,7 @@ export function createMap(host, ctx) {
     // When a docked inspector takes space, keep the routers in view.
     // User-controlled zoom is preserved by the resize observer.
     const docked = !narrow() && document.body.classList.contains('panel-open');
-    const floor = ctx.preview || all || docked ? 0.02 : Math.min(0.86, aw / (narrow() && w < BOX_W * 2 ? w : BOX_W));
+    const floor = ctx.preview || ctx.projectMember || all || docked ? 0.02 : Math.min(0.86, aw / (narrow() && w < BOX_W * 2 ? w : BOX_W));
     const k = Math.max(floor, Math.min(1.15, aw / w, ah / hgt));
     view = { k, x: pad.left + Math.max(0, (aw - w * k) / 2) - b.minX * k, y: pad.top + Math.max(0, (ah - hgt * k) / 2) - b.minY * k };
     applyView();

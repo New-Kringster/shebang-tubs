@@ -362,6 +362,10 @@ class Locator {
     await sleep(60);
   }
   /** @param {string} value */
+  async selectOption(value) {
+    await this.fill(value);
+  }
+  /** @param {string} value */
   async fill(value) {
     const el = /** @type {HTMLInputElement} */ (await this.el());
     el.focus();

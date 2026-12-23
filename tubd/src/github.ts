@@ -389,11 +389,42 @@ export class GitHub {
   /** The expiry GitHub last gave for a token. */
   private expiry?: { token: string; at: string };
 
+  async projectStar() {
+    const account = this.saved;
+    if (!account) return { connected: false };
+    try {
+      const response = await this.call('GET', '/user/starred/New-Kringster/shebang-tubs', undefined, account.token);
+      return { connected: true, login: account.login, starred: response === undefined };
+    } catch (err) {
+      if (err instanceof GitHubError && err.status === 404) return { connected: true, login: account.login, starred: false };
+      // A fine-grained token may lack star access, or the saved token may have expired.
+      // Use GitHub's public list by immutable account ID, without sending credentials.
+      const starred = await this.publicStar(account.id).catch(() => null);
+      return { connected: true, login: account.login, starred };
+    }
+  }
+
+  private async publicStar(id: number): Promise<boolean | null> {
+    const signal = AbortSignal.timeout(5000);
+    for (let page = 1; page <= 3; page++) {
+      const response = await this.fetch(`${this.api}/user/${id}/starred?per_page=100&page=${page}`, {
+        signal, redirect: 'error', headers: { 'user-agent': 'shebang-tubs' },
+      });
+      if (!response.ok) return null;
+      const stars = await response.json();
+      if (!Array.isArray(stars)) return null;
+      if (stars.some(repo => repo.full_name?.toLowerCase() === 'new-kringster/shebang-tubs')) return true;
+      if (!response.headers.get('link')?.includes('rel="next"')) return false;
+    }
+    return null;
+  }
+
   private async call(method: string, at: string, body?: unknown, token = this.requireToken()): Promise<unknown> {
     let res: Response;
     try {
       res = await this.fetch(`${this.api}${at}`, {
         method,
+        ...(at.startsWith('/user/starred/') ? { signal: AbortSignal.timeout(5000), redirect: 'error' as const } : {}),
         headers: {
           accept: 'application/vnd.github+json',
           authorization: `Bearer ${token}`,

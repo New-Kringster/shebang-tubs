@@ -66,7 +66,7 @@ export class OwnerShebang {
   private readonly issuer: string;
   private readonly fetch: Fetch;
   private discovery?: Discovery;
-  private pending = new Map<string, { verifier: string; mode: ShebangMode; origin: string; browser: string; ownerSession?: string; at: number; fleet?: FleetChoice }>();
+  private pending = new Map<string, { verifier: string; mode: ShebangMode; origin: string; browser: string; ownerSession?: string; fleet?: FleetChoice; at: number }>();
   /** The origin of sherlock's embedded sign-in. */
   readonly embedOrigin: string;
 
@@ -94,7 +94,7 @@ export class OwnerShebang {
     const state = randomBytes(18).toString('base64url');
     const verifier = randomBytes(32).toString('base64url');
     const browser = randomBytes(18).toString('base64url');
-    this.pending.set(state, { verifier, mode, origin, browser, ownerSession, at: now, fleet });
+    this.pending.set(state, { verifier, mode, origin, browser, ownerSession, fleet, at: now });
     const q = new URLSearchParams({
       response_type: 'code',
       client_id: client,
@@ -114,7 +114,7 @@ export class OwnerShebang {
 
   /** Exchanges the code and asks sherlock who signed in. Each state works once, in the browser that started it. */
   async finish(code: string, state: string, browser: string | undefined,
-    approve?: (choice: FleetChoice, subject: string, accessToken: string) => Promise<void>): Promise<{ who: ShebangIdentity; mode: ShebangMode; origin: string; ownerSession?: string }> {
+    approve?: (choice: FleetChoice, sub: string, token: string, origin: string) => Promise<void>): Promise<{ register?: (fn:(token:string)=>void)=>void; who: ShebangIdentity; mode: ShebangMode; origin: string; ownerSession?: string }> {
     const p = this.pending.get(state);
     this.pending.delete(state);
     if (!p || Date.now() - p.at > PENDING_MS || !browser || browser !== p.browser) {
@@ -139,7 +139,7 @@ export class OwnerShebang {
     if (!info.sub) throw new TubError(502, 'sherlock did not say who signed in');
     if (p.mode === 'fleet') {
       if (!approve || !p.fleet) throw new TubError(403, 'Open Connect from the local dashboard.');
-      await approve(p.fleet, info.sub, tok.access_token);
+      await approve(p.fleet, info.sub, tok.access_token, p.origin);
       return { who: { sub: info.sub }, mode: p.mode, origin: p.origin };
     }
     // The account photo can override the original provider's picture. Never
@@ -157,7 +157,7 @@ export class OwnerShebang {
         }
       } catch { /* use the OIDC picture */ }
     }
-    return { who: { sub: info.sub, email: info.email, avatar: avatar ?? null }, mode: p.mode, origin: p.origin, ...(p.ownerSession ? { ownerSession: p.ownerSession } : {}) };
+    return { register: fn => fn(tok.access_token!), who: { sub: info.sub, email: info.email, avatar: avatar ?? null }, mode: p.mode, origin: p.origin, ...(p.ownerSession ? { ownerSession: p.ownerSession } : {}) };
   }
 
   /** Only the client already registered for this dashboard can host account settings. */

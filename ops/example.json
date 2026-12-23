@@ -1,0 +1,50 @@
+{
+  "controller": "http://127.0.0.1:7071",
+  "dashboard": true,
+  "id": "CONTROLLER-ID",
+  "state": "/var/lib/tubs-ops",
+  "backup": { "enabled": false, "everyHours": 24, "keep": 7, "drillDays": 7 },
+  "maintenance": [],
+  "daemons": {
+    "enabled": false,
+    "channel": "stable",
+    "window": [18, 20],
+    "feeds": { "stable": "/srv/releases/stable/tubd.json", "nightly": "/srv/releases/nightly/tubd.json" },
+    "publicKey": "/etc/tubs-ops/releases.pub",
+    "hosts": [
+      {
+        "enabled": false,
+        "id": "WORKER-ID",
+        "context": "worker",
+        "project": "worker",
+        "env": "/etc/tubs-ops/worker.env",
+        "files": ["/srv/tubs/compose.yaml"]
+      }
+    ]
+  },
+  "pools": {
+    "web": {
+      "enabled": false,
+      "stateless": true,
+      "members": { "WORKER-A": "CREATED-AT-A", "WORKER-B": "CREATED-AT-B", "WORKER-C": "CREATED-AT-C" },
+      "min": 2,
+      "max": 3,
+      "scale": true,
+      "heal": true,
+      "balance": true,
+      "low": 20,
+      "high": 80,
+      "cooldownMinutes": 10,
+      "memoryMiB": 512,
+      "limits": { "mode": "container", "cpus": 1, "memory": "512M" },
+      "updates": {
+        "enabled": false,
+        "current": "1.0.0",
+        "channel": "stable",
+        "window": [18, 20],
+        "feed": "/srv/releases/web.json",
+        "publicKey": "/etc/tubs-ops/releases.pub"
+      }
+    }
+  }
+}

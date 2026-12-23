@@ -15,6 +15,7 @@ import { existsSync, watch } from 'node:fs';
 import { chmod, copyFile, link, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
 
 /** tubd's workerd and esbuild (tubd/src/sites.ts). */
 export const WORKERD_VERSION = '1.20261209.1';
@@ -50,7 +51,7 @@ export class SiteError extends Error {}
  * The folder's wrangler.json, checked as tubd checks it on deploy, so what
  * runs here deploys there.
  * @param {string} dir
- * @returns {Promise<{ file: string, functions: boolean, assets?: string, notFound: string }>}
+ * @returns {Promise<{ file: string, name?: string, functions: boolean, assets?: string, notFound: string }>}
  */
 export async function readSite(dir) {
   const file = WRANGLER_NAMES.find((n) => existsSync(path.join(dir, n)));
@@ -84,7 +85,7 @@ export async function readSite(dir) {
   if (w.main === undefined && assets === undefined) throw new SiteError(`${file} needs main (functions), assets.directory (files), or both`);
   const notFound = w.assets?.not_found_handling ?? 'none';
   if (!NOT_FOUND.includes(notFound)) throw new SiteError(`${file}: assets.not_found_handling must be one of ${NOT_FOUND.join(', ')}`);
-  return { file, functions: w.main !== undefined, ...(assets ? { assets } : {}), notFound };
+  return { file, ...(typeof w.name === 'string' ? { name: w.name } : {}), functions: w.main !== undefined, ...(assets ? { assets } : {}), notFound };
 }
 
 /**
@@ -314,7 +315,7 @@ export async function runSite(dir, opts = {}) {
       }
     }
     await mkdir(path.join(dir, 'data', 'workerd'), { recursive: true });
-    args = ['serve', dir, '--experimental', '--watch', '-s', `http=${host}:${port}`, '--data-dir', path.join(dir, 'data', 'workerd'), ...(existsSync(path.join(dir, '.env')) ? ['--add-env', path.join(dir, '.env')] : [])];
+    args = ['serve', dir, '--experimental', '--watch', '-s', `http=${host}:${port}`, '--data-dir', path.join(dir, 'data', 'workerd'), ...(existsSync(path.join(dir, '.env')) ? ['--env-file', path.join(dir, '.env')] : [])];
     say(`${label}: functions (${site.file} main), as in a workerd of its own on tubs. KV is kept in data/workerd/, secrets come from .env.`);
   } else {
     const root = await mkdtemp(path.join(tmpdir(), 'shebang-tubs-dev-'));
@@ -347,15 +348,32 @@ export async function runSite(dir, opts = {}) {
     args = ['serve', '--watch', path.join(root, 'config.capnp')];
     say(`${label}: files only (no main in ${site.file}), served as tubs' shared sites process serves them: dot files, .env, data/ and tubs' files are left out.`);
   }
-  const child = spawn(tools.workerd, args, { env, stdio: ['ignore', 'inherit', 'inherit'], shell: process.platform === 'win32' });
+  // A successful spawn doesn't mean the port belongs to this process. workerd
+  // reports its actual listener (including an OS-assigned port) on fd 3.
+  const child = spawn(tools.workerd, [...args, '--control-fd', '3'], { env, stdio: ['ignore', 'inherit', 'inherit', 'pipe'], shell: process.platform === 'win32' });
+  const events = createInterface({ input: /** @type {import('node:stream').Readable} */ (child.stdio[3]) });
+  let ready = false;
+  events.on('line', (line) => {
+    let event;
+    try { event = JSON.parse(line); } catch { return; }
+    if (ready || event?.event !== 'listen' || event.socket !== (site.functions ? 'http' : 'site') || !Number.isInteger(event.port) || event.port < 1) return;
+    ready = true;
+    say(`Serving at http://${host === '0.0.0.0' ? 'localhost' : host}:${event.port} (Ctrl-C stops). It reloads on every change. Deploy with ${opts.deploy ?? `shebang-tubs deploy ${label} --wait`}`);
+  });
   const stop = () => child.kill('SIGTERM');
   opts.signal?.addEventListener('abort', stop);
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
-  say(`Serving at http://${host === '0.0.0.0' ? 'localhost' : host}:${port} (Ctrl-C stops). It reloads on every change; when it works, deploy it: ${opts.deploy ?? `shebang-tubs deploy ${label} --wait`}`);
-  const code = await new Promise((resolve) => child.on('exit', (c) => resolve(c)));
-  process.off('SIGINT', stop);
-  process.off('SIGTERM', stop);
-  await cleanup?.();
-  return code;
+  try {
+    return await new Promise((resolve, reject) => {
+      child.once('error', reject);
+      child.once('close', (code) => resolve(code ?? (ready ? 0 : 1)));
+    });
+  } finally {
+    events.close();
+    opts.signal?.removeEventListener('abort', stop);
+    process.off('SIGINT', stop);
+    process.off('SIGTERM', stop);
+    await cleanup?.();
+  }
 }

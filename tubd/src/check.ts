@@ -61,6 +61,8 @@ export interface Width {
 
 export interface PageCheck {
   path: string;
+  /** These responses get HTTP checks only. They have no page layout to audit. */
+  kind?: 'json' | 'download';
   /** The HTTP status of the page itself. */
   status?: number;
   /** Where it ended, when it redirected away from path. */
@@ -105,6 +107,8 @@ export interface TestLoginLink {
 }
 
 export interface CheckDeps {
+  /** Stable across restarts, distinct for every tubd sharing this Docker daemon. */
+  instance: string;
   /** Runs docker with these arguments and gives its output. */
   docker: (args: string[]) => Promise<string>;
   /** tubd's own container when it runs in Docker: it joins the network to reach the browser. */
@@ -289,9 +293,10 @@ export const AUDIT = String.raw`(phone) => {
     if (!named) add(out.unnamed, name(b));
   }
 
-  // Same-site links, for following.
+  // Downloads still get the link accessibility checks above. Opening one as a
+  // document would abort navigation and flag a working export as a broken page.
   const seen = new Set();
-  for (const a of document.querySelectorAll('a[href]')) {
+  for (const a of document.querySelectorAll('a[href]:not([download])')) {
     let u; try { u = new URL(a.href, location.href); } catch { continue; }
     if (u.origin !== location.origin) continue;
     const p = u.pathname + u.search;
@@ -311,9 +316,9 @@ export class Checks {
     this.deps = deps;
   }
 
-  /** Removes browsers a check left behind (tubd stopped mid-check). */
+  /** Removes browsers this instance left behind, without interrupting another instance's checks. */
   async sweep(): Promise<void> {
-    const ids = (await this.deps.docker(['ps', '-aq', '--filter', `label=${CHECK_LABEL}`]).catch(() => '')).trim().split('\n').filter(Boolean);
+    const ids = (await this.deps.docker(['ps', '-aq', '--filter', `label=${CHECK_LABEL}.instance=${this.deps.instance}`]).catch(() => '')).trim().split('\n').filter(Boolean);
     if (ids.length) await this.deps.docker(['rm', '-f', ...ids]).catch(() => undefined);
   }
 
@@ -401,7 +406,7 @@ export class Checks {
       });
     }
     const container = `tubd-check-${tub}-${randomBytes(3).toString('hex')}`;
-    await docker(['run', '-d', '--rm', '--name', container, '--label', `${CHECK_LABEL}=${tub}`, '--network', network, '--memory', '1g', '--shm-size', '256m', image]);
+    await docker(['run', '-d', '--rm', '--name', container, '--label', `${CHECK_LABEL}=${tub}`, '--label', `${CHECK_LABEL}.instance=${this.deps.instance}`, '--network', network, '--memory', '1g', '--shm-size', '256m', image]);
     const stop = () => docker(['rm', '-f', container]).then(() => undefined, () => undefined);
     try {
       // tubd reaches the browser on a network of its own, which the browser joins too. tubd never
@@ -451,6 +456,7 @@ async function homeNetwork(docker: CheckDeps['docker'], self: string): Promise<s
 }
 
 interface Visit {
+  kind?: PageCheck['kind'];
   status?: number;
   finalUrl?: string;
   ms: number;
@@ -467,7 +473,7 @@ async function visit(page: Cdp, url: string, deadline: number): Promise<Visit> {
   const urls = new Map<string, string>();
   let lastActivity = Date.now();
   let frame = '';
-  let doc: { status?: number; url?: string } = {};
+  let doc: { status?: number; url?: string; mime?: string } = {};
   const off = [
     page.on('Network.requestWillBeSent', (p) => {
       inflight.add(p.requestId);
@@ -475,7 +481,7 @@ async function visit(page: Cdp, url: string, deadline: number): Promise<Visit> {
       lastActivity = Date.now();
     }),
     page.on('Network.responseReceived', (p) => {
-      if (p.type === 'Document' && (!frame || p.frameId === frame)) doc = { status: p.response.status, url: p.response.url };
+      if (p.type === 'Document' && (!frame || p.frameId === frame)) doc = { status: p.response.status, url: p.response.url, mime: p.response.mimeType };
       else if (p.response.status >= 400) failed.push({ url: p.response.url, status: p.response.status });
     }),
     page.on('Network.loadingFinished', (p) => {
@@ -508,8 +514,13 @@ async function visit(page: Cdp, url: string, deadline: number): Promise<Visit> {
         resolve();
       });
     });
-    const nav = await page.send<{ frameId: string; errorText?: string }>('Page.navigate', { url });
+    const nav = await page.send<{ frameId: string; errorText?: string; isDownload?: boolean }>('Page.navigate', { url });
     frame = nav.frameId;
+    // Chrome deliberately aborts a document navigation when the response is a
+    // download. Its JSON viewer also has no HTML metadata belonging to the app.
+    if (doc.status !== undefined && (nav.isDownload || (!nav.errorText && /[\/+]json$/i.test(doc.mime ?? '')))) {
+      return { kind: nav.isDownload ? 'download' : 'json', status: doc.status, finalUrl: doc.url, ms: Date.now() - began, errors, failed };
+    }
     if (nav.errorText) {
       return { ms: Date.now() - began, errors, failed: [...failed, { url, error: nav.errorText }] };
     }
@@ -556,10 +567,18 @@ async function checkPage(page: Cdp, origin: string, p: string, deadline: number,
   let links: string[] = [];
   const issues = check.issues;
   if (v.status === undefined && !v.finalUrl) {
-    issues.push(`did not open: ${v.failed[v.failed.length - 1]?.error ?? 'no answer'}`);
+    const cause = v.failed.at(-1)?.error ?? 'no answer';
+    const help = cause === 'net::ERR_CONNECTION_REFUSED' && origin.startsWith('http://')
+      ? ` Check that the web service listens on ${origin.startsWith('http://[') ? '::' : '0.0.0.0'} inside its container and that its port matches tub.yaml.`
+      : '';
+    issues.push(`did not open: ${cause}${help}`);
     return { check, links };
   }
   if (v.status !== undefined && v.status >= 400) issues.push(`answers HTTP ${v.status}`);
+  const n = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+  if (check.errors.length) issues.push(`${n(check.errors.length, 'console error')}: ${check.errors.slice(0, EXAMPLES).join(' | ')}`);
+  if (check.failed.length) issues.push(`${n(check.failed.length, 'request')} failed: ${check.failed.slice(0, EXAMPLES).map((f) => `${short(f.url, origin)} (${f.status ?? f.error})`).join('; ')}`);
+  if (v.kind) return { check: { ...check, kind: v.kind }, links };
   const onSite = !v.finalUrl || new URL(v.finalUrl).origin === origin;
   const a = await audit(page, true);
   check.title = a.title;
@@ -573,10 +592,7 @@ async function checkPage(page: Cdp, origin: string, p: string, deadline: number,
   if (d.sideways) check.desktop.sideways = d.sideways;
   if (shots) check.desktop.shot = await shot(page);
 
-  const n = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
   const eg = (l: { examples: string[]; count: number }) => `: ${l.examples.join('; ')}${l.count > l.examples.length ? '; …' : ''}`;
-  if (check.errors.length) issues.push(`${n(check.errors.length, 'console error')}: ${check.errors.slice(0, EXAMPLES).join(' | ')}`);
-  if (check.failed.length) issues.push(`${n(check.failed.length, 'request')} failed: ${check.failed.slice(0, EXAMPLES).map((f) => `${short(f.url, origin)} (${f.status ?? f.error})`).join('; ')}`);
   if (onSite) {
     if (a.sideways) issues.push(`scrolls sideways at ${PHONE} px, by ${a.sideways.by} px (${a.sideways.element})`);
     if (d.sideways) issues.push(`scrolls sideways at ${DESKTOP} px, by ${d.sideways.by} px (${d.sideways.element})`);

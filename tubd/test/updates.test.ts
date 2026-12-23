@@ -1,0 +1,33 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { Updates } from '../src/updates.ts';
+
+test('update mailbox persists settings and binds requests to a fresh offer', async t=>{
+  const dir=await mkdtemp(tmpdir()+'/update-test-');
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const u=new Updates(dir);
+  const policy={channel:'stable' as const,automatic:true,start:23,end:3};
+  await u.save(policy,{web:'manual'});
+  assert.equal((await new Updates(dir).get()).overrides?.web,'manual');
+  await assert.rejects(u.request('check'),/unavailable/);
+  await assert.rejects(u.save({...policy,start:3},{}),/different/);
+  await assert.rejects(u.save(policy,{web:'unknown'}),/invalid/);
+  await u.report({channel:'nightly',available:'0.68.0-nightly.1'});
+  await assert.rejects(u.request('update'),/check for updates/);
+  await u.report({channel:'stable',available:'0.68.0'});
+  const [a,b]=await Promise.allSettled([u.request('update'),u.request('check')]);
+  assert.equal(a.status,'fulfilled');
+  assert.equal(b.status,'rejected');
+  const pending=(await u.get()).pending!;
+  assert.equal(pending.version,'0.68.0');
+  await assert.rejects(u.save(policy,{}),/cancel/);
+  await u.report({},'stale');
+  assert.equal((await u.get()).pending?.id,pending.id);
+  await u.report({previous:'0.66.0'},pending.id);
+  const rollback=await u.request('rollback');
+  assert.equal(rollback.policy?.automatic,false);
+  assert.equal(rollback.pending?.version,'0.66.0');
+  assert.equal((await u.request('cancel')).pending,undefined);
+});

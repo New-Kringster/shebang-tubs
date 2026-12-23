@@ -18,7 +18,7 @@ export async function saveRaw(body: AsyncIterable<Buffer>, file: string, max = M
       yield chunk;
     }
   }
-  await pipeline(Readable.from(capped()), createWriteStream(file));
+  await pipeline(Readable.from(capped()), createWriteStream(file, { mode: 0o600 }));
 }
 
 /** A raw body in memory, refusing more than `max` bytes. */

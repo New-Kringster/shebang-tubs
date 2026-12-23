@@ -29,7 +29,7 @@ describe('parseMeta', () => {
   });
   it('rejects bad names, ports and escaping excludes', () => {
     assert.throws(() => parseMeta('name: Notes'), MetaError);
-    assert.throws(() => parseMeta('name: notes\npublic: { service: app, port: 70000 }'), MetaError);
+    assert.throws(() => parseMeta('name: notes\npublic: { service: app, port: 70000 }'), /public: \{ service: app, port: 3000 \}/);
     assert.throws(() => parseMeta('name: notes\nexport: { exclude: [../x] }'), MetaError);
     assert.throws(() => parseMeta('name: notes\npublic: [{ service: a, port: 80 }, { service: a, port: 81 }]'), /twice/);
   });
@@ -168,6 +168,7 @@ describe('buildOverride', () => {
     const side = doc.services['tubd-mesh']!;
     assert.match(side.image as string, /^shebang-tubs\/mesh:ab12cd34ef56-[0-9a-f]{6}$/, 'named by the client and the recipe');
     assert.equal(side.hostname, undefined, 'Docker must not publish the mesh name on shared networks');
+    assert.doesNotMatch(text, /SHEBANG_MESH_CODE|TUBD_MESH_CODE/, 'the enrollment code stays out of Compose');
     assert.deepEqual(side.environment, { SHEBANG_MESH_SERVER: 'https://services.shebang.pro' });
     assert.deepEqual(side.volumes, ['/srv/tubs/.tubd/mesh/notes:/var/lib/shebang-mesh']);
     assert.deepEqual(side.cap_add, ['NET_ADMIN', 'NET_RAW']);

@@ -13,7 +13,7 @@
 // workerd on a small Debian, built here once per workerd version from the
 // binaries in tubd's own image (/opt/sites, see the Dockerfile).
 import { existsSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { lstat, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parse, stringify } from 'yaml';
 import { TubError } from './errors.ts';
@@ -84,8 +84,22 @@ interface Wrangler {
   kv_namespaces?: unknown[];
 }
 
-/** What tubd needs to know of a site, checked: a 422 that says what to fix. */
-export async function readSite(dir: string): Promise<{ file: string; functions: boolean; kv: boolean; assets?: string; notFound: NotFound }> {
+/** Only report resources from generated deployment files. A custom Compose app may have an unrelated Wrangler config. */
+export async function siteResources(dir: string): Promise<{ assets?: string; entry?: string; kv?: boolean } | undefined> {
+  const compose = await readFile(path.join(dir, 'compose.yaml'), 'utf8');
+  const header = compose.split('\n', 1)[0];
+  if (!header.startsWith('# Written by shebang tubs from ')) return;
+  if (header.includes('(build pack: static)')) {
+    const dockerfile = await readFile(path.join(dir, 'Dockerfile'), 'utf8');
+    const assets = /^COPY (.+) \/srv$/m.exec(dockerfile)?.[1];
+    if (assets) return { assets };
+  }
+  if (!header.includes('(build pack: site)')) return;
+  const { assets, entry, kv } = await readSite(dir);
+  return { assets, entry, kv };
+}
+
+export async function readSite(dir: string): Promise<{ file: string; functions: boolean; entry?: string; kv: boolean; assets?: string; notFound: NotFound }> {
   const file = wranglerFile(dir);
   if (!file) throw new TubError(422, 'a site needs a wrangler.json');
   let w: Wrangler;
@@ -116,7 +130,7 @@ export async function readSite(dir: string): Promise<{ file: string; functions: 
   if (w.main === undefined && assets === undefined) throw new TubError(422, `${file} needs main (functions), assets.directory (files), or both`);
   const nf = w.assets?.not_found_handling ?? 'none';
   if (!(NOT_FOUND as readonly string[]).includes(nf)) throw new TubError(422, `${file}: assets.not_found_handling must be one of ${NOT_FOUND.join(', ')}`);
-  return { file, functions: w.main !== undefined, kv: Array.isArray(w.kv_namespaces) && w.kv_namespaces.length > 0, ...(assets ? { assets } : {}), notFound: nf as NotFound };
+  return { file, ...(typeof w.main === 'string' ? { entry: w.main } : {}), functions: w.main !== undefined, kv: Array.isArray(w.kv_namespaces) && w.kv_namespaces.length > 0, ...(assets ? { assets } : {}), notFound: nf as NotFound };
 }
 
 /**
@@ -146,7 +160,10 @@ export async function protectSiteFiles(dir: string): Promise<boolean> {
 export function siteService(): Record<string, unknown> {
   return {
     image: SITES_IMAGE,
-    command: ['serve', '/site', '--experimental', '-s', `http=*:${SITE_PORT}`, '--data-dir', `/site/${SITE_STATE}`, '--add-env', '/site/.env'],
+    // workerd bundles in .wrangler/ and writes KV as the owner of the folder.
+    // Resolve on this host so a move doesn't carry the previous owner's uid.
+    user: '${TUBD_SITE_USER:-0:0}',
+    command: ['serve', '/site', '--experimental', '-s', `http=*:${SITE_PORT}`, '--data-dir', `/site/${SITE_STATE}`, '--env-file', '/site/.env'],
     working_dir: '/site',
     volumes: ['./:/site'],
     read_only: true,
@@ -155,6 +172,11 @@ export function siteService(): Record<string, unknown> {
     security_opt: ['no-new-privileges:true'],
     restart: 'unless-stopped',
   };
+}
+
+/** tubd builds these images from its own binaries and keeps old versions locally. */
+export function isSiteImage(image: string): boolean {
+  return image.startsWith('shebang-tubs/sites:');
 }
 
 /** Whether a compose file runs a site (its services use the sites image), and which versions. */
@@ -166,7 +188,7 @@ export function siteImagesIn(composeText: string): string[] {
     return [];
   }
   const services = (doc as { services?: Record<string, { image?: unknown }> } | null)?.services ?? {};
-  return [...new Set(Object.values(services).flatMap((s) => (typeof s?.image === 'string' && s.image.startsWith('shebang-tubs/sites:') ? [s.image] : [])))];
+  return [...new Set(Object.values(services).flatMap((s) => (typeof s?.image === 'string' && isSiteImage(s.image) ? [s.image] : [])))];
 }
 
 /**
@@ -206,19 +228,40 @@ export async function siteMeta(dir: string, name: string, kv: boolean): Promise<
   return stringify(meta);
 }
 
+function siteCompose(file: string, service = siteService()): string {
+  const head = [
+    `# Written by shebang tubs from ${file} (build pack: site): workerd, Cloudflare Workers'`,
+    '# open-source runtime, serves this folder. It needs no build. Elsewhere, run the folder',
+    `# with \`npx workerd@${WORKERD_VERSION} serve . --experimental\` or \`npx wrangler dev\`.`,
+    '',
+  ].join('\n');
+  return head + stringify({ services: { app: { ...service, expose: [String(SITE_PORT)] } } });
+}
+
+/** An export or saved version can carry the old, invalid workerd command.
+ * Only replace a byte-for-byte match for the generator, never a user's edits. */
+export async function repairSiteCompose(dir: string): Promise<boolean> {
+  const file = wranglerFile(dir);
+  if (!file) return false;
+  const compose = path.join(dir, 'compose.yaml');
+  if (!(await lstat(compose).catch(() => undefined))?.isFile()) return false;
+  const text = await readFile(compose, 'utf8');
+  if (!text.includes('--add-env')) return false;
+  const old = siteService();
+  delete old.user;
+  old.command = (old.command as string[]).map((arg) => arg === '--env-file' ? '--add-env' : arg);
+  if (text !== siteCompose(file, old)) return false;
+  await writeFile(compose, siteCompose(file));
+  return true;
+}
+
 export async function writeSiteFiles(dir: string, name: string): Promise<{ wrote: string[]; notes: string[] }> {
   const site = await readSite(dir);
   const notes = [
     site.functions ? `It has functions (main in ${site.file}): workerd of its own, no build` : `Files only (no main in ${site.file}): served by the shared sites process, no build`,
     ...(site.kv ? [`KV is kept in ${SITE_STATE}/`] : []),
   ];
-  const head = [
-    `# Written by shebang tubs from ${site.file} (build pack: site): workerd, Cloudflare Workers'`,
-    '# open-source runtime, serves this folder. It needs no build. Elsewhere, run the folder',
-    `# with \`npx workerd@${WORKERD_VERSION} serve . --experimental\` or \`npx wrangler dev\`.`,
-    '',
-  ].join('\n');
-  await writeFile(path.join(dir, 'compose.yaml'), head + stringify({ services: { app: { ...siteService(), expose: [String(SITE_PORT)] } } }));
+  await writeFile(path.join(dir, 'compose.yaml'), siteCompose(site.file));
   await writeFile(path.join(dir, 'tub.yaml'), '# Written by shebang tubs: the site\'s public service (workerd) and its port.\n' + (await siteMeta(dir, name, site.kv)));
   // workerd reads .env, so it must exist; a tub.yaml with init writes it itself (tubd runs init when .env is missing).
   const own = existsSync(path.join(dir, 'tub.yaml')) ? ((parse(await readFile(path.join(dir, 'tub.yaml'), 'utf8')) as { init?: unknown } | null) ?? {}) : {};

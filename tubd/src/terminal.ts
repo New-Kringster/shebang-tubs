@@ -99,8 +99,8 @@ export class WebSocketConn {
 
   constructor(socket: Duplex) {
     this.socket = socket;
-    socket.on('drain', () => this.onDrain());
     socket.on('data', (d: Buffer) => this.read(d));
+    socket.on('drain', () => this.onDrain());
     socket.on('close', () => this.ended());
     socket.on('error', () => this.ended());
     // Cloudflare closes a quiet connection after 100 s.

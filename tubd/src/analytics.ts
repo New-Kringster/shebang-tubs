@@ -183,6 +183,37 @@ export class TubAnalytics {
 
   // --- the owner -----------------------------------------------------------------------
 
+  /** Use the same per-tub preference as the dashboard. Only totals leave this method. */
+  async telemetry() {
+    const { list } = await this.tubs(true);
+    const traffic = this.traffic && this.deps.trafficLog ? this.trafficStore() : undefined;
+    const counts = new Map(traffic?.glance(Date.now(), true).map(row => [row.tub, row]));
+    const local = this.mode === 'local' ? this.local() : undefined;
+    const api = this.mode === 'shebang' ? this.shebangNow().api : undefined;
+    const hosted = new Map((await api?.summary().catch(() => undefined))?.sites.map(row => [row.tub, row]));
+    const total = { tubs: 0, pageviews5m: 0, liveVisitors: 0, pageviews24h: 0, visitors24h: 0, requests24h: 0 };
+    for (const { name } of list) {
+      if (this.saved.off.includes(name)) continue;
+      total.tubs++;
+      const tag = local?.glance(name) ?? hosted.get(name);
+      const tr = counts.get(name);
+      total.requests24h += tr?.requests ?? 0;
+      if (tag && (tag.pageviews24h || tag.live)) {
+        total.pageviews24h += tag.pageviews24h;
+        total.visitors24h += tag.visitors24h;
+        total.liveVisitors += tag.live;
+        total.pageviews5m += local?.liveViews(name) ?? traffic?.livePages(name).views ?? 0;
+      } else if (tr && traffic) {
+        total.pageviews24h += tr.views;
+        total.visitors24h += tr.visitors;
+        const live = traffic.livePages(name);
+        total.liveVisitors += live.visitors;
+        total.pageviews5m += live.views;
+      }
+    }
+    return total;
+  }
+
   async settings(): Promise<AnalyticsSettings> {
     const { list } = await this.tubs(true);
     const sb = this.shebangNow();

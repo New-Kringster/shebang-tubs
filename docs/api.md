@@ -23,7 +23,7 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 ### `GET /v1/guide/:topic`
 
-`guide.topic`: One topic of the guide: sites, accounts, services, data, ui, commands, format.
+`guide.topic`: One topic of the guide: sites, accounts, services, relay, data, ui, commands, format.
 
 - `topic` (string, path): the topic
 
@@ -158,6 +158,21 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 ### `GET /v1/mesh/head/codes`
 
 `mesh.head.codes.list`: Join codes on this instance's own head that can still be used (never the codes themselves).
+
+### `GET /v1/mesh/head/check`
+
+`mesh.head.check`: Evaluate policy for a new connection between two mesh nodes without sending traffic. Does not check service availability.
+
+- `from` (string, query): source node name or id
+- `to` (string, query): destination node name or id
+- `protocol` (tcp | udp | icmp, query): protocol
+- `port` (integer, query, optional): destination TCP or UDP port
+
+### `GET /v1/mesh/head/conversations`
+
+`mesh.head.conversations`: Hub flows started since an ISO timestamp, grouped by endpoint, protocol and port. Bytes count closed flows. Up to 1000 pairs.
+
+- `since` (string, query): ISO timestamp
 
 ### `GET /v1/mesh/head/flows`
 
@@ -1097,7 +1112,7 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 
 ### `PUT /v1/tunnel/relay`
 
-`relay.connect`: Connects tubs.dev under the instance's name: <name>.tubs.dev and <label>-<name>.tubs.dev.
+`relay.connect`: Connects tubs.dev under the instance's name. Public accounts share one <name>.tubs.dev/<app>/ address. Beta accounts can use <label>-<name>.tubs.dev.
 
 ### `PUT /v1/auth-providers`
 
@@ -1185,9 +1200,11 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 
 ### `PUT /v1/mesh/head/networks/:name`
 
-`mesh.head.network.put`: A network on this instance's own head: machines on it reach each other. {isolated}: cut off from every other network. {enforce}: its traffic always goes through the head. Up to 15.
+`mesh.head.network.put`: A network on this instance's own head: choose a free /24 within the account block. defaultDeny removes implicit same-network access. {isolated}: cut off from every other network. {enforce}: its traffic always goes through the head. Up to 15.
 
 - `name` (string, path): the network
+- `subnet` (string, body, optional): an available /24 CIDR in the block, excluding assist
+- `defaultDeny` (boolean, body, optional): require explicit rules between members
 - `isolated` (boolean, body, optional): cut off from every other network
 - `enforce` (boolean, body, optional): its traffic always goes through the head
 - `color` (string, body, optional, nullable): VLAN display color in #RRGGBB format, null for automatic
@@ -1223,11 +1240,11 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 
 ### `POST /v1/mesh/head/rules`
 
-`mesh.head.rules.add`: Allow access between networks or individual machines. Both ways creates two rules together.
+`mesh.head.rule.add`: Allow the listed ports in one direction, or both with bothWays. Use networks or node:<name> as selectors. Include icmp explicitly to allow ping.
 
-- `from` (string, body): network, node:<name> or *
-- `to` (string, body): network, node:<name> or *
-- `ports` (string list, body, optional): allowed ports
+- `from` (string, body): source
+- `to` (string, body): destination
+- `ports` (any, body): list of port specifications
 - `description` (string, body, optional): note
 - `bothWays` (boolean, body, optional): also add the reverse rule
 - `viaHub` (boolean, body, optional): enforce hub routing for this connection in both directions
@@ -1255,13 +1272,13 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 
 ### `DELETE /v1/mesh/head/rules/:id`
 
-`mesh.head.rules.delete` (destructive): Remove one direction of a link from this head.
+`mesh.head.rule.remove` (destructive): Revoke one allowance by ID. Other matching allowances still apply.
 
-- `id` (string, path): rule ID
+- `id` (string, path): rule id
 
 ### `PUT /v1/mesh/head/rules`
 
-`mesh.head.rules.set`: Replaces every rule: [{from, to, ports?, description?}]. from and to: a network, node:<name> or * (every machine). ports: any (default), icmp, 22, 22/tcp, 53/udp, 8000-8100/tcp. Machines on one network reach each other without a rule.
+`mesh.head.rules.set`: Replaces every rule: [{from, to, ports?, description?}]. from and to: a network, node:<name> or * (every machine). ports: any (default), icmp, 22, 22/tcp, 53/udp, 8000-8100/tcp. strict: true omits implicit ping. Same-network access is implicit unless defaultDeny is set.
 
 - `rules` (any, body): the rules, a list
 
@@ -1376,9 +1393,11 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 
 ### `PUT /v1/mesh/hosted/networks/:name`
 
-`mesh.hosted.network.put`: On the connected Shebang MESH account. A network on the hosted head: machines on it reach each other. {isolated}: cut off from every other network. {enforce}: its traffic always goes through the head. Up to 15.
+`mesh.hosted.network.put`: On the connected Shebang MESH account. A network on the hosted head: choose a free /24 within the account block. defaultDeny removes implicit same-network access. {isolated}: cut off from every other network. {enforce}: its traffic always goes through the head. Up to 15.
 
 - `name` (string, path): the network
+- `subnet` (string, body, optional): an available /24 CIDR in the block, excluding assist
+- `defaultDeny` (boolean, body, optional): require explicit rules between members
 - `isolated` (boolean, body, optional): cut off from every other network
 - `enforce` (boolean, body, optional): its traffic always goes through the head
 - `color` (string, body, optional, nullable): VLAN display color in #RRGGBB format, null for automatic
@@ -1414,11 +1433,11 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 
 ### `POST /v1/mesh/hosted/rules`
 
-`mesh.hosted.rules.add`: On the connected Shebang MESH account. Allow access between networks or individual machines. Both ways creates two rules together.
+`mesh.hosted.rule.add`: On the connected Shebang MESH account. Allow the listed ports in one direction, or both with bothWays. Use networks or node:<name> as selectors. Include icmp explicitly to allow ping.
 
-- `from` (string, body): network, node:<name> or *
-- `to` (string, body): network, node:<name> or *
-- `ports` (string list, body, optional): allowed ports
+- `from` (string, body): source
+- `to` (string, body): destination
+- `ports` (any, body): list of port specifications
 - `description` (string, body, optional): note
 - `bothWays` (boolean, body, optional): also add the reverse rule
 - `viaHub` (boolean, body, optional): enforce hub routing for this connection in both directions
@@ -1446,13 +1465,13 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 
 ### `DELETE /v1/mesh/hosted/rules/:id`
 
-`mesh.hosted.rules.delete` (destructive): On the connected Shebang MESH account. Remove one direction of a link from this head.
+`mesh.hosted.rule.remove` (destructive): On the connected Shebang MESH account. Revoke one allowance by ID. Other matching allowances still apply.
 
-- `id` (string, path): rule ID
+- `id` (string, path): rule id
 
 ### `PUT /v1/mesh/hosted/rules`
 
-`mesh.hosted.rules.set`: On the connected Shebang MESH account. Replaces every rule: [{from, to, ports?, description?}]. from and to: a network, node:<name> or * (every machine). ports: any (default), icmp, 22, 22/tcp, 53/udp, 8000-8100/tcp. Machines on one network reach each other without a rule.
+`mesh.hosted.rules.set`: On the connected Shebang MESH account. Replaces every rule: [{from, to, ports?, description?}]. from and to: a network, node:<name> or * (every machine). ports: any (default), icmp, 22, 22/tcp, 53/udp, 8000-8100/tcp. strict: true omits implicit ping. Same-network access is implicit unless defaultDeny is set.
 
 - `rules` (any, body): the rules, a list
 
@@ -1594,6 +1613,33 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 - `target` (string, body, optional): node:<id> or net:<name>
 - `ports` (string list, body, optional): allowed incoming ports
 
+### `GET /v1/updates`
+
+`updates.get`: Current daemon, signed release availability, worker progress and queued request.
+
+### `PUT /v1/updates`
+
+`updates.save`: Set the daemon release channel, automatic updates and UTC window. Project release overrides apply to enrolled pools only.
+
+- `channel` (stable | nightly, body): release channel
+- `automatic` (boolean, body): automatic updates
+- `start` (integer, body): start hour UTC
+- `end` (integer, body): end hour UTC
+- `overrides` (object, body): pool names and release overrides
+
+### `POST /v1/updates/request`
+
+`updates.request` (destructive): Request a signed release check, update, or rollback on the external updater. Cancel clears a queued request only.
+
+- `command` (check | update | rollback | cancel, body): operation
+
+### `POST /v1/updates/report`
+
+`updates.report`: The external updater publishes a heartbeat and acknowledges the matching request.
+
+- `data` (object, body): runner status
+- `completed` (string, body, optional): completed request ID
+
 ### `PUT /v1/rules`
 
 `rules.set`: Which common rules are on (ids from GET /v1/rules) and the owner's own lines (up to 20).
@@ -1654,9 +1700,16 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 `services.disconnect` (destructive): Disconnects (tubs' apps keep working).
 
+### `PUT /v1/services/toggle`
+
+`services.toggle` (destructive): Enable or disable one Shebang service on this instance. Private heads are independent.
+
+- `service` (sbis | addresses | mqtt | turn | email | inbox | mesh | ports, body): hosted service
+- `enabled` (boolean, body): enabled
+
 ### `PUT /v1/services/consent`
 
-`services.consent`: Agrees to Shebang services (Sherlock, MQTT, TURN), or withdraws.
+`services.consent`: Accept Shebang services including required telemetry, or withdraw and restore the standalone telemetry preference.
 
 - `agreed` (boolean, body): agree or withdraw
 
@@ -1666,9 +1719,202 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 - `code` (string, body): the access code
 
+### `GET /v1/github/star`
+
+`github.star`: Whether the connected GitHub account stars New-Kringster/shebang-tubs. Read only.
+
+### `GET /v1/telemetry`
+
+`telemetry.get`: Whether telemetry is required, enabled and reporting, the last report and the public news feed.
+
+### `PUT /v1/telemetry`
+
+`telemetry.set`: Set standalone telemetry. Shebang services require telemetry and reject disabling it with 409. The public news feed is independent.
+
+- `enabled` (boolean, body): share aggregate counts
+
+### `GET /v1/relay/apps`
+
+`relay.apps`: List this instance’s deployed tubs with private or Shebang relay grants.
+
+### `DELETE /v1/relay/apps/:tub/:service`
+
+`relay.revoke` (destructive): Revoke the local tub’s private MQTT or TURN grant. Hosted apps share one credential and require all. A later deployment may request access again.
+
+- `tub` (string, path): tub name
+- `service` (mqtt | turn | all, path): service
+- `grant` (string, query): current app id
+
+### `GET /v1/relay/settings`
+
+`relay.settings`: Show MQTT and TURN hosting, private node grants, pending invitation details and eligible port targets. Keys and certificates stay on the host.
+
+### `GET /v1/relay/ports`
+
+`relay.ports`: List TCP and UDP mappings on this instance’s connected tubs.dev relay. Requires Shebang beta access.
+
+### `POST /v1/relay/sharing`
+
+`relay.sharing` (destructive, sensitive): Shebang Connect only. Invite creates a single-use code for 15 minutes. Claim takes just the code. Use access, revoke or leave with the guest ID from relay settings.
+
+- `kind` (invite | claim | access | revoke | leave | forward | addAddress | deleteAddress, body): operation
+- `rules` (object, body, optional): Per friend: mqtt clients, turn credentials/hour, web {domain,max} for up to 50 guest-selected subdomains, ports {port,limit,protocol}. Omit unshared services.
+- `hostname` (string, body, optional): full address for addAddress, deleteAddress or forward
+- `channel` (web | ports, body, optional): forwarding service
+- `tub` (string, body, optional): public tub to forward, empty to stop
+- `port` (integer, body, optional): target container port for TCP or UDP
+- `access` (mqtt | turn | both, body, optional): allowed relay services
+- `code` (string, body, optional): single-use Connect code
+- `peer` (string, body, optional): guest ID
+
+### `PUT /v1/relay/settings`
+
+`relay.configure` (destructive): Use toggle with service and enabled for MQTT, TURN or ports. Choose own, join or shebang for MQTT and TURN. Use connect with enabled to list this instance in Shebang Connect. Use pair with peer and host to join a connected head on this account. Otherwise use request with peer and host, approve or deny on the head, then accept with peer and host on the node. Review settings before joining and explicitly approve every public mapping. Use member or remove on a private head and publish or unpublish for Shebang ports. See guide/relay.md.
+
+- `kind` (own | join | shebang | member | remove | publish | unpublish | request | approve | deny | accept | cancel | toggle | unmap | connect | pair, body): operation
+- `service` (mqtt | turn | ports | broker, body, optional): relay service
+- `enabled` (boolean, body, optional): turn this relay service on or off
+- `peer` (string, body, optional): directory head or request ID
+- `host` (string, body, optional): head DNS name
+- `ip` (string, body, optional): public IPv4 address
+- `approval` (string, body, optional): digest of the approved pending invitation
+- `name` (string, body, optional): node or mapping name
+- `control` (string, body, optional): FRP control port
+- `routes` (string, body, optional): space-separated protocol:public:local grants
+- `replace` (boolean, body, optional): replace existing node grants
+- `protocol` (tcp | udp, body, optional): port protocol
+- `tub` (string, body, optional): public tub name
+- `port` (integer, body, optional): container port
+
+### `POST /v1/cluster/manage/:name/:id`
+
+`cluster.manage` (destructive): Drain to standby, wake, repair or apply resource limits to an explicitly identified stateless replica.
+
+- `name` (string, path): tub on the worker
+- `id` (string, path): worker instance ID
+- `createdAt` (string, body): deployment identity
+- `operation` (sleep | wake | heal | quota, body): action
+- `minimum` (integer, body): healthy replicas required for drain
+- `limits` (object, body, optional): worker resource limits
+
+### `GET /v1/cluster/metrics`
+
+`cluster.metrics`: Host CPU, RAM, disk, recent history, Docker usage and each tub’s resource consumption. Unavailable hosts report errors separately.
+
+### `POST /v1/cluster/register/:name`
+
+`cluster.register`: Rebuild an absent pool using explicitly selected healthy workers. Does not redeploy or overwrite apps.
+
+- `name` (string, path): tub on the worker
+- `workers` (string list, body): worker IDs
+- `confirm` (string, body): repeat the service name
+
+### `PUT /v1/cluster/roll/:name`
+
+`cluster.roll` (raw body): Drain and update one healthy replica at a time. Halt on failure. A failed health check attempts a code rollback.
+
+- `name` (string, path): tub on the worker
+
+### `GET /v1/cluster/logs/:name`
+
+`cluster.logs` (sensitive): Latest 200 lines per service from each host, including per-host errors.
+
+- `name` (string, path): tub on the worker
+
+### `GET /v1/cluster/audit`
+
+`cluster.audit` (sensitive): The latest 500 receipts per instance. Offline workers are identified.
+
+### `GET /v1/cluster/backup`
+
+`cluster.inventory` (sensitive): Enumerate worker and local tubs, pools and shared objects. Fail on an unreachable worker.
+
+### `POST /v1/cluster/backup/:id/:name`
+
+`cluster.export` (sensitive): Portable full tub export from a paired worker or local, including private data.
+
+- `id` (string, path): worker instance ID
+- `name` (string, path): tub on the worker
+
+### `PUT /v1/cluster/recover/:id/:name`
+
+`cluster.recover` (sensitive, raw body): Import an authenticated backup into an unused name and wait for health.
+
+- `id` (string, path): worker instance ID
+- `name` (string, path): tub on the worker
+
+### `GET /v1/cluster/objects/:name/:key`
+
+`cluster.object.export` (sensitive): Read one object for backup. Credentials are excluded.
+
+- `name` (string, path): tub on the worker
+- `key` (string, path): object key
+
+### `PUT /v1/cluster/objects/:name/:key`
+
+`cluster.object.restore` (sensitive, raw body): Create a missing object without changing collection credentials.
+
+- `name` (string, path): tub on the worker
+- `key` (string, path): object key
+
+### `POST /v1/cluster/storage/:name`
+
+`cluster.storage.key` (destructive, sensitive): Issue or rotate the only key for this collection. Revoke disables access and retains objects. Each collection supports 256 objects of 1 MiB each.
+
+- `name` (string, path): tub on the worker
+- `confirm` (string, body): repeat collection name
+- `revoke` (boolean, body, optional): disable access
+
+### `GET /v1/cluster/plan/:name`
+
+`cluster.plan`: Rank live workers by idle CPU, available RAM and free disk. Occupied names are excluded.
+
+- `name` (string, path): tub on the worker
+- `cpu` (number, query, optional): minimum idle cores
+- `memoryMiB` (integer, query, optional): minimum available memory in MiB
+- `diskMiB` (integer, query, optional): minimum free disk in MiB
+
+### `GET /v1/cluster/services`
+
+`cluster.list`: Registered pools and deployment identities.
+
+### `PUT /v1/cluster/services/:name`
+
+`cluster.place` (raw body): Deploy an uploaded stateless Compose or zip bundle on distinct workers. Replica count is required. No existing tub is replaced. Partial deployments are retained.
+
+- `name` (string, path): tub on the worker
+- `replicas` (integer, query): distinct workers
+- `cpu` (number, query, optional): minimum idle cores
+- `memoryMiB` (integer, query, optional): minimum available memory in MiB
+- `diskMiB` (integer, query, optional): minimum free disk in MiB
+
+### `GET /v1/cluster/services/:name`
+
+`cluster.backends`: Health and mesh HTTP upstreams for the local load balancer.
+
+- `name` (string, path): tub on the worker
+
+### `DELETE /v1/cluster/services/:name`
+
+`cluster.forget` (destructive): Stop routing to this pool. Keeps all worker tubs and data.
+
+- `name` (string, path): tub on the worker
+- `confirm` (string, query): repeat name
+
+### `POST /v1/cluster/move/:name`
+
+`cluster.move` (destructive, sensitive): Stop a private tub, stream its export to a new destination and check health. Keep the stopped source for recovery.
+
+- `name` (string, path): tub on the worker
+- `source` (string, body): worker instance ID
+- `destination` (string, body): worker instance ID
+- `confirm` (string, body): repeat the name
+
 ### `GET /v1/fleet`
 
 `fleet.list`: Live inventory of registered workers. An unreachable worker has online false and a separate error. Local tubs stay at GET /v1/tubs.
+
+- `profiles` (boolean, query, optional): include worker and account directory instance profiles
 
 ### `POST /v1/fleet/pair`
 
@@ -1707,3 +1953,28 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 - `id` (string, path): worker instance ID
 - `name` (string, path): tub on the worker
+
+### `GET /v1/cdn`
+
+`cdn.list`: Public files, pages, linked paths, stateless functions and expiry dates.
+
+### `PUT /v1/cdn/files`
+
+`cdn.upload` (raw body): Publish raw file bytes, up to 32 MiB. HTML files become pages. Paths are unique.
+
+- `path` (string, query): Relative CDN path
+- `expires` (integer, query, optional): Expiry in Unix milliseconds
+
+### `POST /v1/cdn/functions`
+
+`cdn.function`: Publish a Workers ES module at /api/name and its subpaths. Export default { async fetch(request, env, ctx) { … } } and return a Response. Public fetch only, no persistent storage.
+
+- `name` (string, body): Name
+- `code` (string, body): Worker module
+- `expires` (integer, body, optional): Expiry in Unix milliseconds
+
+### `DELETE /v1/cdn/:id`
+
+`cdn.delete` (destructive): Remove the file, page or function and stop serving it.
+
+- `id` (string, path): Resource ID

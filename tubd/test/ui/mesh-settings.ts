@@ -17,7 +17,7 @@ try {
     await page.locator('.mesh-heads .seg-opt').filter({ hasText: name }).click();
   };
   const disable = async () => {
-    await page.locator('.mesh-settings .switch').click();
+    await page.locator('.mesh-settings .relay-mesh .switch').click();
     await page.getByRole('button', { name: 'Turn off', exact: true }).click();
     await page.locator('.mesh-setup-open').waitFor();
   };
@@ -51,6 +51,7 @@ try {
   await page.goto(mock.url + '/#/settings/mesh');
   await disable();
   await setup('Remote head');
+  await page.locator('.mesh-head-form summary').click();
   await page.getByLabel('Head address').fill('https://remote.example.net');
   await page.getByLabel('Join code').fill('XXXX-XXXX-XXXX');
   await save.click();

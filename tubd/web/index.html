@@ -19,10 +19,8 @@
         <div class="rail">
           <a class="nav-item" href="#/" data-nav="overview" data-icon="compass"><span>Overview</span></a>
           <a class="nav-item" href="#/tubs" data-nav="tubs" data-icon="grid"><span>Tubs</span></a>
+          <a class="nav-item" href="#/cdn" data-nav="cdn" data-icon="cloud"><span>CDN &amp; Functions</span></a>
           <a class="nav-item" id="network-center" data-nav="mesh" href="#/settings/mesh" data-icon="network"><span>Network center</span></a>
-          <button type="button" class="nav-item" id="receipts" aria-haspopup="dialog" data-icon="clock">
-            <span>Activity</span><span class="count" id="unseen" hidden>0</span>
-          </button>
           <a class="nav-item" href="#/settings" data-nav="settings" data-icon="gear"><span>Settings</span></a>
           <button class="nav-item" id="goto" data-icon="search" aria-keyshortcuts="Control+K"><span>Search</span></button>
           <span class="nav-spacer"></span>
@@ -50,10 +48,10 @@
                   <mask id="matrix" maskUnits="userSpaceOnUse" x="0" y="0" width="106" height="100">
                     <rect width="106" height="100" fill="url(#led)" />
                   </mask>
-                  <linearGradient id="coral" x1=".27" y1=".05" x2=".44" y2=".96">
-                    <stop stop-color="#ff8166" />
-                    <stop offset=".45" stop-color="#ff5039" />
-                    <stop offset="1" stop-color="#de3228" />
+                  <linearGradient id="ocean-blue" x1=".27" y1=".05" x2=".44" y2=".96">
+                    <stop stop-color="#79bbff" />
+                    <stop offset=".45" stop-color="#388aff" />
+                    <stop offset="1" stop-color="#1957be" />
                   </linearGradient>
                 </defs>
                 <g class="float">
@@ -61,26 +59,26 @@
                     <!-- A curved forehead, a long beak and a pale lower jaw. -->
                     <g class="closed-jaw">
                       <path
-                        fill="url(#coral)"
+                        fill="url(#ocean-blue)"
                         d="M8 100 Q10 67 24 44 C33 29 45 21 60 22 Q79 23 84 42 Q85 45 89 44 L98 42 C105 41 106 48 100 51 Q101 55 95 58 C76 66 72 68 69 77 L68 100Z"
                       />
-                      <path fill="#ffa28b" d="M61 52 C71 57 81 55 100 50 Q102 54 94 58 C76 66 71 69 68 81 L44 80 Q46 63 61 52" />
+                      <path fill="#b3dcff" d="M61 52 C71 57 81 55 100 50 Q102 54 94 58 C76 66 71 69 68 81 L44 80 Q46 63 61 52" />
                     </g>
                     <g class="worried">
                       <path
-                        fill="url(#coral)"
+                        fill="url(#ocean-blue)"
                         d="M8 100 Q10 67 24 44 C33 29 45 21 60 22 Q74 24 80 41 Q82 43 87 42 L98 40 C106 38 108 47 100 48 L76 52 L72 54 Q89 54 100 59 Q107 60 104 65 Q101 69 92 66 Q73 65 69 77 L68 100Z"
                       />
                       <path
-                        fill="#ffa28b"
+                        fill="#b3dcff"
                         d="M61 52 L72 54 Q89 54 100 59 Q107 60 104 65 Q101 69 92 66 Q73 65 69 77 L44 80 Q46 63 61 52"
                       />
                       <path fill="#421e28" d="M63 54 Q72 64 100 59 Q78 54 100 48Z" />
                       <path fill="#ff7581" d="M75 59 Q83 53 88 59 Q81 63 75 59" />
                     </g>
-                    <path fill="none" stroke="#ffb39b" stroke-width="3" stroke-linecap="round" d="M33 44 Q36 39 42 36" />
-                    <ellipse fill="#ff907e" cx="52" cy="53" rx="6" ry="3" />
-                    <g fill="none" stroke="#341d25" stroke-linecap="round" stroke-width="2.9">
+                    <path fill="none" stroke="#cfedff" stroke-width="3" stroke-linecap="round" d="M33 44 Q36 39 42 36" />
+                    <ellipse fill="#80c1ff" cx="52" cy="53" rx="6" ry="3" />
+                    <g fill="none" stroke="#12244a" stroke-linecap="round" stroke-width="2.9">
                       <path class="smile" d="M61 51 Q65 58 80 55 L101 50" />
                     </g>
                     <g class="eye">
@@ -97,12 +95,11 @@
                     />
                     <path class="drop" fill="#8ce6ff" d="M47 31 C46 34 41 39 41 42 A5 5 0 0 0 51 42 C51 39 49 35 47 31Z" />
                     <!-- White shirt, striped sailor collar and knotted neckerchief. -->
-                    <path fill="#fff8ea" d="M16 60 L69 72 Q66 86 72 100 H6Z" />
-                    <path fill="#366cd5" d="M17 56 Q48 60 71 71 L70 76 Q56 76 41 80 L32 96 L8 90 Q10 70 17 56Z" />
-                    <path fill="none" stroke="#add9ff" stroke-width="2.2" d="M15 61 Q42 65 65 73" />
-                    <path fill="#4d8ffe" d="M65 75 L57 90 L65 88 L68 79 L74 88 L79 87 L71 74Z" />
-                    <circle fill="#2351ac" cx="68" cy="75" r="5" />
-                    <path fill="#ff6047" d="M12 73 Q10 79 10 88 L24 91 L27 78Z" />
+                    <path fill="#fff8ea" d="M15 58 L70 71 Q68 86 72 100 H5 Q6 75 15 58Z" />
+                    <path fill="#193d86" d="M16 56 Q48 60 71 71 L70 76 Q56 76 41 80 L32 88 Q18 86 7 80 Q9 68 16 56Z" />
+                    <path fill="none" stroke="#add9ff" stroke-width="2.2" d="M14 61 Q42 65 65 73 M9 76 Q18 81 30 82 L36 77" />
+                    <path fill="#ff694d" d="M65 75 L57 90 L65 88 L68 79 L74 88 L79 87 L71 74Z" />
+                    <circle fill="#da392c" cx="68" cy="75" r="5" />
                   </g>
                 </g>
               </svg>
@@ -111,7 +108,7 @@
                 <g class="float">
                   <g class="tilt" mask="url(#matrix)">
                     <g transform="translate(7 0) rotate(3 52 21)">
-                      <path fill="none" stroke="#529cff" stroke-width="4.3" d="M36 22 C24 22 25 14 10 17 M36 21 C25 22 25 31 13 28" />
+                      <path fill="none" stroke="#ff624a" stroke-width="4.3" d="M36 22 C24 22 25 14 10 17 M36 21 C25 22 25 31 13 28" />
                       <path fill="#fffbed" d="M33 18 C33 -3 71 -3 71 18Z" />
                       <path fill="#e0e1e0" d="M54 4 Q64 8 62 18 H71 Q68 6 54 4" />
                       <path fill="#fffdf4" d="M28 14 Q52 8 76 14 L71 29 Q54 24 33 29Z" />
@@ -139,18 +136,15 @@
             </div>
             <button
               class="round help"
-              data-open="Stress-o-meter"
-              aria-label="How the Stress-o-meter works"
-              title="How the Stress-o-meter works"
+              data-open="Server"
+              aria-label="Instance details and Stress-o-meter"
+              title="Instance details and Stress-o-meter"
               data-icon="info"
             ></button>
           </section>
           <section class="server">
-            <div>
-              <h2>This server</h2>
-              <p id="uptime" class="sub"></p>
-            </div>
-            <button data-open="Server">Details <span data-icon="external"></span></button>
+            <div class="instance-label"><h2 id="instance-name">Tubs</h2><span class="sub" id="instance-online">Checking uptime…</span></div>
+            <button type="button" data-open="Updates" disabled><span id="update-label">Checking…</span><span id="release"></span></button>
           </section>
           <section class="block tubs">
             <button class="between" data-open="Tubs">

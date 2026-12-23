@@ -4,8 +4,9 @@
 // .env, deployment.yaml), version control and installed packages, and anything
 // listed in the folder's .tubignore.
 
-import { readdir, readFile, lstat } from 'node:fs/promises';
+import { readdir, readFile, lstat, realpath } from 'node:fs/promises';
 import path from 'node:path';
+import { configDir } from './credentials.js';
 import { ZipWriter } from './zip.js';
 
 /** Left out at the top of the folder only. */
@@ -87,12 +88,19 @@ export async function accountWarning(dir) {
 export async function packTub(dir, opts = {}) {
   const warn = opts.warn ?? ((m) => process.stderr.write(m + '\n'));
   const ignores = await readTubignore(dir);
+  // A shell can change directory while loading a project's environment.
+  // Stop before upload if the walk reaches our own login or pending sign-in.
+  const config = await realpath(configDir()).catch(() => undefined);
+  const loginDir = config && path.relative(await realpath(dir), config).split(path.sep).join('/');
   const writer = new ZipWriter({ maxBytes: opts.maxBytes });
   /** @type {string[]} */
   const files = [];
 
   /** @param {string} relDir */
   async function walk(relDir) {
+    if (relDir === loginDir) {
+      throw new Error('This folder includes the Tubs CLI sign-in directory. Deploy only the app folder or exclude the sign-in directory in .tubignore.');
+    }
     const abs = path.join(dir, relDir);
     const entries = await readdir(abs, { withFileTypes: true });
     entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));

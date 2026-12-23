@@ -18,7 +18,7 @@ export const KEY = 'tubs_live_0123456789abcdefghijklmnopqrstuvwxyz';
  */
 
 /**
- * @param {{tokenReplies?: Array<[number, any]>, device?: any, keys?: string[]}} [opts]
+ * @param {{deploymentReplies?: Array<[number, any]>, tokenReplies?: Array<[number, any]>, device?: any, keys?: string[]}} [opts]
  */
 export async function fakeTubd(opts = {}) {
   /** @type {Seen[]} */
@@ -28,6 +28,7 @@ export async function fakeTubd(opts = {}) {
   let design;
   /** @type {Map<string, {value: string, about?: string}>} */
   const sharedKeys = new Map();
+  const deploymentReplies = [...(opts.deploymentReplies ?? [])];
   const tokenReplies = [...(opts.tokenReplies ?? [[200, null]])];
   const server = createServer(async (req, res) => {
     const chunks = [];
@@ -40,6 +41,10 @@ export async function fakeTubd(opts = {}) {
       res.end(type === 'application/json' ? JSON.stringify(body) : body);
     };
 
+    if (s.method === 'PUT' && s.path.startsWith('/v1/cluster/')) {
+      const response = deploymentReplies.shift();
+      if (response) return send(...response);
+    }
     if (s.path === '/v1/agent-login/device' && s.method === 'POST') {
       return send(200, opts.device ?? {
         device_code: 'dev-secret-code',
@@ -61,6 +66,7 @@ export async function fakeTubd(opts = {}) {
       const shot = b.shots ? { shot: jpeg } : {};
       const pages = (b.paths ?? ['/', '/settings']).map((p) => ({
         path: p, status: 200, title: 'Notes', ms: 820, errors: [], failed: [],
+        ...(p === '/health' ? { kind: 'json' } : {}),
         phone: { width: 390, ...shot }, desktop: { width: 1280, ...shot },
         issues: p === '/settings' ? ['scrolls sideways at 390 px, by 120 px (table.list)'] : [],
       }));
@@ -113,7 +119,19 @@ export async function fakeTubd(opts = {}) {
     // An instance from before guide topics.
     if (s.path.startsWith('/v1/guide/')) return send(404, { error: 'not found' });
     const deploy = /^\/v1\/tubs\/([^/]+)$/.exec(s.path);
+    const redeploy = /^\/v1\/tubs\/([^/]+)\/redeploy$/.exec(s.path);
+    if (redeploy && s.method === 'POST') {
+      const options = JSON.parse(s.body.toString());
+      const name = redeploy[1];
+      if (!options.wait && !options.onFailure) return send(200, { name });
+      if (name === 'broken') return send(200, { name, health: { state: 'failed', reason: 'web keeps restarting' }, ...(options.onFailure === 'revert' ? { reverted: { from: 'broken-sha' } } : {}) });
+      return send(200, { name, health: { state: 'healthy' } });
+    }
+    if (deploy && s.method === 'PUT' && s.query.get('onFailure') === 'revert') {
+      return send(200, { name: deploy[1], health: { state: 'failed' }, reverted: { from: 'broken-sha' } });
+    }
     if (s.path === '/v1/tubs/unchecked' && s.method === 'PUT') return send(422, { error: 'the tub did not pass checks', issues: [{ level: 'error', message: 'tub.yaml names no account page' }, { level: 'error', service: 'db', message: 'mounts the Docker socket' }] });
+    if (s.path === '/v1/tubs/ephemeral' && s.method === 'PUT') return send(200, { name: 'ephemeral', warnings: [{ level: 'warning', message: 'No persistent volume' }] });
     if (deploy && s.method === 'PUT') return send(200, { deployed: decodeURIComponent(deploy[1]), bytes: s.body.length });
     if (/^\/v1\/tubs\/[^/]+\/export$/.test(s.path) && s.method === 'POST') return send(200, Buffer.from('PK-fake-zip-bytes'), 'application/zip');
     // deploy --wait: spaces while it waits (as tubd sends them), then the answer.
