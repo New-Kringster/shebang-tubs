@@ -28,7 +28,7 @@ import { agentHostPanel } from './agent-host.js';
  * @typedef {{ connected: boolean, url: string, email?: string, avatar?: string, tier?: string, access?: 'public' | 'beta', services: { id: 'mqtt' | 'turn' | 'email', env: string[], guide: string }[], appEnv: string[] }} ShebangServicesStatus
  * @typedef {{ domain: string, kind: 'direct' | 'npm' | 'caddy' | 'traefik', reach: 'network' | 'host', host?: string, container?: string, email?: string, url?: string, user?: string, password?: true, ssl?: boolean, server?: string, entryPoint?: string, certResolver?: string, manual?: boolean, appliedAt?: string, error?: string, connector?: string }} Proxy
  * @typedef {{ enabled: boolean, connect: boolean, proxies?: Proxy[], via?: 'login' | 'sign-in' | 'token', login?: { state: 'waiting' | 'setting-up' | 'failed', url?: string, error?: string }, zones?: string[], domain?: string, tunnelName?: string, status?: string, connections?: number, edges?: { colo: string, since?: string }[], connector?: string, error?: string, tunnels?: TunnelOne[], dashboard?: string, dashboardAddress?: DashAddr, relay?: Relay }} Tunnel
- * @typedef {{ domain: string, name: string, connected: boolean, agreed: boolean, account: boolean, beta?: boolean, pathBased?: boolean, mobile?: boolean }} Relay
+ * @typedef {{ domain: string, name: string, connected: boolean, agreed: boolean, account: boolean, beta?: boolean, mobile?: boolean }} Relay
  * @typedef {{ name: string, host?: string, also?: string, public: boolean, state: 'reserved' | 'taken' | 'waiting' | 'unavailable', error?: string }} DashAddr
  * @typedef {{ groups: string[], secrets: boolean }} Grant
  * @typedef {{ id: string, name: string, prefix: string, createdAt: string, lastUsedAt?: string, grant?: Grant, asked?: Grant & { why?: string, at: string } }} AgentKey
@@ -6811,20 +6811,6 @@ function servicesPanel(name) {
       if (!domains.length) domains.push(tunnel.domain ?? '');
       const domainPick = h('select', { class: 'domain-pick', 'aria-label': 'Domain' }, domains.map((d) => h('option', { value: d }, d)));
       const cancel = iconBtn('x', 'Cancel', { class: 'btn-quiet btn-small' });
-      const prefix = h('span', {}, 'https://');
-      const suffix = h('span');
-      const guidance = h('p', { class: 'hint' }, 'Configure the app to serve files and links under this path. Only share this address with apps you trust.');
-      const shared = () => tunnel.relay?.pathBased && domainPick.value === tunnel.relay.domain;
-      const preview = () => {
-        if (domains.length > 1) {
-          if (shared()) prefix.before(domainPick);
-          else suffix.after(domainPick);
-        }
-        prefix.textContent = shared() ? `https://${tunnel.relay?.name}.${tunnel.relay?.domain}/` : 'https://';
-        suffix.textContent = shared() ? '/' : domains.length > 1 ? '.' : '.' + tunnel.domain;
-        guidance.hidden = !shared();
-      };
-      domainPick.addEventListener('change', preview);
       const form = h(
         'form',
         {
@@ -6837,8 +6823,7 @@ function servicesPanel(name) {
             try {
               const on = domains.length > 1 ? domainPick.value : tunnel.domain;
               await api('POST', addrPath, { label: label.value, service: p.service, ...(domains.length > 1 ? { domain: on } : {}) });
-              const host = shared() ? `${tunnel.relay?.name}.${on}/${label.value}/` :
-                tunnel.relay?.connected && on === tunnel.relay.domain ? `${label.value}-${tunnel.relay.name}.${on}` : `${label.value}.${on}`;
+              const host = tunnel.relay?.connected && on === tunnel.relay.domain ? `${label.value}-${tunnel.relay.name}.${on}` : `${label.value}.${on}`;
               toast(`${p.service} is online at ${host}`);
             } catch (err) {
               error.replaceChildren(errorBox(err));
@@ -6847,11 +6832,13 @@ function servicesPanel(name) {
             await refresh().catch(() => undefined);
           },
         },
-        prefix, label, suffix,
+        h('span', {}, 'https://'),
+        label,
+        domains.length > 1 ? h('span', {}, '.') : h('span', {}, `.${tunnel.domain}`),
         domains.length > 1 ? domainPick : null,
-        submit, cancel, guidance,
+        submit,
+        cancel,
       );
-      preview();
       cancel.addEventListener('click', () => (form.hidden = true));
       forms.push(form);
       items.push({
@@ -11321,10 +11308,7 @@ const exampleDomain = (x, r) => (x.via === 'relay' && r ? { sep: '-', dom: `${r.
  * @param {Tunnel} t @param {() => Promise<void>} redraw
  */
 function reachedRows(t, redraw) {
-  const tunnels = (t.tunnels ?? []).filter(x => !(t.relay?.pathBased && x.via === 'relay'));
-  if (t.relay?.pathBased && t.relay.connected && !tunnels.length) return h('div', { class: 'eg-group' },
-    h('strong', {}, `Example address · ${t.relay.name}.tubs.dev/notes/`),
-    h('p', { class: 'muted small' }, 'Each published service gets its own path. The dashboard stays off this address.'));
+  const tunnels = t.tunnels ?? [];
   return h(
     'div',
     { class: 'eg-group' },
@@ -11695,17 +11679,16 @@ function relaySection(t, redraw, isMain) {
   if (!r) return null;
   const one = (t.tunnels ?? []).find((x) => x.via === 'relay');
   if (!one && !relayBeta(r)) return null;
-  const publicNote = `One free address per account. Publish apps at paths like ${r.name}.tubs.dev/notes/. They share browser storage and 10 Mbps. Only publish apps you trust together.`;
   const error = h('div');
   const welcome = location.hash.startsWith('#/welcome');
   const what = noteBody(
     'tubs.dev by Shebang',
-    r.pathBased ? publicNote : `Free addresses on tubs.dev: each tub at <tub>-${r.name}.tubs.dev. Without a domain of your own, the dashboard is at ${r.name}.tubs.dev; beside one, it can be there too if you turn that on. Visitors reach this machine through Cloudflare and Shebang\'s relay server, which passes the traffic on without keeping it; free accounts get up to 10 Mbit/s per address.`,
+    `Free addresses on tubs.dev: each tub at <tub>-${r.name}.tubs.dev. Without a domain of your own, the dashboard is at ${r.name}.tubs.dev; beside one, it can be there too if you turn that on. Visitors reach this machine through Cloudflare and Shebang\'s relay server, which passes the traffic on without keeping it; free accounts get up to 10 Mbit/s per address.`,
   );
   const head = providerHead('tubsdev', 'tubs.dev', hint(h('span', { class: 'tag' }, 'Shebang service'), what));
   /** @type {(Node | null)[]} */
   let body;
-  if (welcome && !r.pathBased) {
+  if (welcome) {
     // Onboarding, beside a domain of their own: a switch that adds or removes tubs.dev at once.
     const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !!one, 'aria-label': 'Use tubs.dev too' }));
     // Where tubs.dev's row goes: the row itself, or its skeleton while it connects or disconnects.
@@ -11748,7 +11731,7 @@ function relaySection(t, redraw, isMain) {
   } else if (one) {
     body = [tunnelRow(one, isMain(one), redraw, t)];
   } else {
-    const label = r.pathBased ? `Use ${r.name}.tubs.dev` : `Use ${r.name}.tubs.dev too`;
+    const label = `Use ${r.name}.tubs.dev too`;
     const go = btn('plus', label, {
       class: 'btn btn-small',
       onclick: async () => {
@@ -11772,7 +11755,7 @@ function relaySection(t, redraw, isMain) {
       },
     });
     const slot = h('div', { class: 'relay-slot' });
-    body = [h('p', { class: 'muted small relay-note' }, r.pathBased ? publicNote : `Free addresses such as notes-${r.name}.tubs.dev, beside your own domain.`), h('div', { class: 'row' }, go), slot];
+    body = [h('p', { class: 'muted small relay-note' }, `Free addresses such as notes-${r.name}.tubs.dev, beside your own domain.`), h('div', { class: 'row' }, go), slot];
   }
   return h('section', { class: 'prov relay' }, head, ...body, error);
 }
@@ -11943,7 +11926,7 @@ function dashboardMove(whole, domain, to) {
   const d = whole?.dashboardAddress;
   const all = whole?.tunnels ?? [];
   if (!d?.host || all[0]?.domain !== domain) return undefined;
-  const next = to ?? all.find((x) => x.domain !== domain && !(whole?.relay?.pathBased && x.via === 'relay'))?.domain;
+  const next = to ?? all.find((x) => x.domain !== domain )?.domain;
   return { from: d.host, to: next ? `${d.name}.${next}` : undefined };
 }
 
@@ -12068,7 +12051,7 @@ function tunnelRow(t, main, redraw, whole) {
       h(
         'div',
         { class: 'tunnel-main' },
-        h('div', { class: 'tunnel-domain' }, t.via === 'relay' && (main || whole?.relay?.pathBased) ? `${t.tunnelName.replace(/^tubsdev-/, '')}.${t.domain}` : t.domain, main ? hint(h('span', { class: 'tag' }, 'Main'), noteBody('The main domain', 'A tub put online without a domain chosen gets its address here, and so does the dashboard. To change it, open another domain\'s Details and choose Make main.')) : null),
+        h('div', { class: 'tunnel-domain' }, t.via === 'relay' && main ? `${t.tunnelName.replace(/^tubsdev-/, '')}.${t.domain}` : t.domain, main ? hint(h('span', { class: 'tag' }, 'Main'), noteBody('The main domain', 'A tub put online without a domain chosen gets its address here, and so does the dashboard. To change it, open another domain\'s Details and choose Make main.')) : null),
         h(
           'div',
           { class: 'tunnel-state', dataset: { tone } },

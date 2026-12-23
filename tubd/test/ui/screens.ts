@@ -198,10 +198,11 @@ export const SCREENS: Screen[] = [
     if (await p.locator('.wizard .beta-code').count()) throw new Error('onboarding asks for the access code');
   } },
   { name: 'onboarding-web', mode: 'fresh', hash: '#/welcome/3', ready: '.wizard .web-choices' },
-  // Claiming a public hostname is opt-in.
+  // Outside the beta, no domain means the LAN only: no tubs.dev.
   { name: 'onboarding-web-public', mode: 'web-public', hash: '#/welcome/3', ready: '.web-choice', then: async (p) => {
     await p.locator('.web-choice').nth(1).click();
-    await p.waitForSelector('.web-step .prov.relay button.btn');
+    await p.waitForSelector('.web-step .lan-only');
+    if (await p.locator('.web-step .prov.relay').count()) throw new Error('tubs.dev shows outside the beta');
   } },
   { name: 'onboarding-web-own', mode: 'web-extra', hash: '#/welcome/3', ready: '.web-choice', then: async (p) => {
     await p.locator('.web-choice').first().click();
@@ -430,7 +431,7 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('[data-section=services] .svc-footer .identity-card');
     await p.locator('.svc-included > summary').click();
     await p.waitForSelector('.svc-inc');
-    if (await p.locator('.svc-inc').count() !== 2) throw new Error('Settings lists beta services outside the beta');
+    if (await p.locator('.svc-inc').count() !== 1) throw new Error('Settings lists beta services outside the beta');
     if (await p.locator('h3.group-head', { hasText: 'MQTT and TURN' }).count()) throw new Error('MQTT and TURN show outside the beta');
   } },
   { name: 'settings-services-guide', hash: '#/settings/services', ready: '.svc-usage', then: async p => {
@@ -449,16 +450,10 @@ export const SCREENS: Screen[] = [
     if (!kinds.includes('shebang')) throw new Error('Public accounts need Shebang MESH');
 
   } },
-  { name: 'settings-free-paths', mode: 'free-paths', hash: '#/settings/public', ready: '.prov.relay .tunnel-row' },
-  { name: 'tub-free-paths', mode: 'free-paths', hash: '#/tub/notes/services', ready: '.svc', then: async p => {
-    await p.locator('.svc-menu button').first().click();
-    await p.locator('button.menu-item', { hasText: 'Put online' }).first().click();
-    await p.waitForSelector('.chip-form:not([hidden])');
-  } },
-  // Web addresses outside the beta: free paths without Mobile connect.
+  // Web addresses outside the beta: no tubs.dev and no Mobile connect.
   { name: 'settings-web-public', mode: 'public', hash: '#/settings/public', ready: '.tunnel-row:not(.loading-row)', then: async (p) => {
     await p.waitForTimeout(300);
-    await p.waitForSelector('.prov.relay');
+    if (await p.locator('.prov.relay').count()) throw new Error('tubs.dev shows outside the beta');
     if (await p.locator('.mobile-switch').count()) throw new Error('Mobile connect shows outside the beta');
   } },
   // Analytics outside the beta: on this machine or off, no "By shebang".
