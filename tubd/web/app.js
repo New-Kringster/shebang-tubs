@@ -748,6 +748,8 @@ function sectioned(secs, hrefOf, label, words = SECTION_WORDS, simple = (/** @ty
     const summary = /** @type {HTMLElement | null} */ (sec.el.querySelector(':scope > summary'));
     summary?.addEventListener('click', (e) => e.preventDefault());
     summary?.setAttribute('tabindex', '-1');
+    // The tab already names the panel. Keep the focus target for keyboard navigation.
+    if (sec.id !== 'glance') summary?.classList.add('sr-only');
     const line = words[sec.id];
     // Beside the body, not in it: a panel that redraws its body keeps the line.
     if (line) summary?.after(h('p', { class: 'sec-desc' }, line));
@@ -3537,7 +3539,7 @@ function diskPanel(name) {
       ...(i.kind === 'sparse' ? /** @type {[string, string][]} */ ([['Takes on the machine', i.allocatedBytes === undefined ? '—' : bytes(i.allocatedBytes)], ['Can grow to', i.maxBytes ? bytes(i.maxBytes) : '—']]) : []),
     ]);
     /** @type {HTMLElement[]} */
-    const parts = [h('dl', { class: 'kv disk-kv' }, rows.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]))];
+    const parts = [h('dl', { class: 'disk-kv' }, rows.map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', {}, v))))];
     if (i.kind === 'sparse' && i.maxBytes && i.usedBytes !== null) {
       const frac = Math.min(1, i.usedBytes / (i.sizeBytes ?? i.maxBytes));
       parts.push(h('div', { class: 'meter disk-meter', dataset: { tone: frac >= 0.9 ? 'bad' : frac >= 0.75 ? 'warn' : 'ok' } }, h('span', { class: 'meter-fill', style: `transform: scaleX(${frac})` })));
@@ -3852,7 +3854,7 @@ function limitsPanel(name, onReading) {
   let timer;
   const form = h('form', { class: 'limits-form' });
   const usage = h('div', { class: 'limits-usage' }, skelRows(3));
-  // What it uses now first, then what may change it.
+  // Live readings belong beside the editable caps, but remain visible in Fair and Off.
   f.body.append(usage, form);
   unsavedWork.add(() => (editing && form.isConnected ? `${poss(name)} limits` : undefined));
 
@@ -3860,6 +3862,7 @@ function limitsPanel(name, onReading) {
     if (!info) return;
     onReading(info);
     const u = info.usage;
+    for (const old of form.querySelectorAll('.limit-meter')) old.remove();
     if (!u) return swap(usage, h('p', { class: 'muted small' }, 'It is not running, so it uses nothing now.'));
     const l = info;
     /** @param {string} label @param {number} used @param {number | undefined} cap @param {string} text @param {number} [soft] */
@@ -3881,15 +3884,19 @@ function limitsPanel(name, onReading) {
       [u.oomKills, 'killed for memory'],
       [u.cpuThrottled, 'held back by the CPU cap'],
     ]).filter(([n]) => n !== undefined && n > 0);
-    swap(
-      usage,
-      h(
-        'div',
-        { class: 'usage-grid' },
-        meter('CPU', u.cpuPercent, cpuCap, cpuCap ? `${cores(u.cpuPercent)} of ${l.cpus} cores` : `${cores(u.cpuPercent)} cores`),
-        meter('Memory', u.memoryBytes, memCap, memCap ? `${mem(u.memoryBytes)} of ${mem(memCap)}` : mem(u.memoryBytes), l.mode === 'capped' && l.memory && l.memoryHigh ? l.memoryHigh : undefined),
-        u.pids !== undefined ? meter('Processes', u.pids, l.mode === 'capped' ? l.pids : undefined, l.mode === 'capped' && l.pids ? `${u.pids} of ${l.pids}` : String(u.pids)) : null,
-      ),
+    /** @type {[string, HTMLElement | null][]} */
+    const readings = [
+      ['cpus', meter('CPU', u.cpuPercent, cpuCap, cpuCap ? `${cores(u.cpuPercent)} of ${l.cpus} cores` : `${cores(u.cpuPercent)} cores`)],
+      ['memory', meter('Memory', u.memoryBytes, memCap, memCap ? `${mem(u.memoryBytes)} of ${mem(memCap)}` : mem(u.memoryBytes), l.mode === 'capped' && l.memory && l.memoryHigh ? l.memoryHigh : undefined)],
+      ['pids', u.pids !== undefined ? meter('Processes', u.pids, l.mode === 'capped' ? l.pids : undefined, l.mode === 'capped' && l.pids ? `${u.pids} of ${l.pids}` : String(u.pids)) : null],
+    ];
+    const separate = h('div', { class: 'usage-grid' });
+    for (const [key, reading] of readings) {
+      if (!reading) continue;
+      const field = form.querySelector('.limit-caps:not([hidden]) input[name="' + key + '"]')?.closest('.slider-field');
+      (field || separate).append(reading);
+    }
+    swap(usage, separate.childElementCount ? separate : null,
       events.length ? h('p', { class: 'small limit-events', dataset: { tone: (u.oomKills ?? 0) > 0 ? 'bad' : 'warn' } }, icon('alert', 14), events.map(([n, w]) => `${n}× ${w}`).join(' · ')) : info.inSlice ? h('p', { class: 'muted small' }, 'Its limits have not held it back.') : null,
     );
   };
@@ -3927,7 +3934,7 @@ function limitsPanel(name, onReading) {
             ? 'Caps nothing. An idle machine is all the tub\'s; when tubs compete, each gets its share of CPU and disk, however many containers it runs.'
             : 'Drag or type an exact value. Use M or G for memory. Clear a field to remove a limit.';
     };
-    mode.addEventListener('change', () => (touch(), sync()));
+    mode.addEventListener('change', () => (touch(), sync(), drawUsage()));
     caps.addEventListener('input', () => {
       touch();
       error.replaceChildren();
@@ -3987,7 +3994,7 @@ function limitsPanel(name, onReading) {
     };
     form.replaceChildren(
       ...(!supported ? [h('p', { class: 'notice' }, icon('info', 16), h('span', {}, `Limits are not available here: ${i.reason ?? 'this host can\'t set them'}. The tub runs without them.`))] : []),
-      h('div', { class: 'field' }, h('span', {}, 'Limits'), mode, words),
+      h('div', { class: 'limit-mode' }, mode, words),
       fairBox,
       caps,
       error,
@@ -4283,11 +4290,16 @@ function usageMeter(it) {
 }
 
 /** @param {ServicesUsage} usage */
-function accountMeters(usage) {
+function usageItems(usage) {
   const order=['mesh','relay-addresses','relay-ports','apps','mqtt-logins','turn-bytes','email-sends','email'];
   const rows=order.map(id=>usage.items.find(x=>x.id===id)??{id,label:id});
   rows.push(...usage.items.filter(x=>typeof x.used==='number'&&!order.includes(x.id)));
-  return h('div',{class:'account-meters'},rows.map(usageMeter));
+  return rows;
+}
+
+/** @param {ServicesUsage} usage */
+function accountMeters(usage) {
+  return h('div',{class:'account-meters'},usageItems(usage).map(usageMeter));
 }
 
 // ---- Grids the owner arranges: Overview, At a glance, a tub's pages ---------
@@ -4372,6 +4384,7 @@ function arrangeable(o) {
   const fit = (c, it) => {
     c.style.gridColumn = `span ${spanOf(it.w, gridCols())}`;
     c.style.gridRow = `span ${it.h}`;
+    if (o.scope.startsWith('tub/')) c.style.setProperty('--rows', String(it.h));
     // Big things wiggle less, as on a phone's home screen.
     c.style.setProperty('--wig', `${Math.max(0.2, 0.95 / Math.sqrt((twelfths(it) * it.h) / 6)).toFixed(2)}deg`);
     const readout = c.querySelector('.wcell-readout');
@@ -4402,6 +4415,8 @@ function arrangeable(o) {
   };
   const draw = () => {
     const list = items.filter((it) => known.has(it.id));
+    // Only the starting arrangement can stretch to the tallest widget in a row.
+    grid.classList.toggle('even', o.scope.startsWith('tub/') && !editing && JSON.stringify(items) === JSON.stringify(defaults()));
     grid.replaceChildren(...(list.length ? list.map(cellOf) : [h('div', { class: 'wgrid-empty' }, h('p', { class: 'muted' }, o.empty))]));
   };
   /** Moves the cells to where `change` puts them, each sliding from where it was. @param {() => void} change @param {HTMLElement} [still] one the pointer holds */
@@ -5507,9 +5522,12 @@ function usageView(name, onData) {
   const card = (title, cls, opts) => {
     const g = sysGraph(title, cls, opts);
     const now = h('b', { class: 'mx-now' }, '–');
-    const el = h('section', { class: 'mx-card' }, h('div', { class: 'mx-head' }, h('h3', {}, title), now), g.el);
+    const current = h('div', { class: 'mx-current muted small' }, 'Checking current use…');
+    const el = h('section', { class: 'mx-card' },
+      h('div', { class: 'mx-head' }, h('h3', {}, title), name ? now : h('span', { class: 'mx-sample muted small' }, 'Last sample ', now)),
+      name ? null : current, g.el);
     return {
-      el,
+      el, current,
       /** @param {number[]} at @param {(number | null)[]} vals @param {number} step @param {(v: number) => string} f */
       set(at, vals, step, f) {
         // A reading that is missing at some point (a tub with no limit then) leaves a gap.
@@ -5545,7 +5563,10 @@ function usageView(name, onData) {
   const load = async () => {
     /** @type {Usage} */
     const u = await api('GET', `${path}?range=${range}`);
-    if (!grid.isConnected) swap(body, grid, note);
+    if (!grid.isConnected || body.classList.contains('missing')) {
+      body.classList.remove('missing');
+      swap(body, grid, note);
+    }
     const c = charts;
     c.cpu?.set(u.at, u.cpuPercent, u.step, name ? (v) => `${cores(v)} ${v > 100 ? 'cores' : 'core'}` : pct);
     if (name) {
@@ -5570,7 +5591,11 @@ function usageView(name, onData) {
     clearTimeout(timer);
     if (on && live && el.isConnected) timer = window.setTimeout(() => load().then(follow, follow), 15_000);
   };
-  const reload = () => load().then(follow, (err) => swap(body, errorBox(err)));
+  const reload = () => load().then(follow, (err) => {
+    // Current machine readings come from stats and can outlive a failed history request.
+    body.classList.toggle('missing', !name);
+    swap(body, name ? null : grid, errorBox(err));
+  });
   ranges.addEventListener('change', (ev) => {
     range = /** @type {HTMLInputElement} */ (ev.target).value;
     sessionStorage.setItem('tubs.usage.range', range);
@@ -5590,7 +5615,7 @@ function usageView(name, onData) {
   liveRow.hidden = liveBox.disabled;
   live = !liveBox.disabled;
   return {
-    el,
+    el, charts,
     start() {
       on = true;
       void reload();
@@ -5618,48 +5643,48 @@ function metricsPanel(name) {
 
 /** The machine's usage over time: its own page. */
 /**
- * Monitoring, Coolify's fleet metrics: the machine now in a row of figures,
- * its week in charts, and the tubs using the most of it.
+ * Monitoring pairs current machine readings with each resource's history.
  */
 async function showMetrics() {
   const view = usageView(null);
-  const kpis = h('div', { class: 'kpis' }, ...Array.from({ length: 5 }, () => h('div', { class: 'kpi' }, skel('skel-line w-40 thin'), skel('skel-line w-60 tall'))));
+  const runningNow = h('span', { class: 'tub-count muted small' }, 'Checking tubs…');
   const busiest = h('div', { class: 'busiest' }, skelRows(3));
   render(
-    h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Monitoring'), h('p', { class: 'muted' }, 'This machine now and over the last week, and the tubs using the most of it. Each tub has its own under Metrics on its page.'))),
-    kpis,
+    h('div', { class: 'page-head monitoring-head' }, h('h1', {}, 'Monitoring'), runningNow),
     h('section', { class: 'panel' }, view.el),
     h('section', { class: 'panel mon-busiest' }, h('div', { class: 'ov-head' }, h('h2', {}, icon('gauge', 18), 'Busiest tubs'), h('a', { class: 'ov-more small', href: '#/tubs' }, 'All tubs')), busiest),
   );
   pageTitle('Monitoring');
   view.start();
-  /** @param {string} label @param {string} value @param {string} sub @param {number | null} [frac] how full, for its bar @param {string} [tone] */
-  const kpi = (label, value, sub, frac = null, tone = 'off') =>
-    h('div', { class: 'kpi', dataset: { tone } }, h('span', { class: 'kpi-label' }, label), h('b', { class: 'kpi-value' }, value), h('span', { class: 'kpi-sub' }, sub), frac === null ? null : h('span', { class: 'kpi-bar', 'aria-hidden': 'true' }, h('i', { style: `width: ${Math.max(0, Math.min(100, frac * 100)).toFixed(1)}%` })));
+  /** @param {string} key @param {string} value @param {string} sub @param {string} [tone] */
+  const reading = (key, value, sub, tone = 'off') => {
+    const current = view.charts[key]?.current;
+    if (!current) return;
+    current.dataset.tone = tone;
+    renew(current, 'Now ', h('b', {}, value), ' ', sub);
+  };
   /** @param {number | null} f */
   const toneOf = (f) => (f === null ? 'off' : f >= 0.9 ? 'bad' : f >= 0.75 ? 'warn' : 'ok');
   let drawn = '';
   const refresh = async () => {
-    /** @type {[MachineStatsAnswer, Tub[]]} */
-    const [st, list] = await Promise.all([api('GET', '/v1/stats'), api('GET', '/v1/tubs').catch(() => [])]);
+    /** @type {[MachineStatsAnswer, Tub[] | null]} */
+    const [st, list] = await Promise.all([api('GET', '/v1/stats'), api('GET', '/v1/tubs').catch(() => null)]);
     const m = st.machine;
     const cpu = m.cpuPercent === null ? null : m.cpuPercent / 100;
     const memUsed = m.memory ? m.memory.totalBytes - m.memory.availableBytes : null;
     const diskUsed = m.disk ? m.disk.totalBytes - m.disk.freeBytes : null;
-    const running = list.filter((t) => t.services.some((x) => x.state === 'running')).length;
-    const trouble = list.filter((t) => ['bad', 'warn'].includes(tubStatus(t).tone)).length;
-    const key = JSON.stringify([m, st.tubs, running, trouble]);
+    const running = list?.filter((t) => t.services.some((x) => x.state === 'running')).length;
+    const trouble = list?.filter((t) => ['bad', 'warn'].includes(tubStatus(t).tone)).length;
+    const key = JSON.stringify([m, st.tubs, running, list?.length, trouble]);
     if (key === drawn) return;
     drawn = key;
-    renew(
-      kpis,
-      kpi('CPU', cpu === null ? '–' : `${Math.round(cpu * 100)}%`, `of ${m.cpus} cores`, cpu, toneOf(cpu)),
-      kpi('Memory', memUsed === null ? '–' : mem(memUsed), m.memory ? `of ${mem(m.memory.totalBytes)}` : 'Not measured', m.memory && memUsed !== null ? memUsed / m.memory.totalBytes : null, m.memory && memUsed !== null ? toneOf(memUsed / m.memory.totalBytes) : 'off'),
-      kpi('Disk', diskUsed === null ? '–' : diskSize(diskUsed), m.disk ? `of ${diskSize(m.disk.totalBytes)}` : 'Not measured', m.disk && diskUsed !== null ? diskUsed / m.disk.totalBytes : null, m.disk && diskUsed !== null ? toneOf(diskUsed / m.disk.totalBytes) : 'off'),
-      kpi('Load', m.load.length ? String(m.load[0]) : '–', m.load.length ? `${(m.load[0] / m.cpus).toFixed(2)} a core · ${m.load[2]} over 15 min` : 'Not measured', null, m.load.length && m.load[0] / m.cpus >= 1 ? 'warn' : 'off'),
-      kpi('Tubs', `${running} of ${list.length}`, trouble ? `running · ${trouble} need${trouble === 1 ? 's' : ''} a look` : 'running', null, trouble ? 'warn' : 'off'),
-    );
-    const byName = new Map(list.map((t) => [t.name, t]));
+    reading('cpu', cpu === null ? '–' : `${Math.round(cpu * 100)}%`, `of ${m.cpus} cores`, toneOf(cpu));
+    reading('memory', memUsed === null ? '–' : mem(memUsed), m.memory ? `of ${mem(m.memory.totalBytes)}` : 'Not measured', m.memory && memUsed !== null ? toneOf(memUsed / m.memory.totalBytes) : 'off');
+    reading('disk', diskUsed === null ? '–' : diskSize(diskUsed), m.disk ? `of ${diskSize(m.disk.totalBytes)}` : 'Not measured', m.disk && diskUsed !== null ? toneOf(diskUsed / m.disk.totalBytes) : 'off');
+    reading('load', m.load.length ? String(m.load[0]) : '–', m.load.length ? `· ${(m.load[0] / m.cpus).toFixed(2)} per core · ${m.load[2]} over 15 min` : 'Not measured', m.load.length && m.load[0] / m.cpus >= 1 ? 'warn' : 'off');
+    runningNow.dataset.tone = trouble ? 'warn' : 'off';
+    setText(runningNow, list ? `${running} of ${list.length} tubs running` + (trouble ? ` · ${trouble} need${trouble === 1 ? 's' : ''} a look` : '') : 'Tub count unavailable');
+    const byName = new Map((list ?? []).map((t) => [t.name, t]));
     const top = st.tubs.filter((t) => t.containers > 0).sort((a, b) => b.cpuPercent - a.cpuPercent || b.memoryBytes - a.memoryBytes).slice(0, 8);
     renew(
       busiest,
@@ -5688,8 +5713,14 @@ async function showMetrics() {
         : h('p', { class: 'muted small' }, 'Nothing is running.'),
     );
   };
-  await refresh().catch((err) => renew(busiest, errorBox(err)));
-  poll(refresh);
+  const update = () => refresh().catch((err) => {
+    drawn = '';
+    for (const chart of Object.values(view.charts)) setText(chart.current, 'Current use unavailable');
+    setText(runningNow, 'Tub count unavailable');
+    renew(busiest, errorBox(err));
+  });
+  await update();
+  poll(update);
 }
 
 /** @param {boolean} advanced */
@@ -6227,7 +6258,7 @@ async function showTub(name, section) {
     ],
     (id) => `#/tub/${encodeURIComponent(name)}/${id}`,
     `${name}'s menu`,
-    { ...SECTION_WORDS, mesh: '', ...Object.fromEntries(own.pages.map((pg) => [`x-${pg.id}`, `A page ${name} made: its own widgets. Customize arranges them.`])) },
+    { console: SECTION_WORDS.console, env: SECTION_WORDS.env, tasks: SECTION_WORDS.tasks, history: SECTION_WORDS.history },
     (id) => TUB_SIMPLE.has(id) || id.startsWith('x-'),
   );
   render(h('header', { class: 'tub-banner' }, back, head, glance.warnings.el), page.el);
@@ -6409,7 +6440,7 @@ function tubPage(name, pg, widgets) {
     defaults: pg.widgets.flatMap((id) => entries.filter((e) => e.id === `${name}/${id}`)).map((e) => ({ id: e.id, ...e.size })),
     empty: 'Nothing on this page. Customize, then Add, to put widgets here.',
   });
-  f.body.append(h('div', { class: 'tubpage-head' }, grid.tools), grid.el);
+  f.body.append(h('div', { class: 'glance-own-head' }, h('h3', {}, icon('layout', 16), `From ${name}`), grid.tools), grid.el);
   f.status(`${pg.widgets.length} widget${pg.widgets.length === 1 ? '' : 's'}`, 'off');
   void grid.load();
   return { id: `x-${pg.id}`, el: /** @type {HTMLDetailsElement} */ (f.el) };
@@ -7061,10 +7092,12 @@ function analyticsPanel(name, onReport) {
       h('summary', {}, icon('info', 15), 'How visits are counted'),
       h('p', { class: 'muted small' }, 'Visitors are counted once a day per browser. No personal addresses are stored. Country data is available for Cloudflare tunnels.'),
     );
+    const unavailable = r.unavailable ? h('p', { class: 'muted small relay-note' }, icon('alert', 14), 'Pageviews are unavailable. Showing visits based on requests.') : null;
     if (!t.requests) {
       return swap(
         body,
         head,
+        unavailable,
         figures,
         h('div', { class: 'an-empty an-empty-tag' }, disc('off', 'chart', 'big'), h('div', {}, h('strong', {}, `No visits counted in the last ${words}`), r.hostnames.length ? h('p', { class: 'muted' }, 'Requests to ', ...r.hostnames.flatMap((x, i) => [i ? ', ' : '', out(`https://${x}`, {}, x)]), ' are counted here.') : h('p', { class: 'muted' }, `${name} has no web address yet, and only requests to one are counted.`))),
         how,
@@ -7074,7 +7107,7 @@ function analyticsPanel(name, onReport) {
     swap(
       body,
       head,
-      r.unavailable ? h('p', { class: 'muted small relay-note' }, icon('alert', 14), 'Pageviews are unavailable. Showing visits based on requests.') : null,
+      unavailable,
       figures,
       anColumns(r.range, tr.series.map((p) => ({ t: p.t, back: p.views, front: p.visitors })), { back: 'Pages served', front: 'Visitors' }),
       h(
@@ -7097,8 +7130,11 @@ function analyticsPanel(name, onReport) {
     loadedAt = Date.now();
     body.setAttribute('aria-busy', 'true');
     try {
+      // If pageviews are unavailable, the request-only response can omit the range.
+      const requested = range;
       /** @type {AnalyticsReport} */
-      const r = await api('GET', `${base}?range=${range}&tz=${tz}`);
+      const r = await api('GET', `${base}?range=${requested}&tz=${tz}`);
+      if (r) r.range ??= requested;
       onReport(r ?? null);
       if (r) draw(r);
     } catch (err) {
@@ -7255,6 +7291,7 @@ function servicesPanel(name) {
       const headKey = JSON.stringify([st, kind, publics[0]?.service === svc && publics.length > 1, pub?.hostPort]);
       if (headKey !== row.headKey) {
         row.headKey = headKey;
+        row.el.classList.toggle('internal', kind === 'box');
         row.mark.dataset.tone = st.tone;
         hintText.set(row.mark, what);
         row.mark.replaceChildren(icon(kind));
@@ -7678,11 +7715,11 @@ function filesPanel(name) {
     const area = h('textarea', { class: 'file-edit', spellcheck: 'false', autocomplete: 'off', autocapitalize: 'off', 'aria-label': `Contents of ${file.path}` });
     area.value = file.text;
     const save = btn('check', 'Save', { class: 'btn btn-primary btn-small', disabled: true, hidden:true });
-    const revert = btn('refresh', 'Revert', { class: 'btn btn-quiet btn-small', disabled: true });
+    const revert = btn('refresh', 'Revert', { class: 'btn btn-quiet btn-small', disabled: true, hidden: true });
     const mark = (/** @type {boolean} */ d) => {
       dirty = d;
       save.hidden = save.disabled = !d;
-      revert.disabled = !d;
+      revert.hidden = revert.disabled = !d;
       // The sidebar says so too, so switching sections doesn't hide it.
       f.status(d ? 'Not saved' : '', d ? 'warn' : 'off');
     };
@@ -8018,10 +8055,12 @@ function buildSettingsDialog(name, src, after) {
     const auto = h('input', { type: 'checkbox', checked: src.autoDeploy !== false });
     const revert = h('input', { type: 'checkbox', checked: src.onFailure === 'revert' });
     const pack = h('select', { name: 'pack' }, ...Object.entries(PACK_WORDS).map(([v, [w]]) => h('option', { value: v, selected: (b.pack ?? 'auto') === v }, w)));
-    const packHint = h('span', { class: 'hint' });
+    const packHint = h('span', { class: 'hint', id: 'pack-hint' });
+    pack.setAttribute('aria-describedby', packHint.id);
     const text = (/** @type {string} */ key, /** @type {string | number | undefined} */ value, /** @type {string} */ placeholder) =>
       h('input', { type: key === 'port' ? 'number' : 'text', name: key, value: value === undefined ? '' : String(value), placeholder, autocomplete: 'off', spellcheck: 'false', ...(key === 'port' ? { min: '1', max: '65535' } : {}) });
-    const port = text('port', b.port, 'From EXPOSE, else 80 for plain files and 8080 for Railpack');
+    const port = text('port', b.port, 'Automatic');
+    port.setAttribute('aria-describedby', packHint.id);
     const dockerfile = text('dockerfile', b.dockerfile, 'Dockerfile');
     const root = text('root', b.root, 'Found: ., public, dist, build…');
     const buildCmd = text('buildCmd', b.buildCmd, 'Worked out from the code');
@@ -8032,7 +8071,7 @@ function buildSettingsDialog(name, src, after) {
       railpack: h('div', { class: 'build-pair' }, h('label', { class: 'field' }, h('span', {}, 'Build command'), buildCmd), h('label', { class: 'field' }, h('span', {}, 'Start command'), startCmd)),
     };
     const shown = () => {
-      packHint.textContent = PACK_WORDS[pack.value]?.[1] ?? '';
+      packHint.textContent = [PACK_WORDS[pack.value]?.[1], 'Automatic port from EXPOSE, otherwise 80 for plain files or 8080 for Railpack.'].filter(Boolean).join(' ');
       for (const [k, el] of Object.entries(fields)) el.hidden = pack.value !== k;
     };
     pack.addEventListener('change', shown);
@@ -8071,11 +8110,14 @@ function buildSettingsDialog(name, src, after) {
       h('label', { class: 'check' }, revert, h('span', {}, 'Go back when a commit breaks it', h('span', { class: 'hint' }, 'If a new commit deploys but its services then fail, the version before is put back, data included.'))),
       h('h3', { class: 'build-head' }, 'With no compose file'),
       h('p', { class: 'muted small build-lede' }, 'A folder with a compose.yaml runs as it says. One without is built like this:'),
-      h('label', { class: 'field' }, h('span', {}, 'Build with'), pack, packHint),
+      h('div', { class: 'build-pair' },
+        h('label', { class: 'field' }, h('span', {}, 'Build with'), pack),
+        h('label', { class: 'field' }, h('span', {}, 'Port the app listens on'), port),
+        packHint,
+      ),
       fields.dockerfile,
       fields.static,
       fields.railpack,
-      h('label', { class: 'field' }, h('span', {}, 'Port the app listens on'), port),
       h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), save),
     );
     saveOnEdit(form,save);
@@ -8246,7 +8288,6 @@ function snapshotsPanel(name) {
     f.status(s.snapshots.length ? `${s.snapshots.length} · ${bytes(s.bytes)}` : s.hasData ? 'None yet' : 'No data to keep', s.snapshots.length ? 'ok' : 'off');
     const busy = !!tub?.activity;
     head.replaceChildren(
-      btn('camera', 'Take a snapshot', { class: 'btn btn-small', disabled: busy || !s.hasData, title: s.hasData ? undefined : 'This tub has no data/, restore/ or .env to keep', onclick: () => take() }),
       hint(
         h('span', { class: 'snap-limits muted small' }, `Keeps ${l.maxCount}, up to ${bytes(l.maxBytes)} · ${every(l.everyHours)}`),
         noteBody(
@@ -8256,6 +8297,7 @@ function snapshotsPanel(name) {
         ),
       ),
       btn('gear', 'Retention', { class: 'btn btn-small btn-quiet', onclick: () => limitsDialog(name, l, () => ((drawn = ''), load())) }),
+      btn('camera', 'Take a snapshot', { class: 'btn btn-small', disabled: busy || !s.hasData, title: s.hasData ? undefined : 'This tub has no data/, restore/ or .env to keep', onclick: () => take() }),
     );
     shownIds = s.snapshots.map((x) => x.id);
     if (!s.snapshots.length) {
@@ -8283,7 +8325,7 @@ function snapshotsPanel(name) {
               x.offsite ? h('span', {}, ' · ', hint(h('span', { class: 'snap-off' }, icon('cloud', 13), 'off-site'), noteBody('Copied off-site', 'A copy is in the bucket set in Settings, so it survives losing this machine.'))) : null,
             ),
           ),
-          menu('Snapshot', [
+          menu(`Snapshot from ${new Date(x.at).toLocaleString()}`, [
             { icon: 'undo', label: 'Restore data', disabled: busy, onclick: () => restoreDialog(name, x, false, after) },
             x.code && x.code !== tub?.version ? { icon: 'history', label: 'Restore data and code', disabled: busy, onclick: () => restoreDialog(name, x, true, after) } : null,
             { icon: 'download', label: 'Download', href: `${base}/snapshots/${encodeURIComponent(x.id)}/download` },
@@ -8598,7 +8640,7 @@ function tasksPanel(name) {
           last ? ` · last ${ago(last.at)}, ${last.ok ? 'fine' : last.timedOut ? 'timed out' : last.error ? 'did not run' : `exit ${last.exitCode}`}` : ' · never run yet',
         ),
       ),
-      btn('play', 'Run now', { class: 'btn btn-small', disabled: x.running || !!tub?.activity, onclick: () => runNow(x.name) }),
+      btn('play', 'Run now', { class: 'btn btn-small', 'aria-label': `Run now, ${x.name}`, disabled: x.running || !!tub?.activity, onclick: () => runNow(x.name) }),
       menu(`Task ${x.name}`, [{ icon: x.on ? 'pause' : 'play', label: x.on ? 'Pause its schedule' : 'Resume its schedule', onclick: () => setOn(x.name, !x.on) }]),
     );
   };
@@ -9965,9 +10007,6 @@ function meshPanel(name) {
   const f = fold('route', 'Mesh');
   f.el.classList.add('section', 'mesh-fold');
   const membership = h('span', { class: 'mesh-switch' });
-  // The section header suppresses summary clicks. Keep the switch independent.
-  membership.addEventListener('click', event => event.stopPropagation());
-  f.el.querySelector('summary')?.append(membership);
   const error = h('div');
   let drawn = '';
   /** @type {Tub | undefined} */
@@ -10044,8 +10083,7 @@ function meshPanel(name) {
         await load().catch(() => undefined);
       });
       membership.append(sw);
-      parts = [
-        joining || queued || connecting
+      const state = joining || queued || connecting
           ? h('p', { class: 'mesh-wait' }, pending(joining ? `${joining}…` : queued ? 'Waiting its turn to join…' : 'Connecting to the mesh…'))
           : m.on
             ? h(
@@ -10054,7 +10092,9 @@ function meshPanel(name) {
                 h('span', { class: 'state-dot', dataset: { tone: node?.disabled ? 'off' : m.online ? 'ok' : 'warn' } }),
                 h('span', {}, h('code', { class: 'eg-code' }, m.address ?? `${m.hostname}.tubs.internal`), v4 ? h('span', { class: 'muted small' }, ` · ${v4}`) : null),
               )
-            : null,
+            : h('span', {}, 'Join the mesh');
+      parts = [
+        h('div', { class: 'mesh-membership' }, state, membership),
         m.on && !node?.disabled && !joining && !connecting && !m.online ? h('p', { class: 'muted small mesh-note' }, m.error ?? 'Its machine joined but is not reachable right now. It reconnects by itself; check the tub is running.') : null,
         !joining && node && hub ? tubMeshControls(hub, node, load, head?.choice.kind === 'shebang')
           : !joining && meshAdminHub(head) && m.nodeId
@@ -10540,7 +10580,7 @@ function snapshotsCard(open) {
     /** @type {Limits} */
     const l = await api('GET', '/v1/snapshots/defaults');
     if (!l) return;
-    s.status(`Keep ${l.maxCount} · ${bytes(l.maxBytes)} · ${every(l.everyHours)}`);
+    s.status(`${l.maxCount} ${l.maxCount === 1 ? 'copy' : 'copies'} · ${bytes(l.maxBytes)} · ${every(l.everyHours)}`);
     const schedule = l.everyHours ? every(l.everyHours).replace(/^./, c => c.toUpperCase()) : 'Off';
     const stack = h('div', { class: 'snapshot-stack', 'aria-hidden': 'true' },
       Array.from({ length: Math.min(l.maxCount, 32) }, () => h('i')));
@@ -11074,7 +11114,8 @@ function exportDialog(name) {
     const submit = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Export');
     const cancel = h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel');
     const template = () => /** @type {HTMLInputElement | null} */ (kinds.querySelector('input:checked'))?.value === 'template';
-    const passHint = h('span', { class: 'hint' });
+    const passHint = h('span', { class: 'hint', id: 'export-hint' });
+    pass.setAttribute('aria-describedby', passHint.id);
     const sync = () => {
       passHint.textContent = template() ? 'Optional. A template holds no secrets, but you can still lock it.' : 'Optional, but the zip holds the tub\'s secrets. Encrypts everything except the run guide.';
     };
@@ -11120,8 +11161,11 @@ function exportDialog(name) {
         offline,
         h('span', {}, 'Include every image', h('br'), h('span', { class: 'muted small' }, 'Runs with no internet access. Much larger.')),
       ),
-      h('label', { class: 'field' }, h('span', {}, 'Passphrase'), pass, passHint),
-      h('label', { class: 'field' }, h('span', {}, 'Passphrase again'), again),
+      h('div', { class: 'build-pair' },
+        h('label', { class: 'field' }, h('span', {}, 'Passphrase'), pass),
+        h('label', { class: 'field' }, h('span', {}, 'Passphrase again'), again),
+        passHint,
+      ),
       bar,
       note,
       h('div', { class: 'actions' }, cancel, submit),
@@ -11446,7 +11490,13 @@ function serviceComparison(usage) {
     h('tbody',{},rows.map(([name,a,b])=>h('tr',{},h('th',{scope:'row'},name),h('td',{},a),h('td',{},b)))));
 }
 
-function servicesRates() {
+/** @param {HTMLElement} agreement */
+function servicesRates(agreement) {
+  // Account-wide totals and any new counters stay together below the services.
+  const byService = new Map([
+    ['mesh', 'mesh'], ['relay-addresses', 'addresses'], ['relay-ports', 'ports'],
+    ['mqtt-logins', 'mqtt'], ['turn-bytes', 'turn'], ['email-sends', 'email'], ['email', 'email'],
+  ]);
   const body=h('section',{class:'account-usage'});
   const table=h('div',{class:'limits-content'});
   const panel=h('div',{class:'limits-panel',id:'service-limits',inert:true},table);
@@ -11460,17 +11510,27 @@ function servicesRates() {
   /** @param {ServicesUsage} [usage] @param {boolean} [failed] */
   function render(usage,failed=false){
     table.replaceChildren(serviceComparison(usage));
+    const totals = h('div', { class: 'account-meters' });
+    for (const slot of agreement.querySelectorAll('.service-usage')) slot.replaceChildren();
+    if (usage) for (const item of usageItems(usage)) {
+      const id = byService.get(item.id);
+      const slot = id && agreement.querySelector('.service-usage[data-for="' + id + '"]');
+      (slot || totals).append(usageMeter(item));
+    }
     body.replaceChildren(...[
       h('div',{class:'relay-heading'},h('h3',{},'Usage'),btn('refresh','Refresh',{class:'btn btn-small',onclick:load})),
-      usage?accountMeters(usage):failed?h('p',{class:'muted small'},'Usage unavailable.'):skelRows(2),
+      usage?totals:failed?h('p',{class:'muted small'},'Usage unavailable.'):skelRows(2),
       usage?.source==='tubd'?h('small',{class:'muted'},'Partial usage · account totals unavailable'):null,
       comparison
     ].filter(x=>x!==null));
   }
   async function load(){
-    render();
+    if (body.ariaBusy === 'true') return;
+    body.ariaBusy = 'true';
     try{render(await api('GET','/v1/services/usage'));}catch{render(undefined,true);}
+    finally{body.ariaBusy = 'false';}
   }
+  render();
   void load();
   return body;
 }
@@ -11554,6 +11614,8 @@ function analyticsCard(open) {
       ),
     );
     const counted = s.tubs.filter((t) => !t.off);
+    const published = s.tubs.filter(t => t.hostnames.length);
+    const local = s.tubs.filter(t => !t.hostnames.length);
     swap(
       body,
       h(
@@ -11577,7 +11639,7 @@ function analyticsCard(open) {
         ? h(
             'ul',
             { class: 'an-tubs' },
-            ...s.tubs.map((t) => {
+            ...[...published, ...local].flatMap((t) => {
               const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !t.off, disabled: nothing, 'aria-label': `Count visits to ${t.name}` }));
               sw.addEventListener('change', async () => {
                 sw.disabled = true;
@@ -11592,10 +11654,11 @@ function analyticsCard(open) {
               const tagged = (t.pageviews24h ?? 0) > 0 || (t.live ?? 0) > 0;
               const visitors = tagged ? t.visitors24h : t.trafficVisitors24h ?? t.visitors24h;
               const figures = !t.off && !nothing && t.hostnames.length > 0 && visitors !== undefined;
-              return h(
+              const row = h(
                 'li',
-                {},
-                h('a', { class: 'an-tub', href: `#/tub/${encodeURIComponent(t.name)}/analytics` }, h('strong', {}, t.name), h('span', { class: 'muted small' }, t.hostnames.length ? t.hostnames.join(', ') : 'No web address')),
+                { class: t.hostnames.length ? 'published' : 'unpublished' },
+                h('a', { class: 'an-tub', href: `#/tub/${encodeURIComponent(t.name)}/analytics` }, h('strong', {}, t.name),
+                  t.hostnames.length ? h('span', { class: 'muted small' }, t.hostnames.join(', ')) : null),
                 figures
                   ? h(
                       'span',
@@ -11607,6 +11670,7 @@ function analyticsCard(open) {
                   : h('span', { class: 'an-tub-figs muted small' }, !nothing && t.off ? 'Not counted' : ''),
                 sw,
               );
+              return t === local[0] ? [h('li', { class: 'an-subhead muted small' }, 'No web address'), row] : [row];
             }),
           )
         : h('p', { class: 'muted small' }, 'No tubs yet.'),
@@ -12271,7 +12335,7 @@ async function showSettings(open) {
   const agreement = await servicesAgreement({ instance: svcInst, status: svc, footer: serviceAccount, changed: () => void showSettings('services') });
   const needsAccount = !!svcInst.services?.agreed && !svc?.connected;
   shebang.el.classList.toggle('needs-account', needsAccount);
-  shebang.status(!svcInst?.services?.agreed ? 'Off' : svc?.connected ? `Services account: ${svc.email ?? 'connected'}` : 'Not connected', svcInst?.services?.agreed && svc?.connected ? 'ok' : 'off');
+  shebang.status(!svcInst?.services?.agreed ? 'Off' : svc?.connected ? (svc.email && svc.email !== me.shebangEmail ? svc.email : 'Connected') : 'Not connected', svcInst?.services?.agreed && svc?.connected ? 'ok' : 'off');
   const consent = agreement.querySelector('.svc-switch input');
   if (consent) {
     consent.addEventListener('click', e => e.stopPropagation());
@@ -12281,7 +12345,7 @@ async function showSettings(open) {
   if(needsAccount) shebang.body.append(serviceAccount);
   if(!inst.connectAvailable && svcInst?.services?.agreed) shebang.body.append(connectService(shebang.el, !!me.shebangEmail, !!svc?.connected));
   shebang.body.append(agreement);
-  if(inServicesBeta(svcInst,svc)) shebang.body.append(servicesRates());
+  if(inServicesBeta(svcInst,svc)) shebang.body.append(servicesRates(agreement));
   if(svcInst?.services?.agreed && !needsAccount) shebang.body.append(serviceAccount);
 
   // Who signs in here, and how: kept apart from the services account, which is a different thing.
@@ -12317,8 +12381,7 @@ async function showSettings(open) {
   );
 
   const rules = fold('list', 'House rules', open === 'rules');
-  rules.status('What agents do without asking');
-  rules.body.append(rulesCard());
+  rules.body.append(rulesCard({ status: rules.status }));
 
   const sharedKeys = fold('lock', 'Shared keys', open === 'keys');
   sharedKeys.body.append(keysCard(sharedKeys.status));
@@ -12338,9 +12401,8 @@ async function showSettings(open) {
   about.status(`${inst.name ?? ''} · version ${inst.version}`);
   const starStatus = h('small', { role: 'status' });
   const repo = h('a', { class: 'btn btn-small', href: 'https://github.com/New-Kringster/shebang-tubs', target: '_blank', rel: 'noopener noreferrer' }, 'View on GitHub', icon('external', 14));
-  const star = identityCard(icon('github', 24), 'like the project? Give us a star ⭐', 'New-Kringster/shebang-tubs', repo);
+  const star = identityCard(icon('github', 24), 'Like the project? Give us a star ⭐', 'New-Kringster/shebang-tubs', repo);
   star.querySelector('.identity-copy')?.append(starStatus);
-  about.body.append(star);
   let checking = false;
   async function checkStar() {
     if (checking || !star.isConnected || about.el.hidden) return;
@@ -12380,7 +12442,8 @@ async function showSettings(open) {
         navigator.clipboard.writeText(inst.hostAddress).then(() => toast('Address copied'), () => toast('Copy unavailable', 'bad')) })),
       settingFact('route', 'Tub ports', inst.portRange.join('–'), h('small', {}, (inst.portRange[1] - inst.portRange[0] + 1) + ' ports')),
       pool ? settingFact('grid', 'Networks', pool.free + ' of ' + pool.total + ' free',
-        h('div', { class: 'pool-visual' }, h('meter', { min: 0, max: pool.total, value: pool.free, 'aria-label': 'Free networks' }), h('small', {}, pool.range))) : null));
+        h('div', { class: 'pool-visual' }, h('meter', { min: 0, max: pool.total, value: pool.free, 'aria-label': 'Free networks' }), h('small', {}, pool.range))) : null),
+    star);
 
   const asFold = (/** @type {HTMLElement} */ el) => /** @type {HTMLDetailsElement} */ (el);
   const storage = fold('drive', 'Storage and backup', open === 'storage');
@@ -12696,7 +12759,7 @@ function connectActions(t, redraw) {
       },
     },
     error,
-    h('label', { class: 'field' }, h('span', {}, 'Domain'), domain, h('span', { class: 'hint' }, 'A domain on your Cloudflare account. Tubs get addresses like notes.example.com.')),
+    h('label', { class: 'field' }, h('span', {}, 'Domain'), domain, h('span', { class: 'hint' }, 'Use a domain in your Cloudflare account.')),
     h(
       'label',
       { class: 'field' },
@@ -12712,6 +12775,7 @@ function connectActions(t, redraw) {
     ),
     h('div', { class: 'actions' }, submit),
   );
+  form.className = 'address-fields token-fields';
   trackDirty(form);
   const login = t.login;
   /** @type {Node} */
@@ -12974,7 +13038,6 @@ function renameDialog(d, domain, after) {
  */
 function nameInput(value, domain, relay, welcome) {
   const preview = h('code', { class: 'name-preview' });
-  const title = welcome ? h('strong') : null;
   const input = /** @type {HTMLInputElement} */ (
     h('input', {
       type: 'text',
@@ -12996,10 +13059,7 @@ function nameInput(value, domain, relay, welcome) {
       input.value = next;
       if (at !== null) input.setSelectionRange(Math.min(at, next.length), Math.min(at, next.length));
     }
-    if (title) {
-      title.textContent = input.value || 'Your instance';
-      tabTitle(input.value || homeName);
-    }
+    if (welcome) tabTitle(input.value || homeName);
     preview.textContent = `${input.value.replace(/-+$/, '') || 'name'}.${where}`;
   };
   input.addEventListener('input', sync);
@@ -13019,16 +13079,17 @@ function nameInput(value, domain, relay, welcome) {
       input.focus();
     },
   });
-  const field = h('label', { class: 'field' },
-    h('span', {}, 'Name'),
-    h('span', { class: 'name-row' }, input, another),
-    welcome
-      ? h('span', { class: 'hint' }, 'Use lowercase letters, numbers and dashes. Spaces become dashes.')
-      : h('span', { class: 'hint' }, h('span', {}, 'Lowercase letters, digits and dashes; spaces become dashes. The dashboard will be at ', preview, '.')));
+  const field = welcome
+    ? h('div', { class: 'name-address' },
+        h('div', { class: 'name-row' }, welcome.preview,
+          h('label', {}, h('span', { class: 'sr-only' }, 'Name'), input), another),
+        preview)
+    : h('label', { class: 'field' },
+        h('span', {}, 'Name'),
+        h('span', { class: 'name-row' }, input, another),
+        h('span', { class: 'hint' }, h('span', {}, 'Lowercase letters, digits and dashes; spaces become dashes. The dashboard will be at ', preview, '.')));
   return {
-    el: welcome ? h('div', {},
-      h('div', { class: 'name-address' }, welcome.preview, h('div', {}, title, preview)),
-      field) : field,
+    el: field,
     value: () => input.value.trim().replace(/^-+|-+$/g, ''),
     input,
   };
@@ -13106,7 +13167,7 @@ function webAddresses(t, redraw, welcome) {
   const adding = h('div', { class: 'tunnel-add', hidden: creating || (tunnels.length > 0 && !t.zones && !t.login) });
   if (!creating) adding.append(...(t.zones ? pickZone(t.zones, redraw) : connectActions(t, redraw)));
   const addBtn = tunnels.length && adding.hidden && !creating
-    ? btn('plus', 'Add another domain', {
+    ? btn('plus', 'Add domain', {
         class: 'btn btn-small btn-quiet',
         onclick: () => {
           adding.hidden = false;
@@ -13175,7 +13236,7 @@ const PROXY_WORDS = {
 function proxySection(t, redraw) {
   const proxies = t.proxies ?? [];
   const adding = h('div', { class: 'tunnel-add', hidden: true });
-  const addBtn = btn('plus', proxies.length||t.sharedProxy ? 'Add another domain' : 'Use a reverse proxy', {
+  const addBtn = btn('plus', proxies.length||t.sharedProxy ? 'Add domain' : 'Use a reverse proxy', {
     class: 'btn btn-small btn-quiet',
     onclick: () => {
       adding.replaceChildren(proxyForm(undefined, async () => redraw(), () => {
@@ -13253,7 +13314,7 @@ function proxyRow(p, redraw) {
     ]);
   return h(
     'div',
-    { class: 'tunnel-row' },
+    { class: 'tunnel-row domain-row' },
     h(
       'div',
       { class: 'tunnel' },
@@ -13271,7 +13332,7 @@ function proxyRow(p, redraw) {
     h(
       'details',
       { class: 'alt' },
-      h('summary', {}, 'Details'),
+      h('summary', { 'aria-label': 'Details for ' + p.domain }, 'Details'),
       h(
         'dl',
         { class: 'kv' },
@@ -13331,16 +13392,17 @@ function proxyForm(was, done, cancel) {
   if (was) domain.disabled = true;
   /** @type {'direct' | 'npm' | 'caddy' | 'traefik'} */
   let kind = was?.kind ?? 'npm';
+  const explanation = h('p', { id: was ? 'proxy-edit-description' : 'proxy-description', class: 'hint' });
   const kinds = h(
     'fieldset',
-    { class: 'kinds' },
+    { class: 'kinds', 'aria-describedby': explanation.id },
     h('legend', {}, 'Through'),
     ...(/** @type {const} */ (['npm', 'caddy', 'traefik', 'direct'])).map((k) =>
       h(
         'label',
         { class: 'kind' },
         h('input', { type: 'radio', name: 'proxy-kind', value: k, checked: k === kind, onchange: () => ((kind = k), show()) }),
-        h('span', { class: 'kind-body' }, h('span', { class: 'kind-title' }, h('img', { src: `/brands/${PROXY_LOGOS[k]}.svg`, alt: '', width: 16, height: 16 }), PROXY_NAMES[k]), h('span', { class: 'kind-words' }, PROXY_WORDS[k])),
+        h('span', { class: 'kind-body' }, h('span', { class: 'kind-title' }, h('img', { src: `/brands/${PROXY_LOGOS[k]}.svg`, alt: '', width: 16, height: 16 }), PROXY_NAMES[k])),
       ),
     ),
   );
@@ -13367,11 +13429,11 @@ function proxyForm(was, done, cancel) {
   const parts = {
     reach: h('div', { class: 'field' }, h('span', {}, 'Where it runs'), reachSeg),
     container: field('Its container', container, 'tubd puts it on the tubs\' Docker network, so it reaches each tub by name.'),
-    host: field('This machine, as the proxy reaches it', host, 'An address or name. The proxy reaches each tub at the port it publishes here.'),
-    email: field('Email for Let\'s Encrypt', email, 'Where Let\'s Encrypt writes about expiring certificates.'),
+    host: field('This machine’s address', host, 'Use the name or IP the proxy can reach.'),
+    email: field('Email for certificate expiry notices', email),
     url: field('', url),
-    user: field('Signs in as', user, 'An account in Nginx Proxy Manager. tubd keeps its password on this machine.'),
-    password: field('Password', password),
+    user: field('Nginx Proxy Manager account', user),
+    password: field('Password', password, 'Stored on this machine.'),
     ssl: h('label', { class: 'check' }, ssl, h('span', {}, 'Ask Let\'s Encrypt for a certificate for each address')),
     server: field('Server', server, 'Leave empty for the one listening on :443.'),
     entryPoint: field('Entry point', entryPoint),
@@ -13380,11 +13442,14 @@ function proxyForm(was, done, cancel) {
   };
   const show = () => {
     const direct = kind === 'direct';
+    parts.url.classList.toggle('wide', kind === 'npm');
     const auto = !manual.checked;
+    explanation.textContent = PROXY_WORDS[kind];
     parts.reach.hidden = direct;
     parts.container.hidden = direct || reach !== 'network';
     parts.host.hidden = direct || reach !== 'host';
     parts.email.hidden = !(direct || (kind === 'npm' && ssl.checked && auto));
+    email.disabled = parts.email.hidden; // A hidden address must not block native form validation.
     parts.url.hidden = !(kind === 'npm' || kind === 'caddy') || !auto;
     /** @type {HTMLElement} */ (parts.url.firstChild).textContent = kind === 'npm' ? 'Nginx Proxy Manager\'s address' : 'Caddy\'s admin API';
     url.placeholder = kind === 'npm' ? 'http://192.168.1.10:81' : 'http://caddy:2019';
@@ -13428,11 +13493,13 @@ function proxyForm(was, done, cancel) {
       },
     },
     error,
-    field('Domain', domain, 'Tubs get addresses like notes.example.com. Point its DNS (or *.example.com) at the proxy.'),
-    kinds,
-    ...Object.values(parts),
+    field('Domain', domain, 'Point the domain or its wildcard (*.example.com) at the proxy.'),
+    kinds, explanation,
+    parts.reach, parts.container, parts.host, parts.url, parts.server,
+    parts.entryPoint, parts.certResolver, parts.user, parts.password, parts.ssl, parts.email, parts.manual,
     h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: cancel }, 'Cancel'), submit),
   );
+  form.className = 'address-fields proxy-fields';
   if(was)saveOnEdit(form,submit);
   trackDirty(form);
   return form;
@@ -13729,7 +13796,7 @@ function tunnelRow(t, main, redraw, whole) {
   const word = t.error ? 'Could not check' : t.status === 'idle' ? 'Ready' : healthy ? 'Online' : t.status === 'degraded' ? 'Degraded' : t.status === 'inactive' ? 'Not connected' : t.status === 'suspended' ? 'Suspended' : 'Offline';
   return h(
     'div',
-    { class: 'tunnel-row' },
+    { class: 'tunnel-row domain-row' },
     h(
       'div',
       { class: 'tunnel' },
@@ -13760,7 +13827,7 @@ function tunnelRow(t, main, redraw, whole) {
     h(
       'details',
       { class: 'alt' },
-      h('summary', {}, 'Details'),
+      h('summary', { 'aria-label': 'Details for ' + t.domain }, 'Details'),
       h(
         'dl',
         { class: 'kv' },
@@ -13933,6 +14000,7 @@ async function servicesAgreement(o = {}) {
     return h('div', { class: 'svc-inc' },
       h('img', { src: logo, alt: '', width: 32, height: 32 }),
       h('div', {class:'svc-copy'}, h('strong', {}, name, tag ?? null), h('span', {}, what), status),
+      settings ? h('div', { class: 'service-usage', dataset: { for: service } }) : null,
       settings&&agreed&&!needsAccount?serviceApps(service,service==='sbis'?'SbIS':name.replace(' by shebang','')):null,
       settings ? toggle : null);
   }
@@ -14394,6 +14462,45 @@ function stepDone(done) {
 }
 
 /**
+ * A closed strip is one button. Its preview is inert so Tab skips the faded
+ * choices and a tap anywhere on them opens the strip without changing the pick.
+ * @param {string} label @param {HTMLElement} list @param {HTMLElement} action
+ */
+function choiceRow(label, list, action) {
+  const noun = label.toLowerCase() + 's';
+  list.id = 'personal-' + noun;
+  const toggle = iconBtn('chevron', 'Show ' + noun, { class: 'choice-toggle btn-quiet', 'aria-controls': list.id, 'aria-expanded': 'false' });
+  list.inert = true;
+  const strip = h('div', { class: 'choice-strip' }, list, toggle);
+  toggle.addEventListener('click', e => {
+    const opening = list.inert;
+    list.inert = !opening;
+    toggle.setAttribute('aria-expanded', String(opening));
+    const text = (opening ? 'Hide ' : 'Show ') + noun;
+    toggle.setAttribute('aria-label', text);
+    toggle.dataset.tip = text;
+    list.scrollLeft = 0;
+    if (opening) {
+      const pick = list.querySelector('button[aria-pressed=true]') ?? list.querySelector('button:not([hidden])');
+      pick?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      if (!e.detail && pick instanceof HTMLButtonElement) pick.focus();
+    }
+  });
+  list.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      toggle.click();
+      toggle.focus();
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      const picks = [...list.querySelectorAll('button')].filter(b => !b.hidden);
+      const at = picks.findIndex(b => b === e.target);
+      picks[at + (e.key === 'ArrowLeft' ? -1 : 1)]?.focus();
+      e.preventDefault();
+    }
+  });
+  return h('div', { class: 'choice-row' }, h('span', {}, label), strip, action);
+}
+
+/**
  * Keep the icon local until Next, just like the name. An untouched, previously
  * named instance keeps its original mark, including an uploaded image.
  * @param {Instance} inst
@@ -14408,8 +14515,11 @@ function welcomeIcon(inst) {
   const preview = h('span', { class: 'personal-mark' });
   const icons = h('div', { class: 'personal-icons', role: 'group', 'aria-label': 'Icon' });
   const colors = h('div', { class: 'swatches', role: 'group', 'aria-label': 'Color' });
-  const note = h('span', { class: 'hint' }, 'Choose a library icon to change its color.');
   const custom = h('input', { type: 'color', 'aria-label': 'Custom color', title: 'Custom color' });
+  const palette = h('label', { class: 'personal-custom' }, icon('palette', 19), custom);
+  const colorRow = choiceRow('Color', colors, palette);
+  const customChip = h('span', { class: 'swatch custom-chip', 'aria-hidden': 'true' });
+  const upload = h('button', { type: 'button', class: 'icon-pick uploaded', 'aria-label': 'Uploaded image', onclick: () => browse() });
   const draw = () => {
     preview.replaceChildren(dashboardMark(look));
     tabIcon(look);
@@ -14417,32 +14527,38 @@ function welcomeIcon(inst) {
     // Keep a library selection visible alongside the quick picks.
     const extra = look.icon && !choices.includes(look.icon) ? look.icon : choices[choices.length - 1];
     if (icons.lastElementChild?.getAttribute('value') !== extra) icons.lastElementChild?.replaceWith(quickPick(extra));
+    upload.hidden = !look.iconUrl;
+    if (look.iconUrl) upload.replaceChildren(h('img', { src: look.iconUrl, alt: '' }));
     for (const b of icons.querySelectorAll('button')) {
-      b.setAttribute('aria-pressed', String(!look.iconUrl && b.value === (look.icon ?? '')));
+      b.setAttribute('aria-pressed', String(look.iconUrl ? b === upload : b !== upload && b.value === (look.icon ?? '')));
     }
-    colors.hidden = !look.icon;
-    note.hidden = !!look.icon;
+    colorRow.hidden = !look.icon;
     custom.value = look.color ?? '#f2f0ee';
-    custom.parentElement?.style.setProperty('background', look.color && !ICON_COLORS.includes(look.color) ? look.color : '');
-    for (const b of colors.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.value === look.color));
+    customChip.hidden = ICON_COLORS.includes(custom.value);
+    customChip.style.setProperty('--c', custom.value);
+    palette.style.setProperty('--c', customChip.hidden ? 'transparent' : custom.value);
+    for (const b of colors.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.value === custom.value));
   };
   /** @param {IconLook} next @param {File} [image] */
   const choose = (next, image) => {
     look = next;
     file = image;
     draw();
+    for (const list of [icons, colors]) {
+      if (!list.inert) list.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
   };
   const browse = () => iconDialog({ ...look, name: inst.name ?? '' }, undefined, true, choose);
   /** @param {string} name */
   const quickPick = name => h('button', { type: 'button', class: 'icon-pick', value: name, 'aria-label': name, title: name,
     onclick: () => choose({ icon: name, color: look.color ?? '#4d9de0' }) }, libraryIcon(name));
-  icons.append(h('button', { type: 'button', class: 'icon-pick', 'aria-label': 'Sailor hat', title: 'Sailor hat', onclick: () => choose({}) },
+  icons.append(upload, h('button', { type: 'button', class: 'icon-pick', 'aria-label': 'Sailor hat', title: 'Sailor hat', onclick: () => choose({}) },
     h('img', { src: '/brands/instance-hat.svg', alt: '', width: 30 })), ...choices.map(quickPick));
-  const more = btn('search', 'Browse', { class: 'btn btn-small', onclick: browse });
-  colors.append(...ICON_COLORS.map(color => h('button', {
+  const more = iconBtn('search', 'Browse icons', { class: 'personal-browse', onclick: browse });
+  colors.append(customChip, ...ICON_COLORS.map(color => h('button', {
     type: 'button', class: 'swatch', value: color, title: color, 'aria-label': 'Color ' + color,
     style: '--c: ' + color, onclick: () => choose({ ...look, color }),
-  })), h('label', { class: 'personal-custom', title: 'Custom color' }, icon('palette', 17), custom));
+  })));
   custom.addEventListener('input', () => choose({ ...look, color: custom.value }));
   draw();
   return {
@@ -14457,8 +14573,7 @@ function welcomeIcon(inst) {
       choose({ icon: different(library.length > 1 ? library : choices, look.icon), color: different(ICON_COLORS, look.color) });
     },
     el: h('div', { class: 'personal-options' },
-      h('div', { class: 'personal-label' }, 'Icon', more), icons,
-      h('div', { class: 'personal-label' }, 'Color'), colors, note),
+      choiceRow('Icon', icons, more), colorRow),
     /** @param {string} name */
     save: async name => {
       const path = '/v1/instance/icon';
@@ -14482,14 +14597,7 @@ const WELCOME_LOGOS = { shebang: '/brands/shebang.svg', github: '/brands/github.
  * @type {{ list: string, items: string, peek: number, noun: string, first?: string, hide?: string }[]}
  */
 const WIZARD_STACKS = [
-  { list: '.personal-icons', items: ':scope > .icon-pick', peek: 4, noun: 'icons', first: '[aria-pressed=true]' },
-  { list: '.swatches', items: ':scope > .swatch, :scope > .personal-custom', peek: 4, noun: 'colors', first: '[aria-pressed=true]' },
-  { list: '.fleet-roles', items: ':scope > label', peek: 2, noun: 'roles', first: ':has(input:checked)' },
-  { list: '.svc-incs', items: ':scope > .svc-inc', peek: 2, noun: 'services' },
-  { list: '.web-step .fold-body', items: ':scope > .setup-option', peek: 3, noun: 'options' },
   { list: '.auth-provs', items: ':scope > .auth-prov', peek: 3, noun: 'sign-in options', first: '[data-on=true]' },
-  { list: '.access-panel .kinds', items: ':scope > .kind', peek: 2, noun: 'access levels', first: ':has(input:checked)' },
-  { list: '.host-choices', items: ':scope > label', peek: 2, noun: 'choices' },
   { list: '.rules-card.stacked .rules', items: ':scope > .rule', peek: 4, noun: 'rules', hide: ':scope > .rules-own, :scope > .rule-add' },
 ];
 /** @type {MutationObserver | undefined} */
@@ -14497,8 +14605,7 @@ let stackWatch;
 
 /**
  * Folds each busy list in a wizard step: the first option clear, each one under
- * it fainter and softer, the rest hidden. A faded option or the button under
- * the list opens it. Steps redraw their parts as data arrives, so this watches
+ * it a short preview, the rest hidden. A single button covers the previews. Steps redraw their parts as data arrives, so this watches
  * the step and folds whatever it draws.
  * @param {HTMLElement} root
  */
@@ -14512,7 +14619,7 @@ function foldWizardStacks(root) {
     WIZARD_STACKS.forEach((cfg, key) => {
       for (const list of root.querySelectorAll(cfg.list)) {
         const items = /** @type {HTMLElement[]} */ ([...list.querySelectorAll(cfg.items)]);
-        if (items.length < 2) continue;
+        if (items.length < 3) continue;
         const open = opened.has(key);
         const top = cfg.first ? items.find((el) => el.matches(cfg.first ?? '')) : undefined;
         const order = top ? [top, ...items.filter((el) => el !== top)] : items;
@@ -14526,33 +14633,29 @@ function foldWizardStacks(root) {
           el.style.setProperty('--depth', String(open ? 0 : Math.min(i, cfg.peek)));
           // Moving the chosen option up only while folded keeps an open list still under the pointer.
           el.style.order = open || !top ? '' : String(i);
-          for (const child of el.children) child.toggleAttribute('inert', faded);
-          if (!el.dataset.stackClick) {
-            el.dataset.stackClick = '1';
-            el.addEventListener('click', (e) => {
-              if (!el.classList.contains('faded')) return;
-              e.preventDefault();
-              opened.add(key);
-              apply();
-            });
-          }
+          el.inert = faded;
         });
         const parent = list.parentElement;
         if (cfg.hide && parent) for (const el of parent.querySelectorAll(cfg.hide)) el.classList.toggle('stack-hidden', !open);
         let toggle = toggles.get(list);
         if (!toggle) {
-          toggle = /** @type {HTMLButtonElement} */ (h('button', { class: 'btn btn-quiet btn-small stack-toggle', type: 'button', onclick: () => {
+          toggle = /** @type {HTMLButtonElement} */ (h('button', { class: 'btn btn-quiet btn-small stack-toggle', type: 'button', onclick: (/** @type {MouseEvent} */ e) => {
+            const first = list.querySelector('.faded');
             if (opened.has(key)) opened.delete(key); else opened.add(key);
             apply();
+            if (!e.detail) {
+              const next = first?.querySelector('input:not(:disabled),button:not(:disabled),summary,a[href]');
+              if (next instanceof HTMLElement) next.focus();
+            }
           } }));
           toggles.set(list, toggle);
         }
-        if (toggle.previousElementSibling !== list) list.after(toggle);
-        // A list the step keeps hidden (colours before a library icon is picked) gets no button.
+        if (toggle.parentElement !== list) list.append(toggle);
         toggle.hidden = getComputedStyle(list).display === 'none';
         const more = items.length - 1;
         toggle.setAttribute('aria-expanded', String(open));
-        const label = open ? 'Show fewer' : more === 1 ? `Show the other ${cfg.noun.replace(/s$/, '')}` : `Show ${more} more ${cfg.noun}`;
+        const label = open ? 'Show fewer' : `Show ${more} more`;
+        toggle.setAttribute('aria-label', label + ' ' + cfg.noun);
         if (toggle.textContent !== label) toggle.replaceChildren(h('span', {}, label), icon('chevron', 16));
       }
     });
@@ -14821,7 +14924,7 @@ function keysCard(status) {
 /** Onboarding's order: what protects the owner first, then what saves them being asked. */
 const RULES_RANK = ['money', 'data', 'online', 'defaults', 'test', 'redo', 'names'];
 /**
- * @param {{ stacked?: boolean }} [opts] stacked: onboarding lists the rules
+ * @param {{ stacked?: boolean, status?: (value: string) => void }} [opts] stacked: onboarding lists the rules
  *   most important first; foldWizardStacks folds them.
  */
 function rulesCard(opts = {}) {
@@ -14840,6 +14943,8 @@ function rulesCard(opts = {}) {
     const marks = { online: 'globe', defaults: 'compass', names: 'tag', test: 'check', redo: 'refresh', data: 'shield', money: 'lock' };
     const rank = (/** @type {string} */ id) => (RULES_RANK.indexOf(id) + 1 || RULES_RANK.length + 1);
     const common = opts.stacked ? [...r.common].sort((a, b) => rank(a.id) - rank(b.id)) : r.common;
+    const count = common.filter(c => r.on.includes(c.id)).length; // c.on is only the default
+    opts.status?.(`${count} of ${common.length} on` + (r.own.length ? ` · ${r.own.length} custom` : ''));
     const checks = common.map((c) =>
       h(
         'label',
@@ -15146,7 +15251,14 @@ function agentCard(o = {}) {
           'Then read the guide. It starts with my house rules, and explains how a tub is built and every command:',
           `  ${cli()} guide`,
         ].join('\n');
-  const pre = h('pre', { class: 'logs agent-prompt', tabindex: '0' }, text());
+  const pre = h('pre', { class: 'logs agent-prompt', tabindex: '0', hidden: true, id: 'agent-instructions' }, text());
+  const preview = btn('chevron', 'Preview instructions', {
+    class: 'btn btn-quiet agent-preview', 'aria-expanded': 'false', 'aria-controls': pre.id,
+    onclick: () => {
+      pre.hidden = !pre.hidden;
+      preview.setAttribute('aria-expanded', String(!pre.hidden));
+    },
+  });
   // Agents reach the dashboard's public address from anywhere; use it when it is reserved.
   const note = h('span', { class: 'muted small' }, o.renew ? 'One key per agent.' : '');
   const host = o.renew ? null : h('div');
@@ -15180,6 +15292,7 @@ function agentCard(o = {}) {
   return h(
     'div',
     { class: 'agent-card' },
+    accessPanel(),
     h(
       'div',
       { class: 'row' },
@@ -15190,15 +15303,14 @@ function agentCard(o = {}) {
             await navigator.clipboard.writeText(text());
             toast('Copied');
           } catch {
+            if (pre.hidden) preview.click();
             toast('Copy is blocked here; select the text below and copy it', 'bad');
           }
         },
       }),
-      note,
-      renew,
+      preview, renew, note,
     ),
-    h('details', { class: 'alt section' }, h('summary', {}, 'Preview instructions'), pre),
-    accessPanel(),
+    pre,
     o.renew ? null : agentList(),
     host,
   );
@@ -15329,13 +15441,12 @@ function grantDialog(k, after) {
 
 /** Agents waiting for approval, then the ones signed in, each revocable. Refreshes while shown. */
 function agentList() {
-  const box = h('div', { class: 'agent-list', 'aria-live': 'polite' });
+  const box = h('div', { class: 'agent-list', role: 'group', 'aria-label': 'Agents', 'aria-live': 'polite' });
   const draw = async () => {
     /** @type {[PendingLogin[], AgentKey[], Access]} */
     const [waiting, keys, access] = await Promise.all([api('GET', '/v1/agent-login/pending'), api('GET', '/v1/agents'), api('GET', '/v1/access')]);
     accessNow = access;
     box.replaceChildren(
-      h('h3', { class: 'group-head' }, icon('bot', 17), 'Agents'),
       ...(waiting ?? []).map((w) =>
         h(
           'div',

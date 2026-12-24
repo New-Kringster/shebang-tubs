@@ -64,6 +64,13 @@ try {
     ['public', 'signin', 'connect', 'agents', 'account', 'sharing', 'updates', 'about']);
   await page.keyboard.press('Enter');
   await page.locator('.secnav-item[data-section=about]').waitFor();
+  // Dismissing the menu on pointer down must not move the target before pointer up.
+  const github = page.locator('details[data-section=github] > summary');
+  await github.click({ position: { x: 30, y: 24 } });
+  await page.waitForSelector('details[data-section=github][open]');
+  assert.equal(await page.locator('.section-more').getAttribute('aria-expanded'), 'false');
+  await github.click();
+  await page.locator('.section-more').click();
   // All sections remain named, grouped and reachable without horizontal scrolling.
   for (const width of [1440, 1050, 861, 860, 440, 390, 320]) {
     await page.setViewportSize({ width, height: 800 });
@@ -122,6 +129,8 @@ try {
   assert.equal(await page.getByText('Manage account').count(), 0);
   assert.equal(await account.getByText('Unlink').count(), 0);
   await visit('agents');
+  // The closed bar counts the saved rules, not the defaults: the mock has one of seven off.
+  await page.getByText('6 of 7 on · 1 custom').waitFor();
   const metadata = page.locator('.agent-meta').first();
   await metadata.waitFor();
   assert.deepEqual(await metadata.locator('dt').allTextContents(), ['Signed in', 'Last used', 'Key']);

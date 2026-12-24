@@ -53,23 +53,12 @@ async function openedAtDashboard(p: Page): Promise<void> {
   await p.waitForSelector('.tunnel-row:not(.loading-row)');
 }
 
-/** Opens onboarding's folded lists, as a person clicks one before choosing a faded option. */
-async function openStacks(p: Page) {
-  // Steps draw their lists as data arrives, so keep opening for a moment.
-  const closed = p.locator('.stack-toggle[aria-expanded=false]:visible');
-  for (let round = 0; round < 8; round++) {
-    for (let n = await closed.count(); n > 0; n--) await closed.first().click();
-    await p.waitForTimeout(200);
-  }
-}
-
 // Loopback-only screens can use helpers that the wording editor never loads.
 async function showHostPanel(p: Page) {
   await p.locator('.agent-host').evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
 }
 
 async function reviewFullAccess(p: Page) {
-  await openStacks(p);
   await p.locator('.host-ssh').click();
   await p.locator('.host-sudo').click();
   await p.locator('.host-review').click();
@@ -143,12 +132,17 @@ export const SCREENS: Screen[] = [
     await p.locator('.recovery-logs .linkish').click();
     await p.waitForSelector('.recovery-sent');
   } },
+  { name: 'onboarding-name-open', mode: 'fresh', hash: '#/welcome/1', ready: '.personal-icons[inert]', then: async p => {
+    await p.click('.personal-icons + .choice-toggle[aria-expanded=false]');
+    await p.waitForSelector('.personal-icons:not([inert]) + .choice-toggle[aria-expanded=true]');
+    await p.mouse.move(0, 0);
+  } },
   { name: 'onboarding-name-custom', mode: 'fresh', hash: '#/welcome/1', ready: '.personal-icons', then: async p => {
     await p.waitForFunction(() => document.querySelector('link[rel="icon"]')?.getAttribute('href')?.startsWith('data:image/png'));
     await p.locator('.name-card input[type=text]').fill('mission-control');
-    await openStacks(p);
+    await p.click('.personal-icons + .choice-toggle[aria-expanded=false]');
     await p.locator('.personal-icons [value="rocket"]').click();
-    await openStacks(p);
+    await p.click('.swatches + .choice-toggle[aria-expanded=false]');
     await p.locator('.personal-options [value="#9b7bff"]').click();
     await p.waitForFunction(() => document.title === 'mission-control · Set up');
     await p.waitForFunction(async () => {
@@ -162,12 +156,23 @@ export const SCREENS: Screen[] = [
         i % 4 === 0 && v === 155 && pixels[i + 1] === 123 && pixels[i + 2] === 255);
     });
   } },
-  { name: 'onboarding-name-browse', mode: 'fresh', hash: '#/welcome/1', ready: '.personal-label button', then: async p => {
-    await p.locator('.personal-label button').click();
+  { name: 'onboarding-name-folded', mode: 'fresh', hash: '#/welcome/1', ready: '.personal-icons', then: async p => {
+    await p.click('.personal-icons + .choice-toggle[aria-expanded=false]');
+    await p.click('.personal-icons [value="rocket"]');
+    await p.click('.swatches + .choice-toggle[aria-expanded=false]');
+    await p.locator('.personal-custom input').fill('#f0a040');
+    await p.click('.swatches + .choice-toggle[aria-expanded=true]');
+    await p.click('.personal-icons + .choice-toggle[aria-expanded=true]');
+    await p.waitForSelector('.personal-icons[inert] [value="rocket"][aria-pressed=true]');
+    await p.waitForSelector('.swatches[inert] .custom-chip');
+    await p.mouse.move(0, 0);
+  } },
+  { name: 'onboarding-name-browse', mode: 'fresh', hash: '#/welcome/1', ready: '.personal-browse', then: async p => {
+    await p.locator('.personal-browse').click();
     await p.waitForSelector('.icon-dialog .icon-pick');
   } },
-  { name: 'onboarding-name-scroll', mode: 'fresh', hash: '#/welcome/1', ready: '.personal-label button', screenOnly: true, then: async p => {
-    await p.click('.personal-label button');
+  { name: 'onboarding-name-scroll', mode: 'fresh', hash: '#/welcome/1', ready: '.personal-browse', screenOnly: true, then: async p => {
+    await p.click('.personal-browse');
     await p.waitForSelector('.pick-grid .icon-pick');
     if (await p.evaluate(() => document.querySelectorAll('.pick-grid .icon-pick').length >= 120)) throw new Error('Expected a partial icon list');
     for (const index of [61, 121]) {
@@ -186,7 +191,10 @@ export const SCREENS: Screen[] = [
     await p.click('.name-row button');
     await p.waitForSelector('.personal-icons [aria-pressed=true] i');
     await p.waitForSelector('.personal-options .swatch[aria-pressed=true]');
-    await p.waitForFunction(() => document.querySelector('.name-address strong')?.textContent !== 'before-shuffle');
+    await p.waitForFunction(() => {
+      const name = document.querySelector<HTMLInputElement>('.name-row input')?.value;
+      return name && name !== 'before-shuffle' && document.querySelector('.name-preview')?.textContent?.startsWith(name + '.');
+    });
   } },
   // tubs.dev refused the name: the web step sends the owner back here.
   { name: 'onboarding-name-taken', mode: 'web-taken', hash: '#/welcome/3', ready: '.web-choice', then: async (p) => {
@@ -280,13 +288,14 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('.setup-option input[type=password]');
   } },
   { name: 'onboarding-web-proxy', mode: 'fresh', hash: '#/welcome/3', ready: '.setup-option', then: async p => {
-    await openStacks(p);
+    await p.waitForSelector('.web-step .setup-option:not([inert]) > summary');
+    if (await p.locator('.web-step .stack-toggle').count()) throw new Error('Web address choices must be directly available');
     await p.locator('.setup-option > summary').nth(1).click();
     await p.locator('.prov-proxies > button').click();
     await p.waitForSelector('.prov-proxies form');
   } },
   { name: 'onboarding-web-dashboard', mode: 'fresh', hash: '#/welcome/3', ready: '.setup-option', then: async p => {
-    await openStacks(p);
+    await p.waitForSelector('.web-step .setup-option:not([inert]) > summary');
     await p.locator('.setup-option > summary').last().click();
     await p.waitForSelector('.dash-label');
   } },
@@ -314,7 +323,7 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('.web-step .tunnel-row dl');
   } },
   { name: 'onboarding-web-access', mode: 'web-extra', hash: '#/welcome/3', ready: '.web-step .tunnel-row', then: async p => {
-    await openStacks(p);
+    await p.waitForSelector('.web-step .setup-option:not([inert]) > summary');
     await p.locator('.setup-option > summary').last().click();
     await p.waitForSelector('.web-step .dash-row .switch');
   } },
@@ -371,6 +380,11 @@ export const SCREENS: Screen[] = [
     if (await p.locator('.web-step :text("tubs.dev")').count()) throw new Error('Unexpected tubs.dev offer');
   } },
   { name: 'onboarding-web-relay', mode: 'web-relay', hash: '#/welcome/3', ready: '.web-step .tunnel-row' },
+  { name: 'onboarding-signin-open', mode: 'fresh', hash: '#/welcome/4', ready: '.auth-provs .stack-toggle', then: async p => {
+    await p.locator('.auth-provs .stack-toggle[aria-expanded=false]').press('Enter');
+    await p.waitForSelector('.auth-provs:not(.folded) .auth-prov:not([inert]) :focus');
+    if (await p.locator('.auth-prov[inert]').count()) throw new Error('Sign-in options still inert after expansion');
+  } },
   { name: 'onboarding-signin', mode: 'fresh', hash: '#/welcome/4', ready: '.wizard .auth-prov' },
   { name: 'onboarding-github', mode: 'fresh', hash: '#/welcome/5', ready: '.wizard .gh-start .btn-github' },
   { name: 'onboarding-github-token', mode: 'fresh', hash: '#/welcome/5', ready: '.wizard .gh-start', then: (p) => p.locator('.gh-alt > summary').click() },
@@ -384,6 +398,11 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('.wizard .rules:not(.folded) ~ .rule-add:not(.stack-hidden)');
   } },
   { name: 'onboarding-agents', mode: 'fresh', hash: '#/welcome/7', ready: '.wizard .agent-host' },
+  { name: 'onboarding-agents-preview', mode: 'fresh', hash: '#/welcome/7', ready: '.wizard .agent-preview', then: async p => {
+    await p.locator('.agent-preview[aria-expanded=false]').press('Enter');
+    await p.waitForSelector('.agent-preview[aria-expanded=true]');
+    await p.waitForSelector('.agent-prompt:visible');
+  } },
   { name: 'onboarding-agents-host', mode: 'agent-host', loopbackOnly: true, hash: '#/welcome/7', ready: '.host-review' },
   { name: 'onboarding-agents-host-review', mode: 'agent-host', loopbackOnly: true, hash: '#/welcome/7', ready: '.host-review', then: async p => {
     await p.locator('.host-ssh').click();
@@ -701,7 +720,8 @@ export const SCREENS: Screen[] = [
   } },
   { name: 'tub-analytics-down', mode: 'analytics-down', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
     await openSection(p, 'analytics');
-    await p.waitForSelector('.an-empty');
+    await p.waitForSelector('.an-empty:has-text("7 days")');
+    await p.waitForSelector('.an-body .relay-note:has-text("Pageviews are unavailable")');
   } },
   // jellyfin's pages don't carry the tag: its visitors come from the requests tubd's Caddy saw.
   { name: 'tub-analytics-traffic', hash: '#/tub/jellyfin', ready: '.sec-stage', then: async (p) => {
@@ -853,7 +873,7 @@ export const SCREENS: Screen[] = [
     await p.waitForTimeout(450);
   } },
   { name: 'tub-page-customize', hash: '#/tub/notes/x-writing', ready: '.wg-chart', then: async (p) => {
-    await p.locator('.sec:not([hidden]) .tubpage-head').getByRole('button', { name: 'Customize' }).click();
+    await p.locator('.sec:not([hidden]) .glance-own-head').getByRole('button', { name: 'Customize' }).click();
     await p.waitForSelector('.wgrid.editing .wcell-del');
   } },
   { name: 'tub-icon-search', hash: '#/tub/notes/services', ready: '.mark-btn', screenOnly: true, then: async p => {
@@ -1295,7 +1315,7 @@ export const SCREENS: Screen[] = [
     hash: '#/settings/public',
     ready: '.proxy-logo',
     then: async (p) => {
-      await p.locator('.prov', { hasText: 'Reverse proxies' }).getByRole('button', { name: 'Add another domain' }).click();
+      await p.locator('.prov', { hasText: 'Reverse proxies' }).getByRole('button', { name: 'Add domain' }).click();
       await p.locator('.kind', { hasText: 'Caddy' }).first().click();
       await p.locator('.prov', { hasText: 'Reverse proxies' }).locator('.tunnel-add form').scrollIntoViewIfNeeded();
     },

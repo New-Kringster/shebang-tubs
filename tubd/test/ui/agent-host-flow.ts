@@ -31,9 +31,8 @@ try {
   assert.ok(await page.locator('.host-review').isDisabled());
   assert.equal((await page.request.post(endpoint)).status(), 403);
   assert.equal((await page.request.post(endpoint, { headers: { 'x-tubd-csrf': '1', authorization: 'Bearer fixture' } })).status(), 403);
-  // Onboarding folds sudo under SSH: open the list, as a person would.
-  const unfold = () => page.locator('.host-choices + .stack-toggle[aria-expanded=false]').click();
-  await unfold();
+  assert.ok(await ssh.isVisible() && await sudo.isVisible());
+  assert.equal(await page.locator('.host-choices + .stack-toggle, .access-panel .kinds + .stack-toggle').count(), 0);
   // Leaving the last step and returning through House rules must discard
   // unapproved switches, including in the Personalize wizard.
   await ssh.check();
@@ -48,7 +47,7 @@ try {
   assert.deepEqual(writes, []);
 
   await page.goto(mock.url + '/#/welcome/7');
-  await unfold();
+  await sudo.waitFor();
   await ssh.check();
   await sudo.check();
   await ssh.uncheck();
