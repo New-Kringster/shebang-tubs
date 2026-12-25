@@ -87,12 +87,13 @@ try {
   const inSuite = async (name: string) => (await store.deploy('notes', await zipWith(`{provider: shebang, suite: ${name}}`))).warnings.map((w) => w.message).filter((m) => /^Suite /.test(m));
   assert.deepEqual(await inSuite('Post'), []);
   assert.deepEqual(await inSuite('Post'), []);
-  assert.deepEqual(apis.s.suiteCalls, [{ method: 'PUT', client: 'sh-2', name: 'Post', apps: [] }]);
+  const changes = () => apis.s.suiteCalls.filter((c) => c.method !== 'GET');
+  assert.deepEqual(changes(), [{ method: 'PUT', client: 'sh-2', name: 'Post', apps: [] }]);
   apis.s.blocked.add('sh-1'); // the app both of the tub's clients are of
-  assert.deepEqual(await inSuite('Mail'), ['Suite "Mail" is off. Its owner turned it off at auth.shebang.pro/account.']);
+  assert.deepEqual(await inSuite('Mail'), ['Suite "Post" is off. Its owner turned it off at auth.shebang.pro/account.']);
   apis.s.blocked.clear();
   await store.deploy('notes', await zipWith('sherlock'));
-  assert.deepEqual(apis.s.suiteCalls.slice(2).map((c) => [c.method, c.client]), [['DELETE', 'sh-2']]);
+  assert.deepEqual(changes().slice(2).map((c) => [c.method, c.client]), [['DELETE', 'sh-2']]);
 
   step('switching the tub to custom gives it a secret of its own and calls no provider');
   await store.deploy('notes', await zipWith('custom'));

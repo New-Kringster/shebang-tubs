@@ -377,21 +377,34 @@ export class Providers {
    * Makes the suite the client's app is in exactly that app and those of
    * `siblings` (client IDs), with this name, and turns it on; without a name,
    * turns it off (sherlock's /oauth/v1/suite). It changes the suite the
-   * caller is in, so who calls matters: see TubStore.syncSuites. Never throws.
-   * 'unsupported' is a server without the call.
+   * caller is in, so who calls matters: see syncSuites. Never throws.
    */
   async syncSuite(client: { id: string; secret: string }, suite: string | undefined, siblings: string[], signal: AbortSignal = AbortSignal.timeout(SUITE_TIMEOUT)): Promise<{ answer: SuiteAnswer; note?: string }> {
+    const r = await this.suiteCall(suite === undefined ? 'DELETE' : 'PUT', client, signal, suite === undefined ? undefined : { name: suite, apps: siblings });
+    // Done only if the answer says so: a suite that is on, or one that isn't.
+    const answer = r.answer === 'ok' && (r.suite?.on === true) !== (suite !== undefined) ? 'failed' : r.answer;
+    const note = suite === undefined ? undefined : suiteNote(answer, suite);
+    return { answer, ...(note ? { note } : {}) };
+  }
+
+  /** The suite the client's app is in, on or off. `apps` names each app the same way to every client in the suite. Never throws. */
+  async viewSuite(client: { id: string; secret: string }, signal: AbortSignal = AbortSignal.timeout(SUITE_TIMEOUT)): Promise<{ answer: SuiteAnswer; suite?: SuiteView }> {
+    const { answer, suite } = await this.suiteCall('GET', client, signal);
+    return { answer, ...(suite ? { suite } : {}) };
+  }
+
+  private async suiteCall(method: 'GET' | 'PUT' | 'DELETE', client: { id: string; secret: string }, signal: AbortSignal, body?: { name: string; apps: string[] }): Promise<{ answer: SuiteAnswer; suite?: SuiteView }> {
     // Only the status or the network error is logged: no secret, nothing the server said.
     const refuse = (answer: SuiteAnswer, why: string) => {
-      console.error(`could not ${suite === undefined ? 'turn a suite off' : `change the suite "${suite}"`}: ${why}`);
-      return { answer, ...(suite === undefined ? {} : { note: suiteNote(answer, suite) }) };
+      console.error(`could not ${body ? `change the suite "${body.name}"` : method === 'GET' ? 'read a suite' : 'turn a suite off'}: ${why}`);
+      return { answer };
     };
     let res: Response;
     try {
       res = await this.fetch(`${new URL(this.sherlockIssuer).origin}/oauth/v1/suite`, {
-        method: suite === undefined ? 'DELETE' : 'PUT',
-        headers: { authorization: basicAuth(client), ...(suite === undefined ? {} : { 'content-type': 'application/json' }) },
-        ...(suite === undefined ? {} : { body: JSON.stringify({ name: suite, apps: siblings }) }),
+        method,
+        headers: { authorization: basicAuth(client), ...(body ? { 'content-type': 'application/json' } : {}) },
+        ...(body ? { body: JSON.stringify(body) } : {}),
         redirect: 'error',
         signal,
       });
@@ -399,10 +412,13 @@ export class Providers {
       return refuse('failed', `could not reach the shebang account: ${(err as Error).message}`);
     }
     if (res.status === 404) return { answer: 'unsupported' };
-    const body = (await res.json().catch(() => undefined)) as { suite?: { on?: unknown } | null; error?: unknown } | undefined;
-    // Done only if the answer says so: a suite that is on, or one that isn't.
-    if (res.status === 200 && body?.suite !== undefined && (body.suite?.on === true) === (suite !== undefined)) return { answer: 'ok' };
-    const refusal = SUITE_REFUSALS.find((r) => r === body?.error);
+    const said = (await res.json().catch(() => undefined)) as { suite?: { name?: unknown; on?: unknown; apps?: { client_id?: unknown }[] } | null; error?: unknown } | undefined;
+    if (res.status === 200 && said?.suite === null) return { answer: 'ok' };
+    if (res.status === 200 && said?.suite && Array.isArray(said.suite.apps)) {
+      return { answer: 'ok', suite: { name: String(said.suite.name), on: said.suite.on === true, apps: said.suite.apps.map((a) => String(a?.client_id)).sort() } };
+    }
+    const refusal = SUITE_REFUSALS.find((r) => r === said?.error);
+    if (res.status === 401) return refuse('unknown', 'the shebang account does not know the client');
     return refuse(refusal && (res.status === 403 || res.status === 409) ? refusal : 'failed', `the shebang account answered ${res.status}`);
   }
 
@@ -491,7 +507,9 @@ export class Providers {
 }
 
 const SUITE_REFUSALS = ['no_owner', 'different_owner', 'turned_off_by_owner', 'in_another_suite'] as const;
-export type SuiteAnswer = 'ok' | 'unsupported' | 'failed' | (typeof SUITE_REFUSALS)[number];
+/** 'unsupported': a server without the calls. 'unknown': it doesn't know the client that called, which was deleted. */
+export type SuiteAnswer = 'ok' | 'unsupported' | 'unknown' | 'failed' | (typeof SUITE_REFUSALS)[number];
+export interface SuiteView { name: string; on: boolean; apps: string[] }
 /** The most a deploy waits for all its suite calls together. */
 export const SUITE_TIMEOUT = 20_000;
 
@@ -502,6 +520,7 @@ export function suiteNote(answer: SuiteAnswer, suite: string): string | undefine
     case 'no_owner': return `Suite "${suite}" needs Shebang services connected in Settings.`;
     case 'different_owner': return `Suite "${suite}" needs all its tubs to have the same owner. Deploy each one again with Shebang services connected in Settings.`;
     case 'in_another_suite': return `Suite "${suite}" can't take a tub whose app is in another suite. Take it out of that suite first.`;
+    case 'unknown':
     case 'failed': return `Suite "${suite}" couldn't be updated. The next deploy tries again.`;
     default: return undefined;
   }

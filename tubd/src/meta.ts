@@ -439,5 +439,5 @@ function stringList(v: unknown, field: string): string[] {
 export function accountRequired(meta: TubMeta, fallback: ProviderId | undefined): string | undefined {
   const provider = meta.auth?.provider === 'default' ? fallback : meta.auth?.provider;
   if (provider !== 'sherlock' || meta.account) return undefined;
-  return 'tub.yaml signs users in with their shebang account, so the app needs an account page of its own with at least sign-out and account deletion (the account frame or the account API). Add its path to tub.yaml, for example account: /settings/account. How: shebang-tubs guide accounts';
+  return 'tub.yaml signs users in with their shebang account, so the app needs an account page of its own with at least sign-out and account deletion (use the account frame). Add its path to tub.yaml, for example account: /settings/account. How: shebang-tubs guide accounts';
 }

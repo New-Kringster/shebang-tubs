@@ -108,11 +108,11 @@ export interface TubRecord {
     owner?: 'recorded' | 'owned';
   };
   /**
-   * The suite the tub's sign-in app is in, as the shebang account last
-   * confirmed it, with every tub it held then. It is about the app whose
-   * credentials .env holds, so it outlives a change of provider or address
-   * and goes when the tub starts a new app (TubStore.syncSuites).
-   * unsure: a later call got no clear answer, so it may be any of these tubs.
+   * The suite the tub's sign-in app was last put in, with every tub in it
+   * then. While tub.yaml says the same, nothing is asked. It is about the app
+   * whose credentials .env holds, so it outlives a change of provider or
+   * address and goes when the tub starts a new app (syncSuites).
+   * unsure: the last call got no clear answer, so ask again.
    */
   suite?: { name: string; tubs: string[]; unsure?: true };
   /** The tub's hosted app or its fleet relay app (relay:host/node/tub). */

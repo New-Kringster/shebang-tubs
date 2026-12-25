@@ -54,6 +54,9 @@ Three things about a person, in the ID token and from userinfo:
 
 - `sub`: their ID, and the key for your own user record.
 - `name`: can be `null` or missing, and two people can have the same one.
+  Until shebang accounts change (see Suites below), `name` can be the person's
+  email when they have no name. Don't show it to other people without checking
+  that it isn't one.
 - `picture`: the address of their picture. Can be `null` or missing.
 
 Don't ask for or rely on the email, and don't find people by it. If the app
@@ -79,13 +82,20 @@ when the last tub drops `suite`. Each tub needs a public address and Shebang
 services connected in Settings. A tub that gets its first address after its
 last deploy joins at the next one. Previews are never in a suite.
 
-People who agree are given one more ID, `suite_id`, beside `sub` in the ID
-token and userinfo. It is the same in every tub of the suite.
+A suite's tubs belong on one instance. An instance only knows its own tubs, so
+a copy of a tub on another instance can push the others out of the suite.
+
+Suite IDs, and the question to people, start with a coming change to shebang
+accounts. Until then nobody is asked and `suite_id` is absent, so you can set
+a suite up now. After it, people who agree are given one more ID, `suite_id`,
+beside `sub` in the ID token and userinfo. It is the same in every tub of the
+suite.
 
 - Store it beside `sub`, and match people across your tubs with it and with
   nothing else. Never use it as the key for an account.
-- Expect it to be missing. It is sent only once the person has agreed, and it
-  can go away at any time. The app must work without it.
+- Expect it to be missing, also after the change: it is sent only once the
+  person has agreed, and it can go away at any time. The app must work without
+  it.
 - While it is missing, treat the accounts as two people. Don't show or share
   the link between them, and don't delete anything.
 
