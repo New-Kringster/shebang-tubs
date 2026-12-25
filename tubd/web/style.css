@@ -1241,6 +1241,18 @@ button.tile-name { padding: 0; border: 0; background: none; color: var(--ink); f
 /* A folder opened: its tubs in a dialog, its name editable in place. */
 dialog.folder-dialog[open] { animation: folder-open 240ms var(--ease); }
 @keyframes folder-open { from { opacity: 0; scale: 0.96; } }
+/* Its tubs coming out of its card, and going back in. */
+dialog.folder-dialog.dealing[open] { animation: none; }
+body dialog.popup.folder-dialog.dealing, .dealing > .folder-tiles { overflow: visible; }
+.dealing > .folder-tiles > .tile { position: relative; }
+.dealing::backdrop, .dealing > :is(.folder-title, .actions) { animation: deal-fade 300ms var(--ease) both; }
+.dealing > :is(.folder-title, .actions) { animation-delay: 140ms; }
+@keyframes deal-fade { from { opacity: 0; } }
+.folder-card.dealt .folder-sheets > * { opacity: 0; }
+.folder-card.dealt .folder-sheets > :nth-child(2) { transition-delay: 55ms; }
+.folder-card.dealt .folder-sheets > :nth-child(3) { transition-delay: 110ms; }
+.dealing-back { position: fixed; inset: 0; width: auto; height: auto; margin: 0; padding: 0; border: 0; overflow: visible; background: none; pointer-events: none; }
+.dealing-back::backdrop { background: #000000db; backdrop-filter: blur(14px); animation: deal-fade 260ms var(--ease) reverse both; }
 .folder-tiles { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); max-height: min(60vh, 560px); overflow: auto; padding: 2px; }
 .tag-core { color: var(--ink-2); border-style: dashed; }
 
@@ -2732,7 +2744,7 @@ body:not(.at-door) dialog.tub-connection-dialog[open] { border-radius: 0; paddin
 .cdn-bare > svg, .cdn-tree button:not([data-path=""]) svg { color:var(--front,#e9b949); fill:currentColor; opacity:1; }
 /* Tubs look out of their folder: each sheet is in the tub's color, or carries its app's logo. */
 .folder-tile .folder-sheets { inset-block-start:19px; }
-.folder-tile .folder-sheets .mark { flex:0 1 36%; width:auto; height:100%; min-width:0; padding-top:5px; place-items:start center; border-radius:7px 7px 0 0; box-shadow:0 0 6px #0005; transition:translate .18s ease-out; }
+.folder-tile .folder-sheets .mark { flex:0 1 36%; width:auto; height:100%; min-width:0; padding-top:5px; place-items:start center; border-radius:7px 7px 0 0; box-shadow:0 0 6px #0005; transition:translate .18s ease-out, opacity .12s ease-out; }
 .folder-tile .folder-sheets .mark:not(.solid, .light) { background:#f4f3ee; }
 .folder-sheets .mark + .mark { margin-left:-4%; margin-top:3px; }
 .folder-sheets .mark + .mark + .mark { margin-top:6px; }
@@ -2746,7 +2758,7 @@ body:not(.at-door) dialog.tub-connection-dialog[open] { border-radius: 0; paddin
 .folder-glyph { display:inline-grid; flex:none; color:var(--front,#e9b949); }
 .folder-glyph .icon { color:inherit; fill:currentColor; }
 .tt-folder { display:inline-flex; align-items:center; gap:7px; }
-@media(prefers-reduced-motion:reduce) { .folder-sheets > * { transition:none; } }
+@media(prefers-reduced-motion:reduce) { .folder-sheets > *, .folder-tile .folder-sheets .mark { transition:none; } }
 .cdn-symbol input { width:20px; height:20px; margin:0; }
 label.cdn-symbol { cursor:pointer; }
 .cdn-main small a { color:inherit; text-decoration:underline; text-underline-offset:2px; }

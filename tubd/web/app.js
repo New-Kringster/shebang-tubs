@@ -2192,7 +2192,7 @@ function sortableTubs(grid, scope, changed) {
       if (place.tub) {
         /** @type {{ name: string }} */
         const made = await api('POST', '/v1/groups', { tubs: [place.tub, tub] });
-        openFolder(made.name, changed, true);
+        openFolder(made.name, changed, { naming: true });
       } else await putInFolder(tub, place.out ? null : place.folder ?? null);
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Could not move the tub', 'bad');
@@ -2574,7 +2574,7 @@ function folderMenu(name, members, refresh) {
     }),
     start.length ? { icon: 'play', label: 'Start all', onclick: () => powerAll(start, 'start', refresh) } : null,
     stop.length ? { icon: 'stop', label: 'Stop all', onclick: () => powerAll(stop, 'stop', refresh) } : null,
-    { icon: 'pencil', label: 'Rename', onclick: () => openFolder(name, refresh, true) },
+    { icon: 'pencil', label: 'Rename', onclick: () => openFolder(name, refresh, { naming: true, members }) },
     open
       ? { icon: 'folder', label: 'Show as tile', onclick: change(() => api('PUT', `${url}/open`, { on: false })) }
       : { icon: 'layers', label: 'Keep open', onclick: change(() => api('PUT', `${url}/open`, { on: true })) },
@@ -2597,7 +2597,7 @@ function folderTile(name, members, refresh) {
   const st = folderState(members);
   const el = folderCard({
     sheets: members.slice(0, 3).map((t) => tubMark(t)),
-    name: h('button', { type: 'button', class: 'folder-card-name', onclick: () => openFolder(name, refresh) }, name),
+    name: h('button', { type: 'button', class: 'folder-card-name', onclick: () => openFolder(name, refresh, { members }) }, name),
     words: [st.tone === 'warn' ? icon('alert', 13) : null, st.words],
     more: menu(`More for ${name}`, () => folderMenu(name, members, refresh)),
     color: pageOrder.colors?.[name],
@@ -2680,9 +2680,12 @@ async function tubsAndCore() {
 /**
  * A folder, opened: its tubs, its name to change, and Start all and Stop all.
  * tubs core opens the same way and lists tubd's own containers first.
- * @param {string} name @param {() => Promise<void>} after @param {boolean} [naming] starts with the name ready to change
+ * Opened from its card, the tubs already known come out of it, and go back in
+ * when it closes.
+ * @param {string} name @param {() => Promise<void>} after
+ * @param {{ naming?: boolean, members?: Tub[] }} [o] naming: starts with the name ready to change
  */
-function openFolder(name, after, naming = false) {
+function openFolder(name, after, { naming = false, members: known } = {}) {
   const isCore = name === CORE_GROUP;
   let current = name;
   let renaming = false;
@@ -2734,29 +2737,177 @@ function openFolder(name, after, naming = false) {
   if (naming) rename();
   let first = true;
   let asked = 0;
+  /** @type {Promise<unknown>} */
+  let dealt = Promise.resolve();
+  /** The folder's card on the page behind, if it has one. */
+  const card = /** @type {HTMLElement | null} */ (document.querySelector(`.folder-tile[data-folder="${CSS.escape(name)}"]`));
+  const page = location.hash;
   const draw = async () => {
     const turn = ++asked;
     const { tubs, core } = await tubsAndCore();
+    await dealt; // a redraw would cut the tiles off on their way out
     if (turn !== asked || renaming) return; // a later question has the newer answer
+    show(tubs, core);
+  };
+  /** @param {Tub[]} tubs @param {CoreContainer[]} core */
+  const show = (tubs, core) => {
     const members = tubs.filter((t) => (isCore ? placeOf(t) === 'core' : t.group === current && placeOf(t) === 'list'));
     if (ordering.busy()) return;
     if (!isCore && !first && !members.length && d.open) return d.close();
     ordering.sort(members);
     const tiles = [...(isCore ? core.map(coreTile) : []), ...members.map((t) => tubTile(t, draw, { compact: true }))];
-    renew(grid, ...(tiles.length ? tiles : [h('p', { class: 'muted small' }, isCore ? 'Nothing here yet.' : 'This folder is empty')]));
+    const shown = tiles.length ? tiles : [h('p', { class: 'muted small' }, isCore ? 'Nothing here yet.' : 'This folder is empty')];
+    if (first) grid.replaceChildren(...shown);
+    else renew(grid, ...shown);
     const { start, stop } = folderPower(members);
     actions.replaceChildren(
       ...(stop.length ? [h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => powerAll(stop, 'stop', draw) }, 'Stop all')] : []),
       ...(start.length ? [h('button', { type: 'button', class: 'btn btn-primary', onclick: () => powerAll(start, 'start', draw) }, 'Start all')] : []));
-    if (first) arrive([...grid.children]);
+    if (first) {
+      const out = known && card && dealOut(d, grid, card);
+      if (out) dealt = out;
+      else arrive([...grid.children]);
+    }
     first = false;
   };
+  if (known?.length) show(known, []);
   draw().catch((err) => grid.replaceChildren(errorBox(err)));
   // Kept current while it is open (the page behind pauses while a dialog is up).
   const timer = setInterval(() => d.isConnected ? !document.hidden && draw().catch(() => undefined) : clearInterval(timer), POLL_MS);
+  // Where the tiles are has to be read before the dialog is gone.
+  const shut = d.close.bind(d);
+  d.close = () => {
+    // Closed while they are still on their way out, they are simply gone.
+    if (card && d.open) dealBack(d.classList.contains('dealing') || location.hash !== page ? [] : inView(grid), card);
+    shut();
+  };
+  d.addEventListener('cancel', (e) => {
+    if (e.target !== d || e.defaultPrevented) return;
+    e.preventDefault();
+    d.close();
+  });
+  // Pressing a tub goes to its page, which the folder would cover.
+  const left = () => d.close();
+  addEventListener('hashchange', left);
   d.addEventListener('close', () => {
+    removeEventListener('hashchange', left);
     clearInterval(timer);
-    after().catch(() => undefined);
+    if (location.hash === page) after().catch(() => undefined);
+  });
+}
+
+/**
+ * The way between a folder's card and its tiles. Each tile's logo starts on
+ * the same logo in the card, no wider than the sheet it is on there, and the
+ * tile unfolds as it reaches its place. Tubs the card has no sheet for come
+ * from behind the last one.
+ * @param {HTMLElement[]} tiles @param {HTMLElement} card
+ */
+function dealing(tiles, card) {
+  const sheets = /** @type {HTMLElement[]} */ ([...card.querySelectorAll('.folder-sheets > *')]);
+  /** The logo itself, not the status on its corner. @param {Element | null | undefined} mark */
+  const logo = (mark) => (mark?.querySelector(':scope > :is(img, svg, i:not(.dot), .letter)') ?? mark)?.getBoundingClientRect();
+  return tiles.map((el, i) => {
+    const sheet = sheets[Math.min(i, sheets.length - 1)];
+    // A logo that has just been drawn may have no size yet; its mark always has.
+    const mark = el.querySelector('.mark');
+    const a = logo(sheet), b = mark?.getBoundingClientRect(), t = el.getBoundingClientRect();
+    if (!a?.width || !b?.width) return null;
+    const cx = b.x + b.width / 2 - t.x, cy = b.y + b.height / 2 - t.y;
+    const dx = a.x + a.width / 2 - t.x - cx, dy = a.y + a.height / 2 - t.y - cy;
+    const scale = Math.min(1, a.width / (logo(mark)?.width || b.width));
+    const tilt = (i % 2 ? 1 : -1) * (3 + (i % 3) * 2);
+    const folded = `inset(0 ${Math.max(0, t.width - 2 * cx)}px 0 0 round 14px)`;
+    return {
+      el, origin: `${cx}px ${cy}px`, folded,
+      inCard: `translate(${dx}px, ${dy}px) scale(${scale})`,
+      above: `translate(${dx * 0.94}px, ${dy - 46}px) rotate(${tilt}deg) scale(${Math.min(1, scale * 1.25)})`,
+    };
+  }).filter((x) => x !== null);
+}
+/** How long after the one before each tile leaves: many tiles take no longer than a few. @param {number} count */
+const dealGap = (count) => Math.min(55, 330 / count);
+
+/**
+ * Deals a folder's tubs out of its card into their places. Resolves when the
+ * last has landed; null when there is nothing to see of it.
+ * @param {HTMLDialogElement} d @param {HTMLElement} grid @param {HTMLElement} card
+ */
+function dealOut(d, grid, card) {
+  if (calm() || !onScreen(card)) return null;
+  const tiles = inView(grid);
+  // Tiles fly from outside the list, which would cut them off: it stops
+  // scrolling for the moment, keeping the room its scrollbar took.
+  const bar = grid.offsetWidth - grid.clientWidth;
+  d.classList.add('dealing'); // first, as it stills the popup's own arrival, which would skew the measures
+  const ways = dealing(tiles, card);
+  if (!ways.length) {
+    d.classList.remove('dealing');
+    return null;
+  }
+  card.classList.add('dealt');
+  if (bar) grid.style.paddingInlineEnd = `${bar + 2}px`;
+  const later = /** @type {HTMLElement[]} */ ([...grid.children]).filter((x) => !tiles.includes(/** @type {HTMLElement} */ (x)));
+  for (const x of later) x.style.visibility = 'hidden';
+  const gap = dealGap(ways.length);
+  const flights = ways.map(({ el, origin, folded, inCard, above }, i) => {
+    el.style.transformOrigin = origin;
+    el.style.zIndex = String(ways.length - i);
+    return el.animate([
+      { transform: inCard, clipPath: folded, opacity: 0, easing: 'cubic-bezier(.3, 0, .4, 1)' },
+      { transform: above, clipPath: folded, opacity: 1, offset: 0.26, easing: 'cubic-bezier(.2, .85, .28, 1)' },
+      { transform: 'none', clipPath: 'inset(0 0 0 0 round 14px)', opacity: 1 },
+    ], { duration: 560, delay: i * gap, fill: 'backwards' }).finished.catch(() => undefined);
+  });
+  return Promise.all(flights).then(() => {
+    d.classList.remove('dealing');
+    grid.style.paddingInlineEnd = '';
+    for (const { el } of ways) el.style.transformOrigin = el.style.zIndex = '';
+    for (const x of later) x.style.visibility = '';
+    move(later, { opacity: [0, 1] });
+  });
+}
+
+/**
+ * And back in. The folder closes at once: these are pictures of its tiles,
+ * over a page that can already be used.
+ * @param {HTMLElement[]} tiles @param {HTMLElement} card
+ */
+function dealBack(tiles, card) {
+  const done = () => card.classList.remove('dealt');
+  const ways = calm() || !onScreen(card) ? [] : dealing(tiles, card);
+  if (!ways.length) return done();
+  const layer = h('div', { class: 'popup dealing-back', popover: 'manual', 'aria-hidden': 'true', inert: true });
+  const gap = dealGap(ways.length) * 0.6;
+  const flights = ways.map(({ el, origin, folded, inCard }, i) => {
+    const at = el.getBoundingClientRect();
+    const copy = /** @type {HTMLElement} */ (el.cloneNode(true));
+    copy.removeAttribute('id');
+    copy.style.cssText = `position:fixed;margin:0;left:${at.x}px;top:${at.y}px;width:${at.width}px;height:${at.height}px;transform-origin:${origin}`;
+    layer.append(copy);
+    return () => copy.animate([
+      { transform: 'none', clipPath: 'inset(0 0 0 0 round 14px)', opacity: 1 },
+      { opacity: 1, offset: 0.8 },
+      { transform: inCard, clipPath: folded, opacity: 0 },
+    ], { duration: 300, delay: (ways.length - 1 - i) * gap, easing: 'cubic-bezier(.5, 0, .3, 1)', fill: 'both' }).finished.catch(() => undefined);
+  });
+  document.body.append(layer);
+  layer.showPopover();
+  // The card's own sheets take over as the last tiles fade into it.
+  setTimeout(done, 200 + gap * (ways.length - 1));
+  Promise.all(flights.map((go) => go())).then(() => layer.remove());
+}
+/** @param {HTMLElement} el */
+function onScreen(el) {
+  const r = el.getBoundingClientRect();
+  return r.width > 0 && r.bottom > 0 && r.top < innerHeight;
+}
+/** The tiles of a list that can be seen without scrolling it. @param {HTMLElement} grid */
+function inView(grid) {
+  const g = grid.getBoundingClientRect();
+  return /** @type {HTMLElement[]} */ ([...grid.querySelectorAll(':scope > .tile')]).filter((x) => {
+    const r = x.getBoundingClientRect();
+    return r.top < g.bottom - 4 && r.bottom > g.top + 4;
   });
 }
 
@@ -2784,7 +2935,7 @@ async function folderPicker(t, after) {
         choice('plus', 'New folder', async () => {
           /** @type {{ name: string }} */
           const made = await api('POST', '/v1/groups', { tubs: [t.name] });
-          openFolder(made.name, after, true);
+          openFolder(made.name, after, { naming: true });
         }),
         t.group ? choice('x', 'No folder', () => putInFolder(t.name, null)) : null),
     ];
