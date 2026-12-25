@@ -330,14 +330,16 @@ const PICTURES = {
     for (const [x, tall] of [[0.42, 15], [0.45, 10], [0.9, 18], [0.94, 11]]) weed(g, g.w * /** @type {number} */ (x), floor + 3, /** @type {number} */ (tall) * at.k, at.time);
     seabed(g, floor);
     // It crosses at its own pace, with a school behind it.
-    const span = g.w * 0.5, there = Math.sin(at.time * 0.32), way = Math.cos(at.time * 0.32) >= 0;
+    // On a small card it turns back before the check mark in the corner.
+    if (g.w < 150) at = { ...at, x: g.w * 0.52 };
+    const swim = Math.min(g.w * 0.18, g.w - at.x - 23 * at.k), there = Math.sin(at.time * 0.32), way = Math.cos(at.time * 0.32) >= 0;
     const next = seeded(23);
     for (let k = 0; k < 7; k++) {
-      const x = at.x + there * span * 0.36 - (way ? 1 : -1) * (24 + next() * 20) * at.k, y = at.y - 14 * at.k + (next() - 0.5) * 24 * at.k + Math.sin(at.time * 1.4 + k) * 1.5;
+      const x = at.x + there * swim - (way ? 1 : -1) * (24 + next() * 20) * at.k, y = at.y - 14 * at.k + (next() - 0.5) * 24 * at.k + Math.sin(at.time * 1.4 + k) * 1.5;
       for (let i = -3; i < 4; i++) for (let j = -1; j < 2; j++) if (Math.abs(j) * 2 + Math.abs(i) < 4 || (i === -3 && j)) g.mark(x + (way ? i : -i), y + j, i > 1 ? 0xffffffff : color('#a8ecff'));
     }
-    g.put(stamp('fish', at.k * 1.3, there * 0.05, !way), at.x + there * span * 0.36, at.y - 14 * at.k + Math.sin(at.time * 1.1) * 3);
-    g.bubbles(at.x + there * span * 0.36 + (way ? 14 : -14) * at.k, at.y - 16 * at.k, 26 * at.k, at.time, 6);
+    g.put(stamp('fish', at.k * 1.3, there * 0.05, !way), at.x + there * swim, at.y - 14 * at.k + Math.sin(at.time * 1.1) * 3);
+    g.bubbles(at.x + there * swim + (way ? 14 : -14) * at.k, at.y - 16 * at.k, 26 * at.k, at.time, 6);
   },
   // An agent with limits: the same fish, in its bowl.
   bowl(g, at) {
