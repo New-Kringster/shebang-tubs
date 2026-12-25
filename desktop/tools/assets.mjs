@@ -16,6 +16,10 @@ for (const path of [
   '../tubd/web/pressure.js',
   '../tubd/web/brands/instance-hat.svg',
   '../tubd/web/brands/sailor.png',
+  '../tubd/web/brands/dots-12.svg',
+  '../tubd/web/brands/dots-25.svg',
+  '../tubd/web/brands/dots-50.svg',
+  '../tubd/web/brands/dots-75.svg',
   '../tubd/web/fonts/Archivo-latin.woff2',
   '../tubd/web/fonts/OFL.txt',
   '../tubd/web/ocean/kelp.svg',
@@ -73,7 +77,7 @@ await writeFile(
     section(tide, '  .wordmark {', '  .round,').replace('/brands/', ''),
     // The overview itself, with its sea, reading, resource cards and services.
     (section(tide, '@scope (.tide) {', '\n}\n') + '\n}\n').replace(grain[0], 'url(grain.svg)').replaceAll('/brands/', ''),
-    section(tide, '.service-total {', '.tide-summary {'),
+    section(tide, '.service-total {', '.tide-summary {').replaceAll('/brands/', ''),
     section(tide, '/* ==== Light', '/* ---- Settings: a menu'),
   ].join('\n'),
 );

@@ -1,5 +1,8 @@
 import { drawMascot } from './tubbie.js';
 
+/** Where the water is in each overview drawn, for the night scene over it. @type {WeakMap<HTMLElement, { width: number, height: number, size: number, at: (x: number) => number }>} */
+export const waterlines = new WeakMap();
+
 // The wave and its cutouts follow the measured panel, including during resize.
 /** @param {HTMLElement} root @param {number|null} value @param {number} [severity] */
 export function drawSea(root, value, severity) {
@@ -75,6 +78,7 @@ export function drawSea(root, value, severity) {
         (0.03 * Math.sin(5 * a + layer * 0.28) + 0.011 * Math.sin(9 * a - layer * 0.23) + 0.014 * Math.sin(2 * a + layer * 0.16))
     );
   };
+  waterlines.set(root, { width: w, height: H, size, at: (x) => surface(x / w) });
   // Register the upturned nose and the detached brim to separate points on the crest.
   const restingTop = level + size * (0.15 - 100 / 106);
   const nose = 0.546,
