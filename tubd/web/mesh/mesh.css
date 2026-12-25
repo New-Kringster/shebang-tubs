@@ -351,8 +351,7 @@ tbody tr[tabindex]:hover, tbody tr.selected { background: var(--plate-hi); }
 /* The link panel and the rule dialog. */
 .with-icon { display: inline-flex; align-items: center; gap: 9px; }
 .dialog-body:has(> .direction-row) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
-.dialog-body > .setting-row.link-enforcement, .dialog-body > .field.port-field, .dialog-body > details.rule-notes,
-.dialog-body > details.rule-notes:not([open]) > summary { margin: 0; }
+.dialog-body > .setting-row.link-enforcement, .dialog-body > .field.port-field, .dialog-body > details.rule-notes { margin: 0; }
 .two.direction-row { grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px; }
 
 @media (prefers-reduced-motion: reduce) {

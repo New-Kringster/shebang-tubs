@@ -969,6 +969,8 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           const b = await body();
           providers.default = String(b.default ?? providers.default);
           if (Array.isArray(b.enabled)) for (const x of providers.providers) x.enabled = b.enabled.includes(x.id);
+          const clerk = b.clerk as { shared?: boolean } | undefined;
+          if (clerk) for (const x of providers.providers) if (x.id === 'clerk') x.shared = !!clerk.shared;
         }
         // Sherlock is one of the Shebang services: blocked without the agreement.
         const blocked = !consent(mode);

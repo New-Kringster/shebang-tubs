@@ -83,7 +83,18 @@ The workspace fills the browser window. Keep one gutter around the panels. The o
 
 ## Elevation & Depth
 
-Use the rim around the workspace and a quiet inset highlight on panels. Put fields and tracks in dark wells. Give menus and dialogs a solid surface and a shadow to separate them from the page. Reserve backdrop blur for an open dialog.
+Use the rim around the workspace and a quiet inset highlight on panels. Put fields and tracks in dark wells. Give menus a solid surface and a shadow to separate them from the page. Reserve backdrop blur for an open popup.
+
+## Popups
+
+A popup is words and fields on the darkened page: no card, icon, X or Cancel. Use `dialog` in the dashboard and `dialog` in the network editor; both supply the behavior below.
+
+- A short title, one line under it only when it says something the title does not, and one glowing button.
+- A field is one line with its name dimmed inside it.
+- Escape or a press outside closes it. After typing, the first press outside says “Press again to discard”.
+- Something shown once, such as a secret, sets `data-hold`. Only its own button or Escape closes it.
+- Keep the fact when an action deletes data, ends access or exposes something.
+- Terminals, logs and other tools draw their own window (`plain` false).
 
 ## Shapes
 

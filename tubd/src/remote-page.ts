@@ -32,10 +32,10 @@ export function remotePage(res: ServerResponse, status: { enabled: boolean; onli
       <div class="actions"><button class="btn btn-primary">Allow remote control</button></div>`}
     <div class="notice" data-tone="bad" role="alert" id="error"></div>
   </form></section></main>
-  ${status.enabled ? `<dialog aria-labelledby="confirm" aria-describedby="remote-route remote-effect">
+  ${status.enabled ? `<dialog class="popup confirm-dialog" aria-labelledby="confirm" aria-describedby="remote-route remote-effect">
     <h2 id="confirm">Turn off remote control?</h2>${route}
-    <div class="row"><button type="button" class="btn" id="cancel" autofocus>Cancel</button>
-    <button type="button" class="btn btn-danger" id="confirm-disconnect">Turn off</button></div></dialog>` : ''}
+    <div class="actions"><button type="button" class="btn btn-danger" id="confirm-disconnect">Turn off</button></div>
+    <button type="button" class="btn popup-close" id="cancel" autofocus>Close</button></dialog>` : ''}
   <script nonce="${nonce}">
   const form=document.querySelector('form'), dialog=document.querySelector('dialog');
   const input=form.querySelector('input'), button=form.querySelector('button'), error=document.querySelector('#error');
@@ -75,6 +75,10 @@ export function remotePage(res: ServerResponse, status: { enabled: boolean; onli
     setTimeout(statusCheck,online?12000:3000);
     button.onclick=()=>dialog.showModal();
     document.querySelector('#cancel').onclick=()=>dialog.close();
+    // As in the dashboard: a press that begins and ends outside closes it.
+    let outside=false;
+    dialog.onpointerdown=e=>{outside=e.target===dialog;};
+    dialog.onclick=e=>{if(outside && e.target===dialog)dialog.close();};
     document.querySelector('#confirm-disconnect').onclick=()=>{dialog.close();change();};
   }else {
     input.oninput=()=>{input.removeAttribute('aria-invalid');error.textContent='';};

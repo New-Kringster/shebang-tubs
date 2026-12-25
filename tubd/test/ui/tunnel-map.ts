@@ -23,14 +23,16 @@ try {
     await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 15 });
     await page.mouse.up();
     assert.deepEqual(errors, []);
-    await frame.getByText('Connect to Studio link').waitFor();
-    await frame.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await frame.getByText('Share via Studio link?').waitFor();
+    await page.mouse.click(300, 700); // a press outside closes it
+    await frame.locator('dialog').waitFor({ state: 'detached' });
   }
   await end.click();
   await frame.getByText('workstation', { exact: true }).waitFor();
-  await frame.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.keyboard.press('Escape');
+  await frame.locator('dialog').waitFor({ state: 'detached' });
   await frame.getByRole('button', { name: 'Tunnel', exact: true }).click();
-  await frame.getByText('I have a code').click();
+  await frame.getByText('Join with code').click();
   await frame.getByLabel('Connect code').fill('TEST');
   assert.deepEqual(errors, []);
   console.log('VLAN and device cables, tunnel inspector and code entry passed');

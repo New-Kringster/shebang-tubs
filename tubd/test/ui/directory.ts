@@ -16,7 +16,7 @@ try {
     for(const [mode,action,expected] of [
       ['relay-directory','Request access',{kind:'request',peer:'west',host:'home.example.com'}],
       ['relay-host','Approve',{kind:'approve',peer:'r_f4hmks'}],
-      ['relay-ready','Join head',{kind:'accept',peer:'r_f4hmks',host:'relay.example.com'}],
+      ['relay-ready','Join',{kind:'accept',peer:'r_f4hmks',host:'relay.example.com'}],
     ] as const) {
       await p.context().addCookies([{name:'mock',value:mode,url:mock.url}]);
       await p.goto(mock.url+'/?state='+mode+'#/settings/mesh');
@@ -24,7 +24,7 @@ try {
       if(mode==='relay-directory') {
         await p.locator('.head-choice').last().click();
         await p.getByText('Set up manually',{exact:true}).click();
-        await p.getByText(/Transfer the node export/).waitFor();
+        await p.getByText(/Copy the head’s node export/).waitFor();
       }
       await p.locator('.relay-provider').getByRole('button',{name:action,exact:true}).click();
       assert.equal(writes.length,0);

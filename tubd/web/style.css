@@ -116,9 +116,7 @@ code, pre, .mono { font-family: var(--font-mono); font-size: 13px; }
 .mark-btn:hover { transform: scale(1.05); }
 
 /* The icon picker. */
-dialog.icon-dialog { width: min(560px, calc(100vw - 32px)); --c: var(--ink); }
-.icon-dialog .row input[type="text"] { flex: 1; min-width: 140px; width: auto; }
-.icon-count { min-height: 20px; margin-top: 8px; }
+dialog.icon-dialog { --popup-w: 460px; --c: var(--ink); }
 .pick-grid {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 4px; align-content: start;
   height: 216px; overflow: auto; margin-top: 6px; padding: 6px; border-radius: var(--r-md); background: var(--well); border: 1px solid var(--edge);
@@ -389,7 +387,6 @@ details.fold[open] > summary { border-radius: var(--r-lg) var(--r-lg) 0 0; }
 .linked .btn { margin-left: auto; }
 .provider { padding: 14px 0; display: grid; gap: 10px; }
 .provider + .provider { border-top: 1px solid var(--edge); }
-.provider-fields { display: grid; gap: 10px; padding-left: 30px; }
 .connect p + p { margin-top: 8px; }
 details.alt > summary { cursor: pointer; color: var(--ink-2); font-size: 14px; font-weight: 600; margin-bottom: 14px; }
 
@@ -670,8 +667,6 @@ body.onboarding .side, body.onboarding .top { display: none; }
 .tunnel-eg { display: flex; align-items: center; gap: 9px; margin: 18px 0 0; padding: 11px 14px; border-radius: var(--r-md); background: oklch(1 0 0 / 0.045); color: var(--ink-2); font-size: 14px; }
 .tunnel-eg .icon { flex: none; color: var(--ink-3); }
 .tunnel-eg strong { color: var(--ink); font-family: var(--font-mono); font-size: 13px; font-weight: 600; }
-details.alt.provider-fields > summary { margin-bottom: 10px; }
-details.alt.provider-fields:not([open]) > summary { margin-bottom: 0; }
 
 /* ---- Hover notes --------------------------------------------------------------- */
 .pop {
@@ -735,22 +730,8 @@ span.has-note:not(.tag, .badge, .svc-icon, .tree-edit, .state, .meta-item), b.ha
 @media (prefers-reduced-motion: reduce) { .sk-bar { animation: none; } }
 
 /* ---- Sign-in providers --------------------------------------------------------- */
-.auth-provs { display: grid; gap: 10px; margin-bottom: 18px; }
-.auth-prov { display: grid; gap: 12px; padding: 16px; border-radius: var(--r-md); border: 1px solid var(--glass-edge, var(--edge)); background: oklch(1 0 0 / 0.025); transition: opacity 160ms var(--ease); }
-.auth-prov[data-on="false"] { opacity: 0.6; }
-.auth-prov[data-on="false"] .auth-prov-logo { filter: grayscale(0.8); }
-.auth-prov-head { display: flex; align-items: center; gap: 14px; }
-.auth-prov-logo { flex: none; width: 40px; height: 40px; border-radius: 11px; }
-img.auth-prov-logo[src$="clerk.svg"] { padding: 8px; background: oklch(1 0 0 / 0.92); }
-.auth-prov-text { flex: 1; min-width: 0; }
-.auth-prov-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.auth-prov-title .prov-name { font-size: 16px; }
-.auth-prov-what { margin-top: 2px; color: var(--ink-2); font-size: 13.5px; }
-.prov-default { display: inline-flex; }
-.tag-default { color: var(--ok); border-color: color-mix(in oklab, var(--ok) 40%, transparent); }
 .linkish { padding: 0; border: 0; background: none; color: var(--ink-3); font: 600 12px/1.3 var(--font-sans); cursor: pointer; text-decoration: underline; text-decoration-color: var(--edge-hi); text-underline-offset: 3px; }
 .linkish:hover { color: var(--ink); }
-.auth-prov details.alt.provider-fields { padding-left: 54px; }
 input.switch {
   appearance: none; -webkit-appearance: none; flex: none; position: relative; width: 40px; height: 24px; margin: 0; border-radius: 999px;
   background: oklch(1 0 0 / 0.14); border: 1px solid var(--edge-hi); cursor: pointer; transition: background 160ms var(--ease);
@@ -759,20 +740,16 @@ input.switch::after { content: ""; position: absolute; top: 2px; left: 2px; widt
 input.switch:checked { background: var(--ok); border-color: var(--ok); }
 input.switch:checked::after { translate: 16px 0; background: oklch(0.16 0.006 22); }
 input.switch:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-@media (max-width: 620px) { .auth-prov details.alt.provider-fields { padding-left: 0; } }
 
 /* shebang's own mark, where shebang is meant: on a light tile so the grey half reads */
 .disc.disc-brand { background: oklch(0.3 0.006 22); }
 .disc.disc-brand img { width: 24px; height: 24px; }
 .btn-mark { width: 20px; height: 20px; margin-right: 2px; }
-img.auth-prov-logo[src$="sherlock.svg"] { padding: 6px; background: oklch(0.3 0.006 22); }
 
 /* Onboarding shows each step's content on the page itself: no panel around it, no Save. */
 .wizard details.fold { background: none; border: 0; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
 .wizard details.fold::before { display: none; }
 .wizard .fold-body { padding: 0; }
-.wizard .provider-save { display: none; }
-.wizard .auth-provs { margin-bottom: 0; }
 .wizard form { max-width: none; }
 /* A domain row on a phone: smaller type, and words and tags that never break in the middle. */
 .tag { white-space: nowrap; }
@@ -787,14 +764,6 @@ img.auth-prov-logo[src$="sherlock.svg"] { padding: 6px; background: oklch(0.3 0.
   .tunnel-domain { font-size: 18px; flex-wrap: wrap; row-gap: 4px; }
 }
 
-/* Social sign-ins a provider offers, as small pills with their logos. */
-.socials { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; width: fit-content; max-width: 100%; }
-.social { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px 3px 7px; border-radius: var(--r-pill); border: 1px solid var(--edge-hi); background: oklch(1 0 0 / 0.05); color: var(--ink-2); font-size: 12px; font-weight: 600; white-space: nowrap; }
-.social img { width: 13px; height: 13px; }
-.social-more { padding-left: 9px; color: var(--ink-3); background: none; border-style: dashed; }
-.social-more .icon { margin-left: -2px; }
-.auth-prov[data-on="false"] .social img { filter: grayscale(1); }
-
 /* ---- Shebang services: what they are, and the agreement ------------------------- */
 .svc-agree { max-width: none; display: grid; gap: 14px; }
 .svc-incs { display: grid; gap: 10px; }
@@ -804,10 +773,6 @@ img.auth-prov-logo[src$="sherlock.svg"] { padding: 6px; background: oklch(0.3 0.
 .svc-inc strong { display: block; font-size: 15px; }
 .svc-inc span:not(.disc) { color: var(--ink-2); font-size: 13.5px; }
 .svc-agree .consent { margin: 4px 0 0; font-size: 14px; color: var(--ink); }
-.auth-prov.blocked .auth-prov-logo { filter: grayscale(1); }
-.auth-prov.blocked input.switch { cursor: not-allowed; opacity: 0.5; }
-.auth-prov-blocked { display: flex; align-items: center; gap: 6px; margin: 8px 0 0; color: var(--ink-3); font-size: 13px; }
-.auth-prov-blocked a { color: var(--ink); }
 
 .svc-inc strong { display: flex; align-items: center; gap: 8px; }
 .tag-limits { color: var(--warn); border-color: color-mix(in oklab, var(--warn) 40%, transparent); font-size: 11px; }
@@ -1100,8 +1065,6 @@ img.auth-prov-logo[src$="sherlock.svg"] { padding: 6px; background: oklch(0.3 0.
 .btn-skip:hover:not(:disabled) { color: var(--ink); border-color: var(--edge-hi); }
 
 /* Shebang services terms, agreed to before the services turn on. */
-.terms-dialog { width: min(560px, calc(100vw - 32px)); }
-.terms-dialog .dlg-title { margin-bottom: 18px; }
 .terms { max-height: min(46vh, 380px); overflow-y: auto; padding: 4px 18px 6px; border-radius: var(--r-md); background: var(--well); border: 1px solid var(--edge); }
 .terms h3 { margin: 14px 0 4px; font-size: 14px; font-weight: 650; }
 .terms p { margin: 0; color: var(--ink-2); font-size: 14px; line-height: 1.55; max-width: 62ch; }
@@ -1148,13 +1111,13 @@ img.auth-prov-logo[src$="sherlock.svg"] { padding: 6px; background: oklch(0.3 0.
 .auth-centered .auth-head-mark h1 { flex: none; }
 
 /* Frosted rows (last, so they win over each row's own tint): the small panes that can sit straight on the sea (onboarding has no card behind them), so a fish behind one never muddies its text. */
-.tunnel-eg, .tunnel-row, .auth-prov, .svc-inc, .source-card, .svc-account .row, .recovery-where, .social, .kind-body {
+.tunnel-eg, .tunnel-row, .svc-inc, .source-card, .svc-account .row, .recovery-where, .kind-body {
   background: color-mix(in oklab, var(--surface) 72%, transparent);
   -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
 }
 .kind input:checked + .kind-body { background: color-mix(in oklab, var(--raised) 78%, transparent); }
 @supports not (backdrop-filter: blur(1px)) {
-  .tunnel-eg, .tunnel-row, .auth-prov, .svc-inc, .source-card, .svc-account .row, .recovery-where, .social, .kind-body { background: var(--surface); }
+  .tunnel-eg, .tunnel-row, .svc-inc, .source-card, .svc-account .row, .recovery-where, .kind-body { background: var(--surface); }
 }
 /* tubs mesh, on a tub's page: the switch, the join in progress, and where it answers. */
 .mesh-fold .fold-body { display: grid; gap: 14px; }
@@ -1173,12 +1136,10 @@ img.auth-prov-logo[src$="sherlock.svg"] { padding: 6px; background: oklch(0.3 0.
 .mesh-current .row { flex-wrap: wrap; }
 .mesh-relay { margin-top: 20px; }
 .mesh-relay > summary { font-weight: 600; }
-dialog.mesh-setup { width: min(560px, calc(100vw - 24px)); }
 .mesh-setup .mesh-heads { margin-top: 18px; }
 .mesh-setup .mesh-head-form { max-width: none; }
 .mesh-setup .seg-opt { min-width: 0; padding-inline: 6px; }
 .mesh-setup .an-mode-words { margin: 16px 0; font-size: 14px; }
-.mesh-setup .field { margin-bottom: 14px; }
 @media (max-width: 560px) {
   .mesh-setup .mesh-heads { flex-direction: column; border-radius: 18px; }
   .mesh-setup .seg-opt { flex: none; }
@@ -1292,12 +1253,10 @@ input.switch:checked[aria-busy="true"]::after { background: conic-gradient(from 
 .tile .menu { position: relative; }
 
 /* A group opened: its tubs in a dialog, its name editable in place. */
-dialog.folder-dialog { width: min(760px, calc(100vw - 32px)); }
 dialog.folder-dialog[open] { animation: folder-open 240ms var(--ease); }
 @keyframes folder-open { from { opacity: 0; scale: 0.96; } }
-.folder-title input { font: 700 17px/1.3 var(--font-sans); max-width: 320px; }
+.folder-title input { font: inherit; max-width: 320px; text-align: center; }
 .folder-tiles { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); max-height: min(60vh, 560px); overflow: auto; padding: 2px; }
-.actions .spacer { flex: 1; }
 .tag-core { color: var(--ink-2); border-style: dashed; }
 
 /* Tags and group: where it shows (a segmented choice), the group, tag chips. */
@@ -1596,7 +1555,6 @@ tubd-style { display: none; }
 .sherlock-fallback p { margin: 0; text-wrap: pretty; }
 .sherlock-fallback .linkish { font: inherit; color: var(--ink-2); }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
-dialog.link-dialog { width: min(440px, calc(100vw - 32px)); }
 
 /* ===========================================================================
    0.30.0: the layout and the calm.
@@ -1677,12 +1635,12 @@ details.fold.sec .fold-body { padding: 0 34px 34px; }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   :root { --glass: var(--surface); --glass-strong: var(--raised); --glass-blur: none; --pane: var(--surface); --blur: none; }
   .side, .top, details.fold.sec, .card, .panel, .tile, details.fold, dialog, .menu-list, .toast,
-  .tunnel-eg, .tunnel-row, .auth-prov, .svc-inc, .source-card, .svc-account .row, .recovery-where, .social, .kind-body {
+  .tunnel-eg, .tunnel-row, .svc-inc, .source-card, .svc-account .row, .recovery-where, .kind-body {
     -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
   }
   .side { background: var(--well); }
   .top { background: var(--ground); }
-  .tunnel-eg, .tunnel-row, .auth-prov, .svc-inc, .source-card, .svc-account .row, .recovery-where, .social, .kind-body { background: var(--surface); }
+  .tunnel-eg, .tunnel-row, .svc-inc, .source-card, .svc-account .row, .recovery-where, .kind-body { background: var(--surface); }
 }
 @media (prefers-contrast: more) {
   :root { --ink-2: oklch(0.9 0.006 30); --ink-3: oklch(0.82 0.008 30); --edge: oklch(1 0 0 / 0.3); --edge-hi: oklch(1 0 0 / 0.5); --glass-edge: oklch(1 0 0 / 0.36); --line: oklch(1 0 0 / 0.24); --current: oklch(1 0 0 / 0.16); }
@@ -1775,7 +1733,7 @@ details.fold.sec .fold-title { font-size: 28px; }
 .web-choice[aria-pressed="true"] { border-color: var(--edge-hi); background: var(--current); }
 .web-choice[aria-pressed="true"] .disc { color: var(--ink); }
 /* Tags: a neutral edge; only the word carries the colour. */
-.tag-ok, .tag-default { border-color: var(--edge); background: none; }
+.tag-ok { border-color: var(--edge); background: none; }
 /* The version running now: a filled dot, no halo. */
 .version.current .version-dot { border-color: var(--ink); background: var(--ink); box-shadow: none; }
 /* Disabled choices stay readable at the moment of choosing. */
@@ -1819,8 +1777,6 @@ details:not(.fold)[open] > summary:not(:has(.icon-chevron))::after { transform: 
   .menu-item.menu-open { display: flex; }
 }
 .tile-limit-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.auth-prov-blocked { display: block; }
-.auth-prov-blocked .icon { vertical-align: -2px; margin-right: 6px; }
 /* The service's mark says how it is reached, in plain ink; its state is the word beside its name. */
 .svc-icon { color: var(--ink-2); background: oklch(1 0 0 / 0.05); }
 .svc-icon[data-tone="bad"], .svc-icon[data-tone="warn"] { color: var(--tone); background: color-mix(in oklab, var(--tone) 13%, transparent); }
@@ -2322,7 +2278,6 @@ dialog.log-dialog.full { width: calc(100vw - 16px); height: calc(100dvh - 16px);
 .offsite-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 0 18px; margin-top: 14px; }
 .offsite-grid .field { align-content: start; }
 .offsite-bad { color: var(--bad); }
-dialog.confirm-dialog { width: min(440px, calc(100vw - 32px)); }
 
 /* Templates */
 .tpl-tools { display: grid; gap: 12px; margin: 4px 0 10px; }
@@ -2806,7 +2761,6 @@ details.fold.sec .agent-cards .fold-body { padding:8px 16px 18px; }
 .expiry-time select { width:auto; min-width:0; padding:6px 9px; border-radius:9px; background:var(--raised); color:var(--ink); }
 .expiry-time select:first-of-type { margin-left:auto; }
 @media(max-width:520px) {
-  dialog:has(.cdn-form) { padding:18px; width:calc(100vw - 24px); }
   .expiry-presets button { font-size:12px; padding:0; }
 }
 .release-note { overflow-wrap:anywhere; white-space:pre-line; }
@@ -2833,7 +2787,6 @@ details.fold.sec .agent-cards .fold-body { padding:8px 16px 18px; }
 .cdn-form { display:grid; gap:16px; min-width:0; }
 .cdn-form label { display:grid; gap:6px; min-width:0; font-weight:600; }
 .cdn-form input, .cdn-form textarea { min-width:0; width:100%; max-width:100%; }
-dialog:has(.cdn-module) { width:min(680px,calc(100vw - 24px)); }
 .cdn-module { min-width:0; display:grid; gap:6px; }
 .cdn-module .row { justify-content:space-between; }
 .cdn-form textarea { padding:10px 12px; font:13px/1.5 monospace; resize:vertical; tab-size:2; }
