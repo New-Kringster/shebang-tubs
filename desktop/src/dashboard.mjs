@@ -1,5 +1,8 @@
-import { dialog, WebContentsView } from 'electron';
+import { app, dialog, net, WebContentsView } from 'electron';
+import { Readable } from 'node:stream';
 import { join } from 'node:path';
+import { approvalPage } from '../ui/assets/remote-page.mjs';
+import { WebAssets } from '../ui/assets/web.mjs';
 import { dashboardOrigin } from './common.mjs';
 import { desktopTools } from '../ui/assets/desktop-tools.js';
 import { dashboardBounds, workspaceNavigation } from './workspace.mjs';
@@ -16,6 +19,76 @@ function webURL(value) {
   if (!URL.canParse(value)) return;
   const u = new URL(value);
   if (!u.username && !u.password && ['https:', 'http:'].includes(u.protocol)) return u;
+}
+
+// Electron fetch rejects manual redirects. Give sign-in redirects back to
+// Chromium so the return to / goes through the local asset handler.
+function signInRequest(session, request) {
+  return new Promise((resolve, reject) => {
+    const req = net.request({
+      session, url: request.url, useSessionCookies: true, redirect: 'manual',
+      bypassCustomProtocolHandlers: true,
+    });
+    req.on('error', reject);
+    req.on('redirect', (status, _method, destination) => {
+      const target = webURL(destination);
+      if (target && (target.protocol === 'https:' || target.origin === new URL(request.url).origin))
+        resolve(Response.redirect(target, status));
+      else reject(new Error('Invalid sign-in redirect'));
+    });
+    req.on('response', res => {
+      const headers = new Headers();
+      for (const [key, values] of Object.entries(res.headers))
+        for (const value of values) headers.append(key, value);
+      resolve(new Response(Readable.toWeb(res), { status: res.statusCode, headers }));
+    });
+    request.signal.addEventListener('abort', () => req.abort(), { once: true });
+    req.end();
+  });
+}
+
+// Keep each machine's origin and isolated cookie jar. Chromium can open
+// WebSockets directly. HTTP reads UI files from the app and sends API calls
+// through this partition, including its loopback checks for an owned machine.
+let bundle;
+async function localDashboard(wc, origin, failed) {
+  const root = app.isPackaged ? process.resourcesPath : join(import.meta.dirname, '../.runtime');
+  const web = await (bundle ??= WebAssets.load(join(root, 'server', 'web'), {
+    frameSrc: ['https://auth.shebang.pro', 'https://dash.shebang.pro'],
+  }));
+  if (wc.isDestroyed()) return;
+  const { session } = wc;
+  const scheme = new URL(origin).protocol.slice(0, -1);
+  const network = request => session.fetch(request, { bypassCustomProtocolHandlers: true, redirect: 'error' });
+  session.protocol.handle(scheme, async request => {
+    const url = new URL(request.url);
+    if (url.origin !== origin) return session.fetch(request, { bypassCustomProtocolHandlers: true });
+    if (request.method === 'GET' && [
+      '/v1/owner/shebang/start', '/v1/owner/shebang/embed', '/v1/owner/shebang/callback', '/v1/services/callback',
+    ].includes(url.pathname)) return signInRequest(session, request);
+    if (url.pathname === '/v1/remote-dashboard' && request.method === 'GET') {
+      const state = await network(origin + '/v1/connect');
+      if (!state.ok) return state;
+      const { enabled, online } = await state.json();
+      const instance = await network(origin + '/v1/instance');
+      const name = instance.ok ? (await instance.json()).name : undefined;
+      const { body, headers } = approvalPage({ enabled: enabled === true, online: online === true },
+        typeof name === 'string' ? name : undefined);
+      return new Response(body, { headers });
+    }
+    if (url.pathname.startsWith('/v1/') || url.pathname.startsWith('/embed/') || url.pathname === '/_setup') {
+      try {
+        return await network(request);
+      } catch (error) {
+        // With a local document, the first data request detects a lost machine.
+        if (url.pathname === '/v1/setup' && !request.signal.aborted) failed();
+        throw error;
+      }
+    }
+    const asset = request.method === 'GET' && web.response(url.pathname);
+    return asset ? new Response(asset.body, { headers: asset.headers }) : new Response(null, { status: 404 });
+  });
+  wc.once('destroyed', () => session.protocol.unhandle(scheme));
 }
 
 // One native child view. The surrounding workspace is the only renderer
@@ -129,7 +202,7 @@ export class Dashboard {
     this.parked = false;
     this.view = view;
     this.state = { id, origin, loading: true };
-    view.setBackgroundColor('#1b1c1e');
+    view.setBackgroundColor('#000000');
     view.setVisible(false);
     this.layout();
     this.win.contentView.addChildView(view);
@@ -287,7 +360,9 @@ export class Dashboard {
         wc.focus();
       }
     });
-    void wc.loadURL(origin + path).catch((error) => {
+    void localDashboard(wc, origin, failed).then(() => {
+      if (active()) return wc.loadURL(origin + path);
+    }).catch((error) => {
       if (error.code !== 'ERR_ABORTED') failed();
     });
     return true;

@@ -32,6 +32,9 @@ const api = createHandler({
   web: { serve: () => false },
   store: {
     servicesConsent: () => ({ agreed: false }),
+    machineStats: async () => ({ machine: {} }),
+    meshHeadView: async () => ({ choice: { kind: 'shebang' }, own: { on: false } }),
+    logs: async () => '',
     get: async name => ({ name, services: [{ service: 'web', state: 'running' }] }),
     list: async () => [{ name: 'notes', services: [{ state: 'running' }] }],
     async deploy(name, zip, _password, by) {
@@ -45,10 +48,10 @@ const api = createHandler({
 });
 const fixture = createServer(async (req, res) => {
   const reply = (data) => res.end(JSON.stringify(data));
-  if (req.url === '/') {
+  if (req.url === '/v1/setup') {
     res.setHeader('Set-Cookie', 'tubd_session=' + cookie + '; Path=/; HttpOnly; SameSite=Strict');
-    res.setHeader('Content-Type', 'text/html');
-    return res.end('<h1>Dashboard fixture</h1>');
+    res.setHeader('Content-Type', 'application/json');
+    return reply({ needed: false });
   }
   if (req.url === '/.well-known/openid-configuration')
     return reply({
@@ -372,11 +375,11 @@ try {
   assert.deepEqual(
     await dash.evaluate((wc) =>
       wc.executeJavaScript(`[
-      document.querySelector('h1').textContent, localStorage.getItem('tubs.view'),
+      document.querySelector('script[type=module]').getAttribute('src'), localStorage.getItem('tubs.view'),
       localStorage.getItem('tubs.webChoice'), typeof window.desktop, typeof require
     ]`),
     ),
-    ['Dashboard fixture', 'table', 'own', 'undefined', 'undefined'],
+    ['/app.js', 'table', 'own', 'undefined', 'undefined'],
   );
   await click('fleet');
   await title('Machines');
@@ -388,8 +391,8 @@ try {
   await page.locator('main .opening').waitFor({ state: 'hidden' });
   assert.equal(await electron.evaluate(async ({ BrowserWindow }) => {
     const view = BrowserWindow.getAllWindows()[0].contentView.children.find(v => v.getVisible());
-    return view?.webContents.executeJavaScript("document.querySelector('h1').textContent");
-  }), 'Dashboard fixture');
+    return view?.webContents.executeJavaScript("document.querySelector('script[type=module]').getAttribute('src')");
+  }), '/app.js');
   await click('fleet');
   await title('Machines');
   await page.locator('.app-chip', { hasText: 'notes' }).waitFor();

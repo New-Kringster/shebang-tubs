@@ -2,18 +2,26 @@ import { randomBytes } from 'node:crypto';
 import type { ServerResponse } from 'node:http';
 import { localUI } from './remote-ui.ts';
 
-export function remotePage(res: ServerResponse, status: { enabled: boolean; online: boolean; localPort?: number }, name = 'This machine') {
+type Status = { enabled: boolean; online: boolean; localPort?: number };
+
+export function remotePage(res: ServerResponse, status: Status, name?: string) {
+  const { headers, body } = approvalPage(status, name);
+  res.writeHead(200, headers);
+  res.end(body);
+}
+
+export function approvalPage(status: Status, name = 'This machine') {
   const portal = status.localPort ? 'http://dash.localhost:' + status.localPort : 'https://dash.tubs.dev';
   const nonce = randomBytes(18).toString('base64url');
   const { css, header, preview } = localUI();
   const machine = name.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
   const route = preview.replace('<b id="remote-name"></b>', () => '<b id="remote-name">' + machine + '</b>');
-  res.writeHead(200, {
+  const headers = {
     'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer',
     'x-content-type-options': 'nosniff',
     'content-security-policy': `default-src 'none'; style-src 'nonce-${nonce}'; font-src data:; img-src data:; script-src 'nonce-${nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
-  });
-  res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8">
+  };
+  const body = `<!doctype html><html lang="en"><head><meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark">
   <title>Manual approval · Tubs</title><link rel="icon" href="data:,"><style nonce="${nonce}">${css}</style></head>
   <body class="onboarding"><main><section class="setup-shell setup-admin">${header}
@@ -85,5 +93,6 @@ export function remotePage(res: ServerResponse, status: { enabled: boolean; onli
     form.onsubmit=e=>{e.preventDefault();change();};
   }
 
-  </script></body></html>`);
+  </script></body></html>`;
+  return { headers, body };
 }

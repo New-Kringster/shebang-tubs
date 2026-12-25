@@ -167,7 +167,7 @@ The [network map](tubd/web/mesh/map.js) should feel like plugging in real equipm
 - The icon at the top left names the machine on screen and switches to another. Opening a tub on another machine switches it too.
 - Keep each machine's icon and color with it wherever it appears.
 - Fleet shows every machine together in the same dashboard. A switch that differs between machines sits halfway.
-- Build it from the dashboard's own parts. Never frame a remote page inside it.
+- Use the dashboard’s own parts and lighting in Desktop. Render all machine pages and the map from the installed app. Fetch the readings and actions from the machine so its version never decides how Desktop looks.
 - Connect, discover and choose a leader without being asked. When a person must act, offer it where they already are.
 - Tubs Desktop needs no phone layout. Check it in a tall window instead.
 
