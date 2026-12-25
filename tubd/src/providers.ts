@@ -252,7 +252,7 @@ export class Providers {
   }
 
   /** New credentials for a tub. `redirects` are full callback URLs; `origins` the tub's addresses. */
-  async provision(provider: ProviderId, tub: string, redirects: string[], origins: string[]): Promise<Provisioned> {
+  async provision(provider: ProviderId, tub: string, redirects: string[], origins: string[], old?: OldClient): Promise<Provisioned> {
     if (this.blocked(provider)) {
       throw new TubError(409, `tub.yaml asks for ${provider}, one of the Shebang services, which the owner has not agreed to on this instance; use clerk or custom, or ask the owner to agree in Settings > Shebang services`);
     }
@@ -280,6 +280,7 @@ export class Providers {
     }
     if (provider === 'sherlock') {
       const c = await this.registerSherlock(tub, sherlockRedirects(redirects));
+      await this.keepUsers(tub, old, c);
       return {
         client: c.client_id,
         env: { ...env, SHEBANG_AUTH_ISSUER: this.sherlockIssuer, SHEBANG_AUTH_CLIENT_ID: c.client_id, SHEBANG_AUTH_CLIENT_SECRET: c.client_secret },
@@ -292,11 +293,62 @@ export class Providers {
   /**
    * Points an existing client at new addresses. Returns new env values when
    * the provider can't edit a client (sherlock registers a new one), or
-   * nothing when the env stays as it is.
+   * nothing when the env stays as it is. `old` is the client the tub signs
+   * in with now: the new one joins its app, so users keep their IDs.
    */
-  async readdress(provider: ProviderId, tub: string, client: string | undefined, redirects: string[], origins: string[]): Promise<Provisioned | undefined> {
-    if (provider === 'sherlock') return this.provision('sherlock', tub, redirects, origins);
+  async readdress(provider: ProviderId, tub: string, client: string | undefined, redirects: string[], origins: string[], old?: OldClient): Promise<Provisioned | undefined> {
+    if (provider === 'sherlock') return this.provision('sherlock', tub, redirects, origins, old);
     return undefined;
+  }
+
+  /**
+   * The sign-in client a tub's .env holds, if it is one this instance's
+   * shebang account can be asked about: never a secret for one server sent to
+   * another.
+   */
+  oldSherlockClient(env: Map<string, string>): { id: string; secret: string } | undefined {
+    const id = env.get('SHEBANG_AUTH_CLIENT_ID');
+    const secret = env.get('SHEBANG_AUTH_CLIENT_SECRET');
+    const issuer = env.get('SHEBANG_AUTH_ISSUER')?.replace(/\/$/, '');
+    if (!id || !secret || (issuer && issuer !== this.sherlockIssuer)) return undefined;
+    return { id, secret };
+  }
+
+  /**
+   * Joins a newly registered client to the old one's app. Anything that can
+   * lose users stops with one message that holds no detail from the answer.
+   */
+  private async keepUsers(tub: string, old: OldClient | undefined, added: { client_id: string; client_secret: string }): Promise<void> {
+    if (!old) return;
+    const stop = () => new TubError(502, `Couldn't keep ${tub}'s users at its new address. Nothing changed. Try the deploy again.`);
+    const result = await this.joinSherlock(old, { id: added.client_id, secret: added.client_secret }).catch(() => {
+      throw stop();
+    });
+    if (result === 'unknown' && !old.unknownOk) throw stop();
+  }
+
+  /**
+   * Adds a client to the app of `old`, so both share one set of user IDs
+   * (sherlock's /oauth/v1/app/clients). 'unsupported' is a server without
+   * the call; 'unknown' is one that doesn't know `old`.
+   */
+  async joinSherlock(old: { id: string; secret: string }, added: { id: string; secret: string }): Promise<'joined' | 'unsupported' | 'unknown'> {
+    let res: Response;
+    try {
+      res = await this.fetch(`${new URL(this.sherlockIssuer).origin}/oauth/v1/app/clients`, {
+        method: 'POST',
+        headers: { authorization: `Basic ${Buffer.from(`${encodeURIComponent(old.id)}:${encodeURIComponent(old.secret)}`).toString('base64')}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ client_id: added.id, client_secret: added.secret }),
+        signal: AbortSignal.timeout(20_000),
+      });
+    } catch (err) {
+      throw new TubError(502, `could not reach sherlock: ${(err as Error).message}`);
+    }
+    await res.arrayBuffer().catch(() => undefined);
+    if (res.status === 200) return 'joined';
+    if (res.status === 404) return 'unsupported';
+    if (res.status === 401) return 'unknown';
+    throw new TubError(502, `sherlock answered ${res.status} when asked to join two clients`);
   }
 
   /** Deletes a client tubd created for a tub, where the provider allows it. None of today's do. */
@@ -381,6 +433,13 @@ export class Providers {
       }),
     });
   }
+}
+
+/** The client a tub signs in with now. `unknownOk`: the server not knowing it is no reason to stop. */
+export interface OldClient {
+  id: string;
+  secret: string;
+  unknownOk?: boolean;
 }
 
 /** The frontend API host a Clerk publishable key encodes, if it is one. */

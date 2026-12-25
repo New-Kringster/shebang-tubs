@@ -18,7 +18,7 @@ import type { MobileConnect, MobileStatus } from './mobile.ts';
 import { adoptCompose, fixedContainerNames, namedVolumes } from './compose-import.ts';
 import { RELAY_DOMAIN, tubAlias, type Edge, type Route, type TunnelStatus } from './edge.ts';
 import { normalName } from './names.ts';
-import { PROVIDER_ENV, sherlockRedirects, tubAuthUrls, type ProviderId, type Providers, type ProvidersStatus, type ProvidersUpdate, type TestLogin } from './providers.ts';
+import { PROVIDER_ENV, type OldClient, sherlockRedirects, tubAuthUrls, type ProviderId, type Providers, type ProvidersStatus, type ProvidersUpdate, type TestLogin } from './providers.ts';
 import { runGuide } from './guide.ts';
 import { ICON_COLOR, ICON_MAX_BYTES, ICON_NAME, ICON_TYPES, isIconFile, UPLOADED_ICON, type IconLibrary } from './icons.ts';
 import { TubError } from './errors.ts';
@@ -2223,13 +2223,21 @@ export class TubStore {
       return undefined;
     }
 
+    // The client .env holds now, read before anything is written. Its users move to the new client's app.
+    let old: OldClient | undefined;
+    if (want === 'sherlock') {
+      const found = providers.oldSherlockClient(parseEnv(await readText(path.join(dir, '.env'))));
+      // A record that names this client expects the server to know it; one that doesn't (a template's, a lost address's) may carry dead credentials.
+      if (found) old = { ...found, unknownOk: have?.client !== found.id };
+    }
+
     if (have?.provider === want) {
-      const fresh = await providers.readdress(want, name, have.client, redirects, origins);
+      const fresh = await providers.readdress(want, name, have.client, redirects, origins, old);
       rec.auth = { ...have, provider: want, client: fresh?.client ?? have.client, redirects };
       if (fresh) await setEnv(path.join(dir, '.env'), fresh.env);
       return fresh?.client ? { provider: want, client: fresh.client } : undefined;
     }
-    const fresh = await providers.provision(want, name, redirects, origins);
+    const fresh = await providers.provision(want, name, redirects, origins, old);
     // A tub that arrives with a secret of its own (an import, say) keeps it, so its sessions stay valid.
     if (want === 'custom' && /^TUB_AUTH_SECRET=\S+/m.test(await readText(path.join(dir, '.env')))) delete fresh.env.TUB_AUTH_SECRET;
     await setEnv(path.join(dir, '.env'), fresh.env);

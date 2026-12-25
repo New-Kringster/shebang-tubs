@@ -208,7 +208,13 @@ export function fakeAuthApis() {
     approved: false,
     deviceScope: '',
     grants: [] as { client_id: string; audience: string; scope: string[] }[],
-    sherlockClients: [] as { client_id: string; redirect_uris: string[]; token_endpoint_auth_method: string }[],
+    sherlockClients: [] as { client_id: string; client_secret?: string; redirect_uris: string[]; token_endpoint_auth_method: string }[],
+    /** Calls to /oauth/v1/app/clients: who asked (the old client's ID) and which client was added. */
+    joins: [] as { old: string; added: string }[],
+    /** How the app clients call answers: it works, the server lacks it, or it fails with this status (or never answers). */
+    join: 'ok' as 'ok' | 'unsupported' | 'unreachable' | number,
+    /** Runs when a join arrives, before it answers. */
+    onJoin: undefined as undefined | (() => Promise<void> | void),
     auth0Clients: new Map<string, Record<string, unknown>>(),
     enabled: [] as { conn: string; client: string }[],
     seq: 0,
@@ -224,6 +230,17 @@ export function fakeAuthApis() {
       const c = { client_id: `sh-${++s.seq}`, client_secret: `sh-secret-${s.seq}`, ...body };
       s.sherlockClients.push(c);
       return json(201, c);
+    }
+    if (url.host === 'auth.shebang.pro' && url.pathname === '/oauth/v1/app/clients' && method === 'POST') {
+      await s.onJoin?.();
+      if (s.join === 'unreachable') throw new TypeError('fetch failed');
+      if (s.join === 'unsupported') return new Response('<html>404</html>', { status: 404 });
+      if (typeof s.join === 'number') return json(s.join, { error: 'ids_differ' });
+      const basic = /^Basic (.+)$/.exec((init?.headers as Record<string, string> | undefined)?.authorization ?? '')?.[1];
+      const [id, secret] = Buffer.from(basic ?? '', 'base64').toString().split(':').map((h) => decodeURIComponent(h ?? ''));
+      if (!s.sherlockClients.some((c) => c.client_id === id && c.client_secret === secret)) return json(401, { error: 'invalid_client' });
+      s.joins.push({ old: id, added: body.client_id });
+      return json(200, { clients: [id, body.client_id].map((client_id) => ({ client_id })) });
     }
     if (url.host === 'api.clerk.com' && url.pathname === '/v1/accountless_applications' && method === 'POST') {
       const n = ++s.seq;
