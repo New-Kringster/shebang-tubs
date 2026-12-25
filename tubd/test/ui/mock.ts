@@ -347,6 +347,8 @@ function tunnel(mode: string, agreed: boolean, mobile = false) {
   const relayOne = { domain: 'tubs.dev', via: 'relay', tunnelName: `tubsdev-${name}`, status: 'healthy', connections: 1, edges: [], connector: 'running' };
   const dash = (host?: string) => (host ? { name, host, public: true, state: 'reserved' } : { name, public: true, state: 'waiting' });
   if (mode === 'web-relay') return { enabled: true, connect: true, ...relayOne, tunnels: [relayOne], dashboard: `${name}.tubs.dev`, dashboardAddress: dash(`${name}.tubs.dev`), relay: { ...relay, connected: true } };
+  // Settings with nothing connected yet, and with Cloudflare waiting for a domain to be picked.
+  if (mode === 'no-domain' || mode === 'no-domain-zones') return { enabled: false, connect: true, dashboardAddress: dash(), relay, ...(mode === 'no-domain-zones' ? { zones: ['example.com', 'example.org'] } : {}) };
   if (mode === 'web-zones') return { enabled: false, connect: true, dashboardAddress: dash(), relay, zones: ['example.com', 'example.org'] };
   if (fresh(mode) && !mode.startsWith('web-extra')) return { enabled: false, connect: true, dashboardAddress: mode === 'fresh' ? dashAddr(mode) : dash(), relay };
   const edges = [{ colo: 'sin07', since: ago(7_200_000) }, { colo: 'sin12', since: ago(7_200_000) }, { colo: 'kul01', since: ago(3_600_000) }, { colo: 'kul02', since: ago(3_600_000) }];

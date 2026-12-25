@@ -245,7 +245,7 @@ after 15 minutes. Create another share for each additional friend.
   on the edge network. Set a limit of 1–50 subdomains. Each address accepts
   up to 20 concurrent connections by default. Set wildcard DNS to your
   proxy if you manage DNS yourself.
-- On the receiving instance, Web addresses → Reverse proxies shows the
+- On the receiving instance, Web addresses lists the
   shared domain, the owner's photo and the number of addresses used.
   In the tub's Services, choose Put online or Add address, select that
   domain and enter a subdomain. Pause keeps the name. Removing the address
