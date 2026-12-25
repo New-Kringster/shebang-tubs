@@ -55,7 +55,7 @@ try {
   await visit('account');
   // Six pages, whatever Advanced says, and every section on one of them.
   const pages = { general: ['about', 'updates', 'alerts'], account: ['account', 'github', 'services'],
-    apps: ['signin', 'analytics', 'keys', 'design'], network: ['public', 'connect', 'sharing', 'mesh'],
+    apps: ['signin', 'analytics', 'keys'], network: ['public', 'connect', 'sharing', 'mesh'],
     agents: ['agents', 'rules', 'key'], storage: ['snapshots', 'offsite', 'disks'] };
   const current = () => page.locator('.set-link[aria-current]').getAttribute('data-page');
   const open = () => page.locator('.set-sec[open]').evaluateAll(all => all.map(el => (el as HTMLElement).dataset.section));
@@ -167,8 +167,10 @@ try {
   assert.equal(await page.getByText('Manage account').count(), 0);
   assert.equal(await account.getByText('Unlink').count(), 0);
   await visit('agents');
-  // The heading counts the saved rules, not the defaults: the mock has one of seven off.
-  await page.getByText('6 of 7 on · 1 custom').waitFor({ state: 'attached' });
+  // The switches show the saved rules, not the defaults: the mock has one of seven off.
+  await page.locator('.rules .rule').first().waitFor({ state: 'attached' });
+  assert.equal(await page.locator('.rules input[type=checkbox]').count(), 7);
+  assert.equal(await page.locator('.rules input:checked').count(), 6);
   // The row says who, what they may do and when they last did; the rest is asked for with Revoke.
   assert.equal(await page.locator('.agent-list .agent-meta').count(), 0);
   await page.locator('.agent-list').getByText('Revoke').first().click();
@@ -282,7 +284,7 @@ try {
     await connect.click();
     if (on) await page.locator('.confirm-dialog').getByRole('button', { name: 'Turn off' }).click();
     await page.waitForTimeout(200);
-    assert.deepEqual(writes.map(w => [w.path, (w.data as { scope: string }).scope]), [on ? ['/v1/connect', 'hide'] : ['/v1/connect/sign-in', 'manage']], mode);
+    assert.deepEqual([...writes as { path: string, data: { scope: string } }[]].map(w => [w.path, w.data.scope]), [on ? ['/v1/connect', 'hide'] : ['/v1/connect/sign-in', 'manage']], mode);
     writes.length = 0;
   }
   await page.context().addCookies([{ name: 'mock', value: 'shebang-owner', url: mock.url }]);

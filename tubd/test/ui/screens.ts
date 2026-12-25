@@ -1080,7 +1080,6 @@ export const SCREENS: Screen[] = [
     await p.click('.icon-dialog [role=option][aria-label=rocket]');
     await p.click('.icon-dialog [aria-label="Colour #3ddc97"]');
   } },
-  { name: 'settings-design', hash: '#/settings/design', ready: '.design-card .btn' },
   { name: 'settings-keys-empty', mode: 'keys-empty', hash: '#/settings/keys', ready: '.key-add' },
   { name: 'settings-offsite-empty', mode: 'offsite-empty', hash: '#/settings/offsite', ready: '.offsite-open' },
   { name: 'settings-shebang-manage', mode: 'shebang-owner', hash: '#/settings/account', ready: '.account-photo', screenOnly: true, then: async p => {
@@ -1690,7 +1689,9 @@ export const SCREENS: Screen[] = [
     await p.click('[data-service=mqtt] summary');
     await p.click('[data-service=turn] summary');
   } },
-  {name:'account-usage',hash:'#/settings/services',ready:'.account-meters',screenOnly:true,then:async p=>{
+  {name:'account-usage',hash:'#/settings/services',ready:'.limits-disclosure',screenOnly:true,then:async p=>{
+    await p.click('.limits-disclosure');
+    await p.waitForSelector('.account-meters .account-stat');
     await p.locator('.settings-page .account-usage').evaluate(el=>el.scrollIntoView({block:'center'}));
   }},
   {name:'account-limits',mode:'relay-hosted',hash:'#/settings/services',ready:'.limits-disclosure',screenOnly:true,then:async p=>{

@@ -50,6 +50,27 @@ An owner should see whether the machine has room to spare, which tub needs atten
 
 The [guide source](docs/system/guide.html) is a template. The [builder](tubd/test/ui/design-system.ts) embeds the actual dashboard styles, icon paths, mascot, pressure function and controls. The shipped code takes precedence if a value here drifts.
 
+The picture shows the grey theme from 14 December 2026. Trust the values in this file for color.
+
+## Ground rules
+
+Braven has asked for each of these more than once. Check a screen against them before showing it.
+
+- **Few words.** A person should take in a screen in about three seconds. Cut status text that says all is well, facts already on the screen, and details only an agent needs.
+- **One thing stands out.** Decide what the person came for and make it the largest or brightest. Make less important options smaller, or move them into a menu, a popup or Advanced.
+- **Pictures before words.** Use an icon, chart, gauge or small drawing where it says the same thing faster. An icon replaces words or identifies something. It never decorates.
+- **Real logos.** Use the official logo for a brand or service, the Shebang logo for Shebang services, and a tub's or machine's own icon and color wherever it appears.
+- **Show work in progress.** After a press, say what is under way until the result is known. Never show "Offline" or "Failed" first. Load into placeholders the shape of what is coming. The reasons are in [guide/ui.md](guide/ui.md).
+- **Nothing jumps.** Stopping a tub, a new reading or an animation never moves or reorders what is around it.
+- **Line things up.** Look at the screenshots for centering, even spacing, level columns, matching corner radii, and clipped or covered edges.
+- **Styled pickers.** Give dropdowns and pickers for dates, colors and machines the dashboard's own look, with icons where they help.
+- **Long lists stack.** Put the most important item first, fade the ones below, and open the full list on a press.
+- **Setup is one button.** It opens a popup. Keep setup fields off the page.
+- **Save appears after a change,** at the bottom right of its card.
+- **Extra detail goes in a tooltip,** on the thing it explains. Keep anything needed to make a choice on the screen.
+- **It just works.** Choose a sensible default, then let people change it. Leave work an agent can do to the agent, and offer a prompt to copy.
+- **No decoration for its own sake.** Avoid colorful gradients, blue tints and bright borders. Light has its own rules below.
+
 ## Colors
 
 Use the dashboard overrides in [tide.css](tubd/web/tide.css) for the frame, surfaces and text. Use [style.css](tubd/web/style.css) for semantic tones. Apply `data-tone` to the owning element and read `var(--tone)` inside it.
@@ -122,13 +143,44 @@ Keep the sailor hat attached to the final letter of the Tubs wordmark. Use the e
 
 Scale resource charts to the space inside the stack. With enough height, add axes and a peak reading, and show a small trend on each closed card. CPU load per core and CPU usage are different readings. Label the history as usage. Show the Docker breakdown only in Advanced when the report is available.
 
-Apps links to one running web service per visible tub. Prefer an active public address, then an external link, then the local network. Mesh groups hosts by virtual network. Select a host for enabled tubs and their connection states. Show offline members with a dashed outline and exclude disabled members. Show cross-network access with its direction and ports.
+Apps links to one running web service per visible tub. Prefer an active public address, then an external link, then the local network. Mesh is a still preview of the network map, and pressing it opens the map. Show a tub that uses the mesh but is not connected as offline. Leave out tubs that do not use it.
 
 Activity uses seven rows of hourly squares, with today at the bottom. Open history for one full-width chart with a range selector, latest value, average and peak. Keep the two-hour CPU and memory samples consistent with the resource cards.
 
 Keep Tubs core in the toolbar. A folder is a tile among the tubs: its tubs' icons, its name and how many run. Kept open, it is a section with a heading and its tubs beneath, above the rest. Hold a tile to move it. Past another tile's middle it takes that place; held over the middle of a folder or a tub it joins it, and the tile that will take it lights up. Outside its own folder it comes out. Every drag has a menu item that does the same. Say "folder" in the interface; `group` is its name in tub.yaml and the API.
 
 Dim paused and stopped tubs while keeping their actions legible. Size action groups to fit their controls.
+
+### Network map
+
+The [network map](tubd/web/mesh/map.js) should feel like plugging in real equipment: each VLAN is a router, and its machines plug into it.
+
+- Let people do things on the map itself: drag a router to place it, drag a wire to connect, pull it out to disconnect. A press does the same as a drag.
+- Keep wires from overlapping, and let them leave from any side of a router.
+- Use a VLAN's color everywhere it is named, through `rackColor` and `vlanInk` in [vlan.js](tubd/web/mesh/vlan.js).
+- Draw one wire for each connection. A new one goes both ways. Edit its ports on the wire, with a **+** for each direction. Incoming is blue.
+- Mark traffic that goes through the hub with the hub icon, on the wire and in any control that causes it.
+- Show a machine by its own icon and name. Add no counts or status text the map already shows.
+
+### Fleet and desktop
+
+- The icon at the top left names the machine on screen and switches to another. Opening a tub on another machine switches it too.
+- Keep each machine's icon and color with it wherever it appears.
+- Fleet shows every machine together in the same dashboard. A switch that differs between machines sits halfway.
+- Build it from the dashboard's own parts. Never frame a remote page inside it.
+- Connect, discover and choose a leader without being asked. When a person must act, offer it where they already are.
+- Tubs Desktop needs no phone layout. Check it in a tall window instead.
+
+### Onboarding
+
+- Show one step at a time with no side menu, so nobody leaves by accident.
+- Personalize comes first: the name, icon and color, with the result shown above the fields.
+- The button is a grey Skip until the step is done, then Next (`stepDone`).
+- Fold long choices, such as icons and house rules, as the ground rules say.
+
+### Background
+
+The aquarium shows in full only on the sign-in screens. Keep it dim behind other pages and off the Overview. Text over it needs a solid or blurred panel.
 
 ### Actions and navigation
 
@@ -151,16 +203,19 @@ At a glance, the tub's own pages, Services, Logs and Deploys always show. Advanc
 
 Use six pages in a menu on the left: General, Account, Apps, Network, Agents and Storage. Put a new setting in a section on one of them, never in a tab of its own. On phones the menu is the first screen, and each page shows its title and a way back; beside the menu the title is only for screen readers. A dot on a page says something on it needs a look.
 
-- Make each section one card, with 16 px between cards (12 px on phones). Inside it goes a heading and a line on what it is for. Put its one action level with the heading. The heading shows a status only when something needs a look, because the rows already say how things are.
-- Build every row with `identityCard` or `settingFact`: a name, a line on it, and its control at the right end. Split rows with thin lines. Do not put a card inside a section's card.
+- Make each section one card, with 16 px between cards (12 px on phones). Its heading carries its one action, and a status only when something needs a look. Add a line under the heading only when the name does not say what the section is.
+- Give each section three levels. First, what the owner came to see or change. Then `minorRow`, smaller and quieter, for what they rarely touch. Last, `moreRows`, a closed fold at the foot of the card, for history, lists, prompts and setup used once.
+- Pair two short sections on one line from 1180 px (`half` in `settingsPages`). Put lists of short switches in two columns there. Everything is one column on phones.
+- Join settings that people think of as one. This machine has one remote control switch, because being seen in Fleet and being controlled from it are the same wish. Never widen access that someone gave earlier: show the switch off and let them press it.
+- Build every row with `identityCard`: a name, a short line on it if the name needs one, and its control at the right end. Put readings that nobody edits side by side with `settingFact`, the label small above the value. Split rows with thin lines. Do not put a card inside a section's card.
 - Row text starts in one of two places: level with the heading, or beside a 32 px mark. Give a mark only to a person, a brand or this instance. Do not add an icon to decorate a name.
 - Use one outlined button style in rows. Keep the white button for something waiting to be done, such as Update now.
 - Show the connected identity once with its provider mark and action. Keep sign-in and service connections separate. Place the Shebang account and sign-in note below all service controls.
 - Use the instance image on Home, on the phone’s Overview button and in About this instance. The sailor hat is the default. A camera badge marks the editable image in About. Reuse the tub icon picker for library icons, colours and uploads.
 - Pair the account holder’s photo or initial with a small Shebang badge at the lower right. Reserve the standalone logo for provider actions. Show Manage account for a Shebang session, and keep verification inside the provider’s own frame.
 - Lead with saved settings. Put setup fields in a dialog and keep errors beside the fields.
-- Show limits, schedule and capacity as rows: the name, a small picture of it, then the value. Label what each visual measures.
-- Group alert switches by topic. Show how many are on and let people open individual alerts to see the details.
+- Show limits, schedule and capacity as readings side by side. Draw one only when the picture says more than the number, and label what it measures.
+- Group alert switches by topic. Say “All on” or “3 of 4 on”, and open a group for its switches.
 
 ### Numeric settings
 

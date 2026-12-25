@@ -24,8 +24,6 @@ export async function fakeTubd(opts = {}) {
   /** @type {Seen[]} */
   const seen = [];
   const keys = new Set(opts.keys ?? [KEY]);
-  /** @type {{ set: boolean, design: unknown, css: string, markdown: string } | undefined} */
-  let design;
   /** @type {Map<string, {value: string, about?: string}>} */
   const sharedKeys = new Map();
   const deploymentReplies = [...(opts.deploymentReplies ?? [])];
@@ -89,14 +87,6 @@ export async function fakeTubd(opts = {}) {
     if (s.path === '/v1/agents/self' && s.method === 'DELETE') {
       keys.delete(bearer);
       return send(200, { revoked: true });
-    }
-    if (s.path === '/v1/design') {
-      if (s.method === 'PUT') {
-        const d = JSON.parse(s.body.toString() || '{}');
-        if (!d.colors) return send(400, { error: 'bad_request', message: 'colors is an object of colours' });
-        design = { set: true, design: d, css: `:root {\n  --ds-accent: ${d.colors.accent};\n}\n`, markdown: "## The owner's design system\n\nThe owner chose this look." };
-      } else if (s.method === 'DELETE') design = undefined;
-      return send(200, design ?? { set: false, markdown: "## The owner's design system\n\nNone set." });
     }
     if (s.path === '/v1/keys' && s.method === 'GET') {
       return send(200, { keys: [...sharedKeys].map(([key, k]) => ({ key, ...(k.about ? { about: k.about } : {}), length: k.value.length, setAt: '2026-12-12T00:00:00Z', tubs: key === 'OPENAI_API_KEY' ? ['notes'] : [] })), wanted: sharedKeys.has('STRIPE_KEY') ? [] : [{ key: 'STRIPE_KEY', about: 'Stripe secret key', tubs: ['shop'] }] });

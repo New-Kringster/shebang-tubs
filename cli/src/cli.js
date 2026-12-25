@@ -108,7 +108,6 @@ const OPTIONS = /** @type {const} */ ({
   why: { type: 'string' },
   about: { type: 'string' },
   json: { type: 'boolean' },
-  css: { type: 'boolean' },
   stdin: { type: 'boolean' },
   pack: { type: 'string' },
   port: { type: 'string' },
@@ -537,67 +536,7 @@ async function guide(args, flags) {
   if (!GUIDE_DIR) throw new CliError(`The guide is not in this copy of shebang-tubs, and the instance did not answer (${why}).`);
   warn(`The guide bundled with shebang-tubs ${VERSION} (${why}). The instance's own may be newer.`);
   const text = readFileSync(path.join(GUIDE_DIR, topic ? `${topic}.md` : 'README.md'), 'utf8');
-  out(text.replaceAll('{{rules}}', `## The owner's house rules\n\nRead them on the instance: ${NPX} rules`).replaceAll('{{design}}', `## The owner's design system\n\nRead it on the instance, if they set one: ${NPX} design`).replaceAll('{{cli}}', NPX).replaceAll('{{url}}', url ?? '<instance URL>').replaceAll('{{version}}', 'x.y.z').trimEnd());
-}
-
-/** What design set reads, for help design. */
-const DESIGN_HELP = [
-  'design set reads a JSON file like this. mode is light, dark or both; with both, "dark" holds the dark',
-  'colours (the same seven keys). mono, fontUrl, name and notes are optional; radius is 0 to 32 px.',
-  '',
-  '  {',
-  '    "name": "Studio",',
-  '    "mode": "light",',
-  '    "colors": { "background": "#ffffff", "surface": "#f2f3f5", "text": "#1d2026", "muted": "#6a707c",',
-  '                "accent": "#2c5fd4", "accentText": "#ffffff", "danger": "#c2352b" },',
-  '    "fonts": { "heading": "Fraunces", "body": "Archivo", "mono": "JetBrains Mono" },',
-  '    "fontUrl": "https://fonts.googleapis.com/css2?family=Fraunces&family=Archivo",',
-  '    "radius": 8,',
-  '    "notes": "Calm and roomy. No gradients. Buttons say what they do."',
-  '  }',
-  '',
-  'To change the one that is set, save `design --json`, edit its "design" and set the file again: design',
-  'set takes that output as it is. Change it whenever the owner says what they like or do not like about',
-  'how their apps look (put their words in notes), and tell them what you changed: every tub built or',
-  'rebuilt after that follows it.',
-].join('\n');
-
-/**
- * The owner's design system: as the guide shows it, as CSS to copy into a tub (--css), or set
- * from a JSON file (the owner's agent sets it up when they ask) and removed.
- * @param {string[]} args @param {Flags} flags
- */
-async function design(args, flags) {
-  const s = session(flags);
-  const [sub, file] = args;
-  /** @type {{ set: boolean, design?: unknown, css?: string, markdown: string }} */
-  let view;
-  if (sub === undefined) {
-    view = /** @type {any} */ ((await bodyOf(await call(s, 'GET', '/v1/design'))).data);
-  } else if (sub === 'set') {
-    if (!file) throw usageError(`Usage: ${NPX} design set <file.json | ->  (the fields: ${NPX} help design)`);
-    const text = file === '-' ? readFileSync(0, 'utf8') : existsSync(file) ? readFileSync(file, 'utf8') : undefined;
-    if (text === undefined) throw usageError(`${file} is not a file.`);
-    let body;
-    try {
-      body = JSON.parse(text);
-    } catch {
-      throw usageError(`${file} is not JSON: ${NPX} help design shows the fields.`);
-    }
-    // The output of design --json goes back in as it is: its "design" holds the system.
-    if (body && typeof body === 'object' && 'set' in body && body.design && typeof body.design === 'object') body = body.design;
-    view = /** @type {any} */ ((await bodyOf(await call(s, 'PUT', '/v1/design', { json: body }))).data);
-  } else if (sub === 'clear') {
-    view = /** @type {any} */ ((await bodyOf(await call(s, 'DELETE', '/v1/design'))).data);
-  } else {
-    throw usageError(`Usage: ${NPX} design [--css] | design set <file.json> | design clear`);
-  }
-  if (flags.json) return json(view);
-  if (flags.css) {
-    if (!view.set || !view.css) throw new CliError('The owner has set no design system: give the tub a look of its own.', 1);
-    return void process.stdout.write(view.css);
-  }
-  out(view.markdown);
+  out(text.replaceAll('{{rules}}', `## The owner's house rules\n\nRead them on the instance: ${NPX} rules`).replaceAll('{{cli}}', NPX).replaceAll('{{url}}', url ?? '<instance URL>').replaceAll('{{version}}', 'x.y.z').trimEnd());
 }
 
 const KEYS_USAGE = 'keys | keys set <NAME> [--about text] | keys rm <NAME>';
@@ -1343,7 +1282,6 @@ function envRequest(a, f) {
 const COMMANDS = {
   login: { usage: 'login <instance url> [--connect <code>] [--name n] [--no-wait] [--open]', summary: "Signs in and saves this agent's key: at once with the owner's connect code (from their Connect an agent text), or by asking the owner to approve.", run: login },
   rules: { usage: 'rules', summary: "The owner's house rules: what you may do without asking, and what not to do.", run: rules },
-  design: { usage: 'design [--css] | design set <file.json> | design clear', summary: "The owner's design system, if they set one: colours, fonts and corners for every tub's pages. --css prints it as CSS variables to copy into the tub. set it when the owner asks for one or says what they like; clear when they ask.", more: DESIGN_HELP, run: design },
   logout: { usage: 'logout [url]', summary: 'Revoke the saved key on the instance and forget it.', run: logout },
   status: { usage: 'status', summary: 'Which instance and agent the saved key belongs to; exits 1 if not logged in.', run: status },
   whoami: { usage: 'whoami', summary: 'Show the current instance and agent, as with status.', run: status },
