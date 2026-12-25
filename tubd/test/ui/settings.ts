@@ -53,41 +53,79 @@ try {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.context().addCookies([{ name: 'mock', value: 'shebang-owner', url: mock.url }]);
   await visit('account');
-  await page.click('.secnav .adv-toggle');
-  await page.waitForSelector('body.advanced .secnav-item[data-section=about]');
-  const count = await page.locator('.secnav-item:visible').count();
-  assert.ok(count > 10);
-  assert.deepEqual(await page.locator('.tool-heading:visible').allTextContents(), ['Your apps', 'This machine']);
-  await page.keyboard.press('Escape');
-  assert(await page.locator('.section-more:focus').count());
-  assert.deepEqual(await page.locator('.secnav-item:visible').evaluateAll(items => items.map(i => i.getAttribute('data-section'))),
-    ['public', 'signin', 'connect', 'agents', 'account', 'sharing', 'updates', 'about']);
-  await page.keyboard.press('Enter');
-  await page.locator('.secnav-item[data-section=about]').waitFor();
-  // Dismissing the menu on pointer down must not move the target before pointer up.
-  const github = page.locator('details[data-section=github] > summary');
-  await github.click({ position: { x: 30, y: 24 } });
-  await page.waitForSelector('details[data-section=github][open]');
-  assert.equal(await page.locator('.section-more').getAttribute('aria-expanded'), 'false');
-  await github.click();
-  await page.locator('.section-more').click();
-  // All sections remain named, grouped and reachable without horizontal scrolling.
+  // Six pages, whatever Advanced says, and every section on one of them.
+  const pages = { general: ['about', 'updates', 'alerts'], account: ['account', 'services', 'github'],
+    apps: ['signin', 'analytics', 'keys', 'design'], network: ['public', 'connect', 'mesh', 'sharing'],
+    agents: ['agents', 'rules', 'key'], storage: ['snapshots', 'offsite', 'disks'] };
+  const current = () => page.locator('.set-link[aria-current]').getAttribute('data-page');
+  const open = () => page.locator('.set-sec[open]').evaluateAll(all => all.map(el => (el as HTMLElement).dataset.section));
+  assert.equal(await page.locator('.set-nav .adv-toggle').count(), 0);
+  assert.deepEqual(await page.locator('.set-link:visible').evaluateAll(all => all.map(a => (a as HTMLElement).dataset.page)), Object.keys(pages));
+  for (const [id, sections] of Object.entries(pages)) {
+    await page.click('.set-link[data-page=' + id + ']');
+    await page.waitForSelector('.set-page[data-page=' + id + ']:not([hidden])');
+    assert.equal(await current(), id);
+    // Only the page showing is open, so nothing else polls.
+    assert.deepEqual(await open(), sections);
+    assert.equal(await page.title().then(t => t.includes(' · Settings')), true);
+  }
+  // A section's own address opens its page with the section in view, though those above it load later.
+  for (const [id, sections] of Object.entries(pages)) for (const section of sections) {
+    await page.goto('about:blank');
+    await visit(section);
+    assert.equal(await current(), id);
+    await page.waitForTimeout(500);
+    const seen = await page.locator('details[data-section=' + section + '] > summary').evaluate(el => {
+      const box = el.getBoundingClientRect();
+      return box.top >= 0 && box.bottom <= innerHeight;
+    });
+    assert(seen, section + ' is in view');
+  }
+  // Moving within the page: the address follows what is used, and Desktop still finds Connect at its own.
+  await page.goto('about:blank');
+  await page.goto(mock.url + '/#/settings/network');
+  await page.locator('[data-section=connect] .fold-body :is(button, a, input, summary)').first().focus();
+  assert.equal(new URL(page.url()).hash, '#/settings/connect');
+  await page.click('.set-link[data-page=network]');
+  await page.waitForFunction(() => scrollY === 0 && location.hash === '#/settings/network');
+  // No sideways scrolling at any width. A phone lists the pages first, and each has a way back.
   for (const width of [1440, 1050, 861, 860, 440, 390, 320]) {
     await page.setViewportSize({ width, height: 800 });
-    const toggle = page.locator('.secnav-toggle');
-    if (await toggle.isVisible() && await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
-    const tiles = page.locator('.secnav-item:visible');
-    assert.equal(await tiles.count(), count);
-    const issues = await tiles.evaluateAll(items => items.filter(item => {
-      const icon = item.querySelector('.secnav-icon')!.getBoundingClientRect();
-      const title = item.querySelector('.secnav-title')!.getBoundingClientRect();
-      return !title.width || !title.height || icon.right > title.left + 1 || item.scrollWidth > item.clientWidth;
-    }).map(item => item.getAttribute('data-section')));
-    assert.deepEqual(issues, [], 'Visible icon and label at ' + width + 'px');
-    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const phone = width <= 860;
+    await page.evaluate(() => { location.hash = '#/settings'; });
+    await page.waitForSelector('.settings-page.at-menu');
+    assert.equal(await page.locator('.set-link:visible').count(), 6);
+    assert.equal(await page.locator('.set-stage').isVisible(), !phone);
+    for (const id of Object.keys(pages)) {
+      if (phone && await page.locator('.set-back:visible').count()) await page.locator('.set-back:visible').click();
+      await page.click('.set-link[data-page=' + id + ']');
+      await page.waitForSelector('.set-page[data-page=' + id + ']:not([hidden]) .set-title');
+      assert.equal(await page.locator('.set-nav').isVisible(), !phone);
+      assert.equal(await page.locator('.settings-head').isVisible(), !phone);
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), id + ' at ' + width + 'px');
+      // One row design: names start level with the heading or beside a mark, and an action never covers its heading.
+      await page.waitForFunction(() => !document.querySelector('.set-page:not([hidden]) .skeleton'));
+      const off = await page.evaluate(() => {
+        const view = document.querySelector<HTMLElement>('.set-page:not([hidden])')!;
+        const left = view.getBoundingClientRect().left;
+        const names = [...view.querySelectorAll<HTMLElement>('.identity-copy strong, .setting-fact > span:first-child, .rule > span, .agent-main > strong, .channel-main b, .signin-text strong, .relay-box > .relay-heading > h3')];
+        const wrong = names.filter(e => e.offsetParent && ![0, 46].includes(Math.round(e.getBoundingClientRect().left - left))).map(e => e.innerText);
+        for (const act of view.querySelectorAll<HTMLElement>('.set-act, .addresses-head')) {
+          const a = act.querySelector('.btn')!.getBoundingClientRect();
+          const sec = act.closest('.set-sec')!;
+          for (const e of sec.querySelectorAll<HTMLElement>(':scope > summary > *, :scope > .set-desc')) {
+            const range = document.createRange();
+            range.selectNodeContents(e);
+            for (const b of range.getClientRects()) if (b.width && b.right > a.left && b.left < a.right && b.bottom > a.top + 4 && b.top < a.bottom - 4) wrong.push('covered: ' + e.innerText);
+          }
+        }
+        return wrong;
+      });
+      assert.deepEqual(off, [], id + ' at ' + width + 'px');
+    }
   }
-  await page.click('.secnav-toggle');
   await page.setViewportSize({ width: 1050, height: 850 });
+  await visit('account');
 
   assert.equal(await page.locator('[data-section=phones]').count(), 0);
   const account = page.locator('details[data-section=account]');
@@ -129,8 +167,8 @@ try {
   assert.equal(await page.getByText('Manage account').count(), 0);
   assert.equal(await account.getByText('Unlink').count(), 0);
   await visit('agents');
-  // The closed bar counts the saved rules, not the defaults: the mock has one of seven off.
-  await page.getByText('6 of 7 on · 1 custom').waitFor();
+  // The heading counts the saved rules, not the defaults: the mock has one of seven off.
+  await page.getByText('6 of 7 on · 1 custom').waitFor({ state: 'attached' });
   const metadata = page.locator('.agent-meta').first();
   await metadata.waitFor();
   assert.deepEqual(await metadata.locator('dt').allTextContents(), ['Signed in', 'Last used', 'Key']);
@@ -224,7 +262,7 @@ try {
 
   await visit('services');
   await page.locator('.svc-footer .account-portrait .account-photo').waitFor();
-  const consent = page.locator('[data-section=services] .fold-title input');
+  const consent = page.locator('[data-section=services] > summary input');
   assert.equal(await consent.isChecked(), true);
   const consentSent = page.waitForRequest(r => r.url().endsWith('/v1/services/consent'));
   await consent.click();

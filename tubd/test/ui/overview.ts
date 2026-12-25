@@ -171,9 +171,9 @@ try {
   await page.waitForSelector('.sec[data-section=services] .svc');
   await page.click('[data-nav=account]');
   await page.click('#account-actions a[href="#/settings/account"]');
-  await page.waitForSelector('.sec[data-section=account]:not([hidden])');
+  await page.waitForSelector('.set-page:not([hidden]) [data-section=account]');
   await page.click('[data-nav=settings]');
-  await page.waitForSelector('.sec[data-section=public]:not([hidden])');
+  await page.waitForSelector('.set-page:not([hidden]) [data-section=about]');
   for (const [mode, count] of [['mesh-placed', 6], ['mesh-join', 2]] as const) {
     await page.context().addCookies([{ name: 'mock', value: mode, url: mock.url }]);
     await page.goto(mock.url + '/#/');

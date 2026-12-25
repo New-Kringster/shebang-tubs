@@ -364,7 +364,6 @@ progress { width: 100%; height: 6px; accent-color: var(--ink); }
 /* Things that open: logs on a tub's page, every row of Settings. */
 details.fold { background: var(--surface); border: 1px solid var(--edge); border-radius: var(--r-lg); }
 details.fold + details.fold { margin-top: 10px; }
-.agent-cards > details.fold + details.fold { margin: 0; }
 details.fold > summary {
   display: flex; align-items: center; gap: 14px; padding: 14px 18px; cursor: pointer; list-style: none;
   border-radius: var(--r-lg); transition: background 150ms var(--ease);
@@ -2716,9 +2715,6 @@ body:not(.advanced) .secnav-group { display: none; }
 body:not(.at-door) dialog.tub-connection-dialog[open] { border-radius: 0; padding: 0; border: 0; background: transparent; box-shadow: none; width: 100vw; max-width: none; height: 100dvh; max-height: none; overflow: hidden; }
 .tub-connection-dialog iframe { width: 100%; height: 100%; border: 0; display: block; }
 .fleet-logo { font-weight: 800; letter-spacing: -.065em; }
-.agent-cards { display:grid; gap:12px; margin-top:24px; }
-details.fold.sec .agent-cards .fold-title { font-size:16px; letter-spacing:-.015em; }
-details.fold.sec .agent-cards .fold-body { padding:8px 16px 18px; }
 .identity-card.starred { position:relative; }
 .star-spark { pointer-events:none; position:absolute; left:50%; top:45%; font-size:24px; color:#edac15; opacity:0; }
 .tide .server { display:flex; flex-direction:row; align-items:center; align-self:end; justify-content:space-between; gap:8px; }
@@ -2835,18 +2831,6 @@ details.fold.sec .agent-cards .fold-body { padding:8px 16px 18px; }
   .project-link + .btn-icon { margin-right:auto; }
   .projects .project-tile { padding:14px; }
 }
-.settings-page .secnav-icon .account-portrait { width:22px; height:22px; font-size:12px; }
-.settings-page .secnav-icon .account-badge, .account-portrait.local .account-badge { display:none; }
-.settings-page .secnav-item[data-section=account] .secnav-icon { overflow:visible; }
-.settings-page .section-cards { display:grid; gap:12px; min-width:0; }
-.settings-page .section-cards .fold-body { min-width:0; }
-.settings-page .section-cards .fold-title { font-size:16px; }
-.settings-page .section-cards > details { min-width:0; }
-
-@media (min-width:861px) {
-  .workspace .settings-page.sectioned .secnav .secnav-title { white-space:normal; line-height:1.1; text-align:center; font-size:clamp(12px,1vw,14px); text-wrap:balance; }
-  .workspace .settings-page.sectioned .secnav .secnav-item { gap:6px; }
-}
-.settings-page .section-cards > details { scroll-margin-top:82px; }
+.account-portrait.local .account-badge { display:none; }
 .project-return { min-width: 0; max-width: 45%; }
 .project-return span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
