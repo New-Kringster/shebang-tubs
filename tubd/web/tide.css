@@ -2892,6 +2892,7 @@ dialog.usage-history {
 .settings-page .svc-agree > :empty { display: none; }
 .github-profile { display: inline-flex; align-items: center; gap: 7px; text-decoration: none; max-width: 100%; }
 .github-profile .icon { color: var(--ink-2); }
+.github-code { font-family: var(--font-mono); font-size: 19px; letter-spacing: .1em; user-select: all; }
 .github-profile:hover, .github-profile:focus-visible { text-decoration: underline; }
 .agent-main:has(.agent-meta) { gap: 4px; }
 .agent-access { display: flex; align-items: center; gap: 6px; }
@@ -4372,6 +4373,20 @@ body.onboarding .workspace main:has(.welcome-first) { padding-top: clamp(48px, 1
 .stack-toggle[aria-expanded=true] .icon { transform: rotate(-90deg); }
 @media (prefers-reduced-motion: reduce) {
   .fold-stack > .stack-item, .stack-toggle .icon { transition: none; }
+}
+
+/* Settings > GitHub: one row straight in its section, the button to press at its end. */
+body .workspace .settings-page .fold-body .github-row.identity-card { padding: 0; background: none; border: 0; border-radius: 0; box-shadow: none; }
+.settings-page .github-row:not(:has(.identity-mark)) { grid-template-columns: minmax(0, 1fr) auto; }
+.github-row .btn:not(.btn-danger) { min-height: 42px; padding-inline: 20px; }
+.github-row .btn-quiet { padding-inline: 14px; color: var(--ink-2); }
+.github-row .btn-quiet:hover { color: var(--ink); }
+@media (max-width: 560px) {
+  .settings-page .github-row:has(.btn-github) .identity-actions { grid-column: 1 / -1; justify-content: center; margin-top: 6px; }
+  .settings-page .github-row:not(:has(.btn-github)) { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .github-row:not(:has(.btn-github)) .identity-actions { grid-column: 3; }
+  .github-row .btn-github { order: -1; flex: 1 0 auto; justify-content: center; }
+  .github-row .btn-quiet { margin-inline: auto; }
 }
 
 /* ---- Popups --------------------------------------------------------------------

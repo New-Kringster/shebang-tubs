@@ -10348,8 +10348,8 @@ function sourceDialog(name, src, after) {
   });
 }
 
-/** Connecting with a token the owner made. @param {HTMLElement} error @param {() => Promise<void>} after */
-function githubTokenForm(error, after) {
+/** Connecting with a token the owner made. @param {HTMLElement} error @param {() => Promise<void>} after @param {string} [cls] */
+function githubTokenForm(error, after, cls = 'btn') {
   const token = h('input', { type: 'password', autocomplete: 'off', required: true, placeholder: 'ghp_… or github_pat_…', spellcheck: 'false' });
   return h(
     'form',
@@ -10368,7 +10368,7 @@ function githubTokenForm(error, after) {
       },
     },
     h('label', { class: 'field' }, h('span', {}, 'Token'), token, h('span', { class: 'hint' }, 'A classic token with the repo scope, or a fine-grained one with Contents, Administration and Webhooks on the repositories tubs use.')),
-    h('div', { class: 'actions' }, h('button', { class: 'btn', type: 'submit' }, 'Connect with the token')),
+    h('div', { class: 'actions' }, h('button', { class: cls, type: 'submit' }, 'Connect')),
   );
 }
 
@@ -10602,7 +10602,15 @@ function ghAvatar(src, size) {
   return img;
 }
 
-/** Settings: the owner's GitHub account. @param {boolean} [open] */
+/** Connecting with a token instead, in a popup of its own. @param {() => Promise<void>} after */
+function githubTokenDialog(after) {
+  dialog((close) => {
+    const error = h('div', { role: 'alert' });
+    return [h('h2', {}, 'Connect with a token'), githubTokenForm(error, async () => { close(); await after(); }, 'btn btn-primary'), error];
+  });
+}
+
+/** Settings: the owner's GitHub account, as one row: how it stands, and the one thing to press. @param {boolean} [open] */
 function githubCard(open) {
   const s = fold('github', 'GitHub', open);
   s.el.querySelector('summary .disc')?.replaceChildren(h('img', { src: '/brands/github.svg', alt: '', width: 22, height: 22 }));
@@ -10610,58 +10618,63 @@ function githubCard(open) {
   s.body.append(h('p', { class: 'loading' }, 'Checking GitHub'));
   /** @type {number | undefined} */
   let timer;
+  let shown = '';
   const draw = async () => {
     clearTimeout(timer);
     /** @type {[GitHubStatus, Tunnel | undefined]} */
     const [gh, t] = await Promise.all([api('GET', '/v1/github'), api('GET', '/v1/tunnel').catch(() => undefined)]);
     if (!gh) return;
-    const reach = t?.dashboard
-      ? h('p', { class: 'hint' }, icon('info', 14), 'Creates a new build every time you push to your repo, consult your agent to have it setup for your tubs.')
-      : hint(h('p', { class: 'muted small' }, icon('clock', 13), ' tubd asks GitHub for new commits every minute.'), noteBody('Polling', 'The dashboard has no public address for GitHub to reach. Connect a domain under Web addresses and tubd publishes the dashboard at tub.<your domain>, so pushes arrive at once.'));
-    const disconnect = h('button', {
-      class: 'btn btn-small btn-danger',
-      type: 'button',
-      onclick: async () => {
-        try {
-          await api('DELETE', '/v1/github');
-          toast('GitHub is disconnected. Revoke tubd on GitHub too if you are done with it.');
-        } catch {
-          // the toast says why
-        }
-        await draw();
-      },
-    }, 'Disconnect');
-    if (gh.connected && !gh.refused && !gh.pending) {
-      s.status(gh.login ?? 'Connected', 'ok');
-      s.body.replaceChildren(
-        identityCard(ghAvatar(gh.avatar, 38),
-          gh.login ? out('https://github.com/' + encodeURIComponent(gh.login), { class: 'github-profile' }, gh.login, icon('external', 14)) : 'GitHub',
-          gh.via === 'token' ? 'GitHub · Personal token' : 'GitHub connected',
-          disconnect,
-        ),
-        reach,
-
-      );
-      return;
-    }
-    s.status(gh.pending ? 'Waiting for you on GitHub' : gh.refused ? 'Connect again' : 'Not connected', gh.pending || gh.refused ? 'warn' : 'off');
-    const error = h('div');
-    if (gh.error) error.append(errorBox(new ApiError(400, gh.error)));
-    const tokenForm = githubTokenForm(error, draw);
-    const pending = gh.pending;
-    const code = pending ? githubCode(pending, draw) : null;
-    const start = githubStart(draw, gh.refused ? 'Connect again' : undefined);
-    s.body.replaceChildren(
-      gh.refused
-        ? h('p', { class: 'github-refused' }, `GitHub no longer accepts the sign-in for ${gh.login ?? 'this account'}. Pushes don’t deploy until you connect again.`)
-        : h('p', { class: 'muted' }, 'Connect GitHub so a tub can follow a repository, and agents can keep each tub in a private one.'),
-      error,
-      gh.device ? (code ?? h('div', { class: 'row' }, start, gh.refused ? disconnect : h('span', { class: 'muted small' }, 'You approve it on github.com; no password here.'))) : gh.refused ? disconnect : '',
-      gh.device ? h('details', { class: 'alt section' }, h('summary', {}, 'Use a token instead'), tokenForm) : tokenForm,
-      reach,
-    );
+    const { pending } = gh;
     // The approval happens on GitHub: keep looking until it lands.
     if (pending) timer = window.setTimeout(() => s.el.isConnected && draw().catch(() => undefined), 3000);
+    // Drawn only when something changed, so a button being pressed stays put.
+    const now = JSON.stringify([gh, !!t?.dashboard]);
+    if (now === shown) return;
+    shown = now;
+
+    /** @param {string} path @param {string} [done] */
+    const drop = (path, done) => async () => {
+      try {
+        await api('DELETE', path);
+        if (done) toast(done);
+      } catch {
+        // the toast says why
+      }
+      await draw();
+    };
+    const quiet = (/** @type {string} */ label, /** @type {() => unknown} */ onclick) => h('button', { class: 'btn btn-quiet', type: 'button', onclick }, label);
+    const disconnect = drop('/v1/github', 'GitHub is disconnected. Revoke tubd on GitHub too if you are done with it.');
+    const token = () => githubTokenDialog(draw);
+    const who = gh.login ?? 'GitHub';
+
+    /** @type {HTMLElement} */
+    let row;
+    if (pending) {
+      s.status('Waiting for you on GitHub', 'warn');
+      row = identityCard(null, h('span', { class: 'github-code' }, pending.userCode), 'Enter this code on GitHub to connect',
+        quiet('Cancel', drop('/v1/github/connect')),
+        githubBtn('Open GitHub', () => {
+          copyGithubCode(pending.userCode).then((ok) => ok && toast('Code copied'));
+          openGithubWindow(pending.verificationUri);
+        }));
+    } else if (gh.connected && gh.refused) {
+      s.status('Connect again', 'warn');
+      row = identityCard(ghAvatar(gh.avatar, 38), `${who} was signed out`, 'Pushes don’t deploy until you connect again',
+        quiet('Disconnect', disconnect),
+        gh.device ? githubStart(draw, 'Connect again') : githubBtn('Use a token', token));
+    } else if (gh.connected) {
+      s.status(gh.login ?? 'Connected', 'ok');
+      row = identityCard(ghAvatar(gh.avatar, 38),
+        gh.login ? out('https://github.com/' + encodeURIComponent(gh.login), { class: 'github-profile' }, gh.login, icon('external', 14)) : 'GitHub',
+        t?.dashboard ? 'Each push deploys right away' : hint(h('span', {}, 'Checks for new commits every minute'), noteBody('Every minute', 'GitHub has no public address to reach this dashboard at. Connect a domain under Web addresses and pushes deploy right away.')),
+        h('button', { class: 'btn btn-small btn-danger', type: 'button', onclick: disconnect }, 'Disconnect'));
+    } else {
+      s.status('Not connected', 'off');
+      row = identityCard(null, 'Deploy from your repos', 'Push your code and it goes live',
+        ...(gh.device ? [quiet('Use a token', token), githubStart(draw)] : [githubBtn('Use a token', token)]));
+    }
+    row.classList.add('github-row');
+    s.body.replaceChildren(gh.error && !pending ? errorBox(new ApiError(400, gh.error)) : '', row);
   };
   draw().catch((err) => s.body.replaceChildren(errorBox(err)));
   return s.el;
@@ -11944,9 +11957,9 @@ function manageShebang(account) {
   content.append(frame);
 }
 
-/** @param {Node} mark @param {string | Node} title @param {string} detail @param {...Node} actions */
+/** @param {Node | null} mark @param {string | Node} title @param {string | Node} detail @param {...Node} actions */
 function identityCard(mark, title, detail, ...actions) {
-  return h('div', { class: 'linked identity-card' }, h('span', { class: 'identity-mark' }, mark),
+  return h('div', { class: 'linked identity-card' }, mark ? h('span', { class: 'identity-mark' }, mark) : null,
     h('div', { class: 'identity-copy' }, h('strong', {}, title), h('small', {}, detail)),
     h('div', { class: 'identity-actions' }, actions));
 }
