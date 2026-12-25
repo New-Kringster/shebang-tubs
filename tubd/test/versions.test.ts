@@ -198,6 +198,76 @@ describe('GitHub connection', () => {
     await assert.rejects(none.startDevice(), /connect with a token instead/);
   });
 
+  it('says when GitHub stops accepting the account, and connecting again puts it right', async () => {
+    const fake = fakeGitHub(root);
+    const dir = await mkdtemp(path.join(root, 'gh-'));
+    const opts = { clientId: 'Iv1.test', api: fake.api, web: fake.web, fetch: fake.fetchFn as typeof fetch };
+    const gh = new GitHub(dir, opts);
+    await gh.init();
+    const old = fake.s.token;
+    await gh.useToken(old);
+    const secret = JSON.parse(await readFile(path.join(dir, 'github.json'), 'utf8')).hookSecret;
+    assert.equal(gh.status().refused, undefined);
+
+    fake.s.token = 'gho_theNewOneFromGitHub1234';
+    await gh.check(0);
+    assert.equal(gh.status().connected, true, 'the account is still known');
+    assert.equal(gh.status().refused, true);
+
+    // Cancelled on GitHub: the old account stays, still refused, and the reason shows.
+    await gh.startDevice();
+    fake.s.denied = true;
+    assert.equal(await gh.pollOnce(), 'failed');
+    assert.equal(gh.status().error, 'you cancelled on GitHub');
+    assert.equal(gh.status().refused, true);
+
+    fake.s.denied = false;
+    fake.s.approved = true;
+    await gh.startDevice();
+    assert.equal(gh.status().error, undefined);
+    assert.equal(await gh.pollOnce(), 'done');
+    gh.cancel();
+    assert.equal(gh.status().refused, undefined);
+    assert.equal(gh.status().error, undefined);
+    assert.equal(JSON.parse(await readFile(path.join(dir, 'github.json'), 'utf8')).hookSecret, secret, 'webhooks keep working');
+
+    // One refusal that GitHub takes back does not stick, and being offline is not a refusal.
+    fake.s.token = old;
+    await assert.rejects(gh.repos(), /refused the token/);
+    assert.equal(gh.status().refused, true);
+    fake.s.token = 'gho_theNewOneFromGitHub1234';
+    await gh.repos();
+    assert.equal(gh.status().refused, undefined);
+    fake.s.down = true;
+    await gh.check(0);
+    assert.equal(gh.status().refused, undefined);
+  });
+
+  it('asks GitHub about the account only now and then, and never waits long', async () => {
+    const fake = fakeGitHub(root);
+    let asked = 0;
+    let hang = false;
+    const gh = new GitHub(await mkdtemp(path.join(root, 'gh-')), { api: fake.api, web: fake.web, fetch: (async (u: string, i: RequestInit) => {
+      asked++;
+      if (hang) return new Promise(() => undefined);
+      return fake.fetchFn(u, i);
+    }) as typeof fetch });
+    await gh.init();
+    await gh.check();
+    assert.equal(asked, 0, 'nothing to ask about before an account is connected');
+    await gh.useToken(fake.s.token);
+    asked = 0;
+    await gh.check();
+    await gh.check();
+    assert.equal(asked, 0, 'connecting just proved the token');
+    await gh.check(0);
+    assert.equal(asked, 1);
+    hang = true;
+    const t = Date.now();
+    await gh.check(0, 50);
+    assert.ok(Date.now() - t < 2000);
+  });
+
   it('connects with a token, creates private repos, and checks webhook signatures', async () => {
     const fake = fakeGitHub(root);
     const gh = new GitHub(await mkdtemp(path.join(root, 'gh-')), { api: fake.api, web: fake.web, fetch: fake.fetchFn as typeof fetch });

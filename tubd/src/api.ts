@@ -137,7 +137,7 @@ export interface HandlerDeps {
   /** The public icon library tubs pick their icon from. */
   icons?: IconLibrary;
   /** The owner's GitHub account, for tubs that follow a repository. */
-  github?: Pick<GitHub, 'projectStar' | 'status' | 'startDevice' | 'cancel' | 'useToken' | 'disconnect' | 'repos' | 'createRepo' | 'branches' | 'verifyHook'>;
+  github?: Pick<GitHub, 'projectStar' | 'status' | 'check' | 'startDevice' | 'cancel' | 'useToken' | 'disconnect' | 'repos' | 'createRepo' | 'branches' | 'verifyHook'>;
   /** Agents that signed in with the command line tool, each with its own key. */
   agents?: Pick<AgentKeys, 'check' | 'start' | 'token' | 'pending' | 'approve' | 'deny' | 'list' | 'revoke'> & Partial<Pick<AgentKeys, 'setGrant' | 'ask' | 'answer' | 'setExpiry' | 'connectCode' | 'newConnectCode' | 'signIn'>>;
   /** The instance's name, whether its dashboard opens from the internet, and what agents may do. */

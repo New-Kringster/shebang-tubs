@@ -236,8 +236,9 @@ For agents: `GET /v1/tubs/<name>/history`, `POST /v1/tubs/<name>/revert
 
 ## Deploy from GitHub
 
-Connect GitHub in Settings > GitHub: click **Connect GitHub**, enter the
-code GitHub shows and approve (or paste a token with the `repo` scope). Then
+Connect GitHub in Settings > GitHub: click **Connect GitHub**. The code shows
+(already copied) for three seconds, then GitHub opens by itself: paste the code
+there and approve (or paste a token with the `repo` scope). Then
 a tub can follow a repository: on its page under Deploys choose **Connect a
 repository**, pick the repository (or a new private one), the branch and the
 folder that holds the tub. That folder must hold the whole tub: its

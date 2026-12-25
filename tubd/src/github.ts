@@ -49,6 +49,8 @@ export interface GitHubStatus {
   device: boolean;
   /** A connection waiting for the owner on github.com. */
   pending?: { userCode: string; verificationUri: string; expiresAt: string };
+  /** GitHub no longer accepts this account's token (expired or revoked): connect again. */
+  refused?: boolean;
   /** Why the last connection attempt failed. */
   error?: string;
 }
@@ -124,6 +126,10 @@ export class GitHub {
   private saved?: Saved;
   private pending?: { deviceCode: string; userCode: string; verificationUri: string; expiresAt: number; interval: number; timer?: NodeJS.Timeout };
   private lastError?: string;
+  /** The saved token GitHub answered 401 to, until it accepts it or another replaces it. */
+  private refusedToken?: string;
+  /** When GitHub last accepted or refused the saved token. */
+  private heardAt = 0;
 
   constructor(stateDir: string, opts: GitHubOptions = {}) {
     this.file = path.join(stateDir, 'github.json');
@@ -168,8 +174,25 @@ export class GitHub {
       ...(this.saved ? { login: this.saved.login, avatar: this.saved.avatar, via: this.saved.via, at: this.saved.at, ...(this.saved.expiresAt ? { expiresAt: this.saved.expiresAt } : {}) } : {}),
       device: !!this.clientId,
       ...(p ? { pending: { userCode: p.userCode, verificationUri: p.verificationUri, expiresAt: new Date(p.expiresAt).toISOString() } } : {}),
-      ...(this.lastError && !this.saved ? { error: this.lastError } : {}),
+      ...(this.saved && this.refusedToken === this.saved.token ? { refused: true } : {}),
+      ...(this.lastError ? { error: this.lastError } : {}),
     };
+  }
+
+  /**
+   * Finds out whether GitHub still accepts the saved account, so status() does
+   * not call a dead token connected. Asks at most every `maxAge`, and gives up
+   * waiting (not asking) after `patience`: a slow GitHub never holds a page up.
+   */
+  async check(maxAge = 5 * 60_000, patience = 2500): Promise<void> {
+    if (!this.saved || Date.now() - this.heardAt < maxAge) return;
+    this.heardAt = Date.now();
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      this.call('GET', '/user').catch(() => undefined),
+      new Promise((resolve) => { timer = setTimeout(resolve, patience); }),
+    ]);
+    clearTimeout(timer);
   }
 
   /**
@@ -274,12 +297,15 @@ export class GitHub {
     await rename(tmp, this.file);
     this.saved = saved;
     this.lastError = undefined;
+    this.refusedToken = undefined;
+    this.heardAt = Date.now();
   }
 
   /** Forgets the token. It stays valid on GitHub until the owner revokes it there. */
   async disconnect(): Promise<GitHubStatus> {
     this.cancel();
     this.saved = undefined;
+    this.lastError = undefined;
     await rm(this.file, { force: true });
     return this.status();
   }
@@ -507,6 +533,10 @@ export class GitHub {
       });
     } catch (err) {
       throw new GitHubError(502, `could not reach GitHub: ${(err as Error).message}`);
+    }
+    if (token === this.saved?.token) {
+      this.refusedToken = res.status === 401 ? token : undefined;
+      this.heardAt = Date.now();
     }
     const exp = tokenExpiry(res.headers.get('github-authentication-token-expiration'));
     if (exp) {
