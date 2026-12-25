@@ -1,3 +1,5 @@
+import { stripTypeScriptTypes } from 'node:module';
+import { localUI } from '../../tubd/src/remote-ui.ts';
 import { stageServer } from './server-context.mjs';
 import { copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 
@@ -42,7 +44,14 @@ for (const file of (await readdir('node_modules/lucide-static/icons')).filter(f 
 await writeFile(dir + 'drawings.js', 'export const drawings = ' + JSON.stringify(drawings) + ';\n');
 
 // Ship the same frame, type, navigation, buttons and hat as the dashboard.
-// Keep the dashboard's application screens and scripts on the machine.
+// The complete dashboard already ships in the staged server. Use its asset
+// loader in Electron too, including the mesh module paths and security headers.
+await writeFile(dir + 'web.mjs', stripTypeScriptTypes(await readFile('../tubd/src/web.ts', 'utf8')));
+// Manual approval normally comes from a server template. Package the same
+// template and its static artwork so only the connection status is needed.
+await writeFile(dir + 'remote-ui.js', 'export const localUI = () => (' + JSON.stringify(localUI()) + ');\n');
+const approval = stripTypeScriptTypes(await readFile('../tubd/src/remote-page.ts', 'utf8'));
+await writeFile(dir + 'remote-page.mjs', approval.replace('./remote-ui.ts', './remote-ui.js'));
 const style = await readFile('../tubd/web/style.css', 'utf8');
 const tide = await readFile('../tubd/web/tide.css', 'utf8');
 function section(css, start, stop) {
@@ -65,6 +74,7 @@ await writeFile(
     // The overview itself, with its sea, reading, resource cards and services.
     (section(tide, '@scope (.tide) {', '\n}\n') + '\n}\n').replace(grain[0], 'url(grain.svg)').replaceAll('/brands/', ''),
     section(tide, '.service-total {', '.tide-summary {'),
+    section(tide, '/* ==== Light', '/* ---- Settings: a menu'),
   ].join('\n'),
 );
 

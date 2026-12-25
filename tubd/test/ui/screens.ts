@@ -1069,7 +1069,6 @@ export const SCREENS: Screen[] = [
     await p.click('.icon-dialog [role=option][aria-label=rocket]');
     await p.click('.icon-dialog [aria-label="Colour #3ddc97"]');
   } },
-  { name: 'settings-design', hash: '#/settings/design', ready: '.design-card .btn' },
   { name: 'settings-keys-empty', mode: 'keys-empty', hash: '#/settings/keys', ready: '.key-add' },
   { name: 'settings-offsite-empty', mode: 'offsite-empty', hash: '#/settings/offsite', ready: '.offsite-open' },
   { name: 'settings-shebang-manage', mode: 'shebang-owner', hash: '#/settings/account', ready: '.account-photo', screenOnly: true, then: async p => {

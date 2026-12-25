@@ -311,6 +311,8 @@ export interface TubInfo {
   iconUrl?: string;
   /** The icon's colour, #rrggbb. */
   color?: string;
+  /** Without an icon of its own: the known app it runs, whose logo it shows (/template-icons/<app>.png). */
+  app?: string;
   /** The sign-in provider tubd gave the tub credentials for. */
   authProvider?: ProviderId;
   /** The tub has a Clerk application of its own that the owner can claim into their Clerk account. */
@@ -2128,7 +2130,7 @@ export class TubStore {
   }
 
   /** Every machine on the owner's mesh, with the tub each of this instance's is. */
-  async meshList(): Promise<Omit<MeshList, 'nodes'> & { nodes: (MeshNode & { tub?: string; look?: Pick<TubInfo, 'icon' | 'iconUrl' | 'color'> })[] }> {
+  async meshList(): Promise<Omit<MeshList, 'nodes'> & { nodes: (MeshNode & { tub?: string; look?: Pick<TubInfo, 'icon' | 'iconUrl' | 'color' | 'app'> })[] }> {
     const list = await this.meshApi().list();
     const mine = await this.meshTubs();
     return { ...list, nodes: list.nodes.map((n) => ({ ...n, ...(mine.get('node:' + n.id) ?? mine.get(n.hostname)) })) };
@@ -5317,11 +5319,14 @@ export class TubStore {
     });
   }
 
-  /** What the dashboard draws for the tub: a library icon or its own image, and a colour. */
-  private async look(name: string, meta: TubMeta | undefined): Promise<Pick<TubInfo, 'icon' | 'iconUrl' | 'color'>> {
-    const out: Pick<TubInfo, 'icon' | 'iconUrl' | 'color'> = {};
+  /** What the dashboard draws for the tub: a library icon or its own image, and a colour; without either, the app it runs. */
+  private async look(name: string, meta: TubMeta | undefined): Promise<Pick<TubInfo, 'icon' | 'iconUrl' | 'color' | 'app'>> {
+    const out: Pick<TubInfo, 'icon' | 'iconUrl' | 'color' | 'app'> = {};
     if (meta?.color) out.color = meta.color;
-    if (!meta?.icon) return out;
+    if (!meta?.icon) {
+      const app = await (await this.cfg.templates?.apps())?.of(this.tubDir(name), meta);
+      return app ? { ...out, app } : out;
+    }
     if (isIconFile(meta.icon)) {
       const st = await stat(path.join(this.tubDir(name), meta.icon)).catch(() => undefined);
       if (st?.isFile() && st.size <= ICON_MAX_BYTES) out.iconUrl = `/v1/tubs/${name}/icon?v=${Math.round(st.mtimeMs)}`;

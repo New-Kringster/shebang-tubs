@@ -361,9 +361,9 @@ function tubs() {
     flashdeck: { name: 'flashdeck', meshWanted: true, limits: { mode: 'capped', cpus: 1.5, memory: 1024 ** 3, memoryHigh: 768 * 1024 ** 2, pids: 500 }, port: 20011, url: lan(20011), domain: 'flashdeck.ocrelo.com', publicUrl: 'https://flashdeck.ocrelo.com', publics: [{ service: 'web', port: 3000, hostPort: 20011, url: lan(20011), addresses: ['flashdeck.ocrelo.com'] }], authProvider: 'clerk', icon: 'gamepad-2', color: '#ff9f1c', createdAt: '2026-11-18T10:00:00Z', services: [{ service: 'web', state: 'running', health: 'healthy', exitCode: 0 }, { service: 'db', state: 'restarting', health: '', exitCode: 1 }] },
     beadreader: { name: 'beadreader', version: SHA('b'), source: { repo: 'braven/beadreader', url: '', branch: 'main', dir: '', sha: SHA('4'), checkedAt: ago(20_000), failed: { sha: SHA('e'), at: ago(600_000), error: 'the tub did not pass checks: compose.yaml: service app uses a named volume (db-data); keep data under the tub folder' }, htmlUrl: 'https://github.com/braven/beadreader/tree/main', webhook: false }, port: 20012, url: lan(20012), publics: [{ service: 'app', port: 80, hostPort: 20012, url: lan(20012), addresses: [] }], createdAt: '2026-11-10T10:00:00Z', services: [{ service: 'app', state: 'exited', health: '', exitCode: 0 }] },
     'chiambucket-archive': { name: 'chiambucket-archive', port: 20010, url: lan(20010), domain: 'chiambucket-v1.ocrelo.com', publicUrl: 'https://chiambucket-v1.ocrelo.com', publics: vs, paused: ['chiambucket-v2.ocrelo.com'], gate: { user: 'guest', since: '2026-12-13T10:00:00Z' }, icon: 'archive', color: '#4d9de0', createdAt: '2026-11-23T10:00:00Z', services: [...['site-v5', 'site-v6', 'site-v7'], ...vs.map((v) => v.service)].map((s) => ({ service: s, state: 'running', health: s.startsWith('site') ? 'healthy' : '', exitCode: 0 })) },
-    jellyfin: { name: 'jellyfin', tags: ['starred'], maintenance: { message: 'Moving the library to the new disk. Back by 6 pm.', since: '2026-12-13T10:00:00Z' }, limits: { mode: 'fair', priority: 'high' }, group: 'Media', icon: 'clapperboard', color: '#8b5cf6', port: 20020, url: lan(20020), domain: 'films.ocrelo.com', publicUrl: 'https://films.ocrelo.com', publics: [{ service: 'jellyfin', port: 8096, hostPort: 20020, url: lan(20020), addresses: ['films.ocrelo.com'] }], createdAt: '2026-11-25T10:00:00Z', services: [{ service: 'jellyfin', state: 'running', health: 'healthy', exitCode: 0 }] },
-    sonarr: { name: 'sonarr', group: 'Media', icon: 'tv', color: '#38bdf8', port: 20021, url: lan(20021), publics: [{ service: 'sonarr', port: 8989, hostPort: 20021, url: lan(20021), addresses: [] }], createdAt: '2026-11-25T10:00:00Z', services: [{ service: 'sonarr', state: 'running', health: '', exitCode: 0 }] },
-    radarr: { name: 'radarr', group: 'Media', icon: 'film', color: '#fbbf24', port: 20022, url: lan(20022), publics: [{ service: 'radarr', port: 7878, hostPort: 20022, url: lan(20022), addresses: [] }], createdAt: '2026-11-25T10:00:00Z', services: [{ service: 'radarr', state: 'exited', health: '', exitCode: 0 }] },
+    jellyfin: { name: 'jellyfin', tags: ['starred'], maintenance: { message: 'Moving the library to the new disk. Back by 6 pm.', since: '2026-12-13T10:00:00Z' }, limits: { mode: 'fair', priority: 'high' }, group: 'Media', app: 'jellyfin', port: 20020, url: lan(20020), domain: 'films.ocrelo.com', publicUrl: 'https://films.ocrelo.com', publics: [{ service: 'jellyfin', port: 8096, hostPort: 20020, url: lan(20020), addresses: ['films.ocrelo.com'] }], createdAt: '2026-11-25T10:00:00Z', services: [{ service: 'jellyfin', state: 'running', health: 'healthy', exitCode: 0 }] },
+    sonarr: { name: 'sonarr', group: 'Media', app: 'sonarr', port: 20021, url: lan(20021), publics: [{ service: 'sonarr', port: 8989, hostPort: 20021, url: lan(20021), addresses: [] }], createdAt: '2026-11-25T10:00:00Z', services: [{ service: 'sonarr', state: 'running', health: '', exitCode: 0 }] },
+    radarr: { name: 'radarr', group: 'Media', app: 'radarr', port: 20022, url: lan(20022), publics: [{ service: 'radarr', port: 7878, hostPort: 20022, url: lan(20022), addresses: [] }], createdAt: '2026-11-25T10:00:00Z', services: [{ service: 'radarr', state: 'exited', health: '', exitCode: 0 }] },
     minecraft: { name: 'minecraft', icon: 'pickaxe', color: '#4ade80', port: 20025, url: lan(20025), publics: [{ service: 'server', port: 25565, hostPort: 20025, url: lan(20025), addresses: [] }], createdAt: '2026-11-26T10:00:00Z', services: [{ service: 'server', state: 'paused', health: '', exitCode: 0 }, { service: 'backup', state: 'paused', health: '', exitCode: 0 }] },
     homepage: { name: 'homepage', tags: ['core'], icon: 'layout-dashboard', color: '#22c55e', port: 20023, url: lan(20023), publics: [{ service: 'homepage', port: 3000, hostPort: 20023, url: lan(20023), addresses: [] }], createdAt: '2026-11-21T10:00:00Z', services: [{ service: 'homepage', state: 'running', health: '', exitCode: 0 }] },
     'old-blog': { name: 'old-blog', tags: ['hidden', 'archive'], icon: 'newspaper', port: 20024, url: lan(20024), publics: [{ service: 'web', port: 80, hostPort: 20024, url: lan(20024), addresses: [] }], createdAt: '2026-10-02T10:00:00Z', services: [{ service: 'web', state: 'exited', health: '', exitCode: 0 }] },
@@ -562,7 +562,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       const { remotePage } = await import('../../src/remote-page.ts');
       return remotePage(res, { enabled: mode !== 'remote-off', online: mode === 'remote-online' }, 'Studio');
     }
-    if (p === '/mock-avatar.svg') {
+    if (p === '/mock-avatar.svg' || p === '/v1/mock-avatar.svg') {
       res.writeHead(200, { 'content-type': 'image/svg+xml' });
       return res.end(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
         <path fill="#9badcf" d="M0 0h64v64H0z"/><path fill="#263450" d="M3 64q4-21 29-21t29 21"/>
@@ -671,7 +671,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         return json(200, { ...link, online: link.enabled && mode !== 'connect-starting', retiring: mode === 'connect-retiring' });
       }
       if (p === '/v1/session' && (mode.startsWith('shebang-owner') || mode==='relay-unregistered' || mode==='relay-connect' || mode==='relay-directory')) return json(200, {
-        shebangAvatar: mode === 'shebang-owner' ? '/mock-avatar.svg' : undefined,
+        shebangAvatar: mode === 'shebang-owner' ? '/v1/mock-avatar.svg' : undefined,
         shebangAccount: { sub: 'sam', clientId: mode === 'shebang-owner' ? 'test-client' : undefined },
         kind: 'owner', username: 'sam@example.com', shebangEmail: 'sam@example.com', methods: { password: false, sherlock: true },
       });
@@ -837,8 +837,6 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       }
       // The connect code the Connect an agent text carries (made up), and a new one.
       if (p === '/v1/agents/connect') return json(200, { code: req.method === 'POST' ? 'tubc_N3wC0deN3wC0deN3wC0deN3wC0deN3wC' : 'tubc_xK9pQ2mVb7sLr4TyWn8eHj3uZa6cFd1G', createdAt: ago(86_400_000) });
-      // No design system yet (Settings > Design system starts from nothing).
-      if (p === '/v1/design' && req.method === 'GET') return json(200, { set: false, markdown: "## The owner's design system\n\nNone set." });
       // Shared keys: one kept and used, one kept and unused, one a tub waits for.
       if (p === '/v1/keys' && req.method === 'GET') {
         return json(200, mode === 'fresh' || mode === 'keys-empty' ? { keys: [], wanted: [] } : {
