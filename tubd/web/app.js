@@ -8,7 +8,7 @@ import { drawSea } from './tide.js';
 import { pressure, pressureBands } from './pressure.js';
 import { aquarium } from './aquarium.js';
 import { desktopTools } from './desktop-tools.js';
-import { serviceTerms } from './services-terms.js';
+import { serviceTerms, termsUpdates, termsVersion } from './services-terms.js';
 import { agentHostPanel } from './agent-host.js';
 
 /**
@@ -38,7 +38,7 @@ import { agentHostPanel } from './agent-host.js';
  * @typedef {{ level: string, service?: string, message: string }} Issue
  * @typedef {{ running: boolean, done: number, total: number, current?: string, errors: Record<string, string>, error?: string }} MeshSync
  * @typedef {{ icon?: string, iconUrl?: string, color?: string }} IconLook
- * @typedef {{ leaderAvailable?: boolean, canManageFleet?: boolean, role?: string, connectAvailable?: boolean, profile?: IconLook, uptimeSeconds?: number, version: string, hostAddress: string, portRange: [number, number], onboarded: boolean, name?: string, named?: boolean, dashboard?: DashAddr, services?: { agreed?: boolean, at?: string, disabled?: string[] }, mesh?: { on: boolean, configured?:boolean, sync: MeshSync }, cli?: string | null, networks?: { range: string, total: number, used: number, free: number } }} Instance
+ * @typedef {{ leaderAvailable?: boolean, canManageFleet?: boolean, role?: string, connectAvailable?: boolean, profile?: IconLook, uptimeSeconds?: number, version: string, hostAddress: string, portRange: [number, number], onboarded: boolean, name?: string, named?: boolean, dashboard?: DashAddr, services?: { agreed?: boolean, at?: string, disabled?: string[], terms?: string, outdated?: boolean }, mesh?: { on: boolean, configured?:boolean, sync: MeshSync }, cli?: string | null, networks?: { range: string, total: number, used: number, free: number } }} Instance
  * @typedef {{ id: string, kind: 'tubd' | 'cloudflared' | 'frpc' | 'mesh' | 'other', label: string, image: string, state: string, status: string, createdAt?: string }} CoreContainer
  * @typedef {{ id: string, label: string, used?: number, limit?: number | null, note?: string, local?: boolean }} UsageItem
  * @typedef {{ tier?: string, unlimited: boolean, items: UsageItem[], source: 'services' | 'tubd' }} ServicesUsage
@@ -6013,7 +6013,8 @@ async function showOverview(advanced) {
   const roster = find('.profiles');
   find('.status').append(h('span', { class: 'pressure-source' }));
   const warning = h('div', { class: 'tide-alert', hidden: true });
-  home.append(board, warning);
+  const terms = h('div', { hidden: true });
+  home.append(terms, board, warning);
   if (advanced) home.append(h('div', { class: 'tide-details' }, servicesOverview()));
   render(home);
   /** @type {Instance | null} */
@@ -6048,7 +6049,14 @@ async function showOverview(advanced) {
   async function refreshNews() {
     const [info, data, updates] = await Promise.all(['/v1/instance','/v1/telemetry','/v1/updates'].map(path => api('GET', path).catch(() => null)));
     if (!deck.isConnected) return;
-    if (info) { instance = info; sampled = performance.now(); }
+    if (info) {
+      instance = info;
+      sampled = performance.now();
+      if (terms.hidden === !!info.services?.outdated) {
+        terms.hidden = !info.services?.outdated;
+        terms.replaceChildren(...(terms.hidden ? [] : [termsNotice(info.services)]));
+      }
+    }
     setText(find('#instance-name'), instance?.name || 'Tubs');
     showUptime();
     const feed = data?.received && Date.now() - data.received < 3600000 ? data.feed : null;
@@ -12314,7 +12322,7 @@ function connectCard(inst, computer) {
           act: hide ? 'Disconnect' : 'Turn off', danger: true,
         })) return;
         if (linking) {
-          const reply = await api('POST', '/v1/connect/sign-in', { scope, agree: !st.agreed,
+          const reply = await api('POST', '/v1/connect/sign-in', { scope, agree: !st.agreed, ...(st.agreed ? {} : { terms: termsVersion }),
             ...(scope === 'manage' && st.viewAvailable ? { view: true } : {}),
             ...(!st.connected && leader?.role ? { role: leader.role } : {}) });
           if (reply?.url) location.assign(reply.url);
@@ -14300,13 +14308,21 @@ function telemetryDetails() {
 /**
  * The Shebang services terms, to agree to before they turn on. `done` hears
  * true for Agree, false for Cancel, Escape or closing it.
+ * `since` is for an owner who agreed before: the version they agreed to, or ''
+ * when that was not recorded. They see what changed first.
  * @param {(agreed: boolean) => void} done
  * @param {boolean} [readOnly]
+ * @param {string} [since]
  */
-function termsDialog(done, readOnly = false) {
+function termsDialog(done, readOnly = false, since) {
   let agreed = false;
+  const changes = since === undefined ? [] : termsUpdates.filter(u => u.version > since).flatMap(u => u.changes);
   const d = dialog((close) => [
-    h('h2', {}, 'Shebang services terms'),
+    h('h2', {}, since === undefined ? 'Shebang services terms' : 'The Shebang services terms have changed'),
+    since !== undefined ? h('div', { class: 'terms-changes' },
+      h('p', {}, `They were updated on ${termsDate()}. Please read them and agree again. Your services keep running while you decide.`),
+      h('h3', {}, 'What changed'),
+      h('ul', {}, changes.map(c => h('li', {}, c)))) :
     h('p', { class: 'terms-usage' }, 'Services keep records of sign-ins and relayed traffic, listed in section 8. Telemetry stays your choice. ',
       h('button', { type: 'button', class: 'linkish', onclick: telemetryDetails }, 'See what telemetry sends.')),
     h(
@@ -14320,12 +14336,53 @@ function termsDialog(done, readOnly = false) {
     h(
       'div',
       { class: 'actions' },
+      since === undefined ? null : h('button', { class: 'btn', type: 'button', onclick: close }, 'Not now'),
       readOnly ? null : h('button', { class: 'btn btn-primary', type: 'button', onclick: () => ((agreed = true), close()) }, 'I agree'),
     ),
+    since === undefined ? null : h('p', { class: 'hint terms-decline' }, h('span', {}, 'Don’t want to agree? You can turn Shebang services off in ',
+      h('a', { href: '#/settings/services', onclick: close }, 'Settings'), '.')),
   ]);
   d.classList.add('terms-dialog');
+  // It opens by itself: start at the top, not on Close.
+  if (since !== undefined) { d.tabIndex = -1; d.focus(); }
   d.addEventListener('close', () => done(agreed), { once: true });
 }
+
+const termsDate = () => new Date(termsVersion + 'T00:00').toLocaleDateString([], { day: 'numeric', month: 'long', year: 'numeric' });
+
+const TERMS_ASKED = 'tubs.terms.asked';
+
+/**
+ * Asks an owner who agreed to older terms to agree to today's. Putting it off
+ * leaves a notice on the overview and in Settings, and services as they are.
+ * @param {Instance['services']} services
+ */
+function reviewTerms(services) {
+  if (document.querySelector('.terms-dialog')) return;
+  termsDialog(async (ok) => {
+    try { localStorage.setItem(TERMS_ASKED, termsVersion); } catch { /* asks again next time */ }
+    if (!ok) return;
+    try {
+      await api('PUT', '/v1/services/consent', { agreed: true, terms: termsVersion });
+      for (const el of document.querySelectorAll('.terms-notice')) el.remove();
+      toast('You agreed to the new terms');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Your answer was not saved. Try again.', 'bad');
+    }
+  }, false, services?.terms ?? '');
+}
+
+/** Opens by itself once in each browser. After that the notice is there to press. @param {Instance} inst */
+function askTerms(inst) {
+  if (!inst.services?.outdated || !inst.onboarded || !/^(#\/?)?$|^#\/(standard|advanced|widgets|tubs|settings)/.test(location.hash)) return;
+  try { if (localStorage.getItem(TERMS_ASKED) === termsVersion) return; } catch { /* ask */ }
+  reviewTerms(inst.services);
+}
+
+/** @param {Instance['services']} services */
+const termsNotice = (services) => h('div', { class: 'notice terms-notice' }, icon('info', 16),
+  h('span', {}, h('strong', {}, 'The Shebang services terms have changed.'), ' Please read them and agree again.'),
+  h('button', { class: 'btn btn-small', type: 'button', onclick: () => reviewTerms(services) }, 'Review terms'));
 
 /**
  * Beta access is separate from the public identity and hosted Mesh services.
@@ -14609,8 +14666,9 @@ async function servicesAgreement(o = {}) {
         sw.disabled = false;
         return reviewConnect();
       }
-      await api('PUT', '/v1/services/consent', { agreed: on });
+      await api('PUT', '/v1/services/consent', { agreed: on, ...(on ? { terms: termsVersion } : {}) });
       agreed = on;
+      if (!on) form.querySelector('.terms-notice')?.remove();
       if (!on || (settings && !o.status?.connected)) o.changed?.();
     } catch (err) {
       error.replaceChildren(errorBox(err));
@@ -14650,6 +14708,7 @@ async function servicesAgreement(o = {}) {
     'form',
     { class: 'svc-agree', onsubmit: (/** @type {SubmitEvent} */ e) => e.preventDefault() },
     h('label', { class: 'svc-switch' }, h('img', { src: '/brands/shebang.svg', alt: '', width: 22, height: 22 }), h('strong', {}, settings ? 'Use Shebang services' : 'Shebang services'), state, sw),
+    inst.services?.outdated ? termsNotice(inst.services) : null,
     error,
     list,
     settings ? beta : account,
@@ -16291,6 +16350,8 @@ async function start() {
       return; // hashchange routes
     }
     route();
+    // Coming back from signing in to Connect is something half done; the notice waits.
+    if (inst && !returningToConnect) askTerms(inst);
   } catch (err) {
     render(errorBox(err));
   }

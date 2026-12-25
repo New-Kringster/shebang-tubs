@@ -13,6 +13,7 @@ import { TUB_NAME } from './meta.ts';
 import { WebSocket as Socket } from 'ws';
 import type { DesktopLink } from './desktop-link.ts';
 import { viewQuery, type MachineView, type ViewQuery } from './machine-view.mjs';
+import { termsVersion } from '../web/services-terms.js';
 
 type Machine = {
   list(): Promise<{ name: string; services: { state: string }[] }[]>;
@@ -24,7 +25,8 @@ type Options = {
   owner(): string | undefined;
   consent(): boolean;
   bind?(subject?: string, session?: string): Promise<void>;
-  agree?(): Promise<void>;
+  /** `terms`: the version of the services terms the owner was shown. */
+  agree?(terms?: string): Promise<void>;
   name(): string;
   profile?(): unknown;
   allowFleet?(role?: FleetRole): void;
@@ -185,7 +187,7 @@ export class RemoteDashboard {
     if (typeof id !== 'string' || !/^i_[a-z2-7]{20}$/.test(id)) throw new TubError(502, 'Check Remote Dashboard.');
     return id;
   }
-  async approve(input: { scope: 'show' | 'manage'; agree: boolean; role?: FleetRole; view?: boolean; session?: string }, sub: string, accessToken: string) {
+  async approve(input: { scope: 'show' | 'manage'; agree: boolean; terms?: string; role?: FleetRole; view?: boolean; session?: string }, sub: string, accessToken: string) {
     const current = await this.connection();
     const id = current.subject === sub ? current.id : undefined;
     if (current.connected && !current.id) throw new TubError(409, 'Wait for this machine to reconnect to Fleet.');
@@ -197,7 +199,8 @@ export class RemoteDashboard {
     if (!r.ok) throw new TubError(403, 'Sign in with the linked Shebang account.');
     const result = await r.json();
     if (!sub || result.sub !== sub) throw new TubError(403, 'Check the Shebang account.');
-    await this.connect({ scope: input.scope, agree: input.agree, code: result.code, sub, role: input.role, view: input.view }, input.session);
+    await this.connect({ scope: input.scope, agree: input.agree, code: result.code, sub, role: input.role, view: input.view,
+      ...(input.terms ? { terms: input.terms } : {}) }, input.session);
   }
 
   async connection() {
@@ -213,7 +216,8 @@ export class RemoteDashboard {
       enabled: !!id && !!this.grant, online: !!id && this.ready,
       ...(this.opts.view ? { viewAvailable: true, view: !!id && !!this.grant } : {}),
       ...(this.opts.desktop ? { fullAvailable: true, full: !!id && !!this.grant } : {}),
-      agreed: this.opts.consent(), retiring: !!entry?.retiring };
+      // Desktop sends the version of the terms it showed only to a tubd that asks with this.
+      agreed: this.opts.consent(), terms: termsVersion, retiring: !!entry?.retiring };
   }
 
   // A short-lived, scope-specific approval proves who asked. The machine
@@ -221,7 +225,7 @@ export class RemoteDashboard {
   // `session` is the owner who asked, for an instance with several.
   async connect(input: Record<string, unknown>, session?: string) {
     if (this.changing) throw new TubError(409, 'Another change is in progress.');
-    const { scope, sub, code, agree, role, view } = input;
+    const { scope, sub, code, agree, role, view, terms } = input;
     if (scope === 'revoke' && Object.keys(input).length === 1) {
       await this.change({ enabled: false });
       return this.connection();
@@ -234,7 +238,8 @@ export class RemoteDashboard {
       } else {
         if ((scope !== 'show' && scope !== 'manage') || typeof sub !== 'string' || !sub.trim() || sub.length > 256 ||
             typeof code !== 'string' || !/^[\w-]{43}$/.test(code) ||
-            (role !== undefined && !isRole(role)) || (view !== undefined && (typeof view !== 'boolean' || view && scope !== 'manage')) || Object.keys(input).some(k => !['scope', 'code', 'sub', 'agree', 'role', 'view'].includes(k)))
+            (role !== undefined && !isRole(role)) || (view !== undefined && (typeof view !== 'boolean' || view && scope !== 'manage')) ||
+            (terms !== undefined && (typeof terms !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(terms))) || Object.keys(input).some(k => !['scope', 'code', 'sub', 'agree', 'role', 'view', 'terms'].includes(k)))
           throw new TubError(400, 'Approve this machine from your Shebang account.');
         this.opts.allowFleet?.(role);
         const previouslyAgreed = this.opts.consent();
@@ -260,7 +265,7 @@ export class RemoteDashboard {
           if (owner !== this.opts.owner())
             throw new TubError(409, 'The owner or machine changed.');
           if (previouslyAgreed && !this.opts.consent()) throw new TubError(409, 'Consent was withdrawn.');
-          if (!previouslyAgreed && agree === true) await this.opts.agree?.();
+          if (!previouslyAgreed && agree === true) await this.opts.agree?.(terms);
           await this.opts.bind?.(sub, session);
           if (this.opts.owner() !== sub || !this.opts.consent()) throw new TubError(409, 'Check this machine’s owner.');
           if (role) await this.opts.setRole?.(role);

@@ -3827,6 +3827,22 @@ main:has(.name-card) { --pick-gap: 8px; }
 .usage-choice .switch:checked:disabled { opacity: 1; cursor: not-allowed; }
 .usage-choice .linkish, .terms-usage .linkish { color: var(--ink); font: inherit; text-underline-offset: 3px; }
 .terms-usage { margin: 0 0 14px; font-size: 14px; color: var(--ink-2); line-height: 1.5; }
+.terms-changes { margin: 0 0 14px; font-size: 14px; color: var(--ink-2); line-height: 1.5; }
+.terms-changes h3 { margin: 14px 0 4px; font-size: 14px; font-weight: 650; color: var(--ink); }
+.terms-changes ul { margin: 0; padding-left: 20px; }
+.terms-changes li + li { margin-top: 4px; }
+.terms-dialog:has(.terms-changes) .terms { max-height: min(30vh, 280px); }
+.terms-dialog:focus { outline: none; }
+.terms-decline { margin: 12px 0 0; }
+.terms-notice { align-items: center; margin: 0 0 14px; }
+.terms-notice > .icon { flex: none; margin: 0; }
+.terms-notice > span { flex: 1; }
+.terms-notice > .btn { flex: none; }
+@media (max-width: 560px) {
+  .terms-dialog:has(.terms-changes) .terms { max-height: 22vh; }
+  .terms-notice { flex-wrap: wrap; }
+  .terms-notice > span { flex: 1 1 calc(100% - 40px); }
+}
 .usage-fields { padding-left: 20px; margin: 18px 0; display: grid; gap: 10px; font-size: 15px; }
 .onboarding .icon-dialog .actions { flex-wrap: wrap; gap: 6px; }
 .onboarding .icon-dialog input[type=text]:focus { outline: none; border-color: #9cc9ff; box-shadow: 0 0 0 3px #82bfff24; }

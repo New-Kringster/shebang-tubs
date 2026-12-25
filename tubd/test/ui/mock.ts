@@ -50,6 +50,7 @@ import { HOUSE_RULES } from '../../src/house-rules.ts';
 import { SECURITY_HEADERS, WebAssets } from '../../src/web.ts';
 import { parseLimits, parseSize } from '../../src/limits.ts';
 import { acceptWebSocket, refuseUpgrade } from '../../src/terminal.ts';
+import { termsVersion } from '../../web/services-terms.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WEB = path.join(HERE, '../../web');
@@ -454,6 +455,9 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
   ];
   /** The Shebang services agreement, per state: not answered on a first run, declined in no-services. */
   const agreed: Record<string, boolean | undefined> = { fresh: undefined, 'no-services': false, 'web-lan': false };
+  /** Owners of the terms-changed state who agreed again, until the page is opened again. */
+  const termsAgreed = new Set<string>();
+  const oldTerms = (mode: string) => mode === 'terms-changed' && !termsAgreed.has(mode);
   const consent = (mode: string) => (mode in agreed ? agreed[mode] : true);
   /** tubs.dev switched on or off on this page, per state; forgotten on every page load. */
   const usageChoice = new Map<string, boolean>();
@@ -550,7 +554,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
     }
     if (!p.startsWith('/v1/')) {
       // Each page load starts over.
-      if (req.method === 'GET' && p === '/') (usageChoice.delete(mode), relayNow.delete(mode), relayDash.delete(mode), meshOn.clear(), meshAll.delete(mode), analyticsMode.delete(mode), analyticsOff.delete(mode), trafficSet.delete(mode));
+      if (req.method === 'GET' && p === '/') (usageChoice.delete(mode), relayNow.delete(mode), relayDash.delete(mode), meshOn.clear(), meshAll.delete(mode), analyticsMode.delete(mode), analyticsOff.delete(mode), trafficSet.delete(mode), termsAgreed.delete(mode));
       if (req.method === 'GET' && (mode.endsWith('beta') ? webBeta : web).serve(p, res)) return;
       res.writeHead(404);
       return res.end();
@@ -680,7 +684,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           hostPreview.hadRoot = true;
         }
         return json(200, { version: '0.67.0', uptimeSeconds:900000, leaderAvailable: /^(connect-|fleet-|workspace|fresh$)/.test(mode), canManageFleet: /^(connect-|fleet-|workspace|fresh$)/.test(mode) || undefined, role: fleetRoles.get(mode), connectAvailable: !mode.startsWith('relay-'),
-          directoryId: (fleetLinks.get(mode)?.connected ?? mode === 'connect-show') ? 'i_aaaaaaaaaaaaaaaaaaaa' : undefined, hostPreview, profile, name, named: !fresh(mode), dashboard: { ...d, name }, hostAddress: '192.168.1.5', portRange: [20000, 20999], networks: { used: 8, free: 1016, total: 1024, range: '10.123.0.0/16' }, onboarded: !fresh(mode), services: a === undefined ? {} : { agreed: a }, mesh: meshStatus(mode) });
+          directoryId: (fleetLinks.get(mode)?.connected ?? mode === 'connect-show') ? 'i_aaaaaaaaaaaaaaaaaaaa' : undefined, hostPreview, profile, name, named: !fresh(mode), dashboard: { ...d, name }, hostAddress: '192.168.1.5', portRange: [20000, 20999], networks: { used: 8, free: 1016, total: 1024, range: '10.123.0.0/16' }, onboarded: !fresh(mode), services: a === undefined ? {} : { agreed: a, ...(oldTerms(mode) ? { outdated: true } : {}) }, mesh: meshStatus(mode) });
       }
       const savedHead = heads.get(mode);
       const ownHead = meshStatus(mode).on && (savedHead ? savedHead.kind === 'own' : ['mesh-enforced', 'mesh-private', 'mesh-own', 'mesh-placed', 'mesh-routed', 'mesh-matching'].includes(mode));
@@ -799,6 +803,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         if (!b.agreed && (fleetLinks.get(mode)?.connected ?? mode === 'connect-show'))
           return json(409, { error: 'Disconnect from Fleet in Settings → Shebang Connect first.' });
         agreed[mode || 'all'] = b.agreed === true;
+        if (b.agreed && b.terms === termsVersion) termsAgreed.add(mode);
         return json(200, { agreed: b.agreed === true });
       }
       // Where the mesh lives: shebang's hub, this instance's own head, or another instance's.

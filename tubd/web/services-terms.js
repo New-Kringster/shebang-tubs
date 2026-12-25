@@ -1,5 +1,22 @@
 // @ts-check
-// Shared verbatim with Desktop.
+// Shared verbatim with Desktop, and read by tubd (src/consent.ts) for the version.
+
+/**
+ * Every change to the terms that matters, newest first: the day it was made
+ * and what it means for the owner. The newest is the terms' version. Owners
+ * who agreed to an older one are asked to agree again, and shown the changes
+ * since. Fixing a typo needs no entry.
+ * @type {{ version: string, changes: string[] }[]}
+ */
+export const termsUpdates = [
+  { version: '2026-12-25', changes: [
+    'Telemetry is always optional now. Before, it was required while Shebang services were on.',
+    'A new section 8 lists the records Shebang keeps when you use its services: account sign-ins and failed attempts, the amount of traffic relayed, and Shebang MESH connections, kept for about 7 days.',
+    'Section 5 now says that the tubs.dev relay does not keep the contents of your traffic. How much passes through is recorded.',
+  ] },
+];
+export const termsVersion = termsUpdates[0]?.version ?? '';
+
 /** @type {[string, string | string[], string?][]} */
 export const serviceTerms = [
   ['1. The services', 'Shebang services are optional extras hosted by Shebang for tubs instances, such as shebang account identity, with more to come. They may change, gain limits or be withdrawn at any time. You will be notified of any changes by email.'],
