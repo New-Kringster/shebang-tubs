@@ -1192,20 +1192,45 @@ export const instanceActions: Action[] = [
   // --- the tubs page -------------------------------------------------------------
   action({
     id: 'groups.list', method: 'GET', path: '/v1/groups', group: 'read',
-    title: 'List groups', doc: 'Every group: [{name, tubs}].',
+    title: 'List folders', doc: 'Every folder on the tubs page (a group in tub.yaml): [{name, tubs, open?}]. open: it is kept open as a section.',
     input: {},
     run: (_i, _c, d) => d.store.groups(),
   }),
   action({
+    id: 'group.make', method: 'POST', path: '/v1/groups', group: 'apps',
+    title: 'Make a folder', done: 'Made a folder', doc: 'Puts tubs in a new folder: {name, tubs}. A name in use gets a number; without a name it is "New folder".',
+    input: { tubs: s.any('a list of tub names'), name: s.opt(s.any('the folder\'s name')) },
+    run: (i, _c, d) => d.store.makeGroup(i.tubs, i.name),
+  }),
+  action({
+    id: 'group.open', method: 'PUT', path: '/v1/groups/:group/open', group: 'apps',
+    title: '{on?Keep {group} open:Show {group} as a tile}', done: '{on?Kept {group} open:Showed {group} as a tile}',
+    doc: 'Keeps a folder open on the tubs page as a section, or shows it as a tile.',
+    input: { group: s.str('the folder'), on: s.bool('open as a section, or a tile') },
+    run: (i, _c, d) => d.store.keepGroupOpen(i.group, i.on),
+  }),
+  action({
+    id: 'tubs.order.get', method: 'GET', path: '/v1/tubs-order', group: 'read',
+    title: 'Show the order of the tubs page', doc: '{order: {main, hidden, core, "folder:<name>"}, open}: tile names in order (a folder is "folder:<name>" in main), and the folders kept open.',
+    input: {},
+    run: async (_i, _c, d) => d.store.pageOrder(),
+  }),
+  action({
+    id: 'tubs.order.set', method: 'PUT', path: '/v1/tubs-order', group: 'apps',
+    title: 'Arrange the tubs page', done: 'Arranged the tubs page', doc: 'Saves the order of one place on the tubs page.',
+    input: { scope: s.str('main, hidden, core, folder:<name>, or open for the folders kept open'), order: s.any('a list of tub names; in main also folder:<name>') },
+    run: (i, _c, d) => d.store.setPageOrder(i.scope, i.order),
+  }),
+  action({
     id: 'group.rename', method: 'PUT', path: '/v1/groups/:group', group: 'apps',
-    title: 'Rename {group}', done: 'Renamed group {group}', doc: 'Renames a group (to another group\'s name: merges them).',
-    input: { group: s.str('the group'), name: s.any('the new name') },
+    title: 'Rename {group}', done: 'Renamed folder {group}', doc: 'Renames a folder (to another folder\'s name: merges them).',
+    input: { group: s.str('the folder'), name: s.any('the new name') },
     run: (i, _c, d) => d.store.renameGroup(i.group, i.name),
   }),
   action({
     id: 'group.remove', method: 'DELETE', path: '/v1/groups/:group', group: 'apps',
-    title: 'Break up {group}', done: 'Broke up group {group}', doc: 'Breaks a group up; its tubs stay.',
-    input: { group: s.str('the group') },
+    title: 'Remove folder {group}', done: 'Removed folder {group}', doc: 'Removes a folder; its tubs stay.',
+    input: { group: s.str('the folder') },
     run: (i, _c, d) => d.store.ungroup(i.group),
   }),
   action({

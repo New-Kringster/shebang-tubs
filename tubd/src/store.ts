@@ -25,7 +25,7 @@ import { TubError } from './errors.ts';
 import { listDir, readText as readTubFile, writeText as writeTubFile, type FileListing, type FileText } from './files.ts';
 import { fixedHostPorts, lintTub, type LintIssue } from './lint.ts';
 import { accountRequired, readMeta, TUB_NAME, type TubMeta } from './meta.ts';
-import { Organizer, type Arrangement } from './organize.ts';
+import { Organizer, type Arrangement, type PageOrder } from './organize.ts';
 import { BLOCK_BITS, overlaps, parseCidr, SubnetError, Subnets, planNetworks, type NetworkPlan } from './subnets.ts';
 import { builtImageName, buildOverride, MESH_DOCKERFILE, MESH_DOCKERFILE_LOCAL, MESH_LAN_NETWORK, MESH_SERVICE, meshImage, PROJECT_PREFIX, type EdgeAttach, type MeshAttach } from './override.ts';
 import { run } from './run.ts';
@@ -1962,8 +1962,29 @@ export class TubStore {
   }
 
   /** Every group on the tubs page, with its tubs. */
-  async groups(): Promise<{ name: string; tubs: string[] }[]> {
+  async groups(): Promise<{ name: string; tubs: string[]; open?: true }[]> {
     return this.organizer.groups(Object.keys((await this.state.read()).tubs));
+  }
+
+  /** Puts tubs in a new group. */
+  async makeGroup(tubs: unknown, name?: unknown): Promise<{ name: string; tubs: string[] }> {
+    if (!Array.isArray(tubs) || !tubs.length || tubs.some((x) => typeof x !== 'string')) throw new TubError(400, 'tubs is a list of tub names, such as ["notes", "films"]');
+    for (const t of tubs as string[]) await this.known(t);
+    return this.organizer.makeGroup([...new Set(tubs as string[])], name);
+  }
+
+  /** Keeps a group open on the tubs page as a section, or shows it as a tile. */
+  keepGroupOpen(group: string, on: boolean): Promise<{ name: string; open: boolean }> {
+    return this.organizer.keepOpen(group, on);
+  }
+
+  /** The order of the tiles on the tubs page, and the groups kept open. */
+  pageOrder(): PageOrder {
+    return this.organizer.page();
+  }
+
+  setPageOrder(scope: string, order: unknown): Promise<PageOrder> {
+    return this.organizer.setOrder(scope, order);
   }
 
   renameGroup(from: string, to: unknown): Promise<{ name: string }> {

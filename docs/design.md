@@ -1523,9 +1523,14 @@ guide.
 deploy and a deploy never undoes it. Tag `core` files a tub in the "tubs core"
 group with tubd's own containers (`GET /v1/core`: tubd and the tunnel
 connectors, found by the `tubd.instance` label; logs and restart, not of tubd
-itself); `hidden` files it under Hidden. A group tile takes two columns on a
-wide screen: a folder of up to nine member icons, and the first four members
-with their state.
+itself); `hidden` files it under Hidden.
+
+**Folders.** A group is shown as a folder: a tile among the tubs, moved like
+one. `organize.json` also holds the order of the tiles (`main`, `hidden`,
+`core`, `folder:<name>`) and the folders kept open as sections, so every
+browser shows the same page. An order saved in a browser by an earlier version
+is handed over by the first browser to open the page. A folder exists while it
+has tubs.
 
 **Plain compose (0.25.0, Braven: "docker compose composes can be uploaded here
 and run").** A folder without tub.yaml, or one compose file as the upload
