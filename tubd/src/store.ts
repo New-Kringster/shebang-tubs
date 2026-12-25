@@ -6203,6 +6203,7 @@ export async function syncSuites(
   if (goal !== undefined && !me!.id) note(`Suite "${goal}" gets this tub at its first deploy with a public address.`);
   const mention = tubs.filter((t) => t.rec.suite?.tubs.includes(name) && t.rec.suite.name !== goal);
   if (settled(joining()) && !mention.length) return done();
+  const about = goal ?? mention[0]!.rec.suite!.name;
 
   // Which suite each tub is in now. One object per suite; `size` counts apps that aren't these tubs' too.
   type Suite = { name: string; size: number };
@@ -6218,7 +6219,7 @@ export async function syncSuites(
       delete t.id;
       delete t.client;
     } else if (answer !== 'ok') {
-      note(suiteNote('failed', goal ?? mention[0]!.rec.suite!.name));
+      note(suiteNote('failed', about));
       return done();
     }
     if (suite) {

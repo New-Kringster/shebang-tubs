@@ -632,6 +632,18 @@ describe('app suites', () => {
     await t.done();
   });
 
+  it('a look that fails is a note, also when the tub itself was taken out', async () => {
+    const t = await withPost('app', 'bee');
+    t.api.release(await t.id('app'));
+    const b = await t.id('bee');
+    t.api.s.suite = ({ client }) => (client === b ? 500 : 'ok');
+    assert.deepEqual(await t.deploy('app', 'shebang'), { notes: [FAILED], calls: [] });
+    t.api.s.suite = 'ok';
+    assert.deepEqual(await t.deploy('app', 'shebang'), { notes: [], calls: [] });
+    assert.deepEqual(await t.suites(), { Post: ['bee'] });
+    await t.done();
+  });
+
   it('a server without the calls: no note, nothing saved, tried again', async () => {
     const t = await setup();
     t.api.s.suite = 'unsupported';
