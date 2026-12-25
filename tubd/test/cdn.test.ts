@@ -119,6 +119,37 @@ test('folders arrange the library and never change a link', async t => {
   assert.equal(where()['loose.txt'], '');
 });
 
+test('a folder keeps its color when it moves, and loses it when it goes', async t => {
+  const cdn = new Cdn(':memory:', () => 'https://cdn.example.org');
+  t.after(() => cdn.close());
+  const colors = () => ({ ...cdn.list().colors });
+  const { id } = await cdn.put('press/logos/a.svg', Buffer.from('a'));
+  cdn.addFolder('logos');
+  assert.deepEqual(colors(), {});
+  cdn.colorFolder('press', '#4D9DE0');
+  cdn.colorFolder('press/logos', '#ff4d3d');
+  assert.deepEqual(colors(), { press: '#4d9de0', 'press/logos': '#ff4d3d' });
+  for (const bad of ['red', '#fff', '#4d9de0;x', 'url(x)']) assert.throws(() => cdn.colorFolder('press', bad), { status: 400 }, bad);
+  assert.throws(() => cdn.colorFolder('gone', '#ff4d3d'), { status: 404 });
+
+  cdn.moveFolder('press', 'media/press');
+  assert.deepEqual(colors(), { 'media/press': '#4d9de0', 'media/press/logos': '#ff4d3d' });
+  cdn.colorFolder('logos', '#3ddc97');
+  cdn.removeFolder('media/press');
+  assert.deepEqual(colors(), { logos: '#3ddc97', 'media/logos': '#ff4d3d' }, 'the deleted folder’s color goes, its subfolder’s stays');
+  cdn.removeFolder('media');
+  assert.deepEqual(colors(), { logos: '#3ddc97' }, 'merging into a colored folder takes its color');
+  cdn.colorFolder('logos');
+  assert.deepEqual(colors(), {});
+
+  cdn.move([id], 'trip');
+  cdn.colorFolder('trip', '#ff6fae');
+  cdn.move([id], '');
+  assert.deepEqual(colors(), {});
+  cdn.addFolder('trip');
+  assert.deepEqual(colors(), {}, 'a new folder of an old name starts plain');
+});
+
 test('a library from before folders keeps its table and sorts itself by path', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'tubd-cdn-'));
   const file = join(dir, 'cdn.sqlite');
