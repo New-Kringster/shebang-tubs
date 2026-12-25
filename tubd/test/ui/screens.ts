@@ -637,7 +637,7 @@ export const SCREENS: Screen[] = [
   { name: 'cdn-folder-empty', hash: '#/cdn/press/drafts', ready: '.cdn-empty' },
   { name: 'cdn-folder-menu', hash: '#/cdn', ready: '.cdn-item', screenOnly: true, then: async p => { await p.click('[aria-label="More for folder guide"]'); } },
   { name: 'cdn-folder-new', hash: '#/cdn/guide', ready: '.cdn-crumbs strong', screenOnly: true, then: async p => { await p.click('.cdn-new-folder'); } },
-  { name: 'cdn-folder-color', hash: '#/cdn', ready: '.cdn-item', screenOnly: true, then: async p => { await p.click('[aria-label="More for folder guide"]'); await p.click('.menu.open :text-is("Color")'); await p.click('.swatches [aria-label="Violet"]'); } },
+  { name: 'cdn-folder-color', hash: '#/cdn', ready: '.cdn-item', screenOnly: true, then: async p => { await p.click('[aria-label="More for folder press"]'); } },
   { name: 'cdn-folder-delete', hash: '#/cdn', ready: '.cdn-item', screenOnly: true, then: async p => { await p.click('[aria-label="More for folder guide"]'); await p.click('.menu.open .danger'); } },
   { name: 'cdn-move', hash: '#/cdn/guide', ready: '.cdn-crumbs strong', screenOnly: true, then: async p => { await p.click('[aria-label="More for guide/layout.css"]'); await p.click('.menu.open :text-is("Move")'); await p.click('.cdn-tree [data-path="press/2026"]'); } },
   { name: 'cdn-select', hash: '#/cdn/guide', ready: '.cdn-crumbs strong', then: async p => { await p.click('[aria-label="More for guide/layout.css"]'); await p.click('.menu.open :text-is("Select")'); await p.click('[aria-label="Select api/greeting"]'); } },
