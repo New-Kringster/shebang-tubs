@@ -622,11 +622,6 @@ function disc(tone, ic, size = '') {
   return h('span', { class: `disc ${size}`, dataset: { tone } }, icon(ic, size === 'big' ? 26 : size === 'tiny' ? 14 : 20));
 }
 
-/** @param {string} ic @param {string} text @param {string} [tone] */
-function dlgTitle(ic, text, tone = 'off') {
-  return h('h2', { class: 'dlg-title' }, disc(tone, ic), text);
-}
-
 /**
  * A row that opens: an icon, a title, a one-line status, and its details inside.
  * @param {string} ic @param {string} title @param {boolean} [open]
@@ -1528,10 +1523,9 @@ async function linkDialog() {
   const st = await api('GET', '/v1/setup').catch(() => undefined);
   if (st?.embed) sherlockOrigin = st.embed;
   const d = dialog((close) => [
-    dlgTitle('user', 'Link your shebang account'),
-    h('p', { class: 'lead' }, 'Securely log in to this Tubs instance with your Shebang account'),
+    h('h2', {}, 'Link Shebang account'),
     shebangEmbed('link'),
-    h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel')),
+    h('div', { class: 'actions' }, ),
   ]);
   d.classList.add('link-dialog');
 }
@@ -1542,28 +1536,25 @@ function servicesInfo() {
   const way = (tone, ic, title, points) =>
     h('section', { class: 'way' }, tone === 'brand' ? h('span', { class: 'disc disc-brand' }, h('img', { src: '/brands/shebang.svg', alt: '', width: 24, height: 24 })) : disc(tone, ic), h('div', {}, h('h3', {}, ...title), h('ul', {}, ...points.map((p) => h('li', {}, p)))));
   dialog((close) => [
-    dlgTitle('info', 'Shebang or a local account'),
+    h('h2', {}, 'Sign-in options'),
     h(
       'div',
       { class: 'ways' },
       way('brand', 'zap', ['With ', h('span', { class: 'app-name app-shebang' }, 'shebang', h('span', { class: 'suffix' }, '!'))], [
         'Sign in with your shebang account.',
-        'Your tubs can use Shebang services: sign-in with the shebang account, and more to come.',
-        'It just works... No fuss... Like FRFR',
+        'Your tubs can use Shebang services.',
       ]),
       way('off', 'home', ['Local account'], [
-        'Traditional local login, username and password on this instance',
-        'No shebang account and nothing hosted by shebang.',
-        'For the tinkerers who want 0 bytes of their data getting anywhere near a Shebang Server.',
+        'Sign in with a local username and password.',
+        'No Shebang account or hosted services.',
       ]),
     ),
     h(
       'p',
       { class: 'ways-free' },
       icon('refresh', 16),
-      h('span', {}, h('strong', {}, 'Change it anytime.'), ' You can swap between them at any time in Settings. Note that switching off Shebang services may cause tubs that depend on it to stop functioning, please migrate off of Shebang before disabling it.'),
+      h('span', {}, h('strong', {}, 'Switch in Settings.'), ' Turning off Shebang services may stop apps that need them.'),
     ),
-    h('div', { class: 'actions' }, h('button', { class: 'btn btn-primary', type: 'button', onclick: close, autofocus: true }, 'Got it')),
   ]);
 }
 
@@ -2260,7 +2251,7 @@ function groupDialog(name, after) {
   let current = name;
   const grid = h('div', { class: 'tiles folder-tiles' }, skelTiles(2).children);
   const ordering = sortableTubs(grid, 'folder.' + name);
-  const title = h('h2', { class: 'dlg-title folder-title' }, disc(isCore ? 'off' : 'ok', isCore ? 'layers' : 'folder'), h('span', {}, name));
+  const title = h('h2', { class: 'folder-title' }, h('span', {}, name));
   const d = dialog((close) => {
     const rename = isCore
       ? null
@@ -2270,7 +2261,7 @@ function groupDialog(name, after) {
             const input = h('input', { type: 'text', value: current, maxLength: 32, 'aria-label': 'Group name' });
             const save = async () => {
               const to = input.value.trim();
-              if (!to || to === current) return void title.replaceChildren(disc('ok', 'folder'), h('span', {}, current), rename ?? '');
+              if (!to || to === current) return void title.replaceChildren(h('span', {}, current), rename ?? '');
               input.disabled = true;
               try {
                 await api('PUT', `/v1/groups/${encodeURIComponent(current)}`, { name: to });
@@ -2278,15 +2269,15 @@ function groupDialog(name, after) {
               } catch {
                 // the receipt says why
               }
-              title.replaceChildren(disc('ok', 'folder'), h('span', {}, current), rename ?? '');
+              title.replaceChildren(h('span', {}, current), rename ?? '');
               await draw();
             };
             input.addEventListener('keydown', (e) => {
               if (e.key === 'Enter') save();
-              if (e.key === 'Escape') (e.preventDefault(), title.replaceChildren(disc('ok', 'folder'), h('span', {}, current), rename ?? ''));
+              if (e.key === 'Escape') (e.preventDefault(), title.replaceChildren(h('span', {}, current), rename ?? ''));
             });
             input.addEventListener('blur', save);
-            title.replaceChildren(disc('ok', 'folder'), input);
+            title.replaceChildren(input);
             input.select();
           },
         });
@@ -2309,9 +2300,8 @@ function groupDialog(name, after) {
         }, 'Ungroup');
     return [
       title,
-      h('p', { class: 'lead' }, isCore ? "tubd's own containers, and the tubs you moved here: the parts of the instance that keep the rest running." : 'Tubs you keep together. Each still runs on its own.'),
       grid,
-      h('div', { class: 'actions' }, ungroup, h('span', { class: 'spacer' }), h('button', { class: 'btn', type: 'button', onclick: close }, 'Done')),
+      ungroup ? h('div', { class: 'actions' }, ungroup) : null,
     ];
   });
   d.classList.add('folder-dialog');
@@ -2407,14 +2397,14 @@ function organizeDialog(t, after) {
           },
         },
         error,
-        h('div', { class: 'field' }, h('span', {}, 'Where it shows'), where, h('span', { class: 'hint' }, 'Hidden tubs wait under Hidden at the foot of the list. tubs core holds the parts that keep the rest running, out of the way.')),
-        h('label', { class: 'field' }, h('span', {}, 'Group'), group, groupList, h('span', { class: 'hint' }, 'Tubs in a group share one folder on the tubs page. A new name makes a new group.')),
+        h('div', { class: 'field' }, h('span', {}, 'Location'), where),
+        h('label', { class: 'field' }, h('span', {}, 'Group'), group, groupList, h('span', { class: 'hint' }, 'Type a new name to create a group.')),
         h('div', { class: 'field' }, h('span', {}, 'Tags'), chips),
-        h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), save),
+        h('div', { class: 'actions' }, save),
       );
     saveOnEdit(form,save);
     return [
-      dlgTitle('tag', `Tags and group for ${t.name}`),
+      h('h2', {}, `Organize ${t.name}`),
       form,
     ];
   });
@@ -2509,7 +2499,7 @@ async function showCdn() {
   /** @param {CdnItem} item */
   async function remove(item) {
     const used = items.filter(r => r.refs.includes(item.path)).map(r => r.path);
-    if (!await confirmDialog({ title: 'Delete ' + item.path + '?', words: 'Its public link will stop working.' + (used.length ? ' Linked from ' + used.join(', ') + '.' : ''), act: 'Delete', danger: true })) return;
+    if (!await confirmDialog({ title: 'Delete ' + item.path + '?', words: 'The public link will stop working.' + (used.length ? ' Linked from ' + used.join(', ') + '.' : ''), act: 'Delete', danger: true })) return;
     await api('DELETE', '/v1/cdn/' + item.id);
     await refresh();
   }
@@ -2568,8 +2558,8 @@ async function showCdn() {
     const name = h('input', { type: 'text', placeholder: fn ? 'greeting' : 'images', required: fn, autocomplete: 'off' });
     const code = h('textarea', { rows: 8, spellcheck: false, required: true, maxlength: 65536, 'aria-label': 'Worker module' });
     code.value = "export default {\n  async fetch(request, env, ctx) {\n    const url = new URL(request.url);\n    const name = url.searchParams.get(\"name\") || \"world\";\n    return Response.json({ message: \"Hello, \" + name });\n  }\n};";
-    const endpoint = h('p', { class: 'muted small' });
-    const previewPath = () => setText(endpoint, 'Public at ' + origin + (fn ? '/api/' + (name.value.trim() || 'greeting') : '/') + ' · Anyone with the link can access it.');
+    const endpoint = h('p', { class: 'lead' });
+    const previewPath = () => setText(endpoint, 'Anyone with the link can access ' + origin + (fn ? '/api/' + (name.value.trim() || 'greeting') : '/'));
     name.oninput = previewPath;
     previewPath();
     const moduleFile = h('input', { type: 'file', accept: '.js,.mjs', hidden: true });
@@ -2587,21 +2577,19 @@ async function showCdn() {
     };
     const expiry = expiryPicker();
     const error = h('div', { class: 'bad small', role: 'alert' });
-    const publish = btn('upload', fn ? 'Publish function' : 'Upload', { type: 'submit', class: 'btn btn-primary' });
+    const publish = btn('upload', fn ? 'Publish' : 'Upload', { type: 'submit', class: 'btn btn-primary' });
     const done = new Set();
     dialog(close => {
       const form = h('form', { class: 'cdn-form' },
-        dlgTitle(fn ? 'terminal' : 'upload', fn ? 'New Worker function' : 'Upload files'),
         endpoint,
-        fn ? null : h('label', {}, 'Files · Up to 32 MB each', picker),
-        h('label', {}, fn ? 'Function name' : 'Folder (optional)', name),
-        fn ? [h('div', { class: 'cdn-module' },
-          h('div', { class: 'row' }, h('strong', {}, 'Worker module'), moduleFile,
-            btn('upload', 'Load .js', { type: 'button', class: 'btn btn-quiet btn-small', onclick: () => moduleFile.click() })), code),
-          h('p', { class: 'muted small' }, 'Export a fetch handler that returns a Response. You can fetch public URLs. Use a tub for persistent storage.')] :
-          h('p', { class: 'muted small' }, 'HTML files become pages. Link files by relative path and call functions with fetch("/api/name").'),
+        fn ? null : h('label', { class: 'field' }, h('span', {}, 'Files'), picker, h('span', { class: 'hint' }, 'Up to 32 MB each')),
+        h('label', { class: 'field' }, h('span', {}, fn ? 'Name' : 'Folder'), name),
+        fn ? [h('div', { class: 'cdn-module' }, h('label', { class: 'field' }, h('span', {}, 'Code'), code), moduleFile,
+            btn('upload', 'Load .js', { type: 'button', class: 'btn btn-quiet btn-small', onclick: () => moduleFile.click() })),
+          h('p', { class: 'muted small' }, 'Export a fetch handler returning a Response.')] :
+          h('p', { class: 'muted small' }, 'HTML becomes pages. Call functions with fetch("/api/name").'),
         expiry.el, error,
-        h('div', { class: 'actions' }, btn('x', 'Cancel', { class: 'btn btn-quiet', onclick: close }), publish));
+        h('div', { class: 'actions' }, publish));
       picker.onchange = () => done.clear();
       form.onsubmit = async e => {
         e.preventDefault();
@@ -2632,7 +2620,7 @@ async function showCdn() {
           await refresh().catch(() => toast('Couldn’t refresh the library', 'bad'));
         }
       };
-      return [form];
+      return [h('h2', {}, fn ? 'New Worker function' : 'Upload files'), form];
     });
   }
   upload.disabled = create.disabled = true;
@@ -3331,11 +3319,11 @@ function templateDialog(t) {
       let n = 2;
       while (taken.has(`${t.slug}-${n}`)) n++;
       name.value = `${t.slug}-${n}`;
-      nameHint.textContent = `${t.slug} is already a tub, so this one is ${name.value}.`;
+      nameHint.textContent = `${t.slug} is taken. Using ${name.value}.`;
     }, () => undefined);
     const needs = t.needs.map((k) => /** @type {[string, HTMLInputElement]} */ ([k, h('input', { type: 'text', name: k, autocomplete: 'off', spellcheck: 'false' })]));
     const files = h('div', { class: 'tpl-files' }, pending('Reading its files'));
-    const filesFold = h('details', { class: 'paste-fold' }, h('summary', {}, icon('file', 15), 'Read its files first'), files);
+    const filesFold = h('details', { class: 'paste-fold' }, h('summary', {}, icon('file', 15), 'View files'), files);
     let loaded = false;
     filesFold.addEventListener('toggle', () => {
       if (loaded || !filesFold.open) return;
@@ -3344,7 +3332,7 @@ function templateDialog(t) {
         (/** @type {{ files: Record<string, string>, secrets: Record<string, string> }} */ full) => {
           const secrets = Object.keys(full.secrets ?? {});
           files.replaceChildren(
-            ...(secrets.length ? [h('p', { class: 'muted small' }, `Made fresh for this tub and kept in its .env: ${secrets.join(', ')}.`)] : []),
+            ...(secrets.length ? [h('p', { class: 'muted small' }, `Generated in .env: ${secrets.join(', ')}.`)] : []),
             ...Object.entries(full.files).map(([f, text]) => h('details', { class: 'tpl-file' }, h('summary', {}, h('code', {}, f)), h('pre', { class: 'logs' }, text))),
           );
         },
@@ -3353,7 +3341,6 @@ function templateDialog(t) {
     });
     const note = h('p', { class: 'muted small' });
     const submit = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Deploy');
-    const cancel = h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel');
     const form = h(
       'form',
       {
@@ -3362,8 +3349,7 @@ function templateDialog(t) {
           error.replaceChildren();
           submit.disabled = true;
           submit.setAttribute('aria-busy', 'true');
-          cancel.disabled = true;
-          note.replaceChildren(pending('Deploying. Pulling images and starting it can take a few minutes; it waits until it is up.'));
+          note.replaceChildren(pending('Deploying. Startup may take a few minutes.'));
           const slip = printSlip(`Deploy ${name.value} from the ${t.title} template`);
           try {
             /** @type {{ name: string, health?: { state: string, reason?: string } }} */
@@ -3382,27 +3368,25 @@ function templateDialog(t) {
             error.replaceChildren(errorBox(err));
             submit.disabled = false;
             submit.removeAttribute('aria-busy');
-            cancel.disabled = false;
             note.replaceChildren();
           }
         },
       },
       error,
       h('label', { class: 'field' }, h('span', {}, 'Name'), name, nameHint),
-      needs.length ? h('p', { class: 'muted small tpl-asks' }, 'It asks for these. Leave any you don\'t have yet empty: the tub\'s Environment section sets them later.') : null,
+      needs.length ? h('p', { class: 'muted small tpl-asks' }, 'You can add missing values later in Environment.') : null,
       ...needs.map(([k, i]) => h('label', { class: 'field' }, h('span', {}, h('code', {}, k)), i)),
       filesFold,
       note,
-      h('div', { class: 'actions' }, cancel, submit),
+      h('div', { class: 'actions' }, submit),
     );
     return [
-      dlgTitle('box', t.title),
-      h('p', { class: 'lead' }, t.about || 'A ready-made app.'),
+      h('h2', {}, t.title),
       h(
         'p',
         { class: 'muted small tpl-ran-note' },
-        t.tested ? `Ran here as ${t.tested.tub}, ${ago(t.tested.at)}. ` : 'Not run here yet: it comes from Coolify\'s templates and may need a value or two changed. ',
-        t.docs ? h('a', { href: t.docs, target: '_blank', rel: 'noopener' }, 'Its documentation') : null,
+        t.tested ? `Ran as ${t.tested.tub}, ${ago(t.tested.at)}. ` : 'Untested Coolify template. Check the settings. ',
+        t.docs ? h('a', { href: t.docs, target: '_blank', rel: 'noopener' }, 'Documentation') : null,
       ),
       form,
     ];
@@ -3473,7 +3457,7 @@ function oldImages() {
           ? btn('trash', `Remove them (${bytes(r.bytes)})`, {
               class: 'btn btn-small',
               onclick: async () => {
-                if (!(await confirmDialog({ title: 'Remove old images?', words: `${r.images.length} image${r.images.length === 1 ? '' : 's'} that no tub uses, ${bytes(r.bytes)}. A tub that needs one again builds or pulls it.`, act: 'Remove them', danger: true, icon: 'trash' }))) return;
+                if (!(await confirmDialog({ title: 'Remove unused images?', words: `${r.images.length} image${r.images.length === 1 ? '' : 's'} (${bytes(r.bytes)}) will be rebuilt or downloaded if needed.`, act: 'Remove', danger: true, icon: 'trash' }))) return;
                 const slip = printSlip('Clean up old images');
                 try {
                   /** @type {{ removed: number, bytes: number }} */
@@ -3579,9 +3563,9 @@ function diskPanel(name) {
   /** @param {boolean} toDisk */
   const confirmMove = (toDisk) =>
     dialog((close) => [
-      dlgTitle('box', toDisk ? `Give ${name} a disk of its own?` : `Move ${name} back to a plain folder?`),
-      h('p', { class: 'lead' }, toDisk ? `${machineDiskWords(info?.machine ?? { kind: 'sparse', on: true }).replace(/^Each new tub's data\/ is/, 'Its data/ becomes')} The tub stops while its data is copied, and starts again after.` : 'Its data is copied out of the disk into a folder, and the disk goes. The tub stops while that happens, and starts again after.'),
-      h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), h('button', { class: 'btn btn-primary', type: 'button', onclick: () => (close(), change({ disk: toDisk }, toDisk ? 'Moving its data onto a disk' : 'Moving its data into a folder')) }, toDisk ? 'Give it a disk' : 'Move to a folder')),
+      h('h2', {}, toDisk ? `Move ${name} to disk?` : `Move ${name} to folder?`),
+      h('p', { class: 'lead' }, toDisk ? `${machineDiskWords(info?.machine ?? { kind: 'sparse', on: true }).replace(/^Each new tub's data\/ is/, 'Its data/ becomes')} The tub stops during copying, then restarts.` : 'The tub stops while data moves, then restarts without the disk.'),
+      h('div', { class: 'actions' }, h('button', { class: 'btn btn-primary', type: 'button', onclick: () => (close(), change({ disk: toDisk }, toDisk ? 'Moving its data onto a disk' : 'Moving its data into a folder')) }, 'Move')),
     ]);
 
   const load = async () => {
@@ -4161,7 +4145,7 @@ async function terminalDialog(name, service, services) {
     ),
     h('div', { class: 'term-frame' }, host, veil),
     h('p', { class: 'muted small term-foot' }, 'Changes inside a container last until it is recreated (an update or a restart of the tub); lasting changes go in the tub\'s code or data/.'),
-  ]);
+  ], undefined, false);
   d.classList.add('term-dialog');
   // Escape belongs to the shell, not the dialog.
   d.addEventListener('cancel', (e) => e.preventDefault());
@@ -4739,7 +4723,7 @@ function arrangeable(o) {
       const srcs = h(
         'section',
         { class: 'wsheet-sec' },
-        h('h3', {}, 'By where they come from'),
+        h('h3', {}, 'Sources'),
         h(
           'ul',
           { class: 'wsrc' },
@@ -4769,7 +4753,7 @@ function arrangeable(o) {
           { class: 'wsheet-scroll' },
           missing.length
             ? [h('section', { class: 'wsheet-sec' }, h('h3', {}, 'Widgets'), h('div', { class: 'wgal' }, tiles.map((t) => t.el)), none), sources.length > 1 ? srcs : null]
-            : h('div', { class: 'wsheet-empty' }, icon('check', 22), h('p', {}, `Everything there is is already on ${o.label}.`), h('p', { class: 'muted small' }, 'Tubs offer widgets of their own in tub.yaml: a number, a meter, a list, a chart, a status, some text or links.')),
+            : h('div', { class: 'wsheet-empty' }, icon('check', 22), h('p', {}, `All widgets are on ${o.label}.`)),
         ),
       );
     };
@@ -4819,7 +4803,7 @@ function arrangeable(o) {
         pager.scrollLeft = at * pager.clientWidth;
         mark();
       });
-      const add = btn('plus', 'Add widget', {
+      const add = btn('plus', 'Add', {
         class: 'btn btn-primary wsheet-add',
         dataset: { first: '1' },
         onclick: () => {
@@ -4845,7 +4829,7 @@ function arrangeable(o) {
     const d = dialog((c) => {
       close = c;
       return [h('div', { class: 'wsheet-grab', 'aria-hidden': 'true' }), host];
-    });
+    }, undefined, false);
     d.classList.add('wsheet');
     d.setAttribute('aria-label', `Add a widget to ${o.label}`);
     // A press on the dimmed page around the sheet closes it.
@@ -5741,7 +5725,7 @@ function usageHistory(initial, history) {
   const ranges = h('div', { class: 'history-ranges', role: 'group', 'aria-label': 'Time range' });
   const plot = h('div', { class: 'history-plot' });
   const view = dialog(close => [
-    h('header', {}, h('h2', {}, 'Usage history'), iconBtn('x', 'Close', { onclick: close })),
+    h('h2', {}, 'Usage history'),
     h('div', { class: 'history-controls' }, tabs, ranges), plot,
   ]);
   view.classList.add('usage-history');
@@ -5919,10 +5903,10 @@ async function showOverview(advanced) {
     releaseStatus = version && !pending ? 'Version ' + version + ' available' : label;
     updateNews.onclick = async () => {
       if (!ready) {
-        inspect('Version ' + version, [h('p', {}, updates?.online ? 'Check for this release in Update settings before installing.' : 'A host updater is required to install this release.'), updateSettings()]);
+        inspect('Version ' + version, [h('p', {}, updates?.online ? 'Check for this release in Update settings first.' : 'Install a host updater first.'), updateSettings()]);
         return;
       }
-      if (!await confirmDialog({ title:'Update to ' + version + '?', words:'The updater will install this release at its next check. The dashboard may briefly disconnect.', act:'Update Now', icon:'download' })) return;
+      if (!await confirmDialog({ title:'Update to ' + version + '?', words:'Updating at the next check may briefly disconnect the dashboard.', act:'Update', icon:'download' })) return;
       updateNews.disabled = true;
       try {
         const fresh = await api('GET','/v1/updates');
@@ -5946,16 +5930,15 @@ async function showOverview(advanced) {
 
   /** @param {string} title @param {Node[]} nodes */
   function inspect(title, nodes) {
-    dialog(close => [h('header', {}, h('h2', {}, title)), ...nodes,
-      h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: close }, 'Close'))]);
+    dialog(() => [h('h2', {}, title), ...nodes]);
   }
   find('[data-open="History"]').onclick = () => usageHistory(0, stats?.history);
   const stressHelp = () => h('details',{class:'instance-more'},h('summary', {}, 'How the Stress-o-meter works'),
-    h('p', {}, 'The score is the reading with the most urgent status. If readings share a status, the higher percentage wins.'),
+    h('p', {}, 'The highest alert level wins, then the highest percentage.'),
     h('div', { class: 'thresholds' }, h('b', {}, 'Resource'), h('b', {}, 'Stressed'), h('b', {}, 'Critical'),
       Object.entries(pressureBands).map(([name, limits]) => [h('span', {}, name), h('span', { dataset: { tone: 'warn' } }, limits.warning * 100 + '%'), h('span', { dataset: { tone: 'bad' } }, limits.critical * 100 + '%')])),
-    h('p', { class: 'small muted' }, 'CPU load compares five minutes of work and waiting tasks with the number of cores. Memory excludes available RAM. Disk measures used capacity.'),
-    h('p', { class: 'small muted' }, 'Missing readings are excluded from the score.'));
+    h('p', { class: 'small muted' }, 'CPU compares five-minute load to cores. Memory excludes available RAM. Disk shows used space.'),
+    h('p', { class: 'small muted' }, 'Missing readings don’t count.'));
   find('[data-open="Server"]').onclick = async () => {
     const causes = h('div', {}, skelRows(2));
     inspect(instance?.name || 'This server', [
@@ -7592,7 +7575,7 @@ function servicesPanel(name) {
 
 /** Takes every address of a tub down for good. @param {string} name @param {() => Promise<void>} refresh */
 async function makePrivate(name, refresh) {
-  if (!(await confirmDialog({ title: `Remove every web address of ${name}?`, words: 'It keeps running on your network, but nobody reaches it from the web until you give it an address again. To take it off the web for a while, use Pause instead.', act: 'Remove the addresses', danger: true, icon: 'lock' }))) return;
+  if (!(await confirmDialog({ title: `Remove all ${name} addresses?`, words: 'Web access ends until you add an address. Local access continues.', act: 'Remove', danger: true, icon: 'lock' }))) return;
   try {
     await api('DELETE', `/v1/tubs/${encodeURIComponent(name)}/domain`);
   } catch {
@@ -7686,7 +7669,7 @@ function filesPanel(name) {
 
   /** @param {string} rel @param {HTMLElement} [row] */
   async function openFile(rel, row) {
-    if (dirty && !(await confirmDialog({ title: 'Leave this file?', words: 'Your changes to it are not saved, and leaving loses them.', act: 'Leave without saving', danger: true, icon: 'file' }))) return;
+    if (dirty && !(await confirmDialog({ title: 'Discard changes?', words: 'You’ll lose unsaved edits to this file.', act: 'Discard', danger: true, icon: 'file' }))) return;
     dirty = false;
     f.status('', 'off');
     current?.classList.remove('current');
@@ -8036,11 +8019,11 @@ function historyPanel(name) {
 
 /** The build packs in words, for a folder with no compose file. */
 const PACK_WORDS = /** @type {Record<string, [string, string]>} */ ({
-  auto: ['Choose for me', 'A Dockerfile if there is one, then a wrangler.json, then plain files with an index.html, then Railpack.'],
+  auto: ['Choose for me', 'Checks Dockerfile, wrangler.json, index.html, then Railpack.'],
   dockerfile: ['Its Dockerfile', 'Built with docker build.'],
-  site: ['A site', 'A wrangler.json: its files, and functions if it has them, run by workerd. No build.'],
-  static: ['Plain files', 'Served as they are: HTML, CSS, a built site.'],
-  railpack: ['Railpack', 'Works out how to build and start Node, Python, Go, Ruby, PHP, Java and more.'],
+  site: ['A site', 'workerd serves wrangler.json files and functions without building.'],
+  static: ['Plain files', 'Serves files without building.'],
+  railpack: ['Railpack', 'Detects build and start commands.'],
 });
 
 /**
@@ -8063,15 +8046,15 @@ function buildSettingsDialog(name, src, after) {
     port.setAttribute('aria-describedby', packHint.id);
     const dockerfile = text('dockerfile', b.dockerfile, 'Dockerfile');
     const root = text('root', b.root, 'Found: ., public, dist, build…');
-    const buildCmd = text('buildCmd', b.buildCmd, 'Worked out from the code');
-    const startCmd = text('startCmd', b.startCmd, 'Worked out from the code');
+    const buildCmd = text('buildCmd', b.buildCmd, 'Automatic');
+    const startCmd = text('startCmd', b.startCmd, 'Automatic');
     const fields = {
       dockerfile: h('label', { class: 'field' }, h('span', {}, 'Dockerfile'), dockerfile),
-      static: h('label', { class: 'field' }, h('span', {}, 'Folder to serve'), root),
+      static: h('label', { class: 'field' }, h('span', {}, 'Site folder'), root),
       railpack: h('div', { class: 'build-pair' }, h('label', { class: 'field' }, h('span', {}, 'Build command'), buildCmd), h('label', { class: 'field' }, h('span', {}, 'Start command'), startCmd)),
     };
     const shown = () => {
-      packHint.textContent = [PACK_WORDS[pack.value]?.[1], 'Automatic port from EXPOSE, otherwise 80 for plain files or 8080 for Railpack.'].filter(Boolean).join(' ');
+      packHint.textContent = [PACK_WORDS[pack.value]?.[1], 'EXPOSE overrides defaults (files 80, Railpack 8080).'].filter(Boolean).join(' ');
       for (const [k, el] of Object.entries(fields)) el.hidden = pack.value !== k;
     };
     pack.addEventListener('change', shown);
@@ -8106,22 +8089,21 @@ function buildSettingsDialog(name, src, after) {
         },
       },
       error,
-      h('label', { class: 'check' }, auto, h('span', {}, 'Deploy each new commit', h('span', { class: 'hint' }, 'Off: new commits wait until you press Deploy now. A commit with [skip cd] in its message never deploys by itself.'))),
-      h('label', { class: 'check' }, revert, h('span', {}, 'Go back when a commit breaks it', h('span', { class: 'hint' }, 'If a new commit deploys but its services then fail, the version before is put back, data included.'))),
-      h('h3', { class: 'build-head' }, 'With no compose file'),
-      h('p', { class: 'muted small build-lede' }, 'A folder with a compose.yaml runs as it says. One without is built like this:'),
+      h('label', { class: 'check' }, auto, h('span', {}, 'Auto-deploy', h('span', { class: 'hint' }, 'Include [skip cd] to skip automatic deployment.'))),
+      h('label', { class: 'check' }, revert, h('span', {}, 'Automatic rollback', h('span', { class: 'hint' }, 'Restores code and data if services fail.'))),
+      h('h3', { class: 'build-head' }, 'Without compose.yaml'),
       h('div', { class: 'build-pair' },
         h('label', { class: 'field' }, h('span', {}, 'Build with'), pack),
-        h('label', { class: 'field' }, h('span', {}, 'Port the app listens on'), port),
+        h('label', { class: 'field' }, h('span', {}, 'App port'), port),
         packHint,
       ),
       fields.dockerfile,
       fields.static,
       fields.railpack,
-      h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), save),
+      h('div', { class: 'actions' }, save),
     );
     saveOnEdit(form,save);
-    return [dlgTitle('gear', 'Deploys from GitHub'), h('p', { class: 'lead' }, `How ${name} follows ${src.repo}.`), form];
+    return [h('h2', {}, 'GitHub deployments'), h('p', { class: 'lead' }, `${name} · ${src.repo}`), form];
   });
 }
 
@@ -8136,7 +8118,7 @@ function previewsDialog(name, settings, services, after) {
     const service = h('select', { name: 'service' }, ...services.map((x) => h('option', { value: x, selected: settings.seed?.service === x }, x)));
     const command = h('textarea', { rows: 3, class: 'paste mono', spellcheck: 'false', placeholder: 'npm run db:seed', 'aria-label': 'Command' });
     command.value = settings.seed?.command ?? '';
-    const seedFields = h('div', { class: 'seed-fields' }, h('label', { class: 'field' }, h('span', {}, 'In the service'), service), h('label', { class: 'field' }, h('span', {}, 'Run'), command, h('span', { class: 'hint' }, 'Once, in each new preview, after it starts. It runs with sh -c, and may take up to 5 minutes.')));
+    const seedFields = h('div', { class: 'seed-fields' }, h('label', { class: 'field' }, h('span', {}, 'Service'), service), h('label', { class: 'field' }, h('span', {}, 'Run'), command, h('span', { class: 'hint' }, 'Runs once after startup (sh -c, five-minute limit).')));
     const shown = () => (seedFields.hidden = !seedOn.checked);
     seedOn.addEventListener('change', shown);
     shown();
@@ -8164,13 +8146,13 @@ function previewsDialog(name, settings, services, after) {
         },
       },
       error,
-      h('p', { class: 'previews-intro' }, 'Each open pull request into the branch gets a tub of its own, named like ', h('code', {}, `${name}-pr12`), ', with empty data and the .env.preview file laid over .env. It goes when the pull request closes.'),
-      h('label', { class: 'check' }, seedOn, h('span', {}, 'Fill each new preview with data', h('span', { class: 'hint' }, 'A seed command or a script in the repository that adds test data.'))),
+      h('p', { class: 'previews-intro' }, 'Each pull request gets an empty tub like ', h('code', {}, `${name}-pr12`), ' until it closes. .env.preview overrides .env.'),
+      h('label', { class: 'check' }, seedOn, h('span', {}, 'Seed previews')),
       seedFields,
-      h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), go),
+      h('div', { class: 'actions' }, go),
     );
     if(settings.on)saveOnEdit(form,go);
-    return [dlgTitle('branch', settings.on ? 'Previews' : 'Turn on previews'), form];
+    return [h('h2', {}, settings.on ? 'Previews' : 'Turn on previews'), form];
   });
 }
 
@@ -8205,10 +8187,10 @@ function revertDialog(name, v, after) {
       'Revert',
     );
     return [
-      dlgTitle('undo', `Revert ${name} to ${v.short}`, 'warn'),
-      h('p', { class: 'lead' }, `The code goes back to “${v.message}” (${ago(v.at)}) and the tub is rebuilt. Its data stays as it is now; a snapshot of it is taken first. The revert is a new version, so you can undo it the same way.`),
+      h('h2', {}, `Revert ${name} to ${v.short}?`),
+      h('p', { class: 'lead' }, `Rebuilds “${v.message}” (${ago(v.at)}) after saving a snapshot. Data stays unchanged.`),
       error,
-      h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), go),
+      h('div', { class: 'actions' }, go),
     ];
   });
 }
@@ -8872,7 +8854,7 @@ function deployLogDialog(name, id) {
       h('div', { class: 'log-tools' }, search, h('label', { class: 'check small' }, follow, 'Follow'), count, btn('download', 'Download', { class: 'btn btn-small btn-quiet', onclick: download }), btn('resize', 'Full screen', { class: 'btn btn-small btn-quiet', onclick: () => pre.closest('dialog')?.classList.toggle('full') })),
       pre,
     ];
-  });
+  }, undefined, false);
   dlg.classList.add('log-dialog');
   dlg.addEventListener('close', () => clearTimeout(timer));
 }
@@ -8883,9 +8865,9 @@ function meshHeadIcon(kind, size) {
 }
 
 const MESH_HEADS = /** @type {const} */ ([
-  ['shebang', 'Shebang MESH', 'Connect tubs and devices across instances. Direct connections are uncapped. See your shared relay speed in Network center.'],
-  ['own', 'This machine', 'Host a mesh head here. Invite devices from Network center.'],
-  ['join', 'Remote head', 'Join another head using its address and a join code.'],
+  ['shebang', 'Shebang MESH', 'Direct connections are uncapped. Check relay speed in Network center.'],
+  ['own', 'This machine', 'Invite devices from Network center.'],
+  ['join', 'Remote head', 'Use the head’s dashboard address and join code.'],
 ]);
 
 /**
@@ -8926,8 +8908,8 @@ function serviceApps(service,title,hostedOnly=true){
 function relayAppDialog(service,title,state,refresh,hostedOnly=false) {
   const body=h('div',{class:'grant-list'});
   const error=h('div',{role:'alert'});
-  const d=dialog(close=>[h('div',{class:'dlg-head'},h('h2',{},title+' apps'),iconBtn('x','Close',{onclick:close})),
-    h('p',{class:'muted small'},hostedOnly||service==='email'?'Open a tub to manage its settings.':service==='ports'?'Public mappings and private node grants.':'Tubs on this instance with '+title+' access.'),body,error]);
+  const d=dialog(()=>[h('h2',{},title+' apps'),
+    body,error]);
   d.classList.add('relay-dialog');
   d.dataset.relay=service;
   /** @type {Map<string,Tub>} */
@@ -8943,7 +8925,7 @@ function relayAppDialog(service,title,state,refresh,hostedOnly=false) {
         link?h('a',{href:link,class:'btn btn-small','aria-label':'Open '+name,onclick:()=>d.close()},'Open',icon('chevron',14)):null);
     }
     const remove=btn('x','Remove',{class:'btn btn-small',onclick:async()=>{
-      if(!await confirmDialog({title:'Remove '+name+'?',act:'Remove access',words,danger:true}))return;
+      if(!await confirmDialog({title:'Remove '+name+'?',act:'Remove',words,danger:true}))return;
       remove.disabled=true;
       try { await revoke(); toast('Access removed'); refresh?.(); await load(); }
       catch(e){error.replaceChildren(errorBox(e));remove.disabled=false;}
@@ -8995,7 +8977,7 @@ function relayAppDialog(service,title,state,refresh,hostedOnly=false) {
         for(const tub of tubs) if(hosted&&tub.mesh) {
           const node=mesh?.nodes?.find((/** @type {{tub?:string}} */ n)=>n.tub===tub.name);
           const status=node?[node.online?'Online':'Offline',...node.addresses].join(' · '):'Mesh status unavailable';
-          rows.push(row(tub.name,tub.mesh,'This tub will leave the mesh and keep running.',()=>api('PUT',`/v1/tubs/${encodeURIComponent(tub.name)}/mesh`,{on:false}),status));
+          rows.push(row(tub.name,tub.mesh,'This tub leaves Mesh and keeps running.',()=>api('PUT',`/v1/tubs/${encodeURIComponent(tub.name)}/mesh`,{on:false}),status));
         }
       } else if(service==='ports'){
         const s=await api('GET','/v1/relay/settings');
@@ -9006,7 +8988,7 @@ function relayAppDialog(service,title,state,refresh,hostedOnly=false) {
         if(!hostedOnly)for(const m of /** @type {RelayMember[]} */ (s.privateKind==='join'?[s.member]:s.members)) {
           for(const r of m.routes) {
             const spec=r.type+':'+r.remotePort+':'+r.localPort;
-            rows.push(row(m.name,'Private node','Stop forwarding this port? Other grants remain in place.',()=>api('PUT','/v1/relay/settings',{kind:'unmap',name:m.name,routes:spec}),r.type.toUpperCase()+' · '+r.remotePort+' → '+r.localPort,false));
+            rows.push(row(m.name,'Private node','Forwarding stops for this port only.',()=>api('PUT','/v1/relay/settings',{kind:'unmap',name:m.name,routes:spec}),r.type.toUpperCase()+' · '+r.remotePort+' → '+r.localPort,false));
           }
         }
       } else {
@@ -9021,7 +9003,7 @@ function relayAppDialog(service,title,state,refresh,hostedOnly=false) {
         } else for(const app of apps) if((!hostedOnly||app.hosted)&&(service==='inbox'?app.usage?.inboxes>0:app.services.includes(service))){
           const scope=app.hosted?'all':service;
           const info=app.hosted?'Shebang Services':'Private relay';
-          const words=(app.hosted?'Revoke the shared credential for '+app.services.join(' and ').toUpperCase()+'?':'Revoke '+title+' access?')+' The tub stays installed. A new deployment can request access again.';
+          const words=(app.hosted?'Revoke the shared credential for '+app.services.join(' and ').toUpperCase()+'?':'Revoke '+title+' access?')+' Redeploy to request access again.';
           rows.push(row(app.name,info,words,()=>api('DELETE',`/v1/relay/apps/${encodeURIComponent(app.name)}/${scope}?grant=${encodeURIComponent(app.grant)}`),details(app.usage)));
         }
       }
@@ -9106,9 +9088,9 @@ function relaySettings(mesh,inst) {
       sw.onchange=()=>{
         sw.checked=enabled;
         const words=service==='ports'
-          ? (s.privateKind || s.relayName ? enabled ? 'Pause TCP and UDP forwarding on this instance and keep the mappings?' : 'Resume the saved TCP and UDP mappings? This can make ports public.' : '')
-          : s.privateKind==='own' ? 'This changes '+title+' for every node using this head. The broker may briefly reconnect.'
-          : enabled && s.kind ? 'New deployments requesting '+title+' will be blocked. Existing connections on the remote host will continue.' : '';
+          ? (s.privateKind || s.relayName ? enabled ? 'TCP and UDP forwarding stops. Mappings stay saved.' : 'Resuming TCP and UDP forwarding may expose ports publicly.' : '')
+          : s.privateKind==='own' ? 'This changes '+title+' for all nodes. The broker may briefly disconnect.'
+          : enabled && s.kind ? 'New deployments requiring '+title+' will be blocked. Existing remote connections continue.' : '';
         void save({kind:'toggle',service,enabled:!enabled},(enabled?'Turn off ':'Turn on ')+title,words);
       };
       return sw;
@@ -9127,10 +9109,10 @@ function relaySettings(mesh,inst) {
       const active = s.kind === pick;
       const action = (/** @type {string} */ label, /** @type {() => void} */ fn) => h('div',{class:'row'},btn('check',label,{class:'btn btn-primary btn-small',onclick:fn}));
       if (pick === 'shebang') {
-        form.append(note(editing==='ports'?'Forward TCP or UDP traffic through your tubs.dev address.':'Use your connected beta account for new relay deployments. Existing tubs change provider on their next deployment.'));
-        if (editing!=='ports' && (!active || !configured(editing))) form.append(action('Use Shebang relay',()=>save({kind:pick},'Use Shebang relay','Tubs requesting relay services will use your Shebang account on redeploy. Private port mappings stay in place.')));
+        form.append(note(editing==='ports'?'Forward TCP or UDP through tubs.dev.':'Tubs switch to your beta account on their next deployment.'));
+        if (editing!=='ports' && (!active || !configured(editing))) form.append(action('Use Shebang relay',()=>save({kind:pick},'Use Shebang relay','Tubs switch to Shebang on redeploy. Private port mappings stay.')));
         if (!s.relayName) {
-          ports.append(note('Connect a tubs.dev address to route TCP and UDP traffic through Shebang.'), h('a',{href:'#/settings/public'},'Open Web addresses'));
+          ports.append(note('Connect a tubs.dev address first.'), h('a',{href:'#/settings/public'},'Open Web addresses'));
           return;
         }
         if (editing==='ports' && !configured('ports')) {
@@ -9144,19 +9126,19 @@ function relaySettings(mesh,inst) {
             btn('x','Remove',{class:'btn btn-small',onclick:()=>save({kind:'unpublish',name:p.name,protocol:p.protocol},'Remove port','Stop forwarding '+p.address+'?')}))));
           if (!items.length) list.append(note('No public ports.'));
           if (!flags.ports) return;
-          if (!s.targets.length) return void ports.append(note('A tub needs a public address without an access gate to be available here.'));
+          if (!s.targets.length) return void ports.append(note('Only public tubs without sign-in appear here.'));
           const label = input('game');
           const protocol = h('select',{},...['tcp','udp'].map(k=>h('option',{value:k},k.toUpperCase())));
           const tub = h('select',{},...s.targets.map(k=>h('option',{value:k},k)));
           const port = h('input',{type:'number',min:1,max:65535,placeholder:'25565'});
           ports.append(h('div',{class:'grid-2'},field('Mapping name',label),field('Protocol',protocol),field('Tub',tub),field('Container port',port)),
-            action('Publish port',()=>save({kind:'publish',name:label.value.trim(),protocol:protocol.value,tub:tub.value,port:Number(port.value)},'Publish port',
-              'Expose '+tub.value+' port '+port.value+' over '+protocol.value.toUpperCase()+' to the public internet. Web sign-in rules will not apply.')));
+            action('Publish',()=>save({kind:'publish',name:label.value.trim(),protocol:protocol.value,tub:tub.value,port:Number(port.value)},'Publish port',
+              'Expose '+tub.value+' port '+port.value+' over '+protocol.value.toUpperCase()+' publicly without web sign-in.')));
         }).catch(err=>list.replaceChildren(errorBox(err)));
         return;
       }
       if (s.privateKind && s.privateKind !== pick) {
-        form.append(note('Retire the existing private relay on the host before changing roles. This protects its keys and running connections.'));
+        form.append(note('Retire the private relay first to protect keys and active connections.'));
         ports.append(note('No changes to the current port mappings.'));
         return;
       }
@@ -9172,8 +9154,8 @@ function relaySettings(mesh,inst) {
         ].join('\n');
         const prompt=h('textarea',{class:'local-setup-prompt',readOnly:true,rows:12,'aria-label':'Local setup prompt'},instructions);
         form.append(h('div',{class:'local-setup'},
-          h('div',{class:'relay-heading'},h('strong',{},'Set up with your agent'),
-            btn('copy','Copy prompt',{class:'btn btn-small',onclick:async()=>{
+          h('div',{class:'relay-heading'},h('strong',{},'Agent setup'),
+            btn('copy','Copy',{class:'btn btn-small',onclick:async()=>{
               try{await navigator.clipboard.writeText(instructions);toast('Prompt copied');}
               catch{prompt.focus();prompt.select();toast('Select and copy the prompt.');}
             }})),prompt));
@@ -9183,7 +9165,7 @@ function relaySettings(mesh,inst) {
             h('strong',{},r.name+' wants to join'),note('Request '+r.id.slice(-6)+' · MQTT and TURN only'),
             h('div',{class:'row'},
               btn('check','Approve',{class:'btn btn-primary btn-small',onclick:()=>save({kind:'approve',peer:r.id},'Approve '+r.name,
-                'Check that request '+r.id.slice(-6)+' matches the other instance. Adding it restarts the broker and may briefly interrupt connections. No ports will be forwarded.')}),
+                'Check that request '+r.id.slice(-6)+' matches. A broker restart may briefly interrupt connections. No ports open.')}),
               btn('x','Decline',{class:'btn btn-small',onclick:()=>save({kind:'deny',peer:r.id},'Decline request','Decline the request from '+r.name+'?')}))));
         }
         for (const m of s.members) ports.append(h('div',{class:'row'},h('strong',{},m.name),routes(m)||'No ports',
@@ -9197,14 +9179,14 @@ function relaySettings(mesh,inst) {
         if (!s.privateKind) {
           if (request) {
             form.append(h('strong',{},request.host+' · '+request.id.slice(-6)),
-              note(request.ready?'Approved. No public ports will be forwarded.':'Open Mesh and relay on the head, approve this request, then refresh here. Requests expire after 15 minutes.'),
+              note(request.ready?'Approved. No ports will open.':'Approve in Mesh and relay on the head within 15 minutes, then refresh.'),
               h('div',{class:'row'},request.ready
-                ? action('Join head',()=>save({kind:'accept',peer:request.id,host:request.host},'Join '+request.host,'Use this private relay for the selected service?'))
-                : btn('refresh','Check approval',{class:'btn btn-small',onclick:load}),
+                ? action('Join',()=>save({kind:'accept',peer:request.id,host:request.host},'Join '+request.host,'Use this private relay for the selected service?'))
+                : btn('refresh','Refresh',{class:'btn btn-small',onclick:load}),
                 btn('x','Cancel request',{class:'btn btn-small',onclick:()=>save({kind:'cancel'},'Cancel request','Discard this request?')})));
           } else if (heads.length) {
             let selected=heads[0];
-            const ask=btn('check',heads.every(head=>head.direct)?'Use this head':'Request access',{class:'btn btn-primary btn-small',disabled:true,onclick:()=>{
+            const ask=btn('check',heads.every(head=>head.direct)?'Connect':'Request access',{class:'btn btn-primary btn-small',disabled:true,onclick:()=>{
               if(selected.direct) return void save({kind:'pair',peer:selected.id,host:selected.host},'Use this head','');
               void save({kind:'request',peer:selected.id,host:selected.host},'Request access','Ask '+selected.name+' ('+selected.host+') for a private relay connection?');
             }});
@@ -9212,7 +9194,7 @@ function relaySettings(mesh,inst) {
               selected=head;
               ask.disabled=false;
               const label=ask.querySelector('span');
-              if(label) label.textContent=head.direct?'Use this head':'Request access';
+              if(label) label.textContent=head.direct?'Connect':'Request access';
             }),h('div',{class:'row'},ask));
           } else selector.append(note(directory?.unavailable?'Could not reach your instances. Refresh to retry.':'Only eligible heads on your Shebang account appear here.'));
         } else selector.append(note('Disconnect the current private head before switching.'));
@@ -9223,7 +9205,7 @@ function relaySettings(mesh,inst) {
             error.replaceChildren(note('Turn on Shebang Connect first.'),h('a',{href:'#/settings/services',onclick:dismiss},'Open Shebang services'));
             return;
           }
-          void save({kind:'claim',code:code.value.trim()},'Connect to shared head','Use this friend’s relay on this instance? You choose what to publish in Sharing.');
+          void save({kind:'claim',code:code.value.trim()},'Connect to shared head','Choose what to publish in Sharing.');
         }});
         form.append(h('div',{class:'connect-entry'},field('Connect code',code),redeem));
         if(s.privateKind) {
@@ -9231,13 +9213,13 @@ function relaySettings(mesh,inst) {
           form.append(note('Disconnect the current private relay before using a code.'));
         }
         if (!s.privateKind || invite) form.append(h('details',{class:'relay-details',open:!!invite},
-          h('summary',{},'Set up manually'),note('Transfer the node export from the head over SSH to .tubd/relay/pending.json with owner-only permissions. Refresh to review it.')));
+          h('summary',{},'Set up manually'),note('Copy the head’s node export over SSH to .tubd/relay/pending.json with owner-only permissions, then refresh.')));
         if (m) {
           form.append(h('strong',{},m.host+' · '+m.name));
           ports.append(note(routes(m)||'No public ports requested.'));
-          form.append(action(invite?'Join head':'Use joined head',()=>save({kind:pick,approval:invite?.approval},'Use '+m.host,
-            'Connect to this private head. Public to local port mappings for '+m.name+' are '+(routes(m)||'none')+'.')));
-        } else ports.append(note('Joining through your account opens no ports. For port mappings, review a manual invitation.'));
+          form.append(action(invite?'Join':'Use joined head',()=>save({kind:pick,approval:invite?.approval},'Use '+m.host,
+            'Public to local ports for '+m.name+' are '+(routes(m)||'none')+'.')));
+        } else ports.append(note('Account joins open no ports. Use a manual invitation for port mappings.'));
       }
     };
     for (const [kind,label] of choices) {
@@ -9253,10 +9235,10 @@ function relaySettings(mesh,inst) {
       editing=key;
       const mode=configured(key)?'Configure ':'Set up ';
       modal=dialog(close=>[
-        h('div',{class:'dlg-head'},h('h2',{},mode+title),h('div',{class:'row'},iconBtn('refresh','Refresh relay',{onclick:load}),iconBtn('x','Close',{onclick:close}))),
+        h('h2',{},mode+title),
         h('div',{class:'relay-provider'},options,form,...(key==='ports'||s.invitation?[ports]:[])),
-        note(key==='ports'?'Only approved port mappings are forwarded.':'MQTT and TURN share a host. Changing it affects future deployments.'),
-        error,
+        note(key==='ports'?'Only approved port mappings are forwarded.':'MQTT and TURN share a host. Changes affect future deployments.'),
+        error,h('div',{class:'actions'},btn('refresh','Refresh',{class:'btn btn-quiet',onclick:load})),
       ]);
       modal.classList.add('relay-dialog');
       const opened=modal;
@@ -9321,7 +9303,7 @@ function relaySettings(mesh,inst) {
 let returningToConnect = false;
 async function registerConnect() {
   if (!await confirmDialog({ title: 'Sign in with Shebang', icon: 'user', act: 'Sign in',
-    words: 'Confirm your account to register this instance. You’ll return here to turn on Connect.' })) return;
+    words: 'Register this instance, then return here to enable Connect.' })) return;
   if (!shebangHere()) return toast('Open the HTTPS dashboard to sign in with Shebang.', 'bad');
   try { sessionStorage.setItem('connect-sign-in', String(Date.now())); } catch {}
   location.assign('/v1/owner/shebang/start?' + new URLSearchParams({ mode: 'login', origin: location.origin }));
@@ -9353,10 +9335,10 @@ function connectService(services, linked, connected = true) {
   /** @param {boolean} enabled */
   async function change(enabled) {
     if (busy || !await confirmDialog({
-      title: enabled ? 'Enable Shebang Connect' : 'Turn off Shebang Connect',
+      title: enabled ? 'Enable Shebang Connect?' : 'Turn off Shebang Connect?',
       act: enabled ? 'Enable' : 'Turn off', danger: !enabled,
-      words: enabled ? 'List this instance and its picture on your Shebang account? Other connected instances on this account can join its relay without approval. Public ports still need explicit grants.' :
-        'Hide this instance and revoke all Connect codes and guest access? Existing same-account nodes stay connected.'
+      words: enabled ? 'Your account lists this instance and picture. Your other connected instances can join without approval. Public ports need permission.' :
+        'Hides this instance and revokes all codes and guest access. Your connected nodes stay.'
     })) return;
     busy = true;
     root.inert = true;
@@ -9425,7 +9407,7 @@ function friendAddresses(s,save){
     const data={peer,hostname,channel:'web'};
     root.append(h('div',{class:'friend-host'},h('div',{class:'relay-heading'},
       current?h('a',{href:'https://'+hostname,target:'_blank',rel:'noopener noreferrer'},hostname):h('strong',{},hostname),
-      btn('x','Delete',{class:'btn btn-small btn-danger',onclick:()=>save({kind:'deleteAddress',peer,hostname},'Delete subdomain','Release '+hostname+' and stop forwarding its traffic?')})),
+      btn('x','Delete',{class:'btn btn-small btn-danger',onclick:()=>save({kind:'deleteAddress',peer,hostname},'Delete subdomain','Forwarding ends and '+hostname+' becomes available.')})),
       h('div',{class:'share-actions'},tub,btn('route',current?'Change app':'Publish',{class:'btn btn-small',onclick:()=>{
         if(!tub.value)return tub.focus();
         void save({...data,kind:'forward',tub:tub.value},'Publish','Expose '+tub.value+' publicly through https://'+hostname+'?');
@@ -9490,14 +9472,14 @@ function sharingCard(open) {
       const mqtt=number('MQTT clients',r.mqtt??10,1000);
       const turn=number('TURN credentials per hour',r.turn??60,10000);
       const protocol=h('select',{'aria-label':'Protocol'},['tcp','udp'].map(k=>h('option',{value:k,selected:r.ports?.protocol===k},k.toUpperCase())));
-      const submit=btn('check',grant?'Save changes':'Create code',{type:'submit',class:'btn btn-primary'});
+      const submit=btn('check',grant?'Save':'Create',{type:'submit',class:'btn btn-primary'});
       const warn=h('div',{role:'alert',class:'muted small'});
       /** @type {Record<string, HTMLInputElement>} */
       const switches={};
       function update(){
         submit.disabled=!Object.values(switches).some(v=>v.checked);
         if(switches.web?.checked&&!domain.value)submit.disabled=true;
-        warn.textContent=switches.ports?.checked?'Allow this port on your firewall. Changing it may briefly reconnect the broker.':'';
+        warn.textContent=switches.ports?.checked?'Allow this port through your firewall. Changes may briefly interrupt broker connections.':'';
       }
       /** @param {string} key @param {string} name @param {string} logo @param {string} description @param {boolean} checked @param {HTMLElement[]} inputs */
       function row(key,name,logo,description,checked,inputs){
@@ -9513,8 +9495,8 @@ function sharingCard(open) {
           [field('Domain',domain),field('Subdomain limit',quota),preview]),
         h('div',{class:'share-broker'},h('strong',{},'MQTT & TURN'),
           row('mqtt','MQTT','mqtt',state.switches?.mqtt?'Publish and subscribe to messages.':'Paused until MQTT is switched on.',!!r.mqtt||['mqtt','both'].includes(grant?.access??''),[field('Simultaneous clients',mqtt)]),
-          row('turn','TURN','webrtc',state.switches?.turn?'Relay WebRTC calls.':'Paused until TURN is switched on.',!!r.turn||['turn','both'].includes(grant?.access??''),[field('Credentials per hour',turn)])),
-        row('ports','Port relay','portrelay','Forward TCP or UDP traffic to a friend’s tub.',!!r.ports,[field('Protocol',protocol),field('Public port',port),field('Max connections',portLimit)])];
+          row('turn','TURN','webrtc',state.switches?.turn?'Relay WebRTC calls.':'Paused until TURN is switched on.',!!r.turn||['turn','both'].includes(grant?.access??''),[field('Credentials/hour',turn)])),
+        row('ports','Port relay','portrelay','Forward TCP or UDP to a friend’s tub.',!!r.ports,[field('Protocol',protocol),field('Public port',port),field('Max connections',portLimit)])];
       update();
       const form=h('form',{class:'share-editor',onsubmit:(/** @type {SubmitEvent} */ e)=>{
         e.preventDefault();
@@ -9526,17 +9508,17 @@ function sharingCard(open) {
         if(switches.ports.checked) rules.ports={port:Number(port.value),limit:Number(portLimit.value),protocol:protocol.value};
         close();
         void save(grant?{kind:'access',peer:grant.id,rules}:{kind:'invite',rules});
-      }},grant?note(grant.name||'Pending invitation'):note('Choose what to share with one friend.'),
-        options,warn,ready?null:note('To create a code, turn on Shebang Connect and set up this instance as a relay head.'),
-        h('div',{class:'actions'},btn('x','Cancel',{onclick:close}),ready?submit:
+      }},grant?note(grant.name||'Pending invitation'):null,
+        options,warn,ready?null:note('Enable Shebang Connect and configure a relay head here first.'),
+        h('div',{class:'actions'},ready?submit:
           h('a',{class:'btn btn-primary',onclick:()=>close(),href:state.directory?.connect?'#/settings/mesh':'#/settings/services'},state.directory?.connect?'Set up a head':'Open Shebang services')));
       if(grant)saveOnEdit(form,submit);
-      return [dlgTitle('share',grant?'Edit share':'New share'),form];
+      return [h('h2', {}, grant?'Edit share':'New share'),form];
     }).classList.add('relay-dialog');
   }
   /** @param {Record<string,unknown>} data @param {string} [act] @param {string} [words] */
   async function save(data,act='',words='') {
-    if (busy || (words && !await confirmDialog({title:act,act,words,danger:data.kind==='revoke'||data.kind==='leave'||data.kind==='deleteAddress'}))) return;
+    if (busy || (words && !await confirmDialog({title:act+'?',act,words,danger:data.kind==='revoke'||data.kind==='leave'||data.kind==='deleteAddress'}))) return;
     version++;
     busy=true;
     root.inert=true;
@@ -9548,11 +9530,13 @@ function sharingCard(open) {
       f.el.closest('.sec-stage')?.querySelector('.relay-grid:not(.sharing-grid)')?.dispatchEvent(new Event('sharingchange'));
       if(result.code){
         const code=result.code.toUpperCase().replace(/^(.....)(....)(....)(.....)(....)(....)$/,'$1-$2-$3-$4-$5-$6');
-        dialog(close=>[dlgTitle('key','Connect code'),
-          note('Send this code privately to one friend. It works once, expires in 15 minutes and won’t be shown again.'),
+        const shown=dialog(close=>[h('h2', {}, 'Connect code'),
+          note('Share privately. This single-use code expires in 15 minutes and won’t reappear.'),
           h('div',{class:'connect-entry'},h('code',{class:'connect-secret'},code),iconBtn('copy','Copy code',{onclick:async()=>{
             try {await navigator.clipboard.writeText(code);toast('Code copied');}catch{toast('Select the code to copy it.');}
-          }})),h('div',{class:'actions'},btn('check','Done',{onclick:close}))]).classList.add('relay-dialog');
+          }})),h('div',{class:'actions'},btn('check','Done',{class:'btn btn-primary',onclick:close}))]);
+        shown.classList.add('relay-dialog');
+        shown.dataset.hold='It won’t be shown again. Press Done to close.';
       } else toast(data.kind==='claim'?'Relay connected':'Sharing updated');
     } catch(e){error.replaceChildren(errorBox(e));}
     finally{busy=false;root.inert=false;}
@@ -9624,8 +9608,8 @@ function sharingCard(open) {
         const status=g.connected?(g.online?'Connected':'Offline'):g.name?'Connecting…':'Expires '+new Date(g.expires).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
         section.querySelector('.relay-heading')?.append(h('div',{class:'share-actions'},
           btn('gear','Edit',{class:'btn btn-small',onclick:()=>editor(s,g)}),
-          btn('x',g.name?'Revoke':'Cancel code',{class:'btn btn-small btn-danger',onclick:()=>save({kind:'revoke',peer:g.id},g.name?'Revoke access':'Cancel code',
-            g.name?'Disconnect '+who+' from the relay? Issued TURN credentials remain usable until expiry.':'This code will stop working.')})));
+          btn('x',g.name?'Revoke':'Cancel code',{class:'btn btn-small btn-danger',onclick:()=>save({kind:'revoke',peer:g.id},g.name?'Revoke':'Cancel code',
+            g.name?'Disconnect '+who+' from the relay? TURN credentials work until expiry.':'This code will stop working.')})));
         section.append(note(status+' · '+g.id.slice(-6)));
         if(!g.connected)section.append(note(summary(g)));
         else {
@@ -9739,7 +9723,7 @@ function meshCard(inst,open) {
         Object.entries(sync.errors).map(([tub, why]) => h('li', {}, h('b', {}, tub), ' · ', why))));
     }
     const configure = () => dialog(close => [
-      h('h2', {}, active ? 'Configure mesh' : 'Set up mesh'),
+      h('h2', {}, active ? 'Configure Mesh' : 'Set up Mesh'),
       ...meshHeadChooser(v, inst, async () => { close(); await load(); }, canHost, active, close),
     ]).classList.add('mesh-setup');
     const apps=()=>btn('grid','Apps',{class:'btn btn-small',onclick:()=>relayAppDialog('mesh','Mesh',undefined,load)});
@@ -9759,9 +9743,9 @@ function meshCard(inst,open) {
     const sw = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: true, disabled: busy, 'aria-label': 'Mesh' });
     sw.onchange = async () => {
       sw.checked = true;
-      if (!await confirmDialog({ title: 'Turn off mesh?', act: 'Turn off', danger: true,
-        words: 'Tubs on the mesh will disconnect, but each tub keeps its Mesh setting. Direct rules may be removed.' +
-          (c.kind === 'own' ? ' This also stops the local head and disconnects its other devices.' : '') })) return;
+      if (!await confirmDialog({ title: 'Turn off Mesh?', act: 'Turn off', danger: true,
+        words: 'Tubs disconnect but keep their Mesh settings. Direct rules may be removed.' +
+          (c.kind === 'own' ? ' The local head stops, disconnecting its other devices.' : '') })) return;
       sw.disabled = true;
       try {
         await api('PUT', '/v1/instance', { mesh: false });
@@ -9828,15 +9812,15 @@ function meshHeadChooser(v, inst, reload, canHost, active, close) {
   const syncSave=()=>{save.hidden=pick==='own'&&active&&c.kind==='own'&&ownFields.every((input,i)=>input.value===original[i]);};
   fields.addEventListener('input',syncSave);
   const field = (/** @type {string} */ label, /** @type {HTMLElement} */ el, /** @type {string} */ hint) => h('label', { class: 'field' }, h('span', {}, label), el, h('span', { class: 'hint' }, hint));
-  const actions = () => h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn', onclick: close }, 'Cancel'), save);
+  const actions = () => h('div', { class: 'actions' }, save);
   const draw = () => {
     syncSave();
     const same = pick === (automatic ? 'shebang' : c.kind);
     words.textContent = (MESH_HEADS.find(([k]) => k === pick) ?? MESH_HEADS[0])[2];
     error.replaceChildren();
     if (pick === 'shebang') {
-      if (legacy) words.textContent = 'Your tubs use the legacy mesh. Moving to Shebang MESH gives them new addresses and disconnects existing sessions.';
-      if (fleet) words.textContent = 'Use ' + fleet + ' now. Tubs prefers your leaders and switches automatically when needed.';
+      if (legacy) words.textContent = 'Switching to Shebang MESH changes tub addresses and ends active sessions.';
+      if (fleet) words.textContent = 'Use ' + fleet + ' now and switch leaders automatically.';
       save.textContent = legacy ? 'Move to Shebang MESH' : active && same ? 'Done' : fleet ? 'Use fleet Mesh' : 'Use Shebang MESH';
       return void fields.replaceChildren(actions());
     }
@@ -9844,17 +9828,17 @@ function meshHeadChooser(v, inst, reload, canHost, active, close) {
       if (!v.own.available) return void fields.replaceChildren(h('p', { class: 'muted small relay-note' }, icon('lock', 14), `Not on this instance: ${v.own.error ?? 'not available here'}.`));
       save.textContent = active && same ? 'Save' : 'Start head';
       return void fields.replaceChildren(
-        field('Head address', hostIn, 'A hostname or IP address your devices can reach.'),
-        field('UDP port', portIn, 'Forward this port for devices outside your network.'),
-        field('Dashboard address', urlIn, 'The dashboard URL follows domain changes. A different URL stays fixed.'),
-        field('Maximum devices', maxIn, 'Includes offline devices. Each enrolled tub uses one slot.'),
+        field('Head address', hostIn, 'Use a reachable hostname or IP address.'),
+        field('UDP port', portIn, 'Forward this port for external devices.'),
+        field('Dashboard address', urlIn, 'Only the dashboard URL tracks domain changes.'),
+        field('Maximum devices', maxIn, 'Offline devices and enrolled tubs count.'),
         actions(),
       );
     }
-    save.textContent = same ? 'Join again' : 'Join this head';
+    save.textContent = same ? 'Join again' : 'Join';
     fields.replaceChildren(
-      meshDirectory(serverIn,field('Head address', serverIn, 'The dashboard address of the instance that runs the head.')),
-      field('Join code', codeIn, same ? 'A new code from that head.' : 'Ask its owner for a code with one use for each tub you want to connect.'),
+      meshDirectory(serverIn,field('Head address', serverIn, 'Use the head’s dashboard URL.')),
+      field('Join code', codeIn, same ? 'A new code from that head.' : 'Ask for one use per tub.'),
       actions(),
     );
   };
@@ -9862,7 +9846,7 @@ function meshHeadChooser(v, inst, reload, canHost, active, close) {
     error.replaceChildren();
     if (active && pick === 'shebang' && (automatic || c.kind === 'shebang')) {
       if (!legacy) return close();
-      if (!await confirmDialog({ title: 'Move to Shebang MESH?', act: 'Move tubs', words: 'Tubs will leave the legacy network and rejoin with new addresses. Other devices on that network will need to join separately.' })) return;
+      if (!await confirmDialog({ title: 'Move to Shebang MESH?', act: 'Move', words: 'Tubs leave the old network and get new addresses. Other devices must rejoin separately.' })) return;
     }
     const body = pick === 'own' ? { kind: 'own', host: hostIn.value.trim(), port: Number(portIn.value), maxDevices: Number(maxIn.value), publicUrl: urlIn.value.trim() } : pick === 'join' ? { kind: 'join', server: serverIn.value.trim(), code: codeIn.value.trim() } : fleet ? { kind: 'fleet' } : { kind: 'shebang', hosted: true };
     save.disabled = true;
@@ -9881,9 +9865,9 @@ function meshHeadChooser(v, inst, reload, canHost, active, close) {
   const go = () =>
     active && c.kind === 'own' && pick !== 'own'
       ? dialog((close) => [
-          dlgTitle('server', 'Stop this instance’s head', 'warn'),
-          h('p', { class: 'lead' }, 'Tubs already on the mesh move to the new head, then this one stops. Machines and other instances that joined it with a code lose the mesh until they join somewhere else.'),
-          h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), h('button', { class: 'btn btn-primary', type: 'button', onclick: () => (close(), void submit()) }, 'Move the tubs')),
+          h('h2', {}, 'Stop the local head?'),
+          h('p', { class: 'lead' }, 'Tubs move first. Devices and instances connected by code lose Mesh until they join another head.'),
+          h('div', { class: 'actions' }, h('button', { class: 'btn btn-primary', type: 'button', onclick: () => (close(), void submit()) }, 'Move')),
         ])
       : void submit();
   const seg = h(
@@ -9943,7 +9927,7 @@ function tubMeshControls(hub, node, reload, hosted) {
     ],
     async requestMove(name) {
       if (name === node.network) return;
-      if (await confirmDialog({ title: 'Move to ' + name + '?', words: 'This tub gets a new address and open connections drop. Its direct rules stay with it.', act: 'Move tub', icon: 'router' })) {
+      if (await confirmDialog({ title: 'Move to ' + name + '?', words: 'Connections drop and the tub gets a new address. Direct rules stay.', act: 'Move', icon: 'router' })) {
         await change({ network: name });
       }
     },
@@ -9954,7 +9938,7 @@ function tubMeshControls(hub, node, reload, hosted) {
     if (hosted) query.set('hosted', '1');
     if (peer) query.set('peer', peer);
     const frame = h('iframe', { title: 'Mesh connection', src: '/mesh/index.html?' + query });
-    const d = dialog(() => [frame]);
+    const d = dialog(() => [frame], undefined, false);
     d.classList.add('tub-connection-dialog');
     d.addEventListener('close', () => reload().catch(e => error.replaceChildren(errorBox(e))));
   }
@@ -9985,7 +9969,7 @@ function tubMeshControls(hub, node, reload, hosted) {
           h('span', { class: 'link-cut' }, h('i')),
           h('span', { class: 'link-end' }, h('span', {}, icon('router', 27)), node.network));
         if (await confirmDialog({ title: 'Unplug from this network?', preview, icon: 'route',
-          words: 'Mesh traffic stops. The address and rules stay saved.', act: 'Unplug' })) await change({ disabled: true });
+          words: 'Mesh traffic stops. The address and rules stay.', act: 'Unplug' })) await change({ disabled: true });
       } })),
     picker.el,
     h('div', { class: 'tub-net-head' }, h('strong', {}, 'Connections'),
@@ -10149,15 +10133,15 @@ function restoreDialog(name, s, code, after) {
       'Restore',
     );
     return [
-      dlgTitle('undo', code ? 'Restore data and code' : 'Restore data', 'warn'),
+      h('h2', {}, code ? 'Restore data and code' : 'Restore data'),
       h(
         'p',
         { class: 'lead' },
-        `The tub stops, its data/, restore/ and .env are replaced with the snapshot from ${new Date(s.at).toLocaleString()}${code ? `, its code goes back to ${s.code?.slice(0, 7)}` : ''}, and it starts again. Anything saved since is replaced; a snapshot of the data as it is now is taken first, so you can come back.`,
+        `Saves a snapshot, stops the tub and overwrites data/, restore/ and .env from ${new Date(s.at).toLocaleString()}${code ? `, restores code ${s.code?.slice(0, 7)}` : ''}, then restarts.`,
       ),
-      h('p', { class: 'muted small' }, 'Sign-in and Shebang services credentials in .env keep today\'s values, so they keep working.'),
+      h('p', { class: 'muted small' }, 'Sign-in and Shebang services credentials stay unchanged.'),
       error,
-      h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), go),
+      h('div', { class: 'actions' }, go),
     ];
   });
 }
@@ -10191,7 +10175,7 @@ function limitsDialog(name, l, after) {
               }
             },
           },
-          'Use the instance\'s',
+          'Use defaults',
         )
       : null;
     const form = h(
@@ -10215,19 +10199,19 @@ function limitsDialog(name, l, after) {
       },
       error,
       h('div', { class: 'snapshot-sliders' },
-        sliderField(count, { label: 'Snapshots to keep', symbol: 'camera', stops: sliderStops(1000, [[25, 1], [100, 5], [1000, 25]]) }).el,
+        sliderField(count, { label: 'Snapshot limit', symbol: 'camera', stops: sliderStops(1000, [[25, 1], [100, 5], [1000, 25]]) }).el,
         sliderField(gb, { label: 'Storage budget', symbol: 'drive', unit: 'GB',
           stops: sliderStops(128, [[0.01, 0.01], [0.1, 0.09], [1, 0.1], [4, 0.25], [16, 1], [128, 4]]) }).el,
         sliderField(sched, { label: 'Schedule', symbol: 'clock', unit: 'hours',
           stops: [0, 1, 2, 3, 4, 6, 8, 12, 18, 24, 36, 48, 72, 96, 120, 144, 168, 336, 504, 720, 1440, 2160],
           describe: n => n ? every(n) : 'Off' }).el,
       ),
-      h('div', { class: 'actions' }, reset, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), submit),
+      h('div', { class: 'actions' }, reset, submit),
     );
     saveOnEdit(form,submit);
     return [
-      dlgTitle('camera', name ? `Snapshots of ${name}` : 'Snapshots for every tub'),
-      h('p', { class: 'lead' }, 'Older snapshots will be removed to stay within the allocated space.'),
+      h('h2', {}, name ? `Snapshots of ${name}` : 'Snapshot defaults'),
+      h('p', { class: 'lead' }, 'Older snapshots are deleted to stay within these limits.'),
       form,
     ];
   });
@@ -10246,8 +10230,8 @@ function sourceDialog(name, src, after) {
       const gh = await api('GET', '/v1/github');
       if (!gh?.connected) {
         body.replaceChildren(
-          h('p', { class: 'lead' }, 'Connect your GitHub account first. tubd then lists your repositories here, and can make a private one for this tub.'),
-          h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), h('a', { class: 'btn btn-primary', href: '#/settings/github', onclick: close }, 'Go to Settings')),
+          h('p', { class: 'lead' }, 'Connect GitHub to choose or create a repository.'),
+          h('div', { class: 'actions' }, h('a', { class: 'btn btn-primary', href: '#/settings/github', onclick: close }, 'Settings')),
         );
         return;
       }
@@ -10268,11 +10252,11 @@ function sourceDialog(name, src, after) {
         };
         if (gh.device) device.append(githubStart(error,reconnect));
         body.replaceChildren(
-          h('p', { class: 'lead github-rejected' }, 'GitHub rejected the saved token for ' + gh.login + '. Reconnect GitHub to list repositories.'),
+          h('p', { class: 'lead github-rejected' }, 'GitHub rejected the token for ' + gh.login + '. Reconnect to see repositories.'),
           error, device, gh.device
-            ? h('details',{class:'alt section'},h('summary',{},'Use a token instead'),githubTokenForm(error,retry))
+            ? h('details',{class:'alt section'},h('summary',{},'Use token'),githubTokenForm(error,retry))
             : githubTokenForm(error, retry),
-          h('div', { class: 'actions' }, btn('x','Cancel',{onclick:close}),
+          h('div', { class: 'actions' }, 
             h('a', { class:'btn', href:'#/settings/github', onclick:close }, 'GitHub settings')));
         return null;
       });
@@ -10285,18 +10269,18 @@ function sourceDialog(name, src, after) {
         name && !src ? h('option', { value: NEW }, `New private repo: ${gh.login}/${name}`) : null,
         repos.map((r) => h('option', { value: r.fullName, selected: r.fullName === src?.repo }, `${r.fullName}${r.private ? '' : ' (public)'}`)),
       );
-      const branch = h('input', { type: 'text', value: src?.branch ?? '', placeholder: 'The default branch', autocomplete: 'off', spellcheck: 'false' });
-      const dir = h('input', { type: 'text', value: src?.dir ?? '', placeholder: 'The root of the repository', autocomplete: 'off', spellcheck: 'false' });
+      const branch = h('input', { type: 'text', value: src?.branch ?? '', placeholder: 'Default branch', autocomplete: 'off', spellcheck: 'false' });
+      const dir = h('input', { type: 'text', value: src?.dir ?? '', placeholder: 'Repository root', autocomplete: 'off', spellcheck: 'false' });
       const tubName = h('input', { type: 'text', required: true, value: name ?? '', pattern: '[a-z][a-z0-9\\-]{1,30}[a-z0-9]', autocomplete: 'off', spellcheck: 'false' });
       const what = h('p', { class: 'muted small' });
       const sync = () => {
         const fresh = repo.value === NEW;
         branch.disabled = fresh;
         what.textContent = fresh
-          ? `tubd makes the repository, pushes this tub's code to it (without its data or .env), and deploys every push from then on.`
+          ? `Creates a private repository with code only, excluding data and .env.`
           : name
-            ? 'If the branch is empty, tubd pushes this tub\'s code there first. Otherwise the tub is rebuilt from it now, and from every push after.'
-            : 'The folder must hold the whole tub: its tub.yaml, compose.yaml and everything they use.';
+            ? 'Empty branches receive this tub’s code. Otherwise, the branch replaces its code now.'
+            : 'Include tub.yaml, compose.yaml and all required files.';
         if (!name && !tubName.value && repo.value !== NEW) {
           const guess = repo.value.split('/')[1]?.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') ?? '';
           if (TUB_NAME.test(guess)) tubName.value = guess;
@@ -10340,17 +10324,17 @@ function sourceDialog(name, src, after) {
         h('label', { class: 'field' }, h('span', {}, 'Repository'), repo, repos.length ? null : h('span', { class: 'hint' }, `No repositories on ${gh.login} yet.`)),
         h('div', { class: 'grid-2' },
           h('label', { class: 'field' }, h('span', {}, 'Branch'), branch),
-          h('label', { class: 'field' }, h('span', {}, 'Folder'), dir, h('span', { class: 'hint' }, 'Such as apps/notes.')),
+          h('label', { class: 'field' }, h('span', {}, 'Folder'), dir),
         ),
         what,
-        h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), submit),
+        h('div', { class: 'actions' }, submit),
       );
       if(name&&src)saveOnEdit(form,submit);
       body.replaceChildren(form);
     })().catch((err) => body.replaceChildren(errorBox(err)));
     return [
-      dlgTitle('github', name ? `${name} on GitHub` : 'Deploy from GitHub'),
-      h('p', { class: 'lead' }, name ? 'Keep this tub in a repository. Every push to the branch deploys it.' : 'Deploy a tub from a folder of a repository, and every push to the branch after.'),
+      h('h2', {}, name ? `${name} on GitHub` : 'Deploy from GitHub'),
+      h('p', { class: 'lead' }, 'Each push to this branch deploys automatically.'),
       body,
     ];
   });
@@ -10669,7 +10653,7 @@ function alertsCard(open) {
       ),
       h('div', { class: 'settings-foot' }, h('h3', {}, icon('route', 18), 'Webhooks'),
         btn('plus', 'Add webhook', { class: 'btn btn-small add-channel', onclick: () =>
-          setupDialog('route', 'Add webhook', close => channelForm(async () => { close(); await draw(); })) })),
+          setupDialog('Add webhook', close => channelForm(async () => { close(); await draw(); })) })),
 
       a.settings.channels.length
         ? h(
@@ -10698,7 +10682,7 @@ function alertsCard(open) {
                 }),
                 iconBtn('trash', `Remove ${c.name ?? c.url}`, {
                   onclick: async () => {
-                    if (!(await confirmDialog({ title: 'Remove this webhook?', words: `${c.url} gets no more alerts.`, act: 'Remove', danger: true }))) return;
+                    if (!(await confirmDialog({ title: 'Remove webhook?', words: `Alerts to ${c.url} will stop.`, act: 'Remove', danger: true }))) return;
                     try {
                       await api('DELETE', `/v1/alerts/channels/${encodeURIComponent(c.id)}`);
                     } catch {
@@ -10748,12 +10732,13 @@ function channelForm(after) {
           const c = await api('POST', '/v1/alerts/channels', { url: url.value.trim(), format: format.value });
           form.reset();
           if (c.format === 'json') {
-            dialog((close) => [
-              dlgTitle('key', 'Its signing secret'),
-              h('p', {}, 'Save this secret to verify incoming alerts. It is only shown once.'),
+            const shown = dialog((close) => [
+              h('h2', {}, 'Signing secret'),
+              h('p', {}, 'Save this secret now to verify alerts. It’s shown only once.'),
               h('code', { class: 'secret' }, c.secret),
               h('div', { class: 'actions' }, btn('copy', 'Copy', { class: 'btn', onclick: () => navigator.clipboard.writeText(c.secret).then(() => toast('Secret copied'), () => toast('Copy is blocked here; select it and copy it', 'bad')) }), btn('check', 'Done', { class: 'btn btn-primary', onclick: close })),
             ]);
+            shown.dataset.hold = 'It won’t be shown again. Press Done to close.';
           } else toast('Added. Test sends one now.');
         } catch (err) {
           error.replaceChildren(errorBox(err));
@@ -10762,10 +10747,10 @@ function channelForm(after) {
         await after();
       },
     },
-    h('label', { class: 'field' }, 'Webhook URL', url),
-    h('label', { class: 'field' }, 'Format', format),
+    h('label', { class: 'field' }, h('span', {}, 'Webhook URL'), url),
+    h('label', { class: 'field' }, h('span', {}, 'Format'), format),
     error,
-    btn('plus', 'Add webhook', { class: 'btn btn-small', type: 'submit' }),
+    h('div', { class: 'actions' }, btn('plus', 'Add', { class: 'btn btn-primary', type: 'submit' })),
   );
   return form;
 }
@@ -10785,7 +10770,7 @@ function offsiteCard(open) {
     s.status(!o.on ? 'Off' : o.last && !o.last.ok ? 'The last copy failed' : `On · ${o.bucket}`, !o.on ? 'off' : o.last && !o.last.ok ? 'bad' : 'ok');
     /** @param {string} label @param {string} key @param {Record<string, unknown>} props @param {string} [hintText] */
     const field = (label, key, props, hintText) => h('label', { class: 'field' }, h('span', {}, label), h('input', { type: 'text', name: key, autocomplete: 'off', spellcheck: 'false', ...props }), hintText ? h('span', { class: 'hint' }, hintText) : null);
-    const configure = () => setupDialog('cloud', 'Off-site copies', close => {
+    const configure = () => setupDialog('Off-site copies', close => {
       const error = h('div');
       const result = h('div', { role: 'status', class: 'small muted' });
       const form = h(
@@ -10813,16 +10798,16 @@ function offsiteCard(open) {
           },
         },
         error,
-        h('p', { class: 'muted' }, 'Choose an S3-compatible bucket for your backups. Test and Copy use the last saved settings.'),
+        h('p', { class: 'muted' }, 'Use an S3-compatible bucket. Test and Copy use saved settings.'),
         h('div', { class: 'offsite-grid' },
           field('Endpoint', 'endpoint', { type: 'url', value: o.endpoint, placeholder: 'https://<account>.r2.cloudflarestorage.com' }),
-          field('Region', 'region', { value: o.region, placeholder: 'auto' }, 'auto for R2; the bucket\'s region for S3 and B2'),
+          field('Region', 'region', { value: o.region, placeholder: 'auto' }, 'R2: auto. S3 and B2: bucket region.'),
           field('Bucket', 'bucket', { value: o.bucket, placeholder: 'tubs-backups' }),
-          field('Folder in it', 'prefix', { value: o.prefix, placeholder: 'tubs' }),
-          field('Access key ID', 'accessKeyId', { value: o.accessKeyId }),
-          field('Secret access key', 'secretAccessKey', { type: 'password', placeholder: o.secretAccessKey ? 'Saved; type to replace it' : '' }),
-          field('Passphrase', 'passphrase', { type: 'password', placeholder: o.encrypted ? 'Saved; type to replace it' : 'Recommended' }, 'Copies are encrypted with it. Keep it somewhere else too: without it, a copy can\'t be read.'),
-          field('Copies kept per tub', 'keep', { type: 'number', min: '1', max: '1000', value: String(o.keep) }),
+          field('Folder', 'prefix', { value: o.prefix, placeholder: 'tubs' }),
+          field('Key ID', 'accessKeyId', { value: o.accessKeyId }),
+          field('Secret key', 'secretAccessKey', { type: 'password', placeholder: o.secretAccessKey ? 'Saved. Type to replace.' : '' }),
+          field('Passphrase', 'passphrase', { type: 'password', placeholder: o.encrypted ? 'Saved. Type to replace.' : 'Recommended' }, 'Save it separately. Encrypted copies require it.'),
+          field('Copies/tub', 'keep', { type: 'number', min: '1', max: '1000', value: String(o.keep) }),
         ),
         h('label', { class: 'check' }, h('input', { type: 'checkbox', name: 'on', checked: o.on }), h('span', {}, 'Copy each new snapshot')),
         o.last ? h('p', { class: o.last.ok ? 'muted small' : 'small offsite-bad' }, o.last.ok ? `Last copy ${ago(o.last.at)}${o.last.tub ? `, of ${o.last.tub}` : ''}.` : `The last copy failed ${ago(o.last.at)}: ${o.last.error ?? ''}`) : null,
@@ -10847,7 +10832,7 @@ function offsiteCard(open) {
               }
             },
           }),
-          btn('upload', 'Copy every snapshot now', {
+          btn('upload', 'Copy all', {
             class: 'btn btn-small btn-quiet',
             type: 'button',
             disabled: !o.on,
@@ -10899,13 +10884,10 @@ function confirmDialog(o) {
   return new Promise((resolve) => {
     let yes = false;
     const d = dialog((close) => [
-      o.preview ? h('h2', {}, o.title) : dlgTitle(o.icon ?? (o.danger ? 'alert' : 'info'), o.title, o.danger ? 'bad' : 'off'),
-      ...(o.preview ? [o.preview] : []),
-      h('p', {}, o.words),
-      o.preview
-        ? h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: close }, 'Cancel'),
-            h('button', { class: o.danger ? 'btn btn-danger' : 'btn', onclick: () => ((yes = true), close()) }, o.act))
-        : h('div', { class: 'actions' }, btn('x', 'Cancel', { class: 'btn btn-quiet', onclick: close }), btn(o.danger ? 'trash' : 'check', o.act, { class: o.danger ? 'btn btn-danger' : 'btn btn-primary', onclick: () => ((yes = true), close()) })),
+      h('h2', {}, o.title),
+      o.preview ?? null,
+      o.words ? h('p', { class: 'lead' }, o.words) : null,
+      h('div', { class: 'actions' }, h('button', { type: 'button', class: o.danger ? 'btn btn-danger' : 'btn btn-primary', onclick: () => ((yes = true), close()) }, o.act)),
     ], o.preview ? o.title + ' ' + o.preview.getAttribute('aria-label') : o.title);
     d.classList.add('confirm-dialog');
     d.addEventListener('close', () => resolve(yes));
@@ -10915,14 +10897,24 @@ function confirmDialog(o) {
 // ---- Dialogs ----------------------------------------------------------------
 
 /**
- * Opens a modal dialog and removes it when closed.
- * @param {(close: () => void) => Node[]} build
+ * Opens a popup: a title, what it asks and one thing to press, straight on the
+ * dimmed page. Escape or a press outside closes it, so it draws no Cancel;
+ * once something is filled in, the first press outside only says so. The close
+ * button is for keyboards and screen readers: it shows when focus is on it.
+ * Popups that are tools of their own (a terminal, a log) pass `plain` false
+ * and draw their own window.
+ * @param {(close: () => void) => (Node | null)[]} build
  * @param {string} [label]
+ * @param {boolean} [plain]
  */
-function dialog(build, label) {
+function dialog(build, label, plain = true) {
   const d = h('dialog', {});
   const close = () => d.close();
-  d.append(...build(close));
+  if (plain) {
+    d.classList.add('popup');
+    d.append(iconBtn('x', 'Close', { class: 'popup-close', onclick: close }));
+  }
+  d.append(...build(close).filter((x) => x !== null));
   if (label) {
     d.setAttribute('aria-label', label);
     const words = d.querySelector('p');
@@ -10932,9 +10924,47 @@ function dialog(build, label) {
     }
   }
   d.addEventListener('close', () => d.remove());
+  if (plain) closeOutside(d);
   document.body.append(d);
   d.showModal();
+  if (plain && !label) /** @type {HTMLElement | null} */ (d.querySelector(':is(input, select, textarea):not([type=file], [type=hidden], [readonly], :disabled)'))?.focus();
   return d;
+}
+
+/**
+ * A press that begins and ends outside the popup closes it. What was typed is
+ * not lost to one stray press: the first says so, the next closes. A popup
+ * marked `hold` shows something once, and only its own button closes it.
+ * @param {HTMLDialogElement} d
+ */
+function closeOutside(d) {
+  let outside = false;
+  let touched = false;
+  let warned = false;
+  const note = h('p', { class: 'popup-note', role: 'status' });
+  d.append(note);
+  d.addEventListener('input', (e) => {
+    touched ||= !(e.target instanceof HTMLInputElement && e.target.type === 'search');
+    warned = false;
+    note.textContent = '';
+  });
+  d.addEventListener('pointerdown', (e) => {
+    const box = d.getBoundingClientRect();
+    const onBar = e.clientX > box.left + d.clientWidth && e.clientX < box.right;
+    outside = e.target === d && !onBar;
+  });
+  d.addEventListener('mousedown', (e) => { if (outside) e.preventDefault(); }); // the field being typed in keeps the cursor
+  d.addEventListener('click', (e) => {
+    if (e.target !== d || !outside) return;
+    if (d.querySelector('[aria-busy=true], progress:not([hidden])')) return;
+    if ('hold' in d.dataset) return void (note.textContent = d.dataset.hold ?? '');
+    if (touched && !warned) {
+      warned = true;
+      note.textContent = 'Press again to discard';
+      return;
+    }
+    d.close();
+  });
 }
 
 /**
@@ -10949,10 +10979,10 @@ function deployDialog(existing) {
     const file = h('input', { type: 'file', accept: '.zip,application/zip,.yml,.yaml', class: 'drop-input' });
     /** @type {File | undefined} */
     let picked;
-    const dropLabel = h('span', { class: 'drop-text' }, h('b', {}, 'Choose a file'), ' or drop it here', h('span', { class: 'hint' }, 'A tub zip, or a compose.yaml / docker-compose.yml'));
+    const dropLabel = h('span', { class: 'drop-text' }, h('b', {}, 'Choose a file'), ' or drop it here', h('span', { class: 'hint' }, 'Tub zip, compose.yaml or docker-compose.yml'));
     const drop = h('label', { class: 'drop' }, icon('upload', 22), dropLabel, file);
     const paste = h('textarea', { class: 'paste', rows: 10, spellcheck: 'false', placeholder: 'services:\n  web:\n    image: nginx\n    ports: ["8080:80"]', 'aria-label': 'compose.yaml' });
-    const pasteFold = h('details', { class: 'paste-fold' }, h('summary', {}, icon('file', 15), 'Paste a compose file instead'), paste);
+    const pasteFold = h('details', { class: 'paste-fold' }, h('summary', {}, icon('file', 15), 'Paste Compose file'), paste);
     const name = h('input', {
       type: 'text',
       required: true,
@@ -10964,13 +10994,12 @@ function deployDialog(existing) {
       spellcheck: 'false',
     });
     const pass = h('input', { type: 'password', autocomplete: 'off' });
-    const passField = h('label', { class: 'field' }, h('span', {}, 'Passphrase'), pass, h('span', { class: 'hint' }, 'Only for an encrypted zip.'));
+    const passField = h('label', { class: 'field' }, h('span', {}, 'Passphrase'), pass, h('span', { class: 'hint' }, 'Encrypted zips only.'));
     const bar = h('progress', { max: 1, value: 0, hidden: true });
     const note = h('p', { class: 'muted small' });
     const submit = h('button', { class: 'btn btn-primary', type: 'submit' }, existing ? 'Update' : 'Deploy');
-    const cancel = h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel');
-    const title = dlgTitle('upload', existing ? `Update ${existing}` : 'Deploy');
-    const nameHint = h('span', { class: 'hint' }, existing ? 'The code is replaced; data, secrets and the port stay.' : 'Lowercase letters, digits and dashes.');
+    const title = h('h2', {}, existing ? `Update ${existing}` : 'Deploy');
+    const nameHint = h('span', { class: 'hint' }, existing ? 'Replaces code. Keeps data, secrets and port.' : 'Lowercase letters, digits and dashes.');
     const replaces = h('p', { class: 'notice deploy-replaces', hidden: true });
     // A name already in use updates that tub: the dialog says so plainly before anyone presses the button.
     /** @type {Set<string>} */
@@ -10979,9 +11008,9 @@ function deployDialog(existing) {
       const hit = !existing && taken.has(name.value.trim());
       const label = hit ? `Update ${name.value.trim()}` : existing ? 'Update' : 'Deploy';
       submit.textContent = label;
-      if (title.lastChild) title.lastChild.textContent = hit ? `Update ${name.value.trim()}` : existing ? `Update ${existing}` : 'Deploy';
+      title.textContent = hit ? `Update ${name.value.trim()}` : existing ? `Update ${existing}` : 'Deploy';
       replaces.hidden = !hit;
-      if (hit) replaces.replaceChildren(icon('alert', 16), h('span', {}, `${name.value.trim()} is already a tub. This replaces its code; its data, secrets and port stay.`));
+      if (hit) replaces.replaceChildren(icon('alert', 16), h('span', {}, `Replaces code for ${name.value.trim()}. Data, secrets and port stay.`));
     };
     if (!existing) {
       api('GET', '/v1/tubs').then((/** @type {Tub[] | null} */ list) => {
@@ -11027,7 +11056,6 @@ function deployDialog(existing) {
           error.replaceChildren();
           submit.disabled = true;
           submit.setAttribute('aria-busy', 'true');
-          cancel.disabled = true;
           bar.hidden = false;
           note.replaceChildren(pending('Uploading'));
           const slip = printSlip(`${existing ? 'Update' : 'Deploy'} ${name.value}`);
@@ -11037,7 +11065,7 @@ function deployDialog(existing) {
               bar.value = x;
               if (x >= 1) {
                 bar.removeAttribute('value'); // indeterminate while tubd works
-                note.replaceChildren(pending('Deploying. Pulling and building images can take a few minutes.'));
+                note.replaceChildren(pending('Deploying. Building images may take a few minutes.'));
               }
             });
             slip.done(true);
@@ -11052,14 +11080,13 @@ function deployDialog(existing) {
             error.replaceChildren(errorBox(err));
             submit.disabled = false;
             submit.removeAttribute('aria-busy');
-            cancel.disabled = false;
             bar.hidden = true;
             note.replaceChildren();
           }
         },
       },
       error,
-      h('div', { class: 'field' }, h('span', {}, existing ? 'New version' : 'Tub or compose file'), drop, pasteFold),
+      h('div', { class: 'field' }, h('span', {}, existing ? 'New version' : 'File'), drop, pasteFold),
       h(
         'label',
         { class: 'field' },
@@ -11071,17 +11098,10 @@ function deployDialog(existing) {
       passField,
       bar,
       note,
-      h('div', { class: 'actions' }, cancel, submit),
+      h('div', { class: 'actions' }, submit),
     );
     return [
       title,
-      h(
-        'p',
-        { class: 'lead' },
-        existing
-          ? 'Upload a new version of this tub.'
-          : 'A tub zip brings its data with it. A plain Docker Compose file runs as it is: tubd finds the web app from its ports and keeps named volumes in the tub folder, so it travels like any tub.',
-      ),
       form,
     ];
   });
@@ -11102,9 +11122,9 @@ function exportDialog(name) {
     const kinds = h(
       'fieldset',
       { class: 'kinds' },
-      h('legend', {}, 'What goes in'),
-      kind('full', 'Full', 'The code, data and secrets. A backup, or a move to another instance.', 'box'),
-      kind('template', 'Template', 'The code only. Share the app with friends: their copy starts empty, with secrets of its own.', 'copy'),
+      h('legend', {}, 'Contents'),
+      kind('full', 'Full', 'Code, data and secrets.', 'box'),
+      kind('template', 'Template', 'Code only. New copies start with fresh secrets.', 'copy'),
     );
     const offline = h('input', { type: 'checkbox' });
     const pass = h('input', { type: 'password', autocomplete: 'new-password' });
@@ -11112,12 +11132,11 @@ function exportDialog(name) {
     const bar = h('progress', { hidden: true });
     const note = h('p', { class: 'muted small' });
     const submit = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Export');
-    const cancel = h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel');
     const template = () => /** @type {HTMLInputElement | null} */ (kinds.querySelector('input:checked'))?.value === 'template';
     const passHint = h('span', { class: 'hint', id: 'export-hint' });
     pass.setAttribute('aria-describedby', passHint.id);
     const sync = () => {
-      passHint.textContent = template() ? 'Optional. A template holds no secrets, but you can still lock it.' : 'Optional, but the zip holds the tub\'s secrets. Encrypts everything except the run guide.';
+      passHint.textContent = template() ? 'Optional. Templates contain no secrets.' : 'Optional. Encrypts secrets and files except the run guide.';
     };
     kinds.addEventListener('change', sync);
     sync();
@@ -11129,9 +11148,8 @@ function exportDialog(name) {
           error.replaceChildren();
           if (pass.value !== again.value) return error.replaceChildren(errorBox(new ApiError(400, 'the passphrases do not match')));
           submit.disabled = true;
-          cancel.disabled = true;
           bar.hidden = false;
-          note.textContent = template() ? 'Exporting the code.' : 'Exporting. Services that write data pause while the database is saved.';
+          note.textContent = template() ? 'Exporting code.' : 'Services that write data pause during database backup.';
           try {
             const r = await api('POST', `/v1/tubs/${encodeURIComponent(name)}/export`, {
               kind: template() ? 'template' : 'full',
@@ -11147,7 +11165,6 @@ function exportDialog(name) {
           } catch (err) {
             error.replaceChildren(errorBox(err));
             submit.disabled = false;
-            cancel.disabled = false;
             bar.hidden = true;
             note.textContent = '';
           }
@@ -11159,20 +11176,19 @@ function exportDialog(name) {
         'label',
         { class: 'check' },
         offline,
-        h('span', {}, 'Include every image', h('br'), h('span', { class: 'muted small' }, 'Runs with no internet access. Much larger.')),
+        h('span', {}, 'Include images', h('br'), h('span', { class: 'muted small' }, 'Larger zip for offline use.')),
       ),
       h('div', { class: 'build-pair' },
         h('label', { class: 'field' }, h('span', {}, 'Passphrase'), pass),
-        h('label', { class: 'field' }, h('span', {}, 'Passphrase again'), again),
+        h('label', { class: 'field' }, h('span', {}, 'Confirm passphrase'), again),
         passHint,
       ),
       bar,
       note,
-      h('div', { class: 'actions' }, cancel, submit),
+      h('div', { class: 'actions' }, submit),
     );
     return [
-      dlgTitle('download', `Export ${name}`),
-      h('p', { class: 'lead' }, 'One zip that runs on another instance, or anywhere with Docker Compose.'),
+      h('h2', {}, `Export ${name}`),
       form,
     ];
   });
@@ -11183,7 +11199,7 @@ function deleteDialog(name) {
   dialog((close) => {
     const error = h('div');
     const confirm = h('input', { type: 'text', autocomplete: 'off', spellcheck: 'false' });
-    const submit = btn('trash', 'Delete tub', { class: 'btn btn-danger', type: 'submit', disabled: true });
+    const submit = btn('trash', 'Delete', { class: 'btn btn-danger', type: 'submit', disabled: true });
     confirm.addEventListener('input', () => (submit.disabled = confirm.value !== name));
     const form = h(
       'form',
@@ -11203,12 +11219,12 @@ function deleteDialog(name) {
         },
       },
       error,
-      h('label', { class: 'field' }, h('span', {}, `Type ${name} to confirm`), confirm),
-      h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), submit),
+      h('label', { class: 'field' }, h('span', {}, `Type ${name}`), confirm),
+      h('div', { class: 'actions' }, submit),
     );
     return [
-      dlgTitle('trash', `Delete ${name}`, 'bad'),
-      h('p', { class: 'lead' }, 'This stops the tub and deletes its folder, data, secrets and images. It cannot be undone. Export it first if you might need it.'),
+      h('h2', {}, `Delete ${name}?`),
+      h('p', { class: 'lead' }, 'Stops the tub and permanently deletes its folder, data, secrets and images.'),
       form,
     ];
   });
@@ -11286,16 +11302,15 @@ function iconDialog(target, refresh, instance = false, draft) {
     const preview = h('span');
     const grid = h('div', { class: 'pick-grid', role: 'listbox', 'aria-label': 'Icons' });
     const swatches = h('div', { class: 'swatches' });
-    const search = h('input', { type: 'text', placeholder: 'Search icons', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Search icons' });
+    const search = h('input', { type: 'search', placeholder: 'Search icons', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Search icons' });
     const count = h('span', { class: 'muted small' });
     /** @type {string[]} */
     let names = [];
 
-    const colourTitle = h('h3', { class: 'section' }, 'Colour');
     const drawPreview = () => {
       save.hidden=!image && look.icon===target.icon && look.iconUrl===target.iconUrl && look.color===target.color;
       preview.replaceChildren(instance ? dashboardMark(look) : tubMark(look, undefined, 'big'));
-      colourTitle.hidden = swatches.hidden = !!draft || (instance && !look.icon);
+      swatches.hidden = !!draft || (instance && !look.icon);
     };
     /** @type {string[]} */
     let results = [];
@@ -11338,7 +11353,7 @@ function iconDialog(target, refresh, instance = false, draft) {
         const remaining = new Set(names);
         results = [...STARTER_ICONS.filter(n => remaining.delete(n)), ...remaining];
       }
-      count.textContent = q ? `${results.length} found` : names.length ? `${names.length.toLocaleString()} icons` : '';
+      count.textContent = q ? `${results.length} found` : '';
       visibleIcons.disconnect();
       grid.replaceChildren();
       grid.scrollTop = 0;
@@ -11448,14 +11463,13 @@ function iconDialog(target, refresh, instance = false, draft) {
       if (look.color) dialogEl.style.setProperty('--c', look.color);
     });
     return [
-      h('h2', { class: 'dlg-title' }, preview, instance ? 'Instance icon' : `Icon for ${target.name}`),
+      h('h2', {}, preview, instance ? 'Instance icon' : `Icon for ${target.name}`),
       error,
-      h('div', { class: 'row section' }, search, btn('upload', 'Upload image', { onclick: () => file.click() }), file),
-      h('div', { class: 'row icon-count' }, count),
+      h('div', { class: 'icon-find' }, icon('search', 18), search, btn('upload', 'Upload', { class: 'btn btn-quiet btn-small', onclick: () => file.click() }), file),
+      count,
       grid,
-      colourTitle,
       swatches,
-      h('div', { class: 'actions' }, reset, h('span', { class: 'nav-spacer' }), h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), save),
+      h('div', { class: 'actions' }, reset, save),
     ];
   });
   dialogEl.classList.add('icon-dialog');
@@ -11575,16 +11589,18 @@ function analyticsCard(open) {
   const choose = (s, next) => {
     if (s.mode !== 'shebang' || next === 'shebang') return void setMode(next);
     // Leaving shebang deletes what it collected: say so first.
-    dialog((close) => [
-      dlgTitle('cloud', 'Stop counting by shebang', 'warn'),
-      h('p', { class: 'lead' }, 'Shebang services delete every visit they counted for your tubs. ', next === 'local' ? 'This machine starts counting from now.' : 'Nothing is counted after this.'),
+    let yes = false;
+    const d = dialog((close) => [
+      h('h2', {}, 'Stop Shebang analytics?'),
+      h('p', { class: 'lead' }, 'Shebang permanently deletes all recorded visits. ', next === 'local' ? 'Local counting starts now.' : 'Counting stops.'),
       h(
         'div',
         { class: 'actions' },
-        h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => (close(), void load()) }, 'Cancel'),
-        h('button', { class: 'btn btn-primary', type: 'button', onclick: () => (close(), void setMode(next)) }, next === 'local' ? 'Count on this machine' : 'Turn off'),
+        h('button', { class: 'btn btn-primary', type: 'button', onclick: () => ((yes = true), close(), void setMode(next)) }, next === 'local' ? 'Count locally' : 'Turn off'),
       ),
     ]);
+    // Closed without agreeing: the choice goes back to what it was.
+    d.addEventListener('close', () => yes || void load());
   };
 
   /** @param {AnalyticsSettings} s */
@@ -11749,14 +11765,14 @@ function updateOwner(me) {
  * @param {ShebangAccount} account */
 function manageShebang(account) {
   const more = h('a', { class: 'btn btn-small', href: sherlockOrigin + '/account', target: '_blank', rel: 'noopener noreferrer' },
-    icon('external', 16), 'Open Shebang account');
+    icon('external', 16), 'Open account');
   const loading = h('p', { class: 'muted small', role: 'status' }, 'Loading account settings…');
   const content = h('div', { class: 'account-panel' }, loading);
-  const d = setupDialog('user', 'Shebang account', () => content);
+  const d = setupDialog('Shebang account', () => content);
   const fallback = () => content.replaceChildren(
     h('div', { class: 'row' }, more, btn('logout', 'Sign out', { onclick: () => { d.close(); document.getElementById('signout')?.click(); } })),
     h('a', { class: 'muted small', href: sherlockOrigin + '/account#delete-account', target: '_blank', rel: 'noopener noreferrer' },
-      'Delete account on Shebang', icon('external', 13)));
+      'Delete Shebang account', icon('external', 13)));
   if (!account.clientId || !shebangHere()) return fallback();
   const url = new URL('/embed/account', sherlockOrigin);
   for (const [key, value] of Object.entries({ ...SHERLOCK_THEME, client_id: account.clientId, origin: location.origin, expect_sub: account.sub, share_avatar: 1 })) {
@@ -11810,10 +11826,9 @@ function settingFact(glyph, label, value, visual = null) {
   return h('div', { class: 'setting-fact' }, h('span', {}, icon(glyph, 18), label), h('strong', {}, value), visual);
 }
 
-/** @param {string} glyph @param {string} title @param {(close: () => void) => Node} contents */
-function setupDialog(glyph, title, contents) {
-  const d = dialog(close => [h('header', { class: 'setup-title' }, icon(glyph, 22), h('h2', {}, title),
-    iconBtn('x', 'Close', { onclick: close })), contents(close)]);
+/** @param {string} title @param {(close: () => void) => Node} contents */
+function setupDialog(title, contents) {
+  const d = dialog(close => [h('h2', {}, title), contents(close)]);
   d.classList.add('setup-dialog');
   d.setAttribute('aria-label', title);
   return d;
@@ -11870,10 +11885,10 @@ function leadershipPanel(status, st, native, refresh) {
     if (!updated) throw Error('Check your connection and try again.');
     return updated;
   };
-  const choose = () => setupDialog('network', 'Choose a fleet role', close => {
+  const choose = () => setupDialog('Choose fleet role', close => {
     const roles = fleetRoles(role);
     const error = h('div');
-    const save = btn('check', st.connected ? 'Approve with Shebang' : 'Save role', { class: primary, onclick: async () => {
+    const save = btn('check', st.connected ? 'Approve with Shebang' : 'Save', { class: primary, onclick: async () => {
       save.disabled = true;
       try {
         if (st.connected) {
@@ -11890,48 +11905,50 @@ function leadershipPanel(status, st, native, refresh) {
     } });
     return h('div', { class: 'setup-fields' }, roles.field, error, h('div', { class: 'actions' }, save));
   });
-  const invite = () => setupDialog('network', 'Invite a device', close => {
+  const invite = () => setupDialog('Invite a device', close => {
     const error = h('div');
     const input = h('input', { type: 'url', autocomplete: 'off', spellcheck: false, required: true,
       value: direct.address || '', placeholder: 'https://studio.example.com' });
     const standby = h('input', { type: 'checkbox' });
     const box = h('div', { class: 'setup-fields' });
-    const create = btn('plus', 'Create invitation', { class: primary, onclick: async () => {
+    const create = btn('plus', 'Create', { class: primary, onclick: async () => {
       if (!input.reportValidity() || create.disabled) return;
       create.disabled = true;
       try {
         const result = await change({ action: 'invite', address: input.value.trim(), standby: standby.checked });
         const link = h('input', { type: 'password', 'aria-label': 'Private invitation', readOnly: true, autocomplete: 'off' });
         link.value = result.invitation;
-        const copy = btn('copy', 'Copy invitation', { class: primary, onclick: async () => {
+        const copy = btn('copy', 'Copy', { class: primary, onclick: async () => {
           try { await navigator.clipboard.writeText(link.value); copy.replaceChildren(icon('check'), 'Copied'); }
           catch { link.type = 'text'; link.select(); toast('Copy the selected link'); }
         } });
-        box.replaceChildren(h('p', {}, 'On the new device, choose Connect to a Tub leader and paste this link.'),
-          link, h('small', { class: 'muted' }, 'Valid once for 30 minutes. Share it privately.'),
+        box.replaceChildren(h('p', {}, 'On the new device, choose Join a leader and paste this link.'),
+          link, h('small', { class: 'muted' }, 'Share privately. One use within 30 minutes.'),
           h('div', { class: 'actions' }, btn('check', 'Done', { onclick: () => { link.value = ''; close(); } }), copy));
         copy.focus();
+        const popup = box.closest('dialog');
+        if (popup) popup.dataset.hold = 'It won’t be shown again. Press Done to close.';
       } catch (e) { error.replaceChildren(errorBox(e)); }
       finally { create.disabled = false; }
     } });
-    box.append(h('label', { class: 'field' }, 'Leader address', input),
-      h('small', { class: 'muted' }, 'Use an HTTPS address the new device can reach. Your dashboard can stay private.'),
-      h('label', { class: 'check' }, standby, h('span', {}, 'Allow a backup leader',
-        h('small', { class: 'hint' }, 'It can keep a copy of your fleet and take over if this machine goes offline.'))),
+    box.append(h('label', { class: 'field' }, h('span', {}, 'Leader address'), input),
+      h('small', { class: 'muted' }, 'Use an HTTPS address the device can reach.'),
+      h('label', { class: 'check' }, standby, h('span', {}, 'Backup leader',
+        h('small', { class: 'hint' }, 'Keeps a fleet copy and can take over.'))),
       error, h('div', { class: 'actions' }, create));
     return box;
   });
-  const join = () => setupDialog('network', 'Connect to a Tub leader', close => {
+  const join = () => setupDialog('Join a fleet', close => {
     const error = h('div');
     const input = h('input', { type: 'password', required: true, autocomplete: 'off', maxLength: 512,
-      placeholder: 'Paste the invitation link', spellcheck: false });
+      placeholder: 'Paste link', spellcheck: false });
     const standby = h('input', { type: 'checkbox' });
-    const option = h('label', { class: 'check', hidden: true }, standby, 'Join as a backup leader');
+    const option = h('label', { class: 'check', hidden: true }, standby, 'Backup leader');
     input.oninput = () => {
       option.hidden = !input.value.trim().endsWith('&standby=1');
       standby.checked = !option.hidden;
     };
-    const submit = btn('network', 'Join fleet', { class: primary, onclick: async () => {
+    const submit = btn('network', 'Join', { class: primary, onclick: async () => {
       if (!input.reportValidity()) return;
       submit.disabled = true;
       try {
@@ -11942,8 +11959,8 @@ function leadershipPanel(status, st, native, refresh) {
       } catch (e) { error.replaceChildren(errorBox(e)); }
       finally { submit.disabled = false; }
     } });
-    return h('div', { class: 'setup-fields' }, h('label', { class: 'field' }, 'Private invitation', input),
-      h('small', { class: 'muted' }, 'Use a link from a leader you trust. Devices share names, synced preferences and available Mesh services.'),
+    return h('div', { class: 'setup-fields' }, h('label', { class: 'field' }, h('span', {}, 'Private invitation'), input),
+      h('small', { class: 'muted' }, 'Trust the sender before joining. Devices share names, synced preferences and available Mesh services.'),
       option, error, h('div', { class: 'actions' }, submit));
   });
 
@@ -11970,9 +11987,9 @@ function leadershipPanel(status, st, native, refresh) {
     const address = status.hostMesh;
     const start = btn('network', 'Host Mesh', { class: compact, onclick: async () => {
       const server = new URL(address);
-      if (!await confirmDialog({ title: 'Host Mesh here?', act: 'Start hosting',
-        words: 'Tubs will start WireGuard on UDP port 51820. Only tubs with Mesh turned on will connect. Other devices need to reach ' +
-          server.hostname + ' on that port. You can adjust the address in Mesh settings.' })) return;
+      if (!await confirmDialog({ title: 'Host Mesh here?', act: 'Host',
+        words: 'Mesh devices must reach WireGuard at ' +
+          server.hostname + ' over UDP port 51820. Only Mesh-enabled tubs connect.' })) return;
       start.disabled = true;
       try {
         await api('PUT', '/v1/mesh/head', { kind: 'own', host: server.hostname, port: 51820, publicUrl: address, enable: true });
@@ -11983,8 +12000,8 @@ function leadershipPanel(status, st, native, refresh) {
     group.append(identityCard(icon('route', 20), 'Host your fleet’s Mesh', 'Use this leader for private connections.', start));
   } else if (status.meshReady) {
     const enable = btn('network', 'Use Mesh', { class: compact, onclick: async () => {
-      if (!await confirmDialog({ title: 'Turn on Mesh for this machine?', act: 'Turn on Mesh',
-        words: 'Choose which tubs join your private network on each tub’s page. Tubs automatically prefers your own leaders.' })) return;
+      if (!await confirmDialog({ title: 'Turn on Mesh?', act: 'Turn on',
+        words: 'Choose tubs on their pages. Mesh prefers your leaders.' })) return;
       enable.disabled = true;
       try { await api('PUT', '/v1/mesh/head', { kind: 'fleet', enable: true }); refresh(); }
       catch (e) { report(e); }
@@ -12002,10 +12019,10 @@ function leadershipPanel(status, st, native, refresh) {
       const button = btn(on ? 'x' : 'globe', next, { class: compact, 'aria-label': next + ' · ' + name,
         disabled: !on && !app.available, onclick: async () => {
           if (!await confirmDialog({
-            title: on ? 'Remove the leader address?' : 'Share ' + name + ' on your leaders?',
+            title: on ? 'Remove the leader address?' : 'Share ' + name + ' publicly?',
             words: on ? 'Your original web address stays available.' :
-              'This adds a public address through an available leader. Sign-in rules from the original domain don’t carry over. The original address stays available.',
-            act: on ? next : 'Share publicly', danger: on,
+              'The new public leader address skips existing sign-in rules. The original stays.',
+            act: on ? next : 'Share', danger: on,
           })) return;
           button.disabled = true;
           try { await change({ action: 'publish', name, enabled: !on, confirm: true }); refresh(); }
@@ -12035,7 +12052,7 @@ function leadershipPanel(status, st, native, refresh) {
     if (lead) {
       const address = h('input', { type: 'url', value: direct.address || '', required: true, placeholder: 'https://backup.example.com' });
       group.append(h('details', { class: 'connect-manual', open: !direct.address },
-        h('summary', {}, 'Backup address'), h('label', { class: 'field' }, 'How other devices reach this leader', address),
+        h('summary', {}, 'Backup address'), h('label', { class: 'field' }, h('span', {}, 'How other devices reach this leader'), address),
         btn('check', 'Save address', { class: compact, onclick: async () => {
           if (!address.reportValidity()) return;
           try { await change({ action: 'standby', address: address.value }); refresh(); } catch (e) { report(e); }
@@ -12049,7 +12066,7 @@ function leadershipPanel(status, st, native, refresh) {
     if (direct.pending) group.append(h('small', { class: 'muted' }, 'Changes will sync when the primary leader returns.'));
     group.append(btn('x', 'Leave direct fleet', { class: compact, onclick: async () => {
       if (!await confirmDialog({ title: 'Leave this fleet?', preview: connectRoute(title, false, false, true, status.active ?? 'Tub leader'), words: 'Your apps will keep running.',
-        act: 'Leave fleet', danger: true })) return;
+        act: 'Leave', danger: true })) return;
       try { await change({ action: 'leave', confirm: true }); refresh(); } catch (e) { report(e); }
     } }));
   }
@@ -12123,8 +12140,8 @@ function connectCard(inst, computer) {
         if (!linking && !await confirmDialog({
           title: hide ? 'Disconnect from Fleet?' : 'Turn off remote control?',
           preview: connectRoute(name, computer, false, true),
-          words: hide ? 'This machine will leave Fleet and lose its shared connections. If it’s your last connected machine, your tunnels will close too. Your tubs will keep running. You can link it again only from this machine.'
-            : 'Remote sessions will close immediately. This machine will stay in Fleet and its tubs will keep running. You can turn remote control back on only from this machine.',
+          words: hide ? 'Shared connections end. Tunnels close if this is your last connected machine. Tubs keep running. Relink only from here.'
+            : 'Remote sessions end now. Fleet and tubs stay active. Only this machine can restore remote control.',
           act: hide ? 'Disconnect' : 'Turn off', danger: true,
         })) return;
         if (linking) {
@@ -12223,14 +12240,14 @@ async function showSettings(open) {
   const hasPassword = me.methods?.password !== false;
   const desktopOwner = !!me.methods?.desktop;
 
-  const passwordDialog = () => setupDialog('lock', hasPassword ? 'Change password' : desktopOwner ? 'Switch to a password' : 'Switch to local sign-in', close => {
+  const passwordDialog = () => setupDialog(hasPassword ? 'Change password' : desktopOwner ? 'Switch to a password' : 'Switch to local sign-in', close => {
     const error = h('div');
     const username = h('input', { type: 'text', name: 'username', autocomplete: 'username', required: true,
       value: hasPassword || desktopOwner ? me.username ?? '' : '', hidden: hasPassword, readOnly: hasPassword, maxLength: 64 });
     const current = h('input', { type: 'password', autocomplete: 'current-password', required: hasPassword });
     const next = h('input', { type: 'password', autocomplete: 'new-password', required: true, minLength: 10 });
     const again = h('input', { type: 'password', autocomplete: 'new-password', required: true });
-    const submit = h('button', { class: 'btn btn-primary', type: 'submit' }, hasPassword ? 'Change password' : desktopOwner ? 'Switch to password' : 'Create local account');
+    const submit = h('button', { class: 'btn btn-primary', type: 'submit' }, hasPassword ? 'Save' : desktopOwner ? 'Switch' : 'Create');
     return h('form', { class: 'setup-fields', onsubmit: async (/** @type {SubmitEvent} */ e) => {
       e.preventDefault();
       if (next.value !== again.value) return error.replaceChildren(errorBox(new ApiError(400, 'The passwords do not match.')));
@@ -12247,12 +12264,12 @@ async function showSettings(open) {
       }
     } },
     hasPassword ? username : h('p', { class: 'muted' }, desktopOwner
-      ? 'This replaces automatic Desktop sign-in' + (me.methods?.sherlock ? ' and Shebang sign-in' : '') + '. Other sessions will sign out. Your tubs keep running.'
-      : 'This replaces Shebang sign-in for this dashboard and signs out other sessions. Your tubs and Shebang services stay connected.'),
-    hasPassword ? h('label', { class: 'field' }, 'Current password', current) : h('label', { class: 'field' }, 'Username', username),
-    h('label', { class: 'field' }, 'New password', next, h('span', { class: 'hint' }, 'At least 10 characters.')),
-    h('label', { class: 'field' }, 'Confirm password', again), error,
-    h('div', { class: 'actions' }, btn('x', 'Cancel', { onclick: close }), submit));
+      ? 'Replaces automatic Desktop sign-in' + (me.methods?.sherlock ? ' and Shebang sign-in' : '') + ' and signs out other sessions. Tubs keep running.'
+      : 'Replaces Shebang sign-in and signs out other sessions. Tubs and Shebang services stay connected.'),
+    hasPassword ? h('label', { class: 'field' }, h('span', {}, 'Current password'), current) : h('label', { class: 'field' }, h('span', {}, 'Username'), username),
+    h('label', { class: 'field' }, h('span', {}, 'New password'), next, h('span', { class: 'hint' }, 'At least 10 characters.')),
+    h('label', { class: 'field' }, h('span', {}, 'Confirm password'), again), error,
+    h('div', { class: 'actions' }, submit));
   });
 
   const keyBox = h('div', { class: 'stack' });
@@ -12312,13 +12329,13 @@ async function showSettings(open) {
             }
           },
         },
-        'Replace key',
+        'Replace',
       );
       return [
-        dlgTitle('key', 'Replace the API key', 'warn'),
-        h('p', { class: 'lead' }, 'Agents using the current key stop working until you give them the new one.'),
+        h('h2', {}, 'Replace API key?'),
+        h('p', { class: 'lead' }, 'Agents using the old key stop working until they get the replacement.'),
         error,
-        h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), go),
+        h('div', { class: 'actions' }, go),
       ];
     });
   }
@@ -12356,7 +12373,7 @@ async function showSettings(open) {
     btn('lock', 'Switch to a password', { class: 'btn btn-small', onclick: passwordDialog })));
   const unlink = async () => {
     if (!hasPassword && !desktopOwner) return passwordDialog();
-    if (!await confirmDialog({ title: 'Unlink Shebang?', words: desktopOwner ? 'Use Tubs Desktop on this computer to sign in.' : 'Use your local username and password to sign in from now on.', act: 'Unlink', danger: true })) return;
+    if (!await confirmDialog({ title: 'Unlink Shebang?', words: desktopOwner ? 'Sign in through Tubs Desktop on this computer.' : 'Sign in with your local username and password.', act: 'Unlink', danger: true })) return;
     try {
       await api('POST', '/v1/owner/shebang/unlink');
       await showSettings('account');
@@ -12393,7 +12410,7 @@ async function showSettings(open) {
   agents.status('Sign in with shebang-tubs');
   agents.body.append(identityCard(icon('bot', 26), 'Agent access', 'Connection instructions and permissions',
     btn('plus', 'Set up', { class: 'btn btn-primary btn-small agent-setup', onclick: () =>
-      setupDialog('bot', 'Connect an agent', () => agentCard({ renew: true })) })), agentList(), agentHostPanel(inst, h, api));
+      setupDialog('Connect an agent', () => agentCard({ renew: true })) })), agentList(), agentHostPanel(inst, h, api));
 
   const agentCards = new Map([['rules', rules.el], ['design', design.el], ['keys', sharedKeys.el], ['key', apiKey.el]]);
   agents.body.append(h('div', { class: 'agent-cards' }, [...agentCards.values()]));
@@ -12564,9 +12581,9 @@ function updatesCard() {
         const rollback = command === 'rollback';
         if ((rollback || command === 'update') && !await confirmDialog({
           title: rollback ? 'Roll back to ' + r.previous + '?' : 'Update to ' + available + '?',
-          words: rollback ? 'Restore the last changed host and pause automatic updates. Data changes will remain.' :
-            'Start at the next updater check, outside the usual window if needed. Workers update first. The dashboard may briefly disconnect.',
-          act:rollback ? 'Roll back' : 'Update now', icon:rollback ? 'undo' : 'download'
+          words: rollback ? 'Restores the last changed host and pauses automatic updates. Data changes stay.' :
+            'Updates start at the next check, even outside schedule. Workers update first. The dashboard may briefly disconnect.',
+          act:rollback ? 'Roll back' : 'Update', icon:rollback ? 'undo' : 'download'
         })) return;
         await api('POST','/v1/updates/request',{command});
         await load();
@@ -12921,9 +12938,9 @@ function dashboardSwitch(d, host, changed) {
       // Closing the address this page came through locks the owner out of it: say so first.
       if (!sw.checked && location.hostname === host) {
         const ok = await confirmDialog({
-          title: 'Close the address you are using?',
-          words: `You opened this dashboard at ${host}. Once it is private, this page stops loading there and only opens on your network. To open it again, use the dashboard from your network, or an agent with the instance API key.`,
-          act: 'Make it private',
+          title: 'Close this public address?',
+          words: `${host} stops serving this dashboard publicly. Restore access locally or through an agent with the instance API key.`,
+          act: 'Make private',
           danger: true,
           icon: 'lock',
         });
@@ -13037,8 +13054,6 @@ function renameDialog(d, domain, after) {
       h('button', { class: 'sr-only', type: 'submit' }, 'Save')),
   ], 'Rename');
   box.classList.add('rename-dialog');
-  // Pressing down outside the field leaves it as it was. (A click would also count a drag that began inside.)
-  box.addEventListener('pointerdown', (e) => e.target === box && box.close());
   input.focus();
   input.setSelectionRange(input.value.length, input.value.length);
 }
@@ -13288,7 +13303,7 @@ function addDomainDialog(t, redraw, resume) {
   let close = () => {};
   const d = dialog((x) => {
     close = x;
-    return [h('header', { class: 'setup-title' }, back, title, iconBtn('x', 'Close', { onclick: x })), body];
+    return [h('header', { class: 'popup-head' }, back, title), body];
   });
   d.classList.add('setup-dialog', 'domain-dialog');
   d.setAttribute('aria-labelledby', title.id);
@@ -13310,12 +13325,12 @@ function addDomainDialog(t, redraw, resume) {
     const claim = relayClaim(t, redraw, `Use ${t.relay?.name}.${t.relay?.domain}`, true);
     claim.go.classList.add('btn-primary');
     show('Free tubs.dev address', [
-      h('p', { class: 'muted small' }, 'Traffic passes through Cloudflare and Shebang’s relay. The relay doesn’t store traffic. Free accounts get up to 10 Mbit/s per address.'),
+      h('p', { class: 'muted small' }, 'Traffic crosses Cloudflare and Shebang’s relay, which stores no traffic. Free accounts get up to 10 Mbit/s per address.'),
       h('div', { class: 'row' }, claim.go), claim.slot, claim.error]);
   };
   const proxy = () => {
     step = () => {};
-    show('Your own reverse proxy', [proxyForm(undefined, async () => redraw(), () => close())]);
+    show('Reverse proxy', [proxyForm(undefined, async () => redraw(), () => close())]);
   };
   const choose = () => {
     step = choose;
@@ -13323,7 +13338,7 @@ function addDomainDialog(t, redraw, resume) {
     const ways = [['cloudflare', 'Domain on Cloudflare', 'Sign in and choose your domain.', cloudflare]];
     // tubs.dev can be connected once: as the free address, or as a domain of the owner's own.
     if (t.relay && relayBeta(t.relay) && !t.tunnels?.some((x) => x.domain === t.relay?.domain)) ways.push(['tubsdev', 'Free tubs.dev address', 'No domain needed.', free]);
-    ways.push(['custom', 'Your own reverse proxy', 'For Nginx Proxy Manager, Caddy or Traefik.', proxy]);
+    ways.push(['custom', 'Reverse proxy', 'For Nginx Proxy Manager, Caddy or Traefik.', proxy]);
     show('Add domain', ways.map(([logo, name, words, start]) =>
       h('button', { type: 'button', class: 'address-way', onclick: start },
         h('img', { src: `/brands/${logo}.svg`, alt: '', width: 24, height: 24 }),
@@ -13515,15 +13530,15 @@ function proxyRow(p, redraw, listed) {
         },
       }, 'Disconnect');
       return [
-        dlgTitle('globe', `Disconnect ${p.domain}`, 'bad'),
-        h('p', { class: 'lead' }, `Every address on ${p.domain} goes down. ${p.manual ? 'Take its routes out of your proxy yourself.' : p.kind === 'direct' ? 'tubd\'s Caddy stops when no domain uses it.' : `tubd takes its routes out of ${PROXY_NAMES[p.kind]} and leaves the rest as it was.`} Tubs keep running on your network.`),
+        h('h2', {}, `Disconnect ${p.domain}?`),
+        h('p', { class: 'lead' }, `All ${p.domain} addresses stop working. ${p.manual ? 'Remove its proxy routes manually.' : p.kind === 'direct' ? 'tubd\'s Caddy stops when no domain uses it.' : `tubd removes its routes from ${PROXY_NAMES[p.kind]}.`} Tubs keep running locally.`),
         error,
-        h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), go),
+        h('div', { class: 'actions' }, go),
       ];
     });
   const change = () =>
     dialog((close) => [
-      dlgTitle('pencil', `How ${p.domain} comes in`),
+      h('h2', {}, `Proxy for ${p.domain}`),
       proxyForm(p, async () => {
         close();
         await redraw();
@@ -13594,10 +13609,10 @@ async function proxyConfigDialog(p) {
     return;
   }
   dialog((close) => [
-    dlgTitle('file', `${p.domain} in ${PROXY_NAMES[p.kind]}`),
+    h('h2', {}, `${p.domain} in ${PROXY_NAMES[p.kind]}`),
     p.kind === 'traefik' && c.file
-      ? h('p', { class: 'lead' }, 'tubd keeps this file up to date at ', h('code', {}, c.file), '. Mount its folder into Traefik and add ', h('code', {}, `--providers.file.directory=<that folder> --providers.file.watch=true`), '.')
-      : h('p', { class: 'lead' }, p.manual ? `Add this to ${PROXY_NAMES[p.kind]}. It changes when tubs get or lose addresses; look here again then.` : `What tubd gives ${PROXY_NAMES[p.kind]} for the addresses on ${p.domain}.`),
+      ? h('p', { class: 'lead' }, 'tubd updates ', h('code', {}, c.file), '. Mount its folder in Traefik and add ', h('code', {}, `--providers.file.directory=<that folder> --providers.file.watch=true`), '.')
+      : h('p', { class: 'lead' }, p.manual ? `Update ${PROXY_NAMES[p.kind]} with this configuration whenever addresses change.` : `Routes for ${p.domain} in ${PROXY_NAMES[p.kind]}.`),
     h('p', { class: 'muted small' }, c.format),
     h('pre', { class: 'code-block' }, c.text || '(no addresses yet)'),
     h(
@@ -13727,7 +13742,7 @@ function proxyForm(was, done, cancel) {
     kinds, explanation,
     parts.reach, parts.container, parts.host, parts.url, parts.server,
     parts.entryPoint, parts.certResolver, parts.user, parts.password, parts.ssl, parts.email, parts.manual,
-    h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: cancel }, 'Cancel'), submit),
+    h('div', { class: 'actions' }, submit),
   );
   form.className = 'address-fields proxy-fields';
   if(was)saveOnEdit(form,submit);
@@ -13966,7 +13981,7 @@ function tunnelRow(t, main, redraw, whole, listed) {
         act,
       );
       return [
-        dlgTitle('globe', `Disconnect ${t.domain}`, 'bad'),
+        h('h2', {}, `Disconnect ${t.domain}?`),
         ...(here
           ? [
               h(
@@ -13976,17 +13991,17 @@ function tunnelRow(t, main, redraw, whole, listed) {
                 h(
                   'span',
                   {},
-                  h('strong', {}, `You are using this dashboard at ${move.from}. `),
+                  h('strong', {}, `You’re using ${move.from}. `),
                   move.to
-                    ? `That address closes with ${t.domain}, and the dashboard moves to ${move.to}. This page stops working; you go there next and sign in again.`
-                    : `That address closes with ${t.domain}, and no other domain is left to carry the dashboard: it will open only on your network.`,
+                    ? `Disconnecting ${t.domain} closes this address. Sign in again at ${move.to}.`
+                    : `Disconnecting ${t.domain} closes this address. Only local dashboard access remains.`,
                 ),
               ),
             ]
           : []),
-        h('p', { class: 'lead' }, `Every address on ${t.domain} goes down and its DNS record is deleted, then its tunnel. A tub keeps its addresses on your other domains, and keeps running on your network.${move && !here ? (move.to ? ` The dashboard moves from ${move.from} to ${move.to}.` : ` The dashboard's address ${move.from} goes too.`) : ''}${t.via === 'login' ? ' The key Cloudflare made stays in your Cloudflare profile (My Profile > API Tokens); delete it there if you are done with it.' : ''}`),
+        h('p', { class: 'lead' }, `All ${t.domain} addresses stop working. DNS records and the tunnel are deleted. Local access and other domains still work.${move && !here ? (move.to ? ` The dashboard moves from ${move.from} to ${move.to}.` : ` Dashboard access at ${move.from} ends.`) : ''}${t.via === 'login' ? ' The Cloudflare key stays in My Profile > API Tokens until you delete it.' : ''}`),
         error,
-        h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), go),
+        h('div', { class: 'actions' }, go),
       ];
     });
   // Another domain of the owner's own can become the main one; tubs.dev is main only when it is alone.
@@ -14018,14 +14033,14 @@ function tunnelRow(t, main, redraw, whole, listed) {
             }
           },
         },
-        'Make it the primary domain',
+        'Make primary',
       );
       return [
-        dlgTitle('star', `Make ${t.domain} the primary domain?`),
-        h('p', { class: 'lead' }, `Tubs put online without a domain chosen get their addresses on ${t.domain}. Addresses tubs already have stay where they are.${move ? ` The dashboard moves from ${move.from} to ${move.to}, and GitHub's webhooks follow it.` : ''}`),
-        ...(here ? [h('div', { class: 'notice notice-bad', role: 'alert' }, icon('alert', 16), h('span', {}, h('strong', {}, `You are using this dashboard at ${move.from}. `), 'That address stops opening it: you go to the new one next and sign in again.'))] : []),
+        h('h2', {}, `Make ${t.domain} primary?`),
+        h('p', { class: 'lead' }, `New addresses default to ${t.domain}. Existing tub addresses stay.${move ? ` The dashboard and GitHub webhooks move from ${move.from} to ${move.to}.` : ''}`),
+        ...(here ? [h('div', { class: 'notice notice-bad', role: 'alert' }, icon('alert', 16), h('span', {}, h('strong', {}, `You’re using ${move.from}. `), 'This address closes. Sign in again at the new address.'))] : []),
         error,
-        h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), go),
+        h('div', { class: 'actions' }, go),
       ];
     });
   const word = t.error ? 'Could not check' : t.status === 'idle' ? 'Ready' : healthy ? 'Online' : t.status === 'degraded' ? 'Degraded' : t.status === 'inactive' ? 'Not connected' : t.status === 'suspended' ? 'Suspended' : 'Offline';
@@ -14100,7 +14115,7 @@ const TELEMETRY_COPY = 'Send non-identifying telemetry to shebang for uptime and
 
 function telemetryDetails() {
   const d = dialog(close => [
-    dlgTitle('info', 'What we collect'),
+    h('h2', {}, 'What we collect'),
     h('p', { class: 'lead' }, 'Once a minute, Tubs sends totals across apps included in analytics. Visitor counts are estimates.'),
     h('ul', { class: 'usage-fields' },
       h('li', {}, 'Hours since Tubs started and the number of participating tubs.'),
@@ -14108,7 +14123,6 @@ function telemetryDetails() {
       h('li', {}, 'Visitors, page views and requests in the last 24 hours.'),
       h('li', {}, 'A random session ID that changes when Tubs restarts.')),
     h('p', { class: 'hint' }, 'Reports exclude tub names, URLs, IP addresses, account IDs and browser IDs.'),
-    h('div', { class: 'actions' }, h('button', { class: 'btn btn-primary', type: 'button', onclick: close }, 'Got it')),
   ]);
   d.classList.add('telemetry-dialog');
 }
@@ -14122,7 +14136,7 @@ function telemetryDetails() {
 function termsDialog(done, readOnly = false) {
   let agreed = false;
   const d = dialog((close) => [
-    dlgTitle('shield', 'Shebang services terms'),
+    h('h2', {}, 'Shebang services terms'),
     h('p', { class: 'terms-usage' }, 'Enabling Shebang services also turns on required telemetry. ',
       h('button', { type: 'button', class: 'linkish', onclick: telemetryDetails }, 'See what we collect.')),
     h(
@@ -14136,7 +14150,6 @@ function termsDialog(done, readOnly = false) {
     h(
       'div',
       { class: 'actions' },
-      h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, readOnly ? 'Close' : 'Cancel'),
       readOnly ? null : h('button', { class: 'btn btn-primary', type: 'button', onclick: () => ((agreed = true), close()) }, 'I agree'),
     ),
   ]);
@@ -14171,7 +14184,7 @@ function accessCodeForm(done) {
     h('input', { type: 'text', name: 'code', required: true, autocomplete: 'off', spellcheck: 'false', autocapitalize: 'characters', maxLength: 64, placeholder: 'XXXX-XXXX-XXXX', 'aria-label': 'Access code' })
   );
   const error = h('div');
-  const go = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Join the beta');
+  const go = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Join');
   return h(
     'form',
     {
@@ -14192,10 +14205,9 @@ function accessCodeForm(done) {
         }
       },
     },
-    h('p', { class: 'muted small' }, 'Enter the access code for your Shebang account.'),
     h('div', { class: 'beta-row' }, input, go),
     error,
-    h('p', { class: 'hint' }, icon('info', 14), 'No code? Ask Braven to let your shebang account in.'),
+    h('p', { class: 'hint' }, icon('info', 14), 'Ask Braven for a Shebang beta code.'),
   );
 }
 
@@ -14210,8 +14222,8 @@ function hostedSwitch(service,name,agreed,disabled,status) {
       status.replaceChildren();
       try {
         if (!enabled && !await confirmDialog({ title: 'Turn off ' + name + '?', act: 'Turn off',
-          words: service === 'turn' ? 'Stop issuing TURN credentials for this instance. Existing credentials will work until they expire.' :
-            'Tubs on this instance will lose access to this hosted service. Private heads are unaffected.' })) return;
+          words: service === 'turn' ? 'No new TURN credentials. Existing ones work until expiry.' :
+            'Local tubs lose hosted access. Private heads are unaffected.' })) return;
         await api('PUT', '/v1/services/toggle', { service, enabled });
         if (enabled) disabled.delete(service); else disabled.add(service);
         toggle.checked = enabled;
@@ -14330,7 +14342,7 @@ async function servicesAgreement(o = {}) {
   ];
   const info = h('p', { class: 'hint' }, icon('info', 14), 'Signing in to this dashboard with your shebang account is not a Shebang service. It works either way.');
   const beta = btn('key', 'Enter beta code', { class: 'btn btn-small beta-open', onclick: () =>
-    setupDialog('key', 'Join the beta', close => accessCodeForm(() => { close(); if (o.changed) o.changed(); else void drawAccount(); })) });
+    setupDialog('Join the beta', close => accessCodeForm(() => { close(); if (o.changed) o.changed(); else void drawAccount(); })) });
   beta.hidden = true;
   let profile = o.status;
   const drawAccount = async () => {
@@ -14377,10 +14389,10 @@ async function servicesAgreement(o = {}) {
             'Disconnect',
           );
           return [
-            dlgTitle('user', 'Disconnect the services account?', 'bad'),
-            h('p', { class: 'lead' }, 'Apps that use this account may lose access to Shebang services. Your dashboard sign-in stays the same.'),
+            h('h2', {}, 'Disconnect services account?'),
+            h('p', { class: 'lead' }, 'Apps may lose Shebang services access. Dashboard sign-in stays unchanged.'),
             err,
-            h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), go),
+            h('div', { class: 'actions' }, go),
           ];
         }),
     });
@@ -14481,7 +14493,7 @@ async function servicesAgreement(o = {}) {
   return form;
 }
 
-/** Settings and onboarding: which sign-in providers tubs may use. @param {boolean} [open] */
+/** Settings and onboarding: which sign-in options tubs may use. @param {boolean} [open] */
 function providersCard(open) {
   const s = fold('shield', 'Sign-in for your apps', open);
   s.body.append(h('p', { class: 'loading' }, 'Loading'));
@@ -14489,10 +14501,10 @@ function providersCard(open) {
     /** @type {Providers} */
     const st = await api('GET', '/v1/auth-providers');
     if (!st) return;
-    const on = st.providers.filter((p) => p.enabled).map((p) => (p.id === 'sherlock' ? 'shebang account' : p.id[0].toUpperCase() + p.id.slice(1)));
+    const on = st.providers.filter((p) => p.enabled).map((p) => SIGNIN[p.id].name);
     s.status(on.length ? on.join(', ') : 'None', on.length ? 'ok' : 'off');
     stepDone(on.length > 0);
-    s.body.replaceChildren(...providersForm(st, draw));
+    s.body.replaceChildren(h('section', { class: 'signins' }, open ? null : h('h2', {}, 'Sign-in options'), signinList(st, draw)));
   };
   draw().catch((err) => {
     s.status('Could not load', 'bad');
@@ -14501,188 +14513,146 @@ function providersCard(open) {
   return s.el;
 }
 
-/**
- * The social sign-ins each provider offers, as pills with their logos. Sherlock's
- * are the ones shebang has on; Clerk's are those a new Clerk app can turn on
- * (it starts with Google); Custom has whatever the agent builds.
- */
-const SOCIALS = {
-  sherlock: { pills: ['google', 'github', 'apple'], note: 'The shebang account offers these, besides email.' },
-  clerk: { pills: ['google', 'github', 'apple', 'discord'], more: 'and more', note: 'A new Clerk app starts with email and Google. Turn on GitHub, Apple, Discord and many more in the Clerk dashboard once you claim it.' },
-  custom: { pills: [], note: 'Your agent builds sign-in itself, so it can add any of them.' },
+/** Each sign-in option: its name, the line under it, and how people can sign in with it. */
+const SIGNIN = {
+  sherlock: { name: 'shebang account', line: 'Free, no setup needed', methods: 'Email, Google, GitHub or Apple' },
+  clerk: { name: 'Clerk', line: 'Separate or shared user accounts', methods: 'Email, Google, GitHub, Apple, Discord and more' },
+  custom: { name: 'Custom', line: 'Built into each app', methods: 'Use any sign-in method. Everything stays on this machine.' },
 };
-const SOCIAL_NAMES = /** @type {Record<string, string>} */ ({ google: 'Google', github: 'GitHub', apple: 'Apple', discord: 'Discord' });
 
-/** @param {'sherlock' | 'clerk' | 'custom'} id */
-function socials(id) {
-  const s = /** @type {{ pills: string[], more?: string, note: string }} */ (SOCIALS[id]);
-  const pills = s.pills.map((p) => h('span', { class: 'social' }, h('img', { src: `/brands/${p}.svg`, alt: '', width: 13, height: 13 }), SOCIAL_NAMES[p] ?? p));
-  if (s.more) pills.push(h('span', { class: 'social social-more' }, s.more));
-  if (!s.pills.length) pills.push(h('span', { class: 'social social-more' }, icon('plus', 12), 'Any your agent adds'));
-  return hint(h('div', { class: 'socials', 'aria-label': 'Social sign-in' }, pills), noteBody('Social sign-in', s.note));
+/**
+ * The sign-in options in one list: a switch each, the rest under the row.
+ * Switches and the default save at once; only Clerk's options have a Save.
+ * @param {Providers} st @param {() => Promise<void>} redraw
+ */
+function signinList(st, redraw) {
+  const on = st.providers.filter((p) => p.enabled).map((p) => p.id);
+  let busy = false;
+  /**
+   * Saves a change and draws the list again, with the keyboard back on `focus` in the row it left.
+   * @param {Provider['id']} id @param {object} change @param {string} focus
+   */
+  const save = async (id, change, focus) => {
+    await api('PUT', '/v1/auth-providers', change);
+    const row = () => document.querySelector(`.signin-row[data-provider=${id}]`);
+    const here = document.activeElement === document.body || !!row()?.contains(document.activeElement);
+    await redraw();
+    const next = row()?.querySelector(focus);
+    if (here && next instanceof HTMLElement) next.focus({ preventScroll: true });
+  };
+
+  /** @param {Provider} p */
+  const row = (p) => {
+    const { name, line, methods } = SIGNIN[p.id];
+    const usedBy = st.usedBy[p.id] ?? [];
+    const apps = new Intl.ListFormat('en').format(usedBy);
+    const note = h('p', { class: 'signin-note', role: 'alert' });
+    /** Runs a save from this row; a refusal is said under it. @param {() => Promise<void>} run @param {() => void} [undo] */
+    const attempt = async (run, undo) => {
+      if (busy) return undo?.();
+      busy = true;
+      note.replaceChildren();
+      try {
+        await run();
+      } catch (err) {
+        undo?.();
+        note.textContent = err instanceof Error ? err.message : String(err);
+      }
+      busy = false;
+    };
+    const flip = h('input', {
+      type: 'checkbox', class: 'switch', checked: p.enabled, disabled: !!p.blocked, 'aria-label': `${name} on`,
+      onchange: () => attempt(async () => {
+        if (!flip.checked) {
+          if (usedBy.length) throw new Error(`Switch ${apps} to another sign-in option first.`);
+          if (on.length === 1) throw new Error('Keep at least one sign-in option on.');
+          if (p.shared && !await confirmDialog({ title: 'Turn off Clerk?', words: 'This deletes your saved keys from this machine.', act: 'Turn off', danger: true })) {
+            flip.checked = true;
+            return;
+          }
+        }
+        await save(p.id, { enabled: flip.checked ? [...on, p.id] : on.filter((x) => x !== p.id) }, '.switch');
+      }, () => { flip.checked = p.enabled; }),
+    });
+    const head = [
+      h('img', { class: 'signin-logo', src: `/brands/${p.id}.svg`, alt: '', width: 26, height: 26 }),
+      h('span', { class: 'signin-text' },
+        h('span', { class: 'address-name' }, h('strong', {}, name), on.length > 1 && st.default === p.id ? h('span', { class: 'tag tag-primary' }, 'Default') : null),
+        h('span', { class: 'signin-line' }, p.blocked
+          ? ['First, agree to the ', h('a', { href: location.hash.startsWith('#/welcome') ? '#/welcome/2' : '#/settings/services' }, 'Shebang services terms'), '.']
+          : line)),
+    ];
+    const opened = !!document.querySelector(`.signin-row[data-provider=${p.id}] > details[open]`);
+    return h('div', { class: 'signin-row', dataset: { provider: p.id, on: String(p.enabled) } },
+      p.blocked
+        ? h('div', { class: 'signin-head' }, head)
+        : h('details', { open: opened },
+            h('summary', { class: 'signin-head' }, head, icon('chevron', 17)),
+            h('div', { class: 'address-more' },
+              h('div', {}, h('p', {}, methods), usedBy.length ? h('p', { class: 'muted' }, `Used by ${apps}`) : null),
+              p.enabled && st.default !== p.id
+                ? h('div', {}, h('button', { type: 'button', class: 'btn btn-small', onclick: () => attempt(() => save(p.id, { default: p.id }, 'summary')) }, 'Set as default'))
+                : null,
+              p.id === 'clerk' && p.enabled ? clerkOptions(p, (change) => save('clerk', change, 'summary')) : null)),
+      flip,
+      note);
+  };
+  return h('div', { class: 'signin-list' }, st.providers.map(row));
 }
 
-/** @param {Providers} st @param {() => Promise<void>} redraw */
-function providersForm(st, redraw) {
-  const byId = Object.fromEntries(st.providers.map((p) => [p.id, p]));
+/**
+ * Clerk: a new app for each tub, or the owner's own app and its keys. Onboarding's Next saves it too.
+ * @param {Provider} p @param {(change: object) => Promise<void>} save
+ */
+function clerkOptions(p, save) {
+  // Keys being typed stay when another row's change draws the list again.
+  const typing = document.querySelector('.clerk-options[data-dirty]');
+  if (typing) return typing;
+  const own = !!p.shared;
+  const saved = 'Saved. Leave blank to keep it.';
+  const pk = h('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', placeholder: own ? saved : 'pk_test_... or pk_live_...' });
+  const sk = h('input', { type: 'password', autocomplete: 'off', placeholder: own ? saved : 'sk_test_... or sk_live_...' });
+  const perTub = h('input', { type: 'radio', name: 'clerk-mode', checked: !own });
+  const shared = h('input', { type: 'radio', name: 'clerk-mode', checked: own });
+  const keys = h('div', { class: 'clerk-keys', hidden: !own },
+    h('label', { class: 'field' }, h('span', {}, 'Publishable key'), pk),
+    h('label', { class: 'field' }, h('span', {}, 'Secret key'), sk),
+    h('p', { class: 'hint' }, h('a', { href: 'https://dashboard.clerk.com', target: '_blank', rel: 'noopener noreferrer' }, 'dashboard.clerk.com'),
+      ' → API keys. All tubs share this Clerk app’s users. A live Clerk app only works on subdomains of its own domain.'));
   const error = h('div');
-  /** @param {string} id */
-  const used = (id) => (st.usedBy[id]?.length ? `Used by ${st.usedBy[id]?.join(', ')}.` : '');
-  /** @param {Provider} p */
-  const savedHint = (p) => (p.enabled ? 'Saved. Leave blank to keep it.' : '');
-
-  const use = {
-    sherlock: h('input', { type: 'checkbox', class: 'switch', checked: byId.sherlock?.enabled, disabled: !!byId.sherlock?.blocked, 'aria-label': 'shebang account on' }),
-    clerk: h('input', { type: 'checkbox', class: 'switch', checked: byId.clerk?.enabled, 'aria-label': 'Clerk on' }),
-    custom: h('input', { type: 'checkbox', class: 'switch', checked: byId.custom?.enabled, 'aria-label': 'Custom on' }),
-  };
-  const clerkOwn = !!byId.clerk?.shared;
-  const clerkPk = h('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', placeholder: clerkOwn ? 'Saved' : 'pk_test_... or pk_live_...' });
-  const clerkSk = h('input', { type: 'password', autocomplete: 'off', placeholder: clerkOwn ? 'Saved' : 'sk_test_... or sk_live_...' });
-  const clerkMode = {
-    perTub: h('input', { type: 'radio', name: 'clerk-mode', value: 'per-tub', checked: !clerkOwn }),
-    own: h('input', { type: 'radio', name: 'clerk-mode', value: 'own', checked: clerkOwn }),
-  };
-  /** The default for new tubs: one of those that are on. */
-  const def = { value: st.default };
-  /** Each card's default marker, redrawn as switches and the default change. @type {Record<string, HTMLElement>} */
-  const marks = {};
-  const fillDefault = () => {
-    const on = /** @type {const} */ (['sherlock', 'clerk', 'custom']).filter((id) => use[id].checked);
-    if (!on.includes(/** @type {any} */ (def.value))) def.value = on[0] ?? st.default;
-    for (const id of /** @type {const} */ (['sherlock', 'clerk', 'custom'])) {
-      const m = marks[id];
-      if (!m) continue;
-      if (!use[id].checked) m.replaceChildren();
-      else if (def.value === id) m.replaceChildren(hint(h('span', { class: 'tag tag-default' }, 'Default'), noteBody('The default', 'Agents use this for a new tub unless you ask for another.')));
-      else
-        m.replaceChildren(
-          h('button', { type: 'button', class: 'linkish', onclick: () => ((def.value = id), fillDefault(), form.dispatchEvent(new Event('dirty')), form.closest('.wizard') && form.requestSubmit()) }, 'Make default'),
-        );
-    }
-  };
-  const clerkKeys = h(
-    'div',
-    {},
-    h('label', { class: 'field' }, h('span', {}, 'Publishable key'), clerkPk),
-    h('label', { class: 'field' }, h('span', {}, 'Secret key'), clerkSk, h('span', { class: 'hint' }, clerkOwn ? 'Saved. Leave blank to keep it.' : '')),
-    h(
-      'p',
-      { class: 'hint' },
-      'From ',
-      h('a', { href: 'https://dashboard.clerk.com', target: '_blank', rel: 'noopener noreferrer' }, 'dashboard.clerk.com'),
-      ' > your application > API keys. Every new tub shares this Clerk application and its users. A production Clerk application only works on subdomains of its own domain.',
-    ),
-  );
-  const clerkFields = h(
-    'details',
-    { class: 'alt provider-fields', open: clerkOwn },
-    h('summary', {}, 'Options'),
-    h(
-      'label',
-      { class: 'check' },
-      clerkMode.perTub,
-      h('span', {}, 'A new Clerk app for each tub', h('br'), h('span', { class: 'muted small' }, 'Nothing to set up. Claim a tub\'s app into your Clerk account from its page when you want to keep it.')),
-    ),
-    h('label', { class: 'check' }, clerkMode.own, h('span', {}, 'One Clerk app of mine for every tub')),
-    clerkKeys,
-  );
-  const sync = () => {
-    clerkFields.hidden = !use.clerk.checked;
-    clerkKeys.hidden = !clerkMode.own.checked;
-    fillDefault();
-  };
-  for (const r of Object.values(clerkMode)) r.addEventListener('change', sync);
-  for (const box of Object.values(use)) box.addEventListener('change', sync);
-
-  /** One provider: its logo and name, what it is, whether it is on, and its options. @param {'sherlock' | 'clerk' | 'custom'} id @param {string} name @param {string} what @param {Node | null} fields */
-  const row = (id, name, what, fields) => {
-    marks[id] = h('span', { class: 'prov-default' });
-    const tubs = st.usedBy[id] ?? [];
-    const title = h('span', { class: 'prov-name' }, name);
-    const detail = byId[id]?.enabled ? byId[id]?.detail : undefined;
-    if (id === 'sherlock') {
-      hint(
-        title,
-        noteBody(
-          'shebang account',
-          'The identity service shebang provides, free and with no limits. It is built to be fuss free and stay out of the way: people sign in with a shebang account and your app gets who they are. Shebang services must be on for it to work.',
-          detail ? [['Issuer', detail]] : [],
-        ),
-      );
-    } else if (detail) hint(title, noteBody(name, detail));
-    const blocked = !!byId[id]?.blocked;
-    return h(
-      'div',
-      { class: blocked ? 'auth-prov blocked' : 'auth-prov', dataset: { on: String(!!byId[id]?.enabled) } },
-      h(
-        'div',
-        { class: 'auth-prov-head' },
-        h('img', { class: 'auth-prov-logo', src: `/brands/${id}.svg`, alt: '', width: 40, height: 40 }),
-        h(
-          'div',
-          { class: 'auth-prov-text' },
-          h('div', { class: 'auth-prov-title' }, title, marks[id], tubs.length ? hint(h('span', { class: 'tag' }, `${tubs.length} tub${tubs.length === 1 ? '' : 's'}`), noteBody(`Used by ${tubs.length} tub${tubs.length === 1 ? '' : 's'}`, 'It can\'t be turned off while a tub uses it.', tubs.map((t) => ['Tub', t]))) : null),
-          h('div', { class: 'auth-prov-what' }, what),
-          blocked
-            ? h('p', { class: 'auth-prov-blocked' }, icon('lock', 14), 'Part of Shebang services. ', h('a', { href: location.hash.startsWith('#/welcome') ? '#/welcome/2' : '#/settings/services' }, 'Agree to them'), ' to use it.')
-            : socials(id),
-        ),
-        use[id],
-      ),
-      fields,
-    );
-  };
-
-  const submit = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Save');
-  const form = h(
-    'form',
-    {
-      onsubmit: async (/** @type {SubmitEvent} */ e) => {
-        e.preventDefault();
-        error.replaceChildren();
-        submit.disabled = true;
-        submit.textContent = 'Checking';
+  const submit = h('button', { class: 'btn btn-primary btn-small', type: 'submit' }, 'Save');
+  const form = h('form', {
+    class: 'clerk-options',
+    onchange: () => { keys.hidden = !shared.checked; },
+    onsubmit: async (/** @type {SubmitEvent} */ e) => {
+      e.preventDefault();
+      if (submit.disabled) return;
+      error.replaceChildren();
+      submit.disabled = true;
+      submit.textContent = 'Checking';
+      const saving = (async () => {
         try {
-          const saving = api('PUT', '/v1/auth-providers', {
-            enabled: /** @type {const} */ (['sherlock', 'clerk', 'custom']).filter((id) => use[id].checked),
-            default: def.value,
-            clerk: { shared: clerkMode.own.checked, publishableKey: clerkPk.value, secretKey: clerkSk.value },
-          });
-          saves.set(form, saving.then(() => true, () => false));
-          await saving;
-          await redraw();
+          form.removeAttribute('data-dirty');
+          await save({ clerk: { shared: shared.checked, publishableKey: pk.value, secretKey: sk.value } });
+          return true;
         } catch (err) {
+          form.setAttribute('data-dirty', '');
           error.replaceChildren(errorBox(err));
           submit.disabled = false;
           submit.textContent = 'Save';
+          return false;
         }
-      },
+      })();
+      saves.set(form, saving);
+      await saving;
     },
-    error,
-    h(
-      'div',
-      { class: 'auth-provs' },
-      row('sherlock', 'shebang account', 'People sign in with their shebang account. Each app needs an account page.', null),
-      row('clerk', 'Clerk', 'Hosted sign-in pages and social logins.', clerkFields),
-      row('custom', 'Custom', 'Your agent builds sign-in into the app itself. Nothing leaves your machine.', null),
-    ),
-    h('div', { class: 'actions provider-save' }, submit),
-  );
+  },
+  h('label', { class: 'check' }, perTub, h('span', {}, 'A new Clerk app for each tub', h('small', {}, 'No setup needed. You can claim it later from the tub’s page.'))),
+  h('label', { class: 'check' }, shared, h('span', {}, 'Share one of your Clerk apps across all tubs', own && p.detail ? h('small', {}, p.detail) : null)),
+  keys, error, h('div', { class: 'actions provider-save' }, submit));
   trackDirty(form);
-  // During onboarding there is no Save button: a switch or a new default saves at once, typed keys when moving on.
-  form.addEventListener('change', (e) => {
-    if (!form.closest('.wizard')) return;
-    if (e.target instanceof HTMLInputElement && (e.target.type === 'text' || e.target.type === 'password')) return;
-    form.requestSubmit();
-  });
-  sync();
-  if(!location.hash.startsWith('#/welcome'))saveOnEdit(form,submit);
-  for (const id of /** @type {const} */ (['sherlock', 'clerk', 'custom'])) use[id].addEventListener('change', () => use[id].closest('.auth-prov')?.setAttribute('data-on', String(use[id].checked)));
-  return [
-    h('p', { class: 'muted intro' }, 'Choose how people sign in to the apps you run, or leave it to each app.'),
-    h('div', { class: 'section' }, form),
-  ];
+  saveOnEdit(form, submit);
+  return form;
 }
 
 /** A form's save in flight, settling true if it worked. @type {WeakMap<HTMLFormElement, Promise<boolean>>} */
@@ -14845,12 +14815,11 @@ const WELCOME_LOGOS = { shebang: '/brands/shebang.svg', github: '/brands/github.
 
 /**
  * Onboarding lists that fold into a stack, so a step is not a wall of options.
- * list: the container; items: its options, in order; first: the option to put
- * on top (the chosen one); hide: what else under the list's parent waits for it to open.
- * @type {{ list: string, items: string, peek: number, noun: string, first?: string, hide?: string }[]}
+ * list: the container; items: its options, in order; hide: what else under the
+ * list's parent waits for it to open.
+ * @type {{ list: string, items: string, peek: number, noun: string, hide?: string }[]}
  */
 const WIZARD_STACKS = [
-  { list: '.auth-provs', items: ':scope > .auth-prov', peek: 3, noun: 'sign-in options', first: '[data-on=true]' },
   { list: '.rules-card.stacked .rules', items: ':scope > .rule', peek: 4, noun: 'rules', hide: ':scope > .rules-own, :scope > .rule-add' },
 ];
 /** @type {MutationObserver | undefined} */
@@ -14874,18 +14843,14 @@ function foldWizardStacks(root) {
         const items = /** @type {HTMLElement[]} */ ([...list.querySelectorAll(cfg.items)]);
         if (items.length < 3) continue;
         const open = opened.has(key);
-        const top = cfg.first ? items.find((el) => el.matches(cfg.first ?? '')) : undefined;
-        const order = top ? [top, ...items.filter((el) => el !== top)] : items;
         list.classList.add('fold-stack');
         list.classList.toggle('folded', !open);
-        order.forEach((el, i) => {
+        items.forEach((el, i) => {
           const faded = !open && i > 0;
           el.classList.add('stack-item');
           el.classList.toggle('faded', faded);
           el.classList.toggle('beyond', !open && i >= cfg.peek);
           el.style.setProperty('--depth', String(open ? 0 : Math.min(i, cfg.peek)));
-          // Moving the chosen option up only while folded keeps an open list still under the pointer.
-          el.style.order = open || !top ? '' : String(i);
           el.inert = faded;
         });
         const parent = list.parentElement;
@@ -14923,8 +14888,8 @@ function foldWizardStacks(root) {
       stackWatch?.takeRecords(); // what apply itself changed
     });
   });
-  // Attributes too: choosing an option (aria-pressed, a checked switch) or showing a list changes what folds.
-  stackWatch.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden', 'aria-pressed', 'data-on'] });
+  // Attributes too: choosing an option (aria-pressed) or showing a list changes what folds.
+  stackWatch.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden', 'aria-pressed'] });
   apply();
 }
 
@@ -15084,7 +15049,7 @@ function keysCard(status) {
   const form = (o) => {
     const name = /** @type {HTMLInputElement} */ (h('input', { type: 'text', required: true, pattern: '[A-Za-z_][A-Za-z0-9_]*', placeholder: 'OPENAI_API_KEY', 'aria-label': 'Name', autocomplete: 'off', spellcheck: 'false', class: 'mono', value: o.key ?? '' }));
     const value = /** @type {HTMLInputElement} */ (h('input', { type: 'password', required: true, placeholder: o.key ? 'The new value' : 'The key itself', 'aria-label': 'Value', autocomplete: 'off' }));
-    const about = /** @type {HTMLInputElement} */ (h('input', { type: 'text', maxlength: '200', placeholder: 'What it is, such as: OpenAI, my account', 'aria-label': 'What it is', value: o.about ?? '' }));
+    const about = /** @type {HTMLInputElement} */ (h('input', { type: 'text', maxlength: '200', placeholder: 'OpenAI, my account', 'aria-label': 'Description', value: o.about ?? '' }));
     if (o.key) name.readOnly = true;
     const error = h('div');
     return h(
@@ -15106,10 +15071,10 @@ function keysCard(status) {
           }
         },
       },
-      h('label', {}, h('span', { class: 'small muted' }, 'Name'), name),
-      h('label', {}, h('span', { class: 'small muted' }, 'Value'), value),
-      h('label', {}, h('span', { class: 'small muted' }, 'What it is'), about),
-      error, h('div', { class: 'actions' }, btn('check', o.replace ? 'Replace' : 'Save key', { class: 'btn btn-primary', type: 'submit' })),
+      h('label', { class: 'field' }, h('span', {}, 'Name'), name),
+      h('label', { class: 'field' }, h('span', {}, 'Value'), value),
+      h('label', { class: 'field' }, h('span', {}, 'Description'), about),
+      error, h('div', { class: 'actions' }, btn('check', o.replace ? 'Replace' : 'Save', { class: 'btn btn-primary', type: 'submit' })),
     );
   };
   const load = async () => {
@@ -15121,10 +15086,10 @@ function keysCard(status) {
   const draw = (r) => {
     status(r.keys.length ? `${r.keys.length} kept${r.wanted.length ? `, ${r.wanted.length} wanted` : ''}` : r.wanted.length ? `${r.wanted.length} wanted` : 'None', r.wanted.length ? 'warn' : r.keys.length ? 'ok' : 'off');
     /** @param {string} [key] @param {string} [about] @param {boolean} [replace] */
-    const openKey = (key, about, replace = false) => setupDialog('key', replace ? 'Replace key' : 'Add shared key', close => {
+    const openKey = (key, about, replace = false) => setupDialog(replace ? 'Replace key' : 'Add shared key', close => {
       const fields = form({ key, about, replace, done: () => { close(); void load(); } });
       return h('div', { class: 'setup-fields' }, h('p', { class: 'muted small' },
-        replace ? 'This updates every app using this key.' : 'Apps that request this key receive it automatically. You can’t view its value again.'), fields);
+        replace ? 'All apps using this key get the new value.' : 'Requesting apps get this key automatically. You can’t view it again.'), fields);
     });
     const rows = () =>
       r.keys.map((k) =>
@@ -15139,7 +15104,7 @@ function keysCard(status) {
                 iconBtn('pencil', `Replace ${k.key}`, { onclick: () => openKey(k.key, k.about, true) }),
                 iconBtn('trash', `Forget ${k.key}`, {
                   onclick: async () => {
-                    const ok = await confirmDialog({ title: `Forget ${k.key}?`, words: k.tubs.length ? `${k.tubs.join(', ')} will keep the current value. Replace the key first if you want to update those apps.` : 'No app uses it.', act: 'Forget it', danger: true });
+                    const ok = await confirmDialog({ title: `Forget ${k.key}?`, words: k.tubs.length ? `${k.tubs.join(', ')} keep the current value. Replace it first to update them.` : 'No app uses it.', act: 'Forget', danger: true });
                     if (!ok) return;
                     try {
                       await api('DELETE', `/v1/keys/${encodeURIComponent(k.key)}`);
@@ -15334,7 +15299,7 @@ function designCard(status) {
       btn('trash', 'Remove', {
         class: 'btn btn-quiet',
         onclick: async () => {
-          const ok = await confirmDialog({ title: 'Remove the design system?', words: 'Agents give each new app a look of its own again. Apps already built keep the look they have.', act: 'Remove', danger: true });
+          const ok = await confirmDialog({ title: 'Remove the design system?', words: 'New apps get individual designs. Existing apps stay unchanged.', act: 'Remove', danger: true });
           if (!ok) return;
           try {
             show(await api('DELETE', '/v1/design'));
@@ -15505,7 +15470,7 @@ function agentCard(o = {}) {
           `  ${cli()} guide`,
         ].join('\n');
   const pre = h('pre', { class: 'logs agent-prompt', tabindex: '0', hidden: true, id: 'agent-instructions' }, text());
-  const preview = btn('chevron', 'Preview instructions', {
+  const preview = btn('chevron', o.renew ? 'Preview' : 'Preview instructions', {
     class: 'btn btn-quiet agent-preview', 'aria-expanded': 'false', 'aria-controls': pre.id,
     onclick: () => {
       pre.hidden = !pre.hidden;
@@ -15530,7 +15495,7 @@ function agentCard(o = {}) {
         class: 'btn btn-quiet btn-small',
         title: 'The old code stops working; agents already signed in keep their keys',
         onclick: async () => {
-          const ok = await confirmDialog({ title: 'Make a new connect code?', words: 'Agents can no longer sign in with the instructions you copied before. Agents already signed in keep working; revoke them below if you want them out.', act: 'Make a new code', icon: 'refresh' });
+          const ok = await confirmDialog({ title: 'Replace connect code?', words: 'Old instructions stop working. Agents already signed in keep access.', act: 'Replace', icon: 'refresh' });
           if (!ok) return;
           try {
             code = (/** @type {{ code: string }} */ (await api('POST', '/v1/agents/connect'))).code;
@@ -15549,8 +15514,8 @@ function agentCard(o = {}) {
     h(
       'div',
       { class: 'row' },
-      btn('copy', 'Copy instructions', {
-        class: 'btn',
+      btn('copy', o.renew ? 'Copy' : 'Copy instructions', {
+        class: o.renew ? 'btn btn-primary' : 'btn',
         onclick: async () => {
           try {
             await navigator.clipboard.writeText(text());
@@ -15683,11 +15648,11 @@ function grantDialog(k, after) {
     );
     saveOnEdit(pick.el,save);
     return [
-      dlgTitle('shield', `What ${k.name} may do`),
-      h('p', { class: 'lead' }, 'Reading is always allowed. Anything else it tries is refused with a note saying how to ask you.'),
+      h('h2', {}, `Permissions for ${k.name}`),
+      h('p', { class: 'lead' }, 'Agents can always read. Other actions require permission.'),
       pick.el,
       error,
-      h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), save),
+      h('div', { class: 'actions' }, save),
     ];
   });
 }
@@ -15783,10 +15748,10 @@ function revokeAgent(k, after) {
       'Revoke',
     );
     return [
-      dlgTitle('key', `Revoke ${k.name}`, 'bad'),
-      h('p', { class: 'lead' }, 'Its key stops working at once. It can sign in again, and you approve it again.'),
+      h('h2', {}, `Revoke ${k.name}?`),
+      h('p', { class: 'lead' }, 'The key stops working immediately. Signing in again requires your approval.'),
       error,
-      h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), go),
+      h('div', { class: 'actions' }, go),
     ];
   });
 }
@@ -16050,7 +16015,7 @@ function route() {
     const target = hash;
     history.replaceState(null, '', shownHash);
     // Stays put while it asks; leaving after all goes on to where the reader was going.
-    void confirmDialog({ title: 'Leave without saving?', words: `${lost} has changes that are not saved. Leaving this page loses them.`, act: 'Leave without saving', danger: true, icon: 'pencil' }).then((go) => {
+    void confirmDialog({ title: 'Leave without saving?', words: `You’ll lose unsaved changes to ${lost}.`, act: 'Leave', danger: true, icon: 'pencil' }).then((go) => {
       if (!go) return;
       unsavedWork.clear();
       location.hash = target;
@@ -16165,7 +16130,7 @@ async function start() {
 document.getElementById('signout')?.addEventListener('click', async () => {
   // Signing out loses unsaved edits as surely as leaving the page does.
   const lost = lostWork();
-  if (lost && !(await confirmDialog({ title: 'Sign out?', words: `${lost} has changes that are not saved. Signing out loses them.`, act: 'Sign out without saving', danger: true, icon: 'logout' }))) return;
+  if (lost && !(await confirmDialog({ title: 'Sign out?', words: `You’ll lose unsaved changes to ${lost}.`, act: 'Sign out', danger: true, icon: 'logout' }))) return;
   await endSession();
 });
 

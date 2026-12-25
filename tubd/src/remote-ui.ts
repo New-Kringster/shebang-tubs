@@ -44,7 +44,9 @@ let cached: { css: string; header: string; preview: string } | undefined;
 export function localUI() {
   if (!cached) {
     const { base, header, preview } = tubsUI();
-    const css = base.replace('/fonts/Archivo-latin.woff2', 'data:font/woff2;base64,' + file('fonts/Archivo-latin.woff2').toString('base64'));
+    const tide = file('tide.css').toString();
+    const popups = slice(tide, '/* ---- Popups', '/* ---- Renaming') + slice(tide, '  --halo:', '}\n').replace(/^/, ':root {') + '}';
+    const css = (base + popups).replace('/fonts/Archivo-latin.woff2', 'data:font/woff2;base64,' + file('fonts/Archivo-latin.woff2').toString('base64'));
     cached = { css, header, preview };
   }
   return cached;

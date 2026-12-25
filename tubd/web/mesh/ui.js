@@ -226,8 +226,12 @@ export function failed(e) {
 }
 
 /**
- * A modal dialog. `build(close)` returns the body; `actions` are buttons
- * [{label, kind, run}] where run returning false keeps it open.
+ * A popup, as in the dashboard: a title, what it asks and what to press, on
+ * the darkened page. `build(close)` returns the body; `actions` are buttons
+ * [{label, kind, run}] where run returning false keeps it open. Escape or a
+ * press outside closes it, so it draws no Cancel. The close button is for
+ * keyboards and screen readers. A popup that only says Done shows something
+ * once, so only Done closes it.
  */
 export function dialog(title, build, actions = []) {
   const d = h('dialog', { class: 'dialog' });
@@ -237,7 +241,11 @@ export function dialog(title, build, actions = []) {
   };
   // What went wrong shows in the dialog, next to what to fix, not in a toast behind it.
   const error = h('p', { class: 'dialog-error', role: 'alert', hidden: true });
-  const busy = (on) => d.querySelectorAll('.dialog-actions button').forEach((b) => (b.disabled = on));
+  let working = false;
+  const busy = (on) => {
+    working = on;
+    d.querySelectorAll('.dialog-actions button').forEach((b) => (b.disabled = on));
+  };
   const buttons = actions.map((a) =>
     h('button', {
       type: a.submit ? 'submit' : 'button',
@@ -264,7 +272,31 @@ export function dialog(title, build, actions = []) {
     ev.preventDefault();
     buttons.find((b) => b.type === 'submit')?.click();
   });
-  d.append(form);
+  const note = h('p', { class: 'dialog-note', role: 'status' });
+  d.append(h('button', { type: 'button', class: 'btn icon-btn dialog-close', 'aria-label': 'Close', onclick: close }, glyph('x', 16)), form, note);
+  const once = actions.length === 1 && actions[0].label === 'Done';
+  let outside = false, typed = false, warned = false;
+  d.addEventListener('input', (ev) => {
+    typed ||= ev.target.type !== 'search';
+    warned = false;
+    note.textContent = '';
+  });
+  d.addEventListener('pointerdown', (ev) => {
+    const box = d.getBoundingClientRect();
+    const onBar = ev.clientX > box.left + d.clientWidth && ev.clientX < box.right;
+    outside = ev.target === d && !onBar;
+  });
+  d.addEventListener('mousedown', (ev) => { if (outside) ev.preventDefault(); }); // the field being typed in keeps the cursor
+  d.addEventListener('click', (ev) => {
+    if (!outside || ev.target !== d || working) return;
+    if (once) return void (note.textContent = 'It won’t be shown again. Press Done to close.');
+    if (typed && !warned) {
+      warned = true;
+      note.textContent = 'Press again to discard';
+      return;
+    }
+    close();
+  });
   const link = d.querySelector('.link-break');
   if (link) {
     const description = d.querySelector('.dialog-body p');
@@ -285,7 +317,6 @@ export function dialog(title, build, actions = []) {
 export function confirmAction(title, text, label, kind = 'danger', preview = null) {
   return new Promise((resolve) => {
     const { el } = dialog(title, () => [preview, h('p', {}, text)], [
-      { label: 'Cancel', run: () => resolve(false) },
       { label, kind, submit: true, run: () => resolve(true) },
     ]);
     el.addEventListener('close', () => resolve(false), { once: true });

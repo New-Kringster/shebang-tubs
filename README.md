@@ -268,7 +268,7 @@ the tub had.
 
 ## Sign-in for your apps
 
-Choose in onboarding or Settings > Sign-in for your apps:
+Choose in onboarding or Settings > App sign-in:
 
 - **shebang account** (`auth: shebang`, also `sherlock`): people sign in
   with their shebang account. Nothing to set up; the default, and the

@@ -35,7 +35,7 @@ try {
       await route.fulfill({status:302,headers:{location:'/#/'}});
     });
     await page.locator('.connect-card .switch').click();
-    await page.click('.confirm-dialog .btn-quiet');
+    await page.keyboard.press('Escape');
     assert.equal(await page.locator('.connect-card .switch').isChecked(),false);
     await page.locator('.connect-card .switch').click();
     await page.click('.confirm-dialog .btn-primary');
@@ -83,7 +83,7 @@ try {
     await open('relay-hosted','services');
     await page.locator('.svc-inc').filter({hasText:'Webhook inbox'}).getByText('Apps').click();
     await page.getByText('2 inboxes').waitFor();
-    await page.locator('.relay-dialog').getByLabel('Close').click();
+    await page.keyboard.press('Escape');
     await page.locator('.svc-inc').filter({hasText:'MQTT by shebang'}).getByText('Apps').click();
     await page.getByText('2 MQTT logins').waitFor();
     assert.equal(await page.locator('.relay-dialog .grant-row').count(),1);
@@ -126,7 +126,7 @@ try {
     assert.equal(await page.locator('[data-section=mesh] .connect-card').count(),0);
     await page.waitForSelector('[data-kind=shebang] img');
     await page.click('.head-choice');
-    await page.getByRole('button',{name:'Use this head',exact:true}).click();
+    await page.getByRole('button',{name:'Connect',exact:true}).click();
     await page.waitForSelector('.relay-dialog',{state:'detached'});
     assert.deepEqual(writes.pop(),{kind:'pair',service:'broker',peer:'east',host:'relay.example.com'});
     await open('relay-host','mesh');
@@ -143,18 +143,18 @@ try {
     await open('sharing-owner');
     await page.locator('.share-row .account-photo').evaluate((img:HTMLImageElement)=>img.decode());
     await page.getByRole('button',{name:'New share'}).click();
-    assert.equal(await page.getByRole('button',{name:'Create code'}).isDisabled(),true);
+    assert.equal(await page.getByRole('button',{name:'Create',exact:true}).isDisabled(),true);
     for(const name of ['MQTT','TURN','Web address','Port relay']) await page.getByRole('switch',{name,exact:true}).click();
     await page.getByLabel('Subdomain limit',{exact:true}).fill('4');
     assert.equal(await page.getByLabel('Friends',{exact:true}).count(),0);
     const sent=page.waitForRequest(r=>r.url().endsWith('/v1/relay/sharing'));
-    await page.getByRole('button',{name:'Create code'}).click();
+    await page.getByRole('button',{name:'Create',exact:true}).click();
     assert.deepEqual((await sent).postDataJSON(),{kind:'invite',rules:{mqtt:10,turn:60,web:{domain:'example.com',max:4},ports:{protocol:'tcp',port:25565,limit:10}}});
     assert.equal((await page.locator('.connect-secret').first().innerText()).replaceAll('-',''),'ABCDEFGHIJKLMNOPQRSTUVWXYZ');
     await page.getByRole('button',{name:'Done'}).click();
     await page.locator('.share-row').first().getByRole('button',{name:'Edit'}).click();
     await page.getByRole('switch',{name:'MQTT',exact:true}).click();
-    await page.getByRole('button',{name:'Save changes'}).click();
+    await page.getByRole('button',{name:'Save',exact:true}).click();
     await page.getByText('2 active sessions',{exact:true}).waitFor();
     await page.getByRole('button',{name:'Revoke'}).click();
     await page.click('.confirm-dialog .btn-danger');
@@ -205,9 +205,9 @@ try {
       assert.ok(prompt.includes('service '+service+'.'));
       assert.equal(await page.locator('.relay-dialog input, .relay-dialog select').count(),0);
       assert.equal(await page.getByRole('button',{name:'Start relay'}).count(),0);
-      await page.getByRole('button',{name:'Copy prompt'}).click();
+      await page.getByRole('button',{name:'Copy',exact:true}).click();
       assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),prompt);
-      await page.locator('.relay-dialog').getByRole('button',{name:'Close',exact:true}).click();
+      await page.keyboard.press('Escape');
     }
     console.log('PASS',width,'Connect, direct join, app icons and usage');
     await page.close();

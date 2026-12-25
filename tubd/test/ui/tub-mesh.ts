@@ -45,7 +45,7 @@ try {
     const confirm = page.getByRole('dialog', { name: /notes-tub.*default/ });
     await confirm.waitFor();
     assert.deepEqual(await confirm.locator('.link-end').allTextContents(), ['notes-tub', 'default']);
-    assert(await confirm.getByRole('button', { name: 'Cancel' }).evaluate(el => el === document.activeElement));
+    assert(await confirm.getByRole('button', { name: 'Close' }).evaluate(el => el === document.activeElement));
     await page.keyboard.press('Escape');
     await confirm.waitFor({ state: 'detached' });
     assert.deepEqual(writes, []);
@@ -72,7 +72,8 @@ try {
     await page.waitForSelector('.tub-connection-dialog', { state: 'detached' });
     assert.deepEqual(writes.pop(), [base + '/rules', { from: 'node:notes-tub', to: 'node:nas', ports: ['any'], bothWays: true }]);
     await page.click('.tub-connect');
-    await frame.getByText('Cancel', { exact: true }).click();
+    await frame.locator('dialog[open]').waitFor();
+    await page.keyboard.press('Escape');
     await page.waitForSelector('.tub-connection-dialog', { state: 'detached' });
     assert.deepEqual(writes, []);
     const toggle = page.getByRole('switch', { name: 'Mesh membership' });
