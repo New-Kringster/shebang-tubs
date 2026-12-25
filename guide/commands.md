@@ -248,6 +248,15 @@ The command line tool is all you need, wherever you run:
   with `exec` once it runs. Forks are off unless `forks=true`; `do
   tub.preview.deploy name=<tub> pr=<N>` previews one by hand (a fork's you
   have read). `do tub.previews name=<tub>` lists them and what failed.
+- Any other branch: `do tub.branches name=<tub>` lists those with new
+  commits and no preview, `do tub.branch.preview name=<tub> branch=<name>`
+  runs one as a tub of its own, and `do tub.branch.preview.stop` with the
+  same words removes it and its data.
+- `do tub.deploy.graph name=<tub>` gives every deploy of the tub and its
+  previews by branch, with what each can do (`can`). `do tub.publish
+  name=<tub> deploy=<id>` puts a branch's newest build live until the next
+  push to the followed branch. Give `live=<version>` too and it is refused
+  if the live version changed since you looked.
 
 Data, export, snapshots and disks are in the `data` topic; sign-in in
 `accounts`; MQTT, TURN and the mesh in `services`.

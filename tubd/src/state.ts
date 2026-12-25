@@ -22,6 +22,19 @@ export interface External {
   service?: string;
 }
 
+/** A preview that would not deploy. Those from before branches had previews hold only the first three. */
+export interface PreviewFailure {
+  sha: string;
+  error: string;
+  at: string;
+  /** The preview's name: its deploys have the log, even when it never ran. */
+  tub?: string;
+  branch?: string;
+  pr?: number;
+  url?: string;
+  fork?: boolean;
+}
+
 /** A GitHub repository a tub follows: a new commit on the branch is deployed. */
 export interface Source {
   /** owner/name. */
@@ -52,8 +65,8 @@ export interface Source {
   skipped?: { sha: string; why: string; at: string };
   /** A preview tub for each open pull request into the branch. */
   previews?: PreviewSettings;
-  /** Pull requests whose preview would not deploy, by number: tried again for a newer commit. */
-  previewFailed?: Record<string, { sha: string; error: string; at: string }>;
+  /** Previews that would not deploy, by pull request number or branch:<name>: tried again for a newer commit. */
+  previewFailed?: Record<string, PreviewFailure>;
 }
 
 export interface TubRecord {

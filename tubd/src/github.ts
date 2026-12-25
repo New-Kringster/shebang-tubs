@@ -49,6 +49,8 @@ export interface GitHubStatus {
   device: boolean;
   /** A connection waiting for the owner on github.com. */
   pending?: { userCode: string; verificationUri: string; expiresAt: string };
+  /** GitHub no longer accepts this account's token (expired or revoked): connect again. */
+  refused?: boolean;
   /** Why the last connection attempt failed. */
   error?: string;
 }
@@ -98,9 +100,14 @@ interface ApiPull {
   title?: string;
   html_url?: string;
   draft?: boolean;
+  state?: string;
+  merged_at?: string | null;
+  closed_at?: string | null;
   user?: { login?: string };
   head?: { sha?: string; ref?: string; repo?: { full_name?: string } | null };
 }
+
+const BRANCHES = `query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){refs(refPrefix:"refs/heads/",first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{name target{... on Commit{oid committedDate messageHeadline}} associatedPullRequests(states:MERGED,first:5,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{headRefOid}}}}}}`;
 
 export class GitHubError extends Error {
   readonly status: number;
@@ -110,6 +117,16 @@ export class GitHubError extends Error {
   }
 }
 
+/** A device login waiting for the owner. The device code is a secret: whoever holds it collects the token. */
+interface Pending {
+  deviceCode: string;
+  userCode: string;
+  verificationUri: string;
+  expiresAt: number;
+  interval: number;
+  timer?: NodeJS.Timeout;
+}
+
 export class GitHub {
   private readonly file: string;
   private readonly clientId: string;
@@ -117,11 +134,19 @@ export class GitHub {
   private readonly web: string;
   private readonly fetch: typeof fetch;
   private saved?: Saved;
-  private pending?: { deviceCode: string; userCode: string; verificationUri: string; expiresAt: number; interval: number; timer?: NodeJS.Timeout };
+  private pending?: Pending;
+  /** The waiting login on disk, so an update or restart does not lose it. */
+  private readonly pendingFile: string;
+  private pendingWrites: Promise<void> = Promise.resolve();
   private lastError?: string;
+  /** The saved token GitHub answered 401 to, until it accepts it or another replaces it. */
+  private refusedToken?: string;
+  /** When GitHub last accepted or refused the saved token. */
+  private heardAt = 0;
 
   constructor(stateDir: string, opts: GitHubOptions = {}) {
     this.file = path.join(stateDir, 'github.json');
+    this.pendingFile = path.join(stateDir, 'github-login.json');
     this.clientId = opts.clientId ?? DEFAULT_GITHUB_CLIENT;
     this.api = (opts.api ?? 'https://api.github.com').replace(/\/$/, '');
     this.web = (opts.web ?? 'https://github.com').replace(/\/$/, '');
@@ -134,6 +159,11 @@ export class GitHub {
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
     }
+    const p = await readFile(this.pendingFile, 'utf8').then((t) => JSON.parse(t) as Pending).catch(() => undefined);
+    if (p?.deviceCode && p.userCode && p.verificationUri && p.interval >= 1 && p.expiresAt > Date.now() && this.clientId) {
+      this.pending = p;
+      this.schedule(p);
+    } else await rm(this.pendingFile, { force: true });
   }
 
   get connected(): boolean {
@@ -163,8 +193,25 @@ export class GitHub {
       ...(this.saved ? { login: this.saved.login, avatar: this.saved.avatar, via: this.saved.via, at: this.saved.at, ...(this.saved.expiresAt ? { expiresAt: this.saved.expiresAt } : {}) } : {}),
       device: !!this.clientId,
       ...(p ? { pending: { userCode: p.userCode, verificationUri: p.verificationUri, expiresAt: new Date(p.expiresAt).toISOString() } } : {}),
-      ...(this.lastError && !this.saved ? { error: this.lastError } : {}),
+      ...(this.saved && this.refusedToken === this.saved.token ? { refused: true } : {}),
+      ...(this.lastError ? { error: this.lastError } : {}),
     };
+  }
+
+  /**
+   * Finds out whether GitHub still accepts the saved account, so status() does
+   * not call a dead token connected. Asks at most every `maxAge`, and gives up
+   * waiting (not asking) after `patience`: a slow GitHub never holds a page up.
+   */
+  async check(maxAge = 5 * 60_000, patience = 2500): Promise<void> {
+    if (!this.saved || Date.now() - this.heardAt < maxAge) return;
+    this.heardAt = Date.now();
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      this.call('GET', '/user').catch(() => undefined),
+      new Promise((resolve) => { timer = setTimeout(resolve, patience); }),
+    ]);
+    clearTimeout(timer);
   }
 
   /**
@@ -183,19 +230,29 @@ export class GitHub {
       verificationUri: String(r.verification_uri ?? `${this.web}/login/device`),
       expiresAt: Date.now() + Number(r.expires_in ?? 900) * 1000,
       interval: Math.max(1, Number(r.interval ?? 5)),
-    } as NonNullable<GitHub['pending']>;
-    this.pending = p;
-    this.schedule(p);
+    } as Pending;
+    this.wait(p);
+    await this.pendingWrites;
     return this.status();
   }
 
   /** Stops waiting for a device-flow approval. */
   cancel(): void {
     if (this.pending?.timer) clearTimeout(this.pending.timer);
-    this.pending = undefined;
+    if (this.pending) this.wait(undefined);
   }
 
-  private schedule(p: NonNullable<GitHub['pending']>): void {
+  /** Waits for this login, or for none, here and on disk. Writes keep their order. */
+  private wait(p: Pending | undefined): void {
+    this.pending = p;
+    if (p) this.schedule(p);
+    const text = p && JSON.stringify({ ...p, timer: undefined });
+    this.pendingWrites = this.pendingWrites
+      .then(() => (text ? writeFile(this.pendingFile, text, { mode: 0o600 }) : rm(this.pendingFile, { force: true })))
+      .catch((err: Error) => console.error(`GitHub login: ${err.message}`));
+  }
+
+  private schedule(p: Pending): void {
     p.timer = setTimeout(() => void this.pollOnce(p), p.interval * 1000);
     p.timer.unref?.();
   }
@@ -205,7 +262,7 @@ export class GitHub {
     if (!p || p !== this.pending) return 'failed';
     if (Date.now() > p.expiresAt) {
       this.lastError = 'the code expired before it was approved on GitHub; start again';
-      this.pending = undefined;
+      this.wait(undefined);
       return 'failed';
     }
     let r: Record<string, unknown>;
@@ -225,11 +282,12 @@ export class GitHub {
     if (typeof r.access_token === 'string') {
       try {
         await this.save(r.access_token, 'device');
-        this.pending = undefined;
+        this.wait(undefined);
+        await this.pendingWrites;
         return 'done';
       } catch (err) {
         this.lastError = (err as Error).message;
-        this.pending = undefined;
+        this.wait(undefined);
         return 'failed';
       }
     }
@@ -239,7 +297,7 @@ export class GitHub {
       return 'waiting';
     }
     this.lastError = r.error === 'access_denied' ? 'you cancelled on GitHub' : r.error === 'expired_token' ? 'the code expired; start again' : String(r.error_description ?? r.error ?? 'GitHub refused');
-    this.pending = undefined;
+    this.wait(undefined);
     return 'failed';
   }
 
@@ -269,12 +327,16 @@ export class GitHub {
     await rename(tmp, this.file);
     this.saved = saved;
     this.lastError = undefined;
+    this.refusedToken = undefined;
+    this.heardAt = Date.now();
   }
 
   /** Forgets the token. It stays valid on GitHub until the owner revokes it there. */
   async disconnect(): Promise<GitHubStatus> {
     this.cancel();
     this.saved = undefined;
+    this.lastError = undefined;
+    await this.pendingWrites;
     await rm(this.file, { force: true });
     return this.status();
   }
@@ -353,6 +415,72 @@ export class GitHub {
       if (list.length < 100) break;
     }
     return out;
+  }
+
+  /**
+   * How `head` (a branch or a commit) stands to `base`: how many commits it
+   * has that base lacks, and the commit where the two parted.
+   */
+  async compare(fullName: string, base: string, head: string): Promise<{ ahead: number; base?: { sha: string; at: string } }> {
+    checkRepoName(fullName);
+    const r = (await this.call('GET', `/repos/${fullName}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`)) as { ahead_by?: number; merge_base_commit?: { sha?: string; commit?: { committer?: { date?: string } } } };
+    const sha = r.merge_base_commit?.sha;
+    const at = r.merge_base_commit?.commit?.committer?.date;
+    return { ahead: r.ahead_by ?? 0, ...(sha && at ? { base: { sha, at } } : {}) };
+  }
+
+  /** One pull request: whether it is open, and when it was merged or closed. */
+  async pull(fullName: string, number: number): Promise<{ open: boolean; mergedAt?: string; closedAt?: string }> {
+    checkRepoName(fullName);
+    const p = (await this.call('GET', `/repos/${fullName}/pulls/${number}`)) as ApiPull;
+    return { open: p.state === 'open', ...(p.merged_at ? { mergedAt: p.merged_at } : {}), ...(p.closed_at ? { closedAt: p.closed_at } : {}) };
+  }
+
+  /** The last merged pull request from a branch of the repository itself, with the commit it merged. */
+  async mergedPull(fullName: string, branch: string): Promise<{ number: number; url: string; sha: string; mergedAt: string } | undefined> {
+    checkRepoName(fullName);
+    const list = (await this.call('GET', `/repos/${fullName}/pulls?state=closed&sort=updated&direction=desc&per_page=20&head=${encodeURIComponent(`${fullName.split('/')[0]}:${branch}`)}`)) as ApiPull[];
+    const p = list.filter((x) => x.merged_at).sort((a, b) => b.merged_at!.localeCompare(a.merged_at!))[0];
+    return p && { number: p.number, url: p.html_url ?? '', sha: p.head?.sha ?? '', mergedAt: p.merged_at! };
+  }
+
+  /**
+   * The branches with commits `followed` lacks, the last changed first, at
+   * most `max`. One whose pull request was merged is left out even when a
+   * squash keeps its own commits off the followed branch.
+   */
+  async waiting(fullName: string, followed: string, max = 30): Promise<{ name: string; sha: string; at: string; subject: string }[]> {
+    checkRepoName(fullName);
+    const [owner, name] = fullName.split('/');
+    interface Refs { nodes: { name: string; target?: { oid?: string; committedDate?: string; messageHeadline?: string }; associatedPullRequests?: { nodes: { headRefOid: string }[] } }[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } }
+    const all: { name: string; sha: string; at: string; subject: string }[] = [];
+    let after: string | null = null;
+    for (let page = 0; page < 5; page++) {
+      const r = (await this.graphql(BRANCHES, { owner, name, after })) as { repository?: { refs?: Refs } };
+      const refs: Refs | undefined = r.repository?.refs;
+      if (!refs) break;
+      for (const n of refs.nodes) {
+        const sha = n.target?.oid;
+        if (!sha || !n.target?.committedDate || n.name === followed) continue;
+        if (n.associatedPullRequests?.nodes.some((p) => p.headRefOid === sha)) continue;
+        all.push({ name: n.name, sha, at: n.target.committedDate, subject: n.target.messageHeadline ?? '' });
+      }
+      if (!refs.pageInfo.hasNextPage) break;
+      after = refs.pageInfo.endCursor;
+    }
+    const newest = all.sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, max);
+    if (!newest.length) return [];
+    // One question for all of them: how many commits each has that the followed branch lacks.
+    const query = `query($owner:String!,$name:String!,$ref:String!,${newest.map((_, i) => `$h${i}:String!`).join(',')}){repository(owner:$owner,name:$name){ref(qualifiedName:$ref){${newest.map((_, i) => `b${i}:compare(headRef:$h${i}){aheadBy}`).join(' ')}}}}`;
+    const vars = Object.fromEntries(newest.map((b, i) => [`h${i}`, b.sha]));
+    const c = (await this.graphql(query, { owner, name, ref: `refs/heads/${followed}`, ...vars })) as { repository?: { ref?: Record<string, { aheadBy: number } | null> | null } };
+    return newest.filter((_, i) => (c.repository?.ref?.[`b${i}`]?.aheadBy ?? 1) > 0);
+  }
+
+  private async graphql(query: string, variables: Record<string, unknown>): Promise<unknown> {
+    const r = (await this.call('POST', '/graphql', { query, variables })) as { data?: unknown; errors?: { message: string }[] };
+    if (!r.data) throw new GitHubError(502, `GitHub said: ${r.errors?.[0]?.message ?? 'nothing'}`);
+    return r.data;
   }
 
   async removeHook(fullName: string, id: number): Promise<void> {
@@ -436,6 +564,10 @@ export class GitHub {
       });
     } catch (err) {
       throw new GitHubError(502, `could not reach GitHub: ${(err as Error).message}`);
+    }
+    if (token === this.saved?.token) {
+      this.refusedToken = res.status === 401 ? token : undefined;
+      this.heardAt = Date.now();
     }
     const exp = tokenExpiry(res.headers.get('github-authentication-token-expiration'));
     if (exp) {

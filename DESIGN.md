@@ -93,6 +93,7 @@ A popup is words and fields on the darkened page: no card, icon, X or Cancel. Us
 - A field is one line with its name dimmed inside it.
 - Escape or a press outside closes it. After typing, the first press outside says “Press again to discard”.
 - Something shown once, such as a secret, sets `data-hold`. Only its own button or Escape closes it.
+- Going back to an earlier build, publishing one and stopping a preview ask one question and nothing else, with a borderless Cancel beside the action (`confirmDialog` with `cancel`).
 - Keep the fact when an action deletes data, ends access or exposes something.
 - Terminals, logs and other tools draw their own window (`plain` false).
 
@@ -132,6 +133,19 @@ Dim paused and stopped tubs while keeping their actions legible. Size action gro
 ### Actions and navigation
 
 Use `icon(name, size)` on the 24-unit grid. Give icon buttons accessible names and visible keyboard focus. Keep tub portraits square and center artwork without stretching it. Keep short names below the portraits. Mark the current destination with a light fill. Give each form one primary action, with quieter secondary controls. Renaming is the exception: it shows only the address, with the name editable in it. Enter saves, Escape or a press outside leaves it.
+
+### A tub's sections
+
+At a glance, the tub's own pages, Services, Logs and Deploys always show. Advanced adds three groups: Setup (Environment, Tasks, Mesh), Data (Files, Snapshots, Disk) and Usage (Resources, Analytics). Put something new in the section people would look for it in before adding a section. What deletes, exports or takes a tub off the web is in the tub's own menu.
+
+### Deploys
+
+- Lead with how long ago the live version was deployed, large, then its branch in colour and its message.
+- The tree is newest first with a dot for each deploy. The followed branch is `#22d3f5` and keeps lane 0; seven other colours go to branches by name. Everything else is at 65%, its lines at 45%.
+- Only the live dot has the aura and the crown. From the fourth build on, rows fade out; Show all brings them back.
+- A branch that merged, closed or stopped is a shadow with barely readable words until it is looked at. Looking at a row dims every other branch to 22%.
+- Revert is red and Publish is white. Both appear on hover or focus. On a touch screen they are in the deploy's log.
+- Lines stop short of dots through a mask. Never cover them with a filled shape.
 
 ### Settings
 

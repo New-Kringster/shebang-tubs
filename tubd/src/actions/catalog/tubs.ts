@@ -436,10 +436,17 @@ export const tubActions: Action[] = [
     title: 'Revert {name}', done: 'Reverted {name} to an earlier version',
     doc: 'Puts that version of the code back; the data stays (a snapshot is taken first).',
     input: { name, version: s.str('a commit id from tub.history') },
-    run: (i, c, d) => {
+    run: async (i, c, d) => {
       if (!i.version) throw new TubError(400, 'version is required: a commit id from GET /v1/tubs/<name>/history');
-      return d.store.revert(i.name, i.version, c.by);
+      return d.store.chosenSettle(i.name, await d.store.revert(i.name, i.version, c.by), c.by);
     },
+  }),
+  action({
+    id: 'tub.publish', method: 'POST', path: '/v1/tubs/:name/publish', group: 'apps',
+    title: 'Publish a build of {name}', done: 'Published a build of {name}',
+    doc: 'Puts a branch\'s newest build live in the tub, with the tub\'s own .env, data and addresses (a snapshot is taken first), or a build of the followed branch that a revert left behind. deploy is one that tub.deploy.graph gives can: "publish". GitHub is not changed: the next push to the followed branch deploys as usual.',
+    input: { name, deploy: s.str('the build\'s deploy id, from tub.deploy.graph'), live: s.opt(s.str('the version you saw live (live.version): refused when another is live by now')) },
+    run: (i, c, d) => d.store.publishBuild(i.name, i.deploy, { ...(i.live ? { live: i.live } : {}), by: c.by }),
   }),
   action({
     id: 'tub.source.set', method: 'PUT', path: '/v1/tubs/:name/source', group: 'builds',
@@ -477,8 +484,35 @@ export const tubActions: Action[] = [
     run: (i, c, d) => d.store.checkSource(i.name, { force: i.force === true, by: c.by }),
   }),
   action({
+    id: 'tub.deploy.graph', method: 'GET', path: '/v1/tubs/:name/deploy-graph', group: 'read',
+    title: 'Show {name}\'s deploy graph',
+    doc: 'The tub\'s deploys and its previews\' as one tree: {followed?, repo?, live?: {id, version}, branches: [{key, name?, main?, state: main|open|merged|closed|stopped, lane, color, pr?, url?, tub?, openUrl?, split?, merge?}], deploys: [{id, tub (whose log), branch (key), at, ms?, state: ok|failed|running, title, did?, error?, version?, sha?, live?, can?: revert|publish, from?}], keepsData, previews?}. Newest first. can says what may be done with it: tub.revert with its version, or tub.publish with its id.',
+    input: { name },
+    run: (i, _c, d) => d.store.deployGraph(i.name),
+  }),
+  action({
+    id: 'tub.branches', method: 'GET', path: '/v1/tubs/:name/branches', group: 'read',
+    title: 'List {name}\'s undeployed branches', doc: 'Branches of the followed repository with commits the followed branch lacks and no preview, the last changed first: {branches: [{name, sha, at, subject, color}]}. GitHub is asked at most once a minute.',
+    input: { name },
+    run: (i, _c, d) => d.store.branches(i.name),
+  }),
+  action({
+    id: 'tub.branch.preview', method: 'POST', path: '/v1/tubs/:name/branches/preview', group: 'builds',
+    title: 'Preview {branch} of {name}', done: 'Deployed a preview of {branch} for {name}',
+    doc: 'A preview tub of a branch without a pull request, with empty data and .env.preview laid over .env. It follows the branch\'s commits until it is stopped, or the branch is merged or deleted; a pull request\'s preview takes over from it. Waits for the deploy.',
+    input: { name, branch: s.str('a branch of the repository the tub follows') },
+    run: (i, c, d) => d.store.previewBranch(i.name, i.branch, c.by),
+  }),
+  action({
+    id: 'tub.branch.preview.stop', method: 'POST', path: '/v1/tubs/:name/branches/preview/stop', group: 'builds', destructive: true,
+    title: 'Stop the preview of {branch} for {name}', done: 'Stopped the preview of {branch} for {name}',
+    doc: 'Removes that branch\'s preview tub and its data. The branch itself stays.',
+    input: { name, branch: s.str('the branch') },
+    run: (i, _c, d) => d.store.stopBranchPreview(i.name, i.branch),
+  }),
+  action({
     id: 'tub.previews', method: 'GET', path: '/v1/tubs/:name/previews', group: 'read',
-    title: 'Show {name}\'s previews', doc: 'Pull-request previews: {settings, previews: [{name, pr, sha, title, url (the pull request), author, branch, manual?, port, localUrl, publicUrl?, seeded}], failed: {<pr>: {sha, error}}}.',
+    title: 'Show {name}\'s previews', doc: 'Previews of pull requests and branches: {settings, previews: [{name, pr?, sha, title, url (the pull request), author, branch, manual?, port, localUrl, publicUrl?, seeded}], failed: {<pr or branch:name>: {sha, error}}}.',
     input: { name },
     run: (i, _c, d) => d.store.previews(i.name),
   }),

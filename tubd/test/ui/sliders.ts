@@ -30,7 +30,7 @@ try {
     const [response] = await Promise.all([p.waitForResponse(r => r.request().method() === 'PUT'), button.click()]);
     assert.equal(response.status(), 200);
   };
-  await p.goto(mock.url + '/#/tub/flashdeck/limits');
+  await p.goto(mock.url + '/#/tub/flashdeck/resources');
   const caps = p.locator('.limit-caps');
   const rail = (name: string) => caps.getByRole('slider', { name, exact: true });
   const exact = (name: string) => caps.locator('input[name="' + name + '"]');
