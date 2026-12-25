@@ -34,7 +34,7 @@ Use `rules` for the owner's rules and `actions` for your access through `do` or 
 - Use `init` to generate secrets. A normal deploy skips `.env`. For supplied secrets use `--add-env <file>` outside the project.
 - Databases need an `export` service to dump into `restore/` and a `restore` service to load it on first start.
 - With `auth: shebang`, name the account page in tub.yaml (`account: /settings/account`). Include sign-out and account deletion.
-- Follow the owner's design system. Render data as text, show loading states, respect reduced motion and test at 390 px.
+- Give each app a look that suits it. Render data as text, show loading states, respect reduced motion and test at 390 px.
 
 ## Deploy and verify
 
@@ -52,7 +52,7 @@ Use `rules` for the owner's rules and `actions` for your access through `do` or 
 | `services` | MQTT, TURN, webhook inbox, mesh projects (run `mesh <tub> on` on each part) |
 | `relay` | Host a private fleet relay or connect a node |
 | `data` | databases, volumes, export and restore, snapshots, disks |
-| `ui` | the app's pages, and the owner's design system |
+| `ui` | the app's pages |
 | `commands` | deploying, logs, addresses, limits, files, GitHub, access, MCP, the raw API |
 | `format` | tub.yaml, IPv6 (listen on `::` with dual stack), deployment.yaml, widgets |
 

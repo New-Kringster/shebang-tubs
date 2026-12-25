@@ -101,8 +101,7 @@ already says make it public then that's approval and just one shot it."
   one applies.
 - **Starters**: ready skeletons for the common shapes (done, CLI 0.35:
   `shebang-tubs new page|form|app <folder>`, from `starters/`).
-- **A design system** is an option in Settings the owner sets up with their
-  agent when they want; never part of onboarding.
+- **A design system** in Settings: done in 0.46, removed 2026-12-25 (below).
 - The benchmark waits until these are in.
 
 ### Sites: one page, functions, files (Braven, 2026-12-11)
@@ -148,15 +147,10 @@ tubs at upgrade, one at a time; networks left show in instance info with a
 `networks.low` alert (0.45). And `import <zip>` in the CLI, with deploy noting
 that data stays behind, since deploys stay code only (CLI 0.36).
 
-### Design system in Settings (Braven, 2026-12-11)
+### Design system in Settings (Braven, 2026-12-11; removed 2026-12-25)
 
-"A design system is an option in Settings the owner sets up with their agent
-when they want; never part of onboarding." Done in 0.46 (CLI 0.37): colours
-for light, dark or both, fonts, corners and the owner's notes; agents read it
-in the guide's `ui` topic and copy it with `design --css`; the owner sets it
-in Settings or asks their agent (`design set`). See docs/design.md.
-Braven, 2026-12-12: agents may change it to what the owner likes, unasked
-(0.46.2).
+Built in 0.46, then removed: Braven found one look for every app too rigid.
+Each app has a look of its own. See docs/design.md, "No shared design system".
 
 ### Browser checks: `shebang-tubs browse` (Braven, 2026-12-12)
 
