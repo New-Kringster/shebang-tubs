@@ -1025,6 +1025,33 @@ owner's request is the approval for that too.
   the app has its ten. sherlock's side is in shebang-services
   (`feat/oauth-test-users`); until it is deployed the action answers 501.
 
+### The deploy graph
+
+A tub's Deploys answers "when was this deployed, and from what branch" and
+then shows every deploy as a git-style tree. `src/deploy-graph.ts` builds it
+from what tubd already keeps and asks nothing of GitHub: the deploy log
+records each deploy's commit, the followed branch's commit it began from
+(`base`), the code tree it built and where a published one came from. A
+branch leaves the line at the newest live deploy of its `base` and joins it
+at the deploy whose commit brought it in. When a preview is removed its
+deploys move to the tub it previewed (`deploys.archive`, the last 10), so
+merged and closed branches stay as shadows. `web/deploy-graph.js` places and
+draws it; the browser gets it from `GET /v1/tubs/<name>/deploy-graph`.
+
+Publish deploys the exact code tree a preview was built from, not the
+branch as it is now, and only when it is the branch's newest build, it was
+built after the live version, it is not from a fork, and the live version
+is the one the caller saw (`live`). The next push to the followed branch
+replaces it. Rejected: merging on GitHub (a deploy tool should not write to
+someone's main), and publishing older builds (that is a revert). Branches
+removed before this version are not in the tree. The full design is
+`docs/superpowers/specs/2026-12-25-deploy-graph-design.md`.
+
+**A tub's sections.** Sixteen became twelve: Limits and Metrics are
+Resources, History is part of Deploys, the boot log is a switch in Logs, and
+what the danger zone held was already in the tub's menu. Addresses of the
+old sections go to the new ones (`MOVED_SECTIONS` in `web/app.js`).
+
 ### History, snapshots and GitHub (0.22.0)
 
 **History.** Each tub has a git repository in `.tubd/history/<tub>.git`
@@ -1476,8 +1503,7 @@ and keeps Off, until it can be tested. API `GET|PUT /v1/tubs/<name>/limits`,
 CLI `limits`, both open to agents with a receipt.
 
 **Console (0.26.0, build order 9.1).** Each service row has a terminal
-button, and the Console fold on a tub's page has Open terminal and the boot
-log. The terminal is xterm.js 6 (`web/vendor/xterm`, loaded only when one
+button, and Logs on a tub's page shows the boot log under Since start. The terminal is xterm.js 6 (`web/vendor/xterm`, loaded only when one
 opens) on a WebSocket to `GET /v1/tubs/<name>/terminal` (`src/terminal.ts`:
 the server half of RFC 6455 the console needs, no dependency). tubd runs the
 shell through the Docker Engine API on its socket, `POST
@@ -1678,13 +1704,13 @@ Phase D of the agent-companion direction (.plan/Plan.md): the dashboard is
 mostly opened to watch, so its menus keep to that by default. The sidebar
 lists Dashboard, Tubs and Alerts, then "Only you can do": Connect an agent,
 Web addresses and Sign-in for your apps, the steps an agent cannot take for
-the owner. A tub's menu lists At a glance, Logs, Deploys and any pages the
+the owner. A tub's menu lists At a glance, Services, Logs, Deploys and any pages the
 tub made; Settings' menu lists agents, web addresses, sign-in and alerts.
 An Advanced switch at the foot of each menu shows every screen again, as
 before; it is a view on that browser (`localStorage` `tubs.advanced`), not
 an instance setting, so it never takes anything away from an agent or
 another browser. Nothing is removed: search (Ctrl K) still reaches every
-screen, links into a hidden section (At a glance's Limits button, a search
+screen, links into a hidden section (At a glance's Resources, a search
 result) open it, and the section showing is always listed. Rejected: an
 instance-wide mode in Settings (one person's preference would hide screens
 from everyone), and a separate simple app (two dashboards to keep in step).
