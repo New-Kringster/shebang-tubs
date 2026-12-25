@@ -126,7 +126,7 @@ try {
     assert.equal(await page.locator('[data-section=mesh] .connect-card').count(),0);
     await page.waitForSelector('[data-kind=shebang] img');
     await page.click('.head-choice');
-    await page.getByRole('button',{name:'Connect',exact:true}).click();
+    await page.locator('dialog').getByRole('button',{name:'Connect',exact:true}).click();
     await page.waitForSelector('.relay-dialog',{state:'detached'});
     assert.deepEqual(writes.pop(),{kind:'pair',service:'broker',peer:'east',host:'relay.example.com'});
     await open('relay-host','mesh');
@@ -144,7 +144,7 @@ try {
     await page.locator('.share-row .account-photo').evaluate((img:HTMLImageElement)=>img.decode());
     await page.getByRole('button',{name:'New share'}).click();
     assert.equal(await page.getByRole('button',{name:'Create',exact:true}).isDisabled(),true);
-    for(const name of ['MQTT','TURN','Web address','Port relay']) await page.getByRole('switch',{name,exact:true}).click();
+    for(const name of ['MQTT','TURN','Web address','Port relay']) await page.locator('dialog').getByRole('switch',{name,exact:true}).click();
     await page.getByLabel('Subdomain limit',{exact:true}).fill('4');
     assert.equal(await page.getByLabel('Friends',{exact:true}).count(),0);
     const sent=page.waitForRequest(r=>r.url().endsWith('/v1/relay/sharing'));
@@ -153,7 +153,7 @@ try {
     assert.equal((await page.locator('.connect-secret').first().innerText()).replaceAll('-',''),'ABCDEFGHIJKLMNOPQRSTUVWXYZ');
     await page.getByRole('button',{name:'Done'}).click();
     await page.locator('.share-row').first().getByRole('button',{name:'Edit'}).click();
-    await page.getByRole('switch',{name:'MQTT',exact:true}).click();
+    await page.locator('dialog').getByRole('switch',{name:'MQTT',exact:true}).click();
     await page.getByRole('button',{name:'Save',exact:true}).click();
     await page.getByText('2 active sessions',{exact:true}).waitFor();
     await page.getByRole('button',{name:'Revoke'}).click();

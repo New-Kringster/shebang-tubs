@@ -80,7 +80,7 @@ try {
 
   for (const instance of [false, true]) {
     await p.goto(mock.url + (instance ? '/#/settings/snapshots' : '/#/tub/notes/snapshots'));
-    await p.locator(instance ? 'details[open] .btn' : '.snap-head .btn', { hasText: instance ? 'Change' : 'Retention' }).click();
+    await p.locator(instance ? '[data-section=snapshots] .btn' : '.snap-head .btn', { hasText: instance ? 'Change' : 'Retention' }).click();
     const dialog = p.locator('dialog[open]');
     const fields = dialog.locator('.slider-exact');
     const sliders = dialog.getByRole('slider');
