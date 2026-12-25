@@ -4659,7 +4659,7 @@ body .dg .source-card { gap: 6px 12px; padding: 0; border: 0; border-radius: 0; 
 .dg-rows, .dg-waiting ul { list-style: none; margin: 0; padding: 0; }
 .dg-row { position: relative; display: flex; align-items: center; height: 66px; border-radius: 15px; transition: opacity .18s; }
 .dg-rows .dg-row { padding-left: var(--dg-in); }
-.dg-row:is(:hover, :focus-within) { background: #ffffff0a; }
+.dg-row:is(:hover, :has(:focus-visible)) { background: #ffffff0a; }
 .dg-open { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; height: 100%; padding: 0 8px 0 0; border: 0; border-radius: 15px; background: none; color: inherit; font: inherit; text-align: left; opacity: calc(var(--fade) * var(--dim, 1)); transition: opacity .18s; }
 button.dg-open { cursor: pointer; }
 .dg-open:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
@@ -4673,18 +4673,18 @@ button.dg-open { cursor: pointer; }
 .dg-state .dg-branch { margin-right: 8px; }
 .dg-state:has(.dg-live-tag) { overflow: visible; }
 .is-live .dg-time { color: #fff; text-shadow: 0 0 10px #ffffff66, 0 0 30px var(--c); }
-.dg-row.is-ended:not(:hover, :focus-within) { --c: #a2a4a8; }
-.dg-row.is-ended:not(:hover, :focus-within) :is(.dg-time, .dg-title, .dg-state) { color: #a2a4a8; }
-.dg-row:is(:hover, :focus-within) > :is(.dg-open, .dg-acts) { opacity: 1; }
+.dg-row.is-ended:not(:hover, :has(:focus-visible)) { --c: #a2a4a8; }
+.dg-row.is-ended:not(:hover, :has(:focus-visible)) :is(.dg-time, .dg-title, .dg-state) { color: #a2a4a8; }
+.dg-row:is(:hover, :has(:focus-visible)) > :is(.dg-open, .dg-acts) { opacity: 1; }
 .dg-acts { display: flex; align-items: center; gap: 8px; padding-right: 8px; opacity: var(--fade); transition: opacity .18s; }
 .dg-acts:empty { display: none; }
 /* Revert and Publish come out over the end of the words, on hover or from the keyboard. */
 body .dg .dg-act.dg-act { position: absolute; right: 8px; opacity: 0; pointer-events: none; translate: 6px 0; border: 0; transition: opacity .15s, translate .15s; }
 .dg-acts:has(> :not(.dg-act)) .dg-act.dg-act { position: static; }
-.dg-row:is(:hover, :focus-within) .dg-act.dg-act { opacity: 1; pointer-events: auto; translate: 0 0; }
+.dg-row:is(:hover, :has(:focus-visible)) .dg-act.dg-act { opacity: 1; pointer-events: auto; translate: 0 0; }
 body .dg-act.dg-revert.dg-revert { --lit: #ff4a3f; background: #e23a30; color: #fff; box-shadow: var(--halo-wide); }
 body .dg-act.dg-publish.dg-publish { --lit: #dfeaff; background: #fff; color: #050505; box-shadow: var(--halo-wide); }
-.dg-row:is(:hover, :focus-within):not(:has(.dg-visit)):has(.dg-act) .dg-words { mask: linear-gradient(90deg, #000 calc(100% - 130px), #0000 calc(100% - 84px)); }
+.dg-row:is(:hover, :has(:focus-visible)):not(:has(.dg-visit)):has(.dg-act) .dg-words { mask: linear-gradient(90deg, #000 calc(100% - 130px), #0000 calc(100% - 84px)); }
 .dg-snap { height: 46px; }
 .dg-snap .dg-time { font-size: 15px; font-weight: 600; }
 .dg-snap .dg-state { margin: 0; }
@@ -4698,7 +4698,7 @@ body .dg-act.dg-publish.dg-publish { --lit: #dfeaff; background: #fff; color: #0
 .dg-waiting h3 { margin: 0 0 6px; color: #b5b7bb; font-size: 13px; font-weight: 600; }
 .dg-wait { height: 56px; gap: 12px; }
 .dg-wait > i { flex: none; width: 14px; height: 14px; margin-left: 4px; border: 2px solid var(--c); border-radius: 50%; opacity: .65; transition: opacity .18s; }
-.dg-wait:is(:hover, :focus-within) > i { opacity: 1; }
+.dg-wait:is(:hover, :has(:focus-visible)) > i { opacity: 1; }
 .dg-wait .dg-branch::before { display: none; }
 
 /* The drawing. */
