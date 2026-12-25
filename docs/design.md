@@ -1098,6 +1098,17 @@ commit tubd last saw, so nobody's push is overwritten. Following an empty
 branch (a new repository) publishes the tub's current version to it first;
 agents can create private repositories through the API.
 
+Connect GitHub opens one popup: the code, copied, for three seconds, then
+GitHub's page in a window of its own, then it closes once tubd hears the
+approval. Browsers only open a window soon after a press, so when one refuses,
+an Open GitHub button takes over. Closing the popup keeps the code on the page
+behind it, with Cancel. A login still waiting is kept in
+`.tubd/github-login.json` (0600), so an update or restart does not lose it. `GET /v1/github` asks GitHub at most every five minutes
+whether it still takes the account; a 401 there or in any other call sets
+`refused`, and Settings offers Connect again. The old account stays until the
+new sign-in lands, so webhooks keep their secret. Run
+`node test/ui/github-login.ts` from `tubd/` to exercise it.
+
 ### The Shebang services agreement (0.21.0)
 
 Shebang services (Sherlock sign-in for tubs, MQTT, TURN) are offered only

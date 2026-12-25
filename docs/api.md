@@ -105,7 +105,7 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 ### `GET /v1/github`
 
-`github.get`: The GitHub connection: {connected, login?, device, pending?}.
+`github.get`: The GitHub connection: {connected, login?, refused?, device, pending?, error?}. `refused` means GitHub no longer accepts the account: the owner connects it again.
 
 ### `GET /v1/snapshots/defaults`
 

@@ -1790,6 +1790,22 @@ export const SCREENS: Screen[] = [
   } },
   { name: 'settings-github', hash: '#/settings/github', ready: 'details[open] .linked' },
   { name: 'settings-github-off', mode: 'no-github', hash: '#/settings/github', ready: '.btn-github' },
+  // Pressing Connect: the code first, then GitHub opens and it waits, or a button when the browser blocks the window.
+  { name: 'settings-github-code', mode: 'no-github', hash: '#/settings/github', ready: '.btn-github', screenOnly: true, then: async (p) => {
+    await p.locator('.btn-github').click();
+    await p.locator('.github-dialog .gh-count').waitFor();
+  } },
+  { name: 'settings-github-approve', mode: 'no-github', hash: '#/settings/github', ready: '.btn-github', screenOnly: true, then: async (p) => {
+    await p.evaluate(() => { window.open = () => ({}) as Window; });
+    await p.locator('.btn-github').click();
+    await p.locator('.github-dialog .waiting').waitFor();
+  } },
+  { name: 'settings-github-blocked', mode: 'no-github', hash: '#/settings/github', ready: '.btn-github', screenOnly: true, then: async (p) => {
+    await p.evaluate(() => { window.open = () => null; });
+    await p.locator('.btn-github').click();
+    await p.locator('.github-dialog .gh-blocked').waitFor();
+  } },
+  { name: 'settings-github-refused', mode: 'github-rejected', hash: '#/settings/github', ready: '.github-refused' },
   { name: 'settings-github-wait', mode: 'github-wait', hash: '#/settings/github', ready: '.device-code' },
   { name: 'settings-snapshot-limits', hash: '#/settings/snapshots', ready: 'details[open] .snapshot-facts', then: async (p) => {
     await p.locator('details[open] .btn', { hasText: 'Change' }).click();

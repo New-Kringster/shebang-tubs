@@ -1033,10 +1033,16 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       }
       if (p === '/v1/api-key') return json(200, { key: 'tubd_mock_key' });
       if (p === '/v1/github' || p.startsWith('/v1/github/connect')) {
-        if (mode === 'github-wait' || (p === '/v1/github/connect' && req.method === 'POST')) {
-          return json(200, { connected: false, device: true, pending: { userCode: 'WDJB-MJHT', verificationUri: 'https://github.com/login/device', expiresAt: new Date(Date.now() + 900_000).toISOString() } });
+        // Starting it leaves a code waiting for this browser, until Cancel.
+        const started = /(?:^|;\s*)githubCode=1/.test(req.headers.cookie ?? '');
+        const connect = p === '/v1/github/connect';
+        const refused = mode === 'github-rejected' ? { connected: true, login: 'braven', via: 'device', refused: true } : { connected: false };
+        if (connect) res.setHeader('set-cookie', `githubCode=${req.method === 'POST' ? '1; Path=/' : '; Path=/; Max-Age=0'}`);
+        if (connect ? req.method === 'POST' : started || mode === 'github-wait') {
+          return json(200, { ...refused, device: true, pending: { userCode: 'WDJB-MJHT', verificationUri: 'https://github.com/login/device', expiresAt: new Date(Date.now() + 900_000).toISOString() } });
         }
         const off = ['fresh', 'empty', 'no-github'].includes(mode);
+        if (mode === 'github-rejected') return json(200, { ...refused, device: true });
         return json(200, off ? { connected: false, device: true } : { connected: true, login: 'braven', via: 'device', device: true });
       }
       if (p === '/v1/github/repos' && req.method === 'GET') {

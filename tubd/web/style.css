@@ -825,6 +825,20 @@ input.switch:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px;
 .device { display: grid; gap: 12px; margin-top: 4px; }
 .device-code { justify-self: start; font-size: 26px; font-weight: 700; letter-spacing: 0.12em; padding: 10px 18px; border-radius: var(--r-md); background: var(--well); border: 1px solid var(--glass-edge, var(--edge)); user-select: all; }
 .waiting { display: inline-flex; align-items: center; gap: 7px; }
+/* Connecting GitHub: the code first, then GitHub opens by itself. */
+.gh-connect, .gh-connect-foot { display: grid; justify-items: center; gap: 22px; text-align: center; }
+.gh-connect .device { justify-items: center; gap: 10px; margin: 0; }
+.gh-connect .device-code { justify-self: center; padding: 16px 26px; font-family: var(--font-mono); font-size: clamp(28px, 9vw, 38px); color: #fff; white-space: nowrap; cursor: copy; }
+.gh-connect .device-code:hover { border-color: #ffffff4d; }
+.device-copied { display: inline-flex; align-items: center; gap: 6px; min-height: 20px; color: #9b9b9b; font-size: 14px; }
+.popup .lead.github-rejected { margin-bottom: 18px; }
+.gh-connect-foot { gap: 14px; min-height: 104px; align-content: start; }
+.gh-connect-foot p { margin: 0; color: #9b9b9b; font-size: 15px; }
+.gh-count b { display: inline-block; min-width: 1ch; color: #fff; font-variant-numeric: tabular-nums; }
+.gh-count-bar { width: 180px; height: 3px; overflow: hidden; border-radius: 3px; background: #ffffff1f; }
+.gh-count-bar i { display: block; height: 100%; border-radius: inherit; background: #fff; transform-origin: left; animation: gh-count 3s linear both; }
+@keyframes gh-count { from { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) { .gh-count-bar { display: none; } }
 .avatar { border-radius: 50%; flex: none; }
 .dash-addr { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin: 0; color: var(--ink-2); font-size: 13.5px; }
 .dash-addr a { font-weight: 600; }

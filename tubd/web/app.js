@@ -50,7 +50,7 @@ import { drawGraph, longAgo, placeRows } from './deploy-graph.js';
  * @typedef {{ maxCount: number, maxBytes: number, everyHours: number }} Limits
  * @typedef {{ snapshots: Snapshot[], limits: Limits & { own: string[] }, bytes: number, hasData: boolean }} SnapshotList
  * @typedef {{ repo: string, url: string, branch: string, dir: string, sha?: string, checkedAt?: string, error?: string, failed?: { sha: string, error: string, at: string }, htmlUrl: string, webhook: boolean, build?: { pack?: string, port?: number, root?: string, buildCmd?: string, startCmd?: string, dockerfile?: string }, onFailure?: 'keep' | 'revert', autoDeploy?: boolean, pending?: { sha: string, at: string }, skipped?: { sha: string, why: string, at: string } }} TubSource
- * @typedef {{ connected: boolean, login?: string, avatar?: string, via?: 'device' | 'token', device: boolean, pending?: { userCode: string, verificationUri: string, expiresAt: string }, error?: string }} GitHubStatus
+ * @typedef {{ connected: boolean, login?: string, avatar?: string, via?: 'device' | 'token', at?: string, refused?: boolean, device: boolean, pending?: { userCode: string, verificationUri: string, expiresAt: string }, error?: string }} GitHubStatus
  * @typedef {{ fullName: string, private: boolean, defaultBranch: string, htmlUrl: string, pushedAt?: string, empty?: boolean }} Repo
  */
 
@@ -10436,20 +10436,9 @@ function sourceDialog(name, src, after) {
         if (!(err instanceof ApiError) || err.status !== 424) throw err;
         const error = h('div');
         const retry = async () => { if (body.closest('dialog[open]')) { close(); sourceDialog(name, src, after); } };
-        const device = h('div');
-        const reconnect = async () => {
-          if (!body.closest('dialog[open]')) return;
-          try {
-            const status = await api('GET','/v1/github');
-            if (!status?.pending) return retry();
-            device.replaceChildren(githubCode(status.pending,retry));
-            window.setTimeout(reconnect,3000);
-          } catch (e) { error.replaceChildren(errorBox(e)); }
-        };
-        if (gh.device) device.append(githubStart(error,reconnect));
         body.replaceChildren(
           h('p', { class: 'lead github-rejected' }, 'GitHub rejected the token for ' + gh.login + '. Reconnect to see repositories.'),
-          error, device, gh.device
+          error, gh.device ? githubStart(retry, 'Connect again') : '', gh.device
             ? h('details',{class:'alt section'},h('summary',{},'Use token'),githubTokenForm(error,retry))
             : githubTokenForm(error, retry),
           h('div', { class: 'actions' }, 
@@ -10560,29 +10549,155 @@ function githubTokenForm(error, after) {
   );
 }
 
-/** The device code to type on GitHub, while tubd waits for the approval. @param {NonNullable<GitHubStatus['pending']>} pending @param {() => Promise<void>} after */
+/** How long the code shows before GitHub opens by itself: `.gh-count-bar` in style.css runs as long. */
+const GITHUB_CODE_MS = 3000;
+
+/** GitHub's logo and a label, for the buttons that go there. @param {string} label @param {() => unknown} onclick @param {string} [cls] */
+function githubBtn(label, onclick, cls = 'btn btn-primary btn-github') {
+  return h('button', { class: cls, type: 'button', onclick }, h('img', { src: '/brands/github.svg', alt: '', width: 18, height: 18 }), h('span', {}, label));
+}
+
+/** Copies the code to type on GitHub, and says whether the browser let it. @param {string} code */
+async function copyGithubCode(code) {
+  try {
+    await navigator.clipboard.writeText(code);
+    return true;
+  } catch {
+    return false; // no clipboard on plain http, or no permission
+  }
+}
+
+/**
+ * Opens GitHub's code page in a small window of its own (a tab on a phone).
+ * Null when the browser blocked it. `noopener` would answer null either way,
+ * so the link back to this page is cut by hand instead.
+ * @param {string} url
+ */
+function openGithubWindow(url) {
+  const w = Math.min(560, screen.availWidth);
+  const tall = Math.min(740, screen.availHeight);
+  const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - w) / 2));
+  const top = Math.max(0, Math.round(window.screenY + (window.outerHeight - tall) / 2));
+  const win = window.open(url, '_blank', `popup,width=${w},height=${tall},left=${left},top=${top}`);
+  if (win) try { win.opener = null; } catch { /* already on github.com */ }
+  return win;
+}
+
+/**
+ * Connects the owner's GitHub account: shows the code (copied) for three
+ * seconds, opens GitHub by itself, and closes once GitHub says yes. A browser
+ * that blocks the window gets a button instead. Closing the popup early keeps
+ * the code: the page behind shows it, with Cancel. `after` runs once it closes.
+ * @param {() => Promise<void>} after
+ */
+function githubConnect(after) {
+  /** @type {number | undefined} */
+  let timer;
+  let run = 0;
+  /** @type {Window | null} */
+  let win = null;
+  const stage = h('div', { class: 'gh-connect' });
+  const d = dialog(() => [h('h2', { tabindex: -1 }, 'Connect GitHub'), stage]);
+  d.classList.add('github-dialog');
+  d.addEventListener('close', () => {
+    clearTimeout(timer);
+    run++;
+    after().catch(() => undefined);
+  });
+
+  /** @param {unknown} err */
+  const failed = (err) => stage.replaceChildren(errorBox(err), githubBtn('Try again', start));
+
+  const start = async () => {
+    const mine = ++run;
+    const current = () => mine === run && d.open;
+    clearTimeout(timer);
+    stage.replaceChildren(h('p', { class: 'loading' }, 'Getting a code'));
+    /** @type {GitHubStatus} */
+    let st;
+    try {
+      st = await api('POST', '/v1/github/connect');
+    } catch (err) {
+      if (current()) failed(err);
+      return;
+    }
+    if (!current()) return;
+    if (!st?.pending) return failed(new ApiError(502, 'GitHub gave no code'));
+    const { userCode, verificationUri } = st.pending;
+    const was = st.at;
+
+    const lead = h('p', { class: 'lead' }, 'Enter this code on GitHub');
+    const copied = h('span', { class: 'device-copied', role: 'status' });
+    const copy = async () => {
+      const ok = await copyGithubCode(userCode);
+      copied.replaceChildren(...(ok ? [icon('check', 15), 'Copied'] : ['Press the code to copy it']));
+      return ok;
+    };
+    const code = h('button', { class: 'device-code', type: 'button', 'aria-label': `Copy ${userCode}`, onclick: copy }, userCode);
+    const foot = h('div', { class: 'gh-connect-foot' });
+
+    const open = () => {
+      clearTimeout(timer);
+      win = openGithubWindow(verificationUri);
+      if (win) foot.replaceChildren(
+        h('p', { class: 'waiting' }, icon('loader', 15), 'Waiting for your approval'),
+        githubBtn('Open GitHub again', open, 'btn btn-quiet'));
+      else foot.replaceChildren(
+        h('p', { class: 'gh-blocked', role: 'status' }, 'Your browser blocked the GitHub window.'),
+        githubBtn('Open GitHub', open));
+    };
+
+    const left = h('b', {}, String(GITHUB_CODE_MS / 1000));
+    foot.replaceChildren(
+      h('p', { class: 'gh-count' }, 'Opening GitHub in ', left),
+      h('div', { class: 'gh-count-bar', 'aria-hidden': 'true' }, h('i')));
+    stage.replaceChildren(lead, h('div', { class: 'device' }, code, copied), foot);
+    copy();
+
+    const opensAt = performance.now() + GITHUB_CODE_MS;
+    const tick = () => {
+      if (!current()) return;
+      const ms = opensAt - performance.now();
+      if (ms <= 0) return open();
+      left.textContent = String(Math.ceil(ms / 1000));
+      timer = window.setTimeout(tick, ms % 1000 || 1000);
+    };
+    tick();
+
+    // The approval happens on GitHub, and tubd hears of it: keep asking tubd.
+    while (current()) {
+      await new Promise((r) => { setTimeout(r, 2000); });
+      if (!current()) return;
+      /** @type {GitHubStatus | undefined} */
+      const now = await api('GET', '/v1/github').catch(() => undefined); // offline for a moment
+      if (!current()) return;
+      if (!now || now.pending?.userCode === userCode) continue;
+      clearTimeout(timer);
+      if (now.connected && now.at !== was) {
+        try { win?.close(); } catch { /* GitHub cut the link */ }
+        toast(`GitHub is connected${now.login ? ' as ' + now.login : ''}`);
+        return d.close();
+      }
+      return failed(new ApiError(400, now.pending ? 'A newer code was started somewhere else' : now.error ?? 'Connecting was cancelled'));
+    }
+  };
+  start();
+}
+
+/** A code still waiting for approval, on the page itself: after a reload, or once the popup is closed. @param {NonNullable<GitHubStatus['pending']>} pending @param {() => Promise<void>} after */
 function githubCode(pending, after) {
   return h(
     'div',
     { class: 'device' },
-    h('p', { class: 'muted small' }, 'On GitHub, enter this code and approve shebang tubs:'),
+    h('p', { class: 'muted small' }, 'Enter this code on GitHub:'),
     h('code', { class: 'device-code' }, pending.userCode),
     h(
       'div',
       { class: 'row' },
-      h(
-        'button',
-        {
-          class: 'btn btn-primary btn-github',
-          type: 'button',
-          onclick: async () => {
-            await navigator.clipboard.writeText(pending.userCode).catch(() => undefined);
-            window.open(pending.verificationUri, '_blank', 'noopener');
-          },
-        },
-        h('img', { src: '/brands/github.svg', alt: '', width: 18, height: 18 }),
-        h('span', {}, 'Copy code and open GitHub'),
-      ),
+      githubBtn('Copy and open GitHub', () => {
+        copyGithubCode(pending.userCode);
+        openGithubWindow(pending.verificationUri);
+      }),
       h('span', { class: 'waiting muted small' }, icon('loader', 14), 'Waiting for your approval'),
       h(
         'button',
@@ -10600,32 +10715,9 @@ function githubCode(pending, after) {
   );
 }
 
-/** Starts GitHub's device flow and opens github.com with the code copied. @param {HTMLElement} error @param {() => Promise<void>} after */
-function githubStart(error, after) {
-  const start = h(
-    'button',
-    {
-      class: 'btn btn-primary btn-github',
-      type: 'button',
-      onclick: async () => {
-        start.disabled = true;
-        try {
-          /** @type {GitHubStatus} */
-          const st = await api('POST', '/v1/github/connect');
-          if (st.pending) {
-            await navigator.clipboard.writeText(st.pending.userCode).catch(() => undefined);
-            window.open(st.pending.verificationUri, '_blank', 'noopener');
-          }
-        } catch (err) {
-          error.replaceChildren(errorBox(err));
-        }
-        await after();
-      },
-    },
-    h('img', { src: '/brands/github.svg', alt: '', width: 18, height: 18 }),
-    h('span', {}, 'Connect GitHub'),
-  );
-  return start;
+/** The button that starts it. `after` runs when the popup closes, connected or not. @param {() => Promise<void>} after @param {string} [label] */
+function githubStart(after, label = 'Connect GitHub') {
+  return githubBtn(label, () => githubConnect(after));
 }
 
 /** Onboarding: connect GitHub, said in one line with a picture of a push going live. */
@@ -10672,7 +10764,7 @@ function githubStep() {
       return;
     }
     const alt = h('details', { class: 'gh-alt' }, h('summary', {}, 'Use a token instead'), tokenForm);
-    action.replaceChildren(error, h('div', { class: 'gh-start' }, githubStart(error, draw), alt));
+    action.replaceChildren(error, h('div', { class: 'gh-start' }, githubStart(draw), alt));
   };
   draw().catch((err) => action.replaceChildren(errorBox(err)));
   return h('div', { class: 'gh-step' }, flow, action);
@@ -10703,46 +10795,45 @@ function githubCard(open) {
     const reach = t?.dashboard
       ? h('p', { class: 'hint' }, icon('info', 14), 'Creates a new build every time you push to your repo, consult your agent to have it setup for your tubs.')
       : hint(h('p', { class: 'muted small' }, icon('clock', 13), ' tubd asks GitHub for new commits every minute.'), noteBody('Polling', 'The dashboard has no public address for GitHub to reach. Connect a domain under Web addresses and tubd publishes the dashboard at tub.<your domain>, so pushes arrive at once.'));
-    if (gh.connected) {
+    const disconnect = h('button', {
+      class: 'btn btn-small btn-danger',
+      type: 'button',
+      onclick: async () => {
+        try {
+          await api('DELETE', '/v1/github');
+          toast('GitHub is disconnected. Revoke tubd on GitHub too if you are done with it.');
+        } catch {
+          // the toast says why
+        }
+        await draw();
+      },
+    }, 'Disconnect');
+    if (gh.connected && !gh.refused && !gh.pending) {
       s.status(gh.login ?? 'Connected', 'ok');
       s.body.replaceChildren(
         identityCard(ghAvatar(gh.avatar, 38),
           gh.login ? out('https://github.com/' + encodeURIComponent(gh.login), { class: 'github-profile' }, gh.login, icon('external', 14)) : 'GitHub',
           gh.via === 'token' ? 'GitHub · Personal token' : 'GitHub connected',
-          h(
-            'button',
-            {
-              class: 'btn btn-small btn-danger',
-              type: 'button',
-              onclick: async () => {
-                try {
-                  await api('DELETE', '/v1/github');
-                  toast('GitHub is disconnected. Revoke tubd on GitHub too if you are done with it.');
-                } catch {
-                  // the toast says why
-                }
-                await draw();
-              },
-            },
-            'Disconnect',
-          ),
+          disconnect,
         ),
         reach,
 
       );
       return;
     }
-    s.status(gh.pending ? 'Waiting for you on GitHub' : 'Not connected', gh.pending ? 'warn' : 'off');
+    s.status(gh.pending ? 'Waiting for you on GitHub' : gh.refused ? 'Connect again' : 'Not connected', gh.pending || gh.refused ? 'warn' : 'off');
     const error = h('div');
     if (gh.error) error.append(errorBox(new ApiError(400, gh.error)));
     const tokenForm = githubTokenForm(error, draw);
     const pending = gh.pending;
     const code = pending ? githubCode(pending, draw) : null;
-    const start = githubStart(error, draw);
+    const start = githubStart(draw, gh.refused ? 'Connect again' : undefined);
     s.body.replaceChildren(
-      h('p', { class: 'muted' }, 'Connect GitHub so a tub can follow a repository, and agents can keep each tub in a private one.'),
+      gh.refused
+        ? h('p', { class: 'github-refused' }, `GitHub no longer accepts the sign-in for ${gh.login ?? 'this account'}. Pushes don’t deploy until you connect again.`)
+        : h('p', { class: 'muted' }, 'Connect GitHub so a tub can follow a repository, and agents can keep each tub in a private one.'),
       error,
-      gh.device ? (code ?? h('div', { class: 'row' }, start, h('span', { class: 'muted small' }, 'You approve it on github.com; no password here.'))) : '',
+      gh.device ? (code ?? h('div', { class: 'row' }, start, gh.refused ? disconnect : h('span', { class: 'muted small' }, 'You approve it on github.com; no password here.'))) : gh.refused ? disconnect : '',
       gh.device ? h('details', { class: 'alt section' }, h('summary', {}, 'Use a token instead'), tokenForm) : tokenForm,
       reach,
     );

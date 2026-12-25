@@ -244,6 +244,7 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     projectStar: async () => ({ connected: false }),
     connected: false,
     status: () => ({ connected: gh.connected, device: true, ...(gh.connected ? { login: 'braven' } : {}) }),
+    check: async () => undefined,
     startDevice: async () => (calls.push('gh connect'), { connected: false, device: true, pending: { userCode: 'ABCD-1234', verificationUri: 'https://github.com/login/device', expiresAt: '' } }),
     cancel: () => void calls.push('gh cancel'),
     useToken: async (t: string) => (calls.push(`gh token ${t}`), (gh.connected = true), gh.status()),

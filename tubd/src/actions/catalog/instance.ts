@@ -775,9 +775,13 @@ export const instanceActions: Action[] = [
   }),
   action({
     id: 'github.get', method: 'GET', path: '/v1/github', group: 'read',
-    title: 'Show GitHub', doc: 'The GitHub connection: {connected, login?, device, pending?}.',
+    title: 'Show GitHub', doc: 'The GitHub connection: {connected, login?, refused?, device, pending?, error?}. `refused` means GitHub no longer accepts the account: the owner connects it again.',
     input: {},
-    run: (_i, _c, d) => need(d.github, NO_GITHUB).status(),
+    run: async (_i, _c, d) => {
+      const gh = need(d.github, NO_GITHUB);
+      await gh.check();
+      return gh.status();
+    },
   }),
   action({
     id: 'github.connect', method: 'POST', path: '/v1/github/connect', group: 'settings',
