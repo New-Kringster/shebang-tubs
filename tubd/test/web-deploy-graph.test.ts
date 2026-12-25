@@ -37,6 +37,14 @@ describe('graph rows', () => {
     assert.deepEqual(names(placeRows([], [])), []);
   });
 
+  it('put the snapshot a deploy took below that deploy', () => {
+    const b = { ...deploy('b', 10), ms: 120_000 };
+    const taken = [snap('before-b', 9), snap('later', 5)];
+    assert.deepEqual(names(placeRows([b, deploy('a', 30)], taken, { main: 'notes' })), ['later', 'b', 'before-b', 'a']);
+    const preview = { ...deploy('p', 9.5, 'dark'), ms: 120_000 };
+    assert.deepEqual(names(placeRows([preview, b, deploy('a', 30)], taken, { main: 'notes' })), ['later', 'p', 'b', 'before-b', 'a']);
+  });
+
   it('fade a snapshot with the build above it, and hide it with it', () => {
     const p = placeRows(six, [snap('s3', 35), snap('gone', 70), snap('s0', 5)]);
     assert.equal(p.shown.find((r) => r.snap?.id === 's3')!.fade, 0.5);

@@ -27,15 +27,22 @@ export function longAgo(iso, now = Date.now()) {
 
 /**
  * Where each row goes, newest first. A snapshot sits between the builds
- * around it and fades with the one above.
- * @param {GraphDeploy[]} deploys @param {GraphSnapshot[]} snaps @param {{ open?: boolean, phone?: boolean }} [opts]
+ * around it and fades with the one above. One taken by a deploy of the tub
+ * itself (`main`) holds what was there before it, so it goes below that deploy.
+ * @param {GraphDeploy[]} deploys @param {GraphSnapshot[]} snaps @param {{ open?: boolean, phone?: boolean, main?: string }} [opts]
  * @returns {Placed}
  */
-export function placeRows(deploys, snaps, { open = false, phone = false } = {}) {
+export function placeRows(deploys, snaps, { open = false, phone = false, main } = {}) {
   const folded = !open && deploys.length > 3;
   const build = phone ? 78 : 66;
   const camera = phone ? 56 : 46;
-  const left = [...snaps].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  /** @param {GraphSnapshot} s */
+  const when = (s) => {
+    const t = Date.parse(s.at);
+    const by = deploys.find((d) => d.branch === main && Date.parse(d.at) <= t && (d.state === 'running' || t <= Date.parse(d.at) + (d.ms ?? 0)));
+    return by ? Date.parse(by.at) - 1 : t;
+  };
+  const left = snaps.map((s) => ({ s, t: when(s) })).sort((a, b) => b.t - a.t);
   /** @type {GraphRow[]} */
   const rows = [];
   let y = 0;
@@ -45,10 +52,10 @@ export function placeRows(deploys, snaps, { open = false, phone = false } = {}) 
     y += h;
   };
   deploys.forEach((d, i) => {
-    while (left[0] && Date.parse(left[0].at) > Date.parse(d.at)) add({ snap: left.shift() }, camera, Math.max(0, i - 1));
+    while (left[0] && left[0].t > Date.parse(d.at)) add({ snap: left.shift()?.s }, camera, Math.max(0, i - 1));
     add({ deploy: d }, build, i);
   });
-  for (const snap of left) add({ snap }, camera, deploys.length - 1);
+  for (const { s } of left) add({ snap: s }, camera, deploys.length - 1);
   const shown = rows.filter((r) => r.fade > 0);
   return { rows, shown, height: shown.reduce((n, r) => n + r.h, 0), folded };
 }

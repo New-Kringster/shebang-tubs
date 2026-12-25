@@ -6,7 +6,7 @@
 // how it ended. A deploy still running has no `finishedAt`. A preview that is
 // gone keeps its deploys under the tub it previewed, in <tub>/ended/.
 import { randomBytes } from 'node:crypto';
-import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { TubError } from './errors.ts';
 
@@ -86,6 +86,20 @@ export class DeployLogs {
     return path.join(this.dir, tub);
   }
 
+  /** Closes what was running when tubd stopped: nothing is deploying as it starts. */
+  async init(): Promise<void> {
+    for (const tub of await readdir(this.dir).catch(() => [] as string[])) {
+      for (const r of await this.list(tub)) {
+        if (r.finishedAt) continue;
+        const file = path.join(this.tubDir(tub), r.id);
+        const last = await stat(`${file}.log`).then((s) => s.mtime.toISOString(), () => r.startedAt);
+        const error = 'The Tubs server restarted during this deploy';
+        await appendFile(`${file}.log`, `\nFailed: ${error}\n`).catch(() => undefined);
+        await writeFile(`${file}.json`, JSON.stringify({ ...r, finishedAt: last, ok: false, error }) + '\n').catch(() => undefined);
+      }
+    }
+  }
+
   /** Starts a deploy's log. Writing never fails the deploy: a log that can't be written is lost, nothing else. */
   async start(tub: string, message: string, by?: string, facts: DeployFacts = {}): Promise<DeployWriter> {
     // Milliseconds, never repeated: ids sort in the order deploys started, even two in one second.
@@ -133,11 +147,11 @@ export class DeployLogs {
   }
 
   /** A tub's deploys, newest first. */
-  async list(tub: string, limit = KEEP_DEPLOYS): Promise<DeployRecord[]> {
+  async list(tub: string, limit = KEEP_DEPLOYS + 1): Promise<DeployRecord[]> {
     return this.read(this.tubDir(tub), limit);
   }
 
-  private async read(dir: string, limit = KEEP_DEPLOYS): Promise<DeployRecord[]> {
+  private async read(dir: string, limit = KEEP_DEPLOYS + 1): Promise<DeployRecord[]> {
     const files = (await readdir(dir).catch(() => [] as string[])).filter((f) => DEPLOY_FILE.test(f)).sort().reverse().slice(0, limit);
     const out: DeployRecord[] = [];
     for (const f of files) {
@@ -200,7 +214,12 @@ export class DeployLogs {
 
   private async prune(tub: string): Promise<void> {
     const ids = (await readdir(this.tubDir(tub))).filter((f) => DEPLOY_FILE.test(f)).map((f) => f.slice(0, -5)).sort().reverse();
-    for (const id of ids.slice(KEEP_DEPLOYS)) {
+    const old = ids.slice(KEEP_DEPLOYS);
+    if (!old.length) return;
+    // What runs now stays, however many have failed since.
+    const good = (await this.read(this.tubDir(tub), ids.length)).find((r) => r.ok)?.id;
+    for (const id of old) {
+      if (id === good) continue;
       await rm(path.join(this.tubDir(tub), `${id}.json`), { force: true });
       await rm(path.join(this.tubDir(tub), `${id}.log`), { force: true });
     }

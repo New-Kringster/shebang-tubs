@@ -142,7 +142,9 @@ export function buildGraph(input: {
     // Before that was kept, only the message says so.
     const short = /^(?:Reverted to|Redeployed) ([0-9a-f]{7,40}) /.exec(r.message)?.[1];
     const first = short ? main.find((m) => m.id !== r.id && m.version?.startsWith(short)) : undefined;
-    return first ? codeOf(first) : { version: r.version, at: at(r.startedAt) };
+    if (first) return codeOf(first);
+    // The same version deployed again is the same code, first run then.
+    return { version: r.version, at: Math.min(...main.filter((m) => m.ok && r.version && m.version === r.version).map((m) => at(m.startedAt)), at(r.startedAt)) };
   };
   const liveRec = main.find((r) => r.ok);
   const live = liveRec && codeOf(liveRec);
@@ -223,10 +225,16 @@ export function buildGraph(input: {
   /** The newest successful build of each branch that could still be published. */
   const publishable = new Set(lines.filter((l) => !l.end && !l.fork).map((l) => newest(l.records).find((r) => r.ok)?.id));
   const canOf = (r: DeployRecord, key: string): GraphDeploy['can'] => {
-    if (!r.ok || !live || r.id === liveRec!.id) return undefined;
+    if (!r.ok) return undefined;
     if (key !== mainKey) {
-      return publishable.has(r.id) && at(r.startedAt) > live.at && !sameCommit(r.git?.sha, liveRec!.from?.sha) ? 'publish' : undefined;
+      if (!input.followed || !publishable.has(r.id)) return undefined;
+      // Something runs that no deploy here put there: any branch's build may take its place.
+      if (!live) return input.version ? 'publish' : undefined;
+      return at(r.startedAt) > live.at && !sameCommit(r.git?.sha, liveRec!.from?.sha) ? 'publish' : undefined;
     }
+    if (!live) return undefined;
+    // Since it was deployed a file was saved, or a deploy failed as it started: this puts it back.
+    if (r.id === liveRec!.id) return r.version && input.version && r.version !== input.version ? 'revert' : undefined;
     const code = codeOf(r);
     if (!r.version || (code.version && code.version === live.version)) return undefined;
     return code.at > live.at ? 'publish' : 'revert';

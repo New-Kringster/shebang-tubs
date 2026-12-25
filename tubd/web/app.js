@@ -8565,7 +8565,9 @@ function deploysPanel(name) {
     const slip = printSlip(what);
     try {
       const r = await api('POST', path, body);
-      slip.done(true);
+      const failed = Object.entries(r?.failed ?? {});
+      slip.done(!failed.length, failed.map(([n, why]) => `${n}: ${why}`).join('\n') || undefined);
+      if (failed.length) return;
       for (const w of r?.warnings ?? []) slip.note(`Warning: ${typeof w === 'string' ? w : w.message}`);
       if (r?.reverted) slip.note('The new version failed after startup. The previous version is live again.');
       else toast(done);
@@ -8595,7 +8597,7 @@ function deploysPanel(name) {
   };
   /** @param {GraphDeploy} d @param {(() => void)} [before] */
   const actButton = (d, before) =>
-    d.can ? h('button', { type: 'button', class: `btn btn-small dg-act ${d.can === 'revert' ? 'dg-revert' : 'dg-publish'}`, disabled: !!tub?.activity, 'data-k': `act ${d.id}`, onclick: () => (before?.(), void act(d)) }, d.can === 'revert' ? 'Revert' : 'Publish') : null;
+    d.can ? h('button', { type: 'button', class: `btn btn-small dg-act ${d.can === 'revert' ? 'dg-revert' : 'dg-publish'}`, disabled: !!tub?.activity, 'data-k': `act ${d.id}`, 'aria-label': `${d.can === 'revert' ? 'Revert to' : 'Publish'} ${d.title}`, onclick: () => (before?.(), void act(d)) }, d.can === 'revert' ? 'Revert' : 'Publish') : null;
 
   /** The state of a deploy, under its message. @param {GraphDeploy} d @param {GraphBranch} b @param {boolean} newest */
   const state = (d, b, newest) => {
@@ -8612,21 +8614,23 @@ function deploysPanel(name) {
     const t = time(d.at, 'dg-time');
     const says = state(d, b, newest);
     const openLog = () => deployLogDialog(d.tub, d.id, (close) => actButton(d, close));
-    const face = h('button', { type: 'button', class: 'dg-open', 'data-k': `row ${d.id}`, onclick: openLog, onfocus: () => face.matches(':focus-visible') && showTip(t), 'aria-label': [`${t.textContent}: ${d.title}`, b.name, typeof says === 'string' ? says : says.textContent, new Date(d.at).toLocaleString(), 'Show log'].filter(Boolean).join(', ') },
+    const face = h('button', { type: 'button', class: 'dg-open', 'data-k': `row ${d.id}`, onclick: openLog, onfocus: () => face.matches(':focus-visible') && showTip(t), 'aria-description': `${new Date(d.at).toLocaleString()}, show log` },
       t,
       h('span', { class: 'dg-words' }, h('span', { class: 'dg-title' }, d.title), h('span', { class: 'dg-state' }, branchName(b), says)));
     const open = newest && b.state === 'open';
+    const items = open ? menu(`${b.name}'s menu`, [
+      { icon: 'file', label: 'Show log', onclick: openLog },
+      b.tub && b.openUrl ? { icon: 'box', label: b.tub, href: `#/tub/${encodeURIComponent(b.tub)}` } : null,
+      b.url ? { icon: 'github', label: b.pr ? `#${b.pr}` : 'GitHub', href: b.url } : null,
+      b.byHand ? { icon: 'x', label: 'Stop preview', danger: true, onclick: () => void confirmDialog({ title: `Stop the ${b.name} preview and delete its test data?`, act: 'Stop preview', danger: true, cancel: true, run: () => send(`Stop ${b.name}'s preview`, `${base}/branches/preview/stop`, { branch: b.name }, 'Preview stopped') }) } : null,
+    ]) : null;
+    items?.querySelector('button')?.setAttribute('data-k', `menu ${b.key}`);
     return h('li', { class: `dg-row${d.live ? ' is-live' : ''}${b.main ? '' : b.state === 'open' ? ' is-side' : ' is-ended'}`, dataset: { b: b.key, c: String(b.color), row: d.id }, style: `--fade:${fade}` },
       face,
       h('span', { class: 'dg-acts' },
         actButton(d),
         open && b.openUrl ? out(b.openUrl, { class: 'btn btn-small dg-visit' }, 'Open') : null,
-        open ? menu(`${b.name}'s menu`, [
-          { icon: 'file', label: 'Show log', onclick: openLog },
-          b.tub && b.openUrl ? { icon: 'box', label: b.tub, href: `#/tub/${encodeURIComponent(b.tub)}` } : null,
-          b.url ? { icon: 'github', label: b.pr ? `#${b.pr}` : 'GitHub', href: b.url } : null,
-          b.byHand ? { icon: 'x', label: 'Stop preview', danger: true, onclick: () => void confirmDialog({ title: `Stop the ${b.name} preview and delete its test data?`, act: 'Stop preview', danger: true, cancel: true, run: () => send(`Stop ${b.name}'s preview`, `${base}/branches/preview/stop`, { branch: b.name }, 'Preview stopped') }) } : null,
-        ]) : null));
+items));
   };
 
   /** @param {GraphSnapshot} x @param {number} fade @param {string} key */
@@ -8655,8 +8659,10 @@ function deploysPanel(name) {
   };
 
   const drawWaiting = () => {
-    const shown = allBranches ? branches : branches.slice(0, 5);
-    waiting.hidden = !branches.length && !branchesFailed;
+    // One whose first preview is building is in the graph already.
+    const rest = branches.filter((b) => !graph?.branches.some((x) => x.state === 'open' && !x.fork && x.name === b.name));
+    const shown = allBranches ? rest : rest.slice(0, 5);
+    waiting.hidden = !rest.length && !branchesFailed;
     waiting.replaceChildren(
       ...(branchesFailed ? [h('p', { class: 'dg-note' }, "Couldn't load branches from GitHub")] : [
         h('h3', {}, 'Not deployed'),
@@ -8664,7 +8670,7 @@ function deploysPanel(name) {
           h('i', { 'aria-hidden': 'true' }),
           h('span', { class: 'dg-open' }, h('span', { class: 'dg-words' }, h('span', { class: 'dg-title' }, branchName(b)), h('span', { class: 'dg-state' }, 'Changed ', time(b.at)))),
           h('span', { class: 'dg-acts' }, h('button', { type: 'button', class: 'btn btn-small', disabled: starting.has(b.name) || !!tub?.activity, 'data-k': `preview ${b.name}`, 'aria-label': `Preview ${b.name}`, onclick: () => void preview(b.name) }, starting.has(b.name) ? 'Starting' : 'Preview'))))),
-        branches.length > 5 && !allBranches ? h('button', { type: 'button', class: 'btn btn-small dg-more', 'data-k': 'branches', onclick: () => ((allBranches = true), draw()) }, `Show ${branches.length - 5} more`) : null,
+        rest.length > 5 && !allBranches ? h('button', { type: 'button', class: 'btn btn-small dg-more', 'data-k': 'branches', onclick: () => ((allBranches = true), draw()) }, `Show ${rest.length - 5} more`) : null,
       ].filter((x) => x !== null)),
     );
   };
@@ -8719,7 +8725,7 @@ function deploysPanel(name) {
     drawHead(g);
     settings.hidden = !g.previews;
     snapsOn.hidden = !g.keepsData;
-    const placed = placeRows(g.deploys, showSnaps && g.keepsData ? snaps : [], { open, phone });
+    const placed = placeRows(g.deploys, showSnaps && g.keepsData ? snaps : [], { open, phone, main: g.branches[0]?.key });
     const byKey = new Map(g.branches.map((b) => [b.key, b]));
     const seen = new Set();
     const { el, width } = drawGraph(g, placed, { phone });
@@ -8778,8 +8784,14 @@ function deploysPanel(name) {
     const p = graph?.previews ?? { on: false };
     return [
       { icon: p.on ? 'check' : 'branch', label: 'Preview every pull request', checked: p.on, onclick: async () => {
-        await api('PUT', `${base}/previews`, { on: !p.on }).catch(() => undefined);
-        await load(true).catch(() => undefined);
+        const set = async () => {
+          await api('PUT', `${base}/previews`, { on: !p.on });
+          await load(true).catch(() => undefined);
+        };
+        // Off, the next check removes them.
+        const some = p.on && graph?.branches.some((b) => b.state === 'open' && b.pr && b.openUrl);
+        if (some) await confirmDialog({ title: 'Stop pull request previews and delete their test data?', act: 'Stop previews', danger: true, cancel: true, run: set });
+        else await set().catch(() => undefined);
       } },
       { icon: 'refresh', label: 'Check GitHub now', onclick: async () => {
         await send(`Check GitHub for ${name}`, `${base}/previews/sync`, {}, 'Up to date').catch(() => undefined);
@@ -8791,10 +8803,12 @@ function deploysPanel(name) {
   };
 
   // Ages move on by themselves.
-  const tick = setInterval(() => {
-    if (!f.el.isConnected && tub) return clearInterval(tick);
+  /** @type {number | undefined} */
+  let tick;
+  const age = () => {
+    if (!f.el.isConnected) return clearInterval(tick);
     for (const el of pane.querySelectorAll('time')) setText(el, longAgo(el.dateTime));
-  }, 20_000);
+  };
   f.el.addEventListener('toggle', () => f.el.open && loadAll().catch(() => undefined));
   return {
     el: f.el,
@@ -8804,6 +8818,7 @@ function deploysPanel(name) {
       tub = t;
       refreshTub = refresh;
       source.update(t);
+      tick ??= window.setInterval(age, 20_000);
       if (moved || f.el.open) loadAll().catch(() => undefined);
     },
   };

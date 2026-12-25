@@ -183,7 +183,7 @@ try {
   assert.equal(build.can, 'publish');
   await assert.rejects(store.publishBuild('pvw', build.id, { live: 'e'.repeat(40) }), /live version changed/);
   const older = graph.deploys.find((d) => d.title === 'Dark mode')!;
-  await assert.rejects(store.publishBuild('pvw', older.id), /newest build/);
+  await assert.rejects(store.publishBuild('pvw', older.id), /latest build/);
   await store.publishBuild('pvw', build.id, { live: graph.live!.version, by: 'owner' });
   assert.equal(await page(main.deploy!.port!, /dark 2/), 'production dark 2');
   assert.equal((await store.exec('pvw', 'web', 'cat /data/own')).stdout.trim(), 'mine');
@@ -241,6 +241,32 @@ try {
   assert.deepEqual((await store.syncPreviews('pvw')).removed.sort(), ['pvw-dropped', 'pvw-squashed']);
   graph = await store.deployGraph('pvw');
   assert.deepEqual([lane('squashed').state, lane('squashed').pr, lane('dropped').state], ['merged', 4, 'closed']);
+
+  step('a first preview shows while it builds; one stopped while it waits to be updated stays stopped');
+  extra.push('pvw-slow', 'pvw-gone');
+  const until = async (what: string, ok: () => Promise<boolean>) => {
+    for (let i = 0; !(await ok()); i++) {
+      if (i > 200) throw new Error(`never: ${what}`);
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  };
+  await branchOff('slow', 'slow 1', 'Slow');
+  await branchOff('gone', 'gone 1', 'Gone');
+  const first = store.previewBranch('pvw', 'slow', 'owner');
+  await until('the first preview in the graph', async () => (graph = await store.deployGraph('pvw')).deploys.some((d) => d.branch === lane('slow')?.key && d.state === 'running'));
+  await assert.rejects(store.previewBranch('pvw', 'slow', 'owner'), /already deploying/);
+  await first;
+  await store.previewBranch('pvw', 'gone', 'owner');
+  await branchOff('slow', 'slow 2', 'Slower');
+  await branchOff('gone', 'gone 2', 'Goner');
+  const syncing = store.syncPreviews('pvw');
+  await until('an update under way', async () => (await store.list()).some((x) => x.name === 'pvw-slow' && x.activity === 'deploying'));
+  await store.stopBranchPreview('pvw', 'gone');
+  assert.deepEqual((await syncing).deployed, ['pvw-slow']);
+  assert.ok(!(await store.list()).some((x) => x.name === 'pvw-gone'), 'it did not come back');
+  graph = await store.deployGraph('pvw');
+  assert.equal(lane('gone').state, 'stopped');
+  await store.stopBranchPreview('pvw', 'slow');
 
   step('a branch whose first preview fails is in the graph, tried again for a newer commit, and can be stopped');
   await git('checkout', '-q', '-B', 'broken', 'main');

@@ -12,7 +12,7 @@ const rec = (id: string, min: number, more: Partial<DeployRecord> = {}): DeployR
 const git = (branch: string, c: string, min: number) => ({ git: { branch, sha: sha(c), at: t(min), subject: `${branch} ${c}` } });
 const open = (branch: string, records: DeployRecord[], more: Partial<OpenBranch> = {}): OpenBranch => ({ tub: `notes-${branch}`, branch, records, ...more });
 const ended = (branch: string, how: EndedBranch['how'], min: number, records: DeployRecord[], more: Partial<EndedBranch> = {}) => ({ tub: `notes-${branch}`, branch, how, at: t(min), records, ...more });
-const graph = (main: DeployRecord[], o: OpenBranch[] = [], e: ReturnType<typeof ended>[] = []) => buildGraph({ name: 'notes', followed: 'main', version: 'v', main, open: o, ended: e });
+const graph = (main: DeployRecord[], o: OpenBranch[] = [], e: ReturnType<typeof ended>[] = []) => buildGraph({ name: 'notes', followed: 'main', version: main.find((r) => r.ok)?.version ?? 'v', main, open: o, ended: e });
 const line = (g: ReturnType<typeof graph>, name: string) => g.branches.find((b) => b.name === name)!;
 const cans = (g: ReturnType<typeof graph>) => Object.fromEntries(g.deploys.map((d) => [d.id, d.can]));
 
@@ -135,9 +135,26 @@ describe('deploy graph actions', () => {
     assert.equal(cans(graph([p, rec('m1', 30)], [open('dark', [d1])])).d1, undefined);
   });
 
-  it('offers nothing while nothing has worked yet', () => {
-    const g = graph([rec('m1', 10, { ok: false, error: 'no' })], [open('dark', [rec('d1', 20)])]);
+  it('offers nothing while nothing runs yet, and any branch over what no deploy here put there', () => {
+    const input = { name: 'notes', followed: 'main', main: [rec('m1', 10, { ok: false, error: 'no' })], open: [open('dark', [rec('d1', 20)])], ended: [] };
+    const g = buildGraph(input);
     assert.deepEqual(cans(g), { d1: undefined, m1: undefined });
     assert.equal(g.live, undefined);
+    assert.deepEqual(cans(buildGraph({ ...input, version: 'v-older' })), { d1: 'publish', m1: undefined });
+  });
+
+  it('puts the live deploy back once a saved file or a failed start replaced its code', () => {
+    const input = { name: 'notes', main: [rec('m2', 20, { ok: false, error: 'unhealthy' }), rec('m1', 10)], open: [], ended: [] };
+    assert.deepEqual(cans(buildGraph({ ...input, version: 'v-m2' })), { m2: undefined, m1: 'revert' });
+    assert.deepEqual(cans(buildGraph({ ...input, version: 'v-m1' })), { m2: undefined, m1: undefined });
+  });
+
+  it('the same version deployed again leaves newer builds as they were', () => {
+    const g = graph([rec('m2', 50, { version: 'v-m1' }), rec('m1', 10)], [open('dark', [rec('d1', 40)])]);
+    assert.deepEqual(cans(g), { m2: undefined, d1: 'publish', m1: undefined });
+  });
+
+  it('publishes nothing once the tub follows no repository', () => {
+    assert.equal(cans(buildGraph({ name: 'notes', version: 'v-m1', main: [rec('m1', 10)], open: [open('dark', [rec('d1', 40)])], ended: [] })).d1, undefined);
   });
 });

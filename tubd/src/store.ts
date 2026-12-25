@@ -226,6 +226,8 @@ interface PreviewTarget {
   url?: string;
   author?: string;
   fork?: boolean;
+  /** Only one that is still there: a preview stopped meanwhile stays stopped. */
+  update?: boolean;
 }
 const targetOf = (p: Pull): PreviewTarget => ({ branch: p.branch, sha: p.sha, pr: p.number, title: p.title, url: p.url, author: p.author, fork: p.fork });
 
@@ -239,6 +241,10 @@ interface PreviewDeploy {
 
 /** How a branch's preview ended. `held`: what the tub runs already has its commits. */
 type Ending = Pick<EndedBranch, 'how' | 'at'> & Partial<Pick<EndedBranch, 'pr' | 'url'>> & { held?: boolean };
+
+/** A preview that never ran, as a branch that ended. */
+const endedOf = (key: string, f: PreviewFailure): Omit<EndedBranch, 'how' | 'at'> =>
+  ({ tub: f.tub!, branch: f.branch ?? `#${key}`, ...(f.pr ? { pr: f.pr } : {}), ...(f.url ? { url: f.url } : {}), ...(f.fork ? { fork: true } : {}) });
 
 /** How many of a tub's latest versions keep their built images, so going back to one needs no build. */
 const KEEP_IMAGE_VERSIONS = 5;
@@ -671,6 +677,7 @@ export class TubStore {
       await mkdir(d, { recursive: true });
     }
     await this.snapshots.init();
+    await this.deploys.init();
     await this.organizer.init();
     this.metrics ??= new Metrics(path.join(this.stateDir, 'metrics.db'), { read: () => this.reading() });
   }
@@ -3522,6 +3529,11 @@ export class TubStore {
         if (!remote) throw new TubError(409, `${repo.fullName} has no branch ${branch} yet: deploy the tub first and connect it, and tubd pushes its code there`);
         out = { deploy: await this.deploySource(name, src, by) };
       }
+      // Previews of the last repository or branch that never ran: their deploys stay in the graph.
+      const now = await this.state.read();
+      for (const [key, f] of Object.entries(prev?.previewFailed ?? {})) {
+        if (f.tub && !now.tubs[f.tub]) await this.keepEnded(name, endedOf(key, f), { how: 'stopped', at: new Date().toISOString() });
+      }
       if (prev?.hook && prev.repo !== src.repo) await this.dropHook(prev, await this.state.read());
       await this.syncHook(name);
       return { ...out, info: await this.info(name, await this.state.read()) };
@@ -4036,8 +4048,7 @@ export class TubStore {
           await this.dropFailure(name, `branch:${b.branch}`, now);
           out.removed.push(b.n);
         } else if (opts.force || (now.sha !== b.sha && now.sha !== src.previewFailed?.[`branch:${b.branch}`]?.sha)) {
-          await this.deployPreview(name, { branch: b.branch, sha: now.sha }, opts.by);
-          out.deployed.push(b.n);
+          if (await this.deployPreview(name, { branch: b.branch, sha: now.sha, update: true }, opts.by)) out.deployed.push(b.n);
         }
       } catch (err) {
         out.failed[b.n] = (err as Error).message;
@@ -4079,7 +4090,7 @@ export class TubStore {
       delete src.previewFailed![key];
       if (!Object.keys(src.previewFailed!).length) delete src.previewFailed;
       await this.state.write(state);
-      if (f.tub && !state.tubs[f.tub]) await this.keepEnded(name, { tub: f.tub, branch: f.branch ?? `#${key}`, ...(f.pr ? { pr: f.pr } : {}), ...(f.url ? { url: f.url } : {}), ...(f.fork ? { fork: true } : {}) }, end);
+      if (f.tub && !state.tubs[f.tub]) await this.keepEnded(name, endedOf(key, f), end);
     });
   }
 
@@ -4101,7 +4112,7 @@ export class TubStore {
     if (!src) throw new TubError(409, `${name} does not follow a GitHub repository`);
     const pull = (await this.github().pulls(src.repo, src.branch)).find((p) => p.number === pr);
     if (!pull) throw new TubError(404, `${src.repo} has no open pull request #${pr} into ${src.branch}`);
-    return this.deployPreview(name, targetOf(pull), by, true);
+    return (await this.deployPreview(name, targetOf(pull), by, true))!;
   }
 
   /** Deploys a preview of a branch of the followed repository, updated with its commits until it is stopped, merged or deleted. */
@@ -4117,7 +4128,8 @@ export class TubStore {
     const has = Object.entries(state.tubs).find(([, r]) => r.preview?.of === name && r.preview.pr && !r.preview.fork && r.preview.branch === branch);
     if (has) throw new TubError(409, `${has[0]} already previews ${branch}`);
     if ((await this.github().compare(src.repo, src.branch, sha)).ahead === 0) throw new TubError(409, `${branch} has no new commits`);
-    return this.deployPreview(name, { branch, sha }, by, true);
+    if ([...this.previewing.values()].some((x) => x.parent === name && !x.want.pr && x.want.branch === branch)) throw new TubError(409, `${branch} is already deploying`);
+    return (await this.deployPreview(name, { branch, sha }, by, true))!;
   }
 
   /** Stops a branch's preview: the copy and its data go, its deploys stay in the graph. */
@@ -4132,13 +4144,20 @@ export class TubStore {
     return { stopped: run ?? failed!.tub! };
   }
 
-  private async deployPreview(parent: string, want: PreviewTarget, by?: string, manual?: boolean): Promise<PreviewDeploy> {
+  /** Previews being deployed, by tub: the graph shows a first one while it builds. */
+  private readonly previewing = new Map<string, { parent: string; want: PreviewTarget }>();
+
+  /** Deploys a preview. Nothing, when it was to be updated and has been stopped since. */
+  private async deployPreview(parent: string, want: PreviewTarget, by?: string, manual?: boolean): Promise<PreviewDeploy | undefined> {
     const what = want.pr ? `pull request #${want.pr}` : `branch ${want.branch}`;
     const key = want.pr ? String(want.pr) : `branch:${want.branch}`;
     const n = want.pr ? previewName(parent, want.pr) : await this.branchTub(parent, want.branch);
     const warnings: string[] = [];
     let sha: string | undefined;
-    let deploy: DeployResult;
+    let deploy: DeployResult | undefined;
+    const before = (await this.deploys.list(n, 1))[0]?.id;
+    const now = { parent, want };
+    this.previewing.set(n, now);
     try {
       deploy = await this.busy(n, 'deploying', async () => {
         const state = await this.state.read();
@@ -4146,6 +4165,8 @@ export class TubStore {
         if (!src) throw new TubError(409, `${parent} no longer follows GitHub`);
         const other = state.tubs[n];
         if (other && other.preview?.of !== parent) throw new TubError(409, `a tub named ${n} already exists and is not ${parent}'s preview`);
+        if (other && !want.pr && other.preview?.branch !== want.branch) throw new TubError(409, `${n} already previews ${other.preview?.branch}`);
+        if (want.update && !other && !src.previewFailed?.[key]) return undefined;
         await this.history.ensure(n);
         const ref = `refs/remotes/github/${want.pr ? `pr-${want.pr}` : 'branch'}`;
         const from = want.pr ? `refs/pull/${want.pr}/head` : `refs/heads/${want.branch}`;
@@ -4177,25 +4198,35 @@ export class TubStore {
         }
       });
     } catch (err) {
-      const state = await this.state.read();
-      const src = state.tubs[parent]?.source;
-      if (src) {
+      await this.exclusive(async () => {
+        const state = await this.state.read();
+        const src = state.tubs[parent]?.source;
+        if (!src) return;
+        // One that failed before it began (its code was not there to get) has a log all the same.
+        const taken = state.tubs[n] && state.tubs[n].preview?.of !== parent;
+        if (!taken && (await this.deploys.list(n, 1))[0]?.id === before) {
+          const log = await this.deploys.start(n, `Preview of ${want.pr ? `#${want.pr}` : want.branch}: ${want.title ?? want.branch} (${want.sha.slice(0, 7)})`, by ?? 'github', { git: { branch: want.branch, sha: want.sha } });
+          await log.finish({ ok: false, error: (err as Error).message });
+        }
         src.previewFailed = {
           ...src.previewFailed,
           [key]: { sha: sha ?? want.sha, error: (err as Error).message.slice(0, 1000), at: new Date().toISOString(), tub: n, branch: want.branch, ...(want.pr ? { pr: want.pr } : {}), ...(want.url ? { url: want.url } : {}), ...(want.fork ? { fork: true } : {}) },
         };
         await this.state.write(state);
-      }
+      });
       throw err;
+    } finally {
+      if (this.previewing.get(n) === now) this.previewing.delete(n);
     }
-    {
+    if (!deploy) return undefined;
+    await this.exclusive(async () => {
       const state = await this.state.read();
       const f = state.tubs[parent]?.source?.previewFailed;
       if (f?.[key]) {
         delete f[key];
         await this.state.write(state);
       }
-    }
+    });
     // A pull request's preview takes over from the one its branch had by name.
     if (want.pr && !want.fork) await this.stopBranchPreview(parent, want.branch).catch((e: unknown) => { if (!(e instanceof TubError && e.status === 404)) warnings.push(`the branch's own preview was not removed: ${(e as Error).message}`); });
     const state = await this.state.read();
@@ -4221,12 +4252,14 @@ export class TubStore {
         seeded = { ok: false, at: new Date().toISOString(), output: (err as Error).message };
       }
       if (!seeded.ok) warnings.push(`the seed command failed: ${seeded.output ?? ''}`.trim());
-      const st = await this.state.read();
-      const rec = st.tubs[n];
-      if (rec?.preview) {
-        rec.preview.seeded = seeded;
+      const done = seeded;
+      await this.exclusive(async () => {
+        const st = await this.state.read();
+        const rec = st.tubs[n];
+        if (!rec?.preview) return;
+        rec.preview.seeded = done;
         await this.state.write(st);
-      }
+      });
     }
     return { name: n, deploy, ...(seeded ? { seeded } : {}), ...(address ? { address } : {}), warnings };
   }
@@ -4236,7 +4269,7 @@ export class TubStore {
     const state = await this.state.read();
     const has = Object.entries(state.tubs).find(([, r]) => r.preview?.of === parent && !r.preview.pr && r.preview.branch === branch)?.[0];
     const failed = state.tubs[parent]?.source?.previewFailed ?? {};
-    return has ?? failed[`branch:${branch}`]?.tub ?? branchPreviewName(parent, branch, (n) => !!state.tubs[n] || Object.values(failed).some((f) => f.tub === n));
+    return has ?? failed[`branch:${branch}`]?.tub ?? branchPreviewName(parent, branch, (n) => !!state.tubs[n] || this.previewing.has(n) || Object.values(failed).some((f) => f.tub === n));
   }
 
   // --- the deploy graph --------------------------------------------------------
@@ -4260,6 +4293,10 @@ export class TubStore {
       const n = f.tub ?? (pr ? previewName(name, pr) : undefined);
       if (!n || state.tubs[n]) continue;
       open.push({ tub: n, branch: f.branch ?? `#${key}`, ...(f.url ? { url: f.url } : {}), ...(pr ? { pr } : { byHand: true }), ...(f.fork ? { fork: true } : {}), records: await this.deploys.list(n) });
+    }
+    for (const [n, { parent, want }] of this.previewing) {
+      if (parent !== name || open.some((o) => o.tub === n)) continue;
+      open.push({ tub: n, branch: want.branch, ...(want.url ? { url: want.url } : {}), ...(want.pr ? { pr: want.pr } : { byHand: true }), ...(want.fork ? { fork: true } : {}), records: await this.deploys.list(n) });
     }
     const graph = buildGraph({ name, ...(src ? { followed: src.branch } : {}), ...(rec.version ? { version: rec.version } : {}), main: await this.deploys.list(name), open, ended: await this.deploys.ended(name) });
     return { ...graph, ...(src ? { repo: src.repo, previews: src.previews ?? { on: false } } : {}), keepsData: Snapshots.hasData(this.tubDir(name)) };

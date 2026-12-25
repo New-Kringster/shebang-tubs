@@ -25,6 +25,24 @@ describe('deploy logs', () => {
     assert.equal((await logs.get('notes', 'latest')).message, 'third');
   });
 
+  it('close what was running when tubd stopped, and keep the last one that worked', async () => {
+    const d = await mkdtemp(path.join(os.tmpdir(), 'tubd-deploylog-'));
+    dirs.push(d);
+    const logs = new DeployLogs(d);
+    const good = await logs.start('notes', 'works');
+    await good.finish({ ok: true, version: 'v1' });
+    for (let i = 0; i < 24; i++) await (await logs.start('notes', `fails ${i}`)).finish({ ok: false, error: 'no' });
+    const list = await logs.list('notes');
+    assert.equal(list.length, 21);
+    assert.equal(list.at(-1)!.version, 'v1');
+    const cut = await logs.start('notes', 'cut short');
+    await new DeployLogs(d).init();
+    const r = await logs.get('notes', cut.id);
+    assert.equal(r.ok, false);
+    assert.ok(r.finishedAt);
+    assert.match(r.log, /restarted/);
+  });
+
   it('keep ids written before milliseconds were in them in order', async () => {
     const d = await mkdtemp(path.join(os.tmpdir(), 'tubd-deploylog-'));
     dirs.push(d);
