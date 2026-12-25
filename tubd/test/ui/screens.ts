@@ -785,9 +785,13 @@ export const SCREENS: Screen[] = [
     await openSection(p, 'analytics');
     await p.waitForSelector('.an-traffic .an-chart');
   } },
-  { name: 'settings-analytics', hash: '#/settings/analytics', ready: '.an-tubs' },
-  { name: 'settings-analytics-traffic-off', mode: 'traffic-off', hash: '#/settings/analytics', ready: '.an-tubs' },
-  { name: 'settings-analytics-shebang', mode: 'analytics-shebang', hash: '#/settings/analytics', ready: '.an-tubs' },
+  { name: 'settings-analytics', hash: '#/settings/analytics', ready: '.an-modes' },
+  { name: 'settings-analytics-tubs', hash: '#/settings/analytics', ready: '.an-modes', then: async p => {
+    await p.locator('[data-section=analytics] .set-more > summary').click();
+    await p.waitForSelector('.an-tubs .an-tub');
+  } },
+  { name: 'settings-analytics-traffic-off', mode: 'traffic-off', hash: '#/settings/analytics', ready: '.an-modes' },
+  { name: 'settings-analytics-shebang', mode: 'analytics-shebang', hash: '#/settings/analytics', ready: '.an-modes' },
   // Settings › Mesh: where the mesh lives. On shebang's hub; this instance as its own head, with its codes,
   // networks and rules; choosing to run one (the form); a join code made, shown once; and another instance's head.
   { name: 'settings-mesh-prompt', mode: 'public', hash: '#/settings/mesh', ready: '.mesh-setup-open', then: async p => {
@@ -820,7 +824,7 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('dialog.confirm-dialog');
   } },
   { name: 'settings-mesh-join', mode: 'mesh-join', hash: '#/settings/mesh', ready: '.mesh-current' },
-  { name: 'settings-analytics-leave-shebang', mode: 'analytics-shebang', hash: '#/settings/analytics', ready: '.an-tubs', screenOnly: true, then: async (p) => {
+  { name: 'settings-analytics-leave-shebang', mode: 'analytics-shebang', hash: '#/settings/analytics', ready: '.an-modes', screenOnly: true, then: async (p) => {
     await p.locator('.an-modes .seg-opt', { hasText: 'On this machine' }).click();
     await p.waitForSelector('dialog[open]');
   } },
@@ -1057,6 +1061,14 @@ export const SCREENS: Screen[] = [
   { name: 'settings-updates', hash: '#/settings/updates', ready: '.update-panel' },
   { name: 'settings-updates-offline', mode:'updates-offline', hash: '#/settings/updates', ready: '.update-panel' },
   { name: 'settings-updates-queued', mode:'updates-queued', hash: '#/settings/updates', ready: '.update-panel' },
+  { name: 'settings-updates-history', hash: '#/settings/updates', ready: '.update-panel', then: async p => {
+    await p.locator('.update-panel .set-more summary').click();
+    await p.getByText('Go back to').waitFor();
+  } },
+  { name: 'settings-rules-full', hash: '#/settings/rules', ready: '.rules-card .set-more', then: async p => {
+    await p.locator('.rules-card .set-more summary').click();
+    await p.waitForSelector('.rules-full li');
+  } },
   { name: 'settings-updates-confirm', hash: '#/settings/updates', ready: '.update-panel', then: async p => {
     await p.getByRole('button',{name:'Update now'}).click();
     await p.waitForSelector('.confirm-dialog');
@@ -1539,7 +1551,7 @@ export const SCREENS: Screen[] = [
     await p.getByLabel('Custom on').click();
     await p.locator('[data-provider=custom] .signin-note:not(:empty)').waitFor();
   } },
-  { name: 'settings-services', hash: '#/settings/services', ready: '.account-meters' },
+  { name: 'settings-services', hash: '#/settings/services', ready: '.service-usage .account-stat' },
   // The owner agreed to older terms: asked once, then a notice until they answer.
   { name: 'terms-changed', mode: 'terms-changed', hash: '#/', ready: '.terms-dialog[open] .terms-changes li', screenOnly: true },
   { name: 'terms-changed-later', mode: 'terms-changed', hash: '#/', ready: '.terms-dialog[open]', then: async p => {
@@ -1574,7 +1586,7 @@ export const SCREENS: Screen[] = [
   // In Desktop, the selected machine shares Fleet's access controls.
   { name: 'settings-workspace', mode: 'workspace', hash: '#/settings/connect', ready: '.connect-rows [data-open-connect]' },
   { name: 'settings-workspace-linked', mode: 'workspace-linked', hash: '#/settings/connect', ready: '.connect-rows [data-open-connect]' },
-  { name: 'settings-connect', mode: 'connect-off', hash: '#/settings/connect', ready: '.connect-rows .btn-primary' },
+  { name: 'settings-connect', mode: 'connect-off', hash: '#/settings/connect', ready: '.connect-rows .switch' },
   { name: 'settings-connect-role', mode: 'connect-off', hash: '#/settings/connect', ready: '.leader-controls', screenOnly: true, then: async p => {
     await p.getByRole('button', { name: 'Choose role' }).click();
     await p.locator('.setup-dialog .fleet-roles').waitFor();
@@ -1635,11 +1647,12 @@ export const SCREENS: Screen[] = [
   { name: 'settings-connect-starting', mode: 'connect-starting', hash: '#/settings/connect', ready: '.connect-rows .switch:checked' },
   { name: 'settings-connect-retiring', mode: 'connect-retiring', hash: '#/settings/connect', ready: '.connect-rows .identity-card' },
   { name: 'settings-connect-hide', mode: 'connect-manage', hash: '#/settings/connect', ready: '.connect-rows .switch', screenOnly: true, then: async p => {
-    await p.locator('.connect-rows .identity-card .btn').click();
+    await p.locator('.connect-rows .switch').click();
     await p.waitForSelector('dialog[open] .link-break');
   } },
-  { name: 'settings-connect-revoke', mode: 'connect-manage', hash: '#/settings/connect', ready: '.connect-rows .switch', screenOnly: true, then: async p => {
-    await p.locator('.connect-rows .switch').click();
+  // In Fleet from before, or from Desktop, without control: nothing is widened until the switch is pressed.
+  { name: 'settings-connect-leave-fleet', mode: 'connect-show', hash: '#/settings/connect', ready: '.connect-rows .switch:not(:checked)', screenOnly: true, then: async p => {
+    await p.locator('.connect-rows .minor .btn').click();
     await p.waitForSelector('dialog[open] .link-break');
   } },
   { name: 'settings-account', hash: '#/settings/account', ready: 'details[open] .linked' },

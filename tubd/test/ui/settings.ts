@@ -54,8 +54,8 @@ try {
   await page.context().addCookies([{ name: 'mock', value: 'shebang-owner', url: mock.url }]);
   await visit('account');
   // Six pages, whatever Advanced says, and every section on one of them.
-  const pages = { general: ['about', 'updates', 'alerts'], account: ['account', 'services', 'github'],
-    apps: ['signin', 'analytics', 'keys', 'design'], network: ['public', 'connect', 'mesh', 'sharing'],
+  const pages = { general: ['about', 'updates', 'alerts'], account: ['account', 'github', 'services'],
+    apps: ['signin', 'analytics', 'keys', 'design'], network: ['public', 'connect', 'sharing', 'mesh'],
     agents: ['agents', 'rules', 'key'], storage: ['snapshots', 'offsite', 'disks'] };
   const current = () => page.locator('.set-link[aria-current]').getAttribute('data-page');
   const open = () => page.locator('.set-sec[open]').evaluateAll(all => all.map(el => (el as HTMLElement).dataset.section));
@@ -107,8 +107,9 @@ try {
       await page.waitForFunction(() => !document.querySelector('.set-page:not([hidden]) .skeleton'));
       const off = await page.evaluate(() => {
         const view = document.querySelector<HTMLElement>('.set-page:not([hidden])')!;
-        const names = [...view.querySelectorAll<HTMLElement>('.identity-copy strong, .setting-fact > span:first-child, .rule > span, .agent-main > strong, .channel-main b, .signin-text strong, .relay-box > .relay-heading > h3')];
-        const wrong = names.filter(e => e.offsetParent && ![0, 46].includes(Math.round(e.getBoundingClientRect().left - e.closest('.set-sec')!.querySelector('.fold-body')!.getBoundingClientRect().left))).map(e => e.innerText);
+        const rows = '.identity-card, .svc-inc, .rule, .agent-row, .channel, .signin-row, .relay-box';
+        const names = [...view.querySelectorAll<HTMLElement>('.identity-copy strong, .svc-copy > strong, .rule > span, .agent-main > strong, .channel-main b, .signin-text strong, .relay-box > .relay-heading > h3')];
+        const wrong = names.filter(e => e.offsetParent && ![0, 40, 44, 46].includes(Math.round(e.getBoundingClientRect().left - e.closest(rows)!.getBoundingClientRect().left))).map(e => e.innerText);
         for (const act of view.querySelectorAll<HTMLElement>('.set-act, .addresses-head')) {
           const a = act.querySelector('.btn')!.getBoundingClientRect();
           const sec = act.closest('.set-sec')!;
@@ -168,9 +169,13 @@ try {
   await visit('agents');
   // The heading counts the saved rules, not the defaults: the mock has one of seven off.
   await page.getByText('6 of 7 on · 1 custom').waitFor({ state: 'attached' });
-  const metadata = page.locator('.agent-meta').first();
+  // The row says who, what they may do and when they last did; the rest is asked for with Revoke.
+  assert.equal(await page.locator('.agent-list .agent-meta').count(), 0);
+  await page.locator('.agent-list').getByText('Revoke').first().click();
+  const metadata = page.locator('dialog .agent-meta');
   await metadata.waitFor();
   assert.deepEqual(await metadata.locator('dt').allTextContents(), ['Signed in', 'Last used', 'Key']);
+  await page.keyboard.press('Escape');
   assert.equal(codes, 0);
   await page.click('.agent-setup');
   await page.waitForSelector('dialog .agent-prompt', { state: 'attached' });
@@ -190,7 +195,7 @@ try {
   await visit('updates');
   const updates = page.locator('.update-panel');
   const saveUpdates=updates.getByText('Save settings');
-  assert.equal(await updates.locator('.release-section h3').innerText(),'Release channel');
+  await updates.getByText('Release channel').waitFor();
   assert.equal(await updates.locator('.release-choice img').first().getAttribute('src'),'/favicon-beta.svg');
   assert.equal(await updates.locator(':scope > button:last-child').innerText(),'Save settings');
   assert.equal(await saveUpdates.isVisible(),false);
@@ -199,16 +204,18 @@ try {
   await updates.getByLabel('Stable Beta',{exact:true}).check();
   assert.equal(await saveUpdates.isVisible(),false);
   await updates.getByLabel('Start hour UTC').selectOption('22');
-  await updates.getByText('22 hours · ends next day').waitFor();
+  await updates.getByText('22 hours a day, ending the next day').waitFor();
   await updates.getByLabel('Start hour UTC').selectOption('20');
   assert.equal(await saveUpdates.isDisabled(),true);
   await updates.getByLabel('Start hour UTC').selectOption('18');
-  assert.equal(await updates.locator('.release-section h3').innerText(),'Release channel');
+  await updates.getByText('Release channel').waitFor();
   assert.equal(await updates.locator('.release-choice img').first().getAttribute('src'),'/favicon-beta.svg');
   assert.equal(await updates.locator(':scope > button:last-child').innerText(),'Save settings');
   assert.equal(await saveUpdates.isVisible(),false);
   await updates.getByLabel('Nightly Beta',{exact:true}).check();
   await updates.getByLabel('Automatic updates').uncheck();
+  assert.equal(await updates.getByLabel('Start hour UTC').isVisible(),false);
+  await updates.locator('.set-more summary').click();
   await updates.getByLabel('notes updates').selectOption('manual');
   assert.equal(await updates.getByText('Update now').isDisabled(),true);
   await updates.getByText('Save settings').click();
@@ -258,6 +265,28 @@ try {
   await page.waitForSelector('.event-group[open] input:enabled');
   assert.equal(writes.at(-1)?.path, '/v1/alerts');
   assert.deepEqual(Object.values((writes.at(-1)?.data as { events: Record<string, boolean> }).events), [!was]);
+
+  // Being in Fleet and usable from it is one switch: on asks to manage, off leaves. A machine
+  // in Fleet without control (linked before, or from Desktop) shows as off and is widened only by a press.
+  writes.length = 0;
+  for (const [mode, on] of [['connect-off', false], ['connect-show', false], ['connect-manage', true]] as const) {
+    await page.context().addCookies([{ name: 'mock', value: mode, url: mock.url }]);
+    await page.goto('about:blank');
+    await visit('connect');
+    const connect = page.locator('.connect-rows').getByRole('switch');
+    await connect.waitFor();
+    assert.equal(await connect.count(), 1, mode);
+    assert.equal(await connect.isChecked(), on, mode);
+    assert.equal(await page.locator('.connect-rows').getByText('Leave Fleet').count(), mode === 'connect-show' ? 1 : 0);
+    assert.deepEqual(writes, [], mode);
+    await connect.click();
+    if (on) await page.locator('.confirm-dialog').getByRole('button', { name: 'Turn off' }).click();
+    await page.waitForTimeout(200);
+    assert.deepEqual(writes.map(w => [w.path, (w.data as { scope: string }).scope]), [on ? ['/v1/connect', 'hide'] : ['/v1/connect/sign-in', 'manage']], mode);
+    writes.length = 0;
+  }
+  await page.context().addCookies([{ name: 'mock', value: 'shebang-owner', url: mock.url }]);
+  await page.goto('about:blank');
 
   await visit('services');
   await page.locator('.svc-footer .account-portrait .account-photo').waitFor();
