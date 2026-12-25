@@ -152,7 +152,8 @@ try {
     await page.waitForSelector('.fleet-rest .tile[data-tub="notes"]');
 
     // Removing the folder leaves its tubs.
-    await menu('Games', 'Remove folder');
+    await menu('Games', 'Delete folder');
+    await page.locator('.confirm-dialog .btn-danger').click();
     await page.waitForSelector('.folder-tile[data-folder="Games"]', { state: 'detached' });
     await page.waitForSelector('.fleet-rest .tile[data-tub="chiambucket-archive"]');
 

@@ -127,6 +127,7 @@ A popup is words and fields on the darkened page: no card, icon, X or Cancel. Us
 - Escape or a press outside closes it. After typing, the first press outside says “Press again to discard”.
 - Something shown once, such as a secret, sets `data-hold`. Only its own button or Escape closes it.
 - Going back to an earlier build, publishing one and stopping a preview ask one question and nothing else, with a borderless Cancel beside the action (`confirmDialog` with `cancel`).
+- Deleting something you can see on the page hangs it over the dustbin: `bin` in `confirmDialog`, or `dustbin` from [bin.js](tubd/web/bin.js). It is the exact thing from the page, lifted off it, never a redrawn one. Pulling it into the bin and letting go deletes it, the button does the same, and closing the popup sends it back. The lid stays shut until everything the popup asks for is filled in.
 - Keep the fact when an action deletes data, ends access or exposes something.
 - Terminals, logs and other tools draw their own window (`plain` false).
 

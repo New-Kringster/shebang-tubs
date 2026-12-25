@@ -15,6 +15,7 @@ import { serviceTerms, termsUpdates, termsVersion } from './services-terms.js';
 import { agentHostPanel } from './agent-host.js';
 import { FULL, LIGHT } from './logos.js';
 import { drawGraph, longAgo, placeRows } from './deploy-graph.js';
+import { dustbin } from './bin.js';
 
 /**
  * @typedef {{ service: string, state: string, health: string, exitCode: number }} Service
@@ -2581,10 +2582,16 @@ function folderMenu(name, members, refresh) {
     open && at > 0 ? { icon: 'up', label: 'Move up', onclick: shift(-1) } : null,
     open && at < live.length - 1 ? { icon: 'down', label: 'Move down', onclick: shift(1) } : null,
     'sep',
-    { icon: 'trash', label: 'Remove folder', danger: true, onclick: change(async () => {
-      await api('DELETE', url);
-      toast(`${name} removed. Its tubs are still here`);
-    }) },
+    { icon: 'trash', label: 'Delete folder', danger: true, onclick: () => {
+      const at = `[data-folder="${CSS.escape(name)}"]`;
+      const bin = binnedFolder(name, pageOrder.colors?.[name], () => document.querySelector(`.folder-tile${at}, .folder-section${at} .folder-glyph`));
+      void confirmDialog({ title: ['Delete folder', name], words: members.length ? 'Its tubs stay.' : 'It’s empty.', act: 'Delete folder', danger: true, bin, run: async () => {
+        orderRev++;
+        try { await api('DELETE', url); }
+        finally { orderRev++; }
+        await refresh().catch(() => undefined);
+      } });
+    } },
   ];
 }
 
@@ -3218,12 +3225,17 @@ async function showCdn() {
   const count = n => n + (n === 1 ? ' item' : ' items');
   const labels = { all: 'All', page: 'Pages', file: 'Files', function: 'Functions' };
   const symbols = { page: 'globe', file: 'file', function: 'terminal' };
+  /** What was deleted stays deleted when the list can't be read again: that is only said. @param {Promise<void>} reading */
+  const after = reading => reading.catch(err => toast(err instanceof Error ? err.message : String(err), 'bad'));
   /** @param {CdnItem} item */
   async function remove(item) {
     const used = items.filter(r => r.refs.includes(item.path)).map(r => r.path);
-    if (!await confirmDialog({ title: ['Delete', item.path], words: ['The public link will stop working.', ...(used.length ? [' Linked from ', notable(used.join(', ')), '.'] : [])], act: 'Delete', danger: true })) return;
-    await api('DELETE', '/v1/cdn/' + item.id);
-    await refresh();
+    if (!await confirmDialog({ title: ['Delete', item.path], words: ['The public link will stop working.', ...(used.length ? [' Linked from ', notable(used.join(', ')), '.'] : [])], act: 'Delete', danger: true,
+      bin: {
+        piece: h('span', { class: 'cdn-symbol', dataset: { kind: item.kind } }, icon(symbols[item.kind], 21)),
+        from: () => results.querySelector(`.cdn-item[data-id="${CSS.escape(item.id)}"] .cdn-symbol`),
+      },
+      run: async () => { await api('DELETE', '/v1/cdn/' + item.id); await after(refresh()); } })) return;
   }
   /** @param {string} url */
   async function copy(url) {
@@ -3268,18 +3280,18 @@ async function showCdn() {
     }) },
     { icon: 'trash', label: 'Delete folder', danger: true, onclick: async () => {
       const holds = items.some(i => inside(i.folder, path)) || folders.some(f => f !== path && inside(f, path));
-      if (!await confirmDialog({ title: ['Delete folder', lastPart(path)], words: holds ? ['Everything in it moves to ', notable(upFrom(path) || 'the top level'), ' and keeps its link.'] : 'It’s empty.', act: 'Delete folder', danger: true })) return;
-      try { await api('DELETE', '/v1/cdn/folders?' + new URLSearchParams({ path })); await follow(path, upFrom(path)); }
-      catch (err) { toast(err instanceof Error ? err.message : String(err), 'bad'); }
+      if (!await confirmDialog({ title: ['Delete folder', lastPart(path)], words: holds ? ['Everything in it moves to ', notable(upFrom(path) || 'the top level'), ' and keeps its link.'] : 'It’s empty.', act: 'Delete folder', danger: true,
+        bin: binnedFolder(lastPart(path), colors[path], () => results.querySelector(`.folder-card[data-path="${CSS.escape(path)}"]`)),
+        run: async () => { await api('DELETE', '/v1/cdn/folders?' + new URLSearchParams({ path })); await after(follow(path, upFrom(path))); } })) return;
     } },
   ]); return more; };
   /** @param {string} path @param {CdnItem[]} held */
-  const folderTile = (path, held) => folderCard({
+  const folderTile = (path, held) => { const card = folderCard({
     sheets: held.slice(0, 3).map(i => h('span', { dataset: { kind: i.kind } }, icon(symbols[i.kind], 15))),
     name: h('a', { class: 'folder-card-name', href: cdnHash(path) }, lastPart(path)),
     words: [held.length ? count(held.length) + ' · ' + bytes(held.reduce((n, i) => n + i.bytes, 0)) : 'Empty'],
     more: folderMenu(path), color: colors[path],
-  });
+  }); card.dataset.path = path; return card; };
   function drawPlace() {
     const parts = folder.split('/');
     crumbs.hidden = !folder || !!search.value.trim();
@@ -3321,7 +3333,7 @@ async function showCdn() {
         return linked ? h('a', { href: linked.url, target: '_blank', rel: 'noopener noreferrer' }, icon(symbols[linked.kind], 14), ref)
           : h('span', { class: 'muted' }, icon('alert', 14), ref + ' · Missing');
       });
-      return h('article', { class: 'cdn-item', dataset: { kind: item.kind } },
+      return h('article', { class: 'cdn-item', dataset: { kind: item.kind, id: item.id } },
         picked ? h('label', { class: 'cdn-symbol' }, h('input', { type: 'checkbox', checked: picked.has(item.id), 'aria-label': 'Select ' + item.path, onchange: (/** @type {Event} */ e) => {
           if (/** @type {HTMLInputElement} */ (e.target).checked) picked?.add(item.id); else picked?.delete(item.id);
           drawPlace();
@@ -7242,7 +7254,7 @@ async function showTub(name, section) {
             { icon: 'image', label: 'Change icon', onclick: () => iconDialog(tub, refresh) },
             'sep',
             hosts.length > 1 && tunnel?.enabled ? { icon: 'lock', label: 'Remove every web address', danger: true, disabled: busy, onclick: () => makePrivate(name, refresh) } : null,
-            { icon: 'trash', label: 'Delete', danger: true, disabled: busy, onclick: () => deleteDialog(name) },
+            { icon: 'trash', label: 'Delete', danger: true, disabled: busy, onclick: () => deleteDialog(tub) },
           ]),
         ),
       );
@@ -11984,30 +11996,44 @@ const dateTime = (iso) => new Date(iso).toLocaleString(undefined, { dateStyle: '
  * Asks before something that can't be had back, in words: what will happen,
  * and a button named for it. Resolves true when the owner goes ahead. With
  * `cancel` it also draws a Cancel. With `run` it stays open until that is
- * done, and says why if it fails.
- * @param {{ title: Headline, words?: string | (Node | string)[], act: string, danger?: boolean, icon?: string, preview?: HTMLElement, cancel?: boolean, run?: () => Promise<void> }} o
+ * done, and says why if it fails. With `bin` the thing hangs over a dustbin,
+ * and pulling it in is the same as the button.
+ * @param {{ title: Headline, words?: string | (Node | string)[], act: string, danger?: boolean, icon?: string, preview?: HTMLElement, cancel?: boolean, run?: () => Promise<void>, bin?: Binned }} o
  * @returns {Promise<boolean>}
  */
 function confirmDialog(o) {
   return new Promise((resolve) => {
     let yes = false;
+    /** @type {ReturnType<typeof dustbin> | undefined} */
+    let bin;
     const d = dialog((close) => {
       const error = h('div');
       const go = h('button', { type: 'button', class: o.danger ? 'btn btn-danger' : 'btn btn-primary', onclick: async () => {
+        if (go.disabled) return;
+        const fell = bin?.drop();
         if (o.run) {
           go.disabled = true;
+          go.setAttribute('aria-busy', 'true');
+          error.replaceChildren();
           try {
             await o.run();
           } catch (err) {
             error.replaceChildren(errorBox(err));
             go.disabled = false;
+            go.removeAttribute('aria-busy');
+            await fell;
+            bin?.back();
             return;
           }
         }
+        await fell;
+        bin?.done();
         yes = true;
         close();
       } }, o.act);
+      if (o.bin) bin = dustbin({ ...o.bin, onDrop: () => go.click() });
       return [
+        bin?.el ?? null,
         headline(o.title),
         o.preview ?? null,
         o.words ? h('p', { class: 'lead' }, o.words) : null,
@@ -12017,8 +12043,18 @@ function confirmDialog(o) {
     }, [o.title, o.preview?.getAttribute('aria-label')].flat().filter(Boolean).join(' '));
     d.classList.add('confirm-dialog');
     d.addEventListener('close', () => resolve(yes));
+    bin?.open(d);
   });
 }
+
+/**
+ * What hangs over the dustbin: how to find the thing on the page, and a
+ * drawing for when it is not on it.
+ * @typedef {{ piece: HTMLElement, from?: () => Element | null | undefined }} Binned
+ */
+
+/** A folder for the dustbin. @param {string} name @param {string | undefined} color @param {() => Element | null | undefined} from @returns {Binned} */
+const binnedFolder = (name, color, from) => ({ piece: folderCard({ sheets: [], name: h('span', { class: 'folder-card-name' }, name), words: [], more: h('span'), color }), from });
 
 // ---- Dialogs ----------------------------------------------------------------
 
@@ -12323,27 +12359,44 @@ function exportDialog(name) {
   });
 }
 
-/** @param {string} name */
-function deleteDialog(name) {
-  dialog((close) => {
+/**
+ * Deletes a tub and everything it holds. Its name is typed first: until then
+ * the lid of the bin stays shut.
+ * @param {Tub} t
+ */
+function deleteDialog(t) {
+  const { name } = t;
+  /** @type {ReturnType<typeof dustbin> | undefined} */
+  let bin;
+  const d = dialog((close) => {
     const error = h('div');
     const confirm = h('input', { type: 'text', autocomplete: 'off', spellcheck: 'false' });
     const submit = btn('trash', 'Delete', { class: 'btn btn-danger', type: 'submit', disabled: true });
-    confirm.addEventListener('input', () => (submit.disabled = confirm.value !== name));
+    let deleting = false;
+    confirm.addEventListener('input', () => (submit.disabled = deleting || confirm.value !== name));
     const form = h(
       'form',
       {
         onsubmit: async (/** @type {SubmitEvent} */ e) => {
           e.preventDefault();
-          submit.disabled = true;
+          if (deleting || confirm.value !== name) return;
+          deleting = confirm.readOnly = submit.disabled = true;
           submit.setAttribute('aria-busy', 'true');
+          error.replaceChildren();
+          const fell = bin?.drop();
           try {
             await api('DELETE', `/v1/tubs/${encodeURIComponent(name)}?confirm=${encodeURIComponent(confirm.value)}`);
+            await fell;
+            bin?.done();
             close();
-            location.hash = '#/tubs';
+            // The popup may have been closed and the page left before it was done.
+            if (location.hash.split('/')[2] === encodeURIComponent(name)) location.hash = '#/tubs';
           } catch (err) {
             error.replaceChildren(errorBox(err));
-            submit.disabled = false;
+            deleting = confirm.readOnly = submit.disabled = false;
+            submit.removeAttribute('aria-busy');
+            await fell;
+            bin?.back();
           }
         },
       },
@@ -12351,12 +12404,22 @@ function deleteDialog(name) {
       h('label', { class: 'field' }, h('span', {}, `Type ${name}`), confirm),
       h('div', { class: 'actions' }, submit),
     );
+    bin = dustbin({
+      piece: tubMark(t),
+      from: () => document.querySelector('.hero .mark-btn > .mark'),
+      ready: () => confirm.value === name,
+      onDrop: () => form.requestSubmit(),
+      onShut: () => confirm.focus(),
+    });
     return [
+      bin.el,
       headline(['Delete', name]),
       h('p', { class: 'lead' }, 'This stops the tub and ', notable('permanently deletes'), ' its folder, data, secrets, images, snapshots and web addresses. Use Export first to keep a copy.'),
       form,
     ];
-  });
+  }, `Delete ${name}`);
+  bin?.open(d);
+  d.querySelector('input')?.focus();
 }
 
 /** The names in the icon library, fetched once. @type {Promise<string[]> | undefined} */
