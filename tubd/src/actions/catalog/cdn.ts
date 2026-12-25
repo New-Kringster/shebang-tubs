@@ -6,7 +6,7 @@ const missing = 'CDN unavailable';
 export const cdnActions: Action[] = [
   action({
     id: 'cdn.list', method: 'GET', path: '/v1/cdn', group: 'owner',
-    title: 'List CDN resources', doc: 'Public files, pages, linked paths, stateless functions and expiry dates, with every folder and the one each resource is in.',
+    title: 'List CDN resources', doc: 'Public files, pages, linked paths, stateless functions and expiry dates, with every folder, the colors given to folders and the folder each resource is in.',
     input: {}, run: (_i, _c, d) => need(d.cdn, missing).list(),
   }),
   action({
@@ -36,6 +36,12 @@ export const cdnActions: Action[] = [
     id: 'cdn.folder.move', method: 'PUT', path: '/v1/cdn/folders', group: 'owner',
     title: 'Move folder {path} to {to}', doc: 'Rename a folder or move it into another, with everything in it. Links never change.',
     input: { path: s.str('Folder path now'), to: s.str('Its new path') }, run: (i, _c, d) => need(d.cdn, missing).moveFolder(i.path, i.to),
+  }),
+  action({
+    id: 'cdn.folder.color', method: 'PUT', path: '/v1/cdn/folders/color', group: 'owner',
+    title: 'Color folder {path}', doc: 'Give a folder a color in the CDN library. It keeps the color when renamed or moved.',
+    input: { path: s.str('Folder path'), color: s.opt(s.str('Hex color such as #4d9de0; leave out for the standard yellow')) },
+    run: (i, _c, d) => need(d.cdn, missing).colorFolder(i.path, i.color),
   }),
   action({
     id: 'cdn.folder.delete', method: 'DELETE', path: '/v1/cdn/folders', group: 'owner',

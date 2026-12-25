@@ -8,7 +8,7 @@ import { drawSea } from './tide.js';
 import { pressure, pressureBands } from './pressure.js';
 import { aquarium } from './aquarium.js';
 import { desktopTools } from './desktop-tools.js';
-import { serviceTerms } from './services-terms.js';
+import { serviceTerms, termsUpdates, termsVersion } from './services-terms.js';
 import { agentHostPanel } from './agent-host.js';
 
 /**
@@ -38,7 +38,7 @@ import { agentHostPanel } from './agent-host.js';
  * @typedef {{ level: string, service?: string, message: string }} Issue
  * @typedef {{ running: boolean, done: number, total: number, current?: string, errors: Record<string, string>, error?: string }} MeshSync
  * @typedef {{ icon?: string, iconUrl?: string, color?: string }} IconLook
- * @typedef {{ leaderAvailable?: boolean, canManageFleet?: boolean, role?: string, connectAvailable?: boolean, profile?: IconLook, uptimeSeconds?: number, version: string, hostAddress: string, portRange: [number, number], onboarded: boolean, name?: string, named?: boolean, dashboard?: DashAddr, services?: { agreed?: boolean, at?: string, disabled?: string[] }, mesh?: { on: boolean, configured?:boolean, sync: MeshSync }, cli?: string | null, networks?: { range: string, total: number, used: number, free: number } }} Instance
+ * @typedef {{ leaderAvailable?: boolean, canManageFleet?: boolean, role?: string, connectAvailable?: boolean, profile?: IconLook, uptimeSeconds?: number, version: string, hostAddress: string, portRange: [number, number], onboarded: boolean, name?: string, named?: boolean, dashboard?: DashAddr, services?: { agreed?: boolean, at?: string, disabled?: string[], terms?: string, outdated?: boolean }, mesh?: { on: boolean, configured?:boolean, sync: MeshSync }, cli?: string | null, networks?: { range: string, total: number, used: number, free: number } }} Instance
  * @typedef {{ id: string, kind: 'tubd' | 'cloudflared' | 'frpc' | 'mesh' | 'other', label: string, image: string, state: string, status: string, createdAt?: string }} CoreContainer
  * @typedef {{ id: string, label: string, used?: number, limit?: number | null, note?: string, local?: boolean }} UsageItem
  * @typedef {{ tier?: string, unlimited: boolean, items: UsageItem[], source: 'services' | 'tubd' }} ServicesUsage
@@ -2604,8 +2604,61 @@ function cdnFolder(hash) {
 }
 
 /**
+ * Paints a folder, its icon or its empty page. Without a color it stays yellow.
+ * @template {HTMLElement} T @param {T} el @param {string} [color]
+ */
+function tint(el, color) {
+  const [r, g, b] = [1, 3, 5].map(i => (parseInt((color ?? '#ffffff').slice(i, i + 2), 16) / 255) ** 2.2);
+  el.classList.toggle('cdn-tint', !!color);
+  el.classList.toggle('cdn-deep', 0.21 * r + 0.72 * g + 0.07 * b < 0.18);
+  if (color) el.style.setProperty('--front', color);
+  else el.style.removeProperty('--front');
+  return el;
+}
+
+/** @type {[string, string | undefined][]} */
+const FOLDER_COLORS = [['Yellow', undefined], ['Red', '#ff4d3d'], ['Orange', '#ff9f1c'], ['Green', '#3ddc97'], ['Teal', '#2ec4b6'], ['Blue', '#4d9de0'], ['Violet', '#9b7bff'], ['Pink', '#ff6fae'], ['White', '#f2f0ee']];
+
+/**
+ * Pick a folder's color, seen on the folder itself before it is saved.
+ * @param {{color?:string, draw:() => HTMLElement, save:(color?:string) => Promise<void>}} o
+ */
+function folderColorDialog(o) {
+  dialog(close => {
+    let color = o.color;
+    const preview = o.draw();
+    const error = h('div', { class:'bad small', role:'alert' });
+    const save = h('button', { type:'submit', class:'btn btn-primary' }, 'Save');
+    const swatches = FOLDER_COLORS.map(([name, value]) => h('button', { type:'button', class:'swatch', style:'--c:' + (value ?? '#e9b949'), title:name, 'aria-label':name, onclick:() => pick(value) }));
+    const custom = h('input', { type:'color', 'aria-label':'Custom color', title:'Custom color', oninput:() => pick(custom.value) });
+    const palette = h('label', { class:'cdn-custom' }, icon('palette', 18), custom);
+    const pick = (/** @type {string | undefined} */ next) => {
+      color = next;
+      tint(preview, color);
+      swatches.forEach((swatch, i) => swatch.setAttribute('aria-pressed', String(FOLDER_COLORS[i][1] === color)));
+      const own = !!color && !FOLDER_COLORS.some(([, value]) => value === color);
+      tint(palette, own ? color : undefined);
+      custom.value = color ?? '#e9b949';
+      save.disabled = color === o.color;
+      setText(error, '');
+    };
+    pick(color);
+    return [h('h2', {}, 'Folder color'),
+      h('form', { class:'cdn-form', onsubmit:async (/** @type {SubmitEvent} */ e) => {
+        e.preventDefault();
+        save.disabled = true;
+        try { await o.save(color); close(); }
+        catch (err) { setText(error, err instanceof Error ? err.message : String(err)); save.disabled = false; }
+      } },
+        h('div', { class:'cdn-color-preview', 'aria-hidden':'true' }, preview),
+        h('div', { class:'swatches', role:'group', 'aria-label':'Color' }, swatches, palette),
+        error, h('div', { class:'actions' }, save))];
+  });
+}
+
+/**
  * One field and one button about a folder. `run` gets the path typed.
- * @param {{title:string, words?:string, label:string, value?:string, act:string, folders?:string[], run:(path:string) => Promise<void>}} o
+ * @param {{title:string, words?:string, label:string, value?:string, act:string, folders?:string[], colors?:Record<string,string>, run:(path:string) => Promise<void>}} o
  */
 function folderDialog(o) {
   dialog(close => {
@@ -2613,8 +2666,8 @@ function folderDialog(o) {
     const error = h('div', { class:'bad small', role:'alert' });
     const save = h('button', { type:'submit', class:'btn btn-primary' }, o.act);
     const typed = () => input.value.trim().replace(/^\/+|\/+$/g, '');
-    const rows = (o.folders ? ['', ...o.folders] : []).map(path => h('button', { type:'button', dataset:{ path }, style:'--depth:' + (path ? path.split('/').length : 0), onclick:() => { input.value = path; sync(); } },
-      icon(path ? 'folder' : 'cloud', 17), h('span', {}, path ? lastPart(path) : 'Top level')));
+    const rows = (o.folders ? ['', ...o.folders] : []).map(path => tint(h('button', { type:'button', dataset:{ path }, style:'--depth:' + (path ? path.split('/').length : 0), onclick:() => { input.value = path; sync(); } },
+      icon(path ? 'folder' : 'cloud', 17), h('span', {}, path ? lastPart(path) : 'Top level')), o.colors?.[path]));
     const sync = () => {
       const now = typed();
       for (const row of rows) row.setAttribute('aria-pressed', String(row.dataset.path === now));
@@ -2660,6 +2713,8 @@ async function showCdn() {
   let items = [];
   /** @type {string[]} */
   let folders = [];
+  /** @type {Record<string,string>} */
+  let colors = {};
   let folder = cdnFolder(location.hash);
   /** Ids ticked to move together; null while not selecting. @type {Set<string> | null} */
   let picked = null;
@@ -2689,7 +2744,7 @@ async function showCdn() {
     const from = moving.every(i => i.folder === moving[0].folder) ? moving[0].folder : undefined;
     folderDialog({
       title: 'Move ' + (moving.length === 1 ? lastPart(moving[0].path) : count(moving.length)), words: moving.length === 1 ? 'Its link stays the same.' : 'Their links stay the same.',
-      label: 'Folder', value: from, act: 'Move', folders,
+      label: 'Folder', value: from, act: 'Move', folders, colors,
       run: async to => { await api('POST', '/v1/cdn/move', { ids: moving.map(i => i.id), folder: to }); picked = null; await refresh(); },
     });
   }
@@ -2709,8 +2764,12 @@ async function showCdn() {
       run: async name => { const to = within(upFrom(path), name); await api('PUT', '/v1/cdn/folders', { path, to }); await follow(path, to); },
     }) },
     { icon: 'folder', label: 'Move', onclick: () => folderDialog({
-      title: 'Move ' + lastPart(path), words: 'Links stay the same.', label: 'Folder', value: upFrom(path), act: 'Move', folders: folders.filter(f => !inside(f, path)),
+      title: 'Move ' + lastPart(path), words: 'Links stay the same.', label: 'Folder', value: upFrom(path), act: 'Move', folders: folders.filter(f => !inside(f, path)), colors,
       run: async base => { const to = within(base, lastPart(path)); await api('PUT', '/v1/cdn/folders', { path, to }); await follow(path, to); },
+    }) },
+    { icon: 'palette', label: 'Color', onclick: () => folderColorDialog({
+      color: colors[path], draw: () => folderShape(path, items.filter(i => inside(i.folder, path)), h('strong', { class: 'cdn-folder-name' }, lastPart(path))),
+      save: async color => { await api('PUT', '/v1/cdn/folders/color', { path, color }); await refresh(); },
     }) },
     { icon: 'trash', label: 'Delete folder', danger: true, onclick: async () => {
       const holds = items.some(i => inside(i.folder, path)) || folders.some(f => f !== path && inside(f, path));
@@ -2719,13 +2778,15 @@ async function showCdn() {
       catch (err) { toast(err instanceof Error ? err.message : String(err), 'bad'); }
     } },
   ]);
-  /** A folder drawn as one, with up to three sheets for what it holds. @param {string} path @param {CdnItem[]} held */
-  const folderTile = (path, held) => h('article', { class: 'cdn-folder' },
+  /** A folder drawn as one, with up to three sheets for what it holds. @param {string} path @param {CdnItem[]} held @param {HTMLElement} name @param {HTMLElement} [more] */
+  const folderShape = (path, held, name, more) => tint(h('article', { class: 'cdn-folder' },
     h('div', { class: 'cdn-sheets', 'aria-hidden': 'true' }, held.slice(0, 3).map(i => h('span', { dataset: { kind: i.kind } }, icon(symbols[i.kind], 15)))),
     h('div', { class: 'cdn-folder-front' },
-      h('a', { class: 'cdn-folder-name', href: cdnHash(path) }, lastPart(path)),
+      name,
       h('small', {}, held.length ? count(held.length) + ' · ' + bytes(held.reduce((n, i) => n + i.bytes, 0)) : 'Empty'),
-      folderMenu(path)));
+      more ?? null)), colors[path]);
+  /** @param {string} path @param {CdnItem[]} held */
+  const folderTile = (path, held) => folderShape(path, held, h('a', { class: 'cdn-folder-name', href: cdnHash(path) }, lastPart(path)), folderMenu(path));
   function drawPlace() {
     const parts = folder.split('/');
     crumbs.hidden = !folder || !!search.value.trim();
@@ -2756,9 +2817,9 @@ async function showCdn() {
     const byPath = new Map(items.map(i => [i.path, i]));
     if (!visible.length && !subfolders.length) {
       const bare = folder && !words && filter === 'all';
-      results.replaceChildren(h('div', { class: bare ? 'empty cdn-empty cdn-bare' : 'empty cdn-empty' }, icon(bare ? 'folder' : 'cloud', 34),
+      results.replaceChildren(tint(h('div', { class: bare ? 'empty cdn-empty cdn-bare' : 'empty cdn-empty' }, icon(bare ? 'folder' : 'cloud', 34),
         h('h2', {}, bare ? 'This folder is empty' : items.length ? 'No matches' : 'Publish your first file'),
-        h('p', { class: 'muted' }, bare ? 'Upload files here, or move some in from their menu.' : items.length ? 'Try a different path or filter.' : 'Upload an HTML page, image or other file to get a public link. Add a function for requests that don’t need storage.')));
+        h('p', { class: 'muted' }, bare ? 'Upload files here, or move some in from their menu.' : items.length ? 'Try a different path or filter.' : 'Upload an HTML page, image or other file to get a public link. Add a function for requests that don’t need storage.')), colors[folder]));
       return;
     }
     results.replaceChildren(...(subfolders.length ? [h('div', { class: 'cdn-folders' }, subfolders.map(f => folderTile(f.path, f.held)))] : []), ...visible.map(item => {
@@ -2807,6 +2868,7 @@ async function showCdn() {
     previous = next;
     items = data.items;
     folders = data.folders;
+    colors = Object.assign(Object.create(null), data.colors);
     if (picked) picked = new Set(items.filter(i => picked?.has(i.id)).map(i => i.id));
     settle();
     origin = data.origin;
@@ -6116,7 +6178,8 @@ async function showOverview(advanced) {
   const roster = find('.profiles');
   find('.status').append(h('span', { class: 'pressure-source' }));
   const warning = h('div', { class: 'tide-alert', hidden: true });
-  home.append(board, warning);
+  const terms = h('div', { hidden: true });
+  home.append(terms, board, warning);
   if (advanced) home.append(h('div', { class: 'tide-details' }, servicesOverview()));
   render(home);
   /** @type {Instance | null} */
@@ -6151,7 +6214,14 @@ async function showOverview(advanced) {
   async function refreshNews() {
     const [info, data, updates] = await Promise.all(['/v1/instance','/v1/telemetry','/v1/updates'].map(path => api('GET', path).catch(() => null)));
     if (!deck.isConnected) return;
-    if (info) { instance = info; sampled = performance.now(); }
+    if (info) {
+      instance = info;
+      sampled = performance.now();
+      if (terms.hidden === !!info.services?.outdated) {
+        terms.hidden = !info.services?.outdated;
+        terms.replaceChildren(...(terms.hidden ? [] : [termsNotice(info.services)]));
+      }
+    }
     setText(find('#instance-name'), instance?.name || 'Tubs');
     showUptime();
     const feed = data?.received && Date.now() - data.received < 3600000 ? data.feed : null;
@@ -12414,7 +12484,7 @@ function connectCard(inst, computer) {
           act: hide ? 'Disconnect' : 'Turn off', danger: true,
         })) return;
         if (linking) {
-          const reply = await api('POST', '/v1/connect/sign-in', { scope, agree: !st.agreed,
+          const reply = await api('POST', '/v1/connect/sign-in', { scope, agree: !st.agreed, ...(st.agreed ? {} : { terms: termsVersion }),
             ...(scope === 'manage' && st.viewAvailable ? { view: true } : {}),
             ...(!st.connected && leader?.role ? { role: leader.role } : {}) });
           if (reply?.url) location.assign(reply.url);
@@ -14388,13 +14458,21 @@ function telemetryDetails() {
 /**
  * The Shebang services terms, to agree to before they turn on. `done` hears
  * true for Agree, false for Cancel, Escape or closing it.
+ * `since` is for an owner who agreed before: the version they agreed to, or ''
+ * when that was not recorded. They see what changed first.
  * @param {(agreed: boolean) => void} done
  * @param {boolean} [readOnly]
+ * @param {string} [since]
  */
-function termsDialog(done, readOnly = false) {
+function termsDialog(done, readOnly = false, since) {
   let agreed = false;
+  const changes = since === undefined ? [] : termsUpdates.filter(u => u.version > since).flatMap(u => u.changes);
   const d = dialog((close) => [
-    h('h2', {}, 'Shebang services terms'),
+    h('h2', {}, since === undefined ? 'Shebang services terms' : 'The Shebang services terms have changed'),
+    since !== undefined ? h('div', { class: 'terms-changes' },
+      h('p', {}, `They were updated on ${termsDate()}. Please read them and agree again. Your services keep running while you decide.`),
+      h('h3', {}, 'What changed'),
+      h('ul', {}, changes.map(c => h('li', {}, c)))) :
     h('p', { class: 'terms-usage' }, 'Services keep records of sign-ins and relayed traffic, listed in section 8. Telemetry stays your choice. ',
       h('button', { type: 'button', class: 'linkish', onclick: telemetryDetails }, 'See what telemetry sends.')),
     h(
@@ -14408,12 +14486,53 @@ function termsDialog(done, readOnly = false) {
     h(
       'div',
       { class: 'actions' },
+      since === undefined ? null : h('button', { class: 'btn', type: 'button', onclick: close }, 'Not now'),
       readOnly ? null : h('button', { class: 'btn btn-primary', type: 'button', onclick: () => ((agreed = true), close()) }, 'I agree'),
     ),
+    since === undefined ? null : h('p', { class: 'hint terms-decline' }, h('span', {}, 'Don’t want to agree? You can turn Shebang services off in ',
+      h('a', { href: '#/settings/services', onclick: close }, 'Settings'), '.')),
   ]);
   d.classList.add('terms-dialog');
+  // It opens by itself: start at the top, not on Close.
+  if (since !== undefined) { d.tabIndex = -1; d.focus(); }
   d.addEventListener('close', () => done(agreed), { once: true });
 }
+
+const termsDate = () => new Date(termsVersion + 'T00:00').toLocaleDateString([], { day: 'numeric', month: 'long', year: 'numeric' });
+
+const TERMS_ASKED = 'tubs.terms.asked';
+
+/**
+ * Asks an owner who agreed to older terms to agree to today's. Putting it off
+ * leaves a notice on the overview and in Settings, and services as they are.
+ * @param {Instance['services']} services
+ */
+function reviewTerms(services) {
+  if (document.querySelector('.terms-dialog')) return;
+  termsDialog(async (ok) => {
+    try { localStorage.setItem(TERMS_ASKED, termsVersion); } catch { /* asks again next time */ }
+    if (!ok) return;
+    try {
+      await api('PUT', '/v1/services/consent', { agreed: true, terms: termsVersion });
+      for (const el of document.querySelectorAll('.terms-notice')) el.remove();
+      toast('You agreed to the new terms');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Your answer was not saved. Try again.', 'bad');
+    }
+  }, false, services?.terms ?? '');
+}
+
+/** Opens by itself once in each browser. After that the notice is there to press. @param {Instance} inst */
+function askTerms(inst) {
+  if (!inst.services?.outdated || !inst.onboarded || !/^(#\/?)?$|^#\/(standard|advanced|widgets|tubs|settings)/.test(location.hash)) return;
+  try { if (localStorage.getItem(TERMS_ASKED) === termsVersion) return; } catch { /* ask */ }
+  reviewTerms(inst.services);
+}
+
+/** @param {Instance['services']} services */
+const termsNotice = (services) => h('div', { class: 'notice terms-notice' }, icon('info', 16),
+  h('span', {}, h('strong', {}, 'The Shebang services terms have changed.'), ' Please read them and agree again.'),
+  h('button', { class: 'btn btn-small', type: 'button', onclick: () => reviewTerms(services) }, 'Review terms'));
 
 /**
  * Beta access is separate from the public identity and hosted Mesh services.
@@ -14697,8 +14816,9 @@ async function servicesAgreement(o = {}) {
         sw.disabled = false;
         return reviewConnect();
       }
-      await api('PUT', '/v1/services/consent', { agreed: on });
+      await api('PUT', '/v1/services/consent', { agreed: on, ...(on ? { terms: termsVersion } : {}) });
       agreed = on;
+      if (!on) form.querySelector('.terms-notice')?.remove();
       if (!on || (settings && !o.status?.connected)) o.changed?.();
     } catch (err) {
       error.replaceChildren(errorBox(err));
@@ -14738,6 +14858,7 @@ async function servicesAgreement(o = {}) {
     'form',
     { class: 'svc-agree', onsubmit: (/** @type {SubmitEvent} */ e) => e.preventDefault() },
     h('label', { class: 'svc-switch' }, h('img', { src: '/brands/shebang.svg', alt: '', width: 22, height: 22 }), h('strong', {}, settings ? 'Use Shebang services' : 'Shebang services'), state, sw),
+    inst.services?.outdated ? termsNotice(inst.services) : null,
     error,
     list,
     settings ? beta : account,
@@ -16375,6 +16496,8 @@ async function start() {
       return; // hashchange routes
     }
     route();
+    // Coming back from signing in to Connect is something half done; the notice waits.
+    if (inst && !returningToConnect) askTerms(inst);
   } catch (err) {
     render(errorBox(err));
   }

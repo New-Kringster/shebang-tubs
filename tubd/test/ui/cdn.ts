@@ -21,6 +21,7 @@ try {
     }
     try {
       if (path === '/v1/cdn/move') { const {ids, folder} = req.postDataJSON(); return await route.fulfill({json:cdn.move(ids,folder)}); }
+      if (path === '/v1/cdn/folders/color') { const {path: at, color} = req.postDataJSON(); return await route.fulfill({json:cdn.colorFolder(at,color)}); }
       if (path === '/v1/cdn/folders') {
         if (req.method() === 'DELETE') return await route.fulfill({json:cdn.removeFolder(q.get('path')!)});
         const {path: at, to} = req.postDataJSON();
@@ -94,10 +95,28 @@ try {
   await page.click('.cdn-tree [data-path=site]');
   await page.click('.cdn-form [type=submit]');
   await shows('site');
+  const front = () => page.locator('.cdn-results .cdn-folder').first().evaluate(el => getComputedStyle(el).getPropertyValue('--front').trim());
+  assert.equal(await front(),'#e9b949');
+  await act('More for folder site','Color');
+  assert.ok(await page.isDisabled('.cdn-form [type=submit]'));
+  await page.click('.swatches [aria-label=Blue]');
+  await page.click('.cdn-form [type=submit]');
+  await page.waitForSelector('.cdn-results .cdn-tint');
+  assert.equal(await front(),'#4d9de0');
+  await act('More for folder site','Color');
+  assert.equal(await page.getAttribute('.swatches [aria-label=Blue]','aria-pressed'),'true');
+  await page.fill('.cdn-custom input','#102030');
+  await page.click('.cdn-form [type=submit]');
+  await page.waitForSelector('.cdn-results .cdn-deep');
   await act('More for folder site','Rename');
   await page.fill('.cdn-form input','home');
   await page.click('.cdn-form [type=submit]');
   await shows('home');
+  assert.equal(await front(),'#102030','a renamed folder keeps its color');
+  await act('More for folder home','Color');
+  await page.click('.swatches [aria-label=Yellow]');
+  await page.click('.cdn-form [type=submit]');
+  await page.waitForSelector('.cdn-results .cdn-tint',{state:'detached'});
   await page.click('.cdn-folder-name:text-is("home")');
   await shows('media','api/hello','index.html');
   await page.click('.cdn-folder-name:text-is("media")');

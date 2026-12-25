@@ -63,7 +63,7 @@ export class Cdn {
     // They have tables of their own, so an older tubd still opens this file.
     // Without a place, an upload is in the folder its path names. A folder
     // row keeps a folder that holds nothing.
-    this.db.exec('CREATE TABLE IF NOT EXISTS places(id TEXT PRIMARY KEY, folder TEXT NOT NULL); CREATE TABLE IF NOT EXISTS folders(path TEXT PRIMARY KEY)');
+    this.db.exec('CREATE TABLE IF NOT EXISTS places(id TEXT PRIMARY KEY, folder TEXT NOT NULL); CREATE TABLE IF NOT EXISTS folders(path TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS folder_colors(path TEXT PRIMARY KEY, color TEXT NOT NULL)');
   }
   close() { this.db.close(); return this.functions.close(); }
   sweep() {
@@ -84,8 +84,15 @@ export class Cdn {
     const folders = new Set<string>();
     const kept = this.db.prepare('SELECT path FROM folders').all() as { path: string }[];
     for (let at of [...items.map(i => i.folder), ...kept.map(f => f.path)]) for (; at; at = parent(at)) folders.add(at);
-    return { origin, folders: [...folders].sort(), items };
+    // A color goes with its folder, so a new one of that name starts plain.
+    const colors: Record<string, string> = Object.create(null);
+    for (const { path, color } of this.colors()) {
+      if (folders.has(path)) colors[path] = color;
+      else this.db.prepare('DELETE FROM folder_colors WHERE path=?').run(path);
+    }
+    return { origin, folders: [...folders].sort(), colors, items };
   }
+  private colors() { return this.db.prepare('SELECT path, color FROM folder_colors ORDER BY path').all() as { path: string; color: string }[]; }
   private folderPath(path: string) {
     if (!clean(path)) throw new TubError(400, 'Name the folder without hidden or empty segments, or special URL characters.');
     if (reserved(path)) throw new TubError(400, '/api/ is reserved for functions. Choose another folder name.');
@@ -100,6 +107,14 @@ export class Cdn {
     if (this.list().folders.includes(this.folderPath(path))) throw new TubError(409, `The folder ${path} already exists.`);
     this.db.prepare('INSERT INTO folders VALUES (?)').run(path);
     return { folder: path };
+  }
+  /** Paints a folder, or without a color gives it back the standard one. */
+  colorFolder(path: string, color?: string) {
+    if (!this.list().folders.includes(path)) throw new TubError(404, `No folder ${path}.`);
+    if (!color) this.db.prepare('DELETE FROM folder_colors WHERE path=?').run(path);
+    else if (!/^#[0-9a-f]{6}$/i.test(color)) throw new TubError(400, 'Write the color as six hex digits, like #4d9de0.');
+    else this.db.prepare('INSERT OR REPLACE INTO folder_colors VALUES (?,?)').run(path, color.toLowerCase());
+    return { folder: path, color: color ? color.toLowerCase() : null };
   }
   /** Puts resources in a folder, '' for the top level. Links stay. */
   move(ids: string[], folder: string) {
@@ -139,6 +154,10 @@ export class Cdn {
         this.db.prepare('DELETE FROM folders WHERE path=?').run(path);
         if (at) this.db.prepare('INSERT OR IGNORE INTO folders VALUES (?)').run(at);
       }
+      // A deleted folder's color goes; one that merges into a colored folder takes that color.
+      const painted = this.colors().filter(c => next(c.path) !== undefined);
+      for (const { path } of painted) this.db.prepare('DELETE FROM folder_colors WHERE path=?').run(path);
+      for (const { path, color } of painted) if (path !== from || to !== parent(from)) this.db.prepare('INSERT OR IGNORE INTO folder_colors VALUES (?,?)').run(next(path)!, color);
     });
   }
   async put(path: string, data: Buffer, expires?: number, fn = false, folder?: string) {

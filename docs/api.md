@@ -1709,9 +1709,10 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 ### `PUT /v1/services/consent`
 
-`services.consent`: Accept Shebang services, or withdraw. Telemetry is a separate choice and stays as it is.
+`services.consent`: Accept Shebang services, or withdraw. Telemetry is a separate choice and stays as it is. Without the version of the terms, or with an older one, the dashboard asks the owner again.
 
 - `agreed` (boolean, body): agree or withdraw
+- `terms` (string, body, optional): the version of the terms the owner was shown, such as 2026-12-25
 
 ### `POST /v1/services/access-code`
 
@@ -1956,7 +1957,7 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 ### `GET /v1/cdn`
 
-`cdn.list`: Public files, pages, linked paths, stateless functions and expiry dates, with every folder and the one each resource is in.
+`cdn.list`: Public files, pages, linked paths, stateless functions and expiry dates, with every folder, the colors given to folders and the folder each resource is in.
 
 ### `PUT /v1/cdn/files`
 
@@ -1993,6 +1994,13 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 - `path` (string, body): Folder path now
 - `to` (string, body): Its new path
+
+### `PUT /v1/cdn/folders/color`
+
+`cdn.folder.color`: Give a folder a color in the CDN library. It keeps the color when renamed or moved.
+
+- `path` (string, body): Folder path
+- `color` (string, body, optional): Hex color such as #4d9de0; leave out for the standard yellow
 
 ### `DELETE /v1/cdn/folders`
 
