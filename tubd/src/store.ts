@@ -2226,15 +2226,19 @@ export class TubStore {
     // The client .env holds now, read before anything is written. Its users move to the new client's app.
     let old: OldClient | undefined;
     if (want === 'sherlock') {
-      const found = providers.oldSherlockClient(parseEnv(await readText(path.join(dir, '.env'))));
+      const env = parseEnv(await readEnvFile(path.join(dir, '.env')));
+      const found = providers.oldSherlockClient(env);
+      if (!found && have?.client && !env.get('SHEBANG_AUTH_CLIENT_SECRET')) {
+        console.error(`${name}: starts as a new app because its old sign-in secret is gone, so its users can't be moved over`);
+      }
       // A record that names this client expects the server to know it; one that doesn't (a template's, a lost address's) may carry dead credentials.
       if (found) old = { ...found, unknownOk: have?.client !== found.id };
     }
 
     if (have?.provider === want) {
       const fresh = await providers.readdress(want, name, have.client, redirects, origins, old);
-      rec.auth = { ...have, provider: want, client: fresh?.client ?? have.client, redirects };
       if (fresh) await setEnv(path.join(dir, '.env'), fresh.env);
+      rec.auth = { ...have, provider: want, client: fresh?.client ?? have.client, redirects };
       return fresh?.client ? { provider: want, client: fresh.client } : undefined;
     }
     const fresh = await providers.provision(want, name, redirects, origins, old);
@@ -4898,6 +4902,8 @@ export class TubStore {
 
       rec.domain = hostname;
       const prevAuth = rec.auth;
+      // What a rollback puts back, without asking the account server again.
+      const prevEnv = await snapshotEnv(path.join(dir, '.env'), AUTH_ENV_KEYS);
       try {
         await this.syncAuth(name, dir, meta, rec);
         await this.writeOverride(name, dir, meta, rec);
@@ -4909,8 +4915,10 @@ export class TubStore {
         // unused route, which the next change rewrites.
         if (prev) rec.domain = prev;
         else delete rec.domain;
-        await this.syncAuth(name, dir, meta, rec).catch(() => undefined);
-        if (!rec.auth && prevAuth) rec.auth = prevAuth;
+        // The client made for the new address still exists and goes unused; the old one still accepts the old address.
+        await restoreEnv(path.join(dir, '.env'), prevEnv).catch((e: Error) => console.error(`${name}: could not put the sign-in values back: ${e.message}`));
+        if (prevAuth) rec.auth = prevAuth;
+        else delete rec.auth;
         await this.writeOverride(name, dir, meta, rec).catch(() => undefined);
         await this.compose(name, dir, rec).up().catch(() => undefined);
         await edge.setRoutes(await this.routes(state)).catch(() => undefined);
@@ -6039,6 +6047,40 @@ function envName(service: string): string {
 }
 
 /** Sets these keys in a .env file, replacing earlier values; keeps it private. */
+/** Every key a sign-in provider puts in a tub's .env. */
+export const AUTH_ENV_KEYS: string[] = ['TUB_AUTH_PROVIDER', ...new Set(Object.values(PROVIDER_ENV).flat())];
+
+/** The values of these keys now; a key the file doesn't have is undefined. */
+export async function snapshotEnv(file: string, keys: string[]): Promise<Map<string, string | undefined>> {
+  const env = parseEnv(await readEnvFile(file));
+  return new Map(keys.map((k) => [k, env.get(k)]));
+}
+
+/** Puts those keys back as snapshotEnv saw them, taking out the ones that weren't there. Every other line stays. */
+export async function restoreEnv(file: string, saved: Map<string, string | undefined>): Promise<void> {
+  const left = new Map(saved);
+  const out: string[] = [];
+  for (const l of (await readEnvFile(file)).split('\n').filter((l, i, all) => l !== '' || i < all.length - 1)) {
+    const k = /^\s*([A-Za-z_][A-Za-z0-9_]*)=/.exec(l)?.[1];
+    if (!k || !left.has(k)) out.push(l);
+    else if (left.get(k) !== undefined) out.push(`${k}=${left.get(k)}`);
+    if (k) left.delete(k);
+  }
+  for (const [k, v] of left) if (v !== undefined) out.push(`${k}=${v}`);
+  await rm(file, { force: true });
+  await writeFile(file, out.join('\n') + '\n', { mode: 0o600 });
+}
+
+/** A file's text; only a missing file counts as empty. */
+async function readEnvFile(file: string): Promise<string> {
+  try {
+    return await readFile(file, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return '';
+    throw err;
+  }
+}
+
 export async function setEnv(file: string, values: Record<string, string>): Promise<void> {
   const lines = (await readText(file)).split('\n').filter((l, i, all) => l !== '' || i < all.length - 1);
   const left = new Map(Object.entries(values));

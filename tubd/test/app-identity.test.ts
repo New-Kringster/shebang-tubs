@@ -1,16 +1,19 @@
 // A tub's new sign-in client joins the old one's app, so its users keep their IDs.
 // Providers and the store's syncAuth against the stand-in for the shebang account.
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, it } from 'node:test';
+import { describe, it, mock } from 'node:test';
 import { TubError } from '../src/errors.ts';
 import { parseEnv } from '../src/env.ts';
 import { Providers } from '../src/providers.ts';
 import { TubStore } from '../src/store.ts';
+import * as storeMod from '../src/store.ts';
 import { fakeAuthApis } from './fakes.ts';
 
+// The reasons a join failed are logged; the tests that look at them install their own spy.
+mock.method(console, 'error', () => {});
 const cb = (host: string) => [`https://${host}/auth/callback`];
 const rejectsWith = (p: Promise<unknown>, status: number, match: RegExp) =>
   assert.rejects(p, (e: unknown) => e instanceof TubError && e.status === status && match.test(e.message));
@@ -76,6 +79,49 @@ describe('joining a new client to the old one\'s app', () => {
     // Anything else still stops it.
     t.api.s.join = 409;
     await rejectsWith(t.p.provision('sherlock', 'notes', cb('b.example.com'), [], { ...dead, unknownOk: true }), 502, STOP);
+    await t.done();
+  });
+
+  it('does not follow a redirect: a 302 is no join, and a 307 sends nothing to the other server', async () => {
+    const t = await setup();
+    for (const redirect of [302, 307] as const) {
+      t.api.s.join = { redirect };
+      await rejectsWith(t.p.readdress('sherlock', 'notes', t.old.id, cb('b.example.com'), [], t.old), 502, STOP);
+    }
+    assert.deepEqual(t.api.s.leaked, [], 'the other server received nothing');
+    await t.done();
+  });
+
+  it('counts a 200 as joined only when it lists the added client', async () => {
+    const t = await setup();
+    t.api.s.join = 'no-id';
+    await rejectsWith(t.p.readdress('sherlock', 'notes', t.old.id, cb('b.example.com'), [], t.old), 502, STOP);
+    await t.done();
+  });
+
+  it('the server checks the added client\'s own secret', async () => {
+    const t = await setup();
+    const added = await t.p.provision('sherlock', 'notes', cb('b.example.com'), []);
+    assert.equal(await t.p.joinSherlock(t.old, { id: added.env.SHEBANG_AUTH_CLIENT_ID, secret: 'wrong' }), 'unknown');
+    await t.done();
+  });
+
+  it('says why a join failed beside the message, with no secret and nothing the server said', async () => {
+    const t = await setup();
+    const log = mock.method(console, 'error', () => {});
+    try {
+      t.api.s.join = 409;
+      await t.p.readdress('sherlock', 'notes', t.old.id, cb('b.example.com'), [], t.old).catch(() => {});
+      t.api.s.join = 'unreachable';
+      await t.p.readdress('sherlock', 'notes', t.old.id, cb('b.example.com'), [], t.old).catch(() => {});
+      const lines = log.mock.calls.map((c) => String(c.arguments[0]));
+      assert.equal(lines.length, 2);
+      assert.match(lines[0], /^notes: .*409/);
+      assert.match(lines[1], /^notes: .*could not reach/);
+      assert.ok(lines.every((l) => !l.includes(t.old.secret) && !l.includes('ids_differ')));
+    } finally {
+      log.mock.restore();
+    }
     await t.done();
   });
 
@@ -159,17 +205,97 @@ describe('syncAuth keeps users across address changes', () => {
     await t.done();
   });
 
-  it('where the caller logs and carries on, the logged message holds no secret and the record keeps its redirects', async () => {
+
+  it('a failure holds no secret, and the record keeps its redirects so the next deploy sees a difference', async () => {
     const t = await withClient();
     const secret = (await t.envNow()).SHEBANG_AUTH_CLIENT_SECRET;
     const redirects = [...t.rec.auth!.redirects];
     t.rec.domain = 'b.example.com';
     t.api.s.join = 500;
-    const logged: string[] = [];
-    await t.sync(t.rec).catch((e: Error) => logged.push(`notes: sign-in callbacks not updated: ${e.message}`));
-    assert.equal(logged.length, 1);
-    assert.ok(!logged[0].includes(secret));
-    assert.deepEqual(t.rec.auth!.redirects, redirects, 'still the old callbacks, so the next deploy sees a difference');
+    const err = await t.sync(t.rec).then(() => undefined, (e: Error) => e);
+    assert.ok(err && !err.message.includes(secret));
+    assert.deepEqual(t.rec.auth!.redirects, redirects);
+    await t.done();
+  });
+
+  it('a tub with no record and working credentials against a server without the call carries on', async () => {
+    const t = await setup('', { port: 20001, domain: 'a.example.com' });
+    await t.sync(t.rec);
+    const env = await readFile(path.join(t.dir, '.env'), 'utf8');
+    const there = await setup(env, { port: 20001, domain: 'x.example.net' });
+    there.api.s.sherlockClients.push(...t.api.s.sherlockClients);
+    there.api.s.seq = 1;
+    there.api.s.join = 'unsupported';
+    await there.sync(there.rec);
+    assert.equal((await there.envNow()).SHEBANG_AUTH_CLIENT_ID, 'sh-2');
+    await t.done();
+    await there.done();
+  });
+
+  it('says so when the record names a client whose secret is gone, and starts a new app', async () => {
+    const t = await withClient();
+    await writeFile(path.join(t.dir, '.env'), (await readFile(path.join(t.dir, '.env'), 'utf8')).replace(/^SHEBANG_AUTH_CLIENT_SECRET=.*\n/m, ''));
+    const log = mock.method(console, 'error', () => {});
+    try {
+      t.rec.domain = 'b.example.com';
+      await t.sync(t.rec);
+      const lines = log.mock.calls.map((c) => String(c.arguments[0]));
+      assert.equal(lines.length, 1);
+      assert.match(lines[0], /^notes: .*new app because its old sign-in secret is gone/);
+    } finally {
+      log.mock.restore();
+    }
+    assert.equal(t.api.s.joins.length, 0);
+    assert.equal((await t.envNow()).SHEBANG_AUTH_CLIENT_ID, 'sh-2');
+    await t.done();
+  });
+
+  it('changes the record only after .env is written', async () => {
+    const t = await withClient();
+    const before = structuredClone(t.rec.auth);
+    await chmod(t.dir, 0o500);
+    t.rec.domain = 'b.example.com';
+    try {
+      await assert.rejects(t.sync(t.rec));
+    } finally {
+      await chmod(t.dir, 0o700);
+    }
+    assert.deepEqual(t.rec.auth, before);
+    await t.done();
+  });
+
+  it('only a missing .env counts as empty: any other read error stops', async () => {
+    const t = await setup('', { port: 20001, domain: 'a.example.com' });
+    await rm(path.join(t.dir, '.env'));
+    await t.sync(t.rec); // missing: a new tub, no old client
+    assert.equal(t.api.s.sherlockClients.length, 1);
+    await rm(path.join(t.dir, '.env'));
+    await mkdir(path.join(t.dir, '.env'));
+    t.rec.domain = 'b.example.com';
+    await assert.rejects(t.sync(t.rec), /EISDIR/);
+    assert.equal(t.api.s.sherlockClients.length, 1, 'nothing was registered');
+    await t.done();
+  });
+
+  it('puts the sign-in values back after a failed address change, with no call and every other line as it was', async () => {
+    const t = await withClient();
+    const file = path.join(t.dir, '.env');
+    await writeFile(file, `# mine\nA=1\n${await readFile(file, 'utf8')}Z=last\n`);
+    const before = await readFile(file, 'utf8');
+    const saved = await storeMod.snapshotEnv(file, storeMod.AUTH_ENV_KEYS);
+    t.rec.domain = 'b.example.com';
+    await t.sync(t.rec);
+    assert.notEqual(await readFile(file, 'utf8'), before);
+    const calls = t.api.s.joins.length + t.api.s.sherlockClients.length;
+    await storeMod.restoreEnv(file, saved);
+    assert.equal(await readFile(file, 'utf8'), before);
+    assert.equal(t.api.s.joins.length + t.api.s.sherlockClients.length, calls, 'restoring called no server');
+    // A key the tub did not have is taken out again.
+    await writeFile(file, '# mine\nA=1\n');
+    const bare = await storeMod.snapshotEnv(file, storeMod.AUTH_ENV_KEYS);
+    await t.sync({ port: 20001, domain: 'c.example.com' });
+    await storeMod.restoreEnv(file, bare);
+    assert.equal(await readFile(file, 'utf8'), '# mine\nA=1\n');
     await t.done();
   });
 

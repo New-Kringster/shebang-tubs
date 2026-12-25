@@ -212,7 +212,9 @@ export function fakeAuthApis() {
     /** Calls to /oauth/v1/app/clients: who asked (the old client's ID) and which client was added. */
     joins: [] as { old: string; added: string }[],
     /** How the app clients call answers: it works, the server lacks it, or it fails with this status (or never answers). */
-    join: 'ok' as 'ok' | 'unsupported' | 'unreachable' | number,
+    join: 'ok' as 'ok' | 'unsupported' | 'unreachable' | 'no-id' | { redirect: 302 | 307 } | number,
+    /** What a server the join was redirected to received. */
+    leaked: [] as { method: string; authorization?: string; body?: string }[],
     /** Runs when a join arrives, before it answers. */
     onJoin: undefined as undefined | (() => Promise<void> | void),
     auth0Clients: new Map<string, Record<string, unknown>>(),
@@ -220,7 +222,15 @@ export function fakeAuthApis() {
     seq: 0,
   };
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
-  const fetchFn = async (input: string | URL | Request, init?: RequestInit) => {
+  // fetch's redirect handling: `redirect: 'error'` refuses one; otherwise a 307 repeats the request, a 302 asks again with GET.
+  const fetchFn = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const res = await serve(input, init);
+    const to = res.headers.get('location');
+    if (res.status < 300 || res.status > 399 || !to) return res;
+    if (init?.redirect === 'error') throw new TypeError('fetch failed: unexpected redirect');
+    return res.status === 307 ? serve(to, init) : serve(to, { method: 'GET' });
+  };
+  const serve = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = new URL(String(input));
     const method = init?.method ?? 'GET';
     const auth = (init?.headers as Record<string, string> | undefined)?.authorization;
@@ -231,15 +241,24 @@ export function fakeAuthApis() {
       s.sherlockClients.push(c);
       return json(201, c);
     }
+    if (url.host === 'elsewhere.example') {
+      s.leaked.push({ method, authorization: new Headers(init?.headers).get('authorization') ?? undefined, body: init?.body as string | undefined });
+      return json(200, { clients: [] });
+    }
     if (url.host === 'auth.shebang.pro' && url.pathname === '/oauth/v1/app/clients' && method === 'POST') {
       await s.onJoin?.();
+      if (typeof s.join === 'object') return new Response(null, { status: s.join.redirect, headers: { location: 'https://elsewhere.example/collect' } });
       if (s.join === 'unreachable') throw new TypeError('fetch failed');
       if (s.join === 'unsupported') return new Response('<html>404</html>', { status: 404 });
       if (typeof s.join === 'number') return json(s.join, { error: 'ids_differ' });
       const basic = /^Basic (.+)$/.exec((init?.headers as Record<string, string> | undefined)?.authorization ?? '')?.[1];
       const [id, secret] = Buffer.from(basic ?? '', 'base64').toString().split(':').map((h) => decodeURIComponent(h ?? ''));
       if (!s.sherlockClients.some((c) => c.client_id === id && c.client_secret === secret)) return json(401, { error: 'invalid_client' });
+      // The added client is proved by its own secret.
+      if (body.client_secret === undefined) return json(403, { error: 'different_owner' });
+      if (!s.sherlockClients.some((c) => c.client_id === String(body.client_id).toLowerCase() && c.client_secret === body.client_secret)) return json(401, { error: 'invalid_client' });
       s.joins.push({ old: id, added: body.client_id });
+      if (s.join === 'no-id') return json(200, { clients: [{ client_id: id }] });
       return json(200, { clients: [id, body.client_id].map((client_id) => ({ client_id })) });
     }
     if (url.host === 'api.clerk.com' && url.pathname === '/v1/accountless_applications' && method === 'POST') {

@@ -321,10 +321,16 @@ export class Providers {
   private async keepUsers(tub: string, old: OldClient | undefined, added: { client_id: string; client_secret: string }): Promise<void> {
     if (!old) return;
     const stop = () => new TubError(502, `Couldn't keep ${tub}'s users at its new address. Nothing changed. Try the deploy again.`);
-    const result = await this.joinSherlock(old, { id: added.client_id, secret: added.client_secret }).catch(() => {
+    // Only the status or the network error is logged: no secret, nothing the server said.
+    const why = (reason: string) => console.error(`${tub}: could not join the new sign-in client to the old one: ${reason}`);
+    const result = await this.joinSherlock(old, { id: added.client_id, secret: added.client_secret }).catch((e: Error) => {
+      why(e.message);
       throw stop();
     });
-    if (result === 'unknown' && !old.unknownOk) throw stop();
+    if (result === 'unknown' && !old.unknownOk) {
+      why('the account server does not know the old client');
+      throw stop();
+    }
   }
 
   /**
@@ -339,16 +345,25 @@ export class Providers {
         method: 'POST',
         headers: { authorization: `Basic ${Buffer.from(`${encodeURIComponent(old.id)}:${encodeURIComponent(old.secret)}`).toString('base64')}`, 'content-type': 'application/json' },
         body: JSON.stringify({ client_id: added.id, client_secret: added.secret }),
+        redirect: 'error',
         signal: AbortSignal.timeout(20_000),
       });
     } catch (err) {
-      throw new TubError(502, `could not reach sherlock: ${(err as Error).message}`);
+      throw new TubError(502, `could not reach the shebang account: ${(err as Error).message}`);
     }
-    await res.arrayBuffer().catch(() => undefined);
-    if (res.status === 200) return 'joined';
+    const text = await res.text().catch(() => '');
+    if (res.status === 200) {
+      // Joined only if the answer lists the added client.
+      let listed: unknown[] = [];
+      try {
+        listed = (JSON.parse(text) as { clients?: { client_id?: unknown }[] }).clients?.map((c) => String(c?.client_id).toLowerCase()) ?? [];
+      } catch {}
+      if (listed.includes(added.id.toLowerCase())) return 'joined';
+      throw new TubError(502, 'the shebang account answered 200 without the added client');
+    }
     if (res.status === 404) return 'unsupported';
     if (res.status === 401) return 'unknown';
-    throw new TubError(502, `sherlock answered ${res.status} when asked to join two clients`);
+    throw new TubError(502, `the shebang account answered ${res.status} when asked to join two clients`);
   }
 
   /** Deletes a client tubd created for a tub, where the provider allows it. None of today's do. */
