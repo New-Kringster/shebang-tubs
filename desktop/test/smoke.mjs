@@ -33,6 +33,8 @@ const api = createHandler({
   store: {
     servicesConsent: () => ({ agreed: false }),
     machineStats: async () => ({ machine: {} }),
+    stats: async () => ({ machine: {}, tubs: [] }),
+    usage: async () => ({ cpuPercent: [], memoryPercent: [] }),
     meshHeadView: async () => ({ choice: { kind: 'shebang' }, own: { on: false } }),
     logs: async () => '',
     get: async name => ({ name, services: [{ service: 'web', state: 'running' }] }),
@@ -361,15 +363,14 @@ try {
   await page.fill('input[name=origin]', origin);
 
   await page.locator('#attach button').click();
-  await page.locator('body.direct:not(.busy) #controls #machine-switcher').waitFor();
-  // A nearby installer can leave its floating view ahead of the dashboard.
-  // Wait for navigation and follow the same dashboard through park and resume.
-  await page.locator('main .opening').waitFor({ state: 'hidden' });
+  // The setup response signs in, so Desktop parks the local dashboard
+  // and opens its native overview. Follow that document through resume.
+  await page.locator('.live.overview').waitFor({ timeout: 15000 });
   const dashboardView = await electron.evaluateHandle(({ BrowserWindow }, url) => {
     const [win] = BrowserWindow.getAllWindows();
-    return win.contentView.children.find(view => view.webContents.getURL() === url);
+    return win.contentView.children.find(view => view.webContents.getURL().startsWith(url));
   }, origin + '/');
-  assert(await dashboardView.evaluate(view => view?.getVisible()), 'Dashboard fixture is visible');
+  assert.equal(await dashboardView.evaluate(view => view?.getVisible()), false);
   const dash = await dashboardView.evaluateHandle(view => view.webContents);
   assert.equal(await electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1);
   assert.deepEqual(
@@ -389,10 +390,7 @@ try {
   await page.locator('.machine [data-key=dashboard]').first().click();
   await page.locator('body.direct:not(.busy)').waitFor();
   await page.locator('main .opening').waitFor({ state: 'hidden' });
-  assert.equal(await electron.evaluate(async ({ BrowserWindow }) => {
-    const view = BrowserWindow.getAllWindows()[0].contentView.children.find(v => v.getVisible());
-    return view?.webContents.executeJavaScript("document.querySelector('script[type=module]').getAttribute('src')");
-  }), '/app.js');
+  assert(await dashboardView.evaluate(view => view.getVisible()), 'The same dashboard resumed');
   await click('fleet');
   await title('Machines');
   await page.locator('.app-chip', { hasText: 'notes' }).waitFor();
