@@ -1404,7 +1404,7 @@ export const SCREENS: Screen[] = [
     await p.getByRole('button', { name: 'More' }).first().click();
     await p.locator('.menu.open .menu-item', { hasText: 'Delete' }).click();
     await p.fill('dialog[open] input', 'notes');
-    await p.waitForTimeout(1500);
+    await p.waitForTimeout(2800); // hanging nearly still, so the press finds it
     const b = (await p.locator('.bin-piece').boundingBox())!;
     await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
     await p.mouse.down();
