@@ -658,7 +658,7 @@ function fold(ic, title, open) {
 }
 
 /**
- * A page of sections (a tub's, Settings'): its menu takes the sidebar over
+ * A page of sections (a tub's): its menu takes the sidebar over
  * (takeSide), each section with what it says now, and the stage shows the
  * one chosen, large. Each section keeps its own look (data-section picks its
  * colour and treatment). A hidden section is closed, so it stops polling;
@@ -726,7 +726,7 @@ function sectioned(secs, hrefOf, label, words = SECTION_WORDS, simple = (/** @ty
         else if (tools.contains(a) && advancedOn()) more.focus();
       }
       setOpen(false);
-    } }, h('span', { class: 'secnav-icon' }, sec.id === 'account' && label === 'Settings' ? ownerMark(signedOwner) : icon(sec.el.dataset.icon ?? 'box', 17)), h('span', { class: 'secnav-text' }, h('span', { class: 'secnav-title' }, sec.label ?? sec.el.dataset.title ?? sec.id), st));
+    } }, h('span', { class: 'secnav-icon' }, icon(sec.el.dataset.icon ?? 'box', 17)), h('span', { class: 'secnav-text' }, h('span', { class: 'secnav-title' }, sec.label ?? sec.el.dataset.title ?? sec.id), st));
     a.setAttribute('aria-label', sec.label ?? sec.el.dataset.title ?? sec.id);
     a.querySelector('.secnav-icon')?.append(dot);
     const extra = !simple(sec.id);
@@ -807,17 +807,118 @@ function sectioned(secs, hrefOf, label, words = SECTION_WORDS, simple = (/** @ty
   return { el: h('div', { class: 'sectioned' }, nav, stage), show, title: () => items.get(shown)?.querySelector('.secnav-title')?.textContent ?? '' };
 }
 
+/**
+ * Settings' pages: a menu of them, and every section of the page chosen, one
+ * under the other. A section stays a fold, open while its page shows and
+ * closed otherwise, since that is what loads it and stops its polling.
+ * An address may name a page or a section (#/settings/network,
+ * #/settings/mesh); a section's opens its page there. On a phone
+ * #/settings is the menu alone, and a page has a way back to it.
+ * @param {{ id: string, title: string, icon: string, about: string, secs: { id: string, el: HTMLDetailsElement }[] }[]} pages
+ * @param {Record<string, string>} words
+ */
+function settingsPages(pages, words) {
+  const nav = h('nav', { class: 'set-nav', 'aria-label': 'Settings' });
+  const stage = h('div', { class: 'sec-stage set-stage' });
+  const el = h('div', { class: 'settings-page' }, nav, stage);
+  /** @type {(typeof pages)[number] | undefined} */
+  let shown;
+  const views = new Map(pages.map((page) => {
+    const heading = h('h2', { class: 'set-title', tabindex: '-1' }, page.title);
+    const dot = h('span', { class: 'state-dot' });
+    const link = h('a', { class: 'set-link', href: `#/settings/${page.id}`, dataset: { page: page.id } },
+      h('span', { class: 'set-icon' }, page.id === 'account' ? ownerMark(signedOwner) : icon(page.icon, 19), dot),
+      h('span', { class: 'set-name' }, page.title, h('small', { 'aria-hidden': 'true' }, page.about)), icon('chevron', 17));
+    link.setAttribute('aria-label', page.title);
+    // The dot says something on the page needs a look, and its tip says what.
+    const sync = () => {
+      const wrong = page.secs.filter((x) => x.el.dataset.statusTone === 'bad' || x.el.dataset.statusTone === 'warn');
+      const said = wrong.map((x) => `${x.el.dataset.title}: ${x.el.dataset.status}`).join(' · ');
+      link.dataset.tone = wrong.some((x) => x.el.dataset.statusTone === 'bad') ? 'bad' : wrong.length ? 'warn' : 'off';
+      if (said) link.setAttribute('aria-description', said);
+      else link.removeAttribute('aria-description');
+      if (said) link.dataset.tip = said;
+      else delete link.dataset.tip;
+    };
+    for (const sec of page.secs) {
+      sec.el.classList.add('set-sec');
+      sec.el.dataset.section = sec.id;
+      sec.el.addEventListener('foldstatus', sync);
+      // The address follows the section being used, so a reload or a copied link comes back to it.
+      sec.el.addEventListener('focusin', () => {
+        if (shown !== page || !location.hash.startsWith('#/settings')) return;
+        shownHash = `#/settings/${sec.id}`;
+        if (location.hash !== shownHash) history.replaceState(history.state, '', shownHash);
+      });
+      const summary = /** @type {HTMLElement | null} */ (sec.el.querySelector(':scope > summary'));
+      // Its summary is a heading here, not a switch.
+      summary?.addEventListener('click', (e) => e.preventDefault());
+      summary?.setAttribute('tabindex', '-1');
+      const title = summary?.querySelector('.fold-title');
+      title?.setAttribute('role', 'heading');
+      title?.setAttribute('aria-level', '3');
+      if (words[sec.id]) summary?.after(h('p', { class: 'set-desc' }, words[sec.id]));
+    }
+    sync();
+    nav.append(link);
+    const view = h('section', { class: 'set-page', hidden: true, dataset: { page: page.id } },
+      h('header', { class: 'set-head' }, h('a', { class: 'set-back', href: '#/settings' }, icon('chevron', 17), 'Settings'), heading),
+      ...page.secs.map((x) => x.el));
+    stage.append(view);
+    return [page, { link, view, heading }];
+  }));
+  let settle = 0;
+  /** Sections above it are still loading: keep the one asked for in place until they are, or until the reader moves. @param {HTMLElement} target */
+  function hold(target) {
+    const at = ++settle;
+    const place = () => target.scrollIntoView({ block: 'start' });
+    const view = /** @type {HTMLElement} */ (target.parentElement);
+    const sizes = new ResizeObserver(() => (at === settle && target.isConnected ? place() : sizes.disconnect()));
+    const stop = () => {
+      sizes.disconnect();
+      clearTimeout(timer);
+      for (const kind of ['wheel', 'touchstart', 'pointerdown', 'keydown']) window.removeEventListener(kind, stop);
+    };
+    const timer = window.setTimeout(stop, 3000);
+    for (const kind of ['wheel', 'touchstart', 'pointerdown', 'keydown']) window.addEventListener(kind, stop, { passive: true });
+    sizes.observe(view);
+    place();
+  }
+  /** @param {string | undefined} id @param {boolean} [focus] moved by the reader, so the keyboard follows */
+  const show = (id, focus = false) => {
+    const page = pages.find((x) => x.id === id || x.secs.some((sec) => sec.id === id)) ?? pages[0];
+    const view = views.get(page);
+    if (!view) return;
+    el.classList.toggle('at-menu', !id);
+    if (shown !== page) {
+      shown = page;
+      for (const [other, v] of views) {
+        const on = other === page;
+        v.view.hidden = !on;
+        for (const sec of other.secs) if (sec.el.open !== on) sec.el.open = on;
+        if (on) v.link.setAttribute('aria-current', 'page');
+        else v.link.removeAttribute('aria-current');
+      }
+      move(view.view, { opacity: [0, 1] }, { duration: 0.2 });
+    }
+    // The first section is the top of its page already.
+    const target = page.secs.slice(1).find((x) => x.id === id)?.el;
+    settle++;
+    if (target) hold(target);
+    else if (focus) window.scrollTo({ top: 0 });
+    if (focus) (target?.querySelector('summary') ?? (id ? view.heading : view.link)).focus({ preventScroll: true });
+  };
+  return { el, show, title: () => shown?.title ?? '' };
+}
+
 /** A tub’s everyday sections, plus any pages it made. */
 const TUB_SIMPLE = new Set(['glance', 'services', 'logs', 'deploys']);
 
 /** Sections that moved into another: their addresses, in links people kept, go there. @type {Record<string, string>} */
 const MOVED_SECTIONS = { limits: 'resources', metrics: 'resources', history: 'deploys', danger: 'glance' };
 
-/** Settings sections shown with Advanced off. */
-const SETTINGS_SIMPLE = new Set(['connect','sharing','about', 'updates', 'agents', 'public', 'signin', 'account']);
-
 /** Sections with nothing to say in the sidebar: no placeholder waits for their status. */
-const QUIET_SECTIONS = new Set(['logs', 'files', 'agents', 'key', 'about']);
+const QUIET_SECTIONS = new Set(['logs', 'files']);
 
 /** Unsaved work on the page now: each says what would be lost, or nothing. @type {Set<() => string | undefined>} */
 const unsavedWork = new Set();
@@ -849,10 +950,16 @@ const SECTION_WORDS = {
   github: 'Deploy from a repository, and keep each tub\'s code there.',
   disks: 'Whether new tubs get a disk of their own.',
   agents: 'Let an agent deploy and manage tubs with a key of its own.',
-  design: 'Optional: the colours, type and corners every app built here shares. Agents read it before they build a page.',
   rules: 'How agents work here: they read these first, so they go ahead instead of stopping to ask.',
   key: 'The key scripts use. Agents should sign in instead.',
   about: 'This instance: its name, version and ports.',
+  updates: 'When this instance updates itself, and to which release.',
+  alerts: 'What to be told about, and where.',
+  account: 'How you sign in to this dashboard.',
+  keys: 'Give a key once and every app that needs it gets it.',
+  connect: 'Reach this machine from your other computers.',
+  sharing: 'Share relays and mesh tunnels with other Tubs owners.',
+  offsite: 'A second copy of every snapshot, in a bucket of yours.',
 };
 
 /** The page of sections showing now, so moving between its sections doesn't build the page again. @type {{ key: string, show: (id: string | undefined, focus?: boolean) => void, title: () => string } | undefined} */
@@ -3601,9 +3708,10 @@ const TUB_SECTION_NAMES = /** @type {[string, string, string?][]} */ ([
 ]);
 /** Settings' sections, in words. */
 const SETTINGS_NAMES = /** @type {[string, string][]} */ ([
+  ['updates', 'Updates'], ['connect', 'Connect'],
   ['public', 'Web addresses'], ['signin', 'Sign-in for your apps'], ['services', 'Shebang services'], ['analytics', 'Analytics'],
   ['account', 'Your account'], ['github', 'GitHub'], ['snapshots', 'Snapshots'], ['offsite', 'Off-site copies'], ['alerts', 'Alerts'],
-  ['rules', 'House rules'], ['keys', 'Shared keys'], ['design', 'Design system'], ['mesh', 'Mesh and relay'], ['sharing','Sharing'], ['disks', 'Disks'], ['agents', 'Agents'], ['key', 'Instance API key'], ['about', 'About this instance'],
+  ['rules', 'House rules'], ['keys', 'Shared keys'], ['mesh', 'Mesh and relay'], ['sharing','Sharing'], ['disks', 'Disks'], ['agents', 'Connected agents'], ['key', 'Instance API key'], ['about', 'About this instance'],
 ]);
 
 /** @typedef {{ label: string, sub?: string, ic: string, words: string, go: () => void, rank: number, tool?: string }} GoItem */
@@ -3977,8 +4085,7 @@ function disksCard(open) {
     });
     swap(
       body,
-      h('label', { class: 'relay-extra mesh-switch' }, h('span', {}, h('strong', {}, 'A disk of its own for each new tub'), h('span', { class: 'muted small' }, machineDiskWords(m))), sw),
-      h('p', { class: 'muted small' }, 'Tubs that have one keep it either way. Give an existing tub one, or take it back to a folder, on its page under Disk.'),
+      identityCard(null, 'A disk of its own for each new tub', `${machineDiskWords(m)} To change a tub you already have, open Disk on its page.`, sw),
       oldImages(),
     );
   };
@@ -3990,40 +4097,35 @@ function disksCard(open) {
 function oldImages() {
   const out = h('div', { class: 'old-images' });
   const look = async () => {
-    out.replaceChildren(h('h3', {}, 'Old images'), pending('Looking'));
+    out.replaceChildren(identityCard(null, 'Old images', 'Looking for builds nothing uses.', pending('Looking')));
     try {
       /** @type {{ images: { id: string, tags?: string[], bytes: number, created: string, why: string }[], bytes: number }} */
       const r = await api('GET', '/v1/images');
-      out.replaceChildren(...[
-        h('h3', {}, 'Old images'),
-        h('p', { class: 'muted small' }, r.images.length ? `${r.images.length} image${r.images.length === 1 ? '' : 's'} nothing uses, ${bytes(r.bytes)} in all. Each tub keeps its last few builds for going back quickly; those are not counted here.` : 'None: every image tubd built is in use or kept for going back.'),
-        r.images.length
-          ? h('ul', { class: 'old-image-list' }, ...r.images.slice(0, 8).map((i) => h('li', {}, h('span', { class: 'mono' }, i.tags?.[0] ?? i.id), h('span', { class: 'muted small' }, ` ${i.why} · ${bytes(i.bytes)}`))), r.images.length > 8 ? h('li', { class: 'muted small' }, `and ${r.images.length - 8} more`) : null)
-          : null,
-        r.images.length
-          ? btn('trash', `Remove them (${bytes(r.bytes)})`, {
-              class: 'btn btn-small',
-              onclick: async () => {
-                if (!(await confirmDialog({ title: ['Remove unused images', `${r.images.length} image${r.images.length === 1 ? '' : 's'}, ${bytes(r.bytes)}`], words: 'Rebuilt or downloaded again if needed.', act: 'Remove', danger: true, icon: 'trash' }))) return;
-                const slip = printSlip('Clean up old images');
-                try {
-                  /** @type {{ removed: number, bytes: number }} */
-                  const done = await api('POST', '/v1/images/prune', {});
-                  slip.done(true);
-                  toast(`Removed ${done.removed}, ${bytes(done.bytes)} back.`);
-                } catch (err) {
-                  slip.done(false, err instanceof Error ? err.message : String(err));
-                }
-                await look();
-              },
-            })
-          : null,
-      ].filter((x) => x !== null));
+      const n = r.images.length;
+      const remove = btn('trash', `Remove them (${bytes(r.bytes)})`, {
+        class: 'btn btn-small',
+        onclick: async () => {
+          if (!(await confirmDialog({ title: ['Remove unused images', `${n} image${n === 1 ? '' : 's'}, ${bytes(r.bytes)}`], words: 'Rebuilt or downloaded again if needed.', act: 'Remove', danger: true, icon: 'trash' }))) return;
+          const slip = printSlip('Clean up old images');
+          try {
+            /** @type {{ removed: number, bytes: number }} */
+            const done = await api('POST', '/v1/images/prune', {});
+            slip.done(true);
+            toast(`Removed ${done.removed}, ${bytes(done.bytes)} back.`);
+          } catch (err) {
+            slip.done(false, err instanceof Error ? err.message : String(err));
+          }
+          await look();
+        },
+      });
+      out.replaceChildren(
+        identityCard(null, 'Old images', n ? `${n} image${n === 1 ? '' : 's'} nothing uses, ${bytes(r.bytes)} in all. Each tub keeps its last few builds for going back quickly; those are not counted here.` : 'None: every image tubd built is in use or kept for going back.', ...(n ? [remove] : [])),
+        ...(n ? [h('ul', { class: 'old-image-list' }, ...r.images.slice(0, 8).map((i) => h('li', {}, h('span', { class: 'mono' }, i.tags?.[0] ?? i.id), h('span', { class: 'muted small' }, ` ${i.why} · ${bytes(i.bytes)}`))), n > 8 ? h('li', { class: 'muted small' }, `and ${n - 8} more`) : null)] : []));
     } catch (err) {
-      out.replaceChildren(h('h3', {}, 'Old images'), errorBox(err));
+      out.replaceChildren(identityCard(null, 'Old images', 'Could not look for them.'), errorBox(err));
     }
   };
-  out.append(h('h3', {}, 'Old images'), h('p', { class: 'muted small' }, 'Builds nothing uses any more take disk space until removed.'), btn('search', 'Look for them', { class: 'btn btn-small', onclick: () => look() }));
+  out.append(identityCard(null, 'Old images', 'Builds nothing uses any more take disk space until removed.', btn('search', 'Look for them', { class: 'btn btn-small', onclick: () => look() })));
   return out;
 }
 
@@ -9858,7 +9960,7 @@ function relaySettings(mesh,inst) {
       const ready=configured(key);
       return h('div',{class:'service-actions'},
         ready?btn('grid','Apps',{class:'btn btn-small',onclick:()=>relayAppDialog(key,title,s,load)}):null,
-        btn(ready?'gear':'plus',ready?'Configure':'Setup',{class:'btn btn-small service-setup'+(ready?'':' btn-primary'),onclick:()=>configure(key,title)}),
+        btn(ready?'gear':'plus',ready?'Configure':'Set up',{class:'btn btn-small service-setup',onclick:()=>configure(key,title)}),
         ready?toggle(key,title):null);
     }
     /** @param {string} title @param {string} logo @param {string} description @param {string[]} endpoints */
@@ -9884,7 +9986,7 @@ function relaySettings(mesh,inst) {
     const ready=configured('broker');
     const broker=h('section',{class:'relay-box relay-service',dataset:{service:'broker'}},
       h('div',{class:'relay-heading'},h('h3',{},s.kind==='shebang'?shebangMark(24):icon('server',22),s.kind==='shebang'?'Shebang MQTT & TURN':'MQTT & TURN'),
-        btn(ready?'gear':'plus',ready?'Configure':'Setup',{class:'btn btn-small service-setup'+(ready?'':' btn-primary'),onclick:()=>configure('broker','MQTT & TURN')})),
+        btn(ready?'gear':'plus',ready?'Configure':'Set up',{class:'btn btn-small service-setup',onclick:()=>configure('broker','MQTT & TURN')})),
       ready?[h('strong',{class:'relay-hostname'},current),mqtt,turn]:note('Choose one head for messaging and WebRTC calls.'));
     const portCard = h('section',{class:'relay-box relay-ports',dataset:{service:'ports'}},
       h('div',{class:'relay-heading'},h('h3',{},hostedPorts?shebangMark(24):icon('route',22),hostedPorts?'Shebang Port Relay':'Port relay'),controls('ports','Port relay')),
@@ -10167,10 +10269,7 @@ function sharingCard(open) {
       h('div',{class:'relay-heading'},h('h3',{},icon(glyph,21),title)));
     root.replaceChildren();
     if(s.privateKind!=='join'){
-      const give=card('Share with friends','share');
-      give.append(note('Choose services and set limits for each friend. Each person gets a private, one-time code.'),
-        btn('plus','New share',{class:'btn btn-small btn-primary',onclick:()=>editor(s)}));
-      root.prepend(give);
+      root.append(sectionAct(btn('plus','New share',{class:'btn btn-small',onclick:()=>editor(s)})));
     }
     if (!on) {
       const setup=card('Sharing is unavailable','share');
@@ -10207,6 +10306,11 @@ function sharingCard(open) {
       }
       root.append(joined);
     } else if(on && s.privateKind==='own'){
+      if(!shares.length){
+        const none=card('No shares yet','share');
+        none.append(note('Choose services and set limits for each friend. Each person gets a private, one-time code.'));
+        root.append(none);
+      }
       for(const g of [...shares].sort((a,b)=>Number(!!b.connected)-Number(!!a.connected))) {
         const who=g.name||'Pending invitation',r=g.rules,usage=s.usage?.[g.id];
         const section=card(who,g.connected?'server':'key');
@@ -10343,7 +10447,7 @@ function meshCard(inst,open) {
           catch(e){status.replaceChildren(errorBox(e));start.disabled=false;}
         };
         action.replaceChildren(apps(),btn('gear','Configure',{class:'btn btn-small mesh-configure mesh-setup-open',onclick:configure}),start);
-      } else action.replaceChildren(btn('plus','Setup',{class:'btn btn-primary btn-small mesh-setup-open',disabled:busy,onclick:configure}));
+      } else action.replaceChildren(btn('plus','Set up',{class:'btn btn-small mesh-setup-open',disabled:busy,onclick:configure}));
       swap(head,h('p',{class:'muted small'},'Connect your tubs and devices on a private network.'));
       return;
     }
@@ -10380,7 +10484,7 @@ function meshCard(inst,open) {
           c.kind === 'own' ? v.own.settings?.endpoint ?? c.host : c.kind === 'join' ? c.automatic ? 'Selected automatically for your fleet' : c.server : 'Hosted by Shebang'))),
       h('div', { class: 'row' },
 
-        url ? h('a', { class: 'btn btn-small', href: url }, icon('route', 16), 'Network center') : null)),
+        url ? h('a', { class: 'btn btn-small', href: url }, 'Network center') : null)),
       c.kind === 'own' ? h('div', { class: 'mesh-capacity' }, h('span', {}, 'Maximum devices'), h('strong', {}, limit)) : capacity,
       c.kind === 'own' && !v.own.ready ? h('p', { class: 'muted small' }, v.own.error || 'Head starting…') : null);
   };
@@ -10939,8 +11043,8 @@ function sourceDialog(name, src, after) {
   });
 }
 
-/** Connecting with a token the owner made. @param {HTMLElement} error @param {() => Promise<void>} after */
-function githubTokenForm(error, after) {
+/** Connecting with a token the owner made. @param {HTMLElement} error @param {() => Promise<void>} after @param {string} [cls] */
+function githubTokenForm(error, after, cls = 'btn') {
   const token = h('input', { type: 'password', autocomplete: 'off', required: true, placeholder: 'ghp_… or github_pat_…', spellcheck: 'false' });
   return h(
     'form',
@@ -10959,7 +11063,7 @@ function githubTokenForm(error, after) {
       },
     },
     h('label', { class: 'field' }, h('span', {}, 'Token'), token, h('span', { class: 'hint' }, 'A classic token with the repo scope, or a fine-grained one with Contents, Administration and Webhooks on the repositories tubs use.')),
-    h('div', { class: 'actions' }, h('button', { class: 'btn', type: 'submit' }, 'Connect with the token')),
+    h('div', { class: 'actions' }, h('button', { class: cls, type: 'submit' }, 'Connect')),
   );
 }
 
@@ -11193,7 +11297,15 @@ function ghAvatar(src, size) {
   return img;
 }
 
-/** Settings: the owner's GitHub account. @param {boolean} [open] */
+/** Connecting with a token instead, in a popup of its own. @param {() => Promise<void>} after */
+function githubTokenDialog(after) {
+  dialog((close) => {
+    const error = h('div', { role: 'alert' });
+    return [h('h2', {}, 'Connect with a token'), githubTokenForm(error, async () => { close(); await after(); }, 'btn btn-primary'), error];
+  });
+}
+
+/** Settings: the owner's GitHub account, as one row: how it stands, and the one thing to press. @param {boolean} [open] */
 function githubCard(open) {
   const s = fold('github', 'GitHub', open);
   s.el.querySelector('summary .disc')?.replaceChildren(h('img', { src: '/brands/github.svg', alt: '', width: 22, height: 22 }));
@@ -11201,58 +11313,63 @@ function githubCard(open) {
   s.body.append(h('p', { class: 'loading' }, 'Checking GitHub'));
   /** @type {number | undefined} */
   let timer;
+  let shown = '';
   const draw = async () => {
     clearTimeout(timer);
     /** @type {[GitHubStatus, Tunnel | undefined]} */
     const [gh, t] = await Promise.all([api('GET', '/v1/github'), api('GET', '/v1/tunnel').catch(() => undefined)]);
     if (!gh) return;
-    const reach = t?.dashboard
-      ? h('p', { class: 'hint' }, icon('info', 14), 'Creates a new build every time you push to your repo, consult your agent to have it setup for your tubs.')
-      : hint(h('p', { class: 'muted small' }, icon('clock', 13), ' tubd asks GitHub for new commits every minute.'), noteBody('Polling', 'The dashboard has no public address for GitHub to reach. Connect a domain under Web addresses and tubd publishes the dashboard at tub.<your domain>, so pushes arrive at once.'));
-    const disconnect = h('button', {
-      class: 'btn btn-small btn-danger',
-      type: 'button',
-      onclick: async () => {
-        try {
-          await api('DELETE', '/v1/github');
-          toast('GitHub is disconnected. Revoke tubd on GitHub too if you are done with it.');
-        } catch {
-          // the toast says why
-        }
-        await draw();
-      },
-    }, 'Disconnect');
-    if (gh.connected && !gh.refused && !gh.pending) {
-      s.status(gh.login ?? 'Connected', 'ok');
-      s.body.replaceChildren(
-        identityCard(ghAvatar(gh.avatar, 38),
-          gh.login ? out('https://github.com/' + encodeURIComponent(gh.login), { class: 'github-profile' }, gh.login, icon('external', 14)) : 'GitHub',
-          gh.via === 'token' ? 'GitHub · Personal token' : 'GitHub connected',
-          disconnect,
-        ),
-        reach,
-
-      );
-      return;
-    }
-    s.status(gh.pending ? 'Waiting for you on GitHub' : gh.refused ? 'Connect again' : 'Not connected', gh.pending || gh.refused ? 'warn' : 'off');
-    const error = h('div');
-    if (gh.error) error.append(errorBox(new ApiError(400, gh.error)));
-    const tokenForm = githubTokenForm(error, draw);
-    const pending = gh.pending;
-    const code = pending ? githubCode(pending, draw) : null;
-    const start = githubStart(draw, gh.refused ? 'Connect again' : undefined);
-    s.body.replaceChildren(
-      gh.refused
-        ? h('p', { class: 'github-refused' }, `GitHub no longer accepts the sign-in for ${gh.login ?? 'this account'}. Pushes don’t deploy until you connect again.`)
-        : h('p', { class: 'muted' }, 'Connect GitHub so a tub can follow a repository, and agents can keep each tub in a private one.'),
-      error,
-      gh.device ? (code ?? h('div', { class: 'row' }, start, gh.refused ? disconnect : h('span', { class: 'muted small' }, 'You approve it on github.com; no password here.'))) : gh.refused ? disconnect : '',
-      gh.device ? h('details', { class: 'alt section' }, h('summary', {}, 'Use a token instead'), tokenForm) : tokenForm,
-      reach,
-    );
+    const { pending } = gh;
     // The approval happens on GitHub: keep looking until it lands.
     if (pending) timer = window.setTimeout(() => s.el.isConnected && draw().catch(() => undefined), 3000);
+    // Drawn only when something changed, so a button being pressed stays put.
+    const now = JSON.stringify([gh, !!t?.dashboard]);
+    if (now === shown) return;
+    shown = now;
+
+    /** @param {string} path @param {string} [done] */
+    const drop = (path, done) => async () => {
+      try {
+        await api('DELETE', path);
+        if (done) toast(done);
+      } catch {
+        // the toast says why
+      }
+      await draw();
+    };
+    const quiet = (/** @type {string} */ label, /** @type {() => unknown} */ onclick) => h('button', { class: 'btn btn-quiet', type: 'button', onclick }, label);
+    const disconnect = drop('/v1/github', 'GitHub is disconnected. Revoke tubd on GitHub too if you are done with it.');
+    const token = () => githubTokenDialog(draw);
+    const who = gh.login ?? 'GitHub';
+
+    /** @type {HTMLElement} */
+    let row;
+    if (pending) {
+      s.status('Waiting for you on GitHub', 'warn');
+      row = identityCard(null, h('span', { class: 'github-code' }, pending.userCode), 'Enter this code on GitHub to connect',
+        quiet('Cancel', drop('/v1/github/connect')),
+        githubBtn('Open GitHub', () => {
+          copyGithubCode(pending.userCode).then((ok) => ok && toast('Code copied'));
+          openGithubWindow(pending.verificationUri);
+        }));
+    } else if (gh.connected && gh.refused) {
+      s.status('Connect again', 'warn');
+      row = identityCard(ghAvatar(gh.avatar, 38), `${who} was signed out`, 'Pushes don’t deploy until you connect again',
+        quiet('Disconnect', disconnect),
+        gh.device ? githubStart(draw, 'Connect again') : githubBtn('Use a token', token));
+    } else if (gh.connected) {
+      s.status(gh.login ?? 'Connected', 'ok');
+      row = identityCard(ghAvatar(gh.avatar, 38),
+        gh.login ? out('https://github.com/' + encodeURIComponent(gh.login), { class: 'github-profile' }, gh.login, icon('external', 14)) : 'GitHub',
+        t?.dashboard ? 'Each push deploys right away' : hint(h('span', {}, 'Checks for new commits every minute'), noteBody('Every minute', 'GitHub has no public address to reach this dashboard at. Connect a domain under Web addresses and pushes deploy right away.')),
+        h('button', { class: 'btn btn-small btn-danger', type: 'button', onclick: disconnect }, 'Disconnect'));
+    } else {
+      s.status('Not connected', 'off');
+      row = identityCard(null, 'Not connected', 'Connect once, then each push goes live',
+        ...(gh.device ? [quiet('Use a token', token), githubStart(draw)] : [githubBtn('Use a token', token)]));
+    }
+    row.classList.add('github-row');
+    s.body.replaceChildren(gh.error && !pending ? errorBox(new ApiError(400, gh.error)) : '', row);
   };
   draw().catch((err) => s.body.replaceChildren(errorBox(err)));
   return s.el;
@@ -11273,12 +11390,11 @@ function snapshotsCard(open) {
     const week = h('div', { class: 'snapshot-week', 'aria-hidden': 'true' },
       Array.from({ length: 7 }, (_, day) => h('i', { class: l.everyHours && Math.ceil(day * 24 / l.everyHours) * l.everyHours < (day + 1) * 24 ? 'scheduled' : '' })));
     s.body.replaceChildren(
+      sectionAct(btn('gear', 'Change', { class: 'btn btn-small', onclick: () => limitsDialog(undefined, l, draw) })),
       h('div', { class: 'settings-facts snapshot-facts' },
-        settingFact('layers', 'Copy limit per tub', String(l.maxCount), stack),
-        settingFact('drive', 'Storage per tub', bytes(l.maxBytes), h('small', {}, 'Across all copies')),
-        settingFact('calendar', 'Schedule', schedule, week)),
-      h('div', { class: 'settings-foot' }, h('span', { class: 'muted small' }, 'Snapshots you can revert back to. 🙏'),
-        btn('gear', 'Change', { class: 'btn btn-small', onclick: () => limitsDialog(undefined, l, draw) })));
+        settingFact('Copy limit per tub', String(l.maxCount), stack),
+        settingFact('Storage per tub', bytes(l.maxBytes), h('small', {}, 'Across all copies')),
+        settingFact('Schedule', schedule, week)));
   };
   draw().catch((err) => s.body.replaceChildren(errorBox(err)));
   return s.el;
@@ -11312,23 +11428,21 @@ function alertsCard(open) {
       await draw();
     };
     const groups = [
-      { title: 'Deployments', glyph: 'rocket', pattern: /^(deploy|source|preview)\./ },
-      { title: 'Apps', glyph: 'box', pattern: /^(tub|task)\./ },
-      { title: 'Backups', glyph: 'camera', pattern: /^(snapshot|offsite)\./ },
-      { title: 'Infrastructure', glyph: 'server', pattern: /.*/ },
+      { title: 'Deployments', pattern: /^(deploy|source|preview)\./ },
+      { title: 'Apps', pattern: /^(tub|task)\./ },
+      { title: 'Backups', pattern: /^(snapshot|offsite)\./ },
+      { title: 'Infrastructure', pattern: /.*/ },
     ];
     const categories = groups.map(group => {
       const items = events.filter(([id]) => groups.find(g => g.pattern.test(id)) === group);
       if (!items.length) return null;
       const count = h('small');
-      const dots = h('span', { class: 'event-dots', 'aria-hidden': 'true' });
       const update = () => {
         count.textContent = items.filter(([, item]) => item.on).length + ' of ' + items.length + ' on';
-        dots.replaceChildren(...items.map(([, item]) => h('i', { class: item.on ? 'enabled' : '' })));
       };
       update();
       return h('details', { class: 'event-group' },
-        h('summary', {}, icon(group.glyph, 19), h('strong', {}, group.title), dots, count, icon('chevron', 15)),
+        h('summary', {}, h('strong', {}, group.title), count, icon('chevron', 15)),
         items.map(([id, item]) => {
           const toggle = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: item.on });
           toggle.onchange = async () => {
@@ -11346,13 +11460,11 @@ function alertsCard(open) {
     });
     s.body.replaceChildren(
       h('div', { class: 'event-groups' }, categories),
-      h(
-        'div',
-        { class: 'row alert-numbers' },
-        h('label', { class: 'field' }, h('span', {}, 'Quiet time'), h('select', { onchange: (/** @type {Event} */ ev) => set({ quietMinutes: Number(/** @type {HTMLSelectElement} */ (ev.target).value) }) }, ...[15, 60, 240, 1440].map((m) => h('option', { value: String(m), selected: m === a.settings.quietMinutes }, m < 60 ? `${m} minutes` : m < 1440 ? `${m / 60} hour${m === 60 ? '' : 's'}` : 'A day')))),
-        h('label', { class: 'field' }, h('span', {}, 'Disk nearly full at'), h('select', { onchange: (/** @type {Event} */ ev) => set({ diskPercent: Number(/** @type {HTMLSelectElement} */ (ev.target).value) }) }, ...[80, 85, 90, 95].map((p) => h('option', { value: String(p), selected: p === a.settings.diskPercent }, `${p}%`)))),
-      ),
-      h('div', { class: 'settings-foot' }, h('h3', {}, icon('route', 18), 'Webhooks'),
+      identityCard(null, 'Quiet time', 'How long before the same alert is sent again.',
+        h('select', { 'aria-label': 'Quiet time', onchange: (/** @type {Event} */ ev) => set({ quietMinutes: Number(/** @type {HTMLSelectElement} */ (ev.target).value) }) }, ...[15, 60, 240, 1440].map((m) => h('option', { value: String(m), selected: m === a.settings.quietMinutes }, m < 60 ? `${m} minutes` : m < 1440 ? `${m / 60} hour${m === 60 ? '' : 's'}` : 'A day')))),
+      identityCard(null, 'Disk nearly full at', 'When the disk alert is sent.',
+        h('select', { 'aria-label': 'Disk nearly full at', onchange: (/** @type {Event} */ ev) => set({ diskPercent: Number(/** @type {HTMLSelectElement} */ (ev.target).value) }) }, ...[80, 85, 90, 95].map((p) => h('option', { value: String(p), selected: p === a.settings.diskPercent }, `${p}%`)))),
+      h('div', { class: 'settings-foot' }, h('h3', {}, 'Webhooks'),
         btn('plus', 'Add webhook', { class: 'btn btn-small add-channel', onclick: () =>
           setupDialog('Add webhook', close => channelForm(async () => { close(); await draw(); })) })),
 
@@ -11364,11 +11476,10 @@ function alertsCard(open) {
               h(
                 'li',
                 { class: 'channel' },
-                h('span', { class: 'state-dot', dataset: { tone: !c.last ? 'off' : c.last.ok ? 'ok' : 'bad' } }),
                 h('div', { class: 'channel-main' }, h('b', {}, c.name ?? new URL(c.url).host), h('span', { class: 'muted small' },
                   [c.format === 'json' ? 'Signed JSON' : c.format === 'ntfy' ? 'ntfy' : 'Slack',
-                    c.events?.length ? c.events.length + ' events' : 'All enabled events',
-                    c.last ? (c.last.ok ? 'Delivered ' : 'Failed ') + ago(c.last.at) : 'Untested'].join(' · '))),
+                    c.events?.length ? c.events.length + ' events' : 'All enabled events'].join(' · ') + ' · ',
+                  h('span', { class: c.last && !c.last.ok ? 'bad' : '' }, c.last ? (c.last.ok ? 'Delivered ' : 'Failed ') + ago(c.last.at) : 'Untested'))),
                 btn('zap', 'Test', {
                   class: 'btn btn-small btn-quiet',
                   onclick: async () => {
@@ -11397,15 +11508,14 @@ function alertsCard(open) {
           )
         : h('p', { class: 'muted small' }, 'No webhooks connected.'),
       h('div', { class: 'alert-feed' },
-        h('h3', {}, icon('history', 18), 'Recent alerts'),
+        h('h3', {}, 'Recent alerts'),
         a.recent.length ? a.recent.map(r => {
           const row = h(r.detail ? 'summary' : 'div', { class: 'alert-line' }, h('i', { class: 'state-dot' }),
             h('strong', {}, r.title), h('small', {}, ago(r.at)), r.detail ? icon('chevron', 15) : null);
           const tone = r.level === 'error' ? 'bad' : r.level === 'warning' ? 'warn' : 'ok';
           return r.detail ? h('details', { dataset: { tone } }, row, h('p', {}, r.detail)) : h('div', { dataset: { tone } }, row);
         }) : h('p', {class:'muted small'}, 'No recent alerts.')),
-      h('div', { class:'activity-access' }, h('div', {}, h('h3', {}, icon('clock',18), 'Activity', unseen),
-          h('p', {class:'muted small'}, 'Changes made by you and your agents.')),
+      identityCard(null, h('span', { class: 'activity-name' }, 'Activity', unseen), 'Changes made by you and your agents.',
           btn('history','View activity',{id:'view-activity',class:'btn btn-small','aria-haspopup':'dialog',onclick:openReceipts})),
     );
   };
@@ -11563,13 +11673,13 @@ function offsiteCard(open) {
       return form;
     });
     const status = o.last ? (o.last.ok ? 'Last copy ' : 'Copy failed ') + ago(o.last.at) : 'No copies yet';
-    s.body.replaceChildren(identityCard(icon('cloud', 24), o.bucket || 'Cloud storage',
-      o.bucket ? (o.on ? 'Automatic copies on' : 'Automatic copies off') : 'Back up snapshots in an S3-compatible bucket.',
-      btn('gear', o.bucket ? 'Manage' : 'Set up', { class: 'btn btn-primary btn-small offsite-open', onclick: configure })),
+    s.body.replaceChildren(sectionAct(btn('gear', o.bucket ? 'Change' : 'Set up', { class: 'btn btn-small offsite-open', onclick: configure })),
       ...(o.bucket ? [h('div', { class: 'settings-facts' },
-        settingFact('layers', 'Copies per tub', String(o.keep)),
-        settingFact('shield', 'Encryption', o.encrypted ? 'Enabled' : 'Off'),
-        settingFact(o.last?.ok === false ? 'alert' : 'clock', 'Activity', status))] : []));
+        settingFact('Bucket', o.bucket),
+        settingFact('Automatic copies', o.on ? 'On' : 'Off'),
+        settingFact('Copies per tub', String(o.keep)),
+        settingFact('Encryption', o.encrypted ? 'Enabled' : 'Off'),
+        settingFact('Activity', status))] : [h('p', { class: 'muted small set-none' }, 'Not set up. Works with any S3-compatible bucket.')]));
   };
   draw().catch((err) => s.body.replaceChildren(errorBox(err)));
   return s.el;
@@ -12379,30 +12489,10 @@ function analyticsCard(open) {
     const counted = s.tubs.filter((t) => !t.off);
     const published = s.tubs.filter(t => t.hostnames.length);
     const local = s.tubs.filter(t => !t.hostnames.length);
-    swap(
-      body,
-      h(
-        'label',
-        { class: 'an-traffic-switch' },
-        tsw,
-        h(
-          'span',
-          {},
-          h('strong', {}, 'Count every request'),
-          h('p', { class: 'muted small' }, 'Track visitors, response times, errors and bots on public web addresses.'),
-        ),
-      ),
-      h('h3', { class: 'group-head' }, 'Pageviews and events'),
-      seg,
-      h('p', { class: 'muted an-mode-words' }, cur[3]),
-      s.mode === 'shebang' && !s.shebang.available ? h('p', { class: 'muted small relay-note' }, icon('lock', 14), `By shebang needs Shebang services: ${s.shebang.reason ?? 'not available now'}. `, h('a', { href: '#/settings/services' }, 'Shebang services')) : null,
-      h('hr', { class: 'group-rule' }),
-      h('h3', { class: 'group-head' }, 'Your tubs', h('span', { class: 'muted small an-count' }, nothing ? 'none counted' : `${counted.length} of ${s.tubs.length} counted`)),
-      s.tubs.length
-        ? h(
+    const drawTubs = (/** @type {typeof s.tubs} */ tubs) => h(
             'ul',
             { class: 'an-tubs' },
-            ...[...published, ...local].flatMap((t) => {
+            ...tubs.map((t) => {
               const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !t.off, disabled: nothing, 'aria-label': `Count visits to ${t.name}` }));
               sw.addEventListener('change', async () => {
                 sw.disabled = true;
@@ -12433,8 +12523,24 @@ function analyticsCard(open) {
                   : h('span', { class: 'an-tub-figs muted small' }, !nothing && t.off ? 'Not counted' : ''),
                 sw,
               );
-              return t === local[0] ? [h('li', { class: 'an-subhead muted small' }, 'No web address'), row] : [row];
+              return row;
             }),
+          );
+    // A switch here draws the list again: it stays open.
+    const localOpen = !!body.querySelector('.an-local[open]');
+    swap(
+      body,
+      identityCard(null, 'Count every request', 'Track visitors, response times, errors and bots on public web addresses.', tsw),
+      h('h3', { class: 'group-head' }, 'Pageviews and events'),
+      seg,
+      h('p', { class: 'muted an-mode-words' }, cur[3]),
+      s.mode === 'shebang' && !s.shebang.available ? h('p', { class: 'muted small relay-note' }, icon('lock', 14), `By shebang needs Shebang services: ${s.shebang.reason ?? 'not available now'}. `, h('a', { href: '#/settings/services' }, 'Shebang services')) : null,
+      h('h3', { class: 'group-head' }, 'Your tubs', h('span', { class: 'muted small an-count' }, nothing ? 'none counted' : `${counted.length} of ${s.tubs.length} counted`)),
+      s.tubs.length
+        ? h('div', { class: 'an-lists' }, published.length ? drawTubs(published) : null,
+            local.length ? h('details', { class: 'an-local', open: localOpen || !published.length },
+              h('summary', {}, h('strong', {}, 'No web address'), h('small', {}, `${local.filter((t) => !t.off).length} of ${local.length} counted`), icon('chevron', 15)),
+              drawTubs(local)) : null
           )
         : h('p', { class: 'muted small' }, 'No tubs yet.'),
     );
@@ -12561,17 +12667,24 @@ function manageShebang(account) {
   content.append(frame);
 }
 
-/** @param {Node} mark @param {string | Node} title @param {string} detail @param {...Node} actions */
+/**
+ * A settings row: what it is, a line on it, and its control at the end.
+ * Only something with a face of its own (a person, a brand) has a mark.
+ * @param {Node | null} mark @param {string | Node} title @param {string | Node} detail @param {...Node} actions
+ */
 function identityCard(mark, title, detail, ...actions) {
-  return h('div', { class: 'linked identity-card' }, h('span', { class: 'identity-mark' }, mark),
+  return h('div', { class: 'linked identity-card' }, mark ? h('span', { class: 'identity-mark' }, mark) : null,
     h('div', { class: 'identity-copy' }, h('strong', {}, title), h('small', {}, detail)),
     h('div', { class: 'identity-actions' }, actions));
 }
 
-/** @param {string} glyph @param {string} label @param {string} value @param {Node | null} [visual] */
-function settingFact(glyph, label, value, visual = null) {
-  return h('div', { class: 'setting-fact' }, h('span', {}, icon(glyph, 18), label), h('strong', {}, value), visual);
+/** @param {string} label @param {string} value @param {Node | null} [visual] */
+function settingFact(label, value, visual = null) {
+  return h('div', { class: 'setting-fact' }, h('span', {}, label), h('strong', {}, value), visual);
 }
+
+/** A settings section's one action, level with its heading. @param {Node} action */
+const sectionAct = (action) => h('div', { class: 'set-act' }, action);
 
 /** @param {string} title @param {(close: () => void) => Node} contents */
 function setupDialog(title, contents) {
@@ -12727,8 +12840,8 @@ function leadershipPanel(status, st, native, refresh) {
   if (local && !direct.members.length) controls.push(btn('network', 'Join a leader', { class: compact, onclick: join }));
   group.append(identityCard(icon(lead ? 'network' : 'server', 23), title, detail, ...controls));
   const facts = [];
-  if (status.mesh || status.offered.mesh) facts.push(settingFact('network', 'Mesh', status.mesh || 'Hosted here'));
-  if (status.proxy || status.offered.proxy) facts.push(settingFact('globe', 'Web proxy', status.proxy || status.web?.domain || 'Hosted here'));
+  if (status.mesh || status.offered.mesh) facts.push(settingFact('Mesh', status.mesh || 'Hosted here'));
+  if (status.proxy || status.offered.proxy) facts.push(settingFact('Web proxy', status.proxy || status.web?.domain || 'Hosted here'));
   if (facts.length) group.append(h('div', { class: 'leader-facts' }, facts));
   if (status.hostMesh) {
     const address = status.hostMesh;
@@ -12834,7 +12947,7 @@ function connectCard(inst, computer) {
   const useDesktop = document.documentElement.dataset.tubsDesktop === 'true';
   const privateOnly = () => {
     s.status('Private dashboard');
-    s.body.replaceChildren(identityCard(icon('lock', 23), 'Open the private dashboard',
+    s.body.replaceChildren(identityCard(null, 'Open the private dashboard',
       'Manage Connect in Tubs Desktop or on this machine through its localhost address.'));
   };
   if (!(inst.canManageFleet ?? canCheckConnect)) {
@@ -12851,7 +12964,6 @@ function connectCard(inst, computer) {
   const show = (/** @type {FleetConnection} */ st) => {
     s.status(st.retiring ? 'Disconnecting' : !st.connected ? 'Off' : !st.enabled
       ? 'Visible only' : st.online ? 'Remote control on' : 'Connecting', st.connected ? 'ok' : 'off');
-    const route = connectRoute(name, computer, st.connected, st.retiring);
     const rows = h('div', { class: 'connect-rows' });
     const direct = leader?.direct.joined;
     const controls = leader && leadershipPanel(leader, st, useDesktop, () => { previous = ''; void refresh(); });
@@ -12860,17 +12972,17 @@ function connectCard(inst, computer) {
       s.status(leader?.online ? 'Direct' : 'Looking for leader', leader?.online ? 'ok' : 'off');
       return;
     }
-    s.body.replaceChildren(route, rows, ...(controls ? [controls] : []), error);
+    s.body.replaceChildren(rows, ...(controls ? [controls] : []), error);
     if (st.retiring) {
       controls?.remove();
-      rows.append(identityCard(icon('lock', 23), 'Leaving Fleet',
+      rows.append(identityCard(null, 'Leaving Fleet',
         'Remote control is already off. This machine leaves Fleet as soon as it can reach Connect.'));
       return;
     }
     // The guest never receives a Desktop bearer. A trusted user gesture
     // opens the same native sheet used by the Fleet and Connect tabs.
     if (useDesktop) {
-      rows.append(identityCard(icon('cloud', 23), st.connected ? 'Visible in Fleet' : 'Show this machine in Fleet',
+      rows.append(identityCard(null, st.connected ? 'Visible in Fleet' : 'Show this machine in Fleet',
         st.connected ? (st.enabled ? 'Remote control is on.' : 'Remote control is off.') : 'See this machine on your other computers.',
         btn('laptop', st.connected ? 'Manage access' : 'Set up Connect',
           { class: 'btn btn-small', 'data-open-connect': 'true' })));
@@ -12908,25 +13020,25 @@ function connectCard(inst, computer) {
       finally { writing = false; }
     };
     if (!st.connected) {
-      const manage = h('input', { type: 'checkbox', name: 'manage', checked: true });
-      rows.append(h('p', { class: 'muted' }, 'Show this machine on computers signed in to your Shebang account.'),
-        h('label', { class: 'check' }, manage, h('span', {}, 'Allow remote control',
-          h('span', { class: 'hint' }, st.fullAvailable ? 'Anyone signed in to Tubs Desktop with this account can use this dashboard, files and terminals. Shebang Connect can read traffic it relays.' : 'List, start and stop tubs from Fleet.'))));
+      const manage = h('input', { type: 'checkbox', class: 'switch', role: 'switch', name: 'manage', checked: true });
+      rows.append(identityCard(null, 'Show this machine in Fleet', 'On computers signed in to your Shebang account.',
+        btn('cloud', st.agreed ? 'Turn on Connect' : 'Agree and connect',
+          { class: 'btn btn-primary btn-small', onclick: () => change(manage.checked ? 'manage' : 'show') })),
+        h('label', { class: 'identity-card' }, h('span', { class: 'identity-copy' }, h('strong', {}, 'Allow remote control'),
+          h('small', {}, st.fullAvailable ? 'Anyone signed in to Tubs Desktop with this account can use this dashboard, files and terminals. Shebang Connect can read traffic it relays.' : 'List, start and stop tubs from Fleet.')), manage));
       if (leader?.role) rows.append(h('small', { class: 'muted' }, leader.role === 'leader'
         ? 'This leader keeps a copy of your device list and synced preferences.' : 'This node uses your available leaders before Shebang.'));
       if (!st.agreed) rows.append(h('p', { class: 'muted small' }, 'By connecting you agree to the ',
         h('button', { type: 'button', class: 'linkish', onclick: () => termsDialog(() => {}, true) }, 'Shebang services terms'), '.'));
-      rows.append(h('div', { class: 'actions' }, btn('cloud', st.agreed ? 'Turn on Connect' : 'Agree and connect',
-        { class: 'btn btn-primary', onclick: () => change(manage.checked ? 'manage' : 'show') })));
     } else {
       const sw = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: st.enabled,
         'aria-label': 'Remote control', onclick: (/** @type {MouseEvent} */ event) => {
           event.preventDefault();
           void change(st.enabled ? 'revoke' : 'manage');
         } });
-      rows.append(identityCard(icon('cloud', 23), 'Visible in Fleet', 'On computers using the linked account.',
+      rows.append(identityCard(null, 'Visible in Fleet', 'On computers using the linked account.',
         btn('x', 'Disconnect', { class: 'btn btn-small', onclick: () => change('hide') })),
-        identityCard(icon('shield', 23), 'Remote control', st.enabled && !st.online ? 'Connecting…' :
+        identityCard(null, 'Remote control', st.enabled && !st.online ? 'Connecting…' :
           st.full ? 'Anyone signed in to Tubs Desktop with the linked account can use this dashboard, files and terminals.' : st.fullAvailable ? 'Allow the linked account to use this dashboard, files and terminals from Tubs Desktop.' : 'Let the linked account list, start and stop tubs.', sw));
     }
     rows.append(h('details', { class: 'connect-manual' }, h('summary', {}, 'More options'),
@@ -12966,7 +13078,7 @@ function connectCard(inst, computer) {
       if (err instanceof ApiError && err.status === 403) return privateOnly();
       s.status('Unavailable');
       previous = '';
-      s.body.replaceChildren(identityCard(icon('cloud', 23), 'Connect is unavailable', 'Check that Connect is enabled on this machine.',
+      s.body.replaceChildren(identityCard(null, 'Connect is unavailable', 'Check that Connect is enabled on this machine.',
         btn('refresh', 'Try again', { onclick: refresh })));
     } finally { reading = false; }
   };
@@ -13047,14 +13159,9 @@ async function showSettings(open) {
     );
   };
   const hideKey = () =>
-    keyBox.replaceChildren(
-      h(
-        'div',
-        { class: 'row' },
-        btn('key', 'Show key', { onclick: () => showKey().catch((e) => toast(e.message, 'bad')) }),
-        btn('refresh', 'Replace key', { class: 'btn btn-quiet btn-danger', onclick: rotateDialog }),
-      ),
-    );
+    keyBox.replaceChildren(identityCard(null, 'API key', 'Keep it private. Anyone with it can manage this instance.',
+      btn('key', 'Show key', { class: 'btn btn-small', onclick: () => showKey().catch((e) => toast(e.message, 'bad')) }),
+      btn('refresh', 'Replace key', { class: 'btn btn-small btn-danger', onclick: rotateDialog })));
   function rotateDialog() {
     dialog((close) => {
       const error = h('div');
@@ -13089,9 +13196,7 @@ async function showSettings(open) {
 
   // One row for everything tied to the owner's shebang account. Everyone gets the
   // agreement, the account and SbIS; what the beta brings shows once it is in.
-  const shebang = fold('zap', 'Shebang services', open === 'services');
-  shebang.el.querySelector('summary .disc')?.replaceChildren(h('img', { src: '/brands/shebang.svg', alt: '', width: 24, height: 24 }));
-  shebang.el.querySelector('summary .disc')?.classList.add('disc-brand');
+  const shebang = fold('zap', 'Shebang services');
   const serviceAccount = h('div', { class: 'svc-footer' });
   const svcInst = inst;
   const svc = await api('GET', '/v1/services?profile=true').catch(() => null);
@@ -13102,7 +13207,7 @@ async function showSettings(open) {
   const consent = agreement.querySelector('.svc-switch input');
   if (consent) {
     consent.addEventListener('click', e => e.stopPropagation());
-    shebang.el.querySelector('.fold-title')?.append(consent);
+    shebang.el.querySelector(':scope > summary')?.append(consent);
     agreement.querySelector('.svc-switch')?.remove();
   }
   if(needsAccount) shebang.body.append(serviceAccount);
@@ -13112,8 +13217,7 @@ async function showSettings(open) {
   if(svcInst?.services?.agreed && !needsAccount) shebang.body.append(serviceAccount);
 
   // Who signs in here, and how: kept apart from the services account, which is a different thing.
-  const account = fold('user', 'Your account', open === 'account');
-  account.el.querySelector('summary .disc')?.replaceWith(ownerMark(me));
+  const account = fold('user', 'Your account');
   account.status(desktopOwner ? 'Desktop profile' : me.shebangEmail ? 'Shebang linked' : 'Local account');
   if (desktopOwner) account.body.append(identityCard(icon('laptop', 24), 'This computer', 'Desktop signs you in with this profile.',
     btn('lock', 'Switch to a password', { class: 'btn btn-small', onclick: passwordDialog })));
@@ -13136,39 +13240,28 @@ async function showSettings(open) {
         btn('plus', 'Link account', { class: 'btn btn-small', onclick: () => linkDialog() })));
   if (!hasPassword && !desktopOwner) account.body.append(btn('user', 'Switch to local sign-in', { class: 'btn btn-small', onclick: passwordDialog }));
 
-  const apiKey = fold('key', 'Instance API key', open === 'key');
-  apiKey.status('For scripts');
-  apiKey.body.append(
-    h('p', { class: 'muted' }, 'Keep this key private. Anyone with it can manage this instance.'),
-    keyBox,
-  );
+  const apiKey = fold('key', 'Instance API key');
+  apiKey.body.append(keyBox);
 
-  const rules = fold('list', 'House rules', open === 'rules');
+  const rules = fold('list', 'House rules');
   rules.body.append(rulesCard({ status: rules.status }));
 
-  const sharedKeys = fold('lock', 'Shared keys', open === 'keys');
+  const sharedKeys = fold('lock', 'Shared keys');
   sharedKeys.body.append(keysCard(sharedKeys.status));
 
-  const design = fold('palette', 'Design system', open === 'design');
-  design.body.append(designCard(design.status));
-
-  const agents = fold('bot', 'Agents', open === 'agents');
-  agents.status('Sign in with shebang-tubs');
-  agents.body.append(identityCard(icon('bot', 26), 'Agent access', 'Connection instructions and permissions',
-    btn('plus', 'Set up', { class: 'btn btn-primary btn-small agent-setup', onclick: () =>
+  const agents = fold('bot', 'Connected agents');
+  agents.body.append(sectionAct(btn('plus', 'Connect an agent', { class: 'btn btn-small agent-setup', onclick: () =>
       setupDialog('Connect an agent', () => agentCard({ renew: true })) })), agentList(), agentHostPanel(inst, h, api));
 
-  const agentCards = new Map([['rules', rules.el], ['design', design.el], ['keys', sharedKeys.el], ['key', apiKey.el]]);
-  agents.body.append(h('div', { class: 'agent-cards' }, [...agentCards.values()]));
-  const about = fold('info', 'About this instance', open === 'about');
+  const about = fold('info', 'About this instance');
   about.status(`${inst.name ?? ''} · version ${inst.version}`);
   const starStatus = h('small', { role: 'status' });
   const repo = h('a', { class: 'btn btn-small', href: 'https://github.com/New-Kringster/shebang-tubs', target: '_blank', rel: 'noopener noreferrer' }, 'View on GitHub', icon('external', 14));
-  const star = identityCard(icon('github', 24), 'Like the project? Give us a star ⭐', 'New-Kringster/shebang-tubs', repo);
+  const star = identityCard(null, 'Like the project? Give us a star ⭐', 'New-Kringster/shebang-tubs', repo);
   star.querySelector('.identity-copy')?.append(starStatus);
   let checking = false;
   async function checkStar() {
-    if (checking || !star.isConnected || about.el.hidden) return;
+    if (checking || !star.offsetParent) return;
     checking = true;
     try {
       const result = await api('GET', '/v1/github/star');
@@ -13176,7 +13269,7 @@ async function showSettings(open) {
       if (!result.starred) return setText(starStatus, result.starred === null ? 'Couldn’t check your star' : '');
       setText(starStatus, 'Thanks for the star, @' + result.login + '!');
       const key = 'tubs.star.' + result.login;
-      if (localStorage.getItem(key) || !star.isConnected || about.el.hidden) return;
+      if (localStorage.getItem(key) || !star.offsetParent) return;
       localStorage.setItem(key, '1');
       star.classList.add('starred');
       if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -13201,54 +13294,57 @@ async function showSettings(open) {
       'data-tip': 'Change instance icon', onclick: () => iconDialog({ ...inst.profile, name: inst.name || '' }, () => showSettings('about'), true) },
       dashboardMark(inst.profile), h('span', { class: 'instance-camera' }, icon('camera', 12))), inst.name || 'This server', 'Tubs ' + inst.version, ...(inst.dashboard ? [rename] : [])),
     h('div', { class: 'settings-facts' },
-      settingFact('globe', 'Tub address', inst.hostAddress, iconBtn('copy', 'Copy address', { onclick: () =>
+      settingFact('Tub address', inst.hostAddress, iconBtn('copy', 'Copy address', { onclick: () =>
         navigator.clipboard.writeText(inst.hostAddress).then(() => toast('Address copied'), () => toast('Copy unavailable', 'bad')) })),
-      settingFact('route', 'Tub ports', inst.portRange.join('–'), h('small', {}, (inst.portRange[1] - inst.portRange[0] + 1) + ' ports')),
-      pool ? settingFact('grid', 'Networks', pool.free + ' of ' + pool.total + ' free',
+      settingFact('Tub ports', inst.portRange.join('–'), h('small', {}, (inst.portRange[1] - inst.portRange[0] + 1) + ' ports')),
+      pool ? settingFact('Networks', pool.free + ' of ' + pool.total + ' free',
         h('div', { class: 'pool-visual' }, h('meter', { min: 0, max: pool.total, value: pool.free, 'aria-label': 'Free networks' }), h('small', {}, pool.range))) : null),
     star);
 
   const asFold = (/** @type {HTMLElement} */ el) => /** @type {HTMLDetailsElement} */ (el);
-  const storage = fold('drive', 'Storage and backup', open === 'storage');
-  const accountCards = new Map([['services',shebang.el],['github',githubCard(false)]]);
-  const storageCards = new Map([['snapshots',snapshotsCard(false)],['offsite',offsiteCard(false)],['disks',disksCard(false)]]);
-  for (const [id, card] of [...accountCards, ...storageCards]) card.dataset.section = id;
-  account.body.append(h('div',{class:'section-cards agent-cards'}, [...accountCards.values()]));
-  storage.body.append(h('div',{class:'section-cards agent-cards'}, [...storageCards.values()]));
-  storage.status('Snapshots, off-site copies and disks');
-  const page = sectioned(
-    [
-      { id: 'public', el: asFold(tunnelCard(false)) },
-      { id: 'signin', el: asFold(providersCard(false)), label: 'App sign-in' },
-      ...(inst.leaderAvailable || inst.connectAvailable || open === 'connect'
-        ? [{ id: 'connect', el: asFold(connectCard(inst, desktopOwner)), label: inst.leaderAvailable ? 'Connect' : 'Shebang Connect' }] : []),
-      { id: 'agents', el: asFold(agents.el), label: 'Agents' },
-      { id: 'account', el: asFold(account.el), label: 'Account' },
-      { id: 'sharing', el: sharingCard(open === 'sharing') },
+  // What is used least sits last on its page.
+  const page = settingsPages([
+    { id: 'general', title: 'General', icon: 'gear', about: 'Name, updates and alerts', secs: [
+      { id: 'about', el: about.el },
       { id: 'updates', el: asFold(updatesCard()) },
-      { id: 'about', el: asFold(about.el), label: 'About' },
-      { id: 'analytics', el: asFold(analyticsCard(open === 'analytics')), group: 'Your apps' },
-      { id: 'alerts', el: asFold(alertsCard(false)), group: 'Your apps' },
-      { id: 'storage', el: asFold(storage.el), group: 'This machine' },
-      { id: 'mesh', el: asFold(meshCard(inst,open === 'mesh')), group: 'This machine' },
-    ],
-    (id) => `#/settings/${id}`,
-    'Settings',
-    { sharing:'Share relays and mesh tunnels with other Tubs owners.', mesh: 'Connect your devices and choose where to host MQTT, TURN and public ports.', disks: 'Storage for new tubs and unused Docker images.' },
-    (id) => SETTINGS_SIMPLE.has(id) || (id === 'account' && !!me.shebangAccount),
-  );
-  page.el.classList.add('settings-page');
-  render(h('div', { class: 'page-head settings-head' }, h('h1', {}, 'Settings')), page.el);
+      { id: 'alerts', el: asFold(alertsCard(false)) },
+    ] },
+    { id: 'account', title: 'Account', icon: 'user', about: 'Your sign-in, Shebang services and GitHub', secs: [
+      { id: 'account', el: account.el },
+      { id: 'services', el: shebang.el },
+      { id: 'github', el: asFold(githubCard(false)) },
+    ] },
+    { id: 'apps', title: 'Apps', icon: 'grid', about: 'App sign-in, analytics and shared keys', secs: [
+      { id: 'signin', el: asFold(providersCard(false)) },
+      { id: 'analytics', el: asFold(analyticsCard(false)) },
+      { id: 'keys', el: sharedKeys.el },
+    ] },
+    { id: 'network', title: 'Network', icon: 'globe', about: 'Web addresses, Connect, mesh and sharing', secs: [
+      { id: 'public', el: asFold(tunnelCard(false)) },
+      ...(inst.leaderAvailable || inst.connectAvailable || open === 'connect' ? [{ id: 'connect', el: asFold(connectCard(inst, desktopOwner)) }] : []),
+      { id: 'mesh', el: asFold(meshCard(inst, false)) },
+      { id: 'sharing', el: asFold(sharingCard(false)) },
+    ] },
+    { id: 'agents', title: 'Agents', icon: 'bot', about: 'Access, house rules and the API key', secs: [
+      { id: 'agents', el: agents.el },
+      { id: 'rules', el: rules.el },
+      { id: 'key', el: apiKey.el },
+    ] },
+    { id: 'storage', title: 'Storage', icon: 'drive', about: 'Snapshots, off-site copies and disks', secs: [
+      { id: 'snapshots', el: asFold(snapshotsCard(false)) },
+      { id: 'offsite', el: asFold(offsiteCard(false)) },
+      { id: 'disks', el: asFold(disksCard(false)) },
+    ] },
+  ], { ...SECTION_WORDS, mesh: 'Connect your devices and choose where to host MQTT, TURN and public ports.', snapshots: 'How many each tub keeps, unless it sets its own.',
+    disks: 'Storage for new tubs and unused Docker images.', services: 'Optional services for your apps, run by Shebang.', analytics: 'Who counts the visits to your apps.' });
+  const head = h('div', { class: 'page-head settings-head' }, h('h1', {}, 'Settings'));
+  render(head, page.el);
   /** @param {string | undefined} id @param {boolean} [focus] */
   const show = (id, focus) => {
-    const child = id ?? '';
-    const card = agentCards.get(child) ?? accountCards.get(child) ?? storageCards.get(child);
-    page.show(agentCards.has(child) ? 'agents' : accountCards.has(child) ? 'account' : storageCards.has(child) ? 'storage' : id, focus);
-    if (card) {
-      card.setAttribute('open', '');
-      requestAnimationFrame(() => card.scrollIntoView({ block: 'start' }));
-    }
-    if (id === 'about') void checkStar();
+    page.show(id, focus);
+    // A phone names the page alone.
+    head.classList.toggle('in-page', !!id);
+    void checkStar();
   };
   show(open);
   sectionPage = { key: 'settings', show, title: page.title };
@@ -13363,12 +13459,11 @@ function updatesCard() {
         projects.length?h('h3',{},'Project overrides'):null,projects);
       sync();
       renew(s.body, h('div',{class:'update-panel'},
-        identityCard(icon('refresh',24), 'Tubs ' + data.version, status, check, ...(available ? [update] : [])),
-        h('p',{class:'muted'}, data.pending ? 'Waiting for the external updater. Cancelling cannot stop work already started.' :
+        identityCard(null, 'Tubs ' + data.version, status, data.pending ? btn('x','Cancel request',{class:'btn btn-small',onclick:()=>request('cancel')}) : check, ...(available && !data.pending ? [update] : [])),
+        !data.pending && r.configured!==false && data.online && !r.message ? null : h('p',{class:'muted'}, data.pending ? 'Waiting for the external updater. Cancelling cannot stop work already started.' :
           r.configured===false ? 'Preferences are saved here. A host updater is required to verify and install releases.' :
           !data.online ? (r.at ? 'Last check-in '+ago(r.at)+'. Installation is paused.' : 'No check-in yet. You can still save preferences.') :
-          r.message || 'Workers update one at a time before this controller.'),
-        data.pending ? btn('x','Cancel request',{class:'btn btn-small',onclick:()=>request('cancel')}) : null,
+          r.message),
         form,
         h('div',{class:'update-row'},h('h3',{},'Update history'),r.previous ? back : null),
         r.history?.length ? r.history.map((/** @type {{at:number,text:string}} */ item)=>h('div',{class:'update-row'},h('span',{},item.text),h('small',{},new Date(item.at).toLocaleString()))) :
@@ -13409,10 +13504,11 @@ function tunnelCard(open) {
     // Connect Cloudflare finishes on its own once the owner authorizes: keep looking.
     const busy = t.login?.state === 'waiting' || t.login?.state === 'setting-up';
     const n = (t.tunnels?.length ?? 0) + (t.proxies?.length ?? 0) + Number(!!t.sharedProxy);
-    const sick = (t.tunnels ?? []).some((x) => x.error || x.status !== 'healthy') || (t.proxies ?? []).some((x) => x.error);
+    const sick = [...(t.tunnels ?? []).filter((x) => x.error || x.status !== 'healthy'), ...(t.proxies ?? []).filter((x) => x.error)].map((x) => x.domain);
     if (busy) s.status('Connecting', 'warn');
     else if (t.zones) s.status('Pick a domain', 'warn');
-    else if (n) s.status(n === 1 ? (t.domain ?? 'On') : `${t.domain} and ${n - 1} more`, sick ? 'warn' : 'ok');
+    else if (sick.length) s.status(sick.length === 1 ? `${sick[0]} needs a look` : `${sick.length} domains need a look`, 'warn');
+    else if (n) s.status(n === 1 ? (t.domain ?? 'On') : `${t.domain} and ${n - 1} more`, 'ok');
     else s.status('Off', 'off');
     if (busy) {
       setTimeout(() => {
@@ -15220,7 +15316,7 @@ async function servicesAgreement(o = {}) {
     state.className = agreed ? 'tag tag-ok' : 'tag';
     drawAccount().catch(() => undefined);
   };
-  const reviewConnect = () => error.replaceChildren(identityCard(icon('cloud', 23), 'Shebang Connect is on',
+  const reviewConnect = () => error.replaceChildren(identityCard(null, 'Shebang Connect is on',
     'Disconnect this machine from Fleet before turning off services.',
     h('a', { class: 'btn btn-small review-connect', href: '#/settings/connect' }, 'Review Connect')));
   /** @param {boolean} on */
@@ -15881,7 +15977,7 @@ function keysCard(status) {
   };
   /** @param {SharedKeys} r */
   const draw = (r) => {
-    status(r.keys.length ? `${r.keys.length} kept${r.wanted.length ? `, ${r.wanted.length} wanted` : ''}` : r.wanted.length ? `${r.wanted.length} wanted` : 'None', r.wanted.length ? 'warn' : r.keys.length ? 'ok' : 'off');
+    status(r.keys.length ? r.wanted.length ? `${r.wanted.length} wanted` : `${r.keys.length} kept` : r.wanted.length ? `${r.wanted.length} wanted` : 'None', r.wanted.length ? 'warn' : r.keys.length ? 'ok' : 'off');
     /** @param {string} [key] @param {string} [about] @param {boolean} [replace] */
     const openKey = (key, about, replace = false) => setupDialog(replace ? 'Replace key' : 'Add shared key', close => {
       const fields = form({ key, about, replace, done: () => { close(); void load(); } });
@@ -15925,11 +16021,10 @@ function keysCard(status) {
       ),
     );
     box.replaceChildren(
-      identityCard(icon('key', 24), r.keys.length ? r.keys.length + (r.keys.length === 1 ? ' saved key' : ' saved keys') : 'No shared keys',
-        'Share a credential across apps that request it.',
-        btn('plus', 'Add key', { class: 'btn btn-small btn-primary key-add', onclick: () => openKey() })),
-      ...(wanted.length ? [h('h3', { class: 'group-head' }, icon('alert', 17), 'Requested by apps'), h('ul', { class: 'keys-list' }, ...wanted)] : []),
-      ...(wanted.length && r.keys.length ? [h('h3', { class: 'group-head' }, icon('key', 17), 'Saved keys')] : []),
+      sectionAct(btn('plus', 'Add key', { class: 'btn btn-small key-add', onclick: () => openKey() })),
+      ...(!wanted.length && !r.keys.length ? [h('p', { class: 'muted small set-none' }, 'No shared keys yet.')] : []),
+      ...(wanted.length ? [h('h3', { class: 'group-head' }, 'Requested by apps'), h('ul', { class: 'keys-list' }, ...wanted)] : []),
+      ...(wanted.length && r.keys.length ? [h('h3', { class: 'group-head' }, 'Saved keys')] : []),
       ...(r.keys.length ? [h('ul', { class: 'keys-list' }, ...rows())] : []));
   };
   load().catch((err) => box.replaceChildren(errorBox(err)));
@@ -16006,230 +16101,6 @@ function rulesCard(opts = {}) {
     .then(draw)
     .catch((err) => box.replaceChildren(errorBox(err)));
   return box;
-}
-
-/** @typedef {'background' | 'surface' | 'text' | 'muted' | 'accent' | 'accentText' | 'danger'} ColorKey */
-/** @typedef {Record<ColorKey, string>} Palette */
-/** @typedef {{ name?: string, mode: 'light' | 'dark' | 'both', colors: Palette, dark?: Palette, fonts: { heading: string, body: string, mono?: string }, fontUrl?: string, radius: number, notes?: string, updatedAt?: string }} Design */
-/** @typedef {{ set: boolean, design?: Design, css?: string, markdown: string }} DesignView */
-
-/** The colours of a design system, in order, with what each is for. @type {[ColorKey, string][]} */
-const DESIGN_COLORS = [
-  ['background', 'Page'],
-  ['surface', 'Cards and inputs'],
-  ['text', 'Text'],
-  ['muted', 'Secondary text and borders'],
-  ['accent', 'Buttons and links'],
-  ['accentText', 'Text on buttons'],
-  ['danger', 'Errors'],
-];
-const DESIGN_DARK = { background: '#14161a', surface: '#1e2127', text: '#e9ebef', muted: '#9298a3', accent: '#7ea2ff', accentText: '#0d1320', danger: '#ff6b5e' };
-
-/**
- * An agent creates the shared design. The owner can preview, edit or remove it.
- * @param {(text: string, tone?: string) => void} [status] the fold's status line
- */
-function designCard(status) {
-  const box = h('div', { class: 'design-card' }, skelRows(3));
-  /** @param {DesignView} v */
-  const show = (v) => {
-    status?.(v.set && v.design ? (v.design.name ?? 'Set') : 'Not set', v.set ? 'ok' : 'off');
-    box.replaceChildren(...(v.set && v.design ? summary(v.design, v.css ?? '') : none()));
-  };
-  const reload = () =>
-    api('GET', '/v1/design')
-      .then(show)
-      .catch((err) => box.replaceChildren(errorBox(err)));
-
-  const prompt = [
-    'I want the apps on my shebang tubs instance to share one look.',
-    'Ask me how they should look and feel (colours, fonts, light or dark, corners), show me what you have in mind, then save it with',
-    '  shebang-tubs design set design.json',
-    '(shebang-tubs help design shows the file). From then on the guide gives it to every agent that builds a page here.',
-    'When I later say what I like or don\'t about how an app looks, change the design system to match and tell me what you changed.',
-  ].join('\n');
-  const none = () => [
-    h('p', { class: 'muted' }, 'Ask your agent to create a shared style for your apps.'),
-    h(
-      'div',
-      { class: 'row' },
-      btn('copy', 'Copy a prompt for your agent', {
-        class: 'btn',
-        onclick: async () => {
-          try {
-            await navigator.clipboard.writeText(prompt);
-            toast('Copied: paste it to your agent');
-          } catch {
-            toast('Copy is blocked here; select the text below and copy it', 'bad');
-          }
-        },
-      }),
-    ),
-    h('details', { class: 'alt section' }, h('summary', {}, 'See what is copied'), h('pre', { class: 'logs agent-prompt', tabindex: '0' }, prompt)),
-  ];
-
-  /** @param {Design} d @param {string} css */
-  const summary = (d, css) => [
-    designPreview(d),
-    h(
-      'p',
-      { class: 'muted small' },
-      `${d.mode === 'both' ? 'Light and dark' : d.mode === 'dark' ? 'Dark' : 'Light'} · ${d.fonts.heading}${d.fonts.body !== d.fonts.heading ? ` and ${d.fonts.body}` : ''} · ${d.radius} px corners`,
-      d.updatedAt ? ` · set ${when(d.updatedAt)}` : '',
-    ),
-    d.notes ? h('blockquote', { class: 'design-notes' }, d.notes) : null,
-    h(
-      'div',
-      { class: 'row' },
-      btn('pencil', 'Edit', { class: 'btn', onclick: () => edit(d) }),
-      btn('copy', 'Copy CSS', {
-        class: 'btn btn-quiet',
-        onclick: async () => {
-          try {
-            await navigator.clipboard.writeText(css);
-            toast('Copied the CSS');
-          } catch {
-            toast('Copy is blocked here', 'bad');
-          }
-        },
-      }),
-      btn('trash', 'Remove', {
-        class: 'btn btn-quiet',
-        onclick: async () => {
-          const ok = await confirmDialog({ title: 'Remove the design system?', words: 'New apps get individual designs. Existing apps stay unchanged.', act: 'Remove', danger: true });
-          if (!ok) return;
-          try {
-            show(await api('DELETE', '/v1/design'));
-            toast('Removed the design system');
-          } catch (err) {
-            toast(String(/** @type {any} */ (err)?.message ?? err), 'bad');
-          }
-        },
-      }),
-    ),
-  ].filter((x) => x !== null);
-
-  /** Edit an existing design. @param {Design} cur */
-  const edit = (cur) => {
-    /** @type {Design} */
-    const d = structuredClone(cur);
-    if (!d.dark) d.dark = { ...DESIGN_DARK };
-    const preview = h('div', {});
-    const err = h('div', {});
-    const redraw = () => preview.replaceChildren(designPreview(d));
-    const text = (/** @type {string} */ label, /** @type {string} */ value, /** @type {(v: string) => void} */ set, /** @type {Record<string, any>} */ props = {}) =>
-      h('label', { class: 'field' }, h('span', {}, label), h('input', { type: 'text', value, ...props, oninput: (/** @type {Event} */ e) => (set(/** @type {HTMLInputElement} */ (e.target).value), redraw()) }));
-    /** @param {Palette} p @param {string} scheme */
-    const colourRows = (p, scheme) =>
-      DESIGN_COLORS.map(([k, label]) => {
-        const hex = /** @type {HTMLInputElement} */ (h('input', { type: 'text', value: p[k], maxlength: '7', spellcheck: 'false', class: 'mono', 'aria-label': `${label} (${scheme}), as #rrggbb` }));
-        const pick = /** @type {HTMLInputElement} */ (h('input', { type: 'color', value: p[k], 'aria-label': `${label} (${scheme})` }));
-        pick.oninput = () => ((p[k] = pick.value), (hex.value = pick.value), redraw());
-        hex.oninput = () => {
-          if (/^#[0-9a-fA-F]{6}$/.test(hex.value)) ((p[k] = hex.value.toLowerCase()), (pick.value = p[k]), redraw());
-        };
-        return h('div', { class: 'design-colour' }, pick, hex, h('span', {}, label));
-      });
-    const darkCol = h('div', { class: 'design-scheme' }, h('h4', {}, 'Dark'), ...colourRows(/** @type {Palette} */ (d.dark), 'dark'));
-    const lightTitle = h('h4', {}, d.mode === 'dark' ? 'Colours' : 'Light');
-    const showModes = () => {
-      darkCol.hidden = d.mode !== 'both';
-      lightTitle.textContent = d.mode === 'both' ? 'Light' : 'Colours';
-    };
-    showModes();
-    const modes = h(
-      'div',
-      { class: 'seg seg-small', role: 'radiogroup', 'aria-label': 'Light or dark' },
-      /** @type {[Design['mode'], string][]} */ ([['light', 'Light'], ['dark', 'Dark'], ['both', 'Both, following the device']]).map(([v, label]) =>
-        h('label', { class: 'seg-opt' }, h('input', { type: 'radio', name: 'design-mode', value: v, checked: d.mode === v, onchange: () => ((d.mode = v), showModes(), redraw()) }), h('span', {}, label)),
-      ),
-    );
-    const radiusOut = h('output', {}, `${d.radius} px`);
-    const radius = h('input', {
-      type: 'range', min: '0', max: '32', step: '1', value: String(d.radius), 'aria-label': 'Corner radius',
-      oninput: (/** @type {Event} */ e) => ((d.radius = Number(/** @type {HTMLInputElement} */ (e.target).value)), (radiusOut.textContent = `${d.radius} px`), redraw()),
-    });
-    const notes = /** @type {HTMLTextAreaElement} */ (h('textarea', { rows: '4', maxlength: '4000', placeholder: 'How things should feel, and anything agents should do or avoid. Such as: calm and roomy, no gradients, buttons say what they do.' }));
-    notes.value = d.notes ?? '';
-    notes.oninput = () => (d.notes = notes.value);
-    const save = btn('check', 'Save', { class: 'btn btn-primary', type: 'submit' });
-    const form = h(
-      'form',
-      {
-        class: 'design-edit',
-        onsubmit: async (/** @type {SubmitEvent} */ e) => {
-          e.preventDefault();
-          err.replaceChildren();
-          const body = {
-            ...(d.name?.trim() ? { name: d.name.trim() } : {}),
-            mode: d.mode,
-            colors: d.colors,
-            ...(d.mode === 'both' ? { dark: d.dark } : {}),
-            fonts: { heading: d.fonts.heading, body: d.fonts.body, ...(d.fonts.mono?.trim() ? { mono: d.fonts.mono } : {}) },
-            ...(d.fontUrl?.trim() ? { fontUrl: d.fontUrl.trim() } : {}),
-            radius: d.radius,
-            ...(d.notes?.trim() ? { notes: d.notes } : {}),
-          };
-          save.replaceWith(pending('Saving…'));
-          try {
-            show(await api('PUT', '/v1/design', body));
-            toast('Set the design system');
-          } catch (x) {
-            form.querySelector('.pending')?.replaceWith(save);
-            err.replaceChildren(errorBox(x));
-          }
-        },
-      },
-      text('Name (optional)', d.name ?? '', (v) => (d.name = v), { maxlength: '60', placeholder: 'Such as: Studio' }),
-      h('div', { class: 'field' }, h('span', {}, 'Light or dark'), modes),
-      h('div', { class: 'design-schemes' }, h('div', { class: 'design-scheme' }, lightTitle, ...colourRows(d.colors, 'light')), darkCol),
-      h(
-        'div',
-        { class: 'design-fonts' },
-        text('Headings font', d.fonts.heading, (v) => (d.fonts.heading = v.trim()), { required: true, maxlength: '60' }),
-        text('Text font', d.fonts.body, (v) => (d.fonts.body = v.trim()), { required: true, maxlength: '60' }),
-        text('Code font (optional)', d.fonts.mono ?? '', (v) => (d.fonts.mono = v.trim()), { maxlength: '60' }),
-      ),
-      text('Where the fonts load from (optional)', d.fontUrl ?? '', (v) => (d.fontUrl = v), { type: 'url', placeholder: 'https://fonts.googleapis.com/css2?family=…' }),
-      h('label', { class: 'field' }, h('span', {}, 'Corners'), h('div', { class: 'row' }, radius, radiusOut)),
-      h('label', { class: 'field' }, h('span', {}, 'In your words (optional)'), notes),
-      h('div', { class: 'field' }, h('span', {}, 'How it looks'), preview),
-      err,
-      h('div', { class: 'actions' }, btn('x', 'Cancel', { class: 'btn btn-quiet', onclick: () => reload() }), save),
-    );
-    redraw();
-    saveOnEdit(form,save);
-    box.replaceChildren(form);
-  };
-
-  reload();
-  return box;
-}
-
-/**
- * A small page in the design system's own colours, type and corners: a
- * heading, text, a field and buttons, in light and dark side by side for both.
- * The fonts show when this device has them (the dashboard loads no fonts from
- * elsewhere).
- * @param {Design} d
- */
-function designPreview(d) {
-  /** @param {Palette} p @param {string} label */
-  const page = (p, label) => {
-    const el = h(
-      'div',
-      { class: 'design-preview', 'aria-label': `${label} preview` },
-      h('div', { class: 'dp-head' }, d.name || 'Your app'),
-      h('p', { class: 'dp-text' }, 'Body text sits on the page, ', h('span', { class: 'dp-muted' }, 'with quieter notes beside it.')),
-      h('div', { class: 'dp-card' }, h('span', { class: 'dp-field' }, 'An input'), h('span', { class: 'dp-btn' }, 'Save'), h('span', { class: 'dp-danger' }, 'Delete')),
-    );
-    for (const [k] of DESIGN_COLORS) el.style.setProperty(`--dp-${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`, p[k]);
-    el.style.setProperty('--dp-radius', `${d.radius}px`);
-    el.style.setProperty('--dp-heading', `"${d.fonts.heading}", system-ui, sans-serif`);
-    el.style.setProperty('--dp-body', `"${d.fonts.body}", system-ui, sans-serif`);
-    return el;
-  };
-  return d.mode === 'both' && d.dark ? h('div', { class: 'design-previews' }, page(d.colors, 'Light'), page(d.dark, 'Dark')) : h('div', { class: 'design-previews' }, page(d.colors, d.mode === 'dark' ? 'Dark' : 'Light'));
 }
 
 /**

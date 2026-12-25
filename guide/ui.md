@@ -23,7 +23,12 @@ The owner judges a tub by how its pages feel. The short version:
   `--signed-in` for signed-in pages, `--shots dir` to look at them) checks
   much of this list in a real browser. Fix what it lists.
 
-{{design}}
+## How it looks
+
+Give each app a look that suits it: its colours, type and corners are yours
+to choose, following this topic. If the owner comments on one app's look,
+change that app only. A preference they want everywhere is theirs to add to
+the house rules.
 
 The rest of this file is the long version, with the reasons. The tubd
 dashboard follows it too: `tubd/web/app.js` has the helpers it describes

@@ -873,37 +873,21 @@ it as it is to `PUT /v1/tubs/<name>` (the dashboard's import) for a new
 name only, and `deploy` of a new tub notes that `data/` and `restore/` stay
 behind.
 
-### The owner's design system (0.46)
+### No shared design system (added in 0.46, removed after 0.67)
 
-Braven, 2026-12-11: "A design system is an option in Settings the owner
-sets up with their agent when they want; never part of onboarding." It is
-modelled on the house rules: kept in `instance.json` (src/design.ts reads and
-checks it), `design.get` for every agent, `design.set` and `design.clear` in
-the `settings` group, which the default grant has, so the owner can ask their
-agent to set it up. What it holds is small on purpose: light, dark or both,
-seven colours per scheme (page, surface, text, muted, accent, text on the
-accent, danger), heading, body and code fonts with an optional https font
-stylesheet, a corner radius and the owner's own words. The guide's `ui` topic
-carries it in place of `{{design}}` (or says there is none), and
-`shebang-tubs design --css` prints it as `--ds-*` CSS variables for the tub
-to copy: a tub keeps its own files, so a tub moved to another instance or
-exported still looks the same, and changing the system changes tubs only as
-agents rebuild them. Settings > Design system gives the owner a prompt to
-send their agent. Once the agent creates a design, the owner can preview
-its colours, edit it or remove it (the
-dashboard loads no outside fonts, so a font shows when the device has it).
-Rejected: serving a shared stylesheet from the instance (ties every tub to
-it, and a change would restyle live apps unseen), and a full token scale
-(spacing, type sizes, shadows), which agents handle well from the topic's
-rules once the colours, type and corners are fixed.
-
-Braven, 2026-12-12, on agents setting it without asking first: "yes,
-including altering the current design based on what the user likes" (0.46.2,
-CLI 0.37.1). The guide, `help design` and the action's description tell an
-agent to change the system whenever the owner says what they like or don't
-about how their apps look, put their words in the notes, and tell them what
-changed, rather than show a proposal and wait. `design set` takes the output
-of `design --json` as it is, so a change is read, edit, set.
+Settings once held one look for every app: colours, fonts, corners and notes,
+which agents read in the guide and copied with `design --css`. Braven,
+2026-12-25: it felt too rigid; "remove the feature completely". Agents were
+told to change it whenever the owner commented on an app's look, so a remark
+about one app became the rule for all of them. Settings > Design system,
+`/v1/design`, `shebang-tubs design` and the guide's section are gone. The
+guide's `ui` topic now says to give each app a look that suits it and to
+change only the app the owner commented on. Its rules on loading states,
+contrast, phones and motion stay: they are about pages working, not style. A
+preference for every app can go in the house rules. A `design` left in
+`instance.json` is ignored, and tubs keep the CSS they copied.
+Rejected: keeping it as a suggestion (a settings page for something agents may
+ignore), and hiding only the setting (agents could still create one).
 
 ### Browser checks: `shebang-tubs browse` (0.47, CLI 0.38)
 
@@ -1327,16 +1311,28 @@ unavailable. `GET /v1/stats?machine=1` returns machine readings and the
 in-memory history, skipping container statistics and disk walks.
 
 **The layout and the look.** A black frame holds the main icon rail
-and the current page. The rail moves to the bottom on phones. Tubs and
-Settings share an icon strip. Advanced Settings puts the switch in the page
-header and gives every shortcut equal space in one row. Hover or
+and the current page. The rail moves to the bottom on phones. A tub's
+sections are an icon strip. Hover or
 focus shows each shortcut’s name and current status. On phones the section
 button opens a two-column menu. Warning dots mark sections that need a look.
 Activity opens in a drawer. Leaving a page with unsaved Files or Limits edits
 asks first. Deploying under a name already in use says it replaces
 that tub's code.
 
-**Settings.** Show the current connection, capacity or schedule first.
+**Settings.** Six pages in a menu on the left: General, Account, Apps,
+Network, Agents and Storage. Until 0.67 it was twelve tabs, four of them
+under More and nine more sections folded inside others, one showing at a
+time; Braven found it fragmented. A page is one scroll with a card
+for each section, its rows split by thin lines, and what is used least sits
+last. (Plain headings split only by space came first; Braven wanted each part
+more separate.) The
+Advanced switch does not change it. On a phone `#/settings` is the menu alone
+and each page has a way back. A section keeps its own address
+(`#/settings/github`), which opens its page there, and the address follows the
+section being used: Desktop answers Connect's buttons only at
+`#/settings/connect`. Only the page showing keeps its sections open, so
+nothing else polls. `settingsPages` in `web/app.js` holds this.
+Show the current connection, capacity or schedule first.
 Open setup forms in dialogs and fetch the agent code only when setup opens.
 Keep the dashboard login and the services connection separate. Group alert
 switches by topic and expand individual alerts to read the details.
@@ -1736,7 +1732,8 @@ mostly opened to watch, so its menus keep to that by default. The sidebar
 lists Dashboard, Tubs and Alerts, then "Only you can do": Connect an agent,
 Web addresses and Sign-in for your apps, the steps an agent cannot take for
 the owner. A tub's menu lists At a glance, Services, Logs, Deploys and any pages the
-tub made; Settings' menu lists agents, web addresses, sign-in and alerts.
+tub made. (Settings had the switch too, until its six pages made room for
+everything.)
 An Advanced switch at the foot of each menu shows every screen again, as
 before; it is a view on that browser (`localStorage` `tubs.advanced`), not
 an instance setting, so it never takes anything away from an agent or

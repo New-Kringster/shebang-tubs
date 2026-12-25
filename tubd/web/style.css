@@ -364,7 +364,6 @@ progress { width: 100%; height: 6px; accent-color: var(--ink); }
 /* Things that open: logs on a tub's page, every row of Settings. */
 details.fold { background: var(--surface); border: 1px solid var(--edge); border-radius: var(--r-lg); }
 details.fold + details.fold { margin-top: 10px; }
-.agent-cards > details.fold + details.fold { margin: 0; }
 details.fold > summary {
   display: flex; align-items: center; gap: 14px; padding: 14px 18px; cursor: pointer; list-style: none;
   border-radius: var(--r-lg); transition: background 150ms var(--ease);
@@ -2434,36 +2433,6 @@ body { display: block; }
 .keys-form .row { grid-column: 1 / -1; gap: 8px; }
 @media (max-width: 640px) { .keys-form { grid-template-columns: 1fr; } }
 
-/* The owner's design system (Settings > Design system). The preview is drawn
-   in the system's own colours, so it carries its own variables, not ours. */
-.design-card { display: grid; gap: 14px; }
-.design-card > p { margin: 0; max-width: 62ch; }
-.design-notes { margin: 0; padding: 8px 14px; border-left: 2px solid var(--edge-hi); color: var(--ink-2); white-space: pre-wrap; }
-.design-edit { display: grid; gap: 4px; }
-.design-edit textarea {
-  width: 100%; min-height: 96px; padding: 10px 12px; border-radius: var(--r-sm); resize: vertical;
-  border: 1px solid var(--edge-hi); background: color-mix(in oklab, var(--well) 72%, transparent); color: var(--ink);
-  font: 400 var(--field-size)/1.5 var(--font-sans); transition: border-color 150ms var(--ease);
-}
-.design-edit textarea:hover { border-color: oklch(1 0 0 / 0.32); }
-.design-edit input[type="range"] { flex: 1; max-width: 320px; }
-.design-schemes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px 28px; margin-bottom: 16px; }
-.design-scheme { display: grid; gap: 8px; align-content: start; }
-.design-scheme h4 { margin: 0 0 2px; font-size: 13.5px; font-weight: 650; }
-.design-colour { display: grid; grid-template-columns: 36px 92px 1fr; align-items: center; gap: 10px; font-size: 13.5px; color: var(--ink-2); }
-.design-colour input[type="color"] { width: 36px; height: 32px; padding: 2px; border: 1px solid var(--edge); border-radius: var(--r-sm); background: var(--well); cursor: pointer; }
-.design-colour input[type="text"] { min-width: 0; }
-.design-fonts { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0 16px; }
-.design-previews { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
-.design-preview { display: grid; gap: 10px; padding: 18px; border-radius: var(--r-md); border: 1px solid var(--edge); background: var(--dp-background); color: var(--dp-text); font-family: var(--dp-body); }
-.dp-head { font-family: var(--dp-heading); font-size: 20px; font-weight: 700; }
-.dp-text { margin: 0; font-size: 14px; line-height: 1.5; }
-.dp-muted { color: var(--dp-muted); }
-.dp-card { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px; border-radius: var(--dp-radius); background: var(--dp-surface); border: 1px solid color-mix(in srgb, var(--dp-muted) 35%, transparent); }
-.dp-field { flex: 1; min-width: 100px; padding: 7px 10px; border-radius: var(--dp-radius); border: 1px solid color-mix(in srgb, var(--dp-muted) 60%, transparent); background: var(--dp-background); color: var(--dp-muted); font-size: 13px; }
-.dp-btn { padding: 7px 14px; border-radius: var(--dp-radius); background: var(--dp-accent); color: var(--dp-accent-text); font-size: 13px; font-weight: 650; }
-.dp-danger { padding: 7px 10px; color: var(--dp-danger); font-size: 13px; font-weight: 650; }
-
 /* Advanced: off, the menus keep to watching tubs and what only a person does (app.js, advancedToggle). */
 body:not(.advanced) .side-main [data-adv],
 body.advanced .side-main [data-simple],
@@ -2663,9 +2632,6 @@ body:not(.advanced) .secnav-group { display: none; }
 body:not(.at-door) dialog.tub-connection-dialog[open] { border-radius: 0; padding: 0; border: 0; background: transparent; box-shadow: none; width: 100vw; max-width: none; height: 100dvh; max-height: none; overflow: hidden; }
 .tub-connection-dialog iframe { width: 100%; height: 100%; border: 0; display: block; }
 .fleet-logo { font-weight: 800; letter-spacing: -.065em; }
-.agent-cards { display:grid; gap:12px; margin-top:24px; }
-details.fold.sec .agent-cards .fold-title { font-size:16px; letter-spacing:-.015em; }
-details.fold.sec .agent-cards .fold-body { padding:8px 16px 18px; }
 .identity-card.starred { position:relative; }
 .star-spark { pointer-events:none; position:absolute; left:50%; top:45%; font-size:24px; color:#edac15; opacity:0; }
 .tide .server { display:flex; flex-direction:row; align-items:center; align-self:end; justify-content:space-between; gap:8px; }
@@ -2840,18 +2806,6 @@ label.cdn-symbol { cursor:pointer; }
   .project-link + .btn-icon { margin-right:auto; }
   .projects .project-tile { padding:14px; }
 }
-.settings-page .secnav-icon .account-portrait { width:22px; height:22px; font-size:12px; }
-.settings-page .secnav-icon .account-badge, .account-portrait.local .account-badge { display:none; }
-.settings-page .secnav-item[data-section=account] .secnav-icon { overflow:visible; }
-.settings-page .section-cards { display:grid; gap:12px; min-width:0; }
-.settings-page .section-cards .fold-body { min-width:0; }
-.settings-page .section-cards .fold-title { font-size:16px; }
-.settings-page .section-cards > details { min-width:0; }
-
-@media (min-width:861px) {
-  .workspace .settings-page.sectioned .secnav .secnav-title { white-space:normal; line-height:1.1; text-align:center; font-size:clamp(12px,1vw,14px); text-wrap:balance; }
-  .workspace .settings-page.sectioned .secnav .secnav-item { gap:6px; }
-}
-.settings-page .section-cards > details { scroll-margin-top:82px; }
+.account-portrait.local .account-badge { display:none; }
 .project-return { min-width: 0; max-width: 45%; }
 .project-return span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

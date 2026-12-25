@@ -365,12 +365,11 @@ export const SCREENS: Screen[] = [
     await p.click('.claim-address');
     await p.waitForSelector('.relay-slot .skeleton');
   } },
-  { name:'settings-advanced-on', hash:'#/settings/storage', ready:'[data-section=storage] .section-cards', then:async p=>{
-    const toggle = p.locator('.secnav-toggle');
-    if (await toggle.isVisible()) await toggle.click();
-    await p.click('.secnav .adv-toggle[aria-pressed=false]');
-  } },
-  { name:'settings-storage', hash:'#/settings/storage', ready:'[data-section=storage] .section-cards' },
+  { name:'settings-menu', hash:'#/settings', ready:'.set-nav', screenOnly:true },
+  { name:'settings-general', hash:'#/settings/general', ready:'.update-panel' },
+  { name:'settings-apps', hash:'#/settings/apps', ready:'.signin-row' },
+  { name:'settings-network', hash:'#/settings/network', ready:'.tunnel-row:not(.loading-row)' },
+  { name:'settings-storage', hash:'#/settings/storage', ready:'.snapshot-facts' },
   { name:'settings-reserved', hash:'#/settings/public', ready:'.dash-home .switch', then:async p => {
     if (await p.locator('.mobile-switch').count()) throw new Error('Mobile connect is still visible');
   } },
@@ -615,7 +614,7 @@ export const SCREENS: Screen[] = [
   { name: 'overview-public', mode: 'public', hash: '#/advanced', ready: '.ov-services .ov-empty' },
   // Outside the beta, Settings is where the access code goes, with SbIS and hosted MESH.
   { name: 'settings-services-unlinked', mode:'services-unlinked', hash:'#/settings/services', ready:'.needs-account .svc-account button', screenOnly:true, then: async p => {
-    await p.waitForSelector('.needs-account .fold-title input:checked:enabled');
+    await p.waitForSelector('.needs-account > summary input:checked:enabled');
     await p.waitForSelector('.usage-choice input:checked:enabled');
   } },
   { name: 'settings-services-public', mode: 'public', hash: '#/settings/services', ready: '.beta-open', then: async (p) => {
@@ -670,7 +669,7 @@ export const SCREENS: Screen[] = [
   { name: 'cdn-search', hash: '#/cdn', ready: '.cdn-item', then: async p => { await p.fill('.cdn-tools input', 'press'); } },
   { name: 'overview-updates', hash: '#/', ready: '#update-label:text("Update Now")', then: async p => { await p.click('[data-open="Updates"]'); } },
   { name: 'settings-starred', mode: 'starred', hash: '#/settings/about', ready: '.starred' },
-  { name: 'settings-instance-key', hash: '#/settings/key', ready: '.agent-cards [open]' },
+  { name: 'settings-instance-key', hash: '#/settings/key', ready: 'details[open][data-section=key] .btn' },
   { name: 'tubs', hash: '#/tubs', ready: '.folder-tile' },
   { name: 'tubs-loading', mode: 'slow', hash: '#/tubs', ready: '.tile-skel' },
   { name: 'tubs-empty', mode: 'empty', hash: '#/tubs', ready: '.first-tub' },
@@ -1075,7 +1074,6 @@ export const SCREENS: Screen[] = [
     await p.click('.icon-dialog [role=option][aria-label=rocket]');
     await p.click('.icon-dialog [aria-label="Colour #3ddc97"]');
   } },
-  { name: 'settings-design', hash: '#/settings/design', ready: '.design-card .btn' },
   { name: 'settings-keys-empty', mode: 'keys-empty', hash: '#/settings/keys', ready: '.key-add' },
   { name: 'settings-offsite-empty', mode: 'offsite-empty', hash: '#/settings/offsite', ready: '.offsite-open' },
   { name: 'settings-shebang-manage', mode: 'shebang-owner', hash: '#/settings/account', ready: '.account-photo', screenOnly: true, then: async p => {
@@ -1087,13 +1085,6 @@ export const SCREENS: Screen[] = [
     await p.getByText('Delete Shebang account').waitFor();
   } },
   { name: 'settings-shebang-owner', mode: 'shebang-owner', hash: '#/settings/account', ready: 'details[open] .linked' },
-  { name: 'settings-advanced', hash: '#/settings/signin', ready: '.signin-row', screenOnly: true, then: async p => {
-    await p.waitForTimeout(350);
-    const menu = p.locator('.secnav-toggle');
-    if (await menu.isVisible()) await menu.click();
-    await p.locator('.secnav .adv-toggle').click();
-    await p.waitForSelector('.secnav-item[data-section="about"]');
-  } },
   // Disks, with the old images looked for.
   { name: 'settings-disks-images', hash: '#/settings/disks', ready: '.old-images .btn', screenOnly: true, then: async (p) => {
     await p.locator('.old-images .btn').click();
@@ -1180,7 +1171,7 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('.savebar:not([hidden])');
     await p.evaluate(() => (location.hash = '#/settings'));
     await p.locator('dialog.confirm-dialog button', { hasText: 'Leave' }).click();
-    await p.waitForFunction(() => location.hash === '#/settings' && !!document.querySelector('.secnav'));
+    await p.waitForFunction(() => location.hash === '#/settings' && !!document.querySelector('.set-nav'));
   } },
   { name: 'tub-env-edit', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
     await openSection(p, 'env');
@@ -1405,7 +1396,7 @@ export const SCREENS: Screen[] = [
       await p.locator('dialog[open] .kind', { hasText: 'Template' }).click();
     },
   },
-  { name: 'settings', hash: '#/settings', ready: 'details.fold' },
+  { name: 'settings', hash: '#/settings', ready: '.set-nav' },
   { name: 'settings-web', hash: '#/settings/public', ready: '.tunnel-row:not(.loading-row)' },
   { name: 'settings-web-connecting', mode: 'connecting', hash: '#/settings/public', ready: '.skeleton:not(.loading-row)' },
   { name: 'settings-web-proxy-error', mode: 'proxy-error', hash: '#/settings/public', ready: '.address-problem' },
@@ -1586,8 +1577,8 @@ export const SCREENS: Screen[] = [
     await p.getByRole('button', { name: 'Switch to a password' }).click();
     await p.waitForSelector('dialog[open] .setup-fields');
   } },
-  { name: 'settings-services-connected', mode: 'connect-show', hash: '#/settings/services', ready: '[data-section=services] .fold-title input', then: async p => {
-    await p.locator('[data-section=services] .fold-title input').click();
+  { name: 'settings-services-connected', mode: 'connect-show', hash: '#/settings/services', ready: '[data-section=services] > summary input', then: async p => {
+    await p.locator('[data-section=services] > summary input').click();
     await p.locator('a.review-connect').waitFor();
   } },
   // In Desktop, the selected machine shares Fleet's access controls.
@@ -1733,8 +1724,8 @@ export const SCREENS: Screen[] = [
   {name:'sharing-guest',mode:'sharing-guest',hash:'#/settings/sharing',ready:'.share-panel'},
   {name:'sharing-new',mode:'sharing-owner',hash:'#/settings/sharing',ready:'.share-row',screenOnly:true,then:async p=>{
     await p.getByRole('button',{name:'New share'}).click();
-    await p.getByRole('switch',{name:'Web address',exact:true}).click();
-    await p.getByRole('switch',{name:'MQTT',exact:true}).click();
+    await p.locator('dialog [role=switch][aria-label="Web address"]').click();
+    await p.locator('dialog [role=switch][aria-label="MQTT"]').click();
   }},
   {name:'sharing-local',mode:'relay-empty',hash:'#/settings/mesh',ready:'.relay-service',screenOnly:true,then:async p=>{
     await p.click('[data-service=broker] .service-setup');
@@ -1748,7 +1739,7 @@ export const SCREENS: Screen[] = [
   }},
   {name:'sharing-create',mode:'sharing-owner',hash:'#/settings/sharing',ready:'.share-row',screenOnly:true,then:async p=>{
     await p.getByRole('button',{name:'New share'}).click();
-    await p.getByRole('switch',{name:'MQTT',exact:true}).click();
+    await p.locator('dialog [role=switch][aria-label="MQTT"]').click();
     await p.getByRole('button',{name:'Create',exact:true}).click();await p.waitForSelector('.connect-secret');
   }},
   {name:'sharing-revoke',mode:'sharing-owner',hash:'#/settings/sharing',ready:'.share-row',screenOnly:true,then:async p=>{
@@ -1844,10 +1835,14 @@ export const SCREENS: Screen[] = [
     await p.locator('.btn-github').click();
     await p.locator('.github-dialog .gh-blocked').waitFor();
   } },
-  { name: 'settings-github-refused', mode: 'github-rejected', hash: '#/settings/github', ready: '.github-refused' },
-  { name: 'settings-github-wait', mode: 'github-wait', hash: '#/settings/github', ready: '.device-code' },
+  { name: 'settings-github-refused', mode: 'github-rejected', hash: '#/settings/github', ready: '.github-row' },
+  { name: 'settings-github-wait', mode: 'github-wait', hash: '#/settings/github', ready: '.github-code' },
+  { name: 'settings-github-token', mode: 'no-github', hash: '#/settings/github', ready: '.btn-github', screenOnly: true, then: async (p) => {
+    await p.locator('.github-row .btn', { hasText: 'Use a token' }).click();
+    await p.locator('dialog[open] input[type=password]').waitFor();
+  } },
   { name: 'settings-snapshot-limits', hash: '#/settings/snapshots', ready: 'details[open] .snapshot-facts', then: async (p) => {
-    await p.locator('details[open] .btn', { hasText: 'Change' }).click();
+    await p.locator('[data-section=snapshots] .btn', { hasText: 'Change' }).click();
     await p.waitForSelector('dialog[open] .snapshot-sliders');
   } },
   { name: 'settings-snapshots', hash: '#/settings/snapshots', ready: 'details[open] .snapshot-facts' },

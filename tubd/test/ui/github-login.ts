@@ -95,7 +95,7 @@ try {
   await b.page.evaluate(() => { window.open = () => { document.title = 'opened'; return null; }; });
   await b.page.keyboard.press('Escape');
   await b.popup.waitFor({ state: 'detached' });
-  await b.page.locator('details[open] .device-code').getByText(CODE).waitFor();
+  await b.page.locator('details[open] .github-code').getByText(CODE).waitFor();
   await b.page.waitForTimeout(3300);
   assert.notEqual(await b.page.title(), 'opened');
   await b.page.reload();
@@ -109,7 +109,7 @@ try {
   // An account GitHub stopped accepting: connected before and after, so the popup waits for the new sign-in.
   const r: Record<string, unknown> = { connected: true, login: 'braven', via: 'device', at: 'old', refused: true, device: true };
   const c = await open(1440, r);
-  await c.page.getByText('GitHub no longer accepts').waitFor();
+  await c.page.getByText('braven was signed out').waitFor();
   await c.page.evaluate(() => { window.open = () => ({}) as Window; });
   await connect(c.page, 'Connect again');
   await c.popup.getByText('Waiting for your approval').waitFor();
@@ -119,10 +119,34 @@ try {
   delete r.refused;
   r.at = 'new';
   await c.popup.waitFor({ state: 'detached' });
-  await c.page.getByRole('button', { name: 'Disconnect' }).waitFor();
+  await c.page.locator('.github-row .btn-danger').waitFor();
   assert.deepEqual(c.errors, []);
   await c.ctx.close();
   console.log('PASS', engine, 'connect again');
+
+  // The row fits a small phone, and a token connects from a popup of its own; a wrong one says so there.
+  const u: Record<string, unknown> = { connected: false, device: true };
+  const e = await open(320, u);
+  await e.ctx.route('**/v1/github/token', (q) => {
+    if (q.request().postDataJSON().token !== 'ghp_good') return q.fulfill({ status: 424, json: { error: 'GitHub refused the token' } });
+    Object.assign(u, { connected: true, login: 'braven', via: 'token', at: 'now' });
+    return q.fulfill({ json: u });
+  });
+  const row = e.page.locator('.github-row');
+  await row.waitFor();
+  assert.ok(await row.evaluate((el) => el.scrollWidth <= el.clientWidth), 'nothing runs off the row');
+  await row.getByRole('button', { name: 'Use a token' }).click();
+  const form = e.page.locator('dialog[open]');
+  await form.locator('input').fill('ghp_bad');
+  await form.getByRole('button', { name: 'Connect', exact: true }).click();
+  await form.getByText('GitHub refused the token').waitFor();
+  await form.locator('input').fill('ghp_good');
+  await form.getByRole('button', { name: 'Connect', exact: true }).click();
+  await form.waitFor({ state: 'detached' });
+  await row.getByText('braven').waitFor();
+  assert.deepEqual(e.errors, []);
+  await e.ctx.close();
+  console.log('PASS', engine, 'token');
 } finally {
   await browser.close();
   await mock.close();
