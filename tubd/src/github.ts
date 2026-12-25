@@ -117,6 +117,16 @@ export class GitHubError extends Error {
   }
 }
 
+/** A device login waiting for the owner. The device code is a secret: whoever holds it collects the token. */
+interface Pending {
+  deviceCode: string;
+  userCode: string;
+  verificationUri: string;
+  expiresAt: number;
+  interval: number;
+  timer?: NodeJS.Timeout;
+}
+
 export class GitHub {
   private readonly file: string;
   private readonly clientId: string;
@@ -124,7 +134,10 @@ export class GitHub {
   private readonly web: string;
   private readonly fetch: typeof fetch;
   private saved?: Saved;
-  private pending?: { deviceCode: string; userCode: string; verificationUri: string; expiresAt: number; interval: number; timer?: NodeJS.Timeout };
+  private pending?: Pending;
+  /** The waiting login on disk, so an update or restart does not lose it. */
+  private readonly pendingFile: string;
+  private pendingWrites: Promise<void> = Promise.resolve();
   private lastError?: string;
   /** The saved token GitHub answered 401 to, until it accepts it or another replaces it. */
   private refusedToken?: string;
@@ -133,6 +146,7 @@ export class GitHub {
 
   constructor(stateDir: string, opts: GitHubOptions = {}) {
     this.file = path.join(stateDir, 'github.json');
+    this.pendingFile = path.join(stateDir, 'github-login.json');
     this.clientId = opts.clientId ?? DEFAULT_GITHUB_CLIENT;
     this.api = (opts.api ?? 'https://api.github.com').replace(/\/$/, '');
     this.web = (opts.web ?? 'https://github.com').replace(/\/$/, '');
@@ -145,6 +159,11 @@ export class GitHub {
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
     }
+    const p = await readFile(this.pendingFile, 'utf8').then((t) => JSON.parse(t) as Pending).catch(() => undefined);
+    if (p?.deviceCode && p.userCode && p.verificationUri && p.interval >= 1 && p.expiresAt > Date.now() && this.clientId) {
+      this.pending = p;
+      this.schedule(p);
+    } else await rm(this.pendingFile, { force: true });
   }
 
   get connected(): boolean {
@@ -211,19 +230,29 @@ export class GitHub {
       verificationUri: String(r.verification_uri ?? `${this.web}/login/device`),
       expiresAt: Date.now() + Number(r.expires_in ?? 900) * 1000,
       interval: Math.max(1, Number(r.interval ?? 5)),
-    } as NonNullable<GitHub['pending']>;
-    this.pending = p;
-    this.schedule(p);
+    } as Pending;
+    this.wait(p);
+    await this.pendingWrites;
     return this.status();
   }
 
   /** Stops waiting for a device-flow approval. */
   cancel(): void {
     if (this.pending?.timer) clearTimeout(this.pending.timer);
-    this.pending = undefined;
+    if (this.pending) this.wait(undefined);
   }
 
-  private schedule(p: NonNullable<GitHub['pending']>): void {
+  /** Waits for this login, or for none, here and on disk. Writes keep their order. */
+  private wait(p: Pending | undefined): void {
+    this.pending = p;
+    if (p) this.schedule(p);
+    const text = p && JSON.stringify({ ...p, timer: undefined });
+    this.pendingWrites = this.pendingWrites
+      .then(() => (text ? writeFile(this.pendingFile, text, { mode: 0o600 }) : rm(this.pendingFile, { force: true })))
+      .catch((err: Error) => console.error(`GitHub login: ${err.message}`));
+  }
+
+  private schedule(p: Pending): void {
     p.timer = setTimeout(() => void this.pollOnce(p), p.interval * 1000);
     p.timer.unref?.();
   }
@@ -233,7 +262,7 @@ export class GitHub {
     if (!p || p !== this.pending) return 'failed';
     if (Date.now() > p.expiresAt) {
       this.lastError = 'the code expired before it was approved on GitHub; start again';
-      this.pending = undefined;
+      this.wait(undefined);
       return 'failed';
     }
     let r: Record<string, unknown>;
@@ -253,11 +282,12 @@ export class GitHub {
     if (typeof r.access_token === 'string') {
       try {
         await this.save(r.access_token, 'device');
-        this.pending = undefined;
+        this.wait(undefined);
+        await this.pendingWrites;
         return 'done';
       } catch (err) {
         this.lastError = (err as Error).message;
-        this.pending = undefined;
+        this.wait(undefined);
         return 'failed';
       }
     }
@@ -267,7 +297,7 @@ export class GitHub {
       return 'waiting';
     }
     this.lastError = r.error === 'access_denied' ? 'you cancelled on GitHub' : r.error === 'expired_token' ? 'the code expired; start again' : String(r.error_description ?? r.error ?? 'GitHub refused');
-    this.pending = undefined;
+    this.wait(undefined);
     return 'failed';
   }
 
@@ -306,6 +336,7 @@ export class GitHub {
     this.cancel();
     this.saved = undefined;
     this.lastError = undefined;
+    await this.pendingWrites;
     await rm(this.file, { force: true });
     return this.status();
   }

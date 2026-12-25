@@ -1102,7 +1102,8 @@ Connect GitHub opens one popup: the code, copied, for three seconds, then
 GitHub's page in a window of its own, then it closes once tubd hears the
 approval. Browsers only open a window soon after a press, so when one refuses,
 an Open GitHub button takes over. Closing the popup keeps the code on the page
-behind it, with Cancel. `GET /v1/github` asks GitHub at most every five minutes
+behind it, with Cancel. A login still waiting is kept in
+`.tubd/github-login.json` (0600), so an update or restart does not lose it. `GET /v1/github` asks GitHub at most every five minutes
 whether it still takes the account; a 401 there or in any other call sets
 `refused`, and Settings offers Connect again. The old account stays until the
 new sign-in lands, so webhooks keep their secret. Run

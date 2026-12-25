@@ -3,7 +3,7 @@
 // real Docker: test/github-docker.ts.
 import assert from 'node:assert/strict';
 import { createHmac, randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -196,6 +196,41 @@ describe('GitHub connection', () => {
     const none = new GitHub(await mkdtemp(path.join(root, 'gh-')), { clientId: '', fetch: fake.fetchFn as typeof fetch });
     assert.equal(none.status().device, false);
     await assert.rejects(none.startDevice(), /connect with a token instead/);
+  });
+
+  it('keeps waiting for the approval when tubd restarts, and forgets the code once it is over', async () => {
+    const fake = fakeGitHub(root);
+    const dir = await mkdtemp(path.join(root, 'gh-'));
+    const make = async () => {
+      const g = new GitHub(dir, { clientId: 'Iv1.test', api: fake.api, web: fake.web, fetch: fake.fetchFn as typeof fetch });
+      await g.init();
+      return g;
+    };
+    const waiting = () => readdir(dir).then((l) => l.filter((f) => f !== 'github.json'));
+    const first = await make();
+    const { pending } = await first.startDevice();
+    const [file] = await waiting();
+    assert.equal((await stat(path.join(dir, file!))).mode & 0o777, 0o600);
+
+    const second = await make(); // tubd was updated while the owner was on GitHub
+    assert.deepEqual(second.status().pending, pending);
+    assert.ok(!JSON.stringify(second.status()).includes('dev-1'), 'the device code stays here');
+    assert.equal(await second.pollOnce(), 'waiting');
+    fake.s.approved = true;
+    assert.equal(await second.pollOnce(), 'done');
+    assert.equal(second.status().login, 'braven');
+    assert.deepEqual(await waiting(), []);
+
+    await second.startDevice();
+    second.cancel();
+    await second.disconnect();
+    assert.equal((await make()).status().pending, undefined, 'a cancelled login stays cancelled');
+
+    // An expired or damaged one is dropped, and never stops tubd starting.
+    for (const text of ['{"deviceCode":"dev-1","userCode":"WDJB-MJHT","verificationUri":"https://github.com/login/device","interval":5,"expiresAt":1}', '{', '{}']) {
+      await writeFile(path.join(dir, file!), text);
+      assert.equal((await make()).status().pending, undefined);
+    }
   });
 
   it('says when GitHub stops accepting the account, and connecting again puts it right', async () => {
