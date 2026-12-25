@@ -503,7 +503,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
           throw new TubError(403, 'Choose Connect from the private dashboard.');
         if (input.role !== undefined && input.role !== 'leader' && input.role !== 'node') throw new TubError(400, 'Choose a fleet role.');
         const flow = await shebang.start(origin, 'fleet', undefined, undefined, {
-          role: input.role, scope: input.scope, session: caller.session, agree: input.agree === true, view: input.view === true && input.scope === 'manage',
+          role: input.role, scope: input.scope, session: caller.session, agree: input.agree === true, terms: typeof input.terms === 'string' ? input.terms : undefined, view: input.view === true && input.scope === 'manage',
         });
         res.setHeader('set-cookie', shebangCookie(req, flow.browser, 600));
         return send(res, 200, { url: flow.url });

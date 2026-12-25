@@ -8,7 +8,7 @@ import { drawSea } from './tide.js';
 import { pressure, pressureBands } from './pressure.js';
 import { aquarium } from './aquarium.js';
 import { desktopTools } from './desktop-tools.js';
-import { serviceTerms } from './services-terms.js';
+import { serviceTerms, termsUpdates, termsVersion } from './services-terms.js';
 import { agentHostPanel } from './agent-host.js';
 import { drawGraph, longAgo, placeRows } from './deploy-graph.js';
 
@@ -39,7 +39,7 @@ import { drawGraph, longAgo, placeRows } from './deploy-graph.js';
  * @typedef {{ level: string, service?: string, message: string }} Issue
  * @typedef {{ running: boolean, done: number, total: number, current?: string, errors: Record<string, string>, error?: string }} MeshSync
  * @typedef {{ icon?: string, iconUrl?: string, color?: string }} IconLook
- * @typedef {{ leaderAvailable?: boolean, canManageFleet?: boolean, role?: string, connectAvailable?: boolean, profile?: IconLook, uptimeSeconds?: number, version: string, hostAddress: string, portRange: [number, number], onboarded: boolean, name?: string, named?: boolean, dashboard?: DashAddr, services?: { agreed?: boolean, at?: string, disabled?: string[] }, mesh?: { on: boolean, configured?:boolean, sync: MeshSync }, cli?: string | null, networks?: { range: string, total: number, used: number, free: number } }} Instance
+ * @typedef {{ leaderAvailable?: boolean, canManageFleet?: boolean, role?: string, connectAvailable?: boolean, profile?: IconLook, uptimeSeconds?: number, version: string, hostAddress: string, portRange: [number, number], onboarded: boolean, name?: string, named?: boolean, dashboard?: DashAddr, services?: { agreed?: boolean, at?: string, disabled?: string[], terms?: string, outdated?: boolean }, mesh?: { on: boolean, configured?:boolean, sync: MeshSync }, cli?: string | null, networks?: { range: string, total: number, used: number, free: number } }} Instance
  * @typedef {{ id: string, kind: 'tubd' | 'cloudflared' | 'frpc' | 'mesh' | 'other', label: string, image: string, state: string, status: string, createdAt?: string }} CoreContainer
  * @typedef {{ id: string, label: string, used?: number, limit?: number | null, note?: string, local?: boolean }} UsageItem
  * @typedef {{ tier?: string, unlimited: boolean, items: UsageItem[], source: 'services' | 'tubd' }} ServicesUsage
@@ -1195,6 +1195,7 @@ let newestId = 0;
 /** @type {Receipt[]} */
 let receipts = [];
 const unseen = h('span', { class:'count', hidden:true });
+const counts = [unseen, /** @type {HTMLElement} */ (document.getElementById('unseen'))];
 
 /** @param {string} iso */
 function ago(iso) {
@@ -1223,11 +1224,14 @@ function receiptRow(r) {
 function setUnseen() {
   const fresh = receipts.filter((r) => r.id > lastSeen);
   const n = fresh.length;
-  unseen.hidden = n === 0;
-  unseen.textContent = n > 99 ? '99+' : String(n);
-  // A count of new entries is grey; red only when one of them failed.
-  unseen.dataset.tone = fresh.some((r) => !r.ok) ? 'bad' : 'off';
-  unseen.title = fresh.some((r) => !r.ok) ? 'Something failed' : `${n} new`;
+  const failed = fresh.some((r) => !r.ok);
+  for (const count of counts) {
+    count.hidden = n === 0;
+    count.textContent = n > 99 ? '99+' : String(n);
+    // A count of new entries is grey; red only when one of them failed.
+    count.dataset.tone = failed ? 'bad' : 'off';
+    count.title = failed ? 'Something failed' : `${n} new`;
+  }
 }
 
 /** New receipts since the last look. Agents' work prints a slip, so it is seen as it happens. */
@@ -1294,6 +1298,7 @@ function openReceipts() {
 }
 
 document.getElementById('goto')?.addEventListener('click', () => openGoTo());
+document.getElementById('receipts')?.addEventListener('click', openReceipts);
 
 /**
  * A message for the person. Said right after a receipt for the same action,
@@ -2403,7 +2408,7 @@ function organizeDialog(t, after) {
   });
 }
 
-/** @typedef {{id:string, kind:'page'|'function'|'file', path:string, url:string, bytes:number, expires:number|null, refs:string[]}} CdnItem */
+/** @typedef {{id:string, kind:'page'|'function'|'file', path:string, folder:string, url:string, bytes:number, expires:number|null, refs:string[]}} CdnItem */
 // Presets start at publication. A custom deadline is a local wall-clock time.
 function expiryPicker() {
   const choices = ['Never', '1 hour', '1 day', '7 days', 'Custom'];
@@ -2471,6 +2476,52 @@ function expiryPicker() {
   return { value, el:h('div',{class:'expiry-picker'}, h('div',{class:'expiry-heading'},h('strong',{},'Expires'),summary),presets,custom) };
 }
 
+/** @param {string} path */
+const lastPart = (path) => path.slice(path.lastIndexOf('/') + 1);
+/** @param {string} path */
+const upFrom = (path) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
+/** @param {string} folder */
+const cdnHash = (folder) => '#/cdn' + (folder ? '/' + folder.split('/').map(encodeURIComponent).join('/') : '');
+/** @param {string} hash */
+function cdnFolder(hash) {
+  try { return hash.startsWith('#/cdn/') ? hash.slice(6).split('/').map(decodeURIComponent).filter(Boolean).join('/') : ''; }
+  catch { return ''; }
+}
+
+/**
+ * One field and one button about a folder. `run` gets the path typed.
+ * @param {{title:string, words?:string, label:string, value?:string, act:string, folders?:string[], run:(path:string) => Promise<void>}} o
+ */
+function folderDialog(o) {
+  dialog(close => {
+    const input = h('input', { type:'text', value:o.value ?? '', placeholder:o.folders ? 'Top level' : '', autocomplete:'off', spellcheck:'false', maxlength:400 });
+    const error = h('div', { class:'bad small', role:'alert' });
+    const save = h('button', { type:'submit', class:'btn btn-primary' }, o.act);
+    const typed = () => input.value.trim().replace(/^\/+|\/+$/g, '');
+    const rows = (o.folders ? ['', ...o.folders] : []).map(path => h('button', { type:'button', dataset:{ path }, style:'--depth:' + (path ? path.split('/').length : 0), onclick:() => { input.value = path; sync(); } },
+      icon(path ? 'folder' : 'cloud', 17), h('span', {}, path ? lastPart(path) : 'Top level')));
+    const sync = () => {
+      const now = typed();
+      for (const row of rows) row.setAttribute('aria-pressed', String(row.dataset.path === now));
+      save.disabled = now === o.value || (!o.folders && !now);
+      setText(error, '');
+    };
+    input.oninput = sync;
+    sync();
+    return [h('h2', {}, o.title), o.words ? h('p', { class:'lead' }, o.words) : null,
+      h('form', { class:'cdn-form', onsubmit:async (/** @type {SubmitEvent} */ e) => {
+        e.preventDefault();
+        if (save.disabled) return;
+        save.disabled = true;
+        try { await o.run(typed()); close(); }
+        catch (err) { setText(error, err instanceof Error ? err.message : String(err)); save.disabled = false; }
+      } },
+        rows.length ? h('div', { class:'cdn-tree', role:'group', 'aria-label':'Folders' }, rows) : null,
+        h('label', { class:'field' }, h('span', {}, o.label), input),
+        error, h('div', { class:'actions' }, save))];
+  });
+}
+
 async function showCdn() {
   const address = h('p', { class: 'muted small' }, 'Checking address…');
   const results = h('div', { class: 'cdn-results' }, skelRows(3));
@@ -2478,15 +2529,32 @@ async function showCdn() {
   const filters = h('div', { class: 'cdn-filters', role: 'group', 'aria-label': 'Resource type' });
   const upload = btn('upload', 'Upload files', { class: 'btn btn-primary cdn-upload', onclick: () => edit(false) });
   const create = btn('plus', 'New function', { class: 'btn cdn-create', onclick: () => edit(true) });
+  const newFolder = btn('folder', 'New folder', { class: 'btn cdn-new-folder', onclick: () => folderDialog({
+    title: folder ? 'New folder in ' + lastPart(folder) : 'New folder', label: 'Name', act: 'Create',
+    run: async name => { await api('POST', '/v1/cdn/folders', { path: within(folder, name) }); await refresh(); },
+  }) });
+  const crumbs = h('nav', { class: 'cdn-crumbs', 'aria-label': 'Folder', hidden: true });
+  const picking = h('div', { class: 'cdn-picking', role: 'status', hidden: true });
   const legacy = h('div');
   const root = h('div', { class: 'cdn' },
-    h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'CDN & Functions'), address), h('div', { class: 'row' }, create, upload)),
-    h('section', { class: 'panel cdn-library' }, h('div', { class: 'cdn-tools' }, filters, search), results), legacy);
+    h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'CDN & Functions'), address), h('div', { class: 'row' }, newFolder, create, upload)),
+    h('section', { class: 'panel cdn-library' }, h('div', { class: 'cdn-tools' }, filters, search), crumbs, picking, results), legacy);
   render(root);
-  let filter = location.hash.endsWith('/functions') ? 'function' : 'all';
+  let filter = location.hash === '#/tubs/functions' ? 'function' : 'all';
   /** @type {CdnItem[]} */
   let items = [];
+  /** @type {string[]} */
+  let folders = [];
+  let folder = cdnFolder(location.hash);
+  /** Ids ticked to move together; null while not selecting. @type {Set<string> | null} */
+  let picked = null;
   let origin = '';
+  /** @param {string} base @param {string} rest */
+  const within = (base, rest) => base && rest ? base + '/' + rest : base || rest;
+  /** @param {string} at @param {string} top */
+  const inside = (at, top) => !top || at === top || at.startsWith(top + '/');
+  /** @param {number} n */
+  const count = n => n + (n === 1 ? ' item' : ' items');
   const labels = { all: 'All', page: 'Pages', file: 'Files', function: 'Functions' };
   const symbols = { page: 'globe', file: 'file', function: 'terminal' };
   /** @param {CdnItem} item */
@@ -2501,38 +2569,121 @@ async function showCdn() {
     try { await navigator.clipboard.writeText(url); toast('Link copied'); }
     catch { toast('Copy unavailable. Open the link to copy its address.', 'bad'); }
   }
+  /** @param {CdnItem[]} moving */
+  function moveItems(moving) {
+    const from = moving.every(i => i.folder === moving[0].folder) ? moving[0].folder : undefined;
+    folderDialog({
+      title: 'Move ' + (moving.length === 1 ? lastPart(moving[0].path) : count(moving.length)), words: moving.length === 1 ? 'Its link stays the same.' : 'Their links stay the same.',
+      label: 'Folder', value: from, act: 'Move', folders,
+      run: async to => { await api('POST', '/v1/cdn/move', { ids: moving.map(i => i.id), folder: to }); picked = null; await refresh(); },
+    });
+  }
+  /** After a folder moves or goes, follow it: the page may be in it. @param {string} from @param {string} to */
+  async function follow(from, to) {
+    if (inside(folder, from)) {
+      folder = within(to, folder.slice(from.length + 1));
+      history.replaceState(null, '', cdnHash(folder));
+      shownHash = location.hash;
+    }
+    await refresh();
+  }
+  /** @param {string} path */
+  const folderMenu = path => menu('More for folder ' + path, [
+    { icon: 'pencil', label: 'Rename', onclick: () => folderDialog({
+      title: 'Rename ' + lastPart(path), label: 'Name', value: lastPart(path), act: 'Rename',
+      run: async name => { const to = within(upFrom(path), name); await api('PUT', '/v1/cdn/folders', { path, to }); await follow(path, to); },
+    }) },
+    { icon: 'folder', label: 'Move', onclick: () => folderDialog({
+      title: 'Move ' + lastPart(path), words: 'Links stay the same.', label: 'Folder', value: upFrom(path), act: 'Move', folders: folders.filter(f => !inside(f, path)),
+      run: async base => { const to = within(base, lastPart(path)); await api('PUT', '/v1/cdn/folders', { path, to }); await follow(path, to); },
+    }) },
+    { icon: 'trash', label: 'Delete folder', danger: true, onclick: async () => {
+      const holds = items.some(i => inside(i.folder, path)) || folders.some(f => f !== path && inside(f, path));
+      if (!await confirmDialog({ title: 'Delete folder ' + lastPart(path) + '?', words: holds ? 'Everything in it moves to ' + (upFrom(path) || 'the top level') + ' and keeps its link.' : 'It’s empty.', act: 'Delete folder', danger: true })) return;
+      try { await api('DELETE', '/v1/cdn/folders?' + new URLSearchParams({ path })); await follow(path, upFrom(path)); }
+      catch (err) { toast(err instanceof Error ? err.message : String(err), 'bad'); }
+    } },
+  ]);
+  /** A folder drawn as one, with up to three sheets for what it holds. @param {string} path @param {CdnItem[]} held */
+  const folderTile = (path, held) => h('article', { class: 'cdn-folder' },
+    h('div', { class: 'cdn-sheets', 'aria-hidden': 'true' }, held.slice(0, 3).map(i => h('span', { dataset: { kind: i.kind } }, icon(symbols[i.kind], 15)))),
+    h('div', { class: 'cdn-folder-front' },
+      h('a', { class: 'cdn-folder-name', href: cdnHash(path) }, lastPart(path)),
+      h('small', {}, held.length ? count(held.length) + ' · ' + bytes(held.reduce((n, i) => n + i.bytes, 0)) : 'Empty'),
+      folderMenu(path)));
+  function drawPlace() {
+    const parts = folder.split('/');
+    crumbs.hidden = !folder || !!search.value.trim();
+    if (folder) crumbs.replaceChildren(h('a', { href: cdnHash('') }, 'All'), ...parts.flatMap((part, i) => [icon('chevron', 14),
+      i === parts.length - 1 ? h('strong', { 'aria-current': 'page' }, part) : h('a', { href: cdnHash(parts.slice(0, i + 1).join('/')) }, part)]), folderMenu(folder));
+    picking.hidden = !picked;
+    if (picked) {
+      const chosen = items.filter(i => picked?.has(i.id));
+      picking.replaceChildren(h('strong', {}, chosen.length + ' selected'),
+        h('button', { type: 'button', class: 'btn btn-small btn-quiet', onclick: () => { picked = null; draw(); } }, 'Cancel'),
+        btn('folder', 'Move', { class: 'btn btn-small btn-primary', disabled: !chosen.length, onclick: () => moveItems(chosen) }));
+    }
+  }
   const draw = () => {
+    drawPlace();
+    // A search looks through every folder. Browsing shows one, with the folders in it.
+    const words = search.value.trim().toLowerCase();
+    const scope = words ? items : items.filter(i => inside(i.folder, folder));
     filters.replaceChildren(...Object.entries(labels).map(([key, label]) =>
       h('button', { type: 'button', 'aria-pressed': String(key === filter), onclick: () => {
         filter = key; draw(); filters.querySelectorAll('button')[Object.keys(labels).indexOf(key)]?.focus();
-      } }, label, h('small', {}, String(items.filter(i => key === 'all' || i.kind === key).length)))));
-    const visible = items.filter(i => (filter === 'all' || filter === i.kind) && i.path.toLowerCase().includes(search.value.trim().toLowerCase()));
+      } }, label, h('small', {}, String(scope.filter(i => key === 'all' || i.kind === key).length)))));
+    const matching = scope.filter(i => filter === 'all' || filter === i.kind);
+    const visible = matching.filter(i => words ? (i.path + '\n' + i.folder).toLowerCase().includes(words) : i.folder === folder);
+    const subfolders = words ? [] : folders.filter(f => f !== folder && inside(f, folder) && upFrom(f) === folder)
+      .map(path => ({ path, held: matching.filter(i => inside(i.folder, path)) })).filter(f => filter === 'all' || f.held.length)
+      .sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true }));
     const byPath = new Map(items.map(i => [i.path, i]));
-    if (!visible.length) {
-      results.replaceChildren(h('div', { class: 'empty cdn-empty' }, icon('cloud', 34),
-        h('h2', {}, items.length ? 'No matches' : 'Publish your first file'),
-        h('p', { class: 'muted' }, items.length ? 'Try a different path or filter.' : 'Upload an HTML page, image or other file to get a public link. Add a function for requests that don’t need storage.')));
+    if (!visible.length && !subfolders.length) {
+      const bare = folder && !words && filter === 'all';
+      results.replaceChildren(h('div', { class: bare ? 'empty cdn-empty cdn-bare' : 'empty cdn-empty' }, icon(bare ? 'folder' : 'cloud', 34),
+        h('h2', {}, bare ? 'This folder is empty' : items.length ? 'No matches' : 'Publish your first file'),
+        h('p', { class: 'muted' }, bare ? 'Upload files here, or move some in from their menu.' : items.length ? 'Try a different path or filter.' : 'Upload an HTML page, image or other file to get a public link. Add a function for requests that don’t need storage.')));
       return;
     }
-    results.replaceChildren(...visible.map(item => {
+    results.replaceChildren(...(subfolders.length ? [h('div', { class: 'cdn-folders' }, subfolders.map(f => folderTile(f.path, f.held)))] : []), ...visible.map(item => {
       const links = item.refs.map(ref => {
         const linked = byPath.get(ref);
         return linked ? h('a', { href: linked.url, target: '_blank', rel: 'noopener noreferrer' }, icon(symbols[linked.kind], 14), ref)
           : h('span', { class: 'muted' }, icon('alert', 14), ref + ' · Missing');
       });
       return h('article', { class: 'cdn-item', dataset: { kind: item.kind } },
-        h('span', { class: 'cdn-symbol' }, icon(symbols[item.kind], 21)),
+        picked ? h('label', { class: 'cdn-symbol' }, h('input', { type: 'checkbox', checked: picked.has(item.id), 'aria-label': 'Select ' + item.path, onchange: (/** @type {Event} */ e) => {
+          if (/** @type {HTMLInputElement} */ (e.target).checked) picked?.add(item.id); else picked?.delete(item.id);
+          drawPlace();
+        } })) : h('span', { class: 'cdn-symbol' }, icon(symbols[item.kind], 21)),
         h('div', { class: 'cdn-main' },
-          h('a', { class: 'cdn-link', href: item.url, target: '_blank', rel: 'noopener noreferrer' }, item.path, icon('external', 14)),
-          h('small', { class: 'muted' }, (item.kind === 'function' ? 'Worker · HTTP' : item.kind === 'page' ? 'Page' : 'File') + ' · ' + bytes(item.bytes)),
+          h('a', { class: 'cdn-link', href: item.url, target: '_blank', rel: 'noopener noreferrer' }, item.kind === 'function' ? item.path : lastPart(item.path), icon('external', 14)),
+          h('small', { class: 'muted' }, (item.kind === 'function' ? 'Worker · HTTP' : item.kind === 'page' ? 'Page' : 'File') + ' · ' + bytes(item.bytes),
+            words && item.folder ? [' · in ', h('a', { href: cdnHash(item.folder) }, item.folder)] : null,
+            // Moved: its address still says where it was published.
+            item.kind !== 'function' && upFrom(item.path) !== item.folder ? ' · link /' + item.path : null),
           item.kind === 'page' ? h('div', { class: 'cdn-links' }, links.length ? links : 'No linked resources detected') : null),
         h('small', { class: 'cdn-time muted' }, item.expires ? 'Expires ' + new Date(item.expires).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'No expiry'),
         h('div', { class: 'cdn-actions' },
           iconBtn('copy', 'Copy link to ' + item.path, { class: 'btn-quiet', onclick: () => copy(item.url) }),
-          iconBtn('trash', 'Delete ' + item.path, { class: 'btn-quiet', onclick: () => remove(item).catch(err => toast(err.message, 'bad')) })));
+          menu('More for ' + item.path, [
+            { icon: 'folder', label: 'Move', onclick: () => moveItems([item]) },
+            { icon: 'check', label: 'Select', onclick: () => { (picked ??= new Set()).add(item.id); draw(); } },
+            { icon: 'trash', label: 'Delete', danger: true, onclick: () => remove(item).catch(err => toast(err.message, 'bad')) },
+          ])));
     }));
   };
   search.oninput = draw;
+  // A folder that came with its files goes with the last of them, and Back can
+  // lead to one that was deleted: show the nearest folder still there.
+  function settle() {
+    const was = folder;
+    while (folder && !folders.includes(folder)) folder = upFrom(folder);
+    if (was === folder) return;
+    history.replaceState(null, '', cdnHash(folder));
+    shownHash = location.hash;
+  }
   let previous = '';
   async function refresh() {
     const data = await api('GET', '/v1/cdn');
@@ -2540,6 +2691,9 @@ async function showCdn() {
     if (!root.isConnected || next === previous) return;
     previous = next;
     items = data.items;
+    folders = data.folders;
+    if (picked) picked = new Set(items.filter(i => picked?.has(i.id)).map(i => i.id));
+    settle();
     origin = data.origin;
     setText(address, origin || 'Connect a domain in Settings to publish files.');
     upload.disabled = create.disabled = !origin;
@@ -2548,11 +2702,11 @@ async function showCdn() {
   /** @param {boolean} fn */
   function edit(fn) {
     const picker = h('input', { type: 'file', multiple: true, required: true, 'aria-label': 'Choose files' });
-    const name = h('input', { type: 'text', placeholder: fn ? 'greeting' : 'images', required: fn, autocomplete: 'off' });
+    const name = h('input', { type: 'text', value: fn ? '' : folder, placeholder: fn ? 'greeting' : 'images/logos', required: fn, autocomplete: 'off' });
     const code = h('textarea', { rows: 8, spellcheck: false, required: true, maxlength: 65536, 'aria-label': 'Worker module' });
     code.value = "export default {\n  async fetch(request, env, ctx) {\n    const url = new URL(request.url);\n    const name = url.searchParams.get(\"name\") || \"world\";\n    return Response.json({ message: \"Hello, \" + name });\n  }\n};";
     const endpoint = h('p', { class: 'lead' });
-    const previewPath = () => setText(endpoint, 'Anyone with the link can access ' + origin + (fn ? '/api/' + (name.value.trim() || 'greeting') : '/'));
+    const previewPath = () => setText(endpoint, 'Anyone with the link can access ' + origin + (fn ? '/api/' + (name.value.trim() || 'greeting') : '/' + name.value.trim().replace(/^\/+|\/+$/g, '')));
     name.oninput = previewPath;
     previewPath();
     const moduleFile = h('input', { type: 'file', accept: '.js,.mjs', hidden: true });
@@ -2594,7 +2748,7 @@ async function showCdn() {
         if (files.some(f => f.size > 32 * 1024 * 1024)) return setText(error, 'Each file must be 32 MB or smaller.');
         publish.disabled = true;
         try {
-          if (fn) await api('POST', '/v1/cdn/functions', { name: path, code: code.value, expires });
+          if (fn) await api('POST', '/v1/cdn/functions', { name: path, code: code.value, expires, folder });
           else for (const file of files) {
             if (done.has(file)) continue;
             const query = new URLSearchParams({ path: path ? path + '/' + file.name : file.name });
@@ -2605,6 +2759,11 @@ async function showCdn() {
           filter = 'all';
           search.value = '';
           close();
+          if (!fn && path !== folder) {
+            folder = path;
+            history.pushState(null, '', cdnHash(folder));
+            shownHash = location.hash;
+          }
           toast(fn ? 'Function published' : 'Files published');
         } catch (err) {
           setText(error, (done.size ? done.size + ' published. ' : '') + (err instanceof Error ? err.message : 'Upload failed.'));
@@ -2619,6 +2778,16 @@ async function showCdn() {
   upload.disabled = create.disabled = true;
   await refresh();
   if (!root.isConnected) return;
+  // Folders open in place, each with an address of its own.
+  sectionPage = { key: 'cdn', title: () => folder ? lastPart(folder) : '', show: () => {
+    folder = cdnFolder(location.hash);
+    picked = null;
+    search.value = '';
+    settle();
+    draw();
+    main.focus({ preventScroll: true });
+    refresh().catch(() => undefined);
+  } };
   poll(async () => { if (items.some(i => i.expires && i.expires <= Date.now())) await refresh(); });
   // Keep pre-library deployments reachable without mixing their controls with CDN uploads.
   const old = /** @type {Tub[]} */ (await api('GET', '/v1/tubs').catch(() => []));
@@ -5801,7 +5970,8 @@ async function showOverview(advanced) {
   const roster = find('.profiles');
   find('.status').append(h('span', { class: 'pressure-source' }));
   const warning = h('div', { class: 'tide-alert', hidden: true });
-  home.append(board, warning);
+  const terms = h('div', { hidden: true });
+  home.append(terms, board, warning);
   if (advanced) home.append(h('div', { class: 'tide-details' }, servicesOverview()));
   render(home);
   /** @type {Instance | null} */
@@ -5836,7 +6006,14 @@ async function showOverview(advanced) {
   async function refreshNews() {
     const [info, data, updates] = await Promise.all(['/v1/instance','/v1/telemetry','/v1/updates'].map(path => api('GET', path).catch(() => null)));
     if (!deck.isConnected) return;
-    if (info) { instance = info; sampled = performance.now(); }
+    if (info) {
+      instance = info;
+      sampled = performance.now();
+      if (terms.hidden === !!info.services?.outdated) {
+        terms.hidden = !info.services?.outdated;
+        terms.replaceChildren(...(terms.hidden ? [] : [termsNotice(info.services)]));
+      }
+    }
     setText(find('#instance-name'), instance?.name || 'Tubs');
     showUptime();
     const feed = data?.received && Date.now() - data.received < 3600000 ? data.feed : null;
@@ -10724,7 +10901,7 @@ function alertsCard(open) {
         }) : h('p', {class:'muted small'}, 'No recent alerts.')),
       h('div', { class:'activity-access' }, h('div', {}, h('h3', {}, icon('clock',18), 'Activity', unseen),
           h('p', {class:'muted small'}, 'Changes made by you and your agents.')),
-          btn('history','View activity',{id:'receipts',class:'btn btn-small','aria-haspopup':'dialog',onclick:openReceipts})),
+          btn('history','View activity',{id:'view-activity',class:'btn btn-small','aria-haspopup':'dialog',onclick:openReceipts})),
     );
   };
   draw().catch((err) => s.body.replaceChildren(errorBox(err)));
@@ -12184,7 +12361,7 @@ function connectCard(inst, computer) {
           act: hide ? 'Disconnect' : 'Turn off', danger: true,
         })) return;
         if (linking) {
-          const reply = await api('POST', '/v1/connect/sign-in', { scope, agree: !st.agreed,
+          const reply = await api('POST', '/v1/connect/sign-in', { scope, agree: !st.agreed, ...(st.agreed ? {} : { terms: termsVersion }),
             ...(scope === 'manage' && st.viewAvailable ? { view: true } : {}),
             ...(!st.connected && leader?.role ? { role: leader.role } : {}) });
           if (reply?.url) location.assign(reply.url);
@@ -14150,7 +14327,7 @@ function tunnelRow(t, main, redraw, whole, listed) {
   );
 }
 
-const TELEMETRY_COPY = 'Send non-identifying telemetry to shebang for uptime and user count statistics, this option cannot be turned off if you have turned on Shebang services.';
+const TELEMETRY_COPY = 'Share uptime and visitor totals that don’t identify you. Optional, with or without Shebang services.';
 
 function telemetryDetails() {
   const d = dialog(close => [
@@ -14162,6 +14339,7 @@ function telemetryDetails() {
       h('li', {}, 'Visitors, page views and requests in the last 24 hours.'),
       h('li', {}, 'A random session ID that changes when Tubs restarts.')),
     h('p', { class: 'hint' }, 'Reports exclude tub names, URLs, IP addresses, account IDs and browser IDs.'),
+    h('p', { class: 'hint' }, 'Shebang services keep their own records, such as account sign-ins and relayed traffic. Section 8 of the terms lists them.'),
   ]);
   d.classList.add('telemetry-dialog');
 }
@@ -14169,15 +14347,23 @@ function telemetryDetails() {
 /**
  * The Shebang services terms, to agree to before they turn on. `done` hears
  * true for Agree, false for Cancel, Escape or closing it.
+ * `since` is for an owner who agreed before: the version they agreed to, or ''
+ * when that was not recorded. They see what changed first.
  * @param {(agreed: boolean) => void} done
  * @param {boolean} [readOnly]
+ * @param {string} [since]
  */
-function termsDialog(done, readOnly = false) {
+function termsDialog(done, readOnly = false, since) {
   let agreed = false;
+  const changes = since === undefined ? [] : termsUpdates.filter(u => u.version > since).flatMap(u => u.changes);
   const d = dialog((close) => [
-    h('h2', {}, 'Shebang services terms'),
-    h('p', { class: 'terms-usage' }, 'Enabling Shebang services also turns on required telemetry. ',
-      h('button', { type: 'button', class: 'linkish', onclick: telemetryDetails }, 'See what we collect.')),
+    h('h2', {}, since === undefined ? 'Shebang services terms' : 'The Shebang services terms have changed'),
+    since !== undefined ? h('div', { class: 'terms-changes' },
+      h('p', {}, `They were updated on ${termsDate()}. Please read them and agree again. Your services keep running while you decide.`),
+      h('h3', {}, 'What changed'),
+      h('ul', {}, changes.map(c => h('li', {}, c)))) :
+    h('p', { class: 'terms-usage' }, 'Services keep records of sign-ins and relayed traffic, listed in section 8. Telemetry stays your choice. ',
+      h('button', { type: 'button', class: 'linkish', onclick: telemetryDetails }, 'See what telemetry sends.')),
     h(
       'div',
       { class: 'terms', tabindex: '0' },
@@ -14189,12 +14375,53 @@ function termsDialog(done, readOnly = false) {
     h(
       'div',
       { class: 'actions' },
+      since === undefined ? null : h('button', { class: 'btn', type: 'button', onclick: close }, 'Not now'),
       readOnly ? null : h('button', { class: 'btn btn-primary', type: 'button', onclick: () => ((agreed = true), close()) }, 'I agree'),
     ),
+    since === undefined ? null : h('p', { class: 'hint terms-decline' }, h('span', {}, 'Don’t want to agree? You can turn Shebang services off in ',
+      h('a', { href: '#/settings/services', onclick: close }, 'Settings'), '.')),
   ]);
   d.classList.add('terms-dialog');
+  // It opens by itself: start at the top, not on Close.
+  if (since !== undefined) { d.tabIndex = -1; d.focus(); }
   d.addEventListener('close', () => done(agreed), { once: true });
 }
+
+const termsDate = () => new Date(termsVersion + 'T00:00').toLocaleDateString([], { day: 'numeric', month: 'long', year: 'numeric' });
+
+const TERMS_ASKED = 'tubs.terms.asked';
+
+/**
+ * Asks an owner who agreed to older terms to agree to today's. Putting it off
+ * leaves a notice on the overview and in Settings, and services as they are.
+ * @param {Instance['services']} services
+ */
+function reviewTerms(services) {
+  if (document.querySelector('.terms-dialog')) return;
+  termsDialog(async (ok) => {
+    try { localStorage.setItem(TERMS_ASKED, termsVersion); } catch { /* asks again next time */ }
+    if (!ok) return;
+    try {
+      await api('PUT', '/v1/services/consent', { agreed: true, terms: termsVersion });
+      for (const el of document.querySelectorAll('.terms-notice')) el.remove();
+      toast('You agreed to the new terms');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Your answer was not saved. Try again.', 'bad');
+    }
+  }, false, services?.terms ?? '');
+}
+
+/** Opens by itself once in each browser. After that the notice is there to press. @param {Instance} inst */
+function askTerms(inst) {
+  if (!inst.services?.outdated || !inst.onboarded || !/^(#\/?)?$|^#\/(standard|advanced|widgets|tubs|settings)/.test(location.hash)) return;
+  try { if (localStorage.getItem(TERMS_ASKED) === termsVersion) return; } catch { /* ask */ }
+  reviewTerms(inst.services);
+}
+
+/** @param {Instance['services']} services */
+const termsNotice = (services) => h('div', { class: 'notice terms-notice' }, icon('info', 16),
+  h('span', {}, h('strong', {}, 'The Shebang services terms have changed.'), ' Please read them and agree again.'),
+  h('button', { class: 'btn btn-small', type: 'button', onclick: () => reviewTerms(services) }, 'Review terms'));
 
 /**
  * Beta access is separate from the public identity and hosted Mesh services.
@@ -14347,9 +14574,9 @@ async function servicesAgreement(o = {}) {
     usageStatus.replaceChildren();
     try {
       const result = enabled === undefined ? await api('GET', '/v1/telemetry') : await api('PUT', '/v1/telemetry', { enabled });
-      usage.checked = result.enabled === true || result.required === true;
-      if (usage.checked && !result.reporting) usageStatus.textContent = 'Reporting is disabled on this server.';
-      usage.disabled = result.required === true;
+      usage.checked = result.enabled === true;
+      if (usage.checked && result.blocked) usageStatus.textContent = 'Reporting is disabled on this server.';
+      usage.disabled = false;
     } catch (err) {
       if (enabled !== undefined) {
         usage.checked = !enabled;
@@ -14478,9 +14705,9 @@ async function servicesAgreement(o = {}) {
         sw.disabled = false;
         return reviewConnect();
       }
-      await api('PUT', '/v1/services/consent', { agreed: on });
+      await api('PUT', '/v1/services/consent', { agreed: on, ...(on ? { terms: termsVersion } : {}) });
       agreed = on;
-      await preference();
+      if (!on) form.querySelector('.terms-notice')?.remove();
       if (!on || (settings && !o.status?.connected)) o.changed?.();
     } catch (err) {
       error.replaceChildren(errorBox(err));
@@ -14520,6 +14747,7 @@ async function servicesAgreement(o = {}) {
     'form',
     { class: 'svc-agree', onsubmit: (/** @type {SubmitEvent} */ e) => e.preventDefault() },
     h('label', { class: 'svc-switch' }, h('img', { src: '/brands/shebang.svg', alt: '', width: 22, height: 22 }), h('strong', {}, settings ? 'Use Shebang services' : 'Shebang services'), state, sw),
+    inst.services?.outdated ? termsNotice(inst.services) : null,
     error,
     list,
     settings ? beta : account,
@@ -16025,7 +16253,7 @@ function markNav(hash) {
 }
 
 /** @param {string} hash */
-function cdnRoute(hash) { return ['#/cdn', '#/tubs/cdn', '#/tubs/functions'].includes(hash); }
+function cdnRoute(hash) { return ['#/cdn', '#/tubs/cdn', '#/tubs/functions'].includes(hash) || hash.startsWith('#/cdn/'); }
 
 function route() {
   const hash = location.hash || '#/';
@@ -16043,10 +16271,10 @@ function route() {
   const approve = /^#\/approve(?:\/([A-Za-z0-9-]+))?$/.exec(hash);
   // Another section of the page already showing: switch to it in place.
   const settingsHere = /^#\/settings(?:\/([a-z]+))?$/.exec(hash);
-  const pageKey = tub ? `tub:${decodeURIComponent(tub[1])}` : settingsHere ? 'settings' : '';
+  const pageKey = tub ? `tub:${decodeURIComponent(tub[1])}` : settingsHere ? 'settings' : cdnRoute(hash) ? 'cdn' : '';
   if (pageKey && sectionPage?.key === pageKey) {
     sectionPage.show(tub ? tub[2] : settingsHere?.[1], true);
-    pageTitle(`${sectionPage.title()} · ${tub ? decodeURIComponent(tub[1]) : 'Settings'}`);
+    pageTitle([sectionPage.title(), tub ? decodeURIComponent(tub[1]) : settingsHere ? 'Settings' : PAGE_TITLES.cdn].filter(Boolean).join(' · '));
     shownHash = hash;
     return;
   }
@@ -16163,6 +16391,8 @@ async function start() {
       return; // hashchange routes
     }
     route();
+    // Coming back from signing in to Connect is something half done; the notice waits.
+    if (inst && !returningToConnect) askTerms(inst);
   } catch (err) {
     render(errorBox(err));
   }

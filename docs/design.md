@@ -1112,6 +1112,21 @@ later brings it back. Withdrawing is refused while Shebang services are
 connected or a tub signs in with Sherlock. Signing in to the dashboard with
 a shebang account is not a Shebang service and needs no agreement.
 
+**Agreeing again when the terms change (2026-12-25).** The terms promise to
+ask again before a change that matters. `termsUpdates` in
+`web/services-terms.js` lists each such change, newest first, with what it
+means for the owner; the newest date is the terms' version. An agreement keeps
+the version that was on screen: the dashboard sends it with
+`PUT /v1/services/consent` and with Connect, and Desktop sends its own copy's.
+An older version, or none (agreements from before this), makes
+`services.outdated` true in `/v1/instance`. The dashboard then opens the terms
+once in each browser with what changed at the top, and keeps a notice on the
+overview and in Settings until the owner answers. Not answering changes
+nothing: an update must never take apps down. An owner who does not want the
+new terms turns the services off as before. A page still showing older terms
+than tubd has is refused with a 409. A test holds the text to its version, so
+an edit can't skip the choice of asking again.
+
 ### The Shebang services beta (2026-12-04)
 
 Braven's call for the beta test: two kinds of shebang account. Anyone can

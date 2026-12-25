@@ -123,6 +123,7 @@ export async function install({ invite, dir = process.env.TUBD_DIR || join(homed
   await rename(tmp, file);
   if (up) {
     print('Starting the private dashboard…');
+    print('Tubs shares uptime and visitor totals that do not identify you. Turn this off in Settings → Shebang services, or set TUBD_TELEMETRY=off.');
     try { up(); }
     catch { throw Error('Docker could not start tubd. Check the Compose output. The new data folder was retained.'); }
   }

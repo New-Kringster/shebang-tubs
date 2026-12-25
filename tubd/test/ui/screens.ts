@@ -233,13 +233,18 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('.terms-dialog[open] .terms section:nth-child(5) a[href="https://shebang.pro/privacy"][target="_blank"]');
     await p.evaluate(() => document.querySelector('.terms section:nth-child(5)')?.scrollIntoView({ block: 'start' }));
   } },
-  { name: 'onboarding-services-telemetry', mode: 'web-extra', hash: '#/welcome/2', ready: '.wizard .usage-choice input:checked:disabled', then: async p => {
+  { name: 'onboarding-services-records', mode: 'fresh', hash: '#/welcome/2', ready: '.wizard .svc-agree', screenOnly: true, then: async p => {
+    await p.click('.svc-switch');
+    await p.waitForSelector('.terms-dialog[open] .terms section:nth-child(8) li');
+    await p.evaluate(() => document.querySelector('.terms section:nth-child(7)')?.scrollIntoView({ block: 'start' }));
+  } },
+  { name: 'onboarding-services-telemetry', mode: 'web-extra', hash: '#/welcome/2', ready: '.wizard .usage-choice input:checked:enabled', then: async p => {
     await p.click('.usage-choice .linkish');
     await p.waitForSelector('.telemetry-dialog[open]');
   } },
-  { name: 'onboarding-services-optional', mode: 'fresh', hash: '#/welcome/2', ready: '.wizard .usage-choice input:enabled', then: async p => {
+  { name: 'onboarding-services-optional', mode: 'fresh', hash: '#/welcome/2', ready: '.wizard .usage-choice input:checked:enabled', then: async p => {
     await p.locator('.usage-choice input').click();
-    await p.waitForSelector('.usage-choice input:checked:enabled');
+    await p.waitForSelector('.usage-choice input:not(:checked):enabled');
   } },
   { name: 'onboarding-services-connected', mode: 'web-extra', hash: '#/welcome/2', ready: '.wizard .svc-connected' },
   { name: 'onboarding-services-disconnect', mode: 'web-extra', hash: '#/welcome/2', ready: '.wizard .svc-connected', screenOnly: true, then: async (p) => {
@@ -605,7 +610,7 @@ export const SCREENS: Screen[] = [
   // Outside the beta, Settings is where the access code goes, with SbIS and hosted MESH.
   { name: 'settings-services-unlinked', mode:'services-unlinked', hash:'#/settings/services', ready:'.needs-account .svc-account button', screenOnly:true, then: async p => {
     await p.waitForSelector('.needs-account .fold-title input:checked:enabled');
-    await p.waitForSelector('.usage-choice input:checked:disabled');
+    await p.waitForSelector('.usage-choice input:checked:enabled');
   } },
   { name: 'settings-services-public', mode: 'public', hash: '#/settings/services', ready: '.beta-open', then: async (p) => {
     await p.waitForSelector('[data-section=services] .fold-body > .svc-footer:last-child .identity-card');
@@ -646,7 +651,16 @@ export const SCREENS: Screen[] = [
   { name:'overview-current', mode:'healthy', hash:'#/', ready:'#update-label:text("Up to date")' },
   { name:'overview-release', hash:'#/', ready:'#update-label:text("Update Now")', then:async p => { await p.click('[data-open="Server"]'); await p.click('.instance-more:first-of-type summary'); } },
   { name: 'cdn-function', hash: '#/cdn', ready: '.cdn-item', screenOnly: true, then: async p => { await p.click('.cdn-create'); } },
-  { name: 'cdn-delete', hash: '#/cdn', ready: '.cdn-item', screenOnly: true, then: async p => { await p.click('[aria-label="Delete guide/cover.webp"]'); } },
+  { name: 'cdn-delete', hash: '#/cdn/guide/images', ready: '.cdn-item', screenOnly: true, then: async p => { await p.click('[aria-label="More for guide/images/cover.webp"]'); await p.click('.menu.open .danger'); } },
+  { name: 'cdn-folder', hash: '#/cdn/guide', ready: '.cdn-crumbs strong' },
+  { name: 'cdn-folder-nested', hash: '#/cdn/press/2026', ready: '.cdn-crumbs strong' },
+  { name: 'cdn-folder-empty', hash: '#/cdn/press/drafts', ready: '.cdn-empty' },
+  { name: 'cdn-folder-menu', hash: '#/cdn', ready: '.cdn-item', screenOnly: true, then: async p => { await p.click('[aria-label="More for folder guide"]'); } },
+  { name: 'cdn-folder-new', hash: '#/cdn/guide', ready: '.cdn-crumbs strong', screenOnly: true, then: async p => { await p.click('.cdn-new-folder'); } },
+  { name: 'cdn-folder-delete', hash: '#/cdn', ready: '.cdn-item', screenOnly: true, then: async p => { await p.click('[aria-label="More for folder guide"]'); await p.click('.menu.open .danger'); } },
+  { name: 'cdn-move', hash: '#/cdn/guide', ready: '.cdn-crumbs strong', screenOnly: true, then: async p => { await p.click('[aria-label="More for guide/layout.css"]'); await p.click('.menu.open :text-is("Move")'); await p.click('.cdn-tree [data-path="press/2026"]'); } },
+  { name: 'cdn-select', hash: '#/cdn/guide', ready: '.cdn-crumbs strong', then: async p => { await p.click('[aria-label="More for guide/layout.css"]'); await p.click('.menu.open :text-is("Select")'); await p.click('[aria-label="Select api/greeting"]'); } },
+  { name: 'cdn-search', hash: '#/cdn', ready: '.cdn-item', then: async p => { await p.fill('.cdn-tools input', 'press'); } },
   { name: 'overview-updates', hash: '#/', ready: '#update-label:text("Update Now")', then: async p => { await p.click('[data-open="Updates"]'); } },
   { name: 'settings-starred', mode: 'starred', hash: '#/settings/about', ready: '.starred' },
   { name: 'settings-instance-key', hash: '#/settings/key', ready: '.agent-cards [open]' },
@@ -1319,8 +1333,8 @@ export const SCREENS: Screen[] = [
       await p.waitForSelector('dialog[open] select');
     },
   },
-  { name:'settings-recent', hash:'#/settings/alerts', ready:'#receipts', then:async p => { await p.locator('#receipts').scrollIntoViewIfNeeded(); } },
-  { name: 'activity', hash: '#/settings/alerts', ready: '#receipts', then: async p => { await p.click('#receipts'); } },
+  { name:'settings-recent', hash:'#/settings/alerts', ready:'#view-activity', then:async p => { await p.locator('#view-activity').scrollIntoViewIfNeeded(); } },
+  { name: 'activity', hash: '#/settings/alerts', ready: '#view-activity', then: async p => { await p.click('#view-activity'); } },
   // The mesh off for the instance: a tub's Mesh says where to switch it on.
   { name: 'tub-mesh-off', mode: 'mesh-off', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
     await openSection(p, 'mesh');
@@ -1506,6 +1520,28 @@ export const SCREENS: Screen[] = [
     await p.locator('[data-provider=custom] .signin-note:not(:empty)').waitFor();
   } },
   { name: 'settings-services', hash: '#/settings/services', ready: '.account-meters' },
+  // The owner agreed to older terms: asked once, then a notice until they answer.
+  { name: 'terms-changed', mode: 'terms-changed', hash: '#/', ready: '.terms-dialog[open] .terms-changes li', screenOnly: true },
+  { name: 'terms-changed-later', mode: 'terms-changed', hash: '#/', ready: '.terms-dialog[open]', then: async p => {
+    await p.getByRole('button', { name: 'Not now' }).click();
+    await p.waitForSelector('.terms-dialog', { state: 'detached' });
+    await p.reload();
+    await p.waitForSelector('.overview .terms-notice');
+    await p.waitForSelector('.stress-word');
+    if (await p.locator('.terms-dialog').count()) throw new Error('the terms opened again by themselves');
+  } },
+  { name: 'terms-changed-settings', mode: 'terms-changed', hash: '#/settings/services', ready: '.terms-dialog[open]', then: async p => {
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('.svc-agree .terms-notice');
+  } },
+  { name: 'terms-changed-agreed', mode: 'terms-changed', hash: '#/settings/services', ready: '.terms-dialog[open]', then: async p => {
+    await p.getByRole('button', { name: 'I agree' }).click();
+    await p.waitForSelector('.toast');
+    await p.waitForSelector('.svc-agree .terms-notice', { state: 'detached' });
+    await p.goto(new URL('#/', p.url()).href);
+    await p.waitForSelector('.stress-word');
+    if (await p.locator('.terms-dialog, .terms-notice').count()) throw new Error('asked again after agreeing');
+  } },
   { name: 'settings-desktop', mode: 'desktop-owner', hash: '#/settings/account', ready: 'details[open] .identity-card' },
   { name: 'settings-desktop-password', mode: 'desktop-owner', hash: '#/settings/account', ready: 'details[open] .identity-card', screenOnly: true, then: async p => {
     await p.getByRole('button', { name: 'Switch to a password' }).click();

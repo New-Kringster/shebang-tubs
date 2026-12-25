@@ -21,7 +21,11 @@ try {
   await page.context().addCookies([{ name: 'mock', value: 'infra', url: mock.url }]);
   await page.goto(mock.url);
   await page.waitForSelector('.service-strip');
-  assert.equal(await page.locator('nav #receipts').count(),0);
+  // Tubs Desktop presses this from its own bar. A browser never shows it.
+  assert.equal(await page.locator('nav #receipts').isVisible(), false);
+  await page.locator('nav #receipts').evaluate(b => (b as HTMLElement).click());
+  await page.waitForSelector('dialog.drawer[open]');
+  await page.keyboard.press('Escape');
   await page.waitForSelector('#instance-online:text("Online for 10d 10h")');
   assert.equal(await page.locator('#release').textContent(),'v0.68.0');
   let queued = false;

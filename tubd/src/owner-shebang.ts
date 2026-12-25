@@ -17,7 +17,7 @@ import type { ShebangIdentity } from './auth.ts';
 import { TubError } from './errors.ts';
 
 export type ShebangMode = 'setup' | 'login' | 'link' | 'fleet';
-type FleetChoice = { role?: 'leader' | 'node'; scope: 'show' | 'manage'; agree: boolean; session: string; view?: boolean };
+type FleetChoice = { role?: 'leader' | 'node'; scope: 'show' | 'manage'; agree: boolean; terms?: string; session: string; view?: boolean };
 export const CALLBACK_PATH = '/v1/owner/shebang/callback';
 const PENDING_MS = 10 * 60_000;
 

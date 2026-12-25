@@ -1,21 +1,38 @@
 # Shebang telemetry and announcements
 
-Turning on Shebang services requires telemetry. With services off, an owner
-can opt in separately in onboarding or Settings → Shebang services. This
-standalone choice defaults to off and survives restarts. Turning services
-off restores the standalone choice.
+Telemetry is optional, with or without Shebang services. It starts on for a
+new instance, and the owner can turn it off in onboarding or in Settings →
+Shebang services at any time. Nothing is sent until setup is finished, so the
+choice is on screen first. `setup/install.mjs`, which can skip the wizard,
+prints it instead.
+
+An instance set up before this default keeps what it was doing: a saved choice
+always wins, and without one telemetry stays on only if the owner had agreed
+to Shebang services. That is decided once, on the first start.
 
 The owner-authenticated PUT to /v1/telemetry accepts `{"enabled":true}` or
-`{"enabled":false}`. Disabling returns 409 while services are enabled.
-`TUBD_TELEMETRY=off` blocks reporting at the server level in either mode.
+`{"enabled":false}`. `TUBD_TELEMETRY=off` blocks reporting at the server level.
 When reporting is active, tubd sends one report per minute.
 
-GET /v1/telemetry returns whether telemetry is required, the effective choice and reporting state,
-last successful upload and feed timestamps in milliseconds, and the latest
+GET /v1/telemetry returns the owner's choice (`enabled`), whether the server
+blocks it (`blocked`), whether reports are going out (`reporting`), the last
+successful upload and feed timestamps in milliseconds, and the latest
 release and announcements. The public feed refreshes on startup and every
 15 minutes even when reporting is off. It sends no session or counters.
 Setting `TUBD_SERVICES_URL=off` disables both. Feed items are informational.
 Only the separate signed updater can apply a release.
+
+Shebang services keep records of their own, whatever this choice is. Section 8
+of the terms (`tubd/web/services-terms.js`) lists them for owners:
+
+- Shebang account: sign-ins in the identity service's audit table and sessions,
+  and failed attempts in its log.
+- Relayed traffic: connections and daily bytes for each tubs.dev address and
+  port in frps, and bytes for each app in TURN.
+- Shebang MESH: flows through the hub and attempts it denied, kept 7 days
+  (`HUB_FLOW_DAYS`).
+
+Change that section when a service starts or stops recording something.
 
 Reports contain a random per-process token, whole hours since tubd started,
 number of participating tubs, five-minute pageviews and live visitors,

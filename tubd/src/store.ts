@@ -5535,17 +5535,19 @@ export class TubStore {
   }
 
   /** The owner's answer on Shebang services: true, false, or undefined while not asked yet. */
-  servicesConsent(): { agreed?: boolean; at?: string; disabled?: string[] } {
+  servicesConsent(): { agreed?: boolean; at?: string; disabled?: string[]; terms?: string; outdated?: boolean } {
     const c = this.cfg.consent;
-    return c?.choice === undefined ? {} : { agreed: c.choice, ...(c.disabled?.length ? {disabled:c.disabled} : {}), ...(c.when ? { at: c.when } : {}) };
+    return c?.choice === undefined ? {} : { agreed: c.choice, ...(c.disabled?.length ? {disabled:c.disabled} : {}), ...(c.when ? { at: c.when } : {}),
+      ...(c.terms ? { terms: c.terms } : {}), ...(c.outdated ? { outdated: true } : {}) };
   }
 
   /**
    * Agrees to Shebang services, or withdraws. Withdrawing is refused while
    * they are in use: Shebang services connected (MQTT, TURN), or a tub signing
-   * in with Sherlock. Say how to stop using them first.
+   * in with Sherlock. Say how to stop using them first. `terms` is the
+   * version of the terms the owner was shown.
    */
-  setServicesConsent(agreed: boolean): Promise<{ agreed?: boolean; at?: string }> {
+  setServicesConsent(agreed: boolean, terms?: string): Promise<ReturnType<TubStore['servicesConsent']>> {
     return this.exclusive(async () => {
       const c = this.cfg.consent;
       if (!c) throw new TubError(501, 'this tubd was started without Shebang services consent');
@@ -5556,7 +5558,7 @@ export class TubStore {
         const sherlock = usedBy(await this.state.read()).sherlock ?? [];
         if (sherlock.length) throw new TubError(409, `${sherlock.join(', ')} sign${sherlock.length === 1 ? 's' : ''} people in with the shebang account: move ${sherlock.length === 1 ? 'it' : 'them'} to Clerk or custom first`);
       }
-      await c.set(agreed);
+      await c.set(agreed, undefined, undefined, terms);
       return this.servicesConsent();
     });
   }

@@ -81,7 +81,7 @@ export async function signIn(open, signal, issuer = auth) {
 
 // A machine receives only this short-lived permission, never the bearer.
 // The portal reserves an ID for first contact and binds upgrades to that ID.
-export async function approval(account, portal, scope, instance = null, agree = false, role, view = false) {
+export async function approval(account, portal, scope, instance = null, agree = false, role, view = false, terms) {
   check(account?.accessToken && ['show', 'manage'].includes(scope), 'Sign in to Shebang Connect first.');
   const token = account.authorize ? await account.authorize() : account.accessToken;
   if (role !== undefined) check(['leader', 'node'].includes(role));
@@ -92,7 +92,7 @@ export async function approval(account, portal, scope, instance = null, agree = 
   const { code, sub, id } = result.data ?? {};
   check(result.ok && /^[\w-]{43}$/.test(code) && /^i_[a-z2-7]{20}$/.test(id) &&
     sub === account.subject, 'Check the linked Shebang account and try again.');
-  return { id, permission: { scope, code, sub, agree, ...(role && { role }), ...(view && scope === 'manage' ? { view: true } : {}) } };
+  return { id, permission: { scope, code, sub, agree, ...(terms && { terms }), ...(role && { role }), ...(view && scope === 'manage' ? { view: true } : {}) } };
 }
 
 const choices = {
