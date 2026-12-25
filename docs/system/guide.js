@@ -44,7 +44,7 @@ tokens.forEach(([token, label], index) => {
   $(index < 7 ? '#neutrals' : '#tones').append(swatch);
 });
 $('#neutrals button').click();
-for (const name of ['helm', 'grid', 'clock', 'gear', 'cpu', 'memory', 'drive', 'gauge', 'shield', 'terminal', 'camera', 'layers']) {
+for (const name of ['compass', 'grid', 'clock', 'gear', 'cpu', 'memory', 'drive', 'gauge', 'shield', 'terminal', 'camera', 'layers']) {
   $('#icons').append(h('div', {}, icon(name, 22), h('span', {}, name)));
 }
 for (const name of ['sm', 'md', 'lg', 'pill']) {
