@@ -13114,9 +13114,9 @@ function connectCard(inst, computer) {
           return;
         }
         if (!await confirmDialog({
-          title: 'Turn off Connect?',
+          title: ['Turn off', 'Connect'],
           preview: connectRoute(name, computer, false, true),
-          words: 'Remote sessions and shared connections end now, and this machine leaves Fleet. If it is your last connected machine, tunnels close too. Tubs keep running. You can turn it back on only from here.',
+          words: ['Remote sessions and shared connections end now, and this machine leaves Fleet. If it is your last connected machine, tunnels close too. Tubs keep running. You can turn it back on ', notable('only from here'), '.'],
           act: 'Turn off', danger: true,
         })) return;
         const next = await api('POST', '/v1/connect', { scope });
