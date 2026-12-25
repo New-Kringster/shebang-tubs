@@ -740,7 +740,7 @@ export const instanceActions: Action[] = [
   action({
     id: 'services.consent', method: 'PUT', path: '/v1/services/consent', group: 'owner',
     title: '{agreed?Agree to:Withdraw from} Shebang services', done: 'Answered the Shebang services agreement',
-    doc: 'Accept Shebang services including required telemetry, or withdraw and restore the standalone telemetry preference.',
+    doc: 'Accept Shebang services, or withdraw. Telemetry is a separate choice and stays as it is.',
     input: { agreed: s.bool('agree or withdraw') },
     run: async (i, _c, d) => {
       // Withdrawing the agreement also invalidates Connect. Never make
@@ -842,13 +842,13 @@ export const instanceActions: Action[] = [
   action({
     id: 'telemetry.get', method: 'GET', path: '/v1/telemetry', group: 'owner',
     title: 'Read telemetry settings and Shebang news',
-    doc: 'Whether telemetry is required, enabled and reporting, the last report and the public news feed.',
+    doc: 'Whether telemetry is enabled, blocked by the server and reporting, the last report and the public news feed.',
     input: {}, run: (_i, _c, d) => need(d.telemetry, 'telemetry unavailable').status(),
   }),
   action({
     id: 'telemetry.set', method: 'PUT', path: '/v1/telemetry', group: 'owner',
     title: 'Change non-identifying telemetry', done: 'Changed telemetry',
-    doc: 'Set standalone telemetry. Shebang services require telemetry and reject disabling it with 409. The public news feed is independent.',
+    doc: 'Turn telemetry on or off, with or without Shebang services. The public news feed is independent.',
     input: { enabled: s.bool('share aggregate counts') },
     run: (i, _c, d) => need(d.telemetry, 'telemetry unavailable').set(i.enabled),
   }),

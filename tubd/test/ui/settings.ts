@@ -107,9 +107,8 @@ try {
       await page.waitForFunction(() => !document.querySelector('.set-page:not([hidden]) .skeleton'));
       const off = await page.evaluate(() => {
         const view = document.querySelector<HTMLElement>('.set-page:not([hidden])')!;
-        const left = view.getBoundingClientRect().left;
         const names = [...view.querySelectorAll<HTMLElement>('.identity-copy strong, .setting-fact > span:first-child, .rule > span, .agent-main > strong, .channel-main b, .signin-text strong, .relay-box > .relay-heading > h3')];
-        const wrong = names.filter(e => e.offsetParent && ![0, 46].includes(Math.round(e.getBoundingClientRect().left - left))).map(e => e.innerText);
+        const wrong = names.filter(e => e.offsetParent && ![0, 46].includes(Math.round(e.getBoundingClientRect().left - e.closest('.set-sec')!.querySelector('.fold-body')!.getBoundingClientRect().left))).map(e => e.innerText);
         for (const act of view.querySelectorAll<HTMLElement>('.set-act, .addresses-head')) {
           const a = act.querySelector('.btn')!.getBoundingClientRect();
           const sec = act.closest('.set-sec')!;

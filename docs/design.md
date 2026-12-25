@@ -1285,8 +1285,10 @@ that tub's code.
 **Settings.** Six pages in a menu on the left: General, Account, Apps,
 Network, Agents and Storage. Until 0.67 it was twelve tabs, four of them
 under More and nine more sections folded inside others, one showing at a
-time; Braven found it fragmented. A page is one scroll of plain headings with
-rows under them, split by thin lines, and what is used least sits last. The
+time; Braven found it fragmented. A page is one scroll with a card
+for each section, its rows split by thin lines, and what is used least sits
+last. (Plain headings split only by space came first; Braven wanted each part
+more separate.) The
 Advanced switch does not change it. On a phone `#/settings` is the menu alone
 and each page has a way back. A section keeps its own address
 (`#/settings/github`), which opens its page there, and the address follows the

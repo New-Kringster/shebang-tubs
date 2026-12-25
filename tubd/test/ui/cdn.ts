@@ -16,9 +16,17 @@ try {
     const path = url.pathname, q = url.searchParams;
     if (path === '/v1/cdn/files') return route.fulfill({ json:await cdn.put(q.get('path')!,req.postDataBuffer()!,Number(q.get('expires')) || undefined) });
     if (path === '/v1/cdn/functions') {
-      const {name, code, expires} = req.postDataJSON();
-      return route.fulfill({json:await cdn.put(name,Buffer.from(code),expires,true)});
+      const {name, code, expires, folder} = req.postDataJSON();
+      return route.fulfill({json:await cdn.put(name,Buffer.from(code),expires,true,folder)});
     }
+    try {
+      if (path === '/v1/cdn/move') { const {ids, folder} = req.postDataJSON(); return await route.fulfill({json:cdn.move(ids,folder)}); }
+      if (path === '/v1/cdn/folders') {
+        if (req.method() === 'DELETE') return await route.fulfill({json:cdn.removeFolder(q.get('path')!)});
+        const {path: at, to} = req.postDataJSON();
+        return await route.fulfill({json:req.method() === 'PUT' ? cdn.moveFolder(at,to) : cdn.addFolder(at)});
+      }
+    } catch (e) { return route.fulfill({status:(e as {status?:number}).status ?? 500,json:{error:(e as Error).message}}); }
     if (req.method() === 'DELETE') return route.fulfill({json:cdn.remove(path.split('/').at(-1)!)});
     return route.fulfill({json:cdn.list()});
   });
@@ -48,9 +56,97 @@ try {
   await page.waitForSelector('.cdn-links a:text("api/hello")');
   assert.equal(await page.locator('.cdn-links a').count(),2);
   assert.ok(Math.abs(cdn.list().items.find(i=>i.kind==='function')!.expires! - Date.now() - 3600000) < 10000);
-  await page.click('[aria-label="Delete cat.png"]');
+  await page.click('[aria-label="More for cat.png"]');
+  await page.click('.menu.open .danger');
   await page.click('.confirm-dialog .btn-danger');
   await page.waitForSelector('.cdn-links span:text("Missing")');
+
+  // Folders: make, nest, open, upload into, move, rename, go back, delete. No link changes.
+  const names = () => page.locator(':is(.cdn-folder-name,.cdn-item .cdn-link)').allTextContents();
+  const shows = (...want: string[]) => page.waitForFunction(w => JSON.stringify([...document.querySelectorAll(':is(.cdn-folder-name,.cdn-item .cdn-link)')].map(a => a.textContent)) === w, JSON.stringify(want))
+    .catch(async () => assert.deepEqual(await names(), want));
+  const act = async (label: string, item: string) => { await page.click(`[aria-label="${label}"]`); await page.click(`.menu.open :text-is("${item}")`); };
+  const make = async (name: string) => { await page.click('.cdn-new-folder'); await page.fill('.cdn-form input', name); await page.click('.cdn-form [type=submit]'); };
+  await make('site');
+  await shows('site','api/hello','index.html');
+  await make('site');
+  await page.waitForSelector('.cdn-form [role=alert]:text("already exists")');
+  await page.keyboard.press('Escape');
+  await page.click('.cdn-folder-name:text-is("site")');
+  await page.waitForSelector('.cdn-empty:has-text("This folder is empty")');
+  await make('media/raw');
+  await shows('media');
+  await page.click('.cdn-folder-name:text-is("media")');
+  await shows('raw');
+  assert.ok(page.url().endsWith('#/cdn/site/media'));
+  await page.click('.cdn-upload');
+  assert.equal(await page.inputValue('.cdn-form input[type=text]'),'site/media');
+  await page.setInputFiles('input[type=file]', [{name:'a b.png',mimeType:'image/png',buffer:Buffer.from('a')}]);
+  await page.click('.cdn-form button[type=submit]');
+  await shows('raw','a b.png');
+  const links = () => cdn.list().items.map(i => i.url);
+  const before = links();
+  await page.click('.cdn-crumbs a:text-is("All")');
+  await shows('site','api/hello','index.html');
+  await act('More for index.html','Select');
+  await page.check('[aria-label="Select api/hello"]');
+  await page.click('.cdn-picking .btn-primary');
+  await page.click('.cdn-tree [data-path=site]');
+  await page.click('.cdn-form [type=submit]');
+  await shows('site');
+  await act('More for folder site','Rename');
+  await page.fill('.cdn-form input','home');
+  await page.click('.cdn-form [type=submit]');
+  await shows('home');
+  await page.click('.cdn-folder-name:text-is("home")');
+  await shows('media','api/hello','index.html');
+  await page.click('.cdn-folder-name:text-is("media")');
+  await shows('raw','a b.png');
+  await page.goBack();
+  await shows('media','api/hello','index.html');
+  await page.goForward();
+  await act('More for folder home/media','Move');
+  assert.equal(await page.locator('.cdn-tree [data-path="home/media/raw"]').count(),0,'not into itself');
+  await page.click('.cdn-tree [data-path=""]');
+  await page.click('.cdn-form [type=submit]');
+  await page.waitForFunction(() => location.hash === '#/cdn/media');
+  await shows('raw','a b.png');
+  await act('More for folder media','Delete folder');
+  await page.click('.confirm-dialog .btn-danger');
+  await shows('home','raw','a b.png');
+  await page.evaluate(() => { location.hash = '#/cdn/media/gone'; });
+  await page.waitForFunction(() => location.hash === '#/cdn');
+  await shows('home','raw','a b.png');
+  await make('raw/functions');
+  await page.waitForSelector('dialog',{state:'detached'});
+  await page.goto(mock.url+'/#/cdn/raw/functions');
+  await page.reload();
+  await page.waitForSelector('.cdn-empty:has-text("This folder is empty")');
+  await page.click('.cdn-crumbs a:text-is("All")');
+  await shows('home','raw','a b.png');
+  await page.fill('.cdn-tools input','index');
+  await shows('index.html');
+  await page.click('.cdn-main small a');
+  await shows('api/hello','index.html');
+  await page.reload();
+  await shows('api/hello','index.html');
+  // Picked in a search from different folders, both can go to the top level.
+  await page.fill('.cdn-tools input','.');
+  await shows('index.html','a b.png');
+  await act('More for index.html','Select');
+  await page.check('[aria-label="Select site/media/a b.png"]');
+  await act('More for index.html','Select');
+  await page.click('.cdn-picking .btn-primary');
+  await page.click('.cdn-form [type=submit]');
+  await page.waitForSelector('dialog',{state:'detached'});
+  assert.deepEqual(cdn.list().items.filter(i => i.kind !== 'function').map(i => i.folder),['','']);
+  cdn.move([cdn.list().items.find(i => i.path === 'index.html')!.id],'home');
+  await page.goto(mock.url+'/#/cdn/home');
+  await page.reload();
+  await shows('api/hello','index.html');
+  assert.deepEqual(links(),before);
+  assert.equal(await page.locator('.cdn-links a').getAttribute('href'),'https://cdn.example.org/api/hello');
+
   let stopped = false;
   await page.route('**/v1/tubs', async route => {
     const response = await route.fetch();
@@ -83,5 +179,5 @@ try {
     assert.deepEqual(await order(),before);
   }
   assert.deepEqual(errors, []);
-  console.log('PASS upload, expiry, page references, deletion and stable stop/start order in cards and table');
+  console.log('PASS upload, expiry, page references, deletion, folders and stable stop/start order in cards and table');
 } finally { await browser.close(); await mock.close(); await cdn.close(); }

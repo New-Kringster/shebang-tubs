@@ -133,10 +133,10 @@ Use `icon(name, size)` on the 24-unit grid. Give icon buttons accessible names a
 
 ### Settings
 
-Use six pages in a menu on the left: General, Account, Apps, Network, Agents and Storage. Put a new setting in a section on one of them, never in a tab of its own. On phones the menu is the first screen and each page has a way back. A dot on a page says something on it needs a look.
+Use six pages in a menu on the left: General, Account, Apps, Network, Agents and Storage. Put a new setting in a section on one of them, never in a tab of its own. On phones the menu is the first screen, and each page shows its title and a way back; beside the menu the title is only for screen readers. A dot on a page says something on it needs a look.
 
-- Give a section a heading and a line on what it is for. Put its one action level with the heading. The heading shows a status only when something needs a look, because the rows already say how things are.
-- Build every row with `identityCard` or `settingFact`: a name, a line on it, and its control at the right end. Split rows with thin lines and sections with space. Do not put a card around a row.
+- Make each section one card, with 16 px between cards (12 px on phones). Inside it goes a heading and a line on what it is for. Put its one action level with the heading. The heading shows a status only when something needs a look, because the rows already say how things are.
+- Build every row with `identityCard` or `settingFact`: a name, a line on it, and its control at the right end. Split rows with thin lines. Do not put a card inside a section's card.
 - Row text starts in one of two places: level with the heading, or beside a 32 px mark. Give a mark only to a person, a brand or this instance. Do not add an icon to decorate a name.
 - Use one outlined button style in rows. Keep the white button for something waiting to be done, such as Update now.
 - Show the connected identity once with its provider mark and action. Keep sign-in and service connections separate. Place the Shebang account and sign-in note below all service controls.

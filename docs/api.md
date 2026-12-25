@@ -1709,7 +1709,7 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 ### `PUT /v1/services/consent`
 
-`services.consent`: Accept Shebang services including required telemetry, or withdraw and restore the standalone telemetry preference.
+`services.consent`: Accept Shebang services, or withdraw. Telemetry is a separate choice and stays as it is.
 
 - `agreed` (boolean, body): agree or withdraw
 
@@ -1725,11 +1725,11 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 ### `GET /v1/telemetry`
 
-`telemetry.get`: Whether telemetry is required, enabled and reporting, the last report and the public news feed.
+`telemetry.get`: Whether telemetry is enabled, blocked by the server and reporting, the last report and the public news feed.
 
 ### `PUT /v1/telemetry`
 
-`telemetry.set`: Set standalone telemetry. Shebang services require telemetry and reject disabling it with 409. The public news feed is independent.
+`telemetry.set`: Turn telemetry on or off, with or without Shebang services. The public news feed is independent.
 
 - `enabled` (boolean, body): share aggregate counts
 
@@ -1956,11 +1956,11 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 ### `GET /v1/cdn`
 
-`cdn.list`: Public files, pages, linked paths, stateless functions and expiry dates.
+`cdn.list`: Public files, pages, linked paths, stateless functions and expiry dates, with every folder and the one each resource is in.
 
 ### `PUT /v1/cdn/files`
 
-`cdn.upload` (raw body): Publish raw file bytes, up to 32 MiB. HTML files become pages. Paths are unique.
+`cdn.upload` (raw body): Publish raw file bytes, up to 32 MiB. HTML files become pages. Paths are unique. It appears in the folder its path names.
 
 - `path` (string, query): Relative CDN path
 - `expires` (integer, query, optional): Expiry in Unix milliseconds
@@ -1971,7 +1971,34 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 - `name` (string, body): Name
 - `code` (string, body): Worker module
+- `folder` (string, body, optional): Folder it appears in; its address stays /api/name
 - `expires` (integer, body, optional): Expiry in Unix milliseconds
+
+### `POST /v1/cdn/move`
+
+`cdn.move`: Put resources in a folder, made if it is new. Links never change.
+
+- `ids` (string list, body): Resource IDs
+- `folder` (string, body): Folder path such as press/logos, or empty for the top level
+
+### `POST /v1/cdn/folders`
+
+`cdn.folder.create`: Make an empty folder in the CDN library. Folders nest and never affect links.
+
+- `path` (string, body): Folder path such as press/logos
+
+### `PUT /v1/cdn/folders`
+
+`cdn.folder.move`: Rename a folder or move it into another, with everything in it. Links never change.
+
+- `path` (string, body): Folder path now
+- `to` (string, body): Its new path
+
+### `DELETE /v1/cdn/folders`
+
+`cdn.folder.delete`: Take a folder away. What it holds moves up a level and keeps its links.
+
+- `path` (string, query): Folder path
 
 ### `DELETE /v1/cdn/:id`
 

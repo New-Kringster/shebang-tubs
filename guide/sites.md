@@ -5,6 +5,11 @@ Open **CDN & Functions** to upload public files up to 32 MiB each. Upload
 uploads. Only publish content you trust. The page view lists direct links
 to local files and functions. Links assembled at runtime may be missing.
 
+Folders keep the library tidy and can hold other folders. An upload appears
+in the folder its path names. Move, rename or delete folders freely: links
+never change, so a moved file keeps the address it was published at. Deleting
+a folder moves what it holds up a level.
+
 Choose **New function** and paste or load a single Workers JavaScript module
 (up to 64 KiB). Name it `hello` and publish this example.
 
@@ -33,7 +38,9 @@ Set an optional expiry when publishing. Expired URLs stop serving the item.
 The owner API lists resources at `GET /v1/cdn`. Send raw bytes to
 `PUT /v1/cdn/files?path=index.html` or send JSON with `name` and `code` to
 `POST /v1/cdn/functions`. Optional `expires` is Unix time in milliseconds,
-in the query for uploads or in the JSON for functions.
+in the query for uploads or in the JSON for functions. `POST /v1/cdn/move`
+takes `ids` and a `folder`; `/v1/cdn/folders` creates (POST), renames or
+moves (PUT) and deletes (DELETE) folders.
 
 ## Deploying a Workers project as a tub
 

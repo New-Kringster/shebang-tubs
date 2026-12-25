@@ -141,6 +141,8 @@ body.onboarding .workspace .nav {
 .workspace .nav-item > span:not(.count) {
   display: none;
 }
+/* In a browser Activity is on Overview, in Settings and in search. */
+.workspace .nav #receipts { display: none; }
 .workspace .nav .count {
   position: absolute;
   right: -3px;
@@ -4554,12 +4556,12 @@ input.switch:checked, .workspace .adv-toggle[aria-pressed=true] .adv-switch { --
   :root { --halo: none; --halo-wide: none; }
 }
 
-/* ---- Settings: a menu of pages beside one page of plain headings and rows ---- */
+/* ---- Settings: a menu of pages beside one page of cards, a card for each section ---- */
 .settings-page {
-  display: grid; grid-template-columns: 216px minmax(0, 1fr); align-items: start; min-width: 0;
-  background: #0f0f0f; border: 1px solid #ffffff14; border-radius: var(--tile-radius);
+  display: grid; grid-template-columns: 216px minmax(0, 1fr); align-items: start; gap: 16px; min-width: 0;
 }
-.set-nav { position: sticky; top: 12px; display: grid; gap: 2px; padding: 16px 12px; }
+.set-nav, body .workspace .set-page > details.set-sec { background: var(--glass); border: 1px solid var(--glass-edge); border-radius: 22px; }
+.set-nav { position: sticky; top: 12px; display: grid; gap: 2px; padding: 10px; }
 .set-link {
   display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; gap: 11px;
   min-height: 44px; padding: 6px 12px; border-radius: 12px; color: var(--ink-2); text-decoration: none;
@@ -4574,17 +4576,17 @@ input.switch:checked, .workspace .adv-toggle[aria-pressed=true] .adv-switch { --
 .set-link:is([data-tone=bad], [data-tone=warn]) .state-dot { display: block; }
 .set-name { font-size: 14.5px; font-weight: 600; }
 .set-name small, .set-link > .icon, .set-back { display: none; }
-.set-stage { min-height: 520px; padding: 24px clamp(20px, 3vw, 44px) 40px; border-left: 1px solid #ffffff14; }
-.set-page { max-width: 880px; min-width: 0; }
-.set-title { margin: 0; font-size: 26px; letter-spacing: -.025em; }
+.set-stage { min-height: 520px; }
+.set-page { position: relative; max-width: 1100px; min-width: 0; }
+/* The menu beside it already names the page: the title is for a phone, and for screen readers. */
+.set-title { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
 .set-title:focus { outline: none; }
 
-/* A section is a heading and its rows. Space parts one section from the next; lines only part rows. */
+/* A section is a card: its heading, then its rows. Nothing inside it is a card again; lines part the rows. */
 body .workspace .set-page > details.set-sec {
-  position: relative; margin: 0; padding: 28px 0 0; border: 0; border-radius: 0; background: none; box-shadow: none;
-  overflow: visible; scroll-margin-top: 0; min-width: 0;
+  --pad: 24px; position: relative; margin: 0; padding: 20px var(--pad) 12px; box-shadow: none; overflow: visible; scroll-margin-top: 12px; min-width: 0;
 }
-body .workspace .set-page > .set-sec ~ .set-sec { padding-top: 56px; }
+body .workspace .set-page > .set-sec ~ .set-sec { margin-top: 16px; }
 .set-sec::before { display: none; }
 body .workspace .set-page > .set-sec > summary {
   display: flex; align-items: center; gap: 12px; min-height: 32px; padding: 0; border-radius: 0; background: none; cursor: default;
@@ -4601,8 +4603,7 @@ body .workspace .set-page > .set-sec > summary {
 .set-sec > .fold-body { min-width: 0; padding: 14px 0 0; }
 .set-sec > .fold-body > .intro, .set-sec .signins > h2 { display: none; }
 /* Its one action, level with the heading. */
-.set-act { position: absolute; top: 28px; right: 0; }
-.set-sec ~ .set-sec .set-act { top: 56px; }
+.set-act { position: absolute; top: 20px; right: var(--pad); }
 
 /* A part of a section: a quiet name above its own rows. */
 body .workspace .set-page .set-sec :is(.dash-home > h2, .settings-foot h3, .alert-feed h3, .group-head, .update-panel h3, .account-usage h3, .svc-soon-head) {
@@ -4694,7 +4695,7 @@ body .workspace .set-sec .address-list:has(+ .address-none) > :first-child { bor
 .set-sec .dash-box > :has(.switch) { margin-left: auto; }
 /* What there is to add belongs to the section, so its button sits by the heading. */
 .set-sec .addresses-head > h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-body .workspace .set-page .set-sec .addresses > .addresses-head { position: absolute; top: 28px; right: 0; margin: 0; }
+body .workspace .set-page .set-sec .addresses > .addresses-head { position: absolute; top: 20px; right: var(--pad); margin: 0; }
 
 /* House rules, visits and agents. */
 .set-sec :is(.rule > .icon, .agent-row > .disc, .agent-access > .icon, .hint > .icon) { display: none; }
@@ -4758,8 +4759,9 @@ body .workspace .set-sec .relay-box > :has(> p:only-child) { grid-column: 1; min
 @media (max-width: 860px) {
   .set-sec .pool-visual { grid-template-columns: auto; }
   /* The heading's action is a full touch target here: what needs a look, and what the section is for, stay clear of it. */
-  .set-act, body .workspace .set-page .set-sec .addresses > .addresses-head { top: 22px; }
-  .set-sec ~ .set-sec .set-act { top: 50px; }
+  body .workspace .set-page > details.set-sec { --pad: 16px; padding-top: 16px; }
+  body .workspace .set-page > .set-sec ~ .set-sec { margin-top: 12px; }
+  .set-act, body .workspace .set-page .set-sec .addresses > .addresses-head { top: 10px; }
   body .workspace .set-page > .set-sec:has(.set-act, .add-domain) > summary { flex-wrap: wrap; gap: 0 12px; padding-right: 132px; }
   body .workspace .set-page > .set-sec:has(.agent-setup) > summary { padding-right: 168px; }
   body .workspace .set-page > .set-sec > summary .fold-title { flex-shrink: 1; min-width: 0; white-space: normal; }
@@ -4774,7 +4776,7 @@ body .workspace .set-sec .relay-box > :has(> p:only-child) { grid-column: 1; min
   .set-sec .an-tubs li > .an-tub-figs { order: 2; flex-basis: 100%; }
   .set-sec .pool-visual meter { display: none; }
   .settings-page { display: block; }
-  .set-nav { position: static; padding: 6px; }
+  .set-nav { position: static; padding: 6px 12px; }
   .set-link, .set-link[aria-current] {
     grid-template-columns: 26px minmax(0, 1fr) auto; min-height: 64px; gap: 14px; border-radius: 0;
     background: none; color: var(--ink);
@@ -4783,11 +4785,12 @@ body .workspace .set-sec .relay-box > :has(> p:only-child) { grid-column: 1; min
   .set-name { font-size: 16px; }
   .set-name small { display: block; color: var(--ink-2); font-size: 13px; font-weight: 400; }
   .set-link > .icon { display: block; color: var(--ink-3); }
-  .set-stage { border: 0; min-height: 0; padding: 14px 16px 24px; }
+  .set-stage { min-height: 0; }
+  .set-title { position: static; width: auto; height: auto; margin: 0 4px 14px; overflow: visible; clip-path: none; font-size: 26px; letter-spacing: -.025em; }
   /* The heading's class is set by showSettings: a :has(+ …) here collapsed the mesh editor's frame on phones (Chrome). */
   .settings-page.at-menu .set-stage, .settings-page:not(.at-menu) .set-nav, .settings-head.in-page { display: none; }
   .set-back {
-    display: inline-flex; align-items: center; gap: 4px; min-height: 44px; margin: -6px 0 2px -4px; padding-right: 12px;
+    display: inline-flex; align-items: center; gap: 4px; min-height: 44px; margin: -6px 0 0; padding-right: 12px;
     color: var(--ink-2); font-size: 15px; font-weight: 600; text-decoration: none;
   }
   .set-back .icon { rotate: 180deg; }

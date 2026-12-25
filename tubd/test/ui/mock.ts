@@ -645,24 +645,22 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           return json(409, { error: (err as Error).message });
         }
       }
-      if (p === '/v1/cdn') return json(200, mode === 'empty' ? { origin: 'https://cdn-demo.example.com', items: [] } : { origin: 'https://cdn-demo.example.com', items: [
-        { id:'1', kind:'page', path:'guide/index.html', bytes:14230, refs:['guide/cover.webp','guide/layout.css','api/greeting'] },
-        { id:'2', kind:'function', path:'api/greeting', bytes:116, refs:[] },
-        { id:'3', kind:'file', path:'guide/cover.webp', bytes:208312, refs:[] },
-        { id:'4', kind:'file', path:'guide/layout.css', bytes:2113, refs:[] },
-        { id:'5', kind:'file', path:'press-kit.zip', bytes:3312981, expires:Date.now()+86400000, refs:[] },
+      if (p === '/v1/cdn') return json(200, mode === 'empty' ? { origin: 'https://cdn-demo.example.com', folders: [], items: [] } : { origin: 'https://cdn-demo.example.com', folders: ['guide', 'guide/images', 'press', 'press/2026', 'press/2026/logos', 'press/drafts'], items: [
+        { id:'1', kind:'page', path:'guide/index.html', folder:'guide', bytes:14230, refs:['guide/images/cover.webp','guide/layout.css','api/greeting'] },
+        { id:'2', kind:'function', path:'api/greeting', folder:'guide', bytes:116, refs:[] },
+        { id:'3', kind:'file', path:'guide/images/cover.webp', folder:'guide/images', bytes:208312, refs:[] },
+        { id:'4', kind:'file', path:'guide/layout.css', folder:'guide', bytes:2113, refs:[] },
+        { id:'5', kind:'file', path:'press-kit.zip', folder:'press/2026', bytes:3312981, expires:Date.now()+86400000, refs:[] },
+        { id:'6', kind:'file', path:'press/2026/logos/wordmark.svg', folder:'press/2026/logos', bytes:4120, refs:[] },
+        { id:'7', kind:'page', path:'index.html', folder:'', bytes:5310, refs:['guide/index.html'] },
+        { id:'8', kind:'file', path:'robots.txt', folder:'', bytes:64, refs:[] },
       ].map(item => ({ ...item, url:'https://cdn-demo.example.com/' + item.path })) });
       if (p === '/v1/github/star') return json(200, { connected: true, login: 'braven', starred: mode === 'starred' });
       if (p === '/v1/telemetry') {
-        const required = consent(mode) === true;
-        if (req.method === 'PUT') {
-          const enabled = (await body()).enabled === true;
-          if (required && !enabled) return json(409, { error: 'Shebang services require telemetry.' });
-          if (!required) usageChoice.set(mode, enabled);
-        }
-        const enabled = required || usageChoice.get(mode) === true;
+        if (req.method === 'PUT') usageChoice.set(mode, (await body()).enabled === true);
+        const enabled = usageChoice.get(mode) !== false;
         const news = mode === 'healthy' ? { received: Date.now(), feed: {latest:null,items:[]} } : mode === 'empty' ? {} : { received: Date.now(), feed: { latest: '0.68.0', items: [{ id:'news', published:2, title:'Scheduled maintenance', body:'The dashboard may briefly disconnect on Sunday.' }, { id:'release', published:1, title: 'Tubs 0.68.0', body: 'Publish pages and Workers together in CDN & Functions.' }] } };
-        return json(200, { ...news, required, enabled, reporting: enabled });
+        return json(200, { ...news, enabled, blocked: false, reporting: enabled });
       }
       if (p === '/v1/updates') return json(200, {
         version:'0.67.0', online:mode!=='updates-offline', policy:{channel:mode==='nightly'?'nightly':'stable',automatic:true,start:18,end:20},

@@ -118,7 +118,7 @@ $('#advanced').onchange = () => $('#advanced-copy').hidden = !$('#advanced').che
 updateMode();
 
 const captions = {
-  'settings-network': 'Keep the menu of pages on the left, and make it the first screen on phones. Every section starts with its name, what it is for and one action, then plain rows.',
+  'settings-network': 'Keep the menu of pages on the left, and make it the first screen on phones. Give each section one card: its name, what it is for and one action, then plain rows.',
   'settings-alerts': 'Show how many alerts are enabled in each group. Open a group to change its switches or a recent alert to read the details.',
   'settings-snapshots': 'Show copy and storage limits per tub. The seven blocks illustrate a week of scheduled backups.',
   'settings-agents-setup': 'Keep connected agents visible. Open instructions and permissions only when someone starts setup.',
