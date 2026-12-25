@@ -668,7 +668,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           fleetLinks.set(mode, link);
           if (p === '/v1/connect/sign-in') return json(200, { url: '/?mock-connected=1#/settings/connect' });
         }
-        return json(200, { ...link, online: link.enabled && mode !== 'connect-starting', retiring: mode === 'connect-retiring' });
+        return json(200, { ...link, fullAvailable: true, online: link.enabled && mode !== 'connect-starting', retiring: mode === 'connect-retiring' });
       }
       if (p === '/v1/session' && (mode.startsWith('shebang-owner') || mode==='relay-unregistered' || mode==='relay-connect' || mode==='relay-directory')) return json(200, {
         shebangAvatar: mode === 'shebang-owner' ? '/v1/mock-avatar.svg' : undefined,
