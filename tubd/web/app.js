@@ -526,10 +526,11 @@ function iconBtn(ic, label, props = {}) {
   return h('button', { type: 'button', 'aria-label': label, 'data-tip': label, ...props, class: `btn btn-icon ${props.class ?? ''}` }, icon(ic));
 }
 
-/** @typedef {{ icon: string, label: string, href?: string, onclick?: () => void, danger?: boolean, disabled?: boolean, cls?: string } | 'sep' | null | undefined | false} MenuItem */
+/** @typedef {{ icon: string, label: string, href?: string, onclick?: () => void, danger?: boolean, disabled?: boolean, cls?: string } | { el: HTMLElement, shown: () => void } | 'sep' | null | undefined | false} MenuItem */
 /**
- * A "more" button that opens a small menu. An item is a link (`href`) or an
- * action (`onclick`); 'sep' draws a line; anything falsy is skipped. Items
+ * A "more" button that opens a small menu. An item is a link (`href`), an
+ * action (`onclick`) or an element of its own (`el`), told when the menu shows
+ * it; 'sep' draws a line; anything falsy is skipped. Items
  * can come from a function, asked each time the menu opens, and the button
  * can be one of the caller's own (`face`). A link starting with # stays in
  * this tab; any other opens a new one.
@@ -540,6 +541,8 @@ function iconBtn(ic, label, props = {}) {
  */
 function menu(label, items, cls = 'btn-quiet', face) {
   const list = h('div', { class: 'menu-list', role: 'menu', hidden: true });
+  /** @type {(() => void)[]} */
+  let shown = [];
   const toggle = face ?? iconBtn('more', label, { class: cls, 'aria-haspopup': 'menu', 'aria-expanded': 'false' });
   const el = h('span', { class: 'menu' }, toggle, list);
   const outside = (/** @type {Event} */ e) => {
@@ -557,7 +560,7 @@ function menu(label, items, cls = 'btn-quiet', face) {
     document.removeEventListener('pointerdown', outside);
     document.removeEventListener('keydown', esc);
   }
-  const entries = () => /** @type {HTMLElement[]} */ ([...list.querySelectorAll('.menu-item:not(:disabled)')]).filter((x) => x.getClientRects().length > 0);
+  const entries = () => /** @type {HTMLElement[]} */ ([...list.querySelectorAll('.menu-item:not(:disabled),[role=group] [tabindex="0"]')]).filter((x) => x.getClientRects().length > 0);
   toggle.addEventListener('click', async (e) => {
     if (!list.hidden) return close();
     if (typeof items === 'function') fill(await items());
@@ -576,6 +579,7 @@ function menu(label, items, cls = 'btn-quiet', face) {
     list.style.setProperty('--menu-room', `${Math.max(48, up ? above : below)}px`);
     list.style.right = `${Math.min(0, box.right - list.offsetWidth - left - 12)}px`;
     list.scrollTop = 0;
+    shown.forEach(tell => tell());
     toggle.setAttribute('aria-expanded', 'true');
     document.addEventListener('pointerdown', outside);
     document.addEventListener('keydown', esc);
@@ -599,10 +603,14 @@ function menu(label, items, cls = 'btn-quiet', face) {
   /** @param {MenuItem[]} all */
   function fill(all) {
     list.replaceChildren();
+    shown = [];
     for (const it of all) {
       if (!it) continue;
       if (it === 'sep') {
         list.append(h('hr'));
+      } else if ('el' in it) {
+        list.append(it.el);
+        shown.push(it.shown);
       } else if (it.href?.startsWith('#')) {
         list.append(h('a', { href: it.href, class: `menu-item ${it.cls ?? ''}`, role: 'menuitem', onclick: close }, icon(it.icon, 16), h('span', {}, it.label)));
       } else if (it.href) {
@@ -2512,40 +2520,59 @@ function tint(el, color) {
 const FOLDER_COLORS = [['Yellow', undefined], ['Red', '#ff4d3d'], ['Orange', '#ff9f1c'], ['Green', '#3ddc97'], ['Teal', '#2ec4b6'], ['Blue', '#4d9de0'], ['Violet', '#9b7bff'], ['Pink', '#ff6fae'], ['White', '#f2f0ee']];
 
 /**
- * Pick a folder's color, seen on the folder itself before it is saved.
- * @param {{color?:string, draw:() => HTMLElement, save:(color?:string) => Promise<void>}} o
+ * A folder's colors as a row to scroll in its menu. A tap paints the folder
+ * and saves; the menu stays open to try another.
+ * @param {string | undefined} saved
+ * @param {(color?:string) => void} paint @param {(color?:string) => Promise<void>} save
+ * @returns {MenuItem}
  */
-function folderColorDialog(o) {
-  dialog(close => {
-    let color = o.color;
-    const preview = o.draw();
-    const error = h('div', { class:'bad small', role:'alert' });
-    const save = h('button', { type:'submit', class:'btn btn-primary' }, 'Save');
-    const swatches = FOLDER_COLORS.map(([name, value]) => h('button', { type:'button', class:'swatch', style:'--c:' + (value ?? '#e9b949'), title:name, 'aria-label':name, onclick:() => pick(value) }));
-    const custom = h('input', { type:'color', 'aria-label':'Custom color', title:'Custom color', oninput:() => pick(custom.value) });
-    const palette = h('label', { class:'cdn-custom' }, icon('palette', 18), custom);
-    const pick = (/** @type {string | undefined} */ next) => {
-      color = next;
-      tint(preview, color);
-      swatches.forEach((swatch, i) => swatch.setAttribute('aria-pressed', String(FOLDER_COLORS[i][1] === color)));
-      const own = !!color && !FOLDER_COLORS.some(([, value]) => value === color);
-      tint(palette, own ? color : undefined);
-      custom.value = color ?? '#e9b949';
-      save.disabled = color === o.color;
-      setText(error, '');
-    };
-    pick(color);
-    return [h('h2', {}, 'Folder color'),
-      h('form', { class:'cdn-form', onsubmit:async (/** @type {SubmitEvent} */ e) => {
-        e.preventDefault();
-        save.disabled = true;
-        try { await o.save(color); close(); }
-        catch (err) { setText(error, err instanceof Error ? err.message : String(err)); save.disabled = false; }
-      } },
-        h('div', { class:'cdn-color-preview', 'aria-hidden':'true' }, preview),
-        h('div', { class:'swatches', role:'group', 'aria-label':'Color' }, swatches, palette),
-        error, h('div', { class:'actions' }, save))];
+function folderColors(saved, paint, save) {
+  let queue = Promise.resolve();
+  const swatches = FOLDER_COLORS.map(([name, value]) => h('button', { type:'button', class:'swatch', role:'menuitemradio', style:'--c:' + (value ?? '#e9b949'), title:name, 'aria-label':name, onclick:() => { pick(value); keep(value); } }));
+  const custom = h('input', { type:'color', 'aria-label':'Custom color', title:'Custom color', oninput:() => pick(custom.value), onchange:() => keep(custom.value) });
+  const palette = h('label', { class:'cdn-custom' }, icon('palette', 16), custom);
+  const stops = [...swatches, custom];
+  const row = h('div', { class:'cdn-colors', role:'group', 'aria-label':'Color' }, swatches, palette);
+  const center = (/** @type {ScrollBehavior} */ behavior) => {
+    const on = swatches.find(s => s.ariaChecked === 'true') ?? palette;
+    row.scrollTo({ left:on.offsetLeft - (row.clientWidth - on.offsetWidth) / 2, behavior });
+  };
+  const show = (/** @type {string | undefined} */ color) => {
+    const at = FOLDER_COLORS.findIndex(([, value]) => value === color);
+    swatches.forEach((swatch, i) => { swatch.ariaChecked = String(i === at); });
+    stops.forEach((stop, i) => { stop.tabIndex = i === (at < 0 ? swatches.length : at) ? 0 : -1; });
+    tint(palette, at < 0 ? color : undefined);
+    custom.value = color ?? '#e9b949';
+  };
+  const pick = (/** @type {string | undefined} */ color) => {
+    show(color);
+    paint(color);
+    center(matchMedia('(prefers-reduced-motion:reduce)').matches ? 'instant' : 'smooth');
+  };
+  // One at a time, so the last tap is the one that stays.
+  const keep = (/** @type {string | undefined} */ color) => {
+    queue = queue.then(() => save(color)).then(() => { saved = color; }, err => {
+      pick(saved);
+      toast(err instanceof Error ? err.message : String(err), 'bad');
+    });
+  };
+  // A mouse wheel only turns up and down.
+  row.addEventListener('wheel', e => {
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    e.preventDefault();
+    row.scrollLeft += e.deltaY * (e.deltaMode ? 30 : 1);
+  }, { passive:false });
+  row.addEventListener('keydown', e => {
+    const step = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const next = stops[stops.findIndex(stop => stop === e.target) + step];
+    if (!next) return;
+    for (const stop of stops) stop.tabIndex = stop === next ? 0 : -1;
+    next.focus();
   });
+  show(saved);
+  return { el:row, shown:() => center('instant') };
 }
 
 /**
@@ -2650,7 +2677,15 @@ async function showCdn() {
     await refresh();
   }
   /** @param {string} path */
-  const folderMenu = path => menu('More for folder ' + path, [
+  const folderMenu = path => { const more = menu('More for folder ' + path, [
+    folderColors(colors[path], color => {
+      const drawn = more.closest('.cdn-folder') ?? results.querySelector('.cdn-bare');
+      if (drawn instanceof HTMLElement) tint(drawn, color);
+    }, async color => {
+      await api('PUT', '/v1/cdn/folders/color', { path, color });
+      if (color) colors[path] = color;
+      else delete colors[path];
+    }),
     { icon: 'pencil', label: 'Rename', onclick: () => folderDialog({
       title: 'Rename ' + lastPart(path), label: 'Name', value: lastPart(path), act: 'Rename',
       run: async name => { const to = within(upFrom(path), name); await api('PUT', '/v1/cdn/folders', { path, to }); await follow(path, to); },
@@ -2659,26 +2694,20 @@ async function showCdn() {
       title: 'Move ' + lastPart(path), words: 'Links stay the same.', label: 'Folder', value: upFrom(path), act: 'Move', folders: folders.filter(f => !inside(f, path)), colors,
       run: async base => { const to = within(base, lastPart(path)); await api('PUT', '/v1/cdn/folders', { path, to }); await follow(path, to); },
     }) },
-    { icon: 'palette', label: 'Color', onclick: () => folderColorDialog({
-      color: colors[path], draw: () => folderShape(path, items.filter(i => inside(i.folder, path)), h('strong', { class: 'cdn-folder-name' }, lastPart(path))),
-      save: async color => { await api('PUT', '/v1/cdn/folders/color', { path, color }); await refresh(); },
-    }) },
     { icon: 'trash', label: 'Delete folder', danger: true, onclick: async () => {
       const holds = items.some(i => inside(i.folder, path)) || folders.some(f => f !== path && inside(f, path));
       if (!await confirmDialog({ title: 'Delete folder ' + lastPart(path) + '?', words: holds ? 'Everything in it moves to ' + (upFrom(path) || 'the top level') + ' and keeps its link.' : 'It’s empty.', act: 'Delete folder', danger: true })) return;
       try { await api('DELETE', '/v1/cdn/folders?' + new URLSearchParams({ path })); await follow(path, upFrom(path)); }
       catch (err) { toast(err instanceof Error ? err.message : String(err), 'bad'); }
     } },
-  ]);
-  /** A folder drawn as one, with up to three sheets for what it holds. @param {string} path @param {CdnItem[]} held @param {HTMLElement} name @param {HTMLElement} [more] */
-  const folderShape = (path, held, name, more) => tint(h('article', { class: 'cdn-folder' },
+  ]); return more; };
+  /** A folder drawn as one, with up to three sheets for what it holds. @param {string} path @param {CdnItem[]} held */
+  const folderTile = (path, held) => tint(h('article', { class: 'cdn-folder' },
     h('div', { class: 'cdn-sheets', 'aria-hidden': 'true' }, held.slice(0, 3).map(i => h('span', { dataset: { kind: i.kind } }, icon(symbols[i.kind], 15)))),
     h('div', { class: 'cdn-folder-front' },
-      name,
+      h('a', { class: 'cdn-folder-name', href: cdnHash(path) }, lastPart(path)),
       h('small', {}, held.length ? count(held.length) + ' · ' + bytes(held.reduce((n, i) => n + i.bytes, 0)) : 'Empty'),
-      more ?? null)), colors[path]);
-  /** @param {string} path @param {CdnItem[]} held */
-  const folderTile = (path, held) => folderShape(path, held, h('a', { class: 'cdn-folder-name', href: cdnHash(path) }, lastPart(path)), folderMenu(path));
+      folderMenu(path))), colors[path]);
   function drawPlace() {
     const parts = folder.split('/');
     crumbs.hidden = !folder || !!search.value.trim();
