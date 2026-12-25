@@ -680,12 +680,14 @@ export const SCREENS: Screen[] = [
     await p.locator('.tile[data-tub="flashdeck"] .menu .btn').click();
     await p.waitForSelector('.menu.open .menu-item:visible');
   } },
+  // Three folders: one yellow, one that needs attention, one with everything stopped.
+  { name: 'tubs-folders', mode: 'folders', hash: '#/tubs', ready: '.folder-tile' },
   { name: 'tubs-folder', hash: '#/tubs', ready: '.folder-tile', screenOnly: true, then: async (p) => {
-    await p.locator('.folder-tile .tile-name').click();
+    await p.locator('.folder-tile .folder-card-name').click();
     await p.waitForSelector('dialog.folder-dialog .tile:not(.tile-skel)');
   } },
   { name: 'tubs-folder-name', hash: '#/tubs', ready: '.folder-tile', screenOnly: true, then: async (p) => {
-    await p.locator('.folder-tile .tile-name').click();
+    await p.locator('.folder-tile .folder-card-name').click();
     await p.locator('.folder-name').click();
     await p.waitForSelector('dialog.folder-dialog .tile:not(.tile-skel)');
   } },

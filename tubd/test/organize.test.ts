@@ -51,6 +51,29 @@ describe('folders on the tubs page', () => {
     assert.deepEqual(org.groups(['x', 'a', 'b', 'c']), [{ name: 'Notes', tubs: ['x', 'a', 'b'] }]);
   });
 
+  it('paints a folder, and keeps its color through a rename but not a merge', async () => {
+    await org.makeGroup(['a', 'b'], 'Media');
+    await org.makeGroup(['x'], 'Notes');
+    assert.deepEqual(await org.paint('Media', '#4D9DE0'), { name: 'Media', color: '#4d9de0' });
+    await org.renameGroup('Media', 'Watch');
+    assert.deepEqual(org.page().colors, { Watch: '#4d9de0' });
+    assert.deepEqual(org.groups(['a', 'b'])[0], { name: 'Watch', tubs: ['a', 'b'], color: '#4d9de0' });
+    const again = new Organizer(dir);
+    await again.init();
+    assert.deepEqual(again.page().colors, { Watch: '#4d9de0' });
+    await org.renameGroup('Watch', 'Notes');
+    assert.equal(org.page().colors, undefined, 'a merged folder keeps the look of the one it joined');
+    await org.paint('Notes', '#ff4d3d');
+    assert.deepEqual(await org.paint('Notes'), { name: 'Notes', color: null });
+    assert.equal(org.page().colors, undefined);
+    await org.paint('Notes', '#ff4d3d');
+    await org.ungroup('Notes');
+    await org.makeGroup(['a'], 'Notes');
+    assert.equal(org.page().colors, undefined, 'a new folder starts yellow');
+    await assert.rejects(org.paint('None', '#ff4d3d'), /no folder named None/);
+    await assert.rejects(org.paint('Notes', 'red'), /six hex digits/);
+  });
+
   it('leaves the tubs in the folder\'s place when it is removed', async () => {
     await org.setOrder('main', ['x', 'a', 'b', 'c']);
     await org.makeGroup(['a', 'b'], 'Media');

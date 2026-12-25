@@ -506,9 +506,14 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
   const usageChoice = new Map<string, boolean>();
   const relayNow = new Map<string, boolean>();
   /** The folders on the tubs page, per state; what a page changes stays. */
-  const foldersBy = new Map<string, { of: Map<string, string | null>; order: Record<string, string[]>; open: string[] }>();
+  const foldersBy = new Map<string, { of: Map<string, string | null>; order: Record<string, string[]>; open: string[]; colors: Record<string, string> }>();
   const foldersOf = (mode: string) => {
-    if (!foldersBy.has(mode)) foldersBy.set(mode, { of: new Map(Object.values(all).filter((t) => t.group).map((t) => [String(t.name), String(t.group)])), order: {}, open: mode === 'folder-open' ? ['Media'] : [] });
+    if (!foldersBy.has(mode)) foldersBy.set(mode, { of: new Map(Object.values(all).filter((t) => t.group).map((t) => [String(t.name), String(t.group)])), order: {}, open: mode === 'folder-open' ? ['Media'] : [], colors: {} });
+    if (mode === 'folders' && !foldersBy.get(mode)!.of.has('flashdeck')) {
+      const f = foldersBy.get(mode)!;
+      for (const [t, g] of [['flashdeck', 'Play'], ['chiambucket-archive', 'Play'], ['beadreader', 'Asleep'], ['minecraft', 'Asleep']] as const) f.of.set(t, g);
+      f.colors = { Play: '#9b7bff', Asleep: '#2ec4b6' };
+    }
     return foldersBy.get(mode)!;
   };
   /** Tubs switched on or off the mesh on this page, forgotten on every page load. */
@@ -781,7 +786,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       const folders = foldersOf(mode);
       if (p === '/v1/groups' && req.method === 'GET') {
         const names = [...new Set([...folders.of.values()])].filter((x): x is string => !!x).sort();
-        return json(200, names.map((name) => ({ name, tubs: [...folders.of].filter(([, g]) => g === name).map(([t]) => t) })));
+        return json(200, names.map((name) => ({ name, tubs: [...folders.of].filter(([, g]) => g === name).map(([t]) => t), color: folders.colors[name] })));
       }
       if (p === '/v1/groups') {
         const b = (await body()) as { tubs: string[] };
@@ -791,13 +796,20 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         for (const t of b.tubs) folders.of.set(t, name);
         return json(200, { name, tubs: b.tubs });
       }
-      const folder = /^\/v1\/groups\/([^/]+)(\/open)?$/.exec(p);
+      const folder = /^\/v1\/groups\/([^/]+)(\/open|\/color)?$/.exec(p);
       if (folder) {
         const was = decodeURIComponent(folder[1]!);
         const b = req.method === 'DELETE' ? {} : await body();
-        if (folder[2]) folders.open = [...folders.open.filter((x) => x !== was), ...(b.on ? [was] : [])];
+        if (folder[2] === '/color') {
+          delete folders.colors[was];
+          if (b.color) folders.colors[was] = String(b.color);
+        } else if (folder[2]) folders.open = [...folders.open.filter((x) => x !== was), ...(b.on ? [was] : [])];
         else for (const [t, g] of folders.of) if (g === was) folders.of.set(t, typeof b.name === 'string' ? b.name : null);
         if (!folder[2]) folders.open = folders.open.map((x) => (x === was ? String(b.name) : x));
+        if (!folder[2] && folders.colors[was]) {
+          if (b.name) folders.colors[String(b.name)] = folders.colors[was]!;
+          delete folders.colors[was];
+        }
         return json(200, {});
       }
       if (p === '/v1/tubs-order') {
@@ -806,7 +818,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           if (b.scope === 'open') folders.open = b.order;
           else folders.order[b.scope] = b.order;
         }
-        return json(200, { order: folders.order, open: folders.open });
+        return json(200, { order: folders.order, open: folders.open, colors: folders.colors });
       }
       if (p === '/v1/services/usage' && isPublic(mode)) return json(403, { error: 'Shebang services are in beta: enter your access code in Settings > Shebang services' });
       if (p === '/v1/services/usage') {

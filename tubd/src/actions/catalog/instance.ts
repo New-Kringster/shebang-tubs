@@ -1172,8 +1172,14 @@ export const instanceActions: Action[] = [
     run: (i, _c, d) => d.store.keepGroupOpen(i.group, i.on),
   }),
   action({
+    id: 'group.color', method: 'PUT', path: '/v1/groups/:group/color', group: 'apps',
+    title: 'Color folder {group}', done: 'Colored folder {group}', doc: 'Gives a folder a color on the tubs page. It keeps the color when renamed.',
+    input: { group: s.str('the folder'), color: s.opt(s.str('Hex color such as #4d9de0; leave out for the standard yellow')) },
+    run: (i, _c, d) => d.store.paintGroup(i.group, i.color),
+  }),
+  action({
     id: 'tubs.order.get', method: 'GET', path: '/v1/tubs-order', group: 'read',
-    title: 'Show the order of the tubs page', doc: '{order: {main, hidden, core, "folder:<name>"}, open}: tile names in order (a folder is "folder:<name>" in main), and the folders kept open.',
+    title: 'Show the order of the tubs page', doc: '{order: {main, hidden, core, "folder:<name>"}, open, colors?}: tile names in order (a folder is "folder:<name>" in main), the folders kept open, and the colors of folders that aren\'t yellow.',
     input: {},
     run: async (_i, _c, d) => d.store.pageOrder(),
   }),
