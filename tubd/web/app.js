@@ -801,7 +801,7 @@ function sectioned(secs, hrefOf, label, words = SECTION_WORDS, simple = (/** @ty
 const TUB_SIMPLE = new Set(['glance', 'services', 'logs', 'deploys']);
 
 /** Sections that moved into another: their addresses, in links people kept, go there. @type {Record<string, string>} */
-const MOVED_SECTIONS = { limits: 'resources', metrics: 'resources', history: 'deploys', console: 'logs', danger: 'glance' };
+const MOVED_SECTIONS = { limits: 'resources', metrics: 'resources', history: 'deploys', danger: 'glance' };
 
 /** Settings sections shown with Advanced off. */
 const SETTINGS_SIMPLE = new Set(['connect','sharing','about', 'updates', 'agents', 'public', 'signin', 'account']);
@@ -6433,8 +6433,13 @@ async function showTub(name, section) {
     (id) => TUB_SIMPLE.has(id) || id.startsWith('x-'),
   );
   render(h('header', { class: 'tub-banner' }, back, head, glance.warnings.el), page.el);
-  page.show(section);
-  sectionPage = { key: `tub:${name}`, show: page.show, title: page.title };
+  /** The old Console is Logs since the start. @param {string | undefined} id @param {boolean} [focus] */
+  const showSection = (id, focus) => {
+    if (id === 'console') logs.sinceStart();
+    page.show(id === 'console' ? 'logs' : id, focus);
+  };
+  showSection(section);
+  sectionPage = { key: `tub:${name}`, show: showSection, title: page.title };
   pageTitle(`${page.title()} · ${name}`);
   /** @type {Tunnel | undefined} */
   let tunnel;
@@ -6547,7 +6552,7 @@ async function showTub(name, section) {
     env.update(tub);
     tasks.update(tub);
     deploys.update(tub, refresh);
-    logs.setServices(tub.services.map((s) => s.service));
+    logs.setServices(tub.services.map((s) => s.service), tub.services.filter((s) => s.state === 'running').map((s) => s.service));
   };
 
   tunnel = await api('GET', '/v1/tunnel').catch(() => undefined);
@@ -7948,20 +7953,40 @@ function logsPanel(name) {
   const show = () => {
     const booting = /** @type {HTMLInputElement | null} */ (kind.querySelector('input:checked'))?.value === 'boot';
     latest.hidden = pre.hidden = booting;
-    boot.el.hidden = !booting;
+    boot.el.hidden = term.hidden = !booting;
     boot.follow(booting && f.el.open);
     if (!booting && f.el.open) void load();
   };
   kind.addEventListener('change', show);
-  f.body.append(h('div', { class: 'logs-head' }, kind, latest), pre, boot.el);
+  /** @type {string[]} */
+  let up = [];
+  // Tubs Desktop's Terminal page opens /console and works these two: keep their classes.
+  const pick = h('select', { 'aria-label': 'Open a terminal in', class: 'term-pick' });
+  const openBtn = btn('terminal', 'Open terminal', { class: 'btn btn-small', onclick: () => pick.value && terminalDialog(name, pick.value, up) });
+  const term = h('div', { class: 'row console-head' }, pick, openBtn);
+  f.body.append(h('div', { class: 'logs-head' }, kind, latest, term), pre, boot.el);
   show();
   f.el.addEventListener('toggle', show);
   /** @type {string[]} */
   let known = [];
   return {
     el: f.el,
-    /** @param {string[]} names */
-    setServices(names) {
+    /** Shows everything since the tub started, and its terminals. */
+    sinceStart() {
+      const boots = /** @type {HTMLInputElement} */ (kind.querySelector('[value=boot]'));
+      if (boots.checked) return;
+      boots.checked = true;
+      show();
+    },
+    /** @param {string[]} names @param {string[]} running */
+    setServices(names, running) {
+      if (pick.dataset.key !== running.join()) {
+        up = running;
+        pick.dataset.key = up.join();
+        const chosen = pick.value;
+        pick.replaceChildren(...(up.length ? up.map((n) => h('option', { value: n, selected: n === chosen }, n)) : [h('option', { value: '' }, 'Nothing running')]));
+        pick.disabled = openBtn.disabled = !up.length;
+      }
       if (names.join() === known.join()) return;
       known = names;
       const current = service.value;
