@@ -99,6 +99,16 @@ try {
     await p.getByRole('button', { name: 'Show less' }).click();
     assert.equal(await p.locator('.dg-rows .dg-row:not(.dg-snap)').count(), before);
 
+    // Versions no deploy has: a saved file, an icon change.
+    await p.locator('.dg-other > summary').click();
+    assert.match(await p.locator('.dg-version .dg-title').first().innerText(), /^Edited /);
+    assert.equal(await p.locator('.dg-version', { hasText: 'Add search' }).count(), 0);
+    await p.locator('.dg-version').first().hover();
+    await p.locator('.dg-version .dg-revert').first().click();
+    await asks(p, 'Revert to "Edited config/app.json"?', 'Revert');
+    await p.keyboard.press('Escape');
+    await ask(p).waitFor({ state: 'detached' });
+
     // A branch without a preview gets one.
     const start = p.waitForRequest((r) => r.url().endsWith('/branches/preview'));
     await p.getByRole('button', { name: 'Preview offline-mode' }).click();
@@ -129,7 +139,22 @@ try {
     await row(p, 'Add search').locator('.dg-open').tap();
     await p.locator('dialog.log-dialog .dg-revert').tap();
     await asks(p, 'Revert to "Add search"?', 'Revert');
+    await ask(p).getByRole('button', { name: 'Cancel' }).tap();
+    await ask(p).waitFor({ state: 'detached' });
+    // What has no log shows its button there.
+    await p.getByRole('switch', { name: 'Snapshots' }).tap();
+    assert.equal(await p.locator('.dg-snap .dg-revert').first().evaluate((el) => getComputedStyle(el).opacity), '1');
     assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await p.context().close();
+  }
+  {
+    // Addresses of sections that moved go where they went.
+    const p = await open('all');
+    for (const [old, now] of Object.entries({ limits: 'resources', metrics: 'resources', history: 'deploys', console: 'logs', danger: 'glance' })) {
+      await p.goto(`${mock.url}/#/tub/notes/${old}`);
+      await p.waitForFunction((id) => location.hash === `#/tub/notes/${id}` && document.querySelector<HTMLDetailsElement>('.sec:not([hidden])')?.dataset.section === id, now);
+    }
+    assert.equal(await p.locator('.secnav-item').count(), 13); // the tub's 12, and a page of its own
     await p.context().close();
   }
   assert.deepEqual(errors, []);

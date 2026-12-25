@@ -800,14 +800,14 @@ function sectioned(secs, hrefOf, label, words = SECTION_WORDS, simple = (/** @ty
 /** A tub’s everyday sections, plus any pages it made. */
 const TUB_SIMPLE = new Set(['glance', 'services', 'logs', 'deploys']);
 
+/** Sections that moved into another: their addresses, in links people kept, go there. @type {Record<string, string>} */
+const MOVED_SECTIONS = { limits: 'resources', metrics: 'resources', history: 'deploys', console: 'logs', danger: 'glance' };
+
 /** Settings sections shown with Advanced off. */
 const SETTINGS_SIMPLE = new Set(['connect','sharing','about', 'updates', 'agents', 'public', 'signin', 'account']);
 
-/** The last of a tub's sections, apart from the rest. */
-const DANGER_GROUP = 'Danger zone';
-
 /** Sections with nothing to say in the sidebar: no placeholder waits for their status. */
-const QUIET_SECTIONS = new Set(['logs', 'files', 'console', 'agents', 'key', 'about']);
+const QUIET_SECTIONS = new Set(['logs', 'files', 'agents', 'key', 'about']);
 
 /** Unsaved work on the page now: each says what would be lost, or nothing. @type {Set<() => string | undefined>} */
 const unsavedWork = new Set();
@@ -830,18 +830,10 @@ const poss = (name) => (name.endsWith('s') ? `${name}'` : `${name}'s`);
 const SECTION_WORDS = {
   services: 'Ports and web addresses for each container.',
   analytics: 'Visitors, requests, errors and events across your web addresses.',
-  console: 'Only you can open a shell in a running service.',
-  logs: 'Follow all services or choose one.',
-  deploys: 'When each deploy happened and which branch it came from.',
-  env: 'Services read these settings and secrets from .env at startup.',
-  tasks: 'Scheduled commands from tub.yaml and their latest runs.',
-  limits: 'Choose how much CPU and memory this tub can use.',
-  metrics: 'CPU, memory and network use over the past week.',
-  disk: 'Store data in a folder or on a dedicated disk.',
+  env: 'Services read settings and secrets from .env at startup.',
+  tasks: 'View scheduled commands from tub.yaml and their latest runs.',
   mesh: 'Its own machine on your private network, so your other tubs reach it by name.',
-  history: 'Restore an earlier version of the code without changing your data.',
   snapshots: 'Data saved before deployments and on a schedule.',
-  files: 'Browse the tub folder and edit configuration files.',
   public: 'Domains of your own, and the tunnels and proxies that carry them.',
   signin: 'How people sign in to the apps you run.',
   github: 'Deploy from a repository, and keep each tub\'s code there.',
@@ -3048,10 +3040,10 @@ async function showProject(name) {
 // setting, template or thing to do, by typing a few letters of it.
 
 /** A tub's sections, in words. */
-const TUB_SECTION_NAMES = /** @type {[string, string][]} */ ([
-  ['glance', 'At a glance'], ['services', 'Services'], ['analytics', 'Analytics'], ['console', 'Console'], ['logs', 'Logs'],
-  ['deploys', 'Deploys'], ['env', 'Environment'], ['tasks', 'Tasks'], ['limits', 'Limits'], ['disk', 'Disk'],
-  ['mesh', 'Mesh'], ['history', 'History'], ['snapshots', 'Snapshots'], ['files', 'Files'], ['metrics', 'Metrics'], ['danger', 'Danger zone'],
+const TUB_SECTION_NAMES = /** @type {[string, string, string?][]} */ ([
+  ['glance', 'At a glance'], ['services', 'Services', 'console terminal shell'], ['logs', 'Logs', 'boot'], ['deploys', 'Deploys', 'history versions revert github previews branches'],
+  ['env', 'Environment'], ['tasks', 'Tasks'], ['mesh', 'Mesh'], ['files', 'Files'], ['snapshots', 'Snapshots'], ['disk', 'Disk'],
+  ['resources', 'Resources', 'limits metrics cpu memory'], ['analytics', 'Analytics'],
 ]);
 /** Settings' sections, in words. */
 const SETTINGS_NAMES = /** @type {[string, string][]} */ ([
@@ -3201,7 +3193,7 @@ function openGoTo() {
       ...items,
       ...tubs.flatMap((t) => [
         { label: t.name, sub: t.group ? `Tub in ${t.group}` : 'Tub', ic: 'box', words: `tub ${t.name} ${t.group ?? ''} ${(t.tags ?? []).join(' ')}`, go: to(`#/tub/${encodeURIComponent(t.name)}`), rank: 1 },
-        ...TUB_SECTION_NAMES.map(([id, w]) => ({ label: `${t.name} · ${w}`, ic: 'chevron', words: `${t.name} ${w} ${id}`, go: to(`#/tub/${encodeURIComponent(t.name)}/${id}`), rank: 3 })),
+        ...TUB_SECTION_NAMES.map(([id, w, more]) => ({ label: `${t.name} · ${w}`, ic: 'chevron', words: `${t.name} ${w} ${id} ${more ?? ''}`, go: to(`#/tub/${encodeURIComponent(t.name)}/${id}`), rank: 3 })),
         // What can be done to it now, through the same actions an agent calls.
         ...runsFor(t).map(([verb, ic, run]) => ({ label: `${verb} ${t.name}`, ic, words: `${verb} ${t.name}`, go: run, rank: 2 })),
       ]),
@@ -3827,11 +3819,12 @@ function capControls(i) {
  * @param {string} name
  * @param {(info: LimitsInfo|null) => void} onReading
  */
-function limitsPanel(name, onReading) {
+function resourcesPanel(name, onReading) {
   let checkedAt = 0;
   const base = `/v1/tubs/${encodeURIComponent(name)}/limits`;
-  const f = fold('gauge', 'Limits');
+  const f = fold('gauge', 'Resources');
   f.el.classList.add('section', 'limits-fold');
+  const week = usageView(name, () => undefined);
   /** @type {LimitsInfo | undefined} */
   let info;
   let editing = false;
@@ -3840,7 +3833,7 @@ function limitsPanel(name, onReading) {
   const form = h('form', { class: 'limits-form' });
   const usage = h('div', { class: 'limits-usage' }, skelRows(3));
   // Live readings belong beside the editable caps, but remain visible in Fair and Off.
-  f.body.append(usage, form);
+  f.body.append(week.el, h('h3', { class: 'part-title' }, 'Limits'), usage, form);
   unsavedWork.add(() => (editing && form.isConnected ? `${poss(name)} limits` : undefined));
 
   const drawUsage = () => {
@@ -4002,9 +3995,13 @@ function limitsPanel(name, onReading) {
   };
   f.el.addEventListener('toggle', () => {
     if (f.el.open) {
+      week.start();
       if (!info) form.replaceChildren(skelRows(2));
       load().catch((err) => form.replaceChildren(errorBox(err)));
-    } else clearTimeout(timer);
+    } else {
+      week.stop();
+      clearTimeout(timer);
+    }
   });
   return {
     el: f.el,
@@ -4029,28 +4026,13 @@ function limitsPanel(name, onReading) {
 // and the tub's boot log: every service's lines since it last started, in
 // order, like a VM's serial console.
 
-/**
- * The console fold on a tub's page: Open terminal, and the boot log, which
- * follows along (every 3 seconds) while the fold is open.
- * @param {string} name
- */
-function consolePanel(name) {
-  const f = fold('terminal', 'Console');
-  f.el.classList.add('section', 'console-fold', 'fold-wide');
-  /** @type {Tub | undefined} */
-  let tub;
-  const pick = /** @type {HTMLSelectElement} */ (h('select', { 'aria-label': 'Service', class: 'term-pick' }));
-  const openBtn = btn('terminal', 'Open terminal', { class: 'btn btn-small', onclick: () => tub && terminalDialog(name, pick.value, running()) });
+/** Everything a tub printed since it last started, followed while it shows. @param {string} name */
+function bootView(name) {
   const starts = h('div', { class: 'boot-starts' });
   const log = h('pre', { class: 'logs boot-log', tabindex: '0', 'aria-label': 'Boot log' });
-  const body = h('div', { class: 'boot' }, skelRows(4));
-  f.body.append(
-    h('div', { class: 'console-head' }, h('div', { class: 'row' }, pick, openBtn)),
-    h('h3', { class: 'boot-title' }, 'Boot log'),
-    body,
-  );
-  const running = () => (tub?.services ?? []).filter((x) => x.state === 'running').map((x) => x.service);
+  const el = h('div', { class: 'boot' }, skelRows(4));
   let drawn = '';
+  let on = false;
   /** @type {number | undefined} */
   let timer;
   const load = async () => {
@@ -4058,10 +4040,10 @@ function consolePanel(name) {
     const b = await api('GET', `/v1/tubs/${encodeURIComponent(name)}/boot?tail=1500`);
     const key = JSON.stringify([b.since, b.lines.length, b.lines.at(-1), b.services.map((x) => [x.state, x.restarts])]);
     clearTimeout(timer);
-    if (f.el.open && f.el.isConnected) timer = window.setTimeout(() => load().catch(() => undefined), 3000);
+    if (on && el.isConnected) timer = window.setTimeout(() => load().catch(() => undefined), 3000);
     if (key === drawn) return;
     drawn = key;
-    if (!b.since) return swap(body, h('p', { class: 'muted small' }, 'Not started yet. Start the tub and its boot log appears here.'));
+    if (!b.since) return swap(el, h('p', { class: 'muted small' }, 'Not started yet. Start the tub and its boot log appears here.'));
     const clock = (/** @type {string} */ iso) => new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
     starts.replaceChildren(
       h('span', { class: 'muted small' }, `Started ${new Date(b.since).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })}`),
@@ -4080,29 +4062,17 @@ function consolePanel(name) {
       ...(b.truncated ? [h('span', { class: 'boot-more' }, '… earlier lines left out\n')] : []),
       ...b.lines.map((l) => h('span', { class: 'boot-line' }, h('span', { class: 'boot-at' }, clock(l.at)), ' ', h('span', { class: 'boot-from' }, l.service.padEnd(width)), ' ', l.text, '\n')),
     );
-    if (!body.contains(log)) swap(body, starts, log);
+    if (!el.contains(log)) swap(el, starts, log);
     if (atFoot || !drawn) log.scrollTop = log.scrollHeight;
   };
-  f.el.addEventListener('toggle', () => {
-    if (f.el.open) load().catch((err) => swap(body, errorBox(err)));
-    else clearTimeout(timer);
-  });
   return {
-    el: f.el,
-    /** @param {Tub} t */
-    update(t) {
-      tub = t;
-      const up = running();
-      const want = pick.value;
-      const key = up.join(',');
-      if (pick.dataset.key !== key) {
-        pick.dataset.key = key;
-        pick.replaceChildren(...(up.length ? up.map((x) => h('option', { value: x, selected: x === want }, x)) : [h('option', { value: '' }, 'Nothing running')]));
-      }
-      pick.disabled = !up.length;
-      openBtn.disabled = !up.length;
-      const frozen = !up.length && (t.services ?? []).some((x) => x.state === 'paused');
-      f.status(up.length ? `${up.length} running` : frozen ? 'Paused' : 'Stopped', up.length ? 'ok' : frozen ? 'paused' : 'off');
+    el,
+    /** @param {boolean} now */
+    follow(now) {
+      if (on === now) return;
+      on = now;
+      if (on) load().catch((err) => swap(el, errorBox(err)));
+      else clearTimeout(timer);
     },
   };
 }
@@ -5612,20 +5582,6 @@ function usageView(name, onData) {
   };
 }
 
-/** A tub's usage over time, as a section of its page. @param {string} name */
-function metricsPanel(name) {
-  const f = fold('cpu', 'Metrics');
-  f.el.classList.add('section', 'metrics-fold');
-  const view = usageView(name, (u) => {
-    const cpu = u.cpuPercent.at(-1), memNow = u.memoryBytes.at(-1), p = u.memoryPercent.at(-1);
-    if (cpu === undefined || memNow === undefined) return f.status('Collecting');
-    f.status(`${cores(cpu)} ${cpu > 100 ? 'cores' : 'core'} · ${mem(memNow)}${p !== null && p !== undefined ? ` · ${Math.round(p)}% of its limit` : ''}`, p !== null && p !== undefined && p >= 90 ? 'warn' : 'off');
-  });
-  f.body.append(view.el);
-  f.el.addEventListener('toggle', () => (f.el.open ? view.start() : view.stop()));
-  return { el: f.el };
-}
-
 /** The machine's usage over time: its own page. */
 /**
  * Monitoring pairs current machine readings with each resource's history.
@@ -5690,7 +5646,7 @@ async function showMetrics() {
                   h('td', { class: 'tt-num' }, cores(u.cpuPercent)),
                   h('td', { class: 'tt-num' }, mem(u.memoryBytes)),
                   h('td', { class: 'tt-num' }, u.diskBytes ? bytes(u.diskBytes) : h('span', { class: 'muted' }, '–')),
-                  h('td', { class: 'tt-acts' }, h('a', { class: 'ov-more small', href: `#/tub/${encodeURIComponent(u.name)}/metrics` }, 'Its week', icon('chevron', 14))),
+                  h('td', { class: 'tt-acts' }, h('a', { class: 'ov-more small', href: `#/tub/${encodeURIComponent(u.name)}/resources` }, 'Its week', icon('chevron', 14))),
                 );
               }),
             ),
@@ -6201,24 +6157,20 @@ async function showTub(name, section) {
   const services = servicesPanel(name);
   const logs = logsPanel(name);
   const files = filesPanel(name);
-  const versions = historyPanel(name);
   const snaps = snapshotsPanel(name);
   const mesh = meshPanel(name);
-  const console_ = consolePanel(name);
   const disk = diskPanel(name);
   const env = envPanel(name);
   const tasks = tasksPanel(name);
   const deploys = deploysPanel(name);
-  const metrics = metricsPanel(name);
   // What the tub offers of its own: widgets for At a glance, and pages of its own in the sidebar.
   /** @type {TubWidgets} */
   const own = await api('GET', `/v1/tubs/${encodeURIComponent(name)}/widgets`).catch(() => ({ widgets: [], pages: [] }));
   const glance = glancePanel(name, own.widgets);
-  const limits = limitsPanel(name, glance.showUsage);
+  const resources = resourcesPanel(name, glance.showUsage);
   const analytics = analyticsPanel(name, glance.showTraffic);
   const pages = own.pages.map((pg) => tubPage(name, pg, own.widgets));
   const back = h('a', { class: 'back', href: '#/tubs', 'aria-label': 'Back to tubs', 'data-tip': 'Back to tubs' }, icon('back', 19));
-  const danger = dangerPanel(name);
   // Keep everyday destinations in place. Group the rest by the task they help with.
   const page = sectioned(
     [
@@ -6227,22 +6179,18 @@ async function showTub(name, section) {
       { id: 'services', el: services.el },
       { id: 'logs', el: logs.el },
       { id: 'deploys', el: deploys.el },
-      { id: 'env', el: env.el, group: 'Configure' },
-      { id: 'disk', el: disk.el, group: 'Configure' },
-      { id: 'limits', el: limits.el, group: 'Configure' },
-      { id: 'mesh', el: mesh.el, group: 'Configure' },
-      { id: 'console', el: console_.el, group: 'Inspect' },
-      { id: 'files', el: files.el, group: 'Inspect' },
-      { id: 'metrics', el: metrics.el, group: 'Inspect' },
-      { id: 'analytics', el: analytics.el, group: 'Inspect' },
-      { id: 'history', el: versions.el, group: 'Maintain' },
-      { id: 'snapshots', el: snaps.el, group: 'Maintain' },
-      { id: 'tasks', el: tasks.el, group: 'Maintain' },
-      { id: 'danger', el: danger.el, group: 'Maintain' },
+      { id: 'env', el: env.el, group: 'Setup' },
+      { id: 'tasks', el: tasks.el, group: 'Setup' },
+      { id: 'mesh', el: mesh.el, group: 'Setup' },
+      { id: 'files', el: files.el, group: 'Data' },
+      { id: 'snapshots', el: snaps.el, group: 'Data' },
+      { id: 'disk', el: disk.el, group: 'Data' },
+      { id: 'resources', el: resources.el, group: 'Usage' },
+      { id: 'analytics', el: analytics.el, group: 'Usage' },
     ],
     (id) => `#/tub/${encodeURIComponent(name)}/${id}`,
     `${name}'s menu`,
-    { console: SECTION_WORDS.console, env: SECTION_WORDS.env, tasks: SECTION_WORDS.tasks, history: SECTION_WORDS.history },
+    { env: SECTION_WORDS.env, tasks: SECTION_WORDS.tasks },
     (id) => TUB_SIMPLE.has(id) || id.startsWith('x-'),
   );
   render(h('header', { class: 'tub-banner' }, back, head, glance.warnings.el), page.el);
@@ -6350,19 +6298,16 @@ async function showTub(name, section) {
         ),
       );
     }
-    danger.update(tub, hosts.length > 1 && !!tunnel?.enabled, refresh);
     glance.update(tub, refresh);
     services.update(tub, tunnel, refresh);
-    versions.update(tub, refresh);
     snaps.update(tub, refresh);
     mesh.update(tub, refresh);
-    console_.update(tub);
-    limits.update(tub);
+    resources.update(tub);
     disk.update(tub);
     analytics.update(glance.el.open);
     env.update(tub);
     tasks.update(tub);
-    deploys.update(tub);
+    deploys.update(tub, refresh);
     logs.setServices(tub.services.map((s) => s.service));
   };
 
@@ -6371,36 +6316,6 @@ async function showTub(name, section) {
   poll(refresh);
 }
 
-
-/**
- * Danger zone, the last of a tub's sections: what can't be undone, apart
- * from everything else, each with what it loses.
- * @param {string} name
- */
-function dangerPanel(name) {
-  const f = fold('alert', DANGER_GROUP, false);
-  f.status('Delete, or take it off the web');
-  const body = h('div', { class: 'danger-list' });
-  f.body.append(body);
-  let drawn = '';
-  return {
-    el: /** @type {HTMLDetailsElement} */ (f.el),
-    /** @param {Tub} tub @param {boolean} manyAddresses @param {() => Promise<void>} refresh */
-    update(tub, manyAddresses, refresh) {
-      const busy = !!tub.activity;
-      const key = JSON.stringify([busy, manyAddresses]);
-      if (key === drawn) return;
-      drawn = key;
-      renew(
-        body,
-        manyAddresses
-          ? h('div', { class: 'danger-row' }, h('div', {}, h('h3', {}, 'Remove every web address'), h('p', { class: 'muted' }, `${name} keeps running and answers on your network only. Each address has to be added again to come back.`)), btn('lock', 'Remove addresses', { class: 'btn btn-danger', disabled: busy, onclick: () => makePrivate(name, refresh) }))
-          : null,
-        h('div', { class: 'danger-row' }, h('div', {}, h('h3', {}, `Delete ${name}`), h('p', { class: 'muted' }, 'Its containers, code, data, snapshots and web addresses go. Export it first to keep a copy.')), h('div', { class: 'row' }, btn('download', 'Export', { class: 'btn', disabled: busy, onclick: () => exportDialog(name) }), btn('trash', 'Delete', { class: 'btn btn-danger', disabled: busy, onclick: () => deleteDialog(name) }))),
-      );
-    },
-  };
-}
 
 /**
  * A tub at a glance, the first of its sections: what needs a look (loud),
@@ -6463,10 +6378,9 @@ function tubWarnings(name) {
             'div',
             { class: 'warning-tools' },
             kind === 'limits'
-              ? link('limits', 'chevron', 'Review limits')
+              ? link('resources', 'chevron', 'Review limits')
               : [
                   link('logs', 'list', 'Logs'),
-                  link('console', 'terminal', 'Console'),
                   iconBtn('refresh', 'Restart tub', { class: 'btn-quiet', disabled: busy, onclick: () => restartTub(name, refresh) }),
                 ],
           ),
@@ -6599,9 +6513,9 @@ function glancePanel(name, widgets = []) {
   const traffic = h('section', { class: 'glance-card glance-traffic' }, heading('analytics', 'chart', 'Traffic'), skelRows(2));
   const bars = h('div', { class: 'capacity-bars' }, skelRows(3));
   const storage = h('a', { class: 'storage-row', href: path + 'disk' }, icon('drive', 16), 'Disk', skel('skel-line w-30 thin'));
-  const uses = h('section', { class: 'glance-card glance-uses' }, heading('limits', 'gauge', 'Resources'), bars, storage);
+  const uses = h('section', { class: 'glance-card glance-uses' }, heading('resources', 'gauge', 'Resources'), bars, storage);
   const services = h('section', { class: 'glance-card glance-services' }, heading('services', 'server', 'Services'), skelRows(2));
-  const lately = h('section', { class: 'glance-card glance-lately' }, heading('history', 'history', 'Recent changes'), skelRows(2));
+  const lately = h('section', { class: 'glance-card glance-lately' }, heading('deploys', 'history', 'Recent changes'), skelRows(2));
   f.body.append(h('div', { class: 'glance-grid' }, traffic, uses, services, lately));
   // The tub's own widgets, under the facts tubd knows: the owner arranges them.
   if (widgets.length) {
@@ -6706,11 +6620,11 @@ function glancePanel(name, widgets = []) {
         h('a', { href: path + section }, icon(symbol, 17), h('b', { title: text }, text), time ? h('span', {}, ago(time)) : icon('chevron', 16)),
       );
     lately.replaceChildren(
-      heading('history', 'history', 'Recent changes'),
+      heading('deploys', 'history', 'Recent changes'),
       h(
         'ul',
         { class: 'glance-list' },
-        item('history', 'upload', v?.message.split('\n')[0] || (hist ? 'No versions yet' : 'History unavailable'), v?.at),
+        item('deploys', 'upload', v?.message.split('\n')[0] || (hist ? 'No versions yet' : 'History unavailable'), v?.at),
         item('snapshots', 'camera', snap ? snap.note || 'Snapshot' : snaps ? 'Take first snapshot' : 'Snapshots unavailable', snap?.at),
       ),
     );
@@ -7788,8 +7702,21 @@ function logsPanel(name) {
   tail.addEventListener('change', load);
   const f = fold('list', 'Logs');
   f.el.classList.add('section');
-  f.body.append(h('div', { class: 'row' }, service, tail, iconBtn('refresh', 'Refresh', { class: 'btn-small', onclick: load })), pre);
-  f.el.addEventListener('toggle', () => f.el.open && load());
+  const boot = bootView(name);
+  const latest = h('div', { class: 'row' }, service, tail, iconBtn('refresh', 'Refresh', { class: 'btn-small', onclick: load }));
+  const kind = h('div', { class: 'seg seg-small', role: 'radiogroup', 'aria-label': 'Show' }, ...[['latest', 'Recent', 'list'], ['boot', 'Since start', 'power']].map(([v, w, ic]) =>
+    h('label', { class: 'seg-opt' }, h('input', { type: 'radio', name: `logs-${name}`, value: v, checked: v === 'latest' }), icon(ic ?? '', 15), h('span', {}, w))));
+  const show = () => {
+    const booting = /** @type {HTMLInputElement | null} */ (kind.querySelector('input:checked'))?.value === 'boot';
+    latest.hidden = pre.hidden = booting;
+    boot.el.hidden = !booting;
+    boot.follow(booting && f.el.open);
+    if (!booting && f.el.open) void load();
+  };
+  kind.addEventListener('change', show);
+  f.body.append(h('div', { class: 'logs-head' }, kind, latest), pre, boot.el);
+  show();
+  f.el.addEventListener('toggle', show);
   /** @type {string[]} */
   let known = [];
   return {
@@ -7832,79 +7759,15 @@ function every(h) {
 }
 
 /**
- * The tub's code history, and where its code comes from: an upload, or a
- * GitHub repository it follows.
- * @param {string} name
+ * Where a tub's code comes from: a GitHub repository it follows, or an offer to follow one.
+ * @param {string} name @param {() => Promise<void>} after
  */
-function historyPanel(name) {
+function sourceRow(name, after) {
   const base = `/v1/tubs/${encodeURIComponent(name)}`;
-  const f = fold('history', 'History');
-  f.el.classList.add('section');
   const source = h('div', { class: 'source' });
-  const list = h('ol', { class: 'versions' });
-  f.body.append(source, list);
   let drawnSource = '';
-  let drawnList = '';
   /** @type {Tub | undefined} */
   let tub;
-  /** @type {(() => Promise<void>) | undefined} */
-  let refreshTub;
-
-  const loadList = async () => {
-    /** @type {{ versions: Version[], version?: string }} */
-    const v = await api('GET', `${base}/history?limit=30`);
-    if (!v) return;
-    const key = JSON.stringify([v, tub?.activity]);
-    if (key === drawnList) return;
-    drawnList = key;
-    f.status(v.versions.length ? `${v.versions.length === 30 ? '30+' : v.versions.length} version${v.versions.length === 1 ? '' : 's'} · running ${(v.version ?? v.versions[0]?.sha ?? '').slice(0, 7)}` : 'No versions yet', v.versions.length ? 'ok' : 'off');
-    if (!v.versions.length) {
-      list.replaceChildren(h('li', { class: 'versions-empty muted' }, 'Every deploy, saved file and icon change becomes a version here, so you can put an earlier one back.'));
-      return;
-    }
-    list.replaceChildren(
-      ...v.versions.map((x) => {
-        const current = x.sha === v.version;
-        const who = byWho(x.by);
-        const files = x.files.length + (x.moreFiles ?? 0);
-        return h(
-          'li',
-          { class: current ? 'version current' : 'version' },
-          h('span', { class: 'version-dot' }),
-          h(
-            'div',
-            { class: 'version-main' },
-            h('span', { class: 'version-msg' }, x.message, current ? h('span', { class: 'tag tag-ok' }, 'Running') : null),
-            h(
-              'span',
-              { class: 'version-meta' },
-              icon(who.ic, 13),
-              `${who.word} · `,
-              hint(h('span', {}, ago(x.at)), noteBody('When', new Date(x.at).toLocaleString())),
-              ' · ',
-              hint(h('span', { class: 'mono' }, x.short), noteBody(`Version ${x.short}`, x.github ? `Deployed from ${x.github.replace(/@(\w{7})\w+$/, ' at $1')}.` : 'A commit in the tub\'s own history, kept on this machine.', [['Commit', x.sha.slice(0, 12)]])),
-              files
-                ? h(
-                    'span',
-                    {},
-                    ' · ',
-                    hint(h('span', { class: 'version-files' }, `${files} file${files === 1 ? '' : 's'}`), noteBody(`${files} file${files === 1 ? '' : 's'} changed`, undefined, [...x.files.slice(0, 12).map((p) => /** @type {[string, string]} */ (['', p])), ...(files > 12 ? [/** @type {[string, string]} */ (['', `and ${files - 12} more`])] : [])])),
-                  )
-                : null,
-            ),
-          ),
-          current ? null : btn('undo', 'Revert', { class: 'btn btn-small btn-quiet', disabled: !!tub?.activity, title: 'Put this version of the code back', 'aria-label': `Revert to ${x.short}`, onclick: () => revertDialog(name, x, after) }),
-        );
-      }),
-    );
-  };
-
-  const after = async () => {
-    drawnList = '';
-    await refreshTub?.();
-    await loadList();
-  };
-
   const drawSource = () => {
     const src = tub?.source;
     const key = JSON.stringify([src, tub?.activity]);
@@ -7916,7 +7779,7 @@ function historyPanel(name) {
           'div',
           { class: 'source-card' },
           h('img', { src: '/brands/github.svg', alt: '', width: 22, height: 22 }),
-          h('div', { class: 'source-main' }, h('span', { class: 'source-name' }, 'Not on GitHub'), h('span', { class: 'muted small' }, 'Keep this tub in a repository and every push to it deploys by itself.')),
+          h('div', { class: 'source-main muted' }, 'Connect to GitHub to deploy on every push'),
           btn('github', 'Connect a repository', { class: 'btn btn-small', disabled: !!tub?.activity, onclick: () => sourceDialog(name, undefined, after) }),
         ),
       );
@@ -7956,10 +7819,7 @@ function historyPanel(name) {
             { class: 'source-name' },
             out(src.htmlUrl, { class: 'source-repo' }, src.repo),
             h('span', { class: 'tag' }, icon('branch', 12), src.branch),
-            src.dir ? hint(h('span', { class: 'tag mono' }, `/${src.dir}`), noteBody('The tub\'s folder', `tubd deploys only ${src.dir} of the repository. It holds the tub.yaml, compose.yaml and everything they use.`)) : null,
-            src.build?.pack && src.build.pack !== 'auto' ? h('span', { class: 'tag' }, icon('box', 12), PACK_WORDS[src.build.pack]?.[0] ?? src.build.pack) : null,
             src.autoDeploy === false ? hint(h('span', { class: 'tag' }, icon('pause', 12), 'By hand'), noteBody('Deploys by hand', 'New commits wait until Deploy now. How it deploys, in the menu, turns this off.')) : null,
-            src.onFailure === 'revert' ? hint(h('span', { class: 'tag' }, icon('undo', 12), 'Goes back'), noteBody('Goes back when a commit breaks it', 'A commit that deploys but whose services then fail is replaced by the version before.')) : null,
           ),
           h(
             'span',
@@ -8004,16 +7864,12 @@ function historyPanel(name) {
     );
   };
 
-  f.el.addEventListener('toggle', () => f.el.open && loadList().catch(() => undefined));
   return {
-    el: f.el,
-    /** @param {Tub} t @param {() => Promise<void>} refresh */
-    update(t, refresh) {
-      const moved = tub?.version !== t.version || tub?.activity !== t.activity;
+    el: source,
+    /** @param {Tub} t */
+    update(t) {
       tub = t;
-      refreshTub = refresh;
       drawSource();
-      if (moved || !drawnList) loadList().catch(() => undefined);
     },
   };
 }
@@ -8154,45 +8010,6 @@ function previewsDialog(name, settings, services, after) {
     );
     if(settings.on)saveOnEdit(form,go);
     return [h('h2', {}, settings.on ? 'Previews' : 'Turn on previews'), form];
-  });
-}
-
-/** @param {string} name @param {Version} v @param {() => Promise<void>} after */
-function revertDialog(name, v, after) {
-  dialog((close) => {
-    const error = h('div');
-    const go = h(
-      'button',
-      {
-        class: 'btn btn-primary',
-        type: 'button',
-        onclick: async () => {
-          go.disabled = true;
-          go.textContent = 'Reverting';
-          const slip = printSlip(`Revert ${name} to ${v.short}`);
-          try {
-            const r = await api('POST', `/v1/tubs/${encodeURIComponent(name)}/revert`, { version: v.sha });
-            slip.done(true);
-            for (const w of r.warnings ?? []) slip.note(`Warning: ${w.message}`);
-            close();
-            toast(`Back to ${v.short}. The data was kept.`);
-          } catch (err) {
-            slip.done(false, err instanceof Error ? err.message : String(err));
-            error.replaceChildren(errorBox(err));
-            go.disabled = false;
-            go.textContent = 'Revert';
-          }
-          await after();
-        },
-      },
-      'Revert',
-    );
-    return [
-      h('h2', {}, `Revert ${name} to ${v.short}?`),
-      h('p', { class: 'lead' }, `Rebuilds “${v.message}” (${ago(v.at)}) after saving a snapshot. Data stays unchanged.`),
-      error,
-      h('div', { class: 'actions' }, go),
-    ];
   });
 }
 
@@ -8699,7 +8516,15 @@ function deploysPanel(name) {
   } }, icon('camera', 16));
   const settings = menu('Preview settings', () => previewItems());
   settings.classList.add('dg-settings');
-  const pane = h('div', { class: 'dg' }, h('div', { class: 'dg-tools' }, settings, snapsOn), head, h('div', { class: 'dg-body' }, drawing, tree), more, waiting);
+  const after = async () => {
+    await refreshTub?.();
+    await load(true);
+  };
+  const source = sourceRow(name, after);
+  // Versions of the code no deploy in the graph has: saved files, icon changes, and deploys from before.
+  const others = h('ol', { class: 'dg-others' });
+  const otherFold = h('details', { class: 'paste-fold dg-other', hidden: true }, h('summary', {}, 'Version history'), others);
+  const pane = h('div', { class: 'dg' }, h('div', { class: 'dg-tools' }, settings, snapsOn), h('div', { class: 'dg-top' }, head, source.el), h('div', { class: 'dg-body' }, drawing, tree), more, waiting, otherFold);
   f.body.append(pane);
 
   let open = false;
@@ -8716,8 +8541,13 @@ function deploysPanel(name) {
   /** Branches whose preview was asked for here and is on its way. @type {Set<string>} */
   const starting = new Set();
   let drawn = '';
+  /** @type {Version[]} */
+  let versions = [];
+  let versionsOf = '';
   /** @type {Tub | undefined} */
   let tub;
+  /** @type {(() => Promise<void>) | undefined} */
+  let refreshTub;
 
   const setSwitch = () => {
     snapsOn.setAttribute('aria-checked', String(showSnaps));
@@ -8737,7 +8567,7 @@ function deploysPanel(name) {
       const r = await api('POST', path, body);
       slip.done(true);
       for (const w of r?.warnings ?? []) slip.note(`Warning: ${typeof w === 'string' ? w : w.message}`);
-      if (r?.reverted) slip.note('It failed after starting, so the version before is back.');
+      if (r?.reverted) slip.note('The new version failed after startup. The previous version is live again.');
       else toast(done);
     } catch (err) {
       slip.done(false, err instanceof Error ? err.message : String(err));
@@ -8795,7 +8625,7 @@ function deploysPanel(name) {
           { icon: 'file', label: 'Show log', onclick: openLog },
           b.tub && b.openUrl ? { icon: 'box', label: b.tub, href: `#/tub/${encodeURIComponent(b.tub)}` } : null,
           b.url ? { icon: 'github', label: b.pr ? `#${b.pr}` : 'GitHub', href: b.url } : null,
-          b.byHand ? { icon: 'x', label: 'Stop preview', danger: true, onclick: () => void confirmDialog({ title: `Stop the ${b.name} preview and delete its test data?`, act: 'Stop', danger: true, cancel: true, run: () => send(`Stop ${b.name}'s preview`, `${base}/branches/preview/stop`, { branch: b.name }, 'Preview stopped') }) } : null,
+          b.byHand ? { icon: 'x', label: 'Stop preview', danger: true, onclick: () => void confirmDialog({ title: `Stop the ${b.name} preview and delete its test data?`, act: 'Stop preview', danger: true, cancel: true, run: () => send(`Stop ${b.name}'s preview`, `${base}/branches/preview/stop`, { branch: b.name }, 'Preview stopped') }) } : null,
         ]) : null));
   };
 
@@ -8837,6 +8667,19 @@ function deploysPanel(name) {
         branches.length > 5 && !allBranches ? h('button', { type: 'button', class: 'btn btn-small dg-more', 'data-k': 'branches', onclick: () => ((allBranches = true), draw()) }, `Show ${branches.length - 5} more`) : null,
       ].filter((x) => x !== null)),
     );
+  };
+
+  const drawOthers = (/** @type {DeployGraph} */ g) => {
+    const shown = new Set(g.deploys.map((d) => d.version));
+    const rest = versions.filter((v) => !shown.has(v.sha));
+    otherFold.hidden = !rest.length;
+    others.replaceChildren(...rest.map((v) => {
+      const title = v.message.split('\n')[0] ?? '';
+      return h('li', { class: 'dg-row dg-version' },
+        h('span', { class: 'dg-open' }, h('span', { class: 'dg-words' }, h('span', { class: 'dg-title' }, title), h('span', { class: 'dg-state' }, `${byWho(v.by).word} · `, time(v.at)))),
+        h('span', { class: 'dg-acts' }, v.sha === tub?.version ? h('span', { class: 'dg-live-tag' }, 'Live') : h('button', { type: 'button', class: 'btn btn-small dg-act dg-revert', disabled: !!tub?.activity, 'data-k': `version ${v.sha}`, 'aria-label': `Revert to ${title}`, onclick: () =>
+          void confirmDialog({ title: `Revert to "${clip(title)}"?`, act: 'Revert', danger: true, cancel: true, run: () => send(`Revert ${name}`, `${base}/revert`, { version: v.sha }, 'Reverted') }) }, 'Revert')));
+    }));
   };
 
   /** Starts a copy of the tub on a branch. @param {string} branch */
@@ -8892,6 +8735,7 @@ function deploysPanel(name) {
     more.hidden = g.deploys.length <= 3;
     more.textContent = open ? 'Show less' : `Show all ${g.deploys.length}`;
     drawWaiting();
+    drawOthers(g);
     if (held) /** @type {HTMLElement | null} */ (pane.querySelector(`[data-k="${CSS.escape(held)}"]`))?.focus({ preventScroll: true });
   };
   new ResizeObserver(() => pane.clientWidth > 0 && (pane.clientWidth < 600) !== phone && draw()).observe(pane);
@@ -8902,8 +8746,12 @@ function deploysPanel(name) {
     const g = await api('GET', `${base}/deploy-graph`);
     if (!g) return;
     if (showSnaps && g.keepsData && f.el.open) snaps = (await api('GET', `${base}/snapshots`))?.snapshots ?? [];
+    if (f.el.open && (again || versionsOf !== tub?.version)) {
+      versions = (await api('GET', `${base}/history?limit=30`).catch(() => null))?.versions ?? versions;
+      versionsOf = tub?.version ?? '';
+    }
     graph = g;
-    const key = JSON.stringify([g, showSnaps, snaps, branches, branchesFailed, tub?.activity]);
+    const key = JSON.stringify([g, showSnaps, snaps, versions, branches, branchesFailed, tub?.activity]);
     if (!again && key === drawn) return;
     drawn = key;
     draw();
@@ -8950,10 +8798,12 @@ function deploysPanel(name) {
   f.el.addEventListener('toggle', () => f.el.open && loadAll().catch(() => undefined));
   return {
     el: f.el,
-    /** @param {Tub} t */
-    update(t) {
+    /** @param {Tub} t @param {() => Promise<void>} refresh */
+    update(t, refresh) {
       const moved = !tub || tub.version !== t.version || tub.activity !== t.activity;
       tub = t;
+      refreshTub = refresh;
+      source.update(t);
       if (moved || f.el.open) loadAll().catch(() => undefined);
     },
   };
@@ -11398,7 +11248,7 @@ function deleteDialog(name) {
     );
     return [
       h('h2', {}, `Delete ${name}?`),
-      h('p', { class: 'lead' }, 'Stops the tub and permanently deletes its folder, data, secrets and images.'),
+      h('p', { class: 'lead' }, 'This stops the tub and permanently deletes its folder, data, secrets, images, snapshots and web addresses. Use Export first to keep a copy.'),
       form,
     ];
   });
@@ -16165,6 +16015,8 @@ function cdnRoute(hash) { return ['#/cdn', '#/tubs/cdn', '#/tubs/functions'].inc
 function route() {
   const hash = location.hash || '#/';
   const tub = /^#\/tub\/([^/]+)(?:\/([a-z][a-z0-9-]*))?$/.exec(hash);
+  const moved = tub?.[2] && MOVED_SECTIONS[tub[2]];
+  if (moved) return void location.replace(`#/tub/${tub[1]}/${moved}`);
   const core = /^#\/core\/([^/]+)$/.exec(hash);
   const project = /^#\/project\/([^/]+)(\/mesh)?$/.exec(hash);
   const mesh = /^#\/mesh(?:\/(devices|rules|traffic))?\/?$/.exec(hash);

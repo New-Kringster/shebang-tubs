@@ -783,27 +783,27 @@ export const SCREENS: Screen[] = [
     await p.locator('.an-modes .seg-opt', { hasText: 'On this machine' }).click();
     await p.waitForSelector('dialog[open]');
   } },
-  { name: 'tub-metrics', hash: '#/tub/flashdeck', ready: '.sec-stage', then: async (p) => {
-    await openSection(p, 'metrics');
+  { name: 'tub-resources', hash: '#/tub/flashdeck', ready: '.sec-stage', then: async (p) => {
+    await openSection(p, 'resources');
     await p.waitForSelector('.mx-grid .sys-line');
   } },
-  { name: 'tub-metrics-week-unlimited', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
-    await openSection(p, 'metrics');
+  { name: 'tub-resources-week', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
+    await openSection(p, 'resources');
     await p.waitForSelector('.mx-grid .sys-line');
     await p.locator('.mx-ranges .seg-opt', { hasText: '7 days' }).click();
     await p.waitForTimeout(400);
   } },
   { name: 'metrics', hash: '#/metrics', ready: '.mx-grid .sys-line' },
   { name: 'tub-limits', hash: '#/tub/flashdeck', ready: '.sec-stage', then: async (p) => {
-    await openSection(p, 'limits');
+    await openSection(p, 'resources');
     await p.waitForSelector('.limit-meter');
   } },
   { name: 'tub-limits-fair', hash: '#/tub/jellyfin', ready: '.sec-stage', then: async (p) => {
-    await openSection(p, 'limits');
+    await openSection(p, 'resources');
     await p.waitForSelector('.limit-meter');
   } },
   { name: 'tub-limits-unsupported', mode: 'no-limits', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
-    await openSection(p, 'limits');
+    await openSection(p, 'resources');
     await p.waitForSelector('.limits-form .notice');
   } },
   // Disks: notes on a sparse disk of its own; beadreader in a plain folder, offered one; the move in progress; btrfs.
@@ -837,9 +837,11 @@ export const SCREENS: Screen[] = [
     await p.waitForFunction(() => (document.querySelector('dialog .keys-form input') as HTMLInputElement | null)?.value === 'STRIPE_SECRET_KEY');
   } },
   { name: 'settings-disks-unavailable', mode: 'no-disks', hash: '#/settings/disks', ready: '.disks-body .switch' },
-  // The console: the boot log since the tub started, and a terminal on a service.
-  { name: 'tub-console', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
-    await openSection(p, 'console');
+  // All a tub printed since it started, and a terminal on a service.
+  { name: 'tub-logs', hash: '#/tub/notes/logs', ready: '.logs' },
+  { name: 'tub-logs-boot', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
+    await openSection(p, 'logs');
+    await p.locator('.logs-head .seg-opt', { hasText: 'Since start' }).click();
     await p.waitForSelector('.boot-log .boot-line');
   } },
   { name: 'tub-terminal', hash: '#/tub/notes/services', ready: '.svc', screenOnly: true, then: async (p) => {
@@ -908,49 +910,29 @@ export const SCREENS: Screen[] = [
       await p.waitForSelector('.file-edit');
     },
   },
-  {
-    name: 'tub-history',
-    hash: '#/tub/notes',
-    ready: '.sec-stage',
-    then: async (p) => {
-      await openSection(p, 'history');
-      await p.waitForSelector('.version.current');
-    },
-  },
-  {
-    name: 'tub-history-failed',
-    hash: '#/tub/beadreader',
-    ready: '.sec-stage',
-    then: async (p) => {
-      await openSection(p, 'history');
-      await p.waitForSelector('.source-error');
-    },
-  },
-  {
-    name: 'tub-revert',
-    hash: '#/tub/notes',
-    ready: '.sec-stage',
-    screenOnly: true,
-    then: async (p) => {
-      await openSection(p, 'history');
-      await p.locator('.version:not(.current) .btn').first().click();
-      await p.waitForSelector('dialog[open]');
-    },
-  },
+  { name: 'tub-version-history', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
+    await openGraph(p);
+    await p.locator('.dg-other > summary').click();
+    await p.waitForSelector('.dg-version');
+  } },
+  { name: 'tub-source-failed', hash: '#/tub/beadreader', ready: '.sec-stage', then: async (p) => {
+    await openSection(p, 'deploys');
+    await p.waitForSelector('.source-error');
+  } },
   {
     name: 'tub-connect-repo',
     hash: '#/tub/flashdeck',
     ready: '.sec-stage',
     screenOnly: true,
     then: async (p) => {
-      await openSection(p, 'history');
+      await openSection(p, 'deploys');
       await p.locator('.source-card .btn', { hasText: 'Connect a repository' }).click();
       await p.waitForSelector('dialog[open] select');
     },
   },
   // How a tub deploys from GitHub: by itself or by hand, going back on failure, the build pack.
   { name: 'tub-build-settings', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
-    await openSection(p, 'history');
+    await openSection(p, 'deploys');
     await p.locator('.source-card .menu > button').click();
     await p.locator('.menu.open .menu-item', { hasText: 'How it deploys' }).click();
     await p.waitForSelector('dialog[open] .build-form');
@@ -1611,14 +1593,21 @@ export const SCREENS: Screen[] = [
     await p.locator('dialog[open] input[pattern]').fill('notes');
     await p.waitForSelector('dialog[open] .deploy-replaces:not([hidden])');
   } },
-  { name: 'tub-limits-adjusted', hash: '#/tub/flashdeck/limits', ready: '.limit-caps .tide-slider', then: async (p) => {
+  { name: 'tub-limits-adjusted', hash: '#/tub/flashdeck/resources', ready: '.limit-caps .tide-slider', then: async (p) => {
     await p.locator('.limit-caps input[name="memory"]').fill('1.5G');
   } },
   // Unsaved limits: the sidebar says so, and Save becomes the primary action.
-  { name: 'tub-limits-unsaved', hash: '#/tub/flashdeck/limits', ready: '.limits-form .seg', then: async (p) => {
+  { name: 'tub-limits-unsaved', hash: '#/tub/flashdeck/resources', ready: '.limits-form .seg', then: async (p) => {
     await p.locator('.limits-form input[name="cpus"]').fill('abc');
     await p.locator('.limits-form button[type="submit"]').click();
     await p.waitForSelector('.limits-form .form-error');
+  } },
+  // Every section, in its groups.
+  { name: 'tub-sections-advanced', hash: '#/tub/notes/resources', ready: '.limit-meter', screenOnly: true, then: async (p) => {
+    const toggle = p.locator('.secnav-toggle');
+    if (await toggle.isVisible()) await toggle.click();
+    await p.locator('.adv-toggle').click();
+    await p.waitForSelector('.section-tools .secnav-item[data-section="mesh"]');
   } },
   // A phone's section list, opened.
   { name: 'tub-sections-open', hash: '#/tub/flashdeck', ready: '.glance-svcs li', screenOnly: true, then: async (p) => {
@@ -1742,7 +1731,7 @@ export const SCREENS: Screen[] = [
     const open = p.locator('.secnav-toggle');
     if (await open.isVisible()) await open.click();
     await p.locator('.secnav-list .adv-toggle').click();
-    await p.waitForSelector('body.advanced .secnav-item[data-section="limits"]');
+    await p.waitForSelector('body.advanced .secnav-item[data-section="resources"]');
   } },
   // One local image and two remote icon profiles, including an offline tub.
   { name: 'project', mode: 'project-profiles', hash: '#/project/notes', ready: '.pmap-host:last-child .instance-mark > i', then: async (p) => {
@@ -1759,7 +1748,7 @@ export const SCREENS: Screen[] = [
   } },
   { name: 'tubs-projects', mode: 'project-profiles', hash: '#/tubs', ready: '.projects .project-tile .project-actions', screenOnly: true },
   // Off Advanced, a link into a section the menu leaves out still opens it, and the menu lists it while it shows.
-  { name: 'tub-hidden-section', hash: '#/tub/flashdeck/limits', ready: '.sec[data-section="limits"]:not([hidden])', screenOnly: true, then: async (p) => {
+  { name: 'tub-hidden-section', hash: '#/tub/flashdeck/resources', ready: '.sec[data-section="resources"]:not([hidden])', screenOnly: true, then: async (p) => {
     if (await p.locator('body.advanced').count()) throw new Error('Advanced is on by default');
     if (await p.locator('.secnav-item[data-section="mesh"]').isVisible()) throw new Error('Mesh is listed off Advanced');
   } },

@@ -4306,7 +4306,7 @@ export class TubStore {
       if (opts.live !== undefined && opts.live !== graph.live?.version) throw new TubError(409, 'The live version changed. Check it before publishing.');
       if (d.state === 'failed') throw new TubError(409, "This build failed and can't be published");
       if (branch.fork) throw new TubError(409, "Can't publish builds from forks here");
-      if (d.can !== 'publish') throw new TubError(409, d.live ? 'This build is live already' : 'Only a branch\'s newest build, newer than the live version, can be published');
+      if (d.can !== 'publish') throw new TubError(409, d.live ? 'This build is already live' : 'You can only publish the latest build of a branch. It must be newer than the live version.');
       if (branch.main) {
         const sha = await this.history.resolve(name, d.version!);
         const subject = (await this.history.git(name, ['log', '-1', '--format=%s', sha])).trim();

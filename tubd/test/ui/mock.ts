@@ -61,13 +61,13 @@ const SHA = (c: string) => c.repeat(4) + '1f3a9d2e7b6c4a5d8e9f0a1b2c3d4e5f6a7b8c
 function history(name: string) {
   const v = (sha: string, msg: string, by: string, ms: number, files: string[], github?: string) => ({ sha, short: sha.slice(0, 7), at: ago(ms), message: msg, by, files, ...(github ? { github } : {}) });
   const list = [
-    v(SHA('c'), 'Deployed braven/notes@9999c1f: Tag search and a darker editor', 'github', 300_000, ['apps/notes/src/editor.ts', 'apps/notes/src/search.ts', 'apps/notes/package.json'].map((f) => f.replace('apps/notes/', '')), `braven/notes@${SHA('9')}`),
+    v(SHA('8'), 'Deployed braven/notes@8888c1f: Merge the login fix', 'github', 42 * 60_000, ['src/login.ts'], `braven/notes@${SHA('9')}`),
     v(SHA('a'), 'Edited config/app.json', 'owner', 7_200_000, ['config/app.json']),
-    v(SHA('7'), 'Changed the icon to notebook-pen, colour #ff9f1c', 'owner', 26 * 3_600_000, ['tub.yaml']),
-    v(SHA('5'), 'Reverted to 3333c1f (Deployed an upload)', 'owner', 50 * 3_600_000, ['compose.yaml', 'src/index.ts']),
-    v(SHA('3'), 'Deployed an upload', 'agent', 4 * 86_400_000, ['compose.yaml', 'tub.yaml', 'Dockerfile', 'src/index.ts', 'src/db.ts', 'package.json', 'package-lock.json']),
+    v(SHA('5'), 'Deployed braven/notes@5555c1f: Add search', 'owner', 190 * 60_000, ['src/search.ts']),
+    v(SHA('6'), 'Changed the icon to notebook-pen, colour #ff9f1c', 'owner', 26 * 3_600_000, ['tub.yaml']),
+    v(SHA('d'), 'Deployed the Jellyfin template', 'owner', 18 * 86_400_000, ['compose.yaml', 'tub.yaml']),
   ];
-  return { versions: name === 'notes' ? list : list.slice(2), version: name === 'notes' ? SHA('c') : SHA('7') };
+  return { versions: name === 'notes' ? list : list.slice(4), version: name === 'notes' ? SHA('8') : SHA('d') };
 }
 
 function envOf(name: string, reveal: boolean) {
