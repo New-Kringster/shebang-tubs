@@ -23,7 +23,7 @@ body:not(.at-door) { background:var(--ground); display:block; }
 #book .specimen .reading { margin-top:clamp(22px,6cqw,42px); }
 #book .specimen h1 { font-size:clamp(17px,3.1cqw,24px); }
 #book .specimen .wordmark { font-size:clamp(13px,2cqw,16px); }
-.states, .control-panel { padding:clamp(18px,2.4vw,32px); border-radius:var(--tile-radius); background:linear-gradient(145deg,#363739,#2e3032); }
+.states, .control-panel { padding:clamp(18px,2.4vw,32px); border-radius:var(--tile-radius); background:linear-gradient(145deg,#131313,#0e0e0e); }
 .states { display:flex; flex-direction:column; }
 .states h2, .rule-row h2, .notes h2 { font-size:21px; letter-spacing:-.03em; }
 #book :is(.states, .rule-row, .notes, .opening, .foundation, .control-panel) p, dialog p { color:var(--ink-2); margin-top:8px; }

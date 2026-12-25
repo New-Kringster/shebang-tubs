@@ -50,8 +50,6 @@ An owner should see whether the machine has room to spare, which tub needs atten
 
 The [guide source](docs/system/guide.html) is a template. The [builder](tubd/test/ui/design-system.ts) embeds the actual dashboard styles, icon paths, mascot, pressure function and controls. The shipped code takes precedence if a value here drifts.
 
-The picture shows the grey theme from 14 December 2026. Trust the values in this file for color.
-
 ## Ground rules
 
 Braven has asked for each of these more than once. Check a screen against them before showing it.
@@ -69,7 +67,7 @@ Braven has asked for each of these more than once. Check a screen against them b
 - **Save appears after a change,** at the bottom right of its card.
 - **Extra detail goes in a tooltip,** on the thing it explains. Keep anything needed to make a choice on the screen.
 - **It just works.** Choose a sensible default, then let people change it. Leave work an agent can do to the agent, and offer a prompt to copy.
-- **No decoration for its own sake.** Avoid colorful gradients, blue tints and bright borders. Light has its own rules below.
+- **No decoration for its own sake.** Avoid colorful gradients, blue tints and bright borders. [Light](#light) and [dots](#dots) have their own rules below.
 
 ## Colors
 
@@ -139,7 +137,11 @@ Keep related elements 4–8 px apart. Use 12–16 px between groups and 24–32 
 
 ### Identity and pressure
 
-Keep the sailor hat attached to the final letter of the Tubs wordmark. [tubbie.js](tubd/web/tubbie.js) draws Tubbie on a canvas: solid shapes with thin dark lines between them, and square dots of one size for the shading and the trail. Don't scale that canvas or add blur to it. After changing the drawing, run `npm run tubbie` from `tubd/` to update the still picture on the setup screens, the owner pages and Tubs Desktop. Respect reduced motion and preserve all state changes when motion is disabled.
+Keep the sailor hat attached to the final letter of the Tubs wordmark.
+
+Tubbie is a blue dolphin with a paler jaw, shown from the chest up. The outfit is a white sailor hat with a blue band and gold badge, red ribbons streaming from behind it, a navy and white sailor shirt, and a red scarf. Only the hat ever comes off. Keep Tubbie flat, with no clay or 3D look, and leave out the back fin. Tubbie is blue on Stable and Nightly, and Nightly changes the sky instead. The app icon is separate artwork, so a change to Tubbie doesn't change it.
+
+[tubbie.js](tubd/web/tubbie.js) draws Tubbie on a canvas: solid shapes with thin dark lines between them, and square dots of one size for the shading and the trail. Don't scale that canvas or add blur to it. After changing the drawing, run `npm run tubbie` from `tubd/` to update the still picture on the setup screens, the owner pages and Tubs Desktop. Respect reduced motion and preserve all state changes when motion is disabled.
 
 [pressure](tubd/web/pressure.js) ranks five-minute load per core, memory and disk by severity, then by percentage. A disk at 89% stays comfortable, so a memory warning at 70% takes priority. Disk enters Sweating at 90% and Critical at 95%. The percentages below apply to CPU and memory.
 
