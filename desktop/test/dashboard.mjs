@@ -13,8 +13,25 @@ const { PNG } = createRequire(import.meta.url)('playwright-core/lib/utilsBundle'
 
 export async function checkDashboard(dir, flags, binary) {
   let replaced = false;
+  const remoteUI = [];
   const first = await startMock(0, {
-    extra(req, res, url) {
+    async extra(req, res, url) {
+      if (url.pathname === '/v1/owner/shebang/callback') {
+        res.writeHead(302, { location: '/#/tubs', 'set-cookie': 'returned=yes; HttpOnly; Path=/' }).end();
+        return true;
+      }
+      if (url.pathname === '/v1/desktop-test') {
+        let body = '';
+        for await (const chunk of req) body += chunk;
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ body, csrf: req.headers['x-tubd-csrf'] }));
+        return true;
+      }
+      if (url.pathname === '/v1/remote-dashboard' || (!url.pathname.startsWith('/v1/') && !url.pathname.startsWith('/embed/'))) {
+        remoteUI.push(url.pathname);
+        res.writeHead(404).end();
+        return true;
+      }
       if (!replaced || url.pathname !== '/v1/tubs' || req.headers['user-agent']?.includes('Chrome/')) return false;
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify([{ name: 'orchard', services: [{ service: 'app', state: 'running' }] }]));
@@ -104,6 +121,7 @@ export async function checkDashboard(dir, flags, binary) {
   async function shoot(name) {
     for (const [width, height] of [
       [390, 844],
+      ...(name === 'dashboard' ? [[920, 1250]] : []),
       [1120, 790],
     ]) {
       await win.evaluate((w, size) => w.setContentSize(...size), [width, height]);
@@ -143,7 +161,7 @@ export async function checkDashboard(dir, flags, binary) {
       assert.equal(body.width, pixels(rect.width));
       assert.equal(body.height, pixels(rect.height));
       PNG.bitblt(body, chrome, 0, 0, body.width, body.height, pixels(rect.x), pixels(rect.y));
-      await writeFile('.shots/' + name + (width === 390 ? '-phone' : '') + '.png', PNG.sync.write(chrome));
+      await writeFile('.shots/' + name + (width === 390 ? '-phone' : width === 920 ? '-tall' : '') + '.png', PNG.sync.write(chrome));
     }
     console.log('Checked', name);
   }
@@ -153,6 +171,18 @@ export async function checkDashboard(dir, flags, binary) {
     await ready('.stress-word');
     const id = await page.getAttribute('#controls [data-instance]', 'data-instance');
     const one = await child();
+    assert.deepEqual(await run(`fetch('/v1/desktop-test', {
+      method: 'POST', headers: { 'x-tubd-csrf': '1' }, body: 'from desktop'
+    }).then(r => r.json())`), { csrf: '1', body: 'from desktop' });
+    await run("location.assign('/v1/owner/shebang/callback')");
+    await ready('.folder-tile');
+    assert(await one.evaluate(async wc => (await wc.session.cookies.get({ name: 'returned' })).length === 1));
+    await run("location.assign('/v1/remote-dashboard')");
+    await ready('#approval');
+    await run("document.querySelector('a.back').click()");
+    await ready('.connect-body');
+    await run("location.hash = '#/'");
+    await ready('.stress-word');
     await shoot('dashboard');
     const file = join(dir, 'export.log');
     await one.evaluate((wc, file) => {
@@ -267,6 +297,7 @@ export async function checkDashboard(dir, flags, binary) {
     await ready('iframe.mesh-editor');
     await wait(() => run("!!document.querySelector('iframe.mesh-editor').contentDocument?.querySelector('.router')"));
     await shoot('network');
+    assert.deepEqual(remoteUI, [], 'Only data should reach the machine');
     await run("localStorage.setItem('marker', 'first'); document.cookie='marker=first; path=/'");
     await click('fleet');
     await add(second.url);

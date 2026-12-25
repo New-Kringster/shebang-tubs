@@ -567,7 +567,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       const { remotePage } = await import('../../src/remote-page.ts');
       return remotePage(res, { enabled: mode !== 'remote-off', online: mode === 'remote-online' }, 'Studio');
     }
-    if (p === '/mock-avatar.svg') {
+    if (p === '/mock-avatar.svg' || p === '/v1/mock-avatar.svg') {
       res.writeHead(200, { 'content-type': 'image/svg+xml' });
       return res.end(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
         <path fill="#9badcf" d="M0 0h64v64H0z"/><path fill="#263450" d="M3 64q4-21 29-21t29 21"/>
@@ -673,10 +673,10 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           fleetLinks.set(mode, link);
           if (p === '/v1/connect/sign-in') return json(200, { url: '/?mock-connected=1#/settings/connect' });
         }
-        return json(200, { ...link, online: link.enabled && mode !== 'connect-starting', retiring: mode === 'connect-retiring' });
+        return json(200, { ...link, fullAvailable: true, online: link.enabled && mode !== 'connect-starting', retiring: mode === 'connect-retiring' });
       }
       if (p === '/v1/session' && (mode.startsWith('shebang-owner') || mode==='relay-unregistered' || mode==='relay-connect' || mode==='relay-directory')) return json(200, {
-        shebangAvatar: mode === 'shebang-owner' ? '/mock-avatar.svg' : undefined,
+        shebangAvatar: mode === 'shebang-owner' ? '/v1/mock-avatar.svg' : undefined,
         shebangAccount: { sub: 'sam', clientId: mode === 'shebang-owner' ? 'test-client' : undefined },
         kind: 'owner', username: 'sam@example.com', shebangEmail: 'sam@example.com', methods: { password: false, sherlock: true },
       });

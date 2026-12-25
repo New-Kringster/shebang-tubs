@@ -4616,7 +4616,14 @@ input.switch:checked, .workspace .adv-toggle[aria-pressed=true] .adv-switch { --
 .set-name { font-size: 14.5px; font-weight: 600; }
 .set-name small, .set-link > .icon, .set-back { display: none; }
 .set-stage { min-height: 520px; }
-.set-page { position: relative; max-width: 1100px; min-width: 0; }
+/* Two short sections share a line, so a card's size says how much there is to it. */
+.set-page { position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; max-width: 1100px; min-width: 0; }
+.set-page[hidden] { display: none; }
+.set-page > :is(.set-head, .set-sec) { grid-column: 1 / -1; }
+.set-page > .set-head { position: absolute; }
+@media (min-width: 1180px) {
+  .set-page > :is(.set-half:has(+ .set-half), .set-half + .set-half) { grid-column: auto; }
+}
 /* The menu beside it already names the page: the title is for a phone, and for screen readers. */
 .set-title { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
 .set-title:focus { outline: none; }
@@ -4625,7 +4632,6 @@ input.switch:checked, .workspace .adv-toggle[aria-pressed=true] .adv-switch { --
 body .workspace .set-page > details.set-sec {
   --pad: 24px; position: relative; margin: 0; padding: 20px var(--pad) 12px; box-shadow: none; overflow: visible; scroll-margin-top: 12px; min-width: 0;
 }
-body .workspace .set-page > .set-sec ~ .set-sec { margin-top: 16px; }
 .set-sec::before { display: none; }
 body .workspace .set-page > .set-sec > summary {
   display: flex; align-items: center; gap: 12px; min-height: 32px; padding: 0; border-radius: 0; background: none; cursor: default;
@@ -4636,39 +4642,40 @@ body .workspace .set-page > .set-sec > summary {
 .set-sec > summary > .switch { margin-left: auto; }
 /* The rows say how things are. The heading speaks up only when something needs a look. */
 .set-sec > summary .fold-status { display: none; }
+.set-sec:is([data-section=rules], [data-section=offsite], [data-section=connect]) > summary .fold-status { display: block; margin: 0; color: var(--ink-2); font-size: 13px; }
 .set-sec:is([data-status-tone=bad], [data-status-tone=warn]) > summary .fold-status { display: block; margin: 0; font-size: 13px; color: var(--warn); }
 .set-sec[data-status-tone=bad] > summary .fold-status { color: var(--bad); }
-.set-desc { margin: 0; max-width: 72ch; color: var(--ink-2); font-size: 13.5px; }
-.set-sec > .fold-body { min-width: 0; padding: 14px 0 0; }
+.set-desc { margin: 0; max-width: 72ch; color: var(--ink-2); font-size: 13px; }
+.set-sec > .fold-body { min-width: 0; padding: 12px 0 0; }
 .set-sec > .fold-body > .intro, .set-sec .signins > h2 { display: none; }
 /* Its one action, level with the heading. */
 .set-act { position: absolute; top: 20px; right: var(--pad); }
 
 /* A part of a section: a quiet name above its own rows. */
-body .workspace .set-page .set-sec :is(.dash-home > h2, .settings-foot h3, .alert-feed h3, .group-head, .update-panel h3, .account-usage h3, .svc-soon-head) {
+body .workspace .set-page .set-sec :is(.settings-foot h3, .alert-feed h3, .group-head, .update-panel h3, .account-usage h3, .svc-soon-head) {
   display: flex; align-items: center; gap: 10px; margin: 0; padding: 0; border: 0;
   color: var(--ink-2); font-size: 13px; font-weight: 600; letter-spacing: 0;
 }
-body .workspace .set-page .set-sec :is(.dash-home > h2, .settings-foot, .alert-feed h3, .group-head, .update-panel > .update-row:has(> h3), .release-section > h3, .update-box > h3, .account-usage > .relay-heading, .svc-soon-head) {
+body .workspace .set-page .set-sec :is(.settings-foot, .group-head, .update-panel > .update-row:has(> h3), .release-section > h3, .update-box > h3, .account-usage > .relay-heading, .svc-soon-head) {
   display: flex; align-items: center; min-height: 32px; margin: 26px 0 8px; padding: 0; border: 0;
 }
 .set-sec :is(.settings-foot, .update-row, .account-usage > .relay-heading) > .btn { margin-left: auto; }
 
 /* Every row: a line above it, its name and a line on it, its control at the end.
    A mark takes a column of its own, so text starts on one of two lines. */
-body .workspace .set-sec :is(.identity-card, .signin-row, .agent-row, .channel, .rule, .key-row, .svc-inc, .relay-box, .event-group, .setting-fact, .usage-choice, .dash-box, .an-tubs li, .an-local, .host-choices label, .update-row, .update-window, .release-choices, .address-row, .limits-comparison, .alert-feed > div, .alert-feed > details) {
-  margin: 0; padding: 12px 0; min-height: 56px; background: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; box-shadow: none; backdrop-filter: none;
+body .workspace .set-sec :is(.identity-card, .signin-row, .agent-row, .channel, .rule, .key-row, .svc-inc, .relay-box, .event-group, .usage-choice, .dash-box, .an-tubs li, .an-local, .host-choices label, .update-row, .update-window, .release-choices, .address-row, .limits-comparison, .alert-feed > div, .alert-feed > details) {
+  margin: 0; padding: 10px 0; min-height: 52px; background: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; box-shadow: none; backdrop-filter: none;
 }
-body .workspace .set-sec :is(.identity-card, .agent-row, .channel, .rule, .setting-fact, .dash-box, .an-tubs li, .host-choices label, .update-row) {
+body .workspace .set-sec :is(.identity-card, .agent-row, .channel, .rule, .dash-box, .an-tubs li, .host-choices label, .update-row) {
   display: flex; flex-flow: row; align-items: center; gap: 14px;
 }
 .set-sec :is(.settings-facts, .event-groups, .channels, .agent-list, .svc-incs, .relay-grid, .rules, .rules-own, .keys-list, .sharing-grid, .an-tubs, .host-choices, .update-panel, .update-box, .account-usage, .svc-footer, .signin-list, .address-list, .connect-rows, .old-images, .disks-body, .keys-card, .rules-card, .an-settings, .an-lists, .agent-host, .alert-feed, .signins, .addresses, .dash-home, .account-meters) {
   display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; margin: 0; padding: 0; background: none; border: 0; border-radius: 0; box-shadow: none; max-width: none; overflow: visible;
 }
-body .workspace .set-sec :is(.identity-copy strong, .signin-text strong, .agent-main > strong, .channel-main b, .svc-copy > strong, .relay-heading h3, .event-group strong, .usage-choice strong, .an-tubs strong, .an-local strong, .update-row strong, .address-name strong, .dash-host, .limits-disclosure strong, .alert-line strong, .setting-fact > span:first-child, .rule > span, .host-choices label, .mesh-identity strong) {
+body .workspace .set-sec :is(.identity-copy strong, .signin-text strong, .agent-main > strong, .channel-main b, .svc-copy > strong, .relay-heading h3, .event-group strong, .an-tubs strong, .an-local strong, .update-row strong, .address-name strong, .dash-host, .alert-line strong, .rule > span, .host-choices label, .mesh-identity strong) {
   color: var(--ink); font-size: 15px; font-weight: 600; letter-spacing: -.005em; line-height: 1.35;
 }
-body .workspace .set-sec :is(.rule > span, .setting-fact > span:first-child, .host-choices label, .alert-line strong) { font-weight: 450; }
+body .workspace .set-sec :is(.rule > span, .host-choices label, .alert-line strong) { font-weight: 450; }
 body .workspace .set-sec :is(.identity-copy small, .signin-line, .agent-main > span, .channel-main > span, .svc-copy > span, .relay-box > p, .usage-choice > .hint, .update-row small, .event-group small, .an-local small, .limits-disclosure span, .alert-line small, .mesh-identity .muted, .key-row > .small) {
   max-width: 68ch; margin: 0; color: var(--ink-2); font-size: 13px; font-weight: 400; line-height: 1.45;
 }
@@ -4684,7 +4691,9 @@ body .workspace .set-page .set-sec p:is(.set-none, .address-none) { max-width: n
 
 /* One kind of button in a row. White is for the thing that is waiting to be done. */
 body .workspace .set-sec .btn:not(.btn-icon, .btn-primary) { background: none; border: 1px solid var(--edge-hi, #ffffff30); box-shadow: none; color: var(--ink); }
-body .workspace .set-sec .btn-danger:not(.btn-icon, .btn-primary) { color: var(--bad); }
+/* Undoing a thing is there when it is looked for, and does not call. */
+body .workspace .set-sec .btn-danger:not(.btn-icon, .btn-primary) { border-color: transparent; color: var(--ink-2); padding-inline: 8px; }
+body .workspace .set-sec .btn-danger:not(.btn-icon, .btn-primary):is(:hover, :focus-visible) { color: var(--bad); background: var(--hover); }
 body .workspace .set-sec .btn:not(.btn-icon) > :is(.icon, img):first-child:not(:only-child) { display: none; }
 .set-sec .btn-icon:last-child { margin-right: -8px; }
 .set-sec .btn-icon { background: none; border-color: transparent; color: var(--ink-2); }
@@ -4694,17 +4703,31 @@ body .workspace .set-sec .btn:not(.btn-icon) > :is(.icon, img):first-child:not(:
   body .workspace .set-sec .btn-icon { width: 32px; min-width: 32px; padding: 0; }
 }
 
-/* A reading is a row too: its name, a picture of it, and its value at the end. */
-.set-sec .setting-fact { min-height: 48px; }
-.set-sec .setting-fact > span:first-child { flex: 1; }
-.set-sec .setting-fact > strong { order: 2; font-size: 14px; font-weight: 600; letter-spacing: 0; text-align: right; }
-.set-sec .setting-fact > :nth-child(3) { order: 1; margin: 0; color: var(--ink-2); }
-.set-sec .setting-fact > .btn:nth-child(3) { order: 3; margin-right: -8px; }
-.set-sec .pool-visual { display: grid; grid-template-columns: auto minmax(60px, 110px); align-items: center; gap: 12px; }
-.set-sec .pool-visual small { order: -1; }
-.set-sec .snapshot-stack i { width: 6px; flex: none; height: 12px; background: var(--ink-3); }
-.set-sec .snapshot-week i { width: 12px; height: 12px; border-radius: 3px; }
-.set-sec .snapshot-week i.scheduled { background: var(--ink-3); }
+/* Readings stand side by side: what it is, small, then the value, large enough to read at a glance. */
+body .workspace .set-page .set-sec .settings-facts { grid-template-columns: repeat(auto-fit, minmax(116px, 1fr)); gap: 16px 24px; padding: 14px 0; border-top: 1px solid var(--line); }
+body .workspace .set-page .set-sec .setting-fact { display: grid; grid-template-columns: auto auto; justify-content: start; align-content: start; align-items: center; gap: 2px 4px; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; backdrop-filter: none; }
+body .workspace .set-page .set-sec .setting-fact > span:first-child { grid-column: 1 / -1; color: var(--ink-2); font-size: 12.5px; font-weight: 400; }
+.set-sec .setting-fact > strong { font-size: 17px; font-weight: 650; letter-spacing: -.015em; line-height: 1.3; font-variant-numeric: tabular-nums; }
+.set-sec .setting-fact > .btn:nth-child(3) { grid-area: auto; margin: -6px 0; }
+
+/* Set once and rarely looked at again: smaller, and under what matters. */
+body .workspace .set-page .set-sec .minor { min-height: 44px; padding: 6px 0; }
+body .workspace .set-page .set-sec .minor .identity-copy strong { color: var(--ink-2); font-size: 13.5px; font-weight: 450; }
+.set-sec .minor .identity-copy small { font-size: 12.5px; }
+.set-sec .minor .identity-copy small:empty { display: none; }
+body .workspace .set-page .set-more { margin: 0; padding: 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; }
+body .workspace .set-page .keys-list { gap: 0; margin: 0; }
+.set-more > summary { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0; color: var(--ink-2); font-size: 13.5px; font-weight: 450; list-style: none; cursor: pointer; }
+.set-more > summary::-webkit-details-marker { display: none; }
+.set-more > summary:hover { color: var(--ink); }
+.set-more > summary:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; border-radius: 6px; }
+.set-more > summary > small { margin-left: auto; font-size: 12.5px; }
+.set-more > summary > .icon { flex: none; color: var(--ink-3); transition: rotate .16s; }
+.set-more > summary > small + .icon { margin-left: 0; }
+.set-more > summary > span + .icon { margin-left: auto; }
+.set-more[open] > summary > .icon { rotate: 90deg; transform: none; }
+.set-more-body { padding-bottom: 12px; }
+.set-more .agent-host > .group-head { display: none; }
 
 /* Rows that open. */
 body .workspace .set-sec :is(.event-group, .an-local, .alert-feed > details, .limits-comparison, .address-row, .signin-row, .alert-feed > div) { min-height: 0; padding: 0; }
@@ -4712,7 +4735,7 @@ body .workspace .set-sec :is(.event-group > summary, .an-local > summary, .alert
   display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 8px 0; border: 0; background: none; border-radius: 0; list-style: none; cursor: pointer;
 }
 .set-sec :is(.event-group > summary, .an-local > summary, .alert-line, .limits-disclosure) > strong { flex: 1; text-align: left; }
-.set-sec :is(.event-group, .an-local, .alert-feed details)[open] > summary > .icon { rotate: 90deg; }
+.set-sec :is(.event-group, .an-local, .alert-feed details)[open] > summary > .icon { rotate: 90deg; transform: none; }
 .set-sec .alert-feed > div { min-height: 0; }
 .set-sec .alert-line .state-dot { order: 1; }
 .set-sec .alert-line small { order: 2; }
@@ -4722,11 +4745,16 @@ body .workspace .set-sec :is(.event-group > summary, .an-local > summary, .alert
 body .workspace .set-sec .an-local .an-tubs li { min-height: 44px; padding-block: 8px; }
 
 /* Domains and sign-in options open too; their marks stand in the same column as every other. */
-body .workspace .set-sec :is(.address-row > summary, .signin-head) { gap: 14px; min-height: 56px; padding: 10px 0; border-radius: 0; }
+body .workspace .set-sec :is(.address-row > summary, .signin-head) { gap: 14px; min-height: 46px; padding: 6px 0; border-radius: 0; }
+/* A domain that works needs a dot; one that doesn't says why. */
+.set-sec .tunnel-state[data-tone=ok] .address-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.set-sec .dash-home > h2 { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+.set-sec .dash-at { flex-wrap: wrap; }
+.set-sec .dash-at > small { order: 1; flex-basis: 100%; color: var(--ink-2); font-size: 12.5px; }
 body .workspace .set-page .set-sec .signin-head { align-items: center; padding-right: 54px; }
 .set-sec .signin-head > :is(.icon, .signin-logo) { margin: 0; align-self: center; }
 .set-sec :is(.address-row > summary > img, .signin-logo, .dash-mark) { flex: none; width: 32px; height: 32px; padding: 3px; object-fit: contain; }
-body .workspace .set-sec .signin-row > .switch { top: 16px; right: 0; }
+body .workspace .set-sec .signin-row > .switch { top: 11px; right: 0; }
 body .workspace .set-sec :is(.address-more, .signin-note) { padding-inline: 46px 0; }
 body .workspace .set-sec .address-list > * { margin: 0; }
 body .workspace .set-sec .address-list { border-top: 1px solid var(--line); }
@@ -4763,10 +4791,23 @@ body .workspace .set-sec .usage-choice > .hint { margin: 0; padding: 0 60px 0 0;
 body .workspace .set-page .set-sec .account-usage > .relay-heading > h3 { color: var(--ink-2); font-size: 13px; }
 
 /* Updates. */
-.set-sec .release-options { margin: 0 0 16px; }
-body .workspace .set-sec .update-window { display: grid; gap: 10px; padding-bottom: 0; }
-body .workspace .set-sec .update-window > .update-row { min-height: 0; padding: 0; border: 0; }
-.set-sec .update-hours { margin-left: auto; }
+body .workspace .set-page .set-sec .update-box > .update-row { flex-wrap: wrap; gap: 8px 14px; }
+.set-sec .update-row > span:first-child { display: grid; flex: 1 1 200px; gap: 2px; min-width: 0; }
+.set-sec .update-hours { display: flex; align-items: center; gap: 8px; width: auto; margin: 0; color: var(--ink-2); font-size: 13px; }
+.set-sec .update-hours[hidden] { display: none; }
+.set-sec .update-hours label { display: flex; gap: 8px; }
+body .workspace .set-page .set-sec .update-hours select { width: auto; min-width: 82px; padding: 0 8px 0 10px; font-weight: 500; }
+.set-sec .set-more-body .update-row { padding-left: 0; }
+body .workspace .set-page .set-sec .set-more-body .update-row { min-height: 40px; padding: 6px 0; }
+body .workspace .set-page .set-sec .set-more-body .update-row :is(strong, span) { font-size: 13.5px; font-weight: 450; }
+/* One of a few choices, no wider than its words. */
+.set-sec .seg { display: inline-flex; flex-wrap: nowrap; gap: 2px; margin: 0; padding: 3px; border-radius: 11px; }
+.set-sec .seg .seg-opt { position: relative; flex: 1 0 auto; gap: 6px; min-height: 28px; padding: 0 12px; border: 0; border-radius: 8px; background: none; font-size: 13px; white-space: nowrap; }
+.set-sec .seg .seg-opt:has(input:checked) { background: #ffffff1f; box-shadow: none; }
+.set-sec .seg .seg-opt > .icon { display: none; }
+.set-sec .seg .seg-opt > input { inset: 0; width: 100%; height: 100%; margin: 0; pointer-events: auto; cursor: pointer; }
+.set-sec .seg .seg-opt > img { width: 18px; height: 18px; }
+.set-sec .an-modes { width: 100%; margin: 2px 0 12px; }
 
 /* Account-wide use is a reading: its name, then how much of it is gone. */
 .set-sec .account-meters .account-stat { display: flex; align-items: center; gap: 14px; min-height: 48px; padding: 0; background: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; }
@@ -4780,26 +4821,97 @@ body .workspace .set-sec .update-window > .update-row { min-height: 0; padding: 
 .set-sec .relay-box .relay-heading > h3 > img[src$='shebang.svg'] { order: 1; width: 20px; height: 20px; }
 
 /* Relays: the heading and its line on the left, the switch and buttons at the end of both. */
-body .workspace .set-sec .relay-box { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 14px; align-content: center; }
+body .workspace .set-page .set-sec .relay-box { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 14px; align-content: center; }
 .set-sec .relay-box > .relay-heading { display: contents; }
 .set-sec .relay-box > .relay-heading > h3 { grid-column: 1; margin: 0; }
 .set-sec .relay-box > .relay-heading > h3 > :is(img:not([src$='shebang.svg']), .icon) { display: none; }
 .set-sec .relay-box > .relay-heading > :not(h3) { grid-area: 1 / 2 / span 2; }
 .set-sec .relay-box > p { grid-column: 1; }
 .set-sec .mesh-current { gap: 14px; margin-top: 10px; }
-body .workspace .set-sec .relay-box p:only-child { margin: 0; font-size: 13px; }
-body .workspace .set-sec .relay-box > :has(> p:only-child) { grid-column: 1; min-height: 0; margin: 0; padding: 0; }
+body .workspace .set-page .set-sec .relay-box p:only-child { margin: 0; font-size: 13px; }
+body .workspace .set-page .set-sec .relay-box > :has(> p:only-child) { grid-column: 1; min-height: 0; margin: 0; padding: 0; }
 .set-sec .mesh-identity { gap: 14px; }
 .set-sec .mesh-identity > :is(.icon, img, svg) { width: 32px; height: 32px; padding: 4px; }
 .set-sec .mesh-current .row { margin-left: auto; }
 .set-sec .relay-box > :not(.relay-heading, p, .btn) { grid-column: 1 / -1; }
 .set-sec .relay-box > .btn { grid-area: 1 / 2 / span 2; justify-self: end; }
 
+/* Short things of one kind stand two to a line. */
+@media (min-width: 1180px) {
+  body .workspace .set-page .set-sec :is(.event-groups, .rules, .svc-incs, .set-cols) { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 40px; }
+  body .workspace .set-page .set-sec .relay-grid:not(.sharing-grid) { grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 32px; }
+  body .workspace .set-page .set-sec .relay-box { grid-column: auto; }
+  body .workspace .set-page .set-sec .relay-box:has(.service-actions > :nth-child(2)) { grid-column: span 2; }
+  body .workspace .set-page .set-sec .relay-grid > :is(.relay-mesh, :has(.broker-part)), .set-sec .sharing-grid > .relay-box { grid-column: 1 / -1; }
+  .set-sec :is(.event-group[open], .svc-incs > h3, .relay-grid > :not(.relay-box)) { grid-column: 1 / -1; }
+}
+.set-cols { display: grid; align-items: start; }
+.set-sec :is(.connect-rows, .update-panel) > p { margin: 0; padding: 0 0 12px; font-size: 12.5px; }
+.set-sec .connect-body { gap: 0; }
+.set-sec .set-cols .settings-foot { margin-top: 18px; }
+.set-sec .settings-foot > .tag, .set-sec .settings-foot > #unseen { order: 1; }
+body .workspace .set-page .set-sec :is(.event-group > summary, .alert-line) { min-height: 42px; padding: 6px 0; }
+body .workspace .set-page .set-sec .rule { min-height: 44px; padding: 6px 0; }
+.set-sec .rules-full { display: grid; gap: 8px; margin: 0; padding: 0 0 0 18px; color: var(--ink-2); font-size: 13px; line-height: 1.5; }
+.set-sec .agent-used { flex: none; font-size: 13px; }
+
+/* A service: its mark, its name, what it is for, how much of it is used, on or off. */
+body .workspace .set-page .svc-inc { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto auto auto; align-items: center; gap: 0 12px; }
+.set-sec .svc-inc > img { width: 32px; height: 32px; }
+body .workspace .set-page .svc-inc > .svc-copy { display: grid; grid-area: auto; gap: 1px; }
+.set-sec .svc-inc > .svc-copy > :empty { display: none; }
+body .workspace .set-page .svc-inc > :is(.service-usage, .service-users, .switch) { grid-row: 1; justify-self: end; margin: 0; }
+.set-sec .svc-inc > .switch { grid-column: 5; }
+.set-sec .svc-inc > .service-users { grid-column: 4; }
+.set-sec .svc-inc > .service-usage { grid-column: 3; display: grid; justify-items: end; min-width: 0; }
+.set-sec .svc-inc .service-usage:empty { display: none; }
+.set-sec .svc-inc .account-stat { display: grid; grid-template-columns: auto; justify-items: end; gap: 0; }
+.set-sec .svc-inc .account-stat .account-number { order: -1; }
+.set-sec .svc-inc .account-stat .usage-num { font-size: 14px; }
+.set-sec .svc-inc .account-stat .usage-label { font-size: 11.5px; font-weight: 400; }
+.set-sec .svc-inc .account-stat:not([data-tone=warn]) .stat-track, .set-sec .svc-inc .account-stat:has(~ .account-stat) { display: none; }
+.set-sec .svc-inc .account-stat[data-tone=warn] .usage-num { color: var(--warn); }
+.set-sec .svc-inc .stat-track { width: 100%; }
+body .workspace .set-page .set-sec .svc-inc .service-users { min-height: 32px; padding: 0 8px; border-color: transparent; color: var(--ink-2); font-size: 12.5px; }
+body .workspace .set-page .set-sec .svc-inc .service-users:hover { color: var(--ink); background: var(--hover); }
+.set-sec .tag-limits { padding: 0 6px; border-color: transparent; background: #ffffff12; color: var(--ink-2); font-size: 11px; font-weight: 500; }
+.set-sec .limits-tools { display: flex; align-items: center; justify-content: space-between; min-height: 40px; }
+body .workspace .set-page .set-sec :is(.usage-choice strong, .limits-disclosure strong) { color: var(--ink-2); font-size: 13.5px; font-weight: 450; }
+body .workspace .set-page .set-sec :is(.usage-choice > .hint, .limits-disclosure > span) { font-size: 12.5px; }
+body .workspace .set-page .set-sec .limits-disclosure { min-height: 44px; }
+
+body .workspace .set-page .set-sec .svc-incs > .svc-beta-head { min-height: 0; margin: 14px 0 10px; }
+.set-sec .rule-add:has(+ .set-more) { padding-bottom: 14px; }
+.set-sec .dash-at { row-gap: 0; }
+.set-sec .dash-at > .btn-icon { height: 28px; min-height: 28px; }
+
+/* A key: its name, what it is, who uses it, all on one line where there is room. */
+@media (min-width: 1000px) {
+  body .workspace .set-page .set-sec .key-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 14px; min-height: 46px; padding: 6px 0; }
+  .set-sec .key-row > :is(.key-main, .small, .env-actions) { grid-area: auto; }
+}
+body .workspace .set-page .set-sec .key-main > .mono { font-size: 13.5px; font-weight: 600; }
+body .workspace .set-page .set-sec .key-main > .muted { font-size: 13px; }
+.set-sec .key-row.wanted > .small { color: var(--warn); }
+
+@media (max-width: 480px) {
+  /* A phone keeps a service on one line: the count without its words, and a small mark for its apps. */
+  body .workspace .set-page .svc-inc { column-gap: 8px; }
+  .set-sec .svc-inc .account-stat > :is(.usage-label, .stat-track) { display: none; }
+  body .workspace .set-page .set-sec .svc-inc .service-users { width: 32px; padding: 0; }
+  body .workspace .set-page .set-sec .svc-inc .service-users > .icon:first-child:not(:only-child) { display: block; }
+  .set-sec .svc-inc .service-users > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .set-sec .an-modes { flex-direction: row; }
+  .set-sec .an-modes .seg-opt { justify-content: center; min-height: 38px; padding: 0 8px; }
+  body .workspace .set-page .set-sec .settings-facts:not(:has(.btn)) { grid-template-columns: repeat(3, auto); gap: 12px; }
+  .set-sec .settings-facts:not(:has(.btn)) strong { font-size: 15px; }
+}
+
 @media (max-width: 860px) {
-  .set-sec .pool-visual { grid-template-columns: auto; }
   /* The heading's action is a full touch target here: what needs a look, and what the section is for, stay clear of it. */
   body .workspace .set-page > details.set-sec { --pad: 16px; padding-top: 16px; }
-  body .workspace .set-page > .set-sec ~ .set-sec { margin-top: 12px; }
+  .set-page { gap: 12px; }
+  .set-page > .set-head { position: static; }
   .set-act, body .workspace .set-page .set-sec .addresses > .addresses-head { top: 10px; }
   body .workspace .set-page > .set-sec:has(.set-act, .add-domain) > summary { flex-wrap: wrap; gap: 0 12px; padding-right: 132px; }
   body .workspace .set-page > .set-sec:has(.agent-setup) > summary { padding-right: 168px; }
@@ -4813,7 +4925,6 @@ body .workspace .set-sec .relay-box > :has(> p:only-child) { grid-column: 1; min
   .set-sec .an-tubs li:has(.an-tub-figs > *) > .an-tub { flex-basis: calc(100% - 60px); }
   .set-sec .an-tubs li:has(.an-tub-figs > *) > .switch { order: 1; }
   .set-sec .an-tubs li > .an-tub-figs { order: 2; flex-basis: 100%; }
-  .set-sec .pool-visual meter { display: none; }
   .settings-page { display: block; }
   .set-nav { position: static; padding: 6px 12px; }
   .set-link, .set-link[aria-current] {

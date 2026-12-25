@@ -50,6 +50,7 @@ test('offline defaults, explicit sync, revision checks and verified subject', as
       await preferencesRoute(
         services,
         sherlock,
+        async () => 'desktop',
         req,
         res,
         new URL(req.url, service.origin),
@@ -240,7 +241,7 @@ test('opted-in computers use the last common defaults and never silently replace
     if (offline) return res.writeHead(503).end();
     if (req.method !== 'GET') writes++;
     try {
-      await preferencesRoute(services, sherlock, req, res, new URL(req.url, service.origin), req.headers.authorization.slice(7));
+      await preferencesRoute(services, sherlock, async () => 'desktop', req, res, new URL(req.url, service.origin), req.headers.authorization.slice(7));
     } catch (err) { res.writeHead(err.status || 500).end(); }
   });
   const machine = (initial, saved) => {

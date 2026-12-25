@@ -87,16 +87,16 @@ export class WebAssets {
     return web;
   }
 
-  /** Serves the file for a GET path, or returns false. `/` is index.html. */
-  serve(pathname: string, res: ServerResponse): boolean {
+  /** Shared by the HTTP server and Desktop's local renderer. */
+  response(pathname: string) {
     const asset = this.files.get(pathname === '/' ? '/index.html' : pathname);
-    if (!asset) return false;
+    if (!asset) return;
     // Only the local editor can be embedded by the dashboard on this origin.
     const editor = pathname === '/mesh/index.html';
     let policy = SECURITY_HEADERS['content-security-policy'];
     if (editor) policy = policy.replace("frame-ancestors 'none'", "frame-ancestors 'self'");
     if (this.frameSrc.length) policy += `; frame-src 'self' ${this.frameSrc.join(' ')}`;
-    res.writeHead(200, {
+    const headers = {
       ...SECURITY_HEADERS,
       'content-security-policy': policy,
       'x-frame-options': editor ? 'SAMEORIGIN' : 'DENY',
@@ -104,7 +104,14 @@ export class WebAssets {
       'content-length': asset.body.length,
       // Fonts never change; everything else revalidates so updates show at once.
       'cache-control': asset.type === 'font/woff2' ? 'public, max-age=31536000, immutable' : 'no-cache',
-    });
+    };
+    return { headers, body: asset.body };
+  }
+
+  serve(pathname: string, res: ServerResponse): boolean {
+    const asset = this.response(pathname);
+    if (!asset) return false;
+    res.writeHead(200, asset.headers);
     res.end(asset.body);
     return true;
   }

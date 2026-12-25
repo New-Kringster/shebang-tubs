@@ -1335,7 +1335,10 @@ under More and nine more sections folded inside others, one showing at a
 time; Braven found it fragmented. A page is one scroll with a card
 for each section, its rows split by thin lines, and what is used least sits
 last. (Plain headings split only by space came first; Braven wanted each part
-more separate.) The
+more separate. The cards alone still read as messy, because every row had the
+same weight. So each card now leads with what people come for, `minorRow` makes
+the rest smaller, and `moreRows` folds away history, prompts and setup used
+once.) The
 Advanced switch does not change it. On a phone `#/settings` is the menu alone
 and each page has a way back. A section keeps its own address
 (`#/settings/github`), which opens its page there, and the address follows the
@@ -1343,6 +1346,11 @@ section being used: Desktop answers Connect's buttons only at
 `#/settings/connect`. Only the page showing keeps its sections open, so
 nothing else polls. `settingsPages` in `web/app.js` holds this.
 Show the current connection, capacity or schedule first.
+Connect has one switch, "Control this machine remotely". It was
+two, visible in Fleet and remote control, which Braven saw as the same thing.
+On asks for the `manage` scope and off sends `hide`. The server and Tubs
+Desktop still know `show` and `revoke`, so a machine linked with visibility
+only stays that way, shown as off, until someone turns the switch on.
 Open setup forms in dialogs and fetch the agent code only when setup opens.
 Keep the dashboard login and the services connection separate. Group alert
 switches by topic and expand individual alerts to read the details.
