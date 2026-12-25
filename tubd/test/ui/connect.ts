@@ -16,7 +16,7 @@ try {
     const open=async(mode:string,section='sharing')=>{
       await page.context().addCookies([{name:'mock',value:mode,url:mock.url}]);
       await page.goto(mock.url+'/?mode='+mode+'#/settings/'+section);
-      await page.waitForSelector(section==='public'?'.prov-proxies':section==='sharing'?'.share-panel':section==='services'?'[data-section=services] .svc-inc':'.relay-service');
+      await page.waitForSelector(section==='public'?'.address-list':section==='sharing'?'.share-panel':section==='services'?'[data-section=services] .svc-inc':'.relay-service');
     };
     await open('services-unlinked','services');
     const unlinked=page.locator('[data-section=services].needs-account');
@@ -169,7 +169,7 @@ try {
     await page.click('.confirm-dialog .btn-primary');
     assert.deepEqual((await forward).postDataJSON(),{kind:'forward',peer:'guest-abcdefghijklmnopqrst',channel:'web',hostname:'notes.example.com',tub:'notes'});
     await open('sharing-guest','public');
-    const proxies=page.locator('.prov-proxies');
+    const proxies=page.locator('.address-list');
     await proxies.locator('.account-photo').evaluate((img:HTMLImageElement)=>img.decode());
     await proxies.locator('.account-photo').evaluate(img => img.dispatchEvent(new Event('error')));
     await proxies.locator('.account-default').waitFor({state:'visible'});

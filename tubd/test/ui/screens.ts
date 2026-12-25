@@ -346,7 +346,7 @@ export const SCREENS: Screen[] = [
     await p.click('.secnav .adv-toggle[aria-pressed=false]');
   } },
   { name:'settings-storage', hash:'#/settings/storage', ready:'[data-section=storage] .section-cards' },
-  { name:'settings-reserved', hash:'#/settings/public', ready:'.dash-label', then:async p => {
+  { name:'settings-reserved', hash:'#/settings/public', ready:'.dash-home .switch', then:async p => {
     if (await p.locator('.mobile-switch').count()) throw new Error('Mobile connect is still visible');
   } },
   { name:'tubs-lift', hash:'#/tubs', ready:'.fleet .tile[data-tub]', screenOnly:true, then:async p => {
@@ -613,7 +613,8 @@ export const SCREENS: Screen[] = [
   // No offer alongside an existing domain in Settings.
   { name: 'settings-web-public', mode: 'public', hash: '#/settings/public', ready: '.tunnel-row:not(.loading-row)', then: async (p) => {
     await p.waitForTimeout(300);
-    if (await p.locator('.prov.relay, .claim-address').count()) throw new Error('Free address offered outside the beta');
+    await p.getByRole('button', { name: 'Add domain' }).click();
+    if (await p.locator('.address-way', { hasText: 'tubs.dev' }).count()) throw new Error('Free address offered outside the beta');
     if (await p.locator('.mobile-switch').count()) throw new Error('Mobile connect shows outside the beta');
   } },
   // Analytics outside the beta: on this machine or off, no "By shebang".
@@ -1309,22 +1310,24 @@ export const SCREENS: Screen[] = [
   { name: 'settings', hash: '#/settings', ready: 'details.fold' },
   { name: 'settings-web', hash: '#/settings/public', ready: '.tunnel-row:not(.loading-row)' },
   { name: 'settings-web-connecting', mode: 'connecting', hash: '#/settings/public', ready: '.skeleton:not(.loading-row)' },
-  { name: 'settings-web-proxy-error', mode: 'proxy-error', hash: '#/settings/public', ready: '.proxy-logo' },
+  { name: 'settings-web-proxy-error', mode: 'proxy-error', hash: '#/settings/public', ready: '.address-problem' },
   {
     name: 'settings-web-proxy-add',
     hash: '#/settings/public',
-    ready: '.proxy-logo',
+    ready: '.address-row',
     then: async (p) => {
-      await p.locator('.prov', { hasText: 'Reverse proxies' }).getByRole('button', { name: 'Add domain' }).click();
+      await p.getByRole('button', { name: 'Add domain' }).click();
+      await p.locator('.address-way', { hasText: 'reverse proxy' }).click();
       await p.locator('.kind', { hasText: 'Caddy' }).first().click();
-      await p.locator('.prov', { hasText: 'Reverse proxies' }).locator('.tunnel-add form').scrollIntoViewIfNeeded();
+      await p.locator('.address-add form').scrollIntoViewIfNeeded();
     },
   },
   {
     name: 'settings-web-proxy-check',
     hash: '#/settings/public',
-    ready: '.proxy-logo',
+    ready: '.address-row',
     then: async (p) => {
+      await p.locator('.address-row', { hasText: 'home.lan.example' }).locator('summary').click();
       await p.getByRole('button', { name: 'Check its addresses' }).first().click();
       await p.waitForSelector('.proxy-checks');
       await p.locator('.proxy-checks').first().scrollIntoViewIfNeeded();
@@ -1333,7 +1336,7 @@ export const SCREENS: Screen[] = [
   {
     name: 'settings-web-proxy-config',
     hash: '#/settings/public',
-    ready: '.proxy-logo',
+    ready: '.address-row',
     then: async (p) => {
       const row = p.locator('.tunnel-row', { hasText: 'home.lan.example' });
       await row.locator('summary').click();
@@ -1341,7 +1344,7 @@ export const SCREENS: Screen[] = [
       await p.waitForSelector('dialog[open] .code-block');
     },
   },
-  { name: 'settings-web-private', mode: 'dash-private', hash: '#/settings/public', ready: '.dash-row' },
+  { name: 'settings-web-private', mode: 'dash-private', hash: '#/settings/public', ready: '.dash-home .switch:not(:checked)' },
   // Making the dashboard private from the address the page came through asks first, since it locks the owner out of that page.
   { name: 'settings-web-private-confirm', hash: '#/settings/public', ready: '.tunnel-row:not(.loading-row)', screenOnly: true, then: async (p) => {
     await p.route('**/v1/tunnel', async (route) => {
@@ -1351,8 +1354,8 @@ export const SCREENS: Screen[] = [
       await route.fulfill({ response: res, json: body });
     });
     await p.reload();
-    await p.waitForSelector('.dash-row .switch:checked');
-    await p.locator('.dash-row .switch').click();
+    await p.waitForSelector('.dash-home .switch:checked');
+    await p.locator('.dash-home .switch').click();
     await p.waitForSelector('dialog[open]:has-text("Close the address you are using?")');
   } },
   // Disconnecting the domain the page came through warns first, names where the dashboard goes, then says so with a button to go there.
@@ -1375,27 +1378,35 @@ export const SCREENS: Screen[] = [
   { name: 'settings-web-make-main', hash: '#/settings/public', ready: '.tunnel-row:not(.loading-row)', screenOnly: true, then: async (p) => {
     const row = p.locator('.tunnel-row', { hasText: 'shebang.pro' }).first();
     await row.locator('summary').click();
-    await row.getByRole('button', { name: 'Make main' }).click();
-    await p.waitForSelector('dialog[open]:has-text("Make shebang.pro the main domain?")');
+    await row.getByRole('button', { name: 'Make primary' }).click();
+    await p.waitForSelector('dialog[open]:has-text("Make shebang.pro the primary domain?")');
   } },
   { name: 'settings-web-taken', mode: 'dash-taken', hash: '#/settings/public', ready: '.dash-taken' },
-  {
-    name: 'settings-web-dash-note',
-    hash: '#/settings/public',
-    ready: '.dash-row',
-    screenOnly: true,
-    then: async (p) => {
-      const label = p.locator('.dash-label .has-note');
-      await label.scrollIntoViewIfNeeded();
-      if ((p.viewportSize()?.width ?? 1000) < 600) await label.tap();
-      else {
-        // From outside it, so the pointer enters it.
-        await p.mouse.move(1, 1);
-        await label.hover({ position: { x: 20, y: 10 } });
-      }
-      await p.waitForSelector('#pop:popover-open');
-    },
-  },
+  // Every way to add a domain, behind the one button; and nothing connected yet, when they show at once.
+  { name: 'settings-web-add', mode: 'public', hash: '#/settings/public', ready: '.address-row', then: async (p) => {
+    await p.getByRole('button', { name: 'Add domain' }).click();
+    await p.waitForSelector('.address-way');
+  } },
+  { name: 'settings-web-add-cloudflare', hash: '#/settings/public', ready: '.address-row', then: async (p) => {
+    await p.getByRole('button', { name: 'Add domain' }).click();
+    // tubs.dev is connected already, so it is not offered again.
+    if (await p.locator('.address-way').count() !== 2) throw new Error('tubs.dev is offered twice');
+    await p.locator('.address-way', { hasText: 'Cloudflare' }).click();
+    await p.waitForSelector('.address-add .btn-cloudflare');
+  } },
+  { name: 'settings-web-none', mode: 'no-domain', hash: '#/settings/public', ready: '.address-way' },
+  { name: 'settings-web-none-free', mode: 'no-domain', hash: '#/settings/public', ready: '.address-way', then: async (p) => {
+    await p.locator('.address-way', { hasText: 'tubs.dev' }).click();
+    await p.waitForSelector('.address-add .relay-slot', { state: 'attached' });
+  } },
+  { name: 'settings-web-zones', mode: 'no-domain-zones', hash: '#/settings/public', ready: '.zone-picker' },
+  { name: 'settings-web-details', hash: '#/settings/public', ready: '.address-row', then: async (p) => {
+    await p.locator('.address-row').first().locator('summary').click();
+    // Checking again draws the list anew; the open row stays open.
+    await p.getByRole('button', { name: 'Check again' }).click();
+    await p.waitForTimeout(400);
+    if (await p.locator('.address-row[open]').count() !== 1) throw new Error('Checking again closed the row');
+  } },
   {
     name: 'settings-rename',
     mode: 'dash-taken',

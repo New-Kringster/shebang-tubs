@@ -170,7 +170,7 @@ function describe(method, path) {
   const words = {
     'PUT /v1/tunnel': 'Turn public addresses on',
     'DELETE /v1/tunnel': 'Turn public addresses off',
-    'PUT /v1/tunnel/main': 'Change the main domain',
+    'PUT /v1/tunnel/main': 'Change the primary domain',
     'POST /v1/tunnel/login': 'Connect Cloudflare',
     'PUT /v1/auth-providers': 'Save sign-in providers',
     'POST /v1/services/connect': 'Connect shebang services',
@@ -12833,7 +12833,7 @@ function loginButton(redraw) {
         }
       },
     },
-    h('img', { src: '/brands/cloudflare-white.svg', alt: '', width: 20, height: 20 }),
+    h('img', { src: '/brands/cloudflare.svg', alt: '', width: 20, height: 20 }),
     h('span', {}, 'Connect Cloudflare'),
   );
   return btn;
@@ -12905,26 +12905,18 @@ function exampleAddress(domains) {
 }
 
 /**
- * Under the example: where the dashboard is, whether its address is reserved,
- * and whether the dashboard opens from the internet.
- * @param {DashAddr} d @param {string | undefined} domain the main domain @param {() => Promise<void>} redraw
- * @param {HTMLElement} [visibility] Summary shown when dashboard access is collapsed.
+ * Whether the dashboard opens from the internet. `changed` hears each new
+ * answer once tubd has it.
+ * @param {DashAddr} d @param {string} host @param {(on: boolean) => void} changed
  */
-function dashboardRow(d, domain, redraw, visibility) {
-  const host = d.host ?? `${d.name}.${domain ?? 'yourdomain.com'}`;
-  const tag =
-    d.state === 'reserved'
-      ? h('span', { class: 'tag tag-ok' }, icon('check', 12), 'Reserved')
-      : d.state === 'taken'
-        ? h('span', { class: 'tag tag-bad' }, icon('alert', 12), 'Taken')
-        : h('span', { class: 'tag' }, 'Reserved once a domain is connected');
+function dashboardSwitch(d, host, changed) {
   const sw = h('input', {
     type: 'checkbox',
     class: 'switch',
     role: 'switch',
     checked: d.public,
     disabled: d.state === 'taken',
-    'aria-label': 'Public access to the dashboard',
+    'aria-label': 'Publicly accessible dashboard',
     onchange: async () => {
       // Closing the address this page came through locks the owner out of it: say so first.
       if (!sw.checked && location.hostname === host) {
@@ -12943,10 +12935,7 @@ function dashboardRow(d, domain, redraw, visibility) {
       sw.disabled = true;
       try {
         await api('PUT', '/v1/instance', { dashboardPublic: sw.checked });
-        if (visibility) visibility.textContent = sw.checked ? 'Public' : 'Private';
-        const nextLabel = addressLabel();
-        label.replaceWith(nextLabel);
-        label = nextLabel;
+        changed(sw.checked);
         toast(sw.checked ? `The dashboard opens at ${host}` : `The dashboard is private; ${host} stays reserved`);
       } catch {
         sw.checked = !sw.checked;
@@ -12954,6 +12943,29 @@ function dashboardRow(d, domain, redraw, visibility) {
       sw.disabled = false;
     },
   });
+  return sw;
+}
+
+/**
+ * Under the example: where the dashboard is, whether its address is reserved,
+ * and whether the dashboard opens from the internet.
+ * @param {DashAddr} d @param {string | undefined} domain the main domain @param {() => Promise<void>} redraw
+ * @param {HTMLElement} [visibility] Summary shown when dashboard access is collapsed.
+ */
+function dashboardRow(d, domain, redraw, visibility) {
+  const host = d.host ?? `${d.name}.${domain ?? 'yourdomain.com'}`;
+  const sw = dashboardSwitch(d, host, (on) => {
+    if (visibility) visibility.textContent = on ? 'Public' : 'Private';
+    const nextLabel = addressLabel();
+    label.replaceWith(nextLabel);
+    label = nextLabel;
+  });
+  const tag =
+    d.state === 'reserved'
+      ? h('span', { class: 'tag tag-ok' }, icon('check', 12), 'Reserved')
+      : d.state === 'taken'
+        ? h('span', { class: 'tag tag-bad' }, icon('alert', 12), 'Taken')
+        : h('span', { class: 'tag' }, 'Reserved once a domain is connected');
   const addressLabel = () => {
     const addr = h('code', { class: 'eg-code' }, host);
     return h('span', { class: 'dash-label' }, icon('lock', 15), hint(h('span', {}, 'Access dashboard via'),
@@ -13155,11 +13167,157 @@ function reachedRows(t, redraw) {
 }
 
 /**
- * Settings and onboarding (with a domain): Cloudflare Tunnels (one row per
- * connected domain), tubs.dev and reverse proxies.
+ * Settings: where the dashboard is, then every domain in one list however it
+ * comes in, with one button to add another.
+ * @param {Tunnel} t @param {() => Promise<void>} redraw
+ */
+function settingsAddresses(t, redraw) {
+  const tunnels = t.tunnels ?? [];
+  const proxies = t.proxies ?? [];
+  const several = tunnels.length + proxies.length > 1;
+  // As tubd picks it: the first tunnel's domain, or the first proxy's when there is no tunnel.
+  const primary = tunnels[0]?.domain ?? proxies[0]?.domain;
+  const add = domainAdder(t, redraw);
+  const d = t.dashboardAddress;
+  return [
+    d && d.state !== 'unavailable' ? dashboardHome(d, tunnels[0]?.domain, redraw) : null,
+    h('section', { class: 'addresses' },
+      h('div', { class: 'addresses-head' }, h('h2', {}, 'Domains for your apps'), add.toggle),
+      add.panel,
+      h('div', { class: 'address-list' },
+        ...tunnels.map((x) => tunnelRow(x, several && x.domain === primary, redraw, t, true)),
+        ...proxies.map((p) => proxyRow(p, redraw, { primary: several && p.domain === primary })),
+        t.login?.state === 'setting-up' ? tunnelSkeleton() : null,
+        t.sharedProxy ? sharedProxyRow(t.sharedProxy.domain, t.sharedProxy.name, t.sharedProxy.avatar, t.sharedProxy.labels.length, t.sharedProxy.max) : null,
+        incomingProxyRows())),
+  ];
+}
+
+/**
+ * Settings: the dashboard's address, and whether it opens from the internet.
+ * @param {DashAddr} d @param {string | undefined} domain the primary domain @param {() => Promise<void>} redraw
+ */
+function dashboardHome(d, domain, redraw) {
+  const host = d.host;
+  const rename = () => renameDialog(d, domain, redraw);
+  const at = h('div', { class: 'dash-host' });
+  const note = h('p', { class: 'muted small' }, 'It opens only on your network. GitHub and agents with a key can still use this address.');
+  const show = (/** @type {boolean} */ on) => {
+    at.replaceChildren(host && d.state === 'reserved' && on ? out(`https://${host}`, {}, host) : host ?? d.name);
+    note.hidden = on || !host;
+  };
+  const sw = dashboardSwitch(d, host ?? d.name, show);
+  show(d.public);
+  return h('section', { class: 'dash-home' },
+    h('h2', {}, 'Your dashboard'),
+    h('div', { class: 'dash-home-row' }, at,
+      host && d.state === 'reserved'
+        ? btn('copy', 'Copy', { class: 'btn btn-small', onclick: () => navigator.clipboard.writeText(`https://${host}`).then(() => toast('Address copied'), () => toast('Copy is blocked here', 'bad')) })
+        : null,
+      btn('pencil', 'Rename', { class: 'btn btn-small btn-quiet', onclick: rename })),
+    d.state === 'taken'
+      ? h('p', { class: 'dash-taken' }, `${host} already belongs to something else on ${domain ?? 'your domain'}. `, h('button', { class: 'linkish', type: 'button', onclick: rename }, 'Choose another name'), '.')
+      : h('label', { class: 'dash-public' }, sw, h('span', {}, host ? 'Publicly accessible' : 'Publicly accessible once it has an address')),
+    d.state === 'taken' ? null : note);
+}
+
+/**
+ * Settings: the one way to add a domain. The button opens the choices, and a
+ * choice opens its form in the same place. Open already when there is nothing
+ * to show yet, or when Cloudflare is waiting on the owner.
+ * @param {Tunnel} t @param {() => Promise<void>} redraw
+ * @returns {{ toggle: HTMLButtonElement, panel: HTMLElement }}
+ */
+function domainAdder(t, redraw) {
+  const tunnels = t.tunnels ?? [];
+  const none = !tunnels.length && !t.proxies?.length && !t.sharedProxy;
+  const relay = t.relay;
+  const panel = h('div', { class: 'tunnel-add address-add' });
+  const toggle = /** @type {HTMLButtonElement} */ (h('button', { type: 'button', onclick: () => (panel.hidden ? choose(true) : close()) }));
+  /** @param {string} label @param {boolean} shown */
+  const face = (label, shown) => {
+    toggle.textContent = label;
+    toggle.className = label === 'Cancel' ? 'btn btn-small' : 'btn btn-small btn-primary';
+    toggle.setAttribute('aria-expanded', String(!panel.hidden));
+    toggle.hidden = !shown;
+  };
+  const close = () => {
+    if (none) return choose(true);
+    panel.hidden = true;
+    panel.replaceChildren();
+    face('Add domain', true);
+    toggle.focus();
+  };
+  /** @param {string} logo @param {string} title @param {(Node | null)[]} body @param {boolean} [ownCancel] the form has a Cancel of its own */
+  const open = (logo, title, body, ownCancel = false) => {
+    panel.hidden = false;
+    const head = h('h3', { class: 'address-add-head', tabIndex: -1 }, h('img', { src: `/brands/${logo}.svg`, alt: '', width: 22, height: 22 }), title);
+    panel.replaceChildren(head, ...body.filter((x) => x !== null));
+    face('Cancel', !ownCancel);
+    return head;
+  };
+  const cloudflare = () => open('cloudflare', 'A domain on Cloudflare', t.zones ? pickZone(t.zones, redraw) : connectActions(t, redraw));
+  /** @type {[string, string, string, () => HTMLElement][]} */
+  const ways = [['cloudflare', 'A domain on Cloudflare', 'Sign in to Cloudflare and choose it.', cloudflare]];
+  // tubs.dev can be connected once: as the free address, or as a domain of the owner's own.
+  if (relay && relayBeta(relay) && !tunnels.some((x) => x.domain === relay.domain)) {
+    ways.push(['tubsdev', 'A free tubs.dev address', 'No domain needed.', () => {
+      const claim = relayClaim(t, redraw, `Use ${relay.name}.${relay.domain}`, true);
+      return open('tubsdev', 'A free tubs.dev address', [
+        h('p', { class: 'muted small' }, 'Visitors reach this machine through Cloudflare and Shebang\'s relay, which passes the traffic on without keeping it. Free accounts get up to 10 Mbit/s per address.'),
+        h('div', { class: 'row' }, claim.go), claim.slot, claim.error]);
+    }]);
+  }
+  ways.push(['custom', 'Your own reverse proxy', 'For Nginx Proxy Manager, Caddy or Traefik.', () =>
+    open('custom', 'Your own reverse proxy', [proxyForm(undefined, async () => redraw(), close)], true)]);
+  /** @param {boolean} [focus] */
+  const choose = (focus) => {
+    panel.hidden = false;
+    const list = ways.map(([logo, title, words, start]) =>
+      h('button', { type: 'button', class: 'address-way', onclick: () => start().focus() },
+        h('img', { src: `/brands/${logo}.svg`, alt: '', width: 24, height: 24 }),
+        h('span', {}, h('strong', {}, title), h('span', { class: 'muted small' }, words))));
+    panel.replaceChildren(...list);
+    face('Cancel', !none);
+    if (focus) list[0].focus();
+  };
+  panel.hidden = true;
+  face('Add domain', t.login?.state !== 'setting-up');
+  if (t.login?.state === 'setting-up') return { toggle, panel };
+  if (t.zones || t.login) cloudflare();
+  else if (none) choose();
+  return { toggle, panel };
+}
+
+/** Names of what a tunnel's domain comes in through, for its icon. */
+const TUNNEL_VIA = { cloudflare: 'Cloudflare', tubsdev: 'Free tubs.dev address' };
+
+/**
+ * Settings: one domain. Its name, what it comes in through and how it is
+ * doing; the rest opens under it. A row that was open stays open when the
+ * list is drawn again.
+ * @param {{ domain: string, name?: string, logo: string, via: string, primary: boolean, tone: string, word: string, problem?: string }} a
+ * @param {(Node | null)[]} more
+ */
+function addressRow(a, more) {
+  const open = [...document.querySelectorAll('.address-row[open]')].some((x) => x instanceof HTMLElement && x.dataset.domain === a.domain);
+  return h('details', { class: 'tunnel-row address-row', open, dataset: { domain: a.domain } },
+    h('summary', {},
+      h('img', { class: 'address-logo', src: `/brands/${a.logo}.svg`, alt: a.via, title: a.via, width: 26, height: 26 }),
+      h('span', { class: 'address-name' }, h('strong', {}, a.name ?? a.domain), a.primary ? h('span', { class: 'tag tag-primary' }, 'Primary') : null),
+      h('span', { class: 'tunnel-state', dataset: { tone: a.tone } }, h('span', { class: 'dot' }), h('span', { class: 'address-word' }, a.word)),
+      icon('chevron', 17),
+      a.problem ? h('span', { class: 'address-problem' }, a.problem) : null),
+    h('div', { class: 'address-more' }, ...more));
+}
+
+/**
+ * Onboarding (with a domain): Cloudflare Tunnels (one row per connected
+ * domain), tubs.dev and reverse proxies. Settings has its own page.
  * @param {Tunnel} t @param {() => Promise<void>} redraw @param {boolean} [welcome]
  */
 function webAddresses(t, redraw, welcome) {
+  if (!welcome) return settingsAddresses(t, redraw);
   const all = t.tunnels ?? [];
   const tunnels = all.filter((x) => x.via !== 'relay');
   const isMain = (/** @type {TunnelOne} */ x) => x === all[0] && all.length > 1;
@@ -13185,8 +13343,7 @@ function webAddresses(t, redraw, welcome) {
     adding,
   );
   const proxy = proxySection(t, redraw);
-  const relay = welcome && !t.relay?.connected ? null : relaySection(t, redraw, isMain);
-  if (!welcome) return [reachedRows(t, redraw), cloudflare, relay, proxy];
+  const relay = t.relay?.connected ? relaySection(t, redraw, isMain) : null;
 
   // Keep the same disclosure through sign-in, domain selection and connection.
   const cfHint = t.zones ? 'Choose a domain from your Cloudflare account.' :
@@ -13230,7 +13387,7 @@ const PROXY_WORDS = {
 
 /**
  * Domains that come in through a reverse proxy instead of a tunnel: tubd's
- * own Caddy, or one the owner already runs. Settings > Web addresses.
+ * own Caddy, or one the owner already runs. Onboarding.
  * @param {Tunnel} t @param {() => Promise<void>} redraw
  */
 function proxySection(t, redraw) {
@@ -13260,8 +13417,11 @@ function proxySection(t, redraw) {
   );
 }
 
-/** One proxy domain: how it is doing, and what can be done with it. @param {Proxy} p @param {() => Promise<void>} redraw */
-function proxyRow(p, redraw) {
+/**
+ * One proxy domain: how it is doing, and what can be done with it.
+ * @param {Proxy} p @param {() => Promise<void>} redraw @param {{ primary: boolean }} [listed] drawn as a row of Settings' list
+ */
+function proxyRow(p, redraw, listed) {
   const tone = p.error ? 'bad' : p.kind === 'direct' && p.connector !== 'running' ? 'warn' : 'ok';
   const word = p.error ? 'Not applied' : p.manual ? 'You set it up' : p.kind === 'direct' ? (p.connector === 'running' ? 'Online' : `Caddy ${p.connector ?? 'missing'}`) : p.appliedAt ? `Updated ${ago(p.appliedAt)}` : 'Ready';
   const results = h('div');
@@ -13312,6 +13472,27 @@ function proxyRow(p, redraw) {
         await redraw();
       }, close),
     ]);
+  const facts = h(
+    'dl',
+    { class: 'kv' },
+    h('dt', {}, 'Reaches tubs'),
+    h('dd', {}, p.reach === 'network' ? (p.kind === 'direct' ? 'On this machine' : `Over Docker, as container ${p.container}`) : `Through ports on ${p.host ?? 'this machine\'s address'}`),
+    ...(p.url ? [h('dt', {}, p.kind === 'npm' ? 'Address' : 'Admin API'), h('dd', { class: 'mono' }, p.url)] : []),
+    ...(p.user ? [h('dt', {}, 'Signs in as'), h('dd', {}, p.user)] : []),
+    ...(p.kind === 'traefik' ? [h('dt', {}, 'Entry point'), h('dd', { class: 'mono' }, `${p.entryPoint ?? 'websecure'}${p.certResolver ? ` · ${p.certResolver}` : ''}`)] : []),
+  );
+  if (listed) {
+    return addressRow({ domain: p.domain, logo: PROXY_LOGOS[p.kind], via: PROXY_NAMES[p.kind], primary: listed.primary, tone, word, problem: p.error }, [
+      listed.primary ? h('p', { class: 'muted small' }, 'New apps get their address here.') : null,
+      facts,
+      results,
+      h('div', { class: 'row' },
+        btn('refresh', 'Check its addresses', { class: 'btn btn-small', onclick: () => void check() }),
+        btn('file', p.manual ? 'What to paste' : 'See the configuration', { class: 'btn btn-small', onclick: () => proxyConfigDialog(p) }),
+        btn('pencil', 'Change', { class: 'btn btn-small', onclick: change }),
+        btn('x', 'Disconnect', { class: 'btn btn-small btn-danger', 'aria-label': `Disconnect ${p.domain}`, onclick: off })),
+    ]);
+  }
   return h(
     'div',
     { class: 'tunnel-row domain-row' },
@@ -13333,15 +13514,7 @@ function proxyRow(p, redraw) {
       'details',
       { class: 'alt' },
       h('summary', { 'aria-label': 'Details for ' + p.domain }, 'Details'),
-      h(
-        'dl',
-        { class: 'kv' },
-        h('dt', {}, 'Reaches tubs'),
-        h('dd', {}, p.reach === 'network' ? (p.kind === 'direct' ? 'On this machine' : `Over Docker, as container ${p.container}`) : `Through ports on ${p.host ?? 'this machine\'s address'}`),
-        ...(p.url ? [h('dt', {}, p.kind === 'npm' ? 'Address' : 'Admin API'), h('dd', { class: 'mono' }, p.url)] : []),
-        ...(p.user ? [h('dt', {}, 'Signs in as'), h('dd', {}, p.user)] : []),
-        ...(p.kind === 'traefik' ? [h('dt', {}, 'Entry point'), h('dd', { class: 'mono' }, `${p.entryPoint ?? 'websecure'}${p.certResolver ? ` · ${p.certResolver}` : ''}`)] : []),
-      ),
+      facts,
       h(
         'div',
         { class: 'row section' },
@@ -13543,8 +13716,8 @@ function backToName(message) {
 }
 
 /**
- * Settings can manage existing relays. Only the no-domain branch of setup
- * offers a new shared address, and claiming it takes a separate click.
+ * Setup's tubs.dev part: the connected address, or, in the no-domain branch,
+ * the offer of one, which takes a separate click to claim.
  * @param {Tunnel} t @param {() => Promise<void>} redraw @param {(x: TunnelOne) => boolean} isMain
  * @param {boolean} [offer]
  */
@@ -13553,53 +13726,57 @@ function relaySection(t, redraw, isMain, offer = false) {
   if (!r) return null;
   const one = (t.tunnels ?? []).find((x) => x.via === 'relay');
   if (!one && (!relayBeta(r) || (offer && hasOwnDomain(t)))) return null;
-  const error = h('div');
-  const welcome = location.hash.startsWith('#/welcome');
+  if (offer) {
+    const { go, slot, error } = relayClaim(t, redraw, `Use ${r.name}.${r.domain}`);
+    go.classList.add('claim-address');
+    return h('section', { class: 'free-address' },
+      h('div', { class: 'row' }, h('img', { src: '/brands/tubsdev.svg', width: 24, height: 24, alt: '' }),
+        h('strong', {}, 'Use tubs.dev')),
+      h('p', {}, `Give apps addresses like notes-${r.name}.tubs.dev. Your dashboard will use ${r.name}.tubs.dev.`),
+      go, slot, error);
+  }
+  if (!one) return null;
   const what = noteBody(
     'tubs.dev by Shebang',
     `Free addresses on tubs.dev: each tub at <tub>-${r.name}.tubs.dev. Without a domain of your own, the dashboard is at ${r.name}.tubs.dev; beside one, it can be there too if you turn that on. Visitors reach this machine through Cloudflare and Shebang\'s relay server, which passes the traffic on without keeping it; free accounts get up to 10 Mbit/s per address.`,
   );
-  const head = providerHead('tubsdev', 'tubs.dev', hint(h('span', { class: 'tag' }, 'Shebang service'), what));
-  /** @type {(Node | null)[]} */
-  let body;
-  if (one) {
-    body = [tunnelRow(one, isMain(one), redraw, t)];
-  } else {
-    const label = offer ? `Use ${r.name}.${r.domain}` : `Use ${r.name}.tubs.dev too`;
-    const go = btn('plus', label, {
-      class: 'btn btn-small',
-      onclick: async () => {
-        error.replaceChildren();
-        go.disabled = true;
-        go.replaceChildren(icon('loader', 15), 'Setting up');
-        slot.replaceChildren(tunnelSkeleton('tubs.dev', 'Connecting tubs.dev'));
-        try {
-          const ok = await connectRelay((m) => error.replaceChildren(h('div', { class: 'form-error', role: 'alert' }, m, ' ', h('button', { class: 'linkish', type: 'button', onclick: () => (welcome ? backToName(m) : t.dashboardAddress && renameDialog(t.dashboardAddress, 'tubs.dev', redraw)) }, 'Change the name'))));
-          if (ok) {
-            if (!offer) toast(`Connected ${r.name}.${r.domain}`);
-            await redraw();
-            return;
-          }
-        } catch (err) {
-          error.replaceChildren(errorBox(err));
+  return h('section', { class: 'prov relay' },
+    providerHead('tubsdev', 'tubs.dev', hint(h('span', { class: 'tag' }, 'Shebang service'), what)),
+    tunnelRow(one, isMain(one), redraw, t));
+}
+
+/**
+ * The button that claims the instance's free tubs.dev address, where its row
+ * shows while it connects, and where a refusal is said.
+ * @param {Tunnel} t @param {() => Promise<void>} redraw @param {string} label @param {boolean} [say] a toast when it is connected
+ */
+function relayClaim(t, redraw, label, say) {
+  const welcome = location.hash.startsWith('#/welcome');
+  const error = h('div');
+  const slot = h('div', { class: 'relay-slot' });
+  const go = btn('plus', label, {
+    class: 'btn btn-small',
+    onclick: async () => {
+      error.replaceChildren();
+      go.disabled = true;
+      go.replaceChildren(icon('loader', 15), 'Setting up');
+      slot.replaceChildren(tunnelSkeleton('tubs.dev', 'Connecting tubs.dev'));
+      try {
+        const ok = await connectRelay((m) => error.replaceChildren(h('div', { class: 'form-error', role: 'alert' }, m, ' ', h('button', { class: 'linkish', type: 'button', onclick: () => (welcome ? backToName(m) : t.dashboardAddress && renameDialog(t.dashboardAddress, 'tubs.dev', redraw)) }, 'Change the name'))));
+        if (ok) {
+          if (say) toast(`Connected ${t.relay?.name}.${t.relay?.domain}`);
+          await redraw();
+          return;
         }
-        slot.replaceChildren();
-        go.disabled = false;
-        go.replaceChildren(icon('plus', 15), h('span', {}, label));
-      },
-    });
-    const slot = h('div', { class: 'relay-slot' });
-    if (offer) {
-      go.classList.add('claim-address');
-      return h('section', { class: 'free-address' },
-        h('div', { class: 'row' }, h('img', { src: '/brands/tubsdev.svg', width: 24, height: 24, alt: '' }),
-          h('strong', {}, 'Use tubs.dev')),
-        h('p', {}, `Give apps addresses like notes-${r.name}.tubs.dev. Your dashboard will use ${r.name}.tubs.dev.`),
-        go, slot, error);
-    }
-    body = [h('p', { class: 'muted small relay-note' }, `Free addresses such as notes-${r.name}.tubs.dev, beside your own domain.`), h('div', { class: 'row' }, go), slot];
-  }
-  return h('section', { class: 'prov relay' }, head, ...body, error);
+      } catch (err) {
+        error.replaceChildren(errorBox(err));
+      }
+      slot.replaceChildren();
+      go.disabled = false;
+      go.replaceChildren(icon('plus', 15), h('span', {}, label));
+    },
+  });
+  return { go, slot, error };
 }
 
 /** @param {Tunnel} t */
@@ -13694,8 +13871,9 @@ const lostOnTheWay = (err) => !(err instanceof ApiError) || err.status >= 500;
 /**
  * One connected domain: its state at a glance, the rest in Details.
  * @param {TunnelOne} t @param {boolean} main @param {() => Promise<void>} redraw @param {Tunnel} [whole] every domain, for where the dashboard goes
+ * @param {boolean} [listed] drawn as a row of Settings' list
  */
-function tunnelRow(t, main, redraw, whole) {
+function tunnelRow(t, main, redraw, whole, listed) {
   // tubs.dev's relay (frp) also says idle: frpc is running, with no addresses on it yet.
   const healthy = t.status === 'healthy' || t.status === 'idle';
   const tone = t.error ? 'warn' : healthy ? 'ok' : t.status === 'degraded' || t.status === 'inactive' ? 'warn' : 'bad';
@@ -13774,7 +13952,7 @@ function tunnelRow(t, main, redraw, whole) {
               const r = await api('PUT', '/v1/tunnel/main', { domain: t.domain });
               close();
               if (here) return showMoved(r.dashboardAddress?.host ?? move.to);
-              toast(`${t.domain} is the main domain${r.dashboardAddress?.host ? `; the dashboard is at ${r.dashboardAddress.host}` : ''}`);
+              toast(`${t.domain} is the primary domain${r.dashboardAddress?.host ? `; the dashboard is at ${r.dashboardAddress.host}` : ''}`);
               await redraw();
             } catch (err) {
               if (here && lostOnTheWay(err)) return (close(), showMoved(move.to));
@@ -13783,10 +13961,10 @@ function tunnelRow(t, main, redraw, whole) {
             }
           },
         },
-        'Make it the main domain',
+        'Make it the primary domain',
       );
       return [
-        dlgTitle('star', `Make ${t.domain} the main domain?`),
+        dlgTitle('star', `Make ${t.domain} the primary domain?`),
         h('p', { class: 'lead' }, `Tubs put online without a domain chosen get their addresses on ${t.domain}. Addresses tubs already have stay where they are.${move ? ` The dashboard moves from ${move.from} to ${move.to}, and GitHub's webhooks follow it.` : ''}`),
         ...(here ? [h('div', { class: 'notice notice-bad', role: 'alert' }, icon('alert', 16), h('span', {}, h('strong', {}, `You are using this dashboard at ${move.from}. `), 'That address stops opening it: you go to the new one next and sign in again.'))] : []),
         error,
@@ -13794,6 +13972,39 @@ function tunnelRow(t, main, redraw, whole) {
       ];
     });
   const word = t.error ? 'Could not check' : t.status === 'idle' ? 'Ready' : healthy ? 'Online' : t.status === 'degraded' ? 'Degraded' : t.status === 'inactive' ? 'Not connected' : t.status === 'suspended' ? 'Suspended' : 'Offline';
+  const links = `${t.connections ?? 0} connection${t.connections === 1 ? '' : 's'}`;
+  const linksNote = () =>
+    noteBody(
+      `${links} to Cloudflare`,
+      'The connector on this machine keeps several links open to Cloudflare at once, to more than one data centre, so your addresses stay up when a link or a data centre drops. Several at once is normal. They are not visitors.',
+      (t.edges ?? []).map((e, i) => [`Link ${i + 1}`, `${e.colo}${e.since ? ` · since ${ago(e.since)}` : ''}`]),
+    );
+  const facts = h(
+    'dl',
+    { class: 'kv' },
+    h('dt', {}, 'Tunnel'),
+    h('dd', { class: 'mono' }, t.tunnelName),
+    h('dt', {}, 'Connected with'),
+    h('dd', {}, t.via === 'relay' ? 'Shebang services' : t.via === 'login' ? 'Connect Cloudflare' : t.via === 'sign-in' ? 'Cloudflare sign-in' : 'API token'),
+    h('dt', {}, 'Connector'),
+    h('dd', {}, `${t.via === 'relay' ? 'frpc' : 'cloudflared'} ${t.connector ?? 'unknown'}`),
+  );
+  if (listed) {
+    const logo = t.via === 'relay' ? 'tubsdev' : 'cloudflare';
+    // The free address goes by its whole name: "tubs.dev" alone would read as a domain of the owner's own.
+    const name = t.via === 'relay' ? `${t.tunnelName.replace(/^tubsdev-/, '')}.${t.domain}` : t.domain;
+    return addressRow({ domain: t.domain, name, logo, via: TUNNEL_VIA[logo], primary: main, tone, word, problem: t.error }, [
+      main ? h('p', { class: 'muted small' }, 'New apps get their address here, and so does the dashboard.') : null,
+      t.error ? null : t.via === 'relay'
+        ? h('p', { class: 'muted small' }, 'Connected through Shebang\'s relay. Free accounts get up to 10 Mbit/s per address.')
+        : h('p', { class: 'muted small' }, 'Connected through Cloudflare with ', hint(h('span', {}, `${t.connections ?? 0} link${t.connections === 1 ? '' : 's'}`), linksNote), '.'),
+      facts,
+      h('div', { class: 'row' },
+        canLead ? btn('star', 'Make primary', { class: 'btn btn-small', onclick: lead }) : null,
+        btn('refresh', 'Check again', { class: 'btn btn-small', onclick: () => redraw().catch((e) => toast(e.message, 'bad')) }),
+        btn('x', 'Disconnect', { class: 'btn btn-small btn-danger', 'aria-label': `Disconnect ${t.domain}`, onclick: off })),
+    ]);
+  }
   return h(
     'div',
     { class: 'tunnel-row domain-row' },
@@ -13804,7 +14015,7 @@ function tunnelRow(t, main, redraw, whole) {
       h(
         'div',
         { class: 'tunnel-main' },
-        h('div', { class: 'tunnel-domain' }, t.via === 'relay' && main ? `${t.tunnelName.replace(/^tubsdev-/, '')}.${t.domain}` : t.domain, main ? hint(h('span', { class: 'tag' }, 'Main'), noteBody('The main domain', 'A tub put online without a domain chosen gets its address here, and so does the dashboard. To change it, open another domain\'s Details and choose Make main.')) : null),
+        h('div', { class: 'tunnel-domain' }, t.via === 'relay' && main ? `${t.tunnelName.replace(/^tubsdev-/, '')}.${t.domain}` : t.domain, main ? hint(h('span', { class: 'tag' }, 'Primary'), noteBody('The primary domain', 'A tub put online without a domain chosen gets its address here, and so does the dashboard. To change it, open another domain\'s Details and choose Make primary.')) : null),
         h(
           'div',
           { class: 'tunnel-state', dataset: { tone } },
@@ -13812,13 +14023,7 @@ function tunnelRow(t, main, redraw, whole) {
           word,
           t.error || t.via === 'relay'
             ? null
-            : hint(h('span', { class: 'muted' }, ` · ${t.connections ?? 0} connection${t.connections === 1 ? '' : 's'}`), () =>
-                noteBody(
-                  `${t.connections ?? 0} connection${t.connections === 1 ? '' : 's'} to Cloudflare`,
-                  'The connector on this machine keeps several links open to Cloudflare at once, to more than one data centre, so your addresses stay up when a link or a data centre drops. Several at once is normal. They are not visitors.',
-                  (t.edges ?? []).map((e, i) => [`Link ${i + 1}`, `${e.colo}${e.since ? ` · since ${ago(e.since)}` : ''}`]),
-                ),
-              ),
+            : hint(h('span', { class: 'muted' }, ` · ${links}`), linksNote),
         ),
       ),
       iconBtn('refresh', 'Check again', { class: 'btn-quiet', onclick: () => redraw().catch((e) => toast(e.message, 'bad')) }),
@@ -13828,17 +14033,8 @@ function tunnelRow(t, main, redraw, whole) {
       'details',
       { class: 'alt' },
       h('summary', { 'aria-label': 'Details for ' + t.domain }, 'Details'),
-      h(
-        'dl',
-        { class: 'kv' },
-        h('dt', {}, 'Tunnel'),
-        h('dd', { class: 'mono' }, t.tunnelName),
-        h('dt', {}, 'Connected with'),
-        h('dd', {}, t.via === 'relay' ? 'Shebang services' : t.via === 'login' ? 'Connect Cloudflare' : t.via === 'sign-in' ? 'Cloudflare sign-in' : 'API token'),
-        h('dt', {}, 'Connector'),
-        h('dd', {}, `${t.via === 'relay' ? 'frpc' : 'cloudflared'} ${t.connector ?? 'unknown'}`),
-      ),
-      h('div', { class: 'row section' }, canLead ? btn('star', 'Make main', { class: 'btn btn-small', onclick: lead }) : null, btn('x', `Disconnect ${t.domain}`, { class: 'btn btn-small btn-danger', onclick: off })),
+      facts,
+      h('div', { class: 'row section' }, canLead ? btn('star', 'Make primary', { class: 'btn btn-small', onclick: lead }) : null, btn('x', `Disconnect ${t.domain}`, { class: 'btn btn-small btn-danger', onclick: off })),
     ),
   );
 }

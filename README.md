@@ -82,8 +82,9 @@ Tubs are private until you publish them. To give them web addresses, you
 need a domain on Cloudflare (the free plan is fine). No port forward,
 reverse proxy or fixed IP:
 
-1. In the dashboard (onboarding, or Settings > Web addresses), under
-   Cloudflare Tunnels, choose **Connect Cloudflare**.
+1. In the dashboard, go to Settings > Web addresses, choose **Add domain**,
+   then **A domain on Cloudflare**, and choose **Connect Cloudflare**.
+   Onboarding offers the same under Cloudflare Tunnel.
 2. In the Cloudflare tab that opens, pick your domain and click
    **Authorize**. Cloudflare makes the key tubd needs; tubd collects it,
    creates a tunnel and runs `cloudflared` next to your tubs. The dashboard
@@ -104,10 +105,10 @@ Once a domain is connected, the dashboard has an address of its own:
 `https://<instance name>.<your domain>`, the name you give the instance in
 the first step (`tub` until then, or `TUBD_DASHBOARD_LABEL`). It is reserved
 so no tub can take it: GitHub reports pushes there and agents reach the
-instance there. Under Web addresses, **Access dashboard via** shows it, green
-**reserved** once its DNS record is in place, or **taken** when the name
-already has a record tubd did not make, with a prompt to choose another name.
-Its switch turns public access to the dashboard off: the address stays
+instance there. Web addresses shows it first, under **Your dashboard**, and
+says so when the name already has a record tubd did not make, with a prompt
+to choose another name. Switch **Publicly accessible** off to make the
+dashboard private: the address stays
 reserved and keeps answering GitHub and agents with keys, but the dashboard
 itself opens only on your own network. `TUBD_DASHBOARD_LABEL=off` never
 publishes it. Creating the owner account works only from your own network.
@@ -123,15 +124,15 @@ it and its DNS record, and resume puts it back within seconds. **Pause** on
 the tub itself (`POST /v1/tubs/<name>/pause`, `.../resume`) does that for
 every address it has at once; the tub keeps running on your network.
 
-More domains: choose **Add another domain** under Cloudflare Tunnels and
-connect it the same way. Each domain gets a tunnel and `cloudflared` of its
-own (it can be on another Cloudflare account). The first is the main one:
+More domains: choose **Add domain** again and connect it the same way. Each
+domain gets a tunnel and `cloudflared` of its own (it can be on another
+Cloudflare account). The first is the primary one:
 an address made without naming a domain goes there, and so does the
 dashboard. When a tub gets an address, pick the domain from the list, or an
 agent sends `"domain": "<domain>"` with `PUT /v1/tubs/<name>/domain` or
 `POST /v1/tubs/<name>/addresses`. Disconnecting a domain takes only its
-addresses down. Nginx Proxy Manager, Caddy and Traefik are listed as coming
-soon.
+addresses down. A domain can also come in through Nginx Proxy Manager, Caddy or
+Traefik: choose **Your own reverse proxy** under **Add domain**.
 
 ### No domain? tubs.dev
 
