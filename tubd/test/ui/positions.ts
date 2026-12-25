@@ -38,7 +38,9 @@ try {
     await cards.first().scrollIntoViewIfNeeded();
     const from=(await cards.first().boundingBox())!;
     const to=(await cards.nth(1).boundingBox())!;
-    const a={x:from.x+40,y:from.y+35}, b={x:to.x+40,y:to.y+35};
+    const a={x:from.x+40,y:from.y+35};
+    // Past the next tile's middle: over the middle it would make a folder.
+    const b=touch?{x:to.x+40,y:to.y+35+to.height*.38}:{x:to.x+40+to.width*.38,y:to.y+35};
     if (touch) {
       const session=await page.context().newCDPSession(page);
       await session.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[a]});

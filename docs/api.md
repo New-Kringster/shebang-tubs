@@ -189,7 +189,11 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 ### `GET /v1/groups`
 
-`groups.list`: Every group: [{name, tubs}].
+`groups.list`: Every folder on the tubs page (a group in tub.yaml): [{name, tubs, open?}]. open: it is kept open as a section.
+
+### `GET /v1/tubs-order`
+
+`tubs.order.get`: {order: {main, hidden, core, "folder:<name>"}, open}: tile names in order (a folder is "folder:<name>" in main), and the folders kept open.
 
 ### `GET /v1/widgets`
 
@@ -422,18 +426,39 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 - `id` (string, path): the container
 - `tail` (integer, query, optional): lines
 
+### `POST /v1/groups`
+
+`group.make`: Puts tubs in a new folder: {name, tubs}. A name in use gets a number; without a name it is "New folder".
+
+- `tubs` (any, body): a list of tub names
+- `name` (any, body, optional): the folder's name
+
+### `PUT /v1/groups/:group/open`
+
+`group.open`: Keeps a folder open on the tubs page as a section, or shows it as a tile.
+
+- `group` (string, path): the folder
+- `on` (boolean, body): open as a section, or a tile
+
+### `PUT /v1/tubs-order`
+
+`tubs.order.set`: Saves the order of one place on the tubs page.
+
+- `scope` (string, body): main, hidden, core, folder:<name>, or open for the folders kept open
+- `order` (any, body): a list of tub names; in main also folder:<name>
+
 ### `PUT /v1/groups/:group`
 
-`group.rename`: Renames a group (to another group's name: merges them).
+`group.rename`: Renames a folder (to another folder's name: merges them).
 
-- `group` (string, path): the group
+- `group` (string, path): the folder
 - `name` (any, body): the new name
 
 ### `DELETE /v1/groups/:group`
 
-`group.remove`: Breaks a group up; its tubs stay.
+`group.remove`: Removes a folder; its tubs stay.
 
-- `group` (string, path): the group
+- `group` (string, path): the folder
 
 ### `PUT /v1/layouts/:scope*`
 
@@ -800,11 +825,11 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 
 ### `PUT /v1/tubs/:name/organize`
 
-`tub.organize`: Where the tub sits on the tubs page: tags (core and hidden keep it out of the main list; starred puts it first on the dashboard) and group (null leaves its group).
+`tub.organize`: Where the tub sits on the tubs page: tags (core and hidden keep it out of the main list; starred puts it first on the dashboard) and group, the folder it is in (null takes it out).
 
 - `name` (string, path): the tub
 - `tags` (any, body, optional): a list of tags
-- `group` (any, body, optional): a group name, or null
+- `group` (any, body, optional): a folder name, or null
 
 ### `PUT /v1/tubs/:name/limits`
 

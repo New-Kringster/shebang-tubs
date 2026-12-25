@@ -301,6 +301,8 @@ const ICONS = {
   lock: [['r', 4, 11, 16, 10, 2], 'M8 11V7a4 4 0 0 1 8 0v4'],
   box: ['M21 8v8a2 2 0 0 1-1 1.73l-7 4a2 2 0 0 1-2 0l-7-4A2 2 0 0 1 3 16V8a2 2 0 0 1 1-1.73l7-4a2 2 0 0 1 2 0l7 4A2 2 0 0 1 21 8z', 'M3.3 7 12 12l8.7-5', 'M12 22V12'],
   plus: ['M12 5v14', 'M5 12h14'],
+  up: ['M12 19V5', 'M5 12l7-7 7 7'],
+  down: ['M12 5v14', 'M19 12l-7 7-7-7'],
   upload: ['M12 15V3', 'M7 8l5-5 5 5', 'M5 21h14'],
   download: ['M12 3v12', 'M7 10l5 5 5-5', 'M5 21h14'],
   trash: ['M3 6h18', 'M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2', 'M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6', 'M10 11v6', 'M14 11v6'],
@@ -913,7 +915,7 @@ function renew(el, ...nodes) {
 }
 
 /** Who an element is, beyond its tag: a tub's tile stays that tub's tile when the order changes. @param {Node} n */
-const keyOf = (n) => (n instanceof HTMLElement || n instanceof SVGElement ? `${n.tagName}.${n.getAttribute('class') ?? ''}#${n.dataset.tub ?? n.dataset.group ?? n.dataset.key ?? ''}` : n.nodeType === 3 ? '#text' : `#${n.nodeType}`);
+const keyOf = (n) => (n instanceof HTMLElement || n instanceof SVGElement ? `${n.tagName}.${n.getAttribute('class') ?? ''}#${n.dataset.tub ?? n.dataset.group ?? n.dataset.folder ?? n.dataset.key ?? ''}` : n.nodeType === 3 ? '#text' : `#${n.nodeType}`);
 
 /** Walks the old and new content side by side: rolls changed words, raises new parts. @param {Node[]} was @param {Node[]} now */
 function rollChanges(was, now) {
@@ -1886,33 +1888,98 @@ const CORE_GROUP = 'tubs core';
 // Sorting never depends on health, transit or service state.
 /** @param {Tub} x @param {Tub} y */
 function byName(x, y) { return x.name.localeCompare(y.name); }
-// Store the order separately for the main grid, hidden tubs and each folder.
-function sortableTubs(/** @type {HTMLElement} */ grid, /** @type {string} */ scope) {
-  const key = 'tubs.order.' + scope;
-  /** @type {string[]} */
-  let order = [];
+/** @typedef {{ order: Record<string, string[]>, open: string[] }} PageOrder */
+/**
+ * The order of the tiles and the folders kept open as sections, from tubd, so
+ * every browser shows the same page. A folder's key is `folder:<name>`.
+ * @type {PageOrder}
+ */
+let pageOrder = { order: {}, open: [] };
+/** Counts changes made here: an answer asked for before one is out of date. */
+let orderRev = 0;
+/** @param {string} name */
+const folderKey = (name) => `folder:${name}`;
+
+async function loadPageOrder() {
+  const rev = orderRev;
+  /** @type {PageOrder | null} */
+  const got = await api('GET', '/v1/tubs-order').catch(() => null);
+  if (!got || rev !== orderRev) return;
+  pageOrder = got;
+  // The order used to live in the browser. The first one to call hands it over.
+  const old = 'tubs.order.';
+  for (const k of Object.keys(localStorage).filter((x) => x.startsWith(old))) {
+    const place = k.slice(old.length);
+    const scope = place === `folder.${CORE_GROUP}` ? 'core' : place.replace(/^folder\./, 'folder:');
+    try {
+      const list = JSON.parse(localStorage.getItem(k) || '[]');
+      localStorage.removeItem(k);
+      if (Array.isArray(list) && list.length && !pageOrder.order[scope]) await saveOrder(scope, list.filter((x) => typeof x === 'string'), true);
+    } catch { /* nothing to hand over */ }
+  }
+}
+
+/** @param {string} scope @param {string[]} list @param {boolean} [quiet] */
+async function saveOrder(scope, list, quiet) {
+  orderRev++;
+  if (scope === 'open') pageOrder.open = list;
+  else pageOrder.order[scope] = list;
   try {
-    const saved = JSON.parse(localStorage.getItem(key) || '[]');
-    if (Array.isArray(saved)) order = saved.filter(n => typeof n === 'string');
-  } catch { /* alphabetical until the first move */ }
+    await api('PUT', '/v1/tubs-order', { scope, order: list });
+  } catch {
+    if (!quiet) toast('Could not save the new order', 'bad');
+  } finally {
+    orderRev++;
+  }
+}
+
+/**
+ * Tubs, and folders by their key, in the order saved for a place: a new
+ * folder goes first and a new tub last.
+ * @template {{ name: string }} T @param {string} scope @param {T[]} items @returns {T[]}
+ */
+function sortedBy(scope, items) {
+  const rank = new Map((pageOrder.order[scope] ?? []).map((name, i) => [name, i]));
+  const at = (/** @type {T} */ x) => rank.get(x.name) ?? (x.name.startsWith('folder:') ? -1 : 1e6);
+  return items.sort((a, b) => at(a) - at(b) || a.name.localeCompare(b.name));
+}
+
+/** Puts a tub in a folder, or takes it out (null). @param {string} tub @param {string | null} folder */
+const putInFolder = (tub, folder) => api('PUT', `/v1/tubs/${encodeURIComponent(tub)}/organize`, { group: folder });
+
+/** What a dragged tub would join if it were let go now. @typedef {{ el: HTMLElement, folder?: string, tub?: string, out?: boolean }} Joins */
+/**
+ * Hold a tile to lift it, then drag it to a new place. A tub let go on a
+ * folder goes in; on another tub, the two make a folder; outside its own
+ * folder, it comes out.
+ * @param {HTMLElement} grid
+ * @param {() => string} scope which order this is: main, hidden, core or folder:<name>
+ * @param {() => Promise<void>} changed draws again after a tub changed folder
+ */
+function sortableTubs(grid, scope, changed) {
   grid.classList.add('sortable-tubs');
-  const tiles = () => /** @type {HTMLElement[]} */ ([...grid.querySelectorAll('.tile[data-tub]')]);
-  /** @type {HTMLElement|null} */
+  const every = '.tile:is([data-tub], [data-folder])';
+  const tiles = () => /** @type {HTMLElement[]} */ ([...grid.querySelectorAll(every)]);
+  const keyOfTile = (/** @type {HTMLElement} */ t) => t.dataset.tub ?? folderKey(t.dataset.folder ?? '');
+  /** The folder these tubs are in, if they are in one. */
+  const inside = () => (scope().startsWith('folder:') ? scope().slice(7) : null);
   /** @type {HTMLElement|null} */
   let picked = null;
   /** @type {HTMLElement|null} */
   let floating = null;
   /** @type {HTMLElement|null} */
   let previous = null;
+  /** @type {Joins | null} */
+  let over = null;
+  /** The tile under the dragged one, and since when. @type {{ to: HTMLElement, zone: string, since: number } | null} */
+  let wait = null;
   let originalIndex = -1;
   let timer = 0, frame = 0, pointer = -1, x = 0, y = 0, left = 0, top = 0, moved = false;
   const dialog = grid.closest('dialog');
   const done = btn('check','Done',{class:'btn btn-primary finish-arranging', onclick:finish});
-  const tile = (/** @type {EventTarget|null} */ node) => node instanceof Element ? /** @type {HTMLElement|null} */ (node.closest('.tile[data-tub]')) : null;
+  const tile = (/** @type {EventTarget|null} */ node) => node instanceof Element ? /** @type {HTMLElement|null} */ (node.closest(every)) : null;
   function save() {
-    order = tiles().map(t => t.dataset.tub || '');
-    try { localStorage.setItem(key, JSON.stringify(order)); }
-    catch { toast('Position changed for this visit only.', 'bad'); }
+    void saveOrder(scope(), tiles().map(keyOfTile));
   }
   // Measure the layout slots independently of the ongoing slide and wiggle animations.
   /** @param {HTMLElement} from @param {HTMLElement} to */
@@ -1940,11 +2007,90 @@ function sortableTubs(/** @type {HTMLElement} */ grid, /** @type {string} */ sco
     const single = rect.width < floating.offsetWidth * 2;
     const px = single ? rect.left : x-left;
     floating.style.translate = `${px}px ${y-top}px`;
-    const cx = px+floating.offsetWidth/2-rect.left;
-    const cy = y-top+floating.offsetHeight/2-rect.top;
-    const to = tiles().find(t => Math.abs(cx-t.offsetLeft-t.offsetWidth/2)<t.offsetWidth*.48 &&
-      Math.abs(cy-t.offsetTop-t.offsetHeight/2)<t.offsetHeight*.48);
-    if (to) shift(picked,to);
+    consider();
+  }
+  /** Marks what the tub would join, or clears the mark. @param {Joins | null} next */
+  function mark(next) {
+    if (over?.el === next?.el && over?.out === next?.out) return;
+    over?.el.classList.remove('joining');
+    over = next;
+    if (next && !next.out) next.el.classList.add('joining');
+    floating?.classList.toggle('joins', !!next);
+    if (floating) {
+      if (next?.out) floating.dataset.note = 'Drop to remove from folder';
+      else delete floating.dataset.note;
+    }
+  }
+  /** What the pointer is over outside this grid. @returns {Joins | null} */
+  function elsewhere() {
+    const mine = inside();
+    if (dialog) {
+      const box = dialog.getBoundingClientRect();
+      return mine !== null && (x < box.left || x > box.right || y < box.top || y > box.bottom) ? { el: dialog, out: true } : null;
+    }
+    // By the card's middle, as in the grid: that is where it shrinks to.
+    const card = floating?.getBoundingClientRect();
+    const at = card && document.elementFromPoint(card.x+card.width/2, card.y+card.height/2);
+    if (!at || grid.contains(at)) return null;
+    const place = /** @type {HTMLElement | null} */ (at.closest('.tile[data-folder], .folder-section'));
+    if (place?.contains(grid)) return null;
+    if (place) return { el: place, folder: place.dataset.folder };
+    return mine !== null && at.closest('.fleet-rest') ? { el: /** @type {HTMLElement} */ (at.closest('.fleet-rest')), out: true } : null;
+  }
+  // A tile makes room once the dragged one is past its middle, or waits at its
+  // edge. A tub held over the middle of a folder or another tub joins it.
+  function consider() {
+    if (!floating || !picked || !moved) return;
+    const tub = !!picked.dataset.tub && ['main', 'folder'].includes(scope().split(':')[0]);
+    const place = tub ? elsewhere() : null;
+    if (place) {
+      wait = null;
+      return mark(place);
+    }
+    const rect = grid.getBoundingClientRect();
+    const [fx, fy] = floating.style.translate.split(' ').map(parseFloat);
+    const cx = fx+floating.offsetWidth/2-rect.left, cy = (fy ?? 0)+floating.offsetHeight/2-rect.top;
+    const off = (/** @type {HTMLElement} */ t) => [(cx-t.offsetLeft-t.offsetWidth/2)/t.offsetWidth, (cy-t.offsetTop-t.offsetHeight/2)/t.offsetHeight];
+    const to = tiles().find(t => off(t).every(n => Math.abs(n) < .48));
+    if (!to || to === picked) {
+      wait = null;
+      return mark(null);
+    }
+    if (!tub || scope() !== 'main') return shift(picked,to);
+    const [dx, dy] = off(to);
+    const ax = to.offsetLeft-picked.offsetLeft, ay = to.offsetTop-picked.offsetTop;
+    const zone = Math.abs(dx) < .3 && Math.abs(dy) < .32 ? 'middle' : dx*to.offsetWidth*ax + dy*to.offsetHeight*ay > 0 ? 'past' : 'edge';
+    const now = performance.now();
+    if (wait?.to !== to || wait.zone !== zone) wait = { to, zone, since: now };
+    if (zone !== 'middle') mark(null);
+    const held = now-wait.since;
+    if (zone === 'past' || (zone === 'edge' && held > 350)) {
+      wait = null;
+      shift(picked,to);
+    } else if (zone === 'middle' && held > (to.dataset.folder ? 120 : 420)) mark({ el: to, folder: to.dataset.folder, tub: to.dataset.tub });
+  }
+  /** Lets go of the tub on what it joins. @param {Joins} place */
+  async function join(place) {
+    const tub = picked?.dataset.tub ?? '';
+    const copy = floating;
+    floating = null;
+    const box = place.el.getBoundingClientRect();
+    if (copy && !calm()) {
+      const still = place.out ? copy.style.translate : `${box.x+box.width/2-copy.offsetWidth/2}px ${box.y+box.height/2-copy.offsetHeight/2}px`;
+      copy.animate([{ translate: copy.style.translate, opacity: 1 }, { translate: still, scale: .4, opacity: 0 }], { duration: 190, easing: 'ease-in' }).finished.finally(() => copy.remove());
+    } else copy?.remove();
+    mark(null);
+    finish();
+    try {
+      if (place.tub) {
+        /** @type {{ name: string }} */
+        const made = await api('POST', '/v1/groups', { tubs: [place.tub, tub] });
+        openFolder(made.name, changed, true);
+      } else await putInFolder(tub, place.out ? null : place.folder ?? null);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not move the tub', 'bad');
+    }
+    await changed().catch(() => undefined);
   }
   function scrollEdge() {
     if (!floating) return;
@@ -1953,7 +2099,7 @@ function sortableTubs(/** @type {HTMLElement} */ grid, /** @type {string} */ sco
     if (delta && moved) {
       (dialog || window).scrollBy(0,delta);
       follow();
-    }
+    } else consider();
     frame = requestAnimationFrame(scrollEdge);
   }
   function release() {
@@ -1963,6 +2109,8 @@ function sortableTubs(/** @type {HTMLElement} */ grid, /** @type {string} */ sco
     if (pointer >= 0 && grid.hasPointerCapture(pointer)) grid.releasePointerCapture(pointer);
     pointer = -1;
     grid.classList.remove('dragging');
+    mark(null);
+    wait = null;
     floating?.remove();
     floating = null;
     previous = null;
@@ -2001,6 +2149,7 @@ function sortableTubs(/** @type {HTMLElement} */ grid, /** @type {string} */ sco
     left = x-rect.left; top = y-rect.top;
     floating = /** @type {HTMLElement} */ (item.cloneNode(true));
     delete floating.dataset.tub;
+    delete floating.dataset.folder;
     floating.inert = true;
     floating.classList.add('floating-tub');
     floating.querySelectorAll('[id]').forEach(el => el.removeAttribute('id'));
@@ -2017,16 +2166,16 @@ function sortableTubs(/** @type {HTMLElement} */ grid, /** @type {string} */ sco
     frame = requestAnimationFrame(scrollEdge);
   }
   grid.addEventListener('pointerdown', e => {
-    if (pointer !== -1 || e.button !== 0 || !e.isPrimary || !(e.target instanceof Element) || e.target.closest('button,.tile-actions,.tile-project')) return;
+    if (pointer !== -1 || e.button !== 0 || !e.isPrimary || !(e.target instanceof Element) || e.target.closest('button:not(.tile-name),.tile-actions,.tile-project')) return;
     const item = tile(e.target);
-    if (!item || tiles().length < 2) return;
+    if (!item || (tiles().length < 2 && inside() === null)) return;
     pointer = e.pointerId;
     x = e.clientX; y = e.clientY; moved = false;
     if (done.isConnected) { e.preventDefault(); lift(item); }
     else timer = window.setTimeout(() => lift(item),400);
   });
   grid.addEventListener('pointermove', e => {
-    if (e.pointerId !== pointer || (!moved && Math.hypot(e.clientX-x,e.clientY)<7)) return;
+    if (e.pointerId !== pointer || (!moved && Math.hypot(e.clientX-x,e.clientY-y)<7)) return;
     if (!floating) return release();
     moved = true;
     x = e.clientX; y = e.clientY;
@@ -2039,6 +2188,15 @@ function sortableTubs(/** @type {HTMLElement} */ grid, /** @type {string} */ sco
   grid.addEventListener('pointerup', e => {
     if (e.pointerId !== pointer) return;
     if (floating && picked) {
+      if (moved) consider();
+      // Let go early in the middle of a folder still means that folder; on a tub, its place.
+      const late = !over && wait?.zone === 'middle' ? wait.to : null;
+      if (late?.dataset.folder) mark({ el: late, folder: late.dataset.folder });
+      if (over) {
+        const joined = over;
+        return void join(joined);
+      }
+      if (late) shift(picked,late);
       const place = !moved && previous && previous !== picked;
       if (place && previous) shift(previous,picked);
       if (place || moved) {
@@ -2071,15 +2229,12 @@ function sortableTubs(/** @type {HTMLElement} */ grid, /** @type {string} */ sco
     const cols = list.filter(t => t.offsetTop === list[0].offsetTop).length;
     const step = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' ? -cols : cols;
     const to = list[list.indexOf(from)+step];
-    if (to) { shift(from,to); save(); from.querySelector('a')?.focus({preventScroll:true}); }
+    if (to) { shift(from,to); save(); /** @type {HTMLElement | null} */ (from.querySelector('.tile-name'))?.focus({preventScroll:true}); }
   });
   return {
     busy: () => !!timer || done.isConnected,
-    /** @param {Tub[]} tubs */
-    sort(tubs) {
-      const rank = new Map(order.map((name,i) => [name,i]));
-      return tubs.sort((a,b) => (rank.get(a.name) ?? Infinity) - (rank.get(b.name) ?? Infinity) || byName(a,b));
-    }
+    /** @type {<T extends { name: string }>(items: T[]) => T[]} */
+    sort: (items) => sortedBy(scope(), items),
   };
 }
 
@@ -2147,7 +2302,8 @@ function tubTile(t, refresh, o = {}) {
         running && (t.publicUrl || ext || t.url) ? { icon: 'external', label: 'Open', href: t.leaderUrl || t.publicUrl || ext?.url || t.url || '', cls: 'menu-open' } : null,
         running && !busy ? { icon: 'pause', label: 'Pause (freeze in memory)', onclick: () => go('pause') } : null,
         frozen && !busy ? { icon: 'stop', label: 'Stop', onclick: () => go('stop') } : null,
-        { icon: 'tag', label: 'Tags and group…', onclick: () => organizeDialog(t, refresh) },
+        place === 'list' ? { icon: 'folder', label: 'Move to folder', onclick: () => folderPicker(t, refresh) } : null,
+        { icon: 'tag', label: 'Tags', onclick: () => tagsDialog(t, refresh) },
         { icon: 'star', label: t.tags?.includes(STAR) ? 'Unstar' : 'Star (first on the dashboard)', onclick: () => retag(t, (tags) => (tags.includes(STAR) ? tags.filter((x) => x !== STAR) : [...tags, STAR]), refresh) },
         place === 'hidden'
           ? { icon: 'eye', label: 'Show in the list', onclick: () => retag(t, (tags) => tags.filter((x) => x !== HIDDEN), refresh) }
@@ -2185,7 +2341,7 @@ async function retag(t, change, refresh) {
 
 /**
  * The tubs as a table: each on a line with its state, where it answers,
- * what it uses now and its group, and the same actions as its tile.
+ * what it uses now and its folder, and the same actions as its tile.
  * @param {Tub[]} tubs @param {() => Promise<void>} refresh
  */
 function tubTable(tubs, refresh) {
@@ -2212,19 +2368,143 @@ function tubTable(tubs, refresh) {
   return h(
     'table',
     { class: 'tub-table' },
-    h('thead', {}, h('tr', {}, ...['Tub', 'State', 'Web address', 'Cores', 'Memory', 'Group', ''].map((x, i) => h('th', { class: i === 3 || i === 4 ? 'tt-num' : undefined, scope: 'col' }, x ? x : h('span', { class: 'sr-only' }, 'Actions'))))),
+    h('thead', {}, h('tr', {}, ...['Tub', 'State', 'Web address', 'Cores', 'Memory', 'Folder', ''].map((x, i) => h('th', { class: i === 3 || i === 4 ? 'tt-num' : undefined, scope: 'col' }, x ? x : h('span', { class: 'sr-only' }, 'Actions'))))),
     h('tbody', {}, ...tubs.map(row)),
   );
 }
 
-/** @param {string} name @param {Tub[]} members @param {() => Promise<void>} refresh */
-function groupTile(name, members, refresh) {
-  const trouble = members.filter(t => ['warn', 'bad'].includes(tubStatus(t).tone)).length;
-  const running = members.filter(t => t.services.some(s => s.state === 'running')).length;
-  return h('div', { class: 'group-tile' },
-    h('button', { class: 'group-open', onclick: () => groupDialog(name, refresh) },
-      icon('folder', 21), h('strong', {}, name),
-      h('span', { class: 'muted small' }, trouble ? trouble + ' need attention' : running + ' of ' + members.length + ' running'), icon('chevron', 15)));
+/** How a folder's tubs are doing, in a few words. @param {Tub[]} members */
+function folderState(members) {
+  const trouble = members.filter((t) => ['warn', 'bad'].includes(tubStatus(t).tone)).length;
+  const running = members.filter((t) => t.services.some((s) => s.state === 'running')).length;
+  return trouble
+    ? { tone: 'warn', words: `${trouble} need${trouble === 1 ? 's' : ''} attention` }
+    : { tone: running ? 'ok' : 'off', words: `${running} of ${members.length} running` };
+}
+
+/** Members a Start all or Stop all would change. @param {Tub[]} members */
+function folderPower(members) {
+  const idle = members.filter((t) => !t.activity && !transit.has(t.name));
+  const up = (/** @type {Tub} */ t) => t.services.some((s) => s.state === 'running');
+  const paused = (/** @type {Tub} */ t) => tubStatus(t).tone === 'paused';
+  return { start: idle.filter((t) => !up(t) || paused(t)), stop: idle.filter((t) => up(t) || paused(t)) };
+}
+
+/**
+ * Starts or stops several tubs, one after the other.
+ * @param {Tub[]} tubs @param {'start' | 'stop'} action @param {() => Promise<void>} redraw
+ */
+async function powerAll(tubs, action, redraw) {
+  /** @type {string[]} */
+  const failed = [];
+  const until = Date.now() + 90_000 + tubs.length * 10_000;
+  for (const t of tubs) transit.set(t.name, { want: action === 'stop' ? 'stopped' : 'running', label: action === 'stop' ? 'Stopping' : 'Starting', until });
+  await redraw().catch(() => undefined);
+  for (const t of tubs) {
+    const op = action === 'start' && tubStatus({ ...t, activity: undefined }).tone === 'paused' ? 'resume' : action;
+    try {
+      await api('POST', RUN_PATHS[op](encodeURIComponent(t.name)));
+    } catch {
+      failed.push(t.name);
+      transit.delete(t.name);
+    }
+    await redraw().catch(() => undefined);
+  }
+  if (failed.length) toast(`Could not ${action} ${new Intl.ListFormat('en').format(failed)}`, 'bad');
+  await settle(async () => {
+    await redraw();
+    return !tubs.some((t) => transit.has(t.name));
+  }, { every: 1000, within: 90_000 });
+  for (const t of tubs) transit.delete(t.name);
+  await redraw().catch(() => undefined);
+}
+
+/**
+ * What can be done with a folder, from its tile or its section's heading.
+ * @param {string} name @param {Tub[]} members @param {() => Promise<void>} refresh @returns {MenuItem[]}
+ */
+function folderMenu(name, members, refresh) {
+  const url = `/v1/groups/${encodeURIComponent(name)}`;
+  const { start, stop } = folderPower(members);
+  const open = pageOrder.open.includes(name);
+  const live = pageOrder.open;
+  const at = live.indexOf(name);
+  /** @param {() => Promise<unknown>} fn */
+  const change = (fn) => async () => {
+    orderRev++;
+    try {
+      await fn();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not change the folder', 'bad');
+    }
+    orderRev++;
+    await refresh().catch(() => undefined);
+  };
+  /** @param {number} by */
+  const shift = (by) => async () => {
+    const next = live.filter((x) => x !== name);
+    next.splice(at + by, 0, name);
+    const saving = saveOrder('open', next);
+    await refresh().catch(() => undefined);
+    await saving;
+  };
+  return [
+    start.length ? { icon: 'play', label: 'Start all', onclick: () => powerAll(start, 'start', refresh) } : null,
+    stop.length ? { icon: 'stop', label: 'Stop all', onclick: () => powerAll(stop, 'stop', refresh) } : null,
+    { icon: 'pencil', label: 'Rename', onclick: () => openFolder(name, refresh, true) },
+    open
+      ? { icon: 'folder', label: 'Show as tile', onclick: change(() => api('PUT', `${url}/open`, { on: false })) }
+      : { icon: 'layers', label: 'Keep open', onclick: change(() => api('PUT', `${url}/open`, { on: true })) },
+    open && at > 0 ? { icon: 'up', label: 'Move up', onclick: shift(-1) } : null,
+    open && at < live.length - 1 ? { icon: 'down', label: 'Move down', onclick: shift(1) } : null,
+    'sep',
+    { icon: 'trash', label: 'Remove folder', danger: true, onclick: change(async () => {
+      await api('DELETE', url);
+      toast(`${name} removed. Its tubs are still here`);
+    }) },
+  ];
+}
+
+/**
+ * A folder among the tubs: its tubs' icons, its name and how they are doing.
+ * @param {string} name @param {Tub[]} members @param {() => Promise<void>} refresh
+ */
+function folderTile(name, members, refresh) {
+  const st = folderState(members);
+  const many = members.length > 4;
+  return h('article', { class: 'tile folder-tile', dataset: { tone: st.tone, folder: name } },
+    h('span', { class: `folder-icon${many ? ' many' : ''}`, 'aria-hidden': 'true' }, ...members.slice(0, many ? 9 : 4).map((t) => tubMark(t, undefined, 'mini'))),
+    h('div', { class: 'tile-main' },
+      h('span', { class: 'tile-title' }, h('button', { type: 'button', class: 'tile-name', onclick: () => openFolder(name, refresh) }, name)),
+      h('span', { class: st.tone === 'warn' ? 'tile-state' : 'tile-where' }, st.words)),
+    h('div', { class: 'tile-actions' }, menu(`More for ${name}`, () => folderMenu(name, members, refresh))));
+}
+
+/**
+ * A folder kept open: a heading with its tubs beneath, on the page.
+ * @param {string} name @param {() => Promise<void>} refresh
+ */
+function folderSection(name, refresh) {
+  /** @type {Tub[]} */
+  let members = [];
+  const grid = h('div', { class: 'tiles fleet' });
+  const ordering = sortableTubs(grid, () => folderKey(name), refresh);
+  const state = h('span', { class: 'section-state' });
+  const el = h('section', { class: 'folder-section', dataset: { folder: name } },
+    h('div', { class: 'section-head' }, h('h2', {}, name), state, menu(`More for ${name}`, () => folderMenu(name, members, refresh))),
+    grid);
+  return {
+    el,
+    busy: ordering.busy,
+    /** @param {Tub[]} tubs */
+    draw(tubs) {
+      members = ordering.sort(tubs);
+      const st = folderState(members);
+      state.dataset.tone = st.tone;
+      setText(state, st.words);
+      renew(grid, ...members.map((t) => tubTile(t, refresh)));
+    },
+  };
 }
 
 /** @param {CoreContainer} c */
@@ -2247,85 +2527,84 @@ function coreTile(c) {
   );
 }
 
-/** The tubs core and every group, read together for the tubs page. */
+/** The tubs, tubs core and the order of the page, read together. */
 async function tubsAndCore() {
-  /** @type {[Tub[], CoreContainer[]]} */
-  const [tubs, core] = await Promise.all([api('GET', '/v1/tubs'), api('GET', '/v1/core').catch(() => [])]);
+  /** @type {[Tub[], CoreContainer[], void]} */
+  const [tubs, core] = await Promise.all([api('GET', '/v1/tubs'), api('GET', '/v1/core').catch(() => []), loadPageOrder()]);
   return { tubs: (tubs ?? []).filter(fullTub), core: core ?? [] };
 }
 
 /**
- * A group, opened like a folder: its tubs as tiles, its name to change, and
- * a way to break it up. tubs core lists tubd's own containers first.
- * @param {string} name @param {() => Promise<void>} after
+ * A folder, opened: its tubs, its name to change, and Start all and Stop all.
+ * tubs core opens the same way and lists tubd's own containers first.
+ * @param {string} name @param {() => Promise<void>} after @param {boolean} [naming] starts with the name ready to change
  */
-function groupDialog(name, after) {
+function openFolder(name, after, naming = false) {
   const isCore = name === CORE_GROUP;
   let current = name;
+  let renaming = false;
   const grid = h('div', { class: 'tiles folder-tiles' }, skelTiles(2).children);
-  const ordering = sortableTubs(grid, 'folder.' + name);
-  const title = h('h2', { class: 'folder-title' }, h('span', {}, name));
-  const d = dialog((close) => {
-    const rename = isCore
-      ? null
-      : iconBtn('pencil', 'Rename the group', {
-          class: 'btn-quiet btn-small',
-          onclick: () => {
-            const input = h('input', { type: 'text', value: current, maxLength: 32, 'aria-label': 'Group name' });
-            const save = async () => {
-              const to = input.value.trim();
-              if (!to || to === current) return void title.replaceChildren(h('span', {}, current), rename ?? '');
-              input.disabled = true;
-              try {
-                await api('PUT', `/v1/groups/${encodeURIComponent(current)}`, { name: to });
-                current = to;
-              } catch {
-                // the receipt says why
-              }
-              title.replaceChildren(h('span', {}, current), rename ?? '');
-              await draw();
-            };
-            input.addEventListener('keydown', (e) => {
-              if (e.key === 'Enter') save();
-              if (e.key === 'Escape') (e.preventDefault(), title.replaceChildren(h('span', {}, current), rename ?? ''));
-            });
-            input.addEventListener('blur', save);
-            title.replaceChildren(input);
-            input.select();
-          },
-        });
-    if (rename) title.append(rename);
-    const ungroup = isCore
-      ? null
-      : h('button', {
-          class: 'btn btn-quiet btn-danger',
-          type: 'button',
-          onclick: async (/** @type {Event} */ e) => {
-            /** @type {HTMLButtonElement} */ (e.currentTarget).disabled = true;
-            try {
-              await api('DELETE', `/v1/groups/${encodeURIComponent(current)}`);
-              toast(`${current} is no longer a group; its tubs stay`);
-              close();
-            } catch {
-              /** @type {HTMLButtonElement} */ (e.currentTarget).disabled = false;
-            }
-          },
-        }, 'Ungroup');
-    return [
-      title,
-      grid,
-      ungroup ? h('div', { class: 'actions' }, ungroup) : null,
-    ];
-  });
+  const title = h('h2', { class: 'folder-title' });
+  const actions = h('div', { class: 'actions' });
+  const showName = () => title.replaceChildren(isCore ? current : h('button', { type: 'button', class: 'folder-name', 'aria-label': `Rename ${current}`, onclick: rename }, current));
+  function rename() {
+    const input = h('input', { type: 'text', value: current, maxLength: 32, autocomplete: 'off', 'aria-label': 'Folder name' });
+    let left = false;
+    /** @param {boolean} keep */
+    const leave = async (keep) => {
+      if (left) return;
+      left = true;
+      const to = input.value.trim();
+      const from = current;
+      if (keep && to && to !== from) current = to;
+      showName();
+      if (current === from) return;
+      orderRev++;
+      renaming = true;
+      try {
+        await api('PUT', `/v1/groups/${encodeURIComponent(from)}`, { name: to });
+      } catch (err) {
+        current = from;
+        showName();
+        toast(err instanceof Error ? err.message : 'Could not rename the folder', 'bad');
+      }
+      renaming = false;
+      orderRev++;
+      await draw().catch(() => undefined);
+      if (!d.isConnected) await after().catch(() => undefined);
+    };
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') leave(true);
+      if (e.key === 'Escape') (e.preventDefault(), leave(false));
+    });
+    // Leaving the name saves it, so there is nothing to discard.
+    input.addEventListener('input', (e) => e.stopPropagation());
+    input.addEventListener('blur', () => leave(true));
+    title.replaceChildren(input);
+    input.focus();
+    input.select();
+  }
+  const d = dialog(() => [title, grid, isCore ? null : actions], name);
   d.classList.add('folder-dialog');
+  const ordering = sortableTubs(grid, () => (isCore ? 'core' : folderKey(current)), () => draw());
+  showName();
+  if (naming) rename();
   let first = true;
+  let asked = 0;
   const draw = async () => {
+    const turn = ++asked;
     const { tubs, core } = await tubsAndCore();
-    const members = tubs.filter((t) => (isCore ? placeOf(t) === 'core' : t.group === current && placeOf(t) !== 'core'));
+    if (turn !== asked || renaming) return; // a later question has the newer answer
+    const members = tubs.filter((t) => (isCore ? placeOf(t) === 'core' : t.group === current && placeOf(t) === 'list'));
     if (ordering.busy()) return;
+    if (!isCore && !first && !members.length && d.open) return d.close();
     ordering.sort(members);
     const tiles = [...(isCore ? core.map(coreTile) : []), ...members.map((t) => tubTile(t, draw, { compact: true }))];
-    renew(grid, ...(tiles.length ? tiles : [h('p', { class: 'muted small' }, isCore ? 'Nothing here yet.' : 'No tubs left in this group.')]));
+    renew(grid, ...(tiles.length ? tiles : [h('p', { class: 'muted small' }, isCore ? 'Nothing here yet.' : 'This folder is empty')]));
+    const { start, stop } = folderPower(members);
+    actions.replaceChildren(
+      ...(stop.length ? [h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => powerAll(stop, 'stop', draw) }, 'Stop all')] : []),
+      ...(start.length ? [h('button', { type: 'button', class: 'btn btn-primary', onclick: () => powerAll(start, 'start', draw) }, 'Start all')] : []));
     if (first) arrive([...grid.children]);
     first = false;
   };
@@ -2338,18 +2617,43 @@ function groupDialog(name, after) {
   });
 }
 
-/**
- * A tub's tags and group: where it is listed (the list, Hidden or tubs
- * core), the group it sits in, and labels of the owner's own.
- * @param {Tub} t @param {() => Promise<void>} after
- */
-function organizeDialog(t, after) {
+/** Puts a tub in a folder, a new one, or none. @param {Tub} t @param {() => Promise<void>} after */
+async function folderPicker(t, after) {
+  /** @type {{ name: string }[]} */
+  const folders = await api('GET', '/v1/groups').catch(() => []);
+  dialog((close) => {
+    /** @param {string} ic @param {string} words @param {() => Promise<void>} go */
+    const choice = (ic, words, go, here = false) =>
+      h('button', { type: 'button', class: 'folder-choice', 'aria-current': here ? 'true' : undefined, onclick: async () => {
+        if (here) return close();
+        try {
+          await go();
+          close();
+          await after();
+        } catch (err) {
+          toast(err instanceof Error ? err.message : 'Could not move the tub', 'bad');
+        }
+      } }, icon(ic, 18), h('span', {}, words), here ? icon('check', 16) : null);
+    return [
+      h('h2', {}, `Move ${t.name} to`),
+      h('div', { class: 'folder-choices' },
+        ...folders.map((f) => choice('folder', f.name, () => putInFolder(t.name, f.name), f.name === t.group)),
+        choice('plus', 'New folder', async () => {
+          /** @type {{ name: string }} */
+          const made = await api('POST', '/v1/groups', { tubs: [t.name] });
+          openFolder(made.name, after, true);
+        }),
+        t.group ? choice('x', 'No folder', () => putInFolder(t.name, null)) : null),
+    ];
+  }, `Move ${t.name} to a folder`);
+}
+
+/** A tub's own labels. Where it is listed has its own actions. @param {Tub} t @param {() => Promise<void>} after */
+function tagsDialog(t, after) {
   dialog((close) => {
     const error = h('div');
-    const special = placeOf(t);
-    const own = (t.tags ?? []).filter((x) => x !== CORE && x !== HIDDEN);
-    /** @type {string[]} */
-    const tags = [...own];
+    const fixed = (t.tags ?? []).filter((x) => x === CORE || x === HIDDEN);
+    const tags = (t.tags ?? []).filter((x) => x !== CORE && x !== HIDDEN);
     const chips = h('div', { class: 'tag-input' });
     const tagInput = h('input', { type: 'text', placeholder: 'Add a tag', maxLength: 24, autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Add a tag' });
     const drawChips = () =>
@@ -2368,58 +2672,32 @@ function organizeDialog(t, after) {
       tagInput.focus();
     };
     tagInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !tagInput.value.trim()) return;
       if (e.key === 'Enter' || e.key === ',') (e.preventDefault(), addTag());
       if (e.key === 'Backspace' && !tagInput.value && tags.length) (tags.pop(), drawChips(), tagInput.focus());
     });
     tagInput.addEventListener('blur', addTag);
     drawChips();
-
-    const where = h(
-      'div',
-      { class: 'seg', role: 'radiogroup', 'aria-label': 'Where it shows' },
-      ...[
-        ['list', 'grid', 'In the list'],
-        ['hidden', 'eye-off', 'Hidden'],
-        ['core', 'layers', 'tubs core'],
-      ].map(([v, ic, label]) => h('label', { class: 'seg-opt' }, h('input', { type: 'radio', name: 'place', value: v, checked: v === special }), icon(ic, 15), h('span', {}, label))),
-    );
-    const groupList = h('datalist', { id: 'group-names' });
-    api('GET', '/v1/groups').then((/** @type {{ name: string }[]} */ gs) => groupList.replaceChildren(...gs.map((g) => h('option', { value: g.name }))), () => undefined);
-    const group = h('input', { type: 'text', value: t.group ?? '', maxLength: 32, list: 'group-names', placeholder: 'No group', autocomplete: 'off' });
     const save = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Save');
-    const form = h(
-        'form',
-        {
-          class: 'organize-form',
-          onsubmit: async (/** @type {SubmitEvent} */ e) => {
-            e.preventDefault();
-            addTag();
-            const place = /** @type {HTMLInputElement | null} */ (where.querySelector('input:checked'))?.value;
-            const all = [...tags, ...(place === 'core' ? [CORE] : place === 'hidden' ? [HIDDEN] : [])];
-            save.setAttribute('aria-busy', 'true');
-            save.disabled = true;
-            try {
-              await api('PUT', `/v1/tubs/${encodeURIComponent(t.name)}/organize`, { tags: all, group: group.value.trim() || null });
-              close();
-              await after();
-            } catch (err) {
-              error.replaceChildren(errorBox(err));
-              save.removeAttribute('aria-busy');
-              save.disabled = false;
-            }
-          },
-        },
-        error,
-        h('div', { class: 'field' }, h('span', {}, 'Location'), where),
-        h('label', { class: 'field' }, h('span', {}, 'Group'), group, groupList, h('span', { class: 'hint' }, 'Type a new name to create a group.')),
-        h('div', { class: 'field' }, h('span', {}, 'Tags'), chips),
-        h('div', { class: 'actions' }, save),
-      );
-    saveOnEdit(form,save);
-    return [
-      h('h2', {}, `Organize ${t.name}`),
-      form,
-    ];
+    const form = h('form', {
+      onsubmit: async (/** @type {SubmitEvent} */ e) => {
+        e.preventDefault();
+        addTag();
+        save.setAttribute('aria-busy', 'true');
+        save.disabled = true;
+        try {
+          await api('PUT', `/v1/tubs/${encodeURIComponent(t.name)}/organize`, { tags: [...tags, ...fixed] });
+          close();
+          await after();
+        } catch (err) {
+          error.replaceChildren(errorBox(err));
+          save.removeAttribute('aria-busy');
+          save.disabled = false;
+        }
+      },
+    }, error, chips, h('div', { class: 'actions' }, save));
+    saveOnEdit(form, save);
+    return [h('h2', {}, `Tags for ${t.name}`), form];
   });
 }
 
@@ -2899,12 +3177,16 @@ async function showTubs() {
   const body = h('div', {}, skelTiles(4));
   const stage = h('div', { class: 'fleet-stage' }, body);
   const grid = h('div', { class: 'tiles fleet' });
-  const folders = h('div', { class: 'fleet-folders' });
+  /** The folders kept open, as sections. @type {Map<string, ReturnType<typeof folderSection>>} */
+  const sections = new Map();
+  const restHead = h('h2', { class: 'rest-head' }, 'Everything else');
+  const rest = h('div', { class: 'fleet-rest' }, restHead, grid);
   const coreMenu = h('div', { class: 'core-group', hidden: true },
-    iconBtn('layers', 'Tubs core', { class: 'group-open', onclick: () => groupDialog(CORE_GROUP, refresh) }));
+    iconBtn('layers', 'Tubs core', { class: 'group-open', onclick: () => openFolder(CORE_GROUP, refresh) }));
   const hiddenGrid = h('div', { class: 'tiles' });
-  const ordering = sortableTubs(grid, 'main');
-  const hiddenOrder = sortableTubs(hiddenGrid, 'hidden');
+  const ordering = sortableTubs(grid, () => 'main', () => refresh());
+  const hiddenOrder = sortableTubs(hiddenGrid, () => 'hidden', () => refresh());
+  const busy = () => ordering.busy() || hiddenOrder.busy() || [...sections.values()].some((x) => x.busy());
   const hiddenCount = h('span', { class: 'fold-count' });
   const hidden = h('details', { class: 'hidden-tubs' }, h('summary', {}, icon('eye-off', 16), h('span', {}, 'Hidden'), hiddenCount, icon('chevron', 16)), hiddenGrid);
   // Cards (the tiles, grouped) or a table (every tub on a line, with what it uses), as in Coolify; remembered here.
@@ -2956,12 +3238,14 @@ async function showTubs() {
   const profiles = projectProfiles();
   let first = true;
 
+  let asked = 0;
   const refresh = async () => {
+    const turn = ++asked;
     const { tubs, core } = await tubsAndCore();
-    if (ordering.busy() || hiddenOrder.busy()) return;
+    if (busy() || turn !== asked) return; // a later question has the newer answer
     await freshUsage(tubs, view === 'table');
-    const key = JSON.stringify([view, tubs, core, [...transit.keys()], [...tubUsage]]);
-    if ((key === drawn && !profiles.expired()) || ordering.busy() || hiddenOrder.busy()) return;
+    const key = JSON.stringify([view, tubs, core, pageOrder, [...transit.keys()], [...tubUsage]]);
+    if ((key === drawn && !profiles.expired()) || busy()) return;
     drawn = key;
     coreMenu.hidden = !core.length && !tubs.some(t => placeOf(t) === 'core');
     // A running controller is normal before the first app. Leave Core
@@ -2986,7 +3270,6 @@ async function showTubs() {
       return;
     }
     const listed = tubs.filter((t) => placeOf(t) === 'list');
-    const loose = ordering.sort(listed.filter((t) => !t.group));
     /** @type {Map<string, Tub[]>} */
     const groups = new Map();
     for (const t of listed.filter((x) => x.group)) groups.set(/** @type {string} */ (t.group), [...(groups.get(/** @type {string} */ (t.group)) ?? []), t]);
@@ -3015,10 +3298,9 @@ async function showTubs() {
         ),
     );
 
-    renew(folders, ...[...groups].sort(([x], [y]) => x.localeCompare(y)).map(([g, members]) => groupTile(g, members, refresh)));
     /** @type {Project[]} */
     const projects = tubs.some((t) => t.project) ? await api('GET', '/v1/projects').catch(() => []) : [];
-    if (ordering.busy() || hiddenOrder.busy()) { drawn = ''; return; }
+    if (busy()) { drawn = ''; return; }
     const strip = projectStrip(projects,tubs,profiles,async () => { drawn = ''; await refresh(); });
     renew(hiddenGrid, ...hid.map((t) => tubTile(t, refresh)));
     hiddenCount.textContent = String(hid.length);
@@ -3028,9 +3310,21 @@ async function showTubs() {
       body.replaceChildren(...(strip ? [strip] : []), table, hidden);
       return;
     }
-    ordering.sort(loose);
-    renew(grid, ...loose.map(t => tubTile(t, refresh)));
-    body.replaceChildren(...(strip ? [strip] : []), ...(groups.size ? [folders] : []), grid, hidden);
+    const open = pageOrder.open.filter((g) => groups.has(g));
+    for (const g of [...sections.keys()]) if (!open.includes(g)) sections.delete(g);
+    for (const g of open) {
+      if (!sections.has(g)) sections.set(g, folderSection(g, refresh));
+      sections.get(g)?.draw(groups.get(g) ?? []);
+    }
+    /** @type {{ name: string, tub?: Tub }[]} */
+    const items = [
+      ...[...groups.keys()].filter((g) => !open.includes(g)).map((g) => ({ name: folderKey(g) })),
+      ...listed.filter((t) => !t.group).map((t) => ({ name: t.name, tub: t })),
+    ];
+    renew(grid, ...ordering.sort(items).map(({ name, tub }) => (tub ? tubTile(tub, refresh) : folderTile(name.slice(7), sortedBy(name, groups.get(name.slice(7)) ?? []), refresh))));
+    restHead.hidden = !open.length;
+    rest.hidden = !items.length;
+    body.replaceChildren(...(strip ? [strip] : []), ...open.flatMap((g) => sections.get(g)?.el ?? []), rest, hidden);
     if (first) arrive([...grid.children]);
     first = false;
   };
@@ -6606,7 +6900,8 @@ async function showTub(name, section) {
                 ? { icon: 'globe', label: 'Put back on the web', disabled: busy, onclick: () => web('resume') }
                 : { icon: 'globe', label: 'Take off the web (keeps running)', disabled: busy, onclick: () => web('pause') }
               : null,
-            { icon: 'tag', label: 'Tags and group…', onclick: () => organizeDialog(tub, refresh) },
+            place === 'list' ? { icon: 'folder', label: 'Move to folder', onclick: () => folderPicker(tub, refresh) } : null,
+            { icon: 'tag', label: 'Tags', onclick: () => tagsDialog(tub, refresh) },
             { icon: 'upload', label: 'Update code', disabled: busy, onclick: () => deployDialog(name) },
             { icon: 'download', label: 'Export', disabled: busy, onclick: () => exportDialog(name) },
             { icon: 'image', label: 'Change icon', onclick: () => iconDialog(tub, refresh) },

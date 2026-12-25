@@ -50,7 +50,7 @@ body:not(.onboarding, .at-door) main:not(:has(.overview)) {
   padding: clamp(8px, 1.3vw, 24px);
   min-height: 580px;
 }
-body:not(.at-door) :is(.panel, .tile, .group-tile, .card, details.fold, .secnav, dialog, .menu-list, .toast) {
+body:not(.at-door) :is(.panel, .tile, .card, details.fold, .secnav, dialog, .menu-list, .toast) {
   border-radius: var(--tile-radius);
   border: 1px solid #ffffff0e;
   background: linear-gradient(145deg, #131313, #0e0e0e);
@@ -70,7 +70,7 @@ body:not(.at-door) .menu-item {
   border-radius: 12px;
   min-height: 43px;
 }
-body:not(.at-door) :is(.tile, .group-tile):hover {
+body:not(.at-door) .tile:hover {
   background: #181818;
 }
 body:not(.at-door) .secnav {
@@ -2652,27 +2652,19 @@ body.onboarding .workspace .nav { display: none; }
   padding: 2px;
 }
 .workspace .tt-acts .tile-actions .btn { width: 35px; height: 35px; min-height: 35px; }
-:is(.tile, tr, .quick-tub):is([data-tone=off], [data-tone=paused]) :is(.mark, .tile-main, .tt-name a span:last-child, .tub-name) {
+:is(.tile, tr, .quick-tub):is([data-tone=off], [data-tone=paused]) :is(.mark:not(.mini), .folder-icon, .tile-main, .tt-name a span:last-child, .tub-name) {
   filter: grayscale(1);
   opacity: .62;
 }
 .tub-table tr:is([data-tone=off], [data-tone=paused]) td:not(.tt-acts) { color: #aaaeb3; }
-.workspace .fleet-folders { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 var(--gutter); }
-.workspace .fleet-folders .group-tile { border-radius: 15px; max-width: 100%; }
-.fleet-folders .group-open {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  max-width: 100%;
-  padding: 12px 16px;
-  color: var(--ink);
-  font: inherit;
-  border: none;
-  background: none;
-  cursor: pointer;
-}
-.fleet-folders strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fleet-folders .muted { white-space: nowrap; }
+/* A folder kept open: a heading with its tubs beneath. */
+.folder-section { margin: 0 0 26px; }
+.section-head { display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 0 4px 6px; }
+.section-head h2 { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 17px; font-weight: 650; }
+.section-state { flex: none; color: var(--ink-3); font-size: 14px; }
+.section-state[data-tone=warn] { color: var(--tone, var(--warn)); }
+.rest-head { display: flex; align-items: center; min-height: 44px; margin: 0 4px 6px; font-size: 17px; font-weight: 650; }
+.rest-head[hidden] { display: none; }
 .workspace .core-group { background: none; border: none; }
 .workspace .core-group .btn { width: 42px; height: 42px; }
 .workspace .tiles.fleet {
@@ -2700,7 +2692,8 @@ body.onboarding .workspace .nav { display: none; }
   .workspace .fleet-head .row { grid-column: 1; grid-row: 2; justify-content: space-between; }
   .workspace .fleet-head .tally { grid-row: 3; }
   .workspace .fleet .tile:not(.tile-skel) { padding: 13px; gap: 10px; }
-  .workspace .fleet .tile > .mark { height: 40px; width: 40px; }
+  .workspace .fleet .tile > :is(.mark, .folder-icon) { height: 40px; width: 40px; }
+  .folder-icon { padding: 4px; gap: 2px; border-radius: 12px; }
 }
 .workspace .secnav .adv-toggle {
   border: 0;
@@ -3278,7 +3271,7 @@ body:not(.at-door):has(main .overview) { background: var(--rim); }
 body:has(main .overview) > .sea { display: none; }
 @media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) {
   @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
-    body:not(.at-door) .workspace main:not(:has(.overview)) :is(.panel,.tile:not(:hover),.group-tile:not(:hover),.fleet-head) {
+    body:not(.at-door) .workspace main:not(:has(.overview)) :is(.panel,.tile:not(:hover),.fleet-head) {
       background: linear-gradient(142deg, #131313f2, #0e0e0eeb);
       -webkit-backdrop-filter: blur(16px);
       backdrop-filter: blur(16px);
@@ -3287,10 +3280,22 @@ body:has(main .overview) > .sea { display: none; }
 }
 
 .sortable-tubs { position: relative; }
-.sortable-tubs.arranging .tile[data-tub] { cursor: grab; touch-action: none; }
-.sortable-tubs.arranging .tile[data-tub] > * { pointer-events: none; }
+/* What a dragged tub joins when it is let go. */
+body:not(.at-door) .tile.joining { background: #1a1a1a; border-color: #fff; box-shadow: 0 0 26px #ffffff40, 0 0 90px #ffffff24; animation: none !important; }
+.tile.joining .folder-icon, .tile.joining > .mark { transform: scale(1.12); }
+.folder-section.joining > .tiles { border-radius: 22px; outline: 1px solid #fff; outline-offset: 6px; box-shadow: 0 0 60px #ffffff1f; }
+/* The card shrinks, so what it will join stays in view. */
+body:not(.at-door) .tile.floating-tub { transition: scale 160ms var(--ease); }
+body:not(.at-door) .tile.floating-tub.joins:not([data-note]) { scale: .5; }
+body .sortable-tubs.dragging:has(.joining) .tile.picked { outline-color: transparent; }
+.floating-tub[data-note]::after {
+  content: attr(data-note); position: absolute; top: calc(100% + 10px); left: 50%; translate: -50% 0;
+  padding: 7px 13px; border-radius: 40px; background: #fff; color: #050505; font-size: 13px; font-weight: 600; white-space: nowrap;
+}
+.sortable-tubs.arranging .tile:is([data-tub], [data-folder]) { cursor: grab; touch-action: none; }
+.sortable-tubs.arranging .tile:is([data-tub], [data-folder]) > * { pointer-events: none; }
 .sortable-tubs.arranging .tile.picked { outline: 2px solid #f6f6f2; outline-offset: -2px; }
-.sortable-tubs.dragging .tile.picked { opacity: .35; }
+.sortable-tubs.dragging .tile.picked { opacity: .35 !important; } /* over what the arrival left */
 .sortable-tubs.dragging { cursor: grabbing; }
 .arranging .tile-actions, .floating-tub .tile-actions { visibility: hidden; }
 body:not(.at-door) .tile.floating-tub {
@@ -4493,6 +4498,7 @@ body .popup.popup :is(.btn-primary, .btn-cloudflare):not(.actions *, .grant-row 
 .popup :is(.kinds, .fleet-roles) { margin: 0; }
 .popup .fleet-roles > legend, .popup .kinds:first-of-type:has([name=kind]) > legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .popup .tag-input { min-height: var(--line-h); padding: 8px 14px; border: 1px solid #ffffff1f; border-radius: 18px; background: #0c0c0c; }
+body .popup.popup .tag-input input[type=text]:is(input, :focus) { min-height: 28px; height: auto; padding: 0 4px; border: 0; border-radius: 0; background: none; box-shadow: none; }
 .popup .tag-input:focus-within { outline: none; border-color: #ffffff4d; box-shadow: 0 0 26px #ffffff2e; }
 .popup .drop { border-radius: 18px; background: #0c0c0c; border-color: #ffffff2e; }
 .popup .deploy-replaces { background: none; border: 0; padding: 0; justify-content: center; }
@@ -4525,7 +4531,17 @@ body .popup.popup .icon-find input { flex: 1; min-width: 0; height: 100%; paddin
 .folder-title { display: flex; align-items: center; justify-content: center; gap: 8px; }
 /* One thing to press: with a head to choose, the code's button waits for a code. */
 .popup .relay-form:has(.head-choice) .connect-entry:has(input:placeholder-shown) .btn { display: none; }
-.folder-dialog.popup { --popup-w: 720px; }
+.popup:has(> .folder-tiles) { --popup-w: 720px; }
+.folder-name { max-width: 100%; padding: 4px 12px; border: 0; border-radius: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: none; color: inherit; font: inherit; letter-spacing: inherit; cursor: text; }
+.folder-name:hover { background: #ffffff12; }
+.popup .folder-title input[type=text] { width: min(100%, 360px); text-align: center; font-size: 18px; font-weight: 600; }
+.folder-choices { display: grid; gap: 8px; }
+.folder-choice { display: flex; align-items: center; gap: 13px; width: 100%; min-height: 54px; padding: 10px 18px; border: 1px solid #ffffff1a; border-radius: 16px; background: none; color: var(--ink); font: inherit; font-weight: 550; text-align: left; cursor: pointer; }
+.folder-choice > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-choice .icon { color: var(--ink-3); }
+.folder-choice:hover { background: #ffffff0d; border-color: #ffffff3d; }
+.folder-choice[aria-current] { border-color: #ffffff66; }
+.folder-choice[aria-current] .icon-check { color: #fff; }
 .usage-history.popup { --popup-w: 1040px; }
 .usage-history .history-controls { justify-content: center; margin: 0; gap: 12px; }
 .setup-dialog.popup:has(.account-panel iframe) { --popup-w: 560px; }

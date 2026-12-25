@@ -462,6 +462,12 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
   /** tubs.dev switched on or off on this page, per state; forgotten on every page load. */
   const usageChoice = new Map<string, boolean>();
   const relayNow = new Map<string, boolean>();
+  /** The folders on the tubs page, per state; what a page changes stays. */
+  const foldersBy = new Map<string, { of: Map<string, string | null>; order: Record<string, string[]>; open: string[] }>();
+  const foldersOf = (mode: string) => {
+    if (!foldersBy.has(mode)) foldersBy.set(mode, { of: new Map(Object.values(all).filter((t) => t.group).map((t) => [String(t.name), String(t.group)])), order: {}, open: mode === 'folder-open' ? ['Media'] : [] });
+    return foldersBy.get(mode)!;
+  };
   /** Tubs switched on or off the mesh on this page, forgotten on every page load. */
   const meshOn = new Map<string, boolean>();
   /** The dashboard at <name>.tubs.dev as a second address, switched on, until the page is opened again. */
@@ -729,7 +735,36 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           { name: 'notes', containers: 2, cpuPercent: 0.4, memoryBytes: 180 * 1024 ** 2, diskBytes: 6e7 },
         ], docker: [{ type: 'Images', bytes: 22e9, reclaimableBytes: 9e9 }, { type: 'Containers', bytes: 4e8, reclaimableBytes: 0 }, { type: 'Local Volumes', bytes: 6e9, reclaimableBytes: 1e9 }, { type: 'Build Cache', bytes: 3e9, reclaimableBytes: 3e9 }] });
       }
-      if (p === '/v1/groups') return json(200, [{ name: 'Media', tubs: ['jellyfin', 'radarr', 'sonarr'] }]);
+      const folders = foldersOf(mode);
+      if (p === '/v1/groups' && req.method === 'GET') {
+        const names = [...new Set([...folders.of.values()])].filter((x): x is string => !!x).sort();
+        return json(200, names.map((name) => ({ name, tubs: [...folders.of].filter(([, g]) => g === name).map(([t]) => t) })));
+      }
+      if (p === '/v1/groups') {
+        const b = (await body()) as { tubs: string[] };
+        const used = new Set(folders.of.values());
+        let name = 'New folder';
+        for (let n = 2; used.has(name); n++) name = `New folder ${n}`;
+        for (const t of b.tubs) folders.of.set(t, name);
+        return json(200, { name, tubs: b.tubs });
+      }
+      const folder = /^\/v1\/groups\/([^/]+)(\/open)?$/.exec(p);
+      if (folder) {
+        const was = decodeURIComponent(folder[1]!);
+        const b = req.method === 'DELETE' ? {} : await body();
+        if (folder[2]) folders.open = [...folders.open.filter((x) => x !== was), ...(b.on ? [was] : [])];
+        else for (const [t, g] of folders.of) if (g === was) folders.of.set(t, typeof b.name === 'string' ? b.name : null);
+        if (!folder[2]) folders.open = folders.open.map((x) => (x === was ? String(b.name) : x));
+        return json(200, {});
+      }
+      if (p === '/v1/tubs-order') {
+        if (req.method === 'PUT') {
+          const b = (await body()) as { scope: string; order: string[] };
+          if (b.scope === 'open') folders.open = b.order;
+          else folders.order[b.scope] = b.order;
+        }
+        return json(200, { order: folders.order, open: folders.open });
+      }
       if (p === '/v1/services/usage' && isPublic(mode)) return json(403, { error: 'Shebang services are in beta: enter your access code in Settings > Shebang services' });
       if (p === '/v1/services/usage') {
         return json(200, { tier: 'free', unlimited: false, source: 'services', items: [
@@ -1076,7 +1111,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       if (p === '/v1/projects') return json(200, mode === 'fresh' || mode === 'empty' ? [] : [notesProject]);
       if (p === '/v1/projects/notes') return json(200, notesProject);
       if (p.startsWith('/v1/projects/')) return json(404, { error: `no tub here is part of a project named ${decodeURIComponent(p.slice(13))}` });
-      if (p === '/v1/tubs') return json(200, mode === 'fresh' || mode === 'empty' || mode === 'core-only' ? [] : mode === 'busy' ? Object.values(all).map((t) => (t.name === 'notes' ? { ...t, activity: 'deploying' } : t)) : Object.values(all));
+      if (p === '/v1/tubs') return json(200, mode === 'fresh' || mode === 'empty' || mode === 'core-only' ? [] : mode === 'busy' ? Object.values(all).map((t) => (t.name === 'notes' ? { ...t, activity: 'deploying' } : t)) : Object.values(all).map((t) => ({ ...t, group: foldersOf(mode).of.get(String(t.name)) ?? undefined })));
       if (p === '/v1/analytics') {
         if (req.method === 'PUT') {
           const b = (await body()) as { mode?: string; traffic?: boolean };
@@ -1148,6 +1183,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         if (rest === 'terminal') return json(200, mode === 'term-fail' ? { ok: false, reason: "There is no shell (/bin/sh) in web's image, so it can't open a terminal. Its output is in the boot log and Logs." } : { ok: true });
         if (rest === 'organize') {
           const b = await body();
+          if (b.group !== undefined) foldersOf(mode).of.set(String(tub.name), (b.group as string | null) || null);
           return json(200, { ...tub, ...(Array.isArray(b.tags) ? { tags: b.tags } : {}), ...(b.group !== undefined ? { group: b.group ?? undefined } : {}) });
         }
         // Environment: notes needs SMTP_HOST, which is empty; DATABASE_URL and SECRET_KEY are set.

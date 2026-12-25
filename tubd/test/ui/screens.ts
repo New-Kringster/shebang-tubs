@@ -645,7 +645,7 @@ export const SCREENS: Screen[] = [
   { name: 'overview-updates', hash: '#/', ready: '#update-label:text("Update Now")', then: async p => { await p.click('[data-open="Updates"]'); } },
   { name: 'settings-starred', mode: 'starred', hash: '#/settings/about', ready: '.starred' },
   { name: 'settings-instance-key', hash: '#/settings/key', ready: '.agent-cards [open]' },
-  { name: 'tubs', hash: '#/tubs', ready: '.group-tile' },
+  { name: 'tubs', hash: '#/tubs', ready: '.folder-tile' },
   { name: 'tubs-loading', mode: 'slow', hash: '#/tubs', ready: '.tile-skel' },
   { name: 'tubs-empty', mode: 'empty', hash: '#/tubs', ready: '.first-tub' },
   { name: 'tubs-core-only', mode: 'core-only', hash: '#/tubs', ready: '.first-tub', then: async p => {
@@ -661,18 +661,45 @@ export const SCREENS: Screen[] = [
     await p.locator('.tile[data-tub="flashdeck"] .menu .btn').click();
     await p.waitForSelector('.menu.open .menu-item:visible');
   } },
-  { name: 'tubs-group', hash: '#/tubs', ready: '.group-tile', screenOnly: true, then: async (p) => {
-    await p.locator('.group-tile', { hasText: 'Media' }).locator('.group-open').click();
+  { name: 'tubs-folder', hash: '#/tubs', ready: '.folder-tile', screenOnly: true, then: async (p) => {
+    await p.locator('.folder-tile .tile-name').click();
     await p.waitForSelector('dialog.folder-dialog .tile:not(.tile-skel)');
+  } },
+  { name: 'tubs-folder-name', hash: '#/tubs', ready: '.folder-tile', screenOnly: true, then: async (p) => {
+    await p.locator('.folder-tile .tile-name').click();
+    await p.locator('.folder-name').click();
+    await p.waitForSelector('dialog.folder-dialog .tile:not(.tile-skel)');
+  } },
+  { name: 'tubs-folder-menu', hash: '#/tubs', ready: '.folder-tile', screenOnly: true, then: async (p) => {
+    await p.locator('.folder-tile .menu .btn').click();
+    await p.waitForSelector('.menu.open .menu-item:visible');
+  } },
+  { name: 'tubs-folder-open', mode: 'folder-open', hash: '#/tubs', ready: '.folder-section .tile' },
+  // A tub held over a folder: it lights up, and letting go puts the tub in.
+  { name: 'tubs-folder-drop', hash: '#/tubs', ready: '.folder-tile', screenOnly: true, then: async (p) => {
+    const [tub, folder] = [p.locator('.fleet .tile[data-tub]').first(), p.locator('.folder-tile')];
+    await tub.locator('.tile-name').hover();
+    await p.waitForTimeout(500); // the tiles have arrived
+    const [a, b] = [(await tub.boundingBox())!, (await folder.boundingBox())!];
+    await p.mouse.move(a.x + 90, a.y + 40);
+    await p.mouse.down();
+    await p.waitForSelector('.floating-tub');
+    await p.mouse.move(a.x + 90 + b.x - a.x + 24, a.y + 40 + b.y - a.y + 14, { steps: 6 });
+    await p.waitForSelector('.folder-tile.joining');
+  } },
+  { name: 'tubs-move', hash: '#/tubs', ready: '.tile[data-tub="flashdeck"]', screenOnly: true, then: async (p) => {
+    await p.locator('.tile[data-tub="flashdeck"] .menu .btn').click();
+    await p.locator('.menu.open .menu-item', { hasText: 'Move to folder' }).click();
+    await p.waitForSelector('dialog[open] .folder-choice');
   } },
   { name: 'tubs-core', mode: 'mesh-own', hash: '#/tubs', ready: '.core-group .group-open', screenOnly: true, then: async (p) => {
     await p.locator('.core-group .group-open').click();
     await p.waitForSelector('dialog.folder-dialog .core-tile');
   } },
-  { name: 'tubs-organize', hash: '#/tubs', ready: '.tile[data-tub="flashdeck"]', screenOnly: true, then: async (p) => {
+  { name: 'tubs-tags', hash: '#/tubs', ready: '.tile[data-tub="flashdeck"]', screenOnly: true, then: async (p) => {
     await p.locator('.tile[data-tub="flashdeck"] .menu .btn').click();
-    await p.locator('.menu.open .menu-item', { hasText: 'Tags and group' }).click();
-    await p.waitForSelector('dialog[open] .seg');
+    await p.locator('.menu.open .menu-item', { hasText: 'Tags' }).click();
+    await p.waitForSelector('dialog[open] .tag-input');
   } },
   // Start pressed: the tile says Starting… until the tub runs, never Stopped first.
   { name: 'tubs-starting', hash: '#/tubs', ready: '.tile[data-tub="beadreader"]', then: async (p) => {
