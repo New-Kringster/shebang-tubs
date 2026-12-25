@@ -4520,6 +4520,8 @@ input.switch:checked, .workspace .adv-toggle[aria-pressed=true] .adv-switch { --
 .tide #water .bloom { filter: blur(11px); opacity: .85; }
 .tide #water .glint { stroke: #fff; filter: drop-shadow(0 0 5px #9deaff); }
 .tide #tubbie { filter: saturate(1.25) brightness(1.1) drop-shadow(0 6px 30px #1f9dff70); }
+/* The hat keeps its color when it floats off on its own canvas. */
+.tide #cap { filter: saturate(1.25) brightness(1.1); }
 /* Each app's icon is its own small light. */
 .tide .tub-link:hover .mark, .workspace .tile:hover > .mark { --lit: var(--c, #fff); box-shadow: 0 0 26px color-mix(in oklab, var(--c, #fff) 45%, transparent); }
 /* What needs you. */
