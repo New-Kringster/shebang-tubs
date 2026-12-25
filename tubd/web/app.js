@@ -13211,7 +13211,10 @@ function dashboardHome(d, domain, redraw) {
   const at = h('strong', { class: 'dash-host' });
   const note = h('p', {}, 'Your dashboard opens only on your network. This address stays reserved for GitHub webhooks and agents with a key.');
   const show = (/** @type {boolean} */ on) => {
-    at.replaceChildren(host && d.state === 'reserved' && on ? out(`https://${host}`, {}, host) : host ?? d.name);
+    // A long address breaks after the dashboard's own name, never inside the domain.
+    const dot = (host ?? '').indexOf('.') + 1;
+    const words = host ? [host.slice(0, dot), h('wbr'), host.slice(dot)] : [d.name];
+    at.replaceChildren(...(host && d.state === 'reserved' && on ? [out(`https://${host}`, {}, ...words)] : words));
     mark.replaceChildren(icon(host && on ? 'globe' : 'lock', 20));
     note.hidden = on || !host;
   };

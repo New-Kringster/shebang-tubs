@@ -3124,7 +3124,9 @@ body .workspace .settings-page .fold-body .address-list .shared-proxies > .tunne
   .settings-page .add-domain { position: relative; min-height: 32px; }
   .settings-page .add-domain::after { content: ""; position: absolute; inset: -6px 0; }
   .dash-box { grid-template-columns: auto minmax(0,1fr); padding-block: 8px; }
-  .dash-host { margin-right: 0; }
+  .dash-host { margin-right: 0; font-size: 15px; }
+  .dash-at { gap: 0; }
+  .dash-at > .btn:last-child { margin-right: -12px; }
   .dash-public { grid-column: 2; justify-content: space-between; min-height: 44px; }
   .address-row .tunnel-state[data-tone=ok] .address-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .address-more { padding: 2px 16px 16px; }
