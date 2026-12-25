@@ -1211,7 +1211,7 @@ export async function run({
       await pair.cancel();
       if (clipboard.readText().trim() === link) clipboard.clear();
     },
-    async fleetAccess({ id, scope, agree, confirmed, role }) {
+    async fleetAccess({ id, scope, agree, terms, confirmed, role }) {
       const row = fleet.row(id);
       check(row.origin?.startsWith('http:') && !pair.pending,
         'Open the private dashboard as its owner to change Connect.');
@@ -1259,7 +1259,9 @@ export async function run({
         check(!status.connected || status.id, 'Wait for this machine to reconnect to Fleet.');
         check(status.agreed || agree === true, 'Services settings changed. Open Connect again.');
         const ticket = await approval(account, portalUrl, scope, status.subject === account.subject ? status.id ?? null : null, agree === true, role,
-          scope === 'manage' && status.viewAvailable === true);
+          scope === 'manage' && status.viewAvailable === true,
+          // Older versions of tubs refuse a field they don't know.
+          agree === true && status.terms && /^\d{4}-\d\d-\d\d$/.test(terms) ? terms : undefined);
         status = await fleet.direct(row, 'connect', post(ticket.permission), 20000);
         check(status.id === ticket.id, 'The registered machine changed. Check your Fleet.');
         const saved = data.machines.find(m => m.id === id && m.origin === row.origin);

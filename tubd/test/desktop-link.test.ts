@@ -52,7 +52,8 @@ async function setup(t: TestContext) {
   await once(broker, 'listening');
   const desktop = new DesktopLink({ auth, addresses: () => ['http://127.0.0.1:' + port] });
   let consent = true;
-  const remote = new RemoteDashboard({ dir, owner: () => auth.fleetSubject, bind: (sub, session) => auth.bindFleet(sub, session), consent: () => consent, name: () => 'box', desktop,
+  const agreedTo: (string | undefined)[] = [];
+  const remote = new RemoteDashboard({ dir, owner: () => auth.fleetSubject, bind: (sub, session) => auth.bindFleet(sub, session), consent: () => consent, agree: async terms => { agreedTo.push(terms); consent = true; }, name: () => 'box', desktop,
     localPort: (broker.address() as AddressInfo).port, store: { async list() { return []; }, async start() {}, async stop() {} } });
   auth.remoteControl = () => remote.controlled;
   await remote.init();
@@ -102,7 +103,7 @@ async function setup(t: TestContext) {
     await Promise.race([once(secure, 'secureConnect'), once(secure, 'close').then(() => { throw Error('Refused'); })]);
     return client(secure);
   }
-  return { auth, remote, desktop, dir, port, origins, opened, links, manage, viaConnect, direct, hello: () => hello, online: () => until(() => remote.status().online, 'Connect is up'),
+  return { auth, remote, desktop, dir, port, agreedTo, origins, opened, links, manage, viaConnect, direct, hello: () => hello, online: () => until(() => remote.status().online, 'Connect is up'),
     set dash(value: typeof dash) { dash = value; }, set consent(value: boolean) { consent = value; } };
 }
 
@@ -123,6 +124,21 @@ function call(session: ClientHttp2Session, method: string, url: string, headers:
     req.end(body);
   });
 }
+
+test('turning on Connect records the terms that were shown, and only a real version', async t => {
+  const m = await setup(t);
+  const ask = { scope: 'show', sub: 'one', code: 'c'.repeat(43), agree: true };
+  const { terms } = await m.remote.connection();
+  assert.match(terms, /^\d{4}-\d\d-\d\d$/);
+  m.consent = false;
+  for (const bad of [1, '', 'latest']) await assert.rejects(m.remote.connect({ ...ask, terms: bad }), { status: 400 });
+  assert.deepEqual(m.agreedTo, []);
+  await m.remote.connect({ ...ask, terms });
+  m.consent = false;
+  await m.remote.connect(ask); // an older Desktop
+  await m.remote.connect({ ...ask, terms }); // agreed already: nothing to record
+  assert.deepEqual(m.agreedTo, [terms, undefined]);
+});
 
 test('the linked account gets the whole dashboard through Connect, with no other sign-in', async t => {
   const m = await setup(t);

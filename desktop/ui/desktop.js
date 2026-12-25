@@ -1,5 +1,5 @@
 import { onboarding, setupPages, lookClass } from './onboarding.js';
-import { serviceTerms } from './assets/services-terms.js';
+import { serviceTerms, termsVersion } from './assets/services-terms.js';
 import { desktopTools } from './assets/desktop-tools.js';
 import * as hostTerminal from './host.js';
 import { liveScreens, bytes } from './live.js';
@@ -1495,7 +1495,7 @@ async function act(key, id, form) {
       notice('');
       document.body.classList.add('busy');
       access = await send('fleetAccess', { id: accessId, scope, confirmed, role: form?.role,
-        agree: key === 'enable-connect' && !access.agreed });
+        agree: key === 'enable-connect' && !access.agreed, terms: termsVersion });
       // Someone else took it out of Fleet at the same moment.
       if (access.ended === 'hide') {
         render('fleet');
