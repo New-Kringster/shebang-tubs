@@ -105,14 +105,14 @@ export function drawSea(root, value, severity) {
   const scale = Math.max(2.6, w / 158);
   let art = `<defs>
   <linearGradient id="depth" x1="0" x2="0" y1="0" y2="1">
-   <stop stop-color="#65c9ea"/><stop offset=".24" stop-color="#2676a3"/><stop offset=".65" stop-color="#244666"/><stop offset="1" stop-color="#292b2d"/>
+   <stop stop-color="#4fdcff"/><stop offset=".24" stop-color="#0a86d8"/><stop offset=".65" stop-color="#0a3560"/><stop offset="1" stop-color="#020407"/>
   </linearGradient>
   <linearGradient id="surf" x1="0" x2="1" y1="0" y2="0">
-   <stop stop-color="#82b4d8"/><stop offset=".35" stop-color="#edfafe"/><stop offset=".6" stop-color="#99e7f7"/><stop offset=".87" stop-color="#ecffff"/><stop offset="1" stop-color="#7fc1d9"/>
+   <stop stop-color="#5cc4ff"/><stop offset=".35" stop-color="#edfafe"/><stop offset=".6" stop-color="#7aecff"/><stop offset=".87" stop-color="#ecffff"/><stop offset="1" stop-color="#5fd4ff"/>
   </linearGradient>
   <clipPath id="under"><path d="${line + close}"/></clipPath>
   <pattern id="foam" patternUnits="userSpaceOnUse" width="${scale}" height="${scale}">
-   <circle fill="#aeecff" cx="${scale / 2}" cy="${scale / 2}" r="${scale * 0.29}"/>
+   <circle fill="#8fe9ff" cx="${scale / 2}" cy="${scale / 2}" r="${scale * 0.29}"/>
   </pattern>
  </defs>`;
   if (machine) {
@@ -151,8 +151,8 @@ export function drawSea(root, value, severity) {
 
   art += `<g clip-path="url(#under)" opacity="${machine ? 1 : 0.48}">
   <path d="${line + close}" fill="url(#depth)"/>
-  <path d="${curve(-4, H * 0.072) + close}" fill="#15395b" opacity=".46"/>
-  <path d="${curve(6, H * 0.076) + close}" fill="#233b56" opacity=".65"/>
+  <path d="${curve(-4, H * 0.072) + close}" fill="#062a52" opacity=".5"/>
+  <path d="${curve(6, H * 0.076) + close}" fill="#03152b" opacity=".62"/>
   <path d="${line + close}" fill="url(#foam)" opacity=".43"/>`;
   for (let j = 1; j <= 16; j++) {
     const d = curve(j * 0.72, H * 0.013 * j);
@@ -165,8 +165,10 @@ export function drawSea(root, value, severity) {
       (0.72 * Math.exp(-j * 0.17)).toFixed(3) +
       '"/>';
   }
+  // The waterline is the brightest thing on the page: its light spills over both sides.
+  art += `</g><path class="bloom" d="${line}" fill="none" stroke="#38c8ff" stroke-width="${scale * 3}"/>`;
   art +=
-    '</g><path d="' +
+    '<path d="' +
     line +
     '" fill="none" stroke="url(#surf)" stroke-width="' +
     scale * 0.78 +
@@ -200,7 +202,7 @@ export function drawSea(root, value, severity) {
   // Only tween matching contours. Stretching the entire SVG distorts the duck
   // and can briefly lift the water through the status text on the way down.
   const moving = previous && previous !== level && !matchMedia('(prefers-reduced-motion:reduce)').matches;
-  const contours = () => [...water.querySelectorAll('#under path, g[clip-path] path, :scope > path[stroke-dasharray]')];
+  const contours = () => [...water.querySelectorAll('#under path, g[clip-path] path, :scope > .bloom, :scope > path[stroke-dasharray]')];
   const before = moving ? contours().map((path) => getComputedStyle(path).getPropertyValue('d')) : [];
   const duckPosition = () => /** @type {SVGGElement|null} */ (water.querySelector('g#duck'))?.transform.baseVal.getItem(0).matrix;
   const oldDuck = duckPosition();

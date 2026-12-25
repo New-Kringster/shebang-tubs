@@ -1,10 +1,10 @@
 /* The self-hosted editor uses the dashboard's frame and palette. */
 :root {
-  --ground: #1b1c1e;
-  --ground-2: #202123;
-  --plate: #303133;
-  --plate-hi: #414345;
-  --plate-top: #505255;
+  --ground: #000000;
+  --ground-2: #040404;
+  --plate: #0f0f0f;
+  --plate-hi: #1c1c1c;
+  --plate-top: #282828;
   --ink: #f6f6f2;
   --ink-2: #d2d3d4;
   --ink-3: #b5b7bb;
@@ -51,16 +51,16 @@
 .map { background: var(--ground-2); border: 0; box-shadow: inset 0 1px 5px #0003; }
 .grid-dot { fill: #ffffff1a; }
 .map-controls, .map-gauges {
-  background-color: #353638; border: none; box-shadow: var(--rim), 0 4px 12px #0002;
+  background-color: #131313; border: none; box-shadow: var(--rim), 0 4px 12px #0002;
 }
 .map-controls { border-radius: 24px; }
 .map-gauges { border-radius: 18px; }
 .map-controls .btn { background: transparent; box-shadow: none; }
 .map-controls .btn:hover { background: var(--plate-top); }
-.net .net-body { rx: 17px; fill: color-mix(in srgb, var(--cable) 8%, #383a3d); }
-.tile > rect { rx: 14px; fill: #37393c; stroke: #ffffff1c; }
-.tile.project-focus:not(.selected, .lifted, .drop-target, :focus-visible) > rect { stroke: #78baff; stroke-width: 2; fill: #2d4054; }
-.tile-dot { stroke: #37393c; }
+.net .net-body { rx: 17px; fill: color-mix(in srgb, var(--cable) 12%, #0d0d0d); }
+.tile > rect { rx: 14px; fill: #121212; stroke: #ffffff1c; }
+.tile.project-focus:not(.selected, .lifted, .drop-target, :focus-visible) > rect { stroke: #5cb0ff; stroke-width: 2; fill: #2d4054; }
+.tile-dot { stroke: #121212; }
 .tile-icon { color: var(--ink); }
 .handle { fill: var(--ground-2); }
 .net-name { font-size: 15px; }
@@ -105,7 +105,7 @@
   .machines :is(td, th) { padding-inline: 8px; }
 }
 .btn.primary, .seg-btn.on {
-  color: #212224; background: #f2f2ef; border-color: transparent;
+  color: #050505; background: #f2f2ef; border-color: transparent;
 }
 @media (min-width: 332px) and (max-width: 370px) {
   .map-gauges { display: flex; }
@@ -146,7 +146,7 @@
   align-items: start;
   padding: 20px 10px 16px;
   margin-block: 16px;
-  background: #202123;
+  background: #040404;
   border-radius: 16px;
   color: var(--ink);
   text-align: center;
@@ -156,7 +156,7 @@
   display: grid; place-items: center;
   width: 54px; height: 54px;
   border-radius: 16px;
-  background: #383a3d;
+  background: #161616;
   box-shadow: inset 0 1px 1px #ffffff20;
 }
 .link-cut {

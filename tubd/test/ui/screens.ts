@@ -1423,6 +1423,14 @@ export const SCREENS: Screen[] = [
       await p.waitForSelector('dialog[open] input');
     },
   },
+  { name: 'settings-rename-refused', hash: '#/settings/public', ready: '.dash-box', then: async (p) => {
+    await p.route('**/v1/instance', (r) => r.request().method() === 'PUT' ? r.fulfill({ status: 409, json: { error: 'harbour.ocrelo.com is taken. Choose another name.' } }) : r.fallback());
+    await p.getByRole('button', { name: 'Rename' }).click();
+    await p.keyboard.press('ControlOrMeta+a');
+    await p.keyboard.type('harbour');
+    await p.keyboard.press('Enter');
+    await p.waitForSelector('.rename-error:not(:empty)');
+  } },
   { name: 'settings-rules', hash: '#/settings/rules', ready: '.rules-card .rules-own .rule' },
   { name: 'settings-agents', hash: '#/settings/agents', ready: '.agent-list .agent-row' },
   { name: 'settings-agents-ask', mode: 'agent-ask', hash: '#/settings/agents', ready: '.agent-list .agent-row.waiting' },
