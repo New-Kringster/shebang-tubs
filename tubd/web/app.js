@@ -4,6 +4,9 @@
 // (the h() helper), never innerHTML.
 
 import { endpointPicker, rackColor, vlanInk } from './mesh/vlan.js';
+import { area as dotArea, colors, cores as coreSquares, dissolve, Dots, play, tank, TANK } from './dots.js';
+import { nightfall } from './night.js';
+import { calmScene, channelScene, setupScene, starScene, updateTrack } from './scene.js';
 import { drawSea } from './tide.js';
 import { pressure, pressureBands } from './pressure.js';
 import { aquarium } from './aquarium.js';
@@ -3551,8 +3554,8 @@ async function showTubs() {
       body.replaceChildren(
         h(
           'div',
-          { class: 'panel empty first-tub', dataset: { grow: 'grass' } },
-          disc('off', 'box', 'big'),
+          { class: 'panel empty first-tub' },
+          calmScene(),
           h('h2', {}, 'Deploy your first tub'),
           h('p', {}, 'Start with a template or bring your own app.'),
           h('div', { class: 'row' },
@@ -3602,6 +3605,7 @@ async function showTubs() {
     if (view === 'table') {
       renew(table, tubTable(listed.sort(byName), refresh));
       body.replaceChildren(...(strip ? [strip] : []), table, hidden);
+      fadeOff(body);
       return;
     }
     const open = pageOrder.open.filter((g) => groups.has(g));
@@ -3619,6 +3623,7 @@ async function showTubs() {
     restHead.hidden = !open.length;
     rest.hidden = !closed.length && !loose.length;
     body.replaceChildren(...(strip ? [strip] : []), ...open.flatMap((g) => sections.get(g)?.el ?? []), rest, hidden);
+    fadeOff(body);
     if (first) arrive([...folderGrid.children, ...grid.children]);
     first = false;
   };
@@ -6186,7 +6191,9 @@ function sysGraph(name, cls, opts = {}) {
   const dot = h('span', { class: `sys-dot sys-${cls}`, hidden: true });
   const tip = h('div', { class: 'sys-tip', hidden: true });
   const empty = h('p', { class: 'sys-wait muted small', hidden: true }, 'Collecting: this fills in over the next few minutes.');
-  const area = h('div', { class: 'sys-area' }, svg, cross, dot, tip, empty);
+  // Solid at the line, and dots below it.
+  const dots = new Dots(1, 1);
+  const area = h('div', { class: 'sys-area' }, dots.canvas, svg, cross, dot, tip, empty);
   const yTop = h('span', { class: 'sys-y', style: 'top: 0%' }, fmt(100));
   const yMid = h('span', { class: 'sys-y', style: 'top: 50%' }, fmt(50));
   const plot = h('div', { class: 'sys-plot', role: 'img' }, yTop, yMid, h('span', { class: 'sys-y', style: 'top: 100%' }, fmt(0)), area);
@@ -6195,7 +6202,24 @@ function sysGraph(name, cls, opts = {}) {
   const axis = h('div', { class: 'sys-x muted' }, from, mid, h('span', {}, 'now'));
   /** @type {number[]} */ let at = [];
   /** @type {number[]} */ let vals = [];
-  let t0 = 0, t1 = 1, top = 100;
+  let t0 = 0, t1 = 1, top = 100, gapMs = 90_000;
+  const drawDots = () => {
+    const { clientWidth: wide, clientHeight: tall } = area;
+    if (!wide || !tall) return;
+    dots.resize(wide, tall);
+    if (at.length > 1) {
+      let i = 0;
+      const data = Array.from({ length: dots.w }, (_, x) => {
+        const t = t0 + ((x + 0.5) / dots.w) * (t1 - t0);
+        while (i < at.length - 2 && /** @type {number} */ (at[i + 1]) < t) i++;
+        const a = /** @type {number} */ (at[i]), b = /** @type {number} */ (at[i + 1]), from = /** @type {number} */ (vals[i]);
+        return b - a > gapMs ? null : Math.min(top, from + (/** @type {number} */ (vals[i + 1]) - from) * Math.max(0, Math.min(1, (t - a) / (b - a || 1)))) / top;
+      });
+      dotArea(dots, data, tints(getComputedStyle(line).stroke));
+    }
+    dots.show();
+  };
+  new ResizeObserver(drawDots).observe(area);
   const xOf = (/** @type {number} */ t) => ((t - t0) / (t1 - t0 || 1)) * 100;
   const yOf = (/** @type {number} */ v) => 100 - (Math.min(v, top) / top) * 100;
   const readAt = (/** @type {number} */ clientX) => {
@@ -6241,7 +6265,7 @@ function sysGraph(name, cls, opts = {}) {
       t0 = /** @type {number} */ (at[0]);
       t1 = /** @type {number} */ (at[n - 1]);
       // More than three points' time between two: tubd was not running, so no line across it.
-      const gapMs = Math.max(90_000, step * 3);
+      gapMs = Math.max(90_000, step * 3);
       let d = '', fillD = '', run = '';
       let runStart = 0;
       for (let i = 0; i < n; i++) {
@@ -6259,8 +6283,15 @@ function sysGraph(name, cls, opts = {}) {
       mid.textContent = t1 - t0 >= 20 * 60_000 ? agoShort((t1 - t0) / 2) : '';
       plot.setAttribute('aria-label', `${name} over the last ${agoShort(t1 - t0).replace(' ago', '')}: now ${fmt(/** @type {number} */ (vals[n - 1]))}, lowest ${fmt(Math.min(...vals))}, highest ${fmt(Math.max(...vals))}.`);
       if (!tip.hidden) leave();
+      drawDots();
     },
   };
+}
+
+/** A graph's color as steps into the dark. @param {string} css "rgb(1, 2, 3)" */
+function tints(css) {
+  const [r = 246, g = 246, b = 242] = (css.match(/[\d.]+/g) ?? []).map(Number);
+  return [1, 0.8, 0.52, 0.3].map((k) => (0xff000000 | (Math.round(b * k) << 16) | (Math.round(g * k) << 8) | Math.round(r * k)) >>> 0);
 }
 
 /** A round top for a graph's scale: 1, 2 or 5 times a power of ten, at least the highest value. @param {number} v */
@@ -6271,9 +6302,21 @@ function niceTop(v) {
 }
 
 /**
- * @typedef {{ cpus: number, cpuPercent: number | null, load: number[], memory: { totalBytes: number, availableBytes: number } | null, disk: { totalBytes: number, freeBytes: number } | null, uptimeSeconds: number | null }} MachineNow
+ * @typedef {{ cpus: number, cpuPercent: number | null, cores?: number[], load: number[], memory: { totalBytes: number, availableBytes: number } | null, disk: { totalBytes: number, freeBytes: number } | null, uptimeSeconds: number | null }} MachineNow
  * @typedef {{ machine: MachineNow, history?: { at: number[], cpuPercent: number[], memoryPercent: number[] }, tubs: { name: string, containers: number, cpuPercent: number, memoryBytes: number, diskBytes: number | null }[], docker?: { type: string, bytes: number, reclaimableBytes: number }[] }} MachineStatsAnswer
  */
+
+/** A square for each core, filling with dots as it works. @param {number[]} load each 0-100 */
+function coreSheet(load) {
+  const sheet = new Dots(Math.min(320, Math.ceil(load.length / Math.max(1, Math.round(load.length / 24))) * 18), Math.max(1, Math.round(load.length / 24)) * 18);
+  coreSquares(sheet, 0, 0, sheet.w, sheet.h, load.map((v) => v / 100));
+  const el = sheet.show();
+  el.removeAttribute('aria-hidden');
+  el.setAttribute('role', 'img');
+  el.setAttribute('aria-label', 'Each core now: ' + load.map((v) => Math.round(v) + '%').join(', '));
+  el.classList.add('core-sheet');
+  return el;
+}
 
 /** @param {MachineNow} machine */
 function stressPanel(machine) {
@@ -6294,7 +6337,8 @@ function stressPanel(machine) {
         h('div', { class: 'stress-caption' }, icon(symbol, 16), h('b', {}, name),
           h('span', { class: 'muted small' }, value === null ? '' : detail[i]),
           h('b', {}, value === null ? 'Unavailable' : `${Math.round(value * 100)}%`)),
-        value === null ? null : h('div', { class: 'meter' }, h('div', { class: 'meter-fill', style: `transform:scaleX(${Math.min(value, 1)})` }))))),
+        value === null ? null : h('div', { class: 'meter' }, h('div', { class: 'meter-fill', style: `transform:scaleX(${Math.min(value, 1)})` })),
+        i === 0 && machine.cores?.length ? coreSheet(machine.cores) : null))),
   ];
 }
 
@@ -6634,6 +6678,14 @@ function activityCalendar(grid) {
   }
 }
 
+/** A tub that is off breaks up into dots. Its status badge stays whole. @param {Element} root */
+function fadeOff(root) {
+  for (const mark of /** @type {NodeListOf<HTMLElement>} */ (root.querySelectorAll(':is(.tile, .quick-tub, tr)[data-tone=off] .mark:not(.mini)'))) {
+    const size = mark.offsetWidth;
+    if (size) mark.style.setProperty('--gone', dissolve(size));
+  }
+}
+
 /** The fixed overview never reads tub-provided widgets or saved grid layouts.
  * @param {boolean} advanced */
 async function showOverview(advanced) {
@@ -6670,11 +6722,15 @@ async function showOverview(advanced) {
       if (!compact && !sides.contains(summary)) sides.prepend(summary);
     }
     drawSea(deck, value, level);
+    drawTrends();
+    fadeOff(roster);
   });
   resize.observe(find('.tide-sea'));
   const updateNews = /** @type {HTMLButtonElement} */ (find('[data-open="Updates"]'));
   /** @type {{title:string, body:string}[]} */
   let news = [];
+  /** Ends the night over the scene. @type {(() => void) | undefined} */
+  let dawn;
   let releaseStatus = 'Checking for updates…';
   let sampled = 0;
   const showUptime = () => {
@@ -6706,6 +6762,8 @@ async function showOverview(advanced) {
     const report = updates?.report;
     const channel = updates?.policy?.channel ?? report?.policy?.channel ?? 'stable';
     deck.classList.toggle('nightly', channel === 'nightly');
+    if (channel !== 'nightly') dawn = void dawn?.();
+    else dawn ??= nightfall(deck);
     const ready = updates?.online && report?.channel === channel && report.available;
     const version = ready || (newer && channel === 'stable' ? latest : '');
     const pending = updates?.pending;
@@ -6741,7 +6799,7 @@ async function showOverview(advanced) {
   void refreshNews();
   const timer = setInterval(refreshNews, 60000);
   const uptimeTimer = setInterval(showUptime, 15000);
-  overviewCleanup = () => { resize.disconnect(); clearInterval(timer); clearInterval(uptimeTimer); };
+  overviewCleanup = () => { dawn?.(); stopTank(); resize.disconnect(); clearInterval(timer); clearInterval(uptimeTimer); };
 
   /** @param {string} title @param {Node[]} nodes */
   function inspect(title, nodes) {
@@ -6775,13 +6833,38 @@ async function showOverview(advanced) {
     const label = h('span', { class: 'reading-label' });
     const peak = h('span', {});
     const chartHead = h('span', { class: 'chart-head' }, i ? 'Memory usage' : 'CPU usage', peak);
+    // A closed card shows its last two hours behind its name. The disk is a tank.
+    const back = new Dots(1, 1);
+    back.canvas.classList.add(i === 2 ? 'tank' : 'trend');
     const card = h('button', { class: 'resource', type: 'button', onclick: () => {
       if (selected !== i) { manual = i; select(i); showSummary(); }
       else if (i === 2) find('[data-open="Server"]').click();
       else usageHistory(i, stats?.history);
-    } }, h('span', { class: 'metric' }, h('span', { class: 'line' }, icon(['cpu','memory','drive'][i]), title), percent), detail);
-    return { card, percent, detail, graph, label, peak, chartHead };
+    } }, h('span', { class: 'metric' }, h('span', { class: 'line' }, icon(['cpu','memory','drive'][i]), title), percent), detail, back.canvas);
+    return { card, percent, detail, graph, label, peak, chartHead, back };
   });
+  const TRENDS = [colors('#eafff6 #7df5d0 #24b98f #0d5a49'), colors('#f4efff #c9b6ff #7d62e0 #33246d')];
+  const drawTrends = () => cards.slice(0, 2).forEach(({ card, back }, i) => {
+    const data = i ? stats?.history?.memoryPercent : stats?.history?.cpuPercent, wide = card.clientWidth;
+    back.canvas.hidden = !data || data.length < 2;
+    if (!data || data.length < 2 || !wide) return;
+    back.resize(wide, Math.max(34, (card.parentElement?.clientHeight ?? 0) * 0.095));
+    const top = Math.max(i ? 100 : 25, ...data);
+    dotArea(back, data.map((v) => v / top), TRENDS[i] ?? TANK);
+    back.show();
+  });
+  /** @type {number | null} */
+  let full = null;
+  const store = /** @type {(typeof cards)[number]} */ (cards[2]);
+  const TANKS = { ok: TANK, warn: colors('#f7c66c #c98a2e #8a5f20 #48320f #241a0b #151007'), bad: colors('#ff8b80 #d8483d #9a3229 #531d18 #2a0f0c #170908') };
+  const stopTank = play(store.card, (time) => {
+    const { clientWidth: wide, clientHeight: tall } = store.card, { back } = store;
+    if (!wide || !tall) return;
+    if (Math.ceil(wide / back.dot) !== back.w || Math.ceil(tall / back.dot) !== back.h) back.resize(wide, tall);
+    back.clear();
+    if (full !== null) tank(back, full, time, full >= pressureBands.Disk.critical ? TANKS.bad : full >= pressureBands.Disk.warning ? TANKS.warn : TANKS.ok);
+    back.show();
+  }, 6);
   // Standard counts individual services. Advanced follows the open resource
   // card and ranks tubs, with no second copy of the machine readings.
   /** @type {Tub[] | null} */
@@ -6869,15 +6952,16 @@ async function showOverview(advanced) {
       memory && mem(memory.totalBytes - memory.availableBytes) + ' of ' + mem(memory.totalBytes),
       disk && diskSize(disk.totalBytes - disk.freeBytes) + ' of ' + diskSize(disk.totalBytes),
     ];
+    full = gauges[2]?.value ?? null;
+    drawTrends();
     cards.forEach(({ percent, detail, graph, label, peak, chartHead }, i) => {
       const ratio = gauges[i]?.value;
       setText(percent, ratio == null ? '–' : Math.round(ratio * 100) + '%');
       setText(label, ratio == null ? 'Reading unavailable' : descriptions[i] ?? '');
       if (ratio == null) return detail.replaceChildren(label);
       if (i === 2 && disk) {
-        const meter = h('span', { class: 'disk-stripes' }, h('i', { style: 'width:' + Math.min(100, ratio * 100) + '%' }));
         const free = h('span', { class: 'free-space' }, diskSize(disk.freeBytes) + ' free');
-        detail.replaceChildren(label, meter, free);
+        detail.replaceChildren(label, free);
         const items = advanced ? reading?.docker : undefined;
         if (items?.length) {
           const largest = Math.max(1, ...items.map(item => item.bytes));
@@ -6932,6 +7016,7 @@ async function showOverview(advanced) {
         mark, h('span',{class:'tub-name'},t.name));
     });
     roster.replaceChildren(...links);
+    fadeOff(roster);
   };
   function activity() {
     const latest = receipts[0];
@@ -13513,10 +13598,20 @@ async function showSettings(open) {
 
   const about = fold('info', 'About this instance');
   about.status(`${inst.name ?? ''} · version ${inst.version}`);
-  const starStatus = h('small', { role: 'status' });
-  const repo = h('a', { class: 'btn btn-small', href: 'https://github.com/New-Kringster/shebang-tubs', target: '_blank', rel: 'noopener noreferrer' }, 'View on GitHub', icon('external', 14));
-  const star = minorRow('Like the project? Give us a star ⭐', '', repo);
-  star.querySelector('.identity-copy')?.append(starStatus);
+  about.el.classList.add('set-scene');
+  const scene = instanceScene(inst);
+  about.body.append(scene.el);
+
+  // A star in dots until the reader has given one.
+  const source = fold('github', 'Tubs on GitHub');
+  source.el.classList.add('set-star');
+  const sky = starScene();
+  const starStatus = h('small', { role: 'status' }, 'New-Kringster/shebang-tubs');
+  const repoWords = h('span', {}, 'Star on GitHub');
+  const repo = h('a', { class: 'btn', href: 'https://github.com/New-Kringster/shebang-tubs', target: '_blank', rel: 'noopener noreferrer',
+    onpointerenter: () => sky.look(true), onpointerleave: () => sky.look(false), onfocus: () => sky.look(true), onblur: () => sky.look(false) }, h('img', { src: '/brands/github.svg', alt: '', width: 17, height: 17 }), repoWords);
+  const star = h('div', { class: 'star-card' }, sky.el, h('div', { class: 'star-copy' }, h('strong', {}, 'Tubs is open source'), starStatus), repo);
+  source.body.append(star);
   let checking = false;
   async function checkStar() {
     if (checking || !star.offsetParent) return;
@@ -13524,46 +13619,37 @@ async function showSettings(open) {
     try {
       const result = await api('GET', '/v1/github/star');
       if (!result.connected) return starStatus.replaceChildren(h('a', { href: '#/settings/github' }, 'Connect GitHub to check your star'));
-      if (!result.starred) return setText(starStatus, result.starred === null ? 'Couldn’t check your star' : '');
-      setText(starStatus, 'Thanks for the star, @' + result.login + '!');
-      const key = 'tubs.star.' + result.login;
-      if (localStorage.getItem(key) || !star.offsetParent) return;
-      localStorage.setItem(key, '1');
-      star.classList.add('starred');
-      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        for (let i = 0; i < 16; i++) {
-          const spark = h('span', { class: 'star-spark', 'aria-hidden': 'true' }, '★');
-          star.append(spark);
-          const angle = Math.PI * i / 8;
-          spark.animate([{ opacity: 0, transform: 'scale(0)' }, { opacity: 1, offset: 0.35 },
-            { opacity: 0, transform: 'translate(' + Math.cos(angle)*110 + 'px,' + Math.sin(angle)*90 + 'px) rotate(160deg)' }],
-            { duration: 1500, delay: i*25, easing: 'ease-out' }).onfinish = () => spark.remove();
-        }
-      }
-    } catch { setText(starStatus, 'Couldn’t check your star'); }
+      if (result.starred === null) return;
+      sky.set(!!result.starred);
+      star.classList.toggle('starred', !!result.starred);
+      setText(repoWords, result.starred ? 'View on GitHub' : 'Star on GitHub');
+      setText(starStatus, result.starred ? 'Thanks for the star, @' + result.login : 'New-Kringster/shebang-tubs');
+    } catch { /* the card still links to the project */ }
     finally { checking = false; }
   }
   repo.addEventListener('click', () => window.addEventListener('focus', checkStar, { once: true }));
   const pool = inst.networks;
   const rename = btn('pencil', 'Rename', { class: 'btn btn-small', onclick: () =>
     inst.dashboard && renameDialog(inst.dashboard, inst.dashboard.host?.split('.').slice(1).join('.'), () => showSettings('about')) });
-  about.body.append(
-    identityCard(h('button', { type: 'button', class: 'instance-edit', 'aria-label': 'Change instance icon',
+  // Kept off the picture, which people post.
+  const own = () => ({
+    row: identityCard(h('button', { type: 'button', class: 'instance-edit', 'aria-label': 'Change instance icon',
       'data-tip': 'Change instance icon', onclick: () => iconDialog({ ...inst.profile, name: inst.name || '' }, () => showSettings('about'), true) },
-      dashboardMark(inst.profile), h('span', { class: 'instance-camera' }, icon('camera', 12))), inst.name || 'This server', 'Tubs ' + inst.version, ...(inst.dashboard ? [rename] : [])),
-    h('div', { class: 'settings-facts' },
+      dashboardMark(inst.profile), h('span', { class: 'instance-camera' }, icon('camera', 12))), inst.name || 'This server', 'Name and icon', ...(inst.dashboard ? [rename] : [])),
+    facts: h('div', { class: 'settings-facts' },
       settingFact('Tub address', inst.hostAddress, iconBtn('copy', 'Copy address', { onclick: () =>
         navigator.clipboard.writeText(inst.hostAddress).then(() => toast('Address copied'), () => toast('Copy unavailable', 'bad')) })),
       settingFact('Tub ports', inst.portRange.join('–')),
       pool ? settingFact('Networks free', pool.free + ' of ' + pool.total) : null),
-    star);
+  });
 
   const asFold = (/** @type {HTMLElement} */ el) => /** @type {HTMLDetailsElement} */ (el);
   // What is used least sits last on its page.
   const page = settingsPages([
     { id: 'general', title: 'General', icon: 'gear', about: 'Name, updates and alerts', secs: [
       { id: 'about', el: about.el },
-      { id: 'updates', el: asFold(updatesCard()) },
+      { id: 'updates', el: asFold(updatesCard(own, scene.night)) },
+      { id: 'source', el: source.el },
       { id: 'alerts', el: asFold(alertsCard(false)) },
     ] },
     { id: 'account', title: 'Account', icon: 'user', about: 'Your sign-in, GitHub and Shebang services', secs: [
@@ -13628,7 +13714,96 @@ function saveOnEdit(root,button) {
   },true);
 }
 
-function updatesCard() {
+/**
+ * This instance as a picture worth posting: its week of CPU as the sea, with
+ * its readings and apps in the water.
+ * @param {Instance} inst
+ */
+function instanceScene(inst) {
+  const scene = setupScene(btn('upload', 'Share', { class: 'btn btn-primary scene-share', onclick: () => shareSetup(scene, inst.name || 'tubs') }));
+  /** @type {{ at: number[], cpu: number[], step: number }} */
+  let week = { at: [], cpu: [], step: 3600_000 };
+  /** @type {Tub[] | null} */
+  let tubs = null;
+  let nightly = false, weekAt = 0;
+  const load = async () => {
+    const old = performance.now() - weekAt > 600_000 || !weekAt;
+    if (old) weekAt = performance.now();
+    /** @type {[MachineStatsAnswer | null, Usage | null, Tub[] | null]} */
+    const [stats, usage, list] = await Promise.all([
+      api('GET', '/v1/stats?machine=1').catch(() => null),
+      old ? api('GET', '/v1/metrics?range=7d').catch(() => null) : null,
+      old ? api('GET', '/v1/tubs').catch(() => null) : null,
+    ]);
+    if (usage) week = { at: usage.at, cpu: usage.cpuPercent, step: usage.step };
+    if (list) tubs = list.filter((t) => fullTub(t) && placeOf(t) === 'list');
+    const m = stats?.machine, used = m?.memory ? m.memory.totalBytes - m.memory.availableBytes : 0, kept = m?.disk ? m.disk.totalBytes - m.disk.freeBytes : 0;
+    const running = tubs?.filter((t) => t.services.some((x) => x.state === 'running')) ?? [];
+    scene.set({
+      name: inst.name || 'tubs', version: inst.version, nightly, week,
+      uptime: m?.uptimeSeconds != null ? 'Up ' + upFor(m.uptimeSeconds) : '',
+      cpu: m?.cpuPercent == null ? null : m.cpuPercent / 100, cpus: m?.cpus ?? 0, cores: m?.cores?.map((v) => v / 100),
+      memory: m?.memory ? { share: used / m.memory.totalBytes, of: 'of ' + mem(m.memory.totalBytes) } : null,
+      disk: m?.disk ? { share: kept / m.disk.totalBytes, of: 'of ' + diskSize(m.disk.totalBytes) } : null,
+      tubs: tubs?.length ?? null, marks: running.map((t) => tubMark(t)),
+    });
+  };
+  void load();
+  const timer = setInterval(() => {
+    if (!scene.el.isConnected) return clearInterval(timer);
+    if (scene.el.offsetParent && !document.hidden) void load();
+  }, 6000);
+  return { el: scene.el, night: (/** @type {boolean} */ on) => { nightly = on; scene.night(on); } };
+}
+
+/** The picture of this instance, to post or keep. It leaves out the address and ports. @param {ReturnType<typeof setupScene>} scene @param {string} name */
+function shareSetup(scene, name) {
+  const frame = h('div', { class: 'share-frame', 'aria-busy': 'true' });
+  const marks = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: true, onchange: () => void draw() });
+  /** @type {Blob | null} */
+  let image = null;
+  let turn = 0;
+  const file = () => new File([/** @type {Blob} */ (image)], name.replace(/[^\w-]+/g, '-') + '-tubs.png', { type: 'image/png' });
+  const save = () => {
+    const url = URL.createObjectURL(/** @type {Blob} */ (image));
+    h('a', { href: url, download: file().name }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  };
+  const sheets = !!navigator.canShare?.({ files: [new File([], 'a.png', { type: 'image/png' })] });
+  const copies = isSecureContext && 'ClipboardItem' in window;
+  const send = btn('upload', sheets ? 'Share' : 'Save picture', { class: 'btn btn-primary', disabled: true, onclick: () => {
+    if (!sheets) return save();
+    navigator.share({ files: [file()] }).catch((err) => { if (err?.name !== 'AbortError') save(); });
+  } });
+  const other = sheets ? btn('download', 'Save picture', { class: 'btn', disabled: true, onclick: save }) :
+    copies ? btn('copy', 'Copy picture', { class: 'btn', disabled: true, onclick: () =>
+      navigator.clipboard.write([new ClipboardItem({ 'image/png': /** @type {Blob} */ (image) })]).then(() => toast('Picture copied'), () => toast('Copy unavailable', 'bad')) }) : null;
+  const draw = async () => {
+    const mine = ++turn;
+    const canvas = await scene.picture({ marks: marks.checked });
+    if (!canvas || mine !== turn) return;
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', 'Preview of the picture');
+    frame.replaceChildren(canvas);
+    frame.removeAttribute('aria-busy');
+    canvas.toBlob((blob) => {
+      if (mine !== turn) return;
+      image = blob;
+      send.disabled = !blob;
+      if (other) other.disabled = !blob;
+    }, 'image/png');
+  };
+  const view = dialog(() => [
+    h('h2', {}, 'Share your setup'), frame,
+    h('label', { class: 'share-marks' }, h('span', {}, 'Show app icons'), marks),
+    h('div', { class: 'actions' }, other, send),
+  ]);
+  view.classList.add('share-dialog');
+  void draw();
+}
+
+/** @param {() => { row: HTMLElement, facts: HTMLElement }} own this instance's own rows @param {(on: boolean) => void} night the channel picked, so the scene above can follow it */
+function updatesCard(own, night) {
   const s = fold('refresh', 'Updates', false);
   let generation = 0;
   const load = async () => {
@@ -13648,10 +13823,21 @@ function updatesCard() {
         choices.map(([v, text]) => h('option', { value: v, selected: value === v }, text)));
       const hours = Array.from({ length: 25 }, (_, i) => [String(i), String(i).padStart(2, '0') + ':00']);
       let channel=p.channel;
-      const choices=h('div',{class:'seg release-options',role:'radiogroup','aria-label':'Release channel'},
-        channels.map(([id,label])=>h('label',{class:'seg-opt release-choice'},
-          h('input',{type:'radio',name:'release-channel',value:id,checked:channel===id,disabled:!!data.pending,'aria-label':label,onchange:()=>{channel=id;}}),
-          h('img',{src:id==='nightly'?'/brands/nightly.svg':'/favicon-beta.svg',width:20,height:20,alt:''}),h('span',{},label))));
+      /** @type {Record<string, string>} */
+      const about = { stable: 'Tested releases', nightly: 'Early builds, every night' };
+      const skies = channels.map(([id]) => channelScene(id === 'nightly'));
+      const follow = () => {
+        channels.forEach(([id], i) => skies[i]?.set(channel === id));
+        night(channel === 'nightly');
+      };
+      const choices = h('div', { class: 'release-options', role: 'radiogroup', 'aria-label': 'Release channel' },
+        channels.map(([id = '', label = ''], i) => h('label', { class: 'release-choice', dataset: { channel: id },
+          onpointerenter: () => skies[i]?.look(true), onpointerleave: () => skies[i]?.look(false) },
+          skies[i]?.el,
+          h('input', { type: 'radio', name: 'release-channel', value: id, checked: channel === id, disabled: !!data.pending, 'aria-label': label, onchange: () => { channel = id; follow(); } }),
+          h('span', { class: 'release-name' }, h('strong', {}, label.replace(' Beta', '')), h('small', {}, about[id])),
+          h('span', { class: 'release-on', 'aria-hidden': 'true' }, icon('check', 15)))));
+      follow();
       const duration=h('small',{class:'window-duration','aria-live':'polite'});
       const start = pick('Start hour UTC', hours.slice(0,24), String(p.start));
       const end = pick('End hour UTC', hours.slice(1), String(p.end || 24));
@@ -13705,18 +13891,23 @@ function updatesCard() {
         r.configured===false ? 'Settings are saved. This machine needs an updater to verify and install releases.' :
         !data.online ? (r.at ? 'Last check-in '+ago(r.at)+'. Installation is paused.' : 'No check-in yet. You can still save preferences.') : r.message;
       const last=r.history?.[0];
+      const mine = own();
       const form = h('div',{class:'update-box',onchange:sync},
         h('div',{class:'update-row'},h('span',{},h('strong',{},'Automatic updates'),duration),hoursBox,auto),
-        h('div',{class:'update-row'},h('span',{},h('strong',{},'Release channel'),h('small',{},'Nightly gets early builds.')),choices),
-        moreRows('History and projects',last?'Last change '+ago(new Date(last.at).toISOString()):'',
+        h('div',{class:'update-row release-row'},h('span',{},h('strong',{},'Release channel')),choices),
+        mine.row,
+        moreRows('Details and history',last?'Last change '+ago(new Date(last.at).toISOString()):'',
+          mine.facts,
           ...projects,
           ...(r.history?.length ? r.history.map((/** @type {{at:number,text:string}} */ item)=>h('div',{class:'update-row'},h('span',{},item.text),h('small',{},new Date(item.at).toLocaleString()))) :
             [h('p',{class:'muted small set-none'},'No updates recorded yet.')]),
           r.previous ? minorRow('Go back to '+r.previous,'Pauses automatic updates.',back) : null));
       sync();
+      const first = identityCard(null, available && !data.pending ? 'Tubs '+available+' is ready' : 'Tubs '+data.version, available && !data.pending ? 'You have '+data.version : status,
+          data.pending ? btn('x','Cancel request',{class:'btn btn-small',onclick:()=>request('cancel')}) : available ? update : check);
+      if (available || data.pending) first.querySelector('.identity-copy')?.after(h('div', { class: 'track' }, updateTrack(!!data.pending)));
       renew(s.body, h('div',{class:'update-panel'},
-        identityCard(null, available && !data.pending ? 'Tubs '+available+' is ready' : 'Tubs '+data.version, available && !data.pending ? 'You have '+data.version : status,
-          data.pending ? btn('x','Cancel request',{class:'btn btn-small',onclick:()=>request('cancel')}) : available ? update : check),
+        first,
         !data.pending && r.configured!==false && data.online && !r.message ? null : h('p',{class:'muted'}, message),
         form,
         save));

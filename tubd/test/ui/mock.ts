@@ -764,7 +764,13 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         const n = Math.round((span * 60_000) / step);
         const at = Array.from({ length: n }, (_, i) => now - (n - 1 - i) * step);
         const wave = (i: number, base: number, amp: number) => Math.round((base + amp * Math.sin(i / 6) + (amp / 2) * Math.sin(i / 1.7)) * 10) / 10;
-        if (!tub) return json(200, { range, step, at, cpuPercent: at.map((_, i) => wave(i, 9, 4)), memoryBytes: at.map((_, i) => 13e9 + 4e8 * Math.sin(i / 9)), memoryPercent: at.map((_, i) => wave(i, 54, 2)), load: at.map((_, i) => wave(i, 1.2, 0.3)), diskPercent: at.map((_, i) => Math.round((69 + i * (2 / n)) * 10) / 10), memoryTotalBytes: 24e9 });
+        // A week like a real machine's: quiet nights, busy evenings, and two long transcodes.
+        const week = (i: number) => {
+          const day = i / 24, evening = Math.max(0, Math.sin(((day % 1) - 0.3) * Math.PI * 1.5));
+          const spells = [[1.55, 0.06, 34], [3.42, 0.1, 42], [4.8, 0.06, 22], [6.3, 0.1, 18]].reduce((x, [when, wide, high]) => x + high! * Math.exp(-(((day - when!) / wide!) ** 2)), 0);
+          return Math.round((5 + 11 * evening + 2.5 * Math.sin(i / 1.7) + spells) * 10) / 10;
+        };
+        if (!tub) return json(200, { range, step, at, cpuPercent: at.map((_, i) => (range === '7d' ? Math.max(2, week(i)) : wave(i, 9, 4))), memoryBytes: at.map((_, i) => 13e9 + 4e8 * Math.sin(i / 9)), memoryPercent: at.map((_, i) => wave(i, 54, 2)), load: at.map((_, i) => wave(i, 1.2, 0.3)), diskPercent: at.map((_, i) => Math.round((69 + i * (2 / n)) * 10) / 10), memoryTotalBytes: 24e9 });
         const limited = tub !== 'notes';
         return json(200, { range, step, at, cpuPercent: at.map((_, i) => wave(i, tub === 'jellyfin' ? 120 : 35, 15)), memoryBytes: at.map((_, i) => (850 + 60 * Math.sin(i / 8)) * 1024 ** 2), memoryPercent: at.map((_, i) => (limited ? wave(i, 82, 6) : null)), rxPerSecond: at.map((_, i) => Math.round(42_000 + 30_000 * Math.abs(Math.sin(i / 5)))), txPerSecond: at.map((_, i) => Math.round(180_000 + 120_000 * Math.abs(Math.sin(i / 4)))) });
       }
@@ -777,7 +783,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         const at = Array.from({ length: n }, (_, i) => now - (n - 1 - i) * 30_000);
         const cpuPercent = at.map((_, i) => Math.round((6 + 3 * Math.sin(i / 7) + 2 * Math.sin(i / 2.3) + (i > 140 && i < 165 ? 38 * Math.sin(((i - 140) / 25) * Math.PI) : 0)) * 10) / 10);
         const memoryPercent = at.map((_, i) => Math.round((52 + 4 * Math.sin(i / 40) + (i > 140 && i < 170 ? 9 : 0) + (i > 200 ? 3 : 0)) * 10) / 10);
-        return json(200, { machine: { cpus: 24, cpuPercent: 7.5, load: [1.2, 1.1, 0.9], memory: { totalBytes: 24e9, availableBytes: 10e9 }, disk: { totalBytes: 2e11, freeBytes: mode === 'critical' ? 1e10 : mode === 'sweating' ? 1.6e10 : 6e10 }, uptimeSeconds: 900_000 }, history: { at, cpuPercent, memoryPercent }, tubs: [
+        return json(200, { machine: { cpus: 24, cpuPercent: 7.5, cores: [92, 50, 22, 80, 10, 5, 30, 4, 12, 3, 5, 40, 2, 10, 3, 5, 20, 2, 2, 7, 4, 12, 2, 5], load: [1.2, 1.1, 0.9], memory: { totalBytes: 24e9, availableBytes: 10e9 }, disk: { totalBytes: 2e11, freeBytes: mode === 'critical' ? 1e10 : mode === 'sweating' ? 1.6e10 : 6e10 }, uptimeSeconds: 900_000 }, history: { at, cpuPercent, memoryPercent }, tubs: [
           { name: 'flashdeck', containers: 2, cpuPercent: 61, memoryBytes: 905 * 1024 ** 2, diskBytes: 4e8 },
           { name: 'jellyfin', containers: 1, cpuPercent: 140, memoryBytes: 1.4 * 1024 ** 3, diskBytes: 9e9 },
           { name: 'notes', containers: 2, cpuPercent: 0.4, memoryBytes: 180 * 1024 ** 2, diskBytes: 6e7 },

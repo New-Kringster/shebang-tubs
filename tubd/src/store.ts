@@ -425,6 +425,8 @@ export interface MachineStats {
   cpus: number;
   /** Of the whole machine, 0-100, over a short sample. */
   cpuPercent: number | null;
+  /** Each core over the same sample, 0-100; left out when it can't be read. */
+  cores?: number[];
   load: number[];
   memory: { totalBytes: number; availableBytes: number } | null;
   /** The filesystem that holds the tubs. */
@@ -486,24 +488,51 @@ export function memoryPressure(containers: { mem: number; memLimit: number }[], 
   return own.length ? round(Math.max(...own.map((c) => (100 * c.mem) / c.memLimit))) : null;
 }
 
+interface CpuTime { idle: number; total: number }
+const busy = (a: CpuTime, b: CpuTime) => round(100 * (1 - (b.idle - a.idle) / (b.total - a.total)));
+
+/** /proc/stat: the time spent since boot, for the whole machine and for each core by its number. */
+export function cpuLines(stat: string): { all?: CpuTime; cores: Map<string, CpuTime> } {
+  let all: CpuTime | undefined;
+  const cores = new Map<string, CpuTime>();
+  for (const line of stat.split('\n')) {
+    const [name = '', ...rest] = line.trim().split(/\s+/);
+    if (!/^cpu\d*$/.test(name) || rest.length < 4) continue;
+    const n = rest.map(Number);
+    const time = { idle: n[3]! + (n[4] ?? 0), total: n.reduce((x, y) => x + y, 0) };
+    if (name === 'cpu') all = time;
+    else cores.set(name, time);
+  }
+  return { all, cores };
+}
+
+/** How busy each core was between two readings. A core whose clock did not move was asleep. */
+export function coresBusy(a: Map<string, CpuTime>, b: Map<string, CpuTime>): number[] | undefined {
+  const out: number[] = [];
+  for (const [name, now] of b) {
+    const before = a.get(name);
+    if (!before) continue;
+    out.push(now.total > before.total ? Math.min(100, Math.max(0, busy(before, now))) : 0);
+  }
+  return out.length ? out : undefined;
+}
+
 async function machineStats(dir: string): Promise<MachineStats> {
   const os = await import('node:os');
   const { statfs } = await import('node:fs/promises');
-  const cpuTimes = async () => {
-    const line = (await readFile('/proc/stat', 'utf8').catch(() => '')).split('\n')[0] ?? '';
-    const n = line.trim().split(/\s+/).slice(1).map(Number);
-    return n.length >= 4 ? { idle: n[3]! + (n[4] ?? 0), total: n.reduce((a, b) => a + b, 0) } : undefined;
-  };
+  const cpuTimes = async () => cpuLines(await readFile('/proc/stat', 'utf8').catch(() => ''));
   const a = await cpuTimes();
   await new Promise((r) => setTimeout(r, 250));
   const b = await cpuTimes();
+  const cores = coresBusy(a.cores, b.cores);
   const mem = await readFile('/proc/meminfo', 'utf8').catch(() => '');
   const kb = (k: string) => Number(new RegExp(`^${k}:\\s+(\\d+)`, 'm').exec(mem)?.[1] ?? NaN) * 1024;
   const fs = await statfs(dir).catch(() => undefined);
   const up = Number((await readFile('/proc/uptime', 'utf8').catch(() => '')).split(' ')[0]);
   return {
     cpus: os.availableParallelism(),
-    cpuPercent: a && b && b.total > a.total ? round(100 * (1 - (b.idle - a.idle) / (b.total - a.total))) : null,
+    cpuPercent: a.all && b.all && b.all.total > a.all.total ? busy(a.all, b.all) : null,
+    ...(cores ? { cores } : {}),
     load: os.loadavg().map(round),
     memory: Number.isFinite(kb('MemTotal')) ? { totalBytes: kb('MemTotal'), availableBytes: kb('MemAvailable') } : null,
     disk: fs ? { totalBytes: fs.blocks * fs.bsize, freeBytes: fs.bavail * fs.bsize } : null,

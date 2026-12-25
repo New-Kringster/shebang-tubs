@@ -669,7 +669,7 @@ export const SCREENS: Screen[] = [
   { name: 'cdn-select', hash: '#/cdn/guide', ready: '.cdn-crumbs strong', then: async p => { await p.click('[aria-label="More for guide/layout.css"]'); await p.click('.menu.open :text-is("Select")'); await p.click('[aria-label="Select api/greeting"]'); } },
   { name: 'cdn-search', hash: '#/cdn', ready: '.cdn-item', then: async p => { await p.fill('.cdn-tools input', 'press'); } },
   { name: 'overview-updates', hash: '#/', ready: '#update-label:text("Update Now")', then: async p => { await p.click('[data-open="Updates"]'); } },
-  { name: 'settings-starred', mode: 'starred', hash: '#/settings/about', ready: '.starred' },
+  { name: 'settings-starred', mode: 'starred', hash: '#/settings/source', ready: '.starred' },
   { name: 'settings-instance-key', hash: '#/settings/key', ready: 'details[open][data-section=key] .btn' },
   { name: 'tubs', hash: '#/tubs', ready: '.folder-tile' },
   { name: 'tubs-loading', mode: 'slow', hash: '#/tubs', ready: '.tile-skel' },
@@ -1082,7 +1082,15 @@ export const SCREENS: Screen[] = [
     await p.getByRole('button',{name:'Update now'}).click();
     await p.waitForSelector('.confirm-dialog');
   } },
-  { name: 'settings-about', hash: '#/settings/about', ready: '.instance-edit .sailor' },
+  { name: 'settings-about', hash: '#/settings/about', ready: '.scene-words .title' },
+  { name: 'settings-about-nightly', mode: 'nightly', hash: '#/settings/about', ready: '.release-choice[data-channel=nightly] :checked' },
+  // A machine with no readings yet: the water is dots, and nothing reads as zero.
+  { name: 'settings-about-unread', mode: 'no-stats', hash: '#/settings/about', ready: '.scene-words .title' },
+  { name: 'settings-about-share', hash: '#/settings/about', ready: '.scene-words .title', then: async p => {
+    await p.getByRole('button', { name: 'Share', exact: true }).click();
+    await p.waitForSelector('.share-frame canvas');
+    await p.waitForSelector('.share-dialog .btn-primary:not([disabled])');
+  } },
   { name: 'settings-about-custom', mode: 'instance-image', hash: '#/settings/about', ready: '.instance-edit img[src="/favicon.svg"]' },
   { name: 'settings-about-icon', hash: '#/settings/about', ready: '.instance-edit', screenOnly: true, then: async p => {
     await p.click('.instance-edit');
