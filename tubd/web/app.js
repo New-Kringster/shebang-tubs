@@ -2020,7 +2020,9 @@ function sortableTubs(grid, scope, changed) {
       const box = dialog.getBoundingClientRect();
       return mine !== null && (x < box.left || x > box.right || y < box.top || y > box.bottom) ? { el: dialog, out: true } : null;
     }
-    const at = document.elementFromPoint(x, y);
+    // By the card's middle, as in the grid: that is where it shrinks to.
+    const card = floating?.getBoundingClientRect();
+    const at = card && document.elementFromPoint(card.x+card.width/2, card.y+card.height/2);
     if (!at || grid.contains(at)) return null;
     const place = /** @type {HTMLElement | null} */ (at.closest('.tile[data-folder], .folder-section'));
     if (place?.contains(grid)) return null;
@@ -2075,7 +2077,7 @@ function sortableTubs(grid, scope, changed) {
       if (place.tub) {
         /** @type {{ name: string }} */
         const made = await api('POST', '/v1/groups', { tubs: [place.tub, tub] });
-        folderDialog(made.name, changed, true);
+        openFolder(made.name, changed, true);
       } else await putInFolder(tub, place.out ? null : place.folder ?? null);
     } catch (err) {
       toast(err instanceof Error ? err.message : 'Could not move the tub', 'bad');
@@ -2144,7 +2146,6 @@ function sortableTubs(grid, scope, changed) {
     floating.classList.add('floating-tub');
     floating.querySelectorAll('[id]').forEach(el => el.removeAttribute('id'));
     Object.assign(floating.style,{width:rect.width+'px',height:rect.height+'px',translate:`${rect.x}px ${rect.y}px`});
-    floating.style.setProperty('--grab',`${left}px ${top}px`);
     (dialog || document.body).append(done,floating);
     grid.classList.add('arranging','dragging');
     item.classList.add('picked');
@@ -2442,7 +2443,7 @@ function folderMenu(name, members, refresh) {
   return [
     start.length ? { icon: 'play', label: 'Start all', onclick: () => powerAll(start, 'start', refresh) } : null,
     stop.length ? { icon: 'stop', label: 'Stop all', onclick: () => powerAll(stop, 'stop', refresh) } : null,
-    { icon: 'pencil', label: 'Rename', onclick: () => folderDialog(name, refresh, true) },
+    { icon: 'pencil', label: 'Rename', onclick: () => openFolder(name, refresh, true) },
     open
       ? { icon: 'folder', label: 'Show as tile', onclick: change(() => api('PUT', `${url}/open`, { on: false })) }
       : { icon: 'layers', label: 'Keep open', onclick: change(() => api('PUT', `${url}/open`, { on: true })) },
@@ -2466,7 +2467,7 @@ function folderTile(name, members, refresh) {
   return h('article', { class: 'tile folder-tile', dataset: { tone: st.tone, folder: name } },
     h('span', { class: `folder-icon${many ? ' many' : ''}`, 'aria-hidden': 'true' }, ...members.slice(0, many ? 9 : 4).map((t) => tubMark(t, undefined, 'mini'))),
     h('div', { class: 'tile-main' },
-      h('span', { class: 'tile-title' }, h('button', { type: 'button', class: 'tile-name', onclick: () => folderDialog(name, refresh) }, name)),
+      h('span', { class: 'tile-title' }, h('button', { type: 'button', class: 'tile-name', onclick: () => openFolder(name, refresh) }, name)),
       h('span', { class: st.tone === 'warn' ? 'tile-state' : 'tile-where' }, st.words)),
     h('div', { class: 'tile-actions' }, menu(`More for ${name}`, () => folderMenu(name, members, refresh))));
 }
@@ -2530,7 +2531,7 @@ async function tubsAndCore() {
  * tubs core opens the same way and lists tubd's own containers first.
  * @param {string} name @param {() => Promise<void>} after @param {boolean} [naming] starts with the name ready to change
  */
-function folderDialog(name, after, naming = false) {
+function openFolder(name, after, naming = false) {
   const isCore = name === CORE_GROUP;
   let current = name;
   let renaming = false;
@@ -2632,7 +2633,7 @@ async function folderPicker(t, after) {
         choice('plus', 'New folder', async () => {
           /** @type {{ name: string }} */
           const made = await api('POST', '/v1/groups', { tubs: [t.name] });
-          folderDialog(made.name, after, true);
+          openFolder(made.name, after, true);
         }),
         t.group ? choice('x', 'No folder', () => putInFolder(t.name, null)) : null),
     ];
@@ -3152,7 +3153,7 @@ async function showTubs() {
   const restHead = h('h2', { class: 'rest-head' }, 'Everything else');
   const rest = h('div', { class: 'fleet-rest' }, restHead, grid);
   const coreMenu = h('div', { class: 'core-group', hidden: true },
-    iconBtn('layers', 'Tubs core', { class: 'group-open', onclick: () => folderDialog(CORE_GROUP, refresh) }));
+    iconBtn('layers', 'Tubs core', { class: 'group-open', onclick: () => openFolder(CORE_GROUP, refresh) }));
   const hiddenGrid = h('div', { class: 'tiles' });
   const ordering = sortableTubs(grid, () => 'main', () => refresh());
   const hiddenOrder = sortableTubs(hiddenGrid, () => 'hidden', () => refresh());

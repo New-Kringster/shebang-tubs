@@ -3284,10 +3284,10 @@ body:has(main .overview) > .sea { display: none; }
 body:not(.at-door) .tile.joining { background: #1a1a1a; border-color: #fff; box-shadow: 0 0 26px #ffffff40, 0 0 90px #ffffff24; animation: none !important; }
 .tile.joining .folder-icon, .tile.joining > .mark { transform: scale(1.12); }
 .folder-section.joining > .tiles { border-radius: 22px; outline: 1px solid #fff; outline-offset: 6px; box-shadow: 0 0 60px #ffffff1f; }
-/* The card shrinks to the pointer, so what it will join stays in view. */
-body:not(.at-door) .tile.floating-tub { transform-origin: var(--grab, 50% 50%); transition: scale 160ms var(--ease); }
+/* The card shrinks, so what it will join stays in view. */
+body:not(.at-door) .tile.floating-tub { transition: scale 160ms var(--ease); }
 body:not(.at-door) .tile.floating-tub.joins:not([data-note]) { scale: .5; }
-.sortable-tubs:has(.joining) .tile.picked { outline-color: transparent; }
+body .sortable-tubs.dragging:has(.joining) .tile.picked { outline-color: transparent; }
 .floating-tub[data-note]::after {
   content: attr(data-note); position: absolute; top: calc(100% + 10px); left: 50%; translate: -50% 0;
   padding: 7px 13px; border-radius: 40px; background: #fff; color: #050505; font-size: 13px; font-weight: 600; white-space: nowrap;
@@ -3295,7 +3295,7 @@ body:not(.at-door) .tile.floating-tub.joins:not([data-note]) { scale: .5; }
 .sortable-tubs.arranging .tile:is([data-tub], [data-folder]) { cursor: grab; touch-action: none; }
 .sortable-tubs.arranging .tile:is([data-tub], [data-folder]) > * { pointer-events: none; }
 .sortable-tubs.arranging .tile.picked { outline: 2px solid #f6f6f2; outline-offset: -2px; }
-.sortable-tubs.dragging .tile.picked { opacity: .35; }
+.sortable-tubs.dragging .tile.picked { opacity: .35 !important; } /* over what the arrival left */
 .sortable-tubs.dragging { cursor: grabbing; }
 .arranging .tile-actions, .floating-tub .tile-actions { visibility: hidden; }
 body:not(.at-door) .tile.floating-tub {
