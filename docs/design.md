@@ -1591,10 +1591,11 @@ group with tubd's own containers (`GET /v1/core`: tubd and the tunnel
 connectors, found by the `tubd.instance` label; logs and restart, not of tubd
 itself); `hidden` files it under Hidden.
 
-**Folders.** A group is shown as a folder: a tile among the tubs, moved like
-one. `organize.json` also holds the order of the tiles (`main`, `hidden`,
-`core`, `folder:<name>`) and the folders kept open as sections, so every
-browser shows the same page. An order saved in a browser by an earlier version
+**Folders.** A group is shown as a folder, drawn like the CDN's, above the
+tubs. `organize.json` also holds the order of the tiles (`main`, `hidden`,
+`core`, `folder:<name>`), the folders kept open as sections and the folders'
+colors, so every browser shows the same page. `main` lists folders and tubs
+together; the page draws its folders first. An order saved in a browser by an earlier version
 is handed over by the first browser to open the page. A folder exists while it
 has tubs.
 

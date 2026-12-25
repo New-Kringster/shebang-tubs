@@ -63,8 +63,8 @@ try {
   await page.waitForSelector('.cdn-links span:text("Missing")');
 
   // Folders: make, nest, open, upload into, move, rename, go back, delete. No link changes.
-  const names = () => page.locator(':is(.cdn-folder-name,.cdn-item .cdn-link)').allTextContents();
-  const shows = (...want: string[]) => page.waitForFunction(w => JSON.stringify([...document.querySelectorAll(':is(.cdn-folder-name,.cdn-item .cdn-link)')].map(a => a.textContent)) === w, JSON.stringify(want))
+  const names = () => page.locator(':is(.folder-card-name,.cdn-item .cdn-link)').allTextContents();
+  const shows = (...want: string[]) => page.waitForFunction(w => JSON.stringify([...document.querySelectorAll(':is(.folder-card-name,.cdn-item .cdn-link)')].map(a => a.textContent)) === w, JSON.stringify(want))
     .catch(async () => assert.deepEqual(await names(), want));
   const act = async (label: string, item: string) => { await page.click(`[aria-label="${label}"]`); await page.click(`.menu.open :text-is("${item}")`); };
   const make = async (name: string) => { await page.click('.cdn-new-folder'); await page.fill('.cdn-form input', name); await page.click('.cdn-form [type=submit]'); };
@@ -73,11 +73,11 @@ try {
   await make('site');
   await page.waitForSelector('.cdn-form [role=alert]:text("already exists")');
   await page.keyboard.press('Escape');
-  await page.click('.cdn-folder-name:text-is("site")');
+  await page.click('.folder-card-name:text-is("site")');
   await page.waitForSelector('.cdn-empty:has-text("This folder is empty")');
   await make('media/raw');
   await shows('media');
-  await page.click('.cdn-folder-name:text-is("media")');
+  await page.click('.folder-card-name:text-is("media")');
   await shows('raw');
   assert.ok(page.url().endsWith('#/cdn/site/media'));
   await page.click('.cdn-upload');
@@ -95,9 +95,9 @@ try {
   await page.click('.cdn-tree [data-path=site]');
   await page.click('.cdn-form [type=submit]');
   await shows('site');
-  const front = () => page.locator('.cdn-results .cdn-folder').first().evaluate(el => getComputedStyle(el).getPropertyValue('--front').trim());
+  const front = () => page.locator('.cdn-results .folder-card').first().evaluate(el => getComputedStyle(el).getPropertyValue('--front').trim());
   assert.equal(await front(),'#e9b949');
-  const colors = '[aria-label="More for folder site"]', row = page.locator('.menu.open .cdn-colors');
+  const colors = '[aria-label="More for folder site"]', row = page.locator('.menu.open .folder-colors');
   const kept = async (color?: string) => { for (let i = 0; i < 100 && cdn.list().colors.site !== color; i++) await page.waitForTimeout(20); assert.equal(cdn.list().colors.site,color); };
   await page.click(colors);
   assert.equal(await row.getByLabel('Yellow').getAttribute('aria-checked'),'true');
@@ -105,7 +105,7 @@ try {
   assert.equal(await at(),0);
   await row.hover();
   await page.mouse.wheel(0,120);
-  await page.waitForFunction(() => document.querySelector('.menu.open .cdn-colors')!.scrollLeft > 0);
+  await page.waitForFunction(() => document.querySelector('.menu.open .folder-colors')!.scrollLeft > 0);
   await row.getByLabel('Red').click();
   await row.getByLabel('Blue').click();
   assert.equal(await front(),'#4d9de0','painted at once, with the menu still open');
@@ -115,7 +115,7 @@ try {
   await kept('#9b7bff');
   await page.keyboard.press('Escape');
   await page.reload();
-  await page.waitForSelector('.cdn-results .cdn-tint');
+  await page.waitForSelector('.cdn-results .folder-tint');
   await page.click(colors);
   assert.equal(await row.getByLabel('Violet').getAttribute('aria-checked'),'true');
   assert.ok(await at() > 0,'opens at the color in use');
@@ -123,9 +123,9 @@ try {
   await row.getByLabel('Pink').click();
   await page.waitForSelector(':text("No luck")');
   assert.equal(await front(),'#9b7bff','a color that was not saved comes off');
-  await page.fill('.cdn-custom input','#102030');
+  await page.fill('.folder-custom input','#102030');
   await kept('#102030');
-  assert.equal(await page.locator('.cdn-folder.cdn-deep').count(),1);
+  assert.equal(await page.locator('.folder-card.folder-deep').count(),1);
   await page.keyboard.press('Escape');
   await act('More for folder site','Rename');
   await page.fill('.cdn-form input','home');
@@ -135,10 +135,10 @@ try {
   await page.click('[aria-label="More for folder home"]');
   await row.getByLabel('Yellow').click();
   await page.keyboard.press('Escape');
-  await page.waitForSelector('.cdn-results .cdn-tint',{state:'detached'});
-  await page.click('.cdn-folder-name:text-is("home")');
+  await page.waitForSelector('.cdn-results .folder-tint',{state:'detached'});
+  await page.click('.folder-card-name:text-is("home")');
   await shows('media','api/hello','index.html');
-  await page.click('.cdn-folder-name:text-is("media")');
+  await page.click('.folder-card-name:text-is("media")');
   await shows('raw','a b.png');
   await page.goBack();
   await shows('media','api/hello','index.html');

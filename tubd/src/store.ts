@@ -1997,7 +1997,7 @@ export class TubStore {
   }
 
   /** Every group on the tubs page, with its tubs. */
-  async groups(): Promise<{ name: string; tubs: string[]; open?: true }[]> {
+  async groups(): Promise<{ name: string; tubs: string[]; open?: true; color?: string }[]> {
     return this.organizer.groups(Object.keys((await this.state.read()).tubs));
   }
 
@@ -2013,7 +2013,12 @@ export class TubStore {
     return this.organizer.keepOpen(group, on);
   }
 
-  /** The order of the tiles on the tubs page, and the groups kept open. */
+  /** Gives a group a color on the tubs page, or the standard one back. */
+  paintGroup(group: string, color?: string): Promise<{ name: string; color: string | null }> {
+    return this.organizer.paint(group, color);
+  }
+
+  /** The order of the tiles on the tubs page, the groups kept open and their colors. */
   pageOrder(): PageOrder {
     return this.organizer.page();
   }

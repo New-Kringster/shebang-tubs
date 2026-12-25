@@ -1988,10 +1988,10 @@ const CORE_GROUP = 'tubs core';
 // Sorting never depends on health, transit or service state.
 /** @param {Tub} x @param {Tub} y */
 function byName(x, y) { return x.name.localeCompare(y.name); }
-/** @typedef {{ order: Record<string, string[]>, open: string[] }} PageOrder */
+/** @typedef {{ order: Record<string, string[]>, open: string[], colors?: Record<string, string> }} PageOrder */
 /**
- * The order of the tiles and the folders kept open as sections, from tubd, so
- * every browser shows the same page. A folder's key is `folder:<name>`.
+ * The order of the tiles, the folders kept open as sections and the folders'
+ * colors, from tubd, so every browser shows the same page. A folder's key is `folder:<name>`.
  * @type {PageOrder}
  */
 let pageOrder = { order: {}, open: [] };
@@ -2058,7 +2058,7 @@ const putInFolder = (tub, folder) => api('PUT', `/v1/tubs/${encodeURIComponent(t
  */
 function sortableTubs(grid, scope, changed) {
   grid.classList.add('sortable-tubs');
-  const every = '.tile:is([data-tub], [data-folder])';
+  const every = ':is(.tile[data-tub], .folder-tile)';
   const tiles = () => /** @type {HTMLElement[]} */ ([...grid.querySelectorAll(every)]);
   const keyOfTile = (/** @type {HTMLElement} */ t) => t.dataset.tub ?? folderKey(t.dataset.folder ?? '');
   /** The folder these tubs are in, if they are in one. */
@@ -2079,7 +2079,12 @@ function sortableTubs(grid, scope, changed) {
   const done = btn('check','Done',{class:'btn btn-primary finish-arranging', onclick:finish});
   const tile = (/** @type {EventTarget|null} */ node) => node instanceof Element ? /** @type {HTMLElement|null} */ (node.closest(every)) : null;
   function save() {
-    void saveOrder(scope(), tiles().map(keyOfTile));
+    const list = tiles().map(keyOfTile);
+    if (scope() !== 'main') return void saveOrder(scope(), list);
+    // Folders and tubs are two grids in one order, folders first.
+    const folders = !!tiles()[0]?.dataset.folder;
+    const others = (pageOrder.order.main ?? []).filter((x) => x.startsWith('folder:') !== folders);
+    void saveOrder('main', folders ? [...list, ...others] : [...others, ...list]);
   }
   // Measure the layout slots independently of the ongoing slide and wiggle animations.
   /** @param {HTMLElement} from @param {HTMLElement} to */
@@ -2128,11 +2133,10 @@ function sortableTubs(grid, scope, changed) {
       const box = dialog.getBoundingClientRect();
       return mine !== null && (x < box.left || x > box.right || y < box.top || y > box.bottom) ? { el: dialog, out: true } : null;
     }
-    // By the card's middle, as in the grid: that is where it shrinks to.
-    const card = floating?.getBoundingClientRect();
-    const at = card && document.elementFromPoint(card.x+card.width/2, card.y+card.height/2);
+    // A folder is smaller than the card, so the pointer decides, where the card shrinks to.
+    const at = document.elementFromPoint(x, y);
     if (!at || grid.contains(at)) return null;
-    const place = /** @type {HTMLElement | null} */ (at.closest('.tile[data-folder], .folder-section'));
+    const place = /** @type {HTMLElement | null} */ (at.closest('.folder-tile, .folder-section'));
     if (place?.contains(grid)) return null;
     if (place) return { el: place, folder: place.dataset.folder };
     return mine !== null && at.closest('.fleet-rest') ? { el: /** @type {HTMLElement} */ (at.closest('.fleet-rest')), out: true } : null;
@@ -2253,7 +2257,7 @@ function sortableTubs(grid, scope, changed) {
     floating.inert = true;
     floating.classList.add('floating-tub');
     floating.querySelectorAll('[id]').forEach(el => el.removeAttribute('id'));
-    Object.assign(floating.style,{width:rect.width+'px',height:rect.height+'px',translate:`${rect.x}px ${rect.y}px`});
+    Object.assign(floating.style,{width:rect.width+'px',height:rect.height+'px',translate:`${rect.x}px ${rect.y}px`,transformOrigin:`${left}px ${top}px`});
     (dialog || document.body).append(done,floating);
     grid.classList.add('arranging','dragging');
     item.classList.add('picked');
@@ -2266,9 +2270,10 @@ function sortableTubs(grid, scope, changed) {
     frame = requestAnimationFrame(scrollEdge);
   }
   grid.addEventListener('pointerdown', e => {
-    if (pointer !== -1 || e.button !== 0 || !e.isPrimary || !(e.target instanceof Element) || e.target.closest('button:not(.tile-name),.tile-actions,.tile-project')) return;
+    if (pointer !== -1 || e.button !== 0 || !e.isPrimary || !(e.target instanceof Element) || e.target.closest('button:not(.tile-name, .folder-card-name),.menu,.tile-actions,.tile-project')) return;
     const item = tile(e.target);
-    if (!item || (tiles().length < 2 && inside() === null)) return;
+    const joins = !!item?.dataset.tub && scope() === 'main' && !!document.querySelector('.folder-tile, .folder-section');
+    if (!item || (tiles().length < 2 && inside() === null && !joins)) return;
     pointer = e.pointerId;
     x = e.clientX; y = e.clientY; moved = false;
     if (done.isConnected) { e.preventDefault(); lift(item); }
@@ -2329,7 +2334,7 @@ function sortableTubs(grid, scope, changed) {
     const cols = list.filter(t => t.offsetTop === list[0].offsetTop).length;
     const step = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' ? -cols : cols;
     const to = list[list.indexOf(from)+step];
-    if (to) { shift(from,to); save(); /** @type {HTMLElement | null} */ (from.querySelector('.tile-name'))?.focus({preventScroll:true}); }
+    if (to) { shift(from,to); save(); /** @type {HTMLElement | null} */ (from.querySelector('.tile-name, .folder-card-name'))?.focus({preventScroll:true}); }
   });
   return {
     busy: () => !!timer || done.isConnected,
@@ -2461,7 +2466,7 @@ function tubTable(tubs, refresh) {
       h('td', { class: 'tt-where' }, hosts.length ? h('span', {}, hosts[0], hosts.length > 1 ? h('span', { class: 'muted' }, ` +${hosts.length - 1}`) : null, t.maintenance ? h('span', { class: 'muted' }, ' · maintenance') : t.gate ? h('span', { class: 'muted' }, ' · password') : null) : h('span', { class: 'muted' }, t.external?.[0] ? bare(t.external[0].url) : 'Private')),
       h('td', { class: 'tt-num' }, running && u ? `${cores(u.cpuPercent)}` : h('span', { class: 'muted' }, '–')),
       h('td', { class: 'tt-num' }, running && u ? mem(u.memoryBytes) : h('span', { class: 'muted' }, '–')),
-      h('td', { class: 'tt-group' }, placeOf(t) === 'core' ? CORE_GROUP : (t.group ?? h('span', { class: 'muted' }, '–'))),
+      h('td', { class: 'tt-group' }, placeOf(t) === 'core' ? CORE_GROUP : (t.group ? h('span', { class: 'tt-folder' }, folderGlyph(pageOrder.colors?.[t.group], 15), t.group) : h('span', { class: 'muted' }, '–'))),
       h('td', { class: 'tt-acts' }, acts),
     );
   };
@@ -2549,6 +2554,21 @@ function folderMenu(name, members, refresh) {
     await saving;
   };
   return [
+    folderColors(pageOrder.colors?.[name], (color) => {
+      const drawn = document.querySelector(`.folder-tile[data-folder="${CSS.escape(name)}"], .folder-section[data-folder="${CSS.escape(name)}"] .folder-glyph`);
+      if (drawn instanceof HTMLElement) tint(drawn, color);
+    }, async (color) => {
+      orderRev++;
+      try {
+        await api('PUT', `${url}/color`, { color });
+        const colors = { ...pageOrder.colors };
+        if (color) colors[name] = color;
+        else delete colors[name];
+        pageOrder.colors = colors;
+      } finally {
+        orderRev++;
+      }
+    }),
     start.length ? { icon: 'play', label: 'Start all', onclick: () => powerAll(start, 'start', refresh) } : null,
     stop.length ? { icon: 'stop', label: 'Stop all', onclick: () => powerAll(stop, 'stop', refresh) } : null,
     { icon: 'pencil', label: 'Rename', onclick: () => openFolder(name, refresh, true) },
@@ -2566,19 +2586,37 @@ function folderMenu(name, members, refresh) {
 }
 
 /**
- * A folder among the tubs: its tubs' icons, its name and how they are doing.
+ * A folder above the tubs: up to three of its tubs looking out, its name and
+ * how they are doing.
  * @param {string} name @param {Tub[]} members @param {() => Promise<void>} refresh
  */
 function folderTile(name, members, refresh) {
   const st = folderState(members);
-  const many = members.length > 4;
-  return h('article', { class: 'tile folder-tile', dataset: { tone: st.tone, folder: name } },
-    h('span', { class: `folder-icon${many ? ' many' : ''}`, 'aria-hidden': 'true' }, ...members.slice(0, many ? 9 : 4).map((t) => tubMark(t, undefined, 'mini'))),
-    h('div', { class: 'tile-main' },
-      h('span', { class: 'tile-title' }, h('button', { type: 'button', class: 'tile-name', onclick: () => openFolder(name, refresh) }, name)),
-      h('span', { class: st.tone === 'warn' ? 'tile-state' : 'tile-where' }, st.words)),
-    h('div', { class: 'tile-actions' }, menu(`More for ${name}`, () => folderMenu(name, members, refresh))));
+  const el = folderCard({
+    sheets: members.slice(0, 3).map((t) => tubMark(t)),
+    name: h('button', { type: 'button', class: 'folder-card-name', onclick: () => openFolder(name, refresh) }, name),
+    words: [st.tone === 'warn' ? icon('alert', 13) : null, st.words],
+    more: menu(`More for ${name}`, () => folderMenu(name, members, refresh)),
+    color: pageOrder.colors?.[name],
+  });
+  el.classList.add('folder-tile');
+  Object.assign(el.dataset, { tone: st.tone, folder: name });
+  return el;
 }
+
+/**
+ * A folder drawn as one: a tab and back, up to three sheets for what it
+ * holds, and a front with its name. The CDN and the tubs page share it.
+ * @param {{ sheets: Node[], name: HTMLElement, words: (Node | string | null)[], more: HTMLElement, color?: string }} o
+ */
+function folderCard(o) {
+  return tint(h('article', { class: 'folder-card' },
+    h('div', { class: 'folder-sheets', 'aria-hidden': 'true' }, o.sheets),
+    h('div', { class: 'folder-card-front' }, o.name, h('small', {}, o.words), o.more)), o.color);
+}
+
+/** A folder's small icon, in its color. @param {string | undefined} color @param {number} size */
+const folderGlyph = (color, size) => tint(h('span', { class: 'folder-glyph', 'aria-hidden': 'true' }, icon('folder', size)), color);
 
 /**
  * A folder kept open: a heading with its tubs beneath, on the page.
@@ -2590,8 +2628,9 @@ function folderSection(name, refresh) {
   const grid = h('div', { class: 'tiles fleet' });
   const ordering = sortableTubs(grid, () => folderKey(name), refresh);
   const state = h('span', { class: 'section-state' });
+  const glyph = folderGlyph(pageOrder.colors?.[name], 19);
   const el = h('section', { class: 'folder-section', dataset: { folder: name } },
-    h('div', { class: 'section-head' }, h('h2', {}, name), state, menu(`More for ${name}`, () => folderMenu(name, members, refresh))),
+    h('div', { class: 'section-head' }, glyph, h('h2', {}, name), state, menu(`More for ${name}`, () => folderMenu(name, members, refresh))),
     grid);
   return {
     el,
@@ -2601,6 +2640,7 @@ function folderSection(name, refresh) {
       members = ordering.sort(tubs);
       const st = folderState(members);
       state.dataset.tone = st.tone;
+      tint(glyph, pageOrder.colors?.[name]);
       setText(state, st.words);
       renew(grid, ...members.map((t) => tubTile(t, refresh)));
     },
@@ -2719,10 +2759,10 @@ function openFolder(name, after, naming = false) {
 
 /** Puts a tub in a folder, a new one, or none. @param {Tub} t @param {() => Promise<void>} after */
 async function folderPicker(t, after) {
-  /** @type {{ name: string }[]} */
+  /** @type {{ name: string, color?: string }[]} */
   const folders = await api('GET', '/v1/groups').catch(() => []);
   dialog((close) => {
-    /** @param {string} ic @param {string} words @param {() => Promise<void>} go */
+    /** @param {string | HTMLElement} ic @param {string} words @param {() => Promise<void>} go */
     const choice = (ic, words, go, here = false) =>
       h('button', { type: 'button', class: 'folder-choice', 'aria-current': here ? 'true' : undefined, onclick: async () => {
         if (here) return close();
@@ -2733,11 +2773,11 @@ async function folderPicker(t, after) {
         } catch (err) {
           toast(err instanceof Error ? err.message : 'Could not move the tub', 'bad');
         }
-      } }, icon(ic, 18), h('span', {}, words), here ? icon('check', 16) : null);
+      } }, typeof ic === 'string' ? icon(ic, 18) : ic, h('span', {}, words), here ? icon('check', 16) : null);
     return [
       h('h2', {}, `Move ${t.name} to`),
       h('div', { class: 'folder-choices' },
-        ...folders.map((f) => choice('folder', f.name, () => putInFolder(t.name, f.name), f.name === t.group)),
+        ...folders.map((f) => choice(folderGlyph(f.color, 18), f.name, () => putInFolder(t.name, f.name), f.name === t.group)),
         choice('plus', 'New folder', async () => {
           /** @type {{ name: string }} */
           const made = await api('POST', '/v1/groups', { tubs: [t.name] });
@@ -2887,8 +2927,8 @@ function cdnFolder(hash) {
  */
 function tint(el, color) {
   const [r, g, b] = [1, 3, 5].map(i => (parseInt((color ?? '#ffffff').slice(i, i + 2), 16) / 255) ** 2.2);
-  el.classList.toggle('cdn-tint', !!color);
-  el.classList.toggle('cdn-deep', 0.21 * r + 0.72 * g + 0.07 * b < 0.18);
+  el.classList.toggle('folder-tint', !!color);
+  el.classList.toggle('folder-deep', 0.21 * r + 0.72 * g + 0.07 * b < 0.18);
   if (color) el.style.setProperty('--front', color);
   else el.style.removeProperty('--front');
   return el;
@@ -2908,9 +2948,9 @@ function folderColors(saved, paint, save) {
   let queue = Promise.resolve();
   const swatches = FOLDER_COLORS.map(([name, value]) => h('button', { type:'button', class:'swatch', role:'menuitemradio', style:'--c:' + (value ?? '#e9b949'), title:name, 'aria-label':name, onclick:() => { pick(value); keep(value); } }));
   const custom = h('input', { type:'color', 'aria-label':'Custom color', title:'Custom color', oninput:() => pick(custom.value), onchange:() => keep(custom.value) });
-  const palette = h('label', { class:'cdn-custom' }, icon('palette', 16), custom);
+  const palette = h('label', { class:'folder-custom' }, icon('palette', 16), custom);
   const stops = [...swatches, custom];
-  const row = h('div', { class:'cdn-colors', role:'group', 'aria-label':'Color' }, swatches, palette);
+  const row = h('div', { class:'folder-colors', role:'group', 'aria-label':'Color' }, swatches, palette);
   const center = (/** @type {ScrollBehavior} */ behavior) => {
     const on = swatches.find(s => s.ariaChecked === 'true') ?? palette;
     row.scrollTo({ left:on.offsetLeft - (row.clientWidth - on.offsetWidth) / 2, behavior });
@@ -3057,7 +3097,7 @@ async function showCdn() {
   /** @param {string} path */
   const folderMenu = path => { const more = menu('More for folder ' + path, [
     folderColors(colors[path], color => {
-      const drawn = more.closest('.cdn-folder') ?? results.querySelector('.cdn-bare');
+      const drawn = more.closest('.folder-card') ?? results.querySelector('.cdn-bare');
       if (drawn instanceof HTMLElement) tint(drawn, color);
     }, async color => {
       await api('PUT', '/v1/cdn/folders/color', { path, color });
@@ -3079,13 +3119,13 @@ async function showCdn() {
       catch (err) { toast(err instanceof Error ? err.message : String(err), 'bad'); }
     } },
   ]); return more; };
-  /** A folder drawn as one, with up to three sheets for what it holds. @param {string} path @param {CdnItem[]} held */
-  const folderTile = (path, held) => tint(h('article', { class: 'cdn-folder' },
-    h('div', { class: 'cdn-sheets', 'aria-hidden': 'true' }, held.slice(0, 3).map(i => h('span', { dataset: { kind: i.kind } }, icon(symbols[i.kind], 15)))),
-    h('div', { class: 'cdn-folder-front' },
-      h('a', { class: 'cdn-folder-name', href: cdnHash(path) }, lastPart(path)),
-      h('small', {}, held.length ? count(held.length) + ' · ' + bytes(held.reduce((n, i) => n + i.bytes, 0)) : 'Empty'),
-      folderMenu(path))), colors[path]);
+  /** @param {string} path @param {CdnItem[]} held */
+  const folderTile = (path, held) => folderCard({
+    sheets: held.slice(0, 3).map(i => h('span', { dataset: { kind: i.kind } }, icon(symbols[i.kind], 15))),
+    name: h('a', { class: 'folder-card-name', href: cdnHash(path) }, lastPart(path)),
+    words: [held.length ? count(held.length) + ' · ' + bytes(held.reduce((n, i) => n + i.bytes, 0)) : 'Empty'],
+    more: folderMenu(path), color: colors[path],
+  });
   function drawPlace() {
     const parts = folder.split('/');
     crumbs.hidden = !folder || !!search.value.trim();
@@ -3121,7 +3161,7 @@ async function showCdn() {
         h('p', { class: 'muted' }, bare ? 'Upload files here, or move some in from their menu.' : items.length ? 'Try a different path or filter.' : 'Upload an HTML page, image or other file to get a public link. Add a function for requests that don’t need storage.')), colors[folder]));
       return;
     }
-    results.replaceChildren(...(subfolders.length ? [h('div', { class: 'cdn-folders' }, subfolders.map(f => folderTile(f.path, f.held)))] : []), ...visible.map(item => {
+    results.replaceChildren(...(subfolders.length ? [h('div', { class: 'folder-cards' }, subfolders.map(f => folderTile(f.path, f.held)))] : []), ...visible.map(item => {
       const links = item.refs.map(ref => {
         const linked = byPath.get(ref);
         return linked ? h('a', { href: linked.url, target: '_blank', rel: 'noopener noreferrer' }, icon(symbols[linked.kind], 14), ref)
@@ -3276,17 +3316,20 @@ async function showTubs() {
   const tally = h('div', { class: 'tally' }, skel('skel-line w-30 thin'));
   const body = h('div', {}, skelTiles(4));
   const stage = h('div', { class: 'fleet-stage' }, body);
+  const folderGrid = h('div', { class: 'folder-cards' });
   const grid = h('div', { class: 'tiles fleet' });
   /** The folders kept open, as sections. @type {Map<string, ReturnType<typeof folderSection>>} */
   const sections = new Map();
   const restHead = h('h2', { class: 'rest-head' }, 'Everything else');
-  const rest = h('div', { class: 'fleet-rest' }, restHead, grid);
+  const rest = h('div', { class: 'fleet-rest' }, restHead, folderGrid, grid);
   const coreMenu = h('div', { class: 'core-group', hidden: true },
     iconBtn('layers', 'Tubs core', { class: 'group-open', onclick: () => openFolder(CORE_GROUP, refresh) }));
   const hiddenGrid = h('div', { class: 'tiles' });
   const ordering = sortableTubs(grid, () => 'main', () => refresh());
+  const folderOrder = sortableTubs(folderGrid, () => 'main', () => refresh());
   const hiddenOrder = sortableTubs(hiddenGrid, () => 'hidden', () => refresh());
-  const busy = () => ordering.busy() || hiddenOrder.busy() || [...sections.values()].some((x) => x.busy());
+  // An open menu stays put: a folder's colors are tried from one.
+  const busy = () => !!body.querySelector('.menu.open') || ordering.busy() || folderOrder.busy() || hiddenOrder.busy() || [...sections.values()].some((x) => x.busy());
   const hiddenCount = h('span', { class: 'fold-count' });
   const hidden = h('details', { class: 'hidden-tubs' }, h('summary', {}, icon('eye-off', 16), h('span', {}, 'Hidden'), hiddenCount, icon('chevron', 16)), hiddenGrid);
   // Cards (the tiles, grouped) or a table (every tub on a line, with what it uses), as in Coolify; remembered here.
@@ -3416,16 +3459,16 @@ async function showTubs() {
       if (!sections.has(g)) sections.set(g, folderSection(g, refresh));
       sections.get(g)?.draw(groups.get(g) ?? []);
     }
-    /** @type {{ name: string, tub?: Tub }[]} */
-    const items = [
-      ...[...groups.keys()].filter((g) => !open.includes(g)).map((g) => ({ name: folderKey(g) })),
-      ...listed.filter((t) => !t.group).map((t) => ({ name: t.name, tub: t })),
-    ];
-    renew(grid, ...ordering.sort(items).map(({ name, tub }) => (tub ? tubTile(tub, refresh) : folderTile(name.slice(7), sortedBy(name, groups.get(name.slice(7)) ?? []), refresh))));
+    const closed = folderOrder.sort([...groups.keys()].filter((g) => !open.includes(g)).map((g) => ({ name: folderKey(g) })));
+    const loose = ordering.sort(listed.filter((t) => !t.group));
+    renew(folderGrid, ...closed.map(({ name }) => folderTile(name.slice(7), sortedBy(name, groups.get(name.slice(7)) ?? []), refresh)));
+    renew(grid, ...loose.map((t) => tubTile(t, refresh)));
+    folderGrid.hidden = !closed.length;
+    grid.hidden = !loose.length;
     restHead.hidden = !open.length;
-    rest.hidden = !items.length;
+    rest.hidden = !closed.length && !loose.length;
     body.replaceChildren(...(strip ? [strip] : []), ...open.flatMap((g) => sections.get(g)?.el ?? []), rest, hidden);
-    if (first) arrive([...grid.children]);
+    if (first) arrive([...folderGrid.children, ...grid.children]);
     first = false;
   };
   await refresh();

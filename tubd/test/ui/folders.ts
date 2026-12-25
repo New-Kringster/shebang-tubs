@@ -38,7 +38,7 @@ try {
       else await page.mouse.up();
     };
     const at = async (tile: string): Promise<{ x: number; y: number }> => (await page.locator(tile).first().boundingBox())!;
-    const names = (where: string): Promise<(string | undefined)[]> => page.locator(`${where} .tile`).evaluateAll((all) => all.map((t) => (t as HTMLElement).dataset.tub ?? `[${(t as HTMLElement).dataset.folder}]`));
+    const names = (where: string): Promise<(string | undefined)[]> => page.locator(`${where} :is(.tile, .folder-tile)`).evaluateAll((all) => all.map((t) => (t as HTMLElement).dataset.tub ?? `[${(t as HTMLElement).dataset.folder}]`));
     const tub = (name: string): string => `.fleet .tile[data-tub="${name}"]`;
 
     await page.goto(`${mock.url}/#/tubs`);
@@ -77,7 +77,7 @@ try {
 
     // Kept open: a section with its tubs, also after a reload, and a tile again.
     const menu = async (folder: string, item: string): Promise<void> => {
-      await page.locator(`[data-folder="${folder}"] > :is(.tile-actions, .section-head) .menu > .btn`).click();
+      await page.locator(`[data-folder="${folder}"] > :is(.folder-card-front, .section-head) > .menu > .btn`).click();
       await page.locator('.menu.open .menu-item', { hasText: item }).click();
     };
     await menu('Media', 'Keep open');
@@ -103,11 +103,47 @@ try {
     await menu('Play', 'Show as tile');
     await page.waitForSelector('.folder-tile[data-folder="Play"]');
 
+    // A color from the menu paints at once, with the menu still open, and stays through a rename and a reload.
+    const front = (where: string): Promise<string> => page.locator(where).evaluate((el) => getComputedStyle(el).getPropertyValue('--front').trim());
+    const play = '.folder-tile[data-folder="Play"]';
+    assert.equal(await front(play), '#e9b949');
+    await page.locator(`${play} .menu > .btn`).click();
+    await page.locator('.menu.open .swatch[aria-label="Blue"]').click();
+    await page.waitForFunction((x) => document.querySelector(x)?.classList.contains('folder-tint'), play);
+    assert.equal(await front(play), '#4d9de0');
+    await page.waitForTimeout(5600);
+    assert.equal(await page.locator('.menu.open').count(), 1, 'new readings leave an open menu alone');
+    await page.keyboard.press('Escape');
+    await menu('Play', 'Rename');
+    await page.locator('.folder-title input').fill('Games');
+    await page.locator('.folder-title input').press('Enter');
+    await page.waitForSelector('.folder-name:text("Games")');
+    await page.mouse.click(5, 5);
+    await page.waitForSelector('.folder-tile[data-folder="Games"]');
+    await page.reload();
+    await page.waitForSelector('.folder-tile[data-folder="Games"]');
+    assert.equal(await front('.folder-tile[data-folder="Games"]'), '#4d9de0');
+
+    // Two folders change places, and the tubs below keep theirs.
+    const loose = await names('.fleet-rest .fleet');
+    await menu('Media', 'Show as tile');
+    await page.waitForFunction(() => document.querySelectorAll('.folder-tile').length === 2);
+    const row = await names('.folder-cards');
+    await page.locator('.folder-tile').first().locator('.folder-card-name').focus();
+    await page.keyboard.press('Alt+ArrowRight');
+    await page.waitForFunction((x) => (document.querySelector('.folder-tile') as HTMLElement).dataset.folder === x, row[1]!.slice(1, -1));
+    await page.reload();
+    await page.waitForSelector('.folder-tile');
+    assert.deepEqual(await names('.folder-cards'), [...row].reverse());
+    assert.deepEqual(await names('.fleet-rest .fleet'), loose);
+    await menu('Media', 'Keep open');
+    await page.waitForSelector('.folder-section[data-folder="Media"]');
+
     // Without dragging: the menu moves a tub into a folder and out of it.
     await page.locator(`${tub('notes')} .menu > .btn`).click();
     await page.locator('.menu.open .menu-item', { hasText: 'Move to folder' }).click();
     await page.waitForSelector('.folder-choice');
-    assert.deepEqual(await page.locator('.folder-choice').allInnerTexts(), ['Media', 'Play', 'New folder']);
+    assert.deepEqual(await page.locator('.folder-choice').allInnerTexts(), ['Games', 'Media', 'New folder']);
     await page.locator('.folder-choice', { hasText: 'Media' }).click();
     await page.waitForSelector('.folder-section .tile[data-tub="notes"]');
     await page.locator(`${tub('notes')} .menu > .btn`).click();
@@ -116,8 +152,8 @@ try {
     await page.waitForSelector('.fleet-rest .tile[data-tub="notes"]');
 
     // Removing the folder leaves its tubs.
-    await menu('Play', 'Remove folder');
-    await page.waitForSelector('.folder-tile[data-folder="Play"]', { state: 'detached' });
+    await menu('Games', 'Remove folder');
+    await page.waitForSelector('.folder-tile[data-folder="Games"]', { state: 'detached' });
     await page.waitForSelector('.fleet-rest .tile[data-tub="chiambucket-archive"]');
 
     // Stop all stops the ones running, no others.
@@ -128,7 +164,7 @@ try {
     await page.waitForTimeout(400);
     assert.deepEqual(asked, touch ? ['jellyfin/stop', 'sonarr/stop'] : ['jellyfin/stop']);
     assert.deepEqual(errors, []);
-    console.log('PASS', touch ? 'touch' : 'mouse', 'folders: drag in, make, rename, drag out, keep open, move by menu, remove, stop all');
+    console.log('PASS', touch ? 'touch' : 'mouse', 'folders: drag in, make, rename, drag out, keep open, colors, order, move by menu, remove, stop all');
     await page.close();
     await mock.close();
   }
