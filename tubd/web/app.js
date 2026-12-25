@@ -2489,8 +2489,61 @@ function cdnFolder(hash) {
 }
 
 /**
+ * Paints a folder, its icon or its empty page. Without a color it stays yellow.
+ * @template {HTMLElement} T @param {T} el @param {string} [color]
+ */
+function tint(el, color) {
+  const [r, g, b] = [1, 3, 5].map(i => (parseInt((color ?? '#ffffff').slice(i, i + 2), 16) / 255) ** 2.2);
+  el.classList.toggle('cdn-tint', !!color);
+  el.classList.toggle('cdn-deep', 0.21 * r + 0.72 * g + 0.07 * b < 0.18);
+  if (color) el.style.setProperty('--front', color);
+  else el.style.removeProperty('--front');
+  return el;
+}
+
+/** @type {[string, string | undefined][]} */
+const FOLDER_COLORS = [['Yellow', undefined], ['Red', '#ff4d3d'], ['Orange', '#ff9f1c'], ['Green', '#3ddc97'], ['Teal', '#2ec4b6'], ['Blue', '#4d9de0'], ['Violet', '#9b7bff'], ['Pink', '#ff6fae'], ['White', '#f2f0ee']];
+
+/**
+ * Pick a folder's color, seen on the folder itself before it is saved.
+ * @param {{color?:string, draw:() => HTMLElement, save:(color?:string) => Promise<void>}} o
+ */
+function folderColorDialog(o) {
+  dialog(close => {
+    let color = o.color;
+    const preview = o.draw();
+    const error = h('div', { class:'bad small', role:'alert' });
+    const save = h('button', { type:'submit', class:'btn btn-primary' }, 'Save');
+    const swatches = FOLDER_COLORS.map(([name, value]) => h('button', { type:'button', class:'swatch', style:'--c:' + (value ?? '#e9b949'), title:name, 'aria-label':name, onclick:() => pick(value) }));
+    const custom = h('input', { type:'color', 'aria-label':'Custom color', title:'Custom color', oninput:() => pick(custom.value) });
+    const palette = h('label', { class:'cdn-custom' }, icon('palette', 18), custom);
+    const pick = (/** @type {string | undefined} */ next) => {
+      color = next;
+      tint(preview, color);
+      swatches.forEach((swatch, i) => swatch.setAttribute('aria-pressed', String(FOLDER_COLORS[i][1] === color)));
+      const own = !!color && !FOLDER_COLORS.some(([, value]) => value === color);
+      tint(palette, own ? color : undefined);
+      custom.value = color ?? '#e9b949';
+      save.disabled = color === o.color;
+      setText(error, '');
+    };
+    pick(color);
+    return [h('h2', {}, 'Folder color'),
+      h('form', { class:'cdn-form', onsubmit:async (/** @type {SubmitEvent} */ e) => {
+        e.preventDefault();
+        save.disabled = true;
+        try { await o.save(color); close(); }
+        catch (err) { setText(error, err instanceof Error ? err.message : String(err)); save.disabled = false; }
+      } },
+        h('div', { class:'cdn-color-preview', 'aria-hidden':'true' }, preview),
+        h('div', { class:'swatches', role:'group', 'aria-label':'Color' }, swatches, palette),
+        error, h('div', { class:'actions' }, save))];
+  });
+}
+
+/**
  * One field and one button about a folder. `run` gets the path typed.
- * @param {{title:string, words?:string, label:string, value?:string, act:string, folders?:string[], run:(path:string) => Promise<void>}} o
+ * @param {{title:string, words?:string, label:string, value?:string, act:string, folders?:string[], colors?:Record<string,string>, run:(path:string) => Promise<void>}} o
  */
 function folderDialog(o) {
   dialog(close => {
@@ -2498,8 +2551,8 @@ function folderDialog(o) {
     const error = h('div', { class:'bad small', role:'alert' });
     const save = h('button', { type:'submit', class:'btn btn-primary' }, o.act);
     const typed = () => input.value.trim().replace(/^\/+|\/+$/g, '');
-    const rows = (o.folders ? ['', ...o.folders] : []).map(path => h('button', { type:'button', dataset:{ path }, style:'--depth:' + (path ? path.split('/').length : 0), onclick:() => { input.value = path; sync(); } },
-      icon(path ? 'folder' : 'cloud', 17), h('span', {}, path ? lastPart(path) : 'Top level')));
+    const rows = (o.folders ? ['', ...o.folders] : []).map(path => tint(h('button', { type:'button', dataset:{ path }, style:'--depth:' + (path ? path.split('/').length : 0), onclick:() => { input.value = path; sync(); } },
+      icon(path ? 'folder' : 'cloud', 17), h('span', {}, path ? lastPart(path) : 'Top level')), o.colors?.[path]));
     const sync = () => {
       const now = typed();
       for (const row of rows) row.setAttribute('aria-pressed', String(row.dataset.path === now));
@@ -2545,6 +2598,8 @@ async function showCdn() {
   let items = [];
   /** @type {string[]} */
   let folders = [];
+  /** @type {Record<string,string>} */
+  let colors = {};
   let folder = cdnFolder(location.hash);
   /** Ids ticked to move together; null while not selecting. @type {Set<string> | null} */
   let picked = null;
@@ -2574,7 +2629,7 @@ async function showCdn() {
     const from = moving.every(i => i.folder === moving[0].folder) ? moving[0].folder : undefined;
     folderDialog({
       title: 'Move ' + (moving.length === 1 ? lastPart(moving[0].path) : count(moving.length)), words: moving.length === 1 ? 'Its link stays the same.' : 'Their links stay the same.',
-      label: 'Folder', value: from, act: 'Move', folders,
+      label: 'Folder', value: from, act: 'Move', folders, colors,
       run: async to => { await api('POST', '/v1/cdn/move', { ids: moving.map(i => i.id), folder: to }); picked = null; await refresh(); },
     });
   }
@@ -2594,8 +2649,12 @@ async function showCdn() {
       run: async name => { const to = within(upFrom(path), name); await api('PUT', '/v1/cdn/folders', { path, to }); await follow(path, to); },
     }) },
     { icon: 'folder', label: 'Move', onclick: () => folderDialog({
-      title: 'Move ' + lastPart(path), words: 'Links stay the same.', label: 'Folder', value: upFrom(path), act: 'Move', folders: folders.filter(f => !inside(f, path)),
+      title: 'Move ' + lastPart(path), words: 'Links stay the same.', label: 'Folder', value: upFrom(path), act: 'Move', folders: folders.filter(f => !inside(f, path)), colors,
       run: async base => { const to = within(base, lastPart(path)); await api('PUT', '/v1/cdn/folders', { path, to }); await follow(path, to); },
+    }) },
+    { icon: 'palette', label: 'Color', onclick: () => folderColorDialog({
+      color: colors[path], draw: () => folderShape(path, items.filter(i => inside(i.folder, path)), h('strong', { class: 'cdn-folder-name' }, lastPart(path))),
+      save: async color => { await api('PUT', '/v1/cdn/folders/color', { path, color }); await refresh(); },
     }) },
     { icon: 'trash', label: 'Delete folder', danger: true, onclick: async () => {
       const holds = items.some(i => inside(i.folder, path)) || folders.some(f => f !== path && inside(f, path));
@@ -2604,13 +2663,15 @@ async function showCdn() {
       catch (err) { toast(err instanceof Error ? err.message : String(err), 'bad'); }
     } },
   ]);
-  /** A folder drawn as one, with up to three sheets for what it holds. @param {string} path @param {CdnItem[]} held */
-  const folderTile = (path, held) => h('article', { class: 'cdn-folder' },
+  /** A folder drawn as one, with up to three sheets for what it holds. @param {string} path @param {CdnItem[]} held @param {HTMLElement} name @param {HTMLElement} [more] */
+  const folderShape = (path, held, name, more) => tint(h('article', { class: 'cdn-folder' },
     h('div', { class: 'cdn-sheets', 'aria-hidden': 'true' }, held.slice(0, 3).map(i => h('span', { dataset: { kind: i.kind } }, icon(symbols[i.kind], 15)))),
     h('div', { class: 'cdn-folder-front' },
-      h('a', { class: 'cdn-folder-name', href: cdnHash(path) }, lastPart(path)),
+      name,
       h('small', {}, held.length ? count(held.length) + ' · ' + bytes(held.reduce((n, i) => n + i.bytes, 0)) : 'Empty'),
-      folderMenu(path)));
+      more ?? null)), colors[path]);
+  /** @param {string} path @param {CdnItem[]} held */
+  const folderTile = (path, held) => folderShape(path, held, h('a', { class: 'cdn-folder-name', href: cdnHash(path) }, lastPart(path)), folderMenu(path));
   function drawPlace() {
     const parts = folder.split('/');
     crumbs.hidden = !folder || !!search.value.trim();
@@ -2641,9 +2702,9 @@ async function showCdn() {
     const byPath = new Map(items.map(i => [i.path, i]));
     if (!visible.length && !subfolders.length) {
       const bare = folder && !words && filter === 'all';
-      results.replaceChildren(h('div', { class: bare ? 'empty cdn-empty cdn-bare' : 'empty cdn-empty' }, icon(bare ? 'folder' : 'cloud', 34),
+      results.replaceChildren(tint(h('div', { class: bare ? 'empty cdn-empty cdn-bare' : 'empty cdn-empty' }, icon(bare ? 'folder' : 'cloud', 34),
         h('h2', {}, bare ? 'This folder is empty' : items.length ? 'No matches' : 'Publish your first file'),
-        h('p', { class: 'muted' }, bare ? 'Upload files here, or move some in from their menu.' : items.length ? 'Try a different path or filter.' : 'Upload an HTML page, image or other file to get a public link. Add a function for requests that don’t need storage.')));
+        h('p', { class: 'muted' }, bare ? 'Upload files here, or move some in from their menu.' : items.length ? 'Try a different path or filter.' : 'Upload an HTML page, image or other file to get a public link. Add a function for requests that don’t need storage.')), colors[folder]));
       return;
     }
     results.replaceChildren(...(subfolders.length ? [h('div', { class: 'cdn-folders' }, subfolders.map(f => folderTile(f.path, f.held)))] : []), ...visible.map(item => {
@@ -2692,6 +2753,7 @@ async function showCdn() {
     previous = next;
     items = data.items;
     folders = data.folders;
+    colors = Object.assign(Object.create(null), data.colors);
     if (picked) picked = new Set(items.filter(i => picked?.has(i.id)).map(i => i.id));
     settle();
     origin = data.origin;

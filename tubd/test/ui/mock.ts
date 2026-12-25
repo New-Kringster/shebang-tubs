@@ -692,7 +692,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           return json(409, { error: (err as Error).message });
         }
       }
-      if (p === '/v1/cdn') return json(200, mode === 'empty' ? { origin: 'https://cdn-demo.example.com', folders: [], items: [] } : { origin: 'https://cdn-demo.example.com', folders: ['guide', 'guide/images', 'press', 'press/2026', 'press/2026/logos', 'press/drafts'], items: [
+      if (p === '/v1/cdn') return json(200, mode === 'empty' ? { origin: 'https://cdn-demo.example.com', folders: [], colors: {}, items: [] } : { origin: 'https://cdn-demo.example.com', folders: ['guide', 'guide/images', 'press', 'press/2026', 'press/2026/logos', 'press/drafts'], colors: { press: '#4d9de0', 'press/2026': '#ff6fae', 'press/drafts': '#3ddc97' }, items: [
         { id:'1', kind:'page', path:'guide/index.html', folder:'guide', bytes:14230, refs:['guide/images/cover.webp','guide/layout.css','api/greeting'] },
         { id:'2', kind:'function', path:'api/greeting', folder:'guide', bytes:116, refs:[] },
         { id:'3', kind:'file', path:'guide/images/cover.webp', folder:'guide/images', bytes:208312, refs:[] },
