@@ -1445,7 +1445,7 @@ export const SCREENS: Screen[] = [
     await p.reload();
     await p.waitForSelector('.dash-home .switch:checked');
     await p.locator('.dash-home .switch').click();
-    await p.waitForSelector('dialog[open]:has-text("Close this public address")');
+    await p.waitForSelector('dialog[open]:has-text("Make private")');
   } },
   // Disconnecting the domain the page came through warns first, names where the dashboard goes, then says so with a button to go there.
   { name: 'settings-web-disconnect-here', hash: '#/settings/public', ready: '.tunnel-row:not(.loading-row)', screenOnly: true, then: async (p) => {

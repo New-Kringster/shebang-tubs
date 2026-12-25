@@ -104,7 +104,7 @@ try {
     assert.deepEqual(new Set(await p.locator('.dg-snap .dg-state').allInnerTexts()), new Set(['Automatic snapshot', 'You made this snapshot']));
     await p.locator('.dg-snap').first().hover();
     await p.locator('.dg-snap .dg-revert').first().click();
-    await asks(p, 'Revert app and data to', '5 mins ago', 'Revert');
+    await asks(p, 'Revert app, data and .env to', '5 mins ago', 'Revert');
     await p.keyboard.press('Escape');
 
     // Show all, and back.

@@ -2735,7 +2735,7 @@ async function folderPicker(t, after) {
         }
       } }, icon(ic, 18), h('span', {}, words), here ? icon('check', 16) : null);
     return [
-      headline(['Move to a folder', t.name]),
+      headline(['Choose a folder for', t.name]),
       h('div', { class: 'folder-choices' },
         ...folders.map((f) => choice('folder', f.name, () => putInFolder(t.name, f.name), f.name === t.group)),
         choice('plus', 'New folder', async () => {
@@ -2745,7 +2745,7 @@ async function folderPicker(t, after) {
         }),
         t.group ? choice('x', 'No folder', () => putInFolder(t.name, null)) : null),
     ];
-  }, `Move ${t.name} to a folder`);
+  }, `Choose a folder for ${t.name}`);
 }
 
 /** A tub's own labels. Where it is listed has its own actions. @param {Tub} t @param {() => Promise<void>} after */
@@ -9281,7 +9281,7 @@ function deploysPanel(name) {
   const restore = (x) => {
     const then = longAgo(x.at);
     return confirmDialog({
-      title: [`Revert ${x.code ? 'app and data' : 'data'} to`, then === 'just now' ? 'a moment ago' : then], act: 'Revert', danger: true, cancel: true,
+      title: [`Revert ${x.code ? 'app, data' : 'data'} and .env to`, then === 'just now' ? 'a moment ago' : then], act: 'Revert', danger: true, cancel: true,
       run: () => send(`Revert ${name}`, `${base}/snapshots/${encodeURIComponent(x.id)}/restore`, { code: !!x.code }, 'Reverted'),
     });
   };
@@ -9480,7 +9480,7 @@ items));
         };
         // Off, the next check removes them.
         const some = p.on && graph?.branches.some((b) => b.state === 'open' && b.pr && b.openUrl);
-        if (some) await confirmDialog({ title: ['Stop pull request previews and delete', 'their test data'], act: 'Stop previews', danger: true, cancel: true, run: set });
+        if (some) await confirmDialog({ title: ['Stop automatic previews and delete', 'their test data'], act: 'Stop previews', danger: true, cancel: true, run: set });
         else await set().catch(() => undefined);
       } },
       { icon: 'refresh', label: 'Check GitHub now', onclick: async () => {
@@ -11036,7 +11036,7 @@ function sourceDialog(name, src, after) {
       body.replaceChildren(form);
     })().catch((err) => body.replaceChildren(errorBox(err)));
     return [
-      headline(name ? ['Deploy from GitHub', name] : 'Deploy from GitHub'),
+      headline(name ? [src ? 'GitHub settings for' : 'Connect to GitHub', name] : 'Deploy from GitHub'),
       h('p', { class: 'lead' }, 'Each push to this branch deploys automatically.'),
       body,
     ];
@@ -13780,8 +13780,8 @@ function dashboardSwitch(d, host, changed) {
       // Closing the address this page came through locks the owner out of it: say so first.
       if (!sw.checked && location.hostname === host) {
         const ok = await confirmDialog({
-          title: ['Close this public address', host],
-          words: `This dashboard is no longer public there. Restore access locally or through an agent with the instance API key.`,
+          title: ['Make private', host],
+          words: `You’ll lose access through this address. Restore access locally or through an agent with the instance API key.`,
           act: 'Make private',
           danger: true,
           icon: 'lock',
