@@ -83,7 +83,7 @@ need a domain on Cloudflare (the free plan is fine). No port forward,
 reverse proxy or fixed IP:
 
 1. In the dashboard, go to Settings > Web addresses, choose **Add domain**,
-   then **A domain on Cloudflare**, and choose **Connect Cloudflare**.
+   then **Domain on Cloudflare**, and choose **Connect Cloudflare**.
    Onboarding offers the same under Cloudflare Tunnel.
 2. In the Cloudflare tab that opens, pick your domain and click
    **Authorize**. Cloudflare makes the key tubd needs; tubd collects it,

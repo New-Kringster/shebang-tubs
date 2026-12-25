@@ -1328,7 +1328,7 @@ export const SCREENS: Screen[] = [
     ready: '.address-row',
     then: async (p) => {
       await p.locator('.address-row', { hasText: 'home.lan.example' }).locator('summary').click();
-      await p.getByRole('button', { name: 'Check its addresses' }).first().click();
+      await p.getByRole('button', { name: 'Check addresses' }).first().click();
       await p.waitForSelector('.proxy-checks');
       await p.locator('.proxy-checks').first().scrollIntoViewIfNeeded();
     },
@@ -1340,7 +1340,7 @@ export const SCREENS: Screen[] = [
     then: async (p) => {
       const row = p.locator('.tunnel-row', { hasText: 'home.lan.example' });
       await row.locator('summary').click();
-      await row.getByRole('button', { name: 'See the configuration' }).click();
+      await row.getByRole('button', { name: 'View configuration' }).click();
       await p.waitForSelector('dialog[open] .code-block');
     },
   },
