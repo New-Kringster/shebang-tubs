@@ -1202,6 +1202,7 @@ let newestId = 0;
 /** @type {Receipt[]} */
 let receipts = [];
 const unseen = h('span', { class:'count', hidden:true });
+const counts = [unseen, /** @type {HTMLElement} */ (document.getElementById('unseen'))];
 
 /** @param {string} iso */
 function ago(iso) {
@@ -1230,11 +1231,14 @@ function receiptRow(r) {
 function setUnseen() {
   const fresh = receipts.filter((r) => r.id > lastSeen);
   const n = fresh.length;
-  unseen.hidden = n === 0;
-  unseen.textContent = n > 99 ? '99+' : String(n);
-  // A count of new entries is grey; red only when one of them failed.
-  unseen.dataset.tone = fresh.some((r) => !r.ok) ? 'bad' : 'off';
-  unseen.title = fresh.some((r) => !r.ok) ? 'Something failed' : `${n} new`;
+  const failed = fresh.some((r) => !r.ok);
+  for (const count of counts) {
+    count.hidden = n === 0;
+    count.textContent = n > 99 ? '99+' : String(n);
+    // A count of new entries is grey; red only when one of them failed.
+    count.dataset.tone = failed ? 'bad' : 'off';
+    count.title = failed ? 'Something failed' : `${n} new`;
+  }
 }
 
 /** New receipts since the last look. Agents' work prints a slip, so it is seen as it happens. */
@@ -1301,6 +1305,7 @@ function openReceipts() {
 }
 
 document.getElementById('goto')?.addEventListener('click', () => openGoTo());
+document.getElementById('receipts')?.addEventListener('click', openReceipts);
 
 /**
  * A message for the person. Said right after a receipt for the same action,
@@ -10705,7 +10710,7 @@ function alertsCard(open) {
         }) : h('p', {class:'muted small'}, 'No recent alerts.')),
       h('div', { class:'activity-access' }, h('div', {}, h('h3', {}, icon('clock',18), 'Activity', unseen),
           h('p', {class:'muted small'}, 'Changes made by you and your agents.')),
-          btn('history','View activity',{id:'receipts',class:'btn btn-small','aria-haspopup':'dialog',onclick:openReceipts})),
+          btn('history','View activity',{id:'view-activity',class:'btn btn-small','aria-haspopup':'dialog',onclick:openReceipts})),
     );
   };
   draw().catch((err) => s.body.replaceChildren(errorBox(err)));
@@ -14111,7 +14116,7 @@ function tunnelRow(t, main, redraw, whole, listed) {
   );
 }
 
-const TELEMETRY_COPY = 'Send non-identifying telemetry to shebang for uptime and user count statistics, this option cannot be turned off if you have turned on Shebang services.';
+const TELEMETRY_COPY = 'Share uptime and visitor totals that don’t identify you. Optional, with or without Shebang services.';
 
 function telemetryDetails() {
   const d = dialog(close => [
@@ -14123,6 +14128,7 @@ function telemetryDetails() {
       h('li', {}, 'Visitors, page views and requests in the last 24 hours.'),
       h('li', {}, 'A random session ID that changes when Tubs restarts.')),
     h('p', { class: 'hint' }, 'Reports exclude tub names, URLs, IP addresses, account IDs and browser IDs.'),
+    h('p', { class: 'hint' }, 'Shebang services keep their own records, such as account sign-ins and relayed traffic. Section 8 of the terms lists them.'),
   ]);
   d.classList.add('telemetry-dialog');
 }
@@ -14137,8 +14143,8 @@ function termsDialog(done, readOnly = false) {
   let agreed = false;
   const d = dialog((close) => [
     h('h2', {}, 'Shebang services terms'),
-    h('p', { class: 'terms-usage' }, 'Enabling Shebang services also turns on required telemetry. ',
-      h('button', { type: 'button', class: 'linkish', onclick: telemetryDetails }, 'See what we collect.')),
+    h('p', { class: 'terms-usage' }, 'Services keep records of sign-ins and relayed traffic, listed in section 8. Telemetry stays your choice. ',
+      h('button', { type: 'button', class: 'linkish', onclick: telemetryDetails }, 'See what telemetry sends.')),
     h(
       'div',
       { class: 'terms', tabindex: '0' },
@@ -14308,9 +14314,9 @@ async function servicesAgreement(o = {}) {
     usageStatus.replaceChildren();
     try {
       const result = enabled === undefined ? await api('GET', '/v1/telemetry') : await api('PUT', '/v1/telemetry', { enabled });
-      usage.checked = result.enabled === true || result.required === true;
-      if (usage.checked && !result.reporting) usageStatus.textContent = 'Reporting is disabled on this server.';
-      usage.disabled = result.required === true;
+      usage.checked = result.enabled === true;
+      if (usage.checked && result.blocked) usageStatus.textContent = 'Reporting is disabled on this server.';
+      usage.disabled = false;
     } catch (err) {
       if (enabled !== undefined) {
         usage.checked = !enabled;
@@ -14441,7 +14447,6 @@ async function servicesAgreement(o = {}) {
       }
       await api('PUT', '/v1/services/consent', { agreed: on });
       agreed = on;
-      await preference();
       if (!on || (settings && !o.status?.connected)) o.changed?.();
     } catch (err) {
       error.replaceChildren(errorBox(err));

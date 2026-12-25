@@ -654,15 +654,10 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       ].map(item => ({ ...item, url:'https://cdn-demo.example.com/' + item.path })) });
       if (p === '/v1/github/star') return json(200, { connected: true, login: 'braven', starred: mode === 'starred' });
       if (p === '/v1/telemetry') {
-        const required = consent(mode) === true;
-        if (req.method === 'PUT') {
-          const enabled = (await body()).enabled === true;
-          if (required && !enabled) return json(409, { error: 'Shebang services require telemetry.' });
-          if (!required) usageChoice.set(mode, enabled);
-        }
-        const enabled = required || usageChoice.get(mode) === true;
+        if (req.method === 'PUT') usageChoice.set(mode, (await body()).enabled === true);
+        const enabled = usageChoice.get(mode) !== false;
         const news = mode === 'healthy' ? { received: Date.now(), feed: {latest:null,items:[]} } : mode === 'empty' ? {} : { received: Date.now(), feed: { latest: '0.68.0', items: [{ id:'news', published:2, title:'Scheduled maintenance', body:'The dashboard may briefly disconnect on Sunday.' }, { id:'release', published:1, title: 'Tubs 0.68.0', body: 'Publish pages and Workers together in CDN & Functions.' }] } };
-        return json(200, { ...news, required, enabled, reporting: enabled });
+        return json(200, { ...news, enabled, blocked: false, reporting: enabled });
       }
       if (p === '/v1/updates') return json(200, {
         version:'0.67.0', online:mode!=='updates-offline', policy:{channel:mode==='nightly'?'nightly':'stable',automatic:true,start:18,end:20},

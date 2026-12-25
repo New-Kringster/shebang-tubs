@@ -1709,7 +1709,7 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 ### `PUT /v1/services/consent`
 
-`services.consent`: Accept Shebang services including required telemetry, or withdraw and restore the standalone telemetry preference.
+`services.consent`: Accept Shebang services, or withdraw. Telemetry is a separate choice and stays as it is.
 
 - `agreed` (boolean, body): agree or withdraw
 
@@ -1725,11 +1725,11 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 ### `GET /v1/telemetry`
 
-`telemetry.get`: Whether telemetry is required, enabled and reporting, the last report and the public news feed.
+`telemetry.get`: Whether telemetry is enabled, blocked by the server and reporting, the last report and the public news feed.
 
 ### `PUT /v1/telemetry`
 
-`telemetry.set`: Set standalone telemetry. Shebang services require telemetry and reject disabling it with 409. The public news feed is independent.
+`telemetry.set`: Turn telemetry on or off, with or without Shebang services. The public news feed is independent.
 
 - `enabled` (boolean, body): share aggregate counts
 

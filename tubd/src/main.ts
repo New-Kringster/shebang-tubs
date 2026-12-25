@@ -212,11 +212,12 @@ const analytics = new TubAnalytics({
 });
 await analytics.init();
 const telemetry = new Telemetry(store.stateDir, {
-  required: () => !!services && consent.agreed,
   allowed: () => !!services && !['off', 'false', '0'].includes(process.env.TUBD_TELEMETRY?.trim().toLowerCase() ?? ''),
+  ready: () => onboarding.done,
   metrics: () => analytics.telemetry(),
 });
-await telemetry.init();
+// Telemetry used to follow the services agreement unless the owner chose otherwise.
+await telemetry.init(onboarding.done ? consent.agreed : undefined);
 if (services) telemetry.start();
 trafficOn = () => analytics.traffic;
 // Caddy's log, counted every 10 seconds.
