@@ -668,6 +668,7 @@ export const SCREENS: Screen[] = [
   { name: 'cdn-move', hash: '#/cdn/guide', ready: '.cdn-crumbs strong', screenOnly: true, then: async p => { await p.click('[aria-label="More for guide/layout.css"]'); await p.click('.menu.open :text-is("Move")'); await p.click('.cdn-tree [data-path="press/2026"]'); } },
   { name: 'cdn-select', hash: '#/cdn/guide', ready: '.cdn-crumbs strong', then: async p => { await p.click('[aria-label="More for guide/layout.css"]'); await p.click('.menu.open :text-is("Select")'); await p.click('[aria-label="Select api/greeting"]'); } },
   { name: 'cdn-search', hash: '#/cdn', ready: '.cdn-item', then: async p => { await p.fill('.cdn-tools input', 'press'); } },
+  { name: 'cdn-nothing', hash: '#/cdn', ready: '.cdn-item', then: async p => { await p.fill('.cdn-tools input', 'zzzz'); await p.waitForSelector('.picture[data-picture=submarine]'); } },
   { name: 'overview-updates', hash: '#/', ready: '#update-label:text("Update Now")', then: async p => { await p.click('[data-open="Updates"]'); } },
   { name: 'settings-starred', mode: 'starred', hash: '#/settings/source', ready: '.starred' },
   { name: 'settings-instance-key', hash: '#/settings/key', ready: 'details[open][data-section=key] .btn' },
@@ -769,20 +770,20 @@ export const SCREENS: Screen[] = [
   } },
   { name: 'tub-analytics-empty', mode: 'analytics-empty', hash: '#/tub/flashdeck', ready: '.sec-stage', then: async (p) => {
     await openSection(p, 'analytics');
-    await p.waitForSelector('.an-empty-tag');
+    await p.waitForSelector('.an-empty[data-picture=periscope]');
   } },
   // notes answers only through someone else's proxy: no address of tubd's to count on.
   { name: 'tub-analytics-no-address', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
     await openSection(p, 'analytics');
-    await p.waitForSelector('.an-empty-tag');
+    await p.waitForSelector('.an-empty[data-picture=periscope]');
   } },
   { name: 'tub-analytics-tub-off', hash: '#/tub/old-blog', ready: '.sec-stage', then: async (p) => {
     await openSection(p, 'analytics');
-    await p.waitForSelector('.an-empty');
+    await p.waitForSelector('.an-empty[data-picture=periscope]');
   } },
   { name: 'tub-analytics-instance-off', mode: 'analytics-off', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
     await openSection(p, 'analytics');
-    await p.waitForSelector('.an-empty');
+    await p.waitForSelector('.an-empty[data-picture=periscope]');
   } },
   { name: 'tub-analytics-down', mode: 'analytics-down', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
     await openSection(p, 'analytics');
@@ -1004,6 +1005,10 @@ export const SCREENS: Screen[] = [
   { name: 'templates', hash: '#/templates', ready: '.tpl-card' },
   { name: 'templates-search', hash: '#/templates', ready: '.tpl-card', screenOnly: true, then: async (p) => {
     await p.fill('.tpl-tools input', 'rss');
+  } },
+  { name: 'templates-nothing', hash: '#/templates', ready: '.tpl-card', screenOnly: true, then: async (p) => {
+    await p.fill('.tpl-tools input', 'zzzz');
+    await p.waitForSelector('.picture[data-picture=submarine]');
   } },
   { name: 'template-dialog-needs', hash: '#/templates', ready: '.tpl-card', screenOnly: true, then: async (p) => {
     await p.fill('.tpl-tools input', 'celld');

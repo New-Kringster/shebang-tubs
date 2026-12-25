@@ -6,6 +6,7 @@
 import { endpointPicker, rackColor, vlanInk } from './mesh/vlan.js';
 import { area as dotArea, colors, cores as coreSquares, dissolve, Dots, play, tank, TANK } from './dots.js';
 import { nightfall } from './night.js';
+import { crossing, picture } from './pictures.js';
 import { calmScene, channelScene, setupScene, starScene, updateTrack } from './scene.js';
 import { drawSea } from './tide.js';
 import { pressure, pressureBands } from './pressure.js';
@@ -636,6 +637,20 @@ function menu(label, items, cls = 'btn-quiet', face) {
 /** A status tile: an icon on its tone's tint. @param {string} tone @param {string} ic @param {string} [size] */
 function disc(tone, ic, size = '') {
   return h('span', { class: `disc ${size}`, dataset: { tone } }, icon(ic, size === 'big' ? 26 : size === 'tiny' ? 14 : 20));
+}
+
+/** Something that has nothing to show, said beside a picture. @param {string} name @param {boolean} on @param {...any} words */
+function besidePicture(name, on, ...words) {
+  const text = h('div', {}, ...words);
+  return h('div', { class: 'an-empty pictured', dataset: { picture: name } }, picture(name, { on, words: text }).el, text);
+}
+
+/** Puts a picture at the head of a section, whole while what it is about is on. @param {{ el: HTMLElement }} s @param {string} name */
+function banner(s, name) {
+  const pic = picture(name, { as: 'band', on: false, words: /** @type {HTMLElement} */ (s.el.querySelector('.fold-title')) });
+  s.el.classList.add('pictured');
+  s.el.append(pic.el);
+  return pic;
 }
 
 /**
@@ -3322,7 +3337,7 @@ async function showCdn() {
     const byPath = new Map(items.map(i => [i.path, i]));
     if (!visible.length && !subfolders.length) {
       const bare = folder && !words && filter === 'all';
-      results.replaceChildren(tint(h('div', { class: bare ? 'empty cdn-empty cdn-bare' : 'empty cdn-empty' }, icon(bare ? 'folder' : 'cloud', 34),
+      results.replaceChildren(tint(h('div', { class: bare ? 'empty cdn-empty cdn-bare' : 'empty cdn-empty' }, picture(bare ? 'shell' : items.length ? 'submarine' : 'cloud', { as: 'page' }).el,
         h('h2', {}, bare ? 'This folder is empty' : items.length ? 'No matches' : 'Publish your first file'),
         h('p', { class: 'muted' }, bare ? 'Upload files here, or move some in from their menu.' : items.length ? 'Try a different path or filter.' : 'Upload an HTML page, image or other file to get a public link. Add a function for requests that don’t need storage.')), colors[folder]));
       return;
@@ -3871,7 +3886,7 @@ async function showProject(name) {
       p = await api('GET', `/v1/projects/${encodeURIComponent(name)}`);
     } catch (err) {
       if (/** @type {any} */ (err)?.status !== 404) throw err;
-      return void render(back, h('div', { class: 'panel empty' }, disc('off', 'layers', 'big'), h('h2', {}, `No project named ${name}`), h('p', {}, 'A project is the tubs that say project: ', h('code', {}, name), ' in their tub.yaml. None here does.'), h('a', { class: 'btn', href: '#/tubs' }, icon('back', 16), 'All tubs')));
+      return void render(back, h('div', { class: 'panel empty' }, picture('submarine', { as: 'page' }).el, h('h2', {}, `No project named ${name}`), h('p', {}, 'A project is the tubs that say project: ', h('code', {}, name), ' in their tub.yaml. None here does.'), h('a', { class: 'btn', href: '#/tubs' }, icon('back', 16), 'All tubs')));
     }
     const tubs = await api('GET','/v1/tubs').catch(() => []);
     const key = JSON.stringify([p,tubs]);
@@ -4142,7 +4157,7 @@ async function showTemplates() {
       ...shown.map((t) => templateCard(t)),
       ...(shown.length < hits.length ? [h('button', { type: 'button', class: 'btn tpl-more', onclick: () => ((more = true), draw()) }, `Show all ${hits.length}`)] : []),
     );
-    if (!hits.length) grid.replaceChildren(h('div', { class: 'panel empty' }, disc('off', 'search', 'big'), h('h2', {}, 'Nothing matches'), h('p', {}, 'Try fewer words, or another category. A Docker Compose file of your own deploys too, from Deploy on the Tubs page.')));
+    if (!hits.length) grid.replaceChildren(h('div', { class: 'panel empty' }, picture('submarine', { as: 'page' }).el, h('h2', {}, 'Nothing matches'), h('p', {}, 'Try fewer words, or another category. A Docker Compose file of your own deploys too, from Deploy on the Tubs page.')));
   };
   search.addEventListener('input', () => ((more = false), draw()));
   draw();
@@ -7065,7 +7080,7 @@ async function showCore(id) {
     /** @type {CoreContainer[]} */
     const list = await api('GET', '/v1/core');
     const c = list.find((x) => x.id === id);
-    if (!c) return void render(back, h('div', { class: 'panel empty' }, disc('off', 'layers', 'big'), h('h2', {}, `No core container named ${id}`)));
+    if (!c) return void render(back, h('div', { class: 'panel empty' }, picture('submarine', { as: 'page' }).el, h('h2', {}, `No core container named ${id}`)));
     const ok = c.state === 'running';
     const restart = c.kind === 'tubd' ? null : btn('refresh', 'Restart', {
       class: 'btn',
@@ -7171,7 +7186,7 @@ async function showTub(name, section) {
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) {
         stopPolling();
-        render(h('div', { class: 'panel empty' }, disc('off', 'box', 'big'), h('h2', {}, `No tub named ${name}`), h('a', { class: 'btn', href: '#/tubs' }, icon('back', 16), 'All tubs')));
+        render(h('div', { class: 'panel empty' }, picture('submarine', { as: 'page' }).el, h('h2', {}, `No tub named ${name}`), h('a', { class: 'btn', href: '#/tubs' }, icon('back', 16), 'All tubs')));
         return;
       }
       throw err;
@@ -7849,16 +7864,16 @@ function analyticsPanel(name, onReport) {
 
     if (nothing) {
       f.status('Off', 'off');
-      return swap(body, head, h('div', { class: 'an-empty' }, disc('off', 'chart', 'big'), h('div', {}, h('strong', {}, 'Analytics are off for this instance'), h('p', { class: 'muted' }, 'Turn them on in ', h('a', { href: '#/settings/analytics' }, 'Settings › Analytics'), ' to start counting visits.'))));
+      return swap(body, head, besidePicture('periscope', false, h('strong', {}, 'Analytics are off for this instance'), h('p', { class: 'muted' }, 'Turn them on in ', h('a', { href: '#/settings/analytics' }, 'Settings › Analytics'), ' to start counting visits.')));
     }
     if (r.off) {
       f.status('Off for this tub', 'off');
-      return swap(body, head, h('div', { class: 'an-empty' }, disc('off', 'chart', 'big'), h('div', {}, h('strong', {}, `Visits to ${name} aren’t counted`), h('p', { class: 'muted' }, r.mode === 'shebang' ? 'What shebang collected for it was deleted when it was turned off. Turn it back on to start again.' : 'What was counted before stays until the tub is deleted. Turn it back on to carry on.'))));
+      return swap(body, head, besidePicture('periscope', false, h('strong', {}, `Visits to ${name} aren’t counted`), h('p', { class: 'muted' }, r.mode === 'shebang' ? 'What shebang collected for it was deleted when it was turned off. Turn it back on to start again.' : 'What was counted before stays until the tub is deleted. Turn it back on to carry on.')));
     }
     if (r.basis === 'traffic' && r.traffic) return drawTraffic(r, r.traffic, head);
     if (!r.source) {
       f.status('Waiting', 'warn');
-      return swap(body, head, h('div', { class: 'an-empty' }, disc('warn', 'alert', 'big'), h('div', {}, h('strong', {}, 'Nothing to show yet'), h('p', { class: 'muted' }, r.unavailable ? `Analytics by shebang can’t run: ${r.unavailable}.` : 'Its analytics can’t be read now.', ' ', r.mode === 'shebang' ? h('a', { href: '#/settings/analytics' }, 'Choose who counts') : null))));
+      return swap(body, head, besidePicture('periscope', false, h('strong', {}, 'Nothing to show yet'), h('p', { class: 'muted' }, r.unavailable ? `Analytics by shebang can’t run: ${r.unavailable}.` : 'Its analytics can’t be read now.', ' ', r.mode === 'shebang' ? h('a', { href: '#/settings/analytics' }, 'Choose who counts') : null)));
     }
 
     const t = r.totals;
@@ -7878,7 +7893,7 @@ function analyticsPanel(name, onReport) {
         body,
         head,
         figures,
-        h('div', { class: 'an-empty an-empty-tag' }, disc('off', 'chart', 'big'), h('div', {}, h('strong', {}, `No visits counted in the last ${AN_RANGES.find(([k]) => k === r.range)?.[1]}`), r.hostnames.length ? h('p', { class: 'muted' }, 'Visits to ', ...r.hostnames.flatMap((x, i) => [i ? ', ' : '', out(`https://${x}`, {}, x)]), ' are counted here.') : h('p', { class: 'muted' }, `${name} has no web address yet, and only visits to one are counted.`))),
+        besidePicture('periscope', true, h('strong', {}, `No visits counted in the last ${AN_RANGES.find(([k]) => k === r.range)?.[1]}`), r.hostnames.length ? h('p', { class: 'muted' }, 'Visits to ', ...r.hostnames.flatMap((x, i) => [i ? ', ' : '', out(`https://${x}`, {}, x)]), ' are counted here.') : h('p', { class: 'muted' }, `${name} has no web address yet, and only visits to one are counted.`)),
       );
     }
     const pages = r.pages.map((p) => ({ label: h('code', {}, p.path), value: p.pageviews, sub: `${anShort(p.visitors)} visitor${p.visitors === 1 ? '' : 's'}`, title: `${p.path}: ${anInt(p.pageviews)} pageviews by ${anInt(p.visitors)} visitors` }));
@@ -7958,7 +7973,7 @@ function analyticsPanel(name, onReport) {
         head,
         unavailable,
         figures,
-        h('div', { class: 'an-empty an-empty-tag' }, disc('off', 'chart', 'big'), h('div', {}, h('strong', {}, `No visits counted in the last ${words}`), r.hostnames.length ? h('p', { class: 'muted' }, 'Requests to ', ...r.hostnames.flatMap((x, i) => [i ? ', ' : '', out(`https://${x}`, {}, x)]), ' are counted here.') : h('p', { class: 'muted' }, `${name} has no web address yet, and only requests to one are counted.`))),
+        besidePicture('periscope', true, h('strong', {}, `No visits counted in the last ${words}`), r.hostnames.length ? h('p', { class: 'muted' }, 'Requests to ', ...r.hostnames.flatMap((x, i) => [i ? ', ' : '', out(`https://${x}`, {}, x)]), ' are counted here.') : h('p', { class: 'muted' }, `${name} has no web address yet, and only requests to one are counted.`)),
         how,
       );
     }
@@ -9368,7 +9383,7 @@ function tasksPanel(name) {
         h(
           'li',
           { class: 'tasks-empty' },
-          h('p', { class: 'muted' }, `${name} has no scheduled tasks. Add them to its tub.yaml, and tubs runs each in its service on time:`),
+          besidePicture('clock', true, h('p', { class: 'muted' }, `${name} has no scheduled tasks. Add them to its tub.yaml, and tubs runs each in its service on time:`)),
           h('pre', { class: 'mono task-example' }, 'tasks:\n  - name: digest\n    service: app\n    command: php artisan digest\n    schedule: "0 8 * * *"   # each day at 8:00'),
         ),
       );
@@ -9484,6 +9499,8 @@ function deploysPanel(name) {
   const f = fold('upload', 'Deploys');
   f.el.classList.add('section');
   const head = h('div', { class: 'dg-head' });
+  /** @type {ReturnType<typeof picture> | undefined} */
+  let dock;
   const tree = h('ol', { class: 'dg-rows' });
   const drawing = h('div', { class: 'dg-drawing' });
   const more = h('button', { type: 'button', class: 'btn btn-small dg-more', hidden: true, 'data-k': 'more', onclick: () => ((open = !open), draw()) });
@@ -9627,7 +9644,10 @@ items));
     const running = own.some((d) => d.state === 'running');
     const from = live?.from;
     f.status(running ? 'Deploying now' : last?.state === 'failed' ? 'Last deploy failed' : live ? longAgo(live.at) : 'None yet', running ? 'busy' : last?.state === 'failed' ? 'bad' : live ? 'ok' : 'off');
+    const never = !own.length && !running;
+    head.classList.toggle('pictured', never);
     head.replaceChildren(
+      ...(never ? [(dock ??= picture('boat')).el] : []),
       live ? time(live.at, 'dg-when') : h('b', { class: 'dg-when dg-none' }, own.length && last ? 'No successful deploys yet' : running ? 'Deploying now' : 'No deploys recorded'),
       ...[
         live ? h('p', { class: 'dg-now', dataset: { c: '0' } }, h('span', { class: 'dg-live-tag' }, 'Live'), branchName(from ? { name: from.branch } : { name: g.followed }), h('span', {}, live.title)) : null,
@@ -9636,6 +9656,7 @@ items));
         last?.state === 'failed' ? h('p', { class: 'dg-note dg-failed' }, 'Last deploy failed ', time(last.at)) : null,
       ].filter((x) => x !== null),
     );
+    if (never) dock?.words(/** @type {HTMLElement} */ (head.querySelector('.dg-none')));
     if (from) /** @type {HTMLElement | null} */ (head.querySelector('.dg-now'))?.setAttribute('data-c', String(g.branches.find((b) => b.name === from.branch)?.color ?? 1));
   };
 
@@ -10439,6 +10460,7 @@ function incomingProxyRows(){
 /** @param {boolean} open */
 function sharingCard(open) {
   const f=fold('share','Sharing',open);
+  const pic=banner(f,'ducks');
   const root=h('div',{class:'relay-grid sharing-grid'},pending('Checking Shebang Connect'));
   f.body.append(root);
   const note=(/** @type {string} */ text)=>h('p',{class:'muted small'},text);
@@ -10556,6 +10578,7 @@ function sharingCard(open) {
     const shares=directory?.shares??[];
     const shared=directory?.shared;
     const on=!!directory?.connect;
+    pic.set(on);
     const card=(/** @type {string} */ title, /** @type {string} */ glyph)=>h('section',{class:'relay-box share-panel'},
       h('div',{class:'relay-heading'},h('h3',{},icon(glyph,21),title)));
     root.replaceChildren();
@@ -10664,6 +10687,7 @@ function meshCard(inst,open) {
   const action = h('span', { class: 'mesh-switch' });
   action.addEventListener('click', event => event.stopPropagation());
   f.el.classList.add('mesh-settings');
+  const pic = banner(f, 'buoys');
 
   const head = h('div', { class: 'mesh-head' }, skelRows(2));
   const status = h('div', { class: 'mesh-sync' });
@@ -10714,6 +10738,7 @@ function meshCard(inst,open) {
     const busy = !!sync?.running;
     const url = active ? networkCenterUrl(v, inst, st) : '';
     setNetworkNav(url);
+    pic.set(active);
     f.status(active ? meshHeadName(c) : 'Off', active ? 'ok' : 'off');
     status.replaceChildren();
     if (busy) {
@@ -11047,7 +11072,7 @@ function meshPanel(name) {
     let parts;
     membership.replaceChildren();
     if (!meshOn && !m.on) {
-      parts = [h('p', { class: 'muted small' }, 'The mesh is off for this instance. Turn it on in ', h('a', { href: '#/settings/mesh' }, 'Settings › Mesh and relay'), ', then choose which tubs join on each tub’s page.')];
+      parts = [besidePicture('buoys', false, h('p', { class: 'muted' }, 'The mesh is off for this instance. Turn it on in ', h('a', { href: '#/settings/mesh' }, 'Settings › Mesh and relay'), ', then choose which tubs join on each tub’s page.'))];
     } else if (noWeb && !m.on) {
       parts = [h('p', { class: 'muted small' }, 'This tub has no web app (no public service in its tub.yaml), so it has no machine on the mesh.')];
     } else {
@@ -11531,11 +11556,12 @@ function githubStart(after, label = 'Connect GitHub') {
 
 /** Onboarding: connect GitHub, said in one line with a picture of a push going live. */
 function githubStep() {
+  /** @type {HTMLElement} */
   const flow = h(
     'div',
     { class: 'gh-flow', 'aria-hidden': 'true' },
     h('div', { class: 'gh-end' }, h('span', { class: 'gh-tile' }, h('img', { src: '/brands/github.svg', alt: '', width: 30, height: 30 })), h('span', { class: 'gh-label mono' }, 'git push')),
-    h('div', { class: 'gh-track' }, h('span', { class: 'gh-pulse' })),
+    crossing(() => flow.classList.contains('on')),
     h('div', { class: 'gh-end' }, h('span', { class: 'gh-tile gh-tub' }, h('img', { src: '/favicon.svg', alt: '', width: 34, height: 34 })), h('span', { class: 'gh-label mono' }, 'live')),
   );
   const action = h('div', { class: 'gh-action' }, h('p', { class: 'loading' }, 'Checking GitHub'));
@@ -11669,10 +11695,12 @@ function githubCard(open) {
 /** Settings: how many snapshots every tub keeps unless it sets its own. @param {boolean} [open] */
 function snapshotsCard(open) {
   const s = fold('camera', 'Snapshots', open);
+  const pic = banner(s, 'chest');
   const draw = async () => {
     /** @type {Limits} */
     const l = await api('GET', '/v1/snapshots/defaults');
     if (!l) return;
+    pic.set(l.maxCount > 0);
     s.status(`${l.maxCount} ${l.maxCount === 1 ? 'copy' : 'copies'} · ${bytes(l.maxBytes)} · ${every(l.everyHours)}`);
     s.body.replaceChildren(
       sectionAct(btn('gear', 'Change', { class: 'btn btn-small', onclick: () => limitsDialog(undefined, l, draw) })),
@@ -11860,11 +11888,13 @@ function channelForm(after) {
  */
 function offsiteCard(open) {
   const s = fold('cloud', 'Off-site copies', open);
+  const pic = banner(s, 'bottle');
   /** @typedef {{ on: boolean, endpoint: string, region: string, bucket: string, prefix: string, accessKeyId: string, secretAccessKey: boolean, encrypted: boolean, keep: number, last?: { at: string, ok: boolean, tub?: string, error?: string } }} OffsiteView */
   const draw = async () => {
     /** @type {OffsiteView} */
     const o = await api('GET', '/v1/offsite');
     if (!o) return;
+    pic.set(o.on);
     s.status(!o.on ? 'Off' : o.last && !o.last.ok ? 'The last copy failed' : '', !o.on ? 'off' : o.last && !o.last.ok ? 'bad' : 'ok');
     /** @param {string} label @param {string} key @param {Record<string, unknown>} props @param {string} [hintText] */
     const field = (label, key, props, hintText) => h('label', { class: 'field' }, h('span', {}, label), h('input', { type: 'text', name: key, autocomplete: 'off', spellcheck: 'false', ...props }), hintText ? h('span', { class: 'hint' }, hintText) : null);
@@ -13373,7 +13403,9 @@ function connectCard(inst, computer) {
   const report = (/** @type {unknown} */ err) => error.replaceChildren(errorBox(err));
   /** @type {Leadership | undefined} */
   let leader;
+  const pic = banner(s, 'ship');
   const show = (/** @type {FleetConnection} */ st) => {
+    pic.set(!!(leader?.direct.joined ? leader.online : st.connected && st.enabled));
     s.status(st.retiring ? 'Disconnecting' : !st.connected ? '' : !st.enabled
       ? 'Visible only' : st.online ? '' : 'Connecting', st.connected ? 'ok' : 'off');
     const rows = h('div', { class: 'connect-rows' });
@@ -15210,7 +15242,6 @@ function noDomain(t, redraw) {
   const offer = relaySection(t, redraw, () => false, true);
   if (offer) return [offer, h('p', { class: 'hint local-hint' }, icon('home', 16), 'Continue without claiming an address to keep your apps on your local network.')];
   return [h('div', { class: 'lan-only' },
-    h('span', { class: 'disc big' }, icon('home', 24)),
     h('div', {}, h('h2', {}, 'Local access only'),
       h('p', {}, 'Only devices on your network can reach your tubs. You can connect a domain later in Settings › Web addresses.')))];
 }
@@ -15218,6 +15249,8 @@ function noDomain(t, redraw) {
 /** Onboarding only. Choosing an option never publishes or removes an address. */
 function webStep() {
   const el = h('div', { class: 'web-step' }, h('p', { class: 'loading' }, 'Checking'));
+  // Kept between drawings, so a choice plays instead of jumping.
+  const pictures = { own: picture('lighthouse'), none: picture('cabin') };
   const draw = async () => {
     /** @type {Tunnel} */
     const t = await api('GET', '/v1/tunnel');
@@ -15230,29 +15263,35 @@ function webStep() {
     const choice = stillPublic ? 'own' : stored === 'own' || stored === 'none' ? stored : all.length && !own ? 'none' : 'own';
     if (stillPublic) localStorage.setItem(WEB_CHOICE, 'own');
     stepDone(choice === 'none' || own || !!t.relay?.connected);
-    /** @param {'own' | 'none'} v @param {string} ic @param {string} title @param {string} sub */
-    const option = (v, ic, title, sub) =>
-      h(
+    /** @param {'own' | 'none'} v @param {string} title @param {string} sub */
+    const option = (v, title, sub) => {
+      const pic = pictures[v], text = h('span', { class: 'web-choice-text' }, h('strong', {}, title), h('span', {}, sub));
+      pic.words(text);
+      pic.set(choice === v);
+      return h(
         'button',
         {
           class: 'web-choice',
           type: 'button',
           'aria-pressed': String(choice === v),
+          onpointerenter: () => pic.look(true),
+          onpointerleave: () => pic.look(false),
           onclick: async () => {
             if (v === choice) return;
             localStorage.setItem(WEB_CHOICE, v);
             draw().catch((e) => el.replaceChildren(errorBox(e)));
           },
         },
-        h('span', { class: 'disc' }, icon(ic, 20)),
-        h('span', { class: 'web-choice-text' }, h('strong', {}, title), h('span', {}, sub)),
-        h('span', { class: 'choice-tick' }, icon('check', 13)),
+        pic.el,
+        text,
+        h('span', { class: 'release-on' }, icon('check', 16)),
       );
+    };
     const choices = h(
       'div',
       { class: 'web-choices', role: 'group', 'aria-label': 'How people reach your apps' },
-      option('own', 'globe', 'Use my domain', 'Connect a domain you own.'),
-      option('none', 'home', 'I don’t have a domain', t.relay?.connected ? 'Manage your current address.' : 'Start on your local network.'),
+      option('own', 'Use my domain', 'Connect a domain you own.'),
+      option('none', 'I don’t have a domain', t.relay?.connected ? 'Manage your current address.' : 'Start on your local network.'),
     );
     const below = choice === 'own' ? [tunnelCard(true)] : noDomain(t, draw);
     const notice = stillPublic ? [h('p', { class: 'hint', role: 'status' }, icon('info', 16),
@@ -16737,16 +16776,21 @@ function grantWords(g) {
  */
 function accessPanel(changed) {
   const box = h('div', { class: 'access-panel' });
+  // The same fish in the open sea, or in its bowl.
+  const pictures = { full: picture('ocean'), scoped: picture('bowl') };
   const draw = async () => {
     /** @type {Access} */
     const a = await api('GET', '/v1/access');
     accessNow = a;
     const error = h('div');
-    /** @param {'full' | 'scoped'} value @param {string} title @param {string} words @param {string} ic */
-    const opt = (value, title, words, ic) =>
-      h(
+    /** @param {'full' | 'scoped'} value @param {string} title @param {string} words */
+    const opt = (value, title, words) => {
+      const pic = pictures[value], text = h('span', { class: 'kind-text' }, h('span', { class: 'kind-title' }, title), h('span', { class: 'kind-words' }, words));
+      pic.words(text);
+      pic.set(a.mode === value);
+      return h(
         'label',
-        { class: 'kind' },
+        { class: 'kind pictured', onpointerenter: () => pic.look(true), onpointerleave: () => pic.look(false) },
         h('input', {
           type: 'radio',
           name: 'access-mode',
@@ -16763,15 +16807,17 @@ function accessPanel(changed) {
             }
           },
         }),
-        h('span', { class: 'kind-body' }, h('span', { class: 'kind-title' }, icon(ic, 16), title), h('span', { class: 'kind-words' }, words)),
+        h('span', { class: 'kind-body' }, pic.el, text),
+        h('span', { class: 'release-on' }, icon('check', 16)),
       );
+    };
     box.replaceChildren(
       h(
         'fieldset',
         { class: 'kinds' },
         h('legend', {}, 'Tubs access'),
-        opt('full', 'Full access', 'Includes sign-in and agent management.', 'zap'),
-        opt('scoped', a.chosen ? 'Scoped' : 'Scoped · Default', 'Apps, settings and secrets.', 'shield'),
+        opt('full', 'Full access', 'Includes sign-in and agent management.'),
+        opt('scoped', a.chosen ? 'Scoped' : 'Scoped · Default', 'Apps, settings and secrets.'),
       ),
       error,
     );
