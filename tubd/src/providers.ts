@@ -37,13 +37,15 @@ export const PROVIDER_ENV: Record<ProviderId, readonly string[]> = {
 export const PROVIDER_GUIDE: Record<ProviderId, string> = {
   sherlock:
     'OpenID Connect against SHEBANG_AUTH_ISSUER (discovery at <issuer>/.well-known/openid-configuration). ' +
-    'Authorization code flow with PKCE (S256), scope "openid email profile"; the client is confidential and ' +
-    'authenticates with client_secret_post. Users sign in with their shebang account; call it that in the app. Any OIDC library works ' +
+    'Authorization code flow with PKCE (S256), scope "openid profile"; the client is confidential and ' +
+    'authenticates with client_secret_post. Users sign in with their shebang account; call it that in the app. An app gets a name, ' +
+    'a picture and an ID (sub): key users by sub, and don\'t ask for or rely on the email. Any OIDC library works ' +
     '(openid-client for Node). Redirect URIs are TUB_PUBLIC_URL plus each tub.yaml auth callback path; ' +
     'sherlock accepts https addresses and http://localhost only, so sign-in works once the tub is public, ' +
     'or from the host itself. Required: an account page in the app with at least sign-out and account deletion ' +
-    '(the account frame at <issuer origin>/embed/account, or the account API), named in tub.yaml as account: /settings/account; ' +
-    'tubd refuses the deploy without it. shebang-tubs guide accounts has the details.',
+    '(use the account frame at <issuer origin>/embed/account), named in tub.yaml as account: /settings/account; ' +
+    'tubd refuses the deploy without it. To let several tubs recognise the same person, give them the same suite: ' +
+    'auth: { provider: shebang, suite: my-suite }. shebang-tubs guide accounts has the details.',
   clerk:
     'Clerk SDKs read CLERK_PUBLISHABLE_KEY and CLERK_SECRET_KEY (frameworks that expose keys to the browser ' +
     'want them renamed, for example NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: map them in compose.yaml). Unless the ' +
@@ -348,7 +350,7 @@ export class Providers {
     try {
       res = await this.fetch(`${new URL(this.sherlockIssuer).origin}/oauth/v1/app/clients`, {
         method: 'POST',
-        headers: { authorization: `Basic ${Buffer.from(`${encodeURIComponent(old.id)}:${encodeURIComponent(old.secret)}`).toString('base64')}`, 'content-type': 'application/json' },
+        headers: { authorization: basicAuth(old), 'content-type': 'application/json' },
         body: JSON.stringify({ client_id: added.id, client_secret: added.secret }),
         redirect: 'error',
         signal: AbortSignal.timeout(20_000),
@@ -369,6 +371,39 @@ export class Providers {
     if (res.status === 404) return 'unsupported';
     if (res.status === 401) return 'unknown';
     throw new TubError(502, `the shebang account answered ${res.status} when asked to join two clients`);
+  }
+
+  /**
+   * Makes the suite the client's app is in exactly that app and those of
+   * `siblings` (client IDs), with this name, and turns it on; without a name,
+   * turns it off (sherlock's /oauth/v1/suite). It changes the suite the
+   * caller is in, so who calls matters: see TubStore.syncSuites. Never throws.
+   * 'unsupported' is a server without the call.
+   */
+  async syncSuite(client: { id: string; secret: string }, suite: string | undefined, siblings: string[], signal: AbortSignal = AbortSignal.timeout(SUITE_TIMEOUT)): Promise<{ answer: SuiteAnswer; note?: string }> {
+    // Only the status or the network error is logged: no secret, nothing the server said.
+    const refuse = (answer: SuiteAnswer, why: string) => {
+      console.error(`could not ${suite === undefined ? 'turn a suite off' : `change the suite "${suite}"`}: ${why}`);
+      return { answer, ...(suite === undefined ? {} : { note: suiteNote(answer, suite) }) };
+    };
+    let res: Response;
+    try {
+      res = await this.fetch(`${new URL(this.sherlockIssuer).origin}/oauth/v1/suite`, {
+        method: suite === undefined ? 'DELETE' : 'PUT',
+        headers: { authorization: basicAuth(client), ...(suite === undefined ? {} : { 'content-type': 'application/json' }) },
+        ...(suite === undefined ? {} : { body: JSON.stringify({ name: suite, apps: siblings }) }),
+        redirect: 'error',
+        signal,
+      });
+    } catch (err) {
+      return refuse('failed', `could not reach the shebang account: ${(err as Error).message}`);
+    }
+    if (res.status === 404) return { answer: 'unsupported' };
+    const body = (await res.json().catch(() => undefined)) as { suite?: { on?: unknown } | null; error?: unknown } | undefined;
+    // Done only if the answer says so: a suite that is on, or one that isn't.
+    if (res.status === 200 && body?.suite !== undefined && (body.suite?.on === true) === (suite !== undefined)) return { answer: 'ok' };
+    const refusal = SUITE_REFUSALS.find((r) => r === body?.error);
+    return refuse(refusal && (res.status === 403 || res.status === 409) ? refusal : 'failed', `the shebang account answered ${res.status}`);
   }
 
   /** Deletes a client tubd created for a tub, where the provider allows it. None of today's do. */
@@ -454,6 +489,26 @@ export class Providers {
     });
   }
 }
+
+const SUITE_REFUSALS = ['no_owner', 'different_owner', 'turned_off_by_owner', 'in_another_suite'] as const;
+export type SuiteAnswer = 'ok' | 'unsupported' | 'failed' | (typeof SUITE_REFUSALS)[number];
+/** The most a deploy waits for all its suite calls together. */
+export const SUITE_TIMEOUT = 20_000;
+
+/** What a deploy says about a suite that is not as its tub.yaml asks. */
+export function suiteNote(answer: SuiteAnswer, suite: string): string | undefined {
+  switch (answer) {
+    case 'turned_off_by_owner': return `Suite "${suite}" is off. Its owner turned it off at auth.shebang.pro/account.`;
+    case 'no_owner': return `Suite "${suite}" needs Shebang services connected in Settings.`;
+    case 'different_owner': return `Suite "${suite}" needs all its tubs to have the same owner. Deploy each one again with Shebang services connected in Settings.`;
+    case 'in_another_suite': return `Suite "${suite}" can't take a tub whose app is in another suite. Take it out of that suite first.`;
+    case 'failed': return `Suite "${suite}" couldn't be updated. The next deploy tries again.`;
+    default: return undefined;
+  }
+}
+
+/** A client's credentials over HTTP Basic, each half percent-encoded as OAuth asks. */
+const basicAuth = (c: { id: string; secret: string }): string => `Basic ${Buffer.from(`${encodeURIComponent(c.id)}:${encodeURIComponent(c.secret)}`).toString('base64')}`;
 
 /** The client a tub signs in with now. `unknownOk`: the server not knowing it is no reason to stop. */
 export interface OldClient {

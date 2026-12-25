@@ -107,6 +107,14 @@ export interface TubRecord {
     /** Whether shebang services has this account down as the owner of the sign-in app (recorded), or says the app has an owner already (owned). Absent: not done yet. */
     owner?: 'recorded' | 'owned';
   };
+  /**
+   * The suite the tub's sign-in app is in, as the shebang account last
+   * confirmed it, with every tub it held then. It is about the app whose
+   * credentials .env holds, so it outlives a change of provider or address
+   * and goes when the tub starts a new app (TubStore.syncSuites).
+   * unsure: a later call got no clear answer, so it may be any of these tubs.
+   */
+  suite?: { name: string; tubs: string[]; unsure?: true };
   /** The tub's hosted app or its fleet relay app (relay:host/node/tub). */
   shebang?: { app: string; id: string };
   /**

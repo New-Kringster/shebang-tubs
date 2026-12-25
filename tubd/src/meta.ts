@@ -37,8 +37,11 @@ export interface TubMeta {
    * Sign-in for the tub's users. tubd gives the tub credentials for this
    * provider in its .env. `default` means the instance's default provider.
    */
-  /** login: the path that starts sign-in, where a test sign-in begins (default /). */
-  auth?: { provider: ProviderId | 'default'; callbacks: string[]; login?: string };
+  /**
+   * login: the path that starts sign-in, where a test sign-in begins (default /).
+   * suite: the tubs on this instance that name the same one can recognise the same person.
+   */
+  auth?: { provider: ProviderId | 'default'; callbacks: string[]; login?: string; suite?: string };
   /**
    * The app's own page where a signed-in user manages their account (at
    * least sign out and delete it), as a path. Required on deploy when the
@@ -154,6 +157,10 @@ export function tagList(v: unknown): string[] {
 
 const DEFAULT_CALLBACK = '/auth/callback';
 
+const SUITE_MAX = 60;
+/** What the shebang account refuses in a suite's name: people read it at sign-in, so no control characters, line breaks or marks that reorder text. */
+const NOT_IN_A_SUITE_NAME = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Bidi_Control}]/u;
+
 export const TUB_NAME = /^[a-z][a-z0-9-]{1,30}[a-z0-9]$/;
 /** A project's name: lowercase letters, digits and -, up to 32 characters (the mesh head checks the same). */
 export const PROJECT_NAME = /^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/;
@@ -221,7 +228,15 @@ export function parseMeta(text: string): TubMeta {
       }
       login = a.login;
     }
-    meta.auth = { provider: a.provider, callbacks, ...(login ? { login } : {}) };
+    let suite: string | undefined;
+    if (a.suite !== undefined) {
+      suite = typeof a.suite === 'string' ? a.suite.trim() : '';
+      // `default` too: what it means can change, and a suite is only for the shebang account.
+      if (a.provider !== 'sherlock' || !suite || [...suite].length > SUITE_MAX || NOT_IN_A_SUITE_NAME.test(suite)) {
+        throw new MetaError(`tub.yaml auth suite needs the shebang account and a name of 1 to ${SUITE_MAX} characters, without line breaks or other control characters, such as auth: { provider: shebang, suite: my-suite }`);
+      }
+    }
+    meta.auth = { provider: a.provider, callbacks, ...(login ? { login } : {}), ...(suite ? { suite } : {}) };
   }
 
   if (raw.account !== undefined) {

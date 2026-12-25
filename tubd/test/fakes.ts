@@ -197,6 +197,8 @@ export const jwt = (payload: unknown) => `e30.${Buffer.from(JSON.stringify(paylo
 /** The token Connect Auth0 gets once the owner approves. */
 export const AUTH0_USER_TOKEN = jwt({ aud: [`https://${AUTH0.domain}/api/v2/`, 'https://auth0.auth0.com/userinfo'] });
 
+type SuiteMode = 'ok' | 'unsupported' | 'unreachable' | 'lost' | { redirect: 302 | 307 } | number;
+
 /**
  * sherlock's client registration, Clerk's users and keyless endpoints, and
  * enough of Auth0, including the device flow of Connect Auth0: set
@@ -217,11 +219,38 @@ export function fakeAuthApis() {
     leaked: [] as { method: string; authorization?: string; body?: string }[],
     /** Runs when a join arrives, before it answers. */
     onJoin: undefined as undefined | (() => Promise<void> | void),
+    /** Which app a client is of, once it joined another's. A client on its own is its own app. */
+    appOf: new Map<string, string>(),
+    /** Recorded owners that aren't the usual one: another person, or nobody (null). */
+    owners: new Map<string, string | null>(),
+    suites: [] as { name: string; on: boolean; apps: Set<string> }[],
+    /** Apps with their owner's "off" on them. */
+    blocked: new Set<string>(),
+    /** Every call to /oauth/v1/suite, in order. */
+    suiteCalls: [] as { method: string; client: string; name?: string; apps?: string[] }[],
+    /** How /oauth/v1/suite answers: it works, the server lacks it, or it fails; a function decides per call. 'lost' does the work, but the answer never arrives. */
+    suite: 'ok' as SuiteMode | ((call: { method: string; client: string }) => SuiteMode),
     auth0Clients: new Map<string, Record<string, unknown>>(),
     enabled: [] as { conn: string; client: string }[],
     seq: 0,
   };
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const app = (client: string) => s.appOf.get(client) ?? client;
+  const suiteOf = (a: string) => s.suites.find((x) => x.apps.has(a));
+  const ownerOf = (client: string) => (s.owners.has(client) ? s.owners.get(client) : 'me');
+  // oauth_suite_put in the shebang account's migration 0044, in the same order.
+  const putSuite = (client: string, name: string, others: string[]): string | undefined => {
+    if (!ownerOf(client)) return 'no_owner';
+    if (others.some((o) => !s.sherlockClients.some((c) => c.client_id === o) || ownerOf(o) !== ownerOf(client))) return 'different_owner';
+    const apps = new Set([client, ...others].map(app));
+    let suite = suiteOf(app(client));
+    if ([...apps, ...(suite?.apps ?? [])].some((a) => s.blocked.has(a))) return 'turned_off_by_owner';
+    if ([...apps].some((a) => suiteOf(a) !== suite && (suiteOf(a)?.apps.size ?? 1) > 1)) return 'in_another_suite';
+    s.suites = s.suites.filter((x) => x === suite || ![...x.apps].some((a) => apps.has(a)));
+    if (!suite) s.suites.push((suite = { name, on: true, apps }));
+    else Object.assign(suite, { name, on: true, apps });
+    return undefined;
+  };
   // fetch's redirect handling: `redirect: 'error'` refuses one; otherwise a 307 repeats the request, a 302 asks again with GET.
   const fetchFn = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const res = await serve(input, init);
@@ -258,8 +287,24 @@ export function fakeAuthApis() {
       if (body.client_secret === undefined) return json(403, { error: 'different_owner' });
       if (!s.sherlockClients.some((c) => c.client_id === String(body.client_id).toLowerCase() && c.client_secret === body.client_secret)) return json(401, { error: 'invalid_client' });
       s.joins.push({ old: id, added: body.client_id });
+      s.appOf.set(body.client_id, app(id));
       if (s.join === 'no-id') return json(200, { clients: [{ client_id: id }] });
       return json(200, { clients: [id, body.client_id].map((client_id) => ({ client_id })) });
+    }
+    if (url.host === 'auth.shebang.pro' && url.pathname === '/oauth/v1/suite') {
+      const [id, secret] = Buffer.from(/^Basic (.+)$/.exec(auth ?? '')?.[1] ?? '', 'base64').toString().split(':').map((h) => decodeURIComponent(h ?? ''));
+      const mode = typeof s.suite === 'function' ? s.suite({ method, client: id }) : s.suite;
+      s.suiteCalls.push({ method, client: id, ...(body ? { name: body.name, apps: [...body.apps].sort() } : {}) });
+      if (mode === 'unreachable') throw new TypeError('fetch failed');
+      if (mode === 'unsupported') return new Response('<html>404</html>', { status: 404 });
+      if (typeof mode === 'number') return json(mode, { error: 'server_error', message: `about ${secret}` });
+      if (typeof mode === 'object') return new Response(null, { status: mode.redirect, headers: { location: 'https://elsewhere.example/collect' } });
+      if (!s.sherlockClients.some((c) => c.client_id === id && c.client_secret === secret)) return json(401, { error: 'invalid_client' });
+      const refused = method === 'PUT' ? putSuite(id, body.name, body.apps) : void (method === 'DELETE' && suiteOf(app(id)) && (suiteOf(app(id))!.on = false));
+      if (mode === 'lost') throw new TypeError('fetch failed');
+      if (refused) return json(refused === 'different_owner' ? 403 : 409, { error: refused, message: 'words of the server' });
+      const now = suiteOf(app(id));
+      return json(200, { suite: now ? { name: now.name, on: now.on, off_by: now.on ? null : 'agent', apps: [...now.apps].map((client_id) => ({ client_id, name: '' })) } : null });
     }
     if (url.host === 'api.clerk.com' && url.pathname === '/v1/accountless_applications' && method === 'POST') {
       const n = ++s.seq;

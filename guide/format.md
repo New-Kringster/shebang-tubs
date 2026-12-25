@@ -15,6 +15,7 @@ export: { quiesce: [app], exclude: [data/db] }   # see the data topic
 icon: notebook-pen                    # a Lucide name (api GET /v1/icons), or a file such as icon.svg
 color: '#3b82f6'
 auth: shebang                         # sign-in for the app's users; see the accounts topic
+# auth: { provider: shebang, suite: my-suite }   # your tubs with the same suite can recognise the same person
 account: /settings/account            # the app's account page; required with auth: shebang
 shebang: [mqtt, turn, email]          # Shebang services; see the services topic
 # relay: [mqtt, turn]               # Use instead of shebang for a fleet relay. See the relay topic.

@@ -1,13 +1,14 @@
 // Sign-in providers against in-memory stand-ins for sherlock and Clerk.
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { after, before, describe, it } from 'node:test';
+import { after, before, describe, it, mock } from 'node:test';
 import { TubError } from '../src/errors.ts';
 import { accountRequired, MetaError, parseMeta } from '../src/meta.ts';
-import { clerkFrontendApi, Providers, sherlockRedirects, tubAuthUrls } from '../src/providers.ts';
-import { setEnv } from '../src/store.ts';
+import { clerkFrontendApi, PROVIDER_GUIDE, Providers, sherlockRedirects, tubAuthUrls } from '../src/providers.ts';
+import { setEnv, TubStore } from '../src/store.ts';
+import { StateFile, type TubRecord } from '../src/state.ts';
 import { fakeAuthApis as fakeApis, PK, SK } from './fakes.ts';
 
 const rejectsWith = (p: Promise<unknown>, status: number, match?: RegExp) =>
@@ -43,6 +44,23 @@ describe('tub.yaml auth', () => {
   it('takes the path that starts sign-in, for test sign-ins', () => {
     assert.equal(parseMeta(base + 'auth: {provider: shebang, login: /login}\naccount: /me\n').auth?.login, '/login');
     assert.equal(parseMeta(base + 'auth: shebang\n').auth?.login, undefined);
+  });
+  it('takes a suite, trimmed, with the shebang account under either name', () => {
+    const suite = (s: string, provider = 'shebang') => parseMeta(base + `auth: {provider: ${provider}, suite: ${s}}\n`).auth?.suite;
+    assert.equal(suite('Postcard suite'), 'Postcard suite');
+    assert.equal(suite('"  my-suite "', 'sherlock'), 'my-suite');
+    assert.equal(suite('a'), 'a');
+    // Characters are counted as the account server does: one for each emoji, not two.
+    assert.equal(suite('\u{1F41F}'.repeat(60)), '\u{1F41F}'.repeat(60));
+    assert.equal(suite(` ${'x'.repeat(60)} `), 'x'.repeat(60));
+    assert.ok(!('suite' in parseMeta(base + 'auth: shebang\n').auth!));
+  });
+  it('refuses a suite with another provider, or a name the account server would refuse, showing how to write it', () => {
+    const shown = (e: unknown) => e instanceof MetaError && e.message.includes('auth: { provider: shebang, suite: my-suite }');
+    for (const p of ['clerk', 'custom', 'default']) assert.throws(() => parseMeta(base + `auth: {provider: ${p}, suite: my-suite}\n`), shown, p);
+    for (const s of ['""', '"  "', '~', '7', '[a]', 'x'.repeat(61), '"a\\nb"', '"a\\tb"', '"a\\x7fb"', '"a\\u2028b"', '"a\\u202eb"']) {
+      assert.throws(() => parseMeta(base + `auth: {provider: shebang, suite: ${s}}\n`), shown, s);
+    }
   });
 });
 
@@ -262,6 +280,12 @@ describe('Providers', () => {
     await rm(d, { recursive: true, force: true });
   });
 
+  it('tells agents to ask for a name and picture, not the email or the wider account API', () => {
+    assert.match(PROVIDER_GUIDE.sherlock, /scope "openid profile"/);
+    assert.match(PROVIDER_GUIDE.sherlock, /don't ask for or rely on the email/);
+    assert.doesNotMatch(PROVIDER_GUIDE.sherlock, /account API/);
+  });
+
   it('will not turn off a provider tubs use, and keeps one on', async () => {
     const p = await make();
     await rejectsWith(p.update({ enabled: ['sherlock', 'custom'] }, { clerk: ['notes'] }), 409, /used by notes/);
@@ -270,5 +294,456 @@ describe('Providers', () => {
     const st = await p.update({ enabled: ['sherlock', 'custom'] });
     assert.equal(st.default, 'sherlock', 'the default moves off a provider that was turned off');
     assert.ok(!(await readFile(path.join(dir, 'auth-providers.json'), 'utf8')).includes(SK), 'a turned-off provider forgets its keys');
+  });
+});
+
+describe('app suites', () => {
+  let log: ReturnType<typeof mock.method>;
+  before(() => void (log = mock.method(console, 'error', () => {})));
+  after(() => log.mock.restore());
+
+  const setup = async (opts: { consent?: () => boolean } = {}) => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'tubd-suites-'));
+    const api = fakeApis();
+    await mkdir(path.join(root, 'p'));
+    const providers = new Providers(path.join(root, 'p'), { fetch: api.fetchFn, ...opts });
+    await providers.init();
+    const store = new TubStore({ dir: root, hostAddress: '192.0.2.7', portRange: [20000, 20999], providers });
+    const file = new StateFile(store.stateDir);
+    const priv = store as unknown as {
+      syncAuth(n: string, d: string, m: unknown, r: TubRecord): Promise<unknown>;
+      syncSuites(n: string): Promise<string[]>;
+      compose(): unknown;
+      remove(n: string): Promise<void>;
+    };
+    // No Docker here: removing a tub only has its folder and record to deal with.
+    priv.compose = () => ({ down: async () => undefined });
+    const rec = async (name: string) => (await file.read()).tubs[name];
+    const edit = async (name: string, fn: (r: TubRecord) => void) => {
+      const state = await file.read();
+      fn(state.tubs[name]);
+      await file.write(state);
+    };
+    /** What a deploy of `name` with this auth: does about sign-in and suites. Returns its notes and the suite calls it made. */
+    const deploy = async (name: string, auth: string | undefined, o: { host?: string | null; preview?: boolean } = {}) => {
+      const dir = path.join(store.tubsDir, name);
+      await mkdir(dir, { recursive: true });
+      await writeFile(path.join(dir, 'tub.yaml'), `name: ${name}\npublic: {service: app, port: 3000}\n${auth ? `auth: ${auth}\n` : ''}`);
+      const state = await file.read();
+      const r = (state.tubs[name] ??= { fixedPorts: [], createdAt: '2026-01-01T00:00:00Z', port: 20001, domain: `${name}.example.com` });
+      if (o.host === null) delete r.domain;
+      else if (o.host) r.domain = o.host;
+      if (o.preview) r.preview = { of: 'notes', sha: 'x', title: '', url: '', author: '', branch: 'bee' } as TubRecord['preview'];
+      await priv.syncAuth(name, dir, parseMeta(await readFile(path.join(dir, 'tub.yaml'), 'utf8')), r);
+      if (r.auth?.client && !r.auth.owner) r.auth.owner = 'recorded';
+      await file.write(state);
+      return sync(name);
+    };
+    const sync = async (name: string) => {
+      const from = api.s.suiteCalls.length;
+      const notes = await priv.syncSuites(name);
+      return { notes, calls: api.s.suiteCalls.slice(from) };
+    };
+    /** The suites at the account server, by tub name: what people's apps are told. */
+    const suites = async () => {
+      const tubs = (await file.read()).tubs;
+      const tubOf = (app: string) => Object.keys(tubs).find((n) => (api.s.appOf.get(tubs[n].auth?.client ?? '') ?? tubs[n].auth?.client) === app) ?? app;
+      return Object.fromEntries(api.s.suites.map((x) => [x.name + (x.on ? '' : ' (off)'), [...x.apps].map(tubOf).sort()]));
+    };
+    const id = async (name: string) => (await rec(name)).auth!.client!;
+    return { root, api, store, priv, file, rec, edit, deploy, sync, suites, id, done: () => rm(root, { recursive: true, force: true }) };
+  };
+  const inSuite = (s: string) => `{provider: shebang, suite: ${s}}`;
+  const OFF = 'Suite "Post" is off. Its owner turned it off at auth.shebang.pro/account.';
+  const NO_OWNER = 'Suite "Post" needs Shebang services connected in Settings.';
+  const DIFFERENT = 'Suite "Post" needs all its tubs to have the same owner. Deploy each one again with Shebang services connected in Settings.';
+  const ELSEWHERE = 'Suite "Post" can\'t take a tub whose app is in another suite. Take it out of that suite first.';
+  const FAILED = 'Suite "Post" couldn\'t be updated. The next deploy tries again.';
+  /** Each of these deployed into Post. */
+  const withPost = async (...names: string[]) => {
+    const t = await setup();
+    for (const n of names) await t.deploy(n, inSuite('Post'));
+    t.api.s.suiteCalls.length = 0;
+    return t;
+  };
+
+  describe('the call', () => {
+    const one = async () => {
+      const t = await setup();
+      await t.deploy('app', 'shebang');
+      t.api.s.sherlockClients[0].client_secret = 'a:b c%d+é';
+      const p = (t.store as unknown as { cfg: { providers: Providers } }).cfg.providers;
+      return { ...t, p, client: { id: await t.id('app'), secret: 'a:b c%d+é' } };
+    };
+    it('puts the name and the other apps, with each half of the credentials percent-encoded, or turns the suite off', async () => {
+      const t = await one();
+      await t.deploy('bee', 'shebang');
+      assert.deepEqual(await t.p.syncSuite(t.client, 'Post', [await t.id('bee')]), { answer: 'ok' });
+      assert.deepEqual(await t.p.syncSuite(t.client, undefined, []), { answer: 'ok' });
+      assert.deepEqual(t.api.s.suiteCalls, [{ method: 'PUT', client: 'sh-1', name: 'Post', apps: ['sh-2'] }, { method: 'DELETE', client: 'sh-1' }]);
+      assert.deepEqual(await t.suites(), { 'Post (off)': ['app', 'bee'] });
+      await t.done();
+    });
+    it('a server without the calls is nothing to note', async () => {
+      const t = await one();
+      t.api.s.suite = 'unsupported';
+      assert.deepEqual(await t.p.syncSuite(t.client, 'Post', []), { answer: 'unsupported' });
+      await t.done();
+    });
+    it('any other answer, a redirect or none has a note, and says no secret and no server words anywhere', async () => {
+      const t = await one();
+      log.mock.resetCalls();
+      for (const mode of [500, 401, 409, 'unreachable', { redirect: 302 }, { redirect: 307 }] as const) {
+        t.api.s.suite = mode;
+        assert.deepEqual(await t.p.syncSuite(t.client, 'Post', []), { answer: 'failed', note: FAILED });
+      }
+      assert.deepEqual(t.api.s.leaked, []);
+      const lines = log.mock.calls.map((c) => String(c.arguments[0]));
+      assert.equal(lines.length, 6);
+      assert.match(lines[0], /500/);
+      assert.ok(lines.every((l) => !l.includes(t.client.secret) && !l.includes('about')), lines.join('\n'));
+      await t.done();
+    });
+    it('stops when the time is up', async () => {
+      const t = await one();
+      const p = new Providers(path.join(t.root, 'p'), { fetch: ((_u: unknown, init?: RequestInit) => (init?.signal?.aborted ? Promise.reject(new Error('aborted')) : Promise.resolve(Response.json({})))) as typeof fetch });
+      assert.equal((await p.syncSuite(t.client, 'Post', [], AbortSignal.abort())).answer, 'failed');
+      await t.done();
+    });
+  });
+
+  it('two tubs with one suite name: one PUT names both, and an unchanged suite makes no call', async () => {
+    const t = await setup();
+    await t.deploy('app', inSuite('Post'));
+    const { calls, notes } = await t.deploy('bee', inSuite('Post'));
+    assert.deepEqual(calls, [{ method: 'PUT', client: await t.id('app'), name: 'Post', apps: [await t.id('bee')] }], 'as the one already in it');
+    assert.deepEqual(notes, []);
+    assert.deepEqual(await t.suites(), { Post: ['app', 'bee'] });
+    for (const n of ['app', 'bee', 'app']) assert.deepEqual(await t.deploy(n, inSuite('Post')), { notes: [], calls: [] });
+    await t.done();
+  });
+
+  it('two tubs that name it before either call make it with one PUT', async () => {
+    const t = await setup();
+    t.api.s.suite = 'unsupported'; // both were deployed before the account server had suites
+    await t.deploy('app', inSuite('Post'));
+    assert.deepEqual((await t.deploy('bee', inSuite('Post'))).notes, []);
+    t.api.s.suite = 'ok';
+    assert.deepEqual((await t.deploy('app', inSuite('Post'))).calls.map((c) => [c.client, c.apps]), [[await t.id('app'), [await t.id('bee')]]]);
+    assert.deepEqual((await t.deploy('bee', inSuite('Post'))).calls, []);
+    await t.done();
+  });
+
+  it('a tub that never had a suite makes no call, beside others that do', async () => {
+    const t = await withPost('app', 'bee');
+    for (const auth of ['shebang', 'clerk', 'custom', undefined]) assert.deepEqual(await t.deploy('cat', auth), { notes: [], calls: [] });
+    await t.done();
+  });
+
+  it('removing suite from one updates the list as one that stays; from the last, turns it off', async () => {
+    const t = await withPost('app', 'bee', 'cat');
+    assert.deepEqual((await t.deploy('app', 'shebang')).calls, [{ method: 'PUT', client: await t.id('bee'), name: 'Post', apps: [await t.id('cat')] }]);
+    assert.deepEqual(await t.suites(), { Post: ['bee', 'cat'] });
+    assert.deepEqual((await t.deploy('bee', 'shebang')).calls, [{ method: 'PUT', client: await t.id('cat'), name: 'Post', apps: [] }]);
+    assert.deepEqual((await t.deploy('cat', 'shebang')).calls, [{ method: 'DELETE', client: await t.id('cat') }]);
+    assert.deepEqual(await t.suites(), { 'Post (off)': ['cat'] });
+    for (const n of ['app', 'bee', 'cat']) assert.deepEqual((await t.deploy(n, 'shebang')).calls, [], 'done, so nothing more');
+    await t.deploy('cat', inSuite('Post'));
+    assert.deepEqual(await t.suites(), { Post: ['cat'] }, 'and it can come back');
+    await t.done();
+  });
+
+  it('moving to another suite: out of the old one first, then in, each as a tub that is already there', async () => {
+    const t = await withPost('app', 'bee');
+    await t.deploy('cat', inSuite('Mail'));
+    await t.deploy('dog', inSuite('Mail'));
+    const { calls, notes } = await t.deploy('app', inSuite('Mail'));
+    assert.deepEqual(calls, [
+      { method: 'PUT', client: await t.id('bee'), name: 'Post', apps: [] },
+      { method: 'PUT', client: await t.id('cat'), name: 'Mail', apps: [await t.id('app'), await t.id('dog')].sort() },
+    ]);
+    assert.deepEqual(notes, []);
+    assert.deepEqual(await t.suites(), { Post: ['bee'], Mail: ['app', 'cat', 'dog'] });
+    // The last one moves too: it is alone, so naming it is enough and Post ends.
+    assert.equal((await t.deploy('bee', inSuite('Mail'))).calls.length, 1);
+    assert.deepEqual(await t.suites(), { Mail: ['app', 'bee', 'cat', 'dog'] });
+    await t.done();
+  });
+
+  it('when it can\'t be taken out of the old suite, it is not put in the new one, which still works for the others', async () => {
+    const t = await withPost('app', 'bee');
+    await t.deploy('cat', inSuite('Mail'));
+    t.api.s.suite = 500;
+    assert.deepEqual((await t.deploy('app', inSuite('Mail'))).notes, [FAILED]);
+    t.api.s.suite = 'ok';
+    const b = await t.id('bee');
+    t.api.s.suite = ({ client }) => (client === b ? 500 : 'ok');
+    await t.deploy('dog', inSuite('Mail'));
+    assert.deepEqual(await t.suites(), { Post: ['app', 'bee'], Mail: ['cat', 'dog'] });
+    t.api.s.suite = 'ok';
+    assert.deepEqual((await t.deploy('app', inSuite('Mail'))).notes, []);
+    assert.deepEqual(await t.suites(), { Post: ['bee'], Mail: ['app', 'cat', 'dog'] });
+    await t.done();
+  });
+
+  it('a rename, one deploy at a time, ends with everyone in the new name', async () => {
+    const t = await withPost('app', 'bee', 'cat');
+    for (const n of ['bee', 'app', 'cat']) assert.deepEqual((await t.deploy(n, inSuite('Mail'))).notes, []);
+    assert.deepEqual(await t.suites(), { Mail: ['app', 'bee', 'cat'] });
+    for (const n of ['app', 'bee', 'cat']) assert.deepEqual((await t.deploy(n, inSuite('Mail'))).calls, []);
+    // A suite of one keeps its people: it is renamed in place, with one call.
+    const u = await withPost('app');
+    assert.deepEqual((await u.deploy('app', inSuite('Mail'))).calls, [{ method: 'PUT', client: await u.id('app'), name: 'Mail', apps: [] }]);
+    assert.deepEqual(await u.suites(), { Mail: ['app'] });
+    await t.done();
+    await u.done();
+  });
+
+  it('a rename that is refused or fails on the way ends right too, once it may', async () => {
+    for (const fail of ['owner', 'server'] as const) {
+      const t = await withPost('app', 'bee', 'cat');
+      const apps = await Promise.all(['app', 'bee', 'cat'].map(t.id));
+      if (fail === 'owner') for (const x of apps) t.api.s.blocked.add(x);
+      else t.api.s.suite = 500;
+      for (const n of ['app', 'bee', 'cat']) assert.deepEqual((await t.deploy(n, inSuite('Mail'))).notes, [fail === 'owner' ? OFF : FAILED]);
+      assert.deepEqual(await t.suites(), { Post: ['app', 'bee', 'cat'] });
+      t.api.s.blocked.clear();
+      t.api.s.suite = 'ok';
+      assert.deepEqual((await t.deploy('bee', inSuite('Mail'))).notes, []);
+      assert.deepEqual(await t.suites(), { Mail: ['app', 'bee', 'cat'] }, fail);
+      await t.done();
+    }
+  });
+
+  it('the owner\'s off is a note, tried again at the next deploy of a tub in it, and nothing is turned on that nobody changed', async () => {
+    const t = await withPost('app', 'bee');
+    const apps = [await t.id('app'), await t.id('bee')];
+    for (const x of apps) t.api.s.blocked.add(x);
+    t.api.s.suites[0].on = false;
+    assert.deepEqual(await t.deploy('app', inSuite('Post')), { notes: [], calls: [] }, 'nothing changed, so no call');
+    assert.deepEqual((await t.deploy('cat', inSuite('Post'))).notes, [OFF]);
+    assert.deepEqual((await t.deploy('app', inSuite('Post'))).notes, [OFF], 'a refused change is tried again');
+    t.api.s.blocked.clear();
+    assert.deepEqual(await t.suites(), { 'Post (off)': ['app', 'bee'] });
+    assert.deepEqual((await t.deploy('bee', inSuite('Post'))).notes, []);
+    assert.deepEqual(await t.suites(), { Post: ['app', 'bee', 'cat'] });
+    // Off again, and allowed again, with nothing changed in a tub.yaml: it stays off.
+    t.api.s.suites[0].on = false;
+    for (const n of ['app', 'bee', 'cat']) assert.deepEqual((await t.deploy(n, inSuite('Post'))).calls, []);
+    await t.done();
+  });
+
+  it('no recorded owner is a note, and the saved result goes so the next deploy records it again', async () => {
+    const t = await setup();
+    await t.deploy('app', 'shebang');
+    t.api.s.owners.set(await t.id('app'), null);
+    assert.deepEqual((await t.deploy('app', inSuite('Post'))).notes, [NO_OWNER]);
+    assert.equal((await t.rec('app')).auth!.owner, undefined);
+    // Somebody else's app stays that: asking services again would not change it.
+    await t.edit('app', (r) => void (r.auth!.owner = 'owned'));
+    assert.deepEqual((await t.sync('app')).notes, [NO_OWNER]);
+    assert.equal((await t.rec('app')).auth!.owner, 'owned');
+    t.api.s.owners.clear();
+    assert.deepEqual((await t.deploy('app', inSuite('Post'))).notes, []);
+    assert.deepEqual(await t.suites(), { Post: ['app'] });
+    await t.done();
+  });
+
+  it('a tub with another owner, or in a suite made elsewhere, is a note and changes nothing', async () => {
+    const t = await withPost('app', 'bee');
+    await t.deploy('cat', 'shebang');
+    t.api.s.owners.set(await t.id('cat'), 'someone');
+    assert.deepEqual((await t.deploy('cat', inSuite('Post'))).notes, [DIFFERENT]);
+    t.api.s.owners.clear();
+    t.api.s.suites.push({ name: 'By hand', on: true, apps: new Set([await t.id('cat'), 'other']) });
+    const { notes, calls } = await t.deploy('cat', inSuite('Post'));
+    assert.deepEqual(notes, [ELSEWHERE]);
+    assert.ok(calls.every((c) => c.client !== 'sh-3'), 'the newcomer never calls: that would change the suite it is in');
+    assert.deepEqual((await t.suites()).Post, ['app', 'bee']);
+    await t.done();
+  });
+
+  it('a call whose answer was lost may have worked, so going back asks again', async () => {
+    const t = await withPost('app');
+    await t.deploy('bee', inSuite('Mail'));
+    // Moving: the server renames the suite, and the answer never arrives.
+    t.api.s.suite = 'lost';
+    assert.deepEqual((await t.deploy('app', inSuite('Mail'))).notes, ['Suite "Mail" couldn\'t be updated. The next deploy tries again.']);
+    assert.deepEqual(await t.suites(), { Mail: ['app', 'bee'] });
+    t.api.s.suite = 'ok';
+    await t.deploy('app', inSuite('Post'));
+    assert.deepEqual(await t.suites(), { Mail: ['bee'], Post: ['app'] });
+    // Turning it off, and wanting it again.
+    t.api.s.suite = 'lost';
+    await t.deploy('app', 'shebang');
+    t.api.s.suite = 'ok';
+    await t.deploy('app', inSuite('Post'));
+    assert.deepEqual(await t.suites(), { Mail: ['bee'], Post: ['app'] });
+    // Making one, and dropping it.
+    t.api.s.suite = 'lost';
+    await t.deploy('cat', inSuite('Third'));
+    t.api.s.suite = 'ok';
+    assert.deepEqual((await t.deploy('cat', 'shebang')).calls.map((c) => c.method), ['DELETE']);
+    assert.deepEqual((await t.suites())['Third (off)'], ['cat']);
+    await t.done();
+  });
+
+  it('when the tub that calls was taken out at the account server, the next one in the suite calls', async () => {
+    const t = await withPost('app', 'bee', 'cat');
+    // Its owner released it and it was recorded again: it is in no suite now.
+    t.api.s.suites[0].apps.delete(await t.id('app'));
+    const { notes, calls } = await t.deploy('dog', inSuite('Post'));
+    assert.deepEqual([notes, calls.length], [[], 2]);
+    assert.deepEqual(await t.suites(), { Post: ['app', 'bee', 'cat', 'dog'] });
+    await t.done();
+  });
+
+  it('a server without the calls: no note, nothing saved, tried again', async () => {
+    const t = await setup();
+    t.api.s.suite = 'unsupported';
+    assert.deepEqual((await t.deploy('app', inSuite('Post'))).notes, []);
+    assert.equal((await t.rec('app')).suite, undefined);
+    t.api.s.suite = 'ok';
+    assert.equal((await t.deploy('app', inSuite('Post'))).calls.length, 1);
+    await t.done();
+  });
+
+  it('a tub that is deleted is taken out by one that stays, now or at its next deploy; the last one makes no call', async () => {
+    const t = await withPost('app', 'bee', 'cat');
+    await t.priv.remove('app');
+    assert.deepEqual(t.api.s.suiteCalls.map((c) => [c.method, c.client]), [['PUT', await t.id('bee')]]);
+    assert.deepEqual(await t.suites(), { Post: ['bee', 'cat'] });
+    t.api.s.suite = 500;
+    await t.priv.remove('bee');
+    t.api.s.suite = 'ok';
+    assert.equal((await t.rec('bee')), undefined, 'a failed call does not keep the tub');
+    assert.equal((await t.deploy('cat', inSuite('Post'))).calls.length, 1);
+    assert.deepEqual(await t.suites(), { Post: ['cat'] });
+    t.api.s.suiteCalls.length = 0;
+    await t.priv.remove('cat');
+    assert.deepEqual(t.api.s.suiteCalls, []);
+    await t.done();
+  });
+
+  it('changing to another provider, or to none, leaves the suite; the last one turns it off, and coming back joins again', async () => {
+    const t = await withPost('app', 'bee');
+    const [a, b] = [await t.id('app'), await t.id('bee')];
+    assert.deepEqual((await t.deploy('app', 'custom')).calls, [{ method: 'PUT', client: b, name: 'Post', apps: [] }]);
+    assert.deepEqual((await t.deploy('bee', undefined)).calls, [{ method: 'DELETE', client: b }]);
+    assert.deepEqual((await t.deploy('bee', undefined)).calls, []);
+    await t.deploy('app', inSuite('Post'));
+    assert.notEqual(await t.id('app'), a, 'a new client, of the same app');
+    assert.deepEqual(await t.suites(), { Post: ['app'], 'Post (off)': [b] });
+    await t.deploy('bee', inSuite('Post'));
+    assert.deepEqual(await t.suites(), { Post: ['app', 'bee'] });
+    await t.done();
+  });
+
+  it('a new client of the same app makes no call; a new app takes the old one\'s place', async () => {
+    const t = await withPost('app', 'bee');
+    assert.deepEqual((await t.deploy('bee', inSuite('Post'), { host: 'b2.example.com' })).calls, []);
+    // Its address goes, and with it the client in its record: it is still the same app.
+    assert.deepEqual(await t.deploy('bee', inSuite('Post'), { host: null }).then((r) => r.calls), []);
+    assert.deepEqual((await t.deploy('app', inSuite('Post'))).calls, []);
+    assert.deepEqual((await t.deploy('bee', inSuite('Post'), { host: 'b3.example.com' })).calls, []);
+    // Its secret is lost, so its next client is a new app.
+    await writeFile(path.join(t.store.tubsDir, 'bee', '.env'), '');
+    assert.deepEqual((await t.deploy('bee', inSuite('Post'), { host: 'b4.example.com' })).calls, [{ method: 'PUT', client: await t.id('app'), name: 'Post', apps: [await t.id('bee')] }]);
+    assert.deepEqual(await t.suites(), { Post: ['app', 'bee'] });
+    await t.done();
+  });
+
+  it('a new app that names no suite any more leaves the old app\'s place empty', async () => {
+    const t = await withPost('app', 'bee');
+    await writeFile(path.join(t.store.tubsDir, 'bee', '.env'), '');
+    assert.deepEqual((await t.deploy('bee', 'shebang', { host: 'b2.example.com' })).calls, [{ method: 'PUT', client: await t.id('app'), name: 'Post', apps: [] }]);
+    await t.done();
+  });
+
+  it('a tub with no public address yet says when it joins, and is not in the others\' list', async () => {
+    const t = await withPost('app');
+    const note = 'Suite "Post" gets this tub at its first deploy with a public address.';
+    assert.deepEqual(await t.deploy('bee', inSuite('Post'), { host: null }), { notes: [note], calls: [] });
+    assert.deepEqual((await t.deploy('app', inSuite('Post'))).calls, []);
+    assert.equal((await t.deploy('bee', inSuite('Post'), { host: 'b.example.com' })).calls.length, 1);
+    assert.deepEqual(await t.suites(), { Post: ['app', 'bee'] });
+    await t.done();
+  });
+
+  it('two that both failed to leave: the last to give it up gets the other out, then turns it off', async () => {
+    const t = await withPost('app', 'bee');
+    const b = await t.id('bee');
+    t.api.s.suite = 500;
+    await t.deploy('app', 'shebang');
+    t.api.s.suite = 'ok';
+    await t.deploy('bee', 'shebang');
+    assert.deepEqual(await t.suites(), { 'Post (off)': ['bee'] });
+    assert.deepEqual(t.api.s.suiteCalls.slice(1).map((c) => [c.method, c.client]), [['PUT', b], ['DELETE', b]]);
+    assert.deepEqual((await t.deploy('app', 'shebang')).calls, []);
+    // Turning it off fails: tried again.
+    const u = await withPost('app');
+    u.api.s.suite = 'unreachable';
+    assert.deepEqual((await u.deploy('app', 'shebang')).notes, [FAILED]);
+    u.api.s.suite = 'ok';
+    assert.deepEqual((await u.deploy('app', 'shebang')).calls.map((c) => c.method), ['DELETE']);
+    await t.done();
+    await u.done();
+  });
+
+  it('a new suite with the name of one that could not be left does not hide the old one', async () => {
+    const t = await withPost('app');
+    t.api.s.suite = 500;
+    await t.deploy('app', 'shebang');
+    t.api.s.suite = 'ok';
+    await t.deploy('bee', inSuite('Post'));
+    assert.equal(t.api.s.suites.length, 2);
+    assert.deepEqual((await t.deploy('app', 'shebang')).calls, [{ method: 'DELETE', client: await t.id('app') }]);
+    assert.deepEqual(await t.suites(), { 'Post (off)': ['app'], Post: ['bee'] });
+    // Wanting it again, they become one.
+    await t.deploy('app', inSuite('Post'));
+    assert.deepEqual(await t.suites(), { Post: ['app', 'bee'] });
+    await t.done();
+  });
+
+  it('a preview is in no suite, whatever its tub.yaml says', async () => {
+    const t = await withPost('app');
+    assert.deepEqual(await t.deploy('app-pr-1', inSuite('Post'), { preview: true }), { notes: [], calls: [] });
+    assert.deepEqual((await t.deploy('app', inSuite('Post'))).calls, []);
+    await t.done();
+  });
+
+  it('a tub whose tub.yaml can\'t be read stays where it is', async () => {
+    const t = await withPost('app', 'bee');
+    await writeFile(path.join(t.store.tubsDir, 'bee', 'tub.yaml'), 'name: [');
+    assert.equal((await t.deploy('cat', inSuite('Post'))).calls.length, 1);
+    assert.deepEqual(await t.suites(), { Post: ['app', 'bee', 'cat'] });
+    await t.done();
+  });
+
+  it('a suite whose tubs all lost their secrets gets a note, and no call from a tub outside it', async () => {
+    const t = await withPost('app', 'bee');
+    await t.deploy('cat', inSuite('Mail'));
+    t.api.s.suiteCalls.length = 0;
+    await writeFile(path.join(t.store.tubsDir, 'bee', '.env'), '');
+    assert.deepEqual(await t.deploy('app', inSuite('Mail')), { notes: [FAILED], calls: [] });
+    assert.deepEqual(await t.suites(), { Post: ['app', 'bee'], Mail: ['cat'] });
+    await t.done();
+  });
+
+  it('asks nothing once the owner no longer agrees to Shebang services', async () => {
+    let agreed = true;
+    const t = await setup({ consent: () => agreed });
+    await t.deploy('app', inSuite('Post'));
+    agreed = false;
+    assert.deepEqual((await t.deploy('app', undefined)).calls, []);
+    await t.done();
+  });
+
+  it('never fails a deploy, and keeps no secret in the state', async () => {
+    const t = await withPost('app', 'bee');
+    assert.ok(!(await readFile(path.join(t.store.stateDir, 'state.json'), 'utf8')).includes('sh-secret'));
+    await writeFile(path.join(t.store.stateDir, 'state.json'), '{');
+    assert.deepEqual(await t.priv.syncSuites('app'), []);
+    await t.done();
   });
 });

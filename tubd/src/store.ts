@@ -18,7 +18,7 @@ import type { MobileConnect, MobileStatus } from './mobile.ts';
 import { adoptCompose, fixedContainerNames, namedVolumes } from './compose-import.ts';
 import { RELAY_DOMAIN, tubAlias, type Edge, type Route, type TunnelStatus } from './edge.ts';
 import { normalName } from './names.ts';
-import { PROVIDER_ENV, type OldClient, sherlockRedirects, tubAuthUrls, type ProviderId, type Providers, type ProvidersStatus, type ProvidersUpdate, type TestLogin } from './providers.ts';
+import { PROVIDER_ENV, type OldClient, sherlockRedirects, SUITE_TIMEOUT, suiteNote, tubAuthUrls, type ProviderId, type Providers, type ProvidersStatus, type ProvidersUpdate, type TestLogin } from './providers.ts';
 import { runGuide } from './guide.ts';
 import { ICON_COLOR, ICON_MAX_BYTES, ICON_NAME, ICON_TYPES, isIconFile, UPLOADED_ICON, type IconLibrary } from './icons.ts';
 import { TubError } from './errors.ts';
@@ -2241,6 +2241,8 @@ export class TubStore {
       rec.auth = { ...have, provider: want, client: fresh?.client ?? have.client, redirects };
       // A new client that joined the client .env held (the record's own) is the same app, so its owner result stands; any other starts again.
       if (fresh?.client && !(fresh.joined && old?.id === have.client)) delete rec.auth.owner;
+      // The suite is about .env's app. A record without a client lost its address, not that app.
+      if (fresh?.client && !(fresh.joined && (!have.client || old?.id === have.client))) delete rec.suite;
       return fresh?.client ? { provider: want, client: fresh.client } : undefined;
     }
     const fresh = await providers.provision(want, name, redirects, origins, old);
@@ -2251,6 +2253,7 @@ export class TubStore {
       await providers.release(have.provider, name, have.client).catch((e: Error) => console.error(`could not delete ${name}'s ${have.provider} client: ${e.message}`));
     }
     rec.auth = { provider: want, client: fresh.client, redirects, ...(fresh.claimUrl ? { claimUrl: fresh.claimUrl } : {}) };
+    if (want === 'sherlock' && !fresh.joined) delete rec.suite; // a new app, in no suite
     return { provider: want, client: fresh.client };
   }
 
@@ -2277,6 +2280,130 @@ export class TubStore {
       console.error(`${name}: could not record who owns its sign-in app (${err instanceof TubError ? err.status : 'failed'}); will try again on the next deploy`);
       return false;
     }
+  }
+
+  /**
+   * Makes the suites at the shebang account match tub.yaml, for the suites
+   * `name` joins, stays in or leaves, once it is deployed or deleted. Returns
+   * notes for the deploy, and never throws.
+   *
+   * Who calls. A PUT replaces the suite its caller is in (and makes one when
+   * it is in none), so the wrong caller changes the wrong suite. What is where
+   * is read from each record's `suite`: what the server last confirmed.
+   *  1. Leaving comes first, called by a tub that stays, naming those that
+   *     stay. When nobody stays and others are still in it, the tub itself
+   *     calls with only itself, which puts the others out. If this fails, the
+   *     tubs of that suite are not named in another one in this deploy.
+   *  2. Then a tub already in the suite names everyone who should be. A
+   *     newcomer calls only when no tub is known for sure to be in it; one that is alone
+   *     in its old suite goes first, so the server renames that suite and its
+   *     people keep their suite_id.
+   *  3. The last tub to drop its `suite` turns it off. The last one that is
+   *     deleted does not: its app may have moved to another instance.
+   *  4. A suite the records say is as it should be gets no call, so the
+   *     owner's "off" stays. A refused change is not recorded, and a failed
+   *     one leaves the records `unsure`, so both are asked again at the next
+   *     deploy of a tub in it.
+   *  5. 'in_another_suite' may mean the server took the caller out (its owner
+   *     released it). Then the next tub already in the suite calls.
+   */
+  private async syncSuites(name: string): Promise<string[]> {
+    const providers = this.cfg.providers;
+    if (!providers?.enabled('sherlock')) return [];
+    const notes = new Set<string>();
+    const note = (n: string | undefined) => void (n && notes.add(n));
+    try {
+      const state = await this.state.read();
+      const tubs = (await Promise.all(Object.entries(state.tubs).map(([n, rec]) => this.suiteTub(n, rec, providers)))).filter((t) => t !== undefined);
+      const signal = AbortSignal.timeout(SUITE_TIMEOUT);
+      let changed = false;
+      const mates = (by: SuiteTub) => (by.rec.suite ? tubs.filter((t) => same(t.rec.suite, by.rec.suite)) : [by]);
+      // Two suites can have one name for a while: one whose last tub couldn't be let go, and a new one. Their lists tell them apart.
+      const same = (a: TubRecord['suite'], b: TubRecord['suite']) => a?.name === b?.name && a?.tubs.join() === b?.tubs.join();
+      const put = async (suite: string, members: SuiteTub[], callers: SuiteTub[]): Promise<boolean> => {
+        const names = members.map((t) => t.name).sort();
+        if (members.every((t) => !t.rec.suite?.unsure && same(t.rec.suite, { name: suite, tubs: names }))) return true;
+        const can = callers.filter((t) => t.client);
+        let last = can.length ? undefined : suiteNote('failed', suite);
+        for (const by of can) {
+          const r = await providers.syncSuite(by.client!, suite, members.filter((t) => t !== by).map((t) => t.id!), signal);
+          if (r.answer === 'ok') {
+            for (const t of mates(by)) delete t.rec.suite;
+            for (const t of members) t.rec.suite = { name: suite, tubs: names };
+            return (changed = true);
+          }
+          last = r.note;
+          if (r.answer === 'failed') {
+            // Made or not: the caller's suite may hold any of these now, and the others may have left theirs.
+            const maybe = [...new Set([...(by.rec.suite?.tubs ?? []), ...names])].sort();
+            const group = mates(by);
+            for (const t of members) if (t.rec.suite && !group.includes(t)) t.rec.suite.unsure = true;
+            for (const t of group) t.rec.suite = { name: suite, tubs: maybe, unsure: true };
+            changed = true;
+          }
+          if (r.answer === 'no_owner' && by.rec.auth?.owner === 'recorded') {
+            // Released since: the next deploy records it again.
+            delete by.rec.auth.owner;
+            changed = true;
+          }
+          if (r.answer !== 'in_another_suite') break;
+        }
+        note(last);
+        return false;
+      };
+
+      const me = tubs.find((t) => t.name === name);
+      const goal = me?.wants;
+      const joining = tubs.filter((t) => goal !== undefined && t.wants === goal && t.id);
+      const old = [...tubs.filter((t) => t.rec.suite?.tubs.includes(name)), ...joining]
+        .flatMap((t) => (t.rec.suite && t.rec.suite.name !== goal ? [t.rec.suite] : []))
+        .filter((s, i, all) => all.findIndex((x) => same(x, s)) === i);
+      const stuck: TubRecord['suite'][] = [];
+      for (const suite of old) {
+        const inIt = tubs.filter((t) => same(t.rec.suite, suite));
+        let keep = inIt.filter((t) => t.wants === suite.name && t.id);
+        // Nobody stays: it only matters for a tub that goes on from here, and only it can ask.
+        if (!keep.length) keep = inIt.filter((t) => t.client && (t === me || joining.includes(t))).sort((t) => (t === me ? -1 : 1)).slice(0, 1);
+        const alone = suite.tubs.join() === keep[0]?.name && keep[0].wants !== suite.name;
+        if (!alone && !(await put(suite.name, keep, keep))) stuck.push(keep[0].rec.suite);
+      }
+      const free = (t: SuiteTub) => !t.rec.suite || !stuck.some((s) => same(s, t.rec.suite));
+
+      if (goal !== undefined) {
+        const members = joining.filter(free);
+        const there = members.filter((t) => t.client && t.rec.suite?.name === goal);
+        const rank = (t: SuiteTub) => (there.includes(t) ? 0 : 4) + (t.rec.suite ? 0 : 2) + (t === me ? 0 : 1);
+        await put(goal, members, (there.some((t) => !t.rec.suite?.unsure) ? there : [...members]).sort((a, b) => rank(a) - rank(b)));
+        if (!me!.id) note(`Suite "${goal}" gets this tub at its first deploy with a public address.`);
+      } else if (me?.client && me.rec.suite && free(me)) {
+        const { answer } = await providers.syncSuite(me.client, undefined, [], signal);
+        if (answer === 'ok') {
+          delete me.rec.suite;
+          changed = true;
+        } else {
+          if (answer === 'failed') changed = me.rec.suite.unsure = true;
+          note(suiteNote(answer, me.rec.suite.name));
+        }
+      }
+      if (changed) await this.state.write(state);
+    } catch (err) {
+      // No message: one about the state file can quote it.
+      console.error(`${name}: its suite was not updated (${(err as NodeJS.ErrnoException).code ?? (err as Error).name})`);
+    }
+    return [...notes];
+  }
+
+  /** A tub as its suite sees it, or nothing when it is in none and wants none. Previews are left out: they are copies, some from strangers' forks. */
+  private async suiteTub(name: string, rec: TubRecord, providers: Providers): Promise<SuiteTub | undefined> {
+    if (rec.preview) return undefined;
+    const dir = this.tubDir(name);
+    // One whose tub.yaml can't be read stays where it is.
+    const wants = await readMeta(dir).then((m) => m.auth?.suite, () => rec.suite?.name);
+    if (wants === undefined && !rec.suite) return undefined;
+    const found = providers.oldSherlockClient(parseEnv(await readEnvFile(path.join(dir, '.env')).catch(() => '')));
+    // Without a client in the record (another provider, or no address), .env still holds the app that is in the suite.
+    const id = (rec.auth?.provider === 'sherlock' ? rec.auth.client : undefined) ?? (rec.suite ? found?.id : undefined);
+    return { name, rec, wants, id, client: found && found.id === id ? found : undefined };
   }
 
   private async relayGrant(name:string,rec:TubRecord) {
@@ -2808,6 +2935,7 @@ export class TubStore {
         ...(prevRec?.hook ? { hook: prevRec.hook } : {}),
         ...(prevRec?.external?.length ? { external: prevRec.external } : {}),
         ...(prevRec?.auth ? { auth: prevRec.auth } : {}),
+        ...(prevRec?.suite ? { suite: prevRec.suite } : {}),
         ...(prevRec?.shebang ? { shebang: prevRec.shebang } : {}),
         ...(prevRec?.mesh ? { mesh: prevRec.mesh } : {}),
         ...(prevRec?.meshWanted ? { meshWanted: true as const } : {}),
@@ -2980,6 +3108,9 @@ export class TubStore {
         }
       }
       if (this.meshOn && meshRequested(draft)) setTimeout(() => void this.syncMesh().catch(() => undefined), 0);
+
+      // Last, once the state is saved: it reads and writes the other tubs' records too.
+      for (const message of await this.syncSuites(name)) issues.push({ level: 'warning', message });
 
       return {
         name,
@@ -4907,6 +5038,7 @@ export class TubStore {
       else await this.deploys.remove(name).catch(() => undefined);
       await this.taskRuns.remove(name).catch(() => undefined);
       await this.organizer.forget(name);
+      for (const n of await this.syncSuites(name)) console.error(`${name} was deleted: ${n}`);
     });
   }
   /**
@@ -6099,6 +6231,15 @@ export async function restoreEnv(file: string, saved: Map<string, string | undef
   for (const [k, v] of left) if (v !== undefined) out.push(`${k}=${v}`);
   await rm(file, { force: true });
   await writeFile(file, out.join('\n') + '\n', { mode: 0o600 });
+}
+
+/** `wants`: the suite its tub.yaml names. `id`: its sign-in client. `client`: the same with its secret, when it can call. */
+interface SuiteTub {
+  name: string;
+  rec: TubRecord;
+  wants?: string;
+  id?: string;
+  client?: { id: string; secret: string };
 }
 
 /** A file's text; only a missing file counts as empty. */
