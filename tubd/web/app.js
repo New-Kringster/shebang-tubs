@@ -9518,7 +9518,7 @@ function sharingCard(open) {
   }
   /** @param {Record<string,unknown>} data @param {string} [act] @param {string} [words] */
   async function save(data,act='',words='') {
-    if (busy || (words && !await confirmDialog({title:act,act,words,danger:data.kind==='revoke'||data.kind==='leave'||data.kind==='deleteAddress'}))) return;
+    if (busy || (words && !await confirmDialog({title:act+'?',act,words,danger:data.kind==='revoke'||data.kind==='leave'||data.kind==='deleteAddress'}))) return;
     version++;
     busy=true;
     root.inert=true;
@@ -10953,6 +10953,7 @@ function closeOutside(d) {
     const onBar = e.clientX > box.left + d.clientWidth && e.clientX < box.right;
     outside = e.target === d && !onBar;
   });
+  d.addEventListener('mousedown', (e) => { if (outside) e.preventDefault(); }); // the field being typed in keeps the cursor
   d.addEventListener('click', (e) => {
     if (e.target !== d || !outside) return;
     if (d.querySelector('[aria-busy=true], progress:not([hidden])')) return;
@@ -14565,7 +14566,7 @@ function signinList(st, redraw) {
         if (!flip.checked) {
           if (usedBy.length) throw new Error(`Switch ${apps} to another sign-in option first.`);
           if (on.length === 1) throw new Error('Keep at least one sign-in option on.');
-          if (p.shared && !await confirmDialog({ title: 'Turn off Clerk and delete saved keys?', words: 'Turning off Clerk deletes your saved keys from this machine.', act: 'Turn off and delete keys', danger: true })) {
+          if (p.shared && !await confirmDialog({ title: 'Turn off Clerk?', words: 'This deletes your saved keys from this machine.', act: 'Turn off', danger: true })) {
             flip.checked = true;
             return;
           }

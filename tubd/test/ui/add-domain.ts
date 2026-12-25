@@ -28,7 +28,7 @@ try {
 
     // Back returns to the choices; Escape closes.
     await add.click();
-    await popup.getByRole('button', { name: /reverse proxy/ }).click();
+    await popup.getByRole('button', { name: /reverse proxy/i }).click();
     await popup.getByRole('button', { name: 'Back' }).click();
     assert.equal(await popup.locator('.address-way').count(), 2);
     await page.keyboard.press('Escape');
@@ -36,7 +36,7 @@ try {
 
     // A refused proxy says why and keeps what was typed.
     await add.click();
-    await popup.getByRole('button', { name: /reverse proxy/ }).click();
+    await popup.getByRole('button', { name: /reverse proxy/i }).click();
     await popup.locator('.kind', { hasText: 'Caddy' }).click();
     await popup.getByLabel('Domain', { exact: false }).first().fill('home.example');
     await popup.getByRole('button', { name: 'Connect', exact: true }).click();
@@ -46,7 +46,7 @@ try {
 
     // Cloudflare: waits, keeps a half-typed token while the page polls, then closes once the domain is there.
     await add.click();
-    await popup.getByRole('button', { name: /on Cloudflare/ }).click();
+    await popup.getByRole('button', { name: /Cloudflare/ }).click();
     const tab = page.waitForEvent('popup');
     await popup.getByRole('button', { name: 'Connect Cloudflare' }).click();
     await (await tab).close();

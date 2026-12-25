@@ -4383,9 +4383,8 @@ body.onboarding .workspace main:has(.welcome-first) { padding-top: clamp(48px, 1
    Tools that need a window of their own (a terminal, a log) keep one.
    ---------------------------------------------------------------------------- */
 body dialog.popup.popup {
-  --popup-w: 440px;
   --line-h: 58px;
-  width: min(calc(var(--popup-w) + 96px), 100vw); max-width: 100vw; max-height: calc(100dvh - 40px);
+  width: min(calc(var(--popup-w, 440px) + 96px), 100vw); max-width: 100vw; max-height: calc(100dvh - 40px);
   margin: auto; padding: 48px; overflow: hidden auto; scrollbar-width: thin; scrollbar-color: #ffffff2e transparent;
   background: none; border: 0; border-radius: 0; box-shadow: none;
 }
@@ -4445,7 +4444,7 @@ body .popup.popup .actions .btn-danger:not(.btn-quiet):not(:disabled) { --lit: v
 .popup .hint { color: #7d7d7d; }
 .popup .check .hint { display: block; margin-top: 3px; font-size: 13.5px; }
 /* Words between fields. */
-.popup :is(form, .setup-fields, .relay-form, .address-add, .share-editor, .agent-card, .account-panel) > :is(p, small, .muted):not(.hint) {
+.popup :is(form, .setup-fields, .relay-form, .address-add, .share-editor, .agent-card, .account-panel) > :is(p, small, .muted):not(.hint, [role=alert]) {
   margin: 0; text-align: center; text-wrap: balance; overflow-wrap: anywhere; color: #9b9b9b; font-size: 14.5px; line-height: 1.5;
 }
 .popup :is(form, .setup-fields, .build-pair) > .hint, .popup .zone-preview { display: block; margin: 0; text-align: center; text-wrap: balance; color: #7d7d7d; font-size: 13.5px; }
@@ -4455,6 +4454,7 @@ body .popup.popup .actions .btn-danger:not(.btn-quiet):not(:disabled) { --lit: v
 /* The thing to press looks the same wherever a step puts it. */
 .popup :is(.row, .connect):has(> .btn) { flex-wrap: wrap; justify-content: center; gap: 10px; }
 .popup :is(.btn-github, .account-panel > a) { justify-self: center; }
+.popup .btn-github { display: flex; width: fit-content; margin-inline: auto; }
 .popup > a.btn, .popup .agent-card > .row .muted { justify-self: center; text-align: center; }
 .popup .agent-card > .row .agent-preview + .btn { margin: 0; }
 body .popup.popup :is(.btn-primary, .btn-cloudflare):not(.actions *, .grant-row *, .relay-options *) { min-height: 52px; padding: 0 30px; justify-self: center; justify-content: center; font-size: 16px; font-weight: 600; }
@@ -4505,6 +4505,8 @@ body .popup.popup .icon-find input { flex: 1; min-width: 0; height: 100%; paddin
 .icon-dialog.popup .swatches { justify-content: center; margin: 0; }
 /* What is in a group. */
 .folder-title { display: flex; align-items: center; justify-content: center; gap: 8px; }
+/* One thing to press: with a head to choose, the code's button waits for a code. */
+.popup .relay-form:has(.head-choice) .connect-entry:has(input:placeholder-shown) .btn { display: none; }
 .folder-dialog.popup { --popup-w: 720px; }
 .usage-history.popup { --popup-w: 1040px; }
 .usage-history .history-controls { justify-content: center; margin: 0; gap: 12px; }

@@ -30,7 +30,7 @@ try {
     // Read both boxes in one frame, even while the dialog is animating.
     assert.ok(await limit.evaluate(field => {
       const a = document.querySelector('.mesh-heads')!.getBoundingClientRect();
-      const b = field.getBoundingClientRect();
+      const b = field.closest('.field')!.getBoundingClientRect();
       return Math.abs(a.x - b.x) < 1 && Math.abs(a.width - b.width) < 1;
     }));
   }

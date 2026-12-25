@@ -281,7 +281,12 @@ export function dialog(title, build, actions = []) {
     warned = false;
     note.textContent = '';
   });
-  d.addEventListener('pointerdown', (ev) => (outside = ev.target === d && ev.offsetX < d.clientWidth));
+  d.addEventListener('pointerdown', (ev) => {
+    const box = d.getBoundingClientRect();
+    const onBar = ev.clientX > box.left + d.clientWidth && ev.clientX < box.right;
+    outside = ev.target === d && !onBar;
+  });
+  d.addEventListener('mousedown', (ev) => { if (outside) ev.preventDefault(); }); // the field being typed in keeps the cursor
   d.addEventListener('click', (ev) => {
     if (!outside || ev.target !== d || working) return;
     if (once) return void (note.textContent = 'It won’t be shown again. Press Done to close.');

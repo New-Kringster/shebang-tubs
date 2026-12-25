@@ -93,13 +93,13 @@ try {
 
     // Turning Clerk off forgets those keys, so it asks first.
     await flip('clerk').click();
-    await page.getByRole('button', { name: 'Turn off and delete keys' }).waitFor();
+    await page.getByRole('button', { name: 'Turn off', exact: true }).waitFor();
     await page.keyboard.press('Escape');
     await page.getByRole('dialog').waitFor({ state: 'detached' });
     await page.waitForFunction(() => document.querySelector<HTMLInputElement>('[data-provider=clerk] > .switch')?.checked);
     assert.deepEqual(sent, []);
     await flip('clerk').click();
-    await page.getByRole('button', { name: 'Turn off and delete keys' }).click();
+    await page.getByRole('button', { name: 'Turn off', exact: true }).click();
     await settled('clerk', false);
     saved({ enabled: ['custom'] });
 

@@ -34,7 +34,7 @@ try {
     await p.keyboard.press('Escape');
     assert.deepEqual(writes,[]);
     await p.locator('.grant-row button').click();
-    await p.locator('.confirm-dialog').getByText('Remove access').click();
+    await p.locator('.confirm-dialog').getByRole('button',{name:'Remove',exact:true}).click();
     await p.getByText('No apps connected.').waitFor();
     assert.deepEqual(writes,['/v1/relay/apps/notes/mqtt?grant=abc']);
     console.log('PASS',width,'first setup, mesh head selection, cancel and revoke app access');

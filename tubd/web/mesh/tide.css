@@ -226,3 +226,5 @@
 .dialog-body > .btn:hover { color: #fff; }
 .dialog-body > .row-actions { justify-content: center; }
 @media (max-width: 560px) { .dialog { padding: 40px 16px; } }
+/* The editor sits in a panel, which is short on a phone. */
+@media (max-height: 700px) { .dialog { padding-block: 24px; } .dialog-form { gap: 16px; } .dialog .dialog-actions { margin-top: 0; } }

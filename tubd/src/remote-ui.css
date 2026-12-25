@@ -59,8 +59,7 @@ body.onboarding main {
 /* Confirm access changes separately from the machine page. */
 dialog .link-end b { font-weight: inherit; }
 dialog .link-end:last-child svg { color: #accfff; }
-.setup-page dialog .actions { display: flex; justify-content: center; margin-top: 8px; }
-.setup-page dialog .actions .btn { width: auto; }
+dialog > .actions { display: flex; justify-content: center; }
 dialog > p { margin: 0; text-align: center; text-wrap: balance; color: #9b9b9b; }
 .setup-page .back { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: 14px; }
 .admin-field input[aria-invalid] { border-color: #ff9c90; }

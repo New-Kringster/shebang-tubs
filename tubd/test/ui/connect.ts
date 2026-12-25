@@ -35,7 +35,7 @@ try {
       await route.fulfill({status:302,headers:{location:'/#/'}});
     });
     await page.locator('.connect-card .switch').click();
-    await page.click('.confirm-dialog .btn-quiet');
+    await page.keyboard.press('Escape');
     assert.equal(await page.locator('.connect-card .switch').isChecked(),false);
     await page.locator('.connect-card .switch').click();
     await page.click('.confirm-dialog .btn-primary');
@@ -126,7 +126,7 @@ try {
     assert.equal(await page.locator('[data-section=mesh] .connect-card').count(),0);
     await page.waitForSelector('[data-kind=shebang] img');
     await page.click('.head-choice');
-    await page.getByRole('button',{name:'Use this head',exact:true}).click();
+    await page.getByRole('button',{name:'Connect',exact:true}).click();
     await page.waitForSelector('.relay-dialog',{state:'detached'});
     assert.deepEqual(writes.pop(),{kind:'pair',service:'broker',peer:'east',host:'relay.example.com'});
     await open('relay-host','mesh');

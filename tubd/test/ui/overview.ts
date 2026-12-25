@@ -35,7 +35,7 @@ try {
     return route.fulfill({json:{...await r.json(), pending:queued ? {command:'update'} : undefined}});
   });
   await page.click('[data-open="Updates"]');
-  await page.click('.confirm-dialog .btn-quiet');
+  await page.keyboard.press('Escape');
   assert.equal(queued,false);
   await page.click('[data-open="Updates"]');
   await page.click('.confirm-dialog .btn-primary');
