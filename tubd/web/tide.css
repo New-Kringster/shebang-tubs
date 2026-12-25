@@ -710,12 +710,13 @@ body.onboarding .workspace .nav {
       left 0.72s ease,
       opacity 0.4s;
   }
-  #tubbie .pose {
-    transform-origin: 53px 50px;
-    transition: transform 0.68s ease;
+  #tubbie,
+  #cap {
+    aspect-ratio: 106 / 100;
   }
-  #tubbie[data-state='2'] .pose {
-    transform: rotate(-77deg);
+  :is(#tubbie, #cap) canvas {
+    position: absolute;
+    image-rendering: pixelated;
   }
 
   #cap {
@@ -724,74 +725,12 @@ body.onboarding .workspace .nav {
       left 1.6s ease-out,
       opacity 0.4s;
   }
-  #cap .tilt {
-    transform-origin: 59px 21px;
-    transition: transform 1.6s ease-out;
-  }
-  #cap.adrift .tilt {
-    transform: rotate(6deg);
-  }
-  #cap.adrift .float {
-    transform-origin: 59px 22px;
-  }
-  #tubbie[data-state='3'] + #cap {
-    opacity: 0.32;
-  }
-  #tubbie :is(.drop, .brow, .worried),
-  #tubbie[data-state='2'] :is(.smile, .closed-jaw) {
-    display: none;
-  }
-  #tubbie[data-state='1'] .drop,
-  #tubbie[data-state='2'] :is(.brow, .worried) {
-    display: block;
-  }
   #tubbie[data-state='3'] {
     opacity: 0.32;
   }
-  #tubbie {
-    overflow: visible;
-  }
-  #tubbie .eye {
-    transform-origin: 63px 41px;
-  }
-  #tubbie .float,
-  #cap .float {
-    transform-origin: 50% 82%;
-  }
   @media (prefers-reduced-motion: no-preference) {
-    #tubbie:not([data-state='3']) .float,
-    #tubbie:not([data-state='3']) + #cap .float {
-      animation: bob 2.4s ease-in-out 2;
-    }
-    #tubbie:not([data-state='3']) .eye {
-      animation: blink 3.6s;
-    }
-    #cap.adrift .float {
-      animation: rock 1.8s 0.8s ease-in-out 2;
-    }
     .rising {
       animation: surface 3.5s ease-out both;
-    }
-  }
-  @keyframes rock {
-    50% {
-      transform: translateY(-1.5px) rotate(6deg);
-    }
-  }
-  @keyframes bob {
-    50% {
-      transform: translateY(-1.7px) rotate(-2deg);
-    }
-  }
-  @keyframes blink {
-    0%,
-    63%,
-    70%,
-    100% {
-      transform: scaleY(1);
-    }
-    66% {
-      transform: scaleY(0.17);
     }
   }
   @keyframes surface {
@@ -3664,10 +3603,9 @@ body.onboarding .sea { opacity: .2; }
 .steps .on img { filter: brightness(0); }
 .steps li:not(.on) img { opacity: .7; }
 
-/* The same dot-matrix sailor and hat as the Overview, emerging from the water. */
+/* Tubbie as on the Overview, holding still and emerging from the water. */
 .setup-sea { position: relative; height: 155px; margin: auto -24px 0; pointer-events: none; }
-.setup-sea svg { position: absolute; width: 152px; bottom: -10px; left: 50%; transform: translateX(-50%); }
-.setup-sea :is(.drop, .brow, .worried) { display: none; }
+.setup-sea img { position: absolute; width: 152px; bottom: -10px; left: 50%; transform: translateX(-50%); }
 .setup-sea::before, .setup-sea::after {
   content: '';
   position: absolute;
@@ -3938,7 +3876,7 @@ body.onboarding .wizard details.fold { background: none; border: 0; box-shadow: 
 .setup-admin .setup-rail { position: relative; padding: 28px 34px; border: 0; border-radius: 30px 30px 0 0; }
 .setup-admin .brand { margin: 0; }
 .setup-admin .setup-sea { position: absolute; right: 24px; bottom: 0; width: 100px; height: 90px; margin: 0; }
-.setup-admin .setup-sea svg { width: 88px; bottom: -10px; }
+.setup-admin .setup-sea img { width: 88px; bottom: -10px; }
 .setup-admin .setup-sea::before, .setup-admin .setup-sea::after { display: none; }
 .setup-admin .setup-page { padding: 30px 34px; }
 .setup-admin .auth-head { align-items: center; margin-bottom: 22px; }
@@ -3970,7 +3908,7 @@ body.onboarding .wizard details.fold { background: none; border: 0; box-shadow: 
   .setup-rail { position: relative; padding: 24px 26px 20px; border-radius: 24px 24px 0 0; border: none; }
   .setup-rail .brand { margin: 0 0 18px; font-size: 22px; }
   .setup-sea { position: absolute; width: 90px; height: 75px; right: 28px; bottom: 24px; margin: 0; overflow: hidden; }
-  .setup-sea svg { width: 70px; bottom: -13px; }
+  .setup-sea img { width: 70px; bottom: -13px; }
   .setup-sea::before, .setup-sea::after { display: none; }
   .steps { display: flex; gap: 5px; z-index: 1; }
   .steps li { flex: 1; background: var(--raised); height: 4px; border-radius: 8px; }
@@ -3990,7 +3928,7 @@ body.onboarding .wizard details.fold { background: none; border: 0; box-shadow: 
   .setup-admin .setup-rail { padding: 24px 18px; border-radius: 24px 24px 0 0; }
   .setup-admin .brand { margin: 0; }
   .setup-admin .setup-sea { right: 6px; }
-  .setup-admin .setup-sea svg { width: 76px; }
+  .setup-admin .setup-sea img { width: 76px; }
   .setup-admin .setup-page { padding: 22px 18px; }
   .setup-admin h1 { font-size: 23px; }
   .wizard .name-card { --mark: 46px; --gap: 8px; }
@@ -4582,6 +4520,8 @@ input.switch:checked, .workspace .adv-toggle[aria-pressed=true] .adv-switch { --
 .tide #water .bloom { filter: blur(11px); opacity: .85; }
 .tide #water .glint { stroke: #fff; filter: drop-shadow(0 0 5px #9deaff); }
 .tide #tubbie { filter: saturate(1.25) brightness(1.1) drop-shadow(0 6px 30px #1f9dff70); }
+/* The hat keeps its color when it floats off on its own canvas. */
+.tide #cap { filter: saturate(1.25) brightness(1.1); }
 /* Each app's icon is its own small light. */
 .tide .tub-link:hover .mark, .workspace .tile:hover > .mark { --lit: var(--c, #fff); box-shadow: 0 0 26px color-mix(in oklab, var(--c, #fff) 45%, transparent); }
 /* What needs you. */

@@ -12,8 +12,10 @@ for (const path of [
   '../tubd/web/services-terms.js',
   '../tubd/web/desktop-tools.js',
   '../tubd/web/tide.js',
+  '../tubd/web/tubbie.js',
   '../tubd/web/pressure.js',
   '../tubd/web/brands/instance-hat.svg',
+  '../tubd/web/brands/sailor.png',
   '../tubd/web/fonts/Archivo-latin.woff2',
   '../tubd/web/fonts/OFL.txt',
   '../tubd/web/ocean/kelp.svg',
@@ -30,14 +32,7 @@ const names =
 for (const name of names) {
   await copyFile('node_modules/lucide-static/icons/' + name + '.svg', dir + name + '.svg');
 }
-// Keep Tubbie's uniform matrix and hat aligned with the dashboard.
 const source = await readFile('../tubd/web/index.html', 'utf8');
-const body = (id) => source.match(new RegExp('<svg id="' + id + '"[^>]+>([\\s\\S]*?)</svg>'))[1];
-await writeFile(
-  dir + 'sailor.svg',
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 106 100">
-<style>.worried,.brow,.drop{display:none}</style>${body('tubbie')}${body('cap')}</svg>`,
-);
 // The live scene of the overview: Tubbie, the cap and room for the water.
 const swimmers = source.match(/<div class="tide-sea">[\s\S]*?<svg id="water"[^>]*><\/svg>\s*<\/div>/)[0].replace(/<!--[\s\S]*?-->/g, '').replace(/>\s+</g, '><');
 await writeFile(dir + 'scene.js', 'export const sea = ' + JSON.stringify(swimmers) + ';\n');

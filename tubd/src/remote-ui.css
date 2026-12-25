@@ -17,8 +17,7 @@ body.onboarding main {
 .setup-rail .brand { font-size: 24px; letter-spacing: -.04em; }
 .setup-rail .brand-sub { color: var(--ink); font-weight: 700; }
 .setup-sea { position: absolute; right: 24px; bottom: 0; width: 100px; height: 90px; pointer-events: none; }
-.setup-sea svg { position: absolute; width: 88px; bottom: -10px; left: 50%; transform: translateX(-50%); }
-.setup-sea :is(.drop,.brow,.worried) { display: none; }
+.setup-sea img { position: absolute; width: 88px; bottom: -10px; left: 50%; transform: translateX(-50%); }
 .setup-page { padding: 30px 34px; overflow-wrap: anywhere; }
 .setup-admin h1 { font-size: 26px; letter-spacing: -.035em; }
 .setup-page p { margin-top: 10px; color: var(--ink-2); }
@@ -46,7 +45,7 @@ body.onboarding main {
   .setup-admin .setup-rail { padding: 24px 18px; }
   .setup-admin .brand { font-size: 22px; }
   .setup-admin .setup-sea { right: 6px; }
-  .setup-admin .setup-sea svg { width: 76px; }
+  .setup-admin .setup-sea img { width: 76px; }
   .setup-admin .setup-page { padding: 22px 18px; }
   .setup-admin h1 { font-size: 23px; }
 }

@@ -126,7 +126,7 @@ Keep related elements 4–8 px apart. Use 12–16 px between groups and 24–32 
 
 ### Identity and pressure
 
-Keep the sailor hat attached to the final letter of the Tubs wordmark. Use the existing SVG and its uniform dot matrix for Tubbie. Keep the rest of the interface solid. Respect reduced motion and preserve all state changes when motion is disabled.
+Keep the sailor hat attached to the final letter of the Tubs wordmark. [tubbie.js](tubd/web/tubbie.js) draws Tubbie on a canvas: solid shapes with thin dark lines between them, and square dots of one size for the shading and the trail. Don't scale that canvas or add blur to it. After changing the drawing, run `npm run tubbie` from `tubd/` to update the still picture on the setup screens, the owner pages and Tubs Desktop. Keep the rest of the interface solid. Respect reduced motion and preserve all state changes when motion is disabled.
 
 [pressure](tubd/web/pressure.js) ranks five-minute load per core, memory and disk by severity, then by percentage. A disk at 89% stays comfortable, so a memory warning at 70% takes priority. Disk enters Sweating at 90% and Critical at 95%. The percentages below apply to CPU and memory.
 

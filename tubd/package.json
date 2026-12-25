@@ -12,6 +12,7 @@
     "test": "node --test test/*.test.ts",
     "typecheck": "tsc && tsc -p web",
     "shots": "node test/ui/shots.ts",
+    "tubbie": "node scripts/tubbie.ts",
     "design-system": "node test/ui/design-system.ts",
     "docs": "node src/actions/doc.ts ../docs/api.md"
   },

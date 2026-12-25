@@ -12,7 +12,6 @@ function slice(text: string, start: string, end: string) {
 export function tubsUI() {
   const styles = file('style.css').toString();
   const tide = file('tide.css').toString();
-  const index = file('index.html').toString();
   const image = (name: string) => 'data:image/svg+xml;base64,' + file('brands/' + name + '.svg').toString('base64');
   const base = [
     slice(styles, '@font-face', '.mark-btn {'),
@@ -22,8 +21,8 @@ export function tubsUI() {
     slice(tide, '/* The two ends stay aligned', '/* End link preview */'),
     readFileSync(new URL('./remote-ui.css', import.meta.url), 'utf8'),
   ].join('\n').replace('/brands/sailor-hat.svg', image('sailor-hat'));
-  // Same two registered SVGs as the Overview and setupRail in app.js.
-  const sailor = slice(index, '<svg id="tubbie"', '</div>').trim();
+  // The same still picture as setupRail in app.js.
+  const sailor = '<img id="tubbie" alt="" src="data:image/png;base64,' + file('brands/sailor.png').toString('base64') + '">';
   const brand = '<div class="brand"><span class="app-name app-shebang">shebang<span class="suffix">!</span></span>' +
     '<span class="brand-sub">tub<span class="brand-s">s</span></span></div>';
   const header = '<div class="setup-rail">' + brand + '<div class="setup-sea" aria-hidden="true">' + sailor + '</div></div>';
