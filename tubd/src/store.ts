@@ -31,8 +31,9 @@ import { builtImageName, buildOverride, MESH_DOCKERFILE, MESH_DOCKERFILE_LOCAL, 
 import { run } from './run.ts';
 import { lookup } from 'node:dns/promises';
 import { CADDY_IMAGE, type ProxyInput } from './proxies.ts';
-import { DeployLogs, type DeployWriter } from './deploy-log.ts';
-import { addressesOf, allocatePort, hostnamesOf, StateFile, takenPorts, type Address, type External, type InstanceState, type Source, type TubRecord } from './state.ts';
+import { buildGraph, pickColor, titleOf, type Graph, type OpenBranch } from './deploy-graph.ts';
+import { DeployLogs, type DeployFacts, type DeployWriter, type EndedBranch } from './deploy-log.ts';
+import { addressesOf, allocatePort, hostnamesOf, StateFile, takenPorts, type Address, type External, type InstanceState, type PreviewFailure, type Source, type TubRecord } from './state.ts';
 import { usesHostedRelay } from './relay/dashboard.ts';
 import { relayClient } from './relay/client.ts';
 import { BETA_NEEDED, SERVICES_ENV, type HubMeshApi, type MeshList, type MeshNode, type RelayCheck, type ShebangServices } from './shebang-services.ts';
@@ -49,7 +50,7 @@ import { editEnv, envView, parseEnv, type EnvView } from './env.ts';
 import type { SharedKeys, SharedKeyView } from './keys.ts';
 import type { Offsite, OffsiteCopy } from './offsite.ts';
 import { cronMatches, nextRun, parseCron, TaskRuns, type TaskDecl, type TaskRun } from './tasks.ts';
-import { checkPreviewSettings, overlayEnv, previewLabel, previewName, wanted, type PreviewInput, type PreviewOf, type PreviewSettings } from './previews.ts';
+import { branchPreviewName, checkPreviewSettings, overlayEnv, previewLabel, previewName, wanted, type PreviewInput, type PreviewOf, type PreviewSettings } from './previews.ts';
 import { applyPack, usesFrontend, type BuildChoice } from './buildpacks.ts';
 import { siteResources, ensureSiteImages, isSiteImage, protectSiteFiles, repairSiteCompose, siteImagesIn } from './sites.ts';
 import { runsShared, SharedSites, SiteCompose, SITE_COMPOSE_MARK } from './shared-sites.ts';
@@ -204,8 +205,10 @@ interface StagedDeploy {
   reason?: SnapshotReason;
   /** How to build it when the folder has no compose file. */
   build?: BuildChoice;
-  /** A pull request's preview: .env.preview is laid over .env, and the tub remembers the pull request. */
+  /** A preview: .env.preview is laid over .env, and the tub remembers the pull request or branch. */
   preview?: PreviewOf;
+  /** Where the code came from, for the deploy graph. */
+  facts?: DeployFacts;
   /** Images kept from an earlier deploy of the same code (a revert): service -> image, used instead of building. */
   images?: Map<string, string>;
   /** Build without the layer cache, pulling base images again. */
@@ -213,6 +216,29 @@ interface StagedDeploy {
   /** Pull the images of services that aren't built (a newer :latest pushed by CI). */
   pull?: boolean;
 }
+
+/** What to preview: a pull request, or a branch by name. */
+interface PreviewTarget {
+  branch: string;
+  sha: string;
+  pr?: number;
+  title?: string;
+  url?: string;
+  author?: string;
+  fork?: boolean;
+}
+const targetOf = (p: Pull): PreviewTarget => ({ branch: p.branch, sha: p.sha, pr: p.number, title: p.title, url: p.url, author: p.author, fork: p.fork });
+
+interface PreviewDeploy {
+  name: string;
+  deploy: DeployResult;
+  seeded?: PreviewOf['seeded'];
+  address?: string;
+  warnings: string[];
+}
+
+/** How a branch's preview ended. `held`: what the tub runs already has its commits. */
+type Ending = Pick<EndedBranch, 'how' | 'at'> & Partial<Pick<EndedBranch, 'pr' | 'url'>> & { held?: boolean };
 
 /** How many of a tub's latest versions keep their built images, so going back to one needs no build. */
 const KEEP_IMAGE_VERSIONS = 5;
@@ -2529,7 +2555,7 @@ export class TubStore {
    * caller deletes the folder afterwards. Runs inside busy().
    */
   private async deployStaged(name: string, staging: string, opts: StagedDeploy): Promise<DeployResult> {
-    const log = await this.deploys.start(name, opts.message, opts.by);
+    const log = await this.deploys.start(name, opts.message, opts.by, opts.facts);
     try {
       const r = await this.deployStagedNow(name, staging, opts, log);
       for (const w of r.warnings) log.step(`Warning${w.service ? ` (${w.service})` : ''}: ${w.message}`);
@@ -2545,7 +2571,7 @@ export class TubStore {
       const ev = opts.preview ? 'preview.failed' : 'deploy.failed';
       void this.cfg.alerts?.emit(ev, {
         tub: opts.preview?.of ?? name,
-        title: opts.preview ? `The preview of #${opts.preview.pr} for ${opts.preview.of} would not deploy` : `${name} would not deploy`,
+        title: opts.preview ? `The preview of ${opts.preview.pr ? `#${opts.preview.pr}` : opts.preview.branch} for ${opts.preview.of} would not deploy` : `${name} would not deploy`,
         detail: `${(err as Error).message}\nIts log: GET /v1/tubs/${name}/deploys/${log.id}`,
         key: `${ev}:${name}`,
       });
@@ -2988,10 +3014,25 @@ export class TubStore {
         by: opts.by,
         reason: opts.reason,
         snapshot: opts.snapshot,
+        facts: await this.factsOf(name, sha, subject),
       });
     } finally {
       await rm(staging, { recursive: true, force: true });
     }
+  }
+
+  /** What a version put back was when it first ran, for the deploy graph. */
+  private async factsOf(name: string, sha: string, subject: string): Promise<DeployFacts> {
+    const first = (await this.deploys.list(name)).filter((r) => r.ok && r.version === sha).at(-1);
+    const at = first?.code?.at ?? first?.startedAt ?? (await this.history.git(name, ['log', '-1', '--format=%aI', sha]).catch(() => '')).trim();
+    const title = first?.code?.title ?? first?.git?.subject ?? titleOf(subject);
+    return { ...(first?.git ? { git: first.git } : {}), ...(first?.from ? { from: first.from } : {}), ...(at ? { code: { version: first?.code?.version ?? sha, at, title } } : {}) };
+  }
+
+  /** After a deploy the owner asked for here: a tub set to roll back a deploy that fails does so for this one too. */
+  async chosenSettle<R extends DeployResult>(name: string, result: R, by?: string): Promise<R & { health?: HealthWait; reverted?: DeployResult & { from: string } }> {
+    const onFailure = (await this.state.read()).tubs[name]?.source?.onFailure;
+    return this.settle(name, result, { ...(onFailure ? { onFailure } : {}), timeoutMs: 180_000, by });
   }
 
   /** A version's code, as the key its kept images go by: the same code reverted to later has the same tree. */
@@ -3413,6 +3454,12 @@ export class TubStore {
     return out.split('\n').map((l) => l.split('\t')).find(([, ref]) => ref === `refs/heads/${branch}`)?.[0];
   }
 
+  /** A fetched commit's date and first line. */
+  private async commitFacts(name: string, sha: string): Promise<{ at: string; subject: string }> {
+    const [at = '', subject = ''] = (await this.history.git(name, ['log', '-1', '--format=%cI%x1f%s', sha])).trim().split('\x1f');
+    return { at, subject };
+  }
+
   /** Fetches the branch's tip into the tub's history repository. */
   private async fetchSource(name: string, src: Source): Promise<string> {
     await this.history.ensure(name);
@@ -3616,7 +3663,7 @@ export class TubStore {
       const tree = `${sha}:${src.dir}`;
       const kind = (await this.history.git(name, ['cat-file', '-t', tree]).catch(() => '')).trim();
       if (kind !== 'tree') throw new TubError(422, `${src.repo} has no folder ${src.dir || '/'} on ${src.branch}`);
-      const subject = (await this.history.git(name, ['log', '-1', '--format=%s', sha])).trim();
+      const commit = await this.commitFacts(name, sha);
       const staging = this.stagingDir(name);
       await mkdir(staging, { recursive: true });
       try {
@@ -3624,7 +3671,8 @@ export class TubStore {
         const now = new Date().toISOString();
         const { failed: _f, error: _e, pending: _p, ...rest } = src;
         return await this.deployStaged(name, staging, {
-          message: `Deployed ${src.repo}@${sha.slice(0, 7)}: ${subject}`,
+          message: `Deployed ${src.repo}@${sha.slice(0, 7)}: ${commit.subject}`,
+          facts: { git: { branch: src.branch, sha, ...commit } },
           by: by ?? 'github',
           github: `${src.repo}@${sha}`,
           source: { ...rest, sha, checkedAt: now },
@@ -3695,8 +3743,7 @@ export class TubStore {
       const every = src.hook ? HOOKED_POLL_MS : POLL_MS;
       if (src.checkedAt && now - Date.parse(src.checkedAt) < every - 2_000) continue;
       await this.checkSource(name).catch((e: Error) => console.error(`${name}: ${e.message}`));
-      const has = Object.values(state.tubs).some((r) => r.preview?.of === name);
-      if (src.previews?.on || has) await this.syncPreviews(name).catch((e: Error) => console.error(`${name} previews: ${e.message}`));
+      if (this.previewsAny(state, name)) await this.syncPreviews(name).catch((e: Error) => console.error(`${name} previews: ${e.message}`));
     }
   }
 
@@ -3882,10 +3929,16 @@ export class TubStore {
     return { ...result, template: slug, health: await check };
   }
 
-  // --- pull-request previews -------------------------------------------------
+  // --- previews of pull requests and branches ---------------------------------
 
-  /** A tub's preview settings, its previews and the pull requests that would not deploy. */
-  async previews(name: string): Promise<{ settings: PreviewSettings; previews: (PreviewOf & { name: string; port?: number; localUrl?: string; publicUrl?: string })[]; failed: Record<string, { sha: string; error: string; at: string }> }> {
+  /** Whether GitHub is to be asked about the tub's previews: they are on, one runs, or a branch's waits for a commit that works. */
+  private previewsAny(state: InstanceState, name: string): boolean {
+    const src = state.tubs[name]?.source;
+    return !!src && (!!src.previews?.on || Object.values(state.tubs).some((r) => r.preview?.of === name) || Object.keys(src.previewFailed ?? {}).some((k) => k.startsWith('branch:')));
+  }
+
+  /** A tub's preview settings, its previews and those that would not deploy. */
+  async previews(name: string): Promise<{ settings: PreviewSettings; previews: (PreviewOf & { name: string; port?: number; localUrl?: string; publicUrl?: string })[]; failed: Record<string, PreviewFailure> }> {
     const state = await this.known(name);
     const src = state.tubs[name].source;
     return {
@@ -3893,7 +3946,7 @@ export class TubStore {
       previews: Object.entries(state.tubs)
         .filter(([, r]) => r.preview?.of === name)
         .map(([n, r]) => ({ name: n, ...r.preview!, ...(r.port ? { port: r.port, localUrl: this.url(r.port) } : {}), ...(r.domain ? { publicUrl: `https://${r.domain}` } : {}) }))
-        .sort((a, b) => b.pr - a.pr),
+        .sort((a, b) => (b.pr ?? 0) - (a.pr ?? 0) || a.branch.localeCompare(b.branch)),
       failed: src?.previewFailed ?? {},
     };
   }
@@ -3915,16 +3968,17 @@ export class TubStore {
   }
 
   /**
-   * Brings the tub's previews in line with its open pull requests: a new or
-   * updated pull request is deployed, a closed one (or one previews no
-   * longer cover) is removed. A commit that failed is not tried again.
+   * Brings the tub's previews in line with GitHub: a new or updated pull
+   * request is deployed, a closed one (or one previews no longer cover) is
+   * removed, and a branch previewed by name follows its commits until it is
+   * merged or deleted. A commit that failed is not tried again.
    */
   async syncPreviews(name: string, opts: { force?: boolean; by?: string } = {}): Promise<{ deployed: string[]; removed: string[]; failed: Record<string, string> }> {
     const state = await this.known(name);
     const src = state.tubs[name].source;
     if (!src) throw new TubError(409, `${name} does not follow a GitHub repository`);
     const settings = src.previews;
-    const mine = Object.entries(state.tubs).filter(([, r]) => r.preview?.of === name);
+    const mine = Object.entries(state.tubs).filter(([, r]) => r.preview?.of === name && r.preview.pr);
     const open = settings?.on || mine.length ? await this.github().pulls(src.repo, src.branch) : [];
     const pulls = settings?.on ? wanted(open, settings) : [];
     // Previews deployed by hand stay while their pull request is open.
@@ -3934,9 +3988,10 @@ export class TubStore {
     }
     const keep = new Map(pulls.map((p) => [previewName(name, p.number), p]));
     const out = { deployed: [] as string[], removed: [] as string[], failed: {} as Record<string, string> };
-    for (const [n, r] of Object.entries(state.tubs)) {
-      if (r.preview?.of !== name || keep.has(n)) continue;
-      await this.removeOne(n).then(
+    for (const [n, r] of mine) {
+      if (keep.has(n)) continue;
+      const end = await this.pullEnd(src, r.preview!.pr!);
+      await this.removeOne(n, end).then(
         () => out.removed.push(n),
         (e: Error) => (out.failed[n] = e.message),
       );
@@ -3950,21 +4005,89 @@ export class TubStore {
       const failed = src.previewFailed?.[String(p.number)];
       if (!opts.force && (rec?.preview?.sha === p.sha || failed?.sha === p.sha)) continue;
       try {
-        await this.deployPreview(name, p, opts.by);
+        await this.deployPreview(name, targetOf(p), opts.by);
         out.deployed.push(n);
       } catch (err) {
         out.failed[n] = (err as Error).message;
       }
     }
-    // Failures of pull requests that are gone are forgotten.
-    const now = await this.state.read();
-    const s2 = now.tubs[name]?.source;
-    if (s2?.previewFailed) {
-      for (const k of Object.keys(s2.previewFailed)) if (!open.some((p) => String(p.number) === k)) delete s2.previewFailed[k];
-      if (!Object.keys(s2.previewFailed).length) delete s2.previewFailed;
-      await this.state.write(now);
+    // Failures of pull requests that are gone are forgotten; their deploys stay in the graph.
+    const now = (await this.state.read()).tubs[name]?.source;
+    for (const [key, f] of Object.entries(now?.previewFailed ?? {})) {
+      if (!f.pr && key.startsWith('branch:')) continue;
+      if (!open.some((p) => String(p.number) === key)) await this.dropFailure(name, key, await this.pullEnd(src, Number(key)));
     }
+    await this.syncBranches(name, opts, out);
     return out;
+  }
+
+  /** The branches previewed by name: each follows its commits, and goes when it is merged or deleted. */
+  private async syncBranches(name: string, opts: { force?: boolean; by?: string }, out: { deployed: string[]; removed: string[]; failed: Record<string, string> }): Promise<void> {
+    const state = await this.state.read();
+    const src = state.tubs[name]?.source;
+    if (!src) return;
+    const running = Object.entries(state.tubs).filter(([, r]) => r.preview?.of === name && !r.preview.pr).map(([n, r]) => ({ n, branch: r.preview!.branch, sha: r.preview!.sha, since: r.createdAt }));
+    const waiting = Object.entries(src.previewFailed ?? {}).filter(([k, f]) => k.startsWith('branch:') && f.tub && !state.tubs[f.tub]).map(([, f]) => ({ n: f.tub!, branch: f.branch!, sha: f.sha, since: f.at }));
+    for (const b of [...running, ...waiting]) {
+      try {
+        const now = await this.branchNow(src, b);
+        if ('how' in now) {
+          if (state.tubs[b.n]) await this.removeOne(b.n, now);
+          await this.dropFailure(name, `branch:${b.branch}`, now);
+          out.removed.push(b.n);
+        } else if (opts.force || (now.sha !== b.sha && now.sha !== src.previewFailed?.[`branch:${b.branch}`]?.sha)) {
+          await this.deployPreview(name, { branch: b.branch, sha: now.sha }, opts.by);
+          out.deployed.push(b.n);
+        }
+      } catch (err) {
+        out.failed[b.n] = (err as Error).message;
+      }
+    }
+  }
+
+  /** How a pull request that is not covered any more ended. */
+  private async pullEnd(src: Source, pr: number): Promise<Ending> {
+    const now = new Date().toISOString();
+    const p = await this.github().pull(src.repo, pr).catch(() => undefined);
+    if (p?.mergedAt) return { how: 'merged', at: p.mergedAt };
+    return p?.open ? { how: 'stopped', at: now } : { how: 'closed', at: p?.closedAt ?? now };
+  }
+
+  /** A branch's newest commit, or how it ended: merged (also squashed or rebased, by its pull request) or deleted. */
+  private async branchNow(src: Source, b: { branch: string; sha: string; since: string }): Promise<{ sha: string } | Ending> {
+    const gh = this.github();
+    const sha = await this.remoteSha(src.url, b.branch);
+    const now = new Date().toISOString();
+    if (await gh.compare(src.repo, src.branch, sha ?? b.sha).then((c) => c.ahead === 0, (e: unknown) => { if (sha) throw e; return false; })) {
+      // When what runs already holds it, that deploy is where it came in.
+      const held = src.sha ? await gh.compare(src.repo, src.sha, sha ?? b.sha).then((c) => c.ahead === 0, () => false) : false;
+      return { how: 'merged', at: now, ...(held ? { held: true } : {}) };
+    }
+    const pull = await gh.mergedPull(src.repo, b.branch).catch((e: unknown) => { if (sha) throw e; return undefined; });
+    // A name can be used again: only a merge of this commit, or one since the preview began, is this branch's.
+    if (pull && (sha ? pull.sha === sha : pull.sha === b.sha || Date.parse(pull.mergedAt) >= Date.parse(b.since))) return { how: 'merged', at: pull.mergedAt, pr: pull.number, url: pull.url };
+    return sha ? { sha } : { how: 'closed', at: now };
+  }
+
+  /** Forgets a preview that would not deploy. One that never ran keeps its deploys in the graph. */
+  private async dropFailure(name: string, key: string, end: Ending): Promise<void> {
+    await this.exclusive(async () => {
+      const state = await this.state.read();
+      const src = state.tubs[name]?.source;
+      const f = src?.previewFailed?.[key];
+      if (!src || !f) return;
+      delete src.previewFailed![key];
+      if (!Object.keys(src.previewFailed!).length) delete src.previewFailed;
+      await this.state.write(state);
+      if (f.tub && !state.tubs[f.tub]) await this.keepEnded(name, { tub: f.tub, branch: f.branch ?? `#${key}`, ...(f.pr ? { pr: f.pr } : {}), ...(f.url ? { url: f.url } : {}), ...(f.fork ? { fork: true } : {}) }, end);
+    });
+  }
+
+  /** Keeps a preview's deploys under the tub it previewed. */
+  private async keepEnded(parent: string, of: Omit<EndedBranch, 'how' | 'at' | 'into'>, end: Ending): Promise<void> {
+    const { held, ...rest } = end;
+    const into = held ? (await this.deploys.list(parent)).find((r) => r.ok && r.git && !r.code)?.id : undefined;
+    await this.deploys.archive(parent, { ...of, ...rest, ...(into ? { into } : {}) }).catch((e: Error) => console.error(`${of.tub}: its deploys were not kept: ${e.message}`));
   }
 
   /**
@@ -3972,17 +4095,47 @@ export class TubStore {
    * agent can preview a fork's pull request it has read). A new preview gets
    * an address beside the tub's and runs the seed command.
    */
-  async previewPull(name: string, pr: number, by?: string): Promise<{ name: string; deploy: DeployResult; seeded?: PreviewOf['seeded']; address?: string; warnings: string[] }> {
+  async previewPull(name: string, pr: number, by?: string): Promise<PreviewDeploy> {
     const state = await this.known(name);
     const src = state.tubs[name].source;
     if (!src) throw new TubError(409, `${name} does not follow a GitHub repository`);
     const pull = (await this.github().pulls(src.repo, src.branch)).find((p) => p.number === pr);
     if (!pull) throw new TubError(404, `${src.repo} has no open pull request #${pr} into ${src.branch}`);
-    return this.deployPreview(name, pull, by, true);
+    return this.deployPreview(name, targetOf(pull), by, true);
   }
 
-  private async deployPreview(parent: string, pull: Pull, by?: string, manual?: boolean): Promise<{ name: string; deploy: DeployResult; seeded?: PreviewOf['seeded']; address?: string; warnings: string[] }> {
-    const n = previewName(parent, pull.number);
+  /** Deploys a preview of a branch of the followed repository, updated with its commits until it is stopped, merged or deleted. */
+  async previewBranch(name: string, branch: string, by?: string): Promise<PreviewDeploy> {
+    const state = await this.known(name);
+    const src = state.tubs[name].source;
+    if (!src) throw new TubError(409, `${name} does not follow a GitHub repository`);
+    if (state.tubs[name].preview) throw new TubError(409, `${name} is itself a preview`);
+    checkBranch(branch);
+    if (branch === src.branch) throw new TubError(409, `${name} already follows ${branch}`);
+    const sha = await this.remoteSha(src.url, branch);
+    if (!sha) throw new TubError(404, `Branch ${branch} doesn't exist in ${src.repo}`);
+    const has = Object.entries(state.tubs).find(([, r]) => r.preview?.of === name && r.preview.pr && !r.preview.fork && r.preview.branch === branch);
+    if (has) throw new TubError(409, `${has[0]} already previews ${branch}`);
+    if ((await this.github().compare(src.repo, src.branch, sha)).ahead === 0) throw new TubError(409, `${branch} has no new commits`);
+    return this.deployPreview(name, { branch, sha }, by, true);
+  }
+
+  /** Stops a branch's preview: the copy and its data go, its deploys stay in the graph. */
+  async stopBranchPreview(name: string, branch: string): Promise<{ stopped: string }> {
+    const state = await this.known(name);
+    const end: Ending = { how: 'stopped', at: new Date().toISOString() };
+    const run = Object.entries(state.tubs).find(([, r]) => r.preview?.of === name && !r.preview.pr && r.preview.branch === branch)?.[0];
+    const failed = state.tubs[name].source?.previewFailed?.[`branch:${branch}`];
+    if (!run && !failed) throw new TubError(404, `${name} has no preview of ${branch}`);
+    if (run) await this.removeOne(run, end);
+    await this.dropFailure(name, `branch:${branch}`, end);
+    return { stopped: run ?? failed!.tub! };
+  }
+
+  private async deployPreview(parent: string, want: PreviewTarget, by?: string, manual?: boolean): Promise<PreviewDeploy> {
+    const what = want.pr ? `pull request #${want.pr}` : `branch ${want.branch}`;
+    const key = want.pr ? String(want.pr) : `branch:${want.branch}`;
+    const n = want.pr ? previewName(parent, want.pr) : await this.branchTub(parent, want.branch);
     const warnings: string[] = [];
     let sha: string | undefined;
     let deploy: DeployResult;
@@ -3994,22 +4147,30 @@ export class TubStore {
         const other = state.tubs[n];
         if (other && other.preview?.of !== parent) throw new TubError(409, `a tub named ${n} already exists and is not ${parent}'s preview`);
         await this.history.ensure(n);
-        const ref = `refs/remotes/github/pr-${pull.number}`;
-        await this.history.git(n, ['fetch', '-q', '--depth=1', '--no-tags', '--', src.url, `+refs/pull/${pull.number}/head:${ref}`], { env: this.github().gitEnv() });
+        const ref = `refs/remotes/github/${want.pr ? `pr-${want.pr}` : 'branch'}`;
+        const from = want.pr ? `refs/pull/${want.pr}/head` : `refs/heads/${want.branch}`;
+        await this.history.git(n, ['fetch', '-q', '--depth=1', '--no-tags', '--', src.url, `+${from}:${ref}`], { env: this.github().gitEnv() });
         sha = (await this.history.git(n, ['rev-parse', `${ref}^{commit}`])).trim();
         const tree = `${sha}:${src.dir}`;
-        if ((await this.history.git(n, ['cat-file', '-t', tree]).catch(() => '')).trim() !== 'tree') throw new TubError(422, `pull request #${pull.number} has no folder ${src.dir || '/'}`);
+        if ((await this.history.git(n, ['cat-file', '-t', tree]).catch(() => '')).trim() !== 'tree') throw new TubError(422, `${what} has no folder ${src.dir || '/'}`);
+        const commit = await this.commitFacts(n, sha);
+        // Only the graph needs it, so GitHub not answering doesn't stop the deploy.
+        const base = await this.github().compare(src.repo, src.branch, sha).then((c) => c.base, () => undefined);
+        const title = want.title ?? commit.subject;
+        const author = want.author ?? (await this.history.git(n, ['log', '-1', '--format=%an', sha])).trim();
+        const url = want.url ?? `${this.cfg.github?.webUrl ?? 'https://github.com'}/${src.repo}/tree/${want.branch.split('/').map(encodeURIComponent).join('/')}`;
         const staging = this.stagingDir(n);
         await mkdir(staging, { recursive: true });
         try {
           await this.history.extract(n, tree, staging);
           return await this.deployStaged(n, staging, {
-            message: `Preview of #${pull.number}: ${pull.title} (${sha.slice(0, 7)})`,
+            message: `Preview of ${want.pr ? `#${want.pr}` : want.branch}: ${title} (${sha.slice(0, 7)})`,
             by: by ?? 'github',
             github: `${src.repo}@${sha}`,
             snapshot: false,
             ...(src.build ? { build: src.build } : {}),
-            preview: { of: parent, pr: pull.number, sha, title: pull.title, url: pull.url, author: pull.author, branch: pull.branch, ...(manual || other?.preview?.manual ? { manual: true } : {}) },
+            facts: { git: { branch: want.branch, sha, ...commit }, ...(base ? { base } : {}) },
+            preview: { of: parent, ...(want.pr ? { pr: want.pr } : {}), sha, title, url, author, branch: want.branch, ...(want.fork !== undefined ? { fork: want.fork } : {}), ...(manual || other?.preview?.manual ? { manual: true } : {}) },
           });
         } finally {
           await rm(staging, { recursive: true, force: true });
@@ -4019,7 +4180,10 @@ export class TubStore {
       const state = await this.state.read();
       const src = state.tubs[parent]?.source;
       if (src) {
-        src.previewFailed = { ...src.previewFailed, [String(pull.number)]: { sha: sha ?? pull.sha, error: (err as Error).message.slice(0, 1000), at: new Date().toISOString() } };
+        src.previewFailed = {
+          ...src.previewFailed,
+          [key]: { sha: sha ?? want.sha, error: (err as Error).message.slice(0, 1000), at: new Date().toISOString(), tub: n, branch: want.branch, ...(want.pr ? { pr: want.pr } : {}), ...(want.url ? { url: want.url } : {}), ...(want.fork ? { fork: true } : {}) },
+        };
         await this.state.write(state);
       }
       throw err;
@@ -4027,17 +4191,19 @@ export class TubStore {
     {
       const state = await this.state.read();
       const f = state.tubs[parent]?.source?.previewFailed;
-      if (f?.[String(pull.number)]) {
-        delete f[String(pull.number)];
+      if (f?.[key]) {
+        delete f[key];
         await this.state.write(state);
       }
     }
+    // A pull request's preview takes over from the one its branch had by name.
+    if (want.pr && !want.fork) await this.stopBranchPreview(parent, want.branch).catch((e: unknown) => { if (!(e instanceof TubError && e.status === 404)) warnings.push(`the branch's own preview was not removed: ${(e as Error).message}`); });
     const state = await this.state.read();
     const settings = state.tubs[parent]?.source?.previews;
     const parentHost = state.tubs[parent]?.domain;
     let address: string | undefined;
     if (deploy.created && settings?.address !== false && parentHost && this.cfg.edge?.enabled) {
-      const { label, domain } = previewLabel(parentHost, pull.number);
+      const { label, domain } = previewLabel(parentHost, n.startsWith(`${parent}-`) ? n.slice(parent.length + 1) : n.slice(n.lastIndexOf('-') + 1));
       try {
         address = (await this.setDomain(n, label, domain || undefined)).domain;
       } catch (err) {
@@ -4065,23 +4231,151 @@ export class TubStore {
     return { name: n, deploy, ...(seeded ? { seeded } : {}), ...(address ? { address } : {}), warnings };
   }
 
+  /** The name of a branch's preview: the one it has, or had when it would not deploy, or a new one. */
+  private async branchTub(parent: string, branch: string): Promise<string> {
+    const state = await this.state.read();
+    const has = Object.entries(state.tubs).find(([, r]) => r.preview?.of === parent && !r.preview.pr && r.preview.branch === branch)?.[0];
+    const failed = state.tubs[parent]?.source?.previewFailed ?? {};
+    return has ?? failed[`branch:${branch}`]?.tub ?? branchPreviewName(parent, branch, (n) => !!state.tubs[n] || Object.values(failed).some((f) => f.tub === n));
+  }
+
+  // --- the deploy graph --------------------------------------------------------
+
+  /** The tub's deploys and its previews' as one tree, from what is kept here: GitHub is not asked. */
+  async deployGraph(name: string): Promise<Graph & { repo?: string; keepsData: boolean; previews?: PreviewSettings }> {
+    const state = await this.known(name);
+    const rec = state.tubs[name];
+    const src = rec.source;
+    // Before forks were noted, one deployed by hand may be a fork's.
+    const forkOf = (p: PreviewOf) => !!p.pr && (p.fork ?? (!!p.manual || !!src?.previews?.forks));
+    const open: OpenBranch[] = [];
+    for (const [n, r] of Object.entries(state.tubs)) {
+      const p = r.preview;
+      if (p?.of !== name) continue;
+      const openUrl = r.domain ? `https://${r.domain}` : this.url(r.port);
+      open.push({ tub: n, branch: p.branch, url: p.url, ...(p.pr ? { pr: p.pr } : { byHand: true }), ...(forkOf(p) ? { fork: true } : {}), ...(openUrl ? { openUrl } : {}), records: await this.deploys.list(n) });
+    }
+    for (const [key, f] of Object.entries(src?.previewFailed ?? {})) {
+      const pr = f.pr ?? (/^\d+$/.test(key) ? Number(key) : undefined);
+      const n = f.tub ?? (pr ? previewName(name, pr) : undefined);
+      if (!n || state.tubs[n]) continue;
+      open.push({ tub: n, branch: f.branch ?? `#${key}`, ...(f.url ? { url: f.url } : {}), ...(pr ? { pr } : { byHand: true }), ...(f.fork ? { fork: true } : {}), records: await this.deploys.list(n) });
+    }
+    const graph = buildGraph({ name, ...(src ? { followed: src.branch } : {}), ...(rec.version ? { version: rec.version } : {}), main: await this.deploys.list(name), open, ended: await this.deploys.ended(name) });
+    return { ...graph, ...(src ? { repo: src.repo, previews: src.previews ?? { on: false } } : {}), keepsData: Snapshots.hasData(this.tubDir(name)) };
+  }
+
+  /** Branches GitHub was last asked for, by repository and followed branch. */
+  private readonly waitingBranches = new Map<string, { at: number; list: ReturnType<GitHub['waiting']> }>();
+
+  /** The branches with commits the followed one lacks and no preview, the last changed first. GitHub is asked at most once a minute. */
+  async branches(name: string): Promise<{ branches: { name: string; sha: string; at: string; subject: string; color: number }[] }> {
+    const state = await this.known(name);
+    const src = state.tubs[name].source;
+    if (!src || state.tubs[name].preview) return { branches: [] };
+    const key = `${src.repo} ${src.branch}`;
+    let got = this.waitingBranches.get(key);
+    if (!got || Date.now() - got.at > 60_000) {
+      got = { at: Date.now(), list: this.github().waiting(src.repo, src.branch) };
+      this.waitingBranches.set(key, got);
+      // Not kept: the next look asks again.
+      got.list.catch(() => this.waitingBranches.delete(key));
+    }
+    const list = await got.list;
+    const graph = await this.deployGraph(name);
+    const open = graph.branches.filter((b) => b.state === 'open' && !b.fork);
+    const used = new Set(graph.branches.map((b) => b.color));
+    return { branches: list.filter((b) => !open.some((o) => o.name === b.name)).map((b) => ({ ...b, color: pickColor(b.name, used) })) };
+  }
+
+  /**
+   * Puts a build of a branch, or one a revert left behind, live in the tub:
+   * its code, with the tub's own .env, data and addresses. GitHub is not
+   * changed, so the next push to the followed branch deploys as usual.
+   * `live` is the version the caller saw running: when another is live by
+   * now, nothing is deployed.
+   */
+  async publishBuild(name: string, id: string, opts: { live?: string; by?: string } = {}): Promise<DeployResult & { health?: HealthWait; reverted?: DeployResult & { from: string } }> {
+    const result = await this.busy(name, 'deploying', async () => {
+      const state = await this.known(name);
+      const src = state.tubs[name].source;
+      const graph = await this.deployGraph(name);
+      const d = graph.deploys.find((x) => x.id === id);
+      const branch = graph.branches.find((b) => b.key === d?.branch);
+      if (!d || !branch) throw new TubError(404, 'This build is gone. Preview the branch again.');
+      if (opts.live !== undefined && opts.live !== graph.live?.version) throw new TubError(409, 'The live version changed. Check it before publishing.');
+      if (d.state === 'failed') throw new TubError(409, "This build failed and can't be published");
+      if (branch.fork) throw new TubError(409, "Can't publish builds from forks here");
+      if (d.can !== 'publish') throw new TubError(409, d.live ? 'This build is live already' : 'Only a branch\'s newest build, newer than the live version, can be published');
+      if (branch.main) {
+        const sha = await this.history.resolve(name, d.version!);
+        const subject = (await this.history.git(name, ['log', '-1', '--format=%s', sha])).trim();
+        return this.deployVersion(name, sha, { by: opts.by, reason: 'deploy', message: `Published ${sha.slice(0, 7)} (${subject})` });
+      }
+      if (!src || !d.sha) throw new TubError(404, 'This build is gone. Preview the branch again.');
+      const rec = await this.deploys.get(d.tub, id);
+      const { repo, sha } = await this.buildCommit(name, src, branch.tub, d.sha);
+      const staging = this.stagingDir(name);
+      await mkdir(staging, { recursive: true });
+      try {
+        await this.history.extract(repo, `${sha}:${src.dir}`, staging);
+        return await this.deployStaged(name, staging, {
+          message: `Published ${branch.name}: ${d.title}`,
+          by: opts.by,
+          github: `${src.repo}@${sha}`,
+          reason: 'deploy',
+          ...(src.build ? { build: src.build } : {}),
+          facts: {
+            ...(rec.git ? { git: rec.git } : {}),
+            from: { branch: branch.name!, sha, ...(branch.pr ? { pr: branch.pr } : {}), ...(branch.url ? { url: branch.url } : {}) },
+            code: { at: rec.startedAt, title: d.title },
+          },
+        });
+      } finally {
+        await rm(staging, { recursive: true, force: true });
+      }
+    });
+    return this.chosenSettle(name, result, opts.by);
+  }
+
+  /** Where a preview's commit is: its own history, or fetched from GitHub again. */
+  private async buildCommit(name: string, src: Source, tub: string | undefined, sha: string): Promise<{ repo: string; sha: string }> {
+    const find = (repo: string) => this.history.git(repo, ['rev-parse', '-q', '--verify', `${sha}^{commit}`]).then((x) => x.trim(), () => '');
+    if (tub && this.history.has(tub)) {
+      const full = await find(tub);
+      if (full) return { repo: tub, sha: full };
+    }
+    await this.history.ensure(name);
+    if (sha.length === 40) await this.history.git(name, ['fetch', '-q', '--depth=1', '--no-tags', '--', src.url, sha], { env: this.github().gitEnv() }).catch(() => undefined);
+    const full = await find(name);
+    if (!full) throw new TubError(404, 'This build is gone. Preview the branch again.');
+    return { repo: name, sha: full };
+  }
+
   /** GitHub reported a pull request opening, changing or closing: syncs the previews of the tubs that follow its base branch. */
   async githubPull(repo: string, base: string): Promise<string[]> {
     const state = await this.state.read();
     const names = Object.entries(state.tubs)
-      .filter(([n, r]) => r.source && r.source.repo.toLowerCase() === repo.toLowerCase() && r.source.branch === base && (r.source.previews?.on || Object.values(state.tubs).some((x) => x.preview?.of === n)))
+      .filter(([n, r]) => r.source && r.source.repo.toLowerCase() === repo.toLowerCase() && r.source.branch === base && this.previewsAny(state, n))
       .map(([n]) => n);
     for (const n of names) void this.syncPreviews(n).catch((e: Error) => console.error(`${n} previews: ${e.message}`));
     return names;
   }
 
-  /** GitHub reported a push: checks the tubs that follow that branch at once. */
+  /** GitHub reported a push: checks the tubs that follow that branch at once, and updates the previews of it (or those it merged). */
   async githubPushed(repo: string, branch: string): Promise<string[]> {
     const state = await this.state.read();
-    const names = Object.entries(state.tubs)
-      .filter(([, r]) => r.source && r.source.repo.toLowerCase() === repo.toLowerCase() && r.source.branch === branch)
-      .map(([n]) => n);
-    for (const n of names) void this.checkSource(n).catch((e: Error) => console.error(`${n}: ${e.message}`));
+    const names: string[] = [];
+    for (const [n, r] of Object.entries(state.tubs)) {
+      if (r.source?.repo.toLowerCase() !== repo.toLowerCase()) continue;
+      const follows = r.source.branch === branch;
+      const byName = [...Object.values(state.tubs).filter((x) => x.preview?.of === n && !x.preview.pr).map((x) => x.preview!.branch), ...Object.keys(r.source.previewFailed ?? {}).filter((k) => k.startsWith('branch:')).map((k) => k.slice(7))];
+      if (!follows && !byName.includes(branch)) continue;
+      names.push(n);
+      void (async () => {
+        if (follows) await this.checkSource(n);
+      })().catch((e: Error) => console.error(`${n}: ${e.message}`)).then(() => (byName.length ? this.syncPreviews(n) : undefined)).catch((e: Error) => console.error(`${n} previews: ${e.message}`));
+    }
     return names;
   }
 
@@ -4427,15 +4721,20 @@ export class TubStore {
 
   /** Stops the tub and deletes its folder and data. Not reversible. */
   async remove(name: string): Promise<void> {
-    const previews = Object.entries((await this.state.read()).tubs).filter(([, r]) => r.preview?.of === name).map(([n]) => n);
+    const all = (await this.state.read()).tubs;
+    const previews = Object.entries(all).filter(([, r]) => r.preview?.of === name).map(([n]) => n);
+    const never = Object.values(all[name]?.source?.previewFailed ?? {}).flatMap((f) => (f.tub && !all[f.tub] ? [f.tub] : []));
     await this.removeOne(name);
-    // A tub's pull-request previews go with it.
+    for (const n of never) await this.deploys.remove(n).catch(() => undefined);
+    // A tub's previews go with it.
     for (const p of previews) await this.removeOne(p).catch((e: Error) => console.error(`${p}: not removed with ${name}: ${e.message}`));
   }
 
-  private removeOne(name: string): Promise<void> {
+  /** Removes one tub. A preview's deploys stay with the tub it previewed, with how it ended. */
+  private removeOne(name: string, end: Ending = { how: 'stopped', at: new Date().toISOString() }): Promise<void> {
     return this.busy(name, 'deleting', async () => {
       const state = await this.known(name);
+      const was = state.tubs[name].preview;
       await this.scans.forget(name);
       if (hostnamesOf(state.tubs[name]).length) {
         // Take the addresses down first, so they never point at nothing.
@@ -4468,7 +4767,8 @@ export class TubStore {
       await this.history.remove(name);
       this.metrics?.forget(name);
       await this.snapshots.removeAll(name);
-      await this.deploys.remove(name).catch(() => undefined);
+      if (was && state.tubs[was.of]) await this.keepEnded(was.of, { tub: name, branch: was.branch, title: was.title, url: was.url, ...(was.pr ? { pr: was.pr } : {}), ...(was.fork ? { fork: true } : {}) }, end);
+      else await this.deploys.remove(name).catch(() => undefined);
       await this.taskRuns.remove(name).catch(() => undefined);
       await this.organizer.forget(name);
     });

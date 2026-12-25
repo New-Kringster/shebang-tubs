@@ -98,9 +98,14 @@ interface ApiPull {
   title?: string;
   html_url?: string;
   draft?: boolean;
+  state?: string;
+  merged_at?: string | null;
+  closed_at?: string | null;
   user?: { login?: string };
   head?: { sha?: string; ref?: string; repo?: { full_name?: string } | null };
 }
+
+const BRANCHES = `query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){refs(refPrefix:"refs/heads/",first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{name target{... on Commit{oid committedDate messageHeadline}} associatedPullRequests(states:MERGED,first:5,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{headRefOid}}}}}}`;
 
 export class GitHubError extends Error {
   readonly status: number;
@@ -353,6 +358,72 @@ export class GitHub {
       if (list.length < 100) break;
     }
     return out;
+  }
+
+  /**
+   * How `head` (a branch or a commit) stands to `base`: how many commits it
+   * has that base lacks, and the commit where the two parted.
+   */
+  async compare(fullName: string, base: string, head: string): Promise<{ ahead: number; base?: { sha: string; at: string } }> {
+    checkRepoName(fullName);
+    const r = (await this.call('GET', `/repos/${fullName}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`)) as { ahead_by?: number; merge_base_commit?: { sha?: string; commit?: { committer?: { date?: string } } } };
+    const sha = r.merge_base_commit?.sha;
+    const at = r.merge_base_commit?.commit?.committer?.date;
+    return { ahead: r.ahead_by ?? 0, ...(sha && at ? { base: { sha, at } } : {}) };
+  }
+
+  /** One pull request: whether it is open, and when it was merged or closed. */
+  async pull(fullName: string, number: number): Promise<{ open: boolean; mergedAt?: string; closedAt?: string }> {
+    checkRepoName(fullName);
+    const p = (await this.call('GET', `/repos/${fullName}/pulls/${number}`)) as ApiPull;
+    return { open: p.state === 'open', ...(p.merged_at ? { mergedAt: p.merged_at } : {}), ...(p.closed_at ? { closedAt: p.closed_at } : {}) };
+  }
+
+  /** The last merged pull request from a branch of the repository itself, with the commit it merged. */
+  async mergedPull(fullName: string, branch: string): Promise<{ number: number; url: string; sha: string; mergedAt: string } | undefined> {
+    checkRepoName(fullName);
+    const list = (await this.call('GET', `/repos/${fullName}/pulls?state=closed&sort=updated&direction=desc&per_page=20&head=${encodeURIComponent(`${fullName.split('/')[0]}:${branch}`)}`)) as ApiPull[];
+    const p = list.filter((x) => x.merged_at).sort((a, b) => b.merged_at!.localeCompare(a.merged_at!))[0];
+    return p && { number: p.number, url: p.html_url ?? '', sha: p.head?.sha ?? '', mergedAt: p.merged_at! };
+  }
+
+  /**
+   * The branches with commits `followed` lacks, the last changed first, at
+   * most `max`. One whose pull request was merged is left out even when a
+   * squash keeps its own commits off the followed branch.
+   */
+  async waiting(fullName: string, followed: string, max = 30): Promise<{ name: string; sha: string; at: string; subject: string }[]> {
+    checkRepoName(fullName);
+    const [owner, name] = fullName.split('/');
+    interface Refs { nodes: { name: string; target?: { oid?: string; committedDate?: string; messageHeadline?: string }; associatedPullRequests?: { nodes: { headRefOid: string }[] } }[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } }
+    const all: { name: string; sha: string; at: string; subject: string }[] = [];
+    let after: string | null = null;
+    for (let page = 0; page < 5; page++) {
+      const r = (await this.graphql(BRANCHES, { owner, name, after })) as { repository?: { refs?: Refs } };
+      const refs: Refs | undefined = r.repository?.refs;
+      if (!refs) break;
+      for (const n of refs.nodes) {
+        const sha = n.target?.oid;
+        if (!sha || !n.target?.committedDate || n.name === followed) continue;
+        if (n.associatedPullRequests?.nodes.some((p) => p.headRefOid === sha)) continue;
+        all.push({ name: n.name, sha, at: n.target.committedDate, subject: n.target.messageHeadline ?? '' });
+      }
+      if (!refs.pageInfo.hasNextPage) break;
+      after = refs.pageInfo.endCursor;
+    }
+    const newest = all.sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, max);
+    if (!newest.length) return [];
+    // One question for all of them: how many commits each has that the followed branch lacks.
+    const query = `query($owner:String!,$name:String!,$ref:String!,${newest.map((_, i) => `$h${i}:String!`).join(',')}){repository(owner:$owner,name:$name){ref(qualifiedName:$ref){${newest.map((_, i) => `b${i}:compare(headRef:$h${i}){aheadBy}`).join(' ')}}}}`;
+    const vars = Object.fromEntries(newest.map((b, i) => [`h${i}`, b.sha]));
+    const c = (await this.graphql(query, { owner, name, ref: `refs/heads/${followed}`, ...vars })) as { repository?: { ref?: Record<string, { aheadBy: number } | null> | null } };
+    return newest.filter((_, i) => (c.repository?.ref?.[`b${i}`]?.aheadBy ?? 1) > 0);
+  }
+
+  private async graphql(query: string, variables: Record<string, unknown>): Promise<unknown> {
+    const r = (await this.call('POST', '/graphql', { query, variables })) as { data?: unknown; errors?: { message: string }[] };
+    if (!r.data) throw new GitHubError(502, `GitHub said: ${r.errors?.[0]?.message ?? 'nothing'}`);
+    return r.data;
   }
 
   async removeHook(fullName: string, id: number): Promise<void> {
