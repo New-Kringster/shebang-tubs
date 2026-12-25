@@ -1,7 +1,8 @@
 # shebang tubs: notes for agents
 
 The code and its tests are the reference. `README.md` explains the project and
-`docs/design.md` the decisions.
+`docs/design.md` the decisions. `DESIGN.md` is a different file: how the
+dashboard looks and behaves.
 
 ## Checks
 
@@ -26,6 +27,20 @@ From `tubd/`:
   `.shots/index.html`, and fails on a page error or sideways scrolling on a
   phone. `npm run shots -- settings tub` limits it to screens whose names
   contain those words.
+
+## Before UI work
+
+Read `DESIGN.md` before changing anything people see, starting with its ground
+rules. Read it from the latest `main`, because this checkout can be weeks old:
+`git fetch origin && git show origin/main:DESIGN.md`. Start the work from
+`origin/main` too.
+
+Have GPT-6.3 Astra write or review the words people read in the interface. Ask
+it for short, plain and direct. If it isn't available, say so.
+
+When Braven corrects a design and the correction would apply to other screens,
+add it to `DESIGN.md` in the same change. Replace the rule it contradicts, so
+the file never says both.
 
 ## Showing UI work
 
