@@ -380,12 +380,7 @@ export const SCREENS: Screen[] = [
     if (await p.locator('.web-step :text("tubs.dev")').count()) throw new Error('Unexpected tubs.dev offer');
   } },
   { name: 'onboarding-web-relay', mode: 'web-relay', hash: '#/welcome/3', ready: '.web-step .tunnel-row' },
-  { name: 'onboarding-signin-open', mode: 'fresh', hash: '#/welcome/4', ready: '.auth-provs .stack-toggle', then: async p => {
-    await p.locator('.auth-provs .stack-toggle[aria-expanded=false]').press('Enter');
-    await p.waitForSelector('.auth-provs:not(.folded) .auth-prov:not([inert]) :focus');
-    if (await p.locator('.auth-prov[inert]').count()) throw new Error('Sign-in options still inert after expansion');
-  } },
-  { name: 'onboarding-signin', mode: 'fresh', hash: '#/welcome/4', ready: '.wizard .auth-prov' },
+  { name: 'onboarding-signin', mode: 'fresh', hash: '#/welcome/4', ready: '.wizard .signin-row' },
   { name: 'onboarding-github', mode: 'fresh', hash: '#/welcome/5', ready: '.wizard .gh-start .btn-github' },
   { name: 'onboarding-github-token', mode: 'fresh', hash: '#/welcome/5', ready: '.wizard .gh-start', then: (p) => p.locator('.gh-alt > summary').click() },
   { name: 'onboarding-github-wait', mode: 'github-wait', hash: '#/welcome/5', ready: '.wizard .device-code' },
@@ -1042,7 +1037,7 @@ export const SCREENS: Screen[] = [
     await p.getByText('Delete Shebang account').waitFor();
   } },
   { name: 'settings-shebang-owner', mode: 'shebang-owner', hash: '#/settings/account', ready: 'details[open] .linked' },
-  { name: 'settings-advanced', hash: '#/settings/signin', ready: '.auth-prov', screenOnly: true, then: async p => {
+  { name: 'settings-advanced', hash: '#/settings/signin', ready: '.signin-row', screenOnly: true, then: async p => {
     await p.waitForTimeout(350);
     const menu = p.locator('.secnav-toggle');
     if (await menu.isVisible()) await menu.click();
@@ -1447,21 +1442,19 @@ export const SCREENS: Screen[] = [
   { name: 'agent-approve', mode: 'agent-wait', hash: '#/approve/KTRW-7XQM', ready: '.approve-card .device-code' },
   { name: 'agent-approve-expired', hash: '#/approve/ABCD-EFGH', ready: '.approve-card' },
   { name: 'agent-waiting-bar', mode: 'agent-wait', hash: '#/', ready: '.agent-bar:not([hidden])' },
-  { name: 'settings-signin', hash: '#/settings/signin', ready: '.auth-prov' },
-  { name: 'settings-signin-no-services', mode: 'no-services', hash: '#/settings/signin', ready: '.auth-prov.blocked' },
-  {
-    name: 'settings-signin-sherlock-note',
-    hash: '#/settings/signin',
-    ready: '.auth-prov',
-    screenOnly: true,
-    then: async (p) => {
-      const name = p.locator('.auth-prov').first().locator('.prov-name');
-      // Hover with a mouse; a phone taps.
-      if ((p.viewportSize()?.width ?? 1000) < 600) await name.tap();
-      else await name.hover();
-      await p.waitForSelector('#pop:popover-open');
-    },
-  },
+  { name: 'settings-signin', hash: '#/settings/signin', ready: '.signin-row' },
+  { name: 'settings-signin-no-services', mode: 'no-services', hash: '#/settings/signin', ready: '.signin-row:not(:has(details))' },
+  // Clerk opened, about to share one app of the owner's.
+  { name: 'settings-signin-clerk', hash: '#/settings/signin', ready: '.signin-row', then: async (p) => {
+    await p.locator('[data-provider=clerk] summary').click();
+    await p.getByLabel('Share one of your Clerk apps').check();
+    await p.locator('.clerk-options button[type=submit]').waitFor();
+  } },
+  // Turning off an option an app still uses.
+  { name: 'settings-signin-in-use', hash: '#/settings/signin', ready: '.signin-row', then: async (p) => {
+    await p.getByLabel('Custom on').click();
+    await p.locator('[data-provider=custom] .signin-note:not(:empty)').waitFor();
+  } },
   { name: 'settings-services', hash: '#/settings/services', ready: '.account-meters' },
   { name: 'settings-desktop', mode: 'desktop-owner', hash: '#/settings/account', ready: 'details[open] .identity-card' },
   { name: 'settings-desktop-password', mode: 'desktop-owner', hash: '#/settings/account', ready: 'details[open] .identity-card', screenOnly: true, then: async p => {

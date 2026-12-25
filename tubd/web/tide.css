@@ -2856,7 +2856,7 @@ dialog.usage-history {
 .identity-copy small, .setting-fact small, .event-group small, .alert-line small { font-size: 13px; color: var(--ink-2); }
 .settings-page .identity-card + * { margin-top: 10px; }
 .settings-page .identity-card { padding-block: 12px; }
-.settings-page .fold-body > :is(.an-settings,.update-panel,.auth-provs,.relay-grid):first-child { margin-top: 0; }
+.settings-page .fold-body > :is(.an-settings,.update-panel,.relay-grid):first-child { margin-top: 0; }
 .settings-page .an-traffic-switch { padding-top: 0; border: 0; }
 .settings-page .an-settings { gap: 10px; }
 .settings-page .an-settings .group-rule { margin-block: 8px; }
@@ -3019,8 +3019,7 @@ div.alert-line { cursor: auto; }
   .setup-dialog .kinds { grid-template-columns: minmax(0,1fr); }
 }
 .settings-page [data-section=signin] form { max-width: none; }
-.settings-page :is(.agent-list, .auth-provs) { grid-template-columns: minmax(0,1fr); }
-.settings-page .auth-prov { min-width: 0; overflow-wrap: anywhere; }
+.settings-page .agent-list { grid-template-columns: minmax(0,1fr); }
 .settings-page .an-tub-figs { flex-wrap: wrap; gap: 6px 12px; white-space: normal; }
 @media (max-width: 620px) { .settings-page .an-tub-figs:empty { display: none; } }
 @media (min-width: 861px) {
@@ -3030,10 +3029,51 @@ div.alert-line { cursor: auto; }
   .settings-page .agent-row { flex-wrap: wrap; gap: 8px; min-width: 0; }
   .settings-page .agent-main { flex: 1 0 calc(100% - 54px); overflow-wrap: anywhere; }
   .settings-page .agent-row .btn:first-of-type { margin-left: auto; }
-  .settings-page .auth-prov-head { gap: 8px; align-items: start; }
-  .settings-page .auth-prov { padding: 12px; }
-  .settings-page .auth-prov-logo { width: 30px; height: 30px; }
 }
+/* App sign-in, in Settings and onboarding: each option in one list, its switch beside the row it opens. */
+.signins { display: grid; grid-template-columns: minmax(0,1fr); gap: 12px; max-width: 860px; }
+.signin-list { overflow: hidden; background: var(--well); border-radius: 16px; }
+.signin-row { position: relative; }
+.signin-row + .signin-row { border-top: 1px solid var(--line); }
+.signin-row .signin-head { display: flex; align-items: flex-start; gap: 0 14px; min-height: 68px; padding: 10px 72px 10px 16px; }
+summary.signin-head { cursor: pointer; list-style: none; }
+/* On the switch's line, however far the words wrap. */
+.signin-head > .signin-logo { margin-top: 11px; }
+.signin-head > .icon { margin-top: 15px; }
+summary.signin-head::-webkit-details-marker { display: none; }
+summary.signin-head:hover { background: var(--hover); }
+summary.signin-head:focus-visible { outline: 2px solid var(--ink); outline-offset: -3px; border-radius: 16px; }
+.signin-head > .icon { color: var(--ink-3); transition: rotate 160ms var(--ease); }
+.signin-row > [open] > .signin-head > .icon { rotate: 90deg; }
+.signin-row > .switch { position: absolute; top: 22px; right: 16px; }
+.signin-row > .switch:disabled { opacity: .4; cursor: not-allowed; }
+.signin-logo { flex: none; width: 26px; height: 26px; object-fit: contain; }
+.signin-row[data-on=false] .signin-logo { filter: grayscale(1); opacity: .6; }
+.signin-text { flex: 1; display: grid; gap: 2px; min-width: 0; }
+.signin-line { color: var(--ink-2); font-size: 13px; }
+.signin-line a { color: var(--ink); }
+.signin-note { margin: 0; padding: 0 16px 14px 56px; color: var(--bad); font-size: 13px; }
+.signin-note:empty { display: none; }
+.signin-row .address-more p { margin: 0; font-size: 14px; }
+.signin-row .address-more p + p { margin-top: 4px; }
+.clerk-options { display: grid; gap: 14px; max-width: none; }
+.clerk-options .check { margin: 0; }
+.clerk-options .check small { display: block; margin-top: 2px; color: var(--ink-2); font-size: 13px; overflow-wrap: anywhere; }
+.clerk-keys { display: grid; gap: 12px; padding-left: 30px; }
+.clerk-keys[hidden] { display: none; }
+.clerk-keys .field { margin: 0; }
+.clerk-keys .hint { display: block; }
+.clerk-options > :empty { display: none; }
+.clerk-options .actions { margin: 0; }
+@media (max-width: 620px) {
+  .signin-row .signin-head { gap: 0 10px; padding: 10px 62px 10px 12px; }
+  .signin-head .address-name { gap: 4px 8px; }
+  .signin-head strong { font-size: 15px; }
+  .signin-row > .switch { right: 12px; }
+  .signin-row .address-more, .signin-note { padding-left: 12px; padding-right: 12px; }
+  .clerk-keys { padding-left: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .signin-head > .icon { transition: none; } }
 /* Settings > Web addresses: every domain in one list, then the dashboard's address in a box like it. */
 :is(.dash-home, .addresses) { max-width: 860px; }
 .addresses-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
@@ -3279,7 +3319,7 @@ body .btn.finish-arranging {
 
 /* Nested settings keep a solid reading surface against the larger panel. */
 body .workspace .settings-page .agent-cards > details.fold,
-body .workspace .settings-page .fold-body :is(.identity-card,.auth-prov,.agent-row,.channel,.tunnel-row,.relay-box,.setting-fact) {
+body .workspace .settings-page .fold-body :is(.identity-card,.agent-row,.channel,.tunnel-row,.relay-box,.setting-fact) {
   background: #060606;
   border: 1px solid #ffffff20;
   box-shadow: inset 0 1px #ffffff07, 0 2px 4px #0002;
@@ -3788,9 +3828,6 @@ main:has(.name-card) { --pick-gap: 8px; }
 .usage-fields { padding-left: 20px; margin: 18px 0; display: grid; gap: 10px; font-size: 15px; }
 .onboarding .icon-dialog .actions { flex-wrap: wrap; gap: 6px; }
 .onboarding .icon-dialog input[type=text]:focus { outline: none; border-color: #9cc9ff; box-shadow: 0 0 0 3px #82bfff24; }
-.wizard .auth-provs { grid-template-columns: minmax(0, 1fr); }
-.wizard .auth-prov[data-on=false] { opacity: .82; }
-.wizard .auth-prov .provider-fields:not([open]) { display: block; }
 .wizard .gh-flow { background: var(--well); border-radius: 18px; }
 .wizard .rules { gap: 0; }
 .wizard .rule { align-items: center; padding: 12px 0; gap: 14px; font-size: 14px; border-radius: 0; }
@@ -3982,17 +4019,11 @@ body.onboarding .wizard details.fold { background: none; border: 0; box-shadow: 
   .wizard .rule { gap: 10px; }
   .wizard .rule > .icon { display: none; }
   .wizard .setup-option .prov > .btn, .proxy-fields .seg-opt, .proxy-fields .check { min-height: 44px; }
-  .wizard .svc-inc, .wizard .svc-switch, .wizard .auth-prov { padding: 12px; gap: 9px; }
+  .wizard .svc-inc, .wizard .svc-switch { padding: 12px; gap: 9px; }
   .wizard .svc-switch { flex-wrap: wrap; }
   .wizard .svc-switch strong { font-size: 14px; }
   .wizard .svc-inc { align-items: start; }
-  .wizard .svc-inc img, .wizard .auth-prov-logo { width: 30px; height: 30px; }
-  .wizard .auth-prov-head { display: grid; grid-template-columns: 30px minmax(0,1fr) auto; gap: 10px; align-items: center; }
-  .wizard .auth-prov-text { display: contents; }
-  .wizard .auth-prov-head .switch { grid-area: 1 / 3; }
-  .wizard .auth-prov-text > :not(.auth-prov-title) { grid-column: 1 / -1; margin: 0; }
-  .wizard .auth-prov-title { gap: 5px; }
-  .wizard .auth-prov-title .prov-name { font-size: 15px; }
+  .wizard .svc-inc img { width: 30px; height: 30px; }
   .wizard input:not([type=checkbox], [type=radio]) { font-size: 16px; }
   .wizard-nav { padding-top: 16px; }
 }
@@ -4328,11 +4359,6 @@ body.onboarding .workspace main:has(.welcome-first) { padding-top: clamp(48px, 1
   opacity: calc(1 - var(--depth) * .22); overflow: hidden; white-space: nowrap;
 }
 .fold-stack.folded > .stack-item.beyond, .stack-hidden { display: none !important; }
-.wizard .auth-provs.folded .auth-prov.faded { height: 40px; padding: 6px 14px; }
-.auth-provs.folded .faded :is(.auth-prov-what,.auth-prov-blocked,.socials,.switch,.provider-fields,.prov-default,.tag) { display: none; }
-.wizard .auth-provs.folded .faded .auth-prov-logo { width: 26px; height: 26px; }
-.wizard .auth-provs.folded .faded .auth-prov-head { display: flex; min-width: 0; padding-right: 108px; }
-.wizard .auth-provs.folded .faded .auth-prov-title { min-width: 0; }
 .rules-card.stacked, .rules-card.stacked .rules { grid-template-columns: minmax(0,1fr); }
 .rules-card.stacked .rules.folded > .rule.faded { padding: 4px 108px 4px 0; height: 34px; }
 .rules-card.stacked .rule.faded > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -4344,7 +4370,6 @@ body.onboarding .workspace main:has(.welcome-first) { padding-top: clamp(48px, 1
 .rules.folded > .stack-toggle { height: 102px; padding: 0 0 68px; }
 .folded > .stack-toggle:hover span { text-decoration: underline; }
 .rules-card.stacked .rule.faded .switch { display: none; }
-.auth-provs.folded .faded .prov-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .stack-toggle .icon { transform: rotate(90deg); transition: transform .2s ease; }
 .stack-toggle[aria-expanded=true] .icon { transform: rotate(-90deg); }
 @media (prefers-reduced-motion: reduce) {

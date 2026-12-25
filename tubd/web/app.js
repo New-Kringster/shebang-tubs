@@ -14492,7 +14492,7 @@ async function servicesAgreement(o = {}) {
   return form;
 }
 
-/** Settings and onboarding: which sign-in providers tubs may use. @param {boolean} [open] */
+/** Settings and onboarding: which sign-in options tubs may use. @param {boolean} [open] */
 function providersCard(open) {
   const s = fold('shield', 'Sign-in for your apps', open);
   s.body.append(h('p', { class: 'loading' }, 'Loading'));
@@ -14500,10 +14500,10 @@ function providersCard(open) {
     /** @type {Providers} */
     const st = await api('GET', '/v1/auth-providers');
     if (!st) return;
-    const on = st.providers.filter((p) => p.enabled).map((p) => (p.id === 'sherlock' ? 'shebang account' : p.id[0].toUpperCase() + p.id.slice(1)));
+    const on = st.providers.filter((p) => p.enabled).map((p) => SIGNIN[p.id].name);
     s.status(on.length ? on.join(', ') : 'None', on.length ? 'ok' : 'off');
     stepDone(on.length > 0);
-    s.body.replaceChildren(...providersForm(st, draw));
+    s.body.replaceChildren(h('section', { class: 'signins' }, open ? null : h('h2', {}, 'Sign-in options'), signinList(st, draw)));
   };
   draw().catch((err) => {
     s.status('Could not load', 'bad');
@@ -14512,188 +14512,146 @@ function providersCard(open) {
   return s.el;
 }
 
-/**
- * The social sign-ins each provider offers, as pills with their logos. Sherlock's
- * are the ones shebang has on; Clerk's are those a new Clerk app can turn on
- * (it starts with Google); Custom has whatever the agent builds.
- */
-const SOCIALS = {
-  sherlock: { pills: ['google', 'github', 'apple'], note: 'The shebang account offers these, besides email.' },
-  clerk: { pills: ['google', 'github', 'apple', 'discord'], more: 'and more', note: 'A new Clerk app starts with email and Google. Turn on GitHub, Apple, Discord and many more in the Clerk dashboard once you claim it.' },
-  custom: { pills: [], note: 'Your agent builds sign-in itself, so it can add any of them.' },
+/** Each sign-in option: its name, the line under it, and how people can sign in with it. */
+const SIGNIN = {
+  sherlock: { name: 'shebang account', line: 'Free, no setup needed', methods: 'Email, Google, GitHub or Apple' },
+  clerk: { name: 'Clerk', line: 'Separate or shared user accounts', methods: 'Email, Google, GitHub, Apple, Discord and more' },
+  custom: { name: 'Custom', line: 'Built into each app', methods: 'Use any sign-in method. Everything stays on this machine.' },
 };
-const SOCIAL_NAMES = /** @type {Record<string, string>} */ ({ google: 'Google', github: 'GitHub', apple: 'Apple', discord: 'Discord' });
 
-/** @param {'sherlock' | 'clerk' | 'custom'} id */
-function socials(id) {
-  const s = /** @type {{ pills: string[], more?: string, note: string }} */ (SOCIALS[id]);
-  const pills = s.pills.map((p) => h('span', { class: 'social' }, h('img', { src: `/brands/${p}.svg`, alt: '', width: 13, height: 13 }), SOCIAL_NAMES[p] ?? p));
-  if (s.more) pills.push(h('span', { class: 'social social-more' }, s.more));
-  if (!s.pills.length) pills.push(h('span', { class: 'social social-more' }, icon('plus', 12), 'Any your agent adds'));
-  return hint(h('div', { class: 'socials', 'aria-label': 'Social sign-in' }, pills), noteBody('Social sign-in', s.note));
+/**
+ * The sign-in options in one list: a switch each, the rest under the row.
+ * Switches and the default save at once; only Clerk's options have a Save.
+ * @param {Providers} st @param {() => Promise<void>} redraw
+ */
+function signinList(st, redraw) {
+  const on = st.providers.filter((p) => p.enabled).map((p) => p.id);
+  let busy = false;
+  /**
+   * Saves a change and draws the list again, with the keyboard back on `focus` in the row it left.
+   * @param {Provider['id']} id @param {object} change @param {string} focus
+   */
+  const save = async (id, change, focus) => {
+    await api('PUT', '/v1/auth-providers', change);
+    const row = () => document.querySelector(`.signin-row[data-provider=${id}]`);
+    const here = document.activeElement === document.body || !!row()?.contains(document.activeElement);
+    await redraw();
+    const next = row()?.querySelector(focus);
+    if (here && next instanceof HTMLElement) next.focus({ preventScroll: true });
+  };
+
+  /** @param {Provider} p */
+  const row = (p) => {
+    const { name, line, methods } = SIGNIN[p.id];
+    const usedBy = st.usedBy[p.id] ?? [];
+    const apps = new Intl.ListFormat('en').format(usedBy);
+    const note = h('p', { class: 'signin-note', role: 'alert' });
+    /** Runs a save from this row; a refusal is said under it. @param {() => Promise<void>} run @param {() => void} [undo] */
+    const attempt = async (run, undo) => {
+      if (busy) return undo?.();
+      busy = true;
+      note.replaceChildren();
+      try {
+        await run();
+      } catch (err) {
+        undo?.();
+        note.textContent = err instanceof Error ? err.message : String(err);
+      }
+      busy = false;
+    };
+    const flip = h('input', {
+      type: 'checkbox', class: 'switch', checked: p.enabled, disabled: !!p.blocked, 'aria-label': `${name} on`,
+      onchange: () => attempt(async () => {
+        if (!flip.checked) {
+          if (usedBy.length) throw new Error(`Switch ${apps} to another sign-in option first.`);
+          if (on.length === 1) throw new Error('Keep at least one sign-in option on.');
+          if (p.shared && !await confirmDialog({ title: 'Turn off Clerk and delete saved keys?', words: 'Turning off Clerk deletes your saved keys from this machine.', act: 'Turn off and delete keys', danger: true })) {
+            flip.checked = true;
+            return;
+          }
+        }
+        await save(p.id, { enabled: flip.checked ? [...on, p.id] : on.filter((x) => x !== p.id) }, '.switch');
+      }, () => { flip.checked = p.enabled; }),
+    });
+    const head = [
+      h('img', { class: 'signin-logo', src: `/brands/${p.id}.svg`, alt: '', width: 26, height: 26 }),
+      h('span', { class: 'signin-text' },
+        h('span', { class: 'address-name' }, h('strong', {}, name), on.length > 1 && st.default === p.id ? h('span', { class: 'tag tag-primary' }, 'Default') : null),
+        h('span', { class: 'signin-line' }, p.blocked
+          ? ['First, agree to the ', h('a', { href: location.hash.startsWith('#/welcome') ? '#/welcome/2' : '#/settings/services' }, 'Shebang services terms'), '.']
+          : line)),
+    ];
+    const opened = !!document.querySelector(`.signin-row[data-provider=${p.id}] > details[open]`);
+    return h('div', { class: 'signin-row', dataset: { provider: p.id, on: String(p.enabled) } },
+      p.blocked
+        ? h('div', { class: 'signin-head' }, head)
+        : h('details', { open: opened },
+            h('summary', { class: 'signin-head' }, head, icon('chevron', 17)),
+            h('div', { class: 'address-more' },
+              h('div', {}, h('p', {}, methods), usedBy.length ? h('p', { class: 'muted' }, `Used by ${apps}`) : null),
+              p.enabled && st.default !== p.id
+                ? h('div', {}, h('button', { type: 'button', class: 'btn btn-small', onclick: () => attempt(() => save(p.id, { default: p.id }, 'summary')) }, 'Set as default'))
+                : null,
+              p.id === 'clerk' && p.enabled ? clerkOptions(p, (change) => save('clerk', change, 'summary')) : null)),
+      flip,
+      note);
+  };
+  return h('div', { class: 'signin-list' }, st.providers.map(row));
 }
 
-/** @param {Providers} st @param {() => Promise<void>} redraw */
-function providersForm(st, redraw) {
-  const byId = Object.fromEntries(st.providers.map((p) => [p.id, p]));
+/**
+ * Clerk: a new app for each tub, or the owner's own app and its keys. Onboarding's Next saves it too.
+ * @param {Provider} p @param {(change: object) => Promise<void>} save
+ */
+function clerkOptions(p, save) {
+  // Keys being typed stay when another row's change draws the list again.
+  const typing = document.querySelector('.clerk-options[data-dirty]');
+  if (typing) return typing;
+  const own = !!p.shared;
+  const saved = 'Saved. Leave blank to keep it.';
+  const pk = h('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', placeholder: own ? saved : 'pk_test_... or pk_live_...' });
+  const sk = h('input', { type: 'password', autocomplete: 'off', placeholder: own ? saved : 'sk_test_... or sk_live_...' });
+  const perTub = h('input', { type: 'radio', name: 'clerk-mode', checked: !own });
+  const shared = h('input', { type: 'radio', name: 'clerk-mode', checked: own });
+  const keys = h('div', { class: 'clerk-keys', hidden: !own },
+    h('label', { class: 'field' }, h('span', {}, 'Publishable key'), pk),
+    h('label', { class: 'field' }, h('span', {}, 'Secret key'), sk),
+    h('p', { class: 'hint' }, h('a', { href: 'https://dashboard.clerk.com', target: '_blank', rel: 'noopener noreferrer' }, 'dashboard.clerk.com'),
+      ' → API keys. All tubs share this Clerk app’s users. A live Clerk app only works on subdomains of its own domain.'));
   const error = h('div');
-  /** @param {string} id */
-  const used = (id) => (st.usedBy[id]?.length ? `Used by ${st.usedBy[id]?.join(', ')}.` : '');
-  /** @param {Provider} p */
-  const savedHint = (p) => (p.enabled ? 'Saved. Leave blank to keep it.' : '');
-
-  const use = {
-    sherlock: h('input', { type: 'checkbox', class: 'switch', checked: byId.sherlock?.enabled, disabled: !!byId.sherlock?.blocked, 'aria-label': 'shebang account on' }),
-    clerk: h('input', { type: 'checkbox', class: 'switch', checked: byId.clerk?.enabled, 'aria-label': 'Clerk on' }),
-    custom: h('input', { type: 'checkbox', class: 'switch', checked: byId.custom?.enabled, 'aria-label': 'Custom on' }),
-  };
-  const clerkOwn = !!byId.clerk?.shared;
-  const clerkPk = h('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', placeholder: clerkOwn ? 'Saved' : 'pk_test_... or pk_live_...' });
-  const clerkSk = h('input', { type: 'password', autocomplete: 'off', placeholder: clerkOwn ? 'Saved' : 'sk_test_... or sk_live_...' });
-  const clerkMode = {
-    perTub: h('input', { type: 'radio', name: 'clerk-mode', value: 'per-tub', checked: !clerkOwn }),
-    own: h('input', { type: 'radio', name: 'clerk-mode', value: 'own', checked: clerkOwn }),
-  };
-  /** The default for new tubs: one of those that are on. */
-  const def = { value: st.default };
-  /** Each card's default marker, redrawn as switches and the default change. @type {Record<string, HTMLElement>} */
-  const marks = {};
-  const fillDefault = () => {
-    const on = /** @type {const} */ (['sherlock', 'clerk', 'custom']).filter((id) => use[id].checked);
-    if (!on.includes(/** @type {any} */ (def.value))) def.value = on[0] ?? st.default;
-    for (const id of /** @type {const} */ (['sherlock', 'clerk', 'custom'])) {
-      const m = marks[id];
-      if (!m) continue;
-      if (!use[id].checked) m.replaceChildren();
-      else if (def.value === id) m.replaceChildren(hint(h('span', { class: 'tag tag-default' }, 'Default'), noteBody('The default', 'Agents use this for a new tub unless you ask for another.')));
-      else
-        m.replaceChildren(
-          h('button', { type: 'button', class: 'linkish', onclick: () => ((def.value = id), fillDefault(), form.dispatchEvent(new Event('dirty')), form.closest('.wizard') && form.requestSubmit()) }, 'Make default'),
-        );
-    }
-  };
-  const clerkKeys = h(
-    'div',
-    {},
-    h('label', { class: 'field' }, h('span', {}, 'Publishable key'), clerkPk),
-    h('label', { class: 'field' }, h('span', {}, 'Secret key'), clerkSk, h('span', { class: 'hint' }, clerkOwn ? 'Saved. Leave blank to keep it.' : '')),
-    h(
-      'p',
-      { class: 'hint' },
-      'From ',
-      h('a', { href: 'https://dashboard.clerk.com', target: '_blank', rel: 'noopener noreferrer' }, 'dashboard.clerk.com'),
-      ' > your application > API keys. Every new tub shares this Clerk application and its users. A production Clerk application only works on subdomains of its own domain.',
-    ),
-  );
-  const clerkFields = h(
-    'details',
-    { class: 'alt provider-fields', open: clerkOwn },
-    h('summary', {}, 'Options'),
-    h(
-      'label',
-      { class: 'check' },
-      clerkMode.perTub,
-      h('span', {}, 'A new Clerk app for each tub', h('br'), h('span', { class: 'muted small' }, 'Nothing to set up. Claim a tub\'s app into your Clerk account from its page when you want to keep it.')),
-    ),
-    h('label', { class: 'check' }, clerkMode.own, h('span', {}, 'One Clerk app of mine for every tub')),
-    clerkKeys,
-  );
-  const sync = () => {
-    clerkFields.hidden = !use.clerk.checked;
-    clerkKeys.hidden = !clerkMode.own.checked;
-    fillDefault();
-  };
-  for (const r of Object.values(clerkMode)) r.addEventListener('change', sync);
-  for (const box of Object.values(use)) box.addEventListener('change', sync);
-
-  /** One provider: its logo and name, what it is, whether it is on, and its options. @param {'sherlock' | 'clerk' | 'custom'} id @param {string} name @param {string} what @param {Node | null} fields */
-  const row = (id, name, what, fields) => {
-    marks[id] = h('span', { class: 'prov-default' });
-    const tubs = st.usedBy[id] ?? [];
-    const title = h('span', { class: 'prov-name' }, name);
-    const detail = byId[id]?.enabled ? byId[id]?.detail : undefined;
-    if (id === 'sherlock') {
-      hint(
-        title,
-        noteBody(
-          'shebang account',
-          'The identity service shebang provides, free and with no limits. It is built to be fuss free and stay out of the way: people sign in with a shebang account and your app gets who they are. Shebang services must be on for it to work.',
-          detail ? [['Issuer', detail]] : [],
-        ),
-      );
-    } else if (detail) hint(title, noteBody(name, detail));
-    const blocked = !!byId[id]?.blocked;
-    return h(
-      'div',
-      { class: blocked ? 'auth-prov blocked' : 'auth-prov', dataset: { on: String(!!byId[id]?.enabled) } },
-      h(
-        'div',
-        { class: 'auth-prov-head' },
-        h('img', { class: 'auth-prov-logo', src: `/brands/${id}.svg`, alt: '', width: 40, height: 40 }),
-        h(
-          'div',
-          { class: 'auth-prov-text' },
-          h('div', { class: 'auth-prov-title' }, title, marks[id], tubs.length ? hint(h('span', { class: 'tag' }, `${tubs.length} tub${tubs.length === 1 ? '' : 's'}`), noteBody(`Used by ${tubs.length} tub${tubs.length === 1 ? '' : 's'}`, 'It can\'t be turned off while a tub uses it.', tubs.map((t) => ['Tub', t]))) : null),
-          h('div', { class: 'auth-prov-what' }, what),
-          blocked
-            ? h('p', { class: 'auth-prov-blocked' }, icon('lock', 14), 'Part of Shebang services. ', h('a', { href: location.hash.startsWith('#/welcome') ? '#/welcome/2' : '#/settings/services' }, 'Agree to them'), ' to use it.')
-            : socials(id),
-        ),
-        use[id],
-      ),
-      fields,
-    );
-  };
-
-  const submit = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Save');
-  const form = h(
-    'form',
-    {
-      onsubmit: async (/** @type {SubmitEvent} */ e) => {
-        e.preventDefault();
-        error.replaceChildren();
-        submit.disabled = true;
-        submit.textContent = 'Checking';
+  const submit = h('button', { class: 'btn btn-primary btn-small', type: 'submit' }, 'Save');
+  const form = h('form', {
+    class: 'clerk-options',
+    onchange: () => { keys.hidden = !shared.checked; },
+    onsubmit: async (/** @type {SubmitEvent} */ e) => {
+      e.preventDefault();
+      if (submit.disabled) return;
+      error.replaceChildren();
+      submit.disabled = true;
+      submit.textContent = 'Checking';
+      const saving = (async () => {
         try {
-          const saving = api('PUT', '/v1/auth-providers', {
-            enabled: /** @type {const} */ (['sherlock', 'clerk', 'custom']).filter((id) => use[id].checked),
-            default: def.value,
-            clerk: { shared: clerkMode.own.checked, publishableKey: clerkPk.value, secretKey: clerkSk.value },
-          });
-          saves.set(form, saving.then(() => true, () => false));
-          await saving;
-          await redraw();
+          form.removeAttribute('data-dirty');
+          await save({ clerk: { shared: shared.checked, publishableKey: pk.value, secretKey: sk.value } });
+          return true;
         } catch (err) {
+          form.setAttribute('data-dirty', '');
           error.replaceChildren(errorBox(err));
           submit.disabled = false;
           submit.textContent = 'Save';
+          return false;
         }
-      },
+      })();
+      saves.set(form, saving);
+      await saving;
     },
-    error,
-    h(
-      'div',
-      { class: 'auth-provs' },
-      row('sherlock', 'shebang account', 'People sign in with their shebang account. Each app needs an account page.', null),
-      row('clerk', 'Clerk', 'Hosted sign-in pages and social logins.', clerkFields),
-      row('custom', 'Custom', 'Your agent builds sign-in into the app itself. Nothing leaves your machine.', null),
-    ),
-    h('div', { class: 'actions provider-save' }, submit),
-  );
+  },
+  h('label', { class: 'check' }, perTub, h('span', {}, 'A new Clerk app for each tub', h('small', {}, 'No setup needed. You can claim it later from the tub’s page.'))),
+  h('label', { class: 'check' }, shared, h('span', {}, 'Share one of your Clerk apps across all tubs', own && p.detail ? h('small', {}, p.detail) : null)),
+  keys, error, h('div', { class: 'actions provider-save' }, submit));
   trackDirty(form);
-  // During onboarding there is no Save button: a switch or a new default saves at once, typed keys when moving on.
-  form.addEventListener('change', (e) => {
-    if (!form.closest('.wizard')) return;
-    if (e.target instanceof HTMLInputElement && (e.target.type === 'text' || e.target.type === 'password')) return;
-    form.requestSubmit();
-  });
-  sync();
-  if(!location.hash.startsWith('#/welcome'))saveOnEdit(form,submit);
-  for (const id of /** @type {const} */ (['sherlock', 'clerk', 'custom'])) use[id].addEventListener('change', () => use[id].closest('.auth-prov')?.setAttribute('data-on', String(use[id].checked)));
-  return [
-    h('p', { class: 'muted intro' }, 'Choose how people sign in to the apps you run, or leave it to each app.'),
-    h('div', { class: 'section' }, form),
-  ];
+  saveOnEdit(form, submit);
+  return form;
 }
 
 /** A form's save in flight, settling true if it worked. @type {WeakMap<HTMLFormElement, Promise<boolean>>} */
@@ -14856,12 +14814,11 @@ const WELCOME_LOGOS = { shebang: '/brands/shebang.svg', github: '/brands/github.
 
 /**
  * Onboarding lists that fold into a stack, so a step is not a wall of options.
- * list: the container; items: its options, in order; first: the option to put
- * on top (the chosen one); hide: what else under the list's parent waits for it to open.
- * @type {{ list: string, items: string, peek: number, noun: string, first?: string, hide?: string }[]}
+ * list: the container; items: its options, in order; hide: what else under the
+ * list's parent waits for it to open.
+ * @type {{ list: string, items: string, peek: number, noun: string, hide?: string }[]}
  */
 const WIZARD_STACKS = [
-  { list: '.auth-provs', items: ':scope > .auth-prov', peek: 3, noun: 'sign-in options', first: '[data-on=true]' },
   { list: '.rules-card.stacked .rules', items: ':scope > .rule', peek: 4, noun: 'rules', hide: ':scope > .rules-own, :scope > .rule-add' },
 ];
 /** @type {MutationObserver | undefined} */
@@ -14885,18 +14842,14 @@ function foldWizardStacks(root) {
         const items = /** @type {HTMLElement[]} */ ([...list.querySelectorAll(cfg.items)]);
         if (items.length < 3) continue;
         const open = opened.has(key);
-        const top = cfg.first ? items.find((el) => el.matches(cfg.first ?? '')) : undefined;
-        const order = top ? [top, ...items.filter((el) => el !== top)] : items;
         list.classList.add('fold-stack');
         list.classList.toggle('folded', !open);
-        order.forEach((el, i) => {
+        items.forEach((el, i) => {
           const faded = !open && i > 0;
           el.classList.add('stack-item');
           el.classList.toggle('faded', faded);
           el.classList.toggle('beyond', !open && i >= cfg.peek);
           el.style.setProperty('--depth', String(open ? 0 : Math.min(i, cfg.peek)));
-          // Moving the chosen option up only while folded keeps an open list still under the pointer.
-          el.style.order = open || !top ? '' : String(i);
           el.inert = faded;
         });
         const parent = list.parentElement;
@@ -14934,8 +14887,8 @@ function foldWizardStacks(root) {
       stackWatch?.takeRecords(); // what apply itself changed
     });
   });
-  // Attributes too: choosing an option (aria-pressed, a checked switch) or showing a list changes what folds.
-  stackWatch.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden', 'aria-pressed', 'data-on'] });
+  // Attributes too: choosing an option (aria-pressed) or showing a list changes what folds.
+  stackWatch.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden', 'aria-pressed'] });
   apply();
 }
 
