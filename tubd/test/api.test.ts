@@ -23,6 +23,7 @@ import { WebAssets } from '../src/web.ts';
 import { DatabaseSync } from 'node:sqlite';
 import { JsonHubHost } from '../../mesh/src/host.ts';
 import { Hub, HUB_DEFAULTS } from '../../mesh/src/hub.ts';
+import { termsVersion } from '../web/services-terms.js';
 
 const PW = 'owner password 1';
 const webDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'web');
@@ -91,7 +92,7 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     saveFile: async (name, rel, text, mtime) => (calls.push(`save ${name} ${rel} ${text} ${mtime ?? '-'}`), { path: rel, size: text.length, mtime: 'm2', text, editable: true, lasts: 'update' as const }),
     servicesConsent: () => (consentAnswer === undefined ? {} : { agreed: consentAnswer }),
     setHostedService: async (service, enabled) => ({agreed:true,disabled:enabled?[]:[service]}),
-    setServicesConsent: async (agreed) => (calls.push(`consent ${agreed}`), (consentAnswer = agreed), { agreed }),
+    setServicesConsent: async (agreed, terms) => (calls.push(`consent ${agreed}${terms ? ` ${terms}` : ''}`), (consentAnswer = agreed), { agreed }),
     iconFile: async (name) => {
       const f = path.join(dir, `${name}-icon.svg`);
       await writeFile(f, '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
@@ -553,7 +554,11 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.deepEqual((await (await req('GET', '/v1/instance', { headers: key() })).json()).services, {});
     assert.equal((await req('PUT', '/v1/services/consent', { headers: owner(), body: { agreed: true } })).status, 200);
     assert.deepEqual((await (await req('GET', '/v1/instance', { headers: key() })).json()).services, { agreed: true });
-    assert.deepEqual(calls.splice(0), ['consent true']);
+    const stale = await req('PUT', '/v1/services/consent', { headers: owner(), body: { agreed: true, terms: '2026-01-01' } });
+    assert.equal(stale.status, 409, 'a page from before the terms changed');
+    assert.match((await stale.json()).error, /Reload/);
+    assert.equal((await req('PUT', '/v1/services/consent', { headers: owner(), body: { agreed: true, terms: termsVersion } })).status, 200);
+    assert.deepEqual(calls.splice(0), ['consent true', `consent true ${termsVersion}`]);
   });
 
   it('an address can be paused and resumed', async () => {

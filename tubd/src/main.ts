@@ -276,7 +276,7 @@ const desktop = new DesktopLink({ auth, addresses: () => {
 } });
 const remoteDashboard = remoteEnabled && directory
   ? new RemoteDashboard({ dir: store.stateDir, owner: () => auth.fleetSubject, consent: () => consent.agreed,
-      bind: (sub, session) => auth.bindFleet(sub, session), agree: async () => { await store.setServicesConsent(true); },
+      bind: (sub, session) => auth.bindFleet(sub, session), agree: async terms => { await store.setServicesConsent(true, terms); },
       name: () => instanceSettings.name, profile: () => instanceSettings.profile,
       allowFleet: role => fleetLeader?.allowConnect(role), setRole: role => instanceSettings.setRole(role),
       changed: () => void fleetLeader?.changed().catch(() => {}), store, activity, desktop, view: viewSource(store, activity) }) : undefined;

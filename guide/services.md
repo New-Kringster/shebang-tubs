@@ -5,7 +5,9 @@ For an owner-operated head, read `shebang-tubs guide relay`. A tub can use
 
 Services shebang hosts for tubs, on the owner's shebang account. tubd offers
 them only once the owner turns them on and agrees. `shebang-tubs services`
-says whether they did; if not, build without them or ask the owner.
+says whether they did; if not, build without them or ask the owner. Agreeing
+to the terms, or to new ones when they change, is the owner's to do in the
+dashboard: never answer for them.
 
 ## Asking for them
 

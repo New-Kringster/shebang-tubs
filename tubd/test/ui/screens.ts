@@ -1470,6 +1470,28 @@ export const SCREENS: Screen[] = [
     await p.locator('[data-provider=custom] .signin-note:not(:empty)').waitFor();
   } },
   { name: 'settings-services', hash: '#/settings/services', ready: '.account-meters' },
+  // The owner agreed to older terms: asked once, then a notice until they answer.
+  { name: 'terms-changed', mode: 'terms-changed', hash: '#/', ready: '.terms-dialog[open] .terms-changes li', screenOnly: true },
+  { name: 'terms-changed-later', mode: 'terms-changed', hash: '#/', ready: '.terms-dialog[open]', then: async p => {
+    await p.getByRole('button', { name: 'Not now' }).click();
+    await p.waitForSelector('.terms-dialog', { state: 'detached' });
+    await p.reload();
+    await p.waitForSelector('.overview .terms-notice');
+    await p.waitForSelector('.stress-word');
+    if (await p.locator('.terms-dialog').count()) throw new Error('the terms opened again by themselves');
+  } },
+  { name: 'terms-changed-settings', mode: 'terms-changed', hash: '#/settings/services', ready: '.terms-dialog[open]', then: async p => {
+    await p.keyboard.press('Escape');
+    await p.waitForSelector('.svc-agree .terms-notice');
+  } },
+  { name: 'terms-changed-agreed', mode: 'terms-changed', hash: '#/settings/services', ready: '.terms-dialog[open]', then: async p => {
+    await p.getByRole('button', { name: 'I agree' }).click();
+    await p.waitForSelector('.toast');
+    await p.waitForSelector('.svc-agree .terms-notice', { state: 'detached' });
+    await p.goto(new URL('#/', p.url()).href);
+    await p.waitForSelector('.stress-word');
+    if (await p.locator('.terms-dialog, .terms-notice').count()) throw new Error('asked again after agreeing');
+  } },
   { name: 'settings-desktop', mode: 'desktop-owner', hash: '#/settings/account', ready: 'details[open] .identity-card' },
   { name: 'settings-desktop-password', mode: 'desktop-owner', hash: '#/settings/account', ready: 'details[open] .identity-card', screenOnly: true, then: async p => {
     await p.getByRole('button', { name: 'Switch to a password' }).click();

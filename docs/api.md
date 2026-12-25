@@ -1709,9 +1709,10 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 ### `PUT /v1/services/consent`
 
-`services.consent`: Accept Shebang services, or withdraw. Telemetry is a separate choice and stays as it is.
+`services.consent`: Accept Shebang services, or withdraw. Telemetry is a separate choice and stays as it is. Without the version of the terms, or with an older one, the dashboard asks the owner again.
 
 - `agreed` (boolean, body): agree or withdraw
+- `terms` (string, body, optional): the version of the terms the owner was shown, such as 2026-12-25
 
 ### `POST /v1/services/access-code`
 
