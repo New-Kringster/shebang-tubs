@@ -225,10 +225,15 @@ export async function checkDashboard(dir, flags, binary) {
     await run(`document.cookie='mock=shebang-owner; path=/'; location.reload()`);
     await ready('[data-nav=account] .account-photo');
     await page.locator('[data-key=machine-owner] canvas').waitFor();
+    const photo = await page.locator('[data-key=machine-owner] canvas').evaluate(c => c.toDataURL());
     assert.equal(await page.evaluate(() => document.querySelector('#controls').innerHTML.includes('mock-avatar')), false);
     await run("document.cookie='mock=normal; path=/'; location.reload()");
     await ready('.stress-word');
-    await page.locator('#controls canvas').first().waitFor({ state: 'detached' });
+    // Without a photo the bar draws Tubs' default picture, never the last owner's.
+    await page.waitForFunction(photo => {
+      const mark = document.querySelector('[data-key=machine-owner] canvas');
+      return mark && mark.toDataURL() !== photo;
+    }, photo);
     console.log('The owner’s photo stays local to its session');
     await run("location.hash = '#/tubs'");
     await ready('.group-tile');

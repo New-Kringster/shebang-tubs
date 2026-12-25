@@ -213,13 +213,18 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('.terms-dialog[open] .terms section:nth-child(5) a[href="https://shebang.pro/privacy"][target="_blank"]');
     await p.evaluate(() => document.querySelector('.terms section:nth-child(5)')?.scrollIntoView({ block: 'start' }));
   } },
-  { name: 'onboarding-services-telemetry', mode: 'web-extra', hash: '#/welcome/2', ready: '.wizard .usage-choice input:checked:disabled', then: async p => {
+  { name: 'onboarding-services-records', mode: 'fresh', hash: '#/welcome/2', ready: '.wizard .svc-agree', screenOnly: true, then: async p => {
+    await p.click('.svc-switch');
+    await p.waitForSelector('.terms-dialog[open] .terms section:nth-child(8) li');
+    await p.evaluate(() => document.querySelector('.terms section:nth-child(7)')?.scrollIntoView({ block: 'start' }));
+  } },
+  { name: 'onboarding-services-telemetry', mode: 'web-extra', hash: '#/welcome/2', ready: '.wizard .usage-choice input:checked:enabled', then: async p => {
     await p.click('.usage-choice .linkish');
     await p.waitForSelector('.telemetry-dialog[open]');
   } },
-  { name: 'onboarding-services-optional', mode: 'fresh', hash: '#/welcome/2', ready: '.wizard .usage-choice input:enabled', then: async p => {
+  { name: 'onboarding-services-optional', mode: 'fresh', hash: '#/welcome/2', ready: '.wizard .usage-choice input:checked:enabled', then: async p => {
     await p.locator('.usage-choice input').click();
-    await p.waitForSelector('.usage-choice input:checked:enabled');
+    await p.waitForSelector('.usage-choice input:not(:checked):enabled');
   } },
   { name: 'onboarding-services-connected', mode: 'web-extra', hash: '#/welcome/2', ready: '.wizard .svc-connected' },
   { name: 'onboarding-services-disconnect', mode: 'web-extra', hash: '#/welcome/2', ready: '.wizard .svc-connected', screenOnly: true, then: async (p) => {
@@ -585,7 +590,7 @@ export const SCREENS: Screen[] = [
   // Outside the beta, Settings is where the access code goes, with SbIS and hosted MESH.
   { name: 'settings-services-unlinked', mode:'services-unlinked', hash:'#/settings/services', ready:'.needs-account .svc-account button', screenOnly:true, then: async p => {
     await p.waitForSelector('.needs-account .fold-title input:checked:enabled');
-    await p.waitForSelector('.usage-choice input:checked:disabled');
+    await p.waitForSelector('.usage-choice input:checked:enabled');
   } },
   { name: 'settings-services-public', mode: 'public', hash: '#/settings/services', ready: '.beta-open', then: async (p) => {
     await p.waitForSelector('[data-section=services] .fold-body > .svc-footer:last-child .identity-card');
@@ -1269,8 +1274,8 @@ export const SCREENS: Screen[] = [
       await p.waitForSelector('dialog[open] select');
     },
   },
-  { name:'settings-recent', hash:'#/settings/alerts', ready:'#receipts', then:async p => { await p.locator('#receipts').scrollIntoViewIfNeeded(); } },
-  { name: 'activity', hash: '#/settings/alerts', ready: '#receipts', then: async p => { await p.click('#receipts'); } },
+  { name:'settings-recent', hash:'#/settings/alerts', ready:'#view-activity', then:async p => { await p.locator('#view-activity').scrollIntoViewIfNeeded(); } },
+  { name: 'activity', hash: '#/settings/alerts', ready: '#view-activity', then: async p => { await p.click('#view-activity'); } },
   // The mesh off for the instance: a tub's Mesh says where to switch it on.
   { name: 'tub-mesh-off', mode: 'mesh-off', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
     await openSection(p, 'mesh');

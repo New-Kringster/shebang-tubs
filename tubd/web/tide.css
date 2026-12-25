@@ -141,6 +141,8 @@ body.onboarding .workspace .nav {
 .workspace .nav-item > span:not(.count) {
   display: none;
 }
+/* In a browser Activity is on Overview, in Settings and in search. */
+.workspace .nav #receipts { display: none; }
 .workspace .nav .count {
   position: absolute;
   right: -3px;
