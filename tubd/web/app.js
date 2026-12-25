@@ -951,7 +951,6 @@ const SECTION_WORDS = {
   github: 'Deploy from a repository, and keep each tub\'s code there.',
   disks: 'Whether new tubs get a disk of their own.',
   agents: 'Let an agent deploy and manage tubs with a key of its own.',
-  design: 'Optional: the colours, type and corners every app built here shares. Agents read it before they build a page.',
   rules: 'How agents work here: they read these first, so they go ahead instead of stopping to ask.',
   key: 'The key scripts use. Agents should sign in instead.',
   about: 'This instance: its name, version and ports.',
@@ -3713,7 +3712,7 @@ const SETTINGS_NAMES = /** @type {[string, string][]} */ ([
   ['updates', 'Updates'], ['connect', 'Connect'],
   ['public', 'Web addresses'], ['signin', 'Sign-in for your apps'], ['services', 'Shebang services'], ['analytics', 'Analytics'],
   ['account', 'Your account'], ['github', 'GitHub'], ['snapshots', 'Snapshots'], ['offsite', 'Off-site copies'], ['alerts', 'Alerts'],
-  ['rules', 'House rules'], ['keys', 'Shared keys'], ['design', 'Design system'], ['mesh', 'Mesh and relay'], ['sharing','Sharing'], ['disks', 'Disks'], ['agents', 'Connected agents'], ['key', 'Instance API key'], ['about', 'About this instance'],
+  ['rules', 'House rules'], ['keys', 'Shared keys'], ['mesh', 'Mesh and relay'], ['sharing','Sharing'], ['disks', 'Disks'], ['agents', 'Connected agents'], ['key', 'Instance API key'], ['about', 'About this instance'],
 ]);
 
 /** @typedef {{ label: string, sub?: string, ic: string, words: string, go: () => void, rank: number, tool?: string }} GoItem */
@@ -13277,9 +13276,6 @@ async function showSettings(open) {
   const sharedKeys = fold('lock', 'Shared keys');
   sharedKeys.body.append(keysCard(sharedKeys.status));
 
-  const design = fold('palette', 'Design system');
-  design.body.append(designCard(design.status));
-
   const agents = fold('bot', 'Connected agents');
   agents.body.append(sectionAct(btn('plus', 'Connect an agent', { class: 'btn btn-small agent-setup', onclick: () =>
       setupDialog('Connect an agent', () => agentCard({ renew: true })) })), agentList(), agentHostPanel(inst, h, api));
@@ -13345,11 +13341,10 @@ async function showSettings(open) {
       { id: 'services', el: shebang.el },
       { id: 'github', el: asFold(githubCard(false)) },
     ] },
-    { id: 'apps', title: 'Apps', icon: 'grid', about: 'App sign-in, analytics, shared keys and design', secs: [
+    { id: 'apps', title: 'Apps', icon: 'grid', about: 'App sign-in, analytics and shared keys', secs: [
       { id: 'signin', el: asFold(providersCard(false)) },
       { id: 'analytics', el: asFold(analyticsCard(false)) },
       { id: 'keys', el: sharedKeys.el },
-      { id: 'design', el: design.el },
     ] },
     { id: 'network', title: 'Network', icon: 'globe', about: 'Web addresses, Connect, mesh and sharing', secs: [
       { id: 'public', el: asFold(tunnelCard(false)) },
@@ -16133,227 +16128,6 @@ function rulesCard(opts = {}) {
     .then(draw)
     .catch((err) => box.replaceChildren(errorBox(err)));
   return box;
-}
-
-/** @typedef {'background' | 'surface' | 'text' | 'muted' | 'accent' | 'accentText' | 'danger'} ColorKey */
-/** @typedef {Record<ColorKey, string>} Palette */
-/** @typedef {{ name?: string, mode: 'light' | 'dark' | 'both', colors: Palette, dark?: Palette, fonts: { heading: string, body: string, mono?: string }, fontUrl?: string, radius: number, notes?: string, updatedAt?: string }} Design */
-/** @typedef {{ set: boolean, design?: Design, css?: string, markdown: string }} DesignView */
-
-/** The colours of a design system, in order, with what each is for. @type {[ColorKey, string][]} */
-const DESIGN_COLORS = [
-  ['background', 'Page'],
-  ['surface', 'Cards and inputs'],
-  ['text', 'Text'],
-  ['muted', 'Secondary text and borders'],
-  ['accent', 'Buttons and links'],
-  ['accentText', 'Text on buttons'],
-  ['danger', 'Errors'],
-];
-const DESIGN_DARK = { background: '#14161a', surface: '#1e2127', text: '#e9ebef', muted: '#9298a3', accent: '#7ea2ff', accentText: '#0d1320', danger: '#ff6b5e' };
-
-/**
- * An agent creates the shared design. The owner can preview, edit or remove it.
- * @param {(text: string, tone?: string) => void} [status] the fold's status line
- */
-function designCard(status) {
-  const box = h('div', { class: 'design-card' }, skelRows(3));
-  /** @param {DesignView} v */
-  const show = (v) => {
-    status?.(v.set && v.design ? (v.design.name ?? 'Set') : 'Not set', v.set ? 'ok' : 'off');
-    box.replaceChildren(...(v.set && v.design ? summary(v.design, v.css ?? '') : none()));
-  };
-  const reload = () =>
-    api('GET', '/v1/design')
-      .then(show)
-      .catch((err) => box.replaceChildren(errorBox(err)));
-
-  const prompt = [
-    'I want the apps on my shebang tubs instance to share one look.',
-    'Ask me how they should look and feel (colours, fonts, light or dark, corners), show me what you have in mind, then save it with',
-    '  shebang-tubs design set design.json',
-    '(shebang-tubs help design shows the file). From then on the guide gives it to every agent that builds a page here.',
-    'When I later say what I like or don\'t about how an app looks, change the design system to match and tell me what you changed.',
-  ].join('\n');
-  const none = () => [
-    identityCard(null, 'No shared style yet', 'Give your agent the prompt to create one for your apps.',
-      btn('copy', 'Copy prompt', {
-        class: 'btn btn-small',
-        onclick: async () => {
-          try {
-            await navigator.clipboard.writeText(prompt);
-            toast('Copied: paste it to your agent');
-          } catch {
-            toast('Copy is blocked here; select the text below and copy it', 'bad');
-          }
-        },
-      }),
-    ),
-    h('details', { class: 'alt section' }, h('summary', {}, 'See what is copied'), h('pre', { class: 'logs agent-prompt', tabindex: '0' }, prompt)),
-  ];
-
-  /** @param {Design} d @param {string} css */
-  const summary = (d, css) => [
-    designPreview(d),
-    h(
-      'p',
-      { class: 'muted small' },
-      `${d.mode === 'both' ? 'Light and dark' : d.mode === 'dark' ? 'Dark' : 'Light'} · ${d.fonts.heading}${d.fonts.body !== d.fonts.heading ? ` and ${d.fonts.body}` : ''} · ${d.radius} px corners`,
-      d.updatedAt ? ` · set ${when(d.updatedAt)}` : '',
-    ),
-    d.notes ? h('blockquote', { class: 'design-notes' }, d.notes) : null,
-    h(
-      'div',
-      { class: 'row' },
-      btn('pencil', 'Edit', { class: 'btn', onclick: () => edit(d) }),
-      btn('copy', 'Copy CSS', {
-        class: 'btn btn-quiet',
-        onclick: async () => {
-          try {
-            await navigator.clipboard.writeText(css);
-            toast('Copied the CSS');
-          } catch {
-            toast('Copy is blocked here', 'bad');
-          }
-        },
-      }),
-      btn('trash', 'Remove', {
-        class: 'btn btn-quiet',
-        onclick: async () => {
-          const ok = await confirmDialog({ title: 'Remove the design system?', words: 'New apps get individual designs. Existing apps stay unchanged.', act: 'Remove', danger: true });
-          if (!ok) return;
-          try {
-            show(await api('DELETE', '/v1/design'));
-            toast('Removed the design system');
-          } catch (err) {
-            toast(String(/** @type {any} */ (err)?.message ?? err), 'bad');
-          }
-        },
-      }),
-    ),
-  ].filter((x) => x !== null);
-
-  /** Edit an existing design. @param {Design} cur */
-  const edit = (cur) => {
-    /** @type {Design} */
-    const d = structuredClone(cur);
-    if (!d.dark) d.dark = { ...DESIGN_DARK };
-    const preview = h('div', {});
-    const err = h('div', {});
-    const redraw = () => preview.replaceChildren(designPreview(d));
-    const text = (/** @type {string} */ label, /** @type {string} */ value, /** @type {(v: string) => void} */ set, /** @type {Record<string, any>} */ props = {}) =>
-      h('label', { class: 'field' }, h('span', {}, label), h('input', { type: 'text', value, ...props, oninput: (/** @type {Event} */ e) => (set(/** @type {HTMLInputElement} */ (e.target).value), redraw()) }));
-    /** @param {Palette} p @param {string} scheme */
-    const colourRows = (p, scheme) =>
-      DESIGN_COLORS.map(([k, label]) => {
-        const hex = /** @type {HTMLInputElement} */ (h('input', { type: 'text', value: p[k], maxlength: '7', spellcheck: 'false', class: 'mono', 'aria-label': `${label} (${scheme}), as #rrggbb` }));
-        const pick = /** @type {HTMLInputElement} */ (h('input', { type: 'color', value: p[k], 'aria-label': `${label} (${scheme})` }));
-        pick.oninput = () => ((p[k] = pick.value), (hex.value = pick.value), redraw());
-        hex.oninput = () => {
-          if (/^#[0-9a-fA-F]{6}$/.test(hex.value)) ((p[k] = hex.value.toLowerCase()), (pick.value = p[k]), redraw());
-        };
-        return h('div', { class: 'design-colour' }, pick, hex, h('span', {}, label));
-      });
-    const darkCol = h('div', { class: 'design-scheme' }, h('h4', {}, 'Dark'), ...colourRows(/** @type {Palette} */ (d.dark), 'dark'));
-    const lightTitle = h('h4', {}, d.mode === 'dark' ? 'Colours' : 'Light');
-    const showModes = () => {
-      darkCol.hidden = d.mode !== 'both';
-      lightTitle.textContent = d.mode === 'both' ? 'Light' : 'Colours';
-    };
-    showModes();
-    const modes = h(
-      'div',
-      { class: 'seg seg-small', role: 'radiogroup', 'aria-label': 'Light or dark' },
-      /** @type {[Design['mode'], string][]} */ ([['light', 'Light'], ['dark', 'Dark'], ['both', 'Both, following the device']]).map(([v, label]) =>
-        h('label', { class: 'seg-opt' }, h('input', { type: 'radio', name: 'design-mode', value: v, checked: d.mode === v, onchange: () => ((d.mode = v), showModes(), redraw()) }), h('span', {}, label)),
-      ),
-    );
-    const radiusOut = h('output', {}, `${d.radius} px`);
-    const radius = h('input', {
-      type: 'range', min: '0', max: '32', step: '1', value: String(d.radius), 'aria-label': 'Corner radius',
-      oninput: (/** @type {Event} */ e) => ((d.radius = Number(/** @type {HTMLInputElement} */ (e.target).value)), (radiusOut.textContent = `${d.radius} px`), redraw()),
-    });
-    const notes = /** @type {HTMLTextAreaElement} */ (h('textarea', { rows: '4', maxlength: '4000', placeholder: 'How things should feel, and anything agents should do or avoid. Such as: calm and roomy, no gradients, buttons say what they do.' }));
-    notes.value = d.notes ?? '';
-    notes.oninput = () => (d.notes = notes.value);
-    const save = btn('check', 'Save', { class: 'btn btn-primary', type: 'submit' });
-    const form = h(
-      'form',
-      {
-        class: 'design-edit',
-        onsubmit: async (/** @type {SubmitEvent} */ e) => {
-          e.preventDefault();
-          err.replaceChildren();
-          const body = {
-            ...(d.name?.trim() ? { name: d.name.trim() } : {}),
-            mode: d.mode,
-            colors: d.colors,
-            ...(d.mode === 'both' ? { dark: d.dark } : {}),
-            fonts: { heading: d.fonts.heading, body: d.fonts.body, ...(d.fonts.mono?.trim() ? { mono: d.fonts.mono } : {}) },
-            ...(d.fontUrl?.trim() ? { fontUrl: d.fontUrl.trim() } : {}),
-            radius: d.radius,
-            ...(d.notes?.trim() ? { notes: d.notes } : {}),
-          };
-          save.replaceWith(pending('Saving…'));
-          try {
-            show(await api('PUT', '/v1/design', body));
-            toast('Set the design system');
-          } catch (x) {
-            form.querySelector('.pending')?.replaceWith(save);
-            err.replaceChildren(errorBox(x));
-          }
-        },
-      },
-      text('Name (optional)', d.name ?? '', (v) => (d.name = v), { maxlength: '60', placeholder: 'Such as: Studio' }),
-      h('div', { class: 'field' }, h('span', {}, 'Light or dark'), modes),
-      h('div', { class: 'design-schemes' }, h('div', { class: 'design-scheme' }, lightTitle, ...colourRows(d.colors, 'light')), darkCol),
-      h(
-        'div',
-        { class: 'design-fonts' },
-        text('Headings font', d.fonts.heading, (v) => (d.fonts.heading = v.trim()), { required: true, maxlength: '60' }),
-        text('Text font', d.fonts.body, (v) => (d.fonts.body = v.trim()), { required: true, maxlength: '60' }),
-        text('Code font (optional)', d.fonts.mono ?? '', (v) => (d.fonts.mono = v.trim()), { maxlength: '60' }),
-      ),
-      text('Where the fonts load from (optional)', d.fontUrl ?? '', (v) => (d.fontUrl = v), { type: 'url', placeholder: 'https://fonts.googleapis.com/css2?family=…' }),
-      h('label', { class: 'field' }, h('span', {}, 'Corners'), h('div', { class: 'row' }, radius, radiusOut)),
-      h('label', { class: 'field' }, h('span', {}, 'In your words (optional)'), notes),
-      h('div', { class: 'field' }, h('span', {}, 'How it looks'), preview),
-      err,
-      h('div', { class: 'actions' }, btn('x', 'Cancel', { class: 'btn btn-quiet', onclick: () => reload() }), save),
-    );
-    redraw();
-    saveOnEdit(form,save);
-    box.replaceChildren(form);
-  };
-
-  reload();
-  return box;
-}
-
-/**
- * A small page in the design system's own colours, type and corners: a
- * heading, text, a field and buttons, in light and dark side by side for both.
- * The fonts show when this device has them (the dashboard loads no fonts from
- * elsewhere).
- * @param {Design} d
- */
-function designPreview(d) {
-  /** @param {Palette} p @param {string} label */
-  const page = (p, label) => {
-    const el = h(
-      'div',
-      { class: 'design-preview', 'aria-label': `${label} preview` },
-      h('div', { class: 'dp-head' }, d.name || 'Your app'),
-      h('p', { class: 'dp-text' }, 'Body text sits on the page, ', h('span', { class: 'dp-muted' }, 'with quieter notes beside it.')),
-      h('div', { class: 'dp-card' }, h('span', { class: 'dp-field' }, 'An input'), h('span', { class: 'dp-btn' }, 'Save'), h('span', { class: 'dp-danger' }, 'Delete')),
-    );
-    for (const [k] of DESIGN_COLORS) el.style.setProperty(`--dp-${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`, p[k]);
-    el.style.setProperty('--dp-radius', `${d.radius}px`);
-    el.style.setProperty('--dp-heading', `"${d.fonts.heading}", system-ui, sans-serif`);
-    el.style.setProperty('--dp-body', `"${d.fonts.body}", system-ui, sans-serif`);
-    return el;
-  };
-  return d.mode === 'both' && d.dark ? h('div', { class: 'design-previews' }, page(d.colors, 'Light'), page(d.dark, 'Dark')) : h('div', { class: 'design-previews' }, page(d.colors, d.mode === 'dark' ? 'Dark' : 'Light'));
 }
 
 /**

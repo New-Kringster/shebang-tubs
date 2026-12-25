@@ -947,26 +947,16 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.match(await (await req('GET', '/v1/guide', { headers: key() })).text(), /## The owner's house rules\n\nNone set\./);
   });
 
-  it('keeps the owner\'s design system: every agent reads it, one with settings access sets it', async () => {
-    const none = (await (await req('GET', '/v1/design', { headers: key() })).json()) as { set: boolean; markdown: string };
-    assert.equal(none.set, false);
-    assert.match(none.markdown, /None set/);
-    const colors = { background: '#ffffff', surface: '#f2f3f5', text: '#1d2026', muted: '#6a707c', accent: '#2c5fd4', accentText: '#ffffff', danger: '#c2352b' };
-    const body = { name: 'Studio', colors, fonts: { heading: 'Archivo', body: 'Archivo' }, radius: 6 };
-    assert.equal((await req('PUT', '/v1/design', { body, headers: key() })).status, 403, 'setting it is in the settings group');
-    assert.equal((await req('PUT', '/v1/design', { body: { ...body, radius: 99 }, headers: owner() })).status, 400);
-    // The default grant has settings: the owner can ask their agent to set it up.
-    const set = await req('PUT', '/v1/design', { body, headers: instanceKey() });
-    assert.equal(set.status, 200);
-    const v = (await set.json()) as { set: boolean; design: { radius: number }; css: string };
-    assert.equal(v.design.radius, 6);
-    assert.match(v.css, /--ds-radius: 6px;/);
-    const read = (await (await req('GET', '/v1/design', { headers: key() })).json()) as { set: boolean; css: string };
-    assert.equal(read.set, true);
-    assert.match(await (await req('GET', '/v1/guide/ui', { headers: key() })).text(), /The owner chose "Studio"[\s\S]*\| `--ds-accent` \| #2c5fd4 \|/);
-    assert.equal((await req('DELETE', '/v1/design', { headers: key() })).status, 403);
-    assert.equal((await req('DELETE', '/v1/design', { headers: owner() })).status, 200);
-    assert.match(await (await req('GET', '/v1/guide/ui', { headers: key() })).text(), /## The owner's design system\n\nNone set/);
+  it('has no shared design system: the guide gives each app a look of its own', async () => {
+    for (const method of ['GET', 'PUT', 'DELETE']) {
+      assert.equal((await req(method, '/v1/design', { ...(method === 'PUT' ? { body: {} } : {}), headers: owner(method !== 'GET') })).status, 404, method);
+    }
+    const ui = await (await req('GET', '/v1/guide/ui', { headers: key() })).text();
+    assert.match(ui, /Give each app a look that suits it/);
+    assert.match(ui, /change that app only/);
+    for (const topic of ['', '/ui', '/commands']) {
+      assert.doesNotMatch(await (await req('GET', '/v1/guide' + topic, { headers: key() })).text(), /\{\{design|design system|design set|--ds-/i, topic);
+    }
   });
 
   it('names the instance, and keeps a private dashboard off its public address', async () => {

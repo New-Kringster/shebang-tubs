@@ -837,8 +837,6 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       }
       // The connect code the Connect an agent text carries (made up), and a new one.
       if (p === '/v1/agents/connect') return json(200, { code: req.method === 'POST' ? 'tubc_N3wC0deN3wC0deN3wC0deN3wC0deN3wC' : 'tubc_xK9pQ2mVb7sLr4TyWn8eHj3uZa6cFd1G', createdAt: ago(86_400_000) });
-      // No design system yet (Settings > Design system starts from nothing).
-      if (p === '/v1/design' && req.method === 'GET') return json(200, { set: false, markdown: "## The owner's design system\n\nNone set." });
       // Shared keys: one kept and used, one kept and unused, one a tub waits for.
       if (p === '/v1/keys' && req.method === 'GET') {
         return json(200, mode === 'fresh' || mode === 'keys-empty' ? { keys: [], wanted: [] } : {
