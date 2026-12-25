@@ -209,10 +209,16 @@ one (`mtime` from the read, so a file changed in between is not overwritten).
 ## History and snapshots
 
 Every deploy, saved file and icon change is a **version** of the tub's code,
-kept in a git repository of its own under `.tubd/history`. The tub's page
-lists them under History; **Revert** puts an earlier one back (the data
-stays as it is), and the revert is a new version you can undo the same way.
-Data and secrets are never part of the history.
+kept in a git repository of its own under `.tubd/history`. Data and secrets
+are never part of the history.
+
+A tub's **Deploys** starts with how long ago the version running now was
+deployed, then draws every deploy as a tree, newest first, coloured by
+branch. **Revert** on an earlier deploy puts its code back (the data stays
+as it is), and the revert is a new version you can undo the same way. The
+camera switch adds snapshots to the tree, to go back to the data of that
+moment too. Version history, under the tree, has the versions no deploy in
+it has: saved files, icon changes and older deploys.
 
 **Snapshots** keep the data: `data/`, `restore/` and `.env`, quiesced the
 way an export is. One is taken before every deploy, revert and restore, once
@@ -230,9 +236,10 @@ For agents: `GET /v1/tubs/<name>/history`, `POST /v1/tubs/<name>/revert
 
 ## Deploy from GitHub
 
-Connect GitHub in Settings > GitHub: click **Connect GitHub**, enter the
-code GitHub shows and approve (or paste a token with the `repo` scope). Then
-a tub can follow a repository: on its page under History choose **Connect a
+Connect GitHub in Settings > GitHub: click **Connect GitHub**. The code shows
+(already copied) for three seconds, then GitHub opens by itself: paste the code
+there and approve (or paste a token with the `repo` scope). Then
+a tub can follow a repository: on its page under Deploys choose **Connect a
 repository**, pick the repository (or a new private one), the branch and the
 folder that holds the tub. That folder must hold the whole tub: its
 `tub.yaml`, `compose.yaml` and everything they use. **From GitHub** on the
@@ -243,6 +250,11 @@ dashboard has a public address it adds a webhook, and pushes deploy within
 seconds. A commit that fails to deploy leaves the tub running the last good
 one. An upload to a tub that follows GitHub is pushed to the repository too,
 unless GitHub has commits tubd has not deployed yet.
+
+**Preview** on a branch runs it as a tub of its own, with empty data, next to
+the live one. **Publish** on its newest build puts exactly that code live,
+until the next push to the branch the tub follows. A build is published only
+while it is newer than the live version, and never from a fork.
 
 Agents: `POST /v1/github/repos {name}` makes a private repository, and
 `PUT /v1/tubs/<name>/source {repo, branch?, dir?}` makes a tub follow it (an

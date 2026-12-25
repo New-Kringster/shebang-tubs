@@ -1,0 +1,107 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>
+*{box-sizing:border-box}body{margin:0}
+.lab{font-size:13px;color:var(--muted-foreground);margin:0 0 8px}.lab+*{margin-bottom:28px}
+.pane{background:#0f0f0f;color:#f6f6f2;border-radius:24px;padding:22px 20px 14px;font-family:Archivo,var(--font-sans);box-shadow:inset 0 0 0 1px #ffffff14}
+.hero{padding:0 4px 18px;border-bottom:1px solid #ffffff1a;margin-bottom:10px}
+.hero b{display:block;font-size:clamp(38px,8vw,60px);line-height:1;font-weight:800;letter-spacing:-.035em}
+.hero p{margin:12px 0 0;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;color:#d2d3d4;font-size:15px}
+.br{color:var(--c);font-weight:650;font-size:13px;white-space:nowrap}
+.br::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--c);margin-right:6px}
+.g{position:relative}.g>svg{position:absolute;left:0;top:0;overflow:visible}
+.r{height:66px;display:flex;align-items:center;gap:12px;border-radius:15px;padding-right:8px;transition:opacity .15s}
+.r:hover{background:#ffffff0a}
+.r time{font-size:20px;font-weight:750;letter-spacing:-.02em;width:142px;flex:none;white-space:nowrap}
+.m{flex:1;min-width:0}.m .t,.m .s{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.t{font-size:14.5px;color:#d2d3d4}.s{font-size:13px;color:#b5b7bb;margin-top:3px}
+.bad{color:#ff6b61;font-weight:650}
+.btn{font:600 13px Archivo,var(--font-sans);color:#f6f6f2;background:#1c1c1c;border:0;border-radius:99px;padding:8px 14px;flex:none}
+.live{background:#fff;color:#040404;border-radius:99px;padding:3px 9px;font-size:12px;font-weight:700}
+.un{border-top:1px solid #ffffff1a;margin-top:10px;padding:12px 4px 0}
+.un .r{height:52px}.un .r>:not(.btn){opacity:.65}.un i{width:14px;height:14px;border-radius:50%;border:2px solid var(--c);flex:none}
+@media(max-width:560px){.pane{padding:20px 12px 10px}.r{gap:8px;height:78px}.r .m{align-self:center}.r .w{display:block}.r time{width:auto;display:block;font-size:19px}.t{font-size:13.5px}}
+.w{display:flex;align-items:center;gap:12px;flex:1;min-width:0}
+.un .br::before{display:none}
+.hero b{color:#fff;text-shadow:0 0 14px #ffffff66,0 0 60px color-mix(in oklab,var(--h) 60%,transparent)}
+.pane{overflow:hidden}
+.dot{filter:drop-shadow(0 0 3px var(--c)) drop-shadow(0 0 9px color-mix(in oklab,var(--c) 70%,transparent))}
+.dot.prod{filter:drop-shadow(0 0 4px var(--c)) drop-shadow(0 0 12px var(--c)) drop-shadow(0 0 30px var(--c))}
+.aura{transform-box:fill-box;transform-origin:center;animation:br 3.6s ease-in-out infinite}
+@keyframes br{0%,100%{opacity:.55;transform:scale(.88)}50%{opacity:1;transform:scale(1.12)}}
+@media(prefers-reduced-motion:reduce){.aura{animation:none}}
+.r.prod time{color:#fff;text-shadow:0 0 10px #ffffff66,0 0 30px var(--c)}
+.s:has(.live){overflow:visible!important}.s .live{padding:2px 8px}
+.r.prod .live{box-shadow:0 0 9px #dfeaff80,0 0 30px #dfeaff55}.hero .live{box-shadow:0 0 9px #dfeaff80,0 0 38px #dfeaff57}
+.r:hover>*,.r:focus-visible>*{opacity:1!important}
+.r{position:relative}
+.acts{position:absolute;right:8px;top:0;bottom:0;display:flex;align-items:center;gap:8px}
+.go{opacity:0;pointer-events:none;transform:translateX(6px);transition:opacity .15s,transform .15s;cursor:pointer}
+.r:hover .go,.r:focus-within .go{opacity:1;pointer-events:auto;transform:none}
+.go.rev{background:#e23a30;color:#fff;box-shadow:0 0 9px #ff4a3f80,0 0 30px #ff4a3f4d}
+.go.pub{background:#fff;color:#050505;box-shadow:0 0 9px #dfeaff80,0 0 30px #dfeaff55}
+.r:hover:has(.go) .m,.r:focus-within:has(.go) .m{-webkit-mask:linear-gradient(90deg,#000 calc(100% - 200px),#0000 calc(100% - 150px));mask:linear-gradient(90deg,#000 calc(100% - 200px),#0000 calc(100% - 150px))}
+.shade{--c:#77797e!important}.shade time,.shade .t,.shade .s{color:#77797e}
+.shade:is(:hover,:focus-visible){--c:var(--own)!important}.shade:is(:hover,:focus-visible) time{color:#f6f6f2}.shade:is(:hover,:focus-visible) .t{color:#d2d3d4}.shade:is(:hover,:focus-visible) .s{color:#b5b7bb}.shade .w{transition:opacity .18s}
+dialog{border:0;background:none;color:#fff;font-family:Archivo,var(--font-sans);padding:16px;width:min(520px,calc(100vw - 32px));text-align:center}
+dialog::backdrop{background:#000000db;backdrop-filter:blur(14px)}dialog h3{margin:0 0 22px;font-size:clamp(22px,6vw,27px);font-weight:600;letter-spacing:-.03em;line-height:1.2;text-wrap:balance}
+dialog div{display:flex;justify-content:center;align-items:center;gap:8px}
+.cancel{font:600 15px Archivo,var(--font-sans);color:#b5b7bb;background:none;border:0;padding:11px 20px;border-radius:99px;cursor:pointer}.cancel:hover{color:#fff}.cancel:focus-visible{outline:2px solid #fff}
+dialog .go{opacity:1;transform:none;pointer-events:auto;font-size:15px;padding:11px 24px}
+@media(max-width:560px){.acts{flex-direction:column;justify-content:center;gap:5px}.acts .btn{padding:6px 12px}.r:hover:has(.go) .m,.r:focus-within:has(.go) .m{-webkit-mask:none;mask:none}}
+.r.snap{height:46px}.snap time{font-size:15px;font-weight:600}.snap .s{margin:0}.snap b{color:#d2d3d4;font-weight:600}
+.hero{position:relative}.tog{position:absolute;right:0;top:4px;width:60px;height:34px;padding:0;border:1px solid #ffffff2b;border-radius:99px;background:#040404;cursor:pointer;transition:background .18s,border-color .18s,box-shadow .18s}
+.tog svg{position:absolute;left:3px;top:3px;box-sizing:border-box;width:26px;height:26px;padding:5px;border-radius:50%;background:#3a3b3f;color:#f6f6f2;transition:translate .2s cubic-bezier(.3,.8,.3,1),background .18s,color .18s}
+.tog:hover svg{background:#4a4b50}.tog[aria-checked=true]{background:#4df5b4;border-color:#4df5b4;box-shadow:0 0 9px #4df5b480,0 0 38px #4df5b457}.tog[aria-checked=true] svg{translate:26px 0;background:#0b0b0b;color:#fff}.tog:focus-visible{outline:2px solid #fff;outline-offset:3px}
+@media(prefers-reduced-motion:reduce){.tog,.tog svg{transition:none}}
+@media(max-width:560px){.r.snap{height:56px}.snap time{font-size:15px}.snap .s{margin-top:2px}.r.snap:hover:has(.go) .m,.r.snap:focus-within:has(.go) .m{-webkit-mask:linear-gradient(90deg,#000 calc(100% - 110px),#0000 calc(100% - 84px));mask:linear-gradient(90deg,#000 calc(100% - 110px),#0000 calc(100% - 84px))}.tog{top:1px}}
+.r,.nd,.ln{transition:opacity .18s}.nd>g,.lit{transition:opacity .18s}.lit{opacity:.45}
+.foc [data-b]:not(.on){opacity:.22}.foc .on .lit{opacity:1}.foc .nd.hot>g{opacity:1}
+.crown path{filter:drop-shadow(0 0 3px #ffd34dcc) drop-shadow(0 0 9px #ffb52e80)}
+.more{display:block;margin:4px auto 6px;position:relative}
+</style></head><body>
+<p class="lab">A tub that follows GitHub</p>
+<div class="pane" style="--h:#22d3f5"><div class="hero"><button class="tog" type="button" role="switch" aria-label="Snapshots" title="Show snapshots" aria-checked="false" data-for="a"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3"/></svg></button><b>42 mins ago</b><p><span class="live">Live</span><span class="br" style="--c:#22d3f5">main</span>Merged the login fix</p></div>
+<div class="g" id="a"></div><button class="btn more" id="more">Show all 9</button>
+<div class="un"><div class="r" tabindex="0" data-b="offline-mode" style="--c:#c9f04d"><i></i><div class="m"><div class="t"><span class="br" style="--c:#c9f04d">offline-mode</span></div><div class="s">Changed 3 hours ago, not deployed</div></div><button class="btn">Preview</button></div></div></div>
+<p class="lab">A template tub, like Browserless</p>
+<div class="pane" style="--h:#22d3f5"><div class="hero"><button class="tog" type="button" role="switch" aria-label="Snapshots" title="Show snapshots" aria-checked="false" data-for="b"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3"/></svg></button><b>18 days ago</b><p><span class="live">Live</span>Deployed the Browserless template</p></div><div class="g" id="b"></div></div>
+<dialog id="dlg"></dialog>
+<script>
+const C={main:'#22d3f5','fix-login':'#23b07d','tag-filters':'#b267ff','print-dark':'#ff8fc7'},phone=innerWidth<=560,H=phone?78:66,X=l=>14+l*(phone?17:26),HS=phone?56:46;
+function draw(id,all,lanes,links,open,snaps){
+const seq=[],at=i=>(snaps||[]).filter(n=>n.after==i).forEach(n=>seq.push({n,i:Math.max(i,0)}));at(-1);all.forEach((r,i)=>{seq.push({r,i});at(i)});
+const top=[];let hh=0;for(const q of seq){q.y=hh;if(q.r)top[q.i]=hh;hh+=q.n?HS:H}
+const Y=i=>top[i]+H/2;const F=[1,1,1,.5,.24,.08],cut=!open&&all.length>3,rows=cut?all.slice(0,6):all,vis=cut?seq.filter(q=>q.i<6):seq,TH=vis.reduce((n,q)=>n+(q.n?HS:H),0),FS=cut?Y(2)/TH:1,op=i=>(cut?F[i]:1)*(all[i].b=='main'||all[i].gone?1:.65);const w=X(lanes-1)+(phone?16:24);let pm='',d='';const L={},add=(l,q)=>L[l]=(L[l]||'')+q,nameOf=l=>all.find(r=>r.l==l).b;const gone=new Set(all.filter(r=>r.gone).map(r=>r.l));
+for(const [k,...a] of links){if(k=='v'){const v=`M${X(a[0])} ${Y(a[1])}V${Y(a[2])}`;a[0]?add(a[0],v):pm+=v;continue}
+ // low row a[1] on lane a[0] rises to row a[3] on lane a[2]; turn sits just above the low row for a split, just below the high row for a merge
+ const x0=X(a[0]),x1=X(a[2]),s=Math.sign(x1-x0),m=k=='s'?top[a[1]]:top[a[3]]+H,r=phone?8:12;
+ const q=`M${x0} ${Y(a[1])}V${m+r}Q${x0} ${m} ${x0+s*r} ${m}H${x1-s*r}Q${x1} ${m} ${x1} ${m-r}V${Y(a[3])}`;add(a[0]||a[2],q)}
+rows.forEach((r,i)=>{const x=X(r.l),y=Y(i),c=C[r.b],hot=`color-mix(in oklab,${c} 78%,#fff)`;
+d+=`<g class="nd" data-b="${r.b}" data-k="r${i}"><g opacity="${op(i)}" style="--c:${c}">`+(r.gone?`<circle cx="${x+1.5}" cy="${y+2.5}" r="10" fill="#000" style="filter:blur(3px)"/><circle cx="${x}" cy="${y}" r="9" fill="#303136" style="filter:blur(1.3px)"/>`:'')+(r.live?`<defs><radialGradient id="${id}au"><stop offset="0" stop-color="${c}" stop-opacity=".85"/><stop offset=".35" stop-color="${c}" stop-opacity=".32"/><stop offset="1" stop-color="${c}" stop-opacity="0"/></radialGradient></defs><circle class="aura" cx="${x}" cy="${y}" r="38" fill="url(#${id}au)"/>`:'')+
+(r.gone?'':r.bad?`<circle class="dot" cx="${x}" cy="${y}" r="8" fill="none" stroke="${hot}" stroke-width="2.5"/><path d="M${x-3} ${y-3}l6 6m0-6l-6 6" stroke="#ff6b61" stroke-width="2" stroke-linecap="round"/>`:`<circle class="dot ${r.live?'prod':''}" cx="${x}" cy="${y}" r="${r.live?10:8.5}" fill="${hot}"/>`+(r.live?`<circle cx="${x}" cy="${y}" r="5" fill="#fff" style="filter:blur(1.5px)"/><g class="crown" transform="translate(${x+6} ${y-12}) rotate(24)"><path d="M-8 5.5-9-3.5-4 .3 0-6.5 4 .3 9-3.5 8 5.5z" fill="#ffd34d" stroke="#fff3c4" stroke-width=".9" stroke-linejoin="round"/></g>`:''))+'</g></g>'});
+if(seq[0].n)pm+=`M${X(0)} ${seq[0].y+HS/2}V${Y(all.findIndex(r=>r.l==0))}`;
+vis.filter(q=>q.n).forEach(q=>{const x=X(0),y=q.y+HS/2;d+=`<g class="nd" data-b="main"><g transform="translate(${x-8.5} ${y-8.5}) scale(.71)" fill="none" stroke="#f6f6f2" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" opacity="${(cut?F[q.i]:1)*.8}"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3"/></g></g>`});
+const holes=vis.map(q=>`<circle cx="${X(q.n?0:q.r.l)}" cy="${q.y+(q.n?HS:H)/2}" r="${q.n?13:q.r.live?9:11}" fill="#000"/>${q.r?.live?`<circle cx="${X(0)+4}" cy="${q.y+H/2-12}" r="10" fill="#000"/>`:''}`).join('');
+const el=document.getElementById(id);
+el.innerHTML=`<svg width="${w}" height="${TH}" aria-hidden="true"><defs><linearGradient id="${id}ln" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="${TH}"><stop offset="0" stop-color="#f6f6f2"/><stop offset="${FS}" stop-color="#f6f6f2"/><stop offset="1" stop-color="#f6f6f2" stop-opacity="${cut?0:1}"/></linearGradient></defs>${[["sk","#000"],["sg","#2b2c30"]].map(([n,c])=>`<defs><linearGradient id="${id}${n}" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="${TH}"><stop offset="${FS}" stop-color="${c}"/><stop offset="${cut?.92:1}" stop-color="${c}" stop-opacity="${cut?0:1}"/></linearGradient></defs>`).join("")}<mask id="${id}mk" maskUnits="userSpaceOnUse" x="-40" y="-40" width="${w+80}" height="${TH+80}"><rect x="-40" y="-40" width="${w+80}" height="${TH+80}" fill="#fff"/>${holes}</mask><g mask="url(#${id}mk)">${Object.entries(L).sort((x,y)=>gone.has(+y[0])-gone.has(+x[0])).map(([l,q])=>`<g class="ln" data-b="${nameOf(l)}">`+(gone.has(+l)?`<path d="${q}" fill="none" stroke="url(#${id}sk)" stroke-width="7" transform="translate(1.5 2.5)" style="filter:blur(3px)"/><path d="${q}" fill="none" stroke="url(#${id}sg)" stroke-width="4.5" style="filter:blur(1.3px)"/>`:`<path class="lit" d="${q}" fill="none" stroke="url(#${id}ln)" stroke-width="1.75"/>`)+'</g>').join('')}<g class="ln" data-b="main"><path d="${pm}" fill="none" stroke="url(#${id}ln)" stroke-width="2.25"/></g></g>${d}</svg>`+vis.map(({r,n,i},j)=>n?`<div class="r snap" data-b="main" tabindex="0" style="padding-left:${w}px"><div class="w" style="opacity:${(cut?F[i]:1)*.7}"><time>${n.w}</time><div class="m"><div class="s">${n.t}</div></div></div><div class="acts"><button class="btn go rev" data-s="${n.w}">Revert</button></div></div>`:`<div class="r ${r.live?'prod':''} ${r.gone?'shade':''}" tabindex="0" data-k="r${i}" data-b="${r.b}" style="padding-left:${w}px;--own:${C[r.b]};--c:${C[r.b]}"><div class="w" style="opacity:${op(i)*(r.gone?.42:1)}"><time>${r.w}</time><div class="m"><div class="t">${r.t}</div><div class="s">${id=='a'?`<span class="br">${r.b}</span> · `:''}${r.bad?'<span class="bad">Failed</span>':r.s}</div></div></div><div class="acts">${r.a?`<button class="btn go ${r.a}" data-i="${i}">${r.a=='rev'?'Revert':'Publish'}</button>`:''}${r.o?`<button class="btn" style="opacity:${cut?F[i]:1}">Open</button>`:''}</div></div>`).join('');
+}
+const A=[[
+{l:2,b:'tag-filters',w:'12 mins ago',t:'Tag filters in the sidebar',s:'Preview #42',o:1,a:'pub'},
+{l:0,b:'main',w:'42 mins ago',t:'Merged the login fix',s:'<span class="live">Live</span>',live:1},
+{l:1,b:'fix-login',w:'2 hours ago',t:'Handle expired sessions',s:'Merged',gone:1},
+{l:0,b:'main',w:'3 hours ago',t:'Add search',s:'You · 58 s',a:'rev'},
+{l:3,b:'print-dark',w:'5 hours ago',t:'Dark mode for printing',bad:1},
+{l:1,b:'fix-login',w:'1 day ago',t:'Fix the login redirect',s:'Merged',gone:1},
+{l:0,b:'main',w:'2 days ago',t:'Faster startup',s:'You · 44 s',a:'rev'},
+{l:3,b:'print-dark',w:'3 days ago',t:'Print stylesheet',s:'Preview #39',o:1},
+{l:0,b:'main',w:'5 days ago',t:'Upgrade to Postgres 17',s:'You · 1 min 11 s',a:'rev'}],4,
+[['v',0,1,8],['v',1,2,5],['v',3,4,7],['s',0,3,2,0],['s',0,6,1,5],['s',0,8,3,7],['m',1,2,0,1]]];
+const S={a:[{after:1,w:'43 mins ago',t:'Automatic snapshot'},{after:3,w:'4 hours ago',t:'You made this snapshot'},{after:4,w:'11 hours ago',t:'Automatic snapshot'},{after:6,w:'2 days ago',t:'You made this snapshot'}],
+b:[{after:-1,w:'6 hours ago',t:'Automatic snapshot'},{after:-1,w:'1 day ago',t:'Automatic snapshot'}]},on={a:false,b:false};
+const B=[[{l:0,b:'main',w:'18 days ago',live:1,t:'Deployed the Browserless template',s:'You · 1 min 12 s'}],1,[]];
+const dlg=document.getElementById('dlg');document.querySelectorAll('.g').forEach(x=>x.onclick=e=>{const g=e.target.closest('.go');if(!g)return;const n=g.dataset.s,r=n?{a:'rev'}:A[0][g.dataset.i],v=r.a=='rev';
+dlg.innerHTML=`<h3>${n?`Revert app and data to ${n}?`:`${v?'Revert to':'Publish'} "${r.t}"?`}</h3><div><button class="cancel">Cancel</button><button class="btn go ${r.a}">${v?'Revert':'Publish'}</button></div>`;dlg.querySelectorAll('button').forEach(b=>b.onclick=()=>dlg.close());dlg.showModal()});dlg.onclick=e=>{if(e.target===dlg)dlg.close()};
+let open=false;const more=document.getElementById('more'),go=()=>{draw('a',...A,open,on.a?S.a:[]);draw('b',...B,true,on.b?S.b:[]);more.textContent=open?'Show less':'Show all 9'};more.onclick=()=>{open=!open;go()};
+document.querySelectorAll('.tog').forEach(t=>t.onclick=()=>{const v=on[t.dataset.for]=!on[t.dataset.for];t.setAttribute('aria-checked',v);t.title=v?'Hide snapshots':'Show snapshots';go()});go();
+document.querySelectorAll('.pane').forEach(p=>{const f=e=>{const r=e.target.closest?.('.r[data-b]');p.classList.toggle('foc',!!r);p.querySelectorAll('[data-b]').forEach(x=>{x.classList.toggle('on',!!r&&x.dataset.b==r.dataset.b);x.classList.toggle('hot',!!r&&!!r.dataset.k&&x.dataset.k==r.dataset.k)})};p.addEventListener('mouseover',f);p.addEventListener('focusin',f);p.addEventListener('mouseleave',()=>p.classList.remove('foc'))});
+
+</script></body></html>

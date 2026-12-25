@@ -449,7 +449,9 @@ export function fakeGitHub(root: string) {
     deviceCodes: 0,
     repos: new Map<string, { private: boolean; hooks: Map<number, { url: string; secret: string; events?: string[] }> }>(),
     /** Open pull requests by repository; a test adds refs/pull/<n>/head to the bare repo itself. */
-    pulls: new Map<string, { number: number; title: string; sha: string; base: string; fork?: boolean; author?: string }[]>(),
+    pulls: new Map<string, { number: number; title: string; sha: string; base: string; fork?: boolean; author?: string; branch?: string; closedAt?: string; mergedAt?: string }[]>(),
+    /** GitHub's API answers nothing; git still does. */
+    down: false,
     hookSeq: 0,
   };
   const json = (status: number, body: unknown) => new Response(status === 204 ? null : JSON.stringify(body), { status });
@@ -474,6 +476,7 @@ export function fakeGitHub(root: string) {
       if (s.denied) return json(200, { error: 'access_denied' });
       return json(200, s.approved ? { access_token: s.token, token_type: 'bearer', scope: 'repo' } : { error: 'authorization_pending' });
     }
+    if (s.down) throw new TypeError('fetch failed');
     if (headers.authorization !== `Bearer ${s.token}`) return json(401, { message: 'Bad credentials' });
     if (url.pathname === '/user') return json(200, { login: 'braven', id: 42, avatar_url: 'https://avatars.example/42' });
     if (url.pathname === '/user/repos' && method === 'GET') return json(200, [...s.repos.keys()].map(view));
@@ -486,19 +489,52 @@ export function fakeGitHub(root: string) {
       s.repos.set(full, { private: b.private ?? false, hooks: new Map() });
       return json(201, { ...view(full), size: 0 });
     }
-    const m = /^\/repos\/([^/]+\/[^/]+)(\/branches|\/pulls|\/hooks(?:\/(\d+))?)?$/.exec(url.pathname);
+    const { execFileSync } = await import('node:child_process');
+    const git = (full: string, ...args: string[]) => execFileSync('git', ['--git-dir', `${root}/${full}.git`, ...args], { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+    if (url.pathname === '/graphql') {
+      const { query, variables: v } = JSON.parse(String(init?.body)) as { query: string; variables: Record<string, string> };
+      const full = `${v.owner}/${v.name}`;
+      if (!s.repos.has(full)) return json(200, { errors: [{ message: 'Could not resolve to a Repository' }] });
+      if (query.includes('refs(refPrefix')) {
+        const nodes = git(full, 'for-each-ref', '--format=%(refname:lstrip=2)%09%(objectname)%09%(committerdate:iso-strict)%09%(subject)', 'refs/heads').split('\n').filter(Boolean).map((l) => {
+          const [name, oid, committedDate, messageHeadline] = l.split('\t');
+          return { name, target: { oid, committedDate, messageHeadline }, associatedPullRequests: { nodes: (s.pulls.get(full) ?? []).filter((p) => p.mergedAt && p.branch === name).map((p) => ({ headRefOid: p.sha })) } };
+        });
+        return json(200, { data: { repository: { refs: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } });
+      }
+      const ref = Object.fromEntries(Object.entries(v).filter(([k]) => /^h\d+$/.test(k)).map(([k, sha]) => [`b${k.slice(1)}`, { aheadBy: Number(git(full, 'rev-list', '--count', `${v.ref}..${sha}`)) }]));
+      return json(200, { data: { repository: { ref } } });
+    }
+    const cmp = /^\/repos\/([^/]+\/[^/]+)\/compare\/(.+)\.\.\.(.+)$/.exec(url.pathname);
+    if (cmp) {
+      const [full, base, head] = [cmp[1]!, decodeURIComponent(cmp[2]!), decodeURIComponent(cmp[3]!)];
+      try {
+        const at = git(full, 'merge-base', base, head);
+        return json(200, { ahead_by: Number(git(full, 'rev-list', '--count', `${base}..${head}`)), merge_base_commit: { sha: at, commit: { committer: { date: git(full, 'log', '-1', '--format=%cI', at) } } } });
+      } catch {
+        return json(404, { message: 'Not Found' });
+      }
+    }
+    const m = /^\/repos\/([^/]+\/[^/]+)(\/branches|\/pulls(?:\/\d+)?|\/hooks(?:\/(\d+))?)?$/.exec(url.pathname);
     const repo = m && s.repos.get(m[1]!);
     if (!m || !repo) return json(404, { message: 'Not Found' });
     if (!m[2]) return json(200, view(m[1]!));
     if (m[2] === '/branches') {
-      const { execFileSync } = await import('node:child_process');
-      const out = execFileSync('git', ['--git-dir', `${root}/${m[1]}.git`, 'for-each-ref', '--format=%(refname:short)', 'refs/heads']).toString();
+      const out = git(m[1]!, 'for-each-ref', '--format=%(refname:short)', 'refs/heads');
       return json(200, out.split('\n').filter(Boolean).map((name) => ({ name })));
     }
-    if (m[2] === '/pulls') {
+    if (m[2]?.startsWith('/pulls')) {
+      type P = NonNullable<ReturnType<typeof s.pulls.get>>[number];
+      const show = (p: P) => ({ number: p.number, title: p.title, state: p.mergedAt || p.closedAt ? 'closed' : 'open', merged_at: p.mergedAt ?? null, closed_at: p.mergedAt ?? p.closedAt ?? null, html_url: `https://github.com/${m[1]}/pull/${p.number}`, user: { login: p.author ?? 'dev' }, head: { sha: p.sha, ref: p.branch ?? `pr-${p.number}`, repo: { full_name: p.fork ? `someone/${m[1]!.split('/')[1]}` : m[1] } } });
+      const all = s.pulls.get(m[1]!) ?? [];
+      const one = /^\/pulls\/(\d+)$/.exec(m[2]);
+      if (one) {
+        const p = all.find((x) => x.number === Number(one[1]));
+        return p ? json(200, show(p)) : json(404, { message: 'Not Found' });
+      }
       const base = url.searchParams.get('base');
-      const list = (s.pulls.get(m[1]!) ?? []).filter((p) => !base || p.base === base);
-      return json(200, list.map((p) => ({ number: p.number, title: p.title, html_url: `https://github.com/${m[1]}/pull/${p.number}`, user: { login: p.author ?? 'dev' }, head: { sha: p.sha, ref: `pr-${p.number}`, repo: { full_name: p.fork ? `someone/${m[1]!.split('/')[1]}` : m[1] } } })));
+      const head = url.searchParams.get('head')?.split(':')[1];
+      return json(200, all.map(show).filter((p, i) => p.state === (url.searchParams.get('state') ?? 'open') && (!base || all[i]!.base === base) && (!head || p.head.ref === head)));
     }
     if (m[3] && method === 'PATCH') {
       const h = repo.hooks.get(Number(m[3]));

@@ -1,7 +1,7 @@
 // Pull-request previews: names, addresses, .env.preview and which pull requests get one.
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { checkPreviewSettings, overlayEnv, previewLabel, previewName, wanted } from '../src/previews.ts';
+import { branchPreviewName, checkPreviewSettings, overlayEnv, previewLabel, previewName, wanted } from '../src/previews.ts';
 import { TubError } from '../src/errors.ts';
 
 describe('previews', () => {
@@ -13,9 +13,23 @@ describe('previews', () => {
     assert.doesNotMatch(long, /--/);
   });
 
+  it('of a branch are named after it, and never share a name', () => {
+    assert.equal(branchPreviewName('notes', 'dark-mode'), 'notes-dark-mode');
+    const slash = branchPreviewName('notes', 'feature/x');
+    assert.match(slash, /^notes-feature-x-[0-9a-f]{5}$/);
+    assert.notEqual(slash, branchPreviewName('notes', 'feature-x'));
+    assert.notEqual(slash, branchPreviewName('notes', 'Feature/x'));
+    assert.match(branchPreviewName('notes', 'pr12'), /^notes-pr12-[0-9a-f]{5}$/, 'not a pull request\'s name');
+    assert.match(branchPreviewName('notes', 'dark', (n) => n === 'notes-dark'), /^notes-dark-[0-9a-f]{5}$/);
+    const long = branchPreviewName('a-very-long-tub-name-that-fills-it', `feature/${'long-'.repeat(20)}`);
+    assert.ok(long.length <= 32, long);
+    assert.doesNotMatch(long, /--/);
+    assert.match(branchPreviewName('notes', '修复'), /^notes-[0-9a-f]{5}$/, 'a name with no letters it can use');
+  });
+
   it('get an address beside the tub\'s', () => {
-    assert.deepEqual(previewLabel('notes.example.com', 3), { label: 'notes-pr3', domain: 'example.com' });
-    assert.deepEqual(previewLabel('notes', 3), { label: 'notes-pr3', domain: '' });
+    assert.deepEqual(previewLabel('notes.example.com', 'pr3'), { label: 'notes-pr3', domain: 'example.com' });
+    assert.deepEqual(previewLabel('notes', 'pr3'), { label: 'notes-pr3', domain: '' });
   });
 
   it('lay .env.preview over .env', () => {

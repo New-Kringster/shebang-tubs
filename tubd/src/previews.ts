@@ -1,9 +1,12 @@
-// Pull-request previews: each open pull request into the branch a tub follows
+// Previews: each open pull request into the branch a tub follows
 // runs as a sibling tub, <tub>-pr<N>, built from the pull request's head with
 // empty data, and goes when the pull request closes. Everything here is a
 // default an agent can change for a tub: whether forks get one, how many run,
 // whether they get a public address, and a command that fills a new one with
-// data (fake data, a fixture, a copy it fetched).
+// data (fake data, a fixture, a copy it fetched). A branch without a pull
+// request can have one too, asked for by name: it stays until it is stopped
+// or the branch is merged or deleted.
+import { createHash } from 'node:crypto';
 import { TUB_NAME } from './meta.ts';
 import { TubError } from './errors.ts';
 
@@ -29,13 +32,16 @@ export const MAX_PREVIEWS = 20;
 export interface PreviewOf {
   /** The tub it previews. */
   of: string;
-  pr: number;
+  /** Its pull request; none for a branch previewed by name. */
+  pr?: number;
   /** The commit it runs. */
   sha: string;
   title: string;
   url: string;
   author: string;
   branch: string;
+  /** The pull request comes from another repository. */
+  fork?: boolean;
   /** Deployed by hand (tub.preview.deploy): kept while its pull request is open, whatever the settings cover. */
   manual?: boolean;
   /** Whether the seed command ran, and how it went. */
@@ -52,11 +58,30 @@ export function previewName(tub: string, pr: number): string {
   return name;
 }
 
-/** The address label for a preview, from the tub's own address (notes.example.com, 12: notes-pr12). */
-export function previewLabel(hostname: string, pr: number): { label: string; domain: string } {
+/**
+ * <tub>-<branch>. A branch whose name had to change to fit (feature/x), one
+ * that would read as a pull request's (pr12) and one whose name is taken get
+ * a few characters of its hash, so two branches never share a preview.
+ */
+export function branchPreviewName(tub: string, branch: string, taken: (name: string) => boolean = () => false): string {
+  const slug = branch.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  const plain = `${tub}-${slug}`;
+  if (slug === branch && !/^pr\d+$/.test(slug) && plain.length <= 32 && TUB_NAME.test(plain) && !taken(plain)) return plain;
+  const hash = createHash('sha256').update(branch).digest('hex').slice(0, 5);
+  const base = tub.slice(0, 16).replace(/-+$/, '');
+  const short = slug.slice(0, 32 - base.length - hash.length - 2).replace(/-+$/, '');
+  const name = [base, short, hash].filter(Boolean).join('-');
+  if (!TUB_NAME.test(name)) throw new TubError(400, `no preview name fits ${tub} and branch ${branch}`);
+  return name;
+}
+
+/** The address label for a preview, from the tub's own address (notes.example.com, pr12: notes-pr12). */
+export function previewLabel(hostname: string, suffix: string): { label: string; domain: string } {
   const dot = hostname.indexOf('.');
   const label = dot < 0 ? hostname : hostname.slice(0, dot);
-  return { label: `${label}-pr${pr}`.slice(0, 63), domain: dot < 0 ? '' : hostname.slice(dot + 1) };
+  // The end tells previews apart, so the tub's part gives way.
+  const end = `-${suffix}`.slice(-50);
+  return { label: `${label.slice(0, 63 - end.length)}${end}`.replace(/--+/g, '-'), domain: dot < 0 ? '' : hostname.slice(dot + 1) };
 }
 
 /** Checks and fills in settings given by an agent or the owner. */

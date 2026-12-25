@@ -10,6 +10,7 @@ import { aquarium } from './aquarium.js';
 import { desktopTools } from './desktop-tools.js';
 import { serviceTerms, termsUpdates, termsVersion } from './services-terms.js';
 import { agentHostPanel } from './agent-host.js';
+import { drawGraph, longAgo, placeRows } from './deploy-graph.js';
 
 /**
  * @typedef {{ service: string, state: string, health: string, exitCode: number }} Service
@@ -49,7 +50,7 @@ import { agentHostPanel } from './agent-host.js';
  * @typedef {{ maxCount: number, maxBytes: number, everyHours: number }} Limits
  * @typedef {{ snapshots: Snapshot[], limits: Limits & { own: string[] }, bytes: number, hasData: boolean }} SnapshotList
  * @typedef {{ repo: string, url: string, branch: string, dir: string, sha?: string, checkedAt?: string, error?: string, failed?: { sha: string, error: string, at: string }, htmlUrl: string, webhook: boolean, build?: { pack?: string, port?: number, root?: string, buildCmd?: string, startCmd?: string, dockerfile?: string }, onFailure?: 'keep' | 'revert', autoDeploy?: boolean, pending?: { sha: string, at: string }, skipped?: { sha: string, why: string, at: string } }} TubSource
- * @typedef {{ connected: boolean, login?: string, avatar?: string, via?: 'device' | 'token', device: boolean, pending?: { userCode: string, verificationUri: string, expiresAt: string }, error?: string }} GitHubStatus
+ * @typedef {{ connected: boolean, login?: string, avatar?: string, via?: 'device' | 'token', at?: string, refused?: boolean, device: boolean, pending?: { userCode: string, verificationUri: string, expiresAt: string }, error?: string }} GitHubStatus
  * @typedef {{ fullName: string, private: boolean, defaultBranch: string, htmlUrl: string, pushedAt?: string, empty?: boolean }} Repo
  */
 
@@ -528,7 +529,7 @@ function iconBtn(ic, label, props = {}) {
   return h('button', { type: 'button', 'aria-label': label, 'data-tip': label, ...props, class: `btn btn-icon ${props.class ?? ''}` }, icon(ic));
 }
 
-/** @typedef {{ icon: string, label: string, href?: string, onclick?: () => void, danger?: boolean, disabled?: boolean, cls?: string } | { el: HTMLElement, shown: () => void } | 'sep' | null | undefined | false} MenuItem */
+/** @typedef {{ icon: string, label: string, href?: string, onclick?: () => void, danger?: boolean, disabled?: boolean, checked?: boolean, cls?: string } | { el: HTMLElement, shown: () => void } | 'sep' | null | undefined | false} MenuItem */
 /**
  * A "more" button that opens a small menu. An item is a link (`href`), an
  * action (`onclick`) or an element of its own (`el`), told when the menu shows
@@ -619,7 +620,7 @@ function menu(label, items, cls = 'btn-quiet', face) {
         list.append(out(it.href, { class: `menu-item ${it.cls ?? ''}`, role: 'menuitem', onclick: close }, icon(it.icon, 16), h('span', {}, it.label)));
       } else {
         const run = it.onclick;
-        list.append(h('button', { type: 'button', class: it.danger ? 'menu-item danger' : 'menu-item', role: 'menuitem', disabled: it.disabled, onclick: () => (close(), run?.()) }, icon(it.icon, 16), h('span', {}, it.label)));
+        list.append(h('button', { type: 'button', class: it.danger ? 'menu-item danger' : 'menu-item', role: it.checked === undefined ? 'menuitem' : 'menuitemcheckbox', 'aria-checked': it.checked === undefined ? undefined : String(it.checked), disabled: it.disabled, onclick: () => (close(), run?.()) }, icon(it.icon, 16), h('span', {}, it.label)));
       }
     }
   }
@@ -809,14 +810,14 @@ function sectioned(secs, hrefOf, label, words = SECTION_WORDS, simple = (/** @ty
 /** A tub’s everyday sections, plus any pages it made. */
 const TUB_SIMPLE = new Set(['glance', 'services', 'logs', 'deploys']);
 
+/** Sections that moved into another: their addresses, in links people kept, go there. @type {Record<string, string>} */
+const MOVED_SECTIONS = { limits: 'resources', metrics: 'resources', history: 'deploys', danger: 'glance' };
+
 /** Settings sections shown with Advanced off. */
 const SETTINGS_SIMPLE = new Set(['connect','sharing','about', 'updates', 'agents', 'public', 'signin', 'account']);
 
-/** The last of a tub's sections, apart from the rest. */
-const DANGER_GROUP = 'Danger zone';
-
 /** Sections with nothing to say in the sidebar: no placeholder waits for their status. */
-const QUIET_SECTIONS = new Set(['logs', 'files', 'console', 'agents', 'key', 'about']);
+const QUIET_SECTIONS = new Set(['logs', 'files', 'agents', 'key', 'about']);
 
 /** Unsaved work on the page now: each says what would be lost, or nothing. @type {Set<() => string | undefined>} */
 const unsavedWork = new Set();
@@ -839,18 +840,10 @@ const poss = (name) => (name.endsWith('s') ? `${name}'` : `${name}'s`);
 const SECTION_WORDS = {
   services: 'Ports and web addresses for each container.',
   analytics: 'Visitors, requests, errors and events across your web addresses.',
-  console: 'Only you can open a shell in a running service.',
-  logs: 'Follow all services or choose one.',
-  deploys: 'Build logs and pull request previews.',
-  env: 'Services read these settings and secrets from .env at startup.',
-  tasks: 'Scheduled commands from tub.yaml and their latest runs.',
-  limits: 'Choose how much CPU and memory this tub can use.',
-  metrics: 'CPU, memory and network use over the past week.',
-  disk: 'Store data in a folder or on a dedicated disk.',
+  env: 'Services read settings and secrets from .env at startup.',
+  tasks: 'View scheduled commands from tub.yaml and their latest runs.',
   mesh: 'Its own machine on your private network, so your other tubs reach it by name.',
-  history: 'Restore an earlier version of the code without changing your data.',
   snapshots: 'Data saved before deployments and on a schedule.',
-  files: 'Browse the tub folder and edit configuration files.',
   public: 'Domains of your own, and the tunnels and proxies that carry them.',
   signin: 'How people sign in to the apps you run.',
   github: 'Deploy from a repository, and keep each tub\'s code there.',
@@ -1150,7 +1143,7 @@ let lastSlip = /** @type {{ el: HTMLElement, at: number, ok?: boolean } | undefi
 /** @param {Date} d */
 const clock = (d) => d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
 /** @param {number} ms */
-const took = (ms) => (ms < 1000 ? `${ms} ms` : ms < 60_000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`);
+const took = (ms) => (ms < 1000 ? `${ms} ms` : ms < 10_000 ? `${(ms / 1000).toFixed(1)} s` : ms < 60_000 ? `${Math.floor(ms / 1000)} s` : `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`);
 
 /**
  * Says what an action is doing: a spinner and a running clock until done()
@@ -3601,10 +3594,10 @@ async function showProject(name) {
 // setting, template or thing to do, by typing a few letters of it.
 
 /** A tub's sections, in words. */
-const TUB_SECTION_NAMES = /** @type {[string, string][]} */ ([
-  ['glance', 'At a glance'], ['services', 'Services'], ['analytics', 'Analytics'], ['console', 'Console'], ['logs', 'Logs'],
-  ['deploys', 'Deploys'], ['env', 'Environment'], ['tasks', 'Tasks'], ['limits', 'Limits'], ['disk', 'Disk'],
-  ['mesh', 'Mesh'], ['history', 'History'], ['snapshots', 'Snapshots'], ['files', 'Files'], ['metrics', 'Metrics'], ['danger', 'Danger zone'],
+const TUB_SECTION_NAMES = /** @type {[string, string, string?][]} */ ([
+  ['glance', 'At a glance'], ['services', 'Services', 'console terminal shell'], ['logs', 'Logs', 'boot'], ['deploys', 'Deploys', 'history versions revert github previews branches'],
+  ['env', 'Environment'], ['tasks', 'Tasks'], ['mesh', 'Mesh'], ['files', 'Files'], ['snapshots', 'Snapshots'], ['disk', 'Disk'],
+  ['resources', 'Resources', 'limits metrics cpu memory'], ['analytics', 'Analytics'],
 ]);
 /** Settings' sections, in words. */
 const SETTINGS_NAMES = /** @type {[string, string][]} */ ([
@@ -3754,7 +3747,7 @@ function openGoTo() {
       ...items,
       ...tubs.flatMap((t) => [
         { label: t.name, sub: t.group ? `Tub in ${t.group}` : 'Tub', ic: 'box', words: `tub ${t.name} ${t.group ?? ''} ${(t.tags ?? []).join(' ')}`, go: to(`#/tub/${encodeURIComponent(t.name)}`), rank: 1 },
-        ...TUB_SECTION_NAMES.map(([id, w]) => ({ label: `${t.name} · ${w}`, ic: 'chevron', words: `${t.name} ${w} ${id}`, go: to(`#/tub/${encodeURIComponent(t.name)}/${id}`), rank: 3 })),
+        ...TUB_SECTION_NAMES.map(([id, w, more]) => ({ label: `${t.name} · ${w}`, ic: 'chevron', words: `${t.name} ${w} ${id} ${more ?? ''}`, go: to(`#/tub/${encodeURIComponent(t.name)}/${id}`), rank: 3 })),
         // What can be done to it now, through the same actions an agent calls.
         ...runsFor(t).map(([verb, ic, run]) => ({ label: `${verb} ${t.name}`, ic, words: `${verb} ${t.name}`, go: run, rank: 2 })),
       ]),
@@ -4380,11 +4373,12 @@ function capControls(i) {
  * @param {string} name
  * @param {(info: LimitsInfo|null) => void} onReading
  */
-function limitsPanel(name, onReading) {
+function resourcesPanel(name, onReading) {
   let checkedAt = 0;
   const base = `/v1/tubs/${encodeURIComponent(name)}/limits`;
-  const f = fold('gauge', 'Limits');
+  const f = fold('gauge', 'Resources');
   f.el.classList.add('section', 'limits-fold');
+  const week = usageView(name, () => undefined);
   /** @type {LimitsInfo | undefined} */
   let info;
   let editing = false;
@@ -4393,7 +4387,7 @@ function limitsPanel(name, onReading) {
   const form = h('form', { class: 'limits-form' });
   const usage = h('div', { class: 'limits-usage' }, skelRows(3));
   // Live readings belong beside the editable caps, but remain visible in Fair and Off.
-  f.body.append(usage, form);
+  f.body.append(week.el, h('h3', { class: 'part-title' }, 'Limits'), usage, form);
   unsavedWork.add(() => (editing && form.isConnected ? `${poss(name)} limits` : undefined));
 
   const drawUsage = () => {
@@ -4555,9 +4549,13 @@ function limitsPanel(name, onReading) {
   };
   f.el.addEventListener('toggle', () => {
     if (f.el.open) {
+      week.start();
       if (!info) form.replaceChildren(skelRows(2));
       load().catch((err) => form.replaceChildren(errorBox(err)));
-    } else clearTimeout(timer);
+    } else {
+      week.stop();
+      clearTimeout(timer);
+    }
   });
   return {
     el: f.el,
@@ -4582,28 +4580,13 @@ function limitsPanel(name, onReading) {
 // and the tub's boot log: every service's lines since it last started, in
 // order, like a VM's serial console.
 
-/**
- * The console fold on a tub's page: Open terminal, and the boot log, which
- * follows along (every 3 seconds) while the fold is open.
- * @param {string} name
- */
-function consolePanel(name) {
-  const f = fold('terminal', 'Console');
-  f.el.classList.add('section', 'console-fold', 'fold-wide');
-  /** @type {Tub | undefined} */
-  let tub;
-  const pick = /** @type {HTMLSelectElement} */ (h('select', { 'aria-label': 'Service', class: 'term-pick' }));
-  const openBtn = btn('terminal', 'Open terminal', { class: 'btn btn-small', onclick: () => tub && terminalDialog(name, pick.value, running()) });
+/** Everything a tub printed since it last started, followed while it shows. @param {string} name */
+function bootView(name) {
   const starts = h('div', { class: 'boot-starts' });
   const log = h('pre', { class: 'logs boot-log', tabindex: '0', 'aria-label': 'Boot log' });
-  const body = h('div', { class: 'boot' }, skelRows(4));
-  f.body.append(
-    h('div', { class: 'console-head' }, h('div', { class: 'row' }, pick, openBtn)),
-    h('h3', { class: 'boot-title' }, 'Boot log'),
-    body,
-  );
-  const running = () => (tub?.services ?? []).filter((x) => x.state === 'running').map((x) => x.service);
+  const el = h('div', { class: 'boot' }, skelRows(4));
   let drawn = '';
+  let on = false;
   /** @type {number | undefined} */
   let timer;
   const load = async () => {
@@ -4611,10 +4594,10 @@ function consolePanel(name) {
     const b = await api('GET', `/v1/tubs/${encodeURIComponent(name)}/boot?tail=1500`);
     const key = JSON.stringify([b.since, b.lines.length, b.lines.at(-1), b.services.map((x) => [x.state, x.restarts])]);
     clearTimeout(timer);
-    if (f.el.open && f.el.isConnected) timer = window.setTimeout(() => load().catch(() => undefined), 3000);
+    if (on && el.isConnected) timer = window.setTimeout(() => load().catch(() => undefined), 3000);
     if (key === drawn) return;
     drawn = key;
-    if (!b.since) return swap(body, h('p', { class: 'muted small' }, 'Not started yet. Start the tub and its boot log appears here.'));
+    if (!b.since) return swap(el, h('p', { class: 'muted small' }, 'Not started yet. Start the tub and its boot log appears here.'));
     const clock = (/** @type {string} */ iso) => new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
     starts.replaceChildren(
       h('span', { class: 'muted small' }, `Started ${new Date(b.since).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })}`),
@@ -4633,29 +4616,17 @@ function consolePanel(name) {
       ...(b.truncated ? [h('span', { class: 'boot-more' }, '… earlier lines left out\n')] : []),
       ...b.lines.map((l) => h('span', { class: 'boot-line' }, h('span', { class: 'boot-at' }, clock(l.at)), ' ', h('span', { class: 'boot-from' }, l.service.padEnd(width)), ' ', l.text, '\n')),
     );
-    if (!body.contains(log)) swap(body, starts, log);
+    if (!el.contains(log)) swap(el, starts, log);
     if (atFoot || !drawn) log.scrollTop = log.scrollHeight;
   };
-  f.el.addEventListener('toggle', () => {
-    if (f.el.open) load().catch((err) => swap(body, errorBox(err)));
-    else clearTimeout(timer);
-  });
   return {
-    el: f.el,
-    /** @param {Tub} t */
-    update(t) {
-      tub = t;
-      const up = running();
-      const want = pick.value;
-      const key = up.join(',');
-      if (pick.dataset.key !== key) {
-        pick.dataset.key = key;
-        pick.replaceChildren(...(up.length ? up.map((x) => h('option', { value: x, selected: x === want }, x)) : [h('option', { value: '' }, 'Nothing running')]));
-      }
-      pick.disabled = !up.length;
-      openBtn.disabled = !up.length;
-      const frozen = !up.length && (t.services ?? []).some((x) => x.state === 'paused');
-      f.status(up.length ? `${up.length} running` : frozen ? 'Paused' : 'Stopped', up.length ? 'ok' : frozen ? 'paused' : 'off');
+    el,
+    /** @param {boolean} now */
+    follow(now) {
+      if (on === now) return;
+      on = now;
+      if (on) load().catch((err) => swap(el, errorBox(err)));
+      else clearTimeout(timer);
     },
   };
 }
@@ -6165,20 +6136,6 @@ function usageView(name, onData) {
   };
 }
 
-/** A tub's usage over time, as a section of its page. @param {string} name */
-function metricsPanel(name) {
-  const f = fold('cpu', 'Metrics');
-  f.el.classList.add('section', 'metrics-fold');
-  const view = usageView(name, (u) => {
-    const cpu = u.cpuPercent.at(-1), memNow = u.memoryBytes.at(-1), p = u.memoryPercent.at(-1);
-    if (cpu === undefined || memNow === undefined) return f.status('Collecting');
-    f.status(`${cores(cpu)} ${cpu > 100 ? 'cores' : 'core'} · ${mem(memNow)}${p !== null && p !== undefined ? ` · ${Math.round(p)}% of its limit` : ''}`, p !== null && p !== undefined && p >= 90 ? 'warn' : 'off');
-  });
-  f.body.append(view.el);
-  f.el.addEventListener('toggle', () => (f.el.open ? view.start() : view.stop()));
-  return { el: f.el };
-}
-
 /** The machine's usage over time: its own page. */
 /**
  * Monitoring pairs current machine readings with each resource's history.
@@ -6243,7 +6200,7 @@ async function showMetrics() {
                   h('td', { class: 'tt-num' }, cores(u.cpuPercent)),
                   h('td', { class: 'tt-num' }, mem(u.memoryBytes)),
                   h('td', { class: 'tt-num' }, u.diskBytes ? bytes(u.diskBytes) : h('span', { class: 'muted' }, '–')),
-                  h('td', { class: 'tt-acts' }, h('a', { class: 'ov-more small', href: `#/tub/${encodeURIComponent(u.name)}/metrics` }, 'Its week', icon('chevron', 14))),
+                  h('td', { class: 'tt-acts' }, h('a', { class: 'ov-more small', href: `#/tub/${encodeURIComponent(u.name)}/resources` }, 'Its week', icon('chevron', 14))),
                 );
               }),
             ),
@@ -6762,24 +6719,20 @@ async function showTub(name, section) {
   const services = servicesPanel(name);
   const logs = logsPanel(name);
   const files = filesPanel(name);
-  const versions = historyPanel(name);
   const snaps = snapshotsPanel(name);
   const mesh = meshPanel(name);
-  const console_ = consolePanel(name);
   const disk = diskPanel(name);
   const env = envPanel(name);
   const tasks = tasksPanel(name);
   const deploys = deploysPanel(name);
-  const metrics = metricsPanel(name);
   // What the tub offers of its own: widgets for At a glance, and pages of its own in the sidebar.
   /** @type {TubWidgets} */
   const own = await api('GET', `/v1/tubs/${encodeURIComponent(name)}/widgets`).catch(() => ({ widgets: [], pages: [] }));
   const glance = glancePanel(name, own.widgets);
-  const limits = limitsPanel(name, glance.showUsage);
+  const resources = resourcesPanel(name, glance.showUsage);
   const analytics = analyticsPanel(name, glance.showTraffic);
   const pages = own.pages.map((pg) => tubPage(name, pg, own.widgets));
   const back = h('a', { class: 'back', href: '#/tubs', 'aria-label': 'Back to tubs', 'data-tip': 'Back to tubs' }, icon('back', 19));
-  const danger = dangerPanel(name);
   // Keep everyday destinations in place. Group the rest by the task they help with.
   const page = sectioned(
     [
@@ -6788,27 +6741,28 @@ async function showTub(name, section) {
       { id: 'services', el: services.el },
       { id: 'logs', el: logs.el },
       { id: 'deploys', el: deploys.el },
-      { id: 'env', el: env.el, group: 'Configure' },
-      { id: 'disk', el: disk.el, group: 'Configure' },
-      { id: 'limits', el: limits.el, group: 'Configure' },
-      { id: 'mesh', el: mesh.el, group: 'Configure' },
-      { id: 'console', el: console_.el, group: 'Inspect' },
-      { id: 'files', el: files.el, group: 'Inspect' },
-      { id: 'metrics', el: metrics.el, group: 'Inspect' },
-      { id: 'analytics', el: analytics.el, group: 'Inspect' },
-      { id: 'history', el: versions.el, group: 'Maintain' },
-      { id: 'snapshots', el: snaps.el, group: 'Maintain' },
-      { id: 'tasks', el: tasks.el, group: 'Maintain' },
-      { id: 'danger', el: danger.el, group: 'Maintain' },
+      { id: 'env', el: env.el, group: 'Setup' },
+      { id: 'tasks', el: tasks.el, group: 'Setup' },
+      { id: 'mesh', el: mesh.el, group: 'Setup' },
+      { id: 'files', el: files.el, group: 'Data' },
+      { id: 'snapshots', el: snaps.el, group: 'Data' },
+      { id: 'disk', el: disk.el, group: 'Data' },
+      { id: 'resources', el: resources.el, group: 'Usage' },
+      { id: 'analytics', el: analytics.el, group: 'Usage' },
     ],
     (id) => `#/tub/${encodeURIComponent(name)}/${id}`,
     `${name}'s menu`,
-    { console: SECTION_WORDS.console, env: SECTION_WORDS.env, tasks: SECTION_WORDS.tasks, history: SECTION_WORDS.history },
+    { env: SECTION_WORDS.env, tasks: SECTION_WORDS.tasks },
     (id) => TUB_SIMPLE.has(id) || id.startsWith('x-'),
   );
   render(h('header', { class: 'tub-banner' }, back, head, glance.warnings.el), page.el);
-  page.show(section);
-  sectionPage = { key: `tub:${name}`, show: page.show, title: page.title };
+  /** The old Console is Logs since the start. @param {string | undefined} id @param {boolean} [focus] */
+  const showSection = (id, focus) => {
+    if (id === 'console') logs.sinceStart();
+    page.show(id === 'console' ? 'logs' : id, focus);
+  };
+  showSection(section);
+  sectionPage = { key: `tub:${name}`, show: showSection, title: page.title };
   pageTitle(`${page.title()} · ${name}`);
   /** @type {Tunnel | undefined} */
   let tunnel;
@@ -6912,20 +6866,17 @@ async function showTub(name, section) {
         ),
       );
     }
-    danger.update(tub, hosts.length > 1 && !!tunnel?.enabled, refresh);
     glance.update(tub, refresh);
     services.update(tub, tunnel, refresh);
-    versions.update(tub, refresh);
     snaps.update(tub, refresh);
     mesh.update(tub, refresh);
-    console_.update(tub);
-    limits.update(tub);
+    resources.update(tub);
     disk.update(tub);
     analytics.update(glance.el.open);
     env.update(tub);
     tasks.update(tub);
-    deploys.update(tub);
-    logs.setServices(tub.services.map((s) => s.service));
+    deploys.update(tub, refresh);
+    logs.setServices(tub.services.map((s) => s.service), tub.services.filter((s) => s.state === 'running').map((s) => s.service));
   };
 
   tunnel = await api('GET', '/v1/tunnel').catch(() => undefined);
@@ -6933,36 +6884,6 @@ async function showTub(name, section) {
   poll(refresh);
 }
 
-
-/**
- * Danger zone, the last of a tub's sections: what can't be undone, apart
- * from everything else, each with what it loses.
- * @param {string} name
- */
-function dangerPanel(name) {
-  const f = fold('alert', DANGER_GROUP, false);
-  f.status('Delete, or take it off the web');
-  const body = h('div', { class: 'danger-list' });
-  f.body.append(body);
-  let drawn = '';
-  return {
-    el: /** @type {HTMLDetailsElement} */ (f.el),
-    /** @param {Tub} tub @param {boolean} manyAddresses @param {() => Promise<void>} refresh */
-    update(tub, manyAddresses, refresh) {
-      const busy = !!tub.activity;
-      const key = JSON.stringify([busy, manyAddresses]);
-      if (key === drawn) return;
-      drawn = key;
-      renew(
-        body,
-        manyAddresses
-          ? h('div', { class: 'danger-row' }, h('div', {}, h('h3', {}, 'Remove every web address'), h('p', { class: 'muted' }, `${name} keeps running and answers on your network only. Each address has to be added again to come back.`)), btn('lock', 'Remove addresses', { class: 'btn btn-danger', disabled: busy, onclick: () => makePrivate(name, refresh) }))
-          : null,
-        h('div', { class: 'danger-row' }, h('div', {}, h('h3', {}, `Delete ${name}`), h('p', { class: 'muted' }, 'Its containers, code, data, snapshots and web addresses go. Export it first to keep a copy.')), h('div', { class: 'row' }, btn('download', 'Export', { class: 'btn', disabled: busy, onclick: () => exportDialog(name) }), btn('trash', 'Delete', { class: 'btn btn-danger', disabled: busy, onclick: () => deleteDialog(name) }))),
-      );
-    },
-  };
-}
 
 /**
  * A tub at a glance, the first of its sections: what needs a look (loud),
@@ -7025,10 +6946,9 @@ function tubWarnings(name) {
             'div',
             { class: 'warning-tools' },
             kind === 'limits'
-              ? link('limits', 'chevron', 'Review limits')
+              ? link('resources', 'chevron', 'Review limits')
               : [
                   link('logs', 'list', 'Logs'),
-                  link('console', 'terminal', 'Console'),
                   iconBtn('refresh', 'Restart tub', { class: 'btn-quiet', disabled: busy, onclick: () => restartTub(name, refresh) }),
                 ],
           ),
@@ -7161,9 +7081,9 @@ function glancePanel(name, widgets = []) {
   const traffic = h('section', { class: 'glance-card glance-traffic' }, heading('analytics', 'chart', 'Traffic'), skelRows(2));
   const bars = h('div', { class: 'capacity-bars' }, skelRows(3));
   const storage = h('a', { class: 'storage-row', href: path + 'disk' }, icon('drive', 16), 'Disk', skel('skel-line w-30 thin'));
-  const uses = h('section', { class: 'glance-card glance-uses' }, heading('limits', 'gauge', 'Resources'), bars, storage);
+  const uses = h('section', { class: 'glance-card glance-uses' }, heading('resources', 'gauge', 'Resources'), bars, storage);
   const services = h('section', { class: 'glance-card glance-services' }, heading('services', 'server', 'Services'), skelRows(2));
-  const lately = h('section', { class: 'glance-card glance-lately' }, heading('history', 'history', 'Recent changes'), skelRows(2));
+  const lately = h('section', { class: 'glance-card glance-lately' }, heading('deploys', 'history', 'Recent changes'), skelRows(2));
   f.body.append(h('div', { class: 'glance-grid' }, traffic, uses, services, lately));
   // The tub's own widgets, under the facts tubd knows: the owner arranges them.
   if (widgets.length) {
@@ -7268,11 +7188,11 @@ function glancePanel(name, widgets = []) {
         h('a', { href: path + section }, icon(symbol, 17), h('b', { title: text }, text), time ? h('span', {}, ago(time)) : icon('chevron', 16)),
       );
     lately.replaceChildren(
-      heading('history', 'history', 'Recent changes'),
+      heading('deploys', 'history', 'Recent changes'),
       h(
         'ul',
         { class: 'glance-list' },
-        item('history', 'upload', v?.message.split('\n')[0] || (hist ? 'No versions yet' : 'History unavailable'), v?.at),
+        item('deploys', 'upload', v?.message.split('\n')[0] || (hist ? 'No versions yet' : 'History unavailable'), v?.at),
         item('snapshots', 'camera', snap ? snap.note || 'Snapshot' : snaps ? 'Take first snapshot' : 'Snapshots unavailable', snap?.at),
       ),
     );
@@ -8350,14 +8270,47 @@ function logsPanel(name) {
   tail.addEventListener('change', load);
   const f = fold('list', 'Logs');
   f.el.classList.add('section');
-  f.body.append(h('div', { class: 'row' }, service, tail, iconBtn('refresh', 'Refresh', { class: 'btn-small', onclick: load })), pre);
-  f.el.addEventListener('toggle', () => f.el.open && load());
+  const boot = bootView(name);
+  const latest = h('div', { class: 'row' }, service, tail, iconBtn('refresh', 'Refresh', { class: 'btn-small', onclick: load }));
+  const kind = h('div', { class: 'seg seg-small', role: 'radiogroup', 'aria-label': 'Show' }, ...[['latest', 'Recent', 'list'], ['boot', 'Since start', 'power']].map(([v, w, ic]) =>
+    h('label', { class: 'seg-opt' }, h('input', { type: 'radio', name: `logs-${name}`, value: v, checked: v === 'latest' }), icon(ic ?? '', 15), h('span', {}, w))));
+  const show = () => {
+    const booting = /** @type {HTMLInputElement | null} */ (kind.querySelector('input:checked'))?.value === 'boot';
+    latest.hidden = pre.hidden = booting;
+    boot.el.hidden = term.hidden = !booting;
+    boot.follow(booting && f.el.open);
+    if (!booting && f.el.open) void load();
+  };
+  kind.addEventListener('change', show);
+  /** @type {string[]} */
+  let up = [];
+  // Tubs Desktop's Terminal page opens /console and works these two: keep their classes.
+  const pick = h('select', { 'aria-label': 'Open a terminal in', class: 'term-pick' });
+  const openBtn = btn('terminal', 'Open terminal', { class: 'btn btn-small', onclick: () => pick.value && terminalDialog(name, pick.value, up) });
+  const term = h('div', { class: 'row console-head' }, pick, openBtn);
+  f.body.append(h('div', { class: 'logs-head' }, kind, latest, term), pre, boot.el);
+  show();
+  f.el.addEventListener('toggle', show);
   /** @type {string[]} */
   let known = [];
   return {
     el: f.el,
-    /** @param {string[]} names */
-    setServices(names) {
+    /** Shows everything since the tub started, and its terminals. */
+    sinceStart() {
+      const boots = /** @type {HTMLInputElement} */ (kind.querySelector('[value=boot]'));
+      if (boots.checked) return;
+      boots.checked = true;
+      show();
+    },
+    /** @param {string[]} names @param {string[]} running */
+    setServices(names, running) {
+      if (pick.dataset.key !== running.join()) {
+        up = running;
+        pick.dataset.key = up.join();
+        const chosen = pick.value;
+        pick.replaceChildren(...(up.length ? up.map((n) => h('option', { value: n, selected: n === chosen }, n)) : [h('option', { value: '' }, 'Nothing running')]));
+        pick.disabled = openBtn.disabled = !up.length;
+      }
       if (names.join() === known.join()) return;
       known = names;
       const current = service.value;
@@ -8394,79 +8347,15 @@ function every(h) {
 }
 
 /**
- * The tub's code history, and where its code comes from: an upload, or a
- * GitHub repository it follows.
- * @param {string} name
+ * Where a tub's code comes from: a GitHub repository it follows, or an offer to follow one.
+ * @param {string} name @param {() => Promise<void>} after
  */
-function historyPanel(name) {
+function sourceRow(name, after) {
   const base = `/v1/tubs/${encodeURIComponent(name)}`;
-  const f = fold('history', 'History');
-  f.el.classList.add('section');
   const source = h('div', { class: 'source' });
-  const list = h('ol', { class: 'versions' });
-  f.body.append(source, list);
   let drawnSource = '';
-  let drawnList = '';
   /** @type {Tub | undefined} */
   let tub;
-  /** @type {(() => Promise<void>) | undefined} */
-  let refreshTub;
-
-  const loadList = async () => {
-    /** @type {{ versions: Version[], version?: string }} */
-    const v = await api('GET', `${base}/history?limit=30`);
-    if (!v) return;
-    const key = JSON.stringify([v, tub?.activity]);
-    if (key === drawnList) return;
-    drawnList = key;
-    f.status(v.versions.length ? `${v.versions.length === 30 ? '30+' : v.versions.length} version${v.versions.length === 1 ? '' : 's'} · running ${(v.version ?? v.versions[0]?.sha ?? '').slice(0, 7)}` : 'No versions yet', v.versions.length ? 'ok' : 'off');
-    if (!v.versions.length) {
-      list.replaceChildren(h('li', { class: 'versions-empty muted' }, 'Every deploy, saved file and icon change becomes a version here, so you can put an earlier one back.'));
-      return;
-    }
-    list.replaceChildren(
-      ...v.versions.map((x) => {
-        const current = x.sha === v.version;
-        const who = byWho(x.by);
-        const files = x.files.length + (x.moreFiles ?? 0);
-        return h(
-          'li',
-          { class: current ? 'version current' : 'version' },
-          h('span', { class: 'version-dot' }),
-          h(
-            'div',
-            { class: 'version-main' },
-            h('span', { class: 'version-msg' }, x.message, current ? h('span', { class: 'tag tag-ok' }, 'Running') : null),
-            h(
-              'span',
-              { class: 'version-meta' },
-              icon(who.ic, 13),
-              `${who.word} · `,
-              hint(h('span', {}, ago(x.at)), noteBody('When', new Date(x.at).toLocaleString())),
-              ' · ',
-              hint(h('span', { class: 'mono' }, x.short), noteBody(`Version ${x.short}`, x.github ? `Deployed from ${x.github.replace(/@(\w{7})\w+$/, ' at $1')}.` : 'A commit in the tub\'s own history, kept on this machine.', [['Commit', x.sha.slice(0, 12)]])),
-              files
-                ? h(
-                    'span',
-                    {},
-                    ' · ',
-                    hint(h('span', { class: 'version-files' }, `${files} file${files === 1 ? '' : 's'}`), noteBody(`${files} file${files === 1 ? '' : 's'} changed`, undefined, [...x.files.slice(0, 12).map((p) => /** @type {[string, string]} */ (['', p])), ...(files > 12 ? [/** @type {[string, string]} */ (['', `and ${files - 12} more`])] : [])])),
-                  )
-                : null,
-            ),
-          ),
-          current ? null : btn('undo', 'Revert', { class: 'btn btn-small btn-quiet', disabled: !!tub?.activity, title: 'Put this version of the code back', 'aria-label': `Revert to ${x.short}`, onclick: () => revertDialog(name, x, after) }),
-        );
-      }),
-    );
-  };
-
-  const after = async () => {
-    drawnList = '';
-    await refreshTub?.();
-    await loadList();
-  };
-
   const drawSource = () => {
     const src = tub?.source;
     const key = JSON.stringify([src, tub?.activity]);
@@ -8478,7 +8367,7 @@ function historyPanel(name) {
           'div',
           { class: 'source-card' },
           h('img', { src: '/brands/github.svg', alt: '', width: 22, height: 22 }),
-          h('div', { class: 'source-main' }, h('span', { class: 'source-name' }, 'Not on GitHub'), h('span', { class: 'muted small' }, 'Keep this tub in a repository and every push to it deploys by itself.')),
+          h('div', { class: 'source-main muted' }, 'Connect to GitHub to deploy on every push'),
           btn('github', 'Connect a repository', { class: 'btn btn-small', disabled: !!tub?.activity, onclick: () => sourceDialog(name, undefined, after) }),
         ),
       );
@@ -8518,10 +8407,7 @@ function historyPanel(name) {
             { class: 'source-name' },
             out(src.htmlUrl, { class: 'source-repo' }, src.repo),
             h('span', { class: 'tag' }, icon('branch', 12), src.branch),
-            src.dir ? hint(h('span', { class: 'tag mono' }, `/${src.dir}`), noteBody('The tub\'s folder', `tubd deploys only ${src.dir} of the repository. It holds the tub.yaml, compose.yaml and everything they use.`)) : null,
-            src.build?.pack && src.build.pack !== 'auto' ? h('span', { class: 'tag' }, icon('box', 12), PACK_WORDS[src.build.pack]?.[0] ?? src.build.pack) : null,
             src.autoDeploy === false ? hint(h('span', { class: 'tag' }, icon('pause', 12), 'By hand'), noteBody('Deploys by hand', 'New commits wait until Deploy now. How it deploys, in the menu, turns this off.')) : null,
-            src.onFailure === 'revert' ? hint(h('span', { class: 'tag' }, icon('undo', 12), 'Goes back'), noteBody('Goes back when a commit breaks it', 'A commit that deploys but whose services then fail is replaced by the version before.')) : null,
           ),
           h(
             'span',
@@ -8566,16 +8452,12 @@ function historyPanel(name) {
     );
   };
 
-  f.el.addEventListener('toggle', () => f.el.open && loadList().catch(() => undefined));
   return {
-    el: f.el,
-    /** @param {Tub} t @param {() => Promise<void>} refresh */
-    update(t, refresh) {
-      const moved = tub?.version !== t.version || tub?.activity !== t.activity;
+    el: source,
+    /** @param {Tub} t */
+    update(t) {
       tub = t;
-      refreshTub = refresh;
       drawSource();
-      if (moved || !drawnList) loadList().catch(() => undefined);
     },
   };
 }
@@ -8716,45 +8598,6 @@ function previewsDialog(name, settings, services, after) {
     );
     if(settings.on)saveOnEdit(form,go);
     return [h('h2', {}, settings.on ? 'Previews' : 'Turn on previews'), form];
-  });
-}
-
-/** @param {string} name @param {Version} v @param {() => Promise<void>} after */
-function revertDialog(name, v, after) {
-  dialog((close) => {
-    const error = h('div');
-    const go = h(
-      'button',
-      {
-        class: 'btn btn-primary',
-        type: 'button',
-        onclick: async () => {
-          go.disabled = true;
-          go.textContent = 'Reverting';
-          const slip = printSlip(`Revert ${name} to ${v.short}`);
-          try {
-            const r = await api('POST', `/v1/tubs/${encodeURIComponent(name)}/revert`, { version: v.sha });
-            slip.done(true);
-            for (const w of r.warnings ?? []) slip.note(`Warning: ${w.message}`);
-            close();
-            toast(`Back to ${v.short}. The data was kept.`);
-          } catch (err) {
-            slip.done(false, err instanceof Error ? err.message : String(err));
-            error.replaceChildren(errorBox(err));
-            go.disabled = false;
-            go.textContent = 'Revert';
-          }
-          await after();
-        },
-      },
-      'Revert',
-    );
-    return [
-      h('h2', {}, `Revert ${name} to ${v.short}?`),
-      h('p', { class: 'lead' }, `Rebuilds “${v.message}” (${ago(v.at)}) after saving a snapshot. Data stays unchanged.`),
-      error,
-      h('div', { class: 'actions' }, go),
-    ];
   });
 }
 
@@ -9228,142 +9071,343 @@ function tasksPanel(name) {
   };
 }
 
+/** @typedef {import('./deploy-graph.js').DeployGraph} DeployGraph */
+/** @typedef {import('./deploy-graph.js').GraphDeploy} GraphDeploy */
+/** @typedef {import('./deploy-graph.js').GraphBranch} GraphBranch */
+/** @typedef {import('./deploy-graph.js').GraphSnapshot} GraphSnapshot */
+
+/** A line of text cut to fit a question. @param {string} text */
+const clip = (text) => (text.length > 80 ? `${text.slice(0, 79).trimEnd()}…` : text);
+
 /**
- * Deploys: each deploy of the tub, how it went and who made it, with its
- * full log (search, follow while it runs, download). A tub that follows
- * GitHub also shows its pull-request previews here.
+ * Deploys: when what runs now was deployed and from which branch, then every
+ * deploy as a tree: a dot each, coloured by branch. An earlier build can be
+ * gone back to, and a branch's newest build published. Snapshots join the
+ * tree when switched on. Branches without a preview wait below it.
  * @param {string} name
  */
 function deploysPanel(name) {
   const base = `/v1/tubs/${encodeURIComponent(name)}`;
   const f = fold('upload', 'Deploys');
   f.el.classList.add('section');
-  const previews = h('div', { class: 'previews' });
-  const list = h('ul', { class: 'deploys' });
-  f.body.append(previews, list);
-  /** @typedef {{ id: string, message: string, by?: string, startedAt: string, finishedAt?: string, ok?: boolean, error?: string, version?: string, built?: string[] }} DeployRec */
+  const head = h('div', { class: 'dg-head' });
+  const tree = h('ol', { class: 'dg-rows' });
+  const drawing = h('div', { class: 'dg-drawing' });
+  const more = h('button', { type: 'button', class: 'btn btn-small dg-more', hidden: true, 'data-k': 'more', onclick: () => ((open = !open), draw()) });
+  const waiting = h('section', { class: 'dg-waiting', hidden: true });
+  const KEPT = 'tubd.deploys.snapshots';
+  const snapsOn = h('button', { type: 'button', class: 'dg-switch', role: 'switch', 'aria-label': 'Snapshots', hidden: true, onclick: () => {
+    showSnaps = !showSnaps;
+    localStorage.setItem(KEPT, showSnaps ? '1' : '');
+    setSwitch();
+    void load(true).catch(() => undefined);
+  } }, icon('camera', 16));
+  const settings = menu('Preview settings', () => previewItems());
+  settings.classList.add('dg-settings');
+  const after = async () => {
+    await refreshTub?.();
+    await load(true);
+  };
+  const source = sourceRow(name, after);
+  // Versions of the code no deploy in the graph has: saved files, icon changes, and deploys from before.
+  const others = h('ol', { class: 'dg-others' });
+  const otherFold = h('details', { class: 'paste-fold dg-other', hidden: true }, h('summary', {}, 'Version history'), others);
+  const pane = h('div', { class: 'dg' }, h('div', { class: 'dg-tools' }, settings, snapsOn), h('div', { class: 'dg-top' }, head, source.el), h('div', { class: 'dg-body' }, drawing, tree), more, waiting, otherFold);
+  f.body.append(pane);
+
+  let open = false;
+  let showSnaps = localStorage.getItem(KEPT) === '1';
+  /** @type {DeployGraph | undefined} */
+  let graph;
+  /** @type {GraphSnapshot[]} */
+  let snaps = [];
+  /** @type {{ name: string, at: string, subject: string, color: number }[]} */
+  let branches = [];
+  let branchesFailed = false;
+  let allBranches = false;
+  let askedBranches = 0;
+  /** Branches whose preview was asked for here and is on its way. @type {Set<string>} */
+  const starting = new Set();
   let drawn = '';
-  let drawnPrev = '';
+  /** @type {Version[]} */
+  let versions = [];
+  let versionsOf = '';
   /** @type {Tub | undefined} */
   let tub;
+  /** @type {(() => Promise<void>) | undefined} */
+  let refreshTub;
 
-  const load = async () => {
-    /** @type {DeployRec[]} */
-    const d = await api('GET', `${base}/deploys`);
-    if (!d) return;
-    const key = JSON.stringify(d);
-    if (key !== drawn) {
-      drawn = key;
-      const lastOne = d[0];
-      f.status(!lastOne ? 'None yet' : !lastOne.finishedAt ? 'Deploying now' : lastOne.ok ? `Last ${ago(lastOne.finishedAt)}` : 'The last one failed', !lastOne ? 'off' : !lastOne.finishedAt ? 'busy' : lastOne.ok ? 'ok' : 'bad');
-      list.replaceChildren(
-        ...(d.length
-          ? d.map((x) => {
-              const who = byWho(x.by);
-              const tone = !x.finishedAt ? 'busy' : x.ok ? 'ok' : 'bad';
-              return h(
-                'li',
-                { class: 'deploy', dataset: { tone } },
-                h(
-                  'button',
-                  { class: 'deploy-open', type: 'button', onclick: () => deployLogDialog(name, x.id), 'aria-label': `Open the log of ${x.message}` },
-                  h('span', { class: 'state-dot', dataset: { tone } }),
-                  h(
-                    'span',
-                    { class: 'deploy-main' },
-                    h('span', { class: 'deploy-msg' }, x.message),
-                    h('span', { class: 'deploy-meta muted small' }, icon(who.ic, 13), `${who.word} · ${ago(x.startedAt)}`, x.finishedAt ? ` · ${took(new Date(x.finishedAt).getTime() - new Date(x.startedAt).getTime())}` : ' · running', x.version ? h('span', { class: 'mono' }, ` · ${x.version.slice(0, 7)}`) : null, x.built?.length ? ` · built ${x.built.join(', ')}` : ''),
-                    x.error ? h('span', { class: 'deploy-error' }, x.error) : null,
-                  ),
-                  icon('chevron', 16),
-                ),
-              );
-            })
-          : [h('li', { class: 'muted deploys-empty' }, 'Every deploy, revert and push from GitHub shows here with its full log.')]),
-      );
+  const setSwitch = () => {
+    snapsOn.setAttribute('aria-checked', String(showSnaps));
+    snapsOn.dataset.tip = showSnaps ? 'Hide snapshots' : 'Show snapshots';
+  };
+  setSwitch();
+
+  /** The time of a deploy or snapshot, kept current; the exact one shows on hover. @param {string} iso @param {string} [cls] */
+  const time = (iso, cls = '') => h('time', { class: cls, datetime: iso, 'data-tip': new Date(iso).toLocaleString() }, longAgo(iso));
+  /** @param {{ name?: string, color?: number }} b */
+  const branchName = (b) => (b.name ? h('span', { class: 'dg-branch' }, b.name) : null);
+
+  /** Does something to the tub, with a slip, and draws what came of it. @param {string} what @param {string} path @param {object} body @param {string} done */
+  const send = async (what, path, body, done) => {
+    const slip = printSlip(what);
+    try {
+      const r = await api('POST', path, body);
+      const failed = Object.entries(r?.failed ?? {});
+      slip.done(!failed.length, failed.map(([n, why]) => `${n}: ${why}`).join('\n') || undefined);
+      if (failed.length) return;
+      for (const w of r?.warnings ?? []) slip.note(`Warning: ${typeof w === 'string' ? w : w.message}`);
+      if (r?.reverted) slip.note('The new version failed after startup. The previous version is live again.');
+      else toast(done);
+    } catch (err) {
+      slip.done(false, err instanceof Error ? err.message : String(err));
+      throw err;
+    } finally {
+      await load(true).catch(() => undefined);
     }
-    if (tub?.source) await loadPreviews();
-    else previews.replaceChildren();
   };
 
-  const loadPreviews = async () => {
-    /** @typedef {{ name: string, pr: number, title: string, url: string, author: string, branch: string, sha: string, manual?: boolean, publicUrl?: string, localUrl?: string }} PreviewRow */
-    /** @type {{ settings: { on: boolean, seed?: { service: string, command: string } }, previews: PreviewRow[], failed: Record<string, { sha: string, error: string, at: string }> }} */
-    const p = await api('GET', `${base}/previews`);
-    if (!p) return;
-    const key = JSON.stringify(p);
-    if (key === drawnPrev) return;
-    drawnPrev = key;
-    const failed = Object.entries(p.failed);
-    previews.replaceChildren(
-      ...[h(
-        'div',
-        { class: 'previews-head' },
-        h('h3', {}, icon('branch', 15), 'Pull-request previews'),
-        h('span', { class: 'muted small' }, p.settings.on ? `${p.previews.length} open${p.settings.seed ? ` · filled by ${p.settings.seed.service}` : ''}` : 'Off'),
-        h('span', { class: 'row previews-acts' },
-        p.settings.on
-          ? btn('refresh', 'Check now', {
-              class: 'btn btn-small btn-quiet',
-              title: 'Ask GitHub for open pull requests now',
-              onclick: async (/** @type {MouseEvent} */ e) => {
-                const b = /** @type {HTMLButtonElement} */ (e.currentTarget);
-                b.disabled = true;
-                const slip = printSlip(`Update ${name}'s previews`);
-                try {
-                  await api('POST', `${base}/previews/sync`, {});
-                  slip.done(true);
-                } catch (err) {
-                  slip.done(false, err instanceof Error ? err.message : String(err));
-                }
-                drawnPrev = '';
-                await loadPreviews();
-              },
-            })
-          : null,
-        p.settings.on ? btn('gear', 'Fill', { class: 'btn btn-small btn-quiet', title: 'How each new preview is filled with data', onclick: () => previewsDialog(name, p.settings, (tub?.services ?? []).map((x) => x.service), async () => ((drawnPrev = ''), await loadPreviews())) }) : null,
-        btn(p.settings.on ? 'pause' : 'play', p.settings.on ? 'Turn off' : 'Turn on', {
-          class: 'btn btn-small btn-quiet',
-          title: p.settings.on ? 'Remove the previews, and make no more' : 'Each open pull request gets a tub of its own, with empty data',
-          onclick: async () => {
-            if (!p.settings.on) return previewsDialog(name, p.settings, (tub?.services ?? []).map((x) => x.service), async () => ((drawnPrev = ''), await loadPreviews()));
-            try {
-              await api('PUT', `${base}/previews`, { on: !p.settings.on });
-            } catch {
-              // the toast says why
-            }
-            drawnPrev = '';
-            await loadPreviews();
-          },
-        })),
-      ),
-      p.previews.length
-        ? h(
-            'ul',
-            { class: 'preview-list' },
-            ...p.previews.map((x) =>
-              h(
-                'li',
-                {},
-                h('a', { href: `#/tub/${encodeURIComponent(x.name)}` }, h('b', {}, `#${x.pr}`), ` ${x.title}`),
-                h('span', { class: 'muted small' }, `${x.author} · ${x.branch} · `, out(x.url, { class: 'mono' }, x.sha.slice(0, 7)), x.manual ? ' · by hand' : ''),
-                x.publicUrl || x.localUrl ? out(x.publicUrl ?? /** @type {string} */ (x.localUrl), { class: 'btn btn-small btn-quiet' }, icon('external', 14), 'Open') : null,
-              ),
-            ),
-          )
-        : null,
-      ...failed.map(([pr, why]) => h('p', { class: 'preview-failed', dataset: { tone: 'bad' } }, icon('alert', 14), `#${pr} would not deploy: ${why.error}`))].filter((x) => x !== null),
+  /** Asks, then goes back to an earlier build or publishes a newer one. @param {GraphDeploy} d */
+  const act = (d) => {
+    const g = /** @type {DeployGraph} */ (graph);
+    const from = g.branches.find((b) => b.key === d.branch);
+    return d.can === 'revert'
+      ? confirmDialog({ title: `Revert to "${clip(d.title)}"?`, act: 'Revert', danger: true, cancel: true, run: () => send(`Revert ${name}`, `${base}/revert`, { version: d.version }, 'Reverted') })
+      : confirmDialog({ title: `Publish "${clip(d.title)}"?`, act: 'Publish', cancel: true, run: () => send(`Publish to ${name}`, `${base}/publish`, { deploy: d.id, ...(g.live?.version ? { live: g.live.version } : {}) }, `Published ${from?.main ? clip(d.title) : from?.name}`) });
+  };
+  /** @param {GraphSnapshot} x */
+  const restore = (x) => {
+    const then = longAgo(x.at);
+    return confirmDialog({
+      title: `Revert ${x.code ? 'app and data' : 'data'} to ${then === 'just now' ? 'a moment ago' : then}?`, act: 'Revert', danger: true, cancel: true,
+      run: () => send(`Revert ${name}`, `${base}/snapshots/${encodeURIComponent(x.id)}/restore`, { code: !!x.code }, 'Reverted'),
+    });
+  };
+  /** @param {GraphDeploy} d @param {(() => void)} [before] */
+  const actButton = (d, before) =>
+    d.can ? h('button', { type: 'button', class: `btn btn-small dg-act ${d.can === 'revert' ? 'dg-revert' : 'dg-publish'}`, disabled: !!tub?.activity, 'data-k': `act ${d.id}`, 'aria-label': `${d.can === 'revert' ? 'Revert to' : 'Publish'} ${d.title}`, onclick: () => (before?.(), void act(d)) }, d.can === 'revert' ? 'Revert' : 'Publish') : null;
+
+  /** The state of a deploy, under its message. @param {GraphDeploy} d @param {GraphBranch} b @param {boolean} newest */
+  const state = (d, b, newest) => {
+    if (d.state === 'failed') return h('span', { class: 'dg-failed' }, 'Failed');
+    if (d.state === 'running') return 'Deploying';
+    if (d.live) return h('span', { class: 'dg-live-tag' }, 'Live');
+    if (!b.main) return newest ? { open: b.pr ? `${phone ? '' : 'Preview '}#${b.pr}` : 'Preview', merged: 'Merged', closed: 'Closed', stopped: 'Stopped', main: '' }[b.state] : took(d.ms ?? 0);
+    if (d.did === 'published' && d.from) return `Published from ${d.from.branch}`;
+    return `${d.did ? { reverted: 'Reverted', redeployed: 'Redeployed', restored: 'Restored', published: 'Published' }[d.did] : byWho(d.by).word} · ${took(d.ms ?? 0)}`;
+  };
+
+  /** @param {GraphDeploy} d @param {number} fade @param {GraphBranch} b @param {boolean} newest */
+  const buildRow = (d, fade, b, newest) => {
+    const t = time(d.at, 'dg-time');
+    const says = state(d, b, newest);
+    const openLog = () => deployLogDialog(d.tub, d.id, (close) => actButton(d, close));
+    const face = h('button', { type: 'button', class: 'dg-open', 'data-k': `row ${d.id}`, onclick: openLog, onfocus: () => face.matches(':focus-visible') && showTip(t), 'aria-description': `${new Date(d.at).toLocaleString()}, show log` },
+      t,
+      h('span', { class: 'dg-words' }, h('span', { class: 'dg-title' }, d.title), h('span', { class: 'dg-state' }, branchName(b), says)));
+    const open = newest && b.state === 'open';
+    const items = open ? menu(`${b.name}'s menu`, [
+      { icon: 'file', label: 'Show log', onclick: openLog },
+      b.tub && b.openUrl ? { icon: 'box', label: b.tub, href: `#/tub/${encodeURIComponent(b.tub)}` } : null,
+      b.url ? { icon: 'github', label: b.pr ? `#${b.pr}` : 'GitHub', href: b.url } : null,
+      b.byHand ? { icon: 'x', label: 'Stop preview', danger: true, onclick: () => void confirmDialog({ title: `Stop the ${b.name} preview and delete its test data?`, act: 'Stop preview', danger: true, cancel: true, run: () => send(`Stop ${b.name}'s preview`, `${base}/branches/preview/stop`, { branch: b.name }, 'Preview stopped') }) } : null,
+    ]) : null;
+    items?.querySelector('button')?.setAttribute('data-k', `menu ${b.key}`);
+    return h('li', { class: `dg-row${d.live ? ' is-live' : ''}${b.main ? '' : b.state === 'open' ? ' is-side' : ' is-ended'}`, dataset: { b: b.key, c: String(b.color), row: d.id }, style: `--fade:${fade}` },
+      face,
+      h('span', { class: 'dg-acts' },
+        actButton(d),
+        open && b.openUrl ? out(b.openUrl, { class: 'btn btn-small dg-visit' }, 'Open') : null,
+items));
+  };
+
+  /** @param {GraphSnapshot} x @param {number} fade @param {string} key */
+  const snapRow = (x, fade, key) =>
+    h('li', { class: 'dg-row dg-snap', dataset: { b: key, c: '0' }, style: `--fade:${fade}` },
+      h('span', { class: 'dg-open' }, time(x.at, 'dg-time'), h('span', { class: 'dg-words' }, h('span', { class: 'dg-state' }, x.reason === 'manual' && x.by === 'owner' ? 'You made this snapshot' : 'Automatic snapshot'))),
+      h('span', { class: 'dg-acts' }, h('button', { type: 'button', class: 'btn btn-small dg-act dg-revert', disabled: !!tub?.activity, 'data-k': `snap ${x.id}`, 'aria-label': `Revert to the snapshot of ${longAgo(x.at)}`, onclick: () => void restore(x) }, 'Revert')));
+
+  const drawHead = (/** @type {DeployGraph} */ g) => {
+    const own = g.deploys.filter((d) => d.branch === g.branches[0]?.key);
+    const live = own.find((d) => d.live);
+    const last = own.find((d) => d.state !== 'running');
+    const running = own.some((d) => d.state === 'running');
+    const from = live?.from;
+    f.status(running ? 'Deploying now' : last?.state === 'failed' ? 'Last deploy failed' : live ? longAgo(live.at) : 'None yet', running ? 'busy' : last?.state === 'failed' ? 'bad' : live ? 'ok' : 'off');
+    head.replaceChildren(
+      live ? time(live.at, 'dg-when') : h('b', { class: 'dg-when dg-none' }, own.length && last ? 'No successful deploys yet' : running ? 'Deploying now' : 'No deploys recorded'),
+      ...[
+        live ? h('p', { class: 'dg-now', dataset: { c: '0' } }, h('span', { class: 'dg-live-tag' }, 'Live'), branchName(from ? { name: from.branch } : { name: g.followed }), h('span', {}, live.title)) : null,
+        from && g.followed ? h('p', { class: 'dg-note' }, `Published from ${from.branch} `, from.pr && from.url ? ['(', out(from.url, {}, `#${from.pr}`), ') '] : null, `until the next push to ${g.followed}`) : null,
+        running && live ? h('p', { class: 'dg-note' }, 'Deploying now') : null,
+        last?.state === 'failed' ? h('p', { class: 'dg-note dg-failed' }, 'Last deploy failed ', time(last.at)) : null,
+      ].filter((x) => x !== null),
+    );
+    if (from) /** @type {HTMLElement | null} */ (head.querySelector('.dg-now'))?.setAttribute('data-c', String(g.branches.find((b) => b.name === from.branch)?.color ?? 1));
+  };
+
+  const drawWaiting = () => {
+    // One whose first preview is building is in the graph already.
+    const rest = branches.filter((b) => !graph?.branches.some((x) => x.state === 'open' && !x.fork && x.name === b.name));
+    const shown = allBranches ? rest : rest.slice(0, 5);
+    waiting.hidden = !rest.length && !branchesFailed;
+    waiting.replaceChildren(
+      ...(branchesFailed ? [h('p', { class: 'dg-note' }, "Couldn't load branches from GitHub")] : [
+        h('h3', {}, 'Not deployed'),
+        h('ul', {}, shown.map((b) => h('li', { class: 'dg-row dg-wait is-side', dataset: { b: `branch ${b.name}`, c: String(b.color) }, style: '--fade:1' },
+          h('i', { 'aria-hidden': 'true' }),
+          h('span', { class: 'dg-open' }, h('span', { class: 'dg-words' }, h('span', { class: 'dg-title' }, branchName(b)), h('span', { class: 'dg-state' }, 'Changed ', time(b.at)))),
+          h('span', { class: 'dg-acts' }, h('button', { type: 'button', class: 'btn btn-small', disabled: starting.has(b.name) || !!tub?.activity, 'data-k': `preview ${b.name}`, 'aria-label': `Preview ${b.name}`, onclick: () => void preview(b.name) }, starting.has(b.name) ? 'Starting' : 'Preview'))))),
+        rest.length > 5 && !allBranches ? h('button', { type: 'button', class: 'btn btn-small dg-more', 'data-k': 'branches', onclick: () => ((allBranches = true), draw()) }, `Show ${rest.length - 5} more`) : null,
+      ].filter((x) => x !== null)),
     );
   };
 
-  f.el.addEventListener('toggle', () => f.el.open && load().catch(() => undefined));
+  const drawOthers = (/** @type {DeployGraph} */ g) => {
+    const shown = new Set(g.deploys.map((d) => d.version));
+    const rest = versions.filter((v) => !shown.has(v.sha));
+    otherFold.hidden = !rest.length;
+    others.replaceChildren(...rest.map((v) => {
+      const title = v.message.split('\n')[0] ?? '';
+      return h('li', { class: 'dg-row dg-version' },
+        h('span', { class: 'dg-open' }, h('span', { class: 'dg-words' }, h('span', { class: 'dg-title' }, title), h('span', { class: 'dg-state' }, `${byWho(v.by).word} · `, time(v.at)))),
+        h('span', { class: 'dg-acts' }, v.sha === tub?.version ? h('span', { class: 'dg-live-tag' }, 'Live') : h('button', { type: 'button', class: 'btn btn-small dg-act dg-revert', disabled: !!tub?.activity, 'data-k': `version ${v.sha}`, 'aria-label': `Revert to ${title}`, onclick: () =>
+          void confirmDialog({ title: `Revert to "${clip(title)}"?`, act: 'Revert', danger: true, cancel: true, run: () => send(`Revert ${name}`, `${base}/revert`, { version: v.sha }, 'Reverted') }) }, 'Revert')));
+    }));
+  };
+
+  /** Starts a copy of the tub on a branch. @param {string} branch */
+  const preview = async (branch) => {
+    starting.add(branch);
+    draw();
+    await send(`Preview ${branch}`, `${base}/branches/preview`, { branch }, 'Preview ready').catch(() => undefined);
+    starting.delete(branch);
+    await loadBranches().catch(() => undefined);
+    draw();
+  };
+
+  /** Every branch but the one under the pointer or focus steps back. @param {Element | null} row */
+  const lookAt = (row) => {
+    const b = row instanceof HTMLElement ? row.dataset.b : undefined;
+    pane.classList.toggle('is-looking', !!b);
+    for (const el of /** @type {NodeListOf<HTMLElement>} */ (pane.querySelectorAll('[data-b]'))) {
+      el.classList.toggle('is-on', !!b && el.dataset.b === b);
+      el.classList.toggle('is-hot', el === row || (!!el.dataset.row && row instanceof HTMLElement && el.dataset.row === row.dataset.row));
+    }
+  };
+  /** @param {EventTarget | null} at */
+  const rowOf = (at) => (at instanceof Element ? at.closest('.dg-row') : null);
+  pane.addEventListener('pointerover', (e) => e.pointerType !== 'touch' && lookAt(rowOf(e.target)));
+  pane.addEventListener('pointerleave', () => lookAt(rowOf(document.activeElement?.matches(':focus-visible') ? document.activeElement : null)));
+  pane.addEventListener('focusin', (e) => e.target instanceof Element && e.target.matches(':focus-visible') && lookAt(rowOf(e.target)));
+  pane.addEventListener('focusout', (e) => !(e.relatedTarget instanceof Node && pane.contains(e.relatedTarget)) && lookAt(null));
+
+  let phone = false;
+  const draw = () => {
+    if (!graph) return;
+    const g = graph;
+    // What has the keyboard keeps it through a redraw.
+    const held = pane.contains(document.activeElement) ? /** @type {HTMLElement} */ (document.activeElement).dataset.k : undefined;
+    phone = pane.clientWidth > 0 ? pane.clientWidth < 600 : innerWidth < 600;
+    pane.classList.toggle('is-phone', phone);
+    drawHead(g);
+    settings.hidden = !g.previews;
+    snapsOn.hidden = !g.keepsData;
+    const placed = placeRows(g.deploys, showSnaps && g.keepsData ? snaps : [], { open, phone, main: g.branches[0]?.key });
+    const byKey = new Map(g.branches.map((b) => [b.key, b]));
+    const seen = new Set();
+    const { el, width } = drawGraph(g, placed, { phone });
+    drawing.replaceChildren(el);
+    tree.style.setProperty('--dg-in', `${width}px`);
+    tree.replaceChildren(...placed.shown.map((r) => {
+      if (r.snap) return snapRow(r.snap, r.fade, g.branches[0]?.key ?? '');
+      const d = /** @type {GraphDeploy} */ (r.deploy);
+      const newest = !seen.has(d.branch);
+      seen.add(d.branch);
+      return buildRow(d, r.fade, /** @type {GraphBranch} */ (byKey.get(d.branch)), newest);
+    }));
+    more.hidden = g.deploys.length <= 3;
+    more.textContent = open ? 'Show less' : `Show all ${g.deploys.length}`;
+    drawWaiting();
+    drawOthers(g);
+    if (held) /** @type {HTMLElement | null} */ (pane.querySelector(`[data-k="${CSS.escape(held)}"]`))?.focus({ preventScroll: true });
+  };
+  new ResizeObserver(() => pane.clientWidth > 0 && (pane.clientWidth < 600) !== phone && draw()).observe(pane);
+
+  /** @param {boolean} [again] */
+  const load = async (again) => {
+    /** @type {DeployGraph} */
+    const g = await api('GET', `${base}/deploy-graph`);
+    if (!g) return;
+    if (showSnaps && g.keepsData && f.el.open) snaps = (await api('GET', `${base}/snapshots`))?.snapshots ?? [];
+    if (f.el.open && (again || versionsOf !== tub?.version)) {
+      versions = (await api('GET', `${base}/history?limit=30`).catch(() => null))?.versions ?? versions;
+      versionsOf = tub?.version ?? '';
+    }
+    graph = g;
+    const key = JSON.stringify([g, showSnaps, snaps, versions, branches, branchesFailed, tub?.activity]);
+    if (!again && key === drawn) return;
+    drawn = key;
+    draw();
+  };
+  const loadBranches = async () => {
+    askedBranches = Date.now();
+    try {
+      branches = (await api('GET', `${base}/branches`))?.branches ?? [];
+      branchesFailed = false;
+    } catch {
+      branches = [];
+      branchesFailed = true;
+    }
+  };
+  const loadAll = async () => {
+    await load();
+    if (!graph?.followed || !f.el.open || Date.now() - askedBranches < 60_000) return;
+    await loadBranches();
+    await load();
+  };
+
+  /** @returns {MenuItem[]} */
+  const previewItems = () => {
+    const p = graph?.previews ?? { on: false };
+    return [
+      { icon: p.on ? 'check' : 'branch', label: 'Preview every pull request', checked: p.on, onclick: async () => {
+        const set = async () => {
+          await api('PUT', `${base}/previews`, { on: !p.on });
+          await load(true).catch(() => undefined);
+        };
+        // Off, the next check removes them.
+        const some = p.on && graph?.branches.some((b) => b.state === 'open' && b.pr && b.openUrl);
+        if (some) await confirmDialog({ title: 'Stop pull request previews and delete their test data?', act: 'Stop previews', danger: true, cancel: true, run: set });
+        else await set().catch(() => undefined);
+      } },
+      { icon: 'refresh', label: 'Check GitHub now', onclick: async () => {
+        await send(`Check GitHub for ${name}`, `${base}/previews/sync`, {}, 'Up to date').catch(() => undefined);
+        await loadBranches();
+        await load(true).catch(() => undefined);
+      } },
+      p.on ? { icon: 'gear', label: 'Fill new previews with data', onclick: () => previewsDialog(name, p, (tub?.services ?? []).map((x) => x.service), () => load(true)) } : null,
+    ];
+  };
+
+  // Ages move on by themselves.
+  /** @type {number | undefined} */
+  let tick;
+  const age = () => {
+    if (!f.el.isConnected) return clearInterval(tick);
+    for (const el of pane.querySelectorAll('time')) setText(el, longAgo(el.dateTime));
+  };
+  f.el.addEventListener('toggle', () => f.el.open && loadAll().catch(() => undefined));
   return {
     el: f.el,
-    /** @param {Tub} t */
-    update(t) {
+    /** @param {Tub} t @param {() => Promise<void>} refresh */
+    update(t, refresh) {
       const moved = !tub || tub.version !== t.version || tub.activity !== t.activity;
       tub = t;
-      if (moved || f.el.open) load().catch(() => undefined);
+      refreshTub = refresh;
+      source.update(t);
+      tick ??= window.setInterval(age, 20_000);
+      if (moved || f.el.open) loadAll().catch(() => undefined);
     },
   };
 }
@@ -9371,10 +9415,10 @@ function deploysPanel(name) {
 /**
  * One deploy's log, large: every step and the build's output, with a search
  * that keeps only the lines that match, following while it runs, and a
- * download.
- * @param {string} name @param {string} id
+ * download. `act` makes the button for what can be done with the deploy.
+ * @param {string} name @param {string} id @param {(close: () => void) => HTMLElement | null} [act]
  */
-function deployLogDialog(name, id) {
+function deployLogDialog(name, id, act) {
   const url = `/v1/tubs/${encodeURIComponent(name)}/deploys/${encodeURIComponent(id)}`;
   /** @type {number | undefined} */
   let timer;
@@ -9414,7 +9458,7 @@ function deployLogDialog(name, id) {
     return [
       h('div', { class: 'dlg-head' }, title, iconBtn('x', 'Close', { onclick: close })),
       meta,
-      h('div', { class: 'log-tools' }, search, h('label', { class: 'check small' }, follow, 'Follow'), count, btn('download', 'Download', { class: 'btn btn-small btn-quiet', onclick: download }), btn('resize', 'Full screen', { class: 'btn btn-small btn-quiet', onclick: () => pre.closest('dialog')?.classList.toggle('full') })),
+      h('div', { class: 'log-tools' }, act?.(close) ?? null, search, h('label', { class: 'check small' }, follow, 'Follow'), count, btn('download', 'Download', { class: 'btn btn-small btn-quiet', onclick: download }), btn('resize', 'Full screen', { class: 'btn btn-small btn-quiet', onclick: () => pre.closest('dialog')?.classList.toggle('full') })),
       pre,
     ];
   }, undefined, false);
@@ -10803,20 +10847,9 @@ function sourceDialog(name, src, after) {
         if (!(err instanceof ApiError) || err.status !== 424) throw err;
         const error = h('div');
         const retry = async () => { if (body.closest('dialog[open]')) { close(); sourceDialog(name, src, after); } };
-        const device = h('div');
-        const reconnect = async () => {
-          if (!body.closest('dialog[open]')) return;
-          try {
-            const status = await api('GET','/v1/github');
-            if (!status?.pending) return retry();
-            device.replaceChildren(githubCode(status.pending,retry));
-            window.setTimeout(reconnect,3000);
-          } catch (e) { error.replaceChildren(errorBox(e)); }
-        };
-        if (gh.device) device.append(githubStart(error,reconnect));
         body.replaceChildren(
           h('p', { class: 'lead github-rejected' }, 'GitHub rejected the token for ' + gh.login + '. Reconnect to see repositories.'),
-          error, device, gh.device
+          error, gh.device ? githubStart(retry, 'Connect again') : '', gh.device
             ? h('details',{class:'alt section'},h('summary',{},'Use token'),githubTokenForm(error,retry))
             : githubTokenForm(error, retry),
           h('div', { class: 'actions' }, 
@@ -10927,29 +10960,155 @@ function githubTokenForm(error, after) {
   );
 }
 
-/** The device code to type on GitHub, while tubd waits for the approval. @param {NonNullable<GitHubStatus['pending']>} pending @param {() => Promise<void>} after */
+/** How long the code shows before GitHub opens by itself: `.gh-count-bar` in style.css runs as long. */
+const GITHUB_CODE_MS = 3000;
+
+/** GitHub's logo and a label, for the buttons that go there. @param {string} label @param {() => unknown} onclick @param {string} [cls] */
+function githubBtn(label, onclick, cls = 'btn btn-primary btn-github') {
+  return h('button', { class: cls, type: 'button', onclick }, h('img', { src: '/brands/github.svg', alt: '', width: 18, height: 18 }), h('span', {}, label));
+}
+
+/** Copies the code to type on GitHub, and says whether the browser let it. @param {string} code */
+async function copyGithubCode(code) {
+  try {
+    await navigator.clipboard.writeText(code);
+    return true;
+  } catch {
+    return false; // no clipboard on plain http, or no permission
+  }
+}
+
+/**
+ * Opens GitHub's code page in a small window of its own (a tab on a phone).
+ * Null when the browser blocked it. `noopener` would answer null either way,
+ * so the link back to this page is cut by hand instead.
+ * @param {string} url
+ */
+function openGithubWindow(url) {
+  const w = Math.min(560, screen.availWidth);
+  const tall = Math.min(740, screen.availHeight);
+  const left = Math.max(0, Math.round(window.screenX + (window.outerWidth - w) / 2));
+  const top = Math.max(0, Math.round(window.screenY + (window.outerHeight - tall) / 2));
+  const win = window.open(url, '_blank', `popup,width=${w},height=${tall},left=${left},top=${top}`);
+  if (win) try { win.opener = null; } catch { /* already on github.com */ }
+  return win;
+}
+
+/**
+ * Connects the owner's GitHub account: shows the code (copied) for three
+ * seconds, opens GitHub by itself, and closes once GitHub says yes. A browser
+ * that blocks the window gets a button instead. Closing the popup early keeps
+ * the code: the page behind shows it, with Cancel. `after` runs once it closes.
+ * @param {() => Promise<void>} after
+ */
+function githubConnect(after) {
+  /** @type {number | undefined} */
+  let timer;
+  let run = 0;
+  /** @type {Window | null} */
+  let win = null;
+  const stage = h('div', { class: 'gh-connect' });
+  const d = dialog(() => [h('h2', { tabindex: -1 }, 'Connect GitHub'), stage]);
+  d.classList.add('github-dialog');
+  d.addEventListener('close', () => {
+    clearTimeout(timer);
+    run++;
+    after().catch(() => undefined);
+  });
+
+  /** @param {unknown} err */
+  const failed = (err) => stage.replaceChildren(errorBox(err), githubBtn('Try again', start));
+
+  const start = async () => {
+    const mine = ++run;
+    const current = () => mine === run && d.open;
+    clearTimeout(timer);
+    stage.replaceChildren(h('p', { class: 'loading' }, 'Getting a code'));
+    /** @type {GitHubStatus} */
+    let st;
+    try {
+      st = await api('POST', '/v1/github/connect');
+    } catch (err) {
+      if (current()) failed(err);
+      return;
+    }
+    if (!current()) return;
+    if (!st?.pending) return failed(new ApiError(502, 'GitHub gave no code'));
+    const { userCode, verificationUri } = st.pending;
+    const was = st.at;
+
+    const lead = h('p', { class: 'lead' }, 'Enter this code on GitHub');
+    const copied = h('span', { class: 'device-copied', role: 'status' });
+    const copy = async () => {
+      const ok = await copyGithubCode(userCode);
+      copied.replaceChildren(...(ok ? [icon('check', 15), 'Copied'] : ['Press the code to copy it']));
+      return ok;
+    };
+    const code = h('button', { class: 'device-code', type: 'button', 'aria-label': `Copy ${userCode}`, onclick: copy }, userCode);
+    const foot = h('div', { class: 'gh-connect-foot' });
+
+    const open = () => {
+      clearTimeout(timer);
+      win = openGithubWindow(verificationUri);
+      if (win) foot.replaceChildren(
+        h('p', { class: 'waiting' }, icon('loader', 15), 'Waiting for your approval'),
+        githubBtn('Open GitHub again', open, 'btn btn-quiet'));
+      else foot.replaceChildren(
+        h('p', { class: 'gh-blocked', role: 'status' }, 'Your browser blocked the GitHub window.'),
+        githubBtn('Open GitHub', open));
+    };
+
+    const left = h('b', {}, String(GITHUB_CODE_MS / 1000));
+    foot.replaceChildren(
+      h('p', { class: 'gh-count' }, 'Opening GitHub in ', left),
+      h('div', { class: 'gh-count-bar', 'aria-hidden': 'true' }, h('i')));
+    stage.replaceChildren(lead, h('div', { class: 'device' }, code, copied), foot);
+    copy();
+
+    const opensAt = performance.now() + GITHUB_CODE_MS;
+    const tick = () => {
+      if (!current()) return;
+      const ms = opensAt - performance.now();
+      if (ms <= 0) return open();
+      left.textContent = String(Math.ceil(ms / 1000));
+      timer = window.setTimeout(tick, ms % 1000 || 1000);
+    };
+    tick();
+
+    // The approval happens on GitHub, and tubd hears of it: keep asking tubd.
+    while (current()) {
+      await new Promise((r) => { setTimeout(r, 2000); });
+      if (!current()) return;
+      /** @type {GitHubStatus | undefined} */
+      const now = await api('GET', '/v1/github').catch(() => undefined); // offline for a moment
+      if (!current()) return;
+      if (!now || now.pending?.userCode === userCode) continue;
+      clearTimeout(timer);
+      if (now.connected && now.at !== was) {
+        try { win?.close(); } catch { /* GitHub cut the link */ }
+        toast(`GitHub is connected${now.login ? ' as ' + now.login : ''}`);
+        return d.close();
+      }
+      return failed(new ApiError(400, now.pending ? 'A newer code was started somewhere else' : now.error ?? 'Connecting was cancelled'));
+    }
+  };
+  start();
+}
+
+/** A code still waiting for approval, on the page itself: after a reload, or once the popup is closed. @param {NonNullable<GitHubStatus['pending']>} pending @param {() => Promise<void>} after */
 function githubCode(pending, after) {
   return h(
     'div',
     { class: 'device' },
-    h('p', { class: 'muted small' }, 'On GitHub, enter this code and approve shebang tubs:'),
+    h('p', { class: 'muted small' }, 'Enter this code on GitHub:'),
     h('code', { class: 'device-code' }, pending.userCode),
     h(
       'div',
       { class: 'row' },
-      h(
-        'button',
-        {
-          class: 'btn btn-primary btn-github',
-          type: 'button',
-          onclick: async () => {
-            await navigator.clipboard.writeText(pending.userCode).catch(() => undefined);
-            window.open(pending.verificationUri, '_blank', 'noopener');
-          },
-        },
-        h('img', { src: '/brands/github.svg', alt: '', width: 18, height: 18 }),
-        h('span', {}, 'Copy code and open GitHub'),
-      ),
+      githubBtn('Copy and open GitHub', () => {
+        copyGithubCode(pending.userCode);
+        openGithubWindow(pending.verificationUri);
+      }),
       h('span', { class: 'waiting muted small' }, icon('loader', 14), 'Waiting for your approval'),
       h(
         'button',
@@ -10967,32 +11126,9 @@ function githubCode(pending, after) {
   );
 }
 
-/** Starts GitHub's device flow and opens github.com with the code copied. @param {HTMLElement} error @param {() => Promise<void>} after */
-function githubStart(error, after) {
-  const start = h(
-    'button',
-    {
-      class: 'btn btn-primary btn-github',
-      type: 'button',
-      onclick: async () => {
-        start.disabled = true;
-        try {
-          /** @type {GitHubStatus} */
-          const st = await api('POST', '/v1/github/connect');
-          if (st.pending) {
-            await navigator.clipboard.writeText(st.pending.userCode).catch(() => undefined);
-            window.open(st.pending.verificationUri, '_blank', 'noopener');
-          }
-        } catch (err) {
-          error.replaceChildren(errorBox(err));
-        }
-        await after();
-      },
-    },
-    h('img', { src: '/brands/github.svg', alt: '', width: 18, height: 18 }),
-    h('span', {}, 'Connect GitHub'),
-  );
-  return start;
+/** The button that starts it. `after` runs when the popup closes, connected or not. @param {() => Promise<void>} after @param {string} [label] */
+function githubStart(after, label = 'Connect GitHub') {
+  return githubBtn(label, () => githubConnect(after));
 }
 
 /** Onboarding: connect GitHub, said in one line with a picture of a push going live. */
@@ -11039,7 +11175,7 @@ function githubStep() {
       return;
     }
     const alt = h('details', { class: 'gh-alt' }, h('summary', {}, 'Use a token instead'), tokenForm);
-    action.replaceChildren(error, h('div', { class: 'gh-start' }, githubStart(error, draw), alt));
+    action.replaceChildren(error, h('div', { class: 'gh-start' }, githubStart(draw), alt));
   };
   draw().catch((err) => action.replaceChildren(errorBox(err)));
   return h('div', { class: 'gh-step' }, flow, action);
@@ -11070,46 +11206,45 @@ function githubCard(open) {
     const reach = t?.dashboard
       ? h('p', { class: 'hint' }, icon('info', 14), 'Creates a new build every time you push to your repo, consult your agent to have it setup for your tubs.')
       : hint(h('p', { class: 'muted small' }, icon('clock', 13), ' tubd asks GitHub for new commits every minute.'), noteBody('Polling', 'The dashboard has no public address for GitHub to reach. Connect a domain under Web addresses and tubd publishes the dashboard at tub.<your domain>, so pushes arrive at once.'));
-    if (gh.connected) {
+    const disconnect = h('button', {
+      class: 'btn btn-small btn-danger',
+      type: 'button',
+      onclick: async () => {
+        try {
+          await api('DELETE', '/v1/github');
+          toast('GitHub is disconnected. Revoke tubd on GitHub too if you are done with it.');
+        } catch {
+          // the toast says why
+        }
+        await draw();
+      },
+    }, 'Disconnect');
+    if (gh.connected && !gh.refused && !gh.pending) {
       s.status(gh.login ?? 'Connected', 'ok');
       s.body.replaceChildren(
         identityCard(ghAvatar(gh.avatar, 38),
           gh.login ? out('https://github.com/' + encodeURIComponent(gh.login), { class: 'github-profile' }, gh.login, icon('external', 14)) : 'GitHub',
           gh.via === 'token' ? 'GitHub · Personal token' : 'GitHub connected',
-          h(
-            'button',
-            {
-              class: 'btn btn-small btn-danger',
-              type: 'button',
-              onclick: async () => {
-                try {
-                  await api('DELETE', '/v1/github');
-                  toast('GitHub is disconnected. Revoke tubd on GitHub too if you are done with it.');
-                } catch {
-                  // the toast says why
-                }
-                await draw();
-              },
-            },
-            'Disconnect',
-          ),
+          disconnect,
         ),
         reach,
 
       );
       return;
     }
-    s.status(gh.pending ? 'Waiting for you on GitHub' : 'Not connected', gh.pending ? 'warn' : 'off');
+    s.status(gh.pending ? 'Waiting for you on GitHub' : gh.refused ? 'Connect again' : 'Not connected', gh.pending || gh.refused ? 'warn' : 'off');
     const error = h('div');
     if (gh.error) error.append(errorBox(new ApiError(400, gh.error)));
     const tokenForm = githubTokenForm(error, draw);
     const pending = gh.pending;
     const code = pending ? githubCode(pending, draw) : null;
-    const start = githubStart(error, draw);
+    const start = githubStart(draw, gh.refused ? 'Connect again' : undefined);
     s.body.replaceChildren(
-      h('p', { class: 'muted' }, 'Connect GitHub so a tub can follow a repository, and agents can keep each tub in a private one.'),
+      gh.refused
+        ? h('p', { class: 'github-refused' }, `GitHub no longer accepts the sign-in for ${gh.login ?? 'this account'}. Pushes don’t deploy until you connect again.`)
+        : h('p', { class: 'muted' }, 'Connect GitHub so a tub can follow a repository, and agents can keep each tub in a private one.'),
       error,
-      gh.device ? (code ?? h('div', { class: 'row' }, start, h('span', { class: 'muted small' }, 'You approve it on github.com; no password here.'))) : '',
+      gh.device ? (code ?? h('div', { class: 'row' }, start, gh.refused ? disconnect : h('span', { class: 'muted small' }, 'You approve it on github.com; no password here.'))) : gh.refused ? disconnect : '',
       gh.device ? h('details', { class: 'alt section' }, h('summary', {}, 'Use a token instead'), tokenForm) : tokenForm,
       reach,
     );
@@ -11439,19 +11574,39 @@ function offsiteCard(open) {
 
 /**
  * Asks before something that can't be had back, in words: what will happen,
- * and a button named for it. Resolves true when the owner goes ahead.
- * @param {{ title: string, words: string, act: string, danger?: boolean, icon?: string, preview?: HTMLElement }} o
+ * and a button named for it. Resolves true when the owner goes ahead. With
+ * `cancel` it also draws a Cancel. With `run` it stays open until that is
+ * done, and says why if it fails.
+ * @param {{ title: string, words?: string, act: string, danger?: boolean, icon?: string, preview?: HTMLElement, cancel?: boolean, run?: () => Promise<void> }} o
  * @returns {Promise<boolean>}
  */
 function confirmDialog(o) {
   return new Promise((resolve) => {
     let yes = false;
-    const d = dialog((close) => [
-      h('h2', {}, o.title),
-      o.preview ?? null,
-      o.words ? h('p', { class: 'lead' }, o.words) : null,
-      h('div', { class: 'actions' }, h('button', { type: 'button', class: o.danger ? 'btn btn-danger' : 'btn btn-primary', onclick: () => ((yes = true), close()) }, o.act)),
-    ], o.preview ? o.title + ' ' + o.preview.getAttribute('aria-label') : o.title);
+    const d = dialog((close) => {
+      const error = h('div');
+      const go = h('button', { type: 'button', class: o.danger ? 'btn btn-danger' : 'btn btn-primary', onclick: async () => {
+        if (o.run) {
+          go.disabled = true;
+          try {
+            await o.run();
+          } catch (err) {
+            error.replaceChildren(errorBox(err));
+            go.disabled = false;
+            return;
+          }
+        }
+        yes = true;
+        close();
+      } }, o.act);
+      return [
+        h('h2', {}, o.title),
+        o.preview ?? null,
+        o.words ? h('p', { class: 'lead' }, o.words) : null,
+        o.run ? error : null,
+        h('div', { class: 'actions' }, o.cancel ? h('button', { type: 'button', class: 'btn btn-quiet', onclick: close }, 'Cancel') : null, go),
+      ];
+    }, o.preview ? o.title + ' ' + o.preview.getAttribute('aria-label') : o.title);
     d.classList.add('confirm-dialog');
     d.addEventListener('close', () => resolve(yes));
   });
@@ -11787,7 +11942,7 @@ function deleteDialog(name) {
     );
     return [
       h('h2', {}, `Delete ${name}?`),
-      h('p', { class: 'lead' }, 'Stops the tub and permanently deletes its folder, data, secrets and images.'),
+      h('p', { class: 'lead' }, 'This stops the tub and permanently deletes its folder, data, secrets, images, snapshots and web addresses. Use Export first to keep a copy.'),
       form,
     ];
   });
@@ -16605,6 +16760,8 @@ function cdnRoute(hash) { return ['#/cdn', '#/tubs/cdn', '#/tubs/functions'].inc
 function route() {
   const hash = location.hash || '#/';
   const tub = /^#\/tub\/([^/]+)(?:\/([a-z][a-z0-9-]*))?$/.exec(hash);
+  const moved = tub?.[2] && MOVED_SECTIONS[tub[2]];
+  if (moved) return void location.replace(`#/tub/${tub[1]}/${moved}`);
   const core = /^#\/core\/([^/]+)$/.exec(hash);
   const project = /^#\/project\/([^/]+)(\/mesh)?$/.exec(hash);
   const mesh = /^#\/mesh(?:\/(devices|rules|traffic))?\/?$/.exec(hash);

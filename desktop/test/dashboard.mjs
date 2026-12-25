@@ -236,7 +236,7 @@ export async function checkDashboard(dir, flags, binary) {
     }, photo);
     console.log('The owner’s photo stays local to its session');
     await run("location.hash = '#/tubs'");
-    await ready('.group-tile');
+    await ready('.folder-tile');
     await shoot('apps');
     // Exercise tubd's actual file input. Never submit the form.
     await run("document.querySelector('.page-head [data-tip=Deploy]').click()");

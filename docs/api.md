@@ -105,7 +105,7 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 ### `GET /v1/github`
 
-`github.get`: The GitHub connection: {connected, login?, device, pending?}.
+`github.get`: The GitHub connection: {connected, login?, refused?, device, pending?, error?}. `refused` means GitHub no longer accepts the account: the owner connects it again.
 
 ### `GET /v1/snapshots/defaults`
 
@@ -341,9 +341,21 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 - `name` (string, path): the tub
 - `limit` (integer, query, optional): at most this many, up to 500
 
+### `GET /v1/tubs/:name/deploy-graph`
+
+`tub.deploy.graph`: The tub's deploys and its previews' as one tree: {followed?, repo?, live?: {id, version}, branches: [{key, name?, main?, state: main|open|merged|closed|stopped, lane, color, pr?, url?, tub?, openUrl?, split?, merge?}], deploys: [{id, tub (whose log), branch (key), at, ms?, state: ok|failed|running, title, did?, error?, version?, sha?, live?, can?: revert|publish, from?}], keepsData, previews?}. Newest first. can says what may be done with it: tub.revert with its version, or tub.publish with its id.
+
+- `name` (string, path): the tub
+
+### `GET /v1/tubs/:name/branches`
+
+`tub.branches`: Branches of the followed repository with commits the followed branch lacks and no preview, the last changed first: {branches: [{name, sha, at, subject, color}]}. GitHub is asked at most once a minute.
+
+- `name` (string, path): the tub
+
 ### `GET /v1/tubs/:name/previews`
 
-`tub.previews`: Pull-request previews: {settings, previews: [{name, pr, sha, title, url (the pull request), author, branch, manual?, port, localUrl, publicUrl?, seeded}], failed: {<pr>: {sha, error}}}.
+`tub.previews`: Previews of pull requests and branches: {settings, previews: [{name, pr?, sha, title, url (the pull request), author, branch, manual?, port, localUrl, publicUrl?, seeded}], failed: {<pr or branch:name>: {sha, error}}}.
 
 - `name` (string, path): the tub
 
@@ -757,6 +769,14 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 - `name` (string, path): the tub
 - `version` (string, body): a commit id from tub.history
 
+### `POST /v1/tubs/:name/publish`
+
+`tub.publish`: Puts a branch's newest build live in the tub, with the tub's own .env, data and addresses (a snapshot is taken first), or a build of the followed branch that a revert left behind. deploy is one that tub.deploy.graph gives can: "publish". GitHub is not changed: the next push to the followed branch deploys as usual.
+
+- `name` (string, path): the tub
+- `deploy` (string, body): the build's deploy id, from tub.deploy.graph
+- `live` (string, body, optional): the version you saw live (live.version): refused when another is live by now
+
 ### `POST /v1/tubs/:name/scan`
 
 `tub.scan.run`: Trivy checks installed packages in each distinct container image. All severity totals and the first 500 findings per image, most severe first.
@@ -948,6 +968,20 @@ GitHub, build packs, pull-request previews.
 
 - `name` (string, path): the tub
 - `force` (boolean, body, optional): deploy even if nothing changed
+
+### `POST /v1/tubs/:name/branches/preview`
+
+`tub.branch.preview`: A preview tub of a branch without a pull request, with empty data and .env.preview laid over .env. It follows the branch's commits until it is stopped, or the branch is merged or deleted; a pull request's preview takes over from it. Waits for the deploy.
+
+- `name` (string, path): the tub
+- `branch` (string, body): a branch of the repository the tub follows
+
+### `POST /v1/tubs/:name/branches/preview/stop`
+
+`tub.branch.preview.stop` (destructive): Removes that branch's preview tub and its data. The branch itself stays.
+
+- `name` (string, path): the tub
+- `branch` (string, body): the branch
 
 ### `PUT /v1/tubs/:name/previews`
 
