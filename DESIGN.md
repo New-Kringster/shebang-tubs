@@ -149,13 +149,17 @@ At a glance, the tub's own pages, Services, Logs and Deploys always show. Advanc
 
 ### Settings
 
-Keep Advanced beside the page title. Use one row of equally spaced icons on desktop and a two-column menu on phones. Give every shortcut a name and expose status on focus.
+Use six pages in a menu on the left: General, Account, Apps, Network, Agents and Storage. Put a new setting in a section on one of them, never in a tab of its own. On phones the menu is the first screen, and each page shows its title and a way back; beside the menu the title is only for screen readers. A dot on a page says something on it needs a look.
 
+- Make each section one card, with 16 px between cards (12 px on phones). Inside it goes a heading and a line on what it is for. Put its one action level with the heading. The heading shows a status only when something needs a look, because the rows already say how things are.
+- Build every row with `identityCard` or `settingFact`: a name, a line on it, and its control at the right end. Split rows with thin lines. Do not put a card inside a section's card.
+- Row text starts in one of two places: level with the heading, or beside a 32 px mark. Give a mark only to a person, a brand or this instance. Do not add an icon to decorate a name.
+- Use one outlined button style in rows. Keep the white button for something waiting to be done, such as Update now.
 - Show the connected identity once with its provider mark and action. Keep sign-in and service connections separate. Place the Shebang account and sign-in note below all service controls.
 - Use the instance image on Home, on the phone’s Overview button and in About this instance. The sailor hat is the default. A camera badge marks the editable image in About. Reuse the tub icon picker for library icons, colours and uploads.
 - Pair the account holder’s photo or initial with a small Shebang badge at the lower right. Reserve the standalone logo for provider actions. Show Manage account for a Shebang session, and keep verification inside the provider’s own frame.
 - Lead with saved settings. Put setup fields in a dialog and keep errors beside the fields.
-- Use small cards for limits, schedule and capacity. Label what each visual measures.
+- Show limits, schedule and capacity as rows: the name, a small picture of it, then the value. Label what each visual measures.
 - Group alert switches by topic. Show how many are on and let people open individual alerts to see the details.
 
 ### Numeric settings

@@ -2758,45 +2758,22 @@ dialog.usage-history {
 .stress-causes a > i > i { display: block; height: 100%; border-radius: inherit; background: #7df5d0; }
 .stress-causes p { margin-top: 10px; font-size: 13px; }
 
-/* Settings and tub controls share the section menu. */
-
 .settings-page .fold-title:has(.switch) { display: flex; gap: 14px; align-items: center; }
 .settings-page .fold-title .switch { flex: none; }
 /* One heading per section, in the navigation. Nested summaries carry live status. */
 .workspace .sec-stage .fold.sec > summary.sr-only { padding: 0; }
 .sec-stage .sec:has(> summary.sr-only:focus-visible) { outline: 2px solid var(--ink); outline-offset: 2px; }
 .workspace .sec-stage .fold.sec:has(> summary.sr-only) { padding-top: clamp(14px, 2vw, 22px); }
-.workspace .settings-page .agent-cards { margin-top: 18px; gap: 8px; }
-.workspace .settings-page [data-section=storage] .agent-cards { margin-top: 0; }
-.settings-page .agent-cards > .fold > summary { gap: 10px; padding: 10px 14px; min-height: 54px; }
-.workspace .sec-stage .fold.sec .agent-cards .fold-title { font-size: 16px; }
-.settings-page .agent-cards .disc { width: 32px; height: 32px; flex-shrink: 0; }
-.settings-page .agent-cards .fold:not([open]) > summary .fold-status {
-  display: block; padding: 0; font-size: 13px; white-space: normal; overflow-wrap: anywhere;
-}
-.settings-page .agent-cards summary:has([data-tone=bad]) .fold-status { color: var(--bad); }
-.settings-page .agent-cards summary:has([data-tone=warn]) .fold-status { color: var(--warn); }
-.settings-page .agent-cards summary > .icon-chevron { flex: none; }
-.settings-page .agent-cards .fold[open] > summary > .icon-chevron { margin-left: auto; }
 @media (max-width: 620px) {
-  .settings-page .agent-cards > .fold > summary {
-    display: grid; grid-template-columns: 32px minmax(0,1fr) auto; row-gap: 2px;
-  }
-  .settings-page .agent-cards summary > .disc { grid-area: 1 / 1 / 3; }
-  .settings-page .agent-cards summary > .icon-chevron { grid-area: 1 / 3 / 3; }
-  .settings-page .agent-cards summary .fold-status { grid-column: 2; margin: 0; text-align: left; }
   :is(.settings-page, .wizard, .setup-dialog) :is(.btn-small, .btn-icon) { min-height: 44px; }
   :is(.settings-page, .wizard, .setup-dialog) input.switch::before { content: ""; position: absolute; inset: -11px -3px; }
 }
 /* Advanced tools float above the content so a click outside still hits its target. */
 @media (min-width: 861px) {
   body.advanced .sectioned .section-menu .section-tools {
-    position: absolute; inset: 100% 0 auto auto; width: min(100%, 640px);
-    grid-template-columns: repeat(2,minmax(0,1fr)); padding: 14px;
+    position: absolute; inset: 100% 0 auto auto; width: min(100%, 820px);
+    grid-template-columns: repeat(3,minmax(0,1fr)); padding: 14px;
     background: var(--surface); border: 1px solid var(--edge-hi); border-radius: 20px; box-shadow: 0 14px 36px #0006;
-  }
-  body.advanced .sectioned:not(.settings-page) .section-menu .section-tools {
-    width: min(100%, 820px); grid-template-columns: repeat(3, minmax(0,1fr));
   }
 }
 .settings-page .identity-card,
@@ -2895,7 +2872,7 @@ dialog.usage-history {
 .agent-meta dt { font-size: 12px; color: var(--ink-3); }
 .agent-meta dd { margin: 0; font-variant-numeric: tabular-nums; }
 @media (min-width: 980px) {
-  .settings-page .agent-main:has(.agent-meta) { grid-template-columns: 1fr auto; align-items: center; gap: 4px 16px; }
+  .settings-page .agent-main:has(.agent-meta) { grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 4px 16px; }
   .settings-page .agent-meta { grid-area: 1 / 2 / 3; margin: 0; gap: 22px; }
   .settings-page .agent-meta > div { min-width: 88px; }
 }
@@ -3322,19 +3299,6 @@ body .btn.finish-arranging {
   body:not(.at-door) .tile.floating-tub { scale: 1; rotate: 0deg; }
 }
 
-/* Nested settings keep a solid reading surface against the larger panel. */
-body .workspace .settings-page .agent-cards > details.fold,
-body .workspace .settings-page .fold-body :is(.identity-card,.agent-row,.channel,.tunnel-row,.relay-box,.setting-fact) {
-  background: #060606;
-  border: 1px solid #ffffff20;
-  box-shadow: inset 0 1px #ffffff07, 0 2px 4px #0002;
-  border-radius: 16px;
-}
-body .workspace .settings-page .agent-cards > details.fold[open] { border-color: #ffffff38; }
-body .workspace .settings-page .agent-cards > details.fold[open] > summary {
-  background: #ffffff08; border-bottom: 1px solid #ffffff18; margin-bottom: 12px;
-}
-body .workspace .settings-page .agent-cards > details.fold > summary:hover { background: #ffffff0c; }
 .tpl-mark:has(img) { background: #f4f4ef; box-shadow: inset 0 0 0 1px #0001; }
 .tpl-mark img { width: 78%; height: 78%; object-fit: contain; }
 .fleet-stage { position: relative; }
@@ -3520,19 +3484,20 @@ body .workspace .settings-page .agent-cards > details.fold > summary:hover { bac
 .settings-page .account-stat .stat-track { grid-column: 1/-1; }
 .service-usage { display: grid; flex: 0 0 210px; gap: 3px; }
 .settings-page .account-meters { grid-template-columns: repeat(auto-fit, minmax(min(100%,180px), 1fr)); }
-@media (min-width: 861px) {
+@media (min-width: 1141px) {
   .settings-page .account-usage { grid-template-columns: minmax(220px,1fr) 210px 170px; align-items: center; }
   .settings-page .account-usage .relay-heading { display: contents; }
   .settings-page .account-usage .relay-heading .btn { grid-area: 1/3; justify-self: end; }
   .settings-page .account-usage :is(.limits-comparison,small,p) { grid-column: 1/-1; }
 }
-@media (max-width: 860px) {
+/* Settings' menu takes a column beside these, so they stack sooner than the rest. */
+@media (max-width: 1140px) {
   .settings-page .svc-inc { display: grid; grid-template-columns: 32px minmax(0,1fr) auto; gap: 6px 10px; align-items: center; }
   .settings-page .svc-inc .svc-copy { display: contents; }
   .settings-page .svc-inc .svc-copy > :not(strong) { grid-column: 1/-1; }
   .settings-page .svc-inc .svc-copy > :empty { display: none; }
   .settings-page .svc-inc .svc-copy [role=alert] { grid-row: 4; }
-  .settings-page .svc-inc .switch { grid-area: 1/3; }
+  .settings-page .svc-inc .switch { grid-area: 1/3; justify-self: end; }
   .settings-page .svc-inc .service-users { grid-column: 3; justify-self: end; }
   .settings-page .service-usage { grid-column: 1/3; min-width: 0; }
 }
@@ -4299,14 +4264,6 @@ body.onboarding .workspace main:has(.welcome-first) { padding-top: clamp(48px, 1
   grid-template-columns: auto minmax(0, 1fr) auto;
 }
 .connect-rows .identity-actions:has(.switch) { grid-column: 3; }
-@media (min-width: 1060px) {
-  .workspace .settings-page .sec-stage .fold.sec > .connect-body {
-    grid-template-columns: minmax(300px, 2fr) minmax(0, 3fr);
-    align-items: stretch; gap: 26px;
-  }
-  .connect-body > .connect-route { display: grid; align-content: center; min-height: 220px; }
-  .connect-body > :last-child { grid-column: 2; }
-}
 @media (max-width: 440px) {
   body.onboarding .workspace main:has(.welcome-first) .wizard-nav > .row { width: 100%; gap: 6px; }
   body.onboarding .workspace main:has(.welcome-first) .wizard-nav .btn { flex: 1 1 auto; padding-inline: 12px; font-size: 14px; }
@@ -4627,6 +4584,246 @@ input.switch:checked, .workspace .adv-toggle[aria-pressed=true] .adv-switch { --
 :is(.workspace, dialog) :is(input:not([type=checkbox], [type=radio], [type=range], .rename-field *), select, textarea):focus-visible { box-shadow: 0 0 22px #ffffff2b; }
 @media (prefers-contrast: more) {
   :root { --halo: none; --halo-wide: none; }
+}
+
+/* ---- Settings: a menu of pages beside one page of cards, a card for each section ---- */
+.settings-page {
+  display: grid; grid-template-columns: 216px minmax(0, 1fr); align-items: start; gap: 16px; min-width: 0;
+}
+.set-nav, body .workspace .set-page > details.set-sec { background: var(--glass); border: 1px solid var(--glass-edge); border-radius: 22px; }
+.set-nav { position: sticky; top: 12px; display: grid; gap: 2px; padding: 10px; }
+.set-link {
+  display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; gap: 11px;
+  min-height: 44px; padding: 6px 12px; border-radius: 12px; color: var(--ink-2); text-decoration: none;
+}
+.set-link:hover { background: var(--hover); color: var(--ink); }
+.set-link[aria-current] { background: #ffffff17; color: var(--ink); }
+.set-link:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.set-icon { position: relative; display: grid; place-items: center; height: 24px; }
+.set-icon .account-portrait { width: 22px; height: 22px; font-size: 12px; }
+.set-icon .account-badge { display: none; }
+.set-icon .state-dot { position: absolute; top: -2px; right: -4px; width: 8px; height: 8px; border-radius: 50%; background: var(--tone); display: none; }
+.set-link:is([data-tone=bad], [data-tone=warn]) .state-dot { display: block; }
+.set-name { font-size: 14.5px; font-weight: 600; }
+.set-name small, .set-link > .icon, .set-back { display: none; }
+.set-stage { min-height: 520px; }
+.set-page { position: relative; max-width: 1100px; min-width: 0; }
+/* The menu beside it already names the page: the title is for a phone, and for screen readers. */
+.set-title { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
+.set-title:focus { outline: none; }
+
+/* A section is a card: its heading, then its rows. Nothing inside it is a card again; lines part the rows. */
+body .workspace .set-page > details.set-sec {
+  --pad: 24px; position: relative; margin: 0; padding: 20px var(--pad) 12px; box-shadow: none; overflow: visible; scroll-margin-top: 12px; min-width: 0;
+}
+body .workspace .set-page > .set-sec ~ .set-sec { margin-top: 16px; }
+.set-sec::before { display: none; }
+body .workspace .set-page > .set-sec > summary {
+  display: flex; align-items: center; gap: 12px; min-height: 32px; padding: 0; border-radius: 0; background: none; cursor: default;
+}
+.set-sec > summary > :is(.disc, .icon-chevron) { display: none; }
+.set-sec > summary:focus-visible { outline: 2px solid var(--ink); outline-offset: 6px; border-radius: 4px; }
+.set-sec > summary .fold-title { flex: none; font-size: 18px; letter-spacing: -.015em; }
+.set-sec > summary > .switch { margin-left: auto; }
+/* The rows say how things are. The heading speaks up only when something needs a look. */
+.set-sec > summary .fold-status { display: none; }
+.set-sec:is([data-status-tone=bad], [data-status-tone=warn]) > summary .fold-status { display: block; margin: 0; font-size: 13px; color: var(--warn); }
+.set-sec[data-status-tone=bad] > summary .fold-status { color: var(--bad); }
+.set-desc { margin: 0; max-width: 72ch; color: var(--ink-2); font-size: 13.5px; }
+.set-sec > .fold-body { min-width: 0; padding: 14px 0 0; }
+.set-sec > .fold-body > .intro, .set-sec .signins > h2 { display: none; }
+/* Its one action, level with the heading. */
+.set-act { position: absolute; top: 20px; right: var(--pad); }
+
+/* A part of a section: a quiet name above its own rows. */
+body .workspace .set-page .set-sec :is(.dash-home > h2, .settings-foot h3, .alert-feed h3, .group-head, .update-panel h3, .account-usage h3, .svc-soon-head) {
+  display: flex; align-items: center; gap: 10px; margin: 0; padding: 0; border: 0;
+  color: var(--ink-2); font-size: 13px; font-weight: 600; letter-spacing: 0;
+}
+body .workspace .set-page .set-sec :is(.dash-home > h2, .settings-foot, .alert-feed h3, .group-head, .update-panel > .update-row:has(> h3), .release-section > h3, .update-box > h3, .account-usage > .relay-heading, .svc-soon-head) {
+  display: flex; align-items: center; min-height: 32px; margin: 26px 0 8px; padding: 0; border: 0;
+}
+.set-sec :is(.settings-foot, .update-row, .account-usage > .relay-heading) > .btn { margin-left: auto; }
+
+/* Every row: a line above it, its name and a line on it, its control at the end.
+   A mark takes a column of its own, so text starts on one of two lines. */
+body .workspace .set-sec :is(.identity-card, .signin-row, .agent-row, .channel, .rule, .key-row, .svc-inc, .relay-box, .event-group, .setting-fact, .usage-choice, .dash-box, .an-tubs li, .an-local, .host-choices label, .update-row, .update-window, .release-choices, .address-row, .limits-comparison, .alert-feed > div, .alert-feed > details) {
+  margin: 0; padding: 12px 0; min-height: 56px; background: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; box-shadow: none; backdrop-filter: none;
+}
+body .workspace .set-sec :is(.identity-card, .agent-row, .channel, .rule, .setting-fact, .dash-box, .an-tubs li, .host-choices label, .update-row) {
+  display: flex; flex-flow: row; align-items: center; gap: 14px;
+}
+.set-sec :is(.settings-facts, .event-groups, .channels, .agent-list, .svc-incs, .relay-grid, .rules, .rules-own, .keys-list, .sharing-grid, .an-tubs, .host-choices, .update-panel, .update-box, .account-usage, .svc-footer, .signin-list, .address-list, .connect-rows, .old-images, .disks-body, .keys-card, .rules-card, .an-settings, .an-lists, .agent-host, .alert-feed, .signins, .addresses, .dash-home, .account-meters) {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; margin: 0; padding: 0; background: none; border: 0; border-radius: 0; box-shadow: none; max-width: none; overflow: visible;
+}
+body .workspace .set-sec :is(.identity-copy strong, .signin-text strong, .agent-main > strong, .channel-main b, .svc-copy > strong, .relay-heading h3, .event-group strong, .usage-choice strong, .an-tubs strong, .an-local strong, .update-row strong, .address-name strong, .dash-host, .limits-disclosure strong, .alert-line strong, .setting-fact > span:first-child, .rule > span, .host-choices label, .mesh-identity strong) {
+  color: var(--ink); font-size: 15px; font-weight: 600; letter-spacing: -.005em; line-height: 1.35;
+}
+body .workspace .set-sec :is(.rule > span, .setting-fact > span:first-child, .host-choices label, .alert-line strong) { font-weight: 450; }
+body .workspace .set-sec :is(.identity-copy small, .signin-line, .agent-main > span, .channel-main > span, .svc-copy > span, .relay-box > p, .usage-choice > .hint, .update-row small, .event-group small, .an-local small, .limits-disclosure span, .alert-line small, .mesh-identity .muted, .key-row > .small) {
+  max-width: 68ch; margin: 0; color: var(--ink-2); font-size: 13px; font-weight: 400; line-height: 1.45;
+}
+.set-sec :is(.identity-copy, .agent-main, .channel-main, .svc-copy) { display: grid; flex: 1; gap: 2px; min-width: 0; }
+.set-sec :is(.identity-actions, .service-actions, .share-actions, .mesh-switch) { display: flex; flex: none; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin: 0 0 0 auto; }
+.set-sec .identity-mark { display: grid; place-items: center; flex: none; width: 32px; height: 32px; background: none; border: 0; border-radius: 9px; box-shadow: none; overflow: visible; }
+.set-sec .identity-mark > :is(img, .account-portrait, .instance-edit, .instance-edit > :first-child) { width: 32px; height: 32px; }
+.set-sec .bad { color: var(--bad); }
+/* Nothing here yet: said on one plain row. */
+body .workspace .set-page .set-sec p:is(.set-none, .address-none) { max-width: none; margin: 0; padding: 14px 0; border-top: 1px solid var(--line); border-radius: 0; background: none; color: var(--ink-2); font-size: 13px; line-height: 1.45; }
+.set-sec .address-list:not(:has(.tunnel-row)):has(+ .address-none) { border-top: 0; }
+.set-sec .switch { flex: none; }
+
+/* One kind of button in a row. White is for the thing that is waiting to be done. */
+body .workspace .set-sec .btn:not(.btn-icon, .btn-primary) { background: none; border: 1px solid var(--edge-hi, #ffffff30); box-shadow: none; color: var(--ink); }
+body .workspace .set-sec .btn-danger:not(.btn-icon, .btn-primary) { color: var(--bad); }
+body .workspace .set-sec .btn:not(.btn-icon) > :is(.icon, img):first-child:not(:only-child) { display: none; }
+.set-sec .btn-icon:last-child { margin-right: -8px; }
+.set-sec .btn-icon { background: none; border-color: transparent; color: var(--ink-2); }
+.set-sec select { width: auto; min-width: 112px; }
+@media (min-width: 861px) {
+  body .workspace .set-sec :is(.btn, select) { min-height: 32px; height: 32px; padding-block: 0; font-size: 13px; }
+  body .workspace .set-sec .btn-icon { width: 32px; min-width: 32px; padding: 0; }
+}
+
+/* A reading is a row too: its name, a picture of it, and its value at the end. */
+.set-sec .setting-fact { min-height: 48px; }
+.set-sec .setting-fact > span:first-child { flex: 1; }
+.set-sec .setting-fact > strong { order: 2; font-size: 14px; font-weight: 600; letter-spacing: 0; text-align: right; }
+.set-sec .setting-fact > :nth-child(3) { order: 1; margin: 0; color: var(--ink-2); }
+.set-sec .setting-fact > .btn:nth-child(3) { order: 3; margin-right: -8px; }
+.set-sec .pool-visual { display: grid; grid-template-columns: auto minmax(60px, 110px); align-items: center; gap: 12px; }
+.set-sec .pool-visual small { order: -1; }
+.set-sec .snapshot-stack i { width: 6px; flex: none; height: 12px; background: var(--ink-3); }
+.set-sec .snapshot-week i { width: 12px; height: 12px; border-radius: 3px; }
+.set-sec .snapshot-week i.scheduled { background: var(--ink-3); }
+
+/* Rows that open. */
+body .workspace .set-sec :is(.event-group, .an-local, .alert-feed > details, .limits-comparison, .address-row, .signin-row, .alert-feed > div) { min-height: 0; padding: 0; }
+body .workspace .set-sec :is(.event-group > summary, .an-local > summary, .alert-line, .limits-disclosure) {
+  display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 8px 0; border: 0; background: none; border-radius: 0; list-style: none; cursor: pointer;
+}
+.set-sec :is(.event-group > summary, .an-local > summary, .alert-line, .limits-disclosure) > strong { flex: 1; text-align: left; }
+.set-sec :is(.event-group, .an-local, .alert-feed details)[open] > summary > .icon { rotate: 90deg; }
+.set-sec .alert-feed > div { min-height: 0; }
+.set-sec .alert-line .state-dot { order: 1; }
+.set-sec .alert-line small { order: 2; }
+.set-sec .alert-line > .icon { order: 3; }
+.set-sec .event-group label { display: flex; align-items: center; justify-content: space-between; min-height: 44px; padding: 8px 0 8px 18px; border-top: 1px solid var(--line); font-size: 14px; }
+.set-sec .an-local .an-tubs { padding-left: 18px; }
+body .workspace .set-sec .an-local .an-tubs li { min-height: 44px; padding-block: 8px; }
+
+/* Domains and sign-in options open too; their marks stand in the same column as every other. */
+body .workspace .set-sec :is(.address-row > summary, .signin-head) { gap: 14px; min-height: 56px; padding: 10px 0; border-radius: 0; }
+body .workspace .set-page .set-sec .signin-head { align-items: center; padding-right: 54px; }
+.set-sec .signin-head > :is(.icon, .signin-logo) { margin: 0; align-self: center; }
+.set-sec :is(.address-row > summary > img, .signin-logo, .dash-mark) { flex: none; width: 32px; height: 32px; padding: 3px; object-fit: contain; }
+body .workspace .set-sec .signin-row > .switch { top: 16px; right: 0; }
+body .workspace .set-sec :is(.address-more, .signin-note) { padding-inline: 46px 0; }
+body .workspace .set-sec .address-list > * { margin: 0; }
+body .workspace .set-sec .address-list { border-top: 1px solid var(--line); }
+body .workspace .set-sec .address-list:has(+ .address-none) > :first-child { border-top: 0; }
+.set-sec .dash-box > :has(.switch) { margin-left: auto; }
+/* What there is to add belongs to the section, so its button sits by the heading. */
+.set-sec .addresses-head > h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+body .workspace .set-page .set-sec .addresses > .addresses-head { position: absolute; top: 20px; right: var(--pad); margin: 0; }
+
+/* House rules, visits and agents. */
+.set-sec :is(.rule > .icon, .agent-row > .disc, .agent-access > .icon, .hint > .icon) { display: none; }
+.set-sec .rule > span { flex: 1; }
+.set-sec .rule-add { max-width: none; margin: 0; padding-top: 14px; border-top: 1px solid var(--line); }
+body .workspace .set-sec .rule-add :is(input, .btn) { height: 40px; min-height: 40px; }
+.set-sec .agent-row { gap: 8px; }
+.set-sec .an-tubs .an-tub { flex: 1; min-width: 0; }
+.set-sec .an-tub-figs { flex: none; flex-wrap: nowrap; }
+.set-sec .an-mode-words { margin: 10px 0 0; font-size: 13px; }
+body .workspace .set-page .set-sec .set-act + .group-head { margin-top: 0; }
+body .workspace .set-sec .key-row.wanted { background: none; border-color: var(--line); }
+.set-sec .svc-account + .hint, .set-sec .hint:has(+ .svc-incs) { padding-bottom: 14px; }
+.set-sec .agent-host > .row { padding: 10px 0 0; }
+.set-sec .agent-host > details { padding: 0 0 12px; }
+.set-sec .hint { margin: 0; padding-top: 12px; color: var(--ink-2); font-size: 13px; }
+.set-sec .activity-name { display: inline-flex; align-items: center; gap: 8px; }
+
+/* Services: what is said about one stays close to it. */
+body .workspace .set-sec .usage-choice { display: grid; gap: 2px; align-content: center; }
+.set-sec .usage-choice label { min-height: 0; }
+body .workspace .set-sec .usage-choice > .hint { margin: 0; padding: 0 60px 0 0; }
+.set-sec :is(.svc-incs, .svc-footer) { margin: 0; }
+.set-sec .connect-manual { padding-top: 14px; border-top: 1px solid var(--line); }
+
+body .workspace .set-page .set-sec .account-usage > .relay-heading > h3 { color: var(--ink-2); font-size: 13px; }
+
+/* Updates. */
+.set-sec .release-options { margin: 0 0 16px; }
+body .workspace .set-sec .update-window { display: grid; gap: 10px; padding-bottom: 0; }
+body .workspace .set-sec .update-window > .update-row { min-height: 0; padding: 0; border: 0; }
+.set-sec .update-hours { margin-left: auto; }
+
+/* Account-wide use is a reading: its name, then how much of it is gone. */
+.set-sec .account-meters .account-stat { display: flex; align-items: center; gap: 14px; min-height: 48px; padding: 0; background: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; }
+.set-sec .account-meters .account-stat > .usage-label { flex: 1; color: var(--ink); font-size: 15px; font-weight: 450; }
+.set-sec .account-meters .account-stat > .stat-track { order: 1; flex: 0 0 110px; margin: 0; }
+.set-sec .account-meters .account-stat > .account-number { order: 2; }
+.set-sec .limits-disclosure { width: 100%; }
+
+/* A service Shebang hosts says so with its mark, after the name. */
+.set-sec .relay-box .relay-heading > h3 { display: flex; align-items: center; gap: 8px; }
+.set-sec .relay-box .relay-heading > h3 > img[src$='shebang.svg'] { order: 1; width: 20px; height: 20px; }
+
+/* Relays: the heading and its line on the left, the switch and buttons at the end of both. */
+body .workspace .set-sec .relay-box { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 14px; align-content: center; }
+.set-sec .relay-box > .relay-heading { display: contents; }
+.set-sec .relay-box > .relay-heading > h3 { grid-column: 1; margin: 0; }
+.set-sec .relay-box > .relay-heading > h3 > :is(img:not([src$='shebang.svg']), .icon) { display: none; }
+.set-sec .relay-box > .relay-heading > :not(h3) { grid-area: 1 / 2 / span 2; }
+.set-sec .relay-box > p { grid-column: 1; }
+.set-sec .mesh-current { gap: 14px; margin-top: 10px; }
+body .workspace .set-sec .relay-box p:only-child { margin: 0; font-size: 13px; }
+body .workspace .set-sec .relay-box > :has(> p:only-child) { grid-column: 1; min-height: 0; margin: 0; padding: 0; }
+.set-sec .mesh-identity { gap: 14px; }
+.set-sec .mesh-identity > :is(.icon, img, svg) { width: 32px; height: 32px; padding: 4px; }
+.set-sec .mesh-current .row { margin-left: auto; }
+.set-sec .relay-box > :not(.relay-heading, p, .btn) { grid-column: 1 / -1; }
+.set-sec .relay-box > .btn { grid-area: 1 / 2 / span 2; justify-self: end; }
+
+@media (max-width: 860px) {
+  .set-sec .pool-visual { grid-template-columns: auto; }
+  /* The heading's action is a full touch target here: what needs a look, and what the section is for, stay clear of it. */
+  body .workspace .set-page > details.set-sec { --pad: 16px; padding-top: 16px; }
+  body .workspace .set-page > .set-sec ~ .set-sec { margin-top: 12px; }
+  .set-act, body .workspace .set-page .set-sec .addresses > .addresses-head { top: 10px; }
+  body .workspace .set-page > .set-sec:has(.set-act, .add-domain) > summary { flex-wrap: wrap; gap: 0 12px; padding-right: 132px; }
+  body .workspace .set-page > .set-sec:has(.agent-setup) > summary { padding-right: 168px; }
+  body .workspace .set-page > .set-sec > summary .fold-title { flex-shrink: 1; min-width: 0; white-space: normal; }
+  .set-sec:has(.set-act, .add-domain) > .set-desc { margin-top: 8px; }
+  /* A row that holds more than one control lets them go under its name. */
+  body .workspace .set-sec :is(.agent-row, .an-tubs li:has(.an-tub-figs > *), .dash-box) { flex-wrap: wrap; }
+  body .workspace .set-sec .identity-card:has(.identity-actions > :nth-child(2)) { flex-wrap: wrap; }
+  .set-sec .identity-card:has(.identity-actions > :nth-child(2)) > .identity-copy { flex-basis: 60%; }
+  .set-sec .agent-row > .agent-main { flex-basis: 100%; }
+  .set-sec .an-tubs li:has(.an-tub-figs > *) > .an-tub { flex-basis: calc(100% - 60px); }
+  .set-sec .an-tubs li:has(.an-tub-figs > *) > .switch { order: 1; }
+  .set-sec .an-tubs li > .an-tub-figs { order: 2; flex-basis: 100%; }
+  .set-sec .pool-visual meter { display: none; }
+  .settings-page { display: block; }
+  .set-nav { position: static; padding: 6px 12px; }
+  .set-link, .set-link[aria-current] {
+    grid-template-columns: 26px minmax(0, 1fr) auto; min-height: 64px; gap: 14px; border-radius: 0;
+    background: none; color: var(--ink);
+  }
+  .set-link + .set-link { box-shadow: 0 -1px var(--line); }
+  .set-name { font-size: 16px; }
+  .set-name small { display: block; color: var(--ink-2); font-size: 13px; font-weight: 400; }
+  .set-link > .icon { display: block; color: var(--ink-3); }
+  .set-stage { min-height: 0; }
+  .set-title { position: static; width: auto; height: auto; margin: 0 4px 14px; overflow: visible; clip-path: none; font-size: 26px; letter-spacing: -.025em; }
+  /* The heading's class is set by showSettings: a :has(+ …) here collapsed the mesh editor's frame on phones (Chrome). */
+  .settings-page.at-menu .set-stage, .settings-page:not(.at-menu) .set-nav, .settings-head.in-page { display: none; }
+  .set-back {
+    display: inline-flex; align-items: center; gap: 4px; min-height: 44px; margin: -6px 0 0; padding-right: 12px;
+    color: var(--ink-2); font-size: 15px; font-weight: 600; text-decoration: none;
+  }
+  .set-back .icon { rotate: 180deg; }
 }
 
 /* ==== The deploy graph =========================================================

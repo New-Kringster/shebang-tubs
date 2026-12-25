@@ -38,7 +38,7 @@ try {
     if (/^https?:/.test(request.url())) errors.push('External request ' + request.url());
   });
   const examples: Record<string, string> = {};
-  const screens = ['overview', 'overview-advanced', 'tub', 'tub-limits', 'settings-advanced', 'settings-alerts', 'settings-snapshots', 'settings-agents-setup'];
+  const screens = ['overview', 'overview-advanced', 'tub', 'tub-limits', 'settings-network', 'settings-alerts', 'settings-snapshots', 'settings-agents-setup'];
   for (const screen of screens) {
     for (const device of ['desktop', 'mobile']) {
       const key = screen + '.' + device;

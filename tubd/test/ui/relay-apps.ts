@@ -13,7 +13,7 @@ try {
     await p.goto(mock.url+'/#/settings/mesh');
     await p.waitForSelector('.mesh-setup-open');
     await p.waitForSelector('.service-setup');
-    assert.equal(await p.locator('.relay-heading').getByRole('button',{name:'Setup',exact:true}).count(),3);
+    assert.equal(await p.locator('.relay-heading').getByRole('button',{name:'Set up',exact:true}).count(),3);
     assert.equal(await p.locator('.relay-heading [role=switch]').count(),0);
     await p.click('.mesh-setup-open');
     await p.locator('.mesh-heads .seg-opt').last().click();
