@@ -1273,7 +1273,7 @@ The score can exceed 100%. Missing readings are excluded and labelled
 unavailable. `GET /v1/stats?machine=1` returns machine readings and the
 in-memory history, skipping container statistics and disk walks.
 
-**The layout and the look.** A graphite frame holds the main icon rail
+**The layout and the look.** A black frame holds the main icon rail
 and the current page. The rail moves to the bottom on phones. Tubs and
 Settings share an icon strip. Advanced Settings puts the switch in the page
 header and gives every shortcut equal space in one row. Hover or

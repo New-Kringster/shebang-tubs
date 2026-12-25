@@ -112,6 +112,8 @@ export function aquarium(canvas, quiet = () => false) {
 
   const lo = document.createElement('canvas');
   const lx = /** @type {CanvasRenderingContext2D} */ (lo.getContext('2d', { willReadFrequently: true }));
+  const glow = document.createElement('canvas');
+  const gx = /** @type {CanvasRenderingContext2D} */ (glow.getContext('2d'));
   /** Each dot's own size, a touch bigger or smaller than its neighbours, fixed per layout. */
   let grain = new Float32Array(0);
   let dpr = 1;
@@ -675,6 +677,16 @@ export function aquarium(canvas, quiet = () => false) {
       ctx.fillStyle = `rgba(${((key >> 15) & 15) * 17}, ${((key >> 11) & 15) * 17}, ${((key >> 7) & 15) * 17}, ${Math.min(1, ((level + 1) / 8) * 1.15)})`;
       ctx.fill(path);
     }
+    // Bloom: the same small drawing, shrunk and stretched back over the board. The
+    // stretch is what blurs it, so a frame costs two copies rather than a filter.
+    glow.width = Math.ceil(bw / 3);
+    glow.height = Math.ceil(bh / 3);
+    gx.drawImage(lo, 0, 0, glow.width, glow.height);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 0.5;
+    ctx.drawImage(glow, 0, 0, bw * dot, bh * dot);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
   }
 
   layout();

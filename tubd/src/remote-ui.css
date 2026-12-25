@@ -1,6 +1,6 @@
 /* Compact version of the shipped setup-admin shell. Tubbie and the cap
    use the same viewBox and matrix, including on narrow screens. */
-body.onboarding { background: radial-gradient(ellipse at 48% 35%, #363a3f, #191b1e 87%) fixed; }
+body.onboarding { background: #000; }
 body.onboarding main {
   min-height: 100svh; display: flex; flex-direction: column;
   padding: clamp(32px, 6vh, 80px) 20px; justify-content: safe center;
@@ -12,7 +12,7 @@ body.onboarding main {
 }
 .setup-rail {
   position: relative; padding: 28px 34px; overflow: hidden;
-  background: linear-gradient(164deg, #272a2e, #202327 80%, #203448);
+  background: linear-gradient(164deg, #0c0c0c, #060606 80%, #203448);
 }
 .setup-rail .brand { font-size: 24px; letter-spacing: -.04em; }
 .setup-rail .brand-sub { color: var(--ink); font-weight: 700; }
@@ -28,7 +28,7 @@ body.onboarding main {
 .setup-page .admin-field { display: grid; gap: 8px; margin-top: 22px; font-weight: 600; }
 .admin-field input {
   font: 400 16px var(--font-sans); color: var(--ink); height: 50px; width: 100%; min-width: 0;
-  padding: 0 16px; background: #232527; border: 1px solid #55585c;
+  padding: 0 16px; background: #060606; border: 1px solid #2d2d2d;
 }
 .admin-field input:focus { outline: none; border-color: #9cc9ff; box-shadow: 0 0 0 3px #82bfff24; }
 .state { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--ink-2); }

@@ -1494,8 +1494,8 @@ function shebangEmbed(mode) {
       theme: {
         ...SHERLOCK_THEME, buttonText: words[mode],
         ...(mode === 'setup' ? {
-          size: 'lg', fieldRadius: 14, field: '#232527', border: '#55585c',
-          accent: '#f5f5f2', accentText: '#202225', text: '#f5f5f2', label: '#edeeef', muted: '#bec1c6',
+          size: 'lg', fieldRadius: 14, field: '#050505', border: '#3a3a3a',
+          accent: '#f5f5f2', accentText: '#050505', text: '#f5f5f2', label: '#edeeef', muted: '#bec1c6',
         } : {}),
       },
       minHeight: 0,
@@ -4182,7 +4182,7 @@ async function terminalDialog(name, service, services) {
         cursorBlink: true,
         scrollback: 5000,
         allowProposedApi: false,
-        theme: { background: '#0c0a0a', foreground: '#ece7e4', cursor: '#ec3013', cursorAccent: '#0c0a0a', selectionBackground: 'rgba(236, 48, 19, 0.35)', black: '#1c1817', brightBlack: '#6b625e' },
+        theme: { background: '#000000', foreground: '#ece7e4', cursor: '#ec3013', cursorAccent: '#000000', selectionBackground: 'rgba(236, 48, 19, 0.35)', black: '#1c1817', brightBlack: '#6b625e' },
       });
       fit = new X.FitAddon();
       term.loadAddon(fit);
@@ -13003,53 +13003,51 @@ function dashAlso(d) {
 
 /** The instance's name: also the dashboard's address. @param {DashAddr} d @param {string | undefined} domain @param {() => Promise<void>} [after] */
 function renameDialog(d, domain, after) {
-  dialog((close) => {
-    const error = h('div');
-    const input = nameInput(d.name, domain);
-    const go = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Save');
-    saveOnEdit(input.el,go);
-    return [
-      dlgTitle('pencil', 'Name this instance'),
-      h('p', { class: 'lead' }, 'The name is used to identify and access this tubs instance.'),
-      h(
-        'form',
-        {
-          onsubmit: async (/** @type {SubmitEvent} */ e) => {
-            e.preventDefault();
-            error.replaceChildren();
-            go.disabled = true;
-            try {
-              const name = input.value();
-              await api('PUT', '/v1/instance', { name });
-              homeName = name;
-              tabTitle(name);
-              close();
-              toast(`This instance is ${name}`);
-              await after?.();
-            } catch (err) {
-              error.replaceChildren(errorBox(err));
-              go.disabled = false;
-            }
-          },
-        },
-        error,
-        input.el,
-        h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), go),
-      ),
-    ];
-  });
+  const input = labelInput(d.name);
+  const error = h('p', { class: 'rename-error', role: 'alert' });
+  let saving = false;
+  const box = dialog((close) => [
+    h('form', {
+      class: 'rename',
+      onsubmit: async (/** @type {SubmitEvent} */ e) => {
+        e.preventDefault();
+        if (saving) return;
+        const name = input.value.replace(/^-+|-+$/g, '');
+        if (name === d.name && d.state !== 'taken') return close();
+        error.textContent = '';
+        saving = input.readOnly = true;
+        try {
+          await api('PUT', '/v1/instance', { name });
+          homeName = name;
+          tabTitle(name);
+          close();
+          toast(`This instance is ${name}`);
+          await after?.();
+        } catch (err) {
+          error.textContent = err instanceof Error ? err.message : String(err);
+        } finally {
+          saving = input.readOnly = false;
+        }
+      },
+    },
+      h('label', { class: 'rename-field' },
+        input,
+        domain ? h('span', { class: 'rename-domain' }, `.${domain}`) : null),
+      error,
+      h('button', { class: 'sr-only', type: 'submit' }, 'Save')),
+  ], 'Rename');
+  box.classList.add('rename-dialog');
+  // Pressing down outside the field leaves it as it was. (A click would also count a drag that began inside.)
+  box.addEventListener('pointerdown', (e) => e.target === box && box.close());
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
 }
 
 /**
- * A name field with a live address preview and a button for
- * another suggestion. What is typed becomes a DNS label as it is typed:
- * lowercase, spaces to dashes.
- * @param {string} value @param {string | undefined} domain @param {Relay} [relay] for the tubs.dev address when there is no domain
- * @param {ReturnType<typeof welcomeIcon>} [welcome]
- * @returns {{ el: HTMLElement, value: () => string, input: HTMLInputElement }}
+ * A field for a DNS label, made one as it is typed: lowercase, spaces to dashes.
+ * @param {string} value
  */
-function nameInput(value, domain, relay, welcome) {
-  const preview = h('code', { class: 'name-preview' });
+function labelInput(value) {
   const input = /** @type {HTMLInputElement} */ (
     h('input', {
       type: 'text',
@@ -13061,45 +13059,57 @@ function nameInput(value, domain, relay, welcome) {
       autocomplete: 'off',
       spellcheck: 'false',
       autocapitalize: 'none',
+      enterKeyHint: 'done',
+      'aria-label': 'Name',
     })
   );
-  const where = domain ?? (relay && relayBeta(relay) ? relay.domain : 'yourdomain.com');
-  const sync = () => {
+  input.addEventListener('input', () => {
     const at = input.selectionStart;
     const next = input.value.toLowerCase().replace(/[\s_]+/g, '-').replace(/[^a-z0-9-]/g, '').replace(/-{2,}/g, '-');
-    if (next !== input.value) {
-      input.value = next;
-      if (at !== null) input.setSelectionRange(Math.min(at, next.length), Math.min(at, next.length));
-    }
-    if (welcome) tabTitle(input.value || homeName);
+    if (next === input.value) return;
+    input.value = next;
+    if (at !== null) input.setSelectionRange(Math.min(at, next.length), Math.min(at, next.length));
+  });
+  return input;
+}
+
+/**
+ * A name field with a live address preview and a button for
+ * another suggestion. What is typed becomes a DNS label as it is typed:
+ * lowercase, spaces to dashes.
+ * @param {string} value @param {string | undefined} domain @param {Relay | undefined} relay for the tubs.dev address when there is no domain
+ * @param {ReturnType<typeof welcomeIcon>} welcome
+ * @returns {{ el: HTMLElement, value: () => string, input: HTMLInputElement }}
+ */
+function nameInput(value, domain, relay, welcome) {
+  const preview = h('code', { class: 'name-preview' });
+  const input = labelInput(value);
+  const where = domain ?? (relay && relayBeta(relay) ? relay.domain : 'yourdomain.com');
+  const sync = () => {
+    tabTitle(input.value || homeName);
     preview.textContent = `${input.value.replace(/-+$/, '') || 'name'}.${where}`;
   };
   input.addEventListener('input', sync);
   sync();
-  const another = iconBtn('shuffle', welcome ? 'Randomize name, icon and color' : 'Suggest another name', {
+  const another = iconBtn('shuffle', 'Randomize name, icon and color', {
     class: 'btn-quiet',
     onclick: async () => {
       /** @type {[{ name: string } | null, string[]]} */
       const [r, names] = await Promise.all([
         api('GET', '/v1/instance/suggestion').catch(() => null),
-        welcome ? loadIconNames() : [],
+        loadIconNames(),
       ]);
       if (!r?.name) return;
-      welcome?.shuffle(names);
+      welcome.shuffle(names);
       input.value = r.name;
       sync();
       input.focus();
     },
   });
-  const field = welcome
-    ? h('div', { class: 'name-address' },
-        h('div', { class: 'name-row' }, welcome.preview,
-          h('label', {}, h('span', { class: 'sr-only' }, 'Name'), input), another),
-        preview)
-    : h('label', { class: 'field' },
-        h('span', {}, 'Name'),
-        h('span', { class: 'name-row' }, input, another),
-        h('span', { class: 'hint' }, h('span', {}, 'Lowercase letters, digits and dashes; spaces become dashes. The dashboard will be at ', preview, '.')));
+  const field = h('div', { class: 'name-address' },
+    h('div', { class: 'name-row' }, welcome.preview,
+      h('label', {}, h('span', { class: 'sr-only' }, 'Name'), input), another),
+    preview);
   return {
     el: field,
     value: () => input.value.trim().replace(/^-+|-+$/g, ''),

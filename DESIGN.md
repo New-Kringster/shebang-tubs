@@ -1,16 +1,16 @@
 ---
 name: Tubs
-description: A graphite dashboard for checking machine pressure and the health of individual tubs.
+description: A black dashboard, lit by its own readings, for checking machine pressure and the health of individual tubs.
 colors:
-  ground: "#1b1c1e"
-  surface: "#303133"
-  raised: "#414345"
-  well: "#202123"
+  ground: "#000000"
+  surface: "#0f0f0f"
+  raised: "#1c1c1c"
+  well: "#040404"
   ink: "#f6f6f2"
   ink-secondary: "#d2d3d4"
   ink-muted: "#b5b7bb"
-  action: "#f2f2ef"
-  slider-fill: "#a1e2cf"
+  action: "#ffffff"
+  slider-fill: "#7df5d0"
 typography:
   title:
     fontFamily: "Archivo, system-ui, sans-serif"
@@ -64,6 +64,10 @@ Use the dashboard overrides in [tide.css](tubd/web/tide.css) for the frame, surf
 
 Pair a colored indicator with a label, icon or accessible description. Reserve red in controls for destructive actions and errors. Mint on a slider shows the selected range.
 
+### Light
+
+The page is black and whatever is on gives off light. Set `--lit` to the color and use `--halo` for a dot or `--halo-wide` for a control. Light belongs to a state, the current page, the main action, a reading and the water in the overview. Panels, text and icons at rest stay unlit, so a glow always means something. The rules are together under "Light" at the end of [tide.css](tubd/web/tide.css). They switch off for people who ask for more contrast.
+
 ## Typography
 
 Use Archivo with a system fallback. The meter uses a variable 83–130 px score on wide screens and 66–86 px in the narrow layout, with a raised percent sign at 46% of its size. Use proportional figures there and tabular figures for changing rows and settings. Page titles use 28 px, section headings 17 px, body text 15 px and supporting text 13 px. Keep editable fields at 16 px on phones. Use monospace for paths, commands and code.
@@ -114,7 +118,7 @@ Keep Tubs core in the toolbar and folders above the grid. Dim paused and stopped
 
 ### Actions and navigation
 
-Use `icon(name, size)` on the 24-unit grid. Give icon buttons accessible names and visible keyboard focus. Keep tub portraits square and center artwork without stretching it. Keep short names below the portraits. Mark the current destination with a light fill. Give each form one primary action, with quieter secondary controls.
+Use `icon(name, size)` on the 24-unit grid. Give icon buttons accessible names and visible keyboard focus. Keep tub portraits square and center artwork without stretching it. Keep short names below the portraits. Mark the current destination with a light fill. Give each form one primary action, with quieter secondary controls. Renaming is the exception: it shows only the address, with the name editable in it. Enter saves, Escape or a press outside leaves it.
 
 ### Settings
 
