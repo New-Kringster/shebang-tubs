@@ -105,7 +105,7 @@ export function drawGraph(graph, placed, { phone = false } = {}) {
   const lanes = Math.max(...graph.branches.map((b) => b.lane), 0);
   const step = Math.min(phone ? 17 : 26, (phone ? 100 : 200) / Math.max(1, lanes));
   const x = (/** @type {number} */ lane) => 14 + lane * step;
-  const width = x(lanes) + (phone ? 16 : 24);
+  const width = Math.max(x(lanes) + (phone ? 16 : 24), phone ? 46 : 54);
   const tall = placed.height;
   const branch = new Map(graph.branches.map((b) => [b.key, b]));
   const ended = (/** @type {GraphBranch} */ b) => b.state !== 'main' && b.state !== 'open';

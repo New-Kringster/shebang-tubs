@@ -4596,3 +4596,135 @@ input.switch:checked, .workspace .adv-toggle[aria-pressed=true] .adv-switch { --
 @media (prefers-contrast: more) {
   :root { --halo: none; --halo-wide: none; }
 }
+
+/* ==== The deploy graph =========================================================
+   When what runs now was deployed, then every deploy as a tree. Main is lit; the
+   other branches are dimmer, the ones that ended are shadows, and older builds
+   fade. The drawing is an SVG behind the rows (deploy-graph.js).
+   ============================================================================== */
+.dg { position: relative; --lit: #dfeaff; }
+.dg [data-c='0'] { --c: #22d3f5; } .dg [data-c='1'] { --c: #23b07d; } .dg [data-c='2'] { --c: #b267ff; } .dg [data-c='3'] { --c: #ff8fc7; }
+.dg [data-c='4'] { --c: #c9f04d; } .dg [data-c='5'] { --c: #7aa2ff; } .dg [data-c='6'] { --c: #ff9f43; } .dg [data-c='7'] { --c: #5fe0c0; }
+.dg-tools { position: absolute; z-index: 2; right: 0; top: 2px; display: flex; align-items: center; gap: 6px; }
+.dg-tools > [hidden] { display: none; }
+.dg-switch {
+  position: relative; width: 60px; height: 34px; padding: 0; border: 1px solid #ffffff2b; border-radius: 99px; background: #040404; cursor: pointer;
+  transition: background .18s, border-color .18s, box-shadow .18s;
+}
+.dg-switch .icon {
+  position: absolute; left: 3px; top: 3px; box-sizing: border-box; width: 26px; height: 26px; padding: 5px; border-radius: 50%;
+  background: #3a3b3f; color: #f6f6f2; transition: translate .2s cubic-bezier(.3, .8, .3, 1), background .18s, color .18s;
+}
+.dg-switch:hover .icon { background: #4a4b50; }
+.dg-switch[aria-checked=true] { --lit: var(--ok); background: var(--ok); border-color: var(--ok); box-shadow: var(--halo-wide); }
+.dg-switch[aria-checked=true] .icon { translate: 26px 0; background: #0b0b0b; color: #fff; }
+.dg-switch:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+
+.dg-head { padding: 0 4px 18px; margin-bottom: 10px; border-bottom: 1px solid #ffffff1a; }
+.dg-when { display: block; width: fit-content; max-width: calc(100% - 120px); font-size: clamp(38px, 6vw, 60px); line-height: 1; font-weight: 800; letter-spacing: -.035em; color: #fff; text-shadow: 0 0 14px #ffffff66, 0 0 60px #22d3f599; }
+.dg-none { font-size: clamp(26px, 4vw, 34px); text-shadow: none; }
+.dg-now { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 14px 0 0; color: var(--ink-2); font-size: 15px; }
+.dg-note { margin: 8px 0 0; color: #b5b7bb; font-size: 14px; }
+.dg-note.dg-failed, .dg-failed { color: #ff6b61; font-weight: 650; }
+.dg-live-tag { flex: none; padding: 2px 9px; border-radius: 99px; background: #fff; color: #040404; font-size: 12px; font-weight: 700; box-shadow: var(--halo-wide); }
+.dg-branch { color: var(--c); font-weight: 650; font-size: 13px; white-space: nowrap; }
+.dg-branch::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--c); }
+
+.dg-body { position: relative; overflow: clip; overflow-clip-margin: 34px; }
+.dg-drawing { position: absolute; left: 0; top: 0; z-index: 1; pointer-events: none; }
+.dg-tree { display: block; overflow: visible; }
+.dg-rows, .dg-waiting ul { list-style: none; margin: 0; padding: 0; }
+.dg-row { position: relative; display: flex; align-items: center; height: 66px; border-radius: 15px; transition: opacity .18s; }
+.dg-rows .dg-row { padding-left: var(--dg-in); }
+.dg-row:is(:hover, :focus-within) { background: #ffffff0a; }
+.dg-open { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; height: 100%; padding: 0 8px 0 0; border: 0; border-radius: 15px; background: none; color: inherit; font: inherit; text-align: left; opacity: calc(var(--fade) * var(--dim, 1)); transition: opacity .18s; }
+button.dg-open { cursor: pointer; }
+.dg-open:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
+.is-side { --dim: .65; }
+.dg-row.is-ended { --dim: .42; }
+.dg-time { flex: none; width: 142px; font-size: 20px; font-weight: 750; letter-spacing: -.02em; white-space: nowrap; }
+.dg-words { flex: 1; min-width: 0; }
+.dg-title, .dg-state { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dg-title { color: var(--ink-2); font-size: 14.5px; }
+.dg-state { margin-top: 3px; color: #b5b7bb; font-size: 13px; }
+.dg-state .dg-branch { margin-right: 8px; }
+.dg-state:has(.dg-live-tag) { overflow: visible; }
+.is-live .dg-time { color: #fff; text-shadow: 0 0 10px #ffffff66, 0 0 30px var(--c); }
+.dg-row.is-ended:not(:hover, :focus-within) { --c: #a2a4a8; }
+.dg-row.is-ended:not(:hover, :focus-within) :is(.dg-time, .dg-title, .dg-state) { color: #a2a4a8; }
+.dg-row:is(:hover, :focus-within) > :is(.dg-open, .dg-acts) { opacity: 1; }
+.dg-acts { display: flex; align-items: center; gap: 8px; padding-right: 8px; opacity: var(--fade); transition: opacity .18s; }
+.dg-acts:empty { display: none; }
+/* Revert and Publish come out over the end of the words, on hover or from the keyboard. */
+body .dg .dg-act.dg-act { position: absolute; right: 8px; opacity: 0; pointer-events: none; translate: 6px 0; border: 0; transition: opacity .15s, translate .15s; }
+.dg-acts:has(> :not(.dg-act)) .dg-act.dg-act { position: static; }
+.dg-row:is(:hover, :focus-within) .dg-act.dg-act { opacity: 1; pointer-events: auto; translate: 0 0; }
+body .dg-act.dg-revert.dg-revert { --lit: #ff4a3f; background: #e23a30; color: #fff; box-shadow: var(--halo-wide); }
+body .dg-act.dg-publish.dg-publish { --lit: #dfeaff; background: #fff; color: #050505; box-shadow: var(--halo-wide); }
+.dg-row:is(:hover, :focus-within):not(:has(.dg-visit)):has(.dg-act) .dg-words { mask: linear-gradient(90deg, #000 calc(100% - 130px), #0000 calc(100% - 84px)); }
+.dg-snap { height: 46px; }
+.dg-snap .dg-time { font-size: 15px; font-weight: 600; }
+.dg-snap .dg-state { margin: 0; }
+.dg-settings .menu-list { width: max-content; }
+.dg-more { display: block; margin: 8px auto 6px; }
+.dg-more[hidden], .dg-waiting[hidden] { display: none; }
+.dg-waiting { margin-top: 10px; padding: 14px 4px 0; border-top: 1px solid #ffffff1a; }
+.dg-waiting h3 { margin: 0 0 6px; color: #b5b7bb; font-size: 13px; font-weight: 600; }
+.dg-wait { height: 56px; gap: 12px; }
+.dg-wait > i { flex: none; width: 14px; height: 14px; margin-left: 4px; border: 2px solid var(--c); border-radius: 50%; opacity: .65; transition: opacity .18s; }
+.dg-wait:is(:hover, :focus-within) > i { opacity: 1; }
+.dg-wait .dg-branch::before { display: none; }
+
+/* The drawing. */
+.dg-ink { stop-color: #f6f6f2; } .dg-shade { stop-color: #000; } .dg-ghost { stop-color: #2b2c30; }
+.dg-line path { fill: none; }
+.dg-line, .dg-node, .dg-node > g, .dg-wire { transition: opacity .18s; }
+.dg-main { stroke-width: 2.25; } .dg-wire { stroke-width: 1.75; opacity: .45; }
+path.dg-shade { stroke-width: 7; filter: blur(3px); } path.dg-ghost { stroke-width: 4.5; filter: blur(1.3px); }
+.dg-dot { --hot: color-mix(in oklab, var(--c) 78%, #fff); fill: var(--hot); filter: drop-shadow(0 0 3px var(--c)) drop-shadow(0 0 9px color-mix(in oklab, var(--c) 70%, transparent)); }
+.dg-hollow { fill: none; stroke: var(--hot); stroke-width: 2.5; }
+.dg-running { stroke-dasharray: 10 6.76; transform-box: fill-box; transform-origin: center; animation: dg-turn 1.6s linear infinite; }
+@keyframes dg-turn { to { rotate: 360deg; } }
+.dg-cross { fill: none; stroke: #ff6b61; stroke-width: 2; stroke-linecap: round; }
+.dg-live { filter: drop-shadow(0 0 4px var(--c)) drop-shadow(0 0 12px var(--c)) drop-shadow(0 0 30px var(--c)); }
+.dg-core { fill: #fff; filter: blur(1.5px); }
+.dg-aura-ink stop { stop-color: var(--c); }
+.dg-aura { transform-box: fill-box; transform-origin: center; animation: dg-breathe 3.6s ease-in-out infinite; }
+@keyframes dg-breathe { 0%, 100% { opacity: .55; scale: .88; } 50% { opacity: 1; scale: 1.12; } }
+.dg-crown path { fill: #ffd34d; stroke: #fff3c4; stroke-width: .9; stroke-linejoin: round; filter: drop-shadow(0 0 3px #ffd34dcc) drop-shadow(0 0 9px #ffb52e80); }
+.dg-dot-shade { fill: #000; filter: blur(3px); } .dg-dot-ghost { fill: #303136; filter: blur(1.3px); }
+.dg-own { opacity: 0; transition: opacity .18s; } .is-hot > g > .dg-own { opacity: 1; }
+.dg-camera { fill: none; stroke: #f6f6f2; stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Looking at one branch: it lights up and the others step back. */
+.is-looking [data-b]:not(.is-on) { opacity: .22; }
+.is-looking .is-on .dg-wire { opacity: 1; }
+.is-looking .dg-node.is-hot > g { opacity: 1; }
+
+/* A phone: the words stack beside narrower lanes, and buttons wait in the log. */
+.is-phone .dg-when:not(.dg-none) { font-size: 32px; }
+.is-phone .dg-rows .dg-row { height: 78px; }
+.is-phone .dg-rows .dg-snap { height: 56px; }
+.is-phone .dg-rows .dg-open { flex-direction: column; align-items: stretch; justify-content: center; gap: 1px; }
+.is-phone .dg-time { width: auto; font-size: 19px; }
+.is-phone .dg-snap .dg-time { font-size: 15px; }
+.is-phone .dg-words { flex: none; }
+.is-phone .dg-title { font-size: 13.5px; }
+.is-phone .dg-state { margin-top: 1px; }
+.is-phone .dg-acts { gap: 2px; padding-right: 2px; }
+@media (hover: none) {
+  .dg-row:not(.dg-snap) .dg-act.dg-act { display: none; }
+  .dg-snap .dg-act.dg-act { opacity: 1; pointer-events: auto; translate: 0 0; }
+}
+.log-tools > .dg-act.dg-act { position: static; opacity: 1; pointer-events: auto; translate: 0 0; border: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .dg-aura, .dg-running { animation: none; }
+  .dg :is(*, .dg-act.dg-act) { transition: none; }
+}
+@media (prefers-contrast: more) {
+  .dg-row.dg-row { --fade: 1 !important; --dim: 1; }
+  .dg-row.is-ended :is(.dg-time, .dg-title, .dg-state).dg-time, .dg-row.is-ended .dg-title.dg-title, .dg-row.is-ended .dg-state.dg-state { color: var(--ink-2); }
+  .dg-node > g { opacity: 1; } .dg-wire { opacity: 1; }
+  .dg-dot, .dg-crown path { filter: none; } .dg-aura { display: none; }
+  .dg-when, .is-live .dg-time { text-shadow: none; }
+}

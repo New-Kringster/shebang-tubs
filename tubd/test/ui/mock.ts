@@ -135,6 +135,49 @@ function deployLog(ok: boolean) {
   return [...lines, ...(ok ? ['09:13:01 Taking a snapshot of the data', '09:13:01 Starting the new version', ' Container tubs-notes-web-1  Recreated', ' Container tubs-notes-web-1  Started', '09:13:02 Done in 58 s'] : ['09:12:27 The build failed: exit code 1'])].join('\n');
 }
 
+/** notes has every kind of branch; jellyfin is a tub with one deploy; flashdeck's modes are for a failure and a deploy under way. */
+function graphOf(name: string, mode: string) {
+  const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+  const main = { key: name, main: true, lane: 0, color: 0, state: 'main' };
+  if (mode === 'deploys-none') return { branches: [main], deploys: [], keepsData: false };
+  if (name !== 'notes') {
+    return { live: { id: 'j1', version: SHA('d') }, branches: [main], deploys: [{ id: 'j1', tub: name, branch: name, at: at(18 * 1440), ms: 72_000, state: 'ok', title: 'Deployed the Jellyfin template', by: 'owner', version: SHA('d'), live: true }], keepsData: true };
+  }
+  const row = (id: string, min: number, branch: string, title: string, more: object = {}) => ({ id, tub: branch.includes('@') ? 'notes' : branch, branch, at: at(min), ms: 58_000, state: 'ok', title, by: 'github', ...more });
+  const top = mode === 'deploys-failed' ? [row('m9', 5, 'notes', 'Move search to its own page', { state: 'failed', error: 'the build failed, so nothing changed: exit code 1' })]
+    : mode === 'deploys-running' ? [{ ...row('m9', 0.3, 'notes', 'Move search to its own page', { state: 'running' }), ms: undefined }]
+    : mode === 'deploys-published' ? [row('m9', 5, 'notes', 'Tag filters in the sidebar', { by: 'owner', did: 'published', live: true, version: SHA('9'), from: { branch: 'tag-filters', sha: SHA('7'), pr: 42, url: 'https://github.com/braven/notes/pull/42' } })] : [];
+  const published = mode === 'deploys-published';
+  return {
+    followed: 'main', repo: 'braven/notes', live: published ? { id: 'm9', version: SHA('9') } : { id: 'm8', version: SHA('8') },
+    branches: [
+      { ...main, name: 'main' },
+      { key: 'notes-pr42', name: 'tag-filters', lane: 2, color: 2, state: 'open', pr: 42, url: 'https://github.com/braven/notes/pull/42', tub: 'notes-pr42', openUrl: 'https://notes-pr42.tubs.dev', split: 'm8', ...(published ? {} : {}) },
+      { key: 'notes-pr41@1', name: 'fix-login', lane: 1, color: 1, state: 'merged', pr: 41, split: 'm5', merge: 'm8' },
+      { key: 'notes-print-dark', name: 'print-dark', lane: 3, color: 3, state: 'open', url: 'https://github.com/braven/notes/tree/print-dark', tub: 'notes-print-dark', openUrl: 'http://tubs.local:21039', byHand: true, split: 'm1' },
+    ],
+    deploys: [
+      ...top,
+      row('p3', 12, 'notes-pr42', 'Tag filters in the sidebar', { sha: SHA('7'), version: SHA('7'), ...(published ? {} : { can: 'publish' }) }),
+      row('m8', 42, 'notes', 'Merge the login fix', { version: SHA('8'), ...(published ? { can: 'revert' } : { live: true }) }),
+      row('p2', 130, 'notes-pr41@1', 'Handle expired sessions'),
+      row('m5', 190, 'notes', 'Add search', { by: 'owner', version: SHA('5'), can: 'revert' }),
+      row('p1', 300, 'notes-print-dark', 'Dark mode for printing', { state: 'failed', error: 'the build failed' }),
+      row('p0', 1500, 'notes-pr41@1', 'Fix the login redirect'),
+      row('m3', 2900, 'notes', 'Faster startup', { by: 'owner', ms: 44_000, version: SHA('3'), can: 'revert', did: 'reverted' }),
+      row('q1', 4400, 'notes-print-dark', 'Print stylesheet'),
+      row('m1', 7300, 'notes', 'Upgrade to Postgres 17', { by: 'agent', ms: 71_000, version: SHA('1'), can: 'revert' }),
+    ],
+    keepsData: true, previews: { on: true, seed: { service: 'web', command: 'node scripts/seed.js' } },
+  };
+}
+
+function branchesOf(name: string) {
+  const at = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+  if (name !== 'notes') return { branches: [] };
+  return { branches: ['offline-mode', 'shortcuts', 'try/markdown-tables', 'faster-sync', 'import-from-keep', 'colour-tags', 'widgets'].map((n, i) => ({ name: n, sha: SHA('b'), at: at(3 + i * i * 17), subject: n, color: 4 + (i % 4) })) };
+}
+
 function previewsOf(name: string) {
   if (name !== 'notes') return { settings: { on: false }, previews: [], failed: {} };
   return {
@@ -1106,6 +1149,9 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       }
       const t = /^\/v1\/tubs\/([^/]+)(?:\/(.+))?$/.exec(p);
       if (t) {
+        const log = /^deploys\/([^/]+)$/.exec(t[2] ?? '');
+        const logged = log && graphOf(t[1]!.startsWith('notes') ? 'notes' : t[1]!, mode).deploys.find((d) => d.id === log[1]);
+        if (logged) return json(200, { id: logged.id, message: logged.title, by: logged.by, startedAt: logged.at, finishedAt: new Date(Date.parse(logged.at) + (logged.ms ?? 0)).toISOString(), ok: logged.state === 'ok', ...('error' in logged ? { error: logged.error } : {}), log: deployLog(logged.state === 'ok') });
         const tub = all[decodeURIComponent(t[1]!)];
         if (!tub) return json(404, { error: `no tub named ${t[1]}` });
         const rest = t[2];
@@ -1163,6 +1209,10 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           const d = deploysOf(String(tub.name)).find((x) => x.id === rest.slice(8)) ?? deploysOf(String(tub.name))[0];
           return json(200, { ...d, log: deployLog(d?.ok !== false) });
         }
+        if (rest === 'deploy-graph') return json(200, graphOf(String(tub.name), mode));
+        if (rest === 'branches') return mode === 'deploys-offline' ? json(502, { error: 'could not reach GitHub' }) : json(200, branchesOf(String(tub.name)));
+        if ((rest === 'publish' || rest === 'revert') && mode === 'deploys-stale') return json(409, { error: 'The live version changed. Check it before publishing.' });
+        if (rest === 'branches/preview' || rest === 'branches/preview/stop' || rest === 'publish' || rest === 'previews/sync') return json(200, { name: String(tub.name), warnings: [] });
         if (rest === 'previews' && req.method === 'PUT') return json(200, { on: (await body()).on === true });
         if (rest === 'previews') return json(200, previewsOf(String(tub.name)));
         if (rest === 'history') return json(200, history(String(tub.name)));

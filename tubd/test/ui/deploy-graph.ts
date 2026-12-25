@@ -1,0 +1,140 @@
+// Run with node test/ui/deploy-graph.ts. The Deploys graph: what hovering and
+// the keyboard bring out, what each popup asks, and what a phone does instead.
+import assert from 'node:assert/strict';
+import { chromium, type Page } from 'playwright-core';
+import { startMock } from './mock.ts';
+
+const mock = await startMock();
+const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' });
+const errors: string[] = [];
+
+async function open(mode: string, phone = false): Promise<Page> {
+  const ctx = await browser.newContext({ reducedMotion: 'reduce', viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 1000 }, isMobile: phone, hasTouch: phone });
+  await ctx.addCookies([{ name: 'mock', value: mode, url: mock.url }]);
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(9000);
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(mock.url + '/#/tub/notes/deploys');
+  await page.locator('.dg-row').first().waitFor();
+  return page;
+}
+const row = (p: Page, title: string) => p.locator('.dg-rows .dg-row', { hasText: title });
+const ask = (p: Page) => p.locator('dialog.confirm-dialog');
+const opacity = (p: Page, title: string) => row(p, title).evaluate((el) => Number(getComputedStyle(el).opacity));
+/** A popup has a question, Cancel and what it does, and nothing else. */
+async function asks(p: Page, title: string, act: string): Promise<void> {
+  await ask(p).waitFor();
+  assert.equal(await ask(p).locator('h2').innerText(), title);
+  assert.deepEqual(await ask(p).locator('.actions button').allInnerTexts(), ['Cancel', act]);
+  assert.equal((await ask(p).innerText()).replace(/\s+/g, ' ').trim(), `${title} Cancel ${act}`);
+  assert.equal(await ask(p).locator('input').count(), 0);
+}
+
+try {
+  {
+    const p = await open('all');
+    assert.match(await p.locator('.dg-when').innerText(), /^\d+ mins ago$/);
+    assert.match(await p.locator('.dg-now').innerText(), /Live\s+main\s+Merge the login fix/);
+
+    // Hovering brings out the button and dims every other branch.
+    const revert = row(p, 'Add search').locator('.dg-revert');
+    assert.equal(await revert.evaluate((el) => getComputedStyle(el).opacity), '0');
+    await row(p, 'Add search').hover();
+    await p.waitForFunction(() => getComputedStyle(document.querySelector('[data-row=m5] .dg-revert')!).opacity === '1');
+    assert.equal(await opacity(p, 'Add search'), 1);
+    assert.equal(await opacity(p, 'Merge the login fix'), 1);
+    assert.ok((await opacity(p, 'Tag filters')) < 0.3);
+    await p.mouse.move(2, 2);
+    await p.waitForFunction(() => !document.querySelector('.dg.is-looking'));
+
+    // So does the keyboard.
+    await row(p, 'Merge the login fix').locator('.dg-open').focus();
+    await p.keyboard.press('Tab');
+    await p.keyboard.press('Tab');
+    await p.keyboard.press('Tab');
+    assert.equal(await p.evaluate(() => (document.activeElement as HTMLElement).dataset.k), 'act m5');
+    assert.equal(await revert.evaluate((el) => getComputedStyle(el).opacity), '1');
+    assert.ok((await opacity(p, 'Tag filters')) < 0.3);
+
+    // Only what can be done is offered.
+    assert.equal(await row(p, 'Merge the login fix').locator('.dg-act').count(), 0);
+    assert.equal(await row(p, 'Handle expired').locator('button').count(), 1);
+
+    await p.keyboard.press('Enter');
+    await asks(p, 'Revert to "Add search"?', 'Revert');
+    await ask(p).getByRole('button', { name: 'Cancel' }).click();
+    await ask(p).waitFor({ state: 'detached' });
+
+    // The row opens its log, with the same button.
+    await row(p, 'Tag filters').locator('.dg-open').click();
+    const log = p.locator('dialog.log-dialog');
+    await log.locator('.dg-publish').click();
+    await log.waitFor({ state: 'detached' });
+    await asks(p, 'Publish "Tag filters in the sidebar"?', 'Publish');
+    const sent = p.waitForRequest((r) => r.url().endsWith('/v1/tubs/notes/publish'));
+    await ask(p).getByRole('button', { name: 'Publish' }).click();
+    const body = (await sent).postDataJSON() as { deploy: string; live: string };
+    assert.equal(body.deploy, 'p3');
+    assert.ok(body.live, 'says which version it was looking at');
+    await ask(p).waitFor({ state: 'detached' });
+
+    // Snapshots join in, and stay on through a reload.
+    const cameras = p.getByRole('switch', { name: 'Snapshots' });
+    assert.equal(await p.locator('.dg-snap').count(), 0);
+    await cameras.click();
+    await p.locator('.dg-snap').first().waitFor();
+    await p.reload();
+    await p.locator('.dg-snap').first().waitFor();
+    assert.equal(await cameras.getAttribute('aria-checked'), 'true');
+    assert.deepEqual(new Set(await p.locator('.dg-snap .dg-state').allInnerTexts()), new Set(['Automatic snapshot', 'You made this snapshot']));
+    await p.locator('.dg-snap').first().hover();
+    await p.locator('.dg-snap .dg-revert').first().click();
+    await asks(p, 'Revert app and data to 5 mins ago?', 'Revert');
+    await p.keyboard.press('Escape');
+
+    // Show all, and back.
+    const before = await p.locator('.dg-rows .dg-row:not(.dg-snap)').count();
+    await p.locator('.dg-body + .dg-more').click();
+    assert.equal(await p.locator('.dg-rows .dg-row:not(.dg-snap)').count(), 9);
+    await p.getByRole('button', { name: 'Show less' }).click();
+    assert.equal(await p.locator('.dg-rows .dg-row:not(.dg-snap)').count(), before);
+
+    // A branch without a preview gets one.
+    const start = p.waitForRequest((r) => r.url().endsWith('/branches/preview'));
+    await p.getByRole('button', { name: 'Preview offline-mode' }).click();
+    assert.deepEqual((await start).postDataJSON(), { branch: 'offline-mode' });
+    await p.context().close();
+  }
+  {
+    // Someone else deployed since: the popup stays and says so.
+    const p = await open('deploys-stale');
+    await row(p, 'Tag filters').hover();
+    await row(p, 'Tag filters').locator('.dg-publish').click();
+    await ask(p).getByRole('button', { name: 'Publish' }).click();
+    await ask(p).getByText('The live version changed. Check it before publishing.').waitFor();
+    assert.ok(await ask(p).getByRole('button', { name: 'Publish' }).isEnabled());
+    await p.context().close();
+  }
+  {
+    // Without GitHub the graph is still there.
+    const p = await open('deploys-offline');
+    await p.getByText("Couldn't load branches from GitHub").waitFor();
+    assert.ok((await p.locator('.dg-rows .dg-row').count()) > 3);
+    await p.context().close();
+  }
+  {
+    // A phone has the button in the log, and nothing runs off the side.
+    const p = await open('all', true);
+    assert.equal(await row(p, 'Add search').locator('.dg-revert').isVisible(), false);
+    await row(p, 'Add search').locator('.dg-open').tap();
+    await p.locator('dialog.log-dialog .dg-revert').tap();
+    await asks(p, 'Revert to "Add search"?', 'Revert');
+    assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await p.context().close();
+  }
+  assert.deepEqual(errors, []);
+  console.log('PASS the deploy graph: hover, keyboard, popups, snapshots, previews and a phone');
+} finally {
+  await browser.close();
+  await mock.close();
+}

@@ -10,6 +10,7 @@ import { aquarium } from './aquarium.js';
 import { desktopTools } from './desktop-tools.js';
 import { serviceTerms } from './services-terms.js';
 import { agentHostPanel } from './agent-host.js';
+import { drawGraph, longAgo, placeRows } from './deploy-graph.js';
 
 /**
  * @typedef {{ service: string, state: string, health: string, exitCode: number }} Service
@@ -526,7 +527,7 @@ function iconBtn(ic, label, props = {}) {
   return h('button', { type: 'button', 'aria-label': label, 'data-tip': label, ...props, class: `btn btn-icon ${props.class ?? ''}` }, icon(ic));
 }
 
-/** @typedef {{ icon: string, label: string, href?: string, onclick?: () => void, danger?: boolean, disabled?: boolean, cls?: string } | 'sep' | null | undefined | false} MenuItem */
+/** @typedef {{ icon: string, label: string, href?: string, onclick?: () => void, danger?: boolean, disabled?: boolean, checked?: boolean, cls?: string } | 'sep' | null | undefined | false} MenuItem */
 /**
  * A "more" button that opens a small menu. An item is a link (`href`) or an
  * action (`onclick`); 'sep' draws a line; anything falsy is skipped. Items
@@ -609,7 +610,7 @@ function menu(label, items, cls = 'btn-quiet', face) {
         list.append(out(it.href, { class: `menu-item ${it.cls ?? ''}`, role: 'menuitem', onclick: close }, icon(it.icon, 16), h('span', {}, it.label)));
       } else {
         const run = it.onclick;
-        list.append(h('button', { type: 'button', class: it.danger ? 'menu-item danger' : 'menu-item', role: 'menuitem', disabled: it.disabled, onclick: () => (close(), run?.()) }, icon(it.icon, 16), h('span', {}, it.label)));
+        list.append(h('button', { type: 'button', class: it.danger ? 'menu-item danger' : 'menu-item', role: it.checked === undefined ? 'menuitem' : 'menuitemcheckbox', 'aria-checked': it.checked === undefined ? undefined : String(it.checked), disabled: it.disabled, onclick: () => (close(), run?.()) }, icon(it.icon, 16), h('span', {}, it.label)));
       }
     }
   }
@@ -831,7 +832,7 @@ const SECTION_WORDS = {
   analytics: 'Visitors, requests, errors and events across your web addresses.',
   console: 'Only you can open a shell in a running service.',
   logs: 'Follow all services or choose one.',
-  deploys: 'Build logs and pull request previews.',
+  deploys: 'When each deploy happened and which branch it came from.',
   env: 'Services read these settings and secrets from .env at startup.',
   tasks: 'Scheduled commands from tub.yaml and their latest runs.',
   limits: 'Choose how much CPU and memory this tub can use.',
@@ -1140,7 +1141,7 @@ let lastSlip = /** @type {{ el: HTMLElement, at: number, ok?: boolean } | undefi
 /** @param {Date} d */
 const clock = (d) => d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
 /** @param {number} ms */
-const took = (ms) => (ms < 1000 ? `${ms} ms` : ms < 60_000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`);
+const took = (ms) => (ms < 1000 ? `${ms} ms` : ms < 10_000 ? `${(ms / 1000).toFixed(1)} s` : ms < 60_000 ? `${Math.floor(ms / 1000)} s` : `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`);
 
 /**
  * Says what an action is doing: a spinner and a running clock until done()
@@ -8665,142 +8666,295 @@ function tasksPanel(name) {
   };
 }
 
+/** @typedef {import('./deploy-graph.js').DeployGraph} DeployGraph */
+/** @typedef {import('./deploy-graph.js').GraphDeploy} GraphDeploy */
+/** @typedef {import('./deploy-graph.js').GraphBranch} GraphBranch */
+/** @typedef {import('./deploy-graph.js').GraphSnapshot} GraphSnapshot */
+
+/** A line of text cut to fit a question. @param {string} text */
+const clip = (text) => (text.length > 80 ? `${text.slice(0, 79).trimEnd()}…` : text);
+
 /**
- * Deploys: each deploy of the tub, how it went and who made it, with its
- * full log (search, follow while it runs, download). A tub that follows
- * GitHub also shows its pull-request previews here.
+ * Deploys: when what runs now was deployed and from which branch, then every
+ * deploy as a tree: a dot each, coloured by branch. An earlier build can be
+ * gone back to, and a branch's newest build published. Snapshots join the
+ * tree when switched on. Branches without a preview wait below it.
  * @param {string} name
  */
 function deploysPanel(name) {
   const base = `/v1/tubs/${encodeURIComponent(name)}`;
   const f = fold('upload', 'Deploys');
   f.el.classList.add('section');
-  const previews = h('div', { class: 'previews' });
-  const list = h('ul', { class: 'deploys' });
-  f.body.append(previews, list);
-  /** @typedef {{ id: string, message: string, by?: string, startedAt: string, finishedAt?: string, ok?: boolean, error?: string, version?: string, built?: string[] }} DeployRec */
+  const head = h('div', { class: 'dg-head' });
+  const tree = h('ol', { class: 'dg-rows' });
+  const drawing = h('div', { class: 'dg-drawing' });
+  const more = h('button', { type: 'button', class: 'btn btn-small dg-more', hidden: true, 'data-k': 'more', onclick: () => ((open = !open), draw()) });
+  const waiting = h('section', { class: 'dg-waiting', hidden: true });
+  const KEPT = 'tubd.deploys.snapshots';
+  const snapsOn = h('button', { type: 'button', class: 'dg-switch', role: 'switch', 'aria-label': 'Snapshots', hidden: true, onclick: () => {
+    showSnaps = !showSnaps;
+    localStorage.setItem(KEPT, showSnaps ? '1' : '');
+    setSwitch();
+    void load(true).catch(() => undefined);
+  } }, icon('camera', 16));
+  const settings = menu('Preview settings', () => previewItems());
+  settings.classList.add('dg-settings');
+  const pane = h('div', { class: 'dg' }, h('div', { class: 'dg-tools' }, settings, snapsOn), head, h('div', { class: 'dg-body' }, drawing, tree), more, waiting);
+  f.body.append(pane);
+
+  let open = false;
+  let showSnaps = localStorage.getItem(KEPT) === '1';
+  /** @type {DeployGraph | undefined} */
+  let graph;
+  /** @type {GraphSnapshot[]} */
+  let snaps = [];
+  /** @type {{ name: string, at: string, subject: string, color: number }[]} */
+  let branches = [];
+  let branchesFailed = false;
+  let allBranches = false;
+  let askedBranches = 0;
+  /** Branches whose preview was asked for here and is on its way. @type {Set<string>} */
+  const starting = new Set();
   let drawn = '';
-  let drawnPrev = '';
   /** @type {Tub | undefined} */
   let tub;
 
-  const load = async () => {
-    /** @type {DeployRec[]} */
-    const d = await api('GET', `${base}/deploys`);
-    if (!d) return;
-    const key = JSON.stringify(d);
-    if (key !== drawn) {
-      drawn = key;
-      const lastOne = d[0];
-      f.status(!lastOne ? 'None yet' : !lastOne.finishedAt ? 'Deploying now' : lastOne.ok ? `Last ${ago(lastOne.finishedAt)}` : 'The last one failed', !lastOne ? 'off' : !lastOne.finishedAt ? 'busy' : lastOne.ok ? 'ok' : 'bad');
-      list.replaceChildren(
-        ...(d.length
-          ? d.map((x) => {
-              const who = byWho(x.by);
-              const tone = !x.finishedAt ? 'busy' : x.ok ? 'ok' : 'bad';
-              return h(
-                'li',
-                { class: 'deploy', dataset: { tone } },
-                h(
-                  'button',
-                  { class: 'deploy-open', type: 'button', onclick: () => deployLogDialog(name, x.id), 'aria-label': `Open the log of ${x.message}` },
-                  h('span', { class: 'state-dot', dataset: { tone } }),
-                  h(
-                    'span',
-                    { class: 'deploy-main' },
-                    h('span', { class: 'deploy-msg' }, x.message),
-                    h('span', { class: 'deploy-meta muted small' }, icon(who.ic, 13), `${who.word} · ${ago(x.startedAt)}`, x.finishedAt ? ` · ${took(new Date(x.finishedAt).getTime() - new Date(x.startedAt).getTime())}` : ' · running', x.version ? h('span', { class: 'mono' }, ` · ${x.version.slice(0, 7)}`) : null, x.built?.length ? ` · built ${x.built.join(', ')}` : ''),
-                    x.error ? h('span', { class: 'deploy-error' }, x.error) : null,
-                  ),
-                  icon('chevron', 16),
-                ),
-              );
-            })
-          : [h('li', { class: 'muted deploys-empty' }, 'Every deploy, revert and push from GitHub shows here with its full log.')]),
-      );
+  const setSwitch = () => {
+    snapsOn.setAttribute('aria-checked', String(showSnaps));
+    snapsOn.dataset.tip = showSnaps ? 'Hide snapshots' : 'Show snapshots';
+  };
+  setSwitch();
+
+  /** The time of a deploy or snapshot, kept current; the exact one shows on hover. @param {string} iso @param {string} [cls] */
+  const time = (iso, cls = '') => h('time', { class: cls, datetime: iso, 'data-tip': new Date(iso).toLocaleString() }, longAgo(iso));
+  /** @param {{ name?: string, color?: number }} b */
+  const branchName = (b) => (b.name ? h('span', { class: 'dg-branch' }, b.name) : null);
+
+  /** Does something to the tub, with a slip, and draws what came of it. @param {string} what @param {string} path @param {object} body @param {string} done */
+  const send = async (what, path, body, done) => {
+    const slip = printSlip(what);
+    try {
+      const r = await api('POST', path, body);
+      slip.done(true);
+      for (const w of r?.warnings ?? []) slip.note(`Warning: ${typeof w === 'string' ? w : w.message}`);
+      if (r?.reverted) slip.note('It failed after starting, so the version before is back.');
+      else toast(done);
+    } catch (err) {
+      slip.done(false, err instanceof Error ? err.message : String(err));
+      throw err;
+    } finally {
+      await load(true).catch(() => undefined);
     }
-    if (tub?.source) await loadPreviews();
-    else previews.replaceChildren();
   };
 
-  const loadPreviews = async () => {
-    /** @typedef {{ name: string, pr: number, title: string, url: string, author: string, branch: string, sha: string, manual?: boolean, publicUrl?: string, localUrl?: string }} PreviewRow */
-    /** @type {{ settings: { on: boolean, seed?: { service: string, command: string } }, previews: PreviewRow[], failed: Record<string, { sha: string, error: string, at: string }> }} */
-    const p = await api('GET', `${base}/previews`);
-    if (!p) return;
-    const key = JSON.stringify(p);
-    if (key === drawnPrev) return;
-    drawnPrev = key;
-    const failed = Object.entries(p.failed);
-    previews.replaceChildren(
-      ...[h(
-        'div',
-        { class: 'previews-head' },
-        h('h3', {}, icon('branch', 15), 'Pull-request previews'),
-        h('span', { class: 'muted small' }, p.settings.on ? `${p.previews.length} open${p.settings.seed ? ` · filled by ${p.settings.seed.service}` : ''}` : 'Off'),
-        h('span', { class: 'row previews-acts' },
-        p.settings.on
-          ? btn('refresh', 'Check now', {
-              class: 'btn btn-small btn-quiet',
-              title: 'Ask GitHub for open pull requests now',
-              onclick: async (/** @type {MouseEvent} */ e) => {
-                const b = /** @type {HTMLButtonElement} */ (e.currentTarget);
-                b.disabled = true;
-                const slip = printSlip(`Update ${name}'s previews`);
-                try {
-                  await api('POST', `${base}/previews/sync`, {});
-                  slip.done(true);
-                } catch (err) {
-                  slip.done(false, err instanceof Error ? err.message : String(err));
-                }
-                drawnPrev = '';
-                await loadPreviews();
-              },
-            })
-          : null,
-        p.settings.on ? btn('gear', 'Fill', { class: 'btn btn-small btn-quiet', title: 'How each new preview is filled with data', onclick: () => previewsDialog(name, p.settings, (tub?.services ?? []).map((x) => x.service), async () => ((drawnPrev = ''), await loadPreviews())) }) : null,
-        btn(p.settings.on ? 'pause' : 'play', p.settings.on ? 'Turn off' : 'Turn on', {
-          class: 'btn btn-small btn-quiet',
-          title: p.settings.on ? 'Remove the previews, and make no more' : 'Each open pull request gets a tub of its own, with empty data',
-          onclick: async () => {
-            if (!p.settings.on) return previewsDialog(name, p.settings, (tub?.services ?? []).map((x) => x.service), async () => ((drawnPrev = ''), await loadPreviews()));
-            try {
-              await api('PUT', `${base}/previews`, { on: !p.settings.on });
-            } catch {
-              // the toast says why
-            }
-            drawnPrev = '';
-            await loadPreviews();
-          },
-        })),
-      ),
-      p.previews.length
-        ? h(
-            'ul',
-            { class: 'preview-list' },
-            ...p.previews.map((x) =>
-              h(
-                'li',
-                {},
-                h('a', { href: `#/tub/${encodeURIComponent(x.name)}` }, h('b', {}, `#${x.pr}`), ` ${x.title}`),
-                h('span', { class: 'muted small' }, `${x.author} · ${x.branch} · `, out(x.url, { class: 'mono' }, x.sha.slice(0, 7)), x.manual ? ' · by hand' : ''),
-                x.publicUrl || x.localUrl ? out(x.publicUrl ?? /** @type {string} */ (x.localUrl), { class: 'btn btn-small btn-quiet' }, icon('external', 14), 'Open') : null,
-              ),
-            ),
-          )
-        : null,
-      ...failed.map(([pr, why]) => h('p', { class: 'preview-failed', dataset: { tone: 'bad' } }, icon('alert', 14), `#${pr} would not deploy: ${why.error}`))].filter((x) => x !== null),
+  /** Asks, then goes back to an earlier build or publishes a newer one. @param {GraphDeploy} d */
+  const act = (d) => {
+    const g = /** @type {DeployGraph} */ (graph);
+    const from = g.branches.find((b) => b.key === d.branch);
+    return d.can === 'revert'
+      ? confirmDialog({ title: `Revert to "${clip(d.title)}"?`, act: 'Revert', danger: true, cancel: true, run: () => send(`Revert ${name}`, `${base}/revert`, { version: d.version }, 'Reverted') })
+      : confirmDialog({ title: `Publish "${clip(d.title)}"?`, act: 'Publish', cancel: true, run: () => send(`Publish to ${name}`, `${base}/publish`, { deploy: d.id, ...(g.live?.version ? { live: g.live.version } : {}) }, `Published ${from?.main ? clip(d.title) : from?.name}`) });
+  };
+  /** @param {GraphSnapshot} x */
+  const restore = (x) => {
+    const then = longAgo(x.at);
+    return confirmDialog({
+      title: `Revert ${x.code ? 'app and data' : 'data'} to ${then === 'just now' ? 'a moment ago' : then}?`, act: 'Revert', danger: true, cancel: true,
+      run: () => send(`Revert ${name}`, `${base}/snapshots/${encodeURIComponent(x.id)}/restore`, { code: !!x.code }, 'Reverted'),
+    });
+  };
+  /** @param {GraphDeploy} d @param {(() => void)} [before] */
+  const actButton = (d, before) =>
+    d.can ? h('button', { type: 'button', class: `btn btn-small dg-act ${d.can === 'revert' ? 'dg-revert' : 'dg-publish'}`, disabled: !!tub?.activity, 'data-k': `act ${d.id}`, onclick: () => (before?.(), void act(d)) }, d.can === 'revert' ? 'Revert' : 'Publish') : null;
+
+  /** The state of a deploy, under its message. @param {GraphDeploy} d @param {GraphBranch} b @param {boolean} newest */
+  const state = (d, b, newest) => {
+    if (d.state === 'failed') return h('span', { class: 'dg-failed' }, 'Failed');
+    if (d.state === 'running') return 'Deploying';
+    if (d.live) return h('span', { class: 'dg-live-tag' }, 'Live');
+    if (!b.main) return newest ? { open: b.pr ? `${phone ? '' : 'Preview '}#${b.pr}` : 'Preview', merged: 'Merged', closed: 'Closed', stopped: 'Stopped', main: '' }[b.state] : took(d.ms ?? 0);
+    if (d.did === 'published' && d.from) return `Published from ${d.from.branch}`;
+    return `${d.did ? { reverted: 'Reverted', redeployed: 'Redeployed', restored: 'Restored', published: 'Published' }[d.did] : byWho(d.by).word} · ${took(d.ms ?? 0)}`;
+  };
+
+  /** @param {GraphDeploy} d @param {number} fade @param {GraphBranch} b @param {boolean} newest */
+  const buildRow = (d, fade, b, newest) => {
+    const t = time(d.at, 'dg-time');
+    const says = state(d, b, newest);
+    const openLog = () => deployLogDialog(d.tub, d.id, (close) => actButton(d, close));
+    const face = h('button', { type: 'button', class: 'dg-open', 'data-k': `row ${d.id}`, onclick: openLog, onfocus: () => face.matches(':focus-visible') && showTip(t), 'aria-label': [`${t.textContent}: ${d.title}`, b.name, typeof says === 'string' ? says : says.textContent, new Date(d.at).toLocaleString(), 'Show log'].filter(Boolean).join(', ') },
+      t,
+      h('span', { class: 'dg-words' }, h('span', { class: 'dg-title' }, d.title), h('span', { class: 'dg-state' }, branchName(b), says)));
+    const open = newest && b.state === 'open';
+    return h('li', { class: `dg-row${d.live ? ' is-live' : ''}${b.main ? '' : b.state === 'open' ? ' is-side' : ' is-ended'}`, dataset: { b: b.key, c: String(b.color), row: d.id }, style: `--fade:${fade}` },
+      face,
+      h('span', { class: 'dg-acts' },
+        actButton(d),
+        open && b.openUrl ? out(b.openUrl, { class: 'btn btn-small dg-visit' }, 'Open') : null,
+        open ? menu(`${b.name}'s menu`, [
+          { icon: 'file', label: 'Show log', onclick: openLog },
+          b.tub && b.openUrl ? { icon: 'box', label: b.tub, href: `#/tub/${encodeURIComponent(b.tub)}` } : null,
+          b.url ? { icon: 'github', label: b.pr ? `#${b.pr}` : 'GitHub', href: b.url } : null,
+          b.byHand ? { icon: 'x', label: 'Stop preview', danger: true, onclick: () => void confirmDialog({ title: `Stop the ${b.name} preview and delete its test data?`, act: 'Stop', danger: true, cancel: true, run: () => send(`Stop ${b.name}'s preview`, `${base}/branches/preview/stop`, { branch: b.name }, 'Preview stopped') }) } : null,
+        ]) : null));
+  };
+
+  /** @param {GraphSnapshot} x @param {number} fade @param {string} key */
+  const snapRow = (x, fade, key) =>
+    h('li', { class: 'dg-row dg-snap', dataset: { b: key, c: '0' }, style: `--fade:${fade}` },
+      h('span', { class: 'dg-open' }, time(x.at, 'dg-time'), h('span', { class: 'dg-words' }, h('span', { class: 'dg-state' }, x.reason === 'manual' && x.by === 'owner' ? 'You made this snapshot' : 'Automatic snapshot'))),
+      h('span', { class: 'dg-acts' }, h('button', { type: 'button', class: 'btn btn-small dg-act dg-revert', disabled: !!tub?.activity, 'data-k': `snap ${x.id}`, 'aria-label': `Revert to the snapshot of ${longAgo(x.at)}`, onclick: () => void restore(x) }, 'Revert')));
+
+  const drawHead = (/** @type {DeployGraph} */ g) => {
+    const own = g.deploys.filter((d) => d.branch === g.branches[0]?.key);
+    const live = own.find((d) => d.live);
+    const last = own.find((d) => d.state !== 'running');
+    const running = own.some((d) => d.state === 'running');
+    const from = live?.from;
+    f.status(running ? 'Deploying now' : last?.state === 'failed' ? 'Last deploy failed' : live ? longAgo(live.at) : 'None yet', running ? 'busy' : last?.state === 'failed' ? 'bad' : live ? 'ok' : 'off');
+    head.replaceChildren(
+      live ? time(live.at, 'dg-when') : h('b', { class: 'dg-when dg-none' }, own.length && last ? 'No successful deploys yet' : running ? 'Deploying now' : 'No deploys recorded'),
+      ...[
+        live ? h('p', { class: 'dg-now', dataset: { c: '0' } }, h('span', { class: 'dg-live-tag' }, 'Live'), branchName(from ? { name: from.branch } : { name: g.followed }), h('span', {}, live.title)) : null,
+        from && g.followed ? h('p', { class: 'dg-note' }, `Published from ${from.branch} `, from.pr && from.url ? ['(', out(from.url, {}, `#${from.pr}`), ') '] : null, `until the next push to ${g.followed}`) : null,
+        running && live ? h('p', { class: 'dg-note' }, 'Deploying now') : null,
+        last?.state === 'failed' ? h('p', { class: 'dg-note dg-failed' }, 'Last deploy failed ', time(last.at)) : null,
+      ].filter((x) => x !== null),
+    );
+    if (from) /** @type {HTMLElement | null} */ (head.querySelector('.dg-now'))?.setAttribute('data-c', String(g.branches.find((b) => b.name === from.branch)?.color ?? 1));
+  };
+
+  const drawWaiting = () => {
+    const shown = allBranches ? branches : branches.slice(0, 5);
+    waiting.hidden = !branches.length && !branchesFailed;
+    waiting.replaceChildren(
+      ...(branchesFailed ? [h('p', { class: 'dg-note' }, "Couldn't load branches from GitHub")] : [
+        h('h3', {}, 'Not deployed'),
+        h('ul', {}, shown.map((b) => h('li', { class: 'dg-row dg-wait is-side', dataset: { b: `branch ${b.name}`, c: String(b.color) }, style: '--fade:1' },
+          h('i', { 'aria-hidden': 'true' }),
+          h('span', { class: 'dg-open' }, h('span', { class: 'dg-words' }, h('span', { class: 'dg-title' }, branchName(b)), h('span', { class: 'dg-state' }, 'Changed ', time(b.at)))),
+          h('span', { class: 'dg-acts' }, h('button', { type: 'button', class: 'btn btn-small', disabled: starting.has(b.name) || !!tub?.activity, 'data-k': `preview ${b.name}`, 'aria-label': `Preview ${b.name}`, onclick: () => void preview(b.name) }, starting.has(b.name) ? 'Starting' : 'Preview'))))),
+        branches.length > 5 && !allBranches ? h('button', { type: 'button', class: 'btn btn-small dg-more', 'data-k': 'branches', onclick: () => ((allBranches = true), draw()) }, `Show ${branches.length - 5} more`) : null,
+      ].filter((x) => x !== null)),
     );
   };
 
-  f.el.addEventListener('toggle', () => f.el.open && load().catch(() => undefined));
+  /** Starts a copy of the tub on a branch. @param {string} branch */
+  const preview = async (branch) => {
+    starting.add(branch);
+    draw();
+    await send(`Preview ${branch}`, `${base}/branches/preview`, { branch }, 'Preview ready').catch(() => undefined);
+    starting.delete(branch);
+    await loadBranches().catch(() => undefined);
+    draw();
+  };
+
+  /** Every branch but the one under the pointer or focus steps back. @param {Element | null} row */
+  const lookAt = (row) => {
+    const b = row instanceof HTMLElement ? row.dataset.b : undefined;
+    pane.classList.toggle('is-looking', !!b);
+    for (const el of /** @type {NodeListOf<HTMLElement>} */ (pane.querySelectorAll('[data-b]'))) {
+      el.classList.toggle('is-on', !!b && el.dataset.b === b);
+      el.classList.toggle('is-hot', el === row || (!!el.dataset.row && row instanceof HTMLElement && el.dataset.row === row.dataset.row));
+    }
+  };
+  /** @param {EventTarget | null} at */
+  const rowOf = (at) => (at instanceof Element ? at.closest('.dg-row') : null);
+  pane.addEventListener('pointerover', (e) => e.pointerType !== 'touch' && lookAt(rowOf(e.target)));
+  pane.addEventListener('pointerleave', () => lookAt(rowOf(document.activeElement?.matches(':focus-visible') ? document.activeElement : null)));
+  pane.addEventListener('focusin', (e) => e.target instanceof Element && e.target.matches(':focus-visible') && lookAt(rowOf(e.target)));
+  pane.addEventListener('focusout', (e) => !(e.relatedTarget instanceof Node && pane.contains(e.relatedTarget)) && lookAt(null));
+
+  let phone = false;
+  const draw = () => {
+    if (!graph) return;
+    const g = graph;
+    // What has the keyboard keeps it through a redraw.
+    const held = pane.contains(document.activeElement) ? /** @type {HTMLElement} */ (document.activeElement).dataset.k : undefined;
+    phone = pane.clientWidth > 0 ? pane.clientWidth < 600 : innerWidth < 600;
+    pane.classList.toggle('is-phone', phone);
+    drawHead(g);
+    settings.hidden = !g.previews;
+    snapsOn.hidden = !g.keepsData;
+    const placed = placeRows(g.deploys, showSnaps && g.keepsData ? snaps : [], { open, phone });
+    const byKey = new Map(g.branches.map((b) => [b.key, b]));
+    const seen = new Set();
+    const { el, width } = drawGraph(g, placed, { phone });
+    drawing.replaceChildren(el);
+    tree.style.setProperty('--dg-in', `${width}px`);
+    tree.replaceChildren(...placed.shown.map((r) => {
+      if (r.snap) return snapRow(r.snap, r.fade, g.branches[0]?.key ?? '');
+      const d = /** @type {GraphDeploy} */ (r.deploy);
+      const newest = !seen.has(d.branch);
+      seen.add(d.branch);
+      return buildRow(d, r.fade, /** @type {GraphBranch} */ (byKey.get(d.branch)), newest);
+    }));
+    more.hidden = g.deploys.length <= 3;
+    more.textContent = open ? 'Show less' : `Show all ${g.deploys.length}`;
+    drawWaiting();
+    if (held) /** @type {HTMLElement | null} */ (pane.querySelector(`[data-k="${CSS.escape(held)}"]`))?.focus({ preventScroll: true });
+  };
+  new ResizeObserver(() => pane.clientWidth > 0 && (pane.clientWidth < 600) !== phone && draw()).observe(pane);
+
+  /** @param {boolean} [again] */
+  const load = async (again) => {
+    /** @type {DeployGraph} */
+    const g = await api('GET', `${base}/deploy-graph`);
+    if (!g) return;
+    if (showSnaps && g.keepsData && f.el.open) snaps = (await api('GET', `${base}/snapshots`))?.snapshots ?? [];
+    graph = g;
+    const key = JSON.stringify([g, showSnaps, snaps, branches, branchesFailed, tub?.activity]);
+    if (!again && key === drawn) return;
+    drawn = key;
+    draw();
+  };
+  const loadBranches = async () => {
+    askedBranches = Date.now();
+    try {
+      branches = (await api('GET', `${base}/branches`))?.branches ?? [];
+      branchesFailed = false;
+    } catch {
+      branches = [];
+      branchesFailed = true;
+    }
+  };
+  const loadAll = async () => {
+    await load();
+    if (!graph?.followed || !f.el.open || Date.now() - askedBranches < 60_000) return;
+    await loadBranches();
+    await load();
+  };
+
+  /** @returns {MenuItem[]} */
+  const previewItems = () => {
+    const p = graph?.previews ?? { on: false };
+    return [
+      { icon: p.on ? 'check' : 'branch', label: 'Preview every pull request', checked: p.on, onclick: async () => {
+        await api('PUT', `${base}/previews`, { on: !p.on }).catch(() => undefined);
+        await load(true).catch(() => undefined);
+      } },
+      { icon: 'refresh', label: 'Check GitHub now', onclick: async () => {
+        await send(`Check GitHub for ${name}`, `${base}/previews/sync`, {}, 'Up to date').catch(() => undefined);
+        await loadBranches();
+        await load(true).catch(() => undefined);
+      } },
+      p.on ? { icon: 'gear', label: 'Fill new previews with data', onclick: () => previewsDialog(name, p, (tub?.services ?? []).map((x) => x.service), () => load(true)) } : null,
+    ];
+  };
+
+  // Ages move on by themselves.
+  const tick = setInterval(() => {
+    if (!f.el.isConnected && tub) return clearInterval(tick);
+    for (const el of pane.querySelectorAll('time')) setText(el, longAgo(el.dateTime));
+  }, 20_000);
+  f.el.addEventListener('toggle', () => f.el.open && loadAll().catch(() => undefined));
   return {
     el: f.el,
     /** @param {Tub} t */
     update(t) {
       const moved = !tub || tub.version !== t.version || tub.activity !== t.activity;
       tub = t;
-      if (moved || f.el.open) load().catch(() => undefined);
+      if (moved || f.el.open) loadAll().catch(() => undefined);
     },
   };
 }
@@ -8808,10 +8962,10 @@ function deploysPanel(name) {
 /**
  * One deploy's log, large: every step and the build's output, with a search
  * that keeps only the lines that match, following while it runs, and a
- * download.
- * @param {string} name @param {string} id
+ * download. `act` makes the button for what can be done with the deploy.
+ * @param {string} name @param {string} id @param {(close: () => void) => HTMLElement | null} [act]
  */
-function deployLogDialog(name, id) {
+function deployLogDialog(name, id, act) {
   const url = `/v1/tubs/${encodeURIComponent(name)}/deploys/${encodeURIComponent(id)}`;
   /** @type {number | undefined} */
   let timer;
@@ -8851,7 +9005,7 @@ function deployLogDialog(name, id) {
     return [
       h('div', { class: 'dlg-head' }, title, iconBtn('x', 'Close', { onclick: close })),
       meta,
-      h('div', { class: 'log-tools' }, search, h('label', { class: 'check small' }, follow, 'Follow'), count, btn('download', 'Download', { class: 'btn btn-small btn-quiet', onclick: download }), btn('resize', 'Full screen', { class: 'btn btn-small btn-quiet', onclick: () => pre.closest('dialog')?.classList.toggle('full') })),
+      h('div', { class: 'log-tools' }, act?.(close) ?? null, search, h('label', { class: 'check small' }, follow, 'Follow'), count, btn('download', 'Download', { class: 'btn btn-small btn-quiet', onclick: download }), btn('resize', 'Full screen', { class: 'btn btn-small btn-quiet', onclick: () => pre.closest('dialog')?.classList.toggle('full') })),
       pre,
     ];
   }, undefined, false);
@@ -10876,19 +11030,39 @@ function offsiteCard(open) {
 
 /**
  * Asks before something that can't be had back, in words: what will happen,
- * and a button named for it. Resolves true when the owner goes ahead.
- * @param {{ title: string, words: string, act: string, danger?: boolean, icon?: string, preview?: HTMLElement }} o
+ * and a button named for it. Resolves true when the owner goes ahead. With
+ * `cancel` it also draws a Cancel. With `run` it stays open until that is
+ * done, and says why if it fails.
+ * @param {{ title: string, words?: string, act: string, danger?: boolean, icon?: string, preview?: HTMLElement, cancel?: boolean, run?: () => Promise<void> }} o
  * @returns {Promise<boolean>}
  */
 function confirmDialog(o) {
   return new Promise((resolve) => {
     let yes = false;
-    const d = dialog((close) => [
-      h('h2', {}, o.title),
-      o.preview ?? null,
-      o.words ? h('p', { class: 'lead' }, o.words) : null,
-      h('div', { class: 'actions' }, h('button', { type: 'button', class: o.danger ? 'btn btn-danger' : 'btn btn-primary', onclick: () => ((yes = true), close()) }, o.act)),
-    ], o.preview ? o.title + ' ' + o.preview.getAttribute('aria-label') : o.title);
+    const d = dialog((close) => {
+      const error = h('div');
+      const go = h('button', { type: 'button', class: o.danger ? 'btn btn-danger' : 'btn btn-primary', onclick: async () => {
+        if (o.run) {
+          go.disabled = true;
+          try {
+            await o.run();
+          } catch (err) {
+            error.replaceChildren(errorBox(err));
+            go.disabled = false;
+            return;
+          }
+        }
+        yes = true;
+        close();
+      } }, o.act);
+      return [
+        h('h2', {}, o.title),
+        o.preview ?? null,
+        o.words ? h('p', { class: 'lead' }, o.words) : null,
+        o.run ? error : null,
+        h('div', { class: 'actions' }, o.cancel ? h('button', { type: 'button', class: 'btn btn-quiet', onclick: close }, 'Cancel') : null, go),
+      ];
+    }, o.preview ? o.title + ' ' + o.preview.getAttribute('aria-label') : o.title);
     d.classList.add('confirm-dialog');
     d.addEventListener('close', () => resolve(yes));
   });

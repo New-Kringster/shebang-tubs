@@ -24,6 +24,26 @@ export async function openSection(p: Page, id: string): Promise<void> {
   await item.click();
 }
 
+/** A tub's deploy graph, drawn. */
+async function openGraph(p: Page): Promise<void> {
+  await openSection(p, 'deploys');
+  await p.waitForSelector('.dg-row .dg-time');
+  await p.waitForSelector('.dg-waiting:not([hidden]), .dg-rows:not(:has([data-row=m8]))', { state: 'attached' });
+}
+
+/** Opens what a deploy's button asks. A phone has the button in the deploy's log. */
+async function askFrom(p: Page, title: string, button: string): Promise<void> {
+  const row = p.locator('.dg-row', { hasText: title });
+  if (await p.evaluate(() => matchMedia('(hover: none)').matches)) {
+    await row.locator('.dg-open').click();
+    await p.locator(`dialog.log-dialog ${button}`).click();
+  } else {
+    await row.locator(button).focus();
+    await p.keyboard.press('Enter');
+  }
+  await p.waitForSelector('dialog[open].confirm-dialog');
+}
+
 export interface Screen {
   name: string;
   /** Which state the stand-in tubd is in (see mock.ts). */
@@ -938,8 +958,8 @@ export const SCREENS: Screen[] = [
   // Previews on, and how each new one is filled with data.
   { name: 'tub-previews-fill', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async (p) => {
     await openSection(p, 'deploys');
-    await p.waitForSelector('.preview-list');
-    await p.locator('.previews-head .btn', { hasText: 'Fill' }).click();
+    await p.locator('.dg-settings > button').click();
+    await p.locator('.menu.open .menu-item', { hasText: 'Fill' }).click();
     await p.waitForSelector('dialog[open] .seed-fields');
   } },
   { name: 'settings-alerts', hash: '#/settings/alerts', ready: '.channel' },
@@ -1152,14 +1172,62 @@ export const SCREENS: Screen[] = [
     await openSection(p, 'tasks');
     await p.waitForSelector('.tasks-empty');
   } },
-  { name: 'tub-deploys', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
+  // The deploy graph: folded, whole, looked at, asked about, with snapshots, and in each state.
+  { name: 'tub-deploys', hash: '#/tub/notes', ready: '.sec-stage', then: openGraph },
+  { name: 'tub-deploys-all', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
+    await openGraph(p);
+    await p.locator('.dg-body + .dg-more').click();
+    await p.locator('.dg-waiting .dg-more').click();
+  } },
+  { name: 'tub-deploys-hover-revert', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async (p) => {
+    await openGraph(p);
+    await p.locator('.dg-row', { hasText: 'Add search' }).hover();
+  } },
+  { name: 'tub-deploys-hover-publish', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async (p) => {
+    await openGraph(p);
+    await p.locator('.dg-row', { hasText: 'Tag filters' }).hover();
+  } },
+  { name: 'tub-deploys-hover-ended', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async (p) => {
+    await openGraph(p);
+    await p.locator('.dg-row', { hasText: 'Handle expired' }).hover();
+  } },
+  { name: 'tub-deploys-ask-revert', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async (p) => {
+    await openGraph(p);
+    await askFrom(p, 'Add search', '.dg-revert');
+  } },
+  { name: 'tub-deploys-ask-publish', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async (p) => {
+    await openGraph(p);
+    await askFrom(p, 'Tag filters', '.dg-publish');
+  } },
+  { name: 'tub-deploys-snapshots', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
+    await openGraph(p);
+    await p.locator('.dg-switch').click();
+    await p.waitForSelector('.dg-snap');
+  } },
+  { name: 'tub-deploys-ask-snapshot', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async (p) => {
+    await openGraph(p);
+    await p.locator('.dg-switch').click();
+    await p.locator('.dg-snap .dg-revert').first().focus();
+    await p.keyboard.press('Enter');
+    await p.waitForSelector('dialog[open].confirm-dialog');
+  } },
+  { name: 'tub-deploys-failed', mode: 'deploys-failed', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: openGraph },
+  { name: 'tub-deploys-running', mode: 'deploys-running', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: openGraph },
+  { name: 'tub-deploys-published', mode: 'deploys-published', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: openGraph },
+  { name: 'tub-deploys-offline', mode: 'deploys-offline', hash: '#/tub/notes', ready: '.sec-stage', then: openGraph },
+  { name: 'tub-deploys-none', mode: 'deploys-none', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async (p) => {
     await openSection(p, 'deploys');
-    await p.waitForSelector('.deploy');
-    await p.waitForSelector('.preview-list');
+    await p.waitForSelector('.dg-none');
+  } },
+  { name: 'tub-deploys-one', hash: '#/tub/flashdeck', ready: '.sec-stage', screenOnly: true, then: openGraph },
+  { name: 'tub-deploys-menu', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async (p) => {
+    await openGraph(p);
+    await p.locator('.dg-settings > button').click();
+    await p.waitForSelector('.menu.open .menu-item');
   } },
   { name: 'tub-deploy-log', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async (p) => {
-    await openSection(p, 'deploys');
-    await p.locator('.deploy-open').first().click();
+    await openGraph(p);
+    await p.locator('button.dg-open', { hasText: 'Add search' }).click();
     await p.waitForSelector('dialog.log-dialog .log-view:not(:empty)');
   } },
   {
