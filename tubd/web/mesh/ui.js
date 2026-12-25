@@ -226,6 +226,21 @@ export function failed(e) {
 }
 
 /**
+ * A popup's title, as in the dashboard: words, or [what happens, what it
+ * happens to]. The second is on a line of its own, large, with the first dim.
+ */
+function headline(title) {
+  if (!Array.isArray(title)) return h('h2', {}, title);
+  const name = title[1];
+  const key = h('strong', { class: 'ask-key' }, typeof name === 'string' ? name.split(/(?<=[/.@_])/).flatMap((part, i) => (i ? [h('wbr'), part] : [part])) : name);
+  if (key.textContent.length > 24 || key.textContent.split(/\s/).some((w) => w.length > 16)) key.classList.add('long');
+  return h('h2', { class: 'ask' }, h('span', { class: 'ask-act' }, title[0]), ' ', key);
+}
+
+/** The words to notice in a popup's explanation. */
+export const notable = (text) => h('b', { class: 'ask-word' }, text);
+
+/**
  * A popup, as in the dashboard: a title, what it asks and what to press, on
  * the darkened page. `build(close)` returns the body; `actions` are buttons
  * [{label, kind, run}] where run returning false keeps it open. Escape or a
@@ -267,7 +282,7 @@ export function dialog(title, build, actions = []) {
       },
     }, a.label),
   );
-  const form = h('form', { method: 'dialog', class: 'dialog-form', oninput: () => (error.hidden = true), onchange: () => (error.hidden = true) }, h('h2', {}, title), h('div', { class: 'dialog-body' }, build(close)), error, buttons.length ? h('div', { class: 'dialog-actions' }, buttons) : null);
+  const form = h('form', { method: 'dialog', class: 'dialog-form', oninput: () => (error.hidden = true), onchange: () => (error.hidden = true) }, headline(title), h('div', { class: 'dialog-body' }, build(close)), error, buttons.length ? h('div', { class: 'dialog-actions' }, buttons) : null);
   form.addEventListener('submit', (ev) => {
     ev.preventDefault();
     buttons.find((b) => b.type === 'submit')?.click();

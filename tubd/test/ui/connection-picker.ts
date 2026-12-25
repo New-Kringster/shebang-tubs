@@ -24,7 +24,7 @@ try {
   await page.keyboard.press('Escape');
   await open();
   await frame.locator('.destination').filter({hasText:'Studio link'}).click();
-  await frame.getByText('Share via Studio link?',{exact:true}).waitFor();
+  await frame.getByRole('dialog',{name:'Share via Studio link'}).waitFor();
   await page.keyboard.press('Escape');
   await open();
   await frame.getByText('Create tunnel',{exact:true}).click();
@@ -32,7 +32,7 @@ try {
   await frame.getByLabel('Connect code').fill('EXAMPLE');
   await page.route('**/v1/mesh/*/tunnels',route=>route.fulfill({json:{id:'t-studio'}}));
   await frame.getByRole('button',{name:'Join',exact:true}).click();
-  await frame.getByText('Share via Studio link?',{exact:true}).waitFor();
+  await frame.getByRole('dialog',{name:'Share via Studio link'}).waitFor();
   assert.match(await frame.locator('dialog p').first().innerText(),/network default/);
   await page.reload();
   await open();
@@ -45,7 +45,7 @@ try {
   await frame.getByRole('button',{name:'Tunnel',exact:true}).click();
   await frame.getByRole('button',{name:'Studio link',exact:true}).click();
   await frame.getByRole('button',{name:'Connect default',exact:true}).click();
-  await frame.getByText('Share via Studio link?',{exact:true}).waitFor();
+  await frame.getByRole('dialog',{name:'Share via Studio link'}).waitFor();
   assert.deepEqual(errors,[]);
   console.log('PASS',mode);
   await page.close();

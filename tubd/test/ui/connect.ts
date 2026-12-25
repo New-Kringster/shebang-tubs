@@ -158,7 +158,7 @@ try {
     await page.getByText('2 active sessions',{exact:true}).waitFor();
     await page.getByRole('button',{name:'Revoke'}).click();
     await page.click('.confirm-dialog .btn-danger');
-    await page.getByText('Riley’s studio',{exact:true}).waitFor({state:'detached'});
+    await page.getByRole('heading',{name:'Riley’s studio'}).waitFor({state:'detached'});
     await open('relay-connect');
     await page.getByLabel('Connect code',{exact:true}).fill('ABCDEFGHIJKLMNOPQRSTUVWXYZ');
     await page.getByRole('button',{name:'Connect',exact:true}).click();

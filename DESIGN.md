@@ -90,6 +90,8 @@ Use the rim around the workspace and a quiet inset highlight on panels. Put fiel
 A popup is words and fields on the darkened page: no card, icon, X or Cancel. Use `dialog` in the dashboard and `dialog` in the network editor; both supply the behavior below.
 
 - A short title, one line under it only when it says something the title does not, and one glowing button.
+- When it is about one thing (a time, a build, a tub, an address), that name goes on its own line, large and bright, with what happens small and dim above it: `title: ['Revert to', '5 mins ago']`. Don't bury the name in a sentence.
+- In the line under it, `notable()` makes a name, an address or what is lost bold and white. Mark one or two things, or nothing stands out.
 - A field is one line with its name dimmed inside it.
 - Escape or a press outside closes it. After typing, the first press outside says “Press again to discard”.
 - Something shown once, such as a secret, sets `data-hold`. Only its own button or Escape closes it.

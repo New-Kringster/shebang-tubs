@@ -178,6 +178,12 @@
 .dialog:has(.link-break) { width: min(496px, 100vw); }
 .dialog-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; padding: 0; }
 .dialog h2 { margin: 0; text-align: center; text-wrap: balance; overflow-wrap: anywhere; font-size: clamp(22px, 6vw, 27px); font-weight: 600; line-height: 1.2; letter-spacing: -.03em; color: #fff; }
+/* A title that names what to check, as in the dashboard. */
+.dialog h2.ask { display: grid; justify-items: center; gap: 8px; }
+.ask-act { font-size: 16.5px; font-weight: 500; line-height: 1.35; letter-spacing: -.01em; color: #9b9b9b; }
+.ask-key { max-width: 100%; font-size: clamp(28px, 8.4vw, 38px); font-weight: 700; line-height: 1.1; letter-spacing: -.035em; color: #fff; }
+.ask-key.long { font-size: clamp(22px, 6.2vw, 28px); line-height: 1.18; }
+.ask-word { color: #fff; font-weight: 650; }
 .dialog .dialog-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; overflow: visible; }
 .dialog-body:empty, .dialog-note:empty { display: none; }
 .dialog-body > *, .dialog-body > .field, .dialog .two { margin: 0; min-width: 0; }

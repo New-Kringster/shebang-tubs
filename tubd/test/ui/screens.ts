@@ -563,6 +563,12 @@ export const SCREENS: Screen[] = [
     await p.locator('.fact .endpoint-trigger').click();
     await p.waitForSelector('.endpoint-menu:popover-open');
   } },
+  { name: 'network-vlan-move-ask', mode: 'mesh-own', hash: 'mesh/index.html', ready: '.tile[data-node]', screenOnly: true, editorThen: async p => {
+    await p.locator('.tile[data-node="notes-tub"]').click({ timeout: 4000 });
+    await p.locator('.fact .endpoint-trigger').click();
+    await p.locator('.endpoint-menu:popover-open button:not([aria-selected=true], [aria-current], :disabled)').last().click();
+    await p.waitForSelector('dialog[open] .ask-key');
+  } },
   { name: 'network-direct-enforced', mode: 'mesh-own', hash: 'mesh/index.html', ready: '.router', editorThen: async p => {
     await p.locator('.tile[data-node="notes-tub"]').press("Space");
     await p.locator('.destination', { hasText: 'laptop' }).click();
@@ -1374,6 +1380,11 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('.mesh-wait .pending');
   } },
   { name: 'settings-mesh-sync', mode: 'mesh-sync', hash: '#/settings/mesh', ready: '.mesh-sync .pending' },
+  { name: 'tub-delete', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async (p) => {
+    await p.getByRole('button', { name: 'More' }).first().click();
+    await p.locator('.menu.open .menu-item', { hasText: 'Delete' }).click();
+    await p.waitForSelector('dialog[open] input');
+  } },
   {
     name: 'tub-export',
     hash: '#/tub/notes',
@@ -1443,7 +1454,7 @@ export const SCREENS: Screen[] = [
     await p.reload();
     await p.waitForSelector('.dash-home .switch:checked');
     await p.locator('.dash-home .switch').click();
-    await p.waitForSelector('dialog[open]:has-text("Close this public address?")');
+    await p.waitForSelector('dialog[open]:has-text("Close this public address")');
   } },
   // Disconnecting the domain the page came through warns first, names where the dashboard goes, then says so with a button to go there.
   { name: 'settings-web-disconnect-here', hash: '#/settings/public', ready: '.tunnel-row:not(.loading-row)', screenOnly: true, then: async (p) => {
@@ -1466,7 +1477,7 @@ export const SCREENS: Screen[] = [
     const row = p.locator('.tunnel-row', { hasText: 'shebang.pro' }).first();
     await row.locator('summary').click();
     await row.getByRole('button', { name: 'Make primary' }).click();
-    await p.waitForSelector('dialog[open]:has-text("Make shebang.pro primary?")');
+    await p.waitForSelector('dialog[open]:has-text("Make primary")');
   } },
   { name: 'settings-web-taken', mode: 'dash-taken', hash: '#/settings/public', ready: '.dash-taken' },
   // Adding a domain happens in a popup: the ways first, then the steps of one.

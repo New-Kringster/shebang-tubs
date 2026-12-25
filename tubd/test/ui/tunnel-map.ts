@@ -23,7 +23,7 @@ try {
     await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 15 });
     await page.mouse.up();
     assert.deepEqual(errors, []);
-    await frame.getByText('Share via Studio link?').waitFor();
+    await frame.getByRole('dialog', { name: 'Share via Studio link' }).waitFor();
     await page.mouse.click(300, 700); // a press outside closes it
     await frame.locator('dialog').waitFor({ state: 'detached' });
   }
