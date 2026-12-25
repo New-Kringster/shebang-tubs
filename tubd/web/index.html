@@ -42,84 +42,9 @@
         <div class="center">
           <div class="tide-sea">
             <div class="swimmers">
-              <svg id="tubbie" role="img" aria-label="Tubbie the dolphin in a sailor hat" viewBox="0 0 106 100">
-                <defs>
-                  <pattern id="led" patternUnits="userSpaceOnUse" width="2" height="2">
-                    <circle cx="1" cy="1" r=".89" fill="white" />
-                  </pattern>
-                  <mask id="matrix" maskUnits="userSpaceOnUse" x="0" y="0" width="106" height="100">
-                    <rect width="106" height="100" fill="url(#led)" />
-                  </mask>
-                  <linearGradient id="ocean-blue" x1=".27" y1=".05" x2=".44" y2=".96">
-                    <stop stop-color="#79bbff" />
-                    <stop offset=".45" stop-color="#388aff" />
-                    <stop offset="1" stop-color="#1957be" />
-                  </linearGradient>
-                </defs>
-                <g class="float">
-                  <g class="pose" mask="url(#matrix)">
-                    <!-- A curved forehead, a long beak and a pale lower jaw. -->
-                    <g class="closed-jaw">
-                      <path
-                        fill="url(#ocean-blue)"
-                        d="M8 100 Q10 67 24 44 C33 29 45 21 60 22 Q79 23 84 42 Q85 45 89 44 L98 42 C105 41 106 48 100 51 Q101 55 95 58 C76 66 72 68 69 77 L68 100Z"
-                      />
-                      <path fill="#b3dcff" d="M61 52 C71 57 81 55 100 50 Q102 54 94 58 C76 66 71 69 68 81 L44 80 Q46 63 61 52" />
-                    </g>
-                    <g class="worried">
-                      <path
-                        fill="url(#ocean-blue)"
-                        d="M8 100 Q10 67 24 44 C33 29 45 21 60 22 Q74 24 80 41 Q82 43 87 42 L98 40 C106 38 108 47 100 48 L76 52 L72 54 Q89 54 100 59 Q107 60 104 65 Q101 69 92 66 Q73 65 69 77 L68 100Z"
-                      />
-                      <path
-                        fill="#b3dcff"
-                        d="M61 52 L72 54 Q89 54 100 59 Q107 60 104 65 Q101 69 92 66 Q73 65 69 77 L44 80 Q46 63 61 52"
-                      />
-                      <path fill="#421e28" d="M63 54 Q72 64 100 59 Q78 54 100 48Z" />
-                      <path fill="#ff7581" d="M75 59 Q83 53 88 59 Q81 63 75 59" />
-                    </g>
-                    <path fill="none" stroke="#cfedff" stroke-width="3" stroke-linecap="round" d="M33 44 Q36 39 42 36" />
-                    <ellipse fill="#80c1ff" cx="52" cy="53" rx="6" ry="3" />
-                    <g fill="none" stroke="#12244a" stroke-linecap="round" stroke-width="2.9">
-                      <path class="smile" d="M61 51 Q65 58 80 55 L101 50" />
-                    </g>
-                    <g class="eye">
-                      <ellipse cx="63" cy="41" rx="5.4" ry="6" fill="#191d26" />
-                      <circle cx="65" cy="39" r="1.8" fill="#fff" />
-                    </g>
-                    <path
-                      class="brow"
-                      d="M56 34 Q62 34 65 30"
-                      stroke="#402534"
-                      stroke-width="2.8"
-                      stroke-linecap="round"
-                      fill="none"
-                    />
-                    <path class="drop" fill="#8ce6ff" d="M47 31 C46 34 41 39 41 42 A5 5 0 0 0 51 42 C51 39 49 35 47 31Z" />
-                    <!-- White shirt, striped sailor collar and knotted neckerchief. -->
-                    <path fill="#fff8ea" d="M15 58 L70 71 Q68 86 72 100 H5 Q6 75 15 58Z" />
-                    <path fill="#193d86" d="M16 56 Q48 60 71 71 L70 76 Q56 76 41 80 L32 88 Q18 86 7 80 Q9 68 16 56Z" />
-                    <path fill="none" stroke="#add9ff" stroke-width="2.2" d="M14 61 Q42 65 65 73 M9 76 Q18 81 30 82 L36 77" />
-                    <path fill="#ff694d" d="M65 75 L57 90 L65 88 L68 79 L74 88 L79 87 L71 74Z" />
-                    <circle fill="#da392c" cx="68" cy="75" r="5" />
-                  </g>
-                </g>
-              </svg>
-              <!-- Same dot grid and registration as Tubbie, but free to drift independently. -->
-              <svg id="cap" aria-hidden="true" viewBox="0 0 106 100">
-                <g class="float">
-                  <g class="tilt" mask="url(#matrix)">
-                    <g transform="translate(7 0) rotate(3 52 21)">
-                      <path fill="none" stroke="#ff624a" stroke-width="4.3" d="M36 22 C24 22 25 14 10 17 M36 21 C25 22 25 31 13 28" />
-                      <path fill="#fffbed" d="M33 18 C33 -3 71 -3 71 18Z" />
-                      <path fill="#e0e1e0" d="M54 4 Q64 8 62 18 H71 Q68 6 54 4" />
-                      <path fill="#fffdf4" d="M28 14 Q52 8 76 14 L71 29 Q54 24 33 29Z" />
-                      <path stroke="#426ed2" stroke-width="3" fill="none" d="M32 24 Q51 19 72 24" />
-                      <circle cx="52" cy="17" r="2.5" fill="#ffb340" />
-                    </g>
-                  </g>
-                </g>
-              </svg>
+              <!-- tubbie.js draws both. The hat has its own canvas so it can float away. -->
+              <div id="tubbie" role="img" aria-label="Tubbie the dolphin in a sailor hat"><canvas></canvas></div>
+              <div id="cap" aria-hidden="true"><canvas></canvas></div>
             </div>
             <svg id="water" aria-hidden="true"></svg>
           </div>

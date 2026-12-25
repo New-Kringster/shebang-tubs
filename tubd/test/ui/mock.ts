@@ -772,7 +772,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         const at = Array.from({ length: n }, (_, i) => now - (n - 1 - i) * 30_000);
         const cpuPercent = at.map((_, i) => Math.round((6 + 3 * Math.sin(i / 7) + 2 * Math.sin(i / 2.3) + (i > 140 && i < 165 ? 38 * Math.sin(((i - 140) / 25) * Math.PI) : 0)) * 10) / 10);
         const memoryPercent = at.map((_, i) => Math.round((52 + 4 * Math.sin(i / 40) + (i > 140 && i < 170 ? 9 : 0) + (i > 200 ? 3 : 0)) * 10) / 10);
-        return json(200, { machine: { cpus: 24, cpuPercent: 7.5, load: [1.2, 1.1, 0.9], memory: { totalBytes: 24e9, availableBytes: 10e9 }, disk: { totalBytes: 2e11, freeBytes: mode === 'critical' ? 1e10 : 6e10 }, uptimeSeconds: 900_000 }, history: { at, cpuPercent, memoryPercent }, tubs: [
+        return json(200, { machine: { cpus: 24, cpuPercent: 7.5, load: [1.2, 1.1, 0.9], memory: { totalBytes: 24e9, availableBytes: 10e9 }, disk: { totalBytes: 2e11, freeBytes: mode === 'critical' ? 1e10 : mode === 'sweating' ? 1.6e10 : 6e10 }, uptimeSeconds: 900_000 }, history: { at, cpuPercent, memoryPercent }, tubs: [
           { name: 'flashdeck', containers: 2, cpuPercent: 61, memoryBytes: 905 * 1024 ** 2, diskBytes: 4e8 },
           { name: 'jellyfin', containers: 1, cpuPercent: 140, memoryBytes: 1.4 * 1024 ** 3, diskBytes: 9e9 },
           { name: 'notes', containers: 2, cpuPercent: 0.4, memoryBytes: 180 * 1024 ** 2, diskBytes: 6e7 },

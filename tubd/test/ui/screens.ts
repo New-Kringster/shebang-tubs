@@ -467,6 +467,7 @@ export const SCREENS: Screen[] = [
   { name: 'overview-idle', mode: 'empty', hash: '#/', ready: '.quick-tubs .btn' },
   { name: 'overview-nightly', mode: 'nightly', hash: '#/', ready: '.deck.nightly .stress-word' },
   { name: 'overview-healthy', mode: 'healthy', hash: '#/', ready: '.stress-word' },
+  { name: 'overview-sweating', mode: 'sweating', hash: '#/', ready: '.stress-word' },
   { name: 'overview-critical', mode: 'critical', hash: '#/', ready: '.stress-word' },
   { name: 'overview-unavailable', mode: 'no-stats', hash: '#/', ready: '.stress-word' },
   // The network center on this instance's mesh head, including external machines and a paused link.

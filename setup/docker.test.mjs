@@ -151,7 +151,7 @@ Socket.prototype.connect = () => { throw Error('No outbound network in this test
       }), true);
       for (const [name, width, height] of [['desktop', 1440, 900], ['narrow', 320, 568], ['mobile', 390, 844]]) {
         await page.setViewportSize({ width, height });
-        assert.ok(await page.locator('#tubbie').isVisible() && await page.locator('#cap').isVisible());
+        assert.ok(await page.locator('#tubbie').isVisible());
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         if (process.env.SETUP_SHOTS) await page.screenshot({ path: join(process.env.SETUP_SHOTS, 'setup-' + name + '.png') });
       }

@@ -70,7 +70,7 @@ test('only a local signed-in owner can opt in, and only with consent and a linke
   assert.ok(nonce && csp.includes("style-src 'nonce-" + nonce + "'"));
   assert.ok(csp.includes("connect-src 'self'") && csp.includes("form-action 'none'"));
   assert.ok(html.includes('<style nonce="' + nonce + '">') && html.includes('<script nonce="' + nonce + '">'));
-  assert.ok(html.includes('id="tubbie"') && html.includes('id="cap"'));
+  assert.ok(html.includes('id="tubbie"'));
   assert.ok(html.includes('data:font/woff2;base64,') && html.includes('prefers-reduced-motion'));
   assert.ok(!html.includes(auth.apiKey));
   assert.equal(calls, 0);

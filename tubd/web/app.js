@@ -1515,9 +1515,7 @@ function stopPolling() {
 
 /** The admin screen and the wizard share the dashboard's sailor. @param {HTMLElement} [steps] */
 function setupRail(steps) {
-  const template = /** @type {HTMLTemplateElement} */ (document.getElementById('tide-overview'));
-  const mascot = h('div', { class: 'setup-sea', 'aria-hidden': 'true' });
-  for (const svg of template.content.querySelectorAll('#tubbie, #cap')) mascot.append(svg.cloneNode(true));
+  const mascot = h('div', { class: 'setup-sea', 'aria-hidden': 'true' }, h('img', { src: '/brands/sailor.png', alt: '' }));
   return h('div', { class: 'setup-rail' }, brandLarge(), steps ?? null, mascot);
 }
 
