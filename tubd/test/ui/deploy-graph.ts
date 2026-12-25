@@ -28,9 +28,12 @@ async function asks(p: Page, does: string, key: string, act: string): Promise<vo
   assert.equal(await ask(p).getAttribute('aria-label'), title);
   const [small, large] = [ask(p).locator('.ask-act'), ask(p).locator('.ask-key')];
   assert.deepEqual([await small.innerText(), await large.innerText()], [does, key]);
-  const look = (el: Element) => ({ size: parseFloat(getComputedStyle(el).fontSize), color: getComputedStyle(el).color, top: el.getBoundingClientRect().top, bottom: el.getBoundingClientRect().bottom });
-  const [a, b] = [await small.evaluate(look), await large.evaluate(look)];
-  assert.ok(b.size > a.size * 1.3 && b.top >= a.bottom && a.color !== b.color, 'the name is larger, brighter and on its own line');
+  // Both at once: the popup may still be moving into place.
+  const [a, b] = await ask(p).locator('h2').evaluate((h2) => [...h2.querySelectorAll('.ask-act, .ask-key')].map((el) => {
+    const [css, box] = [getComputedStyle(el), el.getBoundingClientRect()];
+    return { size: parseFloat(css.fontSize), color: css.color, top: box.top, bottom: box.bottom };
+  }));
+  assert.ok(b.size > a.size * 1.3 && b.top >= a.bottom && a.color !== b.color, `the name is larger, brighter and on its own line: ${JSON.stringify([a, b])}`);
   assert.deepEqual(await ask(p).locator('.actions button').allInnerTexts(), ['Cancel', act]);
   assert.equal((await ask(p).innerText()).replace(/\s+/g, ' ').trim(), `${title} Cancel ${act}`);
   assert.equal(await ask(p).locator('input').count(), 0);
