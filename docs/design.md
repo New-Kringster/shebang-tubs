@@ -1189,12 +1189,22 @@ providers. `custom` takes its place: see the provider table above.
 library (the image carries only its `icons/` folder), or a path to an image
 in the tub. A name with an image extension is a file; anything else must be
 a library name. An unknown name or a missing file is a deploy warning, and
-the dashboard shows the default icon. The API and the dashboard change them
+the dashboard falls back as below. The API and the dashboard change them
 by rewriting those two keys of tub.yaml in place (comments kept); an
 uploaded image is saved in the tub as `tub-icon.<ext>`. Tub images are served
 with `Content-Security-Policy: default-src 'none'; sandbox` and only ever
 drawn through `<img>`, so an SVG's script can never run. An update whose
 tub.yaml names no icon or colour keeps the tub's current ones.
+
+Without an icon, `src/known-app.ts` looks for the app the tub runs: the
+template named in tub.yaml's "From Coolify's" line, or else the image of its
+public (or only) service, matched to the images in the template catalogue.
+The tub's name alone never decides it, and neither does a general image such
+as nginx. The API returns the template's slug as `app`, and the dashboard
+draws `/template-icons/<app>.png`. `web/logos.js` lists the logos that fill
+their tile and the light ones that need a dark tile; run
+`python3 scripts/logo-backing.py` in `tubd/` after changing a logo. A tub
+that is no known app gets its first letter on a colour from its name.
 
 ## Templates
 
@@ -1325,7 +1335,10 @@ under More and nine more sections folded inside others, one showing at a
 time; Braven found it fragmented. A page is one scroll with a card
 for each section, its rows split by thin lines, and what is used least sits
 last. (Plain headings split only by space came first; Braven wanted each part
-more separate.) The
+more separate. The cards alone still read as messy, because every row had the
+same weight. So each card now leads with what people come for, `minorRow` makes
+the rest smaller, and `moreRows` folds away history, prompts and setup used
+once.) The
 Advanced switch does not change it. On a phone `#/settings` is the menu alone
 and each page has a way back. A section keeps its own address
 (`#/settings/github`), which opens its page there, and the address follows the
@@ -1333,6 +1346,11 @@ section being used: Desktop answers Connect's buttons only at
 `#/settings/connect`. Only the page showing keeps its sections open, so
 nothing else polls. `settingsPages` in `web/app.js` holds this.
 Show the current connection, capacity or schedule first.
+Connect has one switch, "Control this machine remotely". It was
+two, visible in Fleet and remote control, which Braven saw as the same thing.
+On asks for the `manage` scope and off sends `hide`. The server and Tubs
+Desktop still know `show` and `revoke`, so a machine linked with visibility
+only stays that way, shown as off, until someone turns the switch on.
 Open setup forms in dialogs and fetch the agent code only when setup opens.
 Keep the dashboard login and the services connection separate. Group alert
 switches by topic and expand individual alerts to read the details.
@@ -1573,10 +1591,11 @@ group with tubd's own containers (`GET /v1/core`: tubd and the tunnel
 connectors, found by the `tubd.instance` label; logs and restart, not of tubd
 itself); `hidden` files it under Hidden.
 
-**Folders.** A group is shown as a folder: a tile among the tubs, moved like
-one. `organize.json` also holds the order of the tiles (`main`, `hidden`,
-`core`, `folder:<name>`) and the folders kept open as sections, so every
-browser shows the same page. An order saved in a browser by an earlier version
+**Folders.** A group is shown as a folder, drawn like the CDN's, above the
+tubs. `organize.json` also holds the order of the tiles (`main`, `hidden`,
+`core`, `folder:<name>`), the folders kept open as sections and the folders'
+colors, so every browser shows the same page. `main` lists folders and tubs
+together; the page draws its folders first. An order saved in a browser by an earlier version
 is handed over by the first browser to open the page. A folder exists while it
 has tubs.
 

@@ -278,6 +278,10 @@ tub's icon on its page, or `PUT /v1/tubs/<name>/icon` with `{icon, color}`
 or an image as the body. A deploy whose tub.yaml names no icon keeps the one
 the tub had.
 
+A tub with no icon of its own shows the logo of the app it runs, when that app
+is in the template catalogue. Any other tub shows its first letter on a colour
+made from its name.
+
 ## Sign-in for your apps
 
 Choose in onboarding or Settings > App sign-in:
@@ -527,8 +531,8 @@ screen, one on a phone), tap the minus to remove it, and **Add widget** opens
 a gallery of what isn't there, with live previews, search and a page per
 widget that shows each size it comes in. Done keeps the arrangement on this
 instance. On the Tubs page,
-tubs can go in folders and be tagged. A folder is one tile among the others
-with its tubs' icons on it. Hold a tile to move it: drop a tub on a folder to
+tubs can go in folders and be tagged. Folders sit above the tubs, with
+their apps looking out, in a color from their menu. Hold a tile to move it: drop a tub on a folder to
 put it in, on another tub to make a folder, or outside an open folder to take
 it out. **Keep open** turns a folder into a section on the page. The order is
 kept on this instance, so every browser shows the same page. A folder is a
@@ -537,8 +541,8 @@ tub in the **tubs core** group, beside tubd's own containers (tubd and the
 tunnel connectors), out of the way; **hidden** puts it under Hidden at the
 foot of the list. A tub.yaml can suggest `tags` and a `group` for a new tub.
 API: `PUT /v1/tubs/<name>/organize {tags?, group?}`, `GET|POST|PUT|DELETE
-/v1/groups[/<group>]`, `PUT /v1/groups/<group>/open`, `GET|PUT
-/v1/tubs-order`, `GET /v1/core`, `GET /v1/services/usage`.
+/v1/groups[/<group>]`, `PUT /v1/groups/<group>/open`,
+`PUT /v1/groups/<group>/color`, `GET|PUT /v1/tubs-order`, `GET /v1/core`, `GET /v1/services/usage`.
 
 ## A tub's own dashboard
 

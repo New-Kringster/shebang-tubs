@@ -1,3 +1,5 @@
+import { stripTypeScriptTypes } from 'node:module';
+import { localUI } from '../../tubd/src/remote-ui.ts';
 import { stageServer } from './server-context.mjs';
 import { copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 
@@ -10,8 +12,10 @@ for (const path of [
   '../tubd/web/services-terms.js',
   '../tubd/web/desktop-tools.js',
   '../tubd/web/tide.js',
+  '../tubd/web/tubbie.js',
   '../tubd/web/pressure.js',
   '../tubd/web/brands/instance-hat.svg',
+  '../tubd/web/brands/sailor.png',
   '../tubd/web/fonts/Archivo-latin.woff2',
   '../tubd/web/fonts/OFL.txt',
   '../tubd/web/ocean/kelp.svg',
@@ -28,14 +32,7 @@ const names =
 for (const name of names) {
   await copyFile('node_modules/lucide-static/icons/' + name + '.svg', dir + name + '.svg');
 }
-// Keep Tubbie's uniform matrix and hat aligned with the dashboard.
 const source = await readFile('../tubd/web/index.html', 'utf8');
-const body = (id) => source.match(new RegExp('<svg id="' + id + '"[^>]+>([\\s\\S]*?)</svg>'))[1];
-await writeFile(
-  dir + 'sailor.svg',
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 106 100">
-<style>.worried,.brow,.drop{display:none}</style>${body('tubbie')}${body('cap')}</svg>`,
-);
 // The live scene of the overview: Tubbie, the cap and room for the water.
 const swimmers = source.match(/<div class="tide-sea">[\s\S]*?<svg id="water"[^>]*><\/svg>\s*<\/div>/)[0].replace(/<!--[\s\S]*?-->/g, '').replace(/>\s+</g, '><');
 await writeFile(dir + 'scene.js', 'export const sea = ' + JSON.stringify(swimmers) + ';\n');
@@ -47,7 +44,14 @@ for (const file of (await readdir('node_modules/lucide-static/icons')).filter(f 
 await writeFile(dir + 'drawings.js', 'export const drawings = ' + JSON.stringify(drawings) + ';\n');
 
 // Ship the same frame, type, navigation, buttons and hat as the dashboard.
-// Keep the dashboard's application screens and scripts on the machine.
+// The complete dashboard already ships in the staged server. Use its asset
+// loader in Electron too, including the mesh module paths and security headers.
+await writeFile(dir + 'web.mjs', stripTypeScriptTypes(await readFile('../tubd/src/web.ts', 'utf8')));
+// Manual approval normally comes from a server template. Package the same
+// template and its static artwork so only the connection status is needed.
+await writeFile(dir + 'remote-ui.js', 'export const localUI = () => (' + JSON.stringify(localUI()) + ');\n');
+const approval = stripTypeScriptTypes(await readFile('../tubd/src/remote-page.ts', 'utf8'));
+await writeFile(dir + 'remote-page.mjs', approval.replace('./remote-ui.ts', './remote-ui.js'));
 const style = await readFile('../tubd/web/style.css', 'utf8');
 const tide = await readFile('../tubd/web/tide.css', 'utf8');
 function section(css, start, stop) {
@@ -70,6 +74,7 @@ await writeFile(
     // The overview itself, with its sea, reading, resource cards and services.
     (section(tide, '@scope (.tide) {', '\n}\n') + '\n}\n').replace(grain[0], 'url(grain.svg)').replaceAll('/brands/', ''),
     section(tide, '.service-total {', '.tide-summary {'),
+    section(tide, '/* ==== Light', '/* ---- Settings: a menu'),
   ].join('\n'),
 );
 

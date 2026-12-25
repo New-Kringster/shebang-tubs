@@ -14,6 +14,7 @@ async function broker(t) {
     {
       instanceOwner: async (key) => (key === 'test-user' ? 'test-owner' : ''),
     },
+    async () => 'desktop',
   );
   const server = createServer(async (req, res) => {
     let body = '';

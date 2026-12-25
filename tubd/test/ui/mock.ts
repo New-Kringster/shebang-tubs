@@ -361,9 +361,9 @@ function tubs() {
     flashdeck: { name: 'flashdeck', meshWanted: true, limits: { mode: 'capped', cpus: 1.5, memory: 1024 ** 3, memoryHigh: 768 * 1024 ** 2, pids: 500 }, port: 20011, url: lan(20011), domain: 'flashdeck.ocrelo.com', publicUrl: 'https://flashdeck.ocrelo.com', publics: [{ service: 'web', port: 3000, hostPort: 20011, url: lan(20011), addresses: ['flashdeck.ocrelo.com'] }], authProvider: 'clerk', icon: 'gamepad-2', color: '#ff9f1c', createdAt: '2026-11-18T10:00:00Z', services: [{ service: 'web', state: 'running', health: 'healthy', exitCode: 0 }, { service: 'db', state: 'restarting', health: '', exitCode: 1 }] },
     beadreader: { name: 'beadreader', version: SHA('b'), source: { repo: 'braven/beadreader', url: '', branch: 'main', dir: '', sha: SHA('4'), checkedAt: ago(20_000), failed: { sha: SHA('e'), at: ago(600_000), error: 'the tub did not pass checks: compose.yaml: service app uses a named volume (db-data); keep data under the tub folder' }, htmlUrl: 'https://github.com/braven/beadreader/tree/main', webhook: false }, port: 20012, url: lan(20012), publics: [{ service: 'app', port: 80, hostPort: 20012, url: lan(20012), addresses: [] }], createdAt: '2026-11-10T10:00:00Z', services: [{ service: 'app', state: 'exited', health: '', exitCode: 0 }] },
     'chiambucket-archive': { name: 'chiambucket-archive', port: 20010, url: lan(20010), domain: 'chiambucket-v1.ocrelo.com', publicUrl: 'https://chiambucket-v1.ocrelo.com', publics: vs, paused: ['chiambucket-v2.ocrelo.com'], gate: { user: 'guest', since: '2026-12-13T10:00:00Z' }, icon: 'archive', color: '#4d9de0', createdAt: '2026-11-23T10:00:00Z', services: [...['site-v5', 'site-v6', 'site-v7'], ...vs.map((v) => v.service)].map((s) => ({ service: s, state: 'running', health: s.startsWith('site') ? 'healthy' : '', exitCode: 0 })) },
-    jellyfin: { name: 'jellyfin', tags: ['starred'], maintenance: { message: 'Moving the library to the new disk. Back by 6 pm.', since: '2026-12-13T10:00:00Z' }, limits: { mode: 'fair', priority: 'high' }, group: 'Media', icon: 'clapperboard', color: '#8b5cf6', port: 20020, url: lan(20020), domain: 'films.ocrelo.com', publicUrl: 'https://films.ocrelo.com', publics: [{ service: 'jellyfin', port: 8096, hostPort: 20020, url: lan(20020), addresses: ['films.ocrelo.com'] }], createdAt: '2026-11-25T10:00:00Z', services: [{ service: 'jellyfin', state: 'running', health: 'healthy', exitCode: 0 }] },
-    sonarr: { name: 'sonarr', group: 'Media', icon: 'tv', color: '#38bdf8', port: 20021, url: lan(20021), publics: [{ service: 'sonarr', port: 8989, hostPort: 20021, url: lan(20021), addresses: [] }], createdAt: '2026-11-25T10:00:00Z', services: [{ service: 'sonarr', state: 'running', health: '', exitCode: 0 }] },
-    radarr: { name: 'radarr', group: 'Media', icon: 'film', color: '#fbbf24', port: 20022, url: lan(20022), publics: [{ service: 'radarr', port: 7878, hostPort: 20022, url: lan(20022), addresses: [] }], createdAt: '2026-11-25T10:00:00Z', services: [{ service: 'radarr', state: 'exited', health: '', exitCode: 0 }] },
+    jellyfin: { name: 'jellyfin', tags: ['starred'], maintenance: { message: 'Moving the library to the new disk. Back by 6 pm.', since: '2026-12-13T10:00:00Z' }, limits: { mode: 'fair', priority: 'high' }, group: 'Media', app: 'jellyfin', port: 20020, url: lan(20020), domain: 'films.ocrelo.com', publicUrl: 'https://films.ocrelo.com', publics: [{ service: 'jellyfin', port: 8096, hostPort: 20020, url: lan(20020), addresses: ['films.ocrelo.com'] }], createdAt: '2026-11-25T10:00:00Z', services: [{ service: 'jellyfin', state: 'running', health: 'healthy', exitCode: 0 }] },
+    sonarr: { name: 'sonarr', group: 'Media', app: 'sonarr', port: 20021, url: lan(20021), publics: [{ service: 'sonarr', port: 8989, hostPort: 20021, url: lan(20021), addresses: [] }], createdAt: '2026-11-25T10:00:00Z', services: [{ service: 'sonarr', state: 'running', health: '', exitCode: 0 }] },
+    radarr: { name: 'radarr', group: 'Media', app: 'radarr', port: 20022, url: lan(20022), publics: [{ service: 'radarr', port: 7878, hostPort: 20022, url: lan(20022), addresses: [] }], createdAt: '2026-11-25T10:00:00Z', services: [{ service: 'radarr', state: 'exited', health: '', exitCode: 0 }] },
     minecraft: { name: 'minecraft', icon: 'pickaxe', color: '#4ade80', port: 20025, url: lan(20025), publics: [{ service: 'server', port: 25565, hostPort: 20025, url: lan(20025), addresses: [] }], createdAt: '2026-11-26T10:00:00Z', services: [{ service: 'server', state: 'paused', health: '', exitCode: 0 }, { service: 'backup', state: 'paused', health: '', exitCode: 0 }] },
     homepage: { name: 'homepage', tags: ['core'], icon: 'layout-dashboard', color: '#22c55e', port: 20023, url: lan(20023), publics: [{ service: 'homepage', port: 3000, hostPort: 20023, url: lan(20023), addresses: [] }], createdAt: '2026-11-21T10:00:00Z', services: [{ service: 'homepage', state: 'running', health: '', exitCode: 0 }] },
     'old-blog': { name: 'old-blog', tags: ['hidden', 'archive'], icon: 'newspaper', port: 20024, url: lan(20024), publics: [{ service: 'web', port: 80, hostPort: 20024, url: lan(20024), addresses: [] }], createdAt: '2026-10-02T10:00:00Z', services: [{ service: 'web', state: 'exited', health: '', exitCode: 0 }] },
@@ -506,9 +506,14 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
   const usageChoice = new Map<string, boolean>();
   const relayNow = new Map<string, boolean>();
   /** The folders on the tubs page, per state; what a page changes stays. */
-  const foldersBy = new Map<string, { of: Map<string, string | null>; order: Record<string, string[]>; open: string[] }>();
+  const foldersBy = new Map<string, { of: Map<string, string | null>; order: Record<string, string[]>; open: string[]; colors: Record<string, string> }>();
   const foldersOf = (mode: string) => {
-    if (!foldersBy.has(mode)) foldersBy.set(mode, { of: new Map(Object.values(all).filter((t) => t.group).map((t) => [String(t.name), String(t.group)])), order: {}, open: mode === 'folder-open' ? ['Media'] : [] });
+    if (!foldersBy.has(mode)) foldersBy.set(mode, { of: new Map(Object.values(all).filter((t) => t.group).map((t) => [String(t.name), String(t.group)])), order: {}, open: mode === 'folder-open' ? ['Media'] : [], colors: {} });
+    if (mode === 'folders' && !foldersBy.get(mode)!.of.has('flashdeck')) {
+      const f = foldersBy.get(mode)!;
+      for (const [t, g] of [['flashdeck', 'Play'], ['chiambucket-archive', 'Play'], ['beadreader', 'Asleep'], ['minecraft', 'Asleep']] as const) f.of.set(t, g);
+      f.colors = { Play: '#9b7bff', Asleep: '#2ec4b6' };
+    }
     return foldersBy.get(mode)!;
   };
   /** Tubs switched on or off the mesh on this page, forgotten on every page load. */
@@ -562,7 +567,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       const { remotePage } = await import('../../src/remote-page.ts');
       return remotePage(res, { enabled: mode !== 'remote-off', online: mode === 'remote-online' }, 'Studio');
     }
-    if (p === '/mock-avatar.svg') {
+    if (p === '/mock-avatar.svg' || p === '/v1/mock-avatar.svg') {
       res.writeHead(200, { 'content-type': 'image/svg+xml' });
       return res.end(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
         <path fill="#9badcf" d="M0 0h64v64H0z"/><path fill="#263450" d="M3 64q4-21 29-21t29 21"/>
@@ -668,10 +673,10 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           fleetLinks.set(mode, link);
           if (p === '/v1/connect/sign-in') return json(200, { url: '/?mock-connected=1#/settings/connect' });
         }
-        return json(200, { ...link, online: link.enabled && mode !== 'connect-starting', retiring: mode === 'connect-retiring' });
+        return json(200, { ...link, fullAvailable: true, online: link.enabled && mode !== 'connect-starting', retiring: mode === 'connect-retiring' });
       }
       if (p === '/v1/session' && (mode.startsWith('shebang-owner') || mode==='relay-unregistered' || mode==='relay-connect' || mode==='relay-directory')) return json(200, {
-        shebangAvatar: mode === 'shebang-owner' ? '/mock-avatar.svg' : undefined,
+        shebangAvatar: mode === 'shebang-owner' ? '/v1/mock-avatar.svg' : undefined,
         shebangAccount: { sub: 'sam', clientId: mode === 'shebang-owner' ? 'test-client' : undefined },
         kind: 'owner', username: 'sam@example.com', shebangEmail: 'sam@example.com', methods: { password: false, sherlock: true },
       });
@@ -772,7 +777,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         const at = Array.from({ length: n }, (_, i) => now - (n - 1 - i) * 30_000);
         const cpuPercent = at.map((_, i) => Math.round((6 + 3 * Math.sin(i / 7) + 2 * Math.sin(i / 2.3) + (i > 140 && i < 165 ? 38 * Math.sin(((i - 140) / 25) * Math.PI) : 0)) * 10) / 10);
         const memoryPercent = at.map((_, i) => Math.round((52 + 4 * Math.sin(i / 40) + (i > 140 && i < 170 ? 9 : 0) + (i > 200 ? 3 : 0)) * 10) / 10);
-        return json(200, { machine: { cpus: 24, cpuPercent: 7.5, load: [1.2, 1.1, 0.9], memory: { totalBytes: 24e9, availableBytes: 10e9 }, disk: { totalBytes: 2e11, freeBytes: mode === 'critical' ? 1e10 : 6e10 }, uptimeSeconds: 900_000 }, history: { at, cpuPercent, memoryPercent }, tubs: [
+        return json(200, { machine: { cpus: 24, cpuPercent: 7.5, load: [1.2, 1.1, 0.9], memory: { totalBytes: 24e9, availableBytes: 10e9 }, disk: { totalBytes: 2e11, freeBytes: mode === 'critical' ? 1e10 : mode === 'sweating' ? 1.6e10 : 6e10 }, uptimeSeconds: 900_000 }, history: { at, cpuPercent, memoryPercent }, tubs: [
           { name: 'flashdeck', containers: 2, cpuPercent: 61, memoryBytes: 905 * 1024 ** 2, diskBytes: 4e8 },
           { name: 'jellyfin', containers: 1, cpuPercent: 140, memoryBytes: 1.4 * 1024 ** 3, diskBytes: 9e9 },
           { name: 'notes', containers: 2, cpuPercent: 0.4, memoryBytes: 180 * 1024 ** 2, diskBytes: 6e7 },
@@ -781,7 +786,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       const folders = foldersOf(mode);
       if (p === '/v1/groups' && req.method === 'GET') {
         const names = [...new Set([...folders.of.values()])].filter((x): x is string => !!x).sort();
-        return json(200, names.map((name) => ({ name, tubs: [...folders.of].filter(([, g]) => g === name).map(([t]) => t) })));
+        return json(200, names.map((name) => ({ name, tubs: [...folders.of].filter(([, g]) => g === name).map(([t]) => t), color: folders.colors[name] })));
       }
       if (p === '/v1/groups') {
         const b = (await body()) as { tubs: string[] };
@@ -791,13 +796,20 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         for (const t of b.tubs) folders.of.set(t, name);
         return json(200, { name, tubs: b.tubs });
       }
-      const folder = /^\/v1\/groups\/([^/]+)(\/open)?$/.exec(p);
+      const folder = /^\/v1\/groups\/([^/]+)(\/open|\/color)?$/.exec(p);
       if (folder) {
         const was = decodeURIComponent(folder[1]!);
         const b = req.method === 'DELETE' ? {} : await body();
-        if (folder[2]) folders.open = [...folders.open.filter((x) => x !== was), ...(b.on ? [was] : [])];
+        if (folder[2] === '/color') {
+          delete folders.colors[was];
+          if (b.color) folders.colors[was] = String(b.color);
+        } else if (folder[2]) folders.open = [...folders.open.filter((x) => x !== was), ...(b.on ? [was] : [])];
         else for (const [t, g] of folders.of) if (g === was) folders.of.set(t, typeof b.name === 'string' ? b.name : null);
         if (!folder[2]) folders.open = folders.open.map((x) => (x === was ? String(b.name) : x));
+        if (!folder[2] && folders.colors[was]) {
+          if (b.name) folders.colors[String(b.name)] = folders.colors[was]!;
+          delete folders.colors[was];
+        }
         return json(200, {});
       }
       if (p === '/v1/tubs-order') {
@@ -806,7 +818,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           if (b.scope === 'open') folders.open = b.order;
           else folders.order[b.scope] = b.order;
         }
-        return json(200, { order: folders.order, open: folders.open });
+        return json(200, { order: folders.order, open: folders.open, colors: folders.colors });
       }
       if (p === '/v1/services/usage' && isPublic(mode)) return json(403, { error: 'Shebang services are in beta: enter your access code in Settings > Shebang services' });
       if (p === '/v1/services/usage') {

@@ -1,3 +1,5 @@
+import { drawMascot } from './tubbie.js';
+
 // The wave and its cutouts follow the measured panel, including during resize.
 /** @param {HTMLElement} root @param {number|null} value @param {number} [severity] */
 export function drawSea(root, value, severity) {
@@ -85,7 +87,7 @@ export function drawSea(root, value, severity) {
     'aria-label',
     critical ? 'Tubbie submerged, mouth open above the waves and sailor hat drifting away' : 'Tubbie the dolphin in a sailor hat',
   );
-  cap.classList.toggle('adrift', critical);
+  drawMascot(root, state, size);
   cap.style.left = (critical ? w * hat + (size * 6) / 106 : w * 0.74) + 'px';
   cap.style.top = (critical ? surface(hat) - (size * 25) / 106 : restingTop) + 'px';
   /** @param {number} layer */
@@ -128,10 +130,10 @@ export function drawSea(root, value, severity) {
     // Keep glints away from the beak and the sweat drop on every aspect ratio.
     const bubbles = critical
       ? [
-          [0.547, 0.174, 0.011],
-          [0.58, 0.218, 0.007],
-          [0.532, 0.266, 0.005],
-          [0.477, 0.167, 0.006],
+          [0.567, 0.286, 0.011],
+          [0.6, 0.33, 0.007],
+          [0.552, 0.378, 0.005],
+          [0.497, 0.279, 0.006],
         ]
       : [
           [0.942, 0.134, 0.012],

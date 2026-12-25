@@ -16,11 +16,14 @@ function part(source: string, start: string, end: string) {
   assert.ok(a >= 0 && b > a, 'Missing dashboard fragment between ' + start + ' and ' + end);
   return source.slice(a, b);
 }
+const plain = (source: string) => source.replace(/^import .*\n/gm, '').replace(/^export /gm, '');
 const helpers = [
   part(app, 'function h(tag', 'const main ='),
   part(app, 'const SVG_NS', '// ---- Hover notes'),
   part(app, '// Slider stops', "/**\n * The tub's limits: Off"),
-  ...(await Promise.all(['tide', 'pressure'].map(async name => (await read('web/' + name + '.js')).replaceAll('export function', 'function').replaceAll('export const', 'const')))),
+  // The drawing keeps its own scope, since its names are short.
+  'const { drawMascot } = (() => {\n' + plain(await read('web/tubbie.js')) + '\nreturn { drawMascot };\n})();',
+  ...(await Promise.all(['tide', 'pressure'].map(async name => plain(await read('web/' + name + '.js'))))),
 ].join('\n');
 const css = [await read('web/style.css'), await read('web/tide.css')].join('\n')
   .replaceAll('/fonts/Archivo-latin.woff2', await inline('web/fonts/Archivo-latin.woff2', 'font/woff2'))

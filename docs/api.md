@@ -189,7 +189,7 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 ### `GET /v1/tubs-order`
 
-`tubs.order.get`: {order: {main, hidden, core, "folder:<name>"}, open}: tile names in order (a folder is "folder:<name>" in main), and the folders kept open.
+`tubs.order.get`: {order: {main, hidden, core, "folder:<name>"}, open, colors?}: tile names in order (a folder is "folder:<name>" in main), the folders kept open, and the colors of folders that aren't yellow.
 
 ### `GET /v1/widgets`
 
@@ -447,6 +447,13 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 
 - `group` (string, path): the folder
 - `on` (boolean, body): open as a section, or a tile
+
+### `PUT /v1/groups/:group/color`
+
+`group.color`: Gives a folder a color on the tubs page. It keeps the color when renamed.
+
+- `group` (string, path): the folder
+- `color` (string, body, optional): Hex color such as #4d9de0; leave out for the standard yellow
 
 ### `PUT /v1/tubs-order`
 

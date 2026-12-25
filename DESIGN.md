@@ -128,7 +128,7 @@ Keep related elements 4–8 px apart. Use 12–16 px between groups and 24–32 
 
 ### Identity and pressure
 
-Keep the sailor hat attached to the final letter of the Tubs wordmark. Use the existing SVG and its uniform dot matrix for Tubbie. Keep the rest of the interface solid. Respect reduced motion and preserve all state changes when motion is disabled.
+Keep the sailor hat attached to the final letter of the Tubs wordmark. [tubbie.js](tubd/web/tubbie.js) draws Tubbie on a canvas: solid shapes with thin dark lines between them, and square dots of one size for the shading and the trail. Don't scale that canvas or add blur to it. After changing the drawing, run `npm run tubbie` from `tubd/` to update the still picture on the setup screens, the owner pages and Tubs Desktop. Keep the rest of the interface solid. Respect reduced motion and preserve all state changes when motion is disabled.
 
 [pressure](tubd/web/pressure.js) ranks five-minute load per core, memory and disk by severity, then by percentage. A disk at 89% stays comfortable, so a memory warning at 70% takes priority. Disk enters Sweating at 90% and Critical at 95%. The percentages below apply to CPU and memory.
 
@@ -149,7 +149,7 @@ Apps links to one running web service per visible tub. Prefer an active public a
 
 Activity uses seven rows of hourly squares, with today at the bottom. Open history for one full-width chart with a range selector, latest value, average and peak. Keep the two-hour CPU and memory samples consistent with the resource cards.
 
-Keep Tubs core in the toolbar. A folder is a tile among the tubs: its tubs' icons, its name and how many run. Kept open, it is a section with a heading and its tubs beneath, above the rest. Hold a tile to move it. Past another tile's middle it takes that place; held over the middle of a folder or a tub it joins it, and the tile that will take it lights up. Outside its own folder it comes out. Every drag has a menu item that does the same. Say "folder" in the interface; `group` is its name in tub.yaml and the API.
+Keep Tubs core in the toolbar. A folder looks like a folder, the same one in the CDN and above the tubs: `folderCard` draws a tab and back, up to three sheets for what it holds, and a front with its name. A tub's sheet is its icon in its color, or its app's logo. Folders are yellow until someone picks a color at the top of their menu, and `folderGlyph` shows that color beside the name everywhere else. Kept open, a folder is a section with a heading and its tubs beneath, above the rest. Hold a tile to move it. Past another tile's middle it takes that place; held over the middle of a folder or a tub it joins it, and the tile that will take it lights up. Outside its own folder it comes out. Every drag has a menu item that does the same. Say "folder" in the interface; `group` is its name in tub.yaml and the API.
 
 Dim paused and stopped tubs while keeping their actions legible. Size action groups to fit their controls.
 
@@ -169,7 +169,7 @@ The [network map](tubd/web/mesh/map.js) should feel like plugging in real equipm
 - The icon at the top left names the machine on screen and switches to another. Opening a tub on another machine switches it too.
 - Keep each machine's icon and color with it wherever it appears.
 - Fleet shows every machine together in the same dashboard. A switch that differs between machines sits halfway.
-- Build it from the dashboard's own parts. Never frame a remote page inside it.
+- Use the dashboard’s own parts and lighting in Desktop. Render all machine pages and the map from the installed app. Fetch the readings and actions from the machine so its version never decides how Desktop looks.
 - Connect, discover and choose a leader without being asked. When a person must act, offer it where they already are.
 - Tubs Desktop needs no phone layout. Check it in a tall window instead.
 
@@ -186,7 +186,7 @@ The aquarium shows in full only on the sign-in screens. Keep it dim behind other
 
 ### Actions and navigation
 
-Use `icon(name, size)` on the 24-unit grid. Give icon buttons accessible names and visible keyboard focus. Keep tub portraits square and center artwork without stretching it. Keep short names below the portraits. Mark the current destination with a light fill. Give each form one primary action, with quieter secondary controls. Renaming is the exception: it shows only the address, with the name editable in it. Enter saves, Escape or a press outside leaves it.
+Use `icon(name, size)` on the 24-unit grid. Give icon buttons accessible names and visible keyboard focus. Keep tub portraits square and center artwork without stretching it. A tub shows the icon it was given, white on its solid color, or black on a pale one. Without one it shows its app's logo, or its first letter on a color from its name. Use `tubMark` for all of them. Keep short names below the portraits. Mark the current destination with a light fill. Give each form one primary action, with quieter secondary controls. Renaming is the exception: it shows only the address, with the name editable in it. Enter saves, Escape or a press outside leaves it.
 
 ### A tub's sections
 
@@ -205,16 +205,19 @@ At a glance, the tub's own pages, Services, Logs and Deploys always show. Advanc
 
 Use six pages in a menu on the left: General, Account, Apps, Network, Agents and Storage. Put a new setting in a section on one of them, never in a tab of its own. On phones the menu is the first screen, and each page shows its title and a way back; beside the menu the title is only for screen readers. A dot on a page says something on it needs a look.
 
-- Make each section one card, with 16 px between cards (12 px on phones). Inside it goes a heading and a line on what it is for. Put its one action level with the heading. The heading shows a status only when something needs a look, because the rows already say how things are.
-- Build every row with `identityCard` or `settingFact`: a name, a line on it, and its control at the right end. Split rows with thin lines. Do not put a card inside a section's card.
+- Make each section one card, with 16 px between cards (12 px on phones). Its heading carries its one action, and a status only when something needs a look. Add a line under the heading only when the name does not say what the section is.
+- Give each section three levels. First, what the owner came to see or change. Then `minorRow`, smaller and quieter, for what they rarely touch. Last, `moreRows`, a closed fold at the foot of the card, for history, lists, prompts and setup used once.
+- Pair two short sections on one line from 1180 px (`half` in `settingsPages`). Put lists of short switches in two columns there. Everything is one column on phones.
+- Join settings that people think of as one. This machine has one remote control switch, because being seen in Fleet and being controlled from it are the same wish. Never widen access that someone gave earlier: show the switch off and let them press it.
+- Build every row with `identityCard`: a name, a short line on it if the name needs one, and its control at the right end. Put readings that nobody edits side by side with `settingFact`, the label small above the value. Split rows with thin lines. Do not put a card inside a section's card.
 - Row text starts in one of two places: level with the heading, or beside a 32 px mark. Give a mark only to a person, a brand or this instance. Do not add an icon to decorate a name.
 - Use one outlined button style in rows. Keep the white button for something waiting to be done, such as Update now.
 - Show the connected identity once with its provider mark and action. Keep sign-in and service connections separate. Place the Shebang account and sign-in note below all service controls.
 - Use the instance image on Home, on the phone’s Overview button and in About this instance. The sailor hat is the default. A camera badge marks the editable image in About. Reuse the tub icon picker for library icons, colours and uploads.
 - Pair the account holder’s photo or initial with a small Shebang badge at the lower right. Reserve the standalone logo for provider actions. Show Manage account for a Shebang session, and keep verification inside the provider’s own frame.
 - Lead with saved settings. Put setup fields in a dialog and keep errors beside the fields.
-- Show limits, schedule and capacity as rows: the name, a small picture of it, then the value. Label what each visual measures.
-- Group alert switches by topic. Show how many are on and let people open individual alerts to see the details.
+- Show limits, schedule and capacity as readings side by side. Draw one only when the picture says more than the number, and label what it measures.
+- Group alert switches by topic. Say “All on” or “3 of 4 on”, and open a group for its switches.
 
 ### Numeric settings
 

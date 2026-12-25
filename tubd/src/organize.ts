@@ -1,6 +1,6 @@
 // How the owner arranges tubs on the tubs page: tags, folders (called groups
-// in tub.yaml and the API), which folders are kept open as sections, and the
-// order of the tiles. Kept in its own file (.tubd/organize.json), apart from state.json, so arranging never
+// in tub.yaml and the API) and their colors, which folders are kept open as
+// sections, and the order of the tiles. Kept in its own file (.tubd/organize.json), apart from state.json, so arranging never
 // waits for a deploy and a deploy never undoes it. Not part of the tub: a
 // tub.yaml can suggest tags and a group for a new tub, nothing more.
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
@@ -13,7 +13,7 @@ export interface Arrangement {
   group?: string;
 }
 
-/** The order of the tiles, per place, and the folders kept open as sections. */
+/** The order of the tiles, per place, the folders kept open as sections, and the folders' colors. */
 export interface PageOrder {
   /**
    * Tile names in order. `main` holds tubs and folders (`folder:<name>`);
@@ -21,6 +21,8 @@ export interface PageOrder {
    */
   order: Record<string, string[]>;
   open: string[];
+  /** By folder name; one without a color is yellow. */
+  colors?: Record<string, string>;
 }
 
 interface Saved extends Partial<PageOrder> {
@@ -46,7 +48,7 @@ export class Organizer {
     const text = await readFile(this.file, 'utf8').catch(() => '');
     if (!text) return;
     const saved = JSON.parse(text) as Partial<Saved>;
-    this.saved = { tubs: saved.tubs ?? {}, order: saved.order ?? {}, open: saved.open ?? [] };
+    this.saved = { tubs: saved.tubs ?? {}, order: saved.order ?? {}, open: saved.open ?? [], ...(saved.colors ? { colors: saved.colors } : {}) };
   }
 
   /** The tub's tags and group, for TubInfo (empty fields left out). */
@@ -86,18 +88,36 @@ export class Organizer {
   }
 
   /** Every group, with its tubs, by name; `open` when it is kept open as a section. */
-  groups(known: readonly string[]): { name: string; tubs: string[]; open?: true }[] {
+  groups(known: readonly string[]): { name: string; tubs: string[]; open?: true; color?: string }[] {
     const by = new Map<string, string[]>();
     for (const t of known) {
       const g = this.saved.tubs[t]?.group;
       if (g) by.set(g, [...(by.get(g) ?? []), t]);
     }
-    return [...by].map(([name, tubs]) => ({ name, tubs, ...(this.saved.open?.includes(name) ? { open: true as const } : {}) })).sort((a, b) => a.name.localeCompare(b.name));
+    return [...by].map(([name, tubs]) => ({ name, tubs, ...(this.saved.open?.includes(name) ? { open: true as const } : {}), ...(this.color(name) ? { color: this.color(name)! } : {}) })).sort((a, b) => a.name.localeCompare(b.name));
   }
 
-  /** The order of the tiles and the folders kept open. */
+  /** The order of the tiles, the folders kept open and their colors. */
   page(): PageOrder {
-    return { order: this.saved.order ?? {}, open: this.saved.open ?? [] };
+    const colors = this.saved.colors ?? {};
+    return { order: this.saved.order ?? {}, open: this.saved.open ?? [], ...(Object.keys(colors).length ? { colors } : {}) };
+  }
+
+  /** Paints a folder, or without a color gives it back the standard yellow. */
+  async paint(group: string, color?: string): Promise<{ name: string; color: string | null }> {
+    if (!this.members(group).length) throw new TubError(404, `no folder named ${group}`);
+    if (color && !/^#[0-9a-f]{6}$/i.test(color)) throw new TubError(400, 'Write the color as six hex digits, like #4d9de0.');
+    const hex = color?.toLowerCase();
+    await this.change(() => {
+      const rest = Object.entries(this.saved.colors ?? {}).filter(([k]) => k !== group);
+      this.saved.colors = Object.fromEntries(hex ? [...rest, [group, hex]] : rest);
+    });
+    return { name: group, color: hex || null };
+  }
+
+  private color(group: string): string | undefined {
+    const colors = this.saved.colors ?? {};
+    return Object.hasOwn(colors, group) ? colors[group] : undefined;
   }
 
   /** Saves the order of one place: `main`, `hidden`, `core` or `folder:<name>`; `open` orders the folders kept open. */
@@ -162,7 +182,9 @@ export class Organizer {
       const merges = from !== name && this.members(name!).length > 0;
       for (const [, a] of members) a.group = name;
       if (from === name) return;
-      // The folder keeps its place, its order and whether it is open.
+      // The folder keeps its place, its order, its color and whether it is open.
+      const color = this.color(from);
+      if (color && !merges) this.saved.colors = Object.fromEntries([...Object.entries(this.saved.colors ?? {}), [name!, color]]);
       const order = (this.saved.order ??= {});
       const moved = order[FOLDER + from];
       if (moved) order[FOLDER + name] = [...(order[FOLDER + name] ?? []), ...moved];
@@ -221,6 +243,7 @@ export class Organizer {
     for (const k of Object.keys(order)) if (gone(k)) delete order[k];
     if (order[MAIN]) order[MAIN] = [...new Set(order[MAIN].filter((x) => !gone(x)))];
     if (this.saved.open) this.saved.open = this.saved.open.filter((x) => live.has(x));
+    if (this.saved.colors) this.saved.colors = Object.fromEntries(Object.entries(this.saved.colors).filter(([k]) => live.has(k)));
   }
 
   private change(fn: () => void): Promise<void> {

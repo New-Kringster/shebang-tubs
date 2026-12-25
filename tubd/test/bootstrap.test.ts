@@ -31,7 +31,7 @@ test('private setup embeds the shared Tubs panel with a fresh nonce and no appli
   const html = await response.text();
   assert.deepEqual(html.match(/<script\b[^>]*>/gi), ['<script nonce="' + nonce + '">']);
   assert.ok(html.includes('<style nonce="' + nonce + '">'));
-  assert.ok(html.includes('id="tubbie"') && html.includes('id="cap"') && html.includes('data:font/woff2;'));
+  assert.ok(html.includes('id="tubbie"') && html.includes('data:font/woff2;'));
   const next = await fetch(url);
   assert.notEqual(next.headers.get('content-security-policy'), policy);
   await next.body?.cancel();
