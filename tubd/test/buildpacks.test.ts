@@ -9,7 +9,7 @@ import { parse } from 'yaml';
 import { applyPack, detectPack, exposedPort, keepOutOfImage, needsPack, RAILPACK_FRONTEND, usesFrontend } from '../src/buildpacks.ts';
 import { Builders } from '../src/builder.ts';
 import { TubError } from '../src/errors.ts';
-import { NEVER_SERVED, parseJsonc, protectSiteFiles, readSite, SITES_IMAGE, siteImagesIn } from '../src/sites.ts';
+import { NEVER_SERVED, parseJsonc, protectSiteFiles, readSite, repairSiteCompose, SITES_IMAGE, siteImagesIn } from '../src/sites.ts';
 
 const dirs: string[] = [];
 async function folder(files: Record<string, string>): Promise<string> {
@@ -77,12 +77,29 @@ describe('build packs', () => {
     assert.equal(app.read_only, true);
     assert.deepEqual(app.cap_drop, ['ALL']);
     assert.ok(app.command.includes('/site/data/workerd'));
+    assert.deepEqual(app.command.slice(-2), ['--env-file', '/site/.env']);
     const meta = await yaml(d, 'tub.yaml');
     assert.equal(meta.icon, 'rocket', 'its own tub.yaml is kept');
     assert.deepEqual(meta.public, { service: 'app', port: 8080 });
     assert.deepEqual(meta.export, { quiesce: ['app'] }, 'KV is stopped for a snapshot');
     assert.deepEqual(siteImagesIn(await readFile(path.join(d, 'compose.yaml'), 'utf8')), [SITES_IMAGE]);
     assert.deepEqual(siteImagesIn('services: {a: {image: postgres:17}}\n'), []);
+  });
+
+  it('repairs the old generated workerd command once and preserves custom compose files', async () => {
+    const dir = await folder({ 'wrangler.jsonc': '{"main":"worker.js","compatibility_date":"2026-11-01"}', 'worker.js': 'export default {}' });
+    await applyPack(dir, 'demo');
+    const file = path.join(dir, 'compose.yaml');
+    const current = await readFile(file, 'utf8');
+    const old = current.replace(/^    user: .*\n/m, '').replace('--env-file', '--add-env');
+    await writeFile(file, old);
+    assert.equal(await repairSiteCompose(dir), true);
+    assert.equal(await readFile(file, 'utf8'), current);
+    assert.equal(await repairSiteCompose(dir), false);
+    const edited = old.replace('unless-stopped', 'on-failure');
+    await writeFile(file, edited);
+    assert.equal(await repairSiteCompose(dir), false);
+    assert.equal(await readFile(file, 'utf8'), edited);
   });
 
   it('never serve .env, data or tubd\'s files from a site whose files are the whole folder', async () => {

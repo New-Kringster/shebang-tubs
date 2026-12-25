@@ -340,6 +340,10 @@ export class AnalyticsStore {
     };
   }
 
+  liveViews(site: string, now = Date.now()): number {
+    return Number(this.db.prepare("SELECT COUNT(*) n FROM an_events WHERE site=? AND kind='pageview' AND t>?").get(site, now - LIVE_MS)?.n);
+  }
+
   /** Visitors and pageviews in the last 24 hours, and live now: for a list of tubs. */
   glance(site: string, now = Date.now()): { visitors24h: number; pageviews24h: number; live: number } {
     const r = this.db

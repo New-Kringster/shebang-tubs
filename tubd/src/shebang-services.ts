@@ -97,6 +97,11 @@ export interface RelayCheck {
  * gives the same one). The whole frpc configuration comes from
  * `frpcConfig`; tubd never builds it.
  */
+interface PortMapping {
+  name: string; protocol: 'tcp' | 'udp'; tub: string; service: string;
+  address?: string; remotePort?: number; online?: boolean;
+}
+
 export interface RelayConnection {
   name: string;
   domain: string;
@@ -205,15 +210,15 @@ export interface ServicesUsage {
 }
 
 interface MeshTopology {
-  networks?: { name: string; color?: string; isolated: boolean }[];
-  rules?: { from: string; to: string; ports: string[] }[];
+  networks?: { name: string; color?: string; isolated: boolean; subnet?: string; defaultDeny?: boolean; enforce?: boolean }[];
+  rules?: { from: string; to: string; ports: string[]; strict?: boolean }[];
 }
 
 export interface MeshList extends MeshTopology {
   loginServer: string;
-  /** A null limit means there is no account quota. */
+  /** A safety cap on machines per account, the same on every tier (waiting keys count). */
   limit: number | null;
-  /** Shebang's relay: hosted relay capacity is shared by the account; direct connections are unlimited. */
+  /** Shebang's relay: traffic that can't go direct is capped per account; direct connections are unlimited. */
   relay?: { capKbps: number };
   nodes: MeshNode[];
   /** The domain machines answer to: tubs.internal on the tubs mesh, mesh.internal on the mesh hub. */
@@ -251,8 +256,8 @@ interface HubView extends MeshTopology {
 /** Keep the membership and access rules for the network map. Exclude hub management data. */
 export function meshTopology(v: HubView): Pick<MeshList, 'nodes' | 'networks' | 'rules'> {
   return {
-    ...(v.networks && { networks: v.networks.map(({ name, color, isolated }) => ({ name, ...(color && { color }), isolated })) }),
-    ...(v.rules && { rules: v.rules.map(({ from, to, ports }) => ({ from, to, ports })) }),
+    ...(v.networks && { networks: v.networks.map(({ name, color, isolated, subnet, defaultDeny, enforce }) => ({ name, ...(color && { color }), isolated, ...(subnet && { subnet }), ...(defaultDeny && { defaultDeny }), ...(enforce && { enforce }) })) }),
+    ...(v.rules && { rules: v.rules.map(({ from, to, ports, strict }) => ({ from, to, ports, ...(strict && { strict }) })) }),
     nodes: v.nodes.filter(n => n.kind === 'device').map(n => ({
       id: n.id, name: n.name, hostname: n.hostname ?? n.name,
       addresses: [n.address], online: n.online,
@@ -320,6 +325,12 @@ export class ShebangServices {
   }
 
   /** The app name a tub gets: unique across the owner's instances. */
+  async relayAppUsage() {
+    const data=await this.call<{apps:{id:string;emails24h?:number;inboxes?:number;mqtt?:{logins:number};limits?:'none'|{turnSessions:number;turnKbps:number}}[]}>('GET','/v1/apps?usage=1');
+    return data.apps.map(({id,mqtt,limits,emails24h,inboxes})=>({id,logins:mqtt?.logins,emails24h,inboxes,
+      ...(limits==='none'?{unlimited:true}:limits?{sessions:limits.turnSessions,kbps:limits.turnKbps}:{})}));
+  }
+
   appName(tub: string): string {
     return `${tub}@${this.instanceId()}`;
   }
@@ -453,6 +464,17 @@ export class ShebangServices {
   }
 
   /** The tubs.dev relay, through the connected account. */
+  async setAppServices(disabled: string[]) {
+    await this.call('PUT', '/v1/tubs/services', { instance: this.instanceId(), disabled });
+  }
+
+  async relayPorts(name: string, ports?: PortMapping[]) {
+    if (!this.beta) throw new TubError(403, BETA_NEEDED);
+    const url = '/v1/relay/' + encodeURIComponent(name);
+    return this.call<{ports:PortMapping[]}>(ports ? 'PUT' : 'GET', url + (ports ? '/ports' : ''),
+      ports && { ports: ports.map(({name, protocol, tub, service}) => ({name, protocol, tub, service})) });
+  }
+
   readonly relay: RelayApi = {
     check: (name, instance) => this.call<RelayCheck>('GET', `/v1/relay/names/${encodeURIComponent(name)}?instance=${encodeURIComponent(instance)}`),
     create: async (name, instance) => {
@@ -501,12 +523,12 @@ export class ShebangServices {
     const tier = acct?.tier ?? this.saved?.tier;
     const free = tier === undefined || tier === 'free';
     const items: UsageItem[] = [];
-    if (mesh) items.push({ id: 'mesh', label: 'Mesh machines', used: mesh.nodes.length, limit: mesh.limit, note: mesh.limit === null ? 'No account limit' : 'Device capacity' });
+    if (mesh) items.push({ id: 'mesh', label: 'Mesh machines', used: mesh.nodes.length, limit: mesh.limit, note: mesh.limit === null ? 'No device quota' : 'Account device quota' });
     items.push({ id: 'relay-addresses', label: 'tubs.dev addresses', used: relayAddresses, limit: free ? 300 : null, local: true, note: free ? 'Across up to 10 instances' : undefined });
-    items.push({ id: 'relay-ports', label: 'tubs.dev ports', used: 0, limit: free ? 2 : null, local: true, note: 'TCP and UDP ports on edge.tubs.dev' });
+    items.push({ id: 'relay-ports', label: 'tubs.dev ports', limit: free ? 2 : null, local: true, note: 'TCP and UDP ports on edge.tubs.dev' });
     if (apps) items.push({ id: 'apps', label: 'Apps', used: apps.apps.length, limit: 50, note: 'Tubs using MQTT, TURN, email or webhooks' });
     items.push({ id: 'relay-speed', label: 'Relay speed', note: free ? '10 Mbit/s per tubs.dev address' : 'No cap' });
-    if (mesh?.relay) items.push({ id: 'mesh-relay', label: 'Mesh relay speed', note: `${Math.round(mesh.relay.capKbps / 1000)} Mbps ${opts.meshHub ? 'shared by the account' : 'per machine'} for relayed traffic only` });
+    if (mesh?.relay) items.push({ id: 'mesh-relay', label: 'Mesh relay speed', note: `${Math.round(mesh.relay.capKbps / 1000)} Mbps shared across relayed connections. Direct connections are uncapped.` });
     items.push({ id: 'turn', label: 'TURN', note: free ? '3 relayed sessions per app at once, 500 kbit/s each' : 'No limit' });
     items.push({ id: 'mqtt', label: 'MQTT', note: 'No traffic limit; 1,000 logins per app' });
     items.push({ id: 'email', label: 'Email', note: free ? '100 recipients a day, up to 10 per message' : '2,000 recipients a day, up to 50 per message' });

@@ -5,6 +5,7 @@
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { Updates } from './updates.ts';
 import { suggestName } from './names.ts';
 import type { AccessMode } from './access.ts';
 import { DEFAULT_RULES, type SavedRules } from './house-rules.ts';
@@ -23,6 +24,12 @@ export type MeshHeadChoice =
 type InstanceIcon = { icon: string; color?: string } | { type: string; base64: string; revision: string };
 
 export type FleetRole = 'leader' | 'node';
+
+
+/** A dashboard-relative URL would resolve against the wrong instance on a peer. */
+export function peerProfile(profile?: InstanceIcon) {
+  return profile && 'base64' in profile ? { iconUrl: 'data:' + profile.type + ';base64,' + profile.base64 } : profile;
+}
 
 interface Saved {
   role?: FleetRole;
@@ -54,12 +61,14 @@ interface Saved {
 }
 
 export class InstanceSettings {
+  readonly updates: Updates;
   private readonly file: string;
   private saved: Saved = {};
   /** TUBD_DASHBOARD_LABEL, when set: the name before the owner picks one. */
   private readonly fixedDefault?: string;
 
   constructor(stateDir: string, defaultName?: string) {
+    this.updates = new Updates(stateDir);
     this.file = path.join(stateDir, 'instance.json');
     this.fixedDefault = defaultName;
   }

@@ -21,6 +21,27 @@ try {
   await page.context().addCookies([{ name: 'mock', value: 'infra', url: mock.url }]);
   await page.goto(mock.url);
   await page.waitForSelector('.service-strip');
+  assert.equal(await page.locator('nav #receipts').count(),0);
+  await page.waitForSelector('#instance-online:text("Online for 10d 10h")');
+  assert.equal(await page.locator('#release').textContent(),'v0.68.0');
+  let queued = false;
+  await page.route('**/v1/updates/request', async route => {
+    assert.deepEqual(route.request().postDataJSON(),{command:'update'});
+    queued = true;
+    return route.fulfill({json:{}});
+  });
+  await page.route('**/v1/updates', async route => {
+    const r = await route.fetch();
+    return route.fulfill({json:{...await r.json(), pending:queued ? {command:'update'} : undefined}});
+  });
+  await page.click('[data-open="Updates"]');
+  await page.click('.confirm-dialog .btn-quiet');
+  assert.equal(queued,false);
+  await page.click('[data-open="Updates"]');
+  await page.click('.confirm-dialog .btn-primary');
+  await page.waitForSelector('#update-label:text("Update queued")');
+  assert.equal(queued,true);
+  assert.ok(await page.locator('[data-open="Updates"]').isDisabled());
   assert.equal(await page.locator('#score').textContent(), '70%');
   const first = page.locator('.quick-tub').first();
   assert.match((await first.getAttribute('aria-label')) ?? '', /restarting/i);

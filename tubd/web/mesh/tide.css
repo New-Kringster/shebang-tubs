@@ -59,6 +59,7 @@
 .map-controls .btn:hover { background: var(--plate-top); }
 .net .net-body { rx: 17px; fill: color-mix(in srgb, var(--cable) 8%, #383a3d); }
 .tile > rect { rx: 14px; fill: #37393c; stroke: #ffffff1c; }
+.tile.project-focus:not(.selected, .lifted, .drop-target, :focus-visible) > rect { stroke: #78baff; stroke-width: 2; fill: #2d4054; }
 .tile-dot { stroke: #37393c; }
 .tile-icon { color: var(--ink); }
 .handle { fill: var(--ground-2); }

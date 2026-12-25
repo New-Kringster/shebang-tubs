@@ -10,6 +10,7 @@ const PAGES: Record<string, string> = {
   '/': `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><title>Home</title></head>
 <body style="background:#fff;color:#111;font:16px sans-serif">
   <p>Hello. <a href="/wide">Wide page</a> <a href="/fine">Fine page</a> <a href="/logout">Sign out</a> <a href="/items/1/delete">Delete</a></p>
+  <a href="/export" download="contacts.csv">Download CSV</a>
   <p style="color:#bbb">Pale text</p>
   <button style="padding:2px 4px">Go</button>
   <label>Mode <select style="height:28px"><option>dark</option><option>light</option></select></label>
@@ -30,6 +31,9 @@ const seen: string[] = [];
 const server = createServer((req, res) => {
   const p = (req.url ?? '/').split('?')[0]!;
   seen.push(p);
+  if (p === '/health') return void res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' }).end('{"up":true}');
+  if (p === '/unknown') return void res.writeHead(404, { 'content-type': 'application/problem+json' }).end('{"title":"Unknown"}');
+  if (p === '/orders') return void res.writeHead(200, { 'content-type': 'text/csv', 'content-disposition': 'attachment; filename="orders.csv"' }).end('order,total\n');
   // A sign-in like an app's: the link sets a session, /login sends a signed-in visitor on to /me.
   const signedIn = /(^|; )s=1/.test(req.headers.cookie ?? '');
   if (p === '/ticket') return void res.writeHead(303, { location: '/login', 'set-cookie': 's=1; Path=/' }).end();
@@ -52,7 +56,9 @@ const gateway = (await run('docker', ['network', 'inspect', '-f', '{{(index .IPA
 const base = `http://${gateway}:${port}`;
 const step = (s: string) => console.log(`- ${s}`);
 
+const instance = `browse-test-${process.pid}`;
 const checks = new Checks({
+  instance,
   docker: (args) => run('docker', args),
   target: async () => ({ base, network: 'bridge' }),
   testLogin: async () => ({ url: `${base}/ticket`, user: { id: 'u1', email: 'test-1@test-users.shebang.invalid' }, start: `${base}/login` }),
@@ -64,6 +70,7 @@ try {
   step(`opened ${r.pages.map((p) => p.path).join(', ')} in ${r.ms} ms`);
   assert.deepEqual(Object.keys(byPath).sort(), ['/', '/fine', '/wide'], 'followed the links, not sign-out or delete');
   assert.ok(!seen.includes('/logout') && !seen.includes('/items/1/delete'), 'never opened a sign-out or delete link');
+  assert.ok(!seen.includes('/export'), 'never navigated to a file download');
 
   const home = byPath['/']!;
   assert.equal(home.status, 200);
@@ -95,6 +102,12 @@ try {
   assert.match(one.pages[1]!.issues.join('\n'), /answers HTTP 404/);
   step('given paths, only those, and a 404 says so');
 
+  const data = await checks.run('demo', { paths: ['/health', '/unknown', '/orders'] });
+  assert.deepEqual(data.pages.map((p) => [p.kind, p.status, p.issues]), [
+    ['json', 200, []], ['json', 404, ['answers HTTP 404']], ['download', 200, []],
+  ]);
+  step('JSON and file responses keep their HTTP checks without page layout warnings');
+
   seen.length = 0;
   const mine = await checks.run('demo', { signedIn: true });
   assert.equal(mine.user?.email, 'test-1@test-users.shebang.invalid');
@@ -103,7 +116,7 @@ try {
   assert.ok(!seen.includes('/logout'), 'never signs itself out');
   step('signed in: starts where sign-in landed, carries the session, never reopens sign-in or signs out');
 
-  const left = (await run('docker', ['ps', '-aq', '--filter', `label=${CHECK_LABEL}`])).trim();
+  const left = (await run('docker', ['ps', '-aq', '--filter', `label=${CHECK_LABEL}.instance=${instance}`])).trim();
   assert.equal(left, '', 'no browser left running');
   step('no browser left behind');
   console.log('browse-docker: ok');

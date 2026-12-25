@@ -215,6 +215,25 @@ describe('the shared sites process', () => {
     assert.equal(d.running.has('tubd-abc-sites'), true);
   });
 
+  it('gives a browser the running site’s own host port even without an edge network', async () => {
+    const d = fakeDocker();
+    let gateway = '172.17.0.1\n';
+    const s = new SharedSites({ stateDir: await folder(), container: () => 'tubd-abc-sites', docker: async (args) => {
+      if (args[0] !== 'network') return d.docker(args);
+      assert.equal(args.at(-1), 'bridge');
+      return gateway;
+    } });
+    await s.publish('blog', await site(), 21001);
+    await s.publish('docs', await site(), 21002);
+    assert.deepEqual(await s.checkTarget('docs'), { base: 'http://172.17.0.1:21002', network: 'bridge' });
+    await s.stop('docs');
+    await assert.rejects(s.checkTarget('docs'), /docs is stopped/);
+    gateway = 'fd00::1';
+    assert.equal((await s.checkTarget('blog')).base, 'http://[fd00::1]:21001');
+    gateway = '';
+    await assert.rejects(s.checkTarget('blog'), /no gateway/);
+  });
+
   it('runs a twin on the edge network when a site gets an address, and drops it again', async () => {
     const state = await folder();
     const d = fakeDocker();

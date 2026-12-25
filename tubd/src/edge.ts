@@ -1,3 +1,4 @@
+import { webPort } from './relay/share-policy.ts';
 // Public addresses through Cloudflare Tunnel.
 //
 // The owner connects Cloudflare: either "Connect Cloudflare" (an OAuth
@@ -18,6 +19,7 @@
 // tubd only touches DNS records it created: each one carries the comment
 // shebang-tub:<tub> and points at this instance's tunnel. A name that already
 // has any other record is refused.
+import { relaySwitches, withoutPorts } from './relay/switches.ts';
 import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -129,7 +131,9 @@ export interface TunnelSummary {
  * (main) tunnel, as they did when there could be only one; `tunnels` lists
  * every connected domain, main first.
  */
+type FriendProxy={domain:string;peer:string;labels:string[];max:number;name:string;avatar?:string};
 export interface TunnelStatus extends Partial<Omit<TunnelSummary, 'domain'>> {
+  sharedProxy?:FriendProxy;
   enabled: boolean;
   /** Whether this instance offers Connect Cloudflare (an OAuth client is configured). */
   connect: boolean;
@@ -202,6 +206,8 @@ export interface EdgeOptions {
   caddyImage?: string;
   /** For the owner's proxies' APIs. */
   fetch?: Fetch;
+  /** The CDN's address, on one of the owner's connected domains (TUBD_CDN_HOST); without it, cdn-<name> on the main one. */
+  cdnHost?: string;
 }
 
 export class Edge {
@@ -245,6 +251,7 @@ export class Edge {
   private readonly caddyDir: string;
   private readonly traefikDir: string;
   private readonly fetchFn: Fetch;
+  private readonly cdnChoice?: string;
   private id = '';
   /** A finished Cloudflare sign-in waiting for the owner to pick a domain. */
   private signedIn?: { grant: Grant; zones: string[] };
@@ -253,6 +260,7 @@ export class Edge {
   constructor(stateDir: string, opts: EdgeOptions = {}) {
     this.file = path.join(stateDir, 'tunnel.json');
     this.idFile = path.join(stateDir, 'instance-id');
+    this.cdnChoice = opts.cdnHost;
     this.explicitWww = !opts.reserved || opts.reserved === DEFAULT_RESERVED;
     this.reserved = new Set(opts.reserved ?? DEFAULT_RESERVED);
     this.cloudflare = opts.cloudflare ?? ((t) => new Cloudflare(t));
@@ -284,11 +292,14 @@ export class Edge {
       this.id = randomBytes(3).toString('hex');
       await writeFile(this.idFile, this.id + '\n');
     }
+    this.friendRecords=JSON.parse(await readFile(this.friendFile,'utf8').catch(()=>'{}'));
     const text = await readFile(this.file, 'utf8').catch(() => '');
     const saved = text ? (JSON.parse(text) as TunnelConfig | { tunnels: TunnelConfig[]; proxies?: ProxyConfig[] }) : undefined;
     // Before 0.20 the file held the one tunnel itself.
     this.cfgs = !saved ? [] : 'tunnels' in saved ? saved.tunnels : [{ ...saved, key: '' }];
     this.proxies = saved && 'tunnels' in saved ? (saved.proxies ?? []) : [];
+    const bindings:string[]=JSON.parse(await readFile(path.join(path.dirname(this.file),'relay','shared-ports.json'),'utf8').catch(()=>'[]'));
+    this.sharedHosts=bindings.filter(x=>x.startsWith('web:')).map(x=>x.slice(4)).sort();
     // tubd's Caddy as it was: the routes, set next, bring its configuration up to date.
     if (this.proxies.some((p) => p.kind === 'direct') || this.fronts()) {
       const found = (await this.docker(['inspect', '-f', '{{.State.Running}}', this.caddyName]).catch(() => '')).trim();
@@ -305,8 +316,39 @@ export class Edge {
   get instanceId(): string {
     return this.id;
   }
+  // Keep the binding to the original guest even if another head later
+  // offers the same domain. Paused routes stay reserved, but have no pipe.
+  private friendRecords:Record<string,{tub:string;peer:string}>={};
+  private get friendFile(){return path.join(path.dirname(this.file),'friend-routes.json');}
+  private async saveFriendRecords(next:typeof this.friendRecords){
+    await writeFile(this.friendFile+'.tmp',JSON.stringify(next),{mode:0o600});
+    await rename(this.friendFile+'.tmp',this.friendFile);
+    this.friendRecords=next;
+  }
+  friendProvider?:{
+    read:()=>Promise<FriendProxy|undefined>;
+    change:(peer:string,domain:string,label:string,remove:boolean)=>Promise<void>;
+    update:()=>Promise<void>;
+  };
+  private friend?:FriendProxy;
+  async refreshFriend(){
+    if(!this.friendProvider)return;
+    const proxy=await this.friendProvider.read();
+    this.friend=proxy&&!this.domains.some(d=>d===proxy.domain||d.endsWith('.'+proxy.domain)||proxy.domain.endsWith('.'+d))?proxy:undefined;
+  }
+  private onFriend(host:string){return !!this.friend && host.slice(host.indexOf('.')+1)===this.friend.domain;}
+  friendAssignments(){return this.friendRecords;}
+  friendTargets(){
+    return this.localRoutes.flatMap(r=>{
+      const record=this.friendRecords[r.hostname];
+      if(!record||record.tub!==r.tub||r.rules)return [];
+      const url=new URL(serviceOf(r));
+      if(url.protocol!=='http:'||!(/^tub-[a-z0-9-]+$/.test(url.hostname)||url.hostname==='tubd-'+this.id+'-sites'))return [];
+      return [{hostname:r.hostname,peer:record.peer,tub:r.tub,host:url.hostname,port:Number(url.port||80)}];
+    });
+  }
   get enabled(): boolean {
-    return this.cfgs.length > 0 || this.proxies.length > 0;
+    return this.cfgs.length > 0 || this.proxies.length > 0 || !!this.friend || Object.keys(this.friendRecords).length>0;
   }
   /** Whether a Cloudflare or tubs.dev tunnel is connected (the dashboard's own address needs one). */
   get tunnelled(): boolean {
@@ -329,6 +371,56 @@ export class Edge {
   get relayOffered(): boolean {
     return this.relayApiOf() !== undefined;
   }
+  // A shared address always terminates on this instance. Only owner-managed
+  // zones with a path to the local Docker network can serve these routes.
+  private sharedHosts:string[]=[];
+  private localRoutes:Route[]=[];
+  private routeQueue=Promise.resolve();
+  get shareDomains(){
+    return [...this.cfgs.filter(c=>!c.relay).map(c=>c.zone.name),
+      ...this.proxies.filter(p=>p.reach==='network'&&!p.manual).map(p=>p.domain)];
+  }
+  private validateShared(host:string) {
+    const domain=this.domainOf(host), label=host.split('.')[0]!;
+    if(!domain||!this.shareDomains.includes(domain)||!LABEL.test(label)||this.reserved.has(label)||
+       this.hostname(label,domain)!==host||this.cdnHost===host||host===this.dashboardHost||
+       this.localRoutes.some(r=>r.hostname===host))
+      throw new TubError(409,'Choose a free subdomain on a connected domain: '+host);
+  }
+  async setSharedHosts(hosts:string[]){
+    const next=[...hosts].sort();
+    if(JSON.stringify(next)===JSON.stringify(this.sharedHosts))return;
+    for(const host of next)this.validateShared(host);
+    const previous=this.sharedHosts;
+    const added=next.filter(h=>!previous.includes(h));
+    for(const host of added)await this.checkFree('_share',host);
+    if(next.length)await this.ensureNetwork();
+    this.sharedHosts=next;
+    try {
+      for(const host of added)await this.addRecord('_share',host);
+      if(this.enabled)await this.enqueueRoutes();
+      for(const host of previous)if(!next.includes(host))await this.removeRecord('_share',host);
+    } catch(err){
+      this.sharedHosts=previous;
+      if(this.enabled)await this.enqueueRoutes().catch(()=>{});
+      for(const host of added)await this.removeRecord('_share',host).catch(()=>{});
+      throw err;
+    }
+  }
+  shareTargets() {
+    return this.lastRoutes.filter(r=>r.tub!==DASHBOARD_TUB && !r.service && !r.rules)
+      .map(r=>({tub:r.tub,port:r.port}));
+  }
+  portTargets() {
+    return [...new Set(this.lastRoutes.filter(r => r.tub !== DASHBOARD_TUB && !r.service && !r.rules).map(r => r.tub))];
+  }
+
+  async reloadRelay() {
+    const cfg = this.cfgs.find(c => c.relay);
+    if (!cfg) throw new TubError(409, 'The tubs.dev relay disconnected.');
+    await this.ensureFrpc(cfg, true);
+  }
+
   private relayApi(): RelayApi {
     const api = this.relayApiOf();
     if (!api) throw new TubError(409, `${RELAY_DOMAIN} addresses are a Shebang service: agree to Shebang services and connect your shebang account first`);
@@ -392,6 +484,10 @@ export class Edge {
   /** `<label>.<domain>`, after checking the label is allowed. `domain` defaults to the main one. */
   hostname(label: string, domain?: string): string {
     const want = domain?.trim().toLowerCase() ?? (this.cfgs.length ? undefined : this.proxies[0]?.domain);
+    if(this.friend&&(want===this.friend.domain||!want&&!this.cfgs.length&&!this.proxies.length)){
+      if(!LABEL.test(label))throw new TubError(400,'Choose a valid subdomain.');
+      return label+'.'+this.friend.domain;
+    }
     const proxy = want ? this.proxies.find((p) => p.domain === want) : undefined;
     if (proxy) {
       if (!LABEL.test(label)) throw new TubError(400, `an address must be lowercase letters, digits and dashes (${LABEL})`);
@@ -404,6 +500,8 @@ export class Edge {
     if (want && !cfg.relay && label === 'www' && this.explicitWww && this.dashboard?.label !== 'www') return 'www.' + cfg.zone.name;
     if (!LABEL.test(label)) throw new TubError(400, `an address must be lowercase letters, digits and dashes (${LABEL})`);
     if (this.reserved.has(label)) throw new TubError(409, `${label}.${cfg.zone.name} is reserved`);
+    if ((cfg.relay ? label + '-' + cfg.relay.name : label) + '.' + cfg.zone.name === this.publishedCdn)
+      throw new TubError(409, 'This address serves the CDN.');
     if (cfg.relay) {
       // tubs.dev is one level deep: <label>-<instance name>.tubs.dev.
       const full = `${label}-${cfg.relay.name}`;
@@ -416,8 +514,9 @@ export class Edge {
   async status(): Promise<TunnelStatus> {
     const connect = this.connect !== undefined;
     const pending = { zones: this.signedIn?.zones, login: this.loginState && { ...this.loginState } };
-    const proxies = this.proxies.length ? { proxies: await this.proxySummaries() } : {};
-    if (!this.cfgs.length) return { enabled: this.proxies.length > 0, connect, ...(this.proxies.length ? { domain: this.proxies[0]!.domain } : {}), ...proxies, ...pending };
+    await this.refreshFriend().catch(()=>{});
+    const proxies={...(this.proxies.length?{proxies:await this.proxySummaries()}:{}),...(this.friend?{sharedProxy:this.friend}:{})};
+    if (!this.cfgs.length) return { enabled:this.enabled,connect,...(this.proxies.length||this.friend?{domain:this.proxies[0]?.domain??this.friend?.domain}:{}), ...proxies, ...pending };
     const tunnels = await Promise.all(this.cfgs.map((c) => this.summary(c)));
     const [first] = tunnels as [TunnelSummary];
     const front = this.front() ? { front: (await this.docker(['inspect', '-f', '{{.State.Status}}', this.caddyName]).catch(() => 'missing')).trim() } : {};
@@ -593,6 +692,7 @@ export class Edge {
    * removes the routes and records of its addresses first.
    */
   async disable(domain?: string): Promise<void> {
+    if(this.sharedHosts.some(h=>!domain||this.domainOf(h)===domain))throw new TubError(409,'Remove shared web addresses before disconnecting the domain.');
     const proxy = domain ? this.proxies.find((p) => p.domain === domain) : undefined;
     if (proxy || !domain) {
       for (const p of proxy ? [proxy] : [...this.proxies]) await this.dropProxy(p);
@@ -672,8 +772,9 @@ export class Edge {
    * or route change since last time is picked up). Without Shebang services
    * connected it starts with the configuration it last had.
    */
-  private async ensureFrpc(cfg: TunnelConfig): Promise<void> {
+  private async ensureFrpc(cfg: TunnelConfig, strict = false): Promise<void> {
     const changed = await this.writeFrpcConfig(cfg).catch((err: Error) => {
+      if (strict) throw err;
       console.error(`tubs.dev: frpc's configuration not fetched, using the last one: ${err.message}`);
       return false;
     });
@@ -702,7 +803,8 @@ export class Edge {
 
   /** Fetches frpc.toml from shebang services and writes it (owner-only: it holds the token). Returns whether it changed. */
   private async writeFrpcConfig(cfg: TunnelConfig): Promise<boolean> {
-    const text = await this.relayApi().frpcConfig(cfg.relay!.name);
+    const config = await this.relayApi().frpcConfig(cfg.relay!.name);
+    const text = relaySwitches(path.join(this.frpcDir,'..','relay')).ports ? config : withoutPorts(config);
     const file = path.join(this.frpcDir, 'frpc.toml');
     if ((await readFile(file, 'utf8').catch(() => '')) === text) return false;
     await mkdir(this.frpcDir, { recursive: true, mode: 0o700 });
@@ -718,12 +820,31 @@ export class Edge {
    * no connected domain is dropped.
    */
   async setRoutes(routes: readonly Route[]): Promise<void> {
+    if(routes.some(r=>this.sharedHosts.includes(r.hostname)))throw new TubError(409,'This address is shared with a friend.');
+    this.localRoutes=[...routes];
+    await this.enqueueRoutes();
+  }
+  private enqueueRoutes(){
+    const run=this.routeQueue.then(()=>this.applyRoutes(this.localRoutes));
+    this.routeQueue=run.catch(()=>{});
+    return run;
+  }
+  private async applyRoutes(routes: readonly Route[]) {
     if (!this.enabled) this.main();
+    if(routes.some(r=>this.friendRecords[r.hostname]||this.onFriend(r.hostname)))await this.attachDashboard();
     const extra = this.relayDashboardHost;
     // Analytics: tubd answers /_shebang/ on every tub address, over the edge network.
     const tubd = this.dashboard && routes.length && this.shebangPaths() ? await this.attachDashboard() : undefined;
     const tubs = tubd ? routes.map((r) => ({ ...r, paths: [{ path: SHEBANG_PATH, service: tubd }] })) : routes;
     const all = [...tubs, ...(this.dashboardHost ? [this.dashboardRoute(this.dashboardHost)] : []), ...(extra ? [this.dashboardRoute(extra)] : [])];
+    if (this.publishedCdn && this.publishedCdn === this.cdnHost && !all.some(r => r.hostname === this.publishedCdn)) {
+      all.push({ tub: DASHBOARD_TUB, hostname: this.publishedCdn, port: 7072, service: 'http://' + DASHBOARD_ALIAS + ':7072' });
+    }
+    for(const hostname of this.sharedHosts){
+      this.validateShared(hostname);
+      const port=webPort(hostname);
+      all.push({tub:'_share',hostname,port,service:'http://tubd-share-proxy:'+port});
+    }
     this.lastRoutes = all;
     // tubd's Caddy first, so it knows every address before the connectors send them there.
     const { fronted, error } = await this.syncCaddy(all);
@@ -744,6 +865,7 @@ export class Edge {
       await (await this.client(cfg)).setIngress(cfg.zone.accountId, cfg.tunnelId, ingressRules(mine));
     }
     await this.applyProxies(all);
+    if(Object.keys(this.friendRecords).length)await this.friendProvider?.update();
     if (error && this.proxies.some((p) => p.kind === 'direct')) throw new TubError(502, `direct: ${error}`);
   }
 
@@ -824,6 +946,30 @@ export class Edge {
     return undefined;
   }
 
+  private publishedCdn?: string;
+  get cdnHost() {
+    if (this.dashboard && this.cdnChoice) {
+      // While its domain is not connected the CDN has no address: falling back to another one would change every link.
+      const own = this.owner(this.cdnChoice);
+      return own && !own.relay && own.zone.name !== this.cdnChoice ? this.cdnChoice : undefined;
+    }
+    const cfg = this.cfgs[0];
+    if (!this.dashboard || !cfg) return undefined;
+    const label = cfg.relay ? 'cdn-' + cfg.relay.name : 'cdn-' + this.dashboard.label;
+    return LABEL.test(label) ? label + '.' + cfg.zone.name : undefined;
+  }
+  get cdnReady() { return !!this.publishedCdn && this.publishedCdn === this.cdnHost; }
+  async publishCdn(routes: Route[]) {
+    const host = this.cdnHost;
+    if (!host || this.cdnReady) return;
+    if (routes.some(r => r.hostname === host)) throw new TubError(409, host + ' is already in use.');
+    await this.attachDashboard();
+    await this.addRecord('_cdn', host);
+    this.publishedCdn = host;
+    try { await this.setRoutes(routes); }
+    catch (e) { this.publishedCdn = undefined; throw e; }
+  }
+
   private dashboardRoute(hostname: string): Route {
     return { tub: DASHBOARD_TUB, hostname, port: this.dashboard!.port, service: `http://${DASHBOARD_ALIAS}:${this.dashboard!.port}` };
   }
@@ -891,6 +1037,14 @@ export class Edge {
 
   /** Refuses a hostname that has any DNS record tubd did not make for this tub. */
   async checkFree(tub: string, hostname: string): Promise<void> {
+    if(this.onFriend(hostname)&&this.friend){
+      const record=this.friendRecords[hostname];
+      if(tub.startsWith('_')||record&&record.tub!==tub)throw new TubError(409,'That address is in use.');
+      if(!this.friend.labels.includes(hostname.split('.')[0]!)&&this.friend.labels.length>=this.friend.max)
+        throw new TubError(409,'Shared domain limit reached. Remove an address first.');
+      return;
+    }
+    if(tub!=='_share'&&this.sharedHosts.includes(hostname))throw new TubError(409,'This address is shared with a friend.');
     if (this.proxyFor(hostname)) return; // the owner's DNS: tubd makes no record there
     const cfg = this.ownerOf(hostname);
     if (cfg.relay) return this.relayFree(cfg, hostname);
@@ -902,6 +1056,23 @@ export class Edge {
 
   /** Points the hostname at its domain's tunnel. Does nothing if tubd already did. */
   async addRecord(tub: string, hostname: string): Promise<void> {
+    if(this.onFriend(hostname)&&this.friend&&this.friendProvider){
+      const {peer,domain,labels}=this.friend,label=hostname.split('.')[0]!;
+      const route=this.localRoutes.find(r=>r.tub===tub&&r.hostname===hostname);
+      if(!route||route.rules||tub.startsWith('_'))throw new TubError(409,'Choose a public service without an access gate.');
+      const existing=labels.includes(label);
+      if(!existing)await this.friendProvider.change(peer,domain,label,false);
+      try{
+        await this.saveFriendRecords({...this.friendRecords,[hostname]:{peer,tub}});
+        if(!existing)labels.push(label);
+        await this.friendProvider.update();
+      }catch(e){
+        if(!existing)await this.friendProvider.change(peer,domain,label,true).catch(()=>{});
+        throw e;
+      }
+      return;
+    }
+    if(tub!=='_share'&&this.sharedHosts.includes(hostname))throw new TubError(409,'This address is shared with a friend.');
     if (this.proxyFor(hostname)) return;
     const cfg = this.ownerOf(hostname);
     if (cfg.relay) return this.relayFree(cfg, hostname); // the record comes with the route
@@ -916,6 +1087,20 @@ export class Edge {
 
   /** Deletes the records tubd made for this tub at this hostname, and nothing else. A hostname on no connected domain has none. */
   async removeRecord(tub: string, hostname: string): Promise<void> {
+    const record=this.friendRecords[hostname];
+    if(record){
+      if(record.tub!==tub)throw new TubError(409,'Address belongs to another tub.');
+      const label=hostname.split('.')[0]!;
+      await this.refreshFriend();
+      if(this.friend?.peer===record.peer&&this.onFriend(hostname)&&this.friend.labels.includes(label)){
+        await this.friendProvider!.change(record.peer,this.friend.domain,label,true);
+        this.friend.labels=this.friend.labels.filter(l=>l!==label);
+      }
+      const next={...this.friendRecords};delete next[hostname];
+      await this.saveFriendRecords(next);
+      await this.friendProvider?.update();
+      return;
+    }
     const cfg = this.owner(hostname);
     if (!cfg || cfg.relay || this.proxyFor(hostname)) return; // on tubs.dev the record goes with the route
     const cf = await this.client(cfg);
@@ -1140,6 +1325,7 @@ export class Edge {
    * applies the rules.
    */
   rulesRefusal(hostname: string): string | undefined {
+    if(this.onFriend(hostname)||this.friendRecords[hostname])return 'shared proxies do not support local access rules';
     const p = this.proxyFor(hostname);
     if (p && p.kind !== 'direct') return `${hostname} is served by your own ${p.kind}, which tubd only gives routes to; set a password or maintenance page there, or move the address to a tunnel`;
     return undefined;

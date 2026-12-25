@@ -61,6 +61,15 @@ with `TUBD_DIR=$HOME/testtub`, `TUBD_PORT=7071`,
 `TUBD_PORT_RANGE=21000-21999` and `TUBD_PROJECT_PREFIX=testtub-` in that
 `.env`.
 
+## Host a fleet relay
+
+In **Settings → Mesh**, copy the setup prompt for your agent. A Linux server
+with a public IPv4 address and a DNS name can run the same Tubs image as
+your nodes and provide a WireGuard mesh, MQTT, TURN and TCP or UDP port
+forwarding. Use `relay: [mqtt, turn]` in tub.yaml for apps that need these
+services. No Shebang account or beta access is required. See the
+[agent setup guide](guide/relay.md) for prerequisites and verification.
+
 ## Shebang services beta
 
 An active account can use Shebang MESH. tubs.dev addresses, Mobile

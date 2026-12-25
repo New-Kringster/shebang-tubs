@@ -258,11 +258,14 @@ export class TrafficStore {
   /** Visitors kept per tub today, to cap them. */
   private readonly todayVisitors = new Map<string, number>();
   /** The last five minutes per tub, for "live": when, and who (people only). */
-  private readonly recent = new Map<string, { t: number; v: string | null }[]>();
+  private readonly recent = new Map<string, { t: number; v: string | null; view: boolean }[]>();
 
   constructor(db: DatabaseSync) {
     this.db = db;
     db.exec(SCHEMA);
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('tr_visitors') WHERE name='page_hours'").get()) {
+      db.exec('ALTER TABLE tr_visitors ADD COLUMN page_hours INTEGER NOT NULL DEFAULT 0');
+    }
   }
 
   private saltFor(now: number): string {
@@ -291,7 +294,7 @@ export class TrafficStore {
   add(hits: readonly { tub: string; hit: Hit }[], pos?: LogPosition): void {
     const hours = new Map<string, HourAgg>();
     const tops = new Map<string, TopAgg>();
-    const visitors = new Map<string, { tub: string; day: string; visitor: string; hours: number; first: number; referrer: string | null; country: string | null; device: string; browser: string; os: string }>();
+    const visitors = new Map<string, { tub: string; day: string; visitor: string; hours: number; pageHours: number; first: number; referrer: string | null; country: string | null; device: string; browser: string; os: string }>();
     const top = (tub: string, hour: number, dim: string, value: string, f: (a: TopAgg) => void) => {
       const k = `${tub} ${hour} ${dim}`;
       let seen = this.known.get(k);
@@ -343,7 +346,7 @@ export class TrafficStore {
         });
       }
       const v = bot ? null : this.visitor(tub, h);
-      this.live(tub, h.t, v);
+      this.live(tub, h.t, v, view);
       if (!v) continue;
       const day = utcDay(h.t);
       const vk = `${tub} ${day} ${v}`;
@@ -351,12 +354,13 @@ export class TrafficStore {
       const bit = 2 ** new Date(h.t).getUTCHours();
       if (was) {
         was.hours |= bit;
+        if (view) was.pageHours |= bit;
         was.first = Math.min(was.first, h.t);
         was.referrer ??= h.referrer;
         was.country ??= h.country;
       } else {
         const c = client(h.userAgent);
-        visitors.set(vk, { tub, day, visitor: v, hours: bit, first: h.t, referrer: h.referrer, country: h.country, device: c.device, browser: c.browser, os: c.os });
+        visitors.set(vk, { tub, day, visitor: v, hours: bit, pageHours: view ? bit : 0, first: h.t, referrer: h.referrer, country: h.country, device: c.device, browser: c.browser, os: c.os });
       }
     }
 
@@ -384,8 +388,8 @@ export class TrafficStore {
         const [tub, hour, dim, value] = JSON.parse(k) as [string, number, string, string];
         tq.run(tub, hour, dim, value, a.requests, a.views, a.errors, a.bytesOut, a.ms);
       }
-      const vq = db.prepare(`INSERT INTO tr_visitors (tub, day, visitor, hours, first, referrer, country, device, browser, os) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (tub, day, visitor) DO UPDATE SET hours = hours | excluded.hours, first = min(first, excluded.first),
+      const vq = db.prepare(`INSERT INTO tr_visitors (tub, day, visitor, hours, page_hours, first, referrer, country, device, browser, os) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (tub, day, visitor) DO UPDATE SET hours = hours | excluded.hours, page_hours = page_hours | excluded.page_hours, first = min(first, excluded.first),
           referrer = COALESCE(referrer, excluded.referrer), country = COALESCE(country, excluded.country)`);
       const has = db.prepare('SELECT 1 FROM tr_visitors WHERE tub = ? AND day = ? AND visitor = ?');
       for (const v of visitors.values()) {
@@ -397,7 +401,7 @@ export class TrafficStore {
         }
         const fresh = !has.get(v.tub, v.day, v.visitor);
         if (fresh && n >= VISITORS_PER_DAY) continue;
-        vq.run(v.tub, v.day, v.visitor, v.hours, v.first, v.referrer, v.country, v.device, v.browser, v.os);
+        vq.run(v.tub, v.day, v.visitor, v.hours, v.pageHours, v.first, v.referrer, v.country, v.device, v.browser, v.os);
         this.todayVisitors.set(ck, n + (fresh ? 1 : 0));
       }
       if (pos) db.prepare("INSERT INTO tr_meta (k, v) VALUES ('log', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v").run(JSON.stringify(pos));
@@ -408,14 +412,19 @@ export class TrafficStore {
     }
   }
 
-  private live(tub: string, t: number, v: string | null): void {
+  private live(tub: string, t: number, v: string | null, view: boolean): void {
     const list = this.recent.get(tub) ?? [];
-    list.push({ t, v });
+    list.push({ t, v, view });
     // Lines come in order, mostly: trim from the front once in a while.
     if (list.length > 2000 || (list[0] && list[0].t < t - LIVE_MS * 2)) {
       const keep = list.filter((x) => x.t >= t - LIVE_MS);
       this.recent.set(tub, keep.slice(-5000));
     } else this.recent.set(tub, list);
+  }
+
+  livePages(tub: string, now = Date.now()) {
+    const pages = (this.recent.get(tub) ?? []).filter(x => x.view && x.t > now - LIVE_MS && x.t <= now + 60_000);
+    return { views: pages.length, visitors: new Set(pages.map(x => x.v)).size };
   }
 
   /** Requests and visitors in the last five minutes. */
@@ -539,20 +548,20 @@ export class TrafficStore {
   }
 
   /** The last 24 hours of every tub with traffic, busiest first: for lists and the dashboard. */
-  glance(now = Date.now()): { tub: string; requests: number; visitors: number; bytesOut: number; s5xx: number; bots: number }[] {
+  glance(now = Date.now(), pagesOnly = false): { views: number; tub: string; requests: number; visitors: number; bytesOut: number; s5xx: number; bots: number }[] {
     const since = Math.floor((now - DAY) / HOUR) * HOUR;
     const rows = this.db
-      .prepare('SELECT tub, SUM(requests) requests, SUM(bytes_out) bytes_out, SUM(s5) s5, SUM(bots) bots FROM tr_hours WHERE hour >= ? GROUP BY tub ORDER BY requests DESC, tub')
-      .all(since) as { tub: string; requests: number; bytes_out: number; s5: number; bots: number }[];
+      .prepare('SELECT tub, SUM(views) views, SUM(requests) requests, SUM(bytes_out) bytes_out, SUM(s5) s5, SUM(bots) bots FROM tr_hours WHERE hour >= ? GROUP BY tub ORDER BY requests DESC, tub')
+      .all(since) as { views: number; tub: string; requests: number; bytes_out: number; s5: number; bots: number }[];
     const days = [utcDay(now - DAY), utcDay(now)];
     const vis = new Map<string, number>();
-    for (const v of this.db.prepare('SELECT tub, day, hours FROM tr_visitors WHERE day IN (?, ?)').all(...days) as { tub: string; day: string; hours: number }[]) {
+    for (const v of this.db.prepare(`SELECT tub, day, ${pagesOnly ? 'page_hours' : 'hours'} AS hours FROM tr_visitors WHERE day IN (?, ?)`).all(...days) as { tub: string; day: string; hours: number }[]) {
       const base = Date.parse(v.day + 'T00:00:00Z');
       let hit = false;
       for (let h = 0; h < 24 && !hit; h++) if (v.hours & (2 ** h) && base + h * HOUR >= since) hit = true;
       if (hit) vis.set(v.tub, (vis.get(v.tub) ?? 0) + 1);
     }
-    return rows.map((r) => ({ tub: r.tub, requests: r.requests, visitors: vis.get(r.tub) ?? 0, bytesOut: r.bytes_out, s5xx: r.s5, bots: r.bots }));
+    return rows.map((r) => ({ views: r.views, tub: r.tub, requests: r.requests, visitors: vis.get(r.tub) ?? 0, bytesOut: r.bytes_out, s5xx: r.s5, bots: r.bots }));
   }
 
   /** Requests per hour for the last 24 hours, every tub together, oldest first. */

@@ -52,7 +52,7 @@ async function setup(t: TestContext) {
   await once(broker, 'listening');
   const desktop = new DesktopLink({ auth, addresses: () => ['http://127.0.0.1:' + port] });
   let consent = true;
-  const remote = new RemoteDashboard({ dir, owner: () => auth.fleetSubject, bind: sub => auth.bindFleet(sub), consent: () => consent, name: () => 'box', desktop,
+  const remote = new RemoteDashboard({ dir, owner: () => auth.fleetSubject, bind: (sub, session) => auth.bindFleet(sub, session), consent: () => consent, name: () => 'box', desktop,
     localPort: (broker.address() as AddressInfo).port, store: { async list() { return []; }, async start() {}, async stop() {} } });
   auth.remoteControl = () => remote.controlled;
   await remote.init();
@@ -73,7 +73,7 @@ async function setup(t: TestContext) {
     remote.close(); desktop.close(); server.close(); server.closeAllConnections(); sockets.close(); broker.close(); broker.closeAllConnections();
     await rm(dir, { recursive: true, force: true });
   });
-  const manage = () => remote.connect({ scope: 'manage', sub: 'one', code: 'c'.repeat(43), agree: true });
+  const manage = (session?: string) => remote.connect({ scope: 'manage', sub: 'one', code: 'c'.repeat(43), agree: true }, session);
   const client = (stream: Duplex) => {
     ends.push(stream);
     stream.on('error', () => {});
@@ -248,4 +248,16 @@ test('nothing is accepted while remote control is not known to be on', async t =
 test('only plain web addresses are offered', () => {
   assert.deepEqual(linkAddresses([undefined, 'http://192.168.1.5:7070', 'http://192.168.1.5:7070/x', 'https://box.example.test', 'file:///etc', 'http://0.0.0.0:7070', 'http://a:b@host', 'nope']),
     ['http://192.168.1.5:7070', 'https://box.example.test']);
+});
+
+test('with several owners, the session belongs to the one who linked the machine', async t => {
+  const m = await setup(t);
+  await m.auth.addOwner('second', 'another-password');
+  await m.manage(await m.auth.login('there', 'second', 'another-password'));
+  await m.online();
+  const { data } = await call(await m.viaConnect(), 'POST', '/v1/desktop/session');
+  assert.equal(m.auth.profile(data.token).username, 'second');
+  assert.equal(m.auth.checkSession(await m.auth.login('here', 'second', 'another-password')), true);
+  await m.remote.connect({ scope: 'revoke' });
+  assert.equal(m.auth.checkSession(data.token), false);
 });

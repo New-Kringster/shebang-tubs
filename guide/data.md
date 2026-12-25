@@ -13,6 +13,9 @@ export can be loaded somewhere else.
   host paths outside the folder.
 - A deploy replaces everything but `data/`, `restore/` and `.env`, so
   anything that should last goes in the code or under `data/`.
+- For newest-first lists, break timestamp ties with a sequence. With an
+  increasing integer ID, use `ORDER BY created_at DESC, id DESC`. Check
+  two entries written in the same second after reloading the page.
 
 ## Secrets
 

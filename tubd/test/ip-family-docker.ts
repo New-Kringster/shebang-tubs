@@ -60,7 +60,7 @@ async function deploy(mode: string) {
     const info = await store.get(name);
     assert.equal(info.network, mode);
     assert.match(info.subnets!['tubd-v4-web']!, /\/29$/);
-    const checks = new Checks({ docker, target: n => store.checkTarget(n), testLogin: async () => { throw Error('unexpected login'); } });
+    const checks = new Checks({ instance: 'ip-family', docker, target: n => store.checkTarget(n), testLogin: async () => { throw Error('unexpected login'); } });
     const report = await checks.run(name, { paths: ['/'] });
     assert.equal(report.pages[0]?.status, 200, JSON.stringify(report.problems));
   }

@@ -114,6 +114,10 @@ describe('browse', () => {
       assert.match(r.stdout, /1 thing to fix\.$/m);
       assert.deepEqual(JSON.parse(tubd.seen.findLast((s) => s.path === '/v1/tubs/notes/browse').body.toString()), {});
 
+      const api = await run(['browse', 'notes', '/health'], { config: dir });
+      assert.equal(api.code, 0);
+      assert.match(api.stdout, /JSON response.*Only HTTP was checked/);
+
       const shots = path.join(dir, 'shots');
       const one = await run(['browse', 'notes', '/', '--signed-in', '--fresh', '--start', '/login', '--pages', '3', '--shots', shots], { config: dir });
       assert.equal(one.code, 0, one.stderr);
@@ -343,6 +347,9 @@ describe('with a saved key', () => {
     const s = tubd.seen.at(-1);
     assert.equal(s.path, '/v1/session');
     assert.equal(s.headers.authorization, `Bearer ${KEY}`);
+    const alias = await run(['whoami'], { config: cfg.dir });
+    assert.equal(alias.code, 0);
+    assert.equal(alias.stdout, r.stdout);
   });
 
   test('JSON answers print pretty, text as it is', async () => {
@@ -352,6 +359,61 @@ describe('with a saved key', () => {
     assert.match(list.stdout, /\n  "method"/);
     const guide = await run(['guide'], { config: cfg.dir });
     assert.equal(guide.stdout, '# How tubs work\n\nRead this first.\n');
+  });
+
+  test('only retries an explicitly refused cluster upload, never an occupied name or failed rollout', async () => {
+    const server = await fakeTubd({ deploymentReplies: [
+      [409, { error: 'cluster change in progress' }], [200, { ok: true }],
+      [409, { error: 'service already exists' }], [502, { error: 'cluster change in progress' }],
+    ] });
+    const { dir, cleanup } = tempConfig();
+    try {
+      saveLogin(dir, server.url);
+      const file = path.join(dir, 'app.yaml');
+      writeFileSync(file, 'services: {}\n');
+      const args = ['cluster', 'place', 'sample', file, '2'];
+      const placed = await run(args, { config: dir });
+      assert.equal(placed.code, 0, placed.stderr);
+      assert.match(placed.stderr, /Waiting up to two minutes/);
+      assert.equal(server.seen.length, 2);
+      assert.deepEqual(server.seen[0].body, server.seen[1].body);
+      assert.notEqual((await run(args, { config: dir })).code, 0);
+      assert.notEqual((await run(['cluster', 'roll', 'sample', file], { config: dir })).code, 0);
+      assert.equal(server.seen.length, 4);
+    } finally {
+      cleanup();
+      await server.close();
+    }
+  });
+
+  test('cluster and fleet pack code folders, keep prepared uploads intact and reject bad paths locally', async () => {
+    const dir = path.join(cfg.dir, 'pool-code');
+    mkdirSync(dir);
+    const compose = path.join(dir, 'compose.yaml');
+    writeFileSync(compose, 'services: {}\n');
+    writeFileSync(path.join(dir, '.env'), 'LOCAL=private');
+    writeFileSync(path.join(dir, '.tubignore'), 'scratch\n');
+    writeFileSync(path.join(dir, 'scratch'), 'ignored');
+    for (const [args, url] of [
+      [['cluster', 'place', 'sample', dir, '2'], '/v1/cluster/services/sample'],
+      [['cluster', 'roll', 'sample', dir], '/v1/cluster/roll/sample'],
+      [['fleet', 'a', 'sample', 'deploy', dir], '/v1/fleet/workers/a/tubs/sample'],
+    ]) {
+      const result = await run(args, { config: cfg.dir });
+      assert.equal(result.code, 0, result.stderr);
+      const last = tubd.seen.at(-1);
+      assert.equal(last.method, 'PUT');
+      assert.equal(last.path, url);
+      assert.deepEqual([...readZip(last.body).keys()].sort(), ['.tubignore', 'compose.yaml']);
+    }
+    const raw = await run(['cluster', 'roll', 'sample', compose], { config: cfg.dir });
+    assert.equal(raw.code, 0, raw.stderr);
+    assert.deepEqual(tubd.seen.at(-1).body, readFileSync(compose));
+    const count = tubd.seen.length;
+    const bad = await run(['cluster', 'place', 'sample', path.join(dir, 'absent'), '2'], { config: cfg.dir });
+    assert.notEqual(bad.code, 0);
+    assert.match(bad.stderr, /No such deployment path/);
+    assert.equal(tubd.seen.length, count);
   });
 
   test('commands map to the API', async () => {
@@ -374,8 +436,17 @@ describe('with a saved key', () => {
       [['password', 'notes', 'off'], 'DELETE', '/v1/tubs/notes/gate', {}],
       [['maintenance', 'notes', 'on', '--message', 'Back at 5'], 'POST', '/v1/tubs/notes/maintenance', {}, { message: 'Back at 5' }],
       [['maintenance', 'notes', 'off'], 'DELETE', '/v1/tubs/notes/maintenance', {}],
+      [['network', 'set', 'data', '100.96.19.0/24', 'restricted'], 'PUT', '/v1/mesh/head/networks/data', {}, { subnet: '100.96.19.0/24', defaultDeny: true, isolated: false, enforce: true }],
+      [['network', 'move', 'pg', 'data'], 'PUT', '/v1/mesh/head/nodes/pg', {}, { network: 'data' }],
+      [['network', 'allow', 'api', 'node:pg', '5432/tcp'], 'POST', '/v1/mesh/head/rules', {}, { from: 'api', to: 'node:pg', ports: ['5432/tcp'] }],
+      [['network', 'check', 'api1', 'pg', 'tcp', '5432'], 'GET', '/v1/mesh/head/check', { from: 'api1', to: 'pg', protocol: 'tcp', port: '5432' }],
+      [['network', 'traffic'], 'GET', '/v1/mesh/head/traffic', {}],
       [["mesh", "notes", "on"], "PUT", "/v1/tubs/notes/mesh", {}, { on: true }],
       [["owners"], "GET", "/v1/owners", {}, undefined],
+      [['cluster', 'plan', 'demo', '1', '512', '1024'], 'GET', '/v1/cluster/plan/demo', { cpu: '1', memoryMiB: '512', diskMiB: '1024' }],
+      [['cluster', 'list'], 'GET', '/v1/cluster/services', {}],
+      [['cluster', 'status', 'demo'], 'GET', '/v1/cluster/services/demo', {}],
+      [['cluster', 'move', 'demo', 'a', 'b', '--confirm', 'demo'], 'POST', '/v1/cluster/move/demo', {}, { source: 'a', destination: 'b', confirm: 'demo' }],
       [["fleet"], "GET", "/v1/fleet", {}, undefined],
       [["fleet", "worker-1", "notes", "start"], "POST", "/v1/fleet/workers/worker-1/tubs/notes", {}, { operation: "start" }],
       [["address", "notes", "@", "example.com"], "POST", "/v1/tubs/notes/addresses", {}, { label: "@", domain: "example.com" }],
@@ -441,6 +512,21 @@ describe('with a saved key', () => {
     assert.equal((await run(['limits', 'notes', 'capped'], { config: cfg.dir })).code, 2, 'capped with no cap');
     assert.equal((await run(['limits', 'notes', 'unlimited'], { config: cfg.dir })).code, 2);
     assert.equal((await run(['start', 'notes', '--wait', '--timeout', 'soon'], { config: cfg.dir })).code, 2);
+  });
+
+  test('health checks an existing tub without starting or deploying it', async () => {
+    const before = tubd.seen.length;
+    const ok = await run(['health', 'notes'], { config: cfg.dir });
+    assert.equal(ok.code, 0, ok.stderr);
+    assert.deepEqual(JSON.parse(ok.stdout), { state: 'healthy', services: [], timeout: '30' });
+    const bad = await run(['health', 'broken', '--timeout', '12'], { config: cfg.dir });
+    assert.equal(bad.code, 1);
+    assert.equal(JSON.parse(bad.stdout).reason, 'web keeps restarting');
+    assert.equal((await run(['health', 'notes', '--timeout', '0'], { config: cfg.dir })).code, 2);
+    assert.deepEqual(tubd.seen.slice(before).map((s) => [s.method, s.path, s.query.get('timeout')]), [
+      ['GET', '/v1/tubs/notes/wait', '30'],
+      ['GET', '/v1/tubs/broken/wait', '12'],
+    ]);
   });
 
   test('database backups are private, never overwritten and require confirmation on restore', async () => {
@@ -538,6 +624,24 @@ describe('with a saved key', () => {
     const notZip = path.join(cfg.dir, 'plain.zip');
     writeFileSync(notZip, 'hello');
     assert.match((await run(['import', notZip, '--name', 'missing'], { config: cfg.dir })).stderr, /is not a zip file/);
+  });
+
+  test('a mistaken parent-folder deploy never uploads this CLI’s own login', async () => {
+    const parent = path.join(cfg.dir, 'workspace');
+    const config = path.join(parent, 'cfg');
+    saveLogin(config, tubd.url);
+    const app = path.join(parent, 'app');
+    mkdirSync(app);
+    writeFileSync(path.join(app, 'index.html'), '<title>Example</title>');
+    const before = tubd.seen.length;
+    const wrong = await run(['deploy', '.', '--name', 'demo'], { config, cwd: parent });
+    assert.equal(wrong.code, 1);
+    assert.match(wrong.stderr, /sign-in.*app folder/);
+    assert.equal(tubd.seen.length, before, 'nothing reached the instance');
+    assert.equal((await run(['deploy', 'app', '--name', 'demo'], { config, cwd: parent })).code, 0);
+    writeFileSync(path.join(parent, '.tubignore'), 'cfg/\n');
+    assert.equal((await run(['deploy', '.', '--name', 'demo'], { config, cwd: parent })).code, 0);
+    assert.ok(!readZip(tubd.seen.at(-1).body).has('cfg/shebang-tubs/credentials.json'));
   });
 
   test('deploy says data/ and restore/ stay behind when the tub is new', async () => {
@@ -649,6 +753,32 @@ describe('with a saved key', () => {
     assert.equal(bad.code, 1);
     const badOut = JSON.parse(bad.stdout);
     assert.deepEqual([badOut.health.state, badOut.health.reason, badOut.health.logs], ['failed', 'web keeps restarting', 'boom\n']);
+    const reverted = await run(['deploy', dir, '--revert-on-failure'], { config: cfg.dir });
+    assert.equal(reverted.code, 1);
+    assert.equal(JSON.parse(reverted.stdout).reverted.from, 'broken-sha');
+  });
+
+  test('deploy --wait shows warnings in progress before waiting and preserves them in JSON', async () => {
+    const dir = path.join(cfg.dir, 'ephemeral');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, 'package.json'), '{}');
+    const r = await run(['deploy', dir, '--name', 'ephemeral', '--wait'], { config: cfg.dir });
+    assert.equal(r.code, 0, r.stderr);
+    assert.match(r.stderr, /Warning: No persistent volume\nWaiting for ephemeral/);
+    assert.equal(JSON.parse(r.stdout).warnings[0].message, 'No persistent volume');
+    assert.match((await run(['deploy', '--help'], { config: cfg.dir })).stdout, /Compose volume/);
+  });
+
+  test('a failed redeploy exits 1 when waiting, even when the previous version was restored', async () => {
+    for (const flag of ['--wait', '--revert-on-failure']) {
+      const failed = await run(['redeploy', 'broken', flag], { config: cfg.dir });
+      assert.equal(failed.code, 1);
+      const result = JSON.parse(failed.stdout);
+      assert.equal(result.health.reason, 'web keeps restarting');
+      assert.equal(!!result.reverted, flag === '--revert-on-failure');
+      assert.equal((await run(['redeploy', 'notes', flag], { config: cfg.dir })).code, 0);
+    }
+    assert.equal((await run(['redeploy', 'broken'], { config: cfg.dir })).code, 0, 'without a wait, only acceptance is known');
   });
 
   test('deploy warns before uploading a tub on shebang accounts with no account page', async () => {
@@ -678,6 +808,34 @@ describe('with a saved key', () => {
     const r = await run(['deploy', dir], { config: cfg.dir });
     assert.equal(r.code, 1);
     assert.match(r.stderr, /the tub did not pass checks:\n- tub\.yaml names no account page\n- db: mounts the Docker socket/);
+  });
+
+  test('deploy takes a plain site name from Wrangler, after --name and tub.yaml', async () => {
+    const dir = path.join(cfg.dir, 'site-name');
+    mkdirSync(dir);
+    writeFileSync(path.join(dir, 'index.html'), 'ok');
+    const wrangler = path.join(dir, 'wrangler.jsonc');
+    writeFileSync(wrangler, '{ // a site\n "name":"reading-room", "assets":{"directory":"."}, }');
+    const deploy = (...args) => run(['deploy', dir, ...args], { config: cfg.dir });
+    assert.equal((await deploy('--wait')).code, 0);
+    assert.ok(tubd.seen.some((s) => s.method === 'PUT' && s.path === '/v1/tubs/reading-room'));
+    assert.equal((await deploy('--pack', 'static')).code, 2);
+    writeFileSync(wrangler, '{"name":"bad/name","assets":{"directory":"."}}');
+    const invalid = await deploy();
+    assert.equal(invalid.code, 2);
+    assert.match(invalid.stderr, /wrangler.jsonc.*--name/);
+    writeFileSync(wrangler, '{"name":"reading-room","assets":{"directory":"."}}');
+    writeFileSync(path.join(dir, 'Dockerfile'), 'FROM scratch');
+    const dockerfile = await deploy();
+    assert.equal(dockerfile.code, 2, 'Dockerfile wins over Wrangler');
+    assert.match(dockerfile.stderr, /Pass --name <tub>.*existing name updates/);
+    writeFileSync(path.join(dir, 'compose.yml'), 'services: {}');
+    assert.equal((await deploy('--pack', 'site')).code, 2, 'Compose owns the folder');
+    writeFileSync(path.join(dir, 'tub.yaml'), 'name: another-name\n');
+    assert.equal((await deploy()).code, 0);
+    assert.equal(tubd.seen.at(-1).path, '/v1/tubs/another-name');
+    assert.equal((await deploy('--name', 'chosen')).code, 0);
+    assert.equal(tubd.seen.at(-1).path, '/v1/tubs/chosen');
   });
 
   test('deploy --name overrides tub.yaml; a folder without either is refused', async () => {
@@ -822,7 +980,7 @@ test('guide: the instance copy when it answers, the bundled one when not, and to
     assert.ok(!offline.stdout.includes('{{'));
     const bad = await run(['guide', 'nope'], { config: dir });
     assert.equal(bad.code, 2);
-    assert.match(bad.stderr, /accounts, services, data, ui, commands, format/);
+    assert.match(bad.stderr, /accounts, services, relay, data, ui, commands, format/);
   } finally {
     cleanup();
     await tubd.close();

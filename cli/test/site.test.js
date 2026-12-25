@@ -23,7 +23,7 @@ function folder(files = {}) {
 after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
 
 /** A workerd that writes down how it was started, and the files it was given, then exits. */
-function fakeTools() {
+function fakeTools(listen = true) {
   const d = folder();
   const log = path.join(d, 'started.json');
   const workerd = path.join(d, 'workerd');
@@ -38,6 +38,11 @@ if (cfg) {
   out.files = fs.readdirSync(path.join(path.dirname(cfg), 'www'), { recursive: true }).sort();
 }
 fs.writeFileSync(${JSON.stringify(log)}, JSON.stringify(out));
+if (!${listen}) process.exit(1);
+const fd = Number(args[args.indexOf('--control-fd') + 1]);
+const event = JSON.stringify({ event: 'listen', socket: cfg ? 'site' : 'http', port: 43210 });
+fs.writeSync(fd, event.slice(0, 12));
+fs.writeSync(fd, event.slice(12) + '\\n' + event + '\\n');
 `);
   chmodSync(workerd, 0o755);
   return { tools: { workerd, esbuild: '/x/esbuild' }, started: () => JSON.parse(readFileSync(log, 'utf8')) };
@@ -46,6 +51,20 @@ fs.writeFileSync(${JSON.stringify(log)}, JSON.stringify(out));
 const quiet = () => undefined;
 
 describe('dev', { skip: process.platform === 'win32' }, () => {
+  test('announces the OS-assigned URL on a listen event only, once even after reloads', async () => {
+    const d = folder({ 'wrangler.json': '{"assets":{"directory":"."}}', 'index.html': 'hi' });
+    const lines = [];
+    const say = (line) => lines.push(line);
+    assert.equal(await site.runSite(d, { tools: fakeTools(false).tools, port: 8787, say }), 1);
+    assert.ok(!lines.some((l) => l.includes('Serving at')), 'no URL when workerd fails to bind');
+    const { tools, started } = fakeTools();
+    assert.equal(await site.runSite(d, { tools, port: 0, say }), 0);
+    assert.match(started().config, /127\.0\.0\.1:0/);
+    const ready = lines.filter((l) => l.includes('Serving at'));
+    assert.equal(ready.length, 1);
+    assert.match(ready[0], /127\.0\.0\.1:43210/);
+  });
+
   test('runs a files-only site on tubs\' worker, from a copy without what is never served', async () => {
     const d = folder({ 'wrangler.json': '{"assets":{"directory":".","not_found_handling":"404-page"}}', 'index.html': 'hi', '.env': 'S=1', 'data/kv': 'x', 'img/a.png': 'p' });
     const { tools, started } = fakeTools();
@@ -65,7 +84,7 @@ describe('dev', { skip: process.platform === 'win32' }, () => {
     await site.runSite(d, { tools, port: 9124, say: quiet });
     const s = started();
     assert.deepEqual(s.args.slice(0, 6), ['serve', d, '--experimental', '--watch', '-s', 'http=127.0.0.1:9124']);
-    assert.ok(s.args.includes(path.join(d, '.env')));
+    assert.deepEqual(s.args.slice(-4), ['--env-file', path.join(d, '.env'), '--control-fd', '3']);
     assert.equal(s.args[s.args.indexOf('--data-dir') + 1], path.join(d, 'data', 'workerd'));
     assert.equal(s.esbuild, '/x/esbuild');
     assert.match(readFileSync(path.join(d, '.assetsignore'), 'utf8'), /^\.env$/m, 'as a deploy does, for "directory": "."');

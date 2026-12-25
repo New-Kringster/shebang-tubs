@@ -9,6 +9,7 @@ import { Cloudflare } from '../src/cloudflare.ts';
 import { CLOUDFLARE_SCOPES, CloudflareConnect } from '../src/cloudflare-connect.ts';
 import { CloudflareLogin, decodeOriginCert } from '../src/cloudflare-login.ts';
 import { Edge, ingressRules } from '../src/edge.ts';
+import { cdnHostname } from '../src/cdn.ts';
 import { TubError } from '../src/errors.ts';
 import { buildOverride } from '../src/override.ts';
 import type { RelayApi, RelayRoute } from '../src/shebang-services.ts';
@@ -55,6 +56,40 @@ describe('buildOverride with public addresses', () => {
     assert.match(out, /"web":\n    ports: !override\n      - "20001:8080"\n  "api":\n    ports: !override\n      - "20002:3000"\n    networks:/);
     assert.equal((out.match(/tubd-edge:\n        aliases/g) ?? []).length, 1);
     assert.match(out, /aliases: \["tub-shop-api"\]/);
+  });
+});
+
+describe('the CDN address', () => {
+  it('checks TUBD_CDN_HOST', () => {
+    assert.equal(cdnHostname(''), undefined);
+    assert.equal(cdnHostname(' CDN.Example.com '), 'cdn.example.com');
+    for (const bad of ['example.com', 'https://cdn.example.com', 'cdn.example.com/x', 'cdn_.example.com']) assert.throws(() => cdnHostname(bad), /TUBD_CDN_HOST/);
+  });
+
+  it('is cdn-<name> by default, or the chosen address while its domain is connected', async () => {
+    const tmp = await mkdtemp(path.join(os.tmpdir(), 'tubd-cdn-'));
+    const cf = fakeCloudflare('cf-token'), dk = fakeDocker();
+    const make = (cdnHost?: string) => new Edge(tmp, { cloudflare: t => new Cloudflare(t, cf.fetchFn), docker: dk.docker, cdnHost,
+      dashboard: { label: 'home', container: 'tubd-self', port: 7070 } });
+    try {
+      const edge = make();
+      await edge.init();
+      await edge.enable('example.com', 'cf-token');
+      assert.equal(edge.cdnHost, 'cdn-home.example.com');
+      const missing = make('cdn.other.org');
+      await missing.init();
+      assert.equal(missing.cdnHost, undefined, 'never another address');
+      const chosen = make('cdn.example.com');
+      await chosen.init();
+      assert.equal(chosen.cdnHost, 'cdn.example.com');
+      const notes = { tub: 'notes', hostname: 'notes.example.com', port: 3000 };
+      await chosen.publishCdn([notes]);
+      assert.equal(chosen.cdnReady, true);
+      const [ingress] = [...cf.s.ingress.values()];
+      assert.ok(ingress!.some((r: { hostname?: string; service: string }) => r.hostname === 'cdn.example.com' && r.service === 'http://tubd-dashboard:7072'));
+      assert.ok(ingress!.some((r: { hostname?: string }) => r.hostname === 'notes.example.com'));
+      assert.throws(() => chosen.hostname('cdn'), /serves the CDN/);
+    } finally { await rm(tmp, { recursive: true, force: true }); }
   });
 });
 
@@ -227,6 +262,25 @@ describe('Edge', () => {
     const first = live.find(([, t]) => /^tubd-[a-f0-9]{6}$/.test(t.name))!;
     assert.deepEqual(cf.s.ingress.get(first[0])?.map((r) => r.hostname), ['notes.example.com', undefined]);
     assert.deepEqual(cf.s.ingress.get(second[0])?.map((r) => r.hostname), ['notes.example.org', undefined]);
+  });
+
+  it('routes approved friend addresses through the owner and releases only shared names',async()=>{
+    const edge=make();await edge.init();
+    const local=[{tub:'notes',hostname:'notes.example.org',port:3000}];
+    await edge.setRoutes(local);
+    await rejectsWith(edge.setSharedHosts(['notes.example.org']),409);
+    await rejectsWith(edge.setSharedHosts(['x.other.org']),409);
+    await rejectsWith(edge.setSharedHosts(['admin.example.org']),409);
+    await edge.setSharedHosts(['music.example.org','pics.example.org']);
+    await edge.setRoutes(local);
+    const routes=()=>[...cf.s.ingress.values()].flat();
+    assert.match(routes().find(r=>r.hostname==='pics.example.org')!.service,/^http:\/\/tubd-share-proxy:\d+$/);
+    assert.equal(routes().find(r=>r.hostname==='notes.example.org')!.service,'http://tub-notes:3000');
+    await rejectsWith(edge.checkFree('app','pics.example.org'),409);
+    await edge.setSharedHosts([]);
+    assert.ok(!routes().some(r=>r.hostname==='pics.example.org'));
+    assert.ok(!cf.s.records.some(r=>r.name==='music.example.org'));
+    assert.ok(cf.s.records.some(r=>r.name==='notes.example.org'));
   });
 
   it('a restart brings both back; disconnecting one keeps the other', async () => {
@@ -808,3 +862,39 @@ describe('traffic analytics: tubd\'s Caddy in front of the tunnels', () => {
   });
 });
 
+
+it('keeps a shared proxy slot while paused and releases it on removal', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'shared-domain-'));
+  try {
+    const edge = new Edge(dir, { docker: fakeDocker().docker });
+    await edge.init();
+    const labels: string[] = [];
+    const peer = 'guest-abcdefghijklmnopqrst';
+    edge.friendProvider = {
+      read: async () => ({ domain: 'example.org', labels: [...labels], peer, max: 1, name: 'Studio' }),
+      change: async (id, domain, label, remove) => {
+        assert.equal(id, peer);
+        assert.equal(domain, 'example.org');
+        if (remove) labels.splice(labels.indexOf(label), 1);
+        else labels.push(label);
+      },
+      update: async () => {},
+    };
+    assert.equal((await edge.status()).domain, 'example.org');
+    const hostname = edge.hostname('music', 'example.org');
+    await edge.checkFree('notes', hostname);
+    const routes = [{ tub: 'notes', hostname, port: 80 }];
+    await edge.setRoutes(routes);
+    await edge.addRecord('notes', hostname);
+    assert.equal(edge.friendTargets()[0]?.host, 'tub-notes');
+    await rejectsWith(edge.checkFree('notes', 'full.example.org'), 409);
+    await edge.setRoutes([]);
+    assert.equal(edge.friendTargets().length, 0);
+    assert.deepEqual(labels, ['music']);
+    await edge.setRoutes(routes);
+    await edge.removeRecord('notes', hostname);
+    assert.deepEqual(labels, []);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

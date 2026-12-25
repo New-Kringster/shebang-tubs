@@ -1,6 +1,6 @@
 # Deploying and commands
 
-Every command prints JSON. `shebang-tubs help` lists them all. Anything
+Most commands print JSON. `shebang-tubs help` lists them all. Anything
 the owner can do in the dashboard is also an action you can run, whether
 or not it has a command of its own:
 
@@ -37,14 +37,14 @@ The command line tool is all you need, wherever you run:
   your key, so nothing else on the machine needs to know it.
 - **No access to the machine at all**: build and try the app on your own
   machine, then `deploy` uploads the folder and tubd builds it there. A site
-  runs locally with `dev <folder>` (topic `sites`); a compose app with
+  runs locally with `dev <folder> --port 0` (topic `sites`). A Compose app uses
   `docker compose up` if you have Docker.
 
 ## Deploy
 
 - `new <starter> <folder> [--name n]`: writes a starter into a new folder as
   the tub `<folder>` (or `--name`): `page` (one-page site), `form` (a site
-  whose function keeps form entries in KV), `app` (a web app with Postgres,
+  whose function keeps form entries in KV), `whiteboard` (a shared board with temporary agent access), `app` (a web app with Postgres,
   export and restore wired). Each one's README says what to change. `new`
   alone describes them.
 - `design [--css]`: the owner's design system, if they set one (topic `ui`);
@@ -54,15 +54,22 @@ The command line tool is all you need, wherever you run:
   when they ask (`help design` shows the file).
 - `deploy <folder> --wait`: a new name makes a new tub; an existing one gets
   the new code and keeps its data, secrets and port. It carries code only
-  (`data/`, `restore/` and `.env` stay behind); `import <zip>` makes a tub
+  (`data/`, `restore/` and `.env` stay behind). It stops if the upload would
+  include the CLI's own sign-in folder. `import <zip>` makes a tub
   from an export with its data (topic `data`). `--wait` returns once
   the tub is up or has failed, and exits 1 with the reason and the failing
   service's last lines. Use it every time, rather than guessing from `get`.
+  A healthy container can still serve nothing at the assigned URL. Try the
+  main task there. For a refused connection, check the service listens on
+  `0.0.0.0` inside its container at the public port named in `tub.yaml`.
   Each deploy keeps the images it built for the last five versions, so
   `revert` to one of them starts without building.
   `--revert-on-failure` waits too, and if the new version fails once up it
-  puts the version before back (data stays as it is) and says so; the
-  answer's `reverted` names the version it left. Choose per deploy.
+  puts the previous version back and leaves the data in place. Check
+  `health` for the failed release and `reverted` for the recovery. Both
+  `deploy` and `redeploy` exit 1 for a failed release when waiting, even
+  when Tubs restores the previous version. Check the exit code before
+  piping the output through a formatter.
   `--no-cache` builds every image from scratch and pulls newer base images.
   `--add-env <file>` sends that file's values for keys the tub has none for
   yet (a required key on a first deploy); it never replaces a value.
@@ -86,19 +93,24 @@ The command line tool is all you need, wherever you run:
   app, the `init` secrets and the export.
 - A folder with no compose file at all deploys too, through a build pack
   that writes compose.yaml and tub.yaml into the tub: a `Dockerfile` (port
-  from its EXPOSE), plain files with an `index.html` (served by Caddy), or
-  an app Railpack recognises (package.json, requirements.txt, go.mod and
-  the like; it gets `PORT=8080`). Choose with `--pack dockerfile|static|
-  railpack`, `--port`, `--root <folder>`, `--build-cmd`, `--start-cmd` or
-  `--dockerfile <path>`; the deploy log says what it guessed. Pass `--name`,
-  since there is no tub.yaml to read it from.
+  from its EXPOSE), a Workers site (topic `sites`), plain files with an
+  `index.html` (served by Caddy), or an app Railpack recognises
+  (package.json, requirements.txt, go.mod and the like get `PORT=8080`).
+  Choose with `--pack dockerfile|site|static|railpack`, `--port`,
+  `--root <folder>`, `--build-cmd`, `--start-cmd` or `--dockerfile <path>`.
+  The deploy log says what it guessed. Pass `--name` if you have no
+  tub.yaml or named Workers site.
+  Dockerfile and Railpack builds have no persistent volume by default.
+  If your app saves files, include Compose with a data mount before the first
+  real write. A stop and start can reuse a container that an update replaces.
 - Ready-made apps: `templates <words>` finds one (about 340, converted from
   Coolify's templates). `do template.get slug=<slug>` shows its files and the
   values it asks for; `do template.deploy slug=<slug> name=<tub>
   env='{"KEY":"value"}' wait=true` deploys it as an ordinary tub with fresh
   secrets. A template is untested until it has come up healthy here once;
   read its files first and fix what it needs, as for any tub.
-- `start [--wait]`, `stop`, `delete <tub> --confirm <tub>`.
+- To restart a test tub, run `stop <tub>` then `start <tub> --wait`.
+  Check saved data again after startup. To remove a tub, use `delete <tub> --confirm <tub>`.
 - `pause <tub>` freezes every process with its memory and `resume <tub>`
   carries on at once. That is not `api POST /v1/tubs/<tub>/pause`, which only
   takes the tub off the web and leaves it running.
@@ -115,6 +127,9 @@ The command line tool is all you need, wherever you run:
 ## Check it
 
 - `get <tub>`, `list`, `logs <tub> [--service s] [--follow]`.
+- `health <tub> [--timeout s]` checks running services without starting or
+  redeploying them. It waits up to 30 seconds by default and exits 1 on
+  failure or timeout. Verify the actual URL with an HTTP request or `browse`.
 - The boot log, `api GET /v1/tubs/<tub>/boot`: every service's lines since
   the tub last started, in order.
 - `deployment <tub>`: the current deployment.yaml.
@@ -129,8 +144,9 @@ The command line tool is all you need, wherever you run:
   in a headless browser on the instance, at 390 and 1280 px, and lists what to
   fix on each: console errors, failed requests, sideways scrolling, tap
   targets under 40 px, low contrast, images without alt, unlabelled fields.
-  Without paths it follows the start page's links (never sign-out or delete
-  ones). `--signed-in` signs in as a test user first; `--shots` saves
+  Without paths it follows the start page's links, skipping links marked for download,
+  sign-out and delete links. For JSON responses and file downloads it checks HTTP status.
+  Check their contents separately. `--signed-in` signs in as a test user. `--shots` saves
   screenshots to look at. It exits 1 while there is something to fix.
 - `exec <tub> <service> -- <command>` runs one command in a running service
   and returns its output and exit code (the terminal group, if the owner narrowed you).
@@ -262,3 +278,13 @@ Use `guide format` for IPv6 listeners and `guide services` for projects.
 Enable each participating tub with `mesh <tub> on`. A URL with `localhost`
 or `127.0.0.1` is local to the Tubs host. From another machine, use
 `browse <tub>`, `exec` or a reachable address to verify it.
+
+Fleet control and app mesh membership are separate. With owner or full agent
+access, use `fleet` to check paired workers and `cluster plan NAME` to check
+capacity. For a stateless app run `cluster place NAME ./app 2`. For place,
+`cluster roll NAME ./app` and `fleet ID NAME deploy ./app` you can supply
+a tub folder, a ZIP or a single Compose file. Folders use the same code
+exclusions as `deploy`. Check `cluster list` and `cluster status NAME`.
+Run `cluster serve NAME PORT` on the CLI host where the workers’
+mesh IPs and app ports are reachable. Add an HTTP health check to Compose
+so a running container with a broken backend fails readiness. Use `help cluster` for recovery, moves and rolling updates.

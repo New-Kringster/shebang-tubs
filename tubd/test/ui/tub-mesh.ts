@@ -31,7 +31,7 @@ try {
     });
     await page.goto(mock.url + '/#/tub/notes');
     await openSection(page, 'mesh');
-    await page.locator('.mesh-fold > summary [role=switch]:checked').waitFor();
+    await page.locator('.mesh-fold .mesh-membership [role=switch]:checked').waitFor();
     assert.equal(await page.locator('.peer-ports .incoming').evaluate(el => getComputedStyle(el).color), 'rgb(113, 188, 255)');
     await page.click('.tub-network .endpoint-trigger');
     await page.getByLabel('Search VLAN').fill('100.96.16');
@@ -77,9 +77,9 @@ try {
     assert.deepEqual(writes, []);
     const toggle = page.getByRole('switch', { name: 'Mesh membership' });
     await toggle.click();
-    await page.waitForSelector('.mesh-fold[open] > summary .switch:enabled:not(:checked)');
+    await page.waitForSelector('.mesh-fold[open] .mesh-membership .switch:enabled:not(:checked)');
     await page.waitForSelector('.tub-network', { state: 'detached' });
-    await page.waitForSelector('.mesh-fold[open] > summary .switch:enabled:not(:checked)');
+    await page.waitForSelector('.mesh-fold[open] .mesh-membership .switch:enabled:not(:checked)');
     await toggle.click();
     await page.waitForSelector('.mesh-fold[open] .tub-network .endpoint-trigger');
     assert.ok(await toggle.isChecked());

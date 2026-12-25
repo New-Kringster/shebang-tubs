@@ -1,0 +1,16 @@
+[Unit]
+Description=Tubs cluster automation
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=tubs-ops
+StateDirectory=tubs-ops
+StateDirectoryMode=0700
+EnvironmentFile=/etc/tubs-ops/credentials
+WorkingDirectory=/opt/shebang-tubs
+ExecStart=/usr/bin/node ops/tick.mjs /etc/tubs-ops/policy.json
+UMask=0077
+PrivateTmp=yes
+NoNewPrivileges=yes
+TimeoutStartSec=infinity

@@ -38,6 +38,7 @@ let consentAnswer: boolean | undefined;
 let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", public: true, state: "waiting" };
 
   const store: Store = {
+    relayApps: async()=>[], revokeRelayApp:async()=>({removed:true}),
     list: async () => [{ name: 'notes', port: 20000, createdAt: '2026-11-13T00:00:00Z', services: [] }],
     get: async (name) => {
       if (name !== 'notes') throw new TubError(404, `no tub named ${name}`);
@@ -89,6 +90,7 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     setEnvKeys: async (name, change, o) => (calls.push(`env ${name} ${JSON.stringify(change)} ${o?.apply ? 'apply' : '-'}`), { vars: [], missing: [], applied: !!o?.apply, changed: Object.keys(change) }),
     saveFile: async (name, rel, text, mtime) => (calls.push(`save ${name} ${rel} ${text} ${mtime ?? '-'}`), { path: rel, size: text.length, mtime: 'm2', text, editable: true, lasts: 'update' as const }),
     servicesConsent: () => (consentAnswer === undefined ? {} : { agreed: consentAnswer }),
+    setHostedService: async (service, enabled) => ({agreed:true,disabled:enabled?[]:[service]}),
     setServicesConsent: async (agreed) => (calls.push(`consent ${agreed}`), (consentAnswer = agreed), { agreed }),
     iconFile: async (name) => {
       const f = path.join(dir, `${name}-icon.svg`);
@@ -232,6 +234,7 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
   };
   const gh = {
     hookSecret: 'hook-secret',
+    projectStar: async () => ({ connected: false }),
     connected: false,
     status: () => ({ connected: gh.connected, device: true, ...(gh.connected ? { login: 'braven' } : {}) }),
     startDevice: async () => (calls.push('gh connect'), { connected: false, device: true, pending: { userCode: 'ABCD-1234', verificationUri: 'https://github.com/login/device', expiresAt: '' } }),
@@ -541,6 +544,9 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
   });
 
   it('only the owner answers the Shebang services agreement; the instance reports it', async () => {
+    assert.equal((await req('PUT','/v1/services/toggle',{headers:key(),body:{service:'email',enabled:false}})).status,403);
+    assert.equal((await req('PUT','/v1/services/toggle',{headers:owner(),body:{service:'bogus',enabled:false}})).status,400);
+    assert.equal((await req('PUT','/v1/services/toggle',{headers:owner(),body:{service:'email',enabled:false}})).status,200);
     assert.equal((await req('PUT', '/v1/services/consent', { headers: key(), body: { agreed: true } })).status, 403);
     assert.equal((await req('PUT', '/v1/services/consent', { headers: owner(false), body: { agreed: true } })).status, 403);
     assert.equal((await req('PUT', '/v1/services/consent', { headers: owner(), body: { agreed: 'yes' } })).status, 400);
@@ -1173,7 +1179,7 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.ok(!entry.includes('{{'), 'the instance is filled in');
     const withoutRules = entry.replace(/\n## The owner's house rules[\s\S]*?(?=\n## )/, '');
     assert.ok(withoutRules.split('\n').length <= 60, "the entry file stays short, besides the owner's own rules");
-    for (const t of ['sites', 'accounts', 'services', 'data', 'ui', 'commands', 'format']) {
+    for (const t of ['sites', 'accounts', 'services', 'relay', 'data', 'ui', 'commands', 'format']) {
       const r = await req('GET', `/v1/guide/${t}`, { headers: key() });
       assert.equal(r.status, 200, t);
       assert.ok(entry.includes(`\`${t}\``), `the entry file lists ${t}`);

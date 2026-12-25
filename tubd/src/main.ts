@@ -1,7 +1,3 @@
-import { DesktopLink } from './desktop-link.ts';
-import { FleetLeader } from './fleet-leader.ts';
-import { RemoteDashboard } from './remote-dashboard.ts';
-import {MeshConnect} from './mesh-connect.ts';
 // tubd entry point. Configured by environment:
 //   TUBD_DIR           root folder (required, absolute; same path inside and outside the container)
 //   TUBD_PORT          API and dashboard port (default 7070)
@@ -18,6 +14,8 @@ import {MeshConnect} from './mesh-connect.ts';
 //   TUBD_OAUTH_RELAY   the relay page registered as that client's redirect URI (default shebang's)
 //   TUBD_SERVICES_URL  shebang services, MQTT and TURN for tubs (default https://services.shebang.pro; "off" turns it off)
 //   TUBD_MESH          which mesh tubs join: "hub" for shebang's mesh hub; otherwise the tubs mesh (Headscale)
+//   TUBD_CDN_HOST      the CDN's address on a connected domain, such as cdn.example.com
+//                      (default cdn-<name> on the main domain); tubd makes its DNS record
 //   TUBD_DASHBOARD_LABEL  the instance's name before the owner picks one in the dashboard; the
 //                      dashboard's address is https://<name>.<domain> once a domain is connected
 //                      (default tub; in Docker only; "off" never publishes it)
@@ -25,14 +23,18 @@ import {MeshConnect} from './mesh-connect.ts';
 //                      shebang through it (default shebang's; "off" leaves phones the password)
 //   TUBD_GITHUB_CLIENT_ID  GitHub OAuth app for one-click Connect GitHub (device flow; default
 //                      shebang's; "off" leaves only connecting with a token)
+import { InstanceDirectory } from './relay/directory.ts';
+import { RelaySettings } from './relay/dashboard.ts';
 import { IconLibrary } from './icons.ts';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import http from 'node:http';
+import { Cdn, cdnHostname } from './cdn.ts';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { clientAddress, createHandler, createUpgradeHandler } from './api.ts';
+import { Telemetry } from './telemetry.ts';
 import { TubAnalytics } from './analytics.ts';
 import { Auth } from './auth.ts';
 import { Downloads } from './downloads.ts';
@@ -44,6 +46,10 @@ import { Onboarding } from './onboarding.ts';
 import { viewSource } from './view-source.ts';
 import { ServicesConsent } from './consent.ts';
 import { setProjectPrefix } from './override.ts';
+import { DesktopLink } from './desktop-link.ts';
+import { FleetLeader } from './fleet-leader.ts';
+import { MeshConnect } from './mesh-connect.ts';
+import { RemoteDashboard } from './remote-dashboard.ts';
 import { OwnerShebang, SHERLOCK_EMBED, SHERLOCK_EMBED_OLD } from './owner-shebang.ts';
 import { Widgets } from './widgets.ts';
 import { Checks } from './check.ts';
@@ -107,17 +113,17 @@ await instanceSettings.init();
 const dashboardLabel = labelEnv === 'off' || !inDocker ? undefined : instanceSettings.name;
 // In Docker the hostname is the container id, which `docker network connect` takes.
 const dashboard = dashboardLabel ? { label: dashboardLabel, container: os.hostname(), port: 7070 } : undefined;
-// tubs.dev is a Shebang service: offered once the owner agrees and connects their account. Services chooses the relay mode.
+// tubs.dev is a Shebang service: the connected account determines whether apps share one hostname.
 // Traffic analytics (src/traffic.ts) says whether tubd's Caddy goes in front of the addresses; it is read once analytics has loaded.
 let trafficOn = (): boolean => true;
 // Small subnets for tub networks (and tubd's own new ones), so Docker's 31-network pools never fill up.
 const subnets = inDocker || process.env.TUBD_SUBNETS ? new Subnets({ stateDir: path.join(dir, '.tubd'), docker: (args) => run('docker', args), range: process.env.TUBD_SUBNETS?.trim() || undefined }) : undefined;
-const edge = new Edge(path.join(dir, '.tubd'), { front: () => trafficOn(), reserved, connect, dashboard, relay: () => (consent.agreed && services?.connected ? services.relay : undefined), keepDashboard: () => instanceSettings.mobileConnect, shebangPaths: () => true, hostAddress, dashboardHostPort: Number(process.env.TUBD_HOST_API_PORT) || undefined, ...(subnets ? { subnet: () => subnets.allocate([]) } : {}) });
+const edge = new Edge(path.join(dir, '.tubd'), { front: () => trafficOn(), reserved, connect, dashboard, relay: () => (consent.allows('addresses') && services?.connected ? services.relay : undefined), keepDashboard: () => instanceSettings.mobileConnect, cdnHost: cdnHostname(process.env.TUBD_CDN_HOST), shebangPaths: () => true, hostAddress, dashboardHostPort: Number(process.env.TUBD_HOST_API_PORT) || undefined, ...(subnets ? { subnet: () => subnets.allocate([]) } : {}) });
 const consent = new ServicesConsent(path.join(dir, '.tubd'));
 const providers = new Providers(path.join(dir, '.tubd'), {
   sherlockIssuer: process.env.TUBD_SHERLOCK_ISSUER || undefined,
   instanceId: () => edge.instanceId,
-  consent: () => consent.agreed,
+  consent: () => consent.allows('sbis'),
 });
 const servicesEnv = process.env.TUBD_SERVICES_URL?.trim(); // compose passes '' when unset
 const services = servicesEnv === 'off' ? undefined : new ShebangServices(path.join(dir, '.tubd'), {
@@ -182,6 +188,7 @@ const web = await WebAssets.load(path.join(root, 'web'), { beta: isBeta(version)
 // Widgets tubs offer: tubd fetches their data inside each tub's network, which it joins when it runs in Docker.
 const widgets = new Widgets({ stateDir: store.stateDir, tubsDir: store.tubsDir, self: inDocker ? os.hostname() : undefined });
 const checks = new Checks({
+  instance: instanceSettings.uuid,
   docker: (args) => run('docker', args),
   self: inDocker ? os.hostname() : undefined,
   target: (tub) => store.checkTarget(tub),
@@ -204,6 +211,13 @@ const analytics = new TubAnalytics({
   onTraffic: () => store.syncRoutes(),
 });
 await analytics.init();
+const telemetry = new Telemetry(store.stateDir, {
+  required: () => !!services && consent.agreed,
+  allowed: () => !!services && !['off', 'false', '0'].includes(process.env.TUBD_TELEMETRY?.trim().toLowerCase() ?? ''),
+  metrics: () => analytics.telemetry(),
+});
+await telemetry.init();
+if (services) telemetry.start();
 trafficOn = () => analytics.traffic;
 // Caddy's log, counted every 10 seconds.
 setInterval(() => void analytics.ingest().catch((e: Error) => console.error(`traffic analytics: ${e.message}`)), 10_000).unref();
@@ -213,18 +227,53 @@ setInterval(() => void analytics.tidy().catch((e: Error) => console.error(`analy
 const registries = new Registries(path.join(dir, '.tubd'), (args, input) => run('docker', args, { input }));
 await registries.apply().catch((e: Error) => console.error(`registry logins: ${e.message}`));
 
+const fleet = new Fleet(store.stateDir, instanceSettings.uuid);
+await fleet.init();
+// A distinct listener keeps uploaded HTML off the dashboard origin.
+const cdnOrigin = process.env.TUBD_CDN_ORIGIN?.trim().replace(/\/+$/, '');
+const cdnPort = inDocker ? 7072 : Number(process.env.TUBD_CDN_PORT || 7072);
+const address = () => cdnOrigin || (edge.cdnHost ? 'https://' + edge.cdnHost : inDocker ? '' : 'http://127.0.0.1:' + cdnPort);
+const publish = async () => { if (!cdnOrigin && !edge.cdnReady) await store.publishCdn(); };
+const cdn = new Cdn(path.join(store.stateDir, 'cdn.sqlite'), address, publish, inDocker ? store.stateDir : undefined);
+cdn.sweep();
+setInterval(() => cdn.sweep(), 60000).unref();
+http.createServer({ requestTimeout: 15000 }, (req, res) => void cdn.serve(req, res))
+  .listen(cdnPort, inDocker ? '0.0.0.0' : '127.0.0.1');
+// Never forward a sign-in token to a custom services endpoint or from a different issuer.
+const remoteEnabled = process.env.TUBD_REMOTE_DASHBOARD === '1';
+const instanceSubject = () => remoteEnabled ? auth.fleetSubject : auth.shebangSub;
+const directory = sherlockIssuer === SHERLOCK_ISSUER && (!servicesEnv || servicesEnv === 'https://services.shebang.pro')
+  ? new InstanceDirectory(store.stateDir, instanceSubject, () => instanceSettings.name) : undefined;
+if (directory) directory.describe=async()=>{
+  const view=instanceSettings.meshHead?.kind==='own' ? await store.meshHeadView() : undefined;
+  const url=view?.own.on && view.own.ready && view.choice.kind==='own' ? view.choice.publicUrl : undefined;
+  return {mesh:url?.startsWith('https://') ? new URL(url).origin : undefined, profile:instanceSettings.profile};
+};
+const relaySettings = inDocker ? new RelaySettings(store.stateDir, edge,
+  () => consent.agreed && services?.connected && services.beta ? services : undefined, undefined, directory, id => consent.allows(id)) : undefined;
+if (directory) {
+  const heartbeat = () => {
+    if (relaySettings) relaySettings.heartbeat();
+    else void directory.sync().catch(()=>{});
+  };
+  heartbeat();
+  setInterval(heartbeat, 120000).unref();
+  if (relaySettings) setInterval(()=>void relaySettings.pollConnect().catch(()=>{}),5000).unref();
+}
 const meshConnect = meshHead && sherlockIssuer === SHERLOCK_ISSUER && (!servicesEnv || servicesEnv === 'https://services.shebang.pro')
-  ? new MeshConnect(store.stateDir,()=>auth.shebangSub,()=>instanceSettings.meshHead?.kind==='own'?meshHead.hub:undefined) : undefined;
+  ? new MeshConnect(store.stateDir,instanceSubject,()=>instanceSettings.meshHead?.kind==='own'?meshHead.hub:undefined) : undefined;
 meshConnect?.start();
 let fleetLeader: FleetLeader | undefined;
+const tailnetHost = process.env.TUBD_CONNECT_SERVE_HOST;
+const tailnetOrigin = tailnetHost && process.env.TUBD_CONNECT_SERVE_PROXY && /^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net(?::\d+)?$/.test(tailnetHost)
+  ? 'https://' + tailnetHost : undefined;
 // Where the owner's Tubs Desktop can reach this machine without Connect.
 const desktop = new DesktopLink({ auth, addresses: () => {
   const dash = store.dashboardAddress();
-  return [instanceSettings.ownerOrigin, dash.public && dash.host ? 'https://' + dash.host : undefined,
+  return [tailnetOrigin, instanceSettings.ownerOrigin, dash.public && dash.host ? 'https://' + dash.host : undefined,
     hostAddress === 'localhost' ? undefined : `http://${hostAddress}:${process.env.TUBD_HOST_API_PORT || port}`];
 } });
-const remoteDashboard = process.env.TUBD_REMOTE_DASHBOARD === '1' && sherlockIssuer === SHERLOCK_ISSUER &&
-  (!servicesEnv || servicesEnv === 'https://services.shebang.pro')
+const remoteDashboard = remoteEnabled && directory
   ? new RemoteDashboard({ dir: store.stateDir, owner: () => auth.fleetSubject, consent: () => consent.agreed,
       bind: (sub, session) => auth.bindFleet(sub, session), agree: async () => { await store.setServicesConsent(true); },
       name: () => instanceSettings.name, profile: () => instanceSettings.profile,
@@ -234,19 +283,27 @@ auth.remoteControl = () => remoteDashboard?.controlled ?? false;
 // Remote access must never prevent local startup.
 await remoteDashboard?.init().catch(() => console.error('Remote Dashboard unavailable. Check the local settings.'));
 fleetLeader = new FleetLeader({ dir: store.stateDir, store, settings: instanceSettings, remote: remoteDashboard, mesh: meshHead, edge: inDocker ? edge : undefined,
-  steady: () => !auth.methods.desktop });
+  privateAddress: tailnetOrigin, steady: () => !auth.methods.desktop });
 try { await fleetLeader.init(); } catch {
   fleetLeader.close();
   fleetLeader = undefined;
   console.error('Fleet unavailable. Check the local fleet settings.');
 }
-const fleet = new Fleet(store.stateDir, instanceSettings.uuid);
-await fleet.init();
 const handler = createHandler({
-  fleet,
   fleetLeader,
   remoteDashboard,
+  desktop,
+  connectProxy: process.env.TUBD_CONNECT_SERVE_HOST && process.env.TUBD_CONNECT_SERVE_PROXY ?
+    { host: process.env.TUBD_CONNECT_SERVE_HOST, proxy: process.env.TUBD_CONNECT_SERVE_PROXY } : undefined,
+  instanceDirectory: directory,
   meshConnect,
+  registerInstance: (sub,token) => {
+    if (relaySettings) relaySettings.register(sub,token);
+    else void directory?.register(sub,token).catch(()=>{});
+  },
+  relaySettings,
+  cdn,
+  fleet,
   registries,
   meshHead,
   store,
@@ -257,6 +314,7 @@ const handler = createHandler({
   onboarding,
   trustedProxy,
   analytics,
+  telemetry,
   activity,
   shebang: new OwnerShebang(store.stateDir, { issuer: sherlockIssuer, embed: sherlockEmbed }),
   services,
@@ -265,7 +323,6 @@ const handler = createHandler({
   agents,
   settings: instanceSettings,
   devices,
-  desktop,
   sherlockTokens: mobileClient ? new SherlockTokens({ issuer: sherlockIssuer, clientId: mobileClient }) : undefined,
   widgets,
   checks,
@@ -273,6 +330,7 @@ const handler = createHandler({
   offsite,
 });
 await store.syncDashboard().catch((e: Error) => console.error(`dashboard not published: ${e.message}`));
+if (cdn.hasItems()) await publish().catch((e: Error) => console.error('CDN address unavailable:', e.message));
 await store.syncRoutes().catch((e: Error) => console.error(`routes not updated: ${e.message}`));
 await store.syncHooks().catch((e: Error) => console.error(`webhooks not updated: ${e.message}`));
 // Mobile connect back up, when it is on.

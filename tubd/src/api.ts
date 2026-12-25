@@ -39,12 +39,16 @@
 //   GET    /v1/tubs/:name/terminal        (WebSocket) a terminal, see createUpgradeHandler
 import type { Registries } from './registries.ts';
 import type { Duplex } from 'node:stream';
-import { linkPath, type DesktopLink } from './desktop-link.ts';
 import { acceptWebSocket, bridge, refuseUpgrade, type ExecSession } from './terminal.ts';
+import { MAX_OBJECT } from './shared-objects.ts';
+import { readAll as readObject } from './actions/util.ts';
+import { Transfer } from './fleet.ts';
 import { createReadStream } from 'node:fs';
 import { cliPackage } from './cli-package.ts';
 import { rm } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { privateConnectHost, type ConnectProxy } from './connect-host.ts';
+import { linkPath, type DesktopLink } from './desktop-link.ts';
 import { pipeline } from 'node:stream/promises';
 import { hostname } from 'node:os';
 import { PassphraseError } from './archive.ts';
@@ -88,12 +92,12 @@ export type Store = Pick<
   | 'redeploy' | 'createHook' | 'deleteHook' | 'runHook'
   | 'setDomain' | 'clearDomain' | 'addAddress' | 'removeAddress' | 'pauseAddress' | 'pauseTub' | 'setRedirect' | 'setGate' | 'clearGate' | 'setMaintenance' | 'setExternal' | 'clearExternal' | 'files' | 'file' | 'saveFile' | 'env' | 'setEnvKeys' | 'sharedKeys' | 'setSharedKey' | 'removeSharedKey' | 'tasks' | 'runTask' | 'setTask' | 'offsiteSync' | 'offsiteList' | 'offsitePull' | 'iconFile' | 'setLook' | 'tunnelStatus' | 'enableTunnel' | 'disableTunnel' | 'setMainDomain'
   | 'authProviders' | 'updateAuthProviders' | 'tunnelConnect' | 'tunnelConnectFinish' | 'tunnelLogin'
-  | 'clerkClaim' | 'testLogin' | 'servicesConsent' | 'setServicesConsent'
+  | 'clerkClaim' | 'testLogin' | 'servicesConsent' | 'setServicesConsent' | 'setHostedService'
   | 'versions' | 'revert' | 'snapshotList' | 'snapshot' | 'restoreSnapshot' | 'deleteSnapshot' | 'snapshotFile' | 'setSnapshotLimits'
   | 'snapshotDefaults' | 'setSnapshotDefaults' | 'setSource' | 'setSourceSettings' | 'settle' | 'clearSource' | 'checkSource' | 'githubPushed' | 'githubPull' | 'templateList' | 'template' | 'deployTemplate' | 'previews' | 'setPreviews' | 'syncPreviews' | 'previewPull'
   | 'dashboardAddress' | 'renameInstance' | 'setDashboardPublic' | 'setMobileConnect' | 'mobileStatus' | 'deployment' | 'relayCheck' | 'enableRelay'
   | 'setMesh' | 'meshInfo' | 'meshList' | 'meshTubs' | 'managedMesh' | 'meshRemove' | 'meshStatus' | 'setInstanceMesh' | 'meshHeadView' | 'setMeshHead'
-  | 'organize' | 'groups' | 'renameGroup' | 'ungroup' | 'core' | 'coreLogs' | 'coreRestart' | 'servicesUsage' | 'bootLog' | 'scanInfo' | 'setScan' | 'scanImages' | 'database' | 'openTerminal' | 'terminalCheck' | 'exec' | 'addProxy' | 'updateProxy' | 'removeProxy' | 'proxyConfig' | 'checkProxy' | 'followLogs' | 'power' | 'waitHealthy' | 'stats' | 'machineStats' | 'usage' | 'images' | 'pruneImages' | 'limitsInfo' | 'setLimits' | 'diskInfo' | 'setDisk' | 'machineDisks' | 'setMachineDisks'
+  | 'organize' | 'groups' | 'renameGroup' | 'ungroup' | 'core' | 'coreLogs' | 'coreRestart' | 'relayApps' | 'revokeRelayApp' | 'servicesUsage' | 'bootLog' | 'scanInfo' | 'setScan' | 'scanImages' | 'database' | 'openTerminal' | 'terminalCheck' | 'exec' | 'addProxy' | 'updateProxy' | 'removeProxy' | 'proxyConfig' | 'checkProxy' | 'followLogs' | 'power' | 'waitHealthy' | 'stats' | 'machineStats' | 'usage' | 'images' | 'pruneImages' | 'limitsInfo' | 'setLimits' | 'diskInfo' | 'setDisk' | 'machineDisks' | 'setMachineDisks'
 > & Partial<Pick<TubStore, 'deploys' | 'networks' | 'networkUsage' | 'projects'>>;
 
 export interface Instance {
@@ -103,9 +107,14 @@ export interface Instance {
 }
 
 export interface HandlerDeps {
+  connectProxy?: ConnectProxy;
   fleetLeader?: import('./fleet-leader.ts').FleetLeader;
   remoteDashboard?: Pick<import('./remote-dashboard.ts').RemoteDashboard, 'status' | 'change' | 'directoryId' | 'connection' | 'connect' | 'approve'>;
   meshConnect?: import('./mesh-connect.ts').MeshConnect;
+  instanceDirectory?: Pick<import('./relay/directory.ts').InstanceDirectory, 'profiles'>;
+  registerInstance?: (sub:string,token:string)=>void;
+  relaySettings?: import('./relay/dashboard.ts').RelaySettings;
+  cdn?: import('./cdn.ts').Cdn;
   fleet?: import('./fleet.ts').Fleet;
   store: Store;
   auth: Auth;
@@ -128,11 +137,11 @@ export interface HandlerDeps {
   /** The public icon library tubs pick their icon from. */
   icons?: IconLibrary;
   /** The owner's GitHub account, for tubs that follow a repository. */
-  github?: Pick<GitHub, 'status' | 'startDevice' | 'cancel' | 'useToken' | 'disconnect' | 'repos' | 'createRepo' | 'branches' | 'verifyHook'>;
+  github?: Pick<GitHub, 'projectStar' | 'status' | 'startDevice' | 'cancel' | 'useToken' | 'disconnect' | 'repos' | 'createRepo' | 'branches' | 'verifyHook'>;
   /** Agents that signed in with the command line tool, each with its own key. */
   agents?: Pick<AgentKeys, 'check' | 'start' | 'token' | 'pending' | 'approve' | 'deny' | 'list' | 'revoke'> & Partial<Pick<AgentKeys, 'setGrant' | 'ask' | 'answer' | 'setExpiry' | 'connectCode' | 'newConnectCode' | 'signIn'>>;
   /** The instance's name, whether its dashboard opens from the internet, and what agents may do. */
-  settings?: Pick<InstanceSettings, 'name' | 'named' | 'dashboardPublic' | 'ownerOrigin' | 'sawOwnerAt'> & Partial<Pick<InstanceSettings, 'terminalLimits' | 'setTerminalLimits' | 'role' | 'setRole' | 'uuid' | 'access' | 'accessChosen' | 'setAccess' | 'rules' | 'rulesChosen' | 'setRules' | 'design' | 'setDesign' | 'profile' | 'setProfile'>>;
+  settings?: Pick<InstanceSettings, 'name' | 'named' | 'dashboardPublic' | 'ownerOrigin' | 'sawOwnerAt'> & Partial<Pick<InstanceSettings, 'role' | 'setRole' | 'meshHead' | 'meshChosen' | 'updates' | 'terminalLimits' | 'setTerminalLimits' | 'uuid' | 'access' | 'accessChosen' | 'setAccess' | 'rules' | 'rulesChosen' | 'setRules' | 'design' | 'setDesign' | 'profile' | 'setProfile'>>;
   /** Phones signed in with the shebang tubs app, and the mobile API they call. */
   devices?: Pick<Devices, 'enroll' | 'revoke' | 'revokeAll' | 'list' | 'checkRequest' | 'checkApproval'>;
   /** sherlock ID tokens for the tubs app's native client: phones sign in with shebang. */
@@ -144,6 +153,7 @@ export interface HandlerDeps {
   /** Browser checks of a tub's pages (src/check.ts). */
   checks?: Pick<Checks, 'run'>;
   /** Web analytics: the /_shebang/ paths on tub addresses, and the owner's figures and settings. */
+  telemetry?: Pick<import('./telemetry.ts').Telemetry, 'status' | 'set'>;
   analytics?: Pick<TubAnalytics, 'route' | 'settings' | 'setMode' | 'setTraffic' | 'setTubOff' | 'report' | 'fleetTraffic'>;
   /** Private registry logins (src/registries.ts). */
   registries?: Pick<Registries, 'list' | 'set' | 'remove'>;
@@ -400,7 +410,19 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
       if (!ref.startsWith('refs/heads/') || !repo) return send(res, 202, { ignored: ref });
       return send(res, 202, { checking: await store.githubPushed(repo, ref.slice('refs/heads/'.length)) });
     }
-    const control = /^\/v1\/node-control\/([a-z]+)$/.exec(p);
+    const object = /^\/v1\/shared\/([a-z0-9-]+)\/([a-zA-Z0-9_-]+)$/.exec(p);
+    if (object && deps.fleet) {
+      const token = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.authorization ?? '')?.[1];
+      if (!token) return send(res, 401, { error: 'collection key required' });
+      const result = await deps.fleet.objects.access(object[1]!, object[2]!, token, method,
+        header(req, 'if-match'), header(req, 'if-none-match'), method === 'PUT' ? await readObject(req, MAX_OBJECT) : undefined);
+      res.setHeader('cache-control', 'no-store');
+      if (result.tag) res.setHeader('etag', result.tag);
+      if (result.data) return reply(res, { reply: 'bytes', type: 'application/octet-stream', body: result.data });
+      res.writeHead(204).end();
+      return;
+    }
+    const control = /^\/v1\/node-control\/([a-z-]+)$/.exec(p);
     if (control && method === 'POST' && deps.fleet) {
       const key = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.authorization ?? '')?.[1];
       if (!key) return send(res, 401, { error: 'controller credential required' });
@@ -408,13 +430,14 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
       if (!/^[a-zA-Z0-9-]{1,64}$/.test(controller)) return send(res, 401, { error: 'invalid controller' });
       const op = control[1]!;
       const name = header(req, 'x-tubs-tub') ?? '';
-      const result = await deps.fleet.execute(store, { name: settings?.name ?? dash.name, version: deps.instance.version },
-        key, controller, header(req, 'x-tubs-worker') ?? '', op, name, req);
-      if (op !== 'inventory') {
+      const result = await deps.fleet.execute(store, { name: settings?.name ?? dash.name, version: deps.instance.version, profile: op === 'inventory' && header(req, 'x-tubs-profile') === '1' ? settings?.profile : undefined },
+        key, controller, header(req, 'x-tubs-worker') ?? '', op, name, req, header(req, 'x-tubs-created'), activity);
+      if (!['inventory', 'capacity', 'probe', 'audit', 'logs', 'metrics'].includes(op)) {
         ctx.actor = 'agent';
         ctx.agent = 'controller ' + controller;
         ctx.receipt = { summary: 'Controller: ' + op, ...(name ? { tub: name } : {}) };
       }
+      if (result instanceof Transfer) return reply(res, { reply: 'file', file: result.file, filename: name + '.tub.zip', type: 'application/zip', remove: true });
       return send(res, 200, result);
     }
     const caller = identify(req, auth, agents);
@@ -442,7 +465,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
       if (session && 'token' in session) ctx.actor = 'owner', ctx.receipt = { summary: 'Signed in from Tubs Desktop' };
       return send(res, session ? 200 : 401, session ?? { error: 'unauthorized' });
     }
-    const privateConnect = !onDash && !viaProxy && privateHost(req);
+    const privateConnect = !onDash && !viaProxy && privateConnectHost(req, deps.connectProxy);
     // A direct dashboard session can sync its four allowlisted preferences.
     // Invitations, membership and permissions still require the private site.
     if (p === '/v1/leader/defaults' && deps.fleetLeader) {
@@ -467,8 +490,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
       return send(res, 200, await deps.fleetLeader.change(input));
     }
     if ((p === '/v1/connect' || p === '/v1/connect/sign-in') && deps.remoteDashboard) {
+      if (!privateConnect) return send(res, 403, { error: 'Open Connect on the private dashboard.' });
       if (!caller) return send(res, 401, { error: 'Sign in locally first.' });
-      if (caller.kind !== 'owner' || !privateConnect)
+      if (caller.kind !== 'owner')
         return send(res, 403, { error: 'Open Connect from the private dashboard as its owner.' });
       if (method === 'GET' && p === '/v1/connect') return send(res, 200, await deps.remoteDashboard.connection());
       if (method !== 'POST') return send(res, 405, { error: 'method_not_allowed' });
@@ -489,9 +513,10 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
       return send(res, 200, await deps.remoteDashboard.connect(input, caller.session));
     }
     if (p === '/v1/remote-dashboard' && deps.remoteDashboard) {
+      if (!privateConnect) return send(res, 403, { error: 'Open Connect on the private dashboard.' });
       if (!caller) return send(res, 401, { error: 'Sign in locally first.' });
-      if (caller.kind !== 'owner' || !privateConnect)
-        return send(res, 403, { error: 'Open the local dashboard as the owner on localhost or a forwarded loopback port.' });
+      if (caller.kind !== 'owner')
+        return send(res, 403, { error: 'Open the private dashboard as its owner.' });
       if (method === 'GET') return remotePage(res, deps.remoteDashboard.status(), settings?.name);
       if (method !== 'POST') return send(res, 405, { error: 'method_not_allowed' });
       const input = await readJson(req, 1024);
@@ -593,7 +618,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
             throw new TubError(400, url.searchParams.get('error_description') || (url.searchParams.get('error') === 'access_denied' ? 'you declined in sherlock' : url.searchParams.get('error')!));
           }
           const done = await shebang.finish(url.searchParams.get('code') ?? '', url.searchParams.get('state') ?? '', cookie(req, 'tubd_shebang'),
-            async (choice, sub, token) => {
+            async (choice, sub, token, origin) => {
               mode = 'fleet';
               // The Lax flow cookie and OIDC state bind the browser. The
               // owner cookie is Strict and may not accompany this redirect.
@@ -601,22 +626,26 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
               // request. Never accept a revoked or switched owner session.
               if (!deps.remoteDashboard || !auth.checkSession(choice.session) ||
                   (caller && (caller.kind !== 'owner' || caller.session !== choice.session)) ||
-                  onDash || viaProxy || !privateHost(req)) throw new TubError(403, 'Return to the same local dashboard to connect.');
+                  !privateConnect || origin !== (isHttps(req) ? 'https://' : 'http://') + req.headers.host) throw new TubError(403, 'Return to the same local dashboard to connect.');
               ctx.actor = 'owner';
+              ctx.owner = auth.profile(choice.session).username;
               ctx.receipt = { summary: choice.scope === 'manage' ? 'Allowed remote control' : 'Connected to Fleet' };
               await deps.remoteDashboard.approve(choice, sub, token);
             });
+          const register = () => done.register?.(token => deps.registerInstance?.(done.who.sub,token));
           mode = done.mode;
           if (mode === 'fleet') return backTo(res, '/#/settings/connect');
           const started = Date.now();
           if (mode === 'link') {
             if (caller?.kind !== 'owner' || (done.ownerSession && done.ownerSession !== caller.session)) throw new TubError(403, 'sign in again before linking');
             await auth.linkShebang(done.who, caller.session);
+            register();
             await activity?.add({ actor: 'owner', summary: `Linked shebang account ${done.who.email ?? done.who.sub}`, ok: true, ms: Date.now() - started });
             return backTo(res, '/#/settings');
           }
           if (mode === 'setup' && !await mayClaim()) throw new TubError(403, 'create the owner from your own network');
           const session = mode === 'setup' ? await auth.setupShebang(done.who) : await auth.loginShebang(client, done.who);
+          register();
           if (mode === 'setup') await activity?.add({ actor: 'owner', summary: `Created the owner account (shebang: ${done.who.email ?? done.who.sub})`, ok: true, ms: Date.now() - started });
           res.setHeader('set-cookie', [shebangCookie(req, '', 0), sessionCookie(req, session, SESSION_DAYS * 86_400)]);
           return backTo(res, '/#/');
@@ -777,7 +806,8 @@ export function errorReply(err: unknown): { status: number; body: Record<string,
   if (err instanceof AuthError) return { status: err.status, body: { error: message }, message, ...(err.retryAfter ? { retryAfter: err.retryAfter } : {}) };
   if (err instanceof PassphraseError) return { status: 400, body: { error: message }, message };
   if (err instanceof CloudflareError) return { status: 502, body: { error: message }, message };
-  if (err instanceof GitHubError) return { status: err.status, body: { error: message }, message };
+  // A rejected provider credential does not invalidate the dashboard session.
+  if (err instanceof GitHubError) return { status: err.status === 401 ? 424 : err.status, body: { error: message }, message };
   if (err instanceof MeshError) return { status: err.status, body: { error: message, ...(err.extra ?? {}) }, message };
   console.error(err);
   return { status: 500, body: { error: message }, message };

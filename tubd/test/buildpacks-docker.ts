@@ -44,6 +44,7 @@ try {
   step('a Dockerfile, on the port it EXPOSEs');
   const a = await store.deploy('pack-docker', await zipOf({ Dockerfile: 'FROM nginx:1.27-alpine\nEXPOSE 80\nRUN echo from-a-dockerfile > /usr/share/nginx/html/index.html\n' }), undefined, 'agent');
   made.push('pack-docker');
+  assert.ok(a.warnings.some((w) => w.message.includes('no persistent volume')));
   assert.equal(await page(a.port!), 'from-a-dockerfile');
   assert.ok(existsSync(path.join(root, 'tubs', 'pack-docker', 'compose.yaml')), 'compose.yaml is in the tub');
   const logA = await store.deploys.get('pack-docker', a.deploy!);
@@ -53,6 +54,7 @@ try {
   step('plain files, served by Caddy, without the tub\'s secrets');
   const b = await store.deploy('pack-static', await zipOf({ 'public/index.html': 'from-plain-files', '.env': 'SECRET=1\n' }), undefined, 'agent');
   made.push('pack-static');
+  assert.ok(!b.warnings.some((w) => w.message.includes('no persistent volume')));
   assert.equal(await page(b.port!), 'from-plain-files');
   const leaked = await fetch(`http://localhost:${b.port!}/.env`);
   assert.equal(leaked.status, 404, '.env is not served');
@@ -68,6 +70,7 @@ try {
     'agent',
   );
   made.push('pack-node');
+  assert.ok(c.warnings.some((w) => w.message.includes('no persistent volume')));
   assert.equal(await page(c.port!), 'from-railpack on 8080');
   const tub = path.join(root, 'tubs', 'pack-node');
   assert.ok(existsSync(path.join(tub, 'railpack-plan.json')), 'the plan is in the tub');

@@ -39,6 +39,20 @@ describe('a deploy keeps the tub\'s settings', () => {
 });
 
 describe('redeploy pulls', () => {
+  it('keeps locally provisioned runtimes and still refreshes registry images', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-local-pull-'));
+    try {
+      await writeFile(path.join(dir, 'compose.yaml'), `services:
+  site: { image: "shebang-tubs/sites:1.20261209.1" }
+  local: { image: "local/app:test", pull_policy: never }
+  remote: { image: "registry.example.com/shebang-tubs/sites:latest" }
+  db: { image: "postgres:17" }
+`);
+      assert.deepEqual(await pulledServicesOf(dir), ['remote', 'db']);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
   it('only the tub\'s own services that run an image from a registry', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-pull-'));
     try {

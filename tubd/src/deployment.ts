@@ -46,6 +46,7 @@ export interface Deployment extends Place {
   /** account: the app's account page as a full address (tub.yaml account on the public URL). */
   auth?: { provider: string; callbacks: string[]; account?: string };
   shebang?: string[];
+  relay?: string[];
   timezone: string;
   /** When the tub last moved (or first ran here). */
   changed_at: string;

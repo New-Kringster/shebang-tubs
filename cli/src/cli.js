@@ -5,6 +5,8 @@
 // in the dashboard; every other command calls tubd's HTTP API with that key,
 // which the agent never sees.
 
+import { backup, recover } from './recovery.js';
+import { serve } from './balance.js';
 import { spawn } from 'node:child_process';
 import { openAsBlob, linkSync, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -18,8 +20,8 @@ import {
   saveInstance, writePending,
 } from './credentials.js';
 import { accountWarning, packTub, tubName } from './pack.js';
-import { runSite, SiteError } from './site.js';
-import { STARTERS, StarterError, writeStarter } from './starters.js';
+import { readSite, runSite, SiteError, WRANGLER_NAMES } from './site.js';
+import { STARTERS, StarterError, TUB_NAME, writeStarter } from './starters.js';
 import { ZipTooLarge } from './zip.js';
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -195,7 +197,7 @@ function session(flags) {
  * @param {{url: string, key: string}} s
  * @param {string} method
  * @param {string} p path and query
- * @param {{json?: unknown, body?: BodyInit, headers?: Record<string, string>}} [opts]
+ * @param {{json?: unknown, body?: BodyInit, headers?: Record<string, string>, waitForCluster?: boolean}} [opts]
  */
 async function call(s, method, p, opts = {}) {
   /** @type {Record<string, string>} */
@@ -205,7 +207,21 @@ async function call(s, method, p, opts = {}) {
     headers['content-type'] = 'application/json';
     body = JSON.stringify(opts.json);
   }
-  const res = await reach(s.url + p, { method, headers, body });
+  const send = () => reach(s.url + p, { method, headers, body, ...(p.startsWith('/v1/cluster/') ? { redirect: 'error' } : {}) });
+  let res = await send();
+  // Only a controller's explicit pre-operation lock refusal is safe to retry.
+  // Never replay a timeout, failed rollout, occupied name or ambiguous error.
+  if (opts.waitForCluster) {
+    const until = Date.now() + 120_000;
+    for (let delay = 1000; res.status === 409 && Date.now() + delay <= until; delay = Math.min(15_000, delay * 2)) {
+      const reason = await res.clone().json().catch(() => null);
+      if (reason?.error !== 'cluster change in progress') break;
+      await res.body?.cancel();
+      if (delay === 1000) warn('Another cluster change is in progress. Waiting up to two minutes to start this deployment…');
+      await sleep(delay);
+      res = await send();
+    }
+  }
   if (res.status === 401) throw notLoggedIn(s.url);
   if (!res.ok) throw await failure(res);
   return res;
@@ -494,7 +510,7 @@ async function status(_args, flags) {
 
 /** The guide shipped in this package (guide/), or the repository's own while developing. */
 const GUIDE_DIR = [new URL('../guide/', import.meta.url), new URL('../../guide/', import.meta.url)].map((u) => u.pathname).find((d) => existsSync(path.join(d, 'README.md')));
-const GUIDE_TOPICS = ['sites', 'accounts', 'services', 'data', 'ui', 'commands', 'format'];
+const GUIDE_TOPICS = ['sites', 'accounts', 'services', 'relay', 'data', 'ui', 'commands', 'format'];
 
 /**
  * The instance's guide when logged in (it knows the instance's address and
@@ -677,7 +693,7 @@ async function rules(_args, flags) {
 async function dev(args, flags) {
   if (args.length !== 1) throw usageError(`Usage: ${NPX} dev <dir> [--port 8787] [--host 127.0.0.1]`);
   const port = flags.port === undefined ? 8787 : Number(flags.port);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw usageError('--port is a port number, such as 8787');
+  if (!Number.isInteger(port) || port < 0 || port > 65535 || flags.port === '') throw usageError('--port is a port number, such as 8787, or 0 for a free port');
   try {
     const code = await runSite(path.resolve(args[0]), { port, host: flags.host ?? '127.0.0.1', label: args[0], deploy: `${NPX} deploy ${args[0]} --wait` });
     if (code) process.exitCode = 1;
@@ -706,7 +722,7 @@ async function newTub(args, flags) {
     if (err instanceof StarterError) throw usageError(err.message);
     throw err;
   }
-  const site = starter !== 'app';
+  const site = starter === 'page' || starter === 'form';
   out([
     `Wrote ${folder} (${files.length} files), the tub ${name} from the ${starter} starter. Its README says what to change.`,
     '',
@@ -745,13 +761,51 @@ async function importTub(args, flags) {
   if (health.state !== 'healthy') process.exitCode = 1;
 }
 
+/**
+ * Only infer a Workers name when tubd would actually deploy a site.
+ * @param {string} dir
+ * @param {Flags} flags
+ */
+async function deployName(dir, flags) {
+  if (typeof flags.name === 'string' && flags.name) return flags.name;
+  const has = (/** @type {string} */ file) => existsSync(path.join(dir, file));
+  if (has('tub.yaml')) return tubName(dir);
+  if (['compose.yaml', 'compose.yml', 'docker-compose.yaml', 'docker-compose.yml'].some(has)) return;
+  const auto = !flags.pack || flags.pack === 'auto';
+  if (auto && has(typeof flags.dockerfile === 'string' ? flags.dockerfile : 'Dockerfile')) return;
+  if (!auto && flags.pack !== 'site') return;
+  if (!WRANGLER_NAMES.some(has)) return;
+  const site = await readSite(dir);
+  if (!site.name || !TUB_NAME.test(site.name)) throw usageError(`${site.file} needs a valid tub name. Pass --name with 3 to 32 lowercase letters, digits or dashes, starting with a letter and ending with a letter or digit.`);
+  return site.name;
+}
+
+/** Fleet deploys and pool updates accept code folders like deploy, plus prepared uploads. */
+async function deploymentBody(input) {
+  const source = path.resolve(input);
+  const info = statSync(source, { throwIfNoEntry: false });
+  if (!info) throw usageError(`No such deployment path: ${input}`);
+  if (info.isFile() && info.size > 0) return openAsBlob(source);
+  if (!info.isDirectory()) throw usageError(`Expected a tub folder, ZIP or nonempty Compose file at ${input}.`);
+  if (!['tub.yaml', 'compose.yaml', 'compose.yml', 'docker-compose.yaml', 'docker-compose.yml'].some(file => existsSync(path.join(source, file))))
+    throw usageError(`${input} needs a tub.yaml or Compose file.`);
+  try {
+    const { zip } = await packTub(source, { maxBytes: MAX_ZIP, warn });
+    return zip;
+  } catch (err) {
+    if (err instanceof ZipTooLarge) throw new CliError(`${input} is too large to deploy. Leave large files out with .tubignore.`);
+    throw err;
+  }
+}
+
 async function deploy(args, flags) {
   need(args, 1, 'deploy <dir> [--name n] [--wait] [--revert-on-failure] [--passphrase-env VAR] [--pack auto|dockerfile|site|static|railpack] [--port p]');
   const dir = path.resolve(args[0]);
   if (!existsSync(dir) || !statSync(dir).isDirectory()) throw usageError(`${args[0]} is not a folder.`);
-  const name = typeof flags.name === 'string' && flags.name ? flags.name : await tubName(dir);
+  const name = await deployName(dir, flags);
   if (!name) {
-    throw usageError(existsSync(path.join(dir, 'tub.yaml')) ? `${args[0]}/tub.yaml has no top-level name: line; add one or pass --name.` : `${args[0]} has no tub.yaml; add one or pass --name.`);
+    if (existsSync(path.join(dir, 'tub.yaml'))) throw usageError(`${args[0]}/tub.yaml has no top-level name. Add a name field or pass --name <tub>.`);
+    throw usageError(`${args[0]} has no tub.yaml. Pass --name <tub> to deploy this folder as it is. Run list first because an existing name updates that tub.`);
   }
   const phrase = passphrase(flags);
   const s = session(flags);
@@ -782,17 +836,37 @@ async function deploy(args, flags) {
     // tubd waits, and puts the version before back if this one fails.
     warn(`Deploying ${name}; if it fails once up, it goes back to the version before…`);
     const res = await call(s, 'PUT', `${tub(name)}${query({ ...buildFlags(flags), ...noCacheFlag(flags), onFailure: 'revert' })}`, { body: zip, headers });
-    const result = /** @type {Record<string, any>} */ ((await bodyOf(res)).data ?? {});
-    json(result);
-    if (result.health?.state !== 'healthy') process.exitCode = 1;
-    return;
+    return showSettled(res);
   }
   const res = await call(s, 'PUT', `${tub(name)}${query({ ...buildFlags(flags), ...noCacheFlag(flags) })}`, { body: zip, headers });
   if (!flags.wait) return show(res);
   const result = /** @type {Record<string, unknown>} */ ((await bodyOf(res)).data ?? {});
+  // Long builds often run in the background. Surface issues in the progress
+  // output before the wait, and leave the complete JSON on stdout for scripts.
+  if (Array.isArray(result.warnings)) {
+    for (const w of result.warnings) if (w?.message) warn(`Warning${w.service ? ` (${w.service})` : ''}: ${w.message}`);
+  }
   const health = await waitFor(s, /** @type {string} */ (result.name ?? name), flags);
   json({ ...result, health });
   if (health.state !== 'healthy') process.exitCode = 1;
+}
+
+/** An accepted release can still have failed to start, even after a successful rollback. @param {Response} res */
+async function showSettled(res) {
+  const result = /** @type {{health?: {state?: string}}} */ ((await bodyOf(res)).data ?? {});
+  json(result);
+  if (result.health?.state !== 'healthy') process.exitCode = 1;
+}
+
+/** @param {string[]} args @param {Flags} flags */
+async function redeploy(args, flags) {
+  need(args, 1, 'redeploy <tub> [--no-cache] [--wait] [--revert-on-failure]');
+  const res = await call(session(flags), 'POST', `${tub(args[0])}/redeploy`, { json: {
+    ...(flags['no-cache'] ? { noCache: true } : {}),
+    ...(flags.wait ? { wait: true } : {}),
+    ...(flags['revert-on-failure'] ? { onFailure: 'revert' } : {}),
+  } });
+  return flags.wait || flags['revert-on-failure'] ? showSettled(res) : show(res);
 }
 
 /**
@@ -822,6 +896,14 @@ async function waitFor(s, name, flags) {
   warn(`Waiting for ${name} to be up (at most ${secs} s)…`);
   const res = await call(s, 'GET', `${tub(name)}/wait${query({ timeout: String(secs) })}`);
   return JSON.parse((await res.text()).trim());
+}
+
+/** Read-only health check for an existing tub. @param {string[]} args @param {Flags} flags */
+async function health(args, flags) {
+  need(args, 1, 'health <tub> [--timeout s]');
+  const result = await waitFor(session(flags), args[0], { ...flags, timeout: flags.timeout ?? '30' });
+  json(result);
+  if (result.state !== 'healthy') process.exitCode = 1;
 }
 
 /** Prints a tub's logs as they come, until interrupted (Ctrl-C) or the tub's containers go. @param {string[]} args @param {Flags} flags */
@@ -1185,7 +1267,7 @@ async function browse(args, flags) {
   };
   if (!flags.json) process.stderr.write(`Checking ${name} in a browser on the instance…\n`);
   const res = await call(session(flags), 'POST', `${tub(name)}/browse`, { json: body });
-  /** @type {{tub: string, base: string, signedIn: boolean, user?: {email?: string}, ms: number, problems: string[], pages: {path: string, status?: number, finalUrl?: string, ms: number, issues: string[], phone: {width: number, shot?: string}, desktop: {width: number, shot?: string}}[]}} */
+  /** @type {{tub: string, base: string, signedIn: boolean, user?: {email?: string}, ms: number, problems: string[], pages: {path: string, kind?: 'json'|'download', status?: number, finalUrl?: string, ms: number, issues: string[], phone: {width: number, shot?: string}, desktop: {width: number, shot?: string}}[]}} */
   const r = /** @type {any} */ ((await bodyOf(res)).data);
   /** @type {string[]} */
   const saved = [];
@@ -1208,6 +1290,7 @@ async function browse(args, flags) {
     const lines = [`${r.pages.length} page${r.pages.length === 1 ? '' : 's'} of ${r.tub} at ${r.base}, ${r.signedIn ? `signed in as ${r.user?.email ?? 'a test user'}` : 'signed out'} (${secs(r.ms)}), at 390 and 1280 px:`, ''];
     for (const pg of r.pages) {
       lines.push(`${pg.path}  ${pg.status ?? '-'}  ${secs(pg.ms)}${pg.finalUrl ? `  -> ${pg.finalUrl}` : ''}${pg.issues.length ? '' : '  fine'}`);
+      if (pg.kind) lines.push(`  ${pg.kind === 'json' ? 'JSON' : 'File download'} response. Only HTTP was checked. Verify the contents separately.`);
       for (const i of pg.issues) lines.push(`  - ${i}`);
     }
     const other = r.problems.filter((p) => !r.pages.some((pg) => pg.issues.some((i) => p === `${pg.path}: ${i}`)));
@@ -1263,23 +1346,21 @@ const COMMANDS = {
   design: { usage: 'design [--css] | design set <file.json> | design clear', summary: "The owner's design system, if they set one: colours, fonts and corners for every tub's pages. --css prints it as CSS variables to copy into the tub. set it when the owner asks for one or says what they like; clear when they ask.", more: DESIGN_HELP, run: design },
   logout: { usage: 'logout [url]', summary: 'Revoke the saved key on the instance and forget it.', run: logout },
   status: { usage: 'status', summary: 'Which instance and agent the saved key belongs to; exits 1 if not logged in.', run: status },
+  whoami: { usage: 'whoami', summary: 'Show the current instance and agent, as with status.', run: status },
   guide: { usage: 'guide [topic]', summary: `Read first. See format for IPv6 and services for mesh. Topics: ${GUIDE_TOPICS.join(', ')}. Works offline.`, run: guide },
   instance: { usage: 'instance', summary: 'The instance: version, host address, port range, services.', run: simple(() => ['GET', '/v1/instance']) },
   list: { usage: 'list', summary: 'Every tub and the state of its services.', run: simple(() => ['GET', '/v1/tubs']) },
   get: { usage: 'get <tub>', summary: 'One tub.', run: simple(needing(1, 'get <tub>', (a) => ['GET', tub(a[0])])) },
+  health: { usage: 'health <tub> [--timeout s]', summary: 'Wait up to 30 seconds for the existing services to be healthy. Exits 1 on failure or timeout. Use browse or test the URL to check HTTP.', run: health },
   deploy: {
     usage: 'deploy <dir> [--name n] [--passphrase-env VAR] [--wait [--timeout s]] [--revert-on-failure] [--no-cache] [--add-env f]',
-    summary: "Zip a tub folder and deploy it (name from tub.yaml); its .env stays here. --wait: return once it is up or has failed (exit 1, with the reason and its last lines). --no-cache: build from scratch. --add-env: values for keys the tub has none for yet, never replacing one.",
+    summary: "Deploy a folder using --name, tub.yaml, or a site's wrangler.json or wrangler.jsonc. Apps that save local files need a Compose volume such as ./data:/app/data for writes to /app/data. A restart can keep files that a redeploy loses. The folder's .env stays here. Use --wait to return once it is up or has failed (exit 1 with the reason and its last lines). Use --no-cache to build from scratch. Use --add-env for keys the tub has no value for yet.",
     run: deploy,
   },
   redeploy: {
     usage: 'redeploy <tub> [--no-cache] [--wait] [--revert-on-failure]',
-    summary: "Deploy the tub's current version again: newer images for services that are pulled, a rebuild for those that are built (--no-cache: from scratch).",
-    run: simple(needing(1, 'redeploy <tub> [--no-cache] [--wait] [--revert-on-failure]', (a, f) => ['POST', `${tub(a[0])}/redeploy`, {
-      ...(f['no-cache'] ? { noCache: true } : {}),
-      ...(f.wait ? { wait: true } : {}),
-      ...(f['revert-on-failure'] ? { onFailure: 'revert' } : {}),
-    }])),
+    summary: "Deploy the same code again with fresh images and rebuilds. Use --no-cache to rebuild from scratch. With --wait or --revert-on-failure, an unhealthy release exits 1.",
+    run: redeploy,
   },
   hook: {
     usage: 'hook <tub> [off]',
@@ -1309,7 +1390,7 @@ const COMMANDS = {
   },
   dev: {
     usage: 'dev <dir> [--port 8787] [--host 127.0.0.1]',
-    summary: 'Run a site (a folder with wrangler.json) on this machine with the runtime tubs runs it with, reloading on every change; no instance needed. Then deploy it.',
+    summary: 'Run a site locally with automatic reloads. Use --port 0 for a free port. Wait for “Serving at” and use the URL it prints.',
     run: dev,
   },
   logs: { usage: 'logs <tub> [--service s] [--tail n] [--follow]', summary: "A tub's recent logs, as text. --follow (-f): keep printing new lines until Ctrl-C.", run: logs },
@@ -1399,9 +1480,45 @@ const COMMANDS = {
     summary: "Put a snapshot's data back (--code: and the code it ran).",
     run: simple(needing(2, 'restore <tub> <id> [--code]', (a, f) => ['POST', `${tub(a[0])}/snapshots/${encodeURIComponent(a[1])}/restore`, { code: f.code === true }])),
   },
+  cluster: {
+    usage: 'cluster [list | backup DIR --passphrase-env VAR | verify DIR --passphrase-env VAR | restore DIR INDEX TARGET --confirm NAME --passphrase-env VAR | register NAME WORKERS... --confirm NAME | roll NAME SOURCE | logs NAME | metrics | audit | plan NAME [CPU MEMORY_MIB DISK_MIB] | place NAME SOURCE REPLICAS [CPU MEMORY_MIB DISK_MIB] | status NAME | serve NAME PORT | move NAME FROM TO --confirm NAME | forget NAME --confirm NAME | key NAME --confirm NAME | revoke NAME --confirm NAME]',
+    summary: 'Place stateless replicas, move private tubs or manage a shared collection. SOURCE accepts a tub folder, ZIP or Compose file. Serve runs on this CLI host and needs a route to each worker over the mesh.',
+    async run(args, flags) {
+      const [op, name, x, y] = args;
+      if (op === 'verify' && name) return json(await recover(name, passphrase(flags)));
+      const s = session(flags);
+      const base = '/v1/cluster/';
+      const request = (method, route, opts) => call(s, method, base + route, opts);
+      if (op === 'audit' || op === 'metrics') return show(await call(s, 'GET', base + op));
+      if (op === 'backup' && name) return json(await backup(name, passphrase(flags), request));
+      if (op === 'restore' && name && x && y) return json(await recover(name, passphrase(flags), request, { index: Number(x), target: y, confirm: flags.confirm }));
+      if (!op || op === 'list') return show(await call(s, 'GET', base + 'services'));
+      if (!name || !/^[a-z][a-z0-9-]{1,30}[a-z0-9]$/.test(name)) throw usageError('Expected a valid tub name');
+      const url = base + 'services/' + name;
+      if (op === 'logs') return show(await call(s, 'GET', base + 'logs/' + name));
+      if (op === 'roll' && x) return show(await call(s, 'PUT', base + 'roll/' + name, { waitForCluster: true, body: await deploymentBody(x) }));
+      if (op === 'plan' || op === 'place') {
+        const [cpu, memoryMiB, diskMiB] = args.slice(op === 'plan' ? 2 : 4);
+        const limits = { cpu, memoryMiB, diskMiB };
+        if (op === 'plan') return show(await call(s, 'GET', base + 'plan/' + name + query(limits)));
+        if (!x || !y) throw usageError('cluster place NAME SOURCE REPLICAS');
+        return show(await call(s, 'PUT', url + query({ replicas: y, ...limits }), { waitForCluster: true, body: await deploymentBody(x) }));
+      }
+      if (op === 'status') return show(await call(s, 'GET', url));
+      if (op === 'serve' && Number.isInteger(Number(x)) && Number(x) > 0 && Number(x) <= 65535)
+        return serve(Number(x), async () => (await call(s, 'GET', url)).json());
+      if (flags.confirm === name) {
+        if (op === 'register' && x) return show(await call(s, 'POST', base + 'register/' + name, { json: { workers: args.slice(2), confirm: name } }));
+        if (op === 'move' && x && y) return show(await call(s, 'POST', base + 'move/' + name, { json: { source: x, destination: y, confirm: name } }));
+        if (op === 'forget') return show(await call(s, 'DELETE', url + query({ confirm: name })));
+        if (op === 'key' || op === 'revoke') return show(await call(s, 'POST', base + 'storage/' + name, { json: { confirm: name, revoke: op === 'revoke' } }));
+      }
+      throw usageError('See tubs help cluster for syntax and confirmation');
+    },
+  },
   fleet: {
     usage: 'fleet [pair | add <url> --password-env VAR | leave | remove <id> --confirm <id> | <id> <tub> <operation> [file]]',
-    summary: 'Manage workers from the controller. Operations include get, stats, logs, start, stop, pause, resume, deploy, redeploy, snapshot, scan, mesh, mesh-on and mesh-off.',
+    summary: 'Manage workers from the controller. Deploy takes a tub folder, ZIP or Compose file. Operations include get, stats, logs, start, stop, pause, resume, deploy, redeploy, snapshot, scan, mesh, mesh-on and mesh-off.',
     async run(args, flags) {
       const s = session(flags);
       const [id, name, op, file] = args;
@@ -1414,8 +1531,8 @@ const COMMANDS = {
       if (!op || !name || ['add', 'remove'].includes(id)) throw usageError('See tubs help fleet for pairing, removal and worker operations');
       const url = p + '/workers/' + encodeURIComponent(id) + '/tubs/' + encodeURIComponent(name);
       if (op === 'deploy') {
-        if (!file) throw usageError('fleet <id> <tub> deploy <zip or compose file>');
-        return show(await call(s, 'PUT', url, { body: await openAsBlob(file) }));
+        if (!file) throw usageError('fleet <id> <tub> deploy <tub folder, ZIP or Compose file>');
+        return show(await call(s, 'PUT', url, { waitForCluster: true, body: await deploymentBody(file) }));
       }
       return show(await call(s, 'POST', url, { json: { operation: op } }));
     },
@@ -1427,6 +1544,28 @@ const COMMANDS = {
     if (a[0] === 'remove' && username && f.confirm === username) return ['DELETE', '/v1/owners/' + encodeURIComponent(username) + query({ confirm: username })];
     throw usageError('owners add <name> --password-env VAR | owners remove <name> --confirm <name>');
   }) },
+  network: {
+    usage: 'network [set <name> <cidr|auto> <restricted|shared|isolated> | move <node> <network> | allow <from> <to> <ports...> | revoke <rule-id> | check <from> <to> <tcp|udp|icmp> [port] | traffic [since] | remove <network> --confirm <network>]',
+    summary: 'Manage virtual networks on the local mesh head. Use mesh or fleet to opt in individual tubs.',
+    run: simple((a, flags) => {
+      const base = '/v1/mesh/head/';
+      const [op, x, y, mode, port] = a;
+      if (!op) return ['GET', base + 'hub'];
+      if (op === 'set' && a.length === 4 && ['restricted', 'shared', 'isolated'].includes(mode))
+        return ['PUT', base + 'networks/' + encodeURIComponent(x), {
+          ...(y === 'auto' ? {} : { subnet: y }), defaultDeny: mode === 'restricted', isolated: mode === 'isolated', enforce: true,
+        }];
+      if (op === 'move' && a.length === 3) return ['PUT', base + 'nodes/' + encodeURIComponent(x), { network: y }];
+      if (op === 'allow' && a.length >= 4) return ['POST', base + 'rules', { from: x, to: y, ports: a.slice(3) }];
+      if (op === 'revoke' && a.length === 2) return ['DELETE', base + 'rules/' + encodeURIComponent(x)];
+      if (op === 'check' && (mode === 'icmp' ? a.length === 4 : ['tcp', 'udp'].includes(mode) && a.length === 5))
+        return ['GET', base + 'check' + query({ from: x, to: y, protocol: mode, port })];
+      if (op === 'traffic' && a.length <= 2)
+        return x ? ['GET', base + 'conversations' + query({ since: x })] : ['GET', base + 'traffic'];
+      if (op === 'remove' && a.length === 2 && flags.confirm === x) return ['DELETE', base + 'networks/' + encodeURIComponent(x)];
+      throw usageError('See tubs help network for syntax and confirmation');
+    }),
+  },
   mesh: { usage: 'mesh <tub> [on|off]', summary: 'Show, request or disable a mesh sidecar for one tub.', run: simple(needing(1, 'mesh <tub> [on|off]', (a) => {
     const p = tub(a[0]) + '/mesh';
     if (!a[1]) return ['GET', p];

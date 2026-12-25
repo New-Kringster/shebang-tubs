@@ -73,6 +73,33 @@ export const instanceActions: Action[] = [
     input:{id:s.str('tunnel ID'),markdown:s.str('UTF-8 Markdown up to 16 KiB',{max:16384})},
     run:(i,_ctx,d)=>d.store.managedMesh('POST','/tunnels',{op:'instructions',...i}),
   }),
+  action({
+    id:'updates.get', method:'GET', path:'/v1/updates', group:'owner',
+    title:'Read update settings', doc:'Current daemon, signed release availability, worker progress and queued request.',
+    input:{}, run:async (_i,_c,d)=>({version:d.instance.version,...await need(d.settings?.updates,'updates unavailable').get()}),
+  }),
+  action({
+    id:'updates.save', method:'PUT', path:'/v1/updates', group:'owner',
+    title:'Save update settings', doc:'Set the daemon release channel, automatic updates and UTC window. Project release overrides apply to enrolled pools only.',
+    input:{channel:s.str('release channel',{enum:['stable','nightly'] as const}),automatic:s.bool('automatic updates'),
+      start:s.int('start hour UTC',{min:0,max:23}),end:s.int('end hour UTC',{min:0,max:24}),overrides:s.obj('pool names and release overrides')},
+    run:({overrides,...p},_c,d)=>need(d.settings?.updates,'updates unavailable').save(p,overrides),
+  }),
+  action({
+    id:'updates.request', method:'POST', path:'/v1/updates/request', group:'owner', destructive:true,
+    title:'Request {command}', doc:'Request a signed release check, update, or rollback on the external updater. Cancel clears a queued request only.',
+    input:{command:s.str('operation',{enum:['check','update','rollback','cancel'] as const})},
+    run:(i,_c,d)=>need(d.settings?.updates,'updates unavailable').request(i.command),
+  }),
+  action({
+    id:'updates.report', method:'POST', path:'/v1/updates/report', group:'owner',
+    title:'Report updater status', doc:'The external updater publishes a heartbeat and acknowledges the matching request.',
+    input:{data:s.obj('runner status'),completed:s.opt(s.str('completed request ID'))},
+    run:(i,c,d)=>{
+      if (c.caller.kind!=='key') throw new TubError(403,'runner credential required');
+      return need(d.settings?.updates,'updates unavailable').report(i.data,i.completed);
+    },
+  }),
   // --- who and what ------------------------------------------------------------
   action({
     id: 'session.get', method: 'GET', path: '/v1/session', group: 'read',
@@ -209,6 +236,7 @@ export const instanceActions: Action[] = [
         ...(c.caller.kind === 'owner' && d.settings?.role ? { role: d.settings.role } : {}),
         ...(c.caller.kind === 'owner' && d.fleetLeader ? { leaderAvailable: true, canManageFleet: !!c.privateConnect } : {}),
         ...(c.caller.kind === 'owner' && d.remoteDashboard ? { connectAvailable: true } : {}),
+        uptimeSeconds: Math.floor(process.uptime()),
         ...(profile ? { profile: 'revision' in profile ? { iconUrl: '/v1/instance/icon?v=' + profile.revision } : profile } : {}),
         name: d.settings?.name ?? dash.name,
         named: d.settings?.named ?? false,
@@ -216,7 +244,7 @@ export const instanceActions: Action[] = [
         onboarded: d.onboarding.done,
         ...(d.store.networks ? { networks: d.store.networks } : {}),
         services: d.store.servicesConsent(),
-        ...(typeof d.store.meshStatus === 'function' ? { mesh: d.store.meshStatus() } : {}),
+        ...(typeof d.store.meshStatus === 'function' ? { mesh: { ...d.store.meshStatus(), configured: !!d.settings?.meshHead || !!d.settings?.meshChosen } } : {}),
         access: d.settings?.access ?? 'scoped',
         accessChosen: d.settings?.accessChosen ?? false,
         // The version of the command line tool this instance serves at /cli/<version>.tgz, or null.
@@ -492,6 +520,7 @@ export const instanceActions: Action[] = [
     run: async (_i, c, d) => {
       const session = c.caller.kind === 'owner' ? c.caller.session : undefined;
       await d.auth.unlinkShebang(session);
+      d.relaySettings?.heartbeat();
       return { methods: d.auth.profile(session).methods };
     },
   }),
@@ -628,7 +657,7 @@ export const instanceActions: Action[] = [
   }),
   action({
     id: 'relay.connect', method: 'PUT', path: '/v1/tunnel/relay', group: 'settings',
-    title: 'Connect tubs.dev', done: 'Connected tubs.dev', doc: 'Connects tubs.dev under the instance\'s name: <name>.tubs.dev and <label>-<name>.tubs.dev.',
+    title: 'Connect tubs.dev', done: 'Connected tubs.dev', doc: 'Connects tubs.dev under the instance\'s name. Public accounts share one <name>.tubs.dev/<app>/ address. Beta accounts can use <label>-<name>.tubs.dev.',
     input: {},
     run: (_i, _c, d) => d.store.enableRelay(),
   }),
@@ -702,9 +731,16 @@ export const instanceActions: Action[] = [
     },
   }),
   action({
+    id: 'services.toggle', method: 'PUT', path: '/v1/services/toggle', group: 'owner', destructive: true,
+    title: 'Change a hosted service', done: 'Changed hosted service {service}',
+    doc: 'Enable or disable one Shebang service on this instance. Private heads are independent.',
+    input: { service: s.str('hosted service', {enum:['sbis','addresses','mqtt','turn','email','inbox','mesh','ports']}), enabled:s.bool('enabled') },
+    run: (i, _c, d) => d.store.setHostedService(i.service, i.enabled),
+  }),
+  action({
     id: 'services.consent', method: 'PUT', path: '/v1/services/consent', group: 'owner',
     title: '{agreed?Agree to:Withdraw from} Shebang services', done: 'Answered the Shebang services agreement',
-    doc: 'Agrees to Shebang services (Sherlock, MQTT, TURN), or withdraws.',
+    doc: 'Accept Shebang services including required telemetry, or withdraw and restore the standalone telemetry preference.',
     input: { agreed: s.bool('agree or withdraw') },
     run: async (i, _c, d) => {
       // Withdrawing the agreement also invalidates Connect. Never make
@@ -728,6 +764,11 @@ export const instanceActions: Action[] = [
   }),
 
   // --- GitHub --------------------------------------------------------------------
+  action({
+    id: 'github.star', method: 'GET', path: '/v1/github/star', group: 'owner',
+    title: 'Check the project star', doc: 'Whether the connected GitHub account stars New-Kringster/shebang-tubs. Read only.',
+    input: {}, run: (_i, _c, d) => need(d.github, NO_GITHUB).projectStar(),
+  }),
   action({
     id: 'github.get', method: 'GET', path: '/v1/github', group: 'read',
     title: 'Show GitHub', doc: 'The GitHub connection: {connected, login?, device, pending?}.',
@@ -797,6 +838,19 @@ export const instanceActions: Action[] = [
     title: 'Change snapshot defaults', done: 'Changed how many snapshots tubs keep', doc: 'The limits every tub keeps unless it sets its own.',
     input: limitsInput,
     run: (i, _c, d) => d.store.setSnapshotDefaults({ maxAgeDays: i.maxAgeDays, maxCount: i.maxCount, maxBytes: i.maxBytes, everyHours: i.everyHours }),
+  }),
+  action({
+    id: 'telemetry.get', method: 'GET', path: '/v1/telemetry', group: 'owner',
+    title: 'Read telemetry settings and Shebang news',
+    doc: 'Whether telemetry is required, enabled and reporting, the last report and the public news feed.',
+    input: {}, run: (_i, _c, d) => need(d.telemetry, 'telemetry unavailable').status(),
+  }),
+  action({
+    id: 'telemetry.set', method: 'PUT', path: '/v1/telemetry', group: 'owner',
+    title: 'Change non-identifying telemetry', done: 'Changed telemetry',
+    doc: 'Set standalone telemetry. Shebang services require telemetry and reject disabling it with 409. The public news feed is independent.',
+    input: { enabled: s.bool('share aggregate counts') },
+    run: (i, _c, d) => need(d.telemetry, 'telemetry unavailable').set(i.enabled),
   }),
   action({
     id: 'analytics.get', method: 'GET', path: '/v1/analytics', group: 'read',
@@ -887,6 +941,65 @@ export const instanceActions: Action[] = [
   }),
   // The mesh head (0.40): which head the tubs join, and this instance as a head of its own.
   action({
+    id:'relay.apps',method:'GET',path:'/v1/relay/apps',group:'owner',
+    title:'List relay apps',doc:'List this instance’s deployed tubs with private or Shebang relay grants.',
+    input:{},run:(_i,_c,d)=>d.store.relayApps(),
+  }),
+  action({
+    id:'relay.revoke',method:'DELETE',path:'/v1/relay/apps/:tub/:service',group:'owner',
+    title:'Remove relay access',done:'Removed {service} access for {tub}',destructive:true,
+    doc:'Revoke the local tub’s private MQTT or TURN grant. Hosted apps share one credential and require all. A later deployment may request access again.',
+    input:{tub:s.str('tub name'),service:s.str('service',{enum:['mqtt','turn','all']}),grant:s.str('current app id',{in:'query'})},
+    run:(i,_c,d)=>d.store.revokeRelayApp(i.tub,i.service,i.grant),
+  }),
+  action({
+    id: 'relay.settings', method: 'GET', path: '/v1/relay/settings', group: 'owner',
+    title: 'Show relay settings',
+    doc: 'Show MQTT and TURN hosting, private node grants, pending invitation details and eligible port targets. Keys and certificates stay on the host.',
+    input: {}, run: (_i,_c,d) => need(d.relaySettings,'Relay setup needs Docker.').view(),
+  }),
+  action({
+    id: 'relay.ports', method: 'GET', path: '/v1/relay/ports', group: 'owner',
+    title: 'Show Shebang port mappings',
+    doc: 'List TCP and UDP mappings on this instance’s connected tubs.dev relay. Requires Shebang beta access.',
+    input: {}, run: (_i,_c,d) => need(d.relaySettings,'Relay setup needs Docker.').ports(),
+  }),
+  action({
+    id:'relay.sharing',method:'POST',path:'/v1/relay/sharing',group:'owner',sensitive:true,destructive:true,
+    title:'Manage relay sharing',done:'Changed relay sharing ({kind})',
+    doc:'Shebang Connect only. Invite creates a single-use code for 15 minutes. Claim takes just the code. Use access, revoke or leave with the guest ID from relay settings.',
+    input:{
+      kind:s.str('operation',{enum:['invite','claim','access','revoke','leave','forward','addAddress','deleteAddress']}),
+      rules:s.opt(s.obj('Per friend: mqtt clients, turn credentials/hour, web {domain,max} for up to 50 guest-selected subdomains, ports {port,limit,protocol}. Omit unshared services.')),
+      hostname:s.opt(s.str('full address for addAddress, deleteAddress or forward',{max:253})),
+      channel:s.opt(s.str('forwarding service',{enum:['web','ports']})),
+      tub:s.opt(s.str('public tub to forward, empty to stop',{max:32})),
+      port:s.opt(s.int('target container port for TCP or UDP',{min:1,max:65535})),
+      access:s.opt(s.str('allowed relay services',{enum:['mqtt','turn','both']})),
+      code:s.opt(s.str('single-use Connect code',{max:64})),
+      peer:s.opt(s.str('guest ID',{max:32})),
+    },
+    run:(i,_c,d)=>need(d.relaySettings,'Relay setup needs Docker.').change(i),
+  }),
+  action({
+    id: 'relay.configure', method: 'PUT', path: '/v1/relay/settings', group: 'owner',
+    title: 'Configure relay services', done: 'Changed relay settings ({kind})', destructive: true,
+    doc: 'Use toggle with service and enabled for MQTT, TURN or ports. Choose own, join or shebang for MQTT and TURN. Use connect with enabled to list this instance in Shebang Connect. Use pair with peer and host to join a connected head on this account. Otherwise use request with peer and host, approve or deny on the head, then accept with peer and host on the node. Review settings before joining and explicitly approve every public mapping. Use member or remove on a private head and publish or unpublish for Shebang ports. See guide/relay.md.',
+    input: {
+      kind: s.str('operation',{enum:['own','join','shebang','member','remove','publish','unpublish','request','approve','deny','accept','cancel','toggle','unmap','connect','pair']}),
+      service: s.opt(s.str('relay service',{enum:['mqtt','turn','ports','broker']})),
+      enabled: s.opt(s.bool('turn this relay service on or off')),
+      peer: s.opt(s.str('directory head or request ID',{max:32})),
+      host: s.opt(s.str('head DNS name',{max:253})), ip: s.opt(s.str('public IPv4 address',{max:15})),
+      approval: s.opt(s.str('digest of the approved pending invitation',{max:64})),
+      name: s.opt(s.str('node or mapping name',{max:32})), control: s.opt(s.str('FRP control port',{max:5})),
+      routes: s.opt(s.str('space-separated protocol:public:local grants',{max:1024})), replace: s.opt(s.bool('replace existing node grants')),
+      protocol: s.opt(s.str('port protocol',{enum:['tcp','udp']})), tub: s.opt(s.str('public tub name')),
+      port: s.opt(s.int('container port',{min:1,max:65535})),
+    },
+    run: (i,_c,d) => need(d.relaySettings,'Relay setup needs Docker.').change(i),
+  }),
+  action({
     id: 'mesh.head.get', method: 'GET', path: '/v1/mesh/head', group: 'read',
     title: 'Show the mesh head',
     doc: 'Which head the tubs join: {choice: {kind: shebang (via hub or tubs mesh) | own {host, port, publicUrl} | join {server}}}; this instance\'s own head: {own: {on, ready, settings, agent, machines, available, error?}}; {defaults}. A join code is never shown.',
@@ -956,9 +1069,11 @@ export const instanceActions: Action[] = [
   action({
     id: 'mesh.head.network.put', method: 'PUT', path: '/v1/mesh/head/networks/:name', group: 'settings',
     title: 'Make or change a network', done: 'Saved network {name}',
-    doc: 'A network on this instance\'s own head: machines on it reach each other. {isolated}: cut off from every other network. {enforce}: its traffic always goes through the head. Up to 15.',
+    doc: 'A network on this instance\'s own head: choose a free /24 within the account block. defaultDeny removes implicit same-network access. {isolated}: cut off from every other network. {enforce}: its traffic always goes through the head. Up to 15.',
     input: {
       name: s.str('the network'),
+      subnet: s.opt(s.str('an available /24 CIDR in the block, excluding assist')),
+      defaultDeny: s.opt(s.bool('require explicit rules between members')),
       isolated: s.opt(s.bool('cut off from every other network')),
       enforce: s.opt(s.bool('its traffic always goes through the head')),
       color: s.opt(s.str('VLAN display color in #RRGGBB format, null for automatic', { nullable: true })),
@@ -998,16 +1113,17 @@ export const instanceActions: Action[] = [
     run: async (i, _c, d) => ({ positions: await ownHub(d).putLayout(OWNER, i.positions) }),
   }),
   action({
-    id: 'mesh.head.rules.add', method: 'POST', path: '/v1/mesh/head/rules', group: 'settings',
-    title: 'Add a mesh rule', done: 'Added a mesh rule',
-    doc: 'Allow access between networks or individual machines. Both ways creates two rules together.',
-    input: {
-      from: s.str('network, node:<name> or *'), to: s.str('network, node:<name> or *'),
-      ports: s.opt(s.strs('allowed ports')), description: s.opt(s.str('note', { max: 200 })),
+    id: 'mesh.head.rule.add', method: 'POST', path: '/v1/mesh/head/rules', group: 'settings',
+    title: 'Allow traffic from {from} to {to}', done: 'Added a mesh rule',
+    doc: 'Allow the listed ports in one direction, or both with bothWays. Use networks or node:<name> as selectors. Include icmp explicitly to allow ping.',
+    input: { from: s.str('source'), to: s.str('destination'), ports: s.any('list of port specifications'),
+      description: s.opt(s.str('note', { max: 200 })),
       bothWays: s.opt(s.bool('also add the reverse rule')),
-      viaHub: s.opt(s.bool('enforce hub routing for this connection in both directions')),
+      viaHub: s.opt(s.bool('enforce hub routing for this connection in both directions')) },
+    run: (i, _c, d) => {
+      if (!Array.isArray(i.ports)) throw new TubError(400, 'provide an explicit list of ports');
+      return ownHub(d).addRule(OWNER, { ...i, strict: true });
     },
-    run: (i, _c, d) => ownHub(d).addRule(OWNER, i),
   }),
   action({
     id: 'mesh.head.rule.route', method: 'PUT', path: '/v1/mesh/head/rules/:id/route', group: 'settings',
@@ -1027,18 +1143,33 @@ export const instanceActions: Action[] = [
     run: (i, _c, d) => ownHub(d).updateRulePorts(OWNER, i.id, i),
   }),
   action({
-    id: 'mesh.head.rules.delete', method: 'DELETE', path: '/v1/mesh/head/rules/:id', group: 'settings', destructive: true,
-    title: 'Remove a mesh rule', done: 'Removed a mesh rule',
-    doc: 'Remove one direction of a link from this head.',
-    input: { id: s.str('rule ID') },
+    id: 'mesh.head.rule.remove', method: 'DELETE', path: '/v1/mesh/head/rules/:id', group: 'settings', destructive: true,
+    title: 'Remove a mesh rule', done: 'Removed a mesh rule', doc: 'Revoke one allowance by ID. Other matching allowances still apply.',
+    input: { id: s.str('rule id') },
     run: async (i, _c, d) => (await ownHub(d).deleteRule(OWNER, i.id), { deleted: i.id }),
   }),
   action({
     id: 'mesh.head.rules.set', method: 'PUT', path: '/v1/mesh/head/rules', group: 'settings',
     title: 'Set the mesh rules', done: 'Set the mesh rules',
-    doc: 'Replaces every rule: [{from, to, ports?, description?}]. from and to: a network, node:<name> or * (every machine). ports: any (default), icmp, 22, 22/tcp, 53/udp, 8000-8100/tcp. Machines on one network reach each other without a rule.',
+    doc: 'Replaces every rule: [{from, to, ports?, description?}]. from and to: a network, node:<name> or * (every machine). ports: any (default), icmp, 22, 22/tcp, 53/udp, 8000-8100/tcp. strict: true omits implicit ping. Same-network access is implicit unless defaultDeny is set.',
     input: { rules: s.any('the rules, a list') },
     run: async (i, _c, d) => ({ rules: await ownHub(d).putRules(OWNER, i.rules) }),
+  }),
+  action({
+    id: 'mesh.head.check', method: 'GET', path: '/v1/mesh/head/check', group: 'read',
+    title: 'Check a network path', doc: 'Evaluate policy for a new connection between two mesh nodes without sending traffic. Does not check service availability.',
+    input: {
+      from: s.str('source node name or id'), to: s.str('destination node name or id'),
+      protocol: s.str('protocol', { enum: ['tcp', 'udp', 'icmp'] }),
+      port: s.opt(s.int('destination TCP or UDP port', { min: 1, max: 65535 })),
+    },
+    run: (i, _c, d) => ownHub(d).checkPath(OWNER, i.from, i.to, i.protocol, i.port),
+  }),
+  action({
+    id: 'mesh.head.conversations', method: 'GET', path: '/v1/mesh/head/conversations', group: 'read',
+    title: 'Summarize mesh traffic', doc: 'Hub flows started since an ISO timestamp, grouped by endpoint, protocol and port. Bytes count closed flows. Up to 1000 pairs.',
+    input: { since: s.str('ISO timestamp') },
+    run: (i, _c, d) => ownHub(d).conversations(OWNER, i.since),
   }),
   action({
     id: 'mesh.head.flows', method: 'GET', path: '/v1/mesh/head/flows', group: 'read',

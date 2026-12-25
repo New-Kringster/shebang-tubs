@@ -13,7 +13,7 @@ import { agentHostPanel } from './agent-host.js';
 
 /**
  * @typedef {{ service: string, state: string, health: string, exitCode: number }} Service
- * @typedef {{ name: string, port?: number, url?: string, domain?: string, publicUrl?: string, leaderUrl?: string, publics?: { service: string, port: number, hostPort?: number, url?: string, addresses: string[] }[], paused?: string[], gate?: { user: string, since: string }, maintenance?: { message?: string, since: string }, external?: { url: string, via?: string, service: string }[], icon?: string, iconUrl?: string, color?: string, authProvider?: string, authClaimable?: boolean, createdAt: string, services: Service[], activity?: string, version?: string, source?: TubSource, mesh?: string, meshWanted?: boolean, meshOff?: boolean, tags?: string[], group?: string, project?: string, limits?: TubLimits, disk?: 'btrfs' | 'sparse' }} Tub
+ * @typedef {{ name: string, site?: { assets?: string, entry?: string, kv?: boolean }, port?: number, url?: string, domain?: string, leaderUrl?: string, publicUrl?: string, publics?: { service: string, port: number, hostPort?: number, url?: string, addresses: string[] }[], paused?: string[], gate?: { user: string, since: string }, maintenance?: { message?: string, since: string }, external?: { url: string, via?: string, service: string }[], icon?: string, iconUrl?: string, color?: string, authProvider?: string, authClaimable?: boolean, createdAt: string, services: Service[], activity?: string, version?: string, source?: TubSource, mesh?: string, meshWanted?: boolean, meshOff?: boolean, tags?: string[], group?: string, project?: string, limits?: TubLimits, disk?: 'btrfs' | 'sparse' }} Tub
  * @typedef {{ kind: 'btrfs' | 'sparse' | 'folder', reason?: string, on: boolean }} MachineDisks
  * @typedef {{ kind: 'btrfs' | 'sparse' | 'folder', usedBytes: number | null, allocatedBytes?: number, sizeBytes?: number, maxBytes?: number, mounted?: boolean, machine: MachineDisks }} DiskInfo
  * @typedef {{ t: string, visitors: number, pageviews: number }} AnalyticsPoint
@@ -27,7 +27,7 @@ import { agentHostPanel } from './agent-host.js';
  * @typedef {{ default: string, providers: Provider[], usedBy: Record<string, string[] | undefined> }} Providers
  * @typedef {{ connected: boolean, url: string, email?: string, avatar?: string, tier?: string, access?: 'public' | 'beta', services: { id: 'mqtt' | 'turn' | 'email', env: string[], guide: string }[], appEnv: string[] }} ShebangServicesStatus
  * @typedef {{ domain: string, kind: 'direct' | 'npm' | 'caddy' | 'traefik', reach: 'network' | 'host', host?: string, container?: string, email?: string, url?: string, user?: string, password?: true, ssl?: boolean, server?: string, entryPoint?: string, certResolver?: string, manual?: boolean, appliedAt?: string, error?: string, connector?: string }} Proxy
- * @typedef {{ enabled: boolean, connect: boolean, proxies?: Proxy[], via?: 'login' | 'sign-in' | 'token', login?: { state: 'waiting' | 'setting-up' | 'failed', url?: string, error?: string }, zones?: string[], domain?: string, tunnelName?: string, status?: string, connections?: number, edges?: { colo: string, since?: string }[], connector?: string, error?: string, tunnels?: TunnelOne[], dashboard?: string, dashboardAddress?: DashAddr, relay?: Relay }} Tunnel
+ * @typedef {{ enabled: boolean, connect: boolean, sharedProxy?:{name:string,domain:string,avatar?:string,labels:string[],max:number}, proxies?: Proxy[], via?: 'login' | 'sign-in' | 'token', login?: { state: 'waiting' | 'setting-up' | 'failed', url?: string, error?: string }, zones?: string[], domain?: string, tunnelName?: string, status?: string, connections?: number, edges?: { colo: string, since?: string }[], connector?: string, error?: string, tunnels?: TunnelOne[], dashboard?: string, dashboardAddress?: DashAddr, relay?: Relay }} Tunnel
  * @typedef {{ domain: string, name: string, connected: boolean, agreed: boolean, account: boolean, beta?: boolean, mobile?: boolean }} Relay
  * @typedef {{ name: string, host?: string, also?: string, public: boolean, state: 'reserved' | 'taken' | 'waiting' | 'unavailable', error?: string }} DashAddr
  * @typedef {{ groups: string[], secrets: boolean }} Grant
@@ -38,7 +38,7 @@ import { agentHostPanel } from './agent-host.js';
  * @typedef {{ level: string, service?: string, message: string }} Issue
  * @typedef {{ running: boolean, done: number, total: number, current?: string, errors: Record<string, string>, error?: string }} MeshSync
  * @typedef {{ icon?: string, iconUrl?: string, color?: string }} IconLook
- * @typedef {{ leaderAvailable?: boolean, canManageFleet?: boolean, role?: string, connectAvailable?: boolean, profile?: IconLook, version: string, hostAddress: string, portRange: [number, number], onboarded: boolean, name?: string, named?: boolean, dashboard?: DashAddr, services?: { agreed?: boolean, at?: string }, mesh?: { on: boolean, sync: MeshSync }, cli?: string | null, networks?: { range: string, total: number, used: number, free: number } }} Instance
+ * @typedef {{ leaderAvailable?: boolean, canManageFleet?: boolean, role?: string, connectAvailable?: boolean, profile?: IconLook, uptimeSeconds?: number, version: string, hostAddress: string, portRange: [number, number], onboarded: boolean, name?: string, named?: boolean, dashboard?: DashAddr, services?: { agreed?: boolean, at?: string, disabled?: string[] }, mesh?: { on: boolean, configured?:boolean, sync: MeshSync }, cli?: string | null, networks?: { range: string, total: number, used: number, free: number } }} Instance
  * @typedef {{ id: string, kind: 'tubd' | 'cloudflared' | 'frpc' | 'mesh' | 'other', label: string, image: string, state: string, status: string, createdAt?: string }} CoreContainer
  * @typedef {{ id: string, label: string, used?: number, limit?: number | null, note?: string, local?: boolean }} UsageItem
  * @typedef {{ tier?: string, unlimited: boolean, items: UsageItem[], source: 'services' | 'tubd' }} ServicesUsage
@@ -136,6 +136,8 @@ async function api(method, path, body) {
  * @returns {string | undefined}
  */
 function describe(method, path) {
+  if (document.body.classList.contains('onboarding') &&
+      (path === '/v1/instance/icon' || (method === 'PUT' && path === '/v1/tunnel'))) return;
   if (path === '/v1/instance/icon') return method === 'DELETE' ? 'Restore the sailor hat' : 'Change the instance icon';
   const pz = /^\/v1\/tubs\/([^/]+)\/addresses\/([^/]+)\/(pause|resume)$/.exec(path);
   if (pz) return `${pz[3] === 'pause' ? 'Pause' : 'Resume'} ${decodeURIComponent(pz[2])}`;
@@ -264,7 +266,7 @@ function atDoor(on) {
   document.body.classList.toggle('at-door', on);
   repaintSea();
 }
-const repaintSea = aquarium(/** @type {HTMLCanvasElement} */ (document.getElementById('sea')), () => !document.body.classList.contains('at-door'));
+const repaintSea = aquarium(/** @type {HTMLCanvasElement} */ (document.getElementById('sea')));
 
 // ---- Icons --------------------------------------------------------------------
 
@@ -275,6 +277,8 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
  * @type {Record<string, (string | (string | number)[])[]>}
  */
 const ICONS = {
+  mail: ['M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z','m3 6 9 7 9-7'],
+  share: [['c',18,5,3],['c',6,12,3],['c',18,19,3],'M8.6 10.5l6.8-4M8.6 13.5l6.8 4'],
   grid: [['r', 3, 3, 7, 7, 1.5], ['r', 14, 3, 7, 7, 1.5], ['r', 3, 14, 7, 7, 1.5], ['r', 14, 14, 7, 7, 1.5]],
   clock: [['c', 12, 12, 9], 'M12 7v5l3 2'],
   gear: [
@@ -560,6 +564,18 @@ function menu(label, items, cls = 'btn-quiet', face) {
     list.hidden = false;
     hideTip();
     el.classList.add('open');
+    // Leave room for the bottom navigation on phones and the sidebar on desktop.
+    const box = el.getBoundingClientRect();
+    const rail = document.querySelector('.workspace .rail')?.getBoundingClientRect();
+    const bottom = rail && rail.width > rail.height ? rail.top : innerHeight;
+    const left = rail && rail.height > rail.width ? rail.right : 0;
+    const above = box.top - 18;
+    const below = bottom - box.bottom - 18;
+    const up = list.scrollHeight > below && above > below;
+    list.classList.toggle('opens-up', up);
+    list.style.setProperty('--menu-room', `${Math.max(48, up ? above : below)}px`);
+    list.style.right = `${Math.min(0, box.right - list.offsetWidth - left - 12)}px`;
+    list.scrollTop = 0;
     toggle.setAttribute('aria-expanded', 'true');
     document.addEventListener('pointerdown', outside);
     document.addEventListener('keydown', esc);
@@ -704,7 +720,7 @@ function sectioned(secs, hrefOf, label, words = SECTION_WORDS, simple = (/** @ty
         else if (tools.contains(a) && advancedOn()) more.focus();
       }
       setOpen(false);
-    } }, h('span', { class: 'secnav-icon' }, sec.id === 'services' && label === 'Settings' ? shebangMark(22) : icon(sec.el.dataset.icon ?? 'box', 17)), h('span', { class: 'secnav-text' }, h('span', { class: 'secnav-title' }, sec.label ?? sec.el.dataset.title ?? sec.id), st));
+    } }, h('span', { class: 'secnav-icon' }, sec.id === 'account' && label === 'Settings' ? ownerMark(signedOwner) : icon(sec.el.dataset.icon ?? 'box', 17)), h('span', { class: 'secnav-text' }, h('span', { class: 'secnav-title' }, sec.label ?? sec.el.dataset.title ?? sec.id), st));
     a.setAttribute('aria-label', sec.label ?? sec.el.dataset.title ?? sec.id);
     a.querySelector('.secnav-icon')?.append(dot);
     const extra = !simple(sec.id);
@@ -732,6 +748,8 @@ function sectioned(secs, hrefOf, label, words = SECTION_WORDS, simple = (/** @ty
     const summary = /** @type {HTMLElement | null} */ (sec.el.querySelector(':scope > summary'));
     summary?.addEventListener('click', (e) => e.preventDefault());
     summary?.setAttribute('tabindex', '-1');
+    // The tab already names the panel. Keep the focus target for keyboard navigation.
+    if (sec.id !== 'glance') summary?.classList.add('sr-only');
     const line = words[sec.id];
     // Beside the body, not in it: a panel that redraws its body keeps the line.
     if (line) summary?.after(h('p', { class: 'sec-desc' }, line));
@@ -786,8 +804,8 @@ function sectioned(secs, hrefOf, label, words = SECTION_WORDS, simple = (/** @ty
 /** A tub’s everyday sections, plus any pages it made. */
 const TUB_SIMPLE = new Set(['glance', 'services', 'logs', 'deploys']);
 
-/** Settings' sections off Advanced: what only a person does, and alerts. */
-const SETTINGS_SIMPLE = new Set(['agents', 'public', 'signin', 'alerts', 'connect']);
+/** Settings sections shown with Advanced off. */
+const SETTINGS_SIMPLE = new Set(['connect','sharing','about', 'updates', 'agents', 'public', 'signin', 'account']);
 
 /** The last of a tub's sections, apart from the rest. */
 const DANGER_GROUP = 'Danger zone';
@@ -993,7 +1011,7 @@ async function settle(check, o = {}) {
  * Tubs on their way somewhere after the owner asked: started, not yet
  * running; stopped, not yet stopped. Their status says so until tubd reports
  * the new state, or a minute passes.
- * @type {Map<string, { want: 'running' | 'stopped' | 'paused', label: string, until: number, from: number }>}
+ * @type {Map<string, { want: 'running' | 'stopped' | 'paused', label: string, until: number }>}
  */
 const transit = new Map();
 /** @param {Tub} tub */
@@ -1027,14 +1045,13 @@ const WEB_PATHS = {
 /**
  * Starts, stops, pauses or resumes a tub and waits until it has: the
  * caller's `redraw` runs at once (showing "Starting…", "Pausing…") and on
- * every check until tubd reports the new state. The tub keeps its place in
- * the list meanwhile (`rank`: where it sorted before).
- * @param {string} name @param {'start' | 'stop' | 'pause' | 'resume'} action @param {() => Promise<void>} redraw @param {number} [rank]
+ * every check until tubd reports the new state.
+ * @param {string} name @param {'start' | 'stop' | 'pause' | 'resume'} action @param {() => Promise<void>} redraw
  */
-async function startStop(name, action, redraw, rank = 3) {
+async function startStop(name, action, redraw) {
   const want = action === 'stop' ? 'stopped' : action === 'pause' ? 'paused' : 'running';
   const label = { start: 'Starting', stop: 'Stopping', pause: 'Pausing', resume: 'Resuming' }[action];
-  transit.set(name, { want, label, until: Date.now() + 90_000, from: rank });
+  transit.set(name, { want, label, until: Date.now() + 90_000 });
   await redraw().catch(() => undefined);
   try {
     await api('POST', RUN_PATHS[action](encodeURIComponent(name)));
@@ -1052,15 +1069,15 @@ async function startStop(name, action, redraw, rank = 3) {
 /**
  * Restarts a tub: stops it, then starts it, and says "Restarting…" the whole
  * way (first waiting for it to be down, then up again).
- * @param {string} name @param {() => Promise<void>} redraw @param {number} [rank]
+ * @param {string} name @param {() => Promise<void>} redraw
  */
-async function restartTub(name, redraw, rank = 3) {
+async function restartTub(name, redraw) {
   const path = `/v1/tubs/${encodeURIComponent(name)}`;
-  transit.set(name, { want: 'stopped', label: 'Restarting', until: Date.now() + 90_000, from: rank });
+  transit.set(name, { want: 'stopped', label: 'Restarting', until: Date.now() + 90_000 });
   await redraw().catch(() => undefined);
   try {
     await api('POST', `${path}/stop`);
-    transit.set(name, { want: 'running', label: 'Restarting', until: Date.now() + 90_000, from: rank });
+    transit.set(name, { want: 'running', label: 'Restarting', until: Date.now() + 90_000 });
     await api('POST', `${path}/start`);
   } catch {
     transit.delete(name); // the receipt says why
@@ -1189,7 +1206,7 @@ let lastSeen = Number(localStorage.getItem('tubd.receipts.seen') ?? 0);
 let newestId = 0;
 /** @type {Receipt[]} */
 let receipts = [];
-const unseen = /** @type {HTMLElement} */ (document.getElementById('unseen'));
+const unseen = h('span', { class:'count', hidden:true });
 
 /** @param {string} iso */
 function ago(iso) {
@@ -1287,9 +1304,7 @@ function openReceipts() {
   setUnseen();
   pullReceipts().then(draw);
 }
-document.getElementById('receipts')?.addEventListener('click', () => {
-  openReceipts();
-});
+
 document.getElementById('goto')?.addEventListener('click', () => openGoTo());
 
 /**
@@ -1387,6 +1402,14 @@ function stopPolling() {
 
 // ---- Sign-in and setup ------------------------------------------------------
 
+/** The admin screen and the wizard share the dashboard's sailor. @param {HTMLElement} [steps] */
+function setupRail(steps) {
+  const template = /** @type {HTMLTemplateElement} */ (document.getElementById('tide-overview'));
+  const mascot = h('div', { class: 'setup-sea', 'aria-hidden': 'true' });
+  for (const svg of template.content.querySelectorAll('#tubbie, #cap')) mascot.append(svg.cloneNode(true));
+  return h('div', { class: 'setup-rail' }, brandLarge(), steps ?? null, mascot);
+}
+
 function brandLarge() {
   return h(
     'div',
@@ -1468,7 +1491,13 @@ function shebangEmbed(mode) {
     const s = mountSherlock(holder, {
       src: `/v1/owner/shebang/embed?${q}`,
       origin: sherlockOrigin,
-      theme: { ...SHERLOCK_THEME, buttonText: words[mode] },
+      theme: {
+        ...SHERLOCK_THEME, buttonText: words[mode],
+        ...(mode === 'setup' ? {
+          size: 'lg', fieldRadius: 14, field: '#232527', border: '#55585c',
+          accent: '#f5f5f2', accentText: '#202225', text: '#f5f5f2', label: '#edeeef', muted: '#bec1c6',
+        } : {}),
+      },
       minHeight: 0,
       title: 'Sign in with shebang',
       onReady: () => {
@@ -1617,9 +1646,13 @@ function oneWay(card, ways, first) {
  * @param {{ methods?: Methods, name?: string, desktopHost?: boolean, controller?: string }} [setup] what GET /v1/setup said, if it was just asked
  */
 async function showSignIn(setup) {
+  document.querySelectorAll('dialog[open]').forEach(d => /** @type {HTMLDialogElement} */ (d).close());
   stopPolling();
   chrome(false);
   const st = setup ?? (await api('GET', '/v1/setup').catch(() => undefined));
+  homeProfile = undefined;
+  homeName = st?.name ?? '';
+  pageTitle('Sign in');
   if (st?.embed) sherlockOrigin = st.embed;
   const m = /** @type {Methods} */ (st?.methods ?? { password: true, sherlock: false });
   const error = h('div');
@@ -1669,6 +1702,7 @@ async function showSignIn(setup) {
  * @param {{ methods?: Methods, name?: string, desktopHost?: boolean, controller?: string }} [st]
  */
 function showRecovery(st) {
+  pageTitle('Recover access');
   const card = h('div', { class: 'auth-body recovery' });
   authPage('Recover access', false, card, st?.name ? instanceMark(st.name) : undefined);
   const back = () => h('button', { class: 'switch', type: 'button', onclick: () => showSignIn(st) }, 'Back to sign in');
@@ -1757,13 +1791,31 @@ function showRecovery(st) {
 
 /** @param {boolean} shebang whether this tubd offers Sign in with shebang */
 function showSetup(shebang) {
+  pageTitle('Set up');
   stopPolling();
   chrome(false);
   const error = h('div');
   const user = h('input', { type: 'text', name: 'username', autocomplete: 'username', required: true, pattern: '[A-Za-z0-9._@\\-]{1,64}' });
   const pass = h('input', { type: 'password', name: 'password', autocomplete: 'new-password', required: true, minLength: 10 });
   const again = h('input', { type: 'password', name: 'again', autocomplete: 'new-password', required: true });
-  const submit = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Create account');
+  const submit = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Create account', icon('back', 17));
+  /** @param {string} label @param {HTMLInputElement} input @param {string} placeholder */
+  const field = (label, input, placeholder) => {
+    input.placeholder = placeholder;
+    input.id = 'setup-' + input.name;
+    const secret = input === again ? 'password confirmation' : 'password';
+    const reveal = input.type === 'password' ? iconBtn('eye', 'Show ' + secret, { class: 'btn-quiet' }) : null;
+    reveal?.addEventListener('click', () => {
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      reveal.replaceChildren(icon(show ? 'eye-off' : 'eye'));
+      reveal.dataset.tip = (show ? 'Hide ' : 'Show ') + secret;
+      reveal.setAttribute('aria-label', reveal.dataset.tip);
+    });
+    return h('div', { class: 'admin-field' },
+      h('label', { for: input.id }, label),
+      h('div', { class: 'admin-input' }, icon(reveal ? 'lock' : 'user', 18), input, reveal));
+  };
   const form = h(
     'form',
     {
@@ -1782,9 +1834,9 @@ function showSetup(shebang) {
       },
     },
     error,
-    h('label', { class: 'field' }, h('span', {}, 'Username'), user),
-    h('label', { class: 'field' }, h('span', {}, 'Password'), pass, h('span', { class: 'hint' }, 'At least 10 characters.')),
-    h('label', { class: 'field' }, h('span', {}, 'Password again'), again),
+    field('Username', user, 'Choose a username'),
+    field('Password', pass, 'At least 10 characters'),
+    field('Confirm password', again, 'Repeat your password'),
     h('div', { class: 'actions' }, submit),
   );
 
@@ -1792,7 +1844,11 @@ function showSetup(shebang) {
   const withShebang = () => [shebangEmbed('setup')];
 
   const card = h('div', { class: 'auth-body' });
-  authPage('Create your admin account', shebang, card);
+  document.body.classList.add('onboarding');
+  const info = shebang ? iconBtn('info', 'About Shebang services', { class: 'btn-quiet', onclick: servicesInfo }) : null;
+  render(h('section', { class: 'setup-shell setup-admin' }, setupRail(),
+    h('div', { class: 'setup-page' },
+      h('div', { class: 'auth-head' }, h('h1', {}, 'Create your admin account'), info), card)));
   if (shebang) oneWay(card, { shebang: withShebang, local: () => [form], focus: () => user.focus() }, shebangHere() ? 'shebang' : 'local');
   else card.append(form);
   if (!shebang || !shebangHere()) user.focus();
@@ -1823,14 +1879,209 @@ const STAR = 'starred';
 const HIDDEN = 'hidden';
 /** The group every core tub (and tubd's own containers) sits in. */
 const CORE_GROUP = 'tubs core';
-/** Trouble first, then what is under way, then what runs, then what is stopped. */
-const RANK = { bad: 0, warn: 1, busy: 2, ok: 3, paused: 4, off: 5 };
-/** Where a tub sorts: one the owner just started or stopped keeps its place until it gets there. @param {Tub} t */
-function rankOf(t) {
-  const moving = transit.get(t.name);
-  if (moving) return moving.from;
-  return RANK[tubStatus(t).tone];
+// Sorting never depends on health, transit or service state.
+/** @param {Tub} x @param {Tub} y */
+function byName(x, y) { return x.name.localeCompare(y.name); }
+// Store the order separately for the main grid, hidden tubs and each folder.
+function sortableTubs(/** @type {HTMLElement} */ grid, /** @type {string} */ scope) {
+  const key = 'tubs.order.' + scope;
+  /** @type {string[]} */
+  let order = [];
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) || '[]');
+    if (Array.isArray(saved)) order = saved.filter(n => typeof n === 'string');
+  } catch { /* alphabetical until the first move */ }
+  grid.classList.add('sortable-tubs');
+  const tiles = () => /** @type {HTMLElement[]} */ ([...grid.querySelectorAll('.tile[data-tub]')]);
+  /** @type {HTMLElement|null} */
+  /** @type {HTMLElement|null} */
+  let picked = null;
+  /** @type {HTMLElement|null} */
+  let floating = null;
+  /** @type {HTMLElement|null} */
+  let previous = null;
+  let originalIndex = -1;
+  let timer = 0, frame = 0, pointer = -1, x = 0, y = 0, left = 0, top = 0, moved = false;
+  const dialog = grid.closest('dialog');
+  const done = btn('check','Done',{class:'btn btn-primary finish-arranging', onclick:finish});
+  const tile = (/** @type {EventTarget|null} */ node) => node instanceof Element ? /** @type {HTMLElement|null} */ (node.closest('.tile[data-tub]')) : null;
+  function save() {
+    order = tiles().map(t => t.dataset.tub || '');
+    try { localStorage.setItem(key, JSON.stringify(order)); }
+    catch { toast('Position changed for this visit only.', 'bad'); }
+  }
+  // Measure the layout slots independently of the ongoing slide and wiggle animations.
+  /** @param {HTMLElement} from @param {HTMLElement} to */
+  function shift(from,to) {
+    if (from === to) return;
+    const list = tiles();
+    const before = list.map(t => t.getBoundingClientRect());
+    if (list.indexOf(from) < list.indexOf(to)) to.after(from);
+    else to.before(from);
+    if (calm()) return;
+    list.forEach((t,i) => {
+      if (t === from && floating) return;
+      t.getAnimations().filter(a => a.id === 'slide-tub').forEach(a => a.cancel());
+      const after = t.getBoundingClientRect();
+      const dx = before[i].x-after.x, dy = before[i].y-after.y;
+      if (Math.abs(dx)+Math.abs(dy)>2) t.animate([
+        {transform:`translate(${dx}px,${dy}px)`}, {transform:'none'}
+      ],{id:'slide-tub',duration:265,easing:'cubic-bezier(.2,.85,.28,1)'});
+    });
+  }
+  function follow() {
+    if (!floating || !picked) return;
+    const rect = grid.getBoundingClientRect();
+    // In a single column, keep the full card on screen as the finger drifts.
+    const single = rect.width < floating.offsetWidth * 2;
+    const px = single ? rect.left : x-left;
+    floating.style.translate = `${px}px ${y-top}px`;
+    const cx = px+floating.offsetWidth/2-rect.left;
+    const cy = y-top+floating.offsetHeight/2-rect.top;
+    const to = tiles().find(t => Math.abs(cx-t.offsetLeft-t.offsetWidth/2)<t.offsetWidth*.48 &&
+      Math.abs(cy-t.offsetTop-t.offsetHeight/2)<t.offsetHeight*.48);
+    if (to) shift(picked,to);
+  }
+  function scrollEdge() {
+    if (!floating) return;
+    const bounds = dialog?.getBoundingClientRect();
+    const delta = y < (bounds?.top ?? 0)+52 ? -9 : y > (bounds?.bottom ?? innerHeight)-52 ? 9 : 0;
+    if (delta && moved) {
+      (dialog || window).scrollBy(0,delta);
+      follow();
+    }
+    frame = requestAnimationFrame(scrollEdge);
+  }
+  function release() {
+    clearTimeout(timer);
+    timer = 0;
+    cancelAnimationFrame(frame);
+    if (pointer >= 0 && grid.hasPointerCapture(pointer)) grid.releasePointerCapture(pointer);
+    pointer = -1;
+    grid.classList.remove('dragging');
+    floating?.remove();
+    floating = null;
+    previous = null;
+  }
+  function cancel() {
+    const home = tiles()[originalIndex];
+    if (floating && picked && home) shift(picked,home);
+    release();
+  }
+  function finish() {
+    cancel();
+    picked?.classList.remove('picked');
+    picked = null;
+    done.remove();
+    grid.classList.remove('arranging');
+    document.removeEventListener('pointerdown',outside,true);
+    document.removeEventListener('keydown',escape,true);
+    window.removeEventListener('hashchange',finish);
+    window.removeEventListener('blur',finish);
+    dialog?.removeEventListener('close',finish);
+  }
+  function outside(/** @type {PointerEvent} */ e) {
+    if (e.target instanceof Node && !grid.contains(e.target) && !done.contains(e.target)) finish();
+  }
+  function escape(/** @type {KeyboardEvent} */ e) {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(); }
+  }
+  function lift(/** @type {HTMLElement} */ item) {
+    timer = 0;
+    if (!grid.isConnected || !grid.contains(item)) return release();
+    originalIndex = tiles().indexOf(item);
+    previous = picked;
+    previous?.classList.remove('picked');
+    picked = item;
+    const rect = item.getBoundingClientRect();
+    left = x-rect.left; top = y-rect.top;
+    floating = /** @type {HTMLElement} */ (item.cloneNode(true));
+    delete floating.dataset.tub;
+    floating.inert = true;
+    floating.classList.add('floating-tub');
+    floating.querySelectorAll('[id]').forEach(el => el.removeAttribute('id'));
+    Object.assign(floating.style,{width:rect.width+'px',height:rect.height+'px',translate:`${rect.x}px ${rect.y}px`});
+    (dialog || document.body).append(done,floating);
+    grid.classList.add('arranging','dragging');
+    item.classList.add('picked');
+    grid.setPointerCapture(pointer);
+    document.addEventListener('pointerdown',outside,true);
+    document.addEventListener('keydown',escape,true);
+    window.addEventListener('hashchange',finish);
+    window.addEventListener('blur',finish);
+    dialog?.addEventListener('close',finish);
+    frame = requestAnimationFrame(scrollEdge);
+  }
+  grid.addEventListener('pointerdown', e => {
+    if (pointer !== -1 || e.button !== 0 || !e.isPrimary || !(e.target instanceof Element) || e.target.closest('button,.tile-actions,.tile-project')) return;
+    const item = tile(e.target);
+    if (!item || tiles().length < 2) return;
+    pointer = e.pointerId;
+    x = e.clientX; y = e.clientY; moved = false;
+    if (done.isConnected) { e.preventDefault(); lift(item); }
+    else timer = window.setTimeout(() => lift(item),400);
+  });
+  grid.addEventListener('pointermove', e => {
+    if (e.pointerId !== pointer || (!moved && Math.hypot(e.clientX-x,e.clientY)<7)) return;
+    if (!floating) return release();
+    moved = true;
+    x = e.clientX; y = e.clientY;
+    follow();
+  });
+  grid.addEventListener('pointerleave', () => { if (timer) release(); });
+  grid.addEventListener('touchmove', e => {
+    if (floating && e.cancelable) e.preventDefault();
+  }, {passive:false});
+  grid.addEventListener('pointerup', e => {
+    if (e.pointerId !== pointer) return;
+    if (floating && picked) {
+      const place = !moved && previous && previous !== picked;
+      if (place && previous) shift(previous,picked);
+      if (place || moved) {
+        save();
+        const dest = picked.getBoundingClientRect();
+        picked.classList.remove('picked');
+        if (!calm() && !place) {
+          const copy = floating;
+          floating = null;
+          copy.animate([{translate:copy.style.translate},{translate:`${dest.x}px ${dest.y}px`,scale:1,rotate:'0deg'}],
+            {duration:170,easing:'ease-out'}).finished.finally(() => copy.remove());
+        }
+        picked = null;
+      }
+    }
+    release();
+  });
+  grid.addEventListener('pointercancel', e => { if (e.pointerId === pointer) cancel(); });
+  grid.addEventListener('lostpointercapture', e => { if (e.target === grid && e.pointerId === pointer) cancel(); });
+  grid.addEventListener('contextmenu', e => { if (done.isConnected || timer) e.preventDefault(); });
+  grid.addEventListener('dragstart', e => { if (tile(e.target)) e.preventDefault(); });
+  grid.addEventListener('click', e => {
+    if (done.isConnected) { e.preventDefault(); e.stopPropagation(); }
+  },true);
+  grid.addEventListener('keydown', e => {
+    const from = tile(e.target);
+    if (!from || floating || (!done.isConnected && !e.altKey) || !['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)) return;
+    e.preventDefault();
+    const list = tiles();
+    const cols = list.filter(t => t.offsetTop === list[0].offsetTop).length;
+    const step = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' ? -cols : cols;
+    const to = list[list.indexOf(from)+step];
+    if (to) { shift(from,to); save(); from.querySelector('a')?.focus({preventScroll:true}); }
+  });
+  return {
+    busy: () => !!timer || done.isConnected,
+    /** @param {Tub[]} tubs */
+    sort(tubs) {
+      const rank = new Map(order.map((name,i) => [name,i]));
+      return tubs.sort((a,b) => (rank.get(a.name) ?? Infinity) - (rank.get(b.name) ?? Infinity) || byName(a,b));
+    }
+  };
 }
+
+
+/** @param {Tub} t */
+function fullTub(t) { return !t.site || !!t.site.kv; }
 
 /** Where a tub shows on the tubs page. @param {Tub} t @returns {'core' | 'hidden' | 'list'} */
 function placeOf(t) {
@@ -1852,7 +2103,7 @@ function tubTile(t, refresh, o = {}) {
   const running = t.services.some((s) => s.state === 'running');
   const frozen = st.tone === 'paused' || transit.get(t.name)?.label === 'Resuming';
   const busy = !!t.activity || transit.has(t.name);
-  const go = (/** @type {'start' | 'stop' | 'pause' | 'resume'} */ a) => startStop(t.name, a, refresh, RANK[st.tone]);
+  const go = (/** @type {'start' | 'stop' | 'pause' | 'resume'} */ a) => startStop(t.name, a, refresh);
   const where =
     st.tone === 'busy'
       ? h('span', { class: 'tile-state' }, pending(st.label))
@@ -1996,7 +2247,7 @@ function coreTile(c) {
 async function tubsAndCore() {
   /** @type {[Tub[], CoreContainer[]]} */
   const [tubs, core] = await Promise.all([api('GET', '/v1/tubs'), api('GET', '/v1/core').catch(() => [])]);
-  return { tubs: tubs ?? [], core: core ?? [] };
+  return { tubs: (tubs ?? []).filter(fullTub), core: core ?? [] };
 }
 
 /**
@@ -2008,6 +2259,7 @@ function groupDialog(name, after) {
   const isCore = name === CORE_GROUP;
   let current = name;
   const grid = h('div', { class: 'tiles folder-tiles' }, skelTiles(2).children);
+  const ordering = sortableTubs(grid, 'folder.' + name);
   const title = h('h2', { class: 'dlg-title folder-title' }, disc(isCore ? 'off' : 'ok', isCore ? 'layers' : 'folder'), h('span', {}, name));
   const d = dialog((close) => {
     const rename = isCore
@@ -2067,7 +2319,8 @@ function groupDialog(name, after) {
   const draw = async () => {
     const { tubs, core } = await tubsAndCore();
     const members = tubs.filter((t) => (isCore ? placeOf(t) === 'core' : t.group === current && placeOf(t) !== 'core'));
-    members.sort((x, y) => rankOf(x) - rankOf(y) || x.name.localeCompare(y.name));
+    if (ordering.busy()) return;
+    ordering.sort(members);
     const tiles = [...(isCore ? core.map(coreTile) : []), ...members.map((t) => tubTile(t, draw, { compact: true }))];
     renew(grid, ...(tiles.length ? tiles : [h('p', { class: 'muted small' }, isCore ? 'Nothing here yet.' : 'No tubs left in this group.')]));
     if (first) arrive([...grid.children]);
@@ -2131,9 +2384,7 @@ function organizeDialog(t, after) {
     api('GET', '/v1/groups').then((/** @type {{ name: string }[]} */ gs) => groupList.replaceChildren(...gs.map((g) => h('option', { value: g.name }))), () => undefined);
     const group = h('input', { type: 'text', value: t.group ?? '', maxLength: 32, list: 'group-names', placeholder: 'No group', autocomplete: 'off' });
     const save = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Save');
-    return [
-      dlgTitle('tag', `Tags and group for ${t.name}`),
-      h(
+    const form = h(
         'form',
         {
           class: 'organize-form',
@@ -2160,19 +2411,252 @@ function organizeDialog(t, after) {
         h('label', { class: 'field' }, h('span', {}, 'Group'), group, groupList, h('span', { class: 'hint' }, 'Tubs in a group share one folder on the tubs page. A new name makes a new group.')),
         h('div', { class: 'field' }, h('span', {}, 'Tags'), chips),
         h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), save),
-      ),
+      );
+    saveOnEdit(form,save);
+    return [
+      dlgTitle('tag', `Tags and group for ${t.name}`),
+      form,
     ];
   });
+}
+
+/** @typedef {{id:string, kind:'page'|'function'|'file', path:string, url:string, bytes:number, expires:number|null, refs:string[]}} CdnItem */
+// Presets start at publication. A custom deadline is a local wall-clock time.
+function expiryPicker() {
+  const choices = ['Never', '1 hour', '1 day', '7 days', 'Custom'];
+  let choice = 0;
+  const date = new Date(Date.now() + 86400000);
+  date.setSeconds(0, 0);
+  const month = new Date(date.getFullYear(), date.getMonth(), 1);
+  const days = h('div', { class: 'expiry-days' });
+  const caption = h('strong', { 'aria-live': 'polite' });
+  const summary = h('small', { class: 'muted', 'aria-live': 'polite' });
+  const value = () => choice === 4 ? date.getTime() : choice ? Date.now() + [0,1,24,168][choice] * 3600000 : undefined;
+  const describe = () => {
+    const at = value();
+    setText(summary, at ? new Date(at).toLocaleString(undefined, { dateStyle:'medium', timeStyle:'short' }) : 'No expiry');
+  };
+  /** @param {string} label @param {number} count @param {number} current */
+  function clock(label, count, current) {
+    return h('select', { 'aria-label': label }, Array.from({length:count}, (_,i) =>
+      h('option', { value:String(i), selected:i === current }, String(i).padStart(2,'0'))));
+  }
+  const hours = clock('Hour',24,date.getHours());
+  const minutes = clock('Minute',60,date.getMinutes());
+  function time() {
+    date.setHours(Number(hours.value), Number(minutes.value));
+    hours.value = String(date.getHours());
+    minutes.value = String(date.getMinutes());
+    describe();
+  }
+  hours.onchange = minutes.onchange = time;
+  const prev = h('button', { type:'button', 'aria-label':'Previous month' }, '‹');
+  const next = h('button', { type:'button', 'aria-label':'Next month' }, '›');
+  function calendar() {
+    const y = month.getFullYear(), m = month.getMonth();
+    const today = new Date();
+    today.setHours(0,0,0,0);
+    prev.disabled = month <= today;
+    setText(caption, month.toLocaleDateString(undefined, { month:'long', year:'numeric' }));
+    days.replaceChildren(...['Mo','Tu','We','Th','Fr','Sa','Su'].map(s => h('small',{},s)));
+    for (let i=0; i<(month.getDay()+6)%7; i++) days.append(h('span'));
+    for (let i=1; i<=new Date(y,m+1,0).getDate(); i++) {
+      const day = new Date(y,m,i);
+      const button = h('button', { type:'button', disabled:day < today, 'aria-label':day.toLocaleDateString(undefined,{dateStyle:'full'}),
+        'aria-pressed':String(day.toDateString() === date.toDateString()), onclick:() => {
+          date.setFullYear(y,m,i);
+          time();
+          for (const el of days.querySelectorAll('button')) el.setAttribute('aria-pressed', String(el === button));
+        } }, String(i));
+      days.append(button);
+    }
+  }
+  prev.onclick = () => { month.setMonth(month.getMonth()-1); calendar(); };
+  next.onclick = () => { month.setMonth(month.getMonth()+1); calendar(); };
+  const custom = h('div', { class:'expiry-custom', hidden:true },
+    h('div', { class:'expiry-heading' }, prev,caption,next), days,
+    h('div', { class:'expiry-time' }, icon('clock',16), 'Local time',hours,':',minutes));
+  const presets = h('div', { class:'expiry-presets', role:'group', 'aria-label':'Expiry' },
+    choices.map((label,i) => h('button',{ type:'button', 'aria-pressed':String(!i), onclick:() => {
+      choice = i;
+      presets.querySelectorAll('button').forEach((b,j) => b.setAttribute('aria-pressed',String(i===j)));
+      custom.hidden = i !== 4;
+      if (!custom.hidden) calendar();
+      describe();
+    } }, label)));
+  describe();
+  return { value, el:h('div',{class:'expiry-picker'}, h('div',{class:'expiry-heading'},h('strong',{},'Expires'),summary),presets,custom) };
+}
+
+async function showCdn() {
+  const address = h('p', { class: 'muted small' }, 'Checking address…');
+  const results = h('div', { class: 'cdn-results' }, skelRows(3));
+  const search = h('input', { type: 'search', placeholder: 'Search paths', 'aria-label': 'Search CDN paths' });
+  const filters = h('div', { class: 'cdn-filters', role: 'group', 'aria-label': 'Resource type' });
+  const upload = btn('upload', 'Upload files', { class: 'btn btn-primary cdn-upload', onclick: () => edit(false) });
+  const create = btn('plus', 'New function', { class: 'btn cdn-create', onclick: () => edit(true) });
+  const legacy = h('div');
+  const root = h('div', { class: 'cdn' },
+    h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'CDN & Functions'), address), h('div', { class: 'row' }, create, upload)),
+    h('section', { class: 'panel cdn-library' }, h('div', { class: 'cdn-tools' }, filters, search), results), legacy);
+  render(root);
+  let filter = location.hash.endsWith('/functions') ? 'function' : 'all';
+  /** @type {CdnItem[]} */
+  let items = [];
+  let origin = '';
+  const labels = { all: 'All', page: 'Pages', file: 'Files', function: 'Functions' };
+  const symbols = { page: 'globe', file: 'file', function: 'terminal' };
+  /** @param {CdnItem} item */
+  async function remove(item) {
+    const used = items.filter(r => r.refs.includes(item.path)).map(r => r.path);
+    if (!await confirmDialog({ title: 'Delete ' + item.path + '?', words: 'Its public link will stop working.' + (used.length ? ' Linked from ' + used.join(', ') + '.' : ''), act: 'Delete', danger: true })) return;
+    await api('DELETE', '/v1/cdn/' + item.id);
+    await refresh();
+  }
+  /** @param {string} url */
+  async function copy(url) {
+    try { await navigator.clipboard.writeText(url); toast('Link copied'); }
+    catch { toast('Copy unavailable. Open the link to copy its address.', 'bad'); }
+  }
+  const draw = () => {
+    filters.replaceChildren(...Object.entries(labels).map(([key, label]) =>
+      h('button', { type: 'button', 'aria-pressed': String(key === filter), onclick: () => {
+        filter = key; draw(); filters.querySelectorAll('button')[Object.keys(labels).indexOf(key)]?.focus();
+      } }, label, h('small', {}, String(items.filter(i => key === 'all' || i.kind === key).length)))));
+    const visible = items.filter(i => (filter === 'all' || filter === i.kind) && i.path.toLowerCase().includes(search.value.trim().toLowerCase()));
+    const byPath = new Map(items.map(i => [i.path, i]));
+    if (!visible.length) {
+      results.replaceChildren(h('div', { class: 'empty cdn-empty' }, icon('cloud', 34),
+        h('h2', {}, items.length ? 'No matches' : 'Publish your first file'),
+        h('p', { class: 'muted' }, items.length ? 'Try a different path or filter.' : 'Upload an HTML page, image or other file to get a public link. Add a function for requests that don’t need storage.')));
+      return;
+    }
+    results.replaceChildren(...visible.map(item => {
+      const links = item.refs.map(ref => {
+        const linked = byPath.get(ref);
+        return linked ? h('a', { href: linked.url, target: '_blank', rel: 'noopener noreferrer' }, icon(symbols[linked.kind], 14), ref)
+          : h('span', { class: 'muted' }, icon('alert', 14), ref + ' · Missing');
+      });
+      return h('article', { class: 'cdn-item', dataset: { kind: item.kind } },
+        h('span', { class: 'cdn-symbol' }, icon(symbols[item.kind], 21)),
+        h('div', { class: 'cdn-main' },
+          h('a', { class: 'cdn-link', href: item.url, target: '_blank', rel: 'noopener noreferrer' }, item.path, icon('external', 14)),
+          h('small', { class: 'muted' }, (item.kind === 'function' ? 'Worker · HTTP' : item.kind === 'page' ? 'Page' : 'File') + ' · ' + bytes(item.bytes)),
+          item.kind === 'page' ? h('div', { class: 'cdn-links' }, links.length ? links : 'No linked resources detected') : null),
+        h('small', { class: 'cdn-time muted' }, item.expires ? 'Expires ' + new Date(item.expires).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'No expiry'),
+        h('div', { class: 'cdn-actions' },
+          iconBtn('copy', 'Copy link to ' + item.path, { class: 'btn-quiet', onclick: () => copy(item.url) }),
+          iconBtn('trash', 'Delete ' + item.path, { class: 'btn-quiet', onclick: () => remove(item).catch(err => toast(err.message, 'bad')) })));
+    }));
+  };
+  search.oninput = draw;
+  let previous = '';
+  async function refresh() {
+    const data = await api('GET', '/v1/cdn');
+    const next = JSON.stringify(data);
+    if (!root.isConnected || next === previous) return;
+    previous = next;
+    items = data.items;
+    origin = data.origin;
+    setText(address, origin || 'Connect a domain in Settings to publish files.');
+    upload.disabled = create.disabled = !origin;
+    draw();
+  }
+  /** @param {boolean} fn */
+  function edit(fn) {
+    const picker = h('input', { type: 'file', multiple: true, required: true, 'aria-label': 'Choose files' });
+    const name = h('input', { type: 'text', placeholder: fn ? 'greeting' : 'images', required: fn, autocomplete: 'off' });
+    const code = h('textarea', { rows: 8, spellcheck: false, required: true, maxlength: 65536, 'aria-label': 'Worker module' });
+    code.value = "export default {\n  async fetch(request, env, ctx) {\n    const url = new URL(request.url);\n    const name = url.searchParams.get(\"name\") || \"world\";\n    return Response.json({ message: \"Hello, \" + name });\n  }\n};";
+    const endpoint = h('p', { class: 'muted small' });
+    const previewPath = () => setText(endpoint, 'Public at ' + origin + (fn ? '/api/' + (name.value.trim() || 'greeting') : '/') + ' · Anyone with the link can access it.');
+    name.oninput = previewPath;
+    previewPath();
+    const moduleFile = h('input', { type: 'file', accept: '.js,.mjs', hidden: true });
+    moduleFile.onchange = async () => {
+      const file = moduleFile.files?.[0];
+      if (!file) return;
+      moduleFile.value = '';
+      if (file.size > 65536) return setText(error, 'Use a JavaScript module up to 64 KiB.');
+      try {
+        code.value = await file.text();
+        if (!name.value) name.value = file.name.replace(/\.m?js$/i, '').toLowerCase().replace(/[^a-z0-9-]+/g, '-');
+        previewPath();
+        setText(error, '');
+      } catch { setText(error, 'Couldn’t read this module.'); }
+    };
+    const expiry = expiryPicker();
+    const error = h('div', { class: 'bad small', role: 'alert' });
+    const publish = btn('upload', fn ? 'Publish function' : 'Upload', { type: 'submit', class: 'btn btn-primary' });
+    const done = new Set();
+    dialog(close => {
+      const form = h('form', { class: 'cdn-form' },
+        dlgTitle(fn ? 'terminal' : 'upload', fn ? 'New Worker function' : 'Upload files'),
+        endpoint,
+        fn ? null : h('label', {}, 'Files · Up to 32 MB each', picker),
+        h('label', {}, fn ? 'Function name' : 'Folder (optional)', name),
+        fn ? [h('div', { class: 'cdn-module' },
+          h('div', { class: 'row' }, h('strong', {}, 'Worker module'), moduleFile,
+            btn('upload', 'Load .js', { type: 'button', class: 'btn btn-quiet btn-small', onclick: () => moduleFile.click() })), code),
+          h('p', { class: 'muted small' }, 'Export a fetch handler that returns a Response. You can fetch public URLs. Use a tub for persistent storage.')] :
+          h('p', { class: 'muted small' }, 'HTML files become pages. Link files by relative path and call functions with fetch("/api/name").'),
+        expiry.el, error,
+        h('div', { class: 'actions' }, btn('x', 'Cancel', { class: 'btn btn-quiet', onclick: close }), publish));
+      picker.onchange = () => done.clear();
+      form.onsubmit = async e => {
+        e.preventDefault();
+        const expires = expiry.value();
+        if (expires !== undefined && !(expires > Date.now())) return setText(error, 'Choose a future expiry.');
+        if (fn && new Blob([code.value]).size > 65536) return setText(error, 'Use a JavaScript module up to 64 KiB.');
+        const path = name.value.trim().replace(/^\/+|\/+$/g, '');
+        const files = Array.from(picker.files ?? []);
+        if (files.some(f => f.size > 32 * 1024 * 1024)) return setText(error, 'Each file must be 32 MB or smaller.');
+        publish.disabled = true;
+        try {
+          if (fn) await api('POST', '/v1/cdn/functions', { name: path, code: code.value, expires });
+          else for (const file of files) {
+            if (done.has(file)) continue;
+            const query = new URLSearchParams({ path: path ? path + '/' + file.name : file.name });
+            if (expires) query.set('expires', String(expires));
+            await api('PUT', '/v1/cdn/files?' + query, file);
+            done.add(file);
+          }
+          filter = 'all';
+          search.value = '';
+          close();
+          toast(fn ? 'Function published' : 'Files published');
+        } catch (err) {
+          setText(error, (done.size ? done.size + ' published. ' : '') + (err instanceof Error ? err.message : 'Upload failed.'));
+        } finally {
+          publish.disabled = false;
+          await refresh().catch(() => toast('Couldn’t refresh the library', 'bad'));
+        }
+      };
+      return [form];
+    });
+  }
+  upload.disabled = create.disabled = true;
+  await refresh();
+  if (!root.isConnected) return;
+  poll(async () => { if (items.some(i => i.expires && i.expires <= Date.now())) await refresh(); });
+  // Keep pre-library deployments reachable without mixing their controls with CDN uploads.
+  const old = /** @type {Tub[]} */ (await api('GET', '/v1/tubs').catch(() => []));
+  const sites = old.filter(t => t.site && !t.site.kv && placeOf(t) === 'list');
+  if (sites.length) legacy.append(h('details', { class: 'panel cdn-legacy' }, h('summary', {}, 'Earlier site deployments · ' + sites.length),
+    sites.map(t => h('p', {}, t.publicUrl || t.url ? h('a', { href: t.publicUrl || t.url, target: '_blank', rel: 'noopener noreferrer' }, t.name, icon('external', 14)) : t.name))));
 }
 
 async function showTubs() {
   const tally = h('div', { class: 'tally' }, skel('skel-line w-30 thin'));
   const body = h('div', {}, skelTiles(4));
+  const stage = h('div', { class: 'fleet-stage' }, body);
   const grid = h('div', { class: 'tiles fleet' });
   const folders = h('div', { class: 'fleet-folders' });
   const coreMenu = h('div', { class: 'core-group', hidden: true },
     iconBtn('layers', 'Tubs core', { class: 'group-open', onclick: () => groupDialog(CORE_GROUP, refresh) }));
   const hiddenGrid = h('div', { class: 'tiles' });
+  const ordering = sortableTubs(grid, 'main');
+  const hiddenOrder = sortableTubs(hiddenGrid, 'hidden');
   const hiddenCount = h('span', { class: 'fold-count' });
   const hidden = h('details', { class: 'hidden-tubs' }, h('summary', {}, icon('eye-off', 16), h('span', {}, 'Hidden'), hiddenCount, icon('chevron', 16)), hiddenGrid);
   // Cards (the tiles, grouped) or a table (every tub on a line, with what it uses), as in Coolify; remembered here.
@@ -2181,17 +2665,33 @@ async function showTubs() {
     'div',
     { class: 'view-switch', role: 'group', 'aria-label': 'Show tubs as' },
     ...[['cards', 'grid', 'Cards'], ['table', 'table', 'Table']].map(([id, ic, word]) =>
-      h('button', { type: 'button', class: 'view-opt', 'aria-pressed': String(view === id), 'aria-label': word, 'data-tip': word, dataset: { view: id }, onclick: () => {
-        view = /** @type {string} */ (id);
-        try {
-          localStorage.setItem('tubs.view', view);
-        } catch {
-          // not remembered
-        }
-        for (const b of views.querySelectorAll('.view-opt')) b.setAttribute('aria-pressed', String(/** @type {HTMLElement} */ (b).dataset.view === view));
+      h('button', { type: 'button', class: 'view-opt', 'aria-pressed': String(view === id), 'aria-label': word, 'data-tip': word, dataset: { view: id }, onclick: async () => {
+        if (id === view || stage.hasAttribute('aria-busy')) return;
+        const before = view;
+        const loading = h('div',{class:'view-loading'}, pending(id === 'table' ? 'Loading list' : 'Loading grid'));
+        stage.setAttribute('aria-busy','true');
+        body.inert = true;
+        stage.append(loading);
+        view = id;
+        const paint = () => views.querySelectorAll('button').forEach(b => {
+          b.disabled = stage.hasAttribute('aria-busy');
+          b.setAttribute('aria-pressed',String(b.dataset.view === view));
+        });
+        paint();
         drawn = '';
-        usageAt = 0;
-        void refresh();
+        try {
+          await refresh();
+          try { localStorage.setItem('tubs.view',view); } catch { /* session only */ }
+        } catch (err) {
+          view = before;
+          drawn = '';
+          toast(err instanceof Error ? err.message : 'Could not switch views','bad');
+        } finally {
+          loading.remove();
+          stage.removeAttribute('aria-busy');
+          body.inert = false;
+          paint();
+        }
       } }, icon(ic, 16)),
     ),
   );
@@ -2200,18 +2700,20 @@ async function showTubs() {
   const github = btn('github', 'From GitHub', { 'data-tip': 'From GitHub', class: 'btn', onclick: () => sourceDialog(undefined, undefined) });
   const deploy = btn('upload', 'Deploy', { 'data-tip': 'Deploy', class: 'btn btn-primary', onclick: () => deployDialog() });
   render(
-    h('div', { class: 'page-head fleet-head' }, h('div', {}, h('h1', {}, 'Tubs'), tally),
+    h('div', { class: 'page-head fleet-head' }, h('div', {}, h('h1', { class: 'fleet-logo', 'aria-label': 'Tubs' }, 'tub', h('span', { class: 'brand-s' }, 's')), tally),
       h('div', { class: 'row' }, views, coreMenu, templates, github, deploy)),
-    body,
+    stage,
   );
   let drawn = '';
+  const profiles = projectProfiles();
   let first = true;
 
   const refresh = async () => {
     const { tubs, core } = await tubsAndCore();
+    if (ordering.busy() || hiddenOrder.busy()) return;
     await freshUsage(tubs, view === 'table');
     const key = JSON.stringify([view, tubs, core, [...transit.keys()], [...tubUsage]]);
-    if (key === drawn) return;
+    if ((key === drawn && !profiles.expired()) || ordering.busy() || hiddenOrder.busy()) return;
     drawn = key;
     coreMenu.hidden = !core.length && !tubs.some(t => placeOf(t) === 'core');
     // A running controller is normal before the first app. Leave Core
@@ -2235,13 +2737,12 @@ async function showTubs() {
       );
       return;
     }
-    const byRank = (/** @type {Tub} */ x, /** @type {Tub} */ y) => rankOf(x) - rankOf(y) || x.name.localeCompare(y.name);
     const listed = tubs.filter((t) => placeOf(t) === 'list');
-    const loose = listed.filter((t) => !t.group).sort(byRank);
+    const loose = ordering.sort(listed.filter((t) => !t.group));
     /** @type {Map<string, Tub[]>} */
     const groups = new Map();
     for (const t of listed.filter((x) => x.group)) groups.set(/** @type {string} */ (t.group), [...(groups.get(/** @type {string} */ (t.group)) ?? []), t]);
-    const hid = tubs.filter((t) => placeOf(t) === 'hidden').sort(byRank);
+    const hid = hiddenOrder.sort(tubs.filter((t) => placeOf(t) === 'hidden'));
 
     // Core and hidden tubs have their own status inside their folders.
     const all = listed.map((t) => ({ t, st: tubStatus(t) }));
@@ -2269,15 +2770,17 @@ async function showTubs() {
     renew(folders, ...[...groups].sort(([x], [y]) => x.localeCompare(y)).map(([g, members]) => groupTile(g, members, refresh)));
     /** @type {Project[]} */
     const projects = tubs.some((t) => t.project) ? await api('GET', '/v1/projects').catch(() => []) : [];
-    const strip = projectStrip(projects);
+    if (ordering.busy() || hiddenOrder.busy()) { drawn = ''; return; }
+    const strip = projectStrip(projects,tubs,profiles,async () => { drawn = ''; await refresh(); });
     renew(hiddenGrid, ...hid.map((t) => tubTile(t, refresh)));
     hiddenCount.textContent = String(hid.length);
     hidden.hidden = !hid.length;
     if (view === 'table') {
-      renew(table, tubTable(listed.sort(byRank), refresh));
+      renew(table, tubTable(listed.sort(byName), refresh));
       body.replaceChildren(...(strip ? [strip] : []), table, hidden);
       return;
     }
+    ordering.sort(loose);
     renew(grid, ...loose.map(t => tubTile(t, refresh)));
     body.replaceChildren(...(strip ? [strip] : []), ...(groups.size ? [folders] : []), grid, hidden);
     if (first) arrive([...grid.children]);
@@ -2292,9 +2795,7 @@ async function showTubs() {
 // ---- Projects ---------------------------------------------------------------------
 // A project is several tubs, here and on other instances on the same mesh head,
 // that name it in tub.yaml (project:). The Tubs page lists them above the tubs;
-// a project's page shows which part runs where: each instance a blob holding its
-// parts, joined to the others by a strand, the mesh that lets the parts reach
-// each other by name.
+// each project's page groups its parts by instance.
 
 /** @typedef {{ part: string, place?: string, here: boolean, state?: 'running' | 'partial' | 'stopped', machine?: string, address?: string, online?: boolean, lastHandshakeAt?: string }} ProjectPart */
 /** @typedef {{ name: string, parts: ProjectPart[], clashes: string[], note?: string }} Project */
@@ -2314,112 +2815,201 @@ function partWord(p) {
   return p.online ? 'On the mesh' : p.lastHandshakeAt ? `Last heard ${ago(p.lastHandshakeAt)}` : 'Not heard from';
 }
 
-/** The places a project's parts run on, this instance first. @param {Project} p */
-function placesOf(p) {
-  return [...new Set(p.parts.map(placeOfPart))];
+// Each instance owns its parts. Keep the local machine separate even when a
+// remote instance shares its name. Unnamed peers only have a machine identity.
+/** @typedef {{name:string, here:boolean, parts:ProjectPart[]}} ProjectHost */
+/** @param {Project} project */
+function projectHosts(project) {
+  /** @type {Map<string,ProjectHost>} */
+  const hosts = new Map();
+  for (const part of project.parts) {
+    const key = part.here ? 'local' : part.place ? 'name:' + part.place : 'machine:' + (part.machine || part.part);
+    if (!hosts.has(key)) hosts.set(key, { name: part.place || part.machine || placeOfPart(part), here: part.here, parts: [] });
+    hosts.get(key)?.parts.push(part);
+  }
+  return [...hosts.values()];
 }
 
-let mapIds = 0;
-/**
- * A project as blobs: each instance a blob with its parts in it, joined to the
- * next by a strand of the same stuff. Small on the Tubs page, large on the
- * project's own.
- * @param {Project} p @param {boolean} [small]
- */
-function projectMap(p, small = false) {
-  const places = placesOf(p);
-  const n = Math.max(places.length, 1);
-  const W = small ? 240 : 760;
-  const H = small ? 92 : 250;
-  const R = small ? 26 : 74;
-  const dot = small ? 5 : 15;
-  const id = `goo-${++mapIds}`;
-  const el = (/** @type {string} */ tag, /** @type {Record<string, string | number>} */ attrs = {}, /** @type {(Element | string)[]} */ ...kids) => {
-    const e = document.createElementNS(SVG_NS, tag);
-    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
-    for (const c of kids) e.append(c);
-    return e;
+/** @type {IconLook | undefined} */
+let homeProfile;
+let homeName = '';
+/** @typedef {{name:string, profile?:IconLook, tubs?:{name:string,mesh?:string}[]}} ProfilePeer */
+/** @typedef {{instances?:ProfilePeer[], workers?:ProfilePeer[]}} ProjectFleet */
+
+/** Load portraits independently so an unreachable worker never holds up the page. */
+function projectProfiles() {
+  /** @type {Promise<ProjectFleet> | undefined} */
+  let pending;
+  let expires = 0;
+  const load = () => {
+    if (!pending || Date.now() >= expires) {
+      expires = Date.now() + 120000;
+      pending = api('GET', '/v1/fleet?profiles=true').catch(() => ({}));
+    }
+    return pending;
   };
-  const centers = places.map((_, i) => ({ x: (W * (i + 0.5)) / n, y: small ? H / 2 : R + 30 }));
-  /** @type {{ p: ProjectPart, x: number, y: number }[]} */
-  const dots = [];
-  places.forEach((pl, i) => {
-    const mine = p.parts.filter((x) => placeOfPart(x) === pl);
-    const c = /** @type {{ x: number, y: number }} */ (centers[i]);
-    const ring = mine.length === 1 ? 0 : R * 0.5;
-    mine.forEach((x, k) => {
-      const a = -Math.PI / 2 + (2 * Math.PI * k) / mine.length;
-      dots.push({ p: x, x: c.x + ring * Math.cos(a), y: c.y + ring * Math.sin(a) });
-    });
+  load.expired = () => !!pending && Date.now() >= expires;
+  return load;
+}
+
+/** @param {ProjectHost} host @param {ProjectFleet} fleet */
+function peerLook(host, fleet) {
+  const workers = fleet.workers?.filter(w => w.name === host.name && w.profile && Array.isArray(w.tubs) && w.tubs.some(t =>
+    t.mesh && host.parts.some(p => p.part === t.name && p.machine === t.mesh))) ?? [];
+  const peers = workers.length ? workers : fleet.instances?.filter(i => i.name === host.name) ?? [];
+  const look = peers.length === 1 ? peers[0]?.profile : undefined;
+  // Remote profiles are data, never CSS declarations or URLs to fetch.
+  const color = look?.color && /^#(?:[a-f\d]{3}|[a-f\d]{6})$/i.test(look.color) ? look.color : undefined;
+  if (typeof look?.iconUrl === 'string' && look.iconUrl.length < 700000 && /^data:image\/(png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/]+=*$/.test(look.iconUrl))
+    return { iconUrl: look.iconUrl, color };
+  if (typeof look?.icon === 'string' && /^[a-z0-9-]{1,80}$/.test(look.icon)) return { icon: look.icon, color };
+}
+
+/** @param {ProjectHost} host @param {ReturnType<typeof projectProfiles>} profiles */
+function hostIdentity(host, profiles) {
+  const portrait = h('span', { class: 'host-portrait' });
+  const el = h('span', { class: 'host-identity' }, portrait, h('strong', {}, host.name));
+  const hue = Array.from(host.name).reduce((n, ch) => (n * 31 + ch.charCodeAt(0)) % 360, 0);
+  const fallback = host.here ? '#ff8064' : `hsl(${hue} 68% 73%)`;
+  /** @param {IconLook} [look] */
+  function paint(look) {
+    const color = look?.color || fallback;
+    el.style.setProperty('--host-color', color);
+    const mark = host.here || look ? dashboardMark(look)
+      : h('span', { class: 'host-initial' }, host.name[0]?.toUpperCase());
+    portrait.replaceChildren(mark);
+  }
+  paint(host.here ? homeProfile : undefined);
+  if (!host.here && host.parts[0]?.place) profiles().then(fleet => {
+    const look = peerLook(host, fleet);
+    if (look) paint(look);
   });
-  const goo = el('g', { class: 'pmap-goo', filter: `url(#${id})` });
-  places.forEach((pl, i) => {
-    const c = /** @type {{ x: number, y: number }} */ (centers[i]);
-    const here = p.parts.some((x) => x.here && placeOfPart(x) === pl);
-    goo.append(el('circle', { cx: c.x, cy: c.y, r: R * 0.82, class: here ? 'pmap-blob here' : 'pmap-blob' }));
+  return el;
+}
+
+/** @param {ProjectPart} part */
+function partLink(part) {
+  return part.here ? h('a', { href: '#/tub/' + encodeURIComponent(part.part) }, part.part) : h('span', {}, part.part);
+}
+
+/** @param {string} name @param {ProjectHost[]} hosts @param {ReturnType<typeof projectProfiles>} profiles */
+function projectMap(name, hosts, profiles) {
+  const linked = hosts.length > 1 && hosts.every(host => host.parts.some(part => part.machine));
+  const cards = hosts.map(host => {
+    const title = h('div', { class: 'pmap-place' }, hostIdentity(host, profiles),
+      host.here ? h('small', {}, 'This instance') : null);
+    const parts = host.parts.map(part =>
+      h('div', { class: 'pmap-part' }, icon('box', 16), partLink(part), partState(part)));
+    return h('section', { class: 'pmap-host', 'aria-label': host.name }, title, parts);
   });
-  for (const d of dots) goo.append(el('circle', { cx: d.x, cy: d.y, r: dot * 2.1, class: d.p.here ? 'pmap-blob here' : 'pmap-blob' }));
-  // Strands: beads along the line from one instance to the next, which the filter melts into one.
-  for (let i = 0; i + 1 < centers.length; i++) {
-    const a = /** @type {{ x: number, y: number }} */ (centers[i]);
-    const b = /** @type {{ x: number, y: number }} */ (centers[i + 1]);
-    const len = Math.hypot(b.x - a.x, b.y - a.y);
-    const step = R * 0.16;
-    for (let t = 0; t <= len; t += step) {
-      const f = t / len;
-      // Thinnest in the middle, as two drops pulling apart.
-      const r = R * ((small ? 0.2 : 0.15) + 0.12 * Math.abs(f - 0.5) * 2);
-      goo.append(el('circle', { cx: a.x + (b.x - a.x) * f, cy: a.y + (b.y - a.y) * f, r, class: 'pmap-blob' }));
+  return h('section', { class: 'pmap-panel', 'aria-label': 'Tubs by instance' },
+    linked ? h('a', { class: 'pmap-network', href: projectPath(name) + '/mesh', 'data-tip': 'View project on the mesh' },
+      h('img', { src: '/brands/mesh.svg', alt: '' }), 'Mesh', icon('chevron', 14)) : null,
+    h('div', { class: 'pmap', dataset: { count: hosts.length } }, cards));
+}
+
+/** @param {ProjectPart} part */
+function partState(part) {
+  return h('span', { class: 'part-state', dataset: { tone: partTone(part) } }, h('i', { class: 'dot' }), partWord(part));
+}
+
+/** @param {Project} project @param {ProjectPart} part */
+function projectAddress(project, part) {
+  if (!part.machine) return h('span', { class: 'muted' }, 'Not on the mesh');
+  const address = project.clashes.includes(part.part) ? part.machine + '.mesh.internal' : part.part;
+  return h('button', { class: 'project-address', type: 'button', 'aria-label': 'Copy ' + address, 'data-tip': 'Copy address',
+    onclick: async () => {
+      try { await navigator.clipboard.writeText(address); toast('Address copied'); }
+      catch { toast('Couldn’t copy the address', 'bad'); }
+    } }, h('code', {}, address), icon('copy', 14));
+}
+
+const projectBusy = new Set();
+const projectPath = (/** @type {string} */ name) => '#/project/' + encodeURIComponent(name);
+
+/** @param {Project} p @param {Tub[]} tubs @param {() => Promise<void>} refresh */
+function projectActions(p, tubs, refresh) {
+  const members = tubs.filter(t => t.project === p.name);
+  const links = members.map(t => ({ name:t.name, url:t.publicUrl || t.external?.[0]?.url || t.url })).filter(t => t.url);
+  const main = links.find(t => t.name === p.name) ?? links.find(t => members.some(m => m.publicUrl === t.url)) ?? links[0];
+  const busy = projectBusy.has(p.name);
+  /** @param {'start'|'stop'} action */
+  async function power(action) {
+    if (projectBusy.has(p.name)) return;
+    projectBusy.add(p.name);
+    for (const button of controls.querySelectorAll('button')) button.disabled = true;
+    const status = h('small',{class:'muted',role:'status'},action === 'start' ? 'Starting…' : 'Stopping…');
+    controls.append(status);
+    const failed = [];
+    try {
+      /** @type {Project} */
+      const current = await api('GET','/v1/projects/' + encodeURIComponent(p.name));
+      /** @type {{id:string,name:string,online:boolean,tubs:Tub[]}[]} */
+      const workers = current.parts.some(x => !x.here) ? (await api('GET','/v1/fleet').catch(() => null))?.workers ?? [] : [];
+      /** @type {Tub[]} */
+      const local = await api('GET','/v1/tubs');
+      for (const part of current.parts) {
+        try {
+          const name = encodeURIComponent(part.part);
+          const candidates = workers.filter(w => w.online && w.name === part.place && w.tubs.some(t => t.name === part.part && t.mesh && t.mesh === part.machine));
+          const path = !part.here && candidates.length === 1 ? '/v1/fleet/workers/' + encodeURIComponent(candidates[0].id) + '/tubs/' + name : '';
+          /** @type {Tub | undefined} */
+          const tub = part.here ? local.find(t => t.name === part.part) : path ? (await api('POST',path,{operation:'get'})).result : undefined;
+          if (!tub || tub.project !== p.name || (!part.here && tub.mesh !== part.machine) || tub.activity) throw new Error('Unavailable');
+          const states = tub.services.map(s => s.state);
+          if (action === 'start' && states.length && states.every(s => s === 'running')) continue;
+          if (action === 'stop' && states.length && states.every(s => ['exited','dead','created'].includes(s))) continue;
+          const operation = action === 'start' && states.includes('paused') ? 'resume' : action;
+          if (path) await api('POST',path,{operation});
+          else await api('POST',RUN_PATHS[operation](name));
+        } catch { failed.push(part.here ? part.part : part.part + ' (' + placeOfPart(part) + ')'); }
+      }
+      toast(failed.length ? 'Could not ' + action + ' ' + failed.join(', ') : p.name + (action === 'start' ? ' started' : ' stopped'), failed.length ? 'bad' : 'ok');
+    } catch { toast('Couldn’t read the project. Try again.','bad'); }
+    finally {
+      projectBusy.delete(p.name);
+      status.remove();
+      for (const button of controls.querySelectorAll('button')) button.disabled = false;
+      await refresh().catch(() => undefined);
     }
   }
-  const blur = small ? 3 : 9;
-  const svg = el(
-    'svg',
-    { viewBox: `0 0 ${W} ${H}`, class: small ? 'pmap small' : 'pmap', role: 'img', 'aria-label': `${p.name}: ${p.parts.length} ${p.parts.length === 1 ? 'part' : 'parts'} on ${places.join(', ')}` },
-    el('defs', {}, el('filter', { id, x: '-20%', y: '-40%', width: '140%', height: '180%' }, el('feGaussianBlur', { in: 'SourceGraphic', stdDeviation: blur, result: 'b' }), el('feColorMatrix', { in: 'b', mode: 'matrix', values: '1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 22 -9', result: 'goo' }), el('feComposite', { in: 'SourceGraphic', in2: 'goo', operator: 'atop' }))),
-    goo,
-  );
-  for (const d of dots) {
-    const tone = partTone(d.p);
-    const g = el('g', { class: 'pmap-part', 'data-tone': tone }, el('title', {}, `${d.p.part} on ${placeOfPart(d.p)}: ${partWord(d.p)}`), el('circle', { cx: d.x, cy: d.y, r: dot, class: 'pmap-dot' }));
-    if (!small) g.append(el('text', { x: d.x, y: d.y + dot + 17, class: 'pmap-label' }, d.p.part));
-    svg.append(g);
-  }
-  if (!small) {
-    places.forEach((pl, i) => {
-      const c = /** @type {{ x: number, y: number }} */ (centers[i]);
-      const here = p.parts.some((x) => x.here && placeOfPart(x) === pl);
-      svg.append(el('text', { x: c.x, y: c.y + R + 52, class: here ? 'pmap-place here' : 'pmap-place' }, here ? `${pl} (this instance)` : pl));
-    });
-  }
-  return svg;
+  const controls = h('div',{class:'project-actions'},
+    main ? out(main.url || '',{class:'project-link',title:main.url},icon('external',14),h('span',{},bare(main.url || ''))) : null,
+    iconBtn('copy','Copy project link',{class:'btn-quiet',onclick:async () => {
+      try { await navigator.clipboard.writeText(new URL(projectPath(p.name),location.href).href); toast('Project link copied'); }
+      catch { toast('Couldn’t copy the link','bad'); }
+    }}),
+    btn('play','Start all',{class:'btn btn-small',disabled:busy,onclick:() => power('start')}),
+    btn('stop','Stop all',{class:'btn btn-small',disabled:busy,onclick:() => power('stop')}));
+  return controls;
 }
 
-/** The project tiles above the tubs: one per project, linking to its page. @param {Project[]} list */
-function projectStrip(list) {
+/** @param {Project[]} list @param {Tub[]} tubs @param {ReturnType<typeof projectProfiles>} profiles @param {() => Promise<void>} refresh */
+function projectStrip(list,tubs,profiles,refresh) {
   if (!list.length) return null;
-  return h(
-    'section',
-    { class: 'projects', 'aria-label': 'Projects' },
-    ...list.map((p) => {
-      const places = placesOf(p);
-      const bad = p.parts.filter((x) => partTone(x) !== 'ok').length;
-      return h(
-        'a',
-        { class: 'project-tile', href: `#/project/${encodeURIComponent(p.name)}` },
-        projectMap(p, true),
-        h('span', { class: 'project-tile-text' }, h('b', {}, p.name), h('span', { class: 'muted small' }, `${p.parts.length} ${p.parts.length === 1 ? 'part' : 'parts'} on ${places.length} ${places.length === 1 ? 'instance' : 'instances'}`), bad || p.clashes.length ? h('span', { class: 'small', dataset: { tone: 'warn' } }, icon('alert', 13), p.clashes.length ? 'Two parts share a name' : `${bad} ${bad === 1 ? 'needs' : 'need'} attention`) : null),
-      );
-    }),
-  );
+  return h('section',{class:'projects','aria-label':'Projects'},
+    list.map(p => {
+      const hosts = projectHosts(p);
+      const count = hosts.length;
+      return h('article',{class:'project-tile'},
+        h('a',{class:'project-heading',href:projectPath(p.name)},icon('layers',20),h('strong',{},p.name),
+          h('small',{class:'muted'},p.parts.length + ' ' + (p.parts.length === 1 ? 'tub' : 'tubs') + ' · ' + count + (count === 1 ? ' instance' : ' instances')), icon('chevron',16)),
+        h('div', { class: 'project-members' }, hosts.map(host =>
+          h('div', { class: 'project-group' }, hostIdentity(host, profiles),
+            host.parts.map(x => h('span', { class: 'project-member', dataset: { tone: partTone(x) }, title: partWord(x) },
+              h('i', { class: 'state-dot' }), partLink(x)))))),
+        p.clashes.length ? h('small',{class:'bad'},'Duplicate names · '+p.clashes.join(', ')) : null,
+        projectActions(p,tubs,refresh));
+    }));
 }
 
 /** @param {string} name */
 async function showProject(name) {
   const back = h('a', { class: 'back', href: '#/tubs' }, icon('back', 16), 'Tubs');
-  const head = h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, name), h('p', { class: 'tally' }, skel('skel-line w-30 thin'))));
+  const head = h('div', { class: 'page-head project-head' }, h('div', {}, h('h1', {}, name), h('p', { class: 'tally' }, skel('skel-line w-30 thin'))));
   const body = h('div', { class: 'project-page' }, h('div', { class: 'panel' }, skel('skel-line w-60'), skel('skel-line w-40')));
   render(back, head, body);
+  const profiles = projectProfiles();
   let drawn = '';
   const draw = async () => {
     /** @type {Project} */
@@ -2430,24 +3020,25 @@ async function showProject(name) {
       if (/** @type {any} */ (err)?.status !== 404) throw err;
       return void render(back, h('div', { class: 'panel empty' }, disc('off', 'layers', 'big'), h('h2', {}, `No project named ${name}`), h('p', {}, 'A project is the tubs that say project: ', h('code', {}, name), ' in their tub.yaml. None here does.'), h('a', { class: 'btn', href: '#/tubs' }, icon('back', 16), 'All tubs')));
     }
-    const key = JSON.stringify(p);
-    if (key === drawn) return;
+    const tubs = await api('GET','/v1/tubs').catch(() => []);
+    const key = JSON.stringify([p,tubs]);
+    if (key === drawn && !profiles.expired()) return;
     drawn = key;
-    const places = placesOf(p);
-    head.replaceChildren(h('div', {}, h('h1', {}, p.name), h('p', { class: 'muted' }, `${p.parts.length} ${p.parts.length === 1 ? 'part' : 'parts'} on ${places.length} ${places.length === 1 ? 'instance' : 'instances'}. The parts reach each other by tub name over the mesh.`)));
-    const rows = p.parts.map((x) =>
-      h(
-        'tr',
-        {},
-        h('td', {}, x.here ? h('a', { href: `#/tub/${encodeURIComponent(x.part)}` }, x.part) : h('span', {}, x.part)),
-        h('td', {}, x.here ? h('span', {}, placeOfPart(x), h('span', { class: 'muted' }, ' (this instance)')) : placeOfPart(x)),
-        h('td', {}, h('span', { class: 'part-state', dataset: { tone: partTone(x) } }, h('i', { class: 'dot' }), partWord(x))),
-        h('td', {}, x.machine ? h('code', {}, p.clashes.includes(x.part) ? `${x.machine}.mesh.internal` : x.part) : h('span', { class: 'muted' }, x.here ? 'Not on the mesh' : '')),
-      ),
-    );
+    const hosts = projectHosts(p);
+    const count = p.parts.length;
+    head.replaceChildren(h('div', {}, h('h1', {}, p.name), h('p', { class: 'muted' },
+      `${count} ${count === 1 ? 'tub' : 'tubs'} on ${hosts.length} ${hosts.length === 1 ? 'instance' : 'instances'}`)),
+      projectActions(p,tubs,async () => { drawn = ''; await draw(); }));
+    const rows = hosts.flatMap(host => host.parts.map(part =>
+      h('tr', {},
+        h('td', {}, partLink(part)),
+        h('td', {}, hostIdentity(host, profiles)),
+        h('td', { class: 'project-status' }, partState(part)),
+        h('td', {}, h('code', {}, part.address || '—')),
+        h('td', {}, projectAddress(p, part)))));
     renew(
       body,
-      h('div', { class: 'panel pmap-panel' }, projectMap(p)),
+      projectMap(p.name, hosts, profiles),
       p.note ? h('p', { class: 'notice' }, icon('info', 16), h('span', {}, p.note)) : null,
       p.clashes.length
         ? h('p', { class: 'notice' }, icon('alert', 16), h('span', {}, `${p.clashes.join(', ')}: two parts share this name on different instances, so neither answers to it. Rename one of the tubs; until then each is reached by its machine name.`))
@@ -2455,7 +3046,7 @@ async function showProject(name) {
       h(
         'div',
         { class: 'tub-table-wrap' },
-        h('table', { class: 'tub-table project-parts' }, h('thead', {}, h('tr', {}, h('th', {}, 'Part'), h('th', {}, 'Runs on'), h('th', {}, 'State'), h('th', {}, 'Reached as'))), h('tbody', {}, ...rows)),
+        h('table', { class: 'tub-table project-parts' }, h('thead', {}, h('tr', {}, h('th', {}, 'Tub'), h('th', {}, 'Instance'), h('th', { class: 'project-status' }, 'State'), h('th', {}, 'Mesh IP'), h('th', {}, 'Reached as'))), h('tbody', {}, ...rows)),
       ),
     );
   };
@@ -2477,7 +3068,7 @@ const TUB_SECTION_NAMES = /** @type {[string, string][]} */ ([
 const SETTINGS_NAMES = /** @type {[string, string][]} */ ([
   ['public', 'Web addresses'], ['signin', 'Sign-in for your apps'], ['services', 'Shebang services'], ['analytics', 'Analytics'],
   ['account', 'Your account'], ['github', 'GitHub'], ['snapshots', 'Snapshots'], ['offsite', 'Off-site copies'], ['alerts', 'Alerts'],
-  ['rules', 'House rules'], ['keys', 'Shared keys'], ['design', 'Design system'], ['mesh', 'Mesh'], ['disks', 'Disks'], ['agents', 'Connect an agent'], ['key', 'Instance API key'], ['about', 'About this instance'],
+  ['rules', 'House rules'], ['keys', 'Shared keys'], ['design', 'Design system'], ['mesh', 'Mesh and relay'], ['sharing','Sharing'], ['disks', 'Disks'], ['agents', 'Agents'], ['key', 'Instance API key'], ['about', 'About this instance'],
 ]);
 
 /** @typedef {{ label: string, sub?: string, ic: string, words: string, go: () => void, rank: number, tool?: string }} GoItem */
@@ -2529,6 +3120,7 @@ function openGoTo() {
   };
   const base = /** @type {GoItem[]} */ ([
     { label: 'Overview', ic: 'compass', words: 'overview home', go: to('#/'), rank: 0 },
+    { label: 'CDN & Functions', ic: 'cloud', words: 'upload files assets pages functions', go: to('#/cdn'), rank: 0 },
     { label: 'Tubs', ic: 'grid', words: 'tubs apps all', go: to('#/tubs'), rank: 0 },
     { label: 'Metrics', sub: 'This machine\'s CPU, memory, load and disk over the last week', ic: 'chart', words: 'metrics usage monitoring cpu memory load disk graph over time', go: to('#/metrics'), rank: 0 },
     { label: 'Templates', sub: 'Ready-made apps to deploy', ic: 'box', words: 'templates apps ready-made catalogue install new', go: to('#/templates'), rank: 0 },
@@ -2708,7 +3300,9 @@ function templateCard(t) {
   return h(
     'button',
     { type: 'button', class: 'tpl-card', onclick: () => templateDialog(t) },
-    h('span', { class: 'tpl-mark', 'aria-hidden': 'true' }, t.title.slice(0, 1).toUpperCase()),
+    h('span', { class: 'tpl-mark', 'aria-hidden': 'true' },
+      h('img', { src: '/template-icons/' + encodeURIComponent(t.slug) + '.png', alt: '', loading: 'lazy', decoding: 'async',
+        onerror: (/** @type {Event} */ e) => /** @type {Element} */ (e.currentTarget).replaceWith(t.title.slice(0, 1).toUpperCase()) })),
     h(
       'span',
       { class: 'tpl-words' },
@@ -2945,7 +3539,7 @@ function diskPanel(name) {
       ...(i.kind === 'sparse' ? /** @type {[string, string][]} */ ([['Takes on the machine', i.allocatedBytes === undefined ? '—' : bytes(i.allocatedBytes)], ['Can grow to', i.maxBytes ? bytes(i.maxBytes) : '—']]) : []),
     ]);
     /** @type {HTMLElement[]} */
-    const parts = [h('dl', { class: 'kv disk-kv' }, rows.flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]))];
+    const parts = [h('dl', { class: 'disk-kv' }, rows.map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', {}, v))))];
     if (i.kind === 'sparse' && i.maxBytes && i.usedBytes !== null) {
       const frac = Math.min(1, i.usedBytes / (i.sizeBytes ?? i.maxBytes));
       parts.push(h('div', { class: 'meter disk-meter', dataset: { tone: frac >= 0.9 ? 'bad' : frac >= 0.75 ? 'warn' : 'ok' } }, h('span', { class: 'meter-fill', style: `transform: scaleX(${frac})` })));
@@ -3260,7 +3854,7 @@ function limitsPanel(name, onReading) {
   let timer;
   const form = h('form', { class: 'limits-form' });
   const usage = h('div', { class: 'limits-usage' }, skelRows(3));
-  // What it uses now first, then what may change it.
+  // Live readings belong beside the editable caps, but remain visible in Fair and Off.
   f.body.append(usage, form);
   unsavedWork.add(() => (editing && form.isConnected ? `${poss(name)} limits` : undefined));
 
@@ -3268,6 +3862,7 @@ function limitsPanel(name, onReading) {
     if (!info) return;
     onReading(info);
     const u = info.usage;
+    for (const old of form.querySelectorAll('.limit-meter')) old.remove();
     if (!u) return swap(usage, h('p', { class: 'muted small' }, 'It is not running, so it uses nothing now.'));
     const l = info;
     /** @param {string} label @param {number} used @param {number | undefined} cap @param {string} text @param {number} [soft] */
@@ -3289,15 +3884,19 @@ function limitsPanel(name, onReading) {
       [u.oomKills, 'killed for memory'],
       [u.cpuThrottled, 'held back by the CPU cap'],
     ]).filter(([n]) => n !== undefined && n > 0);
-    swap(
-      usage,
-      h(
-        'div',
-        { class: 'usage-grid' },
-        meter('CPU', u.cpuPercent, cpuCap, cpuCap ? `${cores(u.cpuPercent)} of ${l.cpus} cores` : `${cores(u.cpuPercent)} cores`),
-        meter('Memory', u.memoryBytes, memCap, memCap ? `${mem(u.memoryBytes)} of ${mem(memCap)}` : mem(u.memoryBytes), l.mode === 'capped' && l.memory && l.memoryHigh ? l.memoryHigh : undefined),
-        u.pids !== undefined ? meter('Processes', u.pids, l.mode === 'capped' ? l.pids : undefined, l.mode === 'capped' && l.pids ? `${u.pids} of ${l.pids}` : String(u.pids)) : null,
-      ),
+    /** @type {[string, HTMLElement | null][]} */
+    const readings = [
+      ['cpus', meter('CPU', u.cpuPercent, cpuCap, cpuCap ? `${cores(u.cpuPercent)} of ${l.cpus} cores` : `${cores(u.cpuPercent)} cores`)],
+      ['memory', meter('Memory', u.memoryBytes, memCap, memCap ? `${mem(u.memoryBytes)} of ${mem(memCap)}` : mem(u.memoryBytes), l.mode === 'capped' && l.memory && l.memoryHigh ? l.memoryHigh : undefined)],
+      ['pids', u.pids !== undefined ? meter('Processes', u.pids, l.mode === 'capped' ? l.pids : undefined, l.mode === 'capped' && l.pids ? `${u.pids} of ${l.pids}` : String(u.pids)) : null],
+    ];
+    const separate = h('div', { class: 'usage-grid' });
+    for (const [key, reading] of readings) {
+      if (!reading) continue;
+      const field = form.querySelector('.limit-caps:not([hidden]) input[name="' + key + '"]')?.closest('.slider-field');
+      (field || separate).append(reading);
+    }
+    swap(usage, separate.childElementCount ? separate : null,
       events.length ? h('p', { class: 'small limit-events', dataset: { tone: (u.oomKills ?? 0) > 0 ? 'bad' : 'warn' } }, icon('alert', 14), events.map(([n, w]) => `${n}× ${w}`).join(' · ')) : info.inSlice ? h('p', { class: 'muted small' }, 'Its limits have not held it back.') : null,
     );
   };
@@ -3316,10 +3915,13 @@ function limitsPanel(name, onReading) {
     const error = h('div');
     // Save is the page's primary action only once there is something to save.
     const save = h('button', { class: 'btn btn-small', type: 'submit' }, 'Save');
+    const values=()=>JSON.stringify(Array.from(new FormData(form)));
+    let baseline='';
     const touch = () => {
-      if (!editing) f.status('Not saved', 'warn');
-      editing = true;
-      save.classList.add('btn-primary');
+      editing=values()!==baseline;
+      save.hidden=!editing;
+      f.status(editing?'Not saved':limitWords(i),editing?'warn':i.mode==='off'?'off':'ok');
+      save.classList.toggle('btn-primary',editing);
     };
     const sync = () => {
       const m = /** @type {HTMLInputElement | null} */ (mode.querySelector('input:checked'))?.value ?? 'off';
@@ -3332,7 +3934,7 @@ function limitsPanel(name, onReading) {
             ? 'Caps nothing. An idle machine is all the tub\'s; when tubs compete, each gets its share of CPU and disk, however many containers it runs.'
             : 'Drag or type an exact value. Use M or G for memory. Clear a field to remove a limit.';
     };
-    mode.addEventListener('change', () => (touch(), sync()));
+    mode.addEventListener('change', () => (touch(), sync(), drawUsage()));
     caps.addEventListener('input', () => {
       touch();
       error.replaceChildren();
@@ -3342,6 +3944,7 @@ function limitsPanel(name, onReading) {
     sync();
     form.onsubmit = async (e) => {
       e.preventDefault();
+      if(save.hidden)return;
       error.replaceChildren();
       const m = /** @type {HTMLInputElement | null} */ (mode.querySelector('input:checked'))?.value ?? 'off';
       const val = (/** @type {string} */ k) => /** @type {HTMLInputElement} */ (form.elements.namedItem(k)).value.trim() || undefined;
@@ -3391,12 +3994,14 @@ function limitsPanel(name, onReading) {
     };
     form.replaceChildren(
       ...(!supported ? [h('p', { class: 'notice' }, icon('info', 16), h('span', {}, `Limits are not available here: ${i.reason ?? 'this host can\'t set them'}. The tub runs without them.`))] : []),
-      h('div', { class: 'field' }, h('span', {}, 'Limits'), mode, words),
+      h('div', { class: 'limit-mode' }, mode, words),
       fairBox,
       caps,
       error,
       h('div', { class: 'limits-actions' }, h('span', { class: 'muted small' }, i.mode === 'off' || !i.inSlice ? 'Changes apply at once. The first time, the tub restarts once to move into its own slice.' : 'Save to apply changes while the tub runs.'), save),
     );
+    baseline=values();
+    save.hidden=true;
     f.status(limitWords(i), i.mode === 'off' ? 'off' : 'ok');
   };
 
@@ -3668,39 +4273,33 @@ async function terminalDialog(name, service, services) {
 // then the tubs, the web, the mesh and the latest activity. Each panel loads
 // on its own, with a placeholder its own shape until it has.
 
-/**
- * One allowance: what it counts, how much of it is used, and a bar that
- * fills toward the limit (and turns amber, then red, as it gets close).
- * @param {UsageItem} it
- */
+/** @param {UsageItem} it */
 function usageMeter(it) {
-  const capped = typeof it.limit === 'number' && it.limit > 0 && typeof it.used === 'number';
-  const frac = capped ? Math.min(1, /** @type {number} */ (it.used) / /** @type {number} */ (it.limit)) : 0;
-  // A full allowance is worth knowing, not an alarm: amber at most.
-  const tone = !capped ? 'off' : frac >= 0.9 ? 'warn' : 'ok';
-  const fill = h('span', { class: 'meter-fill', style: `transform: scaleX(${frac})` });
-  const num = h('b', { class: 'usage-num' }, String(it.used ?? 0));
-  const el = h(
-    'div',
-    { class: 'usage', dataset: { tone } },
-    h('div', { class: 'usage-head' }, h('span', { class: 'usage-label' }, it.label), it.local ? hint(h('span', { class: 'usage-local' }, 'this instance'), noteBody('Counted here', 'tubd counts this on this instance only. Your other instances share the same allowance.')) : null),
-    h('div', { class: 'usage-value' }, num, h('span', { class: 'muted' }, it.limit === null ? ' · no limit' : typeof it.limit === 'number' ? ` of ${it.limit.toLocaleString()}` : '')),
-    h('div', { class: 'meter' }, fill),
-    it.note ? h('p', { class: 'muted small' }, it.note) : null,
-  );
-  // The bar grows to its value and the number counts up with it.
-  if (M && !calm() && capped) {
-    M.animate(fill, { transform: ['scaleX(0)', `scaleX(${frac})`] }, { duration: 0.6, ease: EASE });
-    const to = /** @type {number} */ (it.used);
-    const began = performance.now();
-    const step = (/** @type {number} */ now) => {
-      const k = Math.min(1, (now - began) / 450);
-      num.textContent = String(Math.round(to * (1 - (1 - k) ** 3)));
-      if (k < 1) requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
-  }
-  return el;
+  /** @type {Record<string,string>} */
+  const names = {mesh:'Mesh devices','relay-addresses':'Web addresses','relay-ports':'Ports',
+    apps:'Apps','mqtt-logins':'MQTT logins','turn-bytes':'TURN traffic','email-sends':'Emails · 24h',email:'Recipients · 24h'};
+  const cap = it.limit, used = it.used;
+  const ratio = typeof cap==='number' && cap>0 && typeof used==='number' ? Math.min(1,used/cap) : undefined;
+  const value = used===undefined ? '—' : it.id==='turn-bytes' ? bytes(used) : used.toLocaleString();
+  return h('div',{class:'account-stat',dataset:{tone:ratio!==undefined&&ratio>=.9?'warn':'ok'},
+      title:used===undefined?'Usage unavailable':it.local?'This instance only':it.id==='turn-bytes'?'Completed sessions since the relay restarted':it.note},
+    h('span',{class:'usage-label'},names[it.id]??it.label),
+    h('div',{class:'account-number'},h('b',{class:'usage-num'},value),
+      typeof cap==='number'?h('span',{},' / '+cap.toLocaleString()):null),
+    ratio===undefined?null:h('div',{class:'stat-track'},h('span',{style:'width:'+100*ratio+'%'})));
+}
+
+/** @param {ServicesUsage} usage */
+function usageItems(usage) {
+  const order=['mesh','relay-addresses','relay-ports','apps','mqtt-logins','turn-bytes','email-sends','email'];
+  const rows=order.map(id=>usage.items.find(x=>x.id===id)??{id,label:id});
+  rows.push(...usage.items.filter(x=>typeof x.used==='number'&&!order.includes(x.id)));
+  return rows;
+}
+
+/** @param {ServicesUsage} usage */
+function accountMeters(usage) {
+  return h('div',{class:'account-meters'},usageItems(usage).map(usageMeter));
 }
 
 // ---- Grids the owner arranges: Overview, At a glance, a tub's pages ---------
@@ -3785,6 +4384,7 @@ function arrangeable(o) {
   const fit = (c, it) => {
     c.style.gridColumn = `span ${spanOf(it.w, gridCols())}`;
     c.style.gridRow = `span ${it.h}`;
+    if (o.scope.startsWith('tub/')) c.style.setProperty('--rows', String(it.h));
     // Big things wiggle less, as on a phone's home screen.
     c.style.setProperty('--wig', `${Math.max(0.2, 0.95 / Math.sqrt((twelfths(it) * it.h) / 6)).toFixed(2)}deg`);
     const readout = c.querySelector('.wcell-readout');
@@ -3815,6 +4415,8 @@ function arrangeable(o) {
   };
   const draw = () => {
     const list = items.filter((it) => known.has(it.id));
+    // Only the starting arrangement can stretch to the tallest widget in a row.
+    grid.classList.toggle('even', o.scope.startsWith('tub/') && !editing && JSON.stringify(items) === JSON.stringify(defaults()));
     grid.replaceChildren(...(list.length ? list.map(cellOf) : [h('div', { class: 'wgrid-empty' }, h('p', { class: 'muted' }, o.empty))]));
   };
   /** Moves the cells to where `change` puts them, each sliding from where it was. @param {() => void} change @param {HTMLElement} [still] one the pointer holds */
@@ -4500,18 +5102,18 @@ function widgetBody(a) {
 function servicesOverview() {
   const body = h('div', { class: 'usage-grid' }, Array.from({ length: 4 }, () => h('div', { class: 'usage' }, skel('skel-line w-60 thin'), skel('skel-line w-30 tall'), skel('skel-line w-100 thin'))));
   const tier = h('span', {});
-  const el = h('section', { class: 'panel ov-services' }, h('div', { class: 'ov-head' }, h('h2', {}, icon('zap', 18), 'Shebang services'), tier), body);
+  const el = h('section', { class: 'panel ov-services' }, h('div', { class: 'ov-head' }, h('h2', {}, shebangMark(18), 'Shebang services'), tier), body);
   (async () => {
     /** @type {[Instance, ShebangServicesStatus | null]} */
     const [inst, st] = await Promise.all([api('GET', '/v1/instance'), api('GET', '/v1/services').catch(() => null)]);
-    // Outside the beta there is nothing to count yet: SbIS, and more to come.
+    // The full usage comparison is only available in the beta.
     if (!inServicesBeta(inst, st)) {
       swap(
         body,
         h(
           'div',
           { class: 'ov-empty' },
-          h('p', { class: 'muted' }, 'Sign-in for your apps with a shebang account, through the Shebang Identity Service (SbIS). More to come.'),
+          h('p', { class: 'muted' }, 'Use Shebang MESH to connect your devices and SbIS to sign in to your apps.'),
           h('a', { class: 'btn btn-small', href: '#/settings/services' }, !inst?.services?.agreed ? 'Set up Shebang services' : !st?.connected ? 'Connect your account' : 'Shebang services settings'),
         ),
       );
@@ -4519,9 +5121,9 @@ function servicesOverview() {
     }
     /** @type {ServicesUsage} */
     const u = await api('GET', '/v1/services/usage');
-    tier.replaceChildren(h('span', { class: `tag${u.unlimited ? ' tag-ok' : ''}` }, u.unlimited ? 'Approved: no limits' : `${(u.tier ?? 'free')[0].toUpperCase()}${(u.tier ?? 'free').slice(1)} tier`));
-    // What the account allows, counted. Its speeds and rates are in Settings, beside the account.
-    swap(body, ...u.items.filter((x) => typeof x.used === 'number').map(usageMeter));
+    tier.replaceChildren(h('a',{class:'ov-more',href:'#/settings/services'},'Limits',icon('chevron')));
+    body.className='account-usage';
+    swap(body,accountMeters(u));
   })().catch((err) => swap(body, errorBox(err)));
   return el;
 }
@@ -4920,9 +5522,12 @@ function usageView(name, onData) {
   const card = (title, cls, opts) => {
     const g = sysGraph(title, cls, opts);
     const now = h('b', { class: 'mx-now' }, '–');
-    const el = h('section', { class: 'mx-card' }, h('div', { class: 'mx-head' }, h('h3', {}, title), now), g.el);
+    const current = h('div', { class: 'mx-current muted small' }, 'Checking current use…');
+    const el = h('section', { class: 'mx-card' },
+      h('div', { class: 'mx-head' }, h('h3', {}, title), name ? now : h('span', { class: 'mx-sample muted small' }, 'Last sample ', now)),
+      name ? null : current, g.el);
     return {
-      el,
+      el, current,
       /** @param {number[]} at @param {(number | null)[]} vals @param {number} step @param {(v: number) => string} f */
       set(at, vals, step, f) {
         // A reading that is missing at some point (a tub with no limit then) leaves a gap.
@@ -4958,7 +5563,10 @@ function usageView(name, onData) {
   const load = async () => {
     /** @type {Usage} */
     const u = await api('GET', `${path}?range=${range}`);
-    if (!grid.isConnected) swap(body, grid, note);
+    if (!grid.isConnected || body.classList.contains('missing')) {
+      body.classList.remove('missing');
+      swap(body, grid, note);
+    }
     const c = charts;
     c.cpu?.set(u.at, u.cpuPercent, u.step, name ? (v) => `${cores(v)} ${v > 100 ? 'cores' : 'core'}` : pct);
     if (name) {
@@ -4983,7 +5591,11 @@ function usageView(name, onData) {
     clearTimeout(timer);
     if (on && live && el.isConnected) timer = window.setTimeout(() => load().then(follow, follow), 15_000);
   };
-  const reload = () => load().then(follow, (err) => swap(body, errorBox(err)));
+  const reload = () => load().then(follow, (err) => {
+    // Current machine readings come from stats and can outlive a failed history request.
+    body.classList.toggle('missing', !name);
+    swap(body, name ? null : grid, errorBox(err));
+  });
   ranges.addEventListener('change', (ev) => {
     range = /** @type {HTMLInputElement} */ (ev.target).value;
     sessionStorage.setItem('tubs.usage.range', range);
@@ -5003,7 +5615,7 @@ function usageView(name, onData) {
   liveRow.hidden = liveBox.disabled;
   live = !liveBox.disabled;
   return {
-    el,
+    el, charts,
     start() {
       on = true;
       void reload();
@@ -5031,48 +5643,48 @@ function metricsPanel(name) {
 
 /** The machine's usage over time: its own page. */
 /**
- * Monitoring, Coolify's fleet metrics: the machine now in a row of figures,
- * its week in charts, and the tubs using the most of it.
+ * Monitoring pairs current machine readings with each resource's history.
  */
 async function showMetrics() {
   const view = usageView(null);
-  const kpis = h('div', { class: 'kpis' }, ...Array.from({ length: 5 }, () => h('div', { class: 'kpi' }, skel('skel-line w-40 thin'), skel('skel-line w-60 tall'))));
+  const runningNow = h('span', { class: 'tub-count muted small' }, 'Checking tubs…');
   const busiest = h('div', { class: 'busiest' }, skelRows(3));
   render(
-    h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Monitoring'), h('p', { class: 'muted' }, 'This machine now and over the last week, and the tubs using the most of it. Each tub has its own under Metrics on its page.'))),
-    kpis,
+    h('div', { class: 'page-head monitoring-head' }, h('h1', {}, 'Monitoring'), runningNow),
     h('section', { class: 'panel' }, view.el),
     h('section', { class: 'panel mon-busiest' }, h('div', { class: 'ov-head' }, h('h2', {}, icon('gauge', 18), 'Busiest tubs'), h('a', { class: 'ov-more small', href: '#/tubs' }, 'All tubs')), busiest),
   );
   pageTitle('Monitoring');
   view.start();
-  /** @param {string} label @param {string} value @param {string} sub @param {number | null} [frac] how full, for its bar @param {string} [tone] */
-  const kpi = (label, value, sub, frac = null, tone = 'off') =>
-    h('div', { class: 'kpi', dataset: { tone } }, h('span', { class: 'kpi-label' }, label), h('b', { class: 'kpi-value' }, value), h('span', { class: 'kpi-sub' }, sub), frac === null ? null : h('span', { class: 'kpi-bar', 'aria-hidden': 'true' }, h('i', { style: `width: ${Math.max(0, Math.min(100, frac * 100)).toFixed(1)}%` })));
+  /** @param {string} key @param {string} value @param {string} sub @param {string} [tone] */
+  const reading = (key, value, sub, tone = 'off') => {
+    const current = view.charts[key]?.current;
+    if (!current) return;
+    current.dataset.tone = tone;
+    renew(current, 'Now ', h('b', {}, value), ' ', sub);
+  };
   /** @param {number | null} f */
   const toneOf = (f) => (f === null ? 'off' : f >= 0.9 ? 'bad' : f >= 0.75 ? 'warn' : 'ok');
   let drawn = '';
   const refresh = async () => {
-    /** @type {[MachineStatsAnswer, Tub[]]} */
-    const [st, list] = await Promise.all([api('GET', '/v1/stats'), api('GET', '/v1/tubs').catch(() => [])]);
+    /** @type {[MachineStatsAnswer, Tub[] | null]} */
+    const [st, list] = await Promise.all([api('GET', '/v1/stats'), api('GET', '/v1/tubs').catch(() => null)]);
     const m = st.machine;
     const cpu = m.cpuPercent === null ? null : m.cpuPercent / 100;
     const memUsed = m.memory ? m.memory.totalBytes - m.memory.availableBytes : null;
     const diskUsed = m.disk ? m.disk.totalBytes - m.disk.freeBytes : null;
-    const running = list.filter((t) => t.services.some((x) => x.state === 'running')).length;
-    const trouble = list.filter((t) => ['bad', 'warn'].includes(tubStatus(t).tone)).length;
-    const key = JSON.stringify([m, st.tubs, running, trouble]);
+    const running = list?.filter((t) => t.services.some((x) => x.state === 'running')).length;
+    const trouble = list?.filter((t) => ['bad', 'warn'].includes(tubStatus(t).tone)).length;
+    const key = JSON.stringify([m, st.tubs, running, list?.length, trouble]);
     if (key === drawn) return;
     drawn = key;
-    renew(
-      kpis,
-      kpi('CPU', cpu === null ? '–' : `${Math.round(cpu * 100)}%`, `of ${m.cpus} cores`, cpu, toneOf(cpu)),
-      kpi('Memory', memUsed === null ? '–' : mem(memUsed), m.memory ? `of ${mem(m.memory.totalBytes)}` : 'Not measured', m.memory && memUsed !== null ? memUsed / m.memory.totalBytes : null, m.memory && memUsed !== null ? toneOf(memUsed / m.memory.totalBytes) : 'off'),
-      kpi('Disk', diskUsed === null ? '–' : diskSize(diskUsed), m.disk ? `of ${diskSize(m.disk.totalBytes)}` : 'Not measured', m.disk && diskUsed !== null ? diskUsed / m.disk.totalBytes : null, m.disk && diskUsed !== null ? toneOf(diskUsed / m.disk.totalBytes) : 'off'),
-      kpi('Load', m.load.length ? String(m.load[0]) : '–', m.load.length ? `${(m.load[0] / m.cpus).toFixed(2)} a core · ${m.load[2]} over 15 min` : 'Not measured', null, m.load.length && m.load[0] / m.cpus >= 1 ? 'warn' : 'off'),
-      kpi('Tubs', `${running} of ${list.length}`, trouble ? `running · ${trouble} need${trouble === 1 ? 's' : ''} a look` : 'running', null, trouble ? 'warn' : 'off'),
-    );
-    const byName = new Map(list.map((t) => [t.name, t]));
+    reading('cpu', cpu === null ? '–' : `${Math.round(cpu * 100)}%`, `of ${m.cpus} cores`, toneOf(cpu));
+    reading('memory', memUsed === null ? '–' : mem(memUsed), m.memory ? `of ${mem(m.memory.totalBytes)}` : 'Not measured', m.memory && memUsed !== null ? toneOf(memUsed / m.memory.totalBytes) : 'off');
+    reading('disk', diskUsed === null ? '–' : diskSize(diskUsed), m.disk ? `of ${diskSize(m.disk.totalBytes)}` : 'Not measured', m.disk && diskUsed !== null ? toneOf(diskUsed / m.disk.totalBytes) : 'off');
+    reading('load', m.load.length ? String(m.load[0]) : '–', m.load.length ? `· ${(m.load[0] / m.cpus).toFixed(2)} per core · ${m.load[2]} over 15 min` : 'Not measured', m.load.length && m.load[0] / m.cpus >= 1 ? 'warn' : 'off');
+    runningNow.dataset.tone = trouble ? 'warn' : 'off';
+    setText(runningNow, list ? `${running} of ${list.length} tubs running` + (trouble ? ` · ${trouble} need${trouble === 1 ? 's' : ''} a look` : '') : 'Tub count unavailable');
+    const byName = new Map((list ?? []).map((t) => [t.name, t]));
     const top = st.tubs.filter((t) => t.containers > 0).sort((a, b) => b.cpuPercent - a.cpuPercent || b.memoryBytes - a.memoryBytes).slice(0, 8);
     renew(
       busiest,
@@ -5101,8 +5713,14 @@ async function showMetrics() {
         : h('p', { class: 'muted small' }, 'Nothing is running.'),
     );
   };
-  await refresh().catch((err) => renew(busiest, errorBox(err)));
-  poll(refresh);
+  const update = () => refresh().catch((err) => {
+    drawn = '';
+    for (const chart of Object.values(view.charts)) setText(chart.current, 'Current use unavailable');
+    setText(runningNow, 'Tub count unavailable');
+    renew(busiest, errorBox(err));
+  });
+  await update();
+  poll(update);
 }
 
 /** @param {boolean} advanced */
@@ -5262,28 +5880,89 @@ async function showOverview(advanced) {
     drawSea(deck, value, level);
   });
   resize.observe(find('.tide-sea'));
-  overviewCleanup = () => resize.disconnect();
-  api('GET', '/v1/instance').then((/** @type {Instance} */ info) => {
-    instance = info;
-    setText(find('.server h2'), info.name || 'This server');
-  }, () => {});
+  const updateNews = /** @type {HTMLButtonElement} */ (find('[data-open="Updates"]'));
+  /** @type {{title:string, body:string}[]} */
+  let news = [];
+  let releaseStatus = 'Checking for updates…';
+  let sampled = 0;
+  const showUptime = () => {
+    if (instance?.uptimeSeconds == null) return setText(find('#instance-online'), 'Uptime unavailable');
+    const minutes = Math.floor((instance.uptimeSeconds + (performance.now()-sampled)/1000)/60);
+    const hours = Math.floor(minutes/60);
+    setText(find('#instance-online'), 'Online for ' + (hours >= 24 ? Math.floor(hours/24) + 'd ' + hours%24 + 'h' :
+      hours ? hours + 'h ' + minutes%60 + 'm' : minutes ? minutes + 'm' : '<1m'));
+  };
+  async function refreshNews() {
+    const [info, data, updates] = await Promise.all(['/v1/instance','/v1/telemetry','/v1/updates'].map(path => api('GET', path).catch(() => null)));
+    if (!deck.isConnected) return;
+    if (info) { instance = info; sampled = performance.now(); }
+    setText(find('#instance-name'), instance?.name || 'Tubs');
+    showUptime();
+    const feed = data?.received && Date.now() - data.received < 3600000 ? data.feed : null;
+    news = feed?.items ?? [];
+    const current = instance?.version.split('-')[0];
+    const latest = feed?.latest;
+    const valid = (/** @type {string} */ v) => /^\d+\.\d+\.\d+$/.test(v);
+    const newer = current && valid(current) && typeof latest === 'string' && valid(latest) && latest.localeCompare(current, 'en', { numeric: true }) > 0;
+    const report = updates?.report;
+    const channel = updates?.policy?.channel ?? report?.policy?.channel ?? 'stable';
+    deck.classList.toggle('nightly', channel === 'nightly');
+    const ready = updates?.online && report?.channel === channel && report.available;
+    const version = ready || (newer && channel === 'stable' ? latest : '');
+    const pending = updates?.pending;
+    const label = pending ? (pending.command === 'update' ? 'Update queued' : 'Request queued') :
+      version ? (ready?'Update Now':'View release') : feed || (updates?.online && report?.channel === channel) ? 'Up to date' : 'Unavailable';
+    setText(find('#update-label'), label);
+    setText(find('#release'), version && !pending ? 'v' + String(version).replace(/^v/,'') : '');
+    updateNews.disabled = !!pending || !version;
+    updateNews.classList.toggle('available', !updateNews.disabled);
+    releaseStatus = version && !pending ? 'Version ' + version + ' available' : label;
+    updateNews.onclick = async () => {
+      if (!ready) {
+        inspect('Version ' + version, [h('p', {}, updates?.online ? 'Check for this release in Update settings before installing.' : 'A host updater is required to install this release.'), updateSettings()]);
+        return;
+      }
+      if (!await confirmDialog({ title:'Update to ' + version + '?', words:'The updater will install this release at its next check. The dashboard may briefly disconnect.', act:'Update Now', icon:'download' })) return;
+      updateNews.disabled = true;
+      try {
+        const fresh = await api('GET','/v1/updates');
+        if (!fresh.online || fresh.pending || fresh.report?.available !== version || fresh.report.channel !== channel) {
+          toast('Update status changed. Please check again.','bad');
+        } else {
+          await api('POST','/v1/updates/request',{command:'update'});
+          toast('Update queued');
+        }
+      } catch (err) { toast(err instanceof Error ? err.message : 'Update failed','bad'); }
+      await refreshNews();
+    };
+  }
+  function updateSettings() {
+    return h('a', { class:'btn btn-small', href:'#/settings/updates', onclick:(/** @type {Event} */ e) => (/** @type {HTMLElement} */ (e.currentTarget)).closest('dialog')?.close() }, 'Update settings');
+  }
+  void refreshNews();
+  const timer = setInterval(refreshNews, 60000);
+  const uptimeTimer = setInterval(showUptime, 15000);
+  overviewCleanup = () => { resize.disconnect(); clearInterval(timer); clearInterval(uptimeTimer); };
+
   /** @param {string} title @param {Node[]} nodes */
   function inspect(title, nodes) {
     dialog(close => [h('header', {}, h('h2', {}, title)), ...nodes,
       h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: close }, 'Close'))]);
   }
   find('[data-open="History"]').onclick = () => usageHistory(0, stats?.history);
-  find('[data-open="Stress-o-meter"]').onclick = () => inspect('Stress-o-meter', [
+  const stressHelp = () => h('details',{class:'instance-more'},h('summary', {}, 'How the Stress-o-meter works'),
     h('p', {}, 'The score is the reading with the most urgent status. If readings share a status, the higher percentage wins.'),
     h('div', { class: 'thresholds' }, h('b', {}, 'Resource'), h('b', {}, 'Stressed'), h('b', {}, 'Critical'),
       Object.entries(pressureBands).map(([name, limits]) => [h('span', {}, name), h('span', { dataset: { tone: 'warn' } }, limits.warning * 100 + '%'), h('span', { dataset: { tone: 'bad' } }, limits.critical * 100 + '%')])),
     h('p', { class: 'small muted' }, 'CPU load compares five minutes of work and waiting tasks with the number of cores. Memory excludes available RAM. Disk measures used capacity.'),
-    h('p', { class: 'small muted' }, 'Open Details to see the largest users. Missing readings are excluded from the score.')]);
+    h('p', { class: 'small muted' }, 'Missing readings are excluded from the score.'));
   find('[data-open="Server"]').onclick = async () => {
     const causes = h('div', {}, skelRows(2));
     inspect(instance?.name || 'This server', [
-      h('p', { class: 'muted small' }, instance ? 'tubd ' + instance.version : 'Instance details unavailable.'),
-      ...(stats ? stressPanel(stats.machine) : [h('p', {}, 'Server readings unavailable.')]), causes]);
+      h('p', { class: 'muted small' }, instance ? 'tubd ' + instance.version + (stats?.machine?.uptimeSeconds != null ? ' · Host up for ' + upFor(stats.machine.uptimeSeconds) : '') : 'Instance details unavailable.'),
+      h('details', { class:'instance-more' }, h('summary', {}, 'Updates · ' + releaseStatus),
+        news.map(item => h('article', { class:'release-note' }, h('h3', {}, item.title), h('p', {}, item.body))), updateSettings()),
+      stressHelp(), ...(stats ? stressPanel(stats.machine) : [h('p', {}, 'Server readings unavailable.')]), causes]);
     if (!stats) return causes.replaceChildren();
     const full = advanced ? stats : await api('GET', '/v1/stats').catch(() => null);
     causes.replaceChildren(full?.tubs ? pressureContributors({ ...full, machine: stats.machine }, rosterTubs ?? []) :
@@ -5385,7 +6064,7 @@ async function showOverview(advanced) {
     setText(find('.pressure-source'), peak?.name ?? '');
     find('.status').dataset.tone = peak?.tone ?? 'off';
     find('#score').replaceChildren(...(peak ? [String(Math.round(peak.value * 100)), h('small', {}, '%')] : ['–']));
-    setText(find('#uptime'), m?.uptimeSeconds != null ? 'Up for ' + upFor(m.uptimeSeconds) : 'Uptime unavailable');
+
     const memory = m?.memory, disk = m?.disk;
     const descriptions = [
       m && '5 min · ' + m.cpus + ' cores',
@@ -5422,14 +6101,13 @@ async function showOverview(advanced) {
   let last = '';
   const updateTubs = async () => {
     /** @type {Tub[] | null} */
-    const list = await api('GET', '/v1/tubs').catch(() => null);
+    const list = (await api('GET', '/v1/tubs').catch(() => null))?.filter(fullTub) ?? null;
     if (!home.isConnected) return;
     rosterTubs = list;
     apps.set(list);
     mesh.set(list);
     const rows = list?.map(t => ({ t, st: tubStatus(t) }))
-      .filter(({ t, st }) => placeOf(t) === 'list' || st.tone === 'bad' || st.tone === 'warn')
-      .sort((a,b) => RANK[a.st.tone]-RANK[b.st.tone]);
+      .filter(({ t, st }) => placeOf(t) === 'list' || st.tone === 'bad' || st.tone === 'warn');
     const key = JSON.stringify(rows?.map(({ t, st }) => [t.name,t.color,t.icon,t.iconUrl,st,t.services]) ?? null);
     if (last === key) return;
     last = key;
@@ -5580,7 +6258,7 @@ async function showTub(name, section) {
     ],
     (id) => `#/tub/${encodeURIComponent(name)}/${id}`,
     `${name}'s menu`,
-    { ...SECTION_WORDS, mesh: '', ...Object.fromEntries(own.pages.map((pg) => [`x-${pg.id}`, `A page ${name} made: its own widgets. Customize arranges them.`])) },
+    { console: SECTION_WORDS.console, env: SECTION_WORDS.env, tasks: SECTION_WORDS.tasks, history: SECTION_WORDS.history },
     (id) => TUB_SIMPLE.has(id) || id.startsWith('x-'),
   );
   render(h('header', { class: 'tub-banner' }, back, head, glance.warnings.el), page.el);
@@ -5762,7 +6440,7 @@ function tubPage(name, pg, widgets) {
     defaults: pg.widgets.flatMap((id) => entries.filter((e) => e.id === `${name}/${id}`)).map((e) => ({ id: e.id, ...e.size })),
     empty: 'Nothing on this page. Customize, then Add, to put widgets here.',
   });
-  f.body.append(h('div', { class: 'tubpage-head' }, grid.tools), grid.el);
+  f.body.append(h('div', { class: 'glance-own-head' }, h('h3', {}, icon('layout', 16), `From ${name}`), grid.tools), grid.el);
   f.status(`${pg.widgets.length} widget${pg.widgets.length === 1 ? '' : 's'}`, 'off');
   void grid.load();
   return { id: `x-${pg.id}`, el: /** @type {HTMLDetailsElement} */ (f.el) };
@@ -6414,10 +7092,12 @@ function analyticsPanel(name, onReport) {
       h('summary', {}, icon('info', 15), 'How visits are counted'),
       h('p', { class: 'muted small' }, 'Visitors are counted once a day per browser. No personal addresses are stored. Country data is available for Cloudflare tunnels.'),
     );
+    const unavailable = r.unavailable ? h('p', { class: 'muted small relay-note' }, icon('alert', 14), 'Pageviews are unavailable. Showing visits based on requests.') : null;
     if (!t.requests) {
       return swap(
         body,
         head,
+        unavailable,
         figures,
         h('div', { class: 'an-empty an-empty-tag' }, disc('off', 'chart', 'big'), h('div', {}, h('strong', {}, `No visits counted in the last ${words}`), r.hostnames.length ? h('p', { class: 'muted' }, 'Requests to ', ...r.hostnames.flatMap((x, i) => [i ? ', ' : '', out(`https://${x}`, {}, x)]), ' are counted here.') : h('p', { class: 'muted' }, `${name} has no web address yet, and only requests to one are counted.`))),
         how,
@@ -6427,7 +7107,7 @@ function analyticsPanel(name, onReport) {
     swap(
       body,
       head,
-      r.unavailable ? h('p', { class: 'muted small relay-note' }, icon('alert', 14), 'Pageviews are unavailable. Showing visits based on requests.') : null,
+      unavailable,
       figures,
       anColumns(r.range, tr.series.map((p) => ({ t: p.t, back: p.views, front: p.visitors })), { back: 'Pages served', front: 'Visitors' }),
       h(
@@ -6450,8 +7130,11 @@ function analyticsPanel(name, onReport) {
     loadedAt = Date.now();
     body.setAttribute('aria-busy', 'true');
     try {
+      // If pageviews are unavailable, the request-only response can omit the range.
+      const requested = range;
       /** @type {AnalyticsReport} */
-      const r = await api('GET', `${base}?range=${range}&tz=${tz}`);
+      const r = await api('GET', `${base}?range=${requested}&tz=${tz}`);
+      if (r) r.range ??= requested;
       onReport(r ?? null);
       if (r) draw(r);
     } catch (err) {
@@ -6608,6 +7291,7 @@ function servicesPanel(name) {
       const headKey = JSON.stringify([st, kind, publics[0]?.service === svc && publics.length > 1, pub?.hostPort]);
       if (headKey !== row.headKey) {
         row.headKey = headKey;
+        row.el.classList.toggle('internal', kind === 'box');
         row.mark.dataset.tone = st.tone;
         hintText.set(row.mark, what);
         row.mark.replaceChildren(icon(kind));
@@ -6622,7 +7306,7 @@ function servicesPanel(name) {
           ].filter((n) => n !== null),
         );
       }
-      const key = JSON.stringify([pub?.addresses, pub?.url, busy, live?.domain, live?.relay, live?.tunnels?.map(x => x.domain), hosts.length === 1, paused, ext]);
+      const key = JSON.stringify([pub?.addresses, pub?.url, busy, live?.domain,live?.sharedProxy?.domain, hosts.length === 1, paused, ext]);
       if (key !== row.key) {
         row.key = key;
         row.more.replaceChildren();
@@ -6808,6 +7492,7 @@ function servicesPanel(name) {
       });
       const submit = btn('check', first ? 'Put online' : 'Add', { class: 'btn btn-primary btn-small', type: 'submit', disabled: busy });
       const domains = [...(tunnel.tunnels?.map((x) => x.domain) ?? []), ...(tunnel.proxies?.map((x) => x.domain) ?? [])];
+      if(tunnel.sharedProxy)domains.push(tunnel.sharedProxy.domain);
       if (!domains.length) domains.push(tunnel.domain ?? '');
       const domainPick = h('select', { class: 'domain-pick', 'aria-label': 'Domain' }, domains.map((d) => h('option', { value: d }, d)));
       const cancel = iconBtn('x', 'Cancel', { class: 'btn-quiet btn-small' });
@@ -6821,8 +7506,8 @@ function servicesPanel(name) {
             error.replaceChildren();
             submit.disabled = true;
             try {
-              const on = domains.length > 1 ? domainPick.value : tunnel.domain;
-              await api('POST', addrPath, { label: label.value, service: p.service, ...(domains.length > 1 ? { domain: on } : {}) });
+              const on = domainPick.value;
+              await api('POST', addrPath, { label: label.value, service: p.service, ...(domains.length > 1 || tunnel.sharedProxy ? { domain: on } : {}) });
               const host = tunnel.relay?.connected && on === tunnel.relay.domain ? `${label.value}-${tunnel.relay.name}.${on}` : `${label.value}.${on}`;
               toast(`${p.service} is online at ${host}`);
             } catch (err) {
@@ -6834,7 +7519,7 @@ function servicesPanel(name) {
         },
         h('span', {}, 'https://'),
         label,
-        domains.length > 1 ? h('span', {}, '.') : h('span', {}, `.${tunnel.domain}`),
+        domains.length > 1 ? h('span', {}, '.') : h('span', {}, `.${domainPick.value}`),
         domains.length > 1 ? domainPick : null,
         submit,
         cancel,
@@ -6886,6 +7571,7 @@ function servicesPanel(name) {
       stop,
       h('p', { class: 'hint' }, 'For a reverse proxy, port forward or tunnel you set up yourself. tubd only shows it here; it does not route it.'),
     );
+    saveOnEdit(extForm,save);
     stop.addEventListener('click', () => (extForm.hidden = true));
     forms.push(extForm);
     items.push({
@@ -7028,12 +7714,12 @@ function filesPanel(name) {
     const error = h('div');
     const area = h('textarea', { class: 'file-edit', spellcheck: 'false', autocomplete: 'off', autocapitalize: 'off', 'aria-label': `Contents of ${file.path}` });
     area.value = file.text;
-    const save = btn('check', 'Save', { class: 'btn btn-primary btn-small', disabled: true });
-    const revert = btn('refresh', 'Revert', { class: 'btn btn-quiet btn-small', disabled: true });
+    const save = btn('check', 'Save', { class: 'btn btn-primary btn-small', disabled: true, hidden:true });
+    const revert = btn('refresh', 'Revert', { class: 'btn btn-quiet btn-small', disabled: true, hidden: true });
     const mark = (/** @type {boolean} */ d) => {
       dirty = d;
-      save.disabled = !d;
-      revert.disabled = !d;
+      save.hidden = save.disabled = !d;
+      revert.hidden = revert.disabled = !d;
       // The sidebar says so too, so switching sections doesn't hide it.
       f.status(d ? 'Not saved' : '', d ? 'warn' : 'off');
     };
@@ -7369,10 +8055,12 @@ function buildSettingsDialog(name, src, after) {
     const auto = h('input', { type: 'checkbox', checked: src.autoDeploy !== false });
     const revert = h('input', { type: 'checkbox', checked: src.onFailure === 'revert' });
     const pack = h('select', { name: 'pack' }, ...Object.entries(PACK_WORDS).map(([v, [w]]) => h('option', { value: v, selected: (b.pack ?? 'auto') === v }, w)));
-    const packHint = h('span', { class: 'hint' });
+    const packHint = h('span', { class: 'hint', id: 'pack-hint' });
+    pack.setAttribute('aria-describedby', packHint.id);
     const text = (/** @type {string} */ key, /** @type {string | number | undefined} */ value, /** @type {string} */ placeholder) =>
       h('input', { type: key === 'port' ? 'number' : 'text', name: key, value: value === undefined ? '' : String(value), placeholder, autocomplete: 'off', spellcheck: 'false', ...(key === 'port' ? { min: '1', max: '65535' } : {}) });
-    const port = text('port', b.port, 'From EXPOSE, else 80 for plain files and 8080 for Railpack');
+    const port = text('port', b.port, 'Automatic');
+    port.setAttribute('aria-describedby', packHint.id);
     const dockerfile = text('dockerfile', b.dockerfile, 'Dockerfile');
     const root = text('root', b.root, 'Found: ., public, dist, build…');
     const buildCmd = text('buildCmd', b.buildCmd, 'Worked out from the code');
@@ -7383,7 +8071,7 @@ function buildSettingsDialog(name, src, after) {
       railpack: h('div', { class: 'build-pair' }, h('label', { class: 'field' }, h('span', {}, 'Build command'), buildCmd), h('label', { class: 'field' }, h('span', {}, 'Start command'), startCmd)),
     };
     const shown = () => {
-      packHint.textContent = PACK_WORDS[pack.value]?.[1] ?? '';
+      packHint.textContent = [PACK_WORDS[pack.value]?.[1], 'Automatic port from EXPOSE, otherwise 80 for plain files or 8080 for Railpack.'].filter(Boolean).join(' ');
       for (const [k, el] of Object.entries(fields)) el.hidden = pack.value !== k;
     };
     pack.addEventListener('change', shown);
@@ -7422,13 +8110,17 @@ function buildSettingsDialog(name, src, after) {
       h('label', { class: 'check' }, revert, h('span', {}, 'Go back when a commit breaks it', h('span', { class: 'hint' }, 'If a new commit deploys but its services then fail, the version before is put back, data included.'))),
       h('h3', { class: 'build-head' }, 'With no compose file'),
       h('p', { class: 'muted small build-lede' }, 'A folder with a compose.yaml runs as it says. One without is built like this:'),
-      h('label', { class: 'field' }, h('span', {}, 'Build with'), pack, packHint),
+      h('div', { class: 'build-pair' },
+        h('label', { class: 'field' }, h('span', {}, 'Build with'), pack),
+        h('label', { class: 'field' }, h('span', {}, 'Port the app listens on'), port),
+        packHint,
+      ),
       fields.dockerfile,
       fields.static,
       fields.railpack,
-      h('label', { class: 'field' }, h('span', {}, 'Port the app listens on'), port),
       h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), save),
     );
+    saveOnEdit(form,save);
     return [dlgTitle('gear', 'Deploys from GitHub'), h('p', { class: 'lead' }, `How ${name} follows ${src.repo}.`), form];
   });
 }
@@ -7477,6 +8169,7 @@ function previewsDialog(name, settings, services, after) {
       seedFields,
       h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), go),
     );
+    if(settings.on)saveOnEdit(form,go);
     return [dlgTitle('branch', settings.on ? 'Previews' : 'Turn on previews'), form];
   });
 }
@@ -7595,7 +8288,6 @@ function snapshotsPanel(name) {
     f.status(s.snapshots.length ? `${s.snapshots.length} · ${bytes(s.bytes)}` : s.hasData ? 'None yet' : 'No data to keep', s.snapshots.length ? 'ok' : 'off');
     const busy = !!tub?.activity;
     head.replaceChildren(
-      btn('camera', 'Take a snapshot', { class: 'btn btn-small', disabled: busy || !s.hasData, title: s.hasData ? undefined : 'This tub has no data/, restore/ or .env to keep', onclick: () => take() }),
       hint(
         h('span', { class: 'snap-limits muted small' }, `Keeps ${l.maxCount}, up to ${bytes(l.maxBytes)} · ${every(l.everyHours)}`),
         noteBody(
@@ -7605,6 +8297,7 @@ function snapshotsPanel(name) {
         ),
       ),
       btn('gear', 'Retention', { class: 'btn btn-small btn-quiet', onclick: () => limitsDialog(name, l, () => ((drawn = ''), load())) }),
+      btn('camera', 'Take a snapshot', { class: 'btn btn-small', disabled: busy || !s.hasData, title: s.hasData ? undefined : 'This tub has no data/, restore/ or .env to keep', onclick: () => take() }),
     );
     shownIds = s.snapshots.map((x) => x.id);
     if (!s.snapshots.length) {
@@ -7632,7 +8325,7 @@ function snapshotsPanel(name) {
               x.offsite ? h('span', {}, ' · ', hint(h('span', { class: 'snap-off' }, icon('cloud', 13), 'off-site'), noteBody('Copied off-site', 'A copy is in the bucket set in Settings, so it survives losing this machine.'))) : null,
             ),
           ),
-          menu('Snapshot', [
+          menu(`Snapshot from ${new Date(x.at).toLocaleString()}`, [
             { icon: 'undo', label: 'Restore data', disabled: busy, onclick: () => restoreDialog(name, x, false, after) },
             x.code && x.code !== tub?.version ? { icon: 'history', label: 'Restore data and code', disabled: busy, onclick: () => restoreDialog(name, x, true, after) } : null,
             { icon: 'download', label: 'Download', href: `${base}/snapshots/${encodeURIComponent(x.id)}/download` },
@@ -7787,7 +8480,7 @@ function envPanel(name) {
         { class: 'env-key' },
         h('span', { class: 'mono' }, v.key),
         v.needed ? hint(h('span', { class: 'tag' }, 'Needed'), noteBody(`${name} needs it`, v.about ?? 'Its tub.yaml lists this key under needs: the app does not work without a value.')) : null,
-        v.shared ? hint(h('span', { class: 'tag tag-core' }, 'Shared key'), noteBody('A shared key', 'This value is the shared key of the same name, kept once for every app in Settings › Shared keys. Replacing it there replaces it here; a value of your own here keeps it out.')) : null,
+        v.shared ? hint(h('span', { class: 'tag tag-core' }, 'Shared key'), noteBody('A shared key', 'This value is the shared key of the same name, kept once for every app in Settings › Agents › Shared keys. Replacing it there replaces it here; a value of your own here keeps it out.')) : null,
         v.managed ? hint(h('span', { class: 'tag tag-core' }, 'Set by tubs'), noteBody('Set by tubs', 'tubs writes this key itself (sign-in, Shebang services). A change here lasts until tubs writes it again.')) : null,
         isNew ? h('span', { class: 'tag tag-ok' }, 'New') : null,
       ),
@@ -7947,7 +8640,7 @@ function tasksPanel(name) {
           last ? ` · last ${ago(last.at)}, ${last.ok ? 'fine' : last.timedOut ? 'timed out' : last.error ? 'did not run' : `exit ${last.exitCode}`}` : ' · never run yet',
         ),
       ),
-      btn('play', 'Run now', { class: 'btn btn-small', disabled: x.running || !!tub?.activity, onclick: () => runNow(x.name) }),
+      btn('play', 'Run now', { class: 'btn btn-small', 'aria-label': `Run now, ${x.name}`, disabled: x.running || !!tub?.activity, onclick: () => runNow(x.name) }),
       menu(`Task ${x.name}`, [{ icon: x.on ? 'pause' : 'play', label: x.on ? 'Pause its schedule' : 'Resume its schedule', onclick: () => setOn(x.name, !x.on) }]),
     );
   };
@@ -8190,7 +8883,7 @@ function meshHeadIcon(kind, size) {
 }
 
 const MESH_HEADS = /** @type {const} */ ([
-  ['shebang', 'Shebang MESH', 'Manage tubs and devices across your instances in Network center.'],
+  ['shebang', 'Shebang MESH', 'Connect tubs and devices across instances. Direct connections are uncapped. See your shared relay speed in Network center.'],
   ['own', 'This machine', 'Host a mesh head here. Invite devices from Network center.'],
   ['join', 'Remote head', 'Join another head using its address and a join code.'],
 ]);
@@ -8202,17 +8895,815 @@ const MESH_HEADS = /** @type {const} */ ([
  * @typedef {{ id: string, from: string, to: string, ports: string[], description?: string }} MeshRule
  */
 
+/** @typedef {{id:string,name:string,host:string,direct?:boolean,profile?:IconLook}} AvailableHead */
+/** @param {AvailableHead[]} heads @param {(head:AvailableHead)=>void} choose */
+function headPicker(heads,choose) {
+  const list=h('div',{class:'head-picker',role:'group','aria-label':'Hosted Heads'});
+  for(const head of heads) {
+    const button=h('button',{type:'button',class:'head-choice','aria-pressed':'false',onclick:()=>{
+      for(const row of list.querySelectorAll('button')) row.setAttribute('aria-pressed',String(row===button));
+      choose(head);
+    }},dashboardMark(head.profile),h('span',{},h('strong',{},head.name),h('small',{},head.host),head.direct?h('small',{class:'connect-direct'},'Shebang Connect'):null),icon('check',18));
+    list.append(button);
+  }
+  return list;
+}
+
+/* Mail credentials and provider settings belong to the individual tub. */
+function emailRelayCard() {
+  return h('section',{class:'relay-box email-relay',dataset:{service:'email'}},
+    h('div',{class:'relay-heading'},h('h3',{},icon('mail',22),'Email'),serviceApps('email','Email',false)),
+    h('p',{class:'muted small'},'See which tubs send email through SMTP, Resend or a hosted service.'));
+}
+
+/** @param {string} service @param {string} title */
+function serviceApps(service,title,hostedOnly=true){
+  return btn('grid','Apps',{class:'btn btn-small service-users',title:'Apps using '+title,
+    onclick:()=>relayAppDialog(service,title,undefined,undefined,hostedOnly)});
+}
+
+/** @param {string} service @param {string} title @param {RelayView} [state] @param {()=>void} [refresh] @param {boolean} [hostedOnly] */
+function relayAppDialog(service,title,state,refresh,hostedOnly=false) {
+  const body=h('div',{class:'grant-list'});
+  const error=h('div',{role:'alert'});
+  const d=dialog(close=>[h('div',{class:'dlg-head'},h('h2',{},title+' apps'),iconBtn('x','Close',{onclick:close})),
+    h('p',{class:'muted small'},hostedOnly||service==='email'?'Open a tub to manage its settings.':service==='ports'?'Public mappings and private node grants.':'Tubs on this instance with '+title+' access.'),body,error]);
+  d.classList.add('relay-dialog');
+  d.dataset.relay=service;
+  /** @type {Map<string,Tub>} */
+  const byName=new Map();
+  /** @param {string} name @param {string} info @param {string} [words] @param {()=>Promise<unknown>} [revoke] */
+  const row=(name,info,words='',revoke,stats='',local=true)=>{
+    const tub=local ? byName.get(name) : undefined;
+    if(hostedOnly||!revoke){
+      const link=tub?'#/tub/'+encodeURIComponent(name)+'/services':undefined;
+      return h('div',{class:'grant-row'},tub?tubMark(tub):icon('box',22),
+        h('div',{class:'grant-info'},h('strong',{},name),
+          h('small',{class:'grant-stats'},stats||info)),
+        link?h('a',{href:link,class:'btn btn-small','aria-label':'Open '+name,onclick:()=>d.close()},'Open',icon('chevron',14)):null);
+    }
+    const remove=btn('x','Remove',{class:'btn btn-small',onclick:async()=>{
+      if(!await confirmDialog({title:'Remove '+name+'?',act:'Remove access',words,danger:true}))return;
+      remove.disabled=true;
+      try { await revoke(); toast('Access removed'); refresh?.(); await load(); }
+      catch(e){error.replaceChildren(errorBox(e));remove.disabled=false;}
+    }});
+    return h('div',{class:'grant-row'},tub?tubMark(tub):icon(local?'box':'server',22),
+      h('div',{class:'grant-info'},h('strong',{},name),h('small',{},info),
+        stats?h('small',{class:'grant-stats'},stats):null),remove);
+  };
+  /** @param {number} n @param {string} noun */
+  const count=(n,noun)=>n.toLocaleString()+' '+noun+(n===1?'':'s');
+  /** @param {{clients?:number,published?:number,issued?:number,emails24h?:number,inboxes?:number,logins?:number,unlimited?:boolean,sessions?:number,kbps?:number}} [u] */
+  const details=(u)=>{
+    if(service==='email')return u?.emails24h===undefined?'Outbound email':count(u.emails24h,'email')+' · 24h';
+    if(service==='inbox')return u?.inboxes===1?'1 inbox':u?.inboxes+' inboxes';
+    if(service==='mqtt'){
+      if(typeof u?.clients==='number' && typeof u.published==='number')
+        return count(u.clients,'client')+' connected · '+count(u.published,'message')+' published since restart';
+      if(typeof u?.logins==='number')return count(u.logins,'MQTT login');
+    } else {
+      if(typeof u?.issued==='number')return count(u.issued,'credential')+' issued since restart';
+      if(u?.unlimited)return 'Unlimited TURN sessions';
+      if(u?.sessions && u.kbps)return 'Up to '+count(u.sessions,'session')+' · '+u.kbps+' kbit/s each';
+    }
+    return 'Usage unavailable';
+  };
+  async function load(){
+    error.replaceChildren();
+    body.replaceChildren(pending('Checking access'));
+    const rows=[];
+    try {
+      const tubs=await api('GET','/v1/tubs').catch(e=>{
+        if(service==='mesh'||hostedOnly) throw e;
+        return [];
+      });
+      byName.clear();
+      for (const tub of tubs) byName.set(tub.name,tub);
+      if(service==='sbis'||service==='addresses'){
+        for(const tub of tubs){
+          if(service==='sbis'&&tub.authProvider==='sherlock') rows.push(row(tub.name,'Shebang sign-in'));
+          if(service==='addresses'){
+            const names=[...new Set([tub.domain,...(tub.publics??[]).flatMap((/** @type {{addresses:string[]}} */ p)=>p.addresses)])]
+              .filter(host=>host?.endsWith('.tubs.dev'));
+            if(names.length)rows.push(row(tub.name,names.join(' · ')));
+          }
+        }
+      } else if(service==='mesh'){
+        const mesh=await api('GET','/v1/mesh').catch(()=>null);
+        const hosted=!hostedOnly||(await api('GET','/v1/mesh/head')).choice?.kind==='shebang';
+        for(const tub of tubs) if(hosted&&tub.mesh) {
+          const node=mesh?.nodes?.find((/** @type {{tub?:string}} */ n)=>n.tub===tub.name);
+          const status=node?[node.online?'Online':'Offline',...node.addresses].join(' · '):'Mesh status unavailable';
+          rows.push(row(tub.name,tub.mesh,'This tub will leave the mesh and keep running.',()=>api('PUT',`/v1/tubs/${encodeURIComponent(tub.name)}/mesh`,{on:false}),status));
+        }
+      } else if(service==='ports'){
+        const s=await api('GET','/v1/relay/settings');
+        if(s.relayName){
+          const maps=await api('GET','/v1/relay/ports');
+          for(const m of maps) rows.push(row(m.tub||m.name,'Shebang Services','Stop forwarding '+m.address+'?',()=>api('PUT','/v1/relay/settings',{kind:'unpublish',name:m.name,protocol:m.protocol}),m.protocol.toUpperCase()+' · '+m.address));
+        }
+        if(!hostedOnly)for(const m of /** @type {RelayMember[]} */ (s.privateKind==='join'?[s.member]:s.members)) {
+          for(const r of m.routes) {
+            const spec=r.type+':'+r.remotePort+':'+r.localPort;
+            rows.push(row(m.name,'Private node','Stop forwarding this port? Other grants remain in place.',()=>api('PUT','/v1/relay/settings',{kind:'unmap',name:m.name,routes:spec}),r.type.toUpperCase()+' · '+r.remotePort+' → '+r.localPort,false));
+          }
+        }
+      } else {
+        const apps=await api('GET','/v1/relay/apps');
+        if(service==='inbox' && apps.some((/** @type {{hosted:boolean,usage?:{inboxes?:number}}} */ a)=>a.hosted&&a.usage?.inboxes===undefined))
+          throw new Error('Inbox usage unavailable.');
+        if(service==='email'){
+          for(const app of apps) if(app.services.includes('email')&&(!hostedOnly||app.hosted)){
+            const provider=app.hosted?'Shebang':app.provider;
+            if(provider)rows.push(row(app.name,provider+(app.hosted&&app.usage?.emails24h!==undefined?' · '+details(app.usage):'')));
+          }
+        } else for(const app of apps) if((!hostedOnly||app.hosted)&&(service==='inbox'?app.usage?.inboxes>0:app.services.includes(service))){
+          const scope=app.hosted?'all':service;
+          const info=app.hosted?'Shebang Services':'Private relay';
+          const words=(app.hosted?'Revoke the shared credential for '+app.services.join(' and ').toUpperCase()+'?':'Revoke '+title+' access?')+' The tub stays installed. A new deployment can request access again.';
+          rows.push(row(app.name,info,words,()=>api('DELETE',`/v1/relay/apps/${encodeURIComponent(app.name)}/${scope}?grant=${encodeURIComponent(app.grant)}`),details(app.usage)));
+        }
+      }
+      body.replaceChildren(...rows);
+      if(!rows.length)body.append(h('p',{class:'muted small'},'No apps connected.'));
+    }catch(e){body.replaceChildren(errorBox(e),btn('refresh','Retry',{onclick:load}));}
+  }
+  void load();
+}
+
+/** @param {HTMLInputElement} address @param {HTMLElement} field */
+function meshDirectory(address,field){
+  const list=h('div',{class:'mesh-picker'},pending('Checking your heads'));
+  const manual=h('details',{class:'relay-details'},h('summary',{},'Set up manually'),field);
+  const root=h('div',{},list,manual);
+  const fallback=()=>{list.replaceChildren(h('p',{class:'muted small'},'No other mesh heads available.'));};
+  api('GET','/v1/relay/settings').then((/** @type {RelayView} */ s)=>{
+    const heads=s.directory?.meshHeads||[];
+    if(!heads.length)return fallback();
+    list.replaceChildren(headPicker(heads,head=>{address.value=head.host;manual.open=false;}));
+  }).catch(fallback);
+  manual.ontoggle=()=>{if(manual.open)list.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed','false'));};
+  address.oninvalid=()=>{manual.open=true;};
+  return root;
+}
+
+/**
+ * @typedef {{name:string,host:string,control?:number,routes:{type:string,remotePort:number,localPort:number}[]}} RelayMember
+ * @typedef {{web?:{domain:string,labels?:string[],max?:number},ports?:{port:number,limit:number,protocol:string},mqtt?:number,turn?:number}} ShareRules
+ * @typedef {{id:string,name?:string,avatar?:string,access:string,rules?:ShareRules,expires:number,online?:boolean,connected?:number}} ShareGrant
+ * @typedef {{managed?:Record<string,{tub:string}>,usage?:Record<string,{web:number,ports:number,clients:number,published:number,issued:number,turn?:number}>,shareDomains?:string[],shareTargets?:{tub:string,port:number}[],forwards?:Record<string,{tub:string,port:number}>,kind?:string,privateKind?:string,hostedPorts?:boolean,configured?:string[],switches?:Record<string,boolean>,directory?:{unavailable?:boolean,connect?:boolean,shares?:ShareGrant[],shared?:{name:string,avatar?:string,access:string,rules?:ShareRules},heads?:AvailableHead[],meshHeads?:AvailableHead[],requests?:{id:string,node:string,name:string}[],pending?:{id:string,host:string,ready:boolean}},beta:boolean,tls:boolean,ip?:string,member?:RelayMember,members:RelayMember[],invitation?:RelayMember & {approval:string},relayName?:string,targets:string[]}} RelayView
+ * @param {HTMLElement} mesh
+ * @param {Instance} inst
+ */
+function relaySettings(mesh,inst) {
+  const root = h('div',{class:'relay-grid'},mesh,pending('Checking relay'));
+  /** @type {HTMLDialogElement|undefined} */
+  let modal;
+  let editing='';
+  const dismiss=()=>{modal?.close();modal=undefined;editing='';};
+  const note = (/** @type {string} */ text) => h('p',{class:'muted small'},text);
+  const field = (/** @type {string} */ title, /** @type {HTMLElement} */ input) => h('label',{class:'field'},h('span',{},title),input);
+  const input = (/** @type {string} */ placeholder, value = '') => h('input',{type:'text',placeholder,value,autocomplete:'off',spellcheck:false});
+  const routes = (/** @type {RelayMember} */ m) => m.routes.map(r => [r.type,r.remotePort,r.localPort].join(':')).join(' ');
+  const error = h('div',{role:'alert'});
+  let saving = false;
+  /** @param {Record<string,unknown>} data @param {string} act @param {string} words */
+  async function save(data,act,words) {
+    if (saving || (words && !await confirmDialog({title:act,words,act,danger:data.kind==='remove'}))) return;
+    saving = true;
+    root.inert = true;
+    error.replaceChildren(pending(data.kind==='pair'?'Connecting to '+data.host+'…':'Applying relay settings'));
+    try {
+      const state = data.kind==='claim' ? await api('POST','/v1/relay/sharing',data) : await api('PUT','/v1/relay/settings',{...(editing?{service:editing}:{}),...data});
+      if (state) {
+        error.replaceChildren();
+        dismiss();
+        draw(state);
+        toast('Relay settings saved');
+      }
+    } catch (err) { error.replaceChildren(errorBox(err)); }
+    finally { saving = false; root.inert = false; }
+  }
+  /** @param {RelayView} s @param {string|null} [pick] */
+  function draw(s,pick) {
+    // A saved hosted selection is dormant until the account can use it again.
+    if(!s.beta || !inst.services?.agreed){
+      const hiddenBroker=s.kind==='shebang';
+      const hiddenPorts=s.hostedPorts || !s.privateKind;
+      s={...s,beta:false,hostedPorts:false,relayName:undefined,targets:[],
+        kind:hiddenBroker?undefined:s.kind,
+        configured:s.configured?.filter(key=>key==='ports'?!hiddenPorts:!hiddenBroker)};
+    }
+    const directory = s.directory;
+    const heads = directory?.heads || [];
+    const request = directory?.pending;
+    const flags = s.switches || {mqtt:!!s.kind,turn:!!s.kind,ports:!!s.kind};
+    /** @param {string} service @param {string} title */
+    const toggle = (service,title) => {
+      const enabled=!!flags[service];
+      const sw=h('input',{type:'checkbox',role:'switch',class:'switch','aria-label':title,checked:enabled});
+      sw.onchange=()=>{
+        sw.checked=enabled;
+        const words=service==='ports'
+          ? (s.privateKind || s.relayName ? enabled ? 'Pause TCP and UDP forwarding on this instance and keep the mappings?' : 'Resume the saved TCP and UDP mappings? This can make ports public.' : '')
+          : s.privateKind==='own' ? 'This changes '+title+' for every node using this head. The broker may briefly reconnect.'
+          : enabled && s.kind ? 'New deployments requesting '+title+' will be blocked. Existing connections on the remote host will continue.' : '';
+        void save({kind:'toggle',service,enabled:!enabled},(enabled?'Turn off ':'Turn on ')+title,words);
+      };
+      return sw;
+    };
+    const choices = [['join','Hosted Heads'],['own','Set up here']];
+    if (s.beta) choices.push(['shebang','Shebang Services']);
+    const current = s.kind === 'shebang' ? 'Shebang relay' : s.member?.host || 'Not configured';
+    const options = h('div',{class:'relay-options',role:'group','aria-label':'Relay provider'});
+    const form = h('div',{class:'relay-form'});
+    const ports = h('div',{class:'relay-form'});
+    const display = (/** @type {string} */ pick) => {
+      error.replaceChildren();
+      options.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.kind===pick)));
+      form.replaceChildren();
+      ports.replaceChildren();
+      const active = s.kind === pick;
+      const action = (/** @type {string} */ label, /** @type {() => void} */ fn) => h('div',{class:'row'},btn('check',label,{class:'btn btn-primary btn-small',onclick:fn}));
+      if (pick === 'shebang') {
+        form.append(note(editing==='ports'?'Forward TCP or UDP traffic through your tubs.dev address.':'Use your connected beta account for new relay deployments. Existing tubs change provider on their next deployment.'));
+        if (editing!=='ports' && (!active || !configured(editing))) form.append(action('Use Shebang relay',()=>save({kind:pick},'Use Shebang relay','Tubs requesting relay services will use your Shebang account on redeploy. Private port mappings stay in place.')));
+        if (!s.relayName) {
+          ports.append(note('Connect a tubs.dev address to route TCP and UDP traffic through Shebang.'), h('a',{href:'#/settings/public'},'Open Web addresses'));
+          return;
+        }
+        if (editing==='ports' && !configured('ports')) {
+          ports.append(action('Set up Port relay',()=>save({kind:'shebang'},'Enable Port relay','Use your connected tubs.dev relay for port mappings?')));
+          return;
+        }
+        const list = h('div',{},pending('Checking ports'));
+        ports.append(list);
+        api('GET','/v1/relay/ports').then((/** @type {{name:string,protocol:string,address:string,service:string}[]} */ items)=>{
+          list.replaceChildren(...items.map(p=>h('div',{class:'row'},h('strong',{},p.name),p.protocol.toUpperCase()+' · '+p.address+' → '+p.service,
+            btn('x','Remove',{class:'btn btn-small',onclick:()=>save({kind:'unpublish',name:p.name,protocol:p.protocol},'Remove port','Stop forwarding '+p.address+'?')}))));
+          if (!items.length) list.append(note('No public ports.'));
+          if (!flags.ports) return;
+          if (!s.targets.length) return void ports.append(note('A tub needs a public address without an access gate to be available here.'));
+          const label = input('game');
+          const protocol = h('select',{},...['tcp','udp'].map(k=>h('option',{value:k},k.toUpperCase())));
+          const tub = h('select',{},...s.targets.map(k=>h('option',{value:k},k)));
+          const port = h('input',{type:'number',min:1,max:65535,placeholder:'25565'});
+          ports.append(h('div',{class:'grid-2'},field('Mapping name',label),field('Protocol',protocol),field('Tub',tub),field('Container port',port)),
+            action('Publish port',()=>save({kind:'publish',name:label.value.trim(),protocol:protocol.value,tub:tub.value,port:Number(port.value)},'Publish port',
+              'Expose '+tub.value+' port '+port.value+' over '+protocol.value.toUpperCase()+' to the public internet. Web sign-in rules will not apply.')));
+        }).catch(err=>list.replaceChildren(errorBox(err)));
+        return;
+      }
+      if (s.privateKind && s.privateKind !== pick) {
+        form.append(note('Retire the existing private relay on the host before changing roles. This protects its keys and running connections.'));
+        ports.append(note('No changes to the current port mappings.'));
+        return;
+      }
+      if (pick === 'own') {
+        const isPorts=editing==='ports';
+        const instructions=[
+          'Set up '+(isPorts?'Port relay':'MQTT and TURN')+' locally on the server running my Tubs dashboard at '+location.host+'.',
+          'Identify the correct Tubs instance and read /opt/tubd/guide/relay.md in its tubd container. Check existing services, public IPv4, DNS, NAT and port conflicts before making changes.',
+          'Reuse the existing private head if present. Otherwise confirm the DNS name, install a matching renewable TLS certificate in .tubd/relay and protect the private key.',
+          isPorts?'Use TCP 8443. Confirm each node, control port and TCP or UDP mapping with me before exposing it.':'Use TCP 8443 and 8883, TCP and UDP 3478 and UDP 49160–49259. Confirm firewall changes with me first.',
+          'Use relay.configure with kind own and service '+(isPorts?'ports':'broker')+'. Keep the dashboard private, preserve unrelated services and never paste secrets into chat.',
+          isPorts?'Test each approved mapping externally and report how to revoke it.':'Verify MQTT authentication and a real TURN allocation externally. Report endpoints and certificate renewal.'
+        ].join('\n');
+        const prompt=h('textarea',{class:'local-setup-prompt',readOnly:true,rows:12,'aria-label':'Local setup prompt'},instructions);
+        form.append(h('div',{class:'local-setup'},
+          h('div',{class:'relay-heading'},h('strong',{},'Set up with your agent'),
+            btn('copy','Copy prompt',{class:'btn btn-small',onclick:async()=>{
+              try{await navigator.clipboard.writeText(instructions);toast('Prompt copied');}
+              catch{prompt.focus();prompt.select();toast('Select and copy the prompt.');}
+            }})),prompt));
+        if (!s.privateKind) return;
+        for (const r of directory?.requests || []) {
+          form.append(h('section',{class:'relay-box relay-request'},
+            h('strong',{},r.name+' wants to join'),note('Request '+r.id.slice(-6)+' · MQTT and TURN only'),
+            h('div',{class:'row'},
+              btn('check','Approve',{class:'btn btn-primary btn-small',onclick:()=>save({kind:'approve',peer:r.id},'Approve '+r.name,
+                'Check that request '+r.id.slice(-6)+' matches the other instance. Adding it restarts the broker and may briefly interrupt connections. No ports will be forwarded.')}),
+              btn('x','Decline',{class:'btn btn-small',onclick:()=>save({kind:'deny',peer:r.id},'Decline request','Decline the request from '+r.name+'?')}))));
+        }
+        for (const m of s.members) ports.append(h('div',{class:'row'},h('strong',{},m.name),routes(m)||'No ports',
+          btn('x','Revoke',{class:'btn btn-small',onclick:()=>save({kind:'remove',name:m.name},'Revoke node','Disconnect '+m.name+' and remove its grants?')})));
+      } else {
+        const invite = s.invitation;
+        const m = invite || s.member;
+        const selector=h('details',{class:'relay-details hosted-heads',open:!!heads.length},
+          h('summary',{},heads.length?'Choose a head':'No instances available'));
+        form.append(selector);
+        if (!s.privateKind) {
+          if (request) {
+            form.append(h('strong',{},request.host+' · '+request.id.slice(-6)),
+              note(request.ready?'Approved. No public ports will be forwarded.':'Open Mesh and relay on the head, approve this request, then refresh here. Requests expire after 15 minutes.'),
+              h('div',{class:'row'},request.ready
+                ? action('Join head',()=>save({kind:'accept',peer:request.id,host:request.host},'Join '+request.host,'Use this private relay for the selected service?'))
+                : btn('refresh','Check approval',{class:'btn btn-small',onclick:load}),
+                btn('x','Cancel request',{class:'btn btn-small',onclick:()=>save({kind:'cancel'},'Cancel request','Discard this request?')})));
+          } else if (heads.length) {
+            let selected=heads[0];
+            const ask=btn('check',heads.every(head=>head.direct)?'Use this head':'Request access',{class:'btn btn-primary btn-small',disabled:true,onclick:()=>{
+              if(selected.direct) return void save({kind:'pair',peer:selected.id,host:selected.host},'Use this head','');
+              void save({kind:'request',peer:selected.id,host:selected.host},'Request access','Ask '+selected.name+' ('+selected.host+') for a private relay connection?');
+            }});
+            selector.append(headPicker(heads,head=>{
+              selected=head;
+              ask.disabled=false;
+              const label=ask.querySelector('span');
+              if(label) label.textContent=head.direct?'Use this head':'Request access';
+            }),h('div',{class:'row'},ask));
+          } else selector.append(note(directory?.unavailable?'Could not reach your instances. Refresh to retry.':'Only eligible heads on your Shebang account appear here.'));
+        } else selector.append(note('Disconnect the current private head before switching.'));
+        const code = h('input',{type:'password',autocomplete:'off',placeholder:'Enter a Connect code',maxlength:64,'aria-label':'Connect code'});
+        const redeem=btn('check','Connect',{class:'btn btn-small btn-primary',onclick:()=>{
+          if(!code.value.trim())return code.focus();
+          if(!directory?.connect) {
+            error.replaceChildren(note('Turn on Shebang Connect first.'),h('a',{href:'#/settings/services',onclick:dismiss},'Open Shebang services'));
+            return;
+          }
+          void save({kind:'claim',code:code.value.trim()},'Connect to shared head','Use this friend’s relay on this instance? You choose what to publish in Sharing.');
+        }});
+        form.append(h('div',{class:'connect-entry'},field('Connect code',code),redeem));
+        if(s.privateKind) {
+          code.disabled=redeem.disabled=true;
+          form.append(note('Disconnect the current private relay before using a code.'));
+        }
+        if (!s.privateKind || invite) form.append(h('details',{class:'relay-details',open:!!invite},
+          h('summary',{},'Set up manually'),note('Transfer the node export from the head over SSH to .tubd/relay/pending.json with owner-only permissions. Refresh to review it.')));
+        if (m) {
+          form.append(h('strong',{},m.host+' · '+m.name));
+          ports.append(note(routes(m)||'No public ports requested.'));
+          form.append(action(invite?'Join head':'Use joined head',()=>save({kind:pick,approval:invite?.approval},'Use '+m.host,
+            'Connect to this private head. Public to local port mappings for '+m.name+' are '+(routes(m)||'none')+'.')));
+        } else ports.append(note('Joining through your account opens no ports. For port mappings, review a manual invitation.'));
+      }
+    };
+    for (const [kind,label] of choices) {
+      const option=btn(kind==='own'?'server':'route',label,{class:'btn btn-small',dataset:{kind},onclick:()=>display(kind)});
+      if(kind==='shebang') option.firstElementChild?.replaceWith(shebangMark(18));
+      options.append(option);
+    }
+    const configured=(/** @type {string} */ key)=>key==='broker' ? (s.configured?.some(k=>k==='mqtt'||k==='turn') ?? !!s.kind) : (s.configured?.includes(key) ?? !!s.kind);
+    const hostedPorts=s.hostedPorts??(configured('ports') && !!s.relayName && !s.privateKind);
+    const privateHost = s.kind !== 'shebang' && s.member?.host;
+    /** @param {string} key @param {string} title */
+    function configure(key,title){
+      editing=key;
+      const mode=configured(key)?'Configure ':'Set up ';
+      modal=dialog(close=>[
+        h('div',{class:'dlg-head'},h('h2',{},mode+title),h('div',{class:'row'},iconBtn('refresh','Refresh relay',{onclick:load}),iconBtn('x','Close',{onclick:close}))),
+        h('div',{class:'relay-provider'},options,form,...(key==='ports'||s.invitation?[ports]:[])),
+        note(key==='ports'?'Only approved port mappings are forwarded.':'MQTT and TURN share a host. Changing it affects future deployments.'),
+        error,
+      ]);
+      modal.classList.add('relay-dialog');
+      const opened=modal;
+      modal.addEventListener('close',()=>{if(opened===modal){modal=undefined;editing='';root.append(error);}});
+      display(request && !s.privateKind?'join':directory?.requests?.length?'own':key==='ports' && hostedPorts?'shebang':key==='ports' && s.privateKind?s.privateKind:
+        s.kind && choices.some(([k])=>k===s.kind)?s.kind:'join');
+    }
+    /** @param {string} key @param {string} title */
+    function controls(key,title){
+      const ready=configured(key);
+      return h('div',{class:'service-actions'},
+        ready?btn('grid','Apps',{class:'btn btn-small',onclick:()=>relayAppDialog(key,title,s,load)}):null,
+        btn(ready?'gear':'plus',ready?'Configure':'Setup',{class:'btn btn-small service-setup'+(ready?'':' btn-primary'),onclick:()=>configure(key,title)}),
+        ready?toggle(key,title):null);
+    }
+    /** @param {string} title @param {string} logo @param {string} description @param {string[]} endpoints */
+    const service = (title,logo,description,endpoints) => {
+      const hosted=s.kind==='shebang' && configured(title.toLowerCase());
+      const request = 'relay: [' + title.toLowerCase() + ']';
+      const details = h('details',{class:'relay-details'},h('summary',{},'Connection details'),
+        endpoints.map(value=>h('code',{},value)),note('Request this service in tub.yaml'),
+        h('div',{class:'row'},h('code',{},request),iconBtn('copy','Copy '+title+' request',{onclick:async()=>{
+          try { await navigator.clipboard.writeText(request); toast('Copied'); }
+          catch { toast('Select the request to copy it.', 'bad'); }
+        }})));
+      const key=title.toLowerCase();
+      return h('div',{class:'broker-part',dataset:{service:key}},
+        h('div',{class:'relay-heading'}, h('h3',{},hosted?shebangMark(24):h('img',{src:'/brands/'+logo+'.svg',width:24,height:24,alt:''}),title),h('div',{class:'service-actions'},
+          btn('grid','Apps',{class:'btn btn-small',onclick:()=>relayAppDialog(key,title,s,load)}),toggle(key,title))),
+        note(description),details);
+    };
+    const mqtt = service('MQTT','mqtt','Publish messages and subscribe to topics.',privateHost
+      ? ['mqtts://'+privateHost+':8883','wss://'+privateHost+':8443/mqtt'] : ['MQTT_URL','MQTT_WS_URL','MQTT_TOPIC_PREFIX']);
+    const turn = service('TURN','webrtc','Relay audio and video for WebRTC calls.',privateHost
+      ? ['turn:'+privateHost+':3478 · TCP / UDP','https://'+privateHost+':8443/v1/turn/credentials'] : ['SHEBANG_TURN_URL']);
+    const ready=configured('broker');
+    const broker=h('section',{class:'relay-box relay-service',dataset:{service:'broker'}},
+      h('div',{class:'relay-heading'},h('h3',{},s.kind==='shebang'?shebangMark(24):icon('server',22),s.kind==='shebang'?'Shebang MQTT & TURN':'MQTT & TURN'),
+        btn(ready?'gear':'plus',ready?'Configure':'Setup',{class:'btn btn-small service-setup'+(ready?'':' btn-primary'),onclick:()=>configure('broker','MQTT & TURN')})),
+      ready?[h('strong',{class:'relay-hostname'},current),mqtt,turn]:note('Choose one head for messaging and WebRTC calls.'));
+    const portCard = h('section',{class:'relay-box relay-ports',dataset:{service:'ports'}},
+      h('div',{class:'relay-heading'},h('h3',{},hostedPorts?shebangMark(24):icon('route',22),hostedPorts?'Shebang Port Relay':'Port relay'),controls('ports','Port relay')),
+      note(configured('ports')&&!flags.ports?'Off · Saved TCP and UDP mappings are paused.':'Forward public TCP and UDP ports.'));
+    const notice=request||directory?.requests?.length ? btn('route',request?'Review relay request':'Review incoming requests',{class:'btn btn-small',onclick:()=>configure('broker','MQTT & TURN')}) : null;
+    root.replaceChildren(mesh,broker,portCard,emailRelayCard(),...(notice?[notice]:[]),error);
+    if(editing)configure(editing,editing==='ports'?'Port relay':'MQTT & TURN');
+  }
+  async function load() {
+    try {
+      const state=await api('GET','/v1/relay/settings');
+      if(modal){const key=editing;dismiss();editing=key;}
+      draw(state);
+    }
+    catch(err) { if(modal)error.replaceChildren(errorBox(err));else root.replaceChildren(mesh,errorBox(err),btn('refresh','Retry',{onclick:load})); }
+  }
+  root.addEventListener('sharingchange',load);
+  void load();
+  return root;
+}
+
+// Keep only a short-lived navigation hint. Registration never enables sharing.
+let returningToConnect = false;
+async function registerConnect() {
+  if (!await confirmDialog({ title: 'Sign in with Shebang', icon: 'user', act: 'Sign in',
+    words: 'Confirm your account to register this instance. You’ll return here to turn on Connect.' })) return;
+  if (!shebangHere()) return toast('Open the HTTPS dashboard to sign in with Shebang.', 'bad');
+  try { sessionStorage.setItem('connect-sign-in', String(Date.now())); } catch {}
+  location.assign('/v1/owner/shebang/start?' + new URLSearchParams({ mode: 'login', origin: location.origin }));
+}
+
+/** @param {HTMLDetailsElement} services @param {boolean} linked */
+function connectService(services, linked, connected = true) {
+  const root = h('div', { class: 'connect-card', dataset: { service: 'connect' } });
+  const error = h('div', { role: 'alert' });
+  const manage = h('a', { class: 'btn btn-small', href: sherlockOrigin + '/account', target: '_blank', rel: 'noopener noreferrer' },
+    'Manage devices', icon('external', 14));
+  let busy = false;
+  /** @param {Pick<RelayView, 'directory'>} state */
+  function draw({ directory }) {
+    const on = !!directory?.connect;
+    const unavailable = !!directory?.unavailable;
+    const toggle = h('input', { type: 'checkbox', class: 'switch', role: 'switch', 'aria-label': 'Shebang Connect',
+      checked: on, disabled: !connected || unavailable, onchange: () => {
+        toggle.checked = on;
+        if (!directory) return linked ? registerConnect() : linkDialog();
+        void change(!on);
+      } });
+    const detail = unavailable ? 'Could not reach your Shebang account.' : on ?
+      'This instance is listed on your Shebang account. Your other instances can use its relays without a code.' :
+      'Use your other heads and share relays and mesh tunnels.';
+    const actions = unavailable ? [btn('refresh', 'Retry', { class: 'btn btn-small', onclick: load })] : directory ? [manage] : [];
+    root.replaceChildren(identityCard(h('img', { src: '/brands/connect.svg', alt: '', width: 28, height: 28 }), 'Shebang Connect', detail, ...actions, toggle), error);
+  }
+  /** @param {boolean} enabled */
+  async function change(enabled) {
+    if (busy || !await confirmDialog({
+      title: enabled ? 'Enable Shebang Connect' : 'Turn off Shebang Connect',
+      act: enabled ? 'Enable' : 'Turn off', danger: !enabled,
+      words: enabled ? 'List this instance and its picture on your Shebang account? Other connected instances on this account can join its relay without approval. Public ports still need explicit grants.' :
+        'Hide this instance and revoke all Connect codes and guest access? Existing same-account nodes stay connected.'
+    })) return;
+    busy = true;
+    root.inert = true;
+    error.replaceChildren(pending('Updating Shebang Connect…'));
+    try {
+      const result = await api('PUT', '/v1/relay/settings', { kind: 'connect', enabled });
+      error.replaceChildren();
+      draw(result);
+      services.closest('.sec-stage')?.querySelector('.relay-grid:not(.sharing-grid)')?.dispatchEvent(new Event('sharingchange'));
+    } catch (e) {
+      if (linked && e instanceof Error && /sign in with shebang again/i.test(e.message)) void registerConnect();
+      else error.replaceChildren(errorBox(e));
+    } finally { busy = false; root.inert = false; }
+  }
+  async function load() {
+    if (!services.open || busy) return;
+    busy = true;
+    root.replaceChildren(pending('Checking Shebang Connect'));
+    try {
+      const returning = returningToConnect && linked;
+      returningToConnect = false;
+      let state = await api('GET', '/v1/relay/settings');
+      // The login callback registers in the background. Wait for its reply.
+      for (let i = 0; returning && !state.directory && i < 5 && services.open; i++) {
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        state = await api('GET', '/v1/relay/settings');
+      }
+      error.replaceChildren();
+      if (returning && !state.directory) error.textContent = 'Registration did not finish. Check the connection to Shebang services and try again.';
+      draw(state);
+    }
+    catch (e) { root.replaceChildren(errorBox(e), btn('refresh', 'Retry', { onclick: load })); }
+    finally { busy = false; }
+  }
+  if (!connected) { draw({}); return root; }
+  services.addEventListener('toggle', load);
+  void load();
+  return root;
+}
+
+/** @param {RelayView} s @param {(data:Record<string,unknown>,act?:string,words?:string)=>Promise<void>} save */
+function friendAddresses(s,save){
+  const shared=s.directory?.shared, web=shared?.rules?.web,peer=s.member?.name;
+  if(!shared||!web||!peer?.match(/^guest-[a-z2-7]{20}$/))return null;
+  const labels=web.labels??[], max=web.max??labels.length;
+  const root=h('div',{class:'friend-addresses'},h('div',{class:'relay-heading'},h('strong',{class:'friend-name'},accountPortrait(shared.name,shared.avatar,true),web.domain),
+    h('span',{class:'tag'},labels.length+' / '+max+' subdomains')),
+    h('p',{class:'muted small'},'Proxied through '+shared.name+' · '+s.member?.host+'. The owner can see traffic. Only public tubs without an access gate are eligible.'));
+  if(labels.length<max){
+    const label=h('input',{type:'text',required:true,placeholder:'notes',maxlength:63,autocomplete:'off',spellcheck:false,'aria-label':'Subdomain',pattern:'[a-zA-Z0-9](?:[a-zA-Z0-9\\-]{0,61}[a-zA-Z0-9])?'});
+    root.append(h('form',{class:'share-actions',onsubmit:(/** @type {SubmitEvent} */e)=>{
+      e.preventDefault();
+      void save({kind:'addAddress',peer,hostname:label.value.trim().toLowerCase()+'.'+web.domain});
+    }},h('label',{class:'address-input'},label,h('span',{},'.'+web.domain)),h('button',{class:'btn btn-small btn-primary',type:'submit'},icon('plus',16),'Add subdomain')));
+  }
+  for(const name of labels){
+    const hostname=name+'.'+web.domain,current=s.forwards?.['web:'+hostname];
+    const managed=s.managed?.[hostname];
+    if(managed){
+      root.append(h('div',{class:'friend-host'},h('div',{class:'relay-heading'},h('strong',{},hostname),
+        h('a',{class:'btn btn-small',href:'#/tub/'+encodeURIComponent(managed.tub)+'/services'},'Manage in '+managed.tub))));
+      continue;
+    }
+    const tub=h('select',{'aria-label':'Destination tub'},h('option',{value:''},'Choose a public tub'),
+      [...new Set(s.shareTargets?.map(t=>t.tub))].map(t=>h('option',{value:t,selected:current?.tub===t},t)));
+    const data={peer,hostname,channel:'web'};
+    root.append(h('div',{class:'friend-host'},h('div',{class:'relay-heading'},
+      current?h('a',{href:'https://'+hostname,target:'_blank',rel:'noopener noreferrer'},hostname):h('strong',{},hostname),
+      btn('x','Delete',{class:'btn btn-small btn-danger',onclick:()=>save({kind:'deleteAddress',peer,hostname},'Delete subdomain','Release '+hostname+' and stop forwarding its traffic?')})),
+      h('div',{class:'share-actions'},tub,btn('route',current?'Change app':'Publish',{class:'btn btn-small',onclick:()=>{
+        if(!tub.value)return tub.focus();
+        void save({...data,kind:'forward',tub:tub.value},'Publish','Expose '+tub.value+' publicly through https://'+hostname+'?');
+      }}),current?btn('x','Stop',{class:'btn btn-small',onclick:()=>save({...data,kind:'forward',tub:''})}):null)));
+  }
+  return root;
+}
+
+/** @param {string} domain @param {string} name @param {string|undefined} avatar @param {number} used @param {number} max */
+function sharedProxyRow(domain,name,avatar,used,max){
+  return h('div',{class:'tunnel-row shared-proxy'},h('div',{class:'tunnel'},
+    accountPortrait(name,avatar,true),h('div',{class:'tunnel-main'},
+      h('div',{class:'tunnel-domain'},domain),
+      h('div',{class:'tunnel-state'},h('span',{class:'muted'},name+' · '+used+' of '+max+' addresses used')))));
+}
+
+function incomingProxyRows(){
+  const root=h('div',{class:'shared-proxies'});
+  root.addEventListener('refreshshares',()=>void api('GET','/v1/relay/settings').then((/** @type {RelayView} */ state)=>{
+    root.replaceChildren(...(state.directory?.shares??[]).flatMap(g=>{
+      const web=g.rules?.web;
+      if(!g.connected||!web?.labels?.length)return [];
+      return [sharedProxyRow(web.domain,g.name||'Shared domain',g.avatar,web.labels.length,web.max??web.labels.length)];
+    }));
+  }).catch(()=>{}));
+  return root;
+}
+
+/** @param {boolean} open */
+function sharingCard(open) {
+  const f=fold('share','Sharing',open);
+  const root=h('div',{class:'relay-grid sharing-grid'},pending('Checking Shebang Connect'));
+  f.body.append(root);
+  const note=(/** @type {string} */ text)=>h('p',{class:'muted small'},text);
+  const error=h('div',{role:'alert'});
+  /** @param {{access:string,rules?:ShareRules}} item */
+  function summary(item) {
+    const r=item.rules;
+    if(!r) return item.access==='both'?'MQTT & TURN':item.access.toUpperCase();
+    return [r.web&&r.web.domain+' · '+(r.web.labels?.length??0)+' / '+(r.web.max??r.web.labels?.length)+' subdomains',r.mqtt&&'MQTT · '+r.mqtt+' clients',
+      r.turn&&'TURN · '+r.turn+'/hour',r.ports&&r.ports.protocol.toUpperCase()+' :'+r.ports.port+' · '+r.ports.limit+' connections'].filter(Boolean).join('  /  ');
+  }
+  let busy=false,version=0;
+  /** @type {number|undefined} */
+  let timer;
+  /** @param {RelayView} state @param {ShareGrant} [grant] */
+  function editor(state,grant) {
+    const r=grant?.rules??{};
+    const domains=state.shareDomains??[];
+    const ready=state.directory?.connect && state.privateKind==='own';
+    dialog(close=>{
+      const number=(/** @type {string} */ name,/** @type {number} */ value,/** @type {number} */ max,min=1)=>
+        h('input',{type:'number',min,max,value,required:true,'aria-label':name});
+      const field=(/** @type {string} */ name,/** @type {HTMLElement} */ input)=>h('label',{class:'field'},h('span',{},name),input);
+      const quota=number('Subdomain limit',r.web?.max??Math.max(3,r.web?.labels?.length??0),50);
+      const domain=h('select',{required:true,'aria-label':'Shared domain'},domains.length?
+        domains.map(d=>h('option',{value:d,selected:r.web?.domain===d},d)):h('option',{value:''},'No domains available'));
+      const preview=h('div',{class:'address-preview muted small'},domains.length?null:h('a',{href:'#/settings/public',onclick:()=>close()},'Connect a domain in Web addresses'));
+      const port=number('Public port',r.ports?.port??25565,65535,1024);
+
+      const portLimit=number('Port connections',r.ports?.limit??10,500);
+      const mqtt=number('MQTT clients',r.mqtt??10,1000);
+      const turn=number('TURN credentials per hour',r.turn??60,10000);
+      const protocol=h('select',{'aria-label':'Protocol'},['tcp','udp'].map(k=>h('option',{value:k,selected:r.ports?.protocol===k},k.toUpperCase())));
+      const submit=btn('check',grant?'Save changes':'Create code',{type:'submit',class:'btn btn-primary'});
+      const warn=h('div',{role:'alert',class:'muted small'});
+      /** @type {Record<string, HTMLInputElement>} */
+      const switches={};
+      function update(){
+        submit.disabled=!Object.values(switches).some(v=>v.checked);
+        if(switches.web?.checked&&!domain.value)submit.disabled=true;
+        warn.textContent=switches.ports?.checked?'Allow this port on your firewall. Changing it may briefly reconnect the broker.':'';
+      }
+      /** @param {string} key @param {string} name @param {string} logo @param {string} description @param {boolean} checked @param {HTMLElement[]} inputs */
+      function row(key,name,logo,description,checked,inputs){
+        const fields=h('fieldset',{class:'share-fields',hidden:!checked,disabled:!checked},inputs);
+        const sw=h('input',{type:'checkbox',role:'switch',class:'switch','aria-label':name,checked});
+        switches[key]=sw;
+        sw.onchange=()=>{fields.hidden=fields.disabled=!sw.checked;update();};
+        return h('div',{class:'share-option'},h('label',{class:'share-choice'},key==='web'?icon('globe',25):h('img',{src:'/brands/'+logo+'.svg',width:25,height:25,alt:''}),
+          h('span',{},h('strong',{},name),h('small',{},description)),sw),fields);
+      }
+      const options=[
+        row('web','Web address','globe','Your friend chooses subdomains. Traffic passes through your server.',!!r.web,
+          [field('Domain',domain),field('Subdomain limit',quota),preview]),
+        h('div',{class:'share-broker'},h('strong',{},'MQTT & TURN'),
+          row('mqtt','MQTT','mqtt',state.switches?.mqtt?'Publish and subscribe to messages.':'Paused until MQTT is switched on.',!!r.mqtt||['mqtt','both'].includes(grant?.access??''),[field('Simultaneous clients',mqtt)]),
+          row('turn','TURN','webrtc',state.switches?.turn?'Relay WebRTC calls.':'Paused until TURN is switched on.',!!r.turn||['turn','both'].includes(grant?.access??''),[field('Credentials per hour',turn)])),
+        row('ports','Port relay','portrelay','Forward TCP or UDP traffic to a friend’s tub.',!!r.ports,[field('Protocol',protocol),field('Public port',port),field('Max connections',portLimit)])];
+      update();
+      const form=h('form',{class:'share-editor',onsubmit:(/** @type {SubmitEvent} */ e)=>{
+        e.preventDefault();
+        if(!ready || submit.disabled) return;
+        /** @type {ShareRules} */ const rules={};
+        if(switches.web.checked) rules.web={domain:domain.value,max:Number(quota.value)};
+        if(switches.mqtt.checked) rules.mqtt=Number(mqtt.value);
+        if(switches.turn.checked) rules.turn=Number(turn.value);
+        if(switches.ports.checked) rules.ports={port:Number(port.value),limit:Number(portLimit.value),protocol:protocol.value};
+        close();
+        void save(grant?{kind:'access',peer:grant.id,rules}:{kind:'invite',rules});
+      }},grant?note(grant.name||'Pending invitation'):note('Choose what to share with one friend.'),
+        options,warn,ready?null:note('To create a code, turn on Shebang Connect and set up this instance as a relay head.'),
+        h('div',{class:'actions'},btn('x','Cancel',{onclick:close}),ready?submit:
+          h('a',{class:'btn btn-primary',onclick:()=>close(),href:state.directory?.connect?'#/settings/mesh':'#/settings/services'},state.directory?.connect?'Set up a head':'Open Shebang services')));
+      if(grant)saveOnEdit(form,submit);
+      return [dlgTitle('share',grant?'Edit share':'New share'),form];
+    }).classList.add('relay-dialog');
+  }
+  /** @param {Record<string,unknown>} data @param {string} [act] @param {string} [words] */
+  async function save(data,act='',words='') {
+    if (busy || (words && !await confirmDialog({title:act,act,words,danger:data.kind==='revoke'||data.kind==='leave'||data.kind==='deleteAddress'}))) return;
+    version++;
+    busy=true;
+    root.inert=true;
+    error.replaceChildren(pending(data.kind==='claim'?'Connecting to the shared relay…':'Saving sharing settings…'));
+    try {
+      const result=await api('POST','/v1/relay/sharing',data);
+      error.replaceChildren();
+      draw(result);
+      f.el.closest('.sec-stage')?.querySelector('.relay-grid:not(.sharing-grid)')?.dispatchEvent(new Event('sharingchange'));
+      if(result.code){
+        const code=result.code.toUpperCase().replace(/^(.....)(....)(....)(.....)(....)(....)$/,'$1-$2-$3-$4-$5-$6');
+        dialog(close=>[dlgTitle('key','Connect code'),
+          note('Send this code privately to one friend. It works once, expires in 15 minutes and won’t be shown again.'),
+          h('div',{class:'connect-entry'},h('code',{class:'connect-secret'},code),iconBtn('copy','Copy code',{onclick:async()=>{
+            try {await navigator.clipboard.writeText(code);toast('Code copied');}catch{toast('Select the code to copy it.');}
+          }})),h('div',{class:'actions'},btn('check','Done',{onclick:close}))]).classList.add('relay-dialog');
+      } else toast(data.kind==='claim'?'Relay connected':'Sharing updated');
+    } catch(e){error.replaceChildren(errorBox(e));}
+    finally{busy=false;root.inert=false;}
+  }
+  async function load(){
+    if(!f.el.open || busy) return;
+    const seq=++version;
+    try {
+      const state=await api('GET','/v1/relay/settings');
+      if(seq===version && f.el.open) draw(state);
+    } catch(e){if(seq===version)root.replaceChildren(errorBox(e),btn('refresh','Retry',{onclick:load}));}
+  }
+  /** @param {RelayView} s */
+  function draw(s){
+    clearTimeout(timer);
+    const directory=s.directory;
+    const shares=directory?.shares??[];
+    const shared=directory?.shared;
+    const on=!!directory?.connect;
+    const card=(/** @type {string} */ title, /** @type {string} */ glyph)=>h('section',{class:'relay-box share-panel'},
+      h('div',{class:'relay-heading'},h('h3',{},icon(glyph,21),title)));
+    root.replaceChildren();
+    if(s.privateKind!=='join'){
+      const give=card('Share with friends','share');
+      give.append(note('Choose services and set limits for each friend. Each person gets a private, one-time code.'),
+        btn('plus','New share',{class:'btn btn-small btn-primary',onclick:()=>editor(s)}));
+      root.prepend(give);
+    }
+    if (!on) {
+      const setup=card('Sharing is unavailable','share');
+      setup.append(note(directory?.unavailable?'Could not reach your Shebang account.':'Turn on Shebang Connect in Shebang services to share a relay or create a tunnel.'),
+        directory?.unavailable?btn('refresh','Retry',{class:'btn btn-small',onclick:load}):
+          h('a',{class:'btn btn-small',href:'#/settings/services'},'Open Shebang services'));
+      root.append(setup);
+    }
+    if(on){
+      const tunnels=card('Shebang MESH tunnels','route');
+      tunnels.append(note('Choose Tunnel in Network center to share devices or networks from your own head or Shebang MESH.'),
+        h('a',{class:'btn btn-small',href:'#/mesh'},'Network center'));
+      root.append(tunnels);
+    }
+    const guest=s.privateKind==='join' && s.member?.name.match(/^guest-[a-z2-7]{20}$/);
+    if(guest && s.member){
+      const peer=s.member.name;
+      const joined=card('Shared with you','route');
+      joined.append(note(shared?shared.name+' · '+s.member.host+' · '+summary(shared):directory?.unavailable?'Could not check this connection.':'Access has ended. Disconnect to use another head.'),
+        btn('x','Disconnect',{class:'btn btn-small',onclick:()=>save({kind:'leave',peer},'Disconnect','Tubs using this shared relay will lose access.')}));
+      const addresses=friendAddresses(s,save);
+      if(addresses)joined.append(addresses);
+      if(shared?.rules?.ports){
+        const rule=shared.rules.ports, current=s.forwards?.ports;
+        const address=rule.protocol+'://'+s.member.host+':'+rule.port;
+        const tub=h('select',{'aria-label':'Port destination'},h('option',{value:''},'Choose a public tub'),(s.shareTargets??[]).map(t=>h('option',{value:t.tub,selected:current?.tub===t.tub},t.tub)));
+        const port=h('input',{type:'number',min:1,max:65535,required:true,placeholder:'Container port','aria-label':'Container port',value:current?.port??''});
+        joined.append(h('div',{class:'share-token'},h('strong',{},address),
+          h('div',{class:'share-actions'},tub,port,btn('route','Publish port',{class:'btn btn-small',onclick:()=>{
+            if(!tub.value)return tub.focus();
+            if(!port.reportValidity())return;
+            void save({kind:'forward',peer,channel:'ports',tub:tub.value,port:Number(port.value)},'Publish','Expose '+tub.value+' publicly through '+address+'?');
+          }}),current?btn('x','Stop',{class:'btn btn-small btn-danger',onclick:()=>save({kind:'forward',peer,channel:'ports',tub:''})}):null)));
+      }
+      root.append(joined);
+    } else if(on && s.privateKind==='own'){
+      for(const g of [...shares].sort((a,b)=>Number(!!b.connected)-Number(!!a.connected))) {
+        const who=g.name||'Pending invitation',r=g.rules,usage=s.usage?.[g.id];
+        const section=card(who,g.connected?'server':'key');
+        section.classList.add('share-row');
+        if(g.connected)section.querySelector('h3')?.replaceChildren(accountPortrait(who,g.avatar,true),who);
+        const status=g.connected?(g.online?'Connected':'Offline'):g.name?'Connecting…':'Expires '+new Date(g.expires).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+        section.querySelector('.relay-heading')?.append(h('div',{class:'share-actions'},
+          btn('gear','Edit',{class:'btn btn-small',onclick:()=>editor(s,g)}),
+          btn('x',g.name?'Revoke':'Cancel code',{class:'btn btn-small btn-danger',onclick:()=>save({kind:'revoke',peer:g.id},g.name?'Revoke access':'Cancel code',
+            g.name?'Disconnect '+who+' from the relay? Issued TURN credentials remain usable until expiry.':'This code will stop working.')})));
+        section.append(note(status+' · '+g.id.slice(-6)));
+        if(!g.connected)section.append(note(summary(g)));
+        else {
+          const grid=h('div',{class:'friend-stats'});
+          /** @param {string} logo @param {string} name @param {string} metric @param {string} detail */
+          function stat(logo,name,metric,detail){
+            grid.append(h('div',{class:'friend-stat',dataset:{metric:logo}},h('strong',{},h('img',{src:'/brands/'+logo+'.svg',width:20,height:20,alt:''}),name),
+              h('b',{},metric),h('small',{},detail)));
+          }
+          if(r?.web){
+            const web=r.web, names=web.labels??[];
+            stat('tubsdev',web.domain,names.length+' / '+(web.max??names.length)+' subdomains',
+              [usage?usage.web+' active connections':'',...names.map(l=>l+'.'+web.domain)].filter(Boolean).join(' · ')||'No subdomains yet');
+          }
+          if(r?.mqtt||['both','mqtt'].includes(g.access))stat('mqtt','MQTT',!s.switches?.mqtt?'Paused':usage?usage.clients+' connected clients':'Usage unavailable',
+            [r?.mqtt?'Limit '+r.mqtt:'',usage?usage.published+' messages since restart':''].filter(Boolean).join(' · '));
+          if(r?.turn||['both','turn'].includes(g.access))stat('webrtc','TURN',!s.switches?.turn?'Paused':usage?.turn!==undefined?usage.turn+' active sessions':'Sessions unavailable',
+            r?.turn?(usage?usage.issued+' / ':'')+r.turn+' credentials this hour':'');
+          if(r?.ports)stat('portrelay','Port relay',usage?usage.ports+(r.ports.protocol==='udp'?' UDP peers':' TCP connections'):'Usage unavailable',
+            r.ports.protocol.toUpperCase()+' :'+r.ports.port+' · Limit '+r.ports.limit);
+          section.append(grid);
+        }
+        root.append(section);
+      }
+      if(shares.length) {
+        /** Avoid replacing controls while a picker is open. */
+        const refresh=()=>{if(!f.el.isConnected || !f.el.open)return;
+          if(busy || root.contains(document.activeElement) || document.querySelector('dialog[open]')) timer=window.setTimeout(refresh,5000);
+          else void load();};
+        timer=window.setTimeout(refresh,10000);
+      }
+    } else if(on && !s.privateKind){
+      const join=card('Use a Connect code','key');
+      const input=h('input',{type:'password','aria-label':'Connect code',placeholder:'Enter Connect code',autocomplete:'off',spellcheck:false,maxlength:64,required:true});
+      join.append(note(s.kind==='shebang'?'Joining switches future deployments from Shebang Services to this relay. Only use a head you trust.':'Enter a code from another Tubs owner to use their relay. Only use a head you trust.'),
+        h('form',{class:'share-actions',onsubmit:(/** @type {SubmitEvent} */ e)=>{e.preventDefault();void save({kind:'claim',code:input.value.trim()});}},
+          input,h('button',{type:'submit',class:'btn btn-primary btn-small'},icon('route',16),'Connect')));
+      root.append(join);
+    } else if(on) root.append(note('This instance already uses a private head. Only the head can share its relay.'));
+    root.append(error);
+  }
+  f.el.addEventListener('toggle',()=>{if(f.el.open)void load();else clearTimeout(timer);});
+  return f.el;
+}
+
 /** Settings owns head setup and the instance switch. Topology lives in Network center.
- * @param {boolean} [open] */
-function meshCard(open) {
-  const f = fold('route', 'Mesh', open);
+ * @param {Instance} inst @param {boolean} [open] */
+function meshCard(inst,open) {
+  const f = fold('route', 'Mesh and relay', open);
   const action = h('span', { class: 'mesh-switch' });
   action.addEventListener('click', event => event.stopPropagation());
   f.el.classList.add('mesh-settings');
-  f.el.querySelector('summary')?.append(action);
+
   const head = h('div', { class: 'mesh-head' }, skelRows(2));
   const status = h('div', { class: 'mesh-sync' });
-  f.body.append(head, status);
+  const mesh = h('section',{class:'relay-box relay-mesh',dataset:{service:'mesh'}},
+    h('div',{class:'relay-heading'},h('h3',{},h('img',{src:'/brands/mesh.svg',width:24,height:24,alt:''}),'Mesh'),action),
+    head,status);
+  const relayPanel = relaySettings(mesh,inst);
+  const prompt = [
+    'Set up a private Tubs relay for my fleet. This dashboard is at ' + location.origin + '.',
+    'Identify my public Linux server, DNS name, Tubs nodes and which TCP or UDP ports I want exposed. Ask for missing details and confirm public mappings before opening anything.',
+    'Use the same Tubs image on head and nodes. Read /opt/tubd/guide/relay.md inside tubd and follow it for TLS, firewall rules, the mesh head, MQTT, TURN and port forwarding.',
+    'Keep the dashboard private. Pipe relay export over SSH into .tubd/relay/pending.json on the target node (directory mode 700, file mode 600). Let the owner review the host and ports in Mesh and relay before joining. Never paste secrets into chat. Leave existing deployments alone.',
+    'Verify each service from outside the head, test isolation, and report endpoints, renewal and rollback steps.',
+  ].join('\n');
+  f.body.append(relayPanel, h('details', { class: 'alt section mesh-relay' }, h('summary', {}, 'Private relay setup guide'),
+    h('p', { class: 'muted small' }, 'Use a server with a public IP for your fleet’s mesh, MQTT, TURN and TCP or UDP ports. Your agent can set it up and connect your nodes.'),
+    h('div', { class: 'row' }, btn('copy', 'Copy setup prompt', { class: 'btn', onclick: async () => {
+      try {
+        await navigator.clipboard.writeText(prompt);
+        toast('Copied. Paste it into your agent’s chat.');
+      } catch {
+        toast('Open the prompt below to copy it manually.', 'bad');
+      }
+    } })),
+    h('details', { class: 'alt section' }, h('summary', {}, 'See the prompt'), h('pre', { class: 'logs agent-prompt', tabindex: '0' }, prompt)),
+  ));
   let timer = 0;
   const load = async () => {
     clearTimeout(timer);
@@ -8230,8 +9721,9 @@ function meshCard(open) {
       return void swap(head, errorBox(err), btn('refresh', 'Retry', { onclick: load }));
     }
     const c = v.choice;
-    const canHost = !!v.defaults.fleet || !!inst.services?.agreed && !!st?.connected;
-    const active = !!inst.mesh?.on || (c.kind === 'own' && v.own.on && !c.paused);
+    const canHost = !!v.defaults.fleet || (!!inst.services?.agreed && !!st?.connected && !inst.services.disabled?.includes('mesh'));
+    const unavailable = c.kind==='shebang' && !canHost;
+    const active = !unavailable && (!!inst.mesh?.on || (c.kind === 'own' && v.own.on && !c.paused));
     const sync = inst.mesh?.sync;
     const busy = !!sync?.running;
     const url = active ? networkCenterUrl(v, inst, st) : '';
@@ -8250,9 +9742,18 @@ function meshCard(open) {
       h('h2', {}, active ? 'Configure mesh' : 'Set up mesh'),
       ...meshHeadChooser(v, inst, async () => { close(); await load(); }, canHost, active, close),
     ]).classList.add('mesh-setup');
+    const apps=()=>btn('grid','Apps',{class:'btn btn-small',onclick:()=>relayAppDialog('mesh','Mesh',undefined,load)});
     if (!active) {
-      action.replaceChildren(btn('plus', 'Set up', { class: 'btn btn-primary btn-small mesh-setup-open', disabled: busy, onclick: configure }));
-      swap(head, h('p', { class: 'muted small' }, v.defaults.fleet ? 'Ready to use ' + v.defaults.fleet + '.' : 'Mesh is off.'));
+      if(!unavailable && (inst.mesh?.configured || c.kind!=='shebang')){
+        const start=h('input',{type:'checkbox',role:'switch',class:'switch','aria-label':'Mesh',disabled:busy});
+        start.onchange=async()=>{
+          start.checked=false;start.disabled=true;
+          try {await api('PUT','/v1/instance',{mesh:true});await load();}
+          catch(e){status.replaceChildren(errorBox(e));start.disabled=false;}
+        };
+        action.replaceChildren(apps(),btn('gear','Configure',{class:'btn btn-small mesh-configure mesh-setup-open',onclick:configure}),start);
+      } else action.replaceChildren(btn('plus','Setup',{class:'btn btn-primary btn-small mesh-setup-open',disabled:busy,onclick:configure}));
+      swap(head,h('p',{class:'muted small'},'Connect your tubs and devices on a private network.'));
       return;
     }
     const sw = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: true, disabled: busy, 'aria-label': 'Mesh' });
@@ -8270,17 +9771,26 @@ function meshCard(open) {
         status.replaceChildren(errorBox(err));
       }
     };
-    action.replaceChildren(sw);
+    action.replaceChildren(apps(),btn('gear','Configure',{class:'btn btn-small mesh-configure',disabled:busy,onclick:configure}),sw);
     const limit = c.kind === 'own' ? c.maxDevices ?? v.defaults.maxDevices : null;
+    const capacity = h('div', { class: 'mesh-capacity', hidden: true });
+    if (c.kind === 'shebang' && c.via === 'hub' && !busy) {
+      // The hub reports this account's effective cap, including any exemptions.
+      void api('GET', '/v1/mesh/hosted/hub').then(({limits}) => {
+        if (typeof limits?.rateKbps !== 'number') return;
+        capacity.append(h('span', {}, 'Shared relay speed'), h('strong', {}, limits.rateKbps ? limits.rateKbps / 1000 + ' Mbps' : 'Uncapped'));
+        capacity.hidden = false;
+      }).catch(() => {}); // Keep the network controls usable when the hub is down.
+    }
     swap(head, h('div', { class: 'mesh-current' },
       h('div', { class: 'mesh-identity' }, meshHeadIcon(c.kind, 22),
         h('div', {}, h('strong', {}, c.kind === 'own' ? 'Mesh head hosted here'
           : c.kind === 'join' && c.automatic ? c.headName : c.kind === 'join' ? 'Remote head' + (c.headName ? ' · ' + c.headName : '') : 'Shebang MESH'), h('div', { class: 'small muted' },
           c.kind === 'own' ? v.own.settings?.endpoint ?? c.host : c.kind === 'join' ? c.automatic ? 'Selected automatically for your fleet' : c.server : 'Hosted by Shebang'))),
       h('div', { class: 'row' },
-        btn('gear', 'Configure', { class: 'btn btn-small mesh-configure', disabled: busy, onclick: configure }),
+
         url ? h('a', { class: 'btn btn-small', href: url }, icon('route', 16), 'Network center') : null)),
-      c.kind === 'own' ? h('div', { class: 'mesh-capacity' }, h('span', {}, 'Maximum devices'), h('strong', {}, limit)) : null,
+      c.kind === 'own' ? h('div', { class: 'mesh-capacity' }, h('span', {}, 'Maximum devices'), h('strong', {}, limit)) : capacity,
       c.kind === 'own' && !v.own.ready ? h('p', { class: 'muted small' }, v.own.error || 'Head starting…') : null);
   };
   void load();
@@ -8289,7 +9799,8 @@ function meshCard(open) {
 
 /**
  * The choice of head, with what each needs. Nothing changes until it is saved.
- * Every connected account can use Shebang MESH.
+ * Shebang's hub is available to connected accounts with consent.
+ * outside it, this instance is the first choice.
  * @param {MeshHeadView} v @param {Instance} inst @param {() => Promise<void>} reload @param {boolean} canHost @param {boolean} active @param {() => void} close
  */
 function meshHeadChooser(v, inst, reload, canHost, active, close) {
@@ -8312,9 +9823,14 @@ function meshHeadChooser(v, inst, reload, canHost, active, close) {
   const maxIn = input({ type: 'number', min: Math.max(1, v.own.machines), max: v.defaults.capacity, required: true,
     value: String((c.kind === 'own' && c.maxDevices) || v.defaults.maxDevices) });
   const save = h('button', { class: 'btn btn-primary', type: 'submit' });
+  const ownFields=[hostIn,portIn,urlIn,maxIn];
+  const original=ownFields.map(input=>input.value);
+  const syncSave=()=>{save.hidden=pick==='own'&&active&&c.kind==='own'&&ownFields.every((input,i)=>input.value===original[i]);};
+  fields.addEventListener('input',syncSave);
   const field = (/** @type {string} */ label, /** @type {HTMLElement} */ el, /** @type {string} */ hint) => h('label', { class: 'field' }, h('span', {}, label), el, h('span', { class: 'hint' }, hint));
   const actions = () => h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn', onclick: close }, 'Cancel'), save);
   const draw = () => {
+    syncSave();
     const same = pick === (automatic ? 'shebang' : c.kind);
     words.textContent = (MESH_HEADS.find(([k]) => k === pick) ?? MESH_HEADS[0])[2];
     error.replaceChildren();
@@ -8337,7 +9853,7 @@ function meshHeadChooser(v, inst, reload, canHost, active, close) {
     }
     save.textContent = same ? 'Join again' : 'Join this head';
     fields.replaceChildren(
-      field('Head address', serverIn, 'The dashboard address of the instance that runs the head.'),
+      meshDirectory(serverIn,field('Head address', serverIn, 'The dashboard address of the instance that runs the head.')),
       field('Join code', codeIn, same ? 'A new code from that head.' : 'Ask its owner for a code with one use for each tub you want to connect.'),
       actions(),
     );
@@ -8381,7 +9897,7 @@ function meshHeadChooser(v, inst, reload, canHost, active, close) {
   return [
     seg,
     words,
-    h('form', { class: 'mesh-head-form', onsubmit: (/** @type {SubmitEvent} */ e) => (e.preventDefault(), go()) }, fields, error),
+    h('form', { class: 'mesh-head-form', onsubmit: (/** @type {SubmitEvent} */ e) => (e.preventDefault(), !save.hidden&&go()) }, fields, error),
   ];
 }
 
@@ -8491,9 +10007,6 @@ function meshPanel(name) {
   const f = fold('route', 'Mesh');
   f.el.classList.add('section', 'mesh-fold');
   const membership = h('span', { class: 'mesh-switch' });
-  // The section header suppresses summary clicks. Keep the switch independent.
-  membership.addEventListener('click', event => event.stopPropagation());
-  f.el.querySelector('summary')?.append(membership);
   const error = h('div');
   let drawn = '';
   /** @type {Tub | undefined} */
@@ -8548,7 +10061,7 @@ function meshPanel(name) {
     let parts;
     membership.replaceChildren();
     if (!meshOn && !m.on) {
-      parts = [h('p', { class: 'muted small' }, 'The mesh is off for this instance. Turn it on in ', h('a', { href: '#/settings/mesh' }, 'Settings › Mesh'), ', then choose which tubs join on each tub’s page.')];
+      parts = [h('p', { class: 'muted small' }, 'The mesh is off for this instance. Turn it on in ', h('a', { href: '#/settings/mesh' }, 'Settings › Mesh and relay'), ', then choose which tubs join on each tub’s page.')];
     } else if (noWeb && !m.on) {
       parts = [h('p', { class: 'muted small' }, 'This tub has no web app (no public service in its tub.yaml), so it has no machine on the mesh.')];
     } else {
@@ -8570,8 +10083,7 @@ function meshPanel(name) {
         await load().catch(() => undefined);
       });
       membership.append(sw);
-      parts = [
-        joining || queued || connecting
+      const state = joining || queued || connecting
           ? h('p', { class: 'mesh-wait' }, pending(joining ? `${joining}…` : queued ? 'Waiting its turn to join…' : 'Connecting to the mesh…'))
           : m.on
             ? h(
@@ -8580,7 +10092,9 @@ function meshPanel(name) {
                 h('span', { class: 'state-dot', dataset: { tone: node?.disabled ? 'off' : m.online ? 'ok' : 'warn' } }),
                 h('span', {}, h('code', { class: 'eg-code' }, m.address ?? `${m.hostname}.tubs.internal`), v4 ? h('span', { class: 'muted small' }, ` · ${v4}`) : null),
               )
-            : null,
+            : h('span', {}, 'Join the mesh');
+      parts = [
+        h('div', { class: 'mesh-membership' }, state, membership),
         m.on && !node?.disabled && !joining && !connecting && !m.online ? h('p', { class: 'muted small mesh-note' }, m.error ?? 'Its machine joined but is not reachable right now. It reconnects by itself; check the tub is running.') : null,
         !joining && node && hub ? tubMeshControls(hub, node, load, head?.choice.kind === 'shebang')
           : !joining && meshAdminHub(head) && m.nodeId
@@ -8710,6 +10224,7 @@ function limitsDialog(name, l, after) {
       ),
       h('div', { class: 'actions' }, reset, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), submit),
     );
+    saveOnEdit(form,submit);
     return [
       dlgTitle('camera', name ? `Snapshots of ${name}` : 'Snapshots for every tub'),
       h('p', { class: 'lead' }, 'Older snapshots will be removed to stay within the allocated space.'),
@@ -8737,7 +10252,31 @@ function sourceDialog(name, src, after) {
         return;
       }
       /** @type {Repo[]} */
-      const repos = (await api('GET', '/v1/github/repos')) ?? [];
+      const repos = await api('GET', '/v1/github/repos').catch(err => {
+        if (!(err instanceof ApiError) || err.status !== 424) throw err;
+        const error = h('div');
+        const retry = async () => { if (body.closest('dialog[open]')) { close(); sourceDialog(name, src, after); } };
+        const device = h('div');
+        const reconnect = async () => {
+          if (!body.closest('dialog[open]')) return;
+          try {
+            const status = await api('GET','/v1/github');
+            if (!status?.pending) return retry();
+            device.replaceChildren(githubCode(status.pending,retry));
+            window.setTimeout(reconnect,3000);
+          } catch (e) { error.replaceChildren(errorBox(e)); }
+        };
+        if (gh.device) device.append(githubStart(error,reconnect));
+        body.replaceChildren(
+          h('p', { class: 'lead github-rejected' }, 'GitHub rejected the saved token for ' + gh.login + '. Reconnect GitHub to list repositories.'),
+          error, device, gh.device
+            ? h('details',{class:'alt section'},h('summary',{},'Use a token instead'),githubTokenForm(error,retry))
+            : githubTokenForm(error, retry),
+          h('div', { class: 'actions' }, btn('x','Cancel',{onclick:close}),
+            h('a', { class:'btn', href:'#/settings/github', onclick:close }, 'GitHub settings')));
+        return null;
+      });
+      if (!repos) return;
       const error = h('div');
       const NEW = '+new';
       const repo = h(
@@ -8806,6 +10345,7 @@ function sourceDialog(name, src, after) {
         what,
         h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel'), submit),
       );
+      if(name&&src)saveOnEdit(form,submit);
       body.replaceChildren(form);
     })().catch((err) => body.replaceChildren(errorBox(err)));
     return [
@@ -9040,7 +10580,7 @@ function snapshotsCard(open) {
     /** @type {Limits} */
     const l = await api('GET', '/v1/snapshots/defaults');
     if (!l) return;
-    s.status(`Keep ${l.maxCount} · ${bytes(l.maxBytes)} · ${every(l.everyHours)}`);
+    s.status(`${l.maxCount} ${l.maxCount === 1 ? 'copy' : 'copies'} · ${bytes(l.maxBytes)} · ${every(l.everyHours)}`);
     const schedule = l.everyHours ? every(l.everyHours).replace(/^./, c => c.toUpperCase()) : 'Off';
     const stack = h('div', { class: 'snapshot-stack', 'aria-hidden': 'true' },
       Array.from({ length: Math.min(l.maxCount, 32) }, () => h('i')));
@@ -9171,14 +10711,17 @@ function alertsCard(open) {
             ),
           )
         : h('p', { class: 'muted small' }, 'No webhooks connected.'),
-      a.recent.length ? h('div', { class: 'alert-feed' },
+      h('div', { class: 'alert-feed' },
         h('h3', {}, icon('history', 18), 'Recent alerts'),
-        a.recent.map(r => {
+        a.recent.length ? a.recent.map(r => {
           const row = h(r.detail ? 'summary' : 'div', { class: 'alert-line' }, h('i', { class: 'state-dot' }),
             h('strong', {}, r.title), h('small', {}, ago(r.at)), r.detail ? icon('chevron', 15) : null);
           const tone = r.level === 'error' ? 'bad' : r.level === 'warning' ? 'warn' : 'ok';
           return r.detail ? h('details', { dataset: { tone } }, row, h('p', {}, r.detail)) : h('div', { dataset: { tone } }, row);
-        })) : document.createDocumentFragment(),
+        }) : h('p', {class:'muted small'}, 'No recent alerts.')),
+      h('div', { class:'activity-access' }, h('div', {}, h('h3', {}, icon('clock',18), 'Activity', unseen),
+          h('p', {class:'muted small'}, 'Changes made by you and your agents.')),
+          btn('history','View activity',{id:'receipts',class:'btn btn-small','aria-haspopup':'dialog',onclick:openReceipts})),
     );
   };
   draw().catch((err) => s.body.replaceChildren(errorBox(err)));
@@ -9326,6 +10869,11 @@ function offsiteCard(open) {
         ),
         result,
       );
+      const save=form.querySelector('button[type=submit]');
+      if(save instanceof HTMLButtonElement){
+        form.append(h('div',{class:'actions offsite-save'},save));
+        saveOnEdit(form,save);
+      }
       return form;
     });
     const status = o.last ? (o.last.ok ? 'Last copy ' : 'Copy failed ') + ago(o.last.at) : 'No copies yet';
@@ -9566,7 +11114,8 @@ function exportDialog(name) {
     const submit = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Export');
     const cancel = h('button', { class: 'btn btn-quiet', type: 'button', onclick: close }, 'Cancel');
     const template = () => /** @type {HTMLInputElement | null} */ (kinds.querySelector('input:checked'))?.value === 'template';
-    const passHint = h('span', { class: 'hint' });
+    const passHint = h('span', { class: 'hint', id: 'export-hint' });
+    pass.setAttribute('aria-describedby', passHint.id);
     const sync = () => {
       passHint.textContent = template() ? 'Optional. A template holds no secrets, but you can still lock it.' : 'Optional, but the zip holds the tub\'s secrets. Encrypts everything except the run guide.';
     };
@@ -9612,8 +11161,11 @@ function exportDialog(name) {
         offline,
         h('span', {}, 'Include every image', h('br'), h('span', { class: 'muted small' }, 'Runs with no internet access. Much larger.')),
       ),
-      h('label', { class: 'field' }, h('span', {}, 'Passphrase'), pass, passHint),
-      h('label', { class: 'field' }, h('span', {}, 'Passphrase again'), again),
+      h('div', { class: 'build-pair' },
+        h('label', { class: 'field' }, h('span', {}, 'Passphrase'), pass),
+        h('label', { class: 'field' }, h('span', {}, 'Passphrase again'), again),
+        passHint,
+      ),
       bar,
       note,
       h('div', { class: 'actions' }, cancel, submit),
@@ -9664,7 +11216,13 @@ function deleteDialog(name) {
 
 /** The names in the icon library, fetched once. @type {Promise<string[]> | undefined} */
 let iconNames;
-/** A first screenful to pick from before searching. */
+function loadIconNames() {
+  return iconNames ??= api('GET', '/v1/icons').then(r => r?.names ?? []).catch(() => {
+    iconNames = undefined;
+    return [];
+  });
+}
+/** Show popular icons first when browsing the full library. */
 const STARTER_ICONS = ['box', 'rocket', 'globe', 'book-open', 'notebook-pen', 'camera', 'music', 'gamepad-2', 'shopping-cart', 'calendar', 'message-circle', 'mail', 'heart', 'star', 'zap', 'cloud', 'database', 'code', 'terminal', 'bot', 'cpu', 'wrench', 'house', 'map', 'image', 'film', 'file-text', 'chart-bar', 'wallet', 'users', 'lock', 'key', 'leaf', 'sun', 'moon', 'flame', 'coffee', 'gift', 'flag', 'bell', 'bookmark', 'archive', 'layers', 'package', 'radio', 'wifi', 'printer', 'palette', 'pen-tool', 'graduation-cap', 'flask-conical', 'dumbbell', 'plane', 'car', 'bike', 'utensils', 'paw-print', 'sprout', 'gem', 'trophy'];
 const ICON_COLORS = ['#ff4d3d', '#ff9f1c', '#f5d547', '#3ddc97', '#2ec4b6', '#4d9de0', '#9b7bff', '#ff6fae', '#f2f0ee'];
 const ICON_MAX_BYTES = 512 * 1024;
@@ -9705,14 +11263,18 @@ function dashboardMark(look = {}) {
 
 /** @param {Instance} inst */
 function updateHomeMark(inst) {
+  homeProfile = inst.profile;
+  homeName = inst.name ?? '';
+  pageTitle(tabPage);
   document.querySelector('.helm')?.replaceChildren(dashboardMark(inst.profile));
   const overview = document.querySelector('[data-nav=overview]');
   overview?.querySelector('.instance-mark')?.remove();
   overview?.append(dashboardMark(inst.profile));
 }
 
-/** @param {IconLook & {name: string}} target @param {() => Promise<void>} refresh @param {boolean} [instance] */
-function iconDialog(target, refresh, instance = false) {
+/** @param {IconLook & {name: string}} target @param {(() => Promise<void>) | undefined} refresh @param {boolean} [instance]
+ * @param {(look: IconLook, file?: File) => void} [draft] Onboarding commits the choice together with the name on Next. */
+function iconDialog(target, refresh, instance = false, draft) {
   const path = instance ? '/v1/instance/icon' : '/v1/tubs/' + encodeURIComponent(target.name) + '/icon';
   const dialogEl = dialog((close) => {
     /** @type {IconLook} */
@@ -9731,38 +11293,57 @@ function iconDialog(target, refresh, instance = false) {
 
     const colourTitle = h('h3', { class: 'section' }, 'Colour');
     const drawPreview = () => {
+      save.hidden=!image && look.icon===target.icon && look.iconUrl===target.iconUrl && look.color===target.color;
       preview.replaceChildren(instance ? dashboardMark(look) : tubMark(look, undefined, 'big'));
-      colourTitle.hidden = swatches.hidden = instance && !look.icon;
+      colourTitle.hidden = swatches.hidden = !!draft || (instance && !look.icon);
     };
+    /** @type {string[]} */
+    let results = [];
+    // Keep the scroll range, but only mount SVG masks near the visible rows.
+    const visibleIcons = new IntersectionObserver(entries => {
+      for (const { target, isIntersecting } of entries) {
+        if (isIntersecting) target.replaceChildren(libraryIcon(target.getAttribute('title') ?? ''));
+        else target.replaceChildren();
+      }
+    }, { root: grid, rootMargin: '110px 0px' });
+    const appendIcons = () => {
+      const start = grid.childElementCount;
+      const page = results.slice(start, start + 60);
+      grid.append(...page.map((n, i) => {
+        const option = h('button', {
+          type: 'button', class: 'icon-pick', role: 'option', title: n,
+          'aria-label': n, 'aria-selected': String(!look.iconUrl && look.icon === n),
+          'aria-posinset': start + i + 1, 'aria-setsize': results.length,
+          onclick: () => {
+            look.icon = n;
+            look.iconUrl = undefined;
+            image = undefined;
+            changedIcon = true;
+            grid.querySelector('[aria-selected=true]')?.setAttribute('aria-selected', 'false');
+            option.setAttribute('aria-selected', 'true');
+            drawPreview();
+          },
+        });
+        visibleIcons.observe(option);
+        return option;
+      }));
+    };
+    grid.addEventListener('scroll', () => {
+      if (grid.scrollTop > 0 && grid.childElementCount < results.length && grid.scrollHeight - grid.scrollTop <= 2 * grid.clientHeight) appendIcons();
+    });
     const drawGrid = () => {
       const q = search.value.trim().toLowerCase().replace(/\s+/g, '-');
-      const found = q ? names.filter((n) => n.includes(q)) : STARTER_ICONS.filter((n) => names.includes(n));
-      count.textContent = q ? `${found.length} found` : names.length ? `${names.length.toLocaleString()} icons` : '';
-      grid.replaceChildren(
-        ...found.slice(0, 120).map((n) =>
-          h(
-            'button',
-            {
-              type: 'button',
-              class: 'icon-pick',
-              role: 'option',
-              title: n,
-              'aria-label': n,
-              'aria-selected': String(!look.iconUrl && look.icon === n),
-              onclick: () => {
-                look.icon = n;
-                look.iconUrl = undefined;
-                image = undefined;
-                changedIcon = true;
-                drawPreview();
-                drawGrid();
-              },
-            },
-            libraryIcon(n),
-          ),
-        ),
-      );
-      if (q && !found.length) grid.replaceChildren(h('p', { class: 'muted small' }, 'No icon by that name. Try another word, or upload your own.'));
+      if (q) results = names.filter(n => n.includes(q));
+      else {
+        const remaining = new Set(names);
+        results = [...STARTER_ICONS.filter(n => remaining.delete(n)), ...remaining];
+      }
+      count.textContent = q ? `${results.length} found` : names.length ? `${names.length.toLocaleString()} icons` : '';
+      visibleIcons.disconnect();
+      grid.replaceChildren();
+      grid.scrollTop = 0;
+      if (q && !results.length) grid.append(h('p', { class: 'muted small' }, 'No icon by that name. Try another word, or upload your own.'));
+      else appendIcons();
     };
     const drawSwatches = () => {
       const custom = h('input', { type: 'color', value: look.color ?? '#f2f0ee', 'aria-label': 'Another colour', title: 'Another colour' });
@@ -9807,14 +11388,19 @@ function iconDialog(target, refresh, instance = false) {
         look.icon = undefined;
         look.iconUrl = previewImage.src;
         changedIcon = true;
+        grid.querySelector('[aria-selected=true]')?.setAttribute('aria-selected', 'false');
         drawPreview();
-        drawGrid();
       };
       reader.readAsDataURL(f);
     });
 
-    const save = btn('check', 'Save', { class: 'btn btn-primary' });
+    const save = btn('check', draft ? 'Choose' : 'Save', { class: 'btn btn-primary' });
     save.addEventListener('click', async () => {
+      if (draft) {
+        draft(look, image);
+        close();
+        return;
+      }
       save.disabled = true;
       error.replaceChildren();
       try {
@@ -9825,7 +11411,7 @@ function iconDialog(target, refresh, instance = false) {
           await api('PUT', path, { ...(changedIcon && !image ? { icon: look.icon ?? null } : {}), color: look.color ?? null });
         }
         close();
-        await refresh();
+        await refresh?.();
       } catch (err) {
         error.replaceChildren(errorBox(err));
         save.disabled = false;
@@ -9834,10 +11420,15 @@ function iconDialog(target, refresh, instance = false) {
     const reset = btn('refresh', 'Default', {
       class: 'btn btn-quiet',
       onclick: async () => {
+        if (draft) {
+          draft({});
+          close();
+          return;
+        }
         try {
           await api('DELETE', path);
           close();
-          await refresh();
+          await refresh?.();
         } catch (err) {
           error.replaceChildren(errorBox(err));
         }
@@ -9845,14 +11436,17 @@ function iconDialog(target, refresh, instance = false) {
     });
 
     search.addEventListener('input', drawGrid);
-    iconNames ??= api('GET', '/v1/icons').then((r) => r?.names ?? []);
-    iconNames.then((n) => {
+    loadIconNames().then((n) => {
+      if (!dialogEl.open) return;
       names = n;
       drawGrid();
-    }, () => (iconNames = undefined));
+    });
     drawPreview();
     drawSwatches();
-    queueMicrotask(() => look.color && dialogEl.style.setProperty('--c', look.color));
+    queueMicrotask(() => {
+      dialogEl.addEventListener('close', () => visibleIcons.disconnect(), { once: true });
+      if (look.color) dialogEl.style.setProperty('--c', look.color);
+    });
     return [
       h('h2', { class: 'dlg-title' }, preview, instance ? 'Instance icon' : `Icon for ${target.name}`),
       error,
@@ -9869,23 +11463,75 @@ function iconDialog(target, refresh, instance = false) {
 
 // ---- Settings ---------------------------------------------------------------
 
-/** The speeds and rates the shebang account allows (the counted ones are on Overview). */
-function servicesRates() {
-  const body = h('div', {}, skelRows(2));
-  api('GET', '/v1/services/usage')
-    .then((/** @type {ServicesUsage} */ u) => {
-      const rates = u.items.filter((x) => typeof x.used !== 'number');
-      const counted = u.items.filter((x) => typeof x.used === 'number');
-      swap(
-        body,
-        h('p', { class: 'muted small' }, u.unlimited ? 'Approved: no limits.' : `${(u.tier ?? 'free')[0]?.toUpperCase()}${(u.tier ?? 'free').slice(1)} tier.`),
-        counted.length ? h('div', { class: 'usage-grid' }, ...counted.map(usageMeter)) : null,
-        rates.length ? h('dl', { class: 'kv svc-rates' }, rates.flatMap((r) => [h('dt', {}, r.label), h('dd', {}, r.note ?? '')])) : null,
-      );
-    })
-    .catch((err) =>
-      swap(body, h('p', { class: 'muted small' }, err instanceof ApiError && err.status === 403 ? 'Shown once your account is in the beta.' : 'Connect your shebang account to see what it allows.')),
-    );
+/** @param {ServicesUsage} [usage] */
+function serviceComparison(usage) {
+  /** @param {string} id @param {number} standard */
+  const cap=(id,standard)=>{
+    const n=usage?.items.find(x=>x.id===id)?.limit;
+    return n===null?'Unlimited':(n??standard).toLocaleString();
+  };
+  const approved=!!usage?.unlimited;
+  const rows=[
+    ['SbIS','Included','Included'],['Shebang Connect','Included','Included'],
+    ['Apps','—',cap('apps',50)],['Web addresses','—',cap('relay-addresses',300)],
+    ['TCP / UDP ports','—',cap('relay-ports',2)],['Mesh devices','Included','Included'],
+    ['MQTT logins / app','—','1,000'],['TURN sessions / app','—',approved?'Unlimited':'3'],
+    ['TURN speed / session','—',approved?'Unlimited':'500 kbit/s'],
+    ['Recipients / 24h','—',cap('email',approved?2000:100)],
+    ['Recipients / email','—',approved?'50':'10'],['Webhook inbox','—','Included']
+  ];
+  const relaySpeed=usage?.items.find(x=>x.id==='relay-speed')?.note;
+  const meshRate=usage?.items.find(x=>x.id==='mesh-relay')?.note?.match(/^([\d.]+) (?:Mbps|Mbit\/s) shared/i);
+  const shared=meshRate ? meshRate[1]+' Mbps shared' : 'Shared';
+  rows.push(['Relay speed','—',relaySpeed?.replace(/ per .*/,'').replace('1250KB/s','10 Mbit/s')??'10 Mbit/s'],
+    ['Mesh relay',shared,approved?'Uncapped':shared],['Mesh direct','Uncapped','Uncapped']);
+  return h('table',{class:'access-table',dataset:{active:'beta'}},
+    h('thead',{},h('tr',{},...['Service','Public','Beta'].map(label=>h('th',{scope:'col'},label)))),
+    h('tbody',{},rows.map(([name,a,b])=>h('tr',{},h('th',{scope:'row'},name),h('td',{},a),h('td',{},b)))));
+}
+
+/** @param {HTMLElement} agreement */
+function servicesRates(agreement) {
+  // Account-wide totals and any new counters stay together below the services.
+  const byService = new Map([
+    ['mesh', 'mesh'], ['relay-addresses', 'addresses'], ['relay-ports', 'ports'],
+    ['mqtt-logins', 'mqtt'], ['turn-bytes', 'turn'], ['email-sends', 'email'], ['email', 'email'],
+  ]);
+  const body=h('section',{class:'account-usage'});
+  const table=h('div',{class:'limits-content'});
+  const panel=h('div',{class:'limits-panel',id:'service-limits',inert:true},table);
+  const expand=h('button',{type:'button',class:'limits-disclosure','aria-expanded':'false','aria-controls':'service-limits',
+    onclick:()=>{
+      const open=expand.getAttribute('aria-expanded')!=='true';
+      expand.setAttribute('aria-expanded',String(open));
+      panel.inert=!open;
+    }},h('strong',{},'Service limits'),h('span',{},'Public / Beta'),icon('chevron',16));
+  const comparison=h('div',{class:'limits-comparison'},expand,panel);
+  /** @param {ServicesUsage} [usage] @param {boolean} [failed] */
+  function render(usage,failed=false){
+    table.replaceChildren(serviceComparison(usage));
+    const totals = h('div', { class: 'account-meters' });
+    for (const slot of agreement.querySelectorAll('.service-usage')) slot.replaceChildren();
+    if (usage) for (const item of usageItems(usage)) {
+      const id = byService.get(item.id);
+      const slot = id && agreement.querySelector('.service-usage[data-for="' + id + '"]');
+      (slot || totals).append(usageMeter(item));
+    }
+    body.replaceChildren(...[
+      h('div',{class:'relay-heading'},h('h3',{},'Usage'),btn('refresh','Refresh',{class:'btn btn-small',onclick:load})),
+      usage?totals:failed?h('p',{class:'muted small'},'Usage unavailable.'):skelRows(2),
+      usage?.source==='tubd'?h('small',{class:'muted'},'Partial usage · account totals unavailable'):null,
+      comparison
+    ].filter(x=>x!==null));
+  }
+  async function load(){
+    if (body.ariaBusy === 'true') return;
+    body.ariaBusy = 'true';
+    try{render(await api('GET','/v1/services/usage'));}catch{render(undefined,true);}
+    finally{body.ariaBusy = 'false';}
+  }
+  render();
+  void load();
   return body;
 }
 
@@ -9968,6 +11614,8 @@ function analyticsCard(open) {
       ),
     );
     const counted = s.tubs.filter((t) => !t.off);
+    const published = s.tubs.filter(t => t.hostnames.length);
+    const local = s.tubs.filter(t => !t.hostnames.length);
     swap(
       body,
       h(
@@ -9991,7 +11639,7 @@ function analyticsCard(open) {
         ? h(
             'ul',
             { class: 'an-tubs' },
-            ...s.tubs.map((t) => {
+            ...[...published, ...local].flatMap((t) => {
               const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !t.off, disabled: nothing, 'aria-label': `Count visits to ${t.name}` }));
               sw.addEventListener('change', async () => {
                 sw.disabled = true;
@@ -10006,10 +11654,11 @@ function analyticsCard(open) {
               const tagged = (t.pageviews24h ?? 0) > 0 || (t.live ?? 0) > 0;
               const visitors = tagged ? t.visitors24h : t.trafficVisitors24h ?? t.visitors24h;
               const figures = !t.off && !nothing && t.hostnames.length > 0 && visitors !== undefined;
-              return h(
+              const row = h(
                 'li',
-                {},
-                h('a', { class: 'an-tub', href: `#/tub/${encodeURIComponent(t.name)}/analytics` }, h('strong', {}, t.name), h('span', { class: 'muted small' }, t.hostnames.length ? t.hostnames.join(', ') : 'No web address')),
+                { class: t.hostnames.length ? 'published' : 'unpublished' },
+                h('a', { class: 'an-tub', href: `#/tub/${encodeURIComponent(t.name)}/analytics` }, h('strong', {}, t.name),
+                  t.hostnames.length ? h('span', { class: 'muted small' }, t.hostnames.join(', ')) : null),
                 figures
                   ? h(
                       'span',
@@ -10021,6 +11670,7 @@ function analyticsCard(open) {
                   : h('span', { class: 'an-tub-figs muted small' }, !nothing && t.off ? 'Not counted' : ''),
                 sw,
               );
+              return t === local[0] ? [h('li', { class: 'an-subhead muted small' }, 'No web address'), row] : [row];
             }),
           )
         : h('p', { class: 'muted small' }, 'No tubs yet.'),
@@ -10055,12 +11705,12 @@ let signedOwner = {};
 let framePhoto;
 
 /** The logo identifies the provider. The portrait identifies the person.
- * @param {string} email @param {string} [url] */
-function accountPortrait(email, url) {
-  const owner = signedOwner.shebangAccount && signedOwner.shebangEmail === email;
+ * @param {string} email @param {string} [url] @param {boolean} [friend] */
+function accountPortrait(email, url, friend=false) {
+  const owner = !friend && signedOwner.shebangAccount && signedOwner.shebangEmail === email;
   if (owner && framePhoto) url = framePhoto.url;
   const portrait = h('span', { class: 'account-portrait' + (owner ? ' owner-portrait' : ''), 'aria-hidden': 'true' },
-    h('span', { class: 'account-initial' }, email.trim().charAt(0).toUpperCase() || '?'),
+    h('img', { class: 'account-default', src: '/favicon.svg', alt: '' }),
     h('span', { class: 'account-badge' }, shebangMark(14)));
   if (url) {
     try {
@@ -10074,9 +11724,16 @@ function accountPortrait(email, url) {
         photo.src = src.href;
         portrait.append(photo);
       }
-    } catch { /* Keep the initial if the provider returns an invalid URL. */ }
+    } catch { /* Keep Tubbie if the provider returns an invalid URL. */ }
   }
   return portrait;
+}
+
+/** @param {DashboardOwner} me */
+function ownerMark(me) {
+  const mark = accountPortrait(me.shebangEmail || me.username || 'User', me.shebangAvatar);
+  if (!me.shebangEmail) mark.classList.add('local');
+  return mark;
 }
 
 /** @param {DashboardOwner} me */
@@ -10085,7 +11742,7 @@ function updateOwner(me) {
   signedOwner = me;
   const rail = document.querySelector('[data-nav=account]');
   rail?.querySelector('.account-portrait')?.remove();
-  if (me.shebangAccount && me.shebangEmail) rail?.append(accountPortrait(me.shebangEmail, me.shebangAvatar));
+  if (me.shebangEmail || me.username) rail?.append(ownerMark(me));
 }
 
 /** The provider owns the fields, verification and deletion confirmation.
@@ -10406,17 +12063,18 @@ function connectCard(inst, computer) {
   const s = fold('cloud', inst.leaderAvailable ? 'Connect' : 'Shebang Connect');
   const name = inst.name || (computer ? 'This computer' : 'This machine');
   s.body.classList.add('connect-body');
-  // The wording editor runs only against the stand-in API. On a real
-  // machine the server independently checks owner, origin and loopback.
-  const local = document.documentElement.hasAttribute('data-wording') ||
-    ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+  // This only decides when to ask. The server verifies the exact Serve
+  // address, proxy and owner session. A refusal shows the private-only card.
+  const canCheckConnect = document.documentElement.hasAttribute('data-wording') ||
+    ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) ||
+    (location.protocol === 'https:' && location.hostname.endsWith('.ts.net'));
   const useDesktop = document.documentElement.dataset.tubsDesktop === 'true';
   const privateOnly = () => {
     s.status('Private dashboard');
     s.body.replaceChildren(identityCard(icon('lock', 23), 'Open the private dashboard',
       'Manage Connect in Tubs Desktop or on this machine through its localhost address.'));
   };
-  if (!(inst.canManageFleet ?? local)) {
+  if (!(inst.canManageFleet ?? canCheckConnect)) {
     privateOnly();
     return s.el;
   }
@@ -10465,7 +12123,7 @@ function connectCard(inst, computer) {
         if (!linking && !await confirmDialog({
           title: hide ? 'Disconnect from Fleet?' : 'Turn off remote control?',
           preview: connectRoute(name, computer, false, true),
-          words: hide ? 'This machine will leave Fleet and lose its shared connections. Your tubs will keep running. You can link it again only from this machine.'
+          words: hide ? 'This machine will leave Fleet and lose its shared connections. If it’s your last connected machine, your tunnels will close too. Your tubs will keep running. You can link it again only from this machine.'
             : 'Remote sessions will close immediately. This machine will stay in Fleet and its tubs will keep running. You can turn remote control back on only from this machine.',
           act: hide ? 'Disconnect' : 'Turn off', danger: true,
         })) return;
@@ -10673,39 +12331,26 @@ async function showSettings(open) {
   shebang.el.querySelector('summary .disc')?.classList.add('disc-brand');
   const serviceAccount = h('div', { class: 'svc-footer' });
   const svcInst = inst;
-  /** @type {ShebangServicesStatus | null} */
   const svc = await api('GET', '/v1/services?profile=true').catch(() => null);
-  const agreement = await servicesAgreement({ inst, profile: svc, footer: serviceAccount, changed: () => void showSettings('services') });
-  shebang.status(!svcInst?.services?.agreed ? 'Off' : svc?.connected ? `Services account: ${svc.email ?? 'connected'}` : 'Not connected', svcInst?.services?.agreed && svc?.connected ? 'ok' : 'off');
+  const agreement = await servicesAgreement({ instance: svcInst, status: svc, footer: serviceAccount, changed: () => void showSettings('services') });
+  const needsAccount = !!svcInst.services?.agreed && !svc?.connected;
+  shebang.el.classList.toggle('needs-account', needsAccount);
+  shebang.status(!svcInst?.services?.agreed ? 'Off' : svc?.connected ? (svc.email && svc.email !== me.shebangEmail ? svc.email : 'Connected') : 'Not connected', svcInst?.services?.agreed && svc?.connected ? 'ok' : 'off');
   const consent = agreement.querySelector('.svc-switch input');
   if (consent) {
     consent.addEventListener('click', e => e.stopPropagation());
     shebang.el.querySelector('.fold-title')?.append(consent);
     agreement.querySelector('.svc-switch')?.remove();
   }
-  // Lead with the account and its live usage. Put the reference material
-  // below these two decisions, within reach without a long scroll.
-  const includes = agreement.querySelector('.svc-incs');
-  shebang.body.append(agreement, serviceAccount);
-  if (svc && inServicesBeta(svcInst, svc)) {
-    shebang.body.append(h('h3', { class: 'group-head' }, icon('gauge', 17), 'What your account allows'), servicesRates());
-  }
-  if (includes) {
-    const details = h('details', { class: 'svc-guide svc-included', open: !svcInst.services?.agreed },
-      h('summary', {}, icon('box', 18), 'What’s included', icon('chevron', 17)), includes);
-    shebang.body.append(details);
-  }
-  if (svc && inServicesBeta(svcInst, svc)) {
-    const mqttTurn = servicesGroup(svc);
-    shebang.body.append(h('details', { class: 'svc-guide svc-usage' },
-      h('summary', {}, icon('terminal', 18), 'Using services in your apps', icon('chevron', 17)),
-      h('h3', { class: 'group-head' }, icon('network', 17), 'Tubs Mesh'),
-      h('p', { class: 'muted small' }, 'Use Shebang’s hub or your own in ', h('a', { href: '#/settings/mesh' }, 'Mesh settings'), '.'),
-      h('h3', { class: 'group-head' }, icon('zap', 17), 'MQTT, TURN and email', mqttTurn.state), mqttTurn.el));
-  }
+  if(needsAccount) shebang.body.append(serviceAccount);
+  if(!inst.connectAvailable && svcInst?.services?.agreed) shebang.body.append(connectService(shebang.el, !!me.shebangEmail, !!svc?.connected));
+  shebang.body.append(agreement);
+  if(inServicesBeta(svcInst,svc)) shebang.body.append(servicesRates(agreement));
+  if(svcInst?.services?.agreed && !needsAccount) shebang.body.append(serviceAccount);
 
   // Who signs in here, and how: kept apart from the services account, which is a different thing.
   const account = fold('user', 'Your account', open === 'account');
+  account.el.querySelector('summary .disc')?.replaceWith(ownerMark(me));
   account.status(desktopOwner ? 'Desktop profile' : me.shebangEmail ? 'Shebang linked' : 'Local account');
   if (desktopOwner) account.body.append(identityCard(icon('laptop', 24), 'This computer', 'Desktop signs you in with this profile.',
     btn('lock', 'Switch to a password', { class: 'btn btn-small', onclick: passwordDialog })));
@@ -10736,8 +12381,7 @@ async function showSettings(open) {
   );
 
   const rules = fold('list', 'House rules', open === 'rules');
-  rules.status('What agents do without asking');
-  rules.body.append(rulesCard());
+  rules.body.append(rulesCard({ status: rules.status }));
 
   const sharedKeys = fold('lock', 'Shared keys', open === 'keys');
   sharedKeys.body.append(keysCard(sharedKeys.status));
@@ -10745,14 +12389,47 @@ async function showSettings(open) {
   const design = fold('palette', 'Design system', open === 'design');
   design.body.append(designCard(design.status));
 
-  const agents = fold('bot', 'Connect an agent', open === 'agents');
+  const agents = fold('bot', 'Agents', open === 'agents');
   agents.status('Sign in with shebang-tubs');
   agents.body.append(identityCard(icon('bot', 26), 'Agent access', 'Connection instructions and permissions',
     btn('plus', 'Set up', { class: 'btn btn-primary btn-small agent-setup', onclick: () =>
       setupDialog('bot', 'Connect an agent', () => agentCard({ renew: true })) })), agentList(), agentHostPanel(inst, h, api));
 
+  const agentCards = new Map([['rules', rules.el], ['design', design.el], ['keys', sharedKeys.el], ['key', apiKey.el]]);
+  agents.body.append(h('div', { class: 'agent-cards' }, [...agentCards.values()]));
   const about = fold('info', 'About this instance', open === 'about');
   about.status(`${inst.name ?? ''} · version ${inst.version}`);
+  const starStatus = h('small', { role: 'status' });
+  const repo = h('a', { class: 'btn btn-small', href: 'https://github.com/New-Kringster/shebang-tubs', target: '_blank', rel: 'noopener noreferrer' }, 'View on GitHub', icon('external', 14));
+  const star = identityCard(icon('github', 24), 'Like the project? Give us a star ⭐', 'New-Kringster/shebang-tubs', repo);
+  star.querySelector('.identity-copy')?.append(starStatus);
+  let checking = false;
+  async function checkStar() {
+    if (checking || !star.isConnected || about.el.hidden) return;
+    checking = true;
+    try {
+      const result = await api('GET', '/v1/github/star');
+      if (!result.connected) return starStatus.replaceChildren(h('a', { href: '#/settings/github' }, 'Connect GitHub to check your star'));
+      if (!result.starred) return setText(starStatus, result.starred === null ? 'Couldn’t check your star' : '');
+      setText(starStatus, 'Thanks for the star, @' + result.login + '!');
+      const key = 'tubs.star.' + result.login;
+      if (localStorage.getItem(key) || !star.isConnected || about.el.hidden) return;
+      localStorage.setItem(key, '1');
+      star.classList.add('starred');
+      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        for (let i = 0; i < 16; i++) {
+          const spark = h('span', { class: 'star-spark', 'aria-hidden': 'true' }, '★');
+          star.append(spark);
+          const angle = Math.PI * i / 8;
+          spark.animate([{ opacity: 0, transform: 'scale(0)' }, { opacity: 1, offset: 0.35 },
+            { opacity: 0, transform: 'translate(' + Math.cos(angle)*110 + 'px,' + Math.sin(angle)*90 + 'px) rotate(160deg)' }],
+            { duration: 1500, delay: i*25, easing: 'ease-out' }).onfinish = () => spark.remove();
+        }
+      }
+    } catch { setText(starStatus, 'Couldn’t check your star'); }
+    finally { checking = false; }
+  }
+  repo.addEventListener('click', () => window.addEventListener('focus', checkStar, { once: true }));
   const pool = inst.networks;
   const rename = btn('pencil', 'Rename', { class: 'btn btn-small', onclick: () =>
     inst.dashboard && renameDialog(inst.dashboard, inst.dashboard.host?.split('.').slice(1).join('.'), () => showSettings('about')) });
@@ -10765,51 +12442,190 @@ async function showSettings(open) {
         navigator.clipboard.writeText(inst.hostAddress).then(() => toast('Address copied'), () => toast('Copy unavailable', 'bad')) })),
       settingFact('route', 'Tub ports', inst.portRange.join('–'), h('small', {}, (inst.portRange[1] - inst.portRange[0] + 1) + ' ports')),
       pool ? settingFact('grid', 'Networks', pool.free + ' of ' + pool.total + ' free',
-        h('div', { class: 'pool-visual' }, h('meter', { min: 0, max: pool.total, value: pool.free, 'aria-label': 'Free networks' }), h('small', {}, pool.range))) : null));
+        h('div', { class: 'pool-visual' }, h('meter', { min: 0, max: pool.total, value: pool.free, 'aria-label': 'Free networks' }), h('small', {}, pool.range))) : null),
+    star);
 
   const asFold = (/** @type {HTMLElement} */ el) => /** @type {HTMLDetailsElement} */ (el);
+  const storage = fold('drive', 'Storage and backup', open === 'storage');
+  const accountCards = new Map([['services',shebang.el],['github',githubCard(false)]]);
+  const storageCards = new Map([['snapshots',snapshotsCard(false)],['offsite',offsiteCard(false)],['disks',disksCard(false)]]);
+  for (const [id, card] of [...accountCards, ...storageCards]) card.dataset.section = id;
+  account.body.append(h('div',{class:'section-cards agent-cards'}, [...accountCards.values()]));
+  storage.body.append(h('div',{class:'section-cards agent-cards'}, [...storageCards.values()]));
+  storage.status('Snapshots, off-site copies and disks');
   const page = sectioned(
     [
       { id: 'public', el: asFold(tunnelCard(false)) },
       { id: 'signin', el: asFold(providersCard(false)), label: 'App sign-in' },
-      { id: 'alerts', el: asFold(alertsCard(false)) },
       ...(inst.leaderAvailable || inst.connectAvailable || open === 'connect'
         ? [{ id: 'connect', el: asFold(connectCard(inst, desktopOwner)), label: inst.leaderAvailable ? 'Connect' : 'Shebang Connect' }] : []),
       { id: 'agents', el: asFold(agents.el), label: 'Agents' },
+      { id: 'account', el: asFold(account.el), label: 'Account' },
+      { id: 'sharing', el: sharingCard(open === 'sharing') },
+      { id: 'updates', el: asFold(updatesCard()) },
+      { id: 'about', el: asFold(about.el), label: 'About' },
       { id: 'analytics', el: asFold(analyticsCard(open === 'analytics')), group: 'Your apps' },
-      { id: 'design', el: asFold(design.el), group: 'Your apps' },
-      { id: 'keys', el: asFold(sharedKeys.el), group: 'Your apps' },
-      { id: 'github', el: asFold(githubCard(false)), group: 'Your apps' },
-      { id: 'account', el: asFold(account.el), group: 'Access', label: 'Account' },
-      { id: 'services', el: asFold(shebang.el), group: 'Access' },
-      { id: 'rules', el: asFold(rules.el), group: 'Access' },
-      { id: 'key', el: asFold(apiKey.el), group: 'Access' },
-      { id: 'mesh', el: asFold(meshCard(open === 'mesh')), group: 'This machine' },
-      { id: 'snapshots', el: asFold(snapshotsCard(false)), group: 'This machine' },
-      { id: 'offsite', el: asFold(offsiteCard(false)), group: 'This machine' },
-      { id: 'disks', el: asFold(disksCard(false)), group: 'This machine' },
-      { id: 'about', el: asFold(about.el), group: 'This machine' },
+      { id: 'alerts', el: asFold(alertsCard(false)), group: 'Your apps' },
+      { id: 'storage', el: asFold(storage.el), group: 'This machine' },
+      { id: 'mesh', el: asFold(meshCard(inst,open === 'mesh')), group: 'This machine' },
     ],
     (id) => `#/settings/${id}`,
     'Settings',
-    { mesh: 'A private network for your tubs and devices.', disks: 'Storage for new tubs and unused Docker images.' },
+    { sharing:'Share relays and mesh tunnels with other Tubs owners.', mesh: 'Connect your devices and choose where to host MQTT, TURN and public ports.', disks: 'Storage for new tubs and unused Docker images.' },
     (id) => SETTINGS_SIMPLE.has(id) || (id === 'account' && !!me.shebangAccount),
   );
   page.el.classList.add('settings-page');
   render(h('div', { class: 'page-head settings-head' }, h('h1', {}, 'Settings')), page.el);
-  page.show(settingsSection(open));
-  sectionPage = { key: 'settings', show: (id, focus) => page.show(settingsSection(id), focus), title: page.title };
+  /** @param {string | undefined} id @param {boolean} [focus] */
+  const show = (id, focus) => {
+    const child = id ?? '';
+    const card = agentCards.get(child) ?? accountCards.get(child) ?? storageCards.get(child);
+    page.show(agentCards.has(child) ? 'agents' : accountCards.has(child) ? 'account' : storageCards.has(child) ? 'storage' : id, focus);
+    if (card) {
+      card.setAttribute('open', '');
+      requestAnimationFrame(() => card.scrollIntoView({ block: 'start' }));
+    }
+    if (id === 'about') void checkStar();
+  };
+  show(open);
+  sectionPage = { key: 'settings', show, title: page.title };
   pageTitle(`${page.title()} · Settings`);
 }
 
-/** A Settings address's section: older links name a part of one (account is in Shebang services). @param {string | undefined} id */
-function settingsSection(id) {
-  return id;
+
+// Compare actual field values so undoing an edit hides Save again.
+/** @param {HTMLElement} root @param {HTMLButtonElement} button */
+function saveOnEdit(root,button) {
+  const snapshot=()=>JSON.stringify(Array.from(root.querySelectorAll('input, select, textarea, [aria-pressed], .tag-chip'),el=>{
+    if(el.classList.contains('tag-chip'))return el.textContent;
+    if(el instanceof HTMLInputElement && ['checkbox','radio'].includes(el.type))return el.checked;
+    if(el instanceof HTMLInputElement||el instanceof HTMLSelectElement||el instanceof HTMLTextAreaElement)return el.value;
+    return el.getAttribute('aria-pressed');
+  }));
+  const original=snapshot();
+  button.hidden=true;
+  const sync=()=>{button.hidden=snapshot()===original;};
+  for(const event of ['input','change','dirty','click'])root.addEventListener(event,sync);
+  if(root instanceof HTMLFormElement)root.addEventListener('submit',e=>{
+    if(button.hidden && !root.closest('.wizard')){e.preventDefault();e.stopImmediatePropagation();}
+  },true);
+}
+
+function updatesCard() {
+  const s = fold('refresh', 'Updates', false);
+  let generation = 0;
+  const load = async () => {
+    const n = ++generation;
+    try {
+      const data = await api('GET', '/v1/updates');
+      if (generation !== n) return;
+      const r = data.report ?? {};
+      const p = data.policy ?? r.policy ?? { channel: 'stable', automatic: false, start: 2, end: 4 };
+      const active = data.online && !data.pending;
+      const available = active && r.configured && r.channel === p.channel && r.available;
+      const status = data.pending ? 'Request queued' : r.configured===false ? 'Installer not configured' : !data.online ? 'Waiting for updater' : available ? 'Version ' + available + ' available' : r.message || 'Ready';
+      s.status(status, data.online ? 'ok' : 'off');
+      const channels = [['stable', 'Stable Beta'], ['nightly', 'Nightly Beta']];
+      /** @param {string} label @param {string[][]} choices @param {string} value */
+      const pick = (label, choices, value) => h('select', { 'aria-label': label, disabled: !!data.pending },
+        choices.map(([v, text]) => h('option', { value: v, selected: value === v }, text)));
+      const hours = Array.from({ length: 25 }, (_, i) => [String(i), String(i).padStart(2, '0') + ':00']);
+      let channel=p.channel;
+      const choices=h('div',{class:'release-options',role:'radiogroup','aria-label':'Release channel'},
+        channels.map(([id,label])=>{
+          const nightly=id==='nightly';
+          const input=h('input',{type:'radio',name:'release-channel',value:id,checked:channel===id,disabled:!!data.pending,
+            'aria-label':label,onchange:()=>{channel=id;}});
+          return h('label',{class:'release-choice'},input,
+            h('img',{src:nightly?'/brands/nightly.svg':'/favicon-beta.svg',width:54,height:54,alt:''}),
+            h('span',{},h('strong',{},label),h('small',{},nightly?'Early builds':'Recommended')),
+            h('span',{class:'release-tick'},icon('check',14)));
+        }));
+      const duration=h('small',{class:'window-duration','aria-live':'polite'});
+      const strip=h('div',{class:'window-strip','aria-hidden':'true'},hours.slice(0,24).map(()=>h('span',{})));
+      const start = pick('Start hour UTC', hours.slice(0,24), String(p.start));
+      const end = pick('End hour UTC', hours.slice(1), String(p.end || 24));
+      const auto = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: p.automatic, disabled: !!data.pending, 'aria-label': 'Automatic updates' });
+      const overrides = { ...data.overrides };
+      const projects = Object.keys(r.projects ?? {}).map(name => {
+        const select = pick(name + ' updates', [['agent','Follow agent'],['manual','Manual'],...channels], overrides[name] ?? 'agent');
+        select.onchange = () => { if (select.value === 'agent') delete overrides[name]; else overrides[name] = select.value; };
+        return h('label', { class: 'update-row' }, h('span', {}, h('strong', {}, name), h('small', {}, r.projects[name])), select);
+      });
+      const save = btn('check', 'Save settings', {class:'btn btn-primary btn-small',hidden:true,onclick:async()=>{
+        save.disabled=true;
+        try{
+          await api('PUT','/v1/updates',{channel,automatic:auto.checked,start:Number(start.value),end:Number(end.value),overrides});
+          await load();
+        }catch(err){save.disabled=false;toast(err instanceof Error?err.message:'Could not save update settings','bad');}
+      }});
+      /** @param {string} command */
+      const request = async command => {
+        const rollback = command === 'rollback';
+        if ((rollback || command === 'update') && !await confirmDialog({
+          title: rollback ? 'Roll back to ' + r.previous + '?' : 'Update to ' + available + '?',
+          words: rollback ? 'Restore the last changed host and pause automatic updates. Data changes will remain.' :
+            'Start at the next updater check, outside the usual window if needed. Workers update first. The dashboard may briefly disconnect.',
+          act:rollback ? 'Roll back' : 'Update now', icon:rollback ? 'undo' : 'download'
+        })) return;
+        await api('POST','/v1/updates/request',{command});
+        await load();
+      };
+      const check = btn('refresh', 'Check for updates', { class:'btn btn-small', disabled:!active || !r.configured, onclick:()=>request('check') });
+      const update = btn('download', 'Update now', { class:'btn btn-primary btn-small', disabled:!active || !available, onclick:()=>request('update') });
+      const back = btn('undo', 'Roll back', { class:'btn btn-small btn-quiet', disabled:!active || !r.previous, onclick:()=>request('rollback') });
+      function sync() {
+        const from=Number(start.value),to=Number(end.value);
+        const length=to>from?to-from:24-from+to;
+        const valid=from!==to;
+        duration.textContent=valid?length+(length===1?' hour':' hours')+(to<from?' · ends next day':''):'Choose different hours';
+        duration.classList.toggle('form-error',!valid);
+        Array.from(strip.children).forEach((bar,hour)=>bar.classList.toggle('inside',valid && (hour-from+24)%24<length));
+        const original=data.overrides??{};
+        const dirty=channel!==p.channel || auto.checked!==p.automatic || from!==p.start || to!==(p.end||24) ||
+          Object.keys({...original,...overrides}).some(k=>original[k]!==overrides[k]);
+        save.hidden=!dirty || !!data.pending;
+        save.disabled=!valid;
+        check.disabled=dirty||!active||!r.configured;
+        update.disabled=dirty||!active||!available;
+        back.disabled=dirty||!active||!r.previous;
+      }
+      const form = h('div',{class:'update-box',onchange:sync},
+        h('section',{class:'release-section'},h('h3',{},'Release channel'),choices),
+        h('label',{class:'update-row'},h('span',{},h('strong',{},'Automatic updates'),h('small',{},'Security patches can run outside the window.')),auto),
+        h('section',{class:'update-window'},
+          h('div',{class:'update-row'},h('span',{},h('strong',{},'Maintenance window · UTC'),duration),
+            h('div',{class:'update-hours'},h('label',{},'From',start),h('label',{},'Until',end))),
+          strip,h('div',{class:'window-scale','aria-hidden':'true'},['00','06','12','18','24'].map(t=>h('span',{},t)))),
+        projects.length?h('h3',{},'Project overrides'):null,projects);
+      sync();
+      renew(s.body, h('div',{class:'update-panel'},
+        identityCard(icon('refresh',24), 'Tubs ' + data.version, status, check, ...(available ? [update] : [])),
+        h('p',{class:'muted'}, data.pending ? 'Waiting for the external updater. Cancelling cannot stop work already started.' :
+          r.configured===false ? 'Preferences are saved here. A host updater is required to verify and install releases.' :
+          !data.online ? (r.at ? 'Last check-in '+ago(r.at)+'. Installation is paused.' : 'No check-in yet. You can still save preferences.') :
+          r.message || 'Workers update one at a time before this controller.'),
+        data.pending ? btn('x','Cancel request',{class:'btn btn-small',onclick:()=>request('cancel')}) : null,
+        form,
+        h('div',{class:'update-row'},h('h3',{},'Update history'),r.previous ? back : null),
+        r.history?.length ? r.history.map((/** @type {{at:number,text:string}} */ item)=>h('div',{class:'update-row'},h('span',{},item.text),h('small',{},new Date(item.at).toLocaleString()))) :
+          h('p',{class:'muted'},'No updates recorded yet.'),
+        save));
+      if (data.pending) setTimeout(()=>{ if (s.el.isConnected && generation === n) void load(); },5000);
+    } catch {
+      s.status('Unavailable');
+      renew(s.body,btn('refresh','Retry',{class:'btn',onclick:load}));
+    }
+  };
+  void load();
+  return s.el;
 }
 
 /** Settings: public addresses through Cloudflare Tunnel. @param {boolean} [open] */
 function tunnelCard(open) {
   const s = fold('globe', 'Web addresses', open);
+  const refreshShares=()=>{if(s.el.open)s.body.querySelector('.shared-proxies')?.dispatchEvent(new Event('refreshshares'));};
+  s.el.addEventListener('toggle',()=>{if(s.el.open && s.body.querySelector('.shared-proxies')) void draw().catch(fail);});
   // The shape of what is coming: a row like the ones that will arrive.
   const loadingRow = tunnelSkeleton(undefined, 'Checking the tunnels');
   loadingRow.classList.add('loading-row');
@@ -10824,11 +12640,12 @@ function tunnelCard(open) {
     /** @type {Tunnel} */
     const t = await api('GET', '/v1/tunnel');
     if (!t) return;
-    s.body.replaceChildren(...webAddresses(t, draw).filter((x) => x !== null));
-    stepDone((t.tunnels ?? []).some((x) => x.via !== 'relay') || (t.proxies ?? []).length > 0);
+    s.body.replaceChildren(...webAddresses(t, draw, open).filter((x) => x !== null));
+    refreshShares();
+    stepDone(hasOwnDomain(t) || !!t.relay?.connected);
     // Connect Cloudflare finishes on its own once the owner authorizes: keep looking.
     const busy = t.login?.state === 'waiting' || t.login?.state === 'setting-up';
-    const n = (t.tunnels?.length ?? 0) + (t.proxies?.length ?? 0);
+    const n = (t.tunnels?.length ?? 0) + (t.proxies?.length ?? 0) + Number(!!t.sharedProxy);
     const sick = (t.tunnels ?? []).some((x) => x.error || x.status !== 'healthy') || (t.proxies ?? []).some((x) => x.error);
     if (busy) s.status('Connecting', 'warn');
     else if (t.zones) s.status('Pick a domain', 'warn');
@@ -10838,7 +12655,7 @@ function tunnelCard(open) {
       setTimeout(() => {
         if (s.el.isConnected) draw().catch(fail);
       }, 3000);
-    } else if (wasBusy && n > shown) {
+    } else if (!open && wasBusy && n > shown) {
       toast(`${t.tunnels?.at(-1)?.domain ?? 'The domain'} is connected`);
     }
     wasBusy = busy;
@@ -10851,10 +12668,10 @@ function tunnelCard(open) {
 /** After Connect Cloudflare: which of the account's domains tubs use. @param {string[]} zones @param {() => Promise<void>} redraw */
 function pickZone(zones, redraw) {
   const error = h('div');
-  const domain = h('select', { required: true }, zones.map((z) => h('option', { value: z }, z)));
+  const domain = h('select', { required: true, 'aria-label': 'Domain' }, zones.map((z) => h('option', { value: z }, z)));
   const submit = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Connect');
-  const hint = h('span', { class: 'hint' });
-  const example = () => (hint.textContent = `Tubs get addresses like notes.${domain.value}.`);
+  const address = h('code');
+  const example = () => (address.textContent = `notes.${domain.value}`);
   domain.addEventListener('change', example);
   example();
   if (!zones.length) {
@@ -10864,10 +12681,9 @@ function pickZone(zones, redraw) {
     ];
   }
   return [
-    h('p', { class: 'muted' }, 'Cloudflare is connected. Pick the domain your tubs get addresses under.'),
-    h('div', { class: 'section' }, h(
-      'form',
+    h('form',
       {
+        class: 'zone-picker',
         onsubmit: async (/** @type {SubmitEvent} */ e) => {
           e.preventDefault();
           error.replaceChildren();
@@ -10886,9 +12702,10 @@ function pickZone(zones, redraw) {
         },
       },
       error,
-      h('label', { class: 'field' }, h('span', {}, 'Domain'), domain, hint),
-      h('div', { class: 'actions' }, submit),
-    )),
+      h('label', { class: 'field' }, h('span', {}, 'Domain'), domain),
+      submit,
+      h('p', { class: 'zone-preview', 'aria-live': 'polite' }, icon('globe', 15), h('span', {}, 'App addresses will look like ', address)),
+    ),
   ];
 }
 
@@ -10942,7 +12759,7 @@ function connectActions(t, redraw) {
       },
     },
     error,
-    h('label', { class: 'field' }, h('span', {}, 'Domain'), domain, h('span', { class: 'hint' }, 'A domain on your Cloudflare account. Tubs get addresses like notes.example.com.')),
+    h('label', { class: 'field' }, h('span', {}, 'Domain'), domain, h('span', { class: 'hint' }, 'Use a domain in your Cloudflare account.')),
     h(
       'label',
       { class: 'field' },
@@ -10958,6 +12775,7 @@ function connectActions(t, redraw) {
     ),
     h('div', { class: 'actions' }, submit),
   );
+  form.className = 'address-fields token-fields';
   trackDirty(form);
   const login = t.login;
   /** @type {Node} */
@@ -11090,8 +12908,9 @@ function exampleAddress(domains) {
  * Under the example: where the dashboard is, whether its address is reserved,
  * and whether the dashboard opens from the internet.
  * @param {DashAddr} d @param {string | undefined} domain the main domain @param {() => Promise<void>} redraw
+ * @param {HTMLElement} [visibility] Summary shown when dashboard access is collapsed.
  */
-function dashboardRow(d, domain, redraw) {
+function dashboardRow(d, domain, redraw, visibility) {
   const host = d.host ?? `${d.name}.${domain ?? 'yourdomain.com'}`;
   const tag =
     d.state === 'reserved'
@@ -11124,6 +12943,10 @@ function dashboardRow(d, domain, redraw) {
       sw.disabled = true;
       try {
         await api('PUT', '/v1/instance', { dashboardPublic: sw.checked });
+        if (visibility) visibility.textContent = sw.checked ? 'Public' : 'Private';
+        const nextLabel = addressLabel();
+        label.replaceWith(nextLabel);
+        label = nextLabel;
         toast(sw.checked ? `The dashboard opens at ${host}` : `The dashboard is private; ${host} stays reserved`);
       } catch {
         sw.checked = !sw.checked;
@@ -11131,18 +12954,21 @@ function dashboardRow(d, domain, redraw) {
       sw.disabled = false;
     },
   });
-  const addr = h('code', { class: 'eg-code' }, host);
-  return h(
-    'div',
-    { class: 'tunnel-eg dash-row' },
-    hint(
-      h('span', { class: 'dash-label' }, icon('lock', 15), 'Access dashboard via ', d.state === 'reserved' && d.public ? out(`https://${host}`, { class: 'dash-link' }, addr) : addr, ' ', tag),
+  const addressLabel = () => {
+    const addr = h('code', { class: 'eg-code' }, host);
+    return h('span', { class: 'dash-label' }, icon('lock', 15), hint(h('span', {}, 'Access dashboard via'),
       noteBody(
         "The dashboard's address",
         'This address is reserved for certain dashboard processes like GitHub and the Agent API. You can disable public access to the dashboard, but the address will still remain reserved.',
-        [['Name', d.name], ['Dashboard', d.public ? 'opens from the internet' : 'opens only on your network']],
+        [['Name', d.name], ['Dashboard', sw.checked ? 'opens from the internet' : 'opens only on your network']],
       ),
-    ),
+    ), ' ', d.state === 'reserved' && sw.checked ? out(`https://${host}`, { class: 'dash-link' }, addr) : addr, ' ', tag);
+  };
+  let label = addressLabel();
+  return h(
+    'div',
+    { class: 'tunnel-eg dash-row' },
+    label,
     h('span', { class: 'dash-actions' }, btn('pencil', 'Rename', { class: 'btn btn-quiet btn-small', onclick: () => renameDialog(d, domain, redraw) }), h('label', { class: 'dash-switch' }, h('span', { class: 'muted small' }, 'Public'), sw)),
     d.state === 'taken'
       ? h('p', { class: 'dash-taken' }, `${host} already belongs to something else on ${domain ?? 'your domain'}. `, h('button', { class: 'linkish', type: 'button', onclick: () => renameDialog(d, domain, redraw) }, 'Choose another name'), '.')
@@ -11169,6 +12995,7 @@ function renameDialog(d, domain, after) {
     const error = h('div');
     const input = nameInput(d.name, domain);
     const go = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Save');
+    saveOnEdit(input.el,go);
     return [
       dlgTitle('pencil', 'Name this instance'),
       h('p', { class: 'lead' }, 'The name is used to identify and access this tubs instance.'),
@@ -11180,9 +13007,12 @@ function renameDialog(d, domain, after) {
             error.replaceChildren();
             go.disabled = true;
             try {
-              await api('PUT', '/v1/instance', { name: input.value() });
+              const name = input.value();
+              await api('PUT', '/v1/instance', { name });
+              homeName = name;
+              tabTitle(name);
               close();
-              toast(`This instance is ${input.value()}`);
+              toast(`This instance is ${name}`);
               await after?.();
             } catch (err) {
               error.replaceChildren(errorBox(err));
@@ -11199,13 +13029,14 @@ function renameDialog(d, domain, after) {
 }
 
 /**
- * A name field with the address it makes underneath, and a button for
+ * A name field with a live address preview and a button for
  * another suggestion. What is typed becomes a DNS label as it is typed:
  * lowercase, spaces to dashes.
  * @param {string} value @param {string | undefined} domain @param {Relay} [relay] for the tubs.dev address when there is no domain
+ * @param {ReturnType<typeof welcomeIcon>} [welcome]
  * @returns {{ el: HTMLElement, value: () => string, input: HTMLInputElement }}
  */
-function nameInput(value, domain, relay) {
+function nameInput(value, domain, relay, welcome) {
   const preview = h('code', { class: 'name-preview' });
   const input = /** @type {HTMLInputElement} */ (
     h('input', {
@@ -11220,7 +13051,7 @@ function nameInput(value, domain, relay) {
       autocapitalize: 'none',
     })
   );
-  const where = domain ?? (relay?.agreed ? relay.domain : undefined);
+  const where = domain ?? (relay && relayBeta(relay) ? relay.domain : 'yourdomain.com');
   const sync = () => {
     const at = input.selectionStart;
     const next = input.value.toLowerCase().replace(/[\s_]+/g, '-').replace(/[^a-z0-9-]/g, '').replace(/-{2,}/g, '-');
@@ -11228,31 +13059,37 @@ function nameInput(value, domain, relay) {
       input.value = next;
       if (at !== null) input.setSelectionRange(Math.min(at, next.length), Math.min(at, next.length));
     }
-    if (where) preview.textContent = `${input.value.replace(/-+$/, '') || 'name'}.${where}`;
+    if (welcome) tabTitle(input.value || homeName);
+    preview.textContent = `${input.value.replace(/-+$/, '') || 'name'}.${where}`;
   };
   input.addEventListener('input', sync);
   sync();
-  const another = iconBtn('shuffle', 'Suggest another name', {
+  const another = iconBtn('shuffle', welcome ? 'Randomize name, icon and color' : 'Suggest another name', {
     class: 'btn-quiet',
     onclick: async () => {
-      /** @type {{ name: string }} */
-      const r = await api('GET', '/v1/instance/suggestion').catch(() => null);
+      /** @type {[{ name: string } | null, string[]]} */
+      const [r, names] = await Promise.all([
+        api('GET', '/v1/instance/suggestion').catch(() => null),
+        welcome ? loadIconNames() : [],
+      ]);
       if (!r?.name) return;
+      welcome?.shuffle(names);
       input.value = r.name;
       sync();
       input.focus();
     },
   });
+  const field = welcome
+    ? h('div', { class: 'name-address' },
+        h('div', { class: 'name-row' }, welcome.preview,
+          h('label', {}, h('span', { class: 'sr-only' }, 'Name'), input), another),
+        preview)
+    : h('label', { class: 'field' },
+        h('span', {}, 'Name'),
+        h('span', { class: 'name-row' }, input, another),
+        h('span', { class: 'hint' }, h('span', {}, 'Lowercase letters, digits and dashes; spaces become dashes. The dashboard will be at ', preview, '.')));
   return {
-    el: h(
-      'label',
-      { class: 'field' },
-      h('span', {}, 'Name'),
-      h('span', { class: 'name-row' }, input, another),
-      h('span', { class: 'hint' }, where
-        ? h('span', {}, 'Dashboard address ', preview)
-        : 'Use letters, numbers and dashes. Spaces become dashes.'),
-    ),
+    el: field,
     value: () => input.value.trim().replace(/^-+|-+$/g, ''),
     input,
   };
@@ -11320,9 +13157,9 @@ function reachedRows(t, redraw) {
 /**
  * Settings and onboarding (with a domain): Cloudflare Tunnels (one row per
  * connected domain), tubs.dev and reverse proxies.
- * @param {Tunnel} t @param {() => Promise<void>} redraw
+ * @param {Tunnel} t @param {() => Promise<void>} redraw @param {boolean} [welcome]
  */
-function webAddresses(t, redraw) {
+function webAddresses(t, redraw, welcome) {
   const all = t.tunnels ?? [];
   const tunnels = all.filter((x) => x.via !== 'relay');
   const isMain = (/** @type {TunnelOne} */ x) => x === all[0] && all.length > 1;
@@ -11330,7 +13167,7 @@ function webAddresses(t, redraw) {
   const adding = h('div', { class: 'tunnel-add', hidden: creating || (tunnels.length > 0 && !t.zones && !t.login) });
   if (!creating) adding.append(...(t.zones ? pickZone(t.zones, redraw) : connectActions(t, redraw)));
   const addBtn = tunnels.length && adding.hidden && !creating
-    ? btn('plus', 'Add another domain', {
+    ? btn('plus', 'Add domain', {
         class: 'btn btn-small btn-quiet',
         onclick: () => {
           adding.hidden = false;
@@ -11347,13 +13184,39 @@ function webAddresses(t, redraw) {
     addBtn,
     adding,
   );
+  const proxy = proxySection(t, redraw);
+  const relay = welcome && !t.relay?.connected ? null : relaySection(t, redraw, isMain);
+  if (!welcome) return [reachedRows(t, redraw), cloudflare, relay, proxy];
+
+  // Keep the same disclosure through sign-in, domain selection and connection.
+  const cfHint = t.zones ? 'Choose a domain from your Cloudflare account.' :
+    creating ? 'Creating the tunnel…' : t.login?.state === 'waiting' ? 'Waiting for authorization…' :
+    tunnels.length ? `Your apps get addresses like notes.${tunnels[0].domain}` : 'Connect a domain managed by Cloudflare.';
+  const hasProxy = !!t.proxies?.length || !!t.sharedProxy;
+  const d = t.dashboardAddress;
+  const visibility = h('span', {}, d?.public ? 'Public' : 'Private');
+  const dashboard = d && d.state !== 'unavailable'
+    ? setupOption('lock', 'Dashboard access', d.host && d.state === 'reserved'
+        ? h('span', {}, visibility, ' · ', d.host) : 'Choose whether your dashboard is public.',
+        dashboardRow(d, all[0]?.domain, redraw, visibility), d.state === 'taken')
+    : null;
   return [
-    reachedRows(t, redraw),
-    cloudflare,
-    relaySection(t, redraw, isMain),
-    mobileConnect(t.relay),
-    proxySection(t, redraw),
+    setupOption('cloudflare', tunnels.length > 1 ? 'Cloudflare Tunnels' : 'Cloudflare Tunnel', cfHint, cloudflare,
+      !!(tunnels.length || t.login || t.zones)),
+    setupOption('custom', 'Reverse proxy', hasProxy ? 'Manage your proxy domains.' : 'Use Caddy, Traefik or Nginx Proxy Manager.', proxy, hasProxy),
+    relay,
+    dashboard,
   ];
+}
+
+/** @param {string} mark @param {string} title @param {string | HTMLElement} hint @param {HTMLElement} content @param {boolean} [open] */
+function setupOption(mark, title, hint, content, open = false) {
+  return h('details', { class: 'setup-option', open },
+    h('summary', {},
+      mark === 'lock' ? icon('lock', 20) : h('img', { src: `/brands/${mark}.svg`, width: 22, height: 22, alt: '' }),
+      h('span', {}, h('strong', {}, title), h('small', {}, hint)),
+      icon('chevron', 17)),
+    content);
 }
 
 const PROXY_NAMES = { direct: 'This machine', npm: 'Nginx Proxy Manager', caddy: 'Caddy', traefik: 'Traefik' };
@@ -11373,7 +13236,7 @@ const PROXY_WORDS = {
 function proxySection(t, redraw) {
   const proxies = t.proxies ?? [];
   const adding = h('div', { class: 'tunnel-add', hidden: true });
-  const addBtn = btn('plus', proxies.length ? 'Add another domain' : 'Use a reverse proxy', {
+  const addBtn = btn('plus', proxies.length||t.sharedProxy ? 'Add domain' : 'Use a reverse proxy', {
     class: 'btn btn-small btn-quiet',
     onclick: () => {
       adding.replaceChildren(proxyForm(undefined, async () => redraw(), () => {
@@ -11388,8 +13251,10 @@ function proxySection(t, redraw) {
     'section',
     { class: 'prov prov-proxies' },
     providerHead('custom', 'Reverse proxies', hint(h('span', { class: 'tag' }, 'Your DNS'), noteBody('Without Cloudflare', 'For a domain whose DNS you manage yourself: point it, or *.yourdomain, at the proxy. tubd then gives the proxy a route for each address you add, and takes it away again, without touching anything else it serves.'))),
-    proxies.length ? null : h('p', { class: 'muted small' }, 'Already running Nginx Proxy Manager, Caddy or Traefik, or does this machine have ports 80 and 443 open? Tubs can get addresses through that instead.'),
+    proxies.length||t.sharedProxy ? null : h('p', { class: 'muted small' }, 'Already running Nginx Proxy Manager, Caddy or Traefik, or does this machine have ports 80 and 443 open? Tubs can get addresses through that instead.'),
     ...proxies.map((p) => proxyRow(p, redraw)),
+    t.sharedProxy?sharedProxyRow(t.sharedProxy.domain,t.sharedProxy.name,t.sharedProxy.avatar,t.sharedProxy.labels.length,t.sharedProxy.max):null,
+    incomingProxyRows(),
     addBtn,
     adding,
   );
@@ -11449,7 +13314,7 @@ function proxyRow(p, redraw) {
     ]);
   return h(
     'div',
-    { class: 'tunnel-row' },
+    { class: 'tunnel-row domain-row' },
     h(
       'div',
       { class: 'tunnel' },
@@ -11467,7 +13332,7 @@ function proxyRow(p, redraw) {
     h(
       'details',
       { class: 'alt' },
-      h('summary', {}, 'Details'),
+      h('summary', { 'aria-label': 'Details for ' + p.domain }, 'Details'),
       h(
         'dl',
         { class: 'kv' },
@@ -11527,16 +13392,17 @@ function proxyForm(was, done, cancel) {
   if (was) domain.disabled = true;
   /** @type {'direct' | 'npm' | 'caddy' | 'traefik'} */
   let kind = was?.kind ?? 'npm';
+  const explanation = h('p', { id: was ? 'proxy-edit-description' : 'proxy-description', class: 'hint' });
   const kinds = h(
     'fieldset',
-    { class: 'kinds' },
+    { class: 'kinds', 'aria-describedby': explanation.id },
     h('legend', {}, 'Through'),
     ...(/** @type {const} */ (['npm', 'caddy', 'traefik', 'direct'])).map((k) =>
       h(
         'label',
         { class: 'kind' },
         h('input', { type: 'radio', name: 'proxy-kind', value: k, checked: k === kind, onchange: () => ((kind = k), show()) }),
-        h('span', { class: 'kind-body' }, h('span', { class: 'kind-title' }, h('img', { src: `/brands/${PROXY_LOGOS[k]}.svg`, alt: '', width: 16, height: 16 }), PROXY_NAMES[k]), h('span', { class: 'kind-words' }, PROXY_WORDS[k])),
+        h('span', { class: 'kind-body' }, h('span', { class: 'kind-title' }, h('img', { src: `/brands/${PROXY_LOGOS[k]}.svg`, alt: '', width: 16, height: 16 }), PROXY_NAMES[k])),
       ),
     ),
   );
@@ -11563,11 +13429,11 @@ function proxyForm(was, done, cancel) {
   const parts = {
     reach: h('div', { class: 'field' }, h('span', {}, 'Where it runs'), reachSeg),
     container: field('Its container', container, 'tubd puts it on the tubs\' Docker network, so it reaches each tub by name.'),
-    host: field('This machine, as the proxy reaches it', host, 'An address or name. The proxy reaches each tub at the port it publishes here.'),
-    email: field('Email for Let\'s Encrypt', email, 'Where Let\'s Encrypt writes about expiring certificates.'),
+    host: field('This machine’s address', host, 'Use the name or IP the proxy can reach.'),
+    email: field('Email for certificate expiry notices', email),
     url: field('', url),
-    user: field('Signs in as', user, 'An account in Nginx Proxy Manager. tubd keeps its password on this machine.'),
-    password: field('Password', password),
+    user: field('Nginx Proxy Manager account', user),
+    password: field('Password', password, 'Stored on this machine.'),
     ssl: h('label', { class: 'check' }, ssl, h('span', {}, 'Ask Let\'s Encrypt for a certificate for each address')),
     server: field('Server', server, 'Leave empty for the one listening on :443.'),
     entryPoint: field('Entry point', entryPoint),
@@ -11576,11 +13442,14 @@ function proxyForm(was, done, cancel) {
   };
   const show = () => {
     const direct = kind === 'direct';
+    parts.url.classList.toggle('wide', kind === 'npm');
     const auto = !manual.checked;
+    explanation.textContent = PROXY_WORDS[kind];
     parts.reach.hidden = direct;
     parts.container.hidden = direct || reach !== 'network';
     parts.host.hidden = direct || reach !== 'host';
     parts.email.hidden = !(direct || (kind === 'npm' && ssl.checked && auto));
+    email.disabled = parts.email.hidden; // A hidden address must not block native form validation.
     parts.url.hidden = !(kind === 'npm' || kind === 'caddy') || !auto;
     /** @type {HTMLElement} */ (parts.url.firstChild).textContent = kind === 'npm' ? 'Nginx Proxy Manager\'s address' : 'Caddy\'s admin API';
     url.placeholder = kind === 'npm' ? 'http://192.168.1.10:81' : 'http://caddy:2019';
@@ -11624,11 +13493,14 @@ function proxyForm(was, done, cancel) {
       },
     },
     error,
-    field('Domain', domain, 'Tubs get addresses like notes.example.com. Point its DNS (or *.example.com) at the proxy.'),
-    kinds,
-    ...Object.values(parts),
+    field('Domain', domain, 'Point the domain or its wildcard (*.example.com) at the proxy.'),
+    kinds, explanation,
+    parts.reach, parts.container, parts.host, parts.url, parts.server,
+    parts.entryPoint, parts.certResolver, parts.user, parts.password, parts.ssl, parts.email, parts.manual,
     h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: cancel }, 'Cancel'), submit),
   );
+  form.className = 'address-fields proxy-fields';
+  if(was)saveOnEdit(form,submit);
   trackDirty(form);
   return form;
 }
@@ -11653,9 +13525,10 @@ async function connectShebangAccount(back) {
  * @returns {Promise<boolean>} whether it connected
  */
 async function connectRelay(refused) {
-  /** @type {{ name: string, hostname: string, available: boolean, message?: string }} */
+  /** @type {{ name: string, hostname: string, available: boolean, message?: string, reason?: string }} */
   const c = await api('GET', '/v1/tunnel/relay');
   if (!c.available) {
+    if (c.reason === 'limit') throw new ApiError(409, c.message ?? 'Your account already has a free address.');
     refused(c.message ?? `${c.hostname} is not available. Choose another name.`);
     return false;
   }
@@ -11670,15 +13543,16 @@ function backToName(message) {
 }
 
 /**
- * tubs.dev: free addresses from Shebang services, for an instance without a
- * domain (as its main one) or beside one. In Settings and in onboarding.
+ * Settings can manage existing relays. Only the no-domain branch of setup
+ * offers a new shared address, and claiming it takes a separate click.
  * @param {Tunnel} t @param {() => Promise<void>} redraw @param {(x: TunnelOne) => boolean} isMain
+ * @param {boolean} [offer]
  */
-function relaySection(t, redraw, isMain) {
+function relaySection(t, redraw, isMain, offer = false) {
   const r = t.relay;
   if (!r) return null;
   const one = (t.tunnels ?? []).find((x) => x.via === 'relay');
-  if (!one && !relayBeta(r)) return null;
+  if (!one && (!relayBeta(r) || (offer && hasOwnDomain(t)))) return null;
   const error = h('div');
   const welcome = location.hash.startsWith('#/welcome');
   const what = noteBody(
@@ -11688,50 +13562,10 @@ function relaySection(t, redraw, isMain) {
   const head = providerHead('tubsdev', 'tubs.dev', hint(h('span', { class: 'tag' }, 'Shebang service'), what));
   /** @type {(Node | null)[]} */
   let body;
-  if (welcome) {
-    // Onboarding, beside a domain of their own: a switch that adds or removes tubs.dev at once.
-    const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !!one, 'aria-label': 'Use tubs.dev too' }));
-    // Where tubs.dev's row goes: the row itself, or its skeleton while it connects or disconnects.
-    const slot = h('div', { class: 'relay-slot' }, one ? tunnelRow(one, false, redraw, t) : null);
-    const before = [...slot.childNodes];
-    sw.addEventListener('change', async () => {
-      error.replaceChildren();
-      sw.disabled = true;
-      slot.replaceChildren(tunnelSkeleton('tubs.dev', sw.checked ? 'Connecting tubs.dev' : 'Disconnecting tubs.dev'));
-      try {
-        if (sw.checked) {
-          const ok = await connectRelay((m) => error.replaceChildren(h('div', { class: 'form-error', role: 'alert' }, m, ' ', h('button', { class: 'linkish', type: 'button', onclick: () => backToName(m) }, 'Change the name'))));
-          if (!ok) {
-            slot.replaceChildren(...before);
-            sw.checked = false;
-            sw.disabled = false;
-            return;
-          }
-          toast('Your tubs can have tubs.dev addresses too');
-        } else if (one) {
-          await api('DELETE', `/v1/tunnel?domain=${encodeURIComponent(one.domain)}`);
-        }
-        await redraw();
-      } catch (err) {
-        slot.replaceChildren(...before);
-        error.replaceChildren(errorBox(err));
-        sw.checked = !sw.checked;
-        sw.disabled = false;
-      }
-    });
-    body = [
-      h(
-        'label',
-        { class: 'relay-extra' },
-        h('span', {}, h('strong', {}, 'Use tubs.dev too'), h('span', { class: 'muted small' }, `Free addresses for your tubs, such as notes-${r.name}.tubs.dev, beside your own domain.`)),
-        sw,
-      ),
-      slot,
-    ];
-  } else if (one) {
+  if (one) {
     body = [tunnelRow(one, isMain(one), redraw, t)];
   } else {
-    const label = `Use ${r.name}.tubs.dev too`;
+    const label = offer ? `Use ${r.name}.${r.domain}` : `Use ${r.name}.tubs.dev too`;
     const go = btn('plus', label, {
       class: 'btn btn-small',
       onclick: async () => {
@@ -11742,7 +13576,7 @@ function relaySection(t, redraw, isMain) {
         try {
           const ok = await connectRelay((m) => error.replaceChildren(h('div', { class: 'form-error', role: 'alert' }, m, ' ', h('button', { class: 'linkish', type: 'button', onclick: () => (welcome ? backToName(m) : t.dashboardAddress && renameDialog(t.dashboardAddress, 'tubs.dev', redraw)) }, 'Change the name'))));
           if (ok) {
-            toast(`Connected ${r.name}.tubs.dev`);
+            if (!offer) toast(`Connected ${r.name}.${r.domain}`);
             await redraw();
             return;
           }
@@ -11751,123 +13585,41 @@ function relaySection(t, redraw, isMain) {
         }
         slot.replaceChildren();
         go.disabled = false;
-        go.replaceChildren(icon('plus', 15), label);
+        go.replaceChildren(icon('plus', 15), h('span', {}, label));
       },
     });
     const slot = h('div', { class: 'relay-slot' });
+    if (offer) {
+      go.classList.add('claim-address');
+      return h('section', { class: 'free-address' },
+        h('div', { class: 'row' }, h('img', { src: '/brands/tubsdev.svg', width: 24, height: 24, alt: '' }),
+          h('strong', {}, 'Use tubs.dev')),
+        h('p', {}, `Give apps addresses like notes-${r.name}.tubs.dev. Your dashboard will use ${r.name}.tubs.dev.`),
+        go, slot, error);
+    }
     body = [h('p', { class: 'muted small relay-note' }, `Free addresses such as notes-${r.name}.tubs.dev, beside your own domain.`), h('div', { class: 'row' }, go), slot];
   }
   return h('section', { class: 'prov relay' }, head, ...body, error);
 }
 
-/**
- * Mobile connect: the dashboard through the owner's shebang account (the
- * shebang mobile app, or when its own address is down or blocked), on a relay
- * of its own named by the instance's UUID. Quiet: no name to pick, and its
- * address shows here only. Says what it is doing until shebang services
- * reports the relay reaching the dashboard.
- * @param {Relay | undefined} r
- */
-function mobileConnect(r) {
-  const el = h('section', { class: 'prov mobile-connect' });
-  const draw = async (/** @type {boolean} */ fresh) => {
-    /** @type {{ on: boolean, host?: string, state: string, error?: string }} */
-    const m = await api('GET', '/v1/mobile').catch(() => ({ on: false, state: 'unavailable' }));
-    const can = relayBeta(r);
-    if (!can && !m.on) return void el.replaceChildren();
-    const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: m.on, disabled: !can && !m.on, 'aria-label': 'Mobile connect' }));
-    const status = h('div', { class: 'mobile-state' });
-    const show = (/** @type {typeof m} */ x) => {
-      if (!x.on) return status.replaceChildren();
-      if (x.state === 'healthy') return swap(status, h('span', { class: 'state', dataset: { tone: 'ok' } }, h('span', { class: 'state-dot', dataset: { tone: 'ok' } }), 'Ready'), x.host ? h('code', { class: 'mobile-host' }, x.host) : null);
-      if (x.state === 'connecting') return swap(status, pending('Connecting through your shebang account…'));
-      return swap(status, h('span', { class: 'state', dataset: { tone: 'warn' } }, icon('alert', 14), x.error ?? 'Not reachable right now'));
-    };
-    show(m);
-    sw.addEventListener('change', async () => {
-      sw.disabled = true;
-      sw.setAttribute('aria-busy', 'true');
-      swap(status, pending(sw.checked ? 'Setting up Mobile connect…' : 'Switching Mobile connect off…'));
-      try {
-        await api('PUT', '/v1/instance', { mobileConnect: sw.checked });
-        toast(sw.checked ? 'Mobile connect is on' : 'Mobile connect is off');
-      } catch {
-        sw.checked = !sw.checked;
-      }
-      await draw(true);
-    });
-    swap(
-      el,
-      h(
-        'label',
-        { class: 'relay-extra mobile-switch' },
-        h(
-          'span',
-          {},
-          h('strong', {}, 'Mobile connect'),
-          h('span', { class: 'muted small' }, can || m.on ? 'Reach this dashboard through your shebang account: from the shebang mobile app, or when its own address is down or blocked. Same sign-in, same private or public setting.' : r?.agreed && r.account ? 'In beta: enter your access code in Shebang services to use it.' : 'Part of Shebang services: agree to them and connect your shebang account to use it.'),
-        ),
-        sw,
-      ),
-      status,
-    );
-    // Just switched on: it takes a moment for the relay to see the dashboard; look again until it does.
-    if (fresh && m.on && m.state === 'connecting' && el.isConnected) setTimeout(() => draw(true).catch(() => undefined), 2500);
-  };
-  el.append(skelRows(1));
-  draw(false).catch(() => undefined);
-  return el;
+/** @param {Tunnel} t */
+function hasOwnDomain(t) {
+  return !!t.tunnels?.some(x => x.via !== 'relay') || !!t.proxies?.length || !!t.sharedProxy;
 }
 
-/**
- * Onboarding, without a domain: tubs.dev as the main address when the
- * account is in the Shebang services beta, otherwise LAN only. Sets tubs.dev up by itself once it
- * can, and sends the owner back to the name step if the name is taken there.
- * @param {Tunnel} t @param {() => Promise<void>} redraw
- */
+/** @param {Tunnel} t @param {() => Promise<void>} redraw */
 function noDomain(t, redraw) {
-  const r = t.relay;
-  const one = (t.tunnels ?? []).find((x) => x.via === 'relay');
-  if (one && r) {
-    return [tunnelRow(one, false, redraw, t), reachedRows(t, redraw)];
-  }
-  // A local-only instance can opt into Shebang services later.
-  if (!r || !relayBeta(r)) {
-    return [
-      h(
-        'div',
-        { class: 'lan-only' },
-        h('span', { class: 'disc big' }, icon('home', 24)),
-        h(
-          'div',
-          {},
-          h('h2', {}, 'LAN only'),
-          h('p', {}, 'Your tubs will only be accessible locally on your network. Get a domain later and connect it in Settings › Web addresses.'),
-        ),
-      ),
-    ];
-  }
-  // Agreed, connected and in the beta: set it up now.
-  const box = h('div', { class: 'relay-setup' }, tunnelSkeleton(`${r.name}.tubs.dev`));
-  connectRelay(backToName)
-    .then(async (ok) => {
-      if (ok) {
-        toast(`Your tubs are on ${r.name}.tubs.dev`);
-        await redraw();
-      }
-    })
-    .catch((err) => {
-      const again = btn('refresh', 'Try again', { class: 'btn btn-small', onclick: () => redraw() });
-      box.replaceChildren(errorBox(err), h('div', { class: 'row' }, again));
-    });
-  return [box];
+  const one = t.tunnels?.find(x => x.via === 'relay');
+  if (one) return [tunnelRow(one, false, redraw, t), reachedRows(t, redraw)];
+  const offer = relaySection(t, redraw, () => false, true);
+  if (offer) return [offer, h('p', { class: 'hint local-hint' }, icon('home', 16), 'Continue without claiming an address to keep your apps on your local network.')];
+  return [h('div', { class: 'lan-only' },
+    h('span', { class: 'disc big' }, icon('home', 24)),
+    h('div', {}, h('h2', {}, 'Local access only'),
+      h('p', {}, 'Only devices on your network can reach your tubs. You can connect a domain later in Settings › Web addresses.')))];
 }
 
-/**
- * Onboarding's web addresses step: does the owner have a domain? With one,
- * the full setup (tubs.dev beside it in the Shebang services beta); without,
- * tubs.dev in the beta, or LAN only.
- */
+/** Onboarding only. Choosing an option never publishes or removes an address. */
 function webStep() {
   const el = h('div', { class: 'web-step' }, h('p', { class: 'loading' }, 'Checking'));
   const draw = async () => {
@@ -11875,11 +13627,13 @@ function webStep() {
     const t = await api('GET', '/v1/tunnel');
     if (!t) return;
     const all = t.tunnels ?? [];
-    const own = all.some((x) => x.via !== 'relay');
+    const own = hasOwnDomain(t);
     const stored = localStorage.getItem(WEB_CHOICE);
-    // Starts on a domain of their own, unless tubs.dev is all that is connected.
-    const choice = stored === 'own' || stored === 'none' ? stored : all.length && !own ? 'none' : 'own';
-    stepDone(choice === 'own' ? own : choice === 'none' && all.length > 0);
+    // A local preference cannot turn off an existing tunnel or proxy.
+    const stillPublic = stored === 'none' && own;
+    const choice = stillPublic ? 'own' : stored === 'own' || stored === 'none' ? stored : all.length && !own ? 'none' : 'own';
+    if (stillPublic) localStorage.setItem(WEB_CHOICE, 'own');
+    stepDone(choice === 'none' || own || !!t.relay?.connected);
     /** @param {'own' | 'none'} v @param {string} ic @param {string} title @param {string} sub */
     const option = (v, ic, title, sub) =>
       h(
@@ -11889,26 +13643,25 @@ function webStep() {
           type: 'button',
           'aria-pressed': String(choice === v),
           onclick: async () => {
+            if (v === choice) return;
             localStorage.setItem(WEB_CHOICE, v);
-            // A domain of their own takes over: tubs.dev stops pointing here, and can come back as a second way in.
-            const relay = all.find((x) => x.via === 'relay');
-            if (v === 'own' && relay) {
-              await api('DELETE', `/v1/tunnel?domain=${encodeURIComponent(relay.domain)}`).catch((e) => toast(`tubs.dev was not removed: ${e instanceof Error ? e.message : String(e)}`, 'bad'));
-            }
             draw().catch((e) => el.replaceChildren(errorBox(e)));
           },
         },
         h('span', { class: 'disc' }, icon(ic, 20)),
         h('span', { class: 'web-choice-text' }, h('strong', {}, title), h('span', {}, sub)),
+        h('span', { class: 'choice-tick' }, icon('check', 13)),
       );
     const choices = h(
       'div',
-      { class: 'web-choices', role: 'group', 'aria-label': 'Do you have a domain name?' },
-      option('own', 'globe', 'I have a domain name', 'Set up with Cloudflare Tunnel or any popular reverse proxy.'),
-      option('none', 'home', 'I don\'t have a domain name', relayBeta(t.relay) ? `Free addresses on tubs.dev, such as notes-${t.relay?.name}.tubs.dev.` : 'Your tubs stay on your network (LAN only).'),
+      { class: 'web-choices', role: 'group', 'aria-label': 'How people reach your apps' },
+      option('own', 'globe', 'Use my domain', 'Connect a domain you own.'),
+      option('none', 'home', 'I don’t have a domain', t.relay?.connected ? 'Manage your current address.' : 'Start on your local network.'),
     );
-    const below = choice === 'own' ? [tunnelCard(true)] : choice === 'none' ? noDomain(t, draw) : [];
-    el.replaceChildren(choices, ...below);
+    const below = choice === 'own' ? [tunnelCard(true)] : noDomain(t, draw);
+    const notice = stillPublic ? [h('p', { class: 'hint', role: 'status' }, icon('info', 16),
+      'A domain is still connected. Disconnect it below before choosing this option.')] : [];
+    el.replaceChildren(choices, ...notice, ...below);
   };
   draw().catch((e) => el.replaceChildren(errorBox(e)));
   return el;
@@ -12043,7 +13796,7 @@ function tunnelRow(t, main, redraw, whole) {
   const word = t.error ? 'Could not check' : t.status === 'idle' ? 'Ready' : healthy ? 'Online' : t.status === 'degraded' ? 'Degraded' : t.status === 'inactive' ? 'Not connected' : t.status === 'suspended' ? 'Suspended' : 'Offline';
   return h(
     'div',
-    { class: 'tunnel-row' },
+    { class: 'tunnel-row domain-row' },
     h(
       'div',
       { class: 'tunnel' },
@@ -12074,7 +13827,7 @@ function tunnelRow(t, main, redraw, whole) {
     h(
       'details',
       { class: 'alt' },
-      h('summary', {}, 'Details'),
+      h('summary', { 'aria-label': 'Details for ' + t.domain }, 'Details'),
       h(
         'dl',
         { class: 'kv' },
@@ -12090,6 +13843,23 @@ function tunnelRow(t, main, redraw, whole) {
   );
 }
 
+const TELEMETRY_COPY = 'Send non-identifying telemetry to shebang for uptime and user count statistics, this option cannot be turned off if you have turned on Shebang services.';
+
+function telemetryDetails() {
+  const d = dialog(close => [
+    dlgTitle('info', 'What we collect'),
+    h('p', { class: 'lead' }, 'Once a minute, Tubs sends totals across apps included in analytics. Visitor counts are estimates.'),
+    h('ul', { class: 'usage-fields' },
+      h('li', {}, 'Hours since Tubs started and the number of participating tubs.'),
+      h('li', {}, 'Live visitors and page views in the last five minutes.'),
+      h('li', {}, 'Visitors, page views and requests in the last 24 hours.'),
+      h('li', {}, 'A random session ID that changes when Tubs restarts.')),
+    h('p', { class: 'hint' }, 'Reports exclude tub names, URLs, IP addresses, account IDs and browser IDs.'),
+    h('div', { class: 'actions' }, h('button', { class: 'btn btn-primary', type: 'button', onclick: close }, 'Got it')),
+  ]);
+  d.classList.add('telemetry-dialog');
+}
+
 /**
  * The Shebang services terms, to agree to before they turn on. `done` hears
  * true for Agree, false for Cancel, Escape or closing it.
@@ -12100,11 +13870,14 @@ function termsDialog(done, readOnly = false) {
   let agreed = false;
   const d = dialog((close) => [
     dlgTitle('shield', 'Shebang services terms'),
+    h('p', { class: 'terms-usage' }, 'Enabling Shebang services also turns on required telemetry. ',
+      h('button', { type: 'button', class: 'linkish', onclick: telemetryDetails }, 'See what we collect.')),
     h(
       'div',
       { class: 'terms', tabindex: '0' },
       serviceTerms.map(([t, body, lead]) =>
-        h('section', {}, h('h3', {}, t), lead ? h('p', {}, lead) : null, Array.isArray(body) ? h('ul', {}, body.map((x) => h('li', {}, x))) : h('p', {}, body)),
+        h('section', {}, h('h3', {}, t), lead ? h('p', {}, lead) : null, Array.isArray(body) ? h('ul', {}, body.map((x) => h('li', {}, x))) :
+          h('p', {}, body, ...(t.startsWith('5. ') ? [' Read the ', out('https://shebang.pro/privacy', {}, 'Shebang privacy policy'), '.'] : []))),
       ),
     ),
     h(
@@ -12119,11 +13892,7 @@ function termsDialog(done, readOnly = false) {
 }
 
 /**
- * Whether the owner's shebang account is in the Shebang services beta:
- * agreed to, connected, and let in with an access code. Until then the only
- * Shebang service anyone sees is the Shebang Identity Service (SbIS); the
- * rest (tubs.dev, MQTT, TURN, status pages, and
- * what is coming) stays out of sight.
+ * Beta access is separate from the public identity and hosted Mesh services.
  * @param {Instance | null | undefined} inst @param {ShebangServicesStatus | null | undefined} st
  */
 const inServicesBeta = (inst, st) => !!inst?.services?.agreed && !!st?.connected && st.access !== 'public';
@@ -12177,6 +13946,31 @@ function accessCodeForm(done) {
   );
 }
 
+/** @param {string} service @param {string} name @param {boolean} agreed @param {Set<string>} disabled @param {HTMLElement} status */
+function hostedSwitch(service,name,agreed,disabled,status) {
+    const toggle = h('input', { type:'checkbox', role:'switch', class:'switch', 'aria-label':name,
+      dataset:{hosted:service}, checked: agreed && !disabled.has(service), disabled: !agreed });
+    toggle.addEventListener('change', async () => {
+      const enabled = toggle.checked;
+      toggle.checked = !enabled;
+      toggle.disabled = true;
+      status.replaceChildren();
+      try {
+        if (!enabled && !await confirmDialog({ title: 'Turn off ' + name + '?', act: 'Turn off',
+          words: service === 'turn' ? 'Stop issuing TURN credentials for this instance. Existing credentials will work until they expire.' :
+            'Tubs on this instance will lose access to this hosted service. Private heads are unaffected.' })) return;
+        await api('PUT', '/v1/services/toggle', { service, enabled });
+        if (enabled) disabled.delete(service); else disabled.add(service);
+        toggle.checked = enabled;
+        document.querySelectorAll('input[data-hosted="'+service+'"]').forEach(other=>{
+          if(other instanceof HTMLInputElement) other.checked=enabled;
+        });
+      } catch (e) { status.replaceChildren(errorBox(e)); }
+      finally { toggle.disabled = false; }
+    });
+    return toggle;
+}
+
 /**
  * What Shebang services are, and the owner's agreement to use them: a
  * switch, then Agree. While the switch is off the services are greyed out.
@@ -12184,26 +13978,32 @@ function accessCodeForm(done) {
  * they are in use, and the switch goes back with the reason. Once agreed,
  * the shebang account can be connected here too.
  *
- * Everyone sees SbIS. What the beta brings shows only in
+ * Connected accounts have SbIS and Shebang MESH. What the beta brings shows only in
  * Settings (which provides an account footer), and only once the account is in the beta; the access
  * code that lets it in is entered there too, never in onboarding. `changed`
  * hears an agreement, an account or an access code change, for Settings to
  * show what it opens.
- * @param {{ inst?: Instance, profile?: ShebangServicesStatus | null, footer?: HTMLElement, changed?: () => void }} [o]
+ * @param {{ instance?: Instance, status?: ShebangServicesStatus | null, footer?: HTMLElement, changed?: () => void }} [o]
  */
 async function servicesAgreement(o = {}) {
   /** @type {Instance} */
-  const inst = o.inst ?? await api('GET', '/v1/instance');
+  const inst = o.instance ?? await api('GET', '/v1/instance');
   let agreed = inst?.services?.agreed === true;
   const error = h('div');
-  /** @param {string} logo @param {string} name @param {string} what @param {Node | null} [tag] */
-  const item = (logo, name, what, tag) =>
-    h(
-      'div',
-      { class: 'svc-inc' },
-      logo.endsWith('.svg') ? h('img', { src: logo, alt: '', width: 32, height: 32 }) : h('span', { class: 'disc' }, icon(logo, 18)),
-      h('div', {}, h('strong', {}, name, tag ?? null), h('span', {}, what)),
-    );
+  const settings = !!o.footer;
+  const needsAccount = settings && agreed && !o.status?.connected;
+  const disabled = new Set(inst.services?.disabled ?? []);
+  /** @param {string} service @param {string} logo @param {string} name @param {string} what @param {Node | null} [tag] */
+  function item(service, logo, name, what, tag) {
+    const status = h('div', { role: 'alert' });
+    const toggle=hostedSwitch(service,name,agreed&&!needsAccount,disabled,status);
+    return h('div', { class: 'svc-inc' },
+      h('img', { src: logo, alt: '', width: 32, height: 32 }),
+      h('div', {class:'svc-copy'}, h('strong', {}, name, tag ?? null), h('span', {}, what), status),
+      settings ? h('div', { class: 'service-usage', dataset: { for: service } }) : null,
+      settings&&agreed&&!needsAccount?serviceApps(service,service==='sbis'?'SbIS':name.replace(' by shebang','')):null,
+      settings ? toggle : null);
+  }
   // What an account not yet approved gets on TURN; approved accounts have no limits.
   const limits = hint(
     h('span', { class: 'tag tag-limits' }, 'Limits apply'),
@@ -12230,51 +14030,73 @@ async function servicesAgreement(o = {}) {
       ],
     ),
   );
+  const usage = h('input', { type: 'checkbox', role: 'switch', class: 'switch', disabled: true, 'aria-label': 'Telemetry' });
+  const usageStatus = h('div', { role: 'status' });
+  const telemetry = h('div', { class: 'usage-choice' },
+    h('label', {}, h('strong', {}, 'Telemetry'), usage),
+    h('span', { class: 'hint', id: 'usage-details' }, TELEMETRY_COPY, ' ', h('button', { class: 'linkish', type: 'button', onclick: telemetryDetails }, 'See what we collect.')),
+    usageStatus);
+  usage.setAttribute('aria-describedby', 'usage-details');
+  /** @param {boolean} [enabled] */
+  const preference = async (enabled) => {
+    usage.disabled = true;
+    usageStatus.replaceChildren();
+    try {
+      const result = enabled === undefined ? await api('GET', '/v1/telemetry') : await api('PUT', '/v1/telemetry', { enabled });
+      usage.checked = result.enabled === true || result.required === true;
+      if (usage.checked && !result.reporting) usageStatus.textContent = 'Reporting is disabled on this server.';
+      usage.disabled = result.required === true;
+    } catch (err) {
+      if (enabled !== undefined) {
+        usage.checked = !enabled;
+        usage.disabled = false;
+        usageStatus.replaceChildren(errorBox(err));
+      } else {
+        usageStatus.replaceChildren('Could not load your preference. ', btn('refresh', 'Retry', { class: 'btn btn-small', onclick: () => preference() }));
+      }
+    }
+  };
+  usage.addEventListener('change', () => preference(usage.checked));
   const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: agreed, 'aria-label': 'Use Shebang services' }));
   const state = h('span', { class: 'tag' });
   const account = h('div', { class: 'svc-account' });
-  const sbis = item('/brands/sherlock.svg', 'Shebang Identity Service (SbIS)', 'SSO, with email, Google, GitHub or Apple. With no setup required.');
-  const list = h('div', { class: 'svc-incs' }, sbis);
+  const sbis = item('sbis', '/brands/sbis.svg', 'Shebang Identity Service (SbIS)', 'SSO, with email, Google, GitHub or Apple. With no setup required.');
+  const mesh = item('mesh', '/brands/mesh.svg', 'Shebang MESH',
+    'Connect tubs and devices on a private network. Direct traffic is uncapped. Relayed traffic shares your account’s bandwidth.');
+  const list = h('div', { class: 'svc-incs' }, sbis, mesh);
   /** What the access code opens, for Settings once the account is in the beta. */
   const betaItems = () => [
     h('h3', { class: 'svc-soon-head svc-beta-head' }, h('span', { class: 'tag tag-beta' }, 'Beta'), 'With your access code'),
-    item('/brands/tubsdev.svg', 'tubs.dev addresses', 'Free web addresses for your tubs when you have no domain of your own.'),
-    item('/brands/mqtt.svg', 'MQTT by shebang', 'For IoT applications.'),
-    item('/brands/webrtc.svg', 'TURN by shebang', 'WebRTC relay service for video streaming and calls, voice calls.', limits),
-    item('/brands/email.svg', 'Email by shebang', 'Send email from your tubs, such as sign-in links, receipts and alerts.', emailLimits),
-    item('/brands/inbox.svg', 'Webhook inbox', 'A public address for webhooks that keeps them while a tub is offline and hands them over when it is back.'),
-    item('/brands/status.svg', 'Status pages', 'External uptime monitoring for your tubs, hosted by shebang. Includes a public page anyone can open to see whether they are online.'),
-    item('/brands/mesh.svg', 'tubs mesh over shebang', 'Your tubs\' mesh on shebang\'s hub, so there is no head to run yourself. No extra sign-in.'),
-    h('h3', { class: 'svc-soon-head' }, 'Coming soon'),
-    h(
-      'div',
-      { class: 'svc-soon' },
-      item('/brands/portrelay.svg', 'Port relay', 'Port forwarding for tubs that require it, such as Minecraft.'),
-      item('/brands/analytics.svg', 'Analytics by shebang', 'Visits to your tubs counted by shebang, so your machine only serves the script. tubs also counts anonymous totals, such as how many tubs are online and their average uptime. Turn it off for each tub or entirely; off whenever Shebang services are off.'),
-    ),
+    item('addresses', '/brands/tubsdev.svg', 'tubs.dev addresses', 'Free web addresses for your tubs when you have no domain of your own.'),
+    item('mqtt', '/brands/mqtt.svg', 'MQTT by shebang', 'For IoT applications.'),
+    item('turn', '/brands/webrtc.svg', 'TURN by shebang', 'WebRTC relay service for video streaming and calls, voice calls.', limits),
+    item('email', '/brands/email.svg', 'Email by shebang', 'Send email from your tubs, such as sign-in links, receipts and alerts.', emailLimits),
+    item('inbox', '/brands/inbox.svg', 'Webhook inbox', 'A public address for webhooks that keeps them while a tub is offline and hands them over when it is back.'),
+
+    item('ports', '/brands/portrelay.svg', 'Port relay', 'Forward TCP and UDP ports through a tubs.dev address.'),
   ];
   const info = h('p', { class: 'hint' }, icon('info', 14), 'Signing in to this dashboard with your shebang account is not a Shebang service. It works either way.');
   const beta = btn('key', 'Enter beta code', { class: 'btn btn-small beta-open', onclick: () =>
     setupDialog('key', 'Join the beta', close => accessCodeForm(() => { close(); if (o.changed) o.changed(); else void drawAccount(); })) });
   beta.hidden = true;
-  const settings = !!o.footer;
-  let profile = o.profile;
+  let profile = o.status;
   const drawAccount = async () => {
     const welcome = location.hash.startsWith('#/welcome');
     if (welcome && !agreed) stepDone(false);
     if (!agreed) {
       profile = undefined;
       beta.hidden = true;
-      list.replaceChildren(sbis);
+      list.replaceChildren(...(settings?[]:[sbis,mesh]));
       return void account.replaceChildren();
     }
     /** @type {ShebangServicesStatus} */
     const st = profile !== undefined ? profile : await api('GET', '/v1/services?profile=true').catch(() => null);
     profile = undefined;
     beta.hidden = !settings || !st?.connected || st.access !== 'public';
-    if (!st) return void account.replaceChildren();
+    if (!st) return void account.replaceChildren(h('div',{class:'row'},
+      'Could not check your Shebang account.', btn('refresh','Retry',{onclick:()=>o.changed ? o.changed() : void drawAccount()})));
     if (welcome) stepDone(st.connected);
-    list.replaceChildren(sbis, ...(settings && inServicesBeta({ ...inst, services: { agreed } }, st) ? betaItems() : []));
+    list.replaceChildren(sbis, mesh, ...(settings && inServicesBeta({ ...inst, services: { agreed } }, st) ? betaItems() : []));
     const disconnect = btn('x', 'Disconnect', {
       class: 'btn btn-small btn-quiet btn-danger',
       onclick: () =>
@@ -12320,12 +14142,19 @@ async function servicesAgreement(o = {}) {
         : h(
             'div',
             { class: 'row' },
-            btn('user', 'Connect your shebang account', { class: 'btn btn-small', onclick: () => connectShebangAccount(settings ? '#/settings/services' : '#/welcome/2').catch((e) => error.replaceChildren(errorBox(e))) }),
+            settings ? h('strong', {}, 'No services account connected') :
+              h('span', { class: 'muted small' }, 'Please read the Terms of Service (ToS) carefully.'),
+            btn('user', settings ? 'Connect your Shebang account' : 'Connect your shebang account', { class: settings ? 'btn btn-primary' : 'btn btn-small', onclick: () => connectShebangAccount(settings ? '#/settings/services' : '#/welcome/2').catch((e) => error.replaceChildren(errorBox(e))) }),
           ),
     );
   };
   const draw = () => {
     form.classList.toggle('off', !sw.checked);
+    const identitySwitch = sbis.querySelector('input');
+    if (identitySwitch) {
+      identitySwitch.disabled = !agreed || needsAccount;
+      identitySwitch.checked = agreed && !needsAccount && !disabled.has('sbis');
+    }
     state.textContent = agreed ? 'Agreed' : sw.checked ? 'Not agreed yet' : 'Off';
     state.className = agreed ? 'tag tag-ok' : 'tag';
     drawAccount().catch(() => undefined);
@@ -12347,7 +14176,8 @@ async function servicesAgreement(o = {}) {
       }
       await api('PUT', '/v1/services/consent', { agreed: on });
       agreed = on;
-      if (!on) o.changed?.();
+      await preference();
+      if (!on || (settings && !o.status?.connected)) o.changed?.();
     } catch (err) {
       error.replaceChildren(errorBox(err));
       if (!on && err instanceof ApiError && err.status === 409 && err.message.includes('Disconnect from Fleet'))
@@ -12389,35 +14219,13 @@ async function servicesAgreement(o = {}) {
     error,
     list,
     settings ? beta : account,
+    telemetry,
     settings ? null : info,
   );
   o.footer?.append(account, info);
+  void preference();
   draw();
   return form;
-}
-
-/**
- * Settings: MQTT and TURN, inside the Shebang services row, for an account in
- * the beta. Connecting and disconnecting are on the account row above it.
- * @param {ShebangServicesStatus} st
- */
-function servicesGroup(st) {
-  const el = h('div', { class: 'group-body' }, h('p', { class: 'loading' }, 'Loading'));
-  const state = h('span', { class: 'tag' });
-  const free = st.tier !== 'unlimited';
-    state.textContent = free ? 'Free tier' : 'No limits';
-    state.dataset.tone = free ? '' : 'ok';
-    el.replaceChildren(
-      h(
-        'p',
-        { class: 'muted' },
-        'Shebang hosts an MQTT broker, a TURN server for WebRTC and outgoing email. A tub that says ',
-        h('code', {}, 'shebang: [mqtt, turn, email]'),
-        ' in its tub.yaml gets an app of its own on your account, with its credentials in its .env.',
-      ),
-      free ? h('p', { class: 'muted' }, 'Free: TURN allows 3 relayed sessions per app at once, at 500 kbit/s each. Email reaches 100 recipients a day, up to 10 per message. MQTT has no traffic limit.') : h('p', { class: 'muted' }, 'Your account is approved: no limits on MQTT and TURN, and email reaches 2,000 recipients a day, up to 50 per message.'),
-    );
-  return { el, state };
 }
 
 /** Settings and onboarding: which sign-in providers tubs may use. @param {boolean} [open] */
@@ -12616,6 +14424,7 @@ function providersForm(st, redraw) {
     form.requestSubmit();
   });
   sync();
+  if(!location.hash.startsWith('#/welcome'))saveOnEdit(form,submit);
   for (const id of /** @type {const} */ (['sherlock', 'clerk', 'custom'])) use[id].addEventListener('change', () => use[id].closest('.auth-prov')?.setAttribute('data-on', String(use[id].checked)));
   return [
     h('p', { class: 'muted intro' }, 'Choose how people sign in to the apps you run, or leave it to each app.'),
@@ -12648,14 +14457,223 @@ function stepDone(done) {
   wizardDone = done;
   const b = document.querySelector('.wizard-nav .wizard-next');
   if (!b) return;
-  b.textContent = done ? 'Next' : 'Skip';
+  b.replaceChildren(done ? 'Next' : 'Skip', icon('back', 17));
   b.className = `btn wizard-next ${done ? 'btn-primary' : 'btn-skip'}`;
 }
 
-const WELCOME_STEPS = ['Name', 'Services', 'Web addresses', 'Sign-in', 'GitHub', 'House rules', 'Agents'];
-const WELCOME_ICONS = ['home', 'shebang', 'globe', 'shield', 'github', 'list', 'bot'];
+/**
+ * A closed strip is one button. Its preview is inert so Tab skips the faded
+ * choices and a tap anywhere on them opens the strip without changing the pick.
+ * @param {string} label @param {HTMLElement} list @param {HTMLElement} action
+ */
+function choiceRow(label, list, action) {
+  const noun = label.toLowerCase() + 's';
+  list.id = 'personal-' + noun;
+  const toggle = iconBtn('chevron', 'Show ' + noun, { class: 'choice-toggle btn-quiet', 'aria-controls': list.id, 'aria-expanded': 'false' });
+  list.inert = true;
+  const strip = h('div', { class: 'choice-strip' }, list, toggle);
+  toggle.addEventListener('click', e => {
+    const opening = list.inert;
+    list.inert = !opening;
+    toggle.setAttribute('aria-expanded', String(opening));
+    const text = (opening ? 'Hide ' : 'Show ') + noun;
+    toggle.setAttribute('aria-label', text);
+    toggle.dataset.tip = text;
+    list.scrollLeft = 0;
+    if (opening) {
+      const pick = list.querySelector('button[aria-pressed=true]') ?? list.querySelector('button:not([hidden])');
+      pick?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      if (!e.detail && pick instanceof HTMLButtonElement) pick.focus();
+    }
+  });
+  list.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      toggle.click();
+      toggle.focus();
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      const picks = [...list.querySelectorAll('button')].filter(b => !b.hidden);
+      const at = picks.findIndex(b => b === e.target);
+      picks[at + (e.key === 'ArrowLeft' ? -1 : 1)]?.focus();
+      e.preventDefault();
+    }
+  });
+  return h('div', { class: 'choice-row' }, h('span', {}, label), strip, action);
+}
+
+/**
+ * Keep the icon local until Next, just like the name. An untouched, previously
+ * named instance keeps its original mark, including an uploaded image.
+ * @param {Instance} inst
+ */
+function welcomeIcon(inst) {
+  const original = inst.profile ?? {};
+  /** @type {IconLook} */
+  let look = original;
+  /** @type {File | undefined} */
+  let file;
+  const choices = ['house', 'sailboat', 'rocket', 'cloud', 'bot', 'server', 'sun'];
+  const preview = h('span', { class: 'personal-mark' });
+  const icons = h('div', { class: 'personal-icons', role: 'group', 'aria-label': 'Icon' });
+  const colors = h('div', { class: 'swatches', role: 'group', 'aria-label': 'Color' });
+  const custom = h('input', { type: 'color', 'aria-label': 'Custom color', title: 'Custom color' });
+  const palette = h('label', { class: 'personal-custom' }, icon('palette', 19), custom);
+  const colorRow = choiceRow('Color', colors, palette);
+  const customChip = h('span', { class: 'swatch custom-chip', 'aria-hidden': 'true' });
+  const upload = h('button', { type: 'button', class: 'icon-pick uploaded', 'aria-label': 'Uploaded image', onclick: () => browse() });
+  const draw = () => {
+    preview.replaceChildren(dashboardMark(look));
+    tabIcon(look);
+    icons.style.setProperty('--c', look.color ?? 'var(--ink)');
+    // Keep a library selection visible alongside the quick picks.
+    const extra = look.icon && !choices.includes(look.icon) ? look.icon : choices[choices.length - 1];
+    if (icons.lastElementChild?.getAttribute('value') !== extra) icons.lastElementChild?.replaceWith(quickPick(extra));
+    upload.hidden = !look.iconUrl;
+    if (look.iconUrl) upload.replaceChildren(h('img', { src: look.iconUrl, alt: '' }));
+    for (const b of icons.querySelectorAll('button')) {
+      b.setAttribute('aria-pressed', String(look.iconUrl ? b === upload : b !== upload && b.value === (look.icon ?? '')));
+    }
+    colorRow.hidden = !look.icon;
+    custom.value = look.color ?? '#f2f0ee';
+    customChip.hidden = ICON_COLORS.includes(custom.value);
+    customChip.style.setProperty('--c', custom.value);
+    palette.style.setProperty('--c', customChip.hidden ? 'transparent' : custom.value);
+    for (const b of colors.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.value === custom.value));
+  };
+  /** @param {IconLook} next @param {File} [image] */
+  const choose = (next, image) => {
+    look = next;
+    file = image;
+    draw();
+    for (const list of [icons, colors]) {
+      if (!list.inert) list.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  };
+  const browse = () => iconDialog({ ...look, name: inst.name ?? '' }, undefined, true, choose);
+  /** @param {string} name */
+  const quickPick = name => h('button', { type: 'button', class: 'icon-pick', value: name, 'aria-label': name, title: name,
+    onclick: () => choose({ icon: name, color: look.color ?? '#4d9de0' }) }, libraryIcon(name));
+  icons.append(upload, h('button', { type: 'button', class: 'icon-pick', 'aria-label': 'Sailor hat', title: 'Sailor hat', onclick: () => choose({}) },
+    h('img', { src: '/brands/instance-hat.svg', alt: '', width: 30 })), ...choices.map(quickPick));
+  const more = iconBtn('search', 'Browse icons', { class: 'personal-browse', onclick: browse });
+  colors.append(customChip, ...ICON_COLORS.map(color => h('button', {
+    type: 'button', class: 'swatch', value: color, title: color, 'aria-label': 'Color ' + color,
+    style: '--c: ' + color, onclick: () => choose({ ...look, color }),
+  })));
+  custom.addEventListener('input', () => choose({ ...look, color: custom.value }));
+  draw();
+  return {
+    preview,
+    /** @param {string[]} library */
+    shuffle(library) {
+      /** @param {string[]} values @param {string | undefined} current */
+      const different = (values, current) => {
+        const options = values.filter(value => value !== current);
+        return options[Math.floor(Math.random() * options.length)];
+      };
+      choose({ icon: different(library.length > 1 ? library : choices, look.icon), color: different(ICON_COLORS, look.color) });
+    },
+    el: h('div', { class: 'personal-options' },
+      choiceRow('Icon', icons, more), colorRow),
+    /** @param {string} name */
+    save: async name => {
+      const path = '/v1/instance/icon';
+      if (file) await api('PUT', path, file);
+      else if (look.icon && (look.icon !== original.icon || look.color !== original.color)) await api('PUT', path, look);
+      else if (!look.icon && !look.iconUrl && inst.profile) await api('DELETE', path);
+      updateHomeMark({ ...inst, name, profile: look });
+    },
+  };
+}
+
+const WELCOME_STEPS = ['Personalize', 'Services', 'Web addresses', 'App sign-in', 'GitHub', 'House rules', 'Agents'];
+const WELCOME_ICONS = ['palette', 'shebang', 'globe', 'shield', 'github', 'list', 'bot'];
 /** Steps shown with a brand's logo rather than a line icon. @type {Record<string, string>} */
 const WELCOME_LOGOS = { shebang: '/brands/shebang.svg', github: '/brands/github.svg' };
+
+/**
+ * Onboarding lists that fold into a stack, so a step is not a wall of options.
+ * list: the container; items: its options, in order; first: the option to put
+ * on top (the chosen one); hide: what else under the list's parent waits for it to open.
+ * @type {{ list: string, items: string, peek: number, noun: string, first?: string, hide?: string }[]}
+ */
+const WIZARD_STACKS = [
+  { list: '.auth-provs', items: ':scope > .auth-prov', peek: 3, noun: 'sign-in options', first: '[data-on=true]' },
+  { list: '.rules-card.stacked .rules', items: ':scope > .rule', peek: 4, noun: 'rules', hide: ':scope > .rules-own, :scope > .rule-add' },
+];
+/** @type {MutationObserver | undefined} */
+let stackWatch;
+
+/**
+ * Folds each busy list in a wizard step: the first option clear, each one under
+ * it a short preview, the rest hidden. A single button covers the previews. Steps redraw their parts as data arrives, so this watches
+ * the step and folds whatever it draws.
+ * @param {HTMLElement} root
+ */
+function foldWizardStacks(root) {
+  stackWatch?.disconnect();
+  /** Which stacks the owner opened on this step, kept through redraws. */
+  const opened = new Set();
+  /** @type {WeakMap<Element, HTMLButtonElement>} */
+  const toggles = new WeakMap();
+  const apply = () => {
+    WIZARD_STACKS.forEach((cfg, key) => {
+      for (const list of root.querySelectorAll(cfg.list)) {
+        const items = /** @type {HTMLElement[]} */ ([...list.querySelectorAll(cfg.items)]);
+        if (items.length < 3) continue;
+        const open = opened.has(key);
+        const top = cfg.first ? items.find((el) => el.matches(cfg.first ?? '')) : undefined;
+        const order = top ? [top, ...items.filter((el) => el !== top)] : items;
+        list.classList.add('fold-stack');
+        list.classList.toggle('folded', !open);
+        order.forEach((el, i) => {
+          const faded = !open && i > 0;
+          el.classList.add('stack-item');
+          el.classList.toggle('faded', faded);
+          el.classList.toggle('beyond', !open && i >= cfg.peek);
+          el.style.setProperty('--depth', String(open ? 0 : Math.min(i, cfg.peek)));
+          // Moving the chosen option up only while folded keeps an open list still under the pointer.
+          el.style.order = open || !top ? '' : String(i);
+          el.inert = faded;
+        });
+        const parent = list.parentElement;
+        if (cfg.hide && parent) for (const el of parent.querySelectorAll(cfg.hide)) el.classList.toggle('stack-hidden', !open);
+        let toggle = toggles.get(list);
+        if (!toggle) {
+          toggle = /** @type {HTMLButtonElement} */ (h('button', { class: 'btn btn-quiet btn-small stack-toggle', type: 'button', onclick: (/** @type {MouseEvent} */ e) => {
+            const first = list.querySelector('.faded');
+            if (opened.has(key)) opened.delete(key); else opened.add(key);
+            apply();
+            if (!e.detail) {
+              const next = first?.querySelector('input:not(:disabled),button:not(:disabled),summary,a[href]');
+              if (next instanceof HTMLElement) next.focus();
+            }
+          } }));
+          toggles.set(list, toggle);
+        }
+        if (toggle.parentElement !== list) list.append(toggle);
+        toggle.hidden = getComputedStyle(list).display === 'none';
+        const more = items.length - 1;
+        toggle.setAttribute('aria-expanded', String(open));
+        const label = open ? 'Show fewer' : `Show ${more} more`;
+        toggle.setAttribute('aria-label', label + ' ' + cfg.noun);
+        if (toggle.textContent !== label) toggle.replaceChildren(h('span', {}, label), icon('chevron', 16));
+      }
+    });
+  };
+  let queued = false;
+  stackWatch = new MutationObserver(() => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => {
+      queued = false;
+      apply();
+      stackWatch?.takeRecords(); // what apply itself changed
+    });
+  });
+  // Attributes too: choosing an option (aria-pressed, a checked switch) or showing a list changes what folds.
+  stackWatch.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden', 'aria-pressed', 'data-on'] });
+  apply();
+}
 
 /** @param {number} step 1-7 */
 async function showWelcome(step) {
@@ -12691,8 +14709,19 @@ async function showWelcome(step) {
   const steps = h(
     'ol',
     { class: 'steps', 'aria-label': 'Setup steps' },
-    WELCOME_STEPS.map((label, i) => h('li', { class: i + 1 === step ? 'on' : i + 1 < step ? 'done' : '', 'aria-current': i + 1 === step ? 'step' : null }, i + 1 < step ? icon('check', 16) : WELCOME_LOGOS[WELCOME_ICONS[i] ?? ''] ? h('img', { class: 'step-mark', src: WELCOME_LOGOS[WELCOME_ICONS[i] ?? ''], alt: '', width: 16, height: 16 }) : icon(WELCOME_ICONS[i] ?? '', 16), label)),
+    WELCOME_STEPS.map((label, i) => {
+      const past = i + 1 < step;
+      const current = i + 1 === step;
+      const mark = WELCOME_ICONS[i];
+      const symbol = past ? icon('check', 16) : WELCOME_LOGOS[mark]
+        ? h('img', { src: WELCOME_LOGOS[mark], alt: '', width: 17, height: 17 })
+        : icon(mark, 17);
+      return h('li', { class: current ? 'on' : past ? 'done' : '', 'aria-current': current ? 'step' : null, 'aria-label': label },
+        h('span', { class: 'step-symbol' }, symbol),
+        past ? h('button', { type: 'button', onclick: () => go(i + 1) }, label) : h('span', {}, label));
+    }),
   );
+  const rail = setupRail(steps);
   wizardDone = null;
   /** @type {Node} */
   let body;
@@ -12700,7 +14729,8 @@ async function showWelcome(step) {
     /** @type {[Instance, Tunnel]} */
     const [inst, t] = await Promise.all([api('GET', '/v1/instance'), api('GET', '/v1/tunnel')]);
     const domain = t?.tunnels?.[0]?.domain;
-    const field = nameInput(inst?.name ?? 'tub', domain, t?.relay);
+    const identity = welcomeIcon(inst);
+    const field = nameInput(inst?.name ?? 'tub', domain, t?.relay, identity);
     const roles = inst?.canManageFleet && !inst.role ? fleetRoles() : undefined;
     const error = h('div');
     // Sent back here because the name is taken (or not allowed) on tubs.dev.
@@ -12714,7 +14744,11 @@ async function showWelcome(step) {
       error.replaceChildren();
       if (!field.input.reportValidity()) return false;
       try {
-        if (field.value() !== inst?.name || !inst?.named || problem) await api('PUT', '/v1/instance', { name: field.value() });
+        const name = field.value();
+        if (name !== inst.name || !inst.named || problem) {
+          await api('PUT', '/v1/instance', { name });
+        }
+        await identity.save(name);
         if (roles) await api('POST', '/v1/leader', { action: 'role', role: roles.value() });
         return true;
       } catch (err) {
@@ -12726,22 +14760,22 @@ async function showWelcome(step) {
     body = h(
       'div',
       { class: 'wizard' },
-      h('h1', {}, 'Name this machine'),
-      h('p', { class: 'lead' }, 'Use the suggested name or choose one you’ll recognize. You can change it later.'),
-      h('form', { class: 'card name-card', onsubmit: (/** @type {SubmitEvent} */ e) => (e.preventDefault(), finish()) }, error, field.el, roles?.field),
+      h('h1', {}, 'Personalize'),
+      h('p', { class: 'lead' }, 'Give your instance a name and an icon you’ll recognize.'),
+      h('form', { class: 'name-card', onsubmit: (/** @type {SubmitEvent} */ e) => (e.preventDefault(), finish()) }, error, field.el, identity.el, roles?.field),
     );
   } else if (step === 2) {
-    body = h('div', { class: 'wizard' }, h('h1', {}, 'Shebang services'), h('p', { class: 'lead' }, 'Optional services for your apps. You can turn these on later in Settings.'), await servicesAgreement());
+    body = h('div', { class: 'wizard' }, h('h1', {}, 'Shebang services'), h('p', { class: 'lead' }, 'Add shared sign-in and private networking to your apps. You can also run Tubs without these services.'), await servicesAgreement());
   } else if (step === 3) {
-    body = h('div', { class: 'wizard' }, h('h1', {}, 'Web addresses'), h('p', { class: 'lead' }, 'Do you have a domain name?'), webStep());
+    body = h('div', { class: 'wizard' }, h('h1', {}, 'Web addresses'), h('p', { class: 'lead' }, 'Choose how people will reach your apps.'), webStep());
   } else if (step === 4) {
-    body = h('div', { class: 'wizard' }, h('h1', {}, 'Sign-in for your apps'), h('p', { class: 'lead' }, 'Choose how people sign in to the apps you run, or leave it to each app.'), providersCard(true));
+    body = h('div', { class: 'wizard' }, h('h1', {}, 'Sign-in for your apps'), h('p', { class: 'lead' }, 'Choose the sign-in options your apps can use and set a default.'), providersCard(true));
   } else if (step === 5) {
     body = h(
       'div',
       { class: 'wizard' },
       h('h1', {}, 'GitHub'),
-      h('p', { class: 'lead' }, 'Connect GitHub and a tub updates itself each time you push to its repository\'s main branch.'),
+      h('p', { class: 'lead' }, 'Connect a repository to deploy updates automatically when you push to its main branch.'),
       githubStep(),
     );
   } else if (step === 6) {
@@ -12756,29 +14790,25 @@ async function showWelcome(step) {
         return false;
       }
     };
-    body = h('div', { class: 'wizard' }, h('h1', {}, 'House rules'), h('p', { class: 'lead' }, 'How your agents work here. They read these first, so they go ahead instead of stopping to ask.'), rulesCard());
+    body = h('div', { class: 'wizard' }, h('h1', {}, 'House rules'), h('p', { class: 'lead' }, 'Choose the instructions your agents read before they start work.'), rulesCard({ stacked: true }));
   } else {
-    body = h('div', { class: 'wizard' }, h('h1', {}, 'Connect an agent'), h('p', { class: 'lead' }, 'Paste the instructions into your agent’s chat.'), agentCard());
+    body = h('div', { class: 'wizard' }, h('h1', {}, 'Connect an agent'), h('p', { class: 'lead' }, 'Choose what your agent can do, then paste the instructions into its chat.'), agentCard());
   }
-  render(
-    step === 1 ? h('div', { class: 'welcome-first' }, instanceMark(''), h('span', {}, 'Welcome to Tubs')) : steps,
-    body,
-    h(
-      'div',
-      { class: 'row wizard-nav' },
-      step > 1 ? h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => go(step - 1) }, 'Back') : h('span'),
-      h(
-        'div',
-        { class: 'row' },
-        step === 1 ? h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => go(2) }, 'Optional setup')
-          : step < WELCOME_STEPS.length ? h('button', { class: 'btn btn-quiet', type: 'button', onclick: finish }, 'Open dashboard') : null,
-        step === 1 ? h('button', { class: 'btn btn-primary', type: 'button', onclick: finish }, 'Open dashboard')
-          : step < WELCOME_STEPS.length
-          ? h('button', { class: 'btn wizard-next btn-skip', type: 'button', onclick: () => go(step + 1) }, 'Skip')
-          : h('button', { class: 'btn btn-primary', type: 'button', onclick: finish }, 'Done'),
-      ),
-    ),
-  );
+  foldWizardStacks(/** @type {HTMLElement} */ (body));
+  const last = step === WELCOME_STEPS.length;
+  const heading = h('div', { class: 'setup-heading' },
+    h('span', {}, `Step ${step} of ${WELCOME_STEPS.length}`),
+    step === 1 || last ? null : h('button', { class: 'btn btn-quiet btn-small', type: 'button', onclick: finish }, 'Open dashboard'));
+  const actions = h('div', { class: 'wizard-nav' },
+    step > 1 ? h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => go(step - 1) }, icon('back', 17), 'Back') : null,
+    step === 1 ? h('button', { class:'btn btn-quiet', type:'button', onclick: () => go(2) }, 'Optional setup') : null,
+    step === 1 ? h('button', { class:'btn btn-primary', type:'button', onclick: finish }, 'Open dashboard') :
+    last ? h('button', { class: 'btn btn-primary', type: 'button', onclick: finish }, 'Done', icon('check', 17))
+      : h('button', { class: 'btn wizard-next btn-primary', type: 'button', onclick: () => go(step + 1) }, 'Next', icon('back', 17)));
+  render(h('section', { class: 'setup-shell', 'aria-label': 'Set up Tubs' },
+    rail, h('div', { class: 'setup-page' }, heading, body, actions)));
+  window.scrollTo({ top: 0, behavior: 'instant' });
+  if (step !== 1 && wizardDone === null) stepDone(false);
   if (wizardDone !== null) stepDone(wizardDone);
 }
 
@@ -12891,8 +14921,14 @@ function keysCard(status) {
   return box;
 }
 
-function rulesCard() {
-  const box = h('div', { class: 'rules-card' }, skelRows(4));
+/** Onboarding's order: what protects the owner first, then what saves them being asked. */
+const RULES_RANK = ['money', 'data', 'online', 'defaults', 'test', 'redo', 'names'];
+/**
+ * @param {{ stacked?: boolean, status?: (value: string) => void }} [opts] stacked: onboarding lists the rules
+ *   most important first; foldWizardStacks folds them.
+ */
+function rulesCard(opts = {}) {
+  const box = h('div', { class: 'rules-card' + (opts.stacked ? ' stacked' : '') }, skelRows(4));
   /** @typedef {{ rules: string[], on: string[], own: string[], chosen: boolean, common: { id: string, text: string, on: boolean }[] }} Rules */
   /** @param {string[]} on @param {string[]} own */
   const save = async (on, own) => {
@@ -12905,7 +14941,11 @@ function rulesCard() {
   const draw = (r) => {
     /** @type {Record<string, string>} */
     const marks = { online: 'globe', defaults: 'compass', names: 'tag', test: 'check', redo: 'refresh', data: 'shield', money: 'lock' };
-    const checks = r.common.map((c) =>
+    const rank = (/** @type {string} */ id) => (RULES_RANK.indexOf(id) + 1 || RULES_RANK.length + 1);
+    const common = opts.stacked ? [...r.common].sort((a, b) => rank(a.id) - rank(b.id)) : r.common;
+    const count = common.filter(c => r.on.includes(c.id)).length; // c.on is only the default
+    opts.status?.(`${count} of ${common.length} on` + (r.own.length ? ` · ${r.own.length} custom` : ''));
+    const checks = common.map((c) =>
       h(
         'label',
         { class: 'rule' },
@@ -12929,7 +14969,7 @@ function rulesCard() {
         btn('x', 'Remove', { class: 'btn btn-quiet btn-small icon-only', 'aria-label': `Remove: ${line}`, onclick: () => save(r.on, r.own.filter((_, j) => j !== i)).catch(() => undefined) }),
       ),
     );
-    const input = /** @type {HTMLInputElement} */ (h('input', { type: 'text', maxlength: '300', placeholder: 'A rule of your own, such as: Use Postgres for databases.', 'aria-label': 'A rule of your own' }));
+    const input = /** @type {HTMLInputElement} */ (h('input', { type: 'text', maxlength: '300', placeholder: location.hash.startsWith('#/welcome') ? 'Add your own rule' : 'A rule of your own, such as: Use Postgres for databases.', 'aria-label': 'A rule of your own' }));
     const add = h(
       'form',
       {
@@ -13143,6 +15183,7 @@ function designCard(status) {
       h('div', { class: 'actions' }, btn('x', 'Cancel', { class: 'btn btn-quiet', onclick: () => reload() }), save),
     );
     redraw();
+    saveOnEdit(form,save);
     box.replaceChildren(form);
   };
 
@@ -13210,7 +15251,14 @@ function agentCard(o = {}) {
           'Then read the guide. It starts with my house rules, and explains how a tub is built and every command:',
           `  ${cli()} guide`,
         ].join('\n');
-  const pre = h('pre', { class: 'logs agent-prompt', tabindex: '0' }, text());
+  const pre = h('pre', { class: 'logs agent-prompt', tabindex: '0', hidden: true, id: 'agent-instructions' }, text());
+  const preview = btn('chevron', 'Preview instructions', {
+    class: 'btn btn-quiet agent-preview', 'aria-expanded': 'false', 'aria-controls': pre.id,
+    onclick: () => {
+      pre.hidden = !pre.hidden;
+      preview.setAttribute('aria-expanded', String(!pre.hidden));
+    },
+  });
   // Agents reach the dashboard's public address from anywhere; use it when it is reserved.
   const note = h('span', { class: 'muted small' }, o.renew ? 'One key per agent.' : '');
   const host = o.renew ? null : h('div');
@@ -13244,6 +15292,7 @@ function agentCard(o = {}) {
   return h(
     'div',
     { class: 'agent-card' },
+    accessPanel(),
     h(
       'div',
       { class: 'row' },
@@ -13254,15 +15303,14 @@ function agentCard(o = {}) {
             await navigator.clipboard.writeText(text());
             toast('Copied');
           } catch {
+            if (pre.hidden) preview.click();
             toast('Copy is blocked here; select the text below and copy it', 'bad');
           }
         },
       }),
-      note,
-      renew,
+      preview, renew, note,
     ),
-    h('details', { class: 'alt section' }, h('summary', {}, 'Preview instructions'), pre),
-    accessPanel(),
+    pre,
     o.renew ? null : agentList(),
     host,
   );
@@ -13380,6 +15428,7 @@ function grantDialog(k, after) {
       },
       'Save',
     );
+    saveOnEdit(pick.el,save);
     return [
       dlgTitle('shield', `What ${k.name} may do`),
       h('p', { class: 'lead' }, 'Reading is always allowed. Anything else it tries is refused with a note saying how to ask you.'),
@@ -13392,13 +15441,12 @@ function grantDialog(k, after) {
 
 /** Agents waiting for approval, then the ones signed in, each revocable. Refreshes while shown. */
 function agentList() {
-  const box = h('div', { class: 'agent-list', 'aria-live': 'polite' });
+  const box = h('div', { class: 'agent-list', role: 'group', 'aria-label': 'Agents', 'aria-live': 'polite' });
   const draw = async () => {
     /** @type {[PendingLogin[], AgentKey[], Access]} */
     const [waiting, keys, access] = await Promise.all([api('GET', '/v1/agent-login/pending'), api('GET', '/v1/agents'), api('GET', '/v1/access')]);
     accessNow = access;
     box.replaceChildren(
-      h('h3', { class: 'group-head' }, icon('bot', 17), 'Agents'),
       ...(waiting ?? []).map((w) =>
         h(
           'div',
@@ -13599,8 +15647,8 @@ const meshTabs = [
   ['rules', 'Rules', 'shuffle'], ['traffic', 'Traffic', 'gauge'],
 ];
 
-/** @param {string} [tab] */
-async function showNetworkCenter(tab = '') {
+/** @param {string} [tab] @param {string} [project] */
+async function showNetworkCenter(tab = '', project = '') {
   const current = location.hash;
   const head = await api('GET', '/v1/mesh/head');
   if (location.hash !== current || side.hidden) return;
@@ -13614,9 +15662,15 @@ async function showNetworkCenter(tab = '') {
     h('span', { class: 'secnav-text' }, h('span', { class: 'secnav-title' }, label)))));
   const label = meshTabs.find(([id]) => id === tab)?.[1] ?? 'Map';
   pageTitle(label + ' · Network center');
-  const frame = h('iframe', { class: 'mesh-editor', title: 'Network center · ' + label, src: '/mesh/index.html' + (head.choice.kind === 'shebang' ? '?hosted=1' : '') + '#/mesh/' + tab });
+  const url = new URL('/mesh/index.html', location.origin);
+  if (head.choice.kind === 'shebang') url.searchParams.set('hosted', '1');
+  if (project) url.searchParams.set('project', project);
+  url.hash = '/mesh/' + tab;
+  const frame = h('iframe', { class: 'mesh-editor', title: 'Network center · ' + label, src: url.href });
   render(h('div', { class: 'network-workspace' },
     h('div', { class: 'page-head settings-head' }, h('h1', {}, 'Network center'),
+      project ? h('a', { class: 'btn btn-small project-return', href: projectPath(project), title: project },
+        icon('back', 16), h('span', {}, project)) :
       h('a', { class: 'btn btn-small', href: '#/settings/mesh' }, icon('gear', 16), 'Mesh settings')),
     h('div', { class: 'sectioned settings-page' }, joined ? null : tabs, frame)));
 }
@@ -13625,16 +15679,76 @@ async function showNetworkCenter(tab = '') {
 
 /** The address of the page showing, to go back to if leaving it is cancelled. */
 let shownHash = location.hash || '#/';
-const PAGE_TITLES = /** @type {Record<string, string>} */ ({ overview: 'Dashboard', tubs: 'Tubs', settings: 'Settings', metrics: 'Monitoring', templates: 'Templates' });
-/** The tab's title: where you are, then the instance. The breadcrumb follows. @param {string} where */
+const PAGE_TITLES = /** @type {Record<string, string>} */ ({ overview: 'Dashboard', tubs: 'Tubs', cdn: 'CDN & Functions', settings: 'Settings', metrics: 'Monitoring', templates: 'Templates' });
+let tabPage = '';
+let faviconKey = '';
+
+/** Put the instance first so even narrow tabs distinguish dashboards. @param {string} name */
+function tabTitle(name) {
+  document.title = [name || 'shebang! tubs', tabPage].filter(Boolean).join(' · ');
+}
+
+/** Render the same local artwork as the home button, including its CSS mask tint.
+ * @param {IconLook} [look] */
+function tabIcon(look = {}) {
+  const link = document.querySelector('link[rel="icon"]');
+  if (!(link instanceof HTMLLinkElement)) return;
+  const src = look.iconUrl || (look.icon ? `/v1/icons/${look.icon}.svg` : '/brands/instance-hat.svg');
+  const color = look.icon && !look.iconUrl ? look.color || '#f2f0ee' : '';
+  const key = color + ':' + src;
+  if (faviconKey === key) return;
+  faviconKey = key;
+  const image = new Image();
+  image.onload = () => {
+    // A previous choice can finish loading after the user has shuffled again.
+    if (key !== faviconKey) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.beginPath();
+    ctx.roundRect(0, 0, 64, 64, 15);
+    ctx.clip();
+    if (look.iconUrl) {
+      const scale = 64 / Math.min(image.naturalWidth, image.naturalHeight);
+      const w = image.naturalWidth * scale, h = image.naturalHeight * scale;
+      ctx.drawImage(image, (64 - w) / 2, (64 - h) / 2, w, h);
+    } else {
+      if (color) {
+        ctx.drawImage(image, 7, 7, 50, 50);
+        ctx.globalCompositeOperation = 'source-in';
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, 64, 64);
+        ctx.globalCompositeOperation = 'destination-over';
+      }
+      // Keep dark custom colors legible on a dark browser theme.
+      const rgb = parseInt(color.slice(1), 16);
+      const light = (rgb >> 16) * .299 + ((rgb >> 8) & 255) * .587 + (rgb & 255) * .114;
+      ctx.fillStyle = color && light < 112 ? '#f2f0ee' : '#303133';
+      ctx.fillRect(0, 0, 64, 64);
+      if (!color) ctx.drawImage(image, 3, 19, 58, 26);
+    }
+    link.type = 'image/png';
+    link.href = canvas.toDataURL();
+  };
+  image.onerror = () => {
+    if (key === faviconKey && (look.icon || look.iconUrl)) tabIcon();
+  };
+  image.src = src;
+}
+
+/** Restore the saved identity when leaving a preview or changing sections. @param {string} where */
 function pageTitle(where) {
-  document.title = where ? `${where} · shebang! tubs` : 'shebang! tubs';
+  tabPage = where;
+  tabTitle(homeName);
+  tabIcon(homeProfile);
 }
 
 /** Which of the sidebar's items an address is under. @param {string} hash */
 function navKeyOf(hash) {
+  if (cdnRoute(hash)) return 'cdn';
   const settings = /^#\/settings(?:\/([a-z]+))?/.exec(hash);
-  if (/^#\/mesh(?:\/|$)/.test(hash)) return 'mesh';
+  if (/^#\/mesh(?:\/|$)/.test(hash) || /^#\/project\/[^/]+\/mesh$/.test(hash)) return 'mesh';
   if (hash === '#/settings/account') return 'account';
   if (settings) return 'settings';
   if (/^#\/(tubs?|core|project)\b/.test(hash)) return 'tubs';
@@ -13652,13 +15766,16 @@ function markNav(hash) {
   }
 }
 
+/** @param {string} hash */
+function cdnRoute(hash) { return ['#/cdn', '#/tubs/cdn', '#/tubs/functions'].includes(hash); }
+
 function route() {
   const hash = location.hash || '#/';
   const tub = /^#\/tub\/([^/]+)(?:\/([a-z][a-z0-9-]*))?$/.exec(hash);
   const core = /^#\/core\/([^/]+)$/.exec(hash);
-  const project = /^#\/project\/([^/]+)$/.exec(hash);
+  const project = /^#\/project\/([^/]+)(\/mesh)?$/.exec(hash);
   const mesh = /^#\/mesh(?:\/(devices|rules|traffic))?\/?$/.exec(hash);
-  const section = mesh ? 'mesh' : hash.startsWith('#/settings') ? 'settings' : tub || core || project || hash.startsWith('#/tubs') ? 'tubs' : hash.startsWith('#/templates') ? 'templates' : hash.startsWith('#/metrics') ? 'metrics' : 'overview';
+  const section = cdnRoute(hash) ? 'cdn' : (mesh || project?.[2]) ? 'mesh' : hash.startsWith('#/settings') ? 'settings' : tub || core || project || hash.startsWith('#/tubs') ? 'tubs' : hash.startsWith('#/templates') ? 'templates' : hash.startsWith('#/metrics') ? 'metrics' : 'overview';
   markNav(hash);
   const welcome = /^#\/welcome(?:\/(\d))?$/.exec(hash);
   const settings = /^#\/settings(?:\/([a-z]+))?$/.exec(hash);
@@ -13711,13 +15828,14 @@ function route() {
           : core
             ? showCore(decodeURIComponent(core[1]))
           : project
-            ? showProject(decodeURIComponent(project[1]))
+            ? (project[2] ? showNetworkCenter('', decodeURIComponent(project[1])) : showProject(decodeURIComponent(project[1])))
             : settings
               ? showSettings(settings[1])
               : hash.startsWith('#/metrics')
                 ? showMetrics()
               : hash.startsWith('#/templates')
                 ? showTemplates()
+              : cdnRoute(hash) ? showCdn()
               : hash.startsWith('#/tubs')
                 ? showTubs()
                 : showOverview(advanced);
@@ -13752,6 +15870,14 @@ async function start() {
     const me = await fetch('/v1/session', { credentials: 'same-origin' });
     if (!me.ok) { updateOwner({}); return showSignIn(setup); }
     updateOwner(await me.json());
+    try {
+      const started = Number(sessionStorage.getItem('connect-sign-in'));
+      sessionStorage.removeItem('connect-sign-in');
+      if (started && Date.now() - started < 600000 && (!location.hash || location.hash === '#/')) {
+        returningToConnect = !back;
+        history.replaceState(null, '', '/#/settings/services');
+      }
+    } catch {}
     chrome(true);
     if (receiptTimer === undefined) {
       await pullReceipts();

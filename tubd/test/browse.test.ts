@@ -8,6 +8,7 @@ import { TubError } from '../src/errors.ts';
 function checks(base = 'https://notes.example.com') {
   const calls: string[] = [];
   const c = new Checks({
+    instance: 'test',
     docker: async (args) => {
       calls.push(`docker ${args[0]}`);
       throw new Error('no docker here');
@@ -27,6 +28,18 @@ function checks(base = 'https://notes.example.com') {
 const refused = (status: number, re: RegExp) => (e: unknown) => e instanceof TubError && e.status === status && re.test(e.message);
 
 describe('browse', () => {
+  it('only removes browser containers left by the same instance', async () => {
+    const calls: string[][] = [];
+    const checks = new Checks({
+      instance: 'instance-a',
+      docker: async (args) => { calls.push(args); return 'abc123\n'; },
+      target: async () => assert.fail(),
+      testLogin: async () => assert.fail(),
+    });
+    await checks.sweep();
+    assert.deepEqual(calls, [['ps', '-aq', '--filter', 'label=tubs.check.instance=instance-a'], ['rm', '-f', 'abc123']]);
+  });
+
   it('takes only paths on the tub, and no more than twenty', async () => {
     const { c, calls } = checks();
     await assert.rejects(c.run('notes', { paths: ['https://elsewhere.example.com/'] }), refused(400, /is not a path on the tub/));
@@ -38,6 +51,7 @@ describe('browse', () => {
   it('says why a tub cannot have test users before it starts a browser', async () => {
     const calls: string[] = [];
     const c = new Checks({
+      instance: 'test',
       docker: async (args) => {
         calls.push(`docker ${args[0]}`);
         return '';

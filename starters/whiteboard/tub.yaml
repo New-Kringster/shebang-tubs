@@ -1,0 +1,6 @@
+name: {{name}}
+public: { service: app, port: 3000 }
+init: [node, init.mjs]
+icon: sticky-note
+export:
+  quiesce: [app]

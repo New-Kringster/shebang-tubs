@@ -9,6 +9,9 @@ import { readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 export class ServicesConsent {
+  private off: string[] = [];
+  get disabled(): string[] { return [...this.off]; }
+  allows(id: string): boolean { return this.agreed && !this.off.includes(id); }
   private readonly file: string;
   private value: boolean | undefined;
   private at: string | undefined;
@@ -21,7 +24,8 @@ export class ServicesConsent {
   async init(setUpBefore: boolean): Promise<void> {
     const text = await readFile(this.file, 'utf8').catch(() => '');
     if (text) {
-      const saved = JSON.parse(text) as { agreed: boolean; at?: string };
+      const saved = JSON.parse(text) as { agreed: boolean; at?: string; disabled?: string[] };
+      this.off = saved.disabled ?? [];
       this.value = saved.agreed;
       this.at = saved.at;
     } else if (setUpBefore) {
@@ -40,11 +44,11 @@ export class ServicesConsent {
     return this.at;
   }
 
-  async set(agreed: boolean): Promise<void> {
-    const at = new Date().toISOString();
+  async set(agreed: boolean, disabled = this.off, at = new Date().toISOString()): Promise<void> {
     const tmp = `${this.file}.tmp`;
-    await writeFile(tmp, JSON.stringify({ agreed, at }) + '\n');
+    await writeFile(tmp, JSON.stringify({ agreed, at, disabled }) + '\n');
     await rename(tmp, this.file);
+    this.off = [...disabled];
     this.value = agreed;
     this.at = at;
   }

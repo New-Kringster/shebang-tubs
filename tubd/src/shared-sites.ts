@@ -22,6 +22,7 @@ import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { chmod, copyFile, link, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { isIP } from 'node:net';
 import path from 'node:path';
 import { TubCompose, type ServiceStatus } from './compose.ts';
 import { TubError } from './errors.ts';
@@ -174,6 +175,17 @@ export class SharedSites {
   service(name: string): string | undefined {
     const s = this.reg.sites[name];
     return s ? `http://${this.edgeContainer}:${s.port}` : undefined;
+  }
+
+  /** Without a domain, a check reaches the shared listener on the host through Docker's bridge. */
+  async checkTarget(name: string): Promise<{ base: string; network: string }> {
+    const site = this.reg.sites[name];
+    if (!site || (await this.state(name)) !== 'running') throw new TubError(409, `${name} is stopped: start it before checking its pages`);
+    const network = 'bridge';
+    const gateway = (await this.docker(['network', 'inspect', '-f', '{{(index .IPAM.Config 0).Gateway}}', network]).catch(() => '')).trim();
+    if (!isIP(gateway)) throw new TubError(409, `the browser cannot reach ${name}: Docker's bridge has no gateway`);
+    const host = isIP(gateway) === 6 ? `[${gateway}]` : gateway;
+    return { base: `http://${host}:${site.port}`, network };
   }
 
   /** Copies the site in `dir` in, under port `port`, and opens it. */

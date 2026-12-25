@@ -187,6 +187,7 @@ try {
   await poll();
   info = await store.get('ghsite');
   assert.match(info.source?.failed?.error ?? '', /no compose\.yaml/);
+  assert.match(info.source?.failed?.error ?? '', /tub\.yaml.*--name ghsite/);
   assert.equal(await page(first.port!), 'v4 waiting');
 
   step('a folder with only a Dockerfile follows GitHub through a build pack, as chosen');

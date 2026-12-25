@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{name}} · Whiteboard</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#192f35;background:#f7f8f4;font:16px system-ui}header,form,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 4vw}h1{margin:0 auto 0 0;font-size:24px;letter-spacing:-1px}button,input{border:1px solid #cfdad8;background:white;padding:11px 14px;border-radius:12px;color:inherit;font:inherit}button{cursor:pointer}input{min-width:0;flex:1}form button{background:#185b54;color:white}main{--note-width:clamp(96px,28vw,140px);height:65vh;min-height:390px;position:relative;margin:0 4vw;background:radial-gradient(#c7d4cc 1px,transparent 1px) 0 0/18px 18px;border:1px solid #cfdad8;border-radius:18px}
+.note{padding:10px;position:absolute;width:var(--note-width);max-height:150px;overflow:auto;font-size:15px;overflow-wrap:anywhere;text-align:left;border:none;background:#ffe89d;box-shadow:0 4px 10px #223c381c;touch-action:none;cursor:grab}.agent{background:#b6e7db}.note small{display:block;margin-bottom:6px;font-weight:700}.note:focus{z-index:2;outline:3px solid #226a60}output{overflow-wrap:anywhere}footer{font-size:14px}p{margin:0;padding:8px 4vw;color:#426060}[hidden]{display:none}
+</style>
+<header><h1>{{name}}</h1><button id="invite" hidden>Invite agent</button><button id="revoke" hidden>Revoke</button></header>
+<form id="login"><input type="password" aria-label="Owner key" placeholder="Owner key" required autocomplete="off"><button>Open board</button></form>
+<form id="add" hidden><input maxlength="160" placeholder="Write a sticky note…" aria-label="New note" required><button>Add note</button></form>
+<p role="status"></p><main aria-label="Shared board"></main>
+<footer><output></output><button hidden id="hide">Hide key</button></footer>
+<script type="module" src="/board.js"></script></html>

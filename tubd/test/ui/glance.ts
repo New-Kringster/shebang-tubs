@@ -42,7 +42,10 @@ try {
   await page.waitForSelector('.sec[data-section="logs"]:not([hidden])');
   assert.deepEqual(await order(), ['bad', 'warn']);
   await alerts.last().getByRole('link', { name: 'Review limits' }).click();
-  await page.waitForSelector('.limits-usage .limit-meter');
+  await page.waitForSelector('.limit-caps .slider-field .limit-meter');
+  for (const key of ['cpus', 'memory', 'pids']) {
+    assert.equal(await page.locator('.slider-field:has([name="' + key + '"]) .limit-meter').count(), 1);
+  }
 
   // A delayed memory failure must take priority over a service starting up.
   await page.route('**/v1/tubs/flashdeck', async route => {
@@ -72,6 +75,22 @@ try {
   await page.reload();
   await page.waitForSelector('.capacity-bars:has-text("Usage unavailable")');
   assert.equal(await page.locator('.capacity-row').count(), 0);
+  // The last snapshot menu can extend past the end of the section. Hit-test
+  // its last item without clicking Delete or letting Playwright auto-scroll.
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 720 });
+    await page.goto(mock.url + '/#/tub/notes/snapshots');
+    const last = page.locator('.snap:last-child > .menu > button');
+    await last.click();
+    const remove = page.locator('.snap .menu.open .menu-item.danger');
+    await remove.waitFor();
+    assert.ok(await remove.evaluate(item => {
+      const r = item.getBoundingClientRect();
+      return item.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    }), 'Last snapshot action reachable at ' + width);
+    await page.keyboard.press('Escape');
+    assert.equal(await last.getAttribute('aria-expanded'), 'false');
+  }
   assert.deepEqual(errors, []);
   console.log('PASS tub warnings, usage, keyboard and touch traffic chart, uncapped and unavailable states');
 } finally {
