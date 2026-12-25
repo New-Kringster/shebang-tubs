@@ -3222,6 +3222,8 @@ async function showCdn() {
   const count = n => n + (n === 1 ? ' item' : ' items');
   const labels = { all: 'All', page: 'Pages', file: 'Files', function: 'Functions' };
   const symbols = { page: 'globe', file: 'file', function: 'terminal' };
+  /** What was deleted stays deleted when the list can't be read again: that is only said. @param {Promise<void>} reading */
+  const after = reading => reading.catch(err => toast(err instanceof Error ? err.message : String(err), 'bad'));
   /** @param {CdnItem} item */
   async function remove(item) {
     const used = items.filter(r => r.refs.includes(item.path)).map(r => r.path);
@@ -3230,7 +3232,7 @@ async function showCdn() {
         piece: h('span', { class: 'cdn-symbol', dataset: { kind: item.kind } }, icon(symbols[item.kind], 21)),
         from: () => results.querySelector(`.cdn-item[data-id="${CSS.escape(item.id)}"] .cdn-symbol`),
       },
-      run: async () => { await api('DELETE', '/v1/cdn/' + item.id); await refresh(); } })) return;
+      run: async () => { await api('DELETE', '/v1/cdn/' + item.id); await after(refresh()); } })) return;
   }
   /** @param {string} url */
   async function copy(url) {
@@ -3277,7 +3279,7 @@ async function showCdn() {
       const holds = items.some(i => inside(i.folder, path)) || folders.some(f => f !== path && inside(f, path));
       if (!await confirmDialog({ title: ['Delete folder', lastPart(path)], words: holds ? ['Everything in it moves to ', notable(upFrom(path) || 'the top level'), ' and keeps its link.'] : 'It’s empty.', act: 'Delete folder', danger: true,
         bin: binnedFolder(lastPart(path), colors[path], () => results.querySelector(`.folder-card[data-path="${CSS.escape(path)}"]`)),
-        run: async () => { await api('DELETE', '/v1/cdn/folders?' + new URLSearchParams({ path })); await follow(path, upFrom(path)); } })) return;
+        run: async () => { await api('DELETE', '/v1/cdn/folders?' + new URLSearchParams({ path })); await after(follow(path, upFrom(path))); } })) return;
     } },
   ]); return more; };
   /** @param {string} path @param {CdnItem[]} held */
@@ -12285,14 +12287,15 @@ function deleteDialog(t) {
     const error = h('div');
     const confirm = h('input', { type: 'text', autocomplete: 'off', spellcheck: 'false' });
     const submit = btn('trash', 'Delete', { class: 'btn btn-danger', type: 'submit', disabled: true });
-    confirm.addEventListener('input', () => (submit.disabled = confirm.value !== name));
+    let deleting = false;
+    confirm.addEventListener('input', () => (submit.disabled = deleting || confirm.value !== name));
     const form = h(
       'form',
       {
         onsubmit: async (/** @type {SubmitEvent} */ e) => {
           e.preventDefault();
-          if (submit.disabled) return;
-          submit.disabled = true;
+          if (deleting || confirm.value !== name) return;
+          deleting = confirm.readOnly = submit.disabled = true;
           submit.setAttribute('aria-busy', 'true');
           error.replaceChildren();
           const fell = bin?.drop();
@@ -12301,10 +12304,11 @@ function deleteDialog(t) {
             await fell;
             bin?.done();
             close();
-            location.hash = '#/tubs';
+            // The popup may have been closed and the page left before it was done.
+            if (location.hash.split('/')[2] === encodeURIComponent(name)) location.hash = '#/tubs';
           } catch (err) {
             error.replaceChildren(errorBox(err));
-            submit.disabled = false;
+            deleting = confirm.readOnly = submit.disabled = false;
             submit.removeAttribute('aria-busy');
             await fell;
             bin?.back();
@@ -12328,8 +12332,9 @@ function deleteDialog(t) {
       h('p', { class: 'lead' }, 'This stops the tub and ', notable('permanently deletes'), ' its folder, data, secrets, images, snapshots and web addresses. Use Export first to keep a copy.'),
       form,
     ];
-  });
+  }, `Delete ${name}`);
   bin?.open(d);
+  d.querySelector('input')?.focus();
 }
 
 /** The names in the icon library, fetched once. @type {Promise<string[]> | undefined} */

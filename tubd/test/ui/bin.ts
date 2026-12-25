@@ -18,13 +18,15 @@ async function open(hash: string, o: { still?: boolean; phone?: boolean } = {}) 
   p.on('console', (m) => { if (m.type() === 'error' && !/status of 50\d/.test(m.text())) errors.push(m.text()); });
   const gone: string[] = [];
   let fails = false;
+  let slow = 0;
   await p.route('**/v1/**', async (r) => {
     if (r.request().method() !== 'DELETE') return r.fallback();
     gone.push(decodeURIComponent(new URL(r.request().url()).pathname));
+    if (slow) await new Promise((done) => setTimeout(done, slow));
     return fails ? r.fulfill({ status: 500, json: { error: 'The disk is busy' } }) : r.fallback();
   });
   await p.goto(mock.url + '/' + hash);
-  return { p, gone, fail: (on: boolean) => { fails = on; } };
+  return { p, gone, fail: (on: boolean) => { fails = on; }, slow: (ms: number) => { slow = ms; } };
 }
 const piece = (p: Page) => p.locator('.bin-piece');
 const middle = async (p: Page) => { const b = (await piece(p).boundingBox())!; return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; };
@@ -76,6 +78,16 @@ try {
     await p.waitForTimeout(400);
     assert.equal(await p.locator('.bin-layer.armed').count(), 0);
     await p.mouse.up();
+    await settled(p);
+    // Off to the side of it, or let go somewhere else in one jump, before another frame is drawn.
+    for (const far of [{ x: hung.x + 160, y: hung.y + 260 }, { x: hung.x, y: hung.y }]) {
+      await pull(p, 260);
+      await piece(p).evaluate((el, to) => {
+        for (const type of ['pointermove', 'pointerup']) el.dispatchEvent(new PointerEvent(type, { pointerId: 1, bubbles: true, clientX: to.x, clientY: to.y }));
+      }, far);
+      await p.mouse.up();
+      await settled(p);
+    }
     assert.deepEqual(gone, []);
 
     // Closed, it goes back to its place.
@@ -126,6 +138,44 @@ try {
     await p.mouse.up();
     await p.waitForFunction(() => location.hash === '#/tubs');
     assert.deepEqual(gone, ['/v1/tubs/notes']);
+    await p.context().close();
+  }
+
+  for (const leave of [false, true]) {
+    // Closed while it is being deleted: that goes on, once, and the page of the tub is left if it is still open.
+    const { p, gone, slow } = await open('#/tub/notes');
+    await p.locator('.sec-stage').waitFor();
+    await p.getByRole('button', { name: 'More' }).first().click();
+    await p.locator('.menu.open .menu-item', { hasText: 'Delete' }).click();
+    const box = p.getByRole('dialog', { name: 'Delete notes' });
+    assert.match(await box.evaluate((el) => document.getElementById(el.getAttribute('aria-describedby') ?? '')?.textContent ?? ''), /permanently deletes/);
+    assert.equal(await box.locator('input').evaluate((el) => el === document.activeElement), true);
+    await box.locator('input').fill('notes');
+    slow(1500);
+    await box.locator('input').press('Enter');
+    assert.equal(await box.locator('input').getAttribute('readonly'), '');
+    await box.locator('input').press('Enter');
+    await p.waitForTimeout(150);
+    await p.keyboard.press('Escape');
+    await popup(p).waitFor({ state: 'detached' });
+    await p.locator('.bin-layer').waitFor({ state: 'detached' });
+    if (leave) await p.evaluate(() => { location.hash = '#/cdn'; });
+    await p.waitForTimeout(2200);
+    assert.deepEqual(gone, ['/v1/tubs/notes']);
+    assert.equal(await p.evaluate(() => location.hash), leave ? '#/cdn' : '#/tubs');
+    await p.context().close();
+  }
+
+  {
+    // Deleted, but the list could not be read again: said, not offered a second time.
+    const { p, gone } = await open('#/cdn');
+    await p.locator('.cdn-item .menu > .btn').first().click();
+    await p.locator('.menu.open .danger').click();
+    await settled(p);
+    await p.route('**/v1/cdn', (r) => r.fulfill({ status: 500, json: { error: 'No answer' } }));
+    await popup(p).getByRole('button', { name: 'Delete', exact: true }).click();
+    await popup(p).waitFor({ state: 'detached' });
+    assert.equal(gone.length, 1);
     await p.context().close();
   }
 

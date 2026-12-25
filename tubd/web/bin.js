@@ -177,6 +177,13 @@ export function dustbin(o) {
     const r = turn.x - tilt;
     return { x: edge.x.x - kx * Math.cos(r) + ky * Math.sin(r), y: edge.y.x - kx * Math.sin(r) - ky * Math.cos(r) };
   };
+  /** How far down it is pulled. A shut lid leaves less room. */
+  const pulled = () => {
+    const dy = pull ? pull.py - pull.y : 0;
+    return dy > 0 ? stretch(dy, ready() ? (at.mouth - at.rest) * 1.62 : 74 * at.u) : stretch(dy, 60 * at.u);
+  };
+  /** Whether the hand is where letting go drops it in the bin. */
+  const inMouth = () => !!pull && ready() && pulled() > (at.mouth - at.rest) * 0.88 && Math.abs(pull.px - pull.x) < 110 * at.u;
   /** @param {Point} p @param {number} x @param {number} y */
   const put = (p, x, y) => { p.x = { x, v: 0 }; p.y = { x: y, v: 0 }; };
 
@@ -207,12 +214,9 @@ export function dustbin(o) {
       spring(grown, 1, dt, 9, 0.72);
       let [x, y, w, z] = [hand.x.x, hand.y.x, 15, loose ? 0.2 : 0.62];
       if (pull) {
-        // On a shut lid there is less room to pull.
-        const room = can ? drop * 1.62 : 74 * u;
-        const [dx, dy] = [pull.px - pull.x, pull.py - pull.y];
-        const down = dy > 0 ? stretch(dy, room) : stretch(dy, 60 * u);
+        const down = pulled();
         // The nearer the bin, the more it lines up with the mouth.
-        x += stretch(dx, 150 * u) * (1 - 0.85 * ease(down / drop));
+        x += stretch(pull.px - pull.x, 150 * u) * (1 - 0.85 * ease(down / drop));
         y += down;
         [w, z] = [30, 0.6];
       }
@@ -226,7 +230,7 @@ export function dustbin(o) {
     }
     const near = mode === 'hang' && pull ? clamp((middle().y - at.rest) / drop, 0, 1.2) : 0;
     const was = armed;
-    armed = !!pull && can && near > 0.9;
+    armed = inMouth() && near > 0.9;
     if (armed && !was) navigator.vibrate?.(8);
     const wide = mode === 'fall' ? 108 : mode !== 'hang' || !can ? (can ? 0 : near * 5) : near > 0.08 ? 20 + 88 * ease(near * 1.5) : over ? 26 : 13;
     spring(open, wide, dt, mode === 'fall' ? 30 : 17, 0.5);
@@ -241,12 +245,11 @@ export function dustbin(o) {
   /** With less motion, everything is simply where it belongs. */
   const jump = () => {
     put(hand, at.x, at.top);
-    const drop = at.mouth - at.rest;
     const can = ready();
-    const down = pull ? stretch(Math.max(0, pull.py - pull.y), can ? drop * 1.62 : 74 * at.u) : 0;
+    const down = Math.max(0, pulled());
     put(edge, at.x, at.top + down);
     grown.x = 1; rise.x = 0; turn.x = 0;
-    armed = !!pull && can && down / drop > 0.9;
+    armed = inMouth();
     open.x = can && mode === 'hang' ? (down > 12 ? 100 : 13) : 0;
     end.x.x = edge.x.x; end.y.x = edge.y.x;
     if (mode === 'fall') land();
@@ -331,8 +334,10 @@ export function dustbin(o) {
   /** Let go: in the bin it falls, anywhere else it springs back. @param {PointerEvent} e */
   const release = (e) => {
     if (pull?.id !== e.pointerId) return;
+    // Where the hand is now, not where it was in the last frame drawn.
+    if (e.type === 'pointerup') { pull.px = e.clientX; pull.py = e.clientY; }
     const hard = pull.py - pull.y > 60 * at.u;
-    const go = armed && e.type === 'pointerup';
+    const go = armed && inMouth() && e.type === 'pointerup';
     pull = null;
     armed = false;
     loose = true;
@@ -373,8 +378,11 @@ export function dustbin(o) {
       d.addEventListener('close', () => {
         pull = null;
         closing = true;
+        // Closed on its way in: the deleting goes on, so nothing flies home, and whoever waits for the fall goes on too.
+        const dropped = mode === 'fall' || mode === 'in';
+        landed?.();
         const box = !gone && (hidden ?? o.from?.())?.getBoundingClientRect();
-        if (gone || still || mode === 'in' || !box || !box.width) {
+        if (gone || still || dropped || !box || !box.width) {
           layer.classList.add('leaving');
           if (gone && !still) { document.body.append(layer); layer.showPopover(); setTimeout(leave, 240); }
           else leave();
