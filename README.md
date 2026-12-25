@@ -278,6 +278,10 @@ tub's icon on its page, or `PUT /v1/tubs/<name>/icon` with `{icon, color}`
 or an image as the body. A deploy whose tub.yaml names no icon keeps the one
 the tub had.
 
+A tub with no icon of its own shows the logo of the app it runs, when that app
+is in the template catalogue. Any other tub shows its first letter on a colour
+made from its name.
+
 ## Sign-in for your apps
 
 Choose in onboarding or Settings > App sign-in:

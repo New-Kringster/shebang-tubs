@@ -10,11 +10,12 @@ import { aquarium } from './aquarium.js';
 import { desktopTools } from './desktop-tools.js';
 import { serviceTerms, termsUpdates, termsVersion } from './services-terms.js';
 import { agentHostPanel } from './agent-host.js';
+import { FULL, LIGHT } from './logos.js';
 import { drawGraph, longAgo, placeRows } from './deploy-graph.js';
 
 /**
  * @typedef {{ service: string, state: string, health: string, exitCode: number }} Service
- * @typedef {{ name: string, site?: { assets?: string, entry?: string, kv?: boolean }, port?: number, url?: string, domain?: string, leaderUrl?: string, publicUrl?: string, publics?: { service: string, port: number, hostPort?: number, url?: string, addresses: string[] }[], paused?: string[], gate?: { user: string, since: string }, maintenance?: { message?: string, since: string }, external?: { url: string, via?: string, service: string }[], icon?: string, iconUrl?: string, color?: string, authProvider?: string, authClaimable?: boolean, createdAt: string, services: Service[], activity?: string, version?: string, source?: TubSource, mesh?: string, meshWanted?: boolean, meshOff?: boolean, tags?: string[], group?: string, project?: string, limits?: TubLimits, disk?: 'btrfs' | 'sparse' }} Tub
+ * @typedef {{ name: string, site?: { assets?: string, entry?: string, kv?: boolean }, port?: number, url?: string, domain?: string, leaderUrl?: string, publicUrl?: string, publics?: { service: string, port: number, hostPort?: number, url?: string, addresses: string[] }[], paused?: string[], gate?: { user: string, since: string }, maintenance?: { message?: string, since: string }, external?: { url: string, via?: string, service: string }[], icon?: string, iconUrl?: string, color?: string, app?: string, authProvider?: string, authClaimable?: boolean, createdAt: string, services: Service[], activity?: string, version?: string, source?: TubSource, mesh?: string, meshWanted?: boolean, meshOff?: boolean, tags?: string[], group?: string, project?: string, limits?: TubLimits, disk?: 'btrfs' | 'sparse' }} Tub
  * @typedef {{ kind: 'btrfs' | 'sparse' | 'folder', reason?: string, on: boolean }} MachineDisks
  * @typedef {{ kind: 'btrfs' | 'sparse' | 'folder', usedBytes: number | null, allocatedBytes?: number, sizeBytes?: number, maxBytes?: number, mounted?: boolean, machine: MachineDisks }} DiskInfo
  * @typedef {{ t: string, visitors: number, pageviews: number }} AnalyticsPoint
@@ -38,7 +39,7 @@ import { drawGraph, longAgo, placeRows } from './deploy-graph.js';
  * @typedef {{ domain: string, via: 'login' | 'sign-in' | 'token' | 'relay', tunnelName: string, status?: string, connections?: number, edges?: { colo: string, since?: string }[], connector?: string, error?: string }} TunnelOne
  * @typedef {{ level: string, service?: string, message: string }} Issue
  * @typedef {{ running: boolean, done: number, total: number, current?: string, errors: Record<string, string>, error?: string }} MeshSync
- * @typedef {{ icon?: string, iconUrl?: string, color?: string }} IconLook
+ * @typedef {{ icon?: string, iconUrl?: string, color?: string, app?: string }} IconLook
  * @typedef {{ leaderAvailable?: boolean, canManageFleet?: boolean, role?: string, connectAvailable?: boolean, profile?: IconLook, uptimeSeconds?: number, version: string, hostAddress: string, portRange: [number, number], onboarded: boolean, name?: string, named?: boolean, dashboard?: DashAddr, services?: { agreed?: boolean, at?: string, disabled?: string[], terms?: string, outdated?: boolean }, mesh?: { on: boolean, configured?:boolean, sync: MeshSync }, cli?: string | null, networks?: { range: string, total: number, used: number, free: number } }} Instance
  * @typedef {{ id: string, kind: 'tubd' | 'cloudflared' | 'frpc' | 'mesh' | 'other', label: string, image: string, state: string, status: string, createdAt?: string }} CoreContainer
  * @typedef {{ id: string, label: string, used?: number, limit?: number | null, note?: string, local?: boolean }} UsageItem
@@ -5217,7 +5218,7 @@ function arrangeable(o) {
     const missing = o.entries.filter((e) => !itemOf(e.id));
     const srcName = (/** @type {string | undefined} */ tub) => tub ?? 'shebang tubs';
     const markOf = (/** @type {string | undefined} */ tub) =>
-      tub ? tubMark(/** @type {Tub} */ (looks.get(tub) ?? { name: tub, icon: 'box' }), undefined, 'mini') : h('span', { class: 'mark mini wsrc-own' }, h('img', { src: '/favicon.svg', alt: '' }));
+      tub ? tubMark(/** @type {Tub} */ (looks.get(tub) ?? { name: tub }), undefined, 'mini') : h('span', { class: 'mark mini wsrc-own' }, h('img', { src: '/favicon.svg', alt: '' }));
     const sources = [...new Set(missing.map((e) => e.tub ?? ''))].sort((a, b) => (a === '' ? -1 : b === '' ? 1 : a.localeCompare(b)));
     const host = h('div', { class: 'wsheet-view' });
     /** @type {() => void} */
@@ -5669,7 +5670,7 @@ function appsOverview() {
     set(tubs) {
       const apps = (tubs ?? []).flatMap(t => {
         const url = appAddress(t);
-        return url ? [{ name: t.name, icon: t.icon, iconUrl: t.iconUrl, color: t.color, url }] : [];
+        return url ? [{ name: t.name, icon: t.icon, iconUrl: t.iconUrl, color: t.color, app: t.app, url }] : [];
       }).sort((a, b) => a.name.localeCompare(b.name));
       const key = JSON.stringify(tubs ? apps : null);
       if (key === last) return;
@@ -5698,7 +5699,7 @@ function overviewTopology(snapshot, tubs, inst, joined) {
   const peers = snapshot?.nodes ?? [];
   const fallback = joined || peers.some(p => p.network) || snapshot?.networks?.length ? 'tubs' : 'Private mesh';
   const nodes = [];
-  const look = (/** @type {Tub} */ t) => ({ icon: t.icon, iconUrl: t.iconUrl, color: t.color });
+  const look = (/** @type {Tub} */ t) => ({ icon: t.icon, iconUrl: t.iconUrl, color: t.color, app: t.app });
   for (const p of peers) {
     const tub = p.tub ? byName.get(p.tub) : byHost.get(p.hostname);
     if (tub) seen.add(tub.name);
@@ -6494,7 +6495,7 @@ async function showOverview(advanced) {
   let usage;
   let lastSummary = '';
   function showSummary() {
-    const key = JSON.stringify([advanced ? selected : -1, usage, rosterTubs?.map(t => [t.name, t.icon, t.color, t.iconUrl, t.services])]);
+    const key = JSON.stringify([advanced ? selected : -1, usage, rosterTubs?.map(t => [t.name, t.icon, t.color, t.iconUrl, t.app, t.services])]);
     if (key === lastSummary) return;
     lastSummary = key;
     const heading = h('div', { class: 'ov-head' }, h('h2', {}, icon(advanced ? 'layers' : 'server', 18), advanced ? 'Top tubs' : 'Services'),
@@ -6610,7 +6611,7 @@ async function showOverview(advanced) {
     mesh.set(list);
     const rows = list?.map(t => ({ t, st: tubStatus(t) }))
       .filter(({ t, st }) => placeOf(t) === 'list' || st.tone === 'bad' || st.tone === 'warn');
-    const key = JSON.stringify(rows?.map(({ t, st }) => [t.name,t.color,t.icon,t.iconUrl,st,t.services]) ?? null);
+    const key = JSON.stringify(rows?.map(({ t, st }) => [t.name,t.color,t.icon,t.iconUrl,t.app,st,t.services]) ?? null);
     if (last === key) return;
     last = key;
     const count = find('#running');
@@ -6802,7 +6803,7 @@ async function showTub(name, section) {
       }
       await refresh().catch(() => undefined);
     };
-    const key = JSON.stringify([st, running, open, tub.authProvider, tub.authClaimable, tub.createdAt, tub.icon, tub.iconUrl, tub.color, hosts.length, offWeb, tunnel?.enabled, tub.tags, tub.group, moving, tub.limits, tub.source?.repo]);
+    const key = JSON.stringify([st, running, open, tub.authProvider, tub.authClaimable, tub.createdAt, tub.icon, tub.iconUrl, tub.color, tub.app, hosts.length, offWeb, tunnel?.enabled, tub.tags, tub.group, moving, tub.limits, tub.source?.repo]);
     if (key !== drawn) {
       drawn = key;
       head.removeAttribute('aria-busy');
@@ -10560,7 +10561,7 @@ function tubMeshControls(hub, node, reload, hosted) {
     const ports = list => [...new Set(list.flatMap(r => r.ports))].map(p => p === 'any' ? 'All ports' : p === 'icmp' ? 'Ping' : p).join(', ');
     const forward = ports(out), reverse = ports(incoming);
     return h('button', { class: 'tub-peer', onclick: () => edit(peer) },
-      other ? other.deviceType === 'tub' ? tubMark(other.look ?? {}) : icon(other.os === 'darwin' ? 'laptop' : other.os === 'windows' ? 'monitor' : 'server') : null,
+      other ? other.deviceType === 'tub' ? tubMark({ name: other.name, ...other.look }) : icon(other.os === 'darwin' ? 'laptop' : other.os === 'windows' ? 'monitor' : 'server') : null,
       h('span', { class: 'peer-name' }, other ? other.name : peer === '*' ? 'Every machine' : vlan(peer),
         other ? vlan(other.network) : null),
       h('span', { class: 'muted small peer-ports' },
@@ -10572,7 +10573,7 @@ function tubMeshControls(hub, node, reload, hosted) {
       btn('route', node.disabled ? 'Reconnect' : 'Unplug', { class: 'btn btn-small', onclick: async () => {
         if (node.disabled) return change({ disabled: false });
         const preview = h('div', { class: 'link-break', role: 'img', 'aria-label': 'Disconnect tub ' + node.name + ' from network ' + node.network },
-          h('span', { class: 'link-end' }, tubMark(node.look ?? {}), node.name),
+          h('span', { class: 'link-end' }, tubMark({ name: node.name, ...node.look }), node.name),
           h('span', { class: 'link-cut' }, h('i')),
           h('span', { class: 'link-end' }, h('span', {}, icon('router', 27)), node.network));
         if (await confirmDialog({ title: 'Unplug from this network?', preview, icon: 'route',
@@ -11970,15 +11971,67 @@ function libraryIcon(name) {
   return g;
 }
 
+/** Colours for tubs that chose none. White reads on each. */
+const TUB_COLORS = ['#e5484d', '#e8590c', '#b86e00', '#2f9e44', '#0c8599', '#1c7ed6', '#4c6ef5', '#7950f2', '#be4bdb', '#d6336c'];
+
+/** A tub's own colour from its name, the same everywhere and every time. @param {string} name */
+function tubColor(name) {
+  let n = 2166136261;
+  for (const c of name) n = Math.imul(n ^ c.charCodeAt(0), 16777619) >>> 0;
+  // The low bits of this hash alone fall together for names that differ by one letter.
+  return TUB_COLORS[((n >>> 16) ^ n) % TUB_COLORS.length];
+}
+
+/** Whether a colour is too light for white on it. @param {string} hex */
+function paleColor(hex) {
+  const full = hex.length === 4 ? hex.replace(/[^#]/g, '$&$&') : hex;
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const v = parseInt(full.slice(i, i + 2), 16) / 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  });
+  return 1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05) < 1.9;
+}
+
+/** The first letter of a tub's name, drawn like an icon so it scales as one. @param {string} name */
+function letterIcon(name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('class', 'letter');
+  svg.setAttribute('aria-hidden', 'true');
+  const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+  for (const [k, v] of [['x', '12'], ['y', '12'], ['text-anchor', 'middle'], ['dominant-baseline', 'central']]) text.setAttribute(k, v);
+  text.textContent = [...name][0]?.toUpperCase() ?? '';
+  svg.append(text);
+  return svg;
+}
+
 /**
- * A tub's own mark: its icon (from the library, or its own image) in its
- * colour, with its status as a small badge on the corner.
- * @param {{ icon?: string, iconUrl?: string, color?: string }} t
+ * A tub's own mark, with its status as a small badge on the corner. The icon
+ * the owner or the tub chose comes first: its own image, or a library icon
+ * in white on its colour. Without one, a known app shows its logo and any
+ * other tub its first letter, on a colour from its name.
+ * @param {{ name?: string, app?: string, icon?: string, iconUrl?: string, color?: string }} t
  * @param {{ tone: string, icon: string, label: string }} [st] @param {string} [size]
  */
 function tubMark(t, st, size = '') {
-  const el = h('span', { class: `mark ${size}`, style: t.color ? `--c: ${t.color}` : '' });
-  el.append(t.iconUrl ? h('img', { src: t.iconUrl, alt: '' }) : libraryIcon(t.icon ?? 'box'));
+  const el = h('span', { class: `mark ${size}` });
+  const solid = () => {
+    const color = t.color ?? (t.name ? tubColor(t.name) : undefined);
+    if (color) {
+      el.classList.add('solid');
+      el.classList.toggle('pale', paleColor(color));
+      el.style.setProperty('--c', color);
+    }
+    return t.icon || !t.name ? libraryIcon(t.icon ?? 'box') : letterIcon(t.name);
+  };
+  if (t.iconUrl) el.append(h('img', { src: t.iconUrl, alt: '' }));
+  else if (t.app && !t.icon) {
+    el.classList.add('app-logo', ...(FULL.has(t.app) ? ['full'] : LIGHT.has(t.app) ? ['light'] : []));
+    el.append(h('img', { src: `/template-icons/${encodeURIComponent(t.app)}.png`, alt: '', onerror: (/** @type {Event} */ e) => {
+      el.classList.remove('app-logo', 'full', 'light');
+      /** @type {Element} */ (e.currentTarget).replaceWith(solid());
+    } }));
+  } else el.append(solid());
   if (st) el.append(hint(h('span', { class: 'badge', dataset: { tone: st.tone } }, icon(st.icon, size === 'big' ? 13 : 11)), st.label));
   return el;
 }
@@ -11991,6 +12044,8 @@ function dashboardMark(look = {}) {
   const custom = look.icon || look.iconUrl;
   const mark = tubMark(custom ? look : { iconUrl: '/brands/instance-hat.svg' }, undefined,
     custom ? 'instance-mark' : 'instance-mark sailor');
+  // The instance's icon stays a line on the dark rail, unlike its tubs.
+  mark.classList.remove('solid', 'pale');
   if (look.iconUrl) mark.querySelector('img')?.addEventListener('error', () => mark.replaceWith(dashboardMark()), { once: true });
   return mark;
 }
@@ -12027,7 +12082,7 @@ function iconDialog(target, refresh, instance = false, draft) {
 
     const drawPreview = () => {
       save.hidden=!image && look.icon===target.icon && look.iconUrl===target.iconUrl && look.color===target.color;
-      preview.replaceChildren(instance ? dashboardMark(look) : tubMark(look, undefined, 'big'));
+      preview.replaceChildren(instance ? dashboardMark(look) : tubMark({ ...look, name: target.name, app: target.app }, undefined, 'big'));
       swatches.hidden = !!draft || (instance && !look.icon);
     };
     /** @type {string[]} */

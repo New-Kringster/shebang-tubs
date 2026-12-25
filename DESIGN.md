@@ -132,7 +132,7 @@ Dim paused and stopped tubs while keeping their actions legible. Size action gro
 
 ### Actions and navigation
 
-Use `icon(name, size)` on the 24-unit grid. Give icon buttons accessible names and visible keyboard focus. Keep tub portraits square and center artwork without stretching it. Keep short names below the portraits. Mark the current destination with a light fill. Give each form one primary action, with quieter secondary controls. Renaming is the exception: it shows only the address, with the name editable in it. Enter saves, Escape or a press outside leaves it.
+Use `icon(name, size)` on the 24-unit grid. Give icon buttons accessible names and visible keyboard focus. Keep tub portraits square and center artwork without stretching it. A tub shows the icon it was given, white on its solid color, or black on a pale one. Without one it shows its app's logo, or its first letter on a color from its name. Use `tubMark` for all of them. Keep short names below the portraits. Mark the current destination with a light fill. Give each form one primary action, with quieter secondary controls. Renaming is the exception: it shows only the address, with the name editable in it. Enter saves, Escape or a press outside leaves it.
 
 ### A tub's sections
 
