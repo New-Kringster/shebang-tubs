@@ -13212,9 +13212,9 @@ function dashboardHome(d, domain, redraw) {
     h('h2', {}, 'Your dashboard'),
     h('div', { class: 'dash-home-row' }, at,
       host && d.state === 'reserved'
-        ? btn('copy', 'Copy', { class: 'btn btn-small', onclick: () => navigator.clipboard.writeText(`https://${host}`).then(() => toast('Address copied'), () => toast('Copy is blocked here', 'bad')) })
+        ? iconBtn('copy', 'Copy address', { class: 'btn-small btn-quiet', onclick: () => navigator.clipboard.writeText(`https://${host}`).then(() => toast('Address copied'), () => toast('Copy is blocked here', 'bad')) })
         : null,
-      btn('pencil', 'Rename', { class: 'btn btn-small btn-quiet', onclick: rename })),
+      iconBtn('pencil', 'Rename', { class: 'btn-small btn-quiet', onclick: rename })),
     d.state === 'taken'
       ? h('p', { class: 'dash-taken' }, `${host} already belongs to something else on ${domain ?? 'your domain'}. `, h('button', { class: 'linkish', type: 'button', onclick: rename }, 'Choose another name'), '.')
       : h('label', { class: 'dash-public' }, sw, h('span', {}, host ? 'Publicly accessible' : 'Publicly accessible once it has an address')),
