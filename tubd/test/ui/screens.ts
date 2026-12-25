@@ -657,14 +657,14 @@ export const SCREENS: Screen[] = [
   { name:'overview-current', mode:'healthy', hash:'#/', ready:'#update-label:text("Up to date")' },
   { name:'overview-release', hash:'#/', ready:'#update-label:text("Update Now")', then:async p => { await p.click('[data-open="Server"]'); await p.click('.instance-more:first-of-type summary'); } },
   { name: 'cdn-function', hash: '#/cdn', ready: '.cdn-item', screenOnly: true, then: async p => { await p.click('.cdn-create'); } },
-  { name: 'cdn-delete', hash: '#/cdn/guide/images', ready: '.cdn-item', screenOnly: true, then: async p => { await p.click('[aria-label="More for guide/images/cover.webp"]'); await p.click('.menu.open .danger'); } },
+  { name: 'cdn-delete', hash: '#/cdn/guide/images', ready: '.cdn-item', screenOnly: true, then: async p => { await p.click('[aria-label="More for guide/images/cover.webp"]'); await p.click('.menu.open .danger'); await p.waitForTimeout(1500); } },
   { name: 'cdn-folder', hash: '#/cdn/guide', ready: '.cdn-crumbs strong' },
   { name: 'cdn-folder-nested', hash: '#/cdn/press/2026', ready: '.cdn-crumbs strong' },
   { name: 'cdn-folder-empty', hash: '#/cdn/press/drafts', ready: '.cdn-empty' },
   { name: 'cdn-folder-menu', hash: '#/cdn', ready: '.cdn-item', screenOnly: true, then: async p => { await p.click('[aria-label="More for folder guide"]'); } },
   { name: 'cdn-folder-new', hash: '#/cdn/guide', ready: '.cdn-crumbs strong', screenOnly: true, then: async p => { await p.click('.cdn-new-folder'); } },
   { name: 'cdn-folder-color', hash: '#/cdn', ready: '.cdn-item', screenOnly: true, then: async p => { await p.click('[aria-label="More for folder press"]'); } },
-  { name: 'cdn-folder-delete', hash: '#/cdn', ready: '.cdn-item', screenOnly: true, then: async p => { await p.click('[aria-label="More for folder guide"]'); await p.click('.menu.open .danger'); } },
+  { name: 'cdn-folder-delete', hash: '#/cdn', ready: '.cdn-item', screenOnly: true, then: async p => { await p.click('[aria-label="More for folder guide"]'); await p.click('.menu.open .danger'); await p.waitForTimeout(1500); } },
   { name: 'cdn-move', hash: '#/cdn/guide', ready: '.cdn-crumbs strong', screenOnly: true, then: async p => { await p.click('[aria-label="More for guide/layout.css"]'); await p.click('.menu.open :text-is("Move")'); await p.click('.cdn-tree [data-path="press/2026"]'); } },
   { name: 'cdn-select', hash: '#/cdn/guide', ready: '.cdn-crumbs strong', then: async p => { await p.click('[aria-label="More for guide/layout.css"]'); await p.click('.menu.open :text-is("Select")'); await p.click('[aria-label="Select api/greeting"]'); } },
   { name: 'cdn-search', hash: '#/cdn', ready: '.cdn-item', then: async p => { await p.fill('.cdn-tools input', 'press'); } },
@@ -1390,6 +1390,24 @@ export const SCREENS: Screen[] = [
     await p.getByRole('button', { name: 'More' }).first().click();
     await p.locator('.menu.open .menu-item', { hasText: 'Delete' }).click();
     await p.waitForSelector('dialog[open] input');
+    await p.waitForTimeout(1500);
+  } },
+  { name: 'tub-delete-pull', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async (p) => {
+    await p.getByRole('button', { name: 'More' }).first().click();
+    await p.locator('.menu.open .menu-item', { hasText: 'Delete' }).click();
+    await p.fill('dialog[open] input', 'notes');
+    await p.waitForTimeout(1500);
+    const b = (await p.locator('.bin-piece').boundingBox())!;
+    await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+    await p.mouse.down();
+    await p.mouse.move(b.x + b.width / 2, b.y + b.height / 2 + 240, { steps: 10 });
+    await p.waitForSelector('.bin-layer.armed');
+    await p.waitForTimeout(500);
+  } },
+  { name: 'tubs-folder-delete', hash: '#/tubs', ready: '.folder-tile', screenOnly: true, then: async (p) => {
+    await p.locator('.folder-tile .menu > .btn').first().click();
+    await p.click('.menu.open .danger');
+    await p.waitForTimeout(1500);
   } },
   {
     name: 'tub-export',

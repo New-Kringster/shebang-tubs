@@ -4335,6 +4335,28 @@ body dialog.popup::backdrop { background: #000000db; backdrop-filter: blur(14px)
 .popup-close { position: fixed; top: 20px; right: 20px; z-index: 2; }
 .popup-close:not(:focus-visible) { opacity: 0; pointer-events: none; }
 body dialog.popup > .popup-note { position: fixed; inset: auto 0 28px; color: #fff; font-size: 15px; pointer-events: none; }
+/* Deleting by hand: the thing on its cord over the bin. bin.js places all of it;
+   it is drawn above the popup so it can come from anywhere on the page. */
+.popup > .bin-stage:empty { display: block !important; height: clamp(212px, 36dvh, 306px); }
+.popup:has(> .bin-stage) { padding-block: 24px; }
+.bin-layer { position: fixed; inset: 0; width: auto; height: auto; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; overflow: hidden; background: none; color: inherit; pointer-events: none; user-select: none; -webkit-user-select: none; }
+.bin-layer > * { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.bin-layer svg { display: block; width: 100%; height: auto; overflow: visible; }
+.bin-layer > .bin-cord { width: 100%; height: 100%; stroke: #c9cbd0; }
+.bin-clip { border-radius: 4px; background: linear-gradient(90deg, #8b8f97, #d9dbe0 45%, #8b8f97); box-shadow: 0 1px 4px #0009; }
+.bin-piece { pointer-events: auto; cursor: grab; touch-action: none; filter: drop-shadow(0 12px 16px #000a); }
+.bin-layer.held .bin-piece { cursor: grabbing; }
+/* Lit while letting go would delete it. */
+.bin-front > svg { transition: filter .18s; }
+.bin-layer.armed .bin-front > svg { filter: drop-shadow(0 0 16px color-mix(in oklab, var(--bad) 70%, transparent)); }
+.bin-front path:last-child { transition: stroke .18s; }
+.bin-layer.armed .bin-front path:last-child { stroke: var(--bad); }
+.bin-piece > .folder-card { width: 170px; }
+/* A folder goes in empty: what it held stays. */
+.bin-layer.falling .folder-sheets { animation: bin-keeps .34s ease-out both; }
+@keyframes bin-keeps { to { translate: 0 -90px; opacity: 0; } }
+.bin-layer.leaving > :is(.bin-back, .bin-lid, .bin-front, .bin-cord, .bin-clip) { animation: bin-leaves .2s ease-in both; }
+@keyframes bin-leaves { to { translate: 0 26px; opacity: 0; } }
 /* A field. */
 .popup .field {
   display: grid; grid-template-columns: minmax(112px, auto) minmax(0, 1fr); align-items: center; gap: 0; margin: 0; min-width: 0;
