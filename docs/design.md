@@ -1189,12 +1189,22 @@ providers. `custom` takes its place: see the provider table above.
 library (the image carries only its `icons/` folder), or a path to an image
 in the tub. A name with an image extension is a file; anything else must be
 a library name. An unknown name or a missing file is a deploy warning, and
-the dashboard shows the default icon. The API and the dashboard change them
+the dashboard falls back as below. The API and the dashboard change them
 by rewriting those two keys of tub.yaml in place (comments kept); an
 uploaded image is saved in the tub as `tub-icon.<ext>`. Tub images are served
 with `Content-Security-Policy: default-src 'none'; sandbox` and only ever
 drawn through `<img>`, so an SVG's script can never run. An update whose
 tub.yaml names no icon or colour keeps the tub's current ones.
+
+Without an icon, `src/known-app.ts` looks for the app the tub runs: the
+template named in tub.yaml's "From Coolify's" line, or else the image of its
+public (or only) service, matched to the images in the template catalogue.
+The tub's name alone never decides it, and neither does a general image such
+as nginx. The API returns the template's slug as `app`, and the dashboard
+draws `/template-icons/<app>.png`. `web/logos.js` lists the logos that fill
+their tile and the light ones that need a dark tile; run
+`python3 scripts/logo-backing.py` in `tubd/` after changing a logo. A tub
+that is no known app gets its first letter on a colour from its name.
 
 ## Templates
 

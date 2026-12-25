@@ -13,6 +13,7 @@ import path from 'node:path';
 import { parse, stringify } from 'yaml';
 import { guessPublics } from './compose-import.ts';
 import { TubError } from './errors.ts';
+import { KnownApps } from './known-app.ts';
 
 export interface Template {
   /** Its name in the catalogue, and the tub's name by default. */
@@ -318,6 +319,13 @@ export class Templates {
       this.all = new Map(list.map((t) => [t.slug, t]));
     }
     return this.all;
+  }
+
+  private known?: Promise<KnownApps>;
+
+  /** The apps the catalogue can recognise in a tub. */
+  apps(): Promise<KnownApps> {
+    return (this.known ??= this.load().then((all) => new KnownApps(all.values())));
   }
 
   private async tested(): Promise<Record<string, { at: string; tub: string }>> {

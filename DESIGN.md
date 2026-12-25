@@ -167,7 +167,7 @@ The [network map](tubd/web/mesh/map.js) should feel like plugging in real equipm
 - The icon at the top left names the machine on screen and switches to another. Opening a tub on another machine switches it too.
 - Keep each machine's icon and color with it wherever it appears.
 - Fleet shows every machine together in the same dashboard. A switch that differs between machines sits halfway.
-- Build it from the dashboard's own parts. Never frame a remote page inside it.
+- Use the dashboard’s own parts and lighting in Desktop. Render all machine pages and the map from the installed app. Fetch the readings and actions from the machine so its version never decides how Desktop looks.
 - Connect, discover and choose a leader without being asked. When a person must act, offer it where they already are.
 - Tubs Desktop needs no phone layout. Check it in a tall window instead.
 
@@ -184,7 +184,7 @@ The aquarium shows in full only on the sign-in screens. Keep it dim behind other
 
 ### Actions and navigation
 
-Use `icon(name, size)` on the 24-unit grid. Give icon buttons accessible names and visible keyboard focus. Keep tub portraits square and center artwork without stretching it. Keep short names below the portraits. Mark the current destination with a light fill. Give each form one primary action, with quieter secondary controls. Renaming is the exception: it shows only the address, with the name editable in it. Enter saves, Escape or a press outside leaves it.
+Use `icon(name, size)` on the 24-unit grid. Give icon buttons accessible names and visible keyboard focus. Keep tub portraits square and center artwork without stretching it. A tub shows the icon it was given, white on its solid color, or black on a pale one. Without one it shows its app's logo, or its first letter on a color from its name. Use `tubMark` for all of them. Keep short names below the portraits. Mark the current destination with a light fill. Give each form one primary action, with quieter secondary controls. Renaming is the exception: it shows only the address, with the name editable in it. Enter saves, Escape or a press outside leaves it.
 
 ### A tub's sections
 
