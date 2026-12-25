@@ -4415,7 +4415,7 @@ body dialog.popup > .popup-note { position: fixed; inset: auto 0 28px; color: #f
 }
 .popup .field:focus-within::before { border-color: #ffffff4d; box-shadow: 0 0 1px #fff8, 0 0 26px #ffffff2e, 0 0 100px #ffffff1c; }
 .popup .field > * { position: relative; }
-.popup .field > span:first-child { grid-area: 1 / 1; padding: 0 6px 0 20px; color: #8a8a8a; font-size: 15px; font-weight: 450; }
+.popup .field > span:first-child { grid-area: 1 / 1; translate: 0 1px; padding: 0 6px 0 20px; color: #8a8a8a; font-size: 15px; font-weight: 450; }
 .popup .field > :is(input, select, textarea) { grid-area: 1 / 2; }
 body .popup.popup .field > :is(input, select, textarea) {
   width: 100%; min-width: 0; height: var(--line-h); min-height: 0; margin: 0; padding: 0 20px 0 14px;
