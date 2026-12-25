@@ -1193,42 +1193,25 @@ input.switch:checked[aria-busy="true"]::after { background: conic-gradient(from 
 .meter.small { height: 4px; }
 .meter-fill { position: absolute; inset: 0; transform-origin: left center; border-radius: inherit; background: var(--tone, var(--ink-2)); transition: transform 400ms var(--ease); }
 
-/* ---- The tubs page: groups, tubs core, hidden ----------------------------- */
+/* ---- The tubs page: folders, tubs core, hidden ----------------------------- */
 .tiles { grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); }
-.group-tile { grid-template-columns: auto minmax(0, 1fr) auto; cursor: pointer; }
-.group-peek { display: none; }
-@media (min-width: 1100px) {
-  .group-tile { grid-column: span 2; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.2fr) auto; }
-  .group-peek { list-style: none; margin: 0; padding: 0 0 0 18px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; border-left: 1px solid var(--edge); }
-  .group-peek li { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 6px 10px; border-radius: 10px; background: oklch(1 0 0 / 0.035); font-size: 13px; font-weight: 600; }
-  .group-peek .peek-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .group-peek .state-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--tone); }
-  .group-peek .mini, .group-peek .mark.mini { width: 20px; height: 20px; }
-}
-.group-tile .tile-name { padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-size: 17px; font-weight: 700; letter-spacing: -0.015em; text-align: left; cursor: pointer; }
-.group-tile .tile-name:focus-visible { outline: none; }
-.group-tile:has(.tile-name:focus-visible) { outline: 2px solid var(--ink); outline-offset: 2px; }
-.group-names { color: var(--ink-3); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.group-chevron { color: var(--ink-3); transition: translate 200ms var(--ease), color 150ms var(--ease); }
-.group-tile:hover .group-chevron { color: var(--ink); translate: 3px 0; }
-/* The folder: up to nine member icons in a little grid, like apps in a folder. */
-.folder {
-  flex: none; display: grid; grid-template-columns: repeat(3, 18px); grid-auto-rows: 18px; gap: 4px; align-content: center; justify-content: center;
-  width: 76px; height: 76px; padding: 8px; border-radius: 20px;
-  background: color-mix(in oklab, var(--ink) 6%, var(--well)); box-shadow: inset 0 0 0 1px oklch(1 0 0 / 0.07);
+button.tile-name { padding: 0; border: 0; background: none; color: var(--ink); font-family: inherit; line-height: inherit; text-align: left; cursor: pointer; }
+/* A folder's tile: its tubs' icons in a small grid where a tub has its own. */
+.folder-icon {
+  flex: none; display: grid; grid-template-columns: repeat(2, 1fr); align-content: start; gap: 3px;
+  width: 48px; height: 48px; padding: 5px; border-radius: 14px;
+  background: #ffffff12; box-shadow: inset 0 0 0 1px #ffffff14;
   transition: transform 200ms var(--ease);
 }
-.group-tile:hover .folder { transform: scale(1.04); }
+.folder-icon.many { grid-template-columns: repeat(3, 1fr); gap: 2px; }
+.folder-icon .mark.mini { width: auto; height: auto; aspect-ratio: 1; border-radius: 5px; box-shadow: none; }
+.folder-icon .mark.mini > :is(i, img) { width: 12px; height: 12px; }
+.folder-icon.many .mark.mini { border-radius: 4px; }
+.folder-icon.many .mark.mini > :is(i, img) { width: 8px; height: 8px; }
 .mini { display: grid; place-items: center; width: 18px; height: 18px; }
-.folder-4 { grid-template-columns: repeat(2, 26px); grid-auto-rows: 26px; gap: 6px; }
-.folder-4 .mini, .folder-4 .mark.mini { width: 26px; height: 26px; border-radius: 8px; }
-.folder-4 .mark.mini > i { width: 15px; height: 15px; }
-.folder-4 .core-mini .icon { width: 15px; height: 15px; }
 .mark.mini { width: 18px; height: 18px; border-radius: 5px; }
 .mark.mini > i { width: 11px; height: 11px; }
 .mark.mini .badge { display: none; }
-.core-mini { border-radius: 5px; color: var(--tone); background: color-mix(in oklab, var(--tone) 18%, var(--surface)); }
-.more-mini { border-radius: 5px; background: var(--raised); color: var(--ink-2); font-size: 9px; font-weight: 700; }
 .core-group { background: color-mix(in oklab, var(--surface) 86%, transparent); border-style: dashed; border-color: oklch(1 0 0 / 0.14); }
 .core-group:hover { border-style: solid; }
 .core-name { display: inline-flex; align-items: center; gap: 7px; }
@@ -1252,21 +1235,19 @@ input.switch:checked[aria-busy="true"]::after { background: conic-gradient(from 
 .fold-count { min-width: 22px; padding: 1px 7px; border-radius: var(--r-pill); background: var(--raised); color: var(--ink-2); font-size: 12px; font-variant-numeric: tabular-nums; text-align: center; }
 .tile .menu { position: relative; }
 
-/* A group opened: its tubs in a dialog, its name editable in place. */
+/* A folder opened: its tubs in a dialog, its name editable in place. */
 dialog.folder-dialog[open] { animation: folder-open 240ms var(--ease); }
 @keyframes folder-open { from { opacity: 0; scale: 0.96; } }
-.folder-title input { font: inherit; max-width: 320px; text-align: center; }
 .folder-tiles { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); max-height: min(60vh, 560px); overflow: auto; padding: 2px; }
 .tag-core { color: var(--ink-2); border-style: dashed; }
 
-/* Tags and group: where it shows (a segmented choice), the group, tag chips. */
+/* A segmented choice, and tag chips. */
 .seg { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; border-radius: var(--r-md); background: var(--well); border: 1px solid var(--edge); }
 .seg-opt { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 36px; padding: 0 12px; border-radius: 9px; color: var(--ink-2); font-size: 13.5px; font-weight: 650; cursor: pointer; white-space: nowrap; transition: background 150ms var(--ease), color 150ms var(--ease); }
 .seg-opt:hover { color: var(--ink); }
 .seg-opt input { position: absolute; opacity: 0; pointer-events: none; }
 .seg-opt:has(input:checked) { background: var(--raised); color: var(--ink); box-shadow: 0 1px 0 oklch(1 0 0 / 0.06) inset, 0 2px 8px -2px oklch(0 0 0 / 0.5); }
 .seg-opt:has(input:focus-visible) { outline: 2px solid var(--ink); outline-offset: 1px; }
-.organize-form { margin-top: 18px; }
 .tag-input { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 40px; padding: 5px 6px; border-radius: var(--r-sm); border: 1px solid var(--edge-hi); background: var(--well); }
 .tag-input:focus-within { outline: 2px solid var(--ink); outline-offset: 1px; }
 .tag-input input[type="text"] { flex: 1; min-width: 120px; min-height: 28px; padding: 0 6px; border: 0; background: none; }
@@ -1451,7 +1432,7 @@ dialog.folder-dialog[open] { animation: folder-open 240ms var(--ease); }
 
 @media (prefers-reduced-motion: reduce) {
   .skel, .shimmer, input.switch[aria-busy="true"]::after { animation: none; }
-  .meter-fill, .folder, .group-chevron { transition: none; }
+  .meter-fill, .folder-icon { transition: none; }
   dialog.folder-dialog[open] { animation: none; }
 }
 @media (max-width: 560px) {
@@ -1571,7 +1552,7 @@ tubd-style { display: none; }
   --blur: blur(20px) saturate(1.2);
 }
 /* Panes and tiles are all one quiet surface: no tinted edges, no glows. */
-.tile[data-tone], .group-tile, .core-group { border-color: var(--glass-edge); border-style: solid; }
+.tile[data-tone], .core-group { border-color: var(--glass-edge); border-style: solid; }
 .tile[data-tone="busy"] { border-color: var(--glass-edge); }
 
 /* ---- A page of sections: the floating sidebar and the stage ----------------- */

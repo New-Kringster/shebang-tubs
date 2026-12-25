@@ -120,6 +120,10 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     setInstanceMesh: async (on) => (calls.push(`instance mesh ${on}`), { on, sync: { running: true, done: 0, total: 2, errors: {} } }),
     organize: async (n, o) => (calls.push(`organize ${n} ${JSON.stringify(o)}`), { name: n, createdAt: '', services: [], ...(o.tags ? { tags: o.tags as string[] } : {}) }),
     groups: async () => [{ name: 'media', tubs: ['notes'] }],
+    makeGroup: async (tubs, name) => (calls.push(`make group ${JSON.stringify(tubs)} ${String(name)}`), { name: 'New folder', tubs: tubs as string[] }),
+    keepGroupOpen: async (g, on) => (calls.push(`group ${g} open ${on}`), { name: g, open: on }),
+    pageOrder: () => ({ order: { main: ['folder:media', 'films'] }, open: [] }),
+    setPageOrder: async (scope, order) => (calls.push(`order ${scope} ${JSON.stringify(order)}`), { order: { [scope]: order as string[] }, open: [] }),
     renameGroup: async (from, to) => (calls.push(`group ${from} -> ${String(to)}`), { name: String(to) }),
     ungroup: async (g) => (calls.push(`ungroup ${g}`), { deleted: g }),
     core: async () => [{ id: 'tubd-edge-x', kind: 'frpc' as const, label: 'tubs.dev relay connector', image: 'fatedier/frpc:v0.72.0', state: 'running', status: 'Up 2 hours' }],
@@ -1031,6 +1035,10 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.deepEqual(await (await req('GET', '/v1/groups', { headers: key() })).json(), [{ name: 'media', tubs: ['notes'] }]);
     assert.equal((await req('PUT', '/v1/groups/media', { body: { name: 'films' }, headers: key() })).status, 200);
     assert.equal((await req('DELETE', '/v1/groups/films', { headers: key() })).status, 200);
+    assert.equal((await req('POST', '/v1/groups', { body: { tubs: ['notes'] }, headers: key() })).status, 200);
+    assert.equal((await req('PUT', '/v1/groups/media/open', { body: { on: true }, headers: key() })).status, 200);
+    assert.equal((await req('PUT', '/v1/tubs-order', { body: { scope: 'main', order: ['films'] }, headers: key() })).status, 200);
+    assert.deepEqual(await (await req('GET', '/v1/tubs-order', { headers: key() })).json(), { order: { main: ['folder:media', 'films'] }, open: [] });
     const core = (await (await req('GET', '/v1/core', { headers: key() })).json()) as { kind: string }[];
     assert.equal(core[0]?.kind, 'frpc');
     assert.equal(await (await req('GET', '/v1/core/tubd-edge-x/logs', { headers: key() })).text(), 'logs of tubd-edge-x\n');
@@ -1038,7 +1046,7 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.equal((await req('POST', '/v1/core/tubd-edge-x/restart', { headers: owner() })).status, 200);
     const usage = (await (await req('GET', '/v1/services/usage', { headers: owner() })).json()) as { items: { id: string }[] };
     assert.equal(usage.items[0]?.id, 'mesh');
-    assert.deepEqual(calls.splice(0), ['organize notes {"tags":["core"],"group":"media"}', 'group media -> films', 'ungroup films', 'core restart tubd-edge-x']);
+    assert.deepEqual(calls.splice(0), ['organize notes {"tags":["core"],"group":"media"}', 'group media -> films', 'ungroup films', 'make group ["notes"] undefined', 'group media open true', 'order main ["films"]', 'core restart tubd-edge-x']);
   });
 
   it('restricts binary database transfers and checks confirmation before restoring', async () => {

@@ -126,7 +126,9 @@ Apps links to one running web service per visible tub. Prefer an active public a
 
 Activity uses seven rows of hourly squares, with today at the bottom. Open history for one full-width chart with a range selector, latest value, average and peak. Keep the two-hour CPU and memory samples consistent with the resource cards.
 
-Keep Tubs core in the toolbar and folders above the grid. Dim paused and stopped tubs while keeping their actions legible. Size action groups to fit their controls.
+Keep Tubs core in the toolbar. A folder is a tile among the tubs: its tubs' icons, its name and how many run. Kept open, it is a section with a heading and its tubs beneath, above the rest. Hold a tile to move it. Past another tile's middle it takes that place; held over the middle of a folder or a tub it joins it, and the tile that will take it lights up. Outside its own folder it comes out. Every drag has a menu item that does the same. Say "folder" in the interface; `group` is its name in tub.yaml and the API.
+
+Dim paused and stopped tubs while keeping their actions legible. Size action groups to fit their controls.
 
 ### Actions and navigation
 
