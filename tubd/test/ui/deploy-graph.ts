@@ -65,6 +65,15 @@ try {
     await ask(p).getByRole('button', { name: 'Cancel' }).click();
     await ask(p).waitFor({ state: 'detached' });
 
+    // A click leaves nothing behind: cancelled with the mouse, the button goes when the mouse does.
+    await p.mouse.click(2, 2);
+    await row(p, 'Add search').hover();
+    await revert.click();
+    await ask(p).getByRole('button', { name: 'Cancel' }).click();
+    await ask(p).waitFor({ state: 'detached' });
+    await p.mouse.move(2, 2);
+    await p.waitForFunction(() => getComputedStyle(document.querySelector('[data-row=m5] .dg-revert')!).opacity === '0');
+
     // The row opens its log, with the same button.
     await row(p, 'Tag filters').locator('.dg-open').click();
     const log = p.locator('dialog.log-dialog');
