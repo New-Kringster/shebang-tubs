@@ -47,11 +47,6 @@ The command line tool is all you need, wherever you run:
   whose function keeps form entries in KV), `whiteboard` (a shared board with temporary agent access), `app` (a web app with Postgres,
   export and restore wired). Each one's README says what to change. `new`
   alone describes them.
-- `design [--css]`: the owner's design system, if they set one (topic `ui`);
-  `--css` prints it as CSS variables to copy into the tub. `design set
-  <file.json>` when the owner asks for one, and to change it whenever they
-  say what they like or don't about how their apps look; `design clear`
-  when they ask (`help design` shows the file).
 - `deploy <folder> --wait`: a new name makes a new tub; an existing one gets
   the new code and keeps its data, secrets and port. It carries code only
   (`data/`, `restore/` and `.env` stay behind). It stops if the upload would
