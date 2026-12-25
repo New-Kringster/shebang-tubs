@@ -21,10 +21,19 @@ async function open(mode: string, phone = false): Promise<Page> {
 const row = (p: Page, title: string) => p.locator('.dg-rows .dg-row', { hasText: title });
 const ask = (p: Page) => p.locator('dialog.confirm-dialog');
 const opacity = (p: Page, title: string) => row(p, title).evaluate((el) => Number(getComputedStyle(el).opacity));
-/** A popup has a question, Cancel and what it does, and nothing else. */
-async function asks(p: Page, title: string, act: string): Promise<void> {
+/** A popup says what it does to what, with that name standing out, then Cancel and the action, and nothing else. */
+async function asks(p: Page, does: string, key: string, act: string): Promise<void> {
   await ask(p).waitFor();
-  assert.equal(await ask(p).locator('h2').innerText(), title);
+  const title = `${does} ${key}`;
+  assert.equal(await ask(p).getAttribute('aria-label'), title);
+  const [small, large] = [ask(p).locator('.ask-act'), ask(p).locator('.ask-key')];
+  assert.deepEqual([await small.innerText(), await large.innerText()], [does, key]);
+  // Both at once: the popup may still be moving into place.
+  const [a, b] = await ask(p).locator('h2').evaluate((h2) => [...h2.querySelectorAll('.ask-act, .ask-key')].map((el) => {
+    const [css, box] = [getComputedStyle(el), el.getBoundingClientRect()];
+    return { size: parseFloat(css.fontSize), color: css.color, top: box.top, bottom: box.bottom };
+  }));
+  assert.ok(b.size > a.size * 1.3 && b.top >= a.bottom && a.color !== b.color, `the name is larger, brighter and on its own line: ${JSON.stringify([a, b])}`);
   assert.deepEqual(await ask(p).locator('.actions button').allInnerTexts(), ['Cancel', act]);
   assert.equal((await ask(p).innerText()).replace(/\s+/g, ' ').trim(), `${title} Cancel ${act}`);
   assert.equal(await ask(p).locator('input').count(), 0);
@@ -61,7 +70,7 @@ try {
     assert.equal(await row(p, 'Handle expired').locator('button').count(), 1);
 
     await p.keyboard.press('Enter');
-    await asks(p, 'Revert to "Add search"?', 'Revert');
+    await asks(p, 'Revert to', 'Add search', 'Revert');
     await ask(p).getByRole('button', { name: 'Cancel' }).click();
     await ask(p).waitFor({ state: 'detached' });
 
@@ -79,7 +88,7 @@ try {
     const log = p.locator('dialog.log-dialog');
     await log.locator('.dg-publish').click();
     await log.waitFor({ state: 'detached' });
-    await asks(p, 'Publish "Tag filters in the sidebar"?', 'Publish');
+    await asks(p, 'Publish', 'Tag filters in the sidebar', 'Publish');
     const sent = p.waitForRequest((r) => r.url().endsWith('/v1/tubs/notes/publish'));
     await ask(p).getByRole('button', { name: 'Publish' }).click();
     const body = (await sent).postDataJSON() as { deploy: string; live: string };
@@ -98,7 +107,7 @@ try {
     assert.deepEqual(new Set(await p.locator('.dg-snap .dg-state').allInnerTexts()), new Set(['Automatic snapshot', 'You made this snapshot']));
     await p.locator('.dg-snap').first().hover();
     await p.locator('.dg-snap .dg-revert').first().click();
-    await asks(p, 'Revert app and data to 5 mins ago?', 'Revert');
+    await asks(p, 'Revert app, data and .env to', '5 mins ago', 'Revert');
     await p.keyboard.press('Escape');
 
     // Show all, and back.
@@ -114,7 +123,7 @@ try {
     assert.equal(await p.locator('.dg-version', { hasText: 'Add search' }).count(), 0);
     await p.locator('.dg-version').first().hover();
     await p.locator('.dg-version .dg-revert').first().click();
-    await asks(p, 'Revert to "Edited config/app.json"?', 'Revert');
+    await asks(p, 'Revert to', 'Edited config/app.json', 'Revert');
     await p.keyboard.press('Escape');
     await ask(p).waitFor({ state: 'detached' });
 
@@ -147,7 +156,7 @@ try {
     assert.equal(await row(p, 'Add search').locator('.dg-revert').isVisible(), false);
     await row(p, 'Add search').locator('.dg-open').tap();
     await p.locator('dialog.log-dialog .dg-revert').tap();
-    await asks(p, 'Revert to "Add search"?', 'Revert');
+    await asks(p, 'Revert to', 'Add search', 'Revert');
     await ask(p).getByRole('button', { name: 'Cancel' }).tap();
     await ask(p).waitFor({ state: 'detached' });
     // What has no log shows its button there.

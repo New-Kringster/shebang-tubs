@@ -3,7 +3,7 @@
 // through /v1/hub, the same API agents use.
 import { createMap } from './map.js';
 import { endpointPicker, rackColor, validColor, vlanColors, vlanInk } from './vlan.js';
-import { ago, api, bytes, clear, confirmAction, copyable, dialog, deviceLabel, failed, field, glyph, h, machineIcon, ms, osName, ownHead, hosted, pathOf, pathSentence, portsLabel, rate, RELAY_WHY, s, selectorLabel, statusDot, toast, until, whenSignedOut } from './ui.js';
+import { ago, api, bytes, clear, confirmAction, copyable, dialog, deviceLabel, failed, field, glyph, h, machineIcon, ms, notable, osName, ownHead, hosted, pathOf, pathSentence, portsLabel, rate, RELAY_WHY, s, selectorLabel, statusDot, toast, until, whenSignedOut } from './ui.js';
 
 const PAGES = [
   { id: 'topology', path: '/mesh/', label: 'Network center', icon: 'M4 6h5v4H4zM15 6h5v4h-5zM9.5 15h5v4h-5zM6.5 10v2.5h11V10M12 12.5V15' },
@@ -723,7 +723,7 @@ function vlanColorPicker(net) {
 
 function vlanColorDialog(net) {
   const picker = vlanColorPicker(net);
-  const { el } = dialog(['Color for ', vlanName(net.name)], () => picker.el, [
+  const { el } = dialog(['Color for', vlanName(net.name)], () => picker.el, [
     { label: 'Save', kind: 'primary', submit: true, run: async close => {
       const color = picker.read();
       await api('/v1/hub/networks/' + encodeURIComponent(net.name), 'PUT', { color });
@@ -908,7 +908,7 @@ function wirePanel(sel, rules) {
       // Narrowing existing access requires selecting that direction explicitly.
       if (!name && lists.length === 2 && !lists.every(target)) lists = lists.filter(list => !target(list));
       const up = selected === back;
-      if (removing && !await confirmAction('Remove ' + name + '?',
+      if (removing && !await confirmAction(['Remove', name],
         (lists.length === 2 ? 'Both ways' : selectorLabel(up ? b : a) + ' → ' + selectorLabel(up ? a : b)) +
         '. Other rules and shared VLAN access remain.', 'Remove')) return;
       try {
@@ -1015,7 +1015,7 @@ async function plug(n, network) {
   const text = reconnect
     ? ['Restore access on ', vlanName(to), ' under current rules', to !== n.network ? ' with a new address.' : '.']
     : 'Mesh traffic stops, but the address and rules stay saved.';
-  if (!await confirmAction(reconnect ? `Reconnect ${n.name}?` : 'Unplug from this network?', text,
+  if (!await confirmAction(reconnect ? ['Reconnect', n.name] : 'Unplug from this network?', text,
     reconnect ? 'Reconnect' : 'Unplug', reconnect ? 'primary' : 'danger',
     reconnect ? null : unplugPreview('node:' + n.name, to))) return;
   try {
@@ -1046,7 +1046,7 @@ async function moveNode(name, network) {
   const n = nodeByName(name);
   const net = networkByName(network);
   if (!n || !net || n.network === network) return;
-  const ok = await confirmAction([`Move ${name} to `, vlanName(network), '?'], `Connections drop, but device rules follow it to a new address in ${net.subnet}.`, 'Move', 'primary');
+  const ok = await confirmAction([`Move ${name} to`, vlanName(network)], ['Connections drop, but device rules follow it to a new address in ', notable(net.subnet), '.'], 'Move', 'primary');
   if (!ok) return;
   try {
     const moved = await api(`/v1/hub/nodes/${n.id}`, 'PATCH', { network });
@@ -1069,7 +1069,7 @@ async function setDisabled(n, disabled, box) {
 }
 
 async function removeNode(n) {
-  if (!(await confirmAction(`Remove ${n.name}?`, 'Access ends immediately, device rules are deleted and rejoining requires a new code.', 'Remove'))) return;
+  if (!(await confirmAction(['Remove', n.name], 'Access ends immediately, device rules are deleted and rejoining requires a new code.', 'Remove'))) return;
   try {
     await api(`/v1/hub/nodes/${n.id}`, 'DELETE');
     toast(`${n.name} removed`);
@@ -1081,7 +1081,7 @@ async function removeNode(n) {
 }
 
 async function deleteNetwork(net) {
-  if (!(await confirmAction(['Delete ', vlanName(net.name), '?'], `Frees ${net.subnet} for reuse.`, 'Delete'))) return;
+  if (!(await confirmAction(['Delete', vlanName(net.name)], ['Frees ', notable(net.subnet), ' for reuse.'], 'Delete'))) return;
   try {
     await api(`/v1/hub/networks/${net.name}`, 'DELETE');
     toast(h('span', {}, vlanName(net.name), ' deleted'));
@@ -1591,7 +1591,7 @@ function chooseDestination(from) {
   const search = h('input', { type: 'search', placeholder: 'Find destination', 'aria-label': 'Find a destination' });
   const list = h('div', { class: 'destinations' });
   const blocked = networkByName(endpointNetwork(from))?.isolated || (from.startsWith('node:') && nodeByName(source.name)?.disabled);
-  dialog('Connect from ' + source.name, close => {
+  dialog(['Connect from', source.name], close => {
     function option(name, detail, icon, action) {
       return h('button', { type: 'button', class: 'destination', onclick: () => { close(); action(); } },
         h('span', { class: 'dest-icon' }, icon),
@@ -1658,7 +1658,7 @@ function attachTunnel(id,target) {
   if(!t || !target || target.startsWith('tunnel:')) return;
   const key=node?'node:'+node.id:'net:'+target;
   const what=node?'device '+node.name:'network '+target+' and all current and future devices';
-  dialog('Share via '+t.name+'?',()=>h('p',{},'Your friend sees names and mesh addresses for '+what+'. Incoming ports: '+(t.inbound.join(', ')||'blocked')+'.'),
+  dialog(['Share via',t.name],()=>h('p',{},'Your friend sees names and mesh addresses for ',notable(what),'. Incoming ports: ',notable(t.inbound.join(', ')||'blocked'),'.'),
     [{label:'Share',kind:'primary',run:async()=>{await changeTunnel({op:'attach',id,target:key});try{sessionStorage.removeItem('mesh-source:'+id);}catch{}tunnelDetails(id);}}]);
 }
 
@@ -1727,7 +1727,7 @@ function tunnelDetails(id) {
       t.remote.length?t.remote.map(r=>h('div',{},r.type==='Network'?h('strong',{},r.name):null,r.devices.map(n=>row(n.name,h('code',{},n.address))))):hint('Nothing shared yet.'),
       hint('They allow traffic on '+(t.outbound.join(', ')||'no ports')+'.')]
   ],[{label:t.pending?'Cancel code':'Remove tunnel',kind:'danger',run:async()=>{
-    if(!await confirmAction('Remove '+t.name+'?','Disconnects both sides and invalidates the code.','Remove')) return false;
+    if(!await confirmAction(['Remove',t.name],'Disconnects both sides and invalidates the code.','Remove')) return false;
     await changeTunnel({op:'remove',id});
   }},...t.pending?[]:[{label:'Save',kind:'primary',submit:true,run:async()=>{
     await changeTunnel({op:'rules',id,ports:ports.value.split(',').map(p=>p.trim()).filter(Boolean)});
@@ -2000,7 +2000,7 @@ function pageSettings(page) {
           icon: 'key',
           title: k.name,
           sub: `Made ${ago(k.createdAt)}, ${k.lastUsedAt ? `last used ${ago(k.lastUsedAt)}` : 'never used'}`,
-          trail: h('button', { class: 'btn ghost icon-btn small danger', title: `Revoke ${k.name}`, 'aria-label': `Revoke ${k.name}`, onclick: async () => { if (await confirmAction(`Revoke ${k.name}?`, 'Key access ends immediately, but enrolled devices stay on the mesh.', 'Revoke')) { await api(`/v1/hub/keys/${encodeURIComponent(k.id)}`, 'DELETE').then(() => toast(`${k.name} revoked`)).catch(failed); loadKeys(); } } }, glyph('trash', 14)),
+          trail: h('button', { class: 'btn ghost icon-btn small danger', title: `Revoke ${k.name}`, 'aria-label': `Revoke ${k.name}`, onclick: async () => { if (await confirmAction(['Revoke', k.name], 'Key access ends immediately, but enrolled devices stay on the mesh.', 'Revoke')) { await api(`/v1/hub/keys/${encodeURIComponent(k.id)}`, 'DELETE').then(() => toast(`${k.name} revoked`)).catch(failed); loadKeys(); } } }, glyph('trash', 14)),
         })))
       : emptyLine('No mesh keys yet.'));
   };

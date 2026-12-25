@@ -2775,7 +2775,7 @@ async function folderPicker(t, after) {
         }
       } }, typeof ic === 'string' ? icon(ic, 18) : ic, h('span', {}, words), here ? icon('check', 16) : null);
     return [
-      h('h2', {}, `Move ${t.name} to`),
+      headline(['Choose a folder for', t.name]),
       h('div', { class: 'folder-choices' },
         ...folders.map((f) => choice(folderGlyph(f.color, 18), f.name, () => putInFolder(t.name, f.name), f.name === t.group)),
         choice('plus', 'New folder', async () => {
@@ -2785,7 +2785,7 @@ async function folderPicker(t, after) {
         }),
         t.group ? choice('x', 'No folder', () => putInFolder(t.name, null)) : null),
     ];
-  }, `Move ${t.name} to a folder`);
+  }, `Choose a folder for ${t.name}`);
 }
 
 /** A tub's own labels. Where it is listed has its own actions. @param {Tub} t @param {() => Promise<void>} after */
@@ -2837,7 +2837,7 @@ function tagsDialog(t, after) {
       },
     }, error, chips, h('div', { class: 'actions' }, save));
     saveOnEdit(form, save);
-    return [h('h2', {}, `Tags for ${t.name}`), form];
+    return [headline(['Tags for', t.name]), form];
   });
 }
 
@@ -2995,7 +2995,7 @@ function folderColors(saved, paint, save) {
 
 /**
  * One field and one button about a folder. `run` gets the path typed.
- * @param {{title:string, words?:string, label:string, value?:string, act:string, folders?:string[], colors?:Record<string,string>, run:(path:string) => Promise<void>}} o
+ * @param {{title:Headline, words?:string, label:string, value?:string, act:string, folders?:string[], colors?:Record<string,string>, run:(path:string) => Promise<void>}} o
  */
 function folderDialog(o) {
   dialog(close => {
@@ -3013,7 +3013,7 @@ function folderDialog(o) {
     };
     input.oninput = sync;
     sync();
-    return [h('h2', {}, o.title), o.words ? h('p', { class:'lead' }, o.words) : null,
+    return [headline(o.title), o.words ? h('p', { class:'lead' }, o.words) : null,
       h('form', { class:'cdn-form', onsubmit:async (/** @type {SubmitEvent} */ e) => {
         e.preventDefault();
         if (save.disabled) return;
@@ -3035,7 +3035,7 @@ async function showCdn() {
   const upload = btn('upload', 'Upload files', { class: 'btn btn-primary cdn-upload', onclick: () => edit(false) });
   const create = btn('plus', 'New function', { class: 'btn cdn-create', onclick: () => edit(true) });
   const newFolder = btn('folder', 'New folder', { class: 'btn cdn-new-folder', onclick: () => folderDialog({
-    title: folder ? 'New folder in ' + lastPart(folder) : 'New folder', label: 'Name', act: 'Create',
+    title: folder ? ['New folder in', lastPart(folder)] : 'New folder', label: 'Name', act: 'Create',
     run: async name => { await api('POST', '/v1/cdn/folders', { path: within(folder, name) }); await refresh(); },
   }) });
   const crumbs = h('nav', { class: 'cdn-crumbs', 'aria-label': 'Folder', hidden: true });
@@ -3067,7 +3067,7 @@ async function showCdn() {
   /** @param {CdnItem} item */
   async function remove(item) {
     const used = items.filter(r => r.refs.includes(item.path)).map(r => r.path);
-    if (!await confirmDialog({ title: 'Delete ' + item.path + '?', words: 'The public link will stop working.' + (used.length ? ' Linked from ' + used.join(', ') + '.' : ''), act: 'Delete', danger: true })) return;
+    if (!await confirmDialog({ title: ['Delete', item.path], words: ['The public link will stop working.', ...(used.length ? [' Linked from ', notable(used.join(', ')), '.'] : [])], act: 'Delete', danger: true })) return;
     await api('DELETE', '/v1/cdn/' + item.id);
     await refresh();
   }
@@ -3080,7 +3080,7 @@ async function showCdn() {
   function moveItems(moving) {
     const from = moving.every(i => i.folder === moving[0].folder) ? moving[0].folder : undefined;
     folderDialog({
-      title: 'Move ' + (moving.length === 1 ? lastPart(moving[0].path) : count(moving.length)), words: moving.length === 1 ? 'Its link stays the same.' : 'Their links stay the same.',
+      title: ['Move', moving.length === 1 ? lastPart(moving[0].path) : count(moving.length)], words: moving.length === 1 ? 'Its link stays the same.' : 'Their links stay the same.',
       label: 'Folder', value: from, act: 'Move', folders, colors,
       run: async to => { await api('POST', '/v1/cdn/move', { ids: moving.map(i => i.id), folder: to }); picked = null; await refresh(); },
     });
@@ -3105,16 +3105,16 @@ async function showCdn() {
       else delete colors[path];
     }),
     { icon: 'pencil', label: 'Rename', onclick: () => folderDialog({
-      title: 'Rename ' + lastPart(path), label: 'Name', value: lastPart(path), act: 'Rename',
+      title: ['Rename', lastPart(path)], label: 'Name', value: lastPart(path), act: 'Rename',
       run: async name => { const to = within(upFrom(path), name); await api('PUT', '/v1/cdn/folders', { path, to }); await follow(path, to); },
     }) },
     { icon: 'folder', label: 'Move', onclick: () => folderDialog({
-      title: 'Move ' + lastPart(path), words: 'Links stay the same.', label: 'Folder', value: upFrom(path), act: 'Move', folders: folders.filter(f => !inside(f, path)), colors,
+      title: ['Move', lastPart(path)], words: 'Links stay the same.', label: 'Folder', value: upFrom(path), act: 'Move', folders: folders.filter(f => !inside(f, path)), colors,
       run: async base => { const to = within(base, lastPart(path)); await api('PUT', '/v1/cdn/folders', { path, to }); await follow(path, to); },
     }) },
     { icon: 'trash', label: 'Delete folder', danger: true, onclick: async () => {
       const holds = items.some(i => inside(i.folder, path)) || folders.some(f => f !== path && inside(f, path));
-      if (!await confirmDialog({ title: 'Delete folder ' + lastPart(path) + '?', words: holds ? 'Everything in it moves to ' + (upFrom(path) || 'the top level') + ' and keeps its link.' : 'It’s empty.', act: 'Delete folder', danger: true })) return;
+      if (!await confirmDialog({ title: ['Delete folder', lastPart(path)], words: holds ? ['Everything in it moves to ', notable(upFrom(path) || 'the top level'), ' and keeps its link.'] : 'It’s empty.', act: 'Delete folder', danger: true })) return;
       try { await api('DELETE', '/v1/cdn/folders?' + new URLSearchParams({ path })); await follow(path, upFrom(path)); }
       catch (err) { toast(err instanceof Error ? err.message : String(err), 'bad'); }
     } },
@@ -4148,7 +4148,7 @@ function oldImages() {
       const remove = btn('trash', `Remove them (${bytes(r.bytes)})`, {
         class: 'btn btn-small',
         onclick: async () => {
-          if (!(await confirmDialog({ title: 'Remove unused images?', words: `${n} image${n === 1 ? '' : 's'} (${bytes(r.bytes)}) will be rebuilt or downloaded if needed.`, act: 'Remove', danger: true, icon: 'trash' }))) return;
+          if (!(await confirmDialog({ title: ['Remove unused images', `${n} image${n === 1 ? '' : 's'}, ${bytes(r.bytes)}`], words: 'Rebuilt or downloaded again if needed.', act: 'Remove', danger: true, icon: 'trash' }))) return;
           const slip = printSlip('Clean up old images');
           try {
             /** @type {{ removed: number, bytes: number }} */
@@ -4255,8 +4255,8 @@ function diskPanel(name) {
   /** @param {boolean} toDisk */
   const confirmMove = (toDisk) =>
     dialog((close) => [
-      h('h2', {}, toDisk ? `Move ${name} to disk?` : `Move ${name} to folder?`),
-      h('p', { class: 'lead' }, toDisk ? `${machineDiskWords(info?.machine ?? { kind: 'sparse', on: true }).replace(/^Each new tub's data\/ is/, 'Its data/ becomes')} The tub stops during copying, then restarts.` : 'The tub stops while data moves, then restarts without the disk.'),
+      headline([toDisk ? 'Move to a disk of its own' : 'Move to a plain folder', name]),
+      h('p', { class: 'lead' }, toDisk ? `${machineDiskWords(info?.machine ?? { kind: 'sparse', on: true }).replace(/^Each new tub's data\/ is/, 'Its data/ becomes')} ` : '', notable('The tub stops'), toDisk ? ' during copying, then restarts.' : ' while data moves, then restarts without the disk.'),
       h('div', { class: 'actions' }, h('button', { class: 'btn btn-primary', type: 'button', onclick: () => (close(), change({ disk: toDisk }, toDisk ? 'Moving its data onto a disk' : 'Moving its data into a folder')) }, 'Move')),
     ]);
 
@@ -6570,7 +6570,7 @@ async function showOverview(advanced) {
         inspect('Version ' + version, [h('p', {}, updates?.online ? 'Check for this release in Update settings first.' : 'Install a host updater first.'), updateSettings()]);
         return;
       }
-      if (!await confirmDialog({ title:'Update to ' + version + '?', words:'Updating at the next check may briefly disconnect the dashboard.', act:'Update', icon:'download' })) return;
+      if (!await confirmDialog({ title:['Update to', version], words:'Updating at the next check may briefly disconnect the dashboard.', act:'Update', icon:'download' })) return;
       updateNews.disabled = true;
       try {
         const fresh = await api('GET','/v1/updates');
@@ -8203,7 +8203,7 @@ function servicesPanel(name) {
 
 /** Takes every address of a tub down for good. @param {string} name @param {() => Promise<void>} refresh */
 async function makePrivate(name, refresh) {
-  if (!(await confirmDialog({ title: `Remove all ${name} addresses?`, words: 'Web access ends until you add an address. Local access continues.', act: 'Remove', danger: true, icon: 'lock' }))) return;
+  if (!(await confirmDialog({ title: ['Remove all addresses of', name], words: 'Web access ends until you add an address. Local access continues.', act: 'Remove', danger: true, icon: 'lock' }))) return;
   try {
     await api('DELETE', `/v1/tubs/${encodeURIComponent(name)}/domain`);
   } catch {
@@ -8693,7 +8693,7 @@ function buildSettingsDialog(name, src, after) {
       h('div', { class: 'actions' }, save),
     );
     saveOnEdit(form,save);
-    return [h('h2', {}, 'GitHub deployments'), h('p', { class: 'lead' }, `${name} · ${src.repo}`), form];
+    return [headline(['GitHub deployments for', name]), h('p', { class: 'lead' }, 'From ', notable(src.repo)), form];
   });
 }
 
@@ -9317,14 +9317,14 @@ function deploysPanel(name) {
     const g = /** @type {DeployGraph} */ (graph);
     const from = g.branches.find((b) => b.key === d.branch);
     return d.can === 'revert'
-      ? confirmDialog({ title: `Revert to "${clip(d.title)}"?`, act: 'Revert', danger: true, cancel: true, run: () => send(`Revert ${name}`, `${base}/revert`, { version: d.version }, 'Reverted') })
-      : confirmDialog({ title: `Publish "${clip(d.title)}"?`, act: 'Publish', cancel: true, run: () => send(`Publish to ${name}`, `${base}/publish`, { deploy: d.id, ...(g.live?.version ? { live: g.live.version } : {}) }, `Published ${from?.main ? clip(d.title) : from?.name}`) });
+      ? confirmDialog({ title: ['Revert to', clip(d.title)], act: 'Revert', danger: true, cancel: true, run: () => send(`Revert ${name}`, `${base}/revert`, { version: d.version }, 'Reverted') })
+      : confirmDialog({ title: ['Publish', clip(d.title)], act: 'Publish', cancel: true, run: () => send(`Publish to ${name}`, `${base}/publish`, { deploy: d.id, ...(g.live?.version ? { live: g.live.version } : {}) }, `Published ${from?.main ? clip(d.title) : from?.name}`) });
   };
   /** @param {GraphSnapshot} x */
   const restore = (x) => {
     const then = longAgo(x.at);
     return confirmDialog({
-      title: `Revert ${x.code ? 'app and data' : 'data'} to ${then === 'just now' ? 'a moment ago' : then}?`, act: 'Revert', danger: true, cancel: true,
+      title: [`Revert ${x.code ? 'app, data' : 'data'} and .env to`, then === 'just now' ? 'a moment ago' : then], act: 'Revert', danger: true, cancel: true,
       run: () => send(`Revert ${name}`, `${base}/snapshots/${encodeURIComponent(x.id)}/restore`, { code: !!x.code }, 'Reverted'),
     });
   };
@@ -9355,7 +9355,7 @@ function deploysPanel(name) {
       { icon: 'file', label: 'Show log', onclick: openLog },
       b.tub && b.openUrl ? { icon: 'box', label: b.tub, href: `#/tub/${encodeURIComponent(b.tub)}` } : null,
       b.url ? { icon: 'github', label: b.pr ? `#${b.pr}` : 'GitHub', href: b.url } : null,
-      b.byHand ? { icon: 'x', label: 'Stop preview', danger: true, onclick: () => void confirmDialog({ title: `Stop the ${b.name} preview and delete its test data?`, act: 'Stop preview', danger: true, cancel: true, run: () => send(`Stop ${b.name}'s preview`, `${base}/branches/preview/stop`, { branch: b.name }, 'Preview stopped') }) } : null,
+      b.byHand ? { icon: 'x', label: 'Stop preview', danger: true, onclick: () => void confirmDialog({ title: ['Stop the preview and delete the test data of', b.name ?? 'this branch'], act: 'Stop preview', danger: true, cancel: true, run: () => send(`Stop ${b.name}'s preview`, `${base}/branches/preview/stop`, { branch: b.name }, 'Preview stopped') }) } : null,
     ]) : null;
     items?.querySelector('button')?.setAttribute('data-k', `menu ${b.key}`);
     return h('li', { class: `dg-row${d.live ? ' is-live' : ''}${b.main ? '' : b.state === 'open' ? ' is-side' : ' is-ended'}`, dataset: { b: b.key, c: String(b.color), row: d.id }, style: `--fade:${fade}` },
@@ -9417,7 +9417,7 @@ items));
       return h('li', { class: 'dg-row dg-version' },
         h('span', { class: 'dg-open' }, h('span', { class: 'dg-words' }, h('span', { class: 'dg-title' }, title), h('span', { class: 'dg-state' }, `${byWho(v.by).word} · `, time(v.at)))),
         h('span', { class: 'dg-acts' }, v.sha === tub?.version ? h('span', { class: 'dg-live-tag' }, 'Live') : h('button', { type: 'button', class: 'btn btn-small dg-act dg-revert', disabled: !!tub?.activity, 'data-k': `version ${v.sha}`, 'aria-label': `Revert to ${title}`, onclick: () =>
-          void confirmDialog({ title: `Revert to "${clip(title)}"?`, act: 'Revert', danger: true, cancel: true, run: () => send(`Revert ${name}`, `${base}/revert`, { version: v.sha }, 'Reverted') }) }, 'Revert')));
+          void confirmDialog({ title: ['Revert to', clip(title)], act: 'Revert', danger: true, cancel: true, run: () => send(`Revert ${name}`, `${base}/revert`, { version: v.sha }, 'Reverted') }) }, 'Revert')));
     }));
   };
 
@@ -9523,7 +9523,7 @@ items));
         };
         // Off, the next check removes them.
         const some = p.on && graph?.branches.some((b) => b.state === 'open' && b.pr && b.openUrl);
-        if (some) await confirmDialog({ title: 'Stop pull request previews and delete their test data?', act: 'Stop previews', danger: true, cancel: true, run: set });
+        if (some) await confirmDialog({ title: ['Stop automatic previews and delete', 'their test data'], act: 'Stop previews', danger: true, cancel: true, run: set });
         else await set().catch(() => undefined);
       } },
       { icon: 'refresh', label: 'Check GitHub now', onclick: async () => {
@@ -9677,7 +9677,7 @@ function relayAppDialog(service,title,state,refresh,hostedOnly=false) {
         link?h('a',{href:link,class:'btn btn-small','aria-label':'Open '+name,onclick:()=>d.close()},'Open',icon('chevron',14)):null);
     }
     const remove=btn('x','Remove',{class:'btn btn-small',onclick:async()=>{
-      if(!await confirmDialog({title:'Remove '+name+'?',act:'Remove',words,danger:true}))return;
+      if(!await confirmDialog({title:['Remove',name],act:'Remove',words,danger:true}))return;
       remove.disabled=true;
       try { await revoke(); toast('Access removed'); refresh?.(); await load(); }
       catch(e){error.replaceChildren(errorBox(e));remove.disabled=false;}
@@ -9802,9 +9802,9 @@ function relaySettings(mesh,inst) {
   const routes = (/** @type {RelayMember} */ m) => m.routes.map(r => [r.type,r.remotePort,r.localPort].join(':')).join(' ');
   const error = h('div',{role:'alert'});
   let saving = false;
-  /** @param {Record<string,unknown>} data @param {string} act @param {string} words */
-  async function save(data,act,words) {
-    if (saving || (words && !await confirmDialog({title:act,words,act,danger:data.kind==='remove'}))) return;
+  /** @param {Record<string,unknown>} data @param {string} act @param {string | (Node | string)[]} words @param {Headline} [title] */
+  async function save(data,act,words,title=act) {
+    if (saving || (words && !await confirmDialog({title,words,act,danger:data.kind==='remove'}))) return;
     saving = true;
     root.inert = true;
     error.replaceChildren(pending(data.kind==='pair'?'Connecting to '+data.host+'…':'Applying relay settings'));
@@ -9875,7 +9875,7 @@ function relaySettings(mesh,inst) {
         ports.append(list);
         api('GET','/v1/relay/ports').then((/** @type {{name:string,protocol:string,address:string,service:string}[]} */ items)=>{
           list.replaceChildren(...items.map(p=>h('div',{class:'row'},h('strong',{},p.name),p.protocol.toUpperCase()+' · '+p.address+' → '+p.service,
-            btn('x','Remove',{class:'btn btn-small',onclick:()=>save({kind:'unpublish',name:p.name,protocol:p.protocol},'Remove port','Stop forwarding '+p.address+'?')}))));
+            btn('x','Remove',{class:'btn btn-small',onclick:()=>save({kind:'unpublish',name:p.name,protocol:p.protocol},'Remove port','Forwarding stops.',['Remove port',p.address])}))));
           if (!items.length) list.append(note('No public ports.'));
           if (!flags.ports) return;
           if (!s.targets.length) return void ports.append(note('Only public tubs without sign-in appear here.'));
@@ -9885,7 +9885,7 @@ function relaySettings(mesh,inst) {
           const port = h('input',{type:'number',min:1,max:65535,placeholder:'25565'});
           ports.append(h('div',{class:'grid-2'},field('Mapping name',label),field('Protocol',protocol),field('Tub',tub),field('Container port',port)),
             action('Publish',()=>save({kind:'publish',name:label.value.trim(),protocol:protocol.value,tub:tub.value,port:Number(port.value)},'Publish port',
-              'Expose '+tub.value+' port '+port.value+' over '+protocol.value.toUpperCase()+' publicly without web sign-in.')));
+              ['Anyone can reach it, ',notable('without web sign-in'),'.'],['Publish port',tub.value+' '+port.value+'/'+protocol.value.toUpperCase()])));
         }).catch(err=>list.replaceChildren(errorBox(err)));
         return;
       }
@@ -9916,12 +9916,12 @@ function relaySettings(mesh,inst) {
           form.append(h('section',{class:'relay-box relay-request'},
             h('strong',{},r.name+' wants to join'),note('Request '+r.id.slice(-6)+' · MQTT and TURN only'),
             h('div',{class:'row'},
-              btn('check','Approve',{class:'btn btn-primary btn-small',onclick:()=>save({kind:'approve',peer:r.id},'Approve '+r.name,
-                'Check that request '+r.id.slice(-6)+' matches. A broker restart may briefly interrupt connections. No ports open.')}),
-              btn('x','Decline',{class:'btn btn-small',onclick:()=>save({kind:'deny',peer:r.id},'Decline request','Decline the request from '+r.name+'?')}))));
+              btn('check','Approve',{class:'btn btn-primary btn-small',onclick:()=>save({kind:'approve',peer:r.id},'Approve',
+                ['Check that request ',notable(r.id.slice(-6)),' matches. A broker restart may briefly interrupt connections. No ports open.'],['Approve',r.name])}),
+              btn('x','Decline',{class:'btn btn-small',onclick:()=>save({kind:'deny',peer:r.id},'Decline','They can ask again.',['Decline the request from',r.name])}))));
         }
         for (const m of s.members) ports.append(h('div',{class:'row'},h('strong',{},m.name),routes(m)||'No ports',
-          btn('x','Revoke',{class:'btn btn-small',onclick:()=>save({kind:'remove',name:m.name},'Revoke node','Disconnect '+m.name+' and remove its grants?')})));
+          btn('x','Revoke',{class:'btn btn-small',onclick:()=>save({kind:'remove',name:m.name},'Revoke','Disconnects it and removes its grants.',['Revoke',m.name])})));
       } else {
         const invite = s.invitation;
         const m = invite || s.member;
@@ -9933,14 +9933,14 @@ function relaySettings(mesh,inst) {
             form.append(h('strong',{},request.host+' · '+request.id.slice(-6)),
               note(request.ready?'Approved. No ports will open.':'Approve in Mesh and relay on the head within 15 minutes, then refresh.'),
               h('div',{class:'row'},request.ready
-                ? action('Join',()=>save({kind:'accept',peer:request.id,host:request.host},'Join '+request.host,'Use this private relay for the selected service?'))
+                ? action('Join',()=>save({kind:'accept',peer:request.id,host:request.host},'Join','Use this private relay for the selected service?',['Join',request.host]))
                 : btn('refresh','Refresh',{class:'btn btn-small',onclick:load}),
                 btn('x','Cancel request',{class:'btn btn-small',onclick:()=>save({kind:'cancel'},'Cancel request','Discard this request?')})));
           } else if (heads.length) {
             let selected=heads[0];
             const ask=btn('check',heads.every(head=>head.direct)?'Connect':'Request access',{class:'btn btn-primary btn-small',disabled:true,onclick:()=>{
               if(selected.direct) return void save({kind:'pair',peer:selected.id,host:selected.host},'Use this head','');
-              void save({kind:'request',peer:selected.id,host:selected.host},'Request access','Ask '+selected.name+' ('+selected.host+') for a private relay connection?');
+              void save({kind:'request',peer:selected.id,host:selected.host},'Request access',['Asks ',notable(selected.name),' for a private relay connection.'],['Request access to',selected.host]);
             }});
             selector.append(headPicker(heads,head=>{
               selected=head;
@@ -9969,8 +9969,8 @@ function relaySettings(mesh,inst) {
         if (m) {
           form.append(h('strong',{},m.host+' · '+m.name));
           ports.append(note(routes(m)||'No public ports requested.'));
-          form.append(action(invite?'Join':'Use joined head',()=>save({kind:pick,approval:invite?.approval},'Use '+m.host,
-            'Public to local ports for '+m.name+' are '+(routes(m)||'none')+'.')));
+          form.append(action(invite?'Join':'Use joined head',()=>save({kind:pick,approval:invite?.approval},'Use',
+            ['Public to local ports for ',m.name,': ',notable(routes(m)||'none'),'.'],['Use',m.host])));
         } else ports.append(note('Account joins open no ports. Use a manual invitation for port mappings.'));
       }
     };
@@ -10131,7 +10131,7 @@ function connectService(services, linked, connected = true) {
   return root;
 }
 
-/** @param {RelayView} s @param {(data:Record<string,unknown>,act?:string,words?:string)=>Promise<void>} save */
+/** @param {RelayView} s @param {(data:Record<string,unknown>,act?:string,words?:string | (Node | string)[],title?:Headline)=>Promise<void>} save */
 function friendAddresses(s,save){
   const shared=s.directory?.shared, web=shared?.rules?.web,peer=s.member?.name;
   if(!shared||!web||!peer?.match(/^guest-[a-z2-7]{20}$/))return null;
@@ -10159,10 +10159,10 @@ function friendAddresses(s,save){
     const data={peer,hostname,channel:'web'};
     root.append(h('div',{class:'friend-host'},h('div',{class:'relay-heading'},
       current?h('a',{href:'https://'+hostname,target:'_blank',rel:'noopener noreferrer'},hostname):h('strong',{},hostname),
-      btn('x','Delete',{class:'btn btn-small btn-danger',onclick:()=>save({kind:'deleteAddress',peer,hostname},'Delete subdomain','Forwarding ends and '+hostname+' becomes available.')})),
+      btn('x','Delete',{class:'btn btn-small btn-danger',onclick:()=>save({kind:'deleteAddress',peer,hostname},'Delete','Forwarding ends and the name becomes available.',['Delete subdomain',hostname])})),
       h('div',{class:'share-actions'},tub,btn('route',current?'Change app':'Publish',{class:'btn btn-small',onclick:()=>{
         if(!tub.value)return tub.focus();
-        void save({...data,kind:'forward',tub:tub.value},'Publish','Expose '+tub.value+' publicly through https://'+hostname+'?');
+        void save({...data,kind:'forward',tub:tub.value},'Publish',['Anyone can open it at ',notable('https://'+hostname),'.'],['Publish',tub.value]);
       }}),current?btn('x','Stop',{class:'btn btn-small',onclick:()=>save({...data,kind:'forward',tub:''})}):null)));
   }
   return root;
@@ -10268,9 +10268,9 @@ function sharingCard(open) {
       return [h('h2', {}, grant?'Edit share':'New share'),form];
     }).classList.add('relay-dialog');
   }
-  /** @param {Record<string,unknown>} data @param {string} [act] @param {string} [words] */
-  async function save(data,act='',words='') {
-    if (busy || (words && !await confirmDialog({title:act+'?',act,words,danger:data.kind==='revoke'||data.kind==='leave'||data.kind==='deleteAddress'}))) return;
+  /** @param {Record<string,unknown>} data @param {string} [act] @param {string | (Node | string)[]} [words] @param {Headline} [title] */
+  async function save(data,act='',words='',title=act+'?') {
+    if (busy || (words && !await confirmDialog({title,act,words,danger:data.kind==='revoke'||data.kind==='leave'||data.kind==='deleteAddress'}))) return;
     version++;
     busy=true;
     root.inert=true;
@@ -10344,7 +10344,7 @@ function sharingCard(open) {
           h('div',{class:'share-actions'},tub,port,btn('route','Publish port',{class:'btn btn-small',onclick:()=>{
             if(!tub.value)return tub.focus();
             if(!port.reportValidity())return;
-            void save({kind:'forward',peer,channel:'ports',tub:tub.value,port:Number(port.value)},'Publish','Expose '+tub.value+' publicly through '+address+'?');
+            void save({kind:'forward',peer,channel:'ports',tub:tub.value,port:Number(port.value)},'Publish',['Anyone can reach it at ',notable(address),'.'],['Publish',tub.value]);
           }}),current?btn('x','Stop',{class:'btn btn-small btn-danger',onclick:()=>save({kind:'forward',peer,channel:'ports',tub:''})}):null)));
       }
       root.append(joined);
@@ -10363,7 +10363,7 @@ function sharingCard(open) {
         section.querySelector('.relay-heading')?.append(h('div',{class:'share-actions'},
           btn('gear','Edit',{class:'btn btn-small',onclick:()=>editor(s,g)}),
           btn('x',g.name?'Revoke':'Cancel code',{class:'btn btn-small btn-danger',onclick:()=>save({kind:'revoke',peer:g.id},g.name?'Revoke':'Cancel code',
-            g.name?'Disconnect '+who+' from the relay? TURN credentials work until expiry.':'This code will stop working.')})));
+            g.name?'Disconnects them from the relay. TURN credentials work until expiry.':'This code will stop working.',g.name?['Revoke',who]:'Cancel code?')})));
         section.append(note(status+' · '+g.id.slice(-6)));
         if(!g.connected)section.append(note(summary(g)));
         else {
@@ -10681,7 +10681,7 @@ function tubMeshControls(hub, node, reload, hosted) {
     ],
     async requestMove(name) {
       if (name === node.network) return;
-      if (await confirmDialog({ title: 'Move to ' + name + '?', words: 'Connections drop and the tub gets a new address. Direct rules stay.', act: 'Move', icon: 'router' })) {
+      if (await confirmDialog({ title: ['Move to', name], words: 'Connections drop and the tub gets a new address. Direct rules stay.', act: 'Move', icon: 'router' })) {
         await change({ network: name });
       }
     },
@@ -10887,11 +10887,14 @@ function restoreDialog(name, s, code, after) {
       'Restore',
     );
     return [
-      h('h2', {}, code ? 'Restore data and code' : 'Restore data'),
+      headline([code ? 'Restore data and code from' : 'Restore data from', dateTime(s.at)]),
       h(
         'p',
         { class: 'lead' },
-        `Saves a snapshot, stops the tub and overwrites data/, restore/ and .env from ${new Date(s.at).toLocaleString()}${code ? `, restores code ${s.code?.slice(0, 7)}` : ''}, then restarts.`,
+        'Saves a snapshot, stops the tub, ',
+        notable('overwrites data/, restore/ and .env'),
+        ...(code ? [', restores code ', notable(s.code?.slice(0, 7) ?? '')] : []),
+        ' and restarts.',
       ),
       h('p', { class: 'muted small' }, 'Sign-in and Shebang services credentials stay unchanged.'),
       error,
@@ -10964,7 +10967,7 @@ function limitsDialog(name, l, after) {
     );
     saveOnEdit(form,submit);
     return [
-      h('h2', {}, name ? `Snapshots of ${name}` : 'Snapshot defaults'),
+      headline(name ? ['Snapshots of', name] : 'Snapshot defaults'),
       h('p', { class: 'lead' }, 'Older snapshots are deleted to stay within these limits.'),
       form,
     ];
@@ -11076,7 +11079,7 @@ function sourceDialog(name, src, after) {
       body.replaceChildren(form);
     })().catch((err) => body.replaceChildren(errorBox(err)));
     return [
-      h('h2', {}, name ? `${name} on GitHub` : 'Deploy from GitHub'),
+      headline(name ? [src ? 'GitHub settings for' : 'Connect to GitHub', name] : 'Deploy from GitHub'),
       h('p', { class: 'lead' }, 'Each push to this branch deploys automatically.'),
       body,
     ];
@@ -11526,7 +11529,7 @@ function alertsCard(open) {
                 }),
                 iconBtn('trash', `Remove ${c.name ?? c.url}`, {
                   onclick: async () => {
-                    if (!(await confirmDialog({ title: 'Remove webhook?', words: `Alerts to ${c.url} will stop.`, act: 'Remove', danger: true }))) return;
+                    if (!(await confirmDialog({ title: 'Remove webhook?', words: ['Alerts to ', notable(c.url), ' will stop.'], act: 'Remove', danger: true }))) return;
                     try {
                       await api('DELETE', `/v1/alerts/channels/${encodeURIComponent(c.id)}`);
                     } catch {
@@ -11719,11 +11722,34 @@ function offsiteCard(open) {
 }
 
 /**
+ * A popup's title. One that names what to check (a time, a build, a tub, an
+ * address) is two parts: what happens, small and dim, then that name on a
+ * line of its own, large.
+ * @typedef {string | [act: string, key: string]} Headline
+ */
+
+/** @param {Headline} title @param {Node | null} [mark] */
+function headline(title, mark = null) {
+  if (typeof title === 'string') return h('h2', {}, mark, title);
+  const key = title[1];
+  // A long name is a step smaller. A path or address breaks after a slash or a dot, not inside a word.
+  const long = key.length > 24 || key.split(/\s/).some((w) => w.length > 16);
+  return h('h2', { class: 'ask' }, mark, h('span', { class: 'ask-act' }, title[0]), ' ',
+    h('strong', { class: long ? 'ask-key long' : 'ask-key' }, ...key.split(/(?<=[/.@_])/).flatMap((part, i) => (i ? [h('wbr'), part] : [part]))));
+}
+
+/** The words to notice in a popup's explanation: a name, an address, what is lost. @param {string} text */
+const notable = (text) => h('b', { class: 'ask-word' }, text);
+
+/** When something was made, as a date and time to pick out: "25 Dec 2026, 15:45". @param {string} iso */
+const dateTime = (iso) => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+/**
  * Asks before something that can't be had back, in words: what will happen,
  * and a button named for it. Resolves true when the owner goes ahead. With
  * `cancel` it also draws a Cancel. With `run` it stays open until that is
  * done, and says why if it fails.
- * @param {{ title: string, words?: string, act: string, danger?: boolean, icon?: string, preview?: HTMLElement, cancel?: boolean, run?: () => Promise<void> }} o
+ * @param {{ title: Headline, words?: string | (Node | string)[], act: string, danger?: boolean, icon?: string, preview?: HTMLElement, cancel?: boolean, run?: () => Promise<void> }} o
  * @returns {Promise<boolean>}
  */
 function confirmDialog(o) {
@@ -11746,13 +11772,13 @@ function confirmDialog(o) {
         close();
       } }, o.act);
       return [
-        h('h2', {}, o.title),
+        headline(o.title),
         o.preview ?? null,
         o.words ? h('p', { class: 'lead' }, o.words) : null,
         o.run ? error : null,
         h('div', { class: 'actions' }, o.cancel ? h('button', { type: 'button', class: 'btn btn-quiet', onclick: close }, 'Cancel') : null, go),
       ];
-    }, o.preview ? o.title + ' ' + o.preview.getAttribute('aria-label') : o.title);
+    }, [o.title, o.preview?.getAttribute('aria-label')].flat().filter(Boolean).join(' '));
     d.classList.add('confirm-dialog');
     d.addEventListener('close', () => resolve(yes));
   });
@@ -11862,7 +11888,7 @@ function deployDialog(existing) {
     const bar = h('progress', { max: 1, value: 0, hidden: true });
     const note = h('p', { class: 'muted small' });
     const submit = h('button', { class: 'btn btn-primary', type: 'submit' }, existing ? 'Update' : 'Deploy');
-    const title = h('h2', {}, existing ? `Update ${existing}` : 'Deploy');
+    const title = headline(existing ? ['Update', existing] : 'Deploy');
     const nameHint = h('span', { class: 'hint' }, existing ? 'Replaces code. Keeps data, secrets and port.' : 'Lowercase letters, digits and dashes.');
     const replaces = h('p', { class: 'notice deploy-replaces', hidden: true });
     // A name already in use updates that tub: the dialog says so plainly before anyone presses the button.
@@ -11872,7 +11898,10 @@ function deployDialog(existing) {
       const hit = !existing && taken.has(name.value.trim());
       const label = hit ? `Update ${name.value.trim()}` : existing ? 'Update' : 'Deploy';
       submit.textContent = label;
-      title.textContent = hit ? `Update ${name.value.trim()}` : existing ? `Update ${existing}` : 'Deploy';
+      const updates = hit ? name.value.trim() : existing;
+      const now = headline(updates ? ['Update', updates] : 'Deploy');
+      title.className = now.className;
+      title.replaceChildren(...now.childNodes);
       replaces.hidden = !hit;
       if (hit) replaces.replaceChildren(icon('alert', 16), h('span', {}, `Replaces code for ${name.value.trim()}. Data, secrets and port stay.`));
     };
@@ -12052,7 +12081,7 @@ function exportDialog(name) {
       h('div', { class: 'actions' }, submit),
     );
     return [
-      h('h2', {}, `Export ${name}`),
+      headline(['Export', name]),
       form,
     ];
   });
@@ -12087,8 +12116,8 @@ function deleteDialog(name) {
       h('div', { class: 'actions' }, submit),
     );
     return [
-      h('h2', {}, `Delete ${name}?`),
-      h('p', { class: 'lead' }, 'This stops the tub and permanently deletes its folder, data, secrets, images, snapshots and web addresses. Use Export first to keep a copy.'),
+      headline(['Delete', name]),
+      h('p', { class: 'lead' }, 'This stops the tub and ', notable('permanently deletes'), ' its folder, data, secrets, images, snapshots and web addresses. Use Export first to keep a copy.'),
       form,
     ];
   });
@@ -12381,7 +12410,7 @@ function iconDialog(target, refresh, instance = false, draft) {
       if (look.color) dialogEl.style.setProperty('--c', look.color);
     });
     return [
-      h('h2', {}, preview, instance ? 'Instance icon' : `Icon for ${target.name}`),
+      headline(instance ? 'Instance icon' : ['Icon for', target.name], preview),
       error,
       h('div', { class: 'icon-find' }, icon('search', 18), search, btn('upload', 'Upload', { class: 'btn btn-quiet btn-small', onclick: () => file.click() }), file),
       count,
@@ -12930,8 +12959,7 @@ function leadershipPanel(status, st, native, refresh) {
     const start = btn('network', 'Host Mesh', { class: compact, onclick: async () => {
       const server = new URL(address);
       if (!await confirmDialog({ title: 'Host Mesh here?', act: 'Host',
-        words: 'Mesh devices must reach WireGuard at ' +
-          server.hostname + ' over UDP port 51820. Only Mesh-enabled tubs connect.' })) return;
+        words: ['Mesh devices must reach WireGuard at ', notable(server.hostname), ' over ', notable('UDP port 51820'), '. Only Mesh-enabled tubs connect.'] })) return;
       start.disabled = true;
       try {
         await api('PUT', '/v1/mesh/head', { kind: 'own', host: server.hostname, port: 51820, publicUrl: address, enable: true });
@@ -12961,7 +12989,7 @@ function leadershipPanel(status, st, native, refresh) {
       const button = btn(on ? 'x' : 'globe', next, { class: compact, 'aria-label': next + ' · ' + name,
         disabled: !on && !app.available, onclick: async () => {
           if (!await confirmDialog({
-            title: on ? 'Remove the leader address?' : 'Share ' + name + ' publicly?',
+            title: [on ? 'Remove the leader address of' : 'Share publicly', name],
             words: on ? 'Your original web address stays available.' :
               'The new public leader address skips existing sign-in rules. The original stays.',
             act: on ? next : 'Share', danger: on,
@@ -12984,7 +13012,7 @@ function leadershipPanel(status, st, native, refresh) {
       direct.members.map(member => identityCard(icon('server', 18), member.name,
         member.role === 'leader' ? 'Backup leader' : 'Node',
         iconBtn('x', 'Disconnect ' + member.name, { onclick: async () => {
-          if (!await confirmDialog({ title: 'Disconnect ' + member.name + '?',
+          if (!await confirmDialog({ title: ['Disconnect', member.name],
             preview: connectRoute('This leader', false, false, true, member.name), words: 'Its apps will keep running.',
             act: 'Disconnect', danger: true })) return;
           try { await change({ action: 'remove', id: member.id, confirm: true }); refresh(); } catch (e) { report(e); }
@@ -13086,9 +13114,9 @@ function connectCard(inst, computer) {
           return;
         }
         if (!await confirmDialog({
-          title: 'Turn off Connect?',
+          title: ['Turn off', 'Connect'],
           preview: connectRoute(name, computer, false, true),
-          words: 'Remote sessions and shared connections end now, and this machine leaves Fleet. If it is your last connected machine, tunnels close too. Tubs keep running. You can turn it back on only from here.',
+          words: ['Remote sessions and shared connections end now, and this machine leaves Fleet. If it is your last connected machine, tunnels close too. Tubs keep running. You can turn it back on ', notable('only from here'), '.'],
           act: 'Turn off', danger: true,
         })) return;
         const next = await api('POST', '/v1/connect', { scope });
@@ -13495,7 +13523,7 @@ function updatesCard() {
       const request = async command => {
         const rollback = command === 'rollback';
         if ((rollback || command === 'update') && !await confirmDialog({
-          title: rollback ? 'Roll back to ' + r.previous + '?' : 'Update to ' + available + '?',
+          title: rollback ? ['Roll back to', String(r.previous)] : ['Update to', String(available)],
           words: rollback ? 'Restores the last changed host and pauses automatic updates. Data changes stay.' :
             'Updates start at the next check, even outside schedule. Workers update first. The dashboard may briefly disconnect.',
           act:rollback ? 'Roll back' : 'Update', icon:rollback ? 'undo' : 'download'
@@ -13852,8 +13880,8 @@ function dashboardSwitch(d, host, changed) {
       // Closing the address this page came through locks the owner out of it: say so first.
       if (!sw.checked && location.hostname === host) {
         const ok = await confirmDialog({
-          title: 'Close this public address?',
-          words: `${host} stops serving this dashboard publicly. Restore access locally or through an agent with the instance API key.`,
+          title: ['Make private', host],
+          words: `You’ll lose access through this address. Restore access locally or through an agent with the instance API key.`,
           act: 'Make private',
           danger: true,
           icon: 'lock',
@@ -14444,15 +14472,15 @@ function proxyRow(p, redraw, listed) {
         },
       }, 'Disconnect');
       return [
-        h('h2', {}, `Disconnect ${p.domain}?`),
-        h('p', { class: 'lead' }, `All ${p.domain} addresses stop working. ${p.manual ? 'Remove its proxy routes manually.' : p.kind === 'direct' ? 'tubd\'s Caddy stops when no domain uses it.' : `tubd removes its routes from ${PROXY_NAMES[p.kind]}.`} Tubs keep running locally.`),
+        headline(['Disconnect', p.domain]),
+        h('p', { class: 'lead' }, notable('All its addresses stop working.'), ` ${p.manual ? 'Remove its proxy routes manually.' : p.kind === 'direct' ? 'tubd\'s Caddy stops when no domain uses it.' : `tubd removes its routes from ${PROXY_NAMES[p.kind]}.`} Tubs keep running locally.`),
         error,
         h('div', { class: 'actions' }, go),
       ];
     });
   const change = () =>
     dialog((close) => [
-      h('h2', {}, `Proxy for ${p.domain}`),
+      headline(['Proxy for', p.domain]),
       proxyForm(p, async () => {
         close();
         await redraw();
@@ -14523,7 +14551,7 @@ async function proxyConfigDialog(p) {
     return;
   }
   dialog((close) => [
-    h('h2', {}, `${p.domain} in ${PROXY_NAMES[p.kind]}`),
+    headline([`${PROXY_NAMES[p.kind]} setup for`, p.domain]),
     p.kind === 'traefik' && c.file
       ? h('p', { class: 'lead' }, 'tubd updates ', h('code', {}, c.file), '. Mount its folder in Traefik and add ', h('code', {}, `--providers.file.directory=<that folder> --providers.file.watch=true`), '.')
       : h('p', { class: 'lead' }, p.manual ? `Update ${PROXY_NAMES[p.kind]} with this configuration whenever addresses change.` : `Routes for ${p.domain} in ${PROXY_NAMES[p.kind]}.`),
@@ -14895,7 +14923,7 @@ function tunnelRow(t, main, redraw, whole, listed) {
         act,
       );
       return [
-        h('h2', {}, `Disconnect ${t.domain}?`),
+        headline(['Disconnect', t.domain]),
         ...(here
           ? [
               h(
@@ -14913,7 +14941,7 @@ function tunnelRow(t, main, redraw, whole, listed) {
               ),
             ]
           : []),
-        h('p', { class: 'lead' }, `All ${t.domain} addresses stop working. DNS records and the tunnel are deleted. Local access and other domains still work.${move && !here ? (move.to ? ` The dashboard moves from ${move.from} to ${move.to}.` : ` Dashboard access at ${move.from} ends.`) : ''}${t.via === 'login' ? ' The Cloudflare key stays in My Profile > API Tokens until you delete it.' : ''}`),
+        h('p', { class: 'lead' }, notable('All its addresses stop working.'), ' DNS records and the tunnel are deleted. Local access and other domains still work.', ...(move && !here ? (move.to ? [` The dashboard moves from ${move.from} to `, notable(move.to), '.'] : [' Dashboard access at ', notable(move.from), ' ends.']) : []), t.via === 'login' ? ' The Cloudflare key stays in My Profile > API Tokens until you delete it.' : ''),
         error,
         h('div', { class: 'actions' }, go),
       ];
@@ -14950,8 +14978,8 @@ function tunnelRow(t, main, redraw, whole, listed) {
         'Make primary',
       );
       return [
-        h('h2', {}, `Make ${t.domain} primary?`),
-        h('p', { class: 'lead' }, `New addresses default to ${t.domain}. Existing tub addresses stay.${move ? ` The dashboard and GitHub webhooks move from ${move.from} to ${move.to}.` : ''}`),
+        headline(['Make primary', t.domain]),
+        h('p', { class: 'lead' }, 'New addresses use it by default. Existing tub addresses stay.', ...(move ? [` The dashboard and GitHub webhooks move from ${move.from} to `, notable(String(move.to)), '.'] : [])),
         ...(here ? [h('div', { class: 'notice notice-bad', role: 'alert' }, icon('alert', 16), h('span', {}, h('strong', {}, `You’re using ${move.from}. `), 'This address closes. Sign in again at the new address.'))] : []),
         error,
         h('div', { class: 'actions' }, go),
@@ -15185,7 +15213,7 @@ function hostedSwitch(service,name,agreed,disabled,status) {
       toggle.disabled = true;
       status.replaceChildren();
       try {
-        if (!enabled && !await confirmDialog({ title: 'Turn off ' + name + '?', act: 'Turn off',
+        if (!enabled && !await confirmDialog({ title: ['Turn off', name], act: 'Turn off',
           words: service === 'turn' ? 'No new TURN credentials. Existing ones work until expiry.' :
             'Local tubs lose hosted access. Private heads are unaffected.' })) return;
         await api('PUT', '/v1/services/toggle', { service, enabled });
@@ -16076,7 +16104,7 @@ function keysCard(status) {
                 iconBtn('pencil', `Replace ${k.key}`, { onclick: () => openKey(k.key, k.about, true) }),
                 iconBtn('trash', `Forget ${k.key}`, {
                   onclick: async () => {
-                    const ok = await confirmDialog({ title: `Forget ${k.key}?`, words: k.tubs.length ? `${k.tubs.join(', ')} keep the current value. Replace it first to update them.` : 'No app uses it.', act: 'Forget', danger: true });
+                    const ok = await confirmDialog({ title: ['Forget', k.key], words: k.tubs.length ? [notable(k.tubs.join(', ')), ' keep the current value. Replace it first to update them.'] : 'No app uses it.', act: 'Forget', danger: true });
                     if (!ok) return;
                     try {
                       await api('DELETE', `/v1/keys/${encodeURIComponent(k.key)}`);
@@ -16395,7 +16423,7 @@ function grantDialog(k, after) {
     );
     saveOnEdit(pick.el,save);
     return [
-      h('h2', {}, `Permissions for ${k.name}`),
+      headline(['Permissions for', k.name]),
       h('p', { class: 'lead' }, 'Agents can always read. Other actions require permission.'),
       pick.el,
       error,
@@ -16492,7 +16520,7 @@ function revokeAgent(k, after) {
       'Revoke',
     );
     return [
-      h('h2', {}, `Revoke ${k.name}?`),
+      headline(['Revoke', k.name]),
       h('p', { class: 'lead' }, 'The key stops working immediately. Signing in again requires your approval.'),
       h('dl', { class: 'agent-meta' },
         h('div', {}, h('dt', {}, 'Signed in'), h('dd', {}, when(k.createdAt))),
@@ -16765,7 +16793,7 @@ function route() {
     const target = hash;
     history.replaceState(null, '', shownHash);
     // Stays put while it asks; leaving after all goes on to where the reader was going.
-    void confirmDialog({ title: 'Leave without saving?', words: `You’ll lose unsaved changes to ${lost}.`, act: 'Leave', danger: true, icon: 'pencil' }).then((go) => {
+    void confirmDialog({ title: 'Leave without saving?', words: ['You’ll lose unsaved changes to ', notable(lost), '.'], act: 'Leave', danger: true, icon: 'pencil' }).then((go) => {
       if (!go) return;
       unsavedWork.clear();
       location.hash = target;
@@ -16882,7 +16910,7 @@ async function start() {
 document.getElementById('signout')?.addEventListener('click', async () => {
   // Signing out loses unsaved edits as surely as leaving the page does.
   const lost = lostWork();
-  if (lost && !(await confirmDialog({ title: 'Sign out?', words: `You’ll lose unsaved changes to ${lost}.`, act: 'Sign out', danger: true, icon: 'logout' }))) return;
+  if (lost && !(await confirmDialog({ title: 'Sign out?', words: ['You’ll lose unsaved changes to ', notable(lost), '.'], act: 'Sign out', danger: true, icon: 'logout' }))) return;
   await endSession();
 });
 
