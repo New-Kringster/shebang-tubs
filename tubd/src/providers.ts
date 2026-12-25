@@ -109,6 +109,8 @@ export interface Provisioned {
   client?: string;
   /** Clerk app per tub: where the owner takes the application into their Clerk account. */
   claimUrl?: string;
+  /** A new sherlock client that joined the app of the one the tub had, so it is the same app. */
+  joined?: true;
 }
 
 export interface ProvidersUpdate {
@@ -280,9 +282,10 @@ export class Providers {
     }
     if (provider === 'sherlock') {
       const c = await this.registerSherlock(tub, sherlockRedirects(redirects));
-      await this.keepUsers(tub, old, c);
+      const joined = await this.keepUsers(tub, old, c);
       return {
         client: c.client_id,
+        ...(joined ? { joined } : {}),
         env: { ...env, SHEBANG_AUTH_ISSUER: this.sherlockIssuer, SHEBANG_AUTH_CLIENT_ID: c.client_id, SHEBANG_AUTH_CLIENT_SECRET: c.client_secret },
       };
     }
@@ -317,9 +320,10 @@ export class Providers {
   /**
    * Joins a newly registered client to the old one's app. Anything that can
    * lose users stops with one message that holds no detail from the answer.
+   * Says whether the new client is now part of the old one's app.
    */
-  private async keepUsers(tub: string, old: OldClient | undefined, added: { client_id: string; client_secret: string }): Promise<void> {
-    if (!old) return;
+  private async keepUsers(tub: string, old: OldClient | undefined, added: { client_id: string; client_secret: string }): Promise<true | undefined> {
+    if (!old) return undefined;
     const stop = () => new TubError(502, `Couldn't keep ${tub}'s users at its new address. Nothing changed. Try the deploy again.`);
     // Only the status or the network error is logged: no secret, nothing the server said.
     const why = (reason: string) => console.error(`${tub}: could not join the new sign-in client to the old one: ${reason}`);
@@ -331,6 +335,7 @@ export class Providers {
       why('the account server does not know the old client');
       throw stop();
     }
+    return result === 'joined' ? true : undefined;
   }
 
   /**

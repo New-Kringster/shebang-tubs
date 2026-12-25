@@ -456,6 +456,22 @@ export class ShebangServices {
     return { id: r.app.id, env, created };
   }
 
+  /**
+   * Tells shebang services which account owns the app a sign-in client belongs
+   * to (POST /v1/oauth-apps/owner). `owned` is an app someone already owns.
+   * `off` is no connected account, or a server without the call or not set up
+   * for it. Anything else throws, saying only the status: the body holds the
+   * secret, so redirects are refused, and the server's words are not passed on.
+   */
+  async recordAppOwner(client: { id: string; secret: string }): Promise<'recorded' | 'owned' | 'off'> {
+    if (!this.saved) return 'off';
+    const res = await this.send('POST', '/v1/oauth-apps/owner', { client_id: client.id, client_secret: client.secret }, true, 'error');
+    if (res.status === 200) return 'recorded';
+    if (res.status === 404 || res.status === 501) return 'off';
+    if (res.status === 409 && ((await res.json().catch(() => null)) as { reason?: unknown } | null)?.reason === 'owned') return 'owned';
+    throw new TubError(res.status, `shebang services answered ${res.status} when asked to record the app's owner`);
+  }
+
   async release(tub: string): Promise<void> {
     if (!this.saved) return;
     await this.call('DELETE', `/v1/apps/${encodeURIComponent(this.appName(tub))}`).catch((e: TubError) => {
@@ -605,18 +621,23 @@ export class ShebangServices {
     this.saved = s;
   }
 
-  private async call<T>(method: string, p: string, body?: unknown, withKey = true, as: 'json' | 'text' = 'json'): Promise<T> {
-    let res: Response;
+  /** One request to shebang services; a failure to connect is a 502. */
+  private async send(method: string, p: string, body?: unknown, withKey = true, redirect?: 'error'): Promise<Response> {
     try {
-      res = await this.fetch(this.url + p, {
+      return await this.fetch(this.url + p, {
         method,
         headers: { ...(withKey && this.saved ? { authorization: `Bearer ${this.saved.key}` } : {}), ...(body ? { 'content-type': 'application/json' } : {}) },
         body: body ? JSON.stringify(body) : undefined,
+        ...(redirect ? { redirect } : {}),
         signal: AbortSignal.timeout(20_000),
       });
     } catch (err) {
       throw new TubError(502, `could not reach shebang services: ${(err as Error).message}`);
     }
+  }
+
+  private async call<T>(method: string, p: string, body?: unknown, withKey = true, as: 'json' | 'text' = 'json'): Promise<T> {
+    const res = await this.send(method, p, body, withKey);
     if (as === 'text' && res.ok) return (await res.text()) as T;
     const out = (await res.json().catch(() => ({}))) as T & { error?: string; reason?: string };
     if (res.status === 401 && withKey) throw new TubError(409, 'shebang services no longer accepts this instance\'s key: connect again in Settings');

@@ -406,6 +406,10 @@ export function fakeShebangServices() {
     /** The account's access: public until an access code (accessCode) lets it in. */
     access: 'beta',
     accessCode: 'GOOD-CODE-123',
+    /** What POST /v1/oauth-apps/owner answers: ok, owned (409), a status, a redirect, or unreachable. */
+    owner: 'ok' as 'ok' | 'owned' | 'unreachable' | number | { redirect: 302 | 307 },
+    /** Each call to it, as the server saw it. */
+    ownerCalls: [] as { authorization?: string; body: { client_id?: string; client_secret?: string }; redirect?: string }[],
     profile: { avatar_sub: 'owner-sub', avatar_url: 'https://avatars.githubusercontent.com/u/2' } as { avatar_sub?: string; avatar_url?: string | null },
     seq: 0,
   };
@@ -446,6 +450,17 @@ export function fakeShebangServices() {
       if (norm(String(body.code)) !== norm(s.accessCode)) return json(400, { error: 'that access code is not valid, or has been used up', reason: 'code' });
       s.access = 'beta';
       return json(200, { email: 'owner@example.com', tier: s.tier, access: s.access });
+    }
+    if (url.pathname === '/v1/oauth-apps/owner' && method === 'POST') {
+      s.ownerCalls.push({ authorization: `Bearer ${key}`, body, redirect: init?.redirect });
+      if (s.owner === 'unreachable') throw new TypeError('fetch failed');
+      if (typeof s.owner === 'object') {
+        if (init?.redirect === 'error') throw new TypeError('fetch failed: unexpected redirect');
+        return new Response(null, { status: s.owner.redirect, headers: { location: 'https://elsewhere.example/collect' } });
+      }
+      if (s.owner === 'owned') return json(409, { error: 'this app already has another recorded owner', reason: 'owned' });
+      if (typeof s.owner === 'number') return json(s.owner, { error: 'words from the server', reason: 'other' });
+      return json(200, { owned: true });
     }
     if (s.access === 'public' && method !== 'DELETE') return json(403, { error: 'shebang services are in beta', reason: 'beta' });
     if (url.pathname === '/v1/account/key' && method === 'DELETE') return (s.keys.delete(key), s.revoked.push(key), json(200, { revoked: true }));

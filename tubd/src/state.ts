@@ -104,6 +104,8 @@ export interface TubRecord {
     redirects: string[];
     /** A Clerk application of the tub's own that the owner has not claimed yet: where they claim it. Secret. */
     claimUrl?: string;
+    /** Whether shebang services has this account down as the owner of the sign-in app (recorded), or says the app has an owner already (owned). Absent: not done yet. */
+    owner?: 'recorded' | 'owned';
   };
   /** The tub's hosted app or its fleet relay app (relay:host/node/tub). */
   shebang?: { app: string; id: string };

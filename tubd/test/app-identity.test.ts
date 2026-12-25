@@ -10,7 +10,8 @@ import { parseEnv } from '../src/env.ts';
 import { Providers } from '../src/providers.ts';
 import { TubStore } from '../src/store.ts';
 import * as storeMod from '../src/store.ts';
-import { fakeAuthApis } from './fakes.ts';
+import { ShebangServices } from '../src/shebang-services.ts';
+import { fakeAuthApis, fakeShebangServices } from './fakes.ts';
 
 // The reasons a join failed are logged; the tests that look at them install their own spy.
 mock.method(console, 'error', () => {});
@@ -337,6 +338,234 @@ describe('syncAuth keeps users across address changes', () => {
     t.api.s.join = 500;
     await t.sync(t.rec);
     assert.equal((await t.envNow()).SHEBANG_AUTH_CLIENT_ID, 'sh-1');
+    await t.done();
+  });
+});
+
+describe('recording who owns a tub\'s sign-in app', () => {
+  const KEY = 'shebang_acct_test';
+  const connected = async (connect = true) => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-app-owner-'));
+    const fake = fakeShebangServices();
+    if (connect) {
+      fake.state.keys.add(KEY);
+      await writeFile(path.join(dir, 'shebang-services.json'), JSON.stringify({ key: KEY, connectedAt: new Date().toISOString() }));
+    }
+    const services = new ShebangServices(dir, { url: 'https://services.test', fetch: fake.fetchFn as typeof fetch });
+    await services.init();
+    return { dir, fake, services, done: () => rm(dir, { recursive: true, force: true }) };
+  };
+  const client = { id: 'sh-1', secret: 'sh-secret-1' };
+
+  it('says recorded, and sends the account key with the client and its secret, refusing redirects', async () => {
+    const t = await connected();
+    assert.equal(await t.services.recordAppOwner(client), 'recorded');
+    assert.deepEqual(t.fake.state.ownerCalls, [{ authorization: `Bearer ${KEY}`, body: { client_id: 'sh-1', client_secret: 'sh-secret-1' }, redirect: 'error' }]);
+    await t.done();
+  });
+
+  it('says owned for a 409 that says owned, and off for a server without the call or without it set up', async () => {
+    const t = await connected();
+    t.fake.state.owner = 'owned';
+    assert.equal(await t.services.recordAppOwner(client), 'owned');
+    for (const status of [404, 501]) {
+      t.fake.state.owner = status;
+      assert.equal(await t.services.recordAppOwner(client), 'off');
+    }
+    await t.done();
+  });
+
+  it('makes no request when no account is connected', async () => {
+    const t = await connected(false);
+    assert.equal(await t.services.recordAppOwner(client), 'off');
+    assert.equal(t.fake.state.ownerCalls.length, 0);
+    await t.done();
+  });
+
+  it('throws for any other answer, a redirect or no answer, with no secret and no server words in the message', async () => {
+    const t = await connected();
+    for (const owner of [400, 403, 409, 500, 503, { redirect: 302 }, { redirect: 307 }, 'unreachable'] as const) {
+      t.fake.state.owner = owner;
+      const err = await t.services.recordAppOwner(client).then(() => undefined, (e: unknown) => e);
+      assert.ok(err instanceof TubError, String(JSON.stringify(owner)));
+      assert.ok(!err.message.includes(client.secret) && !err.message.includes(KEY) && !err.message.includes('words from the server'), err.message);
+      if (typeof owner === 'number') assert.equal(err.status, owner);
+    }
+    await t.done();
+  });
+});
+
+describe('the store records the owner outside syncAuth', () => {
+  const meta = { auth: { provider: 'sherlock', callbacks: ['/auth/callback'] } };
+  type Auth = { provider: string; client?: string; redirects: string[]; owner?: string };
+  type Rec = { port: number; domain?: string; auth?: Auth };
+  const setup = async (opts: { connect?: boolean } = {}) => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'tubd-app-owner-store-'));
+    const api = fakeAuthApis();
+    await mkdir(path.join(root, 'p'));
+    const providers = new Providers(path.join(root, 'p'), { fetch: api.fetchFn });
+    await providers.init();
+    const fake = fakeShebangServices();
+    await mkdir(path.join(root, 's'));
+    if (opts.connect !== false) {
+      fake.state.keys.add('shebang_acct_test');
+      await writeFile(path.join(root, 's', 'shebang-services.json'), JSON.stringify({ key: 'shebang_acct_test', connectedAt: new Date().toISOString() }));
+    }
+    const shebang = new ShebangServices(path.join(root, 's'), { url: 'https://services.test', fetch: fake.fetchFn as typeof fetch });
+    await shebang.init();
+    const store = new TubStore({ dir: root, hostAddress: 'localhost', portRange: [20000, 20999], providers, shebang });
+    const dir = path.join(root, 'notes');
+    await mkdir(dir);
+    await writeFile(path.join(dir, '.env'), '');
+    const rec: Rec = { port: 20001, domain: 'a.example.com' };
+    const priv = store as unknown as {
+      syncAuth(n: string, d: string, m: unknown, r: Rec): Promise<unknown>;
+      recordOwner(n: string, d: string, r: Rec): Promise<boolean>;
+    };
+    return {
+      root, api, fake, dir, rec,
+      envNow: async () => Object.fromEntries(parseEnv(await readFile(path.join(dir, '.env'), 'utf8'))),
+      sync: () => priv.syncAuth('notes', dir, meta, rec),
+      record: () => priv.recordOwner('notes', dir, rec),
+      done: () => rm(root, { recursive: true, force: true }),
+    };
+  };
+
+  it('records once after a new client, and a finished one is not asked again', async () => {
+    const t = await setup();
+    await t.sync();
+    assert.equal(t.fake.state.ownerCalls.length, 0, 'syncAuth itself records nothing');
+    assert.equal(await t.record(), true);
+    assert.equal(t.rec.auth!.owner, 'recorded');
+    assert.deepEqual(t.fake.state.ownerCalls.map((c) => c.body), [{ client_id: 'sh-1', client_secret: 'sh-secret-1' }]);
+    assert.equal(await t.record(), false);
+    assert.equal(t.fake.state.ownerCalls.length, 1);
+    await t.done();
+  });
+
+  it('a tub that already has a client and no result gets one on a later deploy, with nothing else changed', async () => {
+    const t = await setup();
+    await t.sync();
+    const before = structuredClone(t.rec.auth);
+    await t.sync(); // an ordinary deploy: nothing changed
+    await t.record();
+    assert.deepEqual(t.rec.auth, { ...before, owner: 'recorded' });
+    await t.done();
+  });
+
+  it('a 409 is kept as owned', async () => {
+    const t = await setup();
+    await t.sync();
+    t.fake.state.owner = 'owned';
+    await t.record();
+    assert.equal(t.rec.auth!.owner, 'owned');
+    await t.done();
+  });
+
+  it('off or a failure stores nothing, never throws, and is tried again; the log holds the tub and status only', async () => {
+    const t = await setup();
+    await t.sync();
+    const log = mock.method(console, 'error', () => {});
+    try {
+      for (const owner of [404, 501, 503, 'unreachable'] as const) {
+        t.fake.state.owner = owner;
+        assert.equal(await t.record(), false);
+        assert.equal(t.rec.auth!.owner, undefined);
+      }
+      const lines = log.mock.calls.map((c) => String(c.arguments[0]));
+      assert.equal(lines.length, 2, 'off is quiet; the two failures are logged');
+      assert.match(lines[0], /^notes: .*503/);
+      assert.match(lines[1], /^notes: /);
+      assert.ok(lines.every((l) => !l.includes('sh-secret-1') && !l.includes('shebang_acct_test') && !l.includes('words from the server')));
+    } finally {
+      log.mock.restore();
+    }
+    t.fake.state.owner = 'ok';
+    assert.equal(await t.record(), true);
+    assert.equal(t.fake.state.ownerCalls.length, 5);
+    await t.done();
+  });
+
+  it('asks only for a client the record names, with a secret and this instance\'s issuer, on an account that is connected', async () => {
+    const t = await setup();
+    await t.sync();
+    const env = await readFile(path.join(t.dir, '.env'), 'utf8');
+    // The .env holds another client than the record: nothing is sent.
+    await writeFile(path.join(t.dir, '.env'), env.replace('SHEBANG_AUTH_CLIENT_ID=sh-1', 'SHEBANG_AUTH_CLIENT_ID=other'));
+    assert.equal(await t.record(), false);
+    // No secret.
+    await writeFile(path.join(t.dir, '.env'), env.replace(/^SHEBANG_AUTH_CLIENT_SECRET=.*\n/m, ''));
+    assert.equal(await t.record(), false);
+    // Another issuer's client.
+    await writeFile(path.join(t.dir, '.env'), env.replace(/^SHEBANG_AUTH_ISSUER=.*$/m, 'SHEBANG_AUTH_ISSUER=https://auth.elsewhere.example/auth/v1'));
+    assert.equal(await t.record(), false);
+    // No client in the record.
+    await writeFile(path.join(t.dir, '.env'), env);
+    delete t.rec.auth!.client;
+    assert.equal(await t.record(), false);
+    // Not the shebang account.
+    t.rec.auth!.client = 'sh-1';
+    t.rec.auth!.provider = 'custom';
+    assert.equal(await t.record(), false);
+    assert.equal(t.fake.state.ownerCalls.length, 0);
+    await t.done();
+    const off = await setup({ connect: false });
+    await off.sync();
+    assert.equal(await off.record(), false);
+    assert.equal(off.fake.state.ownerCalls.length, 0);
+    await off.done();
+  });
+
+  it('a new client joined to the old app keeps the result', async () => {
+    const t = await setup();
+    await t.sync();
+    await t.record();
+    t.rec.domain = 'b.example.com';
+    await t.sync();
+    assert.equal(t.api.s.joins.length, 1);
+    assert.equal(t.rec.auth!.client, 'sh-2');
+    assert.equal(t.rec.auth!.owner, 'recorded');
+    await t.done();
+  });
+
+  it('a new client that did not join starts again, so the next deploy records it', async () => {
+    const t = await setup();
+    await t.sync();
+    await t.record();
+    t.api.s.join = 'unsupported';
+    t.rec.domain = 'b.example.com';
+    await t.sync();
+    assert.equal(t.rec.auth!.client, 'sh-2');
+    assert.equal(t.rec.auth!.owner, undefined);
+    assert.equal(await t.record(), true);
+    assert.deepEqual(t.fake.state.ownerCalls.at(-1)!.body, { client_id: 'sh-2', client_secret: 'sh-secret-2' });
+    await t.done();
+  });
+
+  it('a client the record did not name, or one with no old credentials, starts again', async () => {
+    const t = await setup();
+    await t.sync();
+    await t.record();
+    // The record names sh-1 but .env holds a secret for another client: the join is to that one's app.
+    const file = path.join(t.dir, '.env');
+    await writeFile(file, (await readFile(file, 'utf8')).replace('SHEBANG_AUTH_CLIENT_ID=sh-1', 'SHEBANG_AUTH_CLIENT_ID=sh-9').replace('sh-secret-1', 'sh-secret-9'));
+    t.api.s.sherlockClients.push({ client_id: 'sh-9', client_secret: 'sh-secret-9', redirect_uris: [] } as never);
+    t.rec.domain = 'b.example.com';
+    await t.sync();
+    assert.equal(t.api.s.joins.length, 1);
+    assert.equal(t.rec.auth!.owner, undefined);
+    await t.done();
+  });
+
+  it('a change of provider and back does not carry the result along', async () => {
+    const t = await setup();
+    await t.sync();
+    await t.record();
+    // Another provider, then the shebang account again: a fresh record.
+    t.rec.auth = { provider: 'custom', redirects: [] };
+    await t.sync();
+    assert.equal(t.rec.auth!.provider, 'sherlock');
+    assert.equal(t.rec.auth!.owner, undefined);
     await t.done();
   });
 });

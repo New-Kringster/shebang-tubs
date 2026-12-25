@@ -2239,6 +2239,8 @@ export class TubStore {
       const fresh = await providers.readdress(want, name, have.client, redirects, origins, old);
       if (fresh) await setEnv(path.join(dir, '.env'), fresh.env);
       rec.auth = { ...have, provider: want, client: fresh?.client ?? have.client, redirects };
+      // A new client that joined the client .env held (the record's own) is the same app, so its owner result stands; any other starts again.
+      if (fresh?.client && !(fresh.joined && old?.id === have.client)) delete rec.auth.owner;
       return fresh?.client ? { provider: want, client: fresh.client } : undefined;
     }
     const fresh = await providers.provision(want, name, redirects, origins, old);
@@ -2250,6 +2252,31 @@ export class TubStore {
     }
     rec.auth = { provider: want, client: fresh.client, redirects, ...(fresh.claimUrl ? { claimUrl: fresh.claimUrl } : {}) };
     return { provider: want, client: fresh.client };
+  }
+
+  /**
+   * Tells shebang services which account owns the tub's sign-in app, using the
+   * client ID and secret in its .env, once the record is a shebang account
+   * client with no result yet. A server without the call, or an error, stores
+   * nothing, so the next deploy asks again. Never throws; says whether the
+   * record changed (the caller saves it).
+   */
+  private async recordOwner(name: string, dir: string, rec: TubRecord): Promise<boolean> {
+    const auth = rec.auth;
+    const svc = this.cfg.shebang;
+    if (auth?.provider !== 'sherlock' || !auth.client || auth.owner || !svc?.connected) return false;
+    try {
+      const client = this.cfg.providers?.oldSherlockClient(parseEnv(await readEnvFile(path.join(dir, '.env'))));
+      if (client?.id !== auth.client) return false;
+      const owner = await svc.recordAppOwner(client);
+      if (owner === 'off') return false;
+      rec.auth = { ...auth, owner };
+      return true;
+    } catch (err) {
+      // The status only: nothing the server said, and no secret.
+      console.error(`${name}: could not record who owns its sign-in app (${err instanceof TubError ? err.status : 'failed'}); will try again on the next deploy`);
+      return false;
+    }
   }
 
   private async relayGrant(name:string,rec:TubRecord) {
@@ -2936,6 +2963,9 @@ export class TubStore {
       await this.reapplyLimits(name, draft).catch((e: Error) => issues.push({ level: 'warning', message: `its limits were not applied again: ${e.message}` }));
       // The public service's port may have changed.
       if (hosts.length) await this.requireEdge().setRoutes(await this.routes(state));
+
+      // The deploy has worked: now, and not before, say who owns the sign-in app.
+      if (await this.recordOwner(name, live, draft)) await this.state.write(state).catch((e: Error) => console.error(`${name}: ${e.message}`));
 
       // A tub that follows GitHub: new code that did not come from there goes there.
       let pushed: string | undefined;
