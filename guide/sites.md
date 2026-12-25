@@ -8,7 +8,7 @@ to local files and functions. Links assembled at runtime may be missing.
 Folders keep the library tidy and can hold other folders. An upload appears
 in the folder its path names. Move, rename or delete folders freely: links
 never change, so a moved file keeps the address it was published at. Deleting
-a folder moves what it holds up a level. **Color** in a folder's menu paints it.
+a folder moves what it holds up a level. Paint one from the colors in its menu.
 
 Choose **New function** and paste or load a single Workers JavaScript module
 (up to 64 KiB). Name it `hello` and publish this example.

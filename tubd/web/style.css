@@ -2770,15 +2770,16 @@ details.fold.sec .agent-cards .fold-body { padding:8px 16px 18px; }
 .cdn-folder .menu > .btn:is(:hover,[aria-expanded=true]) { background:color-mix(in srgb,var(--on) 14%,transparent); }
 .cdn-folder.cdn-tint { --top:color-mix(in oklab,var(--front) 80%,#fff); --back:color-mix(in oklab,var(--front) 66%,#000); --on:color-mix(in oklab,var(--front) 12%,#000); --on-2:var(--on); }
 .cdn-folder.cdn-deep { --top:color-mix(in oklab,var(--front) 90%,#fff); --on:#fff; }
-.cdn-color-preview { width:200px; margin:4px auto 6px; }
-.cdn-color-preview .cdn-folder-name::after { content:none; }
-.cdn-form .swatches { display:grid; grid-template-columns:repeat(5,40px); justify-content:center; gap:14px; margin:0 0 6px; }
-.cdn-form .swatch { width:40px; height:40px; }
-.cdn-custom { position:relative; display:grid; place-items:center; width:40px; height:40px; border-radius:50%; background:var(--well); color:var(--ink-2); box-shadow:inset 0 0 0 1px var(--edge-hi); }
-.cdn-custom.cdn-tint { background:var(--front); color:#000; outline:2px solid var(--ink); outline-offset:2px; }
+/* Colors to scroll in a folder's menu. The end padding is as wide as the fade, so the first and last come clear of it. */
+.cdn-colors { --fade:26px; display:flex; gap:11px; width:0; min-width:100%; margin-bottom:4px; padding:8px var(--fade); overflow-x:auto; scrollbar-width:none; scroll-padding-inline:var(--fade); overscroll-behavior-x:contain; -webkit-mask-image:linear-gradient(90deg,transparent,#000 var(--fade),#000 calc(100% - var(--fade)),transparent); mask-image:linear-gradient(90deg,transparent,#000 var(--fade),#000 calc(100% - var(--fade)),transparent); }
+.cdn-colors::-webkit-scrollbar { display:none; }
+.cdn-colors > * { flex:none; }
+.cdn-colors .swatch[aria-checked=true], .cdn-custom.cdn-tint { outline:2px solid var(--ink); outline-offset:2px; }
+.cdn-colors .swatch:focus-visible, .cdn-custom:has(:focus-visible) { outline:3px solid var(--ink); outline-offset:3px; }
+.cdn-custom { position:relative; display:grid; place-items:center; width:32px; height:32px; border-radius:50%; background:var(--well); color:var(--ink-2); box-shadow:inset 0 0 0 1px var(--edge-hi); }
+.cdn-custom.cdn-tint { background:var(--front); color:#000; }
 .cdn-custom.cdn-deep { color:#fff; }
-.cdn-custom:focus-within { outline:2px solid var(--ink); outline-offset:2px; }
-.cdn-form .cdn-custom input[type=color] { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
+.cdn-custom input[type=color] { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
 .cdn-bare > svg, .cdn-tree button:not([data-path=""]) svg { color:var(--front,#e9b949); fill:currentColor; opacity:1; }
 @media(prefers-reduced-motion:reduce) { .cdn-sheets span { transition:none; } }
 .cdn-symbol input { width:20px; height:20px; margin:0; }
