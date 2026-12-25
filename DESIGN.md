@@ -97,6 +97,16 @@ Pictures and readings are drawn in square dots of one size, shaded by one 8 by 8
 - Draw on a `Dots` sheet and run it with `play`. It rests while it is off the screen, and with reduced motion it holds one frame. Don't scale a sheet by anything but whole pixels, blur it, or mix two dot sizes in one picture.
 - In CSS, mask with `brands/dots-12`, `25`, `50` or `75.svg`. They are files because Desktop's window allows no data: images.
 
+### Pictures
+
+A card or an empty page can have a small scene in dots where it would have had an icon. [pictures.js](tubd/web/pictures.js) draws them.
+
+- Use one for a choice between two ways to go, for a section about one thing that is on or off, and for a page with nothing on it. Rows, menus, buttons and anything under 100 px tall keep their icons, because a scene that small can't be read.
+- Each says what the words beside it say, as something at sea: a bottle with a note for a copy sent away, buoys that signal each other for the mesh, one fish in the open sea or in its bowl for what an agent may do. Don't give two things the same picture, or one thing two.
+- The state is in the picture. On or chosen is whole; off or not chosen is dots, a little fuller while it is pointed at. Keep the switch, the check mark or the words that say it too.
+- `card` fills a card behind its words, `band` is the head of a section and melts into it, and `page` stands over the words of an empty page and melts away on every side. Pass the words as `words`, so the sky clears for them and the thing moves beside or below them.
+- One picture to a card, and none beside an icon that says the same.
+
 ## Typography
 
 Use Archivo with a system fallback. The meter uses a variable 83–130 px score on wide screens and 66–86 px in the narrow layout, with a raised percent sign at 46% of its size. Use proportional figures there and tabular figures for changing rows and settings. Page titles use 28 px, section headings 17 px, body text 15 px and supporting text 13 px. Keep editable fields at 16 px on phones. Use monospace for paths, commands and code.

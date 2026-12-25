@@ -5194,3 +5194,45 @@ body .workspace .set-sec .star-card > .btn > img:first-child { display: block; }
 .calm-scene { position: absolute; inset: 0; z-index: -1; }
 @media (prefers-reduced-motion: reduce) { .release-choice, .release-on { transition: none; } }
 @media (forced-colors: active) { .release-choice:has(:checked) { outline: 2px solid Highlight; } }
+
+/* Pictures in dots, where a card or an empty page would have had an icon. */
+.picture { display: block; overflow: hidden; pointer-events: none; }
+.picture > .dots { display: block; }
+.picture[data-as=card] { position: absolute; inset: 0; z-index: -1; border-radius: inherit; }
+.picture[data-as=band] { position: absolute; left: 0; right: 0; top: 0; z-index: -1; height: 128px; border-radius: 21px 21px 0 0; }
+.picture[data-as=page] { width: min(520px, 100%); height: 220px; margin-top: -28px; }
+
+/* Two ways to go: the one in use is whole, the other is dots. */
+.wizard .web-choice, .kind.pictured > .kind-body {
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; height: 150px; padding: 13px 15px; overflow: hidden; border: 0; border-radius: 18px; background: #030507; isolation: isolate; text-align: left; transition: box-shadow .3s;
+}
+.wizard .web-choice[aria-pressed=true], .kind.pictured > input:checked + .kind-body { background: #030507; box-shadow: 0 0 26px var(--lit); }
+.wizard .web-choice { --lit: #6d7cff66; }
+.wizard .web-choice + .web-choice { --lit: #ff9a5c52; }
+.kind.pictured { --lit: #38bdf55c; }
+.kind.pictured + .kind.pictured { --lit: #36c9c852; }
+.web-choice > .web-choice-text, .kind.pictured .kind-text { display: grid; gap: 2px; justify-content: start; text-shadow: 0 0 12px #000, 0 0 4px #000; }
+.web-choice > .web-choice-text strong, .kind.pictured .kind-title { font-size: 17px; font-weight: 720; letter-spacing: -.025em; line-height: 1.25; }
+.web-choice > .web-choice-text span, .kind.pictured .kind-words { color: #d2d3d4; font-size: 13px; line-height: 1.35; }
+.web-choice[aria-pressed=true] > .release-on, .kind.pictured > input:checked ~ .release-on { opacity: 1; scale: 1; }
+.web-choice:focus-visible, .kind.pictured > input:focus-visible + .kind-body { outline: 2px solid #fff; outline-offset: 3px; }
+
+/* A section with a picture for its head. */
+body .workspace .set-page > details.set-sec.pictured { isolation: isolate; }
+body .workspace .set-page > .set-sec.pictured > summary { align-items: flex-start; min-height: 104px; }
+.set-sec.pictured > summary > :is(.fold-title, .fold-status) { line-height: 32px; text-shadow: 0 0 12px #000, 0 0 4px #000; }
+body .workspace .set-sec.pictured > .fold-body > .set-act > .btn { background: #0a0b0d; }
+
+/* Nothing to show, said beside a picture. */
+.an-empty.pictured { position: relative; align-items: center; min-height: 150px; padding: 20px 24px; overflow: hidden; border: 0; border-radius: 18px; background: #030507; isolation: isolate; }
+.an-empty.pictured > div:last-child { max-width: min(52%, 46ch); }
+.tasks-empty > .an-empty { margin-bottom: 12px; }
+.dg-head.pictured { position: relative; min-height: 150px; padding: 20px 24px; margin-bottom: 12px; overflow: hidden; border-radius: 18px; background: #030507; isolation: isolate; }
+.gh-flow > .crossing { height: 88px; margin: -14px 0 8px; }
+@media (max-width: 660px) {
+  .an-empty.pictured { padding: 18px 18px 138px; }
+  .an-empty.pictured > div:last-child { max-width: none; }
+  .gh-flow > .crossing { height: 72px; }
+}
+@media (forced-colors: active) { .web-choice[aria-pressed=true], .kind.pictured > input:checked + .kind-body { outline: 2px solid Highlight; } }
+@media (prefers-reduced-motion: reduce) { .wizard .web-choice, .kind.pictured > .kind-body { transition: none; } }
