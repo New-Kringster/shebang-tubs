@@ -527,13 +527,18 @@ screen, one on a phone), tap the minus to remove it, and **Add widget** opens
 a gallery of what isn't there, with live previews, search and a page per
 widget that shows each size it comes in. Done keeps the arrangement on this
 instance. On the Tubs page,
-tubs can be grouped (a group is one tile, a folder of its members' icons,
-that opens to show them) and tagged. Two tags mean something: **core** puts a
+tubs can go in folders and be tagged. A folder is one tile among the others
+with its tubs' icons on it. Hold a tile to move it: drop a tub on a folder to
+put it in, on another tub to make a folder, or outside an open folder to take
+it out. **Keep open** turns a folder into a section on the page. The order is
+kept on this instance, so every browser shows the same page. A folder is a
+`group` in tub.yaml and the API. Two tags mean something: **core** puts a
 tub in the **tubs core** group, beside tubd's own containers (tubd and the
 tunnel connectors), out of the way; **hidden** puts it under Hidden at the
 foot of the list. A tub.yaml can suggest `tags` and a `group` for a new tub.
-API: `PUT /v1/tubs/<name>/organize {tags?, group?}`, `GET|PUT|DELETE
-/v1/groups[/<group>]`, `GET /v1/core`, `GET /v1/services/usage`.
+API: `PUT /v1/tubs/<name>/organize {tags?, group?}`, `GET|POST|PUT|DELETE
+/v1/groups[/<group>]`, `PUT /v1/groups/<group>/open`, `GET|PUT
+/v1/tubs-order`, `GET /v1/core`, `GET /v1/services/usage`.
 
 ## A tub's own dashboard
 

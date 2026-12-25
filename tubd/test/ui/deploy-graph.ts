@@ -65,6 +65,15 @@ try {
     await ask(p).getByRole('button', { name: 'Cancel' }).click();
     await ask(p).waitFor({ state: 'detached' });
 
+    // A click leaves nothing behind: cancelled with the mouse, the button goes when the mouse does.
+    await p.mouse.click(2, 2);
+    await row(p, 'Add search').hover();
+    await revert.click();
+    await ask(p).getByRole('button', { name: 'Cancel' }).click();
+    await ask(p).waitFor({ state: 'detached' });
+    await p.mouse.move(2, 2);
+    await p.waitForFunction(() => getComputedStyle(document.querySelector('[data-row=m5] .dg-revert')!).opacity === '0');
+
     // The row opens its log, with the same button.
     await row(p, 'Tag filters').locator('.dg-open').click();
     const log = p.locator('dialog.log-dialog');
@@ -150,10 +159,18 @@ try {
   {
     // Addresses of sections that moved go where they went.
     const p = await open('all');
-    for (const [old, now] of Object.entries({ limits: 'resources', metrics: 'resources', history: 'deploys', console: 'logs', danger: 'glance' })) {
+    for (const [old, now] of Object.entries({ limits: 'resources', metrics: 'resources', history: 'deploys', danger: 'glance' })) {
       await p.goto(`${mock.url}/#/tub/notes/${old}`);
       await p.waitForFunction((id) => location.hash === `#/tub/notes/${id}` && document.querySelector<HTMLDetailsElement>('.sec:not([hidden])')?.dataset.section === id, now);
     }
+    // Tubs Desktop opens /console, then picks the service and presses the button.
+    await p.goto(`${mock.url}/#/tub/notes/console`);
+    await p.locator('.sec[data-section="logs"]:not([hidden]) .boot-log .boot-line').first().waitFor();
+    assert.equal(new URL(p.url()).hash, '#/tub/notes/console');
+    await p.locator('.console-head select.term-pick').selectOption('db');
+    await p.locator('.console-head button').click();
+    await p.locator('dialog[open] .term-status .state[data-tone="ok"]').waitFor();
+    assert.match(await p.locator('dialog[open] .term-status').innerText(), /Connected to db/);
     assert.equal(await p.locator('.secnav-item').count(), 13); // the tub's 12, and a page of its own
     await p.context().close();
   }

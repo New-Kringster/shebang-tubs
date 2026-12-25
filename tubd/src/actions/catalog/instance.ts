@@ -19,6 +19,7 @@ import { action, type Action } from '../registry.ts';
 import { OWNER, type MeshHead } from '../../mesh-head.ts';
 import { s } from '../schema.ts';
 import { flowCookie, ICON_HEADERS, json, need, readAll, text } from '../util.ts';
+import { termsVersion } from '../../../web/services-terms.js';
 
 const NO_GITHUB = 'this tubd was started without GitHub support';
 const NO_SERVICES = 'shebang services are not set up on this instance';
@@ -740,14 +741,17 @@ export const instanceActions: Action[] = [
   action({
     id: 'services.consent', method: 'PUT', path: '/v1/services/consent', group: 'owner',
     title: '{agreed?Agree to:Withdraw from} Shebang services', done: 'Answered the Shebang services agreement',
-    doc: 'Accept Shebang services including required telemetry, or withdraw and restore the standalone telemetry preference.',
-    input: { agreed: s.bool('agree or withdraw') },
+    doc: 'Accept Shebang services, or withdraw. Telemetry is a separate choice and stays as it is. Without the version of the terms, or with an older one, the dashboard asks the owner again.',
+    input: { agreed: s.bool('agree or withdraw'), terms: s.opt(s.str('the version of the terms the owner was shown, such as 2026-12-25')) },
     run: async (i, _c, d) => {
+      // A page opened before an update still shows the old terms.
+      if (i.agreed && i.terms !== undefined && i.terms !== termsVersion)
+        return json({ error: 'The Shebang services terms have changed since this page was opened. Reload it to read them.' }, 409);
       // Withdrawing the agreement also invalidates Connect. Never make
       // that an implicit disconnect, which would tear down shared tunnels.
       if (!i.agreed && (await d.remoteDashboard?.connection())?.connected)
         return json({ error: 'Disconnect from Fleet in Settings → Shebang Connect first.' }, 409);
-      return d.store.setServicesConsent(i.agreed);
+      return d.store.setServicesConsent(i.agreed, i.agreed ? i.terms : undefined);
     },
   }),
   action({
@@ -846,13 +850,13 @@ export const instanceActions: Action[] = [
   action({
     id: 'telemetry.get', method: 'GET', path: '/v1/telemetry', group: 'owner',
     title: 'Read telemetry settings and Shebang news',
-    doc: 'Whether telemetry is required, enabled and reporting, the last report and the public news feed.',
+    doc: 'Whether telemetry is enabled, blocked by the server and reporting, the last report and the public news feed.',
     input: {}, run: (_i, _c, d) => need(d.telemetry, 'telemetry unavailable').status(),
   }),
   action({
     id: 'telemetry.set', method: 'PUT', path: '/v1/telemetry', group: 'owner',
     title: 'Change non-identifying telemetry', done: 'Changed telemetry',
-    doc: 'Set standalone telemetry. Shebang services require telemetry and reject disabling it with 409. The public news feed is independent.',
+    doc: 'Turn telemetry on or off, with or without Shebang services. The public news feed is independent.',
     input: { enabled: s.bool('share aggregate counts') },
     run: (i, _c, d) => need(d.telemetry, 'telemetry unavailable').set(i.enabled),
   }),
@@ -1196,20 +1200,45 @@ export const instanceActions: Action[] = [
   // --- the tubs page -------------------------------------------------------------
   action({
     id: 'groups.list', method: 'GET', path: '/v1/groups', group: 'read',
-    title: 'List groups', doc: 'Every group: [{name, tubs}].',
+    title: 'List folders', doc: 'Every folder on the tubs page (a group in tub.yaml): [{name, tubs, open?}]. open: it is kept open as a section.',
     input: {},
     run: (_i, _c, d) => d.store.groups(),
   }),
   action({
+    id: 'group.make', method: 'POST', path: '/v1/groups', group: 'apps',
+    title: 'Make a folder', done: 'Made a folder', doc: 'Puts tubs in a new folder: {name, tubs}. A name in use gets a number; without a name it is "New folder".',
+    input: { tubs: s.any('a list of tub names'), name: s.opt(s.any('the folder\'s name')) },
+    run: (i, _c, d) => d.store.makeGroup(i.tubs, i.name),
+  }),
+  action({
+    id: 'group.open', method: 'PUT', path: '/v1/groups/:group/open', group: 'apps',
+    title: '{on?Keep {group} open:Show {group} as a tile}', done: '{on?Kept {group} open:Showed {group} as a tile}',
+    doc: 'Keeps a folder open on the tubs page as a section, or shows it as a tile.',
+    input: { group: s.str('the folder'), on: s.bool('open as a section, or a tile') },
+    run: (i, _c, d) => d.store.keepGroupOpen(i.group, i.on),
+  }),
+  action({
+    id: 'tubs.order.get', method: 'GET', path: '/v1/tubs-order', group: 'read',
+    title: 'Show the order of the tubs page', doc: '{order: {main, hidden, core, "folder:<name>"}, open}: tile names in order (a folder is "folder:<name>" in main), and the folders kept open.',
+    input: {},
+    run: async (_i, _c, d) => d.store.pageOrder(),
+  }),
+  action({
+    id: 'tubs.order.set', method: 'PUT', path: '/v1/tubs-order', group: 'apps',
+    title: 'Arrange the tubs page', done: 'Arranged the tubs page', doc: 'Saves the order of one place on the tubs page.',
+    input: { scope: s.str('main, hidden, core, folder:<name>, or open for the folders kept open'), order: s.any('a list of tub names; in main also folder:<name>') },
+    run: (i, _c, d) => d.store.setPageOrder(i.scope, i.order),
+  }),
+  action({
     id: 'group.rename', method: 'PUT', path: '/v1/groups/:group', group: 'apps',
-    title: 'Rename {group}', done: 'Renamed group {group}', doc: 'Renames a group (to another group\'s name: merges them).',
-    input: { group: s.str('the group'), name: s.any('the new name') },
+    title: 'Rename {group}', done: 'Renamed folder {group}', doc: 'Renames a folder (to another folder\'s name: merges them).',
+    input: { group: s.str('the folder'), name: s.any('the new name') },
     run: (i, _c, d) => d.store.renameGroup(i.group, i.name),
   }),
   action({
     id: 'group.remove', method: 'DELETE', path: '/v1/groups/:group', group: 'apps',
-    title: 'Break up {group}', done: 'Broke up group {group}', doc: 'Breaks a group up; its tubs stay.',
-    input: { group: s.str('the group') },
+    title: 'Remove folder {group}', done: 'Removed folder {group}', doc: 'Removes a folder; its tubs stay.',
+    input: { group: s.str('the folder') },
     run: (i, _c, d) => d.store.ungroup(i.group),
   }),
   action({

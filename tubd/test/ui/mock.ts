@@ -50,6 +50,7 @@ import { HOUSE_RULES } from '../../src/house-rules.ts';
 import { SECURITY_HEADERS, WebAssets } from '../../src/web.ts';
 import { parseLimits, parseSize } from '../../src/limits.ts';
 import { acceptWebSocket, refuseUpgrade } from '../../src/terminal.ts';
+import { termsVersion } from '../../web/services-terms.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WEB = path.join(HERE, '../../web');
@@ -497,10 +498,19 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
   ];
   /** The Shebang services agreement, per state: not answered on a first run, declined in no-services. */
   const agreed: Record<string, boolean | undefined> = { fresh: undefined, 'no-services': false, 'web-lan': false };
+  /** Owners of the terms-changed state who agreed again, until the page is opened again. */
+  const termsAgreed = new Set<string>();
+  const oldTerms = (mode: string) => mode === 'terms-changed' && !termsAgreed.has(mode);
   const consent = (mode: string) => (mode in agreed ? agreed[mode] : true);
   /** tubs.dev switched on or off on this page, per state; forgotten on every page load. */
   const usageChoice = new Map<string, boolean>();
   const relayNow = new Map<string, boolean>();
+  /** The folders on the tubs page, per state; what a page changes stays. */
+  const foldersBy = new Map<string, { of: Map<string, string | null>; order: Record<string, string[]>; open: string[] }>();
+  const foldersOf = (mode: string) => {
+    if (!foldersBy.has(mode)) foldersBy.set(mode, { of: new Map(Object.values(all).filter((t) => t.group).map((t) => [String(t.name), String(t.group)])), order: {}, open: mode === 'folder-open' ? ['Media'] : [] });
+    return foldersBy.get(mode)!;
+  };
   /** Tubs switched on or off the mesh on this page, forgotten on every page load. */
   const meshOn = new Map<string, boolean>();
   /** The dashboard at <name>.tubs.dev as a second address, switched on, until the page is opened again. */
@@ -593,7 +603,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
     }
     if (!p.startsWith('/v1/')) {
       // Each page load starts over.
-      if (req.method === 'GET' && p === '/') (usageChoice.delete(mode), relayNow.delete(mode), relayDash.delete(mode), meshOn.clear(), meshAll.delete(mode), analyticsMode.delete(mode), analyticsOff.delete(mode), trafficSet.delete(mode));
+      if (req.method === 'GET' && p === '/') (usageChoice.delete(mode), relayNow.delete(mode), relayDash.delete(mode), meshOn.clear(), meshAll.delete(mode), analyticsMode.delete(mode), analyticsOff.delete(mode), trafficSet.delete(mode), termsAgreed.delete(mode));
       if (req.method === 'GET' && (mode.endsWith('beta') ? webBeta : web).serve(p, res)) return;
       res.writeHead(404);
       return res.end();
@@ -688,24 +698,22 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           return json(409, { error: (err as Error).message });
         }
       }
-      if (p === '/v1/cdn') return json(200, mode === 'empty' ? { origin: 'https://cdn-demo.example.com', items: [] } : { origin: 'https://cdn-demo.example.com', items: [
-        { id:'1', kind:'page', path:'guide/index.html', bytes:14230, refs:['guide/cover.webp','guide/layout.css','api/greeting'] },
-        { id:'2', kind:'function', path:'api/greeting', bytes:116, refs:[] },
-        { id:'3', kind:'file', path:'guide/cover.webp', bytes:208312, refs:[] },
-        { id:'4', kind:'file', path:'guide/layout.css', bytes:2113, refs:[] },
-        { id:'5', kind:'file', path:'press-kit.zip', bytes:3312981, expires:Date.now()+86400000, refs:[] },
+      if (p === '/v1/cdn') return json(200, mode === 'empty' ? { origin: 'https://cdn-demo.example.com', folders: [], colors: {}, items: [] } : { origin: 'https://cdn-demo.example.com', folders: ['guide', 'guide/images', 'press', 'press/2026', 'press/2026/logos', 'press/drafts'], colors: { press: '#4d9de0', 'press/2026': '#ff6fae', 'press/drafts': '#3ddc97' }, items: [
+        { id:'1', kind:'page', path:'guide/index.html', folder:'guide', bytes:14230, refs:['guide/images/cover.webp','guide/layout.css','api/greeting'] },
+        { id:'2', kind:'function', path:'api/greeting', folder:'guide', bytes:116, refs:[] },
+        { id:'3', kind:'file', path:'guide/images/cover.webp', folder:'guide/images', bytes:208312, refs:[] },
+        { id:'4', kind:'file', path:'guide/layout.css', folder:'guide', bytes:2113, refs:[] },
+        { id:'5', kind:'file', path:'press-kit.zip', folder:'press/2026', bytes:3312981, expires:Date.now()+86400000, refs:[] },
+        { id:'6', kind:'file', path:'press/2026/logos/wordmark.svg', folder:'press/2026/logos', bytes:4120, refs:[] },
+        { id:'7', kind:'page', path:'index.html', folder:'', bytes:5310, refs:['guide/index.html'] },
+        { id:'8', kind:'file', path:'robots.txt', folder:'', bytes:64, refs:[] },
       ].map(item => ({ ...item, url:'https://cdn-demo.example.com/' + item.path })) });
       if (p === '/v1/github/star') return json(200, { connected: true, login: 'braven', starred: mode === 'starred' });
       if (p === '/v1/telemetry') {
-        const required = consent(mode) === true;
-        if (req.method === 'PUT') {
-          const enabled = (await body()).enabled === true;
-          if (required && !enabled) return json(409, { error: 'Shebang services require telemetry.' });
-          if (!required) usageChoice.set(mode, enabled);
-        }
-        const enabled = required || usageChoice.get(mode) === true;
+        if (req.method === 'PUT') usageChoice.set(mode, (await body()).enabled === true);
+        const enabled = usageChoice.get(mode) !== false;
         const news = mode === 'healthy' ? { received: Date.now(), feed: {latest:null,items:[]} } : mode === 'empty' ? {} : { received: Date.now(), feed: { latest: '0.68.0', items: [{ id:'news', published:2, title:'Scheduled maintenance', body:'The dashboard may briefly disconnect on Sunday.' }, { id:'release', published:1, title: 'Tubs 0.68.0', body: 'Publish pages and Workers together in CDN & Functions.' }] } };
-        return json(200, { ...news, required, enabled, reporting: enabled });
+        return json(200, { ...news, enabled, blocked: false, reporting: enabled });
       }
       if (p === '/v1/updates') return json(200, {
         version:'0.67.0', online:mode!=='updates-offline', policy:{channel:mode==='nightly'?'nightly':'stable',automatic:true,start:18,end:20},
@@ -725,7 +733,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           hostPreview.hadRoot = true;
         }
         return json(200, { version: '0.67.0', uptimeSeconds:900000, leaderAvailable: /^(connect-|fleet-|workspace|fresh$)/.test(mode), canManageFleet: /^(connect-|fleet-|workspace|fresh$)/.test(mode) || undefined, role: fleetRoles.get(mode), connectAvailable: !mode.startsWith('relay-'),
-          directoryId: (fleetLinks.get(mode)?.connected ?? mode === 'connect-show') ? 'i_aaaaaaaaaaaaaaaaaaaa' : undefined, hostPreview, profile, name, named: !fresh(mode), dashboard: { ...d, name }, hostAddress: '192.168.1.5', portRange: [20000, 20999], networks: { used: 8, free: 1016, total: 1024, range: '10.123.0.0/16' }, onboarded: !fresh(mode), services: a === undefined ? {} : { agreed: a }, mesh: meshStatus(mode) });
+          directoryId: (fleetLinks.get(mode)?.connected ?? mode === 'connect-show') ? 'i_aaaaaaaaaaaaaaaaaaaa' : undefined, hostPreview, profile, name, named: !fresh(mode), dashboard: { ...d, name }, hostAddress: '192.168.1.5', portRange: [20000, 20999], networks: { used: 8, free: 1016, total: 1024, range: '10.123.0.0/16' }, onboarded: !fresh(mode), services: a === undefined ? {} : { agreed: a, ...(oldTerms(mode) ? { outdated: true } : {}) }, mesh: meshStatus(mode) });
       }
       const savedHead = heads.get(mode);
       const ownHead = meshStatus(mode).on && (savedHead ? savedHead.kind === 'own' : ['mesh-enforced', 'mesh-private', 'mesh-own', 'mesh-placed', 'mesh-routed', 'mesh-matching'].includes(mode));
@@ -770,7 +778,36 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           { name: 'notes', containers: 2, cpuPercent: 0.4, memoryBytes: 180 * 1024 ** 2, diskBytes: 6e7 },
         ], docker: [{ type: 'Images', bytes: 22e9, reclaimableBytes: 9e9 }, { type: 'Containers', bytes: 4e8, reclaimableBytes: 0 }, { type: 'Local Volumes', bytes: 6e9, reclaimableBytes: 1e9 }, { type: 'Build Cache', bytes: 3e9, reclaimableBytes: 3e9 }] });
       }
-      if (p === '/v1/groups') return json(200, [{ name: 'Media', tubs: ['jellyfin', 'radarr', 'sonarr'] }]);
+      const folders = foldersOf(mode);
+      if (p === '/v1/groups' && req.method === 'GET') {
+        const names = [...new Set([...folders.of.values()])].filter((x): x is string => !!x).sort();
+        return json(200, names.map((name) => ({ name, tubs: [...folders.of].filter(([, g]) => g === name).map(([t]) => t) })));
+      }
+      if (p === '/v1/groups') {
+        const b = (await body()) as { tubs: string[] };
+        const used = new Set(folders.of.values());
+        let name = 'New folder';
+        for (let n = 2; used.has(name); n++) name = `New folder ${n}`;
+        for (const t of b.tubs) folders.of.set(t, name);
+        return json(200, { name, tubs: b.tubs });
+      }
+      const folder = /^\/v1\/groups\/([^/]+)(\/open)?$/.exec(p);
+      if (folder) {
+        const was = decodeURIComponent(folder[1]!);
+        const b = req.method === 'DELETE' ? {} : await body();
+        if (folder[2]) folders.open = [...folders.open.filter((x) => x !== was), ...(b.on ? [was] : [])];
+        else for (const [t, g] of folders.of) if (g === was) folders.of.set(t, typeof b.name === 'string' ? b.name : null);
+        if (!folder[2]) folders.open = folders.open.map((x) => (x === was ? String(b.name) : x));
+        return json(200, {});
+      }
+      if (p === '/v1/tubs-order') {
+        if (req.method === 'PUT') {
+          const b = (await body()) as { scope: string; order: string[] };
+          if (b.scope === 'open') folders.open = b.order;
+          else folders.order[b.scope] = b.order;
+        }
+        return json(200, { order: folders.order, open: folders.open });
+      }
       if (p === '/v1/services/usage' && isPublic(mode)) return json(403, { error: 'Shebang services are in beta: enter your access code in Settings > Shebang services' });
       if (p === '/v1/services/usage') {
         return json(200, { tier: 'free', unlimited: false, source: 'services', items: [
@@ -844,6 +881,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         if (!b.agreed && (fleetLinks.get(mode)?.connected ?? mode === 'connect-show'))
           return json(409, { error: 'Disconnect from Fleet in Settings → Shebang Connect first.' });
         agreed[mode || 'all'] = b.agreed === true;
+        if (b.agreed && b.terms === termsVersion) termsAgreed.add(mode);
         return json(200, { agreed: b.agreed === true });
       }
       // Where the mesh lives: shebang's hub, this instance's own head, or another instance's.
@@ -1122,7 +1160,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       if (p === '/v1/projects') return json(200, mode === 'fresh' || mode === 'empty' ? [] : [notesProject]);
       if (p === '/v1/projects/notes') return json(200, notesProject);
       if (p.startsWith('/v1/projects/')) return json(404, { error: `no tub here is part of a project named ${decodeURIComponent(p.slice(13))}` });
-      if (p === '/v1/tubs') return json(200, mode === 'fresh' || mode === 'empty' || mode === 'core-only' ? [] : mode === 'busy' ? Object.values(all).map((t) => (t.name === 'notes' ? { ...t, activity: 'deploying' } : t)) : Object.values(all));
+      if (p === '/v1/tubs') return json(200, mode === 'fresh' || mode === 'empty' || mode === 'core-only' ? [] : mode === 'busy' ? Object.values(all).map((t) => (t.name === 'notes' ? { ...t, activity: 'deploying' } : t)) : Object.values(all).map((t) => ({ ...t, group: foldersOf(mode).of.get(String(t.name)) ?? undefined })));
       if (p === '/v1/analytics') {
         if (req.method === 'PUT') {
           const b = (await body()) as { mode?: string; traffic?: boolean };
@@ -1197,6 +1235,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         if (rest === 'terminal') return json(200, mode === 'term-fail' ? { ok: false, reason: "There is no shell (/bin/sh) in web's image, so it can't open a terminal. Its output is in the boot log and Logs." } : { ok: true });
         if (rest === 'organize') {
           const b = await body();
+          if (b.group !== undefined) foldersOf(mode).of.set(String(tub.name), (b.group as string | null) || null);
           return json(200, { ...tub, ...(Array.isArray(b.tags) ? { tags: b.tags } : {}), ...(b.group !== undefined ? { group: b.group ?? undefined } : {}) });
         }
         // Environment: notes needs SMTP_HOST, which is empty; DATABASE_URL and SECRET_KEY are set.

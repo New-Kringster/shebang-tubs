@@ -119,7 +119,7 @@ try {
   delete r.refused;
   r.at = 'new';
   await c.popup.waitFor({ state: 'detached' });
-  await c.page.getByRole('button', { name: 'Disconnect' }).waitFor();
+  await c.page.locator('.github-row .btn-danger').waitFor();
   assert.deepEqual(c.errors, []);
   await c.ctx.close();
   console.log('PASS', engine, 'connect again');

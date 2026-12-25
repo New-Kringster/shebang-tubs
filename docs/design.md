@@ -1123,6 +1123,21 @@ later brings it back. Withdrawing is refused while Shebang services are
 connected or a tub signs in with Sherlock. Signing in to the dashboard with
 a shebang account is not a Shebang service and needs no agreement.
 
+**Agreeing again when the terms change (2026-12-25).** The terms promise to
+ask again before a change that matters. `termsUpdates` in
+`web/services-terms.js` lists each such change, newest first, with what it
+means for the owner; the newest date is the terms' version. An agreement keeps
+the version that was on screen: the dashboard sends it with
+`PUT /v1/services/consent` and with Connect, and Desktop sends its own copy's.
+An older version, or none (agreements from before this), makes
+`services.outdated` true in `/v1/instance`. The dashboard then opens the terms
+once in each browser with what changed at the top, and keeps a notice on the
+overview and in Settings until the owner answers. Not answering changes
+nothing: an update must never take apps down. An owner who does not want the
+new terms turns the services off as before. A page still showing older terms
+than tubd has is refused with a 409. A test holds the text to its version, so
+an edit can't skip the choice of asking again.
+
 ### The Shebang services beta (2026-12-04)
 
 Braven's call for the beta test: two kinds of shebang account. Anyone can
@@ -1312,16 +1327,28 @@ unavailable. `GET /v1/stats?machine=1` returns machine readings and the
 in-memory history, skipping container statistics and disk walks.
 
 **The layout and the look.** A black frame holds the main icon rail
-and the current page. The rail moves to the bottom on phones. Tubs and
-Settings share an icon strip. Advanced Settings puts the switch in the page
-header and gives every shortcut equal space in one row. Hover or
+and the current page. The rail moves to the bottom on phones. A tub's
+sections are an icon strip. Hover or
 focus shows each shortcut’s name and current status. On phones the section
 button opens a two-column menu. Warning dots mark sections that need a look.
 Activity opens in a drawer. Leaving a page with unsaved Files or Limits edits
 asks first. Deploying under a name already in use says it replaces
 that tub's code.
 
-**Settings.** Show the current connection, capacity or schedule first.
+**Settings.** Six pages in a menu on the left: General, Account, Apps,
+Network, Agents and Storage. Until 0.67 it was twelve tabs, four of them
+under More and nine more sections folded inside others, one showing at a
+time; Braven found it fragmented. A page is one scroll with a card
+for each section, its rows split by thin lines, and what is used least sits
+last. (Plain headings split only by space came first; Braven wanted each part
+more separate.) The
+Advanced switch does not change it. On a phone `#/settings` is the menu alone
+and each page has a way back. A section keeps its own address
+(`#/settings/github`), which opens its page there, and the address follows the
+section being used: Desktop answers Connect's buttons only at
+`#/settings/connect`. Only the page showing keeps its sections open, so
+nothing else polls. `settingsPages` in `web/app.js` holds this.
+Show the current connection, capacity or schedule first.
 Open setup forms in dialogs and fetch the agent code only when setup opens.
 Keep the dashboard login and the services connection separate. Group alert
 switches by topic and expand individual alerts to read the details.
@@ -1560,9 +1587,14 @@ guide.
 deploy and a deploy never undoes it. Tag `core` files a tub in the "tubs core"
 group with tubd's own containers (`GET /v1/core`: tubd and the tunnel
 connectors, found by the `tubd.instance` label; logs and restart, not of tubd
-itself); `hidden` files it under Hidden. A group tile takes two columns on a
-wide screen: a folder of up to nine member icons, and the first four members
-with their state.
+itself); `hidden` files it under Hidden.
+
+**Folders.** A group is shown as a folder: a tile among the tubs, moved like
+one. `organize.json` also holds the order of the tiles (`main`, `hidden`,
+`core`, `folder:<name>`) and the folders kept open as sections, so every
+browser shows the same page. An order saved in a browser by an earlier version
+is handed over by the first browser to open the page. A folder exists while it
+has tubs.
 
 **Plain compose (0.25.0, Braven: "docker compose composes can be uploaded here
 and run").** A folder without tub.yaml, or one compose file as the upload
@@ -1716,7 +1748,8 @@ mostly opened to watch, so its menus keep to that by default. The sidebar
 lists Dashboard, Tubs and Alerts, then "Only you can do": Connect an agent,
 Web addresses and Sign-in for your apps, the steps an agent cannot take for
 the owner. A tub's menu lists At a glance, Services, Logs, Deploys and any pages the
-tub made; Settings' menu lists agents, web addresses, sign-in and alerts.
+tub made. (Settings had the switch too, until its six pages made room for
+everything.)
 An Advanced switch at the foot of each menu shows every screen again, as
 before; it is a view on that browser (`localStorage` `tubs.advanced`), not
 an instance setting, so it never takes anything away from an agent or

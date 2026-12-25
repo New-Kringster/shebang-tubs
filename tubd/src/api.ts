@@ -97,7 +97,7 @@ export type Store = Pick<
   | 'snapshotDefaults' | 'setSnapshotDefaults' | 'setSource' | 'setSourceSettings' | 'settle' | 'clearSource' | 'checkSource' | 'githubPushed' | 'githubPull' | 'templateList' | 'template' | 'deployTemplate' | 'previews' | 'setPreviews' | 'syncPreviews' | 'previewPull' | 'deployGraph' | 'branches' | 'previewBranch' | 'stopBranchPreview' | 'publishBuild' | 'chosenSettle'
   | 'dashboardAddress' | 'renameInstance' | 'setDashboardPublic' | 'setMobileConnect' | 'mobileStatus' | 'deployment' | 'relayCheck' | 'enableRelay'
   | 'setMesh' | 'meshInfo' | 'meshList' | 'meshTubs' | 'managedMesh' | 'meshRemove' | 'meshStatus' | 'setInstanceMesh' | 'meshHeadView' | 'setMeshHead'
-  | 'organize' | 'groups' | 'renameGroup' | 'ungroup' | 'core' | 'coreLogs' | 'coreRestart' | 'relayApps' | 'revokeRelayApp' | 'servicesUsage' | 'bootLog' | 'scanInfo' | 'setScan' | 'scanImages' | 'database' | 'openTerminal' | 'terminalCheck' | 'exec' | 'addProxy' | 'updateProxy' | 'removeProxy' | 'proxyConfig' | 'checkProxy' | 'followLogs' | 'power' | 'waitHealthy' | 'stats' | 'machineStats' | 'usage' | 'images' | 'pruneImages' | 'limitsInfo' | 'setLimits' | 'diskInfo' | 'setDisk' | 'machineDisks' | 'setMachineDisks'
+  | 'organize' | 'groups' | 'makeGroup' | 'keepGroupOpen' | 'pageOrder' | 'setPageOrder' | 'renameGroup' | 'ungroup' | 'core' | 'coreLogs' | 'coreRestart' | 'relayApps' | 'revokeRelayApp' | 'servicesUsage' | 'bootLog' | 'scanInfo' | 'setScan' | 'scanImages' | 'database' | 'openTerminal' | 'terminalCheck' | 'exec' | 'addProxy' | 'updateProxy' | 'removeProxy' | 'proxyConfig' | 'checkProxy' | 'followLogs' | 'power' | 'waitHealthy' | 'stats' | 'machineStats' | 'usage' | 'images' | 'pruneImages' | 'limitsInfo' | 'setLimits' | 'diskInfo' | 'setDisk' | 'machineDisks' | 'setMachineDisks'
 > & Partial<Pick<TubStore, 'deploys' | 'networks' | 'networkUsage' | 'projects'>>;
 
 export interface Instance {
@@ -503,7 +503,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
           throw new TubError(403, 'Choose Connect from the private dashboard.');
         if (input.role !== undefined && input.role !== 'leader' && input.role !== 'node') throw new TubError(400, 'Choose a fleet role.');
         const flow = await shebang.start(origin, 'fleet', undefined, undefined, {
-          role: input.role, scope: input.scope, session: caller.session, agree: input.agree === true, view: input.view === true && input.scope === 'manage',
+          role: input.role, scope: input.scope, session: caller.session, agree: input.agree === true, terms: typeof input.terms === 'string' ? input.terms : undefined, view: input.view === true && input.scope === 'manage',
         });
         res.setHeader('set-cookie', shebangCookie(req, flow.browser, 600));
         return send(res, 200, { url: flow.url });

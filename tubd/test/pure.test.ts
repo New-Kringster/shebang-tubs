@@ -426,4 +426,52 @@ describe('Shebang services agreement', () => {
     assert.deepEqual([again.choice, again.agreed], [false, false], 'a saved answer wins over the default for older instances');
     await rm(dir, { recursive: true, force: true });
   });
+
+  it('an agreement to older terms, or to unknown ones, is asked for again and stays in force meanwhile', async () => {
+    const { mkdtemp, rm, writeFile } = await import('node:fs/promises');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const { ServicesConsent } = await import('../src/consent.ts');
+    const { termsVersion } = await import('../web/services-terms.js');
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-terms-'));
+    const file = path.join(dir, 'services-consent.json');
+    const load = async (setUpBefore = true) => {
+      const c = new ServicesConsent(dir);
+      await c.init(setUpBefore);
+      return c;
+    };
+    const state = (c: InstanceType<typeof ServicesConsent>) => [c.choice, c.terms, c.outdated];
+    assert.deepEqual(state(await load(false)), [undefined, undefined, false], 'not asked yet is not outdated');
+    assert.deepEqual(state(await load()), [true, undefined, true], 'an agreement from the old setup page');
+    await writeFile(file, '{"agreed":true,"at":"2026-11-26T03:20:01.858Z"}');
+    const old = await load();
+    assert.deepEqual(state(old), [true, undefined, true], 'an answer from before versions were kept');
+    assert.equal(old.allows('mqtt'), true, 'services keep running');
+    await old.set(true, ['turn'], old.when);
+    assert.deepEqual(state(await load()), [true, undefined, true], 'changing a service is not agreeing again');
+    await writeFile(file, '{"agreed":true,"at":"2026-01-01T00:00:00.000Z","terms":"2026-01-01"}');
+    assert.deepEqual(state(await load()), [true, '2026-01-01', true]);
+    const now = await load();
+    await now.set(true, undefined, undefined, termsVersion);
+    await now.set(true, ['turn'], now.when);
+    assert.deepEqual(state(await load()), [true, termsVersion, false]);
+    await now.set(true, undefined, undefined, '9999-01-01');
+    assert.equal(now.terms, termsVersion, 'a newer Desktop is asked again once tubd has those terms');
+    await now.set(false);
+    assert.deepEqual(state(await load()), [false, undefined, false], 'declined is never asked again');
+    await now.set(true);
+    assert.equal(now.outdated, true, 'an agreement that does not say which terms were shown');
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('the terms do not change without deciding whether owners must agree again', async () => {
+    const { createHash } = await import('node:crypto');
+    const { serviceTerms, termsUpdates, termsVersion } = await import('../web/services-terms.js');
+    const versions = termsUpdates.map((u) => u.version);
+    assert.ok(versions.every((v) => /^\d{4}-\d\d-\d\d$/.test(v)));
+    assert.deepEqual(versions, [...new Set(versions)].sort().reverse(), 'newest first');
+    assert.ok(termsUpdates.every((u) => u.changes.length), 'every version says what changed');
+    assert.deepEqual([termsVersion, createHash('sha256').update(JSON.stringify(serviceTerms)).digest('hex').slice(0, 16)], ['2026-12-25', '245ca2f9f41a9f19'],
+      'The terms changed. If the change matters to owners, add it to termsUpdates in web/services-terms.js so they are asked to agree again. Then update this line.');
+  });
 });

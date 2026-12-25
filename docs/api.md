@@ -189,7 +189,11 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 ### `GET /v1/groups`
 
-`groups.list`: Every group: [{name, tubs}].
+`groups.list`: Every folder on the tubs page (a group in tub.yaml): [{name, tubs, open?}]. open: it is kept open as a section.
+
+### `GET /v1/tubs-order`
+
+`tubs.order.get`: {order: {main, hidden, core, "folder:<name>"}, open}: tile names in order (a folder is "folder:<name>" in main), and the folders kept open.
 
 ### `GET /v1/widgets`
 
@@ -434,18 +438,39 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 - `id` (string, path): the container
 - `tail` (integer, query, optional): lines
 
+### `POST /v1/groups`
+
+`group.make`: Puts tubs in a new folder: {name, tubs}. A name in use gets a number; without a name it is "New folder".
+
+- `tubs` (any, body): a list of tub names
+- `name` (any, body, optional): the folder's name
+
+### `PUT /v1/groups/:group/open`
+
+`group.open`: Keeps a folder open on the tubs page as a section, or shows it as a tile.
+
+- `group` (string, path): the folder
+- `on` (boolean, body): open as a section, or a tile
+
+### `PUT /v1/tubs-order`
+
+`tubs.order.set`: Saves the order of one place on the tubs page.
+
+- `scope` (string, body): main, hidden, core, folder:<name>, or open for the folders kept open
+- `order` (any, body): a list of tub names; in main also folder:<name>
+
 ### `PUT /v1/groups/:group`
 
-`group.rename`: Renames a group (to another group's name: merges them).
+`group.rename`: Renames a folder (to another folder's name: merges them).
 
-- `group` (string, path): the group
+- `group` (string, path): the folder
 - `name` (any, body): the new name
 
 ### `DELETE /v1/groups/:group`
 
-`group.remove`: Breaks a group up; its tubs stay.
+`group.remove`: Removes a folder; its tubs stay.
 
-- `group` (string, path): the group
+- `group` (string, path): the folder
 
 ### `PUT /v1/layouts/:scope*`
 
@@ -820,11 +845,11 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 
 ### `PUT /v1/tubs/:name/organize`
 
-`tub.organize`: Where the tub sits on the tubs page: tags (core and hidden keep it out of the main list; starred puts it first on the dashboard) and group (null leaves its group).
+`tub.organize`: Where the tub sits on the tubs page: tags (core and hidden keep it out of the main list; starred puts it first on the dashboard) and group, the folder it is in (null takes it out).
 
 - `name` (string, path): the tub
 - `tags` (any, body, optional): a list of tags
-- `group` (any, body, optional): a group name, or null
+- `group` (any, body, optional): a folder name, or null
 
 ### `PUT /v1/tubs/:name/limits`
 
@@ -1743,9 +1768,10 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 ### `PUT /v1/services/consent`
 
-`services.consent`: Accept Shebang services including required telemetry, or withdraw and restore the standalone telemetry preference.
+`services.consent`: Accept Shebang services, or withdraw. Telemetry is a separate choice and stays as it is. Without the version of the terms, or with an older one, the dashboard asks the owner again.
 
 - `agreed` (boolean, body): agree or withdraw
+- `terms` (string, body, optional): the version of the terms the owner was shown, such as 2026-12-25
 
 ### `POST /v1/services/access-code`
 
@@ -1759,11 +1785,11 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 ### `GET /v1/telemetry`
 
-`telemetry.get`: Whether telemetry is required, enabled and reporting, the last report and the public news feed.
+`telemetry.get`: Whether telemetry is enabled, blocked by the server and reporting, the last report and the public news feed.
 
 ### `PUT /v1/telemetry`
 
-`telemetry.set`: Set standalone telemetry. Shebang services require telemetry and reject disabling it with 409. The public news feed is independent.
+`telemetry.set`: Turn telemetry on or off, with or without Shebang services. The public news feed is independent.
 
 - `enabled` (boolean, body): share aggregate counts
 
@@ -1990,11 +2016,11 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 ### `GET /v1/cdn`
 
-`cdn.list`: Public files, pages, linked paths, stateless functions and expiry dates.
+`cdn.list`: Public files, pages, linked paths, stateless functions and expiry dates, with every folder, the colors given to folders and the folder each resource is in.
 
 ### `PUT /v1/cdn/files`
 
-`cdn.upload` (raw body): Publish raw file bytes, up to 32 MiB. HTML files become pages. Paths are unique.
+`cdn.upload` (raw body): Publish raw file bytes, up to 32 MiB. HTML files become pages. Paths are unique. It appears in the folder its path names.
 
 - `path` (string, query): Relative CDN path
 - `expires` (integer, query, optional): Expiry in Unix milliseconds
@@ -2005,7 +2031,41 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 - `name` (string, body): Name
 - `code` (string, body): Worker module
+- `folder` (string, body, optional): Folder it appears in; its address stays /api/name
 - `expires` (integer, body, optional): Expiry in Unix milliseconds
+
+### `POST /v1/cdn/move`
+
+`cdn.move`: Put resources in a folder, made if it is new. Links never change.
+
+- `ids` (string list, body): Resource IDs
+- `folder` (string, body): Folder path such as press/logos, or empty for the top level
+
+### `POST /v1/cdn/folders`
+
+`cdn.folder.create`: Make an empty folder in the CDN library. Folders nest and never affect links.
+
+- `path` (string, body): Folder path such as press/logos
+
+### `PUT /v1/cdn/folders`
+
+`cdn.folder.move`: Rename a folder or move it into another, with everything in it. Links never change.
+
+- `path` (string, body): Folder path now
+- `to` (string, body): Its new path
+
+### `PUT /v1/cdn/folders/color`
+
+`cdn.folder.color`: Give a folder a color in the CDN library. It keeps the color when renamed or moved.
+
+- `path` (string, body): Folder path
+- `color` (string, body, optional): Hex color such as #4d9de0; leave out for the standard yellow
+
+### `DELETE /v1/cdn/folders`
+
+`cdn.folder.delete`: Take a folder away. What it holds moves up a level and keeps its links.
+
+- `path` (string, query): Folder path
 
 ### `DELETE /v1/cdn/:id`
 

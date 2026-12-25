@@ -212,11 +212,12 @@ const analytics = new TubAnalytics({
 });
 await analytics.init();
 const telemetry = new Telemetry(store.stateDir, {
-  required: () => !!services && consent.agreed,
   allowed: () => !!services && !['off', 'false', '0'].includes(process.env.TUBD_TELEMETRY?.trim().toLowerCase() ?? ''),
+  ready: () => onboarding.done,
   metrics: () => analytics.telemetry(),
 });
-await telemetry.init();
+// Telemetry used to follow the services agreement unless the owner chose otherwise.
+await telemetry.init(onboarding.done ? consent.agreed : undefined);
 if (services) telemetry.start();
 trafficOn = () => analytics.traffic;
 // Caddy's log, counted every 10 seconds.
@@ -275,7 +276,7 @@ const desktop = new DesktopLink({ auth, addresses: () => {
 } });
 const remoteDashboard = remoteEnabled && directory
   ? new RemoteDashboard({ dir: store.stateDir, owner: () => auth.fleetSubject, consent: () => consent.agreed,
-      bind: (sub, session) => auth.bindFleet(sub, session), agree: async () => { await store.setServicesConsent(true); },
+      bind: (sub, session) => auth.bindFleet(sub, session), agree: async terms => { await store.setServicesConsent(true, terms); },
       name: () => instanceSettings.name, profile: () => instanceSettings.profile,
       allowFleet: role => fleetLeader?.allowConnect(role), setRole: role => instanceSettings.setRole(role),
       changed: () => void fleetLeader?.changed().catch(() => {}), store, activity, desktop, view: viewSource(store, activity) }) : undefined;

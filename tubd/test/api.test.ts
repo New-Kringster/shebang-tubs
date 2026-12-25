@@ -23,6 +23,7 @@ import { WebAssets } from '../src/web.ts';
 import { DatabaseSync } from 'node:sqlite';
 import { JsonHubHost } from '../../mesh/src/host.ts';
 import { Hub, HUB_DEFAULTS } from '../../mesh/src/hub.ts';
+import { termsVersion } from '../web/services-terms.js';
 
 const PW = 'owner password 1';
 const webDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'web');
@@ -91,7 +92,7 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     saveFile: async (name, rel, text, mtime) => (calls.push(`save ${name} ${rel} ${text} ${mtime ?? '-'}`), { path: rel, size: text.length, mtime: 'm2', text, editable: true, lasts: 'update' as const }),
     servicesConsent: () => (consentAnswer === undefined ? {} : { agreed: consentAnswer }),
     setHostedService: async (service, enabled) => ({agreed:true,disabled:enabled?[]:[service]}),
-    setServicesConsent: async (agreed) => (calls.push(`consent ${agreed}`), (consentAnswer = agreed), { agreed }),
+    setServicesConsent: async (agreed, terms) => (calls.push(`consent ${agreed}${terms ? ` ${terms}` : ''}`), (consentAnswer = agreed), { agreed }),
     iconFile: async (name) => {
       const f = path.join(dir, `${name}-icon.svg`);
       await writeFile(f, '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>');
@@ -119,6 +120,10 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     setInstanceMesh: async (on) => (calls.push(`instance mesh ${on}`), { on, sync: { running: true, done: 0, total: 2, errors: {} } }),
     organize: async (n, o) => (calls.push(`organize ${n} ${JSON.stringify(o)}`), { name: n, createdAt: '', services: [], ...(o.tags ? { tags: o.tags as string[] } : {}) }),
     groups: async () => [{ name: 'media', tubs: ['notes'] }],
+    makeGroup: async (tubs, name) => (calls.push(`make group ${JSON.stringify(tubs)} ${String(name)}`), { name: 'New folder', tubs: tubs as string[] }),
+    keepGroupOpen: async (g, on) => (calls.push(`group ${g} open ${on}`), { name: g, open: on }),
+    pageOrder: () => ({ order: { main: ['folder:media', 'films'] }, open: [] }),
+    setPageOrder: async (scope, order) => (calls.push(`order ${scope} ${JSON.stringify(order)}`), { order: { [scope]: order as string[] }, open: [] }),
     renameGroup: async (from, to) => (calls.push(`group ${from} -> ${String(to)}`), { name: String(to) }),
     ungroup: async (g) => (calls.push(`ungroup ${g}`), { deleted: g }),
     core: async () => [{ id: 'tubd-edge-x', kind: 'frpc' as const, label: 'tubs.dev relay connector', image: 'fatedier/frpc:v0.72.0', state: 'running', status: 'Up 2 hours' }],
@@ -560,7 +565,11 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.deepEqual((await (await req('GET', '/v1/instance', { headers: key() })).json()).services, {});
     assert.equal((await req('PUT', '/v1/services/consent', { headers: owner(), body: { agreed: true } })).status, 200);
     assert.deepEqual((await (await req('GET', '/v1/instance', { headers: key() })).json()).services, { agreed: true });
-    assert.deepEqual(calls.splice(0), ['consent true']);
+    const stale = await req('PUT', '/v1/services/consent', { headers: owner(), body: { agreed: true, terms: '2026-01-01' } });
+    assert.equal(stale.status, 409, 'a page from before the terms changed');
+    assert.match((await stale.json()).error, /Reload/);
+    assert.equal((await req('PUT', '/v1/services/consent', { headers: owner(), body: { agreed: true, terms: termsVersion } })).status, 200);
+    assert.deepEqual(calls.splice(0), ['consent true', `consent true ${termsVersion}`]);
   });
 
   it('an address can be paused and resumed', async () => {
@@ -1026,6 +1035,10 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.deepEqual(await (await req('GET', '/v1/groups', { headers: key() })).json(), [{ name: 'media', tubs: ['notes'] }]);
     assert.equal((await req('PUT', '/v1/groups/media', { body: { name: 'films' }, headers: key() })).status, 200);
     assert.equal((await req('DELETE', '/v1/groups/films', { headers: key() })).status, 200);
+    assert.equal((await req('POST', '/v1/groups', { body: { tubs: ['notes'] }, headers: key() })).status, 200);
+    assert.equal((await req('PUT', '/v1/groups/media/open', { body: { on: true }, headers: key() })).status, 200);
+    assert.equal((await req('PUT', '/v1/tubs-order', { body: { scope: 'main', order: ['films'] }, headers: key() })).status, 200);
+    assert.deepEqual(await (await req('GET', '/v1/tubs-order', { headers: key() })).json(), { order: { main: ['folder:media', 'films'] }, open: [] });
     const core = (await (await req('GET', '/v1/core', { headers: key() })).json()) as { kind: string }[];
     assert.equal(core[0]?.kind, 'frpc');
     assert.equal(await (await req('GET', '/v1/core/tubd-edge-x/logs', { headers: key() })).text(), 'logs of tubd-edge-x\n');
@@ -1033,7 +1046,7 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.equal((await req('POST', '/v1/core/tubd-edge-x/restart', { headers: owner() })).status, 200);
     const usage = (await (await req('GET', '/v1/services/usage', { headers: owner() })).json()) as { items: { id: string }[] };
     assert.equal(usage.items[0]?.id, 'mesh');
-    assert.deepEqual(calls.splice(0), ['organize notes {"tags":["core"],"group":"media"}', 'group media -> films', 'ungroup films', 'core restart tubd-edge-x']);
+    assert.deepEqual(calls.splice(0), ['organize notes {"tags":["core"],"group":"media"}', 'group media -> films', 'ungroup films', 'make group ["notes"] undefined', 'group media open true', 'order main ["films"]', 'core restart tubd-edge-x']);
   });
 
   it('restricts binary database transfers and checks confirmation before restoring', async () => {
