@@ -4321,6 +4321,12 @@ body dialog.popup::backdrop { background: #000000db; backdrop-filter: blur(14px)
   margin: 0; text-align: center; text-wrap: balance; overflow-wrap: anywhere;
   font-size: clamp(22px, 6vw, 27px); font-weight: 600; line-height: 1.2; letter-spacing: -.03em; color: #fff; outline: none;
 }
+/* A title that names what to check: what happens is dim, the name is not. */
+.popup > h2.ask { display: grid; justify-items: center; gap: 8px; }
+.ask-act { font-size: 16.5px; font-weight: 500; line-height: 1.35; letter-spacing: -.01em; color: #9b9b9b; }
+.ask-key { max-width: 100%; font-size: clamp(28px, 8.4vw, 38px); font-weight: 700; line-height: 1.1; letter-spacing: -.035em; color: #fff; }
+.ask-key.long { font-size: clamp(22px, 6.2vw, 28px); line-height: 1.18; }
+.ask-word { color: #fff; font-weight: 650; }
 .popup > :is(p, .muted), .popup .lead { margin: 0; max-width: none; text-align: center; text-wrap: balance; overflow-wrap: anywhere; color: #9b9b9b; font-size: 15.5px; line-height: 1.5; }
 .popup .lead { margin-top: -8px; }
 .popup form, .popup .setup-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
@@ -4439,7 +4445,7 @@ body .popup.popup .icon-find input { flex: 1; min-width: 0; height: 100%; paddin
 .popup .folder-title input[type=text] { width: min(100%, 360px); text-align: center; font-size: 18px; font-weight: 600; }
 .folder-choices { display: grid; gap: 8px; }
 .folder-choice { display: flex; align-items: center; gap: 13px; width: 100%; min-height: 54px; padding: 10px 18px; border: 1px solid #ffffff1a; border-radius: 16px; background: none; color: var(--ink); font: inherit; font-weight: 550; text-align: left; cursor: pointer; }
-.folder-choice > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-choice > span:not(.folder-glyph) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .folder-choice .icon { color: var(--ink-3); }
 .folder-choice:hover { background: #ffffff0d; border-color: #ffffff3d; }
 .folder-choice[aria-current] { border-color: #ffffff66; }
