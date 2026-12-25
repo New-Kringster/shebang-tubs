@@ -101,6 +101,22 @@ code, pre, .mono { font-family: var(--font-mono); font-size: 13px; }
 }
 .mark > i { width: 22px; height: 22px; background: var(--c); mask: center / contain no-repeat; -webkit-mask: center / contain no-repeat; }
 .mark > img { width: 100%; height: 100%; object-fit: contain; border-radius: inherit; }
+/* A tub in its own colour, and a known app's logo: told apart at a glance. */
+.mark.solid {
+  --on: #fff;
+  background: linear-gradient(160deg, color-mix(in oklab, var(--c) 86%, #fff), var(--c) 55%, color-mix(in oklab, var(--c) 82%, #000));
+  box-shadow: inset 0 1px 0 #ffffff40, 0 0 22px color-mix(in oklab, var(--c) 28%, transparent);
+}
+.mark.solid.pale { --on: #111; }
+.mark.solid > i:not(.dot) { background: var(--on); }
+.mark > .letter { width: 100%; height: 100%; overflow: visible; fill: var(--on, var(--c)); }
+.mark > .letter text { font-size: 11.5px; font-weight: 700; }
+.mark.app-logo { --c: #fff; background: #fff; box-shadow: 0 0 22px #ffffff1c; }
+.mark.app-logo.light { background: #26282c; box-shadow: inset 0 0 0 1px #ffffff14; }
+.mark.app-logo > img { width: 78%; height: 78%; border-radius: 0; }
+.mark.app-logo.full { background: none; }
+.mark.app-logo.full > img { width: 100%; height: 100%; border-radius: inherit; }
+.mark.mini:is(.solid, .app-logo) { box-shadow: none; }
 .mark.big { width: 60px; height: 60px; border-radius: 18px; }
 .mark.big > i { width: 30px; height: 30px; }
 .badge {

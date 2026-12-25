@@ -128,7 +128,7 @@ try {
   await page.waitForSelector('.resource .sys-tip:not([hidden])');
   assert.equal(await page.locator('.top-list .mark i').first().evaluate(el => getComputedStyle(el).position), 'static');
   assert.ok(await page.locator('.quick-tub .mark > i:not(.dot)').first().evaluate(el => el.clientWidth > 40));
-  assert.ok(await page.locator('.quick-tub img').evaluate(el => getComputedStyle(el).objectFit === 'contain'));
+  assert.ok(await page.locator('.quick-tub img').evaluateAll(els => els.length > 0 && els.every(el => getComputedStyle(el).objectFit === 'contain')));
   async function checkMarks() {
     assert.ok(await page.locator('.overview .mark').evaluateAll(marks => marks.every(el =>
       el.clientWidth > 0 && Math.abs(el.clientWidth - el.clientHeight) <= 1)));
