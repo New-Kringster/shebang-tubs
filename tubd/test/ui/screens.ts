@@ -1319,7 +1319,7 @@ export const SCREENS: Screen[] = [
       await p.getByRole('button', { name: 'Add domain' }).click();
       await p.locator('.address-way', { hasText: 'reverse proxy' }).click();
       await p.locator('.kind', { hasText: 'Caddy' }).first().click();
-      await p.locator('.address-add form').scrollIntoViewIfNeeded();
+      await p.waitForSelector('dialog[open] .address-add form');
     },
   },
   {
@@ -1382,7 +1382,7 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('dialog[open]:has-text("Make shebang.pro the primary domain?")');
   } },
   { name: 'settings-web-taken', mode: 'dash-taken', hash: '#/settings/public', ready: '.dash-taken' },
-  // Every way to add a domain, behind the one button; and nothing connected yet, when they show at once.
+  // Adding a domain happens in a popup: the ways first, then the steps of one.
   { name: 'settings-web-add', mode: 'public', hash: '#/settings/public', ready: '.address-row', then: async (p) => {
     await p.getByRole('button', { name: 'Add domain' }).click();
     await p.waitForSelector('.address-way');
@@ -1394,12 +1394,18 @@ export const SCREENS: Screen[] = [
     await p.locator('.address-way', { hasText: 'Cloudflare' }).click();
     await p.waitForSelector('.address-add .btn-cloudflare');
   } },
-  { name: 'settings-web-none', mode: 'no-domain', hash: '#/settings/public', ready: '.address-way' },
-  { name: 'settings-web-none-free', mode: 'no-domain', hash: '#/settings/public', ready: '.address-way', then: async (p) => {
+  { name: 'settings-web-none', mode: 'no-domain', hash: '#/settings/public', ready: '.address-none' },
+  { name: 'settings-web-none-free', mode: 'no-domain', hash: '#/settings/public', ready: '.address-none', then: async (p) => {
+    await p.getByRole('button', { name: 'Add domain' }).click();
+    if (await p.locator('.address-way').count() !== 3) throw new Error('A way to add a domain is missing');
     await p.locator('.address-way', { hasText: 'tubs.dev' }).click();
     await p.waitForSelector('.address-add .relay-slot', { state: 'attached' });
   } },
-  { name: 'settings-web-zones', mode: 'no-domain-zones', hash: '#/settings/public', ready: '.zone-picker' },
+  { name: 'settings-web-zones', mode: 'no-domain-zones', hash: '#/settings/public', ready: '.address-pending' },
+  { name: 'settings-web-zones-pick', mode: 'no-domain-zones', hash: '#/settings/public', ready: '.address-pending', then: async (p) => {
+    await p.locator('.address-pending button').click();
+    await p.waitForSelector('dialog[open] .zone-picker');
+  } },
   { name: 'settings-web-details', hash: '#/settings/public', ready: '.address-row', then: async (p) => {
     await p.locator('.address-row').first().locator('summary').click();
     // Checking again draws the list anew; the open row stays open.

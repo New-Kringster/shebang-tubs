@@ -13167,8 +13167,8 @@ function reachedRows(t, redraw) {
 }
 
 /**
- * Settings: where the dashboard is, then every domain in one list however it
- * comes in, with one button to add another.
+ * Settings: every domain in one list however it comes in, with one button to
+ * add another, then where the dashboard is.
  * @param {Tunnel} t @param {() => Promise<void>} redraw
  */
 function settingsAddresses(t, redraw) {
@@ -13177,19 +13177,26 @@ function settingsAddresses(t, redraw) {
   const several = tunnels.length + proxies.length > 1;
   // As tubd picks it: the first tunnel's domain, or the first proxy's when there is no tunnel.
   const primary = tunnels[0]?.domain ?? proxies[0]?.domain;
-  const add = domainAdder(t, redraw);
+  const adding = t.login?.state === 'setting-up';
+  domainPopup?.(t);
+  if (t.zones && fromCloudflare) {
+    // Just back from Cloudflare: go on where the owner left off.
+    fromCloudflare = false;
+    addDomainDialog(t, redraw);
+  }
   const d = t.dashboardAddress;
   return [
-    d && d.state !== 'unavailable' ? dashboardHome(d, tunnels[0]?.domain, redraw) : null,
     h('section', { class: 'addresses' },
-      h('div', { class: 'addresses-head' }, h('h2', {}, 'Domains for your apps'), add.toggle),
-      add.panel,
+      h('div', { class: 'addresses-head' }, h('h2', {}, 'Your domains'),
+        adding ? null : btn('plus', 'Add domain', { class: 'btn btn-small add-domain', onclick: () => addDomainDialog(t, redraw) })),
       h('div', { class: 'address-list' },
         ...tunnels.map((x) => tunnelRow(x, several && x.domain === primary, redraw, t, true)),
         ...proxies.map((p) => proxyRow(p, redraw, { primary: several && p.domain === primary })),
-        t.login?.state === 'setting-up' ? tunnelSkeleton() : null,
+        adding ? tunnelSkeleton() : cloudflarePending(t, redraw),
         t.sharedProxy ? sharedProxyRow(t.sharedProxy.domain, t.sharedProxy.name, t.sharedProxy.avatar, t.sharedProxy.labels.length, t.sharedProxy.max) : null,
-        incomingProxyRows())),
+        incomingProxyRows()),
+      h('p', { class: 'address-none' }, 'No domains yet. Your apps open only on your network.')),
+    d && d.state !== 'unavailable' ? dashboardHome(d, tunnels[0]?.domain, redraw) : null,
   ];
 }
 
@@ -13200,93 +13207,130 @@ function settingsAddresses(t, redraw) {
 function dashboardHome(d, domain, redraw) {
   const host = d.host;
   const rename = () => renameDialog(d, domain, redraw);
-  const at = h('div', { class: 'dash-host' });
-  const note = h('p', { class: 'muted small' }, 'It opens only on your network. GitHub and agents with a key can still use this address.');
+  const mark = h('span', { class: 'dash-mark' });
+  const at = h('strong', { class: 'dash-host' });
+  const note = h('p', {}, 'It opens only on your network. GitHub and agents with a key can still use this address.');
   const show = (/** @type {boolean} */ on) => {
     at.replaceChildren(host && d.state === 'reserved' && on ? out(`https://${host}`, {}, host) : host ?? d.name);
+    mark.replaceChildren(icon(host && on ? 'globe' : 'lock', 20));
     note.hidden = on || !host;
   };
   const sw = dashboardSwitch(d, host ?? d.name, show);
   show(d.public);
+  const taken = d.state === 'taken';
   return h('section', { class: 'dash-home' },
     h('h2', {}, 'Your dashboard'),
-    h('div', { class: 'dash-home-row' }, at,
-      host && d.state === 'reserved'
-        ? iconBtn('copy', 'Copy address', { class: 'btn-small btn-quiet', onclick: () => navigator.clipboard.writeText(`https://${host}`).then(() => toast('Address copied'), () => toast('Copy is blocked here', 'bad')) })
-        : null,
-      iconBtn('pencil', 'Rename', { class: 'btn-small btn-quiet', onclick: rename })),
-    d.state === 'taken'
-      ? h('p', { class: 'dash-taken' }, `${host} already belongs to something else on ${domain ?? 'your domain'}. `, h('button', { class: 'linkish', type: 'button', onclick: rename }, 'Choose another name'), '.')
-      : h('label', { class: 'dash-public' }, sw, h('span', {}, host ? 'Publicly accessible' : 'Publicly accessible once it has an address')),
-    d.state === 'taken' ? null : note);
+    h('div', { class: 'dash-box' },
+      mark,
+      h('div', { class: 'dash-at' }, at,
+        host && d.state === 'reserved'
+          ? iconBtn('copy', 'Copy address', { class: 'btn-small btn-quiet', onclick: () => navigator.clipboard.writeText(`https://${host}`).then(() => toast('Address copied'), () => toast('Copy is blocked here', 'bad')) })
+          : null,
+        iconBtn('pencil', 'Rename', { class: 'btn-small btn-quiet', onclick: rename })),
+      taken
+        ? h('p', { class: 'dash-taken' }, `${host} already belongs to something else on ${domain ?? 'your domain'}. `, h('button', { class: 'linkish', type: 'button', onclick: rename }, 'Choose another name'), '.')
+        : h('label', { class: 'dash-public' }, h('span', {}, host ? 'Publicly accessible' : 'Publicly accessible once it has an address'), sw),
+      taken ? null : note));
+}
+
+/** Set when the owner comes back from Cloudflare, so Settings goes on to choosing the domain. */
+let fromCloudflare = false;
+/** The Add domain popup while it is open: hears what tubd says each time the page is drawn. @type {((t: Tunnel) => void) | null} */
+let domainPopup = null;
+
+/**
+ * Settings: a Cloudflare connection the owner has still to finish, as a row
+ * that opens the popup where it was left.
+ * @param {Tunnel} t @param {() => Promise<void>} redraw
+ */
+function cloudflarePending(t, redraw) {
+  const failed = t.login?.state === 'failed';
+  if (!t.zones && !t.login) return null;
+  const [title, words, act] = t.zones
+    ? ['Cloudflare is connected', 'Choose which domain to use.', 'Choose']
+    : failed
+      ? ['Cloudflare was not connected', t.login?.error ?? 'Something went wrong.', 'Try again']
+      : ['Waiting for Cloudflare', 'Pick your domain there and click Authorize.', 'Continue'];
+  return h('div', { class: 'tunnel-row address-pending' },
+    h('img', { class: 'address-logo', src: '/brands/cloudflare.svg', alt: '', width: 26, height: 26 }),
+    h('div', {}, h('strong', {}, title), h('p', { class: 'muted small' }, words)),
+    h('button', { type: 'button', class: 'btn btn-small', onclick: () => addDomainDialog(t, redraw, true) }, act));
 }
 
 /**
- * Settings: the one way to add a domain. The button opens the choices, and a
- * choice opens its form in the same place. Open already when there is nothing
- * to show yet, or when Cloudflare is waiting on the owner.
- * @param {Tunnel} t @param {() => Promise<void>} redraw
- * @returns {{ toggle: HTMLButtonElement, panel: HTMLElement }}
+ * Settings: the one way to add a domain, in a popup. First what it comes in
+ * through, then that way's own steps. It follows Cloudflare's progress as the
+ * page is drawn again, and closes once the new domain is there.
+ * @param {Tunnel} t @param {() => Promise<void>} redraw @param {boolean} [resume] go straight to Cloudflare's steps
  */
-function domainAdder(t, redraw) {
-  const tunnels = t.tunnels ?? [];
-  const none = !tunnels.length && !t.proxies?.length && !t.sharedProxy;
-  const relay = t.relay;
-  const panel = h('div', { class: 'tunnel-add address-add' });
-  const toggle = /** @type {HTMLButtonElement} */ (h('button', { type: 'button', onclick: () => (panel.hidden ? choose(true) : close()) }));
-  /** @param {string} label @param {boolean} shown */
-  const face = (label, shown) => {
-    toggle.textContent = label;
-    toggle.className = label === 'Cancel' ? 'btn btn-small' : 'btn btn-small btn-primary';
-    toggle.setAttribute('aria-expanded', String(!panel.hidden));
-    toggle.hidden = !shown;
+function addDomainDialog(t, redraw, resume) {
+  const count = (/** @type {Tunnel} */ x) => (x.tunnels?.length ?? 0) + (x.proxies?.length ?? 0);
+  const had = count(t);
+  // What the open step shows. It is drawn again only when this changes, so nothing typed is lost.
+  const facts = () => JSON.stringify([t.login, t.zones, t.relay?.name]);
+  let shown = facts();
+  const body = h('div', { class: 'tunnel-add address-add' });
+  const title = h('h2', { id: 'add-domain-title', tabIndex: -1 });
+  const back = iconBtn('back', 'Back', { class: 'btn-quiet', onclick: () => choose() });
+  let close = () => {};
+  const d = dialog((x) => {
+    close = x;
+    return [h('header', { class: 'setup-title' }, back, title, iconBtn('x', 'Close', { onclick: x })), body];
+  });
+  d.classList.add('setup-dialog', 'domain-dialog');
+  d.setAttribute('aria-labelledby', title.id);
+  /** The step on screen, to draw it again. @type {() => void} */
+  let step = () => choose();
+  /** @param {string} name @param {(Node | null)[]} nodes @param {boolean} [first] */
+  const show = (name, nodes, first = false) => {
+    title.textContent = name;
+    back.hidden = first;
+    body.replaceChildren(...nodes.filter((x) => x !== null));
+    title.focus();
   };
-  const close = () => {
-    if (none) return choose(true);
-    panel.hidden = true;
-    panel.replaceChildren();
-    face('Add domain', true);
-    toggle.focus();
+  const cloudflare = () => {
+    step = cloudflare;
+    show('A domain on Cloudflare', t.login?.state === 'setting-up' ? [tunnelSkeleton()] : t.zones ? pickZone(t.zones, redraw) : connectActions(t, redraw));
   };
-  /** @param {string} logo @param {string} title @param {(Node | null)[]} body @param {boolean} [ownCancel] the form has a Cancel of its own */
-  const open = (logo, title, body, ownCancel = false) => {
-    panel.hidden = false;
-    const head = h('h3', { class: 'address-add-head', tabIndex: -1 }, h('img', { src: `/brands/${logo}.svg`, alt: '', width: 22, height: 22 }), title);
-    panel.replaceChildren(head, ...body.filter((x) => x !== null));
-    face('Cancel', !ownCancel);
-    return head;
+  const free = () => {
+    step = free;
+    const claim = relayClaim(t, redraw, `Use ${t.relay?.name}.${t.relay?.domain}`, true);
+    claim.go.classList.add('btn-primary');
+    show('A free tubs.dev address', [
+      h('p', { class: 'muted small' }, 'Visitors reach this machine through Cloudflare and Shebang\'s relay, which passes the traffic on without keeping it. Free accounts get up to 10 Mbit/s per address.'),
+      h('div', { class: 'row' }, claim.go), claim.slot, claim.error]);
   };
-  const cloudflare = () => open('cloudflare', 'A domain on Cloudflare', t.zones ? pickZone(t.zones, redraw) : connectActions(t, redraw));
-  /** @type {[string, string, string, () => HTMLElement][]} */
-  const ways = [['cloudflare', 'A domain on Cloudflare', 'Sign in to Cloudflare and choose it.', cloudflare]];
-  // tubs.dev can be connected once: as the free address, or as a domain of the owner's own.
-  if (relay && relayBeta(relay) && !tunnels.some((x) => x.domain === relay.domain)) {
-    ways.push(['tubsdev', 'A free tubs.dev address', 'No domain needed.', () => {
-      const claim = relayClaim(t, redraw, `Use ${relay.name}.${relay.domain}`, true);
-      return open('tubsdev', 'A free tubs.dev address', [
-        h('p', { class: 'muted small' }, 'Visitors reach this machine through Cloudflare and Shebang\'s relay, which passes the traffic on without keeping it. Free accounts get up to 10 Mbit/s per address.'),
-        h('div', { class: 'row' }, claim.go), claim.slot, claim.error]);
-    }]);
-  }
-  ways.push(['custom', 'Your own reverse proxy', 'For Nginx Proxy Manager, Caddy or Traefik.', () =>
-    open('custom', 'Your own reverse proxy', [proxyForm(undefined, async () => redraw(), close)], true)]);
-  /** @param {boolean} [focus] */
-  const choose = (focus) => {
-    panel.hidden = false;
-    const list = ways.map(([logo, title, words, start]) =>
-      h('button', { type: 'button', class: 'address-way', onclick: () => start().focus() },
+  const proxy = () => {
+    step = () => {};
+    show('Your own reverse proxy', [proxyForm(undefined, async () => redraw(), () => close())]);
+  };
+  const choose = () => {
+    step = choose;
+    /** @type {[string, string, string, () => void][]} */
+    const ways = [['cloudflare', 'A domain on Cloudflare', 'Sign in to Cloudflare and choose it.', cloudflare]];
+    // tubs.dev can be connected once: as the free address, or as a domain of the owner's own.
+    if (t.relay && relayBeta(t.relay) && !t.tunnels?.some((x) => x.domain === t.relay?.domain)) ways.push(['tubsdev', 'A free tubs.dev address', 'No domain needed.', free]);
+    ways.push(['custom', 'Your own reverse proxy', 'For Nginx Proxy Manager, Caddy or Traefik.', proxy]);
+    show('Add a domain', ways.map(([logo, name, words, start]) =>
+      h('button', { type: 'button', class: 'address-way', onclick: start },
         h('img', { src: `/brands/${logo}.svg`, alt: '', width: 24, height: 24 }),
-        h('span', {}, h('strong', {}, title), h('span', { class: 'muted small' }, words))));
-    panel.replaceChildren(...list);
-    face('Cancel', !none);
-    if (focus) list[0].focus();
+        h('span', {}, h('strong', {}, name), h('span', { class: 'muted small' }, words)),
+        icon('chevron', 17))), true);
   };
-  panel.hidden = true;
-  face('Add domain', t.login?.state !== 'setting-up');
-  if (t.login?.state === 'setting-up') return { toggle, panel };
-  if (t.zones || t.login) cloudflare();
-  else if (none) choose();
-  return { toggle, panel };
+  /** @param {Tunnel} next */
+  const hear = (next) => {
+    t = next;
+    if (count(t) > had) return close();
+    if (facts() === shown) return;
+    shown = facts();
+    step();
+  };
+  domainPopup = hear;
+  d.addEventListener('close', () => {
+    if (domainPopup === hear) domainPopup = null;
+  });
+  if (resume || t.zones || t.login?.state === 'waiting') cloudflare();
+  else choose();
 }
 
 /** Names of what a tunnel's domain comes in through, for its icon. */
@@ -15828,6 +15872,7 @@ async function finishCloudflare(q) {
   try {
     if (q.get('error')) throw new Error(q.get('error_description') || (q.get('error') === 'access_denied' ? 'access was not allowed' : q.get('error') || ''));
     await api('POST', '/v1/tunnel/connect/finish', { code: q.get('code') ?? '', state: q.get('state') ?? '' });
+    fromCloudflare = true;
     toast('Cloudflare is connected. Pick a domain.');
   } catch (err) {
     toast(`Cloudflare was not connected: ${err instanceof Error ? err.message : String(err)}`, 'bad');

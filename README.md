@@ -105,7 +105,7 @@ Once a domain is connected, the dashboard has an address of its own:
 `https://<instance name>.<your domain>`, the name you give the instance in
 the first step (`tub` until then, or `TUBD_DASHBOARD_LABEL`). It is reserved
 so no tub can take it: GitHub reports pushes there and agents reach the
-instance there. Web addresses shows it first, under **Your dashboard**, and
+instance there. Web addresses shows it under **Your dashboard**, and
 says so when the name already has a record tubd did not make, with a prompt
 to choose another name. Switch **Publicly accessible** off to make the
 dashboard private: the address stays
