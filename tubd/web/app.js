@@ -12077,7 +12077,7 @@ function tubColor(name) {
   let n = 2166136261;
   for (const c of name) n = Math.imul(n ^ c.charCodeAt(0), 16777619) >>> 0;
   // The low bits of this hash alone fall together for names that differ by one letter.
-  return TUB_COLORS[((n >>> 16) ^ n) % TUB_COLORS.length];
+  return TUB_COLORS[(((n >>> 16) ^ n) >>> 0) % TUB_COLORS.length];
 }
 
 /** Whether a colour is too light for white on it. @param {string} hex */
