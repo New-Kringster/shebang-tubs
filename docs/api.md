@@ -1957,7 +1957,7 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 ### `GET /v1/cdn`
 
-`cdn.list`: Public files, pages, linked paths, stateless functions and expiry dates, with every folder and the one each resource is in.
+`cdn.list`: Public files, pages, linked paths, stateless functions and expiry dates, with every folder, the colors given to folders and the folder each resource is in.
 
 ### `PUT /v1/cdn/files`
 
@@ -1994,6 +1994,13 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 - `path` (string, body): Folder path now
 - `to` (string, body): Its new path
+
+### `PUT /v1/cdn/folders/color`
+
+`cdn.folder.color`: Give a folder a color in the CDN library. It keeps the color when renamed or moved.
+
+- `path` (string, body): Folder path
+- `color` (string, body, optional): Hex color such as #4d9de0; leave out for the standard yellow
 
 ### `DELETE /v1/cdn/folders`
 

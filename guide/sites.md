@@ -8,7 +8,7 @@ to local files and functions. Links assembled at runtime may be missing.
 Folders keep the library tidy and can hold other folders. An upload appears
 in the folder its path names. Move, rename or delete folders freely: links
 never change, so a moved file keeps the address it was published at. Deleting
-a folder moves what it holds up a level.
+a folder moves what it holds up a level. **Color** in a folder's menu paints it.
 
 Choose **New function** and paste or load a single Workers JavaScript module
 (up to 64 KiB). Name it `hello` and publish this example.
@@ -40,7 +40,8 @@ The owner API lists resources at `GET /v1/cdn`. Send raw bytes to
 `POST /v1/cdn/functions`. Optional `expires` is Unix time in milliseconds,
 in the query for uploads or in the JSON for functions. `POST /v1/cdn/move`
 takes `ids` and a `folder`; `/v1/cdn/folders` creates (POST), renames or
-moves (PUT) and deletes (DELETE) folders.
+moves (PUT) and deletes (DELETE) folders, and `PUT /v1/cdn/folders/color`
+takes a `path` and a hex `color`, or no color for the standard yellow.
 
 ## Deploying a Workers project as a tub
 
