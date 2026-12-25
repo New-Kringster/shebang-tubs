@@ -1825,8 +1825,12 @@ export const SCREENS: Screen[] = [
     await p.locator('.btn-github').click();
     await p.locator('.github-dialog .gh-blocked').waitFor();
   } },
-  { name: 'settings-github-refused', mode: 'github-rejected', hash: '#/settings/github', ready: '.github-refused' },
-  { name: 'settings-github-wait', mode: 'github-wait', hash: '#/settings/github', ready: '.device-code' },
+  { name: 'settings-github-refused', mode: 'github-rejected', hash: '#/settings/github', ready: '.github-row' },
+  { name: 'settings-github-wait', mode: 'github-wait', hash: '#/settings/github', ready: '.github-code' },
+  { name: 'settings-github-token', mode: 'no-github', hash: '#/settings/github', ready: '.btn-github', screenOnly: true, then: async (p) => {
+    await p.locator('.github-row .btn', { hasText: 'Use a token' }).click();
+    await p.locator('dialog[open] input[type=password]').waitFor();
+  } },
   { name: 'settings-snapshot-limits', hash: '#/settings/snapshots', ready: 'details[open] .snapshot-facts', then: async (p) => {
     await p.locator('[data-section=snapshots] .btn', { hasText: 'Change' }).click();
     await p.waitForSelector('dialog[open] .snapshot-sliders');

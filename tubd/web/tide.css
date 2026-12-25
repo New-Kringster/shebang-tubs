@@ -2864,6 +2864,7 @@ dialog.usage-history {
 .settings-page .svc-agree > :empty { display: none; }
 .github-profile { display: inline-flex; align-items: center; gap: 7px; text-decoration: none; max-width: 100%; }
 .github-profile .icon { color: var(--ink-2); }
+.github-code { font-family: var(--font-mono); font-size: 19px; letter-spacing: .1em; user-select: all; }
 .github-profile:hover, .github-profile:focus-visible { text-decoration: underline; }
 .agent-main:has(.agent-meta) { gap: 4px; }
 .agent-access { display: flex; align-items: center; gap: 6px; }
@@ -4353,6 +4354,10 @@ body.onboarding .workspace main:has(.welcome-first) { padding-top: clamp(48px, 1
 @media (prefers-reduced-motion: reduce) {
   .fold-stack > .stack-item, .stack-toggle .icon { transition: none; }
 }
+
+/* Settings > GitHub, on a phone: the button to press comes first. */
+@media (max-width: 560px) { .github-row .btn-github { order: -1; } }
+@media (max-width: 360px) { body .workspace .settings-page .github-row .identity-actions .btn { padding-inline: 14px; } }
 
 /* ---- Popups --------------------------------------------------------------------
    No card, icon, X or Cancel: a title, what it asks and one thing to press,
