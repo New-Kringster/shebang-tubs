@@ -30,7 +30,7 @@ try {
     await frame.getByText('9 / 16,384 bytes').waitFor();
     assert.equal(await area.inputValue(), '# Example');
     await area.fill('# Edited');
-    await frame.getByText('Save instructions').click();
+    await frame.getByRole('button', { name: 'Save', exact: true }).click();
     await area.waitFor({ state: 'detached' });
     assert.deepEqual(saved, ['# Edited']);
     await page.close();

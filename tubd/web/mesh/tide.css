@@ -34,9 +34,7 @@
 .btn.ghost { box-shadow: none; }
 .btn:hover { border-color: var(--edge-hi); }
 .btn.icon-btn { height: 32px; width: 32px; }
-.dialog, .toast { border: 0; border-radius: 24px; box-shadow: 0 15px 40px #0008, var(--rim); }
-.dialog::backdrop { background: #0a0b0dbc; backdrop-filter: blur(6px); }
-.dialog h2 { font-size: 21px; letter-spacing: -.03em; }
+.toast { border: 0; border-radius: 24px; box-shadow: 0 15px 40px #0008, var(--rim); }
 .panel { inset: var(--gap) var(--gap) var(--gap) auto; transform: translateX(calc(100% + var(--gap))); }
 .panel-open .panel { box-shadow: var(--rim); }
 .panel-open .page { padding-right: 18px; }
@@ -110,15 +108,6 @@
 @media (min-width: 332px) and (max-width: 370px) {
   .map-gauges { display: flex; }
 }
-/* Keep the action row reachable inside short dashboard panels. */
-.dialog-form { display: flex; flex-direction: column; max-height: calc(100dvh - 40px); }
-.dialog-body { overflow: auto; padding: 4px; margin: -4px; }
-@media (max-width: 760px) {
-  .dialog-form { padding: 16px; }
-  .dialog h2, .dialog .field { margin-bottom: 10px; }
-  .dialog-actions { margin-top: 12px; }
-}
-
 /* The overview has neither gauges nor a toolbar to reserve space for. */
 .app.map-preview { position: relative; overflow: hidden; background: var(--ground-2); }
 .map-preview .map-svg { inset: 0; height: 100%; border: 0; }
@@ -177,7 +166,63 @@
   .link-end { font-size: 13px; }
   .link-cut { margin: 0; gap: 6px; }
 }
-.dialog:has(.link-break) { width: min(458px, calc(100vw - 24px)); }
-.dialog .link-break { margin-top: 2px; }
-.dialog:has(.link-break) .btn { min-height: 42px; }
-.dialog:has(.link-break) .dialog-body p { line-height: 1.5; font-size: 14px; }
+
+/* Popups, as in the dashboard: no card, icon, X or Cancel. */
+.dialog {
+  --line-h: 58px;
+  width: min(556px, 100vw); max-width: 100vw; max-height: calc(100dvh - 40px); margin: auto; padding: 48px;
+  overflow: hidden auto; scrollbar-width: thin; scrollbar-color: #ffffff2e transparent;
+  background: none; border: 0; border-radius: 0; box-shadow: none;
+}
+.dialog::backdrop { background: #000000db; backdrop-filter: blur(14px); }
+.dialog:has(.link-break) { width: min(496px, 100vw); }
+.dialog-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; padding: 0; }
+.dialog h2 { margin: 0; text-align: center; text-wrap: balance; overflow-wrap: anywhere; font-size: clamp(22px, 6vw, 27px); font-weight: 600; line-height: 1.2; letter-spacing: -.03em; color: #fff; }
+.dialog .dialog-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; overflow: visible; }
+.dialog-body:empty, .dialog-note:empty { display: none; }
+.dialog-body > *, .dialog-body > .field, .dialog .two { margin: 0; min-width: 0; }
+.dialog-body > :is(p, .hint, .dialog-lede, .dialog-foot) { display: block; margin: 0; text-align: center; text-wrap: balance; overflow-wrap: anywhere; color: #9b9b9b; font-size: 15px; line-height: 1.5; }
+.dialog-foot > .glyph, .dialog-foot > .icon { display: none; }
+.dialog .dialog-actions { justify-content: center; flex-wrap: wrap; gap: 12px; margin: 6px 0 0; }
+.dialog .dialog-actions .btn { min-height: 52px; min-width: 132px; padding: 0 30px; justify-content: center; border: 0; font-size: 16px; font-weight: 600; }
+.dialog .dialog-actions .btn.primary { background: #fff; box-shadow: 0 0 9px #dfeaff80, 0 0 38px #dfeaff57; }
+.dialog .dialog-actions .btn.danger { background: #ff5a52; color: #fff; box-shadow: 0 0 9px #ff5a5280, 0 0 38px #ff5a5257; }
+.dialog .dialog-actions .btn.danger:not(:last-child) { min-width: 0; padding: 0 16px; background: none; box-shadow: none; color: #ff8f88; font-weight: 500; }
+.dialog .dialog-error { margin: 0; padding: 0; border: 0; background: none; text-align: center; color: #ff8f88; font-size: 14.5px; }
+.dialog-close { position: fixed; top: 20px; right: 20px; z-index: 2; }
+.dialog-close:not(:focus-visible) { opacity: 0; pointer-events: none; }
+.dialog-note { position: fixed; inset: auto 0 28px; margin: 0; text-align: center; color: #fff; font-size: 15px; pointer-events: none; }
+/* A field is one line with its name dimmed inside it. */
+.dialog .field:has(> :is(input, select)) { display: grid; grid-template-columns: minmax(112px, auto) minmax(0, 1fr); align-items: center; }
+.dialog .field:has(> :is(input, select))::before { content: ""; grid-area: 1 / 1 / 2 / 3; align-self: stretch; border: 1px solid #ffffff1f; border-radius: 18px; background: #0c0c0c; }
+.dialog .field:has(> :is(input, select)):focus-within::before { border-color: #ffffff4d; box-shadow: 0 0 1px #fff8, 0 0 26px #ffffff2e, 0 0 100px #ffffff1c; }
+.dialog .field:has(> :is(input, select)) > * { position: relative; }
+.dialog .field > label { margin: 0; color: #8a8a8a; font-size: 15px; font-weight: 450; }
+.dialog .field:has(> :is(input, select)) > label { grid-area: 1 / 1; padding: 0 6px 0 20px; }
+.dialog .field > :is(input, select) { grid-area: 1 / 2; width: 100%; min-width: 0; height: var(--line-h); padding: 0 20px 0 14px; border: 0; background-color: transparent; box-shadow: none; outline: none; color: #fff; font-size: 16px; }
+.dialog .field > .hint { grid-column: 1 / -1; margin: 0; padding: 8px 20px 2px; color: #7d7d7d; font-size: 13.5px; }
+.dialog .field:not(:has(> :is(input, select))) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.dialog .field:not(:has(> :is(input, select))) > label { padding: 0 4px; }
+.dialog .field:not(:has(> :is(input, select))) > .hint { padding: 0 4px; }
+.dialog :is(textarea, .dialog-body > input, .dialog-body > select, .destination-tools input, .rule-notes input) { width: 100%; min-height: var(--line-h); padding: 14px 20px; border: 1px solid #ffffff1f; border-radius: 18px; background-color: #0c0c0c; box-shadow: none; outline: none; color: #fff; font-size: 16px; }
+.dialog :is(textarea, .dialog-body > input, .dialog-body > select, .destination-tools input, .rule-notes input):focus-visible { border-color: #ffffff4d; box-shadow: 0 0 26px #ffffff2e, 0 0 100px #ffffff1c; }
+.dialog .two:not(.direction-row) { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.dialog .setting-row { margin: 0; padding: 12px 20px; border-color: #ffffff1f; border-radius: 18px; background: #0c0c0c; }
+.dialog .setting-title { font-weight: 500; }
+.dialog .endpoint-trigger { border-color: #ffffff1f; border-radius: 18px; background: #0c0c0c; }
+.dialog .seg { padding: 5px; border-color: #ffffff1f; border-radius: 18px; background: #0c0c0c; }
+.dialog .field > .seg, .dialog .port-field > .seg { display: flex; }
+.dialog .seg-btn { border-radius: 13px; }
+.dialog :is(.field, .port-field) > .seg .seg-btn { flex: 1; justify-content: center; height: 44px; font-size: 14px; }
+.dialog .seg-btn.on { background: #fff; color: #050505; box-shadow: 0 0 22px #ffffff40; }
+.dialog .copyable { margin: 0; padding: 14px 12px 14px 20px; border-color: #ffffff4d; border-radius: 18px; background: #0c0c0c; box-shadow: 0 0 26px #ffffff2e, 0 0 100px #ffffff1c; }
+.dialog details.more { margin: 0; }
+.dialog details.more > summary { margin: 0 auto; padding: 8px 0; color: #8a8a8a; font-size: 14.5px; font-weight: 500; }
+.dialog details.more[open] > summary { margin-bottom: 8px; color: #fff; }
+.dialog .link-break { margin: 0; padding: 0; background: none; }
+.dialog:has(.direction-row) { width: min(696px, 100vw); }
+.dialog .rule-notes > summary { width: fit-content; margin: 0 auto; }
+.dialog-body > .btn { justify-self: center; min-height: 40px; padding: 0 16px; border: 0; background: none; box-shadow: none; color: #9b9b9b; font-size: 14.5px; font-weight: 500; }
+.dialog-body > .btn:hover { color: #fff; }
+.dialog-body > .row-actions { justify-content: center; }
+@media (max-width: 560px) { .dialog { padding: 40px 16px; } }

@@ -469,7 +469,7 @@ export const SCREENS: Screen[] = [
   }},
   {name:'network-private',mode:'mesh-private',hash:'mesh/index.html',ready:'.tunnel-body'},
   {name:'network-tunnel-setup',mode:'mesh-own',hash:'mesh/index.html',ready:'.router',editorThen:async p=>{await p.getByRole('button',{name:'Tunnel',exact:true}).click();await p.waitForSelector('dialog');}},
-  {name:'network-tunnel-join',mode:'mesh-hosted',hash:'mesh/index.html',ready:'.router',editorThen:async p=>{await p.getByRole('button',{name:'Tunnel',exact:true}).click();await p.getByRole('button',{name:'I have a code'}).click();await p.waitForSelector('dialog input');}},
+  {name:'network-tunnel-join',mode:'mesh-hosted',hash:'mesh/index.html',ready:'.router',editorThen:async p=>{await p.getByRole('button',{name:'Tunnel',exact:true}).click();await p.getByRole('button',{name:'Join with code'}).click();await p.waitForSelector('dialog input');}},
   { name:'network-code', mode:'mesh-hosted', hash:'mesh/index.html', ready:'.tunnel-body', editorThen:async p=>{await p.getByRole('button',{name:'Tunnel',exact:true}).click();await p.locator('dialog input').waitFor();}},
   { name: 'network-hosted', mode: 'mesh-hosted', hash: 'mesh/index.html', ready: '.head-capacity' },
   { name: 'network-hosted-tubs', mode: 'mesh-hosted', hash: 'mesh/index.html#/mesh/devices', ready: '.machines', editorThen: async p => {
@@ -528,7 +528,7 @@ export const SCREENS: Screen[] = [
   })),
   { name: 'network-tunnel-account', mode: 'mesh-own', hash: 'mesh/index.html', ready: '.router', editorThen: async p => {
     await p.getByRole('button', { name: 'Tunnel', exact: true }).click();
-    await p.getByRole('link', { name: 'Your account' }).waitFor();
+    await p.getByRole('link', { name: 'Account', exact: true }).waitFor();
   } },
   { name: 'network-device', mode: 'mesh-own', hash: 'mesh/index.html', ready: '.router', editorThen: async p => {
     await p.getByRole('button', { name: 'Add device', exact: true }).click();
@@ -879,7 +879,7 @@ export const SCREENS: Screen[] = [
   } },
   { name: 'tub-icon-search', hash: '#/tub/notes/services', ready: '.mark-btn', screenOnly: true, then: async p => {
     await p.click('.mark-btn');
-    await p.locator('.icon-dialog input[type=text]').fill('arrow');
+    await p.locator('.icon-dialog input[type=search]').fill('arrow');
     await p.waitForSelector('.pick-grid .icon-pick');
   } },
   { name: 'tub-services', hash: '#/tub/chiambucket-archive/services', ready: '.svc' },
@@ -1039,7 +1039,7 @@ export const SCREENS: Screen[] = [
   } },
   { name: 'settings-shebang-fallback', mode: 'shebang-owner-fallback', hash: '#/settings/account', ready: '.account-portrait', screenOnly: true, then: async p => {
     await p.getByRole('button', { name: 'Manage account' }).click();
-    await p.getByText('Delete account on Shebang').waitFor();
+    await p.getByText('Delete Shebang account').waitFor();
   } },
   { name: 'settings-shebang-owner', mode: 'shebang-owner', hash: '#/settings/account', ready: 'details[open] .linked' },
   { name: 'settings-advanced', hash: '#/settings/signin', ready: '.auth-prov', screenOnly: true, then: async p => {
@@ -1111,7 +1111,7 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('.env-row');
   } },
   // Values shown, one changed, one removed and one added: the unsaved bar.
-  // Leaving with changes not saved: asked first, it stays on Cancel and goes on Leave.
+  // Leaving with changes not saved: asked first, it stays on Escape and goes on Leave.
   { name: 'leave-unsaved', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async (p) => {
     await openSection(p, 'env');
     await p.locator('.env-head .btn').click();
@@ -1121,9 +1121,9 @@ export const SCREENS: Screen[] = [
     await p.evaluate(() => (location.hash = '#/settings'));
     await p.waitForSelector('dialog.confirm-dialog');
     if (await p.evaluate(() => location.hash) !== '#/tub/notes/env') throw new Error(`asking, it should stay: ${await p.evaluate(() => location.hash)}`);
-    await p.locator('dialog.confirm-dialog button', { hasText: 'Cancel' }).click();
+    await p.keyboard.press('Escape');
     await p.waitForSelector('dialog.confirm-dialog', { state: 'detached' });
-    if (!(await p.locator('.savebar:not([hidden])').count())) throw new Error('Cancel lost the edit');
+    if (!(await p.locator('.savebar:not([hidden])').count())) throw new Error('Escape lost the edit');
     await p.evaluate(() => (location.hash = '#/settings'));
     await p.waitForSelector('dialog.confirm-dialog');
   } },
@@ -1134,7 +1134,7 @@ export const SCREENS: Screen[] = [
     await p.locator('.env-row input.env-value').nth(2).fill('smtp.fastmail.com');
     await p.waitForSelector('.savebar:not([hidden])');
     await p.evaluate(() => (location.hash = '#/settings'));
-    await p.locator('dialog.confirm-dialog button', { hasText: 'Leave without saving' }).click();
+    await p.locator('dialog.confirm-dialog button', { hasText: 'Leave' }).click();
     await p.waitForFunction(() => location.hash === '#/settings' && !!document.querySelector('.secnav'));
   } },
   { name: 'tub-env-edit', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
@@ -1317,7 +1317,7 @@ export const SCREENS: Screen[] = [
     ready: '.address-row',
     then: async (p) => {
       await p.getByRole('button', { name: 'Add domain' }).click();
-      await p.locator('.address-way', { hasText: 'reverse proxy' }).click();
+      await p.locator('.address-way', { hasText: 'Reverse proxy' }).click();
       await p.locator('.kind', { hasText: 'Caddy' }).first().click();
       await p.waitForSelector('dialog[open] .address-add form');
     },
@@ -1356,7 +1356,7 @@ export const SCREENS: Screen[] = [
     await p.reload();
     await p.waitForSelector('.dash-home .switch:checked');
     await p.locator('.dash-home .switch').click();
-    await p.waitForSelector('dialog[open]:has-text("Close the address you are using?")');
+    await p.waitForSelector('dialog[open]:has-text("Close this public address?")');
   } },
   // Disconnecting the domain the page came through warns first, names where the dashboard goes, then says so with a button to go there.
   { name: 'settings-web-disconnect-here', hash: '#/settings/public', ready: '.tunnel-row:not(.loading-row)', screenOnly: true, then: async (p) => {
@@ -1379,7 +1379,7 @@ export const SCREENS: Screen[] = [
     const row = p.locator('.tunnel-row', { hasText: 'shebang.pro' }).first();
     await row.locator('summary').click();
     await row.getByRole('button', { name: 'Make primary' }).click();
-    await p.waitForSelector('dialog[open]:has-text("Make shebang.pro the primary domain?")');
+    await p.waitForSelector('dialog[open]:has-text("Make shebang.pro primary?")');
   } },
   { name: 'settings-web-taken', mode: 'dash-taken', hash: '#/settings/public', ready: '.dash-taken' },
   // Adding a domain happens in a popup: the ways first, then the steps of one.
@@ -1494,8 +1494,8 @@ export const SCREENS: Screen[] = [
   } },
   { name: 'settings-connect-invitation', mode: 'fleet-host', hash: '#/settings/connect', ready: '.leader-controls', screenOnly: true, then: async p => {
     await p.getByRole('button', { name: 'Invite a device' }).click();
-    await p.getByRole('button', { name: 'Create invitation' }).click();
-    await p.getByRole('button', { name: 'Copy invitation' }).waitFor();
+    await p.getByRole('button', { name: 'Create', exact: true }).click();
+    await p.getByRole('button', { name: 'Copy', exact: true }).waitFor();
   } },
   { name: 'settings-connect-host-mesh', mode: 'fleet-capable', hash: '#/settings/connect', ready: '.leader-controls' },
   { name: 'settings-connect-start-head', mode: 'fleet-capable', hash: '#/settings/connect', ready: '.leader-controls', screenOnly: true, then: async p => {
@@ -1624,7 +1624,7 @@ export const SCREENS: Screen[] = [
   {name:'sharing-create',mode:'sharing-owner',hash:'#/settings/sharing',ready:'.share-row',screenOnly:true,then:async p=>{
     await p.getByRole('button',{name:'New share'}).click();
     await p.getByRole('switch',{name:'MQTT',exact:true}).click();
-    await p.getByRole('button',{name:'Create code'}).click();await p.waitForSelector('.connect-secret');
+    await p.getByRole('button',{name:'Create',exact:true}).click();await p.waitForSelector('.connect-secret');
   }},
   {name:'sharing-revoke',mode:'sharing-owner',hash:'#/settings/sharing',ready:'.share-row',screenOnly:true,then:async p=>{
     await p.getByRole('button',{name:'Revoke'}).click();await p.waitForSelector('.confirm-dialog');

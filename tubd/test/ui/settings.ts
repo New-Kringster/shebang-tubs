@@ -179,7 +179,7 @@ try {
   await page.waitForFunction(()=>!document.querySelector('.update-panel button[disabled]'));
   assert.deepEqual(writes.at(-1),{path:'/v1/updates',data:{channel:'nightly',automatic:false,start:18,end:20,overrides:{notes:'manual'}}});
   await updates.getByText('Update now').click();
-  await page.locator('.confirm-dialog').getByText('Cancel').click();
+  await page.keyboard.press('Escape');
   assert.equal(writes.filter(w=>w.path==='/v1/updates/request').length,0);
   await updates.getByText('Roll back').click();
   await page.locator('.confirm-dialog').getByRole('button',{name:'Roll back'}).click();

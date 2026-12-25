@@ -28,7 +28,7 @@ try {
   await page.keyboard.press('Escape');
   await open();
   await frame.getByText('Create tunnel',{exact:true}).click();
-  await frame.getByText('I have a code').click();
+  await frame.getByText('Join with code').click();
   await frame.getByLabel('Connect code').fill('EXAMPLE');
   await page.route('**/v1/mesh/*/tunnels',route=>route.fulfill({json:{id:'t-studio'}}));
   await frame.getByRole('button',{name:'Join',exact:true}).click();

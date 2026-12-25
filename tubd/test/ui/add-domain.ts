@@ -42,7 +42,7 @@ try {
     await popup.getByRole('button', { name: 'Connect', exact: true }).click();
     await popup.getByText('no such proxy').waitFor();
     assert.equal(await popup.getByLabel('Domain', { exact: false }).first().inputValue(), 'home.example');
-    await popup.getByRole('button', { name: 'Cancel' }).click();
+    await page.keyboard.press('Escape');
 
     // Cloudflare: waits, keeps a half-typed token while the page polls, then closes once the domain is there.
     await add.click();
@@ -58,7 +58,7 @@ try {
     assert.equal(await popup.locator('input[type=password]').inputValue(), 'half');
 
     // Closed while waiting, the list says so and picks it up again.
-    await popup.getByRole('button', { name: 'Close' }).click();
+    await page.keyboard.press('Escape');
     await page.locator('.address-pending').getByRole('button', { name: 'Continue' }).click();
     await popup.getByRole('link', { name: 'Open Cloudflare' }).waitFor();
     state = { ...base, login: { state: 'setting-up' } };

@@ -31,7 +31,7 @@ try {
     await p.reload();
     await p.locator('[data-service=mqtt]').getByRole('button',{name:'Apps'}).click();
     await p.locator('.grant-row button').click();
-    await p.locator('.confirm-dialog').getByText('Cancel').click();
+    await p.keyboard.press('Escape');
     assert.deepEqual(writes,[]);
     await p.locator('.grant-row button').click();
     await p.locator('.confirm-dialog').getByText('Remove access').click();

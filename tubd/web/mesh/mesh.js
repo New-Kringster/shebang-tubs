@@ -724,8 +724,7 @@ function vlanColorPicker(net) {
 function vlanColorDialog(net) {
   const picker = vlanColorPicker(net);
   const { el } = dialog(['Color for ', vlanName(net.name)], () => picker.el, [
-    { label: 'Cancel' },
-    { label: 'Save color', kind: 'primary', submit: true, run: async close => {
+    { label: 'Save', kind: 'primary', submit: true, run: async close => {
       const color = picker.read();
       await api('/v1/hub/networks/' + encodeURIComponent(net.name), 'PUT', { color });
       close();
@@ -911,7 +910,7 @@ function wirePanel(sel, rules) {
       const up = selected === back;
       if (removing && !await confirmAction('Remove ' + name + '?',
         (lists.length === 2 ? 'Both ways' : selectorLabel(up ? b : a) + ' → ' + selectorLabel(up ? a : b)) +
-        '. Other rules and shared VLAN access still apply.', 'Remove')) return;
+        '. Other rules and shared VLAN access remain.', 'Remove')) return;
       try {
         const value = removing ? null : input.hidden ? type.value :
           readPortNumber(input) + (type.value === 'both' ? '' : '/' + type.value);
@@ -1014,8 +1013,8 @@ async function plug(n, network) {
   const to = network ?? n.network;
   const reconnect = n.disabled;
   const text = reconnect
-    ? ['Restore access on ', vlanName(to), ' under the current rules.', to !== n.network ? ' The machine gets a new address.' : '']
-    : 'Mesh traffic stops. The address and rules stay saved.';
+    ? ['Restore access on ', vlanName(to), ' under current rules', to !== n.network ? ' with a new address.' : '.']
+    : 'Mesh traffic stops, but the address and rules stay saved.';
   if (!await confirmAction(reconnect ? `Reconnect ${n.name}?` : 'Unplug from this network?', text,
     reconnect ? 'Reconnect' : 'Unplug', reconnect ? 'primary' : 'danger',
     reconnect ? null : unplugPreview('node:' + n.name, to))) return;
@@ -1032,7 +1031,7 @@ async function unplug(a, b) {
   const count = matches.length === 1 ? '1 rule' : matches.length + ' rules';
   const net = networkByName(endpointNetwork(a));
   const shared = net && net.name === endpointNetwork(b) && !net.defaultDeny;
-  const info = `Removes ${count}. ${shared ? 'Shared VLAN access and other rules stay in place.' : 'Other access is unchanged.'}`;
+  const info = `Removes ${count} but keeps ${shared ? 'shared VLAN access and other rules' : 'other access'}.`;
   if (!await confirmAction('Unplug this link?', info, 'Unplug', 'danger', unplugPreview(a, b))) return;
   try {
     // Never replace the whole rule set from a potentially stale snapshot.
@@ -1047,7 +1046,7 @@ async function moveNode(name, network) {
   const n = nodeByName(name);
   const net = networkByName(network);
   if (!n || !net || n.network === network) return;
-  const ok = await confirmAction([`Move ${name} to `, vlanName(network), '?'], `It gets a new address in ${net.subnet} and picks it up within a few seconds. Its open connections drop; rules that name the machine itself go with it.`, 'Move it', 'primary');
+  const ok = await confirmAction([`Move ${name} to `, vlanName(network), '?'], `Connections drop, but device rules follow it to a new address in ${net.subnet}.`, 'Move', 'primary');
   if (!ok) return;
   try {
     const moved = await api(`/v1/hub/nodes/${n.id}`, 'PATCH', { network });
@@ -1070,7 +1069,7 @@ async function setDisabled(n, disabled, box) {
 }
 
 async function removeNode(n) {
-  if (!(await confirmAction(`Remove ${n.name}?`, 'It leaves the mesh at once, and rules that name it are deleted. To bring it back it needs a new join code.', 'Remove'))) return;
+  if (!(await confirmAction(`Remove ${n.name}?`, 'Access ends immediately, device rules are deleted and rejoining requires a new code.', 'Remove'))) return;
   try {
     await api(`/v1/hub/nodes/${n.id}`, 'DELETE');
     toast(`${n.name} removed`);
@@ -1082,7 +1081,7 @@ async function removeNode(n) {
 }
 
 async function deleteNetwork(net) {
-  if (!(await confirmAction(['Delete ', vlanName(net.name), '?'], `Its subnet ${net.subnet} becomes free for the next network.`, 'Delete'))) return;
+  if (!(await confirmAction(['Delete ', vlanName(net.name), '?'], `Frees ${net.subnet} for reuse.`, 'Delete'))) return;
   try {
     await api(`/v1/hub/networks/${net.name}`, 'DELETE');
     toast(h('span', {}, vlanName(net.name), ' deleted'));
@@ -1221,14 +1220,14 @@ function segmented(options, value, onpick, label, iconsOnly = false) {
 
 /** Allow traffic from one end to the other: a new rule, or a change to one (replacing it). */
 function linkScope(from, to) {
-  if (state.tubEditor && !to) return 'Choose a device or VLAN.';
-  if (!from || !to) return 'Choose two endpoints. A VLAN includes every machine that joins it later.';
-  if ([from, to].includes('*')) return 'Every machine includes all VLANs. Isolation still takes priority.';
+  if (state.tubEditor && !to) return '';
+  if (!from || !to) return 'VLAN rules include current and future devices.';
+  if ([from, to].includes('*')) return 'Every machine covers all VLANs, subject to isolation.';
   const a = endpointNetwork(from), b = endpointNetwork(to);
   const count = [from, to].filter(end => end.startsWith('node:')).length;
-  const scope = ['This connects all current and future machines on both VLANs.', 'One machine and all current and future members of the selected VLAN.', 'Connect these two nodes directly'][count];
-  if (a === b) return h('span', {}, 'Devices on ', vlanName(a), ' already have full access to each other. This rule cannot restrict it.');
-  if ([a, b].some(name => networkByName(name)?.isolated)) return `${scope} This link will stay paused while either VLAN is isolated.`;
+  const scope = ['Includes current and future devices on both VLANs.', 'Includes the device and all current and future VLAN members.', ''][count];
+  if (a === b) return h('span', {}, 'Devices on ', vlanName(a), ' retain full access to each other.');
+  if ([a, b].some(name => networkByName(name)?.isolated)) return `${scope} Isolation pauses this link.`;
   return scope;
 }
 
@@ -1249,8 +1248,8 @@ function ruleDialog({ from, to, ports: given, cable = false }) {
     // Inherited routing is displayed but never copied into a permanent rule.
     checkbox.disabled = !!vlan || routed;
     checkbox.checked = checkbox.disabled || enforce;
-    detail.replaceChildren(vlan ? h('span', {}, 'Proxied over the hub by VLAN ', vlanName(vlan), '.') :
-      routed ? 'This connection is already proxied over the hub.' : 'Proxy this connection through the hub.');
+    detail.replaceChildren(vlan ? h('span', {}, 'Hub routing required by VLAN ', vlanName(vlan), '.') :
+      routed ? 'Already routed through the hub.' : 'Route through the hub.');
   }
   const scopeFor = value => !cable ? 'all' : value.startsWith('node:') ? 'device' : 'vlan';
   const fromSel = endpointField('From', from, { scope: scopeFor(from), changed: updateScope });
@@ -1258,12 +1257,12 @@ function ruleDialog({ from, to, ports: given, cable = false }) {
   const toSel = endpointField('To', to, { scope: scopeFor(to), changed: updateScope });
   updateScope();
   const portsField = portField(given ?? ['any']);
-  const desc = h('input', { 'aria-label': 'Notes', maxlength: 200, placeholder: 'What is this connection for?', value: '' });
+  const desc = h('input', { 'aria-label': 'Notes', maxlength: 200, value: '' });
   let bothWays = true;
   const direction = segmented([[false, 'One way', 'oneWay'], [true, 'Both ways', 'twoWay']], bothWays,
     v => { bothWays = v; }, 'Connection direction', true);
   const title = cable ? (from.startsWith('node:') && to.startsWith('node:') ? 'Direct connection' :
-    !from.startsWith('node:') && !to.startsWith('node:') ? 'Link two VLANs' : 'Link a machine and a VLAN') : 'Allow traffic';
+    !from.startsWith('node:') && !to.startsWith('node:') ? 'Link two VLANs' : 'Connect device to VLAN') : 'Allow traffic';
   return dialog(state.tubEditor ? 'New connection' : title, () => [
     scope,
     h('div', { class: 'two direction-row' }, fromSel.el,
@@ -1272,9 +1271,8 @@ function ruleDialog({ from, to, ports: given, cable = false }) {
     enforcement,
     h('details', { class: 'more rule-notes' }, h('summary', {}, 'Notes'), desc),
   ], [
-    { label: 'Cancel' },
     {
-      label: cable || state.tubEditor ? 'Connect' : 'Allow it',
+      label: cable || state.tubEditor ? 'Connect' : 'Allow',
       kind: 'primary',
       submit: true,
       run: async () => {
@@ -1298,14 +1296,13 @@ function newNetworkDialog() {
   let isolated = false;
   let enforce = false;
   dialog('New VLAN router', () => [
-    field('Name', name, 'Lowercase letters, digits and dashes. It gets the next free subnet of your addresses.'),
+    field('Name', name, 'Lowercase letters, digits and dashes.'),
     picker.el,
-    settingRow('Isolate', 'Cut it off from every other network: its machines reach only each other, whatever the rules say.', toggle(false, 'Isolate', (on) => (isolated = on))),
-    settingRow([glyph('hub', 16), 'Enforced'], 'Send everything to and from its machines through the hub, which checks every packet, rather than straight between machines.', toggle(false, 'Enforce rules at the hub', (on) => (enforce = on))),
+    settingRow('Isolate', 'Block other networks, overriding all rules.', toggle(false, 'Isolate', (on) => (isolated = on))),
+    settingRow([glyph('hub', 16), 'Enforced'], 'Route all traffic through the hub for inspection.', toggle(false, 'Enforce rules at the hub', (on) => (enforce = on))),
   ], [
-    { label: 'Cancel' },
     {
-      label: 'Create network',
+      label: 'Create',
       kind: 'primary',
       submit: true,
       run: async () => {
@@ -1325,37 +1322,36 @@ function newNetworkDialog() {
 
 function addMachineDialog(network = 'default') {
   const net = endpointField('VLAN', networkByName(network)?.name ?? state.hub.networks[0]?.name, { scope: 'vlan' });
-  const name = h('input', { maxlength: 32, pattern: '[a-z0-9][a-z0-9\\-]*', placeholder: 'Taken from its hostname' });
+  const name = h('input', { maxlength: 32, pattern: '[a-z0-9][a-z0-9\\-]*', placeholder: 'Hostname' });
   const uses = h('input', { type: 'number', min: 1, max: 1000, value: 1 });
   const ttl = h('select', {}, [['60', 'An hour'], ['1440', 'A day'], ['10080', 'A week']].map(([v, l]) => h('option', { value: v }, l)));
   uses.oninput = () => { name.disabled = Number(uses.value) > 1; };
   net.trigger.id = 'join-vlan';
-  dialog('Add an external device', () => [
-    h('p', { class: 'dialog-lede' }, 'Run a join command on a computer or server. It will appear on the map with full access to machines on its VLAN. For access to just one tub, put the device on a separate VLAN and wire it to that tub.'),
+  dialog('Add external device', () => [
+    h('p', { class: 'dialog-lede' }, 'The device gets full access to every device on its VLAN.'),
     h('div', { class: 'two join-fields' },
-      h('div', { class: 'field' }, h('label', { for: net.trigger.id }, 'VLAN'), net.el), field('Name', name)),
+      h('div', { class: 'field' }, h('label', { for: net.trigger.id }, 'VLAN'), net.el), field('Name', name, 'Lowercase letters, digits and dashes.')),
     h('details', { class: 'more' },
       h('summary', {}, 'More options'),
-      h('div', { class: 'two' }, field('Machines', uses, 'More than one for a fleet an agent deploys.'), field('Code works for', ttl)),
+      h('div', { class: 'two' }, field('Devices', uses), field('Expires in', ttl)),
     ),
   ], [
-    { label: 'Cancel' },
     {
-      label: 'Make a join code',
+      label: 'Create code',
       kind: 'primary',
       submit: true,
       run: async () => {
         if (!uses.reportValidity() || !name.reportValidity()) return false;
         const n = Number(uses.value) || 1;
         const r = await api('/v1/hub/codes', 'POST', { deviceType: 'external', network: net.value, uses: n, ttlMinutes: Number(ttl.value), ...(name.value && n === 1 ? { name: name.value } : {}) });
-        dialog('Run this on the machine', () => [
+        dialog('Join command', () => [
           h('ol', { class: 'steps' },
-            h('li', {}, h('p', { class: 'step-title' }, 'Run this in a terminal on the machine'), h('p', { class: 'step-desc' }, 'Linux or macOS. It installs shebang-mesh, joins ', vlanName(net.value), ' and starts at boot.'), copyable(r.commands.unix, { wrap: true })),
-            h('li', {}, h('p', { class: 'step-title' }, 'Already installed? Run this instead'), copyable(r.commands.join, { wrap: true }), h('details', { class: 'more' }, h('summary', {}, 'Show join code'), copyable(r.code, { big: true }))),
-            h('li', {}, h('p', { class: 'step-title' }, 'Watch it appear'), h('p', { class: 'step-desc' }, 'It shows up on ', vlanName(net.value), ' within a few seconds of joining.')),
+            h('li', {}, h('p', { class: 'step-title' }, 'Linux or macOS terminal'), h('p', { class: 'step-desc' }, 'Installs shebang-mesh, joins ', vlanName(net.value), ' and starts at boot.'), copyable(r.commands.unix, { wrap: true })),
+            h('li', {}, h('p', { class: 'step-title' }, 'If already installed, run this instead'), copyable(r.commands.join, { wrap: true }), h('details', { class: 'more' }, h('summary', {}, 'Show join code'), copyable(r.code, { big: true }))),
+            h('li', {}, h('p', { class: 'step-title' }, 'Check the map'), h('p', { class: 'step-desc' }, 'Look for the device on ', vlanName(net.value), ' after joining.')),
           ),
-          h('p', { class: 'dialog-foot' }, glyph('clock', 14), `Works for ${n === 1 ? 'one machine' : `${n} machines`} until ${new Date(r.expiresAt).toLocaleString()}.`),
-          h('details', { class: 'more' }, h('summary', {}, 'In a container'), copyable(r.commands.container, { wrap: true })),
+          h('p', { class: 'dialog-foot' }, glyph('clock', 14), `Valid for ${n === 1 ? 'one machine' : `${n} machines`} until ${new Date(r.expiresAt).toLocaleString()}.`),
+          h('details', { class: 'more' }, h('summary', {}, 'Container'), copyable(r.commands.container, { wrap: true })),
         ], [{ label: 'Done', kind: 'primary', run: (close) => { close(); void refresh(); return false; } }]);
       },
     },
@@ -1397,16 +1393,15 @@ function assistDialog() {
   let ttl = '120';
   const keys = h('textarea', { rows: 3, placeholder: 'ssh-ed25519 AAAA... you@laptop' });
   dialog('Help someone', () => [
-    h('p', { class: 'dialog-lede' }, 'They get a one-time page with a command to run: no install, no admin rights. It removes itself when the session ends, and their page has a stop button.'),
-    field('Who it is for', label),
-    field('Who may connect to them', who.el, 'Their machine takes SSH only from these.'),
-    field('Session lasts', segmented([['60', 'An hour'], ['120', 'Two hours'], ['480', 'Eight hours'], ['1440', 'A day']], ttl, (v) => (ttl = v), 'Session lasts')),
-    h('details', { class: 'more', open: !d.sshKeys.length }, h('summary', {}, d.sshKeys.length ? `SSH keys: your ${d.sshKeys.length} saved key${d.sshKeys.length === 1 ? '' : 's'}` : 'SSH keys'),
-      field('Keys for this session', keys, d.sshKeys.length ? 'Leave empty to use the keys saved in Settings.' : 'Paste the public keys helpers connect with, or save default keys in Settings.')),
+    h('p', { class: 'dialog-lede' }, 'They can stop anytime, and the program uninstalls when the session ends.'),
+    field('Recipient', label),
+    field('SSH access', who.el, 'No selection allows SSH from every machine.'),
+    field('Duration', segmented([['60', 'An hour'], ['120', 'Two hours'], ['480', 'Eight hours'], ['1440', 'A day']], ttl, (v) => (ttl = v), 'Duration')),
+    h('details', { class: 'more', open: !d.sshKeys.length }, h('summary', {}, d.sshKeys.length ? `${d.sshKeys.length} saved SSH key${d.sshKeys.length === 1 ? '' : 's'}` : 'SSH keys'),
+      field('Public keys', keys, d.sshKeys.length ? 'Leave blank to use saved keys.' : 'Enter one public key per line.')),
   ], [
-    { label: 'Cancel' },
     {
-      label: 'Make the link',
+      label: 'Create link',
       kind: 'primary',
       submit: true,
       run: async () => {
@@ -1414,9 +1409,9 @@ function assistDialog() {
         const sshKeys = keys.value.split('\n').map((x) => x.trim()).filter(Boolean);
         if (!sshKeys.length && !d.sshKeys.length) throw new Error('add an SSH key, here or in Settings, so a helper can connect');
         const r = await api('/v1/hub/assist', 'POST', { ...(label.value ? { label: label.value } : {}), from: sel.length ? sel : ['*'], ttlMinutes: Number(ttl), ...(sshKeys.length ? { sshKeys } : {}) });
-        dialog('Send them this link', () => [
+        dialog('Share one-time link', () => [
           copyable(r.link, { wrap: true, big: true }),
-          h('p', { class: 'dialog-foot' }, glyph('info', 14), 'It opens once: the first browser to open it is the one shown the command. The session shows on the Assist page.'),
+          h('p', { class: 'dialog-foot' }, glyph('info', 14), 'Only the first browser to open this link sees the command.'),
         ], [{ label: 'Done', kind: 'primary', run: () => refresh() }]);
       },
     },
@@ -1593,7 +1588,7 @@ function suggestedSource(t) {
 function chooseDestination(from) {
   const source = cableSource(from);
   if (!source) return;
-  const search = h('input', { type: 'search', placeholder: 'Find a tunnel, VLAN or device', 'aria-label': 'Find a destination' });
+  const search = h('input', { type: 'search', placeholder: 'Find destination', 'aria-label': 'Find a destination' });
   const list = h('div', { class: 'destinations' });
   const blocked = networkByName(endpointNetwork(from))?.isolated || (from.startsWith('node:') && nodeByName(source.name)?.disabled);
   dialog('Connect from ' + source.name, close => {
@@ -1611,7 +1606,7 @@ function chooseDestination(from) {
       }
       if (!blocked) group('Tunnels', (state.hub.tunnels ?? []).map(t => {
         const linked = t.links.some(l => l.key === source.key);
-        const status = linked ? 'Connected · Manage' : t.pending ? 'Waiting for friend' : t.online ? 'Share with friend' : 'Offline';
+        const status = linked ? 'Manage' : t.pending ? 'Pending' : t.online ? 'Share' : 'Offline';
         return option(t.name, status, t.photo ? h('img', { src: t.photo, alt: '', onerror: e => e.target.replaceWith(glyph('key')) }) : glyph('key'),
           () => linked || t.pending || !t.online ? tunnelDetails(t.id) : attachTunnel(t.id, from));
       }));
@@ -1621,37 +1616,37 @@ function chooseDestination(from) {
       group('Devices', state.hub.nodes.filter(n => n.kind === 'device' && 'node:' + n.name !== from).map(n =>
         option(n.name, [n.network, n.address, n.disabled && 'Switched off'].filter(Boolean).join(' · '), glyph(machineIcon(n), 19),
           () => ruleDialog({ from, to: 'node:' + n.name, cable: true }))));
-      if (!list.childElementCount) list.append(h('p', { class: 'hint' }, q ? 'No matching destinations.' : 'No other destinations yet.'));
+      if (!list.childElementCount) list.append(h('p', { class: 'hint' }, q ? 'No matching destinations.' : 'No destinations available.'));
     }
     search.addEventListener('input', draw);
     draw();
     return [h('div', { class: 'destination-tools' }, search,
       h('button', { type: 'button', class: 'btn', onclick: () => { close(); newTunnel(false, blocked ? null : source); } },
         glyph('plus', 15), 'Create tunnel')),
-      blocked ? h('p', { class: 'hint' }, 'Only enabled devices and non-isolated VLANs can be shared through tunnels.') : null, list];
-  }, [{ label: 'Cancel' }]);
+      blocked ? h('p', { class: 'hint' }, 'Sharing requires enabled devices and non-isolated VLANs.') : null, list];
+  });
 }
 
 function newTunnel(join=false, source=null) {
   if(!state.hub.connect) return dialog('Shebang Connect',()=>ownHead?[
-    h('p',{},'To share a tunnel, link the same Shebang account to this dashboard and turn on Connect.'),
+    h('p',{},'Link the same Shebang account here and enable Connect.'),
     h('div',{class:'row-actions'},
-      h('a',{class:'btn',href:'/#/settings/account',target:'_parent'},'Your account'),
+      h('a',{class:'btn',href:'/#/settings/account',target:'_parent'},'Account'),
       h('a',{class:'btn',href:'/#/settings/connect',target:'_parent'},'Open Connect'))
-  ]:h('p',{},'Turn on Shebang Connect to share a tunnel.'),[{label:'Close'}]);
-  const input=h('input',{maxlength:join?64:48,autocomplete:'off',placeholder:join?'Paste your friend’s code':'Studio link'});
-  dialog(join?'Join a tunnel':'New tunnel',close=>[
-    source ? h('p',{},'From ',h('strong',{},source.name),'. Confirm sharing after your friend joins.') : null,
+  ]:h('p',{},'Enable Shebang Connect to share tunnels.'));
+  const input=h('input',{maxlength:join?64:48,autocomplete:'off',placeholder:join?'Paste code':'Studio link'});
+  dialog(join?'Join tunnel':'New tunnel',close=>[
+    source ? h('p',{},'Confirm sharing ',h('strong',{},source.name),' after your friend joins.') : null,
     !source && !join && state.hub.tunnels?.length ? h('div',{},h('h3',{},'Your tunnels'),state.hub.tunnels.map(t=>h('button',{type:'button',class:'btn small',onclick:()=>{
       close();map?.locate('tunnel:'+t.id);tunnelDetails(t.id);
     }},t.name))) : null,
-    field(join?'Connect code':'Tunnel name',input,'Both sides see profile photos and shared attachments. Incoming traffic starts blocked. Private heads connect directly over WireGuard and exchange public endpoints.'),
-    h('button',{class:'btn small',type:'button',onclick:()=>{close();newTunnel(!join,source);}},join?'Create a tunnel instead':'I have a code')
-  ],[{label:'Cancel'},{label:join?'Join':'Create code',submit:true,kind:'primary',run:async()=>{
+    field(join?'Connect code':'Tunnel name',input,'Both sides see profile photos and shared devices and networks. Private heads exchange public endpoints. Inbound traffic starts blocked.'),
+    h('button',{class:'btn small',type:'button',onclick:()=>{close();newTunnel(!join,source);}},join?'New tunnel':'Join with code')
+  ],[{label:join?'Join':'Create code',submit:true,kind:'primary',run:async()=>{
     const {id,code}=await changeTunnel(join?{op:'join',code:input.value}:{op:'create',name:input.value});
     if(source) try { sessionStorage.setItem('mesh-source:'+id,source.key); } catch {}
     map?.locate('tunnel:'+id);
-    if(code) dialog('One-time Connect code',()=>[copyable(code),h('p',{class:'hint'},'Send it privately. Your friend has 15 minutes to join from Network center → Tunnel → I have a code.')],[{label:'Done'}]);
+    if(code) dialog('One-time Connect code',()=>[copyable(code),h('p',{class:'hint'},'Share privately. Expires in 15 minutes.')],[{label:'Done'}]);
     else if(source) attachTunnel(id,source.from);
     else tunnelDetails(id);
   }}]);
@@ -1662,13 +1657,13 @@ function attachTunnel(id,target) {
   const node=target.startsWith('node:') && state.hub.nodes.find(n=>n.name===target.slice(5));
   if(!t || !target || target.startsWith('tunnel:')) return;
   const key=node?'node:'+node.id:'net:'+target;
-  const what=node?'device '+node.name:'network '+target+' and all its current and future devices';
-  dialog('Connect to '+t.name,()=>h('p',{},'Share the '+what+' with your friend? They will see names and mesh addresses. Incoming ports for this tunnel: '+(t.inbound.join(', ')||'blocked')+'.'),
-    [{label:'Cancel'},{label:'Connect',kind:'primary',run:async()=>{await changeTunnel({op:'attach',id,target:key});try{sessionStorage.removeItem('mesh-source:'+id);}catch{}tunnelDetails(id);}}]);
+  const what=node?'device '+node.name:'network '+target+' and all current and future devices';
+  dialog('Share via '+t.name+'?',()=>h('p',{},'Your friend sees names and mesh addresses for '+what+'. Incoming ports: '+(t.inbound.join(', ')||'blocked')+'.'),
+    [{label:'Share',kind:'primary',run:async()=>{await changeTunnel({op:'attach',id,target:key});try{sessionStorage.removeItem('mesh-source:'+id);}catch{}tunnelDetails(id);}}]);
 }
 
 function tunnelNotes(t) {
-  const editor=h('textarea',{rows:7,spellcheck:'false',placeholder:'# Getting started\n\nWhich device, port and protocol should your friend use?',value:t.instructions??''});
+  const editor=h('textarea',{rows:7,spellcheck:'false',placeholder:'Omit credentials. Clear and save to remove.',value:t.instructions??''});
   const status=h('p',{class:'hint',role:'status'});
   const count=()=>{
     const bytes=new TextEncoder().encode(editor.value).length;
@@ -1690,14 +1685,14 @@ function tunnelNotes(t) {
     setTimeout(()=>URL.revokeObjectURL(url),1000);
   };
   dialog('Tunnel instructions',()=>[
-    h('div',{class:'tunnel-row'},h('strong',{},'Your instructions.md'),file,
-      h('button',{type:'button',class:'btn small',onclick:()=>file.click()},'Load .md')),
-    field('Markdown · optional',editor,'Shared with the other side and its agents. Leave out credentials. Clear the text and save to remove it.'),
+    h('div',{class:'tunnel-row'},h('strong',{},'Your instructions'),file,
+      h('button',{type:'button',class:'btn small',onclick:()=>file.click()},'Load')),
+    field('Markdown',editor,'Shared with your friend and their agents.'),
     status,
-    t.peerInstructions?[h('div',{class:'tunnel-row'},h('strong',{},'From your friend'),h('button',{class:'btn small',type:'button',onclick:download},'Download .md')),
-      h('p',{class:'hint'},'Review these instructions before using them.'),
-      h('pre',{class:'tunnel-note'},t.peerInstructions)]:h('p',{class:'hint'},'No instructions from your friend yet.')
-  ],[{label:'Cancel'},{label:'Save instructions',kind:'primary',submit:true,run:async()=>{
+    t.peerInstructions?[h('div',{class:'tunnel-row'},h('strong',{},'From your friend'),h('button',{class:'btn small',type:'button',onclick:download},'Download')),
+      h('p',{class:'hint'},'Review before use.'),
+      h('pre',{class:'tunnel-note'},t.peerInstructions)]:h('p',{class:'hint'},'No instructions yet.')
+  ],[{label:'Save',kind:'primary',submit:true,run:async()=>{
     const markdown=editor.value;
     if(ownHead)await api('/v1/hub/tunnels/'+encodeURIComponent(t.id)+'/instructions','PUT',{markdown});
     else await api('/v1/hub/tunnels','POST',{op:'instructions',id:t.id,markdown});
@@ -1716,25 +1711,25 @@ function tunnelDetails(id) {
   const row=(name,extra)=>h('div',{class:'tunnel-row'},h('strong',{},name),extra);
   const hint=text=>h('p',{class:'hint'},text);
   const suggested=suggestedSource(t);
-  const notes=()=>h('button',{class:'btn small',type:'button',onclick:()=>tunnelNotes(t)},glyph('info',15),t.peerInstructions?'View instructions':'Instructions.md');
-  dialog(t.name,close=>t.pending?[hint('Waiting for your friend. The code expires in 15 minutes.'),notes()]: [
+  const notes=()=>h('button',{class:'btn small',type:'button',onclick:()=>tunnelNotes(t)},glyph('info',15),t.peerInstructions?'View instructions':'Add instructions');
+  dialog(t.name,close=>t.pending?[hint('The code expires 15 minutes after creation.'),notes()]: [
     h('div',{class:'tunnel-row'},h('h3',{},'Your side'),notes()),
     suggested ? h('button',{type:'button',class:'btn primary',onclick:()=>{close();attachTunnel(id,suggested.from);}},'Connect '+suggested.name) : null,
     t.links.length?t.links.map(l=>row(l.name,h('button',{class:'btn small',type:'button',onclick:async()=>{
       try{await changeTunnel({op:'detach',id,target:l.key});close();tunnelDetails(id);}catch(e){failed(e);}
-    }},'Disconnect'))):hint('Drag a cable from a device or VLAN to the tunnel on your map.'),
-    choices.length? h('select',{'aria-label':'Connect a network or device',onchange:e=>{
+    }},'Disconnect'))):hint('No connections yet.'),
+    choices.length? h('select',{'aria-label':'Connect VLAN or device',onchange:e=>{
       if(e.target.value){close();attachTunnel(t.id,e.target.value);}
-    }},h('option',{value:''},'Connect a network or device…'),choices.map(([value,label])=>h('option',{value},label))):null,
-    field('Allow incoming traffic',ports,'Applies to every attachment here. Separate ports with commas. Use icmp for ping, any for all traffic, or leave empty to block.'),
+    }},h('option',{value:''},'Connect VLAN or device…'),choices.map(([value,label])=>h('option',{value},label))):null,
+    field('Incoming traffic',ports,'Tunnel-wide: comma-separated ports, icmp (ping), any (all). Blank blocks.'),
     h('h3',{},'Friend’s side'),
-    !t.online?hint('Shebang Connect is offline. Traffic is paused.'): [
-      t.remote.length?t.remote.map(r=>h('div',{},r.type==='Network'?h('strong',{},r.name):null,r.devices.map(n=>row(n.name,h('code',{},n.address))))):hint('No devices or networks shared yet.'),
-      hint('They allow incoming traffic on '+(t.outbound.join(', ')||'no ports')+'.')]
+    !t.online?hint('Traffic pauses while Connect is offline.'): [
+      t.remote.length?t.remote.map(r=>h('div',{},r.type==='Network'?h('strong',{},r.name):null,r.devices.map(n=>row(n.name,h('code',{},n.address))))):hint('Nothing shared yet.'),
+      hint('They allow traffic on '+(t.outbound.join(', ')||'no ports')+'.')]
   ],[{label:t.pending?'Cancel code':'Remove tunnel',kind:'danger',run:async()=>{
-    if(!await confirmAction('Remove '+t.name+'?','This disconnects both sides and invalidates the code.','Remove')) return false;
+    if(!await confirmAction('Remove '+t.name+'?','Disconnects both sides and invalidates the code.','Remove')) return false;
     await changeTunnel({op:'remove',id});
-  }},{label:'Close'},...t.pending?[]:[{label:'Save rules',kind:'primary',submit:true,run:async()=>{
+  }},...t.pending?[]:[{label:'Save',kind:'primary',submit:true,run:async()=>{
     await changeTunnel({op:'rules',id,ports:ports.value.split(',').map(p=>p.trim()).filter(Boolean)});
   }}]]);
 }
@@ -1977,7 +1972,7 @@ function pageAssist(page) {
         x.guest && x.state !== 'ended' ? copyable(x.guest.ssh) : null,
         h('div', { class: 'session-foot' },
           h('span', { class: 'muted with-icon' }, glyph('clock', 13), x.state === 'ended' ? `Ended ${ago(x.endedAt)}` : `Ends ${until(x.expiresAt)}`),
-          x.state !== 'ended' ? h('button', { class: 'btn small danger', onclick: async () => { if (await confirmAction('End this session?', 'Their machine is cut off at once and the program removes itself.', 'End session')) { await api(`/v1/hub/assist/${x.id}`, 'DELETE').catch(failed); load(); } } }, glyph('power', 13), 'End now') : null,
+          x.state !== 'ended' ? h('button', { class: 'btn small danger', onclick: async () => { if (await confirmAction('End this session?', 'Access ends immediately and the program removes itself.', 'End')) { await api(`/v1/hub/assist/${x.id}`, 'DELETE').catch(failed); load(); } } }, glyph('power', 13), 'End now') : null,
         ),
       );
       clear(body).append(
@@ -2005,7 +2000,7 @@ function pageSettings(page) {
           icon: 'key',
           title: k.name,
           sub: `Made ${ago(k.createdAt)}, ${k.lastUsedAt ? `last used ${ago(k.lastUsedAt)}` : 'never used'}`,
-          trail: h('button', { class: 'btn ghost icon-btn small danger', title: `Revoke ${k.name}`, 'aria-label': `Revoke ${k.name}`, onclick: async () => { if (await confirmAction(`Revoke ${k.name}?`, 'Whatever holds it is refused from now on. Machines it added stay on the mesh.', 'Revoke')) { await api(`/v1/hub/keys/${encodeURIComponent(k.id)}`, 'DELETE').then(() => toast(`${k.name} revoked`)).catch(failed); loadKeys(); } } }, glyph('trash', 14)),
+          trail: h('button', { class: 'btn ghost icon-btn small danger', title: `Revoke ${k.name}`, 'aria-label': `Revoke ${k.name}`, onclick: async () => { if (await confirmAction(`Revoke ${k.name}?`, 'Key access ends immediately, but enrolled devices stay on the mesh.', 'Revoke')) { await api(`/v1/hub/keys/${encodeURIComponent(k.id)}`, 'DELETE').then(() => toast(`${k.name} revoked`)).catch(failed); loadKeys(); } } }, glyph('trash', 14)),
         })))
       : emptyLine('No mesh keys yet.'));
   };
@@ -2051,21 +2046,20 @@ function pageSettings(page) {
 }
 
 function newKeyDialog(done) {
-  const name = h('input', { required: true, maxlength: 60, placeholder: 'deploy agent on braven-agents' });
-  dialog('Make a mesh key', () => [
-    field('Name', name, 'Which agent holds it, so you know what to revoke later.'),
+  const name = h('input', { required: true, maxlength: 60, placeholder: 'Deploy agent' });
+  dialog('New mesh key', () => [
+    field('Name', name),
   ], [
-    { label: 'Cancel' },
     {
-      label: 'Make the key',
+      label: 'Create',
       kind: 'primary',
       submit: true,
       run: async () => {
         const r = await api('/v1/hub/keys', 'POST', { name: name.value.trim() });
-        dialog('Copy the key now', () => [
-          h('p', {}, `This is the only time it is shown. ${r.name} reaches this mesh and nothing else.`),
+        dialog('Copy mesh key', () => [
+          h('p', {}, `${r.name} is shown once. It only opens this mesh.`),
           copyable(r.key, { wrap: true }),
-          h('p', {}, 'For example, a join code for five machines on default:'),
+          h('p', {}, 'Example join code for five devices on default'),
           copyable(`curl -H "Authorization: Bearer $SHEBANG_MESH_KEY" -d '{"network":"default","uses":5}' ${location.origin}/v1/hub/codes`, { wrap: true }),
         ], [{ label: 'Done', kind: 'primary', run: () => done() }]);
       },

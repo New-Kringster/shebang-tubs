@@ -39,7 +39,7 @@ body.onboarding main {
 .notice:empty { display: none; }
 .notice[data-tone=bad] { margin-top: 16px; color: #ffb3a9; background: #481f2180; }
 .btn:focus-visible,.nav-item:focus-visible,.helm:focus-visible { outline-offset: 3px; border-radius: 99px; }
-.btn-danger:not(:disabled) { color: #ff9c90; }
+:not(.actions) > .btn-danger:not(:disabled) { color: #ff9c90; }
 @media (max-width: 560px) {
   body.onboarding main { padding: 24px 12px; }
   .setup-admin { border-radius: 24px; }
@@ -57,18 +57,11 @@ body.onboarding main {
 
 
 /* Confirm access changes separately from the machine page. */
-dialog {
-  margin: auto; color: var(--ink); width: min(448px, calc(100% - 32px)); padding: clamp(18px, 5vw, 24px);
-  overflow-wrap: anywhere; max-height: calc(100dvh - 32px);
-}
-dialog p { margin-top: 12px; color: var(--ink-2); font-size: 15px; }
-dialog .row { margin-top: 24px; display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
-dialog .btn { min-height: 44px; background: var(--raised); border: 1px solid #ffffff12; }
 dialog .link-end b { font-weight: inherit; }
 dialog .link-end:last-child svg { color: #accfff; }
-@media (max-width: 360px) {
-  dialog .btn { padding: 0 12px; font-size: 14px; }
-}
+.setup-page dialog .actions { display: flex; justify-content: center; margin-top: 8px; }
+.setup-page dialog .actions .btn { width: auto; }
+dialog > p { margin: 0; text-align: center; text-wrap: balance; color: #9b9b9b; }
 .setup-page .back { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: 14px; }
 .admin-field input[aria-invalid] { border-color: #ff9c90; }
 .setup-page .device-state { margin: 16px 0; padding: 13px 16px; background: var(--well); border-radius: 16px; }
