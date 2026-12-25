@@ -89,6 +89,16 @@ Pair a colored indicator with a label, icon or accessible description. Reserve r
 
 The page is black and whatever is on gives off light. Set `--lit` to the color and use `--halo` for a dot or `--halo-wide` for a control. Light belongs to a state, the current page, the main action, a reading and the water in the overview. Panels, text and icons at rest stay unlit, so a glow always means something. The rules are together under "Light" at the end of [tide.css](tubd/web/tide.css). They switch off for people who ask for more contrast.
 
+### Dots
+
+Pictures and readings are drawn in square dots of one size, shaded by one 8 by 8 pattern. [dots.js](tubd/web/dots.js) draws them and [scene.js](tubd/web/scene.js) puts them together.
+
+- **What is on is solid.** What is off, loading, missing or past breaks up into dots. A stopped tub, an unread hour, the unused part of an allowance and a placeholder all follow this.
+- Use dots for pictures, charts and quantities. Keep words, icons at rest, buttons, switches and sliders solid.
+- Keep dots out from behind words. `hush` clears a corner of a picture for them, and a chart leaves the line its numbers stand on.
+- Draw on a `Dots` sheet and run it with `play`. It rests while it is off the screen, and with reduced motion it holds one frame. Don't scale a sheet by anything but whole pixels, blur it, or mix two dot sizes in one picture.
+- In CSS, mask with `brands/dots-12`, `25`, `50` or `75.svg`. They are files because Desktop's window allows no data: images.
+
 ## Typography
 
 Use Archivo with a system fallback. The meter uses a variable 83–130 px score on wide screens and 66–86 px in the narrow layout, with a raised percent sign at 46% of its size. Use proportional figures there and tabular figures for changing rows and settings. Page titles use 28 px, section headings 17 px, body text 15 px and supporting text 13 px. Keep editable fields at 16 px on phones. Use monospace for paths, commands and code.
@@ -129,7 +139,7 @@ Keep related elements 4–8 px apart. Use 12–16 px between groups and 24–32 
 
 ### Identity and pressure
 
-Keep the sailor hat attached to the final letter of the Tubs wordmark. [tubbie.js](tubd/web/tubbie.js) draws Tubbie on a canvas: solid shapes with thin dark lines between them, and square dots of one size for the shading and the trail. Don't scale that canvas or add blur to it. After changing the drawing, run `npm run tubbie` from `tubd/` to update the still picture on the setup screens, the owner pages and Tubs Desktop. Keep the rest of the interface solid. Respect reduced motion and preserve all state changes when motion is disabled.
+Keep the sailor hat attached to the final letter of the Tubs wordmark. [tubbie.js](tubd/web/tubbie.js) draws Tubbie on a canvas: solid shapes with thin dark lines between them, and square dots of one size for the shading and the trail. Don't scale that canvas or add blur to it. After changing the drawing, run `npm run tubbie` from `tubd/` to update the still picture on the setup screens, the owner pages and Tubs Desktop. Respect reduced motion and preserve all state changes when motion is disabled.
 
 [pressure](tubd/web/pressure.js) ranks five-minute load per core, memory and disk by severity, then by percentage. A disk at 89% stays comfortable, so a memory warning at 70% takes priority. Disk enters Sweating at 90% and Critical at 95%. The percentages below apply to CPU and memory.
 
@@ -144,11 +154,13 @@ Keep the sailor hat attached to the final letter of the Tubs wordmark. [tubbie.j
 
 ### Overview panels
 
-Scale resource charts to the space inside the stack. With enough height, add axes and a peak reading, and show a small trend on each closed card. CPU load per core and CPU usage are different readings. Label the history as usage. Show the Docker breakdown only in Advanced when the report is available.
+Scale resource charts to the space inside the stack. With enough height, add axes and a peak reading. A closed card shows its last two hours in dots along its foot, and the disk card is a tank filled to the reading. The tank turns amber and red with the reading. CPU load per core and CPU usage are different readings. Label the history as usage. Show the Docker breakdown only in Advanced when the report is available.
 
 Apps links to one running web service per visible tub. Prefer an active public address, then an external link, then the local network. Mesh is a still preview of the network map, and pressing it opens the map. Show a tub that uses the mesh but is not connected as offline. Leave out tubs that do not use it.
 
-Activity uses seven rows of hourly squares, with today at the bottom. Open history for one full-width chart with a range selector, latest value, average and peak. Keep the two-hour CPU and memory samples consistent with the resource cards.
+On the Nightly channel the overview is at night: an aurora, a moon and its light on the water, and plankton below. Tubbie dozes off until a shooting star passes. [night.js](tubd/web/night.js) draws it over the same water, so the reading stays as clear as by day.
+
+Activity uses seven rows of hourly squares, with today at the bottom. A square fills with dots as the hour gets busier. Open history for one full-width chart with a range selector, latest value, average and peak. Keep the two-hour CPU and memory samples consistent with the resource cards.
 
 Keep Tubs core in the toolbar. A folder looks like a folder, the same one in the CDN and above the tubs: `folderCard` draws a tab and back, up to three sheets for what it holds, and a front with its name. A tub's sheet is its icon in its color, or its app's logo. Folders are yellow until someone picks a color at the top of their menu, and `folderGlyph` shows that color beside the name everywhere else. Opened from its card, its tubs come out of it one after another, each logo from its sheet to its tile, and go back in when it closes. The folder can be used throughout, a second press or Escape does not wait, and under reduced motion it simply opens. Kept open, a folder is a section with a heading and its tubs beneath, above the rest. Hold a tile to move it. Past another tile's middle it takes that place; held over the middle of a folder or a tub it joins it, and the tile that will take it lights up. Outside its own folder it comes out. Every drag has a menu item that does the same. Say "folder" in the interface; `group` is its name in tub.yaml and the API.
 
@@ -206,6 +218,9 @@ At a glance, the tub's own pages, Services, Logs and Deploys always show. Advanc
 
 Use six pages in a menu on the left: General, Account, Apps, Network, Agents and Storage. Put a new setting in a section on one of them, never in a tab of its own. On phones the menu is the first screen, and each page shows its title and a way back; beside the menu the title is only for screen readers. A dot on a page says something on it needs a look.
 
+- General opens with this instance at sea: its name, and one week of CPU as the surface of the water, with Tubbie floating at the reading now. The cores, memory, disk and tubs stand below. It is made to be posted, so keep every word on it large, and never put an address, an account or a tub's name on it. Share makes the same picture at 16 by 9, and the app icons can be left out.
+- The two release channels are the same sea by day and by night. The one in use is whole and the other is dots. Choosing Nightly turns the instance's own scene to night before anything is saved.
+- The project's card holds one star, in dots until the reader has starred it on GitHub, then solid gold.
 - Make each section one card, with 16 px between cards (12 px on phones). Its heading carries its one action, and a status only when something needs a look. Add a line under the heading only when the name does not say what the section is.
 - Give each section three levels. First, what the owner came to see or change. Then `minorRow`, smaller and quieter, for what they rarely touch. Last, `moreRows`, a closed fold at the foot of the card, for history, lists, prompts and setup used once.
 - Pair two short sections on one line from 1180 px (`half` in `settingsPages`). Put lists of short switches in two columns there. Everything is one column on phones.
@@ -214,7 +229,7 @@ Use six pages in a menu on the left: General, Account, Apps, Network, Agents and
 - Row text starts in one of two places: level with the heading, or beside a 32 px mark. Give a mark only to a person, a brand or this instance. Do not add an icon to decorate a name.
 - Use one outlined button style in rows. Keep the white button for something waiting to be done, such as Update now.
 - Show the connected identity once with its provider mark and action. Keep sign-in and service connections separate. Place the Shebang account and sign-in note below all service controls.
-- Use the instance image on Home, on the phone’s Overview button and in About this instance. The sailor hat is the default. A camera badge marks the editable image in About. Reuse the tub icon picker for library icons, colours and uploads.
+- Use the instance image on Home, on the phone’s Overview button and beside its name under the scene in General. The sailor hat is the default. A camera badge marks the editable image there. Reuse the tub icon picker for library icons, colours and uploads.
 - Pair the account holder’s photo or initial with a small Shebang badge at the lower right. Reserve the standalone logo for provider actions. Show Manage account for a Shebang session, and keep verification inside the provider’s own frame.
 - Lead with saved settings. Put setup fields in a dialog and keep errors beside the fields.
 - Show limits, schedule and capacity as readings side by side. Draw one only when the picture says more than the number, and label what it measures.
@@ -232,4 +247,4 @@ Use a segmented choice for Off, Fair and Capped. Only Capped needs numeric limit
 - Show failures in context and link to the relevant action.
 - Preserve a typed value when another setting changes. Flag conflicts before saving.
 - Avoid repeating the same CPU or memory reading across multiple panels.
-- Never turn a missing sample into zero usage.
+- Never turn a missing sample into zero usage. Draw the gap in dots.

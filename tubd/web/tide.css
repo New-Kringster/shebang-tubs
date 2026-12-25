@@ -669,18 +669,21 @@ body.onboarding .workspace .nav {
     box-shadow: 0 0 0 4px #ffffff0b;
     flex: none;
   }
+  /* Nightly: night.js draws the sky behind Tubbie and what glows in the water. */
   .deck.nightly .tide-sea {
-    background: radial-gradient(ellipse at 74% 15%, #1a2350, #0c1524 39%, #050607 82%);
+    background: #04060c;
   }
-  .deck.nightly .swimmers::before {
-    content: "";
+  .night-sky,
+  .night-water {
     position: absolute;
+    left: 0;
+    top: 0;
     z-index: -2;
-    inset: 0 0 auto auto;
-    width: 68%;
-    height: var(--high);
-    background: url(/brands/nightly-sky.svg) right top / 100% 100% no-repeat;
-    mask-image: linear-gradient(to right, transparent, black 32%);
+    pointer-events: none;
+    image-rendering: pixelated;
+  }
+  .night-water {
+    z-index: -1;
   }
   .swimmers {
     position: absolute;
@@ -1104,6 +1107,42 @@ body.onboarding .workspace .nav {
       border-radius: inherit;
     }
   }
+  /* Behind a closed card's name, its last two hours. The disk card is a tank. */
+  .resource > :is(.trend, .tank) {
+    position: absolute;
+    left: 0;
+    pointer-events: none;
+    image-rendering: pixelated;
+    transition: opacity 0.25s;
+  }
+  .resource > .trend {
+    bottom: 25px;
+  }
+  .resource > .tank {
+    top: 0;
+  }
+  .resource[aria-expanded='true'] > .trend {
+    opacity: 0;
+  }
+  .resource:has(> .trend)[aria-expanded='false'] .detail {
+    visibility: hidden;
+  }
+  .resource:has(> .trend, > .tank) > :is(.metric, .detail) {
+    position: relative;
+    z-index: 1;
+  }
+  .resource:has(> .tank) > .metric {
+    text-shadow: 0 0 5px #000, 0 0 14px #000;
+  }
+  .resource:has(> .tank)[aria-expanded='true'] .detail {
+    flex: 1;
+    flex-flow: row wrap;
+    justify-content: space-between;
+    align-content: flex-end;
+    padding-bottom: 18px;
+    font-weight: 650;
+    text-shadow: 0 0 5px #000, 0 0 12px #000;
+  }
   .activity {
     text-align: left;
   }
@@ -1125,13 +1164,14 @@ body.onboarding .workspace .nav {
     align-self: center;
     max-width: calc((var(--low) - 148px) * 3.43);
   }
-  .signal span { aspect-ratio: 1; border-radius: 24%; background: #ffffff15; }
-  .signal [data-level="1"] { background: #0f5a3c; }
-  .signal [data-level="2"] { background: #12965c; }
-  .signal [data-level="3"] { background: #1fdc86; }
-  .signal [data-level="4"] { background: #8dffc0; }
+  /* A quiet hour is a few dots. A busy one fills in. */
+  .signal span { aspect-ratio: 1; background: #ffffff70; mask: url(/brands/dots-12.svg) 0 0 / 16px 16px; }
+  .signal [data-level="1"] { background: #1fdc86; mask-image: url(/brands/dots-50.svg); }
+  .signal [data-level="2"] { background: #1fdc86; mask-image: url(/brands/dots-75.svg); }
+  .signal [data-level="3"] { background: #1fdc86; mask: none; }
+  .signal [data-level="4"] { background: #8dffc0; mask: none; }
   .signal [data-level="future"] { visibility: hidden; }
-  .signal [data-level="unknown"] { background: #ffffff06; }
+  .signal [data-level="unknown"] { background: #ffffff1c; }
   .signal span:hover { outline: 1px solid white; }
   @container (max-width:840px) {
     .server button {
@@ -1496,8 +1536,13 @@ body.onboarding .workspace .nav {
   background: var(--tone);
   border-radius: 5px;
 }
+/* On is solid. Off is only dots. */
 .service-strip i[data-tone='off'] {
-  opacity: 0.45;
+  background: #b9c0cb;
+  mask: url(/brands/dots-25.svg) 0 0 / 16px 16px;
+}
+.service-strip i[data-tone='paused'] {
+  mask: url(/brands/dots-50.svg) 0 0 / 16px 16px;
 }
 .service-key,
 .service-key span {
@@ -2594,6 +2639,12 @@ body.onboarding .workspace .nav { display: none; }
   opacity: .62;
 }
 .tub-table tr:is([data-tone=off], [data-tone=paused]) td:not(.tt-acts) { color: #aaaeb3; }
+/* A stopped tub breaks up into dots. A round window keeps its badge whole. */
+:is(.tile, .quick-tub, tr)[data-tone=off] .mark:not(.mini)[style*='--gone'] {
+  opacity: .8;
+  mask: var(--gone) 0 0 / 100% 100% no-repeat, radial-gradient(circle, #000 66%, #0000 70%) calc(100% + 8px) calc(100% + 8px) / 28px 28px no-repeat;
+  mask-clip: no-clip;
+}
 /* A folder kept open: a heading with its tubs beneath. */
 .folder-section { margin: 0 0 26px; }
 .section-head { display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 0 4px 6px; }
@@ -3505,19 +3556,6 @@ body :is(.sharing-grid,.update-box) :is(input[type=text],input[type=email],input
 .update-panel .update-box { padding:20px; gap:18px; border-color:var(--edge); background:var(--well); }
 .update-box > .update-row { padding-bottom:16px; border-color:var(--edge); }
 .update-box h3 { display:flex; gap:9px; align-items:center; font-size:16px; }
-.release-options { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-top:12px; }
-.release-choice { position:relative; display:flex; align-items:center; gap:14px; min-width:0; padding:14px; border-radius:17px; background:var(--surface); border:1px solid var(--edge); cursor:pointer; transition:background .18s,border-color .18s; }
-.release-choice small { font-size:13px; display:block; color:var(--ink-2); }
-.release-choice img { border-radius:24%; flex:none; }
-.release-choice input { position:absolute; margin:0; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
-.release-choice:has(input:checked) { background:color-mix(in srgb,#4188ff 9%,var(--surface)); border-color:color-mix(in srgb,#599bff 66%,var(--edge)); }
-.release-choice:last-child:has(input:checked) { background:linear-gradient(110deg,color-mix(in srgb,#8485ef 7%,var(--surface)),color-mix(in srgb,#55b8c9 5%,var(--surface))); border-color:color-mix(in srgb,#82cfdb 55%,var(--edge)); }
-.release-choice:has(input:focus-visible) { outline:2px solid var(--ink); outline-offset:3px; }
-.release-choice:has(input:disabled) { opacity:.65; }
-.release-tick { display:grid; place-items:center; flex:none; width:20px; height:20px; margin-left:auto; border:1px solid var(--edge-hi); border-radius:50%; }
-.release-tick svg { opacity:0; }
-.release-choice:has(input:checked) .release-tick { color:#10231e; background:var(--ok); }
-.release-choice:has(input:checked) svg { opacity:1; }
 .update-window { display:grid; gap:9px; min-width:0; }
 .update-hours { display:flex; gap:10px; }
 .update-hours label { display:flex; align-items:center; gap:9px; color:var(--ink-2); font-size:13px; }
@@ -3532,9 +3570,6 @@ body :is(.sharing-grid,.update-box) :is(input[type=text],input[type=email],input
 .provider-save:has(button[hidden]),.offsite-save:has(button[hidden]) { display:none; }
 @media(max-width:680px) {
   .update-panel .update-box { padding:14px; gap:14px; }
-  .release-options { grid-template-columns:1fr; gap:8px; }
-  .release-choice { padding:10px; gap:10px; }
-  .release-choice img { width:44px; height:44px; }
   .update-hours { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); width:100%; }
   .update-hours label { display:grid; gap:4px; }
   .update-hours select { width:100%; min-width:0; }
@@ -5068,3 +5103,94 @@ body .is-phone .source-card[data-tone]:not([data-tone=ok]) > .source-main { flex
 .logs-head select { min-width: 0; }
 .logs-head > [hidden] { display: none; }
 .limits-fold .part-title { margin: 18px 0 0; padding-top: 18px; border-top: 1px solid #ffffff1a; font-size: 17px; }
+
+/* ---- Pictures in dots (dots.js, scene.js) ---- */
+.dots { display: block; image-rendering: pixelated; }
+.sys-area > .dots { position: absolute; left: 0; top: 0; pointer-events: none; }
+.sys-area > .dots ~ .sys-svg .sys-fill { display: none; }
+.core-sheet { margin-top: 10px; }
+/* What is left of an allowance is dots. */
+.meter { background: none; }
+.meter::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: #ffffff80; mask: url(/brands/dots-25.svg) 0 0 / 16px 16px; }
+/* A light runs through the dots of what is coming. */
+.skel {
+  background: linear-gradient(100deg, #ffffff3d 34%, #fff 50%, #ffffff3d 66%) 0 0 / 300% 100%;
+  mask: url(/brands/dots-25.svg) 0 0 / 16px 16px;
+}
+
+/* This instance at sea. */
+body .workspace .set-page > details.set-scene { padding: 0; border: 0; background: none; }
+.set-scene > summary, .set-sec[data-section=updates] > summary, .set-star > summary { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+body .workspace .set-page > .set-sec:is(.set-scene, .set-star, [data-section=updates]) > summary { position: absolute; width: 1px; min-height: 0; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.set-page > .set-sec:is(.set-scene, .set-star, [data-section=updates]) > .fold-body { padding: 0; }
+.scene {
+  position: relative; height: 600px; overflow: hidden; isolation: isolate;
+  border-radius: 22px; background: #030507; color: #fff;
+}
+.scene::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px var(--glass-edge); pointer-events: none; }
+.scene-words > span { position: absolute; line-height: 1; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.scene-words > .title { text-shadow: 0 0 44px #000, 0 0 14px #0008; }
+.scene-words > .version::before { content: ""; position: absolute; left: -11px; top: 0; height: 1em; border-left: 1px solid #ffffff4a; }
+.scene-words > .on-water { text-shadow: 0 0 8px #002b4a, 0 0 3px #002b4a; }
+.scene-mascot { position: absolute; aspect-ratio: 106 / 100; transform: scaleX(-1); pointer-events: none; filter: saturate(1.15) brightness(1.05); }
+.scene-mascot > div { position: absolute; inset: 0; }
+.scene-mascot canvas { position: absolute; image-rendering: pixelated; }
+.scene-marks { position: absolute; display: flex; gap: 8px; }
+.scene-marks .mark { width: var(--size); height: var(--size); border-radius: 27%; box-shadow: none; }
+.scene-marks .mark > i { width: 58%; height: 58%; }
+.scene-tip { position: absolute; z-index: 1; translate: -50% 0; padding: 6px 11px; border-radius: 10px; background: #000c; font-size: 13px; font-weight: 650; white-space: nowrap; pointer-events: none; }
+.scene-tip[hidden] { display: none; }
+body .workspace .set-sec .scene > .scene-share { position: absolute; z-index: 1; right: 26px; top: 24px; height: 38px; min-height: 38px; padding: 0 17px; font-size: 14px; }
+body .workspace .set-sec .scene > .scene-share > .icon:first-child:not(:only-child) { display: block; }
+.scene[data-size=phone] > .scene-share { right: 16px; top: 16px; }
+.share-dialog { width: min(760px, calc(100vw - 32px)); max-width: none; }
+.share-frame { aspect-ratio: 16 / 9; border-radius: 16px; overflow: hidden; background: #030507; box-shadow: 0 0 0 1px #ffffff1f, 0 0 60px #1f9dff33; }
+.share-frame canvas { display: block; width: 100%; height: 100%; }
+.share-marks { display: flex; align-items: center; justify-content: space-between; min-height: 44px; }
+
+/* The way to the next version. */
+.track { flex: 1 1 60px; min-width: 40px; height: 18px; }
+@media (max-width: 760px) { .track { display: none; } }
+
+body .workspace .set-page > .set-sec[data-section=updates] .update-panel > .identity-card { border-top: 0; }
+
+/* Day or night: the channel in use is whole, the other is dots until it is picked. */
+body .workspace .set-page .set-sec .update-box > .release-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 14px 0 18px; }
+.release-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.release-choice { position: relative; display: block; height: 124px; overflow: hidden; border-radius: 18px; background: #030507; isolation: isolate; cursor: pointer; transition: box-shadow .3s; }
+.release-choice > .dots { position: absolute; left: 0; top: 0; z-index: -1; }
+.release-choice > input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
+.release-name { position: absolute; left: 16px; top: 14px; display: grid; gap: 2px; text-shadow: 0 0 12px #000, 0 0 4px #000; pointer-events: none; }
+body .workspace .set-sec .release-name strong { font-size: 21px; font-weight: 760; letter-spacing: -.035em; line-height: 1.1; }
+body .workspace .set-sec .release-name small { color: #d2d3d4; font-size: 13px; line-height: 1.35; }
+.release-on { position: absolute; right: 12px; bottom: 12px; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: #fff; color: #050505; opacity: 0; scale: .6; transition: opacity .2s, scale .2s; pointer-events: none; }
+.release-choice:has(:checked) > .release-on { opacity: 1; scale: 1; }
+.release-choice:has(:checked)[data-channel=stable] { box-shadow: 0 0 26px #38bdf552; }
+.release-choice:has(:checked)[data-channel=nightly] { box-shadow: 0 0 26px #7a5cff70; }
+.release-choice:has(:focus-visible) { outline: 2px solid #fff; outline-offset: 3px; }
+.release-choice:has(:disabled) { cursor: default; }
+@media (max-width: 560px) {
+  .release-options { gap: 8px; }
+  .release-choice { height: 160px; }
+  .release-name { left: 13px; right: 10px; top: 12px; }
+}
+
+/* A star for the project: dots until it is given, then gold. */
+body .workspace .set-page > details.set-star { padding: 0; overflow: hidden; background: #04060c; }
+.star-card { position: relative; display: flex; align-items: center; gap: 18px; min-height: 124px; padding: 20px 206px 20px 24px; isolation: isolate; }
+.star-card > .dots { position: absolute; left: 0; top: 0; z-index: -1; }
+.star-copy { display: grid; flex: 1; gap: 4px; min-width: 0; }
+body .workspace .set-sec .star-copy strong { font-size: 21px; font-weight: 760; letter-spacing: -.035em; line-height: 1.15; }
+.star-copy small { color: var(--ink-2); font-size: 13px; overflow-wrap: anywhere; }
+body .workspace .set-sec .star-card > .btn { flex: none; height: 38px; min-height: 38px; background: #04060c; font-size: 14px; }
+body .workspace .set-sec .star-card > .btn > img:first-child { display: block; }
+@media (max-width: 760px) {
+  .star-card { flex-direction: column; align-items: flex-start; justify-content: center; gap: 14px; padding: 20px 124px 20px 20px; }
+}
+
+/* Nothing here yet. */
+.workspace .first-tub { position: relative; isolation: isolate; overflow: hidden; align-content: center; min-height: max(460px, calc(100dvh - 124px)); padding-bottom: 20vh; }
+@media (max-width: 660px) { .workspace .first-tub { align-content: start; min-height: max(620px, calc(100dvh - 190px)); padding: 48px 20px 290px; } }
+.calm-scene { position: absolute; inset: 0; z-index: -1; }
+@media (prefers-reduced-motion: reduce) { .release-choice, .release-on { transition: none; } }
+@media (forced-colors: active) { .release-choice:has(:checked) { outline: 2px solid Highlight; } }

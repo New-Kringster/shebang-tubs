@@ -54,7 +54,7 @@ try {
   await page.context().addCookies([{ name: 'mock', value: 'shebang-owner', url: mock.url }]);
   await visit('account');
   // Six pages, whatever Advanced says, and every section on one of them.
-  const pages = { general: ['about', 'updates', 'alerts'], account: ['account', 'github', 'services'],
+  const pages = { general: ['about', 'updates', 'source', 'alerts'], account: ['account', 'github', 'services'],
     apps: ['signin', 'analytics', 'keys'], network: ['public', 'connect', 'sharing', 'mesh'],
     agents: ['agents', 'rules', 'key'], storage: ['snapshots', 'offsite', 'disks'] };
   const current = () => page.locator('.set-link[aria-current]').getAttribute('data-page');
@@ -198,7 +198,7 @@ try {
   const updates = page.locator('.update-panel');
   const saveUpdates=updates.getByText('Save settings');
   await updates.getByText('Release channel').waitFor();
-  assert.equal(await updates.locator('.release-choice img').first().getAttribute('src'),'/favicon-beta.svg');
+  assert.equal(await updates.locator('.release-choice canvas').count(),2);
   assert.equal(await updates.locator(':scope > button:last-child').innerText(),'Save settings');
   assert.equal(await saveUpdates.isVisible(),false);
   await updates.getByLabel('Nightly Beta',{exact:true}).check();
@@ -211,7 +211,7 @@ try {
   assert.equal(await saveUpdates.isDisabled(),true);
   await updates.getByLabel('Start hour UTC').selectOption('18');
   await updates.getByText('Release channel').waitFor();
-  assert.equal(await updates.locator('.release-choice img').first().getAttribute('src'),'/favicon-beta.svg');
+  assert.equal(await updates.locator('.release-choice canvas').count(),2);
   assert.equal(await updates.locator(':scope > button:last-child').innerText(),'Save settings');
   assert.equal(await saveUpdates.isVisible(),false);
   await updates.getByLabel('Nightly Beta',{exact:true}).check();

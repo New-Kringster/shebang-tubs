@@ -1550,8 +1550,8 @@ body .live > .page-head.page-head { margin: 0; }
 .board .tide { min-width: 0; }
 .board .icon { filter: none; }
 .board :is(.tide-hero, .server, .block, .board-side, .round, .arrow) .icon { filter: invert(1); }
-.board .help .icon, .board .server > button .icon, .board .resource:not(:first-child) .icon { filter: none; }
-.board .resource:first-child .icon { filter: invert(1); }
+.board .help .icon, .board .server > button .icon { filter: none; }
+.board .resource .icon { filter: invert(1); }
 .board .round .icon, .board .arrow .icon { width: 1.14em; height: 1.14em; }
 .board .help .icon { width: 50%; height: auto; }
 .board .status .dot { background: var(--tone); }

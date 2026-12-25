@@ -374,13 +374,28 @@ function print(canvas, a) {
 const AREA = { x: -46, y: -34, w: 160, h: 144 };
 const canvasOf = (/** @type {HTMLElement} */ host) => /** @type {HTMLCanvasElement} */ (host.querySelector('canvas'));
 
+/** About 130 dots across Tubbie, each a whole number of screen pixels so the pattern stays even. @param {number} size */
+function dotFor(size) {
+  const ratio = devicePixelRatio || 1;
+  return Math.max(1, Math.round((size / 130) * ratio)) / ratio;
+}
+/** @param {HTMLCanvasElement} canvas @param {number} size @param {number} dot */
+function fit({ style }, size, dot) {
+  const unit = size / 106;
+  style.left = AREA.x * unit + 'px';
+  style.top = AREA.y * unit + 'px';
+  style.width = Math.round((AREA.w * unit) / dot) * dot + 'px';
+  style.height = Math.round((AREA.h * unit) / dot) * dot + 'px';
+}
+
 /** One mood being shown. `start` is when it began, 0 until its first frame.
  * @typedef {{ state: number, was: number, start: number, frame: number, size: number, dot: number }} Mood */
 /** @type {WeakMap<HTMLElement, Mood>} */
 const moods = new WeakMap();
 
-/** @param {HTMLElement} host @param {HTMLElement} cap @param {Mood} mood @param {number} [time] seconds into the mood; without it, the pose it rests in */
-function paint(host, cap, { state, was, size, dot }, time) {
+/** @param {HTMLElement} host @param {HTMLElement} cap @param {Mood} mood @param {number} [time] seconds into the mood; without it, the pose it rests in
+ * @param {{ bob: number, lid: number, ripple: number }} [floating] where it is on the swell, when a scene keeps it moving */
+function paint(host, cap, { state, was, size, dot }, time, floating) {
   const s = size / 106 / dot, still = time === undefined, t = time ?? 9;
   /** @param {Shape} move */
   const sheet = (move) =>
@@ -392,9 +407,9 @@ function paint(host, cap, { state, was, size, dot }, time) {
   const to = state === 2 ? 1 : 0, from = was === 2 ? 1 : 0;
   const ease = clamp(t / 0.7, 0, 1);
   const under = from + (to - from) * ease * ease * (3 - 2 * ease);
-  const bob = still ? 0 : 0.5 - 0.5 * Math.cos((t / 2.4) * TAU);
-  const lid = !still && t > 2.2 && t < 2.45 ? 0.17 : 1;
-  const ripple = still ? 0.9 : 0.9 + t * 5;
+  const bob = floating ? floating.bob : still ? 0 : 0.5 - 0.5 * Math.cos((t / 2.4) * TAU);
+  const lid = floating ? floating.lid : !still && t > 2.2 && t < 2.45 ? 0.17 : 1;
+  const ripple = floating ? floating.ripple : still ? 0.9 : 0.9 + t * 5;
   // The hat floats on its own while Tubbie is under water and until it is back overhead.
   const adrift = state === 2 || (was === 2 && t < 1.6);
   /** @type {Shape} */
@@ -424,9 +439,7 @@ function paint(host, cap, { state, was, size, dot }, time) {
  */
 export function drawMascot(root, state, size) {
   const host = /** @type {HTMLElement} */ (root.querySelector('#tubbie')), cap = /** @type {HTMLElement} */ (root.querySelector('#cap'));
-  // About 130 dots across Tubbie, each a whole number of screen pixels so the pattern stays even.
-  const ratio = devicePixelRatio || 1;
-  const dot = Math.max(1, Math.round((size / 130) * ratio)) / ratio;
+  const dot = dotFor(size);
   const known = moods.get(host);
   const mood = known ?? { state, was: state, start: 0, frame: 0, size: 0, dot: 0 };
   moods.set(host, mood);
@@ -435,13 +448,7 @@ export function drawMascot(root, state, size) {
   if (resized) {
     mood.size = size;
     mood.dot = dot;
-    const unit = size / 106;
-    for (const { style } of [canvasOf(host), canvasOf(cap)]) {
-      style.left = AREA.x * unit + 'px';
-      style.top = AREA.y * unit + 'px';
-      style.width = Math.round((AREA.w * unit) / dot) * dot + 'px';
-      style.height = Math.round((AREA.h * unit) / dot) * dot + 'px';
-    }
+    for (const canvas of [canvasOf(host), canvasOf(cap)]) fit(canvas, size, dot);
   }
   if (changed) {
     cancelAnimationFrame(mood.frame);
@@ -464,6 +471,44 @@ export function drawMascot(root, state, size) {
     }
   }
   paint(host, cap, mood, mood.frame ? (mood.start ? (performance.now() - mood.start) / 1000 : 0) : undefined);
+}
+
+/** The drawings of one slow rise and fall, kept so a scene that never stops only copies them.
+ * @type {WeakMap<HTMLElement, { size: number, dot: number, drawings: Map<string, HTMLCanvasElement> }>} */
+const swells = new WeakMap();
+const SWELL = 20;
+/**
+ * Tubbie afloat in a scene that keeps moving. `phase` 0 to 1 is one rise and
+ * fall, and `lid` closes the eye. Says whether Tubbie was free to draw: not
+ * while a mood is playing, and not in trouble.
+ * @param {HTMLElement} root @param {number} size @param {number} phase @param {number} [lid]
+ */
+export function floatMascot(root, size, phase, lid = 1) {
+  const host = /** @type {HTMLElement} */ (root.querySelector('#tubbie')), cap = /** @type {HTMLElement} */ (root.querySelector('#cap'));
+  const known = moods.get(host);
+  if (known && (known.frame || known.state !== 0)) return false;
+  const dot = dotFor(size), canvas = canvasOf(host);
+  let kept = swells.get(host);
+  if (kept?.size !== size || kept.dot !== dot) {
+    swells.set(host, (kept = { size, dot, drawings: new Map() }));
+    for (const c of [canvas, canvasOf(cap)]) fit(c, size, dot);
+  }
+  const at = Math.floor((((phase % 1) + 1) % 1) * SWELL), key = at + '/' + lid;
+  const before = kept.drawings.get(key);
+  if (before) {
+    const x = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d'));
+    x.clearRect(0, 0, canvas.width, canvas.height);
+    x.drawImage(before, 0, 0);
+    return true;
+  }
+  const turn = (at / SWELL) * TAU;
+  paint(host, cap, { state: 0, was: 0, start: 0, frame: 0, size, dot }, undefined, { bob: 0.5 - 0.5 * Math.cos(turn), lid, ripple: turn });
+  const copy = document.createElement('canvas');
+  copy.width = canvas.width;
+  copy.height = canvas.height;
+  copy.getContext('2d')?.drawImage(canvas, 0, 0);
+  kept.drawings.set(key, copy);
+  return true;
 }
 
 /** The calm pose for a still picture, `dots` wide. @param {HTMLCanvasElement} canvas @param {number} dots */

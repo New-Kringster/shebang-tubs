@@ -120,7 +120,7 @@ try {
   await checkViewport(1920, 1080);
   await checkViewport(2560, 1680);
   assert.equal(await page.locator('.disk-breakdown .disk-row:visible').count(), 4);
-  assert.equal(await page.locator('.resource[aria-expanded=false] .sys-plot:visible').count(), 2);
+  assert.equal(await page.locator('.resource[aria-expanded=false] > .trend:visible').count(), 2);
   await page.locator('.resource').first().click();
   const plot = page.locator('.resource[aria-expanded=true] .sys-area');
   assert.ok(await plot.evaluate(el => el.clientHeight > 200));
