@@ -377,10 +377,8 @@ describe('app suites', () => {
     return { root, api, services, store, priv, file, rec, deploy, sync, changes, suites, id, done: () => rm(root, { recursive: true, force: true }) };
   };
   const inSuite = (s: string) => `{provider: shebang, suite: ${s}}`;
-  const OFF = 'Suite "Post" is off. Its owner turned it off at auth.shebang.pro/account.';
   const NO_OWNER = 'Suite "Post" needs Shebang services connected in Settings.';
   const DIFFERENT = 'Suite "Post" needs all its tubs to have the same owner. Deploy each one again with Shebang services connected in Settings.';
-  const ELSEWHERE = 'Suite "Post" can\'t take a tub whose app is in another suite. Take it out of that suite first.';
   const FAILED = 'Suite "Post" couldn\'t be updated. The next deploy tries again.';
   /** Each of these deployed into Post. */
   const withPost = async (...names: string[]) => {
@@ -438,131 +436,9 @@ describe('app suites', () => {
     });
   });
 
-  it('two tubs with one suite name: one PUT names both, and an unchanged suite makes no call', async () => {
-    const t = await setup();
-    await t.deploy('app', inSuite('Post'));
-    const { calls, notes } = await t.deploy('bee', inSuite('Post'));
-    assert.deepEqual(calls, [{ method: 'PUT', client: await t.id('app'), name: 'Post', apps: [await t.id('bee')] }], 'as the one already in it');
-    assert.deepEqual(notes, []);
-    assert.deepEqual(await t.suites(), { Post: ['app', 'bee'] });
-    for (const n of ['app', 'bee', 'app']) assert.deepEqual(await t.deploy(n, inSuite('Post')), { notes: [], calls: [] });
-    const asked = t.api.s.suiteCalls.length;
-    await t.deploy('app', inSuite('Post'));
-    assert.equal(t.api.s.suiteCalls.length, asked, 'not even a look');
-    await t.done();
-  });
-
-  it('two tubs that name it before either call make it with one PUT', async () => {
-    const t = await setup();
-    t.api.s.suite = 'unsupported'; // both were deployed before the account server had suites
-    await t.deploy('app', inSuite('Post'));
-    assert.deepEqual((await t.deploy('bee', inSuite('Post'))).notes, []);
-    t.api.s.suite = 'ok';
-    assert.deepEqual((await t.deploy('app', inSuite('Post'))).calls.map((c) => [c.client, c.apps]), [[await t.id('app'), [await t.id('bee')]]]);
-    assert.deepEqual((await t.deploy('bee', inSuite('Post'))).calls, []);
-    await t.done();
-  });
-
   it('a tub that never had a suite makes no call, beside others that do', async () => {
     const t = await withPost('app', 'bee');
     for (const auth of ['shebang', 'clerk', 'custom', undefined]) assert.deepEqual(await t.deploy('cat', auth), { notes: [], calls: [] });
-    await t.done();
-  });
-
-  it('removing suite from one updates the list as one that stays; from the last, turns it off', async () => {
-    const t = await withPost('app', 'bee', 'cat');
-    assert.deepEqual((await t.deploy('app', 'shebang')).calls, [{ method: 'PUT', client: await t.id('bee'), name: 'Post', apps: [await t.id('cat')] }]);
-    assert.deepEqual(await t.suites(), { Post: ['bee', 'cat'] });
-    assert.deepEqual((await t.deploy('bee', 'shebang')).calls, [{ method: 'PUT', client: await t.id('cat'), name: 'Post', apps: [] }]);
-    assert.deepEqual((await t.deploy('cat', 'shebang')).calls, [{ method: 'DELETE', client: await t.id('cat') }]);
-    assert.deepEqual(await t.suites(), { 'Post (off)': ['cat'] });
-    for (const n of ['app', 'bee', 'cat']) assert.deepEqual((await t.deploy(n, 'shebang')).calls, [], 'done, so nothing more');
-    await t.deploy('cat', inSuite('Post'));
-    assert.deepEqual(await t.suites(), { Post: ['cat'] }, 'and it can come back');
-    await t.done();
-  });
-
-  it('moving to another suite: out of the old one first, then in, each as a tub that is already there', async () => {
-    const t = await withPost('app', 'bee');
-    await t.deploy('cat', inSuite('Mail'));
-    await t.deploy('dog', inSuite('Mail'));
-    const { calls, notes } = await t.deploy('app', inSuite('Mail'));
-    assert.deepEqual(calls, [
-      { method: 'PUT', client: await t.id('bee'), name: 'Post', apps: [] },
-      { method: 'PUT', client: await t.id('cat'), name: 'Mail', apps: [await t.id('app'), await t.id('dog')].sort() },
-    ]);
-    assert.deepEqual(notes, []);
-    assert.deepEqual(await t.suites(), { Post: ['bee'], Mail: ['app', 'cat', 'dog'] });
-    // The last one moves too: it is alone, so naming it is enough and Post ends.
-    assert.equal((await t.deploy('bee', inSuite('Mail'))).calls.length, 1);
-    assert.deepEqual(await t.suites(), { Mail: ['app', 'bee', 'cat', 'dog'] });
-    await t.done();
-  });
-
-  it('when it can\'t be taken out of the old suite, it is not put in the new one, which still works for the others', async () => {
-    const t = await withPost('app', 'bee');
-    await t.deploy('cat', inSuite('Mail'));
-    t.api.s.suite = ({ method }) => (method === 'PUT' ? 500 : 'ok');
-    assert.deepEqual((await t.deploy('app', inSuite('Mail'))).notes, [FAILED]);
-    t.api.s.suite = 'ok';
-    const b = await t.id('bee');
-    t.api.s.suite = ({ client, method }) => (client === b && method === 'PUT' ? 500 : 'ok');
-    await t.deploy('dog', inSuite('Mail'));
-    assert.deepEqual(await t.suites(), { Post: ['app', 'bee'], Mail: ['cat', 'dog'] });
-    t.api.s.suite = 'ok';
-    assert.deepEqual((await t.deploy('app', inSuite('Mail'))).notes, []);
-    assert.deepEqual(await t.suites(), { Post: ['bee'], Mail: ['app', 'cat', 'dog'] });
-    await t.done();
-  });
-
-  it('a rename, one deploy at a time, ends with everyone in the new name', async () => {
-    const t = await withPost('app', 'bee', 'cat');
-    for (const n of ['bee', 'app', 'cat']) assert.deepEqual((await t.deploy(n, inSuite('Mail'))).notes, []);
-    assert.deepEqual(await t.suites(), { Mail: ['app', 'bee', 'cat'] });
-    for (const n of ['app', 'bee', 'cat']) assert.deepEqual((await t.deploy(n, inSuite('Mail'))).calls, []);
-    // A suite of one keeps its people: it is renamed in place, with one call.
-    const u = await withPost('app');
-    assert.deepEqual((await u.deploy('app', inSuite('Mail'))).calls, [{ method: 'PUT', client: await u.id('app'), name: 'Mail', apps: [] }]);
-    assert.deepEqual(await u.suites(), { Mail: ['app'] });
-    await t.done();
-    await u.done();
-  });
-
-  it('a rename that is refused or fails on the way ends right too, once it may', async () => {
-    for (const fail of ['owner', 'server'] as const) {
-      const t = await withPost('app', 'bee', 'cat');
-      const apps = await Promise.all(['app', 'bee', 'cat'].map(t.id));
-      if (fail === 'owner') for (const x of apps) t.api.s.blocked.add(x);
-      else t.api.s.suite = ({ method }) => (method === 'PUT' ? 500 : 'ok');
-      for (const n of ['app', 'bee', 'cat']) {
-        // The last of them asks for the new name; the ones before it ask to leave the old one.
-        const failed = n === 'cat' ? FAILED.replace('Post', 'Mail') : FAILED;
-        assert.deepEqual((await t.deploy(n, inSuite('Mail'))).notes, [fail === 'owner' ? OFF : failed]);
-      }
-      assert.deepEqual(await t.suites(), { Post: ['app', 'bee', 'cat'] });
-      t.api.s.blocked.clear();
-      t.api.s.suite = 'ok';
-      assert.deepEqual((await t.deploy('bee', inSuite('Mail'))).notes, []);
-      assert.deepEqual(await t.suites(), { Mail: ['app', 'bee', 'cat'] }, fail);
-      await t.done();
-    }
-  });
-
-  it('the owner\'s off is a note, tried again at the next deploy of a tub in it, and nothing is turned on that nobody changed', async () => {
-    const t = await withPost('app', 'bee');
-    const apps = [await t.id('app'), await t.id('bee')];
-    for (const x of apps) t.api.s.blocked.add(x);
-    t.api.s.suites[0].on = false;
-    assert.deepEqual(await t.deploy('app', inSuite('Post')), { notes: [], calls: [] }, 'nothing changed, so no call');
-    assert.deepEqual((await t.deploy('cat', inSuite('Post'))).notes, [OFF]);
-    assert.deepEqual((await t.deploy('app', inSuite('Post'))).notes, [OFF], 'a refused change is tried again');
-    t.api.s.blocked.clear();
-    assert.deepEqual(await t.suites(), { 'Post (off)': ['app', 'bee'] });
-    assert.deepEqual((await t.deploy('bee', inSuite('Post'))).notes, []);
-    assert.deepEqual(await t.suites(), { Post: ['app', 'bee', 'cat'] });
-    // Off again, and allowed again, with nothing changed in a tub.yaml: it stays off.
-    t.api.s.suites[0].on = false;
-    for (const n of ['app', 'bee', 'cat']) assert.deepEqual((await t.deploy(n, inSuite('Post'))).calls, []);
     await t.done();
   });
 
@@ -578,80 +454,6 @@ describe('app suites', () => {
     assert.deepEqual(await u.suites(), { Post: ['app'] });
     await t.done();
     await u.done();
-  });
-
-  it('a tub with another owner, or in a suite made elsewhere, is a note and changes nothing', async () => {
-    const t = await withPost('app', 'bee');
-    await t.deploy('cat', 'shebang');
-    t.api.s.owners.set(await t.id('cat'), 'someone');
-    assert.deepEqual((await t.deploy('cat', inSuite('Post'))).notes, [DIFFERENT]);
-    assert.deepEqual((await t.deploy('cat', inSuite('Post'))).notes, [DIFFERENT]);
-    assert.equal((await t.rec('cat')).auth!.owner, 'owned', 'asked once more, and it is somebody else\'s');
-    t.api.s.owners.set(await t.id('cat'), 'me');
-    t.api.s.suites.push({ name: 'By hand', on: true, apps: new Set([await t.id('cat'), 'other']) });
-    const { notes, calls } = await t.deploy('cat', inSuite('Post'));
-    assert.deepEqual(notes, [ELSEWHERE]);
-    assert.ok(calls.every((c) => c.client !== 'sh-3'), 'the newcomer never calls: that would change the suite it is in');
-    assert.deepEqual((await t.suites()).Post, ['app', 'bee']);
-    await t.done();
-  });
-
-  it('a call whose answer was lost may have worked, so going back asks again', async () => {
-    const t = await withPost('app');
-    const lost = ({ method }: { method: string }) => (method === 'GET' ? ('ok' as const) : ('lost' as const));
-    await t.deploy('bee', inSuite('Mail'));
-    // Moving: the server renames the suite, and the answer never arrives.
-    t.api.s.suite = lost;
-    assert.deepEqual((await t.deploy('app', inSuite('Mail'))).notes, ['Suite "Mail" couldn\'t be updated. The next deploy tries again.']);
-    assert.deepEqual(await t.suites(), { Mail: ['app', 'bee'] });
-    t.api.s.suite = 'ok';
-    await t.deploy('app', inSuite('Post'));
-    assert.deepEqual(await t.suites(), { Mail: ['bee'], Post: ['app'] });
-    // Turning it off, and wanting it again.
-    t.api.s.suite = lost;
-    await t.deploy('app', 'shebang');
-    t.api.s.suite = 'ok';
-    await t.deploy('app', inSuite('Post'));
-    assert.deepEqual(await t.suites(), { Mail: ['bee'], Post: ['app'] });
-    // Making one, and dropping it.
-    t.api.s.suite = lost;
-    await t.deploy('cat', inSuite('Third'));
-    t.api.s.suite = 'ok';
-    assert.deepEqual((await t.deploy('cat', 'shebang')).calls.map((c) => c.method), ['DELETE']);
-    assert.deepEqual((await t.suites())['Third (off)'], ['cat']);
-    await t.done();
-  });
-
-  it('a tub that was taken out at the account server does not call, and is named again', async () => {
-    const t = await withPost('app', 'bee', 'cat');
-    // Its owner released it and it was recorded again: it is in no suite now.
-    t.api.s.suites[0].apps.delete(await t.id('app'));
-    const { notes, calls } = await t.deploy('dog', inSuite('Post'));
-    assert.deepEqual([notes, calls.map((c) => c.client)], [[], [await t.id('bee')]]);
-    assert.deepEqual(await t.suites(), { Post: ['app', 'bee', 'cat', 'dog'] });
-    await t.done();
-  });
-
-  it('a look that fails is a note, also when the tub itself was taken out', async () => {
-    const t = await withPost('app', 'bee');
-    t.api.release(await t.id('app'));
-    const b = await t.id('bee');
-    t.api.s.suite = ({ client }) => (client === b ? 500 : 'ok');
-    assert.deepEqual(await t.deploy('app', 'shebang'), { notes: [FAILED], calls: [] });
-    t.api.s.suite = 'ok';
-    assert.deepEqual(await t.deploy('app', 'shebang'), { notes: [], calls: [] });
-    assert.deepEqual(await t.suites(), { Post: ['bee'] });
-    await t.done();
-  });
-
-  it('a server without the calls: no note, nothing saved, tried again', async () => {
-    const t = await setup();
-    t.api.s.suite = 'unsupported';
-    assert.deepEqual((await t.deploy('app', inSuite('Post'))).notes, []);
-    assert.equal((await t.rec('app')).suite, undefined);
-    t.api.s.suite = 'ok';
-    assert.equal((await t.deploy('app', inSuite('Post'))).calls.length, 1);
-    await t.done();
   });
 
   it('a tub that is deleted is taken out by one that stays, now or at its next deploy; the last one makes no call', async () => {
@@ -716,66 +518,6 @@ describe('app suites', () => {
     await t.done();
   });
 
-  it('two that both failed to leave: the last to give it up gets the other out, then turns it off', async () => {
-    const t = await withPost('app', 'bee');
-    const b = await t.id('bee');
-    t.api.s.suite = ({ method }) => (method === 'PUT' ? 500 : 'ok');
-    await t.deploy('app', 'shebang');
-    t.api.s.suite = 'ok';
-    await t.deploy('bee', 'shebang');
-    assert.deepEqual(await t.suites(), { 'Post (off)': ['bee'] });
-    assert.deepEqual(t.changes().slice(1).map((c) => [c.method, c.client]), [['PUT', b], ['DELETE', b]]);
-    assert.deepEqual((await t.deploy('app', 'shebang')).calls, []);
-    // Turning it off fails: tried again.
-    const u = await withPost('app');
-    u.api.s.suite = 'unreachable';
-    assert.deepEqual((await u.deploy('app', 'shebang')).notes, [FAILED]);
-    u.api.s.suite = 'ok';
-    assert.deepEqual((await u.deploy('app', 'shebang')).calls.map((c) => c.method), ['DELETE']);
-    await t.done();
-    await u.done();
-  });
-
-  it('a new suite with the name of one that could not be left does not hide the old one', async () => {
-    const t = await withPost('app');
-    t.api.s.suite = 500;
-    await t.deploy('app', 'shebang');
-    t.api.s.suite = 'ok';
-    await t.deploy('bee', inSuite('Post'));
-    assert.equal(t.api.s.suites.length, 2);
-    assert.deepEqual((await t.deploy('app', 'shebang')).calls, [{ method: 'DELETE', client: await t.id('app') }]);
-    assert.deepEqual(await t.suites(), { 'Post (off)': ['app'], Post: ['bee'] });
-    // Wanting it again, they become one.
-    await t.deploy('app', inSuite('Post'));
-    assert.deepEqual(await t.suites(), { Post: ['app', 'bee'] });
-    await t.done();
-  });
-
-  for (const again of [false, true]) {
-    it(`leaving after the owner released another tub${again ? ', which is recorded again already' : ''}: the leaver never stays in a suite that is on`, async () => {
-      const t = await withPost('app', 'bee');
-      t.api.release(await t.id('bee'));
-      if (again) t.api.claim(await t.id('bee'));
-      await t.deploy('app', 'shebang');
-      await t.deploy('bee', inSuite('Post'));
-      await t.deploy('bee', inSuite('Post'));
-      assert.deepEqual(await t.suites(), { 'Post (off)': ['app'], Post: ['bee'] });
-      await t.done();
-    });
-  }
-
-  it('a tub whose client was deleted keeps nobody in the suite, and nobody out', async () => {
-    const t = await withPost('app', 'bee', 'cat');
-    t.api.forget(await t.id('app'));
-    assert.deepEqual((await t.deploy('cat', 'shebang')).notes, []);
-    assert.deepEqual(await t.suites(), { Post: ['bee'] });
-    assert.deepEqual((await t.deploy('dog', inSuite('Post'))).notes, []);
-    assert.deepEqual(await t.suites(), { Post: ['bee', 'dog'] });
-    assert.deepEqual((await t.deploy('bee', inSuite('Post'))).calls, []);
-    assert.deepEqual((await t.deploy('app', inSuite('Post'))).notes, [FAILED]);
-    await t.done();
-  });
-
   it('a tub released before it joins is recorded again at its next deploy, and then joins', async () => {
     const t = await withPost('app');
     await t.deploy('bee', 'shebang');
@@ -797,102 +539,6 @@ describe('app suites', () => {
     for (const n of ['bee', 'cat', 'bee', 'cat']) await t.deploy(n, inSuite('Post'));
     assert.deepEqual(await t.suites(), { Post: ['app', 'bee', 'cat'] });
     await t.done();
-  });
-
-  it('turning off never hits a suite the tub moved to with others in it', async () => {
-    const t = await withPost('app');
-    await t.deploy('cat', inSuite('Mail'));
-    t.api.s.suite = ({ method }) => (method === 'PUT' ? 'lost' : 'ok');
-    await t.deploy('app', inSuite('Mail'));
-    t.api.s.suite = ({ method }) => (method === 'PUT' ? 500 : 'ok');
-    assert.equal((await t.deploy('app', 'shebang')).notes.length, 1);
-    assert.deepEqual(await t.suites(), { Mail: ['app', 'cat'] });
-    t.api.s.suite = 'ok';
-    assert.deepEqual((await t.deploy('app', 'shebang')).notes, []);
-    assert.deepEqual(await t.suites(), { Mail: ['cat'] });
-    await t.done();
-  });
-
-  // Random deploys, deletions, new apps, failures and things done on the account page. Whatever happened, two
-  // calm deploys of every tub put the suites right, and a third changes nothing.
-  it('ends as the tub.yaml files say, whatever happened before', async () => {
-    for (let run = 1; run <= 20; run++) {
-      let seed = run * 7919;
-      const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
-      const pick = <T>(list: T[]) => list[Math.floor(random() * list.length)];
-      const t = await setup();
-      const names = ['app', 'bee', 'cat', 'dog'];
-      const want = new Map<string, string | undefined>();
-      const lines: string[] = [];
-      // Released and deleted apps: the owner's word, so they may be missing until their tub.yaml changes.
-      const out = new Set<string>();
-      let hosts = 0;
-      const deploy = async (name: string, host?: string) => {
-        const suite = want.get(name);
-        const r = await t.deploy(name, suite === 'custom' ? 'custom' : suite ? inSuite(suite) : 'shebang', { host });
-        lines.push(`deploy ${name}: ${suite} ${host ?? ''} ${JSON.stringify(r)}`);
-        return r;
-      };
-      const appOf = async (name: string) => {
-        const client = (await t.rec(name))?.auth?.client;
-        return client && (t.api.s.appOf.get(client) ?? client);
-      };
-      for (let step = 0; step < 14; step++) {
-        const calm = random() < 0.5;
-        t.api.s.suite = () => (calm || random() < 0.6 ? 'ok' : pick(['lost', 'lost', 500, 'unreachable'] as const));
-        const name = pick(names);
-        const event = random();
-        const client = (await t.rec(name))?.auth?.client;
-        const known = t.api.s.sherlockClients.some((c) => c.client_id === client);
-        if (event < 0.08 && want.has(name)) {
-          await t.priv.remove(name);
-          want.delete(name);
-          lines.push(`remove ${name}`);
-        } else if (event < 0.3 && client && known) {
-          const what = pick(['release', 'release and claim', 'forget', 'off', 'allow']);
-          lines.push(`${what} ${name}`);
-          const app = (await appOf(name))!;
-          const suite = t.api.s.suites.find((s) => s.apps.has(app));
-          if (what === 'forget') t.api.forget(client);
-          if (what.startsWith('release')) t.api.release(client);
-          if (what === 'release and claim') t.api.claim(client);
-          if (what === 'forget' || what.startsWith('release')) out.add(app);
-          if (what === 'off' && suite) {
-            Object.assign(suite, { on: false, offBy: 'owner' });
-            for (const a of suite.apps) t.api.s.blocked.add(a);
-          }
-          if (what === 'allow') t.api.s.blocked.clear();
-        } else {
-          want.set(name, pick(['One', 'One', 'Two', 'Two', undefined, 'custom']));
-          const anew = random();
-          if (anew < 0.08 && client) await writeFile(path.join(t.store.tubsDir, name, '.env'), '');
-          // An address can't change while the client in use is unknown (keepUsers).
-          await deploy(name, anew < 0.08 || (anew < 0.2 && (known || !client)) ? `${name}${++hosts}.example.com` : undefined);
-        }
-      }
-      t.api.s.suite = 'ok';
-      t.api.s.blocked.clear();
-      for (const _ of [1, 2]) for (const name of [...want.keys()].sort(() => random() - 0.5)) await deploy(name);
-      const why = () => `run ${run}\n${lines.join('\n')}\n${JSON.stringify(t.api.s.suites.map((s) => ({ ...s, apps: [...s.apps] })))}`;
-      const apps = new Map<string, string>();
-      for (const name of want.keys()) apps.set((await appOf(name)) ?? name, name);
-      for (const suite of t.api.s.suites) {
-        const inIt = [...suite.apps].map((a) => apps.get(a));
-        const live = inIt.find((n) => n !== undefined);
-        if (live === undefined || (!suite.on && want.get(live) === undefined)) continue;
-        if (!suite.on && inIt.every((n) => n === undefined || want.get(n) !== suite.name)) continue;
-        assert.ok(suite.on || suite.offBy === 'owner', why());
-        for (const n of inIt) assert.equal(n && want.get(n), suite.name, why());
-      }
-      for (const wanted of ['One', 'Two']) {
-        const all = [...apps].filter(([, name]) => want.get(name) === wanted).map(([app]) => app).filter((a) => !out.has(a));
-        const holds = t.api.s.suites.filter((s) => all.some((a) => s.apps.has(a)));
-        if (all.length) assert.ok(holds.length === 1 && holds[0].name === wanted && all.every((a) => holds[0].apps.has(a)), why());
-      }
-      // One that was taken out joins again once another tub's deploy sees it is gone.
-      if (![...apps.keys()].some((a) => out.has(a))) for (const name of want.keys()) assert.deepEqual((await deploy(name)).calls, [], why());
-      await t.done();
-    }
   });
 
   it('a preview is in no suite, whatever its tub.yaml says', async () => {

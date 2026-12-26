@@ -19,6 +19,7 @@ import { randomBytes } from 'node:crypto';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { TubError } from './errors.ts';
+import { SUITE_REFUSALS, SUITE_TIMEOUT, suiteNote, type SuiteAnswer, type SuiteView } from './suites.ts';
 
 export const PROVIDERS = ['sherlock', 'clerk', 'custom'] as const;
 export type ProviderId = (typeof PROVIDERS)[number];
@@ -503,26 +504,6 @@ export class Providers {
         response_types: ['code'],
       }),
     });
-  }
-}
-
-const SUITE_REFUSALS = ['no_owner', 'different_owner', 'turned_off_by_owner', 'in_another_suite'] as const;
-/** 'unsupported': a server without the calls. 'unknown': it doesn't know the client that called, which was deleted. */
-export type SuiteAnswer = 'ok' | 'unsupported' | 'unknown' | 'failed' | (typeof SUITE_REFUSALS)[number];
-export interface SuiteView { name: string; on: boolean; apps: string[] }
-/** The most a deploy waits for all its suite calls together. */
-export const SUITE_TIMEOUT = 20_000;
-
-/** What a deploy says about a suite that is not as its tub.yaml asks. */
-export function suiteNote(answer: SuiteAnswer, suite: string): string | undefined {
-  switch (answer) {
-    case 'turned_off_by_owner': return `Suite "${suite}" is off. Its owner turned it off at auth.shebang.pro/account.`;
-    case 'no_owner': return `Suite "${suite}" needs Shebang services connected in Settings.`;
-    case 'different_owner': return `Suite "${suite}" needs all its tubs to have the same owner. Deploy each one again with Shebang services connected in Settings.`;
-    case 'in_another_suite': return `Suite "${suite}" can't take a tub whose app is in another suite. Take it out of that suite first.`;
-    case 'unknown':
-    case 'failed': return `Suite "${suite}" couldn't be updated. The next deploy tries again.`;
-    default: return undefined;
   }
 }
 
