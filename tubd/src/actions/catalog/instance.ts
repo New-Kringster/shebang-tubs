@@ -643,8 +643,8 @@ export const instanceActions: Action[] = [
   action({
     id: 'services.get', method: 'GET', path: '/v1/services', group: 'read',
     title: 'Show Shebang services', doc: 'Shebang services (MQTT, TURN, …): connected?, the account\'s tier and access, how tubs use them.',
-    input: { profile: s.opt(s.bool('include the connected account picture', { in: 'query' })) },
-    run: (i, c, d) => need(d.services, NO_SERVICES).status(c.caller.kind === 'owner' && i.profile === true),
+    input: { profile: s.opt(s.bool('include the connected account\'s picture, and whether you sign in with it', { in: 'query' })) },
+    run: (i, { caller }, d) => need(d.services, NO_SERVICES).status(caller.kind === 'owner' && i.profile === true ? (sub) => d.auth.isLinked(sub, caller.session) : undefined),
   }),
   action({
     id: 'services.usage', method: 'GET', path: '/v1/services/usage', group: 'read',

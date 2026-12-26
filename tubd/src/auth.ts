@@ -30,8 +30,26 @@ export class AuthError extends Error {
 /** A shebang account, as sherlock's userinfo endpoint names it. */
 export interface ShebangIdentity {
   sub: string;
+  name?: string;
+  /** Apps get no email from newer account servers. */
   email?: string;
   avatar?: string | null;
+}
+
+/** Who an ID token or userinfo is about. The name is null when the account has none. */
+export function identityFrom(claims: { sub: string; name?: unknown; email?: unknown }): ShebangIdentity {
+  const text = (value: unknown) => (typeof value === 'string' && value.trim()) || undefined;
+  return { sub: claims.sub, name: text(claims.name), email: text(claims.email) };
+}
+
+/** What to call a shebang account, or nothing when all it gave is its ID, which people never see. */
+export function shebangLabel(who: ShebangIdentity): string | undefined {
+  return who.name ?? who.email;
+}
+
+/** The saved account after a sign-in: what this one didn't say is kept. */
+function updated(saved: ShebangIdentity, who: ShebangIdentity): ShebangIdentity {
+  return { sub: who.sub, name: who.name ?? saved.name, email: who.email ?? saved.email, avatar: who.avatar === undefined ? saved.avatar : who.avatar };
 }
 
 interface OwnerFile {
@@ -186,9 +204,9 @@ export class Auth {
       ...(this.owners.some(o => !!o.desktopHash) ? { desktop: true as const } : {}) };
   }
 
-  /** The linked shebang account's email, for the owner's own settings page. */
+  /** The linked shebang account's email, if it gave one. Whether one is linked is in `methods`. */
   get shebangEmail(): string | undefined {
-    return this.owner?.sherlock ? (this.owner.sherlock.email ?? this.owner.sherlock.sub) : undefined;
+    return this.owner?.sherlock?.email;
   }
 
   get shebangAvatar(): string | undefined {
@@ -292,7 +310,7 @@ export class Auth {
   async setupShebang(who: ShebangIdentity): Promise<string> {
     if (this.owner) throw new AuthError(409, 'this instance already has an owner');
     const username = who.email && USERNAME.test(who.email) ? who.email : 'owner';
-    await this.claim({ id: FIRST, username, sherlock: { sub: who.sub, email: who.email, avatar: who.avatar }, createdAt: new Date().toISOString() });
+    await this.claim({ id: FIRST, username, sherlock: { sub: who.sub, name: who.name, email: who.email, avatar: who.avatar }, createdAt: new Date().toISOString() });
     return this.newSession(FIRST, who.sub);
   }
 
@@ -307,16 +325,18 @@ export class Auth {
     const owner = this.owners.find(o => o.sherlock?.sub === who.sub);
     if (!owner?.sherlock) {
       this.fail(client);
+      const label = shebangLabel(who);
       // Apple's Hide My Email makes a new shebang account that matches nobody: say how to join it to the real one.
-      const relay = who.email?.toLowerCase().endsWith('@privaterelay.appleid.com')
-        ? '. Apple hid your email, so shebang made a new account for it. Sign in another way, then connect Apple under Sign-in methods on auth.shebang.pro/account'
-        : '';
-      throw new AuthError(403, `${who.email ?? 'that shebang account'} is not this instance's owner${relay}`);
+      // Without an email there is no telling, so everyone gets the hint.
+      const join = 'Sign in another way, then connect Apple under Sign-in methods at auth.shebang.pro/account.';
+      const advice = !who.email ? `Sign in with the linked account. If you used Apple, it may have created a separate account. ${join}`
+        : who.email.toLowerCase().endsWith('@privaterelay.appleid.com') ? `Apple hid your email, so shebang created a separate account. ${join}`
+        : 'Sign in with the linked account.';
+      throw new AuthError(403, `No owner of this instance has linked this shebang account${label ? ` (${label})` : ''}. ${advice}`);
     }
     const linked = owner.sherlock;
-    const email = who.email ?? linked.email;
-    const avatar = who.avatar === undefined ? linked.avatar : who.avatar;
-    if (email !== linked.email || avatar !== linked.avatar) await this.replace(owner, { ...owner, sherlock: { sub: who.sub, email, avatar } });
+    const next = updated(linked, who);
+    if (next.name !== linked.name || next.email !== linked.email || next.avatar !== linked.avatar) await this.replace(owner, { ...owner, sherlock: next });
     this.failures.delete(client);
     return owner.id;
   }
@@ -336,7 +356,12 @@ export class Auth {
   profile(session?: string) {
     const o = this.current(session);
     const methods: SignInMethods = { password: !!o.password, sherlock: !!o.sherlock, ...(o.desktopHash ? { desktop: true } : {}) };
-    return { username: o.username, methods, shebangEmail: o.sherlock?.email ?? o.sherlock?.sub, shebangAvatar: o.sherlock?.avatar ?? undefined };
+    return { username: o.username, methods, shebangName: o.sherlock?.name, shebangEmail: o.sherlock?.email, shebangAvatar: o.sherlock?.avatar ?? undefined };
+  }
+
+  /** Whether `sub` is the shebang account linked by the owner behind a session, however they signed in. */
+  isLinked(sub: string, session?: string): boolean {
+    return this.current(session).sherlock?.sub === sub;
   }
 
   listOwners() {
@@ -373,7 +398,7 @@ export class Auth {
     if (this.owners.some(o => o !== owner && o.sherlock?.sub === who.sub)) throw new AuthError(409, 'account already linked');
     if (owner.fleetSubject && owner.fleetSubject !== who.sub)
       throw new AuthError(409, 'Disconnect this machine from Fleet before switching accounts.');
-    await this.replace(owner, { ...owner, sherlock: { sub: who.sub, email: who.email, avatar: who.avatar } });
+    await this.replace(owner, { ...owner, sherlock: updated(owner.sherlock?.sub === who.sub ? owner.sherlock : { sub: who.sub }, who) });
   }
 
   /** Stops the shebang account signing in. Needs a password to fall back on. */

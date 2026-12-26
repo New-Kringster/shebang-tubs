@@ -63,7 +63,7 @@ describe('owner sign-in with shebang, and receipts', () => {
   const cookieOf = (r: Response, name: string) =>
     r.headers.getSetCookie().map((c) => c.split(';')[0]).find((c) => c.startsWith(`${name}=`) && c.length > name.length + 1);
   /** Starts a flow, approves it as `who`, and follows sherlock's redirect back. */
-  const signIn = async (mode: string, who: { sub: string; email: string }, headers: Record<string, string> = {}) => {
+  const signIn = async (mode: string, who: { sub: string; email?: string; name?: string | null }, headers: Record<string, string> = {}) => {
     const start = await get(`/v1/owner/shebang/start?mode=${mode}&origin=${encodeURIComponent(base)}`, headers);
     assert.equal(start.status, 302, await start.clone().text());
     const browser = cookieOf(start, 'tubd_shebang')!;
@@ -128,7 +128,7 @@ describe('owner sign-in with shebang, and receipts', () => {
     assert.equal(sherlock.s.clients.length, 1, 'the same address reuses its client');
     const eve = await signIn('login', { sub: 'user-eve', email: 'eve@example.com' });
     assert.equal(cookieOf(eve.back, 'tubd_session'), undefined);
-    assert.match(decodeURIComponent(eve.back.headers.get('location') ?? ''), /eve@example\.com is not this instance's owner/);
+    assert.match(decodeURIComponent(eve.back.headers.get('location') ?? ''), /this shebang account \(eve@example\.com\)\. Sign in with the linked account/);
     const again = await get(`/v1/owner/shebang/start?mode=setup&origin=${encodeURIComponent(base)}`);
     assert.match(decodeURIComponent(again.headers.get('location') ?? ''), /already has an owner/);
   });
@@ -170,7 +170,7 @@ describe('owner sign-in with shebang, and receipts', () => {
         ['agent', 'Gave agents access', false, "only the owner, or an agent while agents have full access, can change the owner's own account"],
         ['agent', 'Stopped ghost', false, 'no tub named ghost'],
         ['agent', 'Stopped notes', true, undefined],
-        ['owner', `Created the owner account (shebang: ${OWNER.email})`, true, undefined],
+        ['owner', `Created the first owner from a shebang account (${OWNER.email})`, true, undefined],
       ],
     );
     const newest = list[0].id;
@@ -179,4 +179,49 @@ describe('owner sign-in with shebang, and receipts', () => {
     await restarted.init();
     assert.equal(restarted.since().length, 4, 'receipts survive a restart');
   });
+});
+
+describe('an owner whose shebang account gives no email', () => {
+  const ID = '6f1d2c0e-94b7-4c35-8a1e-52d07be3f9a8';
+  for (const { name, setup, linked } of [
+    { name: 'Sam Rivers', setup: 'Created the first owner from a shebang account (Sam Rivers)', linked: 'Linked shebang account (Sam Rivers)' },
+    { name: null, setup: 'Created the first owner from a shebang account', linked: 'Linked a shebang account' },
+  ]) {
+    it(`signs in, links and leaves receipts ${name ? 'with the name' : 'with no name either'}, never the ID`, async () => {
+      const dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-owner-name-'));
+      const sherlock = fakeSherlockOidc();
+      const auth = new Auth(dir);
+      await auth.init();
+      const activity = new Activity(dir);
+      await activity.init();
+      const server = http.createServer(createHandler({
+        store: {} as Store, auth, web: await WebAssets.load(webDir), downloads: new Downloads(),
+        instance: { version: 'test', hostAddress: 'localhost', portRange: [20000, 20999] },
+        onboarding: { done: false, finish: async () => undefined }, activity,
+        shebang: new OwnerShebang(dir, { issuer: 'https://auth.shebang.pro/auth/v1', fetch: sherlock.fetchFn as typeof fetch }),
+      }));
+      await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const get = (p: string, cookie = '') => fetch(base + p, { redirect: 'manual', headers: { cookie } });
+      const cookieOf = (r: Response, key: string) => r.headers.getSetCookie().map((c) => c.split(';')[0]!).find((c) => c.startsWith(`${key}=`) && c.length > key.length + 1) ?? '';
+      const go = async (mode: string, cookie = '') => {
+        const start = await get(`/v1/owner/shebang/start?mode=${mode}&origin=${encodeURIComponent(base)}`, cookie);
+        const back = new URL(sherlock.consent(start.headers.get('location')!, { sub: ID, name }));
+        return get(back.pathname + back.search, [cookieOf(start, 'tubd_shebang'), cookie].filter(Boolean).join('; '));
+      };
+      try {
+        const session = cookieOf(await go('setup'), 'tubd_session');
+        const { shebangAccount, shebangAvatar: _, ...me } = await (await get('/v1/session', session)).json();
+        assert.equal(shebangAccount.sub, ID, 'the account frame still needs it');
+        assert.deepEqual(me, { kind: 'owner', username: 'owner', methods: { password: false, sherlock: true }, ...(name ? { shebangName: name } : {}), access: 'scoped' });
+        assert.equal((await go('link', session)).headers.get('location'), '/#/settings');
+        assert.ok(cookieOf(await go('login'), 'tubd_session'));
+        const receipts = (await (await get('/v1/activity', session)).json()).map((r: { summary: string }) => r.summary);
+        assert.deepEqual(receipts, [linked, setup]);
+      } finally {
+        server.close();
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+  }
 });

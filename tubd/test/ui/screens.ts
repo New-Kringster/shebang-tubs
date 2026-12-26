@@ -1113,6 +1113,17 @@ export const SCREENS: Screen[] = [
     await p.getByText('Delete Shebang account').waitFor();
   } },
   { name: 'settings-shebang-owner', mode: 'shebang-owner', hash: '#/settings/account', ready: 'details[open] .linked' },
+  // The owner's shebang account by what it gives Tubs: a name and an email, a name, or neither. Its ID is never shown.
+  ...['email', 'email-other', 'name', 'name-other', 'bare', 'bare-other', 'older'].map((gives): Screen => ({
+    name: `account-gives-${gives}`, mode: `owner-${gives}`, hash: '#/settings/account', ready: '[data-section=services] .svc-footer .account-photo', then: async p => {
+      await p.waitForSelector('[data-section=account] .btn-danger'); // Unlink: it counts as linked.
+      if (await p.evaluate(() => /[0-9a-f]{8}-[0-9a-f]{4}-/.test(document.body.innerText))) throw new Error('the account ID is on the page');
+    } })),
+  ...['email', 'name', 'bare'].map((gives): Screen => ({
+    name: `account-gives-${gives}-menu`, mode: `owner-${gives}`, hash: '#/', ready: '[data-nav=account] .account-photo', screenOnly: true, then: async p => {
+      await p.click('[data-nav=account]');
+      await p.waitForSelector('#account-actions:popover-open');
+    } })),
   // Disks, with the old images looked for.
   { name: 'settings-disks-images', hash: '#/settings/disks', ready: '.old-images .btn', screenOnly: true, then: async (p) => {
     await p.locator('.old-images .btn').click();

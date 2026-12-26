@@ -70,6 +70,8 @@ interface Saved {
 
 export interface ServicesStatus {
   avatar?: string;
+  /** The connected account is the one the owner asking signs in with. Absent when it isn't, or services didn't say whose picture it sent. */
+  sameAccount?: true;
   connected: boolean;
   url: string;
   email?: string;
@@ -356,7 +358,8 @@ export class ShebangServices {
     return this.saved?.key === key ? url : undefined;
   }
 
-  async status(profile = false): Promise<ServicesStatus> {
+  /** With `isOwner`, which knows the ID of the account the owner signs in with, the picture and whose it is come too. */
+  async status(isOwner?: (sub: string) => boolean): Promise<ServicesStatus> {
     const base = {
       url: this.url,
       services: SERVICES.map((id) => ({ id, env: SERVICES_ENV[id], guide: SERVICES_GUIDE[id] })),
@@ -364,9 +367,10 @@ export class ShebangServices {
     };
     if (!this.saved) return { connected: false, ...base };
     // Refresh the tier and access (Braven may have approved the account or let it in); fall back to what we knew.
-    const acct = await this.call<{ email?: string; tier?: string; access?: ServicesAccess; limits?: unknown; avatar_url?: string }>('GET', profile ? '/v1/account?profile=1' : '/v1/account').catch(() => undefined);
+    const acct = await this.call<{ email?: string; tier?: string; access?: ServicesAccess; limits?: unknown; avatar_sub?: string; avatar_url?: string }>('GET', isOwner ? '/v1/account?profile=1' : '/v1/account').catch(() => undefined);
     if (acct) await this.remember(acct);
-    return { connected: true, ...base, ...(profile && acct?.avatar_url ? { avatar: acct.avatar_url } : {}), email: this.saved.email, tier: this.saved.tier, access: this.saved.access ?? 'beta', limits: acct?.limits };
+    return { connected: true, ...base, ...(isOwner && acct?.avatar_url ? { avatar: acct.avatar_url } : {}),
+      ...(isOwner && acct?.avatar_sub && isOwner(acct.avatar_sub) ? { sameAccount: true as const } : {}), email: this.saved.email, tier: this.saved.tier, access: this.saved.access ?? 'beta', limits: acct?.limits };
   }
 
   /**

@@ -260,6 +260,11 @@ describe('mobile api', () => {
     assert.equal(ok.status, 201);
     const { device } = (await ok.json()) as { device: { id: string; via: string } };
     assert.equal(device.via, 'shebang');
+    // An ID token with a name and no email: the name is learned, the saved email stays.
+    const other = phone();
+    assert.equal((await tryToken(idToken({ nonce: keysNonce(other.keys.access, other.keys.approve), name: 'Sam Rivers' }), other.keys)).status, 201);
+    const { shebangName, shebangEmail } = auth.profile();
+    assert.deepEqual([shebangName, shebangEmail], ['Sam Rivers', 'owner@example.com']);
     assert.equal((await signed(ph, device.id, 'GET', '/mobile/v1/devices/self')).status, 200);
   });
 

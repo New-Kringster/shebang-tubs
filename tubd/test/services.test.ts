@@ -134,6 +134,30 @@ describe('connecting shebang services and provisioning apps', () => {
     await auth.unlinkShebang();
   });
 
+  it('says whether the services account is the one the owner signs in with, by its ID alone', async () => {
+    const same = async (headers: Record<string, string> = ownerHeaders()) => {
+      const st = await (await fetch(base + '/v1/services?profile=true', { headers })).json();
+      assert.ok(!JSON.stringify(st).includes('owner-sub'), 'the ID itself stays here');
+      return st.sameAccount;
+    };
+    const original = fake.state.profile;
+    try {
+      assert.equal(await same(), undefined, 'no shebang account linked');
+      // The email differs, and the owner signed in with a password: neither matters.
+      await auth.linkShebang({ sub: 'owner-sub', name: 'Sam Rivers' });
+      assert.equal(await same(), true);
+      assert.equal(await same({ authorization: `Bearer ${auth.apiKey}` }), undefined, 'agents are not told');
+      fake.state.profile = {}; // a services server from before avatar_sub
+      assert.equal(await same(), undefined);
+      fake.state.profile = original;
+      await auth.linkShebang({ sub: 'someone-else', email: 'owner@example.com' });
+      assert.equal(await same(), undefined, 'the same email is no match');
+    } finally {
+      fake.state.profile = original;
+      await auth.unlinkShebang();
+    }
+  });
+
   it('gives a tub an app once, rotating only when its .env lost the secrets', async () => {
     const first = await services.provision('chat', ['mqtt', 'turn'], false);
     assert.equal(first.created, true);

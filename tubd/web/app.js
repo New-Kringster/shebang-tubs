@@ -32,7 +32,7 @@ import { dustbin } from './bin.js';
  * @typedef {TubLimits & { supported: boolean, reason?: string, inSlice: boolean, machine: { cpus: number, memoryBytes: number }, usage?: LimitUsage, restarted?: boolean }} LimitsInfo
  * @typedef {{ id: 'sherlock' | 'clerk' | 'custom', enabled: boolean, blocked?: boolean, detail?: string, shared?: boolean, env: string[], guide: string }} Provider
  * @typedef {{ default: string, providers: Provider[], usedBy: Record<string, string[] | undefined> }} Providers
- * @typedef {{ connected: boolean, url: string, email?: string, avatar?: string, tier?: string, access?: 'public' | 'beta', services: { id: 'mqtt' | 'turn' | 'email', env: string[], guide: string }[], appEnv: string[] }} ShebangServicesStatus
+ * @typedef {{ connected: boolean, url: string, email?: string, avatar?: string, sameAccount?: boolean, tier?: string, access?: 'public' | 'beta', services: { id: 'mqtt' | 'turn' | 'email', env: string[], guide: string }[], appEnv: string[] }} ShebangServicesStatus
  * @typedef {{ domain: string, kind: 'direct' | 'npm' | 'caddy' | 'traefik', reach: 'network' | 'host', host?: string, container?: string, email?: string, url?: string, user?: string, password?: true, ssl?: boolean, server?: string, entryPoint?: string, certResolver?: string, manual?: boolean, appliedAt?: string, error?: string, connector?: string }} Proxy
  * @typedef {{ enabled: boolean, connect: boolean, sharedProxy?:{name:string,domain:string,avatar?:string,labels:string[],max:number}, proxies?: Proxy[], via?: 'login' | 'sign-in' | 'token', login?: { state: 'waiting' | 'setting-up' | 'failed', url?: string, error?: string }, zones?: string[], domain?: string, tunnelName?: string, status?: string, connections?: number, edges?: { colo: string, since?: string }[], connector?: string, error?: string, tunnels?: TunnelOne[], dashboard?: string, dashboardAddress?: DashAddr, relay?: Relay }} Tunnel
  * @typedef {{ domain: string, name: string, connected: boolean, agreed: boolean, account: boolean, beta?: boolean, mobile?: boolean }} Relay
@@ -10405,7 +10405,7 @@ function friendAddresses(s,save){
   const shared=s.directory?.shared, web=shared?.rules?.web,peer=s.member?.name;
   if(!shared||!web||!peer?.match(/^guest-[a-z2-7]{20}$/))return null;
   const labels=web.labels??[], max=web.max??labels.length;
-  const root=h('div',{class:'friend-addresses'},h('div',{class:'relay-heading'},h('strong',{class:'friend-name'},accountPortrait(shared.name,shared.avatar,true),web.domain),
+  const root=h('div',{class:'friend-addresses'},h('div',{class:'relay-heading'},h('strong',{class:'friend-name'},accountPortrait(shared.avatar),web.domain),
     h('span',{class:'tag'},labels.length+' / '+max+' subdomains')),
     h('p',{class:'muted small'},'Proxied through '+shared.name+' · '+s.member?.host+'. The owner can see traffic. Only public tubs without an access gate are eligible.'));
   if(labels.length<max){
@@ -10440,7 +10440,7 @@ function friendAddresses(s,save){
 /** @param {string} domain @param {string} name @param {string|undefined} avatar @param {number} used @param {number} max */
 function sharedProxyRow(domain,name,avatar,used,max){
   return h('div',{class:'tunnel-row shared-proxy'},h('div',{class:'tunnel'},
-    accountPortrait(name,avatar,true),h('div',{class:'tunnel-main'},
+    accountPortrait(avatar),h('div',{class:'tunnel-main'},
       h('div',{class:'tunnel-domain'},domain),
       h('div',{class:'tunnel-state'},h('span',{class:'muted'},name+' · '+used+' of '+max+' addresses used')))));
 }
@@ -10629,7 +10629,7 @@ function sharingCard(open) {
         const who=g.name||'Pending invitation',r=g.rules,usage=s.usage?.[g.id];
         const section=card(who,g.connected?'server':'key');
         section.classList.add('share-row');
-        if(g.connected)section.querySelector('h3')?.replaceChildren(accountPortrait(who,g.avatar,true),who);
+        if(g.connected)section.querySelector('h3')?.replaceChildren(accountPortrait(g.avatar),who);
         const status=g.connected?(g.online?'Connected':'Offline'):g.name?'Connecting…':'Expires '+new Date(g.expires).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
         section.querySelector('.relay-heading')?.append(h('div',{class:'share-actions'},
           btn('gear','Edit',{class:'btn btn-small',onclick:()=>editor(s,g)}),
@@ -12984,17 +12984,24 @@ function shebangMark(size) {
 }
 
 /** @typedef {{ sub: string, clientId?: string }} ShebangAccount */
-/** @typedef {{ username?: string, methods?: Methods, shebangEmail?: string, shebangAvatar?: string, shebangAccount?: ShebangAccount }} DashboardOwner */
+/** @typedef {{ username?: string, methods?: Methods, shebangName?: string, shebangEmail?: string, shebangAvatar?: string, shebangAccount?: ShebangAccount }} DashboardOwner */
 /** @type {DashboardOwner} */
 let signedOwner = {};
 // The account frame can change the photo after the login snapshot was taken.
 /** @type {{ sub: string, url?: string } | undefined} */
 let framePhoto;
 
+/** What to call the owner's shebang account, or nothing when only its ID is known: people never see that.
+ * An older tubd, opened from Tubs Desktop, sends the ID as the email when it knows no email.
+ * @param {DashboardOwner} me */
+function shebangLabel(me) {
+  return me.shebangName ?? (me.shebangEmail?.includes('@') ? me.shebangEmail : undefined);
+}
+
 /** The logo identifies the provider. The portrait identifies the person.
- * @param {string} email @param {string} [url] @param {boolean} [friend] */
-function accountPortrait(email, url, friend=false) {
-  const owner = !friend && signedOwner.shebangAccount && signedOwner.shebangEmail === email;
+ * @param {string} [url] @param {boolean} [mine] the account the owner signs in with */
+function accountPortrait(url, mine = false) {
+  const owner = mine && signedOwner.shebangAccount;
   if (owner && framePhoto) url = framePhoto.url;
   const portrait = h('span', { class: 'account-portrait' + (owner ? ' owner-portrait' : ''), 'aria-hidden': 'true' },
     h('img', { class: 'account-default', src: '/favicon.svg', alt: '' }),
@@ -13018,8 +13025,9 @@ function accountPortrait(email, url, friend=false) {
 
 /** @param {DashboardOwner} me */
 function ownerMark(me) {
-  const mark = accountPortrait(me.shebangEmail || me.username || 'User', me.shebangAvatar);
-  if (!me.shebangEmail) mark.classList.add('local');
+  const linked = !!me.methods?.sherlock;
+  const mark = accountPortrait(me.shebangAvatar, linked);
+  if (!linked) mark.classList.add('local');
   return mark;
 }
 
@@ -13029,7 +13037,7 @@ function updateOwner(me) {
   signedOwner = me;
   const rail = document.querySelector('[data-nav=account]');
   rail?.querySelector('.account-portrait')?.remove();
-  if (me.shebangEmail || me.username) rail?.append(ownerMark(me));
+  if (me.methods?.sherlock || me.username) rail?.append(ownerMark(me));
 }
 
 /** The provider owns the fields, verification and deletion confirmation.
@@ -13057,10 +13065,10 @@ function manageShebang(account) {
         event.data?.source !== 'shebang-account') return;
     const { type, height, sub, avatar_url } = event.data;
     if (type === 'avatar' && sub === account.sub && sub === signedOwner.shebangAccount?.sub &&
-        signedOwner.shebangEmail && (avatar_url === null || typeof avatar_url === 'string')) {
+        (avatar_url === null || typeof avatar_url === 'string')) {
       framePhoto = { sub, url: avatar_url ?? undefined };
       for (const portrait of document.querySelectorAll('.owner-portrait')) {
-        portrait.replaceWith(accountPortrait(signedOwner.shebangEmail, framePhoto.url));
+        portrait.replaceWith(accountPortrait(framePhoto.url, true));
       }
     }
     if (type === 'resize' && Number.isFinite(height)) frame.style.height = Math.min(12000, Math.max(120, Math.ceil(height))) + 'px';
@@ -13533,6 +13541,7 @@ async function showSettings(open) {
   updateOwner(me);
   const hasPassword = me.methods?.password !== false;
   const desktopOwner = !!me.methods?.desktop;
+  const linked = !!me.methods?.sherlock;
 
   const passwordDialog = () => setupDialog(hasPassword ? 'Change password' : desktopOwner ? 'Switch to a password' : 'Switch to local sign-in', close => {
     const error = h('div');
@@ -13639,7 +13648,7 @@ async function showSettings(open) {
   const agreement = await servicesAgreement({ instance: svcInst, status: svc, footer: serviceAccount, changed: () => void showSettings('services') });
   const needsAccount = !!svcInst.services?.agreed && !svc?.connected;
   shebang.el.classList.toggle('needs-account', needsAccount);
-  shebang.status(!svcInst?.services?.agreed ? 'Off' : svc?.connected ? (svc.email && svc.email !== me.shebangEmail ? svc.email : 'Connected') : 'Not connected', svcInst?.services?.agreed && svc?.connected ? 'ok' : 'off');
+  shebang.status(!svcInst?.services?.agreed ? 'Off' : svc?.connected ? (svc.email && !svc.sameAccount ? svc.email : 'Connected') : 'Not connected', svcInst?.services?.agreed && svc?.connected ? 'ok' : 'off');
   const consent = agreement.querySelector('.svc-switch input');
   if (consent) {
     consent.addEventListener('click', e => e.stopPropagation());
@@ -13647,14 +13656,14 @@ async function showSettings(open) {
     agreement.querySelector('.svc-switch')?.remove();
   }
   if(needsAccount) shebang.body.append(serviceAccount);
-  if(!inst.connectAvailable && svcInst?.services?.agreed) shebang.body.append(connectService(shebang.el, !!me.shebangEmail, !!svc?.connected));
+  if(!inst.connectAvailable && svcInst?.services?.agreed) shebang.body.append(connectService(shebang.el, linked, !!svc?.connected));
   shebang.body.append(agreement);
   if(inServicesBeta(svcInst,svc)) shebang.body.append(servicesRates(agreement));
   if(svcInst?.services?.agreed && !needsAccount) shebang.body.append(serviceAccount);
 
   // Who signs in here, and how: kept apart from the services account, which is a different thing.
   const account = fold('user', 'Your account');
-  account.status(desktopOwner ? 'Desktop profile' : me.shebangEmail ? 'Shebang linked' : 'Local account');
+  account.status(desktopOwner ? 'Desktop profile' : linked ? 'Shebang linked' : 'Local account');
   if (desktopOwner) account.body.append(identityCard(icon('laptop', 24), 'This computer', 'Desktop signs you in with this profile.',
     btn('lock', 'Switch to a password', { class: 'btn btn-small', onclick: passwordDialog })));
   const unlink = async () => {
@@ -13668,8 +13677,8 @@ async function showSettings(open) {
   if (hasPassword) account.body.append(identityCard(icon('user', 24), me.username || 'Local account', 'Local sign-in',
     btn('lock', 'Change password', { class: 'btn btn-small', onclick: passwordDialog })));
   const active = me.shebangAccount;
-  account.body.append(me.shebangEmail
-    ? identityCard(accountPortrait(me.shebangEmail, me.shebangAvatar), me.shebangEmail, 'Shebang sign-in',
+  account.body.append(linked
+    ? identityCard(accountPortrait(me.shebangAvatar, true), shebangLabel(me) ?? 'Shebang account', 'Shebang sign-in',
         ...(active ? [btn('gear', 'Manage account', { class: 'btn btn-small', onclick: () => manageShebang(active) })] : []),
         btn('x', 'Unlink', { class: 'btn btn-small btn-quiet btn-danger', onclick: unlink }))
     : identityCard(shebangMark(26), 'Shebang', 'Sign in with your Shebang account',
@@ -15838,14 +15847,14 @@ async function servicesAgreement(o = {}) {
           ];
         }),
     });
-    const avatar = st.avatar ?? (st.email && st.email === signedOwner.shebangEmail ? signedOwner.shebangAvatar : undefined);
-    const portrait = accountPortrait(st.email ?? 'Shebang', avatar);
+    const portrait = accountPortrait(st.avatar ?? (st.sameAccount ? signedOwner.shebangAvatar : undefined), st.sameAccount);
+    const label = (st.sameAccount ? shebangLabel(signedOwner) : undefined) ?? st.email;
     account.replaceChildren(
       st.connected && settings
-        ? identityCard(portrait, st.email ?? 'Shebang', 'Your services account. How you sign in here is separate.',
+        ? identityCard(portrait, label ?? 'Shebang account', 'Your services account. How you sign in here is separate.',
             ...(st.access === 'public' ? [] : [h('span', { class: 'tag tag-beta' }, 'Beta')]), disconnect)
         : st.connected
-        ? h('div', { class: 'row' }, h('span', { class: 'svc-connected' }, portrait, 'Connected as ', h('strong', {}, st.email ?? 'your shebang account')), disconnect)
+        ? h('div', { class: 'row' }, h('span', { class: 'svc-connected' }, portrait, 'Connected as ', h('strong', {}, label ?? 'your shebang account')), disconnect)
         : h(
             'div',
             { class: 'row' },

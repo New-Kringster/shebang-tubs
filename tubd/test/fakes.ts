@@ -395,6 +395,9 @@ export function fakeAuthApis() {
   };
 }
 
+/** What userinfo says about someone. Apps get no email, and the name is null when there is none. */
+interface FakePerson { sub: string; email?: string; name?: string | null }
+
 /**
  * sherlock as an OpenID provider: discovery, open client registration
  * (https or localhost redirects only), PKCE token exchange and userinfo.
@@ -405,8 +408,8 @@ export function fakeSherlockOidc() {
   const ISS = 'https://auth.shebang.pro/auth/v1';
   const s = {
     clients: [] as { client_id: string; redirect_uris: string[]; token_endpoint_auth_method: string }[],
-    codes: new Map<string, { client: string; redirect: string; challenge: string; who: { sub: string; email: string } }>(),
-    tokens: new Map<string, { sub: string; email: string }>(),
+    codes: new Map<string, { client: string; redirect: string; challenge: string; who: FakePerson }>(),
+    tokens: new Map<string, FakePerson>(),
     seq: 0,
   };
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -449,7 +452,7 @@ export function fakeSherlockOidc() {
     return json(404, { error: `no route ${p}` });
   };
   /** The person approves; returns where sherlock sends the browser. */
-  const consent = (authorizeUrl: string, who: { sub: string; email: string }) => {
+  const consent = (authorizeUrl: string, who: FakePerson) => {
     const q = new URL(authorizeUrl).searchParams;
     const client = s.clients.find((c) => c.client_id === q.get('client_id'));
     if (!client?.redirect_uris.includes(q.get('redirect_uri') ?? '')) throw new Error('redirect_uri not registered');

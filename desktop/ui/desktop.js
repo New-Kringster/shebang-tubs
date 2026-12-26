@@ -54,6 +54,9 @@ let state,
   projectDraft = '',
   commandCopied = false;
 const machineDetails = new Set();
+// The account's label when it has neither a name nor an email. In a sentence it reads better as "your shebang account".
+const UNNAMED = 'Shebang account';
+const accountWords = (unnamed, before = '') => !state.account || state.account === UNNAMED ? unnamed : before + esc(state.account);
 const tabs = desktopTools.map(({ key, label, icon }) => [key, label, key === 'account' ? 'connect' : icon]);
 let said;
 function notice(text, error = false, key, id) {
@@ -556,7 +559,7 @@ function pairScreen() {
       <small>This choice won’t publish anything.</small></label></details>
       ${state.account && state.remote ? `<div class="inset">
       <label class="tick"><input type="checkbox" name="enroll">Keep this machine in Fleet</label>
-      <small>Share its name with ${esc(state.account)} and agree to the ${terms}.</small>
+      <small>Share its name with ${accountWords('your shebang account')} and agree to the ${terms}.</small>
       <div id="pair-control" hidden><label class="tick"><input type="checkbox" name="manage" checked>Allow remote control</label>
         <small>Anyone signed in to Tubs Desktop with this account can use the dashboard, files and terminals. Shebang Connect can read traffic it relays.</small></div></div>` : ''}
       <details class="optional" id="direct-pair"><summary>Use a direct leader invitation</summary>
@@ -983,7 +986,7 @@ function accessScreen() {
     !state.account ? primary('signIn', 'Sign in with Shebang', 'arrow-up-right') :
     state.remote ? '' : button('discover', 'Show Fleet on this computer', 'connect');
   if (!access.connected) return wizard('Shebang Connect', header + `
-    <p>Show ${esc(m.name)} in Fleet on every computer signed in as ${esc(state.account || 'you')}.</p>
+    <p>Show ${esc(m.name)} in Fleet on every computer signed in ${accountWords('with your shebang account', 'as ')}.</p>
     ${!signIn ? `<form id="enable-connect">
       ${access.capable ? `<input type="hidden" name="role" value="${suggestedRole(m.role)}">` : ''}
       <label class="tick"><input type="checkbox" name="manage" checked>Allow remote control</label>
@@ -994,7 +997,7 @@ function accessScreen() {
     <div class="inset remote-control"><div><b>Allow access from other devices</b>
       <small>${access.managed && !access.online ? 'Connecting…' : access.managed && !access.full ? 'You can view, start and stop apps. Update Tubs on this machine for full access.' : access.managed ? 'Anyone signed in to Tubs Desktop with this account can use the dashboard, files and terminals.' : 'Allow this account to use the dashboard, files and terminals from Tubs Desktop.'}</small></div>
       ${access.managed || !signIn ? toggle(access.managed ? 'revoke-access' : 'allow-access', access.managed, 'Remote control') : signIn}</div>
-    <small>${access.linkedAs ? `Linked to <b>${esc(access.linkedAs)}</b>. ` : ''}Desktop connects directly when it can. Shebang Connect can read traffic it relays, including files and terminal text.</small>`, back);
+    <small>${access.linkedAs ? `Linked to ${access.linkedAs === UNNAMED ? 'your shebang account' : `<b>${esc(access.linkedAs)}</b>`}. ` : ''}Desktop connects directly when it can. Shebang Connect can read traffic it relays, including files and terminal text.</small>`, back);
 }
 
 function account() {
