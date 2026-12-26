@@ -287,6 +287,8 @@ describe('Providers', () => {
     assert.match(guide, /Until then[^.]*`suite_id` is\s+absent/);
     assert.match(guide, /`name` can be the person's\s+email/);
     assert.match(guide, /belong on one instance/);
+    assert.match(guide, /added by hand\s+are removed/);
+    assert.match(guide, /releases an app[^]*?remove\s+`suite` from the tub/);
     assert.doesNotMatch(accountRequired(parseMeta('name: notes\npublic: {service: app, port: 3000}\nauth: shebang\n'), undefined)!, /account API/);
   });
 
@@ -414,16 +416,16 @@ describe('app suites', () => {
     it('any other answer, a redirect or none has a note, and says no secret and no server words anywhere', async () => {
       const t = await one();
       log.mock.resetCalls();
-      for (const mode of [500, 400, 409, 'unreachable', { redirect: 302 }, { redirect: 307 }] as const) {
+      for (const mode of [500, 400, 401, 409, 'unreachable', { redirect: 302 }, { redirect: 307 }] as const) {
         t.api.s.suite = mode;
         assert.deepEqual(await t.p.syncSuite(t.client, 'Post', []), { answer: 'failed', note: FAILED });
       }
       t.api.s.suite = 'ok';
-      assert.deepEqual(await t.p.syncSuite({ ...t.client, secret: 'wrong' }, 'Post', []), { answer: 'unknown', note: FAILED });
+      assert.deepEqual(await t.p.syncSuite({ ...t.client, secret: 'wrong' }, 'Post', []), { answer: 'unknown' });
       assert.deepEqual(await t.p.viewSuite({ ...t.client, secret: 'wrong' }), { answer: 'unknown' });
       assert.deepEqual(t.api.s.leaked, []);
       const lines = log.mock.calls.map((c) => String(c.arguments[0]));
-      assert.equal(lines.length, 8);
+      assert.equal(lines.length, 9);
       assert.match(lines[0], /500/);
       assert.ok(lines.every((l) => !l.includes(t.client.secret) && !l.includes('about')), lines.join('\n'));
       await t.done();
@@ -514,6 +516,21 @@ describe('app suites', () => {
     assert.deepEqual(await t.deploy('bee', inSuite('Post'), { host: null }), { notes: [note], calls: [] });
     assert.deepEqual((await t.deploy('app', inSuite('Post'))).calls, []);
     assert.equal((await t.deploy('bee', inSuite('Post'), { host: 'b.example.com' })).calls.length, 1);
+    assert.deepEqual(await t.suites(), { Post: ['app', 'bee'] });
+    await t.done();
+  });
+
+  it('a tub whose client was deleted joins again after the deploys its note asks for, as a new app', async () => {
+    const t = await withPost('app', 'bee');
+    const old = await t.id('app');
+    t.api.forget(old);
+    const { notes } = await t.deploy('app', 'shebang');
+    assert.equal(notes.length, 1);
+    assert.match(notes[0], /no longer knows the sign-in for app,.*Remove auth from tub\.yaml and deploy, then put it back and deploy again\..*new IDs/);
+    assert.deepEqual((await t.deploy('app', undefined)).notes, []);
+    assert.deepEqual((await t.deploy('app', inSuite('Post'))).notes, []);
+    assert.notEqual(await t.id('app'), old);
+    assert.equal(t.api.s.appOf.get(await t.id('app')), undefined, 'a new app');
     assert.deepEqual(await t.suites(), { Post: ['app', 'bee'] });
     await t.done();
   });

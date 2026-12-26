@@ -419,7 +419,7 @@ export class Providers {
       return { answer: 'ok', suite: { name: String(said.suite.name), on: said.suite.on === true, apps: said.suite.apps.map((a) => String(a?.client_id)).sort() } };
     }
     const refusal = SUITE_REFUSALS.find((r) => r === said?.error);
-    if (res.status === 401) return refuse('unknown', 'the shebang account does not know the client');
+    if (res.status === 401 && said?.error === 'invalid_client') return refuse('unknown', 'the shebang account does not know the client');
     return refuse(refusal && (res.status === 403 || res.status === 409) ? refusal : 'failed', `the shebang account answered ${res.status}`);
   }
 

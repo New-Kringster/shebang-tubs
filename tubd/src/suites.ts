@@ -19,11 +19,12 @@ export function suiteNote(answer: SuiteAnswer, suite: string): string | undefine
     case 'no_owner': return `Suite "${suite}" needs Shebang services connected in Settings.`;
     case 'different_owner': return `Suite "${suite}" needs all its tubs to have the same owner. Deploy each one again with Shebang services connected in Settings.`;
     case 'in_another_suite': return `Suite "${suite}" can't take a tub whose app is in another suite. Take it out of that suite first.`;
-    case 'unknown':
     case 'failed': return `Suite "${suite}" couldn't be updated. The next deploy tries again.`;
     default: return undefined;
   }
 }
+/** For 'unknown'. Waiting doesn't help: only a new client does, which is a new app. */
+const unknownNote = (tub: string) => `The shebang account no longer knows the sign-in for ${tub}, so nobody can sign in. Remove auth from tub.yaml and deploy, then put it back and deploy again. People then get new IDs in ${tub}.`;
 
 /** `wants`: the suite its tub.yaml names. `id`: its sign-in client. `client`: the same with its secret, when it can call. */
 export interface SuiteTub {
@@ -47,10 +48,14 @@ export interface SuiteTub {
  *     (GET) which suite it is in. A record can be wrong: the owner releases an
  *     app, a client is deleted, an answer is lost. Tubs that are told of the
  *     same apps are in one suite. A client the server doesn't know is left out.
+ *     A tub and its copy (import --name) are one app with two clients, so a
+ *     suite can list fewer apps than it has tubs, and an app leaves only when
+ *     none of its tubs stays.
  *  2. Leaving comes first, called by a tub that stays, naming those that stay.
  *     When nobody stays and others are still in it, the tub itself calls with
  *     only itself, which puts the others out. If this fails, no tub of that
- *     suite is named in another one or turns it off in this deploy.
+ *     suite is named in another one or turns it off in this deploy. Nor is one
+ *     that is still in it afterwards, because its copy stays.
  *  3. Then a tub in the suite names everyone who should be. When none is, one
  *     whose old suite nobody stays in calls, so the server renames that suite
  *     and its people keep their suite_id; otherwise the tub itself.
@@ -91,8 +96,8 @@ export async function syncSuites(
   if (settled(joining()) && !mention.length) return done();
   const about = goal ?? mention[0]!.rec.suite!.name;
 
-  // Which suite each tub is in now. One object per suite; `size` counts apps that aren't these tubs' too.
-  type Suite = { name: string; size: number };
+  // Which suite each tub is in now. One object per suite; `apps` has a client of each app in it, also of apps that aren't these tubs'.
+  type Suite = { name: string; apps: string[] };
   const at = new Map<SuiteTub, Suite>();
   const inIt = (s: Suite | undefined) => tubs.filter((t) => s && at.get(t) === s);
   const views = await Promise.all(tubs.map(async (t) => ({ t, ...(t.client ? await account.viewSuite(t.client, signal) : { answer: undefined, suite: undefined }) })));
@@ -101,7 +106,7 @@ export async function syncSuites(
   for (const { t, answer, suite } of views) {
     if (answer === undefined) continue;
     if (answer === 'unknown') {
-      if (t === me && goal !== undefined) note(suiteNote(answer, goal));
+      if (t === me) note(unknownNote(t.name));
       delete t.id;
       delete t.client;
     } else if (answer !== 'ok') {
@@ -110,7 +115,7 @@ export async function syncSuites(
     }
     if (suite) {
       const key = suite.apps.join();
-      if (!byApps.has(key)) byApps.set(key, { name: suite.name, size: suite.apps.length });
+      if (!byApps.has(key)) byApps.set(key, { name: suite.name, apps: suite.apps });
       at.set(t, byApps.get(key)!);
     } else if (t.rec.suite) record(t, undefined);
   }
@@ -126,10 +131,11 @@ export async function syncSuites(
     const touched = new Set([...members, ...inIt(from)]);
     const { answer, note: why } = await account.syncSuite(by.client, suite, members.filter((t) => t !== by).map((t) => t.id!), signal);
     if (answer === 'ok') {
-      const now = { name: suite, size: members.length };
+      const now = { name: suite, apps: members.map((t) => t.id!) };
       for (const t of touched) {
         const stays = members.includes(t);
-        record(t, stays ? { name: suite, tubs: namesOf(members) } : undefined);
+        // One left out may still be in it, when its copy is a member. That matters only if it is to join another.
+        record(t, stays ? { name: suite, tubs: namesOf(members) } : t.wants === undefined ? undefined : { name: suite, tubs: namesOf([...members, t]), unsure: true });
         if (stays) at.set(t, now);
         else at.delete(t);
       }
@@ -137,9 +143,9 @@ export async function syncSuites(
     }
     // Made or not: each of them looks again at its next deploy.
     if (answer === 'failed' || answer === 'unknown') for (const t of touched) record(t, { name: suite, tubs: namesOf(touched), unsure: true });
-    // Released since it was recorded: the next deploy records it again. A result from this deploy stands.
+    // Released or handed over since its owner was recorded: the next deploy records it again.
     const again = (t: SuiteTub) => {
-      if (t.rec.auth?.owner !== 'recorded' || (t === me && o.recordedNow)) return;
+      if (!t.rec.auth?.owner) return;
       delete t.rec.auth.owner;
       changed = true;
     };
@@ -148,17 +154,18 @@ export async function syncSuites(
       // Apps in one suite have one owner, so it is one that isn't in it yet. When one has no result, that explains it.
       const maybe = members.filter((t) => !from || at.get(t) !== from);
       const missing = maybe.some((t) => !t.rec.auth?.owner);
-      for (const t of maybe) if (t === me || !missing) again(t);
+      for (const t of maybe) if (t === me ? !o.recordedNow : !missing) again(t);
     }
     if (answer === 'no_owner' && o.connected) note(`Suite "${suite}" is waiting for ${by.name}. Deploy ${by.name} again.`);
     else if (answer === 'turned_off_by_owner') note(suiteNote(answer, from?.name ?? suite)); // the name its owner sees
+    else if (answer === 'unknown') note(unknownNote(by.name));
     else note(why);
     return false;
   };
 
   const staying = (s: Suite) => (s.name === goal ? [] : inIt(s).filter((t) => t.wants === s.name && t.id));
   /** Whether tubd made it, or everyone in it is a tub: not one that an agent made with other apps. */
-  const ours = (s: Suite) => inIt(s).some((t) => t.rec.suite) || inIt(s).length === s.size;
+  const ours = (s: Suite) => inIt(s).some((t) => t.rec.suite) || inIt(s).length >= s.apps.length;
   const first = (list: SuiteTub[]) => list.filter((t) => t.client).sort((a, b) => Number(b === me) - Number(a === me))[0];
   const joiners = joining();
 
@@ -171,14 +178,27 @@ export async function syncSuites(
     if (s === home) continue;
     const stay = staying(s);
     if (stay.length) {
-      if (s.size > stay.length) {
-        if (!(await put(first(stay), s.name, stay))) stuck.add(s);
+      // Sure that only those that stay are in it: each is listed itself. One that isn't may be a copy, or have a newer client.
+      if (s.apps.length !== stay.length || inIt(s).length > stay.length || !stay.every((t) => s.apps.includes(t.id!))) {
+        const movers = inIt(s).filter((t) => joiners.includes(t));
+        if (!(await put(first(stay), s.name, stay))) {
+          stuck.add(s);
+          continue;
+        }
+        for (const t of movers) {
+          const { answer, suite } = t.client ? await account.viewSuite(t.client, signal) : { answer: 'ok', suite: undefined };
+          if (answer === 'ok' && !suite) continue;
+          // Its copy keeps the app in there: calling as this one would change that suite.
+          note(suiteNote(answer === 'ok' ? 'in_another_suite' : 'failed', goal!));
+          at.set(t, s);
+          stuck.add(s);
+        }
       } else if (!stay.some((t) => !t.rec.suite || t.rec.suite.unsure)) {
         for (const t of stay) record(t, { name: s.name, tubs: namesOf(stay) }); // the one that left is out already
       }
     } else {
       const mover = first(inIt(s).filter((t) => joiners.includes(t)));
-      if (mover && s.size > 1 && ours(s) && !(await put(mover, s.name, [mover]))) stuck.add(s);
+      if (mover && s.apps.length > 1 && ours(s) && !(await put(mover, s.name, [mover]))) stuck.add(s);
     }
   }
   const free = (t: SuiteTub) => !at.has(t) || !stuck.has(at.get(t)!);
@@ -192,12 +212,14 @@ export async function syncSuites(
   } else if (me?.rec.suite && free(me)) {
     const s = at.get(me);
     if (!s || !me.client) record(me, undefined);
-    else if (s.size === 1 || (await put(me, s.name, [me]))) {
+    else if (s.apps.length === 1 || (await put(me, s.name, [me]))) {
       const { answer } = await account.syncSuite(me.client, undefined, [], signal);
+      // It is off for its copy too, which asks again if it comes back to this suite.
+      for (const t of inIt(at.get(me))) if (t !== me && t.rec.suite) record(t, { ...t.rec.suite, unsure: true });
       if (answer === 'ok') record(me, undefined);
       else {
         record(me, { ...me.rec.suite, unsure: true });
-        note(suiteNote(answer, s.name));
+        note(answer === 'unknown' ? unknownNote(me.name) : suiteNote(answer, s.name));
       }
     }
   }

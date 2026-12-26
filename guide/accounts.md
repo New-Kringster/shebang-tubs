@@ -84,6 +84,9 @@ last deploy joins at the next one. Previews are never in a suite.
 
 A suite's tubs belong on one instance. An instance only knows its own tubs, so
 a copy of a tub on another instance can push the others out of the suite.
+Only tubs that name the suite belong to it. Apps added by hand are removed. A
+tub and its copy (`import --name`) count as one app. Both belong to the suite
+while either names it. They can't be in two suites.
 
 Suite IDs, and the question to people, start with a coming change to shebang
 accounts. Until then nobody is asked and `suite_id` is absent, so you can set
@@ -104,6 +107,10 @@ auth.shebang.pro/account. That never fails a deploy, but the deploy says so
 when it wanted to change the suite. Don't try to get round it. Once the owner
 lets agents turn it on again, it comes back with the next change to its tubs:
 take `suite` out of one, deploy it, put it back and deploy again.
+
+When the owner releases an app at auth.shebang.pro/account, the app also leaves
+its suite. To rejoin, remove `suite` from the tub and deploy. Then put it back
+and deploy until the suite note disappears.
 
 Reference: https://docs.shebang.pro/account/suites.
 

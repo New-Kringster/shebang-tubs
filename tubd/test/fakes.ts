@@ -237,6 +237,8 @@ export function fakeAuthApis() {
   };
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
   const app = (client: string) => s.appOf.get(client) ?? client;
+  /** How a suite lists an app: by its oldest client that isn't deleted. */
+  const shown = (a: string) => s.sherlockClients.find((c) => app(c.client_id) === a)?.client_id;
   const suiteOf = (a: string) => s.suites.find((x) => x.apps.has(a));
   const ownerOf = (client: string) => (s.owners.has(app(client)) ? s.owners.get(app(client)) : s.owner);
   /** Takes an app out of its suite, which ends with its last app. */
@@ -310,7 +312,7 @@ export function fakeAuthApis() {
       if (mode === 'lost') throw new TypeError('fetch failed');
       if (refused) return json(refused === 'different_owner' ? 403 : 409, { error: refused, message: 'words of the server' });
       const now = suiteOf(app(id));
-      return json(200, { suite: now ? { name: now.name, on: now.on, off_by: now.on ? null : now.offBy, apps: [...now.apps].map((client_id) => ({ client_id, name: '' })) } : null });
+      return json(200, { suite: now ? { name: now.name, on: now.on, off_by: now.on ? null : now.offBy, apps: [...now.apps].map((a) => ({ client_id: shown(a) ?? a, name: '' })) } : null });
     }
     if (url.host === 'api.clerk.com' && url.pathname === '/v1/accountless_applications' && method === 'POST') {
       const n = ++s.seq;
@@ -378,10 +380,10 @@ export function fakeAuthApis() {
     fetchFn,
     /** The owner releases the client's app on the account page. */
     release: (client: string) => (s.owners.set(app(client), null), leave(app(client))),
-    /** The client, the last of its app, is deleted on the account page. */
+    /** The client is deleted on the account page. Its app leaves its suite with its last client. */
     forget: (client: string) => {
       s.sherlockClients = s.sherlockClients.filter((c) => c.client_id !== client);
-      leave(app(client));
+      if (!shown(app(client))) leave(app(client));
     },
     /** shebang services records the owner of the client's app: what its call answers. */
     claim: (client: string): 'ok' | 'owned' | number => {
