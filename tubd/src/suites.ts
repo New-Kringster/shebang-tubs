@@ -16,10 +16,10 @@ export const SUITE_TIMEOUT = 20_000;
 export function suiteNote(answer: SuiteAnswer, suite: string): string | undefined {
   switch (answer) {
     case 'turned_off_by_owner': return `Suite "${suite}" is off. Its owner turned it off at auth.shebang.pro/account.`;
-    case 'no_owner': return `Suite "${suite}" needs Shebang services connected in Settings.`;
-    case 'different_owner': return `Suite "${suite}" needs all its tubs to have the same owner. Deploy each one again with Shebang services connected in Settings.`;
+    case 'no_owner': return `Connect Shebang services in Settings for suite "${suite}", then deploy its tubs again.`;
+    case 'different_owner': return `All tubs in suite "${suite}" must have the same owner. If another shebang account owns one of their apps, that account must first release it at auth.shebang.pro/account. Then deploy each tub again with Shebang services connected in Settings.`;
     case 'in_another_suite': return `Suite "${suite}" can't take a tub whose app is in another suite. Take it out of that suite first.`;
-    case 'failed': return `Suite "${suite}" couldn't be updated. The next deploy tries again.`;
+    case 'failed': return `Couldn't update suite "${suite}". The next deploy will try again.`;
     default: return undefined;
   }
 }
@@ -60,8 +60,11 @@ export interface SuiteTub {
  *     suite is named in another one or turns it off in this deploy. Nor is one
  *     that is still in it afterwards, because its copy stays.
  *  3. Then a tub in the suite names everyone who should be. When none is, one
- *     whose old suite nobody stays in calls, so the server renames that suite
- *     and its people keep their suite_id; otherwise the tub itself.
+ *     whose old suite nobody stays in calls, and the server renames that suite;
+ *     otherwise the tub itself, which makes a new one. So people keep their
+ *     suite_id only when a suite of one tub gets a new name. Tubs are deployed
+ *     one at a time: of two or more, the first leaves for a new suite with new
+ *     suite_ids, the others follow, and the old suite ends.
  *  4. A tub that drops its `suite` turns off the one it is in by then, if any.
  *     The last tub that is deleted doesn't: its app may have moved to another
  *     instance.
@@ -94,7 +97,7 @@ export async function syncSuites(
     const names = namesOf(list).join();
     return list.every(({ rec: { suite } }) => suite && !suite.unsure && suite.name === goal && suite.tubs.join() === names);
   };
-  if (goal !== undefined && !me!.id) note(`Suite "${goal}" gets this tub at its first deploy with a public address.`);
+  if (goal !== undefined && !me!.id) note(`This tub will join suite "${goal}" the first time you deploy it with a public address.`);
   const mention = tubs.filter((t) => t.rec.suite?.tubs.includes(name) && t.rec.suite.name !== goal);
   if (settled(joining()) && !mention.length) return done();
   const about = goal ?? mention[0]!.rec.suite!.name;

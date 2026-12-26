@@ -50,22 +50,29 @@ Call it "shebang account" in the app ("Sign in with your shebang account").
 
 ### What the app gets
 
-Three things about a person, in the ID token and from userinfo:
+The ID token and userinfo provide three things about a person:
 
 - `sub`: their ID, and the key for your own user record.
-- `name`: can be `null` or missing, and two people can have the same one.
-  Until shebang accounts change (see Suites below), `name` can be the person's
-  email when they have no name. Don't show it to other people without checking
-  that it isn't one.
+- `name`: can be `null` or missing. Two people can have the same name. Until
+  shebang accounts change (see Suites below), `name` can be the person's email
+  if they have no name. Check that it isn't an email before showing it to
+  others.
 - `picture`: the address of their picture. Can be `null` or missing.
 
-Don't ask for or rely on the email, and don't find people by it. If the app
-must write to people, ask them for an address in the app and confirm it
-there. If older code finds people by email, save their `sub` beside it now,
-at each sign-in.
+Don't ask for the person's email, rely on it or use it to find them. If the
+app must email people, ask for an address in the app and confirm it there. If
+older code finds people by email, start saving their `sub` alongside their
+email at each sign-in.
 
-Don't compare a `sub` with one from another app: the same person can have a
-different one in each. Use a suite for that.
+Don't compare `sub` values across apps. The same person can have a different
+`sub` in each app. Use a suite to recognise them across apps.
+
+After shebang accounts change, pictures will come from
+`https://auth.shebang.pro/oauth/avatar/...`. If your page has a content
+security policy, allow `https://auth.shebang.pro` in `img-src`. Refresh tokens
+issued before the change will stop working, so start sign-in again if a
+refresh is refused. See the full list of changes at
+https://docs.shebang.pro/account#the-switch-to-app-only-ids.
 
 ### Suites: the same person in several tubs
 
@@ -75,38 +82,49 @@ Tubs on one instance that name the same suite can recognise the same person:
 auth: { provider: shebang, suite: Postcard suite }
 ```
 
-The name has 1 to 60 characters. People read it when they sign in ("Other
-apps in Postcard suite can recognise you."), so use one they know. tubd
-makes the suite, adds and removes tubs as you deploy them, and turns it off
-when the last tub drops `suite`. Each tub needs a public address and Shebang
-services connected in Settings. A tub that gets its first address after its
-last deploy joins at the next one. Previews are never in a suite.
+Use a name people know, 1 to 60 characters long. They'll see it when they sign
+in ("Other apps in Postcard suite can recognise you."). tubd creates the
+suite, adds and removes tubs as you deploy them, and turns it off when the
+last tub drops `suite`. Deleting the last tub leaves the suite on, but the
+owner can turn it off at auth.shebang.pro/account. Each tub needs a public
+address and Shebang services connected in Settings. If a tub gets its first
+public address after a deploy, it joins on the next deploy. Previews never
+join a suite.
 
-A suite's tubs belong on one instance. An instance only knows its own tubs, so
-a copy of a tub on another instance can push the others out of the suite.
-Only tubs that name the suite belong to it. Apps added by hand are removed. A
-tub and its copy (`import --name`) count as one app. Both belong to the suite
+Keep all tubs in a suite on one instance. Each instance knows only its own
+tubs, so a copy on another instance can push the others out of the suite. Only
+tubs that name the suite belong to it. Apps added by hand are removed. A tub
+and its copy (`import --name`) count as one app. Both belong to the suite
 while either names it. They can't be in two suites.
 
-Suite IDs, and the question to people, start with a coming change to shebang
-accounts. Until then nobody is asked and `suite_id` is absent, so you can set
-a suite up now. After it, people who agree are given one more ID, `suite_id`,
-beside `sub` in the ID token and userinfo. It is the same in every tub of the
-suite.
+You can set up a suite now. Until an upcoming change to shebang accounts,
+nobody is asked for consent and `suite_id` is absent. After the change, people
+who agree get an extra ID, `suite_id`, alongside `sub` in the ID token and
+userinfo. It's the same in every tub in the suite.
 
-- Store it beside `sub`, and match people across your tubs with it and with
-  nothing else. Never use it as the key for an account.
-- Expect it to be missing, also after the change: it is sent only once the
-  person has agreed, and it can go away at any time. The app must work without
-  it.
-- While it is missing, treat the accounts as two people. Don't show or share
-  the link between them, and don't delete anything.
+- Store `suite_id` alongside `sub`. Use only `suite_id` to match people across
+  your tubs. Never use it as an account key.
+- Save `suite_id` at each sign-in, replacing the stored value if it differs.
+  It can change, for example when you rename the suite.
+- `suite_id` can be missing even after the change. It's sent only after the
+  person agrees and can disappear at any time. The app must work without it.
+- When `suite_id` is missing, treat the accounts as belonging to different
+  people. Don't show or share the link between them, and don't delete
+  anything.
 
-A new suite name asks everyone again. The owner can turn a suite off at
-auth.shebang.pro/account. That never fails a deploy, but the deploy says so
-when it wanted to change the suite. Don't try to get round it. Once the owner
-lets agents turn it on again, it comes back with the next change to its tubs:
-take `suite` out of one, deploy it, put it back and deploy again.
+Renaming a suite asks everyone for consent again. If the suite has two or more
+tubs, a new name starts a new suite because tubs are deployed one at a time.
+The first tub deployed with the new name starts the new suite. The others join
+as you deploy them, and the old suite ends. Everyone gets a different
+`suite_id`. The old and new `suite_id` values don't match, so you can't match
+a person across two tubs until they've signed in to both again. A suite of one
+tub keeps its `suite_id`s when renamed.
+
+The owner can turn a suite off at auth.shebang.pro/account. This never stops a
+deploy. If a deploy tries to change the suite, it reports that the suite is
+off. Don't try to get around this. Once the owner lets agents turn the suite
+back on, the next change to its tubs turns it on. Remove `suite` from one tub,
+deploy it, put `suite` back and deploy again.
 
 When the owner releases an app at auth.shebang.pro/account, the app also leaves
 its suite. To rejoin, remove `suite` from the tub and deploy. Then put it back
@@ -182,10 +200,10 @@ reference: https://docs.shebang.pro/account/account-frame.
 
 ### No account screens of your own
 
-Use the account frame for everything about the account. Don't build screens
-for the profile, email, password or sign-in methods on the account API
-(`https://auth.shebang.pro/account/v1`): that part of it is closing to apps.
-If you have such screens, replace them with the frame. A native app opens
+Use the account frame for all account settings. Don't use the account API
+(`https://auth.shebang.pro/account/v1`) to build screens for the profile,
+email, password or sign-in methods. Apps will lose access to that part of the
+API. Replace any existing screens with the frame. In a native app, open
 `https://auth.shebang.pro/account` in a system browser sheet instead.
 
 ## Clerk

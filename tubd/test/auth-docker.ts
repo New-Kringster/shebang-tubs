@@ -84,7 +84,7 @@ try {
   assert.equal(dep.auth?.account, 'https://notes.example.com/settings/account', 'deployment.yaml has the account page');
 
   step('a suite in tub.yaml is made once, its owner\'s off is a warning on a deploy that works, and dropping it turns it off');
-  const inSuite = async (name: string) => (await store.deploy('notes', await zipWith(`{provider: shebang, suite: ${name}}`))).warnings.map((w) => w.message).filter((m) => /^Suite /.test(m));
+  const inSuite = async (name: string) => (await store.deploy('notes', await zipWith(`{provider: shebang, suite: ${name}}`))).warnings.map((w) => w.message).filter((m) => /\bsuite\b/i.test(m));
   assert.deepEqual(await inSuite('Post'), []);
   assert.deepEqual(await inSuite('Post'), []);
   const changes = () => apis.s.suiteCalls.filter((c) => c.method !== 'GET');

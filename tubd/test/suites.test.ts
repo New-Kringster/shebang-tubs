@@ -9,10 +9,10 @@ import { ownerKnown, syncSuites, type SuiteTub } from '../src/suites.ts';
 import { fakeAuthApis } from './fakes.ts';
 
 const OFF = 'Suite "Post" is off. Its owner turned it off at auth.shebang.pro/account.';
-const DIFFERENT = 'Suite "Post" needs all its tubs to have the same owner. Deploy each one again with Shebang services connected in Settings.';
+const DIFFERENT = 'All tubs in suite "Post" must have the same owner. If another shebang account owns one of their apps, that account must first release it at auth.shebang.pro/account. Then deploy each tub again with Shebang services connected in Settings.';
 const ELSEWHERE = 'Suite "Post" can\'t take a tub whose app is in another suite. Take it out of that suite first.';
 const UNKNOWN = (tub: string) => `The shebang account no longer knows the sign-in for ${tub}, so nobody can sign in. Remove auth from tub.yaml and deploy, then put it back and deploy again. People may then get new IDs in ${tub}.`;
-const FAILED = 'Suite "Post" couldn\'t be updated. The next deploy tries again.';
+const FAILED = 'Couldn\'t update suite "Post". The next deploy will try again.';
 
 const setup = () => {
   const api = fakeAuthApis();
@@ -240,7 +240,7 @@ describe('app suites: who calls', () => {
     await t.deploy('bee', 'Mail');
     // Moving: the server renames the suite, and the answer never arrives.
     t.api.s.suite = lost;
-    assert.deepEqual((await t.deploy('app', 'Mail')).notes, ['Suite "Mail" couldn\'t be updated. The next deploy tries again.']);
+    assert.deepEqual((await t.deploy('app', 'Mail')).notes, [FAILED.replace('Post', 'Mail')]);
     assert.deepEqual(t.suites(), { Mail: ['app', 'bee'] });
     t.api.s.suite = 'ok';
     await t.deploy('app', 'Post');

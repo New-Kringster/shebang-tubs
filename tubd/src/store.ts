@@ -2298,7 +2298,7 @@ export class TubStore {
       return true;
     } catch (err) {
       // The status only: nothing the server said, and no secret.
-      console.error(`${name}: could not record who owns its sign-in app (${err instanceof TubError ? err.status : 'failed'}); will try again on the next deploy`);
+      console.error(`${name}: couldn't record who owns its sign-in app (${err instanceof TubError ? err.status : 'failed'}). Will try again on the next deploy`);
       return false;
     }
   }

@@ -282,13 +282,21 @@ describe('Providers', () => {
   });
 
   it('says what holds on both sides of the coming change', async () => {
-    const guide = await readFile(new URL('../../guide/accounts.md', import.meta.url), 'utf8');
-    assert.match(guide, /start with a coming change to shebang\s+accounts/);
-    assert.match(guide, /Until then[^.]*`suite_id` is\s+absent/);
-    assert.match(guide, /`name` can be the person's\s+email/);
-    assert.match(guide, /belong on one instance/);
-    assert.match(guide, /added by hand\s+are removed/);
-    assert.match(guide, /releases an app[^]*?remove\s+`suite` from the tub/);
+    const guide = (await readFile(new URL('../../guide/accounts.md', import.meta.url), 'utf8')).replace(/\s+/g, ' ');
+    assert.match(guide, /Until an upcoming change to shebang accounts, nobody is asked for consent and `suite_id` is absent/);
+    assert.match(guide, /`name` can be the person's email/);
+    assert.match(guide, /Keep all tubs in a suite on one instance/);
+    assert.match(guide, /added by hand are removed/);
+    assert.match(guide, /releases an app.*?remove `suite` from the tub/);
+    // A new name is a new suite for two or more tubs, so what is stored has to be replaced.
+    assert.match(guide, /two or more tubs, a new name starts a new suite/);
+    assert.match(guide, /Everyone gets a different `suite_id`/);
+    assert.match(guide, /Save `suite_id` at each sign-in, replacing the stored value/);
+    assert.match(guide, /Deleting the last tub leaves the suite on/);
+    // Pictures move and old refresh tokens end: the list of changes is on the account docs' page.
+    assert.match(guide, /allow `https:\/\/auth\.shebang\.pro` in `img-src`/);
+    assert.match(guide, /Refresh tokens issued before the change will stop working/);
+    assert.match(guide, /https:\/\/docs\.shebang\.pro\/account#the-switch-to-app-only-ids/);
     assert.doesNotMatch(accountRequired(parseMeta('name: notes\npublic: {service: app, port: 3000}\nauth: shebang\n'), undefined)!, /account API/);
   });
 
@@ -379,9 +387,9 @@ describe('app suites', () => {
     return { root, api, services, store, priv, file, rec, deploy, sync, changes, suites, id, done: () => rm(root, { recursive: true, force: true }) };
   };
   const inSuite = (s: string) => `{provider: shebang, suite: ${s}}`;
-  const NO_OWNER = 'Suite "Post" needs Shebang services connected in Settings.';
-  const DIFFERENT = 'Suite "Post" needs all its tubs to have the same owner. Deploy each one again with Shebang services connected in Settings.';
-  const FAILED = 'Suite "Post" couldn\'t be updated. The next deploy tries again.';
+  const NO_OWNER = 'Connect Shebang services in Settings for suite "Post", then deploy its tubs again.';
+  const DIFFERENT = 'All tubs in suite "Post" must have the same owner. If another shebang account owns one of their apps, that account must first release it at auth.shebang.pro/account. Then deploy each tub again with Shebang services connected in Settings.';
+  const FAILED = 'Couldn\'t update suite "Post". The next deploy will try again.';
   /** Each of these deployed into Post. */
   const withPost = async (...names: string[]) => {
     const t = await setup();
@@ -512,7 +520,7 @@ describe('app suites', () => {
 
   it('a tub with no public address yet says when it joins, and is not in the others\' list', async () => {
     const t = await withPost('app');
-    const note = 'Suite "Post" gets this tub at its first deploy with a public address.';
+    const note = 'This tub will join suite "Post" the first time you deploy it with a public address.';
     assert.deepEqual(await t.deploy('bee', inSuite('Post'), { host: null }), { notes: [note], calls: [] });
     assert.deepEqual((await t.deploy('app', inSuite('Post'))).calls, []);
     assert.equal((await t.deploy('bee', inSuite('Post'), { host: 'b.example.com' })).calls.length, 1);

@@ -233,7 +233,7 @@ export function parseMeta(text: string): TubMeta {
       suite = typeof a.suite === 'string' ? a.suite.trim() : '';
       // `default` too: what it means can change, and a suite is only for the shebang account.
       if (a.provider !== 'sherlock' || !suite || [...suite].length > SUITE_MAX || NOT_IN_A_SUITE_NAME.test(suite)) {
-        throw new MetaError(`tub.yaml auth suite needs the shebang account and a name of 1 to ${SUITE_MAX} characters, without line breaks or other control characters, such as auth: { provider: shebang, suite: my-suite }`);
+        throw new MetaError(`In tub.yaml, an auth suite requires the shebang account and a name of 1 to ${SUITE_MAX} characters with no line breaks or other control characters. Example: auth: { provider: shebang, suite: my-suite }`);
       }
     }
     meta.auth = { provider: a.provider, callbacks, ...(login ? { login } : {}), ...(suite ? { suite } : {}) };
