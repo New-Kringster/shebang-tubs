@@ -26,6 +26,9 @@ export function suiteNote(answer: SuiteAnswer, suite: string): string | undefine
 /** For 'unknown', after a deploy or as what stops one or an address change. Waiting doesn't help: only a new client does, which is a new app. */
 export const unknownNote = (tub: string) => `The shebang account no longer knows the sign-in for ${tub}, so nobody can sign in. Remove auth from tub.yaml and deploy, then put it back and deploy again. People may then get new IDs in ${tub}.`;
 
+/** Whether the owner result is about the client the tub signs in with now. An older tubd copies it to a new client, or saved no client with it. */
+export const ownerKnown = (auth: TubRecord['auth']): boolean => !!auth?.owner && auth.ownerOf === auth.client;
+
 /** `wants`: the suite its tub.yaml names. `id`: its sign-in client. `client`: the same with its secret, when it can call. */
 export interface SuiteTub {
   name: string;
@@ -147,13 +150,14 @@ export async function syncSuites(
     const again = (t: SuiteTub) => {
       if (!t.rec.auth?.owner) return;
       delete t.rec.auth.owner;
+      delete t.rec.auth.ownerOf;
       changed = true;
     };
     if (answer === 'no_owner') again(by);
     if (answer === 'different_owner') {
       // Apps in one suite have one owner, so it is one that isn't in it yet. When one has no result, that explains it.
       const maybe = members.filter((t) => !from || at.get(t) !== from);
-      const missing = maybe.some((t) => !t.rec.auth?.owner);
+      const missing = maybe.some((t) => !ownerKnown(t.rec.auth));
       for (const t of maybe) if (t === me ? !o.recordedNow : !missing) again(t);
     }
     if (answer === 'no_owner' && o.connected) note(`Suite "${suite}" is waiting for ${by.name}. Deploy ${by.name} again.`);

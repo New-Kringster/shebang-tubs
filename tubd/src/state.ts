@@ -106,6 +106,8 @@ export interface TubRecord {
     claimUrl?: string;
     /** Whether shebang services has this account down as the owner of the sign-in app (recorded), or says the app has an owner already (owned). Absent: not done yet. */
     owner?: 'recorded' | 'owned';
+    /** The client `owner` is about. Any other than `client`, or none: not done yet (ownerKnown). */
+    ownerOf?: string;
   };
   /**
    * The suite the tub's sign-in app was last put in, with every tub in it

@@ -389,7 +389,7 @@ describe('recording who owns a tub\'s sign-in app', () => {
 
 describe('the store records the owner outside syncAuth', () => {
   const meta = { auth: { provider: 'sherlock', callbacks: ['/auth/callback'] } };
-  type Auth = { provider: string; client?: string; redirects: string[]; owner?: string };
+  type Auth = { provider: string; client?: string; redirects: string[]; owner?: string; ownerOf?: string };
   type Rec = { port: number; domain?: string; auth?: Auth };
   const setup = async (opts: { connect?: boolean } = {}) => {
     const root = await mkdtemp(path.join(os.tmpdir(), 'tubd-app-owner-store-'));
@@ -441,7 +441,7 @@ describe('the store records the owner outside syncAuth', () => {
     const before = structuredClone(t.rec.auth);
     await t.sync(); // an ordinary deploy: nothing changed
     await t.record();
-    assert.deepEqual(t.rec.auth, { ...before, owner: 'recorded' });
+    assert.deepEqual(t.rec.auth, { ...before, owner: 'recorded', ownerOf: 'sh-1' });
     await t.done();
   });
 
@@ -517,6 +517,8 @@ describe('the store records the owner outside syncAuth', () => {
     assert.equal(t.api.s.joins.length, 1);
     assert.equal(t.rec.auth!.client, 'sh-2');
     assert.equal(t.rec.auth!.owner, 'recorded');
+    assert.equal(await t.record(), false);
+    assert.equal(t.fake.state.ownerCalls.length, 1);
     await t.done();
   });
 
@@ -546,6 +548,31 @@ describe('the store records the owner outside syncAuth', () => {
     await t.sync();
     assert.equal(t.api.s.joins.length, 1);
     assert.equal(t.rec.auth!.owner, undefined);
+    await t.done();
+  });
+
+  it('a result for another client, or from before the client was saved with it, is asked for once more', async () => {
+    // An older tubd copies the result along to a client that joined nothing; one from before has no client beside it.
+    for (const ownerOf of ['sh-0', undefined]) {
+      const t = await setup();
+      await t.sync();
+      t.rec.auth = { ...t.rec.auth!, owner: 'recorded', ...(ownerOf ? { ownerOf } : {}) };
+      assert.equal(await t.record(), true, String(ownerOf));
+      assert.deepEqual([t.rec.auth!.owner, t.rec.auth!.ownerOf], ['recorded', 'sh-1']);
+      assert.equal(await t.record(), false);
+      assert.equal(t.fake.state.ownerCalls.length, 1);
+      await t.done();
+    }
+  });
+
+  it('an address change does not make a result for another client count', async () => {
+    const t = await setup();
+    await t.sync();
+    t.rec.auth = { ...t.rec.auth!, owner: 'recorded', ownerOf: 'sh-0' };
+    t.rec.domain = 'b.example.com';
+    await t.sync();
+    assert.equal(t.api.s.joins.length, 1);
+    assert.equal(await t.record(), true);
     await t.done();
   });
 

@@ -34,7 +34,7 @@ import { CADDY_IMAGE, type ProxyInput } from './proxies.ts';
 import { buildGraph, pickColor, titleOf, type Graph, type OpenBranch } from './deploy-graph.ts';
 import { DeployLogs, type DeployFacts, type DeployWriter, type EndedBranch } from './deploy-log.ts';
 import { addressesOf, allocatePort, hostnamesOf, StateFile, takenPorts, type Address, type External, type InstanceState, type PreviewFailure, type Source, type TubRecord } from './state.ts';
-import { syncSuites, type SuiteTub } from './suites.ts';
+import { ownerKnown, syncSuites, type SuiteTub } from './suites.ts';
 import { usesHostedRelay } from './relay/dashboard.ts';
 import { relayClient } from './relay/client.ts';
 import { BETA_NEEDED, SERVICES_ENV, type HubMeshApi, type MeshList, type MeshNode, type RelayCheck, type ShebangServices } from './shebang-services.ts';
@@ -2243,7 +2243,13 @@ export class TubStore {
       if (fresh) await setEnv(path.join(dir, '.env'), fresh.env);
       rec.auth = { ...have, provider: want, client: fresh?.client ?? have.client, redirects };
       // A new client that joined the client .env held (the record's own) is the same app, so its owner result stands; any other starts again.
-      if (fresh?.client && !(fresh.joined && old?.id === have.client)) delete rec.auth.owner;
+      if (fresh?.client) {
+        if (fresh.joined && old?.id === have.client && ownerKnown(have)) rec.auth.ownerOf = fresh.client;
+        else {
+          delete rec.auth.owner;
+          delete rec.auth.ownerOf;
+        }
+      }
       // The suite is about .env's app. A record without a client lost its address, not that app.
       if (fresh?.client && !(fresh.joined && (!have.client || old?.id === have.client))) delete rec.suite;
       return fresh?.client ? { provider: want, client: fresh.client } : undefined;
@@ -2282,13 +2288,13 @@ export class TubStore {
   private async recordOwner(name: string, dir: string, rec: TubRecord): Promise<boolean> {
     const auth = rec.auth;
     const svc = this.cfg.shebang;
-    if (auth?.provider !== 'sherlock' || !auth.client || auth.owner || !svc?.connected) return false;
+    if (auth?.provider !== 'sherlock' || !auth.client || ownerKnown(auth) || !svc?.connected) return false;
     try {
       const client = this.cfg.providers?.oldSherlockClient(parseEnv(await readEnvFile(path.join(dir, '.env'))));
       if (client?.id !== auth.client) return false;
       const owner = await svc.recordAppOwner(client);
       if (owner === 'off') return false;
-      rec.auth = { ...auth, owner };
+      rec.auth = { ...auth, owner, ownerOf: auth.client };
       return true;
     } catch (err) {
       // The status only: nothing the server said, and no secret.

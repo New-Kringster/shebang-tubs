@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import os from 'node:os';
 import { after, before, describe, it, mock } from 'node:test';
 import { Providers } from '../src/providers.ts';
-import { syncSuites, type SuiteTub } from '../src/suites.ts';
+import { ownerKnown, syncSuites, type SuiteTub } from '../src/suites.ts';
 import { fakeAuthApis } from './fakes.ts';
 
 const OFF = 'Suite "Post" is off. Its owner turned it off at auth.shebang.pro/account.';
@@ -41,15 +41,15 @@ const setup = () => {
       if (t && fresh === 'joins') api.s.appOf.set(client.id, appOf(t.id));
       if (typeof fresh === 'object') api.s.appOf.set(client.id, appOf(id(fresh.copyOf)));
       const auth = { provider: 'sherlock' as const, redirects: [], client: client.id };
-      const kept: SuiteTub['rec'] = t && fresh === 'joins' ? { ...t.rec, auth: { ...t.rec.auth!, client: client.id } } : { auth };
+      const kept: SuiteTub['rec'] = t && fresh === 'joins' ? { ...t.rec, auth: { ...t.rec.auth!, client: client.id, ...(t.rec.auth!.owner ? { ownerOf: client.id } : {}) } } : { auth };
       tubs.set(name, (t = { name, rec: kept, client, id: client.id }));
     }
     t.wants = wants;
     // As TubStore.recordOwner does it.
     let recordedNow = false;
-    if (!t.rec.auth!.owner) {
+    if (!ownerKnown(t.rec.auth)) {
       const said = api.claim(t.id);
-      if (typeof said === 'string') [t.rec.auth!.owner, recordedNow] = [said === 'ok' ? 'recorded' : 'owned', true];
+      if (typeof said === 'string') [t.rec.auth!.owner, t.rec.auth!.ownerOf, recordedNow] = [said === 'ok' ? 'recorded' : 'owned', t.id, true];
     }
     return sync(name, recordedNow);
   };
@@ -219,6 +219,19 @@ describe('app suites: who calls', () => {
       assert.deepEqual((await t.deploy(name, suite)).notes, []);
     }
     assert.deepEqual(t.suites(), { Post: ['app', 'cat'], Mail: ['dog'] });
+  });
+
+  it('a saved owner that is about another client counts as none, so it explains a refusal and the others keep theirs', async () => {
+    const t = await withPost('app');
+    for (const n of ['bee', 'cat', 'dog']) await t.deploy(n);
+    // An older tubd copied the result along to a client nobody owns.
+    t.api.release(t.id('bee'));
+    t.rec('bee').auth!.ownerOf = 'sh-0';
+    for (const n of ['bee', 'cat']) t.tubs.get(n)!.wants = 'Post';
+    assert.deepEqual((await t.deploy('dog', 'Post')).notes, [DIFFERENT]);
+    assert.equal(t.rec('cat').auth!.owner, 'recorded');
+    assert.deepEqual((await t.deploy('bee', 'Post')).notes, []);
+    assert.deepEqual(t.suites(), { Post: ['app', 'bee', 'cat', 'dog'] });
   });
 
   it('a call whose answer was lost may have worked, so going back asks again', async () => {
