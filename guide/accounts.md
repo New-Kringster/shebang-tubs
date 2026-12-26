@@ -118,7 +118,7 @@ The first tub deployed with the new name starts the new suite. The others join
 as you deploy them, and the old suite ends. Everyone gets a different
 `suite_id`. The old and new `suite_id` values don't match, so you can't match
 a person across two tubs until they've signed in to both again. A suite of one
-tub keeps its `suite_id`s when renamed.
+tub, or of a tub and its copy, keeps its `suite_id`s when renamed.
 
 The owner can turn a suite off at auth.shebang.pro/account. This never stops a
 deploy. If a deploy tries to change the suite, it reports that the suite is

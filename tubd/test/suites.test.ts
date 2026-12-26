@@ -150,6 +150,12 @@ describe('app suites: who calls', () => {
     const u = await withPost('app');
     assert.deepEqual((await u.deploy('app', 'Mail')).calls, [{ method: 'PUT', client: u.id('app'), name: 'Mail', apps: [] }]);
     assert.deepEqual(u.suites(), { Mail: ['app'] });
+    // So is that of a tub and its copy, which are one app.
+    await u.deploy('app2', 'Mail', { copyOf: 'app' });
+    const [mail] = u.api.s.suites;
+    for (const n of ['app', 'app2']) await u.deploy(n, 'Third');
+    assert.deepEqual(u.suites(), { Third: ['app+app2'] });
+    assert.equal(u.api.s.suites[0], mail);
   });
 
   it('a rename that is refused or fails on the way ends right too, once it may', async () => {

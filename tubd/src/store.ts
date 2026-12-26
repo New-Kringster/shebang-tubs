@@ -2230,7 +2230,7 @@ export class TubStore {
     if (want === 'sherlock') {
       const env = parseEnv(await readEnvFile(path.join(dir, '.env')));
       const found = providers.oldSherlockClient(env);
-      if (!found && have?.client && !env.get('SHEBANG_AUTH_CLIENT_SECRET')) {
+      if (!found && have?.provider === want && have.client && !env.get('SHEBANG_AUTH_CLIENT_SECRET')) {
         console.error(`${name}: starting as a new app because the old sign-in secret is gone and users can't be moved over`);
         warn?.(`The old sign-in secret for ${name} is missing from its .env, so ${name} got a new app at the shebang account. Its users couldn't be moved over. They may get new IDs when they sign in again. If they do, ${name} will see them as new people.`);
       }
@@ -2266,11 +2266,16 @@ export class TubStore {
     return { provider: want, client: fresh.client };
   }
 
+  /** keepFile for the .env in `dir`. */
+  private keepEnv(dir: string): Promise<() => Promise<void>> {
+    return keepFile(path.join(dir, '.env'), path.join(this.stateDir, 'staging'));
+  }
+
   /** syncAuth for a change that goes ahead without it: a failure is logged, and .env stays as it was. */
   private async trySyncAuth(name: string, dir: string, meta: TubMeta, rec: TubRecord): Promise<void> {
     let putEnvBack = async () => {};
     try {
-      putEnvBack = await keepFile(path.join(dir, '.env'));
+      putEnvBack = await this.keepEnv(dir);
       await this.syncAuth(name, dir, meta, rec);
     } catch (err) {
       console.error(`${name}: sign-in callbacks not updated: ${(err as Error).message}`);
@@ -4993,7 +4998,7 @@ export class TubStore {
       rec.domain = hostname;
       const prevAuth = rec.auth;
       // What a rollback puts back, without asking the account server again.
-      const putEnvBack = await keepFile(path.join(dir, '.env'));
+      const putEnvBack = await this.keepEnv(dir);
       try {
         await this.syncAuth(name, dir, meta, rec);
         await this.writeOverride(name, dir, meta, rec);
@@ -5088,7 +5093,7 @@ export class TubStore {
       const before = rec.addresses;
       const added: Address = svc === main ? { host: hostname } : { host: hostname, service: svc };
       rec.addresses = [...(rec.addresses ?? []), added];
-      const putEnvBack = await keepFile(path.join(dir, '.env'));
+      const putEnvBack = await this.keepEnv(dir);
       try {
         // On the edge network before the route and record point at it.
         await this.writeOverride(name, dir, meta, rec);
@@ -6141,10 +6146,11 @@ function envName(service: string): string {
 /**
  * Remembers a file as it is now. The function it returns puts it back byte for
  * byte, with its mode, or takes it away if there was none. It writes only when
- * something differs, beside the file and then over it, so a failure leaves the
- * file that is there.
+ * something differs: a copy in the folder `via`, then moved over the file, so a
+ * failure leaves the file that is there. `via` is on the same filesystem, and
+ * not in a tub's folder: a copy left by a crash would get into its history.
  */
-export async function keepFile(file: string): Promise<() => Promise<void>> {
+export async function keepFile(file: string, via: string): Promise<() => Promise<void>> {
   const now = async () => {
     try {
       return { bytes: await readFile(file), mode: (await stat(file)).mode & 0o777 };
@@ -6158,9 +6164,9 @@ export async function keepFile(file: string): Promise<() => Promise<void>> {
     if (!was) return rm(file, { force: true });
     const is = await now();
     if (is?.mode === was.mode && is.bytes.equals(was.bytes)) return;
-    const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`;
+    const tmp = path.join(via, `keep-${randomBytes(6).toString('hex')}`);
     try {
-      await writeFile(tmp, was.bytes, { mode: 0o600, flag: 'wx' });
+      await writeFile(tmp, was.bytes, { mode: was.mode & 0o600, flag: 'wx' });
       await chmod(tmp, was.mode);
       await rename(tmp, file);
     } catch (err) {

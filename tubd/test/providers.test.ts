@@ -291,6 +291,7 @@ describe('Providers', () => {
     // A new name is a new suite for two or more tubs, so what is stored has to be replaced.
     assert.match(guide, /two or more tubs, a new name starts a new suite/);
     assert.match(guide, /Everyone gets a different `suite_id`/);
+    assert.match(guide, /A suite of one tub, or of a tub and its copy, keeps its `suite_id`s when renamed/);
     assert.match(guide, /Save `suite_id` at each sign-in, replacing the stored value/);
     assert.match(guide, /Deleting the last tub leaves the suite on/);
     // Pictures move and old refresh tokens end: the list of changes is on the account docs' page.

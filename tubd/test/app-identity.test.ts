@@ -2,6 +2,7 @@
 // Providers and the store's syncAuth against the stand-in for the shebang account.
 import assert from 'node:assert/strict';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { watch } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it, mock } from 'node:test';
@@ -251,6 +252,20 @@ describe('syncAuth keeps users across address changes', () => {
     }
     assert.equal(t.api.s.joins.length, 0);
     assert.equal((await t.envNow()).SHEBANG_AUTH_CLIENT_ID, 'sh-2');
+    await t.done();
+  });
+
+  it('a tub that comes from its own Clerk application never had an old secret, so nothing says it is gone', async () => {
+    const t = await setup('CLERK_SECRET_KEY=sk\n', { port: 20001, domain: 'a.example.com', auth: { provider: 'clerk', client: 'app_1', redirects: [] } });
+    const log = mock.method(console, 'error', () => {});
+    const warnings: string[] = [];
+    try {
+      await t.sync(t.rec, meta, (w) => warnings.push(w));
+      assert.deepEqual([warnings, log.mock.callCount()], [[], 0]);
+    } finally {
+      log.mock.restore();
+    }
+    assert.equal(t.rec.auth!.client, 'sh-1');
     await t.done();
   });
 
@@ -592,21 +607,30 @@ describe('the store records the owner outside syncAuth', () => {
 describe('keeping a file to put it back', () => {
   const TEXT = "# mine\nA='a$b #c'\nB=\"it's $5\"\n\n  C = spaced  \nD=last without a newline";
   const setup = async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-keep-'));
-    return { dir, file: path.join(dir, '.env'), done: () => rm(dir, { recursive: true, force: true }) };
+    const root = await mkdtemp(path.join(os.tmpdir(), 'tubd-keep-'));
+    const [dir, via] = [path.join(root, 'tub'), path.join(root, 'staging')];
+    for (const d of [dir, via]) await mkdir(d);
+    return { dir, via, file: path.join(dir, '.env'), done: () => rm(root, { recursive: true, force: true }) };
   };
 
-  it('puts it back byte for byte with its mode, and leaves nothing beside it', async () => {
+  it('puts it back byte for byte with its mode, and leaves no copy', async () => {
     const t = await setup();
     await writeFile(t.file, TEXT);
     await chmod(t.file, 0o640);
-    const putBack = await keepFile(t.file);
+    const putBack = await keepFile(t.file, t.via);
     await rm(t.file);
     await writeFile(t.file, 'A=other\n', { mode: 0o600 });
     await putBack();
     assert.equal(await readFile(t.file, 'utf8'), TEXT);
     assert.equal((await stat(t.file)).mode & 0o777, 0o640);
-    assert.deepEqual(await readdir(t.dir), ['.env']);
+    assert.deepEqual([await readdir(t.dir), await readdir(t.via)], [['.env'], []]);
+    // One that not even its owner may write.
+    await chmod(t.file, 0o400);
+    const strict = await keepFile(t.file, t.via);
+    await rm(t.file);
+    await strict();
+    assert.equal(await readFile(t.file, 'utf8'), TEXT);
+    assert.equal((await stat(t.file)).mode & 0o777, 0o400);
     await t.done();
   });
 
@@ -614,7 +638,7 @@ describe('keeping a file to put it back', () => {
     const t = await setup();
     await writeFile(t.file, TEXT);
     const { ino, mtimeMs } = await stat(t.file);
-    await (await keepFile(t.file))();
+    await (await keepFile(t.file, t.via))();
     const now = await stat(t.file);
     assert.deepEqual([now.ino, now.mtimeMs], [ino, mtimeMs]);
     await t.done();
@@ -622,10 +646,10 @@ describe('keeping a file to put it back', () => {
 
   it('puts back one that was deleted, and takes away one that was not there', async () => {
     const t = await setup();
-    const none = await keepFile(t.file);
+    const none = await keepFile(t.file, t.via);
     await none(); // still not there: nothing to do
     await writeFile(t.file, TEXT);
-    const some = await keepFile(t.file);
+    const some = await keepFile(t.file, t.via);
     await rm(t.file);
     await some();
     assert.equal(await readFile(t.file, 'utf8'), TEXT);
@@ -637,13 +661,22 @@ describe('keeping a file to put it back', () => {
   it('the file as it is now stays when it can\'t be put back', async () => {
     const t = await setup();
     await writeFile(t.file, TEXT);
-    const putBack = await keepFile(t.file);
+    const putBack = await keepFile(t.file, t.via);
     await writeFile(t.file, 'A=new\n');
     await chmod(t.dir, 0o500);
     try {
       await assert.rejects(putBack());
     } finally {
       await chmod(t.dir, 0o700);
+    }
+    assert.equal(await readFile(t.file, 'utf8'), 'A=new\n');
+    assert.deepEqual(await readdir(t.via), []);
+    // The copy is only ever made in the other folder.
+    await chmod(t.via, 0o500);
+    try {
+      await assert.rejects(putBack());
+    } finally {
+      await chmod(t.via, 0o700);
     }
     assert.equal(await readFile(t.file, 'utf8'), 'A=new\n');
     await t.done();
@@ -735,6 +768,27 @@ describe('address changes and deploys through the store, with stand-ins for Dock
     assert.equal(await t.env(), before);
     assert.equal(t.starts.at(-1), before);
     assert.deepEqual(await t.rec(), rec);
+    await t.done();
+  });
+
+  it('the copy that puts .env back is never in the tub\'s folder, where its history or a template would take it along', async () => {
+    const t = await setup();
+    await writeFile(t.file, MINE);
+    t.fail.addRecord = true;
+    const seen = new Set<string>();
+    const watcher = watch(path.dirname(t.file), (_, name) => void seen.add(String(name)));
+    try {
+      await rejectsWith(t.store.setDomain('notes', 'a'), 502, /^no record$/);
+      // Events come in order: once this one is here, so are those before it.
+      await writeFile(path.join(path.dirname(t.file), 'last'), '');
+      for (let i = 0; i < 100 && !seen.has('last'); i++) await new Promise((r) => setTimeout(r, 20));
+    } finally {
+      watcher.close();
+    }
+    assert.ok(seen.has('last') && seen.has('.env'));
+    assert.deepEqual([...seen].filter((n) => /^\.env./.test(n)), []);
+    assert.equal(await t.env(), MINE);
+    assert.deepEqual(await readdir(path.join(t.store.stateDir, 'staging')), []);
     await t.done();
   });
 

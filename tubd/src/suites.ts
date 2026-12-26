@@ -62,7 +62,7 @@ export interface SuiteTub {
  *  3. Then a tub in the suite names everyone who should be. When none is, one
  *     whose old suite nobody stays in calls, and the server renames that suite;
  *     otherwise the tub itself, which makes a new one. So people keep their
- *     suite_id only when a suite of one tub gets a new name. Tubs are deployed
+ *     suite_id only when a suite of one app gets a new name. Tubs are deployed
  *     one at a time: of two or more, the first leaves for a new suite with new
  *     suite_ids, the others follow, and the old suite ends.
  *  4. A tub that drops its `suite` turns off the one it is in by then, if any.
