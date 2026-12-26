@@ -2198,8 +2198,9 @@ export class TubStore {
    * Makes the tub's sign-in credentials match its tub.yaml and its current
    * addresses, writing new values into <dir>/.env. Updates `rec` in memory.
    * Returns the client it newly created, so a failed deploy can delete it.
+   * `warn` hears what the person deploying should know.
    */
-  private async syncAuth(name: string, dir: string, meta: TubMeta, rec: TubRecord): Promise<{ provider: ProviderId; client?: string } | undefined> {
+  private async syncAuth(name: string, dir: string, meta: TubMeta, rec: TubRecord, warn?: (message: string) => void): Promise<{ provider: ProviderId; client?: string } | undefined> {
     const providers = this.cfg.providers;
     const have = rec.auth;
     if (!meta.auth) {
@@ -2230,7 +2231,8 @@ export class TubStore {
       const env = parseEnv(await readEnvFile(path.join(dir, '.env')));
       const found = providers.oldSherlockClient(env);
       if (!found && have?.client && !env.get('SHEBANG_AUTH_CLIENT_SECRET')) {
-        console.error(`${name}: starts as a new app because its old sign-in secret is gone, so its users can't be moved over`);
+        console.error(`${name}: starting as a new app because the old sign-in secret is gone and users can't be moved over`);
+        warn?.(`The old sign-in secret for ${name} is missing from its .env, so ${name} got a new app at the shebang account. Its users couldn't be moved over. They may get new IDs when they sign in again. If they do, ${name} will see them as new people.`);
       }
       // A record that names this client expects the server to know it; one that doesn't (a template's, a lost address's) may carry dead credentials.
       if (found) old = { ...found, unknownOk: have?.client !== found.id };
@@ -2880,7 +2882,7 @@ export class TubStore {
           throw new TubError(422, `.env has no value for ${missing.join(', ')}, which tub.yaml needs (required), so nothing was deployed: ${how}`);
         }
       }
-      newClient = await this.syncAuth(name, staging, meta, draft);
+      newClient = await this.syncAuth(name, staging, meta, draft, (message) => issues.push({ level: 'warning', message }));
       newApp = await this.syncShebang(name, staging, meta, draft);
       if (meta.shebang || meta.relay) issues.push(...(await shebangWarnings(staging, meta)));
       for (const t of meta.tasks ?? []) {

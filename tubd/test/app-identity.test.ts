@@ -15,9 +15,12 @@ import { fakeAuthApis, fakeShebangServices } from './fakes.ts';
 // The reasons a join failed are logged; the tests that look at them install their own spy.
 mock.method(console, 'error', () => {});
 const cb = (host: string) => [`https://${host}/auth/callback`];
+const SECRET_GONE = "The old sign-in secret for notes is missing from its .env, so notes got a new app at the shebang account. Its users couldn't be moved over. They may get new IDs when they sign in again. If they do, notes will see them as new people.";
 const rejectsWith = (p: Promise<unknown>, status: number, match: RegExp) =>
   assert.rejects(p, (e: unknown) => e instanceof TubError && e.status === status && match.test(e.message));
 const STOP = /^Couldn't keep notes's users at its new address\. Nothing changed\. Try the deploy again\.$/;
+/** What stops a tub whose client the account server no longer knows: trying again never helps. */
+const GONE = /^The shebang account no longer knows the sign-in for notes, so nobody can sign in\. Remove auth from tub\.yaml and deploy, then put it back and deploy again\. People may then get new IDs in notes\.$/;
 
 describe('joining a new client to the old one\'s app', () => {
   const setup = async () => {
@@ -53,7 +56,7 @@ describe('joining a new client to the old one\'s app', () => {
       await rejectsWith(t.p.readdress('sherlock', 'notes', t.old.id, cb('b.example.com'), [], t.old), 502, STOP);
     }
     t.api.s.join = 'ok';
-    await rejectsWith(t.p.readdress('sherlock', 'notes', t.old.id, cb('b.example.com'), [], { ...t.old, secret: 'wrong' }), 502, STOP);
+    await rejectsWith(t.p.readdress('sherlock', 'notes', t.old.id, cb('b.example.com'), [], { ...t.old, secret: 'wrong' }), 502, GONE);
     await t.done();
   });
 
@@ -73,7 +76,7 @@ describe('joining a new client to the old one\'s app', () => {
   it('a client the server does not know carries on as a new app only where the caller allows it', async () => {
     const t = await setup();
     const dead = { id: 'dead', secret: 'dead-secret' };
-    await rejectsWith(t.p.provision('sherlock', 'notes', cb('b.example.com'), [], dead), 502, STOP);
+    await rejectsWith(t.p.provision('sherlock', 'notes', cb('b.example.com'), [], dead), 502, GONE);
     assert.ok(await t.p.provision('sherlock', 'notes', cb('b.example.com'), [], { ...dead, unknownOk: true }));
     assert.equal(t.api.s.joins.length, 0);
     // Anything else still stops it.
@@ -150,7 +153,8 @@ describe('syncAuth keeps users across address changes', () => {
     await (await import('node:fs/promises')).mkdir(dir);
     await writeFile(path.join(dir, '.env'), env);
     const envNow = async () => Object.fromEntries(parseEnv(await readFile(path.join(dir, '.env'), 'utf8')));
-    const sync = (r: Rec) => (store as unknown as { syncAuth(n: string, d: string, m: unknown, r: Rec): Promise<unknown> }).syncAuth('notes', dir, meta, r);
+    const sync = (r: Rec, m: unknown = meta, warn?: (message: string) => void) =>
+      (store as unknown as { syncAuth(n: string, d: string, m: unknown, r: Rec, warn?: (message: string) => void): Promise<unknown> }).syncAuth('notes', dir, m, r, warn);
     return { root, api, providers, dir, rec, envNow, sync, done: () => rm(root, { recursive: true, force: true }) };
   };
   /** A tub with its first public address, signed in through client sh-1. */
@@ -232,16 +236,16 @@ describe('syncAuth keeps users across address changes', () => {
     await there.done();
   });
 
-  it('says so when the record names a client whose secret is gone, and starts a new app', async () => {
+  it('says so in the log and to the caller when the record names a client whose secret is gone, and starts a new app', async () => {
     const t = await withClient();
     await writeFile(path.join(t.dir, '.env'), (await readFile(path.join(t.dir, '.env'), 'utf8')).replace(/^SHEBANG_AUTH_CLIENT_SECRET=.*\n/m, ''));
     const log = mock.method(console, 'error', () => {});
     try {
       t.rec.domain = 'b.example.com';
-      await t.sync(t.rec);
-      const lines = log.mock.calls.map((c) => String(c.arguments[0]));
-      assert.equal(lines.length, 1);
-      assert.match(lines[0], /^notes: .*new app because its old sign-in secret is gone/);
+      const warnings: string[] = [];
+      await t.sync(t.rec, meta, (w) => warnings.push(w));
+      assert.deepEqual(log.mock.calls.map((c) => c.arguments[0]), ["notes: starting as a new app because the old sign-in secret is gone and users can't be moved over"]);
+      assert.deepEqual(warnings, [SECRET_GONE]);
     } finally {
       log.mock.restore();
     }
@@ -277,11 +281,22 @@ describe('syncAuth keeps users across address changes', () => {
     await t.done();
   });
 
-  it('a tub whose record names the client in .env stops when the server does not know it', async () => {
+  it('a tub whose client was deleted says how to get out of it, at the address change and at every deploy after, and that way works', async () => {
     const t = await withClient();
+    const before = await readFile(path.join(t.dir, '.env'), 'utf8');
     t.api.s.sherlockClients.splice(0, 1);
     t.rec.domain = 'b.example.com';
-    await rejectsWith(t.sync(t.rec), 502, STOP);
+    for (let i = 0; i < 3; i++) await rejectsWith(t.sync(t.rec), 502, GONE);
+    assert.equal(await readFile(path.join(t.dir, '.env'), 'utf8'), before);
+    assert.equal(t.rec.auth!.client, 'sh-1');
+    // Out of tub.yaml, a deploy, back in, a deploy.
+    await t.sync(t.rec, {});
+    await t.sync(t.rec);
+    assert.equal((await t.envNow()).SHEBANG_AUTH_CLIENT_ID, t.rec.auth!.client);
+    assert.notEqual(t.rec.auth!.client, 'sh-1');
+    t.rec.domain = 'c.example.com';
+    await t.sync(t.rec);
+    assert.equal(t.api.s.joins.length, 1, 'and from then on an address change keeps its users');
     await t.done();
   });
 
@@ -721,6 +736,32 @@ describe('address changes and deploys through the store, with stand-ins for Dock
     await t.store.clearDomain('notes');
     assert.equal(await t.env(), before, 'taken down');
     works();
+    await t.done();
+  });
+
+  it('after one of its addresses is removed, a tub whose client was deleted is refused a deploy with the way out of it', async () => {
+    const t = await setup();
+    await t.store.setDomain('notes', 'a');
+    await t.store.addAddress('notes', 'b');
+    t.api.s.sherlockClients.length = 0;
+    await rejectsWith(t.store.setDomain('notes', 'c'), 502, GONE);
+    await t.store.removeAddress('notes', 'b');
+    for (let i = 0; i < 2; i++) await rejectsWith(t.deploy(), 502, GONE);
+    await t.done();
+  });
+
+  it('a deploy says that a tub without its old secret starts as a new app', async () => {
+    const t = await setup();
+    await t.store.setDomain('notes', 'a');
+    await t.store.addAddress('notes', 'b');
+    assert.ok(!(await t.deploy()).includes(SECRET_GONE));
+    // An address went while the account server was away, so the next deploy makes the new client.
+    t.api.s.join = 'unreachable';
+    await t.store.removeAddress('notes', 'b');
+    t.api.s.join = 'ok';
+    await writeFile(t.file, (await t.env())!.replace(/^SHEBANG_AUTH_CLIENT_SECRET=.*\n/m, ''));
+    assert.ok((await t.deploy()).includes(SECRET_GONE));
+    assert.ok(!(await t.deploy()).includes(SECRET_GONE));
     await t.done();
   });
 });

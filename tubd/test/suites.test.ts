@@ -11,7 +11,7 @@ import { fakeAuthApis } from './fakes.ts';
 const OFF = 'Suite "Post" is off. Its owner turned it off at auth.shebang.pro/account.';
 const DIFFERENT = 'Suite "Post" needs all its tubs to have the same owner. Deploy each one again with Shebang services connected in Settings.';
 const ELSEWHERE = 'Suite "Post" can\'t take a tub whose app is in another suite. Take it out of that suite first.';
-const UNKNOWN = (tub: string) => `The shebang account no longer knows the sign-in for ${tub}, so nobody can sign in. Remove auth from tub.yaml and deploy, then put it back and deploy again. People then get new IDs in ${tub}.`;
+const UNKNOWN = (tub: string) => `The shebang account no longer knows the sign-in for ${tub}, so nobody can sign in. Remove auth from tub.yaml and deploy, then put it back and deploy again. People may then get new IDs in ${tub}.`;
 const FAILED = 'Suite "Post" couldn\'t be updated. The next deploy tries again.';
 
 const setup = () => {

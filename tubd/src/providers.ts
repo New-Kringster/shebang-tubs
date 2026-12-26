@@ -19,7 +19,7 @@ import { randomBytes } from 'node:crypto';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { TubError } from './errors.ts';
-import { SUITE_REFUSALS, SUITE_TIMEOUT, suiteNote, type SuiteAnswer, type SuiteView } from './suites.ts';
+import { SUITE_REFUSALS, SUITE_TIMEOUT, suiteNote, unknownNote, type SuiteAnswer, type SuiteView } from './suites.ts';
 
 export const PROVIDERS = ['sherlock', 'clerk', 'custom'] as const;
 export type ProviderId = (typeof PROVIDERS)[number];
@@ -322,7 +322,7 @@ export class Providers {
 
   /**
    * Joins a newly registered client to the old one's app. Anything that can
-   * lose users stops with one message that holds no detail from the answer.
+   * lose users stops with a message that holds no detail from the answer.
    * Says whether the new client is now part of the old one's app.
    */
   private async keepUsers(tub: string, old: OldClient | undefined, added: { client_id: string; client_secret: string }): Promise<true | undefined> {
@@ -336,7 +336,7 @@ export class Providers {
     });
     if (result === 'unknown' && !old.unknownOk) {
       why('the account server does not know the old client');
-      throw stop();
+      throw new TubError(502, unknownNote(tub)); // trying again never helps
     }
     return result === 'joined' ? true : undefined;
   }

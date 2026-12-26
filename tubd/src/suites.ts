@@ -23,8 +23,8 @@ export function suiteNote(answer: SuiteAnswer, suite: string): string | undefine
     default: return undefined;
   }
 }
-/** For 'unknown'. Waiting doesn't help: only a new client does, which is a new app. */
-const unknownNote = (tub: string) => `The shebang account no longer knows the sign-in for ${tub}, so nobody can sign in. Remove auth from tub.yaml and deploy, then put it back and deploy again. People then get new IDs in ${tub}.`;
+/** For 'unknown', after a deploy or as what stops one or an address change. Waiting doesn't help: only a new client does, which is a new app. */
+export const unknownNote = (tub: string) => `The shebang account no longer knows the sign-in for ${tub}, so nobody can sign in. Remove auth from tub.yaml and deploy, then put it back and deploy again. People may then get new IDs in ${tub}.`;
 
 /** `wants`: the suite its tub.yaml names. `id`: its sign-in client. `client`: the same with its secret, when it can call. */
 export interface SuiteTub {
