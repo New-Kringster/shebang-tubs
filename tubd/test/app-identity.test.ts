@@ -1,15 +1,14 @@
 // A tub's new sign-in client joins the old one's app, so its users keep their IDs.
 // Providers and the store's syncAuth against the stand-in for the shebang account.
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it, mock } from 'node:test';
 import { TubError } from '../src/errors.ts';
 import { parseEnv } from '../src/env.ts';
 import { Providers } from '../src/providers.ts';
-import { TubStore } from '../src/store.ts';
-import * as storeMod from '../src/store.ts';
+import { keepFile, TubStore } from '../src/store.ts';
 import { ShebangServices } from '../src/shebang-services.ts';
 import { fakeAuthApis, fakeShebangServices } from './fakes.ts';
 
@@ -275,28 +274,6 @@ describe('syncAuth keeps users across address changes', () => {
     t.rec.domain = 'b.example.com';
     await assert.rejects(t.sync(t.rec), /EISDIR/);
     assert.equal(t.api.s.sherlockClients.length, 1, 'nothing was registered');
-    await t.done();
-  });
-
-  it('puts the sign-in values back after a failed address change, with no call and every other line as it was', async () => {
-    const t = await withClient();
-    const file = path.join(t.dir, '.env');
-    await writeFile(file, `# mine\nA=1\n${await readFile(file, 'utf8')}Z=last\n`);
-    const before = await readFile(file, 'utf8');
-    const saved = await storeMod.snapshotEnv(file, storeMod.AUTH_ENV_KEYS);
-    t.rec.domain = 'b.example.com';
-    await t.sync(t.rec);
-    assert.notEqual(await readFile(file, 'utf8'), before);
-    const calls = t.api.s.joins.length + t.api.s.sherlockClients.length;
-    await storeMod.restoreEnv(file, saved);
-    assert.equal(await readFile(file, 'utf8'), before);
-    assert.equal(t.api.s.joins.length + t.api.s.sherlockClients.length, calls, 'restoring called no server');
-    // A key the tub did not have is taken out again.
-    await writeFile(file, '# mine\nA=1\n');
-    const bare = await storeMod.snapshotEnv(file, storeMod.AUTH_ENV_KEYS);
-    await t.sync({ port: 20001, domain: 'c.example.com' });
-    await storeMod.restoreEnv(file, bare);
-    assert.equal(await readFile(file, 'utf8'), '# mine\nA=1\n');
     await t.done();
   });
 
@@ -566,6 +543,184 @@ describe('the store records the owner outside syncAuth', () => {
     await t.sync();
     assert.equal(t.rec.auth!.provider, 'sherlock');
     assert.equal(t.rec.auth!.owner, undefined);
+    await t.done();
+  });
+});
+
+describe('keeping a file to put it back', () => {
+  const TEXT = "# mine\nA='a$b #c'\nB=\"it's $5\"\n\n  C = spaced  \nD=last without a newline";
+  const setup = async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-keep-'));
+    return { dir, file: path.join(dir, '.env'), done: () => rm(dir, { recursive: true, force: true }) };
+  };
+
+  it('puts it back byte for byte with its mode, and leaves nothing beside it', async () => {
+    const t = await setup();
+    await writeFile(t.file, TEXT);
+    await chmod(t.file, 0o640);
+    const putBack = await keepFile(t.file);
+    await rm(t.file);
+    await writeFile(t.file, 'A=other\n', { mode: 0o600 });
+    await putBack();
+    assert.equal(await readFile(t.file, 'utf8'), TEXT);
+    assert.equal((await stat(t.file)).mode & 0o777, 0o640);
+    assert.deepEqual(await readdir(t.dir), ['.env']);
+    await t.done();
+  });
+
+  it('does not write one that is as it was', async () => {
+    const t = await setup();
+    await writeFile(t.file, TEXT);
+    const { ino, mtimeMs } = await stat(t.file);
+    await (await keepFile(t.file))();
+    const now = await stat(t.file);
+    assert.deepEqual([now.ino, now.mtimeMs], [ino, mtimeMs]);
+    await t.done();
+  });
+
+  it('puts back one that was deleted, and takes away one that was not there', async () => {
+    const t = await setup();
+    const none = await keepFile(t.file);
+    await none(); // still not there: nothing to do
+    await writeFile(t.file, TEXT);
+    const some = await keepFile(t.file);
+    await rm(t.file);
+    await some();
+    assert.equal(await readFile(t.file, 'utf8'), TEXT);
+    await none();
+    assert.deepEqual(await readdir(t.dir), []);
+    await t.done();
+  });
+
+  it('the file as it is now stays when it can\'t be put back', async () => {
+    const t = await setup();
+    await writeFile(t.file, TEXT);
+    const putBack = await keepFile(t.file);
+    await writeFile(t.file, 'A=new\n');
+    await chmod(t.dir, 0o500);
+    try {
+      await assert.rejects(putBack());
+    } finally {
+      await chmod(t.dir, 0o700);
+    }
+    assert.equal(await readFile(t.file, 'utf8'), 'A=new\n');
+    await t.done();
+  });
+});
+
+describe('address changes and deploys through the store, with stand-ins for Docker and the tunnel', () => {
+  // Values Docker Compose reads differently without their quotes.
+  const MINE = "# mine\nTUB_AUTH_SECRET='a$b #c'\nCLERK_SECRET_KEY=\"sk $1 # x\"\nOTHER='it is  $mine'\n";
+  const TUB = 'name: notes\npublic: { service: web, port: 80 }\n';
+  const AUTH = 'account: /account\nauth: shebang\n';
+  const setup = async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'tubd-app-identity-e2e-'));
+    const api = fakeAuthApis();
+    await mkdir(path.join(root, 'p'));
+    const providers = new Providers(path.join(root, 'p'), { fetch: api.fetchFn });
+    await providers.init();
+    /** What each start saw in .env. */
+    const starts: (string | undefined)[] = [];
+    const fail = { addRecord: false };
+    const nothing = async () => {};
+    const edge = {
+      enabled: true, network: 'edge-test', domains: ['example.com'],
+      hostname: (label: string) => `${label}.example.com`,
+      refreshFriend: nothing, checkFree: nothing, ensureNetwork: nothing, setRoutes: nothing, removeRecord: nothing,
+      addRecord: async () => { if (fail.addRecord) throw new TubError(502, 'no record'); },
+    };
+    const store = new TubStore({ dir: root, hostAddress: 'localhost', portRange: [20000, 20999], providers, edge: edge as never });
+    await store.init();
+    const dir = path.join(store.tubsDir, 'notes');
+    const file = path.join(dir, '.env');
+    const env = () => readFile(file, 'utf8').catch(() => undefined);
+    type Auth = { provider: string; client?: string; redirects: string[] };
+    type Rec = { port: number; domain?: string; addresses?: { host: string }[]; auth?: Auth };
+    const priv = store as unknown as {
+      compose(): unknown;
+      syncAuth(...a: unknown[]): Promise<unknown>;
+      deployStaged(n: string, staging: string, o: unknown): Promise<{ warnings: { message: string }[] }>;
+      state: { read(): Promise<{ tubs: Record<string, Rec> }> };
+    };
+    priv.compose = () => ({
+      up: async () => void starts.push(await env()),
+      ps: async () => [],
+      config: async () => ({ services: { web: { image: 'nginx' } } }),
+    });
+    const folder = async (to: string, meta: string) => {
+      await mkdir(to, { recursive: true });
+      await writeFile(path.join(to, 'compose.yaml'), 'services:\n  web:\n    image: nginx\n    environment: [SHEBANG_AUTH_CLIENT_ID]\n');
+      await writeFile(path.join(to, 'tub.yaml'), meta);
+    };
+    await folder(dir, TUB + AUTH);
+    await writeFile(path.join(store.stateDir, 'state.json'), JSON.stringify({ tubs: { notes: { port: 20001, fixedPorts: [], createdAt: '2026-12-26T00:00:00Z' } } }));
+    const rec = async () => (await priv.state.read()).tubs.notes;
+    /** syncAuth does its work, then the change fails. */
+    const failAfterAuth = () => {
+      const real = priv.syncAuth.bind(store);
+      priv.syncAuth = async (...a) => { await real(...a); throw new TubError(502, 'after the sign-in values'); };
+      return () => void (priv.syncAuth = real);
+    };
+    const deploy = async () => {
+      const staging = path.join(root, 'staging');
+      await folder(staging, TUB + AUTH);
+      try {
+        return (await priv.deployStaged('notes', staging, { message: 'test' })).warnings.map((w) => w.message);
+      } finally {
+        await rm(staging, { recursive: true, force: true });
+      }
+    };
+    return { store, api, file, env, rec, starts, fail, failAfterAuth, deploy, done: () => rm(root, { recursive: true, force: true }) };
+  };
+
+  it('an address change that fails after the sign-in values were written puts .env back byte for byte, before the tub starts again', async () => {
+    const t = await setup();
+    await writeFile(t.file, MINE, { mode: 0o640 });
+    await chmod(t.file, 0o640);
+    t.fail.addRecord = true;
+    // The first address, then a change from one address to another.
+    await rejectsWith(t.store.setDomain('notes', 'a'), 502, /^no record$/);
+    assert.match(t.starts[0]!, /SHEBANG_AUTH_CLIENT_ID=sh-1/, 'the step that failed came after the values were written');
+    assert.equal(await t.env(), MINE);
+    assert.equal(t.starts.at(-1), MINE);
+    assert.equal((await stat(t.file)).mode & 0o777, 0o640);
+    t.fail.addRecord = false;
+    await t.store.setDomain('notes', 'a');
+    const [before, rec] = [await t.env(), await t.rec()];
+    assert.ok(before!.startsWith(MINE));
+    t.fail.addRecord = true;
+    await rejectsWith(t.store.setDomain('notes', 'b'), 502, /^no record$/);
+    assert.equal(await t.env(), before);
+    assert.equal(t.starts.at(-1), before);
+    assert.deepEqual(await t.rec(), rec);
+    await t.done();
+  });
+
+  it('a tub that had no .env has none after the change fails', async () => {
+    const t = await setup();
+    t.fail.addRecord = true;
+    await rejectsWith(t.store.setDomain('notes', 'a'), 502, /^no record$/);
+    assert.match(t.starts[0]!, /SHEBANG_AUTH_CLIENT_ID=sh-1/);
+    assert.equal(await t.env(), undefined);
+    await t.done();
+  });
+
+  it('adding, removing or taking down addresses leaves .env as it was when the sign-in step fails', async () => {
+    const t = await setup();
+    await writeFile(t.file, MINE);
+    await t.store.setDomain('notes', 'a');
+    await t.store.addAddress('notes', 'b');
+    const before = await t.env();
+    const works = t.failAfterAuth();
+    await rejectsWith(t.store.addAddress('notes', 'c'), 502, /^after the sign-in values$/);
+    assert.equal(await t.env(), before, 'added');
+    assert.equal(t.starts.at(-1), before);
+    await t.store.removeAddress('notes', 'b');
+    assert.equal(await t.env(), before, 'removed');
+    assert.equal(t.starts.at(-1), before);
+    await t.store.clearDomain('notes');
+    assert.equal(await t.env(), before, 'taken down');
+    works();
     await t.done();
   });
 });

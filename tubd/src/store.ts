@@ -4,7 +4,7 @@ import { relaySwitches } from './relay/switches.ts';
 import { isIPv6 } from 'node:net';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parse, parseDocument } from 'yaml';
 import { extractTubZip, RUN_GUIDE, tempDir, writeTubZip } from './archive.ts';
@@ -2256,6 +2256,18 @@ export class TubStore {
     rec.auth = { provider: want, client: fresh.client, redirects, ...(fresh.claimUrl ? { claimUrl: fresh.claimUrl } : {}) };
     if (want === 'sherlock' && !fresh.joined) delete rec.suite; // a new app, in no suite
     return { provider: want, client: fresh.client };
+  }
+
+  /** syncAuth for a change that goes ahead without it: a failure is logged, and .env stays as it was. */
+  private async trySyncAuth(name: string, dir: string, meta: TubMeta, rec: TubRecord): Promise<void> {
+    let putEnvBack = async () => {};
+    try {
+      putEnvBack = await keepFile(path.join(dir, '.env'));
+      await this.syncAuth(name, dir, meta, rec);
+    } catch (err) {
+      console.error(`${name}: sign-in callbacks not updated: ${(err as Error).message}`);
+      await putEnvBack().catch((e: Error) => console.error(`${name}: could not put the sign-in values back: ${e.message}`));
+    }
   }
 
   /**
@@ -4973,7 +4985,7 @@ export class TubStore {
       rec.domain = hostname;
       const prevAuth = rec.auth;
       // What a rollback puts back, without asking the account server again.
-      const prevEnv = await snapshotEnv(path.join(dir, '.env'), AUTH_ENV_KEYS);
+      const putEnvBack = await keepFile(path.join(dir, '.env'));
       try {
         await this.syncAuth(name, dir, meta, rec);
         await this.writeOverride(name, dir, meta, rec);
@@ -4986,7 +4998,7 @@ export class TubStore {
         if (prev) rec.domain = prev;
         else delete rec.domain;
         // The client made for the new address still exists and goes unused; the old one still accepts the old address.
-        await restoreEnv(path.join(dir, '.env'), prevEnv).catch((e: Error) => console.error(`${name}: could not put the sign-in values back: ${e.message}`));
+        await putEnvBack().catch((e: Error) => console.error(`${name}: could not put the sign-in values back: ${e.message}`));
         if (prevAuth) rec.auth = prevAuth;
         else delete rec.auth;
         await this.writeOverride(name, dir, meta, rec).catch(() => undefined);
@@ -5009,7 +5021,7 @@ export class TubStore {
       await this.unpublish(name, state);
       const dir = this.tubDir(name);
       const meta = await readMeta(dir);
-      await this.syncAuth(name, dir, meta, rec).catch((e: Error) => console.error(`${name}: sign-in callbacks not updated: ${e.message}`));
+      await this.trySyncAuth(name, dir, meta, rec);
       await this.state.write(state);
       await this.writeOverride(name, dir, meta, rec);
       await this.compose(name, dir, rec).up();
@@ -5068,6 +5080,7 @@ export class TubStore {
       const before = rec.addresses;
       const added: Address = svc === main ? { host: hostname } : { host: hostname, service: svc };
       rec.addresses = [...(rec.addresses ?? []), added];
+      const putEnvBack = await keepFile(path.join(dir, '.env'));
       try {
         // On the edge network before the route and record point at it.
         await this.writeOverride(name, dir, meta, rec);
@@ -5078,6 +5091,7 @@ export class TubStore {
       } catch (err) {
         if (before?.length) rec.addresses = before;
         else delete rec.addresses;
+        await putEnvBack().catch((e: Error) => console.error(`${name}: could not put the sign-in values back: ${e.message}`));
         await edge.removeRecord(name, hostname).catch(() => undefined);
         await edge.setRoutes(await this.routes(state)).catch(() => undefined);
         await this.writeOverride(name, dir, meta, rec).catch(() => undefined);
@@ -5119,7 +5133,7 @@ export class TubStore {
       rec.paused = rec.paused?.filter((h) => h !== hostname);
       if (!rec.paused?.length) delete rec.paused;
       await edge.setRoutes(await this.routes(state));
-      await this.syncAuth(name, dir, meta, rec).catch((e: Error) => console.error(`${name}: sign-in callbacks not updated: ${e.message}`));
+      await this.trySyncAuth(name, dir, meta, rec);
       await this.state.write(state);
       await this.writeOverride(name, dir, meta, rec);
       await this.compose(name, dir, rec).up();
@@ -6078,7 +6092,7 @@ export class TubStore {
         const dir = this.tubDir(name);
         try {
           const meta = await readMeta(dir);
-          await this.syncAuth(name, dir, meta, state.tubs[name]).catch((e: Error) => console.error(`${name}: sign-in callbacks not updated: ${e.message}`));
+          await this.trySyncAuth(name, dir, meta, state.tubs[name]);
           await this.state.write(state);
           await this.writeOverride(name, dir, meta, state.tubs[name]);
           await this.compose(name, dir, state.tubs[name]).up();
@@ -6116,29 +6130,36 @@ function envName(service: string): string {
   return service.toUpperCase().replace(/[^A-Z0-9]/g, '_');
 }
 
-/** Sets these keys in a .env file, replacing earlier values; keeps it private. */
-/** Every key a sign-in provider puts in a tub's .env. */
-export const AUTH_ENV_KEYS: string[] = ['TUB_AUTH_PROVIDER', ...new Set(Object.values(PROVIDER_ENV).flat())];
-
-/** The values of these keys now; a key the file doesn't have is undefined. */
-export async function snapshotEnv(file: string, keys: string[]): Promise<Map<string, string | undefined>> {
-  const env = parseEnv(await readEnvFile(file));
-  return new Map(keys.map((k) => [k, env.get(k)]));
-}
-
-/** Puts those keys back as snapshotEnv saw them, taking out the ones that weren't there. Every other line stays. */
-export async function restoreEnv(file: string, saved: Map<string, string | undefined>): Promise<void> {
-  const left = new Map(saved);
-  const out: string[] = [];
-  for (const l of (await readEnvFile(file)).split('\n').filter((l, i, all) => l !== '' || i < all.length - 1)) {
-    const k = /^\s*([A-Za-z_][A-Za-z0-9_]*)=/.exec(l)?.[1];
-    if (!k || !left.has(k)) out.push(l);
-    else if (left.get(k) !== undefined) out.push(`${k}=${left.get(k)}`);
-    if (k) left.delete(k);
-  }
-  for (const [k, v] of left) if (v !== undefined) out.push(`${k}=${v}`);
-  await rm(file, { force: true });
-  await writeFile(file, out.join('\n') + '\n', { mode: 0o600 });
+/**
+ * Remembers a file as it is now. The function it returns puts it back byte for
+ * byte, with its mode, or takes it away if there was none. It writes only when
+ * something differs, beside the file and then over it, so a failure leaves the
+ * file that is there.
+ */
+export async function keepFile(file: string): Promise<() => Promise<void>> {
+  const now = async () => {
+    try {
+      return { bytes: await readFile(file), mode: (await stat(file)).mode & 0o777 };
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      throw err;
+    }
+  };
+  const was = await now();
+  return async () => {
+    if (!was) return rm(file, { force: true });
+    const is = await now();
+    if (is?.mode === was.mode && is.bytes.equals(was.bytes)) return;
+    const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`;
+    try {
+      await writeFile(tmp, was.bytes, { mode: 0o600, flag: 'wx' });
+      await chmod(tmp, was.mode);
+      await rename(tmp, file);
+    } catch (err) {
+      await rm(tmp, { force: true }).catch(() => undefined);
+      throw err;
+    }
+  };
 }
 
 /** A file's text; only a missing file counts as empty. */
@@ -6151,6 +6172,7 @@ async function readEnvFile(file: string): Promise<string> {
   }
 }
 
+/** Sets these keys in a .env file, replacing earlier values; keeps it private. */
 export async function setEnv(file: string, values: Record<string, string>): Promise<void> {
   const lines = (await readText(file)).split('\n').filter((l, i, all) => l !== '' || i < all.length - 1);
   const left = new Map(Object.entries(values));
