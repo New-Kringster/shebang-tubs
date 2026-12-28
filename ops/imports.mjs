@@ -41,7 +41,7 @@ function tokens(code, file) {
     }
     const [text] = match(TOKEN);
     i += text.length;
-    if (/^(\s|\/\/|\/\*.)/.test(text)) continue;
+    if (/^(\s|\/\/|\/\*)/.test(text)) continue;
     if (text === '/' && code[i] === '*') fail();
     if (c === '"' || c === "'") {
       if (text.length === 1) fail();

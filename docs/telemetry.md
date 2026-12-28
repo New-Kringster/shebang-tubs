@@ -93,3 +93,48 @@ on a disposable Docker host with both local image tags available using
 `node ops/upgrade-docker.mjs OLD_TAG NEW_TAG FEED_URL PUBLIC_KEY_FILE`.
 The lab checks failed health verification, signed download, Docker load,
 version change, repeat suppression and rollback.
+
+## Publishing an update in parts
+
+Each update on this repository's GitHub releases includes a signed list, `tubs.signed.json`, and one file for each part that changed. Keep using the steps above for the external updater until it is retired. All steps below are manual.
+
+To publish a stable version, here 0.69.0:
+
+1. Merge and push everything. Use two Linux machines, one amd64 and one arm64, both with Docker and Node 22.19 or later. Check out the same commit on both machines with no uncommitted changes. Keep the folders below outside the checkout.
+2. On both machines, download the currently published list. Skip this step for the very first update.
+
+   ```bash
+   gh release download --repo New-Kringster/shebang-tubs --pattern tubs.signed.json --dir ../previous
+   ```
+3. Run the build on both machines. It runs tubd's tests and builds the parts that changed for each machine's architecture. Omit `--previous` for the very first update. `--parts dashboard,core` builds only the listed parts that changed and keeps the published versions of all other parts.
+
+   ```bash
+   node ops/build-update.mjs stable 0.69.0 ../build --previous ../previous/tubs.signed.json
+   ```
+4. Copy both `build` folders to the machine with the signing key, next to its own checkout of that commit. Name them `amd64` and `arm64`, then combine them. If only the dashboard or the addresses changed, one build is enough. Sign its folder.
+
+   ```bash
+   node ops/join-update.mjs ../update ../amd64 ../arm64
+   ```
+5. Sign the update. The command hashes and reopens every file before signing.
+
+   ```bash
+   node ops/sign-update.mjs ../update PATH_TO_KEY
+   ```
+6. Publish the update. Without the version, the command only shows what it would publish.
+
+   ```bash
+   node ops/publish-update.mjs ../update
+   node ops/publish-update.mjs ../update 0.69.0
+   ```
+
+If publishing stops halfway, run the command again. It resumes from the draft. You can't publish a public version again. Use the next version number.
+
+**What stays on Braven's machine:** the private stable key. Nobody else has it. Run `node ops/make-key.mjs stable FILE` once to create the key in a file only its owner can read. The command prints the public key for `tubd/src/parts/keys.ts`. Keep a copy of the private key offline. Never put the private file in the repository, on GitHub, on an instance or in a chat. Only `sign-update.mjs` reads it.
+
+Follow the same steps for a nightly build, using `nightly` and its own key. In step 2, use `gh release download nightly`. A nightly lasts 14 days instead of 90. Use the same `--stamp YYYYMMDDHHMMSS` in UTC on both machines. Publish the nightly without specifying its version. After publishing, the command removes nightlies older than 14 days unless the current list still points to them.
+
+Two files in `ops/` control the build:
+
+- `needs.json`: specifies the oldest version of another part that a part works with, for example `{"gateway":{"core":"0.69.0"}}`. The build stops if this requirement is not met.
+- `rebuild.json`: forces a part to rebuild even if its source hasn't changed, for example to use a fixed base image `{"head":"2027-01-04 node:22-alpine"}`. Change the line to rebuild the part again. Removing the line also counts as a change.

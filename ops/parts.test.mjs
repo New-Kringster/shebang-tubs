@@ -6,13 +6,13 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { localImports } from './imports.mjs';
-import { CORE_WEB, PARTS, changedParts, partFiles, partHash } from './parts.mjs';
+import { CORE_WEB, PARTS, changedParts, partFiles, partHash, partImages } from './parts.mjs';
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
 // Only what a part is made of, and no .git.
 const COPIED = ['tubd/.dockerignore', 'tubd/web', 'tubd/src', 'tubd/templates', 'tubd/Dockerfile', 'tubd/package.json', 'tubd/package-lock.json',
   'guide', 'starters', 'cli/src', 'cli/package.json', 'cli/README.md', 'cli/LICENSE',
-  'mesh/src', 'mesh/client', 'mesh/agent.Dockerfile', 'mesh/gateway.Dockerfile', 'mesh/package.json'];
+  'mesh/src', 'mesh/client', 'mesh/agent.Dockerfile', 'mesh/gateway.Dockerfile', 'mesh/package.json', 'ops/rebuild.json'];
 
 async function scratch(t) {
   const dir = await mkdtemp(tmpdir() + '/parts-');
@@ -220,6 +220,8 @@ test('no way of writing a relay import goes unfollowed', async (t) => {
     "const r = /['\"`]\\/*/; import './zz.ts';",
     "if (a) /'/.test(a); import './zz.ts';",
     "const d = a / 2; import './zz.ts'; // a / b",
+    "import /*\n why */ './zz.ts';",
+    "export * from /*\n why */ './zz.ts';",
   ]) if (!await followed(line)) missed.push(line);
   assert.deepEqual(missed, []);
 
@@ -249,14 +251,53 @@ test('a counted stage holds all it is built from', async (t) => {
     ['a copy from another stage', 'FROM alpine AS tools\n' + dockerfile.replace(stage, stage + 'COPY --from=tools /a /a\n'), /meshclient.*another stage/],
     ['a copy from a stage by number', dockerfile.replace(stage, stage + 'COPY --from=0 /a /a\n'), /meshclient.*another stage/],
     ['a mount of another stage', 'FROM alpine AS tools\n' + dockerfile.replace(stage, stage + 'RUN --mount=type=bind,from=tools,target=/t true\n'), /meshclient.*another stage/],
+    ['another stage in another case', 'FROM alpine AS Tools\n' + dockerfile.replace(stage, stage + 'COPY --from=tools /a /a\n'), /meshclient.*another stage/],
+    ['two arguments on a line', 'ARG GO=1 FLAGS=-a\n' + dockerfile, /ARG GO=1 FLAGS=-a/],
+    ['an argument on the next line', 'ARG \\\n  FLAGS=-a\n' + dockerfile, /ARG \\/],
+    ['an argument made of another', 'ARG GO=1\nARG FLAGS=$GO\n' + dockerfile, /ARG FLAGS=\$GO/],
   ]) {
     await write(root, file, text);
     await assert.rejects(partHash(root, 'gateway'), message, name);
   }
+  // Docker takes a stage by its name in any case.
+  await write(root, file, dockerfile.replace('AS meshclient', 'AS MeshClient'));
+  assert.match(await partHash(root, 'gateway'), /^[0-9a-f]{64}$/);
   // An argument from above the first FROM, which the stage takes up by name.
   await write(root, file, 'ARG GOFLAGS=-a\n' + dockerfile.replace(stage, stage + 'ARG GOFLAGS\n'));
   const list = await listOf(root);
   assert.deepEqual(await edited(root, list, file, swap('GOFLAGS=-a', 'GOFLAGS=-n')), ['core', 'gateway']);
+});
+
+test('a line in ops/rebuild.json changes its part and no other', async (t) => {
+  assert.deepEqual(JSON.parse(await readFile(path.join(repo, 'ops/rebuild.json'), 'utf8')), {});
+  const root = await scratch(t);
+  const list = await listOf(root);
+  const file = 'ops/rebuild.json';
+  for (const name of PARTS) assert.deepEqual(await edited(root, list, file, () => JSON.stringify({ [name]: '2027-01-04 node:22-alpine' })), [name]);
+  await write(root, file, '{"head":"one"}');
+  const one = await listOf(root);
+  assert.deepEqual(await edited(root, one, file, () => '{"head":"two"}'), ['head']);
+  for (const [text, message] of [['{"heads":"x"}', /heads/], ['{"head":""}', /head/], ['{"head":"a\\nb"}', /head/], ['{"head":1}', /head/], ['[]', /rebuild/]]) {
+    await write(root, file, text);
+    // Whatever part is asked for: a line that counts for nothing would be a fix that never ships.
+    await assert.rejects(partHash(root, 'core'), message, text);
+  }
+});
+
+test('the images a part runs are read from the source', async (t) => {
+  const root = await scratch(t);
+  const at = (file, name) => readFile(path.join(repo, file), 'utf8').then((s) => new RegExp(name).exec(s)[1]);
+  assert.deepEqual(partImages(root, 'addresses'), {
+    caddy: await at('tubd/src/proxies.ts', "CADDY_IMAGE = '([^']+)'"), cloudflared: await at('tubd/src/edge.ts', "CLOUDFLARED_IMAGE = '([^']+)'"),
+    frpc: await at('tubd/src/edge.ts', "FRPC_IMAGE = '([^']+)'"),
+  });
+  const setup = 'tubd/src/relay/setup.ts';
+  assert.deepEqual(partImages(root, 'relay'), { coturn: await at(setup, "'(coturn/coturn:[^']+)'"), frpc: await at(setup, "'(fatedier/frpc:[^']+)'"),
+    frps: await at(setup, "'(fatedier/frps:[^']+)'") });
+  assert.equal(partImages(root, 'core'), undefined);
+  // The list names one of each.
+  await write(root, setup, await readFile(path.join(root, setup), 'utf8') + "\nconst old = 'coturn/coturn:4.6';\n");
+  assert.throws(() => partImages(root, 'relay'), /coturn/);
 });
 
 test('every source there is can be read for its imports', async () => {

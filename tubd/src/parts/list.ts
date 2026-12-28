@@ -47,7 +47,7 @@ export class ListExpired extends Unusable {}
 
 const PARTS: readonly Part[] = ['dashboard', 'core', 'addresses', 'sites', 'gateway', 'head', 'relay'];
 /** Where each part's own images live. A container on another repository counts as another program (hold.ts), so these are the names source builds use. */
-const REPOSITORIES: Partial<Record<Part, string>> = {
+export const REPOSITORIES: Partial<Record<Part, string>> = {
   core: 'shebang-tubs/tubd', sites: 'shebang-tubs/sites', gateway: 'shebang-tubs/gateway', head: 'shebang-tubs/mesh-hub',
   // The broker runs on tubd's own image (relay/setup.ts).
   relay: 'shebang-tubs/tubd',
