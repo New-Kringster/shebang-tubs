@@ -10009,12 +10009,12 @@ function serviceApps(service,title,hostedOnly=true){
     onclick:()=>relayAppDialog(service,title,undefined,undefined,hostedOnly)});
 }
 
-/** @param {string} service @param {string} title @param {RelayView} [state] @param {()=>void} [refresh] @param {boolean} [hostedOnly] */
-function relayAppDialog(service,title,state,refresh,hostedOnly=false) {
+/** @param {string} service @param {string} title @param {RelayView} [state] @param {()=>void} [refresh] @param {boolean} [hostedOnly] @param {Node | null} [limits] what the account allows, under the apps */
+function relayAppDialog(service,title,state,refresh,hostedOnly=false,limits=null) {
   const body=h('div',{class:'grant-list'});
   const error=h('div',{role:'alert'});
   const d=dialog(()=>[h('h2',{},title+' apps'),
-    body,error]);
+    body,error,limits]);
   d.classList.add('relay-dialog');
   d.dataset.relay=service;
   /** @type {Map<string,Tub>} */
@@ -12742,9 +12742,21 @@ function serviceComparison(usage) {
     h('tbody',{},rows.map(([name,a,b])=>h('tr',{},h('th',{scope:'row'},name),h('td',{},a),h('td',{},b)))));
 }
 
+/** What a service has used, in a few words: the limit is said once it is near. @param {ServicesUsage['items'][number]} it */
+function serviceReading(it) {
+  const used = it.used ?? 0, cap = it.limit;
+  const near = typeof cap === 'number' && cap > 0 && used / cap >= .9;
+  const one = used === 1 && !near;
+  /** @type {Record<string, string>} */
+  const units = { mesh: one ? 'device' : 'devices', 'relay-addresses': one ? 'address' : 'addresses', 'relay-ports': one ? 'port' : 'ports',
+    'mqtt-logins': one ? 'login' : 'logins', 'turn-bytes': 'relayed', email: one ? 'recipient' : 'recipients' };
+  return h('span', { class: 'svc-reading', dataset: { tone: near ? 'warn' : 'ok' } },
+    h('b', {}, it.id === 'turn-bytes' ? bytes(used) : used.toLocaleString(), near ? ' of ' + cap.toLocaleString() : ''), h('span', {}, ' ' + (units[it.id] ?? '')));
+}
+
 /** @param {HTMLElement} agreement */
 function servicesRates(agreement) {
-  // Account-wide totals and any new counters stay together below the services.
+  // A row says what it has used. Every total, with its limit, is in the fold below.
   const byService = new Map([
     ['mesh', 'mesh'], ['relay-addresses', 'addresses'], ['relay-ports', 'ports'],
     ['mqtt-logins', 'mqtt'], ['turn-bytes', 'turn'], ['email-sends', 'email'], ['email', 'email'],
@@ -12765,10 +12777,12 @@ function servicesRates(agreement) {
     table.replaceChildren(serviceComparison(usage));
     const totals = h('div', { class: 'account-meters' });
     for (const slot of agreement.querySelectorAll('.service-usage')) slot.replaceChildren();
+    agreement.dataset.approved = String(!!usage?.unlimited);
     if (usage) for (const item of usageItems(usage)) {
       const id = byService.get(item.id);
       const slot = id && agreement.querySelector('.service-usage[data-for="' + id + '"]');
-      (slot || totals).append(usageMeter(item));
+      totals.append(usageMeter(item));
+      if (slot && item.used && item.id !== 'email-sends') slot.replaceChildren(serviceReading(item));
     }
     const apps=usage?.items.find(x=>x.id==='apps');
     state.textContent=failed?'Usage unavailable':typeof apps?.used==='number'&&apps.limit?apps.used+' of '+apps.limit+' apps':'';
@@ -13620,7 +13634,10 @@ async function showSettings(open) {
   if(needsAccount) shebang.body.append(serviceAccount);
   if(!inst.connectAvailable && svcInst?.services?.agreed) shebang.body.append(connectService(shebang.el, linked, !!svc?.connected));
   shebang.body.append(agreement);
-  if(inServicesBeta(svcInst,svc)) shebang.body.append(servicesRates(agreement));
+  if(inServicesBeta(svcInst,svc)) {
+    agreement.querySelector('.usage-choice')?.before(servicesRates(agreement));
+    shebang.el.querySelector('.fold-title')?.after(hint(h('span', { class: 'tag tag-beta' }, 'Beta'), noteBody('Beta access', 'This account gets six more services while they are in beta.')));
+  }
   if(svcInst?.services?.agreed && !needsAccount) shebang.body.append(serviceAccount);
 
   // Who signs in here, and how: kept apart from the services account, which is a different thing.
@@ -13629,7 +13646,6 @@ async function showSettings(open) {
   if (desktopOwner) account.body.append(identityCard(icon('laptop', 24), 'This computer', 'Desktop signs you in with this profile.',
     btn('lock', 'Switch to a password', { class: 'btn btn-small', onclick: passwordDialog })));
   const unlink = async () => {
-    if (!hasPassword && !desktopOwner) return passwordDialog();
     if (!await confirmDialog({ title: 'Unlink Shebang?', words: desktopOwner ? 'Sign in through Tubs Desktop on this computer.' : 'Sign in with your local username and password.', act: 'Unlink', danger: true })) return;
     try {
       await api('POST', '/v1/owner/shebang/unlink');
@@ -13642,10 +13658,11 @@ async function showSettings(open) {
   account.body.append(linked
     ? identityCard(accountPortrait(me.shebangAvatar, true), shebangLabel(me) ?? 'Shebang account', 'Shebang sign-in',
         ...(active ? [btn('gear', 'Manage account', { class: 'btn btn-small', onclick: () => manageShebang(active) })] : []),
-        btn('x', 'Unlink', { class: 'btn btn-small btn-quiet btn-danger', onclick: unlink }))
+        // Without a password there is nothing to go back to: the row below makes one.
+        ...(hasPassword || desktopOwner ? [btn('x', 'Unlink', { class: 'btn btn-small btn-quiet btn-danger', onclick: unlink })] : []))
     : identityCard(shebangMark(26), 'Shebang', 'Sign in with your Shebang account',
         btn('plus', 'Link account', { class: 'btn btn-small', onclick: () => linkDialog() })));
-  if (!hasPassword && !desktopOwner) account.body.append(btn('user', 'Switch to local sign-in', { class: 'btn btn-small', onclick: passwordDialog }));
+  if (!hasPassword && !desktopOwner) account.body.append(minorRow('Local sign-in', 'Replace Shebang sign-in with a username and password', btn('user', 'Set up', { class: 'btn btn-small', onclick: passwordDialog })));
 
   const apiKey = fold('key', 'Instance API key');
   apiKey.body.append(keyBox);
@@ -15699,6 +15716,24 @@ const SERVICE_LINES = { sbis: 'Sign-in for your apps', mesh: 'Private network', 
 /** @type {Record<string, string>} */
 const SERVICE_NAMES = { sbis: 'Shebang Identity (SbIS)' };
 
+/** What the account gets of a service that has limits of its own. Approval lifts them. @param {string} service @param {boolean} approved */
+function serviceLimits(service, approved) {
+  const mail = 'Mail comes from a Shebang address under your app’s name, and your app sets the reply address. Daily limits count recipients over the last 24 hours.';
+  const said = service === 'turn' && !approved ? noteBody('Limits', 'Contact Braven to get your Shebang account approved and remove all TURN limits.', [
+    ['Sessions', '3 at once, per app'],
+    ['Speed', '500 kbit/s each way, per session'],
+    ['Approved', 'No limits'],
+  ]) : service !== 'email' ? null : approved ? noteBody('Limits', mail, [
+    ['Each day', '2,000 recipients'],
+    ['Each message', 'Up to 50 recipients'],
+  ]) : noteBody('Limits', mail + ' Contact Braven for approval to send more.', [
+    ['Each day', '100 recipients'],
+    ['Each message', 'Up to 10 recipients'],
+    ['Approved', '2,000 a day, 50 per message'],
+  ]);
+  return said && h('div', { class: 'service-limits' }, said);
+}
+
 /**
  * What Shebang services are, and the owner's agreement to use them: a
  * switch, then Agree. While the switch is off the services are greyed out.
@@ -15721,49 +15756,29 @@ async function servicesAgreement(o = {}) {
   const settings = !!o.footer;
   const needsAccount = settings && agreed && !o.status?.connected;
   const disabled = new Set(inst.services?.disabled ?? []);
-  /** @param {string} service @param {string} logo @param {string} name @param {string} what @param {Node | null} [tag] */
-  function item(service, logo, name, what, tag) {
+  /** @param {string} service @param {string} logo @param {string} name @param {string} what */
+  function item(service, logo, name, what) {
     const status = h('div', { role: 'alert' });
     const toggle=hostedSwitch(service,name,agreed&&!needsAccount,disabled,status);
-    return h('div', { class: 'svc-inc' },
+    const called = settings ? SERVICE_NAMES[service] ?? name : name;
+    // In Settings the row itself opens the apps that use it, and what the account allows.
+    const open = settings && agreed && !needsAccount;
+    return h('div', { class: open ? 'svc-inc svc-open' : 'svc-inc' },
       h('img', { src: logo, alt: '', width: 32, height: 32 }),
-      h('div', {class:'svc-copy'}, h('strong', {}, settings ? SERVICE_NAMES[service] ?? name : name, tag ?? null), h('span', {}, settings ? SERVICE_LINES[service] ?? what : what), status),
+      h('div', {class:'svc-copy'},
+        h('strong', {}, open ? h('button', { type: 'button', class: 'svc-name', 'aria-label': `Show apps using ${called}`,
+          onclick: () => relayAppDialog(service, service === 'sbis' ? 'SbIS' : name.replace(' by shebang', ''), undefined, undefined, true, serviceLimits(service, form.dataset.approved === 'true')) }, called, icon('chevron', 14)) : called),
+        h('span', {}, settings ? SERVICE_LINES[service] ?? what : what), status),
       settings ? h('div', { class: 'service-usage', dataset: { for: service } }) : null,
-      settings&&agreed&&!needsAccount?serviceApps(service,service==='sbis'?'SbIS':name.replace(' by shebang','')):null,
       settings ? toggle : null);
   }
-  // What an account not yet approved gets on TURN; approved accounts have no limits.
-  const limits = hint(
-    h('span', { class: 'tag tag-limits' }, settings ? 'Limits' : 'Limits apply'),
-    noteBody(
-      'TURN limits until your account is approved',
-      'Each app can relay 3 sessions at once, at 500 kbit/s each way. That is enough for general use and for testing. To lift the limits, contact Braven to get your shebang account approved. MQTT has no limits.',
-      [
-        ['Sessions', '3 at once, per app'],
-        ['Speed', '500 kbit/s each way, per session'],
-        ['Approved', 'no limits'],
-      ],
-    ),
-  );
-  // Email has a daily allowance for every account; approval raises it.
-  const emailLimits = hint(
-    h('span', { class: 'tag tag-limits' }, settings ? 'Limits' : 'Limits apply'),
-    noteBody(
-      'How much email your apps can send',
-      'Mail goes out from a shebang address under your app\'s name, and replies go where the app says. Every account has a daily allowance, counted in recipients over the last 24 hours. To raise it, contact Braven to get your shebang account approved.',
-      [
-        ['Each day', '100 recipients'],
-        ['Each message', 'up to 10 recipients'],
-        ['Approved', '2,000 a day, 50 per message'],
-      ],
-    ),
-  );
   const usage = h('input', { type: 'checkbox', role: 'switch', class: 'switch', disabled: true, 'aria-label': 'Telemetry' });
   const usageStatus = h('div', { role: 'status' });
   const telemetry = h('div', { class: 'usage-choice' },
     h('label', {}, h('strong', {}, 'Telemetry'), usage),
-    h('span', { class: 'hint', id: 'usage-details' }, TELEMETRY_COPY, ' ', h('button', { class: 'linkish', type: 'button', onclick: telemetryDetails }, 'See what we collect.')),
+    h('span', { class: 'hint', id: 'usage-details' }, settings ? 'Share uptime and visitor totals that don’t identify you, even with Shebang services off.' : TELEMETRY_COPY, ' ', h('button', { class: 'linkish', type: 'button', onclick: telemetryDetails }, 'See what we collect.')),
     usageStatus);
+  if (settings) telemetry.classList.add('minor');
   usage.setAttribute('aria-describedby', 'usage-details');
   /** @param {boolean} [enabled] */
   const preference = async (enabled) => {
@@ -15794,18 +15809,16 @@ async function servicesAgreement(o = {}) {
   const list = h('div', { class: 'svc-incs' }, sbis, mesh);
   /** What the access code opens, for Settings once the account is in the beta. */
   const betaItems = () => [
-    h('h3', { class: 'svc-soon-head svc-beta-head' }, h('span', { class: 'tag tag-beta' }, 'Beta'), 'With your access code'),
     item('addresses', '/brands/tubsdev.svg', 'tubs.dev addresses', 'Free web addresses for your tubs when you have no domain of your own.'),
     item('mqtt', '/brands/mqtt.svg', 'MQTT by shebang', 'For IoT applications.'),
-    item('turn', '/brands/webrtc.svg', 'TURN by shebang', 'WebRTC relay service for video streaming and calls, voice calls.', limits),
-    item('email', '/brands/email.svg', 'Email by shebang', 'Send email from your tubs, such as sign-in links, receipts and alerts.', emailLimits),
+    item('turn', '/brands/webrtc.svg', 'TURN by shebang', 'WebRTC relay service for video streaming and calls, voice calls.'),
+    item('email', '/brands/email.svg', 'Email by shebang', 'Send email from your tubs, such as sign-in links, receipts and alerts.'),
     item('inbox', '/brands/inbox.svg', 'Webhook inbox', 'A public address for webhooks that keeps them while a tub is offline and hands them over when it is back.'),
-
     item('ports', '/brands/portrelay.svg', 'Port relay', 'Forward TCP and UDP ports through a tubs.dev address.'),
   ];
   const info = h('p', { class: 'hint' }, icon('info', 14), 'Signing in to this dashboard with your shebang account is not a Shebang service. It works either way.');
-  const beta = btn('key', 'Enter beta code', { class: 'btn btn-small beta-open', onclick: () =>
-    setupDialog('Join the beta', close => accessCodeForm(() => { close(); if (o.changed) o.changed(); else void drawAccount(); })) });
+  const beta = minorRow('Beta services', 'Ask Braven for a Shebang beta code.', btn('key', 'Enter beta code', { class: 'btn btn-small beta-open', onclick: () =>
+    setupDialog('Join the beta', close => accessCodeForm(() => { close(); if (o.changed) o.changed(); else void drawAccount(); })) }));
   beta.hidden = true;
   let profile = o.status;
   const drawAccount = async () => {
@@ -15860,20 +15873,16 @@ async function servicesAgreement(o = {}) {
         }),
     });
     const portrait = accountPortrait(st.avatar ?? (st.sameAccount ? signedOwner.shebangAvatar : undefined), st.sameAccount);
+    const connect = btn('user', settings ? 'Connect your Shebang account' : 'Connect your shebang account', { class: settings ? 'btn btn-primary' : 'btn btn-small', onclick: () => connectShebangAccount(settings ? '#/settings/services' : '#/welcome/2').catch((e) => error.replaceChildren(errorBox(e))) });
     const label = (st.sameAccount ? shebangLabel(signedOwner) : undefined) ?? st.email;
     account.replaceChildren(
       st.connected && settings
-        ? identityCard(portrait, label ?? 'Shebang account', 'Your services account. How you sign in here is separate.',
-            ...(st.access === 'public' ? [] : [h('span', { class: 'tag tag-beta' }, 'Beta')]), disconnect)
+        ? identityCard(portrait, label ?? 'Shebang account', 'Services account, can differ from your sign-in', disconnect)
         : st.connected
         ? h('div', { class: 'row' }, h('span', { class: 'svc-connected' }, portrait, 'Connected as ', h('strong', {}, label ?? 'your shebang account')), disconnect)
-        : h(
-            'div',
-            { class: 'row' },
-            settings ? h('strong', {}, 'No services account connected') :
-              h('span', { class: 'muted small' }, 'Please read the Terms of Service (ToS) carefully.'),
-            btn('user', settings ? 'Connect your Shebang account' : 'Connect your shebang account', { class: settings ? 'btn btn-primary' : 'btn btn-small', onclick: () => connectShebangAccount(settings ? '#/settings/services' : '#/welcome/2').catch((e) => error.replaceChildren(errorBox(e))) }),
-          ),
+        : settings
+        ? identityCard(shebangMark(26), 'No services account connected', 'Services account, can differ from your sign-in', connect)
+        : h('div', { class: 'row' }, h('span', { class: 'muted small' }, 'Please read the Terms of Service (ToS) carefully.'), connect),
     );
   };
   const draw = () => {
@@ -15952,7 +15961,6 @@ async function servicesAgreement(o = {}) {
     settings ? null : info,
   );
   o.footer?.append(account);
-  if (settings && !o.status?.connected) o.footer?.append(info);
   void preference();
   draw();
   return form;

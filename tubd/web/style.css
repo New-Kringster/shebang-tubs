@@ -737,7 +737,6 @@ input.switch:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px;
 .svc-agree .consent { margin: 4px 0 0; font-size: 14px; color: var(--ink); }
 
 .svc-inc strong { display: flex; align-items: center; gap: 8px; }
-.tag-limits { color: var(--warn); border-color: color-mix(in oklab, var(--warn) 40%, transparent); font-size: 11px; }
 .svc-inc img[src$="mqtt.svg"] { background: oklch(0.96 0.004 30); }
 
 /* ---- History, snapshots, GitHub --------------------------------------------- */
@@ -941,8 +940,6 @@ input.switch:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px;
 @media (prefers-reduced-motion: reduce) { .svc-incs, .web-choice { transition: none; } }
 
 /* What Shebang services will add: named, but marked as not here yet. */
-.svc-soon-head { margin: 8px 0 0; font-size: 14px; font-weight: 650; color: var(--ink-2); }
-.svc-beta-head { display: flex; align-items: center; gap: 8px; }
 .tag-beta { color: var(--paused); border-color: color-mix(in oklab, var(--paused) 45%, transparent); }
 .beta-code { display: grid; gap: 10px; margin-top: 12px; padding: 14px 16px; border-radius: var(--r-md); border: 1px solid var(--edge); background: oklch(1 0 0 / 0.03); }
 .beta-code .beta-head { display: flex; align-items: center; gap: 8px; }
@@ -950,8 +947,6 @@ input.switch:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px;
 .beta-row { display: flex; gap: 8px; flex-wrap: wrap; }
 .beta-row input { flex: 1 1 200px; min-width: 0; text-transform: uppercase; letter-spacing: 0.06em; font-family: var(--font-mono); }
 .beta-row input::placeholder { letter-spacing: 0.06em; }
-.svc-soon { display: grid; gap: 10px; }
-.svc-soon .svc-inc { border-style: dashed; background: none; }
 
 /* Onboarding GitHub: a push travelling to a live tub, then one button. */
 .sparkles { width: 1.15em; height: 1.15em; margin-left: 4px; vertical-align: -0.2em; fill: var(--warn); }

@@ -2471,15 +2471,8 @@ dialog.usage-history {
 .an-tubs .unpublished a { flex: 1; overflow-wrap: anywhere; }
 .an-tubs .unpublished .switch { flex: none; }
 .an-tubs .unpublished .an-tub-figs:empty { display: none; }
-.needs-account .svc-footer { margin: 0 0 16px; }
 .needs-account .connect-card .identity-card { grid-template-columns: auto minmax(0,1fr) auto; }
 .needs-account .connect-card .identity-actions { grid-column: 3; }
-.needs-account .svc-account .row {
-  padding: 16px;
-  background: color-mix(in srgb,var(--ok) 8%,var(--surface));
-  border: 1px solid color-mix(in srgb,var(--ok) 45%,var(--edge));
-}
-.needs-account .svc-account .btn-primary { background: var(--ok); color: #10231e; }
 .needs-account .connect-card { opacity: .45; filter: grayscale(1); }
 .needs-account .svc-tbc { display: none; }
 .svc-footer { display: grid; gap: 12px; margin: 12px 0 18px; }
@@ -2494,7 +2487,6 @@ dialog.usage-history {
 .svc-guide .group-head { margin-top: 14px; }
 .svc-agree.off ~ .svc-guide .svc-incs { opacity: .7; filter: grayscale(1); }
 .settings-page :is(.svc-footer, [data-section=github] .fold-body) > .hint { max-width: none; }
-.settings-page .svc-agree > .beta-open { justify-self: start; }
 .settings-page .svc-agree > :empty { display: none; }
 .github-profile { display: inline-flex; align-items: center; gap: 7px; text-decoration: none; max-width: 100%; }
 .github-profile .icon { color: var(--ink-2); }
@@ -3091,7 +3083,6 @@ body .btn.finish-arranging {
   .settings-page .svc-inc .svc-copy > :empty { display: none; }
   .settings-page .svc-inc .svc-copy [role=alert] { grid-row: 4; }
   .settings-page .svc-inc .switch { grid-area: 1/3; justify-self: end; }
-  .settings-page .svc-inc .service-users { grid-column: 3; justify-self: end; }
   .settings-page .service-usage { grid-column: 1/3; min-width: 0; }
 }
 .account-meters { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:9px; }
@@ -3147,8 +3138,6 @@ body :is(.sharing-grid,.update-box) :is(input[type=text],input[type=email],input
 [data-relay=email] { --relay-accent:#8acbff; }
 [data-relay=inbox] { --relay-accent:#f0b580; }
 [data-relay=sbis],[data-relay=addresses] { --relay-accent:var(--ok); }
-.svc-inc .service-users { flex:none; margin-left:auto; }
-.svc-inc .service-users + .switch { margin-left:0; }
 
 /* Release preferences */
 .update-panel .update-box { padding:20px; gap:18px; border-color:var(--edge); background:var(--well); }
@@ -4177,11 +4166,11 @@ body .workspace .set-page > .set-sec > summary {
 .set-act { position: absolute; top: 20px; right: var(--pad); }
 
 /* A part of a section: a quiet name above its own rows. */
-body .workspace .set-page .set-sec :is(.group-head, .update-panel h3, .account-usage h3, .svc-soon-head) {
+body .workspace .set-page .set-sec :is(.group-head, .update-panel h3, .account-usage h3) {
   display: flex; align-items: center; gap: 10px; margin: 0; padding: 0; border: 0;
   color: var(--ink-2); font-size: 13px; font-weight: 600; letter-spacing: 0;
 }
-body .workspace .set-page .set-sec :is(.group-head, .update-panel > .update-row:has(> h3), .release-section > h3, .update-box > h3, .account-usage > .relay-heading, .svc-soon-head) {
+body .workspace .set-page .set-sec :is(.group-head, .update-panel > .update-row:has(> h3), .release-section > h3, .update-box > h3, .account-usage > .relay-heading) {
   display: flex; align-items: center; min-height: 32px; margin: 26px 0 8px; padding: 0; border: 0;
 }
 .set-sec :is(.update-row, .account-usage > .relay-heading) > .btn { margin-left: auto; }
@@ -4305,10 +4294,14 @@ body .workspace .set-sec .key-row.wanted { background: none; border-color: var(-
 .set-sec .activity-name { display: inline-flex; align-items: center; gap: 8px; }
 
 /* Services: what is said about one stays close to it. */
-body .workspace .set-sec .usage-choice { display: grid; gap: 2px; align-content: center; }
-.set-sec .usage-choice label { min-height: 0; }
-body .workspace .set-sec .usage-choice > .hint { margin: 0; padding: 0 60px 0 0; }
-.set-sec :is(.svc-incs, .svc-footer) { margin: 0; }
+body .workspace .set-sec .usage-choice { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 1px 14px; min-height: 52px; padding: 8px 0; }
+.set-sec .usage-choice label { display: contents; }
+.set-sec .usage-choice .switch { grid-area: 1 / 2 / span 2; }
+body .workspace .set-sec .usage-choice > .hint { grid-column: 1; max-width: none; margin: 0; padding: 0; }
+.set-sec .usage-choice > [role=status] { grid-column: 1 / -1; }
+body .workspace .set-page .set-sec :is(.svc-incs, .svc-footer, .account-usage) { margin: 0; }
+.set-sec .svc-agree { gap: 0; }
+.set-sec .svc-agree > .terms-notice { margin-bottom: 14px; }
 .set-sec .connect-manual { padding-top: 14px; border-top: 1px solid var(--line); }
 
 body .workspace .set-page .set-sec .account-usage > .relay-heading > h3 { color: var(--ink-2); font-size: 13px; }
@@ -4362,7 +4355,7 @@ body .workspace .set-page .set-sec .relay-box > :has(> p:only-child) { grid-colu
   body .workspace .set-page .set-sec .relay-box { grid-column: auto; }
   body .workspace .set-page .set-sec .relay-box:has(.service-actions > :nth-child(2)) { grid-column: span 2; }
   body .workspace .set-page .set-sec .relay-grid > :is(.relay-mesh, :has(.broker-part)), .set-sec .sharing-grid > .relay-box { grid-column: 1 / -1; }
-  .set-sec :is(.svc-incs > h3, .relay-grid > :not(.relay-box)) { grid-column: 1 / -1; }
+  .set-sec .relay-grid > :not(.relay-box) { grid-column: 1 / -1; }
 }
 .set-sec :is(.connect-rows, .update-panel) > p { margin: 0; padding: 0 0 12px; font-size: 12.5px; }
 .set-sec .connect-body { gap: 0; }
@@ -4370,32 +4363,37 @@ body .workspace .set-page .set-sec .rule { min-height: 44px; padding: 6px 0; }
 .set-sec .rules-full { display: grid; gap: 8px; margin: 0; padding: 0 0 0 18px; color: var(--ink-2); font-size: 13px; line-height: 1.5; }
 .set-sec .agent-used { flex: none; font-size: 13px; }
 
-/* A service: its mark, its name, what it is for, how much of it is used, on or off. */
-body .workspace .set-page .svc-inc { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto auto auto; align-items: center; gap: 0 12px; }
+/* A service: its mark, its name, what it is for, what it has used, on or off. The row opens its apps. */
+body .workspace .set-page .svc-inc { position: relative; display: grid; grid-template-columns: 32px minmax(0, 1fr) auto auto; align-items: center; gap: 0 14px; }
 .set-sec .svc-inc > img { width: 32px; height: 32px; }
 body .workspace .set-page .svc-inc > .svc-copy { display: grid; grid-area: auto; gap: 1px; }
 .set-sec .svc-inc > .svc-copy > :empty { display: none; }
-body .workspace .set-page .svc-inc > :is(.service-usage, .service-users, .switch) { grid-row: 1; justify-self: end; margin: 0; }
-.set-sec .svc-inc > .switch { grid-column: 5; }
-.set-sec .svc-inc > .service-users { grid-column: 4; }
-.set-sec .svc-inc > .service-usage { grid-column: 3; display: grid; justify-items: end; min-width: 0; }
+body .workspace .set-page .svc-inc > :is(.service-usage, .switch) { grid-row: 1; justify-self: end; margin: 0; }
+.set-sec .svc-inc > .switch { z-index: 1; grid-column: 4; }
+.set-sec .svc-inc > .service-usage { grid-column: 3; display: block; min-width: 0; }
 .set-sec .svc-inc .service-usage:empty { display: none; }
-.set-sec .svc-inc .account-stat { display: grid; grid-template-columns: auto; justify-items: end; gap: 0; }
-.set-sec .svc-inc .account-stat .account-number { order: -1; }
-.set-sec .svc-inc .account-stat .usage-num { font-size: 14px; }
-.set-sec .svc-inc .account-stat .usage-label { font-size: 11.5px; font-weight: 400; }
-.set-sec .svc-inc .account-stat:not([data-tone=warn]) .stat-track, .set-sec .svc-inc .account-stat:has(~ .account-stat) { display: none; }
-.set-sec .svc-inc .account-stat[data-tone=warn] .usage-num { color: var(--warn); }
-.set-sec .svc-inc .stat-track { width: 100%; }
-body .workspace .set-page .set-sec .svc-inc .service-users { min-height: 32px; padding: 0 8px; border-color: transparent; color: var(--ink-2); font-size: 12.5px; }
-body .workspace .set-page .set-sec .svc-inc .service-users:hover { color: var(--ink); background: var(--hover); }
-.set-sec .tag-limits { padding: 0 6px; border-color: transparent; background: #ffffff12; color: var(--ink-2); font-size: 11px; font-weight: 500; }
+.svc-name { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-align: left; cursor: pointer; }
+.svc-name::after { content: ''; position: absolute; inset: 0 -10px; border-radius: 12px; }
+.svc-name > .icon { color: var(--ink-3); transition: translate .16s, color .16s; }
+.svc-open:has(.svc-name:hover) .svc-name > .icon { color: var(--ink); translate: 2px 0; }
+.svc-name:hover::after { background: #ffffff0a; }
+.svc-name:focus-visible { outline: none; }
+.svc-name:focus-visible::after { outline: 2px solid var(--ink); outline-offset: -2px; }
+.svc-reading { color: var(--ink-2); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.svc-reading b { color: var(--ink); font-weight: 600; }
+.svc-reading[data-tone=warn] b { color: var(--warn); }
+.set-sec > summary > .tag-beta { padding: 1px 8px; font-size: 11.5px; }
+/* What the account allows, under the apps that use it. */
+.service-limits { margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 14px; line-height: 1.5; }
+.service-limits p { margin: 4px 0 12px; color: var(--ink-2); }
+.service-limits dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 20px; margin: 0; }
+.service-limits dt { color: var(--ink-2); }
+.service-limits dd { margin: 0; }
 .set-sec .limits-tools { display: flex; align-items: center; justify-content: space-between; min-height: 40px; }
 body .workspace .set-page .set-sec :is(.usage-choice strong, .limits-disclosure strong) { color: var(--ink-2); font-size: 13.5px; font-weight: 450; }
 body .workspace .set-page .set-sec :is(.usage-choice > .hint, .limits-disclosure > span) { font-size: 12.5px; }
 body .workspace .set-page .set-sec .limits-disclosure { min-height: 44px; }
 
-body .workspace .set-page .set-sec .svc-incs > .svc-beta-head { min-height: 0; margin: 14px 0 10px; }
 .set-sec .rule-add:has(+ .set-more) { padding-bottom: 14px; }
 .set-sec .dash-at { row-gap: 0; }
 .set-sec .dash-at > .btn-icon { height: 28px; min-height: 28px; }
@@ -4410,12 +4408,8 @@ body .workspace .set-page .set-sec .key-main > .muted { font-size: 13px; }
 .set-sec .key-row.wanted > .small { color: var(--warn); }
 
 @media (max-width: 480px) {
-  /* A phone keeps a service on one line: the count without its words, and a small mark for its apps. */
-  body .workspace .set-page .svc-inc { column-gap: 8px; }
-  .set-sec .svc-inc .account-stat > :is(.usage-label, .stat-track) { display: none; }
-  body .workspace .set-page .set-sec .svc-inc .service-users { width: 32px; padding: 0; }
-  body .workspace .set-page .set-sec .svc-inc .service-users > .icon:first-child:not(:only-child) { display: block; }
-  .set-sec .svc-inc .service-users > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  /* A phone keeps a service on one line: the count without its words. */
+  .svc-reading > span { display: none; }
   .set-sec .an-modes { flex-direction: row; }
   .set-sec .an-modes .seg-opt { justify-content: center; min-height: 38px; padding: 0 8px; }
   body .workspace .set-page .set-sec .settings-facts:not(:has(.btn)) { grid-template-columns: repeat(3, auto); gap: 12px; }
@@ -4437,6 +4431,9 @@ body .workspace .set-page .set-sec .key-main > .muted { font-size: 13px; }
   body .workspace .set-sec .identity-card:has(.identity-actions > :nth-child(2)) { flex-wrap: wrap; }
   .set-sec .identity-card:has(.identity-actions > :nth-child(2)) > .identity-copy { flex-basis: 60%; }
   .set-sec .agent-row > .agent-main { flex-basis: 100%; }
+  body .workspace .set-page .set-sec .svc-account .identity-card:has(.btn-primary) { flex-wrap: wrap; }
+  .set-sec .svc-account .identity-card:has(.btn-primary) > .identity-copy { flex-basis: 60%; }
+  .set-sec .svc-account .identity-actions:has(.btn-primary) { margin: 0 0 4px 46px; }
   .set-sec .an-tubs li:has(.an-tub-figs > *) > .an-tub { flex-basis: calc(100% - 60px); }
   .set-sec .an-tubs li:has(.an-tub-figs > *) > .switch { order: 1; }
   .set-sec .an-tubs li > .an-tub-figs { order: 2; flex-basis: 100%; }
