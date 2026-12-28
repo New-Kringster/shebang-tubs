@@ -1015,8 +1015,8 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('dialog .tpl-file');
   } },
   // Account and setup dialogs in Settings.
-  { name: 'settings-convert', mode: 'shebang-owner', hash: '#/settings/account', ready: '[data-section=account] button:has-text("Set up")', screenOnly: true, then: async p => {
-    await p.locator('[data-section=account] button:has-text("Set up")').click();
+  { name: 'settings-convert', mode: 'shebang-owner', hash: '#/settings/account', ready: '[data-section=account] button:has-text("Unlink")', screenOnly: true, then: async p => {
+    await p.locator('[data-section=account] button:has-text("Unlink")').click();
     await p.waitForSelector('dialog input[name=username]');
   } },
   { name: 'settings-password', hash: '#/settings/account', ready: '[data-section=account] .btn:has-text("Change password")', screenOnly: true, then: async p => {

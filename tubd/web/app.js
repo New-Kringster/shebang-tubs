@@ -13791,6 +13791,8 @@ async function showSettings(open) {
   if (desktopOwner) account.body.append(identityCard(icon('laptop', 24), 'This computer', 'Desktop signs you in with this profile.',
     btn('lock', 'Switch to a password', { class: 'btn btn-small', onclick: passwordDialog })));
   const unlink = async () => {
+    // Without a password there is nothing to go back to: this makes one.
+    if (!hasPassword && !desktopOwner) return passwordDialog();
     if (!await confirmDialog({ title: 'Unlink Shebang?', words: desktopOwner ? 'Sign in through Tubs Desktop on this computer.' : 'Sign in with your local username and password.', act: 'Unlink', danger: true })) return;
     try {
       await api('POST', '/v1/owner/shebang/unlink');
@@ -13803,11 +13805,9 @@ async function showSettings(open) {
   account.body.append(linked
     ? identityCard(accountPortrait(me.shebangAvatar, true), shebangLabel(me) ?? 'Shebang account', 'Shebang sign-in',
         ...(active ? [btn('gear', 'Manage account', { class: 'btn btn-small', onclick: () => manageShebang(active) })] : []),
-        // Without a password there is nothing to go back to: the row below makes one.
-        ...(hasPassword || desktopOwner ? [btn('x', 'Unlink', { class: 'btn btn-small btn-quiet btn-danger', onclick: unlink })] : []))
+        btn('x', 'Unlink', { class: 'btn btn-small btn-quiet btn-danger', onclick: unlink }))
     : identityCard(shebangMark(26), 'Shebang', 'Sign in with your Shebang account',
         btn('plus', 'Link account', { class: 'btn btn-small', onclick: () => linkDialog() })));
-  if (!hasPassword && !desktopOwner) account.body.append(minorRow('Local sign-in', 'Replace Shebang sign-in with a username and password', btn('user', 'Set up', { class: 'btn btn-small', onclick: passwordDialog })));
 
   const apiKey = fold('key', 'Instance API key');
   apiKey.body.append(keyBox);
