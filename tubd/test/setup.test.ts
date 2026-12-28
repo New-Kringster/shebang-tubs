@@ -317,7 +317,7 @@ describe('answering, over HTTP', () => {
     state.tubs.mine.source = { repo: 'braven/mine', url: 'x', branch: 'main', dir: '' };
     state.tubs.theirs = { ...state.tubs.theirs, outside: undefined, preview: { of: 'mine', pr: 3, sha: 'a', title: 't', url: 'u', fork: true } };
     await writeFile(file, JSON.stringify(state));
-    await writeFile(path.join(tub('theirs'), '.env'), 'STRIPE_SECRET_KEY=sk-the-owners\n');
+    for (const t of ['mine', 'theirs']) await writeFile(path.join(tub(t), '.env'), 'STRIPE_SECRET_KEY=sk-the-owners\n');
     await store.setSharedKey('NEW_KEY', 'v');
     for (const t of ['mine', 'theirs']) assert.equal((await env(t)).NEW_KEY, undefined, t);
     await store.settleTrust();
@@ -325,7 +325,9 @@ describe('answering, over HTTP', () => {
     assert.deepEqual([after.theirs.outside, after.theirs.granted], [true, ['STRIPE_SECRET_KEY']]);
     assert.equal(after.mine.outside, undefined, 'GitHub is not connected: it is asked later');
     await store.clearSource('mine');
-    assert.equal(JSON.parse(await readFile(file, 'utf8')).tubs.mine.outside, true, 'what said whose it is goes, so it is settled first');
+    const mine = JSON.parse(await readFile(file, 'utf8')).tubs.mine;
+    assert.equal(mine.outside, true, 'what said whose it is goes, so it is settled first');
+    assert.deepEqual(mine.guessed, ['STRIPE_SECRET_KEY'], 'which is not the owner giving it the key');
     await store.removeSharedKey('NEW_KEY');
   });
 

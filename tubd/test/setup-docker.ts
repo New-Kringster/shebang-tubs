@@ -230,6 +230,26 @@ try {
   assert.doesNotMatch(await readFile(path.join(root, 'tubs', 'own', '.env'), 'utf8'), /the-owners/);
   assert.equal((await record('own')).outside, true);
 
+  step('going back to the owner\'s version gives it the key again, and the next one of somebody else\'s still gets none');
+  const theirs = (await record('own')).version;
+  await store.revert('own', own.version!, 'owner');
+  assert.equal((await record('own')).outside, undefined);
+  assert.match(await readFile(path.join(root, 'tubs', 'own', '.env'), 'utf8'), /the-owners/);
+  await store.revert('own', theirs, 'owner');
+  assert.equal((await record('own')).outside, true);
+  assert.doesNotMatch(await readFile(path.join(root, 'tubs', 'own', '.env'), 'utf8'), /the-owners/);
+
+  step('nor when tubd only guessed whose the one before was');
+  await store.revert('own', own.version!, 'owner');
+  const unsure = JSON.parse(await readFile(path.join(store.stateDir, 'state.json'), 'utf8'));
+  unsure.tubs.own.source = { repo: 'braven/own', url: 'x', branch: 'main', dir: '' };
+  await writeFile(path.join(store.stateDir, 'state.json'), JSON.stringify(unsure));
+  await store.clearSource('own');
+  assert.match(await readFile(path.join(root, 'tubs', 'own', '.env'), 'utf8'), /the-owners/, 'it keeps what it had');
+  await store.deploy('own', await zipOf('own', 'needs: [API_KEY]\n', undefined, { '.tubd-outside': 'x', '.env': 'API_KEY=\n' }), undefined, 'agent');
+  assert.doesNotMatch(await readFile(path.join(root, 'tubs', 'own', '.env'), 'utf8'), /the-owners/);
+  assert.deepEqual([(await record('own')).guessed, (await record('own')).granted], [undefined, undefined]);
+
   step('what the owner uploads asks first, even for what is optional');
   assert.equal((await store.deploy('mine', await zipOf('mine', `setup: [${NAME}]\n`), undefined, 'owner')).setup?.hold, true);
   await assert.rejects(store.deploy('mine', await zipOf('mine', `setup: [${NAME}]\n`), undefined, 'controller'), /has not set it up yet/);

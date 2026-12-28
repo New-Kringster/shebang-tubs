@@ -219,11 +219,7 @@ try {
   assert.equal((await records()).pvw.outside, true);
   const theirs = (await records()).pvw.version;
 
-  step('and so does going back to such a version later');
-  const own = await records();
-  delete own.pvw.outside;
-  delete own[dark.name].outside;
-  await writeFile(stateFile, JSON.stringify({ tubs: own }));
+  step('going back to the owner\'s version, or to theirs, brings it back too');
   await store.revert('pvw', mainDeploy.version!, 'owner');
   assert.equal((await records()).pvw.outside, undefined);
   await store.revert('pvw', theirs, 'owner');

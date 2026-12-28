@@ -2548,11 +2548,12 @@ export class TubStore {
   }
 
   /** Marks a tub that was running already as somebody else's code: what it has from Shared keys, it keeps. */
-  private async setApart(name: string, rec: TubRecord): Promise<void> {
+  private async setApart(name: string, rec: TubRecord, guess = false): Promise<void> {
     const shared = await this.sharedValues();
     const has = [...parseEnv(await readText(path.join(this.tubDir(name), '.env')))].filter(([k, v]) => v !== '' && shared.get(k) === v).map(([k]) => k);
     rec.outside = true;
-    if (has.length) rec.granted = [...new Set([...(rec.granted ?? []), ...has])];
+    if (guess) rec.guessed = has;
+    else if (has.length) rec.granted = [...new Set([...(rec.granted ?? []), ...has])];
   }
 
   /**
@@ -2565,7 +2566,7 @@ export class TubStore {
     if (!rec || !foreign(rec) || rec.outside) return;
     if (rec.source && this.cfg.github?.connected && (await this.trustOf(name, rec.source).then(() => true, () => false))) return;
     const state = await this.state.read();
-    await this.setApart(name, state.tubs[name]!);
+    await this.setApart(name, state.tubs[name]!, true);
     await this.state.write(state);
   }
 
@@ -2628,7 +2629,7 @@ export class TubStore {
       const meta = await readMeta(dir).catch(() => undefined);
       const have = parseEnv(await readText(path.join(dir, '.env')).catch(() => '')).get(key) ?? '';
       const needs = !!meta && !foreign(state.tubs[tub]!) && askedKeys(meta).some((n) => n.key === key);
-      const theirs = foreign(state.tubs[tub]!) && !state.tubs[tub]!.granted?.includes(key);
+      const theirs = foreign(state.tubs[tub]!) && !state.tubs[tub]!.granted?.includes(key) && !state.tubs[tub]!.guessed?.includes(key);
       // A tub that took the old value from here gets the new one, needed or not; one with a value of its own keeps it,
       // and so does somebody else's app that happens to have the same.
       if (!(have !== '' && have === before && !theirs) && !(needs && have === '')) continue;
@@ -2912,8 +2913,8 @@ export class TubStore {
       const withheld: string[] = [];
       if (existing) {
         let kept = await readText(path.join(live, '.env'));
-        // The same code found to be somebody else's was marked so before (settleOwner, trustOf) and keeps what it has.
-        if (opts.outside && !prevRec!.outside) {
+        // The same code found to be somebody else's was marked so before (trustOf) and keeps what it has.
+        if (opts.outside && (!prevRec!.outside || prevRec!.guessed)) {
           const shared = await this.sharedValues();
           const its = [...parseEnv(kept)].filter(([k, v]) => v !== '' && !prevRec!.granted?.includes(k) && (shared.get(k) === v || prevRec!.setup?.withheld?.includes(k))).map(([k]) => k);
           if (its.length) kept = editEnv(kept, Object.fromEntries(its.map((k) => [k, null])));
@@ -3023,9 +3024,12 @@ export class TubStore {
         ...(source ? { source } : {}),
         ...(opts.outside ?? prevRec?.outside ? { outside: true as const } : {}),
         ...(prevRec?.granted?.length ? { granted: prevRec.granted } : {}),
+        ...(prevRec?.guessed && opts.outside === undefined ? { guessed: prevRec.guessed } : {}),
         ...(prevRec?.setup ? { setup: prevRec.setup } : {}),
         ...(opts.preview ? { preview: { ...opts.preview, ...(prevRec?.preview?.seeded ? { seeded: prevRec.preview.seeded } : {}) } } : prevRec?.preview ? { preview: prevRec.preview } : {}),
       };
+      // What somebody else's version was given is not for the next one that takes the owner's place.
+      if (!foreign(draft)) delete draft.granted;
       const open = await this.planSetup(staging, meta, draft, opts, prevRec);
       // Before anything is made for it elsewhere (a sign-in client) or built: a required key with no value stops here,
       // unless its owner is asked for it before the first start.
@@ -3168,7 +3172,7 @@ export class TubStore {
 
       // The new version in the history, before it is built: the history matches the folder even if the build fails.
       try {
-        draft.version = (await this.history.commit(name, live, opts.message, { by: opts.by, exclude: meta.export.exclude, github: opts.github, ...(draft.outside ? { outside: true } : {}) })) ?? (await this.history.head(name));
+        draft.version = (await this.history.commit(name, live, opts.message, { by: opts.by, exclude: meta.export.exclude, github: opts.github, outside: whose(draft) })) ?? (await this.history.head(name));
       } catch (err) {
         issues.push({ level: 'warning', message: `this version was not added to the tub's history: ${(err as Error).message}` });
       }
@@ -3362,10 +3366,11 @@ export class TubStore {
       await this.history.extract(name, sha, staging);
       // A fresh redeploy builds again and pulls; a revert starts from the images it kept.
       const images = opts.fresh ? new Map<string, string>() : await this.keptImages(name, sha, await buildServicesOf(staging).catch(() => []));
+      // An earlier version may be from when somebody else's code ran here, or the owner's still did.
+      const outside = opts.fresh ? undefined : await this.history.outside(name, sha);
       return await this.deployStaged(name, staging, {
         ...(images.size ? { images } : {}),
-        // An earlier version may be from when somebody else's code ran here.
-        ...(!opts.fresh && (await this.history.outside(name, sha)) ? { outside: true } : {}),
+        ...(outside !== undefined ? { outside } : {}),
         ...(opts.fresh ? { pull: true, ...(opts.fresh.noCache ? { noCache: true } : {}) } : {}),
         message: opts.message ?? `Reverted to ${sha.slice(0, 7)} (${subject.replace(/^Reverted to \w+ \((.*)\)$/, '$1')})`,
         by: opts.by,
@@ -3432,7 +3437,8 @@ export class TubStore {
     try {
       const dir = this.tubDir(name);
       const meta = await readMeta(dir).catch(() => undefined);
-      const sha = await this.history.commit(name, dir, message, { by, exclude: meta?.export.exclude, ...((await this.state.read()).tubs[name]?.outside ? { outside: true } : {}) });
+      const rec = (await this.state.read()).tubs[name];
+      const sha = await this.history.commit(name, dir, message, { by, exclude: meta?.export.exclude, ...(rec ? { outside: whose(rec) } : {}) });
       if (!sha) return;
       const state = await this.state.read();
       if (!state.tubs[name]) return;
@@ -6860,6 +6866,8 @@ const setupKeys = (meta: TubMeta): string[] => setupOf(meta).flatMap((s) => (s.t
  * a fork previewed, since before tubd kept it).
  */
 const foreign = (rec: TubRecord): boolean => !!rec.outside || (!!rec.source && rec.source.outside === undefined) || (rec.preview?.pr !== undefined && rec.preview.fork !== false);
+/** What a version's history says of whose code it is: nothing while nobody can tell. */
+const whose = (rec: TubRecord): boolean | undefined => (rec.guessed || (foreign(rec) && !rec.outside) ? undefined : !!rec.outside);
 
 async function readText(file: string): Promise<string> {
   try {

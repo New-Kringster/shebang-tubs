@@ -153,6 +153,8 @@ export interface TubRecord {
   outside?: true;
   /** Shared keys the owner gave such an app: it gets their new values too. */
   granted?: string[];
+  /** Counted as somebody else's only because nobody could tell: the shared keys it had. The next one's owner did not give it those. */
+  guessed?: string[];
 }
 
 export interface InstanceState {

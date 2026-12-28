@@ -58,6 +58,21 @@ describe('history', () => {
     assert.equal(list[0]!.github, 'braven/notes@abc');
   });
 
+  it('keeps whose code each version is, also when only that changed', async () => {
+    const dir = await tub('h4');
+    const h = new History(path.join(root, 'state4'));
+    const old = (await h.commit('h4', dir, 'from before'))!;
+    assert.equal(await h.outside('h4', old), undefined);
+    assert.equal(await h.commit('h4', dir, 'the same', { outside: false }), undefined, 'one from before stays as it is');
+    await writeFile(path.join(dir, 'compose.yaml'), 'services: { web: { image: nginx } }\n');
+    const theirs = (await h.commit('h4', dir, 'theirs', { outside: true }))!;
+    assert.equal(await h.commit('h4', dir, 'theirs again', { outside: true }), undefined);
+    assert.equal(await h.commit('h4', dir, 'nobody can tell'), undefined);
+    const mine = (await h.commit('h4', dir, 'the owner\'s copy', { outside: false }))!;
+    assert.deepEqual([await h.outside('h4', theirs), await h.outside('h4', mine)], [true, false]);
+    assert.deepEqual((await h.list('h4')).map((v) => v.files.length), [0, 1, 2]);
+  });
+
   it('writes out an earlier version, and leaves the tub\'s own export excludes out', async () => {
     const dir = await tub('h3');
     await mkdir(path.join(dir, 'cache'));
