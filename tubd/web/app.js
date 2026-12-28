@@ -13011,7 +13011,7 @@ function accountPortrait(url, mine = false) {
       const src = new URL(url, location.origin);
       const allowed = src.origin === location.origin || src.origin === 'https://avatars.githubusercontent.com' ||
         src.origin === 'https://lh3.googleusercontent.com' ||
-        (src.origin === 'https://auth.shebang.pro' && src.pathname.startsWith('/storage/v1/object/public/avatars/'));
+        (src.origin === 'https://auth.shebang.pro' && ['/storage/v1/object/public/avatars/', '/oauth/avatar/'].some(at => src.pathname.startsWith(at)));
       if (allowed && !src.username && !src.password) {
         const photo = h('img', { class: 'account-photo', alt: '', referrerpolicy: 'no-referrer' });
         photo.addEventListener('error', () => photo.remove(), { once: true });

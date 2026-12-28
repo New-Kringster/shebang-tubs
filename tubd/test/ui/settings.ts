@@ -145,6 +145,14 @@ try {
   await account.locator('.account-photo').first().waitFor();
   await changePhoto('sam', null);
   await page.waitForSelector('.owner-portrait .account-photo', { state: 'detached' });
+  for (const at of ['storage/v1/object/public/avatars/sam/1.png', 'oauth/avatar/key?v=1']) {
+    const photo = 'https://auth.shebang.pro/' + at;
+    await page.route(photo, r => r.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>' }));
+    await changePhoto('sam', photo);
+    await account.locator(`.account-photo[src="${photo}"]`).first().waitFor();
+    // A picture the policy blocks or that can't load is taken out again.
+    await page.waitForFunction(src => [...document.querySelectorAll('.account-photo')].some(i => i instanceof HTMLImageElement && i.src === src && i.complete && i.naturalWidth), photo);
+  }
   await changePhoto('sam', '/mock-avatar.svg?v=2');
   await account.locator('.account-photo[src$="?v=2"]').first().waitFor();
   await page.locator('[data-nav=account] .account-photo[src$="?v=2"]').waitFor();

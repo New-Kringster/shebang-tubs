@@ -367,7 +367,9 @@ export class ShebangServices {
     };
     if (!this.saved) return { connected: false, ...base };
     // Refresh the tier and access (Braven may have approved the account or let it in); fall back to what we knew.
+    const { key } = this.saved;
     const acct = await this.call<{ email?: string; tier?: string; access?: ServicesAccess; limits?: unknown; avatar_sub?: string; avatar_url?: string }>('GET', isOwner ? '/v1/account?profile=1' : '/v1/account').catch(() => undefined);
+    if (this.saved?.key !== key) return this.status(isOwner); // connected to another account meanwhile, or to none
     if (acct) await this.remember(acct);
     return { connected: true, ...base, ...(isOwner && acct?.avatar_url ? { avatar: acct.avatar_url } : {}),
       ...(isOwner && acct?.avatar_sub && isOwner(acct.avatar_sub) ? { sameAccount: true as const } : {}), email: this.saved.email, tier: this.saved.tier, access: this.saved.access ?? 'beta', limits: acct?.limits };

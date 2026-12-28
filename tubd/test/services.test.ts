@@ -134,6 +134,29 @@ describe('connecting shebang services and provisioning apps', () => {
     await auth.unlinkShebang();
   });
 
+  it('an answer about an account that was replaced meanwhile is asked again', async () => {
+    const inner = services as unknown as { fetch: typeof fetch; saved: { key: string; email?: string } };
+    const [realFetch, realSaved, original] = [inner.fetch, inner.saved, fake.state.profile];
+    fake.state.keys.add('another-account');
+    let asked = 0;
+    inner.fetch = async (...args) => {
+      const res = await realFetch(...args);
+      if (++asked === 1) {
+        inner.saved = { ...realSaved, key: 'another-account', email: 'another@example.com' };
+        fake.state.profile = { avatar_sub: 'someone-else', avatar_url: 'https://avatars.githubusercontent.com/u/3' };
+      }
+      return res;
+    };
+    try {
+      const st = await services.status((sub) => sub === 'owner-sub');
+      assert.equal(asked, 2);
+      assert.deepEqual([st.sameAccount, st.avatar], [undefined, 'https://avatars.githubusercontent.com/u/3']);
+    } finally {
+      [inner.fetch, inner.saved, fake.state.profile] = [realFetch, realSaved, original];
+      fake.state.keys.delete('another-account');
+    }
+  });
+
   it('says whether the services account is the one the owner signs in with, by its ID alone', async () => {
     const same = async (headers: Record<string, string> = ownerHeaders()) => {
       const st = await (await fetch(base + '/v1/services?profile=true', { headers })).json();
