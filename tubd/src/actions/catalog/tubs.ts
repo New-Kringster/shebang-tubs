@@ -348,9 +348,10 @@ export const tubActions: Action[] = [
     id: 'tub.env', method: 'GET', path: '/v1/tubs/:name/env', group: 'apps',
     sensitive: (i) => i.reveal === true,
     title: 'Show {name}\'s environment',
-    doc: 'The tub\'s .env key by key: {vars: [{key, set, length, value?, needed?, about?, managed?}], missing}. Values only with reveal. needed: tub.yaml needs it; missing: the needed keys with no value; managed: tubd writes it (sign-in, shebang services).',
+    doc: 'The tub\'s .env key by key: {vars: [{key, set, length, value?, needed?, about?, managed?}], missing}. Values only with reveal. needed: tub.yaml needs it; missing: the needed keys with no value; managed: tubd writes it (sign-in, shebang services). The owner also gets the values of plain settings, such as a port (plain: true).',
     input: { name, reveal: s.opt(s.bool('include the values', { in: 'query' })) },
-    run: (i, _c, d) => d.store.env(i.name, i.reveal === true),
+    // The owner reads plain settings at once. Only they do: an agent asks for values, and that is on record.
+    run: (i, c, d) => d.store.env(i.name, { reveal: i.reveal === true, plain: c.by === 'owner' }),
   }),
   action({
     id: 'tub.env.set', method: 'PUT', path: '/v1/tubs/:name/env', group: 'apps',

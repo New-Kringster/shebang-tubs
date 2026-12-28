@@ -106,7 +106,7 @@ try {
   await click('fleet').catch(() => page.locator('[data-key=go-machines]').click());
   await title('Machines');
   await shot('machines');
-  for (const word of ['Add address', 'Needs sign-in', 'live view', '127.0.0.1']) assert(!(await page.locator('main').innerText()).includes(word), word);
+  for (const word of ['Add an address', 'Needs sign-in', 'live view', '127.0.0.1']) assert(!(await page.locator('main').innerText()).includes(word), word);
 
   // The dashboard of the machine that is away.
   const nas = await row('nas');

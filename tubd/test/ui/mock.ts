@@ -77,12 +77,14 @@ function envOf(name: string, reveal: boolean) {
         { key: 'DATABASE_URL', value: 'postgres://notes:7f3kq9@db:5432/notes', managed: false },
         { key: 'SECRET_KEY', value: 'b1e9c0d4a7f2e8c65d3a91b0e7c4f2a8' },
         { key: 'SMTP_HOST', value: '', needed: true, about: 'The mail server notes sends sign-in links through, such as smtp.fastmail.com.' },
-        { key: 'LOG_LEVEL', value: 'info' },
+        { key: 'LOG_LEVEL', value: 'info', plain: true },
+        { key: 'PORT', value: '3000', plain: true },
+        { key: 'TZ', value: 'Asia/Singapore', plain: true },
         { key: 'OPENAI_API_KEY', value: 'sk-proj-7Qm2xV9b0Lr4TyWn8eHj3uZa6cFd1Gk', needed: true, about: 'Summaries of long notes.', shared: true },
         { key: 'TUB_AUTH_CLIENT_ID', value: 'tubs_notes_4b1f', managed: true },
       ]
-    : [{ key: 'PORT', value: '3000' }];
-  const out = vars.map((v) => ({ key: v.key, set: v.value !== '', length: v.value.length, ...(reveal ? { value: v.value } : {}), ...(v.needed ? { needed: true, about: v.about } : {}), ...(v.managed ? { managed: true } : {}), ...('shared' in v && v.shared ? { shared: true } : {}) }));
+    : [{ key: 'PORT', value: '3000', plain: true }];
+  const out = vars.map((v) => ({ key: v.key, set: v.value !== '', length: v.value.length, ...(reveal || 'plain' in v ? { value: v.value } : {}), ...('plain' in v ? { plain: true } : {}), ...(v.needed ? { needed: true, about: v.about } : {}), ...(v.managed ? { managed: true } : {}), ...('shared' in v && v.shared ? { shared: true } : {}) }));
   return { vars: out, missing: out.filter((v) => v.needed && !v.set).map((v) => v.key) };
 }
 

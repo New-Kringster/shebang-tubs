@@ -42,7 +42,7 @@ try {
   assert.equal(set.applied, true);
   assert.deepEqual(set.missing, []);
   assert.equal(await get(d.port!), "hello $there 'friend'");
-  assert.equal((await store.env('envy', true)).vars.find((v) => v.key === 'GREETING')?.value, "hello $there 'friend'");
+  assert.equal((await store.env('envy', { reveal: true })).vars.find((v) => v.key === 'GREETING')?.value, "hello $there 'friend'");
   assert.equal((await stat(path.join(root, 'tubs', 'envy', '.env'))).mode & 0o777, 0o600);
 
   step('a stopped tub stays stopped and reads it when it starts');

@@ -5412,15 +5412,16 @@ export class TubStore {
   }
 
   /**
-   * The tub's .env one key at a time: values only with `reveal`. Keys
+   * The tub's .env one key at a time: values only with `reveal`, or with
+   * `plain` those of settings that don't look like a secret. Keys
    * tub.yaml needs are listed even when .env lacks them, and `missing` names
    * the ones with no value.
    */
-  async env(name: string, reveal = false): Promise<EnvView> {
+  async env(name: string, { reveal = false, plain = false } = {}): Promise<EnvView> {
     await this.known(name);
     const dir = this.tubDir(name);
     const meta = await readMeta(dir).catch(() => undefined);
-    return envView(await readText(path.join(dir, '.env')), { ...(meta?.needs ? { needs: meta.needs } : {}), managed: MANAGED_ENV, shared: await this.sharedValues(), reveal });
+    return envView(await readText(path.join(dir, '.env')), { ...(meta?.needs ? { needs: meta.needs } : {}), managed: MANAGED_ENV, shared: await this.sharedValues(), reveal, plain });
   }
 
   /**

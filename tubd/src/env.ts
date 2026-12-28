@@ -10,8 +10,10 @@ export interface EnvVar {
   set: boolean;
   /** The value's length, so a read without values still tells a short one from a long one. */
   length: number;
-  /** Only when the read asked to see values. */
+  /** Only when the read asked to see values, or for a plain setting the owner reads. */
   value?: string;
+  /** Neither its name nor its value looks like a secret. Told only to the owner. */
+  plain?: boolean;
   /** tub.yaml needs it. */
   needed?: boolean;
   /** What tub.yaml says it is for. */
@@ -49,18 +51,33 @@ export function parseEnv(text: string): Map<string, string> {
   return out;
 }
 
-export function envView(text: string, o: { needs?: EnvNeed[]; managed?: Set<string>; shared?: Map<string, string>; reveal?: boolean } = {}): EnvView {
+const SECRET_NAME = /KEY|SECRET|TOKEN|PASS|PWD|AUTH|CRED|PRIVATE|SALT|HASH|SIGN|CERT|DSN|HOOK|COOKIE|SESSION|SEED|JWT|PIN(?!G)|OTP|CODE|LICEN[CS]E|CRYPT|CONN|DATABASE_URL|DB_URL|(^|_)(URI|USER|LOGIN|EMAIL)/i;
+/**
+ * Whether a setting can be read on the page without asking for it: a port, a
+ * log level, a time zone. Anything in doubt counts as a secret.
+ */
+export function plainSetting(key: string, value: string): boolean {
+  if (SECRET_NAME.test(key) || value.length > 120 || /[^\x20-\x7e]/.test(value)) return false;
+  // An address with a sign-in or a query, and an address of a person.
+  if (/@|\?|^data:/.test(value)) return false;
+  // A long run of letters and digits is a key, whatever it is called.
+  return !/[A-Za-z0-9]{20,}/.test(value) && !/[A-Za-z0-9+/=_-]{16,}/.test(value.replace(/^https?:\/\/[a-z0-9.-]+(:\d+)?/i, '').replace(/[A-Za-z]+(?=[-_/ ]|$)/g, ''));
+}
+
+export function envView(text: string, o: { needs?: EnvNeed[]; managed?: Set<string>; shared?: Map<string, string>; reveal?: boolean; plain?: boolean } = {}): EnvView {
   const values = parseEnv(text);
   const needs = new Map((o.needs ?? []).map((n) => [n.key, n] as const));
   const keys = [...values.keys(), ...[...needs.keys()].filter((k) => !values.has(k))];
   const vars = keys.map((key): EnvVar => {
     const v = values.get(key) ?? '';
     const need = needs.get(key);
+    const plain = o.plain && v !== '' && plainSetting(key, v);
     return {
       key,
       set: v !== '',
       length: v.length,
-      ...(o.reveal && values.has(key) ? { value: v } : {}),
+      ...((o.reveal && values.has(key)) || plain ? { value: v } : {}),
+      ...(plain ? { plain } : {}),
       ...(need ? { needed: true, ...(need.about ? { about: need.about } : {}) } : {}),
       ...(o.managed?.has(key) ? { managed: true } : {}),
       ...(v !== '' && o.shared?.get(key) === v ? { shared: true } : {}),

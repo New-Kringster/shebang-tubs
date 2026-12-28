@@ -79,7 +79,7 @@ try {
     assert.equal(await page.locator('.relay-dialog').getByText('Remove').count(),0);
     await page.getByLabel('Open flashdeck').click();
     await page.waitForURL('**#/tub/flashdeck/services');
-    await page.waitForSelector('.svc');
+    await page.waitForSelector('.net-svc');
     await open('relay-hosted','services');
     await page.locator('.svc-inc').filter({hasText:'Webhook inbox'}).getByText('Apps').click();
     await page.getByText('2 inboxes').waitFor();
@@ -189,13 +189,13 @@ try {
     assert.equal((await del).postDataJSON().kind,'deleteAddress');
     await sharing.getByText('photos.example.com',{exact:true}).waitFor({state:'detached'});
     await page.goto(mock.url+'/?mode=sharing-guest#/tub/chiambucket-archive/services');
-    await page.getByRole('button',{name:'More for v4',exact:true}).click();
-    await page.locator('.menu-item:visible').filter({hasText:'Put online'}).click();
-    await page.locator('.domain-pick:visible').selectOption('example.com');
+    await page.click('.net-web .net-empty');
+    await page.locator('.add-address').getByLabel('Service',{exact:true}).selectOption('v4');
+    await page.locator('.add-address').getByLabel('Domain',{exact:true}).selectOption('example.com');
     const posted=page.waitForRequest(r=>r.url().endsWith('/v1/tubs/chiambucket-archive/addresses'));
     await page.route('**/v1/tubs/chiambucket-archive/addresses',r=>r.fulfill({json:{}}));
-    await page.locator('.chip-form:visible .btn-primary').click();
-    assert.equal((await posted).postDataJSON().domain,'example.com');
+    await page.locator('.add-address .btn-primary').click();
+    assert.deepEqual((await posted).postDataJSON(),{label:'chiambucket-archive-v4',service:'v4',domain:'example.com'});
     await page.context().grantPermissions(['clipboard-read','clipboard-write']);
     for(const service of ['broker','ports']){
       await open('relay-empty','mesh');

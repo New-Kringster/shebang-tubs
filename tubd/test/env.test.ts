@@ -1,7 +1,7 @@
 // A tub's .env, one key at a time.
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { editEnv, envView, parseEnv } from '../src/env.ts';
+import { editEnv, envView, parseEnv, plainSetting } from '../src/env.ts';
 import { TubError } from '../src/errors.ts';
 import { parseMeta } from '../src/meta.ts';
 
@@ -19,6 +19,18 @@ describe('.env by key', () => {
     assert.deepEqual(view.vars[3], { key: 'GONE', set: false, length: 0, needed: true });
     assert.deepEqual(view.missing, ['EMPTY', 'GONE']);
     assert.equal(envView('A=secret\n', { reveal: true }).vars[0]!.value, 'secret');
+  });
+
+  it('reads plain settings to the owner, and nothing that may be a secret', () => {
+    for (const [k, v] of [['PORT', '3000'], ['LOG_LEVEL', 'info'], ['TZ', 'Asia/Singapore'], ['BASE_URL', 'https://notes.example.com/app'], ['NODE_ENV', 'production'], ['SMTP_HOST', 'smtp.fastmail.com'], ['MAX_CONCURRENT_JOBS', '10']] as const) assert.ok(plainSetting(k, v), k);
+    for (const [k, v] of [
+      ['SECRET_KEY', 'x'], ['DB_PASSWORD', 'x'], ['GITHUB_TOKEN', 'x'], ['ADMIN_USER', 'braven'], ['CONTACT', 'me@example.com'],
+      ['DATABASE_URL', 'postgres://db/notes'], ['REDIS', 'redis://:pw@cache:6379'], ['FEED', 'https://example.com/feed?id=1'],
+      ['ALERTS', 'https://discord.com/api/webhooks/123456789012345678/aZ09bY18cX27dW36'], ['THING', 'b1e9c0d4a7f2e8c65d3a91b0e7c4f2a8'], ['WORDS', 'correcthorsebatterystaple'], ['LONG', 'word '.repeat(40)],
+    ] as const) assert.ok(!plainSetting(k, v), k);
+    const text = 'PORT=3000\nSECRET_KEY=abc\n';
+    assert.deepEqual(envView(text, { plain: true }).vars, [{ key: 'PORT', set: true, length: 4, value: '3000', plain: true }, { key: 'SECRET_KEY', set: true, length: 3 }]);
+    assert.equal(envView(text).vars[0]!.value, undefined);
   });
 
   it('changes keys in place, adds new ones at the end, removes with null', () => {
