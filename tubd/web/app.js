@@ -341,6 +341,7 @@ const ICONS = {
   camera: ['M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z', ['c', 12, 13, 3]],
   undo: ['M9 14 4 9l5-5', 'M4 9h10.5a5.5 5.5 0 0 1 0 11H11'],
   github: [['f', 'M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12']],
+  'pull-request': [['c', 18, 18, 3], ['c', 6, 6, 3], 'M13 6h3a2 2 0 0 1 2 2v7', 'M6 9v12'],
   branch: ['M6 3v12', ['c', 18, 6, 3], ['c', 6, 18, 3], 'M18 9a9 9 0 0 1-9 9'],
   tag: ['M12.6 2.6A2 2 0 0 0 11.2 2H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4z', ['c', 7.5, 7.5, 0.6]],
   'eye-off': ['M10.7 5.1A10.7 10.7 0 0 1 22 12a11 11 0 0 1-1.4 2.5', 'M14.1 14.2a3 3 0 0 1-4.2-4.2', 'M17.5 17.5A10.7 10.7 0 0 1 2 12a10.8 10.8 0 0 1 4.4-5.4', 'M2 2l20 20'],
@@ -9666,8 +9667,8 @@ function deploySettings(name, after, previews, open, toggle) {
       } },
     ], 'btn-quiet btn-small'));
 
-    /** A switch that changes something at once. @param {string} title @param {string} about @param {boolean} on @param {(on: boolean) => Promise<unknown>} set */
-    const row = (title, about, on, set) => {
+    /** A switch that changes something at once. @param {string} ic @param {string} title @param {string} about @param {boolean} on @param {(on: boolean) => Promise<unknown>} set */
+    const row = (ic, title, about, on, set) => {
       const sw = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: on, disabled: busy, 'aria-label': title });
       sw.addEventListener('change', async () => {
         sw.disabled = true;
@@ -9678,14 +9679,14 @@ function deploySettings(name, after, previews, open, toggle) {
         if (latest) draw(latest);
         /** @type {HTMLElement | null} */ (switches.querySelector(`.switch[aria-label="${title}"]`))?.focus({ preventScroll: true });
       });
-      return h('label', { class: 'repo-switch' }, h('span', {}, h('strong', {}, title), h('small', {}, about)), sw);
+      return h('label', { class: 'repo-switch' }, h('i', { class: 'repo-icon' }, icon(ic, 19)), h('span', {}, h('strong', {}, title), h('small', {}, about)), sw);
     };
     /** @param {Record<string, unknown>} body */
     const save = (body) => api('PUT', `${base}/source/settings`, body);
     switches.replaceChildren(
-      row('Deploy each push', auto ? 'Except with [skip cd]' : 'Use Deploy now instead', auto, (on) => save({ autoDeploy: on })),
-      row('Roll back failed deploys', 'Code only. Data stays.', src.onFailure === 'revert', (on) => save({ onFailure: on ? 'revert' : 'keep' })),
-      row('Preview pull requests', p.on && running ? `${running} running` : 'A copy of the app for each', p.on, () => toggle()));
+      row('upload', 'Deploy each push', auto ? 'Except with [skip cd]' : 'Use Deploy now instead', auto, (on) => save({ autoDeploy: on })),
+      row('undo', 'Roll back failed deploys', 'Code only. Data stays.', src.onFailure === 'revert', (on) => save({ onFailure: on ? 'revert' : 'keep' })),
+      row('pull-request', 'Preview pull requests', p.on && running ? `${running} running` : 'A copy of the app for each', p.on, () => toggle()));
   };
   return { el: f.el, draw };
 }
