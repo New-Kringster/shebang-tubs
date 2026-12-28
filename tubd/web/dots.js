@@ -352,6 +352,28 @@ export function shootingStar(g, p, x, y, tail = 34) {
   }
 }
 
+const SHOWER = 9;
+/**
+ * The shooting stars in the air `since` seconds after the star was given: a
+ * shower, then one every few seconds. `x` is where each enters at the top, a
+ * share of the width, and `p` how far along it is.
+ * @param {number} since
+ */
+export function fallingStars(since) {
+  /** @type {{ x: number, p: number, tail: number }[]} */
+  const out = [];
+  const add = (/** @type {number} */ seed, /** @type {number} */ start) => {
+    const next = seeded(seed * 7919 + 13);
+    next();
+    const p = (since - start - next() * 0.25) / (0.95 + next() * 0.45);
+    if (p > 0 && p < 1) out.push({ x: 0.5 + ((seed * 0.618) % 1) * 0.7, p, tail: 24 + next() * 22 });
+  };
+  for (let i = 0; i < SHOWER; i++) add(i + 1, 0.5 + i * 0.3);
+  const turn = Math.floor((since - 6) / 4);
+  if (turn >= 0) add(turn + 100, 6 + turn * 4 + 1);
+  return out;
+}
+
 /** The first `size` dots of a five-pointed star. @param {number} x @param {number} y from its middle @param {number} r */
 export function inStar(x, y, r) {
   const turn = ((Math.atan2(x, -y) / (Math.PI * 2)) * 5 + 5.5) % 1, slice = (Math.abs(turn - 0.5) * Math.PI * 2) / 5;

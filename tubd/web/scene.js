@@ -3,7 +3,7 @@
 // sea follows the machine's CPU over the last seven days. It is a decoration:
 // nothing on the card says so, and Tubbie rides it.
 import {
-  aurora, clamp, color, colors, dayGrid, daySquares, Dots, FOAM, inStar, MINT, moon, NIGHT_SEA, play, ring, SEA, seeded, shade, stars, still, sun, threshold,
+  aurora, clamp, color, colors, dayGrid, daySquares, Dots, fallingStars, FOAM, inStar, MINT, moon, NIGHT_SEA, play, ring, SEA, seeded, shade, stars, still, sun, threshold,
 } from './dots.js';
 import { dreams, glitter, lidAt, plankton, TURN, wishes } from './night.js';
 import { floatMascot } from './tubbie.js';
@@ -540,26 +540,51 @@ export function channelScene(night) {
 // ---- The star for the project --------------------------------------------------------
 
 const GOLD = colors('#fff3c4 #ffdb6b #ffb840 #e88a24');
-/** A star in a night sky: dots until the reader has given one, then solid gold. */
+/** A star in a night sky: dots until the reader has given one, then solid gold, with shooting stars. */
 export function starScene() {
   const g = new Dots(300, 120), el = g.canvas;
-  let given = false, filled = 0, before = 0, look = 0, aim = 0;
+  let given = false, filled = 0, before = 0, look = 0, aim = 0, since = 0, flying = false;
   const draw = (/** @type {number} */ time) => {
     const host = el.parentElement, wide = host?.clientWidth ?? 0, tall = host?.clientHeight ?? 0;
     if (!wide) return;
     if (Math.ceil(wide / g.dot) !== g.w || Math.ceil(tall / g.dot) !== g.h) g.resize(wide, tall);
+    else if (!flying && time > before && time - before < 0.12) return;
     const step = clamp(time - before, 0, 0.3);
     before = time;
+    since = given ? since + step : 0;
+    const falling = still() ? [] : fallingStars(since);
+    // Only what moves fast needs every frame.
+    flying = falling.length > 0;
     filled = still() ? Number(given) : clamp(filled + (given ? step / 0.9 : -step));
     look = clamp(look + (aim ? step * 3 : -step * 3));
     g.clear();
     stars(g, Math.round(g.w / 9), time, 0, 1, { x0: g.w * 0.3 });
     const r = Math.min(g.h * 0.4, 30), cx = g.w - r - Math.min(26, g.w * 0.05), cy = g.h * 0.52;
+    // Its light reaches toward the words but not behind them, a little more once it is whole or pointed at.
+    const reach = Math.min(g.w * (g.w < 260 ? 0.34 : 0.55), r * 8), light = 0.24 + 0.1 * look + 0.1 * filled + 0.03 * Math.sin(time * 0.9);
+    for (let y = 0; y < g.h; y++)
+      for (let x = Math.max(0, Math.floor(cx - reach)); x < g.w; x++) g.dither(x, y, /** @type {number} */ (GOLD[2]), light * clamp(1 - Math.hypot(x - cx, (y - cy) * 1.6) / reach) ** 1.5, 0.6);
+    // They fall behind the star, each with a little dark around it, and go out before they reach the words.
+    const narrow = g.w < 260, edge = narrow ? g.w * 0.56 : Math.max(128, g.w * 0.24), slope = narrow ? 1.05 : 0.45, melt = narrow ? 18 : 46;
+    for (const { x, p, tail } of falling) {
+      const long = narrow ? tail * 0.8 : tail * 1.5, down = p * (g.h + long * slope * 0.7) - 2, left = (narrow ? 0.62 + x * 0.6 : x) * g.w - down / slope;
+      const seen = (/** @type {number} */ px) => clamp((px - edge) / melt);
+      for (let i = -3; i < long; i++) {
+        const px = Math.floor(left + i), py = Math.floor(down - i * slope), wide = Math.round(3 - (i / long) * 2);
+        if (seen(px) > threshold(px, py)) for (let k = -wide; k <= wide; k++) if (px >= 0 && px < g.w && py + k >= 0 && py + k < g.h) g.ink[(py + k) * g.w + px] = 0;
+      }
+      for (let i = 0; i < long; i++) {
+        const px = left + i, py = down - i * slope, v = (1 - i / long) * seen(px), c = /** @type {number} */ (GOLD[i < 6 ? 0 : i < long * 0.55 ? 1 : 2]);
+        if (v * 1.3 > threshold(i * 3, i)) g.set(px, py, c, clamp(v * 1.8));
+        if (v > 0.5 && v - 0.35 > threshold(i, i * 3)) g.set(px, py + 1, c, v);
+      }
+      for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) if (Math.abs(a) + Math.abs(b) <= 2) g.set(left + a, down + b, a || b ? /** @type {number} */ (GOLD[0]) : 0xffffffff, seen(left) * (Math.abs(a) + Math.abs(b) === 2 ? 0.55 : 1));
+    }
     for (let y = -r * 3; y <= r * 3; y++)
       for (let x = -r * 3; x <= r * 3; x++) {
         const px = Math.floor(cx + x), py = Math.floor(cy + y), far = Math.hypot(x, y);
         if (inStar(x, y, r)) {
-          const wave = 0.22 + 0.12 * Math.sin(time * 1.6 - y * 0.12) + look * 0.4;
+          const wave = 0.62 + 0.1 * Math.sin(time * 1.6 - y * 0.12) + look * 0.2;
           // It fills from the bottom up.
           const v = filled >= 1 ? 1 : (r - y) / (2 * r) < filled * 1.15 ? 1 : wave;
           if (v > threshold(px, py)) g.set(px, py, shade(GOLD, (x * 0.4 + y + r * 0.7) / (2 * r), px, py));
@@ -575,7 +600,7 @@ export function starScene() {
     }
     g.show();
   };
-  play(el, draw);
+  play(el, draw, 30);
   return {
     el,
     /** @param {boolean} on */
