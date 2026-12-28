@@ -708,6 +708,9 @@ describe('with a saved key', () => {
     assert.equal(bad.code, 1);
     const badOut = JSON.parse(bad.stdout);
     assert.deepEqual([badOut.health.state, badOut.health.reason, badOut.health.logs], ['failed', 'web keeps restarting', 'boom\n']);
+    const waits = await run(['deploy', dir, '--wait', '--name', 'unanswered'], { config: cfg.dir });
+    assert.equal(waits.code, 0, 'waiting for its owner is not a failed deploy');
+    assert.equal(JSON.parse(waits.stdout).health.state, 'setup');
     const reverted = await run(['deploy', dir, '--revert-on-failure'], { config: cfg.dir });
     assert.equal(reverted.code, 1);
     assert.equal(JSON.parse(reverted.stdout).reverted.from, 'broken-sha');
