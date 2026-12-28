@@ -14,7 +14,7 @@ import { run } from '../run.ts';
 import { tubAlias, type Edge } from '../edge.ts';
 import type { ShebangServices } from '../shebang-services.ts';
 import type { Holds } from '../parts/hold.ts';
-import { brokerImages, checkMember, relayProject } from './setup.ts';
+import { BROKER_NOTE, brokerImages, checkMember, relayProject } from './setup.ts';
 
 type Member = Parameters<typeof checkMember>[0];
 type Cmd = (args: string[], input?: string) => Promise<void>;
@@ -194,7 +194,8 @@ export class RelaySettings {
     this.hosted = hosted;
     const setup = command ?? (async (args: string[], input?: string) => {
       try {
-        await run(process.execPath,[path.join(import.meta.dirname,'setup.ts'), ...args],{input});
+        const out = await run(process.execPath,[path.join(import.meta.dirname,'setup.ts'), ...args],{input,mergeStderr:true});
+        for (const line of out.split('\n')) if (line.startsWith(BROKER_NOTE)) console.error(line);
       } catch {
         throw new TubError(409,'Relay setup failed. Check the TLS certificate, Docker and port availability, then retry.');
       }

@@ -59,11 +59,18 @@ export function frp(m: Member, server: boolean) {
 /** The Compose project of the relay in this folder. */
 export const relayProject = (root: string) => 'relay-' + createHash('sha256').update(root).digest('hex').slice(0,12);
 
+/** Starts the line that says why a broker moved, which the dashboard passes on to tubd's log. */
+export const BROKER_NOTE = 'relay broker: ';
+
 /** The broker's container and what it runs, and tubd's own image, which a new broker gets. */
 export async function brokerImages(root: string, docker: (args: string[]) => Promise<string>) {
   const container = relayProject(root) + '-broker-1';
   const current = (await docker(['inspect', '--format', '{{.Config.Image}}', os.hostname()])).trim();
-  const [running, image] = (await docker(['inspect', '--format', '{{.State.Running}} {{.Config.Image}}', container]).catch(() => '')).trim().split(' ');
+  const [running, image] = (await docker(['inspect', '--format', '{{.State.Running}} {{.Config.Image}}', container]).catch((err: Error) => {
+    // Any other failure doesn't mean there is no broker to keep.
+    if (!/no such (object|container)/i.test(err.message)) throw err;
+    return '';
+  })).trim().split(' ');
   return { container, current, found: image ? { running: running === 'true', image } : undefined };
 }
 
@@ -124,7 +131,7 @@ async function main() {
       checkMember(member);
       cfg.members.push(member);
     }
-  } else if (cmd !== 'apply' && cmd !== 'refresh') throw Error('Use head, add, export, join, remove, apply, ps or down. See /opt/tubd/guide/relay.md');
+  } else if (cmd !== 'apply' && cmd !== 'refresh') throw Error('Use head, add, export, join, remove, apply, refresh [--update], ps or down. See /opt/tubd/guide/relay.md');
 
   const services: Record<string, object> = {};
   const restart = 'unless-stopped';
@@ -140,9 +147,12 @@ async function main() {
     let image = current;
     // Only apply and refresh --update move a running broker to a newer image.
     if (cmd !== 'apply' && !(cmd === 'refresh' && name === '--update')) {
+      // Not initialised, so it knows no approvals: finishing one takes refresh --update.
       const kept = new Holds(path.dirname(root)).pick('relay', container, found, current);
-      // Compose can't use an image that was pruned since the broker started.
-      if (kept === current || await docker(['image', 'inspect', '--format', '{{.Id}}', kept]).then(() => true, () => false)) image = kept;
+      // Compose can't use an image that was pruned since the broker started. Any other error is no reason to move it.
+      const pruned = kept !== current && await docker(['image', 'inspect', '--format', '{{.Id}}', kept]).then(() => false, (err: Error) => /no such image/i.test(err.message));
+      if (pruned) console.error(`${BROKER_NOTE}${kept} is no longer on this machine, so it moves to ${current}`);
+      else image = kept;
     }
     const used = new Set<string>();
     for (const m of members) {

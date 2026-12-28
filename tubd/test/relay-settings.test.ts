@@ -145,25 +145,43 @@ test('the broker keeps its image through a refresh, until apply or --update',asy
   // Docker as setup.ts, a command of its own, finds it: tubd's image, the broker (absent when empty) and the images here.
   await writeFile(path.join(bin,'docker'),`#!/bin/sh
 case "$1 $2" in
-  "image inspect") case " $IMAGES " in *" \${5} "*) exit 0;; esac; exit 1;;
+  "image inspect") case " $IMAGES " in *" \${5} "*) exit 0;; esac
+    echo "\${IMAGE_ERROR:-Error response from daemon: No such image: \$5}" >&2; exit 1;;
 esac
 case "$*" in
-  inspect*-broker-1) [ -n "$BROKER" ] && echo "$BROKER";;
+  inspect*-broker-1) [ -n "$BROKER" ] && echo "$BROKER" && exit 0
+    echo "\${BROKER_ERROR:-Error response from daemon: No such object: \$4}" >&2; exit 1;;
   inspect*) echo tubd:new;;
 esac
 `,{mode:0o755});
-  const setup=async(args:string[],broker='',images='tubd:old tubd:new')=>{
+  const setup=async(args:string[],broker='',images='tubd:old tubd:new',errors:Record<string,string>={})=>{
     await run(process.execPath,[path.join(import.meta.dirname,'../src/relay/setup.ts'),...args],
-      {env:{TUBD_DIR:dir,PATH:bin+':'+process.env.PATH,BROKER:broker,IMAGES:images}});
+      {env:{TUBD_DIR:dir,PATH:bin+':'+process.env.PATH,BROKER:broker,IMAGES:images,...errors}});
     return JSON.parse(await readFile(path.join(root,'compose.json'),'utf8')).services.broker.image;
   };
   assert.equal(await setup(['head','relay.example.com','203.0.113.12']),'tubd:new');
   assert.equal(await setup(['refresh'],'true tubd:old'),'tubd:old');
   assert.equal(await setup(['add','home'],'true tubd:old'),'tubd:old');
+  assert.equal(await setup(['remove','home'],'true tubd:old'),'tubd:old');
   assert.equal(await setup(['refresh','--update'],'true tubd:old'),'tubd:new');
   assert.equal(await setup(['apply'],'true tubd:old'),'tubd:new');
   assert.equal(await setup(['refresh'],'false tubd:old'),'tubd:new','a stopped broker has nothing to keep');
-  assert.equal(await setup(['refresh'],'true tubd:old','tubd:new'),'tubd:new','a pruned image cannot start again');
+  const down='Cannot connect to the Docker daemon at unix:///var/run/docker.sock.';
+  assert.equal(await setup(['refresh'],'true tubd:old','',{IMAGE_ERROR:down}),'tubd:old','not knowing is no reason to move it');
+  const compose=await readFile(path.join(root,'compose.json'),'utf8');
+  await assert.rejects(setup(['refresh'],'','',{BROKER_ERROR:down}),/Cannot connect/);
+  assert.equal(await readFile(path.join(root,'compose.json'),'utf8'),compose,'the running broker is left alone');
+
+  // Pruned: through the dashboard, as pairing does it, so tubd's log has to say why the broker restarted.
+  const env={TUBD_DIR:dir,PATH:bin+':'+process.env.PATH,BROKER:'true tubd:old',IMAGES:'tubd:new'};
+  const was=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]]));
+  t.after(()=>{for(const [k,v] of Object.entries(was)) if(v===undefined) delete process.env[k]; else process.env[k]=v;});
+  Object.assign(process.env,env);
+  const said=t.mock.method(console,'error',()=>undefined);
+  const settings=new RelaySettings(path.join(dir,'.tubd'),{relayName:undefined,portTargets:()=>[],reloadRelay:async()=>{}},()=>undefined);
+  await settings.change({kind:'toggle',service:'mqtt',enabled:false});
+  assert.equal(JSON.parse(await readFile(path.join(root,'compose.json'),'utf8')).services.broker.image,'tubd:new');
+  assert.deepEqual(said.mock.calls.map(c=>c.arguments[0]),['relay broker: tubd:old is no longer on this machine, so it moves to tubd:new']);
 });
 
 test('a broker on an older image waits for the owner',async t=>{
@@ -173,13 +191,14 @@ test('a broker on an older image waits for the owner',async t=>{
   await mkdir(root);
   await writeFile(path.join(root,'config.json'),JSON.stringify({owner:{name:'head',routes:[]},members:[]}));
   const holds=new Holds(dir);
-  let broker='tubd:old', container='';
+  let broker='tubd:old', container='', problem='';
   const settings=new RelaySettings(dir,{relayName:undefined,portTargets:()=>[],reloadRelay:async()=>{}},()=>undefined,
     async()=>{},undefined,undefined,{holds,docker:async args=>{
       const name=args.at(-1)!;
       if(!name.endsWith('-broker-1')) return 'tubd:new\n';
       container=name;
-      if(!broker) throw Error('no such container');
+      if(problem) throw Error(problem);
+      if(!broker) throw Error('Error response from daemon: No such object: '+name);
       return 'true '+broker+'\n';
     }});
   await settings.checkBroker();
@@ -192,6 +211,12 @@ test('a broker on an older image waits for the owner',async t=>{
   broker='tubd:old';
   await settings.checkBroker();
   assert.deepEqual(holds.list(),waiting);
+  const said=t.mock.method(console,'error',()=>undefined);
+  problem='Cannot connect to the Docker daemon';
+  await settings.checkBroker();
+  assert.deepEqual(holds.list(),waiting,'an error says nothing about the broker');
+  assert.match(String(said.mock.calls[0]?.arguments[0]),/Cannot connect/);
+  problem='';
   broker='';
   await settings.checkBroker();
   assert.deepEqual(holds.list(),[]);

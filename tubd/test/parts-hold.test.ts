@@ -1,6 +1,6 @@
 // Which image a helper container runs while a newer one waits for the owner.
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -52,6 +52,41 @@ test('an approval that cannot be saved does not count', async (t) => {
   await rm(dir, { recursive: true });
   await assert.rejects(h.approve('addresses'), { code: 'ENOENT' });
   assert.equal(h.pick('addresses', 'c', { running: true, image: OLD }, NEW), OLD);
+  await mkdir(dir);
+  await h.approve('addresses');
+  assert.equal(h.pick('addresses', 'c', { running: true, image: OLD }, NEW), NEW, 'a failed save does not block the next');
+});
+
+test('overlapping changes are all saved, in order', async (t) => {
+  const { dir, h, make } = await holds(t);
+  const approved = async () => {
+    const saved = (JSON.parse(await readFile(path.join(dir, 'holds.json'), 'utf8')) as { approved: string[] }).approved;
+    for (const x of [h, await make()]) {
+      for (const part of ['addresses', 'sites', 'head'] as const) {
+        const now = x.pick(part, part, { running: true, image: OLD }, NEW);
+        assert.equal(now, saved.includes(part) ? NEW : OLD, `${part}: memory and disk agree`);
+      }
+    }
+    return saved;
+  };
+  await Promise.all([h.approve('addresses'), h.approve('sites')]);
+  assert.deepEqual(await approved(), ['addresses', 'sites']);
+  await Promise.all([h.approve('head'), h.done('addresses'), h.done('sites')]);
+  assert.deepEqual(await approved(), ['head']);
+});
+
+test('an unreadable file counts as no approvals, and says so', async (t) => {
+  const { dir, make } = await holds(t);
+  const said = t.mock.method(console, 'error', () => undefined);
+  await make();
+  assert.equal(said.mock.callCount(), 0, 'a missing file is normal');
+  for (const text of ['{"approved":["sites"]}\n"]}', '', 'null']) {
+    said.mock.resetCalls();
+    await writeFile(path.join(dir, 'holds.json'), text);
+    const h = await make();
+    assert.equal(h.pick('sites', 's', { running: true, image: 'sites:1' }, 'sites:2'), 'sites:1');
+    assert.match(String(said.mock.calls[0]?.arguments[0]), /holds\.json/, JSON.stringify(text));
+  }
 });
 
 test('another repository is another program, and is replaced', async (t) => {

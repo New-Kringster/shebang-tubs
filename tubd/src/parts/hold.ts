@@ -27,14 +27,20 @@ export class Holds {
   private readonly file: string;
   private approved = new Set<HeldPart>();
   private readonly held = new Map<string, Held>();
+  /** One save at a time: they share a temporary file, and each builds on the one before. */
+  private queue: Promise<unknown> = Promise.resolve();
 
   constructor(stateDir: string) {
     this.file = path.join(stateDir, 'holds.json');
   }
 
   async init(): Promise<void> {
-    const text = await readFile(this.file, 'utf8').catch(() => '');
-    if (text) this.approved = new Set((JSON.parse(text) as { approved: HeldPart[] }).approved);
+    try {
+      this.approved = new Set((JSON.parse(await readFile(this.file, 'utf8')) as { approved: HeldPart[] }).approved);
+    } catch (err) {
+      // Without approvals nothing restarts and the owner is asked again, so tubd can start.
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') console.error(`${this.file} is unreadable, so no approval counts: ${(err as Error).message}`);
+    }
   }
 
   /**
@@ -59,19 +65,25 @@ export class Holds {
   }
 
   /** Lets a part's containers move to their new images. Saved before anything restarts. */
-  async approve(part: HeldPart): Promise<void> {
-    await this.save(new Set([...this.approved, part]));
+  approve(part: HeldPart): Promise<void> {
+    return this.save((approved) => approved.add(part));
   }
 
   /** The part's containers are replaced: the next new image asks again. */
-  async done(part: HeldPart): Promise<void> {
-    await this.save(new Set([...this.approved].filter((p) => p !== part)));
+  done(part: HeldPart): Promise<void> {
+    return this.save((approved) => approved.delete(part));
   }
 
-  private async save(approved: Set<HeldPart>): Promise<void> {
-    const tmp = `${this.file}.tmp`;
-    await writeFile(tmp, JSON.stringify({ approved: [...approved] }) + '\n', { mode: 0o600 });
-    await rename(tmp, this.file);
-    this.approved = approved;
+  private save(change: (approved: Set<HeldPart>) => void): Promise<void> {
+    const next = this.queue.then(async () => {
+      const approved = new Set(this.approved);
+      change(approved);
+      const tmp = `${this.file}.tmp`;
+      await writeFile(tmp, JSON.stringify({ approved: [...approved] }) + '\n', { mode: 0o600 });
+      await rename(tmp, this.file);
+      this.approved = approved;
+    });
+    this.queue = next.catch(() => undefined);
+    return next;
   }
 }
