@@ -45,8 +45,21 @@ export interface SetupRecord {
   template?: string;
   /** An update was refused for these; the version before it still runs. */
   update?: SetupStep[];
-  /** Answered, and about to be started (or updated): kept until that was tried, so a restart of tubd in between doesn't lose it. */
+  /** That update came from the repository the tub follows, so tubd can get it again itself. */
+  source?: true;
+  /** Shared keys the version before has, which the update (somebody else's code) gets only if the owner says so. */
+  withheld?: string[];
+  /** Services whose image came with the app, not built here. */
+  images?: string[];
+  /** An answer goes into an image it already runs from: it is built again at the end. */
+  rebuild?: true;
+  /**
+   * Answered, and about to be started (or updated). Kept until that is done, so a restart of tubd in between doesn't
+   * lose it. With `hold` nothing of it runs yet; without, the new version is in place and being started.
+   */
   go?: 'start' | 'update';
+  /** Why it did not start after its last answer. Start tries again. */
+  failed?: string;
 }
 
 export const MAX_SETUP = 12;
@@ -163,6 +176,21 @@ export function openSteps(steps: SetupStep[], env: Map<string, string>, seen: st
     } else if (!env.get(s.key)) out.push(s);
   }
   return out;
+}
+
+/**
+ * Whether any of these keys goes into an image of the compose files: ${KEY} in
+ * a `build:`, or a build argument named by the key alone, which Compose fills
+ * from .env. The files are as parsed, before Compose fills anything in.
+ */
+export function buildsWith(files: unknown[], keys: Iterable<string>): boolean {
+  const builds = files.flatMap((f) => Object.values((f as { services?: Record<string, { build?: unknown } | null> } | null)?.services ?? {}).flatMap((x) => (x?.build ? [x.build] : [])));
+  const text = JSON.stringify(builds);
+  const bare = new Set(builds.flatMap((b) => {
+    const args = (b as { args?: unknown }).args;
+    return Array.isArray(args) ? args.map(String).filter((a) => !a.includes('=')) : Object.entries((args ?? {}) as Fields).filter(([, v]) => v === null).map(([k]) => k);
+  }));
+  return [...keys].some((k) => bare.has(k) || new RegExp(`\\$\\{?${k}(?![A-Za-z0-9_])`).test(text));
 }
 
 /** What a step still needs, in a few words for an agent: the keys, or the card's or to-do's title. */

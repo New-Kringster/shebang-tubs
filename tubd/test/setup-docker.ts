@@ -27,14 +27,25 @@ const get = async (port: number, want: string) => {
   assert.equal(t?.trim(), want);
 };
 const containers = async (tub: string) => (await run('docker', ['ps', '-aq', '--filter', `label=com.docker.compose.project=tubdsetup-${tub}`])).trim();
-const zipOf = async (name: string, meta: string, compose?: string) => {
+const zipOf = async (name: string, meta: string, compose?: string, more: Record<string, string> = {}) => {
   const src = path.join(root, `src-${name}-${Math.random().toString(36).slice(2)}`);
   await mkdir(src, { recursive: true });
   await writeFile(path.join(src, 'tub.yaml'), `name: ${name}\npublic: { service: web, port: 80 }\n${meta}`);
   await writeFile(path.join(src, 'compose.yaml'), compose ?? ['services:', '  web:', '    image: busybox:1.36', '    environment:', '      PLAN: ${PLAN:-none}', '      NAME: ${NAME:-none}', '    command: ["sh", "-c", "mkdir -p /w; echo \\"$$PLAN $$NAME\\" > /w/index.html; httpd -f -p 80 -h /w"]', '    stop_grace_period: 0s', ''].join('\n'));
+  for (const [f, text] of Object.entries(more)) await writeFile(path.join(src, f), text);
   const zip = `${src}.zip`;
   await run('7z', ['a', '-tzip', '-bso0', '-bsp0', zip, '.'], { cwd: src });
   return zip;
+};
+/** Its page says who it was built for; a build for "bad" fails. The argument may come from compose.override.yaml. */
+const built = (args: string) => `services:\n  web:\n    build: { context: ., dockerfile_inline: "FROM busybox:1.36\\nARG WHO=nobody\\nRUN test $$WHO != bad && mkdir /w && echo $$WHO > /w/index.html\\n"${args} }\n    command: [httpd, -f, -p, "80", -h, /w]\n    stop_grace_period: 0s\n`;
+const record = async (t: string) => JSON.parse(await readFile(path.join(store.stateDir, 'state.json'), 'utf8')).tubs[t];
+const until = async (what: string, ok: () => Promise<boolean>) => {
+  for (let i = 0; i < 240; i++) {
+    if (await ok()) return;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  assert.fail(`never: ${what}`);
 };
 const PLAN = '{ type: choice, key: PLAN, title: How should people pay?, options: [once, monthly], required: true }';
 const NAME = '{ type: text, key: NAME, title: What is it called? }';
@@ -100,6 +111,47 @@ try {
   await store.answerSetup('strict', { step: 'values', state: 'done', answer: { WHO: 'Sam' } });
   await get(g.port!, 'Sam');
 
+  step('an answer that breaks the build leaves it off, says why, and a better one starts it');
+  const late = { 'compose.override.yaml': 'services:\n  web:\n    build: { args: { WHO: "${WHO:?tell us}" } }\n' };
+  const h = await store.deploy('late', await zipOf('late', 'needs: [{ key: WHO, required: true }]\n', built(''), late), undefined, 'agent');
+  assert.deepEqual(h.built, [], 'the argument is in the override: nothing is built without it');
+  const early = await store.export('late');
+  assert.doesNotMatch(await run('7z', ['l', '-ba', early]), /images\/web/, 'nor sent along');
+  await rm(early, { force: true });
+  await store.answerSetup('late', { step: 'values', state: 'done', answer: { WHO: 'bad' } });
+  await until('it failed', async () => !!(await store.get('late')).setup?.failed);
+  assert.equal(await containers('late'), '');
+  assert.equal((await store.waitHealthy('late', { timeoutMs: 5000 })).state, 'failed');
+  await assert.rejects(store.start('late'), /the build failed/);
+  assert.equal((await store.setEnvKeys('late', { WHO: 'Kim' }, { apply: true, by: 'agent' })).applied, true);
+  await get(h.port!, 'Kim');
+  await until('it is over', async () => !(await record('late')).setup);
+
+  step('a refused update changes nothing about what runs');
+  const override = path.join(store.stateDir, 'overrides', 'late.yaml');
+  const before = await readFile(override, 'utf8');
+  await assert.rejects(store.deploy('late', await zipOf('late', 'needs: [{ key: MORE, required: true }]\n', built('').concat('  extra:\n    build: { context: ., dockerfile_inline: "FROM busybox:1.36" }\n')), undefined, 'agent'), /no value for MORE/);
+  assert.equal(await readFile(override, 'utf8'), before);
+  assert.equal(existsSync(path.join(store.stateDir, 'overrides', 'late.next.yaml')), false);
+
+  step('an optional answer that goes into the image of a running app builds it again');
+  const o = await store.deploy('opt', await zipOf('opt', 'setup: [{ type: text, key: WHO, title: Who is it for? }]\n', built(', args: { WHO: "${WHO:-nobody}" }')), undefined, 'agent');
+  await get(o.port!, 'nobody');
+  await store.answerSetup('opt', { step: 'WHO', state: 'done', answer: 'Alex' });
+  await get(o.port!, 'Alex');
+  await until('it is over', async () => !(await record('opt')).setup);
+
+  step('what a restart of tubd cut off between the swap and the start is started');
+  await store.stop('opt');
+  const stateFile = path.join(store.stateDir, 'state.json');
+  const cut = JSON.parse(await readFile(stateFile, 'utf8'));
+  cut.tubs.opt.setup = { seen: [], at: new Date().toISOString(), go: 'start' };
+  await writeFile(stateFile, JSON.stringify(cut));
+  store = make();
+  await store.init();
+  await store.settleSetups();
+  await get(o.port!, 'Alex');
+
   step('somebody else\'s app stays theirs through an export, and gets a shared key only from its owner');
   await keys.set('API_KEY', 'the-owners');
   const own = await store.deploy('own', await zipOf('own', 'needs: [API_KEY]\n'), undefined, 'agent');
@@ -114,12 +166,19 @@ try {
   assert.equal(existsSync(path.join(root, 'tubs', 'copy', '.tubd-outside')), false);
   assert.equal(sub.setup?.hold, false);
 
+  step('somebody else\'s version of the owner\'s app does not get the shared key it had');
+  assert.equal(await readFile(path.join(root, 'tubs', 'own', '.env'), 'utf8').then((t) => /the-owners/.test(t)), true);
+  const taken = await store.deploy('own', await zipOf('own', 'needs: [API_KEY]\n', undefined, { '.tubd-outside': 'x' }), undefined, 'agent');
+  assert.match(taken.warnings.map((w) => w.message).join(), /API_KEY came from Shared keys/);
+  assert.doesNotMatch(await readFile(path.join(root, 'tubs', 'own', '.env'), 'utf8'), /the-owners/);
+  assert.equal((await record('own')).outside, true);
+
   step('what the owner uploads asks first, even for what is optional');
   assert.equal((await store.deploy('mine', await zipOf('mine', `setup: [${NAME}]\n`), undefined, 'owner')).setup?.hold, true);
   await assert.rejects(store.deploy('mine', await zipOf('mine', `setup: [${NAME}]\n`), undefined, 'controller'), /has not set it up yet/);
   assert.equal(await containers('mine'), '');
   console.log('ok');
 } finally {
-  for (const t of ['shop', 'easy', 'known', 'strict', 'own', 'copy', 'mine']) await store.remove(t).catch(() => undefined);
+  for (const t of ['shop', 'easy', 'known', 'strict', 'own', 'copy', 'mine', 'late', 'opt']) await store.remove(t).catch(() => undefined);
   await rm(root, { recursive: true, force: true }).catch(() => undefined);
 }

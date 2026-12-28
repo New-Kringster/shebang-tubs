@@ -342,7 +342,7 @@ stranded();
 setTimeout(stranded, 15_000).unref();
 setInterval(stranded, 60_000).unref();
 // Apps whose setup was finished somewhere else, such as GitHub connected in Settings.
-setInterval(() => void store.settleSetups().catch((e: Error) => console.error(`setups: ${e.message}`)), 60_000).unref();
+setInterval(() => void store.settleTrust().then(() => store.settleSetups()).catch((e: Error) => console.error(`setups: ${e.message}`)), 60_000).unref();
 // Limits live in systemd's runtime state, which a reboot clears: set them again.
 void store.startLimits().catch((e: Error) => console.error(`limits: ${e.message}`));
 // The mesh switch: tubs join or leave in the background (an older instance's tubs keep their place).

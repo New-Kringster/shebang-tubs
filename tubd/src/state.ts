@@ -63,6 +63,8 @@ export interface Source {
   pending?: { sha: string; at: string };
   /** The last commit not deployed on purpose: [skip cd] in its message, or the tub's folder unchanged. */
   skipped?: { sha: string; why: string; at: string };
+  /** Whether it is somebody else's code: the owner can't push there. Absent: followed since before tubd asked. */
+  outside?: boolean;
   /** A preview tub for each open pull request into the branch. */
   previews?: PreviewSettings;
   /** Previews that would not deploy, by pull request number or branch:<name>: tried again for a newer commit. */

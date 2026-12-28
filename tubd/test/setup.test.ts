@@ -17,7 +17,7 @@ import { parseEnv } from '../src/env.ts';
 import { InstanceSettings } from '../src/instance.ts';
 import { SharedKeys } from '../src/keys.ts';
 import { parseMeta } from '../src/meta.ts';
-import { openSteps, readAnswer, setupOf, type SetupStep } from '../src/setup.ts';
+import { buildsWith, openSteps, readAnswer, setupOf, type SetupStep } from '../src/setup.ts';
 import { TubStore, type DeployResult } from '../src/store.ts';
 import { WebAssets } from '../src/web.ts';
 
@@ -91,6 +91,15 @@ describe('setup in tub.yaml', () => {
     const [a, b] = ['Turn on payouts', 'Verify your bank'].map((t) => steps(`setup: [{ type: todo, title: ${t}, required: true }]`));
     assert.equal(openSteps(a!, parseEnv(''), [a![0]!.id], () => false).length, 0);
     assert.equal(openSteps(b!, parseEnv(''), [a![0]!.id], () => false).length, 1);
+  });
+
+  it('knows which answers go into an image', () => {
+    const file = (build: unknown) => [{ services: { app: { build, environment: { NAME: '${NAME}' } }, db: null } }];
+    assert.equal(buildsWith(file({ context: '.', args: { WHO: '${WHO:?}' } }), ['NAME', 'WHO']), true);
+    assert.equal(buildsWith(file({ context: '.', args: ['WHO'] }), ['WHO']), true, 'Compose fills one that has no value');
+    assert.equal(buildsWith(file({ context: '.', args: { WHO: null } }), ['WHO']), true);
+    assert.equal(buildsWith([null, ...file('./$DIR')], ['DIR']), true);
+    assert.equal(buildsWith(file({ context: '.', args: ['WHOLE', 'A=${WHOLE}'] }), ['WHO', 'NAME']), false);
   });
 
   it('types a connection string out of sight, and an address in the open', () => {
@@ -240,16 +249,77 @@ describe('answering, over HTTP', () => {
     await writeFile(file, JSON.stringify(state));
     assert.equal((await store.get('mine')).setup, undefined, 'nothing is left to ask');
     let starts = 0;
-    const real = store.start;
-    store.start = async () => { starts++; };
+    const inside = store as unknown as { launch(name: string): Promise<void> };
+    const real = inside.launch;
+    inside.launch = async () => {
+      starts++;
+      const now = JSON.parse(await readFile(file, 'utf8'));
+      delete now.tubs.mine.setup;
+      await writeFile(file, JSON.stringify(now));
+    };
     try {
       await Promise.all([store.settleSetups(), store.settleSetups()]);
       for (let i = 0; i < 100 && JSON.parse(await readFile(file, 'utf8')).tubs.mine.setup; i++) await new Promise((r) => setTimeout(r, 20));
     } finally {
-      store.start = real;
+      inside.launch = real;
     }
     assert.equal(starts, 1);
     assert.equal(JSON.parse(await readFile(file, 'utf8')).tubs.mine.setup, undefined);
+  });
+
+  it('says why it did not start, tries again when asked to, and not by itself', async () => {
+    const file = path.join(store.stateDir, 'state.json');
+    const state = JSON.parse(await readFile(file, 'utf8'));
+    state.tubs.shop.setup = { seen: [], at: '2026-12-28T00:00:00Z', hold: true, go: 'start', failed: 'the build failed' };
+    await writeFile(file, JSON.stringify(state));
+    assert.deepEqual((await store.get('shop')).setup, { hold: true, failed: 'the build failed' });
+    assert.deepEqual(await list(), [], 'there is nothing left to ask');
+    const waited = await store.waitHealthy('shop', { timeoutMs: 1000 });
+    assert.deepEqual([waited.state, /the build failed/.test(waited.reason ?? '')], ['failed', true]);
+    let starts = 0;
+    const inside = store as unknown as { launch(name: string): Promise<void> };
+    const real = inside.launch;
+    inside.launch = async () => { starts++; };
+    try {
+      await store.settleSetups();
+      assert.equal(starts, 0);
+      await writeFile(path.join(tub('shop'), '.env'), 'PLAN=once\nSTRIPE_SECRET_KEY=k\n');
+      await store.start('shop');
+      assert.equal(starts, 1);
+      await store.setEnvKeys('shop', { PLAN: 'monthly' }, { apply: true, by: 'agent' });
+      for (let i = 0; i < 100 && starts < 2; i++) await new Promise((r) => setTimeout(r, 20));
+      assert.equal(starts, 2, 'a value that was put right starts it too');
+    } finally {
+      inside.launch = real;
+    }
+  });
+
+  it('an update by somebody else asks for the shared key the owner\'s version had', async () => {
+    const file = path.join(store.stateDir, 'state.json');
+    const state = JSON.parse(await readFile(file, 'utf8'));
+    state.tubs.mine.setup = { seen: [], at: '2026-12-28T00:00:00Z', update: steps('needs: [{ key: STRIPE_SECRET_KEY, required: true }]'), withheld: ['STRIPE_SECRET_KEY'] };
+    await writeFile(file, JSON.stringify(state));
+    await writeFile(path.join(tub('mine'), '.env'), 'STRIPE_SECRET_KEY=sk-the-owners\n');
+    assert.deepEqual(await store.settleSetups(), [], 'having it is not the owner saying so');
+    assert.deepEqual((await list()).find((r) => r.tub === 'mine')!.saved, ['STRIPE_SECRET_KEY']);
+    assert.equal((await answer({ step: 'values', state: 'done', answer: {}, saved: ['STRIPE_SECRET_KEY'] }, owner(), 'mine')).body.state, 'done');
+    assert.deepEqual(JSON.parse(await readFile(file, 'utf8')).tubs.mine.granted, ['STRIPE_SECRET_KEY']);
+  });
+
+  it('an app from before tubd kept whose it is gets no new shared key, and keeps those it has', async () => {
+    const file = path.join(store.stateDir, 'state.json');
+    const state = JSON.parse(await readFile(file, 'utf8'));
+    state.tubs.mine.source = { repo: 'braven/mine', url: 'x', branch: 'main', dir: '' };
+    state.tubs.theirs = { ...state.tubs.theirs, outside: undefined, preview: { of: 'mine', pr: 3, sha: 'a', title: 't', url: 'u', fork: true } };
+    await writeFile(file, JSON.stringify(state));
+    await writeFile(path.join(tub('theirs'), '.env'), 'STRIPE_SECRET_KEY=sk-the-owners\n');
+    await store.setSharedKey('NEW_KEY', 'v');
+    for (const t of ['mine', 'theirs']) assert.equal((await env(t)).NEW_KEY, undefined, t);
+    await store.settleTrust();
+    const after = JSON.parse(await readFile(file, 'utf8')).tubs;
+    assert.deepEqual([after.theirs.outside, after.theirs.granted], [true, ['STRIPE_SECRET_KEY']]);
+    assert.equal(after.mine.outside, undefined, 'GitHub is not connected: it is asked later');
+    await store.removeSharedKey('NEW_KEY');
   });
 
   it('put aside it stays, and stops opening by itself', async () => {
