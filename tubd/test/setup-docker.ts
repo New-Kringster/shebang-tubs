@@ -245,10 +245,17 @@ try {
   unsure.tubs.own.source = { repo: 'braven/own', url: 'x', branch: 'main', dir: '' };
   await writeFile(path.join(store.stateDir, 'state.json'), JSON.stringify(unsure));
   await store.clearSource('own');
+  await store.saveFile('own', 'compose.yaml', `${await readFile(path.join(root, 'tubs', 'own', 'compose.yaml'), 'utf8')}# edited\n`, undefined, 'owner');
+  const edited = (await record('own')).version;
   assert.match(await readFile(path.join(root, 'tubs', 'own', '.env'), 'utf8'), /the-owners/, 'it keeps what it had');
   await store.deploy('own', await zipOf('own', 'needs: [API_KEY]\n', undefined, { '.tubd-outside': 'x', '.env': 'API_KEY=\n' }), undefined, 'agent');
   assert.doesNotMatch(await readFile(path.join(root, 'tubs', 'own', '.env'), 'utf8'), /the-owners/);
   assert.deepEqual([(await record('own')).guessed, (await record('own')).granted], [undefined, undefined]);
+  await store.revert('own', own.version!, 'owner');
+  assert.equal((await record('own')).outside, undefined);
+  await store.revert('own', edited, 'owner');
+  assert.equal((await record('own')).outside, true, 'saved while nobody could tell, so not taken for the owner\'s');
+  assert.doesNotMatch(await readFile(path.join(root, 'tubs', 'own', '.env'), 'utf8'), /the-owners/);
 
   step('what the owner uploads asks first, even for what is optional');
   assert.equal((await store.deploy('mine', await zipOf('mine', `setup: [${NAME}]\n`), undefined, 'owner')).setup?.hold, true);

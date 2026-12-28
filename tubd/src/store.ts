@@ -3367,7 +3367,9 @@ export class TubStore {
       // A fresh redeploy builds again and pulls; a revert starts from the images it kept.
       const images = opts.fresh ? new Map<string, string>() : await this.keptImages(name, sha, await buildServicesOf(staging).catch(() => []));
       // An earlier version may be from when somebody else's code ran here, or the owner's still did.
-      const outside = opts.fresh ? undefined : await this.history.outside(name, sha);
+      let outside = opts.fresh ? undefined : await this.history.outside(name, sha);
+      // Nobody could tell then: not the owner's, who has the tub now.
+      if (outside === 'unknown') outside = foreign((await this.known(name)).tubs[name]!) ? undefined : true;
       return await this.deployStaged(name, staging, {
         ...(images.size ? { images } : {}),
         ...(outside !== undefined ? { outside } : {}),
@@ -3397,9 +3399,14 @@ export class TubStore {
     return this.settle(name, result, { ...(onFailure ? { onFailure } : {}), timeoutMs: 180_000, by });
   }
 
-  /** A version's code, as the key its kept images go by: the same code reverted to later has the same tree. */
+  /**
+   * A version's code, as the key its kept images go by: the same code
+   * reverted to later has the same tree. Somebody else's has images of its
+   * own, since the owner's may have shared keys built in.
+   */
   private async treeOf(name: string, sha: string): Promise<string> {
-    return (await this.history.git(name, ['rev-parse', `${sha}^{tree}`])).trim().slice(0, 16);
+    const tree = (await this.history.git(name, ['rev-parse', `${sha}^{tree}`])).trim().slice(0, 16);
+    return (await this.history.outside(name, sha)) ? `${tree}-outside` : tree;
   }
 
   /**
@@ -6866,8 +6873,8 @@ const setupKeys = (meta: TubMeta): string[] => setupOf(meta).flatMap((s) => (s.t
  * a fork previewed, since before tubd kept it).
  */
 const foreign = (rec: TubRecord): boolean => !!rec.outside || (!!rec.source && rec.source.outside === undefined) || (rec.preview?.pr !== undefined && rec.preview.fork !== false);
-/** What a version's history says of whose code it is: nothing while nobody can tell. */
-const whose = (rec: TubRecord): boolean | undefined => (rec.guessed || (foreign(rec) && !rec.outside) ? undefined : !!rec.outside);
+/** What a version's history says of whose code it is. */
+const whose = (rec: TubRecord): boolean | 'unknown' => (rec.guessed || (foreign(rec) && !rec.outside) ? 'unknown' : !!rec.outside);
 
 async function readText(file: string): Promise<string> {
   try {

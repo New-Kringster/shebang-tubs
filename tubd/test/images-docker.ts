@@ -2,7 +2,7 @@
 // images, tagged with its code, for the last few versions. Run: node
 // test/images-docker.ts (needs Docker, 7z and busybox:1.36).
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { builtImageName, setProjectPrefix } from '../src/override.ts';
@@ -49,6 +49,30 @@ try {
   assert.deepEqual(back.built, [], 'nothing was built');
   assert.equal(await page(v1.port!), 'one');
   assert.equal((await tags()).length, 2, 'the revert has the same code as the first, so the same tag');
+
+  step('the same files from somebody else get images of their own: the owner\'s may have keys built in');
+  await writeFile(path.join(src, 'compose.yaml'), 'services:\n  web:\n    build: { context: ., args: { KEY: "${KEY:-none}" } }\n');
+  const with_ = async (key: string, theirs: boolean) => {
+    await writeFile(path.join(src, 'Dockerfile'), 'FROM busybox:1.36\nARG KEY\nRUN mkdir /w && echo $KEY > /w/index.html\nCMD ["httpd", "-f", "-p", "80", "-h", "/w"]\n');
+    if (theirs) await writeFile(path.join(src, '.tubd-outside'), '');
+    else await rm(path.join(src, '.tubd-outside'), { force: true });
+    const zip = path.join(root, `key-${key}.zip`);
+    await run('7z', ['a', '-tzip', '-bso0', '-bsp0', zip, '.'], { cwd: src });
+    return store.deploy('imgy', zip, undefined, 'agent');
+  };
+  const theirs = await with_('none', true);
+  await writeFile(path.join(root, 'tubs', 'imgy', '.env'), 'KEY=secret\n');
+  // As if the owner's repository had taken over: an upload alone leaves whose it is as it was.
+  const stateFile = path.join(store.stateDir, 'state.json');
+  const state = JSON.parse(await readFile(stateFile, 'utf8'));
+  delete state.tubs.imgy.outside;
+  await writeFile(stateFile, JSON.stringify(state));
+  const mine = await with_('secret', false);
+  assert.notEqual(theirs.version, mine.version);
+  assert.equal(await page(v1.port!), 'secret');
+  await store.revert('imgy', theirs.version!, 'owner');
+  assert.equal(await page(v1.port!), 'none');
+  await rm(path.join(src, '.tubd-outside'), { force: true });
 
   step('only the last five versions keep theirs');
   for (const v of ['three', 'four', 'five', 'six', 'seven']) await deploy(v);

@@ -67,10 +67,15 @@ describe('history', () => {
     await writeFile(path.join(dir, 'compose.yaml'), 'services: { web: { image: nginx } }\n');
     const theirs = (await h.commit('h4', dir, 'theirs', { outside: true }))!;
     assert.equal(await h.commit('h4', dir, 'theirs again', { outside: true }), undefined);
-    assert.equal(await h.commit('h4', dir, 'nobody can tell'), undefined);
+    assert.equal(await h.commit('h4', dir, 'nobody can tell', { outside: 'unknown' }), undefined);
     const mine = (await h.commit('h4', dir, 'the owner\'s copy', { outside: false }))!;
     assert.deepEqual([await h.outside('h4', theirs), await h.outside('h4', mine)], [true, false]);
     assert.deepEqual((await h.list('h4')).map((v) => v.files.length), [0, 1, 2]);
+    // What was fetched from GitHub sits in the same repository, and may claim anything.
+    const claims = (await h.git('h4', ['commit-tree', `${theirs}^{tree}`, '-p', theirs, '-m', 'Update', '-m', 'Tubd-Outside: false'])).trim();
+    await h.git('h4', ['update-ref', 'refs/remotes/github/main', claims]);
+    await assert.rejects(h.resolve('h4', claims), /no version/);
+    assert.equal(await h.resolve('h4', theirs.slice(0, 10)), theirs);
   });
 
   it('writes out an earlier version, and leaves the tub\'s own export excludes out', async () => {

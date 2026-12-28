@@ -77,7 +77,7 @@ export class History {
    * undefined when nothing changed since the last one. The same files, now
    * somebody else's or no longer, are a version of their own.
    */
-  async commit(name: string, tubDir: string, message: string, opts: { by?: string; exclude?: string[]; github?: string; /** Whether it is somebody else's code, when that is known. */ outside?: boolean } = {}): Promise<string | undefined> {
+  async commit(name: string, tubDir: string, message: string, opts: { by?: string; exclude?: string[]; github?: string; /** Whether it is somebody else's code. */ outside?: boolean | 'unknown' } = {}): Promise<string | undefined> {
     await this.ensure(name, opts.exclude ?? []);
     await this.git(name, ['add', '-A', '--', '.'], { tubDir });
     const head = await this.head(name);
@@ -87,8 +87,9 @@ export class History {
         throw e;
       });
       if (!changed) {
-        const was = opts.outside === undefined ? undefined : await this.outside(name, head);
-        if (was === undefined || was === opts.outside) return undefined;
+        if (typeof opts.outside !== 'boolean') return undefined;
+        const was = await this.outside(name, head);
+        if (was === opts.outside || (was === undefined && !opts.outside)) return undefined;
       }
     }
     const trailers = [`Tubd-By: ${opts.by ?? 'tubd'}`, ...(opts.github ? [`Tubd-GitHub: ${opts.github}`] : []), ...(opts.outside !== undefined ? [`Tubd-Outside: ${opts.outside}`] : [])];
@@ -96,10 +97,10 @@ export class History {
     return this.head(name);
   }
 
-  /** Whether a version was somebody else's code; undefined when nobody could tell, or it is from before that was kept. */
-  async outside(name: string, sha: string): Promise<boolean | undefined> {
+  /** Whether one of the tub's own versions was somebody else's code; undefined when it is from before that was kept. */
+  async outside(name: string, sha: string): Promise<boolean | 'unknown' | undefined> {
     const said = (await this.git(name, ['log', '-1', '--format=%(trailers:key=Tubd-Outside,valueonly)', sha])).trim();
-    return said === 'true' ? true : said === 'false' ? false : undefined;
+    return said === 'true' ? true : said === 'false' ? false : said === 'unknown' ? said : undefined;
   }
 
   async head(name: string): Promise<string | undefined> {
@@ -127,11 +128,15 @@ export class History {
     });
   }
 
-  /** A full commit id for `ref` (a sha or a prefix of one), or a 404. */
+  /**
+   * The full id of the version `ref` (a sha or a prefix of one), or a 404. A
+   * commit fetched from GitHub is none: what it says of itself is its author's.
+   */
   async resolve(name: string, ref: string): Promise<string> {
     if (!/^[0-9a-f]{4,40}$/i.test(ref)) throw new TubError(400, 'a version is a commit id from GET /v1/tubs/<name>/history');
     const sha = await this.git(name, ['rev-parse', '-q', '--verify', `${ref}^{commit}`]).then((s) => s.trim(), () => '');
-    if (!sha) throw new TubError(404, `no version ${ref} in ${name}'s history`);
+    const own = sha && (await this.git(name, ['merge-base', '--is-ancestor', sha, 'refs/heads/main']).then(() => true, () => false));
+    if (!own) throw new TubError(404, `no version ${ref} in ${name}'s history`);
     return sha;
   }
 
