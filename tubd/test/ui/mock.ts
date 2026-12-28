@@ -19,6 +19,8 @@
 //   mesh-off    as (none), with the mesh off for the instance
 //   mesh-own    as (none), with this instance as its own mesh head: codes, networks, rules
 //   mesh-join   as (none), with the tubs on a head another instance runs
+//   restarts-*  as (none), after a newer tubd started: waiting (six tubs, and other machines), one
+//               (only notes), long (a long name), elsewhere (only other machines), running, failed
 //   slow        as (none), but the lists take a long time to answer (the loading placeholders)
 //   term-fail   as (none), but a terminal is refused (an image without a shell)
 //   no-limits   as (none), on a host where limits can't be set (Docker's cgroupfs driver)
@@ -86,6 +88,18 @@ function envOf(name: string, reveal: boolean) {
     : [{ key: 'PORT', value: '3000', plain: true }];
   const out = vars.map((v) => ({ key: v.key, set: v.value !== '', length: v.value.length, ...(reveal || 'plain' in v ? { value: v.value } : {}), ...('plain' in v ? { plain: true } : {}), ...(v.needed ? { needed: true, about: v.about } : {}), ...(v.managed ? { managed: true } : {}), ...('shared' in v && v.shared ? { shared: true } : {}) }));
   return { vars: out, missing: out.filter((v) => v.needed && !v.set).map((v) => v.key) };
+}
+
+/** What a newer tubd left to restart: six tubs in two parts, one of them in both, or one tub, or none here. */
+function restartsOf(mode: string) {
+  const waiting = !mode.startsWith('restarts-') ? [] :
+    mode === 'restarts-one' ? [{ part: 'gateway', tubs: ['notes'] }] :
+    mode === 'restarts-long' ? [{ part: 'networks', tubs: ['photographs-of-the-whole-family1', 'notes'] }] :
+    mode === 'restarts-elsewhere' ? [{ part: 'head', tubs: [], elsewhere: true }] :
+    [{ part: 'addresses', tubs: ['beadreader', 'notes', 'sonarr'], elsewhere: true }, { part: 'gateway', tubs: ['flashdeck', 'jellyfin', 'notes', 'radarr'] }];
+  const restarts = mode === 'restarts-running' ? { running: true, tub: 'jellyfin' } :
+    { running: false, ...(mode === 'restarts-failed' ? { failed: { tub: 'jellyfin', error: 'gateway: jellyfin: mesh sidecar not refreshed: no space left on device' } } : {}) };
+  return { waiting, restarts };
 }
 
 function tasksOf(name: string) {
@@ -786,7 +800,8 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         version:'0.67.0', online:mode!=='updates-offline', policy:{channel:mode==='nightly'?'nightly':'stable',automatic:true,start:18,end:20},
         pending:mode==='updates-queued'?{command:'update'}:undefined,
         report:mode==='updates-offline'?undefined:{channel:'stable',configured:true,available:mode==='healthy'?undefined:'0.68.0',previous:'0.66.0',
-          projects:{notes:'Stable Beta'},history:[{at:Date.now()-3600000,text:'Controller updated to 0.67.0'}]}
+          projects:{notes:'Stable Beta'},history:[{at:Date.now()-3600000,text:'Controller updated to 0.67.0'}]},
+        ...restartsOf(mode),
       });
       if (p === '/v1/instance') {
         const a = consent(mode);

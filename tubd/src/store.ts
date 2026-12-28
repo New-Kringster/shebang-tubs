@@ -56,7 +56,7 @@ import { branchPreviewName, checkPreviewSettings, overlayEnv, previewLabel, prev
 import { applyPack, usesFrontend, type BuildChoice } from './buildpacks.ts';
 import { siteResources, ensureSiteImages, isSiteImage, protectSiteFiles, repairSiteCompose, siteImagesIn } from './sites.ts';
 import type { HeldPart, Holds } from './parts/hold.ts';
-import { Restarts, type Reach, type WaitingRestart } from './parts/restarts.ts';
+import { Restarts, unnamed, type Reach, type RestartsView, type WaitingRestart } from './parts/restarts.ts';
 export type { WaitingRestart };
 import { runsShared, SharedSites, SiteCompose, SITE_COMPOSE_MARK } from './shared-sites.ts';
 import { Builders } from './builder.ts';
@@ -1119,16 +1119,16 @@ export class TubStore {
    * Docker's pools fill up no more. Only running tubs: each is brought up again (Compose recreates
    * its network: a few seconds). A stopped one moves when it next starts; a paused one is left alone.
    */
-  private async moveNetworks(names: string[]): Promise<void> {
+  private async moveNetworks(names: string[], one = unnamed): Promise<void> {
     const sn = this.cfg.subnets;
     if (!sn) return;
     for (const name of names) {
       if ((await this.state.read()).tubs[name]?.mesh?.hub) {
         // Its sidecar and its bridges change together.
-        await this.refreshHubSidecars([name]);
+        await this.refreshHubSidecars([name], one);
         continue;
       }
-      await this.busy(name, 'moving to a smaller network', async () => {
+      await this.busy(name, 'moving to a smaller network', () => one(name, async () => {
         const rec = (await this.state.read()).tubs[name];
         const dir = this.tubDir(name);
         if (!rec || await runsShared(dir)) return;
@@ -1143,7 +1143,7 @@ export class TubStore {
         await this.compose(name, dir, rec).up(resuming ? { repair: true } : {});
         await rm(mark, { force: true });
         console.error(`${name}: moved to ${Object.entries(rec.subnets ?? {}).map(([n, s]) => `${n} ${s}`).join(', ')}`);
-      }).catch((err: Error) => {
+      })).catch((err: Error) => {
         throw new TubError(502, `${name}: ${err.message}`);
       });
     }
@@ -1751,12 +1751,12 @@ export class TubStore {
    * networks), and stops at the first that fails. Without names, only finishes the updates that
    * were cut short, each on its own. Leaves paused and stopped tubs alone.
    */
-  private async refreshHubSidecars(names?: string[]): Promise<void> {
+  private async refreshHubSidecars(names?: string[], one = unnamed): Promise<void> {
     const state = await this.state.read();
     for (const [name, previous] of Object.entries(state.tubs)) {
       if (!previous.mesh?.hub || !(names ? names.includes(name) : existsSync(this.meshRefreshFile(name, previous.mesh)))) continue;
       try {
-        await this.busy(name, 'updating', () => this.refreshHubSidecar(name));
+        await this.busy(name, 'updating', () => one(name, () => this.refreshHubSidecar(name)));
       } catch (err) {
         const message = `${name}: mesh sidecar not refreshed: ${(err as Error).message}`;
         if (names) throw new TubError(502, message);
@@ -1817,10 +1817,19 @@ export class TubStore {
     return (await this.restarts?.waiting()) ?? [];
   }
 
-  /** Does them all, one part after another. The first that fails stops it, and is finished at the next start or call. */
-  async finishRestarts(): Promise<void> {
+  /** `waitingRestarts` and how finishing them goes. For those who ask often: an answer is kept for a while. */
+  async restartsView(): Promise<RestartsView> {
+    return (await this.restarts?.view()) ?? { waiting: [], restarts: { running: false } };
+  }
+
+  /**
+   * Does them all, one part after another. The first that fails stops it, and is finished at the next start or call.
+   * With `wait` off it only starts them: `restartsView` says how it goes.
+   */
+  async finishRestarts(o: { wait?: boolean } = {}): Promise<void> {
     for (const [name, what] of this.activity) throw new TubError(409, `${name} is ${what}: try again when that is done`);
-    await this.restarts?.finish();
+    if (o.wait === false) this.restarts?.begin();
+    else await this.restarts?.finish();
   }
 
   /** At start: finishes what the owner agreed to before, and replaces what no running tub and nobody else uses. */
@@ -1867,9 +1876,9 @@ export class TubStore {
           const { gateway } = await this.outdatedTubs();
           return gateway.length || held('gateway') ? { tubs: gateway } : undefined;
         },
-        finish: async () => {
+        finish: async (one) => {
           await this.keepGateways();
-          await this.refreshHubSidecars((await this.outdatedTubs()).gateway);
+          await this.refreshHubSidecars((await this.outdatedTubs()).gateway, one);
         },
       },
       networks: {
@@ -1877,7 +1886,7 @@ export class TubStore {
           const { networks } = await this.outdatedTubs();
           return networks.length ? { tubs: networks } : undefined;
         },
-        finish: async () => this.moveNetworks((await this.outdatedTubs()).networks),
+        finish: async (one) => this.moveNetworks((await this.outdatedTubs()).networks, one),
       },
       relay: {
         look: async () => {

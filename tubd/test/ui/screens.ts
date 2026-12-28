@@ -63,6 +63,12 @@ export interface Screen {
   loopbackOnly?: boolean;
 }
 
+/** Opens what Review in Settings › Updates asks. */
+async function askRestarts(p: Page): Promise<void> {
+  await p.locator('.restarts .btn').click();
+  await p.waitForSelector('.confirm-dialog');
+}
+
 /** Makes the page look opened at the dashboard's own address: GET /v1/tunnel says the dashboard is at the page's host. */
 async function openedAtDashboard(p: Page): Promise<void> {
   await p.route('**/v1/tunnel', async (route) => {
@@ -1051,6 +1057,13 @@ export const SCREENS: Screen[] = [
     await p.locator('.relay-service').evaluate(el=>el.scrollIntoView({block:'center'}));
   }},
   { name: 'settings-updates', hash: '#/settings/updates', ready: '.update-panel' },
+  { name: 'settings-restarts-waiting', mode: 'restarts-waiting', hash: '#/settings/updates', ready: '.restarts .btn' },
+  { name: 'settings-restarts-ask', mode: 'restarts-waiting', hash: '#/settings/updates', ready: '.restarts .btn', screenOnly: true, then: askRestarts },
+  { name: 'settings-restarts-ask-one', mode: 'restarts-one', hash: '#/settings/updates', ready: '.restarts .btn', screenOnly: true, then: askRestarts },
+  { name: 'settings-restarts-ask-long', mode: 'restarts-long', hash: '#/settings/updates', ready: '.restarts .btn', screenOnly: true, then: askRestarts },
+  { name: 'settings-restarts-ask-elsewhere', mode: 'restarts-elsewhere', hash: '#/settings/updates', ready: '.restarts .btn', screenOnly: true, then: askRestarts },
+  { name: 'settings-restarts-running', mode: 'restarts-running', hash: '#/settings/updates', ready: '.restarts .pending' },
+  { name: 'settings-restarts-failed', mode: 'restarts-failed', hash: '#/settings/updates', ready: '.restarts .btn' },
   { name: 'settings-updates-hours', hash: '#/settings/updates', ready: '.release-options', screenOnly: true, then: async p => {
     await p.getByRole('button',{name:'Change automatic updates'}).click();
     await p.getByRole('slider',{name:'End time'}).press('PageUp');

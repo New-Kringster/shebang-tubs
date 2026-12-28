@@ -129,6 +129,8 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     ungroup: async (g) => (calls.push(`ungroup ${g}`), { deleted: g }),
     core: async () => [{ id: 'tubd-edge-x', kind: 'frpc' as const, label: 'tubs.dev relay connector', image: 'fatedier/frpc:v0.72.0', state: 'running', status: 'Up 2 hours' }],
     coreLogs: async (id) => `logs of ${id}\n`,
+    restartsView: async () => ({ waiting: [{ part: 'gateway' as const, tubs: ['notes'] }], restarts: { running: false } }),
+    finishRestarts: async (o) => void calls.push(`finish restarts ${JSON.stringify(o)}`),
     coreRestart: async (id) => (calls.push(`core restart ${id}`), { id, kind: 'frpc' as const, label: '', image: '', state: 'running', status: 'Up 1 second' }),
     bootLog: async (n) => ({ since: '2026-11-27T09:00:00.000Z', services: [{ service: 'web', state: 'running', health: '', exitCode: 0, startedAt: '2026-11-27T09:00:00.000Z', restarts: 0 }], lines: [{ at: '2026-11-27T09:00:01.000Z', service: 'web', text: `${n} listening` }], truncated: false }),
     scanInfo: async () => ({ nightly: false, running: false }),
@@ -416,6 +418,19 @@ let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", publ
     assert.deepEqual(calls, []);
     assert.equal((await req('POST', '/v1/tubs/notes/stop', { headers: owner() })).status, 200);
     assert.deepEqual(calls.splice(0), ['stop notes']);
+  });
+
+  it('the owner sees which restarts wait and finishes them with one call; agents may not', async () => {
+    const r = await req('GET', '/v1/updates', { headers: owner(false) });
+    assert.equal(r.status, 200);
+    assert.deepEqual(await r.json(), { version: 'test', online: false, waiting: [{ part: 'gateway', tubs: ['notes'] }], restarts: { running: false } });
+    calls.length = 0;
+    for (const headers of [key(), instanceKey(), owner(false)]) assert.equal((await req('POST', '/v1/updates/finish', { headers })).status, 403);
+    assert.deepEqual(calls.splice(0), []);
+    const done = await req('POST', '/v1/updates/finish', { headers: owner() });
+    assert.equal(done.status, 200);
+    assert.deepEqual(await done.json(), { started: true });
+    assert.deepEqual(calls.splice(0), ['finish restarts {"wait":false}']);
   });
 
   it('routes hosted network edits through the same owner and CSRF checks', async () => {

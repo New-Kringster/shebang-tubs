@@ -288,6 +288,130 @@ try {
   await page.waitForTimeout(150);
   assert.deepEqual(writes.at(-1),{path:'/v1/updates/request',data:{command:'rollback'}});
   writes.length=0;
+
+  // What a newer tubd left to restart: a row above the channels, which asks, then follows it to the end.
+  type Look = { waiting?: object[], restarts?: object } | 'cut' | 'hang';
+  let look: Look = { waiting: [], restarts: { running: false } };
+  let looks = 0;
+  await page.route('**/v1/updates', async route => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    looks++;
+    const said = look;
+    if (said === 'hang') return;
+    if (said === 'cut') return route.abort();
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), waiting: undefined, restarts: undefined, ...said } });
+  });
+  const row = page.locator('.update-panel .restarts'), asked = page.locator('.confirm-dialog');
+  const openWith = async (next: Look) => {
+    look = next;
+    await page.goto('about:blank');
+    await visit('updates');
+    await updates.getByRole('radiogroup', { name: 'Release channel' }).waitFor();
+  };
+  const says = (words: string, timeout = 8000) => row.getByText(words, { exact: true }).waitFor({ timeout });
+  const waiting = [{ part: 'addresses', tubs: ['sonarr', 'notes'], elsewhere: true }, { part: 'gateway', tubs: ['notes', 'jellyfin'] }];
+  await openWith({ waiting: [], restarts: { running: false } });
+  assert.equal(await row.isVisible(), false);
+  // An older tubd behind this dashboard (Tubs Desktop) says nothing about it.
+  await openWith({});
+  assert.equal(await row.isVisible(), false);
+
+  await openWith({ waiting: [{ part: 'gateway', tubs: ['notes'] }, { part: 'networks', tubs: ['notes'] }], restarts: { running: false } });
+  await says('notes needs a restart to finish updating');
+  await row.getByRole('button', { name: 'Review' }).click();
+  await asked.getByRole('heading', { name: 'Restart notes now?' }).waitFor();
+  assert.equal(await asked.getByText('Tubs on other machines').count(), 0);
+  await page.keyboard.press('Escape');
+  await asked.waitFor({ state: 'detached' });
+  assert.equal(writes.length, 0);
+
+  await openWith({ waiting, restarts: { running: false } });
+  await says('3 tubs need a restart to finish updating');
+  assert.equal(await saveUpdates.isVisible(), false);
+  // The page can be older than what waits: the question is about now.
+  const four = [...waiting, { part: 'networks', tubs: ['radarr'] }];
+  look = { waiting: four, restarts: { running: false } };
+  await row.getByRole('button', { name: 'Review' }).click();
+  await asked.getByRole('heading', { name: 'Restart these 4 tubs now?' }).waitFor();
+  assert.deepEqual(await asked.locator('li').allInnerTexts(), ['jellyfin', 'notes', 'radarr', 'sonarr']);
+  assert.equal(await asked.locator('li .mark').count(), 4);
+  await asked.getByText('Tubs on other machines may briefly lose connection.').waitFor();
+  const rowHeight = (await row.boundingBox())!.height;
+  look = { waiting: four, restarts: { running: true } };
+  await asked.getByRole('button', { name: 'Restart', exact: true }).click();
+  await asked.waitFor({ state: 'detached' });
+  assert.deepEqual(writes.splice(0), [{ path: '/v1/updates/finish', data: undefined }]);
+  await says('Finishing update…');
+  assert.equal((await row.boundingBox())!.height, rowHeight, 'nothing below it moves');
+  assert.equal(await row.getByRole('button').count(), 0);
+  assert.equal(await saveUpdates.isVisible(), false);
+  look = { waiting: four, restarts: { running: true, tub: 'notes' } };
+  await says('Restarting notes…');
+  // The connection drops: neither the row nor the card takes that for a failure, whatever reads.
+  look = 'cut';
+  await updates.getByLabel('Nightly Beta', { exact: true }).check();
+  await saveUpdates.click();
+  const cut = looks;
+  for (const until = Date.now() + 15_000; looks < cut + 3 && Date.now() < until;) await page.waitForTimeout(50);
+  assert.ok(looks >= cut + 3, 'it keeps looking');
+  assert.equal(await row.innerText(), 'Restarting notes…');
+  assert.equal(await updates.getByRole('radiogroup', { name: 'Release channel' }).isVisible(), true);
+  assert.notEqual(await page.locator('details[data-section=updates]').getAttribute('data-status'), 'Unavailable');
+  // A read that never ends is given up on.
+  const before = looks;
+  look = 'hang';
+  while (looks === before) await page.waitForTimeout(50);
+  look = { waiting: four, restarts: { running: true, tub: 'sonarr' } };
+  await says('Restarting sonarr…', 15_000);
+  writes.length = 0;
+
+  const left = [{ part: 'gateway', tubs: ['jellyfin', 'sonarr'] }];
+  look = { waiting: left, restarts: { running: false, failed: { tub: 'sonarr', error: 'gateway: sonarr: no space left on device' } } };
+  await says('Couldn’t restart sonarr');
+  await row.getByText('Couldn’t restart sonarr').hover();
+  await page.getByText('gateway: sonarr: no space left on device').waitFor();
+  await row.getByRole('button', { name: 'Try again' }).click();
+  await asked.getByRole('heading', { name: 'Restart these 2 tubs now?' }).waitFor();
+  // A refusal is said where it was asked, and the row stays as it was.
+  await page.route('**/v1/updates/finish', route => route.fulfill({ status: 409, json: { error: 'notes is deploying: try again when that is done' } }), { times: 1 });
+  await asked.getByRole('button', { name: 'Restart', exact: true }).click();
+  await asked.getByText('notes is deploying: try again when that is done').waitFor();
+  assert.equal(await row.innerText().then(t => t.includes('Couldn’t restart sonarr')), true);
+  look = { waiting: left, restarts: { running: true, tub: 'sonarr' } };
+  await asked.getByRole('button', { name: 'Restart', exact: true }).click();
+  await says('Restarting sonarr…');
+  look = { waiting: [], restarts: { running: false } };
+  await row.waitFor({ state: 'hidden' });
+  writes.length = 0;
+
+  // Nothing is known to be affected, so there is nothing to ask.
+  await openWith({ waiting: [{ part: 'relay', tubs: [] }], restarts: { running: false } });
+  await says('Couldn’t finish updating');
+  await row.getByRole('button', { name: 'Try again' }).click();
+  await says('Finishing update…');
+  assert.equal(await asked.count(), 0);
+  assert.deepEqual(writes.splice(0), [{ path: '/v1/updates/finish', data: undefined }]);
+
+  await openWith({ waiting: [{ part: 'head', tubs: [], elsewhere: true }], restarts: { running: false } });
+  await says('Finish updating connections to other machines');
+  await row.getByRole('button', { name: 'Review' }).click();
+  await asked.getByRole('heading', { name: 'Finish updating connections to other machines now?' }).waitFor();
+  await asked.getByText('Tubs on other machines may briefly lose connection.').waitFor();
+  await asked.getByRole('button', { name: 'Finish update', exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+
+  // The longest name a tub can have fits a small phone, in the row and in the question.
+  await page.setViewportSize({ width: 320, height: 700 });
+  await openWith({ waiting: [{ part: 'gateway', tubs: ['photographs-of-the-whole-family1'] }], restarts: { running: false } });
+  await row.getByRole('button', { name: 'Review' }).click();
+  await asked.waitFor();
+  for (const el of [page.locator('html'), asked]) assert(await el.evaluate(e => e.scrollWidth <= e.clientWidth));
+  await page.keyboard.press('Escape');
+  await asked.waitFor({ state: 'detached' });
+  await page.setViewportSize({ width: 1050, height: 850 });
+  await page.unroute('**/v1/updates');
+  writes.length = 0;
   await visit('about');
   await page.waitForSelector('.helm .sailor');
   await page.click('.instance-edit');
