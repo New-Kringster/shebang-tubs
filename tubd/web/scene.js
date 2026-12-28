@@ -1,26 +1,26 @@
 // The scenes in Settings, General: this instance at sea, the two release
-// channels as day and night, and the star for the project. The sea is a
-// chart: its surface is the machine's CPU over the last seven days, from edge
-// to edge, and Tubbie rides it.
+// channels as day and night, and the star for the project. The swell of the
+// sea follows the machine's CPU over the last seven days. It is a decoration:
+// nothing on the card says so, and Tubbie rides it.
 import {
   aurora, clamp, color, colors, dayGrid, daySquares, Dots, FOAM, inStar, MINT, moon, NIGHT_SEA, play, ring, SEA, seeded, shade, stars, still, sun, threshold,
 } from './dots.js';
 import { dreams, glitter, lidAt, plankton, TURN, wishes } from './night.js';
 import { floatMascot } from './tubbie.js';
-import { calendar, layout, scaleTop, WEEK, weekLevels } from './week.js';
+import { calendar, layout, scaleTop, weekLevels } from './week.js';
 
 /**
- * @typedef {{ name: string, version: string, uptime: string, nightly: boolean, cpu: number | null, cpus: number, days: Record<string, number> | null,
+ * @typedef {{ name: string, version: string, uptime: string, nightly: boolean, cpu: number | null, days: Record<string, number> | null,
  *   memory: { share: number, of: string } | null, disk: { share: number, of: string } | null,
  *   week: { at: number[], cpu: number[], step: number }, tubs: number | null, marks: HTMLElement[] }} Setup
- * @typedef {{ x: number, y: number, text: string, size: number, weight?: number, color?: string, spacing?: number, right?: boolean, kind?: string }} Word
+ * @typedef {{ x: number, y: number, text: string, size: number, weight?: number, color?: string, spacing?: number, kind?: string }} Word
  */
 
 const SKY = color('#0d4f8d'), LILAC = color('#c9b6ff'), ICE = color('#8ff0ff');
 
 /** @typedef {import('./week.js').Layout} Layout */
 
-/** Rounds hourly readings into swells without lowering a peak much. @param {Float32Array} level @param {number} by */
+/** Rounds hourly readings into swells. @param {Float32Array} level @param {number} by */
 function soften(level, by) {
   for (let k = 0; k < by; k++) for (let x = 1; x < level.length - 1; x++) level[x] = (/** @type {number} */ (level[x - 1]) + 2 * /** @type {number} */ (level[x]) + /** @type {number} */ (level[x + 1])) / 4;
   return level;
@@ -37,13 +37,10 @@ class Sea {
     this.at = at;
     /** @type {Setup | undefined} */
     this.setup = undefined;
-    /** The surface at rest, in dots, and which columns were read. */
+    /** The surface at rest, in dots. */
     this.line = new Float32Array(1);
-    this.read = new Uint8Array(1);
     /** The level Tubbie rides at, in dots. */
     this.ride = 0;
-    /** @type {{ x: number, y: number, value: number, ride: number } | null} */
-    this.peak = null;
     /** The calendar of changes: where it starts, how large its days are, and what each holds. In dots. */
     this.days = { x: 0, y: 0, pitch: 4, weeks: 1, ...calendar({}, 1) };
     /** What a sleeper dreams. @type {((g: Dots) => void) | undefined} */
@@ -65,11 +62,9 @@ class Sea {
     const top = scaleTop(setup.week.cpu, setup.cpu), box = spots(at).days, grid = dayGrid(Math.round(box.w / g.dot), Math.round(box.h / g.dot));
     this.days = { x: Math.round(box.x / g.dot), y: Math.round(box.y / g.dot), ...grid, ...calendar(setup.days ?? {}, grid.weeks) };
     const now = setup.cpu ?? (setup.week.cpu.at(-1) ?? 0) / 100;
-    const { level, read } = weekLevels(setup.week, columns, Date.now(), top);
-    soften(level, at.phone ? 2 : 4);
+    const level = weekLevels(setup.week, columns, Date.now(), top);
+    soften(level, at.phone ? 12 : 40);
     const rest = (now * 100) / top;
-    this.read = new Uint8Array(g.w).fill(1);
-    this.read.set(read);
     this.line = new Float32Array(g.w);
     const lead = Math.round(12 / g.dot);
     for (let x = 0; x < g.w; x++) {
@@ -81,9 +76,6 @@ class Sea {
     // Tubbie sits on the swell below, a little high in it, so a short spike only laps at the shirt.
     const under = [...this.line.slice(Math.round((at.left + at.size * 0.2) / g.dot), Math.round((at.left + at.size * 0.85) / g.dot))].sort((a, b) => a - b);
     this.ride = under[Math.floor(under.length * 0.3)] ?? at.low / g.dot;
-    let best = -1;
-    for (let x = 0; x < columns; x++) if (read[x] && (best < 0 || /** @type {number} */ (this.line[x]) < /** @type {number} */ (this.line[best]))) best = x;
-    this.peak = best < 0 ? null : { x: best * g.dot, y: /** @type {number} */ (this.line[best]) * g.dot, value: Math.round(Math.max(...setup.week.cpu, now * 100)), ride: this.ride * g.dot };
   }
   /** The surface at a column, in dots. @param {number} x @param {number} time */
   surface(x, time) {
@@ -110,7 +102,7 @@ class Sea {
   }
   /** @param {Dots} g @param {number} time @param {boolean} night */
   scene(g, time, night) {
-    const { at, read, setup } = this;
+    const { at, setup } = this;
     if (!setup) return;
     const steps = night ? NIGHT_SEA : SEA, u = time % TURN;
     g.clear();
@@ -118,17 +110,13 @@ class Sea {
     if (night) wishes(g, u);
     const bed = g.h - at.low / g.dot + 30;
     for (let x = 0; x < g.w; x++) {
-      const top = this.surface(x, time), known = read[x], sway = Math.sin(x * 0.045 + time * 0.5) * 2.6;
+      const top = this.surface(x, time), sway = Math.sin(x * 0.045 + time * 0.5) * 2.6;
       for (let y = Math.max(0, Math.floor(top)); y < g.h; y++) {
         const deep = (y - top) / bed;
-        // Hours without a reading are only dots, thickening into the deep.
-        if (!known && 0.1 + deep * 1.9 < threshold(x, y)) continue;
         g.set(x, y, shade(steps, 0.13 + deep * 1.18 + Math.sin((y - top) * 0.5 - sway) * 0.06 * (1 - deep), x, y));
       }
-      if (known || x % 3 === 0) {
-        g.set(x, top, FOAM);
-        g.set(x, top + 1, /** @type {number} */ (steps[0]));
-      }
+      g.set(x, top, FOAM);
+      g.set(x, top + 1, /** @type {number} */ (steps[0]));
     }
     if (night) {
       plankton(g, at.phone ? 40 : 90, time, (x) => this.surface(x, time));
@@ -183,7 +171,7 @@ const percent = (/** @type {number | null | undefined} */ v) => (v === null || v
 
 /** Every word on the card. The page and the shared picture both set them from this. @param {Layout} at @param {Setup} setup @param {Sea} sea @returns {Word[]} */
 function words(at, setup, sea) {
-  const { phone, pad } = at, { peak, days } = sea, s = spots(at), big = phone ? 22 : 27, soft = '#cfe6f7';
+  const { phone, pad } = at, { days } = sea, s = spots(at), big = phone ? 22 : 27, soft = '#cfe6f7';
   // A long name gets smaller letters rather than a second line.
   const room = at.width - 2 * pad, title = Math.min(phone ? 46 : at.wide ? 74 : 62, room / Math.max(1, setup.name.length * 0.56));
   const top = phone ? 24 : 30;
@@ -194,18 +182,6 @@ function words(at, setup, sea) {
     { x: pad, y: top + (phone ? 38 : 44), text: setup.name, size: title, weight: 780, spacing: -0.045, kind: 'title' },
   ];
   if (setup.uptime) out.push({ x: pad, y: top + (phone ? 38 : 44) + title + (phone ? 10 : 16), text: setup.uptime, size: 15, weight: 600, color: '#d2d3d4' });
-  out.push(
-    { x: pad, y: at.low + (phone ? 22 : 34), text: (setup.cpus ? setup.cpus + '-core ' : '') + 'CPU, last 7 days', size: 12.5, weight: 650, color: '#e6fbff', kind: 'on-water' },
-    { x: at.now - pad, y: at.low + (phone ? 22 : 34), text: setup.cpu === null ? 'Now' : 'Now ' + percent(setup.cpu), size: 12.5, weight: 650, color: '#e6fbff', right: true, kind: 'on-water' },
-  );
-  if (peak && peak.value > 0) {
-    const text = 'Peak ' + peak.value + '%', half = text.length * 3.5;
-    // A peak just short of Tubbie has its label beside the snout.
-    const x = clamp(peak.x - half, pad, (peak.x < at.left + 6 ? at.left - 2 : at.now - pad) - half * 2);
-    // Under Tubbie it goes in the water, or it would be written across the shirt.
-    const behind = x + half * 2 > at.left && x < at.left + at.size;
-    out.push({ x, y: behind ? Math.max(peak.y, peak.ride) + (phone ? 6 : 12) : peak.y - 24, text, size: 12.5, weight: 650, color: '#e6fbff', kind: 'on-water' });
-  }
   /** @param {{ x: number, y: number }} p @param {string} name @param {string} value @param {string} [sub] */
   const reading = (p, name, value, sub) => {
     out.push({ ...p, text: name, size: 13, weight: 550, color: soft }, { x: p.x, y: p.y + 18, text: value, size: big, weight: 760, spacing: -0.03 });
@@ -253,14 +229,10 @@ export function setupScene(act, changes) {
   tip.hidden = true;
   let at = layout(900);
   const sea = new Sea(at), tubbie = mascot();
-  sea.g.canvas.removeAttribute('aria-hidden');
-  sea.g.canvas.setAttribute('role', 'img');
   el.append(sea.g.canvas, tubbie, text, row, list, tip, act);
   /** @type {Setup | undefined} */
   let setup;
   let dark = 0, aim = 0, time = 0, before = 0;
-  /** @type {number | null} */
-  let looking = null;
 
   const relabel = () => {
     if (!setup) return;
@@ -268,7 +240,7 @@ export function setupScene(act, changes) {
       const span = document.createElement('span');
       span.textContent = w.text;
       if (w.kind) span.className = w.kind;
-      Object.assign(span.style, { [w.right ? 'right' : 'left']: (w.right ? at.width - w.x : w.x) + 'px', top: w.y + 'px', fontSize: w.size + 'px', fontWeight: String(w.weight ?? 500), color: w.color ?? '#fff', letterSpacing: (w.spacing ?? 0) + 'em' });
+      Object.assign(span.style, { left: w.x + 'px', top: w.y + 'px', fontSize: w.size + 'px', fontWeight: String(w.weight ?? 500), color: w.color ?? '#fff', letterSpacing: (w.spacing ?? 0) + 'em' });
       return span;
     }));
     const { days } = sea, dot = sea.g.dot;
@@ -278,7 +250,6 @@ export function setupScene(act, changes) {
     Object.assign(row.style, { left: x + 'px', top: y + 'px' });
     row.style.setProperty('--size', size + 'px');
     row.replaceChildren(...setup.marks.slice(0, markRoom(at)));
-    sea.g.canvas.setAttribute('aria-label', 'CPU over the last 7 days' + (sea.peak ? ', highest ' + sea.peak.value + '%' : '') + (setup.cpu === null ? '' : ', now ' + percent(setup.cpu)));
   };
   const draw = (/** @type {number} */ t) => {
     time = t;
@@ -292,13 +263,6 @@ export function setupScene(act, changes) {
     floatMascot(tubbie, at.size, t / 5, asleep ? lidAt(u) : u % 6 < 0.15 && u > 1 ? 0.17 : 1);
     sea.zs = asleep ? (sheet) => dreams(sheet, u, (at.left + at.size * 0.24) / g.dot, level - (at.size * 0.6) / g.dot, at.size / g.dot) : undefined;
     sea.draw(t, dark);
-    if (looking !== null) {
-      const x = Math.floor(looking / g.dot);
-      const top = sea.surface(x, t);
-      for (let y = Math.floor(top); y < g.h * 0.76; y += 2) g.set(x, y, FOAM, 0.75);
-      for (let i = -3; i <= 3; i++) for (let j = -3; j <= 3; j++) if (i * i + j * j < 10) g.set(x + i, top + j, 0xffffffff);
-      g.show();
-    }
     tubbie.style.clipPath = shoreline(at, sea, t, level * g.dot);
   };
   /** @param {Layout} place @param {Sea} from @param {number} t @param {number} level */
@@ -328,39 +292,19 @@ export function setupScene(act, changes) {
   new ResizeObserver(resize).observe(el);
   play(el, draw);
 
-  // Point at the water to read any hour of the week, or at a square to read its day.
+  // Point at a square to read its day.
   el.addEventListener('pointermove', (e) => {
     if (!setup) return;
     const box = el.getBoundingClientRect(), x = e.clientX - box.left, y = e.clientY - box.top;
     const { days } = sea, dot = sea.g.dot, column = Math.floor((x / dot - days.x) / days.pitch), weekday = Math.floor((y / dot - days.y) / days.pitch);
     const day = column >= 0 && weekday >= 0 && weekday < 7 ? days.cells[column * 7 + weekday] : undefined;
-    if (day && setup.days) {
-      looking = null;
-      tip.hidden = false;
-      tip.textContent = `${day.n.toLocaleString()} ${day.n === 1 ? 'change' : 'changes'} · ${day.date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}`;
-      tip.style.left = clamp((days.x + (column + 0.5) * days.pitch) * dot, 88, at.width - 88) + 'px';
-      tip.style.top = (days.y + weekday * days.pitch) * dot - 38 + 'px';
-      if (still()) draw(time);
-      return;
-    }
-    const moment = Date.now() - WEEK + (x / at.now) * WEEK, { week } = setup;
-    let near = -1;
-    week.at.forEach((t, i) => { if (Math.abs(t + week.step / 2 - moment) < Math.abs(/** @type {number} */ (week.at[near] ?? Infinity) + week.step / 2 - moment)) near = i; });
-    const on = near >= 0 && x < at.now && y > at.high - 60 && y < at.height * 0.76 && Math.abs(/** @type {number} */ (week.at[near]) + week.step / 2 - moment) <= Math.max(week.step, 3600_000);
-    looking = on ? x : null;
-    tip.hidden = !on;
-    if (on) {
-      tip.textContent = Math.round(/** @type {number} */ (week.cpu[near])) + '% · ' + new Date(/** @type {number} */ (week.at[near])).toLocaleString([], { weekday: 'short', hour: 'numeric' });
-      tip.style.left = clamp(x, 60, at.width - 70) + 'px';
-      tip.style.top = sea.surface(x / sea.g.dot, time) * sea.g.dot - 46 + 'px';
-    }
-    if (still()) draw(time);
+    tip.hidden = !day || !setup.days;
+    if (!day || tip.hidden) return;
+    tip.textContent = `${day.n.toLocaleString()} ${day.n === 1 ? 'change' : 'changes'} · ${day.date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}`;
+    tip.style.left = clamp((days.x + (column + 0.5) * days.pitch) * dot, 88, at.width - 88) + 'px';
+    tip.style.top = (days.y + weekday * days.pitch) * dot - 38 + 'px';
   });
-  el.addEventListener('pointerleave', () => {
-    looking = null;
-    tip.hidden = true;
-    if (still()) draw(time);
-  });
+  el.addEventListener('pointerleave', () => (tip.hidden = true));
   return {
     el,
     /** @param {Setup} next */
@@ -419,9 +363,8 @@ async function picture(setup, night, el) {
     x.font = `${w.weight ?? 500} ${w.size}px Archivo, system-ui, sans-serif`;
     x.letterSpacing = (w.spacing ?? 0) * w.size + 'px';
     x.fillStyle = w.color ?? '#fff';
-    x.shadowColor = w.kind === 'on-water' ? '#002b4a' : '#000a';
-    x.shadowBlur = w.kind === 'title' ? 60 : w.kind === 'on-water' ? 14 : 8;
-    x.textAlign = w.right ? 'right' : 'left';
+    x.shadowColor = '#000a';
+    x.shadowBlur = w.kind === 'title' ? 60 : 8;
     x.fillText(w.text, w.x, w.y + w.size * 0.834);
     if (w.kind === 'version') {
       x.fillStyle = '#ffffff4a';

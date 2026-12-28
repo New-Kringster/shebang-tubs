@@ -57,6 +57,8 @@ describe('the dashboard\'s policy', () => {
     assert.doesNotMatch(headers['content-security-policy'] ?? '', /frame-src/);
     assert.equal(headers['x-frame-options'], 'DENY');
     assert.match(headers['content-security-policy'], /frame-ancestors 'none'/);
+    // Where shebang accounts keep pictures now, and where they come from once apps get their own IDs.
+    for (const at of ['storage/v1/object/public/avatars', 'oauth/avatar']) assert.ok(headers['content-security-policy'].includes(` https://auth.shebang.pro/${at}/ `), at);
     (await WebAssets.load(WEB)).serve('/mesh/index.html', res);
     assert.equal(headers['x-frame-options'], 'SAMEORIGIN');
     assert.match(headers['content-security-policy'], /frame-ancestors 'self'/);

@@ -42,7 +42,7 @@ async function zipWith(auth: string): Promise<string> {
   const src = path.join(root, `src-${auth.replace(/\W/g, '')}`);
   await cp(path.join(repo, 'examples', 'notes'), src, { recursive: true, filter: (f) => !/\/(data|restore|images)(\/|$)|\.env$/.test(f) });
   // A tub on shebang accounts names its account page, or the deploy is refused.
-  const account = /^(sherlock|shebang)$/.test(auth) ? 'account: /settings/account\n' : '';
+  const account = /^(sherlock|shebang)$|suite:/.test(auth) ? 'account: /settings/account\n' : '';
   await writeFile(path.join(src, 'tub.yaml'), (await readFile(path.join(src, 'tub.yaml'), 'utf8')) + `auth: ${auth}\n` + account);
   const zip = `${src}.zip`;
   await run('7z', ['a', '-tzip', '-bso0', '-bsp0', zip, '.'], { cwd: src });
@@ -82,6 +82,18 @@ try {
   assert.deepEqual(apis.s.sherlockClients[1].redirect_uris, ['https://notes.example.com/auth/callback', 'http://localhost:28400/auth/callback']);
   const dep = parse(await readFile(path.join(store.tubsDir, 'notes', 'deployment.yaml'), 'utf8')) as { auth?: { account?: string } };
   assert.equal(dep.auth?.account, 'https://notes.example.com/settings/account', 'deployment.yaml has the account page');
+
+  step('a suite in tub.yaml is made once, its owner\'s off is a warning on a deploy that works, and dropping it turns it off');
+  const inSuite = async (name: string) => (await store.deploy('notes', await zipWith(`{provider: shebang, suite: ${name}}`))).warnings.map((w) => w.message).filter((m) => /\bsuite\b/i.test(m));
+  assert.deepEqual(await inSuite('Post'), []);
+  assert.deepEqual(await inSuite('Post'), []);
+  const changes = () => apis.s.suiteCalls.filter((c) => c.method !== 'GET');
+  assert.deepEqual(changes(), [{ method: 'PUT', client: 'sh-2', name: 'Post', apps: [] }]);
+  apis.s.blocked.add('sh-1'); // the app both of the tub's clients are of
+  assert.deepEqual(await inSuite('Mail'), ['Suite "Post" is off. Its owner turned it off at auth.shebang.pro/account.']);
+  apis.s.blocked.clear();
+  await store.deploy('notes', await zipWith('sherlock'));
+  assert.deepEqual(changes().slice(2).map((c) => [c.method, c.client]), [['DELETE', 'sh-2']]);
 
   step('switching the tub to custom gives it a secret of its own and calls no provider');
   await store.deploy('notes', await zipWith('custom'));

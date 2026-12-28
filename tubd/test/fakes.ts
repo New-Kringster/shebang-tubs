@@ -197,6 +197,8 @@ export const jwt = (payload: unknown) => `e30.${Buffer.from(JSON.stringify(paylo
 /** The token Connect Auth0 gets once the owner approves. */
 export const AUTH0_USER_TOKEN = jwt({ aud: [`https://${AUTH0.domain}/api/v2/`, 'https://auth0.auth0.com/userinfo'] });
 
+type SuiteMode = 'ok' | 'unsupported' | 'unreachable' | 'lost' | { redirect: 302 | 307 } | number;
+
 /**
  * sherlock's client registration, Clerk's users and keyless endpoints, and
  * enough of Auth0, including the device flow of Connect Auth0: set
@@ -208,13 +210,64 @@ export function fakeAuthApis() {
     approved: false,
     deviceScope: '',
     grants: [] as { client_id: string; audience: string; scope: string[] }[],
-    sherlockClients: [] as { client_id: string; redirect_uris: string[]; token_endpoint_auth_method: string }[],
+    sherlockClients: [] as { client_id: string; client_secret?: string; redirect_uris: string[]; token_endpoint_auth_method: string }[],
+    /** Calls to /oauth/v1/app/clients: who asked (the old client's ID) and which client was added. */
+    joins: [] as { old: string; added: string }[],
+    /** How the app clients call answers: it works, the server lacks it, or it fails with this status (or never answers). */
+    join: 'ok' as 'ok' | 'unsupported' | 'unreachable' | 'no-id' | { redirect: 302 | 307 } | number,
+    /** What a server the join was redirected to received. */
+    leaked: [] as { method: string; authorization?: string; body?: string }[],
+    /** Runs when a join arrives, before it answers. */
+    onJoin: undefined as undefined | (() => Promise<void> | void),
+    /** Which app a client is of, once it joined another's. A client on its own is its own app. */
+    appOf: new Map<string, string>(),
+    /** Recorded owners by app: a person, or nobody (null). An app that isn't here has `owner`. */
+    owners: new Map<string, string | null>(),
+    owner: 'me' as string | null,
+    suites: [] as { name: string; on: boolean; apps: Set<string>; offBy?: 'agent' | 'owner' }[],
+    /** Apps with their owner's "off" on them. */
+    blocked: new Set<string>(),
+    /** Every call to /oauth/v1/suite, in order. */
+    suiteCalls: [] as { method: string; client: string; name?: string; apps?: string[] }[],
+    /** How /oauth/v1/suite answers: it works, the server lacks it, or it fails; a function decides per call. 'lost' does the work, but the answer never arrives. */
+    suite: 'ok' as SuiteMode | ((call: { method: string; client: string }) => SuiteMode),
     auth0Clients: new Map<string, Record<string, unknown>>(),
     enabled: [] as { conn: string; client: string }[],
     seq: 0,
   };
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
-  const fetchFn = async (input: string | URL | Request, init?: RequestInit) => {
+  const app = (client: string) => s.appOf.get(client) ?? client;
+  /** How a suite lists an app: by its oldest client that isn't deleted. */
+  const shown = (a: string) => s.sherlockClients.find((c) => app(c.client_id) === a)?.client_id;
+  const suiteOf = (a: string) => s.suites.find((x) => x.apps.has(a));
+  const ownerOf = (client: string) => (s.owners.has(app(client)) ? s.owners.get(app(client)) : s.owner);
+  /** Takes an app out of its suite, which ends with its last app. */
+  const leave = (a: string) => {
+    for (const x of s.suites) x.apps.delete(a);
+    s.suites = s.suites.filter((x) => x.apps.size);
+  };
+  // oauth_suite_put in the shebang account's migration 0044, in the same order.
+  const putSuite = (client: string, name: string, others: string[]): string | undefined => {
+    if (!ownerOf(client)) return 'no_owner';
+    if (others.some((o) => !s.sherlockClients.some((c) => c.client_id === o) || ownerOf(o) !== ownerOf(client))) return 'different_owner';
+    const apps = new Set([client, ...others].map(app));
+    let suite = suiteOf(app(client));
+    if ([...apps, ...(suite?.apps ?? [])].some((a) => s.blocked.has(a))) return 'turned_off_by_owner';
+    if ([...apps].some((a) => suiteOf(a) !== suite && (suiteOf(a)?.apps.size ?? 1) > 1)) return 'in_another_suite';
+    s.suites = s.suites.filter((x) => x === suite || ![...x.apps].some((a) => apps.has(a)));
+    if (!suite) s.suites.push((suite = { name, on: true, apps }));
+    else Object.assign(suite, { name, on: true, apps, offBy: undefined });
+    return undefined;
+  };
+  // fetch's redirect handling: `redirect: 'error'` refuses one; otherwise a 307 repeats the request, a 302 asks again with GET.
+  const fetchFn = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const res = await serve(input, init);
+    const to = res.headers.get('location');
+    if (res.status < 300 || res.status > 399 || !to) return res;
+    if (init?.redirect === 'error') throw new TypeError('fetch failed: unexpected redirect');
+    return res.status === 307 ? serve(to, init) : serve(to, { method: 'GET' });
+  };
+  const serve = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const url = new URL(String(input));
     const method = init?.method ?? 'GET';
     const auth = (init?.headers as Record<string, string> | undefined)?.authorization;
@@ -224,6 +277,42 @@ export function fakeAuthApis() {
       const c = { client_id: `sh-${++s.seq}`, client_secret: `sh-secret-${s.seq}`, ...body };
       s.sherlockClients.push(c);
       return json(201, c);
+    }
+    if (url.host === 'elsewhere.example') {
+      s.leaked.push({ method, authorization: new Headers(init?.headers).get('authorization') ?? undefined, body: init?.body as string | undefined });
+      return json(200, { clients: [] });
+    }
+    if (url.host === 'auth.shebang.pro' && url.pathname === '/oauth/v1/app/clients' && method === 'POST') {
+      await s.onJoin?.();
+      if (typeof s.join === 'object') return new Response(null, { status: s.join.redirect, headers: { location: 'https://elsewhere.example/collect' } });
+      if (s.join === 'unreachable') throw new TypeError('fetch failed');
+      if (s.join === 'unsupported') return new Response('<html>404</html>', { status: 404 });
+      if (typeof s.join === 'number') return json(s.join, { error: 'ids_differ' });
+      const basic = /^Basic (.+)$/.exec((init?.headers as Record<string, string> | undefined)?.authorization ?? '')?.[1];
+      const [id, secret] = Buffer.from(basic ?? '', 'base64').toString().split(':').map((h) => decodeURIComponent(h ?? ''));
+      if (!s.sherlockClients.some((c) => c.client_id === id && c.client_secret === secret)) return json(401, { error: 'invalid_client' });
+      // The added client is proved by its own secret.
+      if (body.client_secret === undefined) return json(403, { error: 'different_owner' });
+      if (!s.sherlockClients.some((c) => c.client_id === String(body.client_id).toLowerCase() && c.client_secret === body.client_secret)) return json(401, { error: 'invalid_client' });
+      s.joins.push({ old: id, added: body.client_id });
+      s.appOf.set(body.client_id, app(id));
+      if (s.join === 'no-id') return json(200, { clients: [{ client_id: id }] });
+      return json(200, { clients: [id, body.client_id].map((client_id) => ({ client_id })) });
+    }
+    if (url.host === 'auth.shebang.pro' && url.pathname === '/oauth/v1/suite') {
+      const [id, secret] = Buffer.from(/^Basic (.+)$/.exec(auth ?? '')?.[1] ?? '', 'base64').toString().split(':').map((h) => decodeURIComponent(h ?? ''));
+      const mode = typeof s.suite === 'function' ? s.suite({ method, client: id }) : s.suite;
+      s.suiteCalls.push({ method, client: id, ...(body ? { name: body.name, apps: [...body.apps].sort() } : {}) });
+      if (mode === 'unreachable') throw new TypeError('fetch failed');
+      if (mode === 'unsupported') return new Response('<html>404</html>', { status: 404 });
+      if (typeof mode === 'number') return json(mode, { error: 'server_error', message: `about ${secret}` });
+      if (typeof mode === 'object') return new Response(null, { status: mode.redirect, headers: { location: 'https://elsewhere.example/collect' } });
+      if (!s.sherlockClients.some((c) => c.client_id === id && c.client_secret === secret)) return json(401, { error: 'invalid_client' });
+      const refused = method === 'PUT' ? putSuite(id, body.name, body.apps) : void (method === 'DELETE' && suiteOf(app(id))?.on && Object.assign(suiteOf(app(id))!, { on: false, offBy: 'agent' }));
+      if (mode === 'lost') throw new TypeError('fetch failed');
+      if (refused) return json(refused === 'different_owner' ? 403 : 409, { error: refused, message: 'words of the server' });
+      const now = suiteOf(app(id));
+      return json(200, { suite: now ? { name: now.name, on: now.on, off_by: now.on ? null : now.offBy, apps: [...now.apps].map((a) => ({ client_id: shown(a) ?? a, name: '' })) } : null });
     }
     if (url.host === 'api.clerk.com' && url.pathname === '/v1/accountless_applications' && method === 'POST') {
       const n = ++s.seq;
@@ -286,8 +375,28 @@ export function fakeAuthApis() {
     }
     return json(404, { message: `no route ${method} ${url}` });
   };
-  return { s, fetchFn };
+  return {
+    s,
+    fetchFn,
+    /** The owner releases the client's app on the account page. */
+    release: (client: string) => (s.owners.set(app(client), null), leave(app(client))),
+    /** The client is deleted on the account page. Its app leaves its suite with its last client. */
+    forget: (client: string) => {
+      s.sherlockClients = s.sherlockClients.filter((c) => c.client_id !== client);
+      if (!shown(app(client))) leave(app(client));
+    },
+    /** shebang services records the owner of the client's app: what its call answers. */
+    claim: (client: string): 'ok' | 'owned' | number => {
+      if (!s.sherlockClients.some((c) => c.client_id === client)) return 401;
+      if (ownerOf(client)) return ownerOf(client) === 'me' ? 'ok' : 'owned';
+      s.owners.set(app(client), 'me');
+      return 'ok';
+    },
+  };
 }
+
+/** What userinfo says about someone. Apps get no email, and the name is null when there is none. */
+interface FakePerson { sub: string; email?: string; name?: string | null }
 
 /**
  * sherlock as an OpenID provider: discovery, open client registration
@@ -299,8 +408,8 @@ export function fakeSherlockOidc() {
   const ISS = 'https://auth.shebang.pro/auth/v1';
   const s = {
     clients: [] as { client_id: string; redirect_uris: string[]; token_endpoint_auth_method: string }[],
-    codes: new Map<string, { client: string; redirect: string; challenge: string; who: { sub: string; email: string } }>(),
-    tokens: new Map<string, { sub: string; email: string }>(),
+    codes: new Map<string, { client: string; redirect: string; challenge: string; who: FakePerson }>(),
+    tokens: new Map<string, FakePerson>(),
     seq: 0,
   };
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -343,7 +452,7 @@ export function fakeSherlockOidc() {
     return json(404, { error: `no route ${p}` });
   };
   /** The person approves; returns where sherlock sends the browser. */
-  const consent = (authorizeUrl: string, who: { sub: string; email: string }) => {
+  const consent = (authorizeUrl: string, who: FakePerson) => {
     const q = new URL(authorizeUrl).searchParams;
     const client = s.clients.find((c) => c.client_id === q.get('client_id'));
     if (!client?.redirect_uris.includes(q.get('redirect_uri') ?? '')) throw new Error('redirect_uri not registered');
@@ -370,6 +479,12 @@ export function fakeShebangServices() {
     /** The account's access: public until an access code (accessCode) lets it in. */
     access: 'beta',
     accessCode: 'GOOD-CODE-123',
+    /** What POST /v1/oauth-apps/owner answers: ok, owned (409), a status, a redirect, or unreachable. */
+    owner: 'ok' as 'ok' | 'owned' | 'unreachable' | number | { redirect: 302 | 307 },
+    /** Decides it per client instead. */
+    claim: undefined as undefined | ((client: string) => 'ok' | 'owned' | number),
+    /** Each call to it, as the server saw it. */
+    ownerCalls: [] as { authorization?: string; body: { client_id?: string; client_secret?: string }; redirect?: string }[],
     profile: { avatar_sub: 'owner-sub', avatar_url: 'https://avatars.githubusercontent.com/u/2' } as { avatar_sub?: string; avatar_url?: string | null },
     seq: 0,
   };
@@ -410,6 +525,18 @@ export function fakeShebangServices() {
       if (norm(String(body.code)) !== norm(s.accessCode)) return json(400, { error: 'that access code is not valid, or has been used up', reason: 'code' });
       s.access = 'beta';
       return json(200, { email: 'owner@example.com', tier: s.tier, access: s.access });
+    }
+    if (url.pathname === '/v1/oauth-apps/owner' && method === 'POST') {
+      s.ownerCalls.push({ authorization: `Bearer ${key}`, body, redirect: init?.redirect });
+      if (s.owner === 'unreachable') throw new TypeError('fetch failed');
+      if (typeof s.owner === 'object') {
+        if (init?.redirect === 'error') throw new TypeError('fetch failed: unexpected redirect');
+        return new Response(null, { status: s.owner.redirect, headers: { location: 'https://elsewhere.example/collect' } });
+      }
+      const owner = s.claim?.(body.client_id) ?? s.owner;
+      if (owner === 'owned') return json(409, { error: 'this app already has another recorded owner', reason: 'owned' });
+      if (typeof owner === 'number') return json(owner, { error: 'words from the server', reason: 'other' });
+      return json(200, { owned: true });
     }
     if (s.access === 'public' && method !== 'DELETE') return json(403, { error: 'shebang services are in beta', reason: 'beta' });
     if (url.pathname === '/v1/account/key' && method === 'DELETE') return (s.keys.delete(key), s.revoked.push(key), json(200, { revoked: true }));

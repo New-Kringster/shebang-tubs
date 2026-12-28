@@ -70,6 +70,8 @@ interface Saved {
 
 export interface ServicesStatus {
   avatar?: string;
+  /** The connected account is the one the owner asking signs in with. Absent when it isn't, or services didn't say whose picture it sent. */
+  sameAccount?: true;
   connected: boolean;
   url: string;
   email?: string;
@@ -356,7 +358,8 @@ export class ShebangServices {
     return this.saved?.key === key ? url : undefined;
   }
 
-  async status(profile = false): Promise<ServicesStatus> {
+  /** With `isOwner`, which knows the ID of the account the owner signs in with, the picture and whose it is come too. */
+  async status(isOwner?: (sub: string) => boolean): Promise<ServicesStatus> {
     const base = {
       url: this.url,
       services: SERVICES.map((id) => ({ id, env: SERVICES_ENV[id], guide: SERVICES_GUIDE[id] })),
@@ -364,9 +367,12 @@ export class ShebangServices {
     };
     if (!this.saved) return { connected: false, ...base };
     // Refresh the tier and access (Braven may have approved the account or let it in); fall back to what we knew.
-    const acct = await this.call<{ email?: string; tier?: string; access?: ServicesAccess; limits?: unknown; avatar_url?: string }>('GET', profile ? '/v1/account?profile=1' : '/v1/account').catch(() => undefined);
+    const { key } = this.saved;
+    const acct = await this.call<{ email?: string; tier?: string; access?: ServicesAccess; limits?: unknown; avatar_sub?: string; avatar_url?: string }>('GET', isOwner ? '/v1/account?profile=1' : '/v1/account').catch(() => undefined);
+    if (this.saved?.key !== key) return this.status(isOwner); // connected to another account meanwhile, or to none
     if (acct) await this.remember(acct);
-    return { connected: true, ...base, ...(profile && acct?.avatar_url ? { avatar: acct.avatar_url } : {}), email: this.saved.email, tier: this.saved.tier, access: this.saved.access ?? 'beta', limits: acct?.limits };
+    return { connected: true, ...base, ...(isOwner && acct?.avatar_url ? { avatar: acct.avatar_url } : {}),
+      ...(isOwner && acct?.avatar_sub && isOwner(acct.avatar_sub) ? { sameAccount: true as const } : {}), email: this.saved.email, tier: this.saved.tier, access: this.saved.access ?? 'beta', limits: acct?.limits };
   }
 
   /**
@@ -454,6 +460,25 @@ export class ShebangServices {
     if (uses.includes('turn')) env.SHEBANG_TURN_URL = `${this.url}/v1/turn/credentials`;
     if (uses.includes('email')) env.SHEBANG_EMAIL_URL = `${this.url}/v1/email`;
     return { id: r.app.id, env, created };
+  }
+
+  /**
+   * Tells shebang services which account owns the app a sign-in client belongs
+   * to (POST /v1/oauth-apps/owner). `owned` is an app someone already owns.
+   * `off` is no connected account, or a server without the call or not set up
+   * for it. Anything else throws, saying only the status: the body holds the
+   * secret, so redirects and plain http to another machine are refused, and
+   * the server's words are not passed on.
+   */
+  async recordAppOwner(client: { id: string; secret: string }): Promise<'recorded' | 'owned' | 'off'> {
+    if (!this.saved) return 'off';
+    const { protocol, hostname } = new URL(this.url);
+    if (protocol !== 'https:' && !/^(localhost|127(\.\d+){3}|\[::1\])$/.test(hostname)) throw new TubError(400, 'a sign-in secret is only sent to shebang services over https');
+    const res = await this.send('POST', '/v1/oauth-apps/owner', { client_id: client.id, client_secret: client.secret }, true, 'error');
+    if (res.status === 200) return 'recorded';
+    if (res.status === 404 || res.status === 501) return 'off';
+    if (res.status === 409 && ((await res.json().catch(() => null)) as { reason?: unknown } | null)?.reason === 'owned') return 'owned';
+    throw new TubError(res.status, `shebang services answered ${res.status} when asked to record the app's owner`);
   }
 
   async release(tub: string): Promise<void> {
@@ -605,18 +630,23 @@ export class ShebangServices {
     this.saved = s;
   }
 
-  private async call<T>(method: string, p: string, body?: unknown, withKey = true, as: 'json' | 'text' = 'json'): Promise<T> {
-    let res: Response;
+  /** One request to shebang services; a failure to connect is a 502. */
+  private async send(method: string, p: string, body?: unknown, withKey = true, redirect?: 'error'): Promise<Response> {
     try {
-      res = await this.fetch(this.url + p, {
+      return await this.fetch(this.url + p, {
         method,
         headers: { ...(withKey && this.saved ? { authorization: `Bearer ${this.saved.key}` } : {}), ...(body ? { 'content-type': 'application/json' } : {}) },
         body: body ? JSON.stringify(body) : undefined,
+        ...(redirect ? { redirect } : {}),
         signal: AbortSignal.timeout(20_000),
       });
     } catch (err) {
       throw new TubError(502, `could not reach shebang services: ${(err as Error).message}`);
     }
+  }
+
+  private async call<T>(method: string, p: string, body?: unknown, withKey = true, as: 'json' | 'text' = 'json'): Promise<T> {
+    const res = await this.send(method, p, body, withKey);
     if (as === 'text' && res.ok) return (await res.text()) as T;
     const out = (await res.json().catch(() => ({}))) as T & { error?: string; reason?: string };
     if (res.status === 401 && withKey) throw new TubError(409, 'shebang services no longer accepts this instance\'s key: connect again in Settings');

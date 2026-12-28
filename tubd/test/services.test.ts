@@ -134,6 +134,53 @@ describe('connecting shebang services and provisioning apps', () => {
     await auth.unlinkShebang();
   });
 
+  it('an answer about an account that was replaced meanwhile is asked again', async () => {
+    const inner = services as unknown as { fetch: typeof fetch; saved: { key: string; email?: string } };
+    const [realFetch, realSaved, original] = [inner.fetch, inner.saved, fake.state.profile];
+    fake.state.keys.add('another-account');
+    let asked = 0;
+    inner.fetch = async (...args) => {
+      const res = await realFetch(...args);
+      if (++asked === 1) {
+        inner.saved = { ...realSaved, key: 'another-account', email: 'another@example.com' };
+        fake.state.profile = { avatar_sub: 'someone-else', avatar_url: 'https://avatars.githubusercontent.com/u/3' };
+      }
+      return res;
+    };
+    try {
+      const st = await services.status((sub) => sub === 'owner-sub');
+      assert.equal(asked, 2);
+      assert.deepEqual([st.sameAccount, st.avatar], [undefined, 'https://avatars.githubusercontent.com/u/3']);
+    } finally {
+      [inner.fetch, inner.saved, fake.state.profile] = [realFetch, realSaved, original];
+      fake.state.keys.delete('another-account');
+    }
+  });
+
+  it('says whether the services account is the one the owner signs in with, by its ID alone', async () => {
+    const same = async (headers: Record<string, string> = ownerHeaders()) => {
+      const st = await (await fetch(base + '/v1/services?profile=true', { headers })).json();
+      assert.ok(!JSON.stringify(st).includes('owner-sub'), 'the ID itself stays here');
+      return st.sameAccount;
+    };
+    const original = fake.state.profile;
+    try {
+      assert.equal(await same(), undefined, 'no shebang account linked');
+      // The email differs, and the owner signed in with a password: neither matters.
+      await auth.linkShebang({ sub: 'owner-sub', name: 'Sam Rivers' });
+      assert.equal(await same(), true);
+      assert.equal(await same({ authorization: `Bearer ${auth.apiKey}` }), undefined, 'agents are not told');
+      fake.state.profile = {}; // a services server from before avatar_sub
+      assert.equal(await same(), undefined);
+      fake.state.profile = original;
+      await auth.linkShebang({ sub: 'someone-else', email: 'owner@example.com' });
+      assert.equal(await same(), undefined, 'the same email is no match');
+    } finally {
+      fake.state.profile = original;
+      await auth.unlinkShebang();
+    }
+  });
+
   it('gives a tub an app once, rotating only when its .env lost the secrets', async () => {
     const first = await services.provision('chat', ['mqtt', 'turn'], false);
     assert.equal(first.created, true);

@@ -153,6 +153,51 @@ describe('Auth', () => {
     await rejects(auth.loginShebang('c4', { sub: 'u-1' }), 403);
   });
 
+  it('a shebang account without an email links, signs in and shows its name, and keeps what it said before', async () => {
+    const d = await mkdtemp(path.join(os.tmpdir(), 'tubd-auth-name-'));
+    try {
+      const auth = new Auth(d);
+      await auth.init();
+      const session = await auth.setupShebang({ sub: 'u-10', name: 'Sam Rivers' });
+      const shown = () => { const { username, shebangName, shebangEmail, methods } = auth.profile(session); return { username, shebangName, shebangEmail, linked: methods.sherlock }; };
+      assert.deepEqual(shown(), { username: 'owner', shebangName: 'Sam Rivers', shebangEmail: undefined, linked: true }, 'no user name is made from a name');
+      await auth.loginShebang('n1', { sub: 'u-10', name: 'Sam R', email: 'sam@example.com' });
+      assert.deepEqual([shown().shebangName, shown().shebangEmail], ['Sam R', 'sam@example.com'], 'a new name replaces the old one');
+      await auth.loginShebang('n1', { sub: 'u-10' });
+      assert.deepEqual([shown().shebangName, shown().shebangEmail], ['Sam R', 'sam@example.com'], 'a sign-in that says neither keeps both');
+      await auth.linkShebang({ sub: 'u-10', name: 'Sam Rivers' }, session);
+      assert.deepEqual([shown().shebangName, shown().shebangEmail], ['Sam Rivers', 'sam@example.com'], 'linking the same account again keeps the email');
+      const again = new Auth(d);
+      await again.init();
+      assert.equal(again.profile(session).shebangName, 'Sam Rivers', 'the name is saved');
+      await auth.linkShebang({ sub: 'u-11' }, session);
+      assert.deepEqual([shown().shebangName, shown().shebangEmail, shown().linked], [undefined, undefined, true], 'another account starts clean, and its ID is not shown');
+      assert.equal(auth.shebangEmail, undefined);
+    } finally {
+      await rm(d, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses the wrong shebang account in words that work without an email', async () => {
+    const d = await mkdtemp(path.join(os.tmpdir(), 'tubd-auth-wrong-'));
+    try {
+      const auth = new Auth(d);
+      await auth.init();
+      await auth.setupShebang({ sub: 'u-12', name: 'Sam Rivers' });
+      const refusal = (who: { sub: string; name?: string; email?: string }) => auth.loginShebang('w-' + who.sub, who).then(() => assert.fail('let in'), (e: Error) => e.message);
+      const named = await refusal({ sub: 'secret-id-1', name: 'Sam Rivers' });
+      assert.match(named, /this shebang account \(Sam Rivers\)\. Sign in with the linked account\./);
+      assert.match(named, /If you used Apple, .*connect Apple under Sign-in methods/, 'without an email, Apple cannot be ruled out');
+      const bare = await refusal({ sub: 'secret-id-2' });
+      assert.match(bare, /this shebang account\. Sign in with the linked account\. If you used Apple/);
+      assert.doesNotMatch(named + bare, /secret-id|undefined/);
+      assert.match(await refusal({ sub: 'u-13', name: 'Sam', email: 'x7q@privaterelay.appleid.com' }), /\(Sam\)\. Apple hid your email/);
+      assert.doesNotMatch(await refusal({ sub: 'u-14', name: 'Eve', email: 'eve@example.com' }), /Apple/);
+    } finally {
+      await rm(d, { recursive: true, force: true });
+    }
+  });
+
   it('an owner made from a shebang account has no password until they set one', async () => {
     const d = await mkdtemp(path.join(os.tmpdir(), 'tubd-auth-shebang-'));
     const auth = new Auth(d);

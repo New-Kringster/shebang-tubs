@@ -382,6 +382,32 @@ function dashAddr(mode: string) {
 const WEB_MODES = ['web-zones', 'web-lan', 'web-account', 'web-taken', 'web-relay', 'web-extra', 'web-extra-on', 'web-own', 'web-public'];
 /** States where the connected shebang account is not in the Shebang services beta. */
 const isPublic = (mode: string) => mode === 'public' || mode === 'web-public';
+/**
+ * An owner signed in with a shebang account, by what the account gives Tubs:
+ * owner-email (a name and an email), owner-name, owner-bare (neither). With
+ * -other, shebang services are connected to someone else's account.
+ * owner-older is an older tubd opened from Tubs Desktop: it sends the ID as the email.
+ */
+function ownerState(mode: string) {
+  const m = /^owner-(email|name|bare|older)(-other)?$/.exec(mode);
+  if (!m) return;
+  const [, gives, other] = m;
+  const id = '6f1d2c0e-94b7-4c35-8a1e-52d07be3f9a8';
+  const older = gives === 'older';
+  const email = gives === 'email' ? 'sam@example.com' : undefined;
+  return {
+    session: {
+      kind: 'owner', username: email ?? 'owner', methods: { password: false, sherlock: true },
+      shebangEmail: older ? id : email, shebangName: gives === 'bare' || older ? undefined : 'Sam Rivers', shebangAvatar: '/v1/mock-avatar.svg',
+      shebangAccount: { sub: id, clientId: 'test-client' },
+    },
+    // Services keep their own account's email, whatever the sign-in gives.
+    services: {
+      email: gives === 'bare' ? undefined : other ? 'studio@example.org' : 'sam@example.com',
+      avatar: other ? '/v1/mock-avatar-other.svg' : '/v1/mock-avatar.svg', ...(other || older ? {} : { sameAccount: true }),
+    },
+  };
+}
 const fresh = (mode: string) => mode === 'fresh' || WEB_MODES.includes(mode);
 
 function tunnel(mode: string, agreed: boolean, mobile = false) {
@@ -575,6 +601,12 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         <path fill="#31242e" d="M16 30Q7 8 25 8q23-10 25 12l-2 11-5-11q-12 7-22 3l-5 9Z"/>
         <g stroke="#322831" fill="none" stroke-width="1.8"><circle cx="25" cy="30" r="5"/><circle cx="39" cy="30" r="5"/><path d="M30 30h4m-6 8q4 4 8 0"/></g></svg>`);
     }
+    if (p === '/v1/mock-avatar-other.svg') {
+      res.writeHead(200, { 'content-type': 'image/svg+xml' });
+      return res.end(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+        <path fill="#d9a441" d="M0 0h64v64H0z"/><path fill="#5b2f1d" d="M3 64q4-21 29-21t29 21"/><circle cx="32" cy="27" r="16" fill="#8f5a3c"/>
+        <path fill="#1f1512" d="M15 27Q14 7 32 7t17 20q-8-10-17-10t-17 10Z"/></svg>`);
+    }
     if (p === '/embed/account') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       return res.end(`<!doctype html><meta name="viewport" content="width=device-width"><style>
@@ -680,7 +712,8 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         shebangAccount: { sub: 'sam', clientId: mode === 'shebang-owner' ? 'test-client' : undefined },
         kind: 'owner', username: 'sam@example.com', shebangEmail: 'sam@example.com', methods: { password: false, sherlock: true },
       });
-      if (p === '/v1/session') return json(200, { kind: 'owner', username: 'braven', methods: { password: true, sherlock: true } });
+      if (p === '/v1/session' && ownerState(mode)) return json(200, ownerState(mode)!.session);
+      if (p === '/v1/session') return json(200, { kind: 'owner', username: 'braven', methods: { password: true, sherlock: false } });
       if (p === '/v1/instance' && req.method === 'PUT') {
         const b = await body();
         if (b.name === 'www') return json(409, { error: 'www is reserved; choose another name' });
@@ -1085,7 +1118,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         const on = list.filter((x) => x.enabled).map((x) => x.id);
         return json(200, { ...providers, providers: list, default: on.includes(providers.default) ? providers.default : on[0] });
       }
-      if (p === '/v1/services') return json(200, { avatar: u.searchParams.has('profile') ? '/mock-avatar.svg' : undefined, connected: mode !== 'fresh' && mode !== 'web-account' && mode !== 'services-unlinked', email: 'braven@example.com', tier: 'free', access: isPublic(mode) ? 'public' : 'beta', url: 'https://services.shebang.pro', services: [], appEnv: [] });
+      if (p === '/v1/services') return json(200, { avatar: u.searchParams.has('profile') ? '/mock-avatar.svg' : undefined, connected: mode !== 'fresh' && mode !== 'web-account' && mode !== 'services-unlinked', email: 'braven@example.com', tier: 'free', access: isPublic(mode) ? 'public' : 'beta', url: 'https://services.shebang.pro', services: [], appEnv: [], ...ownerState(mode)?.services });
       // The access code: GOOD-CODE-1234 lets the account in (for this answer only); anything else is wrong.
       if (p === '/v1/services/access-code' && req.method === 'POST') {
         const b = await body();
@@ -1104,7 +1137,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         }
         const off = ['fresh', 'empty', 'no-github'].includes(mode);
         if (mode === 'github-rejected') return json(200, { ...refused, device: true });
-        return json(200, off ? { connected: false, device: true } : { connected: true, login: 'braven', via: 'device', device: true });
+        return json(200, off ? { connected: false, device: true } : { connected: true, login: ownerState(mode) ? 'sam-rivers' : 'braven', via: 'device', device: true });
       }
       if (p === '/v1/github/repos' && req.method === 'GET') {
         if (mode === 'github-rejected') return json(424,{error:'GitHub refused the token: connect GitHub again'});

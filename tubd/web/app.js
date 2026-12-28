@@ -7,6 +7,7 @@ import { endpointPicker, rackColor, vlanInk } from './mesh/vlan.js';
 import { area as dotArea, colors, cores as coreSquares, dissolve, Dots, play, tank, TANK } from './dots.js';
 import { nightfall } from './night.js';
 import { crossing, picture } from './pictures.js';
+import { hoursDial, localMinutes, timeOfDay } from './dial.js';
 import { calmScene, channelScene, setupScene, starScene } from './scene.js';
 import { drawSea } from './tide.js';
 import { pressure, pressureBands } from './pressure.js';
@@ -32,7 +33,7 @@ import { dustbin } from './bin.js';
  * @typedef {TubLimits & { supported: boolean, reason?: string, inSlice: boolean, machine: { cpus: number, memoryBytes: number }, usage?: LimitUsage, restarted?: boolean }} LimitsInfo
  * @typedef {{ id: 'sherlock' | 'clerk' | 'custom', enabled: boolean, blocked?: boolean, detail?: string, shared?: boolean, env: string[], guide: string }} Provider
  * @typedef {{ default: string, providers: Provider[], usedBy: Record<string, string[] | undefined> }} Providers
- * @typedef {{ connected: boolean, url: string, email?: string, avatar?: string, tier?: string, access?: 'public' | 'beta', services: { id: 'mqtt' | 'turn' | 'email', env: string[], guide: string }[], appEnv: string[] }} ShebangServicesStatus
+ * @typedef {{ connected: boolean, url: string, email?: string, avatar?: string, sameAccount?: boolean, tier?: string, access?: 'public' | 'beta', services: { id: 'mqtt' | 'turn' | 'email', env: string[], guide: string }[], appEnv: string[] }} ShebangServicesStatus
  * @typedef {{ domain: string, kind: 'direct' | 'npm' | 'caddy' | 'traefik', reach: 'network' | 'host', host?: string, container?: string, email?: string, url?: string, user?: string, password?: true, ssl?: boolean, server?: string, entryPoint?: string, certResolver?: string, manual?: boolean, appliedAt?: string, error?: string, connector?: string }} Proxy
  * @typedef {{ enabled: boolean, connect: boolean, sharedProxy?:{name:string,domain:string,avatar?:string,labels:string[],max:number}, proxies?: Proxy[], via?: 'login' | 'sign-in' | 'token', login?: { state: 'waiting' | 'setting-up' | 'failed', url?: string, error?: string }, zones?: string[], domain?: string, tunnelName?: string, status?: string, connections?: number, edges?: { colo: string, since?: string }[], connector?: string, error?: string, tunnels?: TunnelOne[], dashboard?: string, dashboardAddress?: DashAddr, relay?: Relay }} Tunnel
  * @typedef {{ domain: string, name: string, connected: boolean, agreed: boolean, account: boolean, beta?: boolean, mobile?: boolean }} Relay
@@ -10374,7 +10375,7 @@ function friendAddresses(s,save){
   const shared=s.directory?.shared, web=shared?.rules?.web,peer=s.member?.name;
   if(!shared||!web||!peer?.match(/^guest-[a-z2-7]{20}$/))return null;
   const labels=web.labels??[], max=web.max??labels.length;
-  const root=h('div',{class:'friend-addresses'},h('div',{class:'relay-heading'},h('strong',{class:'friend-name'},accountPortrait(shared.name,shared.avatar,true),web.domain),
+  const root=h('div',{class:'friend-addresses'},h('div',{class:'relay-heading'},h('strong',{class:'friend-name'},accountPortrait(shared.avatar),web.domain),
     h('span',{class:'tag'},labels.length+' / '+max+' subdomains')),
     h('p',{class:'muted small'},'Proxied through '+shared.name+' · '+s.member?.host+'. The owner can see traffic. Only public tubs without an access gate are eligible.'));
   if(labels.length<max){
@@ -10409,7 +10410,7 @@ function friendAddresses(s,save){
 /** @param {string} domain @param {string} name @param {string|undefined} avatar @param {number} used @param {number} max */
 function sharedProxyRow(domain,name,avatar,used,max){
   return h('div',{class:'tunnel-row shared-proxy'},h('div',{class:'tunnel'},
-    accountPortrait(name,avatar,true),h('div',{class:'tunnel-main'},
+    accountPortrait(avatar),h('div',{class:'tunnel-main'},
       h('div',{class:'tunnel-domain'},domain),
       h('div',{class:'tunnel-state'},h('span',{class:'muted'},name+' · '+used+' of '+max+' addresses used')))));
 }
@@ -10598,7 +10599,7 @@ function sharingCard(open) {
         const who=g.name||'Pending invitation',r=g.rules,usage=s.usage?.[g.id];
         const section=card(who,g.connected?'server':'key');
         section.classList.add('share-row');
-        if(g.connected)section.querySelector('h3')?.replaceChildren(accountPortrait(who,g.avatar,true),who);
+        if(g.connected)section.querySelector('h3')?.replaceChildren(accountPortrait(g.avatar),who);
         const status=g.connected?(g.online?'Connected':'Offline'):g.name?'Connecting…':'Expires '+new Date(g.expires).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
         section.querySelector('.relay-heading')?.append(h('div',{class:'share-actions'},
           btn('gear','Edit',{class:'btn btn-small',onclick:()=>editor(s,g)}),
@@ -12790,17 +12791,24 @@ function shebangMark(size) {
 }
 
 /** @typedef {{ sub: string, clientId?: string }} ShebangAccount */
-/** @typedef {{ username?: string, methods?: Methods, shebangEmail?: string, shebangAvatar?: string, shebangAccount?: ShebangAccount }} DashboardOwner */
+/** @typedef {{ username?: string, methods?: Methods, shebangName?: string, shebangEmail?: string, shebangAvatar?: string, shebangAccount?: ShebangAccount }} DashboardOwner */
 /** @type {DashboardOwner} */
 let signedOwner = {};
 // The account frame can change the photo after the login snapshot was taken.
 /** @type {{ sub: string, url?: string } | undefined} */
 let framePhoto;
 
+/** What to call the owner's shebang account, or nothing when only its ID is known: people never see that.
+ * An older tubd, opened from Tubs Desktop, sends the ID as the email when it knows no email.
+ * @param {DashboardOwner} me */
+function shebangLabel(me) {
+  return me.shebangName ?? (me.shebangEmail?.includes('@') ? me.shebangEmail : undefined);
+}
+
 /** The logo identifies the provider. The portrait identifies the person.
- * @param {string} email @param {string} [url] @param {boolean} [friend] */
-function accountPortrait(email, url, friend=false) {
-  const owner = !friend && signedOwner.shebangAccount && signedOwner.shebangEmail === email;
+ * @param {string} [url] @param {boolean} [mine] the account the owner signs in with */
+function accountPortrait(url, mine = false) {
+  const owner = mine && signedOwner.shebangAccount;
   if (owner && framePhoto) url = framePhoto.url;
   const portrait = h('span', { class: 'account-portrait' + (owner ? ' owner-portrait' : ''), 'aria-hidden': 'true' },
     h('img', { class: 'account-default', src: '/favicon.svg', alt: '' }),
@@ -12810,7 +12818,7 @@ function accountPortrait(email, url, friend=false) {
       const src = new URL(url, location.origin);
       const allowed = src.origin === location.origin || src.origin === 'https://avatars.githubusercontent.com' ||
         src.origin === 'https://lh3.googleusercontent.com' ||
-        (src.origin === 'https://auth.shebang.pro' && src.pathname.startsWith('/storage/v1/object/public/avatars/'));
+        (src.origin === 'https://auth.shebang.pro' && ['/storage/v1/object/public/avatars/', '/oauth/avatar/'].some(at => src.pathname.startsWith(at)));
       if (allowed && !src.username && !src.password) {
         const photo = h('img', { class: 'account-photo', alt: '', referrerpolicy: 'no-referrer' });
         photo.addEventListener('error', () => photo.remove(), { once: true });
@@ -12824,8 +12832,9 @@ function accountPortrait(email, url, friend=false) {
 
 /** @param {DashboardOwner} me */
 function ownerMark(me) {
-  const mark = accountPortrait(me.shebangEmail || me.username || 'User', me.shebangAvatar);
-  if (!me.shebangEmail) mark.classList.add('local');
+  const linked = !!me.methods?.sherlock;
+  const mark = accountPortrait(me.shebangAvatar, linked);
+  if (!linked) mark.classList.add('local');
   return mark;
 }
 
@@ -12835,7 +12844,7 @@ function updateOwner(me) {
   signedOwner = me;
   const rail = document.querySelector('[data-nav=account]');
   rail?.querySelector('.account-portrait')?.remove();
-  if (me.shebangEmail || me.username) rail?.append(ownerMark(me));
+  if (me.methods?.sherlock || me.username) rail?.append(ownerMark(me));
 }
 
 /** The provider owns the fields, verification and deletion confirmation.
@@ -12863,10 +12872,10 @@ function manageShebang(account) {
         event.data?.source !== 'shebang-account') return;
     const { type, height, sub, avatar_url } = event.data;
     if (type === 'avatar' && sub === account.sub && sub === signedOwner.shebangAccount?.sub &&
-        signedOwner.shebangEmail && (avatar_url === null || typeof avatar_url === 'string')) {
+        (avatar_url === null || typeof avatar_url === 'string')) {
       framePhoto = { sub, url: avatar_url ?? undefined };
       for (const portrait of document.querySelectorAll('.owner-portrait')) {
-        portrait.replaceWith(accountPortrait(signedOwner.shebangEmail, framePhoto.url));
+        portrait.replaceWith(accountPortrait(framePhoto.url, true));
       }
     }
     if (type === 'resize' && Number.isFinite(height)) frame.style.height = Math.min(12000, Math.max(120, Math.ceil(height))) + 'px';
@@ -13339,6 +13348,7 @@ async function showSettings(open) {
   updateOwner(me);
   const hasPassword = me.methods?.password !== false;
   const desktopOwner = !!me.methods?.desktop;
+  const linked = !!me.methods?.sherlock;
 
   const passwordDialog = () => setupDialog(hasPassword ? 'Change password' : desktopOwner ? 'Switch to a password' : 'Switch to local sign-in', close => {
     const error = h('div');
@@ -13445,7 +13455,7 @@ async function showSettings(open) {
   const agreement = await servicesAgreement({ instance: svcInst, status: svc, footer: serviceAccount, changed: () => void showSettings('services') });
   const needsAccount = !!svcInst.services?.agreed && !svc?.connected;
   shebang.el.classList.toggle('needs-account', needsAccount);
-  shebang.status(!svcInst?.services?.agreed ? 'Off' : svc?.connected ? (svc.email && svc.email !== me.shebangEmail ? svc.email : 'Connected') : 'Not connected', svcInst?.services?.agreed && svc?.connected ? 'ok' : 'off');
+  shebang.status(!svcInst?.services?.agreed ? 'Off' : svc?.connected ? (svc.email && !svc.sameAccount ? svc.email : 'Connected') : 'Not connected', svcInst?.services?.agreed && svc?.connected ? 'ok' : 'off');
   const consent = agreement.querySelector('.svc-switch input');
   if (consent) {
     consent.addEventListener('click', e => e.stopPropagation());
@@ -13453,14 +13463,14 @@ async function showSettings(open) {
     agreement.querySelector('.svc-switch')?.remove();
   }
   if(needsAccount) shebang.body.append(serviceAccount);
-  if(!inst.connectAvailable && svcInst?.services?.agreed) shebang.body.append(connectService(shebang.el, !!me.shebangEmail, !!svc?.connected));
+  if(!inst.connectAvailable && svcInst?.services?.agreed) shebang.body.append(connectService(shebang.el, linked, !!svc?.connected));
   shebang.body.append(agreement);
   if(inServicesBeta(svcInst,svc)) shebang.body.append(servicesRates(agreement));
   if(svcInst?.services?.agreed && !needsAccount) shebang.body.append(serviceAccount);
 
   // Who signs in here, and how: kept apart from the services account, which is a different thing.
   const account = fold('user', 'Your account');
-  account.status(desktopOwner ? 'Desktop profile' : me.shebangEmail ? 'Shebang linked' : 'Local account');
+  account.status(desktopOwner ? 'Desktop profile' : linked ? 'Shebang linked' : 'Local account');
   if (desktopOwner) account.body.append(identityCard(icon('laptop', 24), 'This computer', 'Desktop signs you in with this profile.',
     btn('lock', 'Switch to a password', { class: 'btn btn-small', onclick: passwordDialog })));
   const unlink = async () => {
@@ -13474,8 +13484,8 @@ async function showSettings(open) {
   if (hasPassword) account.body.append(identityCard(icon('user', 24), me.username || 'Local account', 'Local sign-in',
     btn('lock', 'Change password', { class: 'btn btn-small', onclick: passwordDialog })));
   const active = me.shebangAccount;
-  account.body.append(me.shebangEmail
-    ? identityCard(accountPortrait(me.shebangEmail, me.shebangAvatar), me.shebangEmail, 'Shebang sign-in',
+  account.body.append(linked
+    ? identityCard(accountPortrait(me.shebangAvatar, true), shebangLabel(me) ?? 'Shebang account', 'Shebang sign-in',
         ...(active ? [btn('gear', 'Manage account', { class: 'btn btn-small', onclick: () => manageShebang(active) })] : []),
         btn('x', 'Unlink', { class: 'btn btn-small btn-quiet btn-danger', onclick: unlink }))
     : identityCard(shebangMark(26), 'Shebang', 'Sign in with your Shebang account',
@@ -13618,8 +13628,8 @@ function saveOnEdit(root,button) {
 }
 
 /**
- * This instance as a picture worth posting: its week of CPU as the sea, with
- * its readings and apps in the water.
+ * This instance as a picture worth posting: at sea, with its
+ * readings and apps in the water.
  * @param {Instance} inst
  */
 function instanceScene(inst) {
@@ -13652,7 +13662,7 @@ function instanceScene(inst) {
     scene.set({
       name: inst.name || 'tubs', version: inst.version, nightly, week,
       uptime: m?.uptimeSeconds != null ? 'Up ' + upFor(m.uptimeSeconds) : '',
-      cpu: m?.cpuPercent == null ? null : m.cpuPercent / 100, cpus: m?.cpus ?? 0, days,
+      cpu: m?.cpuPercent == null ? null : m.cpuPercent / 100, days,
       memory: m?.memory ? { share: used / m.memory.totalBytes, of: 'of ' + mem(m.memory.totalBytes) } : null,
       disk: m?.disk ? { share: kept / m.disk.totalBytes, of: 'of ' + diskSize(m.disk.totalBytes) } : null,
       tubs: tubs?.length ?? null, marks: running.map((t) => tubMark(t)),
@@ -13712,6 +13722,45 @@ function shareSetup(scene, name) {
   void draw();
 }
 
+/**
+ * When updates may install, picked on a circle of the day. The hours are kept
+ * in UTC and shown on the reader's own clock.
+ * @typedef {{ automatic: boolean, start: number, end: number }} UpdateHours
+ * @param {UpdateHours} now @param {(next: UpdateHours) => Promise<void>} save
+ */
+function updateHours(now, save) {
+  const was = { automatic: now.automatic, start: now.start, end: now.end || 24 };
+  const dial = hoursDial(was.start, was.end, { from: 'Start time', to: 'End time', off: 'Off' }, () => auto.click());
+  const auto = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: was.automatic });
+  const patches = h('p', { class: 'dial-note' }, 'Security patches may install at any time.');
+  const d = dialog((close) => {
+    const error = h('div');
+    const go = h('button', { type: 'button', class: 'btn btn-primary', disabled: true, onclick: async () => {
+      go.disabled = true;
+      go.setAttribute('aria-busy', 'true');
+      error.replaceChildren();
+      try {
+        await save({ automatic: auto.checked, ...dial.value() });
+        close();
+      } catch (err) {
+        error.replaceChildren(errorBox(err));
+        go.disabled = false;
+        go.removeAttribute('aria-busy');
+      }
+    } }, 'Save');
+    const body = h('div', { class: 'dial-form', oninput: () => {
+      const next = dial.value();
+      dial.set(auto.checked);
+      patches.classList.toggle('gone', !auto.checked);
+      go.disabled = auto.checked === was.automatic && next.start === was.start && next.end === was.end;
+    } }, dial.el, h('label', { class: 'share-marks' }, h('span', {}, 'Update automatically'), auto), patches);
+    return [h('h2', {}, 'Automatic updates'), body, error, h('div', { class: 'actions' }, go)];
+  }, 'Automatic updates');
+  d.classList.add('hours-dialog');
+  dial.set(was.automatic);
+  patches.classList.toggle('gone', !was.automatic);
+}
+
 /** @param {() => HTMLElement} facts this instance's own readings @param {(on: boolean) => void} night the channel picked, so the scene above can follow it */
 function updatesCard(facts, night) {
   const s = fold('refresh', 'Updates', false);
@@ -13733,7 +13782,6 @@ function updatesCard(facts, night) {
       /** @param {string} label @param {string[][]} choices @param {string} value */
       const pick = (label, choices, value) => h('select', { 'aria-label': label, disabled: !!data.pending },
         choices.map(([v, text]) => h('option', { value: v, selected: value === v }, text)));
-      const hours = Array.from({ length: 25 }, (_, i) => [String(i), String(i).padStart(2, '0') + ':00']);
       let channel=p.channel;
       /** @type {Record<string, string>} */
       const about = { stable: 'Tested releases', nightly: 'New builds every night' };
@@ -13758,11 +13806,15 @@ function updatesCard(facts, night) {
           h('span', { class: 'release-on', 'aria-hidden': 'true' }, icon('check', 18)),
           id === p.channel ? installed(label) : unsaved)));
       follow();
-      const duration=h('small',{class:'window-duration','aria-live':'polite'});
-      const start = pick('Start hour UTC', hours.slice(0,24), String(p.start));
-      const end = pick('End hour UTC', hours.slice(1), String(p.end || 24));
-      const auto = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: p.automatic, disabled: !!data.pending, 'aria-label': 'Automatic updates' });
-      const hoursBox=h('div',{class:'update-hours'},h('label',{},'From',start),h('label',{},'to',end),h('small',{},'UTC'));
+      const when = h('small', { 'aria-live': 'polite' });
+      const say = () => (when.textContent = p.automatic ? `Every day from ${timeOfDay(localMinutes(p.start))} to ${timeOfDay(localMinutes(p.end))}` : 'Off');
+      // Saved on its own, so a channel picked but not saved stays picked.
+      const schedule = h('button', { type: 'button', class: 'btn btn-small', 'aria-haspopup': 'dialog', 'aria-label': 'Change automatic updates', disabled: !!data.pending, onclick: () => updateHours(p, async (next) => {
+        await api('PUT', '/v1/updates', { channel: p.channel, ...next, overrides: data.overrides ?? {} });
+        Object.assign(p, next);
+        say();
+      }) }, 'Change');
+      say();
       const overrides = { ...data.overrides };
       const projects = Object.keys(r.projects ?? {}).map(name => {
         const select = pick(name + ' updates', [['agent','Follow agent'],['manual','Manual'],...channels], overrides[name] ?? 'agent');
@@ -13772,7 +13824,7 @@ function updatesCard(facts, night) {
       const save = btn('check', 'Save settings', {class:'btn btn-primary btn-small',hidden:true,onclick:async()=>{
         save.disabled=true;
         try{
-          await api('PUT','/v1/updates',{channel,automatic:auto.checked,start:Number(start.value),end:Number(end.value),overrides});
+          await api('PUT','/v1/updates',{channel,automatic:p.automatic,start:p.start,end:p.end||24,overrides});
           await load();
         }catch(err){save.disabled=false;toast(err instanceof Error?err.message:'Could not save update settings','bad');}
       }});
@@ -13792,17 +13844,10 @@ function updatesCard(facts, night) {
       const update = btn('download', 'Update now', { class:'btn btn-primary', disabled:!active || !available, onclick:()=>request('update') });
       const back = btn('undo', 'Roll back', { class:'btn btn-small btn-quiet', disabled:!active || !r.previous, onclick:()=>request('rollback') });
       function sync() {
-        const from=Number(start.value),to=Number(end.value);
-        const length=to>from?to-from:24-from+to;
-        const valid=from!==to;
-        hoursBox.hidden=!auto.checked;
-        duration.textContent=!auto.checked?'Off':valid?length+(length===1?' hour':' hours')+' a day'+(to<from?', ending the next day':'')+'. Security patches can come any time.':'Choose different hours';
-        duration.classList.toggle('form-error',!valid);
         const original=data.overrides??{};
-        const dirty=channel!==p.channel || auto.checked!==p.automatic || from!==p.start || to!==(p.end||24) ||
-          Object.keys({...original,...overrides}).some(k=>original[k]!==overrides[k]);
+        const dirty=channel!==p.channel || Object.keys({...original,...overrides}).some(k=>original[k]!==overrides[k]);
         save.hidden=!dirty || !!data.pending;
-        save.disabled=!valid;
+        save.disabled=false;
         check.disabled=dirty||!active||!r.configured;
         update.disabled=dirty||!active||!available;
         back.disabled=dirty||!active||!r.previous;
@@ -13812,7 +13857,7 @@ function updatesCard(facts, night) {
         !data.online ? (r.at ? 'The updater last checked in '+ago(r.at)+'. Installation is paused.' : 'No check-in yet. You can still save preferences.') : r.message;
       const last=r.history?.[0];
       const form = h('div',{class:'update-box',onchange:sync},
-        h('div',{class:'update-row'},h('span',{},h('strong',{},'Automatic updates'),duration),hoursBox,auto),
+        h('div',{class:'update-row'},h('span',{},h('strong',{},'Automatic updates'),when),schedule),
         moreRows('Details and history',last?'Last change '+ago(new Date(last.at).toISOString()):'',
           facts(),
           ...projects,
@@ -15659,14 +15704,14 @@ async function servicesAgreement(o = {}) {
           ];
         }),
     });
-    const avatar = st.avatar ?? (st.email && st.email === signedOwner.shebangEmail ? signedOwner.shebangAvatar : undefined);
-    const portrait = accountPortrait(st.email ?? 'Shebang', avatar);
+    const portrait = accountPortrait(st.avatar ?? (st.sameAccount ? signedOwner.shebangAvatar : undefined), st.sameAccount);
+    const label = (st.sameAccount ? shebangLabel(signedOwner) : undefined) ?? st.email;
     account.replaceChildren(
       st.connected && settings
-        ? identityCard(portrait, st.email ?? 'Shebang', 'Your services account. How you sign in here is separate.',
+        ? identityCard(portrait, label ?? 'Shebang account', 'Your services account. How you sign in here is separate.',
             ...(st.access === 'public' ? [] : [h('span', { class: 'tag tag-beta' }, 'Beta')]), disconnect)
         : st.connected
-        ? h('div', { class: 'row' }, h('span', { class: 'svc-connected' }, portrait, 'Connected as ', h('strong', {}, st.email ?? 'your shebang account')), disconnect)
+        ? h('div', { class: 'row' }, h('span', { class: 'svc-connected' }, portrait, 'Connected as ', h('strong', {}, label ?? 'your shebang account')), disconnect)
         : h(
             'div',
             { class: 'row' },

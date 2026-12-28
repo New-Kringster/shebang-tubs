@@ -4,7 +4,7 @@ import { relaySwitches } from './relay/switches.ts';
 import { isIPv6 } from 'node:net';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parse, parseDocument } from 'yaml';
 import { extractTubZip, RUN_GUIDE, tempDir, writeTubZip } from './archive.ts';
@@ -18,7 +18,7 @@ import type { MobileConnect, MobileStatus } from './mobile.ts';
 import { adoptCompose, fixedContainerNames, namedVolumes } from './compose-import.ts';
 import { RELAY_DOMAIN, tubAlias, type Edge, type Route, type TunnelStatus } from './edge.ts';
 import { normalName } from './names.ts';
-import { PROVIDER_ENV, sherlockRedirects, tubAuthUrls, type ProviderId, type Providers, type ProvidersStatus, type ProvidersUpdate, type TestLogin } from './providers.ts';
+import { PROVIDER_ENV, type OldClient, sherlockRedirects, tubAuthUrls, type ProviderId, type Providers, type ProvidersStatus, type ProvidersUpdate, type TestLogin } from './providers.ts';
 import { runGuide } from './guide.ts';
 import { ICON_COLOR, ICON_MAX_BYTES, ICON_NAME, ICON_TYPES, isIconFile, UPLOADED_ICON, type IconLibrary } from './icons.ts';
 import { TubError } from './errors.ts';
@@ -34,6 +34,7 @@ import { CADDY_IMAGE, type ProxyInput } from './proxies.ts';
 import { buildGraph, pickColor, titleOf, type Graph, type OpenBranch } from './deploy-graph.ts';
 import { DeployLogs, type DeployFacts, type DeployWriter, type EndedBranch } from './deploy-log.ts';
 import { addressesOf, allocatePort, hostnamesOf, StateFile, takenPorts, type Address, type External, type InstanceState, type PreviewFailure, type Source, type TubRecord } from './state.ts';
+import { ownerKnown, syncSuites, type SuiteTub } from './suites.ts';
 import { usesHostedRelay } from './relay/dashboard.ts';
 import { relayClient } from './relay/client.ts';
 import { BETA_NEEDED, SERVICES_ENV, type HubMeshApi, type MeshList, type MeshNode, type RelayCheck, type ShebangServices } from './shebang-services.ts';
@@ -2197,8 +2198,9 @@ export class TubStore {
    * Makes the tub's sign-in credentials match its tub.yaml and its current
    * addresses, writing new values into <dir>/.env. Updates `rec` in memory.
    * Returns the client it newly created, so a failed deploy can delete it.
+   * `warn` hears what the person deploying should know.
    */
-  private async syncAuth(name: string, dir: string, meta: TubMeta, rec: TubRecord): Promise<{ provider: ProviderId; client?: string } | undefined> {
+  private async syncAuth(name: string, dir: string, meta: TubMeta, rec: TubRecord, warn?: (message: string) => void): Promise<{ provider: ProviderId; client?: string } | undefined> {
     const providers = this.cfg.providers;
     const have = rec.auth;
     if (!meta.auth) {
@@ -2223,13 +2225,36 @@ export class TubStore {
       return undefined;
     }
 
+    // The client .env holds now, read before anything is written. Its users move to the new client's app.
+    let old: OldClient | undefined;
+    if (want === 'sherlock') {
+      const env = parseEnv(await readEnvFile(path.join(dir, '.env')));
+      const found = providers.oldSherlockClient(env);
+      if (!found && have?.provider === want && have.client && !env.get('SHEBANG_AUTH_CLIENT_SECRET')) {
+        console.error(`${name}: starting as a new app because the old sign-in secret is gone and users can't be moved over`);
+        warn?.(`The old sign-in secret for ${name} is missing from its .env, so ${name} got a new app at the shebang account. Its users couldn't be moved over. They may get new IDs when they sign in again. If they do, ${name} will see them as new people.`);
+      }
+      // A record that names this client expects the server to know it; one that doesn't (a template's, a lost address's) may carry dead credentials.
+      if (found) old = { ...found, unknownOk: have?.client !== found.id };
+    }
+
     if (have?.provider === want) {
-      const fresh = await providers.readdress(want, name, have.client, redirects, origins);
-      rec.auth = { ...have, provider: want, client: fresh?.client ?? have.client, redirects };
+      const fresh = await providers.readdress(want, name, have.client, redirects, origins, old);
       if (fresh) await setEnv(path.join(dir, '.env'), fresh.env);
+      rec.auth = { ...have, provider: want, client: fresh?.client ?? have.client, redirects };
+      // A new client that joined the client .env held (the record's own) is the same app, so its owner result stands; any other starts again.
+      if (fresh?.client) {
+        if (fresh.joined && old?.id === have.client && ownerKnown(have)) rec.auth.ownerOf = fresh.client;
+        else {
+          delete rec.auth.owner;
+          delete rec.auth.ownerOf;
+        }
+      }
+      // The suite is about .env's app. A record without a client lost its address, not that app.
+      if (fresh?.client && !(fresh.joined && (!have.client || old?.id === have.client))) delete rec.suite;
       return fresh?.client ? { provider: want, client: fresh.client } : undefined;
     }
-    const fresh = await providers.provision(want, name, redirects, origins);
+    const fresh = await providers.provision(want, name, redirects, origins, old);
     // A tub that arrives with a secret of its own (an import, say) keeps it, so its sessions stay valid.
     if (want === 'custom' && /^TUB_AUTH_SECRET=\S+/m.test(await readText(path.join(dir, '.env')))) delete fresh.env.TUB_AUTH_SECRET;
     await setEnv(path.join(dir, '.env'), fresh.env);
@@ -2237,7 +2262,80 @@ export class TubStore {
       await providers.release(have.provider, name, have.client).catch((e: Error) => console.error(`could not delete ${name}'s ${have.provider} client: ${e.message}`));
     }
     rec.auth = { provider: want, client: fresh.client, redirects, ...(fresh.claimUrl ? { claimUrl: fresh.claimUrl } : {}) };
+    if (want === 'sherlock' && !fresh.joined) delete rec.suite; // a new app, in no suite
     return { provider: want, client: fresh.client };
+  }
+
+  /** keepFile for the .env in `dir`. */
+  private keepEnv(dir: string): Promise<() => Promise<void>> {
+    return keepFile(path.join(dir, '.env'), path.join(this.stateDir, 'staging'));
+  }
+
+  /** syncAuth for a change that goes ahead without it: a failure is logged, and .env stays as it was. */
+  private async trySyncAuth(name: string, dir: string, meta: TubMeta, rec: TubRecord): Promise<void> {
+    let putEnvBack = async () => {};
+    try {
+      putEnvBack = await this.keepEnv(dir);
+      await this.syncAuth(name, dir, meta, rec);
+    } catch (err) {
+      console.error(`${name}: sign-in callbacks not updated: ${(err as Error).message}`);
+      await putEnvBack().catch((e: Error) => console.error(`${name}: could not put the sign-in values back: ${e.message}`));
+    }
+  }
+
+  /**
+   * Tells shebang services which account owns the tub's sign-in app, using the
+   * client ID and secret in its .env, once the record is a shebang account
+   * client with no result yet. A server without the call, or an error, stores
+   * nothing, so the next deploy asks again. Never throws; says whether the
+   * record changed (the caller saves it).
+   */
+  private async recordOwner(name: string, dir: string, rec: TubRecord): Promise<boolean> {
+    const auth = rec.auth;
+    const svc = this.cfg.shebang;
+    if (auth?.provider !== 'sherlock' || !auth.client || ownerKnown(auth) || !svc?.connected) return false;
+    try {
+      const client = this.cfg.providers?.oldSherlockClient(parseEnv(await readEnvFile(path.join(dir, '.env'))));
+      if (client?.id !== auth.client) return false;
+      const owner = await svc.recordAppOwner(client);
+      if (owner === 'off') return false;
+      rec.auth = { ...auth, owner, ownerOf: auth.client };
+      return true;
+    } catch (err) {
+      // The status only: nothing the server said, and no secret.
+      console.error(`${name}: couldn't record who owns its sign-in app (${err instanceof TubError ? err.status : 'failed'}). Will try again on the next deploy`);
+      return false;
+    }
+  }
+
+  /** Makes the suites at the shebang account match tub.yaml once `name` is deployed or deleted. Returns notes for the deploy, and never throws. */
+  private async syncSuites(name: string, recordedNow = false): Promise<string[]> {
+    const providers = this.cfg.providers;
+    if (!providers?.enabled('sherlock')) return [];
+    try {
+      const state = await this.state.read();
+      const tubs = (await Promise.all(Object.entries(state.tubs).map(([n, rec]) => this.suiteTub(n, rec, providers)))).filter((t) => t !== undefined);
+      const { notes, changed } = await syncSuites(name, tubs, providers, { connected: !!this.cfg.shebang?.connected, recordedNow });
+      if (changed) await this.state.write(state);
+      return notes;
+    } catch (err) {
+      // No message: one about the state file can quote it.
+      console.error(`${name}: its suite was not updated (${(err as NodeJS.ErrnoException).code ?? (err as Error).name})`);
+      return [];
+    }
+  }
+
+  /** A tub as its suite sees it, or nothing when it is in none and wants none. Previews are left out: they are copies, some from strangers' forks. */
+  private async suiteTub(name: string, rec: TubRecord, providers: Providers): Promise<SuiteTub | undefined> {
+    if (rec.preview) return undefined;
+    const dir = this.tubDir(name);
+    // One whose tub.yaml can't be read stays where it is.
+    const wants = await readMeta(dir).then((m) => m.auth?.suite, () => rec.suite?.name);
+    if (wants === undefined && !rec.suite) return undefined;
+    const found = providers.oldSherlockClient(parseEnv(await readEnvFile(path.join(dir, '.env')).catch(() => '')));
+    // Without a client in the record (another provider, or no address), .env still holds the app that is in the suite.
+    const id = (rec.auth?.provider === 'sherlock' ? rec.auth.client : undefined) ?? (rec.suite ? found?.id : undefined);
+    return { name, rec, wants, id, client: found && found.id === id ? found : undefined };
   }
 
   private async relayGrant(name:string,rec:TubRecord) {
@@ -2769,6 +2867,7 @@ export class TubStore {
         ...(prevRec?.hook ? { hook: prevRec.hook } : {}),
         ...(prevRec?.external?.length ? { external: prevRec.external } : {}),
         ...(prevRec?.auth ? { auth: prevRec.auth } : {}),
+        ...(prevRec?.suite ? { suite: prevRec.suite } : {}),
         ...(prevRec?.shebang ? { shebang: prevRec.shebang } : {}),
         ...(prevRec?.mesh ? { mesh: prevRec.mesh } : {}),
         ...(prevRec?.meshWanted ? { meshWanted: true as const } : {}),
@@ -2794,7 +2893,7 @@ export class TubStore {
           throw new TubError(422, `.env has no value for ${missing.join(', ')}, which tub.yaml needs (required), so nothing was deployed: ${how}`);
         }
       }
-      newClient = await this.syncAuth(name, staging, meta, draft);
+      newClient = await this.syncAuth(name, staging, meta, draft, (message) => issues.push({ level: 'warning', message }));
       newApp = await this.syncShebang(name, staging, meta, draft);
       if (meta.shebang || meta.relay) issues.push(...(await shebangWarnings(staging, meta)));
       for (const t of meta.tasks ?? []) {
@@ -2925,6 +3024,10 @@ export class TubStore {
       // The public service's port may have changed.
       if (hosts.length) await this.requireEdge().setRoutes(await this.routes(state));
 
+      // The deploy has worked: now, and not before, say who owns the sign-in app.
+      const recordedNow = await this.recordOwner(name, live, draft);
+      if (recordedNow) await this.state.write(state).catch((e: Error) => console.error(`${name}: ${e.message}`));
+
       // A tub that follows GitHub: new code that did not come from there goes there.
       let pushed: string | undefined;
       if (opts.push && draft.source && this.cfg.github?.connected) {
@@ -2938,6 +3041,9 @@ export class TubStore {
         }
       }
       if (this.meshOn && meshRequested(draft)) setTimeout(() => void this.syncMesh().catch(() => undefined), 0);
+
+      // Last, once the state is saved: it reads and writes the other tubs' records too.
+      for (const message of await this.syncSuites(name, recordedNow)) issues.push({ level: 'warning', message });
 
       return {
         name,
@@ -4865,6 +4971,7 @@ export class TubStore {
       else await this.deploys.remove(name).catch(() => undefined);
       await this.taskRuns.remove(name).catch(() => undefined);
       await this.organizer.forget(name);
+      for (const n of await this.syncSuites(name)) console.error(`${name} was deleted: ${n}`);
     });
   }
   /**
@@ -4890,6 +4997,8 @@ export class TubStore {
 
       rec.domain = hostname;
       const prevAuth = rec.auth;
+      // What a rollback puts back, without asking the account server again.
+      const putEnvBack = await this.keepEnv(dir);
       try {
         await this.syncAuth(name, dir, meta, rec);
         await this.writeOverride(name, dir, meta, rec);
@@ -4901,8 +5010,10 @@ export class TubStore {
         // unused route, which the next change rewrites.
         if (prev) rec.domain = prev;
         else delete rec.domain;
-        await this.syncAuth(name, dir, meta, rec).catch(() => undefined);
-        if (!rec.auth && prevAuth) rec.auth = prevAuth;
+        // The client made for the new address still exists and goes unused; the old one still accepts the old address.
+        await putEnvBack().catch((e: Error) => console.error(`${name}: could not put the sign-in values back: ${e.message}`));
+        if (prevAuth) rec.auth = prevAuth;
+        else delete rec.auth;
         await this.writeOverride(name, dir, meta, rec).catch(() => undefined);
         await this.compose(name, dir, rec).up().catch(() => undefined);
         await edge.setRoutes(await this.routes(state)).catch(() => undefined);
@@ -4923,7 +5034,7 @@ export class TubStore {
       await this.unpublish(name, state);
       const dir = this.tubDir(name);
       const meta = await readMeta(dir);
-      await this.syncAuth(name, dir, meta, rec).catch((e: Error) => console.error(`${name}: sign-in callbacks not updated: ${e.message}`));
+      await this.trySyncAuth(name, dir, meta, rec);
       await this.state.write(state);
       await this.writeOverride(name, dir, meta, rec);
       await this.compose(name, dir, rec).up();
@@ -4982,6 +5093,7 @@ export class TubStore {
       const before = rec.addresses;
       const added: Address = svc === main ? { host: hostname } : { host: hostname, service: svc };
       rec.addresses = [...(rec.addresses ?? []), added];
+      const putEnvBack = await this.keepEnv(dir);
       try {
         // On the edge network before the route and record point at it.
         await this.writeOverride(name, dir, meta, rec);
@@ -4992,6 +5104,7 @@ export class TubStore {
       } catch (err) {
         if (before?.length) rec.addresses = before;
         else delete rec.addresses;
+        await putEnvBack().catch((e: Error) => console.error(`${name}: could not put the sign-in values back: ${e.message}`));
         await edge.removeRecord(name, hostname).catch(() => undefined);
         await edge.setRoutes(await this.routes(state)).catch(() => undefined);
         await this.writeOverride(name, dir, meta, rec).catch(() => undefined);
@@ -5033,7 +5146,7 @@ export class TubStore {
       rec.paused = rec.paused?.filter((h) => h !== hostname);
       if (!rec.paused?.length) delete rec.paused;
       await edge.setRoutes(await this.routes(state));
-      await this.syncAuth(name, dir, meta, rec).catch((e: Error) => console.error(`${name}: sign-in callbacks not updated: ${e.message}`));
+      await this.trySyncAuth(name, dir, meta, rec);
       await this.state.write(state);
       await this.writeOverride(name, dir, meta, rec);
       await this.compose(name, dir, rec).up();
@@ -5992,7 +6105,7 @@ export class TubStore {
         const dir = this.tubDir(name);
         try {
           const meta = await readMeta(dir);
-          await this.syncAuth(name, dir, meta, state.tubs[name]).catch((e: Error) => console.error(`${name}: sign-in callbacks not updated: ${e.message}`));
+          await this.trySyncAuth(name, dir, meta, state.tubs[name]);
           await this.state.write(state);
           await this.writeOverride(name, dir, meta, state.tubs[name]);
           await this.compose(name, dir, state.tubs[name]).up();
@@ -6028,6 +6141,49 @@ export function serviceAlias(tub: string, service: string, main: string): string
 /** A service name as it appears in an environment variable: TUB_PUBLIC_URL_<NAME>. */
 function envName(service: string): string {
   return service.toUpperCase().replace(/[^A-Z0-9]/g, '_');
+}
+
+/**
+ * Remembers a file as it is now. The function it returns puts it back byte for
+ * byte, with its mode, or takes it away if there was none. It writes only when
+ * something differs: a copy in the folder `via`, then moved over the file, so a
+ * failure leaves the file that is there. `via` is on the same filesystem, and
+ * not in a tub's folder: a copy left by a crash would get into its history.
+ */
+export async function keepFile(file: string, via: string): Promise<() => Promise<void>> {
+  const now = async () => {
+    try {
+      return { bytes: await readFile(file), mode: (await stat(file)).mode & 0o777 };
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      throw err;
+    }
+  };
+  const was = await now();
+  return async () => {
+    if (!was) return rm(file, { force: true });
+    const is = await now();
+    if (is?.mode === was.mode && is.bytes.equals(was.bytes)) return;
+    const tmp = path.join(via, `keep-${randomBytes(6).toString('hex')}`);
+    try {
+      await writeFile(tmp, was.bytes, { mode: was.mode & 0o600, flag: 'wx' });
+      await chmod(tmp, was.mode);
+      await rename(tmp, file);
+    } catch (err) {
+      await rm(tmp, { force: true }).catch(() => undefined);
+      throw err;
+    }
+  };
+}
+
+/** A file's text; only a missing file counts as empty. */
+async function readEnvFile(file: string): Promise<string> {
+  try {
+    return await readFile(file, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return '';
+    throw err;
+  }
 }
 
 /** Sets these keys in a .env file, replacing earlier values; keeps it private. */

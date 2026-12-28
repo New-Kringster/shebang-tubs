@@ -104,7 +104,20 @@ export interface TubRecord {
     redirects: string[];
     /** A Clerk application of the tub's own that the owner has not claimed yet: where they claim it. Secret. */
     claimUrl?: string;
+    /** Whether shebang services has this account down as the owner of the sign-in app (recorded), or says the app has an owner already (owned). Absent: not done yet. */
+    owner?: 'recorded' | 'owned';
+    /** The client `owner` is about. Any other than `client`, or none: not done yet (ownerKnown). */
+    ownerOf?: string;
   };
+  /**
+   * The suite the tub's sign-in app was last put in, with every tub in it
+   * then. While tub.yaml says the same, nothing is asked. It is about the app
+   * whose credentials .env holds, so it outlives a change of provider or
+   * address and goes when the tub starts a new app (syncSuites).
+   * unsure: the last call got no clear answer, so ask again.
+   * was: the name its suite still has if that call changed nothing.
+   */
+  suite?: { name: string; tubs: string[]; unsure?: true; was?: string };
   /** The tub's hosted app or its fleet relay app (relay:host/node/tub). */
   shebang?: { app: string; id: string };
   /**

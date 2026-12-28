@@ -54,7 +54,7 @@ import { hostname } from 'node:os';
 import { PassphraseError } from './archive.ts';
 import type { Activity } from './activity.ts';
 import { browserLink, finishBootstrap, privateHost } from './bootstrap.ts';
-import { AuthError, RECOVERY, SESSION_DAYS, type Auth } from './auth.ts';
+import { AuthError, RECOVERY, SESSION_DAYS, shebangLabel, type Auth } from './auth.ts';
 import { CloudflareError } from './cloudflare.ts';
 import type { Downloads } from './downloads.ts';
 import type { Onboarding } from './onboarding.ts';
@@ -636,17 +636,18 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
           mode = done.mode;
           if (mode === 'fleet') return backTo(res, '/#/settings/connect');
           const started = Date.now();
+          const account = shebangLabel(done.who);
           if (mode === 'link') {
             if (caller?.kind !== 'owner' || (done.ownerSession && done.ownerSession !== caller.session)) throw new TubError(403, 'sign in again before linking');
             await auth.linkShebang(done.who, caller.session);
             register();
-            await activity?.add({ actor: 'owner', summary: `Linked shebang account ${done.who.email ?? done.who.sub}`, ok: true, ms: Date.now() - started });
+            await activity?.add({ actor: 'owner', summary: account ? `Linked shebang account (${account})` : 'Linked a shebang account', ok: true, ms: Date.now() - started });
             return backTo(res, '/#/settings');
           }
           if (mode === 'setup' && !await mayClaim()) throw new TubError(403, 'create the owner from your own network');
           const session = mode === 'setup' ? await auth.setupShebang(done.who) : await auth.loginShebang(client, done.who);
           register();
-          if (mode === 'setup') await activity?.add({ actor: 'owner', summary: `Created the owner account (shebang: ${done.who.email ?? done.who.sub})`, ok: true, ms: Date.now() - started });
+          if (mode === 'setup') await activity?.add({ actor: 'owner', summary: `Created the first owner from a shebang account${account ? ` (${account})` : ''}`, ok: true, ms: Date.now() - started });
           res.setHeader('set-cookie', [shebangCookie(req, '', 0), sessionCookie(req, session, SESSION_DAYS * 86_400)]);
           return backTo(res, '/#/');
         } catch (err) {

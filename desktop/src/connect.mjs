@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { check, listen, post, request, Notice } from './common.mjs';
-import { credentials } from './account-store.mjs';
+import { accountLabel, credentials } from './account-store.mjs';
 
 const random = () => randomBytes(32).toString('base64url');
 export const auth = 'https://auth.shebang.pro/auth/v1';
@@ -71,9 +71,9 @@ export async function signIn(open, signal, issuer = auth) {
         client_id,
       }),
     }), client_id);
-    const { sub, email } = await json(d.userinfo_endpoint, { headers: { authorization: 'Bearer ' + tokens.accessToken } });
-    check(typeof sub === 'string' && sub.trim());
-    return { subject: sub, ...tokens, label: typeof email === 'string' ? email : 'Shebang account' };
+    const person = await json(d.userinfo_endpoint, { headers: { authorization: 'Bearer ' + tokens.accessToken } });
+    check(typeof person.sub === 'string' && person.sub.trim());
+    return { subject: person.sub, ...tokens, label: accountLabel(person) };
   } finally {
     server.close();
   }

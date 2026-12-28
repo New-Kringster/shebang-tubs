@@ -1055,14 +1055,20 @@ export const SCREENS: Screen[] = [
   } },
   { name:'nightly-selected', hash:'#/settings/updates',ready:'.release-options',screenOnly:true,then:async p=>{
     await p.getByLabel('Nightly Beta',{exact:true}).check();
-    await p.getByLabel('Start hour UTC').selectOption('23');
-    await p.getByLabel('End hour UTC').selectOption('4');
     await p.locator('.update-panel > .btn-primary').evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
   }},
   { name:'relay-off', mode:'no-services',hash:'#/settings/mesh',ready:'.email-relay',screenOnly:true,then:async p=>{
     await p.locator('.relay-service').evaluate(el=>el.scrollIntoView({block:'center'}));
   }},
   { name: 'settings-updates', hash: '#/settings/updates', ready: '.update-panel' },
+  { name: 'settings-updates-hours', hash: '#/settings/updates', ready: '.release-options', screenOnly: true, then: async p => {
+    await p.getByRole('button',{name:'Change automatic updates'}).click();
+    await p.getByRole('slider',{name:'End time'}).press('PageUp');
+  } },
+  { name: 'settings-updates-hours-off', hash: '#/settings/updates', ready: '.release-options', screenOnly: true, then: async p => {
+    await p.getByRole('button',{name:'Change automatic updates'}).click();
+    await p.getByLabel('Update automatically').uncheck();
+  } },
   { name: 'settings-updates-offline', mode:'updates-offline', hash: '#/settings/updates', ready: '.update-panel' },
   { name: 'settings-updates-queued', mode:'updates-queued', hash: '#/settings/updates', ready: '.update-panel' },
   { name: 'settings-updates-history', hash: '#/settings/updates', ready: '.update-panel', then: async p => {
@@ -1079,7 +1085,7 @@ export const SCREENS: Screen[] = [
   } },
   { name: 'settings-about', hash: '#/settings/about', ready: '.scene-words .title' },
   { name: 'settings-about-nightly', mode: 'nightly', hash: '#/settings/about', ready: '.release-choice[data-channel=nightly] :checked' },
-  // A machine with no readings yet: the water is dots, and nothing reads as zero.
+  // A machine with no readings yet: nothing reads as zero.
   { name: 'settings-about-unread', mode: 'no-stats', hash: '#/settings/about', ready: '.scene-words .title' },
   { name: 'settings-about-share', hash: '#/settings/about', ready: '.scene-words .title', then: async p => {
     await p.getByRole('button', { name: 'Share', exact: true }).click();
@@ -1103,6 +1109,17 @@ export const SCREENS: Screen[] = [
     await p.getByText('Delete Shebang account').waitFor();
   } },
   { name: 'settings-shebang-owner', mode: 'shebang-owner', hash: '#/settings/account', ready: 'details[open] .linked' },
+  // The owner's shebang account by what it gives Tubs: a name and an email, a name, or neither. Its ID is never shown.
+  ...['email', 'email-other', 'name', 'name-other', 'bare', 'bare-other', 'older'].map((gives): Screen => ({
+    name: `account-gives-${gives}`, mode: `owner-${gives}`, hash: '#/settings/account', ready: '[data-section=services] .svc-footer .account-photo', then: async p => {
+      await p.waitForSelector('[data-section=account] .btn-danger'); // Unlink: it counts as linked.
+      if (await p.evaluate(() => /[0-9a-f]{8}-[0-9a-f]{4}-/.test(document.body.innerText))) throw new Error('the account ID is on the page');
+    } })),
+  ...['email', 'name', 'bare'].map((gives): Screen => ({
+    name: `account-gives-${gives}-menu`, mode: `owner-${gives}`, hash: '#/', ready: '[data-nav=account] .account-photo', screenOnly: true, then: async p => {
+      await p.click('[data-nav=account]');
+      await p.waitForSelector('#account-actions:popover-open');
+    } })),
   // Disks, with the old images looked for.
   { name: 'settings-disks-images', hash: '#/settings/disks', ready: '.old-images .btn', screenOnly: true, then: async (p) => {
     await p.locator('.old-images .btn').click();

@@ -19,6 +19,7 @@ import { randomBytes } from 'node:crypto';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { TubError } from './errors.ts';
+import { SUITE_REFUSALS, SUITE_TIMEOUT, suiteNote, unknownNote, type SuiteAnswer, type SuiteView } from './suites.ts';
 
 export const PROVIDERS = ['sherlock', 'clerk', 'custom'] as const;
 export type ProviderId = (typeof PROVIDERS)[number];
@@ -37,13 +38,15 @@ export const PROVIDER_ENV: Record<ProviderId, readonly string[]> = {
 export const PROVIDER_GUIDE: Record<ProviderId, string> = {
   sherlock:
     'OpenID Connect against SHEBANG_AUTH_ISSUER (discovery at <issuer>/.well-known/openid-configuration). ' +
-    'Authorization code flow with PKCE (S256), scope "openid email profile"; the client is confidential and ' +
-    'authenticates with client_secret_post. Users sign in with their shebang account; call it that in the app. Any OIDC library works ' +
+    'Authorization code flow with PKCE (S256), scope "openid profile"; the client is confidential and ' +
+    'authenticates with client_secret_post. Users sign in with their shebang account; call it that in the app. An app gets a name, ' +
+    'a picture and an ID (sub): key users by sub, and don\'t ask for or rely on the email. Any OIDC library works ' +
     '(openid-client for Node). Redirect URIs are TUB_PUBLIC_URL plus each tub.yaml auth callback path; ' +
     'sherlock accepts https addresses and http://localhost only, so sign-in works once the tub is public, ' +
     'or from the host itself. Required: an account page in the app with at least sign-out and account deletion ' +
-    '(the account frame at <issuer origin>/embed/account, or the account API), named in tub.yaml as account: /settings/account; ' +
-    'tubd refuses the deploy without it. shebang-tubs guide accounts has the details.',
+    '(use the account frame at <issuer origin>/embed/account), named in tub.yaml as account: /settings/account; ' +
+    'tubd refuses the deploy without it. To let several tubs recognise the same person, give them the same suite: ' +
+    'auth: { provider: shebang, suite: my-suite }. shebang-tubs guide accounts has the details.',
   clerk:
     'Clerk SDKs read CLERK_PUBLISHABLE_KEY and CLERK_SECRET_KEY (frameworks that expose keys to the browser ' +
     'want them renamed, for example NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: map them in compose.yaml). Unless the ' +
@@ -109,6 +112,8 @@ export interface Provisioned {
   client?: string;
   /** Clerk app per tub: where the owner takes the application into their Clerk account. */
   claimUrl?: string;
+  /** A new sherlock client that joined the app of the one the tub had, so it is the same app. */
+  joined?: true;
 }
 
 export interface ProvidersUpdate {
@@ -252,7 +257,7 @@ export class Providers {
   }
 
   /** New credentials for a tub. `redirects` are full callback URLs; `origins` the tub's addresses. */
-  async provision(provider: ProviderId, tub: string, redirects: string[], origins: string[]): Promise<Provisioned> {
+  async provision(provider: ProviderId, tub: string, redirects: string[], origins: string[], old?: OldClient): Promise<Provisioned> {
     if (this.blocked(provider)) {
       throw new TubError(409, `tub.yaml asks for ${provider}, one of the Shebang services, which the owner has not agreed to on this instance; use clerk or custom, or ask the owner to agree in Settings > Shebang services`);
     }
@@ -280,8 +285,10 @@ export class Providers {
     }
     if (provider === 'sherlock') {
       const c = await this.registerSherlock(tub, sherlockRedirects(redirects));
+      const joined = await this.keepUsers(tub, old, c);
       return {
         client: c.client_id,
+        ...(joined ? { joined } : {}),
         env: { ...env, SHEBANG_AUTH_ISSUER: this.sherlockIssuer, SHEBANG_AUTH_CLIENT_ID: c.client_id, SHEBANG_AUTH_CLIENT_SECRET: c.client_secret },
       };
     }
@@ -292,11 +299,128 @@ export class Providers {
   /**
    * Points an existing client at new addresses. Returns new env values when
    * the provider can't edit a client (sherlock registers a new one), or
-   * nothing when the env stays as it is.
+   * nothing when the env stays as it is. `old` is the client the tub signs
+   * in with now: the new one joins its app, so users keep their IDs.
    */
-  async readdress(provider: ProviderId, tub: string, client: string | undefined, redirects: string[], origins: string[]): Promise<Provisioned | undefined> {
-    if (provider === 'sherlock') return this.provision('sherlock', tub, redirects, origins);
+  async readdress(provider: ProviderId, tub: string, client: string | undefined, redirects: string[], origins: string[], old?: OldClient): Promise<Provisioned | undefined> {
+    if (provider === 'sherlock') return this.provision('sherlock', tub, redirects, origins, old);
     return undefined;
+  }
+
+  /**
+   * The sign-in client a tub's .env holds, if it is one this instance's
+   * shebang account can be asked about: never a secret for one server sent to
+   * another.
+   */
+  oldSherlockClient(env: Map<string, string>): { id: string; secret: string } | undefined {
+    const id = env.get('SHEBANG_AUTH_CLIENT_ID');
+    const secret = env.get('SHEBANG_AUTH_CLIENT_SECRET');
+    const issuer = env.get('SHEBANG_AUTH_ISSUER')?.replace(/\/$/, '');
+    if (!id || !secret || (issuer && issuer !== this.sherlockIssuer)) return undefined;
+    return { id, secret };
+  }
+
+  /**
+   * Joins a newly registered client to the old one's app. Anything that can
+   * lose users stops with a message that holds no detail from the answer.
+   * Says whether the new client is now part of the old one's app.
+   */
+  private async keepUsers(tub: string, old: OldClient | undefined, added: { client_id: string; client_secret: string }): Promise<true | undefined> {
+    if (!old) return undefined;
+    const stop = () => new TubError(502, `Couldn't keep ${tub}'s users at its new address. Nothing changed. Try the deploy again.`);
+    // Only the status or the network error is logged: no secret, nothing the server said.
+    const why = (reason: string) => console.error(`${tub}: could not join the new sign-in client to the old one: ${reason}`);
+    const result = await this.joinSherlock(old, { id: added.client_id, secret: added.client_secret }).catch((e: Error) => {
+      why(e.message);
+      throw stop();
+    });
+    if (result === 'unknown' && !old.unknownOk) {
+      why('the account server does not know the old client');
+      throw new TubError(502, unknownNote(tub)); // trying again never helps
+    }
+    return result === 'joined' ? true : undefined;
+  }
+
+  /**
+   * Adds a client to the app of `old`, so both share one set of user IDs
+   * (sherlock's /oauth/v1/app/clients). 'unsupported' is a server without
+   * the call; 'unknown' is one that doesn't know `old`.
+   */
+  async joinSherlock(old: { id: string; secret: string }, added: { id: string; secret: string }): Promise<'joined' | 'unsupported' | 'unknown'> {
+    let res: Response;
+    try {
+      res = await this.fetch(`${new URL(this.sherlockIssuer).origin}/oauth/v1/app/clients`, {
+        method: 'POST',
+        headers: { authorization: basicAuth(old), 'content-type': 'application/json' },
+        body: JSON.stringify({ client_id: added.id, client_secret: added.secret }),
+        redirect: 'error',
+        signal: AbortSignal.timeout(20_000),
+      });
+    } catch (err) {
+      throw new TubError(502, `could not reach the shebang account: ${(err as Error).message}`);
+    }
+    const text = await res.text().catch(() => '');
+    if (res.status === 200) {
+      // Joined only if the answer lists the added client.
+      let listed: unknown[] = [];
+      try {
+        listed = (JSON.parse(text) as { clients?: { client_id?: unknown }[] }).clients?.map((c) => String(c?.client_id).toLowerCase()) ?? [];
+      } catch {}
+      if (listed.includes(added.id.toLowerCase())) return 'joined';
+      throw new TubError(502, 'the shebang account answered 200 without the added client');
+    }
+    if (res.status === 404) return 'unsupported';
+    if (res.status === 401) return 'unknown';
+    throw new TubError(502, `the shebang account answered ${res.status} when asked to join two clients`);
+  }
+
+  /**
+   * Makes the suite the client's app is in exactly that app and those of
+   * `siblings` (client IDs), with this name, and turns it on; without a name,
+   * turns it off (sherlock's /oauth/v1/suite). It changes the suite the
+   * caller is in, so who calls matters: see syncSuites. Never throws.
+   */
+  async syncSuite(client: { id: string; secret: string }, suite: string | undefined, siblings: string[], signal: AbortSignal = AbortSignal.timeout(SUITE_TIMEOUT)): Promise<{ answer: SuiteAnswer; note?: string }> {
+    const r = await this.suiteCall(suite === undefined ? 'DELETE' : 'PUT', client, signal, suite === undefined ? undefined : { name: suite, apps: siblings });
+    // Done only if the answer says so: a suite that is on, or one that isn't.
+    const answer = r.answer === 'ok' && (r.suite?.on === true) !== (suite !== undefined) ? 'failed' : r.answer;
+    const note = suite === undefined ? undefined : suiteNote(answer, suite);
+    return { answer, ...(note ? { note } : {}) };
+  }
+
+  /** The suite the client's app is in, on or off. `apps` names each app the same way to every client in the suite. Never throws. */
+  async viewSuite(client: { id: string; secret: string }, signal: AbortSignal = AbortSignal.timeout(SUITE_TIMEOUT)): Promise<{ answer: SuiteAnswer; suite?: SuiteView }> {
+    const { answer, suite } = await this.suiteCall('GET', client, signal);
+    return { answer, ...(suite ? { suite } : {}) };
+  }
+
+  private async suiteCall(method: 'GET' | 'PUT' | 'DELETE', client: { id: string; secret: string }, signal: AbortSignal, body?: { name: string; apps: string[] }): Promise<{ answer: SuiteAnswer; suite?: SuiteView }> {
+    // Only the status or the network error is logged: no secret, nothing the server said.
+    const refuse = (answer: SuiteAnswer, why: string) => {
+      console.error(`could not ${body ? `change the suite "${body.name}"` : method === 'GET' ? 'read a suite' : 'turn a suite off'}: ${why}`);
+      return { answer };
+    };
+    let res: Response;
+    try {
+      res = await this.fetch(`${new URL(this.sherlockIssuer).origin}/oauth/v1/suite`, {
+        method,
+        headers: { authorization: basicAuth(client), ...(body ? { 'content-type': 'application/json' } : {}) },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+        redirect: 'error',
+        signal,
+      });
+    } catch (err) {
+      return refuse('failed', `could not reach the shebang account: ${(err as Error).message}`);
+    }
+    if (res.status === 404) return { answer: 'unsupported' };
+    const said = (await res.json().catch(() => undefined)) as { suite?: { name?: unknown; on?: unknown; apps?: { client_id?: unknown }[] } | null; error?: unknown } | undefined;
+    if (res.status === 200 && said?.suite === null) return { answer: 'ok' };
+    if (res.status === 200 && said?.suite && Array.isArray(said.suite.apps)) {
+      return { answer: 'ok', suite: { name: String(said.suite.name), on: said.suite.on === true, apps: said.suite.apps.map((a) => String(a?.client_id)).sort() } };
+    }
+    const refusal = SUITE_REFUSALS.find((r) => r === said?.error);
+    if (res.status === 401 && said?.error === 'invalid_client') return refuse('unknown', 'the shebang account does not know the client');
+    return refuse(refusal && (res.status === 403 || res.status === 409) ? refusal : 'failed', `the shebang account answered ${res.status}`);
   }
 
   /** Deletes a client tubd created for a tub, where the provider allows it. None of today's do. */
@@ -381,6 +505,16 @@ export class Providers {
       }),
     });
   }
+}
+
+/** A client's credentials over HTTP Basic, each half percent-encoded as OAuth asks. */
+const basicAuth = (c: { id: string; secret: string }): string => `Basic ${Buffer.from(`${encodeURIComponent(c.id)}:${encodeURIComponent(c.secret)}`).toString('base64')}`;
+
+/** The client a tub signs in with now. `unknownOk`: the server not knowing it is no reason to stop. */
+export interface OldClient {
+  id: string;
+  secret: string;
+  unknownOk?: boolean;
 }
 
 /** The frontend API host a Clerk publishable key encodes, if it is one. */
