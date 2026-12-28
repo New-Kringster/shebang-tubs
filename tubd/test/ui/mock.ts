@@ -77,30 +77,50 @@ function envOf(name: string, reveal: boolean) {
         { key: 'DATABASE_URL', value: 'postgres://notes:7f3kq9@db:5432/notes', managed: false },
         { key: 'SECRET_KEY', value: 'b1e9c0d4a7f2e8c65d3a91b0e7c4f2a8' },
         { key: 'SMTP_HOST', value: '', needed: true, about: 'The mail server notes sends sign-in links through, such as smtp.fastmail.com.' },
-        { key: 'LOG_LEVEL', value: 'info' },
+        { key: 'LOG_LEVEL', value: 'info', plain: true },
+        { key: 'PORT', value: '3000', plain: true },
+        { key: 'TZ', value: 'Asia/Singapore', plain: true },
         { key: 'OPENAI_API_KEY', value: 'sk-proj-7Qm2xV9b0Lr4TyWn8eHj3uZa6cFd1Gk', needed: true, about: 'Summaries of long notes.', shared: true },
         { key: 'TUB_AUTH_CLIENT_ID', value: 'tubs_notes_4b1f', managed: true },
       ]
-    : [{ key: 'PORT', value: '3000' }];
-  const out = vars.map((v) => ({ key: v.key, set: v.value !== '', length: v.value.length, ...(reveal ? { value: v.value } : {}), ...(v.needed ? { needed: true, about: v.about } : {}), ...(v.managed ? { managed: true } : {}), ...('shared' in v && v.shared ? { shared: true } : {}) }));
+    : [{ key: 'PORT', value: '3000', plain: true }];
+  const out = vars.map((v) => ({ key: v.key, set: v.value !== '', length: v.value.length, ...(reveal || 'plain' in v ? { value: v.value } : {}), ...('plain' in v ? { plain: true } : {}), ...(v.needed ? { needed: true, about: v.about } : {}), ...(v.managed ? { managed: true } : {}), ...('shared' in v && v.shared ? { shared: true } : {}) }));
   return { vars: out, missing: out.filter((v) => v.needed && !v.set).map((v) => v.key) };
 }
 
 function tasksOf(name: string) {
-  if (name !== 'notes') return { tasks: [], runs: [] };
-  const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
-  const runs = [
-    { task: 'digest', at: at(95), by: 'schedule', ok: true, exitCode: 0, ms: 1240, output: 'Sent 3 digests.\n' },
-    { task: 'vacuum', at: at(60 * 20), by: 'schedule', ok: false, exitCode: 1, ms: 310, output: 'vacuumdb: error: connection to server at "db" (172.18.0.3), port 5432 failed: FATAL:  password authentication failed for user "notes"\n' },
-    { task: 'digest', at: at(60 * 24 + 95), by: 'schedule', ok: true, exitCode: 0, ms: 1180, output: 'Sent 5 digests.\n' },
-  ];
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (name !== 'notes') return { tasks: [], runs: [], zone };
+  // The runs of a task until now, the newest last: its own time each, and the ones that failed.
+  const past = (task: string, first: number, every: number, count: number, ms: number, output: string, failed: Record<number, string> = {}, byHand: number[] = []) =>
+    Array.from({ length: count }, (_, i) => ({
+      task, at: new Date(Date.now() - (first + i * every) * 60_000).toISOString(), by: byHand.includes(i) ? 'owner' : 'schedule',
+      ok: !(i in failed), exitCode: i in failed ? 1 : 0, ms: Math.round(ms * (1 + 0.45 * Math.sin(i * 2.3) + 0.25 * Math.sin(i * 0.7))), output: failed[i] ?? output,
+    }));
+  const min = 60_000, day = 60 * 24;
+  // The next time the clock reads this, on that day of the week if one is given.
+  const next = (hour: number, minute: number, week?: number) => {
+    const d = new Date();
+    d.setHours(hour, minute, 0, 0);
+    while (d.getTime() <= Date.now() || (week !== undefined && d.getDay() !== week)) d.setDate(d.getDate() + 1);
+    return d;
+  };
+  const since = (d: Date, every: number) => every - (d.getTime() - Date.now()) / min;
+  const morning = next(8, 0), sunday = next(3, 30, 0);
+  const hourly = new Date();
+  hourly.setMinutes(hourly.getMinutes() < 15 ? 15 : 75, 0, 0);
+  const digest = past('digest', since(morning, day), day, 14, 1240, 'Sent 3 digests.\n');
+  const vacuum = past('vacuum', since(sunday, day * 7), day * 7, 6, 8300, 'vacuumdb: vacuuming database "notes"\n', { 0: 'vacuumdb: vacuuming database "notes"\nvacuumdb: error: connection to server at "db" (172.18.0.3), port 5432 failed: FATAL:  password authentication failed for user "notes"\n' });
+  const sync = past('sync', since(hourly, 60), 60, 20, 2600, 'Checked 214 notes, 6 changed.\n', { 7: 'Error: connect ETIMEDOUT 10.0.0.12:443\n' }, [3]);
   return {
     tasks: [
-      { name: 'digest', service: 'web', command: 'node scripts/digest.js', schedule: '0 8 * * *', on: true, next: new Date(Date.now() + 5 * 3600_000).toISOString(), last: runs[0], running: false },
-      { name: 'vacuum', service: 'db', command: ['vacuumdb', '--all', '--analyze'], schedule: '30 3 * * sun', timeout: 1800, on: true, next: new Date(Date.now() + 3 * 86_400_000).toISOString(), last: runs[1], running: false },
+      { name: 'digest', service: 'web', command: 'node scripts/digest.js', schedule: '0 8 * * *', on: true, next: morning.toISOString(), last: digest[0], running: false },
+      { name: 'sync', service: 'web', command: 'node scripts/sync.js --all', schedule: '15 * * * *', on: true, next: hourly.toISOString(), last: sync[0], running: false },
+      { name: 'vacuum', service: 'db', command: ['vacuumdb', '--all', '--analyze'], schedule: '30 3 * * sun', timeout: 1800, on: true, next: sunday.toISOString(), last: vacuum[0], running: false },
       { name: 'export-csv', service: 'web', command: 'node scripts/export.js > /data/export.csv', schedule: '@monthly', on: false, running: false },
     ],
-    runs,
+    runs: [...digest, ...vacuum, ...sync].sort((a, b) => b.at.localeCompare(a.at)),
+    zone,
   };
 }
 
@@ -544,6 +564,8 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
   };
   /** Tubs switched on or off the mesh on this page, forgotten on every page load. */
   const meshOn = new Map<string, boolean>();
+  // How a tub deploys, changed on its page and back as it was when the page loads again.
+  const sourceWas = new Map<string, unknown>();
   /** The dashboard at <name>.tubs.dev as a second address, switched on, until the page is opened again. */
   const relayDash = new Map<string, boolean>();
   /** The mesh switch for every tub, per state, until the page is opened again. */
@@ -624,7 +646,10 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
     }
     if (p === '/embed/signin') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-      return res.end(fakeEmbed(u.searchParams));
+      // shebang's page is on another address; this one is on the dashboard's own, where the dashboard takes a
+      // page that loads before it says "ready" for tubd's error. So it finishes loading after its messages.
+      res.write(fakeEmbed(u.searchParams));
+      return void setTimeout(() => res.end(), 250);
     }
     if (opts.host === undefined && p === '/agent-host-preview' && req.method === 'GET') {
       res.writeHead(303, { location: '/#/welcome/7', 'set-cookie': 'mock=agent-host; Path=/; SameSite=Strict' });
@@ -640,6 +665,10 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
     }
     if (!p.startsWith('/v1/')) {
       // Each page load starts over.
+      if (req.method === 'GET' && p === '/') {
+        for (const [name, source] of sourceWas) all[name]!.source = source;
+        sourceWas.clear();
+      }
       if (req.method === 'GET' && p === '/') (usageChoice.delete(mode), relayNow.delete(mode), relayDash.delete(mode), meshOn.clear(), meshAll.delete(mode), analyticsMode.delete(mode), analyticsOff.delete(mode), trafficSet.delete(mode), termsAgreed.delete(mode));
       if (req.method === 'GET' && (mode.endsWith('beta') ? webBeta : web).serve(p, res)) return;
       res.writeHead(404);
@@ -1317,6 +1346,11 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         if (rest === 'branches') return mode === 'deploys-offline' ? json(502, { error: 'could not reach GitHub' }) : json(200, branchesOf(String(tub.name)));
         if ((rest === 'publish' || rest === 'revert') && mode === 'deploys-stale') return json(409, { error: 'The live version changed. Check it before publishing.' });
         if (rest === 'branches/preview' || rest === 'branches/preview/stop' || rest === 'publish' || rest === 'previews/sync') return json(200, { name: String(tub.name), warnings: [] });
+        if (rest === 'source/settings' && req.method === 'PUT') {
+          if (!sourceWas.has(String(tub.name))) sourceWas.set(String(tub.name), tub.source);
+          tub.source = { ...(tub.source as object), ...(await body()) };
+          return json(200, tub);
+        }
         if (rest === 'previews' && req.method === 'PUT') return json(200, { on: (await body()).on === true });
         if (rest === 'previews') return json(200, previewsOf(String(tub.name)));
         if (rest === 'history') return json(200, history(String(tub.name)));

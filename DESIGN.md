@@ -215,8 +215,15 @@ Use `icon(name, size)` on the 24-unit grid. Give icon buttons accessible names a
 
 ### A tub's sections
 
-- What you look at has a tab: Overview, the tub's own pages, Deploys, Logs, Usage, Files and Snapshots. What you change is in Settings, the last tab: General, Addresses, Environment, Limits and Automation. Nothing hides behind More or an Advanced switch.
-- Overview starts with where to open the app, then what it is using, then its services. Visitor numbers are in Usage.
+- Four tabs: Overview, Deploys, Usage and Settings, with the tub's own pages after Overview. Settings holds General, Addresses, Environment, Limits and Automation, then, under a line, Logs, Files and Snapshots. Nothing hides behind More or an Advanced switch.
+- Overview starts with who is there now and how many came this week, larger than anything else on the page, because that is what most owners come to see. Then where to open the app, what it uses, and its services, each with its logs one press away. Usage starts with visitors too.
+- CPU is always a share of the whole machine, 100% being every core. Never show cores or fractions of one, on the page or in the limits.
+- General is a portrait: the icon at 136 px in ripples of its own colour, the folder the tub is in as the folder itself, then Export and Delete as wide buttons with a picture. A tub in no folder shows a dotted one. Delete's picture is the icon coming apart into dots.
+- Addresses is a drawing, not a list: the home network on the left, the tub with a row for each service in the middle, the internet on the right. A line runs from each address to the service it reaches, solid and moving while it answers, dotted when paused or stopped. On a phone the columns stack and the lines run down the left edge. Details open in a popup.
+- Environment is read before it is changed: what still needs a value first, then settings in plain sight, then secrets as dots. A value turns into a field when pressed. What Tubs fills in is folded away.
+- A limit is a tank: how full it is now, with the limit as its rim. No limit is a dotted rim. Under each tank a strip shows the whole machine: this tub, everything else, and what is free.
+- Automation is a drawing too: the repository on the left, the tub and its previews on the right, in the branch colours of Deploys. Each switch sits on the line it opens or closes, and a line that is off breaks into dots. What changes at once is a switch in the drawing, never a row that opens a popup.
+- A task is a ring that fills up until its next run, with the button to run it now in the middle, its schedule in words, and its last 20 runs as bars, as tall as they took long. A bar opens what that run printed. Never list runs as rows of text.
 - Put something new in the card people would look for it in before adding a card, a page or a tab. Fold away what is rarely used.
 - The menu beside the tub's name holds only what you do to the running tub, such as Restart and Pause. Export and Delete are in Settings › General. Web addresses are in Settings › Addresses.
 - Leave out parts Tubs runs for itself, such as the private network's own service.
@@ -238,7 +245,7 @@ Use six pages in a menu on the left: General, Account, Apps, Network, Agents and
 - This instance's icon and name have a card of their own below the scene, as large as its importance: the icon at 104 px and the name beside it, with Rename.
 - The two release channels are the same sea by day and by night, and choosing one is also where updates happen. The one in use is whole and holds the installed version, what is ready and the update button at its foot. The other is dots. Don't repeat the version in a row of its own. Choosing Nightly turns the instance's own scene to night before anything is saved.
 - Automatic updates are one row that says when, and Change opens the hours on [a circle](tubd/web/dial.js): noon at the top under the sun, midnight at the foot under the moon, the hours a mint band on the rim with each end's hour in its handle. Drag either end, or the band to move both. The hours are the reader's own, kept in UTC. Off breaks the sky up into dots, and a press on the circle turns it on. The popup saves by itself.
-- The project's card holds one star, in dots until the reader has starred it on GitHub, then solid gold.
+- The project's card holds one star, in dots until the reader has starred it on GitHub, then solid gold with a shower of shooting stars, and one more every few seconds. The card glows softly in the star's gold, so it is not missed at the foot of the page.
 - Make each section one card, with 16 px between cards (12 px on phones). Its heading carries its one action, and a status only when something needs a look. Add a line under the heading only when the name does not say what the section is.
 - Give each section three levels. First, what the owner came to see or change. Then `minorRow`, smaller and quieter, for what they rarely touch. Last, `moreRows`, a closed fold at the foot of the card, for history, lists, prompts and setup used once.
 - Pair two short sections on one line from 1180 px (`half` in `settingsPages`). Put lists of short switches in two columns there. Everything is one column on phones.
@@ -246,11 +253,13 @@ Use six pages in a menu on the left: General, Account, Apps, Network, Agents and
 - Build every row with `identityCard`: a name, a short line on it if the name needs one, and its control at the right end. Put readings that nobody edits side by side with `settingFact`, the label small above the value. Split rows with thin lines. Do not put a card inside a section's card.
 - Row text starts in one of two places: level with the heading, or beside a 32 px mark. Give a mark only to a person or a brand. Do not add an icon to decorate a name.
 - Use one outlined button style in rows. Keep the white button for something waiting to be done, such as Update now.
-- Show the connected identity once with its provider mark and action. Keep sign-in and service connections separate. Place the Shebang account and sign-in note below all service controls.
+- Show the connected identity once with its provider mark and action. Keep sign-in and service connections separate. Place the services account below all service controls.
+- Shebang services are one list, whatever opened them: say Beta once, beside the heading, with a note on what it gives. A service's row is its mark, its name, what it is for and its switch. Pressing the row opens the apps that use it and its limits, so neither needs a button or a tag on the row. A reading shows only once something is used, and names its limit only when that is near. Usage and limits holds every total.
+- Never leave a button or a line on its own under a row. Give it a row with a name, or fold it into the row it belongs to.
 - Use the instance image on Home, on the phone’s Overview button and in its own card in General. The sailor hat is the default. A camera badge marks the editable image there. Reuse the tub icon picker for library icons, colours and uploads.
 - Pair the account holder’s photo or initial with a small Shebang badge at the lower right. Reserve the standalone logo for provider actions. Show Manage account for a Shebang session, and keep verification inside the provider’s own frame.
 - Lead with saved settings. Put setup fields in a dialog and keep errors beside the fields.
-- Show limits, schedule and capacity as readings side by side. Draw one only when the picture says more than the number, and label what it measures.
+- Show schedule and capacity as readings side by side. Draw one only when the picture says more than the number, and label what it measures.
 - Alerts have no section. Agents and the command line choose what alerts and where it goes; the phone app shows them.
 
 ### Numeric settings

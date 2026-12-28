@@ -15,6 +15,7 @@ import { allowed, GRANTABLE } from '../src/access.ts';
 import { Activity } from '../src/activity.ts';
 import { AgentKeys } from '../src/agents.ts';
 import { createHandler, type Store } from '../src/api.ts';
+import { envView } from '../src/env.ts';
 import { Auth } from '../src/auth.ts';
 import { Downloads } from '../src/downloads.ts';
 import { InstanceSettings } from '../src/instance.ts';
@@ -103,7 +104,7 @@ describe('access modes, secrets and MCP over HTTP', () => {
       return { name, createdAt: '', services: [] };
     },
     start: async (name: string) => void calls.push(`start ${name}`),
-    env: async (_n: string, reveal?: boolean) => ({ vars: [{ key: 'SECRET', set: true, length: 1, ...(reveal ? { value: '1' } : {}) }], missing: [] }),
+    env: async (_n: string, o: { reveal?: boolean; plain?: boolean } = {}) => envView('SECRET=1\nPORT=3000\n', o),
     file: async (_n: string, rel: string) => ({ path: rel, size: 3, mtime: 'm', text: rel === '.env' ? 'SECRET=1' : 'a: 1', editable: true, lasts: 'update' }),
     export: async (name: string, o: { template?: boolean }) => {
       calls.push(`export ${name} ${o.template ? 'template' : 'full'}`);
@@ -202,7 +203,9 @@ describe('access modes, secrets and MCP over HTTP', () => {
     assert.equal((await req('POST', '/v1/tubs/notes/export', { body: { kind: 'template' }, headers: k })).status, 200);
     const masked = await req('GET', '/v1/tubs/notes/env', { headers: k });
     assert.equal(masked.status, 200, 'the keys without values need no secrets');
-    assert.equal((await masked.json()).vars[0].value, undefined);
+    // Not even a port: only the owner reads plain settings without asking for values.
+    assert.deepEqual((await masked.json()).vars.map((v: { value?: string }) => v.value), [undefined, undefined]);
+    assert.deepEqual((await (await req('GET', '/v1/tubs/notes/env', { headers: owner() })).json()).vars.map((v: { value?: string }) => v.value), [undefined, '3000']);
     assert.equal((await req('GET', '/v1/tubs/notes/env?reveal=true', { headers: k })).status, 403);
     const k2 = await signIn('trusted', { groups: ['apps'], secrets: true });
     assert.equal((await req('GET', '/v1/tubs/notes/file?path=.env', { headers: k2 })).status, 200);

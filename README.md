@@ -192,7 +192,7 @@ route; it does not create, check or remove it.
 
 ## Files
 
-The tub's page has a **Files** section: the tub's folder as a tree, and the
+A tub's Settings have a **Files** page: the tub's folder as a tree, and the
 file you pick beside it. Config files (YAML, JSON, TOML, `.env`, `.conf`,
 `Dockerfile` and the like, up to 512 KB) can be edited and saved there.
 YAML and JSON are checked before they are saved. Other files are read-only,

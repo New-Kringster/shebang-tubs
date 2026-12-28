@@ -348,9 +348,10 @@ export const tubActions: Action[] = [
     id: 'tub.env', method: 'GET', path: '/v1/tubs/:name/env', group: 'apps',
     sensitive: (i) => i.reveal === true,
     title: 'Show {name}\'s environment',
-    doc: 'The tub\'s .env key by key: {vars: [{key, set, length, value?, needed?, about?, managed?}], missing}. Values only with reveal. needed: tub.yaml needs it; missing: the needed keys with no value; managed: tubd writes it (sign-in, shebang services).',
+    doc: 'The tub\'s .env key by key: {vars: [{key, set, length, value?, needed?, about?, managed?}], missing}. Values only with reveal. needed: tub.yaml needs it; missing: the needed keys with no value; managed: tubd writes it (sign-in, shebang services). The owner also gets the values of plain settings, such as a port (plain: true).',
     input: { name, reveal: s.opt(s.bool('include the values', { in: 'query' })) },
-    run: (i, _c, d) => d.store.env(i.name, i.reveal === true),
+    // The owner reads plain settings at once. Only they do: an agent asks for values, and that is on record.
+    run: (i, c, d) => d.store.env(i.name, { reveal: i.reveal === true, plain: c.by === 'owner' }),
   }),
   action({
     id: 'tub.env.set', method: 'PUT', path: '/v1/tubs/:name/env', group: 'apps',
@@ -370,7 +371,7 @@ export const tubActions: Action[] = [
   action({
     id: 'tub.tasks', method: 'GET', path: '/v1/tubs/:name/tasks', group: 'read',
     title: 'Show {name}\'s scheduled tasks',
-    doc: 'The tasks in the tub\'s tub.yaml (tasks: [{name, service, command, schedule, timeout?}], cron in the instance\'s time zone), each with on, next, last and running, and the recent runs: {task, at, by, ok, exitCode?, timedOut?, ms, output (the last 4 KB), error?}. Add or change tasks by editing tub.yaml.',
+    doc: 'The tasks in the tub\'s tub.yaml (tasks: [{name, service, command, schedule, timeout?}], cron in the instance\'s time zone), each with on, next, last and running, and zone, the time zone the schedules are in, and every run kept, newest first and at most 20 per task: {task, at, by, ok, exitCode?, timedOut?, ms, output (the last 4 KB), error?}. Add or change tasks by editing tub.yaml.',
     input: { name },
     run: (i, _c, d) => d.store.tasks(i.name),
   }),

@@ -235,6 +235,31 @@ export function area(g, data, steps, top = 0) {
   }
 }
 
+/** A column for each day: solid along its top, breaking up toward its foot. The last one, still going, is whole. @param {Dots} g @param {number[]} data each 0-1 @param {number[]} steps */
+export function days(g, data, steps) {
+  const pitch = g.w / data.length, gap = Math.max(2, Math.round(pitch * 0.12));
+  data.forEach((v, i) => {
+    const from = Math.round(i * pitch + gap / 2), to = Math.round((i + 1) * pitch - gap / 2);
+    const tall = v > 0 ? Math.max(2, Math.round(clamp(v) * g.h)) : 1, last = i === data.length - 1;
+    for (let y = g.h - tall; y < g.h; y++) {
+      const deep = (y - (g.h - tall)) / g.h;
+      for (let x = from; x < to; x++) if (last || y < g.h - tall + 2 || clamp(1 - deep) ** 1.5 > threshold(x, y)) g.set(x, y, shade(steps, last ? deep * 0.5 : deep * 1.2, x, y + 3), v > 0 ? 1 : 0.4);
+    }
+  });
+}
+
+/** Rings that spread from the middle and thin out before the edge. @param {Dots} g @param {number} time @param {number} c @param {boolean} on */
+export function ripples(g, time, c, on) {
+  const cx = g.w / 2, cy = g.h / 2, wide = Math.min(g.w * 0.5, g.h * 2.6), tall = g.h * 0.42;
+  for (let y = 0; y < g.h; y++)
+    for (let x = 0; x < g.w; x++) {
+      const far = Math.hypot((x - cx) / wide, (y - cy) / tall);
+      if (far > 1) continue;
+      const ring = 0.5 + 0.5 * Math.sin(Math.hypot(x - cx, y - cy) * 0.24 - time * 1.6);
+      g.dither(x, y, c, (1 - far) ** 1.5 * (on ? 0.12 + 0.75 * ring ** 3 : 0.16), on ? 0.85 : 0.5);
+    }
+}
+
 /** A tank filled to `v`, its surface moving a little. @param {Dots} g @param {number} v @param {number} time @param {number[]} [steps] */
 export function tank(g, v, time, steps = TANK) {
   const empty = g.h * (1 - clamp(v));
@@ -325,6 +350,28 @@ export function shootingStar(g, p, x, y, tail = 34) {
     const v = (1 - i / tail) * Math.sin(p * Math.PI);
     if (v > threshold(i * 3, i)) g.set(left + i * 1.5, top - i * 0.72, i < 3 ? 0xffffffff : 0xffffd2b9, v);
   }
+}
+
+const SHOWER = 9;
+/**
+ * The shooting stars in the air `since` seconds after the star was given: a
+ * shower, then one every few seconds. `x` is where each enters at the top, a
+ * share of the width, and `p` how far along it is.
+ * @param {number} since
+ */
+export function fallingStars(since) {
+  /** @type {{ x: number, p: number, tail: number }[]} */
+  const out = [];
+  const add = (/** @type {number} */ seed, /** @type {number} */ start) => {
+    const next = seeded(seed * 7919 + 13);
+    next();
+    const p = (since - start - next() * 0.25) / (0.95 + next() * 0.45);
+    if (p > 0 && p < 1) out.push({ x: 0.5 + ((seed * 0.618) % 1) * 0.7, p, tail: 24 + next() * 22 });
+  };
+  for (let i = 0; i < SHOWER; i++) add(i + 1, 0.5 + i * 0.3);
+  const turn = Math.floor((since - 6) / 4);
+  if (turn >= 0) add(turn + 100, 6 + turn * 4 + 1);
+  return out;
 }
 
 /** The first `size` dots of a five-pointed star. @param {number} x @param {number} y from its middle @param {number} r */

@@ -168,24 +168,24 @@ try {
   {
     // Addresses of sections that moved go where they went.
     const p = await open('all');
-    for (const [old, now, tab] of [['metrics', 'resources', 'usage'], ['history', 'deploys', 'deploys'], ['danger', 'away', 'settings']]) {
+    for (const [old, now, tab] of [['metrics', 'resources', 'usage'], ['history', 'deploys', 'deploys'], ['danger', 'general', 'settings'], ['away', 'general', 'settings'], ['mesh', 'addresses', 'settings'], ['disk', 'limits', 'settings']]) {
       await p.goto(`${mock.url}/#/tub/notes/${old}`);
       await p.waitForFunction(([id, tab]) => location.hash === `#/tub/notes/${id}` && document.querySelector<HTMLDetailsElement>('.sec:not([hidden])')?.dataset.section === tab, [now, tab]);
     }
     // And every section that became a card opens its tab, with the card on it.
-    for (const [id, tab] of Object.entries({ resources: 'usage', analytics: 'usage', services: 'settings', mesh: 'settings', env: 'settings', limits: 'settings', disk: 'settings', tasks: 'settings' })) {
+    for (const [id, tab] of Object.entries({ resources: 'usage', analytics: 'usage', services: 'settings', env: 'settings', limits: 'settings', tasks: 'settings', logs: 'settings', files: 'settings', snapshots: 'settings', schedule: 'settings' })) {
       await p.goto(`${mock.url}/#/tub/notes/${id}`);
       await p.waitForFunction(([id, tab]) => document.querySelector<HTMLDetailsElement>('.sec:not([hidden])')?.dataset.section === tab && !!document.querySelector(`.set-page:not([hidden])${id === 'limits' ? '[data-page=limits]' : ` [data-section=${id}][open]`}`), [id, tab]);
     }
     // Tubs Desktop opens /console, then picks the service and presses the button.
     await p.goto(`${mock.url}/#/tub/notes/console`);
-    await p.locator('.sec[data-section="logs"]:not([hidden]) .boot-log .boot-line').first().waitFor();
+    await p.locator('.set-page:not([hidden]) [data-section="logs"] .boot-log .boot-line').first().waitFor();
     assert.equal(new URL(p.url()).hash, '#/tub/notes/console');
     await p.locator('.console-head select.term-pick').selectOption('db');
     await p.locator('.console-head button').click();
     await p.locator('dialog[open] .term-status .state[data-tone="ok"]').waitFor();
     assert.match(await p.locator('dialog[open] .term-status').innerText(), /Connected to db/);
-    assert.equal(await p.locator('.secnav-item').count(), 8); // the tub's 7, and a page of its own
+    assert.equal(await p.locator('.secnav-item').count(), 5); // the tub's 4, and a page of its own
     await p.context().close();
   }
   assert.deepEqual(errors, []);

@@ -12,12 +12,19 @@ import type { Page } from 'playwright-core';
 
 /** Shows a tub's tab, or the card of its Settings: on a phone the tabs open from their button first. */
 export async function openSection(p: Page, id: string): Promise<void> {
-  const page = ({ general: 'general', away: 'general', services: 'addresses', mesh: 'addresses', visits: 'addresses', env: 'environment', limits: 'limits', disk: 'limits', tasks: 'automation', schedule: 'automation', previews: 'automation' } as Record<string, string>)[id];
+  const page = ({ general: 'general', away: 'general', services: 'addresses', mesh: 'addresses', visits: 'addresses', env: 'environment', limits: 'limits', disk: 'limits', tasks: 'automation', previews: 'automation', logs: 'logs', files: 'files', snapshots: 'snapshots', schedule: 'snapshots' } as Record<string, string>)[id];
   const tab = page ? 'settings' : id === 'resources' || id === 'analytics' ? 'usage' : id;
   const toggle = p.locator('.secnav-toggle');
   if (await toggle.isVisible()) await toggle.click();
   await p.locator(`.secnav-item[data-section="${tab}"]`).click();
   if (page) await p.locator(`.set-link[data-page="${page}"]`).click();
+}
+
+/** Opens a tub's private network popup, from its place in the Addresses drawing. */
+export async function openMesh(p: Page): Promise<void> {
+  await openSection(p, 'mesh');
+  await p.locator('.net-private .net-name').click();
+  await p.waitForSelector('dialog.mesh-dialog');
 }
 
 /** A tub's deploy graph, drawn. */
@@ -255,44 +262,16 @@ export const SCREENS: Screen[] = [
     if (items !== 2) throw new Error(`Expected SbIS and MESH, got ${items} services`);
     if (await p.locator('.wizard .tag-beta, .wizard .beta-code').count()) throw new Error('onboarding shows the beta');
   } },
-  {
-    name: 'settings-services-limits',
-    hash: '#/settings/services',
-    // The account row comes a moment later and moves the list: wait for it before hovering.
-    ready: '.svc-account .btn',
-    screenOnly: true,
-    then: async (p) => {
-      const tag = p.locator('.tag-limits').first();
-      await tag.evaluate(el => el.scrollIntoView({ block: 'center' }));
-      if ((p.viewportSize()?.width ?? 1000) < 600) await tag.tap();
-      else {
-        // From outside it, so the pointer enters it, once the page has settled (fonts move the list).
-        await p.waitForTimeout(600);
-        await p.mouse.move(1, 1);
-        await tag.hover({ position: { x: 20, y: 8 } });
-      }
-      await p.waitForSelector('#pop:popover-open');
-    },
-  },
-  {
-    name: 'settings-services-email-limits',
-    hash: '#/settings/services',
-    // The account row comes a moment later and moves the list: wait for it before hovering.
-    ready: '.svc-account .btn',
-    screenOnly: true,
-    then: async (p) => {
-      const tag = p.locator('.tag-limits').nth(1);
-      await tag.evaluate(el => el.scrollIntoView({ block: 'center' }));
-      if ((p.viewportSize()?.width ?? 1000) < 600) await tag.tap();
-      else {
-        // From outside it, so the pointer enters it, once the page has settled (fonts move the list).
-        await p.waitForTimeout(600);
-        await p.mouse.move(1, 1);
-        await tag.hover({ position: { x: 20, y: 8 } });
-      }
-      await p.waitForSelector('#pop:popover-open');
-    },
-  },
+  { name: 'settings-services-limits', hash: '#/settings/services', ready: '.svc-name', screenOnly: true, then: async (p) => {
+    await p.getByRole('button', { name: 'Show apps using TURN by shebang' }).click();
+    await p.waitForSelector('.relay-dialog .service-limits');
+    await p.waitForSelector('.relay-dialog .grant-row, .relay-dialog .grant-list .muted');
+  } },
+  { name: 'settings-services-email-limits', hash: '#/settings/services', ready: '.svc-name', screenOnly: true, then: async (p) => {
+    await p.getByRole('button', { name: 'Show apps using Email by shebang' }).click();
+    await p.waitForSelector('.relay-dialog .service-limits');
+    await p.waitForSelector('.relay-dialog .grant-row, .relay-dialog .grant-list .muted');
+  } },
   // Outside the beta, onboarding never asks for the access code: that is in Settings.
   { name: 'onboarding-services-public', mode: 'web-public', hash: '#/welcome/2', ready: '.wizard .svc-connected', then: async (p) => {
     await p.waitForSelector('.wizard .svc-inc:nth-child(2)');
@@ -621,7 +600,7 @@ export const SCREENS: Screen[] = [
     if (await p.locator('h3.group-head:has-text("MQTT and TURN")').count()) throw new Error('MQTT and TURN show outside the beta');
   } },
   // Beta services and the account comparison.
-  { name: 'settings-services-beta', hash: '#/settings/services', ready: '.svc-beta-head', then: async (p) => {
+  { name: 'settings-services-beta', hash: '#/settings/services', ready: '[data-section=services] > summary .tag-beta', then: async (p) => {
     await p.waitForSelector('[data-section=services] .fold-body > .svc-footer:last-child .identity-card');
     if (await p.locator('.beta-code').count()) throw new Error('an account in the beta is asked for the code');
   } },
@@ -847,24 +826,24 @@ export const SCREENS: Screen[] = [
   { name: 'metrics', hash: '#/metrics', ready: '.mx-grid .sys-line' },
   { name: 'tub-limits', hash: '#/tub/flashdeck', ready: '.sec-stage', then: async (p) => {
     await openSection(p, 'limits');
-    await p.waitForSelector('.limit-meter');
+    await p.waitForSelector('.lim-disk .lim-now b');
   } },
   { name: 'tub-limits-fair', hash: '#/tub/jellyfin', ready: '.sec-stage', then: async (p) => {
     await openSection(p, 'limits');
-    await p.waitForSelector('.limit-meter');
+    await p.waitForSelector('.lim-disk .lim-now b');
   } },
   { name: 'tub-limits-unsupported', mode: 'no-limits', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
     await openSection(p, 'limits');
-    await p.waitForSelector('.limits-form .notice');
+    await p.waitForSelector('.limits-fold .notice');
   } },
   // Disks: notes on a sparse disk of its own; beadreader in a plain folder, offered one; the move in progress; btrfs.
   { name: 'tub-disk', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
     await openSection(p, 'disk');
-    await p.waitForSelector('.disk-body .settings-facts');
+    await p.waitForSelector('.lim-disk .disk-grow');
   } },
   { name: 'tub-disk-folder', hash: '#/tub/beadreader', ready: '.sec-stage', then: async (p) => {
     await openSection(p, 'disk');
-    await p.waitForSelector('.disk-body .minor .btn');
+    await p.waitForSelector('.lim-kinds input:checked');
   } },
   { name: 'tub-disk-moving', hash: '#/tub/beadreader', ready: '.sec-stage', then: async (p) => {
     await openSection(p, 'disk');
@@ -872,13 +851,13 @@ export const SCREENS: Screen[] = [
       if (route.request().method() === 'PUT') await new Promise((r) => setTimeout(r, 30_000));
       await route.continue().catch(() => undefined);
     });
-    await p.locator('.disk-body .minor .btn').click();
+    await p.locator('.lim-kinds .seg-opt', { hasText: 'Own disk' }).click();
     await p.locator('dialog[open] .btn-primary').click();
-    await p.waitForSelector('.disk-body .pending');
+    await p.waitForSelector('.lim-disk .pending');
   } },
   { name: 'tub-disk-btrfs', mode: 'btrfs', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
     await openSection(p, 'disk');
-    await p.waitForSelector('.disk-body .settings-facts');
+    await p.waitForSelector('.lim-kinds input:checked');
   } },
   { name: 'settings-disks', hash: '#/settings/disks', ready: '.disks-body .switch' },
   { name: 'settings-keys', hash: '#/settings/keys', ready: '.key-row' },
@@ -929,9 +908,10 @@ export const SCREENS: Screen[] = [
   } },
   // Its Settings: the menu on a phone, and each page.
   { name: 'tub-settings', hash: '#/tub/notes/settings', ready: '.set-link[data-page=general]' },
-  { name: 'tub-settings-general', hash: '#/tub/notes/general', ready: '[data-section=away] .identity-card' },
+  { name: 'tub-settings-general', hash: '#/tub/notes/general', ready: '.no-folder' },
+  { name: 'tub-settings-general-folder', hash: '#/tub/jellyfin/general', ready: '.gen-folder .folder-card' },
   { name: 'tub-settings-automation', hash: '#/tub/notes/previews', ready: '[data-section=previews] .switch' },
-  { name: 'tub-settings-unconnected', hash: '#/tub/flashdeck/previews', ready: '[data-section=previews] .identity-card', screenOnly: true },
+  { name: 'tub-settings-unconnected', hash: '#/tub/flashdeck/previews', ready: '[data-section=previews] .auto-connect', screenOnly: true },
   { name: 'tub-visits', hash: '#/tub/notes/visits', ready: '[data-section=visits] .switch', screenOnly: true },
   // A tub's own widgets: on its Overview, and a page it made.
   { name: 'tub-widgets', hash: '#/tub/notes', ready: '.glance-own .wg-list' },
@@ -954,12 +934,21 @@ export const SCREENS: Screen[] = [
     await p.locator('.sec:not([hidden]) .glance-own-head').getByRole('button', { name: 'Customize' }).click();
     await p.waitForSelector('.wgrid.editing .wcell-del');
   } },
-  { name: 'tub-icon-search', hash: '#/tub/notes/services', ready: '.mark-btn', screenOnly: true, then: async p => {
-    await p.click('.mark-btn');
+  { name: 'tub-icon-search', hash: '#/tub/notes/general', ready: '.gen-icon', screenOnly: true, then: async p => {
+    await p.click('.gen-icon');
     await p.locator('.icon-dialog input[type=search]').fill('arrow');
     await p.waitForSelector('.pick-grid .icon-pick');
   } },
-  { name: 'tub-services', hash: '#/tub/chiambucket-archive/services', ready: '.svc' },
+  { name: 'tub-services', hash: '#/tub/chiambucket-archive/services', ready: '.net-svc' },
+  { name: 'tub-address-add', hash: '#/tub/flashdeck/services', ready: '.net-web .net-empty', screenOnly: true, then: async p => {
+    await p.click('.net-web .net-empty');
+    await p.waitForSelector('dialog.add-address .add-host');
+  } },
+  { name: 'tub-address-proxy', hash: '#/tub/flashdeck/services', ready: '.net-web .net-empty', screenOnly: true, then: async p => {
+    await p.click('.net-web .net-empty');
+    await p.locator('dialog.add-address .linkish').click();
+    await p.getByText('Proxy (optional)').waitFor();
+  } },
   {
     name: 'tub-files',
     hash: '#/tub/notes',
@@ -990,10 +979,11 @@ export const SCREENS: Screen[] = [
       await p.waitForSelector('dialog[open] select');
     },
   },
-  // How a tub deploys from GitHub: by itself or by hand, going back on failure, the build pack.
+  // How a repository without a compose.yaml is built.
   { name: 'tub-build-settings', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
     await openSection(p, 'previews');
-    await p.getByRole('button', { name: 'Change how it deploys' }).click();
+    await p.getByRole('button', { name: 'More for the repository' }).click();
+    await p.getByRole('menuitem', { name: 'Build settings' }).click();
     await p.waitForSelector('dialog[open] .build-form');
   } },
   // Previews on, and how each new one is filled with data.
@@ -1025,8 +1015,8 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('dialog .tpl-file');
   } },
   // Account and setup dialogs in Settings.
-  { name: 'settings-convert', mode: 'shebang-owner', hash: '#/settings/account', ready: '[data-section=account] button:has-text("Switch to local sign-in")', screenOnly: true, then: async p => {
-    await p.locator('[data-section=account] button:has-text("Switch to local sign-in")').click();
+  { name: 'settings-convert', mode: 'shebang-owner', hash: '#/settings/account', ready: '[data-section=account] button:has-text("Set up")', screenOnly: true, then: async p => {
+    await p.locator('[data-section=account] button:has-text("Set up")').click();
     await p.waitForSelector('dialog input[name=username]');
   } },
   { name: 'settings-password', hash: '#/settings/account', ready: '[data-section=account] .btn:has-text("Change password")', screenOnly: true, then: async p => {
@@ -1112,7 +1102,7 @@ export const SCREENS: Screen[] = [
   // The owner's shebang account by what it gives Tubs: a name and an email, a name, or neither. Its ID is never shown.
   ...['email', 'email-other', 'name', 'name-other', 'bare', 'bare-other', 'older'].map((gives): Screen => ({
     name: `account-gives-${gives}`, mode: `owner-${gives}`, hash: '#/settings/account', ready: '[data-section=services] .svc-footer .account-photo', then: async p => {
-      await p.waitForSelector('[data-section=account] .btn-danger'); // Unlink: it counts as linked.
+      await p.waitForSelector('[data-section=account] .account-portrait'); // It counts as linked.
       if (await p.evaluate(() => /[0-9a-f]{8}-[0-9a-f]{4}-/.test(document.body.innerText))) throw new Error('the account ID is on the page');
     } })),
   ...['email', 'name', 'bare'].map((gives): Screen => ({
@@ -1181,13 +1171,10 @@ export const SCREENS: Screen[] = [
     await openSection(p, 'env');
     await p.waitForSelector('.env-row');
   } },
-  // Values shown, one changed, one removed and one added: the unsaved bar.
   // Leaving with changes not saved: asked first, it stays on Escape and goes on Leave.
   { name: 'leave-unsaved', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async (p) => {
     await openSection(p, 'env');
-    await p.locator('.env-head .btn').click();
-    await p.waitForSelector('.env-row input.env-value');
-    await p.locator('.env-row input.env-value').nth(2).fill('smtp.fastmail.com');
+    await p.locator('[data-key=SMTP_HOST] input').fill('smtp.fastmail.com');
     await p.waitForSelector('.savebar:not([hidden])');
     await p.evaluate(() => (location.hash = '#/settings'));
     await p.waitForSelector('dialog.confirm-dialog');
@@ -1200,29 +1187,37 @@ export const SCREENS: Screen[] = [
   } },
   { name: 'leave-unsaved-go', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async (p) => {
     await openSection(p, 'env');
-    await p.locator('.env-head .btn').click();
-    await p.waitForSelector('.env-row input.env-value');
-    await p.locator('.env-row input.env-value').nth(2).fill('smtp.fastmail.com');
+    await p.locator('[data-key=SMTP_HOST] input').fill('smtp.fastmail.com');
     await p.waitForSelector('.savebar:not([hidden])');
     await p.evaluate(() => (location.hash = '#/settings'));
     await p.locator('dialog.confirm-dialog button', { hasText: 'Leave' }).click();
     await p.waitForFunction(() => location.hash === '#/settings' && !!document.querySelector('.set-nav'));
   } },
+  { name: 'tub-env-add', hash: '#/tub/notes/env', ready: '.env-row', screenOnly: true, then: async p => {
+    await p.getByRole('button', { name: 'Add a value' }).click();
+    await p.waitForSelector('.env-new');
+  } },
+  // One changed, one removed, one shown and one added: the unsaved bar.
   { name: 'tub-env-edit', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
     await openSection(p, 'env');
-    await p.locator('.env-head .btn').click();
-    await p.waitForSelector('.env-row input.env-value');
-    await p.locator('.env-row input.env-value').nth(2).fill('smtp.fastmail.com');
-    await p.locator('.env-row').nth(3).locator('.env-actions button').last().click();
-    await p.locator('.env-add input').first().fill('MAX_UPLOAD_MB');
-    await p.locator('.env-add input').nth(1).fill('50');
-    await p.locator('.env-add button').click();
+    await p.locator('[data-key=SMTP_HOST] input').fill('smtp.fastmail.com');
+    await p.getByRole('button', { name: 'Change TZ' }).last().click();
+    await p.getByRole('button', { name: 'Remove TZ' }).click();
+    await p.getByRole('button', { name: 'Show SECRET_KEY' }).click();
+    await p.getByRole('button', { name: 'Add a value' }).click();
+    await p.locator('.env-new input').first().fill('MAX_UPLOAD_MB=50');
+    await p.locator('.env-new button[type=submit]').click();
     await p.waitForSelector('.savebar:not([hidden])');
   } },
   { name: 'tub-tasks', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
     await openSection(p, 'tasks');
     await p.waitForSelector('.task');
-    await p.locator('.task-run-list summary').nth(1).click();
+  } },
+  // One run of a task, and what it printed.
+  { name: 'tub-task-run', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async (p) => {
+    await openSection(p, 'tasks');
+    await p.locator('.task-why').click();
+    await p.waitForSelector('dialog[open] .task-output');
   } },
   { name: 'tub-tasks-empty', hash: '#/tub/flashdeck', ready: '.sec-stage', then: async (p) => {
     await openSection(p, 'tasks');
@@ -1296,35 +1291,39 @@ export const SCREENS: Screen[] = [
     },
   },
   // tubs mesh: notes is on it; beadreader switching on shows the join in progress.
-  { name: 'tub-mesh-settings', mode: 'mesh-own', hash: '#/tub/notes', ready: '.sec-stage', then: async p => {
+  { name: 'tub-mesh-addresses', mode: 'mesh-own', hash: '#/tub/notes', ready: '.sec-stage', then: async p => {
     await openSection(p, 'mesh');
+    await p.waitForSelector('.net-peer');
+  } },
+  { name: 'tub-mesh-settings', mode: 'mesh-own', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async p => {
+    await openMesh(p);
     await p.waitForSelector('.tub-peer');
   } },
-  { name: 'tub-mesh-vlan', mode: 'mesh-own', hash: '#/tub/notes', ready: '.sec-stage', then: async p => {
-    await openSection(p, 'mesh');
+  { name: 'tub-mesh-vlan', mode: 'mesh-own', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async p => {
+    await openMesh(p);
     await p.waitForSelector('.tub-peer');
     await p.click('.tub-network .endpoint-trigger');
   } },
   { name: 'tub-mesh-connection', mode: 'mesh-own', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async p => {
-    await openSection(p, 'mesh');
+    await openMesh(p);
     await p.waitForSelector('.tub-peer');
     await p.click('.tub-peer');
     await p.frameLocator('.tub-connection-dialog iframe').locator('.cable-pair').waitFor();
   } },
   { name: 'tub-mesh-unplug-link', mode: 'mesh-own', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async p => {
-    await openSection(p, 'mesh');
+    await openMesh(p);
     await p.click('.tub-peer');
     const frame = p.frameLocator('.tub-connection-dialog iframe');
     await frame.locator('.cable-unplug').click();
     await frame.locator('dialog[open] .link-break').waitFor();
   } },
   { name: 'tub-mesh-unplug-device', mode: 'mesh-own', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async p => {
-    await openSection(p, 'mesh');
+    await openMesh(p);
     await p.click('.tub-net-head .btn');
     await p.waitForSelector('.confirm-dialog .link-break');
   } },
   { name: 'tub-mesh-connect', mode: 'mesh-own', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async p => {
-    await openSection(p, 'mesh');
+    await openMesh(p);
     await p.waitForSelector('.tub-peer');
     await p.click('.tub-connect');
     await p.frameLocator('.tub-connection-dialog iframe').locator('.direction-row').waitFor();
@@ -1333,8 +1332,9 @@ export const SCREENS: Screen[] = [
     name: 'tub-mesh',
     hash: '#/tub/notes',
     ready: '.sec-stage',
+    screenOnly: true,
     then: async (p) => {
-      await openSection(p, 'mesh');
+      await openMesh(p);
       await p.waitForSelector('.mesh-at');
     },
   },
@@ -1342,8 +1342,9 @@ export const SCREENS: Screen[] = [
     name: 'tub-mesh-joining',
     hash: '#/tub/beadreader',
     ready: '.sec-stage',
+    screenOnly: true,
     then: async (p) => {
-      await openSection(p, 'mesh');
+      await openMesh(p);
       await p.waitForSelector('.mesh-switch .switch');
       await p.route('**/v1/tubs/*/mesh', async (route) => {
         if (route.request().method() === 'PUT') await new Promise((r) => setTimeout(r, 30_000));
@@ -1388,25 +1389,25 @@ export const SCREENS: Screen[] = [
   },
   { name: 'activity', hash: '#/settings/general', ready: '.scene-days', then: async p => { await p.click('.scene-days'); } },
   // The mesh off for the instance: a tub's Mesh says where to switch it on.
-  { name: 'tub-mesh-off', mode: 'mesh-off', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
-    await openSection(p, 'mesh');
-    await p.waitForSelector('.mesh-fold .fold-body a');
+  { name: 'tub-mesh-off', mode: 'mesh-off', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async (p) => {
+    await openMesh(p);
+    await p.waitForSelector('dialog.mesh-dialog a');
   } },
   // Just joined, not yet seen online: Connecting…, not Offline.
-  { name: 'tub-mesh-connecting', mode: 'mesh-sync', hash: '#/tub/flashdeck', ready: '.sec-stage', then: async (p) => {
-    await openSection(p, 'mesh');
+  { name: 'tub-mesh-connecting', mode: 'mesh-sync', hash: '#/tub/flashdeck', ready: '.sec-stage', screenOnly: true, then: async (p) => {
+    await openMesh(p);
     await p.waitForSelector('.mesh-wait .pending');
   } },
   { name: 'settings-mesh-sync', mode: 'mesh-sync', hash: '#/settings/mesh', ready: '.mesh-sync .pending' },
   { name: 'tub-delete', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async (p) => {
-    await openSection(p, 'away');
-    await p.locator('[data-section=away] .btn', { hasText: 'Delete' }).click();
+    await openSection(p, 'general');
+    await p.locator('.gen-delete').click();
     await p.waitForSelector('dialog[open] input');
     await p.waitForTimeout(1500);
   } },
   { name: 'tub-delete-pull', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async (p) => {
-    await openSection(p, 'away');
-    await p.locator('[data-section=away] .btn', { hasText: 'Delete' }).click();
+    await openSection(p, 'general');
+    await p.locator('.gen-delete').click();
     await p.fill('dialog[open] input', 'notes');
     await p.waitForTimeout(2800); // hanging nearly still, so the press finds it
     const b = (await p.locator('.bin-piece').boundingBox())!;
@@ -1426,8 +1427,8 @@ export const SCREENS: Screen[] = [
     hash: '#/tub/notes',
     ready: '.sec-stage',
     then: async (p) => {
-      await openSection(p, 'away');
-      await p.locator('[data-section=away] .btn', { hasText: 'Export' }).click();
+      await openSection(p, 'general');
+      await p.locator('.gen-act', { hasText: 'Export' }).click();
       await p.waitForSelector('dialog[open] .kinds');
     },
   },
@@ -1436,8 +1437,8 @@ export const SCREENS: Screen[] = [
     hash: '#/tub/notes',
     ready: '.sec-stage',
     then: async (p) => {
-      await openSection(p, 'away');
-      await p.locator('[data-section=away] .btn', { hasText: 'Export' }).click();
+      await openSection(p, 'general');
+      await p.locator('.gen-act', { hasText: 'Export' }).click();
       await p.locator('dialog[open] .kind', { hasText: 'Template' }).click();
     },
   },
@@ -1594,7 +1595,7 @@ export const SCREENS: Screen[] = [
     await p.getByLabel('Custom on').click();
     await p.locator('[data-provider=custom] .signin-note:not(:empty)').waitFor();
   } },
-  { name: 'settings-services', hash: '#/settings/services', ready: '.service-usage .account-stat' },
+  { name: 'settings-services', hash: '#/settings/services', ready: '.svc-reading' },
   // The owner agreed to older terms: asked once, then a notice until they answer.
   { name: 'terms-changed', mode: 'terms-changed', hash: '#/', ready: '.terms-dialog[open] .terms-changes li', screenOnly: true },
   { name: 'terms-changed-later', mode: 'terms-changed', hash: '#/', ready: '.terms-dialog[open]', then: async p => {
@@ -1705,8 +1706,8 @@ export const SCREENS: Screen[] = [
     await p.locator('dialog[open] input[pattern]').fill('notes');
     await p.waitForSelector('dialog[open] .deploy-replaces:not([hidden])');
   } },
-  { name: 'tub-limits-adjusted', hash: '#/tub/flashdeck/limits', ready: '.limit-caps .tide-slider', then: async (p) => {
-    await p.locator('.limit-caps input[name="memory"]').fill('1.5G');
+  { name: 'tub-limits-adjusted', hash: '#/tub/flashdeck/limits', ready: '.limits-form .tide-slider', then: async (p) => {
+    await p.locator('.limits-form input[name="memory"]').fill('1.5G');
   } },
   // Unsaved limits: Save shows, and what is wrong is said by it.
   { name: 'tub-limits-unsaved', hash: '#/tub/flashdeck/limits', ready: '.limits-form .seg', then: async (p) => {
@@ -1756,10 +1757,10 @@ export const SCREENS: Screen[] = [
     await row.locator('.account-default').waitFor({state:'visible'});
     await row.scrollIntoViewIfNeeded();
   }},
-  {name:'sharing-tub',mode:'sharing-guest',hash:'#/tub/chiambucket-archive/services',ready:'.svc',screenOnly:true,then:async p=>{
-    await p.getByRole('button',{name:'More for v4',exact:true}).click();
-    await p.locator('.menu-item:visible').filter({hasText:'Put online'}).click();
-    await p.locator('.domain-pick:visible').selectOption('example.com');
+  {name:'sharing-tub',mode:'sharing-guest',hash:'#/tub/chiambucket-archive/services',ready:'.net-web .net-empty',screenOnly:true,then:async p=>{
+    await p.click('.net-web .net-empty');
+    await p.locator('.add-address').getByLabel('Service',{exact:true}).selectOption('v4');
+    await p.locator('.add-address').getByLabel('Domain',{exact:true}).selectOption('example.com');
   }},
   {name:'sharing-owner',mode:'sharing-owner',hash:'#/settings/sharing',ready:'.share-row'},
   {name:'sharing-guest',mode:'sharing-guest',hash:'#/settings/sharing',ready:'.share-panel'},
