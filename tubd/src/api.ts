@@ -140,6 +140,8 @@ export interface HandlerDeps {
   github?: Pick<GitHub, 'projectStar' | 'status' | 'check' | 'startDevice' | 'cancel' | 'useToken' | 'disconnect' | 'repos' | 'createRepo' | 'branches' | 'verifyHook'>;
   /** Agents that signed in with the command line tool, each with its own key. */
   agents?: Pick<AgentKeys, 'check' | 'start' | 'token' | 'pending' | 'approve' | 'deny' | 'list' | 'revoke'> & Partial<Pick<AgentKeys, 'setGrant' | 'ask' | 'answer' | 'setExpiry' | 'connectCode' | 'newConnectCode' | 'signIn'>>;
+  /** What agents asked to put in front of the owner (src/summon.ts). */
+  summons?: import('./summon.ts').Summons;
   /** The instance's name, whether its dashboard opens from the internet, and what agents may do. */
   settings?: Pick<InstanceSettings, 'name' | 'named' | 'dashboardPublic' | 'ownerOrigin' | 'sawOwnerAt'> & Partial<Pick<InstanceSettings, 'role' | 'setRole' | 'meshHead' | 'meshChosen' | 'updates' | 'terminalLimits' | 'setTerminalLimits' | 'uuid' | 'access' | 'accessChosen' | 'setAccess' | 'rules' | 'rulesChosen' | 'setRules' | 'profile' | 'setProfile'>>;
   /** Phones signed in with the shebang tubs app, and the mobile API they call. */
@@ -761,6 +763,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
     const body = a.method === 'GET' || a.method === 'DELETE' ? {} : a.body === 'raw' && !(hasBodyFields && isJson) ? {} : await readJson(req, a.maxBody);
     const input = registry.input(a, method, { path: found.path, query: url.searchParams, body });
     if (a.method !== 'GET') ctx.receipt = { summary: fill(a.done ?? a.title, input), ...tubOf(a, input) };
+    // The dashboard noting how far the owner got is no change of its own.
+    if (a.id === 'ui.request.answer') ctx.receipt = undefined;
     if (sensitiveFor(a, input)) {
       const secrets = allowed(mode, caller, { group: a.group, sensitive: true }, grant);
       if (!secrets.ok) {

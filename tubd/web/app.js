@@ -19,6 +19,7 @@ import { agentHostPanel } from './agent-host.js';
 import { FULL, LIGHT } from './logos.js';
 import { drawGraph, longAgo, placeRows } from './deploy-graph.js';
 import { dustbin } from './bin.js';
+import { summoner } from './summon.js';
 
 /**
  * @typedef {{ service: string, state: string, health: string, exitCode: number }} Service
@@ -11709,26 +11710,34 @@ function openGithubWindow(url) {
  * @param {() => Promise<void>} after
  */
 function githubConnect(after) {
+  const flow = githubFlow(() => d.close());
+  const d = dialog(() => [h('h2', { tabindex: -1 }, 'Connect GitHub'), flow.el]);
+  d.classList.add('github-dialog');
+  d.addEventListener('close', () => {
+    flow.stop();
+    after().catch(() => undefined);
+  });
+  flow.start();
+}
+
+/**
+ * The code, the wait and GitHub's answer, for whichever popup shows them.
+ * @param {() => void} connected
+ */
+function githubFlow(connected) {
   /** @type {number | undefined} */
   let timer;
   let run = 0;
   /** @type {Window | null} */
   let win = null;
   const stage = h('div', { class: 'gh-connect' });
-  const d = dialog(() => [h('h2', { tabindex: -1 }, 'Connect GitHub'), stage]);
-  d.classList.add('github-dialog');
-  d.addEventListener('close', () => {
-    clearTimeout(timer);
-    run++;
-    after().catch(() => undefined);
-  });
 
   /** @param {unknown} err */
   const failed = (err) => stage.replaceChildren(errorBox(err), githubBtn('Try again', start));
 
   const start = async () => {
     const mine = ++run;
-    const current = () => mine === run && d.open;
+    const current = () => mine === run;
     clearTimeout(timer);
     stage.replaceChildren(h('p', { class: 'loading' }, 'Getting a code'));
     /** @type {GitHubStatus} */
@@ -11794,12 +11803,13 @@ function githubConnect(after) {
       if (now.connected && now.at !== was) {
         try { win?.close(); } catch { /* GitHub cut the link */ }
         toast(`GitHub is connected${now.login ? ' as ' + now.login : ''}`);
-        return d.close();
+        run++;
+        return connected();
       }
       return failed(new ApiError(400, now.pending ? 'A newer code was started somewhere else' : now.error ?? 'Connecting was cancelled'));
     }
   };
-  start();
+  return { el: stage, start, stop: () => { clearTimeout(timer); run++; } };
 }
 
 /** A code still waiting for approval, on the page itself: after a reload, or once the popup is closed. @param {NonNullable<GitHubStatus['pending']>} pending @param {() => Promise<void>} after */
@@ -11896,6 +11906,30 @@ function ghAvatar(src, size) {
   const img = h('img', { class: 'avatar', src, alt: '', width: size, height: size, referrerpolicy: 'no-referrer' });
   img.addEventListener('error', () => img.replaceWith(logo()), { once: true });
   return img;
+}
+
+/**
+ * GitHub's sign-in where an agent asked for it: one button, then the code in
+ * the same popup. Connected, the agent's request moves on by itself.
+ */
+async function githubAsk() {
+  /** @type {GitHubStatus} */
+  const gh = await api('GET', '/v1/github');
+  const el = h('div', { class: 'gh-ask' });
+  const flow = githubFlow(() => el.replaceChildren(h('p', { class: 'loading' }, 'Connected')));
+  const token = () => {
+    const error = h('div', { role: 'alert' });
+    el.replaceChildren(githubTokenForm(error, async () => el.replaceChildren(h('p', { class: 'loading' }, 'Connected')), 'btn btn-primary'), error);
+    el.querySelector('input')?.focus();
+  };
+  if (!gh?.device) token();
+  else el.append(
+    githubBtn(gh.refused ? 'Connect again' : 'Connect GitHub', () => {
+      el.replaceChildren(flow.el);
+      flow.start();
+    }),
+    h('button', { class: 'btn btn-quiet', type: 'button', onclick: token }, 'Use a token'));
+  return { el, stop: flow.stop };
 }
 
 /** Connecting with a token instead, in a popup of its own. @param {() => Promise<void>} after */
@@ -13515,13 +13549,22 @@ function connectCard(inst, computer) {
   return s.el;
 }
 
-/** @param {string} [open] the section to show open */
-async function showSettings(open) {
+/**
+ * Every section of Settings, or only one of them: a card on its own can be
+ * shown elsewhere, as when an agent brings it to the owner.
+ * @param {(id: string) => Promise<void>} redraw draws it anew after a change, at this section
+ * @param {{ only?: string, open?: string }} [o]
+ */
+async function settingsSections(redraw, o = {}) {
+  /** @param {string} id */
+  const want = (id) => !o.only || o.only === id;
   /** @type {[DashboardOwner, Instance]} */
   const [me, inst] = await Promise.all([api('GET', '/v1/session'), api('GET', '/v1/instance')]);
   if (!me || !inst) return;
-  updateHomeMark(inst);
-  updateOwner(me);
+  if (!o.only) {
+    updateHomeMark(inst);
+    updateOwner(me);
+  }
   const hasPassword = me.methods?.password !== false;
   const desktopOwner = !!me.methods?.desktop;
   const linked = !!me.methods?.sherlock;
@@ -13543,7 +13586,7 @@ async function showSettings(open) {
           { localUsername: username.value.trim(), next: next.value });
         close();
         toast(hasPassword ? 'Password changed. Other sessions were signed out.' : 'Local sign-in enabled. Shebang sign-in unlinked.');
-        await showSettings('account');
+        await redraw('account');
       } catch (err) {
         error.replaceChildren(errorBox(err));
         submit.disabled = false;
@@ -13627,25 +13670,27 @@ async function showSettings(open) {
   const shebang = fold('zap', 'Shebang services');
   const serviceAccount = h('div', { class: 'svc-footer' });
   const svcInst = inst;
-  const svc = await api('GET', '/v1/services?profile=true').catch(() => null);
-  const agreement = await servicesAgreement({ instance: svcInst, status: svc, footer: serviceAccount, changed: () => void showSettings('services') });
-  const needsAccount = !!svcInst.services?.agreed && !svc?.connected;
-  shebang.el.classList.toggle('needs-account', needsAccount);
-  shebang.status(!svcInst?.services?.agreed ? 'Off' : svc?.connected ? (svc.email && !svc.sameAccount ? svc.email : 'Connected') : 'Not connected', svcInst?.services?.agreed && svc?.connected ? 'ok' : 'off');
-  const consent = agreement.querySelector('.svc-switch input');
-  if (consent) {
-    consent.addEventListener('click', e => e.stopPropagation());
-    shebang.el.querySelector(':scope > summary')?.append(consent);
-    agreement.querySelector('.svc-switch')?.remove();
+  if (want('services')) {
+    const svc = await api('GET', '/v1/services?profile=true').catch(() => null);
+    const agreement = await servicesAgreement({ instance: svcInst, status: svc, footer: serviceAccount, changed: () => void redraw('services') });
+    const needsAccount = !!svcInst.services?.agreed && !svc?.connected;
+    shebang.el.classList.toggle('needs-account', needsAccount);
+    shebang.status(!svcInst?.services?.agreed ? 'Off' : svc?.connected ? (svc.email && !svc.sameAccount ? svc.email : 'Connected') : 'Not connected', svcInst?.services?.agreed && svc?.connected ? 'ok' : 'off');
+    const consent = agreement.querySelector('.svc-switch input');
+    if (consent) {
+      consent.addEventListener('click', e => e.stopPropagation());
+      shebang.el.querySelector(':scope > summary')?.append(consent);
+      agreement.querySelector('.svc-switch')?.remove();
+    }
+    if(needsAccount) shebang.body.append(serviceAccount);
+    if(!inst.connectAvailable && svcInst?.services?.agreed) shebang.body.append(connectService(shebang.el, linked, !!svc?.connected));
+    shebang.body.append(agreement);
+    if(inServicesBeta(svcInst,svc)) {
+      agreement.querySelector('.usage-choice')?.before(servicesRates(agreement));
+      shebang.el.querySelector('.fold-title')?.after(hint(h('span', { class: 'tag tag-beta' }, 'Beta'), noteBody('Beta access', 'This account gets six more services while they are in beta.')));
+    }
+    if(svcInst?.services?.agreed && !needsAccount) shebang.body.append(serviceAccount);
   }
-  if(needsAccount) shebang.body.append(serviceAccount);
-  if(!inst.connectAvailable && svcInst?.services?.agreed) shebang.body.append(connectService(shebang.el, linked, !!svc?.connected));
-  shebang.body.append(agreement);
-  if(inServicesBeta(svcInst,svc)) {
-    agreement.querySelector('.usage-choice')?.before(servicesRates(agreement));
-    shebang.el.querySelector('.fold-title')?.after(hint(h('span', { class: 'tag tag-beta' }, 'Beta'), noteBody('Beta access', 'This account gets six more services while they are in beta.')));
-  }
-  if(svcInst?.services?.agreed && !needsAccount) shebang.body.append(serviceAccount);
 
   // Who signs in here, and how: kept apart from the services account, which is a different thing.
   const account = fold('user', 'Your account');
@@ -13658,7 +13703,7 @@ async function showSettings(open) {
     if (!await confirmDialog({ title: 'Unlink Shebang?', words: desktopOwner ? 'Sign in through Tubs Desktop on this computer.' : 'Sign in with your local username and password.', act: 'Unlink', danger: true })) return;
     try {
       await api('POST', '/v1/owner/shebang/unlink');
-      await showSettings('account');
+      await redraw('account');
     } catch { /* the toast explains the failure */ }
   };
   if (hasPassword) account.body.append(identityCard(icon('user', 24), me.username || 'Local account', 'Local sign-in',
@@ -13675,22 +13720,22 @@ async function showSettings(open) {
   apiKey.body.append(keyBox);
 
   const rules = fold('list', 'House rules');
-  rules.body.append(rulesCard());
+  if (want('rules')) rules.body.append(rulesCard());
 
   const sharedKeys = fold('lock', 'Shared keys');
-  sharedKeys.body.append(keysCard(sharedKeys.status));
+  if (want('keys')) sharedKeys.body.append(keysCard(sharedKeys.status));
 
   const agents = fold('bot', 'Connected agents');
   agents.body.append(sectionAct(btn('plus', 'Connect an agent', { class: 'btn btn-small agent-setup', onclick: () =>
-      setupDialog('Connect an agent', () => agentCard({ renew: true })) })), agentList());
+      setupDialog('Connect an agent', () => agentCard({ renew: true })) })), want('agents') ? agentList() : '');
   const machine = agentHostPanel(inst, h, api);
   agents.body.append(machine.querySelector('.host-key') ? machine : moreRows('Machine access', 'Unavailable', machine));
 
   const about = fold('info', 'About this instance');
   about.status(`${inst.name ?? ''} · version ${inst.version}`);
   about.el.classList.add('set-scene');
-  const scene = instanceScene(inst);
-  about.body.append(scene.el);
+  const scene = want('about') ? instanceScene(inst) : undefined;
+  if (scene) about.body.append(scene.el);
 
   // A star in dots until the reader has given one.
   const source = fold('github', 'Tubs on GitHub');
@@ -13723,11 +13768,11 @@ async function showSettings(open) {
   profile.el.classList.add('set-profile');
   profile.body.append(h('div', { class: 'profile-card' },
     h('button', { type: 'button', class: 'instance-edit', 'aria-label': 'Change instance icon', 'data-tip': 'Change instance icon', onclick: () =>
-      iconDialog({ ...inst.profile, name: inst.name || '' }, () => showSettings('profile'), true) },
+      iconDialog({ ...inst.profile, name: inst.name || '' }, () => redraw('profile'), true) },
       dashboardMark(inst.profile), h('span', { class: 'instance-camera' }, icon('camera', 17))),
     h('strong', { class: 'profile-name' }, inst.name || 'This server'),
     inst.dashboard ? btn('pencil', 'Rename', { class: 'btn', onclick: () =>
-        inst.dashboard && renameDialog(inst.dashboard, inst.dashboard.host?.split('.').slice(1).join('.'), () => showSettings('profile')) }) : null));
+        inst.dashboard && renameDialog(inst.dashboard, inst.dashboard.host?.split('.').slice(1).join('.'), () => redraw('profile')) }) : null));
   // Kept off the picture, which people post.
   const facts = () => h('div', { class: 'settings-facts' },
     settingFact('Tub address', inst.hostAddress, iconBtn('copy', 'Copy address', { onclick: () =>
@@ -13736,40 +13781,110 @@ async function showSettings(open) {
     pool ? settingFact('Networks free', pool.free + ' of ' + pool.total) : null);
 
   const asFold = (/** @type {HTMLElement} */ el) => /** @type {HTMLDetailsElement} */ (el);
+  /** @param {string} id @param {() => HTMLDetailsElement} make @param {boolean} [half] */
+  const sec = (id, make, half) => (want(id) ? [{ id, el: make(), ...(half ? { half } : {}) }] : []);
   // What is used least sits last on its page.
-  const page = settingsPages([
+  const pages = [
     { id: 'general', title: 'General', icon: 'gear', about: 'Name, icon and updates', secs: [
-      { id: 'about', el: about.el },
-      { id: 'profile', el: profile.el },
-      { id: 'updates', el: asFold(updatesCard(facts, scene.night)) },
-      { id: 'source', el: source.el },
+      ...sec('about', () => about.el),
+      ...sec('profile', () => profile.el),
+      ...sec('updates', () => asFold(updatesCard(facts, scene?.night ?? (() => {})))),
+      ...sec('source', () => source.el),
     ] },
     { id: 'account', title: 'Account', icon: 'user', about: 'Your sign-in, GitHub and Shebang services', secs: [
-      { id: 'account', el: account.el, half: true },
-      { id: 'github', el: asFold(githubCard(false)), half: true },
-      { id: 'services', el: shebang.el },
+      ...sec('account', () => account.el, true),
+      ...sec('github', () => asFold(githubCard(false)), true),
+      ...sec('services', () => shebang.el),
     ] },
     { id: 'apps', title: 'Apps', icon: 'grid', about: 'App sign-in and shared keys', secs: [
-      { id: 'signin', el: asFold(providersCard(false)) },
-      { id: 'keys', el: sharedKeys.el },
+      ...sec('signin', () => asFold(providersCard(false))),
+      ...sec('keys', () => sharedKeys.el),
     ] },
     { id: 'network', title: 'Network', icon: 'globe', about: 'Web addresses, Connect, sharing and mesh', secs: [
-      { id: 'public', el: asFold(tunnelCard(false)) },
-      ...(inst.leaderAvailable || inst.connectAvailable || open === 'connect' ? [{ id: 'connect', el: asFold(connectCard(inst, desktopOwner)), half: true }] : []),
-      { id: 'sharing', el: asFold(sharingCard(false)), half: true },
-      { id: 'mesh', el: asFold(meshCard(inst, false)) },
+      ...sec('public', () => asFold(tunnelCard(false))),
+      ...(inst.leaderAvailable || inst.connectAvailable || o.open === 'connect' || o.only === 'connect' ? sec('connect', () => asFold(connectCard(inst, desktopOwner)), true) : []),
+      ...sec('sharing', () => asFold(sharingCard(false)), true),
+      ...sec('mesh', () => asFold(meshCard(inst, false))),
     ] },
     { id: 'agents', title: 'Agents', icon: 'bot', about: 'Access, house rules and the API key', secs: [
-      { id: 'agents', el: agents.el },
-      { id: 'rules', el: rules.el },
-      { id: 'key', el: apiKey.el },
+      ...sec('agents', () => agents.el),
+      ...sec('rules', () => rules.el),
+      ...sec('key', () => apiKey.el),
     ] },
     { id: 'storage', title: 'Storage', icon: 'drive', about: 'Snapshots, off-site copies and disks', secs: [
-      { id: 'snapshots', el: asFold(snapshotsCard(false)), half: true },
-      { id: 'offsite', el: asFold(offsiteCard(false)), half: true },
-      { id: 'disks', el: asFold(disksCard(false)) },
+      ...sec('snapshots', () => asFold(snapshotsCard(false)), true),
+      ...sec('offsite', () => asFold(offsiteCard(false)), true),
+      ...sec('disks', () => asFold(disksCard(false))),
     ] },
-  ], { // Only where the name alone does not say it.
+  ];
+  return { pages, checkStar };
+}
+
+/**
+ * One card of Settings by itself, drawn anew after a change.
+ * @param {string} id
+ */
+async function settingsCard(id) {
+  const box = h('div', { class: 'lone-card' });
+  const draw = async () => {
+    const parts = await settingsSections(draw, { only: id });
+    const el = parts?.pages.flatMap((x) => x.secs)[0]?.el;
+    if (!el) throw new Error('This machine doesn’t have that setting.');
+    openAlone(el);
+    box.replaceChildren(el);
+  };
+  await draw();
+  return box;
+}
+
+/** A section that stands alone is open and stays open. @param {HTMLElement} el */
+function openAlone(el) {
+  if (!(el instanceof HTMLDetailsElement)) return;
+  el.open = true;
+  const summary = el.querySelector(':scope > summary');
+  summary?.addEventListener('click', (e) => e.preventDefault());
+  summary?.setAttribute('tabindex', '-1');
+}
+
+/**
+ * One card of a tub's Settings by itself, kept up to date while it shows.
+ * @param {string} name @param {string} id
+ */
+async function tubCard(name, id) {
+  const box = h('div', { class: 'lone-card' });
+  /** @type {Record<string, () => { els: HTMLElement[], update: (tub: Tub, after: () => Promise<void>) => void }>} */
+  const kinds = {
+    'tub-general': () => { const p = generalPanel(name); return { els: [p.el], update: p.update }; },
+    'tub-addresses': () => { const p = servicesPanel(name, meshLink(name)); return { els: [p.el], update: (tub, after) => p.update(tub, tunnel, after) }; },
+    'tub-environment': () => { const p = envPanel(name); return { els: [p.el], update: (tub) => p.update(tub) }; },
+    'tub-limits': () => { const p = resourcesPanel(name, () => {}); return { els: [p.limits], update: (tub) => p.update(tub) }; },
+    'tub-automation': () => { const p = deploysPanel(name), tasks = tasksPanel(name); return { els: [p.settings, tasks.el], update: (tub, after) => { p.update(tub, after); tasks.update(tub); } }; },
+  };
+  /** @type {Tunnel | undefined} */
+  const tunnel = id === 'tub-addresses' ? await api('GET', '/v1/tunnel').catch(() => undefined) : undefined;
+  const make = kinds[id];
+  if (!make) throw new Error('This version of the dashboard doesn’t have that card.');
+  const card = make();
+  for (const el of card.els) openAlone(el);
+  box.replaceChildren(...card.els);
+  const refresh = async () => {
+    /** @type {Tub} */
+    const tub = await api('GET', `/v1/tubs/${encodeURIComponent(name)}`);
+    if (tub) card.update(tub, refresh);
+  };
+  await refresh();
+  const timer = setInterval(() => {
+    if (!box.isConnected) return clearInterval(timer);
+    if (!document.hidden) refresh().catch(() => undefined);
+  }, POLL_MS);
+  return box;
+}
+
+/** @param {string} [open] the section to show open */
+async function showSettings(open) {
+  const parts = await settingsSections((id) => showSettings(id), { open });
+  if (!parts) return;
+  const page = settingsPages(parts.pages, { // Only where the name alone does not say it.
     services: 'Optional services for your apps, run by Shebang.', rules: 'What every agent reads before it starts.',
     keys: 'Add a key once and every app that needs it gets it.', design: 'One look for every app built here.' });
   const head = h('div', { class: 'page-head settings-head' }, h('h1', {}, 'Settings'));
@@ -13779,7 +13894,7 @@ async function showSettings(open) {
     page.show(id, focus);
     // A phone names the page alone.
     head.classList.toggle('in-page', !!id);
-    void checkStar();
+    void parts.checkStar();
   };
   show(open);
   sectionPage = { key: 'settings', show, title: page.title };
@@ -17075,13 +17190,40 @@ async function showApprove(code) {
   );
 }
 
+/** Whether the owner is in the middle of something a popup would interrupt. */
+function occupied() {
+  const at = document.activeElement;
+  return !!side.hidden || document.body.classList.contains('onboarding') || /^#\/(connect|approve)\b/.test(location.hash) || !!document.querySelector('dialog[open], :popover-open') || !!lostWork() ||
+    at instanceof HTMLIFrameElement || at instanceof HTMLTextAreaElement || at instanceof HTMLSelectElement ||
+    (at instanceof HTMLInputElement && !['checkbox', 'radio', 'range', 'button'].includes(at.type)) || (at instanceof HTMLElement && at.isContentEditable);
+}
+
+/** What agents need from the owner: a card or a few steps, as a popup, or in the bar until there is a good moment. */
+const summons = summoner({
+  h, api, dialog, headline, icon, out, errorBox, toast,
+  loading: () => skelRows(2),
+  busy: occupied,
+  changed: () => void pullPending(),
+  card: async (step) => {
+    if (step.card === 'github') return githubAsk();
+    if (step.tub) return { el: await tubCard(step.tub, step.card) };
+    return { el: await settingsCard(step.card === 'relay' ? 'mesh' : step.card) };
+  },
+});
+
 /** A bar while an agent waits for approval, wherever the owner is. */
 const agentBar = h('a', { class: 'agent-bar', hidden: true, href: '#/approve' });
 document.body.append(agentBar);
 async function pullPending() {
-  /** @type {PendingLogin[] | undefined} */
-  const waiting = await api('GET', '/v1/agent-login/pending').catch(() => undefined);
+  /** @type {[PendingLogin[] | undefined, import('./summon.js').Summon | undefined]} */
+  const [waiting, wanted] = await Promise.all([api('GET', '/v1/agent-login/pending').catch(() => undefined), summons.pull()]);
   const first = waiting?.[0];
+  if (!first && wanted) {
+    agentBar.hidden = false;
+    agentBar.href = `#/ask/${wanted.id}`;
+    agentBar.replaceChildren(icon('bot', 16), h('span', {}, h('strong', {}, wanted.agent), ` needs you: ${wanted.title}`), h('span', { class: 'agent-bar-go' }, 'Open'));
+    return;
+  }
   const here = location.hash.startsWith('#/approve') || !!document.querySelector('main .agent-list');
   if (!first) {
     // No sign-ins waiting: an agent asking for more access gets the bar instead.
@@ -17252,6 +17394,15 @@ function cdnRoute(hash) { return ['#/cdn', '#/tubs/cdn', '#/tubs/functions'].inc
 
 function route() {
   const hash = location.hash || '#/';
+  // An agent's link to what it needs: it opens over the page already showing, or over Overview.
+  const ask = /^#\/ask\/([0-9a-f]{12})$/.exec(hash);
+  if (ask) {
+    const here = shownHash.startsWith('#/ask/') || !main.childElementCount ? '#/' : shownHash;
+    history.replaceState(null, '', here);
+    if (here !== shownHash) route();
+    void summons.openById(ask[1]);
+    return;
+  }
   const tub = /^#\/tub\/([^/]+)(?:\/([a-z][a-z0-9-]*))?$/.exec(hash);
   const moved = tub?.[2] && MOVED_SECTIONS[tub[2]];
   if (moved) return void location.replace(`#/tub/${tub[1]}/${moved}`);
@@ -17337,6 +17488,10 @@ function route() {
 
 /** @type {number | undefined} */
 let receiptTimer;
+// Back at the dashboard: what an agent needs shows at once, not at the next round.
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && !side.hidden && receiptTimer !== undefined) void pullPending();
+});
 
 async function start() {
   // Sign in with shebang comes back with ?error= when something went wrong.
