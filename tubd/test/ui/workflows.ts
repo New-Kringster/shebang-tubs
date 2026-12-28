@@ -37,16 +37,16 @@ try {
     assert.equal(decoded.filter(Boolean).length,count);
     await p.goto(mock.url+'/#/settings/mesh');
     await p.waitForSelector('.service-setup');
-    assert.deepEqual(await p.locator('.relay-grid > [data-service] .relay-heading h3').allTextContents(),['Mesh','MQTT & TURN','Port relay','Email']);
+    assert.deepEqual(await p.locator('[data-section=relay] .svc-copy > strong').allTextContents(),['MQTT','TURN','Port relay','Email']);
     await p.click('[data-service=ports] .service-setup');
     await p.click('.relay-options [data-kind=shebang]');
-    await p.getByRole('button',{name:'Set up Port relay',exact:true}).waitFor();
+    await p.locator('dialog').getByRole('button',{name:'Set up Port relay',exact:true}).waitFor();
     await p.context().addCookies([{name:'mock',value:'public',url:mock.url}]);
     await p.reload();
-    await p.click('[data-service=broker] .service-setup');
+    await p.click('[data-service=mqtt] .service-setup');
     assert.equal(await p.locator('.relay-options [data-kind=shebang]').count(),0);
     assert.deepEqual(errors,[]);
-    console.log('PASS',width,'GitHub, grid/list,',count,'template images, four mesh and relay cards and beta gating');
+    console.log('PASS',width,'GitHub, grid/list,',count,'template images, four app services and beta gating');
     await p.close();
   }
 } finally { await browser.close(); await mock.close(); }

@@ -134,6 +134,7 @@ describe('access modes, secrets and MCP over HTTP', () => {
         fleetLeader: {
           status: async () => ({ role: 'leader' }), change: async () => ({}), preferences: async () => ({}),
         } as unknown as import('../src/fleet-leader.ts').FleetLeader,
+        connectProxy: { host: 'tub.example.ts.net:7070', proxy: '172.30.0.1' },
         web: await WebAssets.load(webDir),
         downloads: new Downloads(),
         instance: { version: 'test', hostAddress: 'localhost', portRange: [20000, 20999] },
@@ -225,6 +226,10 @@ describe('access modes, secrets and MCP over HTTP', () => {
     assert.equal((await flags(owner())).canManageFleet, true);
     assert.equal((await flags({ ...owner(), 'x-forwarded-for': '192.0.2.11' })).canManageFleet, false);
     assert.equal((await flags(k)).canManageFleet, undefined);
+    // From anywhere else the owner, and nobody else, is told where that private route is.
+    assert.equal((await flags({ ...owner(), 'x-forwarded-for': '192.0.2.11' })).privateDashboard, 'https://tub.example.ts.net:7070');
+    assert.equal((await flags(owner())).privateDashboard, undefined);
+    assert.equal((await flags(k)).privateDashboard, undefined);
     for (const path of ['/v1/leader', '/v1/leader/defaults']) {
       assert.equal((await req('GET', path)).status, 401);
       assert.equal((await req('GET', path, { headers: owner() })).status, 200);
