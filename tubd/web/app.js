@@ -13752,7 +13752,7 @@ function shareSetup(scene, name) {
  */
 function updateHours(now, save) {
   const was = { automatic: now.automatic, start: now.start, end: now.end || 24 };
-  const dial = hoursDial(was.start, was.end, { from: 'Start time', to: 'End time', off: 'Off' });
+  const dial = hoursDial(was.start, was.end, { from: 'Start time', to: 'End time', off: 'Off' }, () => auto.click());
   const auto = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: was.automatic });
   const patches = h('p', { class: 'dial-note' }, 'Security patches may install at any time.');
   const d = dialog((close) => {

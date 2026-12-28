@@ -259,7 +259,10 @@ try {
   assert.match(await words.innerText(),/^9 PM – 10 PM/);
   await hours.getByLabel('Update automatically').uncheck();
   assert.equal(await words.innerText(),'Off');
-  await hours.getByLabel('Update automatically').check();
+  // A press on the circle turns it back on, and moves nothing.
+  await page.mouse.click(...at(12));
+  assert.equal(await hours.getByLabel('Update automatically').isChecked(),true);
+  assert.match(await words.innerText(),/^9 PM – 10 PM/);
   await saveHours.click();
   await hours.waitFor({state:'detached'});
   assert.deepEqual(writes.at(-1),{path:'/v1/updates',data:{channel:'stable',automatic:true,start:21,end:22,overrides:{}}});

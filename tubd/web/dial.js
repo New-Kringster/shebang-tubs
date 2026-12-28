@@ -76,8 +76,9 @@ function sky() {
  * Picks the hours between `start` and `end`, whole hours UTC, on the reader's
  * own clock. Every change sends an `input` event.
  * @param {number} start @param {number} end @param {{ from: string, to: string, off: string }} names
+ * @param {() => void} wake asks for it to be on
  */
-export function hoursDial(start, end, names) {
+export function hoursDial(start, end, names, wake) {
   let hours = { from: start, to: end > start ? end : end + 24 }, seen = { ...hours }, on = true, frame = 0;
   const offset = -new Date().getTimezoneOffset(), day = sky();
   const time = (/** @type {number} */ hour) => timeOfDay(localMinutes(hour, offset));
@@ -149,7 +150,9 @@ export function hoursDial(start, end, names) {
   let held = null;
   rim.addEventListener('pointerdown', (event) => {
     const e = /** @type {PointerEvent} */ (event);
-    if (!on || e.button || held) return;
+    if (e.button || held) return;
+    // Off, a press anywhere on the circle turns it on where it was.
+    if (!on) return wake();
     const at = under(e), a = way(at, hours.from), b = way(at, hours.to), near = Math.abs(a) <= Math.abs(b) ? 'from' : 'to', miss = near === 'from' ? a : b;
     const inside = wrap(at - hours.from, 24) < hours.to - hours.from;
     e.preventDefault();

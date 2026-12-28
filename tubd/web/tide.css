@@ -5107,7 +5107,8 @@ body .workspace .set-sec .scene > .scene-share > .icon:first-child:not(:only-chi
 .dial-mark:nth-of-type(2) { left: 100%; top: 50%; translate: 7px -50%; }
 .dial-mark:nth-of-type(3) { left: 50%; top: 100%; translate: -50% 6px; }
 .dial-mark:nth-of-type(4) { right: 100%; top: 50%; translate: -7px -50%; }
-.dial.off :is(.dial-hit, .dial-end) { cursor: default; }
+.dial.off .dial-hit { pointer-events: all; cursor: pointer; }
+.dial.off .dial-end { pointer-events: none; }
 .dial.off :is(.dial-end, .dial-band) { opacity: 0; }
 .dial.off > .dial-mark { opacity: .6; }
 .dial > svg :is(.dial-end, .dial-band) { transition: opacity .25s; }
