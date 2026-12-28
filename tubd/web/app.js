@@ -8,6 +8,7 @@ import { area as dotArea, color, colors, cores as coreSquares, days as dotDays, 
 import { nightfall } from './night.js';
 import { crossing, picture } from './pictures.js';
 import { hoursDial, localMinutes, timeOfDay } from './dial.js';
+import { worldPicture } from './world.js';
 import { cronWords } from './cron.js';
 import { calmScene, channelScene, setupScene, starScene } from './scene.js';
 import { drawSea } from './tide.js';
@@ -7854,6 +7855,47 @@ function anBars(ic, title, rows, empty) {
   );
 }
 
+/** The visitors' countries: a globe or a map, whichever was last chosen, and the list beside it. */
+function countriesCard() {
+  const KEY = 'tubd.countries';
+  const tip = h('span', { class: 'an-spot', hidden: true });
+  const list = h('ol', { class: 'an-bars' });
+  /** @type {{ country: string, visitors: number }[]} */
+  let rows = [];
+  const label = (/** @type {string} */ code) => h('span', {}, flag(code) ? h('span', { class: 'an-flag', 'aria-hidden': 'true' }, flag(code)) : null, countryName(code));
+  const world = worldPicture((code, x, y) => {
+    for (const li of list.children) li.toggleAttribute('data-lit', !!code && /** @type {HTMLElement} */ (li).dataset.code === code);
+    tip.hidden = !code || code === 'ZZ';
+    if (tip.hidden) return;
+    const n = rows.find((r) => r.country === code)?.visitors;
+    tip.replaceChildren(label(code), ...(n ? [h('b', {}, anInt(n))] : []));
+    tip.style.translate = `${x < 90 ? 0 : x > world.el.clientWidth - 90 ? -100 : -50}% ${y < 44 ? '18px' : 'calc(-100% - 12px)'}`;
+    tip.style.left = `${x}px`;
+    tip.style.top = `${y}px`;
+  });
+  world.el.append(tip);
+  let shape = 'globe';
+  try { shape = localStorage.getItem(KEY) === 'map' ? 'map' : 'globe'; } catch { /* the globe */ }
+  world.flat(shape === 'map');
+  const pick = h('div', { class: 'seg seg-small', role: 'radiogroup', 'aria-label': 'Countries' },
+    ...[['globe', 'Globe'], ['map', 'Map']].map(([v, words]) => h('label', { class: 'seg-opt' }, h('input', { type: 'radio', name: 'an-world', value: v, checked: v === shape, onchange: () => {
+      world.flat(v === 'map');
+      try { localStorage.setItem(KEY, String(v)); } catch { /* until the page closes */ }
+    } }), h('span', {}, words))));
+  const el = h('section', { class: 'an-card an-world' }, h('div', { class: 'an-world-head' }, h('h3', {}, icon('globe', 16), 'Countries'), pick), world.el, list);
+  return {
+    el,
+    /** @param {{ country: string, visitors: number }[]} next */
+    show(next) {
+      rows = next;
+      const most = Math.max(1, ...rows.map((r) => r.visitors));
+      list.replaceChildren(...(rows.length ? rows.map((r) => h('li', { style: `--frac: ${(r.visitors / most).toFixed(3)}`, dataset: { code: r.country }, onpointerenter: () => world.pick(r.country), onpointerleave: () => world.pick('') }, h('span', { class: 'an-bar-label' }, label(r.country)), h('b', {}, anInt(r.visitors)))) : [h('li', { class: 'muted' }, 'No countries yet.')]));
+      world.show(rows);
+      return el;
+    },
+  };
+}
+
 /** A response time: ms under a second, else seconds. @param {number | null} n */
 const anMs = (n) => (n == null ? '—' : n < 1000 ? `${anInt(Math.round(n))} ms` : `${(n / 1000).toFixed(1)} s`);
 
@@ -7917,6 +7959,11 @@ function analyticsPanel(name) {
       h('label', { class: 'seg-opt' }, h('input', { type: 'radio', name: `an-range-${name}`, value: v, checked: v === range, onchange: () => ((range = v), void load()) }), h('span', {}, label)),
     ),
   );
+
+  /** @type {ReturnType<typeof countriesCard> | undefined} */
+  let world;
+  /** Kept between readings, so the globe stays as it was turned. @param {{ country: string, visitors: number }[]} rows */
+  const showWorld = (rows) => (world?.el.isConnected ? world : (world = countriesCard())).show(rows);
 
   /** @param {boolean} off */
   const setOff = async (off) => {
@@ -7994,13 +8041,13 @@ function analyticsPanel(name) {
       head,
       figures,
       anChart(r),
+      showWorld(r.countries),
       h(
         'div',
         { class: 'an-grid' },
         h('div', { class: 'an-wide' }, anBars('file', 'Most popular pages', pages, 'No pageviews in this range.')),
         livePages.length ? anBars('eye', 'On it now', livePages, '') : null,
         anBars('route', 'Where they come from', r.referrers.map((x) => ({ label: x.source === 'Direct' ? 'Direct or unknown' : x.source, value: x.visitors })), 'Nobody followed a link here.'),
-        anBars('globe', 'Countries', r.countries.map((x) => ({ label: h('span', {}, flag(x.country) ? h('span', { class: 'an-flag', 'aria-hidden': 'true' }, flag(x.country)) : null, countryName(x.country)), value: x.visitors })), 'No countries yet.'),
         anBars('layers', 'Devices', kinds, 'No devices yet.'),
         anBars('compass', 'Browsers', r.browsers.map((x) => ({ label: x.name, value: x.visitors })), 'No browsers yet.'),
         anBars('cpu', 'Systems', r.systems.map((x) => ({ label: x.name, value: x.visitors })), 'No systems yet.'),
@@ -8049,12 +8096,12 @@ function analyticsPanel(name) {
       head,
       figures,
       anColumns(r.range, tr.series.map((p) => ({ t: p.t, back: p.views, front: p.visitors })), { back: 'Pages served', front: 'Visitors' }),
+      showWorld(tr.countries),
       h(
         'div',
         { class: 'an-grid' },
         h('div', { class: 'an-wide' }, anBars('file', 'Most popular pages', tr.pages.map((p) => ({ label: h('code', {}, p.path), value: p.pageviews })), 'No pages served to people in this range: its requests are files, API calls or bots.')),
         anBars('route', 'Where they come from', tr.referrers.map((x) => ({ label: x.source === 'Direct' ? 'Direct or unknown' : x.source, value: x.visitors })), 'Nobody followed a link here.'),
-        anBars('globe', 'Countries', tr.countries.map((x) => ({ label: h('span', {}, flag(x.country) ? h('span', { class: 'an-flag', 'aria-hidden': 'true' }, flag(x.country)) : null, countryName(x.country)), value: x.visitors })), 'No countries yet.'),
         anBars('layers', 'Devices', kinds, 'No devices yet.'),
         anBars('compass', 'Browsers', tr.browsers.map((x) => ({ label: x.name, value: x.visitors })), 'No browsers yet.'),
       ),

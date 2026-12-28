@@ -5091,3 +5091,22 @@ button.net-empty:hover :is(.net-ic, .net-name) { color: var(--ink); text-decorat
 .add-body > .linkish { justify-self: center; }
 /* A phone's navigation floats over the bottom of the page: the bar to save with stays above it. */
 @media (max-width: 760px) { .savebar { bottom: calc(82px + max(8px, env(safe-area-inset-bottom))); } }
+
+/* The visitors' countries: the picture, and the list beside it. */
+.an-world { grid-template-columns: minmax(0, 1.7fr) minmax(220px, 1fr); gap: 10px 24px; padding: 12px 16px 16px; }
+.an-world-head { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.an-world .an-bars { align-content: center; }
+.an-world .an-bars li { min-height: 30px; }
+.an-world .an-bars li[data-lit]::before, .an-world .an-bars li[data-code]:hover::before { background: color-mix(in oklab, var(--scarlet-hot) 38%, transparent); }
+.world { position: relative; height: 340px; min-width: 0; touch-action: pan-y; cursor: grab; user-select: none; -webkit-user-select: none; }
+.world[data-held] { cursor: grabbing; }
+.world[data-flat] { cursor: default; }
+.world > .dots { position: absolute; inset: 0; }
+.an-spot { position: absolute; z-index: 1; display: flex; align-items: center; gap: 10px; width: max-content; padding: 5px 10px; border-radius: var(--r-md); background: var(--raised); border: 1px solid var(--edge-hi); font-size: 13px; pointer-events: none; }
+.an-spot[hidden] { display: none; }
+.an-spot b { font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) {
+  .an-world { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+  .world { height: 300px; }
+  .world[data-flat] { height: 150px; }
+}
