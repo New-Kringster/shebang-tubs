@@ -32,7 +32,7 @@ const CREDENTIALS = 'it needs credentials only the owner has';
 export const CARDS: Record<string, Card> = {
   // --- the instance's Settings
   profile: { title: 'Name and icon', about: 'name the instance and pick its icon', does: ['instance.set', 'instance.icon.set'] },
-  updates: { title: 'Updates', about: 'the release channel, automatic updates, updating now', does: ['updates.save', 'updates.request'] },
+  updates: { title: 'Updates', about: 'the release channel, automatic updates, updating now, restarting tubs that wait for it', does: ['updates.save', 'updates.request', 'updates.finish'] },
   account: { title: 'Your account', about: 'how the owner signs in: password, linked Shebang account', does: ['owner.password'], person: 'only the owner can change how they sign in' },
   github: {
     title: 'GitHub', about: 'connect GitHub, or connect it again after it signed out', does: ['github.connect', 'github.disconnect'],

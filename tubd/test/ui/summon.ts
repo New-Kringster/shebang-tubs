@@ -198,6 +198,34 @@ const checks: Record<string, () => Promise<void>> = {
     assert.deepEqual(tubd.asks.map((a) => a.id), [other.id], 'the other still waits');
     await ctx.close();
   },
+  async 'the restarts that wait are reviewed and begun in the popup'() {
+    const { ctx, page, errors } = await open(ask([{ type: 'card', card: 'updates', title: 'Updates' }]), { mode: 'restarts-waiting' });
+    let said: Record<string, unknown> = {};
+    const sent: unknown[] = [];
+    await ctx.route((url) => url.pathname === '/v1/updates', async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json(), ...said } });
+    });
+    await ctx.route('**/v1/updates/finish', (route) => {
+      sent.push(route.request().postDataJSON());
+      said = { waiting: undefined, restarts: { running: true, tub: 'jellyfin' } };
+      return route.fulfill({ json: { started: true } });
+    });
+    const row = popup(page).locator('.restarts');
+    await row.getByText('6 tubs need a restart to finish updating').waitFor();
+    await settle(page);
+    await row.getByRole('button', { name: 'Review' }).click();
+    const asked = page.locator('.confirm-dialog');
+    await asked.getByText('Restart these 6 tubs now?').waitFor();
+    await asked.getByRole('button', { name: 'Restart' }).click();
+    await row.getByText('Restarting jellyfin…').waitFor();
+    assert.deepEqual(sent, [{ tubs: ['beadreader', 'flashdeck', 'jellyfin', 'notes', 'radarr', 'sonarr'] }]);
+    said = { waiting: [], restarts: { running: false } };
+    await row.getByText('Update complete').waitFor();
+    assert.equal(await popup(page).count(), 1, 'the popup is still there');
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  },
   async 'GitHub, connected already, can be disconnected'() {
     const { ctx, page } = await open(ask([GITHUB], { settled: [true] }));
     await button(page, 'Disconnect').waitFor();

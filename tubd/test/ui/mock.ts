@@ -21,7 +21,8 @@
 //   network-public as mesh-own, with Shebang running MQTT and TURN, opened from the public address
 //   mesh-join   as (none), with the tubs on a head another instance runs
 //   restarts-*  as (none), after a newer tubd started: waiting (six tubs, and other machines), one
-//               (only notes), long (a long name), elsewhere (only other machines), running, failed
+//               (only notes), long (a long name), elsewhere (only other machines), running, failed,
+//               asked (as waiting, in an agent's popup)
 //   slow        as (none), but the lists take a long time to answer (the loading placeholders)
 //   term-fail   as (none), but a terminal is refused (an image without a shell)
 //   no-limits   as (none), on a host where limits can't be set (Docker's cgroupfs driver)
@@ -535,6 +536,7 @@ export interface MockOptions {
 
 /** What an agent brought to the owner, in each ask-… state. */
 const ASKS: Record<string, { title: string; why: string; quiet?: boolean; steps: Record<string, unknown>[] }> = {
+  'restarts-asked': { title: 'Updates', why: 'Two of your tubs lost their mesh connection.', steps: [{ type: 'card', card: 'updates', title: 'Updates' }] },
   'ask-github': { title: 'GitHub', why: 'GitHub signed out, so notes can’t deploy.', steps: [{ type: 'card', card: 'github', title: 'GitHub' }] },
   // Closed a moment ago, so it waits to be opened.
   'ask-quiet': { title: 'GitHub', why: 'GitHub signed out, so notes can’t deploy.', quiet: true, steps: [{ type: 'card', card: 'github', title: 'GitHub' }] },

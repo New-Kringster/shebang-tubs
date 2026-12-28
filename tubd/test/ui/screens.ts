@@ -1641,6 +1641,7 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('dialog.summon .device-code');
   } },
   { name: 'ask-settings', mode: 'ask-settings', hash: '#/', ready: 'dialog.summon .lone-card', screenOnly: true },
+  { name: 'ask-restarts', mode: 'restarts-asked', hash: '#/', ready: 'dialog.summon .restarts .btn', screenOnly: true },
   { name: 'ask-tub', mode: 'ask-tub', hash: '#/', ready: 'dialog.summon .lone-card', screenOnly: true },
   { name: 'ask-secret', mode: 'ask-flow', hash: '#/', ready: 'dialog.summon input[type=password]', screenOnly: true },
   { name: 'ask-bar', mode: 'ask-quiet', hash: '#/', ready: '.agent-bar:not([hidden])' },
