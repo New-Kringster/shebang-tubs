@@ -39,12 +39,10 @@ number of participating tubs, five-minute pageviews and live visitors,
 and 24-hour pageviews, visitors and requests. No tub names, URLs, account
 identifiers, addresses or browser identifiers appear in the payload.
 Shebang receives only totals across tubs. A tub excluded from analytics
-contributes nothing. Web analytics settings still govern local collection.
+contributes nothing. Visits themselves are counted and kept on the owner's machine.
 
 Tagged pages use the existing analytics counts. For untagged pages, traffic
-analytics counts successful HTML GETs excluding detected bots. Hosted tags
-use the traffic log for five-minute views, which are unavailable and reported
-as zero if traffic logging is off. Traffic totals use hourly buckets and the
+analytics counts successful HTML GETs excluding detected bots. Traffic totals use hourly buckets and the
 live log retains up to 5,000 recent requests per tub. Page visitor counts from
 traffic start when the new version starts recording page visits. Visitors
 are estimates summed per tub with daily salts. Someone visiting two tubs or

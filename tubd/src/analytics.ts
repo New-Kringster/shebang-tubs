@@ -1,30 +1,18 @@
 // Web analytics for tubs: who visits a tub's public address, live and over
 // time, its most popular pages, and events the app counts itself. What is
-// counted, and how visitors stay anonymous, is in analytics-core.ts (the
-// same file shebang services uses).
+// counted, and how visitors stay anonymous, is in analytics-core.ts.
 //
 // Every public address of a tub sends /_shebang/ to tubd (edge.ts
-// SHEBANG_PATH), so a page needs one tag, the same whoever collects:
+// SHEBANG_PATH), so a page needs one tag:
 //
 //   <script defer src="/_shebang/analytics.js"></script>
 //   shebang.track('signup', {plan: 'pro'})   // custom events, any time after
 //
-// The owner chooses who collects, for each tub on its own page (the API can
-// also set it for every tub at once):
+// Beacons come back to this tubd and are kept in .tubd/analytics.db until the
+// tub is deleted: nothing leaves the machine. The owner can turn any tub off,
+// on its own page; the API can also turn the tag off for every tub (mode).
+// While off, the script only defines shebang.track, which does nothing.
 //
-//   local    beacons come back through the tunnel to this tubd and are kept
-//            in .tubd/analytics.db. Nothing leaves the machine, but every
-//            visitor's pageviews and minute pings are requests to it.
-//   shebang  beacons go straight from visitors' browsers to shebang
-//            services, so the machine serves only the script. It is a Shebang
-//            service: it needs the agreement and a connected account in the
-//            beta, and until then pages get the script that does nothing.
-//   off      the script only defines shebang.track, which does nothing.
-//
-// and can turn any tub off. Leaving shebang (another mode, or the tub
-// switched off) deletes what shebang services collected; disconnecting the
-// account does too, on their side. What this machine collected stays until
-// its tub is deleted.
 // Beside the tag, traffic analytics (src/traffic.ts) counts every request
 // tubd's Caddy passes to a tub, from its access log: Coolify's way, which
 // needs nothing in the tub's pages. A tub's report is built on the tag where
@@ -39,9 +27,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { AnalyticsStore, BEACON_MAX, parseBeacon, RANGES, trackerScript, type Range } from './analytics-core.ts';
 import { LogTail, parseAccessLine, TrafficStore, type Hit, type TrafficReport } from './traffic.ts';
 import { TubError } from './errors.ts';
-import type { AnalyticsApi, AnalyticsSite } from './shebang-services.ts';
 
-export const MODES = ['local', 'shebang', 'off'] as const;
+export const MODES = ['local', 'off'] as const;
 export type AnalyticsMode = (typeof MODES)[number];
 export const SCRIPT_PATH = '/_shebang/analytics.js';
 export const COLLECT_PATH = '/_shebang/analytics/e';
@@ -50,14 +37,11 @@ const LOCAL_CAP = 200_000;
 const LOCAL_KEEP_DAYS = 90;
 /** Browsers keep the script this long, so a mode change reaches every visitor within it. */
 const SCRIPT_MAX_AGE = 300;
-const SITE_TTL = 10 * 60_000;
 const TUBS_TTL = 30_000;
 
 interface Saved {
-  /** Who collects for a tub that has no choice of its own. */
+  /** Whether the tag counts on this machine, or not at all. */
   mode: AnalyticsMode;
-  /** Who collects for the tubs that have one. */
-  tubs: Record<string, 'local' | 'shebang'>;
   /** Tubs the owner turned off. */
   off: string[];
   /** Traffic analytics: Caddy in front of every address, its log counted. */
@@ -68,8 +52,6 @@ export interface AnalyticsDeps {
   stateDir: string;
   /** Each tub, with the hostnames of its public addresses. */
   tubs: () => Promise<{ name: string; hostnames: string[] }[]>;
-  /** shebang services' analytics, while the account is connected; `ready` says whether it may be used now (agreed, in the beta). */
-  shebang?: () => { api: AnalyticsApi; ready: boolean; reason?: string } | undefined;
   /** The visitor's address: CF-Connecting-IP when the request came through a connector. */
   clientAddress: (req: IncomingMessage) => Promise<string>;
   /** A database in memory, for tests. */
@@ -82,26 +64,22 @@ export interface AnalyticsDeps {
 
 export interface AnalyticsSettings {
   mode: AnalyticsMode;
-  /** Whether shebang can collect now, and why not. */
-  shebang: { available: boolean; reason?: string };
   /** The tag a tub's pages carry. */
   tag: string;
   /** Whether traffic analytics (tubd's Caddy in front, its log counted) is on. */
   traffic: boolean;
-  tubs: { name: string; hostnames: string[]; off: boolean; mode: AnalyticsMode; visitors24h?: number; pageviews24h?: number; live?: number; requests24h?: number; trafficVisitors24h?: number }[];
+  tubs: { name: string; hostnames: string[]; off: boolean; visitors24h?: number; pageviews24h?: number; live?: number; requests24h?: number; trafficVisitors24h?: number }[];
 }
 
 export class TubAnalytics {
   private readonly deps: AnalyticsDeps;
   private readonly file: string;
-  private saved: Saved = { mode: 'local', tubs: {}, off: [], traffic: true };
+  private saved: Saved = { mode: 'local', off: [], traffic: true };
   private db?: DatabaseSync;
   private core?: AnalyticsStore;
   private trafficDb?: DatabaseSync;
   private trafficCore?: TrafficStore;
   private reading = false;
-  /** Sites registered with shebang services: tub -> site and when it was checked. */
-  private sites = new Map<string, { site: AnalyticsSite; key: string; at: number }>();
   private tubCache?: { at: number; byHost: Map<string, string>; list: { name: string; hostnames: string[] }[] };
 
   constructor(deps: AnalyticsDeps) {
@@ -113,8 +91,8 @@ export class TubAnalytics {
     try {
       const s = JSON.parse(await readFile(this.file, 'utf8')) as Partial<Saved>;
       this.saved = {
-        mode: MODES.includes(s.mode as AnalyticsMode) ? (s.mode as AnalyticsMode) : 'local',
-        tubs: Object.fromEntries(Object.entries(s.tubs ?? {}).filter(([, m]) => m === 'local' || m === 'shebang')),
+        // A file from when Shebang could count says so: those tubs are counted here now.
+        mode: s.mode === 'off' ? 'off' : 'local',
         off: Array.isArray(s.off) ? s.off.filter((x) => typeof x === 'string') : [],
         traffic: s.traffic !== false,
       };
@@ -125,11 +103,6 @@ export class TubAnalytics {
 
   get mode(): AnalyticsMode {
     return this.saved.mode;
-  }
-
-  /** Who collects for one tub. */
-  private modeOf(tub: string): AnalyticsMode {
-    return (Object.hasOwn(this.saved.tubs, tub) ? this.saved.tubs[tub] : undefined) ?? this.saved.mode;
   }
 
   /** Whether traffic analytics is on: edge.ts then puts Caddy in front of every address. */
@@ -174,23 +147,6 @@ export class TubAnalytics {
     return this.tubCache;
   }
 
-  private shebangNow(): { api?: AnalyticsApi; reason?: string } {
-    const s = this.deps.shebang?.();
-    if (!s) return { reason: 'connect your shebang account in Settings > Shebang services first' };
-    if (!s.ready) return { reason: s.reason ?? 'Shebang services are not available' };
-    return { api: s.api };
-  }
-
-  /** The tub's site on shebang services, registered (or its hostnames updated) when not checked lately. */
-  private async site(api: AnalyticsApi, tub: string, hostnames: string[]): Promise<AnalyticsSite> {
-    const key = [...hostnames].sort().join(' ');
-    const have = this.sites.get(tub);
-    if (have && have.key === key && Date.now() - have.at < SITE_TTL) return have.site;
-    const site = await api.register(tub, hostnames);
-    this.sites.set(tub, { site, key, at: Date.now() });
-    return site;
-  }
-
   // --- the owner -----------------------------------------------------------------------
 
   /** Use the same per-tub preference as the dashboard. Only totals leave this method. */
@@ -198,22 +154,19 @@ export class TubAnalytics {
     const { list } = await this.tubs(true);
     const traffic = this.traffic && this.deps.trafficLog ? this.trafficStore() : undefined;
     const counts = new Map(traffic?.glance(Date.now(), true).map(row => [row.tub, row]));
-    const api = list.some((t) => this.modeOf(t.name) === 'shebang') ? this.shebangNow().api : undefined;
-    const hosted = new Map((await api?.summary().catch(() => undefined))?.sites.map(row => [row.tub, row]));
+    const local = this.mode === 'local' ? this.local() : undefined;
     const total = { tubs: 0, pageviews5m: 0, liveVisitors: 0, pageviews24h: 0, visitors24h: 0, requests24h: 0 };
     for (const { name } of list) {
       if (this.saved.off.includes(name)) continue;
       total.tubs++;
-      const mode = this.modeOf(name);
-      const local = mode === 'local' ? this.local() : undefined;
-      const tag = local?.glance(name) ?? (mode === 'shebang' ? hosted.get(name) : undefined);
+      const tag = local?.glance(name);
       const tr = counts.get(name);
       total.requests24h += tr?.requests ?? 0;
       if (tag && (tag.pageviews24h || tag.live)) {
         total.pageviews24h += tag.pageviews24h;
         total.visitors24h += tag.visitors24h;
         total.liveVisitors += tag.live;
-        total.pageviews5m += local?.liveViews(name) ?? traffic?.livePages(name).views ?? 0;
+        total.pageviews5m += local?.liveViews(name) ?? 0;
       } else if (tr && traffic) {
         total.pageviews24h += tr.views;
         total.visitors24h += tr.visitors;
@@ -227,14 +180,10 @@ export class TubAnalytics {
 
   async settings(): Promise<AnalyticsSettings> {
     const { list } = await this.tubs(true);
-    const sb = this.shebangNow();
-    const hosted = sb.api && list.some((t) => this.modeOf(t.name) === 'shebang') ? await sb.api.summary().catch(() => undefined) : undefined;
-    const glance = new Map((hosted?.sites ?? []).filter((s) => this.modeOf(s.tub) === 'shebang').map((s) => [s.tub, s as { visitors24h: number; pageviews24h: number; live: number }]));
-    for (const { name } of list) if (this.modeOf(name) === 'local') glance.set(name, this.local().glance(name));
+    const glance = new Map(this.mode === 'local' ? list.map((t) => [t.name, this.local().glance(t.name)]) : []);
     const traffic = new Map(this.deps.trafficLog ? this.trafficStore().glance().map((g) => [g.tub, g]) : []);
     return {
       mode: this.mode,
-      shebang: { available: !!sb.api, ...(sb.reason ? { reason: sb.reason } : {}) },
       tag: `<script defer src="${SCRIPT_PATH}"></script>`,
       traffic: this.traffic,
       tubs: list.map((t) => {
@@ -244,7 +193,6 @@ export class TubAnalytics {
           name: t.name,
           hostnames: t.hostnames,
           off: this.saved.off.includes(t.name),
-          mode: this.modeOf(t.name),
           ...(g ? { visitors24h: g.visitors24h, pageviews24h: g.pageviews24h, live: g.live } : {}),
           ...(tr ? { requests24h: tr.requests, trafficVisitors24h: tr.visitors } : {}),
         };
@@ -252,20 +200,10 @@ export class TubAnalytics {
     };
   }
 
-  /** Changes who collects for every tub. Leaving shebang deletes what shebang services collected. */
+  /** Turns the tag's counting on or off for every tub. */
   async setMode(mode: unknown): Promise<AnalyticsSettings> {
-    if (!MODES.includes(mode as AnalyticsMode)) throw new TubError(400, `mode must be one of ${MODES.join(', ')}`);
-    const next = mode as AnalyticsMode;
-    if (next === 'shebang') {
-      const sb = this.shebangNow();
-      if (!sb.api) throw new TubError(409, `analytics by shebang: ${sb.reason}`);
-    }
-    if (next !== 'shebang' && [this.mode, ...Object.values(this.saved.tubs)].includes('shebang')) {
-      const sb = this.deps.shebang?.();
-      if (sb) await sb.api.forgetAll();
-      this.sites.clear();
-    }
-    await this.save({ ...this.saved, mode: next, tubs: {} });
+    if (!MODES.includes(mode as AnalyticsMode)) throw new TubError(400, `mode must be ${MODES.join(' or ')}`);
+    await this.save({ ...this.saved, mode: mode as AnalyticsMode });
     return this.settings();
   }
 
@@ -279,45 +217,24 @@ export class TubAnalytics {
     return this.settings();
   }
 
-  /** Turns one tub's analytics off or on. Off deletes what shebang services collected for it. */
+  /** Turns one tub's analytics off or on. */
   async setTubOff(tub: string, off: boolean): Promise<{ name: string; off: boolean }> {
     const { list } = await this.tubs(true);
     if (!list.some((t) => t.name === tub)) throw new TubError(404, `no tub named ${tub}`);
-    const set = new Set(this.saved.off);
-    if (off) {
-      set.add(tub);
-      const sb = this.deps.shebang?.();
-      if (sb) await sb.api.forget(tub).catch(() => undefined);
-      this.sites.delete(tub);
-    } else if (this.modeOf(tub) === 'off' && !this.traffic) {
-      // Nothing is counted on this instance: start for this tub, and leave the others as they are.
-      for (const t of list) if (this.modeOf(t.name) === 'off') set.add(t.name);
-      set.delete(tub);
-      await this.save({ ...this.saved, mode: 'local', traffic: true, off: [...set].sort() });
+    if (!off && this.mode === 'off' && !this.traffic) {
+      // Nothing is counted on this instance: start for this tub alone.
+      await this.save({ mode: 'local', traffic: true, off: list.map((t) => t.name).filter((n) => n !== tub).sort() });
       await this.deps.onTraffic?.();
       return { name: tub, off };
-    } else set.delete(tub);
+    }
+    const set = new Set(this.saved.off);
+    if (off) set.add(tub);
+    else set.delete(tub);
     await this.save({ ...this.saved, off: [...set].sort() });
     return { name: tub, off };
   }
 
-  /** Changes who collects for one tub. Leaving shebang deletes what shebang services collected for it. */
-  async setTubMode(tub: string, mode: 'local' | 'shebang'): Promise<{ name: string; mode: AnalyticsMode }> {
-    const { list } = await this.tubs(true);
-    if (!list.some((t) => t.name === tub)) throw new TubError(404, `no tub named ${tub}`);
-    if (mode !== 'local' && mode !== 'shebang') throw new TubError(400, 'mode must be local or shebang');
-    if (mode === 'shebang') {
-      const sb = this.shebangNow();
-      if (!sb.api) throw new TubError(409, `analytics by shebang: ${sb.reason}`);
-    } else if (this.modeOf(tub) === 'shebang') {
-      await this.deps.shebang?.()?.api.forget(tub);
-      this.sites.delete(tub);
-    }
-    await this.save({ ...this.saved, tubs: { ...this.saved.tubs, [tub]: mode } });
-    return { name: tub, mode };
-  }
-
-  /** A tub's figures from whoever collects them now. */
+  /** A tub's figures. */
   async report(tub: string, q: URLSearchParams): Promise<Record<string, unknown>> {
     const { list } = await this.tubs();
     const t = list.find((x) => x.name === tub);
@@ -328,28 +245,11 @@ export class TubAnalytics {
     if (!Number.isFinite(tz)) throw new TubError(400, 'tz is minutes east of UTC');
     const off = this.saved.off.includes(tub);
     const traffic: TrafficReport | null = this.deps.trafficLog && this.traffic && !off ? this.trafficStore().report(tub, range, { tzOffset: tz }) : null;
-    const script = await this.scriptReport(tub, t.hostnames, range, tz, off);
+    const script: Record<string, unknown> = this.mode === 'local' ? { source: 'local', ...this.local().report(tub, range, { tzOffset: tz }) } : { source: null };
     // The tag where the tub's pages carry it; the requests where they don't.
-    const tagged = (script.source === 'local' || script.source === 'shebang') && (Number((script.totals as { pageviews?: number } | undefined)?.pageviews) > 0 || Number((script.live as { visitors?: number } | undefined)?.visitors) > 0);
+    const tagged = script.source === 'local' && (Number((script.totals as { pageviews?: number } | undefined)?.pageviews) > 0 || Number((script.live as { visitors?: number } | undefined)?.visitors) > 0);
     const basis = tagged ? 'tag' : traffic ? 'traffic' : script.source ? 'tag' : null;
-    const sb = this.shebangNow();
-    return { tub, mode: this.modeOf(tub), shebang: { available: !!sb.api, ...(sb.reason ? { reason: sb.reason } : {}) }, trafficOn: !!this.deps.trafficLog && this.traffic, off, hostnames: t.hostnames, tag: `<script defer src="${SCRIPT_PATH}"></script>`, ...script, basis, traffic };
-  }
-
-  /** The tag's figures, from whoever collects them now. */
-  private async scriptReport(tub: string, hostnames: string[], range: Range, tz: number, off: boolean): Promise<Record<string, unknown>> {
-    const mode = this.modeOf(tub);
-    if (mode === 'local') return { source: 'local', ...this.local().report(tub, range, { tzOffset: tz }) };
-    if (mode === 'shebang' && !off) {
-      const sb = this.shebangNow();
-      if (!sb.api) return { source: null, unavailable: sb.reason };
-      // Registering first means a tub nobody has visited yet shows zeros rather than an error.
-      if (hostnames.length) await this.site(sb.api, tub, hostnames);
-      else return { source: null, unavailable: 'the tub has no public address' };
-      const r = (await sb.api.report(tub, new URLSearchParams({ range, tz: String(tz) }).toString())) as Record<string, unknown>;
-      return { ...r, source: 'shebang' };
-    }
-    return { source: null };
+    return { tub, mode: this.mode, trafficOn: !!this.deps.trafficLog && this.traffic, off, hostnames: t.hostnames, tag: `<script defer src="${SCRIPT_PATH}"></script>`, ...script, basis, traffic };
   }
 
   // --- traffic (Caddy's access log) ---------------------------------------------------------
@@ -401,13 +301,13 @@ export class TubAnalytics {
     const tub = byHost.get(host);
     if (p === SCRIPT_PATH) {
       if (method !== 'GET' && method !== 'HEAD') return reply(res, 405, 'text/plain', 'method not allowed'), true;
-      const body = tub ? await this.script(tub).catch((e: Error) => (console.error(`analytics for ${tub}: ${e.message}`), trackerScript({}))) : trackerScript({});
+      const body = trackerScript(tub && this.mode === 'local' && !this.saved.off.includes(tub) ? { endpoint: COLLECT_PATH } : {});
       res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': `public, max-age=${SCRIPT_MAX_AGE}`, 'x-content-type-options': 'nosniff' });
       res.end(method === 'HEAD' ? undefined : body);
       return true;
     }
     if (method !== 'POST') return reply(res, 405, 'text/plain', 'method not allowed'), true;
-    if (!tub || this.modeOf(tub) !== 'local' || this.saved.off.includes(tub)) {
+    if (!tub || this.mode !== 'local' || this.saved.off.includes(tub)) {
       req.resume();
       return reply(res, 404, 'application/json', '{"ok":false,"result":"dropped","reason":"not collecting here"}'), true;
     }
@@ -434,22 +334,9 @@ export class TubAnalytics {
     return reply(res, result === 'capped' ? 429 : 202, 'application/json', JSON.stringify({ ok: result === 'ok', result })), true;
   }
 
-  private async script(tub: string): Promise<string> {
-    const mode = this.modeOf(tub);
-    if (this.saved.off.includes(tub) || mode === 'off') return trackerScript({});
-    if (mode === 'local') return trackerScript({ endpoint: COLLECT_PATH });
-    const sb = this.shebangNow();
-    if (!sb.api) return trackerScript({});
-    const { list } = await this.tubs();
-    const t = list.find((x) => x.name === tub);
-    if (!t?.hostnames.length) return trackerScript({});
-    const site = await this.site(sb.api, tub, t.hostnames);
-    return trackerScript({ endpoint: site.collect, site: site.site });
-  }
-
   // --- every few minutes -------------------------------------------------------------------
 
-  /** Forgets tubs that are gone, here and on shebang services, and old local events. */
+  /** Forgets tubs that are gone, and old events. */
   async tidy(): Promise<void> {
     const { list } = await this.tubs(true);
     const names = new Set(list.map((t) => t.name));
@@ -462,18 +349,7 @@ export class TubAnalytics {
       this.trafficCore.sweep(LOCAL_KEEP_DAYS);
     }
     const off = this.saved.off.filter((t) => names.has(t));
-    const tubs = Object.fromEntries(Object.entries(this.saved.tubs).filter(([t]) => names.has(t)));
-    if (off.length !== this.saved.off.length || Object.keys(tubs).length !== Object.keys(this.saved.tubs).length) await this.save({ ...this.saved, off, tubs });
-    const sb = this.shebangNow();
-    if (sb.api) {
-      const sum = await sb.api.summary().catch(() => undefined);
-      for (const s of sum?.sites ?? []) {
-        if (!names.has(s.tub) || this.modeOf(s.tub) !== 'shebang') {
-          await sb.api.forget(s.tub).catch(() => undefined);
-          this.sites.delete(s.tub);
-        }
-      }
-    }
+    if (off.length !== this.saved.off.length) await this.save({ ...this.saved, off });
   }
 
   close(): void {

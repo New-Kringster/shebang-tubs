@@ -1,7 +1,5 @@
-// Web analytics for tubs: the part shebang services and tubd share. The two
-// copies are kept identical (shebang-services src/analytics-core.ts and
-// shebang-tubs tubd/src/analytics-core.ts), so a tub's numbers look the same
-// whether Shebang or the owner's own machine collected them.
+// Web analytics for tubs: the tag's script, and the store that counts what it
+// sends. analytics.ts puts them on each tub's addresses.
 //
 // A page loads /_shebang/analytics.js (see trackerScript) and sends small
 // JSON beacons: a pageview on each page (history.pushState too), a ping each
@@ -42,8 +40,6 @@ export interface Beacon {
   /** An event's name. */
   name: string | null;
   props: Record<string, PropValue> | null;
-  /** The site id, where one collector serves many sites (shebang services). */
-  site: string | null;
 }
 
 /** Who sent a beacon, from the request: never stored as such. */
@@ -57,7 +53,7 @@ export interface Visit {
 const HOST = /^[a-z0-9.-]{1,253}$/;
 const PROP_KEY = /^[A-Za-z0-9_. :-]{1,40}$/;
 
-/** A beacon from its JSON (`{k, u, h?, r?, n?, p?, s?}`), or what is wrong with it. */
+/** A beacon from its JSON (`{k, u, h?, r?, n?, p?}`), or what is wrong with it. */
 export function parseBeacon(raw: unknown): Beacon | string {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return 'a beacon is a JSON object';
   const b = raw as Record<string, unknown>;
@@ -94,8 +90,7 @@ export function parseBeacon(raw: unknown): Beacon | string {
       if (!entries.length) props = null;
     }
   }
-  const site = typeof b.s === 'string' && b.s.length <= 64 ? b.s : null;
-  return { kind, path, hostname, referrer, name, props, site };
+  return { kind, path, hostname, referrer, name, props };
 }
 
 const BOT = /bot\b|bot\/|crawl|spider|slurp|headless|lighthouse|pagespeed|preview|facebookexternalhit|embedly|curl\/|wget|python-|python\/|go-http|node-fetch|undici|axios|java\/|okhttp|libwww|httpclient|monitor|uptime|pingdom|statuscake|shebang-uptime/i;
@@ -390,8 +385,6 @@ export class AnalyticsStore {
 export interface TrackerConfig {
   /** Where beacons go: an absolute URL, or a path on the page's own origin. Absent: analytics are off. */
   endpoint?: string;
-  /** The site id, when the collector serves many sites. */
-  site?: string;
 }
 
 /**
@@ -404,14 +397,13 @@ export function trackerScript(cfg: TrackerConfig): string {
   if (!cfg.endpoint) {
     return `/* shebang analytics: off */(function(w){w.shebang={track:function(){},off:true};})(window);\n`;
   }
-  const c = JSON.stringify({ e: cfg.endpoint, s: cfg.site ?? null });
+  const c = JSON.stringify({ e: cfg.endpoint });
   return `/* shebang analytics: no cookies, nothing kept in the browser. */
 (function(w,d,n){
   var c=${c},q=(w.shebang&&w.shebang.q)||[],last=null;
   if(n.webdriver)return void(w.shebang={track:function(){}});
   function send(k,name,props){
     var b={k:k,u:location.pathname,h:location.hostname};
-    if(c.s)b.s=c.s;
     if(k==='pageview'&&d.referrer)b.r=d.referrer;
     if(name!==undefined){b.n=String(name);if(props&&typeof props==='object')b.p=props;}
     var body=JSON.stringify(b);

@@ -254,7 +254,7 @@ Use six pages in a menu on the left: General, Account, Apps, Network, Agents and
 - Row text starts in one of two places: level with the heading, or beside a 32 px mark. Give a mark only to a person or a brand. Do not add an icon to decorate a name.
 - Use one outlined button style in rows. Keep the white button for something waiting to be done, such as Update now.
 - Show the connected identity once with its provider mark and action. Keep sign-in and service connections separate. Place the services account below all service controls.
-- Whether a tub's visits are counted, and by whom, is that tub's own setting, in the Visitors card beside its addresses. The instance has no Analytics section.
+- Whether a tub's visits are counted is that tub's own setting, in the Visitors card beside its addresses. The instance has no Analytics section.
 - Shebang services are one list, whatever opened them: say Beta once, beside the heading, with a note on what it gives. A service's row is its mark, its name, what it is for and its switch. Pressing the row opens the apps that use it and its limits, so neither needs a button or a tag on the row. A reading shows only once something is used, and names its limit only when that is near. Usage and limits holds every total.
 - Never leave a button or a line on its own under a row. Give it a row with a name, or fold it into the row it belongs to.
 - Use the instance image on Home, on the phone’s Overview button and in its own card in General. The sailor hat is the default. A camera badge marks the editable image there. Reuse the tub icon picker for library icons, colours and uploads.

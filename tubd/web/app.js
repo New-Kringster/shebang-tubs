@@ -27,7 +27,7 @@ import { dustbin } from './bin.js';
  * @typedef {{ kind: 'btrfs' | 'sparse' | 'folder', usedBytes: number | null, allocatedBytes?: number, sizeBytes?: number, maxBytes?: number, mounted?: boolean, machine: MachineDisks }} DiskInfo
  * @typedef {{ t: string, visitors: number, pageviews: number }} AnalyticsPoint
  * @typedef {{ range: string, totals: { requests: number, views: number, visitors: number, bots: number, bytesIn: number, bytesOut: number, s2xx: number, s3xx: number, s4xx: number, s5xx: number, errorRate: number | null, p50: number | null, p95: number | null, p99: number | null }, previous: { requests: number, views: number, visitors: number }, series: { t: string, requests: number, views: number, visitors: number, errors: number, bytesOut: number }[], paths: { path: string, requests: number, views: number, errors: number, bytesOut: number, avgMs: number }[], pages: { path: string, pageviews: number }[], statuses: { status: string, requests: number }[], bots: { name: string, requests: number, ai: boolean }[], referrers: { source: string, visitors: number }[], countries: { country: string, visitors: number }[], devices: { name: string, visitors: number }[], browsers: { name: string, visitors: number }[], systems: { name: string, visitors: number }[], live: { requests: number, visitors: number } }} TrafficReport
- * @typedef {{ tub: string, mode: 'local' | 'shebang' | 'off', shebang?: { available: boolean, reason?: string }, trafficOn?: boolean, basis?: 'tag' | 'traffic' | null, traffic?: TrafficReport | null, off: boolean, hostnames: string[], tag: string, source: 'local' | 'shebang' | null, unavailable?: string, range: string, totals: { visitors: number, pageviews: number, events: number, viewsPerVisitor: number | null }, previous: { visitors: number, pageviews: number }, series: AnalyticsPoint[], pages: { path: string, pageviews: number, visitors: number }[], referrers: { source: string, visitors: number }[], countries: { country: string, visitors: number }[], devices: { name: string, visitors: number }[], browsers: { name: string, visitors: number }[], systems: { name: string, visitors: number }[], events: { name: string, count: number, visitors: number, props: { key: string, values: { value: string, count: number }[] }[] }[], live?: { visitors: number, pages: { path: string, visitors: number }[] } }} AnalyticsReport
+ * @typedef {{ tub: string, mode: 'local' | 'off', trafficOn?: boolean, basis?: 'tag' | 'traffic' | null, traffic?: TrafficReport | null, off: boolean, hostnames: string[], tag: string, source: 'local' | null, range: string, totals: { visitors: number, pageviews: number, events: number, viewsPerVisitor: number | null }, previous: { visitors: number, pageviews: number }, series: AnalyticsPoint[], pages: { path: string, pageviews: number, visitors: number }[], referrers: { source: string, visitors: number }[], countries: { country: string, visitors: number }[], devices: { name: string, visitors: number }[], browsers: { name: string, visitors: number }[], systems: { name: string, visitors: number }[], events: { name: string, count: number, visitors: number, props: { key: string, values: { value: string, count: number }[] }[] }[], live?: { visitors: number, pages: { path: string, visitors: number }[] } }} AnalyticsReport
  * @typedef {{ mode: 'off' | 'fair' | 'capped', priority?: 'low' | 'normal' | 'high', cpus?: number, memory?: number, memoryHigh?: number, memoryLow?: number, pids?: number }} TubLimits
  * @typedef {{ cpuPercent: number, memoryBytes: number, pids?: number, memoryHighEvents?: number, memoryMaxEvents?: number, oomKills?: number, cpuThrottled?: number }} LimitUsage
  * @typedef {TubLimits & { supported: boolean, reason?: string, inSlice: boolean, machine: { cpus: number, memoryBytes: number }, usage?: LimitUsage, restarted?: boolean }} LimitsInfo
@@ -7918,9 +7918,8 @@ function analyticsPanel(name) {
     ),
   );
 
-  /** Leaving Shebang deletes what it collected: say so first. @param {boolean} off @param {boolean} hosted Shebang counts this tub */
-  const setOff = async (off, hosted) => {
-    if (off && hosted && !await confirmDialog({ title: 'Stop counting visits?', words: 'Shebang will stop counting and permanently delete this tub’s recorded visits.', act: 'Stop counting', danger: true })) return load();
+  /** @param {boolean} off */
+  const setOff = async (off) => {
     try {
       await api('PUT', base, { off });
       toast(off ? `Visits to ${name} are not counted now` : `Counting visits to ${name}`);
@@ -7930,44 +7929,22 @@ function analyticsPanel(name) {
     await load();
   };
 
-  /** @param {'local' | 'shebang'} mode @param {boolean} hosted */
-  const setMode = async (mode, hosted) => {
-    if (mode === 'local' && hosted && !await confirmDialog({ title: 'Count on this machine?', words: 'Shebang will permanently delete this tub’s recorded visits. This machine will start counting now.', act: 'Switch to local', danger: true })) return load();
-    try {
-      await api('PUT', base + '/mode', { mode });
-    } catch {
-      // the toast says why
-    }
-    await load();
-  };
-
   /** @param {AnalyticsReport} r */
   const draw = (r) => {
     const off = r.off || (r.mode === 'off' && !r.trafficOn);
-    const hosted = r.mode === 'shebang';
-    // Shebang is a beta service: out of sight unless it can be used, or is.
-    const choice = !off && (hosted || !!r.shebang?.available);
-    const who = choice ? (r.trafficOn ? 'Pageviews and all requests' : 'Pageviews') : off ? '' : [r.mode === 'local' ? 'Pageviews on this machine' : r.mode === 'shebang' ? 'Pageviews by Shebang' : '', r.trafficOn ? 'All requests' : ''].filter(Boolean).join(' · ');
+    const what = off ? '' : r.mode === 'off' ? 'All requests' : r.trafficOn ? 'Pageviews and all requests' : 'Pageviews';
     const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !off, 'aria-label': `Count visits to ${name}` }));
     sw.addEventListener('change', () => {
       sw.disabled = true;
-      void setOff(!sw.checked, hosted);
+      void setOff(!sw.checked);
     });
-    const seg = choice ? h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Who counts visits' },
-      .../** @type {['local' | 'shebang', string][]} */ ([['local', 'On this machine'], ['shebang', 'By Shebang']]).map(([m, label]) => h('label', { class: 'seg-opt' },
-        h('input', { type: 'radio', name: `an-mode-${name}`, value: m, checked: m === r.mode, onchange: () => void setMode(m, hosted) }), h('span', {}, label)))) : null;
-    counting.body.replaceChildren(identityCard(null, 'Count visits', who, sw),
-      ...(seg ? [identityCard(null, 'Who counts visits', hosted ? 'Shebang stores visits and deletes them if you switch to this machine or stop counting.' : r.mode === 'local' ? 'Visit data stays on this machine.' : '', seg)] : []));
-    const head = !off && (r.source || r.traffic) ? h('div', { class: 'an-head' }, rangeSeg) : null;
+    counting.body.replaceChildren(identityCard(null, 'Count visits', what, sw));
+    const head = !off ? h('div', { class: 'an-head' }, rangeSeg) : null;
     if (off) {
       f.status('Off for this tub', 'off');
       return swap(body, head, besidePicture('periscope', false, h('strong', {}, `Visits to ${name} aren’t counted`), h('p', { class: 'muted' }, h('a', { href: at + 'visits' }, 'Turn on counting in Settings'))));
     }
     if (r.basis === 'traffic' && r.traffic) return drawTraffic(r, r.traffic, head);
-    if (!r.source) {
-      f.status('Waiting', 'off');
-      return swap(body, head, besidePicture('periscope', false, h('strong', {}, 'Nothing to show yet'), h('p', { class: 'muted' }, r.unavailable ? `Shebang can’t count visits: ${r.unavailable}.` : 'Its analytics can’t be read now.', ' ', hosted ? h('a', { href: at + 'visits' }, 'Change who counts') : null)));
-    }
 
     const t = r.totals;
     const live = r.live?.visitors ?? 0;
@@ -8057,12 +8034,10 @@ function analyticsPanel(name) {
       h('summary', {}, icon('info', 15), 'How visits are counted'),
       h('p', { class: 'muted small' }, 'Visitors are counted once a day per browser. No personal addresses are stored. Country data is available for Cloudflare tunnels.'),
     );
-    const unavailable = r.unavailable ? h('p', { class: 'muted small relay-note' }, icon('alert', 14), 'Pageviews are unavailable. Showing visits based on requests.') : null;
     if (!t.requests) {
       return swap(
         body,
         head,
-        unavailable,
         figures,
         besidePicture('periscope', true, h('strong', {}, `No visits counted in the last ${words}`), r.hostnames.length ? h('p', { class: 'muted' }, 'Requests to ', ...r.hostnames.flatMap((x, i) => [i ? ', ' : '', out(`https://${x}`, {}, x)]), ' are counted here.') : h('p', { class: 'muted' }, `${name} has no web address yet, and only requests to one are counted.`)),
         how,
@@ -8072,7 +8047,6 @@ function analyticsPanel(name) {
     swap(
       body,
       head,
-      unavailable,
       figures,
       anColumns(r.range, tr.series.map((p) => ({ t: p.t, back: p.views, front: p.visitors })), { back: 'Pages served', front: 'Visitors' }),
       h(
@@ -8095,7 +8069,7 @@ function analyticsPanel(name) {
     loadedAt = Date.now();
     body.setAttribute('aria-busy', 'true');
     try {
-      // If pageviews are unavailable, the request-only response can omit the range.
+      // The request-only response can omit the range.
       const requested = range;
       /** @type {AnalyticsReport} */
       const r = await api('GET', `${base}?range=${requested}&tz=${tz}`);
