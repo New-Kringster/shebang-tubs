@@ -174,7 +174,8 @@ async function call(tool: string, args: Record<string, unknown>, ctx: McpContext
     const e = errorReply(err);
     result = fail(e.message);
   }
-  if (receipt && ctx.deps.activity) {
+  // As over HTTP: a request that never reached the owner is not theirs to read about.
+  if (receipt && ctx.deps.activity && !(result.isError === true && a.id === 'ui.show')) {
     const failed = result.isError === true;
     const message = failed ? String((result.content[0] as { text?: string })?.text ?? 'failed') : undefined;
     await ctx.deps.activity.add({ actor: 'agent', ...(ctx.caller.agent ? { agent: ctx.caller.agent.name } : {}), ...receipt, summary: fill(a.done ?? a.title, { ...args, ...input }), ok: !failed, ...(failed ? { error: message } : {}), ms: Date.now() - began });

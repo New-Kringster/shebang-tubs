@@ -765,6 +765,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
     if (a.method !== 'GET') ctx.receipt = { summary: fill(a.done ?? a.title, input), ...tubOf(a, input) };
     // The dashboard noting how far the owner got is no change of its own.
     if (a.id === 'ui.request.answer') ctx.receipt = undefined;
+    // An agent told to do it itself is between the two of them: the owner sees only what reached them.
+    const asked = a.id === 'ui.show' ? ctx.receipt : undefined;
+    if (asked) ctx.receipt = undefined;
     if (sensitiveFor(a, input)) {
       const secrets = allowed(mode, caller, { group: a.group, sensitive: true }, grant);
       if (!secrets.ok) {
@@ -789,6 +792,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
       raw: () => req,
     };
     const out = await a.run(input as never, call, deps);
+    if (asked) ctx.receipt = asked;
     return await reply(res, isReply(out) ? out : { reply: 'json', body: out });
   } catch (err) {
     if (res.headersSent) return void res.destroy(err as Error);

@@ -122,6 +122,7 @@ describe('over HTTP', () => {
   let github: { connected: boolean; refused?: boolean };
   let missing: string[];
   const deps = {} as HandlerDeps;
+  let seen: { summary: string; ok: boolean }[] = [];
   const store = {
     get: async (name: string) => { if (name !== 'notes') throw new TubError(404, `no tub named ${name}`); return { name }; },
     env: async () => ({ vars: [], missing }),
@@ -138,6 +139,7 @@ describe('over HTTP', () => {
     settings = new InstanceSettings(dir);
     await settings.init();
     Object.assign(deps, {
+      activity: { add: async (r: { summary: string; ok: boolean }) => { seen.push(r); return r; }, since: () => [] },
       store, auth, agents, settings, web: await WebAssets.load(webDir), downloads: new Downloads(),
       github: { check: async () => undefined, status: () => github },
       instance: { version: 'test', hostAddress: 'localhost', portRange: [20000, 20999] }, onboarding: { done: true, finish: async () => undefined },
@@ -256,6 +258,17 @@ describe('over HTTP', () => {
     assert.equal((await call(who, 'GET', '/v1/ui/requests')).status, 403);
     assert.equal((await call(who, 'POST', `/v1/ui/requests/${made.body.id}/answer`, { state: 'done', results: [{ state: 'done' }] })).status, 403);
     assert.equal((await call(owner(), 'POST', '/v1/ui/requests', { card: 'github', why: 'x' })).status, 400);
+  });
+
+  it('the owner reads of a request that reached them, never of one that was refused', async () => {
+    const { who } = await agent();
+    seen = [];
+    await call(who, 'POST', '/v1/ui/requests', { card: 'snapshots', why: 'x' });
+    await call(who, 'POST', '/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'ui_show', arguments: { card: 'snapshots', why: 'x' } } });
+    assert.equal(seen.length, 0);
+    const made = await call(who, 'POST', '/v1/ui/requests', { card: 'github', why: 'x' });
+    await call(owner(), 'POST', `/v1/ui/requests/${made.body.id}/answer`, { state: 'open' });
+    assert.deepEqual(seen.map((r) => [r.summary, r.ok]), [['Asked the owner to finish something', true]]);
   });
 
   it('a revoked agent\'s request goes with it', async () => {
