@@ -720,7 +720,7 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 
 ### `GET /v1/tubs/:name/env`
 
-`tub.env` (sensitive for some inputs): The tub's .env key by key: {vars: [{key, set, length, value?, needed?, about?, managed?}], missing}. Values only with reveal. needed: tub.yaml needs it; missing: the needed keys with no value; managed: tubd writes it (sign-in, shebang services).
+`tub.env` (sensitive for some inputs): The tub's .env key by key: {vars: [{key, set, length, value?, needed?, about?, managed?}], missing}. Values only with reveal. needed: tub.yaml needs it; missing: the needed keys with no value; managed: tubd writes it (sign-in, shebang services). The owner also gets the values of plain settings, such as a port (plain: true).
 
 - `name` (string, path): the tub
 - `reveal` (boolean, query, optional): include the values

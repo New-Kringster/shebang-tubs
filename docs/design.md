@@ -1048,6 +1048,16 @@ A section keeps its own address (`#/tub/<name>/env`), which opens the page it
 is on. Rejected: one side menu holding everything, because it was still one
 long list to search.
 
+Since 2026-12-28 Logs, Files and Snapshots are pages of Settings too, at
+Braven's request, so a tub has four tabs. A service's logs stay one press away
+on Overview. Visitors lead Overview and Usage. CPU is shown as a share of the
+whole machine; the API and the command line still take and give cores, and the
+page converts (`share`, `coresShare`). A limit nobody touched keeps the exact
+cores it was set to. Addresses is one drawing with the private network in it.
+`GET /v1/tubs/:name/env` gives the owner's own session the values of settings
+that look nothing like a secret (`plainSetting` in `src/env.ts`: anything in
+doubt stays hidden); an agent's key never gets a value without `reveal`.
+
 ### History, snapshots and GitHub (0.22.0)
 
 **History.** Each tub has a git repository in `.tubd/history/<tub>.git`

@@ -31,20 +31,24 @@ try {
     assert.equal(response.status(), 200);
   };
   await p.goto(mock.url + '/#/tub/flashdeck/limits');
-  const caps = p.locator('.limit-caps');
+  const caps = p.locator('.limits-form');
   const rail = (name: string) => caps.getByRole('slider', { name, exact: true });
   const exact = (name: string) => caps.locator('input[name="' + name + '"]');
   const save = p.locator('.limits-form [type=submit]');
   await drag(rail('CPU'));
-  assert.ok(Number(await exact('cpus').inputValue()) > 1.5);
+  assert.ok(Number(await exact('cpus').inputValue()) > 6.25);
   await rail('CPU').press('Home');
   assert.equal(await exact('cpus').inputValue(), '');
   await rail('CPU').press('ArrowRight');
-  assert.equal(await exact('cpus').inputValue(), '0.05');
+  assert.equal(await exact('cpus').inputValue(), '0.5');
   await rail('CPU').press('End');
-  assert.equal(await exact('cpus').inputValue(), '24');
-  await exact('cpus').fill('1.37');
-  assert.equal(await rail('CPU').getAttribute('aria-valuetext'), '1.37 cores');
+  assert.equal(await exact('cpus').inputValue(), '100');
+  await exact('cpus').fill('140');
+  await save.click();
+  assert.match(await p.locator('.limits-form .form-error').innerText(), /up to 100%/);
+  // A share of the whole machine here, and cores for tubd: 5.7% of its 24.
+  await exact('cpus').fill('5.7');
+  assert.equal(await rail('CPU').getAttribute('aria-valuetext'), '5.7%');
   await exact('memory').fill('512M');
   await save.click();
   assert.match(await p.locator('.limits-form .form-error').innerText(), /slow-down point/);
@@ -59,11 +63,11 @@ try {
   assert.deepEqual(writes, []);
   await submit(save);
   assert.deepEqual(writes.pop(), ['/v1/tubs/flashdeck/limits', {
-    mode: 'capped', cpus: '1.37', memory: '1.5GiB', memoryHigh: '1536M', memoryLow: '32M',
+    mode: 'capped', cpus: 1.37, memory: '1.5GiB', memoryHigh: '1536M', memoryLow: '32M',
   }]);
 
   await p.setViewportSize({ width: 390, height: 844 });
-  await p.goto(mock.url + '/#/tub/notes/disk');
+  await p.goto(mock.url + '/#/tub/notes/limits');
   const disk = p.locator('.disk-grow');
   const raise = disk.getByRole('button', { name: 'Raise' });
   assert.ok(await raise.isHidden());
