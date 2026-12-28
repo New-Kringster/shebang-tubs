@@ -749,7 +749,7 @@ describe('tubs.dev through Shebang services', () => {
     dk.unclear.clear();
     await edge.setRoutes(routes);
     assert.deepEqual(dk.calls.filter((c) => c.args.includes(container)).at(-1)!.args, ['restart', container], 'frpc still learns of the route it missed');
-    await holds.approve('addresses');
+    await holds.approve('addresses', []);
     await edge.reloadRelay();
     assert.equal(dk.containers.get(container), 'frpc:new');
     assert.deepEqual(holds.list(), []);
@@ -944,7 +944,7 @@ describe('a newer tubd with newer images', () => {
     const { dk, holds, connector, caddy, edge } = await upgrade(t);
     await edge.init();
     await edge.setRoutes([notes]);
-    await holds.approve('addresses');
+    await holds.approve('addresses', []);
     await edge.ensureConnector();
     await edge.setRoutes([notes]);
     assert.equal(dk.containers.get(connector), 'cloudflared:new');
@@ -981,7 +981,7 @@ describe('a newer tubd with newer images', () => {
     await edge.setRoutes([]);
     assert.deepEqual(await edge.heldTraffic(), { tubs: [], elsewhere: false, direct: false });
     await edge.setRoutes([notes]);
-    await holds.approve('addresses');
+    await holds.approve('addresses', []);
     await edge.finishHeld();
     assert.equal(dk.containers.get(connector), 'cloudflared:new');
     assert.equal(dk.containers.get(caddy), 'caddy:new');
@@ -1005,7 +1005,7 @@ describe('a newer tubd with newer images', () => {
     const { dk, holds, connector, edge } = await upgrade(t);
     await edge.init();
     await edge.setRoutes([notes]);
-    await holds.approve('addresses');
+    await holds.approve('addresses', []);
     const real = dk.docker;
     const broken = Object.assign(edge as unknown as { docker: typeof real }, { docker: async (...a: Parameters<typeof real>) => {
       if (JSON.stringify(a).includes('"run"')) throw new Error('no space left on device');
@@ -1024,7 +1024,7 @@ describe('a newer tubd with newer images', () => {
     await edge.setRoutes([notes, locked]);
     const through = { 'notes.example.com': `http://${caddy}:8080`, 'blog.example.com': `http://${caddy}:8080`, '': 'http_status:404' };
     assert.deepEqual(ingress(), through);
-    await holds.approve('addresses');
+    await holds.approve('addresses', []);
     dk.failRun.add('caddy:new');
     await assert.rejects(edge.finishHeld(), /already/);
     assert.deepEqual(ingress(), { 'notes.example.com': 'http://tub-notes:3000', '': 'http_status:404' }, 'without Caddy: straight, and never past the rules');
@@ -1066,7 +1066,7 @@ describe('a newer tubd with newer images', () => {
     assert.deepEqual(dk.calls.at(-1)!.args.slice(0, 4), ['exec', caddy, 'caddy', 'reload']);
 
     // Agreed to, but not done: it says so, and nothing was touched.
-    await holds.approve('addresses');
+    await holds.approve('addresses', []);
     dk.unclear.add(caddy);
     await assert.rejects(edge.finishHeld(), /Cannot connect/);
     assert.equal(dk.containers.get(caddy), 'caddy:old');
@@ -1219,7 +1219,7 @@ describe('a newer tubd with newer images', () => {
     await edge.setRoutes([notes]);
     assert.equal(dk.containers.get(caddy), 'caddy:old');
     Object.assign(edge as unknown as { docker: typeof real }, { docker: real });
-    await holds.approve('addresses');
+    await holds.approve('addresses', []);
     dk.failRun.add('caddy:new');
     dk.calls.length = 0;
     await assert.rejects(edge.finishHeld());

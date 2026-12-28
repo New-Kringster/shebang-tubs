@@ -289,7 +289,7 @@ describe('the shared sites process', () => {
     await s.publish('docs', await site(), 21002);
     assert.deepEqual(replaced(), []);
     assert.deepEqual(holds.list(), ['tubd-abc-sites', 'tubd-abc-sites-edge'].map((container) => ({ part: 'sites', container, from: OLD, to: SITES_IMAGE })));
-    await holds.approve('sites');
+    await holds.approve('sites', []);
     await s.init();
     assert.deepEqual([...d.running.values()], [SITES_IMAGE, SITES_IMAGE]);
     assert.deepEqual(holds.list(), []);

@@ -294,12 +294,15 @@ try {
   let look: Look = { waiting: [], restarts: { running: false } };
   // Every read, and those that also ask what waits: that makes tubd look at every tub.
   let looks = 0, asks = 0;
+  /** While set, a read that asks gets no answer yet. */
+  let slow: Promise<void> | undefined;
   const reads = (url: URL) => url.pathname === '/v1/updates';
   await page.route(reads, async route => {
     if (route.request().method() !== 'GET') return route.fallback();
     looks++;
     const asking = new URL(route.request().url()).searchParams.get('waiting') === 'true';
     if (asking) asks++;
+    if (asking) await slow;
     const said = look;
     if (said === 'hang') return;
     if (said === 'cut') return route.abort();
@@ -314,6 +317,11 @@ try {
   };
   const row = page.locator('[data-section=updates] .restarts'), asked = page.locator('.confirm-dialog');
   const focused = () => row.evaluate(el => el === document.activeElement);
+  /** Whether something else in the card, that can be seen, has the focus. */
+  const focusInCard = () => page.evaluate(() => {
+    const at = document.activeElement;
+    return !!at?.closest('[data-section=updates] .fold-body') && !at.closest('.restarts') && at.checkVisibility();
+  });
   const openWith = async (next: Look) => {
     look = next;
     await page.goto('about:blank');
@@ -355,9 +363,17 @@ try {
   const four = [...waiting, { part: 'networks', tubs: ['radarr'] }];
   look = { waiting: four, restarts: { running: false } };
   asks = 0;
-  await row.getByRole('button', { name: 'Review' }).click();
+  let answer = () => {};
+  slow = new Promise(resolve => (answer = resolve));
+  const review = row.getByRole('button', { name: 'Review' });
+  await review.click();
+  await page.waitForTimeout(1800);
+  assert.deepEqual([await review.getAttribute('aria-busy'), await review.isDisabled()], ['true', true], 'busy while it looks');
+  slow = undefined;
+  answer();
   await asked.getByRole('heading', { name: 'Restart these 4 tubs now?' }).waitFor();
   assert.equal(asks, 1);
+  assert.deepEqual(await row.locator('.btn').evaluate(el => [el.getAttribute('aria-busy'), (el as HTMLButtonElement).disabled]), [null, false]);
   assert.deepEqual(await asked.locator('li').allInnerTexts(), ['jellyfin', 'notes', 'radarr', 'sonarr']);
   assert.equal(await asked.locator('li .mark').count(), 4);
   await asked.getByText('Tubs on other machines may briefly lose connection.').waitFor();
@@ -444,9 +460,62 @@ try {
   await asked.getByRole('button', { name: 'Restart', exact: true }).click();
   await says('Restarting sonarr…');
   assert.equal(await aloud(), 'Restarting sonarr…');
-  // What waits can't be told just then: the list from before is not brought back.
+  // All of it done: said for a while, then the row goes and leaves the focus in the card.
+  look = { waiting: [], restarts: { running: false } };
+  await says('Update complete');
+  const said = Date.now();
+  assert.equal(await aloud(), 'Update complete');
+  assert.equal(await row.getByRole('button').count(), 0);
+  assert.equal(await focused(), true);
+  await row.waitFor({ state: 'hidden' });
+  assert.ok(Date.now() - said > 3500, 'long enough to read');
+  assert.equal(await focusInCard(), true, 'the focus stays in the card');
+  assert.equal(await aloud(), '');
+  // What waits can't be told just then: the list from before is not brought back, and it isn't called complete.
+  await openWith({ waiting: left, restarts: { running: false } });
+  await row.getByRole('button', { name: 'Review' }).click();
+  look = { waiting: left, restarts: { running: true } };
+  await asked.getByRole('button', { name: 'Restart', exact: true }).click();
+  await says('Finishing update…');
   look = { restarts: { running: false } };
   await row.waitFor({ state: 'hidden' });
+  assert.equal(await focusInCard(), true);
+  // A run started elsewhere, after which a tub still waits.
+  await openWith({ waiting: left, restarts: { running: true } });
+  await says('Finishing update…');
+  look = { waiting: [{ part: 'networks', tubs: ['notes'] }], restarts: { running: false } };
+  await row.filter({ hasNotText: 'Finishing' }).waitFor();
+  assert.equal(await row.locator('strong').innerText(), 'notes needs a restart to finish updating');
+  // Nothing waits any more by the time it is reviewed: there is no question, and no run to call complete.
+  look = { waiting: [], restarts: { running: false } };
+  await row.getByRole('button', { name: 'Review' }).click();
+  await row.waitFor({ state: 'hidden' });
+  assert.equal(await asked.count(), 0);
+  assert.equal(await focusInCard(), true);
+  // Leaving while it looks: the question doesn't follow to another page.
+  await openWith({ waiting: left, restarts: { running: false } });
+  slow = new Promise(resolve => (answer = resolve));
+  await row.getByRole('button', { name: 'Review' }).click();
+  await page.evaluate(() => { location.hash = '#/tubs'; });
+  await page.locator('.tile').first().waitFor();
+  slow = undefined;
+  answer();
+  await page.waitForTimeout(700);
+  assert.equal(await asked.count(), 0);
+  // Leaving meanwhile: nothing touches the page left behind, or takes the focus on the next.
+  await openWith({ waiting: left, restarts: { running: true } });
+  await says('Finishing update…');
+  look = { waiting: [], restarts: { running: false } };
+  await says('Update complete');
+  const leftRow = (await row.elementHandle())!;
+  await row.focus();
+  await page.evaluate(() => { location.hash = '#/tubs'; });
+  await page.locator('.tile').first().waitFor();
+  const here = await page.evaluateHandle(() => document.activeElement);
+  await page.waitForTimeout(5500);
+  assert.equal(await leftRow.evaluate(el => el.isConnected), false);
+  assert.equal(await leftRow.evaluate(el => el.querySelector('[aria-live]')?.textContent), 'Update complete');
+  assert.equal(await here.evaluate(el => el === document.activeElement), true);
   writes.length = 0;
 
   // Nothing is known to be affected, so there is nothing to ask.
@@ -457,6 +526,11 @@ try {
   assert.equal(await asked.count(), 0);
   assert.deepEqual(writes.splice(0), [{ path: '/v1/updates/finish', data: { tubs: [] } }]);
   assert.equal(await focused(), true);
+  look = { waiting: [], restarts: { running: false } };
+  await says('Update complete');
+  await updates.getByRole('button', { name: 'Change automatic updates' }).focus();
+  await row.waitFor({ state: 'hidden' });
+  assert.equal(await updates.getByRole('button', { name: 'Change automatic updates' }).evaluate(el => el === document.activeElement), true, 'a focus elsewhere is left there');
 
   await openWith({ waiting: [{ part: 'head', tubs: [], elsewhere: true }], restarts: { running: false } });
   await says('Finish updating connections to other machines');

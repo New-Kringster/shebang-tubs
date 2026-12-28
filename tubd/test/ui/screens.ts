@@ -1063,6 +1063,18 @@ export const SCREENS: Screen[] = [
   { name: 'settings-restarts-ask-long', mode: 'restarts-long', hash: '#/settings/updates', ready: '.restarts .btn', screenOnly: true, then: askRestarts },
   { name: 'settings-restarts-ask-elsewhere', mode: 'restarts-elsewhere', hash: '#/settings/updates', ready: '.restarts .btn', screenOnly: true, then: askRestarts },
   { name: 'settings-restarts-running', mode: 'restarts-running', hash: '#/settings/updates', ready: '.restarts .pending' },
+  { name: 'settings-restarts-done', mode: 'restarts-running', hash: '#/settings/updates', ready: '.restarts .pending', then: async p => {
+    // It would go away after five seconds, which can be before the picture is taken.
+    await p.evaluate(() => {
+      const later = window.setTimeout;
+      Object.assign(window, { setTimeout: (fn: () => void, ms?: number) => ms === 5000 ? -1 : later(fn, ms) });
+    });
+    await p.route(url => url.pathname === '/v1/updates', async route => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json(), waiting: [], restarts: { running: false } } });
+    });
+    await p.getByText('Update complete').waitFor();
+  } },
   { name: 'settings-restarts-failed', mode: 'restarts-failed', hash: '#/settings/updates', ready: '.restarts .btn' },
   { name: 'settings-updates-hours', hash: '#/settings/updates', ready: '.release-options', screenOnly: true, then: async p => {
     await p.getByRole('button',{name:'Change automatic updates'}).click();

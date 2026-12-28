@@ -148,7 +148,7 @@ test('own head: a running agent keeps its image until the owner agrees or moves 
   const [held] = holds.list();
   assert.deepEqual({ ...held, to: '' }, { part: 'head', container: 'tubd-abc123-hub', from: OLD, to: '' });
   assert.match(held!.to, /^shebang-tubs\/mesh-hub:[0-9a-f]{12}$/);
-  await holds.approve('head');
+  await holds.approve('head', []);
   await head.start(at(51820));
   assert.equal(image(), held!.to);
   assert.deepEqual(holds.list(), []);

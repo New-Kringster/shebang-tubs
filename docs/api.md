@@ -1672,7 +1672,7 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 ### `POST /v1/updates/finish`
 
-`updates.finish` (destructive): Does every restart in `waiting` (GET /v1/updates), one after another. It answers {started: true} once it has begun, because it can cut the caller's own connection: follow `restarts` in GET /v1/updates. 409 while a tub is busy, when it runs already, or when a tub here that isn't in tubs would restart. The first failure stops it, and another call goes on from there.
+`updates.finish` (destructive): Does every restart in `waiting` (GET /v1/updates), one after another. It answers {started: true} once it has begun, because it can cut the caller's own connection: follow `restarts` in GET /v1/updates. 409 while a tub is busy, when it runs already, or when a tub here that isn't in tubs would restart. It restarts only the tubs found when it was called: one that needs it later is left waiting. The first failure stops it, and another call goes on from there.
 
 - `tubs` (string list, body, optional): the tubs the owner agreed to restart; without it, all that need it
 

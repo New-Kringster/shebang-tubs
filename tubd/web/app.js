@@ -14101,8 +14101,9 @@ function askRestart(names, elsewhere, tubs, run) {
 /**
  * The row for those restarts: what needs one, the tub it is at, or what failed. Hidden when there is nothing to say.
  * They can cut this page's own connection, so while they run the row keeps looking, and no answer only means not yet.
+ * @param {() => HTMLElement | null} next what gets the focus if the row goes away with it
  */
-function restartsRow() {
+function restartsRow(next) {
   // The same title and button throughout: words are only read aloud when they change in place, and a new button would lose the focus.
   const title = h('span', { 'aria-live': 'polite' });
   const review = btn('refresh', 'Review', { class: 'btn btn-small', onclick: () => ask() });
@@ -14111,31 +14112,46 @@ function restartsRow() {
   let now = {};
   let drawn = '';
   let following = false, asking = false;
+  /** The timer that takes "Update complete" away, while that shows. @type {ReturnType<typeof setTimeout> | undefined} */
+  let done;
   const affected = () => ({ names: [...new Set(now.waiting?.flatMap((w) => w.tubs))].sort(), elsewhere: !!now.waiting?.some((w) => w.elsewhere) });
   const running = () => !!now.restarts?.running;
   /** @param {Restarts} data */
   const show = (data) => {
+    const ran = running();
     // What waited before a run says nothing about after it.
     now = { waiting: data.restarts?.running ? undefined : data.waiting ?? now.waiting, restarts: data.restarts };
+    if (running() || now.restarts?.failed || now.waiting?.length) {
+      clearTimeout(done);
+      done = undefined;
+    } else if (ran && now.waiting) {
+      done = setTimeout(() => {
+        done = undefined;
+        if (el.isConnected) draw();
+      }, 5000);
+    }
+    draw();
+    if (running()) void follow();
+  };
+  const draw = () => {
     const { names, elsewhere } = affected();
     const { tub, failed } = now.restarts ?? {};
-    const hidden = !running() && !failed && !now.waiting?.length;
-    const key = JSON.stringify([hidden, running(), tub, failed, names, elsewhere]);
+    const hidden = !done && !running() && !failed && !now.waiting?.length;
+    const key = JSON.stringify([hidden, !!done, running(), tub, failed, names, elsewhere]);
     if (key !== drawn) {
       drawn = key;
       const known = names.length > 0 || elsewhere;
-      const words = failed?.tub ? `Couldn’t restart ${failed.tub}` : failed || !known ? 'Couldn’t finish updating' :
+      const words = done ? 'Update complete' : failed?.tub ? `Couldn’t restart ${failed.tub}` : failed || !known ? 'Couldn’t finish updating' :
         names.length > 1 ? `${names.length} tubs need a restart to finish updating` : names.length ? `${names[0]} needs a restart to finish updating` : 'Finish updating connections to other machines';
-      const held = el.contains(document.activeElement) && (running() || document.activeElement !== review);
+      const held = el.contains(document.activeElement) && (running() || hidden || document.activeElement !== review);
       const busy = pending(tub ? `Restarting ${tub}…` : 'Finishing update…');
       busy.removeAttribute('role'); // the title is read aloud already
       el.hidden = hidden;
       renew(title, hidden ? null : running() ? busy : failed ? hint(h('span', {}, words), failed.error) : words);
       setText(/** @type {Element} */ (review.lastElementChild), failed || !known ? 'Try again' : 'Review');
-      review.hidden = running();
-      if (held) el.focus();
+      review.hidden = running() || !!done;
+      if (held) (hidden ? next() : el)?.focus();
     }
-    if (running()) void follow();
   };
   const wait = (/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms));
   /** How they go or, with `waiting`, also what waits. A read on a cut connection can hang for minutes. */
@@ -14168,11 +14184,19 @@ function restartsRow() {
   const ask = async () => {
     if (asking) return;
     asking = true;
+    // Busy until both reads are in: api() would only show it for the first to end.
+    pressed.el = null;
+    review.disabled = true;
+    review.setAttribute('aria-busy', 'true');
     // The page can be older than what waits.
-    const fresh = await read(true);
+    const [fresh, tubs] = await Promise.all([read(true), Promise.race([api('GET', '/v1/tubs').catch(() => null), wait(30_000)])]);
+    review.disabled = false;
+    review.removeAttribute('aria-busy');
+    // A disabled button loses the focus, and the question gives it back to what had it.
+    if (document.activeElement === document.body) review.focus();
     if (fresh) show(fresh);
-    const tubs = await api('GET', '/v1/tubs').catch(() => null);
-    for (let again = true; again && !running() && !el.hidden;) {
+    // Not over another page, when this one was left meanwhile.
+    for (let again = true; again && !running() && el.offsetParent;) {
       again = false;
       const { names, elsewhere } = affected();
       if (names.length || elsewhere) await askRestart(names, elsewhere, tubs ?? [], async () => { again = await start(names); });
@@ -14194,9 +14218,9 @@ function restartsRow() {
 /** @param {() => HTMLElement} facts this instance's own readings @param {(on: boolean) => void} night the channel picked, so the scene above can follow it */
 function updatesCard(facts, night) {
   const s = fold('refresh', 'Updates', false);
-  const restarts = restartsRow();
   // Beside what each read draws again, so that it stays in place.
   const drawn = h('div');
+  const restarts = restartsRow(() => drawn.querySelector(':is(input:checked, button):not(:disabled)'));
   s.body.append(restarts.el, drawn);
   let generation = 0;
   const load = async () => {

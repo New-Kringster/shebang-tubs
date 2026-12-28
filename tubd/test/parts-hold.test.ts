@@ -36,7 +36,7 @@ test('an approval lets the newer image in, also after a restart, until it is don
   const { dir, h, make } = await holds(t);
   const running = { running: true, image: OLD };
   h.pick('addresses', 'c', running, NEW);
-  await h.approve('addresses');
+  await h.approve('addresses', []);
   assert.equal((await stat(path.join(dir, 'holds.json'))).mode & 0o777, 0o600);
   for (const x of [h, await make()]) {
     assert.equal(x.pick('addresses', 'c', running, NEW), NEW);
@@ -50,28 +50,28 @@ test('an approval lets the newer image in, also after a restart, until it is don
 test('an approval that cannot be saved does not count', async (t) => {
   const { dir, h } = await holds(t);
   await rm(dir, { recursive: true });
-  await assert.rejects(h.approve('addresses'), { code: 'ENOENT' });
+  await assert.rejects(h.approve('addresses', []), { code: 'ENOENT' });
   assert.equal(h.pick('addresses', 'c', { running: true, image: OLD }, NEW), OLD);
   await mkdir(dir);
-  await h.approve('addresses');
+  await h.approve('addresses', []);
   assert.equal(h.pick('addresses', 'c', { running: true, image: OLD }, NEW), NEW, 'a failed save does not block the next');
 });
 
 test('overlapping changes are all saved, in order', async (t) => {
   const { dir, h, make } = await holds(t);
   const approved = async () => {
-    const saved = (JSON.parse(await readFile(path.join(dir, 'holds.json'), 'utf8')) as { approved: string[] }).approved;
+    const saved = (JSON.parse(await readFile(path.join(dir, 'holds.json'), 'utf8')) as { approved: Record<string, string[]> }).approved;
     for (const x of [h, await make()]) {
       for (const part of ['addresses', 'sites', 'head'] as const) {
         const now = x.pick(part, part, { running: true, image: OLD }, NEW);
-        assert.equal(now, saved.includes(part) ? NEW : OLD, `${part}: memory and disk agree`);
+        assert.equal(now, part in saved ? NEW : OLD, `${part}: memory and disk agree`);
       }
     }
-    return saved;
+    return Object.keys(saved);
   };
-  await Promise.all([h.approve('addresses'), h.approve('sites')]);
+  await Promise.all([h.approve('addresses', []), h.approve('sites', [])]);
   assert.deepEqual(await approved(), ['addresses', 'sites']);
-  await Promise.all([h.approve('head'), h.done('addresses'), h.done('sites')]);
+  await Promise.all([h.approve('head', []), h.done('addresses'), h.done('sites')]);
   assert.deepEqual(await approved(), ['head']);
 });
 
@@ -80,7 +80,8 @@ test('an unreadable file counts as no approvals, and says so', async (t) => {
   const said = t.mock.method(console, 'error', () => undefined);
   await make();
   assert.equal(said.mock.callCount(), 0, 'a missing file is normal');
-  for (const text of ['{"approved":["sites"]}\n"]}', '', 'null']) {
+  // The fourth is how it was saved before it named tubs, which was never released.
+  for (const text of ['{"approved":{"sites":[]}}\n"]}', '', 'null', '{"approved":["sites"]}', '{"approved":{"sites":"blog"}}', '{"approved":{"sites":[1]}}']) {
     said.mock.resetCalls();
     await writeFile(path.join(dir, 'holds.json'), text);
     const h = await make();
@@ -124,7 +125,19 @@ test('a part nobody uses may move without an approval, only while that runs', as
   await h.unused('addresses', async () => void h.pick('addresses', 'c', running, NEW));
   assert.deepEqual(h.list().filter((x) => x.part === 'addresses'), []);
   // The owner's own approval is not touched by it.
-  await h.approve('addresses');
+  await h.approve('addresses', []);
   await h.unused('addresses', async () => undefined);
   assert.equal(h.isApproved('addresses'), true);
+});
+
+test('an approval is for the tubs it was given for, and that is saved', async (t) => {
+  const { dir, h, make } = await holds(t);
+  assert.deepEqual(h.agreed('gateway'), []);
+  await h.approve('gateway', ['alpha', 'beta']);
+  await h.approve('networks', ['plain']);
+  assert.deepEqual(JSON.parse(await readFile(path.join(dir, 'holds.json'), 'utf8')), { approved: { gateway: ['alpha', 'beta'], networks: ['plain'] } });
+  for (const x of [h, await make()]) assert.deepEqual([x.agreed('gateway'), x.agreed('networks')], [['alpha', 'beta'], ['plain']]);
+  await h.approve('gateway', ['beta']);
+  await h.done('networks');
+  for (const x of [h, await make()]) assert.deepEqual([x.agreed('gateway'), x.agreed('networks'), x.isApproved('networks')], [['beta'], [], false]);
 });

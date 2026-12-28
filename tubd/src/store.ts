@@ -1850,6 +1850,11 @@ export class TubStore {
       }));
       return up.flat().sort();
     };
+    /** Of these tubs, the ones the owner agreed to, and those whose restart was begun and cut short. */
+    const begunOr = async (agreed: readonly string[], names: string[]): Promise<string[]> => {
+      const { tubs } = await this.state.read();
+      return names.filter((n) => agreed.includes(n) || existsSync(this.restartMark(n, tubs[n])));
+    };
     const reach = async (names: Iterable<string>, elsewhere: boolean): Promise<Reach> => ({ tubs: await running(names), ...(elsewhere ? { elsewhere } : {}) });
     return new Restarts(holds, {
       addresses: {
@@ -1874,12 +1879,17 @@ export class TubStore {
       },
       gateway: {
         look: async () => {
-          const { gateway } = await this.outdatedTubs();
-          return gateway.length || held('gateway') ? { tubs: gateway } : undefined;
+          const { gateway, unread } = await this.outdatedTubs();
+          return gateway.length || held('gateway') ? { tubs: gateway, unread: [...unread.keys()] } : undefined;
         },
-        finish: async (one) => {
+        finish: async (one, agreed) => {
           await this.keepGateways();
-          await this.refreshHubSidecars((await this.outdatedTubs()).gateway, one);
+          const { gateway, unread } = await this.outdatedTubs();
+          const covered = await begunOr(agreed, gateway);
+          await this.refreshHubSidecars(covered, one);
+          // Not restarted unread, so it isn't done.
+          const [lost] = gateway.filter((name) => unread.has(name) && !covered.includes(name));
+          if (lost) await one(lost, () => Promise.reject(new TubError(502, `${lost}: mesh sidecar not refreshed: ${unread.get(lost)!.message}`)));
         },
       },
       networks: {
@@ -1887,7 +1897,7 @@ export class TubStore {
           const { networks } = await this.outdatedTubs();
           return networks.length ? { tubs: networks } : undefined;
         },
-        finish: async (one) => this.moveNetworks((await this.outdatedTubs()).networks, one),
+        finish: async (one, agreed) => this.moveNetworks(await begunOr(agreed, (await this.outdatedTubs()).networks), one),
       },
       relay: {
         look: async () => {
@@ -1920,18 +1930,19 @@ export class TubStore {
     return { tubs: mine.map(([n]) => n), elsewhere: !hub || hub.view(OWNER).nodes.some((n) => n.kind === 'device' && !ids.includes(n.id)) };
   }
 
-  private outdatedRun?: Promise<{ gateway: string[]; networks: string[] }>;
-  /** The running tubs that need a restart to follow this tubd: for their mesh sidecar, or only for their networks. */
-  private outdatedTubs(): Promise<{ gateway: string[]; networks: string[] }> {
+  private outdatedRun?: ReturnType<TubStore['outdatedTubs']>;
+  /** The running tubs that need a restart to follow this tubd: for their mesh sidecar, or only for their networks. `unread`: why some couldn't be read. */
+  private outdatedTubs(): Promise<{ gateway: string[]; networks: string[]; unread: Map<string, Error> }> {
     // Two parts ask for it at once.
     return (this.outdatedRun ??= (async () => {
       const { tubs } = await this.state.read();
       let listed: Promise<DockerNetworks> | undefined;
       const networks = () => (listed ??= this.cfg.subnets!.dockerNetworks());
-      const out: { gateway: string[]; networks: string[] } = { gateway: [], networks: [] };
+      const out = { gateway: [] as string[], networks: [] as string[], unread: new Map<string, Error>() };
       await Promise.all(Object.entries(tubs).map(async ([name, rec]) => {
         const why = await this.outdated(name, rec, networks).catch((err: Error) => {
           console.error(`${name}: can't tell whether it needs a restart: ${err.message}`);
+          out.unread.set(name, err);
           // Its gateway must not be taken for one that nobody uses.
           return rec.mesh?.hub ? 'gateway' as const : undefined;
         });

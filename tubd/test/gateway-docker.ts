@@ -114,7 +114,7 @@ try {
   const before = await started();
   await attach();
   assert.equal(await started(), before, 'left running');
-  await holds.approve('gateway');
+  await holds.approve('gateway', ['alpha']);
   assert.equal((await attach()).image, image);
   assert.notEqual(await started(), before);
   assert.deepEqual(holds.list(), []);

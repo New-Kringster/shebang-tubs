@@ -213,7 +213,7 @@ test('a move cut short is finished at the next start, unless the owner stopped t
     for (const n of nets) w.networks[n] = { subnet: '172.20.0.0/16' };
     w.fail = { 'tub-(plain|halted) .* up ': 'killed' };
   });
-  await holds.approve('networks');
+  await holds.approve('networks', []);
   for (const name of ['plain', 'halted']) await (store as unknown as { moveNetworks(n: string[]): Promise<void> }).moveNetworks([name]).catch(() => undefined);
   docker.change((w) => {
     for (const c of Object.values(w.containers)) c.state = 'created';
@@ -310,7 +310,7 @@ test('each part lists the running tubs behind it, in the order they are finished
   }
   await writeFile(file, JSON.stringify(saved));
   store.relay = { reach: async () => ({ elsewhere: guests, apps: false, ports: [20001] }), checkImages: async () => undefined, update: async () => void done.push('relay') };
-  (store as unknown as { outdatedTubs(): Promise<object> }).outdatedTubs = async () => ({ gateway: [], networks: [] });
+  (store as unknown as { outdatedTubs(): Promise<object> }).outdatedTubs = async () => ({ gateway: [], networks: [], unread: new Map() });
   for (const p of ['addresses', 'sites', 'head', 'relay'] as const) hold(holds, p);
   assert.deepEqual(await store.waitingRestarts(), [
     { part: 'addresses', tubs: ['shop'] },
@@ -590,7 +590,7 @@ test('a restart cut short shows while the next start finishes it, and an ordinar
   const { store, state, holds, again } = await upgraded(t, { alpha: { mesh: true }, beta: { mesh: true } });
   await store.startRestarts();
   assert.deepEqual((await calls(store, state).get()).restarts, { running: false });
-  await holds.approve('gateway');
+  await holds.approve('gateway', ['alpha', 'beta']);
   const next = again(), { ask } = calls(next, state);
   const beta = gate(next, 'beta');
   const started = next.startRestarts();
@@ -615,10 +615,112 @@ test('a tub that failed at start is not named for the parts after it', async (t)
     },
   };
   hold(holds, 'relay');
-  await holds.approve('gateway');
-  await holds.approve('relay');
+  await holds.approve('gateway', ['alpha', 'beta']);
+  await holds.approve('relay', []);
   docker.change((w) => void (w.fail = { '-p tub-beta .* up ': 'no space left on device' }));
   await store.startRestarts();
   assert.deepEqual(during, { running: true });
   assert.deepEqual((await get()).restarts, { running: false, failed: { error: 'relay: relay image missing' } });
+});
+
+/** Sets the state of all of a tub's containers, as `docker unpause` would. */
+const set = (docker: ReturnType<typeof useDocker>, state: string, ...names: string[]) => docker.change((w) => {
+  for (const c of Object.values(w.containers)) if (names.some((n) => c.project === `tub-${n}`)) c.state = state;
+});
+const OLD_NETWORK = '172.20.0.0/16';
+const onOldNetworks = (docker: ReturnType<typeof useDocker>, ...names: string[]) => docker.change((w) => {
+  for (const n of names) w.networks[`tub-${n}_default`] = { subnet: OLD_NETWORK };
+});
+/** The first part to be finished: `then` runs once the owner's approval is saved, before any tub's turn. */
+const first = (then: () => unknown) => ({ heldTraffic: async () => ({ tubs: [], elsewhere: true, direct: false, unclear: true }), finishHeld: async () => void (await then()) }) as never;
+const restarted = (ups: unknown[]) => ups.map((u) => (u as [string])[0]);
+
+test('a paused tub that is resumed while others restart is left alone, and waits: networks', async (t) => {
+  const { store, state, holds, docker, ups } = await upgraded(t, { alpha: { mesh: true }, old: {}, ice: { state: 'paused' } });
+  onOldNetworks(docker, 'old', 'ice');
+  const { get, ask, finish } = calls(store, state);
+  const alpha = gate(store, 'alpha');
+  await finish(['alpha', 'old']);
+  await alpha.there;
+  set(docker, 'running', 'ice');
+  alpha.open();
+  await idle(get);
+  assert.deepEqual(restarted(ups), ['alpha', 'old']);
+  assert.equal(docker.get().networks['tub-ice_default']!.subnet, OLD_NETWORK);
+  assert.deepEqual(await ask(), { version: 'test', online: false, waiting: [{ part: 'networks', tubs: ['ice'] }], restarts: { running: false } });
+  assert.equal(holds.isApproved('networks'), false);
+  // The next call finds it, so that one covers it.
+  await store.finishRestarts();
+  assert.deepEqual(restarted(ups), ['alpha', 'old', 'ice']);
+  assert.deepEqual(await store.waitingRestarts(), []);
+});
+
+test('a paused tub that is resumed while others restart is left alone, and waits: gateway', async (t) => {
+  const { store, state, docker, ups } = await upgraded(t, { alpha: { mesh: true }, ice: { mesh: true, state: 'paused' } }, { edge: first(() => set(docker, 'running', 'ice')) });
+  await store.finishRestarts();
+  assert.deepEqual(restarted(ups), ['alpha']);
+  assert.equal(docker.get().containers[gatewayOf(state)]!.image, NEW);
+  assert.equal(docker.get().containers['tub-ice-tubd-mesh-1']!.image, OLD);
+  assert.deepEqual((await store.waitingRestarts()).filter((w) => w.part !== 'addresses'), [{ part: 'gateway', tubs: ['ice'] }]);
+});
+
+test('a tub that needs it only after a failed finish is not restarted at the next start', async (t) => {
+  const { store, state, docker, again } = await upgraded(t, { alpha: { mesh: true }, ice: { mesh: true, state: 'paused' }, old: {}, cold: { state: 'paused' } });
+  onOldNetworks(docker, 'old', 'cold');
+  docker.change((w) => void (w.fail = { '-p tub-alpha .* up ': 'no space left on device' }));
+  await assert.rejects(store.finishRestarts(), /no space left/);
+  const saved = JSON.parse(await readFile(path.join(state, 'holds.json'), 'utf8')) as object;
+  docker.change((w) => void delete w.fail);
+  set(docker, 'running', 'ice', 'cold');
+  // A new process: only the file tells it what the owner agreed to.
+  const kept = new Holds(state);
+  await kept.init();
+  const next = again(kept);
+  await next.startMesh();
+  await next.startRestarts();
+  const { containers, networks } = docker.get();
+  assert.deepEqual([containers['tub-alpha-tubd-mesh-1']!.image, containers['tub-ice-tubd-mesh-1']!.image], [NEW, OLD]);
+  assert.notEqual(networks['tub-old_default']!.subnet, OLD_NETWORK);
+  assert.equal(networks['tub-cold_default']!.subnet, OLD_NETWORK);
+  assert.deepEqual(await next.waitingRestarts(), [{ part: 'gateway', tubs: ['ice'] }, { part: 'networks', tubs: ['cold'] }]);
+  assert.equal(kept.isApproved('gateway') || kept.isApproved('networks'), false);
+  assert.deepEqual(saved, { approved: { gateway: ['alpha'], networks: ['old'] } });
+});
+
+test('a tub that could not be read when the owner agreed is not restarted', async (t) => {
+  const { store, state, docker, ups } = await upgraded(t, { alpha: { mesh: true }, fog: { mesh: true }, haze: {} }, { edge: first(async () => {
+    saved = JSON.parse(await readFile(path.join(state, 'holds.json'), 'utf8'));
+    docker.change((w) => void delete w.fail);
+  }) });
+  let saved: unknown;
+  onOldNetworks(docker, 'haze');
+  t.mock.method(console, 'error', () => undefined);
+  docker.change((w) => void (w.fail = { '-p tub-(fog|haze) .* ps ': 'Cannot connect to the Docker daemon' }));
+  const waiting = (await store.waitingRestarts()).find((w) => w.part === 'gateway');
+  assert.deepEqual(waiting, { part: 'gateway', tubs: ['alpha', 'fog'] }, 'fog may be on the gateway, so it is shown');
+  await store.finishRestarts();
+  assert.deepEqual(restarted(ups), ['alpha']);
+  assert.deepEqual((await store.waitingRestarts()).filter((w) => w.part !== 'addresses'), [{ part: 'gateway', tubs: ['fog'] }, { part: 'networks', tubs: ['haze'] }]);
+  assert.deepEqual(saved, { approved: { addresses: [], gateway: ['alpha'] } });
+});
+
+test('a new call covers what it finds, and a part due only to an earlier approval keeps the tubs of that one', async (t) => {
+  const { store, docker, holds, ups } = await upgraded(t, { alpha: { mesh: true }, ice: { mesh: true, state: 'paused' }, cold: { state: 'paused' } }, { edge: first(() => set(docker, 'running', 'ice', 'cold')) });
+  onOldNetworks(docker, 'cold');
+  await holds.approve('gateway', ['alpha', 'ice']);
+  await holds.approve('networks', ['cold']);
+  await store.finishRestarts();
+  assert.deepEqual(restarted(ups), ['alpha', 'cold']);
+});
+
+test('a restart already begun on a tub is finished, whatever was agreed since', async (t) => {
+  const { store, state, docker, holds, ups } = await upgraded(t, { alpha: { mesh: true }, half: { mesh: true }, plain: {}, rest: {} });
+  onOldNetworks(docker, 'plain', 'rest');
+  await writeFile(path.join(state, 'mesh', 'half', 'refresh-pending'), '');
+  await writeFile(path.join(state, 'overrides', 'plain.restart'), '');
+  await holds.approve('gateway', []);
+  await holds.approve('networks', []);
+  await store.startRestarts();
+  assert.deepEqual(restarted(ups), ['half', 'plain']);
+  assert.deepEqual(await store.waitingRestarts(), [{ part: 'gateway', tubs: ['alpha'] }, { part: 'networks', tubs: ['rest'] }]);
 });

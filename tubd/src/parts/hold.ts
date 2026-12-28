@@ -3,8 +3,8 @@
 // replacing them drops tubs' traffic. The difference waits here until the owner
 // agrees to it.
 //
-// Only approvals are saved (.tubd/holds.json), so an approved restart that is
-// cut short finishes at the next start. What waits follows from what runs, and
+// Only approvals are saved (.tubd/holds.json), each with the tubs it was given
+// for, so an approved restart that is cut short finishes at the next start. What waits follows from what runs, and
 // is worked out again each time a container is looked at.
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -25,7 +25,8 @@ const repository = (image: string) => image.replace(/@.*$/, '').replace(/:[^:/]*
 
 export class Holds {
   private readonly file: string;
-  private approved = new Set<HeldPart>();
+  /** What the owner agreed to, and the tubs that were found then. */
+  private approved = new Map<HeldPart, readonly string[]>();
   private readonly held = new Map<string, Held>();
   /** Parts that may move now without an approval, while nobody uses them. */
   private readonly free = new Set<HeldPart>();
@@ -38,7 +39,10 @@ export class Holds {
 
   async init(): Promise<void> {
     try {
-      this.approved = new Set((JSON.parse(await readFile(this.file, 'utf8')) as { approved: HeldPart[] }).approved);
+      const { approved } = JSON.parse(await readFile(this.file, 'utf8')) as { approved: Record<HeldPart, string[]> };
+      const saved = Object.entries(approved) as [HeldPart, string[]][];
+      if (Array.isArray(approved) || !saved.every(([, tubs]) => Array.isArray(tubs) && tubs.every((tub) => typeof tub === 'string'))) throw new Error('it does not name tubs');
+      this.approved = new Map(saved);
     } catch (err) {
       // Without approvals nothing restarts and the owner is asked again, so tubd can start.
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') console.error(`${this.file} is unreadable, so no approval counts: ${(err as Error).message}`);
@@ -71,6 +75,11 @@ export class Holds {
     return this.approved.has(part);
   }
 
+  /** The tubs that approval covers: another one that needs a restart since waits for the next. */
+  agreed(part: HeldPart): readonly string[] {
+    return this.approved.get(part) ?? [];
+  }
+
   /**
    * Lets the containers of a part nobody uses move while `fn` runs. That is
    * no approval, so nothing is saved: a tubd that fails here or is killed
@@ -89,9 +98,9 @@ export class Holds {
     }
   }
 
-  /** Lets a part's containers move to their new images. Saved before anything restarts. */
-  approve(part: HeldPart): Promise<void> {
-    return this.save((approved) => approved.add(part));
+  /** Lets a part's containers move to their new images, and these tubs restart for it. Saved before anything restarts. */
+  approve(part: HeldPart, tubs: readonly string[]): Promise<void> {
+    return this.save((approved) => approved.set(part, tubs));
   }
 
   /** The part's containers are replaced: the next new image asks again. */
@@ -99,12 +108,12 @@ export class Holds {
     return this.save((approved) => approved.delete(part));
   }
 
-  private save(change: (approved: Set<HeldPart>) => void): Promise<void> {
+  private save(change: (approved: Map<HeldPart, readonly string[]>) => void): Promise<void> {
     const next = this.queue.then(async () => {
-      const approved = new Set(this.approved);
+      const approved = new Map(this.approved);
       change(approved);
       const tmp = `${this.file}.tmp`;
-      await writeFile(tmp, JSON.stringify({ approved: [...approved] }) + '\n', { mode: 0o600 });
+      await writeFile(tmp, JSON.stringify({ approved: Object.fromEntries(approved) }) + '\n', { mode: 0o600 });
       await rename(tmp, this.file);
       this.approved = approved;
     });
