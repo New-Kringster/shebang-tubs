@@ -1052,14 +1052,20 @@ export const SCREENS: Screen[] = [
   } },
   { name:'nightly-selected', hash:'#/settings/updates',ready:'.release-options',screenOnly:true,then:async p=>{
     await p.getByLabel('Nightly Beta',{exact:true}).check();
-    await p.getByLabel('Start hour UTC').selectOption('23');
-    await p.getByLabel('End hour UTC').selectOption('4');
     await p.locator('.update-panel > .btn-primary').evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}));
   }},
   { name:'relay-off', mode:'no-services',hash:'#/settings/mesh',ready:'.email-relay',screenOnly:true,then:async p=>{
     await p.locator('.relay-service').evaluate(el=>el.scrollIntoView({block:'center'}));
   }},
   { name: 'settings-updates', hash: '#/settings/updates', ready: '.update-panel' },
+  { name: 'settings-updates-hours', hash: '#/settings/updates', ready: '.release-options', screenOnly: true, then: async p => {
+    await p.getByRole('button',{name:'Change automatic updates'}).click();
+    await p.getByRole('slider',{name:'End time'}).press('PageUp');
+  } },
+  { name: 'settings-updates-hours-off', hash: '#/settings/updates', ready: '.release-options', screenOnly: true, then: async p => {
+    await p.getByRole('button',{name:'Change automatic updates'}).click();
+    await p.getByLabel('Update automatically').uncheck();
+  } },
   { name: 'settings-updates-offline', mode:'updates-offline', hash: '#/settings/updates', ready: '.update-panel' },
   { name: 'settings-updates-queued', mode:'updates-queued', hash: '#/settings/updates', ready: '.update-panel' },
   { name: 'settings-updates-history', hash: '#/settings/updates', ready: '.update-panel', then: async p => {
@@ -1076,7 +1082,7 @@ export const SCREENS: Screen[] = [
   } },
   { name: 'settings-about', hash: '#/settings/about', ready: '.scene-words .title' },
   { name: 'settings-about-nightly', mode: 'nightly', hash: '#/settings/about', ready: '.release-choice[data-channel=nightly] :checked' },
-  // A machine with no readings yet: the water is dots, and nothing reads as zero.
+  // A machine with no readings yet: nothing reads as zero.
   { name: 'settings-about-unread', mode: 'no-stats', hash: '#/settings/about', ready: '.scene-words .title' },
   { name: 'settings-about-share', hash: '#/settings/about', ready: '.scene-words .title', then: async p => {
     await p.getByRole('button', { name: 'Share', exact: true }).click();
