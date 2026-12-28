@@ -218,60 +218,34 @@ test('a tub\'s report: the tag where its pages carry it, the requests where they
   }
 });
 
-test('each tub says who counts it: leaving shebang deletes only what it collected there, and turning one on starts no other', async () => {
+test('turning one tub on where nothing is counted starts no other, and tubs Shebang was to count are counted here', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-traffic-'));
   try {
-    const forgot: string[] = [];
-    let ready = true, synced = 0;
-    const api = {
-      register: async (tub: string) => ({ site: tub, collect: 'https://collect.example.com/e' }),
-      report: async () => ({ totals: { pageviews: 3 } }),
-      summary: async () => ({ sites: ['notes', 'api'].map((tub) => ({ tub, site: tub, visitors24h: 5, pageviews24h: 9, live: 1 })) }),
-      forget: async (tub: string) => void forgot.push(tub),
-      forgetAll: async () => void forgot.push('*'),
-    };
+    let synced = 0;
     const make = async () => {
       const a = new TubAnalytics({
         stateDir: dir, memory: true, clientAddress: async () => '203.0.113.9', trafficLog: path.join(dir, 'access.log'), onTraffic: async () => void synced++,
         tubs: async () => ['notes', 'api', 'wiki'].map((name) => ({ name, hostnames: [`${name}.example.com`] })),
-        shebang: () => ({ api: api as never, ready, reason: 'not in the beta' }),
       });
       await a.init();
       return a;
     };
-    const modes = async (a: TubAnalytics) => Object.fromEntries((await a.settings()).tubs.map((t) => [t.name, t.off ? 'off' : t.mode]));
+    const off = async (a: TubAnalytics) => (await a.settings()).tubs.filter((t) => t.off).map((t) => t.name);
+    // As 0.67 saved it.
+    await writeFile(path.join(dir, 'analytics.json'), JSON.stringify({ mode: 'shebang', tubs: { api: 'shebang' }, off: ['wiki'], traffic: true }));
     let a = await make();
-    await a.setMode('shebang');
-    await a.setTubMode('notes', 'local');
-    assert.deepEqual(forgot.splice(0), ['notes']);
-    assert.deepEqual(await modes(a), { notes: 'local', api: 'shebang', wiki: 'shebang' });
-    assert.equal((await a.report('notes', new URLSearchParams())).source, 'local');
-    assert.equal((await a.report('api', new URLSearchParams())).source, 'shebang');
-    assert.deepEqual((await a.settings()).tubs.map((t) => t.visitors24h), [0, 5, undefined], 'what shebang still has of notes is not shown');
-    // What it left there is cleared away; the tubs still counted there are kept. The choice outlives a restart.
-    await a.tidy();
-    assert.deepEqual(forgot.splice(0), ['notes']);
+    assert.equal(a.mode, 'local');
+    assert.equal((await a.report('api', new URLSearchParams())).source, 'local');
+    assert.deepEqual(await off(a), ['wiki']);
+    await assert.rejects(a.setMode('shebang'), /local or off/);
+    await a.setMode('off');
+    await a.setTraffic(false);
     a.close();
     a = await make();
-    assert.deepEqual(await modes(a), { notes: 'local', api: 'shebang', wiki: 'shebang' });
-    // Shebang must be usable to choose it, and there is no third choice.
-    ready = false;
-    await assert.rejects(a.setTubMode('notes', 'shebang'), /not in the beta/);
-    ready = true;
-    await assert.rejects(a.setTubMode('notes', 'off' as never), /local or shebang/);
-    await assert.rejects(a.setTubMode('nobody', 'local'), /no tub named nobody/);
-    // A choice for every tub replaces each one's own.
-    await a.setMode('local');
-    await a.setTubMode('api', 'shebang');
-    await a.setMode('off');
-    assert.deepEqual(forgot.splice(0), ['*', '*'], 'once for each time shebang was left');
-    await a.setTraffic(false);
-    assert.deepEqual(await modes(a), { notes: 'off', api: 'off', wiki: 'off' });
-    // With nothing counted on the instance, turning one tub on starts that one alone.
+    assert.equal(a.mode, 'off');
     const before = synced;
     await a.setTubOff('api', false);
-    assert.deepEqual(await modes(a), { notes: 'off', api: 'local', wiki: 'off' });
-    assert.equal(a.traffic, true);
+    assert.deepEqual([a.mode, a.traffic, await off(a)], ['local', true, ['notes', 'wiki']]);
     assert.equal(synced, before + 1);
     a.close();
   } finally {

@@ -618,10 +618,6 @@ export const SCREENS: Screen[] = [
     if (await p.locator('.address-way', { hasText: 'tubs.dev' }).count()) throw new Error('Free address offered outside the beta');
     if (await p.locator('.mobile-switch').count()) throw new Error('Mobile connect shows outside the beta');
   } },
-  // Outside the beta a tub's visits are counted here or not at all: nobody is asked who.
-  { name: 'tub-visits-public', mode: 'public', hash: '#/tub/flashdeck/visits', ready: '[data-section=visits] .switch', then: async (p) => {
-    if (await p.locator('[data-section=visits] .seg').count()) throw new Error('By Shebang shows outside the beta');
-  } },
   // Tubs: a Media group (a folder of three), tubs core (tubd's containers and homepage), old-blog under Hidden.
   { name: 'cdn-library', hash: '#/cdn', ready: '.cdn-item' },
   { name: 'cdn-empty', mode: 'empty', hash: '#/cdn', ready: '.cdn-empty' },
@@ -760,23 +756,13 @@ export const SCREENS: Screen[] = [
     await openSection(p, 'analytics');
     await p.waitForSelector('.an-empty[data-picture=periscope]');
   } },
-  { name: 'tub-analytics-down', mode: 'analytics-down', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
-    await openSection(p, 'analytics');
-    await p.waitForSelector('.an-empty:has-text("7 days")');
-    await p.waitForSelector('.an-body .relay-note:has-text("Pageviews are unavailable")');
-  } },
   // jellyfin's pages don't carry the tag: its visitors come from the requests tubd's Caddy saw.
   { name: 'tub-analytics-traffic', hash: '#/tub/jellyfin', ready: '.sec-stage', then: async (p) => {
     await openSection(p, 'analytics');
     await p.waitForSelector('.an-traffic .an-chart');
   } },
-  // A tub's own Settings: whether its visits are counted, and by whom.
-  { name: 'tub-visits', hash: '#/tub/flashdeck/visits', ready: '[data-section=visits] .seg' },
-  { name: 'tub-visits-shebang', mode: 'analytics-shebang', hash: '#/tub/flashdeck/visits', ready: '[data-section=visits] .seg' },
-  { name: 'tub-visits-leave-shebang', mode: 'analytics-shebang', hash: '#/tub/flashdeck/visits', ready: '[data-section=visits] .seg', screenOnly: true, then: async (p) => {
-    await p.locator('[data-section=visits] .seg-opt', { hasText: 'On this machine' }).click();
-    await p.waitForSelector('dialog[open]');
-  } },
+  // A tub's own Settings: whether its visits are counted.
+  { name: 'tub-visits', hash: '#/tub/flashdeck/visits', ready: '[data-section=visits] .switch' },
   { name: 'tub-visits-off', mode: 'analytics-off', hash: '#/tub/flashdeck/visits', ready: '[data-section=visits] .switch:not(:checked):enabled', then: async (p) => {
     await p.locator('[data-section=visits] .switch').click();
     await p.waitForSelector('[data-section=visits] .switch:checked');
