@@ -99,7 +99,7 @@ export function machine({ arch = 'amd64', on = () => {} } = {}) {
 }
 
 /** What build-update.mjs writes for `parts` (all by default), without building it. The rest is from `previous`, a list. */
-export async function writeRun(dir, { version = '0.70.0', arches = ARCHES, parts = PARTS, previous, change = (list) => list, content = '' } = {}) {
+export async function writeRun(dir, { version = '0.70.0', arches = ARCHES, parts = PARTS, previous, change = (list) => list, content = '', shared = '' } = {}) {
   await mkdir(dir, { recursive: true });
   const channel = version.includes('nightly') ? 'nightly' : 'stable', revision = 'a'.repeat(40);
   const list = { target: 'tubs', format: 1, version, channel, revision, expires: new Date(Date.now() + 86_400_000).toISOString(), parts: { ...previous?.parts } };
@@ -107,7 +107,7 @@ export async function writeRun(dir, { version = '0.70.0', arches = ARCHES, parts
     const artifacts = [];
     for (const kind of part === 'relay' ? [] : SHIPS[part]) for (const arch of kind === 'files' ? [undefined] : arches) {
       const tag = `${REPOSITORIES[part]}:${version}`, name = fileName(part, arch);
-      const image = arch && anImage(tag, part + arch + content), archive = image ? image.archive : tgz([{ name: 'file', data: part + version }]);
+      const image = arch && anImage(tag, part + arch + content), archive = image ? image.archive : tgz([{ name: 'file', data: part + version + shared }]);
       await writeFile(path.join(dir, name), archive);
       artifacts.push({ kind, ...(arch ? { arch } : {}), url: urlOf(version, name), sha256: sha(archive), bytes: archive.length, ...(image ? { tag, id: image.id } : {}) });
     }

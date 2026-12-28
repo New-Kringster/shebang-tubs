@@ -3,6 +3,7 @@
 import { copyFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { command } from './command.mjs';
 import { PARTS } from './parts.mjs';
 import { PREVIOUS, UNSIGNED, checkList, hashFiles, newFiles, newParts, openFiles, placeOf } from './updates.mjs';
 
@@ -33,7 +34,11 @@ export async function joinUpdate(out, dirs, { say = console.log } = {}) {
   checkSame(a, b);
   const twice = a.arches.find((arch) => b.arches.includes(arch));
   if (twice) throw Error(`both runs are for ${twice}`);
-  // The stricter of the two. What is for every machine is the first run's: the second built the same from the same source.
+  // What is for every machine is in both runs, and only one of the two can ship.
+  for (const [name, x] of newFiles(a.list)) {
+    if (!x.arch && !isDeepStrictEqual(x, newFiles(b.list).get(name))) throw Error(`${name} is not the same in both runs, though it is for every machine: build the update again on both`);
+  }
+  // The stricter of the two.
   const list = { ...a.list, expires: [a.list.expires, b.list.expires].sort()[0], parts: { ...a.list.parts } };
   const files = new Map([...newFiles(a.list).keys()].map((name) => [name, a.dir]));
   for (const part of newParts(list)) {
@@ -59,13 +64,7 @@ export async function joinUpdate(out, dirs, { say = console.log } = {}) {
   return list;
 }
 
-if (import.meta.main) {
-  try {
-    const [out, ...dirs] = process.argv.slice(2);
-    if (dirs.length !== 2) throw Error('usage: node ops/join-update.mjs FOLDER RUN RUN');
-    await joinUpdate(out, dirs);
-  } catch (err) {
-    console.error(err.message);
-    process.exitCode = 1;
-  }
-}
+if (import.meta.main) await command(async ([out, ...dirs]) => {
+  if (dirs.length !== 2) throw Error('usage: node ops/join-update.mjs FOLDER RUN RUN');
+  await joinUpdate(out, dirs);
+});

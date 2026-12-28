@@ -1,11 +1,13 @@
 // Signs the list of an update, after checking again every file it brings. The private key is read here only, from a
 // file nobody else can read, and is never printed or handed to another program.
 import { createPrivateKey, createPublicKey, sign } from 'node:crypto';
-import { open, readFile, rename, writeFile } from 'node:fs/promises';
+import { open, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { KEYS } from '../tubd/src/parts/keys.ts';
 import { openList } from '../tubd/src/parts/list.ts';
+import { command } from './command.mjs';
+import { openPublished } from './old-keys.mjs';
 import { PARTS } from './parts.mjs';
 import { PREVIOUS, SIGNED, UNSIGNED, checkList, hashFiles, newParts, openFiles } from './updates.mjs';
 
@@ -25,17 +27,19 @@ async function readKey(file) {
 }
 
 /** Parts kept from an earlier update aren't here to be hashed, so they must be as a list signed for this channel has them. */
-async function checkKept(dir, list, keys) {
+async function checkKept(dir, list, keys, old) {
   const kept = PARTS.filter((part) => !newParts(list).includes(part));
   if (!kept.length) return;
-  const previous = openList(await readFile(path.join(dir, PREVIOUS), 'utf8'), list.channel, keys, 0);
+  const previous = openPublished(await readFile(path.join(dir, PREVIOUS), 'utf8'), list.channel, keys, old);
   for (const part of kept) if (!isDeepStrictEqual(list.parts[part], previous.parts[part])) throw Error(`${part} is not as ${previous.version} published it`);
 }
 
-/** `keys` is for tests. */
-export async function signUpdate(dir, keyFile, { keys = KEYS, now = Date.now(), say = console.log } = {}) {
+/** `keys` and `old` are for tests. */
+export async function signUpdate(dir, keyFile, { keys = KEYS, old, now = Date.now(), say = console.log } = {}) {
+  // Without its name, like the key file's: the two are easily swapped.
+  if (!(await stat(dir).catch(() => undefined))?.isDirectory()) throw Error('the first argument is not a folder: it takes the folder of the update, and then the key file');
   const list = checkList(JSON.parse(await readFile(path.join(dir, UNSIGNED), 'utf8')));
-  await checkKept(dir, list, keys);
+  await checkKept(dir, list, keys, old);
   await hashFiles(dir, list);
   const key = await readKey(keyFile);
   const own = createPublicKey(key), pem = own.export({ type: 'spki', format: 'pem' });
@@ -53,13 +57,7 @@ export async function signUpdate(dir, keyFile, { keys = KEYS, now = Date.now(), 
   return opened;
 }
 
-if (import.meta.main) {
-  try {
-    const [dir, keyFile, more] = process.argv.slice(2);
-    if (!keyFile || more) throw Error('usage: node ops/sign-update.mjs FOLDER KEY_FILE');
-    await signUpdate(dir, keyFile);
-  } catch (err) {
-    console.error(err.message);
-    process.exitCode = 1;
-  }
-}
+if (import.meta.main) await command(async ([dir, keyFile, more]) => {
+  if (!keyFile || more) throw Error('usage: node ops/sign-update.mjs FOLDER KEY_FILE');
+  await signUpdate(dir, keyFile);
+});

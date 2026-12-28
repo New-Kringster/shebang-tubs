@@ -91,8 +91,8 @@ export async function partFiles(root, part) {
   return [...files].sort();
 }
 
-// A project's own version moves with every release, whether or not anything else in the part did.
-function content(root, file) {
+/** What a file adds to a part's hash. A project's own version moves with every release, whether or not anything else did. */
+export function content(root, file) {
   const bytes = read(root, file);
   if (!/(^|\/)package(-lock)?\.json$/.test(file) || file.startsWith('starters/')) return bytes;
   const json = JSON.parse(bytes);

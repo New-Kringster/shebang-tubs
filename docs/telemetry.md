@@ -73,19 +73,19 @@ node ops/sign.mjs "$dist/spec.json" "$SIGNING_KEY" "$dist/tubd.json" "$dist/tubd
 echo "$dist"
 ```
 
-Upload only tubd.json, tubd.json.sig and tubd.tar.gz as public assets on the
-latest stable GitHub release, or stage those three files under
-/data/releases/VERSION on Shebang Telemetry before publishing in Internal.
-Publish an announcement without a version for news only. Use the same signed
-files on both hosts if mirroring. Archives are platform-specific and limited
-to 2 GiB compressed. The updater needs free temporary disk space.
+Stage tubd.json, tubd.json.sig and tubd.tar.gz under /data/releases/VERSION on
+Shebang Telemetry before publishing in Internal. Never put these files on a
+GitHub release. Updates in parts, described below, use GitHub's latest release.
+If that release lacks tubs.signed.json, instances have no list. For news only,
+publish an announcement without a version. Each archive is for one platform and
+must be no larger than 2 GiB compressed. The updater needs free space on disk
+for temporary files.
 
 Configure the external runner as in ops/example.json with dashboard enabled,
-a fresh backup, enabled target hosts, the pinned public key and one of these
-values for daemons.feeds.stable (no automatic source switching).
+a fresh backup, enabled target hosts, the pinned public key and this value for
+daemons.feeds.stable.
 
 - https://telemetry.shebang.pro/v1/tubs/stable/tubd.json
-- https://github.com/New-Kringster/shebang-tubs/releases/latest/download/tubd.json
 
 Keep daemons.enabled false for manual installs. Run the existing tubs-ops
 timer. It checks every five minutes. Telemetry polling is independent. Test
@@ -96,7 +96,7 @@ version change, repeat suppression and rollback.
 
 ## Publishing an update in parts
 
-Each update on this repository's GitHub releases includes a signed list, `tubs.signed.json`, and one file for each part that changed. Keep using the steps above for the external updater until it is retired. All steps below are manual.
+Each update on this repository's GitHub releases includes a signed list, `tubs.signed.json`, and one file for each part that changed. Keep using the steps above for the external updater until it is retired. Its files go to Shebang Telemetry only. All steps below are manual.
 
 To publish a stable version, here 0.69.0:
 
@@ -106,7 +106,7 @@ To publish a stable version, here 0.69.0:
    ```bash
    gh release download --repo New-Kringster/shebang-tubs --pattern tubs.signed.json --dir ../previous
    ```
-3. Run the build on both machines. It runs tubd's tests and builds the parts that changed for each machine's architecture. Omit `--previous` for the very first update. `--parts dashboard,core` builds only the listed parts that changed and keeps the published versions of all other parts.
+3. Run the build on both machines. It runs the tests of tubd and the mesh and builds the parts that changed for each machine's architecture. Omit `--previous` for the very first update. `--parts dashboard,core` builds only the listed parts that changed and keeps the published versions of all other parts.
 
    ```bash
    node ops/build-update.mjs stable 0.69.0 ../build --previous ../previous/tubs.signed.json
@@ -130,11 +130,44 @@ To publish a stable version, here 0.69.0:
 
 If publishing stops halfway, run the command again. It resumes from the draft. You can't publish a public version again. Use the next version number.
 
+Run one publish at a time, on one machine. Before each upload, the command checks that the release is still a draft. It checks that no newer release has come out before it makes the release public and again before it moves the nightly list. A second publish can still get through between a check and the `gh` command that follows it. It could replace a file in a release that just went public or put an older version ahead of a newer one. If this happens, publish again with the next version number.
+
+If the current release has no list, the command compares the update with the newest public release that has one. If no release in the channel has a list, nothing is published until you remove those releases or turn them into drafts. If only the `nightly` release lacks a list, publish the newest nightly again to restore it.
+
 **What stays on Braven's machine:** the private stable key. Nobody else has it. Run `node ops/make-key.mjs stable FILE` once to create the key in a file only its owner can read. The command prints the public key for `tubd/src/parts/keys.ts`. Keep a copy of the private key offline. Never put the private file in the repository, on GitHub, on an instance or in a chat. Only `sign-update.mjs` reads it.
 
 Follow the same steps for a nightly build, using `nightly` and its own key. In step 2, use `gh release download nightly`. A nightly lasts 14 days instead of 90. Use the same `--stamp YYYYMMDDHHMMSS` in UTC on both machines. Publish the nightly without specifying its version. After publishing, the command removes nightlies older than 14 days unless the current list still points to them.
 
-Two files in `ops/` control the build:
+Three files in `ops/` control the build:
 
 - `needs.json`: specifies the oldest version of another part that a part works with, for example `{"gateway":{"core":"0.69.0"}}`. The build stops if this requirement is not met.
-- `rebuild.json`: forces a part to rebuild even if its source hasn't changed, for example to use a fixed base image `{"head":"2027-01-04 node:22-alpine"}`. Change the line to rebuild the part again. Removing the line also counts as a change.
+- `rebuild.json`: forces a part to rebuild even if its source hasn't changed, for example to use a fixed base image `{"head":"2027-01-04 node:22-alpine"}`. Change the line to rebuild the part again. Removing the line also counts as a change. The relay uses the core's image, so a line for `relay` also needs a line for `core`.
+- `old-keys.json`: a channel's old key and the only list it can still open. See below.
+
+If `--parts` leaves out a changed gateway or head, the build names the files the new core no longer shares with it. The new core must work with the older gateway or head.
+
+### Replacing a key
+
+Instances trust only the public key their core was built with. The current list still carries the old key's signature. Give the commands permission to open that list alone. Put the middle line of the old public key and the hash of the exact file (`sha256sum tubs.signed.json`) in `ops/old-keys.json`. In the same commit, put the new public key in `tubd/src/parts/keys.ts`:
+
+```json
+{"nightly": {"key": "MIDDLE_LINE_OF_THE_OLD_PUBLIC_KEY", "sha256": "HASH_OF_THE_LAST_LIST"}}
+```
+
+The commands still check the signature. They refuse any other list signed with the old key. Remove the entry after the next update.
+
+**Nightly, after a leak.** Anyone with the leaked key can sign a list, so its signature proves nothing.
+
+1. Make a new key with `node ops/make-key.mjs nightly FILE`. Replace the old key wherever you use it to sign.
+2. Download the list from the `nightly` release and from the release of the same version. The two copies must be identical, and the version must be one you published. If either check fails, find the last nightly you published and upload its `tubs.signed.json` to the `nightly` release again.
+3. Commit the new public key and the entry in `old-keys.json`. Build, sign and publish a nightly as usual.
+4. Instances on an older nightly refuse the new list. They still trust the leaked key, so update them by hand to a version with the new key.
+
+**Stable, planned.** Instances can update only if you sign the update that brings the new public key with the old key.
+
+1. Make the new key. Commit the new public key and the entry in `old-keys.json` with the hash of the current list. Build this version, here 0.70.0, from that commit.
+2. Check out the preceding commit. From that checkout, sign and publish 0.70.0 with the old key. Only that checkout still accepts the old key.
+3. Wait until your instances have 0.70.0. A new installation of 0.70.0 can't open its own list, so its sites and mesh wait for the next version.
+4. Put the hash of the 0.70.0 list in `old-keys.json`. Build, sign and publish the next version as usual with the new key.
+
+An instance that misses 0.70.0 refuses every later version. Update it by hand. If the stable key is lost or leaked, update every instance by hand. Never sign with a leaked key.

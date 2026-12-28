@@ -7,13 +7,17 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { KEYS } from '../tubd/src/parts/keys.ts';
-import { channelOf, isVersion, older, openList } from '../tubd/src/parts/list.ts';
+import { channelOf, isVersion, older } from '../tubd/src/parts/list.ts';
+import { command } from './command.mjs';
+import { openPublished } from './old-keys.mjs';
 import { PARTS, changedParts, partHash, partImages } from './parts.mjs';
 import { buildArtifacts } from './update-artifacts.mjs';
 import { checkout, keepParts, sharedChanges } from './update-tree.mjs';
 import { ARCHES, PREVIOUS, UNSIGNED, checkList, checkNeeds, hashFiles, openFiles, sh as run, stampOf, stampTime, versionsOf } from './updates.mjs';
 
 const REPO = fileURLToPath(new URL('..', import.meta.url));
+/** The parts made of what is in mesh/. */
+const MESH = ['core', 'gateway', 'head'];
 const DAY = 86_400_000;
 /** How long a list may be installed from. */
 const LASTS = { stable: 90 * DAY, nightly: 14 * DAY };
@@ -50,23 +54,31 @@ function choose(changed, asked, previous) {
   return chosen;
 }
 
-/** The tests and types of tubd, in a copy of `tree`: what they leave behind must not be built. */
-async function check(sh, tree, copy) {
+/** npm in a folder of a copy of `tree`: what tests leave behind must not be built. */
+async function npmIn(sh, tree, copy, folder) {
   await cp(tree, copy, { recursive: true });
-  const npm = (...args) => sh('npm', args, { cwd: path.join(copy, 'tubd'), show: true });
-  await npm('ci');
-  await npm('test');
-  await npm('run', 'typecheck');
+  return (...args) => sh('npm', args, { cwd: path.join(copy, folder), show: true });
+}
+
+/** tubd's tests and types on what people will have, and the mesh's own tests on what the parts made of it are built from. */
+async function check(sh, { parts, mixed, head, work }) {
+  const tubd = await npmIn(sh, mixed, path.join(work, 'checked'), 'tubd');
+  await tubd('ci');
+  await tubd('test');
+  await tubd('run', 'typecheck');
+  if (!parts.some((part) => MESH.includes(part))) return;
+  const mesh = await npmIn(sh, head, path.join(work, 'checked-mesh'), 'mesh');
+  await mesh('test');
 }
 
 /** `keys` and what follows are for tests. */
-export async function buildUpdate({ channel, base, out, parts: asked, previous: previousFile, stamp }, { repo = REPO, keys = KEYS, sh = run, now = Date.now(), say = console.log } = {}) {
+export async function buildUpdate({ channel, base, out, parts: asked, previous: previousFile, stamp }, { repo = REPO, keys = KEYS, old, sh = run, now = Date.now(), say = console.log } = {}) {
   const version = versionFor(channel, base, stamp, now);
   if ((await sh('git', ['-C', repo, 'status', '--porcelain'])).trim()) throw Error('the checkout has changes that are not committed');
   const revision = (await sh('git', ['-C', repo, 'rev-parse', 'HEAD'])).trim();
   // One that has expired still says what is published.
   const signed = previousFile && await readFile(previousFile, 'utf8');
-  const previous = signed && checkList(openList(signed, channel, keys, 0));
+  const previous = signed && checkList(openPublished(signed, channel, keys, old));
   if (previous && !older(previous.version, version)) throw Error(`${version} is not newer than ${previous.version}`);
   const arch = (await sh('docker', ['version', '--format', '{{.Server.Arch}}'])).trim();
   if (!ARCHES.includes(arch)) throw Error(`updates are for ${ARCHES.join(' and ')}, and this machine is ${arch}`);
@@ -79,7 +91,9 @@ export async function buildUpdate({ channel, base, out, parts: asked, previous: 
     await checkout(sh, repo, revision, head);
     const changed = await changedParts(head, previous);
     const parts = choose(changed, asked, previous), left = changed.filter((part) => !parts.includes(part));
-    if (parts.includes('relay') && !parts.includes('core')) throw Error('the relay runs on the image of the core: relay needs core in the same update');
+    if (parts.includes('relay') && !parts.includes('core')) {
+      throw Error('the relay runs on the image of the core: relay needs core in the same update' + (changed.includes('core') ? '' : ', and nothing changed in core, so core needs a line in ops/rebuild.json too'));
+    }
 
     const list = { target: 'tubs', format: 1, version, channel, revision, expires: new Date(now + LASTS[channel]).toISOString(), parts: { ...previous?.parts } };
     for (const part of parts) list.parts[part] = { version, revision, hash: await partHash(head, part), needs: {}, artifacts: [], images: partImages(head, part) };
@@ -101,15 +115,26 @@ export async function buildUpdate({ channel, base, out, parts: asked, previous: 
       const kept = Object.fromEntries(left.map((part) => [part, path.join(work, previous.parts[part].revision)]));
       for (const from of new Set(Object.values(kept))) await checkout(sh, repo, path.basename(from), from);
       for (const [part, other] of [['core', 'dashboard'], ['dashboard', 'core']]) {
-        const shared = parts.includes(part) && kept[other] ? await sharedChanges(head, kept[other]) : [];
+        const shared = parts.includes(part) && kept[other] ? await sharedChanges(head, kept[other], 'dashboard') : [];
         if (shared.length) throw Error(`${part} needs ${other} in the same update, because both have ${shared.join(', ')}, which changed`);
+      }
+      for (const part of ['gateway', 'head']) {
+        const shared = parts.includes('core') && kept[part] ? await sharedChanges(head, kept[part], part) : [];
+        if (shared.length) say(`The new core has to work beside ${part} ${previous.parts[part].version}, which was built before these changed: ${shared.join(', ')}`);
+      }
+      let looks;
+      if (kept.core && !parts.includes('dashboard')) {
+        // Both stay. The dashboard's tests that ran on the two are those of whichever was published last.
+        const { core, dashboard } = previous.parts, { revision } = older(core.version, dashboard.version) ? dashboard : core;
+        looks = path.join(work, revision);
+        await checkout(sh, repo, revision, looks);
       }
       mixed = path.join(work, 'mixed');
       await cp(head, mixed, { recursive: true });
-      await keepParts(mixed, kept);
+      await keepParts(mixed, kept, looks);
       if (parts.includes('core') && await partHash(mixed, 'core') !== list.parts.core.hash) throw Error('the core would not be built from its own source');
     }
-    if (parts.length) await check(sh, mixed, path.join(work, 'checked'));
+    if (parts.length) await check(sh, { parts, mixed, head, work });
 
     for (const tree of new Set([head, mixed])) for (const name of ['package.json', 'package-lock.json']) {
       const file = path.join(tree, 'tubd', name), json = JSON.parse(await readFile(file, 'utf8'));
@@ -136,14 +161,9 @@ export async function buildUpdate({ channel, base, out, parts: asked, previous: 
   }
 }
 
-if (import.meta.main) {
-  try {
-    const { values, positionals } = parseArgs({ allowPositionals: true, options: { parts: { type: 'string' }, previous: { type: 'string' }, stamp: { type: 'string' } } });
-    if (positionals.length !== 3) throw Error('usage: node ops/build-update.mjs stable|nightly X.Y.Z FOLDER [--parts a,b] [--previous tubs.signed.json] [--stamp YYYYMMDDHHMMSS]');
-    const [channel, base, out] = positionals;
-    await buildUpdate({ channel, base, out, ...values, parts: values.parts?.split(',') });
-  } catch (err) {
-    console.error(err.message);
-    process.exitCode = 1;
-  }
-}
+if (import.meta.main) await command(async (args) => {
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { parts: { type: 'string' }, previous: { type: 'string' }, stamp: { type: 'string' } } });
+  if (positionals.length !== 3) throw Error('usage: node ops/build-update.mjs stable|nightly X.Y.Z FOLDER [--parts a,b] [--previous tubs.signed.json] [--stamp YYYYMMDDHHMMSS]');
+  const [channel, base, out] = positionals;
+  await buildUpdate({ channel, base, out, ...values, parts: values.parts?.split(',') });
+});

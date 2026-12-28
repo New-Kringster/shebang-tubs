@@ -2,6 +2,7 @@
 // public half, which belongs in tubd/src/parts/keys.ts, is all that is printed.
 import { generateKeyPairSync } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
+import { command } from './command.mjs';
 
 export async function makeKey(channel, file) {
   if (channel !== 'stable' && channel !== 'nightly') throw Error('expected stable or nightly, not ' + channel);
@@ -11,13 +12,7 @@ export async function makeKey(channel, file) {
   return publicKey.export({ type: 'spki', format: 'pem' });
 }
 
-if (import.meta.main) {
-  try {
-    const [channel, file, more] = process.argv.slice(2);
-    if (!file || more) throw Error('usage: node ops/make-key.mjs stable|nightly FILE');
-    process.stdout.write(await makeKey(channel, file));
-  } catch (err) {
-    console.error(err.message);
-    process.exitCode = 1;
-  }
-}
+if (import.meta.main) await command(async ([channel, file, more]) => {
+  if (!file || more) throw Error('usage: node ops/make-key.mjs stable|nightly FILE');
+  process.stdout.write(await makeKey(channel, file));
+});

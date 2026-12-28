@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { signed } from '../tubd/test/parts-kit.ts';
+import { sha, signed } from '../tubd/test/parts-kit.ts';
 import { buildUpdate } from './build-update.mjs';
 import { joinUpdate } from './join-update.mjs';
 import { PARTS, partHash } from './parts.mjs';
@@ -116,7 +116,7 @@ test('a changed part that is left out stays as published, and the checks run on 
   assert.deepEqual(list.parts.core, first.parts.core);
   assert.equal(list.parts.dashboard.version, '0.71.0');
   const now = (file) => readFile(path.join(repo.dir, file), 'utf8'), then = async (file) => (await repo.git('show', `${repo.first}:${file}`));
-  assert.deepEqual(checks.map((c) => c[0]), ['ci', 'test', 'run typecheck']);
+  assert.deepEqual(checks.map((c) => c[0]), ['ci', 'test', 'run typecheck'], 'the mesh is no part of it');
   for (const [, app, main, added, coreTest, webTest] of checks) {
     assert.equal(app, await now('tubd/web/app.js'));
     assert.equal(main.trim(), await then('tubd/src/main.ts'));
@@ -232,4 +232,109 @@ test('what can\'t be a good update is refused, and leaves nothing', async (t) =>
   // An older version of the list is no way around the check of what is newer.
   await publish({ ...first, version: '0.99.0' });
   await rejects(build(), /not newer/);
+});
+
+/** What `files` held in each folder npm's tests ran in, by the folder's name: tubd or mesh. */
+function testedWith(files) {
+  const seen = {};
+  const on = async (cmd, args, { cwd } = {}) => {
+    if (cmd !== 'npm' || args[0] !== 'test') return;
+    seen[path.basename(cwd)] = await Promise.all(files.map((f) => readFile(path.join(cwd, '..', f), 'utf8').then((text) => (text.includes('// newer') ? 'newer' : text.includes('// changed') ? 'new' : 'old'), () => 'none')));
+  };
+  return { seen, on };
+}
+const MESH = ['mesh/src/hub.ts', 'mesh/src/hub-render.ts', 'mesh/client/main.go', 'mesh/src/gateway-more.ts', 'mesh/test/hub.test.ts'];
+
+test('a kept core is tested whole, and a new gateway or head with the mesh\'s own tests', async (t) => {
+  const { repo, build, first } = await published(t);
+  for (const file of MESH) await repo.add(file);
+  await repo.commit();
+  const { seen, on } = testedWith(MESH);
+  const { list } = await build({ parts: ['gateway', 'head'] }, machine({ on }));
+  assert.deepEqual([list.parts.core, list.parts.gateway.version, list.parts.head.version], [first.parts.core, '0.71.0', '0.71.0']);
+  assert.deepEqual(seen.tubd.slice(0, 2), ['old', 'old']);
+  assert.equal(seen.tubd[3], 'none');
+  assert.deepEqual(seen.mesh, MESH.map(() => 'new'));
+});
+
+test('with the dashboard kept as well, its tests are those that ran on the two as published', async (t) => {
+  const { repo, build, publish } = await published(t), files = ['tubd/src/main.ts', 'tubd/test/core.test.ts', 'tubd/test/look.test.ts', 'mesh/client/main.go'];
+  // A new dashboard goes out beside the first core, though the core has changed.
+  for (const file of ['tubd/web/app.js', ...files.slice(0, 3)]) await repo.add(file);
+  await repo.commit();
+  await publish((await build({ parts: ['dashboard'] })).list);
+  await repo.add('tubd/test/look.test.ts', '// newer\n');
+  await repo.add(files[3]);
+  await repo.commit();
+  const { seen, on } = testedWith(files);
+  await build({ base: '0.72.0', parts: ['gateway'] }, machine({ on }));
+  assert.deepEqual(seen.tubd, ['old', 'old', 'new', 'new']);
+});
+
+test('a kept core is whole beside a gateway that was published after it', async (t) => {
+  const { repo, tmp, build, publish } = await published(t), file = 'mesh/src/gateway-linux.ts';
+  await repo.add(file);
+  await repo.commit();
+  const runs = [await build({ parts: ['gateway'] }), await build({ parts: ['gateway'] }, machine({ arch: 'arm64' }))];
+  await publish(await joinUpdate(path.join(tmp, 'second'), runs.map((r) => r.out), { say: quiet }));
+  await repo.git('rm', '-q', file);
+  await repo.add('mesh/src/hub-agent.ts');
+  await repo.commit();
+  const { seen, on } = testedWith([file]);
+  await build({ base: '0.72.0', parts: ['head'] }, machine({ on }));
+  assert.deepEqual([seen.tubd, seen.mesh], [['old'], ['none']]);
+});
+
+test('a new core beside an older gateway says what they no longer share', async (t) => {
+  const { repo, build, first } = await published(t), heard = listen();
+  for (const file of MESH) await repo.add(file);
+  await repo.commit();
+  const { seen, on } = testedWith(MESH);
+  const { list } = await build({ parts: ['core', 'head'], deps: { say: heard.say } }, machine({ on }));
+  assert.deepEqual(list.parts.gateway, first.parts.gateway);
+  assert.match(heard.text(), /core .*gateway 0\.70\.0.*mesh\/src\/hub-render\.ts/);
+  assert.doesNotMatch(heard.text(), /hub\.ts|head 0\.70\.0/);
+  assert.deepEqual(seen.tubd.slice(0, 4), ['new', 'new', 'old', 'new']);
+  assert.deepEqual(seen.mesh, MESH.map(() => 'new'));
+});
+
+test('the archives are the same whatever the umask', async (t) => {
+  const repo = await repository(t), tmp = await scratch(t), umask = process.umask();
+  t.after(() => process.umask(umask));
+  const hashes = [];
+  for (const mask of [0o002, 0o022, 0o077]) {
+    process.umask(mask);
+    const out = path.join(tmp, String(mask)), modes = [];
+    const on = async (cmd, args) => { if (args[0] === 'build') modes.push(((await stat(path.join(args.at(-1), 'package.json')).catch(() => ({}))).mode ?? 0) & 0o777); };
+    const { parts } = await buildUpdate({ channel: 'stable', base: '0.70.0', out }, { repo: repo.dir, keys: KEYS, sh: machine({ on }).sh, now: NOW, say: quiet });
+    hashes.push([parts.dashboard.artifacts[0].sha256, parts.gateway.artifacts.find((a) => a.kind === 'files').sha256, ...modes]);
+  }
+  assert.deepEqual([hashes[1], hashes[2]], [hashes[0], hashes[0]]);
+  assert.ok(hashes[0].includes(0o644));
+});
+
+test('a line for the relay alone in ops/rebuild.json says that the core needs one', async (t) => {
+  const { repo, build } = await published(t);
+  await repo.write('ops/rebuild.json', '{"relay":"2027-01-04 node:22-alpine"}');
+  await repo.commit();
+  await rejects(build(), /relay needs core.*core needs a line in ops\/rebuild\.json too/);
+  await repo.write('ops/rebuild.json', '{"relay":"2027-01-04 node:22-alpine","core":"2027-01-04 node:22-alpine"}');
+  await repo.commit();
+  const { list } = await build();
+  assert.deepEqual(PARTS.filter((part) => list.parts[part].version === '0.71.0'), ['core', 'relay']);
+});
+
+test('a core that says it is another version is not shipped', async (t) => {
+  const repo = await repository(t), out = path.join(await scratch(t), 'out'), docker = machine();
+  for (const says of [{ version: '0.69.0', channel: 'stable' }, { version: '0.70.0', channel: 'nightly' }]) {
+    const run = async (cmd, args, options) => (cmd === 'docker' && args[0] === 'run' ? JSON.stringify(says) : docker.sh(cmd, args, options));
+    await rejects(buildUpdate({ channel: 'stable', base: '0.70.0', out }, { repo: repo.dir, keys: KEYS, sh: run, now: NOW, say: quiet }), /the core says it is/, out);
+  }
+});
+
+test('the previous list can be the one named of a replaced key', async (t) => {
+  const { build, tmp, first } = await published(t), text = await readFile(path.join(tmp, 'previous'), 'utf8');
+  const keys = { ...KEYS, stable: KEYS.nightly }, old = { stable: { key: KEYS.stable.split('\n')[1], sha256: sha(text) } };
+  await rejects(build({ deps: { keys } }), /signature/);
+  assert.deepEqual((await build({ deps: { keys, old } })).list.parts, first.parts);
 });

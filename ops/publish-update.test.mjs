@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { signed } from '../tubd/test/parts-kit.ts';
+import { sha, signed } from '../tubd/test/parts-kit.ts';
 import { cleanNightlies } from './nightlies.mjs';
 import { publishUpdate } from './publish-update.mjs';
 import { KEYS, SECRETS, fakeGithub, listen, quiet, scratch, writeUpdate } from './update-kit.mjs';
@@ -206,4 +206,168 @@ test('nothing is removed when the current list can\'t be trusted', async (t) => 
   github.releases.get('nightly').assets.set('tubs.signed.json', { data: Buffer.from(signed({ ...list, expires: '2020-01-01T00:00:00.000Z' }, SECRETS.nightly)), state: 'uploaded' });
   await clean();
   assert.ok(github.calls.some((c) => c.startsWith('delete')));
+});
+
+const uploadsTo = (github, tag) => github.calls.filter((c) => c.startsWith(`upload ${tag} `) || c.startsWith(`delete-asset ${tag} `)).length;
+
+test('a release that another run makes public meanwhile gets no more files', async (t) => {
+  for (const at of ['upload', 'delete-asset']) {
+    const { github, update, publish } = await setup(t), { dir } = await update();
+    const strays = Object.fromEntries(['a', 'b'].map((name) => [name, { data: Buffer.from(name), state: 'uploaded' }]));
+    github.releases.set('v0.70.0', { tagName: 'v0.70.0', isDraft: true, isPrerelease: false, assets: new Map(at === 'upload' ? [] : Object.entries(strays)) });
+    let once = false;
+    github.on = (action) => {
+      if (once && action === 'view') github.releases.get('v0.70.0').isDraft = false;
+      if (action === at) once = true;
+    };
+    await assert.rejects(publish(dir, '0.70.0'), /v0\.70\.0 is public already/);
+    assert.equal(uploadsTo(github, 'v0.70.0'), 1, at);
+    assert.ok(!github.calls.some((c) => c.startsWith('edit')));
+  }
+});
+
+test('of two updates published at once, the older never ends up as the current one', async (t) => {
+  // The older run waits before the command given, until the newer one is done.
+  for (const [channel, at] of [['nightly', 'upload'], ['nightly', 'edit'], ['stable', 'upload']]) {
+    const { github, update, publish, feed } = await setup(t), stable = channel === 'stable';
+    const first = await update({ version: stable ? '0.69.0' : nightly(2) });
+    await publish(first.dir, first.list.version);
+    const versions = stable ? ['0.70.0', '0.71.0'] : [nightly(1), nightly(0)];
+    const [older, newer] = [await update({ version: versions[0] }), await update({ version: versions[1] })];
+    let waited = false;
+    github.on = async (action, [tag]) => {
+      if (waited || action !== at || tag !== 'v' + versions[0]) return;
+      waited = true;
+      await publish(newer.dir, versions[1]);
+    };
+    await assert.rejects(publish(older.dir, versions[0]), /not newer than/);
+    assert.equal(feed(stable ? github.latest : 'nightly').version, versions[1], `${channel} ${at}`);
+    // Only what was sent to GitHub before the newer one was out is public.
+    assert.equal(github.releases.get('v' + versions[0]).isDraft, at === 'upload');
+  }
+});
+
+/** A release made some other way, with none of an update's files. */
+const plain = (github, tagName, more) => github.releases.set(tagName, { tagName, isDraft: false, isPrerelease: false, assets: new Map(), ...more });
+
+test('a current release without a list does not hide the last published one', async (t) => {
+  const { github, update, publish } = await setup(t);
+  for (const version of ['0.70.0', '0.72.0']) await publish((await update({ version })).dir, version);
+  plain(github, 'v0.73.0');
+  plain(github, 'v0.80.0', { isDraft: true });
+  github.latest = 'v0.73.0';
+  const old = await update({ version: '0.71.0' });
+  await assert.rejects(publish(old.dir, '0.71.0'), /0\.71\.0 is not newer than 0\.72\.0/);
+  assert.ok(!github.releases.has('v0.71.0'));
+  await publish((await update({ version: '0.74.0' })).dir, '0.74.0');
+  assert.equal(github.latest, 'v0.74.0');
+  // A list that isn't its release's own says nothing of what is newest.
+  plain(github, 'v0.75.0', { assets: new Map([['tubs.signed.json', github.releases.get('v0.70.0').assets.get('tubs.signed.json')]]) });
+  plain(github, 'v0.76.0');
+  github.latest = 'v0.76.0';
+  await assert.rejects(publish((await update({ version: '0.77.0' })).dir, '0.77.0'), /v0\.75\.0 has the list of 0\.70\.0/);
+});
+
+test('releases without any list are not taken for no releases', async (t) => {
+  for (const [version, tag, more] of [['0.70.0', 'v0.60.0', {}], [nightly(0), 'v' + nightly(1), { isPrerelease: true }], [nightly(0), 'nightly', { isPrerelease: true }]]) {
+    const { github, update, publish } = await setup(t), { dir } = await update({ version });
+    plain(github, tag, more);
+    if (tag === 'v0.60.0') github.latest = tag;
+    await assert.rejects(publish(dir, version), /none of the .* releases has a tubs\.signed\.json/, tag);
+    assert.deepEqual(github.writes(), []);
+  }
+  // Those of the other channel, and drafts, don't count.
+  const { github, update, publish } = await setup(t);
+  plain(github, 'v' + nightly(1), { isPrerelease: true });
+  plain(github, 'v0.60.0', { isDraft: true });
+  await publish((await update()).dir, '0.70.0');
+});
+
+test('a nightly feed that was lost is compared with the newest nightly, and mended by the same command', async (t) => {
+  const { github, update, publish, feed } = await setup(t);
+  const [zero, one, two] = [await update({ version: nightly(2) }), await update({ version: nightly(1) }), await update({ version: nightly(0) })];
+  await publish(one.dir);
+  await publish(two.dir);
+  github.releases.get('nightly').assets.clear();
+  await assert.rejects(publish(zero.dir), /not newer than/);
+  assert.equal(github.releases.get('nightly').assets.size, 0);
+  await assert.rejects(publish(one.dir), /not newer than/);
+  await publish(two.dir);
+  assert.equal(feed().version, two.list.version);
+});
+
+test('only the very same list finishes a public nightly', async (t) => {
+  const { github, update, publish, feed } = await setup(t), version = nightly(0);
+  const one = await update({ version: nightly(1) }), two = await update({ version });
+  await publish(one.dir);
+  github.on = (action, [tag]) => { if (action === 'upload' && tag === 'nightly') throw Error('cut off'); };
+  await assert.rejects(publish(two.dir), /cut off/);
+  github.on = () => {};
+  const other = await update({ version, change: (l) => ({ ...l, expires: new Date(Date.now() + 5 * DAY).toISOString() }) });
+  github.calls.length = 0;
+  await assert.rejects(publish(other.dir), /public already/);
+  assert.deepEqual(github.writes(), []);
+  assert.equal(feed().version, one.list.version);
+});
+
+test('the feed stays when something is wrong just before or after it moves', async (t) => {
+  const { github, update, publish, feed } = await setup(t);
+  const one = await update({ version: nightly(3) });
+  await publish(one.dir);
+  // A file that is gone once its release is public.
+  const two = await update({ version: nightly(2) });
+  let edited = false;
+  github.on = (action) => {
+    if (edited) github.releases.get('v' + two.list.version).assets.delete('head-arm64.tar.gz');
+    if (action === 'edit') edited = true;
+  };
+  await assert.rejects(publish(two.dir), /head-arm64\.tar\.gz of v.* is not public/);
+  assert.equal(feed().version, one.list.version);
+  // A feed that comes back as something else.
+  const three = await update({ version: nightly(1) });
+  let moved = false;
+  github.on = (action, [tag]) => {
+    if (moved) github.releases.get('nightly').assets.get('tubs.signed.json').data = Buffer.from('{}');
+    if (action === 'upload' && tag === 'nightly') moved = true;
+  };
+  await assert.rejects(publish(three.dir), /does not give the new nightly list back/);
+});
+
+test('a nightly release that is a draft stops everything', async (t) => {
+  const { github, update, publish } = await setup(t), { dir } = await update({ version: nightly(0) });
+  plain(github, 'nightly', { isDraft: true, isPrerelease: true });
+  await assert.rejects(publish(dir), /nightly release is a draft/);
+  assert.deepEqual(github.writes(), []);
+});
+
+test('a draft with a file that is not of the update stays one', async (t) => {
+  const { github, update, publish } = await setup(t), { dir } = await update();
+  github.on = (action, [, file]) => { if (action === 'upload' && file.endsWith('tubs.signed.json')) github.releases.get('v0.70.0').assets.set('more.txt', { data: Buffer.from('x'), state: 'uploaded' }); };
+  await assert.rejects(publish(dir, '0.70.0'), /has files that are not of this update/);
+  assert.equal(github.releases.get('v0.70.0').isDraft, true);
+});
+
+test('it says so when GitHub gives another release as the latest', async (t) => {
+  const { github, update, publish } = await setup(t), { dir } = await update();
+  let edited = false;
+  github.on = (action) => { if (edited) { plain(github, 'v0.60.0'); github.latest = 'v0.60.0'; } if (action === 'edit') edited = true; };
+  await assert.rejects(publish(dir, '0.70.0'), /another release as the latest/);
+});
+
+test('the last list signed with a replaced key can be followed, and nothing else signed with it', async (t) => {
+  const { github, update, publish, feed } = await setup(t);
+  const one = await update({ version: nightly(2) }), two = await update({ version: nightly(1) }), three = await update({ version: nightly(0) });
+  await publish(one.dir);
+  const keys = { ...KEYS, nightly: KEYS.stable }, text = await readFile(path.join(one.dir, 'tubs.signed.json'), 'utf8');
+  const old = { nightly: { key: KEYS.nightly.split('\n')[1], sha256: sha(text) } };
+  for (const next of [two, three]) await writeFile(path.join(next.dir, 'tubs.signed.json'), signed(next.list, SECRETS.stable));
+  await assert.rejects(publish(two.dir, undefined, { keys }), /signature/);
+  await assert.rejects(publish(two.dir, undefined, { keys, old: { nightly: { ...old.nightly, sha256: sha('other') } } }), /signature/);
+  await assert.rejects(publish(two.dir, undefined, { keys, old: { nightly: { ...old.nightly, key: KEYS.stable.split('\n')[1] } } }), /signature/);
+  assert.equal(feed().version, one.list.version);
+  await publish(two.dir, undefined, { keys, old });
+  assert.equal(feed().version, two.list.version);
+  // Whoever has the old key signs another list.
+  github.releases.get('nightly').assets.get('tubs.signed.json').data = Buffer.from(signed(one.list, SECRETS.nightly) + ' ');
+  await assert.rejects(publish(three.dir, undefined, { keys, old }), /signature/);
 });

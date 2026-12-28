@@ -1,16 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
 import { chmod, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openList } from '../tubd/src/parts/list.ts';
-import { signed } from '../tubd/test/parts-kit.ts';
+import { sha, signed } from '../tubd/test/parts-kit.ts';
 import { joinUpdate } from './join-update.mjs';
 import { makeKey } from './make-key.mjs';
+import { readOldKeys } from './old-keys.mjs';
 import { signUpdate } from './sign-update.mjs';
 import { KEYS, SECRETS, listen, quiet, scratch, writeRun, writeUpdate } from './update-kit.mjs';
-import { sh } from './updates.mjs';
+import { checkList, sh, urlOf } from './updates.mjs';
 
 const command = (name) => fileURLToPath(new URL(name, import.meta.url));
 
@@ -60,11 +62,7 @@ test('only a key that is yours alone, and the one instances have, signs', async 
   await refused(at('a'), /not the stable key/, await file('nightly', SECRETS.nightly.export({ type: 'pkcs8', format: 'pem' })));
   await refused(at('a'), /Ed25519/, await file('ec', generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ type: 'pkcs8', format: 'pem' })));
   await refused(at('a'), /no private key/, await file('public', KEYS.stable));
-  // The key itself in place of its file: it must not come back in the message.
-  const pem = await readFile(key, 'utf8');
-  const err = await sh(process.execPath, [command('sign-update.mjs'), at('a'), pem]).catch((e) => e);
-  assert.match(err.message, /can't be opened \(ENOENT\)/);
-  assert.ok(!err.message.slice(err.message.indexOf('failed:')).includes(pem.split('\n')[1]));
+  await assert.rejects(signUpdate(at('a'), 'c2VjcmV0/c2VjcmV0', { keys: KEYS, say: quiet }), (err) => /can't be opened \(ENOENT\)/.test(err.message) && !err.message.includes('c2Vj'));
   await signUpdate(path.join(tmp, 'a'), key, { keys: KEYS, say: quiet });
 });
 
@@ -145,4 +143,84 @@ test('runs of different updates are not joined', async (t) => {
   await assert.rejects(joinUpdate(at('out'), [at('amd'), at('arm')], { say: quiet }), /sites-arm64\.tar\.gz is not the file/);
   assert.deepEqual(await readdir(at('out')), []);
   await assert.rejects(joinUpdate(at('old'), [at('amd'), at('arm')], { say: quiet }), /not empty/);
+});
+
+test('no command repeats a key it was given by mistake', async (t) => {
+  const { tmp, key, at } = await setup(t), pem = await readFile(key, 'utf8'), body = pem.split('\n')[1];
+  await writeRun(at('a'));
+  const before = (await readdir(tmp)).sort();
+  const cases = [
+    ['sign-update.mjs', (k) => [k, at('a')]], ['sign-update.mjs', (k) => [at('a'), k]],
+    ['make-key.mjs', (k) => [k, 'x']], ['make-key.mjs', (k) => ['stable', k]],
+    ['join-update.mjs', (k) => [k, 'x', 'y']], ['join-update.mjs', (k) => ['x', at('a'), k]],
+    ['publish-update.mjs', (k) => [k]], ['publish-update.mjs', (k) => [at('a'), k]],
+    ['build-update.mjs', (k) => [k, '0.1.0', 'x']], ['build-update.mjs', (k) => ['stable', k, 'x']], ['build-update.mjs', (k) => ['stable', '0.1.0', k]],
+    ['build-update.mjs', (k) => ['stable', '0.1.0', 'x', '--previous', k]], ['build-update.mjs', (k) => ['stable', '0.1.0', 'x', '--parts', k]],
+  ];
+  // As it is in the file, with its lines joined, and without its first and last line.
+  for (const given of [pem, pem.trim().replaceAll('\n', ' '), body]) for (const [name, args] of cases) {
+    const { status, stdout, stderr } = spawnSync(process.execPath, ['--no-warnings', command(name), ...args(given)], { cwd: tmp, encoding: 'utf8' });
+    assert.equal(status, 1, name);
+    assert.ok(!(stdout + stderr).includes(body.slice(20, 40)), `${name} repeats the key`);
+    assert.match(stderr, /holds a key/, name);
+  }
+  assert.deepEqual((await readdir(tmp)).sort(), before);
+  // Any other text that is no folder isn't repeated either.
+  await assert.rejects(signUpdate('c2VjcmV0/c2VjcmV0', key, { keys: KEYS, say: quiet }), (err) => /not a folder/.test(err.message) && !err.message.includes('c2Vj'));
+  await assert.rejects(signUpdate(key, at('a'), { keys: KEYS, say: quiet }), /not a folder/);
+});
+
+test('a key file of another user is refused', async (t) => {
+  const { at, refused } = await setup(t), uid = process.getuid();
+  await writeRun(at('a'));
+  t.mock.method(process, 'getuid', () => uid + 1);
+  await refused(at('a'), /others can read/);
+});
+
+test('a list that changes while it is signed is not written', async (t) => {
+  const { at, refused } = await setup(t), { stringify } = JSON;
+  await writeRun(at('a'));
+  t.mock.method(JSON, 'stringify', (value, ...more) => stringify(value?.target ? { ...value, revision: 'b'.repeat(40) } : value, ...more));
+  await refused(at('a'), /says something else/);
+});
+
+test('a part of another channel is no part of a list', async (t) => {
+  const { at } = await setup(t), version = '0.69.0-nightly.20261201000000';
+  const change = (l) => ({ ...l, parts: { ...l.parts, head: { ...l.parts.head, version, artifacts: l.parts.head.artifacts.map((a) => ({ ...a, url: urlOf(version, a.url.split('/').at(-1)) })) } } });
+  const list = await writeRun(at('a'), { change });
+  assert.throws(() => checkList(list), /head 0\.69\.0-nightly\.20261201000000 is not from the stable channel/);
+});
+
+test('runs whose shared archives differ are not joined', async (t) => {
+  const { at } = await setup(t);
+  await writeRun(at('amd'), { arches: ['amd64'] });
+  await writeRun(at('arm'), { arches: ['arm64'], shared: 'other' });
+  await assert.rejects(joinUpdate(at('out'), [at('amd'), at('arm')], { say: quiet }), /dashboard\.tar\.gz is not the same in both runs/);
+  assert.deepEqual(await readdir(at('out')).catch(() => []), []);
+});
+
+test('kept parts can come from the one list named of a replaced key', async (t) => {
+  const { at, refused } = await setup(t), next = generateKeyPairSync('ed25519');
+  const previous = await writeUpdate(at('old')), text = signed(previous, SECRETS.stable);
+  await writeRun(at('a'), { version: '0.71.0', parts: ['dashboard'], previous });
+  await writeFile(at('next'), next.privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
+  const keys = { ...KEYS, stable: next.publicKey.export({ type: 'spki', format: 'pem' }) }, old = { stable: { key: KEYS.stable.split('\n')[1], sha256: sha(text) } };
+  await refused(at('a'), /signature/, { file: at('next'), keys });
+  await refused(at('a'), /signature/, { file: at('next'), keys, old: { stable: { ...old.stable, sha256: sha('x') } } });
+  await signUpdate(at('a'), at('next'), { keys, old, say: quiet });
+  // It never signs, or opens, anything new.
+  await writeRun(at('b'), { version: '0.71.0', parts: ['dashboard'], previous });
+  await refused(at('b'), /not the stable key/, { keys, old });
+});
+
+test('ops/old-keys.json names a key and one list for each channel, or nothing', async (t) => {
+  const { at } = await setup(t), key = KEYS.stable.split('\n')[1], sha256 = sha('x');
+  assert.deepEqual(readOldKeys(), {});
+  for (const [value, message] of [[{ beta: { key, sha256 } }, /beta/], [{ stable: { key } }, /stable/], [{ stable: { key, sha256: 'x' } }, /stable/], [{ stable: { key: 'x', sha256 } }, /stable/],
+    [{ stable: { key, sha256, any: true } }, /stable/], [[], /old-keys/]]) {
+    await writeFile(at('old.json'), JSON.stringify(value));
+    assert.throws(() => readOldKeys(at('old.json')), message);
+  }
+  await writeFile(at('old.json'), JSON.stringify({ stable: { key, sha256 } }));
+  assert.deepEqual(readOldKeys(at('old.json')), { stable: { key, sha256 } });
 });

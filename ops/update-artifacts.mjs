@@ -26,7 +26,7 @@ async function inspect(sh, image, format) {
 async function pack(sh, dir, file, names) {
   const list = file + '.names';
   await writeFile(list, names.map((n) => n + '\0').join(''));
-  await sh('tar', ['--format=ustar', '--sort=name', '--owner=0', '--group=0', '--numeric-owner', '--mtime=@0',
+  await sh('tar', ['--format=ustar', '--sort=name', '--owner=0', '--group=0', '--numeric-owner', '--mtime=@0', '--mode=a=rX,u+w',
     '-czf', file, '-C', dir, '--null', '--verbatim-files-from', `--files-from=${list}`]);
   await rm(list);
 }

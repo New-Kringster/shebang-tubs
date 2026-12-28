@@ -245,6 +245,9 @@ test('a load that was cut off is picked up again', async (t) => {
 });
 
 test('an archive of files is unpacked whole, once', async (t) => {
+  // tubd's own, in its container. The modes below are what it leaves of an archive's.
+  const umask = process.umask(0o022);
+  t.after(() => process.umask(umask));
   const { server, store, make, files, left } = await setup(t);
   const archive = tgz([{ name: './', type: '5', mode: 0o755 }, { name: './run', data: 'binary', mode: 0o755 }, { name: 'sub/a.txt', data: 'a'.repeat(700) },
     { name: 'PaxHeader', type: 'x', data: '30 mtime=1766880000.123456789\n' }, { name: 'empty', data: '' }]);
