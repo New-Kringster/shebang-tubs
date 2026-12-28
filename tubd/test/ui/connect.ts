@@ -81,12 +81,17 @@ try {
     await page.waitForURL('**#/tub/flashdeck/services');
     await page.waitForSelector('.net-svc');
     await open('relay-hosted','services');
-    await page.locator('.svc-inc').filter({hasText:'Webhook inbox'}).getByText('Apps').click();
+    await page.locator('.svc-inc').getByRole('button',{name:'Show apps using Webhook inbox'}).click();
     await page.getByText('2 inboxes').waitFor();
     await page.keyboard.press('Escape');
-    await page.locator('.svc-inc').filter({hasText:'MQTT by shebang'}).getByText('Apps').click();
+    await page.locator('.svc-inc').getByRole('button',{name:'Show apps using MQTT by shebang'}).click();
     await page.getByText('2 MQTT logins').waitFor();
     assert.equal(await page.locator('.relay-dialog .grant-row').count(),1);
+    await page.keyboard.press('Escape');
+    // Beta is said once, by the heading, and a row's limits are in its popup.
+    assert.equal(await page.locator('[data-section=services] .tag').count(),1);
+    await page.getByRole('button',{name:'Show apps using TURN by shebang'}).click();
+    await page.locator('.service-limits').getByText('3 at once, per app').waitFor();
     await open('public','services');
     await page.locator('.beta-open').waitFor();
     assert.equal(await page.locator('.limits-disclosure,.access-table').count(),0);

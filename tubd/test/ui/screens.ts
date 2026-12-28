@@ -262,44 +262,16 @@ export const SCREENS: Screen[] = [
     if (items !== 2) throw new Error(`Expected SbIS and MESH, got ${items} services`);
     if (await p.locator('.wizard .tag-beta, .wizard .beta-code').count()) throw new Error('onboarding shows the beta');
   } },
-  {
-    name: 'settings-services-limits',
-    hash: '#/settings/services',
-    // The account row comes a moment later and moves the list: wait for it before hovering.
-    ready: '.svc-account .btn',
-    screenOnly: true,
-    then: async (p) => {
-      const tag = p.locator('.tag-limits').first();
-      await tag.evaluate(el => el.scrollIntoView({ block: 'center' }));
-      if ((p.viewportSize()?.width ?? 1000) < 600) await tag.tap();
-      else {
-        // From outside it, so the pointer enters it, once the page has settled (fonts move the list).
-        await p.waitForTimeout(600);
-        await p.mouse.move(1, 1);
-        await tag.hover({ position: { x: 20, y: 8 } });
-      }
-      await p.waitForSelector('#pop:popover-open');
-    },
-  },
-  {
-    name: 'settings-services-email-limits',
-    hash: '#/settings/services',
-    // The account row comes a moment later and moves the list: wait for it before hovering.
-    ready: '.svc-account .btn',
-    screenOnly: true,
-    then: async (p) => {
-      const tag = p.locator('.tag-limits').nth(1);
-      await tag.evaluate(el => el.scrollIntoView({ block: 'center' }));
-      if ((p.viewportSize()?.width ?? 1000) < 600) await tag.tap();
-      else {
-        // From outside it, so the pointer enters it, once the page has settled (fonts move the list).
-        await p.waitForTimeout(600);
-        await p.mouse.move(1, 1);
-        await tag.hover({ position: { x: 20, y: 8 } });
-      }
-      await p.waitForSelector('#pop:popover-open');
-    },
-  },
+  { name: 'settings-services-limits', hash: '#/settings/services', ready: '.svc-name', screenOnly: true, then: async (p) => {
+    await p.getByRole('button', { name: 'Show apps using TURN by shebang' }).click();
+    await p.waitForSelector('.relay-dialog .service-limits');
+    await p.waitForSelector('.relay-dialog .grant-row, .relay-dialog .grant-list .muted');
+  } },
+  { name: 'settings-services-email-limits', hash: '#/settings/services', ready: '.svc-name', screenOnly: true, then: async (p) => {
+    await p.getByRole('button', { name: 'Show apps using Email by shebang' }).click();
+    await p.waitForSelector('.relay-dialog .service-limits');
+    await p.waitForSelector('.relay-dialog .grant-row, .relay-dialog .grant-list .muted');
+  } },
   // Outside the beta, onboarding never asks for the access code: that is in Settings.
   { name: 'onboarding-services-public', mode: 'web-public', hash: '#/welcome/2', ready: '.wizard .svc-connected', then: async (p) => {
     await p.waitForSelector('.wizard .svc-inc:nth-child(2)');
@@ -628,7 +600,7 @@ export const SCREENS: Screen[] = [
     if (await p.locator('h3.group-head:has-text("MQTT and TURN")').count()) throw new Error('MQTT and TURN show outside the beta');
   } },
   // Beta services and the account comparison.
-  { name: 'settings-services-beta', hash: '#/settings/services', ready: '.svc-beta-head', then: async (p) => {
+  { name: 'settings-services-beta', hash: '#/settings/services', ready: '[data-section=services] > summary .tag-beta', then: async (p) => {
     await p.waitForSelector('[data-section=services] .fold-body > .svc-footer:last-child .identity-card');
     if (await p.locator('.beta-code').count()) throw new Error('an account in the beta is asked for the code');
   } },
@@ -1042,8 +1014,8 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('dialog .tpl-file');
   } },
   // Account and setup dialogs in Settings.
-  { name: 'settings-convert', mode: 'shebang-owner', hash: '#/settings/account', ready: '[data-section=account] button:has-text("Switch to local sign-in")', screenOnly: true, then: async p => {
-    await p.locator('[data-section=account] button:has-text("Switch to local sign-in")').click();
+  { name: 'settings-convert', mode: 'shebang-owner', hash: '#/settings/account', ready: '[data-section=account] button:has-text("Set up")', screenOnly: true, then: async p => {
+    await p.locator('[data-section=account] button:has-text("Set up")').click();
     await p.waitForSelector('dialog input[name=username]');
   } },
   { name: 'settings-password', hash: '#/settings/account', ready: '[data-section=account] .btn:has-text("Change password")', screenOnly: true, then: async p => {
@@ -1129,7 +1101,7 @@ export const SCREENS: Screen[] = [
   // The owner's shebang account by what it gives Tubs: a name and an email, a name, or neither. Its ID is never shown.
   ...['email', 'email-other', 'name', 'name-other', 'bare', 'bare-other', 'older'].map((gives): Screen => ({
     name: `account-gives-${gives}`, mode: `owner-${gives}`, hash: '#/settings/account', ready: '[data-section=services] .svc-footer .account-photo', then: async p => {
-      await p.waitForSelector('[data-section=account] .btn-danger'); // Unlink: it counts as linked.
+      await p.waitForSelector('[data-section=account] .account-portrait'); // It counts as linked.
       if (await p.evaluate(() => /[0-9a-f]{8}-[0-9a-f]{4}-/.test(document.body.innerText))) throw new Error('the account ID is on the page');
     } })),
   ...['email', 'name', 'bare'].map((gives): Screen => ({
@@ -1617,7 +1589,7 @@ export const SCREENS: Screen[] = [
     await p.getByLabel('Custom on').click();
     await p.locator('[data-provider=custom] .signin-note:not(:empty)').waitFor();
   } },
-  { name: 'settings-services', hash: '#/settings/services', ready: '.service-usage .account-stat' },
+  { name: 'settings-services', hash: '#/settings/services', ready: '.svc-reading' },
   // The owner agreed to older terms: asked once, then a notice until they answer.
   { name: 'terms-changed', mode: 'terms-changed', hash: '#/', ready: '.terms-dialog[open] .terms-changes li', screenOnly: true },
   { name: 'terms-changed-later', mode: 'terms-changed', hash: '#/', ready: '.terms-dialog[open]', then: async p => {

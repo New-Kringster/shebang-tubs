@@ -251,7 +251,9 @@ Use six pages in a menu on the left: General, Account, Apps, Network, Agents and
 - Build every row with `identityCard`: a name, a short line on it if the name needs one, and its control at the right end. Put readings that nobody edits side by side with `settingFact`, the label small above the value. Split rows with thin lines. Do not put a card inside a section's card.
 - Row text starts in one of two places: level with the heading, or beside a 32 px mark. Give a mark only to a person or a brand. Do not add an icon to decorate a name.
 - Use one outlined button style in rows. Keep the white button for something waiting to be done, such as Update now.
-- Show the connected identity once with its provider mark and action. Keep sign-in and service connections separate. Place the Shebang account and sign-in note below all service controls.
+- Show the connected identity once with its provider mark and action. Keep sign-in and service connections separate. Place the services account below all service controls.
+- Shebang services are one list, whatever opened them: say Beta once, beside the heading, with a note on what it gives. A service's row is its mark, its name, what it is for and its switch. Pressing the row opens the apps that use it and its limits, so neither needs a button or a tag on the row. A reading shows only once something is used, and names its limit only when that is near. Usage and limits holds every total.
+- Never leave a button or a line on its own under a row. Give it a row with a name, or fold it into the row it belongs to.
 - Use the instance image on Home, on the phone’s Overview button and in its own card in General. The sailor hat is the default. A camera badge marks the editable image there. Reuse the tub icon picker for library icons, colours and uploads.
 - Pair the account holder’s photo or initial with a small Shebang badge at the lower right. Reserve the standalone logo for provider actions. Show Manage account for a Shebang session, and keep verification inside the provider’s own frame.
 - Lead with saved settings. Put setup fields in a dialog and keep errors beside the fields.

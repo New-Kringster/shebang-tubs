@@ -159,7 +159,7 @@ try {
   await page.evaluate(() => window.postMessage({ source: 'shebang-account', type: 'signed-out' }, location.origin));
   await page.keyboard.press('Escape');
   assert.ok(!writes.some(w => w.path === '/v1/session'));
-  await account.getByText('Unlink').click();
+  await account.getByRole('button', { name: 'Set up' }).click();
   await page.fill('dialog input[name=username]', 'local-owner');
   const passwords = page.locator('dialog input[type=password]');
   await passwords.first().fill('stand-in password');
