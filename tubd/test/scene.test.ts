@@ -39,10 +39,10 @@ describe('The week at sea', () => {
     const { read } = weekLevels({ at: [], cpu: [], step: HOUR }, 20, now, 30);
     assert.ok(read.every((v) => v === 0));
   });
-  it('keeps Tubbie and the present inside the card at every width', () => {
+  it('keeps Tubbie inside the card and ends the week at its edge at every width', () => {
     for (const width of [280, 330, 559, 560, 859, 860, 1100, 1200]) {
       const at = layout(width);
-      assert.ok(at.left > 0 && at.left + at.size <= width && at.now > 0 && at.now < width, String(width));
+      assert.ok(at.left > 0 && at.left + at.size <= width && at.now === width, String(width));
     }
   });
 });

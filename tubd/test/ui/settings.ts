@@ -54,7 +54,7 @@ try {
   await page.context().addCookies([{ name: 'mock', value: 'shebang-owner', url: mock.url }]);
   await visit('account');
   // Six pages, whatever Advanced says, and every section on one of them.
-  const pages = { general: ['about', 'updates', 'source', 'alerts'], account: ['account', 'github', 'services'],
+  const pages = { general: ['about', 'profile', 'updates', 'source', 'alerts'], account: ['account', 'github', 'services'],
     apps: ['signin', 'analytics', 'keys'], network: ['public', 'connect', 'sharing', 'mesh'],
     agents: ['agents', 'rules', 'key'], storage: ['snapshots', 'offsite', 'disks'] };
   const current = () => page.locator('.set-link[aria-current]').getAttribute('data-page');
@@ -197,11 +197,18 @@ try {
   await visit('updates');
   const updates = page.locator('.update-panel');
   const saveUpdates=updates.getByText('Save settings');
-  await updates.getByText('Release channel').waitFor();
+  await updates.getByRole('radiogroup',{name:'Release channel'}).waitFor();
   assert.equal(await updates.locator('.release-choice canvas').count(),2);
   assert.equal(await updates.locator(':scope > button:last-child').innerText(),'Save settings');
   assert.equal(await saveUpdates.isVisible(),false);
+  // The channel in use holds its version and the update button. The other one asks for a save once picked.
+  const inUse=updates.locator('.release-choice[data-channel=stable] .release-foot');
+  assert.equal(await inUse.locator('strong').innerText(),'Tubs Stable 0.67.0');
+  assert.equal(await inUse.getByRole('button',{name:'Update now'}).isEnabled(),true);
+  assert.equal(await updates.getByText('Save to switch').isVisible(),false);
   await updates.getByLabel('Nightly Beta',{exact:true}).check();
+  assert.equal(await updates.getByText('Save to switch').isVisible(),true);
+  assert.equal(await inUse.getByRole('button',{name:'Update now'}).isDisabled(),true);
   assert.equal(await saveUpdates.isVisible(),true);
   await updates.getByLabel('Stable Beta',{exact:true}).check();
   assert.equal(await saveUpdates.isVisible(),false);
@@ -210,7 +217,7 @@ try {
   await updates.getByLabel('Start hour UTC').selectOption('20');
   assert.equal(await saveUpdates.isDisabled(),true);
   await updates.getByLabel('Start hour UTC').selectOption('18');
-  await updates.getByText('Release channel').waitFor();
+  await updates.getByRole('radiogroup',{name:'Release channel'}).waitFor();
   assert.equal(await updates.locator('.release-choice canvas').count(),2);
   assert.equal(await updates.locator(':scope > button:last-child').innerText(),'Save settings');
   assert.equal(await saveUpdates.isVisible(),false);

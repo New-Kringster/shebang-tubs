@@ -1,7 +1,7 @@
 // The scenes in Settings, General: this instance at sea, the two release
 // channels as day and night, and the star for the project. The sea is a
-// chart: its surface is the machine's CPU over the last seven days, and
-// Tubbie floats at the reading now.
+// chart: its surface is the machine's CPU over the last seven days, from edge
+// to edge, and Tubbie rides it.
 import {
   aurora, clamp, color, colors, cores, Dots, FOAM, inStar, MINT, moon, NIGHT_SEA, play, ring, SEA, seeded, shade, stars, still, sun, threshold,
 } from './dots.js';
@@ -40,9 +40,9 @@ class Sea {
     /** The surface at rest, in dots, and which columns were read. */
     this.line = new Float32Array(1);
     this.read = new Uint8Array(1);
-    /** The level now, 0-1 of the scale. */
-    this.rest = 0;
-    /** @type {{ x: number, y: number, value: number } | null} */
+    /** The level Tubbie rides at, in dots. */
+    this.ride = 0;
+    /** @type {{ x: number, y: number, value: number, ride: number } | null} */
     this.peak = null;
     /** What a sleeper dreams. @type {((g: Dots) => void) | undefined} */
     this.zs = undefined;
@@ -64,20 +64,23 @@ class Sea {
     const now = setup.cpu ?? (setup.week.cpu.at(-1) ?? 0) / 100;
     const { level, read } = weekLevels(setup.week, columns, Date.now(), top);
     soften(level, at.phone ? 2 : 4);
-    this.rest = (now * 100) / top;
+    const rest = (now * 100) / top;
     this.read = new Uint8Array(g.w).fill(1);
     this.read.set(read);
     this.line = new Float32Array(g.w);
-    const lead = Math.round(24 / g.dot);
+    const lead = Math.round(12 / g.dot);
     for (let x = 0; x < g.w; x++) {
-      const v = x >= columns ? this.rest : /** @type {number} */ (level[x]);
-      // The last readings meet the water Tubbie floats in.
-      const t = clamp((x - columns + lead) / lead), blend = x < columns ? v + (this.rest - v) * t * t * (3 - 2 * t) : v;
+      const v = x >= columns ? rest : /** @type {number} */ (level[x]);
+      // The last hour ends at the reading now.
+      const t = clamp((x - columns + lead) / lead), blend = v + (rest - v) * t * t * (3 - 2 * t);
       this.line[x] = (at.low - (at.low - at.high) * clamp(blend)) / g.dot;
     }
+    // Tubbie sits on the swell below, a little high in it, so a short spike only laps at the shirt.
+    const under = [...this.line.slice(Math.round((at.left + at.size * 0.2) / g.dot), Math.round((at.left + at.size * 0.85) / g.dot))].sort((a, b) => a - b);
+    this.ride = under[Math.floor(under.length * 0.3)] ?? at.low / g.dot;
     let best = -1;
-    for (let x = Math.round(at.pad / g.dot); x < columns - lead; x++) if (read[x] && (best < 0 || /** @type {number} */ (level[x]) > /** @type {number} */ (level[best]))) best = x;
-    this.peak = best < 0 ? null : { x: best * g.dot, y: /** @type {number} */ (this.line[best]) * g.dot, value: Math.round(Math.max(...setup.week.cpu)) };
+    for (let x = 0; x < columns; x++) if (read[x] && (best < 0 || /** @type {number} */ (this.line[x]) < /** @type {number} */ (this.line[best]))) best = x;
+    this.peak = best < 0 ? null : { x: best * g.dot, y: /** @type {number} */ (this.line[best]) * g.dot, value: Math.round(Math.max(...setup.week.cpu, now * 100)), ride: this.ride * g.dot };
   }
   /** The surface at a column, in dots. @param {number} x @param {number} time */
   surface(x, time) {
@@ -161,7 +164,7 @@ function spots(at) {
   if (wide) {
     const y = height - 146, col = (width - 2 * pad) / 4;
     return {
-      ring: 92, cores: { x: pad, y: y + 60, w: Math.min(130, col - 20), h: 44 }, memory: { x: pad + col, y: y + 12 }, disk: { x: pad + col * 2, y: y + 12 },
+      ring: 92, cores: { x: pad, y: y + 60, w: Math.min(150, col - 20), h: 54 }, memory: { x: pad + col, y: y + 12 }, disk: { x: pad + col * 2, y: y + 12 },
       words: { cores: { x: pad, y }, memory: { x: pad + col + 108, y: y + 22 }, disk: { x: pad + col * 2 + 108, y: y + 22 }, tubs: { x: pad + col * 3 + 10, y } },
       marks: { x: pad + col * 3 + 10, y: y + 62, size: 36, room: col - 10 },
     };
@@ -191,11 +194,15 @@ function words(at, setup, peak) {
   if (setup.uptime) out.push({ x: pad, y: top + (phone ? 38 : 44) + title + (phone ? 10 : 16), text: setup.uptime, size: 15, weight: 600, color: '#d2d3d4' });
   out.push(
     { x: pad, y: at.low + (phone ? 22 : 34), text: 'CPU, last 7 days', size: 12.5, weight: 650, color: '#e6fbff', kind: 'on-water' },
-    { x: at.now - 6, y: at.low + (phone ? 22 : 34), text: 'Now', size: 12.5, weight: 650, color: '#e6fbff', kind: 'on-water' },
+    { x: at.now - pad, y: at.low + (phone ? 22 : 34), text: 'Now', size: 12.5, weight: 650, color: '#e6fbff', right: true, kind: 'on-water' },
   );
   if (peak && peak.value > 0) {
     const text = 'Peak ' + peak.value + '%', half = text.length * 3.5;
-    out.push({ x: clamp(peak.x - half, pad, at.now - half * 2 - 34), y: peak.y - 24, text, size: 12.5, weight: 650, color: '#e6fbff', kind: 'on-water' });
+    // A peak just short of Tubbie has its label beside the snout.
+    const x = clamp(peak.x - half, pad, (peak.x < at.left + 6 ? at.left - 2 : at.now - pad) - half * 2);
+    // Under Tubbie it goes in the water, or it would be written across the shirt.
+    const behind = x + half * 2 > at.left && x < at.left + at.size;
+    out.push({ x, y: behind ? Math.max(peak.y, peak.ride) + (phone ? 6 : 12) : peak.y - 24, text, size: 12.5, weight: 650, color: '#e6fbff', kind: 'on-water' });
   }
   /** @param {{ x: number, y: number }} p @param {string} name @param {string} value @param {string} [sub] */
   const reading = (p, name, value, sub) => {
@@ -254,7 +261,7 @@ export function setupScene(act) {
       const span = document.createElement('span');
       span.textContent = w.text;
       if (w.kind) span.className = w.kind;
-      Object.assign(span.style, { left: w.x + 'px', top: w.y + 'px', fontSize: w.size + 'px', fontWeight: String(w.weight ?? 500), color: w.color ?? '#fff', letterSpacing: (w.spacing ?? 0) + 'em' });
+      Object.assign(span.style, { [w.right ? 'right' : 'left']: (w.right ? at.width - w.x : w.x) + 'px', top: w.y + 'px', fontSize: w.size + 'px', fontWeight: String(w.weight ?? 500), color: w.color ?? '#fff', letterSpacing: (w.spacing ?? 0) + 'em' });
       return span;
     }));
     const { x, y, size } = spots(at).marks;
@@ -270,7 +277,7 @@ export function setupScene(act) {
     const step = clamp(t - before, 0, 0.3) / 1.3;
     before = t;
     dark = still() ? aim : dark < aim ? Math.min(aim, dark + step) : Math.max(aim, dark - step);
-    const g = sea.g, level = (at.low - (at.low - at.high) * clamp(sea.rest)) / g.dot;
+    const g = sea.g, level = sea.ride;
     const u = t % TURN, asleep = dark > 0.5;
     floatMascot(tubbie, at.size, t / 5, asleep ? lidAt(u) : u % 6 < 0.15 && u > 1 ? 0.17 : 1);
     sea.zs = asleep ? (sheet) => dreams(sheet, u, (at.left + at.size * 0.24) / g.dot, level - (at.size * 0.6) / g.dot, at.size / g.dot) : undefined;
@@ -369,7 +376,7 @@ async function picture(setup, night, el) {
   x.fillStyle = '#030507';
   x.fillRect(0, 0, at.width, at.height);
   x.imageSmoothingEnabled = false;
-  const dot = sea.g.dot, level = at.low - (at.low - at.high) * clamp(sea.rest), top = level - at.size * AFLOAT;
+  const dot = sea.g.dot, top = sea.ride * dot - at.size * AFLOAT;
   x.drawImage(sea.g.canvas, 0, 0, sea.g.w * dot, sea.g.h * dot);
 
   const root = mascot();
@@ -393,6 +400,7 @@ async function picture(setup, night, el) {
     x.fillStyle = w.color ?? '#fff';
     x.shadowColor = w.kind === 'on-water' ? '#002b4a' : '#000a';
     x.shadowBlur = w.kind === 'title' ? 60 : w.kind === 'on-water' ? 14 : 8;
+    x.textAlign = w.right ? 'right' : 'left';
     x.fillText(w.text, w.x, w.y + w.size * 0.834);
     if (w.kind === 'version') {
       x.fillStyle = '#ffffff4a';
@@ -400,6 +408,7 @@ async function picture(setup, night, el) {
     }
   }
   x.shadowBlur = 0;
+  x.textAlign = 'left';
   x.letterSpacing = '0px';
   const place = spots(at).marks;
   x.imageSmoothingEnabled = true;
@@ -527,7 +536,7 @@ export function channelScene(night) {
     } else {
       for (let y = 0; y < level; y++) for (let x = 0; x < g.w; x++) g.dither(x, y, SKY, 0.6 * (1 - Math.hypot((x - x0) / (g.w * 0.6), (y - y0) / (g.h * 0.7))));
     }
-    g.hush(small ? g.w : night ? 74 : 54, small ? 23 : 24);
+    g.hush(small ? g.w : night ? 86 : 64, small ? 23 : 30, small ? undefined : 44);
     if (night) moon(g, x0, y0, small ? 8 : 10);
     else sun(g, x0, y0, small ? 8 : 11, time);
     const top = (/** @type {number} */ x) => level + Math.sin(x * 0.09 + time * 1.4) * 1.6 + Math.sin(x * 0.21 - time) * 0.8;
@@ -563,26 +572,6 @@ export function channelScene(night) {
 }
 
 // ---- What an update still has to do ------------------------------------------------
-
-/** The way from this version to the next: dots that turn solid where it arrives. @param {boolean} moving while it is under way */
-export function updateTrack(moving) {
-  const g = new Dots(200, 18), el = g.canvas;
-  el.classList.add('update-track');
-  play(el, (time) => {
-    const wide = el.parentElement?.clientWidth ?? 0;
-    if (wide && Math.ceil(wide / g.dot) !== g.w) g.resize(wide, 18);
-    g.clear();
-    const mid = Math.floor(g.h / 2);
-    for (let x = 8; x < g.w - 8; x++) {
-      const v = x / g.w, pulse = Math.exp(-(((x - ((time * (moving ? 70 : 34)) % (g.w * 1.4))) / 12) ** 2));
-      for (let y = -1; y < 2; y++) g.dither(x, mid + y, MINT, (moving ? 0.2 : 0.1 + v * 0.95) + pulse * 0.6);
-    }
-    g.disc(3.5, mid, 3, color('#d2d3d4'));
-    g.disc(g.w - 5, mid, 4, MINT, moving ? 0.35 : 1);
-    g.show();
-  });
-  return el;
-}
 
 // ---- The star for the project --------------------------------------------------------
 
