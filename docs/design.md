@@ -1334,8 +1334,8 @@ in-memory history, skipping container statistics and disk walks.
 
 **The layout and the look.** A black frame holds the main icon rail
 and the current page. The rail moves to the bottom on phones. A tub's
-sections are a row of named tabs, which scrolls sideways on phones. Warning
-dots mark sections that need a look.
+sections are a row of named tabs. On phones a button opens them as a menu.
+Warning dots mark sections that need a look.
 Activity opens in a drawer. Leaving a page with unsaved Files or Limits edits
 asks first. Deploying under a name already in use says it replaces
 that tub's code.

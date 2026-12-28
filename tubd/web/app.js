@@ -5078,7 +5078,7 @@ function accountMeters(usage) {
   return h('div',{class:'account-meters'},usageItems(usage).map(usageMeter));
 }
 
-// ---- Grids the owner arranges: Overview, At a glance, a tub's pages ---------
+// ---- Grids the owner arranges: the home and a tub's Overview, a tub's pages ---------
 //
 // Twelve columns on a wide screen, six on a narrow one, one on a phone. Each
 // thing on a grid is some columns wide and some rows tall; a row is a

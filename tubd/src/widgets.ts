@@ -64,7 +64,7 @@ export interface Layout {
   seen: string[];
 }
 
-/** Overview; a tub's At a glance (glance) or one of its pages (x-<page>). */
+/** Overview; a tub's own Overview (glance) or one of its pages (x-<page>). */
 export const LAYOUT_SCOPE = /^(overview|tub\/[a-z][a-z0-9-]{1,30}[a-z0-9]\/(glance|x-[a-z][a-z0-9-]{0,23}))$/;
 /** A built-in panel (tubs, web...) or a tub's widget (<tub>/<widget>). */
 const ITEM_ID = /^([a-z][a-z0-9-]{0,31}|[a-z][a-z0-9-]{1,30}[a-z0-9]\/[a-z][a-z0-9-]{0,23})$/;

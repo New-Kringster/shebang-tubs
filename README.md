@@ -89,7 +89,7 @@ reverse proxy or fixed IP:
    **Authorize**. Cloudflare makes the key tubd needs; tubd collects it,
    creates a tunnel and runs `cloudflared` next to your tubs. The dashboard
    shows public addresses on a few seconds later.
-3. On a tub's page, open Settings › Addresses and choose Make public next to
+3. On a tub's page, open Settings › Addresses and choose Put online next to
    the service.
    It is live at `https://<name>.<your domain>` within a minute. A tub can
    list several public services in its tub.yaml (`public: [{service: web,
