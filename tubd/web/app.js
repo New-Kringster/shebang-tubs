@@ -24,7 +24,7 @@ import { summoner } from './summon.js';
 
 /**
  * @typedef {{ service: string, state: string, health: string, exitCode: number }} Service
- * @typedef {{ name: string, site?: { assets?: string, entry?: string, kv?: boolean }, port?: number, url?: string, domain?: string, leaderUrl?: string, publicUrl?: string, publics?: { service: string, port: number, hostPort?: number, url?: string, addresses: string[] }[], paused?: string[], gate?: { user: string, since: string }, maintenance?: { message?: string, since: string }, external?: { url: string, via?: string, service: string }[], icon?: string, iconUrl?: string, color?: string, app?: string, authProvider?: string, authClaimable?: boolean, createdAt: string, services: Service[], activity?: string, version?: string, source?: TubSource, mesh?: string, meshWanted?: boolean, meshOff?: boolean, tags?: string[], group?: string, project?: string, limits?: TubLimits, disk?: 'btrfs' | 'sparse', setup?: { hold: boolean, update?: boolean, later?: boolean } }} Tub
+ * @typedef {{ name: string, site?: { assets?: string, entry?: string, kv?: boolean }, port?: number, url?: string, domain?: string, leaderUrl?: string, publicUrl?: string, publics?: { service: string, port: number, hostPort?: number, url?: string, addresses: string[] }[], paused?: string[], gate?: { user: string, since: string }, maintenance?: { message?: string, since: string }, external?: { url: string, via?: string, service: string }[], icon?: string, iconUrl?: string, color?: string, app?: string, authProvider?: string, authClaimable?: boolean, createdAt: string, services: Service[], activity?: string, version?: string, source?: TubSource, mesh?: string, meshWanted?: boolean, meshOff?: boolean, tags?: string[], group?: string, project?: string, limits?: TubLimits, disk?: 'btrfs' | 'sparse', setup?: { hold: boolean, update?: boolean, later?: boolean, failed?: string } }} Tub
  * @typedef {{ kind: 'btrfs' | 'sparse' | 'folder', reason?: string, on: boolean }} MachineDisks
  * @typedef {{ kind: 'btrfs' | 'sparse' | 'folder', usedBytes: number | null, allocatedBytes?: number, sizeBytes?: number, maxBytes?: number, mounted?: boolean, machine: MachineDisks }} DiskInfo
  * @typedef {{ t: string, visitors: number, pageviews: number }} AnalyticsPoint
@@ -1456,6 +1456,7 @@ function when(iso) {
 function tubStatus(tub) {
   if (!arrived(tub)) return { label: `${transit.get(tub.name)?.label}…`, tone: 'busy', icon: 'loader' };
   if (tub.activity) return { label: tub.activity[0].toUpperCase() + tub.activity.slice(1), tone: 'busy', icon: 'loader' };
+  if (tub.setup?.failed) return { label: 'Couldn’t start', tone: 'bad', icon: 'alert' };
   if (tub.setup?.hold) return { label: 'Needs setup', tone: 'warn', icon: 'alert' };
   const s = tub.services;
   const running = s.filter((x) => x.state === 'running');
@@ -2402,7 +2403,7 @@ function tubTile(t, refresh, o = {}) {
         ? iconBtn('play', 'Resume', { class: 'btn-quiet', disabled: busy, 'aria-busy': transit.get(t.name)?.label === 'Resuming' ? 'true' : undefined, onclick: () => go('resume') })
         : running
           ? iconBtn('stop', 'Stop', { class: 'btn-quiet', disabled: busy, 'aria-busy': transit.get(t.name)?.want === 'stopped' ? 'true' : undefined, onclick: () => go('stop') })
-          : t.setup?.hold ? iconBtn('gear', 'Set up', { class: 'btn-quiet', disabled: busy, onclick: () => setUp(t.name) })
+          : t.setup?.hold && !t.setup.failed ? iconBtn('gear', 'Set up', { class: 'btn-quiet', disabled: busy, onclick: () => setUp(t.name) })
           : iconBtn('play', 'Start', { class: 'btn-quiet', disabled: busy, 'aria-busy': transit.get(t.name)?.label === 'Starting' ? 'true' : undefined, onclick: () => go('start') }),
       menu(`More for ${t.name}`, [
         running && (t.publicUrl || ext || t.url) ? { icon: 'external', label: 'Open', href: t.leaderUrl || t.publicUrl || ext?.url || t.url || '', cls: 'menu-open' } : null,
@@ -7362,10 +7363,10 @@ async function showTub(name, section) {
           'div',
           { class: 'hero-actions' },
           open && running ? out(open, { class: 'btn btn-primary', 'data-tip':'Open' }, icon('external', 16), h('span', {}, 'Open')) : null,
-          tub.setup ? btn('gear', tub.setup.update ? 'Finish update' : 'Finish setup', { 'data-tip': tub.setup.update ? 'Finish update' : 'Finish setup', class: tub.setup.hold ? 'btn btn-primary' : 'btn', disabled: busy || !!moving, onclick: () => setUp(name) }) : null,
+          tub.setup && !tub.setup.failed ? btn('gear', tub.setup.update ? 'Finish update' : 'Finish setup', { 'data-tip': tub.setup.update ? 'Finish update' : 'Finish setup', class: tub.setup.hold ? 'btn btn-primary' : 'btn', disabled: busy || !!moving, onclick: () => setUp(name) }) : null,
           frozen
             ? btn('play', 'Resume', { 'data-tip': 'Resume', class: 'btn btn-primary', disabled: busy || !!moving, 'aria-busy': moving?.label === 'Resuming' ? 'true' : undefined, title: 'Carry on where it was', onclick: () => go('resume') })
-            : tub.setup?.hold ? null : !running
+            : tub.setup?.hold && !tub.setup.failed ? null : !running
               ? btn('play', 'Start', { 'data-tip': 'Start', class: 'btn btn-primary', disabled: busy || !!moving, 'aria-busy': moving?.label === 'Starting' ? 'true' : undefined, onclick: () => go('start') })
               : btn('stop', 'Stop', { 'data-tip': 'Stop', disabled: busy || !!moving, 'aria-busy': moving?.want === 'stopped' ? 'true' : undefined, onclick: () => go('stop') }),
           // The same power action as its tile shows (Stop); pausing and restarting are in here.
@@ -7457,7 +7458,9 @@ function tubWarnings(name) {
           h(
             'div',
             { class: 'warning-tools' },
-            kind === 'setup'
+            kind === 'start'
+              ? link('deploys', 'chevron', 'See why')
+              : kind === 'setup'
               ? iconBtn('chevron', title, { class: 'btn-quiet', onclick: () => setUp(name) })
               : kind === 'limits'
               ? link('limits', 'chevron', 'Review limits')
@@ -7482,7 +7485,8 @@ function tubWarnings(name) {
         return messages.length ? [{ kind: 'services', tone, title }] : [];
       });
       // Optional settings put aside stay a press away (the gear), without a notice.
-      if (tub.setup && (tub.setup.hold || tub.setup.update || !tub.setup.later)) problems.unshift({ kind: 'setup', tone: tub.setup.hold ? 'warn' : 'info', title: tub.setup.hold ? 'Finish setup to start it' : tub.setup.update ? 'An update needs new settings' : 'Optional settings' });
+      if (tub.setup?.failed) problems.unshift({ kind: 'start', tone: 'bad', title: 'Couldn’t start after setup' });
+      else if (tub.setup && (tub.setup.hold || tub.setup.update || !tub.setup.later)) problems.unshift({ kind: 'setup', tone: tub.setup.hold ? 'warn' : 'info', title: tub.setup.hold ? 'Finish setup to start it' : tub.setup.update ? 'An update needs new settings' : 'Optional settings' });
       draw();
     },
     /** @param {LimitsInfo | null} info */

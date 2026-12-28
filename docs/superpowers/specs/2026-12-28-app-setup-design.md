@@ -41,8 +41,13 @@ use, not fail to start or show a list of variable names.
   sits in front of them. A required `todo` or `card` can't be checked there, so
   it gives a warning instead.
 - A compose file that insists on a value (`${KEY:?}`) is checked with a
-  stand-in until its owner gives it. When an answer goes into an image's build
-  arguments, the app is built again before it starts.
+  stand-in until its owner gives it.
+- **The last answer deploys the app again**, with the real values: checked,
+  given its ports, built and started. Nothing read or built before that is
+  kept, sent in an export or started. If it fails, the app stays off, its page
+  says **Couldn't start after setup**, and **Start** tries again. So does a
+  corrected value set with `--apply`.
+- An optional answer that goes into the image of a running app builds it again.
 
 ## Keys and apps by other people
 
@@ -52,6 +57,12 @@ owner can't push to, tubd no longer does that. Setup asks "Use your saved key"
 instead. What is typed in setup goes to that app only. A new value for a shared
 key reaches such an app only if the owner gave it that key. A preview of a
 fork's pull request and an export of such an app count as somebody else's too.
+
+Whose code it is belongs to the repository an app follows, and becomes the
+app's own once that code runs. When somebody else's version takes the place of
+the owner's, the shared keys the app had are taken out, and its setup asks for
+the ones it needs. An app from before this keeps the shared keys it has and
+their new values, and gets no others unasked.
 
 A folder an agent deploys counts as the owner's own, whoever wrote it: tubd
 can't tell. Publishing, when it exists, must mark what it installs.

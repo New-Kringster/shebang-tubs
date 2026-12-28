@@ -1635,6 +1635,7 @@ export const SCREENS: Screen[] = [
   { name: 'setup-values', mode: 'setup-values', hash: '#/', ready: 'dialog.summon .summon-value', screenOnly: true },
   { name: 'setup-update', mode: 'setup-update', hash: '#/', ready: 'dialog.summon .summon-value', screenOnly: true },
   { name: 'setup-tub', mode: 'setup-later', hash: '#/tub/flashdeck', ready: '.hero-actions', screenOnly: true },
+  { name: 'setup-failed', mode: 'setup-failed', hash: '#/tub/flashdeck', ready: '.tub-warning[data-kind=start]', screenOnly: true },
   { name: 'setup-tubs', mode: 'setup-later', hash: '#/tubs', ready: '.tile', screenOnly: true },
   { name: 'settings-signin', hash: '#/settings/signin', ready: '.signin-row' },
   { name: 'settings-signin-no-services', mode: 'no-services', hash: '#/settings/signin', ready: '.signin-row:not(:has(details))' },

@@ -144,6 +144,32 @@ const checks: Record<string, () => Promise<void>> = {
     assert.deepEqual(tubd.answers.map((a) => a.step), ['PLAN', 'SHOP_NAME']);
     await ctx.close();
   },
+  async 'a field another version adds shows up, and what was typed stays'() {
+    const { ctx, tubd, page } = await open({ hold: true, saved: ['OPENAI_API_KEY'], steps: [structuredClone(VALUES)] });
+    const field = (key: string) => popup(page).locator(`.summon-value input[name=${key}]`);
+    await field('SMTP_HOST').waitFor();
+    await button(page, 'Use my saved key').click();
+    await field('SMTP_HOST').fill('mail.example.com');
+    (tubd.setup!.steps[0]!.fields as object[]).push({ key: 'PORT', required: true });
+    await field('PORT').waitFor();
+    assert.equal(await field('SMTP_HOST').inputValue(), 'mail.example.com');
+    assert.equal(await page.evaluate(() => (document.activeElement as HTMLInputElement).name), 'SMTP_HOST', 'the cursor too');
+    assert.ok(await button(page, 'Start').isDisabled());
+    await field('PORT').fill('25');
+    await button(page, 'Start').click();
+    await gone(page);
+    assert.deepEqual(tubd.answers, [{ step: 'values', state: 'done', answer: { SMTP_HOST: 'mail.example.com', PORT: '25' }, saved: ['OPENAI_API_KEY'] }]);
+    await ctx.close();
+  },
+  async 'one that did not start says so, leads to why, and starts again'() {
+    const { ctx, page } = await open(undefined, { mode: 'setup-failed', hash: '#/tub/flashdeck' });
+    await page.getByText('Couldn’t start after setup').waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Finish setup', exact: true }).count(), 0);
+    assert.ok(await page.locator('.hero-actions').getByRole('button', { name: 'Start', exact: true }).isEnabled());
+    await page.getByRole('link', { name: 'See why' }).click();
+    await page.waitForURL(/#\/tub\/flashdeck\/deploys/);
+    await ctx.close();
+  },
   async 'an agent still filling it in is not interrupted'() {
     const { ctx, page } = await open({ hold: true, quiet: true, steps: [NAME] });
     await page.locator('.agent-bar:not([hidden])').getByText('Set up flashdeck').waitFor();

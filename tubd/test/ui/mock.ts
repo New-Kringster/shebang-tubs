@@ -535,7 +535,7 @@ const ASKS: Record<string, { title: string; why: string; quiet?: boolean; steps:
 };
 
 /** What flashdeck asks before it first starts, in each setup… state. */
-const SETUPS: Record<string, { steps: Record<string, unknown>[]; saved?: string[]; hold?: boolean; update?: boolean; later?: boolean }> = {
+const SETUPS: Record<string, { steps: Record<string, unknown>[]; saved?: string[]; hold?: boolean; update?: boolean; later?: boolean; failed?: string }> = {
   'setup-app': {
     hold: true, saved: ['STRIPE_SECRET_KEY'], steps: [
       { id: 'PLAN', type: 'choice', key: 'PLAN', title: 'How should people pay?', required: true, options: [
@@ -551,6 +551,8 @@ const SETUPS: Record<string, { steps: Record<string, unknown>[]; saved?: string[
   'setup-values': { hold: true, saved: ['OPENAI_API_KEY'], steps: [{ id: 'values', type: 'values', title: 'Settings', required: true, fields: [{ key: 'OPENAI_API_KEY', hidden: true, required: true }, { key: 'SMTP_HOST', about: 'Your mail server' }, { key: 'SMTP_PASSWORD', hidden: true }] }] },
   'setup-update': { update: true, steps: [{ id: 'values', type: 'values', title: 'Settings', required: true, fields: [{ key: 'MAPS_API_KEY', about: 'From Google Cloud', hidden: true, required: true }] }] },
   // Put aside: it waits on the app's own page.
+  // Answered, but it would not build: Start tries again.
+  'setup-failed': { hold: true, failed: 'the build failed, so nothing changed: npm ci exited 1', steps: [] },
   'setup-later': { hold: true, later: true, steps: [{ id: 'todo-1', type: 'todo', title: 'Turn on payouts', required: true }] },
 };
 
@@ -949,7 +951,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       if (p === '/v1/ui/requests' && req.method === 'GET') {
         const r = askOf(mode);
         const s = SETUPS[mode];
-        if (s) return json(200, [{ id: 'setup-flashdeck', tub: 'flashdeck', agent: 'flashdeck', title: 'Set up', why: '', state: 'waiting', saved: [], ...s, results: s.steps.map(() => null), settled: s.steps.map(() => false) }]);
+        if (s) return json(200, !s.steps.length ? [] : [{ id: 'setup-flashdeck', tub: 'flashdeck', agent: 'flashdeck', title: 'Set up', why: '', state: 'waiting', saved: [], ...s, results: s.steps.map(() => null), settled: s.steps.map(() => false) }]);
         return json(200, r && !['done', 'closed'].includes(String(r.state)) ? [r] : []);
       }
       if (/^\/v1\/ui\/requests\/[a-f0-9]{12}\/answer$/.test(p) && req.method === 'POST') {
@@ -1284,8 +1286,8 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         return json(200, layouts.get(key) ?? null);
       }
       if (SETUPS[mode] && req.method === 'GET' && (p === '/v1/tubs' || p === '/v1/tubs/flashdeck')) {
-        const { hold, update } = SETUPS[mode]!;
-        const flash = { ...all.flashdeck, setup: { hold: !!hold, ...(update ? { update } : {}) }, ...(hold ? { services: [] } : {}) };
+        const { hold, update, failed } = SETUPS[mode]!;
+        const flash = { ...all.flashdeck, setup: { hold: !!hold, ...(update ? { update } : {}), ...(failed ? { failed } : {}) }, ...(hold ? { services: [] } : {}) };
         return json(200, p === '/v1/tubs' ? Object.values(all).map((t) => (t.name === 'flashdeck' ? flash : t)) : flash);
       }
       if (p === '/v1/tubs' && mode === 'infra') {

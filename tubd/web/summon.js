@@ -272,6 +272,23 @@ export function summoner(ui) {
       (wrap.querySelector('input:not([type=checkbox])') ?? head).focus({ preventScroll: true });
     }
 
+    /** The same step with other fields: what was typed, or taken from Shared keys, stays, and so does the cursor. */
+    function redraw() {
+      const inputs = () => /** @type {HTMLInputElement[]} */ ([...stage.querySelectorAll('.summon-value input')]);
+      const had = new Map(inputs().map((x) => [x.name, { value: x.value, saved: x.disabled }]));
+      const on = /** @type {HTMLInputElement | null} */ (stage.contains(document.activeElement) ? document.activeElement : null)?.name;
+      const top = d.scrollTop;
+      draw();
+      for (const x of inputs()) {
+        const old = had.get(x.name);
+        if (old?.saved) /** @type {HTMLElement | null | undefined} */ (x.closest('.summon-value')?.querySelector('button'))?.click();
+        else if (old) x.value = old.value;
+        if (on && x.name === on) x.focus({ preventScroll: true });
+      }
+      stage.querySelector('form')?.dispatchEvent(new Event('input'));
+      d.scrollTop = top;
+    }
+
     /** @type {{ [T in SummonStep['type']]: (step: Extract<SummonStep, { type: T }>, fail: (err: unknown) => void) => StepView }} */
     const views = {
       card(step, fail) {
@@ -395,6 +412,7 @@ export function summoner(ui) {
           ui.toast(app ? `${app} is set up.` : 'This request is no longer active.');
           return;
         }
+        const was = JSON.stringify([r.steps[at], r.saved]);
         // A step answered in another window is answered here too.
         if (app) learn(fresh);
         else fresh.results.forEach((x, i) => { results[i] ??= x; });
@@ -403,6 +421,8 @@ export function summoner(ui) {
           at = more;
           return draw();
         }
+        // Another version asks for more here: show it, and keep what was typed.
+        if (app && r.steps[at]?.type === 'values' && JSON.stringify([r.steps[at], r.saved]) !== was) return redraw();
         if (!app && tellsItself(at) && fresh.settled[at]) once(() => next(at, { state: 'done' })).catch(() => undefined);
       },
     };
