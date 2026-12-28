@@ -9664,7 +9664,7 @@ function deploySettings(name, after, previews, open, toggle) {
     switches.replaceChildren(
       row('Deploy each push', auto ? 'Except with [skip cd]' : 'Use Deploy now instead', auto, (on) => save({ autoDeploy: on })),
       row('Roll back failed deploys', 'Code only. Data stays.', src.onFailure === 'revert', (on) => save({ onFailure: on ? 'revert' : 'keep' })),
-      row('Preview pull requests', p.on && running ? `${running} running` : 'One copy for each', p.on, () => toggle()));
+      row('Preview pull requests', p.on && running ? `${running} running` : 'A copy of the app for each', p.on, () => toggle()));
   };
   return { el: f.el, draw };
 }
