@@ -115,8 +115,9 @@ export interface TubRecord {
    * whose credentials .env holds, so it outlives a change of provider or
    * address and goes when the tub starts a new app (syncSuites).
    * unsure: the last call got no clear answer, so ask again.
+   * was: the name its suite still has if that call changed nothing.
    */
-  suite?: { name: string; tubs: string[]; unsure?: true };
+  suite?: { name: string; tubs: string[]; unsure?: true; was?: string };
   /** The tub's hosted app or its fleet relay app (relay:host/node/tub). */
   shebang?: { app: string; id: string };
   /**

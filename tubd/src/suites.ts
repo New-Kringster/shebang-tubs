@@ -23,6 +23,8 @@ export function suiteNote(answer: SuiteAnswer, suite: string): string | undefine
     default: return undefined;
   }
 }
+/** For a tub that drops its suite while its app is in one tubd didn't make. */
+const leftNote = (tub: string, suite: string) => `Left "${tub}" in suite "${suite}" because it was set up outside Tubs. Its owner can turn it off at auth.shebang.pro/account.`;
 /** For 'unknown', after a deploy or as what stops one or an address change. Waiting doesn't help: only a new client does, which is a new app. */
 export const unknownNote = (tub: string) => `The shebang account no longer knows the sign-in for ${tub}, so nobody can sign in. Remove auth from tub.yaml and deploy, then put it back and deploy again. People may then get new IDs in ${tub}.`;
 
@@ -61,15 +63,17 @@ export interface SuiteTub {
  *     that is still in it afterwards, because its copy stays.
  *  3. Then a tub in the suite names everyone who should be. When none is, one
  *     whose old suite nobody stays in calls, and the server renames that suite;
- *     otherwise the tub itself, which makes a new one. A tub in a suite made
- *     elsewhere never calls: that would change that suite. So people keep their
+ *     otherwise the tub itself, which makes a new one. So people keep their
  *     suite_id only when a suite of one app gets a new name. Tubs are deployed
  *     one at a time: of two or more, the first leaves for a new suite with new
  *     suite_ids, the others follow, and the old suite ends.
  *  4. A tub that drops its `suite` turns off the one it is in by then, if any.
  *     The last tub that is deleted doesn't: its app may have moved to another
  *     instance.
- *  5. Only what the server confirmed is recorded, so what was refused or
+ *  5. A suite made elsewhere is never changed, so a tub in it never calls. It
+ *     is tubd's only by a record with its name, or when each app in it is a
+ *     tub's. Suites have no other identity here: one with the same name counts.
+ *  6. Only what the server confirmed is recorded, so what was refused or
  *     failed is asked again at the next deploy of a tub in it.
  */
 export async function syncSuites(
@@ -127,10 +131,13 @@ export async function syncSuites(
     } else if (t.rec.suite) record(t, undefined);
   }
   // One without its secret can't ask: it is where the others its record names are.
-  for (const t of tubs.filter((x) => x.id && !x.client && x.rec.suite)) {
+  for (const t of tubs.filter((x) => (x.id || x.wants === undefined) && !x.client && x.rec.suite)) {
     const mate = tubs.find((x) => x.client && t.rec.suite!.tubs.includes(x.name) && at.get(x)?.name === t.rec.suite!.name);
     if (mate) at.set(t, at.get(mate)!);
   }
+
+  /** Whether tubd made it. A record of another suite is no proof, nor is the number of tubs in it: a tub and its copy are one app. A suite of one app can only be the tub's that asked, also when it is listed by an older client. */
+  const ours = (s: Suite) => inIt(s).some(({ rec: { suite } }) => suite && (suite.name === s.name || suite.was === s.name)) || s.apps.length === 1 || s.apps.every((a) => inIt(s).some((t) => t.id === a));
 
   const put = async (by: SuiteTub | undefined, suite: string, members: SuiteTub[]): Promise<boolean> => {
     if (!by?.client) return note(suiteNote('failed', suite)), false;
@@ -149,7 +156,11 @@ export async function syncSuites(
       return true;
     }
     // Made or not: each of them looks again at its next deploy.
-    if (answer === 'failed' || answer === 'unknown') for (const t of touched) record(t, { name: suite, tubs: namesOf(touched), unsure: true });
+    if (answer === 'failed' || answer === 'unknown') {
+      // Not one in a suite made elsewhere, which its record would claim. All are looked at before any record changes.
+      const unclear = [...touched].map((t) => ({ t, s: at.get(t) })).filter(({ s }) => !s || ours(s));
+      for (const { t, s } of unclear) record(t, { name: suite, tubs: namesOf(touched), unsure: true, ...(s && s.name !== suite ? { was: s.name } : {}) });
+    }
     // Released or handed over since its owner was recorded: the next deploy records it again.
     const again = (t: SuiteTub) => {
       if (!t.rec.auth?.owner) return;
@@ -172,8 +183,6 @@ export async function syncSuites(
   };
 
   const staying = (s: Suite) => (s.name === goal ? [] : inIt(s).filter((t) => t.wants === s.name && t.id));
-  /** Whether tubd made it, or everyone in it is a tub: not one that an agent made with other apps. A record of another suite says nothing, unless its last answer was lost. */
-  const ours = (s: Suite) => inIt(s).some(({ rec: { suite } }) => suite && (suite.unsure || suite.name === s.name)) || inIt(s).length >= s.apps.length;
   const first = (list: SuiteTub[]) => list.filter((t) => t.client).sort((a, b) => Number(b === me) - Number(a === me))[0];
   const joiners = joining();
 
@@ -183,7 +192,7 @@ export async function syncSuites(
 
   const stuck = new Set<Suite>();
   for (const s of new Set([...(me ? [me] : []), ...joiners, ...mention].flatMap((t) => at.get(t) ?? []))) {
-    if (s === home) continue;
+    if (s === home || !ours(s)) continue;
     const stay = staying(s);
     if (stay.length) {
       // Sure that only those that stay are in it: each is listed itself. One that isn't may be a copy, or have a newer client.
@@ -206,7 +215,7 @@ export async function syncSuites(
       }
     } else {
       const mover = first(inIt(s).filter((t) => joiners.includes(t)));
-      if (mover && s.apps.length > 1 && ours(s) && !(await put(mover, s.name, [mover]))) stuck.add(s);
+      if (mover && s.apps.length > 1 && !(await put(mover, s.name, [mover]))) stuck.add(s);
     }
   }
   const free = (t: SuiteTub) => !at.has(t) || !stuck.has(at.get(t)!);
@@ -221,12 +230,16 @@ export async function syncSuites(
     else await put(first(home ? inIt(home).filter((t) => members.includes(t)) : alone.length ? alone : may), goal, members);
   } else if (me?.rec.suite && free(me)) {
     const s = at.get(me);
-    if (me.id && !me.client) {
+    if (!me.client) {
       // It can't call without its secret, and may still be in a suite that is on.
       record(me, { ...me.rec.suite, unsure: true });
       note(suiteNote('failed', me.rec.suite.name));
-    } else if (!s || !me.client) record(me, undefined);
-    else if (s.apps.length === 1 || (await put(me, s.name, [me]))) {
+    } else if (!s) record(me, undefined);
+    else if (!ours(s)) {
+      // It is out of the one tubd made, which is all that dropping its suite asks.
+      record(me, undefined);
+      note(leftNote(me.name, s.name));
+    } else if (s.apps.length === 1 || (await put(me, s.name, [me]))) {
       const { answer } = await account.syncSuite(me.client, undefined, [], signal);
       // It is off for its copy too, which asks again if it comes back to this suite.
       for (const t of inIt(at.get(me))) if (t !== me && t.rec.suite) record(t, { ...t.rec.suite, unsure: true });
