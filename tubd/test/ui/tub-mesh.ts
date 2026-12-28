@@ -76,7 +76,7 @@ try {
     await page.keyboard.press('Escape');
     await page.waitForSelector('.tub-connection-dialog', { state: 'detached' });
     assert.deepEqual(writes, []);
-    const toggle = page.getByRole('switch', { name: 'Mesh membership' });
+    const toggle = page.getByRole('switch', { name: 'On the private network' });
     await toggle.click();
     await page.waitForSelector('.mesh-fold[open] .mesh-membership .switch:enabled:not(:checked)');
     await page.waitForSelector('.tub-network', { state: 'detached' });

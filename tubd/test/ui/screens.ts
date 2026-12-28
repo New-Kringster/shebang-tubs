@@ -10,18 +10,14 @@
 // but openSection, no imports).
 import type { Page } from 'playwright-core';
 
-/** Shows one of a page's sections: on a phone the section list opens from its button first. */
+/** Shows a tub's tab, or the card of its Settings: on a phone the tabs open from their button first. */
 export async function openSection(p: Page, id: string): Promise<void> {
+  const page = ({ general: 'general', away: 'general', services: 'addresses', mesh: 'addresses', visits: 'addresses', env: 'environment', limits: 'limits', disk: 'limits', tasks: 'automation', schedule: 'automation', previews: 'automation' } as Record<string, string>)[id];
+  const tab = page ? 'settings' : id === 'resources' || id === 'analytics' ? 'usage' : id;
   const toggle = p.locator('.secnav-toggle');
   if (await toggle.isVisible()) await toggle.click();
-  const item = p.locator(`.secnav-item[data-section="${id}"]`);
-  // Off Advanced the menu lists only a few sections: switch it on, as a person would.
-  if (!(await item.isVisible())) {
-    const more = p.locator('.section-more');
-    if (await more.isVisible()) await more.click();
-    else await p.locator('.adv-toggle').click();
-  }
-  await item.click();
+  await p.locator(`.secnav-item[data-section="${tab}"]`).click();
+  if (page) await p.locator(`.set-link[data-page="${page}"]`).click();
 }
 
 /** A tub's deploy graph, drawn. */
@@ -850,25 +846,25 @@ export const SCREENS: Screen[] = [
   } },
   { name: 'metrics', hash: '#/metrics', ready: '.mx-grid .sys-line' },
   { name: 'tub-limits', hash: '#/tub/flashdeck', ready: '.sec-stage', then: async (p) => {
-    await openSection(p, 'resources');
+    await openSection(p, 'limits');
     await p.waitForSelector('.limit-meter');
   } },
   { name: 'tub-limits-fair', hash: '#/tub/jellyfin', ready: '.sec-stage', then: async (p) => {
-    await openSection(p, 'resources');
+    await openSection(p, 'limits');
     await p.waitForSelector('.limit-meter');
   } },
   { name: 'tub-limits-unsupported', mode: 'no-limits', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
-    await openSection(p, 'resources');
+    await openSection(p, 'limits');
     await p.waitForSelector('.limits-form .notice');
   } },
   // Disks: notes on a sparse disk of its own; beadreader in a plain folder, offered one; the move in progress; btrfs.
   { name: 'tub-disk', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
     await openSection(p, 'disk');
-    await p.waitForSelector('.disk-kv');
+    await p.waitForSelector('.disk-body .settings-facts');
   } },
   { name: 'tub-disk-folder', hash: '#/tub/beadreader', ready: '.sec-stage', then: async (p) => {
     await openSection(p, 'disk');
-    await p.waitForSelector('.disk-actions');
+    await p.waitForSelector('.disk-body .minor .btn');
   } },
   { name: 'tub-disk-moving', hash: '#/tub/beadreader', ready: '.sec-stage', then: async (p) => {
     await openSection(p, 'disk');
@@ -876,13 +872,13 @@ export const SCREENS: Screen[] = [
       if (route.request().method() === 'PUT') await new Promise((r) => setTimeout(r, 30_000));
       await route.continue().catch(() => undefined);
     });
-    await p.locator('.disk-actions .btn').click();
+    await p.locator('.disk-body .minor .btn').click();
     await p.locator('dialog[open] .btn-primary').click();
     await p.waitForSelector('.disk-body .pending');
   } },
   { name: 'tub-disk-btrfs', mode: 'btrfs', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
     await openSection(p, 'disk');
-    await p.waitForSelector('.disk-kv');
+    await p.waitForSelector('.disk-body .settings-facts');
   } },
   { name: 'settings-disks', hash: '#/settings/disks', ready: '.disks-body .switch' },
   { name: 'settings-keys', hash: '#/settings/keys', ready: '.key-row' },
@@ -899,36 +895,45 @@ export const SCREENS: Screen[] = [
     await p.locator('.logs-head .seg-opt', { hasText: 'Since start' }).click();
     await p.waitForSelector('.boot-log .boot-line');
   } },
-  { name: 'tub-terminal', hash: '#/tub/notes/services', ready: '.svc', screenOnly: true, then: async (p) => {
-    await p.locator('.svc', { hasText: 'web' }).first().locator('.svc-term').click();
+  { name: 'tub-terminal', hash: '#/tub/notes', ready: '.glance-svcs li', screenOnly: true, then: async (p) => {
+    await p.locator('.glance-svcs li', { hasText: 'web' }).first().getByRole('button', { name: 'Terminal' }).click();
     await p.waitForSelector('.term-status .state[data-tone="ok"]', { timeout: 15_000 });
     await p.keyboard.type('ls -la');
     await p.keyboard.press('Enter');
     await p.waitForTimeout(400);
   } },
   // Pressed, not yet connected: it says what it is doing, not a blank box.
-  { name: 'tub-terminal-connecting', hash: '#/tub/notes/services', ready: '.svc', screenOnly: true, then: async (p) => {
+  { name: 'tub-terminal-connecting', hash: '#/tub/notes', ready: '.glance-svcs li', screenOnly: true, then: async (p) => {
     await p.route('**/vendor/xterm/xterm.mjs', async (route) => {
       await new Promise((r) => setTimeout(r, 30_000));
       await route.continue().catch(() => undefined);
     });
-    await p.locator('.svc', { hasText: 'web' }).first().locator('.svc-term').click();
+    await p.locator('.glance-svcs li', { hasText: 'web' }).first().getByRole('button', { name: 'Terminal' }).click();
     await p.waitForSelector('.term-veil .pending');
   } },
-  { name: 'tub-terminal-refused', mode: 'term-fail', hash: '#/tub/notes/services', ready: '.svc', screenOnly: true, then: async (p) => {
-    await p.locator('.svc', { hasText: 'web' }).first().locator('.svc-term').click();
+  { name: 'tub-terminal-refused', mode: 'term-fail', hash: '#/tub/notes', ready: '.glance-svcs li', screenOnly: true, then: async (p) => {
+    await p.locator('.glance-svcs li', { hasText: 'web' }).first().getByRole('button', { name: 'Terminal' }).click();
     await p.waitForSelector('.term-fail');
   } },
   // One of tubd's own containers, from tubs core.
   { name: 'core', hash: '#/core/tubd-edge-cb17af', ready: '.logs' },
   { name: 'tub', hash: '#/tub/flashdeck', ready: '.glance-svcs li' },
-  { name: 'tub-traffic-point', hash: '#/tub/flashdeck', ready: '.traffic-point', then: async p => {
-    await p.locator('.traffic-point').nth(2).focus();
-    await p.waitForSelector('.traffic-point[data-selected]');
+  { name: 'tub-uncapped', hash: '#/tub/jellyfin', ready: '.uses .dots' },
+  // Stopped, so nothing is in use; and one with more services and addresses than fit a card.
+  { name: 'tub-stopped', hash: '#/tub/beadreader', ready: '.resting .open-main' },
+  { name: 'tub-many-services', hash: '#/tub/chiambucket-archive', ready: '.many .glance-svcs li' },
+  // A service's logs, from its row.
+  { name: 'tub-service-logs', hash: '#/tub/notes', ready: '.glance-svcs li', screenOnly: true, then: async (p) => {
+    await p.locator('.glance-svcs li', { hasText: 'db' }).getByRole('button', { name: 'Logs' }).click();
+    await p.waitForFunction(() => location.hash === '#/tub/notes/logs' && (document.querySelector('.logs-head select[aria-label=Service]') as HTMLSelectElement | null)?.value === 'db');
   } },
-  { name: 'tub-uncapped', hash: '#/tub/jellyfin', ready: '.capacity-row' },
-  { name: 'tub-traffic-unavailable', mode: 'analytics-down', hash: '#/tub/notes', ready: '.traffic-empty' },
-  // A tub's own widgets: on its At a glance, and a page it made.
+  // Its Settings: the menu on a phone, and each page.
+  { name: 'tub-settings', hash: '#/tub/notes/settings', ready: '.set-link[data-page=general]' },
+  { name: 'tub-settings-general', hash: '#/tub/notes/general', ready: '[data-section=away] .identity-card' },
+  { name: 'tub-settings-automation', hash: '#/tub/notes/previews', ready: '[data-section=previews] .switch' },
+  { name: 'tub-settings-unconnected', hash: '#/tub/flashdeck/previews', ready: '[data-section=previews] .identity-card', screenOnly: true },
+  { name: 'tub-visits', hash: '#/tub/notes/visits', ready: '[data-section=visits] .switch', screenOnly: true },
+  // A tub's own widgets: on its Overview, and a page it made.
   { name: 'tub-widgets', hash: '#/tub/notes', ready: '.glance-own .wg-list' },
   { name: 'tub-page', hash: '#/tub/notes/x-writing', ready: '.wg-chart' },
   // A long press on a widget starts editing and lifts it; dragging it makes the others move aside.
@@ -987,16 +992,14 @@ export const SCREENS: Screen[] = [
   },
   // How a tub deploys from GitHub: by itself or by hand, going back on failure, the build pack.
   { name: 'tub-build-settings', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
-    await openSection(p, 'deploys');
-    await p.locator('.source-card .menu > button').click();
-    await p.locator('.menu.open .menu-item', { hasText: 'How it deploys' }).click();
+    await openSection(p, 'previews');
+    await p.getByRole('button', { name: 'Change how it deploys' }).click();
     await p.waitForSelector('dialog[open] .build-form');
   } },
   // Previews on, and how each new one is filled with data.
   { name: 'tub-previews-fill', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async (p) => {
-    await openSection(p, 'deploys');
-    await p.locator('.dg-settings > button').click();
-    await p.locator('.menu.open .menu-item', { hasText: 'Fill' }).click();
+    await openSection(p, 'previews');
+    await p.getByRole('button', { name: 'Change test data for previews' }).click();
     await p.waitForSelector('dialog[open] .seed-fields');
   } },
   { name: 'settings-offsite', hash: '#/settings/offsite', ready: '.offsite-open' },
@@ -1320,13 +1323,6 @@ export const SCREENS: Screen[] = [
     await p.click('.tub-net-head .btn');
     await p.waitForSelector('.confirm-dialog .link-break');
   } },
-  { name: 'tub-tools', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async p => {
-    await p.waitForTimeout(350); // Let the page entrance settle before clicking the navigation.
-    const toggle = p.locator('.secnav-toggle');
-    if (await toggle.isVisible()) await toggle.click();
-    await p.locator('.secnav .adv-toggle').click();
-    await p.waitForSelector('.section-tools .secnav-item[data-section=mesh]');
-  } },
   { name: 'tub-mesh-connect', mode: 'mesh-own', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async p => {
     await openSection(p, 'mesh');
     await p.waitForSelector('.tub-peer');
@@ -1375,8 +1371,8 @@ export const SCREENS: Screen[] = [
     ready: '.sec-stage',
     screenOnly: true,
     then: async (p) => {
-      await openSection(p, 'snapshots');
-      await p.locator('.snap-head .btn', { hasText: 'Retention' }).click();
+      await openSection(p, 'schedule');
+      await p.locator('[data-section=schedule] .btn', { hasText: 'Change' }).click();
       await p.waitForSelector('dialog[open] input');
     },
   },
@@ -1403,14 +1399,14 @@ export const SCREENS: Screen[] = [
   } },
   { name: 'settings-mesh-sync', mode: 'mesh-sync', hash: '#/settings/mesh', ready: '.mesh-sync .pending' },
   { name: 'tub-delete', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async (p) => {
-    await p.getByRole('button', { name: 'More' }).first().click();
-    await p.locator('.menu.open .menu-item', { hasText: 'Delete' }).click();
+    await openSection(p, 'away');
+    await p.locator('[data-section=away] .btn', { hasText: 'Delete' }).click();
     await p.waitForSelector('dialog[open] input');
     await p.waitForTimeout(1500);
   } },
   { name: 'tub-delete-pull', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async (p) => {
-    await p.getByRole('button', { name: 'More' }).first().click();
-    await p.locator('.menu.open .menu-item', { hasText: 'Delete' }).click();
+    await openSection(p, 'away');
+    await p.locator('[data-section=away] .btn', { hasText: 'Delete' }).click();
     await p.fill('dialog[open] input', 'notes');
     await p.waitForTimeout(2800); // hanging nearly still, so the press finds it
     const b = (await p.locator('.bin-piece').boundingBox())!;
@@ -1430,8 +1426,8 @@ export const SCREENS: Screen[] = [
     hash: '#/tub/notes',
     ready: '.sec-stage',
     then: async (p) => {
-      await p.getByRole('button', { name: 'More' }).first().click();
-      await p.locator('.menu.open .menu-item', { hasText: 'Export' }).click();
+      await openSection(p, 'away');
+      await p.locator('[data-section=away] .btn', { hasText: 'Export' }).click();
       await p.waitForSelector('dialog[open] .kinds');
     },
   },
@@ -1440,8 +1436,8 @@ export const SCREENS: Screen[] = [
     hash: '#/tub/notes',
     ready: '.sec-stage',
     then: async (p) => {
-      await p.getByRole('button', { name: 'More' }).first().click();
-      await p.locator('.menu.open .menu-item', { hasText: 'Export' }).click();
+      await openSection(p, 'away');
+      await p.locator('[data-section=away] .btn', { hasText: 'Export' }).click();
       await p.locator('dialog[open] .kind', { hasText: 'Template' }).click();
     },
   },
@@ -1709,21 +1705,14 @@ export const SCREENS: Screen[] = [
     await p.locator('dialog[open] input[pattern]').fill('notes');
     await p.waitForSelector('dialog[open] .deploy-replaces:not([hidden])');
   } },
-  { name: 'tub-limits-adjusted', hash: '#/tub/flashdeck/resources', ready: '.limit-caps .tide-slider', then: async (p) => {
+  { name: 'tub-limits-adjusted', hash: '#/tub/flashdeck/limits', ready: '.limit-caps .tide-slider', then: async (p) => {
     await p.locator('.limit-caps input[name="memory"]').fill('1.5G');
   } },
-  // Unsaved limits: the sidebar says so, and Save becomes the primary action.
-  { name: 'tub-limits-unsaved', hash: '#/tub/flashdeck/resources', ready: '.limits-form .seg', then: async (p) => {
+  // Unsaved limits: Save shows, and what is wrong is said by it.
+  { name: 'tub-limits-unsaved', hash: '#/tub/flashdeck/limits', ready: '.limits-form .seg', then: async (p) => {
     await p.locator('.limits-form input[name="cpus"]').fill('abc');
     await p.locator('.limits-form button[type="submit"]').click();
     await p.waitForSelector('.limits-form .form-error');
-  } },
-  // Every section, in its groups.
-  { name: 'tub-sections-advanced', hash: '#/tub/notes/resources', ready: '.limit-meter', screenOnly: true, then: async (p) => {
-    const toggle = p.locator('.secnav-toggle');
-    if (await toggle.isVisible()) await toggle.click();
-    await p.locator('.adv-toggle').click();
-    await p.waitForSelector('.section-tools .secnav-item[data-section="mesh"]');
   } },
   // A phone's section list, opened.
   { name: 'tub-sections-open', hash: '#/tub/flashdeck', ready: '.glance-svcs li', screenOnly: true, then: async (p) => {
@@ -1844,13 +1833,6 @@ export const SCREENS: Screen[] = [
     await p.locator('.view-opt[data-view="table"]').click();
     await p.waitForSelector('.tub-table tbody tr');
   } },
-  { name: 'side-advanced', hash: '#/tub/flashdeck', ready: '.sec-stage', screenOnly: true, then: async (p) => {
-    await p.waitForTimeout(350);
-    const open = p.locator('.secnav-toggle');
-    if (await open.isVisible()) await open.click();
-    await p.locator('.secnav-list .adv-toggle').click();
-    await p.waitForSelector('body.advanced .secnav-item[data-section="resources"]');
-  } },
   // One local image and two remote icon profiles, including an offline tub.
   { name: 'project', mode: 'project-profiles', hash: '#/project/notes', ready: '.pmap-host:last-child .instance-mark > i', then: async (p) => {
     await p.waitForFunction(() => document.querySelectorAll('.project-parts tbody tr').length === 4 &&
@@ -1865,11 +1847,6 @@ export const SCREENS: Screen[] = [
     await p.waitForFunction(() => document.querySelector<HTMLIFrameElement>('iframe.mesh-editor')?.contentDocument?.querySelectorAll('.tile.project-focus').length === 4);
   } },
   { name: 'tubs-projects', mode: 'project-profiles', hash: '#/tubs', ready: '.projects .project-tile .project-actions', screenOnly: true },
-  // Off Advanced, a link into a section the menu leaves out still opens it, and the menu lists it while it shows.
-  { name: 'tub-hidden-section', hash: '#/tub/flashdeck/resources', ready: '.sec[data-section="resources"]:not([hidden])', screenOnly: true, then: async (p) => {
-    if (await p.locator('body.advanced').count()) throw new Error('Advanced is on by default');
-    if (await p.locator('.secnav-item[data-section="mesh"]').isVisible()) throw new Error('Mesh is listed off Advanced');
-  } },
   { name: 'settings-github', hash: '#/settings/github', ready: 'details[open] .linked' },
   { name: 'settings-github-off', mode: 'no-github', hash: '#/settings/github', ready: '.btn-github' },
   // Pressing Connect: the code first, then GitHub opens and it waits, or a button when the browser blocks the window.

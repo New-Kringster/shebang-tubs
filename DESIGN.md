@@ -55,7 +55,7 @@ The [guide source](docs/system/guide.html) is a template. The [builder](tubd/tes
 Braven has asked for each of these more than once. Check a screen against them before showing it.
 
 - **Few words.** A person should take in a screen in about three seconds. Cut status text that says all is well, facts already on the screen, and details only an agent needs.
-- **One thing stands out.** Decide what the person came for and make it the largest or brightest. Make less important options smaller, or move them into a menu, a popup or Advanced.
+- **One thing stands out.** Decide what the person came for and make it the largest or brightest. Make less important options smaller, or move them into a menu, a popup or a fold.
 - **Pictures before words.** Use an icon, chart, gauge or small drawing where it says the same thing faster. An icon replaces words or identifies something. It never decorates.
 - **Real logos.** Use the official logo for a brand or service, the Shebang logo for Shebang services, and a tub's or machine's own icon and color wherever it appears.
 - **Show work in progress.** After a press, say what is under way until the result is known. Never show "Offline" or "Failed" first. Load into placeholders the shape of what is coming. The reasons are in [guide/ui.md](guide/ui.md).
@@ -117,7 +117,7 @@ The workspace fills the browser window. Keep one gutter around the panels. The o
 
 - **Standard** puts the Stress-o-meter beside one resource stack. Above 1130 px of available overview space, a side column holds service health, links to running apps and a map of mesh members. Narrow layouts move supporting panels below.
 - **Advanced** keeps the meter in place. It adds the top consumers of the selected resource and account allowances. Both overviews have a fixed layout. Custom widgets belong to individual tubs.
-- **Tub detail** groups the profile image, name, actions and warnings in the header. Put service failures and out-of-memory events above startup and throttling warnings. Compare related traffic series on the same scale. Show usage against its own limit, with a quantity for uncapped resources.
+- **Tub detail** groups the profile image, name, actions and warnings in the header. Put service failures and out-of-memory events above startup and throttling warnings. Show usage against its own limit, with a quantity for uncapped resources.
 - **Phone** moves primary navigation to the bottom at 760 px and below. Below 680 px of dashboard space, stack the overview. Use the container width for a component that can also appear in a dialog.
 
 ## Elevation & Depth
@@ -215,7 +215,11 @@ Use `icon(name, size)` on the 24-unit grid. Give icon buttons accessible names a
 
 ### A tub's sections
 
-At a glance, the tub's own pages, Services, Logs and Deploys always show. Advanced adds three groups: Setup (Environment, Tasks, Mesh), Data (Files, Snapshots, Disk) and Usage (Resources, Analytics). Put something new in the section people would look for it in before adding a section. What deletes, exports or takes a tub off the web is in the tub's own menu.
+- What you look at has a tab: Overview, the tub's own pages, Deploys, Logs, Usage, Files and Snapshots. What you change is in Settings, the last tab: General, Addresses, Environment, Limits and Automation. Nothing hides behind More or an Advanced switch.
+- Overview starts with where to open the app, then what it is using, then its services. Visitor numbers are in Usage.
+- Put something new in the card people would look for it in before adding a card, a page or a tab. Fold away what is rarely used.
+- The menu beside the tub's name holds only what you do to the running tub, such as Restart and Pause. Export and Delete are in Settings › General. Web addresses are in Settings › Addresses.
+- Leave out parts Tubs runs for itself, such as the private network's own service.
 
 ### Deploys
 

@@ -285,9 +285,9 @@ export async function checkDashboard(dir, flags, binary) {
     await run("location.hash = '#/tub/notes/console'");
     await ready('.boot-log .boot-line');
     await shoot('console');
-    await run("location.hash = '#/tub/notes/services'");
-    await ready('.svc .svc-term');
-    await run("document.querySelector('.svc .svc-term').click()");
+    await run("location.hash = '#/tub/notes/glance'");
+    await ready('.svc-acts [aria-label^="Terminal in"]:not(:disabled)');
+    await run(`document.querySelector('.svc-acts [aria-label^="Terminal in"]').click()`);
     await ready('.term-status .state[data-tone=ok]');
     await shoot('terminal');
     await run("document.querySelector('dialog[open]').close()");

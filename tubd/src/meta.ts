@@ -88,7 +88,7 @@ export interface TubMeta {
 /** What a widget shows; each has its own data shape (src/widgets.ts). */
 export const WIDGET_KINDS = ['number', 'meter', 'list', 'chart', 'status', 'text', 'links'] as const;
 export type WidgetKind = (typeof WIDGET_KINDS)[number];
-/** Where a widget appears until the owner moves it: the tub's At a glance, the Overview. */
+/** Where a widget appears until the owner moves it: the tub's Overview, the home Overview. */
 export const WIDGET_PLACES = ['glance', 'overview'] as const;
 export type WidgetPlace = (typeof WIDGET_PLACES)[number];
 /** The grid: 12 columns; a widget is 1-12 wide and 1-8 rows tall. */

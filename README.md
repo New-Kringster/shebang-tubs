@@ -89,7 +89,8 @@ reverse proxy or fixed IP:
    **Authorize**. Cloudflare makes the key tubd needs; tubd collects it,
    creates a tunnel and runs `cloudflared` next to your tubs. The dashboard
    shows public addresses on a few seconds later.
-3. On a tub's page, under Services, choose Make public next to the service.
+3. On a tub's page, open Settings › Addresses and choose Put online next to
+   the service.
    It is live at `https://<name>.<your domain>` within a minute. A tub can
    list several public services in its tub.yaml (`public: [{service: web,
    port: 8080}, {service: api, port: 3000}]`). Each one shows its LAN address
@@ -176,7 +177,7 @@ A tub with no web address through tubd is **private**: it answers on your
 network only. If you reach it from outside another way (a reverse proxy
 such as Nginx Proxy Manager, a port forward, a tunnel of your own), record
 that so the dashboard shows the service as routed externally instead of
-private. Use the service's menu on the tub's page, or, right after an agent
+private. Use the service's menu in the tub's Settings › Addresses, or, right after an agent
 sets the route up:
 
 ```
@@ -423,7 +424,7 @@ it moved. `GET /v1/tubs/<name>/deployment` shows it.
 
 ## Use
 
-Export from a tub's page (More > Export) as **Full** (code, data and
+Export from a tub's page (Settings › General) as **Full** (code, data and
 secrets: a backup or a move) or **Template** (the code only, to share: a copy
 deployed from it starts empty and makes secrets of its own). Either can be
 encrypted with a passphrase.
@@ -469,7 +470,7 @@ started and how often it restarted. Agents read it with
 **Pause** a running tub to freeze every process with its memory; **Resume**
 carries on at once (`docker pause`). A paused tub keeps its port and
 addresses but answers nothing until it resumes. (Taking a tub off the web
-while it keeps running is a different thing: More › Take off the web.)
+while it keeps running is a different thing: Settings › Addresses on the tub's page.)
 
 For agents and scripts: `GET /v1/tubs/<name>/wait` returns once a tub is up
 or has failed, with the failing service's last lines; `logs?follow=1`
@@ -485,8 +486,8 @@ a btrfs subvolume when the tubs folder is on btrfs (snapshots are then
 instant), otherwise one sparse file that takes only what is written, gives
 space back when files are deleted, and can grow while the tub runs. The tub
 sees the same `data/` either way, and exports and moves are unchanged.
-Settings › Disks switches it off (plain folders, as before); a tub's page
-gives an existing tub a disk or takes it back to a folder. On a host, it
+Settings › Disks switches it off (plain folders, as before); a tub's own
+Settings › Limits gives an existing tub a disk or takes it back to a folder. On a host, it
 needs systemd and tubd's folder mounted with `propagation: rslave` (as
 compose.yaml does), so tubd sees the disks the host mounts.
 
@@ -524,7 +525,7 @@ health with the top tubs using the selected resource and adds account
 allowances. Your browser remembers which mode you last chose.
 
 Both modes have a fixed layout. You can arrange widgets on a tub’s own
-**At a glance** and custom pages. Press and hold a widget or select
+**Overview** and custom pages. Press and hold a widget or select
 **Customize**. Drag a widget to move it, drag its curved
 corner to resize it (twelve columns wide, rows tall; six columns on a narrow
 screen, one on a phone), tap the minus to remove it, and **Add widget** opens
@@ -559,7 +560,7 @@ widgets:
     from: web/tubs/queue.json # <service>[:<port>]/<path>; the port is optional for a public service
     every: 30s                # how often tubd asks, at least 5 s
     size: 3x2                 # columns (of 12) x rows, until the owner changes it
-    show: [glance]  # add it to the tub’s At a glance
+    show: [glance]  # add it to the tub’s Overview
   - id: worker
     title: Worker
     kind: status
@@ -569,7 +570,7 @@ widgets:
     kind: links
     data: [{ title: Guide, url: "https://example.com/guide" }]   # fixed, no fetching
 pages:
-  - id: stats                 # a section of its own on the tub's page
+  - id: stats                 # a tab of its own on the tub's page
     title: Stats
     widgets: [queue, worker]
 ```

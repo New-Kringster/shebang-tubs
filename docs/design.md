@@ -1036,6 +1036,18 @@ Resources, History is part of Deploys, the boot log is a switch in Logs, and
 what the danger zone held was already in the tub's menu. Addresses of the
 old sections go to the new ones (`MOVED_SECTIONS` in `web/app.js`).
 
+Twelve still read as a maze: four tabs, the rest behind More and an Advanced
+switch, with viewing and changing mixed on every page. Braven found it hard to
+understand. So what you look at now has a tab each (Overview, the tub's own
+pages, Deploys, Logs, Usage, Files, Snapshots), and what you change is in one
+Settings tab that works like the main Settings: General, Addresses,
+Environment, Limits and Automation. Services lost its tab: each is on Overview
+with its logs and terminal, and its addresses are in Settings. The mesh is
+"Private network" under Addresses, and `tubd-mesh` is not listed as a service.
+A section keeps its own address (`#/tub/<name>/env`), which opens the page it
+is on. Rejected: one side menu holding everything, because it was still one
+long list to search.
+
 ### History, snapshots and GitHub (0.22.0)
 
 **History.** Each tub has a git repository in `.tubd/history/<tub>.git`
@@ -1322,9 +1334,8 @@ in-memory history, skipping container statistics and disk walks.
 
 **The layout and the look.** A black frame holds the main icon rail
 and the current page. The rail moves to the bottom on phones. A tub's
-sections are an icon strip. Hover or
-focus shows each shortcut’s name and current status. On phones the section
-button opens a two-column menu. Warning dots mark sections that need a look.
+sections are a row of named tabs. On phones a button opens them as a menu.
+Warning dots mark sections that need a look.
 Activity opens in a drawer. Leaving a page with unsaved Files or Limits edits
 asks first. Deploying under a name already in use says it replaces
 that tub's code.
@@ -1338,8 +1349,7 @@ last. (Plain headings split only by space came first; Braven wanted each part
 more separate. The cards alone still read as messy, because every row had the
 same weight. So each card now leads with what people come for, `minorRow` makes
 the rest smaller, and `moreRows` folds away history, prompts and setup used
-once.) The
-Advanced switch does not change it. On a phone `#/settings` is the menu alone
+once.) On a phone `#/settings` is the menu alone
 and each page has a way back. A section keeps its own address
 (`#/settings/github`), which opens its page there, and the address follows the
 section being used: Desktop answers Connect's buttons only at
@@ -1361,11 +1371,11 @@ Run `node test/ui/settings.ts` from `tubd/` to exercise these flows.
 
 **Inside a tub.** The header stacks service failures and out-of-memory events
 above startup and throttling warnings, regardless of which reading arrives
-first. Its shortcuts stay available when switching sections. At a glance
+first. Overview leads with the address to open, then what the tub is using,
+each against its own limit, or as a quantity when it has none. Services and
+recent changes follow. A tub can still provide its own widgets below. Usage
 plots visitors and pageviews on the same scale. Focus a point and use the
-arrow keys to compare dates. The resource bars show each share of its own
-limit. Uncapped resources show quantities. Services, addresses and recent
-changes follow the charts. A tub can still provide its own widgets below.
+arrow keys to compare dates.
 
 **Adjusting limits.** Use a slider for resource caps, sparse disk growth
 and snapshot settings. Each slider has a field for exact values. Steps are
@@ -1384,7 +1394,7 @@ turns animation off. 0.30.1 came from an independent reviewer clicking through
 every flow at desktop and phone sizes; `npm run shots` keeps each screen
 and state it found in `test/ui/shots.ts`.
 
-**Dashboards tubs make.** A tub can offer widgets for its own At a glance
+**Dashboards tubs make.** A tub can offer widgets for its own Overview
 and declare additional pages. The fixed Overview supersedes the original
 customizable grid on the home page.
 
@@ -1753,7 +1763,8 @@ Phase D of the agent-companion direction (.plan/Plan.md): the dashboard is
 mostly opened to watch, so its menus keep to that by default. The sidebar
 lists Dashboard, Tubs and Alerts, then "Only you can do": Connect an agent,
 Web addresses and Sign-in for your apps, the steps an agent cannot take for
-the owner. A tub's menu lists At a glance, Services, Logs, Deploys and any pages the
+the owner. (A tub's page has since dropped the switch: see "A tub's
+sections".) A tub's menu listed At a glance, Services, Logs, Deploys and any pages the
 tub made. (Settings had the switch too, until its six pages made room for
 everything.)
 An Advanced switch at the foot of each menu shows every screen again, as

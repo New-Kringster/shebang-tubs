@@ -120,10 +120,10 @@ try {
   {
     // A tub: its own icon with its badge, and a lid that stays shut until the name is typed.
     const { p, gone } = await open('#/tub/notes');
-    await p.locator('.sec-stage').waitFor();
+    await p.locator('.sec-stage').first().waitFor();
     const mark = await p.locator('.hero .mark-btn > .mark').evaluate((el) => [el.querySelectorAll('*').length, getComputedStyle(el).backgroundImage]);
-    await p.getByRole('button', { name: 'More' }).first().click();
-    await p.locator('.menu.open .menu-item', { hasText: 'Delete' }).click();
+    await p.evaluate(() => { location.hash = location.hash.replace(/(#\/tub\/[^/]+).*/, '$1/away'); });
+    await p.locator('[data-section=away] .btn', { hasText: 'Delete' }).click();
     await settled(p);
     assert.deepEqual(await piece(p).locator(':scope > .mark').evaluate((el) => [el.querySelectorAll('*').length, getComputedStyle(el).backgroundImage]), mark);
     const lid = (await p.locator('.bin-lid').boundingBox())!;
@@ -144,9 +144,9 @@ try {
   for (const leave of [false, true]) {
     // Closed while it is being deleted: that goes on, once, and the page of the tub is left if it is still open.
     const { p, gone, slow } = await open('#/tub/notes');
-    await p.locator('.sec-stage').waitFor();
-    await p.getByRole('button', { name: 'More' }).first().click();
-    await p.locator('.menu.open .menu-item', { hasText: 'Delete' }).click();
+    await p.locator('.sec-stage').first().waitFor();
+    await p.evaluate(() => { location.hash = location.hash.replace(/(#\/tub\/[^/]+).*/, '$1/away'); });
+    await p.locator('[data-section=away] .btn', { hasText: 'Delete' }).click();
     const box = p.getByRole('dialog', { name: 'Delete notes' });
     assert.match(await box.evaluate((el) => document.getElementById(el.getAttribute('aria-describedby') ?? '')?.textContent ?? ''), /permanently deletes/);
     assert.equal(await box.locator('input').evaluate((el) => el === document.activeElement), true);

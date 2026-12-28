@@ -30,7 +30,7 @@ try {
     const [response] = await Promise.all([p.waitForResponse(r => r.request().method() === 'PUT'), button.click()]);
     assert.equal(response.status(), 200);
   };
-  await p.goto(mock.url + '/#/tub/flashdeck/resources');
+  await p.goto(mock.url + '/#/tub/flashdeck/limits');
   const caps = p.locator('.limit-caps');
   const rail = (name: string) => caps.getByRole('slider', { name, exact: true });
   const exact = (name: string) => caps.locator('input[name="' + name + '"]');
@@ -47,12 +47,13 @@ try {
   assert.equal(await rail('CPU').getAttribute('aria-valuetext'), '1.37 cores');
   await exact('memory').fill('512M');
   await save.click();
-  assert.match(await p.locator('.limits-form .form-error').innerText(), /Soft ceiling/);
+  assert.match(await p.locator('.limits-form .form-error').innerText(), /slow-down point/);
   assert.equal(await exact('memoryHigh').inputValue(), '768M');
+  // Its mistake is in the folded part, which opened to show it.
   await exact('memory').fill('1.5GiB');
-  await rail('Soft ceiling').press('End');
+  await rail('Slows down at').press('End');
   assert.equal(await exact('memoryHigh').inputValue(), '1536M');
-  await rail('Reserved').press('ArrowRight');
+  await rail('Protected memory').press('ArrowRight');
   assert.equal(await exact('memoryLow').inputValue(), '32M');
   await rail('Processes').press('Home');
   assert.deepEqual(writes, []);
@@ -65,7 +66,7 @@ try {
   await p.goto(mock.url + '/#/tub/notes/disk');
   const disk = p.locator('.disk-grow');
   const raise = disk.getByRole('button', { name: 'Raise' });
-  assert.ok(await raise.isDisabled());
+  assert.ok(await raise.isHidden());
   const maximum = disk.locator('.slider-exact');
   await maximum.fill('255G');
   await raise.click();
@@ -79,8 +80,8 @@ try {
   assert.deepEqual(writes.pop(), ['/v1/tubs/notes/disk', { maxBytes: '300.5G' }]);
 
   for (const instance of [false, true]) {
-    await p.goto(mock.url + (instance ? '/#/settings/snapshots' : '/#/tub/notes/snapshots'));
-    await p.locator(instance ? '[data-section=snapshots] .btn' : '.snap-head .btn', { hasText: instance ? 'Change' : 'Retention' }).click();
+    await p.goto(mock.url + (instance ? '/#/settings/snapshots' : '/#/tub/notes/schedule'));
+    await p.locator(instance ? '[data-section=snapshots] .btn' : '[data-section=schedule] .btn', { hasText: 'Change' }).click();
     const dialog = p.locator('dialog[open]');
     const fields = dialog.locator('.slider-exact');
     const sliders = dialog.getByRole('slider');

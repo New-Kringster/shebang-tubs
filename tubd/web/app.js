@@ -679,127 +679,72 @@ function fold(ic, title, open) {
 }
 
 /**
- * A page of sections (a tub's): its menu takes the sidebar over
- * (takeSide), each section with what it says now, and the stage shows the
- * one chosen, large. Each section keeps its own look (data-section picks its
- * colour and treatment). A hidden section is closed, so it stops polling;
- * showing it opens it, which loads it. On a phone a button above the stage
- * names the section shown and opens the menu.
- * Off Advanced, the menu lists only the sections `simple` names; the one
- * showing is listed either way.
- * @param {{ id: string, el: HTMLDetailsElement, group?: string, label?: string }[]} secs @param {(id: string) => string} hrefOf @param {string} label @param {Record<string, string>} [words] @param {(id: string) => boolean} [simple]
+ * A page of sections (a tub's): a tab for each, every one of them always
+ * there, and the stage with the one chosen. A section is a fold; showing it
+ * opens it, which loads it. On a phone a button above the stage names the
+ * section shown and opens the menu. A section can hold parts of its own
+ * (`parts`), each with an address: opening one shows it there.
+ * @typedef {{ has: (id: string) => boolean, show: (id: string | undefined, focus?: boolean) => void, close: () => void, title?: () => string }} Parts
+ * @param {{ id: string, el: HTMLDetailsElement, label?: string, apart?: boolean, parts?: Parts }[]} secs apart: set off from the ones before it
+ * @param {(id: string) => string} hrefOf @param {string} label
  */
-function sectioned(secs, hrefOf, label, words = SECTION_WORDS, simple = (/** @type {string} */ _id) => true) {
+function sectioned(secs, hrefOf, label) {
   const nav = h('nav', { class: 'secnav section-menu', 'aria-label': label });
   const here = h('span', { class: 'secnav-here' });
   const toggle = h('button', { class: 'secnav-toggle', type: 'button', 'aria-expanded': 'false', onclick: () => setOpen(!nav.classList.contains('open')) }, here, icon('chevron', 18));
   const list = h('div', { class: 'secnav-list' });
   nav.append(toggle, list);
-  const tools = h('div', { class: 'section-tools', id: 'section-tools' });
-  const more = h('button', { type: 'button', class: 'btn section-more', 'aria-controls': tools.id, 'aria-expanded': 'false' },
-    icon('grid', 17), h('span', {}, 'More'), icon('chevron', 15));
-  // A phone uses the page's scroll area, including its reserved space for
-  // the bottom rail. Move only as far as needed to expose the last group.
-  function revealMenu() {
-    if (nav.classList.contains('open')) {
-      nav.scrollIntoView({ block: nav.getBoundingClientRect().top < 0 ? 'start' : 'nearest' });
-    }
-  }
-  /** @param {boolean} on */
-  function expandTools(on) {
-    nav.classList.toggle('tools-open', on);
-    more.setAttribute('aria-expanded', String(on));
-    if (on) revealMenu();
-  }
   /** @param {boolean} on */
   const setOpen = (on) => {
     nav.classList.toggle('open', on);
     toggle.setAttribute('aria-expanded', String(on));
-    if (!on) expandTools(false);
-    else revealMenu();
+    // A phone scrolls the page, not the menu: move only as far as needed to show all of it.
+    if (on) nav.scrollIntoView({ block: nav.getBoundingClientRect().top < 0 ? 'start' : 'nearest' });
   };
   /** @type {Map<string, HTMLAnchorElement>} */
   const items = new Map();
   let shown = '';
-  /** @type {string | undefined} */
-  let lastGroup;
   const drawHere = () => {
     const a = items.get(shown);
     if (!a) return;
     renew(here, ...[...a.children].map((c) => settled(/** @type {Element} */ (c.cloneNode(true)))));
-    const title = a.getAttribute('aria-label');
-    const extra = a.hasAttribute('data-adv');
-    toggle.setAttribute('aria-label', label + ', ' + title);
-    more.classList.toggle('selected', extra);
-    more.setAttribute('aria-label', extra ? title + ', more sections' : 'More sections');
-    renew(more, extra ? a.firstElementChild?.cloneNode(true) : icon('grid', 17),
-      h('span', {}, extra ? title : 'More'), icon('chevron', 15));
+    toggle.setAttribute('aria-label', label + ', ' + a.getAttribute('aria-label'));
   };
   for (const sec of secs) {
+    const title = sec.label ?? sec.el.dataset.title ?? sec.id;
     sec.el.classList.add('sec');
     sec.el.dataset.section = sec.id;
-    const st = h('span', { class: 'secnav-status' });
-    const dot = h('span', { class: 'state-dot' });
-    const quiet = QUIET_SECTIONS.has(sec.id);
-    const a = h('a', { class: quiet ? 'secnav-item quiet' : 'secnav-item', href: hrefOf(sec.id), dataset: { section: sec.id }, onclick: () => {
-      if (sec.id === shown) {
-        if (nav.classList.contains('open')) toggle.focus();
-        else if (tools.contains(a) && advancedOn()) more.focus();
-      }
+    const a = h('a', { class: sec.apart ? 'secnav-item apart' : 'secnav-item', href: hrefOf(sec.id), 'aria-label': title, dataset: { section: sec.id }, onclick: () => {
+      if (sec.id === shown && nav.classList.contains('open')) toggle.focus();
       setOpen(false);
-    } }, h('span', { class: 'secnav-icon' }, icon(sec.el.dataset.icon ?? 'box', 17)), h('span', { class: 'secnav-text' }, h('span', { class: 'secnav-title' }, sec.label ?? sec.el.dataset.title ?? sec.id), st));
-    a.setAttribute('aria-label', sec.label ?? sec.el.dataset.title ?? sec.id);
-    a.querySelector('.secnav-icon')?.append(dot);
-    const extra = !simple(sec.id);
+    } }, h('span', { class: 'secnav-icon' }, icon(sec.el.dataset.icon ?? 'box', 17), h('span', { class: 'state-dot' })), h('span', { class: 'secnav-title' }, title));
+    // The dot says something there needs a look, and the tip says what.
     const sync = () => {
-      const said = sec.el.dataset.status;
-      a.dataset.tip = [sec.el.dataset.title, said].filter(Boolean).join(' · ');
-      if (said) a.setAttribute('aria-description', said);
-      else a.removeAttribute('aria-description');
-      setText(st, said ?? '');
-      // Until the section has said how it is, its line holds a placeholder, not a guess.
-      a.classList.toggle('waiting', said === undefined && !quiet);
-      dot.dataset.tone = sec.el.dataset.statusTone ?? 'off';
-      a.dataset.tone = sec.el.dataset.statusTone ?? 'off';
-      if (sec.id === shown) drawHere();
-      if (extra) {
-        const alerts = [...tools.querySelectorAll('.secnav-item[data-tone="bad"], .secnav-item[data-tone="warn"]')];
-        const status = alerts.map(item => item.getAttribute('data-tip')).join(' · ');
-        more.dataset.tone = alerts.some(item => item.getAttribute('data-tone') === 'bad') ? 'bad' : alerts.length ? 'warn' : 'off';
-        more.dataset.tip = status || 'More sections';
-        more.setAttribute('aria-description', status);
+      const { statusTone: tone = 'off', status } = sec.el.dataset;
+      const wrong = tone === 'bad' || tone === 'warn' ? status : '';
+      a.dataset.tone = /** @type {HTMLElement} */ (a.querySelector('.state-dot')).dataset.tone = tone;
+      if (wrong) {
+        a.setAttribute('aria-description', wrong);
+        a.dataset.tip = wrong;
+      } else {
+        a.removeAttribute('aria-description');
+        delete a.dataset.tip;
       }
+      if (sec.id === shown) drawHere();
     };
     sec.el.addEventListener('foldstatus', sync);
-    // Its summary is the section's header now, not a switch (and no tab stop); under it, a line on what the section is for.
+    // The tab names the section. Its summary stays as a focus target, not a switch.
     const summary = /** @type {HTMLElement | null} */ (sec.el.querySelector(':scope > summary'));
     summary?.addEventListener('click', (e) => e.preventDefault());
     summary?.setAttribute('tabindex', '-1');
-    // The tab already names the panel. Keep the focus target for keyboard navigation.
-    if (sec.id !== 'glance') summary?.classList.add('sr-only');
-    const line = words[sec.id];
-    // Beside the body, not in it: a panel that redraws its body keeps the line.
-    if (line) summary?.after(h('p', { class: 'sec-desc' }, line));
-    if (extra) {
-      a.dataset.adv = '';
-      const group = sec.group ?? 'Other';
-      if (group !== lastGroup) tools.append(h('div', { role: 'group', 'aria-label': group },
-        h('span', { class: 'tool-heading', 'aria-hidden': 'true' }, group)));
-      tools.lastElementChild?.append(a);
-      lastGroup = group;
-    } else list.append(a);
+    summary?.classList.add('sr-only');
+    list.append(a);
     items.set(sec.id, a);
     sync();
   }
-  const advanced = advancedToggle();
-  list.append(more, advanced, tools);
-  advanced.addEventListener('click', () => expandTools(advancedOn()));
-  more.addEventListener('click', () => expandTools(!nav.classList.contains('tools-open')));
   nav.addEventListener('keydown', e => {
-    if (e.key !== 'Escape') return;
-    if (nav.classList.contains('open')) toggle.focus();
-    else if (nav.classList.contains('tools-open')) more.focus();
-    else return;
+    if (e.key !== 'Escape' || !nav.classList.contains('open')) return;
+    toggle.focus();
     e.preventDefault();
     setOpen(false);
   });
@@ -809,23 +754,34 @@ function sectioned(secs, hrefOf, label, words = SECTION_WORDS, simple = (/** @ty
   const stage = h('div', { class: 'sec-stage' }, ...secs.map((x) => x.el));
   /** @param {string | undefined} id @param {boolean} [focus] moved by the reader, so the keyboard follows */
   const show = (id, focus = false) => {
-    const target = secs.find((x) => x.id === id) ?? secs[0];
-    if (!target || shown === target.id) return;
+    const target = secs.find((x) => x.id === id || (id && x.parts?.has(id))) ?? secs[0];
+    if (!target) return;
+    const part = target.id === id ? undefined : id;
+    if (shown === target.id) {
+      setOpen(false);
+      return target.parts?.show(part, focus);
+    }
     shown = target.id;
     for (const sec of secs) {
       const on = sec === target;
       sec.el.hidden = !on;
       if (sec.el.open !== on) sec.el.open = on;
+      if (!on) sec.parts?.close();
       if (on) items.get(sec.id)?.setAttribute('aria-current', 'page');
       else items.get(sec.id)?.removeAttribute('aria-current');
     }
     drawHere();
     setOpen(false);
     if (focus && stage.getBoundingClientRect().top < 0) stage.scrollIntoView({ block: 'start' });
-    if (focus) /** @type {HTMLElement | null} */ (target.el.querySelector(':scope > summary'))?.focus({ preventScroll: true });
+    if (target.parts) target.parts.show(part, focus);
+    else if (focus) /** @type {HTMLElement | null} */ (target.el.querySelector(':scope > summary'))?.focus({ preventScroll: true });
     move(target.el, { opacity: [0, 1], transform: ['translateY(8px)', 'translateY(0)'] }, { duration: 0.24 });
   };
-  return { el: h('div', { class: 'sectioned' }, nav, stage), show, title: () => items.get(shown)?.querySelector('.secnav-title')?.textContent ?? '' };
+  return {
+    el: h('div', { class: 'sectioned' }, nav, stage),
+    show,
+    title: () => secs.find((x) => x.id === shown)?.parts?.title?.() || (items.get(shown)?.getAttribute('aria-label') ?? ''),
+  };
 }
 
 /**
@@ -835,19 +791,22 @@ function sectioned(secs, hrefOf, label, words = SECTION_WORDS, simple = (/** @ty
  * An address may name a page or a section (#/settings/network,
  * #/settings/mesh); a section's opens its page there. On a phone
  * #/settings is the menu alone, and a page has a way back to it.
+ * A tub's Settings are the same thing at the tub's address (`at`), and its
+ * Usage one page of it with no menu (`alone`).
  * @param {{ id: string, title: string, icon: string, about: string, secs: { id: string, el: HTMLDetailsElement, half?: boolean }[] }[]} pages
  * @param {Record<string, string>} words what a section is for, where its name does not say it
+ * @param {{ at?: string, home?: string, label?: string, alone?: boolean }} [opts] at: what an address starts with; home: the menu's own address
  */
-function settingsPages(pages, words) {
-  const nav = h('nav', { class: 'set-nav', 'aria-label': 'Settings' });
+function settingsPages(pages, words, { at = '#/settings/', home = '#/settings', label = 'Settings', alone = false } = {}) {
+  const nav = h('nav', { class: 'set-nav', 'aria-label': label, hidden: alone });
   const stage = h('div', { class: 'sec-stage set-stage' });
-  const el = h('div', { class: 'settings-page' }, nav, stage);
+  const el = h('div', { class: alone ? 'settings-page alone' : 'settings-page' }, nav, stage);
   /** @type {(typeof pages)[number] | undefined} */
   let shown;
   const views = new Map(pages.map((page) => {
     const heading = h('h2', { class: 'set-title', tabindex: '-1' }, page.title);
     const dot = h('span', { class: 'state-dot' });
-    const link = h('a', { class: 'set-link', href: `#/settings/${page.id}`, dataset: { page: page.id } },
+    const link = h('a', { class: 'set-link', href: at + page.id, dataset: { page: page.id } },
       h('span', { class: 'set-icon' }, page.id === 'account' ? ownerMark(signedOwner) : icon(page.icon, 19), dot),
       h('span', { class: 'set-name' }, page.title, h('small', { 'aria-hidden': 'true' }, page.about)), icon('chevron', 17));
     link.setAttribute('aria-label', page.title);
@@ -868,8 +827,8 @@ function settingsPages(pages, words) {
       sec.el.addEventListener('foldstatus', sync);
       // The address follows the section being used, so a reload or a copied link comes back to it.
       sec.el.addEventListener('focusin', () => {
-        if (shown !== page || !location.hash.startsWith('#/settings')) return;
-        shownHash = `#/settings/${sec.id}`;
+        if (shown !== page || !(location.hash + '/').startsWith(at)) return;
+        shownHash = at + sec.id;
         if (location.hash !== shownHash) history.replaceState(history.state, '', shownHash);
       });
       const summary = /** @type {HTMLElement | null} */ (sec.el.querySelector(':scope > summary'));
@@ -884,7 +843,7 @@ function settingsPages(pages, words) {
     sync();
     nav.append(link);
     const view = h('section', { class: 'set-page', hidden: true, dataset: { page: page.id } },
-      h('header', { class: 'set-head' }, h('a', { class: 'set-back', href: '#/settings' }, icon('chevron', 17), 'Settings'), heading),
+      alone ? null : h('header', { class: 'set-head' }, h('a', { class: 'set-back', href: home }, icon('chevron', 17), 'Settings'), heading),
       ...page.secs.map((x) => x.el));
     stage.append(view);
     return [page, { link, view, heading }];
@@ -911,7 +870,7 @@ function settingsPages(pages, words) {
     const page = pages.find((x) => x.id === id || x.secs.some((sec) => sec.id === id)) ?? pages[0];
     const view = views.get(page);
     if (!view) return;
-    el.classList.toggle('at-menu', !id);
+    el.classList.toggle('at-menu', !id && !alone);
     if (shown !== page) {
       shown = page;
       for (const [other, v] of views) {
@@ -928,19 +887,38 @@ function settingsPages(pages, words) {
     settle++;
     if (target) hold(target);
     else if (focus) window.scrollTo({ top: 0 });
-    if (focus) (target?.querySelector('summary') ?? (id ? view.heading : view.link)).focus({ preventScroll: true });
+    if (focus && !(alone && !target)) (target?.querySelector('summary') ?? (id ? view.heading : view.link)).focus({ preventScroll: true });
   };
-  return { el, show, title: () => shown?.title ?? '' };
+  /** Off the screen: nothing on it loads or polls. */
+  const close = () => {
+    settle++;
+    for (const page of pages) for (const sec of page.secs) if (sec.el.open) sec.el.open = false;
+    shown = undefined;
+  };
+  return { el, show, close, title: () => shown?.title ?? '', has: (/** @type {string} */ id) => pages.some((x) => x.id === id || x.secs.some((sec) => sec.id === id)) };
 }
 
-/** A tub’s everyday sections, plus any pages it made. */
-const TUB_SIMPLE = new Set(['glance', 'services', 'logs', 'deploys']);
+/**
+ * A tub's section made of cards, like Settings: a menu of pages, or one page
+ * alone. What is wrong on any of its cards shows on its tab.
+ * @param {string} id @param {string} ic @param {string} title @param {string} at @param {Parameters<typeof settingsPages>[0]} pages @param {Record<string, string>} [words]
+ */
+function cardSection(id, ic, title, at, pages, words = {}) {
+  const f = fold(ic, title);
+  f.el.classList.add('bare-fold');
+  const parts = settingsPages(pages, words, { at, home: at + id, label: title, alone: pages.length === 1 });
+  f.body.append(parts.el);
+  const secs = pages.flatMap((x) => x.secs);
+  const sync = () => {
+    const wrong = secs.filter((x) => x.el.dataset.statusTone === 'bad' || x.el.dataset.statusTone === 'warn');
+    f.status(wrong.map((x) => `${x.el.dataset.title}: ${x.el.dataset.status}`).join(' · '), wrong.some((x) => x.el.dataset.statusTone === 'bad') ? 'bad' : wrong.length ? 'warn' : 'off');
+  };
+  for (const sec of secs) sec.el.addEventListener('foldstatus', sync);
+  return { id, el: f.el, parts };
+}
 
 /** Sections that moved into another: their addresses, in links people kept, go there. @type {Record<string, string>} */
-const MOVED_SECTIONS = { limits: 'resources', metrics: 'resources', history: 'deploys', danger: 'glance' };
-
-/** Sections with nothing to say in the sidebar: no placeholder waits for their status. */
-const QUIET_SECTIONS = new Set(['logs', 'files']);
+const MOVED_SECTIONS = { metrics: 'resources', history: 'deploys', danger: 'away' };
 
 /** Unsaved work on the page now: each says what would be lost, or nothing. @type {Set<() => string | undefined>} */
 const unsavedWork = new Set();
@@ -958,13 +936,16 @@ window.addEventListener('beforeunload', (e) => {
 /** "notes'" and "flashdeck's". @param {string} name */
 const poss = (name) => (name.endsWith('s') ? `${name}'` : `${name}'s`);
 
-/** What each section is for, under its name. */
-/** @type {Record<string, string>} */
-const SECTION_WORDS = {
+/** What the cards of a tub's Settings are for, where their names do not say it. @type {Record<string, string>} */
+const TUB_SETTINGS_WORDS = {
+  mesh: 'Let other machines and tubs connect by name.',
+  env: 'The app reads these when it starts.',
+};
+
+/** What Settings' sections are for: the search box finds them by these too. @type {Record<string, string>} */
+const SETTINGS_WORDS = {
   services: 'Ports and web addresses for each container.',
   analytics: 'Visitors, requests, errors and events across your web addresses.',
-  env: 'Services read settings and secrets from .env at startup.',
-  tasks: 'View scheduled commands from tub.yaml and their latest runs.',
   mesh: 'Its own machine on your private network, so your other tubs reach it by name.',
   snapshots: 'Data saved before deployments and on a schedule.',
   public: 'Domains of your own, and the tunnels and proxies that carry them.',
@@ -1226,42 +1207,6 @@ for (const item of document.querySelectorAll('.nav-item')) {
 }
 for (const el of document.querySelectorAll('[data-icon]')) el.prepend(icon(/** @type {HTMLElement} */ (el).dataset.icon ?? '', 20));
 
-// ---- Advanced ------------------------------------------------------------------
-// The dashboard is a monitoring front: off, the menus keep to watching tubs and
-// the few things only a person does (connect an agent, a web address, sign-in).
-// Advanced shows every screen again. A view on this browser only, not a setting:
-// nothing is turned off, search reaches everything, and a link to a section
-// shows it either way.
-
-/** Whether the full menus show. */
-function advancedOn() {
-  return document.body.classList.contains('advanced');
-}
-
-/** @param {boolean} on */
-function setAdvanced(on) {
-  document.body.classList.toggle('advanced', on);
-  for (const b of document.querySelectorAll('.adv-toggle')) b.setAttribute('aria-pressed', String(on));
-  try {
-    localStorage.setItem('tubs.advanced', on ? '1' : '0');
-  } catch {
-    // private mode: it just isn't remembered
-  }
-}
-
-/** The switch at the foot of a menu. */
-function advancedToggle() {
-  return h(
-    'button',
-    { type: 'button', class: 'btn btn-small adv-toggle', 'aria-label': 'Advanced', 'aria-pressed': String(advancedOn()), dataset: { tipMini: 'Advanced' }, onclick: () => setAdvanced(!advancedOn()) },
-    h('span', {}, 'Advanced'),
-    h('span', { class: 'adv-switch', 'aria-hidden': 'true' }),
-  );
-}
-
-setAdvanced(localStorage.getItem('tubs.advanced') === '1');
-
-
 // ---- Receipts -----------------------------------------------------------------
 
 const slips = /** @type {HTMLElement} */ (document.getElementById('toasts'));
@@ -1489,6 +1434,11 @@ function tubStatus(tub) {
   if (running.some((x) => x.health === 'starting')) return { label: 'Starting', tone: 'warn', icon: 'loader' };
   return { label: 'Running', tone: 'ok', icon: 'check' };
 }
+
+/** The container that puts a tub on the private network (src/override.ts, MESH_SERVICE): tubd's, not the owner's. */
+const MESH_SERVICE = 'tubd-mesh';
+/** The services the owner's compose.yaml has. @param {Tub} tub */
+const ownServices = (tub) => tub.services.filter((s) => s.service !== MESH_SERVICE);
 
 /**
  * One service: its tone, and words only when something is worth saying.
@@ -3923,11 +3873,12 @@ async function showProject(name) {
 // Ctrl+K (or /) opens one box that finds any page, tub, section of a tub,
 // setting, template or thing to do, by typing a few letters of it.
 
-/** A tub's sections, in words. */
+/** A tub's sections, and the pages and cards of its Settings, in words. */
 const TUB_SECTION_NAMES = /** @type {[string, string, string?][]} */ ([
-  ['glance', 'At a glance'], ['services', 'Services', 'console terminal shell'], ['logs', 'Logs', 'boot'], ['deploys', 'Deploys', 'history versions revert github previews branches'],
-  ['env', 'Environment'], ['tasks', 'Tasks'], ['mesh', 'Mesh'], ['files', 'Files'], ['snapshots', 'Snapshots'], ['disk', 'Disk'],
-  ['resources', 'Resources', 'limits metrics cpu memory'], ['analytics', 'Analytics'],
+  ['glance', 'Overview', 'at a glance services open console terminal shell'], ['deploys', 'Deploys', 'history versions revert github branches'], ['logs', 'Logs', 'boot'],
+  ['resources', 'Usage', 'resources metrics cpu memory network'], ['analytics', 'Visitors', 'analytics traffic requests'], ['files', 'Files'], ['snapshots', 'Snapshots', 'backup restore'],
+  ['general', 'General settings', 'icon folder tags star export delete'], ['services', 'Addresses', 'services domain web port'], ['mesh', 'Private network', 'mesh'], ['env', 'Environment', 'secrets keys'],
+  ['limits', 'Limits', 'cpu memory cap'], ['disk', 'Disk', 'size'], ['tasks', 'Tasks', 'schedule cron'], ['schedule', 'Snapshot schedule', 'retention'], ['previews', 'Deploy settings', 'github previews branch build'],
 ]);
 /** Settings' sections, in words. */
 const SETTINGS_NAMES = /** @type {[string, string][]} */ ([
@@ -3994,7 +3945,7 @@ function openGoTo() {
     { label: 'Deploy a tub zip or compose file', ic: 'upload', words: 'deploy upload new zip compose add', go: () => deployDialog(), rank: 1 },
     { label: 'Deploy from GitHub', ic: 'github', words: 'deploy github repository repo git new', go: () => sourceDialog(undefined, undefined), rank: 1 },
     { label: 'Activity', sub: 'Every change, by you or an agent', ic: 'clock', words: 'activity changes receipts history log', go: () => openReceipts(), rank: 1 },
-    ...SETTINGS_NAMES.map(([id, w]) => ({ label: w, sub: 'Settings', ic: 'gear', words: `settings ${w} ${id} ${SECTION_WORDS[id] ?? ''}`, go: to(`#/settings/${id}`), rank: 2 })),
+    ...SETTINGS_NAMES.map(([id, w]) => ({ label: w, sub: 'Settings', ic: 'gear', words: `settings ${w} ${id} ${SETTINGS_WORDS[id] ?? ''}`, go: to(`#/settings/${id}`), rank: 2 })),
   ]);
   // Only a matching Desktop host provides these destinations. Keep the
   // empty search short. The isolated preload handles real clicks and Enter.
@@ -4277,7 +4228,6 @@ function templateDialog(t) {
 // is written; or a plain folder.
 
 /** The kinds in words. */
-const DISK_WORDS = { btrfs: 'Its own btrfs subvolume', sparse: 'Its own disk (a sparse file)', folder: 'A plain folder' };
 
 /** What a machine without disks says, and what with. @param {MachineDisks} m */
 function machineDiskWords(m) {
@@ -4361,7 +4311,7 @@ function oldImages() {
 function diskPanel(name) {
   const base = `/v1/tubs/${encodeURIComponent(name)}/disk`;
   const f = fold('box', 'Disk');
-  f.el.classList.add('section', 'disk-fold');
+  f.el.classList.add('disk-fold');
   const body = h('div', { class: 'disk-body' });
   f.body.append(body);
   /** @type {string | undefined} */
@@ -4389,17 +4339,11 @@ function diskPanel(name) {
     // The same words as before it was opened, so the sidebar doesn't change on a visit; the use is in the body.
     f.status(working ? `${working}…` : i.kind === 'folder' ? 'Plain folder' : i.kind === 'btrfs' ? 'btrfs' : 'Sparse disk', working ? 'busy' : i.kind === 'folder' ? 'off' : i.mounted === false ? 'warn' : 'ok');
     if (working) return swap(body, h('p', { class: 'mesh-wait' }, pending(`${working}… ${/Moving/.test(working) ? 'The tub is stopped while its data is copied, and starts again after.' : ''}`)));
-    const rows = /** @type {[string, string][]} */ ([
-      ['Kind', DISK_WORDS[i.kind]],
-      ['In use', i.usedBytes === null ? '—' : bytes(i.usedBytes)],
-      ...(i.kind === 'sparse' ? /** @type {[string, string][]} */ ([['Takes on the machine', i.allocatedBytes === undefined ? '—' : bytes(i.allocatedBytes)], ['Can grow to', i.maxBytes ? bytes(i.maxBytes) : '—']]) : []),
-    ]);
     /** @type {HTMLElement[]} */
-    const parts = [h('dl', { class: 'disk-kv' }, rows.map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', {}, v))))];
-    if (i.kind === 'sparse' && i.maxBytes && i.usedBytes !== null) {
-      const frac = Math.min(1, i.usedBytes / (i.sizeBytes ?? i.maxBytes));
-      parts.push(h('div', { class: 'meter disk-meter', dataset: { tone: frac >= 0.9 ? 'bad' : frac >= 0.75 ? 'warn' : 'ok' } }, h('span', { class: 'meter-fill', style: `transform: scaleX(${frac})` })));
-    }
+    const parts = [h('div', { class: 'settings-facts' },
+      settingFact('In use', i.usedBytes === null ? '—' : bytes(i.usedBytes)),
+      i.kind === 'sparse' ? settingFact('On this machine', i.allocatedBytes === undefined ? '—' : bytes(i.allocatedBytes)) : null,
+      i.kind === 'sparse' ? settingFact('Can grow to', i.maxBytes ? bytes(i.maxBytes) : '—') : null)];
     if (i.kind === 'sparse' && i.mounted === false) parts.push(h('p', { class: 'notice' }, icon('alert', 16), h('span', {}, 'The disk is not mounted, so data/ refuses writes (nothing is lost). Starting the tub mounts it again.')));
     if (i.kind === 'sparse') {
       const current = i.maxBytes ?? 0;
@@ -4408,11 +4352,12 @@ function diskPanel(name) {
       const step = current < 16 * GiB ? 256 * MiB : GiB;
       const extra = sliderStops(Math.max(current * 3, 32 * GiB), [[16 * step, step], [64 * step, 4 * step], [512 * step, 16 * step], [4096 * step, 128 * step]]);
       const maximum = sliderField(grow, {
-        label: 'Disk maximum', symbol: 'drive', size: true, empty: current ? sizeValue(current) : 'Current',
+        label: 'New disk limit', symbol: 'drive', size: true, empty: current ? sizeValue(current) : 'Current',
         stops: extra.map(n => current + n),
       });
+      const foot = h('div', { class: 'limits-actions', hidden: true }, h('span', { class: 'muted small' }, 'A disk can grow, but never shrink.'), raise);
       maximum.el.addEventListener('input', () => {
-        raise.disabled = !grow.value.trim();
+        foot.hidden = raise.disabled = !grow.value.trim();
         grow.setCustomValidity(raise.disabled || sizeBytes(grow.value) > current ? '' : 'Enter a size above ' + sizeValue(current) + ', using M or G.');
       });
       parts.push(h('form', {
@@ -4421,14 +4366,13 @@ function diskPanel(name) {
           e.preventDefault();
           if (grow.value.trim()) change({ maxBytes: grow.value.trim() }, 'Raising its maximum');
         },
-      }, maximum.el, h('div', { class: 'limits-actions' },
-        h('span', { class: 'muted small' }, 'The maximum can only increase. Only written data takes up space.'), raise)));
+      }, maximum.el, foot));
     }
-    const actions = [];
-    if (i.kind === 'folder' && i.machine.kind !== 'folder') actions.push(btn('box', 'Give it a disk of its own', { class: 'btn btn-small', onclick: () => confirmMove(true) }));
-    if (i.kind !== 'folder') actions.push(h('button', { class: 'btn btn-small btn-quiet', type: 'button', onclick: () => confirmMove(false) }, 'Back to a plain folder'));
-    if (i.kind === 'folder' && i.machine.kind === 'folder') parts.push(h('p', { class: 'muted small' }, machineDiskWords(i.machine)));
-    if (actions.length) parts.push(h('div', { class: 'row disk-actions' }, ...actions));
+    parts.push(i.kind !== 'folder'
+      ? minorRow('Kept on a disk of its own', '', h('button', { class: 'btn btn-small', type: 'button', onclick: () => confirmMove(false) }, 'Move to a folder'))
+      : i.machine.kind === 'folder'
+        ? minorRow('Kept in a plain folder', machineDiskWords(i.machine))
+        : minorRow('Kept in a plain folder', 'Give this tub a disk to limit its size', h('button', { class: 'btn btn-small', type: 'button', onclick: () => confirmMove(true) }, 'Give it a disk')));
     swap(body, ...parts);
   };
 
@@ -4652,7 +4596,7 @@ function capControls(i) {
   const memory = sliderField(ram, { label: 'Memory', symbol: 'memory', empty: 'No cap', size: true, stops: sizes(host) });
   const subStops = () => sizes(Math.max(32 * MiB, sizeBytes(ram.value) || host));
   const high = sliderField(exact('memoryHigh', i.memoryHigh, true), {
-    label: 'Soft ceiling',
+    label: 'Slows down at',
     symbol: 'gauge',
     empty: 'No cap',
     size: true,
@@ -4660,7 +4604,7 @@ function capControls(i) {
     hint: 'Slows the tub above this level.',
   });
   const low = sliderField(exact('memoryLow', i.memoryLow, true), {
-    label: 'Reserved',
+    label: 'Protected memory',
     symbol: 'shield',
     empty: 'None',
     size: true,
@@ -4689,21 +4633,26 @@ function capControls(i) {
   };
   ram.addEventListener('input', resize);
   memory.range.addEventListener('input', resize);
-  return h('div', { class: 'limit-caps' }, cpu.el, memory.el, high.el, low.el, pids.el);
+  const rare = [i.memoryHigh !== undefined ? `Slows at ${mem(i.memoryHigh)}` : '', i.memoryLow !== undefined ? `${mem(i.memoryLow)} protected` : '', i.pids !== undefined ? `${i.pids} processes` : ''].filter(Boolean).join(' · ');
+  return h('div', { class: 'limit-caps' }, cpu.el, memory.el, moreRows('More limits', rare, high.el, low.el, pids.el));
 }
 
 /**
- * The tub's limits: Off, Fair or Capped, with what it uses now and how often
- * its limits held it back. Saving changes them at once, while it runs.
+ * What the tub uses (`el`, a card of Usage), and its limits (`limits`, a card
+ * of its Settings): Off, Fair or Capped, with what it uses now and how often
+ * they held it back. Saving changes them at once, while it runs.
  * @param {string} name
  * @param {(info: LimitsInfo|null) => void} onReading
  */
 function resourcesPanel(name, onReading) {
   let checkedAt = 0;
   const base = `/v1/tubs/${encodeURIComponent(name)}/limits`;
-  const f = fold('gauge', 'Resources');
-  f.el.classList.add('section', 'limits-fold');
+  const charts = fold('chart', 'CPU, memory and network');
   const week = usageView(name, () => undefined);
+  charts.body.append(week.el);
+  charts.el.addEventListener('toggle', () => (charts.el.open ? week.start() : week.stop()));
+  const f = fold('gauge', 'CPU and memory');
+  f.el.classList.add('limits-fold');
   /** @type {LimitsInfo | undefined} */
   let info;
   let editing = false;
@@ -4711,8 +4660,7 @@ function resourcesPanel(name, onReading) {
   let timer;
   const form = h('form', { class: 'limits-form' });
   const usage = h('div', { class: 'limits-usage' }, skelRows(3));
-  // Live readings belong beside the editable caps, but remain visible in Fair and Off.
-  f.body.append(week.el, h('h3', { class: 'part-title' }, 'Limits'), usage, form);
+  f.body.append(form, usage);
   unsavedWork.add(() => (editing && form.isConnected ? `${poss(name)} limits` : undefined));
 
   const drawUsage = () => {
@@ -4729,7 +4677,7 @@ function resourcesPanel(name, onReading) {
       return h(
         'div',
         { class: 'usage limit-meter', dataset: { tone } },
-        h('div', { class: 'usage-head' }, h('span', { class: 'usage-label' }, label), h('span', { class: 'usage-local' }, cap ? `${Math.round(frac * 100)}%` : 'no cap')),
+        h('div', { class: 'usage-head' }, h('span', { class: 'usage-label' }, label), h('span', { class: 'usage-local' }, cap ? `${Math.round(frac * 100)}%` : '')),
         h('div', { class: 'usage-value' }, h('b', { class: 'usage-num' }, text)),
         cap ? h('div', { class: 'meter' }, h('span', { class: 'meter-fill', style: `transform: scaleX(${frac})` }), soft ? h('span', { class: 'meter-mark', style: `left: ${Math.min(100, (soft / cap) * 100)}%` }) : null) : null,
       );
@@ -4737,7 +4685,7 @@ function resourcesPanel(name, onReading) {
     const cpuCap = l.mode === 'capped' && l.cpus !== undefined ? l.cpus * 100 : undefined;
     const memCap = l.mode === 'capped' ? (l.memory ?? l.memoryHigh) : undefined;
     const events = /** @type {[number | undefined, string][]} */ ([
-      [u.memoryHighEvents, 'slowed at the soft memory ceiling'],
+      [u.memoryHighEvents, 'slowed down to save memory'],
       [u.oomKills, 'killed for memory'],
       [u.cpuThrottled, 'held back by the CPU cap'],
     ]).filter(([n]) => n !== undefined && n > 0);
@@ -4754,7 +4702,7 @@ function resourcesPanel(name, onReading) {
       (field || separate).append(reading);
     }
     swap(usage, separate.childElementCount ? separate : null,
-      events.length ? h('p', { class: 'small limit-events', dataset: { tone: (u.oomKills ?? 0) > 0 ? 'bad' : 'warn' } }, icon('alert', 14), events.map(([n, w]) => `${n}× ${w}`).join(' · ')) : info.inSlice ? h('p', { class: 'muted small' }, 'Its limits have not held it back.') : null,
+      events.length ? h('p', { class: 'small limit-events', dataset: { tone: (u.oomKills ?? 0) > 0 ? 'bad' : 'warn' } }, icon('alert', 14), events.map(([n, w]) => `${n}× ${w}`).join(' · ')) : null,
     );
   };
 
@@ -4762,21 +4710,21 @@ function resourcesPanel(name, onReading) {
     if (!info) return;
     const i = info;
     const supported = i.supported;
-    const radio = (/** @type {string} */ group, /** @type {string} */ v, /** @type {string} */ label, /** @type {string} */ cur, /** @type {string} */ ic, disabled = false) =>
-      h('label', { class: 'seg-opt' }, h('input', { type: 'radio', name: `${group}-${name}`, value: v, checked: v === cur, disabled }), icon(ic, 15), h('span', {}, label));
-    const mode = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Limits' }, radio('mode', 'off', 'Off', i.mode, 'x'), radio('mode', 'fair', 'Fair', i.mode, 'gauge', !supported), radio('mode', 'capped', 'Capped', i.mode, 'box', !supported));
-    const prio = h('div', { class: 'seg seg-small', role: 'radiogroup', 'aria-label': 'Share' }, radio('prio', 'low', 'Low', i.priority ?? 'normal', 'chevron'), radio('prio', 'normal', 'Normal', i.priority ?? 'normal', 'gauge'), radio('prio', 'high', 'High', i.priority ?? 'normal', 'zap'));
+    const radio = (/** @type {string} */ group, /** @type {string} */ v, /** @type {string} */ label, /** @type {string} */ cur, /** @type {string} */ about, disabled = false) =>
+      h('label', { class: 'seg-opt' }, h('input', { type: 'radio', name: `${group}-${name}`, value: v, checked: v === cur, disabled }), h('span', {}, label, about ? h('small', {}, about) : null));
+    const mode = h('div', { class: 'seg limit-modes', role: 'radiogroup', 'aria-label': 'Limits' }, radio('mode', 'off', 'Off', i.mode, 'No limits'), radio('mode', 'fair', 'Fair', i.mode, 'Shares CPU and disk when busy', !supported), radio('mode', 'capped', 'Capped', i.mode, 'Uses the limits you set', !supported));
+    const prio = h('div', { class: 'seg seg-small', role: 'radiogroup', 'aria-label': 'Share' }, radio('prio', 'low', 'Low', i.priority ?? 'normal', ''), radio('prio', 'normal', 'Normal', i.priority ?? 'normal', ''), radio('prio', 'high', 'High', i.priority ?? 'normal', ''));
     const caps = capControls(i);
-    const words = h('p', { class: 'muted small limit-words' });
-    const fairBox = h('div', { class: 'field' }, h('span', {}, 'Share under contention'), prio);
+    const fairBox = identityCard(null, 'Priority when the machine is busy', '', prio);
     const error = h('div');
     // Save is the page's primary action only once there is something to save.
     const save = h('button', { class: 'btn btn-small', type: 'submit' }, 'Save');
+    const foot = h('div', { class: 'limits-actions' }, h('span', { class: 'muted small' }, i.mode === 'off' || !i.inSlice ? 'The first time, the tub restarts once.' : 'Applies while it runs.'), save);
     const values=()=>JSON.stringify(Array.from(new FormData(form)));
     let baseline='';
     const touch = () => {
       editing=values()!==baseline;
-      save.hidden=!editing;
+      foot.hidden=!editing;
       f.status(editing?'Not saved':limitWords(i),editing?'warn':i.mode==='off'?'off':'ok');
       save.classList.toggle('btn-primary',editing);
     };
@@ -4784,12 +4732,6 @@ function resourcesPanel(name, onReading) {
       const m = /** @type {HTMLInputElement | null} */ (mode.querySelector('input:checked'))?.value ?? 'off';
       fairBox.hidden = m !== 'fair';
       caps.hidden = m !== 'capped';
-      words.textContent =
-        m === 'off'
-          ? 'No limits: the tub takes what it needs, as Docker does by default.'
-          : m === 'fair'
-            ? 'Caps nothing. An idle machine is all the tub\'s; when tubs compete, each gets its share of CPU and disk, however many containers it runs.'
-            : 'Drag or type an exact value. Use M or G for memory. Clear a field to remove a limit.';
     };
     mode.addEventListener('change', () => (touch(), sync(), drawUsage()));
     caps.addEventListener('input', () => {
@@ -4801,7 +4743,7 @@ function resourcesPanel(name, onReading) {
     sync();
     form.onsubmit = async (e) => {
       e.preventDefault();
-      if(save.hidden)return;
+      if(foot.hidden)return;
       error.replaceChildren();
       const m = /** @type {HTMLInputElement | null} */ (mode.querySelector('input:checked'))?.value ?? 'off';
       const val = (/** @type {string} */ k) => /** @type {HTMLInputElement} */ (form.elements.namedItem(k)).value.trim() || undefined;
@@ -4817,17 +4759,20 @@ function resourcesPanel(name, onReading) {
         const bad = /** @type {[string, string][]} */ ([
           ['cpus', /^\s*\d*\.?\d+\s*$/.test(val('cpus') ?? '0') ? '' : 'CPU is a number of cores, such as 1.5'],
           ['memory', SIZE.test(val('memory') ?? '1') ? '' : 'Memory is a size, such as 512M or 2G'],
-          ['memoryHigh', SIZE.test(val('memoryHigh') ?? '1') ? '' : 'The soft ceiling is a size, such as 768M'],
-          ['memoryLow', SIZE.test(val('memoryLow') ?? '1') ? '' : 'Reserved is a size, such as 256M'],
+          ['memoryHigh', SIZE.test(val('memoryHigh') ?? '1') ? '' : 'The slow-down point is a size, such as 768M'],
+          ['memoryLow', SIZE.test(val('memoryLow') ?? '1') ? '' : 'Protected memory is a size, such as 256M'],
           ['pids', /^\s*\d+\s*$/.test(val('pids') ?? '1') ? '' : 'Processes is a whole number, such as 500'],
         ]).filter(([, w]) => w);
         const hard = sizeBytes(val('memory') ?? '');
-        if (sizeBytes(val('memoryHigh') ?? '') > hard) bad.push(['memoryHigh', 'Soft ceiling cannot exceed memory']);
-        if (sizeBytes(val('memoryLow') ?? '') > hard) bad.push(['memoryLow', 'Reserved memory cannot exceed memory']);
+        if (sizeBytes(val('memoryHigh') ?? '') > hard) bad.push(['memoryHigh', 'The slow-down point cannot exceed the memory limit']);
+        if (sizeBytes(val('memoryLow') ?? '') > hard) bad.push(['memoryLow', 'Protected memory cannot exceed the memory limit']);
         if (bad.length) {
           for (const [k] of bad) /** @type {HTMLInputElement} */ (form.elements.namedItem(k)).setAttribute('aria-invalid', 'true');
           error.replaceChildren(h('p', { class: 'form-error', role: 'alert' }, icon('alert', 15), bad.map(([, w]) => w).join('. ')));
-          /** @type {HTMLInputElement} */ (form.elements.namedItem(bad[0]?.[0] ?? 'cpus')).focus();
+          const first = /** @type {HTMLInputElement} */ (form.elements.namedItem(bad[0]?.[0] ?? 'cpus'));
+          const folded = first.closest('details');
+          if (folded) folded.open = true;
+          first.focus();
           return;
         }
       }
@@ -4851,14 +4796,14 @@ function resourcesPanel(name, onReading) {
     };
     form.replaceChildren(
       ...(!supported ? [h('p', { class: 'notice' }, icon('info', 16), h('span', {}, `Limits are not available here: ${i.reason ?? 'this host can\'t set them'}. The tub runs without them.`))] : []),
-      h('div', { class: 'limit-mode' }, mode, words),
+      mode,
       fairBox,
       caps,
       error,
-      h('div', { class: 'limits-actions' }, h('span', { class: 'muted small' }, i.mode === 'off' || !i.inSlice ? 'Changes apply at once. The first time, the tub restarts once to move into its own slice.' : 'Save to apply changes while the tub runs.'), save),
+      foot,
     );
     baseline=values();
-    save.hidden=true;
+    foot.hidden=true;
     f.status(limitWords(i), i.mode === 'off' ? 'off' : 'ok');
   };
 
@@ -4874,16 +4819,13 @@ function resourcesPanel(name, onReading) {
   };
   f.el.addEventListener('toggle', () => {
     if (f.el.open) {
-      week.start();
       if (!info) form.replaceChildren(skelRows(2));
       load().catch((err) => form.replaceChildren(errorBox(err)));
-    } else {
-      week.stop();
-      clearTimeout(timer);
-    }
+    } else clearTimeout(timer);
   });
   return {
-    el: f.el,
+    el: charts.el,
+    limits: f.el,
     /** @param {Tub} t */
     update(t) {
       if (f.el.open) return;
@@ -5136,7 +5078,7 @@ function accountMeters(usage) {
   return h('div',{class:'account-meters'},usageItems(usage).map(usageMeter));
 }
 
-// ---- Grids the owner arranges: Overview, At a glance, a tub's pages ---------
+// ---- Grids the owner arranges: the home and a tub's Overview, a tub's pages ---------
 //
 // Twelve columns on a wide screen, six on a narrow one, one on a phone. Each
 // thing on a grid is some columns wide and some rows tall; a row is a
@@ -6449,7 +6391,7 @@ function usageView(name, onData) {
       if (limited) c.pressure?.set(u.at, u.memoryPercent, u.step, pct);
       c.rx?.set(u.at, u.rxPerSecond ?? [], u.step, rate);
       c.tx?.set(u.at, u.txPerSecond ?? [], u.step, rate);
-      setText(note, limited ? 'CPU: 100% is one core. Memory limit: its cap (Limits), or the tightest limit one of its containers sets.' : 'CPU: 100% is one core. It has no memory limit, so only the machine\'s memory holds it back.');
+      setText(note, limited ? 'CPU: 100% is one core. Memory limit: its cap (Settings › Limits), or the tightest limit one of its containers sets.' : 'CPU: 100% is one core. It has no memory limit, so only the machine\'s memory holds it back.');
     } else {
       c.memory?.set(u.at, u.memoryPercent, u.step, pct);
       c.load?.set(u.at, u.load ?? [], u.step, (v) => v.toFixed(1));
@@ -7126,39 +7068,46 @@ async function showTub(name, section) {
   const files = filesPanel(name);
   const snaps = snapshotsPanel(name);
   const mesh = meshPanel(name);
+  const general = generalPanel(name);
   const disk = diskPanel(name);
   const env = envPanel(name);
   const tasks = tasksPanel(name);
   const deploys = deploysPanel(name);
-  // What the tub offers of its own: widgets for At a glance, and pages of its own in the sidebar.
+  // What the tub offers of its own: widgets for the Overview, and pages of its own among the tabs.
   /** @type {TubWidgets} */
   const own = await api('GET', `/v1/tubs/${encodeURIComponent(name)}/widgets`).catch(() => ({ widgets: [], pages: [] }));
-  const glance = glancePanel(name, own.widgets);
+  const at = `#/tub/${encodeURIComponent(name)}/`;
+  const glance = glancePanel(name, own.widgets, {
+    logs(service) {
+      logs.of(service);
+      location.hash = at + 'logs';
+    },
+    take: snaps.take,
+  });
   const resources = resourcesPanel(name, glance.showUsage);
-  const analytics = analyticsPanel(name, glance.showTraffic);
+  const analytics = analyticsPanel(name);
   const pages = own.pages.map((pg) => tubPage(name, pg, own.widgets));
   const back = h('a', { class: 'back', href: '#/tubs', 'aria-label': 'Back to tubs', 'data-tip': 'Back to tubs' }, icon('back', 19));
-  // Keep everyday destinations in place. Group the rest by the task they help with.
+  // What you look at, a tab each. What you can change is all in Settings.
   const page = sectioned(
     [
       { id: 'glance', el: glance.el },
       ...pages,
-      { id: 'services', el: services.el },
-      { id: 'logs', el: logs.el },
       { id: 'deploys', el: deploys.el },
-      { id: 'env', el: env.el, group: 'Setup' },
-      { id: 'tasks', el: tasks.el, group: 'Setup' },
-      { id: 'mesh', el: mesh.el, group: 'Setup' },
-      { id: 'files', el: files.el, group: 'Data' },
-      { id: 'snapshots', el: snaps.el, group: 'Data' },
-      { id: 'disk', el: disk.el, group: 'Data' },
-      { id: 'resources', el: resources.el, group: 'Usage' },
-      { id: 'analytics', el: analytics.el, group: 'Usage' },
+      { id: 'logs', el: logs.el },
+      cardSection('usage', 'chart', 'Usage', at, [{ id: 'usage', title: 'Usage', icon: 'chart', about: '', secs: [{ id: 'resources', el: resources.el }, { id: 'analytics', el: analytics.el }] }]),
+      { id: 'files', el: files.el },
+      { id: 'snapshots', el: snaps.el },
+      { ...cardSection('settings', 'gear', 'Settings', at, [
+        { id: 'general', title: 'General', icon: 'gear', about: 'Icon, folder, tags, delete', secs: [{ id: 'dashboard', el: general.el }, { id: 'away', el: general.away }] },
+        { id: 'addresses', title: 'Addresses', icon: 'globe', about: 'Web and private network', secs: [{ id: 'services', el: services.el }, { id: 'mesh', el: mesh.el }, { id: 'visits', el: analytics.counting }] },
+        { id: 'environment', title: 'Environment', icon: 'key', about: 'Values and secrets', secs: [{ id: 'env', el: env.el }] },
+        { id: 'limits', title: 'Limits', icon: 'gauge', about: 'CPU, memory, disk', secs: [{ id: 'caps', el: resources.limits }, { id: 'disk', el: disk.el }] },
+        { id: 'automation', title: 'Automation', icon: 'clock', about: 'Deploys, snapshots, tasks', secs: [{ id: 'previews', el: deploys.settings }, { id: 'schedule', el: snaps.schedule }, { id: 'tasks', el: tasks.el }] },
+      ], TUB_SETTINGS_WORDS), apart: true },
     ],
-    (id) => `#/tub/${encodeURIComponent(name)}/${id}`,
+    (id) => at + id,
     `${name}'s menu`,
-    { env: SECTION_WORDS.env, tasks: SECTION_WORDS.tasks },
-    (id) => TUB_SIMPLE.has(id) || id.startsWith('x-'),
   );
   render(h('header', { class: 'tub-banner' }, back, head, glance.warnings.el), page.el);
   /** The old Console is Logs since the start. @param {string | undefined} id @param {boolean} [focus] */
@@ -7199,14 +7148,6 @@ async function showTub(name, section) {
     // Redrawn only when it changes, so hover and focus survive polling.
     const hosts = tub.publics?.flatMap((p) => p.addresses) ?? (tub.domain ? [tub.domain] : []);
     const offWeb = hosts.length > 0 && hosts.every((x) => tub.paused?.includes(x));
-    const web = async (/** @type {'pause' | 'resume'} */ a) => {
-      try {
-        await api('POST', WEB_PATHS[a](encodeURIComponent(name)));
-      } catch {
-        // the toast says why
-      }
-      await refresh().catch(() => undefined);
-    };
     const key = JSON.stringify([st, running, open, tub.authProvider, tub.authClaimable, tub.createdAt, tub.icon, tub.iconUrl, tub.color, tub.app, hosts.length, offWeb, tunnel?.enabled, tub.tags, tub.group, moving, tub.limits, tub.source?.repo]);
     if (key !== drawn) {
       drawn = key;
@@ -7250,38 +7191,28 @@ async function showTub(name, section) {
               catch { /* reported by the request */ }
               await refresh().catch(() => undefined);
             } } : null,
-            { icon: 'star', label: (tub.tags ?? []).includes(STAR) ? 'Unstar' : 'Star', onclick: () => retag(tub, tags => tags.includes(STAR) ? tags.filter(x => x !== STAR) : [...tags, STAR], refresh) },
-            running ? { icon: 'pause', label: 'Pause (keeps its memory)', disabled: busy || !!moving, onclick: () => go('pause') } : null,
-            running ? { icon: 'refresh', label: 'Restart', disabled: busy || !!moving, onclick: () => restartTub(name, refresh) } : null,
-            frozen ? { icon: 'stop', label: 'Stop', disabled: busy || !!moving, onclick: () => go('stop') } : null,
-            running && hosts.length && tunnel?.enabled
-              ? offWeb
-                ? { icon: 'globe', label: 'Put back on the web', disabled: busy, onclick: () => web('resume') }
-                : { icon: 'globe', label: 'Take off the web (keeps running)', disabled: busy, onclick: () => web('pause') }
-              : null,
-            place === 'list' ? { icon: 'folder', label: 'Move to folder', onclick: () => folderPicker(tub, refresh) } : null,
-            { icon: 'tag', label: 'Tags', onclick: () => tagsDialog(tub, refresh) },
             { icon: 'upload', label: 'Update code', disabled: busy, onclick: () => deployDialog(name) },
-            { icon: 'download', label: 'Export', disabled: busy, onclick: () => exportDialog(name) },
-            { icon: 'image', label: 'Change icon', onclick: () => iconDialog(tub, refresh) },
-            'sep',
-            hosts.length > 1 && tunnel?.enabled ? { icon: 'lock', label: 'Remove every web address', danger: true, disabled: busy, onclick: () => makePrivate(name, refresh) } : null,
-            { icon: 'trash', label: 'Delete', danger: true, disabled: busy, onclick: () => deleteDialog(tub) },
+            running ? { icon: 'refresh', label: 'Restart', disabled: busy || !!moving, onclick: () => restartTub(name, refresh) } : null,
+            running ? { icon: 'pause', label: 'Pause (keeps its memory)', disabled: busy || !!moving, onclick: () => go('pause') } : null,
+            frozen ? { icon: 'stop', label: 'Stop', disabled: busy || !!moving, onclick: () => go('stop') } : null,
+            { icon: 'star', label: (tub.tags ?? []).includes(STAR) ? 'Unstar' : 'Star', onclick: () => retag(tub, tags => tags.includes(STAR) ? tags.filter(x => x !== STAR) : [...tags, STAR], refresh) },
           ]),
         ),
       );
     }
     glance.update(tub, refresh);
+    general.update(tub, refresh);
     services.update(tub, tunnel, refresh);
     snaps.update(tub, refresh);
     mesh.update(tub, refresh);
     resources.update(tub);
     disk.update(tub);
-    analytics.update(glance.el.open);
+    analytics.update();
     env.update(tub);
     tasks.update(tub);
     deploys.update(tub, refresh);
-    logs.setServices(tub.services.map((s) => s.service), tub.services.filter((s) => s.state === 'running').map((s) => s.service));
+    const its = ownServices(tub);
+    logs.setServices(its.map((s) => s.service), its.filter((s) => s.state === 'running').map((s) => s.service));
   };
 
   tunnel = await api('GET', '/v1/tunnel').catch(() => undefined);
@@ -7290,12 +7221,6 @@ async function showTub(name, section) {
 }
 
 
-/**
- * A tub at a glance, the first of its sections: what needs a look (loud),
- * where it answers, what it uses, and what happened to it lately. The rest of
- * its sections go deeper into each.
- * @param {string} name
- */
 /**
  * A page a tub made (tub.yaml pages): a section of its own in the sidebar,
  * a grid of its widgets the owner can arrange.
@@ -7351,7 +7276,7 @@ function tubWarnings(name) {
             'div',
             { class: 'warning-tools' },
             kind === 'limits'
-              ? link('resources', 'chevron', 'Review limits')
+              ? link('limits', 'chevron', 'Review limits')
               : [
                   link('logs', 'list', 'Logs'),
                   iconBtn('refresh', 'Restart tub', { class: 'btn-quiet', disabled: busy, onclick: () => restartTub(name, refresh) }),
@@ -7366,7 +7291,7 @@ function tubWarnings(name) {
     /** @param {Tub} tub @param {() => Promise<void>} again */
     services(tub, again) {
       refresh = again;
-      const states = tub.services.map((s) => ({ name: s.service, ...serviceStatus(s) }));
+      const states = tub.services.map((s) => ({ name: s.service === MESH_SERVICE ? 'Private network' : s.service, ...serviceStatus(s) }));
       problems = ['bad', 'warn'].flatMap((tone) => {
         const messages = states.filter((s) => s.tone === tone).map((s) => s.name + ' · ' + s.text);
         const title = messages.length > 2 ? messages[0] + ' and ' + (messages.length - 1) + ' more services' : messages.join('  /  ');
@@ -7395,107 +7320,81 @@ function tubWarnings(name) {
   };
 }
 
-/** Render two series against one zero baseline. Hover, focus or tap a point
- * to inspect that day without printing a number on every mark.
- * @param {AnalyticsReport} report */
-function trafficPlot(report) {
-  const series = report.series;
-  const ceiling = Math.max(1, ...series.flatMap((p) => [p.pageviews, p.visitors]));
-  const graph = h('div', { class: 'traffic-plot' });
-  const area = svgEl('svg', { viewBox: '0 0 600 100', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
-  const totals = report.totals;
-  const views = h('b');
-  const visitors = h('b');
-  const date = h('span', { class: 'traffic-period' });
-  const range = AN_RANGES.find(([key]) => key === report.range)?.[1] ?? report.range;
-  const legend = h('div', { class: 'traffic-key' }, h('span', {}, views, 'Pageviews'), h('span', {}, visitors, 'Visitors'), date);
-  /** @param {string} t */
-  const label = (t) => new Date(t).toLocaleString(undefined, report.range === '24h' ? { hour: 'numeric' } : { day: 'numeric', month: 'short' });
-  /** @param {number} [index] */
-  const read = (index) => {
-    const point = index === undefined ? null : series[index];
-    graph.querySelector('[data-selected]')?.removeAttribute('data-selected');
-    if (index !== undefined) graph.children[index + 1]?.setAttribute('data-selected', '');
-    setText(views, anShort((point ?? totals).pageviews));
-    setText(visitors, anShort((point ?? totals).visitors));
-    setText(date, point ? label(point.t) : range);
-  };
-  read();
-  const step = 600 / series.length;
-  const y = (/** @type {number} */ value) => 98 - (value / ceiling) * 92;
-  for (const key of /** @type {const} */ (['pageviews', 'visitors'])) {
-    const points = series.map((p, i) => [step * (i + 0.5), y(p[key])]);
-    const line = points.map(([x, v], i) => (i ? 'L' : 'M') + x + ' ' + v).join(' ');
-    const last = points.at(-1);
-    if (!last) continue;
-    area.append(
-      svgEl('path', { class: key, d: line + ' V100 H' + step / 2 + 'Z', 'fill-opacity': '.12' }),
-      svgEl('path', {
-        class: key,
-        d: line,
-        fill: 'none',
-        'stroke-width': '2.5',
-        'stroke-linejoin': 'round',
-        'vector-effect': 'non-scaling-stroke',
-      }),
-    );
+/** Copies an address, beside it. @param {string} text @param {string} what */
+const copyBtn = (text, what) => iconBtn('copy', `Copy ${what}`, { class: 'btn-quiet btn-small', onclick: async () => {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast('Address copied');
+  } catch {
+    toast('Copy is blocked here', 'bad');
   }
-  graph.append(area);
-  const axis = h('div', { class: 'traffic-axis' });
-  series.forEach((point, i) => {
-    const word = label(point.t);
-    const hit = h(
-      'span',
-      {
-        class: 'traffic-point',
-        tabindex: i === 0 ? '0' : '-1',
-        role: 'img',
-        'aria-label': word + ', ' + point.pageviews + ' pageviews, ' + point.visitors + ' visitors',
-        onpointerenter: () => read(i),
-        onfocus: () => read(i),
-        onblur: () => read(),
-        onpointerdown: () => read(i),
-      },
-      h('i', { class: 'pageviews', style: 'top:' + y(point.pageviews) + '%' }),
-      h('i', { class: 'visitors', style: 'top:' + y(point.visitors) + '%' }),
-    );
-    hit.addEventListener('keydown', (event) => {
-      if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
-      event.preventDefault();
-      const next = event.key === 'ArrowLeft' ? hit.previousElementSibling : hit.nextElementSibling;
-      if (next instanceof HTMLElement) next.focus();
-    });
-    graph.append(hit);
-    if (i === 0 || i === series.length - 1 || i === Math.floor(series.length / 2)) axis.append(h('span', {}, word));
-  });
-  graph.addEventListener('pointerleave', () => {
-    if (!graph.contains(document.activeElement)) read();
-  });
-  return h('div', { class: 'traffic-chart' }, legend, graph, axis);
+} });
+
+/**
+ * A reading with its last two hours as dots under it.
+ * @param {'cpu' | 'mem' | 'disk'} kind @param {string} label
+ */
+function useReading(kind, label) {
+  const num = h('b', {}, '–');
+  const sub = h('small', {});
+  const dots = new Dots(1, 1);
+  const box = h('span', { class: `use-dots sys-${kind}` }, dots.canvas);
+  /** @type {(number | null)[]} */
+  let data = [];
+  const draw = () => {
+    const { clientWidth: wide, clientHeight: tall } = box;
+    if (!wide || !tall) return;
+    dots.resize(wide, tall);
+    if (data.length) dotArea(dots, data, tints(getComputedStyle(box).color));
+    dots.show();
+  };
+  new ResizeObserver(draw).observe(box);
+  return {
+    el: h('div', { class: 'use' }, h('span', { class: 'use-label' }, label), h('span', { class: 'use-now' }, num, sub), box),
+    /** @param {string} now @param {string} [of] @param {'warm' | 'high' | ''} [level] */
+    say(now, of = '', level = '') {
+      setText(num, now);
+      setText(sub, of);
+      num.dataset.level = level;
+    },
+    /** @param {(number | null)[]} next each 0-1 */
+    chart(next) {
+      data = next;
+      draw();
+    },
+  };
 }
 
-/** @param {string} name @param {WidgetInfo[]} [widgets] */
-function glancePanel(name, widgets = []) {
-  const f = fold('sparkle', 'At a glance', true);
-  f.el.classList.add('glance-fold');
+/**
+ * The Overview, a tub's first tab: where to open it, what it is using, its
+ * services with their logs and terminals, and what changed last. The other
+ * tabs go deeper into each.
+ * @param {string} name @param {WidgetInfo[]} widgets
+ * @param {{ logs: (service: string) => void, take: () => Promise<void> }} acts
+ */
+function glancePanel(name, widgets, acts) {
+  const f = fold('sparkle', 'Overview', true);
+  f.el.classList.add('glance-fold', 'bare-fold');
   const warnings = tubWarnings(name);
   const path = '#/tub/' + encodeURIComponent(name) + '/';
   const base = '/v1/tubs/' + encodeURIComponent(name);
-  /** @param {string} section @param {string} symbol @param {string} label */
-  const heading = (section, symbol, label) => h('h3', {}, h('a', { href: path + section }, icon(symbol, 18), label, icon('external', 16)));
-  const traffic = h('section', { class: 'glance-card glance-traffic' }, heading('analytics', 'chart', 'Traffic'), skelRows(2));
-  const bars = h('div', { class: 'capacity-bars' }, skelRows(3));
-  const storage = h('a', { class: 'storage-row', href: path + 'disk' }, icon('drive', 16), 'Disk', skel('skel-line w-30 thin'));
-  const uses = h('section', { class: 'glance-card glance-uses' }, heading('resources', 'gauge', 'Resources'), bars, storage);
-  const services = h('section', { class: 'glance-card glance-services' }, heading('services', 'server', 'Services'), skelRows(2));
-  const lately = h('section', { class: 'glance-card glance-lately' }, heading('deploys', 'history', 'Recent changes'), skelRows(2));
-  f.body.append(h('div', { class: 'glance-grid' }, traffic, uses, services, lately));
+  /** @param {string} cls @param {string} title @param {Node | null} act @param {...Node} body */
+  const card = (cls, title, act, ...body) => h('section', { class: 'glance-card ' + cls }, h('header', {}, h('h3', {}, title), act), ...body);
+  const at = h('div', { class: 'open-at' }, skelRows(2));
+  const open = card('glance-open', 'Open it at', h('a', { class: 'btn btn-small', href: path + 'services' }, icon('plus', 15), 'Add address'), at);
+  const cpu = useReading('cpu', 'CPU'), memory = useReading('mem', 'Memory'), disk = useReading('disk', 'Disk');
+  const using = card('glance-uses', 'Using now', h('a', { class: 'glance-more', href: path + 'usage' }, 'Last 2 hours', icon('chevron', 15)), h('div', { class: 'uses' }, cpu.el, memory.el, disk.el));
+  const list = h('ul', { class: 'glance-svcs' });
+  const services = card('glance-services', 'Services', null, list);
+  const changes = h('ul', { class: 'glance-list' }, skelRows(2));
+  const lately = card('glance-lately', 'Recent changes', null, changes);
+  f.body.append(h('div', { class: 'glance-grid' }, open, using, services, lately));
   // The tub's own widgets, under the facts tubd knows: the owner arranges them.
   if (widgets.length) {
     const entries = widgetEntries(name, widgets, 'glance');
     const grid = arrangeable({
       scope: `tub/${name}/glance`,
-      label: `${poss(name)} At a glance`,
+      label: `${poss(name)} Overview`,
       entries,
       defaults: entries.filter((e) => e.offer).map((e) => ({ id: e.id, ...e.size })),
       empty: 'No widgets selected',
@@ -7512,158 +7411,181 @@ function glancePanel(name, widgets = []) {
   }
   let loadedAt = 0;
   let drawn = '';
-  let lastUsage = '';
-  let lastTraffic = '';
-  /** @param {LimitsInfo|null} info */
-  function showUsage(info) {
-    warnings.limits(info);
-    const u = info?.usage;
-    const capped = info?.mode === 'capped';
-    const key = JSON.stringify([info?.mode, info?.cpus, info?.memory, info?.pids, u?.cpuPercent, u?.memoryBytes, u?.pids, !!info]);
-    if (lastUsage === key) return;
-    lastUsage = key;
-    const headingLink = uses.querySelector('h3 a');
-    headingLink?.querySelector('small')?.remove();
-    if (u) headingLink?.lastElementChild?.before(h('small', {}, capped ? '% of limit' : 'Uncapped'));
-    if (!u) return bars.replaceChildren(h('p', { class: 'muted' }, info ? 'No active usage' : 'Usage unavailable'));
-    /** @param {string} title @param {string} symbol @param {number} value @param {number|undefined} cap @param {string} raw */
-    function meter(title, symbol, value, cap, raw) {
-      const fraction = capped && cap && cap > 0 ? value / cap : null;
-      const label = fraction === null ? raw : Math.round(100 * fraction) + '%';
-      const detail = fraction === null ? raw + ' · No cap' : raw;
-      return h(
-        'div',
-        {
-          class: 'capacity-row',
-          'data-tip': detail,
-          tabindex: 0,
-          role: 'img',
-          'aria-label': title + ' · ' + label + (fraction === null ? ' · No cap' : ' · ' + detail),
-        },
-        icon(symbol, 16),
-        h('span', {}, title),
-        fraction === null
-          ? h('span', { class: 'no-cap' }, capped ? 'No cap' : '')
-          : h(
-              'span',
-              { class: 'capacity-track' },
-              h('i', {
-                dataset: { level: fraction >= 0.9 ? 'high' : fraction >= 0.7 ? 'warm' : 'ok' },
-                style: 'width:' + Math.min(100, fraction * 100) + '%',
-              }),
-            ),
-        h('b', {}, label),
-      );
+  /** @type {Tub | undefined} */
+  let tub;
+  /** @type {LimitsInfo | null | undefined} */
+  let limits;
+  function drawUsage() {
+    if (limits === undefined) return;
+    const u = limits?.usage;
+    if (!u) {
+      const why = limits ? 'Not running' : 'Unavailable';
+      cpu.say('–', why);
+      return memory.say('–', why);
     }
-    bars.replaceChildren(
-      meter(
-        'CPU',
-        'cpu',
-        u.cpuPercent,
-        info?.cpus ? info.cpus * 100 : undefined,
-        (u.cpuPercent > 0 && u.cpuPercent < 1 ? '<0.01' : cores(u.cpuPercent)) + (capped && info?.cpus ? ' of ' + info.cpus : '') + ' cores',
-      ),
-      meter('Memory', 'memory', u.memoryBytes, info?.memory, mem(u.memoryBytes) + (capped && info?.memory ? ' of ' + mem(info.memory) : '')),
-    );
-    if (u.pids != null)
-      bars.append(meter('Processes', 'layers', u.pids, info?.pids, String(u.pids) + (capped && info?.pids ? ' of ' + info.pids : '')));
+    const capped = limits?.mode === 'capped';
+    /** @param {ReturnType<typeof useReading>} reading @param {number} used @param {number | undefined} cap @param {string} text @param {string} of */
+    const say = (reading, used, cap, text, of) => {
+      if (!capped || !cap) return reading.say(text);
+      const share = used / cap;
+      reading.say(`${Math.round(share * 100)}%`, `${text} of ${of}`, share >= 0.9 ? 'high' : share >= 0.7 ? 'warm' : '');
+    };
+    say(cpu, u.cpuPercent, limits?.cpus && limits.cpus * 100, u.cpuPercent > 0 && u.cpuPercent < 1 ? '<0.01 cores' : `${cores(u.cpuPercent)} cores`, String(limits?.cpus));
+    say(memory, u.memoryBytes, limits?.memory, mem(u.memoryBytes), mem(limits?.memory ?? 0));
   }
 
   async function loadMore() {
     loadedAt = Date.now();
-    /** @type {[DiskInfo|null, {versions: Version[]}|null, SnapshotList|null]} */
-    const [disk, hist, snaps] = await Promise.all([
+    /** @type {[DiskInfo|null, Usage|null, {versions: Version[]}|null, SnapshotList|null]} */
+    const [space, usage, hist, snaps] = await Promise.all([
       api('GET', base + '/disk').catch(() => null),
+      api('GET', base + '/metrics?range=2h').catch(() => null),
       api('GET', base + '/history?limit=1').catch(() => null),
       api('GET', base + '/snapshots').catch(() => null),
     ]);
-    storage.replaceChildren(
-      icon('drive', 16),
-      'Disk',
-      h('b', {}, disk?.usedBytes != null ? bytes(disk.usedBytes) : 'Unavailable'),
-      icon('chevron', 15),
-    );
+    const full = space?.usedBytes != null && space.maxBytes ? space.usedBytes / space.maxBytes : 0;
+    disk.say(space?.usedBytes != null ? bytes(space.usedBytes) : '–', space?.usedBytes == null ? 'Unavailable' : space.maxBytes ? `of ${bytes(space.maxBytes)}` : '', full >= 0.9 ? 'high' : full >= 0.7 ? 'warm' : '');
+    disk.chart(space?.usedBytes ? [Math.max(0.08, full)] : []);
+    /** Against its limit, or against its own highest. @param {number[]} values @param {number | undefined} cap @param {number} least */
+    const against = (values, cap, least) => {
+      const top = (limits?.mode === 'capped' && cap) || Math.max(least, ...values) * 1.15;
+      return values.map((v) => v / top);
+    };
+    cpu.chart(usage && usage.at.length > 1 ? against(usage.cpuPercent, limits?.cpus && limits.cpus * 100, 5) : []);
+    memory.chart(usage && usage.at.length > 1 ? against(usage.memoryBytes, limits?.memory, 1) : []);
     const v = hist?.versions[0],
       snap = snaps?.snapshots[0];
     /** @param {string} section @param {string} symbol @param {string} text @param {string|undefined} time */
-    const item = (section, symbol, text, time) =>
-      h(
-        'li',
-        {},
-        h('a', { href: path + section }, icon(symbol, 17), h('b', { title: text }, text), time ? h('span', {}, ago(time)) : icon('chevron', 16)),
-      );
-    lately.replaceChildren(
-      heading('deploys', 'history', 'Recent changes'),
-      h(
-        'ul',
-        { class: 'glance-list' },
-        item('deploys', 'upload', v?.message.split('\n')[0] || (hist ? 'No versions yet' : 'History unavailable'), v?.at),
-        item('snapshots', 'camera', snap ? snap.note || 'Snapshot' : snaps ? 'Take first snapshot' : 'Snapshots unavailable', snap?.at),
-      ),
+    const item = (section, symbol, text, time) => h('li', {}, h('a', { href: path + section }, icon(symbol, 17), h('b', { title: text }, text), time ? h('span', {}, ago(time)) : icon('chevron', 16)));
+    const take = btn('camera', 'Take snapshot', { class: 'btn btn-small', disabled: !!tub?.activity, onclick: async () => {
+      take.disabled = true;
+      take.setAttribute('aria-busy', 'true');
+      await acts.take();
+      await loadMore();
+    } });
+    renew(changes,
+      item('deploys', 'upload', v?.message.split('\n')[0] || (hist ? 'Nothing deployed yet' : 'Deploys unavailable'), v?.at),
+      snap || !snaps?.hasData
+        ? item('snapshots', 'camera', snap ? `Snapshot · ${(snap.reason === 'manual' && snap.note) || (REASONS[snap.reason] ?? snap.reason)}` : snaps ? 'No data to snapshot yet' : 'Snapshots unavailable', snap?.at)
+        : h('li', {}, h('span', { class: 'glance-none' }, icon('camera', 17), 'No snapshot yet'), take),
     );
+  }
+
+  /** Every address it answers at, the one Open goes to first. @param {Tub} t */
+  function addresses(t) {
+    /** @type {{ url: string, ic: string, what: string, off?: boolean }[]} */
+    const all = [];
+    const add = (/** @type {string | undefined} */ url, /** @type {string} */ ic, /** @type {string} */ what, off = false) => {
+      if (url && !all.some((x) => bare(x.url).replace(/\/$/, '') === bare(url).replace(/\/$/, ''))) all.push({ url, ic, what, off });
+    };
+    const publics = t.publics ?? [];
+    const many = publics.length > 1;
+    for (const p of publics) for (const host of p.addresses) add('https://' + host, 'globe', many ? p.service : 'Web', t.paused?.includes(host));
+    if (t.domain) add('https://' + t.domain, 'globe', 'Web', t.paused?.includes(t.domain));
+    for (const e of t.external ?? []) add(e.url, 'route', e.via ? `Through ${e.via}` : 'Your proxy');
+    add(t.leaderUrl, 'globe', 'Main instance');
+    add(t.publicUrl, 'globe', 'Web');
+    add(t.url, 'home', 'Home network');
+    for (const p of publics) add(p.url, 'home', many ? p.service : 'Home network');
+    const first = [t.leaderUrl, t.publicUrl, t.external?.[0]?.url, t.url].find(Boolean);
+    const main = all.find((x) => !x.off && x.url === first) ?? all.find((x) => !x.off) ?? all[0];
+    return main ? [main, ...all.filter((x) => x !== main)] : [];
+  }
+  /** @param {Tub} t */
+  function drawOpen(t) {
+    const all = addresses(t);
+    open.classList.toggle('resting', !t.services.some((s) => s.state === 'running') && !t.site);
+    if (!all.length) return renew(at, h('p', { class: 'muted' }, 'No address yet'));
+    /** A long name breaks after a dot. @param {string} url */
+    const name = (url) => bare(url).replace(/\/$/, '').split(/(?<=\.)/).flatMap((part, i) => (i ? [h('wbr'), part] : [part]));
+    /** @param {typeof all[number]} x @param {boolean} big */
+    const row = (x, big) => h('div', { class: big ? 'open-main' : 'open-row', dataset: x.off ? { off: 'true' } : {} },
+      icon(x.off ? 'pause' : x.ic, big ? 24 : 17),
+      big && !x.off ? out(x.url, {}, name(x.url)) : h('span', { class: 'open-text' }, out(x.url, {}, name(x.url)), h('small', {}, x.off ? 'Off the web' : x.what)),
+      copyBtn(x.url, bare(x.url)));
+    const [main, ...rest] = all;
+    renew(at, row(/** @type {typeof all[number]} */ (main), true),
+      h('div', { class: 'open-rest' }, rest.slice(0, 3).map((x) => row(x, false)),
+        rest.length > 3 ? h('a', { class: 'glance-more', href: path + 'services' }, `${rest.length - 3} more`, icon('chevron', 15)) : null));
+  }
+  /** @param {Tub} t */
+  function drawServices(t) {
+    const own = ownServices(t);
+    services.hidden = !own.length;
+    services.classList.toggle('many', own.length > 4);
+    const up = own.filter((s) => s.state === 'running').map((s) => s.service);
+    list.replaceChildren(...own.map((s) => {
+      const st = serviceStatus(s);
+      return h('li', { dataset: { tone: st.tone } },
+        icon(st.tone === 'ok' ? 'check' : st.tone === 'paused' ? 'pause' : st.tone === 'off' ? 'stop' : 'alert', 17),
+        h('b', {}, s.service), h('span', {}, st.text ?? 'Running'),
+        h('div', { class: 'svc-acts' },
+          iconBtn('list', `Logs of ${s.service}`, { class: 'btn-quiet btn-small', onclick: () => acts.logs(s.service) }),
+          iconBtn('terminal', `Terminal in ${s.service}`, { class: 'btn-quiet btn-small', disabled: s.state !== 'running', onclick: () => terminalDialog(name, s.service, up) })));
+    }));
   }
   return {
     el: f.el,
     warnings,
-    showUsage,
-    /** @param {AnalyticsReport | null} r */
-    showTraffic(r) {
-      const message =
-        !r || r.unavailable
-          ? 'Traffic unavailable'
-          : r.off || r.mode === 'off'
-            ? 'Visit counting is off'
-            : !r.source || !r.series.length || !r.totals.pageviews
-              ? 'No visits recorded'
-              : '';
-      const key = JSON.stringify([message, r?.series, r?.totals, r?.range]);
-      if (key === lastTraffic) return;
-      lastTraffic = key;
-      traffic.replaceChildren(
-        heading('analytics', 'chart', 'Traffic'),
-        r && !message ? trafficPlot(r) : h('a', { class: 'traffic-empty', href: path + 'analytics' }, icon('chart', 30), message),
-      );
+    /** @param {LimitsInfo|null} info */
+    showUsage(info) {
+      warnings.limits(info);
+      limits = info;
+      drawUsage();
     },
     /** @param {Tub} t @param {() => Promise<void>} again */
     update(t, again) {
+      // A deploy or a power change shows at once, not at the next look.
+      if (tub && (tub.version !== t.version || tub.activity !== t.activity)) loadedAt = 0;
+      tub = t;
       warnings.services(t, again);
       const st = tubStatus(t);
       f.status(st.label, st.tone);
-      const key = JSON.stringify([t.services, t.publics, t.external, t.url, t.paused, t.domain]);
+      const key = JSON.stringify([t.services, t.publics, t.external, t.url, t.publicUrl, t.leaderUrl, t.paused, t.domain]);
       if (key !== drawn) {
         drawn = key;
-        const hosts = t.publics?.flatMap((p) => p.addresses.map((a) => ({ name: p.service, host: a }))) ?? [];
-        const rows = h('ul', { class: 'glance-svcs' });
-        for (const s of t.services) {
-          const ss = serviceStatus(s);
-          const text = ss.text ?? 'Running';
-          rows.append(
-            h(
-              'li',
-              { dataset: { tone: ss.tone }, title: s.service + ' · ' + text },
-              icon(ss.tone === 'ok' ? 'check' : ss.tone === 'paused' ? 'pause' : ss.tone === 'off' ? 'stop' : 'alert', 16),
-              h('b', {}, s.service),
-              h('span', {}, ss.tone === 'bad' && s.state === 'restarting' ? 'Restarting' : text),
-            ),
-          );
-        }
-        const addresses = h('div', { class: 'glance-addresses' });
-        for (const { name: svc, host } of hosts)
-          addresses.append(out('https://' + host, { title: svc + ' · ' + host }, icon(t.paused?.includes(host) ? 'pause' : 'globe', 16), host));
-        if (!hosts.length && t.domain) addresses.append(out('https://' + t.domain, {}, icon('globe', 16), t.domain));
-        for (const e of t.external ?? []) addresses.append(out(e.url, {}, icon('route', 16), bare(e.url)));
-        if (t.url) addresses.append(out(t.url, {}, icon('home', 16), bare(t.url)));
-        services.replaceChildren(
-          heading('services', 'server', 'Services'),
-          h(
-            'div',
-            { class: 'service-map' },
-            rows,
-            addresses.childElementCount ? addresses : h('span', { class: 'muted small' }, 'No addresses'),
-          ),
-        );
+        drawOpen(t);
+        drawServices(t);
       }
       if (f.el.open && Date.now() - loadedAt > 20_000) void loadMore();
+    },
+  };
+}
+
+/**
+ * A tub's Settings › General: how it shows on the dashboard, and taking it
+ * elsewhere or deleting it.
+ * @param {string} name
+ */
+function generalPanel(name) {
+  const f = fold('layout', 'On the dashboard');
+  const away = fold('trash', 'Export or delete');
+  f.body.append(skelRows(3));
+  let drawn = '';
+  return {
+    el: f.el,
+    away: away.el,
+    /** @param {Tub} t @param {() => Promise<void>} refresh */
+    update(t, refresh) {
+      const key = JSON.stringify([t.icon, t.iconUrl, t.color, t.app, t.tags, t.group, !!t.activity]);
+      if (key === drawn) return;
+      drawn = key;
+      const place = placeOf(t), busy = !!t.activity;
+      const tags = (t.tags ?? []).filter((x) => x !== CORE && x !== HIDDEN && x !== STAR);
+      const star = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: (t.tags ?? []).includes(STAR), 'aria-label': 'Starred' }));
+      star.addEventListener('change', async () => {
+        star.disabled = true;
+        drawn = '';
+        await retag(t, (was) => (star.checked ? [...was, STAR] : was.filter((x) => x !== STAR)), refresh);
+      });
+      f.body.replaceChildren(
+        identityCard(tubMark(t), 'Icon', 'Its picture and color', btn('image', 'Change', { class: 'btn btn-small', 'aria-label': 'Change icon', onclick: () => iconDialog(t, refresh) })),
+        ...(place === 'list' ? [identityCard(null, 'Folder', t.group ?? 'None', btn('folder', 'Move', { class: 'btn btn-small', 'aria-label': 'Move to folder', onclick: () => folderPicker(t, refresh) }))] : []),
+        identityCard(null, 'Tags', tags.join(', ') || 'None', btn('tag', 'Edit', { class: 'btn btn-small', 'aria-label': 'Edit tags', onclick: () => tagsDialog(t, refresh) })),
+        identityCard(null, 'Starred', 'Appears with other starred tubs', star));
+      away.body.replaceChildren(
+        identityCard(null, 'Export', 'The app and its data in one file', btn('download', 'Export', { class: 'btn btn-small', disabled: busy, onclick: () => exportDialog(name) })),
+        identityCard(null, 'Delete', 'The app, its data and its snapshots', btn('trash', 'Delete', { class: 'btn btn-small btn-danger', disabled: busy, onclick: () => deleteDialog(t) })));
     },
   };
 }
@@ -7811,9 +7733,15 @@ function anTraffic(range, tr) {
   );
 }
 
-/** @param {string} name @param {(report: AnalyticsReport|null) => void} onReport */
-function analyticsPanel(name, onReport) {
-  const f = fold('chart', 'Analytics', false);
+/**
+ * Who visits the tub (`el`, a card of Usage), and whether visits are counted
+ * (`counting`, a card of its Settings). One report draws both.
+ * @param {string} name
+ */
+function analyticsPanel(name) {
+  const f = fold('eye', 'Visitors', false);
+  const counting = fold('eye', 'Visitors', false);
+  const at = `#/tub/${encodeURIComponent(name)}/`;
   const base = `/v1/tubs/${encodeURIComponent(name)}/analytics`;
   /** @type {string} */
   let range = '7d';
@@ -7845,31 +7773,25 @@ function analyticsPanel(name, onReport) {
   /** @param {AnalyticsReport} r */
   const draw = (r) => {
     const nothing = r.mode === 'off' && !r.trafficOn;
+    const who = [r.mode === 'local' ? 'Pageviews on this machine' : r.mode === 'shebang' ? 'Pageviews by Shebang' : '', r.trafficOn ? 'All requests' : ''].filter(Boolean).join(' · ');
     const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !r.off, disabled: nothing, 'aria-label': `Count visits to ${name}` }));
     sw.addEventListener('change', () => {
       sw.disabled = true;
       void setOff(!sw.checked);
     });
-    const pageSource = r.mode === 'local' ? 'Pageviews on this machine' : r.mode === 'shebang' ? 'Pageviews by Shebang' : '';
-    const who = nothing ? 'Off for this instance' : [pageSource, r.trafficOn ? 'All requests' : ''].filter(Boolean).join(' · ');
-    const head = h(
-      'div',
-      { class: 'an-head' },
-      h('label', { class: 'an-switch' }, sw, h('span', {}, h('strong', {}, 'Count visits'), h('span', { class: 'muted small' }, who, ' · ', h('a', { href: '#/settings/analytics' }, 'Change')))),
-      r.source || r.traffic ? rangeSeg : null,
-    );
-
+    counting.body.replaceChildren(identityCard(null, 'Count visits', nothing ? h('span', {}, 'Off for this instance. ', h('a', { href: '#/settings/analytics' }, 'Turn it on')) : who, sw));
+    const head = r.source || r.traffic ? h('div', { class: 'an-head' }, rangeSeg) : null;
     if (nothing) {
       f.status('Off', 'off');
       return swap(body, head, besidePicture('periscope', false, h('strong', {}, 'Analytics are off for this instance'), h('p', { class: 'muted' }, 'Turn them on in ', h('a', { href: '#/settings/analytics' }, 'Settings › Analytics'), ' to start counting visits.')));
     }
     if (r.off) {
       f.status('Off for this tub', 'off');
-      return swap(body, head, besidePicture('periscope', false, h('strong', {}, `Visits to ${name} aren’t counted`), h('p', { class: 'muted' }, r.mode === 'shebang' ? 'What shebang collected for it was deleted when it was turned off. Turn it back on to start again.' : 'What was counted before stays until the tub is deleted. Turn it back on to carry on.')));
+      return swap(body, head, besidePicture('periscope', false, h('strong', {}, `Visits to ${name} aren’t counted`), h('p', { class: 'muted' }, h('a', { href: at + 'visits' }, 'Turn it on in Settings'))));
     }
     if (r.basis === 'traffic' && r.traffic) return drawTraffic(r, r.traffic, head);
     if (!r.source) {
-      f.status('Waiting', 'warn');
+      f.status('Waiting', 'off');
       return swap(body, head, besidePicture('periscope', false, h('strong', {}, 'Nothing to show yet'), h('p', { class: 'muted' }, r.unavailable ? `Analytics by shebang can’t run: ${r.unavailable}.` : 'Its analytics can’t be read now.', ' ', r.mode === 'shebang' ? h('a', { href: '#/settings/analytics' }, 'Choose who counts') : null)));
     }
 
@@ -7942,7 +7864,7 @@ function analyticsPanel(name, onReport) {
   /**
    * A tub whose pages don't carry the tag: its visitors, pages and where
    * they come from, all from the requests tubd's Caddy passed to it.
-   * @param {AnalyticsReport} r @param {TrafficReport} tr @param {Node} head
+   * @param {AnalyticsReport} r @param {TrafficReport} tr @param {Node | null} head
    */
   const drawTraffic = (r, tr, head) => {
     const t = tr.totals;
@@ -8006,27 +7928,25 @@ function analyticsPanel(name, onReport) {
       /** @type {AnalyticsReport} */
       const r = await api('GET', `${base}?range=${requested}&tz=${tz}`);
       if (r) r.range ??= requested;
-      onReport(r ?? null);
       if (r) draw(r);
     } catch (err) {
-      onReport(null);
-      f.status('Can’t read', 'warn');
+      f.status('Can’t read', 'off');
+      counting.body.replaceChildren(errorBox(err));
       swap(body, errorBox(err));
     } finally {
       loading = false;
       body.removeAttribute('aria-busy');
     }
   };
-  // One request supplies both the traffic preview and the full report.
-  void load();
-  f.el.addEventListener('toggle', () => {
-    if (f.el.open && Date.now() - loadedAt > 5_000) void load();
+  counting.body.append(skelRows(1));
+  for (const card of [f.el, counting.el]) card.addEventListener('toggle', () => {
+    if (card.open && Date.now() - loadedAt > 5_000) void load();
   });
   return {
     el: f.el,
-    /** @param {boolean} glanceOpen */
-    update(glanceOpen) {
-      if ((glanceOpen || (f.el.open && !f.el.hidden)) && Date.now() - loadedAt > 30_000) void load();
+    counting: counting.el,
+    update() {
+      if (f.el.open && Date.now() - loadedAt > 30_000) void load();
     },
   };
 }
@@ -8077,7 +7997,7 @@ function claimButton(name, refresh) {
 }
 
 /**
- * The tub page's services: every container with an icon for what it is and
+ * Where each service of the tub answers: an icon for how it is reached and
  * how it is doing, and for each public service its addresses as chips,
  * managed in place. Rows are kept across polls and an address area is rebuilt
  * only when what it shows changes, so a half-typed address survives polling.
@@ -8087,15 +8007,16 @@ function servicesPanel(name) {
   const note = h('div');
   const error = h('div');
   const list = h('div', { class: 'svc-list' });
-  // A section of its own like the rest of the page, open at first: its header says what runs and where.
-  const f = fold('server', 'Services', true);
+  const f = fold('globe', 'Addresses');
   f.el.classList.add('fold-wide', 'services-fold');
-  f.body.append(note, error, list);
+  const web = h('div');
+  f.body.append(note, error, list, web);
   const el = f.el;
-  /** @type {Map<string, { el: HTMLElement, head: HTMLElement, addr: HTMLElement, more: HTMLElement, mark: HTMLElement, term: HTMLButtonElement, key: string, headKey: string }>} */
+  /** @type {Map<string, { el: HTMLElement, head: HTMLElement, addr: HTMLElement, more: HTMLElement, mark: HTMLElement, key: string, headKey: string }>} */
   const rows = new Map();
   let order = '';
   let noteKey = '';
+  let webKey = '';
   const addrPath = `/v1/tubs/${encodeURIComponent(name)}/addresses`;
   /** What each row's icon means right now, for its note. @type {WeakMap<Element, string>} */
   const hintText = new WeakMap();
@@ -8103,19 +8024,31 @@ function servicesPanel(name) {
   /** @param {Tub} tub @param {Tunnel | undefined} tunnel @param {() => Promise<void>} refresh */
   function update(tub, tunnel, refresh) {
     const busy = !!tub.activity;
-    const publics = tub.publics ?? (tub.port ? [{ service: tub.services[0]?.service ?? tub.name, port: 0, hostPort: tub.port, url: tub.url, addresses: tub.domain ? [tub.domain] : [] }] : []);
+    const publics = tub.publics ?? (tub.port ? [{ service: ownServices(tub)[0]?.service ?? tub.name, port: 0, hostPort: tub.port, url: tub.url, addresses: tub.domain ? [tub.domain] : [] }] : []);
     const hosts = publics.flatMap((p) => p.addresses);
     const live = tunnel?.enabled ? tunnel : undefined;
-    const names = [...new Set([...publics.map((p) => p.service), ...tub.services.map((s) => s.service)])];
-
-    const up = tub.services.filter((x) => x.state === 'running').length;
-    const frozen = tub.services.filter((x) => x.state === 'paused').length;
-    const trouble = tub.services.some((x) => serviceStatus(x).tone === 'bad');
-    const online = hosts.filter((x) => !(tub.paused ?? []).includes(x)).length;
-    f.status(
-      [names.length ? (frozen && !up ? `${names.length} paused` : `${up} of ${names.length} running`) : 'None yet', online ? `${online} web address${online === 1 ? '' : 'es'}` : ''].filter(Boolean).join(' · '),
-      trouble ? 'bad' : up ? 'ok' : frozen ? 'paused' : 'off',
-    );
+    const names = [...new Set([...publics.map((p) => p.service), ...ownServices(tub).map((s) => s.service)])];
+    // Every address at once: off the web and back, or gone for good.
+    const offWeb = hosts.length > 0 && hosts.every((x) => tub.paused?.includes(x));
+    const wk = JSON.stringify([!!live && hosts.length, offWeb, busy]);
+    if (wk !== webKey) {
+      webKey = wk;
+      const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !offWeb, disabled: busy, 'aria-label': 'On the web' }));
+      sw.addEventListener('change', async () => {
+        sw.disabled = true;
+        webKey = '';
+        try {
+          await api('POST', WEB_PATHS[sw.checked ? 'resume' : 'pause'](encodeURIComponent(name)));
+        } catch {
+          // the toast says why
+        }
+        await refresh().catch(() => undefined);
+      });
+      web.replaceChildren(...(live && hosts.length ? [
+        identityCard(null, 'On the web', 'Turning this off keeps the app running', sw),
+        ...(hosts.length > 1 ? [minorRow('Remove every web address', '', btn('trash', 'Remove', { class: 'btn btn-small btn-danger', disabled: busy, onclick: () => makePrivate(name, refresh) }))] : []),
+      ] : []));
+    }
     const nk = JSON.stringify([names.length, publics.length, !!live]);
     if (nk !== noteKey) {
       noteKey = nk;
@@ -8135,17 +8068,11 @@ function servicesPanel(name) {
         const head = h('div', { class: 'svc-head' });
         const addr = h('div', { class: 'svc-addr' });
         const more = h('span', { class: 'svc-menu' });
-        const term = iconBtn('terminal', `Open a terminal in ${svc}`, { class: 'btn-quiet btn-small svc-term' });
-        row = { el: h('div', { class: 'svc' }, mark, head, addr, h('div', { class: 'svc-more' }, term, more)), head, addr, more, mark, term, key: '', headKey: '' };
+        row = { el: h('div', { class: 'svc' }, mark, head, addr, h('div', { class: 'svc-more' }, more)), head, addr, more, mark, key: '', headKey: '' };
         rows.set(svc, row);
       }
       const pub = publics.find((p) => p.service === svc);
       const st = serviceStatus(tub.services.find((x) => x.service === svc));
-      // A terminal needs the service running: say why when it isn't, rather than failing on click.
-      const up = tub.services.find((x) => x.service === svc)?.state === 'running';
-      row.term.disabled = !up;
-      row.term.dataset.tip = up ? `Open a terminal in ${svc}` : `${svc} is not running`;
-      row.term.onclick = () => terminalDialog(name, svc, tub.services.filter((x) => x.state === 'running').map((x) => x.service));
       const paused = tub.paused ?? [];
       const online = pub?.addresses.some((a) => !paused.includes(a));
       const ext = (tub.external ?? []).filter((e) => e.service === svc);
@@ -8172,8 +8099,7 @@ function servicesPanel(name) {
             pub?.hostPort ? hint(h('span', { class: 'svc-port' }, `:${pub.hostPort}`), noteBody('Its port on your network', 'Reach this service from your own network at this address. Nobody outside can.', [['Address', bare(pub.url ?? '')], ['Inside the tub', `port ${pub.port || 'set by the tub'}`]])) : null,
             publics[0]?.service === svc && publics.length > 1 ? h('span', { class: 'tag' }, 'Main') : null,
             !pub && !ext.length ? hint(h('span', { class: 'tag' }, 'Internal'), noteBody('Internal', 'Only this tub\'s other services reach it: a database, say. It has no port on your network and no web address.')) : null,
-            // Every row says its state in words, running too; the icon says how it is reached.
-            h('span', { class: 'svc-state', dataset: { tone: st.text ? st.tone : 'off' } }, st.text && st.tone !== 'off' ? icon(st.tone === 'paused' ? 'pause' : 'alert', 15) : null, st.text ?? 'Running'),
+            st.text ? h('span', { class: 'svc-state', dataset: { tone: st.tone } }, st.tone !== 'off' ? icon(st.tone === 'paused' ? 'pause' : 'alert', 15) : null, st.text) : null,
           ].filter((n) => n !== null),
         );
       }
@@ -8700,6 +8626,12 @@ function logsPanel(name) {
   let known = [];
   return {
     el: f.el,
+    /** One service's lines, the recent ones. @param {string} one */
+    of(one) {
+      service.value = one;
+      /** @type {HTMLInputElement} */ (kind.querySelector('[value=latest]')).checked = true;
+      show();
+    },
     /** Shows everything since the tub started, and its terminals. */
     sinceStart() {
       const boots = /** @type {HTMLInputElement} */ (kind.querySelector('[value=boot]'));
@@ -8812,7 +8744,7 @@ function sourceRow(name, after) {
             { class: 'source-name' },
             out(src.htmlUrl, { class: 'source-repo' }, src.repo),
             h('span', { class: 'tag' }, icon('branch', 12), src.branch),
-            src.autoDeploy === false ? hint(h('span', { class: 'tag' }, icon('pause', 12), 'By hand'), noteBody('Deploys by hand', 'New commits wait until Deploy now. How it deploys, in the menu, turns this off.')) : null,
+            src.autoDeploy === false ? hint(h('span', { class: 'tag' }, icon('pause', 12), 'By hand'), noteBody('Deploys by hand', 'New commits wait until Deploy now. Change it in Settings › Automation.')) : null,
           ),
           h(
             'span',
@@ -8833,24 +8765,8 @@ function sourceRow(name, after) {
         btn('refresh', 'Deploy now', { class: 'btn btn-small', disabled: !!tub?.activity, title: 'Ask GitHub now and deploy the newest commit', onclick: () => check(!!failed || !!src.pending) }),
         menu('Repository', [
           { icon: 'external', label: 'Open on GitHub', href: src.htmlUrl },
-          { icon: 'pencil', label: 'Change branch or folder', disabled: !!tub?.activity, onclick: () => sourceDialog(name, src, after) },
-          { icon: 'gear', label: 'How it deploys', onclick: () => buildSettingsDialog(name, src, after) },
           { icon: 'refresh', label: 'Deploy the newest commit again', disabled: !!tub?.activity, onclick: () => check(true) },
-          'sep',
-          {
-            icon: 'x',
-            label: 'Stop following',
-            danger: true,
-            onclick: async () => {
-              try {
-                await api('DELETE', `${base}/source`);
-                toast('No longer following GitHub. The tub keeps its code.');
-              } catch {
-                // the toast says why
-              }
-              await after();
-            },
-          },
+          { icon: 'gear', label: 'Deploy settings', href: `#/tub/${encodeURIComponent(name)}/previews` },
         ]),
       ),
       failed ? h('div', { class: 'form-error source-error' }, h('strong', {}, `${failed.sha.slice(0, 7)} did not deploy. `), failed.error.replace(/\.?$/, '.'), h('span', { class: 'muted' }, ` The tub keeps running ${src.sha ? src.sha.slice(0, 7) : 'its current version'}; the next push is tried again.`)) : '',
@@ -9009,7 +8925,8 @@ function previewsDialog(name, settings, services, after) {
 const REASONS = /** @type {Record<string, string>} */ ({ manual: 'Taken by hand', deploy: 'Before a deploy', schedule: 'Scheduled', restore: 'Before a restore', revert: 'Before a revert' });
 
 /**
- * Snapshots of the tub's data: take one, put one back, and how many are kept.
+ * Snapshots of the tub's data: take one, put one back. When they are taken
+ * and how many are kept is a card of its Settings (`schedule`).
  * @param {string} name
  */
 function snapshotsPanel(name) {
@@ -9021,6 +8938,8 @@ function snapshotsPanel(name) {
   const offList = h('div', { class: 'off-copies' });
   const off = h('details', { class: 'paste-fold off-fold', hidden: true }, h('summary', {}, icon('cloud', 15), 'Off-site copies'), offList);
   f.body.append(head, list, off);
+  const schedule = fold('camera', 'Snapshots');
+  schedule.body.append(skelRows(1));
   // Copies in the bucket that are not here: fetched back, one becomes a snapshot to restore as usual.
   const loadOff = async () => {
     offList.replaceChildren(pending('Asking the bucket'));
@@ -9082,16 +9001,18 @@ function snapshotsPanel(name) {
     const busy = !!tub?.activity;
     head.replaceChildren(
       hint(
-        h('span', { class: 'snap-limits muted small' }, `Keeps ${l.maxCount}, up to ${bytes(l.maxBytes)} · ${every(l.everyHours)}`),
+        h('a', { class: 'snap-limits muted small', href: `#/tub/${encodeURIComponent(name)}/schedule` }, `Keeps ${l.maxCount}, up to ${bytes(l.maxBytes)} · ${every(l.everyHours)}`),
         noteBody(
           'What is kept',
           'A snapshot holds the tub\'s data/, restore/ and .env. One is taken before every deploy and revert, and on the schedule. When a new one would pass either limit, the oldest go first; the newest always stays.',
-          [['Kept now', `${s.snapshots.length}, ${bytes(s.bytes)}`], ['Retention', l.own.length ? 'This tub\'s own' : 'The instance\'s (Settings)']],
+          [['Kept now', `${s.snapshots.length}, ${bytes(s.bytes)}`], ['Set by', l.own.length ? 'This tub\'s own Settings' : 'The instance\'s Settings']],
         ),
       ),
-      btn('gear', 'Retention', { class: 'btn btn-small btn-quiet', onclick: () => limitsDialog(name, l, () => ((drawn = ''), load())) }),
       btn('camera', 'Take a snapshot', { class: 'btn btn-small', disabled: busy || !s.hasData, title: s.hasData ? undefined : 'This tub has no data/, restore/ or .env to keep', onclick: () => take() }),
     );
+    schedule.body.replaceChildren(
+      sectionAct(btn('gear', 'Change', { class: 'btn btn-small', onclick: () => limitsDialog(name, l, () => ((drawn = ''), load())) })),
+      snapshotFacts(l));
     shownIds = s.snapshots.map((x) => x.id);
     if (!s.snapshots.length) {
       list.replaceChildren(h('li', { class: 'snaps-empty muted' }, s.hasData ? 'No snapshots yet. The first is taken before the next deploy, or now with Take a snapshot.' : 'This tub keeps no data, so there is nothing to snapshot.'));
@@ -9161,9 +9082,11 @@ function snapshotsPanel(name) {
     await after();
   };
 
-  f.el.addEventListener('toggle', () => f.el.open && load().catch(() => undefined));
+  for (const card of [f.el, schedule.el]) card.addEventListener('toggle', () => card.open && load().catch(() => undefined));
   return {
     el: f.el,
+    schedule: schedule.el,
+    take,
     /** @param {Tub} t @param {() => Promise<void>} refresh */
     update(t, refresh) {
       const moved = tub?.version !== t.version || tub?.activity !== t.activity;
@@ -9193,7 +9116,6 @@ function until(iso) {
 function envPanel(name) {
   const base = `/v1/tubs/${encodeURIComponent(name)}`;
   const f = fold('key', 'Environment');
-  f.el.classList.add('section');
   const head = h('div', { class: 'env-head' });
   const rows = h('div', { class: 'env-rows' });
   const adder = h('form', { class: 'env-add' });
@@ -9356,7 +9278,6 @@ function envPanel(name) {
 function tasksPanel(name) {
   const base = `/v1/tubs/${encodeURIComponent(name)}`;
   const f = fold('clock', 'Tasks');
-  f.el.classList.add('section');
   const list = h('ul', { class: 'tasks' });
   const runs = h('div', { class: 'task-runs' });
   f.body.append(list, runs);
@@ -9485,6 +9406,53 @@ function tasksPanel(name) {
 const clip = (text) => (text.length > 80 ? `${text.slice(0, 79).trimEnd()}…` : text);
 
 /**
+ * How the tub deploys, a card of its Settings: the repository it follows,
+ * whether each push goes live, and previews of its pull requests.
+ * @param {string} name @param {() => Promise<void>} after
+ * @param {() => NonNullable<import('./deploy-graph.js').DeployGraph['previews']>} previews @param {() => Promise<void>} toggle turns previews on or off
+ */
+function deploySettings(name, after, previews, toggle) {
+  const f = fold('github', 'Deploys from GitHub');
+  let drawn = '';
+  /** @param {Tub} tub */
+  const draw = (tub) => {
+    const src = tub.source, p = previews(), busy = !!tub.activity;
+    const key = JSON.stringify([src, p, busy]);
+    if (key === drawn) return;
+    drawn = key;
+    if (!src) {
+      return f.body.replaceChildren(identityCard(h('img', { src: '/brands/github.svg', alt: '' }), 'No repository yet', 'Connect one to deploy from GitHub',
+        btn('github', 'Connect', { class: 'btn btn-small', disabled: busy, onclick: () => sourceDialog(name, undefined, after) })));
+    }
+    const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: p.on, 'aria-label': 'Automatic pull request previews' }));
+    sw.addEventListener('change', async () => {
+      sw.disabled = true;
+      await toggle().catch(() => undefined);
+      // Asked and kept as it was: the switch goes back too.
+      drawn = '';
+      draw(tub);
+    });
+    const change = (/** @type {string} */ what, /** @type {() => void} */ onclick, disabled = false) => btn('pencil', 'Change', { class: 'btn btn-small', disabled, 'aria-label': `Change ${what}`, onclick });
+    f.body.replaceChildren(
+      identityCard(h('img', { src: '/brands/github.svg', alt: '' }), out(src.htmlUrl, {}, src.repo), src.branch, change('the repository or branch', () => sourceDialog(name, src, after), busy)),
+      identityCard(null, src.autoDeploy === false ? 'Manual deploys' : 'Deploys automatically', src.onFailure === 'revert' ? 'Restores code and data if the app fails' : 'No automatic rollback if the app fails', change('how it deploys', () => buildSettingsDialog(name, src, after))),
+      identityCard(null, 'Automatic pull request previews', 'A separate copy of the app for each', sw),
+      p.on ? identityCard(null, 'Test data for previews', p.seed ? h('code', {}, p.seed.command) : 'None', change('test data for previews', () => previewsDialog(name, p, ownServices(tub).map((x) => x.service), after))) : '',
+      minorRow('Stop following this repository', 'Keeps the current code', btn('x', 'Stop', { class: 'btn btn-small btn-danger', onclick: async () => {
+        try {
+          await api('DELETE', `/v1/tubs/${encodeURIComponent(name)}/source`);
+          toast('No longer following GitHub. The tub keeps its code.');
+        } catch {
+          // the toast says why
+        }
+        await after();
+      } })),
+    );
+  };
+  return { el: f.el, draw };
+}
+
+/**
  * Deploys: when what runs now was deployed and from which branch, then every
  * deploy as a tree: a dot each, coloured by branch. An earlier build can be
  * gone back to, and a branch's newest build published. Snapshots join the
@@ -9509,13 +9477,15 @@ function deploysPanel(name) {
     setSwitch();
     void load(true).catch(() => undefined);
   } }, icon('camera', 16));
-  const settings = menu('Preview settings', () => previewItems());
+  const settings = menu('More', () => previewItems());
   settings.classList.add('dg-settings');
   const after = async () => {
     await refreshTub?.();
     await load(true);
   };
   const source = sourceRow(name, after);
+  const previews = () => graph?.previews ?? { on: false };
+  const setup = deploySettings(name, after, previews, () => togglePreviews());
   // Versions of the code no deploy in the graph has: saved files, icon changes, and deploys from before.
   const others = h('ol', { class: 'dg-others' });
   const otherFold = h('details', { class: 'paste-fold dg-other', hidden: true }, h('summary', {}, 'Version history'), others);
@@ -9756,6 +9726,7 @@ items));
       versionsOf = tub?.version ?? '';
     }
     graph = g;
+    if (tub) setup.draw(tub);
     const key = JSON.stringify([g, showSnaps, snaps, versions, branches, branchesFailed, tub?.activity]);
     if (!again && key === drawn) return;
     drawn = key;
@@ -9778,26 +9749,26 @@ items));
     await load();
   };
 
+  const togglePreviews = async () => {
+    const p = previews();
+    const set = async () => {
+      await api('PUT', `${base}/previews`, { on: !p.on });
+      await load(true).catch(() => undefined);
+    };
+    // Off, the next check removes them.
+    const some = p.on && graph?.branches.some((b) => b.state === 'open' && b.pr && b.openUrl);
+    if (some) await confirmDialog({ title: ['Stop automatic previews and delete', 'their test data'], act: 'Stop previews', danger: true, cancel: true, run: set });
+    else await set();
+  };
   /** @returns {MenuItem[]} */
   const previewItems = () => {
-    const p = graph?.previews ?? { on: false };
     return [
-      { icon: p.on ? 'check' : 'branch', label: 'Preview every pull request', checked: p.on, onclick: async () => {
-        const set = async () => {
-          await api('PUT', `${base}/previews`, { on: !p.on });
-          await load(true).catch(() => undefined);
-        };
-        // Off, the next check removes them.
-        const some = p.on && graph?.branches.some((b) => b.state === 'open' && b.pr && b.openUrl);
-        if (some) await confirmDialog({ title: ['Stop automatic previews and delete', 'their test data'], act: 'Stop previews', danger: true, cancel: true, run: set });
-        else await set().catch(() => undefined);
-      } },
       { icon: 'refresh', label: 'Check GitHub now', onclick: async () => {
         await send(`Check GitHub for ${name}`, `${base}/previews/sync`, {}, 'Up to date').catch(() => undefined);
         await loadBranches();
         await load(true).catch(() => undefined);
       } },
-      p.on ? { icon: 'gear', label: 'Fill new previews with data', onclick: () => previewsDialog(name, p, (tub?.services ?? []).map((x) => x.service), () => load(true)) } : null,
+      { icon: 'gear', label: 'Deploy settings', href: `#/tub/${encodeURIComponent(name)}/previews` },
     ];
   };
 
@@ -9808,15 +9779,17 @@ items));
     if (!f.el.isConnected) return clearInterval(tick);
     for (const el of pane.querySelectorAll('time')) setText(el, longAgo(el.dateTime));
   };
-  f.el.addEventListener('toggle', () => f.el.open && loadAll().catch(() => undefined));
+  for (const card of [f.el, setup.el]) card.addEventListener('toggle', () => card.open && loadAll().catch(() => undefined));
   return {
     el: f.el,
+    settings: setup.el,
     /** @param {Tub} t @param {() => Promise<void>} refresh */
     update(t, refresh) {
       const moved = !tub || tub.version !== t.version || tub.activity !== t.activity;
       tub = t;
       refreshTub = refresh;
       source.update(t);
+      setup.draw(t);
       tick ??= window.setInterval(age, 20_000);
       if (moved || f.el.open) loadAll().catch(() => undefined);
     },
@@ -11012,8 +10985,8 @@ function tubMeshControls(hub, node, reload, hosted) {
  */
 function meshPanel(name) {
   const base = `/v1/tubs/${encodeURIComponent(name)}`;
-  const f = fold('route', 'Mesh');
-  f.el.classList.add('section', 'mesh-fold');
+  const f = fold('route', 'Private network');
+  f.el.classList.add('mesh-fold');
   const membership = h('span', { class: 'mesh-switch' });
   const error = h('div');
   let drawn = '';
@@ -11053,7 +11026,7 @@ function meshPanel(name) {
     if (key === drawn) return;
     drawn = key;
     const [text, tone] = joining
-      ? [`${joining}…`, 'busy']
+      ? [joining.startsWith('Joining') ? 'Joining…' : 'Leaving…', 'busy']
       : queued
         ? ['Waiting to join…', 'busy']
         : node?.disabled ? ['Unplugged', 'off']
@@ -11069,11 +11042,11 @@ function meshPanel(name) {
     let parts;
     membership.replaceChildren();
     if (!meshOn && !m.on) {
-      parts = [besidePicture('buoys', false, h('p', { class: 'muted' }, 'The mesh is off for this instance. Turn it on in ', h('a', { href: '#/settings/mesh' }, 'Settings › Mesh and relay'), ', then choose which tubs join on each tub’s page.'))];
+      parts = [besidePicture('buoys', false, h('p', { class: 'muted' }, 'Off for this instance. Turn on the mesh in ', h('a', { href: '#/settings/mesh' }, 'Settings › Mesh and relay'), '.'))];
     } else if (noWeb && !m.on) {
-      parts = [h('p', { class: 'muted small' }, 'This tub has no web app (no public service in its tub.yaml), so it has no machine on the mesh.')];
+      parts = [h('p', { class: 'muted small' }, 'This tub has no web page for other machines to open.')];
     } else {
-      const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: joining ? joining.startsWith('Joining') : m.on || queued, disabled: !!joining || !!tub?.activity, 'aria-busy': joining ? 'true' : undefined, 'aria-label': 'Mesh membership' }));
+      const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: joining ? joining.startsWith('Joining') : m.on || queued, disabled: !!joining || !!tub?.activity, 'aria-busy': joining ? 'true' : undefined, 'aria-label': 'On the private network' }));
       sw.addEventListener('change', async () => {
         error.replaceChildren();
         working = sw.checked ? 'Joining the mesh' : 'Leaving the mesh';
@@ -11092,7 +11065,7 @@ function meshPanel(name) {
       });
       membership.append(sw);
       const state = joining || queued || connecting
-          ? h('p', { class: 'mesh-wait' }, pending(joining ? `${joining}…` : queued ? 'Waiting its turn to join…' : 'Connecting to the mesh…'))
+          ? h('p', { class: 'mesh-wait' }, pending(joining ? (joining.startsWith('Joining') ? 'Joining…' : 'Leaving…') : queued ? 'Waiting its turn to join…' : 'Connecting…'))
           : m.on
             ? h(
                 'div',
@@ -11100,7 +11073,7 @@ function meshPanel(name) {
                 h('span', { class: 'state-dot', dataset: { tone: node?.disabled ? 'off' : m.online ? 'ok' : 'warn' } }),
                 h('span', {}, h('code', { class: 'eg-code' }, m.address ?? `${m.hostname}.tubs.internal`), v4 ? h('span', { class: 'muted small' }, ` · ${v4}`) : null),
               )
-            : h('span', {}, 'Join the mesh');
+            : h('span', {}, 'Join the private network');
       parts = [
         h('div', { class: 'mesh-membership' }, state, membership),
         m.on && !node?.disabled && !joining && !connecting && !m.online ? h('p', { class: 'muted small mesh-note' }, m.error ?? 'Its machine joined but is not reachable right now. It reconnects by itself; check the tub is running.') : null,
@@ -11689,6 +11662,14 @@ function githubCard(open) {
   return s.el;
 }
 
+/** When snapshots are taken and how many are kept. @param {Limits} l @param {boolean} [each] for every tub, not one */
+function snapshotFacts(l, each = false) {
+  return h('div', { class: 'settings-facts snapshot-facts' },
+    settingFact('Schedule', l.everyHours ? every(l.everyHours).replace(/^./, c => c.toUpperCase()) : 'Off'),
+    settingFact(each ? 'Kept per tub' : 'Kept', `Up to ${l.maxCount} ${l.maxCount === 1 ? 'copy' : 'copies'}`),
+    settingFact(each ? 'Storage limit per tub' : 'Storage limit', bytes(l.maxBytes)));
+}
+
 /** Settings: how many snapshots every tub keeps unless it sets its own. @param {boolean} [open] */
 function snapshotsCard(open) {
   const s = fold('camera', 'Snapshots', open);
@@ -11701,10 +11682,7 @@ function snapshotsCard(open) {
     s.status(`${l.maxCount} ${l.maxCount === 1 ? 'copy' : 'copies'} · ${bytes(l.maxBytes)} · ${every(l.everyHours)}`);
     s.body.replaceChildren(
       sectionAct(btn('gear', 'Change', { class: 'btn btn-small', onclick: () => limitsDialog(undefined, l, draw) })),
-      h('div', { class: 'settings-facts snapshot-facts' },
-        settingFact('Schedule', l.everyHours ? every(l.everyHours).replace(/^./, c => c.toUpperCase()) : 'Off'),
-        settingFact('Kept per tub', `${l.maxCount} ${l.maxCount === 1 ? 'copy' : 'copies'}`),
-        settingFact('Limit per tub', bytes(l.maxBytes))));
+      snapshotFacts(l, true));
   };
   draw().catch((err) => s.body.replaceChildren(errorBox(err)));
   return s.el;
