@@ -273,10 +273,11 @@ test('the relay names every container that waits, who uses it, and moves them al
   const save=(name:string,v:unknown)=>writeFile(path.join(root,name),JSON.stringify(v));
   const member={name:'home',host:'relay.example.com',routes:[{type:'tcp',remotePort:30001,localPort:20001}],control:7001};
   const holds=new Holds(dir),commands:string[][]=[];
-  let broken=false;
+  let broken=false, unclear='';
   const settings=new RelaySettings(dir,{relayName:undefined,portTargets:()=>[],reloadRelay:async()=>{}},()=>undefined,
     async args=>{commands.push(args);if(broken)throw Error('no space left');},undefined,undefined,{holds,docker:async args=>{
       const name=args.at(-1)!;
+      if(unclear && name.endsWith(unclear)) throw Error('Cannot connect to the Docker daemon');
       if(name.endsWith('-broker-1')) return 'true tubd:old\n';
       if(name.endsWith('-turn-1')) return 'true coturn/coturn:old\n';
       if(name.endsWith('-ports-1')) return 'true fatedier/frpc:old\n';
@@ -308,6 +309,15 @@ test('the relay names every container that waits, who uses it, and moves them al
   assert.deepEqual(commands,[['refresh','--update']]);
   broken=true;
   await assert.rejects(settings.update(),/no space left/);
+
+  // A relay moves as a whole, so whoever uses any of it counts, also when one container could not be looked at.
+  await save('compose.json',{services:{broker:{},turn:{},'ports-home':{}}});
+  t.mock.method(console,'error',()=>undefined);
+  unclear='-ports-home-1';
+  await settings.checkImages();
+  assert.deepEqual(waiting(),['tubd:old','coturn/coturn:old']);
+  assert.equal((await settings.reach()).elsewhere,true,'home uses the one that is unclear');
+  unclear='';
 
   await rm(path.join(root,'config.json'));
   await save('node.json',member);

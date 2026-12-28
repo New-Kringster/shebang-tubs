@@ -1844,8 +1844,9 @@ export class TubStore {
     return new Restarts(holds, {
       addresses: {
         look: async () => {
-          if (!held('addresses')) return undefined;
-          const t = await this.edge().heldTraffic();
+          const t = await this.cfg.edge?.heldTraffic();
+          // One that may be on an older image waits too: finishing looks at it again.
+          if (!t || (!held('addresses') && !t.unclear)) return undefined;
           // A leader's nodes publish through its Caddy too, also those that haven't connected yet.
           return reach(t.tubs, t.elsewhere || (t.direct && this.cfg.instance?.role === 'leader'));
         },
@@ -5537,6 +5538,8 @@ export class TubStore {
           await edge.setRoutes(await this.routes(state));
         } catch (err) {
           restore();
+          // The edge applies the routes it was last given again by itself.
+          await edge.setRoutes(await this.routes(state)).catch(() => undefined);
           throw err;
         }
       }

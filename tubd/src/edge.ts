@@ -253,6 +253,12 @@ export class Edge {
   private caddyUp = false;
   /** Whether the tunnels were last sent through tubd's Caddy. Undefined: not known since tubd started. */
   private through?: boolean;
+  /** The tunnels (their connectors) that send addresses through it, or may. */
+  private readonly fronted = new Set<string>();
+  /** Some tunnels were left on earlier routes, because Caddy couldn't be told of the new ones. */
+  private routesDue = false;
+  /** Containers Docker gave no clear answer about when last looked at. They count as in use (heldTraffic). */
+  private readonly unclear = new Set<string>();
   /** The configuration and ports tubd's Caddy was last brought up with: the same again changes nothing. */
   private caddyApplied?: string;
   /** Every connected domain's tunnel; the first is the main one. */
@@ -775,16 +781,21 @@ export class Edge {
   /** A container's `format`, in words; [''] when there is none. Without a clear answer it throws LeftAlone. */
   private async inspect(name: string, format: string, behind = false): Promise<string[]> {
     const out = await this.docker(['inspect', '-f', format, name]).catch(unlessMissing).catch((err: Error) => {
+      this.unclear.add(name);
       throw new LeftAlone(name, err, behind);
     });
+    this.unclear.delete(name);
     return out.trim().split(' ');
   }
 
   /** Starts a tunnel's connector (the main one's, by default), replacing a container that runs another image (unless it is held). */
   async ensureConnector(cfg: TunnelConfig = this.main()): Promise<void> {
-    await this.ensureNetwork();
-    if (cfg.relay) return this.ensureFrpc(cfg);
     const name = this.container(cfg);
+    await this.ensureNetwork().catch((err: Error) => {
+      this.unclear.add(name); // not looked at
+      throw err;
+    });
+    if (cfg.relay) return this.ensureFrpc(cfg);
     const [running, image = ''] = await this.inspect(name, '{{.State.Running}} {{.Config.Image}}');
     if (running && image === this.imageFor(name, { running: running === 'true', image }, this.image)) {
       if (running !== 'true') await this.docker(['start', name]);
@@ -893,7 +904,16 @@ export class Edge {
     const { fronted, error, behind } = await this.syncCaddy(all);
     if (!fronted) this.through = false;
     let missed: Error | undefined;
+    let due = false;
     for (const cfg of this.cfgs) {
+      const name = this.container(cfg);
+      const fronts = fronted && all.some((r) => this.owner(r.hostname) === cfg && this.frontedRoute(r));
+      // Caddy still serves what it did, so a tunnel that needs it, or did, stays as it is.
+      if (behind && (fronts || this.fronted.has(name))) {
+        due = true;
+        this.fronted.add(name);
+        continue;
+      }
       // The dashboard goes to tubd straight: its sign-in and console don't need counting.
       // A route with rules never goes to its tub straight: while Caddy is down it is left out (fail closed, not open).
       const mine = all
@@ -910,11 +930,12 @@ export class Edge {
           console.error(`tubs.dev: ${err.message}`);
           if (err.behind) missed = err;
         });
-        continue;
-      }
-      await (await this.client(cfg)).setIngress(cfg.zone.accountId, cfg.tunnelId, ingressRules(mine));
+      } else await (await this.client(cfg)).setIngress(cfg.zone.accountId, cfg.tunnelId, ingressRules(mine));
+      if (fronts) this.fronted.add(name);
+      else this.fronted.delete(name);
     }
-    this.through = fronted;
+    this.routesDue = due;
+    if (!behind) this.through = fronted;
     await this.applyProxies(all);
     if(Object.keys(this.friendRecords).length)await this.friendProvider?.update();
     if (missed) throw missed;
@@ -1401,7 +1422,7 @@ export class Edge {
    * Brings tubd's Caddy in step with the routes. Returns whether it is in
    * front of the tunnels' addresses; when it can't start, they go to the
    * tubs straight and the direct addresses note why. `behind` comes with an
-   * error that left Caddy as it is: whether it still lacks these routes.
+   * error that left Caddy as it is: whether it may still lack these routes.
    */
   private syncCaddy(all: readonly Route[]) {
     const next = this.caddyWork.then(() => this.updateCaddy(all));
@@ -1447,7 +1468,8 @@ export class Edge {
       const error = (err as Error).message;
       console.error(`tubd's Caddy: ${error}`);
       // It may well run: the tunnels stay the way they went.
-      if (err instanceof LeftAlone) return { fronted: front && this.through !== false, error, behind: err.behind };
+      // One that failed or was removed before doesn't serve the file it left, even if that has these routes.
+      if (err instanceof LeftAlone) return { fronted: front, error, behind: err.behind || (front && this.through === false) };
       for (const p of direct) await this.note(p, error);
       return { fronted: false, error };
     }
@@ -1457,10 +1479,20 @@ export class Edge {
    * What goes through the connectors and Caddy that wait for the owner: this
    * instance's tubs, and whether anything from elsewhere does. `direct`: they
    * include the Caddy of direct addresses, which a leader's nodes publish
-   * through too, from whenever they connect.
+   * through too, from whenever they connect. A container Docker gave no clear
+   * answer about is looked at again, and counts while that fails (`unclear`).
    */
-  async heldTraffic(): Promise<{ tubs: string[]; elsewhere: boolean; direct: boolean }> {
-    const held = new Set(this.holds?.list().filter((h) => h.part === 'addresses').map((h) => h.container));
+  async heldTraffic(): Promise<{ tubs: string[]; elsewhere: boolean; direct: boolean; unclear?: true }> {
+    const wanted = new Map(this.cfgs.map((c) => [this.container(c), c.relay ? this.frpcImage : this.image]));
+    if (this.fronts() || this.proxies.some((p) => p.kind === 'direct')) wanted.set(this.caddyName, this.caddyImage);
+    const unclear: string[] = [];
+    for (const [name, want] of wanted) {
+      if (!this.unclear.has(name)) continue;
+      const found = await this.inspect(name, '{{.State.Running}} {{.Config.Image}}').catch(() => undefined);
+      if (found) this.imageFor(name, found[1] ? { running: found[0] === 'true', image: found[1] } : undefined, want);
+      else unclear.push(name);
+    }
+    const held = new Set([...unclear, ...(this.holds?.list() ?? []).filter((h) => h.part === 'addresses').map((h) => h.container)]);
     const caddy = held.has(this.caddyName);
     const direct = caddy && this.proxies.some((p) => p.kind === 'direct');
     // Until the routes are set there is no telling whose they are.
@@ -1484,7 +1516,7 @@ export class Edge {
         else elsewhere = true;
       }
     }
-    return { tubs: [...tubs], elsewhere, direct };
+    return { tubs: [...tubs], elsewhere, direct, ...(unclear.length && { unclear: true }) };
   }
 
   /** Moves the connectors and Caddy to their new images, once the owner agreed. Unlike init(), it says when that fails. */
@@ -1492,8 +1524,8 @@ export class Edge {
     for (const cfg of this.cfgs) await this.ensureConnector(cfg);
     const { error, behind } = await this.syncCaddy(this.lastRoutes);
     if (!error) {
-      // They went past a Caddy that had failed: back through it, with the addresses only it may serve.
-      if (this.routed && this.fronts() && !this.through) await this.enqueueRoutes();
+      // They went past a Caddy that had failed, or missed a change: back in step, with the addresses only it may serve.
+      if (this.routed && (this.routesDue || (this.fronts() && !this.through))) await this.enqueueRoutes();
       return;
     }
     // Without Caddy, the tunnels go to the tubs straight.
@@ -1540,7 +1572,9 @@ export class Edge {
     // Before the file is written: once it is, the change no longer shows, and Caddy would never reload for it.
     const [running, image = '', had = ''] = await this.inspect(name, '{{.State.Running}} {{.Config.Image}} {{index .Config.Labels "tubd.caddy.ports"}}', !same);
     await this.ensureNetwork().catch((err: Error) => {
-      throw running === 'true' ? new LeftAlone(name, err, !same) : err;
+      if (running !== 'true') throw err;
+      this.unclear.add(name); // its image wasn't compared
+      throw new LeftAlone(name, err, !same);
     });
     await mkdir(etc, { recursive: true });
     await mkdir(logs, { recursive: true });

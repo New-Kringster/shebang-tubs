@@ -1092,6 +1092,121 @@ describe('a newer tubd with newer images', () => {
     assert.equal(dk.containers.get(caddy), 'caddy:old');
   });
 
+  const closed = <R extends { tub: string }>(r: R) => ({ ...r, rules: { maintenance: { tub: r.tub, message: 'Back soon' } } });
+  /** Traffic analytics off: only an address with rules puts Caddy in front. */
+  async function onlyRules(t: Parameters<typeof upgrade>[0]) {
+    const u = await upgrade(t);
+    u.dk.containers.delete(u.caddy);
+    const edge = u.make({ image: 'cloudflared:old', caddyImage: 'caddy:old', front: () => false });
+    await edge.init();
+    await edge.enable('example.org', TOKEN);
+    await edge.setRoutes([notes]);
+    assert.equal(u.dk.containers.has(u.caddy), false, 'nothing for Caddy to do');
+    return { ...u, edge, through: `http://${u.caddy}:8080` };
+  }
+
+  it('keeps an address online when its first rules can not reach Caddy', async (t) => {
+    const { dk, caddy, edge, ingress, through } = await onlyRules(t);
+    const wiki = { tub: 'wiki', hostname: 'wiki.example.org', port: 80 };
+    const straight = { 'notes.example.com': 'http://tub-notes:3000', '': 'http_status:404' };
+    dk.unclear.add(caddy);
+    await rejectsWith(edge.setRoutes([closed(notes), blog, wiki]), 502, /left as it is/);
+    assert.deepEqual(ingress(), { ...straight, 'wiki.example.org': 'http://tub-wiki:80' }, 'as it was, and the other domain got its route');
+    dk.unclear.clear();
+    await edge.setRoutes([closed(notes), blog, wiki]);
+    const applied = { 'notes.example.com': through, 'blog.example.com': 'http://tub-blog:80', 'wiki.example.org': 'http://tub-wiki:80', '': 'http_status:404' };
+    assert.deepEqual(ingress(), applied);
+
+    // Opened and closed again: the file still has the same rules, but no Caddy runs with them.
+    await edge.setRoutes([notes, blog, wiki]);
+    assert.equal(ingress()['notes.example.com'], 'http://tub-notes:3000');
+    dk.unclear.add(caddy);
+    await rejectsWith(edge.setRoutes([closed(notes), blog, wiki]), 502, /left as it is/);
+    assert.equal(ingress()['notes.example.com'], 'http://tub-notes:3000');
+    dk.unclear.clear();
+    await edge.setRoutes([closed(notes), blog, wiki]);
+    assert.deepEqual(ingress(), applied);
+  });
+
+  it('keeps every address as it was when Caddy can not be told of a change to one', async (t) => {
+    const { dk, caddy, edge, ingress, through } = await onlyRules(t);
+    const org = { tub: 'wiki', hostname: 'wiki.example.org', port: 80 };
+    await edge.setRoutes([closed(notes), blog, closed(org)]);
+    const was = { 'notes.example.com': through, 'blog.example.com': 'http://tub-blog:80', 'wiki.example.org': through, '': 'http_status:404' };
+    assert.deepEqual(ingress(), was);
+    dk.unclear.add(caddy);
+    await rejectsWith(edge.setRoutes([closed(notes), closed(blog), closed(org)]), 502, /left as it is/);
+    assert.deepEqual(ingress(), was, 'blog is not sent to a Caddy that does not know it');
+    await rejectsWith(edge.setRoutes([notes, blog, closed(org)]), 502, /left as it is/);
+    assert.deepEqual(ingress(), was, 'the caller is told notes is still closed, so it is');
+    dk.unclear.clear();
+    // Nobody sets the routes again: finishing what waits brings them in step too.
+    await edge.finishHeld();
+    assert.deepEqual(ingress(), { ...was, 'notes.example.com': 'http://tub-notes:3000' });
+  });
+
+  it('never opens a closed address it could not tell Caddy about, also right after a start', async (t) => {
+    const { dk, caddy, make, edge, ingress, through } = await onlyRules(t);
+    const org = { tub: 'wiki', hostname: 'wiki.example.org', port: 80 };
+    await edge.setRoutes([closed(notes), closed(org)]);
+    const next = make({ image: 'cloudflared:old', caddyImage: 'caddy:old', front: () => false });
+    await next.init();
+    dk.unclear.add(caddy);
+    // Caddy lacks something from the first call on, so no call says which tunnels it is in front of.
+    const other = { ...org, rules: { maintenance: { tub: 'wiki', message: 'Back later' } } };
+    await rejectsWith(next.setRoutes([closed(notes), other]), 502);
+    await rejectsWith(next.setRoutes([notes, other]), 502);
+    assert.equal(ingress()['notes.example.com'], through, 'the owner is told it is still closed');
+  });
+
+  it('counts what it could not look at as in use, until a clear look', async (t) => {
+    const { dk, connector, make } = await upgrade(t);
+    const old = make({ image: 'cloudflared:old', caddyImage: 'caddy:old', front: () => false });
+    await old.init();
+    await old.enable('example.org', TOKEN);
+    const second = [...dk.containers.keys()].find((c) => /-tunnel-[a-f0-9]{4}$/.test(c))!;
+    const elsewhere = { tub: 'blog', hostname: 'blog.example.org', port: 80 };
+    const next = async (...unclear: string[]) => {
+      const h = new Holds('/nonexistent');
+      const edge = make({ image: 'cloudflared:new', caddyImage: 'caddy:new', front: () => false, holds: h });
+      for (const n of unclear) dk.unclear.add(n);
+      await edge.init();
+      await edge.setRoutes([elsewhere]);
+      return { h, edge };
+    };
+    (t as unknown as TestContext).mock.method(console, 'error', () => undefined);
+    // Its own connector, or the network they are all on.
+    for (const n of [second, `tubd-${old.instanceId}-edge`]) {
+      const { h, edge } = await next(n);
+      assert.deepEqual((await edge.heldTraffic()).tubs, ['blog'], n);
+      dk.unclear.clear();
+      assert.deepEqual((await edge.heldTraffic()).tubs, ['blog'], 'a clear look finds the older image');
+      assert.deepEqual(h.list().map((x) => x.container).sort(), [connector, second].sort());
+    }
+    const { h, edge } = await next(second);
+    assert.equal((await edge.heldTraffic()).unclear, true);
+    dk.unclear.clear();
+    dk.containers.set(second, 'cloudflared:new');
+    assert.deepEqual(await edge.heldTraffic(), { tubs: [], elsewhere: false, direct: false }, 'up to date after all');
+    assert.deepEqual(h.list().map((x) => x.container), [connector]);
+  });
+
+  it('counts a direct Caddy it could not look at', async (t) => {
+    const { dk, caddy, make } = await upgrade(t);
+    const old = make({ image: 'cloudflared:old', caddyImage: 'caddy:old', front: () => false });
+    await old.init();
+    await old.addProxy({ domain: 'example.net', kind: 'direct' });
+    const wiki = { tub: 'wiki', hostname: 'wiki.example.net', port: 80 };
+    await old.setRoutes([wiki]);
+    (t as unknown as TestContext).mock.method(console, 'error', () => undefined);
+    const edge = make({ image: 'cloudflared:new', caddyImage: 'caddy:new', front: () => false, holds: new Holds('/nonexistent') });
+    dk.unclear.add(caddy);
+    await edge.init();
+    await edge.setRoutes([wiki]);
+    const { tubs, direct } = await edge.heldTraffic();
+    assert.deepEqual({ tubs, direct }, { tubs: ['wiki'], direct: true });
+  });
+
   it('removes a Caddy that failed to start, but not one it did not make', async (t) => {
     const { dk, holds, caddy, edge } = await upgrade(t);
     const real = dk.docker;

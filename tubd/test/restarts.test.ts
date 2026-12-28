@@ -422,3 +422,16 @@ test('open sites count as running while Docker gives no clear answer', async (t)
   unclear = true;
   assert.deepEqual(await store.waitingRestarts(), [{ part: 'sites', tubs: ['blog'] }]);
 });
+
+test('addresses wait while Docker does not say what a connector runs, held or not', async (t) => {
+  const done: string[] = [];
+  let unclear = true;
+  const { store } = await upgraded(t, { shop: { subnets: { default: '10.123.0.0/26' } } }, {
+    edge: { heldTraffic: async () => ({ tubs: ['shop'], elsewhere: false, direct: false, unclear }), finishHeld: async () => void done.push('addresses') } as never,
+  });
+  await store.startRestarts();
+  assert.deepEqual(await store.waitingRestarts(), [{ part: 'addresses', tubs: ['shop'] }]);
+  assert.deepEqual(done, []);
+  unclear = false;
+  assert.deepEqual(await store.waitingRestarts(), []);
+});

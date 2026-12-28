@@ -158,15 +158,17 @@ export function fakeDocker() {
   const networks = new Set<string>();
   /** Fails `docker run` of an image, as a port already taken would. */
   const failRun = new Set<string>();
-  /** Containers Docker can't answer about, as when the daemon is overloaded. */
+  /** Containers and networks Docker can't answer about, as when the daemon is overloaded. */
   const unclear = new Set<string>();
   const docker = async (args: string[], env?: Record<string, string>) => {
     calls.push({ args, env });
     const [cmd] = args;
     if (cmd === 'network' && args[1] === 'inspect') {
+      if (unclear.has(args[2])) throw new Error('Cannot connect to the Docker daemon');
       if (!networks.has(args[2])) throw new Error('no such network');
       return '[]';
     }
+    if (cmd === 'network' && args[1] === 'create' && networks.has(args.at(-1)!)) throw new Error(`network with name ${args.at(-1)} already exists`);
     if (cmd === 'network' && args[1] === 'create') return (networks.add(args.at(-1)!), 'id');
     if (cmd === 'network' && args[1] === 'rm') return (networks.delete(args[2]), '');
     if (cmd === 'inspect') {

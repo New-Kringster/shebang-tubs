@@ -314,6 +314,16 @@ describe('the shared sites process', () => {
     assert.equal(await s.state('blog'), 'running');
   });
 
+  it('counts every open site when only one of the two containers could be looked at', async (t) => {
+    const { d, holds, s, replaced } = await upgrade();
+    (t as TestContext).mock.method(console, 'error', () => undefined);
+    d.unclear.add('tubd-abc-sites-edge');
+    await s.init();
+    assert.deepEqual(holds.list().map((h) => h.container), ['tubd-abc-sites']);
+    assert.deepEqual(await s.open(), ['blog'], 'both serve the same sites');
+    assert.deepEqual(replaced(), []);
+  });
+
   it('moves to the new workerd when Docker Desktop has to publish another port', async () => {
     const { d, holds, OLD, s, replaced } = await upgrade({ loopback: true });
     await s.init();
