@@ -201,7 +201,9 @@ export const instanceActions: Action[] = [
         ...d.instance,
         directoryId: await d.remoteDashboard?.directoryId(),
         ...(c.caller.kind === 'owner' && d.settings?.role ? { role: d.settings.role } : {}),
-        ...(c.caller.kind === 'owner' && d.fleetLeader ? { leaderAvailable: true, canManageFleet: !!c.privateConnect } : {}),
+        ...(c.caller.kind === 'owner' && d.fleetLeader ? { leaderAvailable: true, canManageFleet: !!c.privateConnect,
+          // Connect only changes from there, so the public dashboard can say where it is.
+          ...(!c.privateConnect && d.connectProxy ? { privateDashboard: 'https://' + d.connectProxy.host } : {}) } : {}),
         ...(c.caller.kind === 'owner' && d.remoteDashboard ? { connectAvailable: true } : {}),
         uptimeSeconds: Math.floor(process.uptime()),
         ...(profile ? { profile: 'revision' in profile ? { iconUrl: '/v1/instance/icon?v=' + profile.revision } : profile } : {}),

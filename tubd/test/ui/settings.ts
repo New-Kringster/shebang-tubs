@@ -55,7 +55,7 @@ try {
   await visit('account');
   // Six pages, whatever Advanced says, and every section on one of them.
   const pages = { general: ['about', 'profile', 'updates', 'source'], account: ['account', 'github', 'services'],
-    apps: ['signin', 'keys'], network: ['public', 'connect', 'sharing', 'mesh'],
+    apps: ['signin', 'keys'], network: ['public', 'mesh', 'relay', 'connect', 'sharing'],
     agents: ['agents', 'rules', 'key'], storage: ['snapshots', 'offsite', 'disks'] };
   const current = () => page.locator('.set-link[aria-current]').getAttribute('data-page');
   const open = () => page.locator('.set-sec[open]').evaluateAll(all => all.map(el => (el as HTMLElement).dataset.section));

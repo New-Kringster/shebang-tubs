@@ -1081,15 +1081,6 @@ input.switch:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px;
 .mesh-note { margin: 0; }
 .mesh-head { display: grid; gap: 14px; }
 .mesh-head p { margin: 0; }
-.mesh-settings .mesh-switch { display: inline-flex; align-items: center; }
-.mesh-current, .mesh-capacity, .mesh-identity { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.mesh-current, .mesh-capacity { justify-content: space-between; }
-.mesh-identity { flex-wrap: nowrap; min-width: 0; overflow-wrap: anywhere; }
-.mesh-identity > :is(.icon, img) { flex: none; }
-.mesh-capacity { border-top: 1px solid var(--edge); padding-top: 14px; }
-.mesh-current .row { flex-wrap: wrap; }
-.mesh-relay { margin-top: 20px; }
-.mesh-relay > summary { font-weight: 600; }
 .mesh-setup .mesh-heads { margin-top: 18px; }
 .mesh-setup .mesh-head-form { max-width: none; }
 .mesh-setup .seg-opt { min-width: 0; padding-inline: 6px; }

@@ -18,6 +18,7 @@
 //   mesh-sync   as (none), with the mesh switched on and tubs still joining
 //   mesh-off    as (none), with the mesh off for the instance
 //   mesh-own    as (none), with this instance as its own mesh head: codes, networks, rules
+//   network-public as mesh-own, with Shebang running MQTT and TURN, opened from the public address
 //   mesh-join   as (none), with the tubs on a head another instance runs
 //   slow        as (none), but the lists take a long time to answer (the loading placeholders)
 //   term-fail   as (none), but a terminal is refused (an image without a shell)
@@ -823,11 +824,11 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           hostPreview.ended ??= 'expired';
           hostPreview.hadRoot = true;
         }
-        return json(200, { version: '0.67.0', uptimeSeconds:900000, leaderAvailable: /^(connect-|fleet-|workspace|fresh$)/.test(mode), canManageFleet: /^(connect-|fleet-|workspace|fresh$)/.test(mode) || undefined, role: fleetRoles.get(mode), connectAvailable: !mode.startsWith('relay-'),
+        return json(200, { version: '0.67.0', uptimeSeconds:900000, ...(mode === 'network-public' ? { privateDashboard: 'https://tub.example.ts.net:7070' } : {}), leaderAvailable: /^(connect-|fleet-|workspace|fresh$|network-)/.test(mode), canManageFleet: mode === 'network-public' ? false : /^(connect-|fleet-|workspace|fresh$)/.test(mode) || undefined, role: fleetRoles.get(mode), connectAvailable: !mode.startsWith('relay-'),
           directoryId: (fleetLinks.get(mode)?.connected ?? mode === 'connect-show') ? 'i_aaaaaaaaaaaaaaaaaaaa' : undefined, hostPreview, profile, name, named: !fresh(mode), dashboard: { ...d, name }, hostAddress: '192.168.1.5', portRange: [20000, 20999], networks: { used: 8, free: 1016, total: 1024, range: '10.123.0.0/16' }, onboarded: !fresh(mode), services: a === undefined ? {} : { agreed: a, ...(oldTerms(mode) ? { outdated: true } : {}) }, mesh: meshStatus(mode) });
       }
       const savedHead = heads.get(mode);
-      const ownHead = meshStatus(mode).on && (savedHead ? savedHead.kind === 'own' : ['mesh-enforced', 'mesh-private', 'mesh-own', 'mesh-placed', 'mesh-routed', 'mesh-matching'].includes(mode));
+      const ownHead = meshStatus(mode).on && (savedHead ? savedHead.kind === 'own' : ['network-public', 'mesh-enforced', 'mesh-private', 'mesh-own', 'mesh-placed', 'mesh-routed', 'mesh-matching'].includes(mode));
       if (p === '/v1/core') return json(200, fresh(mode) || mode === 'empty' ? [] : ownHead ? [...core,
         { id: 'tubd-abc123-hub', kind: 'mesh', label: 'WireGuard agent for this mesh head', image: 'shebang-tubs/mesh-hub:local', state: 'running', status: 'Up 3 days' },
       ] : core);
@@ -1010,6 +1011,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           ...(b.kind==='leave'?{}:{privateKind:guest?'join':'own',member:{name:guest?'guest-abcdefghijklmnopqrst':'head',host,routes:[]}}),
           directory:{connect:true,instances:[],shares:guest?[]:shares,shared:guest?{name:'Studio',avatar:'/mock-avatar.svg',access:'custom',rules:{web:{domain:'example.com',max:3,labels:b.kind==='deleteAddress'?[]:b.kind==='addAddress'?['notes',String(b.hostname).split('.')[0]]:['notes']},mqtt:10},host}:undefined}});
       }
+      if (p === '/v1/relay/settings' && mode === 'network-public') return json(200,{configured:['mqtt','turn'],kind:'shebang',beta:true,switches:{mqtt:true,turn:false,ports:false},members:[],targets:[],directory:{connect:true,instances:[],shares:[],heads:[],requests:[]}});
       if (p === '/v1/relay/settings' && ['relay-hosted','no-services'].includes(mode)) return json(200,{configured:['mqtt','turn','ports'],kind:'shebang',hostedPorts:true,relayName:'demo',beta:mode!=='no-services',switches:{mqtt:true,turn:true,ports:true},members:[],targets:[]});
       if (p === '/v1/relay/settings') return json(200,{configured:mode==='relay-host'?['mqtt','turn','ports']:mode==='relay-beta'?['ports']:[],switches:{mqtt:mode==='relay-host',turn:mode==='relay-host',ports:mode==='relay-beta'||mode==='relay-host'||!mode},beta:mode!=='public',tls:false,members:[],targets:['notes'],relayName:'demo',
         ...(mode==='relay-connect'?{directory:{connect:true,instances:[{name:'Studio',host:'relay.example.com',profile:{iconUrl:'/brands/instance-hat.svg'}},{name:'Home',profile:{icon:'house',color:'#3eb9a6'}}],heads:[{id:'east',direct:true,name:'Studio',host:'relay.example.com',profile:{iconUrl:'/brands/instance-hat.svg'}}]}}:{}),

@@ -48,7 +48,7 @@ import { summoner } from './summon.js';
  * @typedef {{ level: string, service?: string, message: string }} Issue
  * @typedef {{ running: boolean, done: number, total: number, current?: string, errors: Record<string, string>, error?: string }} MeshSync
  * @typedef {{ icon?: string, iconUrl?: string, color?: string, app?: string }} IconLook
- * @typedef {{ leaderAvailable?: boolean, canManageFleet?: boolean, role?: string, connectAvailable?: boolean, profile?: IconLook, uptimeSeconds?: number, version: string, hostAddress: string, portRange: [number, number], onboarded: boolean, name?: string, named?: boolean, dashboard?: DashAddr, services?: { agreed?: boolean, at?: string, disabled?: string[], terms?: string, outdated?: boolean }, mesh?: { on: boolean, configured?:boolean, sync: MeshSync }, cli?: string | null, networks?: { range: string, total: number, used: number, free: number } }} Instance
+ * @typedef {{ leaderAvailable?: boolean, canManageFleet?: boolean, privateDashboard?: string, role?: string, connectAvailable?: boolean, profile?: IconLook, uptimeSeconds?: number, version: string, hostAddress: string, portRange: [number, number], onboarded: boolean, name?: string, named?: boolean, dashboard?: DashAddr, services?: { agreed?: boolean, at?: string, disabled?: string[], terms?: string, outdated?: boolean }, mesh?: { on: boolean, configured?:boolean, sync: MeshSync }, cli?: string | null, networks?: { range: string, total: number, used: number, free: number } }} Instance
  * @typedef {{ id: string, kind: 'tubd' | 'cloudflared' | 'frpc' | 'mesh' | 'other', label: string, image: string, state: string, status: string, createdAt?: string }} CoreContainer
  * @typedef {{ id: string, label: string, used?: number, limit?: number | null, note?: string, local?: boolean }} UsageItem
  * @typedef {{ tier?: string, unlimited: boolean, items: UsageItem[], source: 'services' | 'tubd' }} ServicesUsage
@@ -3978,7 +3978,7 @@ const SETTINGS_NAMES = /** @type {[string, string][]} */ ([
   ['updates', 'Updates'], ['connect', 'Connect'],
   ['public', 'Web addresses'], ['signin', 'Sign-in for your apps'], ['services', 'Shebang services'],
   ['account', 'Your account'], ['github', 'GitHub'], ['snapshots', 'Snapshots'], ['offsite', 'Off-site copies'],
-  ['rules', 'House rules'], ['keys', 'Shared keys'], ['mesh', 'Mesh and relay'], ['sharing','Sharing'], ['disks', 'Disks'], ['agents', 'Connected agents'], ['key', 'Instance API key'], ['about', 'About this instance'], ['profile', 'Name and icon'],
+  ['rules', 'House rules'], ['keys', 'Shared keys'], ['mesh', 'Mesh'], ['relay', 'App services'], ['sharing','Sharing'], ['disks', 'Disks'], ['agents', 'Connected agents'], ['key', 'Instance API key'], ['about', 'About this instance'], ['profile', 'Name and icon'],
 ]);
 
 /** @typedef {{ label: string, sub?: string, ic: string, words: string, go: () => void, rank: number, tool?: string }} GoItem */
@@ -10215,18 +10215,30 @@ function headPicker(heads,choose) {
   return list;
 }
 
-/* Mail credentials and provider settings belong to the individual tub. */
-function emailRelayCard() {
-  return h('section',{class:'relay-box email-relay',dataset:{service:'email'}},
-    h('div',{class:'relay-heading'},h('h3',{},icon('mail',22),'Email'),serviceApps('email','Email',false)),
-    h('p',{class:'muted small'},'See which tubs send mail, and how.'));
+/**
+ * One service in a list: its mark, its name, what it is for, what uses it and its control.
+ * Pressing the row opens everything else about it.
+ * @param {string} id @param {Node} mark @param {string} name @param {string} line @param {Node | null} control @param {(() => void) | null} [open]
+ */
+function serviceRow(id, mark, name, line, control, open = null) {
+  const reading = h('div', { class: 'service-usage' });
+  const el = h('div', { class: open ? 'svc-inc svc-open' : 'svc-inc', dataset: { service: id } }, mark,
+    h('div', { class: 'svc-copy' },
+      h('strong', {}, open ? h('button', { type: 'button', class: 'svc-name', 'aria-label': 'Open ' + name, onclick: open }, name, icon('chevron', 14)) : name),
+      h('span', {}, line)),
+    reading, control);
+  return { el,
+    /** @param {number} n @param {string} noun @param {number | null} [cap] said once it is near */
+    reading(n, noun, cap) {
+      const near = !!cap && n / cap >= .9;
+      reading.replaceChildren(...(n ? [h('span', { class: 'svc-reading', dataset: { tone: near ? 'warn' : 'ok' } },
+        h('b', {}, n.toLocaleString() + (near ? ' of ' + cap.toLocaleString() : '')), h('span', {}, ' ' + noun + (n === 1 ? '' : 's')))] : []));
+    } };
 }
 
-/** @param {string} service @param {string} title */
-function serviceApps(service,title,hostedOnly=true){
-  return btn('grid','Apps',{class:'btn btn-small service-users',title:'Apps using '+title,
-    onclick:()=>relayAppDialog(service,title,undefined,undefined,hostedOnly)});
-}
+/** Where a service runs, in the popup its row opens. @param {Node | null} mark @param {string} host @param {Node | null} change */
+const serviceHost = (mark, host, change) => h('div', { class: 'service-host' }, mark,
+  h('div', {}, h('small', {}, 'Runs on'), h('strong', {}, host)), change);
 
 /** @param {string} service @param {string} title @param {RelayView} [state] @param {()=>void} [refresh] @param {boolean} [hostedOnly] @param {Node | null} [limits] what the account allows, under the apps */
 function relayAppDialog(service,title,state,refresh,hostedOnly=false,limits=null) {
@@ -10336,6 +10348,7 @@ function relayAppDialog(service,title,state,refresh,hostedOnly=false,limits=null
     }catch(e){body.replaceChildren(errorBox(e),btn('refresh','Retry',{onclick:load}));}
   }
   void load();
+  return d;
 }
 
 /** @param {HTMLInputElement} address @param {HTMLElement} field */
@@ -10359,11 +10372,12 @@ function meshDirectory(address,field){
  * @typedef {{web?:{domain:string,labels?:string[],max?:number},ports?:{port:number,limit:number,protocol:string},mqtt?:number,turn?:number}} ShareRules
  * @typedef {{id:string,name?:string,avatar?:string,access:string,rules?:ShareRules,expires:number,online?:boolean,connected?:number}} ShareGrant
  * @typedef {{managed?:Record<string,{tub:string}>,usage?:Record<string,{web:number,ports:number,clients:number,published:number,issued:number,turn?:number}>,shareDomains?:string[],shareTargets?:{tub:string,port:number}[],forwards?:Record<string,{tub:string,port:number}>,kind?:string,privateKind?:string,hostedPorts?:boolean,configured?:string[],switches?:Record<string,boolean>,directory?:{unavailable?:boolean,connect?:boolean,shares?:ShareGrant[],shared?:{name:string,avatar?:string,access:string,rules?:ShareRules},heads?:AvailableHead[],meshHeads?:AvailableHead[],requests?:{id:string,node:string,name:string}[],pending?:{id:string,host:string,ready:boolean}},beta:boolean,tls:boolean,ip?:string,member?:RelayMember,members:RelayMember[],invitation?:RelayMember & {approval:string},relayName?:string,targets:string[]}} RelayView
- * @param {HTMLElement} mesh
+ * What apps can use besides the web: each is one row, and pressing it opens its apps and where it runs.
  * @param {Instance} inst
  */
-function relaySettings(mesh,inst) {
-  const root = h('div',{class:'relay-grid'},mesh,pending('Checking relay'));
+function relayCard(inst) {
+  const f = fold('grid', 'App services');
+  const root = h('div',{class:'relay-grid'},pending('Checking services'));
   /** @type {HTMLDialogElement|undefined} */
   let modal;
   let editing='';
@@ -10373,7 +10387,7 @@ function relaySettings(mesh,inst) {
   const input = (/** @type {string} */ placeholder, value = '') => h('input',{type:'text',placeholder,value,autocomplete:'off',spellcheck:false});
   const routes = (/** @type {RelayMember} */ m) => m.routes.map(r => [r.type,r.remotePort,r.localPort].join(':')).join(' ');
   const error = h('div',{role:'alert'});
-  let saving = false;
+  let saving = false, drawn = 0;
   /** @param {Record<string,unknown>} data @param {string} act @param {string | (Node | string)[]} words @param {Headline} [title] */
   async function save(data,act,words,title=act) {
     if (saving || (words && !await confirmDialog({title,words,act,danger:data.kind==='remove'}))) return;
@@ -10421,7 +10435,6 @@ function relaySettings(mesh,inst) {
     };
     const choices = [['join','Hosted Heads'],['own','Set up here']];
     if (s.beta) choices.push(['shebang','Shebang Services']);
-    const current = s.kind === 'shebang' ? 'Shebang relay' : s.member?.host || 'Not configured';
     const options = h('div',{class:'relay-options',role:'group','aria-label':'Relay provider'});
     const form = h('div',{class:'relay-form'});
     const ports = h('div',{class:'relay-form'});
@@ -10503,7 +10516,7 @@ function relaySettings(mesh,inst) {
         if (!s.privateKind) {
           if (request) {
             form.append(h('strong',{},request.host+' · '+request.id.slice(-6)),
-              note(request.ready?'Approved. No ports will open.':'Approve in Mesh and relay on the head within 15 minutes, then refresh.'),
+              note(request.ready?'Approved. No ports will open.':'Approve in App services on the head within 15 minutes, then refresh.'),
               h('div',{class:'row'},request.ready
                 ? action('Join',()=>save({kind:'accept',peer:request.id,host:request.host},'Join','Use this private relay for the selected service?',['Join',request.host]))
                 : btn('refresh','Refresh',{class:'btn btn-small',onclick:load}),
@@ -10570,44 +10583,56 @@ function relaySettings(mesh,inst) {
       display(request && !s.privateKind?'join':directory?.requests?.length?'own':key==='ports' && hostedPorts?'shebang':key==='ports' && s.privateKind?s.privateKind:
         s.kind && choices.some(([k])=>k===s.kind)?s.kind:'join');
     }
-    /** @param {string} key @param {string} title */
-    function controls(key,title){
-      const ready=configured(key);
-      return h('div',{class:'service-actions'},
-        ready?btn('grid','Apps',{class:'btn btn-small',onclick:()=>relayAppDialog(key,title,s,load)}):null,
-        btn(ready?'gear':'plus',ready?'Configure':'Set up',{class:'btn btn-small service-setup',onclick:()=>configure(key,title)}),
-        ready?toggle(key,title):null);
-    }
-    /** @param {string} title @param {string} logo @param {string} description @param {string[]} endpoints */
-    const service = (title,logo,description,endpoints) => {
-      const hosted=s.kind==='shebang' && configured(title.toLowerCase());
-      const request = 'relay: [' + title.toLowerCase() + ']';
-      const details = h('details',{class:'relay-details'},h('summary',{},'Connection details'),
-        endpoints.map(value=>h('code',{},value)),note('Request this service in tub.yaml'),
-        h('div',{class:'row'},h('code',{},request),iconBtn('copy','Copy '+title+' request',{onclick:async()=>{
-          try { await navigator.clipboard.writeText(request); toast('Copied'); }
-          catch { toast('Select the request to copy it.', 'bad'); }
-        }})));
-      const key=title.toLowerCase();
-      return h('div',{class:'broker-part',dataset:{service:key}},
-        h('div',{class:'relay-heading'}, h('h3',{},hosted?shebangMark(24):h('img',{src:'/brands/'+logo+'.svg',width:24,height:24,alt:''}),title),h('div',{class:'service-actions'},
-          btn('grid','Apps',{class:'btn btn-small',onclick:()=>relayAppDialog(key,title,s,load)}),toggle(key,title))),
-        note(description),details);
+    const host=s.privateKind==='own'?inst.name||'This machine':s.member?.host||'Not set up';
+    /** @param {'mqtt'|'turn'|'ports'} key @param {string} title @param {string} logo @param {string[]} endpoints */
+    const service=(key,title,logo,endpoints)=>{
+      const group=key==='ports'?'ports':'broker', groupTitle=key==='ports'?'Port relay':'MQTT & TURN';
+      const mark=h('img',{src:'/brands/'+logo+'.svg',width:32,height:32,alt:''});
+      const line=key==='ports'&&configured('ports')&&!flags.ports?'Paused. Your ports are saved.':SERVICE_LINES[key];
+      if(!configured(group)) return serviceRow(key,mark,title,line,
+        btn('plus','Set up',{class:'btn btn-small service-setup','aria-label':'Set up '+title,onclick:()=>configure(group,groupTitle)}));
+      const hosted=key==='ports'?hostedPorts:s.kind==='shebang';
+      const open=()=>{
+        const request='relay: ['+key+']';
+        const d=relayAppDialog(key,title,s,load,false,h('div',{class:'service-about'},
+          serviceHost(hosted?shebangMark(28):s.privateKind==='own'?dashboardMark(inst.profile):null,hosted?'Shebang':host,
+            btn('gear','Configure',{class:'btn btn-small service-setup',onclick:()=>{d.close();configure(group,groupTitle);}})),
+          endpoints.length?h('details',{class:'relay-details'},h('summary',{},'Connection details'),
+            endpoints.map(value=>h('code',{},value)),note('Request this service in tub.yaml'),
+            h('div',{class:'row'},h('code',{},request),iconBtn('copy','Copy '+title+' request',{onclick:async()=>{
+              try { await navigator.clipboard.writeText(request); toast('Copied'); }
+              catch { toast('Select the request to copy it.', 'bad'); }
+            }}))):null));
+      };
+      return serviceRow(key,mark,title,line,toggle(key,title),open);
     };
-    const mqtt = service('MQTT','mqtt','Publish messages and subscribe to topics.',privateHost
+    const mqtt=service('mqtt','MQTT','mqtt',privateHost
       ? ['mqtts://'+privateHost+':8883','wss://'+privateHost+':8443/mqtt'] : ['MQTT_URL','MQTT_WS_URL','MQTT_TOPIC_PREFIX']);
-    const turn = service('TURN','webrtc','Relay audio and video for WebRTC calls.',privateHost
+    const turn=service('turn','TURN','webrtc',privateHost
       ? ['turn:'+privateHost+':3478 · TCP / UDP','https://'+privateHost+':8443/v1/turn/credentials'] : ['SHEBANG_TURN_URL']);
-    const ready=configured('broker');
-    const broker=h('section',{class:'relay-box relay-service',dataset:{service:'broker'}},
-      h('div',{class:'relay-heading'},h('h3',{},s.kind==='shebang'?shebangMark(24):icon('server',22),s.kind==='shebang'?'Shebang MQTT & TURN':'MQTT & TURN'),
-        btn(ready?'gear':'plus',ready?'Configure':'Set up',{class:'btn btn-small service-setup',onclick:()=>configure('broker','MQTT & TURN')})),
-      ready?[h('strong',{class:'relay-hostname'},current),mqtt,turn]:note('Messages and video calls for your apps.'));
-    const portCard = h('section',{class:'relay-box relay-ports',dataset:{service:'ports'}},
-      h('div',{class:'relay-heading'},h('h3',{},hostedPorts?shebangMark(24):icon('route',22),hostedPorts?'Shebang Port Relay':'Port relay'),controls('ports','Port relay')),
-      note(configured('ports')&&!flags.ports?'Off · Saved TCP and UDP mappings are paused.':'Forward public TCP and UDP ports.'));
-    const notice=request||directory?.requests?.length ? btn('route',request?'Review relay request':'Review incoming requests',{class:'btn btn-small',onclick:()=>configure('broker','MQTT & TURN')}) : null;
-    root.replaceChildren(mesh,broker,portCard,emailRelayCard(),...(notice?[notice]:[]),error);
+    const port=service('ports','Port relay','portrelay',[]);
+    // Mail credentials and provider settings belong to the individual tub.
+    const email=serviceRow('email',h('img',{src:'/brands/email.svg',width:32,height:32,alt:''}),'Email',SERVICE_LINES.email,null,
+      ()=>void relayAppDialog('email','Email',undefined,undefined,false));
+    const asked=directory?.requests??[];
+    const review=()=>configure('broker','MQTT & TURN');
+    const waiting=request?[identityCard(null,request.ready?'Approved by '+request.host:'Waiting for '+request.host,'',
+        btn('route',request.ready?'Join':'Review',{class:'btn btn-small',onclick:review}))]:
+      asked.map(r=>identityCard(null,r.name+' wants to join','',btn('route','Review request',{class:'btn btn-small',onclick:review})));
+    f.status(asked.length&&!request?asked.length+(asked.length===1?' request':' requests'):'',asked.length&&!request?'warn':'off');
+    root.replaceChildren(...waiting,h('div',{class:'svc-incs'},mqtt.el,turn.el,port.el,email.el),error);
+    const seq=++drawn;
+    void api('GET','/v1/relay/apps').then((/** @type {{hosted:boolean,provider?:string,services:string[]}[]} */ apps)=>{
+      if(seq!==drawn)return;
+      const using=(/** @type {string} */ key)=>apps.filter(a=>a.services.includes(key));
+      if(configured('broker')){mqtt.reading(using('mqtt').length,'app');turn.reading(using('turn').length,'app');}
+      email.reading(using('email').filter(a=>a.hosted||a.provider).length,'app');
+    }).catch(()=>{});
+    if(configured('ports')){
+      const own=(s.privateKind==='join'?s.member?[s.member]:[]:s.members).reduce((n,m)=>n+m.routes.length,0);
+      port.reading(own,'port');
+      if(s.relayName)void api('GET','/v1/relay/ports').then((/** @type {unknown[]} */ maps)=>{if(seq===drawn)port.reading(own+maps.length,'port');}).catch(()=>{});
+    }
     if(editing)configure(editing,editing==='ports'?'Port relay':'MQTT & TURN');
   }
   async function load() {
@@ -10616,11 +10641,29 @@ function relaySettings(mesh,inst) {
       if(modal){const key=editing;dismiss();editing=key;}
       draw(state);
     }
-    catch(err) { if(modal)error.replaceChildren(errorBox(err));else root.replaceChildren(mesh,errorBox(err),btn('refresh','Retry',{onclick:load})); }
+    catch(err) { if(modal)error.replaceChildren(errorBox(err));else root.replaceChildren(errorBox(err),btn('refresh','Retry',{onclick:load})); }
   }
+  const prompt = [
+    'Set up a private Tubs relay for my fleet. This dashboard is at ' + location.origin + '.',
+    'Identify my public Linux server, DNS name, Tubs nodes and which TCP or UDP ports I want exposed. Ask for missing details and confirm public mappings before opening anything.',
+    'Use the same Tubs image on head and nodes. Read /opt/tubd/guide/relay.md inside tubd and follow it for TLS, firewall rules, the mesh head, MQTT, TURN and port forwarding.',
+    'Keep the dashboard private. Pipe relay export over SSH into .tubd/relay/pending.json on the target node (directory mode 700, file mode 600). Let the owner review the host and ports in App services before joining. Never paste secrets into chat. Leave existing deployments alone.',
+    'Verify each service from outside the head, test isolation, and report endpoints, renewal and rollback steps.',
+  ].join('\n');
+  f.body.append(root, moreRows('Run your own server', '',
+    h('p', { class: 'muted small' }, 'Use a server with a public IP for your fleet’s mesh, MQTT, TURN and TCP or UDP ports. Your agent can set it up and connect your nodes.'),
+    h('div', { class: 'row' }, btn('copy', 'Copy setup prompt', { class: 'btn', onclick: async () => {
+      try {
+        await navigator.clipboard.writeText(prompt);
+        toast('Copied. Paste it into your agent’s chat.');
+      } catch {
+        toast('Open the prompt below to copy it manually.', 'bad');
+      }
+    } })),
+    h('details', { class: 'alt section' }, h('summary', {}, 'See the prompt'), h('pre', { class: 'logs agent-prompt', tabindex: '0' }, prompt))));
   root.addEventListener('sharingchange',load);
   void load();
-  return root;
+  return f.el;
 }
 
 // Keep only a short-lived navigation hint. Registration never enables sharing.
@@ -10836,7 +10879,7 @@ function sharingCard(open) {
       }},grant?note(grant.name||'Pending invitation'):null,
         options,warn,ready?null:note('Enable Shebang Connect and configure a relay head here first.'),
         h('div',{class:'actions'},ready?submit:
-          h('a',{class:'btn btn-primary',onclick:()=>close(),href:state.directory?.connect?'#/settings/mesh':'#/settings/services'},state.directory?.connect?'Set up a head':'Open Shebang services')));
+          h('a',{class:'btn btn-primary',onclick:()=>close(),href:state.directory?.connect?'#/settings/relay':'#/settings/services'},state.directory?.connect?'Set up a head':'Open Shebang services')));
       if(grant)saveOnEdit(form,submit);
       return [h('h2', {}, grant?'Edit share':'New share'),form];
     }).classList.add('relay-dialog');
@@ -10884,6 +10927,8 @@ function sharingCard(open) {
     pic.set(on);
     const card=(/** @type {string} */ title, /** @type {string} */ glyph)=>h('section',{class:'relay-box share-panel'},
       h('div',{class:'relay-heading'},h('h3',{},icon(glyph,21),title)));
+    // With people in it the card needs the whole line, or it leaves a hole beside Connect.
+    f.el.classList.toggle('set-half',!shares.length&&s.privateKind!=='join');
     root.replaceChildren();
     if(on && s.privateKind!=='join'){
       root.append(sectionAct(btn('plus','New share',{class:'btn btn-small',onclick:()=>editor(s)})));
@@ -10896,10 +10941,8 @@ function sharingCard(open) {
       root.append(setup);
     }
     if(on){
-      const tunnels=card('Shebang MESH tunnels','route');
-      tunnels.append(note('Choose Tunnel in Network center to share devices or networks from your own head or Shebang MESH.'),
-        h('a',{class:'btn btn-small',href:'#/mesh'},'Network center'));
-      root.append(tunnels);
+      root.append(identityCard(null,'Devices and networks','Share devices or entire networks with a friend.',
+        h('a',{class:'btn btn-small',href:'#/mesh'},'Network center')));
     }
     const guest=s.privateKind==='join' && s.member?.name.match(/^guest-[a-z2-7]{20}$/);
     if(guest && s.member){
@@ -10970,12 +11013,14 @@ function sharingCard(open) {
         timer=window.setTimeout(refresh,10000);
       }
     } else if(on && !s.privateKind){
-      const join=card('Use a Connect code','key');
-      const input=h('input',{type:'password','aria-label':'Connect code',placeholder:'Enter Connect code',autocomplete:'off',spellcheck:false,maxlength:64,required:true});
-      join.append(note(s.kind==='shebang'?'Joining switches future deployments from Shebang Services to this relay. Only use a head you trust.':'Enter a code from another Tubs owner to use their relay. Only use a head you trust.'),
-        h('form',{class:'share-actions',onsubmit:(/** @type {SubmitEvent} */ e)=>{e.preventDefault();void save({kind:'claim',code:input.value.trim()});}},
-          input,h('button',{type:'submit',class:'btn btn-primary btn-small'},icon('route',16),'Connect')));
-      root.append(join);
+      root.append(identityCard(null,'Use another relay','Enter a Connect code from another Tubs owner.',
+        btn('key','Enter code',{class:'btn btn-small',onclick:()=>setupDialog('Enter Connect code',close=>{
+          const input=h('input',{type:'password','aria-label':'Connect code',autocomplete:'off',spellcheck:false,maxlength:64,required:true});
+          return h('form',{onsubmit:(/** @type {SubmitEvent} */ e)=>{e.preventDefault();close();void save({kind:'claim',code:input.value.trim()});}},
+            note('Your traffic goes through their server, so only use a code from someone you trust.'+
+              (s.kind==='shebang'?' On redeploy, apps switch from Shebang to this relay.':'')),
+            h('label',{class:'field'},h('span',{},'Connect code'),input),h('div',{class:'actions'},h('button',{type:'submit',class:'btn btn-primary'},'Connect')));
+        })})));
     } else if(on) root.append(note('This instance already uses a private head. Only the head can share its relay.'));
     root.append(error);
   }
@@ -10983,40 +11028,15 @@ function sharingCard(open) {
   return f.el;
 }
 
-/** Settings owns head setup and the instance switch. Topology lives in Network center.
+/** The private network: where it runs, and its switch. Topology lives in Network center.
  * @param {Instance} inst @param {boolean} [open] */
 function meshCard(inst,open) {
-  const f = fold('route', 'Mesh and relay', open);
-  const action = h('span', { class: 'mesh-switch' });
-  action.addEventListener('click', event => event.stopPropagation());
+  const f = fold('route', 'Mesh', open);
   f.el.classList.add('mesh-settings');
   const pic = banner(f, 'buoys');
-
-  const head = h('div', { class: 'mesh-head' }, skelRows(2));
+  const head = h('div', { class: 'svc-incs mesh-head' }, skelRows(2));
   const status = h('div', { class: 'mesh-sync' });
-  const mesh = h('section',{class:'relay-box relay-mesh',dataset:{service:'mesh'}},
-    h('div',{class:'relay-heading'},h('h3',{},h('img',{src:'/brands/mesh.svg',width:24,height:24,alt:''}),'Mesh'),action),
-    head,status);
-  const relayPanel = relaySettings(mesh,inst);
-  const prompt = [
-    'Set up a private Tubs relay for my fleet. This dashboard is at ' + location.origin + '.',
-    'Identify my public Linux server, DNS name, Tubs nodes and which TCP or UDP ports I want exposed. Ask for missing details and confirm public mappings before opening anything.',
-    'Use the same Tubs image on head and nodes. Read /opt/tubd/guide/relay.md inside tubd and follow it for TLS, firewall rules, the mesh head, MQTT, TURN and port forwarding.',
-    'Keep the dashboard private. Pipe relay export over SSH into .tubd/relay/pending.json on the target node (directory mode 700, file mode 600). Let the owner review the host and ports in Mesh and relay before joining. Never paste secrets into chat. Leave existing deployments alone.',
-    'Verify each service from outside the head, test isolation, and report endpoints, renewal and rollback steps.',
-  ].join('\n');
-  f.body.append(relayPanel, h('details', { class: 'set-more mesh-relay' }, h('summary', {}, h('span', {}, 'Host a relay of your own'), icon('chevron', 15)),
-    h('p', { class: 'muted small' }, 'Use a server with a public IP for your fleet’s mesh, MQTT, TURN and TCP or UDP ports. Your agent can set it up and connect your nodes.'),
-    h('div', { class: 'row' }, btn('copy', 'Copy setup prompt', { class: 'btn', onclick: async () => {
-      try {
-        await navigator.clipboard.writeText(prompt);
-        toast('Copied. Paste it into your agent’s chat.');
-      } catch {
-        toast('Open the prompt below to copy it manually.', 'bad');
-      }
-    } })),
-    h('details', { class: 'alt section' }, h('summary', {}, 'See the prompt'), h('pre', { class: 'logs agent-prompt', tabindex: '0' }, prompt)),
-  ));
+  f.body.append(head, status);
   let timer = 0;
   const load = async () => {
     clearTimeout(timer);
@@ -11030,7 +11050,6 @@ function meshCard(inst,open) {
       [v, inst, st] = await Promise.all([api('GET', '/v1/mesh/head'), api('GET', '/v1/instance'), api('GET', '/v1/services').catch(() => null)]);
     } catch (err) {
       f.status('Could not check', 'bad');
-      action.replaceChildren();
       return void swap(head, errorBox(err), btn('refresh', 'Retry', { onclick: load }));
     }
     const c = v.choice;
@@ -11056,56 +11075,54 @@ function meshCard(inst,open) {
       h('h2', {}, active ? 'Configure Mesh' : 'Set up Mesh'),
       ...meshHeadChooser(v, inst, async () => { close(); await load(); }, canHost, active, close),
     ]).classList.add('mesh-setup');
-    const apps=()=>btn('grid','Apps',{class:'btn btn-small',onclick:()=>relayAppDialog('mesh','Mesh',undefined,load)});
-    if (!active) {
-      if(!unavailable && (inst.mesh?.configured || c.kind!=='shebang')){
-        const start=h('input',{type:'checkbox',role:'switch',class:'switch','aria-label':'Mesh',disabled:busy});
-        start.onchange=async()=>{
-          start.checked=false;start.disabled=true;
-          try {await api('PUT','/v1/instance',{mesh:true});await load();}
-          catch(e){status.replaceChildren(errorBox(e));start.disabled=false;}
-        };
-        action.replaceChildren(apps(),btn('gear','Configure',{class:'btn btn-small mesh-configure mesh-setup-open',onclick:configure}),start);
-      } else action.replaceChildren(btn('plus','Set up',{class:'btn btn-small mesh-setup-open',disabled:busy,onclick:configure}));
-      swap(head,h('p',{class:'muted small'},'A private network for your tubs and devices.'));
-      return;
-    }
-    const sw = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: true, disabled: busy, 'aria-label': 'Mesh' });
+    const own = c.kind === 'own';
+    if (!active && (unavailable || !inst.mesh?.configured && c.kind === 'shebang'))
+      return void swap(head, serviceRow('mesh', h('img', { src: '/brands/mesh.svg', width: 32, height: 32, alt: '' }), 'No private network', 'Link your tubs and devices privately.',
+        btn('plus', 'Set up', { class: 'btn btn-small mesh-setup-open', 'aria-label': 'Set up Mesh', disabled: busy, onclick: configure })).el);
+    const sw = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: active, disabled: busy, 'aria-label': 'Mesh' });
     sw.onchange = async () => {
-      sw.checked = true;
-      if (!await confirmDialog({ title: 'Turn off Mesh?', act: 'Turn off', danger: true,
+      sw.checked = active;
+      if (active && !await confirmDialog({ title: 'Turn off Mesh?', act: 'Turn off', danger: true,
         words: 'Tubs disconnect but keep their Mesh settings. Direct rules may be removed.' +
-          (c.kind === 'own' ? ' The local head stops, disconnecting its other devices.' : '') })) return;
+          (own ? ' The local head stops, disconnecting its other devices.' : '') })) return;
       sw.disabled = true;
       try {
-        await api('PUT', '/v1/instance', { mesh: false });
+        await api('PUT', '/v1/instance', { mesh: !active });
         await load();
       } catch (err) {
         sw.disabled = false;
         status.replaceChildren(errorBox(err));
       }
     };
-    action.replaceChildren(apps(),btn('gear','Configure',{class:'btn btn-small mesh-configure',disabled:busy,onclick:configure}),sw);
-    const limit = c.kind === 'own' ? c.maxDevices ?? v.defaults.maxDevices : null;
-    const capacity = h('div', { class: 'mesh-capacity', hidden: true });
-    if (c.kind === 'shebang' && c.via === 'hub' && !busy) {
-      // The hub reports this account's effective cap, including any exemptions.
-      void api('GET', '/v1/mesh/hosted/hub').then(({limits}) => {
-        if (typeof limits?.rateKbps !== 'number') return;
-        capacity.append(h('span', {}, 'Shared relay speed'), h('strong', {}, limits.rateKbps ? limits.rateKbps / 1000 + ' Mbps' : 'Uncapped'));
-        capacity.hidden = false;
-      }).catch(() => {}); // Keep the network controls usable when the hub is down.
-    }
-    swap(head, h('div', { class: 'mesh-current' },
-      h('div', { class: 'mesh-identity' }, meshHeadIcon(c.kind, 22),
-        h('div', {}, h('strong', {}, c.kind === 'own' ? 'Mesh head hosted here'
-          : c.kind === 'join' && c.automatic ? c.headName : c.kind === 'join' ? 'Remote head' + (c.headName ? ' · ' + c.headName : '') : 'Shebang MESH'), h('div', { class: 'small muted' },
-          c.kind === 'own' ? v.own.settings?.endpoint ?? c.host : c.kind === 'join' ? c.automatic ? 'Selected automatically for your fleet' : c.server : 'Hosted by Shebang'))),
-      h('div', { class: 'row' },
-
-        url ? h('a', { class: 'btn btn-small', href: url }, 'Network center') : null)),
-      c.kind === 'own' ? h('div', { class: 'mesh-capacity' }, h('span', {}, 'Maximum devices'), h('strong', {}, limit)) : capacity,
-      c.kind === 'own' && !v.own.ready ? h('p', { class: 'muted small' }, v.own.error || 'Head starting…') : null);
+    const name = own ? inst.name || 'This machine' : c.kind === 'join' ? c.headName || 'Another machine' : 'Shebang MESH';
+    const mark = () => own ? dashboardMark(inst.profile) : c.kind === 'join' ? h('img', { src: '/brands/mesh.svg', width: 32, height: 32, alt: '' }) : shebangMark(28);
+    const line = own ? active && !v.own.ready ? v.own.error || 'Starting' : 'Hosts your private network'
+      : c.kind === 'join' ? c.automatic ? 'Selected automatically for your fleet' : c.server : 'Hosted by Shebang';
+    // Everything set once is in the popup: where it runs, how to reach it and its limits.
+    const open = () => {
+      const facts = h('dl', {});
+      const fact = (/** @type {string} */ label, /** @type {string} */ value, cls = '') => facts.append(h('dt', {}, label), h('dd', { class: cls }, value));
+      if (own) {
+        fact('Address', v.own.settings?.endpoint ?? c.host);
+        fact('Device limit', (c.maxDevices ?? v.defaults.maxDevices).toLocaleString(), 'mesh-capacity');
+      } else if (c.kind === 'join') fact('Address', c.server);
+      else if (active && c.via === 'hub') {
+        // The hub reports this account's effective cap, including any exemptions.
+        void api('GET', '/v1/mesh/hosted/hub').then(({limits}) => {
+          if (typeof limits?.rateKbps === 'number') fact('Relay speed', limits.rateKbps ? limits.rateKbps / 1000 + ' Mbps, shared' : 'Uncapped');
+        }).catch(() => {}); // Keep the network controls usable when the hub is down.
+      }
+      const d = relayAppDialog('mesh', 'Mesh', undefined, load, false, h('div', { class: 'service-about' },
+        serviceHost(mark(), c.kind === 'shebang' ? 'Shebang' : name,
+          btn('gear', 'Configure', { class: 'btn btn-small mesh-configure', disabled: busy, onclick: () => { d.close(); configure(); } })), facts));
+    };
+    // A phone has it in the bar at the foot already.
+    const row = serviceRow('mesh', mark(), name, line, h('div', { class: 'service-actions' },
+      url ? h('a', { class: 'btn btn-small mesh-center', href: url }, 'Network center') : null, sw), open);
+    row.el.classList.add('mesh-current');
+    swap(head, row.el);
+    if (active && !busy) void api('GET', '/v1/mesh').then((/** @type {{ nodes?: unknown[], limit?: number | null }} */ m) =>
+      row.reading(m.nodes?.length ?? 0, 'device', own ? c.maxDevices ?? v.defaults.maxDevices : m.limit)).catch(() => {});
   };
   void load();
   return f.el;
@@ -11396,7 +11413,7 @@ function meshLink(name) {
     let parts;
     membership.replaceChildren();
     if (!meshOn && !m.on) {
-      parts = [besidePicture('buoys', false, h('p', { class: 'muted' }, 'Off for this instance. Turn on the mesh in ', h('a', { href: '#/settings/mesh' }, 'Settings › Mesh and relay'), '.'))];
+      parts = [besidePicture('buoys', false, h('p', { class: 'muted' }, 'Off for this instance. Turn on the mesh in ', h('a', { href: '#/settings/mesh' }, 'Settings › Mesh'), '.'))];
     } else if (noWeb && !m.on) {
       parts = [h('p', { class: 'muted small' }, 'This tub has no web page for other machines to open.')];
     } else {
@@ -13473,10 +13490,13 @@ function connectCard(inst, computer) {
     ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname) ||
     (location.protocol === 'https:' && location.hostname.endsWith('.ts.net'));
   const useDesktop = document.documentElement.dataset.tubsDesktop === 'true';
+  const pic = banner(s, 'ship');
   const privateOnly = () => {
-    s.status('Private dashboard');
-    s.body.replaceChildren(identityCard(null, 'Open the private dashboard',
-      'Manage Connect in Tubs Desktop or on this machine through its localhost address.'));
+    pic.set(false);
+    s.status('');
+    const at = inst.privateDashboard;
+    s.body.replaceChildren(identityCard(null, 'Remote access', at ? 'Open the private address to change this setting.' : 'Change this in Tubs Desktop or at localhost.',
+      ...(at ? [out(at + '/#/settings/connect', { class: 'btn btn-small' }, 'Open private address')] : [])));
   };
   if (!(inst.canManageFleet ?? canCheckConnect)) {
     privateOnly();
@@ -13489,7 +13509,6 @@ function connectCard(inst, computer) {
   const report = (/** @type {unknown} */ err) => error.replaceChildren(errorBox(err));
   /** @type {Leadership | undefined} */
   let leader;
-  const pic = banner(s, 'ship');
   const show = (/** @type {FleetConnection} */ st) => {
     pic.set(!!(leader?.direct.joined ? leader.online : st.connected && st.enabled));
     s.status(st.retiring ? 'Disconnecting' : !st.connected ? '' : !st.enabled
@@ -13861,11 +13880,12 @@ async function settingsSections(redraw, o = {}) {
       ...sec('signin', () => asFold(providersCard(false))),
       ...sec('keys', () => sharedKeys.el),
     ] },
-    { id: 'network', title: 'Network', icon: 'globe', about: 'Web addresses, Connect, sharing and mesh', secs: [
+    { id: 'network', title: 'Network', icon: 'globe', about: 'Web addresses, mesh, app services and sharing', secs: [
       ...sec('public', () => asFold(tunnelCard(false))),
+      ...sec('mesh', () => asFold(meshCard(inst, false))),
+      ...sec('relay', () => asFold(relayCard(inst))),
       ...(inst.leaderAvailable || inst.connectAvailable || o.open === 'connect' || o.only === 'connect' ? sec('connect', () => asFold(connectCard(inst, desktopOwner)), true) : []),
       ...sec('sharing', () => asFold(sharingCard(false)), true),
-      ...sec('mesh', () => asFold(meshCard(inst, false))),
     ] },
     { id: 'agents', title: 'Agents', icon: 'bot', about: 'Access, house rules and the API key', secs: [
       ...sec('agents', () => agents.el),
@@ -17278,7 +17298,7 @@ const summons = summoner({
   card: async (step) => {
     if (step.card === 'github') return githubAsk();
     if (step.tub) return { el: await tubCard(step.tub, step.card) };
-    return { el: await settingsCard(step.card === 'relay' ? 'mesh' : step.card) };
+    return { el: await settingsCard(step.card) };
   },
 });
 
