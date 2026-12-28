@@ -72,7 +72,21 @@ try {
   assert.equal(await page(v1.port!), 'secret');
   await store.revert('imgy', theirs.version!, 'owner');
   assert.equal(await page(v1.port!), 'none');
+
+  step('a version from while nobody could tell whose it was is built again, without the key it had');
   await rm(path.join(src, '.tubd-outside'), { force: true });
+  const unsure = JSON.parse(await readFile(stateFile, 'utf8'));
+  Object.assign(unsure.tubs.imgy, { outside: true, guessed: ['KEY'] });
+  await writeFile(stateFile, JSON.stringify(unsure));
+  await writeFile(path.join(root, 'tubs', 'imgy', '.env'), 'KEY=secret\n');
+  await writeFile(path.join(src, 'notes.txt'), 'changed\n');
+  const unknown = await with_('unsure', false);
+  assert.equal(await page(v1.port!), 'secret');
+  await writeFile(path.join(root, 'tubs', 'imgy', '.env'), '');
+  await store.revert('imgy', theirs.version!, 'owner');
+  assert.deepEqual((await store.revert('imgy', unknown.version!, 'owner')).built, ['web']);
+  assert.equal(await page(v1.port!), 'none');
+  await rm(path.join(src, 'notes.txt'));
 
   step('only the last five versions keep theirs');
   for (const v of ['three', 'four', 'five', 'six', 'seven']) await deploy(v);

@@ -3402,11 +3402,13 @@ export class TubStore {
   /**
    * A version's code, as the key its kept images go by: the same code
    * reverted to later has the same tree. Somebody else's has images of its
-   * own, since the owner's may have shared keys built in.
+   * own, since the owner's may have shared keys built in, and so may those
+   * from while nobody could tell.
    */
   private async treeOf(name: string, sha: string): Promise<string> {
     const tree = (await this.history.git(name, ['rev-parse', `${sha}^{tree}`])).trim().slice(0, 16);
-    return (await this.history.outside(name, sha)) ? `${tree}-outside` : tree;
+    const outside = await this.history.outside(name, sha);
+    return outside === 'unknown' ? `${tree}-unknown` : outside ? `${tree}-outside` : tree;
   }
 
   /**
@@ -3431,7 +3433,8 @@ export class TubStore {
     const out = new Map<string, string>();
     if (!services.length) return out;
     const tree = await this.treeOf(name, sha).catch(() => '');
-    if (!tree) return out;
+    // One from while nobody could tell whose it was is built again, with the keys it may have now.
+    if (!tree || tree.endsWith('-unknown')) return out;
     for (const svc of services) {
       const ref = `${builtImageName(name, svc)}:tree-${tree}`;
       if (await run('docker', ['image', 'inspect', '--format', '{{.Id}}', ref]).then(() => true, () => false)) out.set(svc, ref);
