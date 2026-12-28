@@ -467,10 +467,13 @@ export class ShebangServices {
    * to (POST /v1/oauth-apps/owner). `owned` is an app someone already owns.
    * `off` is no connected account, or a server without the call or not set up
    * for it. Anything else throws, saying only the status: the body holds the
-   * secret, so redirects are refused, and the server's words are not passed on.
+   * secret, so redirects and plain http to another machine are refused, and
+   * the server's words are not passed on.
    */
   async recordAppOwner(client: { id: string; secret: string }): Promise<'recorded' | 'owned' | 'off'> {
     if (!this.saved) return 'off';
+    const { protocol, hostname } = new URL(this.url);
+    if (protocol !== 'https:' && !/^(localhost|127(\.\d+){3}|\[::1\])$/.test(hostname)) throw new TubError(400, 'a sign-in secret is only sent to shebang services over https');
     const res = await this.send('POST', '/v1/oauth-apps/owner', { client_id: client.id, client_secret: client.secret }, true, 'error');
     if (res.status === 200) return 'recorded';
     if (res.status === 404 || res.status === 501) return 'off';

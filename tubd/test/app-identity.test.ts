@@ -351,14 +351,14 @@ describe('syncAuth keeps users across address changes', () => {
 
 describe('recording who owns a tub\'s sign-in app', () => {
   const KEY = 'shebang_acct_test';
-  const connected = async (connect = true) => {
+  const connected = async (connect = true, url = 'https://services.test') => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-app-owner-'));
     const fake = fakeShebangServices();
     if (connect) {
       fake.state.keys.add(KEY);
       await writeFile(path.join(dir, 'shebang-services.json'), JSON.stringify({ key: KEY, connectedAt: new Date().toISOString() }));
     }
-    const services = new ShebangServices(dir, { url: 'https://services.test', fetch: fake.fetchFn as typeof fetch });
+    const services = new ShebangServices(dir, { url, fetch: fake.fetchFn as typeof fetch });
     await services.init();
     return { dir, fake, services, done: () => rm(dir, { recursive: true, force: true }) };
   };
@@ -387,6 +387,20 @@ describe('recording who owns a tub\'s sign-in app', () => {
     assert.equal(await t.services.recordAppOwner(client), 'off');
     assert.equal(t.fake.state.ownerCalls.length, 0);
     await t.done();
+  });
+
+  it('never sends the secret over plain http to another machine', async () => {
+    for (const url of ['http://services.test', 'http://127.0.0.1.services.test', 'http://192.168.1.5:3000']) {
+      const t = await connected(true, url);
+      await assert.rejects(t.services.recordAppOwner(client), (e: Error) => e instanceof TubError && !e.message.includes(client.secret));
+      assert.equal(t.fake.state.ownerCalls.length, 0);
+      await t.done();
+    }
+    for (const url of ['http://localhost:3000', 'http://127.0.0.1:3000', 'http://[::1]:3000']) {
+      const t = await connected(true, url);
+      assert.equal(await t.services.recordAppOwner(client), 'recorded', url);
+      await t.done();
+    }
   });
 
   it('throws for any other answer, a redirect or no answer, with no secret and no server words in the message', async () => {
