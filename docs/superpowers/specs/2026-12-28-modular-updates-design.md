@@ -1,6 +1,6 @@
 # Updates in parts: patches and releases
 
-Braven reviewed this on 2026-12-28 and asked for one change, made below: instant patches, with the hours circle for releases only. Nothing here is built.
+Braven reviewed this on 2026-12-28 and settled when updates run: Instant patches, and the hours circle for the rest. Nothing here is built.
 
 ## Why
 Updating Tubs should be quick and light. A one-line dashboard fix today means a new 604 MB image and a restarted core, and nothing says beforehand whether apps will go down. An update should replace only what changed, restart only what must restart, and say so first.
@@ -11,8 +11,8 @@ Of 178 code changes between 1 and 28 December 2026, 49 touched only the dashboar
 - Tubs is updated in parts, like modules. Braven picks which parts an update contains, and only those are replaced.
 - Only what needs to restart restarts.
 - There are two kinds. A **patch** restarts no tub. A **release** restarts some or all of them. Any effect on a tub's uptime makes it a release.
-- With the Instant patches setting on, a patch installs as soon as it is out, at any hour.
-- The hours circle is for releases only.
+- With Instant patches on, a patch installs as soon as it is out, at any hour. With it off, patches install in the automatic update hours, or when someone presses Update.
+- The hours circle is for releases, and for patches while Instant patches is off.
 - A warning shows before an update begins, and it can be postponed or cancelled.
 - A nice loading screen shows while Tubs updates. When it reconnects, people are back where they were.
 - One update is a list of parts (approach 1 below).
@@ -79,7 +79,7 @@ Today it does. When tubd starts and the gateway image has changed, `refreshHubSi
 - **An expired list** installs nothing, and isn't shown as an error. What is installed keeps working. Stable lists last 90 days instead of 30.
 - **Nightly** is built by a GitHub Actions job each night, only when `main` has changed and the checks and the lab pass. It signs with a nightly key held as a secret that only that job, on `main`, can read. An instance accepts that key for the nightly channel only, so it can never sign a stable update. If it leaks, a stable update replaces it. Nightly lists last 14 days instead of 3, so a quiet week doesn't expire them. The job signs a fresh list when the current one is halfway there and nothing has changed.
 - **One build with everything inside** stays available for source builds and Tubs Desktop, which take workerd and the mesh client from the core image.
-- **Mixed updates:** patch parts install first and release parts wait for the owner. If a patch part needs a waiting one, it waits too. The version reads "0.69.0" with "Mesh gateway waiting" until both are in.
+- **Mixed updates:** patch parts install when a patch would, and release parts when a release would. If a patch part needs a waiting one, it waits too. The version reads "0.69.0" with "Mesh gateway waiting" until both are in.
 
 ## The updater
 - **Built in.** tubd checks the feed every five minutes, asking only whether it changed, and downloads and verifies parts ahead of time. For anything but `dashboard`, it starts a short-lived helper container from the core image already on the machine. The helper has the Docker socket and the state folder, and outlives tubd being replaced. It keeps a journal, so a crash or power cut resumes or rolls back.
@@ -94,10 +94,19 @@ Today it does. When tubd starts and the gateway image has changed, `refreshHubSi
 - **Proof:** the updater compares every tub container's start time before and after. If a patch restarted one, history says so and Instant patches turns off.
 
 ## When it happens
-- **Patches:** one switch, "Instant patches". On, a patch installs as soon as the instance finds it, after the warning and any running work. Off, it waits for the owner to press Update. It is off until the owner turns it on, and whoever has automatic updates on now keeps it on.
-- **Releases** never start by themselves. The owner presses Update, sees the tubs that will restart, and picks Now or a time.
-- **The hours circle** moves from automatic updates to releases: it sets the quiet hours that "Tonight" uses. Patches no longer have hours.
-- **The warning** counts down 60 seconds on every open dashboard. If no dashboard has been open in the last minute, a patch starts without one. A scheduled release does too, since the owner already agreed to it.
+There are two settings. Both are off until the owner turns them on, and Update always works.
+
+| Automatic updates (the hours circle) | Instant patches | A patch installs | A release installs |
+|---|---|---|---|
+| On | On | as soon as it is found | in the hours |
+| On | Off | in the hours | in the hours |
+| Off | On | as soon as it is found | when the owner presses Update |
+| Off | Off | when the owner presses Update | when the owner presses Update |
+
+- **"As soon as it is found"** still means after the warning and any running work.
+- **Turning on Automatic updates** says that tubs may restart in those hours. Before a release the owner can always see which tubs, and pick Now, Tonight or Later.
+- **Tonight** means the next time the hours come round, or 02:00 to 04:00 if none were ever picked.
+- **The warning** counts down 60 seconds on every open dashboard. If no dashboard has been open in the last minute, an update that is due starts without one.
 - **Postpone** offers 1 hour, Tonight and Tomorrow. **Cancel** skips that version until the owner installs it by hand or a newer one arrives. Only the owner can do either. Others see the countdown.
 - **A postponed or cancelled patch** isn't mentioned again before its time.
 - **The countdown runs in tubd,** so every open tab agrees and closing one changes nothing.
