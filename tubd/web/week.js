@@ -1,4 +1,5 @@
-// Where the parts of this instance's scene stand, and its week of CPU as a sea level.
+// Where the parts of this instance's scene stand, its week of CPU as a sea
+// level, and its weeks of changes as a calendar.
 import { clamp } from './dots.js';
 
 export const WEEK = 7 * 24 * 3600_000;
@@ -6,7 +7,7 @@ export const WEEK = 7 * 24 * 3600_000;
 /** Where everything stands on a card this size, in CSS pixels. @param {number} width @param {number} [height] */
 export function layout(width, height) {
   const phone = width < 560, wide = width >= 860;
-  const tall = height ?? (phone ? 650 : wide ? 600 : 650);
+  const tall = height ?? (phone ? 650 : wide ? 600 : 684);
   const size = phone ? 158 : wide ? 250 : 210;
   // The surface at 0% and at the top of the scale.
   const [low, high] = phone ? [352, 262] : [tall * 0.575, tall * 0.4];
@@ -44,4 +45,23 @@ export function weekLevels(week, columns, end, top) {
     read[x] = Number(at >= first.at - week.step && at <= last.at + gap && b.at - a.at <= gap);
   }
   return { level, read };
+}
+
+/**
+ * The last `weeks` weeks of changes, day by day from a Sunday to today. The
+ * steps of green follow this instance's own busy days, and one wild day does
+ * not turn the others pale.
+ * @param {Record<string, number>} days by local date @param {number} weeks @param {Date} [today]
+ */
+export function calendar(days, weeks, today = new Date()) {
+  const count = (weeks - 1) * 7 + today.getDay() + 1;
+  const cells = Array.from({ length: count }, (_, i) => {
+    const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() - count + 1 + i);
+    const key = [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
+    return { date, n: days[key] ?? 0, step: 0 };
+  });
+  const busy = cells.map((c) => c.n).filter(Boolean).sort((a, b) => a - b);
+  const full = Math.max(4, busy[Math.floor(busy.length * 0.9)] ?? 0);
+  for (const c of cells) c.step = Math.min(4, Math.ceil((c.n / full) * 4));
+  return { cells, total: busy.reduce((sum, n) => sum + n, 0) };
 }

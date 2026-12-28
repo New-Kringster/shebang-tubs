@@ -975,7 +975,6 @@ const SECTION_WORDS = {
   key: 'The key scripts use. Agents should sign in instead.',
   about: 'This instance: its name, version and ports.',
   updates: 'When this instance updates itself, and to which release.',
-  alerts: 'What to be told about, and where.',
   account: 'How you sign in to this dashboard.',
   keys: 'Give a key once and every app that needs it gets it.',
   connect: 'Reach this machine from your other computers.',
@@ -1332,8 +1331,7 @@ let lastSeen = Number(localStorage.getItem('tubd.receipts.seen') ?? 0);
 let newestId = 0;
 /** @type {Receipt[]} */
 let receipts = [];
-const unseen = h('span', { class:'count', hidden:true });
-const counts = [unseen, /** @type {HTMLElement} */ (document.getElementById('unseen'))];
+const unseen = /** @type {HTMLElement} */ (document.getElementById('unseen'));
 
 /** @param {string} iso */
 function ago(iso) {
@@ -1363,13 +1361,11 @@ function setUnseen() {
   const fresh = receipts.filter((r) => r.id > lastSeen);
   const n = fresh.length;
   const failed = fresh.some((r) => !r.ok);
-  for (const count of counts) {
-    count.hidden = n === 0;
-    count.textContent = n > 99 ? '99+' : String(n);
-    // A count of new entries is grey; red only when one of them failed.
-    count.dataset.tone = failed ? 'bad' : 'off';
-    count.title = failed ? 'Something failed' : `${n} new`;
-  }
+  unseen.hidden = n === 0;
+  unseen.textContent = n > 99 ? '99+' : String(n);
+  // A count of new entries is grey; red only when one of them failed.
+  unseen.dataset.tone = failed ? 'bad' : 'off';
+  unseen.title = failed ? 'Something failed' : `${n} new`;
 }
 
 /** New receipts since the last look. Agents' work prints a slip, so it is seen as it happens. */
@@ -3936,7 +3932,7 @@ const TUB_SECTION_NAMES = /** @type {[string, string, string?][]} */ ([
 const SETTINGS_NAMES = /** @type {[string, string][]} */ ([
   ['updates', 'Updates'], ['connect', 'Connect'],
   ['public', 'Web addresses'], ['signin', 'Sign-in for your apps'], ['services', 'Shebang services'], ['analytics', 'Analytics'],
-  ['account', 'Your account'], ['github', 'GitHub'], ['snapshots', 'Snapshots'], ['offsite', 'Off-site copies'], ['alerts', 'Alerts'],
+  ['account', 'Your account'], ['github', 'GitHub'], ['snapshots', 'Snapshots'], ['offsite', 'Off-site copies'],
   ['rules', 'House rules'], ['keys', 'Shared keys'], ['mesh', 'Mesh and relay'], ['sharing','Sharing'], ['disks', 'Disks'], ['agents', 'Connected agents'], ['key', 'Instance API key'], ['about', 'About this instance'], ['profile', 'Name and icon'],
 ]);
 
@@ -11714,174 +11710,6 @@ function snapshotsCard(open) {
 }
 
 /**
- * Settings > Alerts: what tubs tells you about and where: the phone's feed
- * always, and webhooks (a signed JSON post, an ntfy topic, Slack).
- * @param {boolean} [open]
- */
-function alertsCard(open) {
-  const s = fold('alert', 'Alerts', open);
-  /** @typedef {{ id: string, url: string, format: string, name?: string, events?: string[], last?: { at: string, ok: boolean, status?: number, error?: string } }} Channel */
-  /** @typedef {{ id: string, event: string, level: string, title: string, detail?: string, tub?: string, at: string }} AlertRow */
-  const draw = async () => {
-    /** @type {{ settings: { quietMinutes: number, diskPercent: number, channels: Channel[] }, events: Record<string, { on: boolean, words: string }>, recent: AlertRow[] }} */
-    const a = await api('GET', '/v1/alerts?limit=8');
-    if (!a) return;
-    const events = Object.entries(a.events).filter(([id]) => id !== 'test');
-    const failing = a.settings.channels.filter((c) => c.last && !c.last.ok);
-    const report = () => s.status(failing.length ? failing.length + (failing.length === 1 ? ' webhook' : ' webhooks') + ' failed' :
-      events.filter(([, item]) => item.on).length + ' alerts on', failing.length ? 'warn' : 'ok');
-    report();
-    /** @param {Record<string, unknown>} body */
-    const set = async (body) => {
-      try {
-        await api('PUT', '/v1/alerts', body);
-      } catch {
-        // the toast says why
-      }
-      await draw();
-    };
-    const groups = [
-      { title: 'Deployments', pattern: /^(deploy|source|preview)\./ },
-      { title: 'Apps', pattern: /^(tub|task)\./ },
-      { title: 'Backups', pattern: /^(snapshot|offsite)\./ },
-      { title: 'Infrastructure', pattern: /.*/ },
-    ];
-    const categories = groups.map(group => {
-      const items = events.filter(([id]) => groups.find(g => g.pattern.test(id)) === group);
-      if (!items.length) return null;
-      const count = h('small');
-      const update = () => {
-        const on = items.filter(([, item]) => item.on).length;
-        count.textContent = on === items.length ? 'All on' : on ? on + ' of ' + items.length + ' on' : 'Off';
-      };
-      update();
-      return h('details', { class: 'event-group', open: openMore.has(group.title), ontoggle: (/** @type {Event} */ e) =>
-        /** @type {HTMLDetailsElement} */ (e.target).open ? openMore.add(group.title) : openMore.delete(group.title) },
-        h('summary', {}, h('strong', {}, group.title), count, icon('chevron', 15)),
-        items.map(([id, item]) => {
-          const toggle = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: item.on });
-          toggle.onchange = async () => {
-            toggle.disabled = true;
-            try {
-              await api('PUT', '/v1/alerts', { events: { [id]: toggle.checked } });
-              item.on = toggle.checked;
-              update();
-              report();
-            } catch { toggle.checked = item.on; }
-            toggle.disabled = false;
-          };
-          return h('label', {}, h('span', {}, item.words), toggle);
-        }));
-    });
-    s.body.replaceChildren(
-      h('div', { class: 'event-groups' }, categories),
-      h('div', { class: 'set-cols' }, h('section', {},
-      h('div', { class: 'settings-foot' }, h('h3', {}, 'Webhooks'),
-        btn('plus', 'Add webhook', { class: 'btn btn-small add-channel', onclick: () =>
-          setupDialog('Add webhook', close => channelForm(async () => { close(); await draw(); })) })),
-      a.settings.channels.length
-        ? h(
-            'ul',
-            { class: 'channels' },
-            ...a.settings.channels.map((c) =>
-              h(
-                'li',
-                { class: 'channel' },
-                h('div', { class: 'channel-main' }, h('b', {}, c.name ?? new URL(c.url).host), h('span', { class: 'muted small' },
-                  [c.format === 'json' ? 'Signed JSON' : c.format === 'ntfy' ? 'ntfy' : 'Slack',
-                    c.events?.length ? c.events.length + ' events' : 'All enabled events'].join(' · ') + ' · ',
-                  h('span', { class: c.last && !c.last.ok ? 'bad' : '' }, c.last ? (c.last.ok ? 'Delivered ' : 'Failed ') + ago(c.last.at) : 'Untested'))),
-                btn('zap', 'Test', {
-                  class: 'btn btn-small btn-quiet',
-                  onclick: async () => {
-                    try {
-                      const r = await api('POST', `/v1/alerts/channels/${encodeURIComponent(c.id)}/test`, {});
-                      toast(r.ok ? 'The test alert was delivered' : `Not delivered: ${r.error ?? `it answered ${r.status}`}`, r.ok ? 'ok' : 'bad');
-                    } catch {
-                      // the toast says why
-                    }
-                    await draw();
-                  },
-                }),
-                iconBtn('trash', `Remove ${c.name ?? c.url}`, {
-                  onclick: async () => {
-                    if (!(await confirmDialog({ title: 'Remove webhook?', words: ['Alerts to ', notable(c.url), ' will stop.'], act: 'Remove', danger: true }))) return;
-                    try {
-                      await api('DELETE', `/v1/alerts/channels/${encodeURIComponent(c.id)}`);
-                    } catch {
-                      // the toast says why
-                    }
-                    await draw();
-                  },
-                }),
-              ),
-            ),
-          )
-        : h('p', { class: 'muted small set-none' }, 'Send alerts to ntfy, Slack or a webhook URL.')),
-      h('section', { class: 'alert-feed' },
-        h('div', { class: 'settings-foot' }, h('h3', {}, 'Recent', unseen),
-          btn('history', 'View activity', { id: 'view-activity', class: 'btn btn-small', 'aria-haspopup': 'dialog', onclick: openReceipts })),
-        a.recent.length ? a.recent.slice(0, 4).map(r => {
-          const row = h(r.detail ? 'summary' : 'div', { class: 'alert-line' }, h('i', { class: 'state-dot' }),
-            h('strong', {}, r.title), h('small', {}, ago(r.at)), r.detail ? icon('chevron', 15) : null);
-          const tone = r.level === 'error' ? 'bad' : r.level === 'warning' ? 'warn' : 'ok';
-          return r.detail ? h('details', { dataset: { tone } }, row, h('p', {}, r.detail)) : h('div', { dataset: { tone } }, row);
-        }) : h('p', { class: 'muted small set-none' }, 'Nothing lately.'))),
-      moreRows('Timing', `Repeats after ${a.settings.quietMinutes < 60 ? a.settings.quietMinutes + ' minutes' : a.settings.quietMinutes < 1440 ? a.settings.quietMinutes / 60 + (a.settings.quietMinutes === 60 ? ' hour' : ' hours') : 'a day'}, disk at ${a.settings.diskPercent}%`,
-        minorRow('Repeat the same alert after', '',
-        h('select', { 'aria-label': 'Quiet time', onchange: (/** @type {Event} */ ev) => set({ quietMinutes: Number(/** @type {HTMLSelectElement} */ (ev.target).value) }) }, ...[15, 60, 240, 1440].map((m) => h('option', { value: String(m), selected: m === a.settings.quietMinutes }, m < 60 ? `${m} minutes` : m < 1440 ? `${m / 60} hour${m === 60 ? '' : 's'}` : 'A day')))),
-        minorRow('Disk usage warning', '',
-        h('select', { 'aria-label': 'Disk nearly full at', onchange: (/** @type {Event} */ ev) => set({ diskPercent: Number(/** @type {HTMLSelectElement} */ (ev.target).value) }) }, ...[80, 85, 90, 95].map((p) => h('option', { value: String(p), selected: p === a.settings.diskPercent }, `${p}%`))))),
-    );
-  };
-  draw().catch((err) => s.body.replaceChildren(errorBox(err)));
-  return s.el;
-}
-
-/** Adding a webhook; a signed one shows its secret once. @param {() => Promise<void>} after */
-function channelForm(after) {
-  const url = h('input', { type: 'url', required: true, placeholder: 'https://ntfy.sh/my-tubs', 'aria-label': 'Webhook URL' });
-  const format = h('select', { 'aria-label': 'Format' }, h('option', { value: 'json' }, 'Signed JSON'), h('option', { value: 'ntfy' }, 'ntfy'), h('option', { value: 'slack' }, 'Slack, Discord, Mattermost'));
-  url.addEventListener('input', () => {
-    if (/ntfy\./.test(url.value)) format.value = 'ntfy';
-    else if (/hooks\.slack\.com|discord\.com\/api\/webhooks/.test(url.value)) format.value = 'slack';
-  });
-  const error = h('div');
-  const form = h(
-    'form',
-    {
-      class: 'channel-add',
-      onsubmit: async (/** @type {SubmitEvent} */ e) => {
-        e.preventDefault();
-        try {
-          /** @type {{ secret: string, format: string }} */
-          const c = await api('POST', '/v1/alerts/channels', { url: url.value.trim(), format: format.value });
-          form.reset();
-          if (c.format === 'json') {
-            const shown = dialog((close) => [
-              h('h2', {}, 'Signing secret'),
-              h('p', {}, 'Save this secret now to verify alerts. It’s shown only once.'),
-              h('code', { class: 'secret' }, c.secret),
-              h('div', { class: 'actions' }, btn('copy', 'Copy', { class: 'btn', onclick: () => navigator.clipboard.writeText(c.secret).then(() => toast('Secret copied'), () => toast('Copy is blocked here; select it and copy it', 'bad')) }), btn('check', 'Done', { class: 'btn btn-primary', onclick: close })),
-            ]);
-            shown.dataset.hold = 'It won’t be shown again. Press Done to close.';
-          } else toast('Added. Test sends one now.');
-        } catch (err) {
-          error.replaceChildren(errorBox(err));
-          return;
-        }
-        await after();
-      },
-    },
-    h('label', { class: 'field' }, h('span', {}, 'Webhook URL'), url),
-    h('label', { class: 'field' }, h('span', {}, 'Format'), format),
-    error,
-    h('div', { class: 'actions' }, btn('plus', 'Add', { class: 'btn btn-primary', type: 'submit' })),
-  );
-  return form;
-}
-
-/**
  * Settings > Off-site copies: a bucket (S3, R2, B2, MinIO) every snapshot is
  * copied to, encrypted with a passphrase the owner keeps.
  * @param {boolean} [open]
@@ -13743,12 +13571,11 @@ async function showSettings(open) {
   const asFold = (/** @type {HTMLElement} */ el) => /** @type {HTMLDetailsElement} */ (el);
   // What is used least sits last on its page.
   const page = settingsPages([
-    { id: 'general', title: 'General', icon: 'gear', about: 'Name, updates and alerts', secs: [
+    { id: 'general', title: 'General', icon: 'gear', about: 'Name, icon and updates', secs: [
       { id: 'about', el: about.el },
       { id: 'profile', el: profile.el },
       { id: 'updates', el: asFold(updatesCard(facts, scene.night)) },
       { id: 'source', el: source.el },
-      { id: 'alerts', el: asFold(alertsCard(false)) },
     ] },
     { id: 'account', title: 'Account', icon: 'user', about: 'Your sign-in, GitHub and Shebang services', secs: [
       { id: 'account', el: account.el, half: true },
@@ -13818,21 +13645,28 @@ function saveOnEdit(root,button) {
  * @param {Instance} inst
  */
 function instanceScene(inst) {
-  const scene = setupScene(btn('upload', 'Share', { class: 'btn btn-primary scene-share', onclick: () => shareSetup(scene, inst.name || 'tubs') }));
+  const scene = setupScene(btn('upload', 'Share', { class: 'btn btn-primary scene-share', onclick: () => shareSetup(scene, inst.name || 'tubs') }), openReceipts);
   /** @type {{ at: number[], cpu: number[], step: number }} */
   let week = { at: [], cpu: [], step: 3600_000 };
   /** @type {Tub[] | null} */
   let tubs = null;
-  let nightly = false, weekAt = 0;
+  /** @type {Record<string, number> | null} */
+  let days = null;
+  let nightly = false, weekAt = 0, daysTo = -1;
   const load = async () => {
     const old = performance.now() - weekAt > 600_000 || !weekAt;
     if (old) weekAt = performance.now();
-    /** @type {[MachineStatsAnswer | null, Usage | null, Tub[] | null]} */
-    const [stats, usage, list] = await Promise.all([
+    // Counted again when something changed.
+    const recount = old || daysTo !== newestId;
+    daysTo = newestId;
+    /** @type {[MachineStatsAnswer | null, Usage | null, Tub[] | null, { days: Record<string, number> } | null]} */
+    const [stats, usage, list, changes] = await Promise.all([
       api('GET', '/v1/stats?machine=1').catch(() => null),
       old ? api('GET', '/v1/metrics?range=7d').catch(() => null) : null,
       old ? api('GET', '/v1/tubs').catch(() => null) : null,
+      recount ? api('GET', '/v1/activity/days?zone=' + encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)).catch(() => null) : null,
     ]);
+    if (changes) days = changes.days;
     if (usage) week = { at: usage.at, cpu: usage.cpuPercent, step: usage.step };
     if (list) tubs = list.filter((t) => fullTub(t) && placeOf(t) === 'list');
     const m = stats?.machine, used = m?.memory ? m.memory.totalBytes - m.memory.availableBytes : 0, kept = m?.disk ? m.disk.totalBytes - m.disk.freeBytes : 0;
@@ -13840,7 +13674,7 @@ function instanceScene(inst) {
     scene.set({
       name: inst.name || 'tubs', version: inst.version, nightly, week,
       uptime: m?.uptimeSeconds != null ? 'Up ' + upFor(m.uptimeSeconds) : '',
-      cpu: m?.cpuPercent == null ? null : m.cpuPercent / 100, cpus: m?.cpus ?? 0, cores: m?.cores?.map((v) => v / 100),
+      cpu: m?.cpuPercent == null ? null : m.cpuPercent / 100, cpus: m?.cpus ?? 0, days,
       memory: m?.memory ? { share: used / m.memory.totalBytes, of: 'of ' + mem(m.memory.totalBytes) } : null,
       disk: m?.disk ? { share: kept / m.disk.totalBytes, of: 'of ' + diskSize(m.disk.totalBytes) } : null,
       tubs: tubs?.length ?? null, marks: running.map((t) => tubMark(t)),

@@ -1029,6 +1029,16 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           { id: '9', name: 'chat-homelab', hostname: 'chat-homelab', addresses: ['100.64.0.9'], online: false },
         ] });
       }
+      if (p === '/v1/activity/days') {
+        // Half a year that picks up, with quiet weekends and a break.
+        const days: Record<string, number> = {};
+        if (!fresh(mode)) for (let i = 0; i < 180; i++) {
+          const date = new Date(Date.now() - i * 86_400_000), roll = (i * 7919 + 31) % 97 / 97;
+          if (i > 70 && i < 84 || [0, 6].includes(date.getDay()) && roll < 0.6 || roll < 0.18) continue;
+          days[date.toLocaleDateString('en-CA')] = 1 + Math.floor(roll ** 2 * (i < 60 ? 24 : 11));
+        }
+        return json(200, { days });
+      }
       if (p === '/v1/activity' && mode === 'infra') {
         const changes = Array.from({ length: 224 }, (_, i) => ({
           id: 224 - i, at: ago(60_000 + Math.floor(i ** 1.21 % 165) * 3600_000), actor: 'tubd',
