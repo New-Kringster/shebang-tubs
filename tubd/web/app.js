@@ -8946,7 +8946,7 @@ function buildSettingsDialog(name, src, after) {
       h('div', { class: 'actions' }, save),
     );
     saveOnEdit(form,save);
-    return [headline(['Build', name]), h('p', { class: 'lead' }, 'For a repository without a compose.yaml.'), form];
+    return [headline(['Build', name]), h('p', { class: 'lead' }, 'Used when the repository has no Compose file.'), form];
   });
 }
 
@@ -9418,7 +9418,7 @@ function tasksPanel(name) {
         h(
           'li',
           { class: 'tasks-empty' },
-          besidePicture('clock', true, h('p', { class: 'muted' }, `${name} has no scheduled tasks. Add them to its tub.yaml, and tubs runs each in its service on time:`)),
+          besidePicture('clock', true, h('p', { class: 'muted' }, `${name} has no scheduled tasks. Add one to its tub.yaml like this.`)),
           h('pre', { class: 'mono task-example' }, 'tasks:\n  - name: digest\n    service: app\n    command: php artisan digest\n    schedule: "0 8 * * *"   # each day at 8:00'),
         ),
       );
@@ -9466,7 +9466,7 @@ function tasksPanel(name) {
       go,
       h('div', { class: 'task-main' },
         h('strong', {}, x.name),
-        hint(h('span', { class: words ? 'task-when' : 'task-when mono' }, words ?? x.schedule), noteBody('Schedule', 'Cron, in this machine\'s time zone: minute, hour, day of the month, month, day of the week.', [['Cron', x.schedule], ['Runs in', x.service], ['Stops after', took((x.timeout ?? 600) * 1000)]])),
+        hint(h('span', { class: words ? 'task-when' : 'task-when mono' }, words ?? x.schedule), noteBody('Schedule', 'Uses the machine’s time zone. Cron fields are minute, hour, day of month, month and day of week.', [['Cron', x.schedule], ['Runs in', x.service], ['Stops after', took((x.timeout ?? 600) * 1000)]])),
         h('code', { class: 'task-cmd' }, cmd)),
       h('div', { class: 'task-past' }, bars, h('div', { class: 'task-axis' }, oldest, h('span', { class: 'task-until' }, x.running || !x.on ? '' : 'Next ', next))),
       menu(`Task ${x.name}`, [{ icon: x.on ? 'pause' : 'play', label: x.on ? 'Pause its schedule' : 'Resume its schedule', onclick: () => setOn(x.name, !x.on) }]),
@@ -9511,7 +9511,7 @@ function tasksPanel(name) {
       when.textContent = new Date(r.at).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
       how.dataset.tone = r.ok ? 'ok' : 'bad';
       how.replaceChildren(icon(r.ok ? 'check' : 'alert', 16), h('b', {}, r.ok ? 'Worked' : runWords(r).replace(/^./, (c) => c.toUpperCase())), h('span', { class: 'muted' }, `${took(r.ms)} · ${r.by === 'schedule' ? 'On schedule' : `Started by ${r.by === 'owner' ? 'you' : byWho(r.by).word}`}`));
-      output.textContent = r.error ?? (r.output || 'It printed nothing.');
+      output.textContent = r.error ?? (r.output || 'No output');
       // Marked, not disabled: a button that goes away under the finger loses the keyboard's place.
       older.setAttribute('aria-disabled', String(at >= runs.length - 1));
       newer.setAttribute('aria-disabled', String(at <= 0));
@@ -9584,24 +9584,23 @@ function deploySettings(name, after, previews, open, toggle) {
   f.body.append(map);
   const base = `/v1/tubs/${encodeURIComponent(name)}`;
   let drawn = '';
+  /** @type {Tub | undefined} */
+  let latest;
   /** From one thing to the next. @type {{ from: HTMLElement, to: HTMLElement, on: boolean, tint: string }[]} */
   let links = [];
 
   /** @param {Tub} tub */
   const draw = (tub) => {
+    latest = tub;
     const src = tub.source, p = previews(), running = open(), busy = !!tub.activity;
     const key = JSON.stringify([src && [src.repo, src.branch, src.htmlUrl, src.autoDeploy, src.onFailure, src.build, src.failed?.sha, src.error], p, running.map((x) => [x.pr, x.name, x.openUrl]), busy, tub.icon, tub.iconUrl, tub.color]);
     if (key === drawn || (drawn && map.querySelector('.menu.open'))) return;
     drawn = key;
-    const again = () => {
-      drawn = '';
-      draw(tub);
-    };
     const mark = h('img', { class: 'auto-github', src: '/brands/github.svg', alt: '' });
     const live = h('div', { class: 'net-box auto-live' }, h('div', { class: 'net-box-head' }, tubMark(tub), h('strong', {}, name)));
     if (!src) {
       const add = h('button', { type: 'button', class: 'net-node net-empty auto-connect', disabled: busy, onclick: () => sourceDialog(name, undefined, after) }, mark,
-        h('span', { class: 'net-copy' }, h('span', { class: 'net-name' }, 'Connect a repository'), h('small', {}, 'Each push can go live by itself')));
+        h('span', { class: 'net-copy' }, h('span', { class: 'net-name' }, 'Connect a repository'), h('small', {}, 'Deploy automatically on push')));
       map.classList.add('none');
       map.replaceChildren(lines, add, live);
       links = [{ from: add, to: live, on: false, tint: MAIN }];
@@ -9616,8 +9615,9 @@ function deploySettings(name, after, previews, open, toggle) {
         sw.disabled = true;
         await set(sw.checked).catch(() => undefined);
         await after().catch(() => undefined);
-        // Asked and kept as it was: the switch goes back too.
-        again();
+        // Drawn again from what is so now: a change that was refused puts the switch back.
+        drawn = '';
+        if (latest) draw(latest);
         /** @type {HTMLElement | null} */ (map.querySelector(`.switch[aria-label="${label}"]`))?.focus({ preventScroll: true });
       });
       return sw;
@@ -9639,7 +9639,7 @@ function deploySettings(name, after, previews, open, toggle) {
           { icon: 'gear', label: 'Build settings', onclick: () => buildSettingsDialog(name, src, after) },
           'sep',
           { icon: 'x', label: 'Stop following', danger: true, disabled: busy, onclick: async () => {
-            if (!(await confirmDialog({ title: ['Stop following', src.repo], words: 'Pushes and pull requests no longer reach this tub. It keeps its code.', act: 'Stop following', danger: true }))) return;
+            if (!(await confirmDialog({ title: ['Stop following', src.repo], words: 'This tub keeps its code. Open previews stay but stop updating.', act: 'Stop following', danger: true }))) return;
             try {
               await api('DELETE', `${base}/source`);
               toast('No longer following GitHub. The tub keeps its code.');
@@ -9651,19 +9651,19 @@ function deploySettings(name, after, previews, open, toggle) {
         ], 'btn-quiet btn-small')),
       h('ul', {}, main, pulls));
 
-    const push = gate('Deploy each push', auto ? 'Skip one with [skip cd]' : 'Deploy by hand in Deploys', toggleOf('Deploy each push', auto, (on) => save({ autoDeploy: on })));
+    const push = gate('Deploy each push', auto ? 'Except with [skip cd]' : 'Use Deploy now instead', toggleOf('Deploy each push', auto, (on) => save({ autoDeploy: on })));
     live.append(
-      failed ? row([h('a', { class: 'net-name', href: `#/tub/${encodeURIComponent(name)}/deploys` }, src.failed ? 'The last push failed' : 'GitHub can’t be reached')], icon('chevron', 15), 'bad') : '',
-      h('label', { class: 'auto-row' }, h('span', { class: 'net-copy' }, h('strong', {}, 'Roll back if it fails'), h('small', {}, 'Code and data')), toggleOf('Roll back if it fails', src.onFailure === 'revert', (on) => save({ onFailure: on ? 'revert' : 'keep' }))));
+      failed ? row([h('a', { class: 'net-name', href: `#/tub/${encodeURIComponent(name)}/deploys` }, src.failed ? 'The last deploy failed' : 'Can’t check the branch')], icon('chevron', 15), 'bad') : '',
+      h('label', { class: 'auto-row' }, h('span', { class: 'net-copy' }, h('strong', {}, 'Roll back failed deploys'), h('small', {}, 'Code only. Data stays.')), toggleOf('Roll back failed deploys', src.onFailure === 'revert', (on) => save({ onFailure: on ? 'revert' : 'keep' }))));
 
-    const each = gate('Preview pull requests', 'A separate copy of the app', toggleOf('Preview pull requests', p.on, () => toggle()));
+    const each = gate('Preview pull requests', 'One copy for each', toggleOf('Preview pull requests', p.on, () => toggle()));
     const shown = running.slice(0, 3);
     const copies = p.on
       ? h('div', { class: 'net-box auto-previews' },
-        ...(shown.length ? shown.map((x) => row([out(x.openUrl ?? x.url ?? '#', { class: 'net-name' }, x.name ?? `Pull request ${x.pr}`), h('small', {}, `#${x.pr}`)], icon('external', 15))) : [row([h('strong', {}, 'No open pull requests')], null, 'quiet')]),
+        ...(shown.length ? shown.map((x) => row([out(x.openUrl ?? x.url ?? '#', { class: 'net-name' }, x.name ?? `Pull request ${x.pr}`), h('small', {}, `#${x.pr}`)], icon('external', 15))) : [row([h('strong', {}, 'No previews running')], null, 'quiet')]),
         running.length > shown.length ? row([h('a', { class: 'net-name', href: `#/tub/${encodeURIComponent(name)}/deploys` }, `${running.length - shown.length} more`)], icon('chevron', 15)) : '',
         row([h('strong', {}, 'Test data'), h('small', { class: p.seed ? 'mono' : '' }, p.seed?.command ?? 'Starts empty')], iconBtn('pencil', 'Change test data for previews', { class: 'btn-quiet btn-small', onclick: () => previewsDialog(name, p, ownServices(tub).map((x) => x.service), after) })))
-      : h('div', { class: 'net-node net-empty auto-previews' }, h('span', { class: 'net-copy' }, h('span', { class: 'net-name' }, 'No previews')));
+      : h('div', { class: 'net-node net-empty auto-previews' }, h('span', { class: 'net-copy' }, h('span', { class: 'net-name' }, 'Previews off')));
     map.replaceChildren(lines, repo, push, live, each, copies);
     links = [
       { from: main, to: push, on: auto, tint: MAIN }, { from: push, to: live, on: auto, tint: MAIN },

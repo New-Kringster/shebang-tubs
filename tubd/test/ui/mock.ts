@@ -562,6 +562,8 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
   };
   /** Tubs switched on or off the mesh on this page, forgotten on every page load. */
   const meshOn = new Map<string, boolean>();
+  // How a tub deploys, changed on its page and back as it was when the page loads again.
+  const sourceWas = new Map<string, unknown>();
   /** The dashboard at <name>.tubs.dev as a second address, switched on, until the page is opened again. */
   const relayDash = new Map<string, boolean>();
   /** The mesh switch for every tub, per state, until the page is opened again. */
@@ -661,6 +663,10 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
     }
     if (!p.startsWith('/v1/')) {
       // Each page load starts over.
+      if (req.method === 'GET' && p === '/') {
+        for (const [name, source] of sourceWas) all[name]!.source = source;
+        sourceWas.clear();
+      }
       if (req.method === 'GET' && p === '/') (usageChoice.delete(mode), relayNow.delete(mode), relayDash.delete(mode), meshOn.clear(), meshAll.delete(mode), analyticsMode.delete(mode), analyticsOff.delete(mode), trafficSet.delete(mode), termsAgreed.delete(mode));
       if (req.method === 'GET' && (mode.endsWith('beta') ? webBeta : web).serve(p, res)) return;
       res.writeHead(404);
@@ -1338,6 +1344,11 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         if (rest === 'branches') return mode === 'deploys-offline' ? json(502, { error: 'could not reach GitHub' }) : json(200, branchesOf(String(tub.name)));
         if ((rest === 'publish' || rest === 'revert') && mode === 'deploys-stale') return json(409, { error: 'The live version changed. Check it before publishing.' });
         if (rest === 'branches/preview' || rest === 'branches/preview/stop' || rest === 'publish' || rest === 'previews/sync') return json(200, { name: String(tub.name), warnings: [] });
+        if (rest === 'source/settings' && req.method === 'PUT') {
+          if (!sourceWas.has(String(tub.name))) sourceWas.set(String(tub.name), tub.source);
+          tub.source = { ...(tub.source as object), ...(await body()) };
+          return json(200, tub);
+        }
         if (rest === 'previews' && req.method === 'PUT') return json(200, { on: (await body()).on === true });
         if (rest === 'previews') return json(200, previewsOf(String(tub.name)));
         if (rest === 'history') return json(200, history(String(tub.name)));

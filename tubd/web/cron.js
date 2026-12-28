@@ -54,14 +54,14 @@ export function cronWords(expr, time = (hour, minute) => `${String(hour).padStar
     // Every 7 minutes starts over each hour, so it is not every 7 minutes.
     if (each && 60 % each === 0) return `Every ${each} minutes`;
     const at = numbers(minute, 59);
-    if (at?.length === 1) return at[0] ? `Every hour at ${at[0]} past` : 'Every hour';
+    if (at?.length === 1) return at[0] ? `${at[0]} minute${at[0] === 1 ? '' : 's'} past every hour` : 'Every hour';
     return undefined;
   }
   const at = numbers(minute, 59);
   if (at?.length !== 1) return undefined;
   const past = at[0] ?? 0;
   const each = Number(step.exec(hour)?.[1]);
-  if (each > 1 && 24 % each === 0 && everyDay) return `Every ${each} hours${past ? ` at ${past} past` : ''}`;
+  if (each > 1 && 24 % each === 0 && everyDay) return `Every ${each} hours${past ? `, ${past} minute${past === 1 ? '' : 's'} past` : ''}`;
   const hours = numbers(hour, 23);
   if (!hours || hours.length > 3) return undefined;
   const times = and(hours.map((x) => time(x, past)));
