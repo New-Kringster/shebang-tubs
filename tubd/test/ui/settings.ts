@@ -238,7 +238,10 @@ try {
     for(let i=1;i<=12;i++) await page.mouse.move(...at(from+(to-from)*i/12));
     await page.mouse.up();
   };
+  const numbers=async()=>(await hours.locator('.dial-end text').allTextContents()).join(' ');
+  assert.equal(await numbers(),'6 8');
   await drag(20,26);
+  assert.equal(await numbers(),'6 2');
   assert.match(await words.innerText(),/^6 PM – 2 AM\s+8 hours$/);
   assert.equal(await saveHours.isEnabled(),true);
   await drag(22,25);

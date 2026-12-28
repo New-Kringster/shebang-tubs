@@ -12,6 +12,13 @@ export const localMinutes = (hour, offset = -new Date().getTimezoneOffset()) => 
 /** "2 AM", "02:30", as the reader writes it. @param {number} minutes after midnight */
 export const timeOfDay = (minutes) => new Date(2026, 0, 1, 0, minutes).toLocaleTimeString([], { hour: 'numeric', ...(minutes % 60 ? { minute: '2-digit' } : {}) });
 
+/** The same without AM or PM, short enough for a handle: "2", "02", "5:30". @param {number} minutes */
+export const bareTime = (minutes) => {
+  const parts = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' }).formatToParts(new Date(2026, 0, 1, 0, minutes));
+  const [hour, minute] = ['hour', 'minute'].map((type) => parts.find((p) => p.type === type)?.value ?? '');
+  return minutes % 60 ? `${hour}:${minute}` : /** @type {string} */ (hour);
+};
+
 /** The hours between two ends, at least one and never the whole day. Moving one end leaves the other. @param {{ from: number, to: number }} hours @param {'from' | 'to' | 'both'} part @param {number} by */
 export function pull({ from, to }, part, by) {
   if (part === 'both') return { from: from + by, to: to + by };
@@ -83,7 +90,7 @@ export function hoursDial(start, end, names, wake) {
   const offset = -new Date().getTimezoneOffset(), day = sky();
   const time = (/** @type {number} */ hour) => timeOfDay(localMinutes(hour, offset));
   const band = svg('path', { class: 'dial-band' }), hit = svg('circle', { class: 'dial-hit', cx: MID, cy: MID, r: RIM });
-  const ends = /** @type {const} */ (['from', 'to']).map((part) => svg('g', { class: 'dial-end', role: 'slider', tabindex: 0, 'aria-label': names[part], 'aria-valuemin': 0, 'aria-valuemax': 23, 'data-part': part }, svg('circle', { r: 14 })));
+  const ends = /** @type {const} */ (['from', 'to']).map((part) => svg('g', { class: 'dial-end', role: 'slider', tabindex: 0, 'aria-label': names[part], 'aria-valuemin': 0, 'aria-valuemax': 23, 'data-part': part }, svg('circle', { r: 15.5 }), svg('text', { y: 0.5, 'text-anchor': 'middle', 'dominant-baseline': 'central' })));
   const ticks = Array.from({ length: 24 }, (_, i) => {
     const [cx, cy] = spot(localMinutes(i, offset), RIM);
     return svg('circle', { class: 'dial-tick', cx, cy, r: 1.5 });
@@ -126,6 +133,9 @@ export function hoursDial(start, end, names, wake) {
       const at = i ? hours.to : hours.from;
       end.setAttribute('aria-valuenow', String(Math.floor(localMinutes(at, offset) / 60)));
       end.setAttribute('aria-valuetext', time(at));
+      const number = /** @type {Element} */ (end.lastElementChild), short = bareTime(localMinutes(at, offset));
+      number.textContent = short;
+      number.classList.toggle('long', short.length > 2);
       end.setAttribute('tabindex', on ? '0' : '-1');
       end.setAttribute('aria-disabled', String(!on));
     });

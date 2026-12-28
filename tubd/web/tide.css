@@ -4721,10 +4721,12 @@ body .workspace .set-sec .scene > .scene-share > .icon:first-child:not(:only-chi
 .dial-sky > .dots { display: block; }
 .dial-rim { fill: none; stroke: #101214; stroke-width: 36; }
 .dial-tick { fill: #565b61; }
-.dial-band { fill: none; stroke: #7df5d0; stroke-width: 30; stroke-linecap: round; filter: drop-shadow(0 0 9px #7df5d066); }
+.dial-band { fill: none; stroke: #7df5d0; stroke-width: 31; stroke-linecap: round; filter: drop-shadow(0 0 9px #7df5d066); }
 .dial-hit { fill: none; stroke: #0000; stroke-width: 50; pointer-events: stroke; cursor: grab; }
 .dial-end { cursor: grab; outline: none; }
 .dial-end circle { fill: #fff; }
+.dial-end text { fill: #06110d; font-size: 15.5px; font-weight: 750; letter-spacing: -.03em; font-variant-numeric: tabular-nums; pointer-events: none; }
+.dial-end text.long { font-size: 11px; }
 .dial-end:focus-visible circle { stroke: #fff; stroke-width: 3; paint-order: stroke; filter: drop-shadow(0 0 6px #fff); }
 .dial[data-held] :is(.dial-hit, .dial-end) { cursor: grabbing; }
 .dial-words { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 1px; pointer-events: none; text-align: center; font-variant-numeric: tabular-nums; text-shadow: 0 0 10px #000, 0 0 4px #000; }
@@ -4745,7 +4747,7 @@ body .workspace .set-sec .scene > .scene-share > .icon:first-child:not(:only-chi
 .dial-note { margin: -14px 0 0; color: #9b9b9b; font-size: 13.5px; transition: opacity .25s; }
 .dial-note.gone { opacity: 0; }
 @media (prefers-reduced-motion: reduce) { .dial > svg :is(.dial-end, .dial-band), .dial-note { transition: none; } }
-@media (forced-colors: active) { .dial-band { stroke: Highlight; } .dial-end circle { fill: ButtonText; } }
+@media (forced-colors: active) { .dial-band { stroke: Highlight; } .dial-end circle { fill: ButtonText; } .dial-end text { fill: ButtonFace; } }
 
 /* This instance's own name and icon. */
 .profile-card { display: flex; align-items: center; gap: 24px; min-width: 0; }
