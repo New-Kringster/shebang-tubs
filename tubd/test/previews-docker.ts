@@ -114,7 +114,9 @@ try {
   assert.deepEqual(sync.removed, [], 'kept while the pull request is open');
   list = await store.previews('pvw');
   assert.deepEqual(list.previews.map((p) => [p.name, p.manual ?? false]), [['pvw-pr2', true], ['pvw-pr1', false]]);
-  const saved = JSON.parse(await readFile(path.join(root, '.tubd', 'state.json'), 'utf8')).tubs;
+  const stateFile = path.join(root, '.tubd', 'state.json');
+  const records = async () => JSON.parse(await readFile(stateFile, 'utf8')).tubs;
+  const saved = await records();
   assert.equal(saved['pvw-pr2'].outside, true, 'a fork is somebody else\'s code, so it gets no shared keys unasked');
   assert.equal(saved['pvw-pr1'].outside, undefined);
 
@@ -190,6 +192,7 @@ try {
   await store.publishBuild('pvw', build.id, { live: graph.live!.version, by: 'owner' });
   assert.equal(await page(main.deploy!.port!, /dark 2/), 'production dark 2');
   assert.equal((await store.exec('pvw', 'web', 'cat /data/own')).stdout.trim(), 'mine');
+  assert.equal((await records()).pvw.outside, undefined, 'the owner\'s own branch');
   graph = await store.deployGraph('pvw');
   assert.deepEqual([graph.deploys[0]!.did, graph.deploys[0]!.from!.branch, graph.deploys[0]!.live], ['published', 'try/dark', true]);
   assert.equal(graph.deploys.find((d) => d.id === build.id)!.can, undefined, 'it is live now');
@@ -203,6 +206,28 @@ try {
   assert.equal(left.can, 'publish');
   await store.publishBuild('pvw', left.id, { by: 'owner' });
   assert.equal(await page(main.deploy!.port!, /dark 2/), 'production dark 2');
+
+  step('publishing a preview of a repository followed before brings whose code it is');
+  await git('checkout', '-q', 'try/dark');
+  const dark3 = await commit('dark 3', 'Darkest');
+  await git('push', '-q', 'origin', 'try/dark');
+  await store.syncPreviews('pvw');
+  const all = await records();
+  all[dark.name].outside = true;
+  await writeFile(stateFile, JSON.stringify({ tubs: all }));
+  await store.publishBuild('pvw', (await store.deployGraph('pvw')).deploys.find((d) => d.sha === dark3 && d.branch !== 'pvw')!.id, { by: 'owner' });
+  assert.equal((await records()).pvw.outside, true);
+  const theirs = (await records()).pvw.version;
+
+  step('and so does going back to such a version later');
+  const own = await records();
+  delete own.pvw.outside;
+  delete own[dark.name].outside;
+  await writeFile(stateFile, JSON.stringify({ tubs: own }));
+  await store.revert('pvw', mainDeploy.version!, 'owner');
+  assert.equal((await records()).pvw.outside, undefined);
+  await store.revert('pvw', theirs, 'owner');
+  assert.equal((await records()).pvw.outside, true);
 
   step('the next push to main deploys as usual, and a merged branch goes');
   await git('checkout', '-q', 'main');

@@ -59,6 +59,8 @@ export interface SetupRecord {
    * was stopped, so it stays stopped until someone starts it.
    */
   go?: 'start' | 'update' | 'rebuild';
+  /** With `go`: it has never run, so a start that fails holds it again. */
+  first?: true;
   /** Why it did not start after its last answer. Start tries again. */
   failed?: string;
 }

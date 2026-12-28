@@ -2912,7 +2912,8 @@ export class TubStore {
       const withheld: string[] = [];
       if (existing) {
         let kept = await readText(path.join(live, '.env'));
-        if (outside && !foreign(prevRec!)) {
+        // The same code found to be somebody else's was marked so before (settleOwner, trustOf) and keeps what it has.
+        if (opts.outside && !prevRec!.outside) {
           const shared = await this.sharedValues();
           const its = [...parseEnv(kept)].filter(([k, v]) => v !== '' && !prevRec!.granted?.includes(k) && (shared.get(k) === v || prevRec!.setup?.withheld?.includes(k))).map(([k]) => k);
           if (its.length) kept = editEnv(kept, Object.fromEntries(its.map((k) => [k, null])));
@@ -3167,7 +3168,7 @@ export class TubStore {
 
       // The new version in the history, before it is built: the history matches the folder even if the build fails.
       try {
-        draft.version = (await this.history.commit(name, live, opts.message, { by: opts.by, exclude: meta.export.exclude, github: opts.github })) ?? (await this.history.head(name));
+        draft.version = (await this.history.commit(name, live, opts.message, { by: opts.by, exclude: meta.export.exclude, github: opts.github, ...(draft.outside ? { outside: true } : {}) })) ?? (await this.history.head(name));
       } catch (err) {
         issues.push({ level: 'warning', message: `this version was not added to the tub's history: ${(err as Error).message}` });
       }
@@ -3188,7 +3189,7 @@ export class TubStore {
         await compose.up({ recreate: !!existing, onOutput: log.output });
       } catch (err) {
         // Its first start: its page says why it failed, and Start tries again.
-        if (draft.setup?.go && prevRec?.setup?.hold) {
+        if (draft.setup?.first) {
           Object.assign(draft.setup, { hold: true, failed: (err as Error).message.slice(0, 1000) });
           await this.state.write(state);
         }
@@ -3196,6 +3197,7 @@ export class TubStore {
       }
       if (draft.setup?.go) {
         delete draft.setup.go;
+        delete draft.setup.first;
         if (!open.length) delete draft.setup;
         await this.state.write(state);
       }
@@ -3362,6 +3364,8 @@ export class TubStore {
       const images = opts.fresh ? new Map<string, string>() : await this.keptImages(name, sha, await buildServicesOf(staging).catch(() => []));
       return await this.deployStaged(name, staging, {
         ...(images.size ? { images } : {}),
+        // An earlier version may be from when somebody else's code ran here.
+        ...(!opts.fresh && (await this.history.outside(name, sha)) ? { outside: true } : {}),
         ...(opts.fresh ? { pull: true, ...(opts.fresh.noCache ? { noCache: true } : {}) } : {}),
         message: opts.message ?? `Reverted to ${sha.slice(0, 7)} (${subject.replace(/^Reverted to \w+ \((.*)\)$/, '$1')})`,
         by: opts.by,
@@ -3428,7 +3432,7 @@ export class TubStore {
     try {
       const dir = this.tubDir(name);
       const meta = await readMeta(dir).catch(() => undefined);
-      const sha = await this.history.commit(name, dir, message, { by, exclude: meta?.export.exclude });
+      const sha = await this.history.commit(name, dir, message, { by, exclude: meta?.export.exclude, ...((await this.state.read()).tubs[name]?.outside ? { outside: true } : {}) });
       if (!sha) return;
       const state = await this.state.read();
       if (!state.tubs[name]) return;
@@ -4714,8 +4718,11 @@ export class TubStore {
       }
       if (!src || !d.sha) throw new TubError(404, 'This build is gone. Preview the branch again.');
       const rec = await this.deploys.get(d.tub, id);
-      const outside = await this.trustOf(name, src);
       const { repo, sha } = await this.buildCommit(name, src, branch.tub, d.sha);
+      // The preview may be of a repository the tub followed before. Without it, the one it follows now must have the commit.
+      const preview = branch.tub ? state.tubs[branch.tub] : undefined;
+      const outside = (await this.trustOf(name, src)) || (preview ? foreign(preview)
+        : !(await this.history.git(name, ['fetch', '-q', '--depth=1', '--no-tags', '--', src.url, sha], { env: this.github().gitEnv() }).then(() => true, () => false)));
       const staging = this.stagingDir(name);
       await mkdir(staging, { recursive: true });
       try {
@@ -5677,7 +5684,7 @@ export class TubStore {
         if (!open.length) finished = await this.finishSetup(name, rec);
         else if (opts.apply && rec.setup.hold && !open.some((x) => x.required)) finished = this.release(name, rec);
         await this.state.write(state);
-      } else if (rec.setup?.failed && opts.apply && changed.length) finished = { starts: true, after: () => this.carryOn(name, 'start') };
+      } else if (opts.apply && changed.length && (rec.setup?.failed || (rec.setup?.go === 'rebuild' && (await this.isUp(name, rec))))) finished = { starts: true, after: () => this.carryOn(name, 'start') };
       // A stopped tub stays stopped: it reads the values when it starts.
       const compose = this.compose(name, dir, rec);
       if (opts.apply && changed.length && (await compose.ps().catch(() => [])).some((x) => x.state === 'running' || x.state === 'restarting')) {
@@ -5723,7 +5730,7 @@ export class TubStore {
     const askFirst = opts.askFirst || opts.by === 'owner' || was?.hold;
     const hold = asks && (!prev || !!was?.hold) && open.some((x) => x.required || (askFirst && !answered));
     // In the record until it is up, so a restart of tubd right after the swap still starts it.
-    const go = !!was && !hold && (was.hold || answered) ? { go: 'start' as const } : {};
+    const go: Pick<SetupRecord, 'go' | 'first'> = !!was && !hold && (was.hold || answered) ? { go: 'start' as const, ...(was.hold || was.first ? { first: true as const } : {}) } : {};
     // One that runs already was set up, or did without: only a missing required key matters now (the caller refuses it).
     const more = asks && open.length > 0 && (!prev || !!was);
     if (!more && !go.go) {
@@ -5836,9 +5843,11 @@ export class TubStore {
       const now = await this.state.read();
       const left = now.tubs[name]?.setup;
       if (left?.go) {
-        if (left.hold) left.failed = (err as Error).message.slice(0, 1000);
-        // It runs as it was; what is still open stays open.
-        else if ((await this.openSetup(name, { ...now.tubs[name]!, setup: { ...left } }).catch(() => [])).length) delete left.go;
+        if (left.hold || left.first) Object.assign(left, { hold: true, failed: (err as Error).message.slice(0, 1000) });
+        // It runs as it was; what is still open (or can't be read now) stays open.
+        else if ((await this.openSetup(name, { ...now.tubs[name]!, setup: { ...left } }).catch(() => [undefined])).length) delete left.go;
+        // Its image still lacks the answer: the next start builds it.
+        else if (left.rebuild) left.go = 'rebuild';
         else delete now.tubs[name]!.setup;
         await this.state.write(now);
       }

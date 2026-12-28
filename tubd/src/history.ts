@@ -76,7 +76,7 @@ export class History {
    * Commits the tub's folder as it is now. Returns the new version, or
    * undefined when nothing changed since the last one.
    */
-  async commit(name: string, tubDir: string, message: string, opts: { by?: string; exclude?: string[]; github?: string } = {}): Promise<string | undefined> {
+  async commit(name: string, tubDir: string, message: string, opts: { by?: string; exclude?: string[]; github?: string; /** Somebody else's code. */ outside?: boolean } = {}): Promise<string | undefined> {
     await this.ensure(name, opts.exclude ?? []);
     await this.git(name, ['add', '-A', '--', '.'], { tubDir });
     const head = await this.head(name);
@@ -87,9 +87,14 @@ export class History {
       });
       if (!changed) return undefined;
     }
-    const trailers = [`Tubd-By: ${opts.by ?? 'tubd'}`, ...(opts.github ? [`Tubd-GitHub: ${opts.github}`] : [])];
+    const trailers = [`Tubd-By: ${opts.by ?? 'tubd'}`, ...(opts.github ? [`Tubd-GitHub: ${opts.github}`] : []), ...(opts.outside ? ['Tubd-Outside: true'] : [])];
     await this.git(name, ['commit', '-q', '--no-verify', '-F', '-'], { tubDir, input: `${message}\n\n${trailers.join('\n')}\n` });
     return this.head(name);
+  }
+
+  /** Whether a version was somebody else's code when it was recorded. */
+  async outside(name: string, sha: string): Promise<boolean> {
+    return (await this.git(name, ['log', '-1', '--format=%(trailers:key=Tubd-Outside,valueonly)', sha])).trim() === 'true';
   }
 
   async head(name: string): Promise<string | undefined> {

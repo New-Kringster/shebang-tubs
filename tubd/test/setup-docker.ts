@@ -47,6 +47,7 @@ const until = async (what: string, ok: () => Promise<boolean>) => {
   }
   assert.fail(`never: ${what}`);
 };
+const stepId = async (t: string) => (await store.setups()).find((s) => s.tub === t)!.steps[0]!.id;
 const PLAN = '{ type: choice, key: PLAN, title: How should people pay?, options: [once, monthly], required: true }';
 const NAME = '{ type: text, key: NAME, title: What is it called? }';
 
@@ -162,12 +163,32 @@ try {
   await get(st.port!, 'Robin');
   assert.equal((await store.setups()).find((s) => s.tub === 'still')?.steps.length, 1);
 
+  step('a rebuild that failed while nothing is left to ask is tried again by the next start');
+  await store.stop('still');
+  const todo = (await record('still')).setup;
+  assert.equal(todo.rebuild, true);
+  await store.answerSetup('still', { step: await stepId('still'), state: 'done' });
+  assert.equal((await record('still')).setup.go, 'rebuild');
+  await assert.rejects(store.start('still'), /the build failed/);
+  assert.equal((await record('still')).setup.go, 'rebuild');
+  await store.setEnvKeys('still', { WHO: 'Noor' }, { by: 'agent' });
+  await store.start('still');
+  await get(st.port!, 'Noor');
+  assert.equal((await record('still')).setup, undefined);
+
   step('what an app keeps out of its history is still there after setup, and an image nobody has is said');
   const files = 'services:\n  web:\n    image: ${IMAGE:?which}\n    command: [httpd, -f, -p, "80", -h, /w]\n    volumes: ["./page.txt:/w/index.html:ro"]\n    stop_grace_period: 0s\n';
   const p = await store.deploy('page', await zipOf('page', 'needs: [{ key: IMAGE, required: true }]\n', files, { '.gitignore': 'page.txt\n', 'page.txt': 'kept' }), undefined, 'agent');
   await store.answerSetup('page', { step: 'values', state: 'done', answer: { IMAGE: 'localhost:1/none:1' } });
   await until('it failed', async () => !!(await store.get('page')).setup?.failed);
   assert.equal(await readFile(path.join(root, 'tubs', 'page', 'page.txt'), 'utf8'), 'kept');
+  // As after a restart of tubd between the swap and that start.
+  const mid = JSON.parse(await readFile(path.join(store.stateDir, 'state.json'), 'utf8'));
+  mid.tubs.page.setup = { seen: [], at: new Date().toISOString(), go: 'start', first: true };
+  await writeFile(path.join(store.stateDir, 'state.json'), JSON.stringify(mid));
+  await store.settleSetups();
+  await until('it failed again, and says so', async () => !!(await store.get('page')).setup?.failed);
+  assert.equal((await record('page')).setup.hold, true);
   await store.setEnvKeys('page', { IMAGE: 'busybox:1.36' }, { by: 'owner' });
   await store.start('page');
   await get(p.port!, 'kept');
@@ -199,6 +220,10 @@ try {
   assert.equal(sub.setup?.hold, false);
 
   step('somebody else\'s version of the owner\'s app does not get the shared key it had');
+  // One from before tubd asked whose repository it follows, with GitHub not connected.
+  const old = JSON.parse(await readFile(path.join(store.stateDir, 'state.json'), 'utf8'));
+  old.tubs.own.source = { repo: 'braven/own', url: 'x', branch: 'main', dir: '' };
+  await writeFile(path.join(store.stateDir, 'state.json'), JSON.stringify(old));
   assert.equal(await readFile(path.join(root, 'tubs', 'own', '.env'), 'utf8').then((t) => /the-owners/.test(t)), true);
   const taken = await store.deploy('own', await zipOf('own', 'needs: [API_KEY]\n', undefined, { '.tubd-outside': 'x', '.env': 'API_KEY=\n' }), undefined, 'agent');
   assert.match(taken.warnings.map((w) => w.message).join(), /API_KEY was withheld from this third-party version/);
