@@ -9,22 +9,33 @@
 // committed revision, tubd, the tubs and what asks them (parts-docker/lab.mjs). FOLDER keeps the builds for a later run,
 // without the key that signed them.
 //
+// One lab runs at a time, and only where there is room for it. It fails when any other container of the machine changed
+// meanwhile, whoever did that.
+//
 // The container lives as long as this script: it ends when its input does, also after kill -9, and Docker then removes
 // it with its volumes. The next run removes what is left all the same, such as after Docker itself was killed.
 import { spawn } from 'node:child_process';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readlinkSync } from 'node:fs';
-import { readdir, readFile, rename, rm } from 'node:fs/promises';
+import { readdir, readFile, rename, rm, statfs } from 'node:fs/promises';
 import { cpus, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { docker, lines, seconds, sh, until, wait } from './parts-docker/run.mjs';
+import { docker, lines, seconds, sh, until } from './parts-docker/run.mjs';
 
 const REPO = fileURLToPath(new URL('..', import.meta.url));
 const IMAGE = 'docker:28.5.2-dind', LABEL = 'pro.shebang.tubs.parts-lab';
 const TOOLS = ['nodejs', 'git', 'openssl', '7zip', 'tar'];
 const LAB_FILES = ['ops/parts-docker', 'ops/parts-docker.mjs'];
+/** Docker gives a name once, so this one keeps a second lab from starting, also in the same moment. */
+const NAME = 'parts-lab';
+/**
+ * What the lab may need. root has a number of inotify instances for the whole machine, in all of its Dockers, and every
+ * container that runs takes one: without any left, others can't start or stop working. The lab was measured to take 19
+ * of them, and 6.4 GB.
+ */
+const INSTANCES = 19 + 9, DISK = 10e9;
 /**
  * Inside: Docker, then nothing but waiting for this script to be gone.
  *
@@ -41,11 +52,23 @@ const INSIDE = String.raw`dind sh -c '
 ' >/lab/dockerd.log 2>&1 &
 exec cat >/dev/null`;
 
+/**
+ * How many inotify instances root has, by looking at every process, which uses none. One that a process has from its
+ * parent, with the same number and the same watches, is the parent's.
+ */
+const COUNT = String.raw`cd /proc; n=0
+for p in [0-9]*; do
+  set -- $(awk '/^PPid/ {p = $2} /^Uid/ {print p, $2}' $p/status 2>/dev/null)
+  [ "$2" = 0 ] || continue
+  for fd in $(ls -l $p/fd 2>/dev/null | awk '$NF == "anon_inode:inotify" {print $(NF - 2)}'); do
+    grep -q ^inotify $p/fdinfo/$fd 2>/dev/null && cmp -s $p/fdinfo/$fd $1/fdinfo/$fd 2>/dev/null || n=$((n + 1))
+  done
+done
+echo $n`;
+
 process.env.DOCKER_CONTEXT = 'default';
 const { values: options } = parseArgs({ options: { builds: { type: 'string' } } });
-const name = 'parts-lab-' + randomBytes(4).toString('hex');
 const builds = options.builds && path.resolve(options.builds), made = builds && path.join(builds, 'made.json');
-const partial = builds && `${builds}.partial-${name}`;
 
 // --- whose container it is -----------------------------------------------------
 
@@ -64,6 +87,7 @@ const here = {
   space: readlinkSync('/proc/self/ns/pid').replace(/\D/g, ''),
 };
 const owner = [here.machine, here.boot, here.space, process.pid, startOf(process.pid)].join('.');
+const partial = builds && `${builds}.partial-${owner}`;
 
 /** Whether the run that made something has ended. Undefined when that can't be seen from here. */
 function hasEnded(of) {
@@ -73,19 +97,17 @@ function hasEnded(of) {
   return space === here.space ? startOf(pid) !== start : undefined;
 }
 
-/** The containers and the volumes of all runs of the lab, by name, each with its owner. */
+/** The containers and the volumes of all runs of the lab, by id, each with its owner. */
 const labelled = async (field, ...list) =>
   lines(await docker(...list, '--filter', `label=${LABEL}`, '--format', `{{.${field}}} {{.Label "${LABEL}"}}`)).map((l) => l.split(' '));
-const containers = () => labelled('Names', 'ps', '-a');
+const containers = () => labelled('ID', 'ps', '-a', '--no-trunc');
 const volumes = () => labelled('Name', 'volume', 'ls');
 
-/** Removes what runs that have ended left. One that still runs, or may, is left alone. */
+/** Removes what runs that have ended left, and throws when one still runs, or may. */
 async function removeDead() {
   for (const [list, remove] of [[containers, ['rm', '-f', '-v']], [volumes, ['volume', 'rm']]]) {
     for (const [id, of = ''] of await list()) {
-      const ended = hasEnded(of);
-      if (ended === undefined) console.log(`Left alone, because its run may still be going: ${id}`);
-      if (!ended) continue;
+      if (!hasEnded(of)) throw Error(`another lab runs on this machine, or may: ${id}. There is room for one at a time`);
       const gone = async () => !(await list()).some(([other]) => other === id);
       // It ends by itself, and another run may be removing it too.
       if (await until(`${id} is gone`, 15, gone, 1000).catch(() => false)) continue;
@@ -95,14 +117,52 @@ async function removeDead() {
     }
   }
   if (!builds) return;
-  // Builds that are being copied out belong to a container of the same name, which is there until they are.
   const folder = path.dirname(builds), prefix = `${path.basename(builds)}.partial-`;
-  const copies = (await readdir(folder)).filter((file) => file.startsWith(prefix + 'parts-lab-'));
-  const there = new Set((await containers()).map(([id]) => id));
-  for (const copy of copies.filter((file) => !there.has(file.slice(prefix.length)))) {
+  for (const copy of (await readdir(folder)).filter((file) => file.startsWith(prefix))) {
+    if (!hasEnded(copy.slice(prefix.length))) continue;
     await rm(path.join(folder, copy), { recursive: true });
     console.log(`Removed what a run that was killed left: ${path.join(folder, copy)}`);
   }
+}
+
+// --- the rest of the machine ---------------------------------------------------
+
+/** Every container that is not the lab's, by id: its name, how it is and when it started. */
+async function others() {
+  const text = '{{.Id}} {{slice .Name 1}} ({{slice .Id 0 12}}), {{.State.Status}}, started {{.State.StartedAt}}';
+  const format = `{{if not (index .Config.Labels "${LABEL}")}}${text}{{end}}`;
+  // One can go between the two commands, and then both are done again.
+  const all = await until("the machine's containers are listed", 30, async () => {
+    const ids = lines(await docker('ps', '-aq', '--no-trunc'));
+    return ids.length ? lines(await docker('inspect', '--type', 'container', '--format', format, ...ids)) : [];
+  });
+  return new Map(all.map((line) => [line.slice(0, 64), line.slice(65)]));
+}
+
+function compare(before, after) {
+  const changed = [];
+  for (const [id, was] of before) if (after.get(id) !== was) changed.push(`${was}; now ${after.get(id) ?? 'gone'}`);
+  for (const [id, is] of after) if (!before.has(id)) changed.push(`${is}; new`);
+  if (!changed.length) return;
+  throw Error("containers that aren't the lab's changed while it ran. " +
+    `Something else on this machine may have done that:\n  ${changed.join('\n  ')}`);
+}
+
+/** Throws when the lab could take what others on this machine need. */
+async function needRoom() {
+  const { bavail, bsize } = await statfs(await docker('info', '--format', '{{.DockerRootDir}}'));
+  const gb = (bytes) => (bytes / 1e9).toFixed(1);
+  if (bavail * bsize < DISK) throw Error(`Docker's disk has ${gb(bavail * bsize)} GB free, and the lab may need ${gb(DISK)}`);
+  const limit = Number(readFileSync('/proc/sys/fs/inotify/max_user_instances', 'utf8'));
+  const count = ['run', '--rm', '--privileged', '--pid', 'host', '--network', 'none', '--label', `${LABEL}=${owner}`];
+  // The container that counts has one too, as the lab's own will.
+  const used = Number(await docker(...count, IMAGE, 'sh', '-c', COUNT)) - 1;
+  if (!(used > 0)) throw Error("can't tell how many inotify instances root has");
+  if (limit - used < INSTANCES) {
+    throw Error(`root has ${used} of its ${limit} inotify instances (fs.inotify.max_user_instances), and the lab may need ${INSTANCES}: ` +
+      'stop some containers, or raise the limit');
+  }
+  console.log(`Room for the lab: ${used} of ${limit} inotify instances are used, and ${gb(bavail * bsize)} GB are free`);
 }
 
 // --- this run's container ------------------------------------------------------
@@ -115,7 +175,7 @@ let child;
 function start() {
   const all = cpus().length;
   const volume = (target) => ['--mount', `type=volume,dst=${target},volume-label=${LABEL}=${owner}`];
-  child = spawn('docker', ['run', '-i', '--rm', '--init', '--privileged', '--name', name, '--label', `${LABEL}=${owner}`,
+  child = spawn('docker', ['run', '-i', '--rm', '--init', '--privileged', '--name', NAME, '--label', `${LABEL}=${owner}`,
     // The machine's own work comes first.
     '--cpus', String(all > 4 ? Math.ceil(all / 2) : all), '--cpu-shares', '512', '--memory', '8g', '--memory-swap', '8g',
     ...volume('/var/lib/docker'), ...volume('/lab'), ...(builds && existsSync(made) ? ['-v', `${builds}:/lab/builds:ro`] : []),
@@ -129,12 +189,12 @@ function start() {
   return ended;
 }
 
-const inside = (...args) => ['exec', '-i', name, ...args];
+const inside = (...args) => ['exec', '-i', mine.container, ...args];
 
 /** What a command prints, `git archive` or tar, unpacked in the container. */
 function send(to, ...command) {
-  const pipe = 'name="$1" to="$2"; shift 2; "$@" | docker exec -i "$name" tar x -C "$to"';
-  return sh('bash', ['-o', 'pipefail', '-c', pipe, 'bash', name, to, ...command], { cwd: REPO });
+  const pipe = 'id="$1" to="$2"; shift 2; "$@" | docker exec -i "$id" tar x -C "$to"';
+  return sh('bash', ['-o', 'pipefail', '-c', pipe, 'bash', mine.container, to, ...command], { cwd: REPO });
 }
 
 /** What the builds are made of: everything committed but documents and the lab, and how the lab changes it. */
@@ -144,13 +204,11 @@ async function recipeOf() {
   return createHash('sha256').update(files.join('\n')).update(changes).digest('hex');
 }
 
-/** Copies the builds out, all or nothing: another run may be filling the same folder. */
+/** Copies the builds out, all or nothing. */
 async function keepBuilds() {
-  await docker('cp', '-q', `${name}:/lab/builds`, partial);
-  await rename(partial, builds).then(() => console.log(`Kept the builds in ${builds}`), (err) => {
-    if (!existsSync(made)) throw err;
-    console.log(`Another run has filled ${builds} meanwhile, and its builds stay`);
-  });
+  await docker('cp', '-q', `${mine.container}:/lab/builds`, partial);
+  await rename(partial, builds);
+  console.log(`Kept the builds in ${builds}`);
 }
 
 async function lab() {
@@ -163,51 +221,60 @@ async function lab() {
     if (!kept && (await readdir(builds).catch(() => [])).length) throw Error(`${builds} is not empty`);
   }
   await removeDead();
+  await needRoom();
   const ended = start();
-  const early = ended.then((said) => { throw Error(`the container ended: ${said.slice(-2000)}`); });
+  const early = ended.then((said) => {
+    if (/name "?\/parts-lab"? is already in use/.test(said)) throw Error('another lab was started at the same time, and has the machine');
+    throw Error(`the container ended: ${said.slice(-2000)}`);
+  });
   early.catch(() => {});
   const work = async () => {
-    await until('the container is there', 300, async () => (mine.container = await docker('inspect', '--format', '{{.Id}}', name)));
+    const running = ['ps', '-q', '--no-trunc', '--filter', `name=^/${NAME}$`, '--filter', `label=${LABEL}=${owner}`];
+    await until('the container is there', 300, async () => (mine.container = await docker(...running)));
     const mounts = '{{range .Mounts}}{{if eq .Type "volume"}}{{println .Name}}{{end}}{{end}}';
-    mine.volumes = lines(await docker('inspect', '--format', mounts, name));
+    mine.volumes = lines(await docker('inspect', '--format', mounts, mine.container));
     await until('Docker runs in the container', 60, () => docker(...inside('docker', 'version')));
     await docker(...inside('sh', '-c', `apk add -q --no-cache ${TOOLS.join(' ')} && mkdir -p /lab/source /lab/builds`));
     await send('/lab/source', 'git', 'archive', 'HEAD');
     // The lab itself as it is in the checkout.
     await send('/lab/source', 'tar', 'c', ...LAB_FILES);
-    const code = await new Promise((resolve, reject) => {
+    const [code, signal] = await new Promise((resolve, reject) => {
       const command = inside('node', '/lab/source/ops/parts-docker/lab.mjs', recipe);
-      spawn('docker', command, { stdio: ['ignore', 'inherit', 'inherit'], detached: true }).on('error', reject).on('close', resolve);
+      spawn('docker', command, { stdio: ['ignore', 'inherit', 'inherit'], detached: true }).on('error', reject)
+        .on('close', (...how) => resolve(how));
     });
+    if (code === null) throw Error(`what ran the lab in the container was ended by ${signal}`);
     const sizes = lines(await docker(...inside('du', '-shx', '/var/lib/docker', '/lab'))).map((l) => l.split('\t')[0]);
     console.log(`Its volumes held ${sizes.join(' and ')}`);
     if (builds && !existsSync(made) && (await docker(...inside('ls', '/lab/builds'))).includes('made.json')) await keepBuilds();
-    if (code) throw Error('the lab failed');
+    if (code !== 0) throw Error('the lab failed');
   };
   await Promise.race([work(), early]);
 }
 
-/** Until Docker has had no container of this name for a while: one may still be appearing when this comes early. */
-async function removeContainer() {
-  child.kill('SIGKILL');
+const own = async (list) => (await list()).filter(([, of]) => of === owner).map(([id]) => id);
+
+/**
+ * Until Docker has had nothing of this run for a while: a container may still be appearing when this comes early, and
+ * its volumes, of some GB, go after it. What is still there after a minute is for clean() to name.
+ */
+async function removeContainers() {
+  child?.kill('SIGKILL');
   let calm = 0;
-  await until(`${name} is gone`, 60, async () => {
-    if (await docker('ps', '-aq', '--filter', `name=^/${name}$`)) {
-      calm = 0;
-      await docker('rm', '-f', '-v', name);
-    } else calm++;
+  await until("this run's container and volumes are gone", 60, async () => {
+    const ids = await own(containers);
+    calm = ids.length || (await own(volumes)).length ? 0 : calm + 1;
+    if (ids.length) await docker('rm', '-f', '-v', ...ids);
     return calm === 4;
-  }, 300);
+  }, 300).catch(() => {});
 }
 
 /** Removes the container, then looks for anything of this run without trusting that. */
 async function clean() {
-  if (child) await removeContainer();
+  await removeContainers();
   if (partial) await rm(partial, { recursive: true, force: true });
-  const left = [];
-  for (const [id, of] of [...await containers(), ...await volumes()]) if (of === owner) left.push(id);
-  const everyone = lines(await docker('ps', '-a', '--no-trunc', '--format', '{{.ID}} {{.Names}}')).flatMap((l) => l.split(' '));
-  if (everyone.includes(name) || everyone.includes(mine.container)) left.push(name);
+  const left = [...await own(containers), ...await own(volumes)];
+  if (mine.container && (await docker('ps', '-aq', '--no-trunc')).includes(mine.container)) left.push(mine.container);
   const all = new Set(lines(await docker('volume', 'ls', '-q')));
   for (const id of mine.volumes) if (all.has(id)) left.push(id);
   for (const file of await readdir(tmpdir())) if (file.startsWith('parts-lab-') && !inTmp.has(file)) left.push(path.join(tmpdir(), file));
@@ -222,18 +289,16 @@ for (const stream of [process.stdout, process.stderr]) stream.on('error', () => 
 const interrupted = new Promise((_, reject) => {
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT']) process.on(signal, () => reject(Error(`stopped by ${signal}`)));
 });
-try {
-  await Promise.race([lab(), interrupted]);
-} catch (err) {
+/** Runs one part of it, and says so when that fails. */
+const attempt = (part) => part().then(() => true, (err) => {
   process.exitCode = 1;
   console.error(`FAIL ${err.message}`);
-}
-try {
-  await clean();
-  console.log(`PASS this run's container and volumes are gone, after ${seconds()} s`);
-} catch (err) {
-  process.exitCode = 1;
-  console.error(`FAIL ${err.message}`);
+});
+let before;
+await attempt(() => Promise.race([others().then((all) => (before = all)).then(lab), interrupted]));
+if (await attempt(clean)) console.log(`PASS this run's container and volumes are gone, after ${seconds()} s`);
+if (before && await attempt(async () => compare(before, await others()))) {
+  console.log(`PASS the ${before.size} other containers of this machine are as they were`);
 }
 // What was interrupted may still be waiting for something.
 process.exit();

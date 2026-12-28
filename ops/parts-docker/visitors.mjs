@@ -11,19 +11,24 @@ const EVERY = 100;
 const TIMEOUT = 2000, SLOW = 500;
 /** How long after its container started a tub may still be starting itself. */
 const STARTING = 3000;
+/** The signals that end a container, and how long before its end the first of them can have come. */
+const ENDING = ['9', '15'], GRACE = 15_000;
+/** Docker notes a signal after it was sent. That was measured to take up to 2 ms on a machine with little to do. */
+const NOTED = 20;
 const time = (ms) => new Date(ms).toISOString().slice(11, 23);
 
 /** When each container was down, from Docker's own events. */
 export class Outages {
   #down = new Map();
-  #killed = new Map();
+  #told = new Map();
 
-  constructor() {
+  watch() {
     const command = ['events', '--filter', 'type=container', '--format', '{{json .}}'];
     const events = spawn('docker', command, { stdio: ['ignore', 'pipe', 'inherit'] });
-    createInterface({ input: events.stdout }).on('line', (line) => this.#note(JSON.parse(line)));
+    createInterface({ input: events.stdout }).on('line', (line) => this.note(JSON.parse(line)));
     events.on('close', () => (this.ended = true));
     this.stop = () => events.kill();
+    return this;
   }
 
   of(container) {
@@ -31,19 +36,18 @@ export class Outages {
     return this.#down.get(container);
   }
 
-  containers() {
-    return this.#down.keys();
-  }
-
-  #note({ Action: action, Actor: { Attributes: { name } }, timeNano }) {
+  /** One of Docker's events. */
+  note({ Action: action, Actor: { Attributes: { name, signal } }, timeNano }) {
     const at = timeNano / 1e6, outages = this.of(name), last = outages.at(-1);
     const isDown = last && last.up === undefined;
-    if (action === 'kill') this.#killed.set(name, at);
+    // SIGKILL comes after a SIGTERM that did not do.
+    if (action === 'kill' && ENDING.includes(signal) && !(this.#told.get(name) > at - GRACE)) this.#told.set(name, at);
     if ((action === 'die' || action === 'pause') && !isDown) {
       // It stops answering when it is told to stop, which is before it is gone.
-      const told = action === 'die' ? this.#killed.get(name) : undefined;
-      outages.push({ from: told > at - 15_000 ? told : at });
+      const told = action === 'die' ? this.#told.get(name) : undefined;
+      outages.push({ from: (told > at - GRACE ? told : at) - NOTED });
     }
+    if (action === 'start') this.#told.delete(name);
     if ((action === 'start' || action === 'unpause') && isDown) last.up = at;
   }
 }
@@ -57,12 +61,16 @@ export class Visitors {
 
   constructor(outages) {
     this.outages = outages;
+  }
+
+  start() {
     this.timer = setInterval(() => { for (const visitor of this.all.values()) void this.#ask(visitor); }, EVERY);
+    return this;
   }
 
   /**
-   * `needs` are the containers without which there is no answer. One that ends in - stands for all that begin so. Those in
-   * `taught` answer only once the container `by` has told them what to do after they started.
+   * `needs` are the containers without which there is no answer, by their whole names. Those in `taught` answer only once
+   * the container `by` has told them what to do after they started.
    */
   add(name, { port, path = '/', host, body, needs, taught = [], by }) {
     const request = { host: '127.0.0.1', port, path, agent: false, headers: { ...(host ? { host } : {}), connection: 'close' } };
@@ -129,34 +137,45 @@ export class Visitors {
 
   /** The restarts of what a visitor needs. */
   #outagesOf({ needs, taught, by }) {
-    const needed = [...this.outages.containers()].filter((c) => needs.some((n) => (n.endsWith('-') ? c.startsWith(n) : c === n)));
-    const own = needed.flatMap((container) => this.outages.of(container).map((o) => ({ container, ...o })));
+    const own = needs.flatMap((container) => this.outages.of(container).map((o) => ({ container, ...o })));
     for (const outage of own) {
       if (!taught.includes(outage.container) || !outage.up) continue;
       // Its teacher went down before it can have learnt anything.
       const teacher = this.outages.of(by).find((o) => o.from <= outage.up + STARTING && !(o.up <= outage.up));
-      if (teacher) outage.up = teacher.up;
+      if (teacher && !this.#hasWorked(outage, teacher.from)) outage.up = teacher.up;
     }
     return own;
   }
 
-  #isExcused(visitor, { from, to }) {
-    if (!this.#allowed.some((w) => w.names.includes(visitor.name) && from <= w.to && to >= w.from)) return false;
-    return this.#outagesOf(visitor).some((o) => to >= o.from && from <= (o.up ?? Infinity) + STARTING);
+  /** Whether anyone got an answer through a container between its start and `end`, so that it had been taught. */
+  #hasWorked({ container, up }, end) {
+    const users = [...this.all.values()].filter((visitor) => visitor.taught.includes(container));
+    return users.some(({ answers }) => answers.some((a) => !a.bad && a.from >= up && a.to <= end));
   }
 
-  /** Throws for each bad answer that no restart of its own explains, and unless everyone was asked all the time. */
+  #isExcused({ name }, outages, { from, to }) {
+    if (!this.#allowed.some((w) => w.names.includes(name) && from <= w.to && to >= w.from)) return false;
+    return outages.some((o) => to >= o.from && from <= (o.up ?? Infinity) + STARTING);
+  }
+
+  /**
+   * Throws for each bad answer that no restart of its own explains, unless everyone was asked all the time, and when
+   * something that is needed is still down: that would explain every bad answer to come.
+   */
   check() {
     assert.ok(!this.outages.ended, "Docker's events ended, so the lab can't tell what restarted");
     assert.ok(this.all.size, 'nothing is asked');
-    const wrong = [];
+    const wrong = [], down = new Set();
     for (const visitor of this.all.values()) {
       const gap = Math.max(visitor.gap, Date.now() - visitor.last);
       assert.ok(gap < SLOW, `${visitor.name} was not asked for ${gap} ms, so the lab can't tell whether it answered`);
-      const unexcused = visitor.answers.filter((answer) => answer.bad && !this.#isExcused(visitor, answer));
+      const outages = this.#outagesOf(visitor);
+      for (const { container, up } of outages) if (up === undefined) down.add(container);
+      const unexcused = visitor.answers.filter((answer) => answer.bad && !this.#isExcused(visitor, outages, answer));
       wrong.push(...unexcused.map((answer) => this.#describe(visitor, answer)));
     }
     if (wrong.length) throw Error(`${wrong.length} requests failed or stalled that may not:\n  ${wrong.slice(0, 40).join('\n  ')}`);
+    assert.deepEqual([...down], [], 'these are still down');
   }
 
   #describe(visitor, { from, to, bad, step }) {
@@ -185,18 +204,25 @@ export class Visitors {
     say(step);
   }
 
-  /** Checks a last time, stops, and says how it went. */
-  async finish(who) {
-    await this.settle();
+  /** Checks a last time, says how it went, and stops. */
+  async finish(what) {
+    await this.report(what);
     clearInterval(this.timer);
+  }
+
+  /** Checks, says how it went, and counts anew. */
+  async report(what) {
+    await this.settle();
+    console.log(`${what}:`);
     for (const visitor of this.all.values()) {
       const bad = visitor.answers.filter((a) => a.bad), took = visitor.answers.filter((a) => !a.bad).map((a) => a.to - a.from);
       const outages = this.#outagesOf(visitor);
       // How long after its container was back a bad answer was still asked for.
       const after = ({ from, to }) => Math.min(...outages.filter((o) => to >= o.from).map((o) => from - (o.up ?? Infinity)));
       const latest = Math.round(Math.max(0, ...bad.map(after)));
-      console.log(`${who}: ${visitor.name}: ${took.length} good answers, the slowest in ${Math.max(...took)} ms; ` +
+      console.log(`  ${visitor.name}: ${took.length} good answers, the slowest in ${Math.max(...took)} ms; ` +
         `${bad.length} bad ones${bad.length ? `, all in a restart of its own or up to ${latest} ms after it` : ''}`);
     }
+    this.forget();
   }
 }

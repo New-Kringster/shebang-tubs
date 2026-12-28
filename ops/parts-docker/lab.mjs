@@ -33,7 +33,7 @@ async function archivesOf(version) {
 
 /** The first core on an empty folder brings its parts itself. */
 async function install(instance, version) {
-  say(`${instance.name}: starting ${version} on an empty folder`);
+  say(`starting ${version} on an empty folder`);
   await instance.up(version);
   await until('the parts are installed', 120, async () => (await instance.installed()) === version);
   const within = await docker('exec', instance.core, 'sh', '-c', 'ls -d /opt/sites /opt/mesh/dist 2>/dev/null || true');
@@ -43,7 +43,7 @@ async function install(instance, version) {
   return asked;
 }
 
-// --- one instance through both updates, and back -------------------------------
+// --- through both updates, and back --------------------------------------------
 
 async function connectAddresses(instance) {
   await instance.api('PUT', '/v1/services/consent', { agreed: true, terms: '2026-12-25' });
@@ -68,10 +68,11 @@ async function deployAll(instance) {
   await instance.deploy('fronted');
   await instance.deploySite('site');
   const front = [instance.helper('caddy'), instance.helper('tunnel-tubsdev')];
-  for (const [tub, own] of [['fronted', [`${instance.prefix}fronted-`]], ['site', instance.siteContainers()]]) {
+  // A shared site has a twin that answers by address.
+  for (const [tub, own] of [['fronted', instance.container('fronted', 'app')], ['site', instance.helper('sites-edge')]]) {
     await instance.api('PUT', `/v1/tubs/${tub}/domain`, {});
-    const host = `${tub}-${instance.name}.parts-lab.test`;
-    visitors.add(`${tub} by its address`, { port: 8080, host, body: tub, needs: [...front, ...own] });
+    const host = `${tub}-main.parts-lab.test`;
+    visitors.add(`${tub} by its address`, { port: 8080, host, body: tub, needs: [...front, own] });
   }
   await visitors.answer([...visitors.all.keys()], 60);
 }
@@ -124,18 +125,24 @@ async function refuseBadUpdates(instance, first, second, untouched) {
   await instance.github('fault?is=');
 }
 
-async function throughUpdates(instance, { first, second, next }, installed) {
+async function installAndDeploy(instance, { first }) {
   const { visitors } = instance;
   for (const image of imagesOf(first)) assert.ok(!(await hasImage(image)), `${image} was here before the core fetched it`);
   const asked = await install(instance, first);
   for (const { url } of await archivesOf(first)) assert.ok(asked.includes(url), `it did not download ${url}`);
   for (const image of imagesOf(first)) assert.ok(await hasImage(image), `${image} is not here`);
-  installed();
   await deployAll(instance);
+  const running = await instance.containers();
+  for (const { name, needs } of visitors.all.values()) {
+    for (const need of needs) assert.ok(running.has(need), `${name} needs ${need}, which isn't there`);
+  }
   visitors.forget();
   await visitors.settle();
   pass('the slim core downloaded its parts from the signed list, and all 5 tubs answer');
+}
 
+async function throughUpdates(instance, { first, second, next }) {
+  const { visitors } = instance;
   const helpers = ['caddy', 'sites', 'sites-edge', 'hub'].map((name) => instance.helper(name)).concat(instance.gateway);
   let before = await instance.containers();
   for (const name of [...helpers, instance.helper('tunnel-tubsdev')]) assert.ok(before.has(name), `${name} does not run`);
@@ -154,7 +161,7 @@ async function throughUpdates(instance, { first, second, next }, installed) {
     assert.deepEqual(differ(before, now), expected.sort());
     before = now;
   };
-  const sidecarOf = (tub) => imageOf(`${instance.prefix}${tub}-tubd-mesh-1`);
+  const sidecarOf = (tub) => imageOf(instance.container(tub, 'tubd-mesh'));
   const gateways = async () => [await imageOf(instance.gateway), await sidecarOf('mesh-a'), await sidecarOf('mesh-b')];
 
   await untouched('waiting for the second update', () => next);
@@ -239,20 +246,14 @@ async function throughUpdates(instance, { first, second, next }, installed) {
   await visitors.settle();
   await onlyReplaced(helpers, 'mesh-a', 'mesh-b');
   assert.deepEqual(await gateways(), [oldGateway, oldGateway, oldGateway]);
-  await visitors.finish(instance.name);
+  await visitors.report('Through the updates');
   pass(`finishing restarted the tubs it listed and no others, and all answered again after ${whole} s of at most ${FINISH}`);
 }
 
-// --- another instance, whose core starts without its parts ---------------------
+// --- a core that starts without its parts --------------------------------------
 
 async function withoutParts(instance, { first }) {
   const { visitors } = instance;
-  await install(instance, first);
-  await instance.deployPeers(['mesh-a', 'mesh-b']);
-  await instance.deploy('plain');
-  await instance.deploySite('site');
-  await visitors.answer([...visitors.all.keys()], 60);
-  visitors.forget();
   const before = await instance.containers();
   const waits = 'sites and the mesh wait for their parts, next attempt in five minutes: ';
   /** Starts the core again without the parts it had. */
@@ -268,7 +269,7 @@ async function withoutParts(instance, { first }) {
     await until(`the core says ${says}`, 60, async () => isSaid(await instance.logs(since)));
   };
   for (const [fault, says] of [['signature', 'the signature of the list of parts is wrong'], ['hash', 'its sha256 is wrong']]) {
-    await visitors.steady(`late: the core starts, and gets a ${fault} that is wrong`, async () => {
+    await visitors.steady(`the core starts without its parts, and gets a ${fault} that is wrong`, async () => {
       await startWithout(fault, says);
       await wait(5000);
     });
@@ -276,11 +277,11 @@ async function withoutParts(instance, { first }) {
   }
   pass('a core that starts without its parts, and gets a bad signature or a wrong hash, left everything running');
 
-  const gone = [instance.helper('sites'), instance.helper('hub'), instance.gateway];
+  const gone = [...['sites', 'sites-edge', 'hub'].map((name) => instance.helper(name)), instance.gateway];
   let core;
-  visitors.step('late: the core starts without parts and what ran on them, and GitHub is down');
+  visitors.step('the core starts without its parts and what ran on them, and GitHub is down');
   // The core tries again after five minutes.
-  await visitors.restart(['site', ...PEERS], 420, async () => {
+  await visitors.restart(['site', 'site by its address', ...PEERS], 420, async () => {
     await startWithout('down', 'fetch failed', ...gone);
     core = await instance.startOfCore();
     const site = { 'wrangler.json': '{"name":"another","assets":{"directory":"./public"}}', 'public/index.html': 'another' };
@@ -288,14 +289,14 @@ async function withoutParts(instance, { first }) {
     assert.equal(res.status, 503, await res.text());
     assert.deepEqual(differ(before, await instance.containers()), [...gone].sort());
     await instance.github('fault?is=');
-    visitors.step('late: GitHub is back');
+    visitors.step('GitHub is back');
     await until('the parts are installed', 330, async () => (await instance.installed()) === first);
   });
   await visitors.settle();
   assert.equal(await instance.startOfCore(), core, 'the core was restarted');
   assert.deepEqual(differ(before, await instance.containers()), [...gone].sort());
   await instance.waits([]);
-  await visitors.finish(instance.name);
+  await visitors.finish('Without the parts');
   pass('a core that started while GitHub was down said so, and its tubs came back with the parts, without a restart of the core');
 }
 
@@ -311,33 +312,29 @@ async function everything() {
 }
 
 /** Deletes the tubs, disconnects what the instance connected and takes the core down, as its owner would. */
-async function removeInstances(instances, empty, { second }) {
+async function removeInstance(instance, empty, { second }) {
   const news = async () => [...await everything()].filter((name) => !empty.has(name)).sort();
-  for (const instance of instances) {
-    const tubs = [...instance.visitors.all.keys()].filter((name) => !name.includes(' '));
-    for (const tub of tubs) await instance.api('DELETE', `/v1/tubs/${tub}?confirm=${tub}`);
-    const left = (await news()).filter((name) => tubs.some((tub) => name.split(' ')[1].startsWith(`${instance.prefix}${tub}`)));
-    assert.deepEqual(left, [], `tubd left these of the tubs it deleted from ${instance.name}`);
-  }
+  const tubs = [...instance.visitors.all.keys()].filter((name) => !name.includes(' '));
+  for (const tub of tubs) await instance.api('DELETE', `/v1/tubs/${tub}?confirm=${tub}`);
+  const isOfTub = (name) => tubs.some((tub) => name.split(' ')[1].startsWith(`${instance.prefix}${tub}`));
+  assert.deepEqual((await news()).filter(isOfTub), [], 'tubd left these of the tubs it deleted');
   pass('deleting the tubs left nothing of them in Docker');
-  for (const instance of instances) {
-    await instance.api('PUT', '/v1/instance', { mesh: false });
-    if (instance.services) await instance.api('DELETE', '/v1/tunnel');
-    await docker('compose', '-p', instance.project, '-f', `/lab/${instance.name}.json`, 'down', '-v');
-  }
-  // What the lab gave them.
+  await instance.api('PUT', '/v1/instance', { mesh: false });
+  await instance.api('DELETE', '/v1/tunnel');
+  await docker('compose', '-p', instance.project, '-f', instance.file, 'down', '-v');
+  // What the lab gave it.
   await docker('rm', '-f', 'frps');
   if (await hasImage(`shebang-tubs/tubd:${second}`)) await docker('image', 'rm', `shebang-tubs/tubd:${second}`);
-  for (const instance of instances) await docker('network', 'rm', instance.network);
+  await docker('network', 'rm', instance.network);
   const left = await news();
   // This is about Tubs, which has no way to remove an instance: it is said, and fails nothing.
-  say(`with the mesh and the addresses off and the cores down, Docker still has: ${left.map((name) => '\n  ' + name).join('') || 'nothing'}`);
+  say(`with the mesh and the addresses off and the core down, Docker still has: ${left.map((name) => '\n  ' + name).join('') || 'nothing'}`);
 }
 
 // --- all of it -----------------------------------------------------------------
 
 const arch = await docker('version', '--format', '{{.Server.Arch}}');
-const instances = [];
+let instance;
 try {
   await sh('sh', ['-c', `cd /lab && printf 'bindPort = 7000\\nvhostHTTPPort = 8080\\n' >frps.toml &&
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj '/CN=parts lab' \
@@ -345,22 +342,21 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 
   const both = await updates(process.argv[2]);
   await loadCore(both.first, arch);
   const empty = await everything();
-  const outages = new Outages();
-  const main = new Instance('main', 1, { outages, services: true, megabytes: 600 });
-  const late = new Instance('late', 2, { outages, megabytes: 400 });
-  instances.push(main, late);
-  for (const instance of instances) await instance.create(both.first);
-  // The images of the parts are there for both once one of them has loaded them: `main` has to be that one.
-  let installed;
-  const ready = new Promise((resolve) => (installed = resolve));
-  await Promise.all([throughUpdates(main, both, installed), ready.then(() => withoutParts(late, both)), both.next]);
-  await removeInstances(instances, empty, both);
+  instance = new Instance(new Outages().watch());
+  await instance.create(both.first);
+  const scenarios = async () => {
+    await installAndDeploy(instance, both);
+    await throughUpdates(instance, both);
+    await withoutParts(instance, both);
+  };
+  // A build that fails ends the lab at once.
+  await Promise.all([scenarios(), both.next]);
+  await removeInstance(instance, empty, both);
   pass(`every check, in ${seconds()} s`);
   process.exit();
 } catch (err) {
   console.error(`FAIL ${err.stack}`);
-  for (const { core } of instances) {
-    console.error(`\nThe last of ${core}:\n${await docker('logs', '--tail', '30', core).catch((e) => e.message)}`);
-  }
+  const log = instance && await docker('logs', '--tail', '30', instance.core).catch((e) => e.message);
+  if (log) console.error(`\nThe last of ${instance.core}:\n${log}`);
   process.exit(1);
 }

@@ -47,17 +47,17 @@ const siteFiles = (name) => ({
 });
 
 export class Instance {
-  /** `number` sets its networks and ports apart from the other instance's. */
-  constructor(name, number, { services = false, megabytes, outages }) {
-    Object.assign(this, { name, services, megabytes, visitors: new Visitors(outages) });
-    this.dir = `/lab/${name}`;
-    this.project = `core-${name}`;
-    this.core = `${this.project}-tubd-1`;
-    this.prefix = `${name}-`;
-    this.network = `lab-${name}`;
-    this.address = `10.200.${number}.1`;
-    this.tubNetworks = `10.200.${64 * number}.0/18`;
-    this.ports = 24_000 + 1000 * number;
+  dir = '/lab/main';
+  file = '/lab/main.json';
+  project = 'core-main';
+  core = `${this.project}-tubd-1`;
+  prefix = 'main-';
+  network = 'lab-main';
+  address = '10.200.1.1';
+  ports = 25_000;
+
+  constructor(outages) {
+    this.visitors = new Visitors(outages).start();
     this.origin = `http://localhost:${this.ports + 20}`;
     this.gateway = `tubd-${createHash('sha256').update(`${this.dir}/.tubd/mesh`).digest('hex').slice(0, 12)}-gateway`;
   }
@@ -67,7 +67,7 @@ export class Instance {
   /** Its disk, its network, and the stand-in for GitHub on that network. */
   async create(feed) {
     await mkdir(this.dir);
-    await sh('mount', ['-t', 'tmpfs', '-o', `size=${this.megabytes}m,mode=755`, 'tmpfs', this.dir]);
+    await sh('mount', ['-t', 'tmpfs', '-o', 'size=600m,mode=755', 'tmpfs', this.dir]);
     await sh('mount', ['--make-shared', this.dir]);
     await docker('network', 'create', '--subnet', this.address.replace(/1$/, '0/24'), '--gateway', this.address, this.network);
     fork(new URL('github.mjs', import.meta.url), [this.address, feed]);
@@ -76,14 +76,13 @@ export class Instance {
 
   /** Has the core of this version run, in place of the one that did. */
   async up(version) {
-    const file = `/lab/${this.name}.json`;
-    await writeFile(file, JSON.stringify({
+    await writeFile(this.file, JSON.stringify({
       services: { tubd: {
         image: `shebang-tubs/tubd:${version}`, stop_grace_period: '1s',
         environment: {
-          TUBD_DIR: this.dir, TUBD_PROJECT_PREFIX: this.prefix, TUBD_DASHBOARD_LABEL: this.name,
-          TUBD_PORT_RANGE: `${this.ports}-${this.ports + 19}`, TUBD_SUBNETS: this.tubNetworks,
-          TUBD_SERVICES_URL: this.services ? `http://${this.address}` : 'off', TUBD_TELEMETRY: 'off', TUBD_LIMITS: 'off', TUBD_DISKS: 'off',
+          TUBD_DIR: this.dir, TUBD_PROJECT_PREFIX: this.prefix, TUBD_DASHBOARD_LABEL: 'main',
+          TUBD_PORT_RANGE: `${this.ports}-${this.ports + 19}`, TUBD_SUBNETS: '10.200.64.0/18',
+          TUBD_SERVICES_URL: `http://${this.address}`, TUBD_TELEMETRY: 'off', TUBD_LIMITS: 'off', TUBD_DISKS: 'off',
           TUBD_GITHUB_CLIENT_ID: 'off', TUBD_MOBILE_CLIENT_ID: 'off', TUBD_CLOUDFLARE_CLIENT_ID: 'off', TUBD_REMOTE_DASHBOARD: '0',
           NODE_EXTRA_CA_CERTS: '/tls.pem',
         },
@@ -96,7 +95,7 @@ export class Instance {
       } },
       networks: { lab: { external: true, name: this.network } },
     }));
-    await docker('compose', '-p', this.project, '-f', file, 'up', '-d', '--pull', 'never', '--no-build');
+    await docker('compose', '-p', this.project, '-f', this.file, 'up', '-d', '--pull', 'never', '--no-build');
     await this.isUp();
   }
 
@@ -159,26 +158,26 @@ export class Instance {
     return readFile(`${from}.zip`);
   }
 
-  async deploy(name, files = tubFiles(name), needs = [`${this.prefix}${name}-`]) {
+  async deploy(name, files = tubFiles(name), needs = [this.container(name, 'app')]) {
     await this.api('PUT', `/v1/tubs/${name}?wait=true`, await this.zip(files));
     this.visitors.add(name, { port: await this.portOf(name), body: name, needs });
     await this.visitors.answer([name], 60);
   }
 
   deploySite(name) {
-    return this.deploy(name, siteFiles(name), this.siteContainers());
+    return this.deploy(name, siteFiles(name), [this.helper('sites')]);
   }
 
   async portOf(tub) {
     return (await this.api('GET', `/v1/tubs/${tub}`)).port;
   }
 
-  helper(name) {
-    return `tubd-${this.id}-${name}`;
+  container(tub, service) {
+    return `${this.prefix}${tub}-${service}-1`;
   }
 
-  siteContainers() {
-    return ['sites', 'sites-edge'].map((name) => this.helper(name));
+  helper(name) {
+    return `tubd-${this.id}-${name}`;
   }
 
   /** Two tubs on the mesh, of which this instance is the head. They also fetch each other's page over it. */
@@ -190,7 +189,7 @@ export class Instance {
     for (const name of names) await this.joinMesh(name);
     const { nodes } = await this.api('GET', '/v1/mesh');
     // A gateway that starts has no routes until the core gives it some.
-    const needs = [...names.map((name) => `${this.prefix}${name}-`), this.gateway];
+    const needs = [...names.flatMap((name) => this.visitors.all.get(name).needs), this.gateway];
     for (const [from, to] of [names, [...names].reverse()]) {
       const { dnsName } = nodes.find((node) => node.name.startsWith(to));
       this.visitors.add(`${from} to ${to}`, {
@@ -206,16 +205,18 @@ export class Instance {
       if (now.on && now.online) return true;
       if (!now.on) await this.api('PUT', `/v1/tubs/${tub}/mesh`, { on: true });
     });
+    this.visitors.all.get(tub).needs.push(this.container(tub, 'tubd-mesh'));
   }
 
   // --- what runs, and what waits -----------------------------------------------
 
   /** Its containers but the core, by name, with when each started. */
   async containers() {
-    const ids = lines(await docker('ps', '-aq'));
-    const all = lines(await docker('inspect', '--format', '{{.Name}} {{.Id}} {{.State.StartedAt}}', ...ids));
-    const isOurs = ([name]) => name.startsWith(this.prefix) || name.startsWith(this.helper('')) || name === this.gateway;
-    return new Map(all.map((l) => l.slice(1).split(/ (.*)/)).filter(isOurs));
+    // Only these are inspected: what a build runs in the same Docker can be gone by then.
+    const isOurs = (name) => name.startsWith(this.prefix) || name.startsWith(this.helper('')) || name === this.gateway;
+    const names = lines(await docker('ps', '-a', '--format', '{{.Names}}')).filter(isOurs);
+    const all = lines(await docker('inspect', '--type', 'container', '--format', '{{.Name}} {{.Id}} {{.State.StartedAt}}', ...names));
+    return new Map(all.map((l) => l.slice(1).split(/ (.*)/)));
   }
 
   /** Until exactly these restarts wait. */
