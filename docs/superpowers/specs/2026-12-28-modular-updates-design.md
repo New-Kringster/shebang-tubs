@@ -1,6 +1,6 @@
 # Updates in parts: patches and releases
 
-Waiting for Braven's approval. Nothing here is built.
+Braven reviewed this on 2026-12-28 and asked for one change, made below: instant patches, with the hours circle for releases only. Nothing here is built.
 
 ## Why
 Updating Tubs should be quick and light. A one-line dashboard fix today means a new 604 MB image and a restarted core, and nothing says beforehand whether apps will go down. An update should replace only what changed, restart only what must restart, and say so first.
@@ -11,7 +11,8 @@ Of 178 code changes between 1 and 28 December 2026, 49 touched only the dashboar
 - Tubs is updated in parts, like modules. Braven picks which parts an update contains, and only those are replaced.
 - Only what needs to restart restarts.
 - There are two kinds. A **patch** restarts no tub. A **release** restarts some or all of them. Any effect on a tub's uptime makes it a release.
-- The owner can let patches install by themselves, at any time.
+- With the Instant patches setting on, a patch installs as soon as it is out, at any hour.
+- The hours circle is for releases only.
 - A warning shows before an update begins, and it can be postponed or cancelled.
 - A nice loading screen shows while Tubs updates. When it reconnects, people are back where they were.
 - One update is a list of parts (approach 1 below).
@@ -81,7 +82,7 @@ Today it does. When tubd starts and the gateway image has changed, `refreshHubSi
 - **Mixed updates:** patch parts install first and release parts wait for the owner. If a patch part needs a waiting one, it waits too. The version reads "0.69.0" with "Mesh gateway waiting" until both are in.
 
 ## The updater
-- **Built in.** tubd checks the feed hourly and downloads and verifies parts ahead of time. For anything but `dashboard`, it starts a short-lived helper container from the core image already on the machine. The helper has the Docker socket and the state folder, and outlives tubd being replaced. It keeps a journal, so a crash or power cut resumes or rolls back.
+- **Built in.** tubd checks the feed every five minutes, asking only whether it changed, and downloads and verifies parts ahead of time. For anything but `dashboard`, it starts a short-lived helper container from the core image already on the machine. The helper has the Docker socket and the state folder, and outlives tubd being replaced. It keeps a journal, so a crash or power cut resumes or rolls back.
 - **It reuses** the verification, health check, journal and rollback in `ops/releases.mjs`, which is moved rather than written twice. The `daemons` section of the host runner is retired.
 - **Replacing the core:** the helper makes a new container with the same settings, name, networks, mounts and Compose labels, changing only the image. It keeps the old container, stopped, until the new one is healthy with the right version and instance id.
 - **State:** the small state files in `.tubd` are copied first, and put back only by an automatic rollback, before anyone can use the new core. Tubs' data is never touched. State gets a format number, and a new core keeps writing what the previous version can read. When a version can't, going back to before it is not offered. A core refuses to start on a format it doesn't know, and says which version to use.
@@ -89,11 +90,11 @@ Today it does. When tubd starts and the gateway image has changed, `refreshHubSi
 - **`docker compose up` by hand** with an old compose file could bring an old core back. `compose.yaml` and `setup/` therefore take the image from the instance's `.env`, which the helper keeps current when it can find it. Otherwise the Updates section says which line to change.
 - **Several machines:** the owner approves once, on the leader, as now, and the list names the affected tubs on every machine. Each machine runs its own updater, one at a time, with the leader last. A machine that is offline, source-built, run by Desktop or on another channel doesn't hold the leader back for more than a day, unless a part's `needs` say the leader can't go first.
 - **Waiting for work:** an update starts only when no deploy, build, snapshot, restore, export, import or upload is running. New ones wait once the countdown ends. An update that is due says what it is waiting for.
-- **Rolling back:** a failed health check restores the previous parts by itself and turns automatic patches off for that version. Going back by hand stays in Details and history, for the parts of the last update.
-- **Proof:** the updater compares every tub container's start time before and after. If a patch restarted one, history says so and automatic patches turn off.
+- **Rolling back:** a failed health check restores the previous parts by itself and doesn't try that version again by itself. Going back by hand stays in Details and history, for the parts of the last update.
+- **Proof:** the updater compares every tub container's start time before and after. If a patch restarted one, history says so and Instant patches turns off.
 
 ## When it happens
-- **Patches:** one switch, "Install patches automatically". It is off until the owner turns it on, and existing choices carry over. On means any time of day.
+- **Patches:** one switch, "Instant patches". On, a patch installs as soon as the instance finds it, after the warning and any running work. Off, it waits for the owner to press Update. It is off until the owner turns it on, and whoever has automatic updates on now keeps it on.
 - **Releases** never start by themselves. The owner presses Update, sees the tubs that will restart, and picks Now or a time.
 - **The hours circle** moves from automatic updates to releases: it sets the quiet hours that "Tonight" uses. Patches no longer have hours.
 - **The warning** counts down 60 seconds on every open dashboard. If no dashboard has been open in the last minute, a patch starts without one. A scheduled release does too, since the owner already agreed to it.
@@ -131,7 +132,7 @@ Each stage ships and is useful alone.
 1. **Parts:** split the image, stop the startup restarts, and build and sign lists, with the nightly job.
 2. **Updater:** the helper, kinds, waiting, rollback, and Settings.
 3. **Dashboard:** the warning, the loading screen and returning to place.
-4. **Forwarder:** last, because everything before it works without it. Automatic patches just run less often on the instances it is for.
+4. **Forwarder:** last, because everything before it works without it. Instant patches just run less often on the instances it is for.
 
 ## Checks
 - The forwarder keeps serving while tubd is stopped, and drops a revoked address as soon as tubd is back.
