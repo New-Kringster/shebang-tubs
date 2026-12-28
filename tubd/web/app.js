@@ -503,8 +503,10 @@ function showTip(el) {
   tip.style.left = `${Math.max(8, Math.min(r.left + r.width / 2 - w / 2, innerWidth - w - 8))}px`;
   tip.style.top = `${r.top - ht - 8 >= 8 ? r.top - ht - 8 : r.bottom + 8}px`;
 }
+/** Where the pointer last pressed: what comes to lie under it there, as a popup closes, was not pointed at. */
+let pressedAt = '';
 document.addEventListener('pointerover', (e) => {
-  if (e.pointerType === 'touch' || !(e.target instanceof Element)) return;
+  if (e.pointerType === 'touch' || !(e.target instanceof Element) || pressedAt === `${e.clientX} ${e.clientY}`) return;
   const el = e.target.closest('[data-tip], [data-tip-mini]');
   if (el && el !== tipped) showTip(el);
   else if (!el && tipped) hideTip();
@@ -515,7 +517,10 @@ document.addEventListener('focusin', (e) => {
   if (el?.matches(':focus-visible')) showTip(el);
 });
 document.addEventListener('focusout', () => tipped && hideTip());
-document.addEventListener('pointerdown', () => tipped && hideTip(), { capture: true });
+document.addEventListener('pointerdown', (e) => {
+  pressedAt = `${e.clientX} ${e.clientY}`;
+  if (tipped) hideTip();
+}, { capture: true });
 document.addEventListener('keydown', (e) => e.key === 'Escape' && hideTip());
 addEventListener('scroll', () => tipped && hideTip(), { capture: true, passive: true });
 setInterval(() => tipped && !tipped.isConnected && hideTip(), 500);
@@ -2579,12 +2584,19 @@ function folderTile(name, members, refresh) {
 /**
  * A folder drawn as one: a tab and back, up to three sheets for what it
  * holds, and a front with its name. The CDN and the tubs page share it.
- * @param {{ sheets: Node[], name: HTMLElement, words: (Node | string | null)[], more: HTMLElement, color?: string }} o
+ * @param {{ sheets: Node[], name: HTMLElement, words: (Node | string | null)[], more: HTMLElement | null, color?: string }} o
  */
 function folderCard(o) {
   return tint(h('article', { class: 'folder-card' },
     h('div', { class: 'folder-sheets', 'aria-hidden': 'true' }, o.sheets),
     h('div', { class: 'folder-card-front' }, o.name, h('small', {}, o.words), o.more)), o.color);
+}
+
+/** Where a folder could be: its outline, in dots. */
+function folderOutline() {
+  const line = svgEl('svg', { viewBox: '0 0 232 142', preserveAspectRatio: 'none', 'aria-hidden': 'true' });
+  line.append(svgEl('path', { d: 'M16 2H86q7 0 11 5l7 9q3 4 9 4H216q14 0 14 14V126q0 14-14 14H16Q2 140 2 126V16Q2 2 16 2Z' }));
+  return line;
 }
 
 /** A folder's small icon, in its color. @param {string | undefined} color @param {number} size */
@@ -2880,35 +2892,118 @@ function inView(grid) {
   });
 }
 
-/** Puts a tub in a folder, a new one, or none. @param {Tub} t @param {() => Promise<void>} after */
+/** @param {number} n */
+const tubCount = (n) => `${n} tub${n === 1 ? '' : 's'}`;
+
+/**
+ * Puts a tub in a folder, a new one, or none. The folders are drawn as they
+ * are on the page. The one picked takes the tub in, and becomes that folder
+ * on the page behind.
+ * @param {Tub} t @param {() => Promise<void>} after
+ */
 async function folderPicker(t, after) {
-  /** @type {{ name: string, color?: string }[]} */
-  const folders = await api('GET', '/v1/groups').catch(() => []);
-  dialog((close) => {
-    /** @param {string | HTMLElement} ic @param {string} words @param {() => Promise<void>} go */
-    const choice = (ic, words, go, here = false) =>
-      h('button', { type: 'button', class: 'folder-choice', 'aria-current': here ? 'true' : undefined, onclick: async () => {
-        if (here) return close();
+  /** @type {[{ name: string, color?: string }[], Tub[]]} */
+  const [folders, tubs] = await Promise.all([api('GET', '/v1/groups').catch(() => []), api('GET', '/v1/tubs').catch(() => [])]);
+  const d = dialog((close) => {
+    let busy = false;
+    /** Runs a choice, with the others out of the way. @param {HTMLElement} el @param {() => Promise<unknown>} go @param {() => Promise<void>} [then] */
+    const choose = async (el, go, then) => {
+      if (busy) return;
+      busy = true;
+      el.classList.add('picked');
+      try {
+        await go();
+      } catch (err) {
+        busy = false;
+        el.classList.remove('picked');
+        toast(err instanceof Error ? err.message : 'Could not move the tub', 'bad');
+        return;
+      }
+      if (then) return then();
+      close();
+      await after();
+    };
+    /** @param {{ name: string, color?: string }} f */
+    const choice = (f) => {
+      const here = f.name === t.group;
+      const members = tubs.filter((x) => x.group === f.name);
+      const others = members.filter((x) => x.name !== t.name);
+      const name = h('button', { type: 'button', class: 'folder-card-name', 'aria-current': here ? 'true' : undefined, onclick: () => (here ? close() : choose(el, put, land)) }, f.name);
+      /** @param {Tub[]} inside */
+      const card = (inside) => folderCard({ sheets: inside.slice(0, 3).map((x) => tubMark(x)), name, words: [tubCount(inside.length)], more: here ? h('span', { class: 'folder-here' }, icon('check', 15)) : null, color: f.color });
+      const el = h('div', { class: 'folder-choice folder-tile' }, card(members));
+      const put = async () => {
+        el.replaceChildren(card([t, ...others]));
+        const mark = el.querySelector('.folder-sheets > *');
+        const dropped = calm() ? null : mark?.animate([{ transform: 'translateY(-64px) scale(1.15)', opacity: 0 }, { opacity: 1, offset: 0.35 }, { transform: 'none', opacity: 1 }], { duration: 380, easing: 'cubic-bezier(.3, 0, .2, 1)' }).finished;
         try {
-          await go();
-          close();
-          await after();
+          await Promise.all([putInFolder(t.name, f.name), dropped]);
         } catch (err) {
-          toast(err instanceof Error ? err.message : 'Could not move the tub', 'bad');
+          el.replaceChildren(card(members));
+          name.focus();
+          throw err;
         }
-      } }, typeof ic === 'string' ? icon(ic, 18) : ic, h('span', {}, words), here ? icon('check', 16) : null);
+      };
+      // The page behind has to show the folder before this one can go there.
+      const land = async () => {
+        await after().catch(() => undefined);
+        if (!d.open) return;
+        const from = /** @type {HTMLElement} */ (el.firstElementChild), box = from.getBoundingClientRect();
+        close();
+        landFolder(from, box, f.name, t.name);
+      };
+      return el;
+    };
+    const fresh = h('button', { type: 'button', class: 'no-folder folder-choice', onclick: () => choose(fresh, async () => {
+      /** @type {{ name: string }} */
+      const made = await api('POST', '/v1/groups', { tubs: [t.name] });
+      openFolder(made.name, after, { naming: true });
+    }) }, folderOutline(), h('span', {}, icon('plus', 20), h('strong', {}, 'New folder')));
+    const out = h('button', { type: 'button', class: 'btn btn-quiet', onclick: () => choose(out, () => putInFolder(t.name, null)) }, 'Take out of folder');
     return [
       headline(['Choose a folder for', t.name]),
-      h('div', { class: 'folder-choices' },
-        ...folders.map((f) => choice(folderGlyph(f.color, 18), f.name, () => putInFolder(t.name, f.name), f.name === t.group)),
-        choice('plus', 'New folder', async () => {
-          /** @type {{ name: string }} */
-          const made = await api('POST', '/v1/groups', { tubs: [t.name] });
-          openFolder(made.name, after, { naming: true });
-        }),
-        t.group ? choice('x', 'No folder', () => putInFolder(t.name, null)) : null),
+      h('div', { class: 'folder-choices' }, folders.map(choice), fresh),
+      t.group ? h('div', { class: 'actions' }, out) : null,
     ];
   }, `Choose a folder for ${t.name}`);
+  d.classList.add('folder-picker');
+}
+
+/**
+ * A folder picked in a popup becomes the same folder on the page: its card
+ * there, or its small icon where it is kept open or the tubs are a list.
+ * @param {HTMLElement} from @param {DOMRect} a where it was @param {string} folder @param {string} tub
+ */
+function landFolder(from, a, folder, tub) {
+  const f = CSS.escape(folder);
+  const card = /** @type {HTMLElement | null} */ (document.querySelector(`.gen-folder[data-in="${f}"], .folder-tile[data-folder="${f}"]`));
+  const spot = card ?? document.querySelector(`.folder-section[data-folder="${f}"] .folder-glyph, tr[data-tub="${CSS.escape(tub)}"] .folder-glyph`);
+  const b = spot?.getBoundingClientRect();
+  // What opened the popup may be gone from the page: the keyboard goes on from the folder.
+  const focus = () => {
+    if (document.activeElement === document.body) /** @type {HTMLElement | null | undefined} */ (card?.querySelector('.folder-card-name'))?.focus({ preventScroll: true });
+  };
+  if (calm() || !b?.width) return focus();
+  const copy = /** @type {HTMLElement} */ (from.cloneNode(true));
+  copy.style.cssText += `;position:fixed;margin:0;left:${a.x}px;top:${a.y}px;width:${a.width}px;height:${a.height}px;transform-origin:0 0`;
+  const layer = h('div', { class: 'popup dealing-back landing folder-tile', popover: 'manual', 'aria-hidden': 'true', inert: true }, copy);
+  document.body.append(layer);
+  layer.showPopover();
+  if (card) card.style.visibility = 'hidden';
+  const px = (/** @type {DOMRect} */ r) => ({ left: `${r.x}px`, top: `${r.y}px`, width: `${r.width}px`, height: `${r.height}px` });
+  const flight = copy.animate(card
+    ? [px(a), px(b)]
+    : [{ transform: 'none', opacity: 1 }, { opacity: 1, offset: 0.75 }, { transform: `translate(${b.x - a.x}px, ${b.y - a.y}px) scale(${b.width / a.width}, ${b.height / a.height})`, opacity: 0 }],
+  { duration: 520, easing: 'cubic-bezier(.45, 0, .1, 1)', fill: 'both' });
+  flight.finished.catch(() => undefined).then(async () => {
+    if (card) {
+      card.style.visibility = '';
+      focus();
+      // The page's own card may say more, so the copy fades into it.
+      await copy.animate({ opacity: [1, 0] }, { duration: 140, fill: 'both' }).finished.catch(() => undefined);
+    }
+    layer.remove();
+  });
 }
 
 /** A tub's own labels. Where it is listed has its own actions. @param {Tub} t @param {() => Promise<void>} after */
@@ -7642,23 +7737,21 @@ function generalPanel(name) {
   function folder(t, refresh) {
     const { group } = t;
     if (!group) {
-      const line = svgEl('svg', { viewBox: '0 0 232 142', 'aria-hidden': 'true' });
-      line.append(svgEl('path', { d: 'M16 2H86q7 0 11 5l7 9q3 4 9 4H216q14 0 14 14V126q0 14-14 14H16Q2 140 2 126V16Q2 2 16 2Z' }));
       return h('button', { type: 'button', class: 'no-folder', onclick: () => folderPicker(t, refresh) },
-        line, h('span', {}, h('strong', {}, 'Not in a folder'), h('small', {}, icon('plus', 14), 'Choose a folder')));
+        folderOutline(), h('span', {}, h('strong', {}, 'Not in a folder'), h('small', {}, icon('plus', 14), 'Choose a folder')));
     }
     /** @param {Tub[]} members */
     const card = (members) => folderCard({
       sheets: members.slice(0, 3).map((x) => tubMark(x)),
       name: h('button', { type: 'button', class: 'folder-card-name', onclick: () => openFolder(group, refresh, { members }) }, group),
-      words: [`${members.length} tub${members.length === 1 ? '' : 's'}`],
+      words: [tubCount(members.length)],
       more: menu(`Move ${name}`, [
         { icon: 'folder', label: 'Move to another folder', onclick: () => folderPicker(t, refresh) },
         { icon: 'x', label: 'Take out of folder', onclick: () => putInFolder(name, null).then(refresh, () => undefined) },
       ]),
       color: pageOrder.colors?.[group],
     });
-    const place = h('div', { class: 'gen-folder folder-tile' }, card([t]));
+    const place = h('div', { class: 'gen-folder folder-tile', dataset: { in: group } }, card([t]));
     tubsAndCore().then(({ tubs }) => {
       const others = tubs.filter((x) => x.group === group);
       if (others.length) place.replaceChildren(card([...others.filter((x) => x.name === name), ...others.filter((x) => x.name !== name)]));

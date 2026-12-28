@@ -703,6 +703,11 @@ export const SCREENS: Screen[] = [
     await p.locator('.menu.open .menu-item', { hasText: 'Move to folder' }).click();
     await p.waitForSelector('dialog[open] .folder-choice');
   } },
+  { name: 'tubs-move-many', mode: 'folders', hash: '#/tub/jellyfin/general', ready: '.gen-folder .folder-card', screenOnly: true, then: async (p) => {
+    await p.locator('.gen-folder .menu .btn').click();
+    await p.locator('.menu.open .menu-item', { hasText: 'Move to another folder' }).click();
+    await p.waitForSelector('.folder-picker .folder-here');
+  } },
   { name: 'tubs-core', mode: 'mesh-own', hash: '#/tubs', ready: '.core-group .group-open', screenOnly: true, then: async (p) => {
     await p.locator('.core-group .group-open').click();
     await p.waitForSelector('dialog.folder-dialog .core-tile');
