@@ -301,6 +301,11 @@ describe('answering, over HTTP', () => {
     await writeFile(file, JSON.stringify(state));
     await writeFile(path.join(tub('mine'), '.env'), 'STRIPE_SECRET_KEY=sk-the-owners\n');
     assert.deepEqual(await store.settleSetups(), [], 'having it is not the owner saying so');
+    // Its new value, or an agent passing it on, is not that either.
+    await store.setSharedKey('STRIPE_SECRET_KEY', 'sk-next', { by: 'owner' });
+    await store.setEnvKeys('mine', { STRIPE_SECRET_KEY: 'sk-next' }, { by: 'agent' });
+    await store.setSharedKey('STRIPE_SECRET_KEY', 'sk-the-owners', { by: 'owner' });
+    assert.deepEqual(await store.settleSetups(), []);
     assert.deepEqual((await list()).find((r) => r.tub === 'mine')!.saved, ['STRIPE_SECRET_KEY']);
     assert.equal((await answer({ step: 'values', state: 'done', answer: {}, saved: ['STRIPE_SECRET_KEY'] }, owner(), 'mine')).body.state, 'done');
     assert.deepEqual(JSON.parse(await readFile(file, 'utf8')).tubs.mine.granted, ['STRIPE_SECRET_KEY']);
@@ -319,6 +324,8 @@ describe('answering, over HTTP', () => {
     const after = JSON.parse(await readFile(file, 'utf8')).tubs;
     assert.deepEqual([after.theirs.outside, after.theirs.granted], [true, ['STRIPE_SECRET_KEY']]);
     assert.equal(after.mine.outside, undefined, 'GitHub is not connected: it is asked later');
+    await store.clearSource('mine');
+    assert.equal(JSON.parse(await readFile(file, 'utf8')).tubs.mine.outside, true, 'what said whose it is goes, so it is settled first');
     await store.removeSharedKey('NEW_KEY');
   });
 

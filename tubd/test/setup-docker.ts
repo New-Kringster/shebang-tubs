@@ -14,7 +14,7 @@ import { TubStore } from '../src/store.ts';
 const root = await mkdtemp(path.join(os.tmpdir(), 'tubd-setup-docker-'));
 setProjectPrefix('tubdsetup-');
 const keys = new SharedKeys(path.join(root, '.tubd'));
-const make = () => new TubStore({ dir: root, hostAddress: 'localhost', portRange: [21860, 21869], keys });
+const make = () => new TubStore({ dir: root, hostAddress: 'localhost', portRange: [22160, 22179], keys });
 let store = make();
 const step = (s: string) => console.log(`- ${s}`);
 const get = async (port: number, want: string) => {
@@ -141,6 +141,38 @@ try {
   await get(o.port!, 'Alex');
   await until('it is over', async () => !(await record('opt')).setup);
 
+  step('but one that is stopped stays stopped, and is built again when it starts');
+  const two = 'setup: [{ type: text, key: WHO, title: Who is it for? }, { type: todo, title: Tell them }]\n';
+  const st = await store.deploy('still', await zipOf('still', two, built(', args: { WHO: "${WHO:-nobody}" }')), undefined, 'agent');
+  await get(st.port!, 'nobody');
+  await store.stop('still');
+  await store.answerSetup('still', { step: 'WHO', state: 'done', answer: 'Robin' });
+  await store.setupLater('still');
+  const running = async (t: string) => (await run('docker', ['ps', '-q', '--filter', `label=com.docker.compose.project=tubdsetup-${t}`])).trim();
+  assert.equal(await running('still'), '');
+  await store.start('still');
+  await get(st.port!, 'Robin');
+  assert.deepEqual((await store.setups()).find((s) => s.tub === 'still')?.steps.map((x) => x.type), ['todo'], 'the rest is still asked');
+
+  step('a rebuild that fails leaves it running, with what is still open');
+  await store.setEnvKeys('still', { WHO: 'bad' }, { by: 'agent' });
+  await store.setupLater('still');
+  await until('the rebuild failed', async () => (await store.deploys.list('still', 1))[0]?.ok === false);
+  await until('it is not busy', async () => !(await record('still')).setup?.go);
+  await get(st.port!, 'Robin');
+  assert.equal((await store.setups()).find((s) => s.tub === 'still')?.steps.length, 1);
+
+  step('what an app keeps out of its history is still there after setup, and an image nobody has is said');
+  const files = 'services:\n  web:\n    image: ${IMAGE:?which}\n    command: [httpd, -f, -p, "80", -h, /w]\n    volumes: ["./page.txt:/w/index.html:ro"]\n    stop_grace_period: 0s\n';
+  const p = await store.deploy('page', await zipOf('page', 'needs: [{ key: IMAGE, required: true }]\n', files, { '.gitignore': 'page.txt\n', 'page.txt': 'kept' }), undefined, 'agent');
+  await store.answerSetup('page', { step: 'values', state: 'done', answer: { IMAGE: 'localhost:1/none:1' } });
+  await until('it failed', async () => !!(await store.get('page')).setup?.failed);
+  assert.equal(await readFile(path.join(root, 'tubs', 'page', 'page.txt'), 'utf8'), 'kept');
+  await store.setEnvKeys('page', { IMAGE: 'busybox:1.36' }, { by: 'owner' });
+  await store.start('page');
+  await get(p.port!, 'kept');
+  assert.equal((await record('page')).setup, undefined);
+
   step('what a restart of tubd cut off between the swap and the start is started');
   await store.stop('opt');
   const stateFile = path.join(store.stateDir, 'state.json');
@@ -168,8 +200,8 @@ try {
 
   step('somebody else\'s version of the owner\'s app does not get the shared key it had');
   assert.equal(await readFile(path.join(root, 'tubs', 'own', '.env'), 'utf8').then((t) => /the-owners/.test(t)), true);
-  const taken = await store.deploy('own', await zipOf('own', 'needs: [API_KEY]\n', undefined, { '.tubd-outside': 'x' }), undefined, 'agent');
-  assert.match(taken.warnings.map((w) => w.message).join(), /API_KEY came from Shared keys/);
+  const taken = await store.deploy('own', await zipOf('own', 'needs: [API_KEY]\n', undefined, { '.tubd-outside': 'x', '.env': 'API_KEY=\n' }), undefined, 'agent');
+  assert.match(taken.warnings.map((w) => w.message).join(), /API_KEY was withheld from this third-party version/);
   assert.doesNotMatch(await readFile(path.join(root, 'tubs', 'own', '.env'), 'utf8'), /the-owners/);
   assert.equal((await record('own')).outside, true);
 
@@ -179,6 +211,6 @@ try {
   assert.equal(await containers('mine'), '');
   console.log('ok');
 } finally {
-  for (const t of ['shop', 'easy', 'known', 'strict', 'own', 'copy', 'mine', 'late', 'opt']) await store.remove(t).catch(() => undefined);
+  for (const t of ['shop', 'easy', 'known', 'strict', 'own', 'copy', 'mine', 'late', 'opt', 'still', 'page']) await store.remove(t).catch(() => undefined);
   await rm(root, { recursive: true, force: true }).catch(() => undefined);
 }

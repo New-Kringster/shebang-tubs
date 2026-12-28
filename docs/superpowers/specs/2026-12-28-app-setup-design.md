@@ -48,6 +48,7 @@ use, not fail to start or show a list of variable names.
   says **Couldn't start after setup**, and **Start** tries again. So does a
   corrected value set with `--apply`.
 - An optional answer that goes into the image of a running app builds it again.
+  A stopped app stays stopped, and is built when it next starts.
 
 ## Keys and apps by other people
 

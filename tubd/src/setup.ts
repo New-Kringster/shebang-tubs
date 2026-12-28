@@ -51,13 +51,14 @@ export interface SetupRecord {
   withheld?: string[];
   /** Services whose image came with the app, not built here. */
   images?: string[];
-  /** An answer goes into an image it already runs from: it is built again at the end. */
+  /** An answer goes into an image it already has: it is built again at the end, or when it next starts. */
   rebuild?: true;
   /**
    * Answered, and about to be started (or updated). Kept until that is done, so a restart of tubd in between doesn't
-   * lose it. With `hold` nothing of it runs yet; without, the new version is in place and being started.
+   * lose it. With `hold` nothing of it runs yet; without, the new version is in place and being started. `rebuild`: it
+   * was stopped, so it stays stopped until someone starts it.
    */
-  go?: 'start' | 'update';
+  go?: 'start' | 'update' | 'rebuild';
   /** Why it did not start after its last answer. Start tries again. */
   failed?: string;
 }
