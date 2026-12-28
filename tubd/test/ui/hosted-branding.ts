@@ -11,11 +11,14 @@ try {
     page.on('pageerror',e=>console.error(e.message));
     await page.context().addCookies([{name:'mock',value:'relay-hosted',url:mock.url}]);
     await page.goto(mock.url+'/#/settings/mesh');
-    await page.waitForSelector('.relay-ports h3 img');
-    for(const [key,label] of Object.entries({broker:'Shebang MQTT & TURN',ports:'Shebang Port Relay'})){
-      const heading=page.locator('[data-service='+key+'] h3').first();
-      assert.equal(await heading.textContent(),label);
-      assert.equal(await heading.locator('img').getAttribute('src'),'/brands/shebang.svg');
+    // What Shebang runs says so once, in the popup its row opens.
+    for(const key of ['mqtt','turn','ports']){
+      await page.click('[data-service='+key+'] .svc-name');
+      const host=page.locator('.relay-dialog .service-host');
+      assert.equal(await host.locator('strong').textContent(),'Shebang');
+      assert.equal(await host.locator('img').getAttribute('src'),'/brands/shebang.svg');
+      await page.keyboard.press('Escape');
+      await host.waitFor({state:'detached'});
     }
     console.log('PASS',width,'hosted branding');
     await page.close();

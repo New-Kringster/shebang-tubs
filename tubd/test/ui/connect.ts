@@ -16,7 +16,7 @@ try {
     const open=async(mode:string,section='sharing')=>{
       await page.context().addCookies([{name:'mock',value:mode,url:mock.url}]);
       await page.goto(mock.url+'/?mode='+mode+'#/settings/'+section);
-      await page.waitForSelector(section==='public'?'.address-list':section==='sharing'?'.share-panel':section==='services'?'[data-section=services] .svc-inc':'.relay-service');
+      await page.waitForSelector(section==='public'?'.address-list':section==='sharing'?'.sharing-grid :is(.share-panel, .identity-card)':section==='services'?'[data-section=services] .svc-inc':'[data-section=relay] .svc-inc');
     };
     await open('services-unlinked','services');
     const unlinked=page.locator('[data-section=services].needs-account');
@@ -42,7 +42,7 @@ try {
     await page.waitForURL('**/#/settings/services');
     await page.locator('.connect-card a').waitFor();
     assert.equal(writes.length,0);
-    const services = page.locator('.svc-inc .switch');
+    const services = page.locator('[data-section=services] .svc-inc .switch');
     await page.waitForSelector('.svc-inc .switch');
     assert.equal(await services.count(),8);
     const changes:unknown[]=[];
@@ -54,9 +54,9 @@ try {
       const sw=services.nth(index);
       await sw.click();
       await page.click('.confirm-dialog .btn-primary');
-      await page.waitForSelector('.svc-inc .switch:not(:checked):enabled');
+      await page.waitForSelector('[data-section=services] .svc-inc .switch:not(:checked):enabled');
       await sw.click();
-      await page.waitForSelector('.svc-inc .switch:not(:checked)',{state:'detached'});
+      await page.waitForSelector('[data-section=services] .svc-inc .switch:not(:checked)',{state:'detached'});
       assert.deepEqual(changes.splice(0),[{service,enabled:false},{service,enabled:true}]);
     }
     const compare=page.locator('.limits-disclosure');
@@ -67,10 +67,9 @@ try {
     await compare.click();
     assert.equal(await page.locator('.limits-panel').evaluate(el=>el.hasAttribute("inert")),true);
     await open('relay-hosted','mesh');
-    const email=page.locator('.email-relay');
-    await email.getByRole('heading',{name:'Email',exact:true}).waitFor();
-    assert.equal(await email.getByText(/Setup|Configure/).count(),0);
-    await email.getByText('Apps').click();
+    const email=page.locator('[data-service=email]');
+    assert.equal(await email.getByText(/Set up|Configure/).count(),0);
+    await email.locator('.svc-name').click();
     await page.locator('.relay-dialog').getByText('flashdeck',{exact:true}).waitFor();
     assert.equal(await page.locator('.relay-dialog').getByText('notes',{exact:true}).count(),0);
     await page.getByText('Shebang · 16 emails · 24h').waitFor();
@@ -97,9 +96,9 @@ try {
     assert.equal(await page.locator('.limits-disclosure,.access-table').count(),0);
     assert.deepEqual(await page.locator('.svc-inc [data-hosted]').evaluateAll(xs=>xs.map(x=>x.getAttribute('data-hosted'))),['sbis','mesh']);
     await open('no-services','mesh');
-    assert.equal(await page.locator('.relay-service .switch,.relay-service .broker-part,.relay-ports .switch').count(),0);
-    assert.doesNotMatch(await page.locator('.relay-service').innerText(),/Shebang|unavailable/);
-    await page.locator('.relay-service .service-setup').click();
+    assert.equal(await page.locator('[data-section=relay] .switch').count(),0);
+    assert.doesNotMatch(await page.locator('[data-section=relay] .svc-incs').innerText(),/Shebang|unavailable/);
+    await page.locator('[data-service=turn] .service-setup').click();
     assert.equal(await page.locator('.relay-options [data-kind=shebang]').count(),0);
     await open('relay-directory');
     assert.equal(await page.locator('[data-section=sharing] .connect-card').count(),0);
@@ -127,7 +126,7 @@ try {
     await page.waitForSelector('.connect-card:not([inert]) .switch');
     assert.deepEqual(writes.pop(),{kind:'connect',enabled:false});
     await page.goto(mock.url+'/?mode=relay-connect#/settings/mesh');
-    await page.click('[data-service=broker] .service-setup');
+    await page.click('[data-service=mqtt] .service-setup');
     assert.equal(await page.locator('[data-section=mesh] .connect-card').count(),0);
     await page.waitForSelector('[data-kind=shebang] img');
     await page.click('.head-choice');
@@ -135,12 +134,12 @@ try {
     await page.waitForSelector('.relay-dialog',{state:'detached'});
     assert.deepEqual(writes.pop(),{kind:'pair',service:'broker',peer:'east',host:'relay.example.com'});
     await open('relay-host','mesh');
-    await page.locator('[data-service=mqtt]').getByRole('button',{name:'Apps'}).click();
+    await page.click('[data-service=mqtt] .svc-name');
     await page.waitForSelector('.grant-row .mark');
     assert.match(await page.locator('.grant-stats').first().innerText(),/3 clients connected · 1,284 messages published since restart/);
     assert.doesNotMatch(await page.locator('.grant-list').innerText(),/TURN|CPU|RAM|Running/);
     await page.keyboard.press('Escape');
-    await page.locator('[data-service=turn]').getByRole('button',{name:'Apps'}).click();
+    await page.click('[data-service=turn] .svc-name');
     await page.waitForSelector('.grant-stats');
     assert.match(await page.locator('.grant-list').innerText(),/8 credentials issued/);
     assert.doesNotMatch(await page.locator('.grant-list').innerText(),/MQTT|messages|CPU|RAM/);
@@ -165,6 +164,7 @@ try {
     await page.click('.confirm-dialog .btn-danger');
     await page.getByRole('heading',{name:'Riley’s studio'}).waitFor({state:'detached'});
     await open('relay-connect');
+    await page.getByRole('button',{name:'Enter code'}).click();
     await page.getByLabel('Connect code',{exact:true}).fill('ABCDEFGHIJKLMNOPQRSTUVWXYZ');
     await page.getByRole('button',{name:'Connect',exact:true}).click();
     await page.getByRole('button',{name:'Disconnect'}).waitFor();
@@ -204,7 +204,7 @@ try {
     await page.context().grantPermissions(['clipboard-read','clipboard-write']);
     for(const service of ['broker','ports']){
       await open('relay-empty','mesh');
-      await page.click('[data-service='+service+'] .service-setup');
+      await page.click('[data-service='+(service==='ports'?'ports':'mqtt')+'] .service-setup');
       await page.click('.relay-options [data-kind=own]');
       const prompt=await page.getByLabel('Local setup prompt').inputValue();
       assert.ok(prompt.includes('service '+service+'.'));

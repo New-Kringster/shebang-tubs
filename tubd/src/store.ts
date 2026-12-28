@@ -2480,7 +2480,7 @@ export class TubStore {
     if (meta.relay) {
       const flags = relaySwitches(path.join(this.stateDir,'relay'));
       for (const service of meta.relay) if ((service==='mqtt' || service==='turn') && !flags[service])
-        throw new TubError(409,service.toUpperCase()+' is off. Turn it on in Settings → Mesh and relay.');
+        throw new TubError(409,service.toUpperCase()+' is off. Turn it on in Settings → App services.');
     }
     const hosted = !!meta.relay && usesHostedRelay(this.stateDir);
     if (hosted || !meta.relay) {
@@ -6045,9 +6045,9 @@ export class TubStore {
         if (id === 'addresses' && this.cfg.edge?.relayName)
           throw new TubError(409, 'Disconnect tubs.dev in Web addresses first so you keep access to this dashboard.');
         if (id === 'mesh' && this.meshOn && (this.cfg.instance?.meshHead?.kind ?? 'shebang') === 'shebang')
-          throw new TubError(409, 'Switch off the hosted mesh or choose another head in Mesh and relay first.');
+          throw new TubError(409, 'Switch off the hosted mesh or choose another head in Mesh first.');
         if (id === 'ports' && this.cfg.edge?.relayName && (await svc!.relayPorts(this.cfg.edge.relayName)).ports.length)
-          throw new TubError(409, 'Remove published ports in Mesh and relay first.');
+          throw new TubError(409, 'Remove published ports in App services first.');
       }
       const appServices = ['mqtt','turn','email','inbox'];
       const sync = (ids:string[]) => svc!.setAppServices(ids.filter(k => appServices.includes(k)));

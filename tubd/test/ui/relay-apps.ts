@@ -13,8 +13,8 @@ try {
     await p.goto(mock.url+'/#/settings/mesh');
     await p.waitForSelector('.mesh-setup-open');
     await p.waitForSelector('.service-setup');
-    assert.equal(await p.locator('.relay-heading').getByRole('button',{name:'Set up',exact:true}).count(),3);
-    assert.equal(await p.locator('.relay-heading [role=switch]').count(),0);
+    assert.equal(await p.locator('.svc-inc').getByRole('button',{name:/^Set up /}).count(),4);
+    assert.equal(await p.locator(':is([data-section=mesh], [data-section=relay]) [role=switch]').count(),0);
     await p.click('.mesh-setup-open');
     await p.locator('.mesh-heads .seg-opt').last().click();
     await p.locator('.head-choice').first().click();
@@ -29,7 +29,7 @@ try {
       return r.fulfill({json:writes.length?[]:[{name:'notes',grant:'abc',services:['mqtt'],hosted:false}]});
     });
     await p.reload();
-    await p.locator('[data-service=mqtt]').getByRole('button',{name:'Apps'}).click();
+    await p.click('[data-service=mqtt] .svc-name');
     await p.locator('.grant-row button').click();
     await p.keyboard.press('Escape');
     assert.deepEqual(writes,[]);

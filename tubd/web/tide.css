@@ -2889,8 +2889,6 @@ body .btn.finish-arranging {
 .relay-grid > [data-service],.relay-provider,.relay-grid > [role=alert] { grid-column: 1 / -1; }
 .relay-grid > [role=alert]:empty { display: none; }
 .relay-grid .relay-heading .switch { flex: none; margin: 0; }
-.relay-mesh .relay-heading { margin-bottom: 14px; }
-.relay-mesh .mesh-head > p:last-child { margin-bottom: 0; }
 .relay-provider { padding: 4px 2px; }
 .relay-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .relay-heading h3 { display: flex; align-items: center; gap: 10px; font-size: 18px; margin: 0; }
@@ -2902,8 +2900,6 @@ body .btn.finish-arranging {
 .relay-form .row { flex-wrap: wrap; }
 .relay-box { padding: 19px; min-width: 0; overflow-wrap: anywhere; }
 .relay-grid p { margin: 8px 0 14px; }
-.relay-service { display: flex; flex-direction: column; }
-.relay-hostname { margin-top: auto; font-size: 14px; }
 .relay-details { border-top: 1px solid var(--edge); margin-top: 14px; padding-top: 12px; font-size: 13px; color: var(--ink-2); }
 .relay-details summary { cursor: pointer; }
 .relay-details code { display: block; margin-top: 7px; overflow-wrap: anywhere; }
@@ -2914,7 +2910,7 @@ body .btn.finish-arranging {
 }
 
 /* Mesh and relay setup */
-.service-actions,.mesh-settings .mesh-switch { display:flex; align-items:center; gap:9px; flex-wrap:wrap; }
+.service-actions { display:flex; align-items:center; gap:9px; flex-wrap:wrap; }
 .relay-heading .switch { margin-left:5px; }
 .relay-grid .relay-box > p:last-child { margin-bottom:0; }
 .relay-grid .relay-box .relay-heading { flex-wrap:wrap; }
@@ -2943,7 +2939,7 @@ body .btn.finish-arranging {
   .relay-dialog .grid-2 { grid-template-columns:minmax(0,1fr); }
   .relay-dialog .relay-options .btn { font-size:12px; }
   .relay-dialog .relay-options .btn .icon { display:none; }
-  .service-actions,.mesh-settings .mesh-switch { gap:6px; }
+  .service-actions { gap:6px; }
 }
 
 .grant-row > .mark,.grant-row > .icon { flex:none; }
@@ -2986,8 +2982,6 @@ body .btn.finish-arranging {
   .svc-inc:has(.switch) { gap: 9px; padding: 12px; }
 }
 
-.broker-part { margin-top:14px; border-top:1px solid var(--edge); padding-top:14px; }
-.broker-part .relay-heading h3 { font-size:15px; }
 .connect-entry,.share-count,.share-choice { display:flex; align-items:center; gap:12px; min-width:0; }
 .connect-entry { align-items:flex-end; margin:10px 0; }
 .connect-entry > :first-child,.share-count > div,.share-choice > span { flex:1; margin:0; min-width:0; }
@@ -4180,11 +4174,11 @@ body .workspace .set-sec :is(.identity-card, .agent-row, .rule, .dash-box, .host
 .set-sec :is(.settings-facts, .agent-list, .svc-incs, .relay-grid, .rules, .rules-own, .keys-list, .sharing-grid, .host-choices, .update-panel, .update-box, .account-usage, .svc-footer, .signin-list, .address-list, .connect-rows, .old-images, .disks-body, .keys-card, .rules-card, .agent-host, .signins, .addresses, .dash-home, .account-meters) {
   display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; margin: 0; padding: 0; background: none; border: 0; border-radius: 0; box-shadow: none; max-width: none; overflow: visible;
 }
-body .workspace .set-sec :is(.identity-copy strong, .signin-text strong, .agent-main > strong, .svc-copy > strong, .relay-heading h3, .update-row strong, .address-name strong, .dash-host, .rule > span, .host-choices label, .mesh-identity strong) {
+body .workspace .set-sec :is(.identity-copy strong, .signin-text strong, .agent-main > strong, .svc-copy > strong, .relay-heading h3, .update-row strong, .address-name strong, .dash-host, .rule > span, .host-choices label) {
   color: var(--ink); font-size: 15px; font-weight: 600; letter-spacing: -.005em; line-height: 1.35;
 }
 body .workspace .set-sec :is(.rule > span, .host-choices label) { font-weight: 450; }
-body .workspace .set-sec :is(.identity-copy small, .signin-line, .agent-main > span, .svc-copy > span, .relay-box > p, .usage-choice > .hint, .update-row small, .limits-disclosure span, .mesh-identity .muted, .key-row > .small) {
+body .workspace .set-sec :is(.identity-copy small, .signin-line, .agent-main > span, .svc-copy > span, .relay-box > p, .usage-choice > .hint, .update-row small, .limits-disclosure span, .key-row > .small) {
   max-width: 68ch; margin: 0; color: var(--ink-2); font-size: 13px; font-weight: 400; line-height: 1.45;
 }
 .set-sec :is(.identity-copy, .agent-main, .svc-copy) { display: grid; flex: 1; gap: 2px; min-width: 0; }
@@ -4326,23 +4320,37 @@ body .workspace .set-page .set-sec .relay-box { display: grid; grid-template-col
 .set-sec .relay-box > .relay-heading > h3 > :is(img:not([src$='shebang.svg']), .icon) { display: none; }
 .set-sec .relay-box > .relay-heading > :not(h3) { grid-area: 1 / 2 / span 2; }
 .set-sec .relay-box > p { grid-column: 1; }
-.set-sec .mesh-current { gap: 14px; margin-top: 10px; }
 body .workspace .set-page .set-sec .relay-box p:only-child { margin: 0; font-size: 13px; }
 body .workspace .set-page .set-sec .relay-box > :has(> p:only-child) { grid-column: 1; min-height: 0; margin: 0; padding: 0; }
-.set-sec .mesh-identity { gap: 14px; }
-.set-sec .mesh-identity > :is(.icon, img, svg) { width: 32px; height: 32px; padding: 4px; }
-.set-sec .mesh-current .row { margin-left: auto; }
 .set-sec .relay-box > :not(.relay-heading, p, .btn) { grid-column: 1 / -1; }
 .set-sec .relay-box > .btn { grid-area: 1 / 2 / span 2; justify-self: end; }
+
+/* Where a service runs and how to reach it: under its apps, in the popup its row opens. */
+.service-about { display: grid; gap: 14px; margin-top: 20px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 14px; }
+.service-host { display: flex; align-items: center; gap: 12px; }
+.service-host > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.service-host > :is(img, svg, .mark) { flex: none; width: 32px; height: 32px; }
+.service-host small { display: block; color: var(--ink-2); font-size: 12.5px; }
+.service-host strong { font-size: 15px; font-weight: 600; }
+.service-about dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 20px; margin: 0; }
+.service-about dl:empty { display: none; }
+.service-about dt { color: var(--ink-2); }
+.service-about dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.service-about .relay-details { margin: 0; }
+.service-host > .mark { border-radius: 9px; }
+.popup .service-about .relay-details > summary { display: flex; align-items: center; justify-content: flex-start; min-height: 32px; margin: 0; color: var(--ink-2); }
+.service-about .relay-details :is(code, p) { text-align: left; }
+.popup .service-about .relay-details .row { justify-content: flex-start; }
+.set-sec .svc-inc > .mark { width: 32px; height: 32px; }
+/* The control, or the count where there is none, ends level with every other. */
+body .workspace .set-page .svc-inc > :last-child { grid-column: 4; justify-self: end; }
+.set-sec .svc-inc > .service-actions { z-index: 1; gap: 14px; }
+@media (max-width: 640px) { .set-sec .svc-inc .mesh-center { display: none; } }
 
 /* Short things of one kind stand two to a line. */
 @media (min-width: 1180px) {
   body .workspace .set-page .set-sec :is(.rules, .svc-incs) { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 40px; }
-  body .workspace .set-page .set-sec .relay-grid:not(.sharing-grid) { grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 32px; }
-  body .workspace .set-page .set-sec .relay-box { grid-column: auto; }
-  body .workspace .set-page .set-sec .relay-box:has(.service-actions > :nth-child(2)) { grid-column: span 2; }
-  body .workspace .set-page .set-sec .relay-grid > :is(.relay-mesh, :has(.broker-part)), .set-sec .sharing-grid > .relay-box { grid-column: 1 / -1; }
-  .set-sec .relay-grid > :not(.relay-box) { grid-column: 1 / -1; }
+  body .workspace .set-page .set-sec .mesh-head { grid-template-columns: minmax(0, 1fr); }
 }
 .set-sec :is(.connect-rows, .update-panel) > p { margin: 0; padding: 0 0 12px; font-size: 12.5px; }
 .set-sec .connect-body { gap: 0; }
@@ -4395,6 +4403,10 @@ body .workspace .set-page .set-sec .key-main > .muted { font-size: 13px; }
 .set-sec .key-row.wanted > .small { color: var(--warn); }
 
 @media (max-width: 480px) {
+  /* The dashboard's own address keeps its line, and its switch takes the next. */
+  body .workspace .set-page .set-sec .dash-box { flex-wrap: wrap; gap: 0 14px; }
+  .set-sec .dash-box > .dash-at { flex: 1; min-width: 0; }
+  .set-sec .dash-box > :has(.switch) { flex: 1 0 100%; justify-content: space-between; box-sizing: border-box; margin: 0; padding-left: 46px; }
   /* A phone keeps a service on one line: the count without its words. */
   .svc-reading > span { display: none; }
   body .workspace .set-page .set-sec .settings-facts:not(:has(.btn)) { grid-template-columns: repeat(3, auto); gap: 12px; }
@@ -4773,7 +4785,7 @@ body .workspace .set-sec .star-card > .btn > img:first-child { display: block; }
 body .workspace .set-page > details.set-sec.pictured { isolation: isolate; }
 body .workspace .set-page > .set-sec.pictured > summary { align-items: flex-start; min-height: 104px; }
 .set-sec.pictured > summary > :is(.fold-title, .fold-status) { line-height: 32px; text-shadow: 0 0 12px #000, 0 0 4px #000; }
-body .workspace .set-sec.pictured > .fold-body > .set-act > .btn { background: #0a0b0d; }
+body .workspace .set-sec.pictured > .fold-body .set-act > .btn { background: #0a0b0d; }
 
 /* Nothing to show, said beside a picture. */
 .an-empty.pictured { position: relative; align-items: center; min-height: 150px; padding: 20px 24px; overflow: hidden; border: 0; border-radius: 18px; background: #030507; isolation: isolate; }

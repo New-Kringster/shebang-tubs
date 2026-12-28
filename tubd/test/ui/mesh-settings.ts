@@ -13,13 +13,24 @@ try {
   await page.context().addCookies([{ name: 'mock', value: 'mesh-off', url: mock.url }]);
   await page.goto(mock.url + '/#/settings/mesh');
   const setup = async (name: string) => {
-    await page.locator('.mesh-setup-open').click();
+    // Set up once already, its row opens the popup that changes where it runs.
+    await page.locator(':is(.mesh-setup-open, .mesh-current)').waitFor();
+    if (await page.locator('.mesh-setup-open').count()) await page.locator('.mesh-setup-open').click();
+    else {
+      await page.locator('.mesh-current .svc-name').click();
+      await page.locator('.mesh-configure').click();
+    }
     await page.locator('.mesh-heads .seg-opt').filter({ hasText: name }).click();
   };
   const disable = async () => {
-    await page.locator('.mesh-settings .relay-mesh .switch').click();
+    await page.locator('.mesh-settings .switch').click();
     await page.getByRole('button', { name: 'Turn off', exact: true }).click();
-    await page.locator('.mesh-setup-open').waitFor();
+    await page.locator('.mesh-current .switch:not(:checked):enabled').waitFor();
+  };
+  // The limit is in the popup the row opens, with where the mesh runs.
+  const details = async (n: string) => {
+    await page.locator('.mesh-current .svc-name').click();
+    await page.locator('.mesh-capacity', { hasText: n }).waitFor();
   };
   const save = page.locator('.mesh-head-form button[type=submit]');
   const limit = page.getByLabel('Maximum devices');
@@ -37,12 +48,13 @@ try {
   await page.getByLabel('Head address').fill('mesh.example.net');
   await limit.fill('12');
   await save.click();
-  await page.locator('.mesh-capacity strong', { hasText: '12' }).waitFor();
-  await page.getByText('Mesh head hosted here').waitFor();
+  await page.getByText('Hosts your private network').waitFor();
+  await details('12');
   await page.locator('.mesh-configure').click();
   await limit.fill('10');
   await save.click();
-  await page.locator('.mesh-capacity strong', { hasText: '10' }).waitFor();
+  await details('10');
+  await page.keyboard.press('Escape');
   assert.doesNotMatch(await page.locator('.mesh-settings').innerText(), /Join codes|Your tubs on the mesh|Rules|Networks/);
   await page.goto(mock.url + '/#/tubs');
   await page.locator('.core-group .group-open').click();
@@ -61,7 +73,7 @@ try {
   await save.click();
   await page.locator('.mesh-current', { hasText: 'Shebang MESH' }).waitFor();
   await page.locator('.mesh-current img[src="/brands/shebang.svg"]').waitFor();
-  await page.locator('.mesh-current a[href="#/mesh"]').click();
+  await page.locator('.mesh-settings a[href="#/mesh"]').click();
   const editor = page.frameLocator('.mesh-editor');
   await editor.getByText('4 slots left').waitFor();
   await page.locator('a[href="#/mesh/devices"]').click();
