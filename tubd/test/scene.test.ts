@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { coresBusy, cpuLines } from '../src/store.ts';
 import { localMinutes, pull, saved } from '../web/dial.js';
-import { dayGrid } from '../web/dots.js';
+import { dayGrid, fallingStars } from '../web/dots.js';
 import { calendar, layout, scaleTop, weekLevels } from '../web/week.js';
 
 const HOUR = 3600_000, now = 1_800_000_000_000;
@@ -72,6 +72,16 @@ describe('The week at sea', () => {
       const at = layout(width);
       assert.ok(at.left > 0 && at.left + at.size <= width && at.now === width, String(width));
     }
+  });
+});
+
+describe('The shooting stars for a given star', () => {
+  const most = (from: number, to: number) => Math.max(...Array.from({ length: 200 }, (_, i) => fallingStars(from + ((to - from) * i) / 200).length));
+  it('starts with a shower, then sends one now and then', () => {
+    assert.equal(fallingStars(0).length, 0);
+    assert.ok(most(0, 4) >= 3);
+    assert.equal(most(6, 60), 1);
+    assert.equal(fallingStars(10).length, 0);
   });
 });
 
