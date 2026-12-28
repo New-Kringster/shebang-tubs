@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
 import path from 'node:path';
+import { localImports } from './imports.mjs';
 
 export const PARTS = ['dashboard', 'core', 'addresses', 'sites', 'gateway', 'head', 'relay'];
 
@@ -16,7 +17,7 @@ export const CORE_WEB = ['services-terms.js', 'style.css', 'tide.css', 'brands/s
 // A path ending in / is a folder with all it holds; a * stands for part of one file name.
 const FILES = {
   dashboard: ['tubd/web/'],
-  core: ['tubd/src/', 'tubd/templates/', 'tubd/Dockerfile', 'tubd/package.json', 'tubd/package-lock.json', 'guide/',
+  core: ['tubd/src/', 'tubd/templates/', 'tubd/Dockerfile', 'tubd/.dockerignore', 'tubd/package.json', 'tubd/package-lock.json', 'guide/',
     'cli/src/', 'cli/package.json', 'cli/README.md', 'cli/LICENSE', 'starters/', 'mesh/src/', 'mesh/*.Dockerfile',
     'mesh/package.json', ...CORE_WEB.map((f) => 'tubd/web/' + f)],
   gateway: ['mesh/gateway.Dockerfile', 'mesh/package.json', 'mesh/src/gateway*.ts', 'mesh/src/hub-render.ts', 'mesh/client/'],
@@ -27,6 +28,9 @@ const CONSTANTS = {
   addresses: [['tubd/src/proxies.ts', 'CADDY_IMAGE'], ['tubd/src/edge.ts', 'CLOUDFLARED_IMAGE'], ['tubd/src/edge.ts', 'FRPC_IMAGE']],
   sites: [['tubd/src/sites.ts', 'SITES_RECIPE'], ['tubd/src/sites.ts', 'WORKERD_VERSION'], ['tubd/src/sites.ts', 'ESBUILD_VERSION']],
 };
+// Stages of tubd/Dockerfile that make what a part carries: the mesh client's Go version and flags are the gateway's as
+// much as its source is, and the site runtime's binaries and licences are picked in another.
+const STAGES = { gateway: ['meshclient'], sites: ['sitesbin'] };
 const DOCKERFILE = 'tubd/Dockerfile';
 const RELAY_ENTRY = 'tubd/src/relay/server.ts';
 const RELAY_SETUP = 'tubd/src/relay/setup.ts';
@@ -66,14 +70,13 @@ async function expand(root, spec) {
 // The file and each local file it imports, as Node would load them: with the types gone first.
 async function imports(root, entry) {
   const found = new Set(), queue = [entry];
-  // `import x, { a } from`, `export * as y from`, `import './x'` and `import('./x')`, of local files only.
-  const local = /^[ \t]*(?:import|export)\b\s*(?:[\w$]+\s*,?\s*)?(?:\{[^}]*\}|\*(?:\s*as\s+[\w$]+)?)?\s*\bfrom\s*['"](\.[^'"]+)['"]|^[ \t]*import\s*['"](\.[^'"]+)['"]|\bimport\(\s*['"](\.[^'"]+)['"]\s*\)/gm;
   for (const file of queue) {
     if (found.has(file)) continue;
     found.add(file);
     let code = read(root, file).toString();
-    if (file.endsWith('.ts')) code = stripTypeScriptTypes(code);
-    for (const m of code.matchAll(local)) queue.push(path.posix.join(path.posix.dirname(file), m[1] ?? m[2] ?? m[3]));
+    if (!/\.[mc]?[jt]s$/.test(file)) continue;
+    if (file.endsWith('ts')) code = stripTypeScriptTypes(code);
+    for (const to of localImports(code, file)) queue.push(path.posix.join(path.posix.dirname(file), to));
   }
   return [...found];
 }
@@ -114,20 +117,28 @@ function relayImages(root) {
   });
 }
 
-// The stage of tubd/Dockerfile that builds the mesh client: its Go version and flags are the gateway's as much as the
-// client's source is. The notes above the next stage are that stage's, not this one's.
-function meshClientStage(root) {
-  const source = read(root, DOCKERFILE).toString();
-  const stage = source.split(/^(?=FROM )/m).find((s) => /^FROM .* AS meshclient[ \t]*$/m.test(s));
-  if (!stage) throw Error(`no meshclient stage in ${DOCKERFILE}`);
-  return stage.replace(/(\n[ \t]*(#.*)?)*$/, '');
+// A stage's own lines; the notes above the next stage are that stage's. What it takes from elsewhere in the file would
+// not be in them, so only an argument it names is followed, and anything else is refused.
+function stage(root, name) {
+  const [preamble, ...stages] = ('\n' + read(root, DOCKERFILE)).split(/^(?=[ \t]*FROM\s)/im);
+  const named = stages.map((s) => /^.*\sAS\s+(\S+)[ \t]*$/i.exec(s.split('\n', 1)[0])?.[1]);
+  const found = stages[named.indexOf(name)];
+  if (!found) throw Error(`no ${name} stage in ${DOCKERFILE}`);
+  const text = found.replace(/(\n[ \t]*(#.*)?)*$/, ''), from = text.split('\n', 1)[0];
+  if (from.includes('$')) throw Error(`the ${name} stage's FROM has a $ in ${DOCKERFILE}, whose value would not be hashed`);
+  const base = from.trim().split(/\s+/).slice(1).find((w) => !w.startsWith('--'));
+  const others = [base, ...[...text.matchAll(/(?:--from=|[=,]from=)([^\s,]+)/g)].map((m) => m[1])];
+  if (others.some((o) => named.includes(o) || /^\d+$|\$/.test(o))) throw Error(`the ${name} stage builds on another stage of ${DOCKERFILE}`);
+  const args = [...preamble.matchAll(/^[ \t]*ARG\s+(\w+).*$/gim)]
+    .filter((m) => new RegExp(`^[ \\t]*ARG\\s+${m[1]}\\b`, 'im').test(text)).map((m) => m[0]);
+  return [...args, text].join('\n');
 }
 
 export async function partHash(root, part) {
   const entries = [];
   for (const file of await partFiles(root, part)) entries.push([file, content(root, file)]);
   for (const [file, name] of CONSTANTS[part] ?? []) entries.push([name, constant(root, file, name)]);
-  if (part === 'gateway') entries.push(['meshclient', meshClientStage(root)]);
+  for (const name of STAGES[part] ?? []) entries.push([name, stage(root, name)]);
   if (part === 'relay') entries.push(...relayImages(root));
   const hash = createHash('sha256');
   // Lengths, so that no two different sets of names and contents run together into the same bytes.

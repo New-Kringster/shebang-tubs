@@ -1,14 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cp, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { stripTypeScriptTypes } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { localImports } from './imports.mjs';
 import { CORE_WEB, PARTS, changedParts, partFiles, partHash } from './parts.mjs';
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
 // Only what a part is made of, and no .git.
-const COPIED = ['tubd/web', 'tubd/src', 'tubd/templates', 'tubd/Dockerfile', 'tubd/package.json', 'tubd/package-lock.json',
+const COPIED = ['tubd/.dockerignore', 'tubd/web', 'tubd/src', 'tubd/templates', 'tubd/Dockerfile', 'tubd/package.json', 'tubd/package-lock.json',
   'guide', 'starters', 'cli/src', 'cli/package.json', 'cli/README.md', 'cli/LICENSE',
   'mesh/src', 'mesh/client', 'mesh/agent.Dockerfile', 'mesh/gateway.Dockerfile', 'mesh/package.json'];
 
@@ -68,6 +70,7 @@ test('an edit changes the parts made from that file, and no other', async (t) =>
     ['mesh/gateway.Dockerfile', ['core', 'gateway']],
     ['mesh/agent.Dockerfile', ['core', 'head']],
     ['tubd/Dockerfile', ['core']],
+    ['tubd/.dockerignore', ['core']],
     ['tubd/templates/coolify.json', ['core']],
     ['cli/README.md', ['core']],
     ['guide/sites.md', ['core']],
@@ -94,6 +97,10 @@ test('an edit changes the parts made from that file, and no other', async (t) =>
     ['tubd/Dockerfile', '-ldflags "-s -w"', '-ldflags "-s"', ['core', 'gateway']],
     ['tubd/Dockerfile', 'FROM node:22-alpine AS clipack', 'FROM node:24-alpine AS clipack', ['core']],
     ['tubd/Dockerfile', '# /cli/<version>.tgz', '# at /cli/<version>.tgz', ['core']],
+    // The stage that picks the site runtime's binaries and writes their licences.
+    ['tubd/Dockerfile', 'LICENSE-esbuild; \\', 'LICENSES-esbuild; \\', ['core', 'sites']],
+    ['tubd/Dockerfile', 'FROM node:22-alpine AS sitesbin', 'FROM node:24-alpine AS sitesbin', ['core', 'sites']],
+    ['tubd/Dockerfile', 'workerd@1.', 'workerd@2.', ['core', 'sites']],
     ['tubd/src/relay/setup.ts', 'coturn/coturn:4.7', 'coturn/coturn:4.8', ['core', 'relay']],
     ['tubd/src/relay/setup.ts', 'fatedier/frps:v0.72.0', 'fatedier/frps:v0.73.0', ['core', 'relay']],
     ['tubd/src/relay/setup.ts', 'fatedier/frpc:v0.72.0', 'fatedier/frpc:v0.73.0', ['core', 'relay']],
@@ -178,11 +185,93 @@ test('what the table names must be there', async (t) => {
   await without('sites', 'tubd/src/sites.ts', swap('ENTRYPOINT [', '${MORE}\nENTRYPOINT ['), /SITES_RECIPE/);
   await without('relay', 'tubd/src/relay/setup.ts', swap('coturn/coturn:4.7', 'other/turn:1'), /coturn\/coturn.*setup\.ts/);
   await without('gateway', 'tubd/Dockerfile', swap('AS meshclient', 'AS client'), /meshclient.*tubd\/Dockerfile/);
+  await without('sites', 'tubd/Dockerfile', swap('AS sitesbin', 'AS binaries'), /sitesbin.*tubd\/Dockerfile/);
   await without('head', 'mesh/agent.Dockerfile', undefined, /mesh\/agent\.Dockerfile is missing/);
   await without('core', 'cli/LICENSE', undefined, /cli\/LICENSE is missing/);
   await without('core', 'tubd/web/brands/shebang.svg', undefined, /tubd\/web\/brands\/shebang\.svg is missing/);
   await rm(path.join(root, 'mesh/client'), { recursive: true });
   await assert.rejects(partHash(root, 'gateway'), /mesh\/client\/ is missing/);
+});
+
+test('no way of writing a relay import goes unfollowed', async (t) => {
+  const root = await scratch(t);
+  const server = 'tubd/src/relay/server.ts';
+  const source = await readFile(path.join(root, server), 'utf8');
+  await write(root, 'tubd/src/relay/zz.ts', 'export const z = 1;\n');
+  const followed = async (line) => {
+    await write(root, server, source + line + '\n');
+    return (await partFiles(root, 'relay')).includes('tubd/src/relay/zz.ts');
+  };
+  const missed = [];
+  for (const line of [
+    "const a = 1; import './zz.ts';",
+    "import 'node:fs'; import { z } from './zz.ts';",
+    "export const a = 1; export * from './zz.ts';",
+    "const a = 1;export { z } from './zz.ts';",
+    "/* why */ import './zz.ts';",
+    "/* why */ export * from './zz.ts';",
+    "await import('./zz.ts', {});",
+    "await import('./zz.ts',);",
+    "await import(/* note */ './zz.ts');",
+    "await import(`./zz.ts`);",
+    "import {\n  z, // } and a lone ' here\n} from './zz.ts';",
+    "const u = 'https://example.com'; import './zz.ts';",
+    "const t = `a ${await import('./zz.ts')} b ${1}`;",
+    "const r = /['\"`]\\/*/; import './zz.ts';",
+    "if (a) /'/.test(a); import './zz.ts';",
+    "const d = a / 2; import './zz.ts'; // a / b",
+  ]) if (!await followed(line)) missed.push(line);
+  assert.deepEqual(missed, []);
+
+  // What is only written about, or quoted, is not imported.
+  for (const line of ["// import './gone.ts';", "/*\nimport './gone.ts';\nexport * from './gone.ts'\n*/", `const s = "import('./gone.ts') from './gone.ts'";`,
+    "const s = `\nimport './gone.ts';\n`;", "const o = { from: './gone.ts', import: './gone.ts' };"]) {
+    assert.equal(await followed(line), false, line);
+  }
+
+  // Nobody can tell what these load.
+  for (const line of ['await import(name);', 'await import(`./${name}.ts`);', "await import('./' + name);"]) {
+    await write(root, server, source + line + '\n');
+    await assert.rejects(partHash(root, 'relay'), /server\.ts.*literal/, line);
+  }
+  await write(root, server, source + "import '/opt/zz.ts';\n");
+  await assert.rejects(partHash(root, 'relay'), /\/opt\/zz\.ts/);
+});
+
+test('a counted stage holds all it is built from', async (t) => {
+  const root = await scratch(t);
+  const file = 'tubd/Dockerfile';
+  const dockerfile = await readFile(path.join(root, file), 'utf8');
+  const stage = 'FROM golang:1.27-alpine AS meshclient\n';
+  for (const [name, text, message] of [
+    ['an argument above the first FROM', 'ARG GO=1.27\n' + dockerfile.replace(stage, 'FROM golang:${GO}-alpine AS meshclient\n'), /meshclient.*\$/],
+    ['another stage as its base', 'FROM golang:1.27-alpine AS go\n' + dockerfile.replace(stage, 'FROM go AS meshclient\n'), /meshclient.*another stage/],
+    ['a copy from another stage', 'FROM alpine AS tools\n' + dockerfile.replace(stage, stage + 'COPY --from=tools /a /a\n'), /meshclient.*another stage/],
+    ['a copy from a stage by number', dockerfile.replace(stage, stage + 'COPY --from=0 /a /a\n'), /meshclient.*another stage/],
+    ['a mount of another stage', 'FROM alpine AS tools\n' + dockerfile.replace(stage, stage + 'RUN --mount=type=bind,from=tools,target=/t true\n'), /meshclient.*another stage/],
+  ]) {
+    await write(root, file, text);
+    await assert.rejects(partHash(root, 'gateway'), message, name);
+  }
+  // An argument from above the first FROM, which the stage takes up by name.
+  await write(root, file, 'ARG GOFLAGS=-a\n' + dockerfile.replace(stage, stage + 'ARG GOFLAGS\n'));
+  const list = await listOf(root);
+  assert.deepEqual(await edited(root, list, file, swap('GOFLAGS=-a', 'GOFLAGS=-n')), ['core', 'gateway']);
+});
+
+test('every source there is can be read for its imports', async () => {
+  let read = 0;
+  for (const folder of ['tubd/src', 'mesh/src']) {
+    for (const file of await readdir(path.join(repo, folder), { recursive: true })) {
+      if (!file.endsWith('.ts')) continue;
+      const code = stripTypeScriptTypes(await readFile(path.join(repo, folder, file), 'utf8'));
+      const found = localImports(code, file);
+      // At least every import written the usual way, so that nothing earlier in the file swallowed it.
+      for (const [, to] of code.matchAll(/^import [^'"\n]*from '(\.[^']+)';/gm)) assert.ok(found.includes(to), file + ' ' + to);
+      read++;
+    }
+  }
+  assert.ok(read > 100);
 });
 
 test('the relay hashes these files and no more', async () => {
@@ -248,6 +337,10 @@ async function webNamed(root) {
       else if (arg !== "'brands/' + name + '.svg'") unread.push(file + ': ' + call);
     }
   }
+  for (const file of CORE_WEB.filter((f) => f.endsWith('.js'))) {
+    const code = await readFile(path.join(root, 'tubd/web', file), 'utf8');
+    for (const to of localImports(code, file)) named.add(path.posix.join(path.posix.dirname(file), to));
+  }
   return { named: [...named].sort(), unread };
 }
 
@@ -261,6 +354,9 @@ test('every web file the core reads is in CORE_WEB', async (t) => {
     await write(root, file, before);
     return [...found.named.filter((n) => !CORE_WEB.includes(n)), ...found.unread];
   };
+  // What a file the core reads imports, the core reads too.
+  assert.deepEqual(await added('tubd/web/services-terms.js', "import './night.js';"), ['night.js']);
+  assert.deepEqual(await added('tubd/web/services-terms.js', "export * from './week.js';"), ['week.js']);
   assert.deepEqual(await added('tubd/src/consent.ts', "import { x } from '../web/night.js';"), ['night.js']);
   assert.deepEqual(await added('tubd/src/actions/catalog/instance.ts', "import '../../../web/week.js';"), ['week.js']);
   assert.deepEqual(await added('tubd/src/main.ts', "readFile(path.join(root, 'web', 'brands', 'apple.svg'));"), ['brands/apple.svg']);
@@ -273,27 +369,46 @@ test('every web file the core reads is in CORE_WEB', async (t) => {
 
 /** Which folder each build context of tubd/Dockerfile is; stages hand on what was copied into them. */
 const CONTEXTS = { '': 'tubd', cli: 'cli', guide: 'guide', starters: 'starters', mesh: 'mesh' };
-/** The files and lines of the Dockerfile's copies that no part is made from. */
+// Each Dockerfile, the parts that must hold what it copies, and what it copies that is built rather than kept.
+const DOCKERFILES = [
+  { file: 'tubd/Dockerfile', contexts: CONTEXTS, parts: PARTS },
+  // dist/ is the client, made from mesh/client by the meshclient stage: the gateway hashes both.
+  { file: 'mesh/gateway.Dockerfile', contexts: { '': 'mesh' }, parts: ['gateway'], built: 'dist/' },
+  { file: 'mesh/agent.Dockerfile', contexts: { '': 'mesh' }, parts: ['head'] },
+];
+/** The files and lines of the Dockerfiles' copies that the part using them isn't made from. */
 async function uncopied(root) {
-  const inParts = new Set();
-  for (const name of PARTS) for (const file of await partFiles(root, name)) inParts.add(file);
-  const text = (await readFile(path.join(root, 'tubd/Dockerfile'), 'utf8')).replace(/\\\n/g, ' ');
-  const stages = [...text.matchAll(/^FROM \S+ AS (\S+)/gim)].map((m) => m[1]);
   const missing = [];
-  for (const [line, args] of text.matchAll(/^\s*(?:COPY|ADD)\s+(.*)$/gim)) {
-    const words = args.trim().split(/\s+/);
-    const from = words.find((w) => w.startsWith('--from='))?.slice(7) ?? '';
-    if (stages.includes(from)) continue;
-    const sources = words.filter((w) => !w.startsWith('--')).slice(0, -1);
-    if (!(from in CONTEXTS) || !sources.length || /[[*?$<]/.test(sources.join(''))) { missing.push(line.trim()); continue; }
-    for (const source of sources) {
-      const at = path.posix.join(CONTEXTS[from], source).replace(/\/$/, '');
-      const found = await stat(path.join(root, at)).catch(() => undefined);
-      if (!found) { missing.push(at); continue; }
-      const files = found.isFile() ? [at] : (await readdir(path.join(root, at), { recursive: true, withFileTypes: true }))
-        .filter((e) => e.isFile()).map((e) => path.relative(root, path.join(e.parentPath, e.name)));
-      // What no part counts anywhere: tests and notes.
-      missing.push(...files.filter((f) => !inParts.has(f) && !/(^|\/)(test|node_modules)\/|\.test\.|_test\.go$|^(tubd|mesh)\/.*\.md$/.test(f)));
+  for (const { file: dockerfile, contexts, parts, built } of DOCKERFILES) {
+    const inParts = new Set();
+    for (const name of parts) for (const file of await partFiles(root, name)) inParts.add(file);
+    const text = (await readFile(path.join(root, dockerfile), 'utf8')).replace(/\\\n/g, ' ');
+    const stages = [...text.matchAll(/^FROM \S+ AS (\S+)/gim)].map((m) => m[1]);
+    for (const [line, args] of text.matchAll(/^\s*(?:COPY|ADD)\s+(.*)$/gim)) {
+      const words = args.trim().split(/\s+/);
+      const from = words.find((w) => w.startsWith('--from='))?.slice(7) ?? '';
+      if (stages.includes(from)) continue;
+      const sources = words.filter((w) => !w.startsWith('--')).slice(0, -1);
+      if (!(from in contexts) || !sources.length || /[[?$<]/.test(sources.join(''))) { missing.push(line.trim()); continue; }
+      for (const source of sources) {
+        if (built && source.startsWith(built)) continue;
+        const at = path.posix.join(contexts[from], source).replace(/\/$/, '');
+        let matches = [at];
+        if (at.includes('*')) {
+          const name = new RegExp('^' + path.posix.basename(at).replaceAll('.', '\\.').replaceAll('*', '.*') + '$');
+          matches = (await readdir(path.join(root, path.posix.dirname(at))).catch(() => []))
+            .filter((f) => name.test(f)).map((f) => path.posix.join(path.posix.dirname(at), f));
+          if (!matches.length) missing.push(at);
+        }
+        for (const match of matches) {
+          const found = await stat(path.join(root, match)).catch(() => undefined);
+          if (!found) { missing.push(match); continue; }
+          const files = found.isFile() ? [match] : (await readdir(path.join(root, match), { recursive: true, withFileTypes: true }))
+            .filter((e) => e.isFile()).map((e) => path.relative(root, path.join(e.parentPath, e.name)));
+          // What no part counts anywhere: tests and notes.
+          missing.push(...files.filter((f) => !inParts.has(f) && !/(^|\/)(test|node_modules)\/|\.test\.|_test\.go$|^(tubd|mesh)\/.*\.md$/.test(f)));
+        }
+      }
     }
   }
   return missing;
@@ -305,6 +420,24 @@ test('every path the Dockerfile copies belongs to a part', async (t) => {
   await write(root, 'tubd/scripts/new.ts', 'export {};\n');
   await write(root, 'mesh/extra/new.ts', 'export {};\n');
   const dockerfile = await readFile(path.join(root, 'tubd/Dockerfile'), 'utf8');
+  for (const [file, line, missing] of [
+    ['mesh/gateway.Dockerfile', 'COPY src/host.ts ./src/', ['mesh/src/host.ts']],
+    ['mesh/gateway.Dockerfile', 'COPY src/hub-agent.ts src/gateway.ts ./src/', ['mesh/src/hub-agent.ts']],
+    ['mesh/agent.Dockerfile', 'COPY src/gateway.ts ./src/', ['mesh/src/gateway.ts']],
+    ['mesh/agent.Dockerfile', 'COPY dist/shebang-mesh-linux-* /opt/client/', ['mesh/dist/shebang-mesh-linux-*']],
+    ['mesh/agent.Dockerfile', 'COPY --from=alpine /a /a', ['COPY --from=alpine /a /a']],
+  ]) {
+    const before = await readFile(path.join(root, file), 'utf8');
+    await write(root, file, before + line + '\n');
+    assert.deepEqual(await uncopied(root), missing, file + ': ' + line);
+    await write(root, file, before);
+  }
+  // Every context that has a .dockerignore: it decides what the image gets.
+  const core = await partFiles(repo, 'core');
+  for (const context of Object.values(CONTEXTS)) {
+    const file = context + '/.dockerignore';
+    if (await stat(path.join(repo, file)).catch(() => undefined)) assert.ok(core.includes(file), file);
+  }
   for (const [line, missing] of [
     ['COPY scripts ./scripts', ['tubd/scripts/new.ts']],
     ['COPY --chown=node --from=mesh extra \\\n  /opt/mesh/extra', ['mesh/extra/new.ts']],
