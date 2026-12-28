@@ -100,7 +100,6 @@ const run = async (w: number, height: number): Promise<void> => {
     ['cards', '.fleet .tile[data-tub="notes"]', '.folder-section[data-folder="Media"] .folder-glyph'],
     ['table', 'tr[data-tub="flashdeck"]', 'tr[data-tub="flashdeck"] .folder-glyph'],
   ] as const) {
-    if (view === 'table' && w < 600) continue; // the list cuts off a row's menu on a phone
     await page.evaluate((x) => localStorage.setItem('tubs.view', x), view);
     await page.goto(mock.url + '/#/tubs');
     await page.reload();
