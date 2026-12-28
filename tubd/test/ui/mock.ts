@@ -1320,7 +1320,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         const tub = all[decodeURIComponent(t[1]!)];
         if (!tub) return json(404, { error: `no tub named ${t[1]}` });
         const rest = t[2];
-        if (!rest) return json(200, tub);
+        if (!rest) return json(200, { ...tub, group: foldersOf(mode).of.get(String(tub.name)) ?? undefined });
         if (rest === 'widgets') return json(200, WIDGETS[String(tub.name)] ?? { widgets: [], pages: [] });
         const wd = /^widgets\/([a-z0-9-]+)$/.exec(rest);
         if (wd) {
