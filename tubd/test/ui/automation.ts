@@ -41,6 +41,15 @@ try {
     await p.waitForTimeout(500);
     assert.equal(await push.isChecked(), true, 'a refused change goes back');
 
+    // The ring is explained: by the button's tip, or under it where nothing hovers.
+    const digest = p.locator('.task', { hasText: 'digest' }), off = p.locator('.task.off').first();
+    assert.match(await digest.locator('.task-go').getAttribute('data-tip') ?? '', /^Run now\. Next run in \d+ h$/);
+    assert.equal(await off.locator('.task-go').getAttribute('data-tip'), 'Run now');
+    assert.equal(await digest.locator('.task-due').isVisible(), width < 600);
+    assert.equal(await digest.locator('.task-until').isVisible(), width > 600);
+    assert.match(await digest.locator(width < 600 ? '.task-due' : '.task-until').innerText(), /^Next in \d+ h$/);
+    assert.equal(await off.locator(width < 600 ? '.task-due' : '.task-until').innerText(), 'Paused');
+
     await p.locator('.task-why').click();
     const said = p.locator('dialog[open] .task-run-how b');
     assert.equal(await said.innerText(), 'Failed with exit code 1');

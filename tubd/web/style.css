@@ -314,7 +314,7 @@ progress { width: 100%; height: 6px; accent-color: var(--ink); }
 /* A "more" menu. */
 .menu { position: relative; display: inline-flex; }
 .menu-list {
-  position: absolute; top: calc(100% + 6px); right: 0; z-index: var(--z-tip); min-width: 220px; padding: 6px;
+  position: fixed; inset: auto; margin: 0; min-width: 220px; padding: 6px;
   background: var(--raised); border: 1px solid var(--edge-hi); border-radius: var(--r-md);
   box-shadow: 0 18px 44px -14px oklch(0 0 0 / 0.85); animation: rise 160ms var(--ease);
 }
@@ -554,10 +554,9 @@ dialog, .menu-list, .toast {
 }
 .btn-quiet:hover:not(:disabled) { background: oklch(1 0 0 / 0.08); }
 input[type="text"], input[type="password"], input[type="number"], input[type="url"], input[type="search"], select, .logs, .tree, .file-edit, .secret, .way { background: color-mix(in oklab, var(--well) 72%, transparent); }
-/* Glass makes each pane its own layer: lift the one in use, so its menu or tip clears the next pane. */
+/* Glass makes each pane its own layer: lift the one in use, so its tip clears the next pane. */
 .panel, .tile, details.fold, .hero { position: relative; }
 .panel:hover, .tile:hover, details.fold:hover, .hero:hover { z-index: 2; }
-.panel:has(.menu.open), .tile:has(.menu.open), details.fold:has(.menu.open), .hero:has(.menu.open) { z-index: 5; }
 @supports not (backdrop-filter: blur(1px)) {
   .card, .panel, .tile, details.fold, .side { background: var(--surface); }
   dialog, .menu-list, .toast { background: var(--raised); }
@@ -743,7 +742,6 @@ input.switch:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px;
 .source { margin-bottom: 18px; }
 .source-card { --tone: var(--off); display: flex; align-items: center; gap: 14px; padding: 14px 16px; border-radius: var(--r-md); border: 1px solid var(--glass-edge, var(--edge)); background: oklch(1 0 0 / 0.025); flex-wrap: wrap; }
 .source-card > img { flex: none; }
-.source-card:has(.menu.open) { position: relative; z-index: var(--z-tip); }
 .source-main { display: grid; gap: 3px; min-width: 0; flex: 1 1 260px; }
 .source-name { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-weight: 650; }
 .source-repo { font-weight: 650; text-decoration-color: transparent; overflow-wrap: anywhere; }
@@ -1520,7 +1518,6 @@ tubd-style { display: none; }
 .sec-stage { min-width: 0; }
 
 /* A section on the stage: one pane, its name large, a line on what it is for. */
-details.fold.sec:has(.menu.open) { overflow: visible; }
 details.fold.sec { margin: 0; border-radius: 22px; overflow: hidden; background: var(--pane); border-color: var(--glass-edge); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); box-shadow: none; }
 details.fold.sec > summary { cursor: default; align-items: flex-end; gap: 16px; padding: 30px 34px 6px; }
 details.fold.sec > summary:hover { background: none; }
@@ -2530,7 +2527,6 @@ body:not(.at-door) dialog.tub-connection-dialog[open] { border-radius: 0; paddin
 .folder-card::before, .folder-card::after { content:''; position:absolute; z-index:-2; background:var(--back); }
 .folder-card::before { inset:0 auto auto 0; width:44%; height:30px; border-radius:11px 11px 0 0; clip-path:polygon(0 0,calc(100% - 14px) 0,100% 100%,0 100%); }
 .folder-card::after { inset:13px 0 0; border-radius:0 13px 15px 15px; }
-.folder-card:has(.menu.open) { z-index:5; }
 .folder-sheets { position:absolute; z-index:-1; inset:23px 14px auto; height:70px; display:flex; }
 .folder-sheets span { flex:0 1 36%; height:100%; padding:7px 9px; border-radius:7px 7px 0 0; background:#f4f3ee; color:#2f6fb3; box-shadow:0 0 6px #0005; transition:translate .18s ease-out; }
 .folder-sheets span + span { margin-left:-4%; margin-top:5px; }

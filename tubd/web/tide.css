@@ -2004,7 +2004,6 @@ body:not(.at-door) .menu-list {
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.menu-list.opens-up { top: auto; bottom: calc(100% + 6px); }
 body:not(.at-door) .menu-list .menu-item {
   white-space: normal;
   overflow-wrap: anywhere;
@@ -4899,7 +4898,6 @@ button.gen-chip:hover { border-color: var(--edge-hi); color: var(--ink); }
 :is(a, button).net-name:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .net-copy small { color: var(--ink-3); font-size: 12px; line-height: 1.3; }
 .net-acts { display: flex; flex: none; align-items: center; gap: 0; margin-left: auto; }
-.net-node:has(.menu.open) { z-index: 3; }
 .net-node.off { border-style: dashed; }
 .net-node.off :is(.net-ic, .net-name) { color: var(--ink-3); }
 button.net-empty { width: 100%; border: 1px dashed #ffffff45; background: #0b0c0c; font-family: inherit; text-align: left; cursor: pointer; }
@@ -4933,7 +4931,6 @@ button.net-empty:hover :is(.net-ic, .net-name) { color: var(--ink); text-decorat
 
 /* Deploys from GitHub: the repository over its picture, then a switch for each thing it does. */
 .repo-card { position: relative; display: flex; align-items: center; justify-content: space-between; min-height: 176px; padding: 22px 24px; overflow: hidden; border-radius: 18px; background: #030507; isolation: isolate; }
-.repo-card:has(.menu.open) { z-index: 3; overflow: visible; }
 .repo-words { display: grid; justify-items: start; gap: 6px; max-width: min(56%, 440px); min-width: 0; text-shadow: 0 0 12px #000, 0 0 4px #000; }
 .repo-words > :is(strong, .repo-name) { color: var(--ink); font-size: 22px; font-weight: 700; letter-spacing: -.03em; line-height: 1.2; text-decoration: none; overflow-wrap: anywhere; }
 .repo-words > .repo-name:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
@@ -4973,6 +4970,7 @@ button.net-empty:hover :is(.net-ic, .net-name) { color: var(--ink); text-decorat
 .task-go:hover:not(:disabled) > .icon { background: var(--ink); color: #0b0c0c; }
 .task-go:disabled { cursor: default; }
 .task-go > .icon-loader { animation: spin .9s linear infinite; }
+.task-due { display: none; }
 .task-main { display: grid; gap: 3px; min-width: 0; }
 .task-main > strong { font-size: 17px; letter-spacing: -.02em; overflow-wrap: anywhere; }
 .task-when { color: var(--ink-2); font-size: 14px; }
@@ -4998,6 +4996,10 @@ button.net-empty:hover :is(.net-ic, .net-name) { color: var(--ink); text-decorat
   .task { grid-template-columns: 76px minmax(0, 1fr) auto; gap: 14px; padding: 14px; }
   .task > .menu { grid-area: 1 / 3; align-self: start; }
   .task-past { grid-column: 1 / -1; }
+  /* No tip to hover for here, so what the ring waits for is said right under it. */
+  .task-start { display: grid; gap: 7px; align-self: start; }
+  .task-due { display: block; color: var(--ink-2); font-size: 12px; line-height: 1.25; text-align: center; text-wrap: balance; }
+  .task-until { display: none; }
 }
 .task-run-how { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 9px; margin: 0 0 16px; }
 .task-run-how > :is(.icon, b) { color: var(--ok); } .task-run-how[data-tone=bad] > :is(.icon, b) { color: var(--bad); }
