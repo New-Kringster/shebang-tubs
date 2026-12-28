@@ -1583,6 +1583,36 @@ export const SCREENS: Screen[] = [
   { name: 'agent-approve', mode: 'agent-wait', hash: '#/approve/KTRW-7XQM', ready: '.approve-card .device-code' },
   { name: 'agent-approve-expired', hash: '#/approve/ABCD-EFGH', ready: '.approve-card' },
   { name: 'agent-waiting-bar', mode: 'agent-wait', hash: '#/', ready: '.agent-bar:not([hidden])' },
+  // An agent brought something to the owner.
+  { name: 'ask-github', mode: 'ask-github', hash: '#/', ready: 'dialog.summon .gh-ask .btn', screenOnly: true },
+  { name: 'ask-github-code', mode: 'ask-github', hash: '#/', ready: 'dialog.summon .gh-ask .btn', screenOnly: true, then: async (p) => {
+    await p.locator('dialog.summon .gh-ask .btn').first().click();
+    await p.waitForSelector('dialog.summon .device-code');
+  } },
+  { name: 'ask-settings', mode: 'ask-settings', hash: '#/', ready: 'dialog.summon .lone-card', screenOnly: true },
+  { name: 'ask-tub', mode: 'ask-tub', hash: '#/', ready: 'dialog.summon .lone-card', screenOnly: true },
+  { name: 'ask-choice', mode: 'ask-flow', hash: '#/', ready: 'dialog.summon .head-choice', screenOnly: true, then: async (p) => {
+    await p.locator('dialog.summon .head-choice').first().click();
+  } },
+  { name: 'ask-text', mode: 'ask-flow', hash: '#/', ready: 'dialog.summon .head-choice', screenOnly: true, then: async (p) => {
+    await p.locator('dialog.summon .btn-quiet').click();
+    await p.waitForSelector('dialog.summon input[type=text]');
+  } },
+  { name: 'ask-secret', mode: 'ask-flow', hash: '#/', ready: 'dialog.summon .head-choice', screenOnly: true, then: async (p) => {
+    await p.locator('dialog.summon .btn-quiet').click();
+    await p.waitForSelector('dialog.summon input[type=text]');
+    await p.locator('dialog.summon .btn-quiet').click();
+    await p.waitForSelector('dialog.summon input[type=password]');
+  } },
+  { name: 'ask-todo', mode: 'ask-flow', hash: '#/', ready: 'dialog.summon .head-choice', screenOnly: true, then: async (p) => {
+    await p.locator('dialog.summon .btn-quiet').click();
+    await p.waitForSelector('dialog.summon input[type=text]');
+    await p.locator('dialog.summon .btn-quiet').click();
+    await p.waitForSelector('dialog.summon input[type=password]');
+    await p.locator('dialog.summon .btn-quiet').click();
+    await p.waitForSelector('dialog.summon form:not(:has(input)) .summon-link');
+  } },
+  { name: 'ask-bar', mode: 'ask-quiet', hash: '#/', ready: '.agent-bar:not([hidden])' },
   { name: 'settings-signin', hash: '#/settings/signin', ready: '.signin-row' },
   { name: 'settings-signin-no-services', mode: 'no-services', hash: '#/settings/signin', ready: '.signin-row:not(:has(details))' },
   // Clerk opened, about to share one app of the owner's.

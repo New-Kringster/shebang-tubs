@@ -4410,6 +4410,7 @@ body .workspace .set-page .set-sec .key-main > .muted { font-size: 13px; }
   body .workspace .set-sec :is(.agent-row, .dash-box) { flex-wrap: wrap; }
   body .workspace .set-sec .identity-card:has(.identity-actions > :nth-child(2)) { flex-wrap: wrap; }
   .set-sec .identity-card:has(.identity-actions > :nth-child(2)) > .identity-copy { flex-basis: 60%; }
+  body .workspace .set-page .set-sec .agent-row { flex-wrap: wrap; }
   .set-sec .agent-row > .agent-main { flex-basis: 100%; }
   body .workspace .set-page .set-sec .svc-account .identity-card:has(.btn-primary) { flex-wrap: wrap; }
   .set-sec .svc-account .identity-card:has(.btn-primary) > .identity-copy { flex-basis: 60%; }
@@ -5112,4 +5113,27 @@ button.net-empty:hover :is(.net-ic, .net-name) { color: var(--ink); text-decorat
   .world { height: 300px; transition: height 1.1s cubic-bezier(.45, 0, .55, 1); }
   .world[data-flat] { height: 150px; }
 }
+
+/* ----------------------------------------------------------------------------
+   Something an agent needs from the owner: a real card, or one step of a few.
+   The card keeps the frame Settings gives it, without its heading, which the
+   popup's title says already.
+   ---------------------------------------------------------------------------- */
+body dialog.popup.summon-wide { --popup-w: 680px; }
+.summon-stage, .summon-step { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
+.summon-stage > h2.ask { display: grid; justify-items: center; gap: 8px; margin: 0; text-align: center; outline: none; }
+.summon-choices { display: grid; gap: 10px; }
+.summon-choices .head-choice { padding: 16px 18px; }
+.summon-choices small { display: block; margin-top: 3px; color: #9b9b9b; font-size: 13.5px; line-height: 1.4; }
+.summon-link { justify-self: center; }
+.gh-ask { display: grid; justify-items: center; gap: 12px; }
+.gh-ask > form { width: 100%; }
+/* A Settings section by itself: the popup's title names it, so its own head is only there for a switch or a button. */
+.lone-card .set-sec > summary > .fold-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+body .workspace.lone-card .set-page > .set-sec:not(.pictured) > summary { min-height: 0; padding: 0; }
+body .workspace.lone-card .set-page > .set-sec:not(.pictured):has(.set-act, .add-domain) > summary { min-height: 32px; }
+.lone-card > .settings-page { display: block; }
+.lone-card .set-sec .seg .seg-opt:has(input:checked) { background: #fff; color: #050505; }
+.lone-card .seg-opt:has(input:checked) small { color: #4d4d4d; }
+.lone-card .set-sec:not(:has(.set-act, .add-domain, > summary :is(button, input, a))) > .fold-body { padding-top: 0; }
 @media (prefers-reduced-motion: reduce) { .world { transition: none; } }

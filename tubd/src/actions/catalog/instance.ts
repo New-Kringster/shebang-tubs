@@ -1339,8 +1339,8 @@ export const instanceActions: Action[] = [
     id: 'keys.set', method: 'PUT', path: '/v1/keys/:key', group: 'settings',
     title: 'Keep the shared key {key}', done: 'Kept the shared key {key}',
     doc: 'Keeps a key for every tub that needs it: a tub gets it in .env when its tub.yaml needs lists the name and its .env has no value of its own (at once for tubs already deployed, and at every deploy). Replacing a key replaces it in every tub that had the old value, recreating their running services. The value is never shown again. Answers {key, about?, length, setAt, replaced, tubs: [{name, applied?, error?}]}.',
-    input: { key: s.str('the variable name, such as OPENAI_API_KEY'), value: s.str('the key itself'), about: s.opt(s.str('what it is, such as "OpenAI, Braven\'s account"; empty clears it')) },
-    run: (i, c, d) => d.store.setSharedKey(i.key, i.value, { ...(i.about !== undefined ? { about: i.about === '' ? null : i.about } : {}), by: c.by }),
+    input: { key: s.str('the variable name, such as OPENAI_API_KEY'), value: s.str('the key itself'), about: s.opt(s.str('what it is, such as "OpenAI, Braven\'s account"; empty clears it')), create: s.opt(s.bool('only when it is not kept yet: 409 instead of replacing')) },
+    run: (i, c, d) => d.store.setSharedKey(i.key, i.value, { ...(i.about !== undefined ? { about: i.about === '' ? null : i.about } : {}), ...(i.create ? { create: true } : {}), by: c.by }),
   }),
   action({
     id: 'keys.remove', method: 'DELETE', path: '/v1/keys/:key', group: 'settings',
