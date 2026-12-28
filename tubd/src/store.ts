@@ -884,7 +884,7 @@ export class TubStore {
       ...(rec.auth ? { auth: { provider: rec.auth.provider, callbacks: rec.auth.redirects, ...(meta.account && this.publicUrl(rec) ? { account: new URL(meta.account, this.publicUrl(rec)).href } : {}) } } : {}),
       ...(meta.shebang?.length ? { shebang: meta.shebang } : {}),
       ...(meta.relay ? { relay: meta.relay } : {}),
-      timezone: process.env.TZ || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+      timezone: this.zone(),
     };
   }
 
@@ -3492,8 +3492,13 @@ export class TubStore {
 
   // --- scheduled tasks -------------------------------------------------------
 
-  /** The tub's tasks from its tub.yaml: each with whether it is on, its next run and its last; and the recent runs. */
-  async tasks(name: string): Promise<{ tasks: (TaskDecl & { on: boolean; next?: string; last?: TaskRun; running: boolean })[]; runs: TaskRun[] }> {
+  /** The time zone tubd's clock is in, which schedules follow. */
+  private zone(): string {
+    return process.env.TZ || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  }
+
+  /** The tub's tasks from its tub.yaml: each with whether it is on, its next run and its last; every run kept; and the time zone their schedules are in. */
+  async tasks(name: string): Promise<{ tasks: (TaskDecl & { on: boolean; next?: string; last?: TaskRun; running: boolean })[]; runs: TaskRun[]; zone: string }> {
     const state = await this.known(name);
     const meta = await readMeta(this.tubDir(name)).catch(() => undefined);
     const runs = await this.taskRuns.list(name);
@@ -3505,7 +3510,8 @@ export class TubStore {
         const last = runs.find((r) => r.task === t.name);
         return { ...t, on: !off.has(t.name), ...(next ? { next: next.toISOString() } : {}), ...(last ? { last } : {}), running: this.tasksRunning.has(`${name}/${t.name}`) };
       }),
-      runs: runs.slice(0, 50),
+      runs,
+      zone: this.zone(),
     };
   }
 

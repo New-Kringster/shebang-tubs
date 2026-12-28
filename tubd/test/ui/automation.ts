@@ -42,8 +42,23 @@ try {
     assert.equal(await said.innerText(), 'Worked');
     await p.keyboard.press('Escape');
     assert.equal(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-    console.log('PASS', width, 'switches and runs');
     await p.close();
+
+    // A reader in another time zone is told which one the times are in.
+    const far = await browser.newContext({ viewport: { width, height: 900 }, timezoneId: 'Asia/Singapore', locale: 'en-US' });
+    const q = await far.newPage();
+    for (const [zone, said] of [['UTC', 'Every day at 8:00 AM UTC'], ['Asia/Singapore', 'Every day at 8:00 AM'], ['Odd/Zone', 'Every day at 8:00 AM Odd/Zone']] as const) {
+      await q.route('**/v1/tubs/notes/tasks', async (route) => {
+        const r = await route.fetch();
+        await route.fulfill({ json: { ...(await r.json()), zone } });
+      });
+      await q.goto(`${mock.url}/?${zone}#/tub/notes/previews`);
+      await q.waitForSelector('.task');
+      assert.equal(await q.locator('.task-when').first().innerText(), said);
+      await q.unroute('**/v1/tubs/notes/tasks');
+    }
+    await far.close();
+    console.log('PASS', width, 'switches, runs and time zones');
   }
 } finally {
   await browser.close();

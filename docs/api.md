@@ -326,7 +326,7 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 ### `GET /v1/tubs/:name/tasks`
 
-`tub.tasks`: The tasks in the tub's tub.yaml (tasks: [{name, service, command, schedule, timeout?}], cron in the instance's time zone), each with on, next, last and running, and the recent runs: {task, at, by, ok, exitCode?, timedOut?, ms, output (the last 4 KB), error?}. Add or change tasks by editing tub.yaml.
+`tub.tasks`: The tasks in the tub's tub.yaml (tasks: [{name, service, command, schedule, timeout?}], cron in the instance's time zone), each with on, next, last and running, and zone, the time zone the schedules are in, and every run kept, newest first and at most 20 per task: {task, at, by, ok, exitCode?, timedOut?, ms, output (the last 4 KB), error?}. Add or change tasks by editing tub.yaml.
 
 - `name` (string, path): the tub
 

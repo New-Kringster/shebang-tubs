@@ -89,7 +89,8 @@ function envOf(name: string, reveal: boolean) {
 }
 
 function tasksOf(name: string) {
-  if (name !== 'notes') return { tasks: [], runs: [] };
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (name !== 'notes') return { tasks: [], runs: [], zone };
   // The runs of a task until now, the newest last: its own time each, and the ones that failed.
   const past = (task: string, first: number, every: number, count: number, ms: number, output: string, failed: Record<number, string> = {}, byHand: number[] = []) =>
     Array.from({ length: count }, (_, i) => ({
@@ -119,6 +120,7 @@ function tasksOf(name: string) {
       { name: 'export-csv', service: 'web', command: 'node scripts/export.js > /data/export.csv', schedule: '@monthly', on: false, running: false },
     ],
     runs: [...digest, ...vacuum, ...sync].sort((a, b) => b.at.localeCompare(a.at)),
+    zone,
   };
 }
 
