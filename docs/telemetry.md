@@ -142,32 +142,41 @@ Three files in `ops/` control the build:
 
 - `needs.json`: specifies the oldest version of another part that a part works with, for example `{"gateway":{"core":"0.69.0"}}`. The build stops if this requirement is not met.
 - `rebuild.json`: forces a part to rebuild even if its source hasn't changed, for example to use a fixed base image `{"head":"2027-01-04 node:22-alpine"}`. Change the line to rebuild the part again. Removing the line also counts as a change. The relay uses the core's image, so a line for `relay` also needs a line for `core`.
-- `old-keys.json`: a channel's old key and the only list it can still open. See below.
+- `old-keys.json`: a channel's old key and the only list it can still open. Review changes to it as carefully as changes to `tubd/src/parts/keys.ts`. See below.
 
 If `--parts` leaves out a changed gateway or head, the build names the files the new core no longer shares with it. The new core must work with the older gateway or head.
 
 ### Replacing a key
 
-Instances trust only the public key their core was built with. The current list still carries the old key's signature. Give the commands permission to open that list alone. Put the middle line of the old public key and the hash of the exact file (`sha256sum tubs.signed.json`) in `ops/old-keys.json`. In the same commit, put the new public key in `tubd/src/parts/keys.ts`:
+Instances trust only the public key their core was built with. The current list was signed with the old key. `ops/old-keys.json` lets the commands open that list alone. Enter the middle line of the old public key, the hash of the exact file (`sha256sum tubs.signed.json`) and whether the old key leaked. In the same commit, put the new public key in `tubd/src/parts/keys.ts`:
 
 ```json
-{"nightly": {"key": "MIDDLE_LINE_OF_THE_OLD_PUBLIC_KEY", "sha256": "HASH_OF_THE_LAST_LIST"}}
+{"nightly": {"key": "MIDDLE_LINE_OF_THE_OLD_PUBLIC_KEY", "sha256": "HASH_OF_THE_LAST_LIST", "leaked": true}}
 ```
 
-The commands still check the signature. They refuse any other list signed with the old key. Remove the entry after the next update.
+`leaked` is required. Set it to `true` if anyone else could have had the key. The commands still check the signature and reject any other list signed with the old key. With `"leaked": true`, they use only the list's version. The next update must include a new build of every part. Review changes to `old-keys.json` as carefully as changes to `keys.ts`. Remove the entry after the next update.
 
-**Nightly, after a leak.** Anyone with the leaked key can sign a list, so its signature proves nothing.
+**Nightly, after a leak.** Anyone who has the key and can change the releases can replace a file, the list on `nightly` and the list on that version's release together. Comparing the copies proves nothing.
 
-1. Make a new key with `node ops/make-key.mjs nightly FILE`. Replace the old key wherever you use it to sign.
-2. Download the list from the `nightly` release and from the release of the same version. The two copies must be identical, and the version must be one you published. If either check fails, find the last nightly you published and upload its `tubs.signed.json` to the `nightly` release again.
-3. Commit the new public key and the entry in `old-keys.json`. Build, sign and publish a nightly as usual.
-4. Instances on an older nightly refuse the new list. They still trust the leaked key, so update them by hand to a version with the new key.
+1. Stop the nightly job and delete its signing key from GitHub's secrets. Revoke every token that could change the releases.
+2. Check which nightly releases exist, which ones you built and when their files last changed. Note which nightlies were published or changed after the key could have leaked. A stable instance rejects a changed file because the stable key signed its hash. If any file in a stable release changed, publish a new stable version.
+3. Create a new key with `node ops/make-key.mjs nightly FILE`.
+4. Download the list from the `nightly` release only to get its hash. Commit the new public key and the entry in `old-keys.json` with `"leaked": true`.
+5. Rebuild every part on both machines without `--previous` or `--parts`. Join and sign with the new key.
+6. Publish. If the command says your version is not newer or a list's signature is wrong, someone may have put a list there that you didn't make. Do step 7 first for all nightly releases, then publish again. Leave the entry in `old-keys.json`.
+7. Delete every nightly release that you didn't sign with the new key. Delete `nightly` too if you haven't published yet. The new nightly needs none of them.
+
+   ```bash
+   gh release delete TAG --repo New-Kringster/shebang-tubs --yes --cleanup-tag
+   ```
+8. Notify everyone running a nightly. Their instance still trusts the leaked key and rejects the new nightlies. They must install the new nightly or a stable version by hand. If an instance installed a nightly from step 2 that you can't vouch for, someone else's code may have run on it. They should treat that machine as compromised and replace the passwords and keys on it.
+9. Give the nightly job the new key and restart it.
 
 **Stable, planned.** Instances can update only if you sign the update that brings the new public key with the old key.
 
-1. Make the new key. Commit the new public key and the entry in `old-keys.json` with the hash of the current list. Build this version, here 0.70.0, from that commit.
+1. Make the new key. Commit the new public key and the entry in `old-keys.json` with the hash of the current list and `"leaked": false`. Build this version, here 0.70.0, from that commit.
 2. Check out the preceding commit. From that checkout, sign and publish 0.70.0 with the old key. Only that checkout still accepts the old key.
 3. Wait until your instances have 0.70.0. A new installation of 0.70.0 can't open its own list, so its sites and mesh wait for the next version.
 4. Put the hash of the 0.70.0 list in `old-keys.json`. Build, sign and publish the next version as usual with the new key.
 
-An instance that misses 0.70.0 refuses every later version. Update it by hand. If the stable key is lost or leaked, update every instance by hand. Never sign with a leaked key.
+An instance that misses 0.70.0 refuses every later version. Update it by hand. If the stable key is lost or leaked, update every instance by hand. After a leak, set `"leaked": true` and build every part new. Never sign with a leaked key.

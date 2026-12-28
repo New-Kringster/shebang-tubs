@@ -18,9 +18,13 @@ const size = (bytes) => (bytes < 1e6 ? `${Math.ceil(bytes / 1e3)} kB` : `${Math.
 /** Throws when the current list is no older, or has another entry for a part this one kept: publishing would then undo an update. */
 function checkFollows(list, current) {
   // The same list is there when another run of this update was faster, or when only the nightly feed was lost.
-  if (!current || isDeepStrictEqual(list, current)) return;
-  if (!older(current.version, list.version)) throw Error(`${list.version} is not newer than ${current.version}, which is published`);
-  const stale = PARTS.filter((part) => !newParts(list).includes(part)).find((part) => !isDeepStrictEqual(list.parts[part], current.parts[part]));
+  if (current && isDeepStrictEqual(list, current)) return;
+  if (current && !older(current.version, list.version)) throw Error(`${list.version} is not newer than ${current.version}, which is published`);
+  const kept = PARTS.filter((part) => !newParts(list).includes(part));
+  if (kept.length && (!current || current.leaked)) {
+    throw Error(`${kept[0]} is of ${list.parts[kept[0]].version}, but there is no current list to keep it from, or its key leaked: build every part new, without --previous`);
+  }
+  const stale = kept.find((part) => !isDeepStrictEqual(list.parts[part], current.parts[part]));
   if (stale) throw Error(`${stale} is not as ${current.version} published it: build this update again with that list as --previous`);
 }
 

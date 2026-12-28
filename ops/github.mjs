@@ -1,7 +1,7 @@
 // Updates on GitHub: the releases of the public repository, asked and changed through the `gh` program.
 import { KEYS, RELEASES } from '../tubd/src/parts/keys.ts';
 import { channelOf, isVersion, older } from '../tubd/src/parts/list.ts';
-import { openPublished } from './old-keys.mjs';
+import { openCurrent } from './old-keys.mjs';
 import { SIGNED, placeOf, sh } from './updates.mjs';
 
 const { host, pathname } = new URL(RELEASES);
@@ -31,15 +31,15 @@ export const isUp = (asset, { bytes, sha256 }) => asset?.state === 'uploaded' &&
 export const listReleases = async (ask) => JSON.parse(await release(ask, 'list', '--limit', '1000', '--json', 'tagName,isDraft,isPrerelease'));
 export const downloadList = (ask, tag) => release(ask, 'download', tag, '--pattern', SIGNED, '--output', '-');
 
-/** The list of a release, or undefined when it has none. `keys` and `old` are as openPublished takes them. */
+/** The list of a release as openCurrent gives it, or undefined when it has none. */
 async function listOf(ask, at, channel, { keys = KEYS, old } = {}) {
   if (!at?.assets.some((a) => a.name === SIGNED && a.state === 'uploaded')) return undefined;
-  const list = openPublished(await downloadList(ask, at.tagName), channel, keys, old);
+  const list = openCurrent(await downloadList(ask, at.tagName), channel, keys, old);
   if (at.tagName !== NIGHTLY && at.tagName !== `v${list.version}`) throw Error(`${at.tagName} has the list of ${list.version}`);
   return list;
 }
 
-/** The list instances of a channel get now. Undefined when they get none, whatever the reason. */
+/** The list instances of a channel get now, as openCurrent gives it. Undefined when they get none, whatever the reason. */
 export async function feedList(ask, channel, how) {
   const at = await viewRelease(ask, channel === 'nightly' ? NIGHTLY : undefined);
   if (at?.isDraft) throw Error(`the ${NIGHTLY} release is a draft: make it public or remove it`);

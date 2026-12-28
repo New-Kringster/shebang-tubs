@@ -12,6 +12,7 @@ export async function cleanNightlies(ask, { keys = KEYS, old, now = Date.now(), 
   // Throws when its signature is wrong: then nobody can tell what is still used.
   const list = await feedList(ask, 'nightly', { keys, old });
   if (!list) throw Error('there is no current nightly list, so no nightly is removed');
+  if (list.leaked) throw Error('the key of the current nightly list leaked, so it does not say what is still used, and no nightly is removed');
   const used = new Set([`v${list.version}`, ...PARTS.flatMap((part) => list.parts[part].artifacts).map((a) => placeOf(a).release)]);
   for (const { tagName, isDraft, isPrerelease } of await listReleases(ask)) {
     const version = tagName.slice(1);

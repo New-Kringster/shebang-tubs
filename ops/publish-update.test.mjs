@@ -359,7 +359,7 @@ test('the last list signed with a replaced key can be followed, and nothing else
   const one = await update({ version: nightly(2) }), two = await update({ version: nightly(1) }), three = await update({ version: nightly(0) });
   await publish(one.dir);
   const keys = { ...KEYS, nightly: KEYS.stable }, text = await readFile(path.join(one.dir, 'tubs.signed.json'), 'utf8');
-  const old = { nightly: { key: KEYS.nightly.split('\n')[1], sha256: sha(text) } };
+  const old = { nightly: { key: KEYS.nightly.split('\n')[1], sha256: sha(text), leaked: false } };
   for (const next of [two, three]) await writeFile(path.join(next.dir, 'tubs.signed.json'), signed(next.list, SECRETS.stable));
   await assert.rejects(publish(two.dir, undefined, { keys }), /signature/);
   await assert.rejects(publish(two.dir, undefined, { keys, old: { nightly: { ...old.nightly, sha256: sha('other') } } }), /signature/);

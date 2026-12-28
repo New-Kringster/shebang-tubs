@@ -204,7 +204,7 @@ test('kept parts can come from the one list named of a replaced key', async (t) 
   const previous = await writeUpdate(at('old')), text = signed(previous, SECRETS.stable);
   await writeRun(at('a'), { version: '0.71.0', parts: ['dashboard'], previous });
   await writeFile(at('next'), next.privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
-  const keys = { ...KEYS, stable: next.publicKey.export({ type: 'spki', format: 'pem' }) }, old = { stable: { key: KEYS.stable.split('\n')[1], sha256: sha(text) } };
+  const keys = { ...KEYS, stable: next.publicKey.export({ type: 'spki', format: 'pem' }) }, old = { stable: { key: KEYS.stable.split('\n')[1], sha256: sha(text), leaked: false } };
   await refused(at('a'), /signature/, { file: at('next'), keys });
   await refused(at('a'), /signature/, { file: at('next'), keys, old: { stable: { ...old.stable, sha256: sha('x') } } });
   await signUpdate(at('a'), at('next'), { keys, old, say: quiet });
@@ -214,13 +214,18 @@ test('kept parts can come from the one list named of a replaced key', async (t) 
 });
 
 test('ops/old-keys.json names a key and one list for each channel, or nothing', async (t) => {
-  const { at } = await setup(t), key = KEYS.stable.split('\n')[1], sha256 = sha('x');
-  assert.deepEqual(readOldKeys(), {});
-  for (const [value, message] of [[{ beta: { key, sha256 } }, /beta/], [{ stable: { key } }, /stable/], [{ stable: { key, sha256: 'x' } }, /stable/], [{ stable: { key: 'x', sha256 } }, /stable/],
-    [{ stable: { key, sha256, any: true } }, /stable/], [[], /old-keys/]]) {
+  const { at } = await setup(t), key = KEYS.stable.split('\n')[1], sha256 = sha('x'), leaked = false;
+  // The one of this repository, whatever it names.
+  assert.ok(Object.keys(readOldKeys()).every((channel) => channel in KEYS));
+  for (const [value, message] of [[{ beta: { key, sha256, leaked } }, /beta/], [{ stable: { key, leaked } }, /stable/], [{ stable: { key, sha256: 'x', leaked } }, /stable/], [{ stable: { key: 'x', sha256, leaked } }, /stable/],
+    // Why it was replaced is never guessed.
+    [{ stable: { key, sha256 } }, /leaked/], [{ stable: { key, sha256, leaked: 'false' } }, /leaked/], [{ stable: { key, sha256, leaked: null } }, /leaked/],
+    [{ stable: { key, sha256, leaked, any: true } }, /stable/], [[], /old-keys/]]) {
     await writeFile(at('old.json'), JSON.stringify(value));
     assert.throws(() => readOldKeys(at('old.json')), message);
   }
-  await writeFile(at('old.json'), JSON.stringify({ stable: { key, sha256 } }));
-  assert.deepEqual(readOldKeys(at('old.json')), { stable: { key, sha256 } });
+  for (const value of [{}, { stable: { key, sha256, leaked } }, { nightly: { key, sha256, leaked: true } }]) {
+    await writeFile(at('old.json'), JSON.stringify(value));
+    assert.deepEqual(readOldKeys(at('old.json')), value);
+  }
 });

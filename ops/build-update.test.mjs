@@ -334,7 +334,7 @@ test('a core that says it is another version is not shipped', async (t) => {
 
 test('the previous list can be the one named of a replaced key', async (t) => {
   const { build, tmp, first } = await published(t), text = await readFile(path.join(tmp, 'previous'), 'utf8');
-  const keys = { ...KEYS, stable: KEYS.nightly }, old = { stable: { key: KEYS.stable.split('\n')[1], sha256: sha(text) } };
+  const keys = { ...KEYS, stable: KEYS.nightly }, old = { stable: { key: KEYS.stable.split('\n')[1], sha256: sha(text), leaked: false } };
   await rejects(build({ deps: { keys } }), /signature/);
   assert.deepEqual((await build({ deps: { keys, old } })).list.parts, first.parts);
 });
