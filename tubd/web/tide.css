@@ -4794,13 +4794,14 @@ body .workspace .set-sec .release-foot > .btn:not(.btn-primary) { background: #0
 }
 
 /* A star for the project: dots until it is given, then gold. */
-body .workspace .set-page > details.set-star { padding: 0; overflow: hidden; background: #04060c; }
+body .workspace .set-page > details.set-star { padding: 0; overflow: hidden; background: #0c0904; border-color: #ffb8405c; box-shadow: 0 0 34px #ffb8403d; }
+@media (prefers-contrast: more) { body .workspace .set-page > details.set-star { box-shadow: none; } }
 .star-card { position: relative; display: flex; align-items: center; gap: 18px; min-height: 124px; padding: 20px 206px 20px 24px; isolation: isolate; }
 .star-card > .dots { position: absolute; left: 0; top: 0; z-index: -1; }
 .star-copy { display: grid; flex: 1; gap: 4px; min-width: 0; }
 body .workspace .set-sec .star-copy strong { font-size: 21px; font-weight: 760; letter-spacing: -.035em; line-height: 1.15; }
 .star-copy small { color: var(--ink-2); font-size: 13px; overflow-wrap: anywhere; }
-body .workspace .set-sec .star-card > .btn { flex: none; height: 38px; min-height: 38px; background: #04060c; font-size: 14px; }
+body .workspace .set-sec .star-card > .btn { flex: none; height: 38px; min-height: 38px; background: #0c0904; font-size: 14px; }
 body .workspace .set-sec .star-card > .btn > img:first-child { display: block; }
 @media (max-width: 760px) {
   .star-card { flex-direction: column; align-items: flex-start; justify-content: center; gap: 14px; padding: 20px 124px 20px 20px; }
