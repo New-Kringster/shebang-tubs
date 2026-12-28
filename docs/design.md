@@ -263,7 +263,7 @@ tubd side (inbox variables, heartbeat, status-page switch) is not wired yet.
    in Settings. Braven gets fleet-wide figures that identify no one
    (instances online, tubs running, average uptime, versions). Hard rule:
    without the owner's agreement to Shebang services, or after it is
-   withdrawn, tubd sends nothing and all analytics are off; withdrawing also
+   withdrawn, tubd sends no heartbeat; withdrawing also
    deletes that instance's monitoring data. The heartbeat runs only while
    the shebang account is connected.
 3. **Email for apps** (milestone, inbound and outbound). Mail to `*@<app>.tubs.dev` arrives as JSON in
@@ -285,17 +285,16 @@ tubd side (inbox variables, heartbeat, status-page switch) is not wired yet.
    pages, in the dashboard. Braven sees the fleet-wide figures from item 2
    (instances and tubs online, average uptime, versions) on the internal
    pages, with nothing that identifies an owner or a visitor. Each tub's own
-   Settings turn its counting on or off and say who counts: this machine or
-   shebang (Braven, 2026-12-28: "managed by the tubs themselves"). The
-   dashboard has no switch for the whole instance; the API keeps one, which
-   replaces every tub's choice. The same hard
-   rule: none of it without the owner's agreement, and withdrawing deletes
-   it.
+   Settings turn its counting on or off (Braven, 2026-12-28: "managed by the
+   tubs themselves"); only the API has a switch for the whole instance.
+   Visits are counted on the owner's machine and nowhere else: "By shebang"
+   was dropped the same day (Braven: "no more analytics by shebang"), and
+   its collector never ran on the live services. A tub that was set to it is
+   counted on its machine now.
 
    Two sources, merged per tub (0.39.0, Braven: "use coolify's way if the
    tub does not support adding scripts"). The tag (`/_shebang/analytics.js`)
-   counts pageviews and the app's own events, on this machine or by
-   shebang. Traffic analytics is Coolify's way: tubd's own Caddy
+   counts pageviews and the app's own events. Traffic analytics is Coolify's way: tubd's own Caddy
    (`tubd-<id>-caddy`, plain HTTP on :8080, edge network only) sits in front
    of every tunnel and tubs.dev address (Braven picked "Caddy in front of
    all"), logs each request as JSON to `.tubd/caddy/logs/access.log`, and
@@ -1052,8 +1051,10 @@ is on. Rejected: one side menu holding everything, because it was still one
 long list to search.
 
 Automation was rows of settings and a list of up to 20 runs for each task
-that all read the same. Now the repository, its two switches and what they
-lead to are one drawing, and each task shows its runs as bars. `web/cron.js`
+that all read the same. Now the repository stands over a picture with three
+switches under it, and each task shows its runs as bars. A map of the
+repository, its switches and what they lead to was tried and dropped: it was
+a lot to read for three switches. `web/cron.js`
 says a schedule in words and leaves the ones it cannot say exactly as cron.
 Schedules follow tubd's clock, which is UTC unless TZ is set, so the row names
 the zone to a reader whose own clock differs.
@@ -1183,9 +1184,8 @@ what is coming), then the mesh pointer, the allowance, and MQTT and TURN.
 Outside the beta: Web addresses has no tubs.dev or Mobile connect (a
 tubs.dev address already connected keeps its row), onboarding without a
 domain is LAN only, Settings > Mesh offers this instance and another head
-but not shebang's hub, a tub's Visitors card turns counting on or off but
-doesn't ask who counts, and the overview's Shebang services panel names SbIS instead of
-the meters. The dashboard decides with one check, `inServicesBeta` (agreed,
+but not shebang's hub, and the overview's Shebang services panel names SbIS
+instead of the meters. The dashboard decides with one check, `inServicesBeta` (agreed,
 connected, access not `public`); tubd and shebang services still refuse
 the calls themselves, so hiding is presentation, not the gate.
 

@@ -618,10 +618,6 @@ export const SCREENS: Screen[] = [
     if (await p.locator('.address-way', { hasText: 'tubs.dev' }).count()) throw new Error('Free address offered outside the beta');
     if (await p.locator('.mobile-switch').count()) throw new Error('Mobile connect shows outside the beta');
   } },
-  // Outside the beta a tub's visits are counted here or not at all: nobody is asked who.
-  { name: 'tub-visits-public', mode: 'public', hash: '#/tub/flashdeck/visits', ready: '[data-section=visits] .switch', then: async (p) => {
-    if (await p.locator('[data-section=visits] .seg').count()) throw new Error('By Shebang shows outside the beta');
-  } },
   // Tubs: a Media group (a folder of three), tubs core (tubd's containers and homepage), old-blog under Hidden.
   { name: 'cdn-library', hash: '#/cdn', ready: '.cdn-item' },
   { name: 'cdn-empty', mode: 'empty', hash: '#/cdn', ready: '.cdn-empty' },
@@ -760,23 +756,27 @@ export const SCREENS: Screen[] = [
     await openSection(p, 'analytics');
     await p.waitForSelector('.an-empty[data-picture=periscope]');
   } },
-  { name: 'tub-analytics-down', mode: 'analytics-down', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
-    await openSection(p, 'analytics');
-    await p.waitForSelector('.an-empty:has-text("7 days")');
-    await p.waitForSelector('.an-body .relay-note:has-text("Pageviews are unavailable")');
-  } },
   // jellyfin's pages don't carry the tag: its visitors come from the requests tubd's Caddy saw.
   { name: 'tub-analytics-traffic', hash: '#/tub/jellyfin', ready: '.sec-stage', then: async (p) => {
     await openSection(p, 'analytics');
     await p.waitForSelector('.an-traffic .an-chart');
   } },
-  // A tub's own Settings: whether its visits are counted, and by whom.
-  { name: 'tub-visits', hash: '#/tub/flashdeck/visits', ready: '[data-section=visits] .seg' },
-  { name: 'tub-visits-shebang', mode: 'analytics-shebang', hash: '#/tub/flashdeck/visits', ready: '[data-section=visits] .seg' },
-  { name: 'tub-visits-leave-shebang', mode: 'analytics-shebang', hash: '#/tub/flashdeck/visits', ready: '[data-section=visits] .seg', screenOnly: true, then: async (p) => {
-    await p.locator('[data-section=visits] .seg-opt', { hasText: 'On this machine' }).click();
-    await p.waitForSelector('dialog[open]');
+  // Where they are, as a globe and as a map, with the country under the pointer named.
+  { name: 'tub-countries', hash: '#/tub/jellyfin/usage', ready: '.an-world', screenOnly: true, then: async (p) => {
+    await p.locator('.an-world').scrollIntoViewIfNeeded();
+    await p.waitForTimeout(1500);
+    const lit = p.locator('.an-bars li[data-lit]');
+    const box = (await p.locator('.world').boundingBox())!;
+    for (let r = 0; r < 12 && !(await lit.count()); r++) for (const [x, y] of [[r, 0], [0, r], [-r, 0], [0, -r]]) { await p.mouse.move(box.x + box.width / 2 + x! * 4, box.y + box.height / 2 + y! * 4); if (await lit.count()) break; }
+    await p.waitForSelector('.an-spot:not([hidden])');
   } },
+  { name: 'tub-countries-map', hash: '#/tub/jellyfin/usage', ready: '.an-world', screenOnly: true, then: async (p) => {
+    await p.locator('.an-world .seg-opt', { hasText: 'Map' }).click();
+    await p.locator('.an-bars li[data-code=US]').hover();
+    await p.waitForTimeout(900);
+  } },
+  // A tub's own Settings: whether its visits are counted.
+  { name: 'tub-visits', hash: '#/tub/flashdeck/visits', ready: '[data-section=visits] .switch' },
   { name: 'tub-visits-off', mode: 'analytics-off', hash: '#/tub/flashdeck/visits', ready: '[data-section=visits] .switch:not(:checked):enabled', then: async (p) => {
     await p.locator('[data-section=visits] .switch').click();
     await p.waitForSelector('[data-section=visits] .switch:checked');
@@ -911,7 +911,7 @@ export const SCREENS: Screen[] = [
   { name: 'tub-settings-general', hash: '#/tub/notes/general', ready: '.no-folder' },
   { name: 'tub-settings-general-folder', hash: '#/tub/jellyfin/general', ready: '.gen-folder .folder-card' },
   { name: 'tub-settings-automation', hash: '#/tub/notes/previews', ready: '[data-section=previews] .switch' },
-  { name: 'tub-settings-unconnected', hash: '#/tub/flashdeck/previews', ready: '[data-section=previews] .auto-connect', screenOnly: true },
+  { name: 'tub-settings-unconnected', hash: '#/tub/flashdeck/previews', ready: '[data-section=previews] .repo-card .btn-primary', screenOnly: true },
   { name: 'tub-visits', hash: '#/tub/notes/visits', ready: '[data-section=visits] .switch', screenOnly: true },
   // A tub's own widgets: on its Overview, and a page it made.
   { name: 'tub-widgets', hash: '#/tub/notes', ready: '.glance-own .wg-list' },
@@ -989,7 +989,8 @@ export const SCREENS: Screen[] = [
   // Previews on, and how each new one is filled with data.
   { name: 'tub-previews-fill', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async (p) => {
     await openSection(p, 'previews');
-    await p.getByRole('button', { name: 'Change test data for previews' }).click();
+    await p.getByRole('button', { name: 'More for the repository' }).click();
+    await p.getByRole('menuitem', { name: 'Test data for previews' }).click();
     await p.waitForSelector('dialog[open] .seed-fields');
   } },
   { name: 'settings-offsite', hash: '#/settings/offsite', ready: '.offsite-open' },

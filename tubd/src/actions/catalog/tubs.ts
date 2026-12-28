@@ -706,7 +706,7 @@ export const tubActions: Action[] = [
   action({
     id: 'tub.analytics', method: 'GET', path: '/v1/tubs/:name/analytics', group: 'read',
     title: 'Show {name}\'s analytics',
-    doc: 'The tub\'s figures: the tag\'s (source local or shebang: visitors, pageviews, pages, referrers, events) at the top level, and traffic (every request through tubd\'s Caddy: requests, visitors, bandwidth, status codes, response times p50/p95/p99, paths, bots and AI agents). basis says which one the visitor figures come from: tag where the tub\'s pages carry it, else traffic.',
+    doc: 'The tub\'s figures: the tag\'s (source local: visitors, pageviews, pages, referrers, events) at the top level, and traffic (every request through tubd\'s Caddy: requests, visitors, bandwidth, status codes, response times p50/p95/p99, paths, bots and AI agents). basis says which one the visitor figures come from: tag where the tub\'s pages carry it, else traffic.',
     input: { name, range: s.opt(s.str('24h, 7d, 30d or 90d', { enum: ['24h', '7d', '30d', '90d'] as const })), tz: s.opt(s.str('minutes east of UTC')) },
     run: (i, _c, d) => {
       const q = new URLSearchParams();
@@ -718,16 +718,9 @@ export const tubActions: Action[] = [
   action({
     id: 'tub.analytics.set', method: 'PUT', path: '/v1/tubs/:name/analytics', group: 'apps',
     title: '{off?Turn off:Turn on} {name}\'s analytics', done: '{off?Turned off:Turned on} {name}\'s analytics',
-    doc: 'off: true turns the tub\'s analytics off (Shebang services deletes what it collected).',
+    doc: 'off: true stops counting the tub\'s visits; what was counted stays.',
     input: { name, off: s.bool('off or on') },
     run: (i, _c, d) => need(d.analytics, 'analytics are not set up on this instance').setTubOff(i.name, i.off),
-  }),
-  action({
-    id: 'tub.analytics.mode', method: 'PUT', path: '/v1/tubs/:name/analytics/mode', group: 'apps',
-    title: 'Change who counts visits to {name}', done: 'Changed who counts visits to {name}',
-    doc: 'mode: who collects the tub\'s pageviews and events, local (this machine) or shebang. Leaving shebang deletes what Shebang services collected for the tub.',
-    input: { name, mode: s.str('local or shebang', { enum: ['local', 'shebang'] as const }) },
-    run: (i, _c, d) => need(d.analytics, 'analytics are not set up on this instance').setTubMode(i.name, i.mode),
   }),
   action({
     id: 'tub.widgets', method: 'GET', path: '/v1/tubs/:name/widgets', group: 'read',

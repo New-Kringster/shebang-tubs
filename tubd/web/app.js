@@ -8,6 +8,7 @@ import { area as dotArea, color, colors, cores as coreSquares, days as dotDays, 
 import { nightfall } from './night.js';
 import { crossing, picture } from './pictures.js';
 import { hoursDial, localMinutes, timeOfDay } from './dial.js';
+import { worldPicture } from './world.js';
 import { cronWords } from './cron.js';
 import { calmScene, channelScene, setupScene, starScene } from './scene.js';
 import { drawSea } from './tide.js';
@@ -28,7 +29,7 @@ import { summoner } from './summon.js';
  * @typedef {{ kind: 'btrfs' | 'sparse' | 'folder', usedBytes: number | null, allocatedBytes?: number, sizeBytes?: number, maxBytes?: number, mounted?: boolean, machine: MachineDisks }} DiskInfo
  * @typedef {{ t: string, visitors: number, pageviews: number }} AnalyticsPoint
  * @typedef {{ range: string, totals: { requests: number, views: number, visitors: number, bots: number, bytesIn: number, bytesOut: number, s2xx: number, s3xx: number, s4xx: number, s5xx: number, errorRate: number | null, p50: number | null, p95: number | null, p99: number | null }, previous: { requests: number, views: number, visitors: number }, series: { t: string, requests: number, views: number, visitors: number, errors: number, bytesOut: number }[], paths: { path: string, requests: number, views: number, errors: number, bytesOut: number, avgMs: number }[], pages: { path: string, pageviews: number }[], statuses: { status: string, requests: number }[], bots: { name: string, requests: number, ai: boolean }[], referrers: { source: string, visitors: number }[], countries: { country: string, visitors: number }[], devices: { name: string, visitors: number }[], browsers: { name: string, visitors: number }[], systems: { name: string, visitors: number }[], live: { requests: number, visitors: number } }} TrafficReport
- * @typedef {{ tub: string, mode: 'local' | 'shebang' | 'off', shebang?: { available: boolean, reason?: string }, trafficOn?: boolean, basis?: 'tag' | 'traffic' | null, traffic?: TrafficReport | null, off: boolean, hostnames: string[], tag: string, source: 'local' | 'shebang' | null, unavailable?: string, range: string, totals: { visitors: number, pageviews: number, events: number, viewsPerVisitor: number | null }, previous: { visitors: number, pageviews: number }, series: AnalyticsPoint[], pages: { path: string, pageviews: number, visitors: number }[], referrers: { source: string, visitors: number }[], countries: { country: string, visitors: number }[], devices: { name: string, visitors: number }[], browsers: { name: string, visitors: number }[], systems: { name: string, visitors: number }[], events: { name: string, count: number, visitors: number, props: { key: string, values: { value: string, count: number }[] }[] }[], live?: { visitors: number, pages: { path: string, visitors: number }[] } }} AnalyticsReport
+ * @typedef {{ tub: string, mode: 'local' | 'off', trafficOn?: boolean, basis?: 'tag' | 'traffic' | null, traffic?: TrafficReport | null, off: boolean, hostnames: string[], tag: string, source: 'local' | null, range: string, totals: { visitors: number, pageviews: number, events: number, viewsPerVisitor: number | null }, previous: { visitors: number, pageviews: number }, series: AnalyticsPoint[], pages: { path: string, pageviews: number, visitors: number }[], referrers: { source: string, visitors: number }[], countries: { country: string, visitors: number }[], devices: { name: string, visitors: number }[], browsers: { name: string, visitors: number }[], systems: { name: string, visitors: number }[], events: { name: string, count: number, visitors: number, props: { key: string, values: { value: string, count: number }[] }[] }[], live?: { visitors: number, pages: { path: string, visitors: number }[] } }} AnalyticsReport
  * @typedef {{ mode: 'off' | 'fair' | 'capped', priority?: 'low' | 'normal' | 'high', cpus?: number, memory?: number, memoryHigh?: number, memoryLow?: number, pids?: number }} TubLimits
  * @typedef {{ cpuPercent: number, memoryBytes: number, pids?: number, memoryHighEvents?: number, memoryMaxEvents?: number, oomKills?: number, cpuThrottled?: number }} LimitUsage
  * @typedef {TubLimits & { supported: boolean, reason?: string, inSlice: boolean, machine: { cpus: number, memoryBytes: number }, usage?: LimitUsage, restarted?: boolean }} LimitsInfo
@@ -341,6 +342,7 @@ const ICONS = {
   camera: ['M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z', ['c', 12, 13, 3]],
   undo: ['M9 14 4 9l5-5', 'M4 9h10.5a5.5 5.5 0 0 1 0 11H11'],
   github: [['f', 'M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12']],
+  'pull-request': [['c', 18, 18, 3], ['c', 6, 6, 3], 'M13 6h3a2 2 0 0 1 2 2v7', 'M6 9v12'],
   branch: ['M6 3v12', ['c', 18, 6, 3], ['c', 6, 18, 3], 'M18 9a9 9 0 0 1-9 9'],
   tag: ['M12.6 2.6A2 2 0 0 0 11.2 2H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4z', ['c', 7.5, 7.5, 0.6]],
   'eye-off': ['M10.7 5.1A10.7 10.7 0 0 1 22 12a11 11 0 0 1-1.4 2.5', 'M14.1 14.2a3 3 0 0 1-4.2-4.2', 'M17.5 17.5A10.7 10.7 0 0 1 2 12a10.8 10.8 0 0 1 4.4-5.4', 'M2 2l20 20'],
@@ -7855,6 +7857,47 @@ function anBars(ic, title, rows, empty) {
   );
 }
 
+/** The visitors' countries: a globe or a map, whichever was last chosen, and the list beside it. */
+function countriesCard() {
+  const KEY = 'tubd.countries';
+  const tip = h('span', { class: 'an-spot', hidden: true });
+  const list = h('ol', { class: 'an-bars' });
+  /** @type {{ country: string, visitors: number }[]} */
+  let rows = [];
+  const label = (/** @type {string} */ code) => h('span', {}, flag(code) ? h('span', { class: 'an-flag', 'aria-hidden': 'true' }, flag(code)) : null, countryName(code));
+  const world = worldPicture((code, x, y) => {
+    for (const li of list.children) li.toggleAttribute('data-lit', !!code && /** @type {HTMLElement} */ (li).dataset.code === code);
+    tip.hidden = !code || code === 'ZZ';
+    if (tip.hidden) return;
+    const n = rows.find((r) => r.country === code)?.visitors;
+    tip.replaceChildren(label(code), ...(n ? [h('b', {}, anInt(n))] : []));
+    tip.style.translate = `${x < 90 ? 0 : x > world.el.clientWidth - 90 ? -100 : -50}% ${y < 44 ? '18px' : 'calc(-100% - 12px)'}`;
+    tip.style.left = `${x}px`;
+    tip.style.top = `${y}px`;
+  });
+  world.el.append(tip);
+  let shape = 'globe';
+  try { shape = localStorage.getItem(KEY) === 'map' ? 'map' : 'globe'; } catch { /* the globe */ }
+  world.flat(shape === 'map');
+  const pick = h('div', { class: 'seg seg-small', role: 'radiogroup', 'aria-label': 'Countries' },
+    ...[['globe', 'Globe'], ['map', 'Map']].map(([v, words]) => h('label', { class: 'seg-opt' }, h('input', { type: 'radio', name: 'an-world', value: v, checked: v === shape, onchange: () => {
+      world.flat(v === 'map');
+      try { localStorage.setItem(KEY, String(v)); } catch { /* until the page closes */ }
+    } }), h('span', {}, words))));
+  const el = h('section', { class: 'an-card an-world' }, h('div', { class: 'an-world-head' }, h('h3', {}, icon('globe', 16), 'Countries'), pick), world.el, list);
+  return {
+    el,
+    /** @param {{ country: string, visitors: number }[]} next */
+    show(next) {
+      rows = next;
+      const most = Math.max(1, ...rows.map((r) => r.visitors));
+      list.replaceChildren(...(rows.length ? rows.map((r) => h('li', { style: `--frac: ${(r.visitors / most).toFixed(3)}`, dataset: { code: r.country }, onpointerenter: () => world.pick(r.country), onpointerleave: () => world.pick('') }, h('span', { class: 'an-bar-label' }, label(r.country)), h('b', {}, anInt(r.visitors)))) : [h('li', { class: 'muted' }, 'No countries yet.')]));
+      world.show(rows);
+      return el;
+    },
+  };
+}
+
 /** A response time: ms under a second, else seconds. @param {number | null} n */
 const anMs = (n) => (n == null ? '—' : n < 1000 ? `${anInt(Math.round(n))} ms` : `${(n / 1000).toFixed(1)} s`);
 
@@ -7919,9 +7962,13 @@ function analyticsPanel(name) {
     ),
   );
 
-  /** Leaving Shebang deletes what it collected: say so first. @param {boolean} off @param {boolean} hosted Shebang counts this tub */
-  const setOff = async (off, hosted) => {
-    if (off && hosted && !await confirmDialog({ title: 'Stop counting visits?', words: 'Shebang will stop counting and permanently delete this tub’s recorded visits.', act: 'Stop counting', danger: true })) return load();
+  /** @type {ReturnType<typeof countriesCard> | undefined} */
+  let world;
+  /** Kept between readings, so the globe stays as it was turned. @param {{ country: string, visitors: number }[]} rows */
+  const showWorld = (rows) => (world?.el.isConnected ? world : (world = countriesCard())).show(rows);
+
+  /** @param {boolean} off */
+  const setOff = async (off) => {
     try {
       await api('PUT', base, { off });
       toast(off ? `Visits to ${name} are not counted now` : `Counting visits to ${name}`);
@@ -7931,44 +7978,22 @@ function analyticsPanel(name) {
     await load();
   };
 
-  /** @param {'local' | 'shebang'} mode @param {boolean} hosted */
-  const setMode = async (mode, hosted) => {
-    if (mode === 'local' && hosted && !await confirmDialog({ title: 'Count on this machine?', words: 'Shebang will permanently delete this tub’s recorded visits. This machine will start counting now.', act: 'Switch to local', danger: true })) return load();
-    try {
-      await api('PUT', base + '/mode', { mode });
-    } catch {
-      // the toast says why
-    }
-    await load();
-  };
-
   /** @param {AnalyticsReport} r */
   const draw = (r) => {
     const off = r.off || (r.mode === 'off' && !r.trafficOn);
-    const hosted = r.mode === 'shebang';
-    // Shebang is a beta service: out of sight unless it can be used, or is.
-    const choice = !off && (hosted || !!r.shebang?.available);
-    const who = choice ? (r.trafficOn ? 'Pageviews and all requests' : 'Pageviews') : off ? '' : [r.mode === 'local' ? 'Pageviews on this machine' : r.mode === 'shebang' ? 'Pageviews by Shebang' : '', r.trafficOn ? 'All requests' : ''].filter(Boolean).join(' · ');
+    const what = off ? '' : r.mode === 'off' ? 'All requests' : r.trafficOn ? 'Pageviews and all requests' : 'Pageviews';
     const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !off, 'aria-label': `Count visits to ${name}` }));
     sw.addEventListener('change', () => {
       sw.disabled = true;
-      void setOff(!sw.checked, hosted);
+      void setOff(!sw.checked);
     });
-    const seg = choice ? h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Who counts visits' },
-      .../** @type {['local' | 'shebang', string][]} */ ([['local', 'On this machine'], ['shebang', 'By Shebang']]).map(([m, label]) => h('label', { class: 'seg-opt' },
-        h('input', { type: 'radio', name: `an-mode-${name}`, value: m, checked: m === r.mode, onchange: () => void setMode(m, hosted) }), h('span', {}, label)))) : null;
-    counting.body.replaceChildren(identityCard(null, 'Count visits', who, sw),
-      ...(seg ? [identityCard(null, 'Who counts visits', hosted ? 'Shebang stores visits and deletes them if you switch to this machine or stop counting.' : r.mode === 'local' ? 'Visit data stays on this machine.' : '', seg)] : []));
-    const head = !off && (r.source || r.traffic) ? h('div', { class: 'an-head' }, rangeSeg) : null;
+    counting.body.replaceChildren(identityCard(null, 'Count visits', what, sw));
+    const head = !off ? h('div', { class: 'an-head' }, rangeSeg) : null;
     if (off) {
       f.status('Off for this tub', 'off');
       return swap(body, head, besidePicture('periscope', false, h('strong', {}, `Visits to ${name} aren’t counted`), h('p', { class: 'muted' }, h('a', { href: at + 'visits' }, 'Turn on counting in Settings'))));
     }
     if (r.basis === 'traffic' && r.traffic) return drawTraffic(r, r.traffic, head);
-    if (!r.source) {
-      f.status('Waiting', 'off');
-      return swap(body, head, besidePicture('periscope', false, h('strong', {}, 'Nothing to show yet'), h('p', { class: 'muted' }, r.unavailable ? `Shebang can’t count visits: ${r.unavailable}.` : 'Its analytics can’t be read now.', ' ', hosted ? h('a', { href: at + 'visits' }, 'Change who counts') : null)));
-    }
 
     const t = r.totals;
     const live = r.live?.visitors ?? 0;
@@ -8018,13 +8043,13 @@ function analyticsPanel(name) {
       head,
       figures,
       anChart(r),
+      showWorld(r.countries),
       h(
         'div',
         { class: 'an-grid' },
         h('div', { class: 'an-wide' }, anBars('file', 'Most popular pages', pages, 'No pageviews in this range.')),
         livePages.length ? anBars('eye', 'On it now', livePages, '') : null,
         anBars('route', 'Where they come from', r.referrers.map((x) => ({ label: x.source === 'Direct' ? 'Direct or unknown' : x.source, value: x.visitors })), 'Nobody followed a link here.'),
-        anBars('globe', 'Countries', r.countries.map((x) => ({ label: h('span', {}, flag(x.country) ? h('span', { class: 'an-flag', 'aria-hidden': 'true' }, flag(x.country)) : null, countryName(x.country)), value: x.visitors })), 'No countries yet.'),
         anBars('layers', 'Devices', kinds, 'No devices yet.'),
         anBars('compass', 'Browsers', r.browsers.map((x) => ({ label: x.name, value: x.visitors })), 'No browsers yet.'),
         anBars('cpu', 'Systems', r.systems.map((x) => ({ label: x.name, value: x.visitors })), 'No systems yet.'),
@@ -8058,12 +8083,10 @@ function analyticsPanel(name) {
       h('summary', {}, icon('info', 15), 'How visits are counted'),
       h('p', { class: 'muted small' }, 'Visitors are counted once a day per browser. No personal addresses are stored. Country data is available for Cloudflare tunnels.'),
     );
-    const unavailable = r.unavailable ? h('p', { class: 'muted small relay-note' }, icon('alert', 14), 'Pageviews are unavailable. Showing visits based on requests.') : null;
     if (!t.requests) {
       return swap(
         body,
         head,
-        unavailable,
         figures,
         besidePicture('periscope', true, h('strong', {}, `No visits counted in the last ${words}`), r.hostnames.length ? h('p', { class: 'muted' }, 'Requests to ', ...r.hostnames.flatMap((x, i) => [i ? ', ' : '', out(`https://${x}`, {}, x)]), ' are counted here.') : h('p', { class: 'muted' }, `${name} has no web address yet, and only requests to one are counted.`)),
         how,
@@ -8073,15 +8096,14 @@ function analyticsPanel(name) {
     swap(
       body,
       head,
-      unavailable,
       figures,
       anColumns(r.range, tr.series.map((p) => ({ t: p.t, back: p.views, front: p.visitors })), { back: 'Pages served', front: 'Visitors' }),
+      showWorld(tr.countries),
       h(
         'div',
         { class: 'an-grid' },
         h('div', { class: 'an-wide' }, anBars('file', 'Most popular pages', tr.pages.map((p) => ({ label: h('code', {}, p.path), value: p.pageviews })), 'No pages served to people in this range: its requests are files, API calls or bots.')),
         anBars('route', 'Where they come from', tr.referrers.map((x) => ({ label: x.source === 'Direct' ? 'Direct or unknown' : x.source, value: x.visitors })), 'Nobody followed a link here.'),
-        anBars('globe', 'Countries', tr.countries.map((x) => ({ label: h('span', {}, flag(x.country) ? h('span', { class: 'an-flag', 'aria-hidden': 'true' }, flag(x.country)) : null, countryName(x.country)), value: x.visitors })), 'No countries yet.'),
         anBars('layers', 'Devices', kinds, 'No devices yet.'),
         anBars('compass', 'Browsers', tr.browsers.map((x) => ({ label: x.name, value: x.visitors })), 'No browsers yet.'),
       ),
@@ -8096,7 +8118,7 @@ function analyticsPanel(name) {
     loadedAt = Date.now();
     body.setAttribute('aria-busy', 'true');
     try {
-      // If pageviews are unavailable, the request-only response can omit the range.
+      // The request-only response can omit the range.
       const requested = range;
       /** @type {AnalyticsReport} */
       const r = await api('GET', `${base}?range=${requested}&tz=${tz}`);
@@ -9592,47 +9614,63 @@ function tasksPanel(name) {
 const clip = (text) => (text.length > 80 ? `${text.slice(0, 79).trimEnd()}…` : text);
 
 /**
- * How the tub deploys, a card of its Settings, drawn: the repository on the
- * left, and a line from its branch to the tub and from its pull requests to
- * their previews. The switch that opens or closes each line sits on it.
+ * How the tub deploys, a card of its Settings: the repository over a picture
+ * that is whole while pushes deploy, then a switch for each thing it does.
  * @param {string} name @param {() => Promise<void>} after
  * @param {() => NonNullable<DeployGraph['previews']>} previews @param {() => GraphBranch[]} open the previews that run now @param {() => Promise<void>} toggle turns previews on or off
  */
 function deploySettings(name, after, previews, open, toggle) {
   const f = fold('github', 'Deploys from GitHub');
-  f.el.classList.add('fold-wide', 'net-fold', 'auto-fold');
-  const lines = svgEl('svg', { class: 'net-lines', 'aria-hidden': 'true' });
-  const map = h('div', { class: 'net-map auto-map' });
-  f.body.append(map);
+  f.el.classList.add('fold-wide');
+  const words = h('div', { class: 'repo-words' }), act = h('div', { class: 'repo-act' }), switches = h('div', { class: 'repo-switches' });
+  const pic = picture('github', { on: false, words });
+  f.body.append(h('div', { class: 'repo-card' }, pic.el, words, act), switches);
   const base = `/v1/tubs/${encodeURIComponent(name)}`;
   let drawn = '';
   /** @type {Tub | undefined} */
   let latest;
-  /** From one thing to the next. @type {{ from: HTMLElement, to: HTMLElement, on: boolean, tint: string }[]} */
-  let links = [];
 
   /** @param {Tub} tub */
   const draw = (tub) => {
     latest = tub;
-    const src = tub.source, p = previews(), running = open(), busy = !!tub.activity;
-    const key = JSON.stringify([src && [src.repo, src.branch, src.htmlUrl, src.autoDeploy, src.onFailure, src.build, src.failed?.sha, src.error], p, running.map((x) => [x.pr, x.name, x.openUrl]), busy, tub.icon, tub.iconUrl, tub.color]);
-    if (key === drawn || (drawn && map.querySelector('.menu.open'))) return;
+    const src = tub.source, p = previews(), running = open().length, busy = !!tub.activity;
+    const key = JSON.stringify([src && [src.repo, src.branch, src.htmlUrl, src.autoDeploy, src.onFailure, src.build, src.failed?.sha, src.error], p, running, busy]);
+    if (key === drawn || (drawn && act.querySelector('.menu.open'))) return;
     drawn = key;
-    const mark = h('img', { class: 'auto-github', src: '/brands/github.svg', alt: '' });
-    const live = h('div', { class: 'net-box auto-live' }, h('div', { class: 'net-box-head' }, tubMark(tub), h('strong', {}, name)));
+    const auto = !!src && src.autoDeploy !== false;
+    pic.set(auto);
+    switches.hidden = !src;
     if (!src) {
-      const add = h('button', { type: 'button', class: 'net-node net-empty auto-connect', disabled: busy, onclick: () => sourceDialog(name, undefined, after) }, mark,
-        h('span', { class: 'net-copy' }, h('span', { class: 'net-name' }, 'Connect a repository'), h('small', {}, 'Deploy automatically on push')));
-      map.classList.add('none');
-      map.replaceChildren(lines, add, live);
-      links = [{ from: add, to: live, on: false, tint: MAIN }];
-      return wire();
+      words.replaceChildren(h('strong', {}, 'No repository'), h('span', {}, 'Deploy automatically on push'),
+        btn('github', 'Connect', { class: 'btn btn-primary', disabled: busy, onclick: () => sourceDialog(name, undefined, after) }));
+      act.replaceChildren();
+      switches.replaceChildren();
+      return;
     }
-    map.classList.remove('none');
+    words.replaceChildren(
+      out(src.htmlUrl, { class: 'repo-name' }, src.repo.split('/').flatMap((x, i) => (i ? ['/', h('wbr'), x] : [x]))),
+      h('span', { class: 'repo-branch' }, icon('branch', 15), src.branch),
+      src.failed || src.error ? h('a', { class: 'repo-bad', href: `#/tub/${encodeURIComponent(name)}/deploys` }, icon('alert', 15), src.failed ? 'The last deploy failed' : 'Can’t check the branch') : '');
+    act.replaceChildren(menu('More for the repository', [
+      { icon: 'pencil', label: 'Change repository or branch', disabled: busy, onclick: () => sourceDialog(name, src, after) },
+      { icon: 'gear', label: 'Build settings', onclick: () => buildSettingsDialog(name, src, after) },
+      ...(p.on ? [/** @type {const} */ ({ icon: 'layers', label: 'Test data for previews', onclick: () => previewsDialog(name, p, ownServices(tub).map((x) => x.service), after) })] : []),
+      'sep',
+      { icon: 'x', label: 'Stop following', danger: true, disabled: busy, onclick: async () => {
+        if (!(await confirmDialog({ title: ['Stop following', src.repo], words: 'This tub keeps its code. Open previews stay but stop updating.', act: 'Stop following', danger: true }))) return;
+        try {
+          await api('DELETE', `${base}/source`);
+          toast('No longer following GitHub. The tub keeps its code.');
+        } catch {
+          // the toast says why
+        }
+        await after();
+      } },
+    ], 'btn-quiet btn-small'));
 
-    /** A switch that changes something at once. @param {string} label @param {boolean} on @param {(on: boolean) => Promise<unknown>} set */
-    const toggleOf = (label, on, set) => {
-      const sw = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: on, disabled: busy, 'aria-label': label });
+    /** A switch that changes something at once. @param {string} ic @param {string} title @param {string} about @param {boolean} on @param {(on: boolean) => Promise<unknown>} set */
+    const row = (ic, title, about, on, set) => {
+      const sw = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: on, disabled: busy, 'aria-label': title });
       sw.addEventListener('change', async () => {
         sw.disabled = true;
         await set(sw.checked).catch(() => undefined);
@@ -9640,89 +9678,17 @@ function deploySettings(name, after, previews, open, toggle) {
         // Drawn again from what is so now: a change that was refused puts the switch back.
         drawn = '';
         if (latest) draw(latest);
-        /** @type {HTMLElement | null} */ (map.querySelector(`.switch[aria-label="${label}"]`))?.focus({ preventScroll: true });
+        /** @type {HTMLElement | null} */ (switches.querySelector(`.switch[aria-label="${title}"]`))?.focus({ preventScroll: true });
       });
-      return sw;
+      return h('label', { class: 'repo-switch' }, h('i', { class: 'repo-icon' }, icon(ic, 19)), h('span', {}, h('strong', {}, title), h('small', {}, about)), sw);
     };
     /** @param {Record<string, unknown>} body */
     const save = (body) => api('PUT', `${base}/source/settings`, body);
-    /** @param {string} title @param {string} about @param {HTMLElement} control */
-    const gate = (title, about, control) => h('label', { class: 'net-node auto-gate' }, h('span', { class: 'net-copy' }, h('strong', {}, title), h('small', {}, about)), control);
-    /** @param {(Node | string | null)[]} words @param {Node | null} act @param {string} [cls] */
-    const row = (words, act, cls = '') => h('div', { class: `auto-row ${cls}` }, h('span', { class: 'net-copy' }, words), act);
-
-    const auto = src.autoDeploy !== false, failed = !!(src.failed || src.error);
-    const main = h('li', { class: 'net-svc' }, icon('branch', 16), h('b', {}, src.branch));
-    const pulls = h('li', { class: 'net-svc' }, icon('branch', 16), h('b', {}, 'Pull requests'));
-    const repo = h('div', { class: 'net-box auto-repo' },
-      h('div', { class: 'net-box-head' }, mark, out(src.htmlUrl, { class: 'net-name' }, src.repo.split('/').flatMap((x, i) => (i ? ['/', h('wbr'), x] : [x]))),
-        menu('More for the repository', [
-          { icon: 'pencil', label: 'Change repository or branch', disabled: busy, onclick: () => sourceDialog(name, src, after) },
-          { icon: 'gear', label: 'Build settings', onclick: () => buildSettingsDialog(name, src, after) },
-          'sep',
-          { icon: 'x', label: 'Stop following', danger: true, disabled: busy, onclick: async () => {
-            if (!(await confirmDialog({ title: ['Stop following', src.repo], words: 'This tub keeps its code. Open previews stay but stop updating.', act: 'Stop following', danger: true }))) return;
-            try {
-              await api('DELETE', `${base}/source`);
-              toast('No longer following GitHub. The tub keeps its code.');
-            } catch {
-              // the toast says why
-            }
-            await after();
-          } },
-        ], 'btn-quiet btn-small')),
-      h('ul', {}, main, pulls));
-
-    const push = gate('Deploy each push', auto ? 'Except with [skip cd]' : 'Use Deploy now instead', toggleOf('Deploy each push', auto, (on) => save({ autoDeploy: on })));
-    live.append(
-      failed ? row([h('a', { class: 'net-name', href: `#/tub/${encodeURIComponent(name)}/deploys` }, src.failed ? 'The last deploy failed' : 'Can’t check the branch')], icon('chevron', 15), 'bad') : '',
-      h('label', { class: 'auto-row' }, h('span', { class: 'net-copy' }, h('strong', {}, 'Roll back failed deploys'), h('small', {}, 'Code only. Data stays.')), toggleOf('Roll back failed deploys', src.onFailure === 'revert', (on) => save({ onFailure: on ? 'revert' : 'keep' }))));
-
-    const each = gate('Preview pull requests', 'One copy for each', toggleOf('Preview pull requests', p.on, () => toggle()));
-    const shown = running.slice(0, 3);
-    const copies = p.on
-      ? h('div', { class: 'net-box auto-previews' },
-        ...(shown.length ? shown.map((x) => row([out(x.openUrl ?? x.url ?? '#', { class: 'net-name' }, x.name ?? `Pull request ${x.pr}`), h('small', {}, `#${x.pr}`)], icon('external', 15))) : [row([h('strong', {}, 'No previews running')], null, 'quiet')]),
-        running.length > shown.length ? row([h('a', { class: 'net-name', href: `#/tub/${encodeURIComponent(name)}/deploys` }, `${running.length - shown.length} more`)], icon('chevron', 15)) : '',
-        row([h('strong', {}, 'Test data'), h('small', { class: p.seed ? 'mono' : '' }, p.seed?.command ?? 'Starts empty')], iconBtn('pencil', 'Change test data for previews', { class: 'btn-quiet btn-small', onclick: () => previewsDialog(name, p, ownServices(tub).map((x) => x.service), after) })))
-      : h('div', { class: 'net-node net-empty auto-previews' }, h('span', { class: 'net-copy' }, h('span', { class: 'net-name' }, 'Previews off')));
-    map.replaceChildren(lines, repo, push, live, each, copies);
-    links = [
-      { from: main, to: push, on: auto, tint: MAIN }, { from: push, to: live, on: auto, tint: MAIN },
-      { from: pulls, to: each, on: p.on, tint: PULLS }, { from: each, to: copies, on: p.on, tint: PULLS },
-    ];
-    wire();
+    switches.replaceChildren(
+      row('upload', 'Deploy each push', auto ? 'Except with [skip cd]' : 'Use Deploy now instead', auto, (on) => save({ autoDeploy: on })),
+      row('undo', 'Roll back failed deploys', 'Code only. Data stays.', src.onFailure === 'revert', (on) => save({ onFailure: on ? 'revert' : 'keep' })),
+      row('pull-request', 'Preview pull requests', p.on && running ? `${running} running` : 'A copy of the app for each', p.on, () => toggle()));
   };
-
-  // The branch colours of Deploys: the followed branch, and the first of the others.
-  const MAIN = '#22d3f5', PULLS = '#ff6bb5';
-  function wire() {
-    const all = map.getBoundingClientRect();
-    if (!all.width) return;
-    lines.setAttribute('viewBox', `0 0 ${all.width} ${all.height}`);
-    lines.replaceChildren(...links.map(({ from, to, on, tint }) => {
-      const a = from.getBoundingClientRect(), b = to.getBoundingClientRect();
-      const ay = a.top + a.height / 2 - all.top, by = b.top + b.height / 2 - all.top;
-      let d, end;
-      if (b.left >= a.right) {
-        const x = a.right - all.left, over = b.left - all.left, mid = (x + over) / 2;
-        d = `M${x} ${ay}C${mid} ${ay} ${mid} ${by} ${over} ${by}`;
-        end = [over, by];
-      } else if (from.matches('.net-svc')) {
-        // One under the other on a phone: out of the repository's side and down the left edge.
-        const x = tint === MAIN ? 21 : 9, left = a.left - all.left, over = b.left - all.left;
-        d = `M${left} ${ay}H${x + 8}Q${x} ${ay} ${x} ${ay + 8}V${by - 8}Q${x} ${by} ${x + 8} ${by}H${over}`;
-        end = [over, by];
-      } else {
-        const x = b.left - all.left + 34, down = b.top - all.top;
-        d = `M${x} ${a.bottom - all.top}V${down}`;
-        end = [x, down];
-      }
-      return netLine(d, 'web', on ? 'live' : 'off', end, on ? tint : undefined);
-    }));
-  }
-  new ResizeObserver(wire).observe(map);
-  f.el.addEventListener('toggle', () => f.el.open && requestAnimationFrame(wire));
   return { el: f.el, draw };
 }
 

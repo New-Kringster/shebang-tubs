@@ -199,14 +199,10 @@ void checks.sweep();
 
 // The proxies whose CF-Connecting-IP names the visitor: the tunnels' connectors and Mobile connect's.
 const trustedProxy = async () => [...(await edge.connectorAddresses()), ...[await mobile.address()].filter((a): a is string => !!a)];
-// Web analytics: /_shebang/ on every tub address comes here (edge.ts); the owner picks who collects.
+// Web analytics: /_shebang/ on every tub address comes here (edge.ts), and is counted here.
 const analytics = new TubAnalytics({
   stateDir: store.stateDir,
   tubs: () => store.publicHostnames(),
-  shebang: () =>
-    services?.connected
-      ? { api: services.analytics, ready: consent.agreed && services.beta, reason: !consent.agreed ? 'agree to Shebang services first' : services.beta ? undefined : BETA_NEEDED }
-      : undefined,
   clientAddress: (req) => clientAddress(req, trustedProxy),
   trafficLog: edge.trafficLog,
   onTraffic: () => store.syncRoutes(),
