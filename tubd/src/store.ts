@@ -1817,19 +1817,20 @@ export class TubStore {
     return (await this.restarts?.waiting()) ?? [];
   }
 
-  /** `waitingRestarts` and how finishing them goes. For those who ask often: an answer is kept for a while. */
-  async restartsView(): Promise<RestartsView> {
-    return (await this.restarts?.view()) ?? { waiting: [], restarts: { running: false } };
+  /** How finishing them goes, and `waitingRestarts` only if asked for: working that out runs Docker for each tub. */
+  async restartsView(o: { waiting?: boolean } = {}): Promise<RestartsView> {
+    return (await this.restarts?.view(o.waiting)) ?? { ...(o.waiting ? { waiting: [] } : {}), restarts: { running: false } };
   }
 
   /**
    * Does them all, one part after another. The first that fails stops it, and is finished at the next start or call.
    * With `wait` off it only starts them: `restartsView` says how it goes.
+   * With `shown` it refuses if a tub that isn't among these would restart.
    */
-  async finishRestarts(o: { wait?: boolean } = {}): Promise<void> {
+  async finishRestarts(o: { wait?: boolean; shown?: string[] } = {}): Promise<void> {
     for (const [name, what] of this.activity) throw new TubError(409, `${name} is ${what}: try again when that is done`);
-    if (o.wait === false) this.restarts?.begin();
-    else await this.restarts?.finish();
+    if (o.wait === false) await this.restarts?.begin(o.shown);
+    else await this.restarts?.finish(o.shown);
   }
 
   /** At start: finishes what the owner agreed to before, and replaces what no running tub and nobody else uses. */

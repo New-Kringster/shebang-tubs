@@ -29,7 +29,7 @@ export interface RestartProgress {
 }
 
 export interface RestartsView {
-  /** Left out when it can't be worked out. */
+  /** Only when asked for, and left out when it can't be worked out. */
   waiting?: WaitingRestart[];
   restarts: RestartProgress;
 }
@@ -48,9 +48,6 @@ export interface Part {
 
 /** The order they are finished in. */
 const ORDER: readonly HeldPart[] = ['addresses', 'sites', 'head', 'gateway', 'networks', 'relay'];
-
-/** How long an answer to `view` is kept: open dashboards ask every minute, and a look runs Docker for each tub. */
-const KEEP_MS = 2 * 60_000;
 
 /** A part that could not be finished. Its approval stays, and so do those of the parts after it. */
 export class RestartError extends TubError {
@@ -71,7 +68,10 @@ export class Restarts {
   private active = false;
   private tub?: string;
   private failure?: RestartProgress['failed'];
-  private kept?: { at: number; list: Promise<WaitingRestart[]> };
+  /** What waited when it began. */
+  private before?: Promise<WaitingRestart[]>;
+  /** A look being taken now, for all who ask meanwhile. */
+  private looking?: Promise<WaitingRestart[]>;
 
   constructor(holds: Holds, parts: Record<HeldPart, Part>) {
     this.holds = holds;
@@ -82,25 +82,34 @@ export class Restarts {
     return this.affecting(await this.lookAll());
   }
 
-  /** What waits and how finishing it goes, for those who ask often. While it is finished, that is what waited before. */
-  async view(): Promise<RestartsView> {
-    if (!this.kept || (!this.active && Date.now() - this.kept.at >= KEEP_MS)) this.keep(this.waiting());
-    const waiting = await this.kept!.list.catch((err: Error) => {
+  /** How finishing them goes and, if asked, what waits: a look runs Docker for each tub. While they are finished, that is what waited before. */
+  async view(ask = false): Promise<RestartsView> {
+    const waiting = ask ? await (this.before ?? this.lookNow()).catch((err: Error) => {
       console.error(`can't tell which restarts wait: ${err.message}`);
       return undefined;
-    });
+    }) : undefined;
     return { ...(waiting ? { waiting } : {}), restarts: this.progress() };
   }
 
-  /** Everything that waits, one part after another. The first failure stops it. */
-  finish(): Promise<void> {
+  /**
+   * Everything that waits, one part after another. The first failure stops it.
+   * With `shown`, the tubs the owner agreed to, it refuses if it would restart another one here.
+   * `begun` is called once it can't refuse any more.
+   */
+  finish(shown?: string[], begun = () => {}): Promise<void> {
     return this.once(async () => {
+      const looked = this.lookAll();
+      const before = looked.then((found) => this.affecting(found));
+      if (shown) {
+        const unseen = [...new Set((await before).flatMap((w) => w.tubs))].filter((tub) => !shown.includes(tub));
+        if (unseen.length) throw new TubError(409, `${unseen.length > 1 ? `${unseen.length} tubs need` : `${unseen[0]} needs`} a restart to finish updating`);
+      }
+      this.before = before;
       this.active = true;
       this.failure = undefined;
+      begun();
       try {
-        const looked = this.lookAll();
-        this.keep(looked.then((found) => this.affecting(found)));
-        const found = await looked;
+        const [found] = await Promise.all([looked, before]);
         const due = ORDER.filter((part) => found.get(part) || this.holds.isApproved(part));
         // All of them first, so the next start goes on with the rest if this one is cut short.
         for (const part of due) await this.holds.approve(part);
@@ -112,15 +121,25 @@ export class Restarts {
     });
   }
 
-  /** Starts `finish` and leaves it to `view` to say how it goes. Throws if one runs already. */
-  begin(): void {
-    this.refuseTwice();
-    void this.finish().catch((err: Error) => console.error(`waiting restarts: ${err.message}`));
+  /** Starts `finish` and leaves it to `view` to say how it goes. Throws only what `finish` refuses. */
+  begin(shown?: string[]): Promise<void> {
+    return new Promise((begun, refused) => {
+      let on = false;
+      this.finish(shown, () => {
+        on = true;
+        begun();
+      }).catch((err: Error) => (on ? console.error(`waiting restarts: ${err.message}`) : refused(err)));
+    });
   }
 
   /** At start: what was approved and cut short, and what affects nobody. */
   start(): Promise<void> {
     return this.once(async () => {
+      if (ORDER.some((part) => this.holds.isApproved(part))) {
+        this.active = true;
+        // Before the first is replaced: after that, a look finds only the rest.
+        await (this.before = this.waiting());
+      }
       for (const part of ORDER) {
         const reach = await this.look(part);
         try {
@@ -142,11 +161,12 @@ export class Restarts {
     return { running: false, ...(this.failure ? { failed: this.failure } : {}) };
   }
 
-  private keep(list: Promise<WaitingRestart[]>): void {
-    const kept = (this.kept = { at: Date.now(), list });
-    list.catch(() => {
-      if (this.kept === kept) this.kept = undefined;
+  private lookNow(): Promise<WaitingRestart[]> {
+    if (this.looking) return this.looking;
+    const look = this.waiting().finally(() => {
+      if (this.looking === look) this.looking = undefined;
     });
+    return (this.looking = look);
   }
 
   private readonly one: OneTub = async (tub, restart) => {
@@ -175,7 +195,8 @@ export class Restarts {
   }
 
   private async replace(part: HeldPart, reach: Reach = { tubs: [] }): Promise<void> {
-    this.active = true;
+    // Still set if the part before it failed at a tub.
+    this.tub = undefined;
     try {
       await this.parts[part].finish(this.one);
     } catch (err) {
@@ -188,18 +209,15 @@ export class Restarts {
     await this.holds.done(part);
   }
 
-  private refuseTwice(): void {
-    if (this.running) throw new TubError(409, 'waiting restarts are being finished already');
-  }
-
   private async once(fn: () => Promise<void>): Promise<void> {
-    this.refuseTwice();
+    if (this.running) throw new TubError(409, 'waiting restarts are being finished already');
     this.running = true;
     try {
       await fn();
     } finally {
       this.running = this.active = false;
-      this.tub = this.kept = undefined;
+      // A look begun before the end may not have seen it.
+      this.tub = this.before = this.looking = undefined;
     }
   }
 }

@@ -290,19 +290,30 @@ try {
   writes.length=0;
 
   // What a newer tubd left to restart: a row above the channels, which asks, then follows it to the end.
-  type Look = { waiting?: object[], restarts?: object } | 'cut' | 'hang';
+  type Look = { waiting?: object[], restarts?: object, pending?: object } | 'cut' | 'hang';
   let look: Look = { waiting: [], restarts: { running: false } };
-  let looks = 0;
-  await page.route('**/v1/updates', async route => {
+  // Every read, and those that also ask what waits: that makes tubd look at every tub.
+  let looks = 0, asks = 0;
+  const reads = (url: URL) => url.pathname === '/v1/updates';
+  await page.route(reads, async route => {
     if (route.request().method() !== 'GET') return route.fallback();
     looks++;
+    const asking = new URL(route.request().url()).searchParams.get('waiting') === 'true';
+    if (asking) asks++;
     const said = look;
     if (said === 'hang') return;
     if (said === 'cut') return route.abort();
     const response = await route.fetch();
-    await route.fulfill({ response, json: { ...await response.json(), waiting: undefined, restarts: undefined, ...said } });
+    await route.fulfill({ response, json: { ...await response.json(), restarts: undefined, ...said, waiting: asking ? said.waiting : undefined } });
   });
-  const row = page.locator('.update-panel .restarts'), asked = page.locator('.confirm-dialog');
+  /** Waits for this many more reads. */
+  const read = async (more: number) => {
+    const from = looks;
+    for (const until = Date.now() + 20_000; looks < from + more && Date.now() < until;) await page.waitForTimeout(50);
+    assert.ok(looks >= from + more, 'it keeps looking');
+  };
+  const row = page.locator('[data-section=updates] .restarts'), asked = page.locator('.confirm-dialog');
+  const focused = () => row.evaluate(el => el === document.activeElement);
   const openWith = async (next: Look) => {
     look = next;
     await page.goto('about:blank');
@@ -311,7 +322,17 @@ try {
   };
   const says = (words: string, timeout = 8000) => row.getByText(words, { exact: true }).waitFor({ timeout });
   const waiting = [{ part: 'addresses', tubs: ['sonarr', 'notes'], elsewhere: true }, { part: 'gateway', tubs: ['notes', 'jellyfin'] }];
-  await openWith({ waiting: [], restarts: { running: false } });
+  // Only opening the section asks what waits: not the overview, another page of Settings, or the card's own reads.
+  await page.goto('about:blank');
+  await page.goto(mock.url + '/#/');
+  await read(1);
+  await visit('account');
+  await page.waitForTimeout(300);
+  assert.equal(asks, 0);
+  await openWith({ waiting: [], restarts: { running: false }, pending: { command: 'update' } });
+  await read(2);
+  await page.waitForTimeout(300);
+  assert.equal(asks, 1);
   assert.equal(await row.isVisible(), false);
   // An older tubd behind this dashboard (Tubs Desktop) says nothing about it.
   await openWith({});
@@ -324,6 +345,7 @@ try {
   assert.equal(await asked.getByText('Tubs on other machines').count(), 0);
   await page.keyboard.press('Escape');
   await asked.waitFor({ state: 'detached' });
+  assert.equal(await row.getByRole('button', { name: 'Review' }).evaluate(el => el === document.activeElement), true);
   assert.equal(writes.length, 0);
 
   await openWith({ waiting, restarts: { running: false } });
@@ -332,17 +354,39 @@ try {
   // The page can be older than what waits: the question is about now.
   const four = [...waiting, { part: 'networks', tubs: ['radarr'] }];
   look = { waiting: four, restarts: { running: false } };
+  asks = 0;
   await row.getByRole('button', { name: 'Review' }).click();
   await asked.getByRole('heading', { name: 'Restart these 4 tubs now?' }).waitFor();
+  assert.equal(asks, 1);
   assert.deepEqual(await asked.locator('li').allInnerTexts(), ['jellyfin', 'notes', 'radarr', 'sonarr']);
   assert.equal(await asked.locator('li .mark').count(), 4);
   await asked.getByText('Tubs on other machines may briefly lose connection.').waitFor();
+  // One more by the time it is pressed: tubd restarts none, and the question is asked again with that one in it.
+  const five = [...four, { part: 'networks', tubs: ['flashdeck'] }], names = ['jellyfin', 'notes', 'radarr', 'sonarr'];
+  look = { waiting: five, restarts: { running: false } };
+  let refused: unknown;
+  await page.route('**/v1/updates/finish', route => {
+    refused = route.request().postDataJSON();
+    return route.fulfill({ status: 409, json: { error: 'flashdeck needs a restart to finish updating' } });
+  }, { times: 1 });
+  await asked.getByRole('button', { name: 'Restart', exact: true }).click();
+  await asked.getByRole('heading', { name: 'Restart these 5 tubs now?' }).waitFor();
+  assert.deepEqual(refused, { tubs: names });
+  assert.deepEqual(await asked.locator('li').allInnerTexts(), ['flashdeck', ...names]);
+  assert.equal(await asked.count(), 1);
+  assert.deepEqual(writes, []);
   const rowHeight = (await row.boundingBox())!.height;
-  look = { waiting: four, restarts: { running: true } };
+  look = { waiting: five, restarts: { running: true } };
+  asks = 0;
   await asked.getByRole('button', { name: 'Restart', exact: true }).click();
   await asked.waitFor({ state: 'detached' });
-  assert.deepEqual(writes.splice(0), [{ path: '/v1/updates/finish', data: undefined }]);
+  assert.deepEqual(writes.splice(0), [{ path: '/v1/updates/finish', data: { tubs: ['flashdeck', ...names] } }]);
   await says('Finishing update…');
+  // Its button is gone, so the row itself has the focus. One element says each step aloud, and stays.
+  assert.equal(await focused(), true, 'the row has the focus');
+  assert.equal(await row.locator('[aria-live], [role=status], [role=alert]').count(), 1);
+  const live = (await row.locator('[aria-live=polite]').elementHandle())!;
+  const aloud = () => live.evaluate(el => el.isConnected && el.textContent);
   assert.equal((await row.boundingBox())!.height, rowHeight, 'nothing below it moves');
   assert.equal(await row.getByRole('button').count(), 0);
   assert.equal(await saveUpdates.isVisible(), false);
@@ -352,9 +396,7 @@ try {
   look = 'cut';
   await updates.getByLabel('Nightly Beta', { exact: true }).check();
   await saveUpdates.click();
-  const cut = looks;
-  for (const until = Date.now() + 15_000; looks < cut + 3 && Date.now() < until;) await page.waitForTimeout(50);
-  assert.ok(looks >= cut + 3, 'it keeps looking');
+  await read(3);
   assert.equal(await row.innerText(), 'Restarting notes…');
   assert.equal(await updates.getByRole('radiogroup', { name: 'Release channel' }).isVisible(), true);
   assert.notEqual(await page.locator('details[data-section=updates]').getAttribute('data-status'), 'Unavailable');
@@ -364,15 +406,35 @@ try {
   while (looks === before) await page.waitForTimeout(50);
   look = { waiting: four, restarts: { running: true, tub: 'sonarr' } };
   await says('Restarting sonarr…', 15_000);
+  assert.equal(asks, 0, 'following it does not ask what waits');
   writes.length = 0;
 
   const left = [{ part: 'gateway', tubs: ['jellyfin', 'sonarr'] }];
   look = { waiting: left, restarts: { running: false, failed: { tub: 'sonarr', error: 'gateway: sonarr: no space left on device' } } };
   await says('Couldn’t restart sonarr');
-  await row.getByText('Couldn’t restart sonarr').hover();
-  await page.getByText('gateway: sonarr: no space left on device').waitFor();
+  assert.equal(asks, 1, 'its end is looked at');
+  assert.equal(await aloud(), 'Couldn’t restart sonarr');
+  // Why is there for a mouse, the keyboard and a finger.
+  const failed = row.getByText('Couldn’t restart sonarr'), why = page.getByText('gateway: sonarr: no space left on device');
+  await failed.hover();
+  await why.waitFor();
+  await page.mouse.move(0, 0);
+  await why.waitFor({ state: 'hidden' });
+  await row.focus();
+  await page.keyboard.press('Tab');
+  await why.waitFor();
+  assert.equal(await failed.evaluate(el => el === document.activeElement && !!document.getElementById(el.getAttribute('aria-describedby') ?? '')?.textContent), true);
+  await page.keyboard.press('Tab');
+  assert.equal(await row.getByRole('button', { name: 'Try again' }).evaluate(el => el === document.activeElement), true);
+  await why.waitFor({ state: 'hidden' });
+  const box = (await failed.boundingBox())!;
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + 20, y: box.y + box.height / 2 }] });
+  await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await why.waitFor();
+  asks = 0;
   await row.getByRole('button', { name: 'Try again' }).click();
   await asked.getByRole('heading', { name: 'Restart these 2 tubs now?' }).waitFor();
+  assert.equal(asks, 1);
   // A refusal is said where it was asked, and the row stays as it was.
   await page.route('**/v1/updates/finish', route => route.fulfill({ status: 409, json: { error: 'notes is deploying: try again when that is done' } }), { times: 1 });
   await asked.getByRole('button', { name: 'Restart', exact: true }).click();
@@ -381,7 +443,9 @@ try {
   look = { waiting: left, restarts: { running: true, tub: 'sonarr' } };
   await asked.getByRole('button', { name: 'Restart', exact: true }).click();
   await says('Restarting sonarr…');
-  look = { waiting: [], restarts: { running: false } };
+  assert.equal(await aloud(), 'Restarting sonarr…');
+  // What waits can't be told just then: the list from before is not brought back.
+  look = { restarts: { running: false } };
   await row.waitFor({ state: 'hidden' });
   writes.length = 0;
 
@@ -391,7 +455,8 @@ try {
   await row.getByRole('button', { name: 'Try again' }).click();
   await says('Finishing update…');
   assert.equal(await asked.count(), 0);
-  assert.deepEqual(writes.splice(0), [{ path: '/v1/updates/finish', data: undefined }]);
+  assert.deepEqual(writes.splice(0), [{ path: '/v1/updates/finish', data: { tubs: [] } }]);
+  assert.equal(await focused(), true);
 
   await openWith({ waiting: [{ part: 'head', tubs: [], elsewhere: true }], restarts: { running: false } });
   await says('Finish updating connections to other machines');
@@ -410,7 +475,7 @@ try {
   await page.keyboard.press('Escape');
   await asked.waitFor({ state: 'detached' });
   await page.setViewportSize({ width: 1050, height: 850 });
-  await page.unroute('**/v1/updates');
+  await page.unroute(reads);
   writes.length = 0;
   await visit('about');
   await page.waitForSelector('.helm .sailor');

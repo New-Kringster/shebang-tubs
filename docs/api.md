@@ -1666,11 +1666,15 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 ### `GET /v1/updates`
 
-`updates.get`: Current daemon, signed release availability, worker progress and queued request. `waiting` is what a newer daemon left running as it was, because replacing it affects someone: [{part, tubs, elsewhere?}], where tubs are the running tubs here that restart or briefly lose their connection, and elsewhere says that other machines are affected too (or that it can't be told). It can be up to two minutes old, and is left out when it can't be worked out. `restarts` is how finishing them goes: {running, tub?, failed?: {error, tub?}}. tub is the one being restarted now, failed is why the last attempt stopped, until the next one. While it runs, waiting stays what it was when it began.
+`updates.get`: Current daemon, signed release availability, worker progress and queued request. `waiting`, only when asked for, is what a newer daemon left running as it was, because replacing it affects someone: [{part, tubs, elsewhere?}], where tubs are the running tubs here that restart or briefly lose their connection, and elsewhere says that other machines are affected too (or that it can't be told). It is looked at afresh each time, and left out when it can't be worked out. `restarts` is how finishing them goes: {running, tub?, failed?: {error, tub?}}. tub is the one being restarted now, failed is why the last attempt stopped, until the next one. While it runs, waiting stays what it was when it began.
+
+- `waiting` (boolean, query, optional): also work out what waits for a restart; this looks at every tub
 
 ### `POST /v1/updates/finish`
 
-`updates.finish` (destructive): Does every restart in `waiting` (GET /v1/updates), one after another. It answers {started: true} at once, because it can cut the caller's own connection: follow `restarts` in GET /v1/updates. 409 while a tub is busy or it runs already. The first failure stops it, and another call goes on from there.
+`updates.finish` (destructive): Does every restart in `waiting` (GET /v1/updates), one after another. It answers {started: true} once it has begun, because it can cut the caller's own connection: follow `restarts` in GET /v1/updates. 409 while a tub is busy, when it runs already, or when a tub here that isn't in tubs would restart. The first failure stops it, and another call goes on from there.
+
+- `tubs` (string list, body, optional): the tubs the owner agreed to restart; without it, all that need it
 
 ### `PUT /v1/updates`
 

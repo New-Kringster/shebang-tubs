@@ -441,10 +441,13 @@ test('addresses wait while Docker does not say what a connector runs, held or no
 /** The owner's two calls (src/actions/catalog/instance.ts) on this store. */
 function calls(store: TubStore, state: string) {
   const deps = { store, instance: { version: 'test' }, settings: { updates: new Updates(state) } };
-  const call = (id: string) => Promise.resolve(registry.get(id)!.run({}, {} as never, deps as never));
+  const call = (id: string, input: object = {}) => Promise.resolve(registry.get(id)!.run(input as never, {} as never, deps as never));
+  type Got = { version: string; online: boolean; waiting?: unknown; restarts: { running: boolean; tub?: string; failed?: { error: string; tub?: string } } };
   return {
-    get: () => call('updates.get') as Promise<{ version: string; online: boolean; waiting?: unknown; restarts: { running: boolean; tub?: string; failed?: { error: string; tub?: string } } }>,
-    finish: () => call('updates.finish'),
+    get: () => call('updates.get') as Promise<Got>,
+    /** With what waits, which is worked out only when asked. */
+    ask: () => call('updates.get', { waiting: true }) as Promise<Got>,
+    finish: (tubs?: string[]) => call('updates.finish', tubs ? { tubs } : {}),
   };
 }
 
@@ -472,9 +475,9 @@ const idle = async (get: () => Promise<{ restarts: { running: boolean } }>) => {
 
 test("the owner's call answers before the work ends, and the tub being restarted is named meanwhile", async (t) => {
   const { store, state, ups } = await upgraded(t, { alpha: { mesh: true }, beta: { mesh: true } });
-  const { get, finish } = calls(store, state);
+  const { get, ask, finish } = calls(store, state);
   const waiting = [{ part: 'gateway', tubs: ['alpha', 'beta'] }];
-  assert.deepEqual(await get(), { version: 'test', online: false, waiting, restarts: { running: false } });
+  assert.deepEqual(await ask(), { version: 'test', online: false, waiting, restarts: { running: false } });
   const alpha = gate(store, 'alpha'), beta = gate(store, 'beta');
   assert.deepEqual(await finish(), { started: true });
   assert.deepEqual((await get()).restarts, { running: true }, 'no tub yet');
@@ -484,20 +487,20 @@ test("the owner's call answers before the work ends, and the tub being restarted
   await assert.rejects(finish(), { status: 409 });
   alpha.open();
   await beta.there;
-  assert.deepEqual(await get(), { version: 'test', online: false, waiting, restarts: { running: true, tub: 'beta' } }, 'what waited when it started, though alpha is done');
+  assert.deepEqual(await ask(), { version: 'test', online: false, waiting, restarts: { running: true, tub: 'beta' } }, 'what waited when it started, though alpha is done');
   beta.open();
   await idle(get);
-  assert.deepEqual(await get(), { version: 'test', online: false, waiting: [], restarts: { running: false } });
+  assert.deepEqual(await ask(), { version: 'test', online: false, waiting: [], restarts: { running: false } });
 });
 
 test('a failure in the background is logged and names its tub, and the next attempt clears it', async (t) => {
   const { store, state, docker } = await upgraded(t, { alpha: { mesh: true }, beta: { mesh: true } });
-  const { get, finish } = calls(store, state);
+  const { get, ask, finish } = calls(store, state);
   const said = t.mock.method(console, 'error', () => undefined);
   docker.change((w) => void (w.fail = { '-p tub-beta .* up ': 'no space left on device' }));
   await finish();
   await idle(get);
-  const { restarts, waiting } = await get();
+  const { restarts, waiting } = await ask();
   assert.equal(restarts.failed?.tub, 'beta');
   assert.match(restarts.failed!.error, /no space left on device/);
   assert.deepEqual(waiting, [{ part: 'gateway', tubs: ['beta'] }], 'looked at again: alpha is done');
@@ -515,7 +518,7 @@ test('a failure in the background is logged and names its tub, and the next atte
   assert.deepEqual((await get()).restarts, { running: true, tub: 'beta' });
   beta.open();
   await idle(get);
-  assert.deepEqual(await get(), { version: 'test', online: false, waiting: [], restarts: { running: false } });
+  assert.deepEqual(await ask(), { version: 'test', online: false, waiting: [], restarts: { running: false } });
 });
 
 test("a failure that is no one tub's names none", async (t) => {
@@ -530,27 +533,46 @@ test("a failure that is no one tub's names none", async (t) => {
   assert.equal('tub' in failed!, false);
 });
 
-test('asking again soon does not look at every tub again', async (t) => {
-  const { store, state, dir } = await upgraded(t, { alpha: { mesh: true }, plain: {} });
+test('what waits is looked at only when asked, and afresh each time', async (t) => {
+  const { store, state, docker, dir } = await upgraded(t, { alpha: { mesh: true }, beta: { mesh: true } });
+  const { get, ask } = calls(store, state);
+  const log = async () => (await readFile(path.join(dir, 'calls.log'), 'utf8')).split('\n');
+  const before = (await log()).length;
+  assert.deepEqual(await get(), { version: 'test', online: false, restarts: { running: false } });
+  assert.equal((await log()).length, before, 'no Docker work');
+  const start = (await log()).length;
+  assert.deepEqual((await ask()).waiting, [{ part: 'gateway', tubs: ['alpha', 'beta'] }]);
+  const one = (await log()).length - start;
+  assert.ok(one > 0);
+  const [a, b] = await Promise.all([ask(), ask()]);
+  assert.deepEqual(a, b);
+  assert.equal((await log()).length - start, 2 * one, 'two at the same time share one look');
+  docker.change((w) => Object.values(w.containers).filter((c) => c.project === 'tub-beta').forEach((c) => (c.state = 'exited')));
+  assert.deepEqual((await ask()).waiting, [{ part: 'gateway', tubs: ['alpha'] }]);
+});
+
+test('a tub the owner was not shown is not restarted', async (t) => {
+  const { store, state, holds, docker, ups } = await upgraded(t, { alpha: { mesh: true }, beta: { mesh: true } });
   const { get, finish } = calls(store, state);
-  const looks = async () => (await readFile(path.join(dir, 'calls.log'), 'utf8')).split('\n').filter((l) => / ps /.test(l)).length;
-  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
-  const before = await looks();
-  await Promise.all([get(), get()]);
-  const once = await looks();
-  assert.ok(once > before);
-  t.mock.timers.tick(60_000);
-  await get();
-  assert.equal(await looks(), once);
-  t.mock.timers.tick(61_000);
-  await get();
-  const twice = await looks();
-  assert.ok(twice > once, 'an old answer is not kept');
-  await finish();
+  const said = t.mock.method(console, 'error', () => undefined);
+  await assert.rejects(finish(['alpha']), { status: 409, message: 'beta needs a restart to finish updating' });
+  await assert.rejects(finish([]), { status: 409, message: '2 tubs need a restart to finish updating' });
+  assert.equal(holds.isApproved('gateway'), false);
+  assert.deepEqual(ups, []);
+  assert.deepEqual((await get()).restarts, { running: false }, 'refused, so not a failure');
+  // Nor does a refusal hide the last failure.
+  docker.change((w) => void (w.fail = { '-p tub-beta .* up ': 'no space left on device' }));
+  await finish(['beta', 'alpha', 'gone']);
   await idle(get);
-  const done = await looks();
-  assert.deepEqual((await get()).waiting, []);
-  assert.equal(await looks(), done, 'the look after the end is kept too');
+  assert.equal((await get()).restarts.failed?.tub, 'beta');
+  const logged = said.mock.callCount();
+  await assert.rejects(finish(['alpha']), { status: 409 });
+  assert.equal((await get()).restarts.failed?.tub, 'beta');
+  assert.equal(said.mock.callCount(), logged, 'the caller is told, so it is not logged');
+  docker.change((w) => void delete w.fail);
+  assert.deepEqual(await finish(['beta']), { started: true });
+  await idle(get);
+  assert.deepEqual((await get()).restarts, { running: false });
 });
 
 test('when what waits cannot be worked out, the rest of the answer still arrives', async (t) => {
@@ -558,23 +580,45 @@ test('when what waits cannot be worked out, the rest of the answer still arrives
   const said = t.mock.method(console, 'error', () => undefined);
   const { restarts } = store as unknown as { restarts: { waiting(): Promise<unknown> } };
   t.mock.method(restarts, 'waiting', async () => { throw new Error('no idea'); }, { times: 1 });
-  const { get } = calls(store, state);
-  assert.deepEqual(await get(), { version: 'test', online: false, restarts: { running: false } });
+  const { ask } = calls(store, state);
+  assert.deepEqual(await ask(), { version: 'test', online: false, restarts: { running: false } });
   assert.match(String(said.mock.calls[0]?.arguments[0]), /no idea/);
-  assert.deepEqual((await get()).waiting, [{ part: 'gateway', tubs: ['alpha'] }], 'and it is asked again');
+  assert.deepEqual((await ask()).waiting, [{ part: 'gateway', tubs: ['alpha'] }], 'and it is asked again');
 });
 
 test('a restart cut short shows while the next start finishes it, and an ordinary start does not', async (t) => {
-  const { store, state, holds } = await upgraded(t, { alpha: { mesh: true } });
-  const { get } = calls(store, state);
+  const { store, state, holds, again } = await upgraded(t, { alpha: { mesh: true }, beta: { mesh: true } });
   await store.startRestarts();
-  assert.deepEqual((await get()).restarts, { running: false });
+  assert.deepEqual((await calls(store, state).get()).restarts, { running: false });
   await holds.approve('gateway');
-  const alpha = gate(store, 'alpha');
-  const started = store.startRestarts();
-  await alpha.there;
-  assert.deepEqual((await get()).restarts, { running: true, tub: 'alpha' });
-  alpha.open();
+  const next = again(), { ask } = calls(next, state);
+  const beta = gate(next, 'beta');
+  const started = next.startRestarts();
+  await beta.there;
+  const waiting = [{ part: 'gateway', tubs: ['alpha', 'beta'] }];
+  assert.deepEqual(await ask(), { version: 'test', online: false, waiting, restarts: { running: true, tub: 'beta' } }, 'what waited when it started, though alpha is done');
+  beta.open();
   await started;
-  assert.deepEqual(await get(), { version: 'test', online: false, waiting: [], restarts: { running: false } });
+  assert.deepEqual(await ask(), { version: 'test', online: false, waiting: [], restarts: { running: false } });
+});
+
+test('a tub that failed at start is not named for the parts after it', async (t) => {
+  const { store, state, holds, docker } = await upgraded(t, { alpha: { mesh: true }, beta: { mesh: true } });
+  const { get } = calls(store, state);
+  t.mock.method(console, 'error', () => undefined);
+  let during: unknown;
+  store.relay = {
+    reach: async () => ({ elsewhere: true, apps: false, ports: [] }), checkImages: async () => undefined,
+    update: async () => {
+      during = (await get()).restarts;
+      throw new Error('relay image missing');
+    },
+  };
+  hold(holds, 'relay');
+  await holds.approve('gateway');
+  await holds.approve('relay');
+  docker.change((w) => void (w.fail = { '-p tub-beta .* up ': 'no space left on device' }));
+  await store.startRestarts();
+  assert.deepEqual(during, { running: true });
+  assert.deepEqual((await get()).restarts, { running: false, failed: { error: 'relay: relay image missing' } });
 });

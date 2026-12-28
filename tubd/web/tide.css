@@ -4235,8 +4235,9 @@ body .workspace .set-page .set-sec .minor .identity-copy strong { color: var(--i
 .set-sec .minor .identity-copy small { font-size: 12.5px; }
 .set-sec .minor .identity-copy small:empty { display: none; }
 /* At the top of its card, so no line above it. As tall without its button, so nothing below moves while they run. */
-body .workspace .set-page .set-sec .restarts > .minor { min-height: 48px; padding: 0 0 16px; border-top: 0; }
-@media (max-width: 860px) { body .workspace .set-page .set-sec .restarts > .minor { min-height: 60px; } }
+.set-sec .restarts { margin-bottom: 16px; }
+body .workspace .set-page .set-sec .restarts > .minor { min-height: 32px; padding: 0; border-top: 0; }
+@media (max-width: 860px) { body .workspace .set-page .set-sec .restarts > .minor { min-height: 44px; } }
 body .workspace .set-page .set-more { margin: 0; padding: 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; }
 body .workspace .set-page .keys-list { gap: 0; margin: 0; }
 .set-more > summary { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0; color: var(--ink-2); font-size: 13.5px; font-weight: 450; list-style: none; cursor: pointer; }

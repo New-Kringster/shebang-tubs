@@ -90,8 +90,8 @@ function envOf(name: string, reveal: boolean) {
   return { vars: out, missing: out.filter((v) => v.needed && !v.set).map((v) => v.key) };
 }
 
-/** What a newer tubd left to restart: six tubs in two parts, one of them in both, or one tub, or none here. */
-function restartsOf(mode: string) {
+/** What a newer tubd left to restart: six tubs in two parts, one of them in both, or one tub, or none here. What waits is said only when asked. */
+function restartsOf(mode: string, asked: boolean) {
   const waiting = !mode.startsWith('restarts-') ? [] :
     mode === 'restarts-one' ? [{ part: 'gateway', tubs: ['notes'] }] :
     mode === 'restarts-long' ? [{ part: 'networks', tubs: ['photographs-of-the-whole-family1', 'notes'] }] :
@@ -99,7 +99,7 @@ function restartsOf(mode: string) {
     [{ part: 'addresses', tubs: ['beadreader', 'notes', 'sonarr'], elsewhere: true }, { part: 'gateway', tubs: ['flashdeck', 'jellyfin', 'notes', 'radarr'] }];
   const restarts = mode === 'restarts-running' ? { running: true, tub: 'jellyfin' } :
     { running: false, ...(mode === 'restarts-failed' ? { failed: { tub: 'jellyfin', error: 'gateway: jellyfin: mesh sidecar not refreshed: no space left on device' } } : {}) };
-  return { waiting, restarts };
+  return { ...(asked ? { waiting } : {}), restarts };
 }
 
 function tasksOf(name: string) {
@@ -801,7 +801,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         pending:mode==='updates-queued'?{command:'update'}:undefined,
         report:mode==='updates-offline'?undefined:{channel:'stable',configured:true,available:mode==='healthy'?undefined:'0.68.0',previous:'0.66.0',
           projects:{notes:'Stable Beta'},history:[{at:Date.now()-3600000,text:'Controller updated to 0.67.0'}]},
-        ...restartsOf(mode),
+        ...restartsOf(mode, u.searchParams.get('waiting') === 'true'),
       });
       if (p === '/v1/instance') {
         const a = consent(mode);

@@ -14079,7 +14079,7 @@ function updateHours(now, save) {
 }
 
 /**
- * What a newer tubd still has to restart, from GET /v1/updates.
+ * What a newer tubd still has to restart, from GET /v1/updates. `waiting` is there only when asked for: tubd looks at every tub for it.
  * @typedef {{ waiting?: { tubs: string[], elsewhere?: boolean }[], restarts?: { running: boolean, tub?: string, failed?: { error: string, tub?: string } } }} Restarts
  */
 
@@ -14103,63 +14103,101 @@ function askRestart(names, elsewhere, tubs, run) {
  * They can cut this page's own connection, so while they run the row keeps looking, and no answer only means not yet.
  */
 function restartsRow() {
-  const el = h('div', { class: 'restarts', hidden: true });
+  // The same title and button throughout: words are only read aloud when they change in place, and a new button would lose the focus.
+  const title = h('span', { 'aria-live': 'polite' });
+  const review = btn('refresh', 'Review', { class: 'btn btn-small', onclick: () => ask() });
+  const el = h('div', { class: 'restarts', hidden: true, tabindex: '-1' }, minorRow(title, '', review));
   /** @type {Restarts} */
   let now = {};
   let drawn = '';
-  let following = false;
+  let following = false, asking = false;
   const affected = () => ({ names: [...new Set(now.waiting?.flatMap((w) => w.tubs))].sort(), elsewhere: !!now.waiting?.some((w) => w.elsewhere) });
   const running = () => !!now.restarts?.running;
   /** @param {Restarts} data */
   const show = (data) => {
-    now = { waiting: data.waiting ?? now.waiting, restarts: data.restarts };
+    // What waited before a run says nothing about after it.
+    now = { waiting: data.restarts?.running ? undefined : data.waiting ?? now.waiting, restarts: data.restarts };
     const { names, elsewhere } = affected();
     const { tub, failed } = now.restarts ?? {};
-    const key = JSON.stringify([running(), tub, failed, names, elsewhere]);
+    const hidden = !running() && !failed && !now.waiting?.length;
+    const key = JSON.stringify([hidden, running(), tub, failed, names, elsewhere]);
     if (key !== drawn) {
       drawn = key;
       const known = names.length > 0 || elsewhere;
-      const title = failed?.tub ? `Couldn’t restart ${failed.tub}` : failed || !known ? 'Couldn’t finish updating' :
+      const words = failed?.tub ? `Couldn’t restart ${failed.tub}` : failed || !known ? 'Couldn’t finish updating' :
         names.length > 1 ? `${names.length} tubs need a restart to finish updating` : names.length ? `${names[0]} needs a restart to finish updating` : 'Finish updating connections to other machines';
-      el.hidden = !running() && !failed && !now.waiting?.length;
-      renew(el, el.hidden ? null : running() ? minorRow(pending(tub ? `Restarting ${tub}…` : 'Finishing update…'), '') :
-        minorRow(failed ? hint(h('span', {}, title), failed.error) : title, '', btn('refresh', failed || !known ? 'Try again' : 'Review', { class: 'btn btn-small', onclick: ask })));
+      const held = el.contains(document.activeElement) && (running() || document.activeElement !== review);
+      const busy = pending(tub ? `Restarting ${tub}…` : 'Finishing update…');
+      busy.removeAttribute('role'); // the title is read aloud already
+      el.hidden = hidden;
+      renew(title, hidden ? null : running() ? busy : failed ? hint(h('span', {}, words), failed.error) : words);
+      setText(/** @type {Element} */ (review.lastElementChild), failed || !known ? 'Try again' : 'Review');
+      review.hidden = running();
+      if (held) el.focus();
     }
     if (running()) void follow();
   };
+  const wait = (/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms));
+  /** How they go or, with `waiting`, also what waits. A read on a cut connection can hang for minutes. */
+  const read = (waiting = false) => Promise.race([api('GET', waiting ? '/v1/updates?waiting=true' : '/v1/updates').catch(() => null), wait(waiting ? 30_000 : 8000)]);
   const follow = async () => {
     if (following) return;
     following = true;
-    const wait = (/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms));
     do {
       await wait(1500);
-      // A read on a cut connection can hang for minutes.
-      const data = el.isConnected && await Promise.race([api('GET', '/v1/updates').catch(() => null), wait(8000)]);
-      if (data) show(data);
+      const data = el.isConnected && await read();
+      // At the end, what still waits is looked at once.
+      if (data) show(data.restarts?.running ? data : await read(true) ?? data);
     } while (running() && el.isConnected);
     following = false;
   };
-  const start = async () => {
-    await api('POST', '/v1/updates/finish');
+  /** Restarts what was shown. Says whether tubd refused because more tubs need it now: then that is to be asked. @param {string[]} shown */
+  const start = async (shown) => {
+    try {
+      await api('POST', '/v1/updates/finish', { tubs: shown });
+    } catch (err) {
+      const fresh = err instanceof ApiError && err.status === 409 ? await read(true) : null;
+      if (fresh) show(fresh);
+      if (running()) return false;
+      if (!fresh || affected().names.every((name) => shown.includes(name))) throw err;
+      return true;
+    }
     show({ restarts: { running: true } });
+    return false;
   };
   const ask = async () => {
+    if (asking) return;
+    asking = true;
     // The page can be older than what waits.
-    const [fresh, tubs] = await Promise.all([api('GET', '/v1/updates').catch(() => null), api('GET', '/v1/tubs').catch(() => null)]);
+    const fresh = await read(true);
     if (fresh) show(fresh);
-    if (running() || el.hidden) return;
-    const { names, elsewhere } = affected();
-    if (names.length || elsewhere) await askRestart(names, elsewhere, tubs ?? [], start);
-    else await start().catch((err) => toast(err instanceof Error ? err.message : String(err), 'bad'));
+    const tubs = await api('GET', '/v1/tubs').catch(() => null);
+    for (let again = true; again && !running() && !el.hidden;) {
+      again = false;
+      const { names, elsewhere } = affected();
+      if (names.length || elsewhere) await askRestart(names, elsewhere, tubs ?? [], async () => { again = await start(names); });
+      else again = await start(names).catch((err) => { toast(err instanceof Error ? err.message : String(err), 'bad'); return false; });
+    }
+    asking = false;
+    // The button that had the focus is gone.
+    if (running()) el.focus();
+  };
+  /** Its section is opened. */
+  const open = async () => {
+    const data = await read(true);
+    if (data && !running()) show(data);
   };
   // While they run only the row's own reads count: one the card began before then would say they wait.
-  return { el, running, show: (/** @type {Restarts} */ data) => running() || show(data) };
+  return { el, running, open, show: (/** @type {Restarts} */ data) => running() || show(data) };
 }
 
 /** @param {() => HTMLElement} facts this instance's own readings @param {(on: boolean) => void} night the channel picked, so the scene above can follow it */
 function updatesCard(facts, night) {
   const s = fold('refresh', 'Updates', false);
   const restarts = restartsRow();
+  // Beside what each read draws again, so that it stays in place.
+  const drawn = h('div');
+  s.body.append(restarts.el, drawn);
   let generation = 0;
   const load = async () => {
     const n = ++generation;
@@ -14264,8 +14302,7 @@ function updatesCard(facts, night) {
       const picker = choices();
       picker.addEventListener('change', sync);
       restarts.show(data);
-      renew(s.body, h('div',{class:'update-panel'},
-        restarts.el,
+      renew(drawn, h('div',{class:'update-panel'},
         picker,
         !data.pending && r.configured!==false && data.online && !r.message ? null : h('p',{class:'muted'}, message),
         form,
@@ -14275,9 +14312,10 @@ function updatesCard(facts, night) {
       // The restarts can cut the connection for a moment: what is on the card stays.
       if (restarts.running()) return void setTimeout(() => { if (s.el.isConnected && generation === n) void load(); }, 5000);
       s.status('Unavailable');
-      renew(s.body,btn('refresh','Retry',{class:'btn',onclick:load}));
+      renew(drawn,btn('refresh','Retry',{class:'btn',onclick:()=>{void restarts.open();return load();}}));
     }
   };
+  s.el.addEventListener('toggle', () => { if (s.el.open) void restarts.open(); });
   void load();
   return s.el;
 }
