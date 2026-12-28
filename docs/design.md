@@ -1052,8 +1052,10 @@ is on. Rejected: one side menu holding everything, because it was still one
 long list to search.
 
 Automation was rows of settings and a list of up to 20 runs for each task
-that all read the same. Now the repository, its two switches and what they
-lead to are one drawing, and each task shows its runs as bars. `web/cron.js`
+that all read the same. Now the repository stands over a picture with three
+switches under it, and each task shows its runs as bars. A map of the
+repository, its switches and what they lead to was tried and dropped: it was
+a lot to read for three switches. `web/cron.js`
 says a schedule in words and leaves the ones it cannot say exactly as cron.
 Schedules follow tubd's clock, which is UTC unless TZ is set, so the row names
 the zone to a reader whose own clock differs.
