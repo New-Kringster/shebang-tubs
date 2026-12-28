@@ -3,7 +3,8 @@ import { createWriteStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { Readable } from 'node:stream';
 import { TubError } from '../errors.ts';
-import type { Reply } from './registry.ts';
+import type { HandlerDeps } from '../api.ts';
+import type { CallCtx, Reply } from './registry.ts';
 
 /** The most a tub upload can be. */
 export const MAX_UPLOAD = 4 * 1024 ** 3;
@@ -31,6 +32,12 @@ export async function readAll(body: AsyncIterable<Buffer>, max: number, what = '
     chunks.push(chunk);
   }
   return Buffer.concat(chunks);
+}
+
+/** An answer about an app that still has something for its owner, with the link that opens it for them. */
+export function setupLink<T extends { name?: string; setup?: object; steps?: unknown[] }>(r: T, c: CallCtx, d: HandlerDeps, name = r.name): T & { link?: string } {
+  if (!r.setup && !r.steps?.length) return r;
+  return { ...r, link: `${d.settings?.ownerOrigin ?? c.origin ?? ''}/#/ask/setup-${name}` };
 }
 
 /** A 501 for a part this tubd was started without. */

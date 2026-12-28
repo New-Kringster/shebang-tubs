@@ -145,6 +145,10 @@ export interface TubRecord {
   source?: Source;
   /** A pull request's preview: the tub it previews and the pull request. */
   preview?: PreviewOf;
+  /** Its owner has something to set up before it starts, or for an update (src/setup.ts). */
+  setup?: import('./setup.ts').SetupRecord;
+  /** Made by someone else (the catalogue, a repository the owner can't push to): it gets no shared key unless the owner says so. */
+  outside?: true;
 }
 
 export interface InstanceState {

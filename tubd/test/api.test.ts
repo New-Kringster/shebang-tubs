@@ -39,6 +39,7 @@ let consentAnswer: boolean | undefined;
 let dashAnswer: import("../src/store.ts").DashboardAddress = { name: "tub", public: true, state: "waiting" };
 
   const store: Store = {
+    setup: async () => ({ hold: false, update: false, steps: [] }), setups: async () => [], answerSetup: async () => ({ state: 'done' as const }), setupLater: async () => undefined,
     relayApps: async()=>[], revokeRelayApp:async()=>({removed:true}),
     list: async () => [{ name: 'notes', port: 20000, createdAt: '2026-11-13T00:00:00Z', services: [] }],
     get: async (name) => {

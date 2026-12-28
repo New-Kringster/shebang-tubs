@@ -101,16 +101,23 @@ export const uiActions: Action[] = [
   }),
   action({
     id: 'ui.requests', method: 'GET', path: '/v1/ui/requests', group: 'owner',
-    title: 'Show what agents need from the owner', doc: 'For the dashboard: requests waiting for the owner, oldest first, with whether each card step is already done (settled). Only the signed-in owner can read it.',
+    title: 'Show what agents and apps need from the owner', doc: 'For the dashboard: agents\' requests waiting for the owner, oldest first, with whether each card step is already done (settled), then apps to set up (tub, steps, saved: the keys Shared keys has, answered with tub.setup.answer). Only the signed-in owner can read it.',
     input: {},
     run: async (_i, c, d) => {
       ownerOnly(c);
       const agents = d.agents ? new Set(d.agents.list().map((a) => a.id)) : undefined;
       const list = d.summons?.pending(agents && ((id) => id === 'api-key' || agents.has(id))) ?? [];
-      return Promise.all(list.map(async ({ agent, ...r }) => ({
+      // Apps with something to set up come after: an agent is waiting for its answer.
+      const setups = (await d.store.setups()).map((x) => ({
+        id: `setup-${x.tub}`, tub: x.tub, agent: x.tub, title: 'Set up', why: '', state: 'waiting',
+        steps: x.steps, results: x.steps.map(() => null), settled: x.steps.map(() => false),
+        saved: x.saved, hold: x.hold, update: x.update,
+        ...(x.waits ? { quiet: true } : {}), ...(x.later ? { later: true } : {}),
+      }));
+      return [...await Promise.all(list.map(async ({ agent, ...r }) => ({
         ...r, agent: agent.name,
         settled: await Promise.all(r.steps.map(async (step) => step.type === 'card' && !!(await Promise.resolve(CARDS[step.card]?.settled?.(d, step.tub ?? '')).catch(() => false)))),
-      })));
+      }))), ...setups];
     },
   }),
   action({

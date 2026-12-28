@@ -93,6 +93,7 @@ export type Store = Pick<
   | 'setDomain' | 'clearDomain' | 'addAddress' | 'removeAddress' | 'pauseAddress' | 'pauseTub' | 'setRedirect' | 'setGate' | 'clearGate' | 'setMaintenance' | 'setExternal' | 'clearExternal' | 'files' | 'file' | 'saveFile' | 'env' | 'setEnvKeys' | 'sharedKeys' | 'setSharedKey' | 'removeSharedKey' | 'tasks' | 'runTask' | 'setTask' | 'offsiteSync' | 'offsiteList' | 'offsitePull' | 'iconFile' | 'setLook' | 'tunnelStatus' | 'enableTunnel' | 'disableTunnel' | 'setMainDomain'
   | 'authProviders' | 'updateAuthProviders' | 'tunnelConnect' | 'tunnelConnectFinish' | 'tunnelLogin'
   | 'clerkClaim' | 'testLogin' | 'servicesConsent' | 'setServicesConsent' | 'setHostedService'
+  | 'setup' | 'setups' | 'answerSetup' | 'setupLater'
   | 'versions' | 'revert' | 'snapshotList' | 'snapshot' | 'restoreSnapshot' | 'deleteSnapshot' | 'snapshotFile' | 'setSnapshotLimits'
   | 'snapshotDefaults' | 'setSnapshotDefaults' | 'setSource' | 'setSourceSettings' | 'settle' | 'clearSource' | 'checkSource' | 'githubPushed' | 'githubPull' | 'templateList' | 'template' | 'deployTemplate' | 'previews' | 'setPreviews' | 'syncPreviews' | 'previewPull' | 'deployGraph' | 'branches' | 'previewBranch' | 'stopBranchPreview' | 'publishBuild' | 'chosenSettle'
   | 'dashboardAddress' | 'renameInstance' | 'setDashboardPublic' | 'setMobileConnect' | 'mobileStatus' | 'deployment' | 'relayCheck' | 'enableRelay'
@@ -768,6 +769,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
     // An agent told to do it itself is between the two of them: the owner sees only what reached them.
     const asked = a.id === 'ui.show' ? ctx.receipt : undefined;
     if (asked) ctx.receipt = undefined;
+    // Setting an app up is one change, however many steps it takes.
+    const settingUp = a.id === 'tub.setup.answer' ? ctx.receipt : undefined;
+    if (settingUp) ctx.receipt = undefined;
     if (sensitiveFor(a, input)) {
       const secrets = allowed(mode, caller, { group: a.group, sensitive: true }, grant);
       if (!secrets.ok) {
@@ -793,6 +797,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
     };
     const out = await a.run(input as never, call, deps);
     if (asked) ctx.receipt = asked;
+    if (settingUp && (out as { state?: string }).state === 'done') ctx.receipt = settingUp;
     return await reply(res, isReply(out) ? out : { reply: 'json', body: out });
   } catch (err) {
     if (res.headersSent) return void res.destroy(err as Error);

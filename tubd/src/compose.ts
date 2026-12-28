@@ -57,6 +57,9 @@ export class TubCompose {
     return ['compose', '-p', this.project, '-f', path.join(this.tubDir, 'compose.yaml'), ...(existsSync(own) ? ['-f', own] : []), '-f', this.overrideFile];
   }
 
+  /** The tub waits for its owner's setup (TubRecord.setup): nothing starts it, whoever asks. */
+  held = false;
+
   private exec(args: string[], input?: string, onOutput?: (chunk: string) => void): Promise<string> {
     return run('docker', [...this.base(), ...args], { cwd: this.tubDir, env: this.env, input, ...(onOutput ? { onOutput } : {}) });
   }
@@ -97,6 +100,7 @@ export class TubCompose {
    * still has the old, deleted files bind-mounted.
    */
   async up(opts: { recreate?: boolean; repair?: boolean; onOutput?: (chunk: string) => void } = {}): Promise<string> {
+    if (this.held) return '';
     await this.thaw();
     await this.beforeUp?.();
     if (opts.recreate || opts.repair) {

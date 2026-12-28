@@ -14,7 +14,7 @@ import { PACKS, type BuildChoice } from '../../buildpacks.ts';
 import { CHECK_SECONDS, DESKTOP, MAX_PAGES, PHONE } from '../../check.ts';
 import { action, type Action } from '../registry.ts';
 import { s } from '../schema.ts';
-import { ICON_HEADERS, json, need, readAll, saveRaw, SECRET_FILE, text } from '../util.ts';
+import { ICON_HEADERS, json, need, readAll, saveRaw, SECRET_FILE, setupLink, text } from '../util.ts';
 
 const name = s.str('the tub');
 const sizeOrNull = (doc: string) => s.opt({ ...s.any(doc), nullable: true as const });
@@ -89,7 +89,7 @@ export const tubActions: Action[] = [
         await saveRaw(c.raw(), zip);
         const r = await d.store.deploy(n, zip, c.header('x-tub-passphrase'), c.by, buildOf(i),
           { ...(i.noCache ? { noCache: true } : {}), ...(c.header('if-none-match') === '*' ? { createOnly: true } : {}) });
-        return await d.store.settle(n, r, { ...(i.wait ? { wait: true } : {}), ...(i.onFailure ? { onFailure: i.onFailure } : {}), by: c.by });
+        return setupLink(await d.store.settle(n, r, { ...(i.wait ? { wait: true } : {}), ...(i.onFailure ? { onFailure: i.onFailure } : {}), by: c.by }), c, d);
       } finally {
         await rm(dir, { recursive: true, force: true });
       }
@@ -369,6 +369,31 @@ export const tubActions: Action[] = [
     },
   }),
   action({
+    id: 'tub.setup', method: 'GET', path: '/v1/tubs/:name/setup', group: 'read',
+    title: 'Show what {name} needs set up',
+    doc: 'What the app still asks its owner (tub.yaml setup and needs): {hold, update, steps: [{type, title, keys?, required?}], link?}. hold: it is not running yet and starts after the last answer. update: a new version was refused until then, and the one before still runs. Set the keys you know with tub.env.set; the owner answers the rest in a popup in the dashboard. Give them the link if it doesn\'t open by itself.',
+    input: { name },
+    run: async (i, c, d) => setupLink(await d.store.setup(i.name), c, d, i.name),
+  }),
+  action({
+    id: 'tub.setup.answer', method: 'PUT', path: '/v1/tubs/:name/setup', group: 'owner',
+    title: 'Set up {name}', done: 'Set up {name}',
+    doc: 'For the dashboard: the owner\'s answer to one step. state: done, skipped, or later (put the rest aside). answer: a choice\'s value (a list with many), the text or secret, or {"KEY": "value"} for a values step. saved: keys to take from Shared keys instead. -> {state: open or done, starts?, updates?}. Only the signed-in owner can; an agent uses tub.env.set.',
+    input: {
+      name,
+      state: s.str('done, skipped or later', { enum: ['done', 'skipped', 'later'] as const }),
+      step: s.opt(s.str('the step\'s id', { max: 100 })),
+      answer: s.opt(s.any('the answer')),
+      saved: s.opt(s.strs('keys to take from Shared keys')),
+    },
+    run: async (i, c, d) => {
+      if (c.caller.kind !== 'owner') throw new TubError(403, 'only the owner answers these, in the dashboard; set the keys you know with tub.env.set');
+      if (i.state === 'later') return (await d.store.setupLater(i.name), { state: 'later' });
+      if (!i.step) throw new TubError(400, 'step is required');
+      return d.store.answerSetup(i.name, { step: i.step, state: i.state, answer: i.answer, ...(i.saved ? { saved: i.saved } : {}) });
+    },
+  }),
+  action({
     id: 'tub.tasks', method: 'GET', path: '/v1/tubs/:name/tasks', group: 'read',
     title: 'Show {name}\'s scheduled tasks',
     doc: 'The tasks in the tub\'s tub.yaml (tasks: [{name, service, command, schedule, timeout?}], cron in the instance\'s time zone), each with on, next, last and running, and zone, the time zone the schedules are in, and every run kept, newest first and at most 20 per task: {task, at, by, ok, exitCode?, timedOut?, ms, output (the last 4 KB), error?}. Add or change tasks by editing tub.yaml.',
@@ -454,11 +479,12 @@ export const tubActions: Action[] = [
     title: 'Connect {name} to GitHub', done: 'Connected {name} to GitHub',
     doc: 'Follows a GitHub repository: a new commit on the branch deploys. A new tub is deployed from it. A folder with no compose file is built with a build pack; give pack and the rest to choose, pack auto alone to go back to guessing, nothing to keep what was set.',
     input: { name, repo: s.str('owner/name on GitHub'), branch: s.opt(s.str('default the repository\'s default branch')), dir: s.opt(s.str('the folder holding the tub, default the top')), publish: s.opt(s.bool('push the tub\'s current code to the repository first')), autoDeploy: s.opt(s.bool('deploy each new commit (default); off, commits wait until source.check with force')), ...buildFields() },
-    run: (i, c, d) => {
+    run: async (i, c, d) => {
       if (!i.repo.trim()) throw new TubError(400, 'repo is required: owner/name on GitHub');
       const b = buildOf(i);
       const build = b && b.pack === 'auto' && Object.keys(b).length === 1 ? null : b;
-      return d.store.setSource(i.name, { repo: i.repo.trim(), branch: i.branch || undefined, dir: i.dir ?? '', publish: i.publish === true, ...(build !== undefined ? { build } : {}), ...(i.autoDeploy !== undefined ? { autoDeploy: i.autoDeploy } : {}) }, c.by);
+      const r = await d.store.setSource(i.name, { repo: i.repo.trim(), branch: i.branch || undefined, dir: i.dir ?? '', publish: i.publish === true, ...(build !== undefined ? { build } : {}), ...(i.autoDeploy !== undefined ? { autoDeploy: i.autoDeploy } : {}) }, c.by);
+      return r.deploy ? { ...r, deploy: setupLink(r.deploy, c, d) } : r;
     },
   }),
   action({

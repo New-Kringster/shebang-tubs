@@ -120,6 +120,7 @@ describe('over HTTP', () => {
   const deps = {} as HandlerDeps;
   let seen: { summary: string; ok: boolean }[] = [];
   const store = {
+    setups: async () => [],
     get: async (name: string) => { if (name !== 'notes') throw new TubError(404, `no tub named ${name}`); return { name }; },
     env: async () => ({ vars: [], missing }),
     servicesConsent: () => ({}), tunnelStatus: async () => ({ enabled: false }),

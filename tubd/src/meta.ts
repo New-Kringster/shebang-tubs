@@ -5,6 +5,7 @@ import { parse } from 'yaml';
 import { ICON_COLOR, ICON_NAME, isIconFile } from './icons.ts';
 import { isProvider, PROVIDERS, type ProviderId } from './providers.ts';
 import { ENV_KEY, type EnvNeed } from './env.ts';
+import { readSetup, type SetupStep } from './setup.ts';
 import { isService, SERVICES, type ServiceId } from './shebang-services.ts';
 import { parseTasks, type TaskDecl } from './tasks.ts';
 
@@ -60,6 +61,8 @@ export interface TubMeta {
    * deploy with one empty warns, and the environment editor asks for it.
    */
   needs?: EnvNeed[];
+  /** What the app asks its owner before it first starts (src/setup.ts). */
+  setup?: SetupStep[];
   /** Commands tubd runs in a service on a schedule (see src/tasks.ts). */
   tasks?: TaskDecl[];
   /**
@@ -275,6 +278,15 @@ export function parseMeta(text: string): TubMeta {
       if (!needs.some((x) => x.key === key)) needs.push({ key, ...(about ? { about } : {}), ...(required ? { required } : {}) });
     }
     if (needs.length) meta.needs = needs;
+  }
+
+  if (raw.setup !== undefined && raw.setup !== null && !(Array.isArray(raw.setup) && !raw.setup.length)) {
+    try {
+      meta.setup = readSetup(raw.setup);
+    } catch (err) {
+      throw new MetaError(`tub.yaml ${(err as Error).message}`);
+    }
+    for (const s of meta.setup) if (s.type === 'card' && s.card === 'tub-addresses' && !meta.public) throw new MetaError('tub.yaml setup asks for an address, but the tub has no public service');
   }
 
   if (raw.tasks !== undefined && raw.tasks !== null) {
