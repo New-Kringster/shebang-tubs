@@ -521,6 +521,26 @@ export interface MockOptions {
   upgrade?: (req: http.IncomingMessage, socket: import('node:stream').Duplex, head: Buffer) => boolean;
 }
 
+/** What an agent brought to the owner, in each ask-… state. */
+const ASKS: Record<string, { title: string; why: string; quiet?: boolean; steps: Record<string, unknown>[] }> = {
+  'ask-github': { title: 'GitHub', why: 'GitHub signed out, so notes can’t deploy.', steps: [{ type: 'card', card: 'github', title: 'GitHub' }] },
+  // Closed a moment ago, so it waits to be opened.
+  'ask-quiet': { title: 'GitHub', why: 'GitHub signed out, so notes can’t deploy.', quiet: true, steps: [{ type: 'card', card: 'github', title: 'GitHub' }] },
+  'ask-settings': { title: 'Off-site copies', why: 'Snapshots of notes only exist on this machine.', steps: [{ type: 'card', card: 'offsite', title: 'Off-site copies' }] },
+  'ask-tub': { title: 'Environment', why: 'flashdeck can’t start without its missing settings.', steps: [{ type: 'card', card: 'tub-environment', tub: 'flashdeck', title: 'Environment' }] },
+  'ask-flow': {
+    title: 'Set up payments', why: 'flashdeck’s shop needs a few things only you have.', steps: [
+      { type: 'choice', title: 'How should people pay?', options: [
+        { id: 'once', label: 'Once', about: 'They keep it for good.' },
+        { id: 'monthly', label: 'Every month', about: 'They can stop at any time.' },
+      ] },
+      { type: 'text', title: 'What should receipts say?', about: 'The name people see on their card statement.', placeholder: 'Flashdeck' },
+      { type: 'secret', key: 'STRIPE_SECRET_KEY', title: 'Your Stripe key', about: 'Copy the secret key from Stripe.', url: 'https://dashboard.stripe.com/apikeys' },
+      { type: 'todo', title: 'Turn on payouts', about: 'Stripe asks for your bank account.', url: 'https://dashboard.stripe.com/settings/payouts' },
+    ],
+  },
+};
+
 export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url: string; server: http.Server; close: () => Promise<void> }> {
   const web = await WebAssets.load(opts.web ?? WEB);
   // The beta build's files (blue marks, the page tagged beta), for the beta screens.
@@ -568,6 +588,13 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
   const sourceWas = new Map<string, unknown>();
   /** The dashboard at <name>.tubs.dev as a second address, switched on, until the page is opened again. */
   const relayDash = new Map<string, boolean>();
+  /** What an agent asked the owner for, per ask-… state, until the page is opened again. */
+  const asks = new Map<string, Record<string, unknown> & { results: unknown[] }>();
+  const askOf = (mode: string) => {
+    const made = ASKS[mode];
+    if (made && !asks.has(mode)) asks.set(mode, { id: 'a5c0ffee1234', agent: 'claude@braven-agents', state: 'waiting', settled: made.steps.map(() => false), ...made, results: made.steps.map(() => null) });
+    return asks.get(mode);
+  };
   /** The mesh switch for every tub, per state, until the page is opened again. */
   const fleetRoles = new Map<string, string>();
   const fleetLinks = new Map<string, { connected: boolean, enabled: boolean, agreed: boolean }>();
@@ -669,7 +696,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         for (const [name, source] of sourceWas) all[name]!.source = source;
         sourceWas.clear();
       }
-      if (req.method === 'GET' && p === '/') (usageChoice.delete(mode), relayNow.delete(mode), relayDash.delete(mode), meshOn.clear(), meshAll.delete(mode), analyticsMode.delete(mode), analyticsOff.delete(mode), trafficSet.delete(mode), termsAgreed.delete(mode));
+      if (req.method === 'GET' && p === '/') (usageChoice.delete(mode), relayNow.delete(mode), relayDash.delete(mode), meshOn.clear(), meshAll.delete(mode), analyticsMode.delete(mode), analyticsOff.delete(mode), trafficSet.delete(mode), termsAgreed.delete(mode), asks.delete(mode));
       if (req.method === 'GET' && (mode.endsWith('beta') ? webBeta : web).serve(p, res)) return;
       res.writeHead(404);
       return res.end();
@@ -904,6 +931,16 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           { id: 'email-sends', label: 'Email sends', used: 16 },
           { id: 'email', label: 'Recipients', used: 23, limit: 100 },
         ] });
+      }
+      // What agents need from the owner, brought up as a popup.
+      if (p === '/v1/ui/requests' && req.method === 'GET') {
+        const r = askOf(mode);
+        return json(200, r && !['done', 'closed'].includes(String(r.state)) ? [r] : []);
+      }
+      if (/^\/v1\/ui\/requests\/[a-f0-9]{12}\/answer$/.test(p) && req.method === 'POST') {
+        const r = askOf(mode);
+        if (!r) return json(404, { error: 'that request is over' });
+        return json(200, Object.assign(r, await body()));
       }
       // Agents: one waiting in agent-wait, two signed in unless it is a first run.
       if (p === '/v1/agent-login/pending') {
@@ -1164,7 +1201,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         if (connect ? req.method === 'POST' : started || mode === 'github-wait') {
           return json(200, { ...refused, device: true, pending: { userCode: 'WDJB-MJHT', verificationUri: 'https://github.com/login/device', expiresAt: new Date(Date.now() + 900_000).toISOString() } });
         }
-        const off = ['fresh', 'empty', 'no-github'].includes(mode);
+        const off = ['fresh', 'empty', 'no-github', 'ask-github', 'ask-quiet'].includes(mode);
         if (mode === 'github-rejected') return json(200, { ...refused, device: true });
         return json(200, off ? { connected: false, device: true } : { connected: true, login: ownerState(mode) ? 'sam-rivers' : 'braven', via: 'device', device: true });
       }

@@ -13825,25 +13825,36 @@ async function settingsSections(redraw, o = {}) {
  * @param {string} id
  */
 async function settingsCard(id) {
-  const box = h('div', { class: 'lone-card' });
+  const { box, put } = loneCard();
   const draw = async () => {
     const parts = await settingsSections(draw, { only: id });
     const el = parts?.pages.flatMap((x) => x.secs)[0]?.el;
     if (!el) throw new Error('This machine doesn’t have that setting.');
-    openAlone(el);
-    box.replaceChildren(el);
+    put([el], id);
   };
   await draw();
   return box;
 }
 
-/** A section that stands alone is open and stays open. @param {HTMLElement} el */
-function openAlone(el) {
-  if (!(el instanceof HTMLDetailsElement)) return;
-  el.open = true;
-  const summary = el.querySelector(':scope > summary');
-  summary?.addEventListener('click', (e) => e.preventDefault());
-  summary?.setAttribute('tabindex', '-1');
+/** The frame Settings draws its sections in, for a section by itself: open, and staying open. */
+function loneCard() {
+  const page = h('section', { class: 'set-page' });
+  return {
+    box: h('div', { class: 'lone-card workspace' }, page),
+    /** @param {HTMLElement[]} els @param {string} id */
+    put(els, id) {
+      for (const el of els) {
+        el.classList.add('set-sec');
+        el.dataset.section = id;
+        if (!(el instanceof HTMLDetailsElement)) continue;
+        el.open = true;
+        const summary = el.querySelector(':scope > summary');
+        summary?.addEventListener('click', (e) => e.preventDefault());
+        summary?.setAttribute('tabindex', '-1');
+      }
+      page.replaceChildren(...els);
+    },
+  };
 }
 
 /**
@@ -13851,7 +13862,7 @@ function openAlone(el) {
  * @param {string} name @param {string} id
  */
 async function tubCard(name, id) {
-  const box = h('div', { class: 'lone-card' });
+  const { box, put } = loneCard();
   /** @type {Record<string, () => { els: HTMLElement[], update: (tub: Tub, after: () => Promise<void>) => void }>} */
   const kinds = {
     'tub-general': () => { const p = generalPanel(name); return { els: [p.el], update: p.update }; },
@@ -13865,8 +13876,7 @@ async function tubCard(name, id) {
   const make = kinds[id];
   if (!make) throw new Error('This version of the dashboard doesn’t have that card.');
   const card = make();
-  for (const el of card.els) openAlone(el);
-  box.replaceChildren(...card.els);
+  put(card.els, id);
   const refresh = async () => {
     /** @type {Tub} */
     const tub = await api('GET', `/v1/tubs/${encodeURIComponent(name)}`);

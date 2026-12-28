@@ -216,15 +216,15 @@ export function summoner(ui) {
       },
       choice(step) {
         const picked = new Set();
-        const rows = step.options.map((o) => h('button', { class: 'head-choice', type: 'button', role: step.many ? 'checkbox' : 'radio', 'aria-checked': 'false', 'aria-pressed': 'false', dataset: { id: o.id }, onclick: () => {
+        const rows = step.options.map((o) => h('button', { class: 'head-choice', type: 'button', 'aria-pressed': 'false', dataset: { id: o.id }, onclick: () => {
           if (!step.many) picked.clear();
           if (picked.has(o.id)) picked.delete(o.id);
           else picked.add(o.id);
-          for (const row of rows) for (const a of ['aria-checked', 'aria-pressed']) row.setAttribute(a, String(picked.has(row.dataset.id)));
+          for (const row of rows) row.setAttribute('aria-pressed', String(picked.has(row.dataset.id)));
           rows[0].dispatchEvent(new Event('input', { bubbles: true }));
         } }, h('span', {}, h('strong', {}, o.label), o.about ? h('small', {}, o.about) : null), ui.icon('check', 18)));
         return {
-          body: [h('div', { class: 'summon-choices', role: step.many ? 'group' : 'radiogroup', 'aria-labelledby': 'summon-title' }, ...rows)],
+          body: [h('div', { class: 'summon-choices', role: 'group', 'aria-labelledby': 'summon-title' }, ...rows)],
           send: { label: at === lastOpen() ? 'Done' : 'Next', ready: () => picked.size > 0, go: async () => (step.many ? [...picked] : [...picked][0]) },
         };
       },
