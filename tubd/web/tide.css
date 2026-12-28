@@ -4940,13 +4940,15 @@ button.net-empty:hover :is(.net-ic, .net-name) { color: var(--ink); text-decorat
 .repo-act .menu > .btn { border-radius: 50%; background: #0a0b0d; color: var(--ink); }
 .repo-switches { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 14px; }
 .repo-switches[hidden] { display: none; }
-.repo-switch { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 56px; padding: 6px 22px; cursor: pointer; }
+.repo-switch { display: flex; align-items: center; gap: 13px; min-height: 60px; padding: 6px 20px; cursor: pointer; }
 .repo-switch + .repo-switch { border-left: 1px solid var(--line); }
-.repo-switch > span { display: grid; gap: 2px; min-width: 0; }
+.repo-switch > span { display: grid; flex: 1; gap: 2px; min-width: 0; }
+.repo-icon { display: grid; flex: none; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: #1d1e1e; color: var(--ink-3); transition: color .16s; }
+.repo-switch:has(:checked) > .repo-icon { color: var(--ink); }
 .repo-switch strong { font-size: 14px; font-weight: 600; letter-spacing: -.01em; }
 .repo-switch small { color: var(--ink-3); font-size: 12.5px; }
 .repo-switch > .switch { flex: none; }
-@media (max-width: 1180px) {
+@media (max-width: 1340px) {
   .repo-switches { grid-template-columns: minmax(0, 1fr); margin-top: 6px; }
   .repo-switch { padding-inline: 4px; }
   .repo-switch + .repo-switch { border-top: 1px solid var(--line); border-left: 0; }
