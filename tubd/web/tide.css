@@ -5091,11 +5091,3 @@ button.net-empty:hover :is(.net-ic, .net-name) { color: var(--ink); text-decorat
 .add-body > .linkish { justify-self: center; }
 /* A phone's navigation floats over the bottom of the page: the bar to save with stays above it. */
 @media (max-width: 760px) { .savebar { bottom: calc(82px + max(8px, env(safe-area-inset-bottom))); } }
-
-/* A choice beside its name: under it on a phone, the width of the row. */
-@media (max-width: 620px) {
-  body .workspace .identity-card:has(> .identity-actions > .seg) { display: flex; flex-wrap: wrap; gap: 10px; }
-  .workspace .identity-card:has(> .identity-actions > .seg) > :is(.identity-copy, .identity-actions) { flex: 1 0 100%; }
-  .workspace .identity-actions > .seg { display: flex; flex: 1; }
-  .workspace .identity-actions > .seg > .seg-opt { flex: 1; justify-content: center; min-height: 40px; }
-}
