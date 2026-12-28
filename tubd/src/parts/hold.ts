@@ -64,6 +64,11 @@ export class Holds {
     return [...this.held.values()];
   }
 
+  /** Whether the owner agreed to a part's restart that isn't finished yet. */
+  isApproved(part: HeldPart): boolean {
+    return this.approved.has(part);
+  }
+
   /** Lets a part's containers move to their new images. Saved before anything restarts. */
   approve(part: HeldPart): Promise<void> {
     return this.save((approved) => approved.add(part));

@@ -1,0 +1,347 @@
+// Restarts a newer tubd needs (src/parts/restarts.ts): none happen when it starts. They are
+// listed, and one call finishes them. Docker is a stand-in on PATH (test/docker-bin.ts).
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { test, type TestContext } from 'node:test';
+import { Holds } from '../src/parts/hold.ts';
+import { OWN_HEAD_SERVER } from '../src/mesh-head.ts';
+import { keepGateway } from '../src/mesh-gateway.ts';
+import { TubStore, type StoreConfig } from '../src/store.ts';
+import { Subnets } from '../src/subnets.ts';
+import { useDocker, type World } from './docker-bin.ts';
+
+const SERVER = 'https://head.invalid';
+const OLD = 'shebang-tubs/gateway:old';
+const NEW = 'shebang-tubs/gateway:new';
+
+interface Tub { mesh?: boolean | Record<string, unknown>; state?: string; port?: number; yaml?: string; subnets?: Record<string, string> }
+
+/** An instance whose tubs run as an older tubd left them, and the newer tubd on it. */
+async function upgraded(t: TestContext, tubs: Record<string, Tub>, extra: Partial<StoreConfig> = {}, o: { holds?: boolean } = {}) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-restarts-'));
+  const state = path.join(dir, '.tubd');
+  const world: World = { containers: {}, networks: {} };
+  const records: Record<string, object> = {};
+  await mkdir(path.join(state, 'overrides'), { recursive: true });
+  for (const [name, tub] of Object.entries(tubs)) {
+    const app = path.join(dir, 'tubs', name);
+    await mkdir(app, { recursive: true });
+    await writeFile(path.join(app, 'compose.yaml'), 'services:\n  app:\n    image: node\n');
+    await writeFile(path.join(app, 'tub.yaml'), tub.yaml ?? `name: ${name}\npublic: { service: app, port: 3000 }\n`);
+    const mesh = tub.mesh && { hostname: `${name}-host`, loginServer: SERVER, hub: { client: { url: 'https://head.invalid/c', sha256: 'a'.repeat(64) } }, ...(tub.mesh === true ? {} : tub.mesh) };
+    records[name] = { fixedPorts: [], createdAt: '', ...(tub.port ? { port: tub.port } : {}), ...(mesh ? { mesh } : {}), ...(tub.subnets ? { subnets: tub.subnets } : {}) };
+    for (const service of ['app', ...(mesh ? ['tubd-mesh'] : [])]) world.containers[`tub-${name}-${service}-1`] = { state: 'created', image: 'node', project: `tub-${name}`, service };
+    if (mesh) {
+      // Its leaf has run: it is on the gateway.
+      await mkdir(path.join(state, 'mesh', name), { recursive: true });
+      await writeFile(path.join(state, 'mesh', name, 'uplink.json'), '{}');
+      await writeFile(path.join(state, 'mesh', name, 'state.json'), JSON.stringify({ server: SERVER, config: { node: { id: `node-${name}` } } }));
+    }
+  }
+  await writeFile(path.join(state, 'state.json'), JSON.stringify({ tubs: records }));
+  const docker = useDocker(dir, world);
+  t.after(async () => {
+    docker.restore();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const make = (gateway: string, cfg: Partial<StoreConfig>) => new TubStore({
+    dir, hostAddress: 'localhost', portRange: [20000, 20100],
+    instance: { mesh: true, meshChosen: true, meshHead: { kind: 'join', server: SERVER, code: 'c' } } as never,
+    subnets: new Subnets({ stateDir: state, docker: (args) => import('../src/run.ts').then((m) => m.run('docker', args)), range: '10.123.0.0/16', hostRoutes: async () => [] }),
+    gatewayImage: async () => gateway, ...cfg,
+  });
+  const before = make(OLD, {});
+  for (const [name, tub] of Object.entries(tubs)) {
+    if (tub.mesh) await before.start(name);
+    docker.change((w) => {
+      for (const c of Object.values(w.containers)) if (c.project === `tub-${name}`) c.state = tub.state ?? 'running';
+    });
+  }
+  const holds = new Holds(state);
+  await holds.init();
+  const store = make(NEW, { ...(o.holds === false ? {} : { holds }), ...extra });
+  // Every up of the newer tubd, with how it was asked for.
+  const ups: unknown[] = [];
+  const inner = store as unknown as { compose(...a: unknown[]): { up(opts?: object): Promise<string> } };
+  const compose = inner.compose.bind(store);
+  inner.compose = (...a) => {
+    const c = compose(...a), up = c.up.bind(c);
+    c.up = (opts = {}) => {
+      ups.push([a[0], opts]);
+      return up(opts);
+    };
+    return c;
+  };
+  const calls = docker.changes().length;
+  return { dir, state, docker, holds, store, ups, pending: (name: string) => path.join(state, 'mesh', name, 'refresh-pending'), changes: () => docker.changes().slice(calls), again: () => make(NEW, { holds, ...extra }) };
+}
+
+const gatewayOf = (state: string) => `tubd-${createHash('sha256').update(path.join(state, 'mesh')).digest('hex').slice(0, 12)}-gateway`;
+const exists = (file: string) => stat(file).then(() => true, () => false);
+
+test('a mesh tub with an older sidecar is listed, not restarted, when a newer tubd starts', async (t) => {
+  const { store, ups, state, docker, changes } = await upgraded(t, { private: { mesh: true } });
+  await store.startMesh();
+  await store.startRestarts();
+  assert.deepEqual(ups, []);
+  assert.deepEqual(changes(), []);
+  assert.equal(docker.get().containers[gatewayOf(state)]!.image, OLD);
+  assert.deepEqual(await store.waitingRestarts(), [{ part: 'gateway', tubs: ['private'] }]);
+});
+
+test('listing what waits writes nothing', async (t) => {
+  const { store, state, dir, changes } = await upgraded(t, { private: { mesh: true }, plain: { subnets: { default: '10.123.0.0/26' } }, off: { state: 'exited' } });
+  const files = () => Promise.all([...['state.json', 'overrides/private.yaml', 'overrides/plain.yaml', 'subnets.json', 'holds.json'].map((f) => path.join(state, f)), path.join(dir, 'tubs/plain/deployment.yaml'), path.join(dir, 'tubs/private/deployment.yaml')].map((f) => readFile(f, 'utf8').catch(() => undefined)));
+  const before = await files();
+  const first = await store.waitingRestarts();
+  assert.deepEqual(first, [{ part: 'gateway', tubs: ['private'] }]);
+  assert.deepEqual(await store.waitingRestarts(), first);
+  assert.deepEqual(await files(), before);
+  assert.deepEqual(changes(), []);
+});
+
+test('finishing restarts it once, on the new gateway, and then nothing waits', async (t) => {
+  const { store, ups, state, docker, holds, pending } = await upgraded(t, { private: { mesh: true }, second: { mesh: true } });
+  await store.startMesh();
+  await store.finishRestarts();
+  assert.deepEqual(ups, [['private', { repair: true }], ['second', { repair: true }]]);
+  assert.equal(docker.get().containers[gatewayOf(state)]!.image, NEW);
+  assert.equal(docker.get().containers['tub-private-tubd-mesh-1']!.image, NEW);
+  assert.deepEqual(await store.waitingRestarts(), []);
+  assert.equal(await exists(pending('private')), false);
+  assert.equal(holds.isApproved('gateway'), false, 'the next new version asks again');
+  await store.finishRestarts();
+  assert.equal(ups.length, 2);
+});
+
+test('stopped and paused tubs are neither listed nor started', async (t) => {
+  const { store, ups, docker } = await upgraded(t, { off: { mesh: true, state: 'exited' }, frozen: { mesh: true, state: 'paused' }, plain: { state: 'exited' }, ice: { state: 'paused' }, live: { mesh: true } });
+  await store.startMesh();
+  assert.deepEqual(await store.waitingRestarts(), [{ part: 'gateway', tubs: ['live'] }]);
+  await store.finishRestarts();
+  assert.deepEqual(ups, [['live', { repair: true }]]);
+  assert.equal(docker.get().containers['tub-off-app-1']!.state, 'exited');
+  assert.equal(docker.get().containers['tub-frozen-app-1']!.state, 'paused');
+});
+
+test('a gateway that no running tub is on is replaced at start and never listed', async (t) => {
+  const { store, ups, state, docker, holds } = await upgraded(t, { off: { mesh: true, state: 'exited' } });
+  assert.deepEqual(await store.waitingRestarts(), []);
+  await store.startMesh();
+  assert.deepEqual(await store.waitingRestarts(), []);
+  await store.startRestarts();
+  assert.deepEqual(await store.waitingRestarts(), []);
+  assert.equal(docker.get().containers[gatewayOf(state)]!.image, NEW);
+  assert.deepEqual(ups, []);
+  assert.equal(holds.isApproved('gateway'), false);
+});
+
+test('a restart that was cut short is finished at the next start', async (t) => {
+  const { store, ups, state, docker, pending } = await upgraded(t, { private: { mesh: true, state: 'created' }, other: { mesh: true } });
+  await writeFile(pending('private'), '');
+  await store.startMesh();
+  await store.startRestarts();
+  assert.deepEqual(ups, [['private', { repair: true }]]);
+  assert.equal(await exists(pending('private')), false);
+  assert.equal(docker.get().containers['tub-private-tubd-mesh-1']!.image, OLD, 'on the gateway that runs: the other tub is still on it');
+  assert.equal(docker.get().containers[gatewayOf(state)]!.image, OLD);
+});
+
+test('a failure stops there, names the part, keeps the approval, and the next start finishes it', async (t) => {
+  const { store, ups, docker, holds, pending, again } = await upgraded(t, { alpha: { mesh: true }, beta: { mesh: true }, plain: {} });
+  docker.change((w) => {
+    w.networks['tub-plain_default'] = { subnet: '172.20.0.0/16' };
+    w.fail = { '-p tub-alpha .* up ': 'no space left on device' };
+  });
+  await store.startMesh();
+  await assert.rejects(store.finishRestarts(), (err: Error & { part?: string }) => err.part === 'gateway' && /no space left/.test(err.message));
+  assert.deepEqual(ups, [['alpha', { repair: true }]]);
+  assert.ok(holds.isApproved('gateway') && holds.isApproved('networks'));
+  assert.deepEqual(await store.waitingRestarts(), [{ part: 'gateway', tubs: ['alpha', 'beta'] }, { part: 'networks', tubs: ['plain'] }]);
+  assert.equal(await exists(pending('alpha')), true);
+  docker.change((w) => void delete w.fail);
+  const next = again();
+  await next.startMesh();
+  await next.startRestarts();
+  assert.deepEqual(await next.waitingRestarts(), []);
+  assert.equal(holds.isApproved('gateway') || holds.isApproved('networks'), false);
+  assert.equal(docker.get().containers['tub-beta-tubd-mesh-1']!.image, NEW);
+  assert.notEqual(docker.get().networks['tub-plain_default']!.subnet, '172.20.0.0/16');
+});
+
+test('a tub on a network Docker sized waits under networks, and moves when finished', async (t) => {
+  const { store, ups, docker } = await upgraded(t, { plain: {}, off: { state: 'exited' }, meshed: { mesh: true } });
+  docker.change((w) => {
+    for (const n of ['plain', 'off', 'meshed']) w.networks[`tub-${n}_default`] = { subnet: '172.20.0.0/16' };
+    // On the current gateway already: only its network is old.
+    for (const c of Object.values(w.containers)) if (c.image === OLD) c.image = NEW;
+  });
+  await store.startMesh();
+  await store.startRestarts();
+  assert.deepEqual(ups, []);
+  const waiting = await store.waitingRestarts();
+  assert.deepEqual(waiting.map((w) => w.part), ['gateway', 'networks']);
+  assert.deepEqual(waiting[1], { part: 'networks', tubs: ['plain'] });
+  await store.finishRestarts();
+  assert.deepEqual(ups.map((u) => (u as [string])[0]), ['meshed', 'plain'], 'the mesh tub once, for both');
+  assert.match(docker.get().networks['tub-plain_default']!.subnet, /^10\.123\..*\/26$/);
+  assert.deepEqual(await store.waitingRestarts(), []);
+});
+
+test('a move whose new subnet was recorded but never applied still waits', async (t) => {
+  const { store, ups, docker } = await upgraded(t, { plain: { subnets: { default: '10.123.0.0/26' } }, ok: { subnets: { default: '10.123.0.64/26' } } });
+  docker.change((w) => {
+    w.networks['tub-plain_default'] = { subnet: '172.20.0.0/16' };
+    w.networks['tub-ok_default'] = { subnet: '10.123.0.64/26' };
+  });
+  assert.deepEqual(await store.waitingRestarts(), [{ part: 'networks', tubs: ['plain'] }]);
+  await store.finishRestarts();
+  assert.deepEqual(ups, [['plain', {}]]);
+  assert.equal(docker.get().networks['tub-plain_default']!.subnet, '10.123.0.0/26');
+});
+
+test('a move cut short is finished at the next start, unless the owner stopped the tub', async (t) => {
+  const { store, state, docker, holds, again } = await upgraded(t, { plain: {}, halted: {} });
+  const nets = ['tub-plain_default', 'tub-halted_default'];
+  docker.change((w) => {
+    for (const n of nets) w.networks[n] = { subnet: '172.20.0.0/16' };
+    w.fail = { 'tub-(plain|halted) .* up ': 'killed' };
+  });
+  await holds.approve('networks');
+  for (const name of ['plain', 'halted']) await (store as unknown as { moveNetworks(n: string[]): Promise<void> }).moveNetworks([name]).catch(() => undefined);
+  docker.change((w) => {
+    for (const c of Object.values(w.containers)) c.state = 'created';
+    delete w.fail;
+  });
+  await store.stop('halted');
+  await again().startRestarts();
+  const { containers, networks } = docker.get();
+  assert.equal(containers['tub-plain-app-1']!.state, 'running');
+  assert.match(networks['tub-plain_default']!.subnet, /\/26$/);
+  assert.equal(containers['tub-halted-app-1']!.state, 'exited');
+  assert.equal(holds.isApproved('networks'), false);
+  assert.equal(await exists(path.join(state, 'overrides', 'plain.restart')), false);
+});
+
+test('a restart the owner asks for goes ahead, on the gateway that runs', async (t) => {
+  const { store, ups, state, docker } = await upgraded(t, { private: { mesh: true }, other: { mesh: true } });
+  await store.start('private');
+  assert.equal(ups.length, 1);
+  assert.equal(docker.get().containers['tub-private-tubd-mesh-1']!.image, OLD);
+  assert.equal(docker.get().containers[gatewayOf(state)]!.image, OLD);
+  assert.deepEqual(await store.waitingRestarts(), [{ part: 'gateway', tubs: ['other', 'private'] }]);
+});
+
+test('a sidecar without the gateway waits under gateway too when its client changed', async (t) => {
+  const client = (sha: string) => ({ builds: { get: async () => ({ 'shebang-mesh-linux-amd64': sha.repeat(64) }) } }) as never;
+  const was = process.env.TUBD_MESH_GATEWAY;
+  process.env.TUBD_MESH_GATEWAY = '0';
+  t.after(() => void (was === undefined ? delete process.env.TUBD_MESH_GATEWAY : (process.env.TUBD_MESH_GATEWAY = was)));
+  const mesh = { hub: { client: { url: 'local:shebang-mesh-linux-amd64', sha256: 'a'.repeat(64) } } };
+  const { store, ups, docker } = await upgraded(t, { private: { mesh } }, { meshHead: client('b') });
+  assert.match(docker.get().containers['tub-private-tubd-mesh-1']!.image, /^shebang-tubs\/mesh:aaaaaaaaaaaa-/);
+  assert.deepEqual(await store.waitingRestarts(), [{ part: 'gateway', tubs: ['private'] }]);
+  await store.finishRestarts();
+  assert.equal(ups.length, 1);
+  assert.match(docker.get().containers['tub-private-tubd-mesh-1']!.image, /^shebang-tubs\/mesh:bbbbbbbbbbbb-/);
+  assert.deepEqual(await store.waitingRestarts(), []);
+});
+
+test('the gateway: only another image is held, and an unclear answer from Docker changes nothing', async (t) => {
+  const { state, docker, holds, changes } = await upgraded(t, { private: { mesh: true } });
+  const root = path.join(state, 'mesh'), name = gatewayOf(state);
+  const opts = { holds, image: async () => NEW };
+  assert.equal(await keepGateway(root, SERVER, undefined, opts), OLD);
+  assert.deepEqual(holds.list(), [{ part: 'gateway', container: name, from: OLD, to: NEW }]);
+  docker.change((w) => void (w.fail = { [`^inspect .*${name}`]: 'Cannot connect to the Docker daemon' }));
+  await assert.rejects(keepGateway(root, SERVER, undefined, opts), /Cannot connect/);
+  assert.deepEqual(changes(), []);
+  docker.change((w) => void delete w.fail);
+  assert.equal(await keepGateway(root, 'https://other.invalid', undefined, opts), NEW, 'another head needs a new container anyway');
+  assert.deepEqual(holds.list(), []);
+  assert.equal(docker.get().containers[name]!.image, NEW);
+});
+
+test('finishing waits for other work, and runs once at a time', async (t) => {
+  const { store } = await upgraded(t, { private: { mesh: true } });
+  const starting = store.start('private');
+  await assert.rejects(store.finishRestarts(), { status: 409 });
+  await starting;
+  const first = store.finishRestarts();
+  await assert.rejects(store.finishRestarts(), { status: 409 });
+  await first;
+});
+
+test('without holds the sidecars are refreshed at start, as before', async (t) => {
+  const { store, ups } = await upgraded(t, { private: { mesh: true }, off: { mesh: true, state: 'exited' } }, {}, { holds: false });
+  await store.startMesh();
+  assert.deepEqual(ups, [['private', { repair: true }]]);
+  assert.deepEqual(await store.waitingRestarts(), []);
+});
+
+/** Marks a part as held, as its container's owner does when it looks at it. */
+const hold = (holds: Holds, part: 'addresses' | 'sites' | 'head' | 'relay') => holds.pick(part, part, { running: true, image: 'x:1' }, 'x:2');
+
+test('each part lists the running tubs behind it, in the order they are finished', async (t) => {
+  const done: string[] = [];
+  let machines = [{ id: 'node-meshed', kind: 'device' }, { id: 'node-asleep', kind: 'device' }, { id: 'assist', kind: 'assist' }];
+  let traffic = { tubs: ['shop', 'asleep'], elsewhere: false, direct: false };
+  let guests = false;
+  const role: { role?: string } = {};
+  const own = { loginServer: OWN_HEAD_SERVER };
+  const { store, holds, state } = await upgraded(t, { shop: { port: 20001 }, site: {}, meshed: { mesh: true }, asleep: { mesh: true, state: 'exited' } }, {
+    instance: Object.assign(role, { mesh: true, meshChosen: true, meshHead: { kind: 'own', host: '192.0.2.1', port: 51820, publicUrl: 'https://me.example' } }) as never,
+    edge: { heldTraffic: async () => traffic, finishHeld: async () => void done.push('addresses') } as never,
+    sharedSites: { has: () => false, open: async () => ['site', 'asleep'], finishHeld: async () => void done.push('sites') } as never,
+    meshHead: { on: true, api: {}, hub: { cfg: { publicUrl: 'https://me.example' }, view: () => ({ nodes: machines }) }, start: async () => void done.push('head') } as never,
+  });
+  // Both are on this instance's own head, and up to date.
+  const file = path.join(state, 'state.json');
+  const saved = JSON.parse(await readFile(file, 'utf8')) as { tubs: Record<string, { mesh?: object }> };
+  for (const n of ['meshed', 'asleep']) {
+    Object.assign(saved.tubs[n]!.mesh!, own);
+    await writeFile(path.join(state, 'mesh', n, 'state.json'), JSON.stringify({ server: OWN_HEAD_SERVER, config: { node: { id: `node-${n}` } } }));
+  }
+  await writeFile(file, JSON.stringify(saved));
+  store.relay = { reach: async () => ({ elsewhere: guests, apps: false, ports: [20001] }), checkImages: async () => undefined, update: async () => void done.push('relay') };
+  (store as unknown as { outdatedTubs(): Promise<object> }).outdatedTubs = async () => ({ gateway: [], networks: [] });
+  for (const p of ['addresses', 'sites', 'head', 'relay'] as const) hold(holds, p);
+  assert.deepEqual(await store.waitingRestarts(), [
+    { part: 'addresses', tubs: ['shop'] },
+    { part: 'sites', tubs: ['site'] },
+    { part: 'head', tubs: ['meshed'] },
+    { part: 'relay', tubs: ['shop'] },
+  ]);
+  machines = [...machines, { id: 'laptop', kind: 'device' }];
+  guests = true;
+  traffic = { tubs: [], elsewhere: false, direct: true };
+  role.role = 'leader';
+  assert.deepEqual(await store.waitingRestarts(), [
+    { part: 'addresses', tubs: [], elsewhere: true },
+    { part: 'sites', tubs: ['site'] },
+    { part: 'head', tubs: ['meshed'], elsewhere: true },
+    { part: 'relay', tubs: ['shop'], elsewhere: true },
+  ]);
+  await store.startRestarts();
+  assert.deepEqual(done, [], 'each of them affects something');
+  await store.finishRestarts();
+  assert.deepEqual(done, ['addresses', 'sites', 'head', 'relay']);
+});
+
+test('at start, only the parts that affect nothing are replaced, and not knowing counts as affecting', async (t) => {
+  const done: string[] = [];
+  const said = t.mock.method(console, 'error', () => undefined);
+  const { store, holds } = await upgraded(t, { off: { state: 'exited' } }, {
+    edge: { heldTraffic: async () => ({ tubs: ['off'], elsewhere: false, direct: false }), finishHeld: async () => void done.push('addresses') } as never,
+    sharedSites: { has: () => false, open: async () => { throw new Error('unreadable'); }, finishHeld: async () => void done.push('sites') } as never,
+  });
+  hold(holds, 'addresses');
+  hold(holds, 'sites');
+  await store.startRestarts();
+  assert.deepEqual(done, ['addresses']);
+  assert.deepEqual(await store.waitingRestarts(), [{ part: 'sites', tubs: [], elsewhere: true }]);
+  assert.match(String(said.mock.calls[0]?.arguments[0]), /unreadable/);
+});

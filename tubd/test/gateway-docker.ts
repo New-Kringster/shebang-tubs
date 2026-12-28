@@ -13,7 +13,8 @@ import { run } from '../src/run.ts';
 import { Subnets } from '../src/subnets.ts';
 import { buildOverride } from '../src/override.ts';
 import { enrollSidecar, joinedHead } from '../src/mesh-head.ts';
-import { gatewayAttachment, removeGatewayLink } from '../src/mesh-gateway.ts';
+import { gatewayAttachment, keepGateway, removeGatewayLink } from '../src/mesh-gateway.ts';
+import { Holds } from '../src/parts/hold.ts';
 
 const root = await mkdtemp('/tmp/tubs-gateway-');
 const docker = (args: string[]) => run('docker', args);
@@ -37,6 +38,8 @@ const addr = api.address();
 assert(addr && typeof addr === 'object');
 const server = 'http://' + ip + ':' + addr.port;
 const names = ['alpha', 'bravo'];
+// The gateway's image under a tag of this run's own, as if an older tubd had made it.
+const older = 'shebang-tubs/gateway:' + root.split('-').pop()!.toLowerCase();
 const compose = (n: string, ...args: string[]) =>
   docker([
     'compose',
@@ -96,12 +99,38 @@ try {
   await hub.putRules(account, []);
   await sleep(3500);
   assert.equal(await ping(), false, 'revocation');
-  console.log('Gateway, Docker DNS, isolation, rule changes passed');
+
+  // A newer tubd keeps the running gateway until the owner agrees, and only then replaces it.
+  await hub.addRule(account, { from: 'default', to: 'private', ports: ['icmp'] });
+  const image = await keepGateway(root, server);
+  await docker(['tag', image, older]);
+  assert.equal(await keepGateway(root, server, undefined, { image: async () => older }), older);
+  const holds = new Holds(root);
+  const attach = () => gatewayAttachment(root, 'alpha', server, subnets, [], undefined, { holds });
+  assert.equal((await attach()).image, older, 'the leaf follows the gateway that runs');
+  assert.deepEqual(holds.list().map((h) => [h.from, h.to]), [[older, image]]);
+  const gateway = holds.list()[0]!.container;
+  const started = () => docker(['inspect', '-f', '{{.Id}} {{.State.StartedAt}}', gateway]);
+  const before = await started();
+  await attach();
+  assert.equal(await started(), before, 'left running');
+  await holds.approve('gateway');
+  assert.equal((await attach()).image, image);
+  assert.notEqual(await started(), before);
+  assert.deepEqual(holds.list(), []);
+  let back = false;
+  for (let i = 0; i < 20 && !back; i++) {
+    await sleep(1000);
+    back = await ping();
+  }
+  assert(back, 'the tubs meet again through the new gateway, without a restart');
+  console.log('Gateway, Docker DNS, isolation, rule changes and holding the gateway passed');
 } finally {
   for (const name of names) {
     await compose(name, 'down', '-t', '1').catch(() => {});
     await removeGatewayLink(root, name);
   }
+  await docker(['rmi', older]).catch(() => {}); // only the tag: the image has its own name too
   api.close();
   db.close();
   await docker(['run', '--rm', '-v', root + ':/lab', 'alpine:3.22', 'sh', '-c', 'rm -rf /lab/* /lab/.gateway*']);

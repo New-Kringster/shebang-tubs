@@ -30,7 +30,7 @@ import { HttpError } from '../../mesh/src/http.ts';
 import { Hub, HUB_DEFAULTS } from '../../mesh/src/hub.ts';
 import { ClientBuilds, createHubAgentHandler, hubOwnerRoutes, hubPublicRoutes } from '../../mesh/src/hub-routes.ts';
 import type { Holds } from './parts/hold.ts';
-import { run as defaultRun } from './run.ts';
+import { run as defaultRun, unlessMissing } from './run.ts';
 import { meshTopology, type HubJoin, type HubMeshApi, type MeshList } from './shebang-services.ts';
 import { connectNetwork } from './docker-net.ts';
 
@@ -255,7 +255,7 @@ export class MeshHead {
     if (!on) await connectNetwork((args) => this.run('docker', args), net, this.deps.self!, { alias: CONTROL_ALIAS });
     const image = await this.agentImage();
     const want = `${image} ${port}`;
-    const have = await this.run('docker', ['inspect', '--format', '{{index .Config.Labels "tubd.mesh-head.want"}} {{.State.Status}}', this.container]).then((o) => o.trim(), () => '');
+    const have = await this.run('docker', ['inspect', '--format', '{{index .Config.Labels "tubd.mesh-head.want"}} {{.State.Status}}', this.container]).then((o) => o.trim(), unlessMissing);
     const [runs = '', onPort, state] = have.split(' ');
     const running = state === 'running' && onPort === String(port);
     // Another port needs a new container anyway, so it takes the new image too.

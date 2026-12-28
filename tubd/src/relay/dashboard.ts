@@ -14,7 +14,7 @@ import { run } from '../run.ts';
 import { tubAlias, type Edge } from '../edge.ts';
 import type { ShebangServices } from '../shebang-services.ts';
 import type { Holds } from '../parts/hold.ts';
-import { BROKER_NOTE, brokerImages, checkMember, relayProject } from './setup.ts';
+import { checkMember, RELAY_NOTE, relayImage, relayProject } from './setup.ts';
 
 type Member = Parameters<typeof checkMember>[0];
 type Cmd = (args: string[], input?: string) => Promise<void>;
@@ -195,25 +195,57 @@ export class RelaySettings {
     const setup = command ?? (async (args: string[], input?: string) => {
       try {
         const out = await run(process.execPath,[path.join(import.meta.dirname,'setup.ts'), ...args],{input,mergeStderr:true});
-        for (const line of out.split('\n')) if (line.startsWith(BROKER_NOTE)) console.error(line);
+        for (const line of out.split('\n')) if (line.startsWith(RELAY_NOTE)) console.error(line);
       } catch {
         throw new TubError(409,'Relay setup failed. Check the TLS certificate, Docker and port availability, then retry.');
       }
     });
     this.command = async (args, input) => {
       try { await setup(args, input); }
-      finally { await this.checkBroker(); }
+      finally { await this.checkImages(); }
     };
   }
 
-  /** The broker runs tubd's own image: names it in the holds while it runs an older one. */
-  async checkBroker() {
+  /** Names each of the relay's containers in the holds while it runs an older image than this tubd wants. */
+  async checkImages() {
     if (!this.images) return;
     const {holds,docker=(args:string[])=>run('docker',args)}=this.images;
     try {
-      const {container,current,found}=await brokerImages(this.root,docker);
-      holds.pick('relay',container,found,current);
-    } catch(err){ console.error('relay broker not checked: '+(err as Error).message); }
+      const compose=JSON.parse(await this.file('compose.json')??'{}') as {services?:object};
+      const gone=new Set(holds.list().filter(h=>h.part==='relay').map(h=>h.container));
+      for(const service of new Set(['broker',...Object.keys(compose.services??{})])){
+        const {container,wanted,found}=await relayImage(this.root,service,docker);
+        holds.pick('relay',container,found,wanted);
+        gone.delete(container);
+      }
+      for(const container of gone)holds.pick('relay',container,undefined,'');
+    } catch(err){ console.error('relay images not checked: '+(err as Error).message); }
+  }
+
+  /**
+   * Who uses the relay's containers: nodes, guests and friends' addresses
+   * elsewhere, the apps here that the broker and TURN serve, and the host
+   * ports a joined relay forwards to.
+   */
+  async reach() {
+    const cfg=JSON.parse(await this.file('config.json')??'null') as {members:Member[]}|null;
+    const node=JSON.parse(await this.file('node.json')??'null') as Member|null;
+    const guests=JSON.parse(await this.file('data/guests.json')??'{}') as {guests?:Guest[]};
+    const shares=JSON.parse(await this.file('shared-ports.json')??'[]') as string[];
+    return {
+      elsewhere:!!cfg && (cfg.members.length>0||!!guests.guests?.length||shares.length>0),
+      apps:!!cfg && !usesHostedRelay(this.dir),
+      ports:node?.routes.map(r=>r.localPort)??[],
+    };
+  }
+
+  /** Moves the relay's containers to their new images, once the owner agreed. */
+  async update() {
+    if (this.busy) throw new TubError(409,'Another relay change is in progress.');
+    this.busy=true;
+    try {
+      if (await this.file('config.json')||await this.file('node.json')) await this.command(['refresh','--update']);
+    } finally { this.busy=false; }
   }
 
   private async file(name: string) {

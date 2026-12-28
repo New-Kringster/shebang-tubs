@@ -170,6 +170,18 @@ export class SharedSites {
     if (this.active().length) await this.serial(() => this.ensure()).catch((err: Error) => console.error(`shared sites did not start: ${err.message}`));
   }
 
+  /** The sites that are open now: what a restart of the container affects. */
+  async open(): Promise<string[]> {
+    await this.load();
+    return this.active().map(([name]) => name);
+  }
+
+  /** Moves the containers to the new image, once the owner agreed. Unlike init(), it says when that fails. */
+  async finishHeld(): Promise<void> {
+    await this.load();
+    await this.serial(() => this.ensure());
+  }
+
   has(name: string): boolean {
     return name in this.reg.sites;
   }

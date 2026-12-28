@@ -960,6 +960,52 @@ describe('a newer tubd with newer images', () => {
     assert.deepEqual(holds.list(), []);
   });
 
+  it('says whose traffic the waiting ones carry, and moves them all when the owner agrees', async (t) => {
+    const { dk, holds, connector, caddy, edge } = await upgrade(t);
+    assert.deepEqual(await edge.heldTraffic(), { tubs: [], elsewhere: false, direct: false });
+    await edge.init();
+    assert.deepEqual(await edge.heldTraffic(), { tubs: [], elsewhere: true, direct: false }, 'no routes yet, so no telling');
+    await edge.setRoutes([notes, blog]);
+    assert.deepEqual(await edge.heldTraffic(), { tubs: ['notes', 'blog'], elsewhere: false, direct: false });
+    await edge.setRoutes([]);
+    assert.deepEqual(await edge.heldTraffic(), { tubs: [], elsewhere: false, direct: false });
+    await edge.setRoutes([notes]);
+    await holds.approve('addresses');
+    await edge.finishHeld();
+    assert.equal(dk.containers.get(connector), 'cloudflared:new');
+    assert.equal(dk.containers.get(caddy), 'caddy:new');
+    assert.deepEqual(holds.list(), []);
+    assert.deepEqual(await edge.heldTraffic(), { tubs: [], elsewhere: false, direct: false });
+  });
+
+  it('counts direct addresses behind a waiting Caddy, and says so', async (t) => {
+    const { holds, caddy, edge } = await upgrade(t);
+    await edge.init();
+    await edge.setRoutes([notes]);
+    await edge.addProxy({ domain: 'example.org', kind: 'direct' });
+    const wiki = { tub: 'wiki', hostname: 'wiki.example.org', port: 80 };
+    await edge.setRoutes([notes, wiki]);
+    assert.deepEqual((await edge.heldTraffic()).tubs, ['notes'], 'Caddy is new: only the tunnel waits');
+    holds.pick('addresses', caddy, { running: true, image: 'caddy:old' }, 'caddy:new');
+    assert.deepEqual(await edge.heldTraffic(), { tubs: ['notes', 'wiki'], elsewhere: false, direct: true });
+  });
+
+  it('says it when one could not be moved', async (t) => {
+    const { dk, holds, connector, edge } = await upgrade(t);
+    await edge.init();
+    await edge.setRoutes([notes]);
+    await holds.approve('addresses');
+    const real = dk.docker;
+    const broken = Object.assign(edge as unknown as { docker: typeof real }, { docker: async (...a: Parameters<typeof real>) => {
+      if (JSON.stringify(a).includes('"run"')) throw new Error('no space left on device');
+      return real(...a);
+    } });
+    await assert.rejects(edge.finishHeld(), /no space left/);
+    broken.docker = real;
+    await edge.finishHeld();
+    assert.equal(dk.containers.get(connector), 'cloudflared:new');
+  });
+
   it('has nothing waiting for a domain that was disconnected', async (t) => {
     const { holds, edge } = await upgrade(t);
     await edge.init();

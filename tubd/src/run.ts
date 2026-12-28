@@ -47,3 +47,9 @@ export function run(cmd: string, args: string[], opts: RunOptions = {}): Promise
     child.stdin.end(opts.input ?? '');
   });
 }
+
+/** For a docker inspect: '' when Docker says there is no such thing. Any other failure doesn't mean it is gone, so it is thrown. */
+export function unlessMissing(err: Error): string {
+  if (!/no such (object|container)/i.test(err.message)) throw err;
+  return '';
+}

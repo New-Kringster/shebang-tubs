@@ -201,7 +201,7 @@ test('a broker on an older image waits for the owner',async t=>{
       if(!broker) throw Error('Error response from daemon: No such object: '+name);
       return 'true '+broker+'\n';
     }});
-  await settings.checkBroker();
+  await settings.checkImages();
   assert.match(container,/^relay-[0-9a-f]{12}-broker-1$/);
   const waiting=[{part:'relay',container,from:'tubd:old',to:'tubd:new'}];
   assert.deepEqual(holds.list(),waiting);
@@ -209,15 +209,107 @@ test('a broker on an older image waits for the owner',async t=>{
   await settings.change({kind:'toggle',service:'mqtt',enabled:false});
   assert.deepEqual(holds.list(),[],'looked at again after each change');
   broker='tubd:old';
-  await settings.checkBroker();
+  await settings.checkImages();
   assert.deepEqual(holds.list(),waiting);
   const said=t.mock.method(console,'error',()=>undefined);
   problem='Cannot connect to the Docker daemon';
-  await settings.checkBroker();
+  await settings.checkImages();
   assert.deepEqual(holds.list(),waiting,'an error says nothing about the broker');
   assert.match(String(said.mock.calls[0]?.arguments[0]),/Cannot connect/);
   problem='';
   broker='';
-  await settings.checkBroker();
+  await settings.checkImages();
   assert.deepEqual(holds.list(),[]);
+});
+
+test('the relay\'s frps, frpc and TURN keep their images as the broker does',async t=>{
+  const dir=await mkdtemp(path.join(tmpdir(),'relay-images-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const bin=path.join(dir,'bin');
+  await mkdir(bin);
+  // Every relay container that is looked at runs version old of its image.
+  await writeFile(path.join(bin,'docker'),`#!/bin/sh
+case "$*" in
+  "image inspect"*) echo sha256:x;;
+  inspect*-broker-1) echo true tubd:old;;
+  inspect*-turn-1) echo true coturn/coturn:old;;
+  inspect*-ports-home-1) echo true fatedier/frps:old;;
+  inspect*-ports-1) echo true fatedier/frpc:old;;
+  inspect*) echo tubd:new;;
+esac
+`,{mode:0o755});
+  const setup=async(at:string,args:string[],input?:string)=>{
+    const root=path.join(dir,at,'.tubd','relay');
+    await run(process.execPath,[path.join(import.meta.dirname,'../src/relay/setup.ts'),...args],
+      {env:{TUBD_DIR:path.join(dir,at),PATH:bin+':'+process.env.PATH},...(input?{input}:{})});
+    const {services}=JSON.parse(await readFile(path.join(root,'compose.json'),'utf8')) as {services:Record<string,{image:string}>};
+    return Object.fromEntries(Object.entries(services).map(([k,v])=>[k,v.image]));
+  };
+  const root=path.join(dir,'head','.tubd','relay');
+  await mkdir(root,{recursive:true});
+  await run('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=relay.example.com',
+    '-addext','subjectAltName=DNS:relay.example.com','-keyout','privkey.pem','-out','fullchain.pem'],{cwd:root});
+  await setup('head',['head','relay.example.com','203.0.113.12']);
+  const old={broker:'tubd:old',turn:'coturn/coturn:old','ports-home':'fatedier/frps:old'};
+  assert.deepEqual(await setup('head',['add','home','7001','tcp:30001:20001']),old);
+  assert.deepEqual(await setup('head',['refresh']),old);
+  const updated=await setup('head',['refresh','--update']);
+  assert.equal(updated.broker,'tubd:new');
+  assert.match(updated.turn!,/^coturn\/coturn:\d/);
+  assert.match(updated['ports-home']!,/^fatedier\/frps:v\d/);
+  assert.deepEqual(await setup('head',['apply']),updated);
+
+  const {members:[member]}=JSON.parse(await readFile(path.join(root,'config.json'),'utf8'));
+  await mkdir(path.join(dir,'node','.tubd','relay'),{recursive:true});
+  assert.deepEqual(await setup('node',['join','tcp:30001:20001'],JSON.stringify(member)),{ports:'fatedier/frpc:old'});
+  assert.match((await setup('node',['refresh','--update'])).ports!,/^fatedier\/frpc:v\d/);
+});
+
+test('the relay names every container that waits, who uses it, and moves them all at once',async t=>{
+  const dir=await mkdtemp(path.join(tmpdir(),'relay-reach-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const root=path.join(dir,'relay');
+  await mkdir(path.join(root,'data'),{recursive:true});
+  const save=(name:string,v:unknown)=>writeFile(path.join(root,name),JSON.stringify(v));
+  const member={name:'home',host:'relay.example.com',routes:[{type:'tcp',remotePort:30001,localPort:20001}],control:7001};
+  const holds=new Holds(dir),commands:string[][]=[];
+  let broken=false;
+  const settings=new RelaySettings(dir,{relayName:undefined,portTargets:()=>[],reloadRelay:async()=>{}},()=>undefined,
+    async args=>{commands.push(args);if(broken)throw Error('no space left');},undefined,undefined,{holds,docker:async args=>{
+      const name=args.at(-1)!;
+      if(name.endsWith('-broker-1')) return 'true tubd:old\n';
+      if(name.endsWith('-turn-1')) return 'true coturn/coturn:old\n';
+      if(name.endsWith('-ports-1')) return 'true fatedier/frpc:old\n';
+      return 'tubd:new\n';
+    }});
+  const waiting=()=>holds.list().map(h=>h.from);
+  assert.deepEqual(await settings.reach(),{elsewhere:false,apps:false,ports:[]},'no relay');
+  await settings.update();
+  assert.deepEqual(commands,[]);
+
+  await save('config.json',{owner:{name:'head',routes:[]},members:[]});
+  await save('compose.json',{services:{broker:{},turn:{}}});
+  await settings.checkImages();
+  assert.deepEqual(waiting(),['tubd:old','coturn/coturn:old']);
+  await save('compose.json',{services:{broker:{}}});
+  await settings.checkImages();
+  assert.deepEqual(waiting(),['tubd:old'],'TURN was switched off');
+
+  assert.deepEqual(await settings.reach(),{elsewhere:false,apps:true,ports:[]});
+  await save('data/guests.json',{until:0,guests:[{}]});
+  assert.equal((await settings.reach()).elsewhere,true,'a friend was let in');
+  await rm(path.join(root,'data/guests.json'));
+  await save('shared-ports.json',['30002/tcp']);
+  assert.equal((await settings.reach()).elsewhere,true,'a friend\'s port');
+  await rm(path.join(root,'shared-ports.json'));
+  await save('config.json',{owner:{name:'head',routes:[]},members:[member]});
+  assert.equal((await settings.reach()).elsewhere,true,'another machine joined');
+  await settings.update();
+  assert.deepEqual(commands,[['refresh','--update']]);
+  broken=true;
+  await assert.rejects(settings.update(),/no space left/);
+
+  await rm(path.join(root,'config.json'));
+  await save('node.json',member);
+  assert.deepEqual(await settings.reach(),{elsewhere:false,apps:false,ports:[20001]});
 });

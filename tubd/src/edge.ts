@@ -235,6 +235,8 @@ export class Edge {
   private readonly front: () => boolean;
   /** The routes last set, for changes to tubd's Caddy between them. */
   private lastRoutes: Route[] = [];
+  /** The routes have been set since tubd started. */
+  private routed = false;
   private fleet: ProxyRoute[] = [];
   private caddyWork: Promise<unknown> = Promise.resolve();
   /** Whether tubd's Caddy may be running: it is made, or was found at start. */
@@ -858,6 +860,7 @@ export class Edge {
       all.push({tub:'_share',hostname,port,service:'http://tubd-share-proxy:'+port});
     }
     this.lastRoutes = all;
+    this.routed = true;
     // tubd's Caddy first, so it knows every address before the connectors send them there.
     const { fronted, error } = await this.syncCaddy(all);
     for (const cfg of this.cfgs) {
@@ -1407,6 +1410,50 @@ export class Edge {
       for (const p of direct) await this.note(p, error);
       return { fronted: false, error };
     }
+  }
+
+  /**
+   * What goes through the connectors and Caddy that wait for the owner: this
+   * instance's tubs, and whether anything from elsewhere does. `direct`: they
+   * include the Caddy of direct addresses, which a leader's nodes publish
+   * through too, from whenever they connect.
+   */
+  async heldTraffic(): Promise<{ tubs: string[]; elsewhere: boolean; direct: boolean }> {
+    const held = new Set(this.holds?.list().filter((h) => h.part === 'addresses').map((h) => h.container));
+    const caddy = held.has(this.caddyName);
+    const direct = caddy && this.proxies.some((p) => p.kind === 'direct');
+    // Until the routes are set there is no telling whose they are.
+    let elsewhere = held.size > 0 && !this.routed || direct && this.fleet.length > 0;
+    const tubs = new Set<string>();
+    for (const r of this.lastRoutes) {
+      if (r.tub === DASHBOARD_TUB) continue;
+      const cfg = this.owner(r.hostname);
+      const tunnel = cfg && (held.has(this.container(cfg)) || caddy && this.fronts() && this.frontedRoute(r));
+      if (!tunnel && !(direct && this.proxyFor(r.hostname)?.kind === 'direct')) continue;
+      // An address a friend's app answers on, through the relay here.
+      if (r.tub === '_share') elsewhere = true;
+      else tubs.add(r.tub);
+    }
+    // tubs.dev's frpc also carries public ports, which only its configuration names.
+    if (this.cfgs.some((c) => c.relay && held.has(this.container(c)))) {
+      const config = await readFile(path.join(this.frpcDir, 'frpc.toml'), 'utf8');
+      for (const proxy of config.split(/(?=^\[\[proxies\]\])/m).filter((x) => /^type\s*=\s*"(tcp|udp)"/m.test(x))) {
+        const tub = /"tub-([a-z0-9-]+)"/.exec(proxy)?.[1];
+        if (tub) tubs.add(tub);
+        else elsewhere = true;
+      }
+    }
+    return { tubs: [...tubs], elsewhere, direct };
+  }
+
+  /** Moves the connectors and Caddy to their new images, once the owner agreed. Unlike init(), it says when that fails. */
+  async finishHeld(): Promise<void> {
+    for (const cfg of this.cfgs) await this.ensureConnector(cfg);
+    const { error } = await this.syncCaddy(this.lastRoutes);
+    if (!error) return;
+    // Without Caddy, the tunnels go to the tubs straight.
+    await this.enqueueRoutes().catch(() => undefined);
+    throw new TubError(502, `tubd's Caddy: ${error}`);
   }
 
   private async removeCaddy(): Promise<void> {

@@ -132,20 +132,28 @@ export class Subnets {
     return { routes, networks: nets.map((n) => parseCidr(n.subnet)) };
   }
 
-  /** The instance's range: TUBD_SUBNETS, else the one chosen before, else the first candidate clear of the host's routes. */
-  async range(): Promise<Cidr> {
+  private get file(): string {
+    return path.join(this.opts.stateDir, 'subnets.json');
+  }
+
+  /** TUBD_SUBNETS, else the range chosen before, if there is one. Chooses and saves nothing. */
+  async knownRange(): Promise<Cidr | undefined> {
     if (this.chosen) return this.chosen;
-    if (this.opts.range) return (this.chosen = parseCidr(this.opts.range));
-    const file = path.join(this.opts.stateDir, 'subnets.json');
-    const saved = await readFile(file, 'utf8').then((t) => (JSON.parse(t) as { range?: string }).range).catch(() => undefined);
-    if (saved) return (this.chosen = parseCidr(saved));
+    const range = this.opts.range ?? (await readFile(this.file, 'utf8').then((t) => (JSON.parse(t) as { range?: string }).range).catch(() => undefined));
+    return range ? (this.chosen = parseCidr(range)) : undefined;
+  }
+
+  /** The instance's range: the known one, else the first candidate clear of the host's routes. */
+  async range(): Promise<Cidr> {
+    const known = await this.knownRange();
+    if (known) return known;
     const { routes, networks } = await this.taken();
     // A range already partly used by tubs (another instance here) is fine; one the LAN or a VPN uses is not,
     // nor one where a Docker network bigger than a tub's sits.
     const pick = CANDIDATE_RANGES.map(parseCidr).find((c) => !routes.some((r) => overlaps(r, c)) && !networks.some((n) => n.bits < BLOCK_BITS && overlaps(n, c)));
     if (!pick) throw new SubnetError(`every range tubd tries (${CANDIDATE_RANGES.join(', ')}) is used on this machine: set TUBD_SUBNETS to a free private range, such as 10.150.0.0/16`);
     await mkdir(this.opts.stateDir, { recursive: true });
-    await writeFile(file, JSON.stringify({ range: formatCidr(pick) }) + '\n');
+    await writeFile(this.file, JSON.stringify({ range: formatCidr(pick) }) + '\n');
     return (this.chosen = pick);
   }
 

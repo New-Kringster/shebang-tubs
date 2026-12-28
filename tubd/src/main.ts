@@ -174,8 +174,8 @@ await consent.init(onboarding.done);
 await edge.init();
 // After the edge: the shared sites container is named after the instance id.
 await store.startSites().catch((e: Error) => console.error(`shared sites: ${e.message}`));
-// In the background, one at a time: tubs Docker gave a /16 or /20 move to small networks of tubd's.
-void store.moveNetworks().catch((e: Error) => console.error(`moving tub networks: ${e.message}`));
+// How many tub networks are free, for the dashboard.
+void store.networkUsage().catch((e: Error) => console.error(`tub networks: ${e.message}`));
 await providers.init();
 const auth = new Auth(store.stateDir);
 const started = await auth.init();
@@ -256,7 +256,7 @@ if (directory) directory.describe=async()=>{
 };
 const relaySettings = inDocker ? new RelaySettings(store.stateDir, edge,
   () => consent.agreed && services?.connected && services.beta ? services : undefined, undefined, directory, id => consent.allows(id), { holds }) : undefined;
-void relaySettings?.checkBroker();
+store.relay = relaySettings;
 if (directory) {
   const heartbeat = () => {
     if (relaySettings) relaySettings.heartbeat();
@@ -346,7 +346,9 @@ await store.startDisks().catch((e: Error) => console.error(`disks: ${e.message}`
 // Limits live in systemd's runtime state, which a reboot clears: set them again.
 void store.startLimits().catch((e: Error) => console.error(`limits: ${e.message}`));
 // The mesh switch: tubs join or leave in the background (an older instance's tubs keep their place).
-void store.startMesh().catch((e: Error) => console.error(`mesh: ${e.message}`));
+// Last, now that everything runs: what a newer tubd wants restarted waits for the owner, unless nothing uses it.
+void store.startMesh().catch((e: Error) => console.error(`mesh: ${e.message}`))
+  .then(() => store.startRestarts()).catch((e: Error) => console.error(`waiting restarts: ${e.message}`));
 
 // Tubs that follow GitHub: asked every minute (every 15 with a webhook). Scheduled snapshots: checked every 5.
 setInterval(() => void store.pollSources().catch((e: Error) => console.error(`GitHub check: ${e.message}`)), 10_000).unref();

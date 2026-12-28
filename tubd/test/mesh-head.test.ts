@@ -31,7 +31,7 @@ async function meshRoot(dir: string) {
 /** Docker as the head uses it: networks, tubd's container, the agent's image and container. */
 function fakeDocker() {
   const calls: string[][] = [];
-  const world = { network: false, selfOn: false, image: false, agent: '' as string };
+  const world = { network: false, selfOn: false, image: false, agent: '' as string, unclear: '' };
   const run = async (cmd: string, args: string[]) => {
     assert.equal(cmd, 'docker');
     calls.push(args);
@@ -49,6 +49,7 @@ function fakeDocker() {
     }
     if (args[0] === 'build') return void (world.image = true), 'sha256:x';
     if (a.startsWith('inspect --format {{index .Config.Labels')) {
+      if (world.unclear) throw new Error(world.unclear);
       if (!world.agent) throw new Error('no such container');
       return world.agent;
     }
@@ -161,6 +162,10 @@ test('own head: a running agent keeps its image until the owner agrees or moves 
   assert.deepEqual(holds.list(), []);
 
   upgrade();
+  docker.world.unclear = 'Cannot connect to the Docker daemon';
+  await assert.rejects(head.start(at(51820)), /Cannot connect/);
+  assert.deepEqual(replaced(), [], 'not knowing is no reason to replace it');
+  docker.world.unclear = '';
   await head.start(at(51820));
   assert.equal(holds.list().length, 1);
   await head.stop();
