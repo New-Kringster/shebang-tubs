@@ -30,17 +30,24 @@ const cell = (/** @type {number} */ lat, /** @type {number} */ lon) => {
 /** The country at a point, or none at sea. @param {number} lat @param {number} lon */
 export const countryAt = (lat, lon) => codes[cell(lat, lon)]?.replace('-', '') ?? '';
 
-/** What is under a point of a globe of radius 1, y down, with `view` in the middle. @param {number} x @param {number} y @param {{ lat: number, lon: number }} view */
-export function globePoint(x, y, view) {
+// Both pictures are one sheet. Rolled up (`roll` 1) it is a globe seen from
+// afar; as `roll` goes to 0 it opens and flattens into the map. Distances are in
+// radians of the sheet, x to the right and y down, with `view` in the middle.
+
+/** What is under a point of the sheet. @param {number} x @param {number} y @param {{ lat: number, lon: number }} view @param {number} [roll] */
+export function globePoint(x, y, view, roll = 1) {
+  x *= roll;
+  y *= roll;
   const z2 = 1 - x * x - y * y;
   if (z2 < 0) return null;
-  const z = Math.sqrt(z2), s = Math.sin(view.lat * RAD), c = Math.cos(view.lat * RAD);
-  return { lat: Math.asin(clamp(z * s - y * c, -1, 1)) / RAD, lon: wrap(view.lon + Math.atan2(x, z * c + y * s) / RAD), z };
+  const z = Math.sqrt(z2), s = Math.sin(view.lat * roll * RAD), c = Math.cos(view.lat * roll * RAD);
+  const lat = Math.asin(clamp(z * s - y * c, -1, 1)) / RAD / roll, by = Math.atan2(x, z * c + y * s) / RAD / roll;
+  return Math.abs(lat) > 90.001 || Math.abs(by) > 180.001 ? null : { lat, lon: wrap(view.lon + by), z };
 }
-/** Where a place stands on it; `z` is below 0 round the back. @param {number} lat @param {number} lon @param {{ lat: number, lon: number }} view */
-export function onGlobe(lat, lon, view) {
-  const a = lat * RAD, b = (lon - view.lon) * RAD, s = Math.sin(view.lat * RAD), c = Math.cos(view.lat * RAD);
-  return { x: Math.cos(a) * Math.sin(b), y: -(Math.sin(a) * c - Math.cos(a) * s * Math.cos(b)), z: Math.sin(a) * s + Math.cos(a) * c * Math.cos(b) };
+/** Where a place stands on it; `z` is below 0 round the back. @param {number} lat @param {number} lon @param {{ lat: number, lon: number }} view @param {number} [roll] */
+export function onGlobe(lat, lon, view, roll = 1) {
+  const a = lat * roll * RAD, b = wrap(lon - view.lon) * roll * RAD, s = Math.sin(view.lat * roll * RAD), c = Math.cos(view.lat * roll * RAD);
+  return { x: (Math.cos(a) * Math.sin(b)) / roll, y: -(Math.sin(a) * c - Math.cos(a) * s * Math.cos(b)) / roll, z: Math.sin(a) * s + Math.cos(a) * c * Math.cos(b) };
 }
 
 /**
@@ -54,25 +61,24 @@ export function worldPicture(point) {
   el.append(g.canvas);
   /** @type {Map<string, number>} */
   let share = new Map();
-  let heat = new Float32Array(codes.length), flat = false, melt = 0, before = 0, picked = '', held = false, over = false;
+  let heat = new Float32Array(codes.length), flat = false, open = 0, before = 0, picked = '', held = false, over = false;
   const view = { lat: 12, lon: 0 };
   /** Where it is turning to; it sways there until someone turns it by hand. @type {{ lat: number, lon: number } | null} */
   let home = null;
-  let sway = true;
+  let sway = true, rolling = 0;
 
-  const mid = () => ({ x: g.w / 2 - 0.5, y: g.h / 2 - 0.5, r: Math.min(g.w, g.h) / 2 - 1, k: Math.min(g.w / COLS, g.h / ROWS) });
-  /** @param {number} x @param {number} y in dots @param {boolean} map */
-  const under = (x, y, map) => {
-    const m = mid();
-    if (!map) return globePoint((x - m.x) / m.r, (y - m.y) / m.r, view);
-    const lat = TOP - ROWS / 2 - (y - m.y) / m.k, lon = (x - m.x) / m.k;
-    return Math.abs(lon) < 180 && lat < TOP && lat > TOP - ROWS ? { lat, lon, z: 1 } : null;
+  /** How the sheet lies now: its middle, how far it is rolled, and the dots to a radian of it. */
+  const lie = () => {
+    const e = open * open * (3 - 2 * open), roll = Math.max(1e-3, 1 - e), globe = Math.min(g.w, g.h) / 2 - 1, map = Math.min(g.w / COLS, g.h / ROWS) / RAD;
+    // Half open it is at its widest, and still has to fit.
+    const half = roll > 0.5 ? 1 / roll : Math.sin(Math.PI * roll) / roll;
+    return { x: g.w / 2 - 0.5, y: g.h / 2 - 0.5, e, roll, r: Math.min(globe + (map - globe) * e, g.w / 2 / half), view: { lat: view.lat + (TOP - ROWS / 2 - view.lat) * e, lon: view.lon * (1 - e) } };
   };
-  /** @param {number} lat @param {number} lon @param {boolean} map */
-  const spot = (lat, lon, map) => {
-    const m = mid();
-    if (map) return { x: m.x + lon * m.k, y: m.y + (TOP - ROWS / 2 - lat) * m.k, z: 1 };
-    const p = onGlobe(lat, lon, view);
+  /** @param {number} x @param {number} y in dots @param {ReturnType<typeof lie>} m */
+  const under = (x, y, m) => globePoint((x - m.x) / m.r, (y - m.y) / m.r, m.view, m.roll);
+  /** @param {number} lat @param {number} lon @param {ReturnType<typeof lie>} m */
+  const spot = (lat, lon, m) => {
+    const p = onGlobe(lat, lon, m.view, m.roll);
     return { x: m.x + p.x * m.r, y: m.y + p.y * m.r, z: p.z };
   };
   /** Too few squares to be found on its own. @param {string} code */
@@ -82,22 +88,22 @@ export function worldPicture(point) {
     const wide = el.clientWidth, tall = el.clientHeight;
     if (!wide || !tall) return;
     if (Math.ceil(wide / g.dot) !== g.w || Math.ceil(tall / g.dot) !== g.h) g.resize(wide, tall);
-    const gone = clamp(time - before, 0, 0.3), aim = flat ? 1 : 0;
+    const gone = clamp(time - before, 0, 0.3);
     before = time;
-    melt = still() ? aim : clamp(melt + Math.sign(aim - melt) * gone * 2.4);
     if (home && !held && !over) {
       const by = still() ? 1 : 1 - Math.exp(-gone * 5), to = home.lon + (sway && !still() ? Math.sin(time * 0.22) * 14 : 0);
       view.lat += (home.lat - view.lat) * by;
       view.lon = wrap(view.lon + wrap(to - view.lon) * by);
     }
+    const m = lie();
     g.clear();
     for (let y = 0; y < g.h; y++)
       for (let x = 0; x < g.w; x++) {
-        const map = threshold(x, y) < melt, p = under(x, y, map);
+        const p = under(x, y, m);
         if (!p) continue;
-        const what = cell(p.lat, p.lon), light = map ? 1 : 0.35 + 0.65 * p.z;
+        const what = cell(p.lat, p.lon), light = 1 - 0.65 * (1 - p.z) * (1 - m.e);
         if (!what) {
-          if (!map) g.dither(x, y, RIM, 0.03 + 0.5 * (1 - p.z) ** 3);
+          g.dither(x, y, RIM, (0.03 + 0.5 * (1 - p.z) ** 3) * (1 - m.e));
           continue;
         }
         const hot = /** @type {number} */ (heat[what]), lit = picked && codes[what] === picked;
@@ -108,7 +114,7 @@ export function worldPicture(point) {
     for (const [code] of share) {
       const at = places.get(code);
       if (!at || !(small(code) || code === picked)) continue;
-      const map = melt > 0.5, p = spot(at.lat, at.lon, map);
+      const p = spot(at.lat, at.lon, m);
       if (p.z < 0.12) continue;
       const beat = still() ? 0.5 : (time * 0.5 + at.lon / 90 + 4) % 1, r = 2.5 + beat * 6;
       const c = shade(HEAT, code === picked ? 1 : 0.75, 0, 0);
@@ -123,6 +129,21 @@ export function worldPicture(point) {
   };
   play(el, draw, 15);
 
+  /** Opens the globe into the map, or rolls it up again, from wherever it is. */
+  const unroll = () => {
+    cancelAnimationFrame(rolling);
+    const aim = flat ? 1 : 0;
+    if (still() || !el.isConnected) return void ((open = aim), draw(before));
+    let last = performance.now();
+    const step = (/** @type {number} */ now) => {
+      open = clamp(open + (Math.sign(aim - open) * Math.max(0, now - last)) / 1100);
+      last = now;
+      draw(before);
+      if (open !== aim && el.isConnected) rolling = requestAnimationFrame(step);
+    };
+    rolling = requestAnimationFrame(step);
+  };
+
   /** @param {PointerEvent} e */
   const at = (e) => {
     const box = g.canvas.getBoundingClientRect(), x = e.clientX - box.left, y = e.clientY - box.top;
@@ -130,13 +151,14 @@ export function worldPicture(point) {
   };
   /** The visitors' country nearest a point, if it is a small one, else whatever is there. @param {number} x @param {number} y in dots */
   const near = (x, y) => {
+    const m = lie();
     for (const code of share.keys()) {
       const place = places.get(code);
       if (!place || !small(code)) continue;
-      const p = spot(place.lat, place.lon, flat);
+      const p = spot(place.lat, place.lon, m);
       if (p.z > 0.12 && Math.hypot(p.x - x, p.y - y) < 6) return code;
     }
-    const p = under(x, y, flat);
+    const p = under(x, y, m);
     return p ? countryAt(p.lat, p.lon) : '';
   };
   /** @type {{ x: number, y: number } | null} */
@@ -153,7 +175,7 @@ export function worldPicture(point) {
   });
   el.addEventListener('pointermove', (e) => {
     if (grip) {
-      const turn = 1 / (mid().r * g.dot * RAD);
+      const turn = 1 / (lie().r * g.dot * RAD);
       view.lon = wrap(view.lon - (e.clientX - grip.x) * turn);
       view.lat = clamp(view.lat + (e.clientY - grip.y) * turn, -60, 75);
       if (Math.hypot(e.clientX - grip.x, e.clientY - grip.y) > 0) (home = null, picked = '', point('', 0, 0));
@@ -203,7 +225,7 @@ export function worldPicture(point) {
     flat(map) {
       flat = map;
       el.toggleAttribute('data-flat', map);
-      if (still()) draw(before);
+      unroll();
     },
     /** Lights a country and turns the globe to it; none lets go of it. @param {string} code */
     pick(code) {
