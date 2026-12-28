@@ -618,9 +618,9 @@ export const SCREENS: Screen[] = [
     if (await p.locator('.address-way', { hasText: 'tubs.dev' }).count()) throw new Error('Free address offered outside the beta');
     if (await p.locator('.mobile-switch').count()) throw new Error('Mobile connect shows outside the beta');
   } },
-  // Analytics outside the beta: on this machine or off, no "By shebang".
-  { name: 'settings-analytics-public', mode: 'public', hash: '#/settings/analytics', ready: '.an-modes', then: async (p) => {
-    if (await p.locator('.an-modes input[value="shebang"]').count()) throw new Error('By shebang shows outside the beta');
+  // Outside the beta a tub's visits are counted here or not at all: nobody is asked who.
+  { name: 'tub-visits-public', mode: 'public', hash: '#/tub/flashdeck/visits', ready: '[data-section=visits] .switch', then: async (p) => {
+    if (await p.locator('[data-section=visits] .seg').count()) throw new Error('By Shebang shows outside the beta');
   } },
   // Tubs: a Media group (a folder of three), tubs core (tubd's containers and homepage), old-blog under Hidden.
   { name: 'cdn-library', hash: '#/cdn', ready: '.cdn-item' },
@@ -770,13 +770,17 @@ export const SCREENS: Screen[] = [
     await openSection(p, 'analytics');
     await p.waitForSelector('.an-traffic .an-chart');
   } },
-  { name: 'settings-analytics', hash: '#/settings/analytics', ready: '.an-modes' },
-  { name: 'settings-analytics-tubs', hash: '#/settings/analytics', ready: '.an-modes', then: async p => {
-    await p.locator('[data-section=analytics] .set-more > summary').click();
-    await p.waitForSelector('.an-tubs .an-tub');
+  // A tub's own Settings: whether its visits are counted, and by whom.
+  { name: 'tub-visits', hash: '#/tub/flashdeck/visits', ready: '[data-section=visits] .seg' },
+  { name: 'tub-visits-shebang', mode: 'analytics-shebang', hash: '#/tub/flashdeck/visits', ready: '[data-section=visits] .seg' },
+  { name: 'tub-visits-leave-shebang', mode: 'analytics-shebang', hash: '#/tub/flashdeck/visits', ready: '[data-section=visits] .seg', screenOnly: true, then: async (p) => {
+    await p.locator('[data-section=visits] .seg-opt', { hasText: 'On this machine' }).click();
+    await p.waitForSelector('dialog[open]');
   } },
-  { name: 'settings-analytics-traffic-off', mode: 'traffic-off', hash: '#/settings/analytics', ready: '.an-modes' },
-  { name: 'settings-analytics-shebang', mode: 'analytics-shebang', hash: '#/settings/analytics', ready: '.an-modes' },
+  { name: 'tub-visits-off', mode: 'analytics-off', hash: '#/tub/flashdeck/visits', ready: '[data-section=visits] .switch:not(:checked):enabled', then: async (p) => {
+    await p.locator('[data-section=visits] .switch').click();
+    await p.waitForSelector('[data-section=visits] .switch:checked');
+  } },
   // Settings › Mesh: where the mesh lives. On shebang's hub; this instance as its own head, with its codes,
   // networks and rules; choosing to run one (the form); a join code made, shown once; and another instance's head.
   { name: 'settings-mesh-prompt', mode: 'public', hash: '#/settings/mesh', ready: '.mesh-setup-open', then: async p => {
@@ -809,10 +813,6 @@ export const SCREENS: Screen[] = [
     await p.waitForSelector('dialog.confirm-dialog');
   } },
   { name: 'settings-mesh-join', mode: 'mesh-join', hash: '#/settings/mesh', ready: '.mesh-current' },
-  { name: 'settings-analytics-leave-shebang', mode: 'analytics-shebang', hash: '#/settings/analytics', ready: '.an-modes', screenOnly: true, then: async (p) => {
-    await p.locator('.an-modes .seg-opt', { hasText: 'On this machine' }).click();
-    await p.waitForSelector('dialog[open]');
-  } },
   { name: 'tub-resources', hash: '#/tub/flashdeck', ready: '.sec-stage', then: async (p) => {
     await openSection(p, 'resources');
     await p.waitForSelector('.mx-grid .sys-line');

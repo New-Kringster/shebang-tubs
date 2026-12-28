@@ -348,7 +348,8 @@ and the rest under "Coming soon", so they stay on the list until they ship.
   or, for tubs whose pages don't, from every request tubd's Caddy passes to
   them (requests, data, failures, response times, bots and AI agents); for Braven, fleet-wide
   figures that identify no one, such as how many tubs are online and the
-  average uptime. The owner can turn it off for each tub or entirely. Nothing
+  average uptime. Each tub's own Settings say whether its visits are counted
+  and by whom. Nothing
   is sent, and all analytics are off, unless the owner agrees to Shebang
   services; withdrawing deletes the instance's data.
 - **tubs mesh**: a private network across the owner's machines. Switch it

@@ -322,11 +322,11 @@ function trafficReport(name: string, hostnames: string[], range: string, mode: s
 function analyticsReport(tub: { name: unknown; publics?: { addresses: string[] }[] }, range: string, mode: string) {
   const name = String(tub.name);
   const hostnames = (tub.publics ?? []).flatMap((x) => x.addresses);
-  const am = anModeOf(mode);
+  const am = analyticsMode.get(mode + '/' + name) ?? anModeOf(mode);
   const off = anOffOf(mode).has(name);
   const trafficOn = anTrafficOf(mode);
   const traffic = trafficOn && !off ? trafficReport(name, hostnames, range, mode) : null;
-  const base = { tub: name, mode: am, trafficOn, off, hostnames, tag: '<script defer src="/_shebang/analytics.js"></script>', traffic };
+  const base = { tub: name, mode: am, shebang: { available: mode !== 'analytics-down' && !isPublic(mode) }, trafficOn, off, hostnames, tag: '<script defer src="/_shebang/analytics.js"></script>', traffic };
   if (am === 'off' || off) return { ...base, source: null, basis: traffic ? 'traffic' : null };
   if (mode === 'analytics-down') return { ...base, source: null, unavailable: 'shebang services did not answer (HTTP 502)', basis: traffic ? 'traffic' : null };
   const busy = mode === 'analytics-empty' || !hostnames.length || UNTAGGED.has(name) ? 0 : (AN_BUSY[name] ?? 0.3);
@@ -1299,11 +1299,19 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         }
         if (rest === 'files') return json(200, await listDir(files, u.searchParams.get('path') ?? ''));
         if (rest === 'boot') return json(200, bootLog(tub));
+        if (rest === 'analytics/mode') {
+          const m = String((await body()).mode);
+          analyticsMode.set(mode + '/' + String(tub.name), m);
+          return json(200, { name: tub.name, mode: m });
+        }
         if (rest === 'analytics' && req.method === 'PUT') {
           const off = (await body()).off === true;
           const set = anOffOf(mode);
           if (off) set.add(String(tub.name));
-          else set.delete(String(tub.name));
+          else {
+            set.delete(String(tub.name));
+            if (anModeOf(mode) === 'off' && !anTrafficOf(mode)) (analyticsMode.set(mode, 'local'), trafficSet.set(mode, true));
+          }
           return json(200, { name: tub.name, off });
         }
         if (rest === 'analytics') return json(200, analyticsReport(tub as { name: unknown; publics?: { addresses: string[] }[] }, u.searchParams.get('range') ?? '7d', mode));

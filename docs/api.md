@@ -115,7 +115,7 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 ### `GET /v1/analytics`
 
-`analytics.get`: Web analytics: {mode: local|shebang|off (who collects the tag's pageviews and events), traffic (whether tubd's Caddy counts every request), shebang, tag, tubs: [{name, off, visitors24h?, pageviews24h?, requests24h?, trafficVisitors24h?}]}.
+`analytics.get`: Web analytics: {mode: local|shebang|off (who collects the tag's pageviews and events), traffic (whether tubd's Caddy counts every request), shebang, tag, tubs: [{name, off, mode, visitors24h?, pageviews24h?, requests24h?, trafficVisitors24h?}]}.
 
 ### `GET /v1/analytics/traffic`
 
@@ -888,6 +888,13 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 - `name` (string, path): the tub
 - `off` (boolean, body): off or on
 
+### `PUT /v1/tubs/:name/analytics/mode`
+
+`tub.analytics.mode`: mode: who collects the tub's pageviews and events, local (this machine) or shebang. Leaving shebang deletes what Shebang services collected for the tub.
+
+- `name` (string, path): the tub
+- `mode` (local | shebang, body): local or shebang
+
 ### `POST /v1/tubs/:name/test-login`
 
 `tub.test-login` (sensitive): A link that signs a browser in to the tub as a test user (shebang account sign-in only), to check sign-in and the signed-in pages yourself: {url, linkExpiresAt, user, start}. Open it within five minutes in a headless browser, or with curl -sSL -c jar -b jar. It starts at start (tub.yaml auth.login, default /) and follows the app's own sign-in. The test user signs in to this app alone, has no email and expires in a day; the same one is used again unless fresh.
@@ -1202,7 +1209,7 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 
 ### `PUT /v1/analytics`
 
-`analytics.set`: mode: who collects the tag's pageviews and events (local, shebang or off). traffic: true puts tubd's Caddy in front of every tunnel and tubs.dev address and counts each request (traffic analytics); false sends them to the tubs straight.
+`analytics.set`: For every tub at once. mode: who collects the tag's pageviews and events (local, shebang or off); it replaces each tub's own choice. traffic: true puts tubd's Caddy in front of every tunnel and tubs.dev address and counts each request (traffic analytics); false sends them to the tubs straight.
 
 - `mode` (any, body, optional): local, shebang or off
 - `traffic` (boolean, body, optional): count every request through tubd's Caddy
