@@ -8,7 +8,7 @@
 // its code in the tub, with the tub's own .env and data.
 // Run: node test/previews-docker.ts (needs Docker, git and busybox:1.36).
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { GitHub } from '../src/github.ts';
@@ -114,6 +114,9 @@ try {
   assert.deepEqual(sync.removed, [], 'kept while the pull request is open');
   list = await store.previews('pvw');
   assert.deepEqual(list.previews.map((p) => [p.name, p.manual ?? false]), [['pvw-pr2', true], ['pvw-pr1', false]]);
+  const saved = JSON.parse(await readFile(path.join(root, '.tubd', 'state.json'), 'utf8')).tubs;
+  assert.equal(saved['pvw-pr2'].outside, true, 'a fork is somebody else\'s code, so it gets no shared keys unasked');
+  assert.equal(saved['pvw-pr1'].outside, undefined);
 
   step('a pull request whose folder breaks is remembered as failed, and its preview keeps running');
   await writeFile(path.join(work, 'compose.yaml'), 'services:\n  web:\n    build: .\n');

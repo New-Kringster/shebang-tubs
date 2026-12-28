@@ -26,8 +26,8 @@ use, not fail to start or show a list of variable names.
   not. With nothing to ask there is no popup.
 - A **new** app with a required step open is deployed but not started. It shows
   as **Needs setup** and starts after the last step. With only optional steps
-  it starts at once, unless it was installed from the dashboard, which asks
-  first. Nothing (a restart of the machine, a new address, the mesh) starts an
+  it starts at once, unless the owner installed it (the catalogue, an upload,
+  a repository), which asks first. Nothing (a restart of the machine, a new address, the mesh) starts an
   app that is waiting.
 - Each answer is saved as it is given. Closing keeps them; **Finish setup** on
   the app's page opens the rest.
@@ -38,14 +38,20 @@ use, not fail to start or show a list of variable names.
   version keeps running. The owner is now asked for the key. An app that
   follows GitHub then updates by itself.
 - Previews and apps a fleet controller places keep today's refusal: nobody
-  sits in front of them.
+  sits in front of them. A required `todo` or `card` can't be checked there, so
+  it gives a warning instead.
+- A compose file that insists on a value (`${KEY:?}`) is checked with a
+  stand-in until its owner gives it. When an answer goes into an image's build
+  arguments, the app is built again before it starts.
 
 ## Keys and apps by other people
 
 Any app that lists `STRIPE_SECRET_KEY` in `needs` gets the owner's shared key
 of that name. For an app from the catalogue, or from a GitHub repository the
 owner can't push to, tubd no longer does that. Setup asks "Use your saved key"
-instead. What is typed in setup goes to that app only.
+instead. What is typed in setup goes to that app only. A new value for a shared
+key reaches such an app only if the owner gave it that key. A preview of a
+fork's pull request and an export of such an app count as somebody else's too.
 
 A folder an agent deploys counts as the owner's own, whoever wrote it: tubd
 can't tell. Publishing, when it exists, must mark what it installs.
