@@ -9397,6 +9397,8 @@ function tasksPanel(name) {
   const base = `/v1/tubs/${encodeURIComponent(name)}`;
   const f = fold('clock', 'Tasks');
   const list = h('ul', { class: 'tasks' });
+  /** The time zone schedules are in, and its short name when the reader's clock differs. */
+  let zone = '', zoneName = '';
   f.body.append(list);
   /** @typedef {{ task: string, at: string, by: string, ok: boolean, exitCode?: number, timedOut?: boolean, ms: number, output: string, error?: string }} TaskRun */
   /** @typedef {{ name: string, service: string, command: string | string[], schedule: string, timeout?: number, on: boolean, next?: string, last?: TaskRun, running: boolean }} TaskInfo */
@@ -9405,7 +9407,7 @@ function tasksPanel(name) {
   let tub;
 
   const load = async () => {
-    /** @type {{ tasks: TaskInfo[], runs: TaskRun[] }} */
+    /** @type {{ tasks: TaskInfo[], runs: TaskRun[], zone?: string }} */
     const t = await api('GET', `${base}/tasks`);
     if (!t) return;
     const key = JSON.stringify([t, tub?.activity]);
@@ -9424,6 +9426,13 @@ function tasksPanel(name) {
       );
       return;
     }
+    zone = t.zone ?? '';
+    const now = new Date();
+    try {
+      zoneName = zone && now.toLocaleString('en', { timeZone: zone }) !== now.toLocaleString('en') ? now.toLocaleTimeString([], { timeZone: zone, timeZoneName: 'short' }).split(' ').at(-1) ?? zone : '';
+    } catch {
+      zoneName = zone; // a TZ this browser does not know
+    }
     list.replaceChildren(...t.tasks.map((x) => taskRow(x, t.runs.filter((r) => r.task === x.name))));
   };
 
@@ -9436,15 +9445,13 @@ function tasksPanel(name) {
   const taskRow = (x, runs) => {
     const cmd = Array.isArray(x.command) ? x.command.join(' ') : x.command;
     const last = x.last, bad = !!last && !last.ok;
-    // The schedule is on the machine's clock. Say so to someone whose own reads differently.
-    const at = x.next ? new Date(x.next) : undefined;
-    let named = false, same = false;
+    // The schedule is on tubd's clock. Name its zone to someone whose own clock reads differently.
+    let named = false;
     const said = cronWords(x.schedule, (hour, minute) => {
       named = true;
-      same ||= at?.getHours() === hour && at.getMinutes() === minute;
       return new Date(2000, 0, 1, hour, minute).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     });
-    const words = said && at && named && !same ? `${said}, machine time` : said;
+    const words = said && named && zoneName ? `${said} ${zoneName}` : said;
     // The bars.
     const slowest = Math.max(1, ...runs.map((r) => r.ms));
     const past = runs.slice(0, RUNS).reverse();
@@ -9466,7 +9473,7 @@ function tasksPanel(name) {
       go,
       h('div', { class: 'task-main' },
         h('strong', {}, x.name),
-        hint(h('span', { class: words ? 'task-when' : 'task-when mono' }, words ?? x.schedule), noteBody('Schedule', 'Uses the machine’s time zone. Cron fields are minute, hour, day of month, month and day of week.', [['Cron', x.schedule], ['Runs in', x.service], ['Stops after', took((x.timeout ?? 600) * 1000)]])),
+        hint(h('span', { class: words ? 'task-when' : 'task-when mono' }, words ?? x.schedule), noteBody('Schedule', `${zone ? `Times are in ${zone}. ` : ''}Cron fields are minute, hour, day of month, month and day of week.`, [['Cron', x.schedule], ['Runs in', x.service], ['Stops after', took((x.timeout ?? 600) * 1000)]])),
         h('code', { class: 'task-cmd' }, cmd)),
       h('div', { class: 'task-past' }, bars, h('div', { class: 'task-axis' }, oldest, h('span', { class: 'task-until' }, x.running || !x.on ? '' : 'Next ', next))),
       menu(`Task ${x.name}`, [{ icon: x.on ? 'pause' : 'play', label: x.on ? 'Pause its schedule' : 'Resume its schedule', onclick: () => setOn(x.name, !x.on) }]),

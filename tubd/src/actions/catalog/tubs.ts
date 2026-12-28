@@ -371,7 +371,7 @@ export const tubActions: Action[] = [
   action({
     id: 'tub.tasks', method: 'GET', path: '/v1/tubs/:name/tasks', group: 'read',
     title: 'Show {name}\'s scheduled tasks',
-    doc: 'The tasks in the tub\'s tub.yaml (tasks: [{name, service, command, schedule, timeout?}], cron in the instance\'s time zone), each with on, next, last and running, and the recent runs: {task, at, by, ok, exitCode?, timedOut?, ms, output (the last 4 KB), error?}. Add or change tasks by editing tub.yaml.',
+    doc: 'The tasks in the tub\'s tub.yaml (tasks: [{name, service, command, schedule, timeout?}], cron in the instance\'s time zone), each with on, next, last and running, and zone, the time zone the schedules are in, and every run kept, newest first and at most 20 per task: {task, at, by, ok, exitCode?, timedOut?, ms, output (the last 4 KB), error?}. Add or change tasks by editing tub.yaml.',
     input: { name },
     run: (i, _c, d) => d.store.tasks(i.name),
   }),
