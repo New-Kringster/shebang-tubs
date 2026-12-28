@@ -168,8 +168,8 @@ rules and proxy routes when retiring the head.
 
 ## Dashboard setup
 
-Open Settings → Mesh and relay. The mesh and the relay have separate
-controls. A private head hosts MQTT and TURN together. Each tub selects
+Open Settings → Mesh for the mesh, and App services for MQTT, TURN and
+Port relay. Press a service to see its apps and where it runs. A private head hosts MQTT and TURN together. Each tub selects
 the services it uses through `relay: [mqtt, turn]` in tub.yaml. A change
 of provider applies on the next deployment. Explicit `shebang:` requests
 keep using the connected account.
@@ -217,7 +217,7 @@ stops discovery. Remove any existing grants separately on the head.
 
 In Settings → Your account → Shebang services, enable Shebang Connect on the head and
 the instance joining it. Each lists its name, picture and available
-heads on the same account. In Mesh and relay → MQTT & TURN, choose Setup → Hosted Heads,
+heads on the same account. In App services, press Set up on MQTT or TURN → Hosted Heads,
 select the connected head and choose Use this head. Leave the head running.
 It checks for connections every five seconds, even with the dashboard closed,
 and encrypts the relay credentials for the joining instance. Adding a node
@@ -271,8 +271,8 @@ issued TURN credentials can remain valid until they expire.
 
 ### Heads without automatic pairing
 
-1. Open Settings → Mesh and relay → MQTT & TURN → Hosted Heads. Select a head and request access.
-2. On that head, open Mesh and relay and refresh. Check the six-character
+1. Open Settings → App services, press Set up on MQTT or TURN → Hosted Heads. Select a head and request access.
+2. On that head, open App services and refresh. Check the six-character
    request code against the requesting instance before approving. Adding a
    node can briefly interrupt the MQTT broker.
 3. On the requesting instance, check approval and choose Join head. The two

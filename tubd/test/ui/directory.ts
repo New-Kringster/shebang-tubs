@@ -20,7 +20,8 @@ try {
     ] as const) {
       await p.context().addCookies([{name:'mock',value:mode,url:mock.url}]);
       await p.goto(mock.url+'/?state='+mode+'#/settings/mesh');
-      await p.click('[data-service=broker] .service-setup');
+      if(mode==='relay-host')await p.click('[data-service=mqtt] .svc-name');
+      await p.click(mode==='relay-host'?'.relay-dialog .service-setup':'[data-service=mqtt] .service-setup');
       if(mode==='relay-directory') {
         await p.locator('.head-choice').last().click();
         await p.getByText('Set up manually',{exact:true}).click();
