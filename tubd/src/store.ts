@@ -54,6 +54,7 @@ import { cronMatches, nextRun, parseCron, TaskRuns, type TaskDecl, type TaskRun 
 import { branchPreviewName, checkPreviewSettings, overlayEnv, previewLabel, previewName, wanted, type PreviewInput, type PreviewOf, type PreviewSettings } from './previews.ts';
 import { applyPack, usesFrontend, type BuildChoice } from './buildpacks.ts';
 import { siteResources, ensureSiteImages, isSiteImage, protectSiteFiles, repairSiteCompose, siteImagesIn } from './sites.ts';
+import type { Holds } from './parts/hold.ts';
 import { runsShared, SharedSites, SiteCompose, SITE_COMPOSE_MARK } from './shared-sites.ts';
 import { Builders } from './builder.ts';
 import type { Templates } from './templates.ts';
@@ -118,6 +119,8 @@ export interface StoreConfig {
   cgroups?: CgroupControl;
   /** Gives tubs disks of their own; without it data/ is always a plain folder. */
   disks?: DiskControl;
+  /** Keeps helper containers on the image they run until the owner agrees to a newer one. */
+  holds?: Holds;
   /** Small subnets for tub networks; absent (tests), Docker picks them from its pools. */
   subnets?: Subnets;
   /** Mobile connect: the dashboard through the owner's shebang account. */
@@ -700,7 +703,7 @@ export class TubStore {
       call: (server, token, method, body) => this.headProjectCall(server, token, method, body),
       log: (m) => console.error(m),
     });
-    this.sites = cfg.sharedSites ?? new SharedSites({ stateDir: this.stateDir, binDir: cfg.sitesBin, loopback: cfg.siteLoopback, container: () => `tubd-${cfg.edge?.instanceId || 'local'}-sites` });
+    this.sites = cfg.sharedSites ?? new SharedSites({ stateDir: this.stateDir, binDir: cfg.sitesBin, loopback: cfg.siteLoopback, holds: cfg.holds, container: () => `tubd-${cfg.edge?.instanceId || 'local'}-sites` });
     if (cfg.disks) this.snapshots.removeSubvolume = (dir) => cfg.disks!.deleteSnapshot(dir);
   }
 

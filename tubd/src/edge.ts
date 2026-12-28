@@ -19,6 +19,7 @@ import { webPort } from './relay/share-policy.ts';
 // tubd only touches DNS records it created: each one carries the comment
 // shebang-tub:<tub> and points at this instance's tunnel. A name that already
 // has any other record is refused.
+import type { Holds } from './parts/hold.ts';
 import { relaySwitches, withoutPorts } from './relay/switches.ts';
 import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
@@ -204,6 +205,8 @@ export interface EdgeOptions {
   subnet?: () => Promise<string>;
   /** Caddy's image, for direct addresses. */
   caddyImage?: string;
+  /** Keeps running connectors and Caddy on their image until the owner agrees to a newer one; without it they are replaced at once. */
+  holds?: Holds;
   /** For the owner's proxies' APIs. */
   fetch?: Fetch;
   /** The CDN's address, on one of the owner's connected domains (TUBD_CDN_HOST); without it, cdn-<name> on the main one. */
@@ -248,6 +251,7 @@ export class Edge {
   private readonly dashboardHostPort?: number;
   private readonly subnet?: () => Promise<string>;
   private readonly caddyImage: string;
+  private readonly holds?: Holds;
   private readonly caddyDir: string;
   private readonly traefikDir: string;
   private readonly fetchFn: Fetch;
@@ -280,6 +284,7 @@ export class Edge {
     this.dashboardHostPort = opts.dashboardHostPort;
     this.subnet = opts.subnet;
     this.caddyImage = opts.caddyImage ?? CADDY_IMAGE;
+    this.holds = opts.holds;
     this.caddyDir = path.join(stateDir, 'caddy');
     this.traefikDir = path.join(stateDir, 'traefik');
     this.fetchFn = opts.fetch ?? fetch;
@@ -302,9 +307,10 @@ export class Edge {
     this.sharedHosts=bindings.filter(x=>x.startsWith('web:')).map(x=>x.slice(4)).sort();
     // tubd's Caddy as it was: the routes, set next, bring its configuration up to date.
     if (this.proxies.some((p) => p.kind === 'direct') || this.fronts()) {
-      const found = (await this.docker(['inspect', '-f', '{{.State.Running}}', this.caddyName]).catch(() => '')).trim();
+      const [found, image] = (await this.docker(['inspect', '-f', '{{.State.Running}} {{.Config.Image}}', this.caddyName]).catch(() => '')).trim().split(' ');
       if (found) this.caddyUp = true;
-      if (found === 'false') await this.docker(['start', this.caddyName]).catch((err: Error) => console.error(`tubd's Caddy did not start: ${err.message}`));
+      // Started on an older image, it would have to be held: the routes, set next, replace it instead.
+      if (found === 'false' && (!this.holds || image === this.caddyImage)) await this.docker(['start', this.caddyName]).catch((err: Error) => console.error(`tubd's Caddy did not start: ${err.message}`));
       else if (!found && this.proxies.some((p) => p.kind === 'direct')) await this.startCaddy([]).catch((err: Error) => console.error(`direct addresses: Caddy did not start: ${err.message}`));
     }
     for (const cfg of this.cfgs) {
@@ -706,6 +712,7 @@ export class Edge {
     for (const cfg of gone) {
       await this.docker(['rm', '-f', this.container(cfg)]).catch(() => undefined);
       this.connectorIps.delete(this.container(cfg));
+      this.imageFor(this.container(cfg), undefined, this.image);
       if (cfg.relay) {
         // Shebang services frees its names and ports; frpc's configuration (its token in it) goes too.
         await this.relayApi().remove(cfg.relay.name);
@@ -723,7 +730,7 @@ export class Edge {
       await this.save(this.cfgs.filter((c) => c !== cfg));
     }
     if (!this.cfgs.length && !this.proxies.some((p) => p.kind === 'direct')) {
-      await this.docker(['rm', '-f', this.caddyName]).catch(() => undefined);
+      await this.removeCaddy();
       this.caddyApplied = undefined;
     }
   }
@@ -742,14 +749,19 @@ export class Edge {
     }
   }
 
-  /** Starts a tunnel's connector (the main one's, by default), replacing a container that runs another image. */
+  /** The image a connector or Caddy should run: the one it runs, while a newer one waits for the owner. */
+  private imageFor(name: string, found: { running: boolean; image: string } | undefined, wanted: string): string {
+    return this.holds?.pick('addresses', name, found, wanted) ?? wanted;
+  }
+
+  /** Starts a tunnel's connector (the main one's, by default), replacing a container that runs another image (unless it is held). */
   async ensureConnector(cfg: TunnelConfig = this.main()): Promise<void> {
     await this.ensureNetwork();
     if (cfg.relay) return this.ensureFrpc(cfg);
     const name = this.container(cfg);
     const found = await this.docker(['inspect', '-f', '{{.State.Running}} {{.Config.Image}}', name]).catch(() => '');
-    const [running, image] = found.trim().split(' ');
-    if (found && image === this.image) {
+    const [running, image = ''] = found.trim().split(' ');
+    if (found && image === this.imageFor(name, { running: running === 'true', image }, this.image)) {
       if (running !== 'true') await this.docker(['start', name]);
       return;
     }
@@ -780,8 +792,8 @@ export class Edge {
     });
     const name = this.container(cfg);
     const found = await this.docker(['inspect', '-f', '{{.State.Running}} {{.Config.Image}}', name]).catch(() => '');
-    const [running, image] = found.trim().split(' ');
-    if (found && image === this.frpcImage) {
+    const [running, image = ''] = found.trim().split(' ');
+    if (found && image === this.imageFor(name, { running: running === 'true', image }, this.frpcImage)) {
       if (running !== 'true') await this.docker(['start', name]);
       else if (changed) await this.docker(['restart', name]);
       return;
@@ -1220,7 +1232,7 @@ export class Edge {
       // Still in front of the tunnels: without ports 80 and 443 now. Else gone.
       if (this.fronts()) await this.startCaddy(this.lastRoutes).catch((e: Error) => console.error(`tubd's Caddy: ${e.message}`));
       else {
-        await this.docker(['rm', '-f', this.caddyName]).catch(() => undefined);
+        await this.removeCaddy();
         this.caddyApplied = undefined;
       }
     }
@@ -1380,7 +1392,7 @@ export class Edge {
     const front = this.fronts(all);
     if (!front && !direct.length) {
       // Traffic analytics turned off, or the last tunnel gone: Caddy has nothing left to do.
-      if (this.caddyUp) await this.docker(['rm', '-f', this.caddyName]).catch(() => undefined);
+      if (this.caddyUp) await this.removeCaddy();
       this.caddyUp = false;
       this.caddyApplied = undefined;
       return { fronted: false };
@@ -1395,6 +1407,11 @@ export class Edge {
       for (const p of direct) await this.note(p, error);
       return { fronted: false, error };
     }
+  }
+
+  private async removeCaddy(): Promise<void> {
+    await this.docker(['rm', '-f', this.caddyName]).catch(() => undefined);
+    this.imageFor(this.caddyName, undefined, this.caddyImage);
   }
 
   /**
@@ -1437,11 +1454,14 @@ export class Edge {
     }
     const name = this.caddyName;
     const found = await this.docker(['inspect', '-f', '{{.State.Running}} {{.Config.Image}} {{index .Config.Labels "tubd.caddy.ports"}}', name]).catch(() => '');
-    const [running, image, had = ''] = found.trim().split(' ');
-    if (found && image === this.caddyImage && had === ports) {
+    const [running, image = '', had = ''] = found.trim().split(' ');
+    // Other ports need a new container anyway, so it takes the new image too.
+    const want = this.imageFor(name, had === ports ? { running: running === 'true', image } : undefined, this.caddyImage);
+    if (found && image === want && had === ports) {
       if (running !== 'true') await this.docker(['start', name]);
       else if (!same) await this.docker(['exec', name, 'caddy', 'reload', '--config', '/etc/tubd-caddy/caddy.json']);
-      this.caddyApplied = ports + text;
+      // While it is held, look again next time: the owner may have agreed.
+      if (want === this.caddyImage) this.caddyApplied = ports + text;
       return !same || running !== 'true';
     }
     if (found) await this.docker(['rm', '-f', name]);

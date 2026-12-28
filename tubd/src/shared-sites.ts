@@ -26,6 +26,7 @@ import { isIP } from 'node:net';
 import path from 'node:path';
 import { TubCompose, type ServiceStatus } from './compose.ts';
 import { TubError } from './errors.ts';
+import type { Holds } from './parts/hold.ts';
 import { ensureSitesImage, NEVER_SERVED, readSite, siteDocker, SITES_IMAGE, wranglerFile, type NotFound } from './sites.ts';
 
 /** The first line of the compose file the site pack writes: only those run shared, never a compose file of the tub's own. */
@@ -64,6 +65,8 @@ export interface SharedSitesOptions {
   binDir?: string;
   /** Publish ports on the computer's loopback when host networking stops at a VM. */
   loopback?: boolean;
+  /** Keeps running containers on their workerd until the owner agrees to a newer one; without it they are replaced at once. */
+  holds?: Holds;
   docker?: Docker;
 }
 
@@ -293,7 +296,7 @@ export class SharedSites {
     await this.serial(async () => {
       delete this.reg.network;
       await this.save();
-      await this.docker(['rm', '-f', this.edgeContainer]).catch(() => undefined);
+      await this.drop(this.edgeContainer);
     });
   }
 
@@ -328,14 +331,14 @@ export class SharedSites {
    * workerd on the host's network and, with an edge network, its twin there,
    * both reading the same configuration. workerd watches it (--watch) and
    * reloads in place when it changes, ports and all, in some tens of
-   * milliseconds. Only a new image or a change to Docker Desktop's
-   * published ports requires replacing a container.
+   * milliseconds. Only a new image (once the owner agrees, with holds) or a
+   * change to Docker Desktop's published ports requires replacing a container.
    */
   private async ensure(): Promise<string[]> {
     const sites = this.active();
     const host = this.container, edge = this.edgeContainer;
     if (!sites.length) {
-      await this.docker(['rm', '-f', host, edge]).catch(() => undefined);
+      await this.drop(host, edge);
       return [];
     }
     await ensureSitesImage(this.opts.binDir, this.docker);
@@ -348,9 +351,19 @@ export class SharedSites {
       ? await this.run(host, ports.flatMap(p => ['--publish', `127.0.0.1:${p}:${p}`]), ports)
       : await this.run(host, ['--network', 'host']);
     if (this.reg.network) await this.run(edge, ['--network', this.reg.network]);
-    else await this.docker(['rm', '-f', edge]).catch(() => undefined);
+    else await this.drop(edge);
     // A running workerd reloads after a short wait: the new site answers once it says so.
     return changed && !started ? this.listening(host, since, ports) : [];
+  }
+
+  private async drop(...names: string[]): Promise<void> {
+    await this.docker(['rm', '-f', ...names]).catch(() => undefined);
+    for (const name of names) this.imageFor(name);
+  }
+
+  /** The image a container should run: the one it runs (`running`), while a newer one waits for the owner. */
+  private imageFor(name: string, running?: string): string {
+    return this.opts.holds?.pick('sites', name, running ? { running: true, image: running } : undefined, SITES_IMAGE) ?? SITES_IMAGE;
   }
 
   /** Docker's published ports can't be edited on a running container. */
@@ -363,10 +376,13 @@ export class SharedSites {
     });
   }
 
-  /** Starts `name` unless it runs this image with the requested ports already. */
+  /** Starts `name` unless it runs this image (or an older one that is held) with the requested ports already. */
   private async run(name: string, network: string[], ports?: number[]): Promise<boolean> {
     const found = (await this.docker(['inspect', '-f', '{{.State.Running}} {{.Config.Image}}', name]).catch(() => '')).trim();
-    if (found === `true ${SITES_IMAGE}` && (!ports || await this.published(name, ports))) return false;
+    const [running, image] = found.split(' ');
+    // Other ports need a new container anyway, so it takes the new image too.
+    const keep = running === 'true' && (!ports || await this.published(name, ports));
+    if (image === this.imageFor(name, keep ? image : undefined) && keep) return false;
     if (found) await this.docker(['rm', '-f', name]);
     // tubd's state folder is at the same path on the host, so the Docker daemon finds it. Read-only: workerd only reads.
     await this.docker([

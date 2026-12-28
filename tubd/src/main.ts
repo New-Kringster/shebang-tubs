@@ -65,6 +65,7 @@ import { SharedKeys } from './keys.ts';
 import { Registries } from './registries.ts';
 import { Alerts } from './alerts.ts';
 import { Offsite } from './offsite.ts';
+import { Holds } from './parts/hold.ts';
 import { TubStore } from './store.ts';
 import { CgroupControl } from './limits.ts';
 import { DiskControl } from './disks.ts';
@@ -118,7 +119,10 @@ const dashboard = dashboardLabel ? { label: dashboardLabel, container: os.hostna
 let trafficOn = (): boolean => true;
 // Small subnets for tub networks (and tubd's own new ones), so Docker's 31-network pools never fill up.
 const subnets = inDocker || process.env.TUBD_SUBNETS ? new Subnets({ stateDir: path.join(dir, '.tubd'), docker: (args) => run('docker', args), range: process.env.TUBD_SUBNETS?.trim() || undefined }) : undefined;
-const edge = new Edge(path.join(dir, '.tubd'), { front: () => trafficOn(), reserved, connect, dashboard, relay: () => (consent.allows('addresses') && services?.connected ? services.relay : undefined), keepDashboard: () => instanceSettings.mobileConnect, cdnHost: cdnHostname(process.env.TUBD_CDN_HOST), shebangPaths: () => true, hostAddress, dashboardHostPort: Number(process.env.TUBD_HOST_API_PORT) || undefined, ...(subnets ? { subnet: () => subnets.allocate([]) } : {}) });
+// Helper containers keep the image they run until the owner agrees to a newer one.
+const holds = new Holds(path.join(dir, '.tubd'));
+await holds.init();
+const edge = new Edge(path.join(dir, '.tubd'), { holds, front: () => trafficOn(), reserved, connect, dashboard, relay: () => (consent.allows('addresses') && services?.connected ? services.relay : undefined), keepDashboard: () => instanceSettings.mobileConnect, cdnHost: cdnHostname(process.env.TUBD_CDN_HOST), shebangPaths: () => true, hostAddress, dashboardHostPort: Number(process.env.TUBD_HOST_API_PORT) || undefined, ...(subnets ? { subnet: () => subnets.allocate([]) } : {}) });
 const consent = new ServicesConsent(path.join(dir, '.tubd'));
 const providers = new Providers(path.join(dir, '.tubd'), {
   sherlockIssuer: process.env.TUBD_SHERLOCK_ISSUER || undefined,
@@ -157,10 +161,10 @@ const alerts = new Alerts(path.join(dir, '.tubd'));
 const offsite = new Offsite(path.join(dir, '.tubd'));
 const templates = new Templates(path.join(import.meta.dirname, '..', 'templates', 'coolify.json'), path.join(dir, '.tubd'));
 // This instance as its own mesh head, when the owner chooses it (Settings > Mesh): only in Docker, beside its agent.
-const meshHead = inDocker ? new MeshHead({ stateDir: path.join(dir, '.tubd'), id: () => edge.instanceId, self: os.hostname(), ownerName: () => instanceSettings.name, ...(subnets ? { subnet: () => subnets.allocate([]) } : {}) }) : undefined;
+const meshHead = inDocker ? new MeshHead({ stateDir: path.join(dir, '.tubd'), holds, id: () => edge.instanceId, self: os.hostname(), ownerName: () => instanceSettings.name, ...(subnets ? { subnet: () => subnets.allocate([]) } : {}) }) : undefined;
 const store = new TubStore({
   siteLoopback: process.env.TUBD_DESKTOP === '1' && process.env.TUBD_SITE_LOOPBACK === '1',
-  sitesBin: process.env.TUBD_SITES_DIR ?? (inDocker ? '/opt/sites' : undefined), alerts, agents, offsite, templates, dir, hostAddress, portRange: [lo, hi], edge, providers, shebang: services, keys: new SharedKeys(path.join(dir, '.tubd')), icons, consent, github, activity, instance: instanceSettings, version, mobile, meshHub: process.env.TUBD_MESH?.trim() === 'hub', meshHead, cgroups: process.env.TUBD_LIMITS === 'off' ? undefined : new CgroupControl(), disks: process.env.TUBD_DISKS === 'off' ? undefined : new DiskControl({ stateDir: path.join(dir, '.tubd'), tubsDir: path.join(dir, 'tubs') }), subnets });
+  sitesBin: process.env.TUBD_SITES_DIR ?? (inDocker ? '/opt/sites' : undefined), alerts, agents, offsite, templates, holds, dir, hostAddress, portRange: [lo, hi], edge, providers, shebang: services, keys: new SharedKeys(path.join(dir, '.tubd')), icons, consent, github, activity, instance: instanceSettings, version, mobile, meshHub: process.env.TUBD_MESH?.trim() === 'hub', meshHead, cgroups: process.env.TUBD_LIMITS === 'off' ? undefined : new CgroupControl(), disks: process.env.TUBD_DISKS === 'off' ? undefined : new DiskControl({ stateDir: path.join(dir, '.tubd'), tubsDir: path.join(dir, 'tubs') }), subnets });
 await store.init();
 await services?.init();
 // The agreement before the tunnels: tubs.dev's connector fetches its configuration only once Shebang services are agreed to.
@@ -251,7 +255,8 @@ if (directory) directory.describe=async()=>{
   return {mesh:url?.startsWith('https://') ? new URL(url).origin : undefined, profile:instanceSettings.profile};
 };
 const relaySettings = inDocker ? new RelaySettings(store.stateDir, edge,
-  () => consent.agreed && services?.connected && services.beta ? services : undefined, undefined, directory, id => consent.allows(id)) : undefined;
+  () => consent.agreed && services?.connected && services.beta ? services : undefined, undefined, directory, id => consent.allows(id), { holds }) : undefined;
+void relaySettings?.checkBroker();
 if (directory) {
   const heartbeat = () => {
     if (relaySettings) relaySettings.heartbeat();

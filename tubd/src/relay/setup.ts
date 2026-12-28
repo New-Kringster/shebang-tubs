@@ -8,6 +8,7 @@ import { isIPv4 } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { createSecureContext } from 'node:tls';
+import { Holds } from '../parts/hold.ts';
 import { run } from '../run.ts';
 import { validate, type Connection } from './client.ts';
 
@@ -55,6 +56,17 @@ export function frp(m: Member, server: boolean) {
   };
 }
 
+/** The Compose project of the relay in this folder. */
+export const relayProject = (root: string) => 'relay-' + createHash('sha256').update(root).digest('hex').slice(0,12);
+
+/** The broker's container and what it runs, and tubd's own image, which a new broker gets. */
+export async function brokerImages(root: string, docker: (args: string[]) => Promise<string>) {
+  const container = relayProject(root) + '-broker-1';
+  const current = (await docker(['inspect', '--format', '{{.Config.Image}}', os.hostname()])).trim();
+  const [running, image] = (await docker(['inspect', '--format', '{{.State.Running}} {{.Config.Image}}', container]).catch(() => '')).trim().split(' ');
+  return { container, current, found: image ? { running: running === 'true', image } : undefined };
+}
+
 async function main() {
   const root = path.join(process.env.TUBD_DIR!, '.tubd', 'relay');
   const flags=relaySwitches(root);
@@ -67,7 +79,7 @@ async function main() {
   }
   const [cmd, name, arg, ...routes] = process.argv.slice(2);
   await mkdir(root, { recursive: true, mode: 0o700 });
-  const project = 'relay-' + createHash('sha256').update(root).digest('hex').slice(0,12);
+  const project = relayProject(root);
   const compose = (...args: string[]) => run('docker', ['compose', '-p', project, '-f', file('compose.json'), ...args]);
   // Compose only sees a bind mount's path. Force recreation for a changed
   // file, without disconnecting other port relays or active TURN calls.
@@ -123,7 +135,15 @@ async function main() {
     const cert = readFileSync(file('fullchain.pem'));
     createSecureContext({ cert, key: readFileSync(file('privkey.pem')) });
     if (!new X509Certificate(cert).checkHost(host)) throw Error('Relay certificate does not match ' + host);
-    const image = (await run('docker', ['inspect', '--format', '{{.Config.Image}}', os.hostname()])).trim();
+    const docker = (args: string[]) => run('docker', args);
+    const { container, current, found } = await brokerImages(root, docker);
+    let image = current;
+    // Only apply and refresh --update move a running broker to a newer image.
+    if (cmd !== 'apply' && !(cmd === 'refresh' && name === '--update')) {
+      const kept = new Holds(path.dirname(root)).pick('relay', container, found, current);
+      // Compose can't use an image that was pruned since the broker started.
+      if (kept === current || await docker(['image', 'inspect', '--format', '{{.Id}}', kept]).then(() => true, () => false)) image = kept;
+    }
     const used = new Set<string>();
     for (const m of members) {
       checkMember(m);

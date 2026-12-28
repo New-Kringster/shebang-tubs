@@ -8,6 +8,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { after, describe, it } from 'node:test';
 import { copyAssets, ignoreMatcher, SharedSites, SITE_COMPOSE_MARK, SiteCompose, WORKER, workerdConfig } from '../src/shared-sites.ts';
+import { Holds } from '../src/parts/hold.ts';
 import { NEVER_SERVED, SITES_IMAGE, writeSiteFiles } from '../src/sites.ts';
 
 const dirs: string[] = [];
@@ -257,6 +258,57 @@ describe('the shared sites process', () => {
     await s.publish('blog', await site(), 21001);
     await assert.rejects(s.publish('docs', await site(), 21002), /port 21002 is taken/);
     assert.equal(d.running.has('tubd-abc-sites'), true);
+  });
+
+  /** Two containers on an older workerd, as a newer tubd finds them, with the older image already pruned. */
+  async function upgrade(opts: { loopback?: boolean } = {}) {
+    const stateDir = await folder();
+    const d = fakeDocker();
+    const holds = new Holds(stateDir);
+    const base = { stateDir, container: () => 'tubd-abc-sites', docker: d.docker, ...opts };
+    const old = new SharedSites(base);
+    await old.publish('blog', await site(), 21001);
+    await old.attach('tubd-abc-edge');
+    const OLD = 'shebang-tubs/sites:1';
+    for (const name of d.running.keys()) d.running.set(name, OLD);
+    d.calls.length = 0;
+    const docker = async (args: string[]) => {
+      if (args[0] === 'image' && args.at(-1) === OLD) throw new Error('no such image');
+      return d.docker(args);
+    };
+    return { d, holds, OLD, s: new SharedSites({ ...base, docker, holds }), replaced: () => d.calls.filter((c) => ['rm', 'run'].includes(c[0]!)) };
+  }
+
+  it('keeps an older workerd running until the owner agrees, and still adds sites to it', async () => {
+    const { d, holds, OLD, s, replaced } = await upgrade();
+    await s.init();
+    await s.attach('tubd-abc-edge');
+    await s.publish('docs', await site(), 21002);
+    assert.deepEqual(replaced(), []);
+    assert.deepEqual(holds.list(), ['tubd-abc-sites', 'tubd-abc-sites-edge'].map((container) => ({ part: 'sites', container, from: OLD, to: SITES_IMAGE })));
+    await holds.approve('sites');
+    await s.init();
+    assert.deepEqual([...d.running.values()], [SITES_IMAGE, SITES_IMAGE]);
+    assert.deepEqual(holds.list(), []);
+  });
+
+  it('moves to the new workerd when Docker Desktop has to publish another port', async () => {
+    const { d, holds, OLD, s, replaced } = await upgrade({ loopback: true });
+    await s.init();
+    assert.deepEqual(replaced(), []);
+    await s.publish('docs', await site(), 21002);
+    assert.equal(d.running.get('tubd-abc-sites'), SITES_IMAGE);
+    assert.equal(d.running.get('tubd-abc-sites-edge'), OLD, 'the twin publishes nothing');
+    assert.deepEqual(holds.list().map((h) => h.container), ['tubd-abc-sites-edge']);
+  });
+
+  it('has nothing waiting once its containers are gone', async () => {
+    const { holds, s } = await upgrade();
+    await s.init();
+    await s.detach('tubd-abc-edge');
+    assert.deepEqual(holds.list().map((h) => h.container), ['tubd-abc-sites']);
+    await s.stop('blog');
+    assert.deepEqual(holds.list(), []);
   });
 
   it('forgets sites whose tubs are gone when it starts', async () => {

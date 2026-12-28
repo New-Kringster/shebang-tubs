@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { RelaySettings, usesHostedRelay } from '../src/relay/dashboard.ts';
+import { Holds } from '../src/parts/hold.ts';
+import { run } from '../src/run.ts';
 
 test('relay choices stay owner-controlled and never return private credentials', async t => {
   const dir = await mkdtemp(path.join(tmpdir(),'relay-choice-'));
@@ -130,4 +132,67 @@ test('combined setup configures MQTT and TURN together without enabling port rel
   assert.deepEqual(setup.switches,{mqtt:true,turn:true,ports:false});
   const off=await settings.change({kind:'toggle',service:'mqtt',enabled:false});
   assert.deepEqual(off.switches,{mqtt:false,turn:true,ports:false});
+});
+
+test('the broker keeps its image through a refresh, until apply or --update',async t=>{
+  const dir=await mkdtemp(path.join(tmpdir(),'relay-image-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const root=path.join(dir,'.tubd','relay'),bin=path.join(dir,'bin');
+  await mkdir(root,{recursive:true});
+  await mkdir(bin);
+  await run('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=relay.example.com',
+    '-addext','subjectAltName=DNS:relay.example.com','-keyout','privkey.pem','-out','fullchain.pem'],{cwd:root});
+  // Docker as setup.ts, a command of its own, finds it: tubd's image, the broker (absent when empty) and the images here.
+  await writeFile(path.join(bin,'docker'),`#!/bin/sh
+case "$1 $2" in
+  "image inspect") case " $IMAGES " in *" \${5} "*) exit 0;; esac; exit 1;;
+esac
+case "$*" in
+  inspect*-broker-1) [ -n "$BROKER" ] && echo "$BROKER";;
+  inspect*) echo tubd:new;;
+esac
+`,{mode:0o755});
+  const setup=async(args:string[],broker='',images='tubd:old tubd:new')=>{
+    await run(process.execPath,[path.join(import.meta.dirname,'../src/relay/setup.ts'),...args],
+      {env:{TUBD_DIR:dir,PATH:bin+':'+process.env.PATH,BROKER:broker,IMAGES:images}});
+    return JSON.parse(await readFile(path.join(root,'compose.json'),'utf8')).services.broker.image;
+  };
+  assert.equal(await setup(['head','relay.example.com','203.0.113.12']),'tubd:new');
+  assert.equal(await setup(['refresh'],'true tubd:old'),'tubd:old');
+  assert.equal(await setup(['add','home'],'true tubd:old'),'tubd:old');
+  assert.equal(await setup(['refresh','--update'],'true tubd:old'),'tubd:new');
+  assert.equal(await setup(['apply'],'true tubd:old'),'tubd:new');
+  assert.equal(await setup(['refresh'],'false tubd:old'),'tubd:new','a stopped broker has nothing to keep');
+  assert.equal(await setup(['refresh'],'true tubd:old','tubd:new'),'tubd:new','a pruned image cannot start again');
+});
+
+test('a broker on an older image waits for the owner',async t=>{
+  const dir=await mkdtemp(path.join(tmpdir(),'relay-held-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const root=path.join(dir,'relay');
+  await mkdir(root);
+  await writeFile(path.join(root,'config.json'),JSON.stringify({owner:{name:'head',routes:[]},members:[]}));
+  const holds=new Holds(dir);
+  let broker='tubd:old', container='';
+  const settings=new RelaySettings(dir,{relayName:undefined,portTargets:()=>[],reloadRelay:async()=>{}},()=>undefined,
+    async()=>{},undefined,undefined,{holds,docker:async args=>{
+      const name=args.at(-1)!;
+      if(!name.endsWith('-broker-1')) return 'tubd:new\n';
+      container=name;
+      if(!broker) throw Error('no such container');
+      return 'true '+broker+'\n';
+    }});
+  await settings.checkBroker();
+  assert.match(container,/^relay-[0-9a-f]{12}-broker-1$/);
+  const waiting=[{part:'relay',container,from:'tubd:old',to:'tubd:new'}];
+  assert.deepEqual(holds.list(),waiting);
+  broker='tubd:new';
+  await settings.change({kind:'toggle',service:'mqtt',enabled:false});
+  assert.deepEqual(holds.list(),[],'looked at again after each change');
+  broker='tubd:old';
+  await settings.checkBroker();
+  assert.deepEqual(holds.list(),waiting);
+  broker='';
+  await settings.checkBroker();
+  assert.deepEqual(holds.list(),[]);
 });

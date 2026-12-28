@@ -153,6 +153,7 @@ export function fakeLoginStore() {
 export function fakeDocker() {
   const calls: { args: string[]; env?: Record<string, string> }[] = [];
   const containers = new Map<string, string>(); // name -> image
+  const stopped = new Set<string>(); // the containers that don't run
   const ports = new Map<string, string>(); // tubd's Caddy: name -> the ports it was made with
   const networks = new Set<string>();
   /** Fails `docker run` of an image, as a port already taken would. */
@@ -169,9 +170,11 @@ export function fakeDocker() {
     if (cmd === 'inspect') {
       const image = containers.get(args.at(-1)!);
       if (!image) throw new Error('no such container');
-      if (args[2].includes('tubd.caddy.ports')) return `true ${image} ${ports.get(args.at(-1)!) ?? ''}`;
-      return args[2].includes('Running') ? `true ${image}` : 'running';
+      const running = !stopped.has(args.at(-1)!);
+      if (args[2].includes('tubd.caddy.ports')) return `${running} ${image} ${ports.get(args.at(-1)!) ?? ''}`;
+      return args[2].includes('Running') ? `${running} ${image}` : running ? 'running' : 'exited';
     }
+    if (cmd === 'start') return (stopped.delete(args.at(-1)!), '');
     if (cmd === 'run') {
       // cloudflared: the image follows `-e TUNNEL_TOKEN`; Caddy: it comes before `caddy run`; frpc: it follows the mounted folder.
       const caddy = args.lastIndexOf('caddy');
@@ -180,12 +183,13 @@ export function fakeDocker() {
       const name = args[args.indexOf('--name') + 1];
       const label = args.find((a) => a.startsWith('tubd.caddy.ports='));
       if (label) ports.set(name, label.split('=')[1]);
+      stopped.delete(name);
       return (containers.set(name, image), 'cid');
     }
     if (cmd === 'rm') return (containers.delete(args.at(-1)!), '');
     return '';
   };
-  return { calls, containers, networks, docker, failRun };
+  return { calls, containers, stopped, networks, docker, failRun };
 }
 
 export const PK = `pk_test_${Buffer.from('happy-cat-12.clerk.accounts.dev$').toString('base64')}`;

@@ -29,6 +29,7 @@ import { JsonHubHost } from '../../mesh/src/host.ts';
 import { HttpError } from '../../mesh/src/http.ts';
 import { Hub, HUB_DEFAULTS } from '../../mesh/src/hub.ts';
 import { ClientBuilds, createHubAgentHandler, hubOwnerRoutes, hubPublicRoutes } from '../../mesh/src/hub-routes.ts';
+import type { Holds } from './parts/hold.ts';
 import { run as defaultRun } from './run.ts';
 import { meshTopology, type HubJoin, type HubMeshApi, type MeshList } from './shebang-services.ts';
 import { connectNetwork } from './docker-net.ts';
@@ -77,6 +78,8 @@ export interface HeadDeps {
   ownerName: () => string;
   /** A small subnet for the head's network when tubd makes it (src/subnets.ts); absent, Docker picks one. */
   subnet?: () => Promise<string>;
+  /** Keeps a running agent on its image until the owner agrees to a newer one; without it the agent is replaced at once. */
+  holds?: Holds;
   meshRoot?: string;
   run?: typeof defaultRun;
   /** The agent's listener inside tubd (default 7174; 0 picks one, for tests). */
@@ -134,7 +137,7 @@ export class MeshHead {
   /**
    * Turns the head on with these settings, or brings it in line with new ones:
    * the hub's state is read once and kept, the agent is (re)made when its port
-   * or image changed. Safe to call again at every start.
+   * or image changed (a new image waits for the owner, with holds). Safe to call again at every start.
    */
   async start(s: HeadSettings, dashboardUrl?: () => string): Promise<void> {
     if (!this.deps.self) throw new HttpError(501, 'a mesh head needs tubd to run in Docker');
@@ -189,6 +192,7 @@ export class MeshHead {
   async stop(): Promise<void> {
     this.settings = undefined;
     await this.run('docker', ['rm', '-f', this.container]).catch(() => undefined);
+    this.deps.holds?.pick('head', this.container, undefined, '');
     if (this.listener) await new Promise<void>((r) => this.listener!.close(() => r()));
     this.listener = undefined;
     if (this.sweeper) clearInterval(this.sweeper);
@@ -252,7 +256,11 @@ export class MeshHead {
     const image = await this.agentImage();
     const want = `${image} ${port}`;
     const have = await this.run('docker', ['inspect', '--format', '{{index .Config.Labels "tubd.mesh-head.want"}} {{.State.Status}}', this.container]).then((o) => o.trim(), () => '');
-    if (have === `${want} running`) return;
+    const [runs = '', onPort, state] = have.split(' ');
+    const running = state === 'running' && onPort === String(port);
+    // Another port needs a new container anyway, so it takes the new image too.
+    const keep = this.deps.holds?.pick('head', this.container, running ? { running, image: runs } : undefined, image) ?? image;
+    if (running && runs === keep) return;
     await this.run('docker', ['rm', '-f', this.container]).catch(() => undefined);
     await this.run('docker', [
       'run', '-d', '--name', this.container, '--restart', 'unless-stopped',

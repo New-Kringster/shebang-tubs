@@ -8,10 +8,11 @@ import { after, before, describe, it } from 'node:test';
 import { Cloudflare } from '../src/cloudflare.ts';
 import { CLOUDFLARE_SCOPES, CloudflareConnect } from '../src/cloudflare-connect.ts';
 import { CloudflareLogin, decodeOriginCert } from '../src/cloudflare-login.ts';
-import { Edge, ingressRules } from '../src/edge.ts';
+import { Edge, ingressRules, type EdgeOptions } from '../src/edge.ts';
 import { cdnHostname } from '../src/cdn.ts';
 import { TubError } from '../src/errors.ts';
 import { buildOverride } from '../src/override.ts';
+import { Holds } from '../src/parts/hold.ts';
 import type { RelayApi, RelayRoute } from '../src/shebang-services.ts';
 import { fakeCloudflare, fakeDocker, fakeLoginStore, originCertPem } from './fakes.ts';
 
@@ -620,7 +621,7 @@ describe('tubs.dev through Shebang services', () => {
   };
   let r: ReturnType<typeof relay>;
   let offered = true;
-  const make = () =>
+  const make = (opts: EdgeOptions = {}) =>
     new Edge(dir, {
       cloudflare: (t) => new Cloudflare(t, cf.fetchFn),
       docker: dk.docker,
@@ -628,6 +629,7 @@ describe('tubs.dev through Shebang services', () => {
       frpcImage: 'frpc:test',
       dashboard: { label: 'sunny-tubs', container: 'tubd-self', port: 7070 },
       relay: () => (offered ? r.api : undefined),
+      ...opts,
     });
 
   before(async () => {
@@ -720,6 +722,33 @@ describe('tubs.dev through Shebang services', () => {
     assert.equal(r.s.relays.size, 0);
     assert.deepEqual(edge.domains, ['example.com']);
     assert.equal(edge.relayName, undefined);
+  });
+
+  it('keeps the frpc that runs until the owner agrees to a newer one', async () => {
+    const holds = new Holds(dir);
+    await make().init();
+    const first = make();
+    await first.init();
+    await first.enableRelay('sunny-tubs');
+    const container = `tubd-${first.instanceId}-tunnel-tubsdev`;
+    const replaced = () => dk.calls.filter((c) => ['rm', 'run'].includes(c.args[0]!) && c.args.includes(container)).length;
+    const before = replaced();
+    const edge = make({ frpcImage: 'frpc:new', holds });
+    await edge.init();
+    await edge.setRoutes([{ tub: 'notes', hostname: 'notes-sunny-tubs.tubs.dev', port: 3000 }]);
+    assert.equal(replaced(), before);
+    assert.deepEqual(dk.calls.filter((c) => c.args.includes(container)).at(-1)!.args, ['restart', container], 'it still learns of new routes');
+    assert.deepEqual(holds.list(), [{ part: 'addresses', container, from: 'frpc:test', to: 'frpc:new' }]);
+    await holds.approve('addresses');
+    await edge.reloadRelay();
+    assert.equal(dk.containers.get(container), 'frpc:new');
+    assert.deepEqual(holds.list(), []);
+    // Before shebang services 0.2.0 this was cloudflared: another program doesn't wait.
+    await holds.done('addresses');
+    dk.containers.set(container, 'cloudflared:test');
+    await edge.reloadRelay();
+    assert.equal(dk.containers.get(container), 'frpc:new');
+    await edge.disable('tubs.dev');
   });
 });
 
@@ -859,6 +888,94 @@ describe('traffic analytics: tubd\'s Caddy in front of the tunnels', () => {
     await edge.setRoutes([{ tub: 'notes', hostname: 'notes.example.com', port: 3000 }]);
     assert.equal(dk.containers.has(caddy), false);
     front = true;
+  });
+});
+
+describe('a newer tubd with newer images', () => {
+  const TOKEN = 'cf-good-token';
+  const notes = { tub: 'notes', hostname: 'notes.example.com', port: 3000 };
+  const blog = { tub: 'blog', hostname: 'blog.example.com', port: 80 };
+
+  /** An instance with a tunnel and Caddy in front, both on the older images, and a newer tubd on the same state. */
+  async function upgrade(t: { after: (fn: () => Promise<void>) => void }) {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-held-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const cf = fakeCloudflare(TOKEN), dk = fakeDocker();
+    const make = (opts: EdgeOptions) => new Edge(dir, { cloudflare: (x) => new Cloudflare(x, cf.fetchFn), docker: dk.docker, front: () => true, ...opts });
+    const old = make({ image: 'cloudflared:old', caddyImage: 'caddy:old' });
+    await old.init();
+    await old.enable('example.com', TOKEN);
+    await old.setRoutes([notes]);
+    const holds = new Holds(dir);
+    const replaced = () => dk.calls.filter((c) => ['rm', 'run', 'pull'].includes(c.args[0]!)).length;
+    return {
+      dk, holds, replaced, before: replaced(),
+      connector: `tubd-${old.instanceId}-tunnel`, caddy: `tubd-${old.instanceId}-caddy`,
+      edge: make({ image: 'cloudflared:new', caddyImage: 'caddy:new', holds }),
+      without: () => make({ image: 'cloudflared:new', caddyImage: 'caddy:new' }),
+    };
+  }
+
+  it('leaves the connector and Caddy running, reloads Caddy, and names both', async (t) => {
+    const { dk, holds, replaced, before, connector, caddy, edge } = await upgrade(t);
+    await edge.init();
+    await edge.setRoutes([notes]);
+    await edge.setRoutes([notes, blog]);
+    assert.equal(replaced(), before);
+    assert.deepEqual(dk.calls.at(-1)!.args.slice(0, 4), ['exec', caddy, 'caddy', 'reload'], 'a new address still reaches the older Caddy');
+    assert.deepEqual(holds.list(), [
+      { part: 'addresses', container: connector, from: 'cloudflared:old', to: 'cloudflared:new' },
+      { part: 'addresses', container: caddy, from: 'caddy:old', to: 'caddy:new' },
+    ]);
+  });
+
+  it('replaces them once the owner agrees, without a change of routes', async (t) => {
+    const { dk, holds, connector, caddy, edge } = await upgrade(t);
+    await edge.init();
+    await edge.setRoutes([notes]);
+    await holds.approve('addresses');
+    await edge.ensureConnector();
+    await edge.setRoutes([notes]);
+    assert.equal(dk.containers.get(connector), 'cloudflared:new');
+    assert.equal(dk.containers.get(caddy), 'caddy:new');
+    assert.deepEqual(holds.list(), []);
+  });
+
+  it('gives Caddy the new image when the ports it publishes change', async (t) => {
+    const { dk, holds, connector, caddy, edge } = await upgrade(t);
+    await edge.init();
+    await edge.setRoutes([notes]);
+    await edge.addProxy({ domain: 'example.org', kind: 'direct' });
+    assert.equal(dk.containers.get(caddy), 'caddy:new');
+    assert.deepEqual(holds.list().map((h) => h.container), [connector]);
+  });
+
+  it('replaces the ones that were stopped: they carry nothing', async (t) => {
+    const { dk, holds, connector, caddy, edge } = await upgrade(t);
+    dk.stopped.add(connector).add(caddy);
+    await edge.init();
+    await edge.setRoutes([notes]);
+    assert.equal(dk.containers.get(connector), 'cloudflared:new');
+    assert.equal(dk.containers.get(caddy), 'caddy:new');
+    assert.deepEqual(holds.list(), []);
+  });
+
+  it('has nothing waiting for a domain that was disconnected', async (t) => {
+    const { holds, edge } = await upgrade(t);
+    await edge.init();
+    await edge.setRoutes([notes]);
+    assert.equal(holds.list().length, 2);
+    await edge.disable();
+    assert.deepEqual(holds.list(), []);
+  });
+
+  it('replaces them at once without holds', async (t) => {
+    const { dk, connector, caddy, without } = await upgrade(t);
+    const edge = without();
+    await edge.init();
+    await edge.setRoutes([notes]);
+    assert.equal(dk.containers.get(connector), 'cloudflared:new');
+    assert.equal(dk.containers.get(caddy), 'caddy:new');
   });
 });
 

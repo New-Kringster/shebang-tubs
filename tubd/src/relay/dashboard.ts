@@ -13,10 +13,12 @@ import { TubError } from '../errors.ts';
 import { run } from '../run.ts';
 import { tubAlias, type Edge } from '../edge.ts';
 import type { ShebangServices } from '../shebang-services.ts';
-import { checkMember } from './setup.ts';
+import type { Holds } from '../parts/hold.ts';
+import { brokerImages, checkMember, relayProject } from './setup.ts';
 
 type Member = Parameters<typeof checkMember>[0];
 type Cmd = (args: string[], input?: string) => Promise<void>;
+type Images = {holds: Holds; docker?: (args: string[]) => Promise<string>};
 const digest = (s: string) => createHash('sha256').update(s).digest('hex');
 const memberView = ({ name, host, routes, control }: Member) => ({
   name, host, control, routes: routes.map(({ type, remotePort, localPort }) => ({ type, remotePort, localPort })),
@@ -50,6 +52,7 @@ export class RelaySettings {
   private edge: Pick<Edge,'relayName'|'portTargets'|'reloadRelay'> & Partial<Pick<Edge,'shareTargets'|'shareDomains'|'setSharedHosts'|'friendProvider'|'friendTargets'|'friendAssignments'|'refreshFriend'>>;
   private hosted: () => Pick<ShebangServices,'relayPorts'> | undefined;
   private command: Cmd;
+  private images?: Images;
   private allowed: (id:string)=>boolean;
   private directory?: import('./directory.ts').InstanceDirectory;
 
@@ -166,7 +169,8 @@ export class RelaySettings {
     if (this.directory) void this.headHost().then(host=>this.directory?.sync(host)).catch(()=>{});
   }
 
-  constructor(dir: string, edge: RelaySettings['edge'], hosted: RelaySettings['hosted'], command?: Cmd, directory?: RelaySettings["directory"], allowed: (id:string)=>boolean = () => true) {
+  constructor(dir: string, edge: RelaySettings['edge'], hosted: RelaySettings['hosted'], command?: Cmd, directory?: RelaySettings["directory"], allowed: (id:string)=>boolean = () => true, images?: Images) {
+    this.images = images;
     this.allowed = allowed;
     this.directory = directory;
     this.dir = dir;
@@ -188,13 +192,27 @@ export class RelaySettings {
     };
     this.edge = edge;
     this.hosted = hosted;
-    this.command = command ?? (async (args, input) => {
+    const setup = command ?? (async (args: string[], input?: string) => {
       try {
         await run(process.execPath,[path.join(import.meta.dirname,'setup.ts'), ...args],{input});
       } catch {
         throw new TubError(409,'Relay setup failed. Check the TLS certificate, Docker and port availability, then retry.');
       }
     });
+    this.command = async (args, input) => {
+      try { await setup(args, input); }
+      finally { await this.checkBroker(); }
+    };
+  }
+
+  /** The broker runs tubd's own image: names it in the holds while it runs an older one. */
+  async checkBroker() {
+    if (!this.images) return;
+    const {holds,docker=(args:string[])=>run('docker',args)}=this.images;
+    try {
+      const {container,current,found}=await brokerImages(this.root,docker);
+      holds.pick('relay',container,found,current);
+    } catch(err){ console.error('relay broker not checked: '+(err as Error).message); }
   }
 
   private async file(name: string) {
@@ -206,7 +224,7 @@ export class RelaySettings {
     const snapshot=JSON.parse(await this.file('data/usage.json')??'{}') as {at:number;stats:Record<string,ShareUsage>};
     if(!snapshot.at||Date.now()-snapshot.at>15000)return {};
     if(turn && Object.keys(snapshot.stats).length){
-      const project='relay-'+digest(this.root).slice(0,12);
+      const project=relayProject(this.root);
       const ids=await run('docker',['exec',project+'-turn-1','timeout','3','bash','-c',turnSessionQuery]).catch(()=>undefined);
       if(ids!==undefined){
         const active=ids.trim().split('\n');

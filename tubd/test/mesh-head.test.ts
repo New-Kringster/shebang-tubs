@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { InstanceSettings } from '../src/instance.ts';
+import { Holds } from '../src/parts/hold.ts';
 import { TubStore } from '../src/store.ts';
 import { ShebangServices } from '../src/shebang-services.ts';
 import { checkJoinCode, enrollSidecar, joinedHead, MESH_ROOT, MeshHead, OWN_HEAD_SERVER } from '../src/mesh-head.ts';
@@ -111,6 +112,59 @@ test('own head: the agent with its port and image, tubd on the head\'s network, 
     await head.close();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('own head: a running agent keeps its image until the owner agrees or moves the port', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-head-'));
+  const docker = fakeDocker();
+  const root = await meshRoot(dir);
+  const holds = new Holds(dir);
+  const heads: MeshHead[] = [];
+  t.after(async () => {
+    for (const h of heads) await h.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const at = (port: number) => ({ endpoint: `mesh.example.com:${port}`, port, publicUrl: 'https://tub.example.com' });
+  const make = () => {
+    const h = new MeshHead({ stateDir: dir, id: () => 'abc123', self: 'tubd-container', ownerName: () => 'braven', meshRoot: root, run: docker.run, agentPort: 0, holds });
+    heads.push(h);
+    return h;
+  };
+  const image = () => docker.world.agent.split(' ')[0]!;
+  const OLD = 'shebang-tubs/mesh-hub:0123456789ab';
+  /** The agent as an older tubd left it, its image pruned since, and what a newer one replaces. */
+  const upgrade = () => {
+    docker.world.agent = `${OLD} 51820 running`;
+    docker.world.image = false;
+    docker.calls.length = 0;
+  };
+  const replaced = () => docker.calls.filter((c) => ['rm', 'run'].includes(c[0]!));
+
+  upgrade();
+  const head = make();
+  await head.start(at(51820));
+  assert.deepEqual(replaced(), []);
+  const [held] = holds.list();
+  assert.deepEqual({ ...held, to: '' }, { part: 'head', container: 'tubd-abc123-hub', from: OLD, to: '' });
+  assert.match(held!.to, /^shebang-tubs\/mesh-hub:[0-9a-f]{12}$/);
+  await holds.approve('head');
+  await head.start(at(51820));
+  assert.equal(image(), held!.to);
+  assert.deepEqual(holds.list(), []);
+
+  await holds.done('head');
+  upgrade();
+  await head.start(at(51820));
+  assert.equal(image(), OLD);
+  await head.start(at(51900));
+  assert.equal(image(), held!.to, 'a new port needs a new container anyway');
+  assert.deepEqual(holds.list(), []);
+
+  upgrade();
+  await head.start(at(51820));
+  assert.equal(holds.list().length, 1);
+  await head.stop();
+  assert.deepEqual(holds.list(), [], 'off: nothing runs, so nothing waits');
 });
 
 test('own head: its tubs join over the head\'s network with a single-use code, and the machines\' routes answer only while it is on', async () => {
