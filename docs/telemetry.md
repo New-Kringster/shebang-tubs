@@ -156,21 +156,35 @@ Instances trust only the public key their core was built with. The current list 
 
 `leaked` is required. Set it to `true` if anyone else could have had the key. The commands still check the signature and reject any other list signed with the old key. With `"leaked": true`, they use only the list's version. The next update must include a new build of every part. Review changes to `old-keys.json` as carefully as changes to `keys.ts`. Remove the entry after the next update.
 
-**Nightly, after a leak.** Anyone who has the key and can change the releases can replace a file, the list on `nightly` and the list on that version's release together. Comparing the copies proves nothing.
+**Nightly, after a leak.** Anyone with the key and access to the releases can replace a file, the list on `nightly` and the list on that version's release together. Comparing the copies proves nothing. Instances check every five minutes. Remove the list before you rebuild anything, in this order.
 
-1. Stop the nightly job and delete its signing key from GitHub's secrets. Revoke every token that could change the releases.
-2. Check which nightly releases exist, which ones you built and when their files last changed. Note which nightlies were published or changed after the key could have leaked. A stable instance rejects a changed file because the stable key signed its hash. If any file in a stable release changed, publish a new stable version.
-3. Create a new key with `node ops/make-key.mjs nightly FILE`.
-4. Download the list from the `nightly` release only to get its hash. Commit the new public key and the entry in `old-keys.json` with `"leaked": true`.
-5. Rebuild every part on both machines without `--previous` or `--parts`. Join and sign with the new key.
-6. Publish. If the command says your version is not newer or a list's signature is wrong, someone may have put a list there that you didn't make. Do step 7 first for all nightly releases, then publish again. Leave the entry in `old-keys.json`.
-7. Delete every nightly release that you didn't sign with the new key. Delete `nightly` too if you haven't published yet. The new nightly needs none of them.
+1. Stop the nightly job and cancel its runs. Delete its signing key from GitHub's secrets. Revoke every token and key that could change releases.
+2. Save what's there now. You need it for steps 5, 6 and 9, and step 3 deletes it. If you start again later, use a new folder. These commands record every release, the time and hash of each file, and the list on `nightly`.
+
+   ```bash
+   mkdir ../leak
+   gh release list --repo New-Kringster/shebang-tubs --limit 1000 --json tagName --jq '.[].tagName' | while read -r tag; do
+     gh release view "$tag" --repo New-Kringster/shebang-tubs --json tagName,isDraft,isPrerelease,author,createdAt,publishedAt,assets >> ../leak/releases.json
+   done
+   gh release download nightly --repo New-Kringster/shebang-tubs --pattern tubs.signed.json --dir ../leak
+   ```
+
+   Note which nightlies you built. Note which came out or changed after the key could have leaked.
+3. Delete `nightly`, every release with `-nightly.` in its tag, and every other release you didn't make. Include drafts. Never publish a draft you didn't make.
 
    ```bash
    gh release delete TAG --repo New-Kringster/shebang-tubs --yes --cleanup-tag
+   gh release list --repo New-Kringster/shebang-tubs --limit 1000
    ```
-8. Notify everyone running a nightly. Their instance still trusts the leaked key and rejects the new nightlies. They must install the new nightly or a stable version by hand. If an instance installed a nightly from step 2 that you can't vouch for, someone else's code may have run on it. They should treat that machine as compromised and replace the passwords and keys on it.
-9. Give the nightly job the new key and restart it.
+
+   Even if the first command reports an error, use the second command to check. Continue when none of those releases appear on the list.
+4. Check recent commits on `main` and the files in `.github/workflows`. A token that can change releases can often push commits too. Build only from commits you know.
+5. Check the stable releases in `releases.json`. Stable instances reject a changed file because the stable key signed its hash. If a file changed, build a new stable version with every part, without `--previous`. Delete the changed release, then publish the new version.
+6. Make a new key with `node ops/make-key.mjs nightly FILE`. Commit the new public key and the entry in `old-keys.json`. Include the hash of `../leak/tubs.signed.json` and `"leaked": true` in the entry. If `nightly` had no list, leave the entry out.
+7. Build every part on both machines. Omit `--previous` and `--parts`. Join and sign with the new key.
+8. List the releases again. If a nightly you didn't make is there, someone still has access: start again at step 1. If not, publish. If the command refuses because a release or list is already on GitHub, go back to step 3, whatever the message says. Then publish again. Never make a `nightly` draft public that you didn't make, even if the message suggests it.
+9. Tell everyone with a nightly. Their instance still trusts the leaked key and rejects new nightlies. They must install the new nightly or a stable version by hand. Someone can swap a file and put it back. A release that looks right proves nothing. If an instance installed any nightly after the key could have leaked, someone else's code may have run there. Treat that machine as compromised. Replace the passwords and keys on it.
+10. Give the nightly job the new key and start it again.
 
 **Stable, planned.** Instances can update only if you sign the update that brings the new public key with the old key.
 
