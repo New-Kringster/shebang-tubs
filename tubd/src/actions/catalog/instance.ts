@@ -83,7 +83,7 @@ export const instanceActions: Action[] = [
   action({
     // Titled with the words on its button (web/app.js): the title is also its receipt.
     id:'updates.finish', method:'POST', path:'/v1/updates/finish', group:'owner', destructive:true,
-    title:'Finish update', doc:'Does every restart in `waiting` (GET /v1/updates), one after another. It answers {started: true} once it has begun, because it can cut the caller\'s own connection: follow `restarts` in GET /v1/updates. 409 while a tub is busy, when it runs already, or when a tub here that isn\'t in tubs would restart. It restarts only the tubs found when it was called: one that needs it later is left waiting. The first failure stops it, and another call goes on from there.',
+    title:'Finish update', doc:'Does every restart in `waiting` (GET /v1/updates), one after another. For agents: ask the owner first, and send the tubs they agreed to in tubs, because without it everything that waits restarts. It answers {started: true} once it has begun, because it can cut the caller\'s own connection: follow `restarts` in GET /v1/updates. 409 while a tub is busy, when it runs already, or when a tub here that isn\'t in tubs would restart. It restarts only the tubs found when it was called: one that needs it later is left waiting. The first failure stops it, and another call goes on from there.',
     input:{tubs:s.opt(s.strs('the tubs the owner agreed to restart; without it, all that need it'))}, run:async ({tubs},_c,d)=>{
       await d.store.finishRestarts({wait:false,...(tubs?{shown:tubs}:{})});
       return {started:true};

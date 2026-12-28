@@ -200,7 +200,7 @@ describe('over HTTP', () => {
     assert.deepEqual((await call(owner(), 'GET', '/v1/ui/requests')).body, []);
   });
 
-  it('an agent that can do the rest of Updates may ask the owner to finish the waiting restarts', async () => {
+  it('the Updates card can be asked for by the restarts it finishes', async () => {
     const { who } = await agent();
     const asked = await call(who, 'POST', '/v1/ui/requests', { card: 'updates', needs: 'updates.finish', why: 'two tubs still run the older gateway' });
     assert.equal(asked.status, 200, JSON.stringify(asked.body));
