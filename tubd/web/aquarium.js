@@ -82,6 +82,7 @@ const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
 
 /**
  * Fills `canvas` (fixed, behind the page) with the aquarium until it leaves the document.
+ * It rests while the canvas is `hidden`.
  * While `quiet()` says so it is only open water: no tub, no jellyfish, nothing to feed.
  * Returns a function that redraws it at once (after `quiet` changes, say).
  * @param {HTMLCanvasElement} canvas @param {() => boolean} [quiet]
@@ -704,7 +705,7 @@ export function aquarium(canvas, quiet = () => false) {
   };
   /** Food, dropped where someone clicks open water (not the form). @param {PointerEvent} e */
   const onDown = (e) => {
-    if (quiet()) return;
+    if (canvas.hidden || quiet()) return;
     if (e.target instanceof Element && e.target.closest('button, a, input, label, select, textarea, dialog, .auth')) return;
     const x = e.clientX / CW;
     const y = e.clientY / LINE;
@@ -733,14 +734,16 @@ export function aquarium(canvas, quiet = () => false) {
       removeEventListener('pointerdown', onDown);
       return;
     }
-    step(Math.min((now - last) / 1000, 0.1));
+    requestAnimationFrame(frame);
+    const passed = Math.min((now - last) / 1000, 0.1);
     last = now;
+    if (canvas.hidden) return; // switched off in Settings
+    step(passed);
     // An LED board's pace: the dots redraw fifteen times a second.
     if (now - drawn > 1000 / 15) {
       drawn = now;
       paint();
     }
-    requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
   return paint;

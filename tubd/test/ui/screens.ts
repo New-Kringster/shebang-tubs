@@ -342,6 +342,9 @@ export const SCREENS: Screen[] = [
   } },
   { name:'settings-menu', hash:'#/settings', ready:'.set-nav', screenOnly:true },
   { name:'settings-general', hash:'#/settings/general', ready:'.update-panel' },
+  { name:'settings-general-aquarium-off', hash:'#/settings/general', ready:'.update-panel', then: async p => {
+    await p.getByRole('switch', { name: 'Show aquarium' }).click();
+  } },
   { name:'settings-apps', hash:'#/settings/apps', ready:'.signin-row' },
   { name:'settings-network-public', mode:'network-public', hash:'#/settings/network', ready:'.mesh-current .svc-reading' },
   { name:'settings-network', hash:'#/settings/network', ready:'.tunnel-row:not(.loading-row)' },
