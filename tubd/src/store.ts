@@ -1937,6 +1937,36 @@ export class TubStore {
     }
   }
 
+  /**
+   * Starts the services Docker gave up on when this machine came back up. One
+   * that shares another container's network (a tub's app, in its mesh sidecar)
+   * can't start before it; Docker starts them in any order, tries once, and
+   * leaves the loser off. Only those: not one the owner stopped, nor one that
+   * doesn't ask to be restarted. Run at start and every minute.
+   */
+  async startStranded(): Promise<string[]> {
+    const names = new Map(Object.keys((await this.state.read()).tubs).map((name) => [`${PROJECT_PREFIX}${name}`, name]));
+    const ids = (await run('docker', ['ps', '-aq', '--no-trunc', '--filter', 'status=exited', '--filter', 'label=com.docker.compose.project'])).trim().split('\n').filter(Boolean);
+    if (!ids.length) return [];
+    const started: string[] = [];
+    // One removed meanwhile makes inspect fail: the next minute asks again.
+    const found = JSON.parse(await run('docker', ['inspect', ...ids])) as { Id: string; Config: { Labels: Record<string, string> }; HostConfig: { NetworkMode: string; RestartPolicy: { Name: string } }; State: { Error: string } }[];
+    for (const c of found) {
+      const name = names.get(c.Config.Labels['com.docker.compose.project'] ?? ''), service = c.Config.Labels['com.docker.compose.service'];
+      if (!name || !service || this.activity.has(name)) continue;
+      if (!c.HostConfig.NetworkMode.startsWith('container:') || !/cannot join network namespace of a non[- ]running container/i.test(c.State.Error)) continue;
+      if (!['always', 'unless-stopped'].includes(c.HostConfig.RestartPolicy.Name)) continue;
+      const host = c.HostConfig.NetworkMode.slice('container:'.length);
+      if ((await run('docker', ['inspect', '-f', '{{.State.Running}}', host]).catch(() => '')).trim() !== 'true') continue;
+      const began = Date.now();
+      const error = await run('docker', ['start', c.Id]).then(() => undefined, (e: Error) => e.message);
+      if (error) console.error(`${name}: ${service} not started again: ${error}`);
+      else started.push(`${name}/${service}`);
+      await this.cfg.activity?.add({ actor: 'tubd', summary: `Started ${service} of ${name} again after a restart`, tub: name, ok: !error, ...(error ? { error } : {}), ms: Date.now() - began });
+    }
+    return started;
+  }
+
   /** Whether a new tub gets a disk of its own: the owner hasn't switched them off, and this machine can. */
   private async disksWanted(): Promise<boolean> {
     if (!this.cfg.disks || this.cfg.instance?.disks === false) return false;

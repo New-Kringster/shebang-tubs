@@ -336,6 +336,11 @@ await store.syncHooks().catch((e: Error) => console.error(`webhooks not updated:
 void store.startMobile().catch((e: Error) => console.error(`mobile connect: ${e.message}`));
 // Disks first: a tub's data/ must be its disk before anything uses it.
 await store.startDisks().catch((e: Error) => console.error(`disks: ${e.message}`));
+// Apps that lost the race with their mesh sidecar when the machine came up. The sidecar may still be starting: look again soon, then every minute.
+const stranded = () => void store.startStranded().catch((e: Error) => console.error(`stopped apps: ${e.message}`));
+stranded();
+setTimeout(stranded, 15_000).unref();
+setInterval(stranded, 60_000).unref();
 // Limits live in systemd's runtime state, which a reboot clears: set them again.
 void store.startLimits().catch((e: Error) => console.error(`limits: ${e.message}`));
 // The mesh switch: tubs join or leave in the background (an older instance's tubs keep their place).
