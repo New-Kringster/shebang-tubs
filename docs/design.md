@@ -342,6 +342,11 @@ tubd side (inbox variables, heartbeat, status-page switch) is not wired yet.
    machine reports `<tub>-<instance>` as its hostname; tubd finds it in `GET
    /v1/mesh` by that and deletes it by id when the tub is switched off or
    deleted. The linter skips the sidecar (it is tubd's, not the tub's).
+   After a reboot Docker starts containers in any order and tries each once,
+   so an app tried before its sidecar stayed off ("cannot join network
+   namespace of a non running container"). tubd starts those again at its own
+   start and every minute (`startStranded`): only with that error, only a
+   service that asks to be restarted, and only once the sidecar runs.
    Limits (shebang services 0.3.2, Braven's call): direct connections are
    unlimited; traffic that has to go through Shebang's relay (its own derper,
    no public Tailscale relays) is capped at 10 Mbit/s per machine for
