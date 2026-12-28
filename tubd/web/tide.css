@@ -5116,8 +5116,8 @@ button.net-empty:hover :is(.net-ic, .net-name) { color: var(--ink); text-decorat
 
 /* ----------------------------------------------------------------------------
    Something an agent needs from the owner: a real card, or one step of a few.
-   The card stands on the darkened page without its box or its heading, which
-   the popup's title says already.
+   The card keeps the frame Settings gives it, without its heading, which the
+   popup's title says already.
    ---------------------------------------------------------------------------- */
 body dialog.popup.summon-wide { --popup-w: 680px; }
 .summon-stage, .summon-step { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
