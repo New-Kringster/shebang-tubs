@@ -56,7 +56,7 @@ export interface SetupRecord {
   /**
    * Answered, and about to be started (or updated). Kept until that is done, so a restart of tubd in between doesn't
    * lose it. With `hold` nothing of it runs yet; without, the new version is in place and being started. `rebuild`: it
-   * was stopped, so it stays stopped until someone starts it.
+   * was stopped, so it stays stopped until someone starts it, which builds it with its answers.
    */
   go?: 'start' | 'update' | 'rebuild';
   /** With `go`: it has never run, so a start that fails holds it again. */

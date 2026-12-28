@@ -422,7 +422,7 @@ async function serviceNames(dir: string): Promise<string[]> {
 
 /** What deploy --wait answers. */
 export interface HealthWait {
-  /** setup: it starts once its owner has set it up. */
+  /** setup: it waits for its owner to set it up, or to start it if it was stopped after that. */
   state: 'healthy' | 'failed' | 'timeout' | 'setup';
   /** The service that failed. */
   service?: string;
@@ -5282,6 +5282,11 @@ export class TubStore {
       if (expected && state.tubs[name]!.createdAt !== expected) throw new TubError(409, 'deployment changed');
       // An explicit stop supersedes an interrupted automatic upgrade.
       await rm(this.restartMark(name, state.tubs[name]), { force: true });
+      // And a start after its setup that hasn't happened yet.
+      if (state.tubs[name]!.setup?.go === 'start') {
+        await this.dropStart(name, state.tubs[name]!);
+        await this.state.write(state);
+      }
       await this.compose(name, this.tubDir(name), state.tubs[name]).stop();
     });
   }
@@ -5353,7 +5358,7 @@ export class TubStore {
         const dir = this.tubDir(name);
         const rec = (await this.known(name)).tubs[name]!;
         if (rec.setup?.hold && rec.setup.failed) return { state: 'failed', reason: `${name} did not start after its setup: ${rec.setup.failed}`, services: [], ms: Date.now() - began };
-        if (rec.setup?.hold) return { state: 'setup', reason: rec.setup.go ? `${name} is set up and starts shortly` : `${name} starts once its owner has set it up`, services: [], ms: Date.now() - began };
+        if (rec.setup?.hold) return { state: 'setup', reason: rec.setup.go === 'start' ? `${name} is set up and starts shortly` : rec.setup.go ? `${name} is set up, but it was stopped` : `${name} starts once its owner has set it up`, services: [], ms: Date.now() - began };
         const meta = await readMeta(dir);
         listeners = new Map(meta.publics.map(p => [p.service, 'its published port']));
         if (!meta.public && (await this.known(name)).tubs[name]?.mesh) {
@@ -6045,7 +6050,10 @@ export class TubStore {
         if (!open.length) finished = await this.finishSetup(name, rec);
         else if (opts.apply && rec.setup.hold && !open.some((x) => x.required)) finished = this.release(name, rec);
         await this.state.write(state);
-      } else if (opts.apply && changed.length && (rec.setup?.failed || (rec.setup?.go === 'rebuild' && (await this.isUp(name, rec))))) finished = { starts: true, after: () => this.carryOn(name, 'start') };
+      } else if (opts.apply && changed.length && (rec.setup?.failed || (rec.setup?.go === 'rebuild' && (await this.isUp(name, rec))))) {
+        finished = { ...this.release(name, rec), starts: true };
+        await this.state.write(state);
+      }
       // A stopped tub stays stopped: it reads the values when it starts.
       const compose = this.compose(name, dir, rec);
       if (opts.apply && changed.length && (await compose.ps().catch(() => [])).some((x) => x.state === 'running' || x.state === 'restarting')) {
@@ -6086,7 +6094,7 @@ export class TubStore {
     const open = await this.openSetup('', draft, staging, meta);
     const asks = this.asksOwner(opts);
     // Everything that can be asked was: only what it can't start without holds it now.
-    const answered = was?.go === 'start';
+    const answered = was?.go === 'start' || (!!was?.hold && was.go === 'rebuild');
     if (was?.hold && !asks && !answered) throw new TubError(409, 'its owner has not set it up yet');
     const askFirst = opts.askFirst || opts.by === 'owner' || was?.hold;
     const hold = asks && (!prev || !!was?.hold) && open.some((x) => x.required || (askFirst && !answered));
@@ -6152,6 +6160,18 @@ export class TubStore {
     await this.state.write(state);
   }
 
+  /** A start after setup that isn't to happen now: the caller writes the state. Start still does all of it. */
+  private async dropStart(name: string, rec: TubRecord): Promise<void> {
+    const setup = rec.setup!;
+    // It never ran: it stays off, with its answers.
+    if (setup.hold || setup.first) Object.assign(setup, { hold: true, go: 'rebuild' });
+    // What is still open (or can't be read now) stays open.
+    else if ((await this.openSetup(name, rec).catch(() => [undefined])).length) delete setup.go;
+    // Its image still lacks the answer: the next start builds it.
+    else if (setup.rebuild) setup.go = 'rebuild';
+    else delete rec.setup;
+  }
+
   /** Apps whose start waits for a part of tubd that is still being downloaded, and which. */
   private readonly awaiting = new Map<string, WantedPart>();
 
@@ -6159,7 +6179,7 @@ export class TubStore {
   private async partMissing(part: WantedPart | undefined): Promise<boolean> {
     try {
       if (part === 'sites') await sitesImage(this.cfg.sitesBin);
-      if (part === 'gateway') await this.cfg.gatewayImage?.();
+      if (part === 'gateway') await this.meshHere();
       return false;
     } catch (err) {
       return err instanceof NotHere;
@@ -6177,10 +6197,13 @@ export class TubStore {
       if (!(await this.state.read()).tubs[name]?.setup?.go) return void this.carrying.delete(name);
       try {
         if (go === 'update') await this.checkSource(name, { force: true });
-        else await this.busy(name, 'starting', () => this.launch(name));
+        else await this.busy(name, 'starting', async () => {
+          // Its owner can have started or stopped it while this waited its turn.
+          if ((await this.state.read()).tubs[name]?.setup?.go === 'start') await this.launch(name);
+        });
       } catch (e) {
         console.error(`${name}: ${(e as Error).message}`);
-        if (!this.awaiting.has(name)) void this.cfg.alerts?.emit('deploy.failed', { tub: name, title: go === 'update' ? `${name} was not updated after its setup` : `${name} did not start after its setup`, detail: (e as Error).message, key: `deploy.failed:${name}` });
+        if (!(go === 'start' && e instanceof NotHere)) void this.cfg.alerts?.emit('deploy.failed', { tub: name, title: go === 'update' ? `${name} was not updated after its setup` : `${name} did not start after its setup`, detail: (e as Error).message, key: `deploy.failed:${name}` });
         template = undefined;
       }
       if (go === 'update') {
@@ -6239,11 +6262,8 @@ export class TubStore {
           await this.holdAgain(name, now, err as Error);
           throw err;
         }
-        // It runs as it was; what is still open (or can't be read now) stays open.
-        if ((await this.openSetup(name, { ...now.tubs[name]!, setup: { ...left } }).catch(() => [undefined])).length) delete left.go;
-        // Its image still lacks the answer: the next start builds it.
-        else if (left.rebuild) left.go = 'rebuild';
-        else delete now.tubs[name]!.setup;
+        // It runs as it was.
+        await this.dropStart(name, now.tubs[name]!);
         await this.state.write(now);
       }
       throw err;

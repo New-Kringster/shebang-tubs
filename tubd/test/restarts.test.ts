@@ -10,6 +10,7 @@ import { registry } from '../src/actions/catalog/index.ts';
 import { applyPack } from '../src/buildpacks.ts';
 import { readMeta } from '../src/meta.ts';
 import { Holds } from '../src/parts/hold.ts';
+import { NotHere } from '../src/parts/wanted.ts';
 import { MeshHead, OWN_HEAD_SERVER } from '../src/mesh-head.ts';
 import { keepGateway } from '../src/mesh-gateway.ts';
 import { SharedSites } from '../src/shared-sites.ts';
@@ -997,8 +998,16 @@ test('a site whose first start failed opens only when its owner starts it', asyn
   assert.deepEqual(await sharedSites.open(), ['blog']);
 });
 
+interface Inside {
+  launch(name: string): Promise<void>;
+  carryOn(name: string, go: string): void;
+  exclusive(fn: () => Promise<void>): Promise<void>;
+  deployStaged(): Promise<never>;
+  carrying: Set<string>;
+}
+
 /** A files-only site, blog, on an instance whose parts can be missing. */
-async function withSite(t: TestContext, tubs: Record<string, Tub> = {}) {
+async function withSite(t: TestContext, tubs: Record<string, Tub> = {}, extra: Partial<StoreConfig> = {}) {
   const own = await mkdtemp(path.join(os.tmpdir(), 'tubd-restarts-site-'));
   t.after(() => rm(own, { recursive: true, force: true }));
   t.mock.method(console, 'error', () => undefined);
@@ -1008,6 +1017,7 @@ async function withSite(t: TestContext, tubs: Record<string, Tub> = {}) {
   const at = await upgraded(t, { blog: { port: 21001 }, ...tubs }, {
     holds, sharedSites, sitesBin: parts.wanted,
     alerts: { emit: async (kind: string) => void alerts.push(kind), resolve: async () => undefined } as never,
+    ...extra,
   });
   const blog = path.join(at.dir, 'tubs/blog');
   await rm(path.join(blog, 'compose.yaml'));
@@ -1016,7 +1026,7 @@ async function withSite(t: TestContext, tubs: Record<string, Tub> = {}) {
   await writeFile(path.join(blog, 'index.html'), 'hi');
   // Each start of an app whose setup is answered.
   const launches: string[] = [];
-  const inside = at.store as unknown as { launch(name: string): Promise<void>; carrying: Set<string> };
+  const inside = at.store as unknown as Inside;
   const launch = inside.launch.bind(at.store);
   inside.launch = (name) => {
     launches.push(name);
@@ -1062,6 +1072,147 @@ test('an app whose owner has answered waits for a part that is on its way, and s
     assert.equal((await tubsOf(state)).blog!.setup, undefined);
     assert.deepEqual([launches.length, (await store.deploys.list('blog')).map((d) => d.ok), alerts.filter((a) => a !== 'deploy.done')], [3, [true], []]);
   }
+});
+
+test('an app stopped while its start waits for a part stays off until someone starts it', async (t) => {
+  const { store, state, parts, alerts, launches, idle, site, again } = await withSite(t);
+  await setup(state, { blog: { hold: true, go: 'start' } });
+  await store.settleSetups();
+  await idle();
+  await store.stop('blog');
+  parts.come();
+  await store.settleSetups();
+  await idle();
+  // The next tubd leaves it off too.
+  const next = again();
+  await next.startSites();
+  await next.settleSetups();
+  assert.equal((next as unknown as Inside).carrying.size, 0);
+  assert.deepEqual([site(), launches], [undefined, ['blog']]);
+  assert.equal((await store.get('blog')).setup, undefined, 'its page shows a stopped app');
+  const { state: health, reason } = await store.waitHealthy('blog');
+  assert.deepEqual([health, reason], ['setup', 'blog is set up, but it was stopped']);
+  await store.start('blog');
+  assert.equal(site(), 'running');
+  assert.equal((await tubsOf(state)).blog!.setup, undefined);
+  assert.deepEqual(alerts.filter((a) => a !== 'deploy.done'), []);
+});
+
+test('a stop wins from a start after setup, whichever of them came first', async (t) => {
+  const { store, state, parts, launches, idle, site } = await withSite(t);
+  const inside = store as unknown as Inside;
+  const wait = { hold: true, go: 'start' };
+  const left = async () => {
+    const s = (await tubsOf(state)).blog!.setup;
+    return [s?.hold, s?.go, site()];
+  };
+  // Behind a start under way, which finds its part missing.
+  await setup(state, { blog: wait });
+  const start = assert.rejects(store.start('blog'), { status: 503 });
+  await Promise.all([start, store.stop('blog')]);
+  assert.deepEqual([await left(), launches.length], [[true, 'rebuild', undefined], 1]);
+  // Before one that waits its turn.
+  parts.come();
+  await setup(state, { blog: wait });
+  let free = () => {};
+  const other = inside.exclusive(() => new Promise((r) => void (free = r)));
+  const stop = store.stop('blog');
+  inside.carryOn('blog', 'start');
+  await new Promise((r) => setTimeout(r, 50));
+  free();
+  await Promise.all([other, stop]);
+  await idle();
+  assert.deepEqual([await left(), launches.length], [[true, 'rebuild', undefined], 1]);
+});
+
+test('an app its owner starts just as tubd carries on with it is started once', async (t) => {
+  const { store, state, parts, launches, idle, site } = await withSite(t);
+  const inside = store as unknown as Inside;
+  parts.come();
+  await setup(state, { blog: { hold: true, go: 'start' } });
+  let free = () => {};
+  const other = inside.exclusive(() => new Promise((r) => void (free = r)));
+  const start = store.start('blog');
+  inside.carryOn('blog', 'start');
+  await new Promise((r) => setTimeout(r, 50));
+  free();
+  await Promise.all([other, start]);
+  await idle();
+  assert.deepEqual([site(), launches], ['running', ['blog']]);
+});
+
+test('an app stopped before the start after its setup was over keeps what that start still had to do', async (t) => {
+  const asks = 'name: asks\nsetup: [{ type: text, key: WHO, title: Who is it for? }]\n';
+  const { store, state, docker, launches, idle } = await withSite(t, { fresh: {}, ran: {}, done: {}, asks: { yaml: asks } });
+  // tubd was killed during each of them.
+  await setup(state, { fresh: { go: 'start', first: true }, ran: { go: 'start', rebuild: true }, done: { go: 'start' }, asks: { go: 'start', rebuild: true } });
+  const all = ['fresh', 'ran', 'done', 'asks'];
+  for (const n of all) await store.stop(n);
+  await store.settleSetups();
+  await idle();
+  assert.deepEqual([launches, all.map((n) => docker.get().containers[`tub-${n}-app-1`]!.state)], [[], all.map(() => 'exited')]);
+  const tubs = await tubsOf(state);
+  assert.deepEqual(all.map((n) => [tubs[n]!.setup?.hold, tubs[n]!.setup?.go, tubs[n]!.setup?.rebuild]),
+    [[true, 'rebuild', undefined], [undefined, 'rebuild', true], [undefined, undefined, undefined], [undefined, undefined, true]]);
+  assert.equal(tubs.done!.setup, undefined);
+  assert.deepEqual((await store.setups()).map((s) => s.tub), ['asks'], 'what is still open is still asked');
+  for (const n of all) await store.start(n);
+  assert.deepEqual(launches, ['fresh', 'ran', 'asks']);
+  const after = await tubsOf(state);
+  assert.deepEqual(all.map((n) => after[n]!.setup?.go), all.map(() => undefined));
+});
+
+test('a new version of an app that was stopped after its setup doesn\'t ask its owner everything again', async (t) => {
+  const yaml = 'name: shop\nsetup: [{ type: text, key: WHO, title: Who is it for? }]\n';
+  const { store, state, ups } = await withSite(t, { shop: { yaml } });
+  await (store as unknown as { baseline(name: string): Promise<void> }).baseline('shop');
+  for (const by of ['controller', 'agent']) {
+    // Started without the optional answer, then stopped.
+    await setup(state, { shop: { hold: true, go: 'rebuild' } });
+    await store.redeploy('shop', { by });
+    assert.equal((await tubsOf(state)).shop!.setup?.hold, undefined, by);
+  }
+  assert.equal(ups.length, 2);
+});
+
+test('settings saved for an app whose rebuild failed build it again', async (t) => {
+  const { store, state, launches, idle } = await withSite(t, { ran: {}, off: { state: 'exited' } });
+  await store.start('ran');
+  await setup(state, { ran: { go: 'rebuild', rebuild: true }, off: { hold: true, go: 'rebuild' } });
+  for (const n of ['ran', 'off']) await store.setEnvKeys(n, { WHO: 'Robin' }, { apply: true });
+  await idle();
+  assert.deepEqual(launches, ['ran'], 'not one that was stopped');
+});
+
+test('an update that fails after its setup is an alert, also for an app that once waited for a part', async (t) => {
+  const { store, state, parts, alerts, idle } = await withSite(t);
+  await setup(state, { blog: { hold: true, go: 'start' } });
+  await store.settleSetups();
+  await idle();
+  assert.deepEqual(alerts, []);
+  parts.come();
+  await setup(state, { blog: { go: 'update' } });
+  (store as unknown as { checkSource(): Promise<never> }).checkSource = async () => { throw new Error('the repository is gone'); };
+  await store.settleSetups();
+  await idle();
+  assert.deepEqual(alerts, ['deploy.failed']);
+});
+
+test('an app that waits for the mesh is tried again once its clients are here too', async (t) => {
+  let here = false;
+  const clientDir = () => { if (here) return '/nowhere'; throw new NotHere('gateway', false); };
+  const { store, state, launches, idle } = await withSite(t, { shop: {} }, { meshHead: { get clientDir() { return clientDir(); } } as never });
+  (store as unknown as Inside).deployStaged = async () => { throw new NotHere('gateway', false); };
+  await setup(state, { shop: { hold: true, go: 'start' } });
+  for (let i = 0; i < 3; i++) {
+    await store.settleSetups();
+    await idle();
+  }
+  assert.deepEqual(launches, ['shop']);
+  here = true;
+  await store.settleSetups();
+  await idle();
+  assert.deepEqual(launches, ['shop', 'shop']);
 });
 
 test('an app held again is off: its site closes and its containers stop, but not those of one that ran before', async (t) => {
