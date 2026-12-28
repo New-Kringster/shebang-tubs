@@ -17,6 +17,10 @@ without looking for it. Anything the agent can do itself, it does.
   and names the actions to run. Two things get past that: access the agent
   doesn't have, and work only a person can finish (approving on GitHub, a
   credential only the owner holds) that is still to do.
+- When an agent can do part of a card, it is refused unless `needs` names the
+  action on that card it can't do.
+- The owner hears of a request only when it reaches them. A refused one leaves
+  no notice and no line in the activity.
 - The popup opens by itself in an open dashboard within seconds. It waits in
   the bar at the top while the owner is typing, has another popup open, or
   closed this agent's last request within ten minutes.
@@ -32,6 +36,8 @@ without looking for it. Anything the agent can do itself, it does.
 - A `secret` goes from the popup to Shared keys. The result says only that it
   was saved. An agent allowed to see secrets can still read a tub's `.env`
   after the key reaches it, as before.
+- A step's answer is written once, so two open dashboards can't overwrite each
+  other. A `secret` never replaces a shared key that exists already.
 - Only a signed-in owner can list or answer requests, even when agents have
   full access.
 - One request at a time for each agent. Requests last 30 minutes and live in

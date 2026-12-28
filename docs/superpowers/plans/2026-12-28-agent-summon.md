@@ -21,9 +21,9 @@
 
 ## Tasks
 
-- [ ] 1. `tubd/src/summon.ts`: `Summons` (`create`, `pending`, `get`, `wait`, `answer`, `cancel`) and `readSteps`. Test: `tubd/test/summon.test.ts`.
-- [ ] 2. `tubd/src/summon-cards.ts` (`CARDS`, `judge`) and `tubd/src/actions/catalog/ui.ts` (`ui.cards`, `ui.show`, `ui.request.get`, `ui.request.cancel`, `ui.requests`, `ui.request.answer`), wired in `main.ts`. Tested over HTTP and MCP in the same file.
-- [ ] 3. `web/app.js`: `settingsSections(only, again)` out of `showSettings`, `tubCard(name, id)`, GitHub's code flow usable inside another popup.
-- [ ] 4. `web/summon.js`: the popup, the bar and `#/ask/<id>`. Tests: `tubd/test/ui/summon.ts`, and new screens in `screens.ts`.
-- [ ] 5. `shebang-tubs show`, the guide, MCP's instructions and DESIGN.md.
-- [ ] 6. Review, full checks, testtub, before and after videos, merge.
+- [x] 1. `tubd/src/summon.ts`: `Summons` (`create`, `pending`, `get`, `wait`, `answer`, `cancel`) and `readSteps`. Test: `tubd/test/summon.test.ts`.
+- [x] 2. `tubd/src/summon-cards.ts` (`CARDS`, `judge`) and `tubd/src/actions/catalog/ui.ts` (`ui.cards`, `ui.show`, `ui.request.get`, `ui.request.cancel`, `ui.requests`, `ui.request.answer`), wired in `main.ts`. Tested over HTTP and MCP in the same file.
+- [x] 3. `web/app.js`: `settingsSections(only, again)` out of `showSettings`, `tubCard(name, id)`, GitHub's code flow usable inside another popup.
+- [x] 4. `web/summon.js`: the popup, the bar and `#/ask/<id>`. Tests: `tubd/test/ui/summon.ts`, and new screens in `screens.ts`.
+- [x] 5. `shebang-tubs ask`, the guide, MCP's instructions and DESIGN.md.
+- [x] 6. Review, full checks, testtub, before and after videos, merge.
