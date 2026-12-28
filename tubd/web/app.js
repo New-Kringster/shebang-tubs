@@ -13840,7 +13840,7 @@ async function settingsCard(id) {
 function loneCard() {
   const page = h('section', { class: 'set-page' });
   return {
-    box: h('div', { class: 'lone-card workspace' }, page),
+    box: h('div', { class: 'lone-card workspace' }, h('div', { class: 'settings-page alone' }, page)),
     /** @param {HTMLElement[]} els @param {string} id */
     put(els, id) {
       for (const el of els) {

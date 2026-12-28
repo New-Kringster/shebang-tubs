@@ -4410,6 +4410,7 @@ body .workspace .set-page .set-sec .key-main > .muted { font-size: 13px; }
   body .workspace .set-sec :is(.agent-row, .dash-box) { flex-wrap: wrap; }
   body .workspace .set-sec .identity-card:has(.identity-actions > :nth-child(2)) { flex-wrap: wrap; }
   .set-sec .identity-card:has(.identity-actions > :nth-child(2)) > .identity-copy { flex-basis: 60%; }
+  body .workspace .set-page .set-sec .agent-row { flex-wrap: wrap; }
   .set-sec .agent-row > .agent-main { flex-basis: 100%; }
   body .workspace .set-page .set-sec .svc-account .identity-card:has(.btn-primary) { flex-wrap: wrap; }
   .set-sec .svc-account .identity-card:has(.btn-primary) > .identity-copy { flex-basis: 60%; }
@@ -5119,5 +5120,8 @@ body dialog.popup.summon-wide { --popup-w: 680px; }
 /* A Settings section by itself: the popup's title names it, so its own head is only there for a switch or a button. */
 .lone-card .set-sec > summary > .fold-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 body .workspace.lone-card .set-page > .set-sec:not(.pictured) > summary { min-height: 0; padding: 0; }
-body .workspace.lone-card .set-page > .set-sec:has(.set-act, .add-domain) > summary { min-height: 32px; }
+body .workspace.lone-card .set-page > .set-sec:not(.pictured):has(.set-act, .add-domain) > summary { min-height: 32px; }
+.lone-card > .settings-page { display: block; }
+.lone-card .set-sec .seg .seg-opt:has(input:checked) { background: #fff; color: #050505; }
+.lone-card .seg-opt:has(input:checked) small { color: #4d4d4d; }
 .lone-card .set-sec:not(:has(.set-act, .add-domain, > summary :is(button, input, a))) > .fold-body { padding-top: 0; }

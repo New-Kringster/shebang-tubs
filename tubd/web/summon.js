@@ -83,6 +83,9 @@ export function summoner(ui) {
   function open(r) {
     const results = [...r.results];
     const many = r.steps.length > 1;
+    /** Set up before it opened: the owner says when it is done, not tubd. */
+    const already = [...r.settled];
+    const tellsItself = (/** @type {number} */ i) => { const s = r.steps[i]; return s?.type === 'card' && SELF.has(s.card) && !already[i]; };
     let at = results.indexOf(null);
     let over = false;
     /** An answer is on its way: what tubd says meanwhile is old. */
@@ -166,7 +169,7 @@ export function summoner(ui) {
       if (!step) return;
       const error = h('div', { role: 'alert' });
       const fail = (/** @type {unknown} */ err) => error.replaceChildren(ui.errorBox(err));
-      const head = ui.headline([`${r.agent} needs you${many ? ` · ${mine + 1} of ${r.steps.length}` : ''}`, step.title]);
+      const head = ui.headline([[`${r.agent} needs you`, many && `${mine + 1} of ${r.steps.length}`, step.type === 'card' && step.tub].filter(Boolean).join(' · '), step.title]);
       head.id = 'summon-title';
       head.tabIndex = -1;
       const words = (step.type === 'card' ? step.why : step.about) ?? (mine === 0 ? r.why : undefined);
@@ -211,7 +214,7 @@ export function summoner(ui) {
           box.replaceChildren(made.el);
         }, (err) => { box.replaceChildren(); fail(err); });
         // A card that shows by itself when it is done moves on by itself. For the others, the owner says.
-        const tells = SELF.has(step.card);
+        const tells = tellsItself(mine);
         return { body: [box], wide: step.card !== 'github', ...(tells ? {} : { send: { label: at === lastOpen() ? 'Done' : 'Next', ready: () => true, go: async () => undefined } }) };
       },
       choice(step) {
@@ -272,8 +275,7 @@ export function summoner(ui) {
           drop();
           return ui.toast(`${r.agent} no longer needs this.`);
         }
-        const step = r.steps[at];
-        if (moving || step?.type !== 'card' || !SELF.has(step.card) || !fresh.settled[at]) return;
+        if (moving || !tellsItself(at) || !fresh.settled[at]) return;
         next({ state: 'done' }).catch(() => undefined);
       },
     };
