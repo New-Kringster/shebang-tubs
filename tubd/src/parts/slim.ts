@@ -1,0 +1,158 @@
+// A core without the other parts inside (the Dockerfile's `slim` target). It
+// installs the site runtime and the mesh's images and clients from the signed
+// list of its own version, or its channel's current one. Until they are here
+// tubd runs without them, and tries again every five minutes.
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { download } from './download.mjs';
+import { NEEDED, type PartStore } from './install.ts';
+import { KEYS, RELEASES } from './keys.ts';
+import { channelOf, isVersion, older, openList, unmet, type Channel, type UpdateList } from './list.ts';
+import { NotHere, type Wanted, type WantedPart } from './wanted.ts';
+
+const RETRY_MS = 5 * 60_000;
+/** Far more than a list of seven parts takes. */
+const LIST_LIMIT = 1 << 20;
+const PARTS = Object.keys(NEEDED) as WantedPart[];
+
+export interface Build { version: string; channel: Channel }
+
+/** What build.json in tubd's own folder says. Only a slim image has one: undefined is a core with everything inside, which downloads nothing. */
+export async function readBuild(root: string): Promise<Build | undefined> {
+  const file = path.join(root, 'build.json');
+  if (!existsSync(file)) return undefined;
+  const { version, channel } = await readFile(file, 'utf8').then((text) => JSON.parse(text) as Partial<Build>).catch((): Partial<Build> => ({}));
+  if (isVersion(version) && channel === channelOf(version)) return { version, channel };
+  console.error(`${file} names no version and its channel, so this counts as a tubd with everything inside`);
+  return undefined;
+}
+
+export class SlimParts implements Wanted {
+  private readonly build: Build;
+  private readonly store: PartStore;
+  private readonly deps: { fetch?: typeof fetch; keys: Record<Channel, string>; retryMs: number };
+  private list?: UpdateList;
+  /** Everything was here when last looked at. */
+  private complete = false;
+  private failed = false;
+  private trying?: Promise<void>;
+  private retry?: NodeJS.Timeout;
+  /** `start` has stopped waiting. */
+  private late = false;
+  private onArrival?: () => void;
+  private unheard = false;
+
+  /** `deps` is for tests: tubd gives none. */
+  constructor(build: Build, store: PartStore, deps: { fetch?: typeof fetch; keys?: Record<Channel, string>; retryMs?: number } = {}) {
+    this.build = build;
+    this.store = store;
+    this.deps = { keys: KEYS, retryMs: RETRY_MS, ...deps };
+  }
+
+  get ready(): boolean {
+    return this.complete;
+  }
+
+  /** Installs what is missing. Waits for it this long at most, then leaves it to go on by itself. Never throws. */
+  async start(waitMs: number): Promise<void> {
+    const waited = new AbortController();
+    await Promise.race([this.try(), delay(waitMs, undefined, { signal: waited.signal }).catch(() => undefined)]);
+    waited.abort();
+    this.late = true;
+  }
+
+  /** Calls `fn` each time parts arrive after `start` stopped waiting for them, also for one before this call. */
+  arrived(fn: () => void): void {
+    this.onArrival = fn;
+    if (this.unheard) fn();
+    this.unheard = false;
+  }
+
+  async image(part: WantedPart): Promise<string> {
+    const image = this.list && await this.store.image(part, this.list.parts[part]);
+    return image ?? this.missing(part);
+  }
+
+  clients(): string {
+    const folder = this.list && this.store.folder('gateway', this.list.parts.gateway);
+    return folder && existsSync(folder) ? folder : this.missing('gateway');
+  }
+
+  /** One that was here can be gone again (docker image prune): it is fetched anew. */
+  private missing(part: WantedPart): never {
+    if (!this.retry) void this.try();
+    throw new NotHere(part, this.failed);
+  }
+
+  /** One attempt at a time. */
+  private try(): Promise<void> {
+    clearTimeout(this.retry);
+    this.retry = undefined;
+    return (this.trying ??= this.install().then(() => {
+      this.complete = true;
+      this.failed = false;
+      if (!this.late) return;
+      if (this.onArrival) this.onArrival();
+      else this.unheard = true;
+    }, (err: Error) => {
+      this.complete = false;
+      this.failed = true;
+      console.error(`sites and the mesh wait for their parts, next attempt in five minutes: ${err.message}`);
+      this.retry = setTimeout(() => void this.try(), this.deps.retryMs).unref();
+    }).finally(() => {
+      this.trying = undefined;
+    }));
+  }
+
+  private async install(): Promise<void> {
+    this.list ??= await this.store.installed();
+    if (this.list) return this.fetchParts(this.list);
+    const { version, channel } = this.build;
+    const failures: string[] = [];
+    // An old nightly's own list can be gone or expired, or name files that are gone.
+    for (const at of [`download/v${version}`, channel === 'stable' ? 'latest/download' : 'download/nightly']) {
+      try {
+        const list = openList(await this.fetchList(`${RELEASES}${at}/tubs.signed.json`), channel, this.deps.keys);
+        this.check(list);
+        await this.fetchParts(list);
+        await this.store.adopt(list);
+        this.list = list;
+        return;
+      } catch (err) {
+        failures.push(`${at}: ${(err as Error).message}`);
+      }
+    }
+    throw new Error(failures.join('; '));
+  }
+
+  /** Each of them, also after one failed: sites don't need the mesh's. */
+  private async fetchParts(list: UpdateList): Promise<void> {
+    const failures: string[] = [];
+    for (const part of PARTS) await this.store.fetchPart(part, list.parts[part]).catch((err: Error) => failures.push(err.message));
+    if (failures.length) throw new Error(failures.join('; '));
+  }
+
+  /** Whether this core can use the list's parts. */
+  private check(list: UpdateList): void {
+    const { version } = this.build;
+    // What this core needs is in its own list, and parts only get newer after that.
+    if (older(list.version, version)) throw new Error(`the list for ${list.version} is older than this tubd, ${version}`);
+    // Everything else is in this image, or comes with it.
+    const will = { dashboard: version, core: version, addresses: version, relay: version, sites: list.parts.sites.version, gateway: list.parts.gateway.version, head: list.parts.head.version };
+    const [need] = unmet(list, will).filter((u) => (PARTS as string[]).includes(u.part));
+    if (need) throw new Error(`${need.part} in the list for ${list.version} needs ${need.needs} ${need.version}`);
+  }
+
+  private async fetchList(url: string): Promise<string> {
+    const response = await download(url, 15_000, this.deps.fetch);
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for await (const chunk of response.body ?? []) {
+      if ((size += chunk.length) > LIST_LIMIT) throw new Error('the list of parts is too long');
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks).toString();
+  }
+}

@@ -9,7 +9,11 @@ import { pathToFileURL } from 'node:url';
 import { after, describe, it, type TestContext } from 'node:test';
 import { copyAssets, ignoreMatcher, SharedSites, SITE_COMPOSE_MARK, SiteCompose, WORKER, workerdConfig } from '../src/shared-sites.ts';
 import { Holds } from '../src/parts/hold.ts';
-import { NEVER_SERVED, SITES_IMAGE, writeSiteFiles } from '../src/sites.ts';
+import { ensureSitesImage, ensureSiteImages, NEVER_SERVED, SITES_IMAGE, siteImagesIn, writeSiteFiles } from '../src/sites.ts';
+import { Functions } from '../src/cdn-worker.ts';
+import { NotHere } from '../src/parts/wanted.ts';
+import { useDocker } from './docker-bin.ts';
+import { partsOnTheirWay } from './parts-kit.ts';
 
 const dirs: string[] = [];
 async function folder(files: Record<string, string> = {}): Promise<string> {
@@ -52,7 +56,7 @@ function fakeDocker() {
     }
     if (cmd === 'run') {
       const name = rest[rest.indexOf('--name') + 1]!;
-      running.set(name, SITES_IMAGE);
+      running.set(name, rest.find((x) => x.startsWith('shebang-tubs/sites:'))!);
       const ports = rest.filter((_, i) => rest[i - 1] === '--publish');
       published.set(name, Object.fromEntries(ports.map(p => {
         const [HostIp, HostPort, port] = p.split(':');
@@ -279,7 +283,7 @@ describe('the shared sites process', () => {
       if (args[0] === 'image' && args.at(-1) === OLD) throw new Error('no such image');
       return d.docker(args);
     };
-    return { d, holds, OLD, s: new SharedSites({ ...base, docker, holds }), replaced: () => d.calls.filter((c) => ['rm', 'run'].includes(c[0]!)) };
+    return { d, holds, OLD, stateDir, s: new SharedSites({ ...base, docker, holds }), replaced: () => d.calls.filter((c) => ['rm', 'run'].includes(c[0]!)) };
   }
 
   it('keeps an older workerd running until the owner agrees, and still adds sites to it', async () => {
@@ -332,6 +336,28 @@ describe('the shared sites process', () => {
     assert.equal(d.running.get('tubd-abc-sites'), SITES_IMAGE);
     assert.equal(d.running.get('tubd-abc-sites-edge'), OLD, 'the twin publishes nothing');
     assert.deepEqual(holds.list().map((h) => h.container), ['tubd-abc-sites-edge']);
+  });
+
+  it('serves on, and takes new sites, while the installed parts are on their way', async () => {
+    const { d, holds, OLD, stateDir, replaced } = await upgrade();
+    const parts = partsOnTheirWay();
+    const fresh = new SharedSites({ stateDir: await folder(), container: () => 'tubd-new-sites', docker: d.docker, holds, binDir: parts.wanted });
+    await assert.rejects(fresh.publish('blog', await site(), 21001), { status: 503, message: 'Tubs is still setting up sites. Try again shortly.' });
+    const running = new SharedSites({ stateDir, container: () => 'tubd-abc-sites', docker: d.docker, holds, binDir: parts.wanted });
+    await running.publish('docs', await site(), 21002);
+    assert.deepEqual(replaced(), []);
+    assert.deepEqual(holds.list(), []);
+    parts.come();
+    // The same object, without a restart of tubd: what runs waits for the owner, what doesn't starts.
+    await running.init();
+    assert.deepEqual(replaced(), []);
+    assert.deepEqual(holds.list(), ['tubd-abc-sites', 'tubd-abc-sites-edge'].map((container) => ({ part: 'sites', container, from: OLD, to: parts.images.sites })));
+    await fresh.publish('blog', await site(), 21001);
+    assert.equal(d.running.get('tubd-new-sites'), parts.images.sites);
+    assert.equal(d.calls.some((c) => c[0] === 'build'), false, 'there is nothing to build it from');
+    await holds.approve('sites', []);
+    await running.init();
+    assert.equal(d.running.get('tubd-abc-sites'), parts.images.sites);
   });
 
   it('has nothing waiting once its containers are gone', async () => {
@@ -439,5 +465,42 @@ describe('the worker', () => {
     assert.deepEqual([(await spa('/users/7')).status, (await spa('/users/7')).body], [200, 'app']);
     const none = await worker({ 'index.html': 'home' });
     assert.equal((await none('/nope')).status, 404);
+  });
+});
+
+describe('a site on the installed parts', () => {
+  it('is refused before anything is written while they are on their way, and names their image after that', async () => {
+    const parts = partsOnTheirWay();
+    const dir = await folder({ 'index.html': 'hi', 'wrangler.json': '{"name":"blog","assets":{"directory":"."}}' });
+    await assert.rejects(writeSiteFiles(dir, 'blog', parts.wanted), { status: 503, message: 'Tubs is still setting up sites. Try again shortly.' });
+    assert.deepEqual(await tree(dir), ['index.html', 'wrangler.json']);
+    parts.come();
+    await writeSiteFiles(dir, 'blog', parts.wanted);
+    assert.deepEqual(siteImagesIn(await readFile(path.join(dir, 'compose.yaml'), 'utf8')), [parts.images.sites]);
+    assert.equal(await ensureSitesImage(parts.wanted, async () => assert.fail('nothing is built')), parts.images.sites);
+  });
+
+  it('starts on the image it has while they are on their way', async (t) => {
+    const parts = partsOnTheirWay();
+    const dir = await folder({ 'compose.yaml': `services:\n  site:\n    image: ${SITES_IMAGE}\n` });
+    const docker = useDocker(dir, { containers: {}, networks: {} });
+    (t as TestContext).after(() => docker.restore());
+    await ensureSiteImages(path.join(dir, 'compose.yaml'), parts.wanted, 'blog');
+    docker.change((w) => void (w.fail = { '^image inspect': 'No such image' }));
+    await assert.rejects(ensureSiteImages(path.join(dir, 'compose.yaml'), parts.wanted, 'blog'), { status: 503 });
+    parts.come();
+    await assert.rejects(ensureSiteImages(path.join(dir, 'compose.yaml'), parts.wanted, 'blog'), { status: 409, message: /deploy it again to move it to shebang-tubs\/sites:0\.70\.0/ });
+    assert.deepEqual(docker.changes(), []);
+  });
+
+  it('runs a function once they are here, though the first call came too early', async () => {
+    let asked = 0;
+    const sites = { image: async () => { asked++; throw new NotHere('sites', false); } };
+    const functions = new Functions(await folder(), sites);
+    for (const n of [1, 2]) {
+      await assert.rejects(functions.run('export default {}'), { status: 503, message: 'Tubs is still setting up sites. Try again shortly.' });
+      assert.equal(asked, n, 'each call asks anew');
+    }
+    await functions.close();
   });
 });

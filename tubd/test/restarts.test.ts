@@ -15,6 +15,7 @@ import { TubStore, type StoreConfig } from '../src/store.ts';
 import { Subnets } from '../src/subnets.ts';
 import { Updates } from '../src/updates.ts';
 import { useDocker, type World } from './docker-bin.ts';
+import { partsOnTheirWay } from './parts-kit.ts';
 
 const SERVER = 'https://head.invalid';
 const OLD = 'shebang-tubs/gateway:old';
@@ -266,6 +267,33 @@ test('the gateway: only another image is held, and an unclear answer from Docker
   assert.equal(await keepGateway(root, 'https://other.invalid', undefined, opts), NEW, 'another head needs a new container anyway');
   assert.deepEqual(holds.list(), []);
   assert.equal(docker.get().containers[name]!.image, NEW);
+});
+
+test('while the gateway\'s part is on its way, the running one stays and the mesh doesn\'t change', async (t) => {
+  const parts = partsOnTheirWay();
+  const image = () => parts.wanted.image('gateway');
+  const { store, state, docker, holds, changes, ups } = await upgraded(t, { private: { mesh: true }, plain: { subnets: { default: '10.123.0.0/26' } } }, { gatewayImage: image });
+  const setup = { status: 503, message: 'Tubs is still setting up the mesh. Try again shortly.' };
+  await store.startMesh();
+  assert.deepEqual([changes(), ups, holds.list()], [[], [], []]);
+  await assert.rejects(store.setMesh('plain', true), setup);
+  await assert.rejects(store.setInstanceMesh(true), setup);
+  await assert.rejects(store.setMeshHead({ kind: 'join', server: SERVER, code: 'c' }), setup);
+  assert.deepEqual(changes(), []);
+  // A tub on the mesh can still be started again.
+  await store.start('private');
+  assert.equal(docker.get().containers[gatewayOf(state)]!.image, OLD);
+  assert.deepEqual(holds.list(), []);
+
+  const other = path.join(state, 'other');
+  await assert.rejects(keepGateway(other, SERVER, undefined, { holds, image }), setup, 'without a running one there is nothing to keep');
+  parts.come();
+  await store.startMesh();
+  await store.startRestarts();
+  assert.deepEqual(await store.waitingRestarts(), [{ part: 'gateway', tubs: ['private'] }]);
+  assert.equal(docker.get().containers[gatewayOf(state)]!.image, OLD);
+  await keepGateway(other, SERVER, undefined, { holds, image });
+  assert.equal(changes().some((c) => c.startsWith('build')), false);
 });
 
 test('finishing waits for other work, and runs once at a time', async (t) => {

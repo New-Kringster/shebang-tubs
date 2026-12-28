@@ -1,0 +1,219 @@
+// A core without the other parts inside (src/parts/slim.ts): which list it installs from, what
+// sites and the mesh answer until then, and that it needs no restart afterwards.
+import assert from 'node:assert/strict';
+import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { test, type TestContext } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { PartStore } from '../src/parts/install.ts';
+import { RELEASES } from '../src/parts/keys.ts';
+import { readBuild, SlimParts } from '../src/parts/slim.ts';
+import { aList, anImage, imageDocker, KEYS, releases, SECRETS, sha, signed, tgz } from './parts-kit.ts';
+
+const OWN = `${RELEASES}download/v0.70.0/tubs.signed.json`;
+const LATEST = `${RELEASES}latest/download/tubs.signed.json`;
+const MESH = 'Tubs is still setting up the mesh. Try again shortly.';
+const SITES = 'Tubs is still setting up sites. Try again shortly.';
+const FAILED = 'The download failed. Tubs will try again automatically every five minutes.';
+
+async function setup(t: TestContext, o: { version?: string; channel?: 'stable' | 'nightly'; retryMs?: number } = {}) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-slim-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const logged = t.mock.method(console, 'error', () => {});
+  const docker = imageDocker(), server = await releases(t);
+  /** A list whose files the server has. */
+  const publish = (version = '0.70.0', change: (list: any) => void = () => {}) => {
+    const list = JSON.parse(JSON.stringify(aList()).replaceAll('0.70.0', version));
+    for (const part of ['sites', 'gateway', 'head']) for (const a of list.parts[part].artifacts) {
+      const image = a.kind === 'image' && anImage(a.tag, `${part} ${version} ${a.arch}`);
+      const archive = image ? image.archive : tgz([{ name: 'shebang-mesh-linux-amd64', data: `client ${version}` }]);
+      Object.assign(a, { sha256: sha(archive), bytes: archive.length }, image ? { id: image.id } : {});
+      server.files[server.path(a.url)] = archive;
+    }
+    change(list);
+    return list;
+  };
+  const put = (url: string, list: any, key = SECRETS.stable) => { server.files[server.path(url)] = signed(list, key); };
+  const make = () => new SlimParts({ version: o.version ?? '0.70.0', channel: o.channel ?? 'stable' }, new PartStore(dir, { docker: docker.docker, fetch: server.fetch, arch: 'amd64' }),
+    { fetch: server.fetch, keys: KEYS, retryMs: o.retryMs ?? 1e6 });
+  const lists = () => server.asked.filter((p) => p.endsWith('.json')).map((p) => p.replace('/github.com/New-Kringster/shebang-tubs/releases/', '').replace('/tubs.signed.json', ''));
+  return { dir, docker, server, publish, put, make, lists, logged };
+}
+
+test('only a slim image has a build.json', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-build-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  assert.equal(await readBuild(dir), undefined);
+  assert.equal(await readBuild(path.join(import.meta.dirname, '..')), undefined, 'a checkout has everything');
+  const logged = t.mock.method(console, 'error', () => {});
+  const write = (value: unknown) => writeFile(path.join(dir, 'build.json'), typeof value === 'string' ? value : JSON.stringify(value));
+  await write({ version: '0.70.0', channel: 'stable' });
+  assert.deepEqual(await readBuild(dir), { version: '0.70.0', channel: 'stable' });
+  for (const wrong of ['{', {}, { version: '0.70.0', channel: 'nightly' }, { version: '../x', channel: 'stable' }]) {
+    await write(wrong);
+    assert.equal(await readBuild(dir), undefined);
+    assert.match(String(logged.mock.calls.at(-1)!.arguments[0]), /build\.json/);
+  }
+});
+
+test('it installs the list of its own version, and then has it at every start', async (t) => {
+  const { publish, put, make, lists, docker, server } = await setup(t);
+  put(OWN, publish());
+  put(LATEST, publish('0.71.0'));
+  const parts = make();
+  await parts.start(10_000);
+  assert.equal(parts.ready, true);
+  assert.equal(await parts.image('sites'), 'shebang-tubs/sites:0.70.0');
+  assert.equal(await parts.image('gateway'), 'shebang-tubs/gateway:0.70.0');
+  assert.equal(await parts.image('head'), 'shebang-tubs/mesh-hub:0.70.0');
+  assert.deepEqual(await readdir(parts.clients()), ['shebang-mesh-linux-amd64']);
+  assert.deepEqual(lists(), ['download/v0.70.0']);
+  // The other arch, the dashboard and the core were left where they are.
+  assert.equal(server.asked.length, 5);
+  assert.equal(docker.loads(), 3);
+  const next = make();
+  await next.start(10_000);
+  assert.equal(await next.image('sites'), 'shebang-tubs/sites:0.70.0');
+  assert.equal(server.asked.length, 5, 'nothing is asked again');
+});
+
+test('without a usable list of its own it takes its channel\'s current one', async (t) => {
+  for (const [what, own] of [
+    ['gone', undefined],
+    ['expired', (list: any) => { list.expires = '2026-01-01T00:00:00.000Z'; }],
+    ['naming files that are gone', (list: any) => { list.parts.head.artifacts[0].url = `${RELEASES}download/v0.60.0/gone.tar.gz`; }],
+  ] as const) {
+    const { publish, put, make, lists } = await setup(t);
+    if (own) put(OWN, publish('0.70.0', own));
+    put(LATEST, publish('0.71.0'));
+    const parts = make();
+    await parts.start(10_000);
+    assert.equal(await parts.image('head'), 'shebang-tubs/mesh-hub:0.71.0', what);
+    assert.deepEqual(lists(), ['download/v0.70.0', 'latest/download'], what);
+  }
+});
+
+test('a nightly takes the nightly feed, with the nightly key', async (t) => {
+  const version = '0.70.0-nightly.20261228020000';
+  const { publish, put, make, lists } = await setup(t, { version, channel: 'nightly' });
+  put(`${RELEASES}download/nightly/tubs.signed.json`, publish(version, (l) => { l.channel = 'nightly'; }), SECRETS.nightly);
+  const parts = make();
+  await parts.start(10_000);
+  assert.equal(parts.ready, true);
+  assert.deepEqual(lists(), [`download/v${version}`, 'download/nightly']);
+});
+
+test('a list this core can\'t use installs nothing', async (t) => {
+  for (const [what, version, change, why] of [
+    ['a need for a newer core', '0.71.0', (l: any) => { l.parts.gateway.needs = { core: '0.71.0' }; }, /gateway.*needs core 0\.71\.0/],
+    ['one older than this core', '0.69.0', () => {}, /older/],
+    ['the wrong key', '0.71.0', undefined, /signature/],
+  ] as const) {
+    const { dir, publish, put, make, logged, docker } = await setup(t);
+    put(LATEST, publish(version, change), change ? SECRETS.stable : SECRETS.nightly);
+    const parts = make();
+    await parts.start(10_000);
+    assert.equal(parts.ready, false, what);
+    assert.match(String(logged.mock.calls.at(-1)!.arguments[0]), why, what);
+    await assert.rejects(parts.image('gateway'), { status: 503, message: FAILED });
+    assert.equal(docker.loads(), 0, what);
+    assert.deepEqual(await readdir(path.join(dir, 'parts')), [], what);
+  }
+  // What only other parts need doesn't matter here.
+  const { publish, put, make } = await setup(t);
+  put(LATEST, publish('0.71.0', (l) => { l.parts.dashboard.needs = { core: '0.71.0' }; l.parts.gateway.needs = { head: '0.71.0', core: '0.70.0' }; }));
+  const parts = make();
+  await parts.start(10_000);
+  assert.equal(parts.ready, true);
+});
+
+test('a list that is too long isn\'t read to its end', async (t) => {
+  const { server, make, logged } = await setup(t);
+  let sent = 0;
+  server.files[server.path(OWN)] = (_q, r) => {
+    const more = () => { while (!r.destroyed && sent < 64 << 20) { sent += 65536; if (!r.write(Buffer.alloc(65536, 32))) return void r.once('drain', more); } r.end(); };
+    more();
+  };
+  await make().start(10_000);
+  assert.match(String(logged.mock.calls.at(-1)!.arguments[0]), /too long/);
+  assert.ok(sent < 32 << 20);
+});
+
+test('it doesn\'t wait longer than it is told, says so meanwhile, and works once they are here', async (t) => {
+  const { publish, put, make, server } = await setup(t);
+  const list = publish();
+  put(OWN, list);
+  const slow = server.path(list.parts.sites.artifacts[0].url), archive = server.files[slow] as Buffer;
+  let go = () => {};
+  server.files[slow] = (_q, r) => { go = () => void r.end(archive); };
+  const parts = make();
+  let arrived = 0;
+  parts.arrived(() => arrived++);
+  const began = Date.now();
+  await parts.start(100);
+  assert.ok(Date.now() - began < 2000);
+  assert.equal(parts.ready, false);
+  await assert.rejects(parts.image('sites'), { status: 503, message: SITES });
+  await assert.rejects(parts.image('gateway'), { status: 503, message: MESH });
+  await assert.rejects(parts.image('head'), { status: 503, message: MESH });
+  assert.throws(() => parts.clients(), { status: 503, message: MESH });
+  assert.equal(server.asked.length, 2, 'asking starts no second attempt');
+  go();
+  while (!parts.ready) await delay(10);
+  assert.equal(arrived, 1);
+  parts.arrived(() => arrived++);
+  assert.equal(arrived, 1, 'told once');
+  assert.equal(await parts.image('sites'), 'shebang-tubs/sites:0.70.0');
+  parts.clients();
+});
+
+test('parts that arrive before anyone listens are told of as soon as someone does', async (t) => {
+  const { publish, put, make } = await setup(t);
+  put(OWN, publish());
+  const parts = make();
+  await parts.start(0);
+  while (!parts.ready) await delay(10);
+  let arrived = 0;
+  parts.arrived(() => arrived++);
+  assert.equal(arrived, 1);
+});
+
+test('a failed download is tried again by itself, one attempt at a time', async (t) => {
+  const { publish, put, make, lists } = await setup(t, { retryMs: 150 });
+  const parts = make();
+  let arrived = 0;
+  parts.arrived(() => arrived++);
+  await parts.start(10_000);
+  for (let i = 0; i < 3; i++) await assert.rejects(parts.image('sites'), { status: 503, message: FAILED });
+  assert.throws(() => parts.clients(), { status: 503, message: FAILED });
+  assert.equal(lists().length, 2, 'being asked doesn\'t bring the next attempt forward');
+  await delay(250);
+  assert.ok(lists().length >= 4);
+  put(OWN, publish());
+  while (!parts.ready) await delay(10);
+  assert.equal(arrived, 1);
+  await parts.image('sites');
+});
+
+test('an image that is removed later comes back, and the others work meanwhile', async (t) => {
+  const { publish, put, make, docker, server, lists } = await setup(t);
+  put(OWN, publish());
+  const parts = make();
+  await parts.start(10_000);
+  docker.tags.delete('shebang-tubs/gateway:0.70.0');
+  await assert.rejects(parts.image('gateway'), { status: 503, message: MESH });
+  assert.equal(await parts.image('sites'), 'shebang-tubs/sites:0.70.0');
+  while (!docker.tags.has('shebang-tubs/gateway:0.70.0')) await delay(10);
+  assert.equal(await parts.image('gateway'), 'shebang-tubs/gateway:0.70.0');
+  assert.equal(lists().length, 1);
+  // Also at a start, after the list expired: what is installed stays so.
+  docker.tags.delete('shebang-tubs/sites:0.70.0');
+  await rm(parts.clients(), { recursive: true });
+  const next = make();
+  await next.start(10_000);
+  assert.equal(await next.image('sites'), 'shebang-tubs/sites:0.70.0');
+  next.clients();
+  assert.equal(lists().length, 1);
+  assert.equal(server.asked.length, 8);
+});

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Holds } from './parts/hold.ts';
+import { orRunning } from './parts/wanted.ts';
 import { run, unlessMissing } from './run.ts';
 import { MESH_ROOT } from './mesh-head.ts';
 import { formatCidr, parseCidr, type Subnets } from './subnets.ts';
@@ -62,10 +63,10 @@ type Head = { network: string; endpoint: string };
 export interface GatewayOptions {
   /** Keeps a running gateway on its image until the owner agrees to a newer one; without it the gateway is replaced at once. */
   holds?: Holds;
-  /** The image a gateway should run, instead of the one built from tubd's bundled sources. */
+  /** The image a gateway should run, which Docker has, instead of the one built from tubd's bundled sources. */
   image?: () => Promise<string>;
 }
-const wantedImage = (opts: GatewayOptions) => (opts.image ?? gatewayImage)();
+const wantedImage = (root: string, opts: GatewayOptions) => orRunning((opts.image ?? gatewayImage)(), id(root), (args) => docker(...args));
 export async function gatewayAttachment(
   root: string,
   name: string,
@@ -83,7 +84,7 @@ export async function keepGateway(root: string, server: string, head?: Head, opt
 }
 /** What gatewayAttachment would give a tub once nothing is held: no gateway when its link has to be made. Changes nothing. */
 export async function gatewayPlan(root: string, name: string, opts: GatewayOptions = {}) {
-  const image = await wantedImage(opts);
+  const image = await wantedImage(root, opts);
   const network = link(root, name);
   const net = await inspect(network);
   return net?.Labels?.['tubd.gateway'] === id(root) ? { image, gateway: addresses(net, network) } : { image };
@@ -119,13 +120,13 @@ async function ensureGateway(root: string, server: string, head: Head | undefine
     createHash('sha256')
       .update(JSON.stringify([image, server, head, transit, dual]))
       .digest('hex');
-  const wanted = await wantedImage(opts);
+  const wanted = await wantedImage(root, opts);
   const current = await docker('inspect', '-f', '{{index .Config.Labels "tubd.gateway"}} {{.State.Status}} {{.Config.Image}}', gateway).catch(unlessMissing);
   const [had, state, runs = ''] = current.split(' ');
   // Any other difference needs a new container anyway, so it takes the new image too.
   const same = state === 'running' && had === label(runs);
   const image = opts.holds?.pick('gateway', gateway, same ? { running: true, image: runs } : undefined, wanted) ?? wanted;
-  if (image === wanted && !(await docker('image', 'inspect', '-f', '{{.Id}}', image).catch(() => '')))
+  if (!opts.image && image === wanted && !(await docker('image', 'inspect', '-f', '{{.Id}}', image).catch(() => '')))
     await docker('build', '-q', '-t', image, '-f', path.join(MESH_ROOT, 'gateway.Dockerfile'), MESH_ROOT);
   if (!same || runs !== image) {
     if (current && !/^[0-9a-f]{64} /.test(current)) throw Error('unexpected container ' + gateway);

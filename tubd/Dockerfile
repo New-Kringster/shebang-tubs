@@ -31,7 +31,8 @@ RUN set -e; npm i --silent --no-save workerd@1.20261209.1 esbuild@0.28.2; mkdir 
   cp node_modules/esbuild/LICENSE.md /out/LICENSE-esbuild; \
   /out/esbuild --version
 
-FROM node:22-alpine
+# tubd with everything but the site runtime and the mesh's clients: what `slim` and the whole image have in common.
+FROM node:22-alpine AS base
 # docker CLI + compose + buildx to drive the host's Docker; 7-Zip for tub zips and snapshots; git for history and GitHub.
 RUN apk add --no-cache docker-cli docker-cli-compose docker-cli-buildx 7zip git
 # Railpack plans apps that arrive without a Dockerfile or compose file (build packs).
@@ -61,10 +62,19 @@ RUN printf '#!/bin/sh\nexec node /opt/tubd/src/recover.ts "$@"\n' > /usr/local/b
 COPY web ./web
 COPY --from=guide . ./guide
 COPY --from=clipack /out ./cli
-COPY --from=sitesbin /out /opt/sites
 # The mesh hub (the repository's mesh/), beside tubd as in the repository: tubd imports ../../mesh/src.
 COPY --from=mesh package.json agent.Dockerfile gateway.Dockerfile /opt/mesh/
 COPY --from=mesh src /opt/mesh/src
-COPY --from=meshclient /out /opt/mesh/dist
 EXPOSE 7070
 CMD ["node", "src/main.ts"]
+
+# `--target slim`: tubd downloads the site runtime and the mesh's images and clients by itself (src/parts/slim.ts).
+# Only this image has a build.json.
+FROM base AS slim
+RUN node -e 'const { version } = require("./package.json"); console.log(JSON.stringify({ version, channel: version.includes("-nightly.") ? "nightly" : "stable" }))' > build.json \
+ && cat build.json
+
+# The whole image, which downloads nothing. It stays last: a build without a target makes this one.
+FROM base
+COPY --from=sitesbin /out /opt/sites
+COPY --from=meshclient /out /opt/mesh/dist

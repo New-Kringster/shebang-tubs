@@ -54,7 +54,7 @@ import type { Offsite, OffsiteCopy } from './offsite.ts';
 import { cronMatches, nextRun, parseCron, TaskRuns, type TaskDecl, type TaskRun } from './tasks.ts';
 import { branchPreviewName, checkPreviewSettings, overlayEnv, previewLabel, previewName, wanted, type PreviewInput, type PreviewOf, type PreviewSettings } from './previews.ts';
 import { applyPack, usesFrontend, type BuildChoice } from './buildpacks.ts';
-import { siteResources, ensureSiteImages, isSiteImage, protectSiteFiles, repairSiteCompose, siteImagesIn } from './sites.ts';
+import { siteResources, ensureSiteImages, isSiteImage, protectSiteFiles, repairSiteCompose, siteImagesIn, type SitesFrom } from './sites.ts';
 import type { HeldPart, Holds } from './parts/hold.ts';
 import { Restarts, unnamed, type Reach, type RestartsView, type WaitingRestart } from './parts/restarts.ts';
 export type { WaitingRestart };
@@ -79,8 +79,8 @@ export interface StoreConfig {
   dir: string;
   /** Tests: a stand-in for bcrypt (`caddy hash-password` in Caddy's image). */
   hashPassword?: (password: string) => Promise<string>;
-  /** workerd and esbuild for sites (src/sites.ts): /opt/sites in tubd's image. */
-  sitesBin?: string;
+  /** What sites run on (src/sites.ts): the folder with workerd and esbuild, /opt/sites in tubd's image, or the installed parts. */
+  sitesBin?: SitesFrom;
   /** Docker Desktop's host network ends at the VM. Publish site ports to the computer instead. */
   siteLoopback?: boolean;
   /** Tests: a stand-in for the shared sites process. */
@@ -124,7 +124,7 @@ export interface StoreConfig {
   disks?: DiskControl;
   /** Keeps helper containers on the image they run until the owner agrees to a newer one. */
   holds?: Holds;
-  /** The mesh gateway's image; absent, the one tubd builds from its bundled sources (tests have none). */
+  /** The mesh gateway's image, which Docker has: the installed part's. Absent, tubd builds one from its bundled sources (tests have none). */
   gatewayImage?: () => Promise<string>;
   /** Small subnets for tub networks; absent (tests), Docker picks them from its pools. */
   subnets?: Subnets;
@@ -1410,6 +1410,7 @@ export class TubStore {
       }
       if (on) {
         const target = this.meshTarget();
+        if (target.kind !== 'tubs') await this.meshHere();
         const main = await meshService(dir, meta);
         if (!main) throw new TubError(400, 'this tub has no public service (public in tub.yaml) to put on the mesh, and is in no project');
         if (await runsShared(dir)) throw new TubError(409, `${name} is a files-only site, served by the shared sites process: it doesn't go on the mesh`);
@@ -1567,6 +1568,7 @@ export class TubStore {
     const inst = this.cfg.instance;
     if (!inst) throw new TubError(501, 'this tubd has no instance settings');
     let next: MeshHeadChoice;
+    if (i.kind !== 'shebang' || i.hosted) await this.meshHere();
     if (i.maxDevices !== undefined && i.kind !== 'own') throw new TubError(400, 'Only the local head can set its device limit');
     if (i.kind === 'fleet') {
       if (!this.fleetMesh || !inst.role) throw new TubError(409, 'Wait for a fleet Mesh service.');
@@ -1613,6 +1615,11 @@ export class TubStore {
     return { choice: (await this.meshHeadView()).choice, sync: this.meshStatus().sync };
   }
 
+  /** Refuses a change of the mesh while its part is still on its way, before anything is done for it. */
+  private async meshHere(): Promise<void> {
+    await this.cfg.gatewayImage?.();
+  }
+
   /** Whether the owner switched the mesh on for this instance. */
   get meshOn(): boolean {
     return this.cfg.instance?.mesh ?? false;
@@ -1632,7 +1639,7 @@ export class TubStore {
       return this.meshStatus();
     }
     if (on && !this.meshOn && c?.kind === 'join') await checkJoinCode(c.server, c.code);
-    if (on) this.meshTarget();
+    if (on && this.meshTarget().kind !== 'tubs') await this.meshHere();
     // Explicit shutdown persists across restarts. Older standalone heads may
     // be hosting other devices even when no local tubs were enrolled.
     if (!on && c?.kind === 'own') await inst!.setMeshHead({ ...c, paused: true }, false);
@@ -3061,11 +3068,11 @@ export class TubStore {
     try {
       await rm(path.join(staging, '.git'), { recursive: true, force: true });
       // No compose file at all: a build pack writes one (and what it builds from) into the tub.
-      const packed = await applyPack(staging, name, opts.build ?? {}, { onOutput: log.output });
+      const packed = await applyPack(staging, name, opts.build ?? {}, { onOutput: log.output, sites: this.cfg.sitesBin });
       if (packed) {
         for (const n of packed.notes) log.step(n);
         log.step(`Wrote ${packed.wrote.join(', ')}`);
-      } else if (await repairSiteCompose(staging)) {
+      } else if (await repairSiteCompose(staging, this.cfg.sitesBin)) {
         log.step('Updated the generated site command to load .env with --env-file');
       }
       // A plain compose project (no tub.yaml): tubd writes one.

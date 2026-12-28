@@ -3,23 +3,9 @@ import { createWriteStream } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { pipeline } from 'node:stream/promises';
+import { download } from '../tubd/src/parts/download.mjs';
 
-// Only public GitHub release downloads may redirect to GitHub's asset storage.
-export async function download(source, timeout=60000) {
-  let url = new URL(source);
-  const github = url.origin === 'https://github.com' && url.pathname.includes('/releases/');
-  const signal = AbortSignal.timeout(timeout);
-  for (let i=0;i<5;i++) {
-    const response = await fetch(url,{redirect:'manual',signal});
-    if (response.status===200) return response;
-    await response.body?.cancel();
-    const location = response.headers.get('location');
-    if (!github || !location || ![301,302,303,307,308].includes(response.status)) break;
-    url = new URL(location,url);
-    if (!['https://github.com','https://release-assets.githubusercontent.com','https://objects.githubusercontent.com'].includes(url.origin)) break;
-  }
-  throw Error('release download failed');
-}
+export { download };
 
 export async function loadArchive(feed, digest, docker) {
   if (!/^[a-f0-9]{64}$/.test(digest)) throw Error('invalid archive hash');
