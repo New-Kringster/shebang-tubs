@@ -9612,47 +9612,63 @@ function tasksPanel(name) {
 const clip = (text) => (text.length > 80 ? `${text.slice(0, 79).trimEnd()}…` : text);
 
 /**
- * How the tub deploys, a card of its Settings, drawn: the repository on the
- * left, and a line from its branch to the tub and from its pull requests to
- * their previews. The switch that opens or closes each line sits on it.
+ * How the tub deploys, a card of its Settings: the repository over a picture
+ * that is whole while pushes deploy, then a switch for each thing it does.
  * @param {string} name @param {() => Promise<void>} after
  * @param {() => NonNullable<DeployGraph['previews']>} previews @param {() => GraphBranch[]} open the previews that run now @param {() => Promise<void>} toggle turns previews on or off
  */
 function deploySettings(name, after, previews, open, toggle) {
   const f = fold('github', 'Deploys from GitHub');
-  f.el.classList.add('fold-wide', 'net-fold', 'auto-fold');
-  const lines = svgEl('svg', { class: 'net-lines', 'aria-hidden': 'true' });
-  const map = h('div', { class: 'net-map auto-map' });
-  f.body.append(map);
+  f.el.classList.add('fold-wide');
+  const words = h('div', { class: 'repo-words' }), act = h('div', { class: 'repo-act' }), switches = h('div', { class: 'repo-switches' });
+  const pic = picture('github', { on: false, words });
+  f.body.append(h('div', { class: 'repo-card' }, pic.el, words, act), switches);
   const base = `/v1/tubs/${encodeURIComponent(name)}`;
   let drawn = '';
   /** @type {Tub | undefined} */
   let latest;
-  /** From one thing to the next. @type {{ from: HTMLElement, to: HTMLElement, on: boolean, tint: string }[]} */
-  let links = [];
 
   /** @param {Tub} tub */
   const draw = (tub) => {
     latest = tub;
-    const src = tub.source, p = previews(), running = open(), busy = !!tub.activity;
-    const key = JSON.stringify([src && [src.repo, src.branch, src.htmlUrl, src.autoDeploy, src.onFailure, src.build, src.failed?.sha, src.error], p, running.map((x) => [x.pr, x.name, x.openUrl]), busy, tub.icon, tub.iconUrl, tub.color]);
-    if (key === drawn || (drawn && map.querySelector('.menu.open'))) return;
+    const src = tub.source, p = previews(), running = open().length, busy = !!tub.activity;
+    const key = JSON.stringify([src && [src.repo, src.branch, src.htmlUrl, src.autoDeploy, src.onFailure, src.build, src.failed?.sha, src.error], p, running, busy]);
+    if (key === drawn || (drawn && act.querySelector('.menu.open'))) return;
     drawn = key;
-    const mark = h('img', { class: 'auto-github', src: '/brands/github.svg', alt: '' });
-    const live = h('div', { class: 'net-box auto-live' }, h('div', { class: 'net-box-head' }, tubMark(tub), h('strong', {}, name)));
+    const auto = !!src && src.autoDeploy !== false;
+    pic.set(auto);
+    switches.hidden = !src;
     if (!src) {
-      const add = h('button', { type: 'button', class: 'net-node net-empty auto-connect', disabled: busy, onclick: () => sourceDialog(name, undefined, after) }, mark,
-        h('span', { class: 'net-copy' }, h('span', { class: 'net-name' }, 'Connect a repository'), h('small', {}, 'Deploy automatically on push')));
-      map.classList.add('none');
-      map.replaceChildren(lines, add, live);
-      links = [{ from: add, to: live, on: false, tint: MAIN }];
-      return wire();
+      words.replaceChildren(h('strong', {}, 'No repository'), h('span', {}, 'Deploy automatically on push'),
+        btn('github', 'Connect', { class: 'btn btn-primary', disabled: busy, onclick: () => sourceDialog(name, undefined, after) }));
+      act.replaceChildren();
+      switches.replaceChildren();
+      return;
     }
-    map.classList.remove('none');
+    words.replaceChildren(
+      out(src.htmlUrl, { class: 'repo-name' }, src.repo.split('/').flatMap((x, i) => (i ? ['/', h('wbr'), x] : [x]))),
+      h('span', { class: 'repo-branch' }, icon('branch', 15), src.branch),
+      src.failed || src.error ? h('a', { class: 'repo-bad', href: `#/tub/${encodeURIComponent(name)}/deploys` }, icon('alert', 15), src.failed ? 'The last deploy failed' : 'Can’t check the branch') : '');
+    act.replaceChildren(menu('More for the repository', [
+      { icon: 'pencil', label: 'Change repository or branch', disabled: busy, onclick: () => sourceDialog(name, src, after) },
+      { icon: 'gear', label: 'Build settings', onclick: () => buildSettingsDialog(name, src, after) },
+      ...(p.on ? [/** @type {const} */ ({ icon: 'layers', label: 'Test data for previews', onclick: () => previewsDialog(name, p, ownServices(tub).map((x) => x.service), after) })] : []),
+      'sep',
+      { icon: 'x', label: 'Stop following', danger: true, disabled: busy, onclick: async () => {
+        if (!(await confirmDialog({ title: ['Stop following', src.repo], words: 'This tub keeps its code. Open previews stay but stop updating.', act: 'Stop following', danger: true }))) return;
+        try {
+          await api('DELETE', `${base}/source`);
+          toast('No longer following GitHub. The tub keeps its code.');
+        } catch {
+          // the toast says why
+        }
+        await after();
+      } },
+    ], 'btn-quiet btn-small'));
 
-    /** A switch that changes something at once. @param {string} label @param {boolean} on @param {(on: boolean) => Promise<unknown>} set */
-    const toggleOf = (label, on, set) => {
-      const sw = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: on, disabled: busy, 'aria-label': label });
+    /** A switch that changes something at once. @param {string} title @param {string} about @param {boolean} on @param {(on: boolean) => Promise<unknown>} set */
+    const row = (title, about, on, set) => {
+      const sw = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: on, disabled: busy, 'aria-label': title });
       sw.addEventListener('change', async () => {
         sw.disabled = true;
         await set(sw.checked).catch(() => undefined);
@@ -9660,89 +9676,17 @@ function deploySettings(name, after, previews, open, toggle) {
         // Drawn again from what is so now: a change that was refused puts the switch back.
         drawn = '';
         if (latest) draw(latest);
-        /** @type {HTMLElement | null} */ (map.querySelector(`.switch[aria-label="${label}"]`))?.focus({ preventScroll: true });
+        /** @type {HTMLElement | null} */ (switches.querySelector(`.switch[aria-label="${title}"]`))?.focus({ preventScroll: true });
       });
-      return sw;
+      return h('label', { class: 'repo-switch' }, h('span', {}, h('strong', {}, title), h('small', {}, about)), sw);
     };
     /** @param {Record<string, unknown>} body */
     const save = (body) => api('PUT', `${base}/source/settings`, body);
-    /** @param {string} title @param {string} about @param {HTMLElement} control */
-    const gate = (title, about, control) => h('label', { class: 'net-node auto-gate' }, h('span', { class: 'net-copy' }, h('strong', {}, title), h('small', {}, about)), control);
-    /** @param {(Node | string | null)[]} words @param {Node | null} act @param {string} [cls] */
-    const row = (words, act, cls = '') => h('div', { class: `auto-row ${cls}` }, h('span', { class: 'net-copy' }, words), act);
-
-    const auto = src.autoDeploy !== false, failed = !!(src.failed || src.error);
-    const main = h('li', { class: 'net-svc' }, icon('branch', 16), h('b', {}, src.branch));
-    const pulls = h('li', { class: 'net-svc' }, icon('branch', 16), h('b', {}, 'Pull requests'));
-    const repo = h('div', { class: 'net-box auto-repo' },
-      h('div', { class: 'net-box-head' }, mark, out(src.htmlUrl, { class: 'net-name' }, src.repo.split('/').flatMap((x, i) => (i ? ['/', h('wbr'), x] : [x]))),
-        menu('More for the repository', [
-          { icon: 'pencil', label: 'Change repository or branch', disabled: busy, onclick: () => sourceDialog(name, src, after) },
-          { icon: 'gear', label: 'Build settings', onclick: () => buildSettingsDialog(name, src, after) },
-          'sep',
-          { icon: 'x', label: 'Stop following', danger: true, disabled: busy, onclick: async () => {
-            if (!(await confirmDialog({ title: ['Stop following', src.repo], words: 'This tub keeps its code. Open previews stay but stop updating.', act: 'Stop following', danger: true }))) return;
-            try {
-              await api('DELETE', `${base}/source`);
-              toast('No longer following GitHub. The tub keeps its code.');
-            } catch {
-              // the toast says why
-            }
-            await after();
-          } },
-        ], 'btn-quiet btn-small')),
-      h('ul', {}, main, pulls));
-
-    const push = gate('Deploy each push', auto ? 'Except with [skip cd]' : 'Use Deploy now instead', toggleOf('Deploy each push', auto, (on) => save({ autoDeploy: on })));
-    live.append(
-      failed ? row([h('a', { class: 'net-name', href: `#/tub/${encodeURIComponent(name)}/deploys` }, src.failed ? 'The last deploy failed' : 'Can’t check the branch')], icon('chevron', 15), 'bad') : '',
-      h('label', { class: 'auto-row' }, h('span', { class: 'net-copy' }, h('strong', {}, 'Roll back failed deploys'), h('small', {}, 'Code only. Data stays.')), toggleOf('Roll back failed deploys', src.onFailure === 'revert', (on) => save({ onFailure: on ? 'revert' : 'keep' }))));
-
-    const each = gate('Preview pull requests', 'One copy for each', toggleOf('Preview pull requests', p.on, () => toggle()));
-    const shown = running.slice(0, 3);
-    const copies = p.on
-      ? h('div', { class: 'net-box auto-previews' },
-        ...(shown.length ? shown.map((x) => row([out(x.openUrl ?? x.url ?? '#', { class: 'net-name' }, x.name ?? `Pull request ${x.pr}`), h('small', {}, `#${x.pr}`)], icon('external', 15))) : [row([h('strong', {}, 'No previews running')], null, 'quiet')]),
-        running.length > shown.length ? row([h('a', { class: 'net-name', href: `#/tub/${encodeURIComponent(name)}/deploys` }, `${running.length - shown.length} more`)], icon('chevron', 15)) : '',
-        row([h('strong', {}, 'Test data'), h('small', { class: p.seed ? 'mono' : '' }, p.seed?.command ?? 'Starts empty')], iconBtn('pencil', 'Change test data for previews', { class: 'btn-quiet btn-small', onclick: () => previewsDialog(name, p, ownServices(tub).map((x) => x.service), after) })))
-      : h('div', { class: 'net-node net-empty auto-previews' }, h('span', { class: 'net-copy' }, h('span', { class: 'net-name' }, 'Previews off')));
-    map.replaceChildren(lines, repo, push, live, each, copies);
-    links = [
-      { from: main, to: push, on: auto, tint: MAIN }, { from: push, to: live, on: auto, tint: MAIN },
-      { from: pulls, to: each, on: p.on, tint: PULLS }, { from: each, to: copies, on: p.on, tint: PULLS },
-    ];
-    wire();
+    switches.replaceChildren(
+      row('Deploy each push', auto ? 'Except with [skip cd]' : 'Use Deploy now instead', auto, (on) => save({ autoDeploy: on })),
+      row('Roll back failed deploys', 'Code only. Data stays.', src.onFailure === 'revert', (on) => save({ onFailure: on ? 'revert' : 'keep' })),
+      row('Preview pull requests', p.on && running ? `${running} running` : 'A copy of the app for each', p.on, () => toggle()));
   };
-
-  // The branch colours of Deploys: the followed branch, and the first of the others.
-  const MAIN = '#22d3f5', PULLS = '#ff6bb5';
-  function wire() {
-    const all = map.getBoundingClientRect();
-    if (!all.width) return;
-    lines.setAttribute('viewBox', `0 0 ${all.width} ${all.height}`);
-    lines.replaceChildren(...links.map(({ from, to, on, tint }) => {
-      const a = from.getBoundingClientRect(), b = to.getBoundingClientRect();
-      const ay = a.top + a.height / 2 - all.top, by = b.top + b.height / 2 - all.top;
-      let d, end;
-      if (b.left >= a.right) {
-        const x = a.right - all.left, over = b.left - all.left, mid = (x + over) / 2;
-        d = `M${x} ${ay}C${mid} ${ay} ${mid} ${by} ${over} ${by}`;
-        end = [over, by];
-      } else if (from.matches('.net-svc')) {
-        // One under the other on a phone: out of the repository's side and down the left edge.
-        const x = tint === MAIN ? 21 : 9, left = a.left - all.left, over = b.left - all.left;
-        d = `M${left} ${ay}H${x + 8}Q${x} ${ay} ${x} ${ay + 8}V${by - 8}Q${x} ${by} ${x + 8} ${by}H${over}`;
-        end = [over, by];
-      } else {
-        const x = b.left - all.left + 34, down = b.top - all.top;
-        d = `M${x} ${a.bottom - all.top}V${down}`;
-        end = [x, down];
-      }
-      return netLine(d, 'web', on ? 'live' : 'off', end, on ? tint : undefined);
-    }));
-  }
-  new ResizeObserver(wire).observe(map);
-  f.el.addEventListener('toggle', () => f.el.open && requestAnimationFrame(wire));
   return { el: f.el, draw };
 }
 

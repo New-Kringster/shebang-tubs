@@ -4925,37 +4925,35 @@ button.net-empty:hover :is(.net-ic, .net-name) { color: var(--ink); text-decorat
 }
 .net-fold > .fold-body { container-type: inline-size; }
 
-/* Deploys from GitHub, drawn: the repository, a switch on each line that leaves it, and where the line ends. */
-.auto-map { grid-template-columns: minmax(0, .95fr) minmax(210px, .8fr) minmax(0, 1fr); gap: 26px clamp(32px, 5vw, 70px); min-height: 0; padding: 30px 22px; }
-.auto-repo { grid-area: 1 / 1 / span 2; }
-.auto-map > .auto-gate { grid-column: 2; } .auto-map > :is(.auto-live, .auto-previews) { grid-column: 3; }
-.auto-map > * { min-width: 0; }
-.auto-map:has(.menu.open) > .auto-repo { z-index: 3; }
-.auto-map .net-box-head { display: flex; align-items: center; gap: 12px; padding: 12px 8px 12px 14px; }
-.auto-map .net-box-head > .mark { width: 38px; height: 38px; border-radius: 11px; }
-.auto-map .net-box-head > :is(strong, .net-name) { flex: 1; min-width: 0; font-size: 15px; text-align: left; }
-.auto-github { flex: none; width: 32px; height: 32px; }
-.auto-repo .net-svc { min-height: 54px; } .auto-repo .net-svc .icon { flex: none; color: var(--ink-3); }
-.auto-repo .net-svc:last-child b { font-family: var(--font-sans); }
-.auto-gate { padding: 10px 14px; cursor: pointer; }
-.auto-gate strong, .auto-row strong { font-size: 14px; font-weight: 600; letter-spacing: -.01em; }
-.auto-gate > .switch, .auto-row > .switch { flex: none; }
-.auto-row { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 8px 14px; border-top: 1px solid var(--line); }
-.auto-previews > .auto-row:first-child { border-top: 0; }
-.auto-row > .icon { flex: none; color: var(--ink-3); }
-.auto-row > .btn { flex: none; margin-right: -8px; }
-.auto-row.bad :is(.net-name, .icon) { color: var(--bad); }
-.auto-row.quiet strong { color: var(--ink-3); font-weight: 500; }
-label.auto-row { cursor: pointer; }
-.auto-previews.net-empty { min-height: 64px; border: 1px dashed #ffffff30; background: #0b0c0c; }
-.auto-previews.net-empty .net-name { color: var(--ink-3); }
-.auto-map.none { grid-template-columns: minmax(0, 1fr) minmax(0, .8fr); }
-.auto-map.none > .auto-live { grid-column: 2; }
-.auto-connect { padding: 16px; }
-@container (max-width: 700px) {
-  .auto-map, .auto-map.none { grid-template-columns: minmax(0, 1fr); gap: 26px; padding: 16px 12px 18px 34px; }
-  .auto-map > *, .auto-map.none > .auto-live { grid-area: auto !important; }
-  .auto-map.none { padding-left: 12px; }
+/* Deploys from GitHub: the repository over its picture, then a switch for each thing it does. */
+.repo-card { position: relative; display: flex; align-items: center; justify-content: space-between; min-height: 176px; padding: 22px 24px; overflow: hidden; border-radius: 18px; background: #030507; isolation: isolate; }
+.repo-card:has(.menu.open) { z-index: 3; overflow: visible; }
+.repo-words { display: grid; justify-items: start; gap: 6px; max-width: min(56%, 440px); min-width: 0; text-shadow: 0 0 12px #000, 0 0 4px #000; }
+.repo-words > :is(strong, .repo-name) { color: var(--ink); font-size: 22px; font-weight: 700; letter-spacing: -.03em; line-height: 1.2; text-decoration: none; overflow-wrap: anywhere; }
+.repo-words > .repo-name:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.repo-words > span { color: var(--ink-2); font-size: 14px; }
+.repo-words > .btn { margin-top: 8px; text-shadow: none; }
+.repo-branch, .repo-bad { display: inline-flex; align-items: center; gap: 7px; }
+.repo-bad { min-height: 32px; color: var(--bad); font-size: 14px; font-weight: 600; text-decoration: none; }
+.repo-bad:hover { text-decoration: underline; text-underline-offset: 3px; }
+.repo-act { align-self: flex-start; margin: -8px -10px 0 0; }
+.repo-act .menu > .btn { border-radius: 50%; background: #0a0b0d; color: var(--ink); }
+.repo-switches { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 14px; }
+.repo-switches[hidden] { display: none; }
+.repo-switch { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 56px; padding: 6px 22px; cursor: pointer; }
+.repo-switch + .repo-switch { border-left: 1px solid var(--line); }
+.repo-switch > span { display: grid; gap: 2px; min-width: 0; }
+.repo-switch strong { font-size: 14px; font-weight: 600; letter-spacing: -.01em; }
+.repo-switch small { color: var(--ink-3); font-size: 12.5px; }
+.repo-switch > .switch { flex: none; }
+@media (max-width: 1180px) {
+  .repo-switches { grid-template-columns: minmax(0, 1fr); margin-top: 6px; }
+  .repo-switch { padding-inline: 4px; }
+  .repo-switch + .repo-switch { border-top: 1px solid var(--line); border-left: 0; }
+}
+@media (max-width: 620px) {
+  .repo-card { align-items: flex-start; min-height: 232px; padding: 18px; }
+  .repo-words { max-width: calc(100% - 44px); }
 }
 
 /* A task: the ring fills up until it runs, and its past runs stand next to it. */
