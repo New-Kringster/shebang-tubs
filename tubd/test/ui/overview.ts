@@ -171,8 +171,9 @@ try {
   await page.keyboard.press('Escape');
   await first.click();
   await page.waitForSelector('.glance-grid');
-  await page.click('.secnav-item[data-section=services]');
-  await page.waitForSelector('.sec[data-section=services] .svc');
+  await page.click('.secnav-item[data-section=settings]');
+  await page.click('.set-link[data-page=addresses]');
+  await page.waitForSelector('[data-section=services][open] .svc');
   await page.click('[data-nav=account]');
   await page.click('#account-actions a[href="#/settings/account"]');
   await page.waitForSelector('.set-page:not([hidden]) [data-section=account]');

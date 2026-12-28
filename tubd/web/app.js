@@ -937,7 +937,7 @@ const poss = (name) => (name.endsWith('s') ? `${name}'` : `${name}'s`);
 
 /** What the cards of a tub's Settings are for, where their names do not say it. @type {Record<string, string>} */
 const TUB_SETTINGS_WORDS = {
-  mesh: 'Your other machines and tubs reach it by name, without the web.',
+  mesh: 'Let other machines and tubs connect by name.',
   env: 'The app reads these when it starts.',
 };
 
@@ -4351,7 +4351,7 @@ function diskPanel(name) {
       const step = current < 16 * GiB ? 256 * MiB : GiB;
       const extra = sliderStops(Math.max(current * 3, 32 * GiB), [[16 * step, step], [64 * step, 4 * step], [512 * step, 16 * step], [4096 * step, 128 * step]]);
       const maximum = sliderField(grow, {
-        label: 'Raise it to', symbol: 'drive', size: true, empty: current ? sizeValue(current) : 'Current',
+        label: 'New disk limit', symbol: 'drive', size: true, empty: current ? sizeValue(current) : 'Current',
         stops: extra.map(n => current + n),
       });
       const foot = h('div', { class: 'limits-actions', hidden: true }, h('span', { class: 'muted small' }, 'A disk can grow, but never shrink.'), raise);
@@ -4371,7 +4371,7 @@ function diskPanel(name) {
       ? minorRow('Kept on a disk of its own', '', h('button', { class: 'btn btn-small', type: 'button', onclick: () => confirmMove(false) }, 'Move to a folder'))
       : i.machine.kind === 'folder'
         ? minorRow('Kept in a plain folder', machineDiskWords(i.machine))
-        : minorRow('Kept in a plain folder', 'A disk of its own can have a size limit.', h('button', { class: 'btn btn-small', type: 'button', onclick: () => confirmMove(true) }, 'Give it a disk')));
+        : minorRow('Kept in a plain folder', 'Give this tub a disk to limit its size', h('button', { class: 'btn btn-small', type: 'button', onclick: () => confirmMove(true) }, 'Give it a disk')));
     swap(body, ...parts);
   };
 
@@ -4595,7 +4595,7 @@ function capControls(i) {
   const memory = sliderField(ram, { label: 'Memory', symbol: 'memory', empty: 'No cap', size: true, stops: sizes(host) });
   const subStops = () => sizes(Math.max(32 * MiB, sizeBytes(ram.value) || host));
   const high = sliderField(exact('memoryHigh', i.memoryHigh, true), {
-    label: 'Soft ceiling',
+    label: 'Slows down at',
     symbol: 'gauge',
     empty: 'No cap',
     size: true,
@@ -4603,7 +4603,7 @@ function capControls(i) {
     hint: 'Slows the tub above this level.',
   });
   const low = sliderField(exact('memoryLow', i.memoryLow, true), {
-    label: 'Reserved',
+    label: 'Protected memory',
     symbol: 'shield',
     empty: 'None',
     size: true,
@@ -4632,7 +4632,7 @@ function capControls(i) {
   };
   ram.addEventListener('input', resize);
   memory.range.addEventListener('input', resize);
-  const rare = [i.memoryHigh !== undefined ? `${mem(i.memoryHigh)} soft` : '', i.memoryLow !== undefined ? `${mem(i.memoryLow)} reserved` : '', i.pids !== undefined ? `${i.pids} processes` : ''].filter(Boolean).join(' · ');
+  const rare = [i.memoryHigh !== undefined ? `Slows at ${mem(i.memoryHigh)}` : '', i.memoryLow !== undefined ? `${mem(i.memoryLow)} protected` : '', i.pids !== undefined ? `${i.pids} processes` : ''].filter(Boolean).join(' · ');
   return h('div', { class: 'limit-caps' }, cpu.el, memory.el, moreRows('More limits', rare, high.el, low.el, pids.el));
 }
 
@@ -4684,7 +4684,7 @@ function resourcesPanel(name, onReading) {
     const cpuCap = l.mode === 'capped' && l.cpus !== undefined ? l.cpus * 100 : undefined;
     const memCap = l.mode === 'capped' ? (l.memory ?? l.memoryHigh) : undefined;
     const events = /** @type {[number | undefined, string][]} */ ([
-      [u.memoryHighEvents, 'slowed at the soft memory ceiling'],
+      [u.memoryHighEvents, 'slowed down to save memory'],
       [u.oomKills, 'killed for memory'],
       [u.cpuThrottled, 'held back by the CPU cap'],
     ]).filter(([n]) => n !== undefined && n > 0);
@@ -4711,10 +4711,10 @@ function resourcesPanel(name, onReading) {
     const supported = i.supported;
     const radio = (/** @type {string} */ group, /** @type {string} */ v, /** @type {string} */ label, /** @type {string} */ cur, /** @type {string} */ about, disabled = false) =>
       h('label', { class: 'seg-opt' }, h('input', { type: 'radio', name: `${group}-${name}`, value: v, checked: v === cur, disabled }), h('span', {}, label, about ? h('small', {}, about) : null));
-    const mode = h('div', { class: 'seg limit-modes', role: 'radiogroup', 'aria-label': 'Limits' }, radio('mode', 'off', 'Off', i.mode, 'Uses what it needs'), radio('mode', 'fair', 'Fair', i.mode, 'Shares when it’s busy', !supported), radio('mode', 'capped', 'Capped', i.mode, 'Never goes over', !supported));
+    const mode = h('div', { class: 'seg limit-modes', role: 'radiogroup', 'aria-label': 'Limits' }, radio('mode', 'off', 'Off', i.mode, 'No limits'), radio('mode', 'fair', 'Fair', i.mode, 'Shares CPU and disk when busy', !supported), radio('mode', 'capped', 'Capped', i.mode, 'Uses the limits you set', !supported));
     const prio = h('div', { class: 'seg seg-small', role: 'radiogroup', 'aria-label': 'Share' }, radio('prio', 'low', 'Low', i.priority ?? 'normal', ''), radio('prio', 'normal', 'Normal', i.priority ?? 'normal', ''), radio('prio', 'high', 'High', i.priority ?? 'normal', ''));
     const caps = capControls(i);
-    const fairBox = identityCard(null, 'Its share when tubs compete', '', prio);
+    const fairBox = identityCard(null, 'Priority when the machine is busy', '', prio);
     const error = h('div');
     // Save is the page's primary action only once there is something to save.
     const save = h('button', { class: 'btn btn-small', type: 'submit' }, 'Save');
@@ -4758,13 +4758,13 @@ function resourcesPanel(name, onReading) {
         const bad = /** @type {[string, string][]} */ ([
           ['cpus', /^\s*\d*\.?\d+\s*$/.test(val('cpus') ?? '0') ? '' : 'CPU is a number of cores, such as 1.5'],
           ['memory', SIZE.test(val('memory') ?? '1') ? '' : 'Memory is a size, such as 512M or 2G'],
-          ['memoryHigh', SIZE.test(val('memoryHigh') ?? '1') ? '' : 'The soft ceiling is a size, such as 768M'],
-          ['memoryLow', SIZE.test(val('memoryLow') ?? '1') ? '' : 'Reserved is a size, such as 256M'],
+          ['memoryHigh', SIZE.test(val('memoryHigh') ?? '1') ? '' : 'The slow-down point is a size, such as 768M'],
+          ['memoryLow', SIZE.test(val('memoryLow') ?? '1') ? '' : 'Protected memory is a size, such as 256M'],
           ['pids', /^\s*\d+\s*$/.test(val('pids') ?? '1') ? '' : 'Processes is a whole number, such as 500'],
         ]).filter(([, w]) => w);
         const hard = sizeBytes(val('memory') ?? '');
-        if (sizeBytes(val('memoryHigh') ?? '') > hard) bad.push(['memoryHigh', 'Soft ceiling cannot exceed memory']);
-        if (sizeBytes(val('memoryLow') ?? '') > hard) bad.push(['memoryLow', 'Reserved memory cannot exceed memory']);
+        if (sizeBytes(val('memoryHigh') ?? '') > hard) bad.push(['memoryHigh', 'The slow-down point cannot exceed the memory limit']);
+        if (sizeBytes(val('memoryLow') ?? '') > hard) bad.push(['memoryLow', 'Protected memory cannot exceed the memory limit']);
         if (bad.length) {
           for (const [k] of bad) /** @type {HTMLInputElement} */ (form.elements.namedItem(k)).setAttribute('aria-invalid', 'true');
           error.replaceChildren(h('p', { class: 'form-error', role: 'alert' }, icon('alert', 15), bad.map(([, w]) => w).join('. ')));
@@ -7386,7 +7386,7 @@ function glancePanel(name, widgets, acts) {
   const list = h('ul', { class: 'glance-svcs' });
   const services = card('glance-services', 'Services', null, list);
   const changes = h('ul', { class: 'glance-list' }, skelRows(2));
-  const lately = card('glance-lately', 'Last changes', null, changes);
+  const lately = card('glance-lately', 'Recent changes', null, changes);
   f.body.append(h('div', { class: 'glance-grid' }, open, using, services, lately));
   // The tub's own widgets, under the facts tubd knows: the owner arranges them.
   if (widgets.length) {
@@ -7456,7 +7456,7 @@ function glancePanel(name, widgets, acts) {
       snap = snaps?.snapshots[0];
     /** @param {string} section @param {string} symbol @param {string} text @param {string|undefined} time */
     const item = (section, symbol, text, time) => h('li', {}, h('a', { href: path + section }, icon(symbol, 17), h('b', { title: text }, text), time ? h('span', {}, ago(time)) : icon('chevron', 16)));
-    const take = btn('camera', 'Take one', { class: 'btn btn-small', disabled: !!tub?.activity, onclick: async () => {
+    const take = btn('camera', 'Take snapshot', { class: 'btn btn-small', disabled: !!tub?.activity, onclick: async () => {
       take.disabled = true;
       take.setAttribute('aria-busy', 'true');
       await acts.take();
@@ -7494,7 +7494,7 @@ function glancePanel(name, widgets, acts) {
   function drawOpen(t) {
     const all = addresses(t);
     open.classList.toggle('resting', !t.services.some((s) => s.state === 'running') && !t.site);
-    if (!all.length) return renew(at, h('p', { class: 'muted' }, 'Nothing to open. It has no address.'));
+    if (!all.length) return renew(at, h('p', { class: 'muted' }, 'No address yet'));
     /** A long name breaks after a dot. @param {string} url */
     const name = (url) => bare(url).replace(/\/$/, '').split(/(?<=\.)/).flatMap((part, i) => (i ? [h('wbr'), part] : [part]));
     /** @param {typeof all[number]} x @param {boolean} big */
@@ -7581,7 +7581,7 @@ function generalPanel(name) {
         identityCard(tubMark(t), 'Icon', 'Its picture and color', btn('image', 'Change', { class: 'btn btn-small', 'aria-label': 'Change icon', onclick: () => iconDialog(t, refresh) })),
         ...(place === 'list' ? [identityCard(null, 'Folder', t.group ?? 'None', btn('folder', 'Move', { class: 'btn btn-small', 'aria-label': 'Move to folder', onclick: () => folderPicker(t, refresh) }))] : []),
         identityCard(null, 'Tags', tags.join(', ') || 'None', btn('tag', 'Edit', { class: 'btn btn-small', 'aria-label': 'Edit tags', onclick: () => tagsDialog(t, refresh) })),
-        identityCard(null, 'Starred', 'Shows first on the dashboard', star));
+        identityCard(null, 'Starred', 'Appears with other starred tubs', star));
       away.body.replaceChildren(
         identityCard(null, 'Export', 'The app and its data in one file', btn('download', 'Export', { class: 'btn btn-small', disabled: busy, onclick: () => exportDialog(name) })),
         identityCard(null, 'Delete', 'The app, its data and its snapshots', btn('trash', 'Delete', { class: 'btn btn-small btn-danger', disabled: busy, onclick: () => deleteDialog(t) })));
@@ -8044,7 +8044,7 @@ function servicesPanel(name) {
         await refresh().catch(() => undefined);
       });
       web.replaceChildren(...(live && hosts.length ? [
-        identityCard(null, 'On the web', 'Off, it still runs and answers on your network.', sw),
+        identityCard(null, 'On the web', 'Turning this off keeps the app running', sw),
         ...(hosts.length > 1 ? [minorRow('Remove every web address', '', btn('trash', 'Remove', { class: 'btn btn-small btn-danger', disabled: busy, onclick: () => makePrivate(name, refresh) }))] : []),
       ] : []));
     }
@@ -9420,10 +9420,10 @@ function deploySettings(name, after, previews, toggle) {
     if (key === drawn) return;
     drawn = key;
     if (!src) {
-      return f.body.replaceChildren(identityCard(h('img', { src: '/brands/github.svg', alt: '' }), 'No repository yet', 'Connect one to deploy on every push.',
+      return f.body.replaceChildren(identityCard(h('img', { src: '/brands/github.svg', alt: '' }), 'No repository yet', 'Connect one to deploy from GitHub',
         btn('github', 'Connect', { class: 'btn btn-small', disabled: busy, onclick: () => sourceDialog(name, undefined, after) })));
     }
-    const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: p.on, 'aria-label': 'Preview every pull request' }));
+    const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: p.on, 'aria-label': 'Automatic pull request previews' }));
     sw.addEventListener('change', async () => {
       sw.disabled = true;
       await toggle().catch(() => undefined);
@@ -9434,10 +9434,10 @@ function deploySettings(name, after, previews, toggle) {
     const change = (/** @type {string} */ what, /** @type {() => void} */ onclick, disabled = false) => btn('pencil', 'Change', { class: 'btn btn-small', disabled, 'aria-label': `Change ${what}`, onclick });
     f.body.replaceChildren(
       identityCard(h('img', { src: '/brands/github.svg', alt: '' }), out(src.htmlUrl, {}, src.repo), src.branch, change('the repository or branch', () => sourceDialog(name, src, after), busy)),
-      identityCard(null, src.autoDeploy === false ? 'Deploys by hand' : 'Deploys every push', src.onFailure === 'revert' ? 'Goes back if a deploy fails' : 'Keeps the running version if a build fails', change('how it deploys', () => buildSettingsDialog(name, src, after))),
-      identityCard(null, 'Preview every pull request', 'Each gets its own copy of the app.', sw),
+      identityCard(null, src.autoDeploy === false ? 'Manual deploys' : 'Deploys automatically', src.onFailure === 'revert' ? 'Restores code and data if the app fails' : 'No automatic rollback if the app fails', change('how it deploys', () => buildSettingsDialog(name, src, after))),
+      identityCard(null, 'Automatic pull request previews', 'A separate copy of the app for each', sw),
       p.on ? identityCard(null, 'Test data for previews', p.seed ? h('code', {}, p.seed.command) : 'None', change('test data for previews', () => previewsDialog(name, p, ownServices(tub).map((x) => x.service), after))) : '',
-      minorRow('Stop following this repository', 'The tub keeps its code.', btn('x', 'Stop', { class: 'btn btn-small btn-danger', onclick: async () => {
+      minorRow('Stop following this repository', 'Keeps the current code', btn('x', 'Stop', { class: 'btn btn-small btn-danger', onclick: async () => {
         try {
           await api('DELETE', `/v1/tubs/${encodeURIComponent(name)}/source`);
           toast('No longer following GitHub. The tub keeps its code.');
@@ -11665,8 +11665,8 @@ function githubCard(open) {
 function snapshotFacts(l, each = false) {
   return h('div', { class: 'settings-facts snapshot-facts' },
     settingFact('Schedule', l.everyHours ? every(l.everyHours).replace(/^./, c => c.toUpperCase()) : 'Off'),
-    settingFact(each ? 'Kept per tub' : 'Kept', `${l.maxCount} ${l.maxCount === 1 ? 'copy' : 'copies'}`),
-    settingFact(each ? 'Limit per tub' : 'Limit', bytes(l.maxBytes)));
+    settingFact(each ? 'Kept per tub' : 'Kept', `Up to ${l.maxCount} ${l.maxCount === 1 ? 'copy' : 'copies'}`),
+    settingFact(each ? 'Storage limit per tub' : 'Storage limit', bytes(l.maxBytes)));
 }
 
 /** Settings: how many snapshots every tub keeps unless it sets its own. @param {boolean} [open] */

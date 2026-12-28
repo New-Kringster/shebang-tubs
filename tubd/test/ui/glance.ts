@@ -1,5 +1,5 @@
-// Run with node test/ui/glance.ts. Exercise the live tub header and chart
-// rather than relying on a screenshot to check data or keyboard interaction.
+// Run with node test/ui/glance.ts. Exercise the live tub header and
+// Overview rather than relying on a screenshot to check data and links.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import { startMock } from './mock.ts';
@@ -14,35 +14,32 @@ try {
   const url = mock.url + '/#/tub/flashdeck';
   const alerts = page.locator('.tub-banner .tub-warning');
   const order = () => alerts.evaluateAll(rows => rows.map(r => r.getAttribute('data-tone')));
-  // The mock varies traffic by weekday. Check keyboard and touch against
-  // the same seven-day response that the dashboard received.
-  const response = page.waitForResponse(r => new URL(r.url()).pathname === '/v1/tubs/flashdeck/analytics');
   await page.goto(url);
-  const report = await (await response).json();
-  assert.equal(report.series.length, 7);
-  const pair = (p: {pageviews: number; visitors: number}) => [p.pageviews, p.visitors].map(n => n.toLocaleString('en-US'));
-  await page.waitForSelector('.capacity-track');
+  // Capped: the share of its limit, with the figures under it. Each has its last two hours as dots.
+  await page.waitForSelector('.use-now b:text("88%")');
   assert.deepEqual(await order(), ['bad', 'warn']);
   assert.match(await alerts.first().innerText(), /db.*restarting/i);
   assert.equal(await page.locator('.glance-fold .tub-warning').count(), 0);
-  assert.deepEqual(await page.locator('.capacity-row b').allTextContents(), ['41%', '88%', '37%']);
-  assert.match(await page.locator('.capacity-row').nth(1).getAttribute('aria-label') ?? '', /905 MB of 1.0 GB/);
-  const points = page.locator('.traffic-point');
-  const values = page.locator('.traffic-key b');
-  await points.first().focus();
-  assert.deepEqual(await values.allTextContents(), pair(report.series[0]));
-  await page.keyboard.press('ArrowRight');
-  assert.deepEqual(await values.allTextContents(), pair(report.series[1]));
-  await page.keyboard.press('Tab');
-  assert.deepEqual(await values.allTextContents(), pair(report.totals));
+  assert.deepEqual((await page.locator('.use-now b').allTextContents()).slice(0, 2), ['41%', '88%']);
+  assert.match(await page.locator('.use-now').nth(1).innerText(), /905 MB of 1.0 GB/);
+  await page.waitForFunction(() => [...document.querySelectorAll<HTMLCanvasElement>('.use-dots canvas')].every(c => c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data.some(Boolean)));
+  // The main address is what Open opens; adding one is a page away.
+  assert.equal(await page.locator('.open-main a').getAttribute('href'), await page.locator('.hero-actions a.btn-primary').getAttribute('href'));
+  await page.getByRole('link', { name: 'Add address' }).click();
+  await page.waitForSelector('.set-page:not([hidden]) [data-section="services"] .svc');
+  assert.equal(await page.locator('.secnav-item[aria-current]').innerText(), 'Settings');
+  await page.goBack();
+  // A service's own logs, from its row.
+  await page.locator('.glance-svcs li', { hasText: 'db' }).getByRole('button', { name: 'Logs' }).click();
+  await page.waitForSelector('.sec[data-section="logs"]:not([hidden])');
+  assert.equal(await page.getByRole('combobox', { name: 'Service', exact: true }).inputValue(), 'db');
   await page.setViewportSize({ width: 390, height: 844 });
-  await points.first().tap();
-  assert.deepEqual(await values.allTextContents(), pair(report.series[0]));
   await alerts.first().getByRole('link', { name: 'Logs' }).click();
   await page.waitForSelector('.sec[data-section="logs"]:not([hidden])');
   assert.deepEqual(await order(), ['bad', 'warn']);
   await alerts.last().getByRole('link', { name: 'Review limits' }).click();
   await page.waitForSelector('.limit-caps .slider-field .limit-meter');
+  await page.locator('.limit-caps .set-more > summary').click();
   for (const key of ['cpus', 'memory', 'pids']) {
     assert.equal(await page.locator('.slider-field:has([name="' + key + '"]) .limit-meter').count(), 1);
   }
@@ -62,19 +59,19 @@ try {
   });
   await page.goto(url);
   await page.reload();
-  await page.waitForSelector('.capacity-row');
+  await page.waitForSelector('.use-now b:text("88%")');
   assert.deepEqual(await order(), ['bad', 'warn']);
   assert.match(await alerts.first().innerText(), /out of memory/i);
   await page.setViewportSize({ width: 320, height: 844 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
   await page.goto(mock.url + '/#/tub/jellyfin');
-  await page.waitForSelector('.glance-uses h3 small:text("Uncapped")');
+  // No limit: the quantity itself, not a share of nothing.
+  await page.waitForSelector('.use-now b:text("1.4 cores")');
   assert.equal(await alerts.count(), 0);
-  assert.equal(await page.locator('.capacity-track').count(), 0);
+  assert.ok(!(await page.locator('.use-now b').allTextContents()).some(x => x.includes('%')));
   await page.route('**/v1/tubs/jellyfin/limits', r => r.fulfill({ status: 503, json: { error: 'unavailable' } }));
   await page.reload();
-  await page.waitForSelector('.capacity-bars:has-text("Usage unavailable")');
-  assert.equal(await page.locator('.capacity-row').count(), 0);
+  await page.waitForSelector('.use-now:has-text("Unavailable")');
   // The last snapshot menu can extend past the end of the section. Hit-test
   // its last item without clicking Delete or letting Playwright auto-scroll.
   for (const width of [1280, 390]) {
@@ -92,7 +89,7 @@ try {
     assert.equal(await last.getAttribute('aria-expanded'), 'false');
   }
   assert.deepEqual(errors, []);
-  console.log('PASS tub warnings, usage, keyboard and touch traffic chart, uncapped and unavailable states');
+  console.log('PASS tub warnings, the Overview, uncapped and unavailable states');
 } finally {
   await browser.close();
   await mock.close();
