@@ -59,7 +59,7 @@ test('ask exits 1 when the owner says no', async () => {
 
 test('ask takes steps, as a list or a whole request', async () => {
   const t = await tubd([]);
-  const steps = [{ type: 'text', title: 'Which name?' }];
+  const steps = [{ type: 'secret', key: 'STRIPE_KEY', title: 'Your Stripe key' }];
   assert.equal((await t.ask('--input', JSON.stringify(steps), '--why', 'x')).code, 0);
   assert.deepEqual(t.seen[0]?.body, { steps, why: 'x' });
   assert.equal((await t.ask('--input', JSON.stringify({ title: 'Names', why: 'y', steps }))).code, 0);

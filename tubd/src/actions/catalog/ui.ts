@@ -1,9 +1,10 @@
 // Actions that put something in front of the owner: an agent asks for one of
-// the dashboard's cards or a short flow (ui.show), and the dashboard opens it
+// the dashboard's cards or a key only they have (ui.show), and the dashboard opens it
 // and answers. See ../../summon.ts and ../../summon-cards.ts.
 import { TubError } from '../../errors.ts';
 import { CARDS, cardOf, judge } from '../../summon-cards.ts';
-import { MAX_STEPS, MAX_WAIT_SECONDS, readSteps, summonView, words } from '../../summon.ts';
+import { words } from '../../steps.ts';
+import { MAX_STEPS, MAX_WAIT_SECONDS, readSteps, summonView } from '../../summon.ts';
 import { action, type Action, type CallCtx } from '../registry.ts';
 import { s } from '../schema.ts';
 import { need } from '../util.ts';
@@ -36,27 +37,28 @@ export const uiActions: Action[] = [
     id: 'ui.show', method: 'POST', path: '/v1/ui/requests', group: 'read',
     title: 'Ask the owner to finish something', done: 'Asked the owner to finish something',
     doc: 'Opens a dashboard card in front of the owner as a popup, instead of telling them where to find it. Use this only when you need the owner. If you can change a card yourself, the request is refused and lists the actions to use. '
-      + 'Give card (from ui.cards), or steps for a flow in one popup, one step at a time. '
-      + `Steps (1 to ${MAX_STEPS}): {type: "card", card, tub?, why?, needs?}; {type: "choice", title, about?, options: ["a", {id?, label, about?}], many?}; {type: "text", title, about?, placeholder?, optional?}; `
-      + '{type: "secret", key, title?, about?, url?, replace?} (kept in Shared keys under key; you never get the value); {type: "todo", title, about?, url?} for something done elsewhere. '
-      + 'Then apply their answers yourself. -> {id, link, state, steps}. Read it with ui.request.get, and give the owner the link if it stays "waiting".',
+      + 'Never use it to ask a question: ask in your own chat, so the owner needn\'t sign in to Tubs to answer. '
+      + 'Give card (from ui.cards), or steps for several in one popup, one at a time. '
+      + `Steps (1 to ${MAX_STEPS}): {type: "card", card, tub?, why?, needs?} or `
+      + '{type: "secret", key, title?, about?, url?, replace?} (kept in Shared keys under key; you never get the value). '
+      + '-> {id, link, state, steps}. Read it with ui.request.get, and give the owner the link if it stays "waiting".',
     maxBody: 32 * 1024,
     input: {
       card: s.opt(s.str('one card, such as github', { max: 40 })),
       tub: s.opt(s.str('the tub, for a tub\'s card', { max: 40 })),
       needs: s.opt(s.str('the action you can\'t do, for a card you can do part of', { max: 60 })),
       why: s.str('one short line the owner reads: what it is for', { max: 200 }),
-      title: s.opt(s.str('a title for a flow', { max: 80 })),
-      steps: s.opt(s.any('a flow\'s steps, instead of card')),
+      title: s.opt(s.str('a title for several steps', { max: 80 })),
+      steps: s.opt(s.any('several steps, instead of card')),
     },
     run: async (i, c, d) => {
       const summons = need(d.summons, NO_UI);
       const agent = asker(c);
       if ((i.card === undefined) === (i.steps === undefined)) throw new TubError(400, 'give either card or steps');
-      if (i.steps !== undefined && (i.tub !== undefined || i.needs !== undefined)) throw new TubError(400, 'in a flow, put tub and needs on the card step');
+      if (i.steps !== undefined && (i.tub !== undefined || i.needs !== undefined)) throw new TubError(400, 'with steps, put tub and needs on the card step');
       const why = words('why', i.why, 200);
       if (!why) throw new TubError(400, 'why is required: one short line the owner reads');
-      const steps = readSteps(i.steps ?? [{ type: 'card', card: i.card, ...(i.tub !== undefined ? { tub: i.tub } : {}), ...(i.needs !== undefined ? { needs: i.needs } : {}) }], (card, tub) => cardOf(card, tub).title, `${why} ${words('title', i.title, 80) ?? ''}`);
+      const steps = readSteps(i.steps ?? [{ type: 'card', card: i.card, ...(i.tub !== undefined ? { tub: i.tub } : {}), ...(i.needs !== undefined ? { needs: i.needs } : {}) }], (card, tub) => cardOf(card, tub).title);
       for (const step of steps) {
         if (step.type !== 'card') continue;
         const v = await judge(step.card, step.tub, c.caller, d, step.needs);
@@ -77,7 +79,7 @@ export const uiActions: Action[] = [
   action({
     id: 'ui.request.get', method: 'GET', path: '/v1/ui/requests/:id', group: 'read',
     title: 'Read what the owner did',
-    doc: `Your own request: {id, state, steps: [{type, title, state, answer?}]}. state: waiting (not yet opened), open (opened but unfinished), done, closed (they said no: don't ask again unprompted) or expired. wait holds the answer up to that many seconds (at most ${MAX_WAIT_SECONDS}) until they finish. A step can be skipped. Check a card's result with its own action, such as github.get.`,
+    doc: `Your own request: {id, state, steps: [{type, title, state}]}. state: waiting (not yet opened), open (opened but unfinished), done, closed (they said no: don't ask again unprompted) or expired. wait holds the answer up to that many seconds (at most ${MAX_WAIT_SECONDS}) until they finish. A step can be skipped. Check a card's result with its own action, such as github.get.`,
     input: { id: s.str('the request'), wait: s.opt(s.int('seconds to wait', { min: 0, max: MAX_WAIT_SECONDS })) },
     run: (i, c, d) => {
       const summons = need(d.summons, NO_UI);
@@ -114,7 +116,7 @@ export const uiActions: Action[] = [
   action({
     id: 'ui.request.answer', method: 'POST', path: '/v1/ui/requests/:id/answer', group: 'owner',
     title: 'Answer an agent\'s request', done: 'Answered an agent\'s request',
-    doc: 'For the dashboard: state open, done or closed, and results, one for each step ({state: "done", answer?}, {state: "skipped"} or null). Only the signed-in owner can.',
+    doc: 'For the dashboard: state open, done or closed, and results, one for each step ({state: "done"}, {state: "skipped"} or null). Only the signed-in owner can.',
     input: { id: s.str('the request'), state: s.str('open, done or closed', { enum: ['open', 'done', 'closed'] }), results: s.opt(s.any('one entry for each step')) },
     run: (i, c, d) => {
       ownerOnly(c);
