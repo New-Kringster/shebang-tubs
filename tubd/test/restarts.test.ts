@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { registry } from '../src/actions/catalog/index.ts';
+import { applyPack } from '../src/buildpacks.ts';
 import { readMeta } from '../src/meta.ts';
 import { Holds } from '../src/parts/hold.ts';
 import { MeshHead, OWN_HEAD_SERVER } from '../src/mesh-head.ts';
@@ -877,6 +878,22 @@ test('a restart already begun on a tub is finished, whatever was agreed since', 
   assert.deepEqual(await store.waitingRestarts(), [{ part: 'gateway', tubs: ['alpha'] }, { part: 'networks', tubs: ['rest'] }]);
 });
 
+type Setup = { hold?: boolean; go?: string; first?: boolean; failed?: string; rebuild?: boolean };
+const tubsOf = async (state: string) => (JSON.parse(await readFile(path.join(state, 'state.json'), 'utf8')) as { tubs: Record<string, { setup?: Setup }> }).tubs;
+/** Writes the setup of these tubs into the state. */
+async function setup(state: string, setups: Record<string, Setup>): Promise<void> {
+  const tubs = await tubsOf(state);
+  for (const [name, s] of Object.entries(setups)) tubs[name]!.setup = { seen: [], at: '2026-12-28T00:00:00Z', ...s } as Setup;
+  await writeFile(path.join(state, 'state.json'), JSON.stringify({ tubs }));
+}
+async function until(ok: () => boolean | Promise<boolean>): Promise<void> {
+  for (let i = 0; i < 400; i++) {
+    if (await ok()) return;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  assert.fail('never happened');
+}
+
 /** Set up by its owner first: until then it is off, whatever of it Docker runs. */
 const HELD = { hold: true };
 
@@ -906,16 +923,22 @@ test('a tub that waits for its owner\'s answers is neither listed nor started, w
 });
 
 test('a tub held while its restart was queued is left alone', async (t) => {
-  const { store, ups, state, docker, pending } = await upgraded(t, { asked: { mesh: true, setup: HELD }, bare: { setup: HELD } });
+  const { store, ups, state, docker, pending } = await upgraded(t, { asked: { mesh: true }, bare: {} });
   docker.change((w) => void (w.networks['tub-bare_default'] = { subnet: '172.20.0.0/16' }));
-  const inside = store as unknown as { moveNetworks(n: string[]): Promise<void>; refreshHubSidecars(n: string[]): Promise<void> };
-  const was = await readFile(path.join(state, 'overrides/asked.yaml'), 'utf8').catch(() => undefined);
-  await inside.refreshHubSidecars(['asked']);
-  await inside.moveNetworks(['bare']);
+  await writeFile(pending('asked'), '');
+  const inside = store as unknown as { moveNetworks(n: string[]): Promise<void>; refreshHubSidecars(n: string[]): Promise<void>; exclusive(fn: () => Promise<void>): Promise<void>; activity: Map<string, string> };
+  const file = path.join(state, 'overrides/asked.yaml'), was = await readFile(file, 'utf8');
+  let free = () => {};
+  const other = inside.exclusive(() => new Promise((r) => void (free = r)));
+  const queued = [inside.refreshHubSidecars(['asked']), inside.moveNetworks(['bare'])];
+  await until(() => inside.activity.has('asked') && inside.activity.has('bare'));
+  await setup(state, { asked: HELD, bare: HELD });
+  free();
+  await Promise.all([other, ...queued]);
   assert.deepEqual(ups, []);
-  assert.equal(await readFile(path.join(state, 'overrides/asked.yaml'), 'utf8').catch(() => undefined), was);
+  assert.equal(await readFile(file, 'utf8'), was);
   assert.equal(await exists(path.join(state, 'overrides/bare.yaml')), false);
-  assert.equal(await exists(pending('asked')), false);
+  assert.equal(await exists(path.join(state, 'overrides/bare.restart')), false);
 });
 
 test('a tub that runs while it still has something to ask waits like any other', async (t) => {
@@ -972,4 +995,122 @@ test('a site whose first start failed opens only when its owner starts it', asyn
   assert.equal(open(), 'running');
   assert.deepEqual([await setup(), await exists(mark)], [undefined, false], 'the start that worked ends its setup and what was cut short');
   assert.deepEqual(await sharedSites.open(), ['blog']);
+});
+
+/** A files-only site, blog, on an instance whose parts can be missing. */
+async function withSite(t: TestContext, tubs: Record<string, Tub> = {}) {
+  const own = await mkdtemp(path.join(os.tmpdir(), 'tubd-restarts-site-'));
+  t.after(() => rm(own, { recursive: true, force: true }));
+  t.mock.method(console, 'error', () => undefined);
+  const parts = partsOnTheirWay(own), holds = new Holds(own);
+  const sharedSites = new SharedSites({ stateDir: own, container: () => 'tubd-abc-sites', holds, binDir: parts.wanted });
+  const alerts: string[] = [];
+  const at = await upgraded(t, { blog: { port: 21001 }, ...tubs }, {
+    holds, sharedSites, sitesBin: parts.wanted,
+    alerts: { emit: async (kind: string) => void alerts.push(kind), resolve: async () => undefined } as never,
+  });
+  const blog = path.join(at.dir, 'tubs/blog');
+  await rm(path.join(blog, 'compose.yaml'));
+  await writeFile(path.join(blog, 'tub.yaml'), 'name: blog\npublic: { service: app, port: 8080 }\n');
+  await writeFile(path.join(blog, 'wrangler.json'), '{"assets":{"directory":"."}}');
+  await writeFile(path.join(blog, 'index.html'), 'hi');
+  // Each start of an app whose setup is answered.
+  const launches: string[] = [];
+  const inside = at.store as unknown as { launch(name: string): Promise<void>; carrying: Set<string> };
+  const launch = inside.launch.bind(at.store);
+  inside.launch = (name) => {
+    launches.push(name);
+    return launch(name);
+  };
+  return { ...at, blog, parts, sharedSites, alerts, launches, idle: () => until(() => !inside.carrying.size), site: () => at.docker.get().containers['tubd-abc-sites']?.state };
+}
+
+test('an app whose owner has answered waits for a part that is on its way, and starts once it is here', async (t) => {
+  // Without a compose file the deploy stops before anything changed; with one, only at the start itself.
+  for (const packed of [false, true]) {
+    const { store, state, blog, parts, alerts, launches, idle, site } = await withSite(t);
+    if (packed) {
+      parts.come();
+      await applyPack(blog, 'blog', {}, { sites: parts.wanted });
+      parts.go('sites');
+    }
+    await setup(state, { blog: { hold: true, go: 'start' } });
+    await store.settleSetups();
+    await idle();
+    const waits = async () => {
+      const s = (await tubsOf(state)).blog!.setup;
+      assert.deepEqual([s?.hold, s?.go, s?.failed], [true, 'start', undefined]);
+    };
+    await waits();
+    // What its owner sees: nothing failed.
+    assert.equal((await store.get('blog')).setup, undefined);
+    assert.deepEqual([(await store.waitHealthy('blog')).state, (await store.waitHealthy('blog')).reason], ['setup', 'blog is set up and starts shortly']);
+    assert.deepEqual([await store.deploys.list('blog'), alerts], [[], []]);
+    // The next minutes don't try it again. Its owner can, and hears why not.
+    await store.settleSetups();
+    await idle();
+    assert.deepEqual(launches, ['blog']);
+    await assert.rejects(store.start('blog'), { status: 503, message: /still setting up sites/ });
+    await waits();
+    await store.startSites();
+    assert.equal(site(), undefined);
+
+    parts.come();
+    await store.settleSetups();
+    await idle();
+    assert.equal(site(), 'running');
+    assert.equal((await tubsOf(state)).blog!.setup, undefined);
+    assert.deepEqual([launches.length, (await store.deploys.list('blog')).map((d) => d.ok), alerts.filter((a) => a !== 'deploy.done')], [3, [true], []]);
+  }
+});
+
+test('an app held again is off: its site closes and its containers stop, but not those of one that ran before', async (t) => {
+  const { store, state, blog, parts, sharedSites, docker, launches, site } = await withSite(t, { shop: {}, ran: {} });
+  parts.come();
+  // tubd was killed after both had come up, before it said so. The next start of each fails.
+  await sharedSites.publish('blog', blog, 21001);
+  await setup(state, { blog: { go: 'start', first: true }, shop: { go: 'start', first: true }, ran: { go: 'start', rebuild: true } });
+  await rm(path.join(blog, 'index.html'));
+  await writeFile(path.join(blog, 'tub.yaml'), 'name: [');
+  docker.change((w) => {
+    for (const n of ['shop', 'ran']) w.containers[`tub-${n}-app-1`]!.state = 'running';
+    w.fail = { '-p tub-(shop|ran) .* up ': 'no space left on device' };
+  });
+  await store.settleSetups();
+  await until(async () => {
+    const { blog: b, shop, ran } = await tubsOf(state);
+    return launches.length === 3 && !!b!.setup?.failed && !!shop!.setup?.failed && ran!.setup?.go !== 'start';
+  });
+  assert.deepEqual([site(), await sharedSites.open()], [undefined, []]);
+  assert.equal(docker.get().containers['tub-shop-app-1']!.state, 'exited', 'stopped, and still there for its logs');
+  const { shop, ran } = await tubsOf(state);
+  assert.equal(shop!.setup!.hold, true);
+  assert.match(shop!.setup!.failed!, /no space left on device/);
+  assert.match((await store.deploys.list('shop'))[0]!.error!, /no space left on device/);
+  assert.equal(ran!.setup?.hold, undefined);
+  assert.equal(docker.get().containers['tub-ran-app-1']!.state, 'running');
+});
+
+test('a new version that ends the setup of an app and fails to start leaves it off too', async (t) => {
+  const { store, state, docker } = await withSite(t, { shop: {} });
+  await setup(state, { shop: HELD });
+  docker.change((w) => {
+    w.containers['tub-shop-app-1']!.state = 'running';
+    w.fail = { '-p tub-shop .* up ': 'no space left on device' };
+  });
+  await (store as unknown as { baseline(name: string): Promise<void> }).baseline('shop');
+  await assert.rejects(store.redeploy('shop', { by: 'agent' }), /no space left on device/);
+  const { shop } = await tubsOf(state);
+  assert.deepEqual([shop!.setup!.hold, /no space left/.test(shop!.setup!.failed!)], [true, true]);
+  assert.equal(docker.get().containers['tub-shop-app-1']!.state, 'exited');
+});
+
+test('an app Docker gave up on is started again, unless it waits for its owner\'s answers', async (t) => {
+  const { store, state, docker } = await upgraded(t, { asked: { mesh: true }, live: { mesh: true } });
+  await setup(state, { asked: { ...HELD, failed: 'port is already allocated' } });
+  docker.change((w) => {
+    for (const n of ['asked', 'live']) Object.assign(w.containers[`tub-${n}-app-1`]!, { state: 'exited', error: 'cannot join network namespace of a non running container', shares: `tub-${n}-tubd-mesh-1` });
+  });
+  assert.deepEqual(await store.startStranded(), ['live/app']);
+  assert.equal(docker.get().containers['tub-asked-app-1']!.state, 'exited');
 });

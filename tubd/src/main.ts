@@ -362,10 +362,11 @@ void store.startLimits().catch((e: Error) => console.error(`limits: ${e.message}
 const startMesh = () => store.startMesh().catch((e: Error) => console.error(`mesh: ${e.message}`));
 const startRestarts = () => store.startRestarts().catch((e: Error) => console.error(`waiting restarts: ${e.message}`));
 // While parts are on their way nobody can tell what they restart. Once they are here, whatever went without them starts,
-// and what they would restart waits for the owner like the rest.
+// and what they would restart waits for the owner like the rest. Last, the apps whose owner has answered meanwhile.
 let settling = startMesh().then(() => (parts && !parts.ready ? undefined : startRestarts()));
 parts?.arrived(() => {
-  settling = settling.then(() => store.startSites()).catch((e: Error) => console.error(`shared sites: ${e.message}`)).then(startMesh).then(startRestarts);
+  settling = settling.then(() => store.startSites()).catch((e: Error) => console.error(`shared sites: ${e.message}`)).then(startMesh).then(startRestarts)
+    .then(async () => void await store.settleSetups()).catch((e: Error) => console.error(`setups: ${e.message}`));
 });
 
 // Tubs that follow GitHub: asked every minute (every 15 with a webhook). Scheduled snapshots: checked every 5.

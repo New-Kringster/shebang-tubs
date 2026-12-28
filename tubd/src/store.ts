@@ -55,9 +55,9 @@ import type { Offsite, OffsiteCopy } from './offsite.ts';
 import { cronMatches, nextRun, parseCron, TaskRuns, type TaskDecl, type TaskRun } from './tasks.ts';
 import { branchPreviewName, checkPreviewSettings, overlayEnv, previewLabel, previewName, wanted, type PreviewInput, type PreviewOf, type PreviewSettings } from './previews.ts';
 import { applyPack, usesFrontend, type BuildChoice } from './buildpacks.ts';
-import { siteResources, ensureSiteImages, isSiteImage, protectSiteFiles, repairSiteCompose, siteImagesIn, type SitesFrom } from './sites.ts';
+import { siteResources, ensureSiteImages, isSiteImage, protectSiteFiles, repairSiteCompose, siteImagesIn, sitesImage, type SitesFrom } from './sites.ts';
 import type { HeldPart, Holds } from './parts/hold.ts';
-import { NotHere } from './parts/wanted.ts';
+import { NotHere, type WantedPart } from './parts/wanted.ts';
 import { Restarts, unnamed, type Reach, type RestartsView, type WaitingRestart } from './parts/restarts.ts';
 export type { WaitingRestart };
 import { runsShared, SharedSites, SiteCompose, SITE_COMPOSE_MARK } from './shared-sites.ts';
@@ -232,6 +232,8 @@ interface StagedDeploy {
   askFirst?: boolean;
   /** The template it comes from: marked tested once it is up. */
   template?: string;
+  /** A part of tubd that is still being downloaded is no failure: it is deployed again once that is here (launch). */
+  waits?: boolean;
 }
 
 /** What to preview: a pull request, or a branch by name. */
@@ -2296,10 +2298,11 @@ export class TubStore {
    * that shares another container's network (a tub's app, in its mesh sidecar)
    * can't start before it; Docker starts them in any order, tries once, and
    * leaves the loser off. Only those: not one the owner stopped, nor one that
-   * doesn't ask to be restarted. Run at start and every minute.
+   * doesn't ask to be restarted, nor of an app that waits for its owner's
+   * answers. Run at start and every minute.
    */
   async startStranded(): Promise<string[]> {
-    const names = new Map(Object.keys((await this.state.read()).tubs).map((name) => [`${PROJECT_PREFIX}${name}`, name]));
+    const names = new Map(Object.entries((await this.state.read()).tubs).filter(([, rec]) => !rec.setup?.hold).map(([name]) => [`${PROJECT_PREFIX}${name}`, name]));
     const ids = (await run('docker', ['ps', '-aq', '--no-trunc', '--filter', 'status=exited', '--filter', 'label=com.docker.compose.project'])).trim().split('\n').filter(Boolean);
     if (!ids.length) return [];
     const started: string[] = [];
@@ -3189,6 +3192,10 @@ export class TubStore {
       this.projects.kick();
       return { ...r, deploy: log.id };
     } catch (err) {
+      if (opts.waits && err instanceof NotHere) {
+        await log.drop();
+        throw err;
+      }
       for (const i of err instanceof TubError ? (err.issues ?? []) : []) log.step(`${i.level === 'error' ? 'Error' : 'Warning'}${i.service ? ` (${i.service})` : ''}: ${i.message}`);
       await log.finish({ ok: false, error: (err as Error).message });
       const ev = opts.preview ? 'preview.failed' : 'deploy.failed';
@@ -3530,12 +3537,7 @@ export class TubStore {
         await compose.up({ recreate: !!existing, onOutput: log.output });
       } catch (err) {
         // Its first start: its page says why it failed, and Start tries again.
-        if (draft.setup?.first) {
-          Object.assign(draft.setup, { hold: true, failed: (err as Error).message.slice(0, 1000) });
-          await this.state.write(state);
-          // Left on the shared process's list, it would open with the next change to that process.
-          await this.sites.remove(name).catch((e: Error) => console.error(`${name}: not taken out of the shared sites: ${e.message}`));
-        }
+        if (draft.setup?.first) await this.holdAgain(name, state, err as Error);
         throw err;
       }
       await rm(this.restartMark(name, draft), { force: true });
@@ -5351,7 +5353,7 @@ export class TubStore {
         const dir = this.tubDir(name);
         const rec = (await this.known(name)).tubs[name]!;
         if (rec.setup?.hold && rec.setup.failed) return { state: 'failed', reason: `${name} did not start after its setup: ${rec.setup.failed}`, services: [], ms: Date.now() - began };
-        if (rec.setup?.hold) return { state: 'setup', reason: `${name} starts once its owner has set it up`, services: [], ms: Date.now() - began };
+        if (rec.setup?.hold) return { state: 'setup', reason: rec.setup.go ? `${name} is set up and starts shortly` : `${name} starts once its owner has set it up`, services: [], ms: Date.now() - began };
         const meta = await readMeta(dir);
         listeners = new Map(meta.publics.map(p => [p.service, 'its published port']));
         if (!meta.public && (await this.known(name)).tubs[name]?.mesh) {
@@ -6136,6 +6138,34 @@ export class TubStore {
     return (await this.compose(name, this.tubDir(name), rec).ps().catch(() => [])).some((x) => x.state === 'running' || x.state === 'restarting');
   }
 
+  /**
+   * Holds an app again whose first start didn't work. Held means off, so what came up of it stops. Its containers stay,
+   * for their logs. A site of the shared process has to stop too, or it opens with the next change to that process.
+   * `failed` says why, unless a part of tubd is still being downloaded: then it starts once that is here.
+   */
+  private async holdAgain(name: string, state: InstanceState, err: Error): Promise<void> {
+    const rec = state.tubs[name]!, setup = rec.setup!;
+    setup.hold = true;
+    if (err instanceof NotHere) delete setup.failed;
+    else setup.failed = err.message.slice(0, 1000);
+    await this.compose(name, this.tubDir(name), rec).stop().catch((e: Error) => console.error(`${name}: not all of it stopped after a start that failed: ${e.message}`));
+    await this.state.write(state);
+  }
+
+  /** Apps whose start waits for a part of tubd that is still being downloaded, and which. */
+  private readonly awaiting = new Map<string, WantedPart>();
+
+  /** Whether that part is still not here. */
+  private async partMissing(part: WantedPart | undefined): Promise<boolean> {
+    try {
+      if (part === 'sites') await sitesImage(this.cfg.sitesBin);
+      if (part === 'gateway') await this.cfg.gatewayImage?.();
+      return false;
+    } catch (err) {
+      return err instanceof NotHere;
+    }
+  }
+
   /** Setups being carried on with now; one in the state that isn't here was cut off by a restart. */
   private readonly carrying = new Set<string>();
 
@@ -6150,7 +6180,7 @@ export class TubStore {
         else await this.busy(name, 'starting', () => this.launch(name));
       } catch (e) {
         console.error(`${name}: ${(e as Error).message}`);
-        void this.cfg.alerts?.emit('deploy.failed', { tub: name, title: go === 'update' ? `${name} was not updated after its setup` : `${name} did not start after its setup`, detail: (e as Error).message, key: `deploy.failed:${name}` });
+        if (!this.awaiting.has(name)) void this.cfg.alerts?.emit('deploy.failed', { tub: name, title: go === 'update' ? `${name} was not updated after its setup` : `${name} did not start after its setup`, detail: (e as Error).message, key: `deploy.failed:${name}` });
         template = undefined;
       }
       if (go === 'update') {
@@ -6177,6 +6207,7 @@ export class TubStore {
    * that worked, and `failed` says why it didn't. Runs inside busy().
    */
   private async launch(name: string): Promise<void> {
+    this.awaiting.delete(name);
     await this.baseline(name);
     const state = await this.known(name);
     const rec = state.tubs[name]!;
@@ -6197,14 +6228,19 @@ export class TubStore {
       await this.deployStaged(name, staging, {
         by: 'tubd', reason: 'deploy', message: `Started after setup: ${subject}`, images,
         ...(sha ? { facts: await this.factsOf(name, sha, subject) } : {}), ...(setup.hold ? { snapshot: false } : {}),
+        ...(setup.hold || setup.first ? { waits: true } : {}),
       });
     } catch (err) {
       const now = await this.state.read();
       const left = now.tubs[name]?.setup;
       if (left?.go) {
-        if (left.hold || left.first) Object.assign(left, { hold: true, failed: (err as Error).message.slice(0, 1000) });
+        if (left.hold || left.first) {
+          if (err instanceof NotHere) this.awaiting.set(name, err.part);
+          await this.holdAgain(name, now, err as Error);
+          throw err;
+        }
         // It runs as it was; what is still open (or can't be read now) stays open.
-        else if ((await this.openSetup(name, { ...now.tubs[name]!, setup: { ...left } }).catch(() => [undefined])).length) delete left.go;
+        if ((await this.openSetup(name, { ...now.tubs[name]!, setup: { ...left } }).catch(() => [undefined])).length) delete left.go;
         // Its image still lacks the answer: the next start builds it.
         else if (left.rebuild) left.go = 'rebuild';
         else delete now.tubs[name]!.setup;
@@ -6259,7 +6295,7 @@ export class TubStore {
   /**
    * Ends the setups that have nothing left to ask though nobody answered last:
    * the owner connected GitHub in Settings, say, or gave the app its address.
-   * Run every minute, and when the dashboard's list meets one.
+   * Run every minute, when the dashboard's list meets one, and when parts of tubd have arrived.
    */
   async settleSetups(): Promise<string[]> {
     const settled: string[] = [];
@@ -6268,7 +6304,8 @@ export class TubStore {
       // Answered, then cut off by a restart of tubd.
       if (rec.setup.failed || rec.setup.go === 'rebuild') continue;
       if (rec.setup.go) {
-        this.carryOn(name, rec.setup.go, rec.setup.template);
+        // Not a deploy every minute that can't work yet.
+        if (!(await this.partMissing(this.awaiting.get(name)))) this.carryOn(name, rec.setup.go, rec.setup.template);
         continue;
       }
       if ((await this.openSetup(name, rec).catch(() => [undefined])).length || this.activity.has(name)) continue;

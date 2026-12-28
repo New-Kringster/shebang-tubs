@@ -5,7 +5,7 @@ import path from 'node:path';
 import { parse } from 'yaml';
 
 export interface World {
-  containers: Record<string, { state: string; image: string; labels?: Record<string, string>; project?: string; service?: string }>;
+  containers: Record<string, { state: string; image: string; labels?: Record<string, string>; project?: string; service?: string; /** Why it last failed to start, and the container whose network it shares. */ error?: string; shares?: string }>;
   networks: Record<string, { subnet: string; labels?: Record<string, string>; on?: string[] }>;
   /** Commands that fail: a pattern for the arguments, and what docker says. */
   fail?: Record<string, string>;
@@ -95,6 +95,12 @@ function main(dir: string, args: string[]): string {
   }
   if (args[0] === 'image' || args[0] === 'build' || args[0] === 'tag') return 'sha256:x';
   if (args[0] === 'version') return '1.50';
+  if (args[0] === 'ps' && args.includes('status=exited')) return Object.entries(w.containers).filter(([, c]) => c.state === 'exited').map(([n]) => n).join('\n');
+  if (args[0] === 'inspect' && !flag('--format', '-f')) return JSON.stringify(args.slice(1).map((n) => [n, w.containers[n]!] as const).map(([Id, c]) => ({
+    Id, Config: { Labels: { 'com.docker.compose.project': c.project, 'com.docker.compose.service': c.service } }, State: { Error: c.error ?? '' },
+    HostConfig: { NetworkMode: c.shares ? `container:${c.shares}` : 'default', RestartPolicy: { Name: 'unless-stopped' } },
+  })));
+  if (args[0] === 'start') w.containers[last]!.state = 'running', save();
   if (args[0] === 'inspect') {
     const c = w.containers[last] ?? fail(`Error response from daemon: No such object: ${last}`);
     return flag('--format', '-f')!

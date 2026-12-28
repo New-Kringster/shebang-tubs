@@ -14,9 +14,11 @@ export interface Wanted {
 
 /** A part that is still being downloaded. */
 export class NotHere extends TubError {
+  readonly part: WantedPart;
   constructor(part: WantedPart, failed: boolean) {
     super(503, failed ? 'The download failed. Tubs will try again automatically every five minutes.'
       : `Tubs is still setting up ${part === 'sites' ? 'sites' : 'the mesh'}. Try again shortly.`);
+    this.part = part;
   }
 }
 
