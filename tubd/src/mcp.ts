@@ -24,7 +24,8 @@ const PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 
 const INSTRUCTIONS = `This is a shebang tubs instance (tubd): it hosts apps ("tubs"), each a folder with a compose.yaml, its data and secrets.
 Read guide_get first: it says how to build and deploy tubs here. Every tool is also an HTTP route (GET /v1/actions lists them).
-Changes leave receipts the owner sees. If a tool is missing or refused, your access doesn't cover it: agents_self_request asks the owner for more.`;
+Changes leave receipts the owner sees. If a tool is missing or refused, your access doesn't cover it: agents_self_request asks the owner for more.
+Do things yourself. Only when the owner has to do it (sign in to GitHub, enter a key, choose), call ui_show to open that card or a few steps in front of them, then ui_request_get with wait. Don't tell them where to click.`;
 
 export const toolName = (id: string): string => id.replace(/[.-]/g, '_');
 const byTool = new Map(registry.actions.map((a) => [toolName(a.id), a]));

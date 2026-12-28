@@ -425,6 +425,33 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 - `name` (string, path): the tub
 - `id` (string, path): the deploy, or latest
 
+### `GET /v1/ui/cards`
+
+`ui.cards`: The dashboard cards ui.show can open: [{card, title, about, tub?, show, use?, why}]. show: whether you may ask for it now. When false, do it yourself with the actions in use. A card marked tub needs a tub's name, and is judged when you ask.
+
+### `POST /v1/ui/requests`
+
+`ui.show`: Opens a dashboard card in front of the owner as a popup, instead of telling them where to find it. Only for what you cannot do: change it yourself when an action can, and a card you could change is refused with the actions to use. Give card (from ui.cards), or steps for a flow in one popup, one step at a time. Steps (1 to 8): {type: "card", card, tub?, why?}; {type: "choice", title, about?, options: ["a", {id?, label, about?}], many?}; {type: "text", title, about?, placeholder?, optional?}; {type: "secret", key, title?, about?, url?, replace?} (kept in Shared keys under key; you never get the value); {type: "todo", title, about?, url?} for something done elsewhere. Then apply their answers yourself. -> {id, link, state, steps}. Read it with ui.request.get, and give the owner the link if it stays "waiting".
+
+- `card` (string, body, optional): one card, such as github
+- `tub` (string, body, optional): the tub, for a tub's card
+- `why` (string, body): one short line the owner reads: what it is for
+- `title` (string, body, optional): a title for a flow
+- `steps` (any, body, optional): a flow's steps, instead of card
+
+### `GET /v1/ui/requests/:id`
+
+`ui.request.get`: Your own request: {id, state, steps: [{type, title, state, answer?}]}. state: waiting (nobody has seen it), open (on their screen), done, closed (they said no: don't ask again unprompted) or expired. wait holds the answer up to that many seconds (at most 120) until they finish. A step can be skipped. Check a card's result with its own action, such as github.get.
+
+- `id` (string, path): the request
+- `wait` (integer, query, optional): seconds to wait
+
+### `DELETE /v1/ui/requests/:id`
+
+`ui.request.cancel`: Takes back your own request; the popup closes.
+
+- `id` (string, path): the request
+
 ## Apps (`apps`)
 
 Deploy, run, logs, addresses, files, snapshots, history, limits.
@@ -2071,3 +2098,15 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 `cdn.delete` (destructive): Remove the file, page or function and stop serving it.
 
 - `id` (string, path): Resource ID
+
+### `GET /v1/ui/requests`
+
+`ui.requests`: For the dashboard: requests waiting for the owner, oldest first, with whether each card step is already done (settled). Only the signed-in owner can read it.
+
+### `POST /v1/ui/requests/:id/answer`
+
+`ui.request.answer`: For the dashboard: state open, done or closed, and results, one for each step ({state: "done", answer?}, {state: "skipped"} or null). Only the signed-in owner can.
+
+- `id` (string, path): the request
+- `state` (open | done | closed, body): open, done or closed
+- `results` (any, body, optional): one entry for each step

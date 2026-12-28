@@ -28,6 +28,42 @@ dashboard or on their phone:
 shebang-tubs request terminal --why "to read why the worker crashes"
 ```
 
+## When only the owner can do it
+
+Do it yourself whenever an action can. When it needs a person (GitHub
+signed out, a key only they have, a choice that is theirs), don't tell
+them where to click: open it in front of them.
+
+```
+shebang-tubs ask                       # the cards, and whether you may ask now
+shebang-tubs ask github --why "GitHub signed out, so notes can't deploy" --wait
+shebang-tubs ask tub-environment --tub notes --why "Notes needs its missing settings" --wait
+```
+
+It opens by itself in the dashboard, or waits in its bar while they are
+busy. If it stays `waiting`, nobody has the dashboard open: give them the
+`link`. A card you could change yourself is refused, with the actions to
+use instead.
+
+For several things at once, send steps. They show in one popup, one at a
+time:
+
+```
+shebang-tubs ask --why "The shop needs a few things only you have" --wait --input '[
+  {"type":"choice","title":"How should people pay?","options":["Once","Every month"]},
+  {"type":"text","title":"What should receipts say?"},
+  {"type":"secret","key":"STRIPE_SECRET_KEY","title":"Your Stripe key","url":"https://dashboard.stripe.com/apikeys"},
+  {"type":"todo","title":"Turn on payouts","url":"https://dashboard.stripe.com/settings/payouts"}]'
+```
+
+`card` is a step too. A choice takes `many`, a text `optional`. A secret
+goes to Shared keys, never into the answer. Write titles and `why` for a
+person: short, plain, no jargon. Then apply the answers yourself.
+
+`state` ends as `done`, `closed` (they said no: don't ask again unless
+they bring it up) or `expired`; each step is `done` or `skipped`. Over MCP
+these are `ui_cards`, `ui_show` and `ui_request_get`.
+
 ## Where you work
 
 The command line tool is all you need, wherever you run:
