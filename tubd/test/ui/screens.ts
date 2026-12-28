@@ -911,7 +911,7 @@ export const SCREENS: Screen[] = [
   { name: 'tub-settings-general', hash: '#/tub/notes/general', ready: '.no-folder' },
   { name: 'tub-settings-general-folder', hash: '#/tub/jellyfin/general', ready: '.gen-folder .folder-card' },
   { name: 'tub-settings-automation', hash: '#/tub/notes/previews', ready: '[data-section=previews] .switch' },
-  { name: 'tub-settings-unconnected', hash: '#/tub/flashdeck/previews', ready: '[data-section=previews] .identity-card', screenOnly: true },
+  { name: 'tub-settings-unconnected', hash: '#/tub/flashdeck/previews', ready: '[data-section=previews] .auto-connect', screenOnly: true },
   { name: 'tub-visits', hash: '#/tub/notes/visits', ready: '[data-section=visits] .switch', screenOnly: true },
   // A tub's own widgets: on its Overview, and a page it made.
   { name: 'tub-widgets', hash: '#/tub/notes', ready: '.glance-own .wg-list' },
@@ -979,10 +979,11 @@ export const SCREENS: Screen[] = [
       await p.waitForSelector('dialog[open] select');
     },
   },
-  // How a tub deploys from GitHub: by itself or by hand, going back on failure, the build pack.
+  // How a repository without a compose.yaml is built.
   { name: 'tub-build-settings', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
     await openSection(p, 'previews');
-    await p.getByRole('button', { name: 'Change how it deploys' }).click();
+    await p.getByRole('button', { name: 'More for the repository' }).click();
+    await p.getByRole('menuitem', { name: 'Build settings' }).click();
     await p.waitForSelector('dialog[open] .build-form');
   } },
   // Previews on, and how each new one is filled with data.
@@ -1211,7 +1212,12 @@ export const SCREENS: Screen[] = [
   { name: 'tub-tasks', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
     await openSection(p, 'tasks');
     await p.waitForSelector('.task');
-    await p.locator('.task-run-list summary').nth(1).click();
+  } },
+  // One run of a task, and what it printed.
+  { name: 'tub-task-run', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async (p) => {
+    await openSection(p, 'tasks');
+    await p.locator('.task-why').click();
+    await p.waitForSelector('dialog[open] .task-output');
   } },
   { name: 'tub-tasks-empty', hash: '#/tub/flashdeck', ready: '.sec-stage', then: async (p) => {
     await openSection(p, 'tasks');
