@@ -122,7 +122,7 @@ The workspace fills the browser window. Keep one gutter around the panels. The o
 
 ## Elevation & Depth
 
-Use the rim around the workspace and a quiet inset highlight on panels. Put fields and tracks in dark wells. Give menus a solid surface and a shadow to separate them from the page. Reserve backdrop blur for an open popup.
+Use the rim around the workspace and a quiet inset highlight on panels. Put fields and tracks in dark wells. Give menus a solid surface and a shadow to separate them from the page. They open in the top layer, so no box around the button cuts them off, and never need a `z-index`. Reserve backdrop blur for an open popup.
 
 ## Popups
 
@@ -209,7 +209,7 @@ The [network map](tubd/web/mesh/map.js) should feel like plugging in real equipm
 
 ### Background
 
-The aquarium shows in full only on the sign-in screens. Keep it dim behind other pages and off the Overview. Text over it needs a solid or blurred panel.
+The aquarium shows in full only on the sign-in screens. Keep it dim behind other pages and off the Overview. A switch in Settings › General hides it everywhere for that browser, so every page has to work on plain black too. Text over it needs a solid or blurred panel.
 
 ### Actions and navigation
 
@@ -225,7 +225,7 @@ Use `icon(name, size)` on the 24-unit grid. Give icon buttons accessible names a
 - Environment is read before it is changed: what still needs a value first, then settings in plain sight, then secrets as dots. A value turns into a field when pressed. What Tubs fills in is folded away.
 - A limit is a tank: how full it is now, with the limit as its rim. No limit is a dotted rim. Under each tank a strip shows the whole machine: this tub, everything else, and what is free.
 - Deploys from GitHub is one repository and three switches, so keep it that simple. GitHub's mark is the moon over the sea, whole while pushes deploy and dots while they don't, with the repository and branch beside it. Each switch has an icon in a disc before its words, white while on and grey while off. Everything rarer is in its menu. Braven found a map of it too much: draw a map only where things connect to several others, as in Addresses.
-- A task is a ring that fills up until its next run, with the button to run it now in the middle, its schedule in words, and its last 20 runs as bars, as tall as they took long. A bar opens what that run printed. Never list runs as rows of text.
+- A task is a ring that fills up until its next run, with the button to run it now in the middle, whose tip says when that is (on a phone, the words under the ring do), its schedule in words, and its last 20 runs as bars, as tall as they took long. A bar opens what that run printed. Never list runs as rows of text.
 - Put something new in the card people would look for it in before adding a card, a page or a tab. Fold away what is rarely used.
 - The menu beside the tub's name holds only what you do to the running tub, such as Restart and Pause. Export and Delete are in Settings › General. Web addresses are in Settings › Addresses.
 - Leave out parts Tubs runs for itself, such as the private network's own service.

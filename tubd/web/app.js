@@ -276,7 +276,11 @@ function atDoor(on) {
   document.body.classList.toggle('at-door', on);
   repaintSea();
 }
-const repaintSea = aquarium(/** @type {HTMLCanvasElement} */ (document.getElementById('sea')));
+const sea = /** @type {HTMLCanvasElement} */ (document.getElementById('sea'));
+/** Set to 'off' by the switch in Settings › General; the aquarium rests while it is hidden. */
+const AQUARIUM = 'tubs.aquarium';
+sea.hidden = localStorage.getItem(AQUARIUM) === 'off';
+const repaintSea = aquarium(sea);
 
 // ---- Icons --------------------------------------------------------------------
 
@@ -551,14 +555,15 @@ function iconBtn(ic, label, props = {}) {
  * it; 'sep' draws a line; anything falsy is skipped. Items
  * can come from a function, asked each time the menu opens, and the button
  * can be one of the caller's own (`face`). A link starting with # stays in
- * this tab; any other opens a new one.
+ * this tab; any other opens a new one. It opens in the top layer, so nothing
+ * around the button cuts it off, and follows the button until that is gone.
  * @param {string} label
  * @param {MenuItem[] | (() => Promise<MenuItem[]> | MenuItem[])} items
  * @param {string} [cls]
  * @param {HTMLButtonElement} [face]
  */
 function menu(label, items, cls = 'btn-quiet', face) {
-  const list = h('div', { class: 'menu-list', role: 'menu', hidden: true });
+  const list = h('div', { class: 'menu-list', role: 'menu', popover: 'manual', hidden: true });
   /** @type {(() => void)[]} */
   let shown = [];
   const toggle = face ?? iconBtn('more', label, { class: cls, 'aria-haspopup': 'menu', 'aria-expanded': 'false' });
@@ -572,20 +577,17 @@ function menu(label, items, cls = 'btn-quiet', face) {
     toggle.focus();
   };
   function close() {
+    cancelAnimationFrame(following);
+    if (list.matches(':popover-open')) list.hidePopover();
     list.hidden = true;
     el.classList.remove('open');
     toggle.setAttribute('aria-expanded', 'false');
     document.removeEventListener('pointerdown', outside);
     document.removeEventListener('keydown', esc);
   }
-  const entries = () => /** @type {HTMLElement[]} */ ([...list.querySelectorAll('.menu-item:not(:disabled),[role=group] [tabindex="0"]')]).filter((x) => x.getClientRects().length > 0);
-  toggle.addEventListener('click', async (e) => {
-    if (!list.hidden) return close();
-    if (typeof items === 'function') fill(await items());
-    list.hidden = false;
-    hideTip();
-    el.classList.add('open');
-    // Leave room for the bottom navigation on phones and the sidebar on desktop.
+  let following = 0;
+  /** Puts the list by its button, leaving room for the bottom navigation on phones and the sidebar on desktop. */
+  const place = () => {
     const box = el.getBoundingClientRect();
     const rail = document.querySelector('.workspace .rail')?.getBoundingClientRect();
     const bottom = rail && rail.width > rail.height ? rail.top : innerHeight;
@@ -593,9 +595,37 @@ function menu(label, items, cls = 'btn-quiet', face) {
     const above = box.top - 18;
     const below = bottom - box.bottom - 18;
     const up = list.scrollHeight > below && above > below;
-    list.classList.toggle('opens-up', up);
     list.style.setProperty('--menu-room', `${Math.max(48, up ? above : below)}px`);
-    list.style.right = `${Math.min(0, box.right - list.offsetWidth - left - 12)}px`;
+    list.style.left = `${Math.max(left + 12, Math.min(box.right, innerWidth - 12) - list.offsetWidth)}px`;
+    list.style.top = up ? 'auto' : `${box.bottom + 6}px`;
+    list.style.bottom = up ? `${document.documentElement.clientHeight - box.top + 6}px` : 'auto';
+  };
+  /** Moves the list along with its button, and closes it once the button is out of sight. */
+  const follow = () => {
+    const holder = el.parentElement?.closest('.tub-table-wrap, dialog');
+    let was = el.getBoundingClientRect();
+    const step = () => {
+      const now = el.getBoundingClientRect(), edge = holder?.getBoundingClientRect();
+      const [x, y] = [now.x + now.width / 2, now.y + now.height / 2];
+      if (!el.isConnected || y < 0 || y > innerHeight || (edge && (x < edge.left || x > edge.right || y < edge.top || y > edge.bottom))) return close();
+      if (now.x !== was.x || now.y !== was.y) place();
+      was = now;
+      following = requestAnimationFrame(step);
+    };
+    following = requestAnimationFrame(step);
+  };
+  const entries = () => /** @type {HTMLElement[]} */ ([...list.querySelectorAll('.menu-item:not(:disabled),[role=group] [tabindex="0"]')]).filter((x) => x.getClientRects().length > 0);
+  toggle.addEventListener('click', async (e) => {
+    if (!list.hidden) return close();
+    if (typeof items === 'function') fill(await items());
+    // The page may have been drawn again while the items were asked for.
+    if (!el.isConnected || !list.hidden) return;
+    list.hidden = false;
+    list.showPopover();
+    hideTip();
+    el.classList.add('open');
+    place();
+    follow();
     list.scrollTop = 0;
     shown.forEach(tell => tell());
     toggle.setAttribute('aria-expanded', 'true');
@@ -4041,6 +4071,7 @@ function openGoTo() {
     { label: 'Deploy from GitHub', ic: 'github', words: 'deploy github repository repo git new', go: () => sourceDialog(undefined, undefined), rank: 1 },
     { label: 'Activity', sub: 'Every change, by you or an agent', ic: 'clock', words: 'activity changes receipts history log', go: () => openReceipts(), rank: 1 },
     ...SETTINGS_NAMES.map(([id, w]) => ({ label: w, sub: 'Settings', ic: 'gear', words: `settings ${w} ${id} ${SETTINGS_WORDS[id] ?? ''}`, go: to(`#/settings/${id}`), rank: 2 })),
+    { label: 'Show aquarium', sub: 'Settings', ic: 'gear', words: 'settings show aquarium background fish animation moving seaweed', go: to('#/settings/profile'), rank: 2 },
   ]);
   // Only a matching Desktop host provides these destinations. Keep the
   // empty search short. The isolated preload handles real clicks and Enter.
@@ -9604,19 +9635,19 @@ function tasksPanel(name) {
         return bar;
       }),
       x.on ? h('i', { class: 'task-next' }) : null);
-    const next = h('b'), oldest = h('span');
+    const lead = h('span'), next = h('b'), oldest = h('span'), due = h('small', { class: 'task-due' });
     // The ring.
     const dots = new Dots(RING, RING);
     const began = runs.find((r) => r.by === 'schedule');
     const go = h('button', { type: 'button', class: 'task-go', 'aria-label': `Run now, ${x.name}`, 'data-tip': x.running ? 'Running' : 'Run now', disabled: x.running || !!tub?.activity, onclick: () => runNow(x.name) },
       dots.canvas, x.running ? icon('loader', 20) : icon('play', 20));
     const row = h('li', { class: x.on ? 'task' : 'task off', dataset: { tone: x.running ? 'busy' : bad ? 'bad' : x.on ? 'ok' : 'off' } },
-      go,
+      h('div', { class: 'task-start' }, go, due),
       h('div', { class: 'task-main' },
         h('strong', {}, x.name),
         hint(h('span', { class: words ? 'task-when' : 'task-when mono' }, words ?? x.schedule), noteBody('Schedule', `${zone ? `Times are in ${zone}. ` : ''}Cron fields are minute, hour, day of month, month and day of week.`, [['Cron', x.schedule], ['Runs in', x.service], ['Stops after', took((x.timeout ?? 600) * 1000)]])),
         h('code', { class: 'task-cmd' }, cmd)),
-      h('div', { class: 'task-past' }, bars, h('div', { class: 'task-axis' }, oldest, h('span', { class: 'task-until' }, x.running || !x.on ? '' : 'Next ', next))),
+      h('div', { class: 'task-past' }, bars, h('div', { class: 'task-axis' }, oldest, h('span', { class: 'task-until' }, lead, next))),
       menu(`Task ${x.name}`, [{ icon: x.on ? 'pause' : 'play', label: x.on ? 'Pause its schedule' : 'Resume its schedule', onclick: () => setOn(x.name, !x.on) }]),
       bad && last ? h('button', { type: 'button', class: 'task-why', onclick: () => runDialog(x.name, runs, 0) }, icon('alert', 15), h('span', {}, `Failed ${soon(last.at)}`), h('code', {}, lastLine(last) ?? runWords(last)), icon('chevron', 15)) : null);
     let asked = 0;
@@ -9625,7 +9656,11 @@ function tasksPanel(name) {
       dots.clear();
       ring(dots, 0, 0, Math.min(dots.w, dots.h), !x.on || x.running || !at || !from ? null : Math.min(1, Math.max(0.02, (now - from) / Math.max(1, at - from))), color(bad ? '#ff6b6b' : '#22e39a'));
       dots.show();
-      next.textContent = x.running ? 'Running now' : !x.on ? 'Paused' : x.next ? soon(x.next) : 'never';
+      const waits = x.on && !x.running && at > now;
+      lead.textContent = waits ? 'Next ' : '';
+      next.textContent = x.running ? 'Running' : !x.on ? 'Paused' : waits ? soon(x.next ?? '') : at ? 'Due now' : 'Never';
+      due.textContent = lead.textContent + next.textContent;
+      go.dataset.tip = x.running ? 'Running' : waits ? `Run now. Next run ${next.textContent}` : 'Run now';
       const first = past[0];
       oldest.textContent = first ? soon(first.at) : 'Never run';
       // It is due: ask how it went, but not on every tick.
@@ -13866,6 +13901,15 @@ async function settingsSections(redraw, o = {}) {
     h('strong', { class: 'profile-name' }, inst.name || 'This server'),
     inst.dashboard ? btn('pencil', 'Rename', { class: 'btn', onclick: () =>
         inst.dashboard && renameDialog(inst.dashboard, inst.dashboard.host?.split('.').slice(1).join('.'), () => redraw('profile')) }) : null));
+  // This browser's own choice, so it stays out of the card an agent opens. Someone who
+  // asked for less transparency or more contrast never sees the aquarium (style.css).
+  if (!o.only && !matchMedia('(prefers-reduced-transparency: reduce), (prefers-contrast: more)').matches) {
+    const swim = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !sea.hidden, 'aria-label': 'Show aquarium', onchange: () => {
+      sea.hidden = !swim.checked;
+      try { localStorage.setItem(AQUARIUM, swim.checked ? 'on' : 'off'); } catch { /* until the page closes */ }
+    } });
+    profile.body.append(identityCard(null, 'Show aquarium', 'Animated background. Saved on this device only.', swim));
+  }
   // Kept off the picture, which people post.
   const facts = () => h('div', { class: 'settings-facts' },
     settingFact('Tub address', inst.hostAddress, iconBtn('copy', 'Copy address', { onclick: () =>
