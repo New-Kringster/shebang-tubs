@@ -24,17 +24,16 @@ export function scaleTop(cpu, now) {
 }
 
 /**
- * The week as one level for each of `columns`, 0-1 of the scale, and whether
- * it was read. Between readings too far apart the level only leads from one
- * to the next, and the water there is drawn as dots.
+ * The week as one level for each of `columns`, 0-1 of the scale. Where hours
+ * are missing the level leads from one reading to the next.
  * @param {{ at: number[], cpu: number[], step: number }} week @param {number} columns @param {number} end ms @param {number} top
  */
 export function weekLevels(week, columns, end, top) {
-  const gap = Math.max(2 * 3600_000, week.step * 3), from = end - WEEK;
+  const from = end - WEEK;
   const points = week.at.map((at, i) => ({ at: at + week.step / 2, v: /** @type {number} */ (week.cpu[i]) / top })).filter((p) => p.at >= from);
-  const level = new Float32Array(columns), read = new Uint8Array(columns);
+  const level = new Float32Array(columns);
   const first = points[0], last = points.at(-1);
-  if (!first || !last) return { level, read };
+  if (!first || !last) return level;
   let i = 0;
   for (let x = 0; x < columns; x++) {
     const at = from + ((x + 0.5) / columns) * WEEK;
@@ -42,9 +41,8 @@ export function weekLevels(week, columns, end, top) {
     const a = points[i] ?? first, b = points[i + 1] ?? last;
     const t = b.at > a.at ? clamp((at - a.at) / (b.at - a.at)) : 0;
     level[x] = a.v + (b.v - a.v) * t;
-    read[x] = Number(at >= first.at - week.step && at <= last.at + gap && b.at - a.at <= gap);
   }
-  return { level, read };
+  return level;
 }
 
 /**

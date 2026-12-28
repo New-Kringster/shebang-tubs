@@ -6,7 +6,7 @@ import { startMock } from './mock.ts';
 const mock = await startMock();
 const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' });
 try {
-  const page = await browser.newPage({ reducedMotion: 'reduce', viewport: { width: 1050, height: 850 } });
+  const page = await browser.newPage({ reducedMotion: 'reduce', timezoneId: 'UTC', locale: 'en-US', viewport: { width: 1050, height: 850 } });
   page.setDefaultTimeout(8000);
   const errors: string[] = [];
   const writes: { path: string, data: unknown }[] = [];
@@ -220,25 +220,63 @@ try {
   assert.equal(await saveUpdates.isVisible(),true);
   await updates.getByLabel('Stable Beta',{exact:true}).check();
   assert.equal(await saveUpdates.isVisible(),false);
-  await updates.getByLabel('Start hour UTC').selectOption('22');
-  await updates.getByText('22 hours a day, ending the next day').waitFor();
-  await updates.getByLabel('Start hour UTC').selectOption('20');
-  assert.equal(await saveUpdates.isDisabled(),true);
-  await updates.getByLabel('Start hour UTC').selectOption('18');
-  await updates.getByRole('radiogroup',{name:'Release channel'}).waitFor();
-  assert.equal(await updates.locator('.release-choice canvas').count(),2);
-  assert.equal(await updates.locator(':scope > button:last-child').innerText(),'Save settings');
-  assert.equal(await saveUpdates.isVisible(),false);
+  // The hours are behind a button, on a circle, and are saved on their own: a channel only picked stays picked.
   await updates.getByLabel('Nightly Beta',{exact:true}).check();
-  await updates.getByLabel('Automatic updates').uncheck();
-  assert.equal(await updates.getByLabel('Start hour UTC').isVisible(),false);
+  const change=updates.getByRole('button',{name:'Change automatic updates'});
+  await updates.getByText('Every day from 6 PM to 8 PM').waitFor();
+  await change.click();
+  const hours=page.locator('.hours-dialog'),words=hours.locator('.dial-words'),saveHours=hours.getByRole('button',{name:'Save'});
+  assert.match(await words.innerText(),/^6 PM – 8 PM\s+2 hours$/);
+  assert.equal(await saveHours.isDisabled(),true);
+  await page.waitForTimeout(300);
+  const ring=(await hours.locator('.dial > svg').boundingBox())!;
+  const at=(hour:number)=>{const turn=(hour/24+.5)*2*Math.PI,r=ring.width*124/288;return [ring.x+ring.width/2+r*Math.sin(turn),ring.y+ring.height/2-r*Math.cos(turn)] as const;};
+  /** Drags from one hour of the circle to another. */
+  const drag=async(from:number,to:number)=>{
+    await page.mouse.move(...at(from));
+    await page.mouse.down();
+    for(let i=1;i<=12;i++) await page.mouse.move(...at(from+(to-from)*i/12));
+    await page.mouse.up();
+  };
+  await drag(20,26);
+  assert.match(await words.innerText(),/^6 PM – 2 AM\s+8 hours$/);
+  assert.equal(await saveHours.isEnabled(),true);
+  await drag(22,25);
+  assert.match(await words.innerText(),/^9 PM – 5 AM\s+8 hours$/);
+  // An end stops an hour short of the other.
+  await drag(29,19);
+  assert.match(await words.innerText(),/^9 PM – 10 PM\s+1 hour$/);
+  // A finger pulls it too, and the popup does not take the drag for a scroll.
+  const touch=await page.context().newCDPSession(page);
+  for(let i=0;i<=8;i++) await touch.send('Input.dispatchTouchEvent',{type:i?'touchMove':'touchStart',touchPoints:[{x:at(22+i/2)[0],y:at(22+i/2)[1]}]});
+  await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  assert.match(await words.innerText(),/^9 PM – 2 AM\s+5 hours$/);
+  await drag(26,22);
+  const last=hours.getByRole('slider',{name:'End time'});
+  await last.press('ArrowRight');
+  assert.equal(await last.getAttribute('aria-valuetext'),'11 PM');
+  await last.press('PageDown');
+  assert.match(await words.innerText(),/^9 PM – 10 PM/);
+  await hours.getByLabel('Update automatically').uncheck();
+  assert.equal(await words.innerText(),'Off');
+  // A press on the circle turns it back on, and moves nothing.
+  await page.mouse.click(...at(12));
+  assert.equal(await hours.getByLabel('Update automatically').isChecked(),true);
+  assert.match(await words.innerText(),/^9 PM – 10 PM/);
+  await saveHours.click();
+  await hours.waitFor({state:'detached'});
+  assert.deepEqual(writes.at(-1),{path:'/v1/updates',data:{channel:'stable',automatic:true,start:21,end:22,overrides:{}}});
+  await updates.getByText('Every day from 9 PM to 10 PM').waitFor();
+  assert.equal(await updates.getByLabel('Nightly Beta',{exact:true}).isChecked(),true);
+  assert.equal(await saveUpdates.isVisible(),true);
+  assert.equal(await updates.locator('.release-choice canvas').count(),2);
   await updates.locator('.set-more summary').click();
   await updates.getByLabel('notes updates').selectOption('manual');
   assert.equal(await updates.getByText('Update now').isDisabled(),true);
   await updates.getByText('Save settings').click();
   await page.waitForSelector('.update-panel button:not([disabled])');
   await page.waitForFunction(()=>!document.querySelector('.update-panel button[disabled]'));
-  assert.deepEqual(writes.at(-1),{path:'/v1/updates',data:{channel:'nightly',automatic:false,start:18,end:20,overrides:{notes:'manual'}}});
+  assert.deepEqual(writes.at(-1),{path:'/v1/updates',data:{channel:'nightly',automatic:true,start:21,end:22,overrides:{notes:'manual'}}});
   await updates.getByText('Update now').click();
   await page.keyboard.press('Escape');
   assert.equal(writes.filter(w=>w.path==='/v1/updates/request').length,0);

@@ -7,6 +7,7 @@ import { endpointPicker, rackColor, vlanInk } from './mesh/vlan.js';
 import { area as dotArea, colors, cores as coreSquares, dissolve, Dots, play, tank, TANK } from './dots.js';
 import { nightfall } from './night.js';
 import { crossing, picture } from './pictures.js';
+import { hoursDial, localMinutes, timeOfDay } from './dial.js';
 import { calmScene, channelScene, setupScene, starScene } from './scene.js';
 import { drawSea } from './tide.js';
 import { pressure, pressureBands } from './pressure.js';
@@ -13649,8 +13650,8 @@ function saveOnEdit(root,button) {
 }
 
 /**
- * This instance as a picture worth posting: its week of CPU as the sea, with
- * its readings and apps in the water.
+ * This instance as a picture worth posting: at sea, with its
+ * readings and apps in the water.
  * @param {Instance} inst
  */
 function instanceScene(inst) {
@@ -13683,7 +13684,7 @@ function instanceScene(inst) {
     scene.set({
       name: inst.name || 'tubs', version: inst.version, nightly, week,
       uptime: m?.uptimeSeconds != null ? 'Up ' + upFor(m.uptimeSeconds) : '',
-      cpu: m?.cpuPercent == null ? null : m.cpuPercent / 100, cpus: m?.cpus ?? 0, days,
+      cpu: m?.cpuPercent == null ? null : m.cpuPercent / 100, days,
       memory: m?.memory ? { share: used / m.memory.totalBytes, of: 'of ' + mem(m.memory.totalBytes) } : null,
       disk: m?.disk ? { share: kept / m.disk.totalBytes, of: 'of ' + diskSize(m.disk.totalBytes) } : null,
       tubs: tubs?.length ?? null, marks: running.map((t) => tubMark(t)),
@@ -13743,6 +13744,45 @@ function shareSetup(scene, name) {
   void draw();
 }
 
+/**
+ * When updates may install, picked on a circle of the day. The hours are kept
+ * in UTC and shown on the reader's own clock.
+ * @typedef {{ automatic: boolean, start: number, end: number }} UpdateHours
+ * @param {UpdateHours} now @param {(next: UpdateHours) => Promise<void>} save
+ */
+function updateHours(now, save) {
+  const was = { automatic: now.automatic, start: now.start, end: now.end || 24 };
+  const dial = hoursDial(was.start, was.end, { from: 'Start time', to: 'End time', off: 'Off' }, () => auto.click());
+  const auto = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: was.automatic });
+  const patches = h('p', { class: 'dial-note' }, 'Security patches may install at any time.');
+  const d = dialog((close) => {
+    const error = h('div');
+    const go = h('button', { type: 'button', class: 'btn btn-primary', disabled: true, onclick: async () => {
+      go.disabled = true;
+      go.setAttribute('aria-busy', 'true');
+      error.replaceChildren();
+      try {
+        await save({ automatic: auto.checked, ...dial.value() });
+        close();
+      } catch (err) {
+        error.replaceChildren(errorBox(err));
+        go.disabled = false;
+        go.removeAttribute('aria-busy');
+      }
+    } }, 'Save');
+    const body = h('div', { class: 'dial-form', oninput: () => {
+      const next = dial.value();
+      dial.set(auto.checked);
+      patches.classList.toggle('gone', !auto.checked);
+      go.disabled = auto.checked === was.automatic && next.start === was.start && next.end === was.end;
+    } }, dial.el, h('label', { class: 'share-marks' }, h('span', {}, 'Update automatically'), auto), patches);
+    return [h('h2', {}, 'Automatic updates'), body, error, h('div', { class: 'actions' }, go)];
+  }, 'Automatic updates');
+  d.classList.add('hours-dialog');
+  dial.set(was.automatic);
+  patches.classList.toggle('gone', !was.automatic);
+}
+
 /** @param {() => HTMLElement} facts this instance's own readings @param {(on: boolean) => void} night the channel picked, so the scene above can follow it */
 function updatesCard(facts, night) {
   const s = fold('refresh', 'Updates', false);
@@ -13764,7 +13804,6 @@ function updatesCard(facts, night) {
       /** @param {string} label @param {string[][]} choices @param {string} value */
       const pick = (label, choices, value) => h('select', { 'aria-label': label, disabled: !!data.pending },
         choices.map(([v, text]) => h('option', { value: v, selected: value === v }, text)));
-      const hours = Array.from({ length: 25 }, (_, i) => [String(i), String(i).padStart(2, '0') + ':00']);
       let channel=p.channel;
       /** @type {Record<string, string>} */
       const about = { stable: 'Tested releases', nightly: 'New builds every night' };
@@ -13789,11 +13828,15 @@ function updatesCard(facts, night) {
           h('span', { class: 'release-on', 'aria-hidden': 'true' }, icon('check', 18)),
           id === p.channel ? installed(label) : unsaved)));
       follow();
-      const duration=h('small',{class:'window-duration','aria-live':'polite'});
-      const start = pick('Start hour UTC', hours.slice(0,24), String(p.start));
-      const end = pick('End hour UTC', hours.slice(1), String(p.end || 24));
-      const auto = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: p.automatic, disabled: !!data.pending, 'aria-label': 'Automatic updates' });
-      const hoursBox=h('div',{class:'update-hours'},h('label',{},'From',start),h('label',{},'to',end),h('small',{},'UTC'));
+      const when = h('small', { 'aria-live': 'polite' });
+      const say = () => (when.textContent = p.automatic ? `Every day from ${timeOfDay(localMinutes(p.start))} to ${timeOfDay(localMinutes(p.end))}` : 'Off');
+      // Saved on its own, so a channel picked but not saved stays picked.
+      const schedule = h('button', { type: 'button', class: 'btn btn-small', 'aria-haspopup': 'dialog', 'aria-label': 'Change automatic updates', disabled: !!data.pending, onclick: () => updateHours(p, async (next) => {
+        await api('PUT', '/v1/updates', { channel: p.channel, ...next, overrides: data.overrides ?? {} });
+        Object.assign(p, next);
+        say();
+      }) }, 'Change');
+      say();
       const overrides = { ...data.overrides };
       const projects = Object.keys(r.projects ?? {}).map(name => {
         const select = pick(name + ' updates', [['agent','Follow agent'],['manual','Manual'],...channels], overrides[name] ?? 'agent');
@@ -13803,7 +13846,7 @@ function updatesCard(facts, night) {
       const save = btn('check', 'Save settings', {class:'btn btn-primary btn-small',hidden:true,onclick:async()=>{
         save.disabled=true;
         try{
-          await api('PUT','/v1/updates',{channel,automatic:auto.checked,start:Number(start.value),end:Number(end.value),overrides});
+          await api('PUT','/v1/updates',{channel,automatic:p.automatic,start:p.start,end:p.end||24,overrides});
           await load();
         }catch(err){save.disabled=false;toast(err instanceof Error?err.message:'Could not save update settings','bad');}
       }});
@@ -13823,17 +13866,10 @@ function updatesCard(facts, night) {
       const update = btn('download', 'Update now', { class:'btn btn-primary', disabled:!active || !available, onclick:()=>request('update') });
       const back = btn('undo', 'Roll back', { class:'btn btn-small btn-quiet', disabled:!active || !r.previous, onclick:()=>request('rollback') });
       function sync() {
-        const from=Number(start.value),to=Number(end.value);
-        const length=to>from?to-from:24-from+to;
-        const valid=from!==to;
-        hoursBox.hidden=!auto.checked;
-        duration.textContent=!auto.checked?'Off':valid?length+(length===1?' hour':' hours')+' a day'+(to<from?', ending the next day':'')+'. Security patches can come any time.':'Choose different hours';
-        duration.classList.toggle('form-error',!valid);
         const original=data.overrides??{};
-        const dirty=channel!==p.channel || auto.checked!==p.automatic || from!==p.start || to!==(p.end||24) ||
-          Object.keys({...original,...overrides}).some(k=>original[k]!==overrides[k]);
+        const dirty=channel!==p.channel || Object.keys({...original,...overrides}).some(k=>original[k]!==overrides[k]);
         save.hidden=!dirty || !!data.pending;
-        save.disabled=!valid;
+        save.disabled=false;
         check.disabled=dirty||!active||!r.configured;
         update.disabled=dirty||!active||!available;
         back.disabled=dirty||!active||!r.previous;
@@ -13843,7 +13879,7 @@ function updatesCard(facts, night) {
         !data.online ? (r.at ? 'The updater last checked in '+ago(r.at)+'. Installation is paused.' : 'No check-in yet. You can still save preferences.') : r.message;
       const last=r.history?.[0];
       const form = h('div',{class:'update-box',onchange:sync},
-        h('div',{class:'update-row'},h('span',{},h('strong',{},'Automatic updates'),duration),hoursBox,auto),
+        h('div',{class:'update-row'},h('span',{},h('strong',{},'Automatic updates'),when),schedule),
         moreRows('Details and history',last?'Last change '+ago(new Date(last.at).toISOString()):'',
           facts(),
           ...projects,

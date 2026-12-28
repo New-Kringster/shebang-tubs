@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { coresBusy, cpuLines } from '../src/store.ts';
+import { localMinutes, pull, saved } from '../web/dial.js';
 import { dayGrid } from '../web/dots.js';
 import { calendar, layout, scaleTop, weekLevels } from '../web/week.js';
 
@@ -56,23 +57,42 @@ describe('The week at sea', () => {
     assert.equal(scaleTop([2], 0.98), 100);
     assert.equal(scaleTop([], null), 30);
   });
-  it('marks the hours nothing was read, before the first sample and in a gap', () => {
+  it('leads from one reading to the next over hours that are missing', () => {
     const at = Array.from({ length: 48 }, (_, i) => now - (i < 24 ? 96 - i : 48 - i) * HOUR);
-    const { level, read } = weekLevels({ at, cpu: at.map(() => 25), step: HOUR }, 168, now, 50);
-    assert.equal(read[10], 0);
-    assert.equal(read[80], 1);
-    assert.equal(read[110], 0);
-    assert.equal(read[150], 1);
-    assert.ok(Math.abs(level[80]! - 0.5) < 0.01);
+    const level = weekLevels({ at, cpu: at.map((_, i) => (i < 24 ? 20 : 40)), step: HOUR }, 168, now, 50);
+    assert.ok(Math.abs(level[10]! - 0.4) < 0.01);
+    assert.ok(level[107]! > 0.45 && level[107]! < 0.75);
+    assert.ok(Math.abs(level[150]! - 0.8) < 0.01);
   });
-  it('is all unread without samples', () => {
-    const { read } = weekLevels({ at: [], cpu: [], step: HOUR }, 20, now, 30);
-    assert.ok(read.every((v) => v === 0));
+  it('is flat without samples', () => {
+    assert.ok(weekLevels({ at: [], cpu: [], step: HOUR }, 20, now, 30).every((v) => v === 0));
   });
   it('keeps Tubbie inside the card and ends the week at its edge at every width', () => {
     for (const width of [280, 330, 559, 560, 859, 860, 1100, 1200]) {
       const at = layout(width);
       assert.ok(at.left > 0 && at.left + at.size <= width && at.now === width, String(width));
     }
+  });
+});
+
+describe('The hours for updates', () => {
+  it('shows an hour UTC on the reader\'s clock, in any zone', () => {
+    assert.equal(localMinutes(18, 480), 120);
+    assert.equal(localMinutes(2, -300), 21 * 60);
+    assert.equal(localMinutes(24, 330), 330);
+  });
+  it('keeps at least an hour and never the whole day', () => {
+    const hours = { from: 18, to: 20 };
+    assert.deepEqual(pull(hours, 'from', 5), { from: 19, to: 20 });
+    assert.deepEqual(pull(hours, 'from', -40), { from: -3, to: 20 });
+    assert.deepEqual(pull(hours, 'to', -9), { from: 18, to: 19 });
+    assert.deepEqual(pull(hours, 'to', 40), { from: 18, to: 41 });
+    assert.deepEqual(pull(hours, 'both', 7), { from: 25, to: 27 });
+  });
+  it('saves a start of 0 to 23 and an end of 1 to 24', () => {
+    assert.deepEqual(saved({ from: 25, to: 27 }), { start: 1, end: 3 });
+    assert.deepEqual(saved({ from: 22, to: 24 }), { start: 22, end: 24 });
+    assert.deepEqual(saved({ from: -3, to: 20 }), { start: 21, end: 20 });
+    assert.deepEqual(saved({ from: 24, to: 25 }), { start: 0, end: 1 });
   });
 });
