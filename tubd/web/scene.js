@@ -555,11 +555,15 @@ export function starScene() {
     g.clear();
     stars(g, Math.round(g.w / 9), time, 0, 1, { x0: g.w * 0.3 });
     const r = Math.min(g.h * 0.4, 30), cx = g.w - r - Math.min(26, g.w * 0.05), cy = g.h * 0.52;
+    // Its light reaches toward the words but not behind them, a little more once it is whole or pointed at.
+    const reach = Math.min(g.w * (g.w < 260 ? 0.34 : 0.55), r * 8), light = 0.24 + 0.1 * look + 0.1 * filled + 0.03 * Math.sin(time * 0.9);
+    for (let y = 0; y < g.h; y++)
+      for (let x = Math.max(0, Math.floor(cx - reach)); x < g.w; x++) g.dither(x, y, /** @type {number} */ (GOLD[2]), light * clamp(1 - Math.hypot(x - cx, (y - cy) * 1.6) / reach) ** 1.5, 0.6);
     for (let y = -r * 3; y <= r * 3; y++)
       for (let x = -r * 3; x <= r * 3; x++) {
         const px = Math.floor(cx + x), py = Math.floor(cy + y), far = Math.hypot(x, y);
         if (inStar(x, y, r)) {
-          const wave = 0.22 + 0.12 * Math.sin(time * 1.6 - y * 0.12) + look * 0.4;
+          const wave = 0.62 + 0.1 * Math.sin(time * 1.6 - y * 0.12) + look * 0.2;
           // It fills from the bottom up.
           const v = filled >= 1 ? 1 : (r - y) / (2 * r) < filled * 1.15 ? 1 : wave;
           if (v > threshold(px, py)) g.set(px, py, shade(GOLD, (x * 0.4 + y + r * 0.7) / (2 * r), px, py));
