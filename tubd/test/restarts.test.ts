@@ -22,7 +22,7 @@ const SERVER = 'https://head.invalid';
 const OLD = 'shebang-tubs/gateway:old';
 const NEW = 'shebang-tubs/gateway:new';
 
-interface Tub { mesh?: boolean | Record<string, unknown>; state?: string; port?: number; yaml?: string; subnets?: Record<string, string> }
+interface Tub { mesh?: boolean | Record<string, unknown>; state?: string; port?: number; yaml?: string; subnets?: Record<string, string>; setup?: Record<string, unknown> }
 
 /** An instance whose tubs run as an older tubd left them, and the newer tubd on it. */
 async function upgraded(t: TestContext, tubs: Record<string, Tub>, extra: Partial<StoreConfig> = {}, o: { holds?: boolean } = {}) {
@@ -65,6 +65,11 @@ async function upgraded(t: TestContext, tubs: Record<string, Tub>, extra: Partia
       for (const c of Object.values(w.containers)) if (c.project === `tub-${name}`) c.state = tub.state ?? 'running';
     });
   }
+  // Only now, or the start above would have ended it.
+  const file = path.join(state, 'state.json');
+  const saved = JSON.parse(await readFile(file, 'utf8')) as { tubs: Record<string, object> };
+  for (const [name, { setup }] of Object.entries(tubs)) if (setup) Object.assign(saved.tubs[name]!, { setup: { seen: [], at: '2026-12-28T00:00:00Z', ...setup } });
+  await writeFile(file, JSON.stringify(saved));
   const holds = new Holds(state);
   await holds.init();
   const store = make(NEW, { ...(o.holds === false ? {} : { holds }), ...extra });
@@ -870,4 +875,101 @@ test('a restart already begun on a tub is finished, whatever was agreed since', 
   await store.startRestarts();
   assert.deepEqual(restarted(ups), ['half', 'plain']);
   assert.deepEqual(await store.waitingRestarts(), [{ part: 'gateway', tubs: ['alpha'] }, { part: 'networks', tubs: ['rest'] }]);
+});
+
+/** Set up by its owner first: until then it is off, whatever of it Docker runs. */
+const HELD = { hold: true };
+
+test('a tub that waits for its owner\'s answers is neither listed nor started, whatever was left of it', async (t) => {
+  const { store, ups, state, dir, docker, holds, pending, changes } = await upgraded(t, {
+    // Its first start failed halfway: some of it runs, and an earlier restart of it was cut short.
+    asked: { mesh: true, setup: { ...HELD, failed: 'no space left on device' } },
+    bare: { setup: HELD }, unread: { mesh: true, setup: HELD }, live: { mesh: true },
+  });
+  docker.change((w) => {
+    w.networks['tub-bare_default'] = { subnet: '172.20.0.0/16' };
+    w.fail = { '-p tub-unread .* ps ': 'Cannot connect to the Docker daemon' };
+  });
+  const marks = [pending('asked'), path.join(state, 'overrides', 'bare.restart')];
+  for (const m of marks) await writeFile(m, '');
+  const files = () => Promise.all([path.join(state, 'overrides/asked.yaml'), path.join(state, 'overrides/bare.yaml'), path.join(dir, 'tubs/asked/deployment.yaml'), path.join(dir, 'tubs/bare/deployment.yaml'), ...marks].map((f) => readFile(f, 'utf8').catch(() => undefined)));
+  const before = await files();
+  assert.deepEqual(await store.waitingRestarts(), [{ part: 'gateway', tubs: ['live'] }]);
+  await store.startMesh();
+  await store.startRestarts();
+  assert.deepEqual(ups, [], 'its mark resumes nothing when tubd starts');
+  await store.finishRestarts();
+  assert.deepEqual(ups, [['live', { repair: true }]]);
+  assert.ok(!changes().some((c) => /tub-(asked|bare|unread)/.test(c)), changes().join('\n'));
+  assert.deepEqual(await files(), before);
+  assert.deepEqual([holds.isApproved('gateway'), await store.waitingRestarts()], [false, []]);
+});
+
+test('a tub held while its restart was queued is left alone', async (t) => {
+  const { store, ups, state, docker, pending } = await upgraded(t, { asked: { mesh: true, setup: HELD }, bare: { setup: HELD } });
+  docker.change((w) => void (w.networks['tub-bare_default'] = { subnet: '172.20.0.0/16' }));
+  const inside = store as unknown as { moveNetworks(n: string[]): Promise<void>; refreshHubSidecars(n: string[]): Promise<void> };
+  const was = await readFile(path.join(state, 'overrides/asked.yaml'), 'utf8').catch(() => undefined);
+  await inside.refreshHubSidecars(['asked']);
+  await inside.moveNetworks(['bare']);
+  assert.deepEqual(ups, []);
+  assert.equal(await readFile(path.join(state, 'overrides/asked.yaml'), 'utf8').catch(() => undefined), was);
+  assert.equal(await exists(path.join(state, 'overrides/bare.yaml')), false);
+  assert.equal(await exists(pending('asked')), false);
+});
+
+test('a tub that runs while it still has something to ask waits like any other', async (t) => {
+  const { store, ups } = await upgraded(t, { asks: { mesh: true, setup: { hold: false } }, updates: { mesh: true, setup: { hold: false, update: [] } } });
+  assert.deepEqual(await store.waitingRestarts(), [{ part: 'gateway', tubs: ['asks', 'updates'] }]);
+  await store.finishRestarts();
+  assert.deepEqual(ups.map((u) => (u as [string])[0]), ['asks', 'updates']);
+});
+
+test('what a part serves is not restarted for a tub that waits for its owner', async (t) => {
+  const done: string[] = [];
+  const { store, holds } = await upgraded(t, { shop: { port: 20001, setup: HELD }, site: { setup: HELD } }, {
+    edge: { heldTraffic: async () => ({ tubs: ['shop'], elsewhere: false, direct: false }), finishHeld: async () => void done.push('addresses') } as never,
+    sharedSites: { has: () => false, open: async () => ['site'], finishHeld: async () => void done.push('sites') } as never,
+  });
+  store.relay = { reach: async () => ({ elsewhere: false, apps: false, ports: [20001] }), checkImages: async () => undefined, update: async () => void done.push('relay') };
+  for (const p of ['addresses', 'sites', 'relay'] as const) hold(holds, p);
+  assert.deepEqual(await store.waitingRestarts(), []);
+  await store.startRestarts();
+  assert.deepEqual(done, ['addresses', 'sites', 'relay'], 'nobody uses them yet, so they follow this tubd at once');
+});
+
+test('a site whose first start failed opens only when its owner starts it', async (t) => {
+  const own = await mkdtemp(path.join(os.tmpdir(), 'tubd-restarts-held-'));
+  t.after(() => rm(own, { recursive: true, force: true }));
+  const parts = partsOnTheirWay(own);
+  parts.come();
+  const holds = new Holds(own);
+  const sharedSites = new SharedSites({ stateDir: own, container: () => 'tubd-abc-sites', holds, binDir: parts.wanted });
+  const { store, state, dir, docker } = await upgraded(t, { blog: { port: 21001, setup: HELD } }, { holds, sharedSites, sitesBin: parts.wanted });
+  const blog = path.join(dir, 'tubs/blog');
+  await rm(path.join(blog, 'compose.yaml'));
+  await writeFile(path.join(blog, 'tub.yaml'), 'name: blog\npublic: { service: app, port: 8080 }\n');
+  await writeFile(path.join(blog, 'wrangler.json'), '{"assets":{"directory":"."}}');
+  await writeFile(path.join(blog, 'index.html'), 'hi');
+  const setup = async () => (JSON.parse(await readFile(path.join(state, 'state.json'), 'utf8')) as { tubs: { blog: { setup?: { hold?: boolean; failed?: string } } } }).tubs.blog.setup;
+  docker.change((w) => void (w.fail = { '^run .*-sites': 'port is already allocated' }));
+  await assert.rejects(store.start('blog'), /already allocated/);
+  assert.deepEqual([(await setup())?.hold, (await setup())?.failed], [true, 'docker run exited 1: port is already allocated']);
+  docker.change((w) => void delete w.fail);
+  const open = () => docker.get().containers['tubd-abc-sites']?.state;
+  for (const again of [() => sharedSites.finishHeld(), () => sharedSites.attach('edge'), () => store.startSites()]) {
+    await again();
+    assert.equal(open(), undefined);
+  }
+  // As an older tubd left it: held, and still on the list.
+  await sharedSites.publish('blog', blog, 21001);
+  docker.change((w) => { for (const n of Object.keys(w.containers)) if (n.startsWith('tubd-abc')) delete w.containers[n]; });
+  await store.startSites();
+  assert.equal(open(), undefined);
+  const mark = path.join(state, 'overrides/blog.restart');
+  await writeFile(mark, '');
+  await store.start('blog');
+  assert.equal(open(), 'running');
+  assert.deepEqual([await setup(), await exists(mark)], [undefined, false], 'the start that worked ends its setup and what was cut short');
+  assert.deepEqual(await sharedSites.open(), ['blog']);
 });

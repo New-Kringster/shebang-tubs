@@ -879,10 +879,10 @@ export class TubStore {
     return compose;
   }
 
-  /** Starts the shared sites process if any files-only site should be open; forgets sites whose tubs are gone. */
+  /** Starts the shared sites process if any files-only site should be open; forgets sites whose tubs are gone or wait for their owner. */
   async startSites(): Promise<void> {
-    const state = await this.state.read();
-    await this.sites.init((name) => name in state.tubs);
+    const { tubs } = await this.state.read();
+    await this.sites.init((name) => name in tubs && !tubs[name]!.setup?.hold);
   }
 
   /** Host and container port of each public service. */
@@ -1162,7 +1162,7 @@ export class TubStore {
       await this.busy(name, 'moving to a smaller network', () => one(name, async () => {
         const rec = (await this.state.read()).tubs[name];
         const dir = this.tubDir(name);
-        if (!rec || await runsShared(dir)) return;
+        if (!rec || rec.setup?.hold || await runsShared(dir)) return;
         const mark = this.restartMark(name, rec);
         const resuming = existsSync(mark);
         const before = JSON.stringify(rec.subnets ?? {});
@@ -1810,7 +1810,7 @@ export class TubStore {
   private async refreshHubSidecar(name: string): Promise<void> {
     // A queued stop, unenrollment or redeploy may have changed this tub.
     const rec = (await this.state.read()).tubs[name];
-    if (!rec?.mesh?.hub) return;
+    if (!rec?.mesh?.hub || rec.setup?.hold) return;
     const before = await readFile(this.overrideFile(name), 'utf8').catch(() => '');
     const dir = this.tubDir(name);
     const compose = this.compose(name, dir, rec);
@@ -1883,10 +1883,10 @@ export class TubStore {
   /** What each part's restart affects here, and how it is done. */
   private restartParts(holds: Holds): Restarts {
     const held = (part: HeldPart) => holds.list().some((h) => h.part === part);
-    /** Of these tubs, the ones that run. One whose containers can't be read counts. */
+    /** Of these tubs, the ones that run. One whose containers can't be read counts, one that waits for its owner's answers doesn't. */
     const running = async (names: Iterable<string>): Promise<string[]> => {
       const { tubs } = await this.state.read();
-      const up = await Promise.all([...new Set(names)].filter((n) => tubs[n]).map(async (n) => {
+      const up = await Promise.all([...new Set(names)].filter((n) => tubs[n] && !tubs[n].setup?.hold).map(async (n) => {
         const services = await this.compose(n, this.tubDir(n), tubs[n]).ps().catch(() => [{ state: 'running' }]);
         return services.some((s) => s.state === 'running') && !services.some((s) => s.state === 'paused') ? [n] : [];
       }));
@@ -1999,6 +1999,8 @@ export class TubStore {
   }
 
   private async outdated(name: string, rec: TubRecord, networks: () => Promise<DockerNetworks>): Promise<'gateway' | 'networks' | undefined> {
+    // Its owner starts it, and that start follows this tubd.
+    if (rec.setup?.hold) return undefined;
     const dir = this.tubDir(name);
     const sn = this.cfg.subnets;
     // A mesh tub's gateway is in use whether or not its tub.yaml can be read, so that one is read below.
@@ -3531,6 +3533,8 @@ export class TubStore {
         if (draft.setup?.first) {
           Object.assign(draft.setup, { hold: true, failed: (err as Error).message.slice(0, 1000) });
           await this.state.write(state);
+          // Left on the shared process's list, it would open with the next change to that process.
+          await this.sites.remove(name).catch((e: Error) => console.error(`${name}: not taken out of the shared sites: ${e.message}`));
         }
         throw err;
       }

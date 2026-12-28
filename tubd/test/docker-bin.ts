@@ -2,6 +2,7 @@
 // `docker` (see useDocker) and says in world.json what this machine has. Each call is added to calls.log.
 import { appendFileSync, chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { parse } from 'yaml';
 
 export interface World {
   containers: Record<string, { state: string; image: string; labels?: Record<string, string>; project?: string; service?: string }>;
@@ -56,6 +57,7 @@ function main(dir: string, args: string[]): string {
     const mine = Object.entries(w.containers).filter(([, c]) => c.project === project);
     const override = args.filter((_, i) => args[i - 1] === '-f').at(-1)!;
     const rest = args.slice(args.lastIndexOf('-f') + 2);
+    if (args.includes('config')) return JSON.stringify(parse(readFileSync(flag('-f')!, 'utf8')));
     if (rest[0] === 'ps' && rest.includes('--format')) return mine.map(([, c]) => JSON.stringify({ Service: c.service, State: c.state })).join('\n');
     if (rest[0] === 'ps') return mine.filter(([, c]) => rest.includes('--status') ? c.state === 'paused' : c.service === last).map(([n]) => n).join('\n');
     if (rest[0] === 'stop') for (const [, c] of mine) c.state = 'exited';

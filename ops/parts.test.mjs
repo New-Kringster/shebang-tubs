@@ -59,6 +59,7 @@ test('an edit changes the parts made from that file, and no other', async (t) =>
   const list = await listOf(root);
   const cases = [
     ['tubd/web/app.js', ['dashboard']],
+    ['tubd/web/land.js', ['dashboard']],
     ['tubd/web/services-terms.js', ['dashboard', 'core']],
     ['tubd/web/style.css', ['dashboard', 'core']],
     ['mesh/client/main.go', ['gateway']],
@@ -142,6 +143,7 @@ test('tests, notes, ignored files and file times change nothing', async (t) => {
   const list = await listOf(root);
   const none = [
     'tubd/test/x.test.ts', 'tubd/src/x.test.ts', 'tubd/web/x.test.js', 'tubd/src/test/helper.ts', 'cli/test/x.js', 'cli/src/x.test.js',
+    'tubd/scripts/land.ts', // It draws web/land.js, and only that ships.
     'mesh/test/x.ts', 'mesh/client/x_test.go', 'starters/app/test/x.js',
     'tubd/src/NOTES.md', 'tubd/web/brands/README.md', 'mesh/src/NOTES.md', 'mesh/client/README.md', 'mesh/README.md', 'README.md',
     'mesh/client/node_modules/x/index.js', 'tubd/web/node_modules/x/index.js', 'starters/app/services/app/node_modules/x.js',
