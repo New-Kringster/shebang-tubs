@@ -35,7 +35,7 @@ async function setup(t: TestContext, o: { version?: string; channel?: 'stable' |
     return list;
   };
   const put = (url: string, list: any, key = SECRETS.stable) => { server.files[server.path(url)] = signed(list, key); };
-  const make = () => new SlimParts({ version: o.version ?? '0.70.0', channel: o.channel ?? 'stable' }, new PartStore(dir, { docker: docker.docker, fetch: server.fetch, arch: 'amd64' }),
+  const make = (version = o.version ?? '0.70.0') => new SlimParts({ version, channel: o.channel ?? 'stable' }, new PartStore(dir, { docker: docker.docker, fetch: server.fetch, arch: 'amd64' }),
     { fetch: server.fetch, keys: KEYS, retryMs: o.retryMs ?? 1e6 });
   const lists = () => server.asked.filter((p) => p.endsWith('.json')).map((p) => p.replace('/github.com/New-Kringster/shebang-tubs/releases/', '').replace('/tubs.signed.json', ''));
   return { dir, docker, server, publish, put, make, lists, logged };
@@ -92,6 +92,68 @@ test('without a usable list of its own it takes its channel\'s current one', asy
     assert.equal(await parts.image('head'), 'shebang-tubs/mesh-hub:0.71.0', what);
     assert.deepEqual(lists(), ['download/v0.70.0', 'latest/download'], what);
   }
+});
+
+test('what may pass by itself doesn\'t bring the feed\'s newer parts', async (t) => {
+  type Setup = Awaited<ReturnType<typeof setup>>;
+  const sites = (s: Setup, list: any) => s.server.path(list.parts.sites.artifacts[0].url);
+  const cases: [string, RegExp, (s: Setup, list: any) => () => void][] = [
+    ['a full disk', /disk/, (s, list) => { const was = list.parts.sites.artifacts[0].bytes; list.parts.sites.artifacts[0].bytes = Number.MAX_SAFE_INTEGER; s.put(OWN, list); return () => { list.parts.sites.artifacts[0].bytes = was; s.put(OWN, list); }; }],
+    ['a Docker that doesn\'t answer', /Cannot connect/, (s) => { s.docker.fail('Cannot connect to the Docker daemon'); return () => s.docker.fail(''); }],
+    ['a file that stops halfway', /sites was not downloaded/, (s, list) => { const at = sites(s, list), was = s.server.files[at]!; s.server.files[at] = (_q, r) => { r.writeHead(200); r.write('x', () => r.destroy()); }; return () => { s.server.files[at] = was; }; }],
+    ['a file GitHub can\'t give now', /sites was not downloaded/, (s, list) => { const at = sites(s, list), was = s.server.files[at]!; s.server.files[at] = (_q, r) => void r.writeHead(503).end(); return () => { s.server.files[at] = was; }; }],
+    ['a list GitHub can\'t give now', /download failed/, (s) => { const at = s.server.path(OWN), was = s.server.files[at]!; s.server.files[at] = (_q, r) => void r.writeHead(429).end(); return () => { s.server.files[at] = was; }; }],
+    ['a list that stops halfway', /./, (s) => { const at = s.server.path(OWN), was = s.server.files[at]!; s.server.files[at] = (_q, r) => { r.writeHead(200); r.write('{', () => r.destroy()); }; return () => { s.server.files[at] = was; }; }],
+  ];
+  for (const [what, why, fail] of cases) {
+    const s = await setup(t, { retryMs: 50 });
+    const list = s.publish();
+    s.put(OWN, list);
+    s.put(LATEST, s.publish('0.71.0'));
+    const mend = fail(s, list);
+    const parts = s.make();
+    await parts.start(10_000);
+    assert.equal(parts.ready, false, what);
+    assert.match(String(s.logged.mock.calls.at(-1)!.arguments[0]), why, what);
+    assert.ok(!s.lists().includes('latest/download'), what);
+    mend();
+    while (!parts.ready) await delay(10);
+    assert.equal(await parts.image('sites'), 'shebang-tubs/sites:0.70.0', what);
+  }
+});
+
+test('a list this machine can never install from gives way to the feed', async (t) => {
+  const other = 'shebang-tubs/sites:0.70.0';
+  const cases: [string, (s: Awaited<ReturnType<typeof setup>>, list: any) => void][] = [
+    ['an archive that is refused', (s, list) => { const a = list.parts.head.artifacts[0], bad = tgz([{ name: 'x', data: 'x' }]); Object.assign(a, { sha256: sha(bad), bytes: bad.length }); s.server.files[s.server.path(a.url)] = bad; }],
+    ['nothing for this machine', (_s, list) => { list.parts.head.artifacts = list.parts.head.artifacts.filter((a: any) => a.arch !== 'amd64'); }],
+    ['a name that is taken', (s) => { s.docker.images.add('sha256:mine'); s.docker.tags.set(other, 'sha256:mine'); }],
+  ];
+  for (const [what, change] of cases) {
+    const s = await setup(t), list = s.publish();
+    change(s, list);
+    s.put(OWN, list);
+    s.put(LATEST, s.publish('0.71.0'));
+    const parts = s.make();
+    await parts.start(10_000);
+    assert.equal(await parts.image('sites'), 'shebang-tubs/sites:0.71.0', what);
+  }
+});
+
+test('an installed list that needs a newer core is used, and that is logged once', async (t) => {
+  const { publish, put, make, docker, logged, server } = await setup(t);
+  put(OWN, publish('0.70.0', (l) => { l.parts.dashboard.needs = { core: '0.70.0' }; l.parts.gateway.needs = { core: '0.70.0', head: '0.70.0' }; }));
+  await make().start(10_000);
+  assert.equal(logged.mock.callCount(), 0);
+  const older = make('0.69.0');
+  await older.start(10_000);
+  assert.equal(older.ready, true);
+  docker.tags.delete('shebang-tubs/sites:0.70.0');
+  await assert.rejects(older.image('sites'), { status: 503 });
+  while (!docker.tags.has('shebang-tubs/sites:0.70.0')) await delay(10);
+  assert.equal(logged.mock.callCount(), 1);
+  assert.match(String(logged.mock.calls[0]!.arguments[0]), /gateway 0\.70\.0 needs core 0\.70\.0.*0\.69\.0/);
+  assert.ok(server.asked.length);
 });
 
 test('a nightly takes the nightly feed, with the nightly key', async (t) => {

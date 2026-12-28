@@ -20,14 +20,17 @@ export class NotHere extends TubError {
   }
 }
 
-/** The wanted image or, until that is here, the one `container` runs: what runs is kept, and works on. */
-export async function orRunning(wanted: Promise<string>, container: string, docker: (args: string[]) => Promise<string>): Promise<string> {
+/**
+ * The wanted image or, while that is `missing`, the one `container` runs: what runs is kept, and works on. Nobody can
+ * tell then what waits for the owner, so holds stay as they are. Not for finishing a restart, which needs the wanted one.
+ */
+export async function orRunning(wanted: Promise<string>, container: string, docker: (args: string[]) => Promise<string>): Promise<{ image: string; missing: boolean }> {
   try {
-    return await wanted;
+    return { image: await wanted, missing: false };
   } catch (err) {
     if (!(err instanceof NotHere)) throw err;
     const [running, image] = (await docker(['inspect', '-f', '{{.State.Running}} {{.Config.Image}}', container]).catch(unlessMissing)).trim().split(' ');
     if (running !== 'true' || !image) throw err;
-    return image;
+    return { image, missing: true };
   }
 }

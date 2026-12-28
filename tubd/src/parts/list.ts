@@ -40,8 +40,10 @@ export interface UpdateList {
   parts: Record<Part, PartEntry>;
 }
 
+/** Trying again with the same list won't help: it, or something it names, is wrong or gone. */
+export class Unusable extends Error {}
 /** The list is good, but too old to install from. */
-export class ListExpired extends Error {}
+export class ListExpired extends Unusable {}
 
 const PARTS: readonly Part[] = ['dashboard', 'core', 'addresses', 'sites', 'gateway', 'head', 'relay'];
 /** Where each part's own images live. A container on another repository counts as another program (hold.ts), so these are the names source builds use. */
@@ -55,7 +57,7 @@ const HASH = /^[0-9a-f]{64}$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
 
 const wrong = (what: string): never => {
-  throw new Error(`the list of parts has a wrong ${what}`);
+  throw new Unusable(`the list of parts has a wrong ${what}`);
 };
 function text(value: unknown, pattern: RegExp, what: string): string {
   return typeof value === 'string' && pattern.test(value) ? value : wrong(what);

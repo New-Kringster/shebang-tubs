@@ -7,9 +7,9 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { download } from './download.mjs';
-import { NEEDED, type PartStore } from './install.ts';
+import { isGone, NEEDED, type PartStore } from './install.ts';
 import { KEYS, RELEASES } from './keys.ts';
-import { channelOf, isVersion, older, openList, unmet, type Channel, type UpdateList } from './list.ts';
+import { channelOf, isVersion, older, openList, unmet, Unusable, type Channel, type UpdateList } from './list.ts';
 import { NotHere, type Wanted, type WantedPart } from './wanted.ts';
 
 const RETRY_MS = 5 * 60_000;
@@ -107,21 +107,24 @@ export class SlimParts implements Wanted {
   }
 
   private async install(): Promise<void> {
-    this.list ??= await this.store.installed();
+    if (!this.list && (this.list = await this.store.installed())) {
+      for (const need of this.needs(this.list)) console.error(`the installed ${need}, and this tubd is ${this.build.version}`);
+    }
     if (this.list) return this.fetchParts(this.list);
     const { version, channel } = this.build;
     const failures: string[] = [];
-    // An old nightly's own list can be gone or expired, or name files that are gone.
+    // An old nightly's own list can be gone or expired, or name files that are gone. Whatever may pass by itself, such as
+    // a full disk or a network that is down, doesn't bring the newer parts of the feed: the next attempt starts here again.
     for (const at of [`download/v${version}`, channel === 'stable' ? 'latest/download' : 'download/nightly']) {
       try {
-        const list = openList(await this.fetchList(`${RELEASES}${at}/tubs.signed.json`), channel, this.deps.keys);
-        this.check(list);
+        const list = this.open(await this.fetchList(`${RELEASES}${at}/tubs.signed.json`));
         await this.fetchParts(list);
         await this.store.adopt(list);
         this.list = list;
         return;
       } catch (err) {
         failures.push(`${at}: ${(err as Error).message}`);
+        if (!(err instanceof Unusable)) break;
       }
     }
     throw new Error(failures.join('; '));
@@ -129,28 +132,43 @@ export class SlimParts implements Wanted {
 
   /** Each of them, also after one failed: sites don't need the mesh's. */
   private async fetchParts(list: UpdateList): Promise<void> {
-    const failures: string[] = [];
-    for (const part of PARTS) await this.store.fetchPart(part, list.parts[part]).catch((err: Error) => failures.push(err.message));
-    if (failures.length) throw new Error(failures.join('; '));
+    const failures: Error[] = [];
+    for (const part of PARTS) await this.store.fetchPart(part, list.parts[part]).catch((err: Error) => failures.push(err));
+    if (failures.length) throw new (failures.some((err) => err instanceof Unusable) ? Unusable : Error)(failures.map((err) => err.message).join('; '));
   }
 
-  /** Whether this core can use the list's parts. */
-  private check(list: UpdateList): void {
-    const { version } = this.build;
+  /** The list, if this core can use its parts. */
+  private open(signed: string): UpdateList {
+    const { version, channel } = this.build;
+    let list;
+    try {
+      list = openList(signed, channel, this.deps.keys);
+    } catch (err) {
+      throw new Unusable((err as Error).message);
+    }
     // What this core needs is in its own list, and parts only get newer after that.
-    if (older(list.version, version)) throw new Error(`the list for ${list.version} is older than this tubd, ${version}`);
-    // Everything else is in this image, or comes with it.
+    if (older(list.version, version)) throw new Unusable(`the list for ${list.version} is older than this tubd, ${version}`);
+    const [need] = this.needs(list);
+    if (need) throw new Unusable(`${need}, in the list for ${list.version}`);
+    return list;
+  }
+
+  /** What the list's parts need that this core, with what else is in its image, isn't. */
+  private needs(list: UpdateList): string[] {
+    const { version } = this.build;
     const will = { dashboard: version, core: version, addresses: version, relay: version, sites: list.parts.sites.version, gateway: list.parts.gateway.version, head: list.parts.head.version };
-    const [need] = unmet(list, will).filter((u) => (PARTS as string[]).includes(u.part));
-    if (need) throw new Error(`${need.part} in the list for ${list.version} needs ${need.needs} ${need.version}`);
+    return unmet(list, will).filter((u) => (PARTS as string[]).includes(u.part))
+      .map((u) => `${u.part} ${list.parts[u.part].version} needs ${u.needs} ${u.version}`);
   }
 
   private async fetchList(url: string): Promise<string> {
-    const response = await download(url, 15_000, this.deps.fetch);
+    const response = await download(url, 15_000, this.deps.fetch).catch((err: Error) => {
+      throw isGone(err) ? new Unusable(err.message) : err;
+    });
     const chunks: Uint8Array[] = [];
     let size = 0;
     for await (const chunk of response.body ?? []) {
-      if ((size += chunk.length) > LIST_LIMIT) throw new Error('the list of parts is too long');
+      if ((size += chunk.length) > LIST_LIMIT) throw new Unusable('the list of parts is too long');
       chunks.push(chunk);
     }
     return Buffer.concat(chunks).toString();

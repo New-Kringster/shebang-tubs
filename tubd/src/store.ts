@@ -28,8 +28,8 @@ import { fixedHostPorts, lintTub, type LintIssue } from './lint.ts';
 import { accountRequired, readMeta, TUB_NAME, type TubMeta } from './meta.ts';
 import { Organizer, type Arrangement, type PageOrder } from './organize.ts';
 import { BLOCK_BITS, type Cidr, overlaps, parseCidr, SubnetError, Subnets, planNetworks, type NetworkPlan } from './subnets.ts';
-import { builtImageName, buildOverride, MESH_DOCKERFILE, MESH_DOCKERFILE_LOCAL, MESH_LAN_NETWORK, MESH_SERVICE, meshImage, PROJECT_PREFIX, type EdgeAttach, type MeshAttach } from './override.ts';
-import { run } from './run.ts';
+import { builtImageName, buildOverride, isMeshImage, MESH_DOCKERFILE, MESH_DOCKERFILE_LOCAL, MESH_LAN_NETWORK, MESH_SERVICE, meshImage, PROJECT_PREFIX, type EdgeAttach, type MeshAttach } from './override.ts';
+import { run, unlessMissing } from './run.ts';
 import { lookup } from 'node:dns/promises';
 import { CADDY_IMAGE, type ProxyInput } from './proxies.ts';
 import { buildGraph, pickColor, titleOf, type Graph, type OpenBranch } from './deploy-graph.ts';
@@ -56,6 +56,7 @@ import { branchPreviewName, checkPreviewSettings, overlayEnv, previewLabel, prev
 import { applyPack, usesFrontend, type BuildChoice } from './buildpacks.ts';
 import { siteResources, ensureSiteImages, isSiteImage, protectSiteFiles, repairSiteCompose, siteImagesIn, type SitesFrom } from './sites.ts';
 import type { HeldPart, Holds } from './parts/hold.ts';
+import { NotHere } from './parts/wanted.ts';
 import { Restarts, unnamed, type Reach, type RestartsView, type WaitingRestart } from './parts/restarts.ts';
 export type { WaitingRestart };
 import { runsShared, SharedSites, SiteCompose, SITE_COMPOSE_MARK } from './shared-sites.ts';
@@ -1017,7 +1018,7 @@ export class TubStore {
       await removeGatewayLink(root, name, this.cfg.holds);
     }
     const lan = await this.meshLan();
-    return this.ownNetworks(hub, lan, await this.meshImage(hub.client));
+    return this.ownNetworks(hub, lan, await this.sidecarImage(name, this.meshImage(hub.client)));
   }
 
   /** attachHub's answer without making anything, as if nothing waited for the owner. */
@@ -1025,7 +1026,20 @@ export class TubStore {
     if (this.cfg.subnets && await gatewaySupported(mesh.loginServer, existsSync(path.join(mesh.stateDir, 'uplink.json')))) {
       return gatewayPlan(path.dirname(mesh.stateDir), name, this.gatewayOptions);
     }
-    return this.ownNetworks(hub, await this.meshLan(false), (await this.meshBuild(hub.client)).tag);
+    return this.ownNetworks(hub, await this.meshLan(false), await this.sidecarImage(name, this.meshBuild(hub.client).then((b) => b.tag)));
+  }
+
+  /** The wanted image for a sidecar without the gateway or, while the clients are missing, the one its container has. */
+  private async sidecarImage(name: string, wanted: Promise<string>): Promise<string> {
+    try {
+      return await wanted;
+    } catch (err) {
+      if (!(err instanceof NotHere)) throw err;
+      const image = (await run('docker', ['inspect', '--format', '{{.Config.Image}}', `${PROJECT_PREFIX}${name}-${MESH_SERVICE}-1`]).catch(unlessMissing)).trim();
+      // The gateway's sidecars run another program.
+      if (!isMeshImage(image)) throw err;
+      return image;
+    }
   }
 
   private async ownNetworks(hub: HubRecord, lan: Awaited<ReturnType<TubStore['meshLan']>>, image: string): Promise<MeshAttach['hub']> {
@@ -1185,6 +1199,8 @@ export class TubStore {
     // A locally enrolled tub keeps its identity across upgrades. Rebuild from
     // this tubd's bundled client, even after the old Docker image is pruned.
     // Remote head downloads stay pinned to the checksum from enrollment.
+    // Throws while they are missing: what it enrolled with can be older than what it runs.
+    if (local) void this.cfg.meshHead?.clientDir;
     const sha256 = local && this.cfg.meshHead ? (await this.cfg.meshHead.builds.get())[local] ?? client.sha256 : client.sha256;
     return { tag: meshImage(sha256, !!local), local, sha256 };
   }
@@ -1615,9 +1631,11 @@ export class TubStore {
     return { choice: (await this.meshHeadView()).choice, sync: this.meshStatus().sync };
   }
 
-  /** Refuses a change of the mesh while its part is still on its way, before anything is done for it. */
-  private async meshHere(): Promise<void> {
-    await this.cfg.gatewayImage?.();
+  /** Refuses a change of the mesh while its part is missing, before anything is done for it. Returns the gateway's image, when that is a part's. */
+  private async meshHere(): Promise<string | undefined> {
+    const image = await this.cfg.gatewayImage?.();
+    if (image) void this.cfg.meshHead?.clientDir;
+    return image;
   }
 
   /** Whether the owner switched the mesh on for this instance. */
@@ -1745,12 +1763,12 @@ export class TubStore {
     return c.followDashboard ?? (c.publicUrl === this.meshDashboardUrl());
   }
 
-  /** Starts this instance's own head, if it has one and the owner didn't pause it. */
-  private async startHead(): Promise<void> {
+  /** Starts this instance's own head, if it has one and the owner didn't pause it. To `finish` its restart it needs the new image. */
+  private async startHead(finish = false): Promise<void> {
     const c = this.cfg.instance?.meshHead;
     if (c?.kind !== 'own' || c.paused || !this.cfg.meshHead) return;
     await this.cfg.meshHead.start({ endpoint: meshEndpoint(c.host, c.port), port: c.port, publicUrl: c.publicUrl, maxDevices: c.maxDevices },
-      this.followsDashboard(c) ? () => this.meshDashboardUrl() : undefined);
+      this.followsDashboard(c) ? () => this.meshDashboardUrl() : undefined, finish);
   }
 
   /**
@@ -1807,8 +1825,8 @@ export class TubStore {
     await rm(pending, { force: true });
   }
 
-  /** Has each mesh gateway here run, on the image it is held at or the new one. Restarts no tub. */
-  private async keepGateways(): Promise<void> {
+  /** Has each mesh gateway here run, on the image it is held at or the new one, or on `image`. Restarts no tub. */
+  private async keepGateways(image?: string): Promise<void> {
     if (!this.cfg.subnets) return;
     const gateways = new Map<string, { server: string; hub: HubRecord }>();
     for (const [name, { mesh }] of Object.entries((await this.state.read()).tubs)) {
@@ -1816,7 +1834,7 @@ export class TubStore {
       const dir = this.meshDir(name, mesh);
       if (existsSync(path.join(dir, 'uplink.json')) && await gatewaySupported(mesh.loginServer, true)) gateways.set(path.dirname(dir), { server: mesh.loginServer, hub: mesh.hub });
     }
-    for (const [root, { server, hub }] of gateways) await keepGateway(root, server, hub.head, this.gatewayOptions);
+    for (const [root, { server, hub }] of gateways) await keepGateway(root, server, hub.head, { ...this.gatewayOptions, ...(image ? { image: async () => image } : {}) });
   }
 
   /** The restarts a newer tubd needs, and the running tubs each affects. Writes nothing. */
@@ -1882,7 +1900,7 @@ export class TubStore {
       },
       head: {
         look: async () => (held('head') ? this.headReach().then((r) => reach(r.tubs, r.elsewhere)) : undefined),
-        finish: () => this.startHead(),
+        finish: () => this.startHead(true),
       },
       gateway: {
         look: async () => {
@@ -1890,7 +1908,7 @@ export class TubStore {
           return gateway.length || held('gateway') ? { tubs: gateway, unread: [...unread.keys()] } : undefined;
         },
         finish: async (one, agreed) => {
-          await this.keepGateways();
+          await this.keepGateways(await this.meshHere());
           const { gateway, unread } = await this.outdatedTubs();
           const covered = await begunOr(agreed, gateway);
           await this.refreshHubSidecars(covered, one);

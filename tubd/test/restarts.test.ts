@@ -7,8 +7,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { registry } from '../src/actions/catalog/index.ts';
+import { readMeta } from '../src/meta.ts';
 import { Holds } from '../src/parts/hold.ts';
-import { OWN_HEAD_SERVER } from '../src/mesh-head.ts';
+import { MeshHead, OWN_HEAD_SERVER } from '../src/mesh-head.ts';
 import { keepGateway } from '../src/mesh-gateway.ts';
 import { SharedSites } from '../src/shared-sites.ts';
 import { TubStore, type StoreConfig } from '../src/store.ts';
@@ -294,6 +295,124 @@ test('while the gateway\'s part is on its way, the running one stays and the mes
   assert.equal(docker.get().containers[gatewayOf(state)]!.image, OLD);
   await keepGateway(other, SERVER, undefined, { holds, image });
   assert.equal(changes().some((c) => c.startsWith('build')), false);
+});
+
+test('an approved restart whose image is gone moves nothing, keeps its approval, and finishes once the image is back', async (t) => {
+  const own = await mkdtemp(path.join(os.tmpdir(), 'tubd-restarts-own-'));
+  t.after(() => rm(own, { recursive: true, force: true }));
+  const RUNS = { sites: 'shebang-tubs/sites:old', head: 'shebang-tubs/mesh-hub:old', gateway: OLD };
+  const setup = 'Tubs is still setting up';
+  for (const part of ['sites', 'head', 'gateway'] as const) {
+    const parts = partsOnTheirWay(own), dir = path.join(own, part), holds = new Holds(dir);
+    parts.come();
+    await mkdir(path.join(dir, 'blog'), { recursive: true });
+    await writeFile(path.join(dir, 'blog/wrangler.json'), '{"assets":{"directory":"."}}');
+    const sharedSites = new SharedSites({ stateDir: dir, container: () => 'tubd-abc-sites', holds, binDir: parts.wanted });
+    const meshHead = new MeshHead({ stateDir: dir, id: () => 'abc', self: 'tubd-container', ownerName: () => 'studio', agentPort: 0, holds, parts: parts.wanted });
+    t.after(() => meshHead.close());
+    const { store, state, docker, changes, again } = await upgraded(t, { private: { mesh: true }, blog: { subnets: { default: '10.123.0.0/26' } } }, {
+      holds, sharedSites, meshHead, gatewayImage: () => parts.wanted.image('gateway'),
+      instance: { mesh: true, meshChosen: true, meshHead: { kind: 'own', host: '192.0.2.1', port: 51820, publicUrl: 'https://me.example', followDashboard: false } } as never,
+    });
+    const names = { sites: 'tubd-abc-sites', head: 'tubd-abc-hub', gateway: gatewayOf(state) };
+    const at = { endpoint: '192.0.2.1:51820', port: 51820, publicUrl: 'https://me.example' };
+    const look = async () => {
+      await sharedSites.init();
+      await meshHead.start(at);
+      await store.start('private');
+    };
+    await sharedSites.publish('blog', path.join(dir, 'blog'), 21001);
+    await meshHead.start(at);
+    docker.change((w) => {
+      w.containers[names.sites]!.image = RUNS.sites;
+      Object.assign(w.containers[names.head]!, { image: RUNS.head, labels: { 'tubd.mesh-head.want': `${RUNS.head} 51820` } });
+    });
+    await look();
+    const held = holds.list(), waiting = await store.waitingRestarts();
+    assert.deepEqual(held.map((h) => h.part).sort(), ['gateway', 'head', 'sites']);
+    assert.deepEqual(waiting, [{ part: 'sites', tubs: ['blog'] }, { part: 'gateway', tubs: ['private'] }]);
+
+    parts.go(part);
+    assert.deepEqual(await store.waitingRestarts(), waiting, `${part}: looking still finds what waits`);
+    await look();
+    assert.deepEqual(holds.list().toSorted((a, b) => a.part.localeCompare(b.part)), held.toSorted((a, b) => a.part.localeCompare(b.part)), `${part}: keeping what runs clears no hold`);
+    const before = changes().length;
+    await assert.rejects(store.finishRestarts(), (err: Error & { status: number }) => err.status === 503 && err.message.startsWith(`${part}: ${setup}`), part);
+    assert.match((await store.restartsView()).restarts.failed!.error, new RegExp(`^${part}: ${setup}`));
+    assert.equal(docker.get().containers[names[part]]!.image, RUNS[part]);
+    assert.equal(holds.isApproved(part), true, part);
+    if (part === 'gateway') assert.deepEqual(holds.agreed(part), ['private']);
+    if (part === 'sites') assert.deepEqual(changes().slice(before), [], 'nothing after it either');
+
+    // Another tubd, which knows only what was saved.
+    const saved = new Holds(dir);
+    await saved.init();
+    await assert.rejects(again(saved).finishRestarts(), { status: 503 }, part);
+    assert.equal(saved.isApproved(part), true, part);
+
+    parts.come();
+    await store.finishRestarts();
+    for (const p of ['sites', 'head', 'gateway'] as const) {
+      assert.equal(docker.get().containers[names[p]]!.image, parts.images[p], `${part}: ${p}`);
+      assert.equal(holds.isApproved(p), false);
+    }
+    assert.deepEqual([holds.list(), await store.waitingRestarts()], [[], []]);
+  }
+});
+
+test('while the clients are missing, a sidecar without the gateway keeps its image', async (t) => {
+  const was = process.env.TUBD_MESH_GATEWAY;
+  process.env.TUBD_MESH_GATEWAY = '0';
+  t.after(() => void (was === undefined ? delete process.env.TUBD_MESH_GATEWAY : (process.env.TUBD_MESH_GATEWAY = was)));
+  const root = await mkdtemp(path.join(os.tmpdir(), 'tubd-restarts-own-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const client = (text: string) => writeFile(path.join(root, 'shebang-mesh-linux-amd64'), text);
+  await client('first');
+  const parts = partsOnTheirWay(root);
+  parts.come();
+  const meshHead = new MeshHead({ stateDir: root, id: () => 'abc', ownerName: () => 'studio', parts: parts.wanted });
+  // What they enrolled with is older than what they run.
+  const mesh = { hub: { client: { url: 'local:shebang-mesh-linux-amd64', sha256: 'a'.repeat(64) } } };
+  const { store, ups, docker, holds, dir, state } = await upgraded(t, { private: { mesh }, off: { mesh, state: 'exited' }, never: { mesh, state: 'exited' } }, { meshHead, gatewayImage: () => parts.wanted.image('gateway') });
+  await store.start('private');
+  const image = (name: string) => docker.get().containers[`tub-${name}-tubd-mesh-1`]?.image;
+  /** What a deploy does before anything runs. */
+  const write = async (name: string) => {
+    const at = path.join(dir, 'tubs', name), { tubs } = JSON.parse(await readFile(path.join(state, 'state.json'), 'utf8'));
+    return (store as unknown as { writeOverride(...a: unknown[]): Promise<unknown> }).writeOverride(name, at, await readMeta(at), tubs[name]);
+  };
+  const runs = image('private')!;
+  assert.match(runs, /^shebang-tubs\/mesh:/);
+  assert.doesNotMatch(runs, /:aaaa/);
+  docker.change((w) => {
+    w.containers['tub-off-tubd-mesh-1']!.image = runs;
+    delete w.containers['tub-never-tubd-mesh-1'];
+  });
+
+  parts.go('gateway');
+  assert.deepEqual(await store.waitingRestarts(), [], 'nobody can tell');
+  await write('private');
+  await write('off');
+  await store.start('private');
+  await store.start('off');
+  assert.deepEqual([image('private'), image('off')], [runs, runs]);
+  await assert.rejects(write('never'), { status: 503, message: 'Tubs is still setting up the mesh. Try again shortly.' });
+  // Another program is no stand-in.
+  await store.stop('off');
+  docker.change((w) => void (w.containers['tub-off-tubd-mesh-1']!.image = OLD));
+  await assert.rejects(write('off'), { status: 503 });
+
+  await holds.approve('gateway', ['private']);
+  await assert.rejects(store.finishRestarts(), { status: 503 });
+  assert.deepEqual(holds.agreed('gateway'), ['private']);
+  parts.come();
+  await rm(path.join(root, 'shebang-mesh-linux-amd64'));
+  await client('second');
+  const count = ups.length;
+  await store.finishRestarts();
+  assert.equal(ups.length, count + 1);
+  assert.notEqual(image('private'), runs);
+  assert.equal(holds.isApproved('gateway'), false);
 });
 
 test('finishing waits for other work, and runs once at a time', async (t) => {

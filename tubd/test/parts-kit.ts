@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import type { TestContext } from 'node:test';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { RELEASES } from '../src/parts/keys.ts';
-import { NotHere, type Wanted } from '../src/parts/wanted.ts';
+import { NotHere, type Wanted, type WantedPart } from '../src/parts/wanted.ts';
 import { readFileSync } from 'node:fs';
 
 export const sha = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
@@ -75,14 +75,16 @@ export const tgz = (entries: TarEntry[]) => gzipSync(tar(entries));
 export function anImage(tag: string | undefined, content = 'x', change: (files: Record<string, any>) => void = () => {}) {
   const layer = tar([{ name: 'app', data: content }]);
   const config = JSON.stringify({ architecture: 'amd64', os: 'linux', rootfs: { type: 'layers', diff_ids: ['sha256:' + sha(layer)] } });
-  const manifest = JSON.stringify({ schemaVersion: 2, config: { digest: 'sha256:' + sha(config), size: config.length }, layers: [{ digest: 'sha256:' + sha(layer), size: layer.length }] });
+  const oci = 'application/vnd.oci.image.', source = { mediaType: oci + 'layer.v1.tar', size: layer.length, digest: 'sha256:' + sha(layer) };
+  const manifest = JSON.stringify({ schemaVersion: 2, mediaType: oci + 'manifest.v1+json', config: { mediaType: oci + 'config.v1+json', digest: 'sha256:' + sha(config), size: config.length }, layers: [source] });
   const blob = (data: string | Buffer) => 'blobs/sha256/' + sha(data);
   const files: Record<string, any> = {
     [blob(config)]: config, [blob(layer)]: layer, [blob(manifest)]: manifest,
-    'index.json': { schemaVersion: 2, manifests: [{ mediaType: 'application/vnd.oci.image.manifest.v1+json', digest: 'sha256:' + sha(manifest), size: manifest.length,
+    'index.json': { schemaVersion: 2, mediaType: oci + 'index.v1+json', manifests: [{ mediaType: 'application/vnd.oci.image.manifest.v1+json', digest: 'sha256:' + sha(manifest), size: manifest.length,
       ...(tag ? { annotations: { 'io.containerd.image.name': 'docker.io/' + tag, 'org.opencontainers.image.ref.name': tag.split(':')[1] } } : {}) }] },
-    'manifest.json': [{ Config: blob(config), RepoTags: tag ? [tag] : null, Layers: [blob(layer)] }],
+    'manifest.json': [{ Config: blob(config), RepoTags: tag ? [tag] : null, Layers: [blob(layer)], LayerSources: { [source.digest]: source } }],
     'oci-layout': '{"imageLayoutVersion": "1.0.0"}',
+    ...(tag ? { repositories: { [tag.split(':')[0]!]: { [tag.split(':')[1]!]: sha(layer) } } } : {}),
   };
   change(files);
   const archive = tgz([{ name: 'blobs/', type: '5', mode: 0o755 }, { name: 'blobs/sha256/', type: '5', mode: 0o755 },
@@ -129,15 +131,15 @@ export function imageDocker(o: { containerd?: boolean } = {}) {
   return { docker, calls, images, tags, loads: () => calls.filter((c) => c[0] === 'load').length, fail: (message: string) => void (down = message) };
 }
 
-/** Installed parts that are still on their way until `come()`. */
+/** Installed parts that are still on their way until `come()`, and again after `go()`: one was removed. */
 export function partsOnTheirWay(clients = '/nowhere') {
-  let here = false;
+  const missing = new Set<WantedPart>(['sites', 'gateway', 'head']);
   const images = { sites: 'shebang-tubs/sites:0.70.0', gateway: 'shebang-tubs/gateway:0.70.0', head: 'shebang-tubs/mesh-hub:0.70.0' };
   const wanted: Wanted = {
-    image: async (part) => { if (here) return images[part]; throw new NotHere(part, false); },
-    clients: () => { if (here) return clients; throw new NotHere('gateway', false); },
+    image: async (part) => { if (!missing.has(part)) return images[part]; throw new NotHere(part, false); },
+    clients: () => { if (!missing.has('gateway')) return clients; throw new NotHere('gateway', false); },
   };
-  return { wanted, images, come: () => void (here = true) };
+  return { wanted, images, come: () => missing.clear(), go: (part: WantedPart) => void missing.add(part) };
 }
 
 type Answer = Buffer | string | ((req: http.IncomingMessage, res: http.ServerResponse) => void);

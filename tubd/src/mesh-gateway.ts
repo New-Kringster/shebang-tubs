@@ -84,7 +84,9 @@ export async function keepGateway(root: string, server: string, head?: Head, opt
 }
 /** What gatewayAttachment would give a tub once nothing is held: no gateway when its link has to be made. Changes nothing. */
 export async function gatewayPlan(root: string, name: string, opts: GatewayOptions = {}) {
-  const image = await wantedImage(root, opts);
+  const wanted = await wantedImage(root, opts);
+  // What waits here still does while its image is missing.
+  const image = (wanted.missing && opts.holds?.list().find((h) => h.container === id(root))?.to) || wanted.image;
   const network = link(root, name);
   const net = await inspect(network);
   return net?.Labels?.['tubd.gateway'] === id(root) ? { image, gateway: addresses(net, network) } : { image };
@@ -125,8 +127,8 @@ async function ensureGateway(root: string, server: string, head: Head | undefine
   const [had, state, runs = ''] = current.split(' ');
   // Any other difference needs a new container anyway, so it takes the new image too.
   const same = state === 'running' && had === label(runs);
-  const image = opts.holds?.pick('gateway', gateway, same ? { running: true, image: runs } : undefined, wanted) ?? wanted;
-  if (!opts.image && image === wanted && !(await docker('image', 'inspect', '-f', '{{.Id}}', image).catch(() => '')))
+  const image = wanted.missing ? wanted.image : opts.holds?.pick('gateway', gateway, same ? { running: true, image: runs } : undefined, wanted.image) ?? wanted.image;
+  if (!opts.image && image === wanted.image && !(await docker('image', 'inspect', '-f', '{{.Id}}', image).catch(() => '')))
     await docker('build', '-q', '-t', image, '-f', path.join(MESH_ROOT, 'gateway.Dockerfile'), MESH_ROOT);
   if (!same || runs !== image) {
     if (current && !/^[0-9a-f]{64} /.test(current)) throw Error('unexpected container ' + gateway);

@@ -126,6 +126,86 @@ test('an image archive holds that one image, under that one name', async (t) => 
   }
 });
 
+test('nothing in an image archive can be read another way by Docker, which takes keys in any case and merges what is there twice', async (t) => {
+  const TAGS = '["caddy:2","shebang-tubs/gateway:0.69.0"]', DIGEST = `"sha256:${sha('other')}"`;
+  /** Changes a file's text: \`JSON.parse\` shows none of these. */
+  const text = (name: string, from: string | RegExp, to: string) => (f: Record<string, any>) => {
+    const was = typeof f[name] === 'string' ? f[name] : JSON.stringify(f[name]);
+    f[name] = was.replace(from, to);
+    assert.notEqual(f[name], was);
+  };
+  /** The same for the image's manifest, with everything that names it. */
+  const inManifest = (from: string | RegExp, to: string) => (f: Record<string, any>) => {
+    const entry = f['index.json'].manifests[0], old = 'blobs/' + entry.digest.replace(':', '/');
+    const now = f[old].replace(from, to);
+    assert.notEqual(now, f[old]);
+    delete f[old];
+    f['blobs/sha256/' + sha(now)] = now;
+    Object.assign(entry, { digest: 'sha256:' + sha(now), size: now.length });
+  };
+  const cases: [string, Parameters<typeof anImage>[2]][] = [
+    ['tags in another case', text('manifest.json', '}]', `,"repotags":${TAGS}}]`)],
+    ['tags twice', text('manifest.json', '[{', `[{"RepoTags":${TAGS},`)],
+    ['tags with a long s, which Go folds', text('manifest.json', '}]', `,"RepoTag\u017f":${TAGS}}]`)],
+    ['the same, escaped', text('manifest.json', '}]', `,"RepoTag\\u017f":${TAGS}}]`)],
+    ['tags twice, once escaped', text('manifest.json', '[{', `[{"\\u0052epoTags":${TAGS},`)],
+    ['a config in another case', text('manifest.json', '}]', ',"config":"other"}]')],
+    ['a parent', text('manifest.json', '}]', `,"Parent":${DIGEST}}]`)],
+    ['a layer from elsewhere', text('manifest.json', '"mediaType"', '"urls":["https://example.com/x"],"mediaType"')],
+    ['a layer in another case', text('manifest.json', '"mediaType"', `"Digest":${DIGEST},"mediaType"`)],
+    ['text after it, which Go leaves unread', text('manifest.json', /$/, '[]')],
+    ['annotations in another case', text('index.json', '"annotations"', '"Annotations":{"io.containerd.image.name":"docker.io/library/caddy:2"},"annotations"')],
+    ['annotations twice', text('index.json', '"annotations"', '"annotations":{"io.containerd.image.name":"docker.io/library/caddy:2"},"annotations"')],
+    ['a name twice', text('index.json', '"io.containerd.image.name"', '"io.containerd.image.name":"docker.io/library/caddy:2","io.containerd.image.name"')],
+    ['manifests in another case', text('index.json', /}$/, `,"Manifests":[{"digest":${DIGEST}}]}`)],
+    ['manifests twice', text('index.json', '"manifests"', `"manifests":[{"digest":${DIGEST}}],"manifests"`)],
+    ['a digest in another case', text('index.json', '"digest"', `"Digest":${DIGEST},"digest"`)],
+    ['an index in the index', text('index.json', 'image.manifest', 'image.index')],
+    ['a config in another case in the manifest', inManifest('"config"', `"Config":{"digest":${DIGEST}},"config"`)],
+    ['a config twice in the manifest', inManifest('"config"', `"config":{"digest":${DIGEST}},"config"`)],
+    ['manifests in the manifest', inManifest('"config"', `"manifests":[{"digest":${DIGEST}}],"config"`)],
+    ['a config digest in another case', inManifest('"digest"', `"DIGEST":${DIGEST},"digest"`)],
+    // Without it, or with an empty version, the containerd store reads manifest.json instead of the index.
+    ['no oci-layout', (f) => { delete f['oci-layout']; }],
+    ['another oci-layout', text('oci-layout', '1.0.0', '2.0.0')],
+    ['a layout version in another case', text('oci-layout', '}', ',"ImageLayoutVersion":""}')],
+    // What a Docker that finds no manifest.json reads.
+    ['another name in repositories', text('repositories', 'shebang-tubs/sites', 'caddy')],
+    ['a second name in repositories', text('repositories', '}}', `},"caddy":{"2":"${sha('x')}"}}`)],
+    ['a second tag in repositories', text('repositories', '}}', `,"0.69.0":"${sha('x')}"}}`)],
+  ];
+  for (const [what, change] of cases) {
+    const { docker, server, store, entry, left } = await setup(t);
+    const { archive } = anImage(TAG, 'x', change);
+    server.files[server.path(URL_)] = archive;
+    await assert.rejects(store.fetchPart('sites', entry(archive)), /archive is refused/, what);
+    assert.equal(docker.loads(), 0, what);
+    assert.deepEqual(await left(), [], what);
+  }
+  // What buildx writes besides, and Docker's containerd store.
+  for (const change of [
+    (f: Record<string, any>) => { delete f.repositories; delete f['manifest.json'][0].LayerSources; delete f['index.json'].mediaType; },
+    (f: Record<string, any>) => { Object.assign(f['index.json'].manifests[0], { platform: { architecture: 'amd64', os: 'linux' } }).annotations['org.opencontainers.image.created'] = '2026-12-28T00:00:00Z'; },
+  ]) {
+    const { docker, server, store, entry } = await setup(t);
+    const { archive } = anImage(TAG, 'x', change);
+    server.files[server.path(URL_)] = archive;
+    await store.fetchPart('sites', entry(archive));
+    assert.equal(docker.loads(), 1);
+  }
+});
+
+test('a save that fails leaves nothing of itself', async (t) => {
+  const { dir, server, store, left, entry } = await setup(t);
+  const { archive, id } = anImage(TAG);
+  server.files[server.path(URL_)] = archive;
+  const note = `image-${id.slice('sha256:'.length)}`;
+  // A folder in its place, which a file can't replace.
+  await mkdir(path.join(dir, 'parts', note), { recursive: true });
+  await assert.rejects(store.fetchPart('sites', entry(archive)), /EISDIR|ENOTEMPTY|EEXIST/);
+  assert.deepEqual(await left(), [note]);
+});
+
 test('an image that has the name already keeps it', async (t) => {
   const { docker, server, store, entry } = await setup(t);
   const { archive } = anImage(TAG);

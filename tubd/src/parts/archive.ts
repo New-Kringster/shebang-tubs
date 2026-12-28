@@ -7,6 +7,7 @@ import { mkdir, open } from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { createGunzip } from 'node:zlib';
+import { Unusable } from './list.ts';
 
 /** What a files archive may unpack to: the mesh clients for every system are 62 MB. */
 const FILES_LIMIT = 256 << 20;
@@ -18,7 +19,7 @@ const SMALL_TOTAL = 64 << 20;
 interface Entry { name: string; folder: boolean; mode: number; size: number; body: AsyncIterable<Buffer> }
 
 const refuse = (why: string): never => {
-  throw new Error(`the archive is refused: ${why}`);
+  throw new Unusable(`the archive is refused: ${why}`);
 };
 
 /** Reads `file` entry by entry, refusing it once more than `limit` bytes came out of it. */
@@ -129,11 +130,62 @@ export async function unpack(file: string, to: string): Promise<void> {
 
 const sha256 = (data: Buffer) => 'sha256:' + createHash('sha256').update(data).digest('hex');
 
+type Json = Record<string, unknown>;
+
 /**
- * The image in an archive `docker save` wrote: its config digest, and its
- * manifest's, by which Docker's containerd store names it. Refused unless it
- * holds one image, under `tag` or no name, for each of the two ways Docker
- * reads it (manifest.json, and index.json on the containerd store).
+ * JSON that Go reads as this does. Docker is in Go, which merges a key that is there twice, where JavaScript keeps
+ * the last one and shows no sign of it. So the text itself is searched for them.
+ */
+function json(data: Buffer | undefined, name: string): unknown {
+  if (!data) return refuse(`it has no ${name}`);
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data), value: unknown = JSON.parse(text);
+    // As the text is good JSON, a string before a colon is a key of the innermost object.
+    const open: Set<string>[] = [];
+    for (const [token, , colon] of text.matchAll(/("[^"\\]*(?:\\.[^"\\]*)*")(\s*:)?|[{}]/g)) {
+      if (token === '{') open.push(new Set());
+      else if (token === '}') open.pop();
+      else if (colon) {
+        const key = JSON.parse(token.slice(0, -colon.length)) as string, keys = open.at(-1)!;
+        if (keys.has(key)) throw new Error(`${key} is there twice`);
+        keys.add(key);
+      }
+    }
+    return value;
+  } catch (err) {
+    return refuse(`${name}: ${(err as Error).message}`);
+  }
+}
+
+/** An object with none but these keys. Go also takes a key in another case for one it knows (and \u017f for an s), so any other is refused, not left out. */
+function only(value: unknown, name: string, keys: string[]): Json {
+  const o = object(value, name), other = Object.keys(o).find((key) => !keys.includes(key));
+  return other === undefined ? o : refuse(`${name} has ${JSON.stringify(other)}`);
+}
+function object(value: unknown, name: string): Json {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Json : refuse(`${name} is no object`);
+}
+function one(value: unknown, name: string): unknown {
+  return Array.isArray(value) && value.length === 1 ? value[0] : refuse(`${name} doesn't hold one image`);
+}
+
+/** What says where a blob is. Its annotations are a map in Go, whose keys count as they are written. */
+function descriptor(value: unknown, name: string): Json & { annotations: Json } {
+  const d = only(value, name, ['mediaType', 'digest', 'size', 'annotations', 'platform']);
+  if (d.platform !== undefined) only(d.platform, name, ['architecture', 'os', 'os.version', 'os.features', 'variant']);
+  return { ...d, annotations: object(d.annotations ?? {}, name) };
+}
+
+const MANIFESTS = ['application/vnd.oci.image.manifest.v1+json', 'application/vnd.docker.distribution.manifest.v2+json'];
+
+/**
+ * The image in an archive `docker save` or buildx wrote: its config digest, and
+ * its manifest's, by which Docker's containerd store names it. Refused unless
+ * all that Docker may read says the same: one image, under `tag` or no name.
+ *
+ * The classic store reads manifest.json, or `repositories` without that. The
+ * containerd store reads index.json when oci-layout has a version, else
+ * manifest.json. So each has to be there and is checked (`repositories` when it is there).
  */
 export async function readImage(file: string, tag: string): Promise<{ config: string; manifest: string }> {
   const small = new Map<string, Buffer>();
@@ -142,21 +194,33 @@ export async function readImage(file: string, tag: string): Promise<{ config: st
     if (e.folder || e.size > SMALL || (kept += e.size) > SMALL_TOTAL) return;
     small.set(e.name, await all(e.body));
   });
-  const get = (name: unknown): Buffer => (typeof name === 'string' ? small.get(name) : undefined) ?? refuse(`it has no ${name}`);
-  const json = (data: Buffer) => JSON.parse(data.toString()) ?? refuse('its JSON is empty');
+  const read = (name: string) => json(small.get(name), name);
+  const named = (ok: boolean) => ok || refuse('it names another image');
 
-  const [image, ...more] = [json(get('manifest.json'))].flat();
-  if (!image || more.length) refuse('it doesn\'t hold one image');
+  if (only(read('oci-layout'), 'oci-layout', ['imageLayoutVersion']).imageLayoutVersion !== '1.0.0') refuse('its layout is another version');
+
+  const image = only(one(read('manifest.json'), 'manifest.json'), 'manifest.json', ['Config', 'RepoTags', 'Layers', 'LayerSources']);
   const names = image.RepoTags ?? [];
-  if (!Array.isArray(names) || names.some((n) => n !== tag)) refuse('it names another image');
-  const config = sha256(get(image.Config));
+  named(Array.isArray(names) && names.every((n) => n === tag));
+  for (const source of Object.values(object(image.LayerSources ?? {}, 'manifest.json'))) descriptor(source, 'manifest.json');
+  const config = sha256((typeof image.Config === 'string' ? small.get(image.Config) : undefined) ?? refuse('it has no config'));
 
-  const { manifests } = json(get('index.json'));
-  if (!Array.isArray(manifests) || manifests.length !== 1) refuse('it doesn\'t hold one image');
-  const { digest, annotations = {} } = manifests[0];
+  const index = only(read('index.json'), 'index.json', ['schemaVersion', 'mediaType', 'manifests']);
+  const { digest, mediaType, annotations } = descriptor(one(index.manifests, 'index.json'), 'index.json');
   const name = annotations['io.containerd.image.name'] || annotations['org.opencontainers.image.ref.name'];
-  if (name && name !== `docker.io/${tag}`) refuse('it names another image');
-  const manifest = get(`blobs/${String(digest).replace(':', '/')}`);
-  if (sha256(manifest) !== digest || json(manifest).config?.digest !== config) refuse('it holds two different images');
-  return { config, manifest: digest };
+  named(!name || name === `docker.io/${tag}`);
+  if (!MANIFESTS.includes(mediaType as string)) refuse('index.json names something other than an image');
+
+  const at = `blobs/${String(digest).replace(':', '/')}`;
+  const manifest = only(json(small.get(at), at), at, ['schemaVersion', 'mediaType', 'config', 'layers', 'annotations']);
+  if (!Array.isArray(manifest.layers)) refuse(`${at} has no layers`);
+  for (const layer of manifest.layers as unknown[]) descriptor(layer, at);
+  if (sha256(small.get(at)!) !== digest || descriptor(manifest.config, at).digest !== config) refuse('it holds two different images');
+
+  if (small.has('repositories')) {
+    const [repository, version] = tag.split(':');
+    const tags = Object.entries(object(read('repositories'), 'repositories')).flatMap(([r, t]) => Object.keys(object(t, 'repositories')).map((v) => [r, v]));
+    named(tags.every(([r, v]) => r === repository && v === version));
+  }
+  return { config, manifest: digest as string };
 }

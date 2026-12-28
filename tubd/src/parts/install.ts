@@ -13,7 +13,7 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { readImage, unpack } from './archive.ts';
 import { download } from './download.mjs';
-import { forArch, readList, type Artifact, type Part, type PartEntry, type UpdateList } from './list.ts';
+import { forArch, readList, Unusable, type Artifact, type Part, type PartEntry, type UpdateList } from './list.ts';
 
 /** The parts a core without them inside runs on, and what each brings. */
 export const NEEDED = { sites: ['image'], gateway: ['image', 'files'], head: ['image'] } as const;
@@ -57,7 +57,7 @@ export class PartStore {
     await this.begin();
     for (const [part, kinds] of Object.entries(NEEDED) as [keyof typeof NEEDED, readonly string[]][]) {
       const mine = forArch(list.parts[part].artifacts, this.arch);
-      if (kinds.some((kind) => !mine.some((a) => a.kind === kind))) throw new Error(`the list has not all of ${part} for ${this.arch}`);
+      if (kinds.some((kind) => !mine.some((a) => a.kind === kind))) throw new Unusable(`the list has not all of ${part} for ${this.arch}`);
       for (const a of mine) if (!(await this.has(part, a))) throw new Error(`${part} ${list.parts[part].version} is not here yet`);
     }
     await this.save('installed.json', JSON.stringify(list, null, 2) + '\n');
@@ -66,7 +66,7 @@ export class PartStore {
   /** Downloads what this machine takes of a part, unless it is here. */
   async fetchPart(part: Part, entry: PartEntry): Promise<void> {
     const mine = forArch(entry.artifacts, this.arch);
-    if (entry.artifacts.length && !mine.length) throw new Error(`there is no ${part} for ${this.arch}`);
+    if (entry.artifacts.length && !mine.length) throw new Unusable(`there is no ${part} for ${this.arch}`);
     if (!mine.length) return;
     await this.begin();
     for (const a of mine) {
@@ -119,14 +119,14 @@ export class PartStore {
 
   private async fetchArtifact(part: Part, a: Artifact): Promise<void> {
     if (await this.has(part, a)) return;
-    if (a.kind === 'image' && (await this.imageId(a.tag!))) throw new Error(`${a.tag} is another image on this machine, which is left alone`);
+    if (a.kind === 'image' && (await this.imageId(a.tag!))) throw new Unusable(`${a.tag} is another image on this machine, which is left alone`);
     const { bavail, bsize } = await statfs(this.dir);
     if (bavail * bsize < 2 * a.bytes) throw new Error(`the disk has no room for ${part}: it takes ${Math.ceil((2 * a.bytes) / 1e6)} MB while it is installed`);
     const tmp = await mkdtemp(path.join(this.dir, 'tmp-'));
     try {
       const file = path.join(tmp, 'archive.tar.gz');
       await this.download(a, file).catch((err: Error) => {
-        throw new Error(`${part} was not downloaded: ${err.message}`);
+        throw new (isGone(err) ? Unusable : Error)(`${part} was not downloaded: ${err.message}`);
       });
       if (a.kind === 'image') return await this.load(a, file);
       await unpack(file, path.join(tmp, 'files'));
@@ -159,7 +159,7 @@ export class PartStore {
 
   private async load(a: Artifact, file: string): Promise<void> {
     const { config, manifest } = await readImage(file, a.tag!);
-    if (config !== a.id) throw new Error(`the archive holds another image than ${a.tag}`);
+    if (config !== a.id) throw new Unusable(`the archive holds another image than ${a.tag}`);
     // Before Docker has it, so that a tubd that stops here knows the image again.
     await this.save(noteOf(config), manifest);
     await this.deps.docker(['load', '--input', file]);
@@ -172,14 +172,19 @@ export class PartStore {
   /** Written whole, then renamed. */
   private async save(name: string, text: string): Promise<void> {
     const tmp = path.join(this.dir, `tmp-${name}`);
-    const file = await open(tmp, 'w', 0o600);
     try {
-      await file.writeFile(text);
-      await file.sync();
-    } finally {
-      await file.close();
+      const file = await open(tmp, 'w', 0o600);
+      try {
+        await file.writeFile(text);
+        await file.sync();
+      } finally {
+        await file.close();
+      }
+      await rename(tmp, path.join(this.dir, name));
+    } catch (err) {
+      await rm(tmp, { force: true });
+      throw err;
     }
-    await rename(tmp, path.join(this.dir, name));
   }
 
   private begin(): Promise<void> {
@@ -192,5 +197,8 @@ export class PartStore {
     }));
   }
 }
+
+/** Whether a failed download says that the file isn't there, not only that it can't be had now. */
+export const isGone = (err: unknown) => [404, 410].includes((err as { status?: number }).status ?? 0);
 
 const noteOf = (config: string) => `image-${config.slice('sha256:'.length)}`;

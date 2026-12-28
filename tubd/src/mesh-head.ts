@@ -153,9 +153,11 @@ export class MeshHead {
    * Turns the head on with these settings, or brings it in line with new ones:
    * the hub's state is read once and kept, the agent is (re)made when its port
    * or image changed (a new image waits for the owner, with holds). Safe to call again at every start.
+   * A running agent stays on its image while the wanted one is missing, unless this is to `finish` its restart.
    */
-  async start(s: HeadSettings, dashboardUrl?: () => string): Promise<void> {
+  async start(s: HeadSettings, dashboardUrl?: () => string, finish = false): Promise<void> {
     if (!this.deps.self) throw new HttpError(501, 'a mesh head needs tubd to run in Docker');
+    const image = finish ? await this.agentImage() : undefined;
     const cfg = { ...HUB_DEFAULTS, prefix: HEAD_PREFIX, get publicUrl() { return dashboardUrl ? dashboardUrl() : s.publicUrl.replace(/\/$/, ''); }, endpoint: s.endpoint, rateKbps: 0, maxNodes: s.maxDevices ?? DEFAULT_HEAD_DEVICES };
     if (!Number.isInteger(cfg.maxNodes) || cfg.maxNodes < 1 || cfg.maxNodes > MAX_HEAD_DEVICES)
       throw new HttpError(400, 'Maximum devices must be between 1 and ' + MAX_HEAD_DEVICES);
@@ -195,7 +197,7 @@ export class MeshHead {
     }
     this.settings = { ...s, maxDevices: cfg.maxNodes, publicUrl: cfg.publicUrl };
     try {
-      await this.ensureAgent(s.port, secret);
+      await this.ensureAgent(s.port, secret, image);
       this.lastError = undefined;
     } catch (err) {
       this.lastError = (err as Error).message;
@@ -260,7 +262,7 @@ export class MeshHead {
   }
 
   /** The head's network (made if missing), with tubd on it, and the agent on it with the right port and image. */
-  private async ensureAgent(port: number, secret: string): Promise<void> {
+  private async ensureAgent(port: number, secret: string, given?: string): Promise<void> {
     const net = this.network;
     const exists = await this.run('docker', ['network', 'inspect', '--format', '{{.Id}}', net]).then(() => true, () => false);
     if (!exists) {
@@ -269,13 +271,13 @@ export class MeshHead {
     }
     const on = await this.run('docker', ['inspect', '--format', `{{if index .NetworkSettings.Networks "${net}"}}yes{{end}}`, this.deps.self!]).then((o) => o.trim() === 'yes', () => false);
     if (!on) await connectNetwork((args) => this.run('docker', args), net, this.deps.self!, { alias: CONTROL_ALIAS });
-    const image = await orRunning(this.agentImage(), this.container, (args) => this.run('docker', args));
+    const { image, missing } = given ? { image: given, missing: false } : await orRunning(this.agentImage(), this.container, (args) => this.run('docker', args));
     const want = `${image} ${port}`;
     const have = await this.run('docker', ['inspect', '--format', '{{index .Config.Labels "tubd.mesh-head.want"}} {{.State.Status}}', this.container]).then((o) => o.trim(), unlessMissing);
     const [runs = '', onPort, state] = have.split(' ');
     const running = state === 'running' && onPort === String(port);
     // Another port needs a new container anyway, so it takes the new image too.
-    const keep = this.deps.holds?.pick('head', this.container, running ? { running, image: runs } : undefined, image) ?? image;
+    const keep = missing ? image : this.deps.holds?.pick('head', this.container, running ? { running, image: runs } : undefined, image) ?? image;
     if (running && runs === keep) return;
     await this.run('docker', ['rm', '-f', this.container]).catch(() => undefined);
     await this.run('docker', [

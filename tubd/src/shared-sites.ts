@@ -181,7 +181,8 @@ export class SharedSites {
   /** Moves the containers to the new image, once the owner agreed. Unlike init(), it says when that fails. */
   async finishHeld(): Promise<void> {
     await this.load();
-    await this.serial(() => this.ensure());
+    // The new image or nothing: on the one that runs, nothing would have moved.
+    await this.serial(async () => this.ensure(this.active().length ? await ensureSitesImage(this.opts.binDir, this.docker) : undefined));
   }
 
   has(name: string): boolean {
@@ -347,15 +348,16 @@ export class SharedSites {
    * reloads in place when it changes, ports and all, in some tens of
    * milliseconds. Only a new image (once the owner agrees, with holds) or a
    * change to Docker Desktop's published ports requires replacing a container.
+   * Without `image`, the containers stay on theirs while the wanted one is missing.
    */
-  private async ensure(): Promise<string[]> {
+  private async ensure(image?: string): Promise<string[]> {
     const sites = this.active();
     const host = this.container, edge = this.edgeContainer;
     if (!sites.length) {
       await this.drop(host, edge);
       return [];
     }
-    const wanted = await orRunning(ensureSitesImage(this.opts.binDir, this.docker), host, this.docker);
+    const wanted = image ? { image, missing: false } : await orRunning(ensureSitesImage(this.opts.binDir, this.docker), host, this.docker);
     // Written in place, not renamed over: workerd watches the files it read.
     const config = workerdConfig(sites);
     const changed = await writeIfChanged(path.join(this.root, 'worker.js'), WORKER) | await writeIfChanged(path.join(this.root, 'config.capnp'), config);
@@ -386,12 +388,12 @@ export class SharedSites {
   }
 
   /** Starts `name` unless it runs this image (or an older one that is held) with the requested ports already. */
-  private async run(name: string, wanted: string, network: string[], ports?: number[]): Promise<boolean> {
+  private async run(name: string, wanted: { image: string; missing: boolean }, network: string[], ports?: number[]): Promise<boolean> {
     const found = (await this.docker(['inspect', '-f', '{{.State.Running}} {{.Config.Image}}', name]).catch(unlessMissing)).trim();
     const [running, image] = found.split(' ');
     // Other ports need a new container anyway, so it takes the new image too.
     const keep = running === 'true' && (!ports || await this.published(name, ports));
-    const next = this.opts.holds?.pick('sites', name, keep ? { running: true, image: image! } : undefined, wanted) ?? wanted;
+    const next = wanted.missing ? image : this.opts.holds?.pick('sites', name, keep ? { running: true, image: image! } : undefined, wanted.image) ?? wanted.image;
     if (keep && image === next) return false;
     if (found) await this.docker(['rm', '-f', name]);
     // tubd's state folder is at the same path on the host, so the Docker daemon finds it. Read-only: workerd only reads.
@@ -399,7 +401,7 @@ export class SharedSites {
       'run', '-d', '--name', name, '--restart', 'unless-stopped', ...network,
       '--read-only', '--tmpfs', '/tmp', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',
       '-v', `${this.root}:/sites:ro`,
-      wanted, 'serve', '--watch', '/sites/config.capnp',
+      wanted.image, 'serve', '--watch', '/sites/config.capnp',
     ]);
     return true;
   }
