@@ -1771,11 +1771,15 @@ export class TubStore {
     if (!rec?.mesh?.hub) return;
     const before = await readFile(this.overrideFile(name), 'utf8').catch(() => '');
     const dir = this.tubDir(name);
-    const meta = await readMeta(dir).catch(() => undefined);
-    if (!meta) return;
     const compose = this.compose(name, dir, rec);
     const services = await compose.ps().catch(() => undefined);
     if (services?.some(s => s.state === 'paused')) return;
+    const meta = await readMeta(dir).catch((err: Error) => {
+      // Only a tub that is due for a refresh fails for it.
+      if (services && !services.some(s => s.state === 'running') && !existsSync(this.meshRefreshFile(name, rec.mesh))) return undefined;
+      throw err;
+    });
+    if (!meta) return;
     const image = await this.writeOverride(name, dir, meta, rec);
     // Compose can stop the last service before an interruption. Only an
     // unfinished refresh of a running tub authorizes resuming it here.
@@ -1932,15 +1936,15 @@ export class TubStore {
 
   private async outdated(name: string, rec: TubRecord, networks: () => Promise<DockerNetworks>): Promise<'gateway' | 'networks' | undefined> {
     const dir = this.tubDir(name);
-    const meta = await readMeta(dir).catch(() => undefined);
-    if (!meta) return undefined;
     const sn = this.cfg.subnets;
-    if (!rec.mesh?.hub && (!sn || await runsShared(dir))) return undefined;
+    // A mesh tub's gateway is in use whether or not its tub.yaml can be read, so that one is read below.
+    if (!rec.mesh?.hub && (!sn || await runsShared(dir) || !(await readMeta(dir).catch(() => undefined)))) return undefined;
     const compose = this.compose(name, dir, rec);
     const services = await compose.ps();
     if (services.some((s) => s.state === 'paused')) return undefined;
     if (existsSync(this.restartMark(name, rec))) return rec.mesh?.hub ? 'gateway' : 'networks';
     if (!services.some((s) => s.state === 'running')) return undefined;
+    const meta = await readMeta(dir);
     let moves = false;
     const { text, image } = await this.planOverride(name, dir, meta, rec, {
       deployment: async () => nextDeployment(this.placeNow(name, meta, rec), await readDeployment(dir)),

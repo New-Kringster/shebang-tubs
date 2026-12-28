@@ -9,6 +9,7 @@ import { test, type TestContext } from 'node:test';
 import { Holds } from '../src/parts/hold.ts';
 import { OWN_HEAD_SERVER } from '../src/mesh-head.ts';
 import { keepGateway } from '../src/mesh-gateway.ts';
+import { SharedSites } from '../src/shared-sites.ts';
 import { TubStore, type StoreConfig } from '../src/store.ts';
 import { Subnets } from '../src/subnets.ts';
 import { useDocker, type World } from './docker-bin.ts';
@@ -76,7 +77,7 @@ async function upgraded(t: TestContext, tubs: Record<string, Tub>, extra: Partia
     return c;
   };
   const calls = docker.changes().length;
-  return { dir, state, docker, holds, store, ups, pending: (name: string) => path.join(state, 'mesh', name, 'refresh-pending'), changes: () => docker.changes().slice(calls), again: () => make(NEW, { holds, ...extra }) };
+  return { dir, state, docker, holds, store, ups, pending: (name: string) => path.join(state, 'mesh', name, 'refresh-pending'), changes: () => docker.changes().slice(calls), again: (h = holds) => make(NEW, { holds: h, ...extra }) };
 }
 
 const gatewayOf = (state: string) => `tubd-${createHash('sha256').update(path.join(state, 'mesh')).digest('hex').slice(0, 12)}-gateway`;
@@ -344,4 +345,80 @@ test('at start, only the parts that affect nothing are replaced, and not knowing
   assert.deepEqual(done, ['addresses']);
   assert.deepEqual(await store.waitingRestarts(), [{ part: 'sites', tubs: [], elsewhere: true }]);
   assert.match(String(said.mock.calls[0]?.arguments[0]), /unreadable/);
+});
+
+test('a replacement at start that fails is no approval: once a tub uses the part, it waits', async (t) => {
+  const said = t.mock.method(console, 'error', () => undefined);
+  let fails = true;
+  const saved: string[] = [], moved: string[] = [];
+  const { store, state, holds, docker, again } = await upgraded(t, { shop: { state: 'exited', subnets: { default: '10.123.0.0/26' } } }, {
+    edge: { heldTraffic: async () => ({ tubs: ['shop'], elsewhere: false, direct: false }), finishHeld: async () => {
+      moved.push('addresses');
+      saved.push(await readFile(path.join(state, 'holds.json'), 'utf8').catch(() => ''));
+      if (fails) throw new Error('pull failed');
+    } } as never,
+  });
+  hold(holds, 'addresses');
+  await store.startRestarts();
+  assert.deepEqual(moved, ['addresses']);
+  assert.match(said.mock.calls.map((c) => c.arguments[0]).join('\n'), /addresses: pull failed/);
+  fails = false;
+  docker.change((w) => void (w.containers['tub-shop-app-1']!.state = 'running'));
+  // A newer tubd still, on the same state.
+  const next = new Holds(state);
+  await next.init();
+  assert.equal(next.pick('addresses', 'addresses', { running: true, image: 'x:1' }, 'x:3'), 'x:1', 'the owner agreed to nothing');
+  const later = again(next);
+  await later.startRestarts();
+  assert.deepEqual(moved, ['addresses']);
+  assert.deepEqual(await later.waitingRestarts(), [{ part: 'addresses', tubs: ['shop'] }]);
+  assert.doesNotMatch(saved.join(), /addresses/, 'nor is it saved while it runs: tubd may be killed there');
+  // In the tubd where it failed, the hold is back as well.
+  assert.deepEqual(await store.waitingRestarts(), [{ part: 'addresses', tubs: ['shop'] }]);
+});
+
+test('a running mesh tub whose tub.yaml is unreadable is listed, and finishing says it was not refreshed', async (t) => {
+  const { store, ups, state, dir, docker, holds } = await upgraded(t, { private: { mesh: true }, off: { mesh: true, state: 'exited' }, frozen: { mesh: true, state: 'paused' } });
+  const yaml = (name: string) => path.join(dir, 'tubs', name, 'tub.yaml');
+  const good = await readFile(yaml('private'), 'utf8');
+  for (const n of ['private', 'off', 'frozen']) await writeFile(yaml(n), 'name: [');
+  t.mock.method(console, 'error', () => undefined);
+  await store.startMesh();
+  await store.startRestarts();
+  assert.equal(docker.get().containers[gatewayOf(state)]!.image, OLD, 'still under the running tub');
+  assert.deepEqual(await store.waitingRestarts(), [{ part: 'gateway', tubs: ['private'] }]);
+  docker.change((w) => void (w.fail = { '-p tub-off .* ps ': 'Cannot connect to the Docker daemon' }));
+  assert.deepEqual(await store.waitingRestarts(), [{ part: 'gateway', tubs: ['off', 'private'] }], 'can\'t tell whether it runs');
+  docker.change((w) => void delete w.fail);
+  await assert.rejects(store.finishRestarts(), (err: Error & { part?: string }) => err.part === 'gateway' && /private/.test(err.message));
+  assert.ok(holds.isApproved('gateway'));
+  assert.deepEqual(await store.waitingRestarts(), [{ part: 'gateway', tubs: ['private'] }]);
+  await writeFile(yaml('private'), good);
+  await store.finishRestarts();
+  assert.deepEqual(ups, [['private', { repair: true }]]);
+  assert.deepEqual(await store.waitingRestarts(), []);
+});
+
+test('open sites count as running while Docker gives no clear answer', async (t) => {
+  let unclear = false;
+  const running = new Map<string, string>();
+  const sites = await mkdtemp(path.join(os.tmpdir(), 'tubd-restarts-sites-'));
+  t.after(() => rm(sites, { recursive: true, force: true }));
+  const { store, dir, holds } = await upgraded(t, { blog: { subnets: { default: '10.123.0.0/26' } } }, {
+    sharedSites: new SharedSites({ stateDir: sites, container: () => 'sites', docker: async (args) => {
+      const name = args.at(-1)!;
+      if (args[0] === 'run') running.set(args[args.indexOf('--name') + 1]!, 'x');
+      if (args[0] !== 'inspect') return '';
+      if (unclear) throw new Error('Cannot connect to the Docker daemon');
+      return running.has(name) ? 'true' : Promise.reject(new Error('No such object'));
+    } }),
+  });
+  t.mock.method(console, 'error', () => undefined);
+  await writeFile(path.join(dir, 'tubs/blog/index.html'), 'hi');
+  await writeFile(path.join(dir, 'tubs/blog/wrangler.json'), '{"assets":{"directory":"."}}');
+  await store.sites.publish('blog', path.join(dir, 'tubs/blog'), 21001);
+  hold(holds, 'sites');
+  assert.deepEqual(await store.waitingRestarts(), [{ part: 'sites', tubs: ['blog'] }]);
+  unclear = true;
+  assert.deepEqual(await store.waitingRestarts(), [{ part: 'sites', tubs: ['blog'] }]);
 });

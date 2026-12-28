@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { after, before, describe, it } from 'node:test';
+import { after, before, describe, it, type TestContext } from 'node:test';
 import { Cloudflare } from '../src/cloudflare.ts';
 import { CLOUDFLARE_SCOPES, CloudflareConnect } from '../src/cloudflare-connect.ts';
 import { CloudflareLogin, decodeOriginCert } from '../src/cloudflare-login.ts';
@@ -739,6 +739,16 @@ describe('tubs.dev through Shebang services', () => {
     assert.equal(replaced(), before);
     assert.deepEqual(dk.calls.filter((c) => c.args.includes(container)).at(-1)!.args, ['restart', container], 'it still learns of new routes');
     assert.deepEqual(holds.list(), [{ part: 'addresses', container, from: 'frpc:test', to: 'frpc:new' }]);
+    // Without a clear answer from Docker it is left alone, and the hold too. Only a new route is an error.
+    const waiting = holds.list(), routes = ['notes', 'wiki'].map((tub) => ({ tub, hostname: `${tub}-sunny-tubs.tubs.dev`, port: 3000 }));
+    dk.unclear.add(container);
+    await assert.doesNotReject(edge.setRoutes(routes.slice(0, 1)), 'nothing new for it');
+    await assert.rejects(edge.setRoutes(routes), /Cannot connect/);
+    assert.equal(dk.containers.get(container), 'frpc:test');
+    assert.deepEqual(holds.list(), waiting);
+    dk.unclear.clear();
+    await edge.setRoutes(routes);
+    assert.deepEqual(dk.calls.filter((c) => c.args.includes(container)).at(-1)!.args, ['restart', container], 'frpc still learns of the route it missed');
     await holds.approve('addresses');
     await edge.reloadRelay();
     assert.equal(dk.containers.get(container), 'frpc:new');
@@ -908,10 +918,11 @@ describe('a newer tubd with newer images', () => {
     await old.setRoutes([notes]);
     const holds = new Holds(dir);
     const replaced = () => dk.calls.filter((c) => ['rm', 'run', 'pull'].includes(c.args[0]!)).length;
+    const ingress = () => Object.fromEntries([...cf.s.ingress.values()].flat().map((r) => [r.hostname ?? '', r.service]));
     return {
-      dk, holds, replaced, before: replaced(),
+      dk, holds, replaced, ingress, before: replaced(),
       connector: `tubd-${old.instanceId}-tunnel`, caddy: `tubd-${old.instanceId}-caddy`,
-      edge: make({ image: 'cloudflared:new', caddyImage: 'caddy:new', holds }),
+      make, edge: make({ image: 'cloudflared:new', caddyImage: 'caddy:new', holds }),
       without: () => make({ image: 'cloudflared:new', caddyImage: 'caddy:new' }),
     };
   }
@@ -1004,6 +1015,100 @@ describe('a newer tubd with newer images', () => {
     broken.docker = real;
     await edge.finishHeld();
     assert.equal(dk.containers.get(connector), 'cloudflared:new');
+  });
+
+  it('puts the routes back behind Caddy when a retry starts it', async (t) => {
+    const { dk, holds, caddy, edge, ingress } = await upgrade(t);
+    const locked = { ...blog, rules: { maintenance: { tub: 'blog', message: 'Back soon' } } };
+    await edge.init();
+    await edge.setRoutes([notes, locked]);
+    const through = { 'notes.example.com': `http://${caddy}:8080`, 'blog.example.com': `http://${caddy}:8080`, '': 'http_status:404' };
+    assert.deepEqual(ingress(), through);
+    await holds.approve('addresses');
+    dk.failRun.add('caddy:new');
+    await assert.rejects(edge.finishHeld(), /already/);
+    assert.deepEqual(ingress(), { 'notes.example.com': 'http://tub-notes:3000', '': 'http_status:404' }, 'without Caddy: straight, and never past the rules');
+    dk.failRun.clear();
+    await edge.finishHeld();
+    assert.equal(dk.containers.get(caddy), 'caddy:new');
+    assert.deepEqual(ingress(), through);
+  });
+
+  it('leaves everything as it is while Docker gives no clear answer', async (t) => {
+    const { dk, holds, replaced, before, connector, caddy, edge, ingress } = await upgrade(t);
+    const said = (t as unknown as TestContext).mock.method(console, 'error', () => undefined);
+    const front = `http://${caddy}:8080`;
+    dk.unclear.add(connector).add(caddy);
+    await edge.init();
+    await edge.setRoutes([notes]);
+    assert.equal(dk.containers.get(caddy), 'caddy:old');
+    assert.equal(dk.containers.get(connector), 'cloudflared:old');
+    assert.equal(replaced(), before, 'nothing removed or made at start');
+    assert.equal(ingress()['notes.example.com'], front, 'still online, through the Caddy that runs');
+    assert.match(said.mock.calls.map((c) => c.arguments[0]).join('\n'), /Cannot connect/);
+
+    dk.unclear.clear();
+    await edge.init();
+    await edge.setRoutes([notes]);
+    const waiting = holds.list();
+    assert.equal(waiting.length, 2);
+    dk.unclear.add(connector).add(caddy);
+    await edge.setRoutes([notes]);
+    await assert.rejects(edge.ensureConnector(), /Cannot connect/);
+    assert.deepEqual(holds.list(), waiting, 'both still wait');
+
+    // A change Caddy didn't get is reported, and reaches it the next time.
+    await assert.rejects(edge.setRoutes([notes, blog]), /Cannot connect/);
+    assert.deepEqual(holds.list(), waiting);
+    assert.equal(ingress()['notes.example.com'], front);
+    dk.unclear.clear();
+    await edge.setRoutes([notes, blog]);
+    assert.deepEqual(dk.calls.at(-1)!.args.slice(0, 4), ['exec', caddy, 'caddy', 'reload']);
+
+    // Agreed to, but not done: it says so, and nothing was touched.
+    await holds.approve('addresses');
+    dk.unclear.add(caddy);
+    await assert.rejects(edge.finishHeld(), /Cannot connect/);
+    assert.equal(dk.containers.get(caddy), 'caddy:old');
+    assert.equal(ingress()['notes.example.com'], front);
+    dk.unclear.clear();
+    await edge.finishHeld();
+    assert.equal(dk.containers.get(caddy), 'caddy:new');
+  });
+
+  it('keeps an address with rules online when only its rules put Caddy in front', async (t) => {
+    const { dk, caddy, make, ingress } = await upgrade(t);
+    const locked = { ...notes, rules: { maintenance: { tub: 'notes', message: 'Back soon' } } };
+    const only = () => make({ image: 'cloudflared:old', caddyImage: 'caddy:old', front: () => false });
+    const first = only();
+    await first.init();
+    await first.setRoutes([locked]);
+    assert.equal(ingress()['notes.example.com'], `http://${caddy}:8080`);
+    const next = only();
+    await next.init();
+    dk.unclear.add(caddy);
+    await next.setRoutes([locked]);
+    assert.equal(ingress()['notes.example.com'], `http://${caddy}:8080`);
+    assert.equal(dk.containers.get(caddy), 'caddy:old');
+  });
+
+  it('removes a Caddy that failed to start, but not one it did not make', async (t) => {
+    const { dk, holds, caddy, edge } = await upgrade(t);
+    const real = dk.docker;
+    // Made by something else between tubd's look and its own start.
+    Object.assign(edge as unknown as { docker: typeof real }, { docker: async (...a: Parameters<typeof real>) => {
+      if (a[0][0] === 'inspect' && a[0].at(-1) === caddy) throw new Error('No such container');
+      return real(...a);
+    } });
+    await edge.init();
+    await edge.setRoutes([notes]);
+    assert.equal(dk.containers.get(caddy), 'caddy:old');
+    Object.assign(edge as unknown as { docker: typeof real }, { docker: real });
+    await holds.approve('addresses');
+    dk.failRun.add('caddy:new');
+    dk.calls.length = 0;
+    await assert.rejects(edge.finishHeld());
+    assert.deepEqual(dk.calls.filter((c) => ['run', 'rm'].includes(c.args[0]!) && c.args.includes(caddy)).map((c) => c.args[0]).slice(0, 3), ['rm', 'run', 'rm']);
   });
 
   it('has nothing waiting for a domain that was disconnected', async (t) => {

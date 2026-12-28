@@ -28,7 +28,7 @@ import { Cloudflare, CloudflareError, type DnsRecord, type IngressRule, type Zon
 import type { CloudflareConnect, Grant } from './cloudflare-connect.ts';
 import { CloudflareLogin, type OriginCert } from './cloudflare-login.ts';
 import { TubError } from './errors.ts';
-import { run } from './run.ts';
+import { run, unlessMissing } from './run.ts';
 import { applyCaddy, applyNpm, applyTraefik, CADDY_IMAGE, checkProxy, edgeCaddyConfig, FRONT_PORT, proxyTag, publicConfig, snippet, type Fetch, type FrontRules, type ProxyConfig, type ProxyInput, type ProxyRoute } from './proxies.ts';
 import type { RelayApi } from './shebang-services.ts';
 import { connectNetwork } from './docker-net.ts';
@@ -85,6 +85,16 @@ export function ingressRules(routes: readonly Route[]): IngressRule[] {
       ]),
     { service: 'http_status:404' },
   ];
+}
+
+/** Docker gave no clear answer about a container, so it was left as it is. */
+class LeftAlone extends TubError {
+  /** It hasn't got the configuration it was looked at for. */
+  readonly behind: boolean;
+  constructor(name: string, cause: Error, behind: boolean) {
+    super(502, `${name} was left as it is: ${cause.message}`);
+    this.behind = behind;
+  }
 }
 
 interface TunnelConfig {
@@ -241,6 +251,8 @@ export class Edge {
   private caddyWork: Promise<unknown> = Promise.resolve();
   /** Whether tubd's Caddy may be running: it is made, or was found at start. */
   private caddyUp = false;
+  /** Whether the tunnels were last sent through tubd's Caddy. Undefined: not known since tubd started. */
+  private through?: boolean;
   /** The configuration and ports tubd's Caddy was last brought up with: the same again changes nothing. */
   private caddyApplied?: string;
   /** Every connected domain's tunnel; the first is the main one. */
@@ -309,8 +321,12 @@ export class Edge {
     this.sharedHosts=bindings.filter(x=>x.startsWith('web:')).map(x=>x.slice(4)).sort();
     // tubd's Caddy as it was: the routes, set next, bring its configuration up to date.
     if (this.proxies.some((p) => p.kind === 'direct') || this.fronts()) {
-      const [found, image] = (await this.docker(['inspect', '-f', '{{.State.Running}} {{.Config.Image}}', this.caddyName]).catch(() => '')).trim().split(' ');
+      const [found, image] = await this.inspect(this.caddyName, '{{.State.Running}} {{.Config.Image}}').catch((err: Error) => {
+        console.error(`tubd's Caddy: ${err.message}`);
+        return ['unclear'];
+      });
       if (found) this.caddyUp = true;
+      else this.through = false;
       // Started on an older image, it would have to be held: the routes, set next, replace it instead.
       if (found === 'false' && (!this.holds || image === this.caddyImage)) await this.docker(['start', this.caddyName]).catch((err: Error) => console.error(`tubd's Caddy did not start: ${err.message}`));
       else if (!found && this.proxies.some((p) => p.kind === 'direct')) await this.startCaddy([]).catch((err: Error) => console.error(`direct addresses: Caddy did not start: ${err.message}`));
@@ -756,18 +772,25 @@ export class Edge {
     return this.holds?.pick('addresses', name, found, wanted) ?? wanted;
   }
 
+  /** A container's `format`, in words; [''] when there is none. Without a clear answer it throws LeftAlone. */
+  private async inspect(name: string, format: string, behind = false): Promise<string[]> {
+    const out = await this.docker(['inspect', '-f', format, name]).catch(unlessMissing).catch((err: Error) => {
+      throw new LeftAlone(name, err, behind);
+    });
+    return out.trim().split(' ');
+  }
+
   /** Starts a tunnel's connector (the main one's, by default), replacing a container that runs another image (unless it is held). */
   async ensureConnector(cfg: TunnelConfig = this.main()): Promise<void> {
     await this.ensureNetwork();
     if (cfg.relay) return this.ensureFrpc(cfg);
     const name = this.container(cfg);
-    const found = await this.docker(['inspect', '-f', '{{.State.Running}} {{.Config.Image}}', name]).catch(() => '');
-    const [running, image = ''] = found.trim().split(' ');
-    if (found && image === this.imageFor(name, { running: running === 'true', image }, this.image)) {
+    const [running, image = ''] = await this.inspect(name, '{{.State.Running}} {{.Config.Image}}');
+    if (running && image === this.imageFor(name, { running: running === 'true', image }, this.image)) {
       if (running !== 'true') await this.docker(['start', name]);
       return;
     }
-    if (found) await this.docker(['rm', '-f', name]);
+    if (running) await this.docker(['rm', '-f', name]);
     this.connectorIps.delete(this.container(cfg));
     // The token goes in through the environment, not argv.
     await this.docker(
@@ -787,21 +810,23 @@ export class Edge {
    * connected it starts with the configuration it last had.
    */
   private async ensureFrpc(cfg: TunnelConfig, strict = false): Promise<void> {
-    const changed = await this.writeFrpcConfig(cfg).catch((err: Error) => {
+    const config = await this.newFrpcConfig(cfg).catch((err: Error) => {
       if (strict) throw err;
       console.error(`tubs.dev: frpc's configuration not fetched, using the last one: ${err.message}`);
-      return false;
+      return undefined;
     });
+    const changed = config !== undefined;
     const name = this.container(cfg);
-    const found = await this.docker(['inspect', '-f', '{{.State.Running}} {{.Config.Image}}', name]).catch(() => '');
-    const [running, image = ''] = found.trim().split(' ');
-    if (found && image === this.imageFor(name, { running: running === 'true', image }, this.frpcImage)) {
+    // Before the file is written: once it is, the change no longer shows, and frpc would never restart for it.
+    const [running, image = ''] = await this.inspect(name, '{{.State.Running}} {{.Config.Image}}', changed);
+    if (changed) await this.writeFrpcConfig(config);
+    if (running && image === this.imageFor(name, { running: running === 'true', image }, this.frpcImage)) {
       if (running !== 'true') await this.docker(['start', name]);
       else if (changed) await this.docker(['restart', name]);
       return;
     }
     // Before shebang services 0.2.0 this was cloudflared: replace it.
-    if (found) await this.docker(['rm', '-f', name]);
+    if (running) await this.docker(['rm', '-f', name]);
     this.connectorIps.delete(name);
     await readFile(path.join(this.frpcDir, 'frpc.toml'), 'utf8').catch(() => {
       throw new TubError(502, 'tubs.dev: frpc has no configuration yet; connect Shebang services and try again');
@@ -815,17 +840,20 @@ export class Edge {
     ]);
   }
 
-  /** Fetches frpc.toml from shebang services and writes it (owner-only: it holds the token). Returns whether it changed. */
-  private async writeFrpcConfig(cfg: TunnelConfig): Promise<boolean> {
+  /** Fetches frpc.toml from shebang services. Undefined when it is the one frpc has. */
+  private async newFrpcConfig(cfg: TunnelConfig): Promise<string | undefined> {
     const config = await this.relayApi().frpcConfig(cfg.relay!.name);
     const text = relaySwitches(path.join(this.frpcDir,'..','relay')).ports ? config : withoutPorts(config);
+    return (await readFile(path.join(this.frpcDir, 'frpc.toml'), 'utf8').catch(() => '')) === text ? undefined : text;
+  }
+
+  /** Writes frpc.toml, owner-only: it holds the token. */
+  private async writeFrpcConfig(text: string): Promise<void> {
     const file = path.join(this.frpcDir, 'frpc.toml');
-    if ((await readFile(file, 'utf8').catch(() => '')) === text) return false;
     await mkdir(this.frpcDir, { recursive: true, mode: 0o700 });
     const tmp = `${file}.${process.pid}.tmp`;
     await writeFile(tmp, text, { mode: 0o600 });
     await rename(tmp, file);
-    return true;
   }
 
   /**
@@ -862,7 +890,9 @@ export class Edge {
     this.lastRoutes = all;
     this.routed = true;
     // tubd's Caddy first, so it knows every address before the connectors send them there.
-    const { fronted, error } = await this.syncCaddy(all);
+    const { fronted, error, behind } = await this.syncCaddy(all);
+    if (!fronted) this.through = false;
+    let missed: Error | undefined;
     for (const cfg of this.cfgs) {
       // The dashboard goes to tubd straight: its sign-in and console don't need counting.
       // A route with rules never goes to its tub straight: while Caddy is down it is left out (fail closed, not open).
@@ -874,14 +904,22 @@ export class Edge {
         const sorted = [...mine].sort((a, b) => a.hostname.localeCompare(b.hostname));
         await this.relayApi().setRoutes(cfg.relay.name, sorted.map((r) => ({ hostname: r.hostname, service: serviceOf(r), tub: r.tub, ...(r.paths?.length ? { paths: r.paths } : {}) })));
         // frpc only learns of routes from its configuration: fetch it again and restart frpc if it changed.
-        await this.ensureFrpc(cfg);
+        await this.ensureFrpc(cfg).catch((err: Error) => {
+          if (!(err instanceof LeftAlone)) throw err;
+          // The other domains get their routes all the same.
+          console.error(`tubs.dev: ${err.message}`);
+          if (err.behind) missed = err;
+        });
         continue;
       }
       await (await this.client(cfg)).setIngress(cfg.zone.accountId, cfg.tunnelId, ingressRules(mine));
     }
+    this.through = fronted;
     await this.applyProxies(all);
     if(Object.keys(this.friendRecords).length)await this.friendProvider?.update();
-    if (error && this.proxies.some((p) => p.kind === 'direct')) throw new TubError(502, `direct: ${error}`);
+    if (missed) throw missed;
+    if (error && behind) throw new TubError(502, error);
+    if (error && behind === undefined && this.proxies.some((p) => p.kind === 'direct')) throw new TubError(502, `direct: ${error}`);
   }
 
   /** The dashboard's label (the instance's name), when this tubd can publish it. */
@@ -1362,7 +1400,8 @@ export class Edge {
   /**
    * Brings tubd's Caddy in step with the routes. Returns whether it is in
    * front of the tunnels' addresses; when it can't start, they go to the
-   * tubs straight and the direct addresses note why.
+   * tubs straight and the direct addresses note why. `behind` comes with an
+   * error that left Caddy as it is: whether it still lacks these routes.
    */
   private syncCaddy(all: readonly Route[]) {
     const next = this.caddyWork.then(() => this.updateCaddy(all));
@@ -1386,11 +1425,11 @@ export class Edge {
       return { hostname, tub: '_fleet', paths: [], upstream: 'unix//etc/tubd-caddy/' + socket, fleetProof: proof };
     });
     this.fleet = fleet;
-    const { error } = await this.syncCaddy(this.lastRoutes);
-    if (error) throw new TubError(503, 'Could not update the leader’s web proxy.');
+    const { error, behind } = await this.syncCaddy(this.lastRoutes);
+    if (error && behind !== false) throw new TubError(503, 'Could not update the leader’s web proxy.');
   }
 
-  private async updateCaddy(all: readonly Route[]): Promise<{ fronted: boolean; error?: string }> {
+  private async updateCaddy(all: readonly Route[]): Promise<{ fronted: boolean; error?: string; behind?: boolean }> {
     const direct = this.proxies.filter((p) => p.kind === 'direct');
     const front = this.fronts(all);
     if (!front && !direct.length) {
@@ -1407,6 +1446,8 @@ export class Edge {
     } catch (err) {
       const error = (err as Error).message;
       console.error(`tubd's Caddy: ${error}`);
+      // It may well run: the tunnels stay the way they went.
+      if (err instanceof LeftAlone) return { fronted: front && this.through !== false, error, behind: err.behind };
       for (const p of direct) await this.note(p, error);
       return { fronted: false, error };
     }
@@ -1449,10 +1490,14 @@ export class Edge {
   /** Moves the connectors and Caddy to their new images, once the owner agreed. Unlike init(), it says when that fails. */
   async finishHeld(): Promise<void> {
     for (const cfg of this.cfgs) await this.ensureConnector(cfg);
-    const { error } = await this.syncCaddy(this.lastRoutes);
-    if (!error) return;
+    const { error, behind } = await this.syncCaddy(this.lastRoutes);
+    if (!error) {
+      // They went past a Caddy that had failed: back through it, with the addresses only it may serve.
+      if (this.routed && this.fronts() && !this.through) await this.enqueueRoutes();
+      return;
+    }
     // Without Caddy, the tunnels go to the tubs straight.
-    await this.enqueueRoutes().catch(() => undefined);
+    if (behind === undefined) await this.enqueueRoutes().catch(() => undefined);
     throw new TubError(502, `tubd's Caddy: ${error}`);
   }
 
@@ -1487,31 +1532,33 @@ export class Edge {
     const ports = direct.length ? '80,443' : '';
     if (this.caddyApplied === ports + text) return false;
     this.caddyApplied = undefined;
-    await this.ensureNetwork();
     const etc = path.join(this.caddyDir, 'etc');
     const logs = path.join(this.caddyDir, 'logs');
-    await mkdir(etc, { recursive: true });
-    await mkdir(logs, { recursive: true });
     const file = path.join(etc, 'caddy.json');
     const same = (await readFile(file, 'utf8').catch(() => '')) === text;
+    const name = this.caddyName;
+    // Before the file is written: once it is, the change no longer shows, and Caddy would never reload for it.
+    const [running, image = '', had = ''] = await this.inspect(name, '{{.State.Running}} {{.Config.Image}} {{index .Config.Labels "tubd.caddy.ports"}}', !same);
+    await this.ensureNetwork().catch((err: Error) => {
+      throw running === 'true' ? new LeftAlone(name, err, !same) : err;
+    });
+    await mkdir(etc, { recursive: true });
+    await mkdir(logs, { recursive: true });
     if (!same) {
       const tmp = `${file}.${process.pid}.tmp`;
       await writeFile(tmp, text);
       await rename(tmp, file);
     }
-    const name = this.caddyName;
-    const found = await this.docker(['inspect', '-f', '{{.State.Running}} {{.Config.Image}} {{index .Config.Labels "tubd.caddy.ports"}}', name]).catch(() => '');
-    const [running, image = '', had = ''] = found.trim().split(' ');
     // Other ports need a new container anyway, so it takes the new image too.
     const want = this.imageFor(name, had === ports ? { running: running === 'true', image } : undefined, this.caddyImage);
-    if (found && image === want && had === ports) {
+    if (running && image === want && had === ports) {
       if (running !== 'true') await this.docker(['start', name]);
       else if (!same) await this.docker(['exec', name, 'caddy', 'reload', '--config', '/etc/tubd-caddy/caddy.json']);
       // While it is held, look again next time: the owner may have agreed.
       if (want === this.caddyImage) this.caddyApplied = ports + text;
       return !same || running !== 'true';
     }
-    if (found) await this.docker(['rm', '-f', name]);
+    if (running) await this.docker(['rm', '-f', name]);
     this.connectorIps.delete(name);
     try {
       // tubd's state folder is mounted at the same path on the host, so these paths work for the Docker daemon too.
@@ -1526,7 +1573,8 @@ export class Edge {
       this.caddyApplied = ports + text;
       return true;
     } catch (err) {
-      await this.docker(['rm', '-f', name]).catch(() => undefined);
+      // One that failed to start is left behind. When the name was taken, that container isn't this call's.
+      if (!/container name .* is already in use/i.test((err as Error).message)) await this.docker(['rm', '-f', name]).catch(() => undefined);
       if (/port is already allocated|address already in use/i.test((err as Error).message)) {
         throw new TubError(409, 'ports 80 and 443 on this machine are already taken, by another web server or proxy: connect that one instead (Nginx Proxy Manager, Caddy or Traefik)');
       }

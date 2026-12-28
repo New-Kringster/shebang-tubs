@@ -158,6 +158,8 @@ export function fakeDocker() {
   const networks = new Set<string>();
   /** Fails `docker run` of an image, as a port already taken would. */
   const failRun = new Set<string>();
+  /** Containers Docker can't answer about, as when the daemon is overloaded. */
+  const unclear = new Set<string>();
   const docker = async (args: string[], env?: Record<string, string>) => {
     calls.push({ args, env });
     const [cmd] = args;
@@ -168,6 +170,7 @@ export function fakeDocker() {
     if (cmd === 'network' && args[1] === 'create') return (networks.add(args.at(-1)!), 'id');
     if (cmd === 'network' && args[1] === 'rm') return (networks.delete(args[2]), '');
     if (cmd === 'inspect') {
+      if (unclear.has(args.at(-1)!)) throw new Error('Cannot connect to the Docker daemon');
       const image = containers.get(args.at(-1)!);
       if (!image) throw new Error('no such container');
       const running = !stopped.has(args.at(-1)!);
@@ -181,6 +184,7 @@ export function fakeDocker() {
       const image = args.includes('TUNNEL_TOKEN') ? args[args.indexOf('TUNNEL_TOKEN') + 1] : caddy > 0 && args[caddy + 1] === 'run' ? args[caddy - 1] : args[args.indexOf('-v') + 2];
       if (failRun.has(image)) throw new Error('Bind for 0.0.0.0:80 failed: port is already allocated');
       const name = args[args.indexOf('--name') + 1];
+      if (containers.has(name)) throw new Error(`Conflict. The container name "/${name}" is already in use by container "0123". You have to remove (or rename) that container to be able to reuse that name.`);
       const label = args.find((a) => a.startsWith('tubd.caddy.ports='));
       if (label) ports.set(name, label.split('=')[1]);
       stopped.delete(name);
@@ -189,7 +193,7 @@ export function fakeDocker() {
     if (cmd === 'rm') return (containers.delete(args.at(-1)!), '');
     return '';
   };
-  return { calls, containers, stopped, networks, docker, failRun };
+  return { calls, containers, stopped, networks, docker, failRun, unclear };
 }
 
 export const PK = `pk_test_${Buffer.from('happy-cat-12.clerk.accounts.dev$').toString('base64')}`;

@@ -27,6 +27,8 @@ export class Holds {
   private readonly file: string;
   private approved = new Set<HeldPart>();
   private readonly held = new Map<string, Held>();
+  /** Parts that may move now without an approval, while nobody uses them. */
+  private readonly free = new Set<HeldPart>();
   /** One save at a time: they share a temporary file, and each builds on the one before. */
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -51,7 +53,7 @@ export class Holds {
    */
   pick(part: HeldPart, container: string, found: { running: boolean; image: string } | undefined, wanted: string): string {
     // Another repository is another program, which can't stand in for the wanted one.
-    if (!found?.running || found.image === wanted || repository(found.image) !== repository(wanted) || this.approved.has(part)) {
+    if (!found?.running || found.image === wanted || repository(found.image) !== repository(wanted) || this.approved.has(part) || this.free.has(part)) {
       this.held.delete(container);
       return wanted;
     }
@@ -67,6 +69,24 @@ export class Holds {
   /** Whether the owner agreed to a part's restart that isn't finished yet. */
   isApproved(part: HeldPart): boolean {
     return this.approved.has(part);
+  }
+
+  /**
+   * Lets the containers of a part nobody uses move while `fn` runs. That is
+   * no approval, so nothing is saved: a tubd that fails here or is killed
+   * looks again at who uses the part. If `fn` fails, what waited waits again.
+   */
+  async unused(part: HeldPart, fn: () => Promise<void>): Promise<void> {
+    const waited = this.list().filter((h) => h.part === part);
+    this.free.add(part);
+    try {
+      await fn();
+    } catch (err) {
+      for (const h of waited) this.held.set(h.container, h);
+      throw err;
+    } finally {
+      this.free.delete(part);
+    }
   }
 
   /** Lets a part's containers move to their new images. Saved before anything restarts. */

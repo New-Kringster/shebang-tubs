@@ -105,3 +105,26 @@ test('a hold goes once the container runs the wanted image', async (t) => {
   assert.equal(h.pick('addresses', 'c', { running: true, image: NEW }, NEW), NEW);
   assert.deepEqual(h.list(), []);
 });
+
+test('a part nobody uses may move without an approval, only while that runs', async (t) => {
+  const { dir, h } = await holds(t);
+  const running = { running: true, image: OLD };
+  const waiting = [{ part: 'addresses', container: 'c', from: OLD, to: NEW }];
+  const saved = () => readFile(path.join(dir, 'holds.json'), 'utf8').catch(() => 'none');
+  h.pick('addresses', 'c', running, NEW);
+  await assert.rejects(h.unused('addresses', async () => {
+    assert.equal(h.pick('addresses', 'c', running, NEW), NEW);
+    assert.equal(h.pick('sites', 's', { running: true, image: 'sites:1' }, 'sites:2'), 'sites:1', 'only that part');
+    assert.equal(h.isApproved('addresses'), false);
+    assert.equal(await saved(), 'none', 'killed here, the next start looks again');
+    throw new Error('pull failed');
+  }), /pull failed/);
+  assert.deepEqual(h.list().filter((x) => x.part === 'addresses'), waiting, 'not moved: it waits again');
+  assert.equal(h.pick('addresses', 'c', running, NEW), OLD);
+  await h.unused('addresses', async () => void h.pick('addresses', 'c', running, NEW));
+  assert.deepEqual(h.list().filter((x) => x.part === 'addresses'), []);
+  // The owner's own approval is not touched by it.
+  await h.approve('addresses');
+  await h.unused('addresses', async () => undefined);
+  assert.equal(h.isApproved('addresses'), true);
+});

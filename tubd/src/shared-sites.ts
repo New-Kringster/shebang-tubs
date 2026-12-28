@@ -27,6 +27,7 @@ import path from 'node:path';
 import { TubCompose, type ServiceStatus } from './compose.ts';
 import { TubError } from './errors.ts';
 import type { Holds } from './parts/hold.ts';
+import { unlessMissing } from './run.ts';
 import { ensureSitesImage, NEVER_SERVED, readSite, siteDocker, SITES_IMAGE, wranglerFile, type NotFound } from './sites.ts';
 
 /** The first line of the compose file the site pack writes: only those run shared, never a compose file of the tub's own. */
@@ -276,13 +277,13 @@ export class SharedSites {
     await rm(path.join(this.root, 'www', name), { recursive: true, force: true });
   }
 
-  /** 'running', 'exited' (stopped, or the container is down), or undefined: not a shared site. */
+  /** 'running', 'exited' (stopped, or the container is down), or undefined: not a shared site. Throws when Docker gives no clear answer. */
   async state(name: string): Promise<'running' | 'exited' | undefined> {
     await this.load();
     const s = this.reg.sites[name];
     if (!s) return undefined;
     if (s.stopped) return 'exited';
-    const running = (await this.docker(['inspect', '-f', '{{.State.Running}}', this.container]).catch(() => '')).trim();
+    const running = (await this.docker(['inspect', '-f', '{{.State.Running}}', this.container]).catch(unlessMissing)).trim();
     return running === 'true' ? 'running' : 'exited';
   }
 
@@ -291,7 +292,7 @@ export class SharedSites {
     await this.load();
     if (this.reg.network === network) {
       if (!this.active().length) return;
-      const running = (await this.docker(['inspect', '-f', '{{.State.Running}}', this.edgeContainer]).catch(() => '')).trim();
+      const running = (await this.docker(['inspect', '-f', '{{.State.Running}}', this.edgeContainer]).catch(unlessMissing)).trim();
       if (running === 'true') return;
     }
     await this.serial(async () => {
@@ -390,7 +391,7 @@ export class SharedSites {
 
   /** Starts `name` unless it runs this image (or an older one that is held) with the requested ports already. */
   private async run(name: string, network: string[], ports?: number[]): Promise<boolean> {
-    const found = (await this.docker(['inspect', '-f', '{{.State.Running}} {{.Config.Image}}', name]).catch(() => '')).trim();
+    const found = (await this.docker(['inspect', '-f', '{{.State.Running}} {{.Config.Image}}', name]).catch(unlessMissing)).trim();
     const [running, image] = found.split(' ');
     // Other ports need a new container anyway, so it takes the new image too.
     const keep = running === 'true' && (!ports || await this.published(name, ports));

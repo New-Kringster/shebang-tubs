@@ -6,7 +6,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile 
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { after, describe, it } from 'node:test';
+import { after, describe, it, type TestContext } from 'node:test';
 import { copyAssets, ignoreMatcher, SharedSites, SITE_COMPOSE_MARK, SiteCompose, WORKER, workerdConfig } from '../src/shared-sites.ts';
 import { Holds } from '../src/parts/hold.ts';
 import { NEVER_SERVED, SITES_IMAGE, writeSiteFiles } from '../src/sites.ts';
@@ -38,11 +38,14 @@ function fakeDocker() {
   const running = new Map<string, string>();
   const published = new Map<string, Record<string, { HostIp: string; HostPort: string }[]>>();
   const calls: string[][] = [];
+  /** Containers Docker can't answer about. */
+  const unclear = new Set<string>();
   const docker = async (args: string[]): Promise<string> => {
     calls.push(args);
     const [cmd, ...rest] = args;
     if (cmd === 'inspect') {
       const name = rest.at(-1)!;
+      if (unclear.has(name)) throw new Error('Cannot connect to the Docker daemon');
       if (!running.has(name)) throw new Error('no such container');
       if (rest.some(x => x.includes('PortBindings'))) return JSON.stringify(published.get(name) ?? {});
       return rest.some((x) => x.includes('Config.Image')) ? `true ${running.get(name)}\n` : 'true\n';
@@ -61,7 +64,7 @@ function fakeDocker() {
     if (cmd === 'logs') return 'Reloading due to config change...\n' + [...Array(30)].map((_, i) => `Listening on http://localhost:${21000 + i}\n`).join('');
     return '';
   };
-  return { docker, running, calls, published };
+  return { docker, running, calls, published, unclear };
 }
 
 describe('the ignore list', () => {
@@ -290,6 +293,25 @@ describe('the shared sites process', () => {
     await s.init();
     assert.deepEqual([...d.running.values()], [SITES_IMAGE, SITES_IMAGE]);
     assert.deepEqual(holds.list(), []);
+  });
+
+  it('leaves them and their holds alone while Docker gives no clear answer', async (t) => {
+    const { d, holds, OLD, s, replaced } = await upgrade();
+    await s.init();
+    const waiting = holds.list();
+    assert.equal(waiting.length, 2);
+    const said = (t as TestContext).mock.method(console, 'error', () => undefined);
+    d.unclear.add('tubd-abc-sites').add('tubd-abc-sites-edge');
+    await assert.rejects(s.state('blog'), /Cannot connect/, 'not known to be stopped');
+    await assert.rejects(s.attach('tubd-abc-edge'), /Cannot connect/);
+    await assert.rejects(s.finishHeld(), /Cannot connect/);
+    await s.init();
+    assert.match(String(said.mock.calls.at(-1)?.arguments[0]), /Cannot connect/, 'tubd starts all the same');
+    assert.deepEqual(holds.list(), waiting);
+    assert.deepEqual(replaced(), []);
+    assert.deepEqual([...d.running.values()], [OLD, OLD]);
+    d.unclear.clear();
+    assert.equal(await s.state('blog'), 'running');
   });
 
   it('moves to the new workerd when Docker Desktop has to publish another port', async () => {

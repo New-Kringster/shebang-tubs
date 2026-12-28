@@ -72,10 +72,13 @@ export class Restarts {
     return this.once(async () => {
       for (const part of ORDER) {
         const reach = await this.look(part);
-        if (!this.holds.isApproved(part) && (!reach || reach.tubs.length || reach.elsewhere)) continue;
         try {
-          await this.holds.approve(part);
-          await this.replace(part, reach);
+          if (this.holds.isApproved(part)) await this.replace(part, reach);
+          else if (reach && !reach.tubs.length && !reach.elsewhere) {
+            await this.holds.unused(part, () => this.parts[part].finish()).catch((err: Error) => {
+              throw new RestartError(part, err);
+            });
+          }
         } catch (err) {
           console.error(`not restarted: ${(err as Error).message}`);
         }
