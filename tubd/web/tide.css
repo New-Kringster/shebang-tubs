@@ -4005,7 +4005,7 @@ body .popup.popup .icon-find input { flex: 1; min-width: 0; height: 100%; paddin
 .folder-choices { display: flex; flex-wrap: wrap; justify-content: center; gap: 26px 20px; padding-top: 10px; }
 .folder-choice { flex: none; width: 178px; }
 .folder-choices > .no-folder { width: 178px; height: 138px; }
-.folder-choices .folder-card-name { white-space: nowrap; display: block; text-overflow: ellipsis; }
+.folder-choices .folder-card-front:not(:has(.folder-here)) { padding-right: 14px; }
 .folder-here { position: absolute; right: 12px; bottom: 12px; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--on); color: var(--top); }
 .folder-here .icon { color: inherit; stroke-width: 3; }
 .folder-picker :is(.folder-choice, h2, .actions) { transition: opacity 200ms var(--ease); }
