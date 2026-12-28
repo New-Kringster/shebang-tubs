@@ -61,7 +61,8 @@ export interface SuiteTub {
  *     that is still in it afterwards, because its copy stays.
  *  3. Then a tub in the suite names everyone who should be. When none is, one
  *     whose old suite nobody stays in calls, and the server renames that suite;
- *     otherwise the tub itself, which makes a new one. So people keep their
+ *     otherwise the tub itself, which makes a new one. A tub in a suite made
+ *     elsewhere never calls: that would change that suite. So people keep their
  *     suite_id only when a suite of one app gets a new name. Tubs are deployed
  *     one at a time: of two or more, the first leaves for a new suite with new
  *     suite_ids, the others follow, and the old suite ends.
@@ -171,8 +172,8 @@ export async function syncSuites(
   };
 
   const staying = (s: Suite) => (s.name === goal ? [] : inIt(s).filter((t) => t.wants === s.name && t.id));
-  /** Whether tubd made it, or everyone in it is a tub: not one that an agent made with other apps. */
-  const ours = (s: Suite) => inIt(s).some((t) => t.rec.suite) || inIt(s).length >= s.apps.length;
+  /** Whether tubd made it, or everyone in it is a tub: not one that an agent made with other apps. A record of another suite says nothing, unless its last answer was lost. */
+  const ours = (s: Suite) => inIt(s).some(({ rec: { suite } }) => suite && (suite.unsure || suite.name === s.name)) || inIt(s).length >= s.apps.length;
   const first = (list: SuiteTub[]) => list.filter((t) => t.client).sort((a, b) => Number(b === me) - Number(a === me))[0];
   const joiners = joining();
 
@@ -213,12 +214,18 @@ export async function syncSuites(
   if (goal !== undefined) {
     const members = joiners.filter(free);
     if (settled(members)) return done();
-    // Not from a suite made elsewhere while another can: its call would change that one.
     const alone = members.filter((t) => !at.has(t));
-    await put(first(home ? inIt(home).filter((t) => members.includes(t)) : alone.length ? alone : members), goal, members);
+    // Not from a suite made elsewhere: its call would change that one.
+    const may = members.filter((t) => !at.has(t) || ours(at.get(t)!));
+    if (members.length && !may.length) note(suiteNote('in_another_suite', goal));
+    else await put(first(home ? inIt(home).filter((t) => members.includes(t)) : alone.length ? alone : may), goal, members);
   } else if (me?.rec.suite && free(me)) {
     const s = at.get(me);
-    if (!s || !me.client) record(me, undefined);
+    if (me.id && !me.client) {
+      // It can't call without its secret, and may still be in a suite that is on.
+      record(me, { ...me.rec.suite, unsure: true });
+      note(suiteNote('failed', me.rec.suite.name));
+    } else if (!s || !me.client) record(me, undefined);
     else if (s.apps.length === 1 || (await put(me, s.name, [me]))) {
       const { answer } = await account.syncSuite(me.client, undefined, [], signal);
       // It is off for its copy too, which asks again if it comes back to this suite.

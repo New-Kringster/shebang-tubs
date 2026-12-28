@@ -240,6 +240,36 @@ describe('app suites: who calls', () => {
     assert.deepEqual(t.suites(), { Post: ['app', 'bee', 'cat', 'dog'] });
   });
 
+  it('a new suite never takes over one made elsewhere', async () => {
+    const t = setup();
+    await t.deploy('app');
+    const hand = { name: 'By hand', on: true, apps: new Set([t.id('app'), 'other']) };
+    t.api.s.suites.push(hand);
+    assert.deepEqual(await t.deploy('app', 'Post'), { notes: [ELSEWHERE], calls: [] });
+    assert.deepEqual(t.suites(), { 'By hand': ['app', 'other'] });
+    // Nor can another tub's call take it out of there.
+    assert.deepEqual((await t.deploy('bee', 'Post')).notes, [ELSEWHERE]);
+    assert.deepEqual([...hand.apps], [t.id('app'), 'other']);
+  });
+
+  it('a record of one suite is no proof that another one is tubd\'s', async () => {
+    const t = await withPost('app');
+    t.api.s.suites = [{ name: 'By hand', on: true, apps: new Set([t.id('app'), 'other']) }];
+    const { notes, calls } = await t.deploy('app', 'Mail');
+    assert.deepEqual([notes, calls], [[ELSEWHERE.replace('Post', 'Mail')], []]);
+    assert.deepEqual(t.suites(), { 'By hand': ['app', 'other'] });
+  });
+
+  it('a tub that drops its suite without its secret says so, and turns it off once it can', async () => {
+    const t = await withPost('app');
+    const { client } = t.tubs.get('app')!;
+    delete (t.tubs.get('app') as SuiteTub).client;
+    assert.deepEqual(await t.deploy('app'), { notes: [FAILED], calls: [] });
+    t.tubs.get('app')!.client = client;
+    assert.deepEqual((await t.deploy('app')).calls.map((c) => c.method), ['DELETE']);
+    assert.deepEqual(t.suites(), { 'Post (off)': ['app'] });
+  });
+
   it('a call whose answer was lost may have worked, so going back asks again', async () => {
     const t = await withPost('app');
     const lost = ({ method }: { method: string }) => (method === 'GET' ? ('ok' as const) : ('lost' as const));
