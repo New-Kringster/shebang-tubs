@@ -387,7 +387,7 @@ export const tubActions: Action[] = [
       saved: s.opt(s.strs('keys to take from Shared keys')),
     },
     run: async (i, c, d) => {
-      if (c.caller.kind !== 'owner') throw new TubError(403, 'only the owner answers these, in the dashboard; set the keys you know with tub.env.set');
+      if (c.caller.kind !== 'owner') throw new TubError(403, 'only the owner can answer setup questions, in the dashboard. Use tub.env.set for keys you know');
       if (i.state === 'later') return (await d.store.setupLater(i.name), { state: 'later' });
       if (!i.step) throw new TubError(400, 'step is required');
       return d.store.answerSetup(i.name, { step: i.step, state: i.state, answer: i.answer, ...(i.saved ? { saved: i.saved } : {}) });

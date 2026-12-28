@@ -149,6 +149,8 @@ export interface TubRecord {
   setup?: import('./setup.ts').SetupRecord;
   /** Made by someone else (the catalogue, a repository the owner can't push to): it gets no shared key unless the owner says so. */
   outside?: true;
+  /** Shared keys the owner gave such an app: it gets their new values too. */
+  granted?: string[];
 }
 
 export interface InstanceState {

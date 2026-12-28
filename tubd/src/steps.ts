@@ -26,7 +26,7 @@ export function link(name: string, v: unknown): string | undefined {
   if (v === undefined) return undefined;
   if (typeof v !== 'string' || v.length > 500 || !URL.canParse(v)) throw new TubError(400, `${name} must be a web address`);
   const u = new URL(v);
-  if (u.protocol !== 'https:' || u.username || u.password) throw new TubError(400, `${name} must be an https address without a name or password in it`);
+  if (u.protocol !== 'https:' || u.username || u.password) throw new TubError(400, `${name} must be an https address without a username or password`);
   return u.href;
 }
 

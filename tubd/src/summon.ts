@@ -60,7 +60,7 @@ export function readSteps(raw: unknown, cardTitle: (card: string, tub: string | 
         return { type: 'secret', key, title: words(`${at}.title`, o.title, 80) ?? key, ...(about ? { about } : {}), ...(url ? { url } : {}), ...(o.replace === true ? { replace: true as const } : {}) };
       }
       case 'choice': case 'text': case 'todo':
-        throw new TubError(400, `${at}: ask the owner this in your own chat, where they already talk to you. Tubs only takes settings (card) and keys (secret).`);
+        throw new TubError(400, `${at}: ask the owner in your own chat. Tubs accepts only settings (card) and keys (secret).`);
       default:
         throw new TubError(400, `${at}.type must be card or secret`);
     }

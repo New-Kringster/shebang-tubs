@@ -98,7 +98,7 @@ export function summoner(ui) {
   /** @param {Summon} r */
   function open(r) {
     const results = [...r.results];
-    const many = r.steps.length > 1;
+    const many = () => r.steps.length > 1;
     /** The app this sets up; an agent's request has none. */
     const app = r.tub;
     /** Set up before it opened: the owner says when it is done, not tubd. */
@@ -151,13 +151,11 @@ export function summoner(ui) {
         finish();
         const no = app ? api('PUT', `/v1/tubs/${app}/setup`, { state: 'later' }) : tell('closed');
         no.then(() => {
-          const waits = app && (r.hold || r.update);
+          if (!app) return ui.toast('Request closed.');
           // It can be opened again from the app's page, but not by itself.
-          if (waits) {
-            aside.add(r.id);
-            gone.delete(r.id);
-          }
-          ui.toast(!app ? 'Request closed.' : waits ? `Finish setup any time from ${app}’s page.` : 'Setup closed.');
+          aside.add(r.id);
+          gone.delete(r.id);
+          ui.toast(r.update ? `Finish the update later from ${app}’s page.` : `Finish setup any time from ${app}’s page.`);
         }, () => {
           // tubd didn't hear it: it stays in the bar, to close again.
           gone.delete(r.id);
@@ -169,6 +167,23 @@ export function summoner(ui) {
     });
     // A link inside a card goes somewhere: let the owner see it, and keep this in the bar.
     addEventListener('hashchange', leave);
+
+    /** What tubd asks now: steps it no longer has are done, and new ones join. `again`: an answered one it still asks is open. @param {Summon} fresh @param {boolean} [again] */
+    const learn = (fresh, again) => {
+      r.saved = fresh.saved;
+      r.hold = fresh.hold;
+      for (const [i, s] of r.steps.entries()) if (!fresh.steps.some((x) => x.id === s.id)) results[i] ??= { state: 'done' };
+      for (const s of fresh.steps) {
+        const i = r.steps.findIndex((x) => x.id === s.id);
+        if (i < 0) {
+          r.steps.push(s);
+          results.push(null);
+        } else if (again || results[i] === null) {
+          r.steps[i] = s;
+          results[i] = null;
+        }
+      }
+    };
 
     /** One answer at a time: Skip can't overtake a key being saved. @param {() => Promise<void>} work */
     const once = async (work) => {
@@ -189,7 +204,15 @@ export function summoner(ui) {
         : await tell(so.includes(null) ? 'open' : 'done', so);
       results[mine] = result;
       if (over) return;
-      const more = results.indexOf(null);
+      let more = results.indexOf(null);
+      // tubd has more to ask than when this opened: another version came, or a value went.
+      if (app && more < 0 && said?.state === 'open') {
+        const got = /** @type {Summon[]} */ (await api('GET', '/v1/ui/requests')).find((x) => x.id === r.id);
+        if (over) return;
+        if (!got) return drop();
+        learn(got, true);
+        more = results.indexOf(null);
+      }
       if (more >= 0 && said?.state !== 'done') {
         at = more;
         return draw();
@@ -199,7 +222,7 @@ export function summoner(ui) {
       ui.toast(!app ? `Done. ${r.agent} can carry on.`
         : said?.starts ? `${app} is starting.`
           : said?.updates ? `Updating ${app}.`
-            : r.update ? `Saved. Deploy the update to ${app} again.` : `${app} is set up.`);
+            : r.update ? `Settings saved. Try updating ${app} again.` : `${app} is set up.`);
     };
 
     function draw() {
@@ -210,7 +233,7 @@ export function summoner(ui) {
       if (!step) return;
       const error = h('div', { role: 'alert' });
       const fail = (/** @type {unknown} */ err) => error.replaceChildren(ui.errorBox(err));
-      const head = ui.headline([[app ? (r.update ? `${app} has an update` : `Set up ${app}`) : `${r.agent} needs you`, many && `${mine + 1} of ${r.steps.length}`, !app && step.type === 'card' && step.tub].filter(Boolean).join(' · '), step.title]);
+      const head = ui.headline([[app ? (r.update ? `${app} has an update` : `Set up ${app}`) : `${r.agent} needs you`, many() && `${mine + 1} of ${r.steps.length}`, !app && step.type === 'card' && step.tub].filter(Boolean).join(' · '), step.title]);
       head.id = 'summon-title';
       head.tabIndex = -1;
       const words = (step.type === 'card' ? step.why : undefined) ?? step.about ?? (mine === 0 ? r.why : undefined);
@@ -218,7 +241,7 @@ export function summoner(ui) {
       d.classList.toggle('summon-wide', !!view.wide);
       const { send } = view;
       const go = send && h('button', { class: 'btn btn-primary', type: 'submit', disabled: !send.ready() }, send.label);
-      const skip = (app ? !step.required : many) ? h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => press(() => next(mine, { state: 'skipped' })) }, 'Skip') : null;
+      const skip = (app ? !step.required : many()) ? h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => press(() => next(mine, { state: 'skipped' })) }, 'Skip') : null;
       /** @param {() => Promise<void>} work */
       const press = (work) => once(async () => {
         for (const b of [go, skip]) if (b) b.disabled = true;
@@ -373,7 +396,7 @@ export function summoner(ui) {
           return;
         }
         // A step answered in another window is answered here too.
-        if (app) r.steps.forEach((s, i) => { if (!fresh.steps.some((x) => x.id === s.id)) results[i] ??= { state: 'done' }; });
+        if (app) learn(fresh);
         else fresh.results.forEach((x, i) => { results[i] ??= x; });
         const more = results.indexOf(null);
         if (results[at] && more >= 0) {

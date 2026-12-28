@@ -2,16 +2,19 @@
 // whatever else would start it, and an update that asks for more. Run:
 // node test/setup-docker.ts (needs Docker, 7z and busybox:1.36).
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { SharedKeys } from '../src/keys.ts';
 import { setProjectPrefix } from '../src/override.ts';
 import { run } from '../src/run.ts';
 import { TubStore } from '../src/store.ts';
 
 const root = await mkdtemp(path.join(os.tmpdir(), 'tubd-setup-docker-'));
 setProjectPrefix('tubdsetup-');
-const make = () => new TubStore({ dir: root, hostAddress: 'localhost', portRange: [21860, 21869] });
+const keys = new SharedKeys(path.join(root, '.tubd'));
+const make = () => new TubStore({ dir: root, hostAddress: 'localhost', portRange: [21860, 21869], keys });
 let store = make();
 const step = (s: string) => console.log(`- ${s}`);
 const get = async (port: number, want: string) => {
@@ -24,11 +27,11 @@ const get = async (port: number, want: string) => {
   assert.equal(t?.trim(), want);
 };
 const containers = async (tub: string) => (await run('docker', ['ps', '-aq', '--filter', `label=com.docker.compose.project=tubdsetup-${tub}`])).trim();
-const zipOf = async (name: string, meta: string) => {
+const zipOf = async (name: string, meta: string, compose?: string) => {
   const src = path.join(root, `src-${name}-${Math.random().toString(36).slice(2)}`);
   await mkdir(src, { recursive: true });
   await writeFile(path.join(src, 'tub.yaml'), `name: ${name}\npublic: { service: web, port: 80 }\n${meta}`);
-  await writeFile(path.join(src, 'compose.yaml'), ['services:', '  web:', '    image: busybox:1.36', '    environment:', '      PLAN: ${PLAN:-none}', '      NAME: ${NAME:-none}', '    command: ["sh", "-c", "mkdir -p /w; echo \\"$$PLAN $$NAME\\" > /w/index.html; httpd -f -p 80 -h /w"]', '    stop_grace_period: 0s', ''].join('\n'));
+  await writeFile(path.join(src, 'compose.yaml'), compose ?? ['services:', '  web:', '    image: busybox:1.36', '    environment:', '      PLAN: ${PLAN:-none}', '      NAME: ${NAME:-none}', '    command: ["sh", "-c", "mkdir -p /w; echo \\"$$PLAN $$NAME\\" > /w/index.html; httpd -f -p 80 -h /w"]', '    stop_grace_period: 0s', ''].join('\n'));
   const zip = `${src}.zip`;
   await run('7z', ['a', '-tzip', '-bso0', '-bsp0', zip, '.'], { cwd: src });
   return zip;
@@ -46,7 +49,7 @@ try {
   assert.deepEqual(d.setup?.steps.map((s) => s.keys), [['PLAN'], ['NAME']]);
   assert.equal(await containers('shop'), '');
   assert.equal((await store.waitHealthy('shop', { timeoutMs: 5000 })).state, 'setup');
-  await assert.rejects(store.start('shop'), /can't start before it is set up/);
+  await assert.rejects(store.start('shop'), /needs these before it can start/);
 
   step('nor by a restart of tubd, a redeploy, a value or a limit');
   store = make();
@@ -81,9 +84,42 @@ try {
   const f = await store.deploy('known', await zipOf('known', `setup: [${PLAN}, ${NAME}]\n`), undefined, 'agent');
   assert.equal((await store.setEnvKeys('known', { PLAN: 'once' }, { apply: true, by: 'agent' })).applied, true);
   await get(f.port!, 'once none');
+  for (let i = 0; i < 40 && !(await store.setups()).some((s) => s.tub === 'known'); i++) await new Promise((r) => setTimeout(r, 100));
   assert.deepEqual((await store.setups()).find((s) => s.tub === 'known')?.steps.map((x) => x.id), ['NAME'], 'the optional one is still asked');
+
+  step('a compose file that insists on a value is read before there is one, and built again with it');
+  const strict = 'services:\n  web:\n    build: { context: ., dockerfile_inline: "FROM busybox:1.36\\nARG WHO\\nRUN mkdir /w && echo $$WHO > /w/index.html\\n", args: { WHO: "${WHO:?tell us}" } }\n    command: [httpd, -f, -p, "80", -h, /w]\n    stop_grace_period: 0s\n    depends_on: [side]\n  side:\n    image: busybox:1.36\n    command: [sleep, "1000"]\n    stop_grace_period: 0s\n  export:\n    image: busybox:1.36\n    profiles: [tub-export]\n    depends_on: [side]\n    command: ["true"]\n';
+  const g = await store.deploy('strict', await zipOf('strict', 'needs: [{ key: WHO, required: true }]\n', strict), undefined, 'agent');
+  assert.equal(g.setup?.hold, true);
+  await writeFile(path.join(root, 'tubs', 'strict', 'data.txt'), 'x');
+
+  step('a snapshot or an export of it starts nothing');
+  await store.snapshot('strict').catch((e: Error) => assert.match(e.message, /no data|nothing/i));
+  await rm(await store.export('strict'), { force: true });
+  assert.equal(await containers('strict'), '');
+  await store.answerSetup('strict', { step: 'values', state: 'done', answer: { WHO: 'Sam' } });
+  await get(g.port!, 'Sam');
+
+  step('somebody else\'s app stays theirs through an export, and gets a shared key only from its owner');
+  await keys.set('API_KEY', 'the-owners');
+  const own = await store.deploy('own', await zipOf('own', 'needs: [API_KEY]\n'), undefined, 'agent');
+  assert.equal(own.setup, undefined, 'the owner\'s own app gets it');
+  const file = path.join(store.stateDir, 'state.json');
+  const state = JSON.parse(await readFile(file, 'utf8'));
+  state.tubs.easy.outside = true;
+  await writeFile(file, JSON.stringify(state));
+  const again = await store.export('easy', { template: true });
+  const sub = await store.deploy('copy', again, undefined, 'agent');
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).tubs.copy.outside, true);
+  assert.equal(existsSync(path.join(root, 'tubs', 'copy', '.tubd-outside')), false);
+  assert.equal(sub.setup?.hold, false);
+
+  step('what the owner uploads asks first, even for what is optional');
+  assert.equal((await store.deploy('mine', await zipOf('mine', `setup: [${NAME}]\n`), undefined, 'owner')).setup?.hold, true);
+  await assert.rejects(store.deploy('mine', await zipOf('mine', `setup: [${NAME}]\n`), undefined, 'controller'), /has not set it up yet/);
+  assert.equal(await containers('mine'), '');
   console.log('ok');
 } finally {
-  for (const t of ['shop', 'easy', 'known']) await store.remove(t).catch(() => undefined);
+  for (const t of ['shop', 'easy', 'known', 'strict', 'own', 'copy', 'mine']) await store.remove(t).catch(() => undefined);
   await rm(root, { recursive: true, force: true }).catch(() => undefined);
 }

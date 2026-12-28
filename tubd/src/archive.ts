@@ -6,6 +6,8 @@ import path from 'node:path';
 import { run } from './run.ts';
 
 export const RUN_GUIDE = 'HOW-TO-RUN.md';
+/** In the export of an app somebody else wrote, so the tub it becomes somewhere else is still theirs (TubRecord.outside). */
+export const OUTSIDE_MARK = '.tubd-outside';
 
 export interface ZipInput {
   tubDir: string;

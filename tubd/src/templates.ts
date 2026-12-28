@@ -255,6 +255,13 @@ export function convertCoolify(slug: string, text: string, source: string): Temp
   };
 }
 
+/** Its tub.yaml with the values someone has to give, which its setup asks for; required where its compose file won't run without. */
+function withNeeds(yaml: string, t: Template): string {
+  if (!t.needs.length || 'needs' in (parse(yaml) as Obj)) return yaml;
+  const compose = t.files['compose.yaml'] ?? '';
+  return `${yaml.replace(/\n*$/, '\n')}${stringify({ needs: t.needs.map((key) => (new RegExp(`\\$\\{${key}:?\\?`).test(compose) ? { key, required: true } : key)) })}`;
+}
+
 /** init.sh: writes .env with fresh secrets when there is none, and an empty line for each value someone must give. */
 export function initScript(secrets: Record<string, string>, needs: string[]): string {
   const lines = [
@@ -359,7 +366,7 @@ export class Templates {
       const at = path.join(dir, f);
       if (!at.startsWith(dir + path.sep)) throw new TubError(400, `template file ${f} is outside the tub`);
       await mkdir(path.dirname(at), { recursive: true });
-      await writeFile(at, f === 'tub.yaml' ? t.files[f]!.replace(/^name: .*$/m, `name: ${name}`) : text, f.endsWith('.sh') ? { mode: 0o755 } : {});
+      await writeFile(at, f === 'tub.yaml' ? withNeeds(t.files[f]!.replace(/^name: .*$/m, `name: ${name}`), t) : text, f.endsWith('.sh') ? { mode: 0o755 } : {});
     }
     await writeFile(path.join(dir, '.env'), generateEnv(t, env), { mode: 0o600 });
     return t;

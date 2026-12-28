@@ -19,7 +19,7 @@ auth: shebang                         # sign-in for the app's users; see the acc
 account: /settings/account            # the app's account page; required with auth: shebang
 shebang: [mqtt, turn, email]          # Shebang services; see the services topic
 # relay: [mqtt, turn]               # Use instead of shebang for a fleet relay. See the relay topic.
-needs: [SMTP_HOST, {key: API_KEY, about: from the provider's settings, required: true}]  # .env keys only the owner has; required: it does not start without it
+needs: [SMTP_HOST, {key: API_KEY, about: from the provider's settings, required: true}]  # .env keys the app needs from outside; required: it does not start without it
 setup: [...]                          # what to ask the owner before the first start; see Setup below
 tasks: [{name: digest, service: app, command: "php artisan digest", schedule: "0 8 * * *"}]  # scheduled commands
 tags: [media]                         # filing on the owner's tubs page
@@ -29,11 +29,11 @@ widgets: [...]                        # see Widgets below
 pages: [...]
 ```
 
-- `needs` lists the .env keys the app can't run without and init can't
-  make (an outside API key, a mail server). Tubs asks the owner for the ones
-  that are empty. `{key: API_KEY, required: true}` makes it a must: a new
-  tub waits for it before it starts, and an update that adds it is refused
-  while the version before keeps running. Fill in what you know with `env
+- `needs` lists the .env keys that `init` can't generate (an outside API key,
+  a mail server). Tubs asks for the empty ones. Mark a key `required: true`
+  (`{key: API_KEY, required: true}`) to keep the app from starting without
+  it. If an update needs a missing required key, the current version keeps
+  running until the key is there and the update succeeds. Fill in what you know with `env
   <tub> KEY=value --apply`, or at the first deploy with `deploy <dir>
   --add-env <file>` (keys the tub has no value for yet; it never replaces
   one). Deploys never carry the folder's .env. A shared key (`keys`) of the
@@ -54,8 +54,8 @@ pages: [...]
 ## Setup
 
 What an app needs from its owner before it can run: a decision, a key, an
-account somewhere else. Tubs asks for it in a popup on first launch, one step
-at a time, and starts the app after the last one. Write `setup` when an app
+account somewhere else. Tubs asks one step at a time in a popup. If a step is
+required, the app starts after the last one. Write `setup` when an app
 is meant for other people, or when names in `needs` don't explain themselves.
 
 ```yaml
@@ -70,8 +70,8 @@ setup:
 
 - `choice` (2 to 8 options, `many: true` for several, joined by commas),
   `text` and `secret` write their answer to `key` in .env. Use `secret` for
-  anything private: it is typed out of sight.
-- `todo` is something to do elsewhere. `card` opens a card of Tubs: `github`,
+  anything private: Tubs hides what the owner types.
+- `todo` is something to do elsewhere. `card` opens a Tubs settings card: `github`,
   `services` (Shebang services) or `tub-addresses`.
 - `about` is one line of help and `url` an https page to open. Write for a
   person who has never seen the app: short, plain, no variable names.
@@ -79,7 +79,7 @@ setup:
   Everything else can be skipped, so give it a default in the app.
 - At most 12 steps. Ask only what you can't generate (`init`) or default.
   Keys in `needs` without a step are asked for together at the end.
-- A key that has a value already is not asked for.
+- Tubs skips keys that already have a value.
 
 After a deploy, `setup` in the answer lists what is left and `link` opens it.
 Set what you know with `env <tub> KEY=value --apply` and give the owner the

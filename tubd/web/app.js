@@ -24,7 +24,7 @@ import { summoner } from './summon.js';
 
 /**
  * @typedef {{ service: string, state: string, health: string, exitCode: number }} Service
- * @typedef {{ name: string, site?: { assets?: string, entry?: string, kv?: boolean }, port?: number, url?: string, domain?: string, leaderUrl?: string, publicUrl?: string, publics?: { service: string, port: number, hostPort?: number, url?: string, addresses: string[] }[], paused?: string[], gate?: { user: string, since: string }, maintenance?: { message?: string, since: string }, external?: { url: string, via?: string, service: string }[], icon?: string, iconUrl?: string, color?: string, app?: string, authProvider?: string, authClaimable?: boolean, createdAt: string, services: Service[], activity?: string, version?: string, source?: TubSource, mesh?: string, meshWanted?: boolean, meshOff?: boolean, tags?: string[], group?: string, project?: string, limits?: TubLimits, disk?: 'btrfs' | 'sparse', setup?: { hold: boolean, update?: boolean } }} Tub
+ * @typedef {{ name: string, site?: { assets?: string, entry?: string, kv?: boolean }, port?: number, url?: string, domain?: string, leaderUrl?: string, publicUrl?: string, publics?: { service: string, port: number, hostPort?: number, url?: string, addresses: string[] }[], paused?: string[], gate?: { user: string, since: string }, maintenance?: { message?: string, since: string }, external?: { url: string, via?: string, service: string }[], icon?: string, iconUrl?: string, color?: string, app?: string, authProvider?: string, authClaimable?: boolean, createdAt: string, services: Service[], activity?: string, version?: string, source?: TubSource, mesh?: string, meshWanted?: boolean, meshOff?: boolean, tags?: string[], group?: string, project?: string, limits?: TubLimits, disk?: 'btrfs' | 'sparse', setup?: { hold: boolean, update?: boolean, later?: boolean } }} Tub
  * @typedef {{ kind: 'btrfs' | 'sparse' | 'folder', reason?: string, on: boolean }} MachineDisks
  * @typedef {{ kind: 'btrfs' | 'sparse' | 'folder', usedBytes: number | null, allocatedBytes?: number, sizeBytes?: number, maxBytes?: number, mounted?: boolean, machine: MachineDisks }} DiskInfo
  * @typedef {{ t: string, visitors: number, pageviews: number }} AnalyticsPoint
@@ -4303,7 +4303,7 @@ function templateDialog(t) {
       },
       error,
       h('label', { class: 'field' }, h('span', {}, 'Name'), name, nameHint),
-      t.needs.length ? h('p', { class: 'muted small tpl-asks' }, 'Its settings come next.') : null,
+      t.needs.length ? h('p', { class: 'muted small tpl-asks' }, 'You’ll set it up next.') : null,
       filesFold,
       note,
       h('div', { class: 'actions' }, submit),
@@ -7450,7 +7450,8 @@ function tubWarnings(name) {
         const title = messages.length > 2 ? messages[0] + ' and ' + (messages.length - 1) + ' more services' : messages.join('  /  ');
         return messages.length ? [{ kind: 'services', tone, title }] : [];
       });
-      if (tub.setup) problems.unshift({ kind: 'setup', tone: tub.setup.hold ? 'warn' : 'info', title: tub.setup.hold ? 'Finish setup to start it' : tub.setup.update ? 'An update needs new settings' : 'Settings to finish' });
+      // Optional settings put aside stay a press away (the gear), without a notice.
+      if (tub.setup && (tub.setup.hold || tub.setup.update || !tub.setup.later)) problems.unshift({ kind: 'setup', tone: tub.setup.hold ? 'warn' : 'info', title: tub.setup.hold ? 'Finish setup to start it' : tub.setup.update ? 'An update needs new settings' : 'Optional settings' });
       draw();
     },
     /** @param {LimitsInfo | null} info */
@@ -11685,6 +11686,7 @@ function sourceDialog(name, src, after) {
               toast(r.published ? `${full} holds this tub now` : `Following ${full}`);
               if (after) await after();
               else location.hash = `#/tub/${encodeURIComponent(target)}`;
+              if (r.deploy?.setup) setUp(target);
             } catch (err) {
               slip.done(false, err instanceof Error ? err.message : String(err));
               error.replaceChildren(errorBox(err));
@@ -12491,11 +12493,12 @@ function deployDialog(existing) {
             });
             slip.done(true);
             close();
-            toast(r.created ? 'A new tub.' : 'The code is new; its data was kept.');
+            if (!r.setup) toast(r.created ? 'A new tub.' : 'The code is new; its data was kept.');
             for (const w of r.warnings ?? []) slip.note(`Note${w.service ? ` on ${w.service}` : ''}: ${w.message}`);
             const target = `#/tub/${encodeURIComponent(r.name)}`;
             if (location.hash === target) route();
             else location.hash = target; // hashchange routes
+            if (r.setup) setUp(r.name);
           } catch (err) {
             slip.done(false, err instanceof Error ? err.message : String(err));
             error.replaceChildren(errorBox(err));

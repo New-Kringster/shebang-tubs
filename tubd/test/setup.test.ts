@@ -32,13 +32,16 @@ setup:
 needs: [STRIPE_SECRET_KEY, SMTP_HOST, { key: SMTP_PASSWORD, about: from your mail provider }]
 `;
 const steps = (yaml: string) => setupOf(parseMeta(`name: app\npublic: { service: app, port: 80 }\n${yaml}`));
-const open = (env: string, seen: string[] = [], card = false) => openSteps(setupOf(parseMeta(SHOP)), parseEnv(env), seen, () => card).map((s) => s.id);
+/** A to-do is named by its words; here it is just 'todo'. */
+const TODO = setupOf(parseMeta(SHOP)).find((s) => s.type === 'todo')!.id;
+const brief = (id: string) => (id === TODO ? 'todo' : id);
+const open = (env: string, seen: string[] = [], card = false) => openSteps(setupOf(parseMeta(SHOP)), parseEnv(env), seen.map((s) => (s === 'todo' ? TODO : s)), () => card).map((s) => brief(s.id));
 
 describe('setup in tub.yaml', () => {
   it('reads each kind, and asks for the rest of needs last', () => {
     const all = setupOf(parseMeta(SHOP));
-    assert.deepEqual(all.map((s) => [s.id, s.type, !!s.required]), [
-      ['PLAN', 'choice', true], ['SHOP_NAME', 'text', false], ['STRIPE_SECRET_KEY', 'secret', true], ['todo-1', 'todo', false], ['card-tub-addresses', 'card', false], ['values', 'values', false],
+    assert.deepEqual(all.map((s) => [brief(s.id), s.type, !!s.required]), [
+      ['PLAN', 'choice', true], ['SHOP_NAME', 'text', false], ['STRIPE_SECRET_KEY', 'secret', true], ['todo', 'todo', false], ['card-tub-addresses', 'card', false], ['values', 'values', false],
     ]);
     assert.deepEqual((all[5] as Extract<SetupStep, { type: 'values' }>).fields, [{ key: 'SMTP_HOST' }, { key: 'SMTP_PASSWORD', about: 'from your mail provider', hidden: true }]);
   });
@@ -59,7 +62,7 @@ describe('setup in tub.yaml', () => {
     const bad: [string, RegExp][] = [
       ['setup: hello', /tub\.yaml setup must be a list/],
       ['setup: [{ type: html, title: x }]', /must be choice, text, secret, todo or card/],
-      ['setup: [{ type: text, key: API_KEY, title: x }]', /make it a secret step/],
+      ['setup: [{ type: text, key: API_KEY, title: x }]', /Use secret instead of text/],
       ['setup: [{ type: text, key: A, title: x }, { type: secret, key: A }]', /asks for A twice/],
       ['setup: [{ type: card, card: account }]', /must be one of github, services, tub-addresses/],
       ['setup: [{ type: secret, key: K, url: "http://example.com" }]', /https/],
@@ -73,9 +76,26 @@ describe('setup in tub.yaml', () => {
   });
 
   it('asks only for what is missing', () => {
-    assert.deepEqual(open(''), ['PLAN', 'SHOP_NAME', 'STRIPE_SECRET_KEY', 'todo-1', 'card-tub-addresses', 'values']);
-    assert.deepEqual(open('PLAN=once\nSTRIPE_SECRET_KEY=\nSMTP_HOST=mail\n', ['SHOP_NAME', 'todo-1'], true), ['STRIPE_SECRET_KEY', 'values']);
-    assert.deepEqual(open('PLAN=once\nSTRIPE_SECRET_KEY=sk\n', ['SHOP_NAME', 'todo-1', 'values'], true), []);
+    assert.deepEqual(open(''), ['PLAN', 'SHOP_NAME', 'STRIPE_SECRET_KEY', 'todo', 'card-tub-addresses', 'values']);
+    assert.deepEqual(open('PLAN=once\nSTRIPE_SECRET_KEY=\nSMTP_HOST=mail\n', ['SHOP_NAME', 'todo'], true), ['STRIPE_SECRET_KEY', 'values']);
+    assert.deepEqual(open('PLAN=once\nSTRIPE_SECRET_KEY=sk\n', ['SHOP_NAME', 'todo', 'values'], true), []);
+  });
+
+  it('takes "required" from either place, and seen only for what may be missing', () => {
+    const both = steps('setup: [{ type: secret, key: API_KEY }]\nneeds: [{ key: API_KEY, required: true }]');
+    assert.deepEqual(both.map((s) => [s.id, s.required]), [['API_KEY', true]]);
+    // Answered, then its value went: it is asked again.
+    assert.deepEqual(openSteps(both, parseEnv(''), ['API_KEY'], () => false).map((s) => s.id), ['API_KEY']);
+    assert.deepEqual(open('', ['SHOP_NAME']).includes('SHOP_NAME'), false);
+    // Another version's to-do is another to-do.
+    const [a, b] = ['Turn on payouts', 'Verify your bank'].map((t) => steps(`setup: [{ type: todo, title: ${t}, required: true }]`));
+    assert.equal(openSteps(a!, parseEnv(''), [a![0]!.id], () => false).length, 0);
+    assert.equal(openSteps(b!, parseEnv(''), [a![0]!.id], () => false).length, 1);
+  });
+
+  it('types a connection string out of sight, and an address in the open', () => {
+    for (const k of ['DATABASE_URL', 'REDIS_URL', 'SESSION', 'MONGO_URI']) assert.throws(() => steps(`setup: [{ type: text, key: ${k}, title: x }]`), /looks like a secret/, k);
+    for (const k of ['SITE_URL', 'ADMIN_EMAIL', 'SMTP_HOST', 'TIMEZONE']) assert.equal(steps(`setup: [{ type: text, key: ${k}, title: x }]`).length, 1, k);
   });
 
   it('takes only answers to what was asked', () => {
@@ -179,7 +199,7 @@ describe('answering, over HTTP', () => {
     assert.equal(left.hold, true);
     assert.match(left.link, /#\/ask\/setup-shop$/);
     assert.deepEqual(left.steps[0], { type: 'choice', title: 'How should people pay?', keys: ['PLAN'], required: true });
-    assert.match((await call(who, 'POST', '/v1/tubs/shop/start')).body.error, /Still needed: PLAN, STRIPE_SECRET_KEY/);
+    assert.match((await call(who, 'POST', '/v1/tubs/shop/start')).body.error, /needs these before it can start: PLAN, STRIPE_SECRET_KEY/);
     await store.setEnvKeys('shop', { PLAN: 'once' }, { by: 'agent' });
     assert.deepEqual((await call(who, 'GET', '/v1/tubs/shop/setup')).body.steps[0].keys, ['SHOP_NAME']);
   });
@@ -188,6 +208,48 @@ describe('answering, over HTTP', () => {
     const r = await store.settle('shop', { name: 'shop', created: false } as DeployResult, { wait: true, onFailure: 'revert' });
     assert.equal(r.health?.state, 'setup');
     assert.equal(r.reverted, undefined);
+  });
+
+  it('writes an answer so Compose reads what was typed, and only once', async () => {
+    await writeFile(path.join(tub('shop'), '.env'), 'SHOP_NAME=\nA=1\nSHOP_NAME=\n');
+    assert.equal((await answer({ step: 'SHOP_NAME', state: 'done', answer: 'North #2 $HOME' })).status, 200);
+    assert.deepEqual(await env('shop'), { SHOP_NAME: 'North #2 $HOME', A: '1' });
+  });
+
+  it('a new shared key replaces the old one only where the owner gave it', async () => {
+    await writeFile(path.join(tub('theirs'), '.env'), 'STRIPE_SECRET_KEY=sk-the-owners\n');
+    await answer({ step: 'STRIPE_SECRET_KEY', state: 'done', saved: ['STRIPE_SECRET_KEY'] });
+    await store.setSharedKey('STRIPE_SECRET_KEY', 'sk-new');
+    assert.equal((await env('shop')).STRIPE_SECRET_KEY, 'sk-new');
+    assert.equal((await env('theirs')).STRIPE_SECRET_KEY, 'sk-the-owners', 'it had the same value, but nobody said it may follow');
+    await store.setSharedKey('STRIPE_SECRET_KEY', 'sk-the-owners');
+  });
+
+  it('stays off while its tub.yaml can\'t be read', async () => {
+    await writeFile(path.join(tub('shop'), 'tub.yaml'), 'name: [broken');
+    await assert.rejects(store.start('shop'), /tub\.yaml can't be read/);
+    await store.setEnvKeys('shop', { A: 'b' }, { apply: true });
+    assert.deepEqual(await list(), []);
+    assert.equal(JSON.parse(await readFile(path.join(store.stateDir, 'state.json'), 'utf8')).tubs.shop.setup.hold, true);
+  });
+
+  it('what a restart cut off after the last answer is carried on, once', async () => {
+    const file = path.join(store.stateDir, 'state.json');
+    const state = JSON.parse(await readFile(file, 'utf8'));
+    state.tubs.mine.setup = { seen: ['values'], at: '2026-12-28T00:00:00Z', go: 'start' };
+    await writeFile(file, JSON.stringify(state));
+    assert.equal((await store.get('mine')).setup, undefined, 'nothing is left to ask');
+    let starts = 0;
+    const real = store.start;
+    store.start = async () => { starts++; };
+    try {
+      await Promise.all([store.settleSetups(), store.settleSetups()]);
+      for (let i = 0; i < 100 && JSON.parse(await readFile(file, 'utf8')).tubs.mine.setup; i++) await new Promise((r) => setTimeout(r, 20));
+    } finally {
+      store.start = real;
+    }
+    assert.equal(starts, 1);
+    assert.equal(JSON.parse(await readFile(file, 'utf8')).tubs.mine.setup, undefined);
   });
 
   it('put aside it stays, and stops opening by itself', async () => {

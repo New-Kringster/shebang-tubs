@@ -129,6 +129,21 @@ const checks: Record<string, () => Promise<void>> = {
     assert.deepEqual(tubd.answers.map((a) => a.state), ['done', 'later', 'done']);
     await ctx.close();
   },
+  async 'asks what another version added, and can be opened again after'() {
+    const { ctx, tubd, page } = await open({ hold: true, steps: [PLAN] });
+    await popup(page).waitFor();
+    await pick(page, 'Once');
+    // Redeployed as the owner answers: tubd has one more.
+    tubd.setup!.steps.push(NAME);
+    await button(page, 'Start').click();
+    await popup(page).getByText('What is it called?').waitFor();
+    await popup(page).getByText('2 of 2').waitFor();
+    await popup(page).locator('input').fill('Shop');
+    await button(page, 'Start').click();
+    await page.getByText('flashdeck is starting.').waitFor();
+    assert.deepEqual(tubd.answers.map((a) => a.step), ['PLAN', 'SHOP_NAME']);
+    await ctx.close();
+  },
   async 'an agent still filling it in is not interrupted'() {
     const { ctx, page } = await open({ hold: true, quiet: true, steps: [NAME] });
     await page.locator('.agent-bar:not([hidden])').getByText('Set up flashdeck').waitFor();

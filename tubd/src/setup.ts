@@ -5,6 +5,7 @@
 //
 // The words come from whoever wrote the app: short, plain text, and nothing
 // that could be taken for Tubs asking (the popup names the app).
+import { createHash } from 'node:crypto';
 import type { EnvNeed } from './env.ts';
 import { TubError } from './errors.ts';
 import { envKey, link, must, only, stepList, words, type Fields, type Option } from './steps.ts';
@@ -44,6 +45,8 @@ export interface SetupRecord {
   template?: string;
   /** An update was refused for these; the version before it still runs. */
   update?: SetupStep[];
+  /** Answered, and about to be started (or updated): kept until that was tried, so a restart of tubd in between doesn't lose it. */
+  go?: 'start' | 'update';
 }
 
 export const MAX_SETUP = 12;
@@ -52,21 +55,21 @@ export const AGENT_MS = 60_000;
 export const VALUES = 'values';
 
 /** Names whose value nobody should read over a shoulder. */
-const HIDDEN = /KEY|SECRET|TOKEN|PASS|PWD|PRIVATE|CRED|SALT|DSN|JWT|COOKIE/i;
+const HIDDEN = /KEY|SECRET|TOKEN|PASS|PWD|PRIVATE|CRED|SALT|DSN|JWT|COOKIE|SESSION|SEED|CRYPT|WEBHOOK|CONN(ECTION)?_?STR|(^|_)(DB|DATABASE|MONGO|MONGODB|POSTGRES|POSTGRESQL|MYSQL|MARIADB|REDIS|AMQP|SMTP)_(UR[IL]|CONNECTION)/i;
 export const hiddenKey = (key: string): boolean => HIDDEN.test(key);
 
 /** tub.yaml `setup`, read strictly: a mistake is refused at deploy, not found by the owner. */
 export function readSetup(raw: unknown): SetupStep[] {
   const out: SetupStep[] = [];
   for (const { at, o } of stepList(raw, MAX_SETUP, 'setup')) {
-    const step = readStep(at, o, out.filter((s) => s.type === 'todo').length + 1);
-    if (out.some((s) => s.id === step.id)) throw new TubError(400, `setup asks for ${step.id} twice`);
+    const step = readStep(at, o);
+    if (out.some((s) => s.id === step.id)) throw new TubError(400, `setup asks for ${step.type === 'todo' ? step.title : step.id} twice`);
     out.push(step);
   }
   return out;
 }
 
-function readStep(at: string, o: Fields, nth: number): SetupStep {
+function readStep(at: string, o: Fields): SetupStep {
   if (o.required !== undefined && typeof o.required !== 'boolean') throw new TubError(400, `${at}.required is true or false`);
   const about = words(`${at}.about`, o.about, 200);
   const more = { ...(about ? { about } : {}), ...(o.required === true ? { required: true as const } : {}) };
@@ -84,14 +87,14 @@ function readStep(at: string, o: Fields, nth: number): SetupStep {
         const id = words(`${at}.options[${n}].value`, v.value === undefined ? label : typeof v.value === 'object' ? v.value : String(v.value), 200);
         return { id: must(`${at}.options[${n}].value`, id), label, ...(said ? { about: said } : {}) };
       });
-      if (new Set(options.map((x) => x.id)).size !== options.length) throw new TubError(400, `${at}.options must differ from each other`);
+      if (new Set(options.map((x) => x.id)).size !== options.length) throw new TubError(400, `${at}: each option must have a unique value`);
       if (o.many === true && options.some((x) => x.id.includes(','))) throw new TubError(400, `${at}: with many, a value can't have a comma in it, because .env gets them joined by commas`);
       return { id: key, type: 'choice', key, title: title(), options, ...(o.many === true ? { many: true as const } : {}), ...more };
     }
     case 'text': {
       only(at, o, 'key', 'title', 'about', 'placeholder', 'required');
       const key = envKey(at, o.key);
-      if (hiddenKey(key)) throw new TubError(400, `${at}: ${key} looks like a secret, and a text step shows what is typed: make it a secret step`);
+      if (hiddenKey(key)) throw new TubError(400, `${at}: ${key} looks like a secret. Use secret instead of text to hide what the owner types`);
       const placeholder = words(`${at}.placeholder`, o.placeholder, 60);
       return { id: key, type: 'text', key, title: title(), ...(placeholder ? { placeholder } : {}), ...more };
     }
@@ -103,7 +106,9 @@ function readStep(at: string, o: Fields, nth: number): SetupStep {
     case 'todo': {
       only(at, o, 'title', 'about', 'url', 'required');
       const url = link(`${at}.url`, o.url);
-      return { id: `todo-${nth}`, type: 'todo', title: title(), ...(url ? { url } : {}), ...more };
+      const said = { title: title(), ...(url ? { url } : {}), ...more };
+      // Named by what it says: another version's to-do is not taken for one that was done.
+      return { id: `todo-${createHash('sha256').update(JSON.stringify(said)).digest('hex').slice(0, 10)}`, type: 'todo', ...said };
     }
     case 'card': {
       only(at, o, 'card', 'about', 'required');
@@ -118,7 +123,8 @@ function readStep(at: string, o: Fields, nth: number): SetupStep {
 
 /** Every step of an app: its own, then the keys in `needs` no step asks for. */
 export function setupOf(meta: { setup?: SetupStep[]; needs?: EnvNeed[] }): SetupStep[] {
-  const own = meta.setup ?? [];
+  const must = new Set((meta.needs ?? []).filter((n) => n.required).map((n) => n.key));
+  const own = (meta.setup ?? []).map((s) => ('key' in s && must.has(s.key) ? { ...s, required: true as const } : s));
   const asked = new Set(own.flatMap((s) => ('key' in s ? [s.key] : [])));
   const fields = (meta.needs ?? []).filter((n) => !asked.has(n.key)).map((n): SetupField => {
     const about = words('about', n.about?.slice(0, 200), 200);
@@ -136,11 +142,17 @@ export function askedKeys(meta: { setup?: SetupStep[]; needs?: EnvNeed[] }): Env
   return out;
 }
 
+/** Keys the app can't start without that have no value yet. */
+export function missingKeys(meta: { setup?: SetupStep[]; needs?: EnvNeed[] }, env: Map<string, string>): string[] {
+  return setupOf(meta).flatMap((s) => (s.type === 'values' ? s.fields.filter((f) => f.required).map((f) => f.key) : 'key' in s && s.required ? [s.key] : [])).filter((k) => !env.get(k));
+}
+
 /** The steps still to do: what has a value, was seen to or is done already is not asked. */
 export function openSteps(steps: SetupStep[], env: Map<string, string>, seen: string[], cardDone: (card: SetupCard) => boolean): SetupStep[] {
   const out: SetupStep[] = [];
   for (const s of steps) {
-    if (seen.includes(s.id) && !(s.type === 'values' && s.fields.some((f) => f.required && !env.get(f.key)))) continue;
+    // Seen is enough for what can be skipped, and for a to-do, which nothing else tells of. The rest has to be there.
+    if (seen.includes(s.id) && (s.type === 'values' ? !s.fields.some((f) => f.required && !env.get(f.key)) : s.type === 'todo' || !s.required)) continue;
     if (s.type === 'card') { if (!cardDone(s.card)) out.push(s); }
     else if (s.type === 'todo') out.push(s);
     else if (s.type === 'values') {
