@@ -18,7 +18,7 @@ import { InstanceSettings } from '../src/instance.ts';
 import { SharedKeys } from '../src/keys.ts';
 import { parseMeta } from '../src/meta.ts';
 import { openSteps, readAnswer, setupOf, type SetupStep } from '../src/setup.ts';
-import { TubStore } from '../src/store.ts';
+import { TubStore, type DeployResult } from '../src/store.ts';
 import { WebAssets } from '../src/web.ts';
 
 const SHOP = `name: shop
@@ -185,7 +185,7 @@ describe('answering, over HTTP', () => {
   });
 
   it('waiting for its owner is not a failure to revert', async () => {
-    const r = await store.settle('shop', { name: 'shop', created: false } as never, { wait: true, onFailure: 'revert' });
+    const r = await store.settle('shop', { name: 'shop', created: false } as DeployResult, { wait: true, onFailure: 'revert' });
     assert.equal(r.health?.state, 'setup');
     assert.equal(r.reverted, undefined);
   });

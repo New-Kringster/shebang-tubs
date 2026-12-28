@@ -122,7 +122,7 @@ const checks: Record<string, () => Promise<void>> = {
     await page.getByText('Finish setup any time from flashdeck’s page.').waitFor();
     await none(page, 5500);
     assert.equal(await page.locator('.agent-bar:not([hidden])').count(), 0, 'nor in the bar');
-    await page.getByRole('button', { name: 'Finish setup' }).click();
+    await page.getByRole('button', { name: 'Finish setup', exact: true }).click();
     await popup(page).getByText('Turn on payouts').waitFor();
     await button(page, 'Start').click();
     await gone(page);
