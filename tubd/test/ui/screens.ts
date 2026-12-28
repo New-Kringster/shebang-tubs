@@ -96,6 +96,17 @@ async function approveFullAccess(p: Page) {
   await p.waitForSelector('.host-revoke');
 }
 
+/** Flashdeck's setup, as far as the nth of its steps. */
+async function setupStep(p: Page, n: number): Promise<void> {
+  const d = p.locator('dialog.summon');
+  const go = async (then: string) => { await d.locator('.btn-primary').click(); await d.getByText(then).waitFor(); };
+  await d.locator('.head-choice').first().click();
+  await go('2 of 5');
+  if (n > 1) { await d.locator('input').fill('Flashdeck'); await go('3 of 5'); }
+  if (n > 2) { await d.locator('.head-choice').first().click(); await go('4 of 5'); }
+  if (n > 3) await go('5 of 5');
+}
+
 export const SCREENS: Screen[] = [
   { name: 'remote-off', mode: 'remote-off', hash: 'v1/remote-dashboard', ready: 'form input' },
   { name: 'remote-error', mode: 'remote-off', loopbackOnly: true, hash: 'v1/remote-dashboard', ready: 'form input', then: async (p) => {
@@ -1591,28 +1602,25 @@ export const SCREENS: Screen[] = [
   } },
   { name: 'ask-settings', mode: 'ask-settings', hash: '#/', ready: 'dialog.summon .lone-card', screenOnly: true },
   { name: 'ask-tub', mode: 'ask-tub', hash: '#/', ready: 'dialog.summon .lone-card', screenOnly: true },
-  { name: 'ask-choice', mode: 'ask-flow', hash: '#/', ready: 'dialog.summon .head-choice', screenOnly: true, then: async (p) => {
+  { name: 'ask-secret', mode: 'ask-flow', hash: '#/', ready: 'dialog.summon input[type=password]', screenOnly: true },
+  { name: 'ask-bar', mode: 'ask-quiet', hash: '#/', ready: '.agent-bar:not([hidden])' },
+  // An app asks for what it needs before it first starts.
+  { name: 'setup-choice', mode: 'setup-app', hash: '#/', ready: 'dialog.summon .head-choice', screenOnly: true, then: async (p) => {
     await p.locator('dialog.summon .head-choice').first().click();
   } },
-  { name: 'ask-text', mode: 'ask-flow', hash: '#/', ready: 'dialog.summon .head-choice', screenOnly: true, then: async (p) => {
-    await p.locator('dialog.summon .btn-quiet').click();
-    await p.waitForSelector('dialog.summon input[type=text]');
-  } },
-  { name: 'ask-secret', mode: 'ask-flow', hash: '#/', ready: 'dialog.summon .head-choice', screenOnly: true, then: async (p) => {
-    await p.locator('dialog.summon .btn-quiet').click();
-    await p.waitForSelector('dialog.summon input[type=text]');
-    await p.locator('dialog.summon .btn-quiet').click();
+  { name: 'setup-text', mode: 'setup-app', hash: '#/', ready: 'dialog.summon .head-choice', screenOnly: true, then: (p) => setupStep(p, 1) },
+  { name: 'setup-saved-key', mode: 'setup-app', hash: '#/', ready: 'dialog.summon .head-choice', screenOnly: true, then: (p) => setupStep(p, 2) },
+  { name: 'setup-other-key', mode: 'setup-app', hash: '#/', ready: 'dialog.summon .head-choice', screenOnly: true, then: async (p) => {
+    await setupStep(p, 2);
+    await p.locator('dialog.summon .head-choice').nth(1).click();
     await p.waitForSelector('dialog.summon input[type=password]');
   } },
-  { name: 'ask-todo', mode: 'ask-flow', hash: '#/', ready: 'dialog.summon .head-choice', screenOnly: true, then: async (p) => {
-    await p.locator('dialog.summon .btn-quiet').click();
-    await p.waitForSelector('dialog.summon input[type=text]');
-    await p.locator('dialog.summon .btn-quiet').click();
-    await p.waitForSelector('dialog.summon input[type=password]');
-    await p.locator('dialog.summon .btn-quiet').click();
-    await p.waitForSelector('dialog.summon form:not(:has(input)) .summon-link');
-  } },
-  { name: 'ask-bar', mode: 'ask-quiet', hash: '#/', ready: '.agent-bar:not([hidden])' },
+  { name: 'setup-todo', mode: 'setup-app', hash: '#/', ready: 'dialog.summon .head-choice', screenOnly: true, then: (p) => setupStep(p, 3) },
+  { name: 'setup-more', mode: 'setup-app', hash: '#/', ready: 'dialog.summon .head-choice', screenOnly: true, then: (p) => setupStep(p, 4) },
+  { name: 'setup-values', mode: 'setup-values', hash: '#/', ready: 'dialog.summon .summon-value', screenOnly: true },
+  { name: 'setup-update', mode: 'setup-update', hash: '#/', ready: 'dialog.summon .summon-value', screenOnly: true },
+  { name: 'setup-tub', mode: 'setup-later', hash: '#/tub/flashdeck', ready: '.hero-actions', screenOnly: true },
+  { name: 'setup-tubs', mode: 'setup-later', hash: '#/tubs', ready: '.tile', screenOnly: true },
   { name: 'settings-signin', hash: '#/settings/signin', ready: '.signin-row' },
   { name: 'settings-signin-no-services', mode: 'no-services', hash: '#/settings/signin', ready: '.signin-row:not(:has(details))' },
   // Clerk opened, about to share one app of the owner's.

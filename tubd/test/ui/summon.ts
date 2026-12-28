@@ -12,12 +12,11 @@ const ID = 'a5c0ffee1234';
 interface Ask { id: string; agent: string; title: string; why: string; steps: Record<string, unknown>[]; results: unknown[]; settled: boolean[]; state: string; quiet?: boolean }
 const ask = (steps: Record<string, unknown>[], more: Partial<Ask> = {}): Ask => ({ id: ID, agent: 'claude@laptop', title: String(steps[0]!.title), why: 'Notes can’t deploy.', steps, results: steps.map(() => null), settled: steps.map(() => false), state: 'waiting', ...more });
 const GITHUB = { type: 'card', card: 'github', title: 'GitHub' };
-const FLOW = [
-  { type: 'choice', title: 'How should people pay?', options: [{ id: 'once', label: 'Once' }, { id: 'monthly', label: 'Every month' }] },
-  { type: 'text', title: 'What should receipts say?' },
-  { type: 'secret', key: 'STRIPE_SECRET_KEY', title: 'Your Stripe key', url: 'https://dashboard.stripe.com/apikeys' },
-  { type: 'todo', title: 'Turn on payouts' },
-];
+const STRIPE = { type: 'secret', key: 'STRIPE_SECRET_KEY', title: 'Your Stripe key', url: 'https://dashboard.stripe.com/apikeys' };
+const MAIL = { type: 'secret', key: 'SMTP_PASSWORD', title: 'Your mail password' };
+/** A card tubd can't tell is done: the owner says. */
+const PLAIN = { type: 'card', card: 'keys', title: 'Shared keys' };
+const FLOW = [STRIPE, MAIL, PLAIN];
 
 /** tubd's side of it, shared by every window: what waits, and what the dashboard answered. */
 async function open(first: Ask | undefined, { width = 1440, mode = 'all', hash = '#/' } = {}) {
@@ -123,32 +122,27 @@ const checks: Record<string, () => Promise<void>> = {
     await c.page.getByText('This request is no longer available.').waitFor();
     await c.ctx.close();
   },
-  async 'steps: answers, a secret for Shared keys only, skip, and a reload in the middle'() {
+  async 'steps: a secret for Shared keys only, skip, and a reload in the middle'() {
     const { ctx, tubd, page } = await open(ask(FLOW));
-    await popup(page).getByText('1 of 4').waitFor();
-    assert.ok(await button(page, 'Next').isDisabled(), 'nothing picked yet');
-    await popup(page).locator('.head-choice', { hasText: 'Every month' }).click();
-    await button(page, 'Next').click();
-    await popup(page).getByText('2 of 4').waitFor();
-    await page.reload();
-    await popup(page).getByText('2 of 4').waitFor();
-    await popup(page).getByText('Goes to claude@laptop.').waitFor();
-    await popup(page).locator('input[type=text]').fill('Flashdeck');
-    await page.keyboard.press('Enter');
-    await popup(page).getByText('3 of 4').waitFor();
+    await popup(page).getByText('1 of 3').waitFor();
+    assert.ok(await button(page, 'Save').isDisabled(), 'nothing typed yet');
     assert.equal(await popup(page).locator('.summon-link').textContent(), 'Open dashboard.stripe.com');
     await popup(page).locator('input[type=password]').fill('sk_live_hidden');
-    await button(page, 'Save').click();
-    await popup(page).getByText('4 of 4').waitFor();
+    await page.keyboard.press('Enter');
+    await popup(page).getByText('2 of 3').waitFor();
+    await page.reload();
+    await popup(page).getByText('2 of 3').waitFor();
     await button(page, 'Skip').click();
+    await popup(page).getByText('3 of 3').waitFor();
+    await button(page, 'Done').click();
     await popup(page).waitFor({ state: 'detached' });
     assert.deepEqual(tubd.keys, [{ path: '/v1/keys/STRIPE_SECRET_KEY', body: { value: 'sk_live_hidden', about: 'Your Stripe key', create: true } }]);
     assert.doesNotMatch(JSON.stringify(tubd.answers), /sk_live/, 'the agent never gets the key');
-    assert.deepEqual(tubd.answers.at(-1), { state: 'done', results: [{ state: 'done', answer: 'monthly' }, { state: 'done', answer: 'Flashdeck' }, { state: 'done' }, { state: 'skipped' }] });
+    assert.deepEqual(tubd.answers.at(-1), { state: 'done', results: [{ state: 'done' }, { state: 'skipped' }, { state: 'done' }] });
     await ctx.close();
   },
   async 'answered in one window, it closes in the other'() {
-    const { ctx, tubd, page, window } = await open(ask([{ type: 'todo', title: 'Turn on payouts' }]));
+    const { ctx, tubd, page, window } = await open(ask([PLAIN]));
     await popup(page).waitFor();
     const second = await window();
     await popup(second).waitFor();
@@ -160,19 +154,19 @@ const checks: Record<string, () => Promise<void>> = {
   },
   async 'a step answered in one window is answered in the other'() {
     const { ctx, tubd, page, window } = await open(ask(FLOW));
-    await popup(page).getByText('1 of 4').waitFor();
+    await popup(page).getByText('1 of 3').waitFor();
     const second = await window();
-    await popup(second).locator('.head-choice', { hasText: 'Once' }).click();
-    await button(second, 'Next').click();
-    await popup(second).locator('input[type=text]').fill('Flashdeck');
-    await button(second, 'Next').click();
+    await popup(second).locator('input').fill('sk');
+    await button(second, 'Save').click();
+    await popup(second).getByText('2 of 3').waitFor();
+    await button(second, 'Skip').click();
     await page.bringToFront();
-    await popup(page).getByText('3 of 4').waitFor();
-    assert.deepEqual(tubd.asks[0]!.results, [{ state: 'done', answer: 'once' }, { state: 'done', answer: 'Flashdeck' }, null, null]);
+    await popup(page).getByText('3 of 3').waitFor();
+    assert.deepEqual(tubd.asks[0]!.results, [{ state: 'done' }, { state: 'skipped' }, null]);
     await ctx.close();
   },
   async 'Skip can’t overtake a key being saved'() {
-    const { ctx, tubd, page } = await open(ask(FLOW.slice(2)));
+    const { ctx, tubd, page } = await open(ask([STRIPE, MAIL]));
     tubd.slow = 1200;
     await popup(page).locator('input[type=password]').fill('sk_live_hidden');
     await button(page, 'Save').click();
@@ -192,9 +186,9 @@ const checks: Record<string, () => Promise<void>> = {
     await ctx.close();
   },
   async 'the one that was asked for opens over another, and keeps working'() {
-    const other = ask([{ type: 'todo', title: 'Turn on payouts' }]);
+    const other = ask([MAIL]);
     const { ctx, tubd, page } = await open(other, { mode: 'no-github' });
-    await popup(page).getByText('Turn on payouts').waitFor();
+    await popup(page).getByText('Your mail password').waitFor();
     tubd.asks.push(ask([GITHUB], { id: 'b5c0ffee1234', quiet: true }));
     await page.evaluate(() => { location.hash = '#/ask/b5c0ffee1234'; });
     await popup(page).locator('.gh-ask').waitFor();
@@ -211,7 +205,7 @@ const checks: Record<string, () => Promise<void>> = {
     await ctx.close();
   },
   async 'what an agent writes is text'() {
-    const { ctx, page, errors } = await open(ask([{ type: 'todo', title: '<img src=x onerror=alert(1)>' }], { agent: '<b>x</b>', why: '<script>alert(1)</script>' }));
+    const { ctx, page, errors } = await open(ask([{ type: 'secret', key: 'K', title: '<img src=x onerror=alert(1)>' }], { agent: '<b>x</b>', why: '<script>alert(1)</script>' }));
     await popup(page).waitFor();
     assert.equal(await popup(page).locator('img, script, b').count(), 0);
     await popup(page).getByText('<script>alert(1)</script>').waitFor();
@@ -219,7 +213,7 @@ const checks: Record<string, () => Promise<void>> = {
     await ctx.close();
   },
   async 'fits every width'() {
-    for (const width of [320, 390]) for (const step of [GITHUB, FLOW[2]!, { type: 'card', card: 'services', title: 'Shebang services' }, { type: 'card', card: 'tub-limits', tub: 'flashdeck', title: 'Limits' }]) {
+    for (const width of [320, 390]) for (const step of [GITHUB, STRIPE, { type: 'card', card: 'services', title: 'Shebang services' }, { type: 'card', card: 'tub-limits', tub: 'flashdeck', title: 'Limits' }]) {
       const { ctx, page } = await open(ask([step]), { width, mode: 'no-github' });
       await popup(page).locator(step === GITHUB ? '.gh-ask' : step.type === 'card' ? '.lone-card' : 'input').waitFor();
       await page.waitForTimeout(300);

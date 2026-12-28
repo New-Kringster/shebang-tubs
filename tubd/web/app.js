@@ -24,7 +24,7 @@ import { summoner } from './summon.js';
 
 /**
  * @typedef {{ service: string, state: string, health: string, exitCode: number }} Service
- * @typedef {{ name: string, site?: { assets?: string, entry?: string, kv?: boolean }, port?: number, url?: string, domain?: string, leaderUrl?: string, publicUrl?: string, publics?: { service: string, port: number, hostPort?: number, url?: string, addresses: string[] }[], paused?: string[], gate?: { user: string, since: string }, maintenance?: { message?: string, since: string }, external?: { url: string, via?: string, service: string }[], icon?: string, iconUrl?: string, color?: string, app?: string, authProvider?: string, authClaimable?: boolean, createdAt: string, services: Service[], activity?: string, version?: string, source?: TubSource, mesh?: string, meshWanted?: boolean, meshOff?: boolean, tags?: string[], group?: string, project?: string, limits?: TubLimits, disk?: 'btrfs' | 'sparse' }} Tub
+ * @typedef {{ name: string, site?: { assets?: string, entry?: string, kv?: boolean }, port?: number, url?: string, domain?: string, leaderUrl?: string, publicUrl?: string, publics?: { service: string, port: number, hostPort?: number, url?: string, addresses: string[] }[], paused?: string[], gate?: { user: string, since: string }, maintenance?: { message?: string, since: string }, external?: { url: string, via?: string, service: string }[], icon?: string, iconUrl?: string, color?: string, app?: string, authProvider?: string, authClaimable?: boolean, createdAt: string, services: Service[], activity?: string, version?: string, source?: TubSource, mesh?: string, meshWanted?: boolean, meshOff?: boolean, tags?: string[], group?: string, project?: string, limits?: TubLimits, disk?: 'btrfs' | 'sparse', setup?: { hold: boolean, update?: boolean } }} Tub
  * @typedef {{ kind: 'btrfs' | 'sparse' | 'folder', reason?: string, on: boolean }} MachineDisks
  * @typedef {{ kind: 'btrfs' | 'sparse' | 'folder', usedBytes: number | null, allocatedBytes?: number, sizeBytes?: number, maxBytes?: number, mounted?: boolean, machine: MachineDisks }} DiskInfo
  * @typedef {{ t: string, visitors: number, pageviews: number }} AnalyticsPoint
@@ -1421,6 +1421,7 @@ function when(iso) {
 function tubStatus(tub) {
   if (!arrived(tub)) return { label: `${transit.get(tub.name)?.label}…`, tone: 'busy', icon: 'loader' };
   if (tub.activity) return { label: tub.activity[0].toUpperCase() + tub.activity.slice(1), tone: 'busy', icon: 'loader' };
+  if (tub.setup?.hold) return { label: 'Needs setup', tone: 'warn', icon: 'alert' };
   const s = tub.services;
   const running = s.filter((x) => x.state === 'running');
   // Paused: frozen with its memory (docker pause), not stopped.
@@ -2366,6 +2367,7 @@ function tubTile(t, refresh, o = {}) {
         ? iconBtn('play', 'Resume', { class: 'btn-quiet', disabled: busy, 'aria-busy': transit.get(t.name)?.label === 'Resuming' ? 'true' : undefined, onclick: () => go('resume') })
         : running
           ? iconBtn('stop', 'Stop', { class: 'btn-quiet', disabled: busy, 'aria-busy': transit.get(t.name)?.want === 'stopped' ? 'true' : undefined, onclick: () => go('stop') })
+          : t.setup?.hold ? iconBtn('gear', 'Set up', { class: 'btn-quiet', disabled: busy, onclick: () => setUp(t.name) })
           : iconBtn('play', 'Start', { class: 'btn-quiet', disabled: busy, 'aria-busy': transit.get(t.name)?.label === 'Starting' ? 'true' : undefined, onclick: () => go('start') }),
       menu(`More for ${t.name}`, [
         running && (t.publicUrl || ext || t.url) ? { icon: 'external', label: 'Open', href: t.leaderUrl || t.publicUrl || ext?.url || t.url || '', cls: 'menu-open' } : null,
@@ -4148,7 +4150,6 @@ function templateDialog(t) {
       name.value = `${t.slug}-${n}`;
       nameHint.textContent = `${t.slug} is taken. Using ${name.value}.`;
     }, () => undefined);
-    const needs = t.needs.map((k) => /** @type {[string, HTMLInputElement]} */ ([k, h('input', { type: 'text', name: k, autocomplete: 'off', spellcheck: 'false' })]));
     const files = h('div', { class: 'tpl-files' }, pending('Reading its files'));
     const filesFold = h('details', { class: 'paste-fold' }, h('summary', {}, icon('file', 15), 'View files'), files);
     let loaded = false;
@@ -4179,12 +4180,18 @@ function templateDialog(t) {
           note.replaceChildren(pending('Deploying. Startup may take a few minutes.'));
           const slip = printSlip(`Deploy ${name.value} from the ${t.title} template`);
           try {
-            /** @type {{ name: string, health?: { state: string, reason?: string } }} */
+            /** @type {{ name: string, setup?: { hold: boolean }, health?: { state: string, reason?: string } }} */
             const r = await api('POST', `/v1/templates/${encodeURIComponent(t.slug)}/deploy`, {
               name: name.value,
-              env: Object.fromEntries(needs.filter(([, i]) => i.value.trim()).map(([k, i]) => [k, i.value])),
+              ask: true,
               wait: true,
             });
+            if (r.setup?.hold) {
+              slip.done(true);
+              close();
+              location.hash = `#/tub/${encodeURIComponent(r.name)}`;
+              return setUp(r.name);
+            }
             const up = r.health?.state === 'healthy';
             slip.done(up, up ? undefined : r.health?.reason ?? 'it did not come up in time');
             close();
@@ -4201,8 +4208,7 @@ function templateDialog(t) {
       },
       error,
       h('label', { class: 'field' }, h('span', {}, 'Name'), name, nameHint),
-      needs.length ? h('p', { class: 'muted small tpl-asks' }, 'You can add missing values later in Environment.') : null,
-      ...needs.map(([k, i]) => h('label', { class: 'field' }, h('span', {}, h('code', {}, k)), i)),
+      t.needs.length ? h('p', { class: 'muted small tpl-asks' }, 'Its settings come next.') : null,
       filesFold,
       note,
       h('div', { class: 'actions' }, submit),
@@ -7199,7 +7205,7 @@ async function showTub(name, section) {
     // Redrawn only when it changes, so hover and focus survive polling.
     const hosts = tub.publics?.flatMap((p) => p.addresses) ?? (tub.domain ? [tub.domain] : []);
     const offWeb = hosts.length > 0 && hosts.every((x) => tub.paused?.includes(x));
-    const key = JSON.stringify([st, running, open, tub.authProvider, tub.authClaimable, tub.createdAt, tub.icon, tub.iconUrl, tub.color, tub.app, hosts.length, offWeb, tunnel?.enabled, tub.tags, tub.group, moving, tub.limits, tub.source?.repo]);
+    const key = JSON.stringify([st, running, open, tub.authProvider, tub.authClaimable, tub.createdAt, tub.icon, tub.iconUrl, tub.color, tub.app, hosts.length, offWeb, tunnel?.enabled, tub.tags, tub.group, moving, tub.limits, tub.source?.repo, tub.setup]);
     if (key !== drawn) {
       drawn = key;
       head.removeAttribute('aria-busy');
@@ -7230,9 +7236,10 @@ async function showTub(name, section) {
           'div',
           { class: 'hero-actions' },
           open && running ? out(open, { class: 'btn btn-primary', 'data-tip':'Open' }, icon('external', 16), h('span', {}, 'Open')) : null,
+          tub.setup ? btn('gear', tub.setup.update ? 'Finish update' : 'Finish setup', { 'data-tip': tub.setup.update ? 'Finish update' : 'Finish setup', class: tub.setup.hold ? 'btn btn-primary' : 'btn', disabled: busy || !!moving, onclick: () => setUp(name) }) : null,
           frozen
             ? btn('play', 'Resume', { 'data-tip': 'Resume', class: 'btn btn-primary', disabled: busy || !!moving, 'aria-busy': moving?.label === 'Resuming' ? 'true' : undefined, title: 'Carry on where it was', onclick: () => go('resume') })
-            : !running
+            : tub.setup?.hold ? null : !running
               ? btn('play', 'Start', { 'data-tip': 'Start', class: 'btn btn-primary', disabled: busy || !!moving, 'aria-busy': moving?.label === 'Starting' ? 'true' : undefined, onclick: () => go('start') })
               : btn('stop', 'Stop', { 'data-tip': 'Stop', disabled: busy || !!moving, 'aria-busy': moving?.want === 'stopped' ? 'true' : undefined, onclick: () => go('stop') }),
           // The same power action as its tile shows (Stop); pausing and restarting are in here.
@@ -7319,12 +7326,14 @@ function tubWarnings(name) {
         h(
           'div',
           { class: 'tub-warning', dataset: { tone, kind } },
-          icon(kind === 'limits' ? 'gauge' : 'alert', 18),
+          icon(kind === 'limits' ? 'gauge' : kind === 'setup' ? 'gear' : 'alert', 18),
           h('strong', {}, title),
           h(
             'div',
             { class: 'warning-tools' },
-            kind === 'limits'
+            kind === 'setup'
+              ? iconBtn('chevron', title, { class: 'btn-quiet', onclick: () => setUp(name) })
+              : kind === 'limits'
               ? link('limits', 'chevron', 'Review limits')
               : [
                   link('logs', 'list', 'Logs'),
@@ -7346,6 +7355,7 @@ function tubWarnings(name) {
         const title = messages.length > 2 ? messages[0] + ' and ' + (messages.length - 1) + ' more services' : messages.join('  /  ');
         return messages.length ? [{ kind: 'services', tone, title }] : [];
       });
+      if (tub.setup) problems.unshift({ kind: 'setup', tone: tub.setup.hold ? 'warn' : 'info', title: tub.setup.hold ? 'Finish setup to start it' : tub.setup.update ? 'An update needs new settings' : 'Settings to finish' });
       draw();
     },
     /** @param {LimitsInfo | null} info */
@@ -17189,6 +17199,9 @@ const summons = summoner({
   },
 });
 
+/** Opens what an app still asks before it starts, or for its update. @param {string} name */
+const setUp = (name) => void summons.openById(`setup-${name}`);
+
 /** A bar while an agent waits for approval, wherever the owner is. */
 const agentBar = h('a', { class: 'agent-bar', hidden: true, href: '#/approve' });
 document.body.append(agentBar);
@@ -17199,7 +17212,9 @@ async function pullPending() {
   if (!first && wanted) {
     agentBar.hidden = false;
     agentBar.href = `#/ask/${wanted.id}`;
-    agentBar.replaceChildren(icon('bot', 16), h('span', {}, h('strong', {}, wanted.agent), ` needs you: ${wanted.title}`), h('span', { class: 'agent-bar-go' }, 'Open'));
+    agentBar.replaceChildren(...(wanted.tub
+      ? [icon('gear', 16), h('span', {}, wanted.update ? 'Finish updating ' : 'Set up ', h('strong', {}, wanted.tub))]
+      : [icon('bot', 16), h('span', {}, h('strong', {}, wanted.agent), ` needs you: ${wanted.title}`)]), h('span', { class: 'agent-bar-go' }, 'Open'));
     return;
   }
   const here = location.hash.startsWith('#/approve') || !!document.querySelector('main .agent-list');
@@ -17373,7 +17388,7 @@ function cdnRoute(hash) { return ['#/cdn', '#/tubs/cdn', '#/tubs/functions'].inc
 function route() {
   const hash = location.hash || '#/';
   // An agent's link to what it needs: it opens over the page already showing, or over Overview.
-  const ask = /^#\/ask\/([0-9a-f]{12})$/.exec(hash);
+  const ask = /^#\/ask\/([0-9a-f]{12}|setup-[a-z0-9-]{3,32})$/.exec(hash);
   if (ask) {
     const here = shownHash.startsWith('#/ask/') || !main.childElementCount ? '#/' : shownHash;
     history.replaceState(null, '', here);

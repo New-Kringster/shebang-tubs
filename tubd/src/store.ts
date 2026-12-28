@@ -3656,7 +3656,8 @@ export class TubStore {
     const state = await this.state.read();
     const started: string[] = [];
     for (const name of Object.keys(state.tubs)) {
-      if (this.activity.has(name)) continue;
+      // Nor in one that waits for its setup: there is nothing to run them in.
+      if (this.activity.has(name) || state.tubs[name]!.setup?.hold) continue;
       const meta = await readMeta(this.tubDir(name)).catch(() => undefined);
       const off = new Set(state.tubs[name]!.tasksOff ?? []);
       for (const t of meta?.tasks ?? []) {
@@ -5639,7 +5640,29 @@ export class TubStore {
         saved: steps.flatMap((x) => (x.type === 'secret' ? [x.key] : x.type === 'values' ? x.fields.map((f) => f.key) : [])).filter((k) => shared.has(k)),
       };
     }));
+    if (all.some((x) => !x.steps.length)) void this.settleSetups().catch((e: Error) => console.error(`setups: ${e.message}`));
     return all.filter((x) => x.steps.length);
+  }
+
+  /**
+   * Ends the setups that have nothing left to ask though nobody answered last:
+   * the owner connected GitHub in Settings, say, or gave the app its address.
+   * Run every minute, and when the dashboard's list meets one.
+   */
+  async settleSetups(): Promise<string[]> {
+    const settled: string[] = [];
+    for (const [name, rec] of Object.entries((await this.state.read()).tubs)) {
+      if (!rec.setup || this.activity.has(name)) continue;
+      // A tub.yaml that can't be read asks nothing, which is not the same as having its answers.
+      if (!rec.setup.update && !(await readMeta(this.tubDir(name)).catch(() => undefined))) continue;
+      if ((await this.openSetup(name, rec)).length || this.activity.has(name)) continue;
+      const began = Date.now();
+      const r = await this.answerSetup(name, { step: '', state: 'skipped' }).catch((e: Error) => console.error(`${name}: ${e.message}`));
+      if (r?.starts === undefined) continue;
+      settled.push(name);
+      await this.cfg.activity?.add({ actor: 'tubd', summary: `Set up ${name}`, tub: name, ok: true, ms: Date.now() - began });
+    }
+    return settled;
   }
 
   /**

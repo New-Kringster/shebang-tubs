@@ -5126,6 +5126,16 @@ body dialog.popup.summon-wide { --popup-w: 680px; }
 .summon-choices .head-choice { padding: 16px 18px; }
 .summon-choices small { display: block; margin-top: 3px; color: #9b9b9b; font-size: 13.5px; line-height: 1.4; }
 .summon-link { justify-self: center; }
+.summon-other { display: grid; gap: 18px; }
+.summon-other[hidden] { display: none; }
+/* A key and its field, with the owner's saved one a press away. */
+.summon-value { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; overflow-wrap: anywhere; }
+.summon-value > .btn { justify-self: start; }
+/* The popup's title asks: the field has no name of its own to leave room for. */
+body .popup.popup .summon-step .field > input:first-child { grid-area: 1 / 1 / 2 / 3; padding-left: 20px; }
+/* The app's author names its keys, however long: the name wraps, and the field keeps its room. */
+.popup .summon-step .field:has(> .mono) { grid-template-columns: fit-content(55%) minmax(0, 1fr); }
+.popup .summon-step .field > .mono { min-width: 112px; padding-block: 8px; overflow-wrap: anywhere; }
 .gh-ask { display: grid; justify-items: center; gap: 12px; }
 .gh-ask > form { width: 100%; }
 /* A Settings section by itself: the popup's title names it, so its own head is only there for a switch or a button. */

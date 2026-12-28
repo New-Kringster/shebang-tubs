@@ -1,17 +1,24 @@
-// What an agent needs from the owner, brought to them: one of the dashboard's
-// own cards, or a few steps in a row, in a popup over whatever is on screen.
-// tubd decides what an agent may ask for (src/summon.ts, src/summon-cards.ts).
-// Everything an agent wrote is put on the page as text, through h().
+// What needs the owner, brought to them in a popup over whatever is on screen:
+// a card or a key an agent asked for, or an app to set up before it starts.
+// tubd decides what may be asked (src/summon.ts, src/summon-cards.ts,
+// src/setup.ts). Everything an agent or an app wrote is put on the page as
+// text, through h().
 
 /**
- * @typedef {{ state: 'done', answer?: string | string[] } | { state: 'skipped' }} StepResult
- * @typedef {{ type: 'card', card: string, tub?: string, title: string, why?: string }
- *   | { type: 'choice', title: string, about?: string, options: { id: string, label: string, about?: string }[], many?: boolean }
- *   | { type: 'text', title: string, about?: string, placeholder?: string, optional?: boolean }
- *   | { type: 'secret', key: string, title: string, about?: string, url?: string, replace?: boolean }
- *   | { type: 'todo', title: string, about?: string, url?: string }} SummonStep
- * @typedef {{ id: string, agent: string, title: string, why: string, steps: SummonStep[], results: (StepResult | null)[], settled: boolean[], quiet?: boolean, state: string }} Summon
- * @typedef {{ body: Node[], send?: { label: string, ready: () => boolean, go: () => Promise<string | string[] | undefined> }, wide?: boolean }} StepView
+ * @typedef {{ state: 'done' | 'skipped' }} StepResult
+ * @typedef {{ key: string, about?: string, required?: boolean, hidden?: boolean }} SetupField
+ * @typedef {{ id?: string, required?: boolean, title: string, about?: string } & (
+ *   { type: 'card', card: string, tub?: string, why?: string }
+ *   | { type: 'secret', key: string, url?: string, replace?: boolean }
+ *   | { type: 'choice', key: string, options: { id: string, label: string, about?: string }[], many?: boolean }
+ *   | { type: 'text', key: string, placeholder?: string }
+ *   | { type: 'todo', url?: string }
+ *   | { type: 'values', fields: SetupField[] })} SummonStep
+ * An app to set up has `tub`; `saved` are the keys of it that Shared keys has, `hold` says it starts after this, `update` that a new version waits for it, `later` that the owner put it aside.
+ * @typedef {{ id: string, agent: string, title: string, why: string, steps: SummonStep[], results: (StepResult | null)[], settled: boolean[], quiet?: boolean, state: string,
+ *   tub?: string, saved?: string[], hold?: boolean, update?: boolean, later?: boolean }} Summon
+ * @typedef {{ answer?: unknown, saved?: string[] } | undefined} Given
+ * @typedef {{ body: Node[], send?: { label: string, ready: () => boolean, go: () => Promise<Given> }, wide?: boolean }} StepView
  */
 
 /** Presses that were meant for the page under it, just as it opened, do nothing. */
@@ -57,7 +64,11 @@ export function summoner(ui) {
       const got = await api('GET', '/v1/ui/requests');
       if (mine < heard) return waiting();
       heard = mine;
-      if (Array.isArray(got)) list = got.filter((r) => !gone.has(r.id));
+      if (Array.isArray(got)) {
+        list = got.filter((r) => !gone.has(r.id));
+        // tubd no longer names it: an app of that name may need setting up again one day.
+        for (const seen of [gone, aside]) for (const id of seen) if (!got.some((r) => r.id === id)) seen.delete(id);
+      }
     } catch (err) {
       // An older tubd behind a newer dashboard has no such route.
       if (/** @type {any} */ (err)?.status === 404) unsupported = true;
@@ -65,12 +76,12 @@ export function summoner(ui) {
     }
     if (showing) showing.see(list.find((r) => r.id === showing?.id));
     if (!showing && opens) {
-      const next = list.find((r) => !r.quiet && !aside.has(r.id));
+      const next = list.find((r) => !r.quiet && !r.later && !aside.has(r.id));
       if (next && !document.hidden && !ui.busy()) open(next);
     }
     return waiting();
   }
-  const waiting = () => list.find((r) => r.id !== showing?.id);
+  const waiting = () => list.find((r) => r.id !== showing?.id && !r.later);
 
   /** The owner opened it: from the bar, or from the link their agent gave them. @param {string} id */
   async function openById(id) {
@@ -78,7 +89,7 @@ export function summoner(ui) {
     await pull(false);
     if (showing?.id === id) return;
     const r = list.find((x) => x.id === id);
-    if (!r) return ui.toast('This request is no longer available. Ask your agent to send it again.', 'bad');
+    if (!r) return id.startsWith('setup-') ? ui.toast('Nothing left to set up.') : ui.toast('This request is no longer available. Ask your agent to send it again.', 'bad');
     showing?.aside();
     open(r);
     ui.changed();
@@ -88,9 +99,11 @@ export function summoner(ui) {
   function open(r) {
     const results = [...r.results];
     const many = r.steps.length > 1;
+    /** The app this sets up; an agent's request has none. */
+    const app = r.tub;
     /** Set up before it opened: the owner says when it is done, not tubd. */
     const already = [...r.settled];
-    const tellsItself = (/** @type {number} */ i) => { const s = r.steps[i]; return s?.type === 'card' && SELF.has(s.card) && !already[i]; };
+    const tellsItself = (/** @type {number} */ i) => { const s = r.steps[i]; return s?.type === 'card' && (!!app || (SELF.has(s.card) && !already[i])); };
     let at = results.indexOf(null);
     let over = false;
     /** An answer is on its way: what tubd says meanwhile is old. */
@@ -111,7 +124,7 @@ export function summoner(ui) {
     }, SETTLE_MS);
 
     /** @param {'open' | 'done' | 'closed'} state @param {(StepResult | null)[]} [so] */
-    const tell = (state, so) => api('POST', `/v1/ui/requests/${r.id}/answer`, { state, ...(so ? { results: so } : {}) });
+    const tell = (state, so) => app ? Promise.resolve({ state }) : api('POST', `/v1/ui/requests/${r.id}/answer`, { state, ...(so ? { results: so } : {}) });
     const finish = () => {
       gone.add(r.id);
       list = list.filter((x) => x.id !== r.id);
@@ -136,7 +149,16 @@ export function summoner(ui) {
       if (!over) {
         // Escape, or a press outside: a no, and the agent hears it.
         finish();
-        tell('closed').then(() => ui.toast('Request closed.'), () => {
+        const no = app ? api('PUT', `/v1/tubs/${app}/setup`, { state: 'later' }) : tell('closed');
+        no.then(() => {
+          const waits = app && (r.hold || r.update);
+          // It can be opened again from the app's page, but not by itself.
+          if (waits) {
+            aside.add(r.id);
+            gone.delete(r.id);
+          }
+          ui.toast(!app ? 'Request closed.' : waits ? `Finish setup any time from ${app}’s page.` : 'Setup closed.');
+        }, () => {
           // tubd didn't hear it: it stays in the bar, to close again.
           gone.delete(r.id);
           aside.add(r.id);
@@ -158,11 +180,13 @@ export function summoner(ui) {
         moving = false;
       }
     };
-    /** @param {number} mine the step it answers @param {StepResult} result */
-    const next = async (mine, result) => {
+    /** @param {number} mine the step it answers @param {StepResult} result @param {Given} [given] */
+    const next = async (mine, result, given) => {
       const so = [...results];
       so[mine] = result;
-      const said = await tell(so.includes(null) ? 'open' : 'done', so);
+      const said = app
+        ? await api('PUT', `/v1/tubs/${app}/setup`, { step: r.steps[mine]?.id, state: result.state, ...given })
+        : await tell(so.includes(null) ? 'open' : 'done', so);
       results[mine] = result;
       if (over) return;
       const more = results.indexOf(null);
@@ -172,7 +196,10 @@ export function summoner(ui) {
       }
       finish();
       drop();
-      ui.toast(`Done. ${r.agent} can carry on.`);
+      ui.toast(!app ? `Done. ${r.agent} can carry on.`
+        : said?.starts ? `${app} is starting.`
+          : said?.updates ? `Updating ${app}.`
+            : r.update ? `Saved. Deploy the update to ${app} again.` : `${app} is set up.`);
     };
 
     function draw() {
@@ -183,15 +210,15 @@ export function summoner(ui) {
       if (!step) return;
       const error = h('div', { role: 'alert' });
       const fail = (/** @type {unknown} */ err) => error.replaceChildren(ui.errorBox(err));
-      const head = ui.headline([[`${r.agent} needs you`, many && `${mine + 1} of ${r.steps.length}`, step.type === 'card' && step.tub].filter(Boolean).join(' · '), step.title]);
+      const head = ui.headline([[app ? (r.update ? `${app} has an update` : `Set up ${app}`) : `${r.agent} needs you`, many && `${mine + 1} of ${r.steps.length}`, !app && step.type === 'card' && step.tub].filter(Boolean).join(' · '), step.title]);
       head.id = 'summon-title';
       head.tabIndex = -1;
-      const words = (step.type === 'card' ? step.why : step.about) ?? (mine === 0 ? r.why : undefined);
+      const words = (step.type === 'card' ? step.why : undefined) ?? step.about ?? (mine === 0 ? r.why : undefined);
       const view = views[step.type](/** @type {any} */ (step), fail);
       d.classList.toggle('summon-wide', !!view.wide);
       const { send } = view;
       const go = send && h('button', { class: 'btn btn-primary', type: 'submit', disabled: !send.ready() }, send.label);
-      const skip = many ? h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => press(() => next(mine, { state: 'skipped' })) }, 'Skip') : null;
+      const skip = (app ? !step.required : many) ? h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => press(() => next(mine, { state: 'skipped' })) }, 'Skip') : null;
       /** @param {() => Promise<void>} work */
       const press = (work) => once(async () => {
         for (const b of [go, skip]) if (b) b.disabled = true;
@@ -208,8 +235,7 @@ export function summoner(ui) {
         e.preventDefault();
         if (!send || go.disabled) return;
         void press(async () => {
-          const answer = await send.go();
-          await next(mine, { state: 'done', ...(answer === undefined ? {} : { answer }) });
+          await next(mine, { state: 'done' }, await send.go());
         });
       };
       const actions = go || skip ? h('div', { class: 'actions' }, skip, go) : null;
@@ -228,7 +254,7 @@ export function summoner(ui) {
       card(step, fail) {
         const box = h('div', { class: 'summon-card' }, ui.loading());
         const mine = at;
-        ui.card(step).then((made) => {
+        ui.card(app && step.card.startsWith('tub-') ? { ...step, tub: app } : step).then((made) => {
           // Moved on, or closed, while it loaded.
           if (over || at !== mine || !d.open) return made.stop?.();
           stop = made.stop;
@@ -237,7 +263,7 @@ export function summoner(ui) {
         }, (err) => { box.replaceChildren(); fail(err); });
         // A card that shows by itself when it is done moves on by itself. For the others, the owner says.
         const tells = tellsItself(mine);
-        return { body: [box], wide: step.card !== 'github', ...(tells ? {} : { send: { label: at === lastOpen() ? 'Done' : 'Next', ready: () => true, go: async () => undefined } }) };
+        return { body: [box], wide: step.card !== 'github', ...(tells ? {} : { send: { label: onward(), ready: () => true, go: async () => undefined } }) };
       },
       choice(step) {
         const picked = new Set();
@@ -250,30 +276,47 @@ export function summoner(ui) {
         } }, h('span', {}, h('strong', {}, o.label), o.about ? h('small', {}, o.about) : null), ui.icon('check', 18)));
         return {
           body: [h('div', { class: 'summon-choices', role: 'group', 'aria-labelledby': 'summon-title' }, ...rows)],
-          send: { label: at === lastOpen() ? 'Done' : 'Next', ready: () => picked.size > 0, go: async () => (step.many ? [...picked] : [...picked][0]) },
+          send: { label: onward(), ready: () => picked.size > 0, go: async () => ({ answer: step.many ? [...picked] : [...picked][0] }) },
         };
       },
       text(step) {
         const input = h('input', { type: 'text', maxLength: 2000, autocomplete: 'off', placeholder: step.placeholder ?? '', 'aria-labelledby': 'summon-title' });
-        return {
-          body: [h('label', { class: 'field' }, h('span', {}, 'Answer'), input, h('span', { class: 'hint' }, `Goes to ${r.agent}. Don’t enter passwords or codes.`))],
-          send: { label: at === lastOpen() ? 'Done' : 'Next', ready: () => !!step.optional || !!input.value.trim(), go: async () => input.value.trim() },
-        };
+        return { body: [h('label', { class: 'field' }, input)], send: { label: onward(), ready: () => !!input.value.trim(), go: async () => ({ answer: input.value.trim() }) } };
       },
       secret(step) {
-        let saved = false;
+        let kept = false;
         const input = h('input', { type: 'password', maxLength: 8192, autocomplete: 'off', spellcheck: 'false', 'aria-labelledby': 'summon-title' });
+        const offered = !!app && !!r.saved?.includes(step.key);
+        const field = h('label', { class: 'field' }, h('span', { class: 'mono' }, step.key), input,
+          offered ? null : h('span', { class: 'hint' }, app ? `Only ${app} gets it.` : step.replace ? 'Replaces this key for every app that uses it.' : 'Saved in Shared keys for your apps.'));
+        const page = step.url ? [elsewhere(step.url)] : [];
+        if (offered) {
+          // The app only named the key: it gets the owner's when they say so.
+          /** @type {'saved' | 'new' | undefined} */
+          let from;
+          const typed = h('div', { class: 'summon-other', hidden: true }, ...page, field);
+          /** @param {'saved' | 'new'} which @param {string} label @param {string} about */
+          const row = (which, label, about) => h('button', { class: 'head-choice', type: 'button', 'aria-pressed': 'false', onclick: (/** @type {Event} */ e) => {
+            from = which;
+            for (const x of rows) x.setAttribute('aria-pressed', String(x === e.currentTarget));
+            typed.hidden = which !== 'new';
+            if (which === 'new') input.focus();
+            rows[0].dispatchEvent(new Event('input', { bubbles: true }));
+          } }, h('span', {}, h('strong', {}, label), h('small', {}, about)), ui.icon('check', 18));
+          const rows = [row('saved', 'Use my saved key', `${step.key} from Shared keys`), row('new', 'Use another key', `Only ${app} gets it`)];
+          return {
+            body: [h('div', { class: 'summon-choices', role: 'group', 'aria-labelledby': 'summon-title' }, ...rows), typed],
+            send: { label: onward(), ready: () => from === 'saved' || (from === 'new' && !!input.value.trim()), go: async () => (from === 'saved' ? { saved: [step.key] } : { answer: input.value.trim() }) },
+          };
+        }
         return {
-          body: [
-            step.url ? elsewhere(step.url) : null,
-            h('label', { class: 'field' }, h('span', { class: 'mono' }, step.key), input,
-              h('span', { class: 'hint' }, step.replace ? 'Replaces this key for every app that uses it.' : 'Saved in Shared keys for your apps.')),
-          ].filter((x) => x !== null),
+          body: [...page, field],
           send: {
-            label: 'Save', ready: () => !!input.value.trim(), go: async () => {
-              await api('PUT', `/v1/keys/${step.key}`, { value: input.value.trim(), ...(step.title !== step.key ? { about: step.title } : {}), ...(step.replace || saved ? {} : { create: true }) });
+            label: app ? onward() : 'Save', ready: () => !!input.value.trim(), go: async () => {
+              if (app) return { answer: input.value.trim() };
+              await api('PUT', `/v1/keys/${step.key}`, { value: input.value.trim(), ...(step.title !== step.key ? { about: step.title } : {}), ...(step.replace || kept ? {} : { create: true }) });
               // Saved, but tubd may not hear the step is done: pressing Save again is no surprise then.
-              saved = true;
+              kept = true;
               return undefined;
             },
           },
@@ -281,11 +324,39 @@ export function summoner(ui) {
       },
       todo: (step) => ({
         body: step.url ? [elsewhere(step.url)] : [],
-        send: { label: at === lastOpen() ? 'Done' : 'Next', ready: () => true, go: async () => undefined },
+        send: { label: onward(), ready: () => true, go: async () => undefined },
       }),
+      values(step) {
+        const mixed = step.fields.some((f) => f.required) && step.fields.some((f) => !f.required);
+        const rows = step.fields.map((f) => {
+          let saved = false;
+          const input = h('input', { type: f.hidden ? 'password' : 'text', maxLength: 8192, autocomplete: 'off', spellcheck: 'false', name: f.key });
+          const use = r.saved?.includes(f.key) ? h('button', { class: 'btn btn-small', type: 'button', 'aria-pressed': 'false', onclick: () => {
+            saved = !saved;
+            input.disabled = saved;
+            input.value = '';
+            input.placeholder = saved ? 'From Shared keys' : '';
+            use?.setAttribute('aria-pressed', String(saved));
+            use?.replaceChildren(saved ? 'Use another' : 'Use my saved key');
+            use?.dispatchEvent(new Event('input', { bubbles: true }));
+          } }, 'Use my saved key') : null;
+          return { f, value: () => input.value.trim(), saved: () => saved, el: h('div', { class: 'summon-value' },
+            h('label', { class: 'field' }, h('span', { class: 'mono' }, f.key), input, f.about || (mixed && !f.required) ? h('span', { class: 'hint' }, [f.about, mixed && !f.required && 'Optional'].filter(Boolean).join(' · ')) : null), use) };
+        });
+        return {
+          body: rows.map((x) => x.el),
+          send: {
+            label: onward(),
+            ready: () => rows.every((x) => !x.f.required || x.saved() || x.value()) && rows.some((x) => x.saved() || x.value()),
+            go: async () => ({ answer: Object.fromEntries(rows.filter((x) => x.value()).map((x) => [x.f.key, x.value()])), saved: rows.filter((x) => x.saved()).map((x) => x.f.key) }),
+          },
+        };
+      },
     };
     /** The step still open when every other has an answer: the one that finishes it. */
     const lastOpen = () => (results.filter((x) => x === null).length === 1 ? results.indexOf(null) : -1);
+    /** What the button says: where pressing it leads. */
+    const onward = () => (at !== lastOpen() ? 'Next' : r.hold ? 'Start' : 'Done');
     /** A page somewhere else, named by where it really goes. @param {string} url */
     const elsewhere = (url) => ui.out(url, { class: 'btn summon-link' }, `Open ${new URL(url).host}`, ui.icon('external', 16));
 
@@ -297,17 +368,19 @@ export function summoner(ui) {
         // Answered in another window, taken back, or run out.
         if (!fresh) {
           drop();
-          ui.toast('This request is no longer active.');
+          finish();
+          ui.toast(app ? `${app} is set up.` : 'This request is no longer active.');
           return;
         }
         // A step answered in another window is answered here too.
-        fresh.results.forEach((x, i) => { results[i] ??= x; });
+        if (app) r.steps.forEach((s, i) => { if (!fresh.steps.some((x) => x.id === s.id)) results[i] ??= { state: 'done' }; });
+        else fresh.results.forEach((x, i) => { results[i] ??= x; });
         const more = results.indexOf(null);
         if (results[at] && more >= 0) {
           at = more;
           return draw();
         }
-        if (tellsItself(at) && fresh.settled[at]) once(() => next(at, { state: 'done' })).catch(() => undefined);
+        if (!app && tellsItself(at) && fresh.settled[at]) once(() => next(at, { state: 'done' })).catch(() => undefined);
       },
     };
     showing = me;

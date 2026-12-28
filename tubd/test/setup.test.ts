@@ -190,6 +190,21 @@ describe('answering, over HTTP', () => {
     assert.equal((await store.get('shop')).setup?.hold, true);
   });
 
+  it('ends by itself, once, when what it asked for was done elsewhere', async () => {
+    const file = path.join(store.stateDir, 'state.json');
+    const state = JSON.parse(await readFile(file, 'utf8'));
+    await writeFile(path.join(tub('mine'), 'tub.yaml'), 'name: mine\npublic: { service: app, port: 80 }\nsetup: [{ type: card, card: tub-addresses, required: true }]\n');
+    await writeFile(path.join(tub('theirs'), 'tub.yaml'), 'name: [broken');
+    for (const t of ['mine', 'theirs']) state.tubs[t].setup = { seen: [], at: '2026-12-28T00:00:00Z' };
+    await writeFile(file, JSON.stringify(state));
+    assert.deepEqual(await store.settleSetups(), [], 'one waits for its address, the other can\'t be read');
+    state.tubs.mine.domain = 'mine.example.com';
+    await writeFile(file, JSON.stringify(state));
+    assert.deepEqual((await Promise.all([store.settleSetups(), store.settleSetups()])).flat(), ['mine']);
+    assert.equal((await store.get('mine')).setup, undefined);
+    assert.ok(JSON.parse(await readFile(file, 'utf8')).tubs.theirs.setup);
+  });
+
   it('for an update, the last answer ends it and is one line in the activity', async () => {
     const file = path.join(store.stateDir, 'state.json');
     const state = JSON.parse(await readFile(file, 'utf8'));

@@ -526,16 +526,31 @@ const ASKS: Record<string, { title: string; why: string; quiet?: boolean; steps:
   'ask-settings': { title: 'Off-site copies', why: 'Snapshots of notes only exist on this machine.', steps: [{ type: 'card', card: 'offsite', title: 'Off-site copies' }] },
   'ask-tub': { title: 'Environment', why: 'flashdeck can’t start without its missing settings.', steps: [{ type: 'card', card: 'tub-environment', tub: 'flashdeck', title: 'Environment' }] },
   'ask-flow': {
-    title: 'Set up payments', why: 'flashdeck’s shop needs a few things only you have.', steps: [
-      { type: 'choice', title: 'How should people pay?', options: [
+    title: 'Set up payments', why: 'flashdeck’s shop needs two keys only you have.', steps: [
+      { type: 'secret', key: 'STRIPE_SECRET_KEY', title: 'Your Stripe key', about: 'Copy the secret key from Stripe.', url: 'https://dashboard.stripe.com/apikeys' },
+      { type: 'secret', key: 'SMTP_PASSWORD', title: 'Your mail password' },
+    ],
+  },
+};
+
+/** What flashdeck asks before it first starts, in each setup… state. */
+const SETUPS: Record<string, { steps: Record<string, unknown>[]; saved?: string[]; hold?: boolean; update?: boolean; later?: boolean }> = {
+  'setup-app': {
+    hold: true, saved: ['STRIPE_SECRET_KEY'], steps: [
+      { id: 'PLAN', type: 'choice', key: 'PLAN', title: 'How should people pay?', required: true, options: [
         { id: 'once', label: 'Once', about: 'They keep it for good.' },
         { id: 'monthly', label: 'Every month', about: 'They can stop at any time.' },
       ] },
-      { type: 'text', title: 'What should receipts say?', about: 'The name people see on their card statement.', placeholder: 'Flashdeck' },
-      { type: 'secret', key: 'STRIPE_SECRET_KEY', title: 'Your Stripe key', about: 'Copy the secret key from Stripe.', url: 'https://dashboard.stripe.com/apikeys' },
-      { type: 'todo', title: 'Turn on payouts', about: 'Stripe asks for your bank account.', url: 'https://dashboard.stripe.com/settings/payouts' },
+      { id: 'SHOP_NAME', type: 'text', key: 'SHOP_NAME', title: 'What should receipts say?', about: 'The name people see on their card statement.', placeholder: 'Flashdeck' },
+      { id: 'STRIPE_SECRET_KEY', type: 'secret', key: 'STRIPE_SECRET_KEY', title: 'Your Stripe key', about: 'Flashdeck takes payments with it.', url: 'https://dashboard.stripe.com/apikeys', required: true },
+      { id: 'todo-1', type: 'todo', title: 'Turn on payouts', about: 'Stripe asks for your bank account.', url: 'https://dashboard.stripe.com/settings/payouts' },
+      { id: 'values', type: 'values', title: 'More settings', fields: [{ key: 'SMTP_HOST', about: 'Your mail server' }, { key: 'SMTP_PASSWORD', hidden: true }] },
     ],
   },
+  'setup-values': { hold: true, saved: ['OPENAI_API_KEY'], steps: [{ id: 'values', type: 'values', title: 'Settings', required: true, fields: [{ key: 'OPENAI_API_KEY', hidden: true, required: true }, { key: 'SMTP_HOST', about: 'Your mail server' }, { key: 'SMTP_PASSWORD', hidden: true }] }] },
+  'setup-update': { update: true, steps: [{ id: 'values', type: 'values', title: 'Settings', required: true, fields: [{ key: 'MAPS_API_KEY', about: 'From Google Cloud', hidden: true, required: true }] }] },
+  // Put aside: it waits on the app's own page.
+  'setup-later': { hold: true, later: true, steps: [{ id: 'todo-1', type: 'todo', title: 'Turn on payouts', required: true }] },
 };
 
 export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url: string; server: http.Server; close: () => Promise<void> }> {
@@ -932,6 +947,8 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       // What agents need from the owner, brought up as a popup.
       if (p === '/v1/ui/requests' && req.method === 'GET') {
         const r = askOf(mode);
+        const s = SETUPS[mode];
+        if (s) return json(200, [{ id: 'setup-flashdeck', tub: 'flashdeck', agent: 'flashdeck', title: 'Set up', why: '', state: 'waiting', saved: [], ...s, results: s.steps.map(() => null), settled: s.steps.map(() => false) }]);
         return json(200, r && !['done', 'closed'].includes(String(r.state)) ? [r] : []);
       }
       if (/^\/v1\/ui\/requests\/[a-f0-9]{12}\/answer$/.test(p) && req.method === 'POST') {
@@ -939,6 +956,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         if (!r) return json(404, { error: 'that request is over' });
         return json(200, Object.assign(r, await body()));
       }
+      if (p === '/v1/tubs/flashdeck/setup' && req.method === 'PUT') return json(200, { state: 'open' });
       // Agents: one waiting in agent-wait, two signed in unless it is a first run.
       if (p === '/v1/agent-login/pending') {
         return json(200, mode === 'agent-wait' ? [{ userCode: 'KTRW-7XQM', name: 'claude@braven-agents', url: 'https://tub.ocrelo.com', createdAt: ago(40_000), expiresAt: new Date(Date.now() + 560_000).toISOString() }] : []);
@@ -1263,6 +1281,11 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         if (req.method === 'DELETE') return json(200, (layouts.delete(key), null));
         return json(200, layouts.get(key) ?? null);
       }
+      if (SETUPS[mode] && req.method === 'GET' && (p === '/v1/tubs' || p === '/v1/tubs/flashdeck')) {
+        const { hold, update } = SETUPS[mode]!;
+        const flash = { ...all.flashdeck, setup: { hold: !!hold, ...(update ? { update } : {}) }, ...(hold ? { services: [] } : {}) };
+        return json(200, p === '/v1/tubs' ? Object.values(all).map((t) => (t.name === 'flashdeck' ? flash : t)) : flash);
+      }
       if (p === '/v1/tubs' && mode === 'infra') {
         return json(200, Object.values(all).map(t => {
           if (t.name === 'homepage') return { ...t, meshOff: true };
@@ -1353,7 +1376,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         if (rest === 'limits') {
           const l = (req.method === 'PUT' ? parseLimits(await body(), 24) : (tub.limits as Record<string, unknown> | undefined)) ?? { mode: 'off' };
           const supported = mode !== 'no-limits';
-          const usage = tub.name === 'flashdeck' ? { cpuPercent: 61, memoryBytes: 905 * 1024 ** 2, pids: 187, memoryHighEvents: 14, memoryMaxEvents: 0, oomKills: 0, cpuThrottled: 3200 } : tub.name === 'jellyfin' ? { cpuPercent: 140, memoryBytes: 1.4 * 1024 ** 3, pids: 61, memoryHighEvents: 0, memoryMaxEvents: 0, oomKills: 0, cpuThrottled: 0 } : { cpuPercent: 0.4, memoryBytes: 180 * 1024 ** 2 };
+          const usage = tub.name === 'flashdeck' && !SETUPS[mode]?.hold ? { cpuPercent: 61, memoryBytes: 905 * 1024 ** 2, pids: 187, memoryHighEvents: 14, memoryMaxEvents: 0, oomKills: 0, cpuThrottled: 3200 } : tub.name === 'jellyfin' ? { cpuPercent: 140, memoryBytes: 1.4 * 1024 ** 3, pids: 61, memoryHighEvents: 0, memoryMaxEvents: 0, oomKills: 0, cpuThrottled: 0 } : { cpuPercent: 0.4, memoryBytes: 180 * 1024 ** 2 };
           return json(200, { ...l, supported, ...(supported ? {} : { reason: "limits need Docker's systemd cgroup driver; this Docker uses cgroupfs (on Docker Desktop, not yet supported)" }), inSlice: l.mode !== 'off', machine: { cpus: 24, memoryBytes: 24 * 1024 ** 3 }, usage, ...(req.method === 'PUT' ? { restarted: false } : {}) });
         }
         if (rest === 'terminal') return json(200, mode === 'term-fail' ? { ok: false, reason: "There is no shell (/bin/sh) in web's image, so it can't open a terminal. Its output is in the boot log and Logs." } : { ok: true });
