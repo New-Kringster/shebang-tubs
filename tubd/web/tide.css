@@ -4684,6 +4684,7 @@ body .workspace .set-sec .scene > .scene-share > .icon:first-child:not(:only-chi
 
 /* This instance's own name and icon. */
 .profile-card { display: flex; align-items: center; gap: 24px; min-width: 0; }
+.profile-card:not(:last-child) { padding-bottom: 20px; }
 .profile-card > .instance-edit { flex: none; width: 104px; height: 104px; border-radius: 27px; }
 .profile-card .instance-camera { right: -6px; bottom: -6px; width: 34px; height: 34px; box-shadow: 0 0 0 4px var(--surface); }
 body .workspace .set-sec .profile-name { flex: 1; min-width: 0; font-size: clamp(28px, 4vw, 44px); font-weight: 780; letter-spacing: -.045em; line-height: 1.05; overflow-wrap: anywhere; }

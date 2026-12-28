@@ -276,7 +276,11 @@ function atDoor(on) {
   document.body.classList.toggle('at-door', on);
   repaintSea();
 }
-const repaintSea = aquarium(/** @type {HTMLCanvasElement} */ (document.getElementById('sea')));
+const sea = /** @type {HTMLCanvasElement} */ (document.getElementById('sea'));
+/** Set to 'off' by the switch in Settings › General; the aquarium rests while it is hidden. */
+const AQUARIUM = 'tubs.aquarium';
+sea.hidden = localStorage.getItem(AQUARIUM) === 'off';
+const repaintSea = aquarium(sea);
 
 // ---- Icons --------------------------------------------------------------------
 
@@ -4039,6 +4043,7 @@ function openGoTo() {
     { label: 'Deploy from GitHub', ic: 'github', words: 'deploy github repository repo git new', go: () => sourceDialog(undefined, undefined), rank: 1 },
     { label: 'Activity', sub: 'Every change, by you or an agent', ic: 'clock', words: 'activity changes receipts history log', go: () => openReceipts(), rank: 1 },
     ...SETTINGS_NAMES.map(([id, w]) => ({ label: w, sub: 'Settings', ic: 'gear', words: `settings ${w} ${id} ${SETTINGS_WORDS[id] ?? ''}`, go: to(`#/settings/${id}`), rank: 2 })),
+    { label: 'Show aquarium', sub: 'Settings', ic: 'gear', words: 'settings show aquarium background fish animation moving seaweed', go: to('#/settings/profile'), rank: 2 },
   ]);
   // Only a matching Desktop host provides these destinations. Keep the
   // empty search short. The isolated preload handles real clicks and Enter.
@@ -13834,6 +13839,15 @@ async function settingsSections(redraw, o = {}) {
     h('strong', { class: 'profile-name' }, inst.name || 'This server'),
     inst.dashboard ? btn('pencil', 'Rename', { class: 'btn', onclick: () =>
         inst.dashboard && renameDialog(inst.dashboard, inst.dashboard.host?.split('.').slice(1).join('.'), () => redraw('profile')) }) : null));
+  // This browser's own choice, so it stays out of the card an agent opens. Someone who
+  // asked for less transparency or more contrast never sees the aquarium (style.css).
+  if (!o.only && !matchMedia('(prefers-reduced-transparency: reduce), (prefers-contrast: more)').matches) {
+    const swim = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !sea.hidden, 'aria-label': 'Show aquarium', onchange: () => {
+      sea.hidden = !swim.checked;
+      try { localStorage.setItem(AQUARIUM, swim.checked ? 'on' : 'off'); } catch { /* until the page closes */ }
+    } });
+    profile.body.append(identityCard(null, 'Show aquarium', 'Animated background. Saved on this device only.', swim));
+  }
   // Kept off the picture, which people post.
   const facts = () => h('div', { class: 'settings-facts' },
     settingFact('Tub address', inst.hostAddress, iconBtn('copy', 'Copy address', { onclick: () =>
