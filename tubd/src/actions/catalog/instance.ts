@@ -177,6 +177,18 @@ export const instanceActions: Action[] = [
     run: (i, _c, d) => (d.activity?.since(i.after ?? 0) ?? []).filter((r) => (!i.tub || r.tub === i.tub) && (!i.actor || r.actor === i.actor)),
   }),
   action({
+    id: 'activity.days', method: 'GET', path: '/v1/activity/days', group: 'read',
+    title: 'Count changes by day', doc: 'How many changes the owner, agents and GitHub made on each day of the last year: {days: {"2026-12-28": 12}}. Days without any are left out, and so are scheduled snapshots and changes that failed.',
+    input: { zone: s.opt(s.str('the time zone days start in, such as Asia/Singapore; default UTC', { max: 64 })) },
+    run: (i, _c, d) => {
+      try {
+        return { days: d.activity?.days?.(i.zone ?? 'UTC') ?? {} };
+      } catch {
+        throw new TubError(400, `there is no time zone called ${i.zone}`);
+      }
+    },
+  }),
+  action({
     id: 'instance.get', method: 'GET', path: '/v1/instance', group: 'read',
     title: 'Show the instance', doc: 'Version, name, host address, port range, tub networks left, dashboard address, onboarding, Shebang services agreement, mesh, access mode.',
     input: {},

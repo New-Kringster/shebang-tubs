@@ -129,7 +129,7 @@ export interface HandlerDeps {
    */
   trustedProxy?: () => Promise<string | string[] | undefined>;
   /** Receipts for every change. */
-  activity?: Pick<Activity, 'add' | 'since'>;
+  activity?: Pick<Activity, 'add' | 'since'> & Partial<Pick<Activity, 'days'>>;
   /** Sign in with shebang for the owner; without it, only a password. */
   shebang?: Pick<OwnerShebang, 'start' | 'finish'> & Partial<Pick<OwnerShebang, 'embedOrigin' | 'accountClient'>>;
   /** Shebang services (MQTT, TURN) for tubs; without it tubs can't ask for them. */

@@ -178,5 +178,13 @@ describe('owner sign-in with shebang, and receipts', () => {
     const restarted = new Activity(dir);
     await restarted.init();
     assert.equal(restarted.since().length, 4, 'receipts survive a restart');
+    // By day: what worked, without tubd's own schedule, before and after a restart.
+    await activity.add({ actor: 'tubd', summary: 'Took the scheduled snapshot of notes', tub: 'notes', ok: true, ms: 1 });
+    const count = (days: Record<string, number>) => Object.values(days).reduce((a, b) => a + b, 0);
+    const { days } = await (await fetch(`${base}/v1/activity/days?zone=Asia/Singapore`, { headers: key })).json();
+    assert.equal(count(days), 2);
+    assert.match(Object.keys(days)[0]!, /^\d{4}-\d\d-\d\d$/);
+    assert.deepEqual(restarted.days('Asia/Singapore'), days);
+    assert.equal((await fetch(`${base}/v1/activity/days?zone=Mars/Base`, { headers: key })).status, 400);
   });
 });

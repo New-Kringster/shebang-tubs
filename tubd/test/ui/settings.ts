@@ -54,7 +54,7 @@ try {
   await page.context().addCookies([{ name: 'mock', value: 'shebang-owner', url: mock.url }]);
   await visit('account');
   // Six pages, whatever Advanced says, and every section on one of them.
-  const pages = { general: ['about', 'profile', 'updates', 'source', 'alerts'], account: ['account', 'github', 'services'],
+  const pages = { general: ['about', 'profile', 'updates', 'source'], account: ['account', 'github', 'services'],
     apps: ['signin', 'analytics', 'keys'], network: ['public', 'connect', 'sharing', 'mesh'],
     agents: ['agents', 'rules', 'key'], storage: ['snapshots', 'offsite', 'disks'] };
   const current = () => page.locator('.set-link[aria-current]').getAttribute('data-page');
@@ -266,14 +266,19 @@ try {
   await page.waitForSelector('.helm .sailor');
   await page.waitForSelector('.instance-edit .sailor');
 
-  await visit('alerts');
-  await page.locator('.event-group summary').first().click();
-  const toggle = page.locator('.event-group[open] .switch').first();
-  const was = await toggle.isChecked();
-  await toggle.click();
-  await page.waitForSelector('.event-group[open] input:enabled');
-  assert.equal(writes.at(-1)?.path, '/v1/alerts');
-  assert.deepEqual(Object.values((writes.at(-1)?.data as { events: Record<string, boolean> }).events), [!was]);
+  // The calendar opens the list of changes, and a square says its day. Alerts is gone: its old address is General.
+  await visit('about');
+  const days = page.locator('.scene-days');
+  await page.waitForFunction(() => /[1-9][\d,]* changes in the last \d+ weeks/.test(document.querySelector('.scene-days')?.getAttribute('aria-label') ?? ''));
+  await days.hover({ position: { x: 3, y: 3 } });
+  assert.match(await page.locator('.scene-tip').innerText(), /^[\d,]+ changes? · Sun/);
+  await days.click();
+  await page.locator('dialog.drawer .receipt').first().waitFor();
+  await page.keyboard.press('Escape');
+  await page.goto(mock.url + '/#/settings/alerts');
+  await page.waitForSelector('.update-panel');
+  assert.equal(await page.locator('.set-page:not([hidden]) .set-title').textContent(), 'General');
+  assert.equal(await page.locator('[data-section=alerts]').count(), 0);
 
   // Being in Fleet and usable from it is one switch: on asks to manage, off leaves. A machine
   // in Fleet without control (linked before, or from Desktop) shows as off and is widened only by a press.
@@ -315,7 +320,7 @@ try {
   await signedOut;
   await page.waitForSelector('[data-nav=account] .account-portrait', { state: 'detached' });
   assert.deepEqual(errors, []);
-  console.log('PASS Settings navigation, instance icons, conversion, setup dialogs, alerts and service consent');
+  console.log('PASS Settings navigation, instance icons, conversion, setup dialogs, the calendar of changes and service consent');
 } finally {
   await browser.close();
   await mock.close();

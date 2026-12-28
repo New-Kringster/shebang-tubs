@@ -39,6 +39,12 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 - `tub` (string, query, optional): only this tub
 - `actor` (string, query, optional): owner, agent or tubd
 
+### `GET /v1/activity/days`
+
+`activity.days`: How many changes the owner, agents and GitHub made on each day of the last year: {days: {"2026-12-28": 12}}. Days without any are left out, and so are scheduled snapshots and changes that failed.
+
+- `zone` (string, query, optional): the time zone days start in, such as Asia/Singapore; default UTC
+
 ### `GET /v1/instance`
 
 `instance.get`: Version, name, host address, port range, tub networks left, dashboard address, onboarding, Shebang services agreement, mesh, access mode.

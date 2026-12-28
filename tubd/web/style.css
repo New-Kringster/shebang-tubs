@@ -2226,21 +2226,7 @@ dialog.log-dialog.full { width: calc(100vw - 16px); height: calc(100dvh - 16px);
 @keyframes pulse { 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .savebar { animation: none; } }
 
-/* ---- Settings: alerts and off-site copies -------------------------------- */
-.alerts-sub { font-size: 14px; margin: 22px 0 10px; color: var(--ink-2); }
-.alert-events { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 4px 18px; }
-.alert-events .check { margin: 0; padding: 4px 0; font-size: 14px; }
-.alert-numbers { gap: 16px; margin-top: 14px; flex-wrap: wrap; }
-.alert-numbers .field { margin: 0; min-width: 180px; }
-.channels, .alert-recent { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
-.channel, .alert-recent li { display: flex; align-items: center; gap: 12px; padding: 8px 6px; border-radius: var(--r-md); }
-.channel:hover { background: oklch(1 0 0 / 0.03); }
-.channel .state-dot, .alert-recent .state-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tone, var(--off)); box-shadow: 0 0 0 4px color-mix(in oklab, var(--tone, var(--off)) 22%, transparent); }
-.channel-main, .alert-recent li > div { display: grid; gap: 2px; flex: 1; min-width: 0; }
-.channel-main .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.channel-add { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; max-width: 760px; }
-.channel-add input { flex: 1; min-width: 220px; width: auto; }
-.channel-add select { width: auto; }
+/* ---- Settings: off-site copies -------------------------------- */
 .offsite-form { max-width: 760px; }
 .offsite-form > .row { margin-top: 8px; }
 .offsite-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 0 18px; margin-top: 14px; }
