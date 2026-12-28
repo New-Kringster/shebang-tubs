@@ -11915,6 +11915,8 @@ function ghAvatar(src, size) {
 async function githubAsk() {
   /** @type {GitHubStatus} */
   const gh = await api('GET', '/v1/github');
+  // Connected already, or a code waiting on GitHub: Settings' own row shows it, and what can be done about it.
+  if (gh?.pending || (gh?.connected && !gh.refused)) return { el: await settingsCard('github'), wide: true };
   const el = h('div', { class: 'gh-ask' });
   const flow = githubFlow(() => el.replaceChildren(h('p', { class: 'loading' }, 'Connected')));
   const token = () => {

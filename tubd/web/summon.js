@@ -31,7 +31,7 @@ const WATCH_MS = 2000;
  *   toast: (text: string, tone?: 'ok' | 'bad') => void,
  *   loading: () => Node,
  *   busy: () => boolean,
- *   card: (step: Extract<SummonStep, { type: 'card' }>) => Promise<{ el: HTMLElement, stop?: () => void }>,
+ *   card: (step: Extract<SummonStep, { type: 'card' }>) => Promise<{ el: HTMLElement, stop?: () => void, wide?: boolean }>,
  *   changed: () => void,
  * }} ui
  */
@@ -46,12 +46,17 @@ export function summoner(ui) {
   /** Finished here: an answer already on its way back may still name it. */
   const gone = new Set();
   let unsupported = false;
+  /** Answers can come back out of order: an older one says nothing new. */
+  let asked = 0, heard = 0;
 
-  /** Reads what is waiting; opens the first that may, and answers with the one the bar should name. */
-  async function pull() {
+  /** Reads what is waiting; opens the first that may (unless `opens` is false), and answers with the one the bar should name. */
+  async function pull(opens = true) {
     if (unsupported) return undefined;
+    const mine = ++asked;
     try {
       const got = await api('GET', '/v1/ui/requests');
+      if (mine < heard) return waiting();
+      heard = mine;
       if (Array.isArray(got)) list = got.filter((r) => !gone.has(r.id));
     } catch (err) {
       // An older tubd behind a newer dashboard has no such route.
@@ -59,7 +64,7 @@ export function summoner(ui) {
       return waiting();
     }
     if (showing) showing.see(list.find((r) => r.id === showing?.id));
-    if (!showing) {
+    if (!showing && opens) {
       const next = list.find((r) => !r.quiet && !aside.has(r.id));
       if (next && !document.hidden && !ui.busy()) open(next);
     }
@@ -70,10 +75,10 @@ export function summoner(ui) {
   /** The owner opened it: from the bar, or from the link their agent gave them. @param {string} id */
   async function openById(id) {
     if (showing?.id === id) return;
-    await pull();
+    await pull(false);
     if (showing?.id === id) return;
     const r = list.find((x) => x.id === id);
-    if (!r) return ui.toast('That request is over. Ask your agent to send it again.', 'bad');
+    if (!r) return ui.toast('This request is no longer available. Ask your agent to send it again.', 'bad');
     showing?.aside();
     open(r);
     ui.changed();
@@ -126,33 +131,42 @@ export function summoner(ui) {
       clearInterval(watch);
       removeEventListener('hashchange', leave);
       stop?.();
-      showing = undefined;
+      // Another may be on screen by now.
+      if (showing === me) showing = undefined;
       if (!over) {
         // Escape, or a press outside: a no, and the agent hears it.
         finish();
-        tell('closed').then(() => ui.toast(`Closed. ${r.agent} knows.`), () => undefined);
+        tell('closed').then(() => ui.toast('Request closed.'), () => {
+          // tubd didn't hear it: it stays in the bar, to close again.
+          gone.delete(r.id);
+          aside.add(r.id);
+          ui.changed();
+        });
       }
       ui.changed();
     });
     // A link inside a card goes somewhere: let the owner see it, and keep this in the bar.
     addEventListener('hashchange', leave);
 
-    /** @param {StepResult} result */
-    const next = async (result) => {
-      const was = results[at];
-      results[at] = result;
-      const more = results.indexOf(null);
+    /** One answer at a time: Skip can't overtake a key being saved. @param {() => Promise<void>} work */
+    const once = async (work) => {
+      if (moving) return;
       moving = true;
       try {
-        await tell(more < 0 ? 'done' : 'open', results);
-      } catch (err) {
-        results[at] = was ?? null;
-        throw err;
+        await work();
       } finally {
         moving = false;
       }
+    };
+    /** @param {number} mine the step it answers @param {StepResult} result */
+    const next = async (mine, result) => {
+      const so = [...results];
+      so[mine] = result;
+      const said = await tell(so.includes(null) ? 'open' : 'done', so);
+      results[mine] = result;
       if (over) return;
-      if (more >= 0) {
+      const more = results.indexOf(null);
+      if (more >= 0 && said?.state !== 'done') {
         at = more;
         return draw();
       }
@@ -177,25 +191,32 @@ export function summoner(ui) {
       d.classList.toggle('summon-wide', !!view.wide);
       const { send } = view;
       const go = send && h('button', { class: 'btn btn-primary', type: 'submit', disabled: !send.ready() }, send.label);
-      const skip = many ? h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => { skip.disabled = true; next({ state: 'skipped' }).catch((e) => { skip.disabled = false; fail(e); }); } }, 'Skip') : null;
-      const submit = async (/** @type {Event} */ e) => {
-        e.preventDefault();
-        if (!send || go.disabled) return;
-        go.disabled = true;
+      const skip = many ? h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => press(() => next(mine, { state: 'skipped' })) }, 'Skip') : null;
+      /** @param {() => Promise<void>} work */
+      const press = (work) => once(async () => {
+        for (const b of [go, skip]) if (b) b.disabled = true;
         error.replaceChildren();
         try {
-          const answer = await send.go();
-          await next({ state: 'done', ...(answer === undefined ? {} : { answer }) });
+          await work();
         } catch (err) {
           fail(err);
-          go.disabled = !send.ready();
+          if (go) go.disabled = !send?.ready();
+          if (skip) skip.disabled = false;
         }
+      });
+      const submit = (/** @type {Event} */ e) => {
+        e.preventDefault();
+        if (!send || go.disabled) return;
+        void press(async () => {
+          const answer = await send.go();
+          await next(mine, { state: 'done', ...(answer === undefined ? {} : { answer }) });
+        });
       };
       const actions = go || skip ? h('div', { class: 'actions' }, skip, go) : null;
       // A card has forms of its own, and forms don't nest.
       const wrap = step.type === 'card'
         ? h('div', { class: 'summon-step' }, ...view.body, error, actions)
-        : h('form', { class: 'summon-step', onsubmit: submit, oninput: () => { if (go) go.disabled = !send?.ready(); } }, ...view.body, error, actions);
+        : h('form', { class: 'summon-step', onsubmit: submit, oninput: () => { if (go && !moving) go.disabled = !send?.ready(); } }, ...view.body, error, actions);
       if (step.type === 'card') go?.addEventListener('click', submit);
       stage.replaceChildren(...[head, words ? h('p', { class: 'lead' }, words) : null, wrap].filter(Boolean));
       d.scrollTop = 0;
@@ -211,6 +232,7 @@ export function summoner(ui) {
           // Moved on, or closed, while it loaded.
           if (over || at !== mine || !d.open) return made.stop?.();
           stop = made.stop;
+          if (made.wide) d.classList.add('summon-wide');
           box.replaceChildren(made.el);
         }, (err) => { box.replaceChildren(); fail(err); });
         // A card that shows by itself when it is done moves on by itself. For the others, the owner says.
@@ -234,22 +256,24 @@ export function summoner(ui) {
       text(step) {
         const input = h('input', { type: 'text', maxLength: 2000, autocomplete: 'off', placeholder: step.placeholder ?? '', 'aria-labelledby': 'summon-title' });
         return {
-          body: [h('label', { class: 'field' }, h('span', {}, 'Answer'), input)],
+          body: [h('label', { class: 'field' }, h('span', {}, 'Answer'), input, h('span', { class: 'hint' }, `Goes to ${r.agent}. Don’t enter passwords or codes.`))],
           send: { label: at === lastOpen() ? 'Done' : 'Next', ready: () => !!step.optional || !!input.value.trim(), go: async () => input.value.trim() },
         };
       },
       secret(step) {
+        let saved = false;
         const input = h('input', { type: 'password', maxLength: 8192, autocomplete: 'off', spellcheck: 'false', 'aria-labelledby': 'summon-title' });
         return {
           body: [
             step.url ? elsewhere(step.url) : null,
             h('label', { class: 'field' }, h('span', { class: 'mono' }, step.key), input,
-              h('span', { class: 'hint' }, step.replace ? 'Replaces the one in Shared keys.' : 'Saved in Shared keys for your apps.')),
+              h('span', { class: 'hint' }, step.replace ? 'Replaces this key for every app that uses it.' : 'Saved in Shared keys for your apps.')),
           ].filter((x) => x !== null),
           send: {
             label: 'Save', ready: () => !!input.value.trim(), go: async () => {
-              await api('PUT', `/v1/keys/${step.key}`, { value: input.value.trim(), ...(step.title !== step.key ? { about: step.title } : {}) });
-              input.value = '';
+              await api('PUT', `/v1/keys/${step.key}`, { value: input.value.trim(), ...(step.title !== step.key ? { about: step.title } : {}), ...(step.replace || saved ? {} : { create: true }) });
+              // Saved, but tubd may not hear the step is done: pressing Save again is no surprise then.
+              saved = true;
               return undefined;
             },
           },
@@ -265,20 +289,28 @@ export function summoner(ui) {
     /** A page somewhere else, named by where it really goes. @param {string} url */
     const elsewhere = (url) => ui.out(url, { class: 'btn summon-link' }, `Open ${new URL(url).host}`, ui.icon('external', 16));
 
-    showing = {
+    const me = {
       id: r.id,
       aside: putAside,
-      see(fresh) {
+      see(/** @type {Summon | undefined} */ fresh) {
+        if (moving) return;
         // Answered in another window, taken back, or run out.
         if (!fresh) {
-          if (moving) return;
           drop();
-          return ui.toast(`${r.agent} no longer needs this.`);
+          ui.toast('This request is no longer active.');
+          return;
         }
-        if (moving || !tellsItself(at) || !fresh.settled[at]) return;
-        next({ state: 'done' }).catch(() => undefined);
+        // A step answered in another window is answered here too.
+        fresh.results.forEach((x, i) => { results[i] ??= x; });
+        const more = results.indexOf(null);
+        if (results[at] && more >= 0) {
+          at = more;
+          return draw();
+        }
+        if (tellsItself(at) && fresh.settled[at]) once(() => next(at, { state: 'done' })).catch(() => undefined);
       },
     };
+    showing = me;
     draw();
     tell('open').catch(() => undefined);
   }

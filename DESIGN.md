@@ -137,7 +137,7 @@ A popup is words and fields on the darkened page: no card, icon, X or Cancel. Us
 - Going back to an earlier build, publishing one and stopping a preview ask one question and nothing else, with a borderless Cancel beside the action (`confirmDialog` with `cancel`).
 - Deleting something you can see on the page hangs it over the dustbin: `bin` in `confirmDialog`, or `dustbin` from [bin.js](tubd/web/bin.js). It is the exact thing from the page, lifted off it, never a redrawn one. Pulling it into the bin and letting go deletes it, the button does the same, and closing the popup sends it back. The lid stays shut until everything the popup asks for is filled in.
 - Keep the fact when an action deletes data, ends access or exposes something.
-- What an agent brings to the owner is a popup too ([summon.js](tubd/web/summon.js)). The agent's name is always in the small line, so nobody takes it for Tubs asking. It shows the real card from Settings, never a copy of it. It opens by itself only when the owner is doing nothing else; otherwise it waits in the bar. Presses in its first 0.8 seconds do nothing.
+- Agent requests open in a popup ([summon.js](tubd/web/summon.js)). The agent's name is always in the small line, so nobody takes it for Tubs asking. It shows the real card from Settings, never a copy of it. It opens by itself only when the owner is doing nothing else; otherwise it waits in the bar. Presses in its first 0.8 seconds do nothing.
 - Terminals, logs and other tools draw their own window (`plain` false).
 
 ## Shapes

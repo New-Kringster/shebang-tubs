@@ -107,6 +107,7 @@ const OPTIONS = /** @type {const} */ ({
   secrets: { type: 'boolean' },
   why: { type: 'string' },
   tub: { type: 'string' },
+  needs: { type: 'string' },
   about: { type: 'string' },
   json: { type: 'boolean' },
   stdin: { type: 'boolean' },
@@ -1119,7 +1120,7 @@ const ASK_HOLD_SECONDS = 50;
  */
 async function ask(args, flags) {
   const [card, ...rest] = args;
-  if (rest.length || (card && typeof flags.input === 'string')) throw usageError(`Usage: ${NPX} ask <card> --why text [--tub name] [--wait], or ask --input json|@file --why text [--wait]`);
+  if (rest.length || (card && typeof flags.input === 'string')) throw usageError(`Usage: ${NPX} ask <card> --why text [--tub name] [--needs action] [--wait], or ask --input json|@file --why text [--wait]`);
   const s = session(flags);
   // On its own, it lists what can be asked for.
   if (!card && typeof flags.input !== 'string') return show(await call(s, 'GET', '/v1/ui/cards'));
@@ -1136,6 +1137,7 @@ async function ask(args, flags) {
     body = Array.isArray(given) ? { steps: given } : given;
   } else body.card = card;
   if (typeof flags.tub === 'string') body.tub = flags.tub;
+  if (typeof flags.needs === 'string') body.needs = flags.needs;
   if (typeof flags.why === 'string') body.why = flags.why;
   const res = await call(s, 'POST', '/v1/ui/requests', { json: body });
   if (!flags.wait) return show(res);
@@ -1637,7 +1639,7 @@ const COMMANDS = {
   actions: { usage: 'actions [filter] [--json]', summary: 'Everything the instance can do, and whether this key may: every dashboard action is here.', run: actions },
   do: { usage: 'do <action> [field=value ...] [--input json|@file]', summary: 'Run any action by its id (from actions), e.g. do tub.start name=notes. A value is JSON when it parses; @file reads a file.', run: doAction },
   request: { usage: 'request <group ...> [--secrets] [--why text]', summary: 'Ask the owner for more access (scoped agents): apps, builds, settings, terminal, agents; --secrets to see secrets.', run: request },
-  ask: { usage: 'ask [card] [--tub name] --why text [--input json|@file] [--wait]', summary: 'Put a card or a few steps in front of the owner, for what only they can do. Alone, lists the cards.', run: ask },
+  ask: { usage: 'ask | ask <card> [--tub name] [--needs action] --why text [--wait] | ask --input json|@file --why text [--wait]', summary: 'Ask the owner to complete a card or a few steps. Run without arguments to list cards.', run: ask },
   mcp: { usage: 'mcp', summary: `MCP over stdio: every action as a tool, for MCP clients (Claude Code: claude mcp add tubs -- ${NPX} mcp).`, run: mcp },
 };
 

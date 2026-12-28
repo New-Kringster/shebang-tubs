@@ -2499,7 +2499,7 @@ export class TubStore {
    * needs it and that has no value, or still has the key's old value, gets
    * the new one, and its running services are recreated to read it.
    */
-  async setSharedKey(key: string, value: string, o: { about?: string | null; by?: string } = {}): Promise<SharedKeyView & { replaced: boolean; tubs: { name: string; applied?: boolean; error?: string }[] }> {
+  async setSharedKey(key: string, value: string, o: { about?: string | null; by?: string; create?: boolean } = {}): Promise<SharedKeyView & { replaced: boolean; tubs: { name: string; applied?: boolean; error?: string }[] }> {
     const keys = this.cfg.keys;
     if (!keys) throw new TubError(501, 'this tubd was started without shared keys');
     const before = (await keys.values()).get(key);

@@ -30,9 +30,9 @@ shebang-tubs request terminal --why "to read why the worker crashes"
 
 ## When only the owner can do it
 
-Do it yourself whenever an action can. When it needs a person (GitHub
-signed out, a key only they have, a choice that is theirs), don't tell
-them where to click: open it in front of them.
+Use an action whenever you can. When it needs a person (GitHub signed
+out, a key only they have, a choice that is theirs), don't tell them
+where to click: open it in front of them.
 
 ```
 shebang-tubs ask                       # the cards, and whether you may ask now
@@ -41,9 +41,9 @@ shebang-tubs ask tub-environment --tub notes --why "Notes needs its missing sett
 ```
 
 It opens by itself in the dashboard, or waits in its bar while they are
-busy. If it stays `waiting`, nobody has the dashboard open: give them the
-`link`. A card you could change yourself is refused, with the actions to
-use instead.
+busy. If it stays `waiting`, give the owner the `link`. A card you could change yourself is refused, with the actions to
+use instead. If you can do only part of it, name the action you can't do:
+`--needs tub.export`.
 
 For several things at once, send steps. They show in one popup, one at a
 time:
@@ -56,8 +56,8 @@ shebang-tubs ask --why "The shop needs a few things only you have" --wait --inpu
   {"type":"todo","title":"Turn on payouts","url":"https://dashboard.stripe.com/settings/payouts"}]'
 ```
 
-`card` is a step too. A choice takes `many`, a text `optional`. A secret
-goes to Shared keys, never into the answer. Write titles and `why` for a
+`card` is a step too. Use `many` to allow several choices and `optional`
+to allow a blank answer. A secret goes to Shared keys, never into the answer. Write titles and `why` for a
 person: short, plain, no jargon. Then apply the answers yourself.
 
 `state` ends as `done`, `closed` (they said no: don't ask again unless

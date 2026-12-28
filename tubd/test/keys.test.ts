@@ -27,6 +27,8 @@ describe('shared keys file', () => {
     assert.deepEqual({ ...list[0], setAt: 'x' }, { key: 'OPENAI_API_KEY', about: 'OpenAI', length: KEY.length, setAt: 'x', setBy: 'agent' });
     assert.ok(!JSON.stringify(list).includes(KEY));
     assert.equal((await keys.set('OPENAI_API_KEY', 'sk-other')).replaced, true);
+    await assert.rejects(keys.set('OPENAI_API_KEY', 'sk-third', { create: true }), /already/);
+    assert.equal((await keys.values()).get('OPENAI_API_KEY'), 'sk-other', 'left as it was');
     assert.equal((await keys.list())[0]!.about, 'OpenAI', 'about stays when left out');
     assert.equal((await keys.set('OPENAI_API_KEY', 'sk-other', { about: null })).about, undefined);
   });

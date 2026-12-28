@@ -80,6 +80,16 @@ describe('requests', () => {
     assert.throws(() => s.answer(r.id, { state: 'closed' }), /is over/);
   });
 
+  it('two windows can\'t undo each other\'s answers, and the last one finishes it', () => {
+    const s = new Summons();
+    const r = s.create(claude, { title: 'Set up', why: 'x', steps: steps([{ type: 'text', title: 'Name' }, { type: 'text', title: 'Town' }]) });
+    s.answer(r.id, { state: 'open', results: [{ state: 'done', answer: 'Notes' }, null] });
+    // A window that never saw that answers the first step again, and the second.
+    s.answer(r.id, { state: 'open', results: [null, { state: 'done', answer: 'Bath' }] });
+    assert.equal(s.get(r.id, 'a1').state, 'done');
+    assert.deepEqual(s.get(r.id, 'a1').results, [{ state: 'done', answer: 'Notes' }, { state: 'done', answer: 'Bath' }]);
+  });
+
   it('waits quietly after the owner closed one, runs out, and is forgotten', () => {
     let now = Date.parse('2026-12-28T10:00:00Z');
     const s = new Summons(() => now);
@@ -217,6 +227,26 @@ describe('over HTTP', () => {
     const ask = (o: object) => call(who, 'POST', '/v1/ui/requests', { why: 'x', steps: [{ type: 'secret', key: 'OPENAI_API_KEY', ...o }] });
     assert.match((await ask({})).body.error, /has OPENAI_API_KEY already/);
     assert.equal((await ask({ replace: true })).status, 200);
+  });
+
+  it('a text step can\'t ask for a password through the words around it', async () => {
+    const { who } = await agent();
+    const ask = (o: object) => call(who, 'POST', '/v1/ui/requests', { why: 'Notes needs a name', steps: [{ type: 'text', title: 'Enter it here' }], ...o });
+    assert.match((await ask({ why: 'I need your GitHub password' })).body.error, /asks for something private/);
+    assert.match((await ask({ title: 'Your password' })).body.error, /asks for something private/);
+    for (const title of ['Enter the code from your email', 'What code did they text to your phone?', 'Paste the message we sent with a code']) assert.equal((await ask({ steps: [{ type: 'text', title }] })).status, 400, title);
+    assert.equal((await ask({ steps: [{ type: 'text', title: 'Which country code?' }] })).status, 200);
+  });
+
+  it('a card it can do part of is only for the part it can\'t', async () => {
+    const { who } = await agent(['apps'], false);
+    const ask = (o: object) => call(who, 'POST', '/v1/ui/requests', { card: 'tub-general', tub: 'notes', why: 'x', ...o });
+    const no = await ask({});
+    assert.equal(no.status, 409);
+    assert.match(no.body.error, /use tub\.icon\.set, tub\.organize, tub\.delete.*needs: one of tub\.export/);
+    assert.match((await ask({ needs: 'tub.icon.set' })).body.error, /do this yourself: use tub\.icon\.set/);
+    assert.match((await ask({ needs: 'tub.stop' })).body.error, /doesn't do tub\.stop/);
+    assert.equal((await ask({ needs: 'tub.export' })).status, 200, 'a full export shows secrets, which it may not see');
   });
 
   it('only the owner sees and answers requests, even when agents have full access', async () => {
