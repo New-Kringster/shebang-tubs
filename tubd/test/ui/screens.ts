@@ -999,7 +999,6 @@ export const SCREENS: Screen[] = [
     await p.locator('.menu.open .menu-item', { hasText: 'Fill' }).click();
     await p.waitForSelector('dialog[open] .seed-fields');
   } },
-  { name: 'settings-alerts', hash: '#/settings/alerts', ready: '.channel' },
   { name: 'settings-offsite', hash: '#/settings/offsite', ready: '.offsite-open' },
   // Templates: the catalogue, narrowed by a search, and one opened to deploy.
   { name: 'templates', hash: '#/templates', ready: '.tpl-card' },
@@ -1050,18 +1049,6 @@ export const SCREENS: Screen[] = [
   { name: 'settings-keys-replace', hash: '#/settings/keys', ready: '[aria-label="Replace OPENAI_API_KEY"]', screenOnly: true, then: async p => {
     await p.locator('[aria-label="Replace OPENAI_API_KEY"]').click();
     await p.waitForSelector('dialog .keys-form');
-  } },
-  { name: 'settings-alerts-webhook', hash: '#/settings/alerts', ready: '.add-channel', screenOnly: true, then: async p => {
-    await p.locator('.add-channel').click();
-    await p.waitForSelector('dialog .channel-add');
-  } },
-  { name: 'settings-alerts-options', hash: '#/settings/alerts', ready: '.event-group:first-child summary', screenOnly: true, then: async p => {
-    await p.locator('.event-group:first-child summary').click();
-    await p.waitForSelector('.event-group[open] label');
-  } },
-  { name: 'settings-alerts-detail', hash: '#/settings/alerts', ready: '.alert-feed details:first-of-type summary', screenOnly: true, then: async p => {
-    await p.locator('.alert-feed details:first-of-type summary').click();
-    await p.waitForSelector('.alert-feed details[open] p');
   } },
   { name:'nightly-selected', hash:'#/settings/updates',ready:'.release-options',screenOnly:true,then:async p=>{
     await p.getByLabel('Nightly Beta',{exact:true}).check();
@@ -1175,10 +1162,10 @@ export const SCREENS: Screen[] = [
     await p.waitForFunction(() => location.hash === '#/tub/notes/env' && !document.querySelector('dialog.goto'));
     await p.waitForSelector('.env-row, .env-list, .sec-stage');
   } },
-  // The one confirmation dialog, here before removing a webhook.
-  { name: 'confirm-dialog', hash: '#/settings/alerts', ready: '.channel', screenOnly: true, then: async (p) => {
-    await p.locator('.channel').first().locator('button').last().click();
-    await p.waitForSelector('dialog.confirm-dialog');
+  // The one confirmation dialog, here before an agent's key stops working.
+  { name: 'confirm-dialog', hash: '#/settings/agents', ready: '.agent-row', screenOnly: true, then: async (p) => {
+    await p.locator('.agent-list').getByText('Revoke').first().click();
+    await p.waitForSelector('dialog[open]');
   } },
   // Environment: values hidden, a needed key empty and marked.
   { name: 'tub-env', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
@@ -1397,8 +1384,7 @@ export const SCREENS: Screen[] = [
       await p.waitForSelector('dialog[open] select');
     },
   },
-  { name:'settings-recent', hash:'#/settings/alerts', ready:'#view-activity', then:async p => { await p.locator('#view-activity').scrollIntoViewIfNeeded(); } },
-  { name: 'activity', hash: '#/settings/alerts', ready: '#view-activity', then: async p => { await p.click('#view-activity'); } },
+  { name: 'activity', hash: '#/settings/general', ready: '.scene-days', then: async p => { await p.click('.scene-days'); } },
   // The mesh off for the instance: a tub's Mesh says where to switch it on.
   { name: 'tub-mesh-off', mode: 'mesh-off', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
     await openSection(p, 'mesh');

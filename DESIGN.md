@@ -92,7 +92,7 @@ The page is black and whatever is on gives off light. Set `--lit` to the color a
 Pictures and readings are drawn in square dots of one size, shaded by one 8 by 8 pattern. [dots.js](tubd/web/dots.js) draws them and [scene.js](tubd/web/scene.js) puts them together.
 
 - **What is on is solid.** What is off, loading, missing or past breaks up into dots. A stopped tub, an unread hour, the unused part of an allowance and a placeholder all follow this.
-- Use dots for pictures, charts and quantities. Keep words, icons at rest, buttons, switches and sliders solid.
+- Use dots for pictures, charts and quantities. The calendar of changes and the cores are the exceptions: one solid square for each day or core, in four steps of green like a year of commits, because a few loose dots in a square that small read as noise. Keep words, icons at rest, buttons, switches and sliders solid.
 - Keep dots out from behind words. `hush` clears a corner of a picture for them, and a chart leaves the line its numbers stand on.
 - Draw on a `Dots` sheet and run it with `play`. It rests while it is off the screen, and with reduced motion it holds one frame. Don't scale a sheet by anything but whole pixels, blur it, or mix two dot sizes in one picture.
 - In CSS, mask with `brands/dots-12`, `25`, `50` or `75.svg`. They are files because Desktop's window allows no data: images.
@@ -230,22 +230,23 @@ At a glance, the tub's own pages, Services, Logs and Deploys always show. Advanc
 
 Use six pages in a menu on the left: General, Account, Apps, Network, Agents and Storage. Put a new setting in a section on one of them, never in a tab of its own. On phones the menu is the first screen, and each page shows its title and a way back; beside the menu the title is only for screen readers. A dot on a page says something on it needs a look.
 
-- General opens with this instance at sea: its name, and one week of CPU as the surface of the water, with Tubbie floating at the reading now. The cores, memory, disk and tubs stand below. It is made to be posted, so keep every word on it large, and never put an address, an account or a tub's name on it. Share makes the same picture at 16 by 9, and the app icons can be left out.
-- The two release channels are the same sea by day and by night. The one in use is whole and the other is dots. Choosing Nightly turns the instance's own scene to night before anything is saved.
+- General opens with this instance at sea: its name, and one week of CPU as the surface of the water, from edge to edge, so “Now” is the right edge, with the reading beside it. Tubbie rides the swell and marks no reading. The changes, memory, disk and tubs stand below. The changes are a calendar of up to half a year, a square for each day, and open Activity. CPU is the water's alone, so never repeat it there. Count what the owner, agents and GitHub did, never tubd's own schedule: snapshots taken on time would paint every day the same. It is made to be posted, so keep every word on it large, and never put an address, an account or a tub's name on it. Share makes the same picture at 16 by 9, and the app icons can be left out.
+- This instance's icon and name have a card of their own below the scene, as large as its importance: the icon at 104 px and the name beside it, with Rename.
+- The two release channels are the same sea by day and by night, and choosing one is also where updates happen. The one in use is whole and holds the installed version, what is ready and the update button at its foot. The other is dots. Don't repeat the version in a row of its own. Choosing Nightly turns the instance's own scene to night before anything is saved.
 - The project's card holds one star, in dots until the reader has starred it on GitHub, then solid gold.
 - Make each section one card, with 16 px between cards (12 px on phones). Its heading carries its one action, and a status only when something needs a look. Add a line under the heading only when the name does not say what the section is.
 - Give each section three levels. First, what the owner came to see or change. Then `minorRow`, smaller and quieter, for what they rarely touch. Last, `moreRows`, a closed fold at the foot of the card, for history, lists, prompts and setup used once.
 - Pair two short sections on one line from 1180 px (`half` in `settingsPages`). Put lists of short switches in two columns there. Everything is one column on phones.
 - Join settings that people think of as one. This machine has one remote control switch, because being seen in Fleet and being controlled from it are the same wish. Never widen access that someone gave earlier: show the switch off and let them press it.
 - Build every row with `identityCard`: a name, a short line on it if the name needs one, and its control at the right end. Put readings that nobody edits side by side with `settingFact`, the label small above the value. Split rows with thin lines. Do not put a card inside a section's card.
-- Row text starts in one of two places: level with the heading, or beside a 32 px mark. Give a mark only to a person, a brand or this instance. Do not add an icon to decorate a name.
+- Row text starts in one of two places: level with the heading, or beside a 32 px mark. Give a mark only to a person or a brand. Do not add an icon to decorate a name.
 - Use one outlined button style in rows. Keep the white button for something waiting to be done, such as Update now.
 - Show the connected identity once with its provider mark and action. Keep sign-in and service connections separate. Place the Shebang account and sign-in note below all service controls.
-- Use the instance image on Home, on the phone’s Overview button and beside its name under the scene in General. The sailor hat is the default. A camera badge marks the editable image there. Reuse the tub icon picker for library icons, colours and uploads.
+- Use the instance image on Home, on the phone’s Overview button and in its own card in General. The sailor hat is the default. A camera badge marks the editable image there. Reuse the tub icon picker for library icons, colours and uploads.
 - Pair the account holder’s photo or initial with a small Shebang badge at the lower right. Reserve the standalone logo for provider actions. Show Manage account for a Shebang session, and keep verification inside the provider’s own frame.
 - Lead with saved settings. Put setup fields in a dialog and keep errors beside the fields.
 - Show limits, schedule and capacity as readings side by side. Draw one only when the picture says more than the number, and label what it measures.
-- Group alert switches by topic. Say “All on” or “3 of 4 on”, and open a group for its switches.
+- Alerts have no section. Agents and the command line choose what alerts and where it goes; the phone app shows them.
 
 ### Numeric settings
 

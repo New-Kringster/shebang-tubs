@@ -88,9 +88,8 @@ export class Dots {
     for (let y = Math.floor(cy - r); y <= cy + r; y++)
       for (let x = Math.floor(cx - r); x <= cx + r; x++) if ((x - cx) ** 2 + (y - cy) ** 2 <= r * r) this.dither(x, y, c, v);
   }
-  /** Thins the top left corner out, so words can be read there. @param {number} wide @param {number} tall in dots */
-  hush(wide, tall) {
-    const soft = Math.max(6, wide * 0.3);
+  /** Thins the top left corner out, so words can be read there. @param {number} wide @param {number} tall in dots @param {number} [soft] how far it melts */
+  hush(wide, tall, soft = Math.max(6, wide * 0.3)) {
     for (let y = 0; y < Math.min(this.h, tall + soft); y++)
       for (let x = 0; x < Math.min(this.w, wide + soft); x++) {
         const out = Math.hypot(Math.max(0, x - wide), Math.max(0, y - tall)) / soft;
@@ -184,14 +183,33 @@ export function coreGrid(n, w, h) {
   return best;
 }
 
-/** One square for each core, filling with dots as it works. @param {Dots} g @param {number} x @param {number} y @param {number} w @param {number} h in dots @param {number[]} load each 0-1 */
+// Nothing, then four steps of green, like a year of commits.
+const BUSY = [color('#8fb4cf'), color('#0f6b46'), color('#16a566'), color('#1fdc86'), color('#a4ffce')];
+/** Which step a core is on. @param {number} v 0-1 */
+export const busyStep = (v) => (v < 0.02 ? 0 : v < 0.25 ? 1 : v < 0.5 ? 2 : v < 0.75 ? 3 : 4);
+
+/** One solid square for each core, greener as it works. @param {Dots} g @param {number} x @param {number} y @param {number} w @param {number} h in dots @param {number[]} load each 0-1 */
 export function cores(g, x, y, w, h, load) {
   const { across, cell, gap } = coreGrid(load.length, w, h);
-  const busy = color('#ffb84d');
+  const round = cell > 4;
   load.forEach((v, i) => {
     const left = x + (i % across) * (cell + gap), top = y + Math.floor(i / across) * (cell + gap);
-    g.rect(left, top, cell, cell, EMPTY, 0.16);
-    g.rect(left, top, cell, cell, v > 0.75 ? busy : MINT, v);
+    const step = busyStep(v), last = cell - 1;
+    for (let j = 0; j < cell; j++) for (let k = 0; k < cell; k++)
+      if (!round || (j && j < last) || (k && k < last)) g.set(left + k, top + j, /** @type {number} */ (BUSY[step]), step ? 1 : 0.2);
+  });
+}
+
+/** How large a day is and how many weeks fit, at most half a year. @param {number} w @param {number} h in dots */
+export function dayGrid(w, h) {
+  const pitch = Math.max(2, Math.min(5, Math.floor((h + 1) / 7)));
+  return { pitch, weeks: Math.max(1, Math.min(26, Math.floor((w + 1) / pitch))) };
+}
+/** One solid square for each day, a column for each week, greener the more changed. @param {Dots} g @param {number} x @param {number} y in dots @param {number} pitch @param {{ step: number }[]} days */
+export function daySquares(g, x, y, pitch, days) {
+  days.forEach(({ step }, i) => {
+    const left = x + Math.floor(i / 7) * pitch, top = y + (i % 7) * pitch;
+    for (let j = 0; j < pitch - 1; j++) for (let k = 0; k < pitch - 1; k++) g.set(left + k, top + j, /** @type {number} */ (BUSY[step]), step ? 1 : 0.2);
   });
 }
 

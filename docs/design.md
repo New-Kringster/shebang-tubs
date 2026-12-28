@@ -1352,8 +1352,11 @@ On asks for the `manage` scope and off sends `hide`. The server and Tubs
 Desktop still know `show` and `revoke`, so a machine linked with visibility
 only stays that way, shown as off, until someone turns the switch on.
 Open setup forms in dialogs and fetch the agent code only when setup opens.
-Keep the dashboard login and the services connection separate. Group alert
-switches by topic and expand individual alerts to read the details.
+Keep the dashboard login and the services connection separate. Alerts had a
+section here until Braven took it out; `GET` and `PUT /v1/alerts`,
+`/v1/alerts/channels` and `tubs channel` still set them. General's calendar
+counts changes by day from the whole of `activity.jsonl`
+(`GET /v1/activity/days`), without scheduled snapshots or failures.
 Run `node test/ui/settings.ts` from `tubd/` to exercise these flows.
 
 **Inside a tub.** The header stacks service failures and out-of-memory events

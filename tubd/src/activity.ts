@@ -1,7 +1,8 @@
 // Receipts: one line for every change anyone makes, the owner in the
 // dashboard or an agent with the API key, whether it worked or not.
 // Appended to .tubd/activity.jsonl; the newest 500 stay in memory for
-// GET /v1/activity.
+// GET /v1/activity. Every change since then is counted by day for
+// GET /v1/activity/days.
 import { appendFile, readFile } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -25,11 +26,17 @@ export interface Receipt {
 }
 
 const KEEP = 500;
+/** Every time zone is a whole number of these from UTC. */
+const QUARTER = 15 * 60_000;
+/** A year and the days that fill its first week. */
+const YEAR = 371 * 24 * 3600_000;
 
 export class Activity {
   private readonly file: string;
   private list: Receipt[] = [];
   private seq = 0;
+  /** Changes in each quarter of an hour. */
+  private readonly quarters = new Map<number, number>();
 
   constructor(stateDir: string) {
     this.file = path.join(stateDir, 'activity.jsonl');
@@ -38,24 +45,47 @@ export class Activity {
   async init(): Promise<void> {
     const text = await readFile(this.file, 'utf8').catch(() => '');
     const lines = text.trim() ? text.trim().split('\n') : [];
-    this.list = lines.slice(-KEEP).flatMap((l) => {
+    const all = lines.flatMap((l) => {
       try {
         return [JSON.parse(l) as Receipt];
       } catch {
         return [];
       }
     });
+    for (const r of all) this.count(r);
+    this.list = all.slice(-KEEP);
     this.seq = this.list.at(-1)?.id ?? 0;
   }
 
   async add(r: Omit<Receipt, 'id' | 'at'>): Promise<Receipt> {
     const receipt: Receipt = { id: ++this.seq, at: new Date().toISOString(), ...r };
     this.list.push(receipt);
+    this.count(receipt);
     if (this.list.length > KEEP) this.list.splice(0, this.list.length - KEEP);
     await appendFile(this.file, JSON.stringify(receipt) + '\n', { mode: 0o600 }).catch((err: Error) =>
       console.error(`activity not saved: ${err.message}`),
     );
     return receipt;
+  }
+
+  /** What tubd does on its own schedule is no one's change, and what failed changed nothing. */
+  private count(r: Receipt): void {
+    const at = Date.parse(r.at);
+    if (r.actor === 'tubd' || !r.ok || !(at > Date.now() - YEAR)) return;
+    const quarter = Math.floor(at / QUARTER);
+    this.quarters.set(quarter, (this.quarters.get(quarter) ?? 0) + 1);
+  }
+
+  /** Changes on each day of the last year that had any, by date in `zone`. Throws a RangeError for a zone there is not. */
+  days(zone = 'UTC'): Record<string, number> {
+    const date = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' });
+    const out: Record<string, number> = {};
+    for (const [quarter, n] of this.quarters) {
+      if (quarter * QUARTER < Date.now() - YEAR) continue;
+      const day = date.format(quarter * QUARTER);
+      out[day] = (out[day] ?? 0) + n;
+    }
+    return out;
   }
 
   /** Newest first: everything after `after`, at most `limit`. */

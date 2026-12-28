@@ -1,16 +1,16 @@
 // The scenes in Settings, General: this instance at sea, the two release
 // channels as day and night, and the star for the project. The sea is a
-// chart: its surface is the machine's CPU over the last seven days, and
-// Tubbie floats at the reading now.
+// chart: its surface is the machine's CPU over the last seven days, from edge
+// to edge, and Tubbie rides it.
 import {
-  aurora, clamp, color, colors, cores, Dots, FOAM, inStar, MINT, moon, NIGHT_SEA, play, ring, SEA, seeded, shade, stars, still, sun, threshold,
+  aurora, clamp, color, colors, dayGrid, daySquares, Dots, FOAM, inStar, MINT, moon, NIGHT_SEA, play, ring, SEA, seeded, shade, stars, still, sun, threshold,
 } from './dots.js';
 import { dreams, glitter, lidAt, plankton, TURN, wishes } from './night.js';
 import { floatMascot } from './tubbie.js';
-import { layout, scaleTop, WEEK, weekLevels } from './week.js';
+import { calendar, layout, scaleTop, WEEK, weekLevels } from './week.js';
 
 /**
- * @typedef {{ name: string, version: string, uptime: string, nightly: boolean, cpu: number | null, cpus: number, cores?: number[],
+ * @typedef {{ name: string, version: string, uptime: string, nightly: boolean, cpu: number | null, cpus: number, days: Record<string, number> | null,
  *   memory: { share: number, of: string } | null, disk: { share: number, of: string } | null,
  *   week: { at: number[], cpu: number[], step: number }, tubs: number | null, marks: HTMLElement[] }} Setup
  * @typedef {{ x: number, y: number, text: string, size: number, weight?: number, color?: string, spacing?: number, right?: boolean, kind?: string }} Word
@@ -40,10 +40,12 @@ class Sea {
     /** The surface at rest, in dots, and which columns were read. */
     this.line = new Float32Array(1);
     this.read = new Uint8Array(1);
-    /** The level now, 0-1 of the scale. */
-    this.rest = 0;
-    /** @type {{ x: number, y: number, value: number } | null} */
+    /** The level Tubbie rides at, in dots. */
+    this.ride = 0;
+    /** @type {{ x: number, y: number, value: number, ride: number } | null} */
     this.peak = null;
+    /** The calendar of changes: where it starts, how large its days are, and what each holds. In dots. */
+    this.days = { x: 0, y: 0, pitch: 4, weeks: 1, ...calendar({}, 1) };
     /** What a sleeper dreams. @type {((g: Dots) => void) | undefined} */
     this.zs = undefined;
     this.place(at);
@@ -60,24 +62,28 @@ class Sea {
   set(setup) {
     this.setup = setup;
     const { g, at } = this, columns = Math.floor(at.now / g.dot);
-    const top = scaleTop(setup.week.cpu, setup.cpu);
+    const top = scaleTop(setup.week.cpu, setup.cpu), box = spots(at).days, grid = dayGrid(Math.round(box.w / g.dot), Math.round(box.h / g.dot));
+    this.days = { x: Math.round(box.x / g.dot), y: Math.round(box.y / g.dot), ...grid, ...calendar(setup.days ?? {}, grid.weeks) };
     const now = setup.cpu ?? (setup.week.cpu.at(-1) ?? 0) / 100;
     const { level, read } = weekLevels(setup.week, columns, Date.now(), top);
     soften(level, at.phone ? 2 : 4);
-    this.rest = (now * 100) / top;
+    const rest = (now * 100) / top;
     this.read = new Uint8Array(g.w).fill(1);
     this.read.set(read);
     this.line = new Float32Array(g.w);
-    const lead = Math.round(24 / g.dot);
+    const lead = Math.round(12 / g.dot);
     for (let x = 0; x < g.w; x++) {
-      const v = x >= columns ? this.rest : /** @type {number} */ (level[x]);
-      // The last readings meet the water Tubbie floats in.
-      const t = clamp((x - columns + lead) / lead), blend = x < columns ? v + (this.rest - v) * t * t * (3 - 2 * t) : v;
+      const v = x >= columns ? rest : /** @type {number} */ (level[x]);
+      // The last hour ends at the reading now.
+      const t = clamp((x - columns + lead) / lead), blend = v + (rest - v) * t * t * (3 - 2 * t);
       this.line[x] = (at.low - (at.low - at.high) * clamp(blend)) / g.dot;
     }
+    // Tubbie sits on the swell below, a little high in it, so a short spike only laps at the shirt.
+    const under = [...this.line.slice(Math.round((at.left + at.size * 0.2) / g.dot), Math.round((at.left + at.size * 0.85) / g.dot))].sort((a, b) => a - b);
+    this.ride = under[Math.floor(under.length * 0.3)] ?? at.low / g.dot;
     let best = -1;
-    for (let x = Math.round(at.pad / g.dot); x < columns - lead; x++) if (read[x] && (best < 0 || /** @type {number} */ (level[x]) > /** @type {number} */ (level[best]))) best = x;
-    this.peak = best < 0 ? null : { x: best * g.dot, y: /** @type {number} */ (this.line[best]) * g.dot, value: Math.round(Math.max(...setup.week.cpu)) };
+    for (let x = 0; x < columns; x++) if (read[x] && (best < 0 || /** @type {number} */ (this.line[x]) < /** @type {number} */ (this.line[best]))) best = x;
+    this.peak = best < 0 ? null : { x: best * g.dot, y: /** @type {number} */ (this.line[best]) * g.dot, value: Math.round(Math.max(...setup.week.cpu, now * 100)), ride: this.ride * g.dot };
   }
   /** The surface at a column, in dots. @param {number} x @param {number} time */
   surface(x, time) {
@@ -137,8 +143,7 @@ class Sea {
     if (!setup) return;
     const to = (/** @type {number} */ v) => Math.round(v / g.dot);
     const s = spots(at);
-    if (setup.cores?.length) cores(g, to(s.cores.x), to(s.cores.y), to(s.cores.w), to(s.cores.h), setup.cores);
-    else ring(g, to(s.cores.x), to(s.cores.y), to(s.cores.h), setup.cpu, MINT);
+    daySquares(g, this.days.x, this.days.y, this.days.pitch, this.days.cells);
     ring(g, to(s.memory.x), to(s.memory.y), to(s.ring), setup.memory?.share ?? null, LILAC);
     ring(g, to(s.disk.x), to(s.disk.y), to(s.ring), setup.disk?.share ?? null, ICE);
   }
@@ -159,26 +164,26 @@ class Sea {
 function spots(at) {
   const { width, height, pad, phone, wide } = at;
   if (wide) {
-    const y = height - 146, col = (width - 2 * pad) / 4;
+    const y = height - 160, col = (width - 2 * pad) / 4;
     return {
-      ring: 92, cores: { x: pad, y: y + 60, w: Math.min(130, col - 20), h: 44 }, memory: { x: pad + col, y: y + 12 }, disk: { x: pad + col * 2, y: y + 12 },
-      words: { cores: { x: pad, y }, memory: { x: pad + col + 108, y: y + 22 }, disk: { x: pad + col * 2 + 108, y: y + 22 }, tubs: { x: pad + col * 3 + 10, y } },
+      ring: 92, days: { x: pad, y: y + 60, w: col - 24, h: 68 }, memory: { x: pad + col, y: y + 18 }, disk: { x: pad + col * 2, y: y + 18 },
+      words: { days: { x: pad, y }, memory: { x: pad + col + 108, y: y + 28 }, disk: { x: pad + col * 2 + 108, y: y + 28 }, tubs: { x: pad + col * 3 + 10, y } },
       marks: { x: pad + col * 3 + 10, y: y + 62, size: 36, room: col - 10 },
     };
   }
-  const y = height - (phone ? 196 : 214), half = width / 2 + 6, r = phone ? 62 : 78;
+  const y = height - (phone ? 208 : 226), half = width / 2 + 6, r = phone ? 62 : 78;
   return {
-    ring: r, cores: { x: pad, y: y + 54, w: half - pad - 24, h: phone ? 34 : 40 }, memory: { x: pad, y: y + 112 }, disk: { x: half, y: y + 112 },
-    words: { cores: { x: pad, y }, memory: { x: pad + r + 12, y: y + 114 }, disk: { x: half + r + 12, y: y + 114 }, tubs: { x: half, y } },
+    ring: r, days: { x: pad, y: y + 54, w: half - pad - 20, h: 54 }, memory: { x: pad, y: y + 124 }, disk: { x: half, y: y + 124 },
+    words: { days: { x: pad, y }, memory: { x: pad + r + 12, y: y + 126 }, disk: { x: half + r + 12, y: y + 126 }, tubs: { x: half, y } },
     marks: { x: half, y: y + 54, size: phone ? 32 : 36, room: width - half - pad },
   };
 }
 
 const percent = (/** @type {number | null | undefined} */ v) => (v === null || v === undefined ? '–' : Math.round(v * 100) + '%');
 
-/** Every word on the card. The page and the shared picture both set them from this. @param {Layout} at @param {Setup} setup @param {Sea['peak']} peak @returns {Word[]} */
-function words(at, setup, peak) {
-  const { phone, pad } = at, s = spots(at), big = phone ? 22 : 27, soft = '#cfe6f7';
+/** Every word on the card. The page and the shared picture both set them from this. @param {Layout} at @param {Setup} setup @param {Sea} sea @returns {Word[]} */
+function words(at, setup, sea) {
+  const { phone, pad } = at, { peak, days } = sea, s = spots(at), big = phone ? 22 : 27, soft = '#cfe6f7';
   // A long name gets smaller letters rather than a second line.
   const room = at.width - 2 * pad, title = Math.min(phone ? 46 : at.wide ? 74 : 62, room / Math.max(1, setup.name.length * 0.56));
   const top = phone ? 24 : 30;
@@ -190,19 +195,23 @@ function words(at, setup, peak) {
   ];
   if (setup.uptime) out.push({ x: pad, y: top + (phone ? 38 : 44) + title + (phone ? 10 : 16), text: setup.uptime, size: 15, weight: 600, color: '#d2d3d4' });
   out.push(
-    { x: pad, y: at.low + (phone ? 22 : 34), text: 'CPU, last 7 days', size: 12.5, weight: 650, color: '#e6fbff', kind: 'on-water' },
-    { x: at.now - 6, y: at.low + (phone ? 22 : 34), text: 'Now', size: 12.5, weight: 650, color: '#e6fbff', kind: 'on-water' },
+    { x: pad, y: at.low + (phone ? 22 : 34), text: (setup.cpus ? setup.cpus + '-core ' : '') + 'CPU, last 7 days', size: 12.5, weight: 650, color: '#e6fbff', kind: 'on-water' },
+    { x: at.now - pad, y: at.low + (phone ? 22 : 34), text: setup.cpu === null ? 'Now' : 'Now ' + percent(setup.cpu), size: 12.5, weight: 650, color: '#e6fbff', right: true, kind: 'on-water' },
   );
   if (peak && peak.value > 0) {
     const text = 'Peak ' + peak.value + '%', half = text.length * 3.5;
-    out.push({ x: clamp(peak.x - half, pad, at.now - half * 2 - 34), y: peak.y - 24, text, size: 12.5, weight: 650, color: '#e6fbff', kind: 'on-water' });
+    // A peak just short of Tubbie has its label beside the snout.
+    const x = clamp(peak.x - half, pad, (peak.x < at.left + 6 ? at.left - 2 : at.now - pad) - half * 2);
+    // Under Tubbie it goes in the water, or it would be written across the shirt.
+    const behind = x + half * 2 > at.left && x < at.left + at.size;
+    out.push({ x, y: behind ? Math.max(peak.y, peak.ride) + (phone ? 6 : 12) : peak.y - 24, text, size: 12.5, weight: 650, color: '#e6fbff', kind: 'on-water' });
   }
   /** @param {{ x: number, y: number }} p @param {string} name @param {string} value @param {string} [sub] */
   const reading = (p, name, value, sub) => {
     out.push({ ...p, text: name, size: 13, weight: 550, color: soft }, { x: p.x, y: p.y + 18, text: value, size: big, weight: 760, spacing: -0.03 });
     if (sub) out.push({ x: p.x, y: p.y + 22 + big, text: sub, size: 12.5, weight: 550, color: soft });
   };
-  reading(s.words.cores, setup.cpus ? setup.cpus + (setup.cpus === 1 ? ' core' : ' cores') : 'CPU', percent(setup.cpu));
+  reading(s.words.days, `Changes, ${s.days.w < 140 ? '' : 'last '}${days.weeks} weeks`, setup.days ? days.total.toLocaleString() : '–');
   reading(s.words.memory, 'Memory', percent(setup.memory?.share), setup.memory?.of);
   reading(s.words.disk, 'Disk', percent(setup.disk?.share), setup.disk?.of);
   if (setup.tubs !== null) reading(s.words.tubs, setup.tubs === 1 ? 'Tub' : 'Tubs', String(setup.tubs));
@@ -228,20 +237,25 @@ const AFLOAT = 0.76;
 /**
  * This instance at sea. `set` gives it readings, `night` turns the day.
  * @param {HTMLElement} act what stands in the top corner
+ * @param {() => void} changes opens the list behind the calendar
  */
-export function setupScene(act) {
+export function setupScene(act, changes) {
   const el = document.createElement('div');
   el.className = 'scene';
-  const text = document.createElement('div'), row = document.createElement('div'), tip = document.createElement('div');
+  const text = document.createElement('div'), row = document.createElement('div'), tip = document.createElement('div'), list = document.createElement('button');
   text.className = 'scene-words';
   row.className = 'scene-marks';
   tip.className = 'scene-tip';
+  list.type = 'button';
+  list.className = 'scene-days';
+  list.setAttribute('aria-haspopup', 'dialog');
+  list.addEventListener('click', changes);
   tip.hidden = true;
   let at = layout(900);
   const sea = new Sea(at), tubbie = mascot();
   sea.g.canvas.removeAttribute('aria-hidden');
   sea.g.canvas.setAttribute('role', 'img');
-  el.append(sea.g.canvas, tubbie, text, row, tip, act);
+  el.append(sea.g.canvas, tubbie, text, row, list, tip, act);
   /** @type {Setup | undefined} */
   let setup;
   let dark = 0, aim = 0, time = 0, before = 0;
@@ -250,13 +264,16 @@ export function setupScene(act) {
 
   const relabel = () => {
     if (!setup) return;
-    text.replaceChildren(...words(at, setup, sea.peak).map((w) => {
+    text.replaceChildren(...words(at, setup, sea).map((w) => {
       const span = document.createElement('span');
       span.textContent = w.text;
       if (w.kind) span.className = w.kind;
-      Object.assign(span.style, { left: w.x + 'px', top: w.y + 'px', fontSize: w.size + 'px', fontWeight: String(w.weight ?? 500), color: w.color ?? '#fff', letterSpacing: (w.spacing ?? 0) + 'em' });
+      Object.assign(span.style, { [w.right ? 'right' : 'left']: (w.right ? at.width - w.x : w.x) + 'px', top: w.y + 'px', fontSize: w.size + 'px', fontWeight: String(w.weight ?? 500), color: w.color ?? '#fff', letterSpacing: (w.spacing ?? 0) + 'em' });
       return span;
     }));
+    const { days } = sea, dot = sea.g.dot;
+    Object.assign(list.style, { left: days.x * dot + 'px', top: days.y * dot + 'px', width: (days.weeks * days.pitch - 1) * dot + 'px', height: (7 * days.pitch - 1) * dot + 'px' });
+    list.setAttribute('aria-label', 'View activity' + (setup.days ? `: ${days.total.toLocaleString()} changes in the last ${days.weeks} weeks` : ''));
     const { x, y, size } = spots(at).marks;
     Object.assign(row.style, { left: x + 'px', top: y + 'px' });
     row.style.setProperty('--size', size + 'px');
@@ -270,7 +287,7 @@ export function setupScene(act) {
     const step = clamp(t - before, 0, 0.3) / 1.3;
     before = t;
     dark = still() ? aim : dark < aim ? Math.min(aim, dark + step) : Math.max(aim, dark - step);
-    const g = sea.g, level = (at.low - (at.low - at.high) * clamp(sea.rest)) / g.dot;
+    const g = sea.g, level = sea.ride;
     const u = t % TURN, asleep = dark > 0.5;
     floatMascot(tubbie, at.size, t / 5, asleep ? lidAt(u) : u % 6 < 0.15 && u > 1 ? 0.17 : 1);
     sea.zs = asleep ? (sheet) => dreams(sheet, u, (at.left + at.size * 0.24) / g.dot, level - (at.size * 0.6) / g.dot, at.size / g.dot) : undefined;
@@ -311,10 +328,21 @@ export function setupScene(act) {
   new ResizeObserver(resize).observe(el);
   play(el, draw);
 
-  // Point at the water to read any hour of the week.
+  // Point at the water to read any hour of the week, or at a square to read its day.
   el.addEventListener('pointermove', (e) => {
     if (!setup) return;
     const box = el.getBoundingClientRect(), x = e.clientX - box.left, y = e.clientY - box.top;
+    const { days } = sea, dot = sea.g.dot, column = Math.floor((x / dot - days.x) / days.pitch), weekday = Math.floor((y / dot - days.y) / days.pitch);
+    const day = column >= 0 && weekday >= 0 && weekday < 7 ? days.cells[column * 7 + weekday] : undefined;
+    if (day && setup.days) {
+      looking = null;
+      tip.hidden = false;
+      tip.textContent = `${day.n.toLocaleString()} ${day.n === 1 ? 'change' : 'changes'} · ${day.date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}`;
+      tip.style.left = clamp((days.x + (column + 0.5) * days.pitch) * dot, 88, at.width - 88) + 'px';
+      tip.style.top = (days.y + weekday * days.pitch) * dot - 38 + 'px';
+      if (still()) draw(time);
+      return;
+    }
     const moment = Date.now() - WEEK + (x / at.now) * WEEK, { week } = setup;
     let near = -1;
     week.at.forEach((t, i) => { if (Math.abs(t + week.step / 2 - moment) < Math.abs(/** @type {number} */ (week.at[near] ?? Infinity) + week.step / 2 - moment)) near = i; });
@@ -369,7 +397,7 @@ async function picture(setup, night, el) {
   x.fillStyle = '#030507';
   x.fillRect(0, 0, at.width, at.height);
   x.imageSmoothingEnabled = false;
-  const dot = sea.g.dot, level = at.low - (at.low - at.high) * clamp(sea.rest), top = level - at.size * AFLOAT;
+  const dot = sea.g.dot, top = sea.ride * dot - at.size * AFLOAT;
   x.drawImage(sea.g.canvas, 0, 0, sea.g.w * dot, sea.g.h * dot);
 
   const root = mascot();
@@ -387,12 +415,13 @@ async function picture(setup, night, el) {
   x.restore();
 
   x.textBaseline = 'alphabetic';
-  for (const w of words(at, setup, sea.peak)) {
+  for (const w of words(at, setup, sea)) {
     x.font = `${w.weight ?? 500} ${w.size}px Archivo, system-ui, sans-serif`;
     x.letterSpacing = (w.spacing ?? 0) * w.size + 'px';
     x.fillStyle = w.color ?? '#fff';
     x.shadowColor = w.kind === 'on-water' ? '#002b4a' : '#000a';
     x.shadowBlur = w.kind === 'title' ? 60 : w.kind === 'on-water' ? 14 : 8;
+    x.textAlign = w.right ? 'right' : 'left';
     x.fillText(w.text, w.x, w.y + w.size * 0.834);
     if (w.kind === 'version') {
       x.fillStyle = '#ffffff4a';
@@ -400,6 +429,7 @@ async function picture(setup, night, el) {
     }
   }
   x.shadowBlur = 0;
+  x.textAlign = 'left';
   x.letterSpacing = '0px';
   const place = spots(at).marks;
   x.imageSmoothingEnabled = true;
@@ -527,7 +557,7 @@ export function channelScene(night) {
     } else {
       for (let y = 0; y < level; y++) for (let x = 0; x < g.w; x++) g.dither(x, y, SKY, 0.6 * (1 - Math.hypot((x - x0) / (g.w * 0.6), (y - y0) / (g.h * 0.7))));
     }
-    g.hush(small ? g.w : night ? 74 : 54, small ? 23 : 24);
+    g.hush(small ? g.w : night ? 86 : 64, small ? 23 : 30, small ? undefined : 44);
     if (night) moon(g, x0, y0, small ? 8 : 10);
     else sun(g, x0, y0, small ? 8 : 11, time);
     const top = (/** @type {number} */ x) => level + Math.sin(x * 0.09 + time * 1.4) * 1.6 + Math.sin(x * 0.21 - time) * 0.8;
@@ -563,26 +593,6 @@ export function channelScene(night) {
 }
 
 // ---- What an update still has to do ------------------------------------------------
-
-/** The way from this version to the next: dots that turn solid where it arrives. @param {boolean} moving while it is under way */
-export function updateTrack(moving) {
-  const g = new Dots(200, 18), el = g.canvas;
-  el.classList.add('update-track');
-  play(el, (time) => {
-    const wide = el.parentElement?.clientWidth ?? 0;
-    if (wide && Math.ceil(wide / g.dot) !== g.w) g.resize(wide, 18);
-    g.clear();
-    const mid = Math.floor(g.h / 2);
-    for (let x = 8; x < g.w - 8; x++) {
-      const v = x / g.w, pulse = Math.exp(-(((x - ((time * (moving ? 70 : 34)) % (g.w * 1.4))) / 12) ** 2));
-      for (let y = -1; y < 2; y++) g.dither(x, mid + y, MINT, (moving ? 0.2 : 0.1 + v * 0.95) + pulse * 0.6);
-    }
-    g.disc(3.5, mid, 3, color('#d2d3d4'));
-    g.disc(g.w - 5, mid, 4, MINT, moving ? 0.35 : 1);
-    g.show();
-  });
-  return el;
-}
 
 // ---- The star for the project --------------------------------------------------------
 
