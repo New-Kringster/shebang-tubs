@@ -4,10 +4,11 @@
 // (the h() helper), never innerHTML.
 
 import { endpointPicker, rackColor, vlanInk } from './mesh/vlan.js';
-import { area as dotArea, color, colors, cores as coreSquares, days as dotDays, dissolve, Dots, play, ripples, still, tank, TANK } from './dots.js';
+import { area as dotArea, color, colors, cores as coreSquares, days as dotDays, dissolve, Dots, play, ring, ripples, still, tank, TANK } from './dots.js';
 import { nightfall } from './night.js';
 import { crossing, picture } from './pictures.js';
 import { hoursDial, localMinutes, timeOfDay } from './dial.js';
+import { cronWords } from './cron.js';
 import { calmScene, channelScene, setupScene, starScene } from './scene.js';
 import { drawSea } from './tide.js';
 import { pressure, pressureBands } from './pressure.js';
@@ -8154,6 +8155,19 @@ function claimButton(name, refresh) {
 }
 
 /**
+ * One line of a drawing: moving while something goes along it, dotted when nothing does.
+ * @param {string} d @param {string} side @param {'live' | 'off'} state @param {number[]} end where its plug is, or 0 for none @param {string} [tint]
+ */
+function netLine(d, side, state, end, tint) {
+  const g = /** @type {SVGGElement} */ (svgEl('g', { class: `net-line ${side} ${state}` }));
+  if (tint) g.style.setProperty('--line-c', tint);
+  g.append(svgEl('path', { d }));
+  if (state === 'live') g.append(svgEl('path', { d, class: 'flow' }));
+  if (end[0]) g.append(svgEl('rect', { x: String((end[0] ?? 0) - 4), y: String((end[1] ?? 0) - 4), width: '8', height: '8', rx: '2' }));
+  return g;
+}
+
+/**
  * How the tub is reached, as a drawing: its services in the middle, what is on
  * the home network to the left and what is on the internet to the right, with
  * a line from each address to the service that answers it. A live line is lit
@@ -8354,12 +8368,7 @@ function servicesPanel(name, mesh) {
         d = `M${x} ${ay}C${mid} ${ay} ${mid} ${by} ${to} ${by}`;
         end = [to, by];
       }
-      const g = svgEl('g', { class: `net-line ${l.side} ${l.state}` });
-      if (l.color) /** @type {SVGGElement} */ (g).style.setProperty('--line-c', l.color);
-      g.append(svgEl('path', { d }));
-      if (l.state === 'live') g.append(svgEl('path', { d, class: 'flow' }));
-      if (end[0]) g.append(svgEl('rect', { x: String((end[0] ?? 0) - 4), y: String((end[1] ?? 0) - 4), width: '8', height: '8', rx: '2' }));
-      paths.push(g);
+      paths.push(netLine(d, l.side, l.state, end, l.color));
     }
     lines.replaceChildren(...paths);
   }
@@ -8866,16 +8875,14 @@ const PACK_WORDS = /** @type {Record<string, [string, string]>} */ ({
 });
 
 /**
- * How a tub follows GitHub: whether each commit deploys by itself, what happens
- * when one fails, and how a folder with no compose file is built.
+ * How a tub's repository is built when it has no compose file. Whether pushes
+ * deploy, and what happens when one fails, are switches on the page.
  * @param {string} name @param {TubSource} src @param {() => Promise<void>} after
  */
 function buildSettingsDialog(name, src, after) {
   dialog((close) => {
     const error = h('div');
     const b = src.build ?? {};
-    const auto = h('input', { type: 'checkbox', checked: src.autoDeploy !== false });
-    const revert = h('input', { type: 'checkbox', checked: src.onFailure === 'revert' });
     const pack = h('select', { name: 'pack' }, ...Object.entries(PACK_WORDS).map(([v, [w]]) => h('option', { value: v, selected: (b.pack ?? 'auto') === v }, w)));
     const packHint = h('span', { class: 'hint', id: 'pack-hint' });
     pack.setAttribute('aria-describedby', packHint.id);
@@ -8908,7 +8915,7 @@ function buildSettingsDialog(name, src, after) {
           save.disabled = true;
           const p = pack.value;
           /** @type {Record<string, unknown>} */
-          const body = { autoDeploy: auto.checked, onFailure: revert.checked ? 'revert' : 'keep', pack: p };
+          const body = { pack: p };
           if (port.value) body.port = Number(port.value);
           if (p === 'dockerfile' && dockerfile.value.trim()) body.dockerfile = dockerfile.value.trim();
           if (p === 'static' && root.value.trim()) body.root = root.value.trim();
@@ -8928,9 +8935,6 @@ function buildSettingsDialog(name, src, after) {
         },
       },
       error,
-      h('label', { class: 'check' }, auto, h('span', {}, 'Auto-deploy', h('span', { class: 'hint' }, 'Include [skip cd] to skip automatic deployment.'))),
-      h('label', { class: 'check' }, revert, h('span', {}, 'Automatic rollback', h('span', { class: 'hint' }, 'Restores code and data if services fail.'))),
-      h('h3', { class: 'build-head' }, 'Without compose.yaml'),
       h('div', { class: 'build-pair' },
         h('label', { class: 'field' }, h('span', {}, 'Build with'), pack),
         h('label', { class: 'field' }, h('span', {}, 'App port'), port),
@@ -8942,7 +8946,7 @@ function buildSettingsDialog(name, src, after) {
       h('div', { class: 'actions' }, save),
     );
     saveOnEdit(form,save);
-    return [headline(['GitHub deployments for', name]), h('p', { class: 'lead' }, 'From ', notable(src.repo)), form];
+    return [headline(['Build', name]), h('p', { class: 'lead' }, 'Used when the repository has no Compose file.'), form];
   });
 }
 
@@ -9393,8 +9397,7 @@ function tasksPanel(name) {
   const base = `/v1/tubs/${encodeURIComponent(name)}`;
   const f = fold('clock', 'Tasks');
   const list = h('ul', { class: 'tasks' });
-  const runs = h('div', { class: 'task-runs' });
-  f.body.append(list, runs);
+  f.body.append(list);
   /** @typedef {{ task: string, at: string, by: string, ok: boolean, exitCode?: number, timedOut?: boolean, ms: number, output: string, error?: string }} TaskRun */
   /** @typedef {{ name: string, service: string, command: string | string[], schedule: string, timeout?: number, on: boolean, next?: string, last?: TaskRun, running: boolean }} TaskInfo */
   let drawn = '';
@@ -9415,62 +9418,109 @@ function tasksPanel(name) {
         h(
           'li',
           { class: 'tasks-empty' },
-          besidePicture('clock', true, h('p', { class: 'muted' }, `${name} has no scheduled tasks. Add them to its tub.yaml, and tubs runs each in its service on time:`)),
+          besidePicture('clock', true, h('p', { class: 'muted' }, `${name} has no scheduled tasks. Add one to its tub.yaml like this.`)),
           h('pre', { class: 'mono task-example' }, 'tasks:\n  - name: digest\n    service: app\n    command: php artisan digest\n    schedule: "0 8 * * *"   # each day at 8:00'),
         ),
       );
-      runs.replaceChildren();
       return;
     }
-    list.replaceChildren(...t.tasks.map(taskRow));
-    runs.replaceChildren(
-      ...(t.runs.length
-        ? [
-            h('h3', { class: 'task-runs-title' }, icon('history', 15), 'Latest runs'),
-            h(
-              'ol',
-              { class: 'task-run-list' },
-              ...t.runs.slice(0, 12).map((r) =>
-                h(
-                  'li',
-                  { dataset: { tone: r.ok ? 'ok' : 'bad' } },
-                  h(
-                    'details',
-                    {},
-                    h('summary', {}, h('span', { class: 'state-dot', dataset: { tone: r.ok ? 'ok' : 'bad' } }), h('b', {}, r.task), h('span', { class: 'muted' }, `${ago(r.at)} · ${byWho(r.by === 'schedule' ? 'tubd' : r.by).word} · ${took(r.ms)}`), r.ok ? null : h('span', { class: 'tag tag-bad' }, r.timedOut ? 'Timed out' : r.error ? 'Did not run' : `Exit ${r.exitCode}`)),
-                    h('pre', { class: 'task-output mono' }, r.error ?? (r.output || '(no output)')),
-                  ),
-                ),
-              ),
-            ),
-          ]
-        : []),
-    );
+    list.replaceChildren(...t.tasks.map((x) => taskRow(x, t.runs.filter((r) => r.task === x.name))));
   };
 
-  /** @param {TaskInfo} x */
-  const taskRow = (x) => {
+  /**
+   * A task: a button to run it inside a ring that fills up until its next run,
+   * what it does and when in words, then its past runs as bars, as tall as
+   * they took long, with the next one as an outline.
+   * @param {TaskInfo} x @param {TaskRun[]} runs newest first
+   */
+  const taskRow = (x, runs) => {
     const cmd = Array.isArray(x.command) ? x.command.join(' ') : x.command;
-    const last = x.last;
-    return h(
-      'li',
-      { class: x.on ? 'task' : 'task off' },
-      disc(x.running ? 'busy' : last && !last.ok ? 'bad' : x.on ? 'ok' : 'off', 'clock', 'tiny'),
-      h(
-        'div',
-        { class: 'task-main' },
-        h('span', { class: 'task-name' }, h('b', {}, x.name), hint(h('span', { class: 'tag mono' }, x.schedule), noteBody('Schedule', 'Cron, in this machine\'s time zone: minute, hour, day of the month, month, day of the week.', [['Runs in', x.service], ['Stops after', `${x.timeout ?? 600} s`]])), x.on ? null : h('span', { class: 'tag' }, 'Paused')),
-        h('span', { class: 'task-cmd mono' }, cmd),
-        h(
-          'span',
-          { class: 'task-meta muted small' },
-          x.running ? pending('Running now') : x.next ? `Next ${until(x.next)}` : x.on ? 'No next run' : 'Runs only when you run it',
-          last ? ` · last ${ago(last.at)}, ${last.ok ? 'fine' : last.timedOut ? 'timed out' : last.error ? 'did not run' : `exit ${last.exitCode}`}` : ' · never run yet',
-        ),
-      ),
-      btn('play', 'Run now', { class: 'btn btn-small', 'aria-label': `Run now, ${x.name}`, disabled: x.running || !!tub?.activity, onclick: () => runNow(x.name) }),
+    const last = x.last, bad = !!last && !last.ok;
+    // The schedule is on the machine's clock. Say so to someone whose own reads differently.
+    const at = x.next ? new Date(x.next) : undefined;
+    let named = false, same = false;
+    const said = cronWords(x.schedule, (hour, minute) => {
+      named = true;
+      same ||= at?.getHours() === hour && at.getMinutes() === minute;
+      return new Date(2000, 0, 1, hour, minute).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    });
+    const words = said && at && named && !same ? `${said}, machine time` : said;
+    // The bars.
+    const slowest = Math.max(1, ...runs.map((r) => r.ms));
+    const past = runs.slice(0, RUNS).reverse();
+    const bars = h('div', { class: 'task-bars' },
+      Array.from({ length: RUNS - past.length }, () => h('i', { class: 'task-none' })),
+      past.map((r) => {
+        const bar = h('button', { type: 'button', class: 'task-bar', dataset: { tone: r.ok ? 'ok' : 'bad' }, 'data-tip': `${ago(r.at)}, ${r.ok ? took(r.ms) : runWords(r)}`, 'aria-label': `${x.name}, ${ago(r.at)}, ${r.ok ? `worked, ${took(r.ms)}` : runWords(r)}`, onclick: () => runDialog(x.name, runs, runs.indexOf(r)) }, h('i'));
+        bar.style.setProperty('--tall', `${Math.round(25 + 75 * Math.sqrt(r.ms / slowest))}%`);
+        return bar;
+      }),
+      x.on ? h('i', { class: 'task-next' }) : null);
+    const next = h('b'), oldest = h('span');
+    // The ring.
+    const dots = new Dots(RING, RING);
+    const began = runs.find((r) => r.by === 'schedule');
+    const go = h('button', { type: 'button', class: 'task-go', 'aria-label': `Run now, ${x.name}`, 'data-tip': x.running ? 'Running' : 'Run now', disabled: x.running || !!tub?.activity, onclick: () => runNow(x.name) },
+      dots.canvas, x.running ? icon('loader', 20) : icon('play', 20));
+    const row = h('li', { class: x.on ? 'task' : 'task off', dataset: { tone: x.running ? 'busy' : bad ? 'bad' : x.on ? 'ok' : 'off' } },
+      go,
+      h('div', { class: 'task-main' },
+        h('strong', {}, x.name),
+        hint(h('span', { class: words ? 'task-when' : 'task-when mono' }, words ?? x.schedule), noteBody('Schedule', 'Uses the machine’s time zone. Cron fields are minute, hour, day of month, month and day of week.', [['Cron', x.schedule], ['Runs in', x.service], ['Stops after', took((x.timeout ?? 600) * 1000)]])),
+        h('code', { class: 'task-cmd' }, cmd)),
+      h('div', { class: 'task-past' }, bars, h('div', { class: 'task-axis' }, oldest, h('span', { class: 'task-until' }, x.running || !x.on ? '' : 'Next ', next))),
       menu(`Task ${x.name}`, [{ icon: x.on ? 'pause' : 'play', label: x.on ? 'Pause its schedule' : 'Resume its schedule', onclick: () => setOn(x.name, !x.on) }]),
-    );
+      bad && last ? h('button', { type: 'button', class: 'task-why', onclick: () => runDialog(x.name, runs, 0) }, icon('alert', 15), h('span', {}, `Failed ${soon(last.at)}`), h('code', {}, lastLine(last) ?? runWords(last)), icon('chevron', 15)) : null);
+    let asked = 0;
+    play(dots.canvas, () => {
+      const at = x.next ? new Date(x.next).getTime() : 0, from = began ? new Date(began.at).getTime() : 0, now = Date.now();
+      dots.clear();
+      ring(dots, 0, 0, Math.min(dots.w, dots.h), !x.on || x.running || !at || !from ? null : Math.min(1, Math.max(0.02, (now - from) / Math.max(1, at - from))), color(bad ? '#ff6b6b' : '#22e39a'));
+      dots.show();
+      next.textContent = x.running ? 'Running now' : !x.on ? 'Paused' : x.next ? soon(x.next) : 'never';
+      const first = past[0];
+      oldest.textContent = first ? soon(first.at) : 'Never run';
+      // It is due: ask how it went, but not on every tick.
+      if (at && now > at + 4000 && now - asked > 15_000 && f.el.open) {
+        asked = now;
+        load().catch(() => undefined);
+      }
+    }, 1);
+    return row;
+  };
+  /** How many runs tubd keeps of each task, and the ring's size. */
+  const RUNS = 20, RING = 76;
+
+  /** When, short enough for the end of a row: a span within a day, then the date. @param {string} iso */
+  const soon = (iso) => {
+    const off = new Date(iso).getTime() - Date.now();
+    return Math.abs(off) > 86_400_000 ? new Date(iso).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }) : off > 0 ? until(iso) : ago(iso);
+  };
+  /** What went wrong, in a few words. @param {TaskRun} r */
+  const runWords = (r) => (r.timedOut ? 'timed out' : r.error ? 'did not run' : `failed with exit code ${r.exitCode}`);
+  /** The last thing it said is usually why. @param {TaskRun} r */
+  const lastLine = (r) => (r.error ?? r.output).trim().split('\n').at(-1)?.trim() || undefined;
+
+  /** One run and what it printed, with the ones around it a press away. @param {string} task @param {TaskRun[]} runs newest first @param {number} at */
+  const runDialog = (task, runs, at) => {
+    const head = headline([task, '']), when = /** @type {HTMLElement} */ (head.querySelector('.ask-key')), how = h('p', { class: 'task-run-how' }), output = h('pre', { class: 'task-output mono', tabIndex: 0 });
+    const show = (/** @type {number} */ i) => {
+      const r = runs[i];
+      if (!r) return;
+      at = i;
+      when.textContent = new Date(r.at).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+      how.dataset.tone = r.ok ? 'ok' : 'bad';
+      how.replaceChildren(icon(r.ok ? 'check' : 'alert', 16), h('b', {}, r.ok ? 'Worked' : runWords(r).replace(/^./, (c) => c.toUpperCase())), h('span', { class: 'muted' }, `${took(r.ms)} · ${r.by === 'schedule' ? 'On schedule' : `Started by ${r.by === 'owner' ? 'you' : byWho(r.by).word}`}`));
+      output.textContent = r.error ?? (r.output || 'No output');
+      // Marked, not disabled: a button that goes away under the finger loses the keyboard's place.
+      older.setAttribute('aria-disabled', String(at >= runs.length - 1));
+      newer.setAttribute('aria-disabled', String(at <= 0));
+    };
+    const older = btn('back', 'Older', { class: 'btn btn-small', onclick: () => show(at + 1) });
+    const newer = btn('chevron', 'Newer', { class: 'btn btn-small', onclick: () => show(at - 1) });
+    show(at);
+    const d = dialog(() => [head, how, output, runs.length > 1 ? h('div', { class: 'task-turn' }, older, newer) : null]);
+    d.classList.add('task-dialog');
   };
 
   /** @param {string} task */
@@ -9520,49 +9570,137 @@ function tasksPanel(name) {
 const clip = (text) => (text.length > 80 ? `${text.slice(0, 79).trimEnd()}…` : text);
 
 /**
- * How the tub deploys, a card of its Settings: the repository it follows,
- * whether each push goes live, and previews of its pull requests.
+ * How the tub deploys, a card of its Settings, drawn: the repository on the
+ * left, and a line from its branch to the tub and from its pull requests to
+ * their previews. The switch that opens or closes each line sits on it.
  * @param {string} name @param {() => Promise<void>} after
- * @param {() => NonNullable<import('./deploy-graph.js').DeployGraph['previews']>} previews @param {() => Promise<void>} toggle turns previews on or off
+ * @param {() => NonNullable<DeployGraph['previews']>} previews @param {() => GraphBranch[]} open the previews that run now @param {() => Promise<void>} toggle turns previews on or off
  */
-function deploySettings(name, after, previews, toggle) {
+function deploySettings(name, after, previews, open, toggle) {
   const f = fold('github', 'Deploys from GitHub');
+  f.el.classList.add('fold-wide', 'net-fold', 'auto-fold');
+  const lines = svgEl('svg', { class: 'net-lines', 'aria-hidden': 'true' });
+  const map = h('div', { class: 'net-map auto-map' });
+  f.body.append(map);
+  const base = `/v1/tubs/${encodeURIComponent(name)}`;
   let drawn = '';
+  /** @type {Tub | undefined} */
+  let latest;
+  /** From one thing to the next. @type {{ from: HTMLElement, to: HTMLElement, on: boolean, tint: string }[]} */
+  let links = [];
+
   /** @param {Tub} tub */
   const draw = (tub) => {
-    const src = tub.source, p = previews(), busy = !!tub.activity;
-    const key = JSON.stringify([src, p, busy]);
-    if (key === drawn) return;
+    latest = tub;
+    const src = tub.source, p = previews(), running = open(), busy = !!tub.activity;
+    const key = JSON.stringify([src && [src.repo, src.branch, src.htmlUrl, src.autoDeploy, src.onFailure, src.build, src.failed?.sha, src.error], p, running.map((x) => [x.pr, x.name, x.openUrl]), busy, tub.icon, tub.iconUrl, tub.color]);
+    if (key === drawn || (drawn && map.querySelector('.menu.open'))) return;
     drawn = key;
+    const mark = h('img', { class: 'auto-github', src: '/brands/github.svg', alt: '' });
+    const live = h('div', { class: 'net-box auto-live' }, h('div', { class: 'net-box-head' }, tubMark(tub), h('strong', {}, name)));
     if (!src) {
-      return f.body.replaceChildren(identityCard(h('img', { src: '/brands/github.svg', alt: '' }), 'No repository yet', 'Connect one to deploy from GitHub',
-        btn('github', 'Connect', { class: 'btn btn-small', disabled: busy, onclick: () => sourceDialog(name, undefined, after) })));
+      const add = h('button', { type: 'button', class: 'net-node net-empty auto-connect', disabled: busy, onclick: () => sourceDialog(name, undefined, after) }, mark,
+        h('span', { class: 'net-copy' }, h('span', { class: 'net-name' }, 'Connect a repository'), h('small', {}, 'Deploy automatically on push')));
+      map.classList.add('none');
+      map.replaceChildren(lines, add, live);
+      links = [{ from: add, to: live, on: false, tint: MAIN }];
+      return wire();
     }
-    const sw = /** @type {HTMLInputElement} */ (h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: p.on, 'aria-label': 'Automatic pull request previews' }));
-    sw.addEventListener('change', async () => {
-      sw.disabled = true;
-      await toggle().catch(() => undefined);
-      // Asked and kept as it was: the switch goes back too.
-      drawn = '';
-      draw(tub);
-    });
-    const change = (/** @type {string} */ what, /** @type {() => void} */ onclick, disabled = false) => btn('pencil', 'Change', { class: 'btn btn-small', disabled, 'aria-label': `Change ${what}`, onclick });
-    f.body.replaceChildren(
-      identityCard(h('img', { src: '/brands/github.svg', alt: '' }), out(src.htmlUrl, {}, src.repo), src.branch, change('the repository or branch', () => sourceDialog(name, src, after), busy)),
-      identityCard(null, src.autoDeploy === false ? 'Manual deploys' : 'Deploys automatically', src.onFailure === 'revert' ? 'Restores code and data if the app fails' : 'No automatic rollback if the app fails', change('how it deploys', () => buildSettingsDialog(name, src, after))),
-      identityCard(null, 'Automatic pull request previews', 'A separate copy of the app for each', sw),
-      p.on ? identityCard(null, 'Test data for previews', p.seed ? h('code', {}, p.seed.command) : 'None', change('test data for previews', () => previewsDialog(name, p, ownServices(tub).map((x) => x.service), after))) : '',
-      minorRow('Stop following this repository', 'Keeps the current code', btn('x', 'Stop', { class: 'btn btn-small btn-danger', onclick: async () => {
-        try {
-          await api('DELETE', `/v1/tubs/${encodeURIComponent(name)}/source`);
-          toast('No longer following GitHub. The tub keeps its code.');
-        } catch {
-          // the toast says why
-        }
-        await after();
-      } })),
-    );
+    map.classList.remove('none');
+
+    /** A switch that changes something at once. @param {string} label @param {boolean} on @param {(on: boolean) => Promise<unknown>} set */
+    const toggleOf = (label, on, set) => {
+      const sw = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: on, disabled: busy, 'aria-label': label });
+      sw.addEventListener('change', async () => {
+        sw.disabled = true;
+        await set(sw.checked).catch(() => undefined);
+        await after().catch(() => undefined);
+        // Drawn again from what is so now: a change that was refused puts the switch back.
+        drawn = '';
+        if (latest) draw(latest);
+        /** @type {HTMLElement | null} */ (map.querySelector(`.switch[aria-label="${label}"]`))?.focus({ preventScroll: true });
+      });
+      return sw;
+    };
+    /** @param {Record<string, unknown>} body */
+    const save = (body) => api('PUT', `${base}/source/settings`, body);
+    /** @param {string} title @param {string} about @param {HTMLElement} control */
+    const gate = (title, about, control) => h('label', { class: 'net-node auto-gate' }, h('span', { class: 'net-copy' }, h('strong', {}, title), h('small', {}, about)), control);
+    /** @param {(Node | string | null)[]} words @param {Node | null} act @param {string} [cls] */
+    const row = (words, act, cls = '') => h('div', { class: `auto-row ${cls}` }, h('span', { class: 'net-copy' }, words), act);
+
+    const auto = src.autoDeploy !== false, failed = !!(src.failed || src.error);
+    const main = h('li', { class: 'net-svc' }, icon('branch', 16), h('b', {}, src.branch));
+    const pulls = h('li', { class: 'net-svc' }, icon('branch', 16), h('b', {}, 'Pull requests'));
+    const repo = h('div', { class: 'net-box auto-repo' },
+      h('div', { class: 'net-box-head' }, mark, out(src.htmlUrl, { class: 'net-name' }, src.repo.split('/').flatMap((x, i) => (i ? ['/', h('wbr'), x] : [x]))),
+        menu('More for the repository', [
+          { icon: 'pencil', label: 'Change repository or branch', disabled: busy, onclick: () => sourceDialog(name, src, after) },
+          { icon: 'gear', label: 'Build settings', onclick: () => buildSettingsDialog(name, src, after) },
+          'sep',
+          { icon: 'x', label: 'Stop following', danger: true, disabled: busy, onclick: async () => {
+            if (!(await confirmDialog({ title: ['Stop following', src.repo], words: 'This tub keeps its code. Open previews stay but stop updating.', act: 'Stop following', danger: true }))) return;
+            try {
+              await api('DELETE', `${base}/source`);
+              toast('No longer following GitHub. The tub keeps its code.');
+            } catch {
+              // the toast says why
+            }
+            await after();
+          } },
+        ], 'btn-quiet btn-small')),
+      h('ul', {}, main, pulls));
+
+    const push = gate('Deploy each push', auto ? 'Except with [skip cd]' : 'Use Deploy now instead', toggleOf('Deploy each push', auto, (on) => save({ autoDeploy: on })));
+    live.append(
+      failed ? row([h('a', { class: 'net-name', href: `#/tub/${encodeURIComponent(name)}/deploys` }, src.failed ? 'The last deploy failed' : 'Can’t check the branch')], icon('chevron', 15), 'bad') : '',
+      h('label', { class: 'auto-row' }, h('span', { class: 'net-copy' }, h('strong', {}, 'Roll back failed deploys'), h('small', {}, 'Code only. Data stays.')), toggleOf('Roll back failed deploys', src.onFailure === 'revert', (on) => save({ onFailure: on ? 'revert' : 'keep' }))));
+
+    const each = gate('Preview pull requests', 'One copy for each', toggleOf('Preview pull requests', p.on, () => toggle()));
+    const shown = running.slice(0, 3);
+    const copies = p.on
+      ? h('div', { class: 'net-box auto-previews' },
+        ...(shown.length ? shown.map((x) => row([out(x.openUrl ?? x.url ?? '#', { class: 'net-name' }, x.name ?? `Pull request ${x.pr}`), h('small', {}, `#${x.pr}`)], icon('external', 15))) : [row([h('strong', {}, 'No previews running')], null, 'quiet')]),
+        running.length > shown.length ? row([h('a', { class: 'net-name', href: `#/tub/${encodeURIComponent(name)}/deploys` }, `${running.length - shown.length} more`)], icon('chevron', 15)) : '',
+        row([h('strong', {}, 'Test data'), h('small', { class: p.seed ? 'mono' : '' }, p.seed?.command ?? 'Starts empty')], iconBtn('pencil', 'Change test data for previews', { class: 'btn-quiet btn-small', onclick: () => previewsDialog(name, p, ownServices(tub).map((x) => x.service), after) })))
+      : h('div', { class: 'net-node net-empty auto-previews' }, h('span', { class: 'net-copy' }, h('span', { class: 'net-name' }, 'Previews off')));
+    map.replaceChildren(lines, repo, push, live, each, copies);
+    links = [
+      { from: main, to: push, on: auto, tint: MAIN }, { from: push, to: live, on: auto, tint: MAIN },
+      { from: pulls, to: each, on: p.on, tint: PULLS }, { from: each, to: copies, on: p.on, tint: PULLS },
+    ];
+    wire();
   };
+
+  // The branch colours of Deploys: the followed branch, and the first of the others.
+  const MAIN = '#22d3f5', PULLS = '#ff6bb5';
+  function wire() {
+    const all = map.getBoundingClientRect();
+    if (!all.width) return;
+    lines.setAttribute('viewBox', `0 0 ${all.width} ${all.height}`);
+    lines.replaceChildren(...links.map(({ from, to, on, tint }) => {
+      const a = from.getBoundingClientRect(), b = to.getBoundingClientRect();
+      const ay = a.top + a.height / 2 - all.top, by = b.top + b.height / 2 - all.top;
+      let d, end;
+      if (b.left >= a.right) {
+        const x = a.right - all.left, over = b.left - all.left, mid = (x + over) / 2;
+        d = `M${x} ${ay}C${mid} ${ay} ${mid} ${by} ${over} ${by}`;
+        end = [over, by];
+      } else if (from.matches('.net-svc')) {
+        // One under the other on a phone: out of the repository's side and down the left edge.
+        const x = tint === MAIN ? 21 : 9, left = a.left - all.left, over = b.left - all.left;
+        d = `M${left} ${ay}H${x + 8}Q${x} ${ay} ${x} ${ay + 8}V${by - 8}Q${x} ${by} ${x + 8} ${by}H${over}`;
+        end = [over, by];
+      } else {
+        const x = b.left - all.left + 34, down = b.top - all.top;
+        d = `M${x} ${a.bottom - all.top}V${down}`;
+        end = [x, down];
+      }
+      return netLine(d, 'web', on ? 'live' : 'off', end, on ? tint : undefined);
+    }));
+  }
+  new ResizeObserver(wire).observe(map);
+  f.el.addEventListener('toggle', () => f.el.open && requestAnimationFrame(wire));
   return { el: f.el, draw };
 }
 
@@ -9599,7 +9737,7 @@ function deploysPanel(name) {
   };
   const source = sourceRow(name, after);
   const previews = () => graph?.previews ?? { on: false };
-  const setup = deploySettings(name, after, previews, () => togglePreviews());
+  const setup = deploySettings(name, after, previews, () => graph?.branches.filter((b) => b.state === 'open' && b.pr && b.openUrl) ?? [], () => togglePreviews());
   // Versions of the code no deploy in the graph has: saved files, icon changes, and deploys from before.
   const others = h('ol', { class: 'dg-others' });
   const otherFold = h('details', { class: 'paste-fold dg-other', hidden: true }, h('summary', {}, 'Version history'), others);

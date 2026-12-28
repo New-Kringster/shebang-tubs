@@ -1048,6 +1048,13 @@ A section keeps its own address (`#/tub/<name>/env`), which opens the page it
 is on. Rejected: one side menu holding everything, because it was still one
 long list to search.
 
+Automation was rows of settings and a list of up to 20 runs for each task
+that all read the same. Now the repository, its two switches and what they
+lead to are one drawing, and each task shows its runs as bars. `web/cron.js`
+says a schedule in words and leaves the ones it cannot say exactly as cron.
+Schedules are on the machine's clock, and the row says so to a reader whose
+own clock differs.
+
 Since 2026-12-28 Logs, Files and Snapshots are pages of Settings too, at
 Braven's request, so a tub has four tabs. A service's logs stay one press away
 on Overview. Visitors lead Overview and Usage. CPU is shown as a share of the
