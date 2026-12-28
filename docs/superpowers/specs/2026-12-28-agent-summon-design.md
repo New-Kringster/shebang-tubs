@@ -11,8 +11,9 @@ without looking for it. Anything the agent can do itself, it does.
 - An agent names a card and gives a one-line reason (`ui.show`). The real card
   opens as a popup in the dashboard. Every Settings section and a tub's
   settings are cards.
-- A flow is one popup with up to eight steps, one at a time: `card`, `choice`,
-  `text`, `secret` and `todo`.
+- A flow is one popup with up to eight steps, one at a time: `card` and
+  `secret`. (`choice`, `text` and `todo` went the same day: agents ask in their
+  own chat. See the app setup design.)
 - tubd refuses a card when the agent's own access covers what the card does,
   and names the actions to run. Two things get past that: access the agent
   doesn't have, and work only a person can finish (approving on GitHub, a
@@ -26,7 +27,7 @@ without looking for it. Anything the agent can do itself, it does.
   closed this agent's last request within ten minutes.
 - The agent gets a link (`#/ask/<id>`) to give the owner when no dashboard is
   open, and reads the result: `waiting`, `open`, `done`, `closed` or
-  `expired`, with each step done or skipped and its answer.
+  `expired`, with each step done or skipped.
 
 ## Limits
 

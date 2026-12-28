@@ -248,7 +248,7 @@ The command line tool is all you need, wherever you run:
   a mail password), listed by name, never by value, with the tubs that use
   each and the keys tubs need that nobody has given yet. A tub gets one in
   its .env when its tub.yaml `needs` names it and it has no value of its
-  own. Ask the owner for a third-party key once: they add it in Settings ›
+  own; an app somebody else made gets it only when the owner says so. Ask the owner for a third-party key once: they add it in Settings ›
   Shared keys, or you keep the one they give you with `printf %s "$VALUE" |
   {{cli}} keys set NAME --about "what it is"` (piped or typed, never an
   argument), rather than in one tub's .env. Replacing a key replaces it in

@@ -699,7 +699,7 @@ async function importTub(args, flags) {
   const result = /** @type {Record<string, unknown>} */ ((await bodyOf(res)).data ?? {});
   const health = await waitFor(s, /** @type {string} */ (result.name ?? name), flags);
   json({ ...result, health });
-  if (health.state !== 'healthy') process.exitCode = 1;
+  if (!deployed(health)) process.exitCode = 1;
 }
 
 /**
@@ -789,14 +789,17 @@ async function deploy(args, flags) {
   }
   const health = await waitFor(s, /** @type {string} */ (result.name ?? name), flags);
   json({ ...result, health });
-  if (health.state !== 'healthy') process.exitCode = 1;
+  if (!deployed(health)) process.exitCode = 1;
 }
+
+/** Up, or there and waiting for its owner to set it up: nothing for the caller to fix. @param {{ state?: string } | undefined} health */
+const deployed = (health) => health?.state === 'healthy' || health?.state === 'setup';
 
 /** An accepted release can still have failed to start, even after a successful rollback. @param {Response} res */
 async function showSettled(res) {
   const result = /** @type {{health?: {state?: string}}} */ ((await bodyOf(res)).data ?? {});
   json(result);
-  if (result.health?.state !== 'healthy') process.exitCode = 1;
+  if (!deployed(result.health)) process.exitCode = 1;
 }
 
 /** @param {string[]} args @param {Flags} flags */

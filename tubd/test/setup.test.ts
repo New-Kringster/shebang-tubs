@@ -184,6 +184,12 @@ describe('answering, over HTTP', () => {
     assert.deepEqual((await call(who, 'GET', '/v1/tubs/shop/setup')).body.steps[0].keys, ['SHOP_NAME']);
   });
 
+  it('waiting for its owner is not a failure to revert', async () => {
+    const r = await store.settle('shop', { name: 'shop', created: false } as never, { wait: true, onFailure: 'revert' });
+    assert.equal(r.health?.state, 'setup');
+    assert.equal(r.reverted, undefined);
+  });
+
   it('put aside it stays, and stops opening by itself', async () => {
     assert.equal((await answer({ state: 'later' })).status, 200);
     assert.equal((await list())[0]!.later, true);

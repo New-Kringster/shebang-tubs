@@ -3147,7 +3147,8 @@ export class TubStore {
   async settle<R extends DeployResult>(name: string, result: R, opts: { wait?: boolean; onFailure?: 'keep' | 'revert'; timeoutMs?: number; by?: string }): Promise<R & { health?: HealthWait; reverted?: DeployResult & { from: string } }> {
     if (!opts.wait && opts.onFailure !== 'revert') return result;
     const health = await this.waitHealthy(name, { timeoutMs: opts.timeoutMs ?? 300_000 });
-    if (health.state === 'healthy' || opts.onFailure !== 'revert' || result.created) return { ...result, health };
+    // One that waits for its owner has not failed.
+    if (health.state === 'healthy' || health.state === 'setup' || opts.onFailure !== 'revert' || result.created) return { ...result, health };
     const before = (await this.versions(name, 5)).versions.find((v) => v.sha !== result.version);
     if (!before) return { ...result, health };
     const reverted = await this.revert(name, before.sha, opts.by);

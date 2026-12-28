@@ -324,6 +324,12 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 - `name` (string, path): the tub
 - `range` (5m | 10m | 30m | 1h | 2h | 12h | 24h | 7d, query, optional): 5m, 10m, 30m, 1h, 2h, 12h, 24h or 7d; default 1h
 
+### `GET /v1/tubs/:name/setup`
+
+`tub.setup`: What the app still asks its owner (tub.yaml setup and needs): {hold, update, steps: [{type, title, keys?, required?}], link?}. hold: it is not running yet and starts after the last answer. update: a new version was refused until then, and the one before still runs. Set the keys you know with tub.env.set; the owner answers the rest in a popup in the dashboard. Give them the link if it doesn't open by itself.
+
+- `name` (string, path): the tub
+
 ### `GET /v1/tubs/:name/tasks`
 
 `tub.tasks`: The tasks in the tub's tub.yaml (tasks: [{name, service, command, schedule, timeout?}], cron in the instance's time zone), each with on, next, last and running, and zone, the time zone the schedules are in, and every run kept, newest first and at most 20 per task: {task, at, by, ok, exitCode?, timedOut?, ms, output (the last 4 KB), error?}. Add or change tasks by editing tub.yaml.
@@ -431,18 +437,18 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 ### `POST /v1/ui/requests`
 
-`ui.show`: Opens a dashboard card in front of the owner as a popup, instead of telling them where to find it. Use this only when you need the owner. If you can change a card yourself, the request is refused and lists the actions to use. Give card (from ui.cards), or steps for a flow in one popup, one step at a time. Steps (1 to 8): {type: "card", card, tub?, why?, needs?}; {type: "choice", title, about?, options: ["a", {id?, label, about?}], many?}; {type: "text", title, about?, placeholder?, optional?}; {type: "secret", key, title?, about?, url?, replace?} (kept in Shared keys under key; you never get the value); {type: "todo", title, about?, url?} for something done elsewhere. Then apply their answers yourself. -> {id, link, state, steps}. Read it with ui.request.get, and give the owner the link if it stays "waiting".
+`ui.show`: Opens a dashboard card in front of the owner as a popup, instead of telling them where to find it. Use this only when you need the owner. If you can change a card yourself, the request is refused and lists the actions to use. Never use it to ask a question: ask in your own chat, so the owner needn't sign in to Tubs to answer. Give card (from ui.cards), or steps for several in one popup, one at a time. Steps (1 to 8): {type: "card", card, tub?, why?, needs?} or {type: "secret", key, title?, about?, url?, replace?} (kept in Shared keys under key; you never get the value). -> {id, link, state, steps}. Read it with ui.request.get, and give the owner the link if it stays "waiting".
 
 - `card` (string, body, optional): one card, such as github
 - `tub` (string, body, optional): the tub, for a tub's card
 - `needs` (string, body, optional): the action you can't do, for a card you can do part of
 - `why` (string, body): one short line the owner reads: what it is for
-- `title` (string, body, optional): a title for a flow
-- `steps` (any, body, optional): a flow's steps, instead of card
+- `title` (string, body, optional): a title for several steps
+- `steps` (any, body, optional): several steps, instead of card
 
 ### `GET /v1/ui/requests/:id`
 
-`ui.request.get`: Your own request: {id, state, steps: [{type, title, state, answer?}]}. state: waiting (not yet opened), open (opened but unfinished), done, closed (they said no: don't ask again unprompted) or expired. wait holds the answer up to that many seconds (at most 120) until they finish. A step can be skipped. Check a card's result with its own action, such as github.get.
+`ui.request.get`: Your own request: {id, state, steps: [{type, title, state}]}. state: waiting (not yet opened), open (opened but unfinished), done, closed (they said no: don't ask again unprompted) or expired. wait holds the answer up to that many seconds (at most 120) until they finish. A step can be skipped. Check a card's result with its own action, such as github.get.
 
 - `id` (string, path): the request
 - `wait` (integer, query, optional): seconds to wait
@@ -531,6 +537,7 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 - `name` (string, body, optional): the tub's name
 - `env` (object, body, optional): values for .env, such as {"SMTP_HOST": "mail.example.com"}
 - `wait` (boolean, body, optional): wait until it is up (at most 5 minutes)
+- `ask` (boolean, body, optional): ask the owner in the dashboard for every value still missing before it first starts
 
 ### `PUT /v1/tubs/:name`
 
@@ -1867,6 +1874,16 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 - `tub` (string, body, optional): public tub name
 - `port` (integer, body, optional): container port
 
+### `PUT /v1/tubs/:name/setup`
+
+`tub.setup.answer`: For the dashboard: the owner's answer to one step. state: done, skipped, or later (put the rest aside). answer: a choice's value (a list with many), the text or secret, or {"KEY": "value"} for a values step. saved: keys to take from Shared keys instead. -> {state: open or done, starts?, updates?}. Only the signed-in owner can; an agent uses tub.env.set.
+
+- `name` (string, path): the tub
+- `state` (done | skipped | later, body): done, skipped or later
+- `step` (string, body, optional): the step's id
+- `answer` (any, body, optional): the answer
+- `saved` (string list, body, optional): keys to take from Shared keys
+
 ### `POST /v1/cluster/manage/:name/:id`
 
 `cluster.manage` (destructive): Drain to standby, wake, repair or apply resource limits to an explicitly identified stateless replica.
@@ -2096,11 +2113,11 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 ### `GET /v1/ui/requests`
 
-`ui.requests`: For the dashboard: requests waiting for the owner, oldest first, with whether each card step is already done (settled). Only the signed-in owner can read it.
+`ui.requests`: For the dashboard: agents' requests waiting for the owner, oldest first, with whether each card step is already done (settled), then apps to set up (tub, steps, saved: the keys Shared keys has, answered with tub.setup.answer). Only the signed-in owner can read it.
 
 ### `POST /v1/ui/requests/:id/answer`
 
-`ui.request.answer`: For the dashboard: state open, done or closed, and results, one for each step ({state: "done", answer?}, {state: "skipped"} or null). Only the signed-in owner can.
+`ui.request.answer`: For the dashboard: state open, done or closed, and results, one for each step ({state: "done"}, {state: "skipped"} or null). Only the signed-in owner can.
 
 - `id` (string, path): the request
 - `state` (open | done | closed, body): open, done or closed
