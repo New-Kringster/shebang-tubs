@@ -30,9 +30,10 @@ shebang-tubs request terminal --why "to read why the worker crashes"
 
 ## When only the owner can do it
 
-Use an action whenever you can. When it needs a person (GitHub signed
-out, a key only they have, a choice that is theirs), don't tell them
-where to click: open it in front of them.
+Use an action whenever you can. When Tubs needs a person (GitHub signed
+out, a key only they have), don't tell them where to click: open it in
+front of them. Ask questions in your own chat, not here: the owner
+shouldn't have to sign in to Tubs to answer you.
 
 ```
 shebang-tubs ask                       # the cards, and whether you may ask now
@@ -41,24 +42,22 @@ shebang-tubs ask tub-environment --tub notes --why "Notes needs its missing sett
 ```
 
 It opens by itself in the dashboard, or waits in its bar while they are
-busy. If it stays `waiting`, give the owner the `link`. A card you could change yourself is refused, with the actions to
-use instead. If you can do only part of it, name the action you can't do:
-`--needs tub.export`.
+busy. If it stays `waiting`, give the owner the `link`. A card you could
+change yourself is refused, with the actions to use instead. If you can do
+only part of it, name the action you can't do: `--needs tub.export`.
 
-For several things at once, send steps. They show in one popup, one at a
-time:
+For several cards or keys at once, send steps. They show in one popup,
+one at a time:
 
 ```
 shebang-tubs ask --why "The shop needs a few things only you have" --wait --input '[
-  {"type":"choice","title":"How should people pay?","options":["Once","Every month"]},
-  {"type":"text","title":"What should receipts say?"},
-  {"type":"secret","key":"STRIPE_SECRET_KEY","title":"Your Stripe key","url":"https://dashboard.stripe.com/apikeys"},
-  {"type":"todo","title":"Turn on payouts","url":"https://dashboard.stripe.com/settings/payouts"}]'
+  {"type":"card","card":"public"},
+  {"type":"secret","key":"STRIPE_SECRET_KEY","title":"Your Stripe key","url":"https://dashboard.stripe.com/apikeys"}]'
 ```
 
-`card` is a step too. Use `many` to allow several choices and `optional`
-to allow a blank answer. A secret goes to Shared keys, never into the answer. Write titles and `why` for a
-person: short, plain, no jargon. Then apply the answers yourself.
+A step is a `card` or a `secret`. A secret goes to Shared keys, and you
+never get its value. Write titles and `why` for a person: short, plain, no
+jargon.
 
 `state` ends as `done`, `closed` (they said no: don't ask again unless
 they bring it up) or `expired`; each step is `done` or `skipped`. Over MCP
@@ -249,7 +248,7 @@ The command line tool is all you need, wherever you run:
   a mail password), listed by name, never by value, with the tubs that use
   each and the keys tubs need that nobody has given yet. A tub gets one in
   its .env when its tub.yaml `needs` names it and it has no value of its
-  own. Ask the owner for a third-party key once: they add it in Settings ›
+  own; an app somebody else made gets it only when the owner says so. Ask the owner for a third-party key once: they add it in Settings ›
   Shared keys, or you keep the one they give you with `printf %s "$VALUE" |
   {{cli}} keys set NAME --about "what it is"` (piped or typed, never an
   argument), rather than in one tub's .env. Replacing a key replaces it in

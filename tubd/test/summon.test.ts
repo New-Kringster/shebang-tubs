@@ -26,31 +26,27 @@ const one = { title: 'GitHub', why: 'to deploy', steps: steps([{ type: 'card', c
 
 describe('steps', () => {
   it('reads each kind and keeps only what it knows', () => {
-    assert.deepEqual(steps([{ type: 'choice', title: 'Which one?', options: ['Blue', { id: 'r', label: 'Red', about: 'like the scarf' }] }]), [
-      { type: 'choice', title: 'Which one?', options: [{ id: 'Blue', label: 'Blue' }, { id: 'r', label: 'Red', about: 'like the scarf' }] },
-    ]);
     assert.deepEqual(steps([{ type: 'secret', key: 'STRIPE_KEY', url: 'https://dashboard.stripe.com/apikeys' }]), [{ type: 'secret', key: 'STRIPE_KEY', title: 'STRIPE_KEY', url: 'https://dashboard.stripe.com/apikeys' }]);
     // Line breaks and characters that turn text around are gone.
-    assert.equal(steps([{ type: 'todo', title: 'Plug\nit \u202ein' }])[0]!.title, 'Plug it in');
+    assert.equal(steps([{ type: 'secret', key: 'K', title: 'Your\nkey \u202ehere' }])[0]!.title, 'Your key here');
   });
 
   it('refuses what it does not know', () => {
+    const k = { type: 'secret', key: 'K' };
     const bad: [unknown, RegExp][] = [
-      [[], /at least one/], ['github', /list/], [Array(9).fill({ type: 'todo', title: 'x' }), /at most 8/],
-      [[{ type: 'html', title: 'x' }], /must be card, choice/], [[null], /must be an object/],
-      [[{ type: 'todo', title: 'x', html: '<b>' }], /no field html/], [[{ type: 'todo' }], /title is required/],
-      [[{ type: 'todo', title: 'x'.repeat(81) }], /at most 80/],
-      [[{ type: 'choice', title: 'x', options: ['a'] }], /2 to 8/], [[{ type: 'choice', title: 'x', options: ['a', 'a'] }], /differ/],
+      [[], /at least one/], ['github', /list/], [Array(9).fill(k), /at most 8/],
+      [[{ type: 'html', title: 'x' }], /must be card or secret/], [[null], /must be an object/],
+      [[{ ...k, html: '<b>' }], /no field html/], [[{ type: 'card' }], /card is required/],
+      [[{ ...k, title: 'x'.repeat(81) }], /at most 80/],
       [[{ type: 'secret', key: 'not a key' }], /variable name/],
-      [[{ type: 'todo', title: 'x', url: 'http://example.com' }], /https/], [[{ type: 'todo', title: 'x', url: 'javascript:alert(1)' }], /https/],
-      [[{ type: 'todo', title: 'x', url: 'https://github.com@evil.example/' }], /https/],
+      [[{ ...k, url: 'http://example.com' }], /https/], [[{ ...k, url: 'javascript:alert(1)' }], /https/],
+      [[{ ...k, url: 'https://github.com@evil.example/' }], /https/],
     ];
     for (const [raw, why] of bad) assert.throws(() => steps(raw), why, JSON.stringify(raw));
   });
 
-  it('a text step never asks for a password, a code or a key', () => {
-    for (const title of ['Your Tubs password', 'Enter the 2FA code', 'Card number', 'The verification code', 'Your API key', 'PIN']) assert.throws(() => steps([{ type: 'text', title }]), /secret step/, title);
-    for (const title of ['What should the site be called?', 'Your postcode', 'Which keyboard do you use?']) assert.ok(steps([{ type: 'text', title }]), title);
+  it('sends questions back to the agent\'s own chat', () => {
+    for (const q of [{ type: 'choice', title: 'Which one?', options: ['a', 'b'] }, { type: 'text', title: 'Which name?' }, { type: 'todo', title: 'Plug it in' }]) assert.throws(() => steps([q]), /in your own chat/, q.type);
   });
 });
 
@@ -69,25 +65,25 @@ describe('requests', () => {
 
   it('keeps answers step by step, and finishes only when every step has one', () => {
     const s = new Summons();
-    const r = s.create(claude, { title: 'Set up', why: 'x', steps: steps([{ type: 'choice', title: 'Color', options: ['Blue', 'Red'] }, { type: 'text', title: 'Name' }, { type: 'secret', key: 'K' }]) });
-    s.answer(r.id, { state: 'open', results: [{ state: 'done', answer: 'Blue' }, null, null] });
+    const r = s.create(claude, { title: 'Set up', why: 'x', steps: steps([{ type: 'card', card: 'github' }, { type: 'secret', key: 'A' }, { type: 'secret', key: 'B' }]) });
+    s.answer(r.id, { state: 'open', results: [{ state: 'done' }, null, null] });
     assert.equal(s.get(r.id, 'a1').state, 'open');
     assert.throws(() => s.answer(r.id, { state: 'done' }), /every step/);
-    assert.throws(() => s.answer(r.id, { state: 'open', results: [{ state: 'done', answer: 'Green' }, null, null] }), /from the options/);
+    assert.throws(() => s.answer(r.id, { state: 'open', results: [{ state: 'maybe' }, null, null] }), /done or skipped/);
     assert.throws(() => s.answer(r.id, { state: 'open', results: [null] }), /each step/);
-    s.answer(r.id, { state: 'done', results: [{ state: 'done', answer: 'Blue' }, { state: 'skipped' }, { state: 'done', answer: 'sk-live-secret' }] });
-    assert.deepEqual(s.get(r.id, 'a1').results, [{ state: 'done', answer: 'Blue' }, { state: 'skipped' }, { state: 'done' }], 'a secret has no answer, even when one is sent');
+    s.answer(r.id, { state: 'done', results: [{ state: 'done' }, { state: 'skipped' }, { state: 'done', answer: 'sk-live-secret' }] });
+    assert.deepEqual(s.get(r.id, 'a1').results, [{ state: 'done' }, { state: 'skipped' }, { state: 'done' }], 'a value is never kept, even when one is sent');
     assert.throws(() => s.answer(r.id, { state: 'closed' }), /is over/);
   });
 
   it('two windows can\'t undo each other\'s answers, and the last one finishes it', () => {
     const s = new Summons();
-    const r = s.create(claude, { title: 'Set up', why: 'x', steps: steps([{ type: 'text', title: 'Name' }, { type: 'text', title: 'Town' }]) });
-    s.answer(r.id, { state: 'open', results: [{ state: 'done', answer: 'Notes' }, null] });
+    const r = s.create(claude, { title: 'Set up', why: 'x', steps: steps([{ type: 'secret', key: 'A' }, { type: 'secret', key: 'B' }]) });
+    s.answer(r.id, { state: 'open', results: [{ state: 'skipped' }, null] });
     // A window that never saw that answers the first step again, and the second.
-    s.answer(r.id, { state: 'open', results: [null, { state: 'done', answer: 'Bath' }] });
+    s.answer(r.id, { state: 'open', results: [{ state: 'done' }, { state: 'done' }] });
     assert.equal(s.get(r.id, 'a1').state, 'done');
-    assert.deepEqual(s.get(r.id, 'a1').results, [{ state: 'done', answer: 'Notes' }, { state: 'done', answer: 'Bath' }]);
+    assert.deepEqual(s.get(r.id, 'a1').results, [{ state: 'skipped' }, { state: 'done' }]);
   });
 
   it('waits quietly after the owner closed one, runs out, and is forgotten', () => {
@@ -124,6 +120,7 @@ describe('over HTTP', () => {
   const deps = {} as HandlerDeps;
   let seen: { summary: string; ok: boolean }[] = [];
   const store = {
+    setups: async () => [],
     get: async (name: string) => { if (name !== 'notes') throw new TubError(404, `no tub named ${name}`); return { name }; },
     env: async () => ({ vars: [], missing }),
     servicesConsent: () => ({}), tunnelStatus: async () => ({ enabled: false }),
@@ -199,7 +196,7 @@ describe('over HTTP', () => {
     github = { connected: true };
     assert.match((await call(who, 'POST', '/v1/ui/requests', { card: 'github', why: 'x' })).body.error, /set up already/);
     // The same inside a flow: one step it could do refuses the lot.
-    assert.equal((await call(who, 'POST', '/v1/ui/requests', { why: 'x', steps: [{ type: 'todo', title: 'Plug it in' }, { type: 'card', card: 'tub-limits', tub: 'notes' }] })).status, 409);
+    assert.equal((await call(who, 'POST', '/v1/ui/requests', { why: 'x', steps: [{ type: 'secret', key: 'NEW_KEY' }, { type: 'card', card: 'tub-limits', tub: 'notes' }] })).status, 409);
     assert.deepEqual((await call(owner(), 'GET', '/v1/ui/requests')).body, []);
   });
 
@@ -229,15 +226,6 @@ describe('over HTTP', () => {
     const ask = (o: object) => call(who, 'POST', '/v1/ui/requests', { why: 'x', steps: [{ type: 'secret', key: 'OPENAI_API_KEY', ...o }] });
     assert.match((await ask({})).body.error, /has OPENAI_API_KEY already/);
     assert.equal((await ask({ replace: true })).status, 200);
-  });
-
-  it('a text step can\'t ask for a password through the words around it', async () => {
-    const { who } = await agent();
-    const ask = (o: object) => call(who, 'POST', '/v1/ui/requests', { why: 'Notes needs a name', steps: [{ type: 'text', title: 'Enter it here' }], ...o });
-    assert.match((await ask({ why: 'I need your GitHub password' })).body.error, /asks for something private/);
-    assert.match((await ask({ title: 'Your password' })).body.error, /asks for something private/);
-    for (const title of ['Enter the code from your email', 'What code did they text to your phone?', 'Paste the message we sent with a code']) assert.equal((await ask({ steps: [{ type: 'text', title }] })).status, 400, title);
-    assert.equal((await ask({ steps: [{ type: 'text', title: 'Which country code?' }] })).status, 200);
   });
 
   it('a card it can do part of is only for the part it can\'t', async () => {

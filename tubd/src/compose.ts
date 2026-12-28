@@ -57,8 +57,26 @@ export class TubCompose {
     return ['compose', '-p', this.project, '-f', path.join(this.tubDir, 'compose.yaml'), ...(existsSync(own) ? ['-f', own] : []), '-f', this.overrideFile];
   }
 
-  private exec(args: string[], input?: string, onOutput?: (chunk: string) => void): Promise<string> {
-    return run('docker', [...this.base(), ...args], { cwd: this.tubDir, env: this.env, input, ...(onOutput ? { onOutput } : {}) });
+  /** The tub waits for its owner's setup (TubRecord.setup): nothing starts it, whoever asks. */
+  held = false;
+  /**
+   * Keys the owner has yet to give, for a compose file that insists on them
+   * (`${KEY:?}`): Compose refuses even to read it without. It gets a "1" for
+   * those, only to look at the file; nothing starts with it (`held`).
+   */
+  unanswered: ReadonlySet<string> | undefined;
+
+  private async exec(args: string[], input?: string, onOutput?: (chunk: string) => void): Promise<string> {
+    const env: Record<string, string> = { ...this.env };
+    for (;;) {
+      try {
+        return await run('docker', [...this.base(), ...args], { cwd: this.tubDir, env, input, ...(onOutput ? { onOutput } : {}) });
+      } catch (err) {
+        const key = err instanceof RunError ? /required variable ([A-Za-z_][A-Za-z0-9_]*) is missing a value/.exec(err.stderr)?.[1] : undefined;
+        if (!key || key in env || !(this.held || this.unanswered?.has(key))) throw err;
+        env[key] = '1';
+      }
+    }
   }
 
   /**
@@ -97,6 +115,7 @@ export class TubCompose {
    * still has the old, deleted files bind-mounted.
    */
   async up(opts: { recreate?: boolean; repair?: boolean; onOutput?: (chunk: string) => void } = {}): Promise<string> {
+    if (this.held) return '';
     await this.thaw();
     await this.beforeUp?.();
     if (opts.recreate || opts.repair) {
@@ -155,7 +174,8 @@ export class TubCompose {
     await this.thaw();
     return this.exec(['stop', ...services]);
   }
-  start(services: string[] = []): Promise<string> {
+  async start(services: string[] = []): Promise<string> {
+    if (this.held) return '';
     return this.exec(['start', ...services]);
   }
   /** `volumes`: also the named volumes (tubd keeps their data in the tub folder, which goes separately). */
@@ -164,6 +184,8 @@ export class TubCompose {
     return this.exec(['down', '--remove-orphans', ...(opts.volumes ? ['--volumes'] : [])]);
   }
   async runOnce(profile: string, service: string): Promise<string> {
+    // `run` starts what the service depends on.
+    if (this.held) return '';
     await this.thaw();
     return this.exec(['--profile', profile, 'run', '--rm', service]);
   }

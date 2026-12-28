@@ -65,6 +65,8 @@ export interface Repo {
   description?: string;
   /** No commits yet. */
   empty?: boolean;
+  /** Whether the connected account can push to it, when GitHub says. */
+  push?: boolean;
 }
 
 interface ApiRepo {
@@ -76,6 +78,7 @@ interface ApiRepo {
   pushed_at?: string;
   description?: string | null;
   size?: number;
+  permissions?: { push?: boolean };
 }
 
 /** What tubd's webhook reports: pushes deploy, pull requests make previews. */
@@ -615,6 +618,7 @@ function toRepo(r: ApiRepo): Repo {
     ...(r.pushed_at ? { pushedAt: r.pushed_at } : {}),
     ...(r.description ? { description: r.description } : {}),
     ...(r.size === 0 ? { empty: true } : {}),
+    ...(typeof r.permissions?.push === 'boolean' ? { push: r.permissions.push } : {}),
   };
 }
 

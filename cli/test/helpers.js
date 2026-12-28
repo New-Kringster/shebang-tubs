@@ -130,6 +130,7 @@ export async function fakeTubd(opts = {}) {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.write('  ');
       const broken = wait[1] === 'broken';
+      if (wait[1] === 'unanswered') return void res.end(JSON.stringify({ state: 'setup', reason: 'unanswered starts once its owner has set it up', services: [] }));
       return void setTimeout(() => res.end(JSON.stringify(broken ? { state: 'failed', service: 'web', reason: 'web keeps restarting', logs: 'boom\n', services: [] } : { state: 'healthy', services: [], timeout: s.query.get('timeout') })), 50);
     }
     // logs --follow: a few lines over time, then the stream ends.

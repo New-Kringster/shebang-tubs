@@ -589,6 +589,7 @@ export function fakeGitHub(root: string) {
     default_branch: 'main',
     clone_url: `file://${root}/${full}.git`,
     html_url: `https://github.com/${full}`,
+    permissions: { push: full.startsWith('braven/') },
   });
   const fetchFn = async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input));

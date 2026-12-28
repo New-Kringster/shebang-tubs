@@ -16,7 +16,7 @@ import { RANGE_NAMES } from '../../metrics.ts';
 import { action, type Action } from '../registry.ts';
 import { OWNER, type MeshHead } from '../../mesh-head.ts';
 import { s } from '../schema.ts';
-import { flowCookie, ICON_HEADERS, json, need, readAll, text } from '../util.ts';
+import { flowCookie, ICON_HEADERS, json, need, readAll, setupLink, text } from '../util.ts';
 import { termsVersion } from '../../../web/services-terms.js';
 
 const NO_GITHUB = 'this tubd was started without GitHub support';
@@ -1277,14 +1277,15 @@ export const instanceActions: Action[] = [
       name: s.opt(s.str('the tub\'s name')),
       env: s.opt(s.obj('values for .env, such as {"SMTP_HOST": "mail.example.com"}')),
       wait: s.opt(s.bool('wait until it is up (at most 5 minutes)')),
+      ask: s.opt(s.bool('ask the owner in the dashboard for every value still missing before it first starts')),
     },
-    run: (i, c, d) => {
+    run: async (i, c, d) => {
       const env: Record<string, string> = {};
       for (const [k, v] of Object.entries(i.env ?? {})) {
         if (typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean') throw new TubError(400, `env.${k} must be a string`);
         env[k] = String(v);
       }
-      return d.store.deployTemplate(i.slug, { ...(i.name ? { name: i.name } : {}), env, by: c.by, wait: i.wait === true });
+      return setupLink(await d.store.deployTemplate(i.slug, { ...(i.name ? { name: i.name } : {}), env, by: c.by, wait: i.wait === true, ...(i.ask ? { askFirst: true } : {}) }), c, d);
     },
   }),
   action({

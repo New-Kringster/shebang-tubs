@@ -4,10 +4,10 @@ import { relaySwitches } from './relay/switches.ts';
 import { isIPv6 } from 'node:net';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { chmod, copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, cp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parse, parseDocument } from 'yaml';
-import { extractTubZip, RUN_GUIDE, tempDir, writeTubZip } from './archive.ts';
+import { extractTubZip, OUTSIDE_MARK, RUN_GUIDE, tempDir, writeTubZip } from './archive.ts';
 import { TubCompose, type ServiceStatus } from './compose.ts';
 import { ImageScans } from './scans.ts';
 import { databaseTransfer } from './database.ts';
@@ -48,6 +48,7 @@ import type { ServicesConsent } from './consent.ts';
 import type { Activity } from './activity.ts';
 import { checkRepoName, type GitHub, type Pull } from './github.ts';
 import { editEnv, envView, parseEnv, type EnvView } from './env.ts';
+import { AGENT_MS, askedKeys, buildsWith, missingKeys, openSteps, readAnswer, setupOf, wants, type SetupRecord, type SetupStep } from './setup.ts';
 import type { SharedKeys, SharedKeyView } from './keys.ts';
 import type { Offsite, OffsiteCopy } from './offsite.ts';
 import { cronMatches, nextRun, parseCron, TaskRuns, type TaskDecl, type TaskRun } from './tasks.ts';
@@ -216,6 +217,12 @@ interface StagedDeploy {
   noCache?: boolean;
   /** Pull the images of services that aren't built (a newer :latest pushed by CI). */
   pull?: boolean;
+  /** Written by someone else, or known not to be. Left out: as it was. */
+  outside?: boolean;
+  /** Ask everything in its setup before the first start, not only what it can't start without. */
+  askFirst?: boolean;
+  /** The template it comes from: marked tested once it is up. */
+  template?: string;
 }
 
 /** What to preview: a pull request, or a branch by name. */
@@ -273,6 +280,8 @@ export interface DeployResult {
   deploy?: string;
   /** What to do next, when there is something: a tub with a web service but no public address yet. */
   next?: string;
+  /** What its owner still has to set up. hold: it starts after that. */
+  setup?: { hold: boolean; steps: { type: SetupStep['type']; title: string; keys?: string[]; required?: true }[] };
 }
 
 /** The repository a tub follows, as the dashboard shows it. */
@@ -318,6 +327,8 @@ export interface TubInfo {
   authProvider?: ProviderId;
   /** The tub has a Clerk application of its own that the owner can claim into their Clerk account. */
   authClaimable?: boolean;
+  /** Its owner has something to set up. hold: it starts after that. update: a new version waits for it. */
+  setup?: { hold: boolean; update?: boolean; later?: boolean; /** Why it did not start after its last answer. */ failed?: string };
   /** The tub's app on shebang services (MQTT, TURN), by id. */
   shebangApp?: string;
   /** On the owner's tubs mesh: the hostname its sidecar reports (it answers at <hostname>.tubs.internal). */
@@ -400,7 +411,8 @@ async function serviceNames(dir: string): Promise<string[]> {
 
 /** What deploy --wait answers. */
 export interface HealthWait {
-  state: 'healthy' | 'failed' | 'timeout';
+  /** setup: it starts once its owner has set it up. */
+  state: 'healthy' | 'failed' | 'timeout' | 'setup';
   /** The service that failed. */
   service?: string;
   reason?: string;
@@ -776,8 +788,9 @@ export class TubStore {
   private tubDir(name: string): string {
     return path.join(this.tubsDir, name);
   }
-  private overrideFile(name: string): string {
-    return path.join(this.stateDir, 'overrides', `${name}.yaml`);
+  /** tubd's part of the tub's Compose files. A version being checked has its own: a refused one must not change what runs. */
+  private overrideFile(name: string, dir = this.tubDir(name)): string {
+    return path.join(this.stateDir, 'overrides', dir === this.tubDir(name) ? `${name}.yaml` : `${name}.next.yaml`);
   }
   private url(port: number | undefined): string | undefined {
     return port === undefined ? undefined : `http://${this.cfg.hostAddress}:${port}`;
@@ -833,9 +846,13 @@ export class TubStore {
     }
     if (text.startsWith(SITE_COMPOSE_MARK) || this.sites.has(name)) {
       env.TUBD_SITE_USER = `${process.getuid?.() ?? 0}:${process.getgid?.() ?? 0}`;
-      return new SiteCompose({ name, dir, port: rec?.port, own: !!rec?.mesh || !text.startsWith(SITE_COMPOSE_MARK), shared: this.sites }, name, dir, this.overrideFile(name), env, opts);
+      const site = new SiteCompose({ name, dir, port: rec?.port, own: !!rec?.mesh || !text.startsWith(SITE_COMPOSE_MARK), shared: this.sites }, name, dir, this.overrideFile(name, dir), env, opts);
+      site.held = !!rec?.setup?.hold;
+      return site;
     }
-    return new TubCompose(name, dir, this.overrideFile(name), env, opts);
+    const compose = new TubCompose(name, dir, this.overrideFile(name, dir), env, opts);
+    compose.held = !!rec?.setup?.hold;
+    return compose;
   }
 
   /** Starts the shared sites process if any files-only site should be open; forgets sites whose tubs are gone. */
@@ -973,7 +990,7 @@ export class TubStore {
       throw err;
     }
     const subnets = await this.tubSubnets(name, dir, rec, plan, conflict);
-    await writeFile(this.overrideFile(name), buildOverride(name, ports, await buildServicesOf(dir), edge, { services: readers, mount: DEPLOYMENT_MOUNT, hash: placeHash(d) }, mesh, volumes, cgroup, subnets, plan));
+    await writeFile(this.overrideFile(name, dir), buildOverride(name, ports, await buildServicesOf(dir), edge, { services: readers, mount: DEPLOYMENT_MOUNT, hash: placeHash(d) }, mesh, volumes, cgroup, subnets, plan));
     return mesh?.hub?.image;
   }
 
@@ -2486,18 +2503,89 @@ export class TubStore {
     return (await this.cfg.keys?.values().catch(() => undefined)) ?? new Map();
   }
 
-  /** Writes the shared keys tub.yaml needs into <dir>/.env where it has no value of its own. */
-  private async fillSharedKeys(dir: string, meta: TubMeta): Promise<string[]> {
-    if (!meta.needs?.length || !this.cfg.keys) return [];
+  /**
+   * Writes the shared keys tub.yaml asks for into <dir>/.env where it has no
+   * value of its own. Not for an app someone else wrote: it could name any key
+   * the owner has, so its setup asks them first.
+   */
+  private async fillSharedKeys(dir: string, meta: TubMeta, rec: Pick<TubRecord, 'outside'>): Promise<string[]> {
+    const asked = askedKeys(meta);
+    if (!asked.length || !this.cfg.keys || rec.outside) return [];
     const shared = await this.sharedValues();
     const env = parseEnv(await readText(path.join(dir, '.env')));
     const fill: Record<string, string> = {};
-    for (const { key } of meta.needs) {
+    for (const { key } of asked) {
       const v = shared.get(key);
       if (v !== undefined && !env.get(key)) fill[key] = v;
     }
-    if (Object.keys(fill).length) await setEnv(path.join(dir, '.env'), fill);
+    if (Object.keys(fill).length) await editEnvFile(dir, fill);
     return Object.keys(fill);
+  }
+
+  /**
+   * Whether the repository a tub follows is somebody else's: the owner can't
+   * push there, or GitHub doesn't say. A tub from before tubd asked keeps the
+   * shared keys it has, and their new values, and gets no others unasked.
+   * Runs inside exclusive().
+   */
+  private async trustOf(name: string, src: Source): Promise<boolean> {
+    if (src.outside !== undefined) return src.outside;
+    let push: boolean | undefined;
+    try {
+      push = (await this.github().repo(src.repo)).push;
+    } catch (err) {
+      throw new TubError(502, `could not ask GitHub whose ${src.repo} is: ${(err as Error).message}`);
+    }
+    src.outside = push !== true;
+    const state = await this.state.read();
+    const rec = state.tubs[name];
+    if (rec?.source?.repo === src.repo) {
+      rec.source.outside = src.outside;
+      if (src.outside && !rec.outside) await this.setApart(name, rec);
+      await this.state.write(state);
+    }
+    return src.outside;
+  }
+
+  /** Marks a tub that was running already as somebody else's code: what it has from Shared keys, it keeps. */
+  private async setApart(name: string, rec: TubRecord, guess = false): Promise<void> {
+    const shared = await this.sharedValues();
+    const has = [...parseEnv(await readText(path.join(this.tubDir(name), '.env')))].filter(([k, v]) => v !== '' && shared.get(k) === v).map(([k]) => k);
+    rec.outside = true;
+    if (guess) rec.guessed = has;
+    else if (has.length) rec.granted = [...new Set([...(rec.granted ?? []), ...has])];
+  }
+
+  /**
+   * Settles whose code a tub from before tubd kept that runs, before what says
+   * so changes: the repository it follows. Nobody can tell: somebody else's.
+   * Runs inside exclusive().
+   */
+  private async settleOwner(name: string): Promise<void> {
+    const rec = (await this.state.read()).tubs[name];
+    if (!rec || !foreign(rec) || rec.outside) return;
+    if (rec.source && this.cfg.github?.connected && (await this.trustOf(name, rec.source).then(() => true, () => false))) return;
+    const state = await this.state.read();
+    await this.setApart(name, state.tubs[name]!, true);
+    await this.state.write(state);
+  }
+
+  /** Tubs from before tubd kept whose code they run. Until it is known, foreign() keeps new shared keys from them. */
+  async settleTrust(): Promise<void> {
+    for (const [name, r] of Object.entries((await this.state.read()).tubs)) {
+      if (!foreign(r) || r.outside || this.activity.has(name)) continue;
+      await this.exclusive(async () => {
+        const state = await this.state.read();
+        const rec = state.tubs[name];
+        if (!rec || !foreign(rec) || rec.outside) return;
+        if (rec.source) {
+          if (this.cfg.github?.connected) await this.trustOf(name, rec.source);
+          return;
+        }
+        await this.setApart(name, rec);
+        await this.state.write(state);
+      }).catch((e: Error) => console.error(`${name}: ${e.message}`));
+    }
   }
 
   /** The shared keys, without values, each with the tubs that use it and the tubs that need it but have no value. */
@@ -2514,7 +2602,7 @@ export class TubStore {
       const meta = await readMeta(dir).catch(() => undefined);
       const env = parseEnv(await readText(path.join(dir, '.env')).catch(() => ''));
       for (const [k, v] of env) if (v !== '' && shared.get(k) === v) using.set(k, [...(using.get(k) ?? []), tub]);
-      for (const n of meta?.needs ?? []) {
+      for (const n of meta && !foreign(state.tubs[tub]!) ? askedKeys(meta) : []) {
         if (env.get(n.key) || shared.has(n.key)) continue;
         const w = wanted.get(n.key) ?? { tubs: [], ...(n.about ? { about: n.about } : {}) };
         w.tubs.push(tub);
@@ -2540,12 +2628,14 @@ export class TubStore {
       const dir = this.tubDir(tub);
       const meta = await readMeta(dir).catch(() => undefined);
       const have = parseEnv(await readText(path.join(dir, '.env')).catch(() => '')).get(key) ?? '';
-      const needs = !!meta?.needs?.some((n) => n.key === key);
-      // A tub that took the old value from here gets the new one, needed or not; one with a value of its own keeps it.
-      if (!(have !== '' && have === before) && !(needs && have === '')) continue;
+      const needs = !!meta && !foreign(state.tubs[tub]!) && askedKeys(meta).some((n) => n.key === key);
+      const theirs = foreign(state.tubs[tub]!) && !state.tubs[tub]!.granted?.includes(key) && !state.tubs[tub]!.guessed?.includes(key);
+      // A tub that took the old value from here gets the new one, needed or not; one with a value of its own keeps it,
+      // and so does somebody else's app that happens to have the same.
+      if (!(have !== '' && have === before && !theirs) && !(needs && have === '')) continue;
       if (have === value) continue;
       try {
-        const r = await this.setEnvKeys(tub, { [key]: value }, { apply: true, ...(o.by ? { by: o.by } : {}) });
+        const r = await this.setEnvKeys(tub, { [key]: value }, { apply: true, shared: true, ...(o.by ? { by: o.by } : {}) });
         tubs.push({ name: tub, applied: r.applied });
       } catch (e) {
         tubs.push({ name: tub, error: (e as Error).message });
@@ -2681,6 +2771,7 @@ export class TubStore {
       ...(rec.subnets ? { subnets: rec.subnets } : {}),
       authProvider: rec.auth?.provider,
       authClaimable: rec.auth?.claimUrl ? true : undefined,
+      ...(rec.setup && (!rec.setup.go || rec.setup.failed) ? { setup: { hold: !!rec.setup.hold, ...(rec.setup.failed ? { failed: rec.setup.failed } : {}), ...(rec.setup.update ? { update: true } : {}), ...(rec.setup.later ? { later: true } : {}) } } : {}),
       createdAt: rec.createdAt,
       services,
       activity: this.activity.get(name),
@@ -2713,11 +2804,14 @@ export class TubStore {
       if (opts.createOnly && ((await this.state.read()).tubs[name] || existsSync(this.tubDir(name))))
         throw new TubError(412, 'a tub or folder with this name already exists');
       const staging = this.stagingDir(name);
+      let outside = false;
       try {
         // A tub zip, or one plain compose file (then the tub is just that file, and tubd writes its tub.yaml).
         if (await isZip(zip)) {
           await extractTubZip(zip, staging, passphrase);
           await rm(path.join(staging, RUN_GUIDE), { force: true });
+          outside = existsSync(path.join(staging, OUTSIDE_MARK));
+          await rm(path.join(staging, OUTSIDE_MARK), { recursive: true, force: true });
         } else {
           const text = await readFile(zip, 'utf8');
           let doc: unknown;
@@ -2730,7 +2824,7 @@ export class TubStore {
           await mkdir(staging, { recursive: true });
           await writeFile(path.join(staging, 'compose.yaml'), text);
         }
-        return await this.deployStaged(name, staging, { message: 'Deployed an upload', by, push: true, ...(build ? { build } : {}), ...(opts.noCache ? { noCache: true } : {}) });
+        return await this.deployStaged(name, staging, { message: 'Deployed an upload', by, push: true, ...(outside ? { outside } : {}), ...(build ? { build } : {}), ...(opts.noCache ? { noCache: true } : {}) });
       } finally {
         await rm(staging, { recursive: true, force: true });
       }
@@ -2811,8 +2905,23 @@ export class TubStore {
       }
       await rm(path.join(staging, 'images'), { recursive: true, force: true });
 
+      const prevRec = state.tubs[name];
+      // One nobody has asked about yet counts as somebody else's here, and stays undecided in its record.
+      const outside = opts.outside ?? (prevRec ? foreign(prevRec) : false);
+      const sent = parseEnv(await readText(path.join(staging, '.env')));
+      // Somebody else's code takes the place of the owner's: the shared keys that one got don't go to it unasked.
+      const withheld: string[] = [];
       if (existing) {
-        const merged = mergeEnv(await readText(path.join(live, '.env')), await readText(path.join(staging, '.env')));
+        let kept = await readText(path.join(live, '.env'));
+        // The same code found to be somebody else's was marked so before (trustOf) and keeps what it has.
+        if (opts.outside && (!prevRec!.outside || prevRec!.guessed)) {
+          const shared = await this.sharedValues();
+          const its = [...parseEnv(kept)].filter(([k, v]) => v !== '' && !prevRec!.granted?.includes(k) && (shared.get(k) === v || prevRec!.setup?.withheld?.includes(k))).map(([k]) => k);
+          if (its.length) kept = editEnv(kept, Object.fromEntries(its.map((k) => [k, null])));
+          // A value of its own that came with it is no loss.
+          withheld.push(...its.filter((k) => !sent.get(k)));
+        }
+        const merged = mergeEnv(kept, await readText(path.join(staging, '.env')));
         await rm(path.join(staging, '.env'), { force: true }); // so the 0600 mode applies
         await writeFile(path.join(staging, '.env'), merged, { mode: 0o600 });
       } else if (!existsSync(path.join(staging, '.env')) && meta.init?.length) {
@@ -2826,7 +2935,6 @@ export class TubStore {
       }
 
       const buildServices = await buildServicesOf(staging);
-      const prevRec = state.tubs[name];
       const domain = prevRec?.domain;
       const addresses = prevRec?.addresses;
       const hosts = hostnamesOf(prevRec);
@@ -2853,7 +2961,11 @@ export class TubStore {
       const overRec: Partial<TubRecord> = { port, ...recPorts, domain, addresses, ...(prevRec?.mesh ? { mesh: prevRec.mesh } : {}), ...(prevRec?.subnets ? { subnets: prevRec.subnets } : {}) };
       await this.writeOverride(name, staging, meta, overRec);
 
-      const config = await this.compose(name, staging, { port, ...recPorts, domain, addresses }).config();
+      await this.fillSharedKeys(staging, meta, outside ? { outside: true } : {});
+      // Checked before its owner has answered: a value the compose file insists on may still be missing.
+      const unanswered = new Set(missingKeys(meta, parseEnv(await readText(path.join(staging, '.env')))));
+      const staged = () => Object.assign(this.compose(name, staging, { port, ...recPorts, domain, addresses }), { unanswered });
+      const config = await staged().config();
       const raw = parse(await readFile(path.join(staging, 'compose.yaml'), 'utf8')) as unknown;
       const issues = lintTub({ tubDir: staging, config, meta, takenPorts: takenPorts(state, name), keptVolumes: new Set(namedVolumes(raw)) });
       if (packed?.pack === 'dockerfile' || packed?.pack === 'railpack') {
@@ -2879,12 +2991,14 @@ export class TubStore {
       if (errors.length) throw new TubError(422, 'the tub did not pass checks', errors);
       if (meta.auth) issues.push(...(await authWarnings(staging, meta, this.cfg.providers)));
       issues.push(...(await this.iconWarnings(staging, meta)));
+      if (withheld.length) issues.push({ level: 'warning', message: `${withheld.join(', ')} ${withheld.length === 1 ? 'was' : 'were'} withheld from this third-party version. The owner can set ${withheld.length === 1 ? 'it' : 'them'} on the tub` });
 
       const source = opts.source ?? prevRec?.source;
       const draft: TubRecord = {
         port,
         ...recPorts,
-        fixedPorts: fixedHostPorts(config, meta),
+        // 1 stands in for a port nobody has given yet (TubCompose.unanswered).
+        fixedPorts: fixedHostPorts(config, meta).filter((p) => p !== 1 || !unanswered.size),
         createdAt: prevRec?.createdAt ?? new Date().toISOString(),
         ...(domain ? { domain } : {}),
         ...(addresses?.length ? { addresses } : {}),
@@ -2908,20 +3022,36 @@ export class TubStore {
         ...(prevRec?.version ? { version: prevRec.version } : {}),
         ...(prevRec?.tasksOff?.length ? { tasksOff: prevRec.tasksOff } : {}),
         ...(source ? { source } : {}),
+        ...(opts.outside ?? prevRec?.outside ? { outside: true as const } : {}),
+        ...(prevRec?.granted?.length ? { granted: prevRec.granted } : {}),
+        ...(prevRec?.guessed && opts.outside === undefined ? { guessed: prevRec.guessed } : {}),
+        ...(prevRec?.setup ? { setup: prevRec.setup } : {}),
         ...(opts.preview ? { preview: { ...opts.preview, ...(prevRec?.preview?.seeded ? { seeded: prevRec.preview.seeded } : {}) } } : prevRec?.preview ? { preview: prevRec.preview } : {}),
       };
-      await this.fillSharedKeys(staging, meta);
-      // Before anything is made for it elsewhere (a sign-in client) or built: a required key with no value stops here.
-      const required = meta.needs?.filter((n) => n.required);
-      if (required?.length) {
-        const { missing } = envView(await readText(path.join(staging, '.env')), { needs: required });
+      // What somebody else's version was given is not for the next one that takes the owner's place.
+      if (!foreign(draft)) delete draft.granted;
+      const open = await this.planSetup(staging, meta, draft, opts, prevRec);
+      // Before anything is made for it elsewhere (a sign-in client) or built: a required key with no value stops here,
+      // unless its owner is asked for it before the first start.
+      if (!draft.setup?.hold) {
+        const steps = open.filter((x) => x.required && x.type !== 'card' && x.type !== 'todo');
+        const missing = steps.flatMap((x) => (x.type === 'values' ? x.fields.filter((f) => f.required).map((f) => f.key) : wants(x)));
         if (missing.length) {
           const it = missing.length === 1 ? 'it' : 'them';
+          if (prevRec && this.asksOwner(opts)) {
+            // The version before keeps running. The owner is asked, and can answer without looking for where.
+            prevRec.setup = { seen: [], at: new Date().toISOString(), ...(opts.by !== 'owner' ? { agent: true as const } : {}), update: steps.map((x) => (x.type === 'values' ? { ...x, fields: x.fields.filter((f) => f.required) } : x)), ...(opts.source ? { source: true as const } : {}), ...(withheld.length ? { withheld } : {}) };
+            await this.state.write(state);
+          }
           const how = prevRec
             ? `set ${it} with tub.env.set (CLI: env ${name} KEY=value) and deploy again`
             : `send ${it} with the first deploy (CLI: deploy --add-env <file>; through the API, a .env in the zip), or keep ${it} as shared keys (keys.set) for every tub that needs ${it}`;
           throw new TubError(422, `.env has no value for ${missing.join(', ')}, which tub.yaml needs (required), so nothing was deployed: ${how}`);
         }
+      }
+      if (!this.asksOwner(opts)) {
+        const undone = open.filter((x) => x.required && (x.type === 'card' || x.type === 'todo'));
+        if (undone.length) issues.push({ level: 'warning', message: `nobody was asked here for ${undone.map((x) => x.title).join(', ')}, which its setup requires: see to it where the app was made` });
       }
       newClient = await this.syncAuth(name, staging, meta, draft, (message) => issues.push({ level: 'warning', message }));
       newApp = await this.syncShebang(name, staging, meta, draft);
@@ -2941,14 +3071,23 @@ export class TubStore {
       // build that fails leaves the tub, its folder and its history as they were.
       // Images that arrived in the zip become this tub's images; the rest are built.
       const fromZip = new Set<string>();
+      const files = await composeFiles(staging);
+      // An image that came with it was made with the sender's settings: no use when other ones go into it here.
+      const env = parseEnv(await readText(path.join(staging, '.env')));
+      const own = setupKeys(meta).filter((k) => !sent.size || (env.get(k) ?? '') !== (sent.get(k) ?? ''));
+      const stale = !opts.images && loaded.size > 0 && buildsWith(files, own);
       for (const svc of buildServices) {
-        const ref = loaded.get(svc);
+        const ref = stale ? undefined : loaded.get(svc);
         if (ref) {
           await run('docker', ['tag', ref, builtImageName(name, svc)]);
           fromZip.add(svc);
         }
       }
-      const toBuild = buildServices.filter((s) => !fromZip.has(s));
+      const hold = !!draft.setup?.hold;
+      if (hold && fromZip.size) draft.setup!.images = [...fromZip];
+      // A tub that waits for its owner is built when it has its answers (launch). Until then a build only shows
+      // whether it works, so not when an answer goes into it.
+      const toBuild = hold && buildsWith(files, setupKeys(meta)) ? [] : buildServices.filter((s) => !fromZip.has(s));
       // A site's runtime image, made before anything changes, like a build; and
       // its secrets and data kept from being served, whoever wrote its compose file.
       const composeText = await readText(path.join(staging, 'compose.yaml'));
@@ -2971,17 +3110,17 @@ export class TubStore {
           const builder = toBuild.some((s) => usesFrontend(services[s])) ? await this.builders.forFrontends() : undefined;
           if (builder) log.step(`Building with the BuildKit builder ${builder}: Docker here has no containerd image store`);
           if (opts.noCache) log.step('Without the build cache, pulling base images again');
-          await this.compose(name, staging, { port, ...recPorts, domain, addresses }).build(toBuild, log.output, builder, opts.noCache);
+          await staged().build(toBuild, log.output, builder, opts.noCache);
         } catch (err) {
           throw new TubError(422, `the build failed, so nothing changed: ${(err as Error).message}`);
         }
       }
       // Only the tub's own services that name an image: tubd's sidecars (the mesh) are built here and pulled from nowhere.
-      const toPull = opts.pull ? await pulledServicesOf(staging) : [];
+      const toPull = opts.pull && !hold ? await pulledServicesOf(staging) : [];
       if (toPull.length) {
         log.step(`Pulling newer images: ${toPull.join(', ')}`);
         try {
-          await this.compose(name, staging, { port, ...recPorts, domain, addresses }).pull(toPull, log.output);
+          await staged().pull(toPull, log.output);
         } catch (err) {
           throw new TubError(422, `pulling the images failed, so nothing changed: ${(err as Error).message}`);
         }
@@ -3029,9 +3168,11 @@ export class TubStore {
         }
       }
 
+      await rename(this.overrideFile(name, staging), this.overrideFile(name));
+
       // The new version in the history, before it is built: the history matches the folder even if the build fails.
       try {
-        draft.version = (await this.history.commit(name, live, opts.message, { by: opts.by, exclude: meta.export.exclude, github: opts.github })) ?? (await this.history.head(name));
+        draft.version = (await this.history.commit(name, live, opts.message, { by: opts.by, exclude: meta.export.exclude, github: opts.github, outside: whose(draft) })) ?? (await this.history.head(name));
       } catch (err) {
         issues.push({ level: 'warning', message: `this version was not added to the tub's history: ${(err as Error).message}` });
       }
@@ -3047,9 +3188,24 @@ export class TubStore {
 
       await this.volumeDirs(name, live);
       const compose = this.compose(name, live, draft);
-      log.step(existing ? 'Starting the new version' : 'Starting it');
-      await compose.up({ recreate: !!existing, onOutput: log.output });
-      if (draft.version && buildServices.length) await this.keepImages(name, draft.version, buildServices).catch((e: Error) => log.step(`The images were not kept for going back later: ${e.message}`));
+      log.step(draft.setup?.hold ? 'Its owner sets it up first: it starts after that' : existing ? 'Starting the new version' : 'Starting it');
+      try {
+        await compose.up({ recreate: !!existing, onOutput: log.output });
+      } catch (err) {
+        // Its first start: its page says why it failed, and Start tries again.
+        if (draft.setup?.first) {
+          Object.assign(draft.setup, { hold: true, failed: (err as Error).message.slice(0, 1000) });
+          await this.state.write(state);
+        }
+        throw err;
+      }
+      if (draft.setup?.go) {
+        delete draft.setup.go;
+        delete draft.setup.first;
+        if (!open.length) delete draft.setup;
+        await this.state.write(state);
+      }
+      if (!hold && draft.version && buildServices.length) await this.keepImages(name, draft.version, buildServices).catch((e: Error) => log.step(`The images were not kept for going back later: ${e.message}`));
       await this.reapplyLimits(name, draft).catch((e: Error) => issues.push({ level: 'warning', message: `its limits were not applied again: ${e.message}` }));
       // The public service's port may have changed.
       if (hosts.length) await this.requireEdge().setRoutes(await this.routes(state));
@@ -3083,6 +3239,7 @@ export class TubStore {
         publicUrl: domain ? `https://${domain}` : undefined,
         // Agents asked for "online" kept hunting for how; the answer comes with the deploy.
         ...(!domain && meta.public ? { next: `Only on the owner's network so far. To put it online: shebang-tubs domain ${name}` } : {}),
+        ...(draft.setup ? { setup: this.setupBrief(draft.setup, open), next: this.setupNext(name, draft.setup, open) } : {}),
         warnings: issues.filter((i) => i.level === 'warning'),
         built: toBuild,
         ...(draft.version ? { version: draft.version } : {}),
@@ -3090,6 +3247,7 @@ export class TubStore {
         ...(pushed ? { pushed } : {}),
       };
     } catch (err) {
+      await rm(this.overrideFile(name, staging), { force: true });
       if (newClient) await this.cfg.providers?.release(newClient.provider, name, newClient.client).catch(() => undefined);
       if (newApp) await newApp().catch(() => undefined);
       throw err;
@@ -3115,7 +3273,8 @@ export class TubStore {
   async settle<R extends DeployResult>(name: string, result: R, opts: { wait?: boolean; onFailure?: 'keep' | 'revert'; timeoutMs?: number; by?: string }): Promise<R & { health?: HealthWait; reverted?: DeployResult & { from: string } }> {
     if (!opts.wait && opts.onFailure !== 'revert') return result;
     const health = await this.waitHealthy(name, { timeoutMs: opts.timeoutMs ?? 300_000 });
-    if (health.state === 'healthy' || opts.onFailure !== 'revert' || result.created) return { ...result, health };
+    // One that waits for its owner has not failed.
+    if (health.state === 'healthy' || health.state === 'setup' || opts.onFailure !== 'revert' || result.created) return { ...result, health };
     const before = (await this.versions(name, 5)).versions.find((v) => v.sha !== result.version);
     if (!before) return { ...result, health };
     const reverted = await this.revert(name, before.sha, opts.by);
@@ -3207,8 +3366,13 @@ export class TubStore {
       await this.history.extract(name, sha, staging);
       // A fresh redeploy builds again and pulls; a revert starts from the images it kept.
       const images = opts.fresh ? new Map<string, string>() : await this.keptImages(name, sha, await buildServicesOf(staging).catch(() => []));
+      // An earlier version may be from when somebody else's code ran here, or the owner's still did.
+      let outside = opts.fresh ? undefined : await this.history.outside(name, sha);
+      // Nobody could tell then: not the owner's, who has the tub now.
+      if (outside === 'unknown') outside = foreign((await this.known(name)).tubs[name]!) ? undefined : true;
       return await this.deployStaged(name, staging, {
         ...(images.size ? { images } : {}),
+        ...(outside !== undefined ? { outside } : {}),
         ...(opts.fresh ? { pull: true, ...(opts.fresh.noCache ? { noCache: true } : {}) } : {}),
         message: opts.message ?? `Reverted to ${sha.slice(0, 7)} (${subject.replace(/^Reverted to \w+ \((.*)\)$/, '$1')})`,
         by: opts.by,
@@ -3235,9 +3399,16 @@ export class TubStore {
     return this.settle(name, result, { ...(onFailure ? { onFailure } : {}), timeoutMs: 180_000, by });
   }
 
-  /** A version's code, as the key its kept images go by: the same code reverted to later has the same tree. */
+  /**
+   * A version's code, as the key its kept images go by: the same code
+   * reverted to later has the same tree. Somebody else's has images of its
+   * own, since the owner's may have shared keys built in, and so may those
+   * from while nobody could tell.
+   */
   private async treeOf(name: string, sha: string): Promise<string> {
-    return (await this.history.git(name, ['rev-parse', `${sha}^{tree}`])).trim().slice(0, 16);
+    const tree = (await this.history.git(name, ['rev-parse', `${sha}^{tree}`])).trim().slice(0, 16);
+    const outside = await this.history.outside(name, sha);
+    return outside === 'unknown' ? `${tree}-unknown` : outside ? `${tree}-outside` : tree;
   }
 
   /**
@@ -3262,7 +3433,8 @@ export class TubStore {
     const out = new Map<string, string>();
     if (!services.length) return out;
     const tree = await this.treeOf(name, sha).catch(() => '');
-    if (!tree) return out;
+    // One from while nobody could tell whose it was is built again, with the keys it may have now.
+    if (!tree || tree.endsWith('-unknown')) return out;
     for (const svc of services) {
       const ref = `${builtImageName(name, svc)}:tree-${tree}`;
       if (await run('docker', ['image', 'inspect', '--format', '{{.Id}}', ref]).then(() => true, () => false)) out.set(svc, ref);
@@ -3275,7 +3447,8 @@ export class TubStore {
     try {
       const dir = this.tubDir(name);
       const meta = await readMeta(dir).catch(() => undefined);
-      const sha = await this.history.commit(name, dir, message, { by, exclude: meta?.export.exclude });
+      const rec = (await this.state.read()).tubs[name];
+      const sha = await this.history.commit(name, dir, message, { by, exclude: meta?.export.exclude, ...(rec ? { outside: whose(rec) } : {}) });
       if (!sha) return;
       const state = await this.state.read();
       if (!state.tubs[name]) return;
@@ -3624,7 +3797,8 @@ export class TubStore {
     const state = await this.state.read();
     const started: string[] = [];
     for (const name of Object.keys(state.tubs)) {
-      if (this.activity.has(name)) continue;
+      // Nor in one that waits for its setup: there is nothing to run them in.
+      if (this.activity.has(name) || state.tubs[name]!.setup?.hold) continue;
       const meta = await readMeta(this.tubDir(name)).catch(() => undefined);
       const off = new Set(state.tubs[name]!.tasksOff ?? []);
       for (const t of meta?.tasks ?? []) {
@@ -3688,6 +3862,7 @@ export class TubStore {
       const branch = (want.branch ?? '').trim() || repo.defaultBranch;
       checkBranch(branch);
       const dir = sourceDir(want.dir ?? '');
+      await this.settleOwner(name);
       const state = await this.state.read();
       const rec = state.tubs[name];
       for (const [n, r] of Object.entries(state.tubs)) {
@@ -3710,6 +3885,8 @@ export class TubStore {
       const auto = want.autoDeploy ?? prev?.autoDeploy;
       if (auto === false) src.autoDeploy = false;
       if (prev?.previews) src.previews = prev.previews;
+      // Somebody else's code, unless GitHub says the owner can push to it. The tub itself is marked once it runs it.
+      src.outside = repo.push !== true;
       const remote = await this.remoteSha(src.url, branch);
       let out: { deploy?: DeployResult; published?: string } = {};
       if (rec && (want.publish || !remote)) {
@@ -3764,6 +3941,7 @@ export class TubStore {
   /** Stops following GitHub. The tub keeps the code it runs; the webhook goes. */
   clearSource(name: string): Promise<TubInfo> {
     return this.busy(name, 'updating', async () => {
+      await this.settleOwner(name);
       const state = await this.known(name);
       const src = state.tubs[name].source;
       if (!src) return this.info(name, state);
@@ -3869,6 +4047,7 @@ export class TubStore {
   /** Fetches the branch and deploys the tub's folder in it. Runs inside busy(). */
   private async deploySource(name: string, src: Source, by?: string): Promise<DeployResult> {
     let sha: string | undefined;
+    const outside = await this.trustOf(name, src);
     try {
       sha = await this.fetchSource(name, src);
       const tree = `${sha}:${src.dir}`;
@@ -3888,6 +4067,7 @@ export class TubStore {
           github: `${src.repo}@${sha}`,
           source: { ...rest, sha, checkedAt: now },
           ...(src.build ? { build: src.build } : {}),
+          outside,
         });
       } finally {
         await rm(staging, { recursive: true, force: true });
@@ -4111,7 +4291,7 @@ export class TubStore {
    * and the values given. The template is marked tested once the tub comes
    * up healthy; `wait` waits for that and says how it went.
    */
-  async deployTemplate(slug: string, opts: { name?: string; env?: Record<string, string>; by?: string; wait?: boolean } = {}): Promise<DeployResult & { template: string; health?: HealthWait }> {
+  async deployTemplate(slug: string, opts: { name?: string; env?: Record<string, string>; by?: string; wait?: boolean; askFirst?: boolean } = {}): Promise<DeployResult & { template: string; health?: HealthWait }> {
     const templates = this.cfg.templates;
     if (!templates) throw new TubError(501, 'this tubd has no templates');
     const t = await templates.get(slug);
@@ -4124,7 +4304,7 @@ export class TubStore {
       await mkdir(staging, { recursive: true });
       try {
         await templates.write(slug, staging, name, opts.env ?? {});
-        return await this.deployStaged(name, staging, { message: `Deployed the ${t.title} template${t.tested ? '' : ' (untested)'}`, by: opts.by });
+        return await this.deployStaged(name, staging, { message: `Deployed the ${t.title} template${t.tested ? '' : ' (untested)'}`, by: opts.by, outside: true, template: slug, ...(opts.askFirst ? { askFirst: true } : {}) });
       } finally {
         await rm(staging, { recursive: true, force: true });
       }
@@ -4379,6 +4559,9 @@ export class TubStore {
         const title = want.title ?? commit.subject;
         const author = want.author ?? (await this.history.git(n, ['log', '-1', '--format=%an', sha])).trim();
         const url = want.url ?? `${this.cfg.github?.webUrl ?? 'https://github.com'}/${src.repo}/tree/${want.branch.split('/').map(encodeURIComponent).join('/')}`;
+        // A pull request can come from anyone, and so can the app itself.
+        await this.settleOwner(n);
+        const outside = !!state.tubs[parent]!.outside || (await this.trustOf(parent, src)) || (want.pr !== undefined && want.fork !== false);
         const staging = this.stagingDir(n);
         await mkdir(staging, { recursive: true });
         try {
@@ -4390,6 +4573,7 @@ export class TubStore {
             snapshot: false,
             ...(src.build ? { build: src.build } : {}),
             facts: { git: { branch: want.branch, sha, ...commit }, ...(base ? { base } : {}) },
+            outside,
             preview: { of: parent, ...(want.pr ? { pr: want.pr } : {}), sha, title, url, author, branch: want.branch, ...(want.fork !== undefined ? { fork: want.fork } : {}), ...(manual || other?.preview?.manual ? { manual: true } : {}) },
           });
         } finally {
@@ -4551,6 +4735,10 @@ export class TubStore {
       if (!src || !d.sha) throw new TubError(404, 'This build is gone. Preview the branch again.');
       const rec = await this.deploys.get(d.tub, id);
       const { repo, sha } = await this.buildCommit(name, src, branch.tub, d.sha);
+      // The preview may be of a repository the tub followed before. Without it, the one it follows now must have the commit.
+      const preview = branch.tub ? state.tubs[branch.tub] : undefined;
+      const outside = (await this.trustOf(name, src)) || (preview ? foreign(preview)
+        : !(await this.history.git(name, ['fetch', '-q', '--depth=1', '--no-tags', '--', src.url, sha], { env: this.github().gitEnv() }).then(() => true, () => false)));
       const staging = this.stagingDir(name);
       await mkdir(staging, { recursive: true });
       try {
@@ -4560,6 +4748,7 @@ export class TubStore {
           by: opts.by,
           github: `${src.repo}@${sha}`,
           reason: 'deploy',
+          outside,
           ...(src.build ? { build: src.build } : {}),
           facts: {
             ...(rec.git ? { git: rec.git } : {}),
@@ -4675,6 +4864,7 @@ export class TubStore {
       const meta = await readMeta(dir);
       const compose = this.compose(name, dir, state.tubs[name]);
       const template = opts.template === true;
+      if (opts.offline && state.tubs[name]!.setup?.hold) throw new TubError(409, `Finish setting up ${name} to export its images, or export without them`);
       const hasExport = !template && 'export' in (await compose.config(['tub-export'])).services;
 
       const running = new Set((await compose.ps()).filter((s) => s.state === 'running').map((s) => s.service));
@@ -4699,7 +4889,10 @@ export class TubStore {
           await compose.runOnce('tub-export', 'export');
         }
         await mkdir(path.join(extras, 'images'));
-        await saveImages(name, dir, meta, path.join(extras, 'images'), opts.offline ?? false, compose);
+        const setup = state.tubs[name]!.setup;
+        // One that waits for its owner has no images yet but those it came with.
+        await saveImages(name, dir, meta, path.join(extras, 'images'), opts.offline ?? false, compose, setup?.hold ? setup.images ?? [] : undefined);
+        if (foreign(state.tubs[name]!)) await writeFile(path.join(extras, OUTSIDE_MARK), 'Made by someone else: it gets a shared key only when the owner says so.\n');
         await writeFile(
           path.join(extras, RUN_GUIDE),
           runGuide(meta, { encrypted: !!opts.passphrase, offline: !!opts.offline, hasExport, template }),
@@ -4722,6 +4915,13 @@ export class TubStore {
       const state = await this.known(name);
       if (expected && state.tubs[name]!.createdAt !== expected) throw new TubError(409, 'deployment changed');
       const dir = this.tubDir(name);
+      if (state.tubs[name]!.setup?.hold) {
+        const needed = (await this.openSetup(name, state.tubs[name]!)).filter((x) => x.required).flatMap(wants);
+        if (needed.length) throw new TubError(409, `${name} needs these before it can start: ${needed.join(', ')}. The owner can finish setup in the dashboard. Set any keys you know with tub.env.set`);
+        return this.launch(name);
+      }
+      // An answer it was stopped for goes into its images.
+      if (state.tubs[name]!.setup?.rebuild) return this.launch(name);
       // Brings deployment.yaml (and the override) up to date first: the tub may have moved while it was stopped.
       const meta = await readMeta(dir).catch(() => undefined);
       if (meta) await this.writeOverride(name, dir, meta, state.tubs[name]!).catch((e: Error) => console.error(`${name}: override not rewritten: ${e.message}`));
@@ -4809,6 +5009,9 @@ export class TubStore {
       if (busyWith) listeners = undefined;
       else if (!listeners) {
         const dir = this.tubDir(name);
+        const rec = (await this.known(name)).tubs[name]!;
+        if (rec.setup?.hold && rec.setup.failed) return { state: 'failed', reason: `${name} did not start after its setup: ${rec.setup.failed}`, services: [], ms: Date.now() - began };
+        if (rec.setup?.hold) return { state: 'setup', reason: `${name} starts once its owner has set it up`, services: [], ms: Date.now() - began };
         const meta = await readMeta(dir);
         listeners = new Map(meta.publics.map(p => [p.service, 'its published port']));
         if (!meta.public && (await this.known(name)).tubs[name]?.mesh) {
@@ -5465,7 +5668,8 @@ export class TubStore {
    * as it is. With `apply`, services whose settings changed are recreated so
    * they read the new values; otherwise the next start or deploy does.
    */
-  setEnvKeys(name: string, change: Record<string, string | null>, opts: { apply?: boolean; by?: string } = {}): Promise<EnvView & { applied: boolean; changed: string[] }> {
+  setEnvKeys(name: string, change: Record<string, string | null>, opts: { apply?: boolean; by?: string; /** A shared key's new value, not somebody setting one here. */ shared?: boolean } = {}): Promise<EnvView & { applied: boolean; changed: string[] }> {
+    let finished: { starts: boolean; after: () => void } | undefined;
     return this.busy(name, 'saving', async () => {
       const state = await this.known(name);
       const dir = this.tubDir(name);
@@ -5480,16 +5684,330 @@ export class TubStore {
         await writeFile(file, after, { mode: 0o600 });
       }
       let applied = false;
+      const rec = state.tubs[name]!;
+      const open = rec.setup && !rec.setup.go ? await this.openSetup(name, rec).catch(() => undefined) : undefined;
+      if (rec.setup && open) {
+        // Still being filled in: the owner is not asked yet.
+        if (opts.by !== 'owner') rec.setup.at = new Date().toISOString();
+        if (rec.setup.withheld && !opts.shared) {
+          const shared = await this.sharedValues();
+          const given = rec.setup.withheld.filter((k) => now.get(k) && k in change);
+          // The owner may give it the shared key; from an agent, only a value of its own counts.
+          if (opts.by === 'owner') rec.granted = [...new Set([...(rec.granted ?? []), ...given])];
+          else rec.setup.withheld = rec.setup.withheld.filter((k) => !given.includes(k) || now.get(k) === shared.get(k));
+        }
+        if (await this.intoImages(dir, changed)) rec.setup.rebuild = true;
+        if (!open.length) finished = await this.finishSetup(name, rec);
+        else if (opts.apply && rec.setup.hold && !open.some((x) => x.required)) finished = this.release(name, rec);
+        await this.state.write(state);
+      } else if (opts.apply && changed.length && (rec.setup?.failed || (rec.setup?.go === 'rebuild' && (await this.isUp(name, rec))))) finished = { starts: true, after: () => this.carryOn(name, 'start') };
       // A stopped tub stays stopped: it reads the values when it starts.
-      const compose = this.compose(name, dir, state.tubs[name]);
+      const compose = this.compose(name, dir, rec);
       if (opts.apply && changed.length && (await compose.ps().catch(() => [])).some((x) => x.state === 'running' || x.state === 'restarting')) {
         await compose.up();
         await this.reapplyLimits(name, state.tubs[name]!);
         applied = true;
       }
       const meta = await readMeta(dir).catch(() => undefined);
-      return { ...envView(after, { ...(meta?.needs ? { needs: meta.needs } : {}), managed: MANAGED_ENV, shared: await this.sharedValues() }), applied, changed };
+      return { ...envView(after, { ...(meta?.needs ? { needs: meta.needs } : {}), managed: MANAGED_ENV, shared: await this.sharedValues() }), applied: applied || !!finished?.starts, changed };
+    }).finally(() => finished?.after());
+  }
+
+  // --- setup: what an app asks its owner (src/setup.ts) -----------------------
+
+  /** Whether there is an owner in front of this tub to ask: not for a preview, nor for one a fleet's controller places. */
+  private asksOwner(opts: StagedDeploy): boolean {
+    return !opts.preview && opts.by !== 'controller';
+  }
+
+  /** The steps of an app that are still to do, from the folder it runs from (or is about to). */
+  private async openSetup(name: string, rec: TubRecord, dir = this.tubDir(name), meta?: TubMeta): Promise<SetupStep[]> {
+    // A tub.yaml that can't be read asks nothing, which is not the same as having its answers: it throws.
+    const steps = rec.setup?.update ?? setupOf(meta ?? (await readMeta(dir).catch((e: Error) => { throw new TubError(409, `${name}'s tub.yaml can't be read: ${e.message}`); })));
+    const env = parseEnv(await readText(path.join(dir, '.env')).catch(() => ''));
+    for (const k of rec.setup?.withheld ?? []) if (!rec.granted?.includes(k)) env.delete(k);
+    return openSteps(steps, env, rec.setup?.seen ?? [], (card) => {
+      if (card === 'github') return !!this.cfg.github?.connected && !this.cfg.github.status().refused;
+      if (card === 'services') return !!this.servicesConsent().agreed && !!this.cfg.shebang?.connected;
+      return !!rec.domain || !!rec.external?.length;
     });
+  }
+
+  /** What a deploy leaves for the owner: sets draft.setup, and answers with every step that is open. */
+  private async planSetup(staging: string, meta: TubMeta, draft: TubRecord, opts: StagedDeploy, prev: TubRecord | undefined): Promise<SetupStep[]> {
+    const was = prev?.setup?.update || prev?.setup?.go === 'update' ? undefined : prev?.setup;
+    if (was) draft.setup = { ...was };
+    else delete draft.setup;
+    const open = await this.openSetup('', draft, staging, meta);
+    const asks = this.asksOwner(opts);
+    // Everything that can be asked was: only what it can't start without holds it now.
+    const answered = was?.go === 'start';
+    if (was?.hold && !asks && !answered) throw new TubError(409, 'its owner has not set it up yet');
+    const askFirst = opts.askFirst || opts.by === 'owner' || was?.hold;
+    const hold = asks && (!prev || !!was?.hold) && open.some((x) => x.required || (askFirst && !answered));
+    // In the record until it is up, so a restart of tubd right after the swap still starts it.
+    const go: Pick<SetupRecord, 'go' | 'first'> = !!was && !hold && (was.hold || answered) ? { go: 'start' as const, ...(was.hold || was.first ? { first: true as const } : {}) } : {};
+    // One that runs already was set up, or did without: only a missing required key matters now (the caller refuses it).
+    const more = asks && open.length > 0 && (!prev || !!was);
+    if (!more && !go.go) {
+      delete draft.setup;
+      return open;
+    }
+    draft.setup = {
+      seen: was?.seen ?? [], at: new Date().toISOString(), ...go,
+      ...(hold ? { hold: true as const } : {}),
+      ...(opts.by !== 'owner' ? { agent: true as const } : {}),
+      ...(was?.later ? { later: true as const } : {}),
+      ...(opts.template ?? was?.template ? { template: opts.template ?? was!.template! } : {}),
+    };
+    return open;
+  }
+
+  private setupBrief(setup: SetupRecord, open: SetupStep[]): NonNullable<DeployResult['setup']> {
+    return { hold: !!setup.hold, steps: open.map((x) => ({ type: x.type, title: x.title, ...('key' in x || x.type === 'values' ? { keys: wants(x) } : {}), ...(x.required ? { required: true as const } : {}) })) };
+  }
+
+  private setupNext(name: string, setup: SetupRecord, open: SetupStep[]): string {
+    const keys = open.flatMap((x) => ('key' in x || x.type === 'values' ? wants(x) : []));
+    return `${setup.hold ? `${name} is not running yet: its owner sets it up first, in the dashboard.` : `${name} has settings for its owner in the dashboard.`}${keys.length ? ` Set the ones you know with: shebang-tubs env ${name} KEY=value --apply` : ''}`;
+  }
+
+  /** Lets a tub start: the caller writes the state, and calls what comes back when it no longer holds the tub. */
+  private release(name: string, rec: TubRecord): { starts: boolean; after: () => void } {
+    const starts = !!rec.setup?.hold;
+    if (rec.setup) rec.setup.go = 'start';
+    return { starts, after: () => this.carryOn(name, 'start') };
+  }
+
+  /** Nothing is left to ask. */
+  private async finishSetup(name: string, rec: TubRecord): Promise<{ starts: boolean; updates: boolean; after: () => void }> {
+    const { update, source, ...rest } = rec.setup!;
+    const updates = !!update && !!source && !!rec.source;
+    const go = rest.hold ? 'start' as const : updates ? 'update' as const : rest.rebuild && !update ? (await this.isUp(name, rec)) ? 'start' as const : 'rebuild' as const : undefined;
+    if (go) rec.setup = { ...rest, go };
+    else delete rec.setup;
+    return { starts: go === 'start', updates, after: () => { if (go === 'start' || go === 'update') this.carryOn(name, go, rest.template); } };
+  }
+
+  private async isUp(name: string, rec: TubRecord): Promise<boolean> {
+    return (await this.compose(name, this.tubDir(name), rec).ps().catch(() => [])).some((x) => x.state === 'running' || x.state === 'restarting');
+  }
+
+  /** Setups being carried on with now; one in the state that isn't here was cut off by a restart. */
+  private readonly carrying = new Set<string>();
+
+  /** What follows an answered setup: the app starts, or its update goes out. A failure is an alert, and the app's page has the rest. */
+  private carryOn(name: string, go: 'start' | 'update', template?: string): void {
+    if (this.carrying.has(name)) return;
+    this.carrying.add(name);
+    void (async () => {
+      if (!(await this.state.read()).tubs[name]?.setup?.go) return void this.carrying.delete(name);
+      try {
+        if (go === 'update') await this.checkSource(name, { force: true });
+        else await this.busy(name, 'starting', () => this.launch(name));
+      } catch (e) {
+        console.error(`${name}: ${(e as Error).message}`);
+        void this.cfg.alerts?.emit('deploy.failed', { tub: name, title: go === 'update' ? `${name} was not updated after its setup` : `${name} did not start after its setup`, detail: (e as Error).message, key: `deploy.failed:${name}` });
+        template = undefined;
+      }
+      if (go === 'update') {
+        await this.exclusive(async () => {
+          const state = await this.state.read();
+          // Refused again, it asks again: that is another setup, without `go`.
+          if (state.tubs[name]?.setup?.go !== 'update') return;
+          delete state.tubs[name]!.setup;
+          await this.state.write(state);
+        });
+      }
+      this.carrying.delete(name);
+      if (template && (await this.waitHealthy(name, { timeoutMs: 300_000 })).state === 'healthy') await this.cfg.templates?.markTested(template, name);
+    })().catch((e: Error) => {
+      this.carrying.delete(name);
+      console.error(`${name}: ${e.message}`);
+    });
+  }
+
+  /**
+   * Starts an app whose setup is answered: a deploy of the version it holds,
+   * so it is checked, given its ports and built with the answers. What was
+   * read or built before had only stand-ins for them. It stays held until
+   * that worked, and `failed` says why it didn't. Runs inside busy().
+   */
+  private async launch(name: string): Promise<void> {
+    await this.baseline(name);
+    const state = await this.known(name);
+    const rec = state.tubs[name]!;
+    const setup = (rec.setup ??= { seen: [], at: new Date().toISOString() });
+    setup.go = 'start';
+    delete setup.failed;
+    await this.state.write(state);
+    const live = this.tubDir(name);
+    const staging = this.stagingDir(name);
+    try {
+      const mine = !buildsWith(await composeFiles(live), setupKeys(await readMeta(live)));
+      const images = new Map((mine ? setup.images ?? [] : []).map((s) => [s, builtImageName(name, s)]));
+      const sha = await this.history.head(name);
+      const subject = sha ? (await this.history.git(name, ['log', '-1', '--format=%s', sha])).trim() : name;
+      // The folder itself, not its last version: that one lacks what the app keeps out of its history.
+      await mkdir(staging, { recursive: true });
+      for (const entry of await readdir(live)) if (!KEEP_ON_UPDATE.has(entry)) await cp(path.join(live, entry), path.join(staging, entry), { recursive: true, verbatimSymlinks: true, preserveTimestamps: true });
+      await this.deployStaged(name, staging, {
+        by: 'tubd', reason: 'deploy', message: `Started after setup: ${subject}`, images,
+        ...(sha ? { facts: await this.factsOf(name, sha, subject) } : {}), ...(setup.hold ? { snapshot: false } : {}),
+      });
+    } catch (err) {
+      const now = await this.state.read();
+      const left = now.tubs[name]?.setup;
+      if (left?.go) {
+        if (left.hold || left.first) Object.assign(left, { hold: true, failed: (err as Error).message.slice(0, 1000) });
+        // It runs as it was; what is still open (or can't be read now) stays open.
+        else if ((await this.openSetup(name, { ...now.tubs[name]!, setup: { ...left } }).catch(() => [undefined])).length) delete left.go;
+        // Its image still lacks the answer: the next start builds it.
+        else if (left.rebuild) left.go = 'rebuild';
+        else delete now.tubs[name]!.setup;
+        await this.state.write(now);
+      }
+      throw err;
+    } finally {
+      await rm(staging, { recursive: true, force: true });
+    }
+  }
+
+  /** Whether a value of one of these keys goes into the tub's images. */
+  private async intoImages(dir: string, keys: string[]): Promise<boolean> {
+    return keys.length > 0 && buildsWith(await composeFiles(dir), keys);
+  }
+
+  /** A running tub's containers read what changed in its .env. */
+  private async applyEnv(name: string, rec: TubRecord): Promise<void> {
+    const compose = this.compose(name, this.tubDir(name), rec);
+    if (!(await compose.ps().catch(() => [])).some((x) => x.state === 'running' || x.state === 'restarting')) return;
+    await compose.up();
+    await this.reapplyLimits(name, rec);
+  }
+
+  /** What one app still asks its owner. */
+  async setup(name: string): Promise<{ hold: boolean; update: boolean } & Pick<NonNullable<DeployResult['setup']>, 'steps'>> {
+    const rec = (await this.known(name)).tubs[name]!;
+    if (!rec.setup || rec.setup.go) return { hold: false, update: false, steps: [] };
+    return { ...this.setupBrief(rec.setup, await this.openSetup(name, rec)), update: !!rec.setup.update };
+  }
+
+  /** Every app with something for its owner, in the order they were deployed. saved: the keys of it that are in Shared keys. */
+  async setups(): Promise<{ tub: string; steps: SetupStep[]; saved: string[]; hold: boolean; update: boolean; waits: boolean; later: boolean }[]> {
+    const state = await this.state.read();
+    const shared = await this.sharedValues();
+    const list = Object.entries(state.tubs).filter(([, r]) => r.setup && !r.setup.go).sort(([, a], [, b]) => a.setup!.at.localeCompare(b.setup!.at));
+    const all = (await Promise.all(list.map(async ([tub, rec]) => {
+      const steps = await this.openSetup(tub, rec).catch(() => undefined);
+      const s = rec.setup!;
+      // It can't be read now: it stays as it is.
+      if (!steps) return [];
+      return [{
+        tub, steps, hold: !!s.hold, update: !!s.update, later: !!s.later,
+        waits: !!s.agent && Date.now() - Date.parse(s.at) < AGENT_MS,
+        saved: steps.flatMap((x) => (x.type === 'secret' ? [x.key] : x.type === 'values' ? x.fields.map((f) => f.key) : [])).filter((k) => shared.has(k)),
+      }];
+    }))).flat();
+    if (all.some((x) => !x.steps.length)) void this.settleSetups().catch((e: Error) => console.error(`setups: ${e.message}`));
+    return all.filter((x) => x.steps.length);
+  }
+
+  /**
+   * Ends the setups that have nothing left to ask though nobody answered last:
+   * the owner connected GitHub in Settings, say, or gave the app its address.
+   * Run every minute, and when the dashboard's list meets one.
+   */
+  async settleSetups(): Promise<string[]> {
+    const settled: string[] = [];
+    for (const [name, rec] of Object.entries((await this.state.read()).tubs)) {
+      if (!rec.setup || this.activity.has(name) || this.carrying.has(name)) continue;
+      // Answered, then cut off by a restart of tubd.
+      if (rec.setup.failed || rec.setup.go === 'rebuild') continue;
+      if (rec.setup.go) {
+        this.carryOn(name, rec.setup.go, rec.setup.template);
+        continue;
+      }
+      if ((await this.openSetup(name, rec).catch(() => [undefined])).length || this.activity.has(name)) continue;
+      const began = Date.now();
+      const r = await this.answerSetup(name, { step: '', state: 'skipped' }).catch((e: Error) => console.error(`${name}: ${e.message}`));
+      if (r?.starts === undefined) continue;
+      settled.push(name);
+      await this.cfg.activity?.add({ actor: 'tubd', summary: `Set up ${name}`, tub: name, ok: true, ms: Date.now() - began });
+    }
+    return settled;
+  }
+
+  /**
+   * One answer from the owner. A step that has its answer already keeps it, so
+   * two windows can't undo each other. saved: use the shared key of that name.
+   */
+  async answerSetup(name: string, o: { step: string; state: 'done' | 'skipped'; answer?: unknown; saved?: string[] }): Promise<{ state: 'open' | 'done'; starts?: boolean; updates?: boolean }> {
+    let finished: { starts: boolean; updates: boolean; after: () => void } | undefined;
+    try {
+      return await this.busy(name, 'saving', async () => {
+        const state = await this.known(name);
+        const rec = state.tubs[name]!;
+        if (!rec.setup || rec.setup.go) return { state: 'done' as const };
+        const step = (await this.openSetup(name, rec)).find((x) => x.id === o.step);
+        if (step) {
+          if (o.state === 'skipped') {
+            if (step.required) throw new TubError(400, `${step.title} is required`);
+          } else {
+            if (step.type === 'card' && step.required) throw new TubError(409, `${step.title} is not set up yet`);
+            const shared = o.saved?.length ? await this.sharedValues() : undefined;
+            const answer = (key: string, given: unknown) => {
+              if (!o.saved?.includes(key)) return given;
+              const v = shared!.get(key);
+              if (v === undefined) throw new TubError(409, `Shared keys no longer has ${key}`);
+              return v;
+            };
+            const given = step.type === 'values'
+              ? await this.stillAsked(name, rec, { ...(o.answer as Record<string, unknown> | undefined), ...Object.fromEntries((o.saved ?? []).map((k) => [k, answer(k, undefined)])) }, step)
+              : 'key' in step ? answer(step.key, o.answer) : undefined;
+            const set = readAnswer(step, given);
+            if (Object.keys(set).length) await editEnvFile(this.tubDir(name), set);
+            if (await this.intoImages(this.tubDir(name), Object.keys(set))) rec.setup.rebuild = true;
+            const gave = [...(o.saved ?? []), ...(rec.setup.withheld ?? [])].filter((k) => k in set);
+            if (gave.length) rec.granted = [...new Set([...(rec.granted ?? []), ...gave])];
+          }
+          rec.setup.seen = [...new Set([...rec.setup.seen, step.id])];
+        }
+        const left = await this.openSetup(name, rec);
+        if (left.length) {
+          await this.state.write(state);
+          return { state: 'open' as const };
+        }
+        finished = await this.finishSetup(name, rec);
+        await this.state.write(state);
+        // It runs already: give it what it was told.
+        if (!finished.starts && !finished.updates) await this.applyEnv(name, rec);
+        return { state: 'done' as const, starts: finished.starts, updates: finished.updates };
+      });
+    } finally {
+      finished?.after();
+    }
+  }
+
+  /** Values as sent, without the ones that were filled in since the owner's window asked: those stay as they are. */
+  private async stillAsked(name: string, rec: TubRecord, given: Record<string, unknown>, open: Extract<SetupStep, { type: 'values' }>): Promise<Record<string, unknown>> {
+    const all = (rec.setup?.update ?? setupOf(await readMeta(this.tubDir(name)))).find((x) => x.type === 'values');
+    const filled = new Set(all?.type === 'values' ? all.fields.filter((f) => !open.fields.some((x) => x.key === f.key)).map((f) => f.key) : []);
+    return Object.fromEntries(Object.entries(given).filter(([k]) => !filled.has(k)));
+  }
+
+  /** The owner put it aside: it no longer opens by itself. An app that runs without the rest gets the answers given so far. */
+  setupLater(name: string): Promise<void> {
+    let finished: { after: () => void } | undefined;
+    return this.busy(name, 'saving', async () => {
+      const state = await this.known(name);
+      const rec = state.tubs[name]!;
+      if (!rec.setup || rec.setup.go) return;
+      rec.setup.later = true;
+      if (rec.setup.rebuild && !rec.setup.hold && !rec.setup.update && (await this.isUp(name, rec))) finished = this.release(name, rec);
+      await this.state.write(state);
+      if (!finished && !rec.setup.hold && !rec.setup.update && rec.setup.seen.length) await this.applyEnv(name, rec);
+    }).finally(() => finished?.after());
   }
 
   /** Saves a config file in the tub. It takes effect when the service that reads it restarts. */
@@ -6241,6 +6759,14 @@ export async function setEnv(file: string, values: Record<string, string>): Prom
   await writeFile(file, out.join('\n') + '\n', { mode: 0o600 });
 }
 
+/** Sets keys in the tub's .env with values from people, quoted where Compose would read them differently. */
+async function editEnvFile(dir: string, values: Record<string, string>): Promise<void> {
+  const file = path.join(dir, '.env');
+  const text = editEnv(await readText(file), values);
+  await rm(file, { force: true });
+  await writeFile(file, text, { mode: 0o600 });
+}
+
 /** Warns when compose.yaml never passes the provider's credentials to a service. */
 async function authWarnings(dir: string, meta: TubMeta, providers: Providers | undefined): Promise<LintIssue[]> {
   if (!meta.auth || !providers) return [];
@@ -6311,8 +6837,8 @@ async function baseImageName(dir: string, meta: TubMeta, service: string): Promi
  * compose name so `docker compose up` finds it outside tubd. Offline exports
  * also carry every public image as images/pulled-<n>.tar.
  */
-async function saveImages(tub: string, dir: string, meta: TubMeta, out: string, offline: boolean, compose: TubCompose) {
-  for (const svc of await buildServicesOf(dir)) {
+async function saveImages(tub: string, dir: string, meta: TubMeta, out: string, offline: boolean, compose: TubCompose, only?: string[]) {
+  for (const svc of only ?? await buildServicesOf(dir)) {
     const base = await baseImageName(dir, meta, svc);
     await run('docker', ['tag', builtImageName(tub, svc), base]);
     await run('docker', ['save', '-o', path.join(out, `${svc}.tar`), base]);
@@ -6335,6 +6861,23 @@ async function loadImages(dir: string): Promise<Map<string, string>> {
   }
   return loaded;
 }
+
+/** The compose files a tub brings, parsed: Compose reads compose.override.yaml by itself, and so does tubd. */
+async function composeFiles(dir: string): Promise<unknown[]> {
+  return (await Promise.all(['compose.yaml', 'compose.override.yaml'].map((f) => readText(path.join(dir, f))))).map((t) => parse(t) as unknown);
+}
+
+/** Every key an app's setup and needs name. */
+const setupKeys = (meta: TubMeta): string[] => setupOf(meta).flatMap((s) => (s.type === 'values' ? s.fields.map((f) => f.key) : 'key' in s ? [s.key] : []));
+
+/**
+ * Whether a shared key goes to a tub only when the owner says so: somebody
+ * else's code, or code nobody has asked about yet (a repository followed, or
+ * a fork previewed, since before tubd kept it).
+ */
+const foreign = (rec: TubRecord): boolean => !!rec.outside || (!!rec.source && rec.source.outside === undefined) || (rec.preview?.pr !== undefined && rec.preview.fork !== false);
+/** What a version's history says of whose code it is. */
+const whose = (rec: TubRecord): boolean | 'unknown' => (rec.guessed || (foreign(rec) && !rec.outside) ? 'unknown' : !!rec.outside);
 
 async function readText(file: string): Promise<string> {
   try {
