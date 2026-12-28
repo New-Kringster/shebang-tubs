@@ -284,8 +284,11 @@ tubd side (inbox variables, heartbeat, status-page switch) is not wired yet.
    visitor traffic (requests and visitors over time) and its most popular
    pages, in the dashboard. Braven sees the fleet-wide figures from item 2
    (instances and tubs online, average uptime, versions) on the internal
-   pages, with nothing that identifies an owner or a visitor. The owner can
-   turn analytics off for each tub or for the whole instance. The same hard
+   pages, with nothing that identifies an owner or a visitor. Each tub's own
+   Settings turn its counting on or off and say who counts: this machine or
+   shebang (Braven, 2026-12-28: "managed by the tubs themselves"). The
+   dashboard has no switch for the whole instance; the API keeps one, which
+   replaces every tub's choice. The same hard
    rule: none of it without the owner's agreement, and withdrawing deletes
    it.
 
@@ -303,7 +306,7 @@ tubd side (inbox variables, heartbeat, status-page switch) is not wired yet.
    days like the tag's events. A tub's report takes its visitor figures from
    the tag when the tag has pageviews in the range, else from the requests;
    the requests' own figures show either way. No addresses are kept: a
-   visitor is a hash with the day's salt, as with the tag. The owner can
+   visitor is a hash with the day's salt, as with the tag. The API can
    turn traffic analytics off (the addresses then go to the tubs straight);
    if Caddy can't start they do too. Direct addresses were already served by
    the same Caddy and are counted as well; addresses on the owner's own
@@ -1180,8 +1183,8 @@ what is coming), then the mesh pointer, the allowance, and MQTT and TURN.
 Outside the beta: Web addresses has no tubs.dev or Mobile connect (a
 tubs.dev address already connected keeps its row), onboarding without a
 domain is LAN only, Settings > Mesh offers this instance and another head
-but not shebang's hub, Analytics offers this machine and off but not "By
-shebang", and the overview's Shebang services panel names SbIS instead of
+but not shebang's hub, a tub's Visitors card turns counting on or off but
+doesn't ask who counts, and the overview's Shebang services panel names SbIS instead of
 the meters. The dashboard decides with one check, `inServicesBeta` (agreed,
 connected, access not `public`); tubd and shebang services still refuse
 the calls themselves, so hiding is presentation, not the gate.

@@ -723,6 +723,13 @@ export const tubActions: Action[] = [
     run: (i, _c, d) => need(d.analytics, 'analytics are not set up on this instance').setTubOff(i.name, i.off),
   }),
   action({
+    id: 'tub.analytics.mode', method: 'PUT', path: '/v1/tubs/:name/analytics/mode', group: 'apps',
+    title: 'Change who counts visits to {name}', done: 'Changed who counts visits to {name}',
+    doc: 'mode: who collects the tub\'s pageviews and events, local (this machine) or shebang. Leaving shebang deletes what Shebang services collected for the tub.',
+    input: { name, mode: s.str('local or shebang', { enum: ['local', 'shebang'] as const }) },
+    run: (i, _c, d) => need(d.analytics, 'analytics are not set up on this instance').setTubMode(i.name, i.mode),
+  }),
+  action({
     id: 'tub.widgets', method: 'GET', path: '/v1/tubs/:name/widgets', group: 'read',
     title: 'Show {name}\'s widgets', doc: 'The widgets and pages the tub offers (tub.yaml).',
     input: { name },

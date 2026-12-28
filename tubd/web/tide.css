@@ -2460,17 +2460,8 @@ dialog.usage-history {
 .identity-copy small, .setting-fact small { font-size: 13px; color: var(--ink-2); }
 .settings-page .identity-card + * { margin-top: 10px; }
 .settings-page .identity-card { padding-block: 12px; }
-.settings-page .fold-body > :is(.an-settings,.update-panel,.relay-grid):first-child { margin-top: 0; }
+.settings-page .fold-body > :is(.update-panel,.relay-grid):first-child { margin-top: 0; }
 .settings-page .an-traffic-switch { padding-top: 0; border: 0; }
-.settings-page .an-settings { gap: 10px; }
-.settings-page .an-settings .group-rule { margin-block: 8px; }
-.settings-page .an-tubs { grid-template-columns: repeat(auto-fit,minmax(min(100%,260px),1fr)); column-gap: 24px; }
-.an-tubs :is(.published,.an-subhead) { grid-column: 1/-1; }
-.an-tubs li.an-subhead { display: block; padding: 16px 0 4px; border: 0; }
-.an-tubs li.unpublished { display: flex; gap: 8px; min-height: 46px; padding: 6px 0; }
-.an-tubs .unpublished a { flex: 1; overflow-wrap: anywhere; }
-.an-tubs .unpublished .switch { flex: none; }
-.an-tubs .unpublished .an-tub-figs:empty { display: none; }
 .needs-account .connect-card .identity-card { grid-template-columns: auto minmax(0,1fr) auto; }
 .needs-account .connect-card .identity-actions { grid-column: 3; }
 .needs-account .connect-card { opacity: .45; filter: grayscale(1); }
@@ -2571,8 +2562,6 @@ dialog.usage-history {
 }
 .settings-page [data-section=signin] form { max-width: none; }
 .settings-page .agent-list { grid-template-columns: minmax(0,1fr); }
-.settings-page .an-tub-figs { flex-wrap: wrap; gap: 6px 12px; white-space: normal; }
-@media (max-width: 620px) { .settings-page .an-tub-figs:empty { display: none; } }
 @media (min-width: 861px) {
   .settings-facts:has(> :nth-child(2):last-child) { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
@@ -4177,20 +4166,20 @@ body .workspace .set-page .set-sec :is(.group-head, .update-panel > .update-row:
 
 /* Every row: a line above it, its name and a line on it, its control at the end.
    A mark takes a column of its own, so text starts on one of two lines. */
-body .workspace .set-sec :is(.identity-card, .signin-row, .agent-row, .rule, .key-row, .svc-inc, .relay-box, .usage-choice, .dash-box, .an-tubs li, .an-local, .host-choices label, .update-row, .release-choices, .address-row, .limits-comparison) {
+body .workspace .set-sec :is(.identity-card, .signin-row, .agent-row, .rule, .key-row, .svc-inc, .relay-box, .usage-choice, .dash-box, .host-choices label, .update-row, .release-choices, .address-row, .limits-comparison) {
   margin: 0; padding: 10px 0; min-height: 52px; background: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; box-shadow: none; backdrop-filter: none;
 }
-body .workspace .set-sec :is(.identity-card, .agent-row, .rule, .dash-box, .an-tubs li, .host-choices label, .update-row) {
+body .workspace .set-sec :is(.identity-card, .agent-row, .rule, .dash-box, .host-choices label, .update-row) {
   display: flex; flex-flow: row; align-items: center; gap: 14px;
 }
-.set-sec :is(.settings-facts, .agent-list, .svc-incs, .relay-grid, .rules, .rules-own, .keys-list, .sharing-grid, .an-tubs, .host-choices, .update-panel, .update-box, .account-usage, .svc-footer, .signin-list, .address-list, .connect-rows, .old-images, .disks-body, .keys-card, .rules-card, .an-settings, .an-lists, .agent-host, .signins, .addresses, .dash-home, .account-meters) {
+.set-sec :is(.settings-facts, .agent-list, .svc-incs, .relay-grid, .rules, .rules-own, .keys-list, .sharing-grid, .host-choices, .update-panel, .update-box, .account-usage, .svc-footer, .signin-list, .address-list, .connect-rows, .old-images, .disks-body, .keys-card, .rules-card, .agent-host, .signins, .addresses, .dash-home, .account-meters) {
   display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; margin: 0; padding: 0; background: none; border: 0; border-radius: 0; box-shadow: none; max-width: none; overflow: visible;
 }
-body .workspace .set-sec :is(.identity-copy strong, .signin-text strong, .agent-main > strong, .svc-copy > strong, .relay-heading h3, .an-tubs strong, .an-local strong, .update-row strong, .address-name strong, .dash-host, .rule > span, .host-choices label, .mesh-identity strong) {
+body .workspace .set-sec :is(.identity-copy strong, .signin-text strong, .agent-main > strong, .svc-copy > strong, .relay-heading h3, .update-row strong, .address-name strong, .dash-host, .rule > span, .host-choices label, .mesh-identity strong) {
   color: var(--ink); font-size: 15px; font-weight: 600; letter-spacing: -.005em; line-height: 1.35;
 }
 body .workspace .set-sec :is(.rule > span, .host-choices label) { font-weight: 450; }
-body .workspace .set-sec :is(.identity-copy small, .signin-line, .agent-main > span, .svc-copy > span, .relay-box > p, .usage-choice > .hint, .update-row small, .an-local small, .limits-disclosure span, .mesh-identity .muted, .key-row > .small) {
+body .workspace .set-sec :is(.identity-copy small, .signin-line, .agent-main > span, .svc-copy > span, .relay-box > p, .usage-choice > .hint, .update-row small, .limits-disclosure span, .mesh-identity .muted, .key-row > .small) {
   max-width: 68ch; margin: 0; color: var(--ink-2); font-size: 13px; font-weight: 400; line-height: 1.45;
 }
 .set-sec :is(.identity-copy, .agent-main, .svc-copy) { display: grid; flex: 1; gap: 2px; min-width: 0; }
@@ -4246,14 +4235,11 @@ body .workspace .set-page .keys-list { gap: 0; margin: 0; }
 .set-more .agent-host > .group-head { display: none; }
 
 /* Rows that open. */
-body .workspace details.set-sec :is(.an-local, .limits-comparison, .address-row, .signin-row) { min-height: 0; padding: 0; }
-body .workspace .set-sec :is(.an-local > summary, .limits-disclosure) {
+body .workspace details.set-sec :is(.limits-comparison, .address-row, .signin-row) { min-height: 0; padding: 0; }
+body .workspace .set-sec .limits-disclosure {
   display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 8px 0; border: 0; background: none; border-radius: 0; list-style: none; cursor: pointer;
 }
-.set-sec :is(.an-local > summary, .limits-disclosure) > strong { flex: 1; text-align: left; }
-.set-sec details.an-local[open] > summary > .icon { rotate: 90deg; transform: none; }
-.set-sec .an-local .an-tubs { padding-left: 18px; }
-body .workspace .set-sec .an-local .an-tubs li { min-height: 44px; padding-block: 8px; }
+.set-sec .limits-disclosure > strong { flex: 1; text-align: left; }
 
 /* Domains and sign-in options open too; their marks stand in the same column as every other. */
 body .workspace .set-sec :is(.address-row > summary, .signin-head) { gap: 14px; min-height: 46px; padding: 6px 0; border-radius: 0; }
@@ -4281,8 +4267,6 @@ body .workspace .set-page .set-sec .addresses > .addresses-head { position: abso
 .set-sec .rule-add { max-width: none; margin: 0; padding-top: 14px; border-top: 1px solid var(--line); }
 body .workspace .set-sec .rule-add :is(input, .btn) { height: 40px; min-height: 40px; }
 .set-sec .agent-row { gap: 8px; }
-.set-sec .an-tubs .an-tub { flex: 1; min-width: 0; }
-.set-sec .an-tub-figs { flex: none; flex-wrap: nowrap; }
 .set-sec .an-mode-words { margin: 10px 0 0; font-size: 13px; }
 body .workspace .set-page .set-sec .set-act + .group-head { margin-top: 0; }
 body .workspace .set-sec .key-row.wanted { background: none; border-color: var(--line); }
@@ -4318,7 +4302,6 @@ body .workspace .set-page .set-sec .set-more-body .update-row :is(strong, span) 
 .set-sec .seg .seg-opt > .icon { display: none; }
 .set-sec .seg .seg-opt > input { inset: 0; width: 100%; height: 100%; margin: 0; pointer-events: auto; cursor: pointer; }
 .set-sec .seg .seg-opt > img { width: 18px; height: 18px; }
-.set-sec .an-modes { width: 100%; margin: 2px 0 12px; }
 
 /* Account-wide use is a reading: its name, then how much of it is gone. */
 .set-sec .account-meters .account-stat { display: flex; align-items: center; gap: 14px; min-height: 48px; padding: 0; background: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; }
@@ -4409,8 +4392,6 @@ body .workspace .set-page .set-sec .key-main > .muted { font-size: 13px; }
 @media (max-width: 480px) {
   /* A phone keeps a service on one line: the count without its words. */
   .svc-reading > span { display: none; }
-  .set-sec .an-modes { flex-direction: row; }
-  .set-sec .an-modes .seg-opt { justify-content: center; min-height: 38px; padding: 0 8px; }
   body .workspace .set-page .set-sec .settings-facts:not(:has(.btn)) { grid-template-columns: repeat(3, auto); gap: 12px; }
   .set-sec .settings-facts:not(:has(.btn)) strong { font-size: 15px; }
 }
@@ -4426,16 +4407,13 @@ body .workspace .set-page .set-sec .key-main > .muted { font-size: 13px; }
   body .workspace .set-page > .set-sec > summary .fold-title { flex-shrink: 1; min-width: 0; white-space: normal; }
   .set-sec:has(.set-act, .add-domain) > .set-desc { margin-top: 8px; }
   /* A row that holds more than one control lets them go under its name. */
-  body .workspace .set-sec :is(.agent-row, .an-tubs li:has(.an-tub-figs > *), .dash-box) { flex-wrap: wrap; }
+  body .workspace .set-sec :is(.agent-row, .dash-box) { flex-wrap: wrap; }
   body .workspace .set-sec .identity-card:has(.identity-actions > :nth-child(2)) { flex-wrap: wrap; }
   .set-sec .identity-card:has(.identity-actions > :nth-child(2)) > .identity-copy { flex-basis: 60%; }
   .set-sec .agent-row > .agent-main { flex-basis: 100%; }
   body .workspace .set-page .set-sec .svc-account .identity-card:has(.btn-primary) { flex-wrap: wrap; }
   .set-sec .svc-account .identity-card:has(.btn-primary) > .identity-copy { flex-basis: 60%; }
   .set-sec .svc-account .identity-actions:has(.btn-primary) { margin: 0 0 4px 46px; }
-  .set-sec .an-tubs li:has(.an-tub-figs > *) > .an-tub { flex-basis: calc(100% - 60px); }
-  .set-sec .an-tubs li:has(.an-tub-figs > *) > .switch { order: 1; }
-  .set-sec .an-tubs li > .an-tub-figs { order: 2; flex-basis: 100%; }
   .settings-page { display: block; }
   .set-nav { position: static; padding: 6px 12px; }
   .set-link, .set-link[aria-current] {
@@ -5115,3 +5093,11 @@ label.auto-row { cursor: pointer; }
 .add-body > .linkish { justify-self: center; }
 /* A phone's navigation floats over the bottom of the page: the bar to save with stays above it. */
 @media (max-width: 760px) { .savebar { bottom: calc(82px + max(8px, env(safe-area-inset-bottom))); } }
+
+/* A choice beside its name: under it on a phone, the width of the row. */
+@media (max-width: 620px) {
+  body .workspace .identity-card:has(> .identity-actions > .seg) { display: flex; flex-wrap: wrap; gap: 10px; }
+  .workspace .identity-card:has(> .identity-actions > .seg) > :is(.identity-copy, .identity-actions) { flex: 1 0 100%; }
+  .workspace .identity-actions > .seg { display: flex; flex: 1; }
+  .workspace .identity-actions > .seg > .seg-opt { flex: 1; justify-content: center; min-height: 40px; }
+}
