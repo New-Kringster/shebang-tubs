@@ -27,6 +27,14 @@ try {
         assert.equal(await sw.evaluate((e) => e === document.activeElement), true, 'the switch keeps the keyboard');
       }
     }
+    // The menu opens over the switches below it.
+    await p.getByRole('button', { name: 'More for the repository' }).click();
+    const last = p.getByRole('menuitem', { name: 'Stop following' });
+    assert.equal(await last.evaluate((e) => {
+      const b = e.getBoundingClientRect();
+      return [0.1, 0.5, 0.95].every((x) => e.contains(document.elementFromPoint(b.left + b.width * x, b.top + b.height / 2)));
+    }), true, 'nothing shows through the menu');
+    await p.keyboard.press('Escape');
     await p.route('**/source/settings', (route) => route.fulfill({ status: 409, json: { error: 'notes is busy' } }));
     const push = p.getByRole('switch', { name: 'Deploy each push' });
     await push.click();

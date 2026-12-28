@@ -897,7 +897,7 @@ export const SCREENS: Screen[] = [
   { name: 'tub-settings-general', hash: '#/tub/notes/general', ready: '.no-folder' },
   { name: 'tub-settings-general-folder', hash: '#/tub/jellyfin/general', ready: '.gen-folder .folder-card' },
   { name: 'tub-settings-automation', hash: '#/tub/notes/previews', ready: '[data-section=previews] .switch' },
-  { name: 'tub-settings-unconnected', hash: '#/tub/flashdeck/previews', ready: '[data-section=previews] .auto-connect', screenOnly: true },
+  { name: 'tub-settings-unconnected', hash: '#/tub/flashdeck/previews', ready: '[data-section=previews] .repo-card .btn-primary', screenOnly: true },
   { name: 'tub-visits', hash: '#/tub/notes/visits', ready: '[data-section=visits] .switch', screenOnly: true },
   // A tub's own widgets: on its Overview, and a page it made.
   { name: 'tub-widgets', hash: '#/tub/notes', ready: '.glance-own .wg-list' },
@@ -975,7 +975,8 @@ export const SCREENS: Screen[] = [
   // Previews on, and how each new one is filled with data.
   { name: 'tub-previews-fill', hash: '#/tub/notes', ready: '.sec-stage', screenOnly: true, then: async (p) => {
     await openSection(p, 'previews');
-    await p.getByRole('button', { name: 'Change test data for previews' }).click();
+    await p.getByRole('button', { name: 'More for the repository' }).click();
+    await p.getByRole('menuitem', { name: 'Test data for previews' }).click();
     await p.waitForSelector('dialog[open] .seed-fields');
   } },
   { name: 'settings-offsite', hash: '#/settings/offsite', ready: '.offsite-open' },
