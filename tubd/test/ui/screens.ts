@@ -761,6 +761,20 @@ export const SCREENS: Screen[] = [
     await openSection(p, 'analytics');
     await p.waitForSelector('.an-traffic .an-chart');
   } },
+  // Where they are, as a globe and as a map, with the country under the pointer named.
+  { name: 'tub-countries', hash: '#/tub/jellyfin/usage', ready: '.an-world', screenOnly: true, then: async (p) => {
+    await p.locator('.an-world').scrollIntoViewIfNeeded();
+    await p.waitForTimeout(1500);
+    const lit = p.locator('.an-bars li[data-lit]');
+    const box = (await p.locator('.world').boundingBox())!;
+    for (let r = 0; r < 12 && !(await lit.count()); r++) for (const [x, y] of [[r, 0], [0, r], [-r, 0], [0, -r]]) { await p.mouse.move(box.x + box.width / 2 + x! * 4, box.y + box.height / 2 + y! * 4); if (await lit.count()) break; }
+    await p.waitForSelector('.an-spot:not([hidden])');
+  } },
+  { name: 'tub-countries-map', hash: '#/tub/jellyfin/usage', ready: '.an-world', screenOnly: true, then: async (p) => {
+    await p.locator('.an-world .seg-opt', { hasText: 'Map' }).click();
+    await p.locator('.an-bars li[data-code=US]').hover();
+    await p.waitForTimeout(900);
+  } },
   // A tub's own Settings: whether its visits are counted.
   { name: 'tub-visits', hash: '#/tub/flashdeck/visits', ready: '[data-section=visits] .switch' },
   { name: 'tub-visits-off', mode: 'analytics-off', hash: '#/tub/flashdeck/visits', ready: '[data-section=visits] .switch:not(:checked):enabled', then: async (p) => {
