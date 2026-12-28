@@ -58,7 +58,7 @@ async function fixture(t) {
     }
     if (req.url === '/me') {
       state.userToken = req.headers.authorization;
-      return reply(state.me, { sub: state.subject, email: 'me@example.test' });
+      return reply(state.me, { sub: state.subject, ...(state.person ?? { email: 'me@example.test' }) });
     }
     if (req.url === '/v1/fleet') {
       state.lists.push(req.headers.authorization);
@@ -161,6 +161,32 @@ test('public PKCE client requests renewable credentials and keeps the browser ca
   assert.equal(account.clientId, 'desktop');
   assert(account.refreshAt > Date.now() + 3300_000 && account.refreshAt <= Date.now() + 3480_000);
   assert.deepEqual(credentials({ access_token: 'legacy' }, 'desktop'), { accessToken: 'legacy' });
+});
+
+test('the account is shown by its name, then its email, and never by its ID', async t => {
+  const { origin, state, store, signal } = await fixture(t);
+  const open = async url => {
+    const login = new URL(url).searchParams;
+    await fetch(login.get('redirect_uri') + '?' + new URLSearchParams({ state: login.get('state'), code: 'approved' }));
+  };
+  const cases = [
+    [{ name: 'Sam Rivers', email: 'sam@example.test' }, 'Sam Rivers'],
+    [{ name: 'Sam Rivers' }, 'Sam Rivers'],
+    [{ name: null, email: 'sam@example.test' }, 'sam@example.test'],
+    [{ name: ' ' }, 'Shebang account'],
+    [{}, 'Shebang account'],
+  ];
+  for (const [person, label] of cases) {
+    state.person = person;
+    assert.equal((await signIn(open, signal, origin)).label, label);
+    const account = { ...original(), label: undefined, refreshAt: undefined };
+    await store().token(account, { signal, verify: true });
+    assert.equal(account.label, label);
+  }
+  // A check that says neither keeps what was known.
+  const known = { ...original(), label: 'Sam Rivers', refreshAt: undefined };
+  await store().token(known, { signal, verify: true });
+  assert.equal(known.label, 'Sam Rivers');
 });
 
 test('one renewal covers simultaneous Fleet and defaults reads, including waking after an hour', async t => {

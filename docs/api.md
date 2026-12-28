@@ -99,7 +99,7 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 `services.get`: Shebang services (MQTT, TURN, …): connected?, the account's tier and access, how tubs use them.
 
-- `profile` (boolean, query, optional): include the connected account picture
+- `profile` (boolean, query, optional): include the connected account's picture, and whether you sign in with it
 
 ### `GET /v1/services/usage`
 

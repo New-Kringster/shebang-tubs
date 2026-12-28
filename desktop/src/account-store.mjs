@@ -6,6 +6,12 @@ export class SessionExpired extends Notice {
   constructor() { super('Session expired. Sign in with Shebang again.'); }
 }
 
+// The ID is for comparing accounts. People see a name, or an email from an
+// account server that still gives one.
+export function accountLabel({ name, email }, known = 'Shebang account') {
+  return [name, email].find(value => typeof value === 'string' && value.trim())?.trim() ?? known;
+}
+
 // Keep older, access-only logins usable until the issuer rejects them.
 export function credentials(reply, clientId, previousRefresh) {
   check(typeof reply?.access_token === 'string' && reply.access_token.length > 0);
@@ -133,7 +139,7 @@ export class AccountStore {
       if ([401, 403].includes(reply.status) || (reply.ok && reply.data.sub !== account.subject))
         throw new SessionExpired();
       check(reply.ok);
-      account.label = typeof reply.data.email === 'string' ? reply.data.email : 'Shebang account';
+      account.label = accountLabel(reply.data, account.label);
       if (account.pending) {
         delete account.refreshAt;
         Object.assign(account, account.pending);

@@ -41,12 +41,96 @@ People sign in with their shebang account, the one account they use across
 shebang apps. It is OpenID Connect against `SHEBANG_AUTH_ISSUER`
 (`https://auth.shebang.pro/auth/v1`; discovery at
 `<issuer>/.well-known/openid-configuration`): the authorization code flow with
-PKCE (S256), scope `openid email profile`. The client is confidential, so
+PKCE (S256), scope `openid profile`. The client is confidential, so
 the server redeems the code with `client_secret_post`; never send the secret
 to a browser. Redirects must be https, or `http://localhost`, so sign-in
 works once the tub is public, or from the host itself.
 
 Call it "shebang account" in the app ("Sign in with your shebang account").
+
+### What the app gets
+
+The ID token and userinfo provide three things about a person:
+
+- `sub`: their ID, and the key for your own user record.
+- `name`: can be `null` or missing. Two people can have the same name. Until
+  shebang accounts change (see Suites below), `name` can be the person's email
+  if they have no name. Check that it isn't an email before showing it to
+  others.
+- `picture`: the address of their picture. Can be `null` or missing.
+
+Don't ask for the person's email, rely on it or use it to find them. If the
+app must email people, ask for an address in the app and confirm it there. If
+older code finds people by email, start saving their `sub` alongside their
+email at each sign-in.
+
+Don't compare `sub` values across apps. The same person can have a different
+`sub` in each app. Use a suite to recognise them across apps.
+
+After shebang accounts change, pictures will come from
+`https://auth.shebang.pro/oauth/avatar/...`. If your page has a content
+security policy, allow `https://auth.shebang.pro` in `img-src`. Refresh tokens
+issued before the change will stop working, so start sign-in again if a
+refresh is refused. See the full list of changes at
+https://docs.shebang.pro/account#the-switch-to-app-only-ids.
+
+### Suites: the same person in several tubs
+
+Tubs on one instance that name the same suite can recognise the same person:
+
+```yaml
+auth: { provider: shebang, suite: Postcard suite }
+```
+
+Use a name people know, 1 to 60 characters long. They'll see it when they sign
+in ("Other apps in Postcard suite can recognise you."). tubd creates the
+suite, adds and removes tubs as you deploy them, and turns it off when the
+last tub drops `suite`. Deleting the last tub leaves the suite on, but the
+owner can turn it off at auth.shebang.pro/account. Each tub needs a public
+address and Shebang services connected in Settings. If a tub gets its first
+public address after a deploy, it joins on the next deploy. Previews never
+join a suite.
+
+Keep all tubs in a suite on one instance. Each instance knows only its own
+tubs, so a copy on another instance can push the others out of the suite. Only
+tubs that name the suite belong to it. Apps added by hand are removed. A tub
+and its copy (`import --name`) count as one app. Both belong to the suite
+while either names it. They can't be in two suites.
+
+You can set up a suite now. Until an upcoming change to shebang accounts,
+nobody is asked for consent and `suite_id` is absent. After the change, people
+who agree get an extra ID, `suite_id`, alongside `sub` in the ID token and
+userinfo. It's the same in every tub in the suite.
+
+- Store `suite_id` alongside `sub`. Use only `suite_id` to match people across
+  your tubs. Never use it as an account key.
+- Save `suite_id` at each sign-in, replacing the stored value if it differs.
+  It can change, for example when you rename the suite.
+- `suite_id` can be missing even after the change. It's sent only after the
+  person agrees and can disappear at any time. The app must work without it.
+- When `suite_id` is missing, treat the accounts as belonging to different
+  people. Don't show or share the link between them, and don't delete
+  anything.
+
+Renaming a suite asks everyone for consent again. If the suite has two or more
+tubs, a new name starts a new suite because tubs are deployed one at a time.
+The first tub deployed with the new name starts the new suite. The others join
+as you deploy them, and the old suite ends. Everyone gets a different
+`suite_id`. The old and new `suite_id` values don't match, so you can't match
+a person across two tubs until they've signed in to both again. A suite of one
+tub, or of a tub and its copy, keeps its `suite_id`s when renamed.
+
+The owner can turn a suite off at auth.shebang.pro/account. This never stops a
+deploy. If a deploy tries to change the suite, it reports that the suite is
+off. Don't try to get around this. Once the owner lets agents turn the suite
+back on, the next change to its tubs turns it on. Remove `suite` from one tub,
+deploy it, put `suite` back and deploy again.
+
+When the owner releases an app at auth.shebang.pro/account, the app also leaves
+its suite. To rejoin, remove `suite` from the tub and deploy. Then put it back
+and deploy until the suite note disappears.
+
+Reference: https://docs.shebang.pro/account/suites.
 
 ### Required: sign-in and an account page
 
@@ -94,7 +178,8 @@ mountSignIn(el, { src: signinUrl, origin: BASE, theme: { layout: 'plain', mode: 
 ```
 
 The account page: no PKCE and no secret, so the URL goes straight in the
-page. `expect_sub` is the user id your app signed in.
+page. `expect_sub` is the `sub` your app got for the person who is signed
+in, never an ID from another app.
 
 ```js
 const src = new URL(`${BASE}/embed/account`);
@@ -113,15 +198,13 @@ A complete working tub, with a server that redeems the code, is
 `platform/examples/account-tub` in the shebang-services repository. Frame
 reference: https://docs.shebang.pro/account/account-frame.
 
-### The account API
+### No account screens of your own
 
-To build the account page yourself (or in a native app), call
-`https://auth.shebang.pro/account/v1` with the person's shebang access token
-as `Authorization: Bearer`. It covers the profile, email, password,
-two-factor, sign-in methods, connected apps, sign-out and deletion. Sensitive
-calls also need a `Shebang-Reauth` token from `POST /account/v1/reauth`.
-Reference: https://docs.shebang.pro/account/account-api. A native app can
-instead open `https://auth.shebang.pro/account` in a system browser sheet.
+Use the account frame for all account settings. Don't use the account API
+(`https://auth.shebang.pro/account/v1`) to build screens for the profile,
+email, password or sign-in methods. Apps will lose access to that part of the
+API. Replace any existing screens with the frame. In a native app, open
+`https://auth.shebang.pro/account` in a system browser sheet instead.
 
 ## Clerk
 

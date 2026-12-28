@@ -65,7 +65,7 @@ const fixture = createServer(async (req, res) => {
   if (req.url === '/oauth/clients/register') return reply({ client_id: 'fixture' });
   if (req.url === '/token') return reply({ access_token: 'test-credential' });
   if (req.headers.authorization === 'Bearer test-credential') {
-    if (req.url === '/me') return reply({ sub: 'sample', email: 'owner@example.invalid' });
+    if (req.url === '/me') return reply({ sub: 'sample', name: 'Sam Rivers' });
     if (req.url === '/v1/tubs/preferences') {
       syncCalls++;
       if (syncOffline || syncDenied) { res.statusCode = syncDenied || 503; return reply({}); }
@@ -422,7 +422,7 @@ try {
   await click('account');
   await shot('account');
   await click('signIn');
-  await title('owner@example.invalid');
+  await title('Sam Rivers');
   const offline = page.getByText('Can’t reach Shebang Connect. Tubs will keep trying.', { exact: true });
   await offline.waitFor();
   assert.equal(await page.locator('[data-key=portal]').count(), 0);
@@ -430,7 +430,7 @@ try {
   await shot('account-offline');
   await click('discover');
   await page.getByText('Still unavailable. Tubs will keep trying.').waitFor();
-  await title('owner@example.invalid');
+  await title('Sam Rivers');
   await click('fleet');
   await offline.waitFor();
   await shot('fleet-offline');
@@ -438,7 +438,7 @@ try {
   fleetOffline = false;
   await click('discover');
   await page.getByText('Your machines appear in Fleet automatically.').waitFor();
-  await title('owner@example.invalid');
+  await title('Sam Rivers');
   await shot('account-restored');
   await click('fleet');
   await page.getByText('workshop', { exact: true }).waitFor();

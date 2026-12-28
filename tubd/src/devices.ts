@@ -17,6 +17,7 @@
 import { createHash, createPublicKey, randomBytes, verify, type JsonWebKey as NodeJwk, type KeyObject } from 'node:crypto';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { identityFrom, type ShebangIdentity } from './auth.ts';
 import { TubError } from './errors.ts';
 
 export interface Device {
@@ -195,10 +196,7 @@ function toKey(key: string): KeyObject {
 /** sherlock's client for the shebang tubs iOS app (public, PKCE, redirect pro.shebang.tubs://oauth/callback). */
 export const DEFAULT_MOBILE_CLIENT = '2982bc0b-61ed-4d84-be04-6dbf9cb49b75';
 
-export interface ShebangProof {
-  sub: string;
-  email?: string;
-}
+export type ShebangProof = Pick<ShebangIdentity, 'sub' | 'name' | 'email'>;
 
 type Fetch = typeof fetch;
 type Jwk = NodeJwk & { kid?: string };
@@ -226,7 +224,7 @@ export class SherlockTokens {
     const parts = typeof token === 'string' ? token.split('.') : [];
     if (parts.length !== 3) throw new TubError(400, 'idToken is not a JWT');
     let head: { alg?: string; kid?: string };
-    let claims: { iss?: string; aud?: string | string[]; sub?: string; email?: string; exp?: number; iat?: number; nonce?: string };
+    let claims: { iss?: string; aud?: string | string[]; sub?: string; name?: unknown; email?: unknown; exp?: number; iat?: number; nonce?: string };
     try {
       head = JSON.parse(Buffer.from(parts[0]!, 'base64url').toString('utf8'));
       claims = JSON.parse(Buffer.from(parts[1]!, 'base64url').toString('utf8'));
@@ -245,7 +243,7 @@ export class SherlockTokens {
     if (!claims.iat || claims.iat < s - TOKEN_AGE_S || claims.iat > s + 120) throw new TubError(401, 'the sherlock sign-in is too old: sign in again');
     if (claims.nonce !== nonce) throw new TubError(401, 'the sherlock token is for other keys');
     if (!claims.sub) throw new TubError(401, 'the sherlock token names no account');
-    return { sub: claims.sub, email: claims.email };
+    return identityFrom({ ...claims, sub: claims.sub });
   }
 
   private async key(kid: string | undefined, now: number): Promise<Jwk> {

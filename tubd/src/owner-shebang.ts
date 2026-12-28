@@ -13,7 +13,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { ShebangIdentity } from './auth.ts';
+import { identityFrom, type ShebangIdentity } from './auth.ts';
 import { TubError } from './errors.ts';
 
 export type ShebangMode = 'setup' | 'login' | 'link' | 'fleet';
@@ -135,7 +135,7 @@ export class OwnerShebang {
       }),
     });
     if (!tok.access_token) throw new TubError(502, 'sherlock gave no access token');
-    const info = await this.json<{ sub?: string; email?: string; picture?: string; avatar_url?: string }>(d.userinfo_endpoint, { headers: { authorization: `Bearer ${tok.access_token}` } });
+    const info = await this.json<{ sub?: string; name?: unknown; email?: unknown; picture?: string; avatar_url?: string }>(d.userinfo_endpoint, { headers: { authorization: `Bearer ${tok.access_token}` } });
     if (!info.sub) throw new TubError(502, 'sherlock did not say who signed in');
     if (p.mode === 'fleet') {
       if (!approve || !p.fleet) throw new TubError(403, 'Open Connect from the local dashboard.');
@@ -157,7 +157,7 @@ export class OwnerShebang {
         }
       } catch { /* use the OIDC picture */ }
     }
-    return { register: fn => fn(tok.access_token!), who: { sub: info.sub, email: info.email, avatar: avatar ?? null }, mode: p.mode, origin: p.origin, ...(p.ownerSession ? { ownerSession: p.ownerSession } : {}) };
+    return { register: fn => fn(tok.access_token!), who: { ...identityFrom({ ...info, sub: info.sub }), avatar: avatar ?? null }, mode: p.mode, origin: p.origin, ...(p.ownerSession ? { ownerSession: p.ownerSession } : {}) };
   }
 
   /** Only the client already registered for this dashboard can host account settings. */
