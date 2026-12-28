@@ -7,6 +7,7 @@ import { isProvider, PROVIDERS, type ProviderId } from './providers.ts';
 import { ENV_KEY, type EnvNeed } from './env.ts';
 import { isService, SERVICES, type ServiceId } from './shebang-services.ts';
 import { parseTasks, type TaskDecl } from './tasks.ts';
+import { TUB_NAME } from './tub-name.ts';
 
 /** A service tubd can publish, and the container port it listens on. */
 export interface PublicService {
@@ -155,13 +156,14 @@ export function tagList(v: unknown): string[] {
   return out;
 }
 
+export { TUB_NAME };
+
 const DEFAULT_CALLBACK = '/auth/callback';
 
 const SUITE_MAX = 60;
 /** What the shebang account refuses in a suite's name: people read it at sign-in, so no control characters, line breaks or marks that reorder text. */
 const NOT_IN_A_SUITE_NAME = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Bidi_Control}]/u;
 
-export const TUB_NAME = /^[a-z][a-z0-9-]{1,30}[a-z0-9]$/;
 /** A project's name: lowercase letters, digits and -, up to 32 characters (the mesh head checks the same). */
 export const PROJECT_NAME = /^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/;
 

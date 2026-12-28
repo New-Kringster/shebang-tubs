@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createServer as tlsServer } from 'node:tls';
 import { Aedes, type Client } from 'aedes';
 import { createWebSocketStream, WebSocketServer } from 'ws';
-import { TUB_NAME } from '../meta.ts';
+import { TUB_NAME } from '../tub-name.ts';
 import { guestId, guestKey, type Guest, validate, type Connection } from './client.ts';
 
 import { ingress } from './forward.ts';

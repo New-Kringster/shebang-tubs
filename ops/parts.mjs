@@ -27,6 +27,7 @@ const CONSTANTS = {
   addresses: [['tubd/src/proxies.ts', 'CADDY_IMAGE'], ['tubd/src/edge.ts', 'CLOUDFLARED_IMAGE'], ['tubd/src/edge.ts', 'FRPC_IMAGE']],
   sites: [['tubd/src/sites.ts', 'SITES_RECIPE'], ['tubd/src/sites.ts', 'WORKERD_VERSION'], ['tubd/src/sites.ts', 'ESBUILD_VERSION']],
 };
+const DOCKERFILE = 'tubd/Dockerfile';
 const RELAY_ENTRY = 'tubd/src/relay/server.ts';
 const RELAY_SETUP = 'tubd/src/relay/setup.ts';
 const RELAY_IMAGES = ['coturn/coturn', 'fatedier/frpc', 'fatedier/frps'];
@@ -113,10 +114,20 @@ function relayImages(root) {
   });
 }
 
+// The stage of tubd/Dockerfile that builds the mesh client: its Go version and flags are the gateway's as much as the
+// client's source is. The notes above the next stage are that stage's, not this one's.
+function meshClientStage(root) {
+  const source = read(root, DOCKERFILE).toString();
+  const stage = source.split(/^(?=FROM )/m).find((s) => /^FROM .* AS meshclient[ \t]*$/m.test(s));
+  if (!stage) throw Error(`no meshclient stage in ${DOCKERFILE}`);
+  return stage.replace(/(\n[ \t]*(#.*)?)*$/, '');
+}
+
 export async function partHash(root, part) {
   const entries = [];
   for (const file of await partFiles(root, part)) entries.push([file, content(root, file)]);
   for (const [file, name] of CONSTANTS[part] ?? []) entries.push([name, constant(root, file, name)]);
+  if (part === 'gateway') entries.push(['meshclient', meshClientStage(root)]);
   if (part === 'relay') entries.push(...relayImages(root));
   const hash = createHash('sha256');
   // Lengths, so that no two different sets of names and contents run together into the same bytes.

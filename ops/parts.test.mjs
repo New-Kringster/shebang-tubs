@@ -76,7 +76,9 @@ test('an edit changes the parts made from that file, and no other', async (t) =>
     ['tubd/src/relay/setup.ts', ['core']],
     ['tubd/src/relay/server.ts', ['core', 'relay']],
     ['tubd/src/relay/share-policy.ts', ['core', 'relay']],
-    ['tubd/src/meta.ts', ['core', 'relay']],
+    ['tubd/src/tub-name.ts', ['core', 'relay']],
+    ['tubd/src/meta.ts', ['core']],
+    ['tubd/src/shebang-services.ts', ['core']],
   ];
   for (const [file, parts] of cases) assert.deepEqual(await edited(root, list, file), parts, file);
   const values = [
@@ -87,6 +89,11 @@ test('an edit changes the parts made from that file, and no other', async (t) =>
     ['tubd/src/sites.ts', "ESBUILD_VERSION = '0.", "ESBUILD_VERSION = '1.", ['core', 'sites']],
     ['tubd/src/sites.ts', 'cc-debian12@sha256:', 'cc-debian13@sha256:', ['core', 'sites']],
     ['tubd/src/sites.ts', 'ENTRYPOINT [', 'USER 1000\nENTRYPOINT [', ['core', 'sites']],
+    // The stage that builds the mesh client, which the gateway carries; its neighbours' lines are the core's own.
+    ['tubd/Dockerfile', 'golang:1.27-alpine', 'golang:1.28-alpine', ['core', 'gateway']],
+    ['tubd/Dockerfile', '-ldflags "-s -w"', '-ldflags "-s"', ['core', 'gateway']],
+    ['tubd/Dockerfile', 'FROM node:22-alpine AS clipack', 'FROM node:24-alpine AS clipack', ['core']],
+    ['tubd/Dockerfile', '# /cli/<version>.tgz', '# at /cli/<version>.tgz', ['core']],
     ['tubd/src/relay/setup.ts', 'coturn/coturn:4.7', 'coturn/coturn:4.8', ['core', 'relay']],
     ['tubd/src/relay/setup.ts', 'fatedier/frps:v0.72.0', 'fatedier/frps:v0.73.0', ['core', 'relay']],
     ['tubd/src/relay/setup.ts', 'fatedier/frpc:v0.72.0', 'fatedier/frpc:v0.73.0', ['core', 'relay']],
@@ -170,11 +177,50 @@ test('what the table names must be there', async (t) => {
   // A placeholder would be hashed as its name, not its value.
   await without('sites', 'tubd/src/sites.ts', swap('ENTRYPOINT [', '${MORE}\nENTRYPOINT ['), /SITES_RECIPE/);
   await without('relay', 'tubd/src/relay/setup.ts', swap('coturn/coturn:4.7', 'other/turn:1'), /coturn\/coturn.*setup\.ts/);
+  await without('gateway', 'tubd/Dockerfile', swap('AS meshclient', 'AS client'), /meshclient.*tubd\/Dockerfile/);
   await without('head', 'mesh/agent.Dockerfile', undefined, /mesh\/agent\.Dockerfile is missing/);
   await without('core', 'cli/LICENSE', undefined, /cli\/LICENSE is missing/);
   await without('core', 'tubd/web/brands/shebang.svg', undefined, /tubd\/web\/brands\/shebang\.svg is missing/);
   await rm(path.join(root, 'mesh/client'), { recursive: true });
   await assert.rejects(partHash(root, 'gateway'), /mesh\/client\/ is missing/);
+});
+
+test('the relay hashes these files and no more', async () => {
+  // A new import that widens the relay restarts it on owners' machines, so it is added here on purpose.
+  assert.deepEqual(await partFiles(repo, 'relay'), ['tubd/package-lock.json', 'tubd/src/errors.ts',
+    'tubd/src/relay/client.ts', 'tubd/src/relay/forward.ts', 'tubd/src/relay/server.ts', 'tubd/src/relay/share-policy.ts',
+    'tubd/src/tub-name.ts']);
+});
+
+/** The versions tubd/Dockerfile installs that aren't the ones tubd/src names. */
+async function unpinned(root) {
+  const text = (file) => readFile(path.join(root, file), 'utf8');
+  const stages = (await text('tubd/Dockerfile')).split(/^(?=FROM )/m);
+  const sitesbin = stages.find((s) => /^FROM .* AS sitesbin$/m.test(s)) ?? '';
+  const wrong = [];
+  for (const [file, name, stage, installed] of [
+    ['tubd/src/sites.ts', 'WORKERD_VERSION', sitesbin, / workerd@([\w.-]+)/],
+    ['tubd/src/sites.ts', 'ESBUILD_VERSION', sitesbin, / esbuild@([\w.-]+)/],
+    ['tubd/src/buildpacks.ts', 'RAILPACK_VERSION', stages.find((s) => s.includes('railpack.tgz')) ?? '', /\bv=([\w.-]+);/],
+  ]) {
+    const named = new RegExp(`^export const ${name} = '([^']+)';`, 'm').exec(await text(file))?.[1];
+    const got = installed.exec(stage)?.[1]?.replace(/;$/, '');
+    if (!named || got !== named) wrong.push(`${name}: ${named} in ${file}, ${got} in tubd/Dockerfile`);
+  }
+  return wrong;
+}
+
+test('the Dockerfile installs the versions tubd names', async (t) => {
+  assert.deepEqual(await unpinned(repo), []);
+  const root = await scratch(t);
+  const dockerfile = await readFile(path.join(root, 'tubd/Dockerfile'), 'utf8');
+  for (const [from, to, name] of [['workerd@1.', 'workerd@2.', 'WORKERD_VERSION'], ['esbuild@0.', 'esbuild@1.', 'ESBUILD_VERSION'],
+    ['v=0.', 'v=1.', 'RAILPACK_VERSION']]) {
+    await write(root, 'tubd/Dockerfile', swap(from, to)(dockerfile));
+    const wrong = await unpinned(root);
+    assert.equal(wrong.length, 1, name);
+    assert.ok(wrong[0].startsWith(name + ':'), wrong[0]);
+  }
 });
 
 /** The files of tubd/web that tubd/src names, and what it names in a way this can't read. */
