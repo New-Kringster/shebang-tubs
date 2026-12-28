@@ -38,6 +38,8 @@ const run = async (w: number, height: number): Promise<void> => {
   await page.waitForSelector('.folder-choice');
   await page.waitForTimeout(400);
   assert.equal(await page.locator('.folder-picker .actions').count(), 0, 'nothing to take it out of');
+  // A name of two words is whole.
+  assert.ok(await choice(page, 'Media').evaluate((el) => { el.textContent = 'Driftwood Coffee'; const fits = el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth; el.textContent = 'Media'; return fits; }));
 
   // Refused: the folder gives the tub back, and the choice stays open.
   await page.route('**/v1/tubs/notes/organize', (r) => r.fulfill({ status: 500, json: { error: 'No room' } }), { times: 1 });
