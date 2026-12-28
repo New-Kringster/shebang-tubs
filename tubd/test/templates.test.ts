@@ -7,6 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { parse } from 'yaml';
+import { readMeta } from '../src/meta.ts';
+import { setupOf } from '../src/setup.ts';
 import { convertCoolify, generateEnv, magicVar, Templates, type Template } from '../src/templates.ts';
 
 const dirs: string[] = [];
@@ -144,6 +146,22 @@ describe('the template catalogue', () => {
     assert.match(await readFile(path.join(out, '.env'), 'utf8'), /^SMTP_HOST=mail$/m);
     await cat.markTested('notes', 'my-notes');
     assert.equal((await cat.list())[0]!.tested?.tub, 'my-notes');
+  });
+
+  it('every one that needs something from the owner asks for it when it is deployed', async () => {
+    const d = await tmp();
+    const cat = new Templates(path.join(import.meta.dirname, '..', 'templates', 'coolify.json'), path.join(d, 'state'));
+    let asking = 0;
+    for (const t of await cat.list()) {
+      if (!t.needs.length) continue;
+      asking++;
+      await cat.write(t.slug, path.join(d, t.slug), 'some-app');
+      const steps = setupOf(await readMeta(path.join(d, t.slug)));
+      assert.deepEqual(steps.flatMap((s) => (s.type === 'values' ? s.fields.map((f) => f.key) : [])), t.needs, t.slug);
+    }
+    assert.ok(asking > 100, `${asking}`);
+    const strict = setupOf(await readMeta(path.join(d, 'bulwark')));
+    assert.equal(strict[0]!.required, true, 'its compose file insists on one');
   });
 
   it('ships converted templates, each with its files', async () => {

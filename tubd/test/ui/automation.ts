@@ -27,11 +27,28 @@ try {
         assert.equal(await sw.evaluate((e) => e === document.activeElement), true, 'the switch keeps the keyboard');
       }
     }
+    // The menu opens over the switches below it.
+    await p.getByRole('button', { name: 'More for the repository' }).click();
+    const last = p.getByRole('menuitem', { name: 'Stop following' });
+    assert.equal(await last.evaluate((e) => {
+      const b = e.getBoundingClientRect();
+      return [0.1, 0.5, 0.95].every((x) => e.contains(document.elementFromPoint(b.left + b.width * x, b.top + b.height / 2)));
+    }), true, 'nothing shows through the menu');
+    await p.keyboard.press('Escape');
     await p.route('**/source/settings', (route) => route.fulfill({ status: 409, json: { error: 'notes is busy' } }));
     const push = p.getByRole('switch', { name: 'Deploy each push' });
     await push.click();
     await p.waitForTimeout(500);
     assert.equal(await push.isChecked(), true, 'a refused change goes back');
+
+    // The ring is explained: by the button's tip, or under it where nothing hovers.
+    const digest = p.locator('.task', { hasText: 'digest' }), off = p.locator('.task.off').first();
+    assert.match(await digest.locator('.task-go').getAttribute('data-tip') ?? '', /^Run now\. Next run in \d+ h$/);
+    assert.equal(await off.locator('.task-go').getAttribute('data-tip'), 'Run now');
+    assert.equal(await digest.locator('.task-due').isVisible(), width < 600);
+    assert.equal(await digest.locator('.task-until').isVisible(), width > 600);
+    assert.match(await digest.locator(width < 600 ? '.task-due' : '.task-until').innerText(), /^Next in \d+ h$/);
+    assert.equal(await off.locator(width < 600 ? '.task-due' : '.task-until').innerText(), 'Paused');
 
     await p.locator('.task-why').click();
     const said = p.locator('dialog[open] .task-run-how b');

@@ -55,7 +55,7 @@ try {
   await visit('account');
   // Six pages, whatever Advanced says, and every section on one of them.
   const pages = { general: ['about', 'profile', 'updates', 'source'], account: ['account', 'github', 'services'],
-    apps: ['signin', 'analytics', 'keys'], network: ['public', 'connect', 'sharing', 'mesh'],
+    apps: ['signin', 'keys'], network: ['public', 'mesh', 'relay', 'connect', 'sharing'],
     agents: ['agents', 'rules', 'key'], storage: ['snapshots', 'offsite', 'disks'] };
   const current = () => page.locator('.set-link[aria-current]').getAttribute('data-page');
   const open = () => page.locator('.set-sec[open]').evaluateAll(all => all.map(el => (el as HTMLElement).dataset.section));
@@ -159,7 +159,7 @@ try {
   await page.evaluate(() => window.postMessage({ source: 'shebang-account', type: 'signed-out' }, location.origin));
   await page.keyboard.press('Escape');
   assert.ok(!writes.some(w => w.path === '/v1/session'));
-  await account.getByRole('button', { name: 'Set up' }).click();
+  await account.getByRole('button', { name: 'Unlink' }).click();
   await page.fill('dialog input[name=username]', 'local-owner');
   const passwords = page.locator('dialog input[type=password]');
   await passwords.first().fill('stand-in password');

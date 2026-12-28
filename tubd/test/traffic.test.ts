@@ -217,3 +217,38 @@ test('a tub\'s report: the tag where its pages carry it, the requests where they
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('turning one tub on where nothing is counted starts no other, and tubs Shebang was to count are counted here', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-traffic-'));
+  try {
+    let synced = 0;
+    const make = async () => {
+      const a = new TubAnalytics({
+        stateDir: dir, memory: true, clientAddress: async () => '203.0.113.9', trafficLog: path.join(dir, 'access.log'), onTraffic: async () => void synced++,
+        tubs: async () => ['notes', 'api', 'wiki'].map((name) => ({ name, hostnames: [`${name}.example.com`] })),
+      });
+      await a.init();
+      return a;
+    };
+    const off = async (a: TubAnalytics) => (await a.settings()).tubs.filter((t) => t.off).map((t) => t.name);
+    // As 0.67 saved it.
+    await writeFile(path.join(dir, 'analytics.json'), JSON.stringify({ mode: 'shebang', tubs: { api: 'shebang' }, off: ['wiki'], traffic: true }));
+    let a = await make();
+    assert.equal(a.mode, 'local');
+    assert.equal((await a.report('api', new URLSearchParams())).source, 'local');
+    assert.deepEqual(await off(a), ['wiki']);
+    await assert.rejects(a.setMode('shebang'), /local or off/);
+    await a.setMode('off');
+    await a.setTraffic(false);
+    a.close();
+    a = await make();
+    assert.equal(a.mode, 'off');
+    const before = synced;
+    await a.setTubOff('api', false);
+    assert.deepEqual([a.mode, a.traffic, await off(a)], ['local', true, ['notes', 'wiki']]);
+    assert.equal(synced, before + 1);
+    a.close();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

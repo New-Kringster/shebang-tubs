@@ -57,6 +57,7 @@ import { Providers, SHERLOCK_ISSUER } from './providers.ts';
 import { BETA_NEEDED, ShebangServices } from './shebang-services.ts';
 import { Activity } from './activity.ts';
 import { AgentKeys } from './agents.ts';
+import { Summons } from './summon.ts';
 import { DEFAULT_MOBILE_CLIENT, Devices, SherlockTokens } from './devices.ts';
 import { InstanceSettings } from './instance.ts';
 import { DEFAULT_GITHUB_CLIENT, GitHub } from './github.ts';
@@ -209,14 +210,10 @@ void checks.sweep();
 
 // The proxies whose CF-Connecting-IP names the visitor: the tunnels' connectors and Mobile connect's.
 const trustedProxy = async () => [...(await edge.connectorAddresses()), ...[await mobile.address()].filter((a): a is string => !!a)];
-// Web analytics: /_shebang/ on every tub address comes here (edge.ts); the owner picks who collects.
+// Web analytics: /_shebang/ on every tub address comes here (edge.ts), and is counted here.
 const analytics = new TubAnalytics({
   stateDir: store.stateDir,
   tubs: () => store.publicHostnames(),
-  shebang: () =>
-    services?.connected
-      ? { api: services.analytics, ready: consent.agreed && services.beta, reason: !consent.agreed ? 'agree to Shebang services first' : services.beta ? undefined : BETA_NEEDED }
-      : undefined,
   clientAddress: (req) => clientAddress(req, trustedProxy),
   trafficLog: edge.trafficLog,
   onTraffic: () => store.syncRoutes(),
@@ -334,6 +331,7 @@ const handler = createHandler({
   icons,
   github,
   agents,
+  summons: new Summons(),
   settings: instanceSettings,
   devices,
   sherlockTokens: mobileClient ? new SherlockTokens({ issuer: sherlockIssuer, clientId: mobileClient }) : undefined,
@@ -350,6 +348,13 @@ await store.syncHooks().catch((e: Error) => console.error(`webhooks not updated:
 void store.startMobile().catch((e: Error) => console.error(`mobile connect: ${e.message}`));
 // Disks first: a tub's data/ must be its disk before anything uses it.
 await store.startDisks().catch((e: Error) => console.error(`disks: ${e.message}`));
+// Apps that lost the race with their mesh sidecar when the machine came up. The sidecar may still be starting: look again soon, then every minute.
+const stranded = () => void store.startStranded().catch((e: Error) => console.error(`stopped apps: ${e.message}`));
+stranded();
+setTimeout(stranded, 15_000).unref();
+setInterval(stranded, 60_000).unref();
+// Apps whose setup was finished somewhere else, such as GitHub connected in Settings.
+setInterval(() => void store.settleTrust().then(() => store.settleSetups()).catch((e: Error) => console.error(`setups: ${e.message}`)), 60_000).unref();
 // Limits live in systemd's runtime state, which a reboot clears: set them again.
 void store.startLimits().catch((e: Error) => console.error(`limits: ${e.message}`));
 // The mesh switch: tubs join or leave in the background (an older instance's tubs keep their place).

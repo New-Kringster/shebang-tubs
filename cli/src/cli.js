@@ -106,6 +106,8 @@ const OPTIONS = /** @type {const} */ ({
   input: { type: 'string' },
   secrets: { type: 'boolean' },
   why: { type: 'string' },
+  tub: { type: 'string' },
+  needs: { type: 'string' },
   about: { type: 'string' },
   json: { type: 'boolean' },
   stdin: { type: 'boolean' },
@@ -697,7 +699,7 @@ async function importTub(args, flags) {
   const result = /** @type {Record<string, unknown>} */ ((await bodyOf(res)).data ?? {});
   const health = await waitFor(s, /** @type {string} */ (result.name ?? name), flags);
   json({ ...result, health });
-  if (health.state !== 'healthy') process.exitCode = 1;
+  if (!deployed(health)) process.exitCode = 1;
 }
 
 /**
@@ -787,14 +789,17 @@ async function deploy(args, flags) {
   }
   const health = await waitFor(s, /** @type {string} */ (result.name ?? name), flags);
   json({ ...result, health });
-  if (health.state !== 'healthy') process.exitCode = 1;
+  if (!deployed(health)) process.exitCode = 1;
 }
+
+/** Up, or there and waiting for its owner to set it up: nothing for the caller to fix. @param {{ state?: string } | undefined} health */
+const deployed = (health) => health?.state === 'healthy' || health?.state === 'setup';
 
 /** An accepted release can still have failed to start, even after a successful rollback. @param {Response} res */
 async function showSettled(res) {
   const result = /** @type {{health?: {state?: string}}} */ ((await bodyOf(res)).data ?? {});
   json(result);
-  if (result.health?.state !== 'healthy') process.exitCode = 1;
+  if (!deployed(result.health)) process.exitCode = 1;
 }
 
 /** @param {string[]} args @param {Flags} flags */
@@ -1106,6 +1111,49 @@ async function request(args, flags) {
   if (!args.length && !flags.secrets) throw usageError(`Usage: ${NPX} request <group ...> [--secrets] [--why text]. Groups: apps, builds, settings, terminal, agents.`);
   const s = session(flags);
   return show(await call(s, 'POST', '/v1/agents/self/requests', { json: { groups: args, ...(flags.secrets ? { secrets: true } : {}), ...(flags.why ? { why: flags.why } : {}) } }));
+}
+
+/** How long `ask --wait` stays with a request, and how long tubd holds each answer. */
+const ASK_WAIT_MS = 10 * 60_000;
+const ASK_HOLD_SECONDS = 50;
+
+/**
+ * Puts one of the dashboard's cards, or a few steps, in front of the owner.
+ * @param {string[]} args @param {Flags} flags
+ */
+async function ask(args, flags) {
+  const [card, ...rest] = args;
+  if (rest.length || (card && typeof flags.input === 'string')) throw usageError(`Usage: ${NPX} ask <card> --why text [--tub name] [--needs action] [--wait], or ask --input json|@file --why text [--wait]`);
+  const s = session(flags);
+  // On its own, it lists what can be asked for.
+  if (!card && typeof flags.input !== 'string') return show(await call(s, 'GET', '/v1/ui/cards'));
+  /** @type {Record<string, unknown>} */
+  let body = {};
+  if (typeof flags.input === 'string') {
+    const raw = flags.input.startsWith('@') ? await readFile(flags.input.slice(1), 'utf8') : flags.input;
+    let given;
+    try {
+      given = JSON.parse(raw);
+    } catch {
+      throw usageError('--input is not JSON');
+    }
+    body = Array.isArray(given) ? { steps: given } : given;
+  } else body.card = card;
+  if (typeof flags.tub === 'string') body.tub = flags.tub;
+  if (typeof flags.needs === 'string') body.needs = flags.needs;
+  if (typeof flags.why === 'string') body.why = flags.why;
+  const res = await call(s, 'POST', '/v1/ui/requests', { json: body });
+  if (!flags.wait) return show(res);
+  const { data } = await bodyOf(res);
+  warn(`Waiting for the owner: ${data.link}`);
+  const until = Date.now() + ASK_WAIT_MS;
+  let now = data;
+  while (['waiting', 'open'].includes(now.state) && Date.now() < until) {
+    now = (await bodyOf(await call(s, 'GET', `/v1/ui/requests/${encodeURIComponent(data.id)}?wait=${ASK_HOLD_SECONDS}`))).data;
+    if (!now?.state) throw new CliError(now?.error ?? 'The instance did not say how the request went.');
+  }
+  json({ ...now, link: data.link });
+  if (now.state !== 'done') process.exitCode = 1;
 }
 
 /**
@@ -1594,6 +1642,7 @@ const COMMANDS = {
   actions: { usage: 'actions [filter] [--json]', summary: 'Everything the instance can do, and whether this key may: every dashboard action is here.', run: actions },
   do: { usage: 'do <action> [field=value ...] [--input json|@file]', summary: 'Run any action by its id (from actions), e.g. do tub.start name=notes. A value is JSON when it parses; @file reads a file.', run: doAction },
   request: { usage: 'request <group ...> [--secrets] [--why text]', summary: 'Ask the owner for more access (scoped agents): apps, builds, settings, terminal, agents; --secrets to see secrets.', run: request },
+  ask: { usage: 'ask | ask <card> [--tub name] [--needs action] --why text [--wait] | ask --input json|@file --why text [--wait]', summary: 'Ask the owner to complete a card or a few steps. Run without arguments to list cards.', run: ask },
   mcp: { usage: 'mcp', summary: `MCP over stdio: every action as a tool, for MCP clients (Claude Code: claude mcp add tubs -- ${NPX} mcp).`, run: mcp },
 };
 

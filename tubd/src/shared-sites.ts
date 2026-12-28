@@ -574,6 +574,7 @@ export class SiteCompose extends TubCompose {
   }
 
   override async up(opts: { recreate?: boolean; onOutput?: (chunk: string) => void } = {}): Promise<string> {
+    if (this.held) return '';
     const { name, dir, port, shared } = this.site;
     if (!(await this.sharedNow())) {
       await shared.remove(name);

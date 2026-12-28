@@ -93,6 +93,7 @@ export type Store = Pick<
   | 'setDomain' | 'clearDomain' | 'addAddress' | 'removeAddress' | 'pauseAddress' | 'pauseTub' | 'setRedirect' | 'setGate' | 'clearGate' | 'setMaintenance' | 'setExternal' | 'clearExternal' | 'files' | 'file' | 'saveFile' | 'env' | 'setEnvKeys' | 'sharedKeys' | 'setSharedKey' | 'removeSharedKey' | 'tasks' | 'runTask' | 'setTask' | 'offsiteSync' | 'offsiteList' | 'offsitePull' | 'iconFile' | 'setLook' | 'tunnelStatus' | 'enableTunnel' | 'disableTunnel' | 'setMainDomain'
   | 'authProviders' | 'updateAuthProviders' | 'tunnelConnect' | 'tunnelConnectFinish' | 'tunnelLogin'
   | 'clerkClaim' | 'testLogin' | 'servicesConsent' | 'setServicesConsent' | 'setHostedService'
+  | 'setup' | 'setups' | 'answerSetup' | 'setupLater'
   | 'versions' | 'revert' | 'snapshotList' | 'snapshot' | 'restoreSnapshot' | 'deleteSnapshot' | 'snapshotFile' | 'setSnapshotLimits'
   | 'snapshotDefaults' | 'setSnapshotDefaults' | 'setSource' | 'setSourceSettings' | 'settle' | 'clearSource' | 'checkSource' | 'githubPushed' | 'githubPull' | 'templateList' | 'template' | 'deployTemplate' | 'previews' | 'setPreviews' | 'syncPreviews' | 'previewPull' | 'deployGraph' | 'branches' | 'previewBranch' | 'stopBranchPreview' | 'publishBuild' | 'chosenSettle'
   | 'dashboardAddress' | 'renameInstance' | 'setDashboardPublic' | 'setMobileConnect' | 'mobileStatus' | 'deployment' | 'relayCheck' | 'enableRelay'
@@ -140,6 +141,8 @@ export interface HandlerDeps {
   github?: Pick<GitHub, 'projectStar' | 'status' | 'check' | 'startDevice' | 'cancel' | 'useToken' | 'disconnect' | 'repos' | 'createRepo' | 'branches' | 'verifyHook'>;
   /** Agents that signed in with the command line tool, each with its own key. */
   agents?: Pick<AgentKeys, 'check' | 'start' | 'token' | 'pending' | 'approve' | 'deny' | 'list' | 'revoke'> & Partial<Pick<AgentKeys, 'setGrant' | 'ask' | 'answer' | 'setExpiry' | 'connectCode' | 'newConnectCode' | 'signIn'>>;
+  /** What agents asked to put in front of the owner (src/summon.ts). */
+  summons?: import('./summon.ts').Summons;
   /** The instance's name, whether its dashboard opens from the internet, and what agents may do. */
   settings?: Pick<InstanceSettings, 'name' | 'named' | 'dashboardPublic' | 'ownerOrigin' | 'sawOwnerAt'> & Partial<Pick<InstanceSettings, 'role' | 'setRole' | 'meshHead' | 'meshChosen' | 'updates' | 'terminalLimits' | 'setTerminalLimits' | 'uuid' | 'access' | 'accessChosen' | 'setAccess' | 'rules' | 'rulesChosen' | 'setRules' | 'profile' | 'setProfile'>>;
   /** Phones signed in with the shebang tubs app, and the mobile API they call. */
@@ -761,6 +764,14 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
     const body = a.method === 'GET' || a.method === 'DELETE' ? {} : a.body === 'raw' && !(hasBodyFields && isJson) ? {} : await readJson(req, a.maxBody);
     const input = registry.input(a, method, { path: found.path, query: url.searchParams, body });
     if (a.method !== 'GET') ctx.receipt = { summary: fill(a.done ?? a.title, input), ...tubOf(a, input) };
+    // The dashboard noting how far the owner got is no change of its own.
+    if (a.id === 'ui.request.answer') ctx.receipt = undefined;
+    // An agent told to do it itself is between the two of them: the owner sees only what reached them.
+    const asked = a.id === 'ui.show' ? ctx.receipt : undefined;
+    if (asked) ctx.receipt = undefined;
+    // Setting an app up is one change, however many steps it takes.
+    const settingUp = a.id === 'tub.setup.answer' ? ctx.receipt : undefined;
+    if (settingUp) ctx.receipt = undefined;
     if (sensitiveFor(a, input)) {
       const secrets = allowed(mode, caller, { group: a.group, sensitive: true }, grant);
       if (!secrets.ok) {
@@ -785,6 +796,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
       raw: () => req,
     };
     const out = await a.run(input as never, call, deps);
+    if (asked) ctx.receipt = asked;
+    if (settingUp && (out as { state?: string }).state === 'done') ctx.receipt = settingUp;
     return await reply(res, isReply(out) ? out : { reply: 'json', body: out });
   } catch (err) {
     if (res.headersSent) return void res.destroy(err as Error);

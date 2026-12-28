@@ -115,7 +115,7 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 ### `GET /v1/analytics`
 
-`analytics.get`: Web analytics: {mode: local|shebang|off (who collects the tag's pageviews and events), traffic (whether tubd's Caddy counts every request), shebang, tag, tubs: [{name, off, visitors24h?, pageviews24h?, requests24h?, trafficVisitors24h?}]}.
+`analytics.get`: Web analytics: {mode: local|off (whether this machine counts the tag's pageviews and events), traffic (whether tubd's Caddy counts every request), tag, tubs: [{name, off, visitors24h?, pageviews24h?, requests24h?, trafficVisitors24h?}]}.
 
 ### `GET /v1/analytics/traffic`
 
@@ -324,6 +324,12 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 - `name` (string, path): the tub
 - `range` (5m | 10m | 30m | 1h | 2h | 12h | 24h | 7d, query, optional): 5m, 10m, 30m, 1h, 2h, 12h, 24h or 7d; default 1h
 
+### `GET /v1/tubs/:name/setup`
+
+`tub.setup`: What the app still asks its owner (tub.yaml setup and needs): {hold, update, steps: [{type, title, keys?, required?}], link?}. hold: it is not running yet and starts after the last answer. update: a new version was refused until then, and the one before still runs. Set the keys you know with tub.env.set; the owner answers the rest in a popup in the dashboard. Give them the link if it doesn't open by itself.
+
+- `name` (string, path): the tub
+
 ### `GET /v1/tubs/:name/tasks`
 
 `tub.tasks`: The tasks in the tub's tub.yaml (tasks: [{name, service, command, schedule, timeout?}], cron in the instance's time zone), each with on, next, last and running, and zone, the time zone the schedules are in, and every run kept, newest first and at most 20 per task: {task, at, by, ok, exitCode?, timedOut?, ms, output (the last 4 KB), error?}. Add or change tasks by editing tub.yaml.
@@ -393,7 +399,7 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 ### `GET /v1/tubs/:name/analytics`
 
-`tub.analytics`: The tub's figures: the tag's (source local or shebang: visitors, pageviews, pages, referrers, events) at the top level, and traffic (every request through tubd's Caddy: requests, visitors, bandwidth, status codes, response times p50/p95/p99, paths, bots and AI agents). basis says which one the visitor figures come from: tag where the tub's pages carry it, else traffic.
+`tub.analytics`: The tub's figures: the tag's (source local: visitors, pageviews, pages, referrers, events) at the top level, and traffic (every request through tubd's Caddy: requests, visitors, bandwidth, status codes, response times p50/p95/p99, paths, bots and AI agents). basis says which one the visitor figures come from: tag where the tub's pages carry it, else traffic.
 
 - `name` (string, path): the tub
 - `range` (24h | 7d | 30d | 90d, query, optional): 24h, 7d, 30d or 90d
@@ -424,6 +430,34 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 - `name` (string, path): the tub
 - `id` (string, path): the deploy, or latest
+
+### `GET /v1/ui/cards`
+
+`ui.cards`: The dashboard cards ui.show can open: [{card, title, about, tub?, show, use?, needs?, why}]. show: whether you may ask for it now. When false, do it yourself with the actions in use; when needs is there too, you may ask for one of those by naming it. A card marked tub needs a tub's name, and is judged when you ask.
+
+### `POST /v1/ui/requests`
+
+`ui.show`: Opens a dashboard card in front of the owner as a popup, instead of telling them where to find it. Use this only when you need the owner. If you can change a card yourself, the request is refused and lists the actions to use. Never use it to ask a question: ask in your own chat, so the owner needn't sign in to Tubs to answer. Give card (from ui.cards), or steps for several in one popup, one at a time. Steps (1 to 8): {type: "card", card, tub?, why?, needs?} or {type: "secret", key, title?, about?, url?, replace?} (kept in Shared keys under key; you never get the value). -> {id, link, state, steps}. Read it with ui.request.get, and give the owner the link if it stays "waiting".
+
+- `card` (string, body, optional): one card, such as github
+- `tub` (string, body, optional): the tub, for a tub's card
+- `needs` (string, body, optional): the action you can't do, for a card you can do part of
+- `why` (string, body): one short line the owner reads: what it is for
+- `title` (string, body, optional): a title for several steps
+- `steps` (any, body, optional): several steps, instead of card
+
+### `GET /v1/ui/requests/:id`
+
+`ui.request.get`: Your own request: {id, state, steps: [{type, title, state}]}. state: waiting (not yet opened), open (opened but unfinished), done, closed (they said no: don't ask again unprompted) or expired. wait holds the answer up to that many seconds (at most 120) until they finish. A step can be skipped. Check a card's result with its own action, such as github.get.
+
+- `id` (string, path): the request
+- `wait` (integer, query, optional): seconds to wait
+
+### `DELETE /v1/ui/requests/:id`
+
+`ui.request.cancel`: Takes back your own request; the popup closes.
+
+- `id` (string, path): the request
 
 ## Apps (`apps`)
 
@@ -503,6 +537,7 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 - `name` (string, body, optional): the tub's name
 - `env` (object, body, optional): values for .env, such as {"SMTP_HOST": "mail.example.com"}
 - `wait` (boolean, body, optional): wait until it is up (at most 5 minutes)
+- `ask` (boolean, body, optional): ask the owner in the dashboard for every value still missing before it first starts
 
 ### `PUT /v1/tubs/:name`
 
@@ -883,7 +918,7 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 
 ### `PUT /v1/tubs/:name/analytics`
 
-`tub.analytics.set`: off: true turns the tub's analytics off (Shebang services deletes what it collected).
+`tub.analytics.set`: off: true stops counting the tub's visits; what was counted stays.
 
 - `name` (string, path): the tub
 - `off` (boolean, body): off or on
@@ -1202,9 +1237,9 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 
 ### `PUT /v1/analytics`
 
-`analytics.set`: mode: who collects the tag's pageviews and events (local, shebang or off). traffic: true puts tubd's Caddy in front of every tunnel and tubs.dev address and counts each request (traffic analytics); false sends them to the tubs straight.
+`analytics.set`: For every tub at once. mode: whether this machine counts the tag's pageviews and events (local or off). traffic: true puts tubd's Caddy in front of every tunnel and tubs.dev address and counts each request (traffic analytics); false sends them to the tubs straight.
 
-- `mode` (any, body, optional): local, shebang or off
+- `mode` (any, body, optional): local or off
 - `traffic` (boolean, body, optional): count every request through tubd's Caddy
 
 ### `POST /v1/core/:id/restart`
@@ -1362,6 +1397,7 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 - `key` (string, path): the variable name, such as OPENAI_API_KEY
 - `value` (string, body): the key itself
 - `about` (string, body, optional): what it is, such as "OpenAI, Braven's account"; empty clears it
+- `create` (boolean, body, optional): only when it is not kept yet: 409 instead of replacing
 
 ### `DELETE /v1/keys/:key`
 
@@ -1846,6 +1882,16 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 - `tub` (string, body, optional): public tub name
 - `port` (integer, body, optional): container port
 
+### `PUT /v1/tubs/:name/setup`
+
+`tub.setup.answer`: For the dashboard: the owner's answer to one step. state: done, skipped, or later (put the rest aside). answer: a choice's value (a list with many), the text or secret, or {"KEY": "value"} for a values step. saved: keys to take from Shared keys instead. -> {state: open or done, starts?, updates?}. Only the signed-in owner can; an agent uses tub.env.set.
+
+- `name` (string, path): the tub
+- `state` (done | skipped | later, body): done, skipped or later
+- `step` (string, body, optional): the step's id
+- `answer` (any, body, optional): the answer
+- `saved` (string list, body, optional): keys to take from Shared keys
+
 ### `POST /v1/cluster/manage/:name/:id`
 
 `cluster.manage` (destructive): Drain to standby, wake, repair or apply resource limits to an explicitly identified stateless replica.
@@ -2072,3 +2118,15 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 `cdn.delete` (destructive): Remove the file, page or function and stop serving it.
 
 - `id` (string, path): Resource ID
+
+### `GET /v1/ui/requests`
+
+`ui.requests`: For the dashboard: agents' requests waiting for the owner, oldest first, with whether each card step is already done (settled), then apps to set up (tub, steps, saved: the keys Shared keys has, answered with tub.setup.answer). Only the signed-in owner can read it.
+
+### `POST /v1/ui/requests/:id/answer`
+
+`ui.request.answer`: For the dashboard: state open, done or closed, and results, one for each step ({state: "done"}, {state: "skipped"} or null). Only the signed-in owner can.
+
+- `id` (string, path): the request
+- `state` (open | done | closed, body): open, done or closed
+- `results` (any, body, optional): one entry for each step

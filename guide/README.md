@@ -53,7 +53,7 @@ Use `rules` for the owner's rules and `actions` for your access through `do` or 
 | `relay` | Host a private fleet relay or connect a node |
 | `data` | databases, volumes, export and restore, snapshots, disks |
 | `ui` | the app's pages |
-| `commands` | deploying, logs, addresses, limits, files, GitHub, access, MCP, the raw API |
+| `commands` | deploying, logs, addresses, limits, files, GitHub, access, asking the owner, MCP, the raw API |
 | `format` | tub.yaml, IPv6 (listen on `::` with dual stack), deployment.yaml, widgets |
 
 `shebang-tubs guide <topic>` or `GET {{url}}/v1/guide/<topic>` prints one.

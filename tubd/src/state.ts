@@ -63,6 +63,8 @@ export interface Source {
   pending?: { sha: string; at: string };
   /** The last commit not deployed on purpose: [skip cd] in its message, or the tub's folder unchanged. */
   skipped?: { sha: string; why: string; at: string };
+  /** Whether it is somebody else's code: the owner can't push there. Absent: followed since before tubd asked. */
+  outside?: boolean;
   /** A preview tub for each open pull request into the branch. */
   previews?: PreviewSettings;
   /** Previews that would not deploy, by pull request number or branch:<name>: tried again for a newer commit. */
@@ -145,6 +147,14 @@ export interface TubRecord {
   source?: Source;
   /** A pull request's preview: the tub it previews and the pull request. */
   preview?: PreviewOf;
+  /** Its owner has something to set up before it starts, or for an update (src/setup.ts). */
+  setup?: import('./setup.ts').SetupRecord;
+  /** Made by someone else (the catalogue, a repository the owner can't push to): it gets no shared key unless the owner says so. */
+  outside?: true;
+  /** Shared keys the owner gave such an app: it gets their new values too. */
+  granted?: string[];
+  /** Counted as somebody else's only because nobody could tell: the shared keys it had. The next one's owner did not give it those. */
+  guessed?: string[];
 }
 
 export interface InstanceState {

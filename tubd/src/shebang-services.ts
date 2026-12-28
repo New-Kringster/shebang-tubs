@@ -119,27 +119,6 @@ export interface RelayRoute {
   paths?: { path: string; service: string }[];
 }
 
-/** A tub's analytics site on shebang services: beacons for it go to `collect` with the site id. */
-export interface AnalyticsSite {
-  site: string;
-  hostnames: string[];
-  collect: string;
-}
-
-/** Web analytics collected by shebang services, for this instance's tubs. */
-export interface AnalyticsApi {
-  /** Turns it on for a tub, or updates its hostnames; the site id stays. */
-  register(tub: string, hostnames: string[]): Promise<AnalyticsSite>;
-  /** The tub's report (`query`: range=24h|7d|30d|90d&tz=minutes east of UTC). */
-  report(tub: string, query: string): Promise<unknown>;
-  /** Each registered tub with its last 24 hours and live visitors. */
-  summary(): Promise<{ sites: { tub: string; site: string; visitors24h: number; pageviews24h: number; live: number }[] }>;
-  /** Turns it off for a tub and deletes what was collected. */
-  forget(tub: string): Promise<void>;
-  /** The same for every tub of the instance. */
-  forgetAll(): Promise<void>;
-}
-
 /** The relay as frps sees it: healthy (some proxy online), inactive (none), or unknown (with error). */
 export interface RelayHealth {
   status?: string;
@@ -559,19 +538,6 @@ export class ShebangServices {
     items.push({ id: 'email', label: 'Email', note: free ? '100 recipients a day, up to 10 per message' : '2,000 recipients a day, up to 50 per message' });
     return { tier, unlimited: !free, items, source: 'tubd' };
   }
-
-  /** Web analytics collected by shebang, through the connected account. */
-  readonly analytics: AnalyticsApi = {
-    register: (tub, hostnames) => this.call<AnalyticsSite>('PUT', `/v1/analytics/${encodeURIComponent(this.instanceId())}/${encodeURIComponent(tub)}`, { hostnames }),
-    report: (tub, query) => this.call('GET', `/v1/analytics/${encodeURIComponent(this.instanceId())}/${encodeURIComponent(tub)}?${query}`),
-    summary: () => this.call('GET', `/v1/analytics/${encodeURIComponent(this.instanceId())}`),
-    forget: async (tub) => {
-      await this.call('DELETE', `/v1/analytics/${encodeURIComponent(this.instanceId())}/${encodeURIComponent(tub)}`);
-    },
-    forgetAll: async () => {
-      await this.call('DELETE', `/v1/analytics/${encodeURIComponent(this.instanceId())}`);
-    },
-  };
 
   readonly mesh: MeshApi = {
     key: async () => {

@@ -27,6 +27,8 @@ describe('shared keys file', () => {
     assert.deepEqual({ ...list[0], setAt: 'x' }, { key: 'OPENAI_API_KEY', about: 'OpenAI', length: KEY.length, setAt: 'x', setBy: 'agent' });
     assert.ok(!JSON.stringify(list).includes(KEY));
     assert.equal((await keys.set('OPENAI_API_KEY', 'sk-other')).replaced, true);
+    await assert.rejects(keys.set('OPENAI_API_KEY', 'sk-third', { create: true }), /already/);
+    assert.equal((await keys.values()).get('OPENAI_API_KEY'), 'sk-other', 'left as it was');
     assert.equal((await keys.list())[0]!.about, 'OpenAI', 'about stays when left out');
     assert.equal((await keys.set('OPENAI_API_KEY', 'sk-other', { about: null })).about, undefined);
   });
@@ -104,8 +106,10 @@ describe('shared keys on a store', () => {
     const staging = path.join(dir, 'staging');
     await mkdir(staging, { recursive: true });
     await writeFile(path.join(staging, '.env'), 'X=1\n');
-    const filled = await (store as unknown as { fillSharedKeys(d: string, m: ReturnType<typeof parseMeta>): Promise<string[]> }).fillSharedKeys(staging, parseMeta('name: fresh\nneeds: [OPENAI_API_KEY, STRIPE_KEY]'));
-    assert.deepEqual(filled, ['OPENAI_API_KEY']);
+    const fill = (rec: { outside?: true }) => (store as unknown as { fillSharedKeys(d: string, m: ReturnType<typeof parseMeta>, r: object): Promise<string[]> }).fillSharedKeys(staging, parseMeta('name: fresh\nneeds: [OPENAI_API_KEY, STRIPE_KEY]'), rec);
+    assert.deepEqual(await fill({ outside: true }), [], 'somebody else\'s app only names it');
+    assert.equal(parseEnv(await readFile(path.join(staging, '.env'), 'utf8')).get('OPENAI_API_KEY'), undefined);
+    assert.deepEqual(await fill({}), ['OPENAI_API_KEY']);
     const env = parseEnv(await readFile(path.join(staging, '.env'), 'utf8'));
     assert.equal(env.get('OPENAI_API_KEY'), 'sk-new');
     assert.equal(env.get('X'), '1');

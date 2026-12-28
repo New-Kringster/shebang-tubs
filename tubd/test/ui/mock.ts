@@ -18,6 +18,7 @@
 //   mesh-sync   as (none), with the mesh switched on and tubs still joining
 //   mesh-off    as (none), with the mesh off for the instance
 //   mesh-own    as (none), with this instance as its own mesh head: codes, networks, rules
+//   network-public as mesh-own, with Shebang running MQTT and TURN, opened from the public address
 //   mesh-join   as (none), with the tubs on a head another instance runs
 //   restarts-*  as (none), after a newer tubd started: waiting (six tubs, and other machines), one
 //               (only notes), long (a long name), elsewhere (only other machines), running, failed
@@ -27,10 +28,8 @@
 //   no-disks    as (none), where tubd can't see the host's mounts (no rslave): plain folders
 //   btrfs       as (none), with the tubs folder on btrfs: subvolumes
 //   signin-embed-down  as signin, but shebang's embedded sign-in can't start (the old button comes back)
-//   analytics-shebang  as (none), with analytics counted by shebang (not on this machine)
 //   analytics-off      as (none), with analytics off for the instance
 //   analytics-empty    as (none), counting, but no visit counted yet
-//   analytics-down     as analytics-shebang, but shebang can't be reached for the figures
 //   traffic-off        as (none), with traffic analytics (tubd's Caddy in front) off; analytics-off has it off too
 //
 // Sign in with shebang is sherlock's embedded sign-in in a frame: here a
@@ -274,7 +273,7 @@ function wobble(seed: string, i: number): number {
 /** Who collects, and which tubs are left out, for this page load (the analytics settings). */
 const analyticsMode = new Map<string, string>();
 const analyticsOff = new Map<string, Set<string>>();
-const anModeOf = (mode: string) => analyticsMode.get(mode) ?? (mode === 'analytics-off' ? 'off' : mode === 'analytics-shebang' || mode === 'analytics-down' ? 'shebang' : 'local');
+const anModeOf = (mode: string) => analyticsMode.get(mode) ?? (mode === 'analytics-off' ? 'off' : 'local');
 const anOffOf = (mode: string) => analyticsOff.get(mode) ?? analyticsOff.set(mode, new Set(['old-blog'])).get(mode)!;
 const AN_BUSY: Record<string, number> = { notes: 1, 'chiambucket-archive': 2.6, flashdeck: 0.7, jellyfin: 0.15 };
 /** Traffic analytics on, for this page load. */
@@ -342,7 +341,6 @@ function analyticsReport(tub: { name: unknown; publics?: { addresses: string[] }
   const traffic = trafficOn && !off ? trafficReport(name, hostnames, range, mode) : null;
   const base = { tub: name, mode: am, trafficOn, off, hostnames, tag: '<script defer src="/_shebang/analytics.js"></script>', traffic };
   if (am === 'off' || off) return { ...base, source: null, basis: traffic ? 'traffic' : null };
-  if (mode === 'analytics-down') return { ...base, source: null, unavailable: 'shebang services did not answer (HTTP 502)', basis: traffic ? 'traffic' : null };
   const busy = mode === 'analytics-empty' || !hostnames.length || UNTAGGED.has(name) ? 0 : (AN_BUSY[name] ?? 0.3);
   const hourly = range === '24h';
   const n = hourly ? 24 : range === '7d' ? 7 : range === '30d' ? 30 : 90;
@@ -535,6 +533,43 @@ export interface MockOptions {
   upgrade?: (req: http.IncomingMessage, socket: import('node:stream').Duplex, head: Buffer) => boolean;
 }
 
+/** What an agent brought to the owner, in each ask-… state. */
+const ASKS: Record<string, { title: string; why: string; quiet?: boolean; steps: Record<string, unknown>[] }> = {
+  'ask-github': { title: 'GitHub', why: 'GitHub signed out, so notes can’t deploy.', steps: [{ type: 'card', card: 'github', title: 'GitHub' }] },
+  // Closed a moment ago, so it waits to be opened.
+  'ask-quiet': { title: 'GitHub', why: 'GitHub signed out, so notes can’t deploy.', quiet: true, steps: [{ type: 'card', card: 'github', title: 'GitHub' }] },
+  'ask-settings': { title: 'Off-site copies', why: 'Snapshots of notes only exist on this machine.', steps: [{ type: 'card', card: 'offsite', title: 'Off-site copies' }] },
+  'ask-tub': { title: 'Environment', why: 'flashdeck can’t start without its missing settings.', steps: [{ type: 'card', card: 'tub-environment', tub: 'flashdeck', title: 'Environment' }] },
+  'ask-flow': {
+    title: 'Set up payments', why: 'flashdeck’s shop needs two keys only you have.', steps: [
+      { type: 'secret', key: 'STRIPE_SECRET_KEY', title: 'Your Stripe key', about: 'Copy the secret key from Stripe.', url: 'https://dashboard.stripe.com/apikeys' },
+      { type: 'secret', key: 'SMTP_PASSWORD', title: 'Your mail password' },
+    ],
+  },
+};
+
+/** What flashdeck asks before it first starts, in each setup… state. */
+const SETUPS: Record<string, { steps: Record<string, unknown>[]; saved?: string[]; hold?: boolean; update?: boolean; later?: boolean; failed?: string }> = {
+  'setup-app': {
+    hold: true, saved: ['STRIPE_SECRET_KEY'], steps: [
+      { id: 'PLAN', type: 'choice', key: 'PLAN', title: 'How should people pay?', required: true, options: [
+        { id: 'once', label: 'Once', about: 'They keep it for good.' },
+        { id: 'monthly', label: 'Every month', about: 'They can stop at any time.' },
+      ] },
+      { id: 'SHOP_NAME', type: 'text', key: 'SHOP_NAME', title: 'What should receipts say?', about: 'The name people see on their card statement.', placeholder: 'Flashdeck' },
+      { id: 'STRIPE_SECRET_KEY', type: 'secret', key: 'STRIPE_SECRET_KEY', title: 'Your Stripe key', about: 'Flashdeck takes payments with it.', url: 'https://dashboard.stripe.com/apikeys', required: true },
+      { id: 'todo-1', type: 'todo', title: 'Turn on payouts', about: 'Stripe asks for your bank account.', url: 'https://dashboard.stripe.com/settings/payouts' },
+      { id: 'values', type: 'values', title: 'More settings', fields: [{ key: 'SMTP_HOST', about: 'Your mail server' }, { key: 'SMTP_PASSWORD', hidden: true }] },
+    ],
+  },
+  'setup-values': { hold: true, saved: ['OPENAI_API_KEY'], steps: [{ id: 'values', type: 'values', title: 'Settings', required: true, fields: [{ key: 'OPENAI_API_KEY', hidden: true, required: true }, { key: 'SMTP_HOST', about: 'Your mail server' }, { key: 'SMTP_PASSWORD', hidden: true }] }] },
+  'setup-update': { update: true, steps: [{ id: 'values', type: 'values', title: 'Settings', required: true, fields: [{ key: 'MAPS_API_KEY', about: 'From Google Cloud', hidden: true, required: true }] }] },
+  // Put aside: it waits on the app's own page.
+  // Answered, but it would not build: Start tries again.
+  'setup-failed': { hold: true, failed: 'the build failed, so nothing changed: npm ci exited 1', steps: [] },
+  'setup-later': { hold: true, later: true, steps: [{ id: 'todo-1', type: 'todo', title: 'Turn on payouts', required: true }] },
+};
+
 export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url: string; server: http.Server; close: () => Promise<void> }> {
   const web = await WebAssets.load(opts.web ?? WEB);
   // The beta build's files (blue marks, the page tagged beta), for the beta screens.
@@ -582,6 +617,13 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
   const sourceWas = new Map<string, unknown>();
   /** The dashboard at <name>.tubs.dev as a second address, switched on, until the page is opened again. */
   const relayDash = new Map<string, boolean>();
+  /** What an agent asked the owner for, per ask-… state, until the page is opened again. */
+  const asks = new Map<string, Record<string, unknown> & { results: unknown[] }>();
+  const askOf = (mode: string) => {
+    const made = ASKS[mode];
+    if (made && !asks.has(mode)) asks.set(mode, { id: 'a5c0ffee1234', agent: 'claude@braven-agents', state: 'waiting', settled: made.steps.map(() => false), ...made, results: made.steps.map(() => null) });
+    return asks.get(mode);
+  };
   /** The mesh switch for every tub, per state, until the page is opened again. */
   const fleetRoles = new Map<string, string>();
   const fleetLinks = new Map<string, { connected: boolean, enabled: boolean, agreed: boolean }>();
@@ -683,7 +725,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         for (const [name, source] of sourceWas) all[name]!.source = source;
         sourceWas.clear();
       }
-      if (req.method === 'GET' && p === '/') (usageChoice.delete(mode), relayNow.delete(mode), relayDash.delete(mode), meshOn.clear(), meshAll.delete(mode), analyticsMode.delete(mode), analyticsOff.delete(mode), trafficSet.delete(mode), termsAgreed.delete(mode));
+      if (req.method === 'GET' && p === '/') (usageChoice.delete(mode), relayNow.delete(mode), relayDash.delete(mode), meshOn.clear(), meshAll.delete(mode), analyticsMode.delete(mode), analyticsOff.delete(mode), trafficSet.delete(mode), termsAgreed.delete(mode), asks.delete(mode));
       if (req.method === 'GET' && (mode.endsWith('beta') ? webBeta : web).serve(p, res)) return;
       res.writeHead(404);
       return res.end();
@@ -814,11 +856,11 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           hostPreview.ended ??= 'expired';
           hostPreview.hadRoot = true;
         }
-        return json(200, { version: '0.67.0', uptimeSeconds:900000, leaderAvailable: /^(connect-|fleet-|workspace|fresh$)/.test(mode), canManageFleet: /^(connect-|fleet-|workspace|fresh$)/.test(mode) || undefined, role: fleetRoles.get(mode), connectAvailable: !mode.startsWith('relay-'),
+        return json(200, { version: '0.67.0', uptimeSeconds:900000, ...(mode === 'network-public' ? { privateDashboard: 'https://tub.example.ts.net:7070' } : {}), leaderAvailable: /^(connect-|fleet-|workspace|fresh$|network-)/.test(mode), canManageFleet: mode === 'network-public' ? false : /^(connect-|fleet-|workspace|fresh$)/.test(mode) || undefined, role: fleetRoles.get(mode), connectAvailable: !mode.startsWith('relay-'),
           directoryId: (fleetLinks.get(mode)?.connected ?? mode === 'connect-show') ? 'i_aaaaaaaaaaaaaaaaaaaa' : undefined, hostPreview, profile, name, named: !fresh(mode), dashboard: { ...d, name }, hostAddress: '192.168.1.5', portRange: [20000, 20999], networks: { used: 8, free: 1016, total: 1024, range: '10.123.0.0/16' }, onboarded: !fresh(mode), services: a === undefined ? {} : { agreed: a, ...(oldTerms(mode) ? { outdated: true } : {}) }, mesh: meshStatus(mode) });
       }
       const savedHead = heads.get(mode);
-      const ownHead = meshStatus(mode).on && (savedHead ? savedHead.kind === 'own' : ['mesh-enforced', 'mesh-private', 'mesh-own', 'mesh-placed', 'mesh-routed', 'mesh-matching'].includes(mode));
+      const ownHead = meshStatus(mode).on && (savedHead ? savedHead.kind === 'own' : ['network-public', 'mesh-enforced', 'mesh-private', 'mesh-own', 'mesh-placed', 'mesh-routed', 'mesh-matching'].includes(mode));
       if (p === '/v1/core') return json(200, fresh(mode) || mode === 'empty' ? [] : ownHead ? [...core,
         { id: 'tubd-abc123-hub', kind: 'mesh', label: 'WireGuard agent for this mesh head', image: 'shebang-tubs/mesh-hub:local', state: 'running', status: 'Up 3 days' },
       ] : core);
@@ -920,6 +962,19 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           { id: 'email', label: 'Recipients', used: 23, limit: 100 },
         ] });
       }
+      // What agents need from the owner, brought up as a popup.
+      if (p === '/v1/ui/requests' && req.method === 'GET') {
+        const r = askOf(mode);
+        const s = SETUPS[mode];
+        if (s) return json(200, !s.steps.length ? [] : [{ id: 'setup-flashdeck', tub: 'flashdeck', agent: 'flashdeck', title: 'Set up', why: '', state: 'waiting', saved: [], ...s, results: s.steps.map(() => null), settled: s.steps.map(() => false) }]);
+        return json(200, r && !['done', 'closed'].includes(String(r.state)) ? [r] : []);
+      }
+      if (/^\/v1\/ui\/requests\/[a-f0-9]{12}\/answer$/.test(p) && req.method === 'POST') {
+        const r = askOf(mode);
+        if (!r) return json(404, { error: 'that request is over' });
+        return json(200, Object.assign(r, await body()));
+      }
+      if (p === '/v1/tubs/flashdeck/setup' && req.method === 'PUT') return json(200, { state: 'open' });
       // Agents: one waiting in agent-wait, two signed in unless it is a first run.
       if (p === '/v1/agent-login/pending') {
         return json(200, mode === 'agent-wait' ? [{ userCode: 'KTRW-7XQM', name: 'claude@braven-agents', url: 'https://tub.ocrelo.com', createdAt: ago(40_000), expiresAt: new Date(Date.now() + 560_000).toISOString() }] : []);
@@ -991,6 +1046,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           ...(b.kind==='leave'?{}:{privateKind:guest?'join':'own',member:{name:guest?'guest-abcdefghijklmnopqrst':'head',host,routes:[]}}),
           directory:{connect:true,instances:[],shares:guest?[]:shares,shared:guest?{name:'Studio',avatar:'/mock-avatar.svg',access:'custom',rules:{web:{domain:'example.com',max:3,labels:b.kind==='deleteAddress'?[]:b.kind==='addAddress'?['notes',String(b.hostname).split('.')[0]]:['notes']},mqtt:10},host}:undefined}});
       }
+      if (p === '/v1/relay/settings' && mode === 'network-public') return json(200,{configured:['mqtt','turn'],kind:'shebang',beta:true,switches:{mqtt:true,turn:false,ports:false},members:[],targets:[],directory:{connect:true,instances:[],shares:[],heads:[],requests:[]}});
       if (p === '/v1/relay/settings' && ['relay-hosted','no-services'].includes(mode)) return json(200,{configured:['mqtt','turn','ports'],kind:'shebang',hostedPorts:true,relayName:'demo',beta:mode!=='no-services',switches:{mqtt:true,turn:true,ports:true},members:[],targets:[]});
       if (p === '/v1/relay/settings') return json(200,{configured:mode==='relay-host'?['mqtt','turn','ports']:mode==='relay-beta'?['ports']:[],switches:{mqtt:mode==='relay-host',turn:mode==='relay-host',ports:mode==='relay-beta'||mode==='relay-host'||!mode},beta:mode!=='public',tls:false,members:[],targets:['notes'],relayName:'demo',
         ...(mode==='relay-connect'?{directory:{connect:true,instances:[{name:'Studio',host:'relay.example.com',profile:{iconUrl:'/brands/instance-hat.svg'}},{name:'Home',profile:{icon:'house',color:'#3eb9a6'}}],heads:[{id:'east',direct:true,name:'Studio',host:'relay.example.com',profile:{iconUrl:'/brands/instance-hat.svg'}}]}}:{}),
@@ -1179,7 +1235,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         if (connect ? req.method === 'POST' : started || mode === 'github-wait') {
           return json(200, { ...refused, device: true, pending: { userCode: 'WDJB-MJHT', verificationUri: 'https://github.com/login/device', expiresAt: new Date(Date.now() + 900_000).toISOString() } });
         }
-        const off = ['fresh', 'empty', 'no-github'].includes(mode);
+        const off = ['fresh', 'empty', 'no-github', 'ask-github', 'ask-quiet'].includes(mode);
         if (mode === 'github-rejected') return json(200, { ...refused, device: true });
         return json(200, off ? { connected: false, device: true } : { connected: true, login: ownerState(mode) ? 'sam-rivers' : 'braven', via: 'device', device: true });
       }
@@ -1244,6 +1300,11 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         if (req.method === 'DELETE') return json(200, (layouts.delete(key), null));
         return json(200, layouts.get(key) ?? null);
       }
+      if (SETUPS[mode] && req.method === 'GET' && (p === '/v1/tubs' || p === '/v1/tubs/flashdeck')) {
+        const { hold, update, failed } = SETUPS[mode]!;
+        const flash = { ...all.flashdeck, setup: { hold: !!hold, ...(update ? { update } : {}), ...(failed ? { failed } : {}) }, ...(hold ? { services: [] } : {}) };
+        return json(200, p === '/v1/tubs' ? Object.values(all).map((t) => (t.name === 'flashdeck' ? flash : t)) : flash);
+      }
       if (p === '/v1/tubs' && mode === 'infra') {
         return json(200, Object.values(all).map(t => {
           if (t.name === 'homepage') return { ...t, meshOff: true };
@@ -1274,7 +1335,6 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         const list = mode === 'fresh' || mode === 'empty' ? [] : Object.values(all);
         return json(200, {
           mode: am,
-          shebang: mode === 'analytics-down' || isPublic(mode) ? { available: false, reason: 'Shebang services are in beta: enter your access code in Settings > Shebang services' } : { available: true },
           tag: '<script defer src="/_shebang/analytics.js"></script>',
           traffic: anTrafficOf(mode),
           tubs: list.map((t) => {
@@ -1302,7 +1362,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         const tub = all[decodeURIComponent(t[1]!)];
         if (!tub) return json(404, { error: `no tub named ${t[1]}` });
         const rest = t[2];
-        if (!rest) return json(200, tub);
+        if (!rest) return json(200, { ...tub, group: foldersOf(mode).of.get(String(tub.name)) ?? undefined });
         if (rest === 'widgets') return json(200, WIDGETS[String(tub.name)] ?? { widgets: [], pages: [] });
         const wd = /^widgets\/([a-z0-9-]+)$/.exec(rest);
         if (wd) {
@@ -1318,7 +1378,10 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           const off = (await body()).off === true;
           const set = anOffOf(mode);
           if (off) set.add(String(tub.name));
-          else set.delete(String(tub.name));
+          else {
+            set.delete(String(tub.name));
+            if (anModeOf(mode) === 'off' && !anTrafficOf(mode)) (analyticsMode.set(mode, 'local'), trafficSet.set(mode, true));
+          }
           return json(200, { name: tub.name, off });
         }
         if (rest === 'analytics') return json(200, analyticsReport(tub as { name: unknown; publics?: { addresses: string[] }[] }, u.searchParams.get('range') ?? '7d', mode));
@@ -1332,7 +1395,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         if (rest === 'limits') {
           const l = (req.method === 'PUT' ? parseLimits(await body(), 24) : (tub.limits as Record<string, unknown> | undefined)) ?? { mode: 'off' };
           const supported = mode !== 'no-limits';
-          const usage = tub.name === 'flashdeck' ? { cpuPercent: 61, memoryBytes: 905 * 1024 ** 2, pids: 187, memoryHighEvents: 14, memoryMaxEvents: 0, oomKills: 0, cpuThrottled: 3200 } : tub.name === 'jellyfin' ? { cpuPercent: 140, memoryBytes: 1.4 * 1024 ** 3, pids: 61, memoryHighEvents: 0, memoryMaxEvents: 0, oomKills: 0, cpuThrottled: 0 } : { cpuPercent: 0.4, memoryBytes: 180 * 1024 ** 2 };
+          const usage = tub.name === 'flashdeck' && !SETUPS[mode]?.hold ? { cpuPercent: 61, memoryBytes: 905 * 1024 ** 2, pids: 187, memoryHighEvents: 14, memoryMaxEvents: 0, oomKills: 0, cpuThrottled: 3200 } : tub.name === 'jellyfin' ? { cpuPercent: 140, memoryBytes: 1.4 * 1024 ** 3, pids: 61, memoryHighEvents: 0, memoryMaxEvents: 0, oomKills: 0, cpuThrottled: 0 } : { cpuPercent: 0.4, memoryBytes: 180 * 1024 ** 2 };
           return json(200, { ...l, supported, ...(supported ? {} : { reason: "limits need Docker's systemd cgroup driver; this Docker uses cgroupfs (on Docker Desktop, not yet supported)" }), inSlice: l.mode !== 'off', machine: { cpus: 24, memoryBytes: 24 * 1024 ** 3 }, usage, ...(req.method === 'PUT' ? { restarted: false } : {}) });
         }
         if (rest === 'terminal') return json(200, mode === 'term-fail' ? { ok: false, reason: "There is no shell (/bin/sh) in web's image, so it can't open a terminal. Its output is in the boot log and Logs." } : { ok: true });

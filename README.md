@@ -348,9 +348,8 @@ and the rest under "Coming soon", so they stay on the list until they ship.
   or, for tubs whose pages don't, from every request tubd's Caddy passes to
   them (requests, data, failures, response times, bots and AI agents); for Braven, fleet-wide
   figures that identify no one, such as how many tubs are online and the
-  average uptime. The owner can turn it off for each tub or entirely. Nothing
-  is sent, and all analytics are off, unless the owner agrees to Shebang
-  services; withdrawing deletes the instance's data.
+  average uptime. Visits are counted on the owner's machine, and each tub's
+  own Settings turn that on or off. What Braven gets is in `docs/telemetry.md`.
 - **tubs mesh**: a private network across the owner's machines. Switch it
   on in Settings > Mesh and every tub with a web app gets a
   machine of its own on the network, new tubs too (a tub's Mesh panel keeps

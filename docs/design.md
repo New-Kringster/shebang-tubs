@@ -263,7 +263,7 @@ tubd side (inbox variables, heartbeat, status-page switch) is not wired yet.
    in Settings. Braven gets fleet-wide figures that identify no one
    (instances online, tubs running, average uptime, versions). Hard rule:
    without the owner's agreement to Shebang services, or after it is
-   withdrawn, tubd sends nothing and all analytics are off; withdrawing also
+   withdrawn, tubd sends no heartbeat; withdrawing also
    deletes that instance's monitoring data. The heartbeat runs only while
    the shebang account is connected.
 3. **Email for apps** (milestone, inbound and outbound). Mail to `*@<app>.tubs.dev` arrives as JSON in
@@ -284,15 +284,17 @@ tubd side (inbox variables, heartbeat, status-page switch) is not wired yet.
    visitor traffic (requests and visitors over time) and its most popular
    pages, in the dashboard. Braven sees the fleet-wide figures from item 2
    (instances and tubs online, average uptime, versions) on the internal
-   pages, with nothing that identifies an owner or a visitor. The owner can
-   turn analytics off for each tub or for the whole instance. The same hard
-   rule: none of it without the owner's agreement, and withdrawing deletes
-   it.
+   pages, with nothing that identifies an owner or a visitor. Each tub's own
+   Settings turn its counting on or off (Braven, 2026-12-28: "managed by the
+   tubs themselves"); only the API has a switch for the whole instance.
+   Visits are counted on the owner's machine and nowhere else: "By shebang"
+   was dropped the same day (Braven: "no more analytics by shebang"), and
+   its collector never ran on the live services. A tub that was set to it is
+   counted on its machine now.
 
    Two sources, merged per tub (0.39.0, Braven: "use coolify's way if the
    tub does not support adding scripts"). The tag (`/_shebang/analytics.js`)
-   counts pageviews and the app's own events, on this machine or by
-   shebang. Traffic analytics is Coolify's way: tubd's own Caddy
+   counts pageviews and the app's own events. Traffic analytics is Coolify's way: tubd's own Caddy
    (`tubd-<id>-caddy`, plain HTTP on :8080, edge network only) sits in front
    of every tunnel and tubs.dev address (Braven picked "Caddy in front of
    all"), logs each request as JSON to `.tubd/caddy/logs/access.log`, and
@@ -303,7 +305,7 @@ tubd side (inbox variables, heartbeat, status-page switch) is not wired yet.
    days like the tag's events. A tub's report takes its visitor figures from
    the tag when the tag has pageviews in the range, else from the requests;
    the requests' own figures show either way. No addresses are kept: a
-   visitor is a hash with the day's salt, as with the tag. The owner can
+   visitor is a hash with the day's salt, as with the tag. The API can
    turn traffic analytics off (the addresses then go to the tubs straight);
    if Caddy can't start they do too. Direct addresses were already served by
    the same Caddy and are counted as well; addresses on the owner's own
@@ -340,6 +342,11 @@ tubd side (inbox variables, heartbeat, status-page switch) is not wired yet.
    machine reports `<tub>-<instance>` as its hostname; tubd finds it in `GET
    /v1/mesh` by that and deletes it by id when the tub is switched off or
    deleted. The linter skips the sidecar (it is tubd's, not the tub's).
+   After a reboot Docker starts containers in any order and tries each once,
+   so an app tried before its sidecar stayed off ("cannot join network
+   namespace of a non running container"). tubd starts those again at its own
+   start and every minute (`startStranded`): only with that error, only a
+   service that asks to be restarted, and only once the sidecar runs.
    Limits (shebang services 0.3.2, Braven's call): direct connections are
    unlimited; traffic that has to go through Shebang's relay (its own derper,
    no public Tailscale relays) is capped at 10 Mbit/s per machine for
@@ -1049,8 +1056,10 @@ is on. Rejected: one side menu holding everything, because it was still one
 long list to search.
 
 Automation was rows of settings and a list of up to 20 runs for each task
-that all read the same. Now the repository, its two switches and what they
-lead to are one drawing, and each task shows its runs as bars. `web/cron.js`
+that all read the same. Now the repository stands over a picture with three
+switches under it, and each task shows its runs as bars. A map of the
+repository, its switches and what they lead to was tried and dropped: it was
+a lot to read for three switches. `web/cron.js`
 says a schedule in words and leaves the ones it cannot say exactly as cron.
 Schedules follow tubd's clock, which is UTC unless TZ is set, so the row names
 the zone to a reader whose own clock differs.
@@ -1180,9 +1189,8 @@ what is coming), then the mesh pointer, the allowance, and MQTT and TURN.
 Outside the beta: Web addresses has no tubs.dev or Mobile connect (a
 tubs.dev address already connected keeps its row), onboarding without a
 domain is LAN only, Settings > Mesh offers this instance and another head
-but not shebang's hub, Analytics offers this machine and off but not "By
-shebang", and the overview's Shebang services panel names SbIS instead of
-the meters. The dashboard decides with one check, `inServicesBeta` (agreed,
+but not shebang's hub, and the overview's Shebang services panel names SbIS
+instead of the meters. The dashboard decides with one check, `inServicesBeta` (agreed,
 connected, access not `public`); tubd and shebang services still refuse
 the calls themselves, so hiding is presentation, not the gate.
 
@@ -1653,7 +1661,8 @@ under the usual names (`/favicon.svg`, `/app-icon.png`,
 (`src/web.ts`). Tubbie is the default picture on the sign-in page. The
 sign-in background is a dot-matrix aquarium (`web/aquarium.js`: the scene
 drawn one pixel per dot, each dot sized by its brightness; phones get finer
-dots for the same scene), with Tubbie
+dots for the same scene; Settings › General hides it for one browser, kept in
+`tubs.aquarium`), with Tubbie
 leaning back in the tub, cap on, collar and knot just above the water, eyes
 shut. Small panes that can sit straight
 on it are frosted, so fish never muddy their text. The full set, SVG and

@@ -200,6 +200,40 @@ try {
   assert.equal(await page(plain.deploy!.port!), 'plain');
   assert.deepEqual((await store.get('ghplain')).source?.build, { pack: 'dockerfile', port: 80 });
   assert.match(await readFile(path.join(root, 'tubs', 'ghplain', 'compose.yaml'), 'utf8'), /build pack: dockerfile/);
+
+  step('somebody else\'s app stays theirs until the owner\'s repository really runs in its place');
+  const stateFile = path.join(store.stateDir, 'state.json');
+  const saved = async () => JSON.parse(await readFile(stateFile, 'utf8'));
+  const theirs = await saved();
+  assert.equal(theirs.tubs.ghplain.source.outside, false);
+  theirs.tubs.ghplain.outside = true;
+  // As before tubd asked GitHub: the next deploy finds out.
+  delete theirs.tubs.ghplain.source.outside;
+  await writeFile(stateFile, JSON.stringify(theirs));
+  await writeFile(path.join(work, 'apps', 'plain', 'Dockerfile'), 'FROM nginx:1.27-alpine\nRUN exit 3\n');
+  await git('commit', '-q', '-am', 'Break the plain app');
+  await git('push', '-q', 'origin', 'main');
+  await assert.rejects(store.checkSource('ghplain', { force: true }), /the build failed/);
+  let kept = (await saved()).tubs.ghplain;
+  assert.deepEqual([kept.outside, kept.source.outside], [true, false]);
+  await writeFile(path.join(work, 'apps', 'plain', 'Dockerfile'), 'FROM nginx:1.27-alpine\nRUN echo mended > /usr/share/nginx/html/index.html\n');
+  await git('commit', '-q', '-am', 'Mend the plain app');
+  await git('push', '-q', 'origin', 'main');
+  await store.checkSource('ghplain', { force: true });
+  kept = (await saved()).tubs.ghplain;
+  assert.deepEqual([kept.outside, kept.source.outside], [undefined, false]);
+
+  step('a refused upload does not bring GitHub\'s version when its setup is answered');
+  const asks = await saved();
+  const need = [{ id: 'values', type: 'values', title: 'Settings', required: true, fields: [{ key: 'NEW', required: true }] }];
+  asks.tubs.ghplain.setup = { seen: [], at: new Date().toISOString(), update: need };
+  await writeFile(stateFile, JSON.stringify(asks));
+  assert.equal((await store.answerSetup('ghplain', { step: 'values', state: 'done', answer: { NEW: 'x' } })).updates, false);
+  asks.tubs.ghplain.setup = { seen: [], at: new Date().toISOString(), update: [{ ...need[0], fields: [{ key: 'NEWER', required: true }] }], source: true };
+  await writeFile(stateFile, JSON.stringify(asks));
+  assert.equal((await store.answerSetup('ghplain', { step: 'values', state: 'done', answer: { NEWER: 'x' } })).updates, true);
+  for (let i = 0; i < 240 && (await saved()).tubs.ghplain.setup; i++) await new Promise((r) => setTimeout(r, 250));
+  assert.equal((await saved()).tubs.ghplain.setup, undefined);
   await store.remove('ghplain');
 
   step('deleting the tub deletes its history and snapshots');

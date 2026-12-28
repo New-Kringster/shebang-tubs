@@ -16,7 +16,7 @@ import { RANGE_NAMES } from '../../metrics.ts';
 import { action, type Action } from '../registry.ts';
 import { OWNER, type MeshHead } from '../../mesh-head.ts';
 import { s } from '../schema.ts';
-import { flowCookie, ICON_HEADERS, json, need, readAll, text } from '../util.ts';
+import { flowCookie, ICON_HEADERS, json, need, readAll, setupLink, text } from '../util.ts';
 import { termsVersion } from '../../../web/services-terms.js';
 
 const NO_GITHUB = 'this tubd was started without GitHub support';
@@ -213,7 +213,9 @@ export const instanceActions: Action[] = [
         ...d.instance,
         directoryId: await d.remoteDashboard?.directoryId(),
         ...(c.caller.kind === 'owner' && d.settings?.role ? { role: d.settings.role } : {}),
-        ...(c.caller.kind === 'owner' && d.fleetLeader ? { leaderAvailable: true, canManageFleet: !!c.privateConnect } : {}),
+        ...(c.caller.kind === 'owner' && d.fleetLeader ? { leaderAvailable: true, canManageFleet: !!c.privateConnect,
+          // Connect only changes from there, so the public dashboard can say where it is.
+          ...(!c.privateConnect && d.connectProxy ? { privateDashboard: 'https://' + d.connectProxy.host } : {}) } : {}),
         ...(c.caller.kind === 'owner' && d.remoteDashboard ? { connectAvailable: true } : {}),
         uptimeSeconds: Math.floor(process.uptime()),
         ...(profile ? { profile: 'revision' in profile ? { iconUrl: '/v1/instance/icon?v=' + profile.revision } : profile } : {}),
@@ -841,15 +843,15 @@ export const instanceActions: Action[] = [
   action({
     id: 'analytics.get', method: 'GET', path: '/v1/analytics', group: 'read',
     title: 'Show web analytics',
-    doc: 'Web analytics: {mode: local|shebang|off (who collects the tag\'s pageviews and events), traffic (whether tubd\'s Caddy counts every request), shebang, tag, tubs: [{name, off, visitors24h?, pageviews24h?, requests24h?, trafficVisitors24h?}]}.',
+    doc: 'Web analytics: {mode: local|off (whether this machine counts the tag\'s pageviews and events), traffic (whether tubd\'s Caddy counts every request), tag, tubs: [{name, off, visitors24h?, pageviews24h?, requests24h?, trafficVisitors24h?}]}.',
     input: {},
     run: (_i, _c, d) => need(d.analytics, NO_ANALYTICS).settings(),
   }),
   action({
     id: 'analytics.set', method: 'PUT', path: '/v1/analytics', group: 'settings',
     title: 'Change analytics', done: 'Changed analytics',
-    doc: 'mode: who collects the tag\'s pageviews and events (local, shebang or off). traffic: true puts tubd\'s Caddy in front of every tunnel and tubs.dev address and counts each request (traffic analytics); false sends them to the tubs straight.',
-    input: { mode: s.opt(s.any('local, shebang or off')), traffic: s.opt(s.bool('count every request through tubd\'s Caddy')) },
+    doc: 'For every tub at once. mode: whether this machine counts the tag\'s pageviews and events (local or off). traffic: true puts tubd\'s Caddy in front of every tunnel and tubs.dev address and counts each request (traffic analytics); false sends them to the tubs straight.',
+    input: { mode: s.opt(s.any('local or off')), traffic: s.opt(s.bool('count every request through tubd\'s Caddy')) },
     run: async (i, _c, d) => {
       const a = need(d.analytics, NO_ANALYTICS);
       if (i.mode === undefined && i.traffic === undefined) throw new TubError(400, 'give mode, traffic or both');
@@ -1287,14 +1289,15 @@ export const instanceActions: Action[] = [
       name: s.opt(s.str('the tub\'s name')),
       env: s.opt(s.obj('values for .env, such as {"SMTP_HOST": "mail.example.com"}')),
       wait: s.opt(s.bool('wait until it is up (at most 5 minutes)')),
+      ask: s.opt(s.bool('ask the owner in the dashboard for every value still missing before it first starts')),
     },
-    run: (i, c, d) => {
+    run: async (i, c, d) => {
       const env: Record<string, string> = {};
       for (const [k, v] of Object.entries(i.env ?? {})) {
         if (typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean') throw new TubError(400, `env.${k} must be a string`);
         env[k] = String(v);
       }
-      return d.store.deployTemplate(i.slug, { ...(i.name ? { name: i.name } : {}), env, by: c.by, wait: i.wait === true });
+      return setupLink(await d.store.deployTemplate(i.slug, { ...(i.name ? { name: i.name } : {}), env, by: c.by, wait: i.wait === true, ...(i.ask ? { askFirst: true } : {}) }), c, d);
     },
   }),
   action({
@@ -1351,8 +1354,8 @@ export const instanceActions: Action[] = [
     id: 'keys.set', method: 'PUT', path: '/v1/keys/:key', group: 'settings',
     title: 'Keep the shared key {key}', done: 'Kept the shared key {key}',
     doc: 'Keeps a key for every tub that needs it: a tub gets it in .env when its tub.yaml needs lists the name and its .env has no value of its own (at once for tubs already deployed, and at every deploy). Replacing a key replaces it in every tub that had the old value, recreating their running services. The value is never shown again. Answers {key, about?, length, setAt, replaced, tubs: [{name, applied?, error?}]}.',
-    input: { key: s.str('the variable name, such as OPENAI_API_KEY'), value: s.str('the key itself'), about: s.opt(s.str('what it is, such as "OpenAI, Braven\'s account"; empty clears it')) },
-    run: (i, c, d) => d.store.setSharedKey(i.key, i.value, { ...(i.about !== undefined ? { about: i.about === '' ? null : i.about } : {}), by: c.by }),
+    input: { key: s.str('the variable name, such as OPENAI_API_KEY'), value: s.str('the key itself'), about: s.opt(s.str('what it is, such as "OpenAI, Braven\'s account"; empty clears it')), create: s.opt(s.bool('only when it is not kept yet: 409 instead of replacing')) },
+    run: (i, c, d) => d.store.setSharedKey(i.key, i.value, { ...(i.about !== undefined ? { about: i.about === '' ? null : i.about } : {}), ...(i.create ? { create: true } : {}), by: c.by }),
   }),
   action({
     id: 'keys.remove', method: 'DELETE', path: '/v1/keys/:key', group: 'settings',

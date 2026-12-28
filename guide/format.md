@@ -19,7 +19,8 @@ auth: shebang                         # sign-in for the app's users; see the acc
 account: /settings/account            # the app's account page; required with auth: shebang
 shebang: [mqtt, turn, email]          # Shebang services; see the services topic
 # relay: [mqtt, turn]               # Use instead of shebang for a fleet relay. See the relay topic.
-needs: [SMTP_HOST, {key: API_KEY, about: from the provider's settings, required: true}]  # .env keys the owner must fill; shared keys of these names fill them (keys); required: no deploy without it
+needs: [SMTP_HOST, {key: API_KEY, about: from the provider's settings, required: true}]  # .env keys the app needs from outside; required: it does not start without it
+setup: [...]                          # what to ask the owner before the first start; see Setup below
 tasks: [{name: digest, service: app, command: "php artisan digest", schedule: "0 8 * * *"}]  # scheduled commands
 tags: [media]                         # filing on the owner's tubs page
 group: Media
@@ -28,14 +29,16 @@ widgets: [...]                        # see Widgets below
 pages: [...]
 ```
 
-- `needs` lists the .env keys the app can't run without and init can't
-  make (an outside API key, a mail server). A deploy with one empty warns,
-  and the dashboard's environment editor asks for it. Set them with `env
-  <tub> KEY=value --apply`. `{key: API_KEY, required: true}` makes it a
-  must: a deploy with it empty is refused, naming the key, before anything
-  is built or changed. Deploys never carry the folder's .env, so give a new
-  tub its value with `deploy <dir> --add-env <file>` (keys the tub has no
-  value for yet; it never replaces one) or as a shared key (`keys`).
+- `needs` lists the .env keys that `init` can't generate (an outside API key,
+  a mail server). Tubs asks for the empty ones. Mark a key `required: true`
+  (`{key: API_KEY, required: true}`) to keep the app from starting without
+  it. If an update needs a missing required key, the current version keeps
+  running until the key is there and the update succeeds. Fill in what you know with `env
+  <tub> KEY=value --apply`, or at the first deploy with `deploy <dir>
+  --add-env <file>` (keys the tub has no value for yet; it never replaces
+  one). Deploys never carry the folder's .env. A shared key (`keys`) of the
+  same name fills it in the owner's own tubs; in an app from the catalogue
+  or somebody else's repository, the owner is asked first.
 - `tasks` run a command in a running service on a schedule: five-field
   cron (`*/15 * * * *`, `0 3 * * mon`) or `@hourly`, `@daily`, `@weekly`,
   `@monthly`, in the instance's time zone. `command` is a shell line, or a
@@ -47,6 +50,40 @@ pages: [...]
   `core` puts it in tubs core (infrastructure the owner rarely opens: a
   reverse proxy, a DNS server, a backup job), and `hidden` puts it under
   Hidden.
+
+## Setup
+
+What an app needs from its owner before it can run: a decision, a key, an
+account somewhere else. Tubs asks one step at a time in a popup. If a step is
+required, the app starts after the last one. Write `setup` when an app
+is meant for other people, or when names in `needs` don't explain themselves.
+
+```yaml
+setup:
+  - { type: choice, key: PLAN, title: How should people pay?, required: true,
+      options: [{ value: once, label: Once }, { value: monthly, label: Every month, about: They can stop any time }] }
+  - { type: text, key: SHOP_NAME, title: What is your shop called?, placeholder: My shop }
+  - { type: secret, key: STRIPE_SECRET_KEY, title: Your Stripe key, url: "https://dashboard.stripe.com/apikeys", required: true }
+  - { type: todo, title: Turn on payouts, about: Stripe asks for your bank account, url: "https://dashboard.stripe.com/settings/payouts" }
+  - { type: card, card: tub-addresses }
+```
+
+- `choice` (2 to 8 options, `many: true` for several, joined by commas),
+  `text` and `secret` write their answer to `key` in .env. Use `secret` for
+  anything private: Tubs hides what the owner types.
+- `todo` is something to do elsewhere. `card` opens a Tubs settings card: `github`,
+  `services` (Shebang services) or `tub-addresses`.
+- `about` is one line of help and `url` an https page to open. Write for a
+  person who has never seen the app: short, plain, no variable names.
+- `required: true` has no Skip, and a new app stays off until it is done.
+  Everything else can be skipped, so give it a default in the app.
+- At most 12 steps. Ask only what you can't generate (`init`) or default.
+  Keys in `needs` without a step are asked for together at the end.
+- Tubs skips keys that already have a value.
+
+After a deploy, `setup` in the answer lists what is left and `link` opens it.
+Set what you know with `env <tub> KEY=value --apply` and give the owner the
+link for the rest. `do tub.setup name=<tub>` lists what is still open.
 
 ## Private networks
 

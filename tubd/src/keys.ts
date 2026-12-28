@@ -70,7 +70,7 @@ export class SharedKeys {
     return new Map(Object.entries(keys).map(([k, v]) => [k, v.value]));
   }
 
-  async set(key: string, value: string, o: { about?: string | null; by?: string } = {}): Promise<SharedKeyView & { replaced: boolean }> {
+  async set(key: string, value: string, o: { about?: string | null; by?: string; create?: boolean } = {}): Promise<SharedKeyView & { replaced: boolean }> {
     if (!ENV_KEY.test(key)) throw new TubError(400, `${key} is not a variable name: letters, digits and _, not starting with a digit`);
     if (typeof value !== 'string' || value === '') throw new TubError(400, 'value is the key itself, not empty');
     if (/[\r\n\0]/.test(value)) throw new TubError(400, 'the value has a line break; .env holds one line per value');
@@ -79,6 +79,7 @@ export class SharedKeys {
     return this.serial(async () => {
       const keys = await this.load();
       const had = keys[key];
+      if (had && o.create) throw new TubError(409, `Shared keys has ${key} already, so it was left as it is`);
       if (!had && Object.keys(keys).length >= MAX_KEYS) throw new TubError(409, `the instance keeps at most ${MAX_KEYS} shared keys`);
       const about = o.about === null ? undefined : (o.about ?? had?.about);
       keys[key] = { value, ...(about ? { about } : {}), setAt: new Date().toISOString(), ...(o.by ? { setBy: o.by } : {}) };

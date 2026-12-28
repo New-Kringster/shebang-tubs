@@ -143,12 +143,12 @@ try {
     await page.locator(`${tub('notes')} .menu > .btn`).click();
     await page.locator('.menu.open .menu-item', { hasText: 'Move to folder' }).click();
     await page.waitForSelector('.folder-choice');
-    assert.deepEqual(await page.locator('.folder-choice').allInnerTexts(), ['Games', 'Media', 'New folder']);
-    await page.locator('.folder-choice', { hasText: 'Media' }).click();
+    assert.deepEqual(await page.locator('.folder-choice :is(.folder-card-name, strong)').allInnerTexts(), ['Games', 'Media', 'New folder']);
+    await page.locator('.folder-choice .folder-card-name', { hasText: 'Media' }).click();
     await page.waitForSelector('.folder-section .tile[data-tub="notes"]');
     await page.locator(`${tub('notes')} .menu > .btn`).click();
     await page.locator('.menu.open .menu-item', { hasText: 'Move to folder' }).click();
-    await page.locator('.folder-choice', { hasText: 'No folder' }).click();
+    await page.locator('.folder-picker .btn', { hasText: 'Take out of folder' }).click();
     await page.waitForSelector('.fleet-rest .tile[data-tub="notes"]');
 
     // Removing the folder leaves its tubs.

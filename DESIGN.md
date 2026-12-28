@@ -122,7 +122,7 @@ The workspace fills the browser window. Keep one gutter around the panels. The o
 
 ## Elevation & Depth
 
-Use the rim around the workspace and a quiet inset highlight on panels. Put fields and tracks in dark wells. Give menus a solid surface and a shadow to separate them from the page. Reserve backdrop blur for an open popup.
+Use the rim around the workspace and a quiet inset highlight on panels. Put fields and tracks in dark wells. Give menus a solid surface and a shadow to separate them from the page. They open in the top layer, so no box around the button cuts them off, and never need a `z-index`. Reserve backdrop blur for an open popup.
 
 ## Popups
 
@@ -137,6 +137,8 @@ A popup is words and fields on the darkened page: no card, icon, X or Cancel. Us
 - Going back to an earlier build, publishing one and stopping a preview ask one question and nothing else, with a borderless Cancel beside the action (`confirmDialog` with `cancel`).
 - Deleting something you can see on the page hangs it over the dustbin: `bin` in `confirmDialog`, or `dustbin` from [bin.js](tubd/web/bin.js). It is the exact thing from the page, lifted off it, never a redrawn one. Pulling it into the bin and letting go deletes it, the button does the same, and closing the popup sends it back. The lid stays shut until everything the popup asks for is filled in.
 - Keep the fact when an action deletes data, ends access or exposes something.
+- Agent requests open in a popup ([summon.js](tubd/web/summon.js)). The agent's name is always in the small line, so nobody takes it for Tubs asking. It shows the real card from Settings, never a copy of it. It opens by itself only when the owner is doing nothing else; otherwise it waits in the bar. Presses in its first 0.8 seconds do nothing. Agents ask questions in their own chat; here they only bring settings and keys.
+- An app's setup uses the same popup, one step at a time, with the app's name in the small line. Closing it keeps the answers from finished steps, and the app's page says **Finish setup**. The last button says **Start** when the app starts after it. A saved key is offered, never picked for the owner.
 - Terminals, logs and other tools draw their own window (`plain` false).
 
 ## Shapes
@@ -174,7 +176,7 @@ On the Nightly channel the overview is at night: an aurora, a moon and its light
 
 Activity uses seven rows of hourly squares, with today at the bottom. A square fills with dots as the hour gets busier. Open history for one full-width chart with a range selector, latest value, average and peak. Keep the two-hour CPU and memory samples consistent with the resource cards.
 
-Keep Tubs core in the toolbar. A folder looks like a folder, the same one in the CDN and above the tubs: `folderCard` draws a tab and back, up to three sheets for what it holds, and a front with its name. A tub's sheet is its icon in its color, or its app's logo. Folders are yellow until someone picks a color at the top of their menu, and `folderGlyph` shows that color beside the name everywhere else. Opened from its card, its tubs come out of it one after another, each logo from its sheet to its tile, and go back in when it closes. The folder can be used throughout, a second press or Escape does not wait, and under reduced motion it simply opens. Kept open, a folder is a section with a heading and its tubs beneath, above the rest. Hold a tile to move it. Past another tile's middle it takes that place; held over the middle of a folder or a tub it joins it, and the tile that will take it lights up. Outside its own folder it comes out. Every drag has a menu item that does the same. Say "folder" in the interface; `group` is its name in tub.yaml and the API.
+Keep Tubs core in the toolbar. A folder looks like a folder, the same one in the CDN and above the tubs: `folderCard` draws a tab and back, up to three sheets for what it holds, and a front with its name. A tub's sheet is its icon in its color, or its app's logo. Folders are yellow until someone picks a color at the top of their menu, and `folderGlyph` shows that color beside the name everywhere else. Opened from its card, its tubs come out of it one after another, each logo from its sheet to its tile, and go back in when it closes. The folder can be used throughout, a second press or Escape does not wait, and under reduced motion it simply opens. Kept open, a folder is a section with a heading and its tubs beneath, above the rest. Hold a tile to move it. Past another tile's middle it takes that place; held over the middle of a folder or a tub it joins it, and the tile that will take it lights up. Outside its own folder it comes out. Every drag has a menu item that does the same. Choosing a folder for a tub shows those same folders, never a list of names. The one picked takes the tub's icon in while the others step back, then travels to its place on the page behind and becomes the folder there, or its small icon where that is all the page shows. Say "folder" in the interface; `group` is its name in tub.yaml and the API.
 
 Dim paused and stopped tubs while keeping their actions legible. Size action groups to fit their controls.
 
@@ -207,7 +209,7 @@ The [network map](tubd/web/mesh/map.js) should feel like plugging in real equipm
 
 ### Background
 
-The aquarium shows in full only on the sign-in screens. Keep it dim behind other pages and off the Overview. Text over it needs a solid or blurred panel.
+The aquarium shows in full only on the sign-in screens. Keep it dim behind other pages and off the Overview. A switch in Settings › General hides it everywhere for that browser, so every page has to work on plain black too. Text over it needs a solid or blurred panel.
 
 ### Actions and navigation
 
@@ -222,8 +224,8 @@ Use `icon(name, size)` on the 24-unit grid. Give icon buttons accessible names a
 - Addresses is a drawing, not a list: the home network on the left, the tub with a row for each service in the middle, the internet on the right. A line runs from each address to the service it reaches, solid and moving while it answers, dotted when paused or stopped. On a phone the columns stack and the lines run down the left edge. Details open in a popup.
 - Environment is read before it is changed: what still needs a value first, then settings in plain sight, then secrets as dots. A value turns into a field when pressed. What Tubs fills in is folded away.
 - A limit is a tank: how full it is now, with the limit as its rim. No limit is a dotted rim. Under each tank a strip shows the whole machine: this tub, everything else, and what is free.
-- Automation is a drawing too: the repository on the left, the tub and its previews on the right, in the branch colours of Deploys. Each switch sits on the line it opens or closes, and a line that is off breaks into dots. What changes at once is a switch in the drawing, never a row that opens a popup.
-- A task is a ring that fills up until its next run, with the button to run it now in the middle, its schedule in words, and its last 20 runs as bars, as tall as they took long. A bar opens what that run printed. Never list runs as rows of text.
+- Deploys from GitHub is one repository and three switches, so keep it that simple. GitHub's mark is the moon over the sea, whole while pushes deploy and dots while they don't, with the repository and branch beside it. Each switch has an icon in a disc before its words, white while on and grey while off. Everything rarer is in its menu. Braven found a map of it too much: draw a map only where things connect to several others, as in Addresses.
+- A task is a ring that fills up until its next run, with the button to run it now in the middle, whose tip says when that is (on a phone, the words under the ring do), its schedule in words, and its last 20 runs as bars, as tall as they took long. A bar opens what that run printed. Never list runs as rows of text.
 - Put something new in the card people would look for it in before adding a card, a page or a tab. Fold away what is rarely used.
 - The menu beside the tub's name holds only what you do to the running tub, such as Restart and Pause. Export and Delete are in Settings › General. Web addresses are in Settings › Addresses.
 - Leave out parts Tubs runs for itself, such as the private network's own service.
@@ -254,7 +256,11 @@ Use six pages in a menu on the left: General, Account, Apps, Network, Agents and
 - Row text starts in one of two places: level with the heading, or beside a 32 px mark. Give a mark only to a person or a brand. Do not add an icon to decorate a name.
 - Use one outlined button style in rows. Keep the white button for something waiting to be done, such as Update now.
 - Show the connected identity once with its provider mark and action. Keep sign-in and service connections separate. Place the services account below all service controls.
+- Visitors' countries are a globe or a flat map, whichever was last chosen, with the list beside it ([world.js](tubd/web/world.js)). They are one sheet: the globe opens and flattens into the map, and rolls up again. A country they came from is solid, brighter for more of them; the rest of the land is dots. A place as small as Singapore gets a ring. Pointing at a row turns the globe to it. [land.js](tubd/web/land.js) is made by `scripts/land.ts`.
+- Whether a tub's visits are counted is that tub's own setting, in the Visitors card beside its addresses. The instance has no Analytics section.
 - Shebang services are one list, whatever opened them: say Beta once, beside the heading, with a note on what it gives. A service's row is its mark, its name, what it is for and its switch. Pressing the row opens the apps that use it and its limits, so neither needs a button or a tag on the row. A reading shows only once something is used, and names its limit only when that is near. Usage and limits holds every total.
+- Network is Web addresses, Mesh, App services, Connect and Sharing. Mesh is one row: where it runs, how many devices, its switch. App services (MQTT, TURN, Port relay, Email) are rows of the same kind as Shebang services, built with `serviceRow`: always the same four in the same places, each with the number of apps using it and either its switch or Set up. Where a service runs, its address, its limits and Configure are in the popup its row opens, never on the page.
+- When a setting can't be changed from here, say where it can and link there. Never leave a card with nothing to press if there is a place to send people.
 - Never leave a button or a line on its own under a row. Give it a row with a name, or fold it into the row it belongs to.
 - Use the instance image on Home, on the phone’s Overview button and in its own card in General. The sailor hat is the default. A camera badge marks the editable image there. Reuse the tub icon picker for library icons, colours and uploads.
 - Pair the account holder’s photo or initial with a small Shebang badge at the lower right. Reserve the standalone logo for provider actions. Show Manage account for a Shebang session, and keep verification inside the provider’s own frame.
