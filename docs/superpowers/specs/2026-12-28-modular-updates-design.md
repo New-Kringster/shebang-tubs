@@ -15,6 +15,8 @@ Of 178 code changes between 1 and 28 December 2026, 49 touched only the dashboar
 - A warning shows before an update begins, and it can be postponed or cancelled.
 - A nice loading screen shows while Tubs updates. When it reconnects, people are back where they were.
 - One update is a list of parts (approach 1 below).
+- Tub traffic that passes through tubd moves to a container of its own, so core updates stay patches.
+- Nightly builds publish themselves each night, with a signing key of their own. Only Braven holds the stable key.
 
 Everything else in this document is a proposal.
 
@@ -46,7 +48,8 @@ Everything else in this document is a proposal.
 | Part | Holds | Replacing it | Kind |
 |---|---|---|---|
 | `dashboard` | `tubd/web` | tubd serves the new files. No restart. | Patch |
-| `core` | the `tubd` image | tubd restarts. The dashboard, API, CDN and `/_shebang/` analytics stop briefly. | Patch, unless a tub's traffic passes through tubd (below) |
+| `core` | the `tubd` image | tubd restarts. The dashboard, API, CDN and `/_shebang/` analytics stop briefly. | Patch |
+| `forwarder` | new: carries tub traffic that passes through tubd today | Those addresses drop briefly | Release for the tubs behind it, patch if there are none |
 | `addresses` | Caddy, cloudflared and frpc versions | New connectors start | Patch if the new one runs before the old one stops, else a release for the tubs behind it |
 | `sites` | the workerd runtime | The shared sites container restarts | Release for the shared sites |
 | `gateway` | the mesh gateway and its client | The gateway and each mesh tub's `tubd-mesh` restart, and the app with it | Release for the running tubs on it |
@@ -55,7 +58,7 @@ Everything else in this document is a proposal.
 
 - **The kind is worked out on each instance,** from the parts that differ and the tubs running there. With no tub on the mesh, a new gateway is a patch. So one version can be a patch on one machine and a release on another, and announcements and version numbers never say which it is.
 - **The core counts as a patch** even though the CDN stops while it restarts, because the tubs stay up. Tubs whose files come from the CDN miss them for those seconds.
-- **Traffic through tubd (open, Braven decides).** Two kinds of address are carried by tubd itself, so a core restart drops them: a worker's tub published through the leader (`fleet-tunnel.ts`), and an address shared through a friend's relay (`relay/forward.ts`). By Braven's rule that makes a core update a release on those instances. Either it stays that way, or that traffic moves to a small container of its own that core updates leave alone.
+- **The forwarder** takes over two kinds of address that tubd carries itself: a worker's tub published through the leader (`fleet-tunnel.ts`), and an address shared through a friend's relay (`relay/forward.ts`). It runs only on instances that use either, on both ends of a fleet connection. tubd still decides who may connect and hands it the routes. While tubd is down it keeps the routes and connections it has, accepts visitors on them, and reconnects a dropped link, but takes no new routes. When tubd returns, it applies anything revoked in between. Moving to it drops those addresses once, so that update is a release for them. Until an instance has it, a core update there is a release for the tubs affected.
 - **Files the core reads from `tubd/web`** belong to both parts: `services-terms.js`, which records what the owner agreed to, and the styles and images `remote-ui.ts` copies. Changing one always includes the core.
 - **Cloudflare Tunnel** accepts two connectors at once, so it can overlap. Caddy holding ports 80 and 443, and frpc holding its names, can't be assumed to. Treat them as releases unless a test shows no dropped requests.
 - **A stopped or paused tub** is not restarted and doesn't make an update a release. It gets the new part when it next starts.
@@ -69,11 +72,11 @@ Today it does. When tubd starts and the gateway image has changed, `refreshHubSi
 - **The signed list** names the version, channel, expiry and every part, each with its content hash, size and download address, and the oldest version of other parts it `needs`. It extends today's `tubd.json` and keeps its Ed25519 signature. The public key ships in the core.
 - **Every list is complete.** Unchanged parts keep their hash and download address, so an instance can skip versions and fetch only what differs.
 - **Making one:** `ops/build-release.mjs` builds from a clean commit and includes every changed part. `--parts dashboard,core` picks some, and the rest stay as last published. The tests run against exactly the combination being published, and a part whose `needs` aren't met stops the build.
-- **Nothing is published by a merge.** Braven publishes.
+- **Stable is never published by a merge.** Braven publishes it.
 - **Downloads** come from GitHub Releases, since the repository is public. The announcements feed stays informational. Images are built for amd64 and arm64.
-- **The signing key** is made in stage 1. Braven keeps the private half, off every instance and out of the repository.
+- **The stable signing key** is made in stage 1. Braven keeps the private half, off every instance and out of GitHub.
 - **An expired list** installs nothing, and isn't shown as an error. What is installed keeps working. Stable lists last 90 days instead of 30.
-- **Nightly (open, Braven decides).** The dashboard promises "New builds every night", but nothing builds them today. Either a nightly job publishes them with a signing key of its own, or the promise goes and nightly is published by hand.
+- **Nightly** is built by a GitHub Actions job each night, only when `main` has changed and the checks and the lab pass. It signs with a nightly key held as a secret that only that job, on `main`, can read. An instance accepts that key for the nightly channel only, so it can never sign a stable update. If it leaks, a stable update replaces it. Nightly lists last 14 days instead of 3, so a quiet week doesn't expire them. The job signs a fresh list when the current one is halfway there and nothing has changed.
 - **One build with everything inside** stays available for source builds and Tubs Desktop, which take workerd and the mesh client from the core image.
 - **Mixed updates:** patch parts install first and release parts wait for the owner. If a patch part needs a waiting one, it waits too. The version reads "0.69.0" with "Mesh gateway waiting" until both are in.
 
@@ -125,13 +128,16 @@ Every install today builds from source, so an instance needs one last update by 
 
 ## Order of work
 Each stage ships and is useful alone.
-1. **Parts:** split the image, stop the startup restarts, and build and sign lists.
+1. **Parts:** split the image, stop the startup restarts, and build and sign lists, with the nightly job.
 2. **Updater:** the helper, kinds, waiting, rollback, and Settings.
 3. **Dashboard:** the warning, the loading screen and returning to place.
+4. **Forwarder:** last, because everything before it works without it. Automatic patches just run less often on the instances it is for.
 
 ## Checks
+- The forwarder keeps serving while tubd is stopped, and drops a revoked address as soon as tubd is back.
+- An update signed with the nightly key is refused on the stable channel.
 - Unit tests for the kind of every part with and without affected tubs, mixed updates, `needs`, skipped versions, postponing, cancelling and expiry.
-- A lab on real Docker, extending `ops/upgrade-docker.mjs`, with a plain tub, a mesh tub, a shared site and public addresses. Requests run against each throughout. It fails if a patch drops a request to a tub or changes a tub's start time.
+- A lab on real Docker, extending `ops/upgrade-docker.mjs`, with a plain tub, a mesh tub, a shared site, public addresses, a tub published through a leader and one shared through a relay. Requests run against each throughout. It fails if a patch drops a request to a tub or changes a tub's start time.
 - The same lab for a broken core, a wrong signature, a full disk, and the helper killed at each step.
 - Shots on desktop and phone for the countdown, postpone, release list, loading, slow, failed and waiting states. Update `DESIGN.md`, `docs/api.md` and `docs/telemetry.md`.
 - `testtub` keeps its source builds, so updates are tried on a separate throwaway instance first.
