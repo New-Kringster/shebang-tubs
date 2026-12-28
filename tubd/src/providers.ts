@@ -364,7 +364,7 @@ export class Providers {
       // Joined only if the answer lists the added client.
       let listed: unknown[] = [];
       try {
-        listed = (JSON.parse(text) as { clients?: { client_id?: unknown }[] }).clients?.map((c) => String(c?.client_id).toLowerCase()) ?? [];
+        listed = (JSON.parse(text) as { clients?: unknown[] }).clients?.map((c) => String(c).toLowerCase()) ?? [];
       } catch {}
       if (listed.includes(added.id.toLowerCase())) return 'joined';
       throw new TubError(502, 'the shebang account answered 200 without the added client');

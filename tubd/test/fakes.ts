@@ -296,8 +296,9 @@ export function fakeAuthApis() {
       if (!s.sherlockClients.some((c) => c.client_id === String(body.client_id).toLowerCase() && c.client_secret === body.client_secret)) return json(401, { error: 'invalid_client' });
       s.joins.push({ old: id, added: body.client_id });
       s.appOf.set(body.client_id, app(id));
-      if (s.join === 'no-id') return json(200, { clients: [{ client_id: id }] });
-      return json(200, { clients: [id, body.client_id].map((client_id) => ({ client_id })) });
+      // Plain IDs, as documented (shebang-services platform/docs/account/sign-in-by-redirect.md).
+      if (s.join === 'no-id') return json(200, { clients: [id] });
+      return json(200, { clients: [id, body.client_id] });
     }
     if (url.host === 'auth.shebang.pro' && url.pathname === '/oauth/v1/suite') {
       const [id, secret] = Buffer.from(/^Basic (.+)$/.exec(auth ?? '')?.[1] ?? '', 'base64').toString().split(':').map((h) => decodeURIComponent(h ?? ''));

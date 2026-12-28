@@ -626,7 +626,10 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
     }
     if (p === '/embed/signin') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-      return res.end(fakeEmbed(u.searchParams));
+      // shebang's page is on another address; this one is on the dashboard's own, where the dashboard takes a
+      // page that loads before it says "ready" for tubd's error. So it finishes loading after its messages.
+      res.write(fakeEmbed(u.searchParams));
+      return void setTimeout(() => res.end(), 250);
     }
     if (opts.host === undefined && p === '/agent-host-preview' && req.method === 'GET') {
       res.writeHead(303, { location: '/#/welcome/7', 'set-cookie': 'mock=agent-host; Path=/; SameSite=Strict' });

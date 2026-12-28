@@ -1475,7 +1475,7 @@ tubd-style { display: none; }
 .sherlock-skel-row { display: flex; gap: 8px; margin-top: 4px; }
 .skel-pill.half { flex: 1; height: 40px; }
 .sherlock-fallback { display: grid; gap: 12px; justify-items: center; text-align: center; }
-.sherlock-fallback p { margin: 0; text-wrap: pretty; }
+.sherlock-fallback p { margin: 0; text-wrap: pretty; overflow-wrap: anywhere; }
 .sherlock-fallback .linkish { font: inherit; color: var(--ink-2); }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
