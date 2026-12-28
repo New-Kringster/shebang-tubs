@@ -11,7 +11,8 @@ export function layout(width, height) {
   // The surface at 0% and at the top of the scale.
   const [low, high] = phone ? [352, 262] : [tall * 0.575, tall * 0.4];
   const left = width - size - (phone ? 18 : wide ? 96 : 40);
-  return { width, height: tall, phone, wide, pad: phone ? 20 : 32, size, left, low, high, now: Math.round(left + size * 0.3) };
+  // The week runs the whole width, so the present is the right edge.
+  return { width, height: tall, phone, wide, pad: phone ? 20 : 32, size, left, low, high, now: width };
 }
 /** @typedef {ReturnType<typeof layout>} Layout */
 

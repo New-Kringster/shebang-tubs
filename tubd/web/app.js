@@ -7,7 +7,7 @@ import { endpointPicker, rackColor, vlanInk } from './mesh/vlan.js';
 import { area as dotArea, colors, cores as coreSquares, dissolve, Dots, play, tank, TANK } from './dots.js';
 import { nightfall } from './night.js';
 import { crossing, picture } from './pictures.js';
-import { calmScene, channelScene, setupScene, starScene, updateTrack } from './scene.js';
+import { calmScene, channelScene, setupScene, starScene } from './scene.js';
 import { drawSea } from './tide.js';
 import { pressure, pressureBands } from './pressure.js';
 import { aquarium } from './aquarium.js';
@@ -3937,7 +3937,7 @@ const SETTINGS_NAMES = /** @type {[string, string][]} */ ([
   ['updates', 'Updates'], ['connect', 'Connect'],
   ['public', 'Web addresses'], ['signin', 'Sign-in for your apps'], ['services', 'Shebang services'], ['analytics', 'Analytics'],
   ['account', 'Your account'], ['github', 'GitHub'], ['snapshots', 'Snapshots'], ['offsite', 'Off-site copies'], ['alerts', 'Alerts'],
-  ['rules', 'House rules'], ['keys', 'Shared keys'], ['mesh', 'Mesh and relay'], ['sharing','Sharing'], ['disks', 'Disks'], ['agents', 'Connected agents'], ['key', 'Instance API key'], ['about', 'About this instance'],
+  ['rules', 'House rules'], ['keys', 'Shared keys'], ['mesh', 'Mesh and relay'], ['sharing','Sharing'], ['disks', 'Disks'], ['agents', 'Connected agents'], ['key', 'Instance API key'], ['about', 'About this instance'], ['profile', 'Name and icon'],
 ]);
 
 /** @typedef {{ label: string, sub?: string, ic: string, words: string, go: () => void, rank: number, tool?: string }} GoItem */
@@ -6333,7 +6333,7 @@ function niceTop(v) {
  * @typedef {{ machine: MachineNow, history?: { at: number[], cpuPercent: number[], memoryPercent: number[] }, tubs: { name: string, containers: number, cpuPercent: number, memoryBytes: number, diskBytes: number | null }[], docker?: { type: string, bytes: number, reclaimableBytes: number }[] }} MachineStatsAnswer
  */
 
-/** A square for each core, filling with dots as it works. @param {number[]} load each 0-100 */
+/** A square for each core, greener as it works. @param {number[]} load each 0-100 */
 function coreSheet(load) {
   const sheet = new Dots(Math.min(320, Math.ceil(load.length / Math.max(1, Math.round(load.length / 24))) * 18), Math.max(1, Math.round(load.length / 24)) * 18);
   coreSquares(sheet, 0, 0, sheet.w, sheet.h, load.map((v) => v / 100));
@@ -13724,26 +13724,29 @@ async function showSettings(open) {
   }
   repo.addEventListener('click', () => window.addEventListener('focus', checkStar, { once: true }));
   const pool = inst.networks;
-  const rename = btn('pencil', 'Rename', { class: 'btn btn-small', onclick: () =>
-    inst.dashboard && renameDialog(inst.dashboard, inst.dashboard.host?.split('.').slice(1).join('.'), () => showSettings('about')) });
+  const profile = fold('server', 'Name and icon');
+  profile.el.classList.add('set-profile');
+  profile.body.append(h('div', { class: 'profile-card' },
+    h('button', { type: 'button', class: 'instance-edit', 'aria-label': 'Change instance icon', 'data-tip': 'Change instance icon', onclick: () =>
+      iconDialog({ ...inst.profile, name: inst.name || '' }, () => showSettings('profile'), true) },
+      dashboardMark(inst.profile), h('span', { class: 'instance-camera' }, icon('camera', 17))),
+    h('strong', { class: 'profile-name' }, inst.name || 'This server'),
+    inst.dashboard ? btn('pencil', 'Rename', { class: 'btn', onclick: () =>
+        inst.dashboard && renameDialog(inst.dashboard, inst.dashboard.host?.split('.').slice(1).join('.'), () => showSettings('profile')) }) : null));
   // Kept off the picture, which people post.
-  const own = () => ({
-    row: identityCard(h('button', { type: 'button', class: 'instance-edit', 'aria-label': 'Change instance icon',
-      'data-tip': 'Change instance icon', onclick: () => iconDialog({ ...inst.profile, name: inst.name || '' }, () => showSettings('about'), true) },
-      dashboardMark(inst.profile), h('span', { class: 'instance-camera' }, icon('camera', 12))), inst.name || 'This server', 'Name and icon', ...(inst.dashboard ? [rename] : [])),
-    facts: h('div', { class: 'settings-facts' },
-      settingFact('Tub address', inst.hostAddress, iconBtn('copy', 'Copy address', { onclick: () =>
-        navigator.clipboard.writeText(inst.hostAddress).then(() => toast('Address copied'), () => toast('Copy unavailable', 'bad')) })),
-      settingFact('Tub ports', inst.portRange.join('–')),
-      pool ? settingFact('Networks free', pool.free + ' of ' + pool.total) : null),
-  });
+  const facts = () => h('div', { class: 'settings-facts' },
+    settingFact('Tub address', inst.hostAddress, iconBtn('copy', 'Copy address', { onclick: () =>
+      navigator.clipboard.writeText(inst.hostAddress).then(() => toast('Address copied'), () => toast('Copy unavailable', 'bad')) })),
+    settingFact('Tub ports', inst.portRange.join('–')),
+    pool ? settingFact('Networks free', pool.free + ' of ' + pool.total) : null);
 
   const asFold = (/** @type {HTMLElement} */ el) => /** @type {HTMLDetailsElement} */ (el);
   // What is used least sits last on its page.
   const page = settingsPages([
     { id: 'general', title: 'General', icon: 'gear', about: 'Name, updates and alerts', secs: [
       { id: 'about', el: about.el },
-      { id: 'updates', el: asFold(updatesCard(own, scene.night)) },
+      { id: 'profile', el: profile.el },
+      { id: 'updates', el: asFold(updatesCard(facts, scene.night)) },
       { id: 'source', el: source.el },
       { id: 'alerts', el: asFold(alertsCard(false)) },
     ] },
@@ -13897,8 +13900,8 @@ function shareSetup(scene, name) {
   void draw();
 }
 
-/** @param {() => { row: HTMLElement, facts: HTMLElement }} own this instance's own rows @param {(on: boolean) => void} night the channel picked, so the scene above can follow it */
-function updatesCard(own, night) {
+/** @param {() => HTMLElement} facts this instance's own readings @param {(on: boolean) => void} night the channel picked, so the scene above can follow it */
+function updatesCard(facts, night) {
   const s = fold('refresh', 'Updates', false);
   let generation = 0;
   const load = async () => {
@@ -13910,7 +13913,9 @@ function updatesCard(own, night) {
       const p = data.policy ?? r.policy ?? { channel: 'stable', automatic: false, start: 2, end: 4 };
       const active = data.online && !data.pending;
       const available = active && r.configured && r.channel === p.channel && r.available;
-      const status = data.pending ? 'Request queued' : r.configured===false ? 'Installer not configured' : !data.online ? 'Waiting for updater' : available ? 'Version ' + available + ' available' : r.message || 'Ready';
+      const status = data.pending ? { check: 'Check requested', rollback: 'Rollback requested' }[/** @type {string} */ (data.pending.command)] ?? 'Update requested' :
+        r.configured===false ? 'No updater installed' : !data.online ? 'Waiting for the updater' : available ? available + ' is ready' :
+        r.message ? 'No update ready' : r.channel === p.channel ? 'Up to date' : 'Not checked yet';
       s.status(status, data.online ? 'ok' : 'off');
       const channels = [['stable', 'Stable Beta'], ['nightly', 'Nightly Beta']];
       /** @param {string} label @param {string[][]} choices @param {string} value */
@@ -13919,19 +13924,27 @@ function updatesCard(own, night) {
       const hours = Array.from({ length: 25 }, (_, i) => [String(i), String(i).padStart(2, '0') + ':00']);
       let channel=p.channel;
       /** @type {Record<string, string>} */
-      const about = { stable: 'Tested releases', nightly: 'Early builds, every night' };
+      const about = { stable: 'Tested releases', nightly: 'New builds every night' };
       const skies = channels.map(([id]) => channelScene(id === 'nightly'));
+      const unsaved = h('div', { class: 'release-foot', hidden: true }, h('small', {}, 'Save to switch'));
       const follow = () => {
         channels.forEach(([id], i) => skies[i]?.set(channel === id));
+        unsaved.hidden = channel === p.channel;
         night(channel === 'nightly');
       };
-      const choices = h('div', { class: 'release-options', role: 'radiogroup', 'aria-label': 'Release channel' },
-        channels.map(([id = '', label = ''], i) => h('label', { class: 'release-choice', dataset: { channel: id },
+      // The channel in use carries the version it put here, and the way to the next one.
+      const installed = (/** @type {string} */ label) => h('div', { class: 'release-foot' },
+        h('span', { class: 'release-version' }, h('strong', {}, 'Tubs ' + label.replace(' Beta', '') + ' ' + data.version),
+          h('small', { role: 'status' }, data.pending ? icon('loader', 14) : null, status)),
+        data.pending ? btn('x', 'Cancel', { class: 'btn', onclick: () => request('cancel') }) : available ? update : check);
+      const choices = () => h('div', { class: 'release-options', role: 'radiogroup', 'aria-label': 'Release channel' },
+        channels.map(([id = '', label = ''], i) => h('div', { class: 'release-choice', dataset: { channel: id },
           onpointerenter: () => skies[i]?.look(true), onpointerleave: () => skies[i]?.look(false) },
           skies[i]?.el,
           h('input', { type: 'radio', name: 'release-channel', value: id, checked: channel === id, disabled: !!data.pending, 'aria-label': label, onchange: () => { channel = id; follow(); } }),
           h('span', { class: 'release-name' }, h('strong', {}, label.replace(' Beta', '')), h('small', {}, about[id])),
-          h('span', { class: 'release-on', 'aria-hidden': 'true' }, icon('check', 15)))));
+          h('span', { class: 'release-on', 'aria-hidden': 'true' }, icon('check', 18)),
+          id === p.channel ? installed(label) : unsaved)));
       follow();
       const duration=h('small',{class:'window-duration','aria-live':'polite'});
       const start = pick('Start hour UTC', hours.slice(0,24), String(p.start));
@@ -13963,8 +13976,8 @@ function updatesCard(own, night) {
         await api('POST','/v1/updates/request',{command});
         await load();
       };
-      const check = btn('refresh', 'Check for updates', { class:'btn btn-small', disabled:!active || !r.configured, onclick:()=>request('check') });
-      const update = btn('download', 'Update now', { class:'btn btn-primary btn-small', disabled:!active || !available, onclick:()=>request('update') });
+      const check = btn('refresh', 'Check for updates', { class:'btn', disabled:!active || !r.configured, onclick:()=>request('check') });
+      const update = btn('download', 'Update now', { class:'btn btn-primary', disabled:!active || !available, onclick:()=>request('update') });
       const back = btn('undo', 'Roll back', { class:'btn btn-small btn-quiet', disabled:!active || !r.previous, onclick:()=>request('rollback') });
       function sync() {
         const from=Number(start.value),to=Number(end.value);
@@ -13983,26 +13996,22 @@ function updatesCard(own, night) {
         back.disabled=dirty||!active||!r.previous;
       }
       const message=data.pending ? 'Waiting for the external updater. Cancelling cannot stop work already started.' :
-        r.configured===false ? 'Settings are saved. This machine needs an updater to verify and install releases.' :
-        !data.online ? (r.at ? 'Last check-in '+ago(r.at)+'. Installation is paused.' : 'No check-in yet. You can still save preferences.') : r.message;
+        r.configured===false ? 'Settings saved. Install an updater to check and install releases.' :
+        !data.online ? (r.at ? 'The updater last checked in '+ago(r.at)+'. Installation is paused.' : 'No check-in yet. You can still save preferences.') : r.message;
       const last=r.history?.[0];
-      const mine = own();
       const form = h('div',{class:'update-box',onchange:sync},
         h('div',{class:'update-row'},h('span',{},h('strong',{},'Automatic updates'),duration),hoursBox,auto),
-        h('div',{class:'update-row release-row'},h('span',{},h('strong',{},'Release channel')),choices),
-        mine.row,
         moreRows('Details and history',last?'Last change '+ago(new Date(last.at).toISOString()):'',
-          mine.facts,
+          facts(),
           ...projects,
           ...(r.history?.length ? r.history.map((/** @type {{at:number,text:string}} */ item)=>h('div',{class:'update-row'},h('span',{},item.text),h('small',{},new Date(item.at).toLocaleString()))) :
             [h('p',{class:'muted small set-none'},'No updates recorded yet.')]),
           r.previous ? minorRow('Go back to '+r.previous,'Pauses automatic updates.',back) : null));
       sync();
-      const first = identityCard(null, available && !data.pending ? 'Tubs '+available+' is ready' : 'Tubs '+data.version, available && !data.pending ? 'You have '+data.version : status,
-          data.pending ? btn('x','Cancel request',{class:'btn btn-small',onclick:()=>request('cancel')}) : available ? update : check);
-      if (available || data.pending) first.querySelector('.identity-copy')?.after(h('div', { class: 'track' }, updateTrack(!!data.pending)));
+      const picker = choices();
+      picker.addEventListener('change', sync);
       renew(s.body, h('div',{class:'update-panel'},
-        first,
+        picker,
         !data.pending && r.configured!==false && data.online && !r.message ? null : h('p',{class:'muted'}, message),
         form,
         save));
