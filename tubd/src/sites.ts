@@ -24,8 +24,6 @@ export const WORKERD_VERSION = '1.20261209.1';
 export const ESBUILD_VERSION = '0.28.2';
 /** The image every site runs on, made from tubd's own copy of workerd. */
 export const SITES_IMAGE = `shebang-tubs/sites:${WORKERD_VERSION}`;
-/** workerd needs glibc, so not tubd's Alpine: distroless's C runtime, pinned. */
-const SITES_BASE = 'gcr.io/distroless/cc-debian12@sha256:e5d81ddde149641e2a9ba55be4545bc125c67de07508b03ba4c22e6eb0ded5aa';
 /** The port workerd listens on inside the site's container. */
 export const SITE_PORT = 8080;
 /** Where workerd keeps KV and its cache: in the tub's data/, so snapshots and export carry it and history doesn't. */
@@ -40,7 +38,8 @@ export const NEVER_SERVED = ['.env', '.env.*', 'compose.yaml', 'compose.override
 /** Folders whose files are never a site's assets. */
 const PRIVATE_DIRS = ['data', 'restore', 'images', '.git'];
 
-const DOCKERFILE = `FROM ${SITES_BASE}
+/** The site image's recipe. workerd needs glibc, so not tubd's Alpine: distroless's C runtime, pinned. */
+export const SITES_RECIPE = `FROM gcr.io/distroless/cc-debian12@sha256:e5d81ddde149641e2a9ba55be4545bc125c67de07508b03ba4c22e6eb0ded5aa
 COPY workerd esbuild /opt/sites/
 COPY LICENSE-workerd LICENSE-esbuild /opt/sites/
 ENV WORKERD_ESBUILD=/opt/sites/esbuild
@@ -213,7 +212,7 @@ const hasImage = (image: string, docker = siteDocker) => docker(['image', 'inspe
 export async function ensureSitesImage(binDir: string | undefined, docker = siteDocker): Promise<void> {
   if (await hasImage(SITES_IMAGE, docker)) return;
   if (!binDir || !existsSync(path.join(binDir, 'workerd'))) throw new TubError(501, 'this tubd has no site runtime (workerd): it runs in tubd\'s Docker image');
-  await docker(['build', '-q', '-t', SITES_IMAGE, '-f', '-', binDir], DOCKERFILE);
+  await docker(['build', '-q', '-t', SITES_IMAGE, '-f', '-', binDir], SITES_RECIPE);
 }
 
 /** tub.yaml for a site: the folder's own, if any, with the public service set to workerd. */
