@@ -58,7 +58,7 @@ Braven has asked for each of these more than once. Check a screen against them b
 - **One thing stands out.** Decide what the person came for and make it the largest or brightest. Make less important options smaller, or move them into a menu, a popup or a fold.
 - **Pictures before words.** Use an icon, chart, gauge or small drawing where it says the same thing faster. An icon replaces words or identifies something. It never decorates.
 - **Real logos.** Use the official logo for a brand or service, the Shebang logo for Shebang services, and a tub's or machine's own icon and color wherever it appears.
-- **Show work in progress.** After a press, say what is under way until the result is known. Never show "Offline" or "Failed" first. Load into placeholders the shape of what is coming. The reasons are in [guide/ui.md](guide/ui.md).
+- **Show work in progress.** After a press, say what is under way until the result is known. Never show "Offline" or "Failed" first. Load into placeholders the shape of what is coming. When the connection drops, keep the page visible and show Reconnecting until the connection returns. Never replace the page with a network error. The reasons are in [guide/ui.md](guide/ui.md).
 - **Nothing jumps.** Stopping a tub, a new reading or an animation never moves or reorders what is around it.
 - **Line things up.** Look at the screenshots for centering, even spacing, level columns, matching corner radii, and clipped or covered edges.
 - **Styled pickers.** Give dropdowns and pickers for dates, colors and machines the dashboard's own look, with icons where they help.

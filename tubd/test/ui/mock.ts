@@ -43,6 +43,8 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { registry } from '../../src/actions/catalog/index.ts';
+import { TubError } from '../../src/errors.ts';
 import { listDir, readText, writeText } from '../../src/files.ts';
 import { suggestName } from '../../src/names.ts';
 import { HOUSE_RULES } from '../../src/house-rules.ts';
@@ -635,13 +637,28 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' });
       res.end(JSON.stringify(body));
     };
+    let sent: string | undefined;
     const body = async () => {
-      let t = '';
-      for await (const c of req) t += c;
-      return t ? (JSON.parse(t) as Record<string, unknown>) : {};
+      if (sent === undefined) {
+        sent = '';
+        for await (const c of req) sent += c;
+      }
+      return sent ? (JSON.parse(sent) as Record<string, unknown>) : {};
     };
     const p = u.pathname.replace('/v1/mesh/hosted/', '/v1/mesh/head/');
     if (opts.extra && (await opts.extra(req, res, u))) return;
+    // A change is checked as tubd checks it, so the dashboard can't send here what tubd would refuse.
+    if (req.method !== 'GET' && (!req.headers['content-type'] || req.headers['content-type'].includes('json'))) {
+      const hit = registry.match(req.method ?? '', u.pathname);
+      if (hit && hit !== 'method' && !hit.action.body) {
+        try {
+          registry.input(hit.action, req.method ?? '', { path: hit.path, query: u.searchParams, body: await body() });
+        } catch (err) {
+          if (err instanceof TubError) return json(err.status, { error: err.message });
+          throw err;
+        }
+      }
+    }
     // Preview the labels exposed by the Electron host. This test-only page
     // has no preload, local files, machine list or Desktop privileges.
     if (req.method === 'GET' && p === '/' && (mode === 'workspace' || mode === 'workspace-linked')) {
