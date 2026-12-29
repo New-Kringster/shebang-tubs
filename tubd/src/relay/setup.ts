@@ -11,6 +11,7 @@ import { createSecureContext } from 'node:tls';
 import { Holds } from '../parts/hold.ts';
 import { run, unlessMissing } from '../run.ts';
 import { validate, type Connection } from './client.ts';
+import { RELAY_LABEL, relayHash } from './version.ts';
 
 type Route = { type: 'tcp' | 'udp'; remotePort: number; localPort: number };
 interface Member extends Connection { control?: number; routes: Route[]; transport: string }
@@ -62,14 +63,21 @@ export const relayProject = (root: string) => 'relay-' + createHash('sha256').up
 /** Starts the line that says why a container moved, which the dashboard passes on to tubd's log. */
 export const RELAY_NOTE = 'relay ';
 
-/** A relay service's container and what it runs, and the image a new one gets: the broker's is tubd's own. */
+/**
+ * A relay service's container and what it runs, and the image a new one gets. The broker's is tubd's own, so there
+ * `hash` tells the versions apart (version.ts). `id` and `config` are what Compose made the container from.
+ */
 export async function relayImage(root: string, service: string, docker: (args: string[]) => Promise<string>) {
   const container = relayProject(root) + '-' + service + '-1';
-  const wanted = service === 'broker' ? (await docker(['inspect', '--format', '{{.Config.Image}}', os.hostname()])).trim()
+  const broker = service === 'broker';
+  const wanted = broker ? (await docker(['inspect', '--format', '{{.Config.Image}}', os.hostname()])).trim()
     : service === 'turn' ? 'coturn/coturn:4.7'
     : service === 'ports' ? 'fatedier/frpc:v0.72.0' : 'fatedier/frps:v0.72.0';
-  const [running, image] = (await docker(['inspect', '--format', '{{.State.Running}} {{.Config.Image}}', container]).catch(unlessMissing)).trim().split(' ');
-  return { container, wanted, found: image ? { running: running === 'true', image } : undefined };
+  // Docker prints a label that isn't there as <no value>.
+  const label = (name: string) => `{{with index .Config.Labels "${name}"}}{{.}}{{end}}`;
+  const format = `{{.State.Running}} {{.Config.Image}} {{.Image}} ${label('com.docker.compose.config-hash')} ${label(RELAY_LABEL)}`;
+  const [running, image, id, config, hash] = (await docker(['inspect', '--format', format, container]).catch(unlessMissing)).trim().split(' ');
+  return { container, wanted, hash: broker ? await relayHash() : undefined, found: image ? { running: running === 'true', image, id, config, hash } : undefined };
 }
 
 async function main() {
@@ -132,22 +140,36 @@ async function main() {
   } else if (cmd !== 'apply' && cmd !== 'refresh') throw Error('Use head, add, export, join, remove, apply, refresh [--update], ps or down. See /opt/tubd/guide/relay.md');
 
   const docker = (args: string[]) => run('docker', args);
-  // Only apply and refresh --update move a running container to a newer image.
-  const update = cmd === 'apply' || (cmd === 'refresh' && name === '--update');
-  // Not initialised, so it knows no approvals: finishing one takes refresh --update.
+  // Only apply and refresh --update move a running container to a newer version. After --update come the versions the
+  // owner agreed to, as the holds name them. By hand, without any, that is every newer one.
+  const update = cmd === 'refresh' && name === '--update', agreed = process.argv.slice(4);
+  // Not initialised, so it knows no approvals.
   const holds = new Holds(path.dirname(root));
-  async function imageOf(service: string) {
-    const { container, wanted, found } = await relayImage(root, service, docker);
-    const kept = update ? wanted : holds.pick('relay', container, found, wanted);
+  const restart = 'unless-stopped';
+  const services: Record<string, object> = {};
+  /** Containers that keep running an image whose name is another image by now, as after a build. */
+  const renamed: { service: string; config?: string; move: () => void }[] = [];
+  /** Adds a service on the image its container gets: the one it runs, unless it may move. */
+  async function add(service: string, config: unknown, rest: object) {
+    const { container, wanted, hash, found } = await relayImage(root, service, docker);
+    const current = hash ? found?.hash === hash : found?.image === wanted;
+    const moves = cmd === 'apply' || (update && !current && (!agreed.length || agreed.includes(hash ?? wanted)));
+    const image = moves ? wanted : holds.pick('relay', container, found, wanted, hash);
+    const kept = !moves && found?.running && image === found.image;
+    const on = (image: string, hash?: string) => ({ ...rest, image, restart, labels: { ...revision(config), ...(hash ? { [RELAY_LABEL]: hash } : {}) } });
+    // A kept one has the label it was made with, or none: another label alone would make Compose replace it.
+    services[service] = on(image, kept ? found.hash : hash);
+    if (!kept || (!hash && image === wanted)) return;
+    const move = (why: string) => {
+      console.error(`${RELAY_NOTE}${service}: ${image} ${why}, so it moves to ${wanted}`);
+      services[service] = on(wanted, hash);
+    };
     // Compose can't use an image that was pruned since the container started. Any other error is no reason to move it.
-    const pruned = kept !== wanted && await docker(['image', 'inspect', '--format', '{{.Id}}', kept]).then(() => false, (err: Error) => /no such image/i.test(err.message));
-    if (!pruned) return kept;
-    console.error(`${RELAY_NOTE}${service}: ${kept} is no longer on this machine, so it moves to ${wanted}`);
-    return wanted;
+    const id = await docker(['image', 'inspect', '--format', '{{.Id}}', image]).then((out) => out.trim(), (err: Error) => (/no such image/i.test(err.message) ? undefined : found.id));
+    if (!id) move('is no longer on this machine');
+    else if (id !== found.id) renamed.push({ service, config: found.config, move: () => move('is another image now') });
   }
 
-  const services: Record<string, object> = {};
-  const restart = 'unless-stopped';
   let network:string|undefined;
   if (cfg) {
     const { owner, members, ip, secret: key } = cfg;
@@ -155,7 +177,8 @@ async function main() {
     const cert = readFileSync(file('fullchain.pem'));
     createSecureContext({ cert, key: readFileSync(file('privkey.pem')) });
     if (!new X509Certificate(cert).checkHost(host)) throw Error('Relay certificate does not match ' + host);
-    const image = await imageOf('broker');
+    // Without a clear answer about the broker this ends here, before a file it reads changes.
+    await relayImage(root, 'broker', docker);
     const used = new Set<string>();
     for (const m of members) {
       checkMember(m);
@@ -166,9 +189,9 @@ async function main() {
         used.add(port);
       }
       const config = 'frps-' + m.name + '.json';
-      services['ports-' + m.name] = { labels: revision(frp(m, true)), image: await imageOf('ports-' + m.name), restart, command: ['-c', '/frps.json'],
+      await add('ports-' + m.name, frp(m, true), { command: ['-c', '/frps.json'],
         ports: ports.map(p => p.split('/')[0] + ':' + p),
-        volumes: [file(config) + ':/frps.json:ro', file('fullchain.pem') + ':/fullchain.pem:ro', file('privkey.pem') + ':/privkey.pem:ro'] };
+        volumes: [file(config) + ':/frps.json:ro', file('fullchain.pem') + ':/fullchain.pem:ro', file('privkey.pem') + ':/privkey.pem:ro'] });
     }
     for (const m of members) if (m.control) await save('frps-' + m.name + '.json', frp(m, true));
     await mkdir(file('data'), { recursive: true, mode: 0o700 });
@@ -188,27 +211,37 @@ async function main() {
     const head = { sharing:4, bindings, sharePorts, host, mqtt:flags.mqtt, turn:flags.turn, secret: key, signingKey: cfg.signingKey, nodes: [owner, ...members].map(({ name, key }) => ({ host, name, key })) };
     await save('head.json', head);
     await save('turn.conf', turnConfig(host, ip, key), 0o644); // nobody inside coturn, private parent on host
-    services.broker = { ...(network?{networks:{edge:{aliases:['tubd-share-proxy']}}}:{}), image, restart, labels: revision(head),
+    await add('broker', head, { ...(network?{networks:{edge:{aliases:['tubd-share-proxy']}}}:{}),
       healthcheck: { test: ['CMD', 'node', '-e', "require('net').connect(8443,'127.0.0.1',()=>process.exit(0))"], interval: '5s', timeout: '3s', retries: 5 }, command: ['node', 'src/relay/server.ts'], ports: ['8443:8443', ...(flags.mqtt?['8883:8883']:[]), ...published.map(p=>p.split('/')[0]+':'+p)],
-      volumes: [file('data') + ':/data', ...['fullchain.pem','privkey.pem','head.json'].map(f => file(f) + ':/relay/' + f + ':ro')] };
-    if (flags.turn) services.turn = { labels:revision(turnConfig(host,ip,key)), image: await imageOf('turn'), restart, command: ['-c', '/turn.conf'],
-      ports: ['3478:3478/tcp','3478:3478/udp','49160-49259:49160-49259/udp'], volumes: [file('turn.conf') + ':/turn.conf:ro'] };
+      volumes: [file('data') + ':/data', ...['fullchain.pem','privkey.pem','head.json'].map(f => file(f) + ':/relay/' + f + ':ro')] });
+    if (flags.turn) await add('turn', turnConfig(host,ip,key), { command: ['-c', '/turn.conf'],
+      ports: ['3478:3478/tcp','3478:3478/udp','49160-49259:49160-49259/udp'], volumes: [file('turn.conf') + ':/turn.conf:ro'] });
     await save('config.json', cfg);
   } else if (node) {
     checkMember(node);
     if (node.control && flags.ports) {
       await save('frpc.json', frp(node, false));
-      services.ports = { labels: revision(frp(node, false)), image: await imageOf('ports'), restart, network_mode: 'host',
-        command: ['-c', '/frpc.json'], volumes: [file('frpc.json') + ':/frpc.json:ro', '/etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro'] };
+      await add('ports', frp(node, false), { network_mode: 'host',
+        command: ['-c', '/frpc.json'], volumes: [file('frpc.json') + ':/frpc.json:ro', '/etc/ssl/certs/ca-certificates.crt:/etc/ssl/certs/ca-certificates.crt:ro'] });
     }
     await save('node.json', node);
   } else throw Error('Configure the head or join a relay first');
   const { host, name: member, key } = (cfg?.owner ?? node)!;
   await save('connection.json', { host, name: member, key });
   if (!Object.keys(services).length && existsSync(file('compose.json'))) await compose('down', '--remove-orphans');
-  await save('compose.json', { services,...(network?{networks:{edge:{external:true,name:network}}}:{}) });
+  const saveCompose = () => save('compose.json', { services,...(network?{networks:{edge:{external:true,name:network}}}:{}) });
+  await saveCompose();
   if (Object.keys(services).length) {
-    await compose('up', '-d', ...(cmd === 'apply' ? ['--force-recreate'] : []), '--remove-orphans', '--wait', '--wait-timeout', '60');
+    // Compose would replace these for their image alone. One that nothing else changes for is left out, and stays.
+    const left: string[] = [];
+    for (const { service, config, move } of renamed) {
+      if (config && (await compose('config', '--hash', service)).trim() === service + ' ' + config) left.push(service);
+      else move();
+    }
+    if (left.length < renamed.length) await saveCompose();
+    const others = Object.keys(services).filter(s => !left.includes(s));
+    await compose('up', '-d', ...(cmd === 'apply' ? ['--force-recreate'] : []), '--remove-orphans', '--wait', '--wait-timeout', '60',
+      ...(!left.length ? [] : others.length ? others : ['--no-recreate']));
     console.log(await compose('ps'));
   }
   if (cmd === 'remove' || (cmd === 'add' && !routes.length)) await rm(file('frps-' + name + '.json'), { force: true });

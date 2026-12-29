@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { RelaySettings, usesHostedRelay } from '../src/relay/dashboard.ts';
 import { Holds } from '../src/parts/hold.ts';
+import { RELAY_FILES, RELAY_LABEL, relayHash } from '../src/relay/version.ts';
 import { run } from '../src/run.ts';
 
 test('relay choices stay owner-controlled and never return private credentials', async t => {
@@ -145,7 +146,7 @@ test('the broker keeps its image through a refresh, until apply or --update',asy
   // Docker as setup.ts, a command of its own, finds it: tubd's image, the broker (absent when empty) and the images here.
   await writeFile(path.join(bin,'docker'),`#!/bin/sh
 case "$1 $2" in
-  "image inspect") case " $IMAGES " in *" \${5} "*) exit 0;; esac
+  "image inspect") case " $IMAGES " in *" \${5} "*) echo sha256:\${5}; exit 0;; esac
     echo "\${IMAGE_ERROR:-Error response from daemon: No such image: \$5}" >&2; exit 1;;
 esac
 case "$*" in
@@ -160,20 +161,20 @@ esac
     return JSON.parse(await readFile(path.join(root,'compose.json'),'utf8')).services.broker.image;
   };
   assert.equal(await setup(['head','relay.example.com','203.0.113.12']),'tubd:new');
-  assert.equal(await setup(['refresh'],'true tubd:old'),'tubd:old');
-  assert.equal(await setup(['add','home'],'true tubd:old'),'tubd:old');
-  assert.equal(await setup(['remove','home'],'true tubd:old'),'tubd:old');
-  assert.equal(await setup(['refresh','--update'],'true tubd:old'),'tubd:new');
-  assert.equal(await setup(['apply'],'true tubd:old'),'tubd:new');
-  assert.equal(await setup(['refresh'],'false tubd:old'),'tubd:new','a stopped broker has nothing to keep');
+  assert.equal(await setup(['refresh'],'true tubd:old sha256:tubd:old config'),'tubd:old');
+  assert.equal(await setup(['add','home'],'true tubd:old sha256:tubd:old config'),'tubd:old');
+  assert.equal(await setup(['remove','home'],'true tubd:old sha256:tubd:old config'),'tubd:old');
+  assert.equal(await setup(['refresh','--update'],'true tubd:old sha256:tubd:old config'),'tubd:new');
+  assert.equal(await setup(['apply'],'true tubd:old sha256:tubd:old config'),'tubd:new');
+  assert.equal(await setup(['refresh'],'false tubd:old sha256:tubd:old config'),'tubd:new','a stopped broker has nothing to keep');
   const down='Cannot connect to the Docker daemon at unix:///var/run/docker.sock.';
-  assert.equal(await setup(['refresh'],'true tubd:old','',{IMAGE_ERROR:down}),'tubd:old','not knowing is no reason to move it');
+  assert.equal(await setup(['refresh'],'true tubd:old sha256:tubd:old config','',{IMAGE_ERROR:down}),'tubd:old','not knowing is no reason to move it');
   const compose=await readFile(path.join(root,'compose.json'),'utf8');
   await assert.rejects(setup(['refresh'],'','',{BROKER_ERROR:down}),/Cannot connect/);
   assert.equal(await readFile(path.join(root,'compose.json'),'utf8'),compose,'the running broker is left alone');
 
   // Pruned: through the dashboard, as pairing does it, so tubd's log has to say why the broker restarted.
-  const env={TUBD_DIR:dir,PATH:bin+':'+process.env.PATH,BROKER:'true tubd:old',IMAGES:'tubd:new'};
+  const env={TUBD_DIR:dir,PATH:bin+':'+process.env.PATH,BROKER:'true tubd:old sha256:tubd:old config',IMAGES:'tubd:new'};
   const was=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]]));
   t.after(()=>{for(const [k,v] of Object.entries(was)) if(v===undefined) delete process.env[k]; else process.env[k]=v;});
   Object.assign(process.env,env);
@@ -203,9 +204,10 @@ test('a broker on an older image waits for the owner',async t=>{
     }});
   await settings.checkImages();
   assert.match(container,/^relay-[0-9a-f]{12}-broker-1$/);
-  const waiting=[{part:'relay',container,from:'tubd:old',to:'tubd:new'}];
+  const own=await relayHash();
+  const waiting=[{part:'relay',container,from:'tubd:old',to:own}];
   assert.deepEqual(holds.list(),waiting);
-  broker='tubd:new';
+  broker='tubd:old sha256:x config '+own;
   await settings.change({kind:'toggle',service:'mqtt',enabled:false});
   assert.deepEqual(holds.list(),[],'looked at again after each change');
   broker='tubd:old';
@@ -217,6 +219,10 @@ test('a broker on an older image waits for the owner',async t=>{
   assert.deepEqual(holds.list(),waiting,'an error says nothing about the broker');
   assert.match(String(said.mock.calls[0]?.arguments[0]),/Cannot connect/);
   problem='';
+  // A source build gives every version the same name.
+  broker='tubd:new sha256:x config another';
+  await settings.checkImages();
+  assert.deepEqual(holds.list(),[{...waiting[0]!,from:'tubd:new'}]);
   broker='';
   await settings.checkImages();
   assert.deepEqual(holds.list(),[]);
@@ -231,10 +237,10 @@ test('the relay\'s frps, frpc and TURN keep their images as the broker does',asy
   await writeFile(path.join(bin,'docker'),`#!/bin/sh
 case "$*" in
   "image inspect"*) echo sha256:x;;
-  inspect*-broker-1) echo true tubd:old;;
-  inspect*-turn-1) echo true coturn/coturn:old;;
-  inspect*-ports-home-1) echo true fatedier/frps:old;;
-  inspect*-ports-1) echo true fatedier/frpc:old;;
+  inspect*-broker-1) echo true tubd:old sha256:x;;
+  inspect*-turn-1) echo true coturn/coturn:old sha256:x;;
+  inspect*-ports-home-1) echo true fatedier/frps:old sha256:x;;
+  inspect*-ports-1) echo true fatedier/frpc:old sha256:x;;
   inspect*) echo tubd:new;;
 esac
 `,{mode:0o755});
@@ -305,8 +311,14 @@ test('the relay names every container that waits, who uses it, and moves them al
   await rm(path.join(root,'shared-ports.json'));
   await save('config.json',{owner:{name:'head',routes:[]},members:[member]});
   assert.equal((await settings.reach()).elsewhere,true,'another machine joined');
+  await holds.approve('relay',[]);
+  await settings.checkImages();
   await settings.update();
-  assert.deepEqual(commands,[['refresh','--update']]);
+  assert.deepEqual(commands,[['refresh','--update',await relayHash()]]);
+  await holds.done('relay');
+  await settings.checkImages();
+  await settings.update();
+  assert.deepEqual(commands.at(-1),['refresh'],'nothing was agreed to: it may only put back what is missing');
   broken=true;
   await assert.rejects(settings.update(),/no space left/);
 
@@ -322,4 +334,82 @@ test('the relay names every container that waits, who uses it, and moves them al
   await rm(path.join(root,'config.json'));
   await save('node.json',member);
   assert.deepEqual(await settings.reach(),{elsewhere:false,apps:false,ports:[20001]});
+});
+
+test('the version of the relay is that of its own files, not of tubd',async t=>{
+  const dir=await mkdtemp(path.join(tmpdir(),'relay-version-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  for(const file of RELAY_FILES) await cp(path.join(import.meta.dirname,'..',file),path.join(dir,file));
+  const own=await relayHash();
+  assert.match(own,/^[0-9a-f]{64}$/);
+  assert.equal(await relayHash(dir),own);
+  const lock=path.join(dir,'package-lock.json'), was=await readFile(lock,'utf8');
+  const change=(fn:(v:any)=>void)=>{const v=JSON.parse(was);fn(v);return writeFile(lock,JSON.stringify(v));};
+  await change(v=>{v.version=v.packages[''].version='99.0.0';});
+  assert.equal(await relayHash(dir),own,'a new tubd with the same relay');
+  await change(v=>{v.packages['node_modules/ws'].version='99.0.0';});
+  assert.notEqual(await relayHash(dir),own,'a dependency');
+  await writeFile(lock,was);
+  for(const file of RELAY_FILES.filter(f=>f.endsWith('.ts'))){
+    const text=await readFile(path.join(dir,file),'utf8');
+    await writeFile(path.join(dir,file),text+'//');
+    assert.notEqual(await relayHash(dir),own,file);
+    await writeFile(path.join(dir,file),text);
+  }
+  assert.equal(await relayHash(dir),own);
+});
+
+test('a relay container moves only for a change of its own version or settings',async t=>{
+  const dir=await mkdtemp(path.join(tmpdir(),'relay-moves-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const root=path.join(dir,'.tubd','relay'),bin=path.join(dir,'bin'),log=path.join(dir,'log');
+  await mkdir(root,{recursive:true});
+  await mkdir(bin);
+  await run('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=relay.example.com',
+    '-addext','subjectAltName=DNS:relay.example.com','-keyout','privkey.pem','-out','fullchain.pem'],{cwd:root});
+  // The broker is what $BROKER says; TURN is up to date. Every image name is the image $NOW by now.
+  await writeFile(path.join(bin,'docker'),`#!/bin/sh
+case "$*" in
+  "image inspect"*) echo "$NOW";;
+  # A missing label reads so, unless the format asks first.
+  *"{{index"*-broker-1) echo "$BROKER" | sed 's/ $/ <no value>/';;
+  inspect*-broker-1) echo "$BROKER";;
+  inspect*-turn-1) echo "true coturn/coturn:4.7 sha256:turn turnconfig";;
+  inspect*) echo tubd:new;;
+  compose*"config --hash"*) echo "broker same";;
+  compose*) shift 5; echo "$*" >> "$LOG";;
+esac
+`,{mode:0o755});
+  const setup=async(args:string[],broker:string,now='sha256:was')=>{
+    await writeFile(log,'');
+    await run(process.execPath,[path.join(import.meta.dirname,'../src/relay/setup.ts'),...args],
+      {env:{TUBD_DIR:dir,PATH:bin+':'+process.env.PATH,BROKER:broker,NOW:now,LOG:log}});
+    const {image,labels}=JSON.parse(await readFile(path.join(root,'compose.json'),'utf8')).services.broker;
+    const up=(await readFile(log,'utf8')).split('\n').find(l=>l.startsWith('up '))!;
+    return {image,label:labels[RELAY_LABEL],left:/ 60 turn$/.test(up)};
+  };
+  const own=await relayHash();
+  const moved={image:'tubd:new',label:own,left:false};
+  assert.deepEqual(await setup(['head','relay.example.com','203.0.113.12'],''),moved);
+  // Nothing of the relay changed in this release.
+  const same='true tubd:old sha256:was same '+own;
+  assert.deepEqual(await setup(['refresh'],same),{image:'tubd:old',label:own,left:false});
+  assert.deepEqual(await setup(['refresh','--update'],same),{image:'tubd:old',label:own,left:false},'also while the rest of the relay moves');
+  assert.deepEqual(await setup(['apply'],same),moved);
+  // From before the label: it gets none, which alone would replace it.
+  const before='true tubd:old sha256:was same ';
+  assert.deepEqual(await setup(['refresh'],before),{image:'tubd:old',label:undefined,left:false});
+  // Another version, whatever its image is called.
+  for(const name of ['tubd:old','tubd:new']){
+    const older=`true ${name} sha256:was same another`;
+    assert.deepEqual(await setup(['refresh'],older),{image:name,label:'another',left:false});
+    assert.deepEqual(await setup(['refresh','--update','coturn/coturn:5'],older),{image:name,label:'another',left:false},'agreed to another one');
+    assert.deepEqual(await setup(['refresh','--update',own],older),moved);
+    assert.deepEqual(await setup(['refresh','--update'],older),moved);
+  }
+  // A source build took the name: Compose would replace the broker for it, so it isn't asked to.
+  for(const [broker,label] of [[same,own],[before,undefined],['true tubd:old sha256:was same another','another']] as const)
+    assert.deepEqual(await setup(['refresh'],broker,'sha256:built'),{image:'tubd:old',label,left:true});
+  // It has to be replaced for its settings, so then it moves.
+  assert.deepEqual(await setup(['refresh'],before.replace('same','changed'),'sha256:built'),moved);
 });

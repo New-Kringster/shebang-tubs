@@ -5,6 +5,7 @@ import { stripTypeScriptTypes } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { RELAY_FILES } from '../tubd/src/relay/version.ts';
 import { localImports } from './imports.mjs';
 import { CORE_WEB, PARTS, changedParts, partFiles, partHash, partImages } from './parts.mjs';
 
@@ -318,10 +319,9 @@ test('every source there is can be read for its imports', async () => {
 });
 
 test('the relay hashes these files and no more', async () => {
-  // A new import that widens the relay restarts it on owners' machines, so it is added here on purpose.
-  assert.deepEqual(await partFiles(repo, 'relay'), ['tubd/package-lock.json', 'tubd/src/errors.ts',
-    'tubd/src/relay/client.ts', 'tubd/src/relay/forward.ts', 'tubd/src/relay/server.ts', 'tubd/src/relay/share-policy.ts',
-    'tubd/src/tub-name.ts']);
+  // tubd tells by the same files whether a broker needs a restart (tubd/src/relay/version.ts). A new import that widens
+  // the relay restarts it on owners' machines, so it is added there on purpose.
+  assert.deepEqual(await partFiles(repo, 'relay'), RELAY_FILES.map((file) => 'tubd/' + file));
 });
 
 /** The versions tubd/Dockerfile installs that aren't the ones tubd/src names. */

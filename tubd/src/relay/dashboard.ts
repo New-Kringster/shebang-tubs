@@ -232,7 +232,7 @@ export class RelaySettings {
     };
   }
 
-  /** Names each of the relay's containers in the holds while it runs an older image than this tubd wants. */
+  /** Names each of the relay's containers in the holds while it runs an older version than this tubd wants. */
   async checkImages() {
     if (!this.images) return;
     const {holds,docker=(args:string[])=>run('docker',args)}=this.images;
@@ -240,8 +240,8 @@ export class RelaySettings {
       const compose=JSON.parse(await this.file('compose.json')??'{}') as {services?:object};
       const gone=new Set(holds.list().filter(h=>h.part==='relay').map(h=>h.container));
       for(const service of new Set(['broker',...Object.keys(compose.services??{})])){
-        const {container,wanted,found}=await relayImage(this.root,service,docker);
-        holds.pick('relay',container,found,wanted);
+        const {container,wanted,hash,found}=await relayImage(this.root,service,docker);
+        holds.pick('relay',container,found,wanted,hash);
         gone.delete(container);
       }
       for(const container of gone)holds.pick('relay',container,undefined,'');
@@ -265,12 +265,13 @@ export class RelaySettings {
     };
   }
 
-  /** Moves the relay's containers to their new images, once the owner agreed. */
+  /** Moves the relay's containers to the versions the holds let through. */
   async update() {
     if (this.busy) throw new TubError(409,'Another relay change is in progress.');
     this.busy=true;
     try {
-      if (await this.file('config.json')||await this.file('node.json')) await this.command(['refresh','--update']);
+      const to=this.images?.holds.allowed('relay')??[];
+      if (await this.file('config.json')||await this.file('node.json')) await this.command(['refresh',...(to.length?['--update',...to]:[])]);
     } finally { this.busy=false; }
   }
 
