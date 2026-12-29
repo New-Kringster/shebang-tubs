@@ -272,6 +272,8 @@ body .live > .page-head.page-head { margin: 0; }
   .board .deck:has(.members) { grid-template-areas: 'hero' 'machines' 'stack' 'tubs' 'event'; }
   .board .deck { grid-template-areas: 'hero' 'stack' 'tubs' 'event'; }
   .board .deck:has(.members) .tide-hero { height: calc(var(--high) + 24px); }
+  .board .server:not(.members) .big { margin: 0 14px 0 0; }
+  .board .server:not(.members) > div { flex: 1; min-width: 0; }
   .board .server.members { grid-area: machines; display: block; align-self: stretch; padding: 16px 8px 8px; border-radius: 26px; background: var(--surface); }
   .members-head { padding-bottom: 6px; }
   .board .server .member { min-height: 50px; }
@@ -424,6 +426,7 @@ small.leads .icon { width: 14px; height: 14px; }
   .round-controls .round.main { flex: 1; }
   .page-head .actions { width: 100%; margin: 0; }
   .page-head #find-app { flex: 1; width: auto; }
+  .fleet-head > .row { width: 100%; }
   .setting-group { padding: 16px 16px 8px; }
   .setting-group > ul { grid-template-columns: minmax(0, 1fr); }
   .who { display: none; }

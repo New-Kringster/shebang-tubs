@@ -6,7 +6,7 @@ import { sea } from './assets/scene.js';
 import { drawings, logos } from './assets/drawings.js';
 import { lookClass } from './assets/fleet/devices.js';
 import { liveScreens } from './assets/fleet/live.js';
-import { hero, lastContact, machineList, scene } from './assets/fleet/machines.js';
+import { ending, hero, lastContact, machineList, scene, shareRoute as route } from './assets/fleet/machines.js';
 import { palette } from './assets/fleet/palette.js';
 import { opens, readable } from './assets/fleet/readings.js';
 import { machineMark } from './assets/fleet/marks.js';
@@ -128,24 +128,16 @@ function showTerms() {
   dialog.showModal();
   dialog.querySelector('.terms-body').scrollTop = 0;
 }
-function shareRoute(m, linked, broken = false) {
-  const name = m?.here ? 'This computer' : m?.name;
-  return `<div class="share-route">
-    <span>${m ? machineMark(live.faces().get(m.id), 'big') : `<i>${icon('server')}</i>`}${esc(name)}</span>
-    <div class="share-line ${broken ? 'broken' : linked ? 'linked' : ''}">${icon(broken || (linked ? 'cloud-check' : 'cloud'))}</div>
-    <span><i>${icon('monitor')}</i>Fleet</span></div>`;
-}
+const shareRoute = (m, linked, broken) => route({ esc, icon, face: m && live.faces().get(m.id), name: m?.here ? 'This computer' : m?.name, linked, broken });
 function confirmDisconnect(scope) {
   const m = state.machines.find(m => m.id === accessId);
   const hide = scope === 'hide';
   const dialog = $('#disconnect-fleet');
-  $('#disconnect-title').textContent = hide ? 'Remove ' + m.name + ' from Fleet?' : 'Turn off remote control on ' + m.name + '?';
+  const { title, text, act } = ending(m, hide);
+  $('#disconnect-title').textContent = title;
   $('#disconnect-route').innerHTML = shareRoute(m, false, hide ? 'unplug' : 'lock-keyhole');
-  $('#disconnect-description').textContent = hide
-    ? m.name + ' will leave your Shebang account and lose its shared connections. Its tubs will keep running.'
-    : 'Remote sessions will close immediately. ' + m.name + ' will stay in Fleet and its tubs will keep running.';
-  if (m?.gateway) $('#disconnect-description').textContent += ' You can ' + (hide ? 'link it again' : 'turn remote control back on') + ' only from ' + m.name + ' itself.';
-  dialog.querySelector('[data-answer=end]').textContent = hide ? 'Remove from Fleet' : 'Turn off';
+  $('#disconnect-description').textContent = text;
+  dialog.querySelector('[data-answer=end]').textContent = act;
   return confirmChange(dialog);
 }
 
@@ -498,7 +490,7 @@ function pairScreen() {
       <small>This choice won’t publish anything.</small></label></details>
       ${state.account && state.remote ? `<div class="inset">
       <label class="tick"><input type="checkbox" name="manage" checked>Allow remote control</label>
-      <small>This machine will appear in Fleet. Anyone signed in to Tubs Desktop with ${accountWords('your shebang account')} can access its dashboard, files and terminals. Shebang Connect can read the traffic it relays. By finishing setup, you agree to the ${terms}.</small></div>` : ''}
+      <small>This machine will appear in Fleet. Anyone signed in to Tubs Desktop or dash.tubs.dev with ${accountWords('your shebang account')} can access its dashboard, files and terminals. Shebang Connect can read the traffic it relays. By finishing setup, you agree to the ${terms}.</small></div>` : ''}
       <details class="optional" id="direct-pair"><summary>Use an invitation</summary>
         <label>Private invitation<input name="invitation" type="password" autocomplete="off" spellcheck="false" maxlength="512" placeholder="Paste the link from Fleet → Connect"></label>
       </details>
@@ -839,12 +831,12 @@ function accessScreen() {
     ${!signIn ? `<form id="enable-connect">
       ${access.capable ? `<input type="hidden" name="role" value="${suggestedRole(m.role)}">` : ''}
       <label class="tick"><input type="checkbox" name="manage" checked>Allow remote control</label>
-      <small>Anyone signed in to Tubs Desktop with this account can use the dashboard, files and terminals. Shebang Connect can read traffic it relays.</small>
+      <small>Anyone signed in to Tubs Desktop or dash.tubs.dev with this account can use the dashboard, files and terminals. Shebang Connect can read traffic it relays.</small>
       ${!access.agreed ? `<small>By turning on Connect, you agree to the ${terms}.</small>` : ''}
       ${submit(access.agreed ? 'Turn on Connect' : 'Agree and connect')}</form>` : signIn}`, back);
   return wizard('Remote control', header + `
     <div class="inset remote-control"><div><b>Allow access from other devices</b>
-      <small>${access.managed && !access.online ? 'Connecting…' : access.managed && !access.full ? 'You can view, start and stop apps. Update Tubs on this machine for full access.' : access.managed ? 'Anyone signed in to Tubs Desktop with this account can use the dashboard, files and terminals.' : 'Allow this account to use the dashboard, files and terminals from Tubs Desktop.'}</small></div>
+      <small>${access.managed && !access.online ? 'Connecting…' : access.managed && !access.full ? 'You can view, start and stop apps. Update Tubs on this machine for full access.' : access.managed ? 'Anyone signed in to Tubs Desktop or dash.tubs.dev with this account can use the dashboard, files and terminals.' : 'Allow this account to use the dashboard, files and terminals from Tubs Desktop.'}</small></div>
       ${access.managed || !signIn ? toggle(access.managed ? 'revoke-access' : 'allow-access', access.managed, 'Remote control') : signIn}</div>
     <small>${access.linkedAs ? `Linked to ${access.linkedAs === UNNAMED ? 'your shebang account' : `<b>${esc(access.linkedAs)}</b>`}. ` : ''}Desktop connects directly when it can. Shebang Connect can read traffic it relays, including files and terminal text.</small>`, back);
 }

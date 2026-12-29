@@ -13750,7 +13750,7 @@ function fleetAddresses() {
 
 /** @param {FleetConnection} st */
 const remoteAllows = (st) => st.fullAvailable
-  ? 'Anyone signed in to Tubs Desktop with your Shebang account can access this machine’s dashboard, files and terminals. Shebang Connect can read the traffic it relays.'
+  ? 'Anyone signed in to Tubs Desktop or dash.tubs.dev with your Shebang account can access this machine’s dashboard, files and terminals. Shebang Connect can read the traffic it relays.'
   : 'See this machine in Fleet, and start or stop its tubs.';
 
 /** Agreeing is pressing the button these words sit beside. @param {string} before */

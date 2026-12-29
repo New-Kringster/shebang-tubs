@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { rail } from '../web/fleet/rail.js';
-import { machineList } from '../web/fleet/machines.js';
+import { ending, machineList, shareRoute } from '../web/fleet/machines.js';
 import { fleetUI } from '../scripts/fleet-ui.ts';
 
 const icon = (name: string) => `<img src="${name}">`;
@@ -52,6 +52,18 @@ test('a machine shows its own mark, whether it answers and what runs on it', () 
   assert.match(html, /2 of 3 running/);
   // What runs comes first, and each opens its own page.
   assert.deepEqual([...html.matchAll(/data-key="open" data-id="a\/([a-z]+)"/g)].map(m => m[1]), ['films', 'notes', 'blog']);
+});
+
+test('turning off remote control asks the same in both apps, and says what stays', () => {
+  const off = ending(casa, false), leave = ending(casa, true);
+  assert.deepEqual([off.title, off.act], ['Turn off remote control on casa <b>?', 'Turn off']);
+  assert.match(off.text, /^Remote sessions will close immediately\. .* will stay in Fleet and its tubs will keep running\./);
+  assert.deepEqual([leave.title, leave.act], ['Remove casa <b> from Fleet?', 'Remove from Fleet']);
+  // A machine this app reaches through the account can only be turned on again over there.
+  assert(!off.text.includes('only from'));
+  assert(ending({ ...casa, gateway: true }, false).text.endsWith(' You can turn remote control back on only from casa <b> itself.'));
+  const route = shareRoute({ icon, esc, face: { icon: 'house', color: '#4d9de0' }, name: 'casa <b>', broken: 'lock-keyhole' });
+  assert(route.includes('look-house') && route.includes('casa &#60;b&#62;') && route.includes('share-line broken') && route.includes('lock-keyhole'));
 });
 
 test('a machine that can’t be used says why and what to do', () => {

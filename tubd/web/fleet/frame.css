@@ -354,6 +354,36 @@ input[aria-invalid=true] { border-color: #f5a498; }
   }
 }
 
+/* A page with one thing to do or to say. */
+.wizard {
+  width: min(100%, 660px);
+  margin: clamp(0px, 4vh, 56px) auto 20px;
+}
+.wizard > .quiet {
+  margin: 0 0 12px -8px;
+}
+.wizard .panel,
+.wizard form {
+  gap: 20px;
+}
+.inset {
+  background: var(--raised);
+  padding: 16px;
+  border-radius: 15px;
+}
+@media (max-width: 760px) {
+  .wizard {
+    margin: 0 auto;
+  }
+  .wizard form {
+    gap: 14px;
+  }
+  .wizard .panel {
+    padding: 18px;
+    gap: 15px;
+  }
+}
+
 /* The dashboard's rail: icons alone, named while they are pointed at. */
 .workspace .nav-item.signed-in::before {
   content: '';

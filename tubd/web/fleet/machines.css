@@ -174,6 +174,8 @@
 .machine-top .btn[aria-expanded=true] { background: var(--raised); }
 .machine-details { display: grid; gap: 16px; border-top: 1px solid var(--line); padding-top: 14px; }
 .machine-details .actions:empty { display: none; }
+/* Its words line up with what is above them. */
+.machine-details .actions > .btn-quiet:first-child { margin-left: -16px; }
 .machine-details [data-key=remove] { margin-left: auto; }
 .machine-details [data-key=remove]:hover { color: #ffc3b8; }
 @container (max-width: 620px) {
@@ -203,6 +205,7 @@
 }
 @media (max-width: 510px) {
   .machine-details .btn { padding-inline: 10px; }
+  .machine-details .actions > .btn-quiet:first-child { margin-left: -10px; }
 }
 .dashboard-status {
   display: flex;
@@ -220,3 +223,24 @@
 .direct-peers > span { font-size: 14px; gap: 7px; overflow-wrap: anywhere; }
 .direct-peers .icon-box, .direct-peers .device-look { width: 28px; height: 28px; border-radius: 9px; }
 .direct-peers > span .icon { width: 16px; height: 16px; }
+
+/* A question before something ends, and the picture of what it ends. */
+dialog.question { color: var(--ink); padding: 24px; width: min(430px, calc(100vw - 28px)); }
+dialog.question h2 { font-size: 22px; }
+dialog.question p { margin-block: 12px 20px; }
+dialog.question .actions { justify-content: flex-end; }
+.share-route { display: grid; grid-template-columns: minmax(0,1fr) minmax(70px,1fr) minmax(0,1fr); align-items: start; gap: 4px; padding-block: 8px; }
+.share-route > span { display: grid; justify-items: center; text-align: center; gap: 10px; font-size: 14px; font-weight: 600; }
+.share-route i { display: grid; place-items: center; width: 60px; height: 60px; background: var(--raised); border: 1px solid var(--edge); border-radius: 18px; }
+.share-route i .icon { width: 30px; height: 30px; }
+.share-line { display: flex; align-items: center; gap: 8px; height: 60px; opacity: .7; }
+.share-line::before, .share-line::after { content: ""; flex: 1; border-top: 2px dashed var(--ink-3); }
+.share-line.linked { opacity: 1; }
+.share-line.linked::before, .share-line.linked::after { border-top: 2px solid var(--mint); }
+.share-line .icon { width: 24px; height: 24px; }
+.share-route > span { min-width: 0; overflow-wrap: anywhere; }
+.share-line.broken { opacity: 1; gap: 12px; }
+.share-line.broken::before, .share-line.broken::after { border-color: var(--bad); }
+.share-line.broken img { filter: invert(76%) sepia(36%) saturate(952%) hue-rotate(308deg); }
+.share-route .device-look.big { width: 60px; height: 60px; border-radius: 18px; }
+.share-route i:has(.instance-mark, .machine-mark) { background: none; border: 0; }
