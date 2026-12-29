@@ -269,19 +269,24 @@ The owner can edit or revoke each grant in Sharing. The head renews access
 through Connect and stops serving guests when its lease expires. Already
 issued TURN credentials can remain valid until they expire.
 
-### Heads without automatic pairing
+### Join another of your machines
 
-1. Open Settings → App services, press Set up on MQTT or TURN → Another Tubs. Select a head and press Ask to join.
-2. On that head, open App services and refresh. Check the six-character
-   request code against the requesting instance before approving. Adding a
-   node can briefly interrupt the MQTT broker.
-3. On the requesting instance, press Check again, then Join. The two
-   machines exchange the node credentials encrypted for that instance.
-   Deployments can now request MQTT and TURN. No TCP or UDP ports are granted.
+Open Settings → App services. Press Set up on MQTT or TURN, choose Another
+Tubs, select a head and press Connect.
 
-The directory hides instances after five minutes without a check-in.
-Requests last 15 minutes. For other accounts or private installations, choose
-Use SSH and follow the SSH invitation instructions above.
+Signing both machines in to the same Shebang account is the approval.
+Connecting takes seconds with Shebang Connect on at both ends, otherwise about
+30 seconds. On a head with an older Tubs version, approve the matching
+six-character request code in its App services within 15 minutes.
+
+Node credentials are encrypted for the joining machine. Adding a node can
+briefly interrupt the MQTT broker. No TCP or UDP ports are granted. Press
+Revoke on the head to remove a machine.
+
+The directory hides machines with Shebang Connect switched off and machines
+that have not checked in for five minutes. For other accounts, use a Connect
+code. For private installations, choose Use SSH and follow the SSH invitation
+instructions above.
 
 ## Service switches
 

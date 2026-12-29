@@ -1857,12 +1857,12 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 ### `PUT /v1/relay/settings`
 
-`relay.configure` (destructive): Use toggle with service and enabled for MQTT, TURN or ports. Choose own, join or shebang for MQTT and TURN. Use connect with enabled to list this instance in Shebang Connect. Use pair with peer and host to join a connected head on this account. Otherwise use request with peer and host, approve or deny on the head, then accept with peer and host on the node. Review settings before joining and explicitly approve every public mapping. Use member or remove on a private head and publish or unpublish for Shebang ports. See guide/relay.md.
+`relay.configure` (destructive): Use toggle with service and enabled for MQTT, TURN or ports. Choose own, join or shebang for MQTT and TURN. Use connect with enabled to list this instance in Shebang Connect. Use pair with peer and host to join a head on this account: nobody has to approve it, and cancel stops one still connecting. Review settings before joining and explicitly approve every public mapping. Use member or remove on a private head and publish or unpublish for Shebang ports. See guide/relay.md.
 
-- `kind` (own | join | shebang | member | remove | publish | unpublish | request | approve | deny | accept | cancel | toggle | unmap | connect | pair, body): operation
+- `kind` (own | join | shebang | member | remove | publish | unpublish | cancel | toggle | unmap | connect | pair, body): operation
 - `service` (mqtt | turn | ports | broker, body, optional): relay service
 - `enabled` (boolean, body, optional): turn this relay service on or off
-- `peer` (string, body, optional): directory head or request ID
+- `peer` (string, body, optional): directory head ID
 - `host` (string, body, optional): head DNS name
 - `ip` (string, body, optional): public IPv4 address
 - `approval` (string, body, optional): digest of the approved pending invitation
