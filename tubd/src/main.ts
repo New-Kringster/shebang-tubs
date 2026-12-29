@@ -64,7 +64,7 @@ import { InstanceSettings } from './instance.ts';
 import { DEFAULT_GITHUB_CLIENT, GitHub } from './github.ts';
 import { Templates } from './templates.ts';
 import { SharedKeys } from './keys.ts';
-import { Alerts } from './alerts.ts';
+import { AlertDesk } from './alert-desk.ts';
 import { Offsite } from './offsite.ts';
 import { registry } from './actions/catalog/index.ts';
 import { ModuleHost } from './modules/host.ts';
@@ -166,7 +166,7 @@ const mobile = new MobileConnect({
   attach: () => edge.attachDashboard(),
   network: () => edge.network,
 });
-const alerts = new Alerts(path.join(dir, '.tubd'));
+const alerts = new AlertDesk();
 const offsite = new Offsite(path.join(dir, '.tubd'));
 const templates = new Templates(path.join(import.meta.dirname, '..', 'templates', 'coolify.json'), path.join(dir, '.tubd'));
 // Without the other parts in this image, sites and the mesh run on those of the signed list.
@@ -248,6 +248,8 @@ const cdnPlace = cdnAddress({ edge, publish: () => store.publishCdn(), ready: ne
 const modules = new ModuleHost({ stateDir: store.stateDir, registry, services: {
   // The config that the docker and compose commands run from here read.
   'docker-login': { run: (args: string[], input: string) => run('docker', args, { input }), config: path.join(process.env.DOCKER_CONFIG ?? path.join(os.homedir(), '.docker'), 'config.json') },
+  'alert-desk': alerts,
+  'image-cleanup': { above: (percent: number) => instanceSettings.cleanAbove(percent) },
   'cdn-address': cdnPlace,
   'cdn-place': { port: cdnPort, host: inDocker ? '0.0.0.0' : '127.0.0.1', runtimeDir: inDocker ? store.stateDir : undefined },
   'functions-image': () => ensureSitesImage(parts ?? process.env.TUBD_SITES_DIR ?? '/opt/sites'),
@@ -384,7 +386,7 @@ setTimeout(() => void store.scheduledSnapshots().catch(() => undefined), 60_000)
 store.metrics?.start();
 // Out-of-memory kills, as Docker reports them.
 store.startEvents();
-// Alerts: services down or unhealthy, and the disk, every minute.
+// Services down or unhealthy, and the disk, every minute.
 setInterval(() => void store.watch().catch((e: Error) => console.error(`alerts: ${e.message}`)), 60_000).unref();
 setInterval(() => void store.scheduledTasks().catch((e: Error) => console.error(`tasks: ${e.message}`)), 20_000).unref();
 

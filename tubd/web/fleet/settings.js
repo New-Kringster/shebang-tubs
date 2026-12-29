@@ -147,7 +147,7 @@ export function settingsScreen({ api, esc, icon, button, live, getState, accept,
     const waiting = loading && !read().length;
     const away = read().filter(r => r.state !== 'ok').length;
     const mixed = items.filter(i => i.state === 'mixed');
-    const all = read().length > 0 && read().length === inView().length && read().every(r => r.state === 'ok' && !r.partial);
+    const all = read().length > 0 && read().length === inView().length && read().every(r => r.state === 'ok' && !r.partial) && items.every(i => i.on.length + i.off.length === read().length);
     return `<div class="live settings-page" data-part="settings-${esc(scope())}">
       <header class="page-head"><h1>Settings</h1><small>${many ? (waiting ? 'Reading your machines…' : !items.length ? 'No shared settings available' : all ? 'Changes apply to every machine' : 'Changes apply only to the machines shown for each setting') + (away ? ' · ' + away + ' unavailable' : '') : 'Only for ' + esc(m?.name)}</small>
         ${many && mixed.length ? button('setting-difference', 'Show differences (' + mixed.length + ')', 'arrow-down', 'small') : ''}</header>

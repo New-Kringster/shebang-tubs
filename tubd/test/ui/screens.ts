@@ -928,6 +928,7 @@ export const SCREENS: Screen[] = [
   { name: 'settings-features', hash: '#/settings/features', ready: '.features .switch' },
   { name: 'settings-features-off', mode: 'cdn-off', hash: '#/settings/features', ready: '.features .switch' },
   { name: 'settings-features-ask', hash: '#/settings/features', ready: '.features .switch', screenOnly: true, then: async p => { await p.click('.features .switch[aria-label^=CDN]'); await p.waitForSelector('.confirm-dialog'); } },
+  { name: 'settings-features-alerts', hash: '#/settings/features', ready: '.features .switch', screenOnly: true, then: async p => { await p.click('.features .switch[aria-label=Alerts]'); await p.waitForSelector('.confirm-dialog'); } },
   { name: 'settings-features-logins', hash: '#/settings/features', ready: '.features .switch', screenOnly: true, then: async p => { await p.click('.features .switch[aria-label^=Private]'); await p.waitForSelector('.confirm-dialog'); } },
   { name: 'settings-features-changing', mode: 'cdn-off-slow', hash: '#/settings/features', ready: '.features .switch', screenOnly: true, then: async p => { await p.click('.features .switch[aria-label^=CDN]'); await p.waitForSelector('.features .pending'); } },
   { name: 'settings-features-failed', mode: 'cdn-failed', hash: '#/settings/features', ready: '.features .switch' },

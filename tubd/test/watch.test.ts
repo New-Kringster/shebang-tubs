@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { Alerts } from '../src/alerts.ts';
+import { Alerts } from '../src/modules/alerts/alerts.ts';
+import { AlertDesk } from '../src/alert-desk.ts';
 import { snapshotOverdue, Watcher, type WatchedTub, type WatchSources } from '../src/watch.ts';
 
 const H = 3_600_000;
@@ -14,7 +15,8 @@ const DAY = 24 * H;
 
 async function rig(over: Partial<WatchSources> = {}) {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-watch-'));
-  const alerts = new Alerts(dir, { fetch: (async () => new Response('ok')) as typeof fetch });
+  let above: number | undefined = 85;
+  const alerts = new Alerts(dir, { fetch: (async () => new Response('ok')) as typeof fetch, cleanAbove: async (percent) => { above = percent; } });
   const clock = { now: Date.UTC(2026, 11, 7, 12) };
   const world = {
     tubs: [] as WatchedTub[],
@@ -35,6 +37,7 @@ async function rig(over: Partial<WatchSources> = {}) {
     tunnels: async () => world.tunnels,
     expiries: async () => world.expiries,
     diskUsed: async () => world.disk,
+    cleanAbove: () => above,
     prune: async () => {
       world.pruned++;
       return world.prune;
@@ -186,6 +189,17 @@ test('disk clean-up: above the threshold, at most once an hour, never when off',
     await r.w.tick();
     assert.equal(r.world.pruned, 2, 'off');
     await assert.rejects(r.alerts.set({ pruneAbovePercent: 20 }), /0 \(never\) or 50 to 99/);
+  } finally {
+    await r.done();
+  }
+});
+
+test('with alerts off only the clean-up goes on', async () => {
+  const r = await rig({ alerts: new AlertDesk(), tubs: async () => { throw new Error('nobody asked'); } });
+  try {
+    r.world.disk = 88;
+    await r.w.tick();
+    assert.equal(r.world.pruned, 1);
   } finally {
     await r.done();
   }

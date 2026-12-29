@@ -51,6 +51,8 @@ interface Saved {
   /** The name offered until the owner picks one, kept so it stays the same. */
   suggested?: string;
   terminalLimits?: { concurrent: number; idleMinutes: number };
+  /** Above this share of the disk used, old images are removed; 0: never. Set with the alerts (alerts.set), and kept here for when they are off. */
+  cleanAbove?: number;
   /** What agents may do (src/access.ts); unset before 0.36: scoped, with the default grant. */
   access?: AccessMode;
   /** The owner's house rules (src/house-rules.ts); unset: the common ones that start checked. */
@@ -200,6 +202,16 @@ export class InstanceSettings {
     if (s.mesh !== undefined) this.saved.mesh = s.mesh;
     if (s.name !== undefined) this.saved.name = s.name;
     if (s.dashboardPublic !== undefined) this.saved.dashboardPublic = s.dashboardPublic;
+    await this.save();
+  }
+
+  /** Undefined until it was set once: then nothing is removed. */
+  get cleaningAbove(): number | undefined {
+    return this.saved.cleanAbove;
+  }
+  async cleanAbove(percent: number): Promise<void> {
+    if (percent === this.saved.cleanAbove) return;
+    this.saved.cleanAbove = percent;
     await this.save();
   }
 

@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { Alerts, verifySignature } from '../src/alerts.ts';
+import { Alerts, verifySignature } from '../src/modules/alerts/alerts.ts';
 import { setProjectPrefix } from '../src/override.ts';
 import { run } from '../src/run.ts';
 import { TubStore } from '../src/store.ts';

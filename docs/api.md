@@ -251,12 +251,6 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 `terminal.limits.get`: Instance-wide concurrent sessions and idle minutes for new terminals. Zero disables each limit.
 
-### `GET /v1/alerts`
-
-`alerts.get`: Alert settings (events on or off, quietMinutes, diskPercent, channels without their secrets), every event with its meaning, and the recent alerts, newest first.
-
-- `limit` (integer, query, optional): recent alerts to show, default 50
-
 ### `GET /v1/mesh/hosted/hub`
 
 `mesh.hosted.hub`: On the connected Shebang MESH account. Everything on the hosted head: {endpoint, ready, block, networks, nodes, rules, limits, dns}.
@@ -477,6 +471,12 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 `ssh.certificate`: Used by `shebang-tubs ssh <machine>`: a certificate for one machine that lasts five minutes, with its addresses and host keys.
 
 - `machine` (string, body): its name
+
+### `GET /v1/alerts`
+
+`alerts.get`: Alert settings (events on or off, quietMinutes, diskPercent, channels without their secrets), every event with its meaning, and the recent alerts, newest first.
+
+- `limit` (integer, query, optional): recent alerts to show, default 50
 
 ### `GET /v1/registries`
 
@@ -1451,42 +1451,6 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 - `concurrent` (integer, body): sessions, 0 unlimited
 - `idleMinutes` (integer, body): minutes, 0 unlimited
 
-### `PUT /v1/alerts`
-
-`alerts.set`: events: {<event>: true|false} turns events on or off (deploy.done and images.pruned are off by default). quietMinutes: how long before an alert that keeps happening is sent again (default 60). diskPercent: disk.full above this (default 90). memoryPercent and memoryMinutes: tub.memory when a tub stays at that share of its memory limit that long (default 90 % for 5 minutes). pruneAbovePercent: above this share of the disk used, old images are removed by themselves (default 85; 0 never). expiryDays: expiry.soon this many days before (default 7).
-
-- `events` (object, body, optional): {<event>: true|false}
-- `quietMinutes` (integer, body, optional): minutes
-- `diskPercent` (integer, body, optional): percent
-- `memoryPercent` (integer, body, optional): percent of the tub's memory limit
-- `memoryMinutes` (integer, body, optional): minutes
-- `pruneAbovePercent` (integer, body, optional): percent of the disk; 0 never
-- `expiryDays` (integer, body, optional): days
-
-### `POST /v1/alerts/channels`
-
-`alerts.channel.add`: Discord uses a native webhook URL. Telegram and Pushover take token and target. Email uses Resend and also needs from. Webhook format json (default) is signed: header x-tubs-signature is t=<unix>,sha256=<hex HMAC-SHA256 of "<t>.<body>"> with the secret in the reply, which is shown only now. format ntfy posts to an ntfy topic URL (https://ntfy.sh/<topic> pushes to a phone); slack posts {text} (Slack, Discord's /slack URL, Mattermost). events limits it to some events.
-
-- `url` (string, body, optional): webhook, ntfy, Slack or Discord URL
-- `token` (string, body, optional): Telegram bot token, Pushover application token or Resend API key
-- `target` (string, body, optional): chat id, Pushover user key or recipient email
-- `from` (string, body, optional): verified email sender
-- `format` (json | ntfy | slack | discord | telegram | pushover | email, body, optional): delivery format
-- `events` (string list, body, optional): only these events
-- `name` (string, body, optional): a name for it
-
-### `DELETE /v1/alerts/channels/:id`
-
-`alerts.channel.remove`: Removes a webhook channel.
-
-- `id` (string, path): the channel
-
-### `POST /v1/alerts/channels/:id/test`
-
-`alerts.channel.test`: Sends a test alert to one channel now: {at, ok, status?, error?}.
-
-- `id` (string, path): the channel
-
 ### `POST /v1/mesh/hosted/codes`
 
 `mesh.hosted.codes.create` (sensitive): On the connected Shebang MESH account. A code that puts machines on the hosted head: {code, commands: {unix, join, container}}. {network} (default: default), {name} for one machine, {uses} (1 to 1000; another tubs instance joining needs several), {ttlMinutes} (default 60, up to 30 days).
@@ -1592,6 +1556,42 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 `tub.clerk.claim`: Takes the tub's Clerk app into the owner's Clerk account: {claimed, claimUrl?}.
 
 - `name` (string, path): the tub
+
+### `PUT /v1/alerts`
+
+`alerts.set`: events: {<event>: true|false} turns events on or off (deploy.done and images.pruned are off by default). quietMinutes: how long before an alert that keeps happening is sent again (default 60). diskPercent: disk.full above this (default 90). memoryPercent and memoryMinutes: tub.memory when a tub stays at that share of its memory limit that long (default 90 % for 5 minutes). pruneAbovePercent: above this share of the disk used, old images are removed by themselves (default 85; 0 never). expiryDays: expiry.soon this many days before (default 7).
+
+- `events` (object, body, optional): {<event>: true|false}
+- `quietMinutes` (integer, body, optional): minutes
+- `diskPercent` (integer, body, optional): percent
+- `memoryPercent` (integer, body, optional): percent of the tub's memory limit
+- `memoryMinutes` (integer, body, optional): minutes
+- `pruneAbovePercent` (integer, body, optional): percent of the disk; 0 never
+- `expiryDays` (integer, body, optional): days
+
+### `POST /v1/alerts/channels`
+
+`alerts.channel.add`: Discord uses a native webhook URL. Telegram and Pushover take token and target. Email uses Resend and also needs from. Webhook format json (default) is signed: header x-tubs-signature is t=<unix>,sha256=<hex HMAC-SHA256 of "<t>.<body>"> with the secret in the reply, which is shown only now. format ntfy posts to an ntfy topic URL (https://ntfy.sh/<topic> pushes to a phone); slack posts {text} (Slack, Discord's /slack URL, Mattermost). events limits it to some events.
+
+- `url` (string, body, optional): webhook, ntfy, Slack or Discord URL
+- `token` (string, body, optional): Telegram bot token, Pushover application token or Resend API key
+- `target` (string, body, optional): chat id, Pushover user key or recipient email
+- `from` (string, body, optional): verified email sender
+- `format` (json | ntfy | slack | discord | telegram | pushover | email, body, optional): delivery format
+- `events` (string list, body, optional): only these events
+- `name` (string, body, optional): a name for it
+
+### `DELETE /v1/alerts/channels/:id`
+
+`alerts.channel.remove`: Removes a webhook channel.
+
+- `id` (string, path): the channel
+
+### `POST /v1/alerts/channels/:id/test`
+
+`alerts.channel.test`: Sends a test alert to one channel now: {at, ok, status?, error?}.
+
+- `id` (string, path): the channel
 
 ### `PUT /v1/registries`
 
