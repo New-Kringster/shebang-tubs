@@ -258,7 +258,7 @@ export function liveScreens({ api, esc, icon, button, primary, getState, control
     const known = latest(m.id, '')?.apps?.find(a => a.name === name) ??
       (readable(m) ? m.tubs : undefined)?.filter(t => t.name === name).map(t => ({ name: t.name, state: t.state === 'running' ? 'running' : 'stopped' }))[0];
     const view = latest(), a = view?.app ?? known ?? { name, state: 'stopped', unknown: true };
-    const id = m.id + '/' + a.name, op = working.get(id), limited = main.status === 'limited';
+    const id = m.id + '/' + a.name, op = working.get(id), limited = main.status === 'limited' || !!view?.limited;
     const off = op || a.state === 'busy' || !['live', 'limited'].includes(main.status) ? ' disabled' : '';
     const control = (key, label, image, style = '') => `<button type="button" class="round ${style}" data-key="live-${key}" data-id="${esc(id)}" title="${label}" aria-label="${label} ${esc(a.name)}"${off}>${icon(image)}<span>${label}</span></button>`;
     const stopped = a.state === 'stopped';
@@ -420,11 +420,11 @@ export function liveScreens({ api, esc, icon, button, primary, getState, control
   }
   // What a machine reported is not kept once it may no longer be seen here.
   // Called with every new state, whatever is on screen. Under another account
-  // nothing read before counts.
+  // nothing read before counts. A tub that is being stopped still is.
   function withdraw(all) {
     for (const id of new Set([scope, ...routes.keys(), ...lastSeen.keys(), ...Array.from(views.keys(), key => key.split('/')[0])])) {
       if (!all && (id === 'fleet' || readable(machineOf(id)))) continue;
-      for (const map of [views, working]) for (const key of map.keys()) if (key.startsWith(id + '/')) map.delete(key);
+      for (const map of all ? [views, working] : [views]) for (const key of map.keys()) if (key.startsWith(id + '/')) map.delete(key);
       lastSeen.delete(id);
       routes.delete(id);
       charts.clear();

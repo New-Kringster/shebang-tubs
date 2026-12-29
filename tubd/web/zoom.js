@@ -40,7 +40,8 @@ export function within(line, { from, to }) {
   };
   const edge = (/** @type {number} */ t) => {
     const v = read(line, t);
-    if (typeof v === 'number' && out.at.at(-1) !== t) add(t, v, false);
+    // A reading of its own there may be the first after a gap.
+    if (typeof v === 'number' && out.at.at(-1) !== t) add(t, v, line.cut[line.at.indexOf(t)] === true);
   };
   edge(from);
   line.at.forEach((t, i) => {

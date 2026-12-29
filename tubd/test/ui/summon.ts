@@ -70,6 +70,20 @@ const checks: Record<string, () => Promise<void>> = {
     assert.deepEqual(errors, []);
     await ctx.close();
   },
+  async 'a press meant for the page under it, just as it opens, chooses nothing'() {
+    const { ctx, tubd, page } = await open(ask([PLAIN]));
+    await button(page, 'Done').waitFor();
+    // Not Playwright's click(), which waits for the popup to stop moving.
+    for (const press of [() => page.evaluate(() => { const b = [...document.querySelectorAll('dialog.summon button')].find((x) => x.textContent === 'Done') as HTMLElement; b.focus(); b.click(); }), () => page.keyboard.press('Enter')]) {
+      await press();
+      assert.equal(await popup(page).count(), 1);
+    }
+    assert.deepEqual(tubd.answers.map((a) => a.state), ['open']);
+    await settle(page);
+    await button(page, 'Done').click();
+    await popup(page).waitFor({ state: 'detached' });
+    await ctx.close();
+  },
   async 'finishes by itself once GitHub is connected'() {
     const { ctx, tubd, page } = await open(ask([GITHUB]), { mode: 'no-github' });
     await button(page, 'Connect GitHub').waitFor();
@@ -128,10 +142,12 @@ const checks: Record<string, () => Promise<void>> = {
     assert.ok(await button(page, 'Save').isDisabled(), 'nothing typed yet');
     assert.equal(await popup(page).locator('.summon-link').textContent(), 'Open dashboard.stripe.com');
     await popup(page).locator('input[type=password]').fill('sk_live_hidden');
+    await settle(page);
     await page.keyboard.press('Enter');
     await popup(page).getByText('2 of 3').waitFor();
     await page.reload();
     await popup(page).getByText('2 of 3').waitFor();
+    await settle(page);
     await button(page, 'Skip').click();
     await popup(page).getByText('3 of 3').waitFor();
     await button(page, 'Done').click();
@@ -146,6 +162,7 @@ const checks: Record<string, () => Promise<void>> = {
     await popup(page).waitFor();
     const second = await window();
     await popup(second).waitFor();
+    await settle(second);
     await button(second, 'Done').click();
     await page.bringToFront();
     await popup(page).waitFor({ state: 'detached' });
@@ -157,6 +174,7 @@ const checks: Record<string, () => Promise<void>> = {
     await popup(page).getByText('1 of 3').waitFor();
     const second = await window();
     await popup(second).locator('input').fill('sk');
+    await settle(second);
     await button(second, 'Save').click();
     await popup(second).getByText('2 of 3').waitFor();
     await button(second, 'Skip').click();
