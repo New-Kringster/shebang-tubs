@@ -1,6 +1,16 @@
 # Updates in parts: patches and releases
 
-Braven reviewed this on 2026-12-28 and settled when updates run: Instant patches, and the hours circle for the rest. Nothing here is built.
+Braven reviewed this on 2026-12-28 and settled when updates run: Instant patches, and the hours circle for the rest. Stage 1 is built and merged, and nightlies publish themselves.
+
+## Changes proposed with stage 2
+Found while planning stage 2, on 2026-12-29. Where they differ from the text below, these win once Braven approves them.
+- **The list grows without a new format.** An instance ignores a part it doesn't know, takes a missing part as "not in this list", and holds back only the part whose `needs` can't be met. Today it refuses the whole list for the last two. No updater reads these lists yet, so the reader is relaxed and the format stays 1.
+- **The core brings the parts that arrive with it.** When a new core `needs` a part this core doesn't know, that doesn't hold the core back: the new one fetches it when it starts.
+- **Release parts wait the way stage 1 built it.** An update installs all its parts at once. The containers that would drop a tub stay on the old version, and restarting them is the release. If the core needs one of them to be newer, the whole update is a release.
+- **`addresses` versions stay in the core's source.** They can only change together with the core, so the list's copy of them decides nothing.
+- **Several machines get a plan of their own, 2b.** After stage 2 each machine updates itself, and its owner approves it there. Approving once on the leader comes with 2b.
+- **The countdown, Postpone and Cancel start with stage 2,** in tubd and as a line in Settings. Stage 3 puts them on every open page and adds the loading screen.
+- **Built-in modules** have no version of their own (`2026-12-29-modules-design.md`). A changed module is a changed core.
 
 ## Why
 Updating Tubs should be quick and light. A one-line dashboard fix today means a new 604 MB image and a restarted core, and nothing says beforehand whether apps will go down. An update should replace only what changed, restart only what must restart, and say so first.
@@ -139,7 +149,7 @@ Every install today builds from source, so an instance needs one last update by 
 ## Order of work
 Each stage ships and is useful alone.
 1. **Parts:** split the image, stop the startup restarts, and build and sign lists, with the nightly job.
-2. **Updater:** the helper, kinds, waiting, rollback, and Settings.
+2. **Updater:** the helper, kinds, waiting, rollback, and Settings, for one machine. Then 2b, several machines.
 3. **Dashboard:** the warning, the loading screen and returning to place.
 4. **Forwarder:** last, because everything before it works without it. Instant patches just run less often on the instances it is for.
 
