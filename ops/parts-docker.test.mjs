@@ -1,7 +1,11 @@
-// The rules by which the parts lab excuses an answer that failed. The lab itself needs Docker: parts-docker.mjs.
+// The rules by which the parts lab excuses an answer that failed, and the key it builds with. The lab itself needs Docker:
+// parts-docker.mjs.
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { beforeEach, mock, test } from 'node:test';
+import { withLabKey } from './parts-docker/updates.mjs';
 import { Outages, Visitors } from './parts-docker/visitors.mjs';
+import { KEYS } from './update-kit.mjs';
 
 beforeEach(() => {
   mock.timers.reset();
@@ -91,4 +95,20 @@ test('a new gateway that worked before the core went down has to go on working',
   const { check, answer } = gatewayThenCore();
   answer(59, 'peer');
   assert.throws(check, /1 requests failed/);
+});
+
+test('the lab builds with its own key alone, whatever keys the source has', async () => {
+  const source = await readFile(new URL('../tubd/src/parts/keys.ts', import.meta.url), 'utf8'), own = KEYS.nightly;
+  const load = (text) => import(`data:text/javascript,${encodeURIComponent(text)}`).then((module) => ({ ...module }));
+  const { RELEASES } = await load(source), other = KEYS.stable, line = JSON.stringify(other);
+  const written = [
+    ...['', other].flatMap((stable) => ['', other].map((nightly) => `{ stable: ${JSON.stringify(stable)}, nightly: ${JSON.stringify(nightly)} }`)),
+    `{\n  // Made in 2027.\n  stable: ${line},\n  nightly: \`${other}\`,\n}`,
+  ];
+  for (const keys of written) {
+    const text = source.replace(/KEYS = [^}]*\}/, () => `KEYS = ${keys}`);
+    assert.ok(text.includes(keys));
+    assert.deepEqual(await load(withLabKey(text, own)), { KEYS: { stable: '', nightly: own }, RELEASES }, keys);
+  }
+  assert.throws(() => withLabKey(source.replace('KEYS', 'OTHERS'), own), /keys.ts is not what the lab changes/);
 });

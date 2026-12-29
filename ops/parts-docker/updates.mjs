@@ -41,6 +41,13 @@ async function startBuilder() {
   await docker('exec', '-u', 'root', BUILDER, 'sh', '-c', setup);
 }
 
+/** keys.ts with the lab's key as the only one, whatever keys it has: the lab can sign with no other. */
+export function withLabKey(text, publicKey) {
+  const next = text.replace(/^export const KEYS\b[^}]*\}/m, () => `export const KEYS = ${JSON.stringify({ stable: '', nightly: publicKey })}`);
+  assert.notEqual(next, text, 'tubd/src/parts/keys.ts is not what the lab changes');
+  return next;
+}
+
 /** The source as two commits: with the lab's key, and with the changes of the second update on top. */
 async function makeTrees() {
   const trees = [`${WORK}/tree1`, `${WORK}/tree2`];
@@ -51,7 +58,8 @@ async function makeTrees() {
   await git(trees[0], 'add', '-A');
   await commit(trees[0], 'the source');
   const publicKey = await build(trees[0], 'node', 'ops/make-key.mjs', 'nightly', KEY);
-  await change(trees[0], 'tubd/src/parts/keys.ts', "nightly: ''", `nightly: ${JSON.stringify(publicKey + '\n')}`);
+  const keys = path.join(trees[0], 'tubd/src/parts/keys.ts');
+  await writeFile(keys, withLabKey(await readFile(keys, 'utf8'), publicKey + '\n'));
   await commit(trees[0], 'the key of the parts lab');
   await git(WORK, 'clone', '-q', trees[0], trees[1]);
   for (const [file, from, to] of CHANGES) await change(trees[1], file, from, to);

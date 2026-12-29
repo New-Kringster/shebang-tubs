@@ -125,15 +125,18 @@ The workflow builds a stable version and stops at a draft. Only you can sign and
    ```bash
    gh run view RUN_ID --repo New-Kringster/shebang-tubs --log | grep '^join.*tubs.json of 0.69.0'
    ```
-3. Go to the machine with the stable key. Use a checkout without uncommitted changes and a folder `../update` that doesn't exist yet. Put in the commit and the hash from step 2. Stop if any command fails. If you chose parts in step 1, add the same `--parts dashboard,core` to `check-update.mjs`.
+3. Go to the machine with the stable key. Use a checkout without uncommitted changes and a folder `../update` that doesn't exist yet. Put in the commit and the hash from step 2. The block stops at the first command that fails. If it does, don't sign. If you chose parts in step 1, add the same `--parts dashboard,core` to `check-update.mjs`.
 
    ```bash
-   git fetch origin
-   git checkout --detach COMMIT
-   gh release download v0.69.0 --repo New-Kringster/shebang-tubs --dir ../update
-   echo "HASH  ../update/tubs.json" | sha256sum --check
-   node ops/check-update.mjs ../update 0.69.0
-   node ops/sign-update.mjs ../update PATH_TO_KEY
+   (
+     set -euo pipefail
+     git fetch origin
+     git checkout --detach COMMIT
+     gh release download v0.69.0 --repo New-Kringster/shebang-tubs --dir ../update
+     echo "HASH  ../update/tubs.json" | sha256sum --check
+     node ops/check-update.mjs ../update 0.69.0
+     node ops/sign-update.mjs ../update PATH_TO_KEY
+   )
    ```
 
    The hash shows that the draft is what the run made. The list holds the hashes of all other files, and signing checks them.
@@ -148,7 +151,7 @@ If you don't want a draft, delete it on the website.
 
 ### By hand
 
-Use this when GitHub Actions is down. You need two Linux machines, one amd64 and one arm64, both with Docker and Node 22.19 or later, and a checkout of the same commit on both without uncommitted changes. Keep the folders outside the checkout.
+Use this when GitHub Actions is down. You need two Linux machines, one amd64 and one arm64, both with Docker, its buildx plugin and Node 22.19 or later, and a checkout of the same commit on both without uncommitted changes. Keep the folders outside the checkout.
 
 1. On both machines, download the published list and build. For the very first update, skip the download and omit `--previous`. `--parts dashboard,core` works as above.
 
@@ -161,7 +164,15 @@ Use this when GitHub Actions is down. You need two Linux machines, one amd64 and
    ```bash
    node ops/join-update.mjs ../update ../amd64 ../arm64
    ```
-3. Sign and publish as in steps 3 and 4 above, from `check-update.mjs` on.
+3. Check and sign the update. This block also stops at the first command that fails. If you chose parts in step 1, add the same `--parts` to `check-update.mjs`. Then publish as in step 4 above.
+
+   ```bash
+   (
+     set -euo pipefail
+     node ops/check-update.mjs ../update 0.69.0
+     node ops/sign-update.mjs ../update PATH_TO_KEY
+   )
+   ```
 
 For a nightly, use `nightly` instead of `stable`, `gh release download nightly`, and the same `--stamp YYYYMMDDHHMMSS` in UTC on both machines. `check-update.mjs` takes the full version, such as `0.70.0-nightly.20270104180000`. Publish without a version. GitHub holds the only copy of the nightly key, so this works only with a new key.
 
@@ -169,7 +180,9 @@ For a nightly, use `nightly` instead of `stable`, `gh release download nightly`,
 
 If publishing stops halfway, run the command again. It resumes from the draft. You can't publish a public version again. Use the next version number.
 
-The workflow runs one update at a time for each channel. By hand, run one publish at a time, on one machine, and none while the workflow runs. Before each upload, the command checks that the release is still a draft. It checks that no newer release has come out before it makes the release public and again before it moves the nightly list. A second publish can still get through between a check and the `gh` command that follows it. It could replace a file in a release that just went public or put an older version ahead of a newer one. If this happens, publish again with the next version number.
+The workflow runs one update at a time for each channel. One more run can wait. If you start another, GitHub cancels the one that waits. By hand, run one publish at a time, on one machine, and none while the workflow runs. Before each upload, the command checks that the release is still a draft. It checks that no newer release has come out before it makes the release public and again before it moves the nightly list. A second publish can still get through between a check and the `gh` command that follows it. It could replace a file in a release that just went public or put an older version ahead of a newer one. If this happens, publish again with the next version number.
+
+If a file in `.github/workflows` changed on `main` after a run began, GitHub can refuse to create or publish its release, with error 403 or 404. The workflow can't get the permission it would need, so start a new run. If GitHub refuses when you publish a stable version yourself, run `gh auth refresh -h github.com -s workflow` and publish again.
 
 If the current release has no list, the command compares the update with the newest public release that has one. If no release in the channel has a list, nothing is published until you remove those releases or turn them into drafts. If only the `nightly` release lacks a list, publish the newest nightly again to restore it.
 
@@ -257,8 +270,21 @@ Instances trust only the public key their core was built with. The current list 
 
 **Stable, planned.** Instances can update only if you sign the update that brings the new public key with the old key.
 
-1. Make the new key. Commit the new public key and the entry in `old-keys.json` with the hash of the current list and `"leaked": false`. Build this version, here 0.70.0, from that commit with the workflow.
-2. Download the draft and check it from the commit of the run, up to `check-update.mjs`. Then check out the preceding commit. From that checkout, sign and publish 0.70.0 with the old key. Only that checkout still accepts the old key.
+1. Make the new key. Commit the new public key and the entry in `old-keys.json` with the hash of the current list and `"leaked": false`. Build this version, here 0.70.0, from that commit with the workflow, without `-f parts`: only a new core brings the new key.
+2. Check the draft from the commit of the run, then sign it with the old key from the commit before it, the last one that accepts the old key. The block does both and stops at the first command that fails. If it does, don't sign. Then publish from the same checkout, as in step 4 of "Stable".
+
+   ```bash
+   (
+     set -euo pipefail
+     git fetch origin
+     git checkout --detach COMMIT
+     gh release download v0.70.0 --repo New-Kringster/shebang-tubs --dir ../update
+     echo "HASH  ../update/tubs.json" | sha256sum --check
+     node ops/check-update.mjs ../update 0.70.0
+     git checkout --detach COMMIT~1
+     node ops/sign-update.mjs ../update PATH_TO_OLD_KEY
+   )
+   ```
 3. Wait until your instances have 0.70.0. A new installation of 0.70.0 can't open its own list, so its sites and mesh wait for the next version.
 4. Put the hash of the 0.70.0 list in `old-keys.json`. Build, sign and publish the next version as usual with the new key.
 
