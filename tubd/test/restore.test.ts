@@ -379,4 +379,40 @@ describe('a restore that fails', () => {
     await t.failed(t.store.restoreSnapshot('notes', await t.snapshot(t.two, 'old', 'A=old\n'), { code: true }));
     assert.deepEqual(await t.all(), before);
   });
+
+  it('says where the code is when going back stops before it is there again', async () => {
+    const t = await setup();
+    const three = await t.deploy('three', BUILT);
+    await t.deploy('four', BUILT);
+    const id = await t.snapshot(three, 'old', 'A=old\n');
+    t.now.refuses = async () => {
+      await rm(t.images, { recursive: true });
+      return 'Docker is gone';
+    };
+    const err = await t.failed(t.store.restoreSnapshot('notes', id, { code: true }));
+    const [left] = await t.left();
+    const code = path.join(t.store.stateDir, 'staging', left!);
+    assert.match(err.message, /^the restore failed: Docker is gone\. Going back failed too: docker tag exited 1: /);
+    assert.ok(err.message.endsWith(`. Its code from before is in ${code}`), err.message);
+    assert.equal(await readFile(path.join(code, 'code'), 'utf8'), 'four');
+  });
+
+  it('is told apart from one that worked and only left something behind', async (ctx) => {
+    const t = await setup();
+    const said = ctx.mock.method(console, 'error', () => {});
+    const id = await t.snapshot(t.two, 'old', 'A=old\n');
+    t.store.snapshots.prune = () => Promise.reject(new Error('cannot delete an old snapshot'));
+    assert.equal((await t.store.restoreSnapshot('notes', id)).restored, id);
+    assert.equal(await t.read('data/x'), 'old');
+    assert.deepEqual(said.mock.calls.map((c) => c.arguments[0]), ['notes: old snapshots not deleted: cannot delete an old snapshot']);
+  });
+
+  it('does not count as done for a tub whose folder is gone', async () => {
+    const t = await setup();
+    const id = await t.snapshot(t.one, 'old', 'A=old\n');
+    await rm(t.live, { recursive: true });
+    const err = await t.failed(t.store.restoreSnapshot('notes', id, { code: true }));
+    assert.equal(err.status, 409);
+    assert.match(err.message, /^the folder of notes is gone: deploy it again, then restore the data$/);
+  });
 });

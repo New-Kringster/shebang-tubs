@@ -283,6 +283,8 @@ export class Snapshots {
    */
   async restore(name: string, id: string, tubDir: string, opts: { disk?: SnapshotDisk; swapping?: () => void } = {}): Promise<void> {
     const snap = await this.get(name, id);
+    const saved = path.join(this.tubDir(name), `${id}.data`);
+    if (snap.instant && !existsSync(saved)) throw new TubError(409, `the data of snapshot ${id} is gone, so it can't be restored`);
     const staging = path.join(path.dirname(tubDir), `.${name}-restore-${randomBytes(3).toString('hex')}`);
     await mkdir(staging, { recursive: true });
     try {
@@ -295,7 +297,6 @@ export class Snapshots {
       }
       // data/ may be a disk's mount point or a subvolume: it stays, and what it holds is replaced.
       const data = path.join(tubDir, 'data');
-      const saved = path.join(this.tubDir(name), `${id}.data`);
       if (snap.instant && opts.disk) await opts.disk.restore(saved, data);
       else if (snap.instant) await replaceContents(data, saved, { copy: true });
       else if (existsSync(path.join(staging, 'data'))) await replaceContents(data, path.join(staging, 'data'));

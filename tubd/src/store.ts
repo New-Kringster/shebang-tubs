@@ -3678,6 +3678,7 @@ export class TubStore {
       const snap = await this.snapshots.get(name, id);
       if (opts.code && !snap.code) throw new TubError(409, 'this snapshot is older than the tub\'s history, so it records no code version: restore its data only');
       const dir = this.tubDir(name);
+      if (!existsSync(dir)) throw new TubError(409, `the folder of ${name} is gone: deploy it again, then restore the data`);
       const taken = snap.at.slice(0, 16).replace('T', ' ');
       const compose = this.compose(name, dir, rec);
       const env = await readText(path.join(dir, '.env'));
@@ -3726,7 +3727,7 @@ export class TubStore {
         };
         deploy = await this.deployVersion(name, sha, { by: opts.by, data, message: `Restored the code and data of ${taken} (${sha.slice(0, 7)})` });
         safety = deploy.snapshot;
-        await rm(was.code, { recursive: true, force: true });
+        await rm(was.code, { recursive: true, force: true }).catch((e: Error) => console.error(`${name}: its code from before the restore is still in ${was.code}: ${e.message}`));
       } else {
         try {
           safety = await put();
@@ -3735,7 +3736,7 @@ export class TubStore {
           throw await back(err, false);
         }
       }
-      await this.snapshots.prune(name);
+      await this.snapshots.prune(name).catch((e: Error) => console.error(`${name}: old snapshots not deleted: ${e.message}`));
       return { restored: id, ...(safety ? { safety } : {}), ...(deploy ? { deploy } : {}), info: await this.info(name, await this.state.read()) };
     });
   }
@@ -3771,7 +3772,8 @@ export class TubStore {
       if (hostnamesOf(was.rec).length) await this.requireEdge().setRoutes(await this.routes(state)).catch((e: Error) => console.error(`${name}: routes not set again: ${e.message}`));
       err.message = `the restore failed, so ${name} is back on the code and data it had${but}: ${err.message}`;
     } catch (e) {
-      err.message = `the restore failed: ${err.message}. Going back failed too: ${(e as Error).message}${!was.dataGone ? '. Its data was not touched' : was.safety ? `. Its data from before is in snapshot ${was.safety}${but}` : ''}`;
+      const code = (await readdir(was.code).catch(() => [])).length ? `. Its code from before is in ${was.code}` : '';
+      err.message = `the restore failed: ${err.message}. Going back failed too: ${(e as Error).message}${!was.dataGone ? '. Its data was not touched' : was.safety ? `. Its data from before is in snapshot ${was.safety}${but}` : ''}${code}`;
     }
     return err;
   }
