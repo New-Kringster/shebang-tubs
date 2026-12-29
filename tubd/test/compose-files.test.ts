@@ -88,6 +88,9 @@ describe('a tub\'s compose files', () => {
     assert.deepEqual(await check(web('env_file: ~/x.env')), [`web: env_file ~/x.env ${OUTSIDE}`]);
     assert.deepEqual(await check(web('env_file: "${UP}/x.env"'), { UP: '..' }), [`web: env_file ../x.env ${OUTSIDE}`]);
     assert.deepEqual(await check(web(`env_file: !!binary ${Buffer.from('../x.env').toString('base64')}`)), [`web: env_file ../x.env ${OUTSIDE}`]);
+    // A name may begin with dots.
+    assert.deepEqual(await check(web('env_file: ./..conf/a.env, label_file: ..labels')), []);
+    assert.deepEqual(await check(web('env_file: ..')), [`web: env_file .. ${OUTSIDE}`]);
     // In the files it takes in, too, from where those are.
     const parts = { 'a/b.yaml': 'services: { x: { image: a, env_file: [../c.env, ../../d.env] } }' };
     assert.deepEqual(await check({ ...parts, ...web('extends: { file: a/b.yaml, service: x }') }), [`web: env_file ../../d.env ${OUTSIDE}`]);

@@ -97,6 +97,8 @@ describe('lintTub', () => {
       lintTub({ tubDir: dir, meta, takenPorts: new Map(), config: { services: { app: service }, ...rest } }).map((i) => (i.service ? `${i.service}: ` : '') + i.message);
     const outside = 'is outside the tub folder, so it would not travel with the tub';
     // Inside, or not on this machine.
+    assert.deepEqual(lint({ volumes: [{ type: 'bind', source: `${dir}/..data`, target: '/data' }] }), []);
+    assert.deepEqual(lint({ volumes: [{ type: 'bind', source: '/srv/tubs', target: '/data' }] }), [`app: bind mount /srv/tubs ${outside}`]);
     assert.deepEqual(lint({ build: { context: dir, dockerfile: 'docker/Dockerfile' } }), []);
     assert.deepEqual(lint({
       security_opt: ['no-new-privileges:true', 'seccomp=unconfined', 'seccomp:./chrome.json'],

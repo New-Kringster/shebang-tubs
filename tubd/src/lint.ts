@@ -32,7 +32,7 @@ export const PROVIDER = 'uses provider, which starts a program on this machine i
 /** Whether a path leads out of the tub's folder. */
 export function outsideTub(tubDir: string, file: string): boolean {
   const rel = path.relative(tubDir, file);
-  return rel.startsWith('..') || path.isAbsolute(rel);
+  return rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
 }
 /** What is said of a file that is not in the tub's folder. */
 export const staysBehind = (what: string): string => `${what} is outside the tub folder, so it would not travel with the tub`;
