@@ -10,7 +10,10 @@
 /** The constructed sheet behind each of xterm's <style> elements, so a closed terminal's sheets can go. */
 const sheets = new Map();
 
+let patched = false;
 function patch() {
+  if (patched) return;
+  patched = true;
   const make = Document.prototype.createElement;
   /** @this {Document} @param {string} tag @param {ElementCreationOptions} [opts] */
   Document.prototype.createElement = function (tag, opts) {
@@ -60,13 +63,20 @@ export function loadXterm() {
     const link = document.createElement('link');
     link.rel = 'stylesheet';
     link.href = '/vendor/xterm/xterm.css';
-    const linked = new Promise((r) => {
-      link.onload = r;
-      link.onerror = r;
+    const linked = new Promise((resolve, reject) => {
+      link.onload = resolve;
+      link.onerror = () => reject(Error('No stylesheet for the terminal'));
     });
     document.head.append(link);
-    const [x, f] = await Promise.all([import('./vendor/xterm/xterm.mjs'), import('./vendor/xterm/addon-fit.mjs'), linked]);
-    return { Terminal: x.Terminal, FitAddon: f.FitAddon };
+    try {
+      const [x, f] = await Promise.all([import('./vendor/xterm/xterm.mjs'), import('./vendor/xterm/addon-fit.mjs'), linked]);
+      return { Terminal: x.Terminal, FitAddon: f.FitAddon };
+    } catch (err) {
+      // The next terminal asks again.
+      loading = undefined;
+      link.remove();
+      throw err;
+    }
   })();
   return loading;
 }

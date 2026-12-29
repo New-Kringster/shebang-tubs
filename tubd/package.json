@@ -13,7 +13,7 @@
   "scripts": {
     "start": "node src/main.ts",
     "test": "node --test test/*.test.ts",
-    "typecheck": "tsc && tsc -p web",
+    "typecheck": "tsc && tsc -p web && tsc -p web/fleet",
     "shots": "node test/ui/shots.ts",
     "tubbie": "node scripts/tubbie.ts",
     "design-system": "node test/ui/design-system.ts",

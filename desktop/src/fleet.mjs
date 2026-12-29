@@ -1,4 +1,4 @@
-import { validLook } from '../ui/devices.js';
+import { validLook } from '../ui/assets/fleet/devices.js';
 import { randomUUID } from 'node:crypto';
 import { check, dashboardOrigin, Notice, post, request, Unreachable } from './common.mjs';
 import { cleanView } from './machine-view.mjs';

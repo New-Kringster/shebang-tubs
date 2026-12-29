@@ -126,25 +126,29 @@ try {
   assert.equal((await embedded()).url.split('/#')[0], shown.url.split('/#')[0]);
   console.log('The whole dashboard works through Connect and moved home without a reload.');
 
-  // From one tub straight into a shell in it, and back to the same page.
+  // From Fleet to a tub on its own machine, and back.
   await pick('Fleet');
   await click('go-overview');
   await page.locator('.quick-tub[title="notes on nas"]').click();
-  await title('notes');
-  await page.locator('[data-key=app-terminal]').first().waitFor();
-  await shot('app');
-  await page.locator('[data-key=app-terminal]').first().click();
+  await until(async () => (await embedded())?.url.endsWith('/#/tub/notes'), 'The tub opens on its machine');
+  assert.equal((await read()).dashboard.id, nas.id);
+  await delay(900);
+  await windowShot(win, join(out, 'app.png'));
+  await page.getByRole('button', { name: 'Back to Fleet' }).click();
+  await page.locator('.overview[data-scope=fleet]').waitFor();
+
+  // Terminals, and a shell in one service.
+  await click('go-terminal').catch(() => page.locator('[data-key=terminal]:visible').first().click());
+  await title('Terminal');
+  await page.locator('#terminal-instance').selectOption(nas.id);
+  const shell = page.getByRole('button', { name: 'Open terminal · notes / web', exact: true });
+  await shell.waitFor();
+  await shot('terminal');
+  assert(!(await page.locator('main').innerText()).includes('direct dashboard'));
+  await shell.click();
   await until(async () => /Connected to web/.test((await embedded())?.text), 'A shell opens in the service');
   await delay(500);
   await windowShot(win, join(out, 'app-terminal.png'));
-  await page.getByRole('button', { name: 'Back to notes' }).click();
-  await title('notes');
-
-  // Terminals.
-  await click('go-terminal').catch(() => page.locator('[data-key=terminal]:visible').first().click());
-  await title('Terminal');
-  await shot('terminal');
-  assert(!(await page.locator('main').innerText()).includes('direct dashboard'));
 
   // Off on the machine: gone here within moments, and says so. What it told
   // before is gone from the switcher too, on any page.

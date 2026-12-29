@@ -1,4 +1,4 @@
-import { pressure } from './assets/pressure.js';
+import { pressure } from '../pressure.js';
 import { deviceColors, validLook } from './devices.js';
 
 // Turns what each machine reported into one picture. Nothing here reads or
@@ -8,6 +8,12 @@ const lost = new Set(['offline', 'signin', 'expired', 'private', 'gone', 'failed
 // Whether what this machine told may still be shown. Being offline is no
 // reason to forget it. Remote control turned off, or no sign-in, is.
 export const readable = m => !!m && !['off', 'signin'].includes(m.access);
+// Whether its own dashboard can open here, also to sign in. When it can't,
+// Desktop's own page says why and shows what still arrives.
+export function opens(m, computer) {
+  if (!m?.origin || m.owned && computer?.stage !== 'running') return false;
+  return m.status === 'Sign in' ? m.access === 'signin' && !m.owned : m.access === 'full' && m.status !== 'Offline' && m.direct !== false;
+}
 // Some of it is up, going by its services where the machine tells.
 export const isUp = app => app.parts ? app.parts[0] > 0 : app.state !== 'stopped';
 
@@ -64,9 +70,12 @@ export function together(rows) {
     const [up, bad, total] = a.parts ?? [a.state === 'running' ? 1 : 0, a.state === 'problem' ? 1 : 0, 1];
     parts.up += up; parts.bad += bad; parts.total += total;
   }
+  // What the pages list. A tub its owner put away comes back when it needs
+  // attention, as on its own dashboard.
+  const tubs = apps.filter(a => !a.aside || ['problem', 'partial'].includes(a.state));
   const events = machines.flatMap(({ m, view }) => (view?.activity ?? []).map(e => ({ ...e, m }))).sort((a, b) => b.at - a.at);
-  return { machines, peak: worst?.peak, busiest: worst?.m, cpu, memory, disk, apps, parts, events,
-    listed: machines.some(r => r.view?.apps || r.m.tubs), running: apps.filter(a => a.current && isUp(a)).length,
+  return { machines, peak: worst?.peak, busiest: worst?.m, cpu, memory, disk, apps, tubs, parts, events,
+    listed: machines.some(r => r.view?.apps || r.m.tubs), running: tubs.filter(a => a.current && isUp(a)).length,
     reporting: machines.filter(r => r.current && (r.view || r.m.tubs)).length };
 }
 

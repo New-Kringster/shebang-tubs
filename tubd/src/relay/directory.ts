@@ -31,7 +31,7 @@ export class InstanceDirectory {
   patience=45_000;
   private lastPicture='';
   // Reuse the normal directory heartbeat. Never start a remote sync on dashboard polls.
-  private portraits?: { sub: string; until: number; peers: Pick<Peer, 'name' | 'profile'>[] };
+  private portraits?: { sub: string; until: number; peers: Pick<Peer, 'id' | 'name' | 'profile'>[] };
 
   profiles() {
     const cache = this.portraits;
@@ -155,7 +155,7 @@ export class InstanceDirectory {
       // stay separate so the dashboard can decline an ambiguous match.
       const peers = new Map([...list.heads, ...list.meshHeads ?? [], ...list.instances ?? []].map(p => [p.id, p]));
       this.portraits = { sub: data.sub, until: Date.now() + 300_000,
-        peers: [...peers.values()].map(({name, profile}) => ({name, profile})) };
+        peers: [...peers.values()].map(({id, name, profile}) => ({id, name, profile})) };
       this.listening=!!(host && data.connect && list.connect);
       return {shares:list.shares,shared:list.shared,connect:!!(data.connect && list.connect),heads:list.heads, meshHeads:list.meshHeads??[], asked:list.requests.filter(r=>!r.automatic && !r.guest).map(r=>r.id),
         pending:list.pending && !list.pending.automatic ? {id:list.pending.id,host:list.pending.host,ready:!!list.pending.sealed,service:data.service}:undefined};

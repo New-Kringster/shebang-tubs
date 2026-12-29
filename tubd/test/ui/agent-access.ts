@@ -46,6 +46,21 @@ try {
   await agent('codex', 'macbook').locator('small', { hasText: 'SSH to 2 machines' }).waitFor();
   await rest();
 
+  // The list is read again while a switch is being saved, still with the old
+  // answer. What was saved counts.
+  await p.route('**/v1/ssh/agents/*/machines/*', async (r) => {
+    await p.waitForResponse((x) => x.url().endsWith('/v1/ssh') && x.request().method() === 'GET', { timeout: 20_000 });
+    await r.continue();
+  });
+  const saved = p.waitForResponse((x) => /\/v1\/ssh\/agents\/.*\/machines\//.test(x.url()), { timeout: 25_000 });
+  await sw('SSH', 'workshop').click();
+  await saved;
+  await p.waitForTimeout(150);
+  assert.equal(await sw('SSH', 'workshop').isChecked(), false, 'the switch went back');
+  await p.unroute('**/v1/ssh/agents/*/machines/*');
+  await sw('SSH', 'workshop').click();
+  await agent('codex', 'macbook').locator('small', { hasText: 'SSH to 2 machines' }).waitFor();
+
   // Sudo asks: Escape leaves it off, the button turns it on. The popup stays open under it.
   await sw('Sudo', 'workshop').click();
   await ok.waitFor();

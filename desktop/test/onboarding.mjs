@@ -193,7 +193,7 @@ try {
   const connect = page.locator('.connect-choice');
   await connect.getByText('Find the machines linked to your account', { exact: true }).waitFor();
   await page.getByText('Enter your leader’s dashboard address', { exact: true }).waitFor();
-  assert.equal(await connect.locator('.badge img').getAttribute('src'), 'assets/connect.svg');
+  assert.equal(await connect.locator('.icon-box img').getAttribute('src'), 'assets/connect.svg');
   assert.equal(await page.getByRole('button', { name: /Open Fleet/ }).count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Setup later' }).count(), 1);
   assert((await connect.boundingBox()).height > (await page.locator('[data-key=setup-direct]').boundingBox()).height);

@@ -5,7 +5,7 @@
 /**
  * @typedef {{ ssh: boolean, sudo: boolean }} Access
  * @typedef {{ id: string, name: string, user: string, os: string, kind: string, root: boolean, docker: boolean, sshd: boolean, waiting: boolean, instance?: string }} Machine
- * @typedef {{ kind: 'here' | 'worker' | 'member' | 'other', name: string, id?: string, member?: string, role?: string, online?: boolean, version?: string, count?: number, profile?: any }} Place where Tubs runs
+ * @typedef {{ kind: 'here' | 'worker' | 'member' | 'other', name: string, id?: string, member?: string, account?: string, role?: string, online?: boolean, version?: string, count?: number, profile?: any, url?: string, address?: string }} Place where Tubs runs
  * @typedef {Partial<Machine> & { id: string, name: string, tubs?: Place, only?: boolean }} Shown a machine on the page; only: Tubs runs there, and no agent has been seen on it
  * @typedef {{ id: string, name: string, machine?: string, was?: string, state: 'on' | 'waiting' | 'off' | 'unknown', access: Record<string, Access> }} Agent
  * @typedef {{ machines: Machine[], agents: Agent[] }} Fleet
@@ -34,10 +34,10 @@ export function oneEach(machines, places) {
   for (const kind of ['here', 'worker', 'member', 'other']) {
     const these = places.filter((p) => p.kind === kind);
     for (const p of these) {
-      // The account's list can hold any of them. A fleet member can be a worker too, and is never this one.
-      const known = kind === 'other' ? all.filter(named(p)) : kind === 'member' ? all.filter((q) => q.kind === 'worker' && named(p)(q)) : [];
+      // The account's list can hold any of the others, and a fleet member can be a worker too. Neither has this one.
+      const known = kind === 'other' || kind === 'member' ? all.filter((q) => q.kind !== 'here' && q.kind !== kind && named(p)(q)) : [];
       if (known.length !== 1 || these.filter(named(p)).length !== 1) all.push({ ...p });
-      else if (known[0]) Object.assign(known[0], { ...p, ...known[0] });
+      else for (const [key, value] of Object.entries(p)) /** @type {any} */ (known[0])[key] ??= value;
     }
   }
   /** @type {Shown[]} */
@@ -101,7 +101,11 @@ export function machineList(ui) {
 
   /** @param {Agent} a @param {Machine} m @param {Partial<Access>} want @param {HTMLInputElement} sw */
   async function change(a, m, want, sw) {
-    const save = async () => { a.access[m.id] = await api('PUT', `/v1/ssh/agents/${a.id}/machines/${m.id}`, want); };
+    const save = async () => {
+      const now = await api('PUT', `/v1/ssh/agents/${a.id}/machines/${m.id}`, want);
+      // The list may have been read again meanwhile, from before this was saved.
+      (fleet.agents.find((x) => x.id === a.id) ?? a).access[m.id] = now;
+    };
     if (want.sudo || (m.root && want.ssh)) {
       sw.checked = false;
       await ui.confirm({ title: [m.root ? 'Allow root SSH on' : 'Enable sudo on', m.name], words: `${shortName(a.name, on(a))} can read, change or delete anything on this machine. Turning ${m.root ? 'root SSH' : 'sudo'} off later won’t undo those changes.`, act: m.root ? 'Allow root SSH' : 'Enable sudo', danger: true, run: save });

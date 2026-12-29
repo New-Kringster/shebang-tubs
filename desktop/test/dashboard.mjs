@@ -95,12 +95,13 @@ export async function checkDashboard(dir, flags, binary) {
   const ready = async (selector) => {
     // The machine selector stays mounted across native tabs. Wait for the
     // new document instead of querying a view that is being destroyed.
-    await page.locator('body.direct:not(.busy)').waitFor();
+    await page.locator('body.direct:not(.busy, .turning)').waitFor();
     await wait(() => win.evaluate(w => {
       const v = w.contentView.children[0];
       return v?.getVisible() && v.webContents.getURL() && !v.webContents.isLoadingMainFrame();
     }));
-    await wait(() => run('!!document.querySelector(' + JSON.stringify(selector) + ')'));
+    // A question asked as the page reloads is never answered. Ask again.
+    await wait(() => Promise.race([run('!!document.querySelector(' + JSON.stringify(selector) + ')'), pause(1500)]));
     assert.equal(await run('typeof window.desktop'), 'undefined');
     assert.equal(await win.evaluate((w) => w.contentView.children.length), 1);
     assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1);
@@ -111,7 +112,7 @@ export async function checkDashboard(dir, flags, binary) {
     const card = page.locator('[data-machine="' + id + '"]');
     if (!await card.locator('[data-key=dashboard]').isVisible()) await card.locator('[data-key=details]').click();
     await card.locator('[data-key=dashboard]').click();
-    await page.locator('body.direct:not(.busy)').waitFor();
+    await page.locator('body.direct:not(.busy, .turning)').waitFor();
   };
   const pick = async id => {
     await page.locator('#machine-switcher').click();
@@ -132,7 +133,7 @@ export async function checkDashboard(dir, flags, binary) {
       const rect = await win.evaluate((w) => w.contentView.children[0].getBounds());
       assert.deepEqual(rect, width === 390
         ? { x: 0, y: 56, width, height: height - 138 }
-        : { x: 90, y: 56, width: width - 90, height: height - 56 });
+        : { x: 80, y: 56, width: width - 80, height: height - 56 });
       assert.equal(await run("document.querySelector('.workspace > .nav')?.getBoundingClientRect().height"), 0);
       assert.equal(await page.locator('nav.nav:visible').count(), 1);
       if (name === 'network')
@@ -194,6 +195,16 @@ export async function checkDashboard(dir, flags, binary) {
     console.log('Checked dashboard export');
     const dashboardPage = app.windows().find((w) => w.url().startsWith(first.url + '/'));
     dashboardPage.setDefaultTimeout(7000);
+    // A busy or hidden window can drop a page's cross-fade. The page still changes.
+    const dropped = [], drop = e => dropped.push(e.message);
+    dashboardPage.on('pageerror', drop);
+    await run(`document.startViewTransition = go => { go(); return { ready: Promise.reject(new DOMException('Too slow', 'TimeoutError')) }; };
+      location.hash = '#/cdn'`);
+    await wait(() => run("!document.querySelector('.stress-word')"));
+    await run("delete document.startViewTransition; location.hash = '#/'");
+    await ready('.stress-word');
+    dashboardPage.off('pageerror', drop);
+    assert.deepEqual(dropped, []);
     const search = dashboardPage.getByRole('combobox', { name: 'Go to' });
     await click('machine-search');
     await search.fill('desktop');
@@ -232,8 +243,6 @@ export async function checkDashboard(dir, flags, binary) {
     await click('machine-search');
     await search.fill('fleet');
     await click('go-settings');
-    await page.locator('.settings-page').waitFor();
-    await page.locator('[data-key=section][data-id="' + id + '/settings"]').click();
     await ready('details.fold');
     await search.waitFor({ state: 'detached' });
     await click('machine-activity');
@@ -320,9 +329,7 @@ export async function checkDashboard(dir, flags, binary) {
     await ready('.sherlock-embed iframe');
     await shoot('sign-in');
     await pick(id);
-    await page.locator('.overview[data-scope=machine], .live').first().waitFor();
     assert.equal(await page.getAttribute('#controls [data-instance]', 'data-instance'), id);
-    await own(id);
     await wait(() =>
       win.evaluate((w, origin) => w.contentView.children[0]?.webContents.getURL().startsWith(origin + '/'), first.url),
     );
@@ -358,16 +365,12 @@ export async function checkDashboard(dir, flags, binary) {
     await page.waitForSelector('.terminal-picker');
     await click('fleet');
     assert.equal(await app.evaluate(() => globalThis.discards), 0);
-    // Looking at another machine leaves this page alone. Opening the other
-    // machine's own page is what would end it.
+    // Another machine would end this page, so that asks first. Staying
+    // leaves everything as it was, here and in the switcher.
     await pick(other);
-    assert.equal(await app.evaluate(() => globalThis.discards), 0);
-    await click('fleet');
-    const card = page.locator('[data-machine="' + other + '"]');
-    await card.locator('[data-key=details]').click();
-    await card.locator('[data-key=dashboard]').click();
     await wait(() => app.evaluate(() => globalThis.discards === 1));
     await page.waitForSelector('body:not(.busy) .machines');
+    assert.notEqual(await page.getAttribute('#controls [data-instance]', 'data-instance'), other);
     await own(id);
     assert.equal(await page.getAttribute('#controls [data-instance]', 'data-instance'), id);
     await ready('.stress-word');
@@ -389,12 +392,9 @@ export async function checkDashboard(dir, flags, binary) {
     console.log('Checking restart');
     await app.close();
     await launch();
-    // The dashboard only opens when asked for. This one still needs a sign-in.
-    await page.waitForSelector('.machines, .live');
-    assert.equal(await win.evaluate(w => w.contentView.children.length), 0);
-    await own(id);
-    await page.waitForSelector('#controls [data-instance]');
+    // It returns to the machine it was closed on, also to sign in again.
     await ready('.stress-word');
+    assert.equal(await page.getAttribute('#controls [data-instance]', 'data-instance'), id);
     // Only the mock dashboard supplies the session. No portal credentials.
     await (
       await child()
@@ -433,14 +433,15 @@ export async function checkDashboard(dir, flags, binary) {
     assert(await run("document.querySelector('.xterm-rows').textContent.includes('root@db')"));
     await run("document.querySelector('dialog[open]').close()");
     await click('fleet');
+    // The same tub continues where it was. Another one opens from its start.
     await primary.locator('.app-chip', { hasText: 'notes' }).click();
-    await page.locator('.live h1').getByText('notes', { exact: true }).waitFor();
-    assert.equal(await win.evaluate(w => w.contentView.children[0].getVisible()), false);
-    await page.locator('.app-hero [data-key=openTub]').click();
-    await wait(() => run("location.hash === '#/tub/notes'"));
     await ready('.secnav');
+    assert.equal(await run('location.hash'), '#/tub/notes/console');
     await page.locator('[data-nav=tubs][aria-current]').waitFor();
-    console.log('The native app page opened its settings and preserved the terminal when changing tools');
+    await click('fleet');
+    await primary.locator('.app-chip', { hasText: 'jellyfin' }).click();
+    await wait(() => run("location.hash === '#/tub/jellyfin'"));
+    console.log('Fleet opened tubs on their own machine and preserved the terminal when changing tools');
     replaced = true;
     await own(other);
     await wait(() => win.evaluate((w, origin) =>

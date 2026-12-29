@@ -66,6 +66,10 @@ function app(a, full) {
     color: typeof a.color === 'string' && /^#[0-9a-f]{6}$/i.test(a.color) ? a.color.toLowerCase() : undefined,
     // The name of a drawing the client already has, never an address.
     icon: typeof a.icon === 'string' && /^[a-z0-9-]{1,40}$/.test(a.icon) ? a.icon : undefined,
+    // The name of a logo the client already has, for an app it may know.
+    logo: typeof a.logo === 'string' && /^[a-z0-9-]{1,60}$/.test(a.logo) ? a.logo : undefined,
+    // Its only address is on its own network. Its owner keeps it out of the way.
+    lan: a.lan === true || undefined, aside: a.aside === true || undefined,
     parts: counts(a.parts),
     cpu: num(a.cpu), memory: num(a.memory), disk: num(a.disk),
     ...(full ? {
@@ -129,7 +133,8 @@ function appOf(t, usage) {
   const state = t.activity ? 'busy' : !live ? fell ? 'problem' : 'stopped' : services.some(s => s.state === 'problem') ? 'problem' : up ? 'running' : 'partial';
   const addresses = [...new Set([t.publicUrl, t.leaderUrl, ...list(t.publics, 12).flatMap(p => list(p?.addresses, 12)),
     ...list(t.external, 6).map(e => e?.url), t.url].filter(Boolean).map(a => typeof a === 'string' && !a.includes('://') ? 'https://' + a : a))];
-  return { name: t.name, state, busy: t.activity, url: addresses[0], addresses, color: t.color, icon: t.icon, services,
+  return { name: t.name, state, busy: t.activity, url: addresses[0], addresses, color: t.color, icon: t.icon, logo: t.app, services,
+    lan: addresses.length > 0 && addresses[0] === t.url, aside: list(t.tags, 40).some(tag => ['hidden', 'core'].includes(tag)),
     parts: [up, live || fell ? services.filter(s => s.state === 'problem').length : 0, services.length],
     cpu: usage?.cpuPercent, memory: usage?.memoryBytes, disk: usage?.diskBytes ?? undefined,
     created: Date.parse(t.createdAt) || undefined, source: t.source?.repo ?? t.source?.htmlUrl };

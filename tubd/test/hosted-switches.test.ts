@@ -75,7 +75,7 @@ test('project portraits come from the active owner’s directory heartbeat, with
     heads: [office], meshHeads: [office], instances: [office, cabin], requests: [], connect: true,
   }));
   await directory.sync();
-  assert.deepEqual(directory.profiles(), [{ name: 'office', profile: office.profile }, { name: 'cabin', profile: cabin.profile }]);
+  assert.deepEqual(directory.profiles(), [{ id: 'one', name: 'office', profile: office.profile }, { id: 'two', name: 'cabin', profile: cabin.profile }]);
   owner = 'someone-else';
   assert.deepEqual(directory.profiles(), []);
 });

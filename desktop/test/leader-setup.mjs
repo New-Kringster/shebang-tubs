@@ -84,7 +84,7 @@ async function finish(desktop, expected, source, sync = false) {
     const state = await read(page);
     assert.notEqual(state.computer?.stage, 'error', state.computer?.title);
     assert.equal(state.computer?.linkError, undefined);
-    return state.computer?.stage === 'running' && await page.locator('.live h1').count() > 0;
+    return state.computer?.stage === 'running' && !!state.dashboard?.navigation;
   }, 'Opening the machine for ' + expected);
   const state = await read(page);
   assert.equal(state.desktopMode, 'full');

@@ -1477,6 +1477,18 @@ of its sections forward there (`FLEET_NAMES` in `route`). Desktop answers
 Connect's buttons only at `#/fleet/connect`. Web addresses and app services set
 up this instance alone, so they stay in Settings.
 
+With more than one machine known, the page gets the bar that Tubs Desktop and
+dash.tubs.dev have: the machine's name, a menu to the others, search and the
+account (`web/nearby.js`, drawn by `web/fleet/bar.js`). It uses the lists that
+Fleet reads, every two minutes, and knows names, pictures and where each one's
+dashboard is. A worker opens at its own address, a member of the direct fleet at
+the address its leader was given, and an instance of the account at
+dash.tubs.dev. That is also where one with a private address opens when this
+page isn't on that network. What can't be opened leads to Fleet's Machines. Each
+address is a site of its own with its own sign-in, so a page can't act on
+another machine. The browser keeps only that there were several, for a month, so
+that the bar is there from the first moment and nothing moves.
+
 The owner changes Connect and the fleet from any address the dashboard is
 served at. Until 0.67 only localhost and the tailnet address could. That rule
 checked where a request came from, never who sent it, and an owner signed in at

@@ -83,7 +83,8 @@ try {
       await tab(id).click();
       await p.locator(`.set-page[data-page=${id}]:not([hidden])`).waitFor();
       if (id === 'network') await editor.locator('.router').first().waitFor();
-      assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${id} at ${width}px`);
+      // The map is laid out for a new width a moment after the window has it.
+      await p.waitForFunction(() => document.documentElement.scrollWidth <= innerWidth, undefined, { timeout: 2000 }).catch(() => assert.fail(`${id} at ${width}px`));
     }
   }
   assert.deepEqual(errors, []);

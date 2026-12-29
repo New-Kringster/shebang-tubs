@@ -37,6 +37,18 @@ it('says when a worker does not answer, after the ones that do', () => {
   assert.deepEqual(devices({ places }), ['studio on', 'shed on tubs', 'office off tubs']);
 });
 
+it('goes by the network when a device is on it, also when its Tubs does not answer', () => {
+  const places = [{ kind: 'worker' as const, id: 'w', name: 'office', online: false }];
+  const net = { on: true, kind: 'own' as const, tunnels: [], nodes: [{ name: 'office', online: true }] };
+  assert.deepEqual(devices({ places, net }), ['studio on', 'office on net']);
+  assert.deepEqual(devices({ places, net: { ...net, nodes: [{ name: 'office' }] } }), ['studio on', 'office off net']);
+});
+
+it('keeps a network’s device when its name says too little about which machine it is', () => {
+  const net = { on: true, kind: 'own' as const, tunnels: [], nodes: [{ name: 'macbook', online: true }] };
+  assert.deepEqual(devices({ machines: [...two, machine('n', 'macbook')], net }), ['studio on', 'macbook on net', 'macbook none', 'macbook none']);
+});
+
 it('counts a network’s devices, never the tubs on it', () => {
   const net = { on: true, kind: 'own' as const, tunnels: [{ id: 't', name: 'Studio link', online: true }], nodes: [
     { name: 'macbook', deviceType: 'external', online: true }, { name: 'phone', deviceType: 'external' }, { name: 'notes-tub', deviceType: 'tub', localTub: 'notes' },

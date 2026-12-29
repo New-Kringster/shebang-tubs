@@ -405,12 +405,14 @@ export function inStar(x, y, r) {
 
 /** @type {Map<number, string>} */
 const faded = new Map();
+/** How much is left of a square that is off: whole at the lower left, and thinner from there. @param {number} x @param {number} y both 0-1 */
+export const remains = (x, y) => 1.12 - (x * 0.75 + (1 - y) * 0.42);
 /** A mask that leaves the lower left of a square whole and breaks the rest up into dots. @param {number} size CSS pixels */
 export function dissolve(size) {
   let url = faded.get(size);
   if (url) return url;
   const g = new Dots(size, size);
-  for (let y = 0; y < g.h; y++) for (let x = 0; x < g.w; x++) g.dither(x, y, 0xff000000, 1.12 - ((x / g.w) * 0.75 + (1 - y / g.h) * 0.42));
+  for (let y = 0; y < g.h; y++) for (let x = 0; x < g.w; x++) g.dither(x, y, 0xff000000, remains(x / g.w, y / g.h));
   url = `url(${g.show().toDataURL()})`;
   faded.set(size, url);
   return url;

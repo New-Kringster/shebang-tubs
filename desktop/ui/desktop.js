@@ -1,13 +1,18 @@
-import { onboarding, setupPages, lookClass } from './onboarding.js';
+import { onboarding, setupPages } from './onboarding.js';
 import { serviceTerms, termsVersion } from './assets/services-terms.js';
 import { desktopTools } from './assets/desktop-tools.js';
 import * as hostTerminal from './host.js';
-import { liveScreens, bytes } from './live.js';
-import { palette } from './palette.js';
-import { readable } from './readings.js';
-import { machineMark } from './marks.js';
-import { settingsScreen } from './settings.js';
-import { switcher } from './switcher.js';
+import { sea } from './assets/scene.js';
+import { drawings, logos } from './assets/drawings.js';
+import { lookClass } from './assets/fleet/devices.js';
+import { liveScreens } from './assets/fleet/live.js';
+import { ending, hero, lastContact, machineList, scene, shareRoute as route } from './assets/fleet/machines.js';
+import { palette } from './assets/fleet/palette.js';
+import { opens, readable } from './assets/fleet/readings.js';
+import { machineMark } from './assets/fleet/marks.js';
+import { isSection, rail } from './assets/fleet/rail.js';
+import { settingsScreen } from './assets/fleet/settings.js';
+import { switcher } from './assets/fleet/switcher.js';
 const $ = (s) => document.querySelector(s);
 const api = window.desktop;
 const esc = (s) =>
@@ -20,9 +25,8 @@ const button = (key, label, img, style = '', id = '', context = '') => {
 const primary = (key, label, img, id) => button(key, label, img, 'primary', id);
 const submit = (label, disabled = false) => `<button class="btn btn-primary primary" ${disabled ? 'disabled' : ''}>${esc(label)}</button>`;
 const choice = (key, title, text, img, style = '') => `<button class="choice${style ? ' ' + style : ''}" data-key="${key}">
-  <span class="badge">${icon(img)}</span><span><b>${title}</b><small>${text}</small></span>${icon('chevron-right')}</button>`;
+  <span class="icon-box">${icon(img)}</span><span><b>${title}</b><small>${text}</small></span>${icon('chevron-right')}</button>`;
 const heading = (title, actions = '') => `<header><h1>${title}</h1><div class="actions">${actions}</div></header>`;
-const scene = `<div class="sea" aria-hidden="true"><div class="waves"></div><div class="sailor"></div><div class="water"></div><div class="kelp"></div><div class="bubbles"></div><div class="fan"></div></div>`;
 let state,
   page = 'fleet',
   source = 'desktop',
@@ -44,16 +48,15 @@ let state,
   resumeInputs,
   beforePair,
   openHere = true,
-  resumeView, signingIn, openedFrom, cameFrom,
+  resumeView, signingIn, openedFrom, going,
   accessId, access, accessFrom, accessTimer,
   sshDraft,
   defaultsDraft,
   commandCopied = false;
-const machineDetails = new Set();
 // The account's label when it has neither a name nor an email. In a sentence it reads better as "your shebang account".
 const UNNAMED = 'Shebang account';
 const accountWords = (unnamed, before = '') => !state.account || state.account === UNNAMED ? unnamed : before + esc(state.account);
-const tabs = desktopTools.map(({ key, label, icon }) => [key, label, key === 'account' ? 'connect' : icon]);
+const tabs = desktopTools.map(({ key, label, icon }) => ({ key, label, icon: key === 'account' ? 'connect' : icon, foot: ['defaults', 'account'].includes(key) }));
 let said;
 function notice(text, error = false, key, id) {
   said = text && error ? [text, true, key, id] : undefined;
@@ -114,7 +117,7 @@ function confirmChange(dialog) {
 }
 
 const toggle = (key, checked, label) =>
-  `<button type="button" class="switch" role="switch" aria-label="${esc(label)}" aria-checked="${!!checked}" data-key="${key}"><span></span></button>`;
+  `<button type="button" class="switch" role="switch" aria-label="${esc(label)}" aria-checked="${!!checked}" data-key="${key}"></button>`;
 const terms = `<button type="button" data-key="terms" class="terms-link">Shebang services terms</button>`;
 function showTerms() {
   const dialog = $('#service-terms');
@@ -125,24 +128,16 @@ function showTerms() {
   dialog.showModal();
   dialog.querySelector('.terms-body').scrollTop = 0;
 }
-function shareRoute(m, linked, broken = false) {
-  const name = m?.here ? 'This computer' : m?.name;
-  return `<div class="share-route">
-    <span>${m ? machineMark(live.faces().get(m.id), 'big') : `<i>${icon('server')}</i>`}${esc(name)}</span>
-    <div class="share-line ${broken ? 'broken' : linked ? 'linked' : ''}">${icon(broken || (linked ? 'cloud-check' : 'cloud'))}</div>
-    <span><i>${icon('monitor')}</i>Fleet</span></div>`;
-}
+const shareRoute = (m, linked, broken) => route({ esc, icon, face: m && live.faces().get(m.id), name: m?.here ? 'This computer' : m?.name, linked, broken });
 function confirmDisconnect(scope) {
   const m = state.machines.find(m => m.id === accessId);
   const hide = scope === 'hide';
   const dialog = $('#disconnect-fleet');
-  $('#disconnect-title').textContent = hide ? 'Remove ' + m.name + ' from Fleet?' : 'Turn off remote control on ' + m.name + '?';
+  const { title, text, act } = ending(m, hide);
+  $('#disconnect-title').textContent = title;
   $('#disconnect-route').innerHTML = shareRoute(m, false, hide ? 'unplug' : 'lock-keyhole');
-  $('#disconnect-description').textContent = hide
-    ? m.name + ' will leave your Shebang account and lose its shared connections. Its tubs will keep running.'
-    : 'Remote sessions will close immediately. ' + m.name + ' will stay in Fleet and its tubs will keep running.';
-  if (m?.gateway) $('#disconnect-description').textContent += ' You can ' + (hide ? 'link it again' : 'turn remote control back on') + ' only from ' + m.name + ' itself.';
-  dialog.querySelector('[data-answer=end]').textContent = hide ? 'Remove from Fleet' : 'Turn off';
+  $('#disconnect-description').textContent = text;
+  dialog.querySelector('[data-answer=end]').textContent = act;
   return confirmChange(dialog);
 }
 
@@ -150,31 +145,31 @@ const logo = '<span class="wordmark"><span class="logo">tub<i>s</i></span><span>
 let setup = {};
 const setupScreen = () => onboarding({ icon, esc, button, primary, submit, logo, scene, terms, choice, state, setup })[page]();
 const deviceBadge = (profile, fallback) => lookClass(profile)
-  ? '<span aria-hidden="true" class="badge device-look ' + lookClass(profile) + '"></span>'
-  : '<span class="badge">' + icon(fallback) + '</span>';
-const machineBadge = m => machineMark(live.faces().get(m.id), 'badge');
+  ? '<span aria-hidden="true" class="icon-box device-look ' + lookClass(profile) + '"></span>'
+  : '<span class="icon-box">' + icon(fallback) + '</span>';
 
-const live = liveScreens({ api, esc, icon, button, primary, getState: () => state, act: (...args) => act(...args), controlNote: () => controlNote(), connectionNote: () => connectionNote() });
+const live = liveScreens({ api, esc, icon, button, primary, drawings, logos, sea, getState: () => state, controlNote: () => controlNote(), connectionNote: () => connectionNote() });
+// Under the shared settings: what only Desktop can change.
+const moreLink = (key, label, image, id = '') => `<button type="button" class="more-link" data-key="${key}" data-id="${esc(id)}">${icon(image)}${label}${icon('chevron-right')}</button>`;
+const settingsLinks = m => !m ? moreLink('defaults', 'Defaults for new machines', 'settings-2') : m.origin?.startsWith('http:') ? moreLink('access', 'Remote control', 'connect', m.id) : '';
 const nativePages = new Set(['overview', 'tubs', 'app', 'settings']);
-const settings = settingsScreen({ api, esc, icon, button, live, getState: () => state, accept: next => accept(next, true), isShown: () => page === 'settings' });
+const machineRows = machineList({ esc, icon, button, faces: () => live.faces() });
+const settings = settingsScreen({ api, esc, icon, button, live, getState: () => state, accept: next => accept(next, true), isShown: () => page === 'settings', links: settingsLinks });
 // The page of a machine's own dashboard, only while it is on screen.
 const embedded = () => page === 'dashboard' ? state.dashboard : undefined;
 // What the switcher names: the machine whose page or terminal is on screen,
 // and otherwise the one a person picked.
 const viewing = () => page === 'dashboard' && state.dashboard?.id || ['terminal', 'host'].includes(page) && terminalId || live.scope;
+// The sections each machine's dashboard had last time, so that the rail keeps
+// its shape while one opens. And those that did not open, until they report.
+const sectionsOf = new Map(), stuck = new Map();
+const machineOf = id => state.machines.find(m => m.id === id);
+const reported = id => [machineOf(id)?.direct, machineOf(id)?.status].join();
 const switching = switcher({ api, esc, icon, live, getState: () => state, viewing, embedded });
 const findAnything = palette({ esc, icon, getState: () => state, faces: () => live.faces(), tools: desktopTools, choose: (key, id) => void act(key, id) });
 
 // Machine sections and Desktop tools live in the same rail. Labels,
 // icons and actions are local, including when viewing a remote machine.
-const sections = [
-  ['overview', 'Overview', 'compass'],
-  ['tubs', 'Tubs', 'layout-grid'],
-  ['cdn', 'CDN', 'globe', 'CDN & Functions'],
-  ['mesh', 'Fleet', 'ship'],
-  ['settings', 'Settings', 'settings'],
-];
-const primaryKeys = ['overview', 'tubs', 'fleet', 'settings'];
 const narrow = matchMedia('(max-width: 760px)');
 let expanded = false;
 function expandRail(value) {
@@ -191,33 +186,15 @@ narrow.addEventListener('change', () => {
 
 function navigation() {
   const id = viewing(), machine = state.machines.find(m => m.id === id);
-  const active = page === 'dashboard' ? embedded()?.navigation?.current : page === 'app' ? 'tubs' :
+  const active = page === 'dashboard' ? embedded().navigation ? embedded().navigation.current : going : page === 'app' ? 'tubs' :
     page === 'host' ? 'terminal' : ['overview', 'tubs', 'settings', 'terminal', 'defaults', 'account'].includes(page) ? page : 'fleet';
-  const extra = key => !primaryKeys.includes(key);
-  const item = ([key, title, img, label = title]) => {
-    const native = ['overview', 'tubs', 'settings'].includes(key), own = ['cdn', 'mesh'].includes(key);
-    return `<button type="button" class="nav-item${key === 'account' && state.account ? ' signed-in' : ''}${extra(key) ? ' secondary' : ''}"
-      data-key="${native ? 'go-' + key : own ? 'section' : key}" data-id="${own ? esc(id + '/' + key) : ''}" data-nav="${key}" aria-label="${label}" title="${label}"
-      ${key === active ? 'aria-current="page"' : ''}>${icon(img)}<span>${title}</span></button>`;
-  };
   // A machine's network and CDN are pages of its own dashboard.
-  const known = state.dashboard?.id === id ? state.dashboard.navigation?.keys ?? [] : [];
-  const available = sections.filter(([key]) => !['cdn', 'mesh'].includes(key) || machine?.origin && (known.includes(key) || machine.direct && key === 'mesh'));
-  const selected = [...available, ...tabs].find(([key]) => key === active && extra(key));
-  const more = `<button type="button" class="nav-item more-tools" data-key="more-tools"
-      aria-label="${expanded ? 'Show fewer tools' : selected ? selected[1] + ' · More tools' : 'More tools'}" aria-expanded="${expanded}"
-      ${selected && narrow.matches && !expanded ? 'aria-current="page"' : ''}>
-      ${icon(expanded ? 'chevron-down' : selected?.[2] || 'ellipsis')}<span>${expanded ? 'Less' : selected?.[1] || 'More'}</span>
-      ${selected && !expanded ? icon('chevron-up') : ''}</button>`;
-  return `<div class="rail combined${expanded ? ' expanded' : ''}">
-      ${available.map(item).join('')}<span class="rail-break"></span>
-      ${tabs.slice(0, 2).map(item).join('')}
-      <span class="nav-spacer"></span>${tabs.slice(2).map(item).join('')}${more}
-    </div>`;
+  const has = opens(machine, state.computer) ? sectionsOf.get(id) ?? ['mesh'] : [];
+  return rail({ icon, tools: tabs.map(t => t.key === 'account' ? { ...t, on: !!state.account } : t), current: active, has, expanded, narrow: narrow.matches });
 }
 
 function controls() {
-  const shown = embedded(), { id, navigation: nav, failed, loading } = shown ?? {};
+  const shown = embedded(), { id, navigation: nav } = shown ?? {};
   const machine = state.machines.find(m => m.id === id);
   const signIn = machine?.owned && state.computer?.desktop && machine.status === 'Sign in' && !nav;
   const badge = nav?.unread ? `<span class="unread${nav.failed ? ' alert' : ''}">${nav.unread}</span>` : '';
@@ -233,8 +210,8 @@ function controls() {
       ${!state.pairing && page !== 'nearby' ? nearbySlot() : ''}
       ${shown && machine?.owned && ['stopped', 'error'].includes(state.computer?.stage) ? button('fleet', 'Offline', 'cloud-off', 'small') : ''}
       ${signIn ? primary('resumeHere', 'Sign in', 'key-round') : ''}
-      ${shown && cameFrom?.id === id ? button('back-app', 'Back to ' + cameFrom.name, 'arrow-left', 'small') : ''}
-      ${shown && !loading && !failed && !nav && !signIn ? button('dashboard', 'Home', 'house', 'icon', id) : ''}
+      ${shown && openedFrom?.to === id && openedFrom.scope === 'fleet' ? button('go-back', 'Back to Fleet', 'arrow-left', 'small') : ''}
+      ${shown?.aside && !nav && !signIn ? button('dashboard', 'Home', 'house', 'icon', id) : ''}
       ${shown ? tool('search', 'Search', 'search') + tool('activity', 'Activity', 'clock-3') + tool('owner', 'Account', 'user') : page === 'host' ? '' : find}
     </div>`;
 }
@@ -265,13 +242,13 @@ function drawFrame() {
   if (id !== markId) marks.clear();
   markId = id;
   const inSetup = document.body.classList.contains('onboarding');
-  const rail = navigation(), bar = inSetup ? '' : controls();
+  const nav = navigation(), bar = inSetup ? '' : controls();
   const focus = document.activeElement;
   const restore = focus?.closest('#controls, nav.nav') && focus.dataset.key;
   document.body.classList.toggle('with-machine', !!bar);
-  if (rail !== lastRail) {
-    $('nav').innerHTML = rail;
-    lastRail = rail;
+  if (nav !== lastRail) {
+    $('nav').innerHTML = nav;
+    lastRail = nav;
   }
   if (bar !== lastBar) {
     $('#controls').hidden = !bar;
@@ -288,12 +265,12 @@ function nearbySlot() {
 }
 
 function dashboard() {
-  const { id, failed, loading } = state.dashboard;
+  const { id, failed } = state.dashboard;
   if (failed)
     return `<section class="wizard panel"><h1>Can’t open dashboard</h1>
     <p>${state.machines.find(m => m.id === id)?.gateway ? 'Tubs can’t reach this machine right now. It keeps trying in the background.' : 'Check the address and connection. If you use SSH forwarding, keep it running.'}</p>
     <div class="actions">${primary('dashboard', 'Try again', 'refresh-cw', id)}${button('fleet', 'View machines', 'server')}</div></section>`;
-  return loading ? '<p class="opening" role="status">Opening dashboard…</p>' : '';
+  return '';
 }
 
 function nearbyButton() {
@@ -302,12 +279,12 @@ function nearbyButton() {
 }
 function nearbyScreen() {
   const rows = state.hints.map(h => `<button class="choice" data-key="pair-hint" data-id="${esc(h.key)}">
-    <span class="badge">${icon('server')}</span><span><b>${esc(h.address)}</b><small>Ready to pair</small></span>${icon('chevron-right')}</button>`).join('');
+    <span class="icon-box">${icon('server')}</span><span><b>${esc(h.address)}</b><small>Ready to pair</small></span>${icon('chevron-right')}</button>`).join('');
   return wizard('Nearby machines', rows
     ? `<p>Choose the address shown on your server.</p><div class="choices">${rows}</div>`
     : `<p role="status">No installers nearby. Leave the installer running to see it here.</p>`, 'return-pair');
 }
-function computerCard(hero = false) {
+function computerCard(first = false) {
   const pc = state.computer;
   if (!pc || pc.stage === 'running' || state.machines.some(m => m.here && !m.owned)) return '';
   const existing = pc.existing && 'Open existing Tubs';
@@ -315,7 +292,7 @@ function computerCard(hero = false) {
   const retry = pc.stage === 'error';
   const stopped = pc.stage === 'stopped';
   const title = running ? pc.title || 'Checking this computer…' : stopped ? state.machines.find(m => m.owned)?.name || 'This computer' :
-    retry ? pc.title || 'Run Tubs here' : existing ? 'Tubs is already here' : pc.stage === 'incomplete' ? pc.title : hero ? 'Run Tubs on this computer' : 'This computer';
+    retry ? pc.title || 'Run Tubs here' : existing ? 'Tubs is already here' : pc.stage === 'incomplete' ? pc.title : first ? 'Run Tubs on this computer' : 'This computer';
   const text = pc.description || (running ? 'Looking for a local Docker engine.' :
     existing ? 'Open your local dashboard with its existing settings and sign-in.' :
     stopped ? 'Dashboard stopped. Your tubs keep running.' :
@@ -325,12 +302,12 @@ function computerCard(hero = false) {
     primary('restore-engine', 'Set up Docker', 'download') : retry ? button('checkHere', 'Check again', 'refresh-cw') : existing ?
     primary('useExisting', existing, 'arrow-right') : start;
   const body = `<h2>${esc(title)}</h2><p>${esc(text)}</p>
-    <div class="actions">${actions}${hero ? button('add', 'Add machine', 'plus', running ? 'quiet' : actions ? '' : 'primary') : ''}</div>
+    <div class="actions">${actions}${first ? button('add', 'Add machine', 'plus', running ? 'quiet' : actions ? '' : 'primary') : ''}</div>
     ${existing ? `<details class="separate"><summary>Run a separate instance</summary>
       <small>Use Docker to run a new private dashboard. Your existing one stays running.</small>${start}</details>` : ''}`;
-  return hero
-    ? `<section class="panel hero computer" aria-live="polite"><div>${logo}${body}</div>${scene}</section>`
-    : `<section class="panel computer inline-computer" aria-live="polite"><span class="badge">${icon('laptop')}</span><div>${body}</div></section>`;
+  return first
+    ? hero(logo + body, 'computer', true)
+    : `<section class="panel computer inline-computer" aria-live="polite"><span class="icon-box">${icon('laptop')}</span><div>${body}</div></section>`;
 }
 const offlineMessage = 'Can’t reach Shebang Connect. Tubs will keep trying.';
 const retryDashboard = () => button(state.account ? 'discover' : 'refresh', 'Retry now', 'refresh-cw', 'small');
@@ -347,7 +324,7 @@ function fleetConnection() {
   const detail = hidden ? 'Your account is still signed in.' : state.expired ? 'Sign in again to see your machines.' : 'Your connected machines are hidden.';
   const action = hidden ? button('discover', 'Show machines here', 'connect') : button('signIn', 'Sign in with Shebang', 'arrow-up-right');
   return `<section class="panel fleet-connection" aria-label="Shebang Connect">
-    <span class="badge">${icon(state.expired ? 'clock-3' : 'connect')}</span>
+    <span class="icon-box">${icon(state.expired ? 'clock-3' : 'connect')}</span>
     <div role="status"><b>${title}</b><small>${detail}</small></div>${action}
   </section>`;
 }
@@ -371,23 +348,19 @@ function fleet() {
       state.restoring ? '' : state.expired ? 'Sign in again to see your machines.' : 'You’re still signed in. Show your machines on this computer when you’re ready.';
     const action = locked ? retryKeychain() : state.unavailable ? retryDashboard() : state.restoring ? '' :
       state.expired ? primary('signIn', 'Sign in with Shebang', 'arrow-up-right') : primary('discover', 'Show machines here', 'connect');
-    return heading('Machines', button('add', 'Add machine', 'plus')) + `<section class="panel hero"><div>${logo}
+    return heading('Machines', button('add', 'Add machine', 'plus')) + hero(`${logo}
       <div role="status"><h2>${title}</h2>${detail ? `<p>${detail}</p>` : ''}</div>
-      <div class="actions">${action}</div></div>${scene}</section>`;
+      <div class="actions">${action}</div>`);
   }
   const header = heading('Machines', state.machines.length ? add : '') + fleetConnection() + controlNote();
   const machines = state.machines.filter(m => !m.owned || state.computer?.stage === 'running');
   if (state.computer && !state.machines.length) return header + computerCard(true);
   if (!state.machines.length)
-    return (
-      header +
-      `<section class="panel hero">
-    <div>${logo}
+    return header + hero(`${logo}
       <h2>Add a machine</h2><p>Install Tubs on a new server or open an existing dashboard.</p>
-      <div class="actions">${add}${button('existing', 'Add existing', 'server')}</div></div>${scene}</section>`
-    );
+      <div class="actions">${add}${button('existing', 'Add existing', 'server')}</div>`);
   return header + `<div class="machines">${computerCard()}${machines.map(machine).join('')}</div>
-    ${state.desktopMode === 'remote' && !state.hasController ? `<button type="button" class="more-link" data-key="run-here">${icon('laptop')}Run apps on this computer too${icon('chevron-right')}</button>` : ''}`;
+    ${state.desktopMode === 'remote' && !state.hasController ? moreLink('run-here', 'Run apps on this computer too', 'laptop') : ''}`;
 }
 
 function machine(m) {
@@ -398,65 +371,28 @@ function machine(m) {
   const host = m.origin && !m.gateway && new URL(m.origin).host;
   const address = host && !m.here && host !== m.name ? ' · ' + host : '';
   const linked = m.remoteId && ['online', 'offline', 'disabled'].includes(m.remoteStatus);
-  const [glyph, status, tone = ''] = ({
-    Online: ['circle-check', 'Online', 'ok'],
-    Offline: ['cloud-off', 'Offline', 'warn'],
-    Disabled: ['lock-keyhole', 'Remote control off'],
-    'Sign in': ['key-round', 'Needs sign-in'],
-    Unchecked: ['circle-dashed', 'Not checked'],
-  })[m.status];
   const action = (key, label, image, style = '') => button(key, label, image, style, m.id, m.name);
-  const contact = m.status === 'Online' ? 'Now' : m.lastContact ? new Date(m.lastContact).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'No contact yet';
-  const reachable = m.status === 'Online' || m.remoteStatus === 'online';
-  const running = m.tubs?.filter(t => t.state !== 'stopped').length;
-  const current = live.scope === m.id;
   const open = m.owned && state.computer?.desktop && m.status === 'Sign in'
     ? action('resumeHere', 'Sign in', 'key-round', 'primary')
     : m.origin && m.status === 'Sign in' && m.remoteStatus !== 'online' ? action('dashboard', 'Sign in', 'key-round', 'primary')
     : m.origin || m.remoteStatus === 'online' ? action('scope', 'View', 'arrow-right', 'primary')
     : local ? action('link', 'Sign in', 'key-round', 'primary') : '';
-  const details = machineDetails.has(m.id);
-  const hint = m.status === 'Disabled' ? 'Turn it on in Fleet → Connect on ' + m.name + '.'
-    : m.status === 'Offline' ? 'Check the machine’s connection.'
-    : m.expectLeader && m.direct && m.role !== 'leader' ? 'This machine isn’t a leader. Check Fleet → Connect.'
-    : m.access === 'basic' ? 'Update Tubs on this machine for full access.'
-    : m.glance?.cpu !== undefined && reachable ? 'CPU ' + Math.round(m.glance.cpu) + '%' + (m.glance.memory ? ' · ' + bytes(m.glance.memory.used).replace(' ', '\u00a0') + '\u00a0RAM' : '') : '';
-  return `<section class="panel machine"${current ? ' data-current' : ''} data-machine="${esc(m.id)}" aria-labelledby="name-${esc(m.id)}">
-    <div class="machine-top">
-      <div class="row identity">${machineBadge(m)}<div>
-        <h2 id="name-${esc(m.id)}">${esc(m.name)}</h2>
-        ${route ? `<small>${route}</small>` : ''}${m.leads && !['off', 'offline'].includes(m.access) ? `<small class="leads">${icon('crown')}Tub leader</small>` : ''}
-      </div></div>
-      <div class="health"><span class="status ${tone}">${icon(glyph)}${status}</span>${hint ? `<small>${esc(hint)}</small>` : ''}</div>
-      <div class="actions">
-        ${open}
-        ${m.origin ? action('terminal', 'Terminal', 'terminal', 'icon') : ''}
-        <button type="button" class="btn btn-icon" title="Machine details" aria-label="Machine details · ${esc(m.name)}"
-          aria-controls="details-${esc(m.id)}" aria-expanded="${details}" data-key="details" data-id="${esc(m.id)}">${icon('ellipsis')}</button>
-      </div>
-    </div>
-    <div class="machine-details" id="details-${esc(m.id)}" ${details ? '' : 'hidden'}>
-      <div class="meta">
-        <div>Connection<b>${esc(m.here ? 'On this computer' : m.path === 'Loopback' ? 'Private address' : route || m.path)}${esc(address)}</b></div><div>Last contact<b>${esc(contact)}</b></div>
-        ${m.origin ? `<div>Remote control<b>${esc(m.remoteStatus === 'online' ? 'On' : m.remoteStatus === 'offline' ? 'Offline' : m.remoteStatus === 'disabled' ? 'Off' : 'Not checked')}</b></div>` : ''}
-      </div>
-      ${m.leader?.members.length ? `<div class="direct-peers"><b>In this fleet</b>
-        ${m.leader.members.map(peer => `<span>${deviceBadge(peer.profile, 'server')}${esc(peer.name)}${peer.role === 'leader' ? icon('crown') : ''}</span>`).join('')}</div>` : ''}
-      <div class="actions">
-        ${m.origin && open && !open.includes('data-key="dashboard"') ? action('dashboard', 'Open dashboard', 'arrow-right') : ''}
+  return machineRows.row(m, {
+    current: live.scope === m.id, route, open,
+    tools: m.origin ? action('terminal', 'Terminal', 'terminal', 'icon') : '',
+    hint: m.expectLeader && m.direct && m.role !== 'leader' ? 'This machine isn’t a leader. Check Fleet → Connect.' : '',
+    meta: [['Connection', (m.here ? 'On this computer' : m.path === 'Loopback' ? 'Private address' : route || m.path) + address], ['Last contact', lastContact(m)],
+      ...m.origin ? [['Remote control', { online: 'On', offline: 'Offline', disabled: 'Off' }[m.remoteStatus] ?? 'Not checked']] : []],
+    more: m.leader?.members.length ? `<div class="direct-peers"><b>In this fleet</b>
+        ${m.leader.members.map(peer => `<span>${deviceBadge(peer.profile, 'server')}${esc(peer.name)}${peer.role === 'leader' ? icon('crown') : ''}</span>`).join('')}</div>` : '',
+    actions: `${m.origin && open && !open.includes('data-key="dashboard"') ? action('dashboard', 'Open dashboard', 'arrow-right') : ''}
         ${m.origin?.startsWith('http:') ? action('access', 'Remote control', 'connect') : ''}
         ${!local && !m.gateway && m.status !== 'Disabled' ? action('portal', 'Open in browser', 'arrow-up-right') : ''}
         ${remote && !m.origin ? action('terminal', 'Host SSH', 'terminal') : ''}
         ${m.owned && state.computer?.update ? action('updateHere', 'Update dashboard', 'refresh-cw') : ''}
         ${linked && m.origin?.startsWith('http:') && m.remoteStatus !== 'offline' ? action('leave-fleet', 'Remove from Fleet…', 'unplug', 'quiet') : ''}
-        ${m.owned ? action('stopHere', 'Stop dashboard', 'power', 'quiet') : local ? action('remove', linked ? 'Forget saved address' : 'Remove', 'trash-2', 'quiet') : ''}
-      </div>
-    </div>
-    ${m.tubs?.length ? `<div class="app-chips" aria-label="Apps on ${esc(m.name)}, ${running} of ${m.tubs.length} running">
-      ${m.tubs.toSorted((a, b) => (a.state === 'stopped') - (b.state === 'stopped')).slice(0, 8).map(t => `<button type="button" class="app-chip" data-key="open" data-id="${esc(m.id + '/' + t.name)}">
-        <span class="app-state" data-state="${['running', 'problem', 'partial', 'busy'].includes(t.state) ? t.state : 'stopped'}"><i aria-hidden="true"></i></span>${esc(t.name)}${t.state === 'stopped' ? '<small>Stopped</small>' : ''}</button>`).join('')}
-      ${m.tubs.length > 8 ? `<button type="button" class="app-chip" data-key="scope" data-id="${esc(m.id)}">${m.tubs.length - 8} more</button>` : ''}</div>` : ''}
-  </section>`;
+        ${m.owned ? action('stopHere', 'Stop dashboard', 'power', 'quiet') : local ? action('remove', linked ? 'Forget saved address' : 'Remove', 'trash-2', 'quiet') : ''}`,
+  });
 }
 
 function progress(step) {
@@ -554,7 +490,7 @@ function pairScreen() {
       <small>This choice won’t publish anything.</small></label></details>
       ${state.account && state.remote ? `<div class="inset">
       <label class="tick"><input type="checkbox" name="manage" checked>Allow remote control</label>
-      <small>This machine will appear in Fleet. Anyone signed in to Tubs Desktop with ${accountWords('your shebang account')} can access its dashboard, files and terminals. Shebang Connect can read the traffic it relays. By finishing setup, you agree to the ${terms}.</small></div>` : ''}
+      <small>This machine will appear in Fleet. Anyone signed in to Tubs Desktop or dash.tubs.dev with ${accountWords('your shebang account')} can access its dashboard, files and terminals. Shebang Connect can read the traffic it relays. By finishing setup, you agree to the ${terms}.</small></div>` : ''}
       <details class="optional" id="direct-pair"><summary>Use an invitation</summary>
         <label>Private invitation<input name="invitation" type="password" autocomplete="off" spellcheck="false" maxlength="512" placeholder="Paste the link from Fleet → Connect"></label>
       </details>
@@ -653,7 +589,7 @@ function readyScreen() {
     'Ready',
     `<div class="row ok verified">${icon('circle-check')}${esc(m.name)} is set up.</div>
     <p>${m.connectIncomplete ? 'Setup finished locally. Open Fleet → Connect on the machine to finish linking it.' : 'Your server runs on its own. Sign in now or come back through Fleet.'}</p>
-    <div class="inset row"><span class="badge">${icon('key-round')}</span>
+    <div class="inset row"><span class="icon-box">${icon('key-round')}</span>
       <div><b>Use your saved owner password</b>
       <small>If the dashboard is private, the next screen helps you forward it with SSH.</small></div>
     </div>
@@ -743,7 +679,7 @@ function terminals() {
   if (!machine)
     return (
       heading('Terminal') +
-      `<section class="panel terminal-picker empty"><span class="badge">${icon('terminal')}</span>
+      `<section class="panel terminal-picker empty"><span class="icon-box">${icon('terminal')}</span>
       <h2>Choose a machine first</h2><p>Add a machine to open an SSH or tub terminal.</p>${primary('add', 'Add machine', 'plus')}</section>`
     );
   const saved = sshDraft || machine.ssh;
@@ -765,7 +701,7 @@ function terminals() {
   return (
     heading('Terminal') +
     `<section class="panel terminal-picker">
-    <label>Machine<span class="row machine-picker">${machineBadge(machine)}<select id="terminal-instance">${options}</select></span></label>
+    <label>Machine<span class="row machine-picker">${machineMark(live.faces().get(machine.id), 'icon-box')}<select id="terminal-instance">${options}</select></span></label>
     ${machine.here ? '' : `<div class="segments"><button data-key="ssh" aria-pressed="${host}">${icon('terminal')}Host SSH</button>
       <button data-key="tubs" aria-pressed="${!host}" ${!machine.origin ? 'disabled aria-describedby="service-lock"' : ''}>
         ${icon(machine.origin ? 'boxes' : 'lock-keyhole')}Tub services</button></div>`}
@@ -837,11 +773,11 @@ function syncPanel() {
     <p>Your defaults are saved on this computer.</p>
     ${primary('signIn', 'Sign in again', 'arrow-up-right')}
     ${button('off', 'Turn off sync', '', 'quiet')}`;
-  if (!syncing && direct.size) return `<span class="badge">${icon('network')}</span><h2>Sync your defaults</h2>
+  if (!syncing && direct.size) return `<span class="icon-box">${icon('network')}</span><h2>Sync your defaults</h2>
     <p>Share these four choices with your fleet. Sign-ins and access stay private.</p>
     <div class="stack">${[...direct.values()].map(m => button('get', 'Sync with ' + (m.leader.active || m.name), 'server', '', m.id)).join('')}
     ${account ? button('get', 'Use Shebang Connect', 'connect', 'quiet') : ''}</div>`;
-  if (!syncing) return `<span class="badge">${icon('connect')}</span><h2>Shebang Connect</h2>
+  if (!syncing) return `<span class="icon-box">${icon('connect')}</span><h2>Shebang Connect</h2>
     <p>Sync these four saved choices across computers. Credentials and permissions stay separate.</p>
     ${account ? `<small>${esc(account)}</small>${primary('get', 'Enable sync', 'cloud')}` :
       button('signIn', 'Sign in with Shebang', 'arrow-up-right')}`;
@@ -895,12 +831,12 @@ function accessScreen() {
     ${!signIn ? `<form id="enable-connect">
       ${access.capable ? `<input type="hidden" name="role" value="${suggestedRole(m.role)}">` : ''}
       <label class="tick"><input type="checkbox" name="manage" checked>Allow remote control</label>
-      <small>Anyone signed in to Tubs Desktop with this account can use the dashboard, files and terminals. Shebang Connect can read traffic it relays.</small>
+      <small>Anyone signed in to Tubs Desktop or dash.tubs.dev with this account can use the dashboard, files and terminals. Shebang Connect can read traffic it relays.</small>
       ${!access.agreed ? `<small>By turning on Connect, you agree to the ${terms}.</small>` : ''}
       ${submit(access.agreed ? 'Turn on Connect' : 'Agree and connect')}</form>` : signIn}`, back);
   return wizard('Remote control', header + `
     <div class="inset remote-control"><div><b>Allow access from other devices</b>
-      <small>${access.managed && !access.online ? 'Connecting…' : access.managed && !access.full ? 'You can view, start and stop apps. Update Tubs on this machine for full access.' : access.managed ? 'Anyone signed in to Tubs Desktop with this account can use the dashboard, files and terminals.' : 'Allow this account to use the dashboard, files and terminals from Tubs Desktop.'}</small></div>
+      <small>${access.managed && !access.online ? 'Connecting…' : access.managed && !access.full ? 'You can view, start and stop apps. Update Tubs on this machine for full access.' : access.managed ? 'Anyone signed in to Tubs Desktop or dash.tubs.dev with this account can use the dashboard, files and terminals.' : 'Allow this account to use the dashboard, files and terminals from Tubs Desktop.'}</small></div>
       ${access.managed || !signIn ? toggle(access.managed ? 'revoke-access' : 'allow-access', access.managed, 'Remote control') : signIn}</div>
     <small>${access.linkedAs ? `Linked to ${access.linkedAs === UNNAMED ? 'your shebang account' : `<b>${esc(access.linkedAs)}</b>`}. ` : ''}Desktop connects directly when it can. Shebang Connect can read traffic it relays, including files and terminal text.</small>`, back);
 }
@@ -909,18 +845,18 @@ function account() {
   const here = state.machines.find(m => m.here && m.origin && (!m.owned || state.computer?.stage === 'running'));
   return (
     heading('Connect') +
-    `<div class="columns"><section class="panel"><span class="badge">${icon('connect')}</span>
+    `<div class="columns"><section class="panel"><span class="icon-box">${icon('connect')}</span>
     <h2>${esc(state.account || 'Shebang Connect')}</h2>
     <p>${state.account ? (state.remembered ? 'Signed in on this computer.' : 'Signed in for this session.') : state.keychainPaused ? 'Your saved sign-in is locked.' : state.expired ? 'Session expired. Sign in again to see your machines.' : state.restoring ? (state.unavailable ? restoreMessage : 'Checking your sign-in…') : 'Sign in to manage your linked machines, including files and terminals wherever remote control is on.'}</p>
     <div class="actions">${state.keychainPaused ? retryKeychain() : ''}
       ${state.account ? button('signOut', 'Sign out', 'log-out') : button('signIn', 'Sign in with Shebang', 'arrow-up-right', state.keychainPaused ? 'quiet' : 'primary')}</div></section>
-    <section class="panel"><span class="badge">${icon(state.unavailable && !state.keychainPaused ? 'cloud-off' : 'server')}</span><h2>Your machines</h2>
+    <section class="panel"><span class="icon-box">${icon(state.unavailable && !state.keychainPaused ? 'cloud-off' : 'server')}</span><h2>Your machines</h2>
     <p role="status">${state.unavailable && !state.restoring ? offlineMessage : state.remote ? 'Your machines appear in Fleet automatically.' : state.account ? 'Connected machines are hidden on this computer.' : 'Desktop connects directly when it can. Shebang Connect can read traffic it relays.'}</p>
     ${state.account ? `<div class="remote-control"><span>Show machines here</span>${toggle(state.remote ? 'disconnect' : 'discover', state.remote, 'Show remote machines here')}</div>` : ''}
     <div class="actions">${state.unavailable && !state.keychainPaused ? retryDashboard() : button('portal', 'Open in browser', 'arrow-up-right', 'small')}</div>
     ${here ? button('access', 'This computer', 'laptop', 'small', here.id) : '<small>To turn off remote control for a machine, go to Machines → ⋯ → Remote control.</small>'}</section></div>
     ${state.nearbyEnabled === undefined ? '' : `<section class="panel row discovery">
-    <span class="badge">${icon('radio')}</span>
+    <span class="icon-box">${icon('radio')}</span>
     <div><b>Nearby machines</b><small>Offer to pair when an installer is waiting on this network.</small></div>
     ${toggle('nearby-mode', state.nearbyEnabled, 'Nearby machines')}</section>`}`
   );
@@ -1008,13 +944,18 @@ function render(next = page) {
   const before = previous?.closest('button[data-key]');
   const canRestore = !change && before;
   if (change && page === 'fleet') {
-    machineDetails.clear();
+    machineRows.details.clear();
   }
   // Keep the live region outside the part of the page being replaced.
   if ($('#notice').closest('main')) notice('');
   if (change && page === 'local-help' && next !== 'pair') resumeInputs = undefined;
   page = next;
   if (live.page && live.page !== page) live.close();
+  // What was on screen stays, dimmed, until the dashboard has drawn.
+  const turning = page === 'dashboard' && !!state.dashboard.loading;
+  document.body.classList.toggle('turning', turning);
+  $('main').inert = turning;
+  if (turning) return drawFrame();
   document.body.classList.toggle('native', nativePages.has(page));
   const inSetup = setupPages.has(page) || page === 'authorizing' && setupPages.has(signInFrom);
   document.body.classList.toggle('desktop-setup', inSetup);
@@ -1076,7 +1017,8 @@ function accept(next, whole) {
   const seen = state?.machines.filter(readable).map(m => m.id) ?? [];
   if (whole) state = next;
   else Object.assign(state, next);
-  const machine = id => state.machines.find(m => m.id === id);
+  if (state.dashboard?.navigation) sectionsOf.set(state.dashboard.id, state.dashboard.navigation.keys);
+  const machine = machineOf;
   const lost = seen.filter(id => !readable(machine(id)));
   live.withdraw(!known);
   settings.withdraw(!known);
@@ -1099,10 +1041,8 @@ async function send(action, value) {
 // A finished setup opens the overview. Remaining first-run steps, chosen one
 // by one, are still the dashboard's own guide.
 async function openOwn(id) {
-  if (!state.machines.find(m => m.id === id)?.setupStep) return show('overview', id);
-  await send('dashboard', id);
-  live.scope = id;
-  render('dashboard');
+  if (!machineOf(id)?.setupStep) return show('overview', id);
+  if (await send('dashboard', id)) onDashboard(id);
 }
 async function enterRemote(next) {
   if (!await send('desktopSetup', { action: 'remote' })) return;
@@ -1132,12 +1072,16 @@ async function loadServices() {
     notice(error.message, true, 'services');
   }
 }
-// Go to a native page, for the whole fleet or for one machine. An open
-// dashboard keeps running behind it.
+// A machine's own dashboard is now on screen.
+function onDashboard(id, at = 'overview') {
+  live.scope = id;
+  going = at === 'app' ? 'tubs' : at;
+  render('dashboard');
+}
+// Go to a page of the whole fleet or of one machine. One machine is its own
+// dashboard. Fleet is drawn here, and an open dashboard keeps running behind it.
 async function show(next, scope = live.scope, name) {
-  if (state.dashboard && !state.dashboard.failed) await send('park', 'workspace');
-  if (!state.machines.length) return render('fleet');
-  if (scope !== 'fleet' && !state.machines.some(m => m.id === scope)) {
+  if (state.machines.length && scope !== 'fleet' && !machineOf(scope)) {
     // An app is only ever opened on the machine it was chosen on.
     if (name) {
       await show('tubs', 'fleet');
@@ -1146,6 +1090,19 @@ async function show(next, scope = live.scope, name) {
     scope = 'fleet';
   }
   if (state.machines.length === 1) scope = state.machines[0].id;
+  // What a sign-in now allows is said once, before anything opens with it.
+  if (opens(machineOf(scope), state.computer) && !controlNote()) {
+    stuck.delete(scope);
+    if (await send('section', { id: scope, page: next, name })) onDashboard(scope, next);
+    return;
+  }
+  if (state.dashboard && !state.dashboard.failed) await send('park', 'workspace');
+  standIn(next, scope, name);
+}
+// Fleet, or a machine whose dashboard can't open right now.
+function standIn(next, scope, name) {
+  if (!state.machines.length) return render('fleet');
+  if (!nativePages.has(next)) next = 'overview';
   const same = page === next;
   if (next === 'settings') {
     live.scope = scope;
@@ -1220,19 +1177,19 @@ async function act(key, id, form) {
     }
     if (key === 'open-own') return await openOwn(id);
     if (key === 'resume-view') return await show(form.page, form.id, form.name);
-    if (key === 'scope-signed-in') return await show('overview', id);
-    if (['go-overview', 'go-tubs', 'go-settings'].includes(key)) {
+    // It can be reached again. What was on screen continues on its dashboard.
+    if (key === 'reopen') return await show(page, id, live.name);
+    if (key.startsWith('go-') && isSection(key.slice(3))) {
       if (!await leave()) return;
       return await show(key.slice(3), viewing());
     }
     if (key === 'go-back') {
       return await show(openedFrom?.page ?? 'tubs', openedFrom?.scope ?? live.scope);
     }
-    // From a tub's files, settings or terminal to the page it was opened from.
-    if (key === 'back-app') return await show('app', cameFrom.id, cameFrom.name);
     if (key === 'scope') {
       if (page === 'dashboard' && id === viewing()) return;
       if (!await leave()) return;
+      openedFrom = undefined;
       if (start === 'terminal' && id !== 'fleet') {
         terminalId = live.scope = id;
         services = sshDraft = loadingServices = undefined;
@@ -1242,36 +1199,22 @@ async function act(key, id, form) {
         return;
       }
       // The page stays the same and only the machine changes.
-      const at = start === 'dashboard' ? state.dashboard?.navigation?.current : start;
-      return await show(['overview', 'tubs', 'settings'].includes(at) ? at : 'overview', id);
+      const at = start === 'dashboard' ? state.dashboard?.navigation?.current ?? going : start;
+      return await show(isSection(at) ? at : 'overview', id);
     }
     if (key === 'machine-details') {
       if (!await leave()) return;
       render('fleet');
-      machineDetails.add(id);
+      machineRows.details.add(id);
       render();
       return document.getElementById('details-' + id)?.closest('section').scrollIntoView({ block: 'nearest' });
-    }
-    if (key === 'section') {
-      const slash = id.lastIndexOf('/'), machine = id.slice(0, slash);
-      if (!await leave()) return;
-      if (await send('section', { id: machine, key: id.slice(slash + 1) })) {
-        live.scope = machine;
-        render('dashboard');
-      }
-      return;
     }
     if (key === 'open') {
       if (!await leave()) return;
       const slash = id.lastIndexOf('/'), machine = slash < 0 ? id : id.slice(0, slash);
-      const m = state.machines.find(m => m.id === machine);
-      // The machine's own sign-in is the one page Desktop can't draw.
-      if (m?.origin && !m.owned && m.status === 'Sign in' && m.remoteStatus !== 'online') { key = 'dashboard'; id = machine; }
-      else {
-        if (slash < 0) return await show('overview', machine);
-        if (start !== 'app') openedFrom = nativePages.has(start) ? { page: start, scope: live.scope } : undefined;
-        return await show('app', machine, id.slice(slash + 1));
-      }
+      if (slash < 0) return await show('overview', machine);
+      if (start !== 'app') openedFrom = nativePages.has(start) ? { page: start, scope: live.scope, to: machine } : undefined;
+      return await show('app', machine, id.slice(slash + 1));
     }
     if (key === 'change-mode' || key === 'edit-device') {
       setup = { edit: key === 'edit-device' };
@@ -1327,8 +1270,8 @@ async function act(key, id, form) {
         const machine = await send('attach', { origin: form.address, leader: true });
         if (!await send('desktopSetup', { action: 'remote' })) return;
         if (await send('dashboard', machine)) {
-          signingIn = live.scope = machine;
-          return render('dashboard');
+          signingIn = machine;
+          return onDashboard(machine);
         }
         return render('fleet');
       }
@@ -1346,7 +1289,7 @@ async function act(key, id, form) {
     if (key === 'setup-fleet') return await settled();
     if (key === 'setup-later') return await enterRemote('fleet');
     if (key === 'setup-existing') {
-      if (await send('desktopSetup', { action: 'existing' })) render('dashboard');
+      if (await send('desktopSetup', { action: 'existing' })) onDashboard(state.dashboard.id);
       return;
     }
     if (key === 'retry-link') {
@@ -1415,8 +1358,8 @@ async function act(key, id, form) {
       return render('fleet');
     }
     if (key === 'resumeHere' || key === 'useExisting') {
-      if (await send(key, start === 'dashboard') === 'native') return await show('overview', id || state.computer.id);
-      return render('dashboard');
+      if (await send(key)) onDashboard(state.dashboard.id);
+      return;
     }
     if (key === 'nearby-mode') {
       await send('nearbyMode', !state.nearbyEnabled);
@@ -1436,7 +1379,7 @@ async function act(key, id, form) {
       return;
     }
     if (key === 'details') {
-      const seen = machineDetails;
+      const seen = machineRows.details;
       const trigger = actionButton(key, id);
       if (seen.has(id)) seen.delete(id);
       else seen.add(id);
@@ -1490,29 +1433,8 @@ async function act(key, id, form) {
       return;
     }
     if (key === 'services') return void loadServices();
-    if (key === 'openTub') {
-      const slash = id.lastIndexOf('/');
-      if (await send('openTub', { id: id.slice(0, slash), name: id.slice(slash + 1) })) {
-        live.scope = id.slice(0, slash);
-        if (start === 'app') cameFrom = { id: id.slice(0, slash), name: id.slice(slash + 1) };
-        render('dashboard');
-      }
-      return;
-    }
-    if (key === 'app-terminal') {
-      const [machine, name, service] = id.split('/');
-      if (await send('service', { id: machine, name, service })) {
-        live.scope = machine;
-        cameFrom = { id: machine, name };
-        render('dashboard');
-      }
-      return;
-    }
     if (key === 'service') {
-      if (await send('service', { id: terminalId, ...services[Number(id)] })) {
-        live.scope = terminalId;
-        render('dashboard');
-      }
+      if (await send('service', { id: terminalId, ...services[Number(id)] })) onDashboard(terminalId, 'tubs');
       return;
     }
     if (key === 'sshStart') {
@@ -1637,9 +1559,8 @@ async function act(key, id, form) {
       const machine = await send('attach', { origin: form.origin.trim(), id: linking });
       const opened = await send('dashboard', machine);
       signingIn = machine;
-      if (opened) live.scope = machine;
       beforePair = undefined;
-      return render(opened ? 'dashboard' : 'fleet');
+      return opened ? onDashboard(machine) : render('fleet');
     }
     if (key === 'discard-defaults') {
       defaultsDraft = undefined;
@@ -1695,9 +1616,8 @@ async function act(key, id, form) {
       if (key === 'dashboard' || key === 'permissions') {
         if (result) {
           beforePair = undefined;
-          live.scope = id;
-          if (state.machines.find(m => m.id === id)?.status === 'Sign in') signingIn = id;
-          return render('dashboard');
+          if (machineOf(id)?.status === 'Sign in') signingIn = id;
+          return onDashboard(id);
         }
         return;
       }
@@ -1839,10 +1759,21 @@ api.background((patch) => {
   pendingRedraw = true;
   flushBackground();
 });
-// The dashboard was only opened to sign in. Once Fleet can read the machine
-// with that session, its own page takes over.
+// Desktop's own page only stands in for the dashboard of a machine. It gives
+// way once that opens, but never from under an open menu or dialog.
+function returned() {
+  const id = live.scope, m = machineOf(id);
+  if (!nativePages.has(page) || busy || controlNote() || !opens(m, state.computer) || !(m.direct || m.status === 'Sign in') ||
+      document.querySelector('dialog[open], [popover]:popover-open')) return false;
+  if (stuck.has(id) && stuck.get(id) === reported(id)) return false;
+  return true;
+}
+for (const event of ['toggle', 'close']) document.addEventListener(event, () => {
+  if (returned()) void act('reopen', live.scope);
+}, true);
 function refreshNative(force) {
   if (!state.machines.length) return render('fleet');
+  if (returned()) return void act('reopen', live.scope);
   if (page === 'settings') return settings.refresh();
   live.refresh(force);
 }
@@ -1863,8 +1794,15 @@ function refreshAccess() {
   }
   render();
 }
-const signedIn = () => signingIn && state.dashboard?.id === signingIn && state.dashboard.navigation &&
-  state.machines.find(m => m.id === signingIn)?.direct;
+// The page of a machine that did not open, or that may no longer be seen.
+function lostDashboard() {
+  const { id, failed } = state.dashboard ?? {};
+  // An address that was only just typed in may be wrong. Its page says so.
+  if (failed && signingIn === id) return render('dashboard');
+  if (failed) stuck.set(id, reported(id));
+  if (!machineOf(live.scope)) return render('fleet');
+  standIn(going, live.scope);
+}
 function flushBackground() {
   const forced = withdrawn, error = $('#notice.error') && said;
   if (!pendingRedraw || busy && !(forced && nativePages.has(page)) || error && !forced) return;
@@ -1890,7 +1828,6 @@ function redraw(forced) {
       return void act('resume-view', '', { page: name ? 'app' : at === 'app' || !at ? 'overview' : at, id, name });
     }
   }
-  if (page === 'dashboard' && signedIn()) return void act('scope-signed-in', signingIn);
   drawFrame();
   if (page === 'terminal') return refreshTerminal();
   // Also when another device turned it back on, or took it out of Fleet.
@@ -1905,9 +1842,13 @@ api.subscribe((next) => {
   const restore = rememberForm();
   accept(next, true);
   if (page === 'dashboard') {
-    if (signedIn() && !busy) return void act('scope-signed-in', signingIn);
-    if (signingIn && state.dashboard?.navigation) void api.refresh();
-    return render(state.dashboard ? 'dashboard' : 'fleet');
+    if (!state.dashboard || state.dashboard.failed) return lostDashboard();
+    // The rest of Desktop learns that this machine is open to it now.
+    if (signingIn && state.dashboard.navigation) {
+      if (machineOf(signingIn)?.direct) signingIn = undefined;
+      else void api.refresh();
+    }
+    return render('dashboard');
   }
   drawFrame();
   if (withdrawn && !['pair', 'local-help'].includes(page)) return flushBackground();

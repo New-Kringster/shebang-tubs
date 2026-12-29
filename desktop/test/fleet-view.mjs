@@ -27,7 +27,7 @@ async function launch(profile) {
   page.on('pageerror', e => errors.push(e.stack));
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   win = await app.browserWindow(page);
-  await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 1 }); });
+  await app.evaluate(({ dialog }) => { globalThis.asked = []; dialog.showMessageBox = async (_, q) => { globalThis.asked.push(q.message); return { response: 1 }; }; });
 }
 const click = (key, id) => page.locator('[data-key="' + key + '"]' + (id === undefined ? '' : '[data-id="' + id + '"]') + ':visible').first().click();
 const title = name => page.getByRole('heading', { name, exact: true }).first().waitFor();
@@ -37,6 +37,13 @@ async function until(test, label) {
   for (let i = 0; i < 200; i++) { if (await test()) return; await delay(75); }
   assert.fail(label);
 }
+// The page of the machine on screen, as its own document has it.
+const dash = () => Promise.race([delay(1500), win.evaluate(async w => {
+  const view = w.contentView.children.find(v => v.webContents?.getURL().startsWith('http')), wc = view?.webContents;
+  if (!wc || !view.getVisible() || wc.isLoadingMainFrame()) return;
+  return { url: wc.getURL(), text: await wc.executeJavaScript('document.querySelector("main")?.innerText') };
+})]);
+const opened = (m, path, label) => until(async () => { const now = await dash(); return now?.text?.length > 10 && now.url === m.url + path; }, label);
 const sizes = [[390, 844, '-phone'], [760, 1024, '-window'], [1440, 900, '-wide'], [1120, 790, '']];
 async function shot(name) {
   for (const [width, height, suffix] of sizes) {
@@ -57,13 +64,16 @@ async function pick(name) {
 
 try {
   const gb = 1e9, made = {};
-  const list = names => ({ async list() { return names.map(([name, state, color, icon, health]) => ({ name, color, icon, createdAt: new Date(Date.now() - 9e8).toISOString(),
-    services: ['web', 'db'].map(service => ({ service, state: state === 'running' ? 'running' : 'exited', exitCode: 0, ...(health && service === 'db' ? { health } : {}) })) })); },
-    async start() {}, async stop() {} });
+  const list = names => {
+    const state = new Map(names.map(([name, now]) => [name, now]));
+    return { async list() { return names.map(([name, , color, icon, { health, ...more } = {}]) => ({ name, color, icon, createdAt: new Date(Date.now() - 9e8).toISOString(), ...more,
+      services: ['web', 'db'].map(service => ({ service, state: state.get(name) === 'running' ? 'running' : 'exited', exitCode: 0, ...(health && service === 'db' ? { health } : {}) })) })); },
+    async start(name) { state.set(name, 'running'); }, async stop(name) { state.set(name, 'stopped'); } };
+  };
   const machine = (name, look, workloads, numbers) => f.machine(name, true, { coordinated: true, live: true, look, workloads, numbers }).then(m => made[name] = m);
-  await machine('studio', { icon: 'monitor', color: '#4d9de0' }, list([['notes', 'running', '#f5d547', 'notebook-pen'], ['jellyfin', 'running', '#9b7bff', 'clapperboard'], ['old-blog', 'stopped', '#ff6fae', 'rss']]),
+  await machine('studio', { icon: 'monitor', color: '#4d9de0' }, list([['notes', 'running', '#f5d547', 'notebook-pen', { publicUrl: 'https://notes.example.com' }], ['jellyfin', 'running', undefined, undefined, { app: 'jellyfin' }], ['old-blog', 'stopped', '#ff6fae', 'rss'], ['proxy', 'running', undefined, undefined, { tags: ['hidden'] }]]),
     { cpus: 10, load: [1.4, 1.2, 1], memory: { totalBytes: 32 * gb, availableBytes: 17 * gb }, disk: { totalBytes: 500 * gb, freeBytes: 310 * gb } });
-  await machine('nas', { icon: 'hard-drive', color: '#ff9f1c' }, list([['photos', 'running', '#3ddc97', 'image'], ['backups', 'running', '#4d9de0', 'archive', 'unhealthy']]),
+  await machine('nas', { icon: 'hard-drive', color: '#ff9f1c' }, list([['photos', 'running', '#3ddc97', 'image'], ['backups', 'running', '#4d9de0', 'archive', { health: 'unhealthy' }]]),
     { cpus: 4, load: [2.2, 2.1, 2], memory: { totalBytes: 16 * gb, availableBytes: 5 * gb }, disk: { totalBytes: 8000 * gb, freeBytes: 1100 * gb } });
   await machine('cloud', { icon: 'server', color: '#ff6fae' }, list([['website', 'running', '#ff4d3d', 'globe'], ['api', 'running', '#2ec4b6', 'cable']]),
     { cpus: 2, load: [.3, .3, .2], memory: { totalBytes: 4 * gb, availableBytes: 2.6 * gb }, disk: { totalBytes: 80 * gb, freeBytes: 52 * gb } });
@@ -83,7 +93,7 @@ try {
     await page.locator('#attach [name=origin]').fill(m.url);
     await page.getByRole('button', { name: 'Open dashboard' }).click();
     await until(async () => (await read()).machines.find(r => r.origin === m.url)?.direct, 'Sign in to ' + m.url);
-    await page.locator('.live.overview').waitFor();
+    await opened(m, '/', 'Its own dashboard is what opened');
     await click('fleet');
     await title('Machines');
   }
@@ -108,26 +118,68 @@ try {
   await page.screenshot({ path: join(out, 'menu.png') });
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('Enter');
-  await page.locator('.overview[data-scope=machine]').waitFor();
+  // One machine is its own dashboard, in this window and with this rail.
+  await opened(made.studio, '/', 'studio opens on its own overview');
   assert.equal(await viewing(), 'studio');
-  await page.locator('.glance .line').first().waitFor({ state: 'attached' });
-  await shot('overview-machine');
+  assert.equal(await page.locator('.live').count(), 0, 'nothing of it is drawn twice');
+  await page.locator('nav [data-nav=overview][aria-current]').waitFor();
+  await windowShot(win, join(out, 'overview-machine.png'));
+  await click('go-tubs');
+  await opened(made.studio, '/#/tubs', 'Tubs is its own page');
+  await page.locator('nav [data-nav=tubs][aria-current]').waitFor();
+  await windowShot(win, join(out, 'tubs-machine.png'));
+  // Another machine opens on the same page.
+  await pick('cloud');
+  await opened(made.cloud, '/#/tubs', 'cloud opens on Tubs too');
+  assert.equal(await viewing(), 'cloud');
 
   // Opening a tub from the fleet moves the switcher to its machine and back.
   await pick('Fleet');
+  await title('Tubs');
+  await click('go-overview');
   await page.locator('.overview[data-scope=fleet]').waitFor();
   await page.locator('.quick-tub[title="photos on nas"]').click();
-  await title('photos');
+  await opened(made.nas, '/#/tub/photos', 'the tub opens on the machine it runs on');
   assert.equal(await viewing(), 'nas');
-  await shot('app');
+  await windowShot(win, join(out, 'app.png'));
   await click('go-back');
   await page.locator('.overview[data-scope=fleet]').waitFor();
   assert.equal(await viewing(), 'Fleet');
   await click('go-tubs');
   await title('Tubs');
   assert.equal(await page.locator('.group').count(), 3);
-  await page.locator('.group-head').filter({ hasText: 'nas' }).filter({ hasText: '1 needs attention' }).waitFor();
+  // Each tub looks as it does on its own machine's dashboard.
+  const tile = name => page.locator('.tile').filter({ has: page.locator('.tile-name', { hasText: name }) });
+  await tile('backups').and(page.locator('[data-tone=warn]')).filter({ hasText: 'Needs attention' }).waitFor();
+  assert.match(await page.locator('.tally').innerText(), /1 needs attention\s+5 running\s+1 stopped/);
+  assert.equal(await tile('notes').locator('.tile-where').innerText(), 'notes.example.com');
+  assert.equal(await tile('photos').locator('.tile-where').innerText(), 'Private');
+  assert.match(await tile('jellyfin').locator('.mark.app-logo img').getAttribute('src'), /template-icons\/jellyfin\.png$/);
+  assert.equal(await tile('notes').locator('.mark.solid.pale').evaluate(el => getComputedStyle(el).getPropertyValue('--c').trim()), '#f5d547');
+  assert.equal(await tile('proxy').isVisible(), false, 'What its owner hid stays folded');
+  await page.locator('.hidden-tubs summary').click();
+  await tile('proxy').waitFor();
+  await delay(2500);
+  assert(await tile('proxy').isVisible(), 'and stays open while readings come in');
+  await page.locator('.hidden-tubs summary').click();
   await shot('tubs-fleet');
+  // Nothing moves under the pointer when a tub stops.
+  const places = () => page.locator('.tile-name:visible').allInnerTexts(), before = await places();
+  await tile('jellyfin').hover();
+  await tile('jellyfin').locator('[data-key=live-stop]').click();
+  await tile('jellyfin').and(page.locator('[data-tone=off]')).filter({ hasText: 'Stopped' }).waitFor();
+  assert.deepEqual(await app.evaluate(() => globalThis.asked), [], 'stopping a tub asks nothing, as on its own dashboard');
+  assert.deepEqual(await places(), before);
+  await page.mouse.move(700, 5);
+  await delay(300);
+  await page.screenshot({ path: join(out, 'tubs-stopped.png') });
+  await tile('jellyfin').hover();
+  await tile('jellyfin').locator('[data-key=live-start]').click();
+  await tile('jellyfin').and(page.locator('[data-tone=ok]')).waitFor();
+  // The rail is the dashboard's: round, with icons alone.
+  for (const box of await page.locator('nav .nav-item:visible').evaluateAll(all => all.map(el => { const { width, height } = el.getBoundingClientRect(); return { width, height, text: el.innerText, name: el.title }; }))) {
+    assert(Math.abs(box.width - box.height) < 1 && !box.text && box.name, JSON.stringify(box));
+  }
   await click('go-overview');
   await click('live-history');
   await page.locator('#closer[open] .plot .line').nth(5).waitFor({ state: 'attached' });
@@ -140,6 +192,7 @@ try {
   await title('Settings');
   const disks = page.locator('[data-part=disks] > .setting-main [data-key=setting], [data-part=disks] .setting-main [data-key=setting]').first();
   await until(async () => await disks.getAttribute('aria-checked') === 'true', 'All machines agree');
+  assert(await disks.evaluate(el => getComputedStyle(el).backgroundColor === getComputedStyle(document.querySelector('.tally [data-tone=ok] .glyph') ?? Object.assign(document.body.appendChild(document.createElement('i')), { style: 'color: var(--ok)' })).color), 'The dashboard’s switch, in its green');
   await page.locator('[data-key=setting-open][data-id=disks]').click();
   await page.locator('.setting-machines [data-key=setting]').nth(1).click();
   await until(async () => await disks.getAttribute('aria-checked') === 'mixed' && !await page.locator('[data-busy]').count(), 'One machine differs');
@@ -163,14 +216,9 @@ try {
   await page.screenshot({ path: join(out, 'settings-refused.png'), fullPage: true });
   made.nas.refuse = undefined;
 
-  // The same page for one machine.
+  // For one machine they are its own, with the menu over a still picture.
   await pick('cloud');
-  await until(async () => await viewing() === 'cloud' && await page.locator('[data-part=disks] [role=switch][aria-checked=false]').count(), 'Settings for one machine');
-  await shot('settings-machine');
-
-  // Its own dashboard, with the menu over a still picture of it.
-  await page.getByRole('button', { name: 'Everything else on cloud' }).click();
-  await until(async () => (await read()).dashboard?.navigation, 'The full settings open');
+  await opened(made.cloud, '/#/settings', 'The settings of one machine are its own');
   assert.equal(await viewing(), 'cloud');
   await windowShot(win, join(out, 'section.png'));
   await page.locator('#machine-switcher').click();
@@ -180,7 +228,8 @@ try {
   await page.keyboard.press('Escape');
   await page.locator('#still').waitFor({ state: 'hidden' });
   await pick('studio');
-  await until(async () => await viewing() === 'studio' && await page.locator('.settings-page, .overview').count(), 'The menu leaves the dashboard');
+  await opened(made.studio, '/#/settings', 'The menu changes the machine');
+  assert.equal(await viewing(), 'studio');
 
   // Signed in and linked, the fleet picks its own leader. A person can name
   // another, and one that goes offline is replaced without being asked.
@@ -233,9 +282,12 @@ try {
   await shot('overview-offline');
   made.nas.away = false;
   await click('scope', (await read()).machines.find(m => m.name === 'cloud').id);
+  await opened(made.cloud, '/', 'A machine in Fleet opens its dashboard');
+  await click('go-mesh');
+  await opened(made.cloud, '/#/fleet', 'Its network');
   await launch('home');
-  await page.locator('.overview[data-scope=machine]').waitFor();
-  assert.equal(await viewing(), 'cloud', 'the next start returns to the same machine');
+  await opened(made.cloud, '/#/fleet', 'the next start returns to the same page');
+  assert.equal(await viewing(), 'cloud');
   assert.deepEqual(errors, []);
   console.log('One dashboard for every machine, one switcher and shared settings passed.');
 } catch (error) {

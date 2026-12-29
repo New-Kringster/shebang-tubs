@@ -208,13 +208,14 @@ Fleet is one page for everything that connects this instance to other machines a
 - Network is the private network. Its row says where it runs and how many devices it has, with its switch and the map's four views, and the map fills the rest of the window. Without a map to show, the row is a card with its picture. On a phone the map keeps its full height and the page scrolls; a popup or panel that opens in it scrolls into view.
 - Call the computers Machines and what is on the private network Devices. Only Overview shows both together, as Your devices.
 - Don't add another drawing or list of machines. A new kind of connection goes on one of these tabs.
+- With more than one machine, the icon at the top left names the one on screen and its menu leads to the others, in a browser as in Tubs Desktop ([nearby.js](tubd/web/nearby.js)). A machine's own page only leads there: the other opens at its own address, asks for its own sign-in, and can't be started, stopped or changed from here. With one machine there is no bar.
 
 ### Tubs Desktop
 
 - The icon at the top left names the machine on screen and switches to another. Opening a tub on another machine switches it too.
 - Keep each machine's icon and color with it wherever it appears.
 - Machines shows every machine together in the same dashboard. Fleet is the page of the machine on screen. A switch that differs between machines sits halfway.
-- Use the dashboard’s own parts and lighting in Desktop. Render all machine pages and the map from the installed app. Fetch the readings and actions from the machine so its version never decides how Desktop looks.
+- Use the dashboard’s own parts and lighting in Desktop: its tub icons and state badges, tiles, tally, switches and round menu. A page about every machine looks like the same page about one. Render all machine pages and the map from the installed app. Fetch the readings and actions from the machine so its version never decides how Desktop looks.
 - Connect, discover and choose a leader without being asked. When a person must act, offer it where they already are.
 - Tubs Desktop needs no phone layout. Check it in a tall window instead.
 
