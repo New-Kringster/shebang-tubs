@@ -348,6 +348,13 @@ export class AnalyticsStore {
     return { visitors24h: r.visitors, pageviews24h: r.pageviews ?? 0, live: live.n };
   }
 
+  /** Each site's days after `day` (all of them without one). */
+  siteDays(day = ''): { site: string; day: string; visitors: number; pageviews: number }[] {
+    return this.db
+      .prepare("SELECT site, date(t / 1000, 'unixepoch') day, COUNT(DISTINCT visitor) visitors, SUM(kind = 'pageview') pageviews FROM an_events WHERE t >= ? GROUP BY 1, 2")
+      .all(day ? Date.parse(day + 'T00:00:00Z') + 86400_000 : 0) as { site: string; day: string; visitors: number; pageviews: number }[];
+  }
+
   /** Deletes everything kept about a site. */
   forget(site: string): number {
     let n = 0;

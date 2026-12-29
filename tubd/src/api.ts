@@ -157,7 +157,7 @@ export interface HandlerDeps {
   checks?: Pick<Checks, 'run'>;
   /** Web analytics: the /_shebang/ paths on tub addresses, and the owner's figures and settings. */
   telemetry?: Pick<import('./telemetry.ts').Telemetry, 'status' | 'set'>;
-  analytics?: Pick<TubAnalytics, 'route' | 'settings' | 'setMode' | 'setTraffic' | 'setTubOff' | 'report' | 'fleetTraffic'>;
+  analytics?: Pick<TubAnalytics, 'route' | 'settings' | 'setMode' | 'setTraffic' | 'setTubOff' | 'report' | 'fleetTraffic' | 'totals'>;
   /** Private registry logins (src/registries.ts). */
   registries?: Pick<Registries, 'list' | 'set' | 'remove'>;
   /** Alerts: their settings, channels and the recent ones. */

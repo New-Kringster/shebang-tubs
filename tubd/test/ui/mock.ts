@@ -1415,6 +1415,15 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
           }),
         });
       }
+      if (p === '/v1/analytics/totals') {
+        if (mode === 'no-stats') return json(200, { since: null, bytesOut: null, visitors: null, days: [] });
+        if (fresh(mode)) return json(200, { since: null, bytesOut: 0, visitors: 0, days: [] });
+        const days = Array.from({ length: 30 }, (_, i) => {
+          const at = Date.now() - (29 - i) * 86_400_000, wave = (1.2 + Math.sin(i / 4.5)) * ([0, 6].includes(new Date(at).getUTCDay()) ? 0.6 : 1) * (0.75 + ((i * 7919) % 97) / 194);
+          return { day: new Date(at).toISOString().slice(0, 10), bytesOut: Math.round(wave * 6.1e9), visitors: Math.round(wave * 210 + ((i * 31) % 17) * 9) };
+        });
+        return json(200, { since: '2026-08-14', bytesOut: 1.32e12, visitors: 48_213, days });
+      }
       if (p === '/v1/analytics/traffic') {
         if (!anTrafficOf(mode) || mode === 'fresh' || mode === 'empty') return json(200, { traffic: anTrafficOf(mode), series: [], tubs: [] });
         const rows = Object.values(all)
