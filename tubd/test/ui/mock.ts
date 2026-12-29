@@ -54,7 +54,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { action, Registry } from '../../src/actions/registry.ts';
-import { registry as today } from '../../src/actions/catalog/index.ts';
 import { TubError } from '../../src/errors.ts';
 import { listDir, readText, writeText } from '../../src/files.ts';
 import { suggestName } from '../../src/names.ts';
@@ -295,7 +294,7 @@ const anTrafficOf = (mode: string) => trafficSet.get(mode) ?? !(mode === 'traffi
 const UNTAGGED = new Set(['jellyfin']);
 const TR_BUSY: Record<string, number> = { 'chiambucket-archive': 2.6, flashdeck: 0.7, jellyfin: 1.4 };
 
-/** The routes a released version of tubd answered, from a list of its actions. */
+/** The routes a version of tubd answers, from a list of its actions. The wording tub's pack writes today's. */
 async function actionsOf(version: string): Promise<Registry> {
   const lines = (await readFile(path.join(HERE, `actions-${version}.txt`), 'utf8')).trim().split('\n');
   return new Registry(lines.map((line) => {
@@ -754,7 +753,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
     { id: 'tubd-edge-relay-tub', kind: 'frpc', label: 'tubs.dev relay connector', image: 'fatedier/frpc:v0.72.0', state: 'running', status: 'Up 5 hours' },
   ];
   const sshNow = new Map<string, ReturnType<typeof sshFleet>>();
-  let older: Registry | undefined;
+  let older: Registry | undefined, today: Registry | undefined;
   const server = http.createServer(async (req, res) => {
     const u = new URL(req.url ?? '/', 'http://mock');
     const mode = opts.mode ?? /(?:^|;\s*)mock=([a-z-]+)/.exec(req.headers.cookie ?? '')?.[1] ?? '';
@@ -774,6 +773,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
     if (opts.extra && (await opts.extra(req, res, u))) return;
     if (mode === 'older') {
       older ??= await actionsOf('0.67.0');
+      today ??= registry ?? await actionsOf('today');
       const there = older.match(req.method ?? 'GET', p);
       // What tubd answers for a path it doesn't know (src/api.ts), when today's tubd does.
       if ((!there || there === 'method') && typeof today.match(req.method ?? 'GET', p) === 'object') return json(there ? 405 : 404, { error: there ? 'method_not_allowed' : 'not_found' });
