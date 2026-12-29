@@ -1684,7 +1684,8 @@ dialog .btn-icon {
 }
 .workspace .sectioned .secnav {
   position: sticky;
-  top: 10px;
+  /* --bar is the height of what stands over the page (fleet/bar.css). */
+  top: calc(10px + var(--bar, 0px));
   z-index: 4;
   background: #131313;
   box-shadow:
@@ -2769,7 +2770,7 @@ body .workspace .settings-page .fold-body .address-list .shared-proxies > .tunne
 .workspace .network-workspace .sectioned { display: grid; grid-template-rows: minmax(0, 1fr); min-height: 0; }
 .mesh-editor { display: block; border: 0; width: 100%; height: 100%; border-radius: var(--tile-radius); }
 @media (max-width: 760px) {
-  .workspace .network-workspace { height: calc(100dvh - 106px); min-height: 530px; }
+  .workspace .network-workspace { height: calc(100dvh - 106px - var(--bar, 0px)); min-height: 530px; }
   .workspace .network-workspace .page-head { padding: 0 3px; gap: 4px; }
   .workspace .network-workspace h1 { font-size: clamp(19px, 5.6vw, 24px); }
   .workspace .network-workspace .page-head .btn { padding-inline: 10px; font-size: 12px; }
@@ -2807,7 +2808,7 @@ body .workspace .set-page .mesh-live .svc-inc > :last-child { grid-column: 5; }
   body .workspace .set-page .mesh-live .svc-inc > :last-child { grid-column: 4; }
   body .workspace .set-page .mesh-live .svc-inc > .mesh-views { grid-area: 2 / 1 / 3 / -1; margin-top: 10px; }
   .mesh-live .mesh-views a { flex: 1; min-height: 40px; padding: 0 4px; }
-  .mesh-frame { height: max(440px, calc(100dvh - 220px)); }
+  .mesh-frame { height: max(440px, calc(100dvh - 220px - var(--bar, 0px))); }
   /* Clear of the bar at the bottom. */
   .mesh-frame .mesh-editor { scroll-margin-bottom: 104px; }
 }
@@ -4081,7 +4082,7 @@ input.switch:checked { --lit: var(--ok); background: var(--ok); box-shadow: var(
   display: grid; grid-template-columns: 216px minmax(0, 1fr); align-items: start; gap: 16px; min-width: 0;
 }
 .set-nav, body .workspace .set-page > details.set-sec { background: var(--glass); border: 1px solid var(--glass-edge); border-radius: 22px; }
-.set-nav { position: sticky; top: 12px; display: grid; gap: 2px; padding: 10px; }
+.set-nav { position: sticky; top: calc(12px + var(--bar, 0px)); display: grid; gap: 2px; padding: 10px; }
 .set-link {
   display: grid; grid-template-columns: 24px minmax(0, 1fr); align-items: center; gap: 11px;
   min-height: 44px; padding: 6px 12px; border-radius: 12px; color: var(--ink-2); text-decoration: none;
@@ -4732,8 +4733,8 @@ body .workspace .set-sec .star-card > .btn > img:first-child { display: block; }
 }
 
 /* Nothing here yet. */
-.workspace .first-tub { position: relative; isolation: isolate; overflow: hidden; align-content: center; min-height: max(460px, calc(100dvh - 124px)); padding-bottom: 20vh; }
-@media (max-width: 660px) { .workspace .first-tub { align-content: start; min-height: max(620px, calc(100dvh - 190px)); padding: 48px 20px 290px; } }
+.workspace .first-tub { position: relative; isolation: isolate; overflow: hidden; align-content: center; min-height: max(460px, calc(100dvh - 124px - var(--bar, 0px))); padding-bottom: 20vh; }
+@media (max-width: 660px) { .workspace .first-tub { align-content: start; min-height: max(620px, calc(100dvh - 190px - var(--bar, 0px))); padding: 48px 20px 290px; } }
 .calm-scene { position: absolute; inset: 0; z-index: -1; }
 @media (prefers-reduced-motion: reduce) { .release-choice, .release-on { transition: none; } }
 @media (forced-colors: active) { .release-choice:has(:checked) { outline: 2px solid Highlight; } }

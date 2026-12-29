@@ -1,29 +1,5 @@
 /* Fleet's pages: the machines and tubs of a whole fleet, drawn with the
-   dashboard's parts. Loaded last. */
-
-.device-look {
-  display: grid; place-items: center; border-radius: 30%;
-  background: color-mix(in srgb, var(--device-color) 14%, var(--well));
-}
-.device-look::before { content: ''; width: 56%; height: 56%; background: var(--device-color); mask: var(--mark) center / contain no-repeat; }
-.look-laptop { --mark: url("../laptop.svg"); }
-.look-monitor { --mark: url("../monitor.svg"); }
-.look-server { --mark: url("../server.svg"); }
-.look-hard-drive { --mark: url("../hard-drive.svg"); }
-.look-house { --mark: url("../house.svg"); }
-.look-code-xml { --mark: url("../code-xml.svg"); }
-.look-rocket { --mark: url("../rocket.svg"); }
-.look-gamepad-2 { --mark: url("../gamepad-2.svg"); }
-.look-coffee { --mark: url("../coffee.svg"); }
-.tint-coral { --device-color: #ff4d3d; }
-.tint-orange { --device-color: #ff9f1c; }
-.tint-gold { --device-color: #f5d547; }
-.tint-green { --device-color: #3ddc97; }
-.tint-teal { --device-color: #2ec4b6; }
-.tint-blue { --device-color: #4d9de0; }
-.tint-violet { --device-color: #9b7bff; }
-.tint-pink { --device-color: #ff6fae; }
-.tint-white { --device-color: #f2f0ee; }
+   dashboard's parts. Loaded last, after bar.css. */
 
 /* Native screens. Live values change in place, so sizes are fixed and numbers
    are tabular. */
@@ -145,18 +121,6 @@ main > .live-note { margin-bottom: 12px; }
 #palette li[aria-selected=true], #palette li[data-found]:hover { background: #ffffff17; }
 #palette .none { color: var(--ink-3); cursor: default; }
 
-/* A machine's face: its icon in its color, at any size. The fleet is the
-   colors of its machines side by side. */
-.device-look { flex: none; width: 34px; height: 34px; }
-.device-look.icon-box { width: 46px; height: 46px; border-radius: 30%; }
-.device-look.big { width: 46px; height: 46px; }
-.fleet-look {
-  flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: 3px; width: 34px; height: 34px;
-  padding: 6px; border-radius: 30%; background: var(--well);
-}
-.fleet-look i { border-radius: 32%; background: var(--device-color); }
-.fleet-look[data-count="1"] { grid-template-columns: 1fr; }
-.fleet-look[data-count="3"] i:first-child { grid-column: 1 / -1; }
 /* Drawn from the icon library, in the color of the words around it. */
 .glyph { flex: none; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .mark > .glyph { width: 50%; height: 50%; color: var(--on, var(--c)); }
@@ -166,38 +130,6 @@ main > .live-note { margin-bottom: 12px; }
 .mark > .dot { position: absolute; right: -2px; bottom: -2px; width: 10px; height: 10px; border-radius: 50%; background: var(--tone); box-shadow: 0 0 0 2.5px var(--surface); }
 .mark > .corner { position: absolute; left: -9%; top: -9%; width: 40%; height: 40%; box-shadow: 0 0 0 2px var(--surface); background: color-mix(in srgb, var(--device-color) 26%, #1d1f21); }
 .mark > .corner::before { width: 64%; height: 64%; }
-small[data-tone] { display: flex; align-items: center; gap: 7px; }
-small[data-tone] > i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--tone); }
-
-/* The switcher at the top left, and its menu. */
-#controls .picker { height: 48px; padding: 4px 12px 4px 5px; outline-offset: -2px; }
-#controls .picker > :is(.device-look, .fleet-look) { width: 40px; height: 40px; }
-#controls .picker[aria-expanded=true] { background: var(--surface); }
-#controls .picker > .icon { transition: rotate .16s ease; }
-#controls .picker[aria-expanded=true] > .icon { rotate: 180deg; }
-#still { position: fixed; z-index: 1; top: 56px; left: 80px; width: calc(100vw - 80px); height: calc(100dvh - 56px); pointer-events: none; }
-/* The next machine is on its way. */
-.turning :is(main, #still) { opacity: .45; transition: opacity .2s; }
-#switch-menu {
-  position: fixed; inset: 60px auto auto 12px; margin: 0; width: min(350px, calc(100vw - 24px)); max-height: calc(100dvh - 76px); overflow: auto;
-  padding: 8px; border: 1px solid #ffffff1f; border-radius: 24px; background: var(--surface); color: var(--ink); box-shadow: 0 22px 60px #000a;
-}
-#switch-menu button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 8px 12px 8px 9px; border-radius: 17px; background: none; text-align: left; }
-#switch-menu button > span:not(.device-look, .fleet-look) { flex: 1; }
-#switch-menu button :is(.device-look, .fleet-look), #switch-menu button.device-look { width: 40px; height: 40px; }
-#switch-menu button:is(:hover, :focus-visible) { background: #ffffff14; }
-#switch-menu [aria-checked=true] { background: #ffffff0f; }
-#switch-menu b { display: block; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#switch-menu small { margin-top: 1px; }
-#switch-menu em { font-style: normal; font-size: 14px; font-weight: 600; color: var(--ink-2); font-variant-numeric: tabular-nums; }
-#switch-menu button > .icon { flex: none; width: 17px; height: 17px; }
-#switch-menu .plain { min-height: 44px; font-size: 14px; font-weight: 600; color: var(--ink-2); padding-left: 20px; gap: 20px; }
-#switch-menu hr { border: 0; height: 1px; margin: 6px 10px; background: #ffffff14; }
-@media (prefers-reduced-motion: no-preference) {
-  #switch-menu:popover-open { animation: drop .16s var(--ease); transform-origin: 24px 0; }
-}
-@keyframes drop { from { opacity: 0; transform: translateY(-6px) scale(.98); } }
-@media (max-width: 760px) { #still { left: 0; width: 100vw; height: calc(100dvh - 56px - 82px); } #switch-menu { left: 8px; } }
 
 body .live > .page-head.page-head { margin: 0; }
 .page-head { display: flex; align-items: center; justify-content: flex-start; flex-wrap: wrap; gap: 4px 14px; min-height: 52px; }

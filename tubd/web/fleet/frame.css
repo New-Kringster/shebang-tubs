@@ -1,6 +1,7 @@
-/* The frame around Fleet's pages: the bar at the top, the rail, and the small
-   parts they share. Loaded after tubs.css, which has the dashboard's own type,
-   fields and buttons, and before the styles of the app around it. */
+/* The frame around Fleet's pages: the rail, and the small parts they share.
+   Loaded after tubs.css, which has the dashboard's own type, fields and
+   buttons, and before the styles of the app around it. The bar at the top is
+   in bar.css. */
 * {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -44,96 +45,12 @@ button {
   display: inline-flex;
   align-items: center;
 }
-/* The same size around every machine. Desktop's dashboardBounds in
-   src/workspace.mjs fits a machine's page inside it. */
 html:has(.workspace .rail) { scroll-padding-bottom: 96px; }
-html:has(.with-machine) { scroll-padding-top: 68px; }
-#controls {
-  height: 56px;
-  /* The switcher's mark stands over the middle of the rail. */
-  padding: 9px 12px 1px 20px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  background: var(--ground);
-  position: sticky;
-  top: 0;
-  z-index: var(--z-nav);
-}
-body.with-machine .workspace:has(.nav:not([hidden])) {
-  --workspace-height: calc(100dvh - 76px);
-  min-height: calc(100dvh - 56px);
-  padding: 10px;
-  gap: 10px;
-}
-body.with-machine { background: var(--ground); }
-body.with-machine:not(.at-door, .onboarding) main:not(:has(.overview)) { min-height: 0; }
-#controls .picker, #controls .tools {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-#controls .picker {
-  height: 46px;
-  border-radius: 24px;
-  padding: 3px 10px 3px 3px;
-  background: transparent;
-  text-align: left;
-  gap: 10px;
-}
-#controls .picker:hover, #controls .tool:hover { background: var(--surface); }
-#controls .picker > .icon { width: 15px; height: 15px; opacity: .8; flex: none; }
-#controls .tool {
-  display: grid;
-  place-items: center;
-  flex: none;
-  position: relative;
-  border-radius: 50%;
-  width: 40px;
-  height: 40px;
-  background: linear-gradient(145deg, #494b4e, #303133);
-  box-shadow: inset 0 1px 1px #ffffff1c;
-}
-#controls .tool:has(canvas) > img { display: none; }
-#controls canvas { width: 100%; height: 100%; border-radius: 50%; }
-#controls .tool:has(canvas) { padding: 2px; }
-.instance-info { display: flex; gap: 10px; align-items: baseline; overflow: hidden; }
-.instance-info > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.instance-info b { font-size: 15px; }
-.instance-info small:only-child { font-size: 15px; font-weight: 620; color: var(--ink); }
-.instance-info .provider:only-child { color: var(--warn); }
-#controls .tools { flex: none; gap: 5px; }
-#controls .tool { background: transparent; box-shadow: none; }
-#controls .tool[data-key=machine-owner] { background: var(--surface); }
-#controls .tool[data-key=machine-owner]:hover { background: var(--raised); }
-#controls .tool[data-key][aria-current] { background: #efefeb; }
-#controls .tool[data-key][aria-current]:hover { background: white; }
-#controls .tool .icon { width: 20px; height: 20px; }
-#controls .tool .unread {
-  position: absolute; top: -1px; right: -1px;
-  padding: 2px 4px; min-width: 16px; border-radius: 9px;
-  background: var(--ink); color: var(--well); font-size: 10px; font-weight: 700;
-}
-#controls .tool .unread.alert { background: var(--bad); }
 @media (min-width: 761px) {
-  .with-machine .workspace .nav {
-    top: 66px;
-    position: sticky;
-    height: var(--workspace-height);
-    min-height: 0;
-  }
-  .with-machine .workspace .rail { gap: clamp(2px, .8vh, 9px); min-height: 0; overflow-y: auto; scrollbar-width: none; }
-  /* Round at any height: a short window makes all of them smaller. */
-  .with-machine .workspace .rail .nav-item { flex: 0 1 58px; align-self: center; width: auto; min-height: 36px; }
-  .with-machine .workspace .rail .nav-spacer { flex: 1 100 auto; }
-  .with-machine .workspace .nav-item > .icon { flex: none; }
   .rail-break { margin: 5px 11px; height: 1px; flex: none; background: var(--edge-hi); }
   .workspace .nav .nav-item.more-tools { display: none; }
 }
 @media (max-width: 760px) {
-  body.with-machine .workspace:has(.nav:not([hidden])) { padding-bottom: 96px; }
-  body.with-machine .workspace:has(.rail.expanded) { padding-bottom: 160px; }
   html:has(.rail.expanded) { scroll-padding-bottom: 162px; }
   .workspace .nav .rail.combined {
     display: flex;
@@ -154,17 +71,6 @@ body.with-machine:not(.at-door, .onboarding) main:not(:has(.overview)) { min-hei
   .workspace .nav .combined:not(.expanded) .rail-break { display: none; }
   .combined.expanded .rail-break { order: 1; flex: 0 0 100%; height: 1px; background: var(--edge-hi); }
   .workspace .nav .combined.expanded .nav-spacer { display: none; }
-  #controls { gap: 6px; padding-inline: 8px; }
-  #controls .tools { gap: 2px; }
-  #controls .tool { flex: none; }
-  #controls .picker { gap: 6px; padding-right: 5px; }
-  .instance-info { display: block; }
-  .instance-info b, .instance-info small { display: block; line-height: 1.2; }
-  .instance-info b, .instance-info small:only-child { font-size: 13px; }
-  .instance-info small { font-size: 11px; }
-}
-@media (max-width: 415px) {
-  #controls .tool { width: 36px; height: 36px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *,

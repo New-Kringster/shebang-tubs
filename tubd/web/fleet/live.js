@@ -2,7 +2,7 @@ import { morph } from './morph.js';
 import { appMarks, machineMark, statusOf, whereOf } from './marks.js';
 import { looks as facesOf, readable, together } from './readings.js';
 import { overviewScreen } from './overview.js';
-import { ago, bytes, uptime } from './words.js';
+import { ago, bytes, reach, uptime } from './words.js';
 
 // Fleet's screens: an overview and the tubs of all machines or of one, and a
 // page per tub. Whoever runs them picks the route and passes on typed values.
@@ -119,8 +119,7 @@ export function liveScreens({ api, esc, icon, button, primary, getState, control
     if (lost) return { text: lost, tone: status === 'offline' ? 'off' : 'warn' };
     if (peak) return { text: peak.word, tone: peak.tone };
     if (status) return { text: 'Online', tone: 'ok' };
-    return { Online: { text: 'Online', tone: 'ok' }, Offline: { text: 'Offline', tone: 'off' }, 'Sign in': { text: m.remoteStatus === 'online' ? 'Online' : 'Needs sign-in', tone: m.remoteStatus === 'online' ? 'ok' : 'warn' },
-      Disabled: { text: 'Remote control off', tone: 'off' } }[m.status] ?? { text: 'Connecting…', tone: 'off' };
+    return reach(m);
   }
   // Every machine with its last known reading, for the switcher.
   function machines() {

@@ -1,0 +1,199 @@
+/* The bar at the top: the switcher, a machine's face and the tools beside it.
+   Around Fleet's pages in Tubs Desktop and at dash.tubs.dev, and over a
+   machine's own page when it is one of several (bar.js). It works beside the
+   dashboard's own styles as well as after frame.css. */
+
+/* A machine's face: its icon in its color, at any size. The fleet is the
+   colors of its machines side by side. */
+.device-look {
+  flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 30%;
+  background: color-mix(in srgb, var(--device-color) 14%, var(--well));
+}
+.device-look::before { content: ''; width: 56%; height: 56%; background: var(--device-color); mask: var(--mark) center / contain no-repeat; }
+.look-laptop { --mark: url("devices/laptop.svg"); }
+.look-monitor { --mark: url("devices/monitor.svg"); }
+.look-server { --mark: url("devices/server.svg"); }
+.look-hard-drive { --mark: url("devices/hard-drive.svg"); }
+.look-house { --mark: url("devices/house.svg"); }
+.look-code-xml { --mark: url("devices/code-xml.svg"); }
+.look-rocket { --mark: url("devices/rocket.svg"); }
+.look-gamepad-2 { --mark: url("devices/gamepad-2.svg"); }
+.look-coffee { --mark: url("devices/coffee.svg"); }
+.tint-coral { --device-color: #ff4d3d; }
+.tint-orange { --device-color: #ff9f1c; }
+.tint-gold { --device-color: #f5d547; }
+.tint-green { --device-color: #3ddc97; }
+.tint-teal { --device-color: #2ec4b6; }
+.tint-blue { --device-color: #4d9de0; }
+.tint-violet { --device-color: #9b7bff; }
+.tint-pink { --device-color: #ff6fae; }
+.tint-white { --device-color: #f2f0ee; }
+.device-look:is(.big, .icon-box) { width: 46px; height: 46px; }
+.device-look.icon-box { border-radius: 30%; }
+.fleet-look {
+  flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: 3px; width: 34px; height: 34px;
+  padding: 6px; border-radius: 30%; background: var(--well);
+}
+.fleet-look i { border-radius: 32%; background: var(--device-color); }
+.fleet-look[data-count="1"] { grid-template-columns: 1fr; }
+.fleet-look[data-count="3"] i:first-child { grid-column: 1 / -1; }
+small[data-tone] { display: flex; align-items: center; gap: 7px; }
+small[data-tone] > i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--tone); }
+
+/* The bar. */
+:where(#controls, #switch-menu) :where(button) { border: 0; font: inherit; color: inherit; cursor: pointer; }
+:where(#controls, #switch-menu) :where(b) { font-weight: 650; }
+:where(#controls, #switch-menu) :where(small) { display: block; font-size: 13px; line-height: 1.5; font-weight: 440; color: var(--ink-3); }
+html:has(.with-machine) { scroll-padding-top: 68px; }
+#controls {
+  height: 56px;
+  /* The switcher's mark stands over the middle of the rail. */
+  padding: 9px 12px 1px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: var(--ground);
+  position: sticky;
+  top: 0;
+  z-index: var(--z-nav);
+}
+#controls .picker, #controls .tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#controls .picker {
+  height: 48px;
+  border-radius: 24px;
+  padding: 4px 12px 4px 5px;
+  background: transparent;
+  text-align: left;
+  gap: 10px;
+  outline-offset: -2px;
+}
+#controls .picker:is(:hover, [aria-expanded=true]) { background: var(--surface); }
+#controls .picker > :is(.device-look, .fleet-look) { width: 40px; height: 40px; }
+#controls .picker > .icon { width: 15px; height: 15px; opacity: .8; flex: none; transition: rotate .16s ease; }
+#controls .picker[aria-expanded=true] > .icon { rotate: 180deg; }
+#controls .tool {
+  display: grid;
+  place-items: center;
+  flex: none;
+  position: relative;
+  border-radius: 50%;
+  width: 40px;
+  height: 40px;
+  background: transparent;
+}
+#controls .tool:hover { background: var(--surface); }
+#controls .tool:has(canvas) > img { display: none; }
+#controls canvas { width: 100%; height: 100%; border-radius: 50%; }
+#controls .tool:has(canvas) { padding: 2px; }
+.instance-info { display: flex; gap: 10px; align-items: baseline; overflow: hidden; }
+.instance-info > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.instance-info b { font-size: 15px; }
+.instance-info small:only-child { font-size: 15px; font-weight: 620; color: var(--ink); }
+.instance-info .provider:only-child { color: var(--warn); }
+#controls .tools { flex: none; gap: 5px; }
+#controls .tool[data-key=machine-owner] { background: var(--surface); }
+#controls .tool[data-key=machine-owner]:hover { background: var(--raised); }
+#controls .tool[data-key][aria-current] { background: #efefeb; }
+#controls .tool[data-key][aria-current]:hover { background: white; }
+#controls .tool .icon { width: 20px; height: 20px; }
+#controls .tool .unread {
+  position: absolute; top: -1px; right: -1px;
+  padding: 2px 4px; min-width: 16px; border-radius: 9px;
+  background: var(--ink); color: var(--well); font-size: 10px; font-weight: 700;
+}
+#controls .tool .unread.alert { background: var(--bad); }
+@media (max-width: 415px) {
+  #controls .tool { width: 36px; height: 36px; }
+}
+
+/* The page below it. The same size around every machine: Desktop's
+   dashboardBounds in src/workspace.mjs fits a machine's page inside it. */
+body.with-machine .workspace:has(.nav:not([hidden])) {
+  --workspace-height: calc(100dvh - 76px);
+  min-height: calc(100dvh - 56px);
+  padding: 10px;
+  gap: 10px;
+}
+body.with-machine { background: var(--ground); }
+body.with-machine:not(.at-door, .onboarding) main:not(:has(.overview)) { min-height: 0; }
+@media (min-width: 761px) {
+  .with-machine .workspace .nav {
+    top: 66px;
+    position: sticky;
+    height: var(--workspace-height);
+    min-height: 0;
+  }
+  .with-machine .workspace .rail { gap: clamp(2px, .8vh, 9px); min-height: 0; overflow-y: auto; scrollbar-width: none; }
+  /* Round at any height: a short window makes all of them smaller. */
+  .with-machine .workspace .rail .nav-item { flex: 0 1 58px; align-self: center; width: auto; min-height: 36px; }
+  .with-machine .workspace .rail .nav-spacer { flex: 1 100 auto; }
+  .with-machine .workspace .nav-item > .icon { flex: none; }
+}
+@media (max-width: 760px) {
+  body.with-machine .workspace:has(.nav:not([hidden])) { padding-bottom: 96px; }
+  body.with-machine .workspace:has(.rail.expanded) { padding-bottom: 160px; }
+  #controls { gap: 6px; padding-inline: 8px; }
+  #controls .tools { gap: 2px; }
+  #controls .picker { gap: 6px; }
+  .instance-info { display: block; }
+  .instance-info b, .instance-info small { display: block; line-height: 1.2; }
+  .instance-info b, .instance-info small:only-child { font-size: 13px; }
+  .instance-info small { font-size: 11px; }
+}
+
+/* The switcher's menu. */
+#still { position: fixed; z-index: 1; top: 56px; left: 80px; width: calc(100vw - 80px); height: calc(100dvh - 56px); pointer-events: none; }
+/* The next machine is on its way. */
+.turning :is(main, #still) { opacity: .45; transition: opacity .2s; }
+#switch-menu {
+  position: fixed; inset: 60px auto auto 12px; margin: 0; width: min(350px, calc(100vw - 24px)); max-height: calc(100dvh - 76px); overflow: auto;
+  padding: 8px; border: 1px solid #ffffff1f; border-radius: 24px; background: var(--surface); color: var(--ink); box-shadow: 0 22px 60px #000a;
+}
+#switch-menu button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 8px 12px 8px 9px; border-radius: 17px; background: none; text-align: left; }
+#switch-menu button > span:not(.device-look, .fleet-look) { flex: 1; min-width: 0; }
+#switch-menu button :is(.device-look, .fleet-look), #switch-menu button.device-look { width: 40px; height: 40px; }
+#switch-menu button:is(:hover, :focus-visible) { background: #ffffff14; }
+#switch-menu [aria-checked=true] { background: #ffffff0f; }
+#switch-menu b { display: block; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#switch-menu small { margin-top: 1px; }
+#switch-menu em { font-style: normal; font-size: 14px; font-weight: 600; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+#switch-menu button > .icon { flex: none; width: 17px; height: 17px; }
+#switch-menu .plain { min-height: 44px; font-size: 14px; font-weight: 600; color: var(--ink-2); padding-left: 20px; gap: 20px; }
+#switch-menu hr { border: 0; height: 1px; margin: 6px 10px; background: #ffffff14; }
+@media (prefers-reduced-motion: no-preference) {
+  #switch-menu:popover-open { animation: drop .16s var(--ease); transform-origin: 24px 0; }
+}
+@keyframes drop { from { opacity: 0; transform: translateY(-6px) scale(.98); } }
+@media (max-width: 760px) { #still { left: 0; width: 100vw; height: calc(100dvh - 56px - 82px); } #switch-menu { left: 8px; } }
+
+/* Over a machine's own page. The dashboard has a mark, a search and an account
+   button of its own beside the page, which this takes the place of. */
+.with-machine { --bar: 56px; }
+body.with-machine { display: block; }
+.with-machine .workspace .helm, .with-machine .workspace .nav .instance-mark { display: none; }
+body.with-machine .workspace .nav [data-nav=overview] > .icon { display: block; }
+.with-machine:has(.workspace > .nav[hidden]) #controls .tools { visibility: hidden; }
+.with-machine #account-actions { inset: 60px 12px auto auto; }
+#controls .here { display: flex; }
+#controls :is(.here, .picker, .instance-info) { min-width: 0; }
+#controls .tool.nav-item { padding: 0; color: var(--ink); }
+#controls .tool.nav-item[aria-current] { background: #efefeb; color: #050505; }
+#controls .tool > span:not([class]) { display: none; }
+#controls .tool:has(.account-portrait) > .icon { display: none; }
+#controls .tool > .account-portrait { width: 32px; height: 32px; }
+#controls .time-left {
+  display: flex; align-items: center; gap: 12px; flex: none; margin-left: auto; height: 40px; padding: 4px 4px 4px 15px;
+  border-radius: 99px; background: var(--surface); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 60%, transparent);
+  font-size: 13px; font-weight: 600; white-space: nowrap;
+}
+#controls .time-left[hidden] { display: none; }
+#controls .time-left i { font-style: normal; white-space: pre; }
+#controls .time-left button { height: 32px; padding: 0 14px; border-radius: 99px; background: #ffffff1f; }
+#controls .time-left button:hover { background: #ffffff33; }
+#switch-menu .plain small { flex: none; margin: 0; }
+@media (max-width: 760px) { #controls .time-left { gap: 9px; height: 36px; padding-left: 12px; } #controls .time-left button { height: 28px; padding: 0 11px; } #controls .time-left i { display: none; } }
