@@ -3690,8 +3690,7 @@ export class TubStore {
         was.ran = (await compose.ps()).some((s) => ['running', 'restarting', 'paused'].includes(s.state));
         was.stopped = true;
         await compose.stop();
-        was.dataGone = true;
-        await this.snapshots.restore(name, id, dir, this.snapshotDisk(rec));
+        await this.snapshots.restore(name, id, dir, { ...this.snapshotDisk(rec), swapping: () => { was.dataGone = true; } });
         if (Object.keys(managed).length) await setEnv(path.join(dir, '.env'), managed);
         return was.safety;
       };
@@ -3754,7 +3753,7 @@ export class TubStore {
       if (hostnamesOf(was.rec).length) await this.requireEdge().setRoutes(await this.routes(state)).catch((e: Error) => console.error(`${name}: routes not set again: ${e.message}`));
       err.message = `the restore failed, so ${name} is back on the code and data it had: ${err.message}`;
     } catch (e) {
-      err.message = `the restore failed: ${err.message}. Going back failed too: ${(e as Error).message}${was.safety ? `. Its data from before is in snapshot ${was.safety}` : ''}`;
+      err.message = `the restore failed: ${err.message}. Going back failed too: ${(e as Error).message}${!was.dataGone ? '. Its data was not touched' : was.safety ? `. Its data from before is in snapshot ${was.safety}` : ''}`;
     }
     return err;
   }

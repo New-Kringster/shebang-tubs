@@ -1,16 +1,37 @@
 // What a tub runs, and on which data, when a deploy or a restore is refused or
 // fails halfway. A real store, history and snapshots, with a stand-in for Compose.
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { after, describe, it } from 'node:test';
+import { after, before, describe, it } from 'node:test';
 import { parse } from 'yaml';
 import type { TubError } from '../src/errors.ts';
+import { builtImageName } from '../src/override.ts';
 import { TubStore, type DeployResult, type HealthWait } from '../src/store.ts';
 
 const roots: string[] = [];
-after(() => Promise.all(roots.map((d) => rm(d, { recursive: true, force: true }))));
+const PATH = process.env.PATH;
+let docker: string;
+before(async () => {
+  // A stand-in for Docker that only knows images by name: a file each, with the id in it.
+  docker = await mkdtemp(path.join(os.tmpdir(), 'tubd-restore-docker-'));
+  await writeFile(path.join(docker, 'docker'), `#!/bin/sh
+cd "$(dirname "$0")/images" || exit 1
+case "$1 $2" in
+  'image inspect') cat "$5" ;;
+  'image ls') ;;
+  'tag '*) if [ -e "$2" ]; then cp "$2" "$3"; else echo "$2" > "$3"; fi ;;
+  *) echo "not here: $*" >&2; exit 1 ;;
+esac
+`);
+  await chmod(path.join(docker, 'docker'), 0o755);
+  process.env.PATH = `${docker}:${PATH}`;
+});
+after(async () => {
+  process.env.PATH = PATH;
+  await Promise.all([docker, ...roots].map((d) => rm(d, { recursive: true, force: true })));
+});
 
 type Files = Record<string, string | { link: string }>;
 async function fill(dir: string, files: Files): Promise<void> {
@@ -24,6 +45,11 @@ async function fill(dir: string, files: Files): Promise<void> {
 async function setup() {
   const root = await mkdtemp(path.join(os.tmpdir(), 'tubd-restore-'));
   roots.push(root);
+  const images = path.join(docker, 'images');
+  await rm(images, { recursive: true, force: true });
+  await mkdir(images);
+  /** What the name of the image of "web" stands for now. */
+  const image = () => readFile(path.join(images, builtImageName('notes', 'web')), 'utf8').then((id) => id.trim(), () => undefined);
   const alerts: { kind: string; title: string; detail?: string }[] = [];
   const released: string[] = [];
   const store = new TubStore({
@@ -51,6 +77,9 @@ async function setup() {
       config, exportConfig: config,
       fillIn: async (v: unknown) => v,
       ps: async () => [{ service: 'web', state: now.running ? 'running' : 'exited' }],
+      // Like Compose, a build gives its images the tub's names, and a run starts what its service depends on.
+      build: async () => writeFile(path.join(images, builtImageName('notes', 'web')), `built from ${await readFile(path.join(dir, 'code'), 'utf8')}\n`),
+      runOnce: async (_profile: string, service: string) => { now.calls.push(`${service} on ${await image()}`); now.running = true; },
       stop: async () => { now.calls.push('stop'); now.running = false; },
       down: async () => { now.calls.push('down'); now.running = false; },
       up: async () => {
@@ -94,9 +123,19 @@ async function setup() {
     version: (await store.versions('notes')).version, history: (await store.versions('notes')).versions.map((v) => v.sha),
     record: (await priv.state.read()).tubs.notes, override: await readFile(path.join(store.stateDir, 'overrides', 'notes.yaml'), 'utf8'), running: now.running,
   });
+  /** A snapshot whose data can't be read any more. The rest of it can. */
+  const damage = async (id: string) => {
+    const file = store.snapshots.zipOf('notes', id);
+    const zip = await readFile(file);
+    // The header of data/x ends with its name and the extra fields; its bytes follow.
+    const at = zip.indexOf('data/x');
+    zip[at + 'data/x'.length + zip.readUInt16LE(at - 2)]! ^= 0xff;
+    await writeFile(file, zip);
+    return id;
+  };
   const failed = (work: Promise<unknown>) => work.then(() => assert.fail('it went ahead'), (e: unknown) => e as TubError);
   const left = async () => (await readdir(path.join(store.stateDir, 'staging'))).filter((f) => f.startsWith('notes'));
-  return { store, priv, now, alerts, released, live, read, deploy, recorded, snapshot, one, two, all, failed, left };
+  return { store, priv, now, alerts, released, live, read, deploy, recorded, snapshot, damage, image, images, one, two, all, failed, left };
 }
 
 describe('a deploy', () => {
@@ -254,5 +293,33 @@ describe('restoring a snapshot with its code', () => {
     const safety = (await t.store.snapshots.list('notes')).find((s) => s.id !== id)!;
     assert.match(err.message, new RegExp(`^the restore failed: one does not start\\. Going back failed too: two does not start\\. Its data from before is in snapshot ${safety.id}$`));
     assert.deepEqual([await t.read('code'), await t.read('data/x')], ['two', 'today']);
+  });
+});
+
+describe('a restore that fails', () => {
+  /** A version with a live database, which its snapshots leave out. */
+  const DB = { 'tub.yaml': 'name: notes\nexport: { exclude: [data/db, data/none] }\n' };
+
+  it('leaves data alone that it has not begun to swap', async () => {
+    for (const code of [false, true]) {
+      const t = await setup();
+      await t.deploy('three', DB);
+      await fill(t.live, { 'data/db/live': 'the only copy' });
+      const id = await t.damage(await t.snapshot(t.one, 'old', 'A=old\n'));
+      const before = await t.all();
+      const err = await t.failed(t.store.restoreSnapshot('notes', id, { code }));
+      assert.match(err.message, /^the restore failed, so notes is back on the code and data it had: 7z x exited 2: /);
+      assert.equal(await t.read('data/db/live'), 'the only copy');
+      assert.deepEqual(await t.all(), before);
+    }
+  });
+
+  it('says so when the tub does not start again on that data', async () => {
+    const t = await setup();
+    const id = await t.damage(await t.snapshot(t.two, 'old', 'A=old\n'));
+    t.now.broken.add('two');
+    const err = await t.failed(t.store.restoreSnapshot('notes', id));
+    assert.match(err.message, /Going back failed too: two does not start\. Its data was not touched$/);
+    assert.equal(await t.read('data/x'), 'today');
   });
 });

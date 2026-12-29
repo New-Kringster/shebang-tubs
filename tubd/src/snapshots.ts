@@ -271,14 +271,17 @@ export class Snapshots {
 
   /**
    * Puts a snapshot's data back: data/, restore/ and .env are replaced by
-   * the snapshot's. The caller has stopped the tub.
+   * the snapshot's. The caller has stopped the tub. `swapping` is called when
+   * the snapshot has been read and the tub's data starts to go: a failure
+   * before that has touched nothing.
    */
-  async restore(name: string, id: string, tubDir: string, opts: { disk?: SnapshotDisk } = {}): Promise<void> {
+  async restore(name: string, id: string, tubDir: string, opts: { disk?: SnapshotDisk; swapping?: () => void } = {}): Promise<void> {
     const snap = await this.get(name, id);
     const staging = path.join(path.dirname(tubDir), `.${name}-restore-${randomBytes(3).toString('hex')}`);
     await mkdir(staging, { recursive: true });
     try {
       if (existsSync(this.zipOf(name, id))) await run('7z', ['x', '-y', '-bso0', '-bsp0', '-snl', `-o${staging}`, this.zipOf(name, id)]);
+      opts.swapping?.();
       for (const p of SNAPSHOT_PATHS) {
         if (p === 'data') continue;
         await rm(path.join(tubDir, p), { recursive: true, force: true });
