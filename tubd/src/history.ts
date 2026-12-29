@@ -8,7 +8,7 @@
 // follows a repo (refs/remotes/github/*), so a GitHub commit and the tub's own
 // history share objects and a publish needs no second copy.
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { TubError } from './errors.ts';
@@ -22,6 +22,21 @@ const IDENTITY = { GIT_AUTHOR_NAME: 'tubd', GIT_AUTHOR_EMAIL: 'tubd@localhost', 
 
 /** For git when it is given a tub's folder: only the settings of tubd's own repository count. */
 const OWN_SETTINGS = { GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1' };
+
+/** A path as git writes it with core.quotePath, without the quotes: what two of them have in common stays comparable. */
+const unquoted = (line: string) => line.slice(line.indexOf('\t') + 1).replace(/^"(.*)"$/, '$1');
+const ESCAPES: Record<string, string> = { a: '\x07', b: '\b', t: '\t', n: '\n', v: '\v', f: '\f', r: '\r' };
+/** The bytes of such a path. A file's name need not be text. */
+const bytesOf = (p: string) => Buffer.from(p.replace(/\\([0-7]{3}|.)/g, (_, e: string) => (e.length === 3 ? String.fromCharCode(parseInt(e, 8)) : (ESCAPES[e] ?? e))), 'latin1');
+
+/** The index of the repository in a folder: in its .git, or in the folder a .git file names. */
+async function indexIn(repo: string): Promise<string | undefined> {
+  let git = path.join(repo, '.git');
+  const at = await stat(git).catch(() => undefined);
+  if (at?.isFile() && at.size < 5000) git = path.resolve(repo, /^gitdir: (.*)/.exec(await readFile(git, 'utf8'))?.[1] ?? '');
+  const index = path.join(git, 'index');
+  return (await stat(index).catch(() => undefined))?.isFile() ? index : undefined;
+}
 
 /** The mode git records a repository inside a folder with: a link to its commit, without its files. */
 const LINK = /^160000 \S+ \d\t/;
@@ -84,14 +99,39 @@ export class History {
       if (!found.length) {
         await inFolder(['add', '-A', '--', '.']);
         // The app may have made one in the meantime.
-        if (!(await this.links(name)).length) return;
-        continue;
+        if ((await this.links(name)).length) continue;
+        return this.dropKeys(name, tubDir);
       }
       // git takes a folder with a file in the index for an ordinary one. This file doesn't exist, so `add` drops it again.
       await this.editIndex(name, found.map((dir) => `100644 ${EMPTY_FILE} 0\t${dir.replace(/\/("?)$/, '/.tubd$1')}`));
     }
     await this.dropLinks(name);
     throw new TubError(422, 'the tub\'s folder has too many git repositories inside each other');
+  }
+
+  /**
+   * Takes the .env files of the repositories in the tub's folder out of the
+   * index: they hold keys, and a publish to GitHub would carry them. One that
+   * its repository tracks is meant to be shared, and stays.
+   */
+  private async dropKeys(name: string, tubDir: string): Promise<void> {
+    const tracked = new Map<string, Set<string>>();
+    const drop: string[] = [];
+    for (const line of await this.entries(name, ['--', '*/.env'])) {
+      const file = unquoted(line);
+      let repo = path.posix.dirname(file);
+      while (repo !== '.' && !(await lstat(Buffer.concat([Buffer.from(`${tubDir}/`), bytesOf(repo), Buffer.from('/.git')])).then(() => true, () => false))) repo = path.posix.dirname(repo);
+      if (repo === '.') continue;
+      if (!tracked.has(repo)) tracked.set(repo, await this.tracked(name, path.join(tubDir, bytesOf(repo).toString())));
+      if (!tracked.get(repo)!.has(file.slice(repo.length + 1))) drop.push(line);
+    }
+    await this.dropEntries(name, drop);
+  }
+
+  /** The .env files a repository in the tub's folder tracks: none when that can't be told. Only its index is read, not its settings. */
+  private async tracked(name: string, repo: string): Promise<Set<string>> {
+    const index = await indexIn(repo);
+    return new Set(index ? (await this.entries(name, ['--', '*.env'], { ...OWN_SETTINGS, GIT_INDEX_FILE: index }).catch(() => [])).map(unquoted) : []);
   }
 
   /** The links to other repositories in the index. */

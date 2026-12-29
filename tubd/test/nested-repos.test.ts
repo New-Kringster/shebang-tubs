@@ -164,6 +164,53 @@ describe('a repository inside a tub\'s folder', () => {
     await t.save('edit');
     assert.deepEqual(await t.files(), ['.gitignore', 'vendor/lib/.gitignore', 'vendor/lib/lib.js']);
   });
+
+  it('has its .env files left out, but for those it tracks itself', async () => {
+    const t = await tub();
+    const put = async (at: string) => {
+      await mkdir(path.join(t.dir, path.dirname(at)), { recursive: true });
+      await writeFile(path.join(t.dir, at), 'KEY=x\n');
+    };
+    // A folder that is no repository, beside one: its .env is the tub's to record, as before.
+    await put('plain/.env');
+    await t.repo('lib', { sound: true });
+    for (const f of ['lib/.env', 'lib/config/.env', 'lib/sample/.env', 'lib/sample/app.env', 'lib/deep "é"/.env', 'lib/deep "é"/more/.env']) await put(f);
+    await run('git', ['-C', path.join(t.dir, 'lib'), 'add', 'sample/.env', 'deep "é"/.env']);
+    await t.spoil('lib');
+    // One inside it answers for itself.
+    await t.repo('lib/inner', { sound: true });
+    await put('lib/inner/.env');
+    await put('lib/inner/a/.env');
+    await run('git', ['-C', path.join(t.dir, 'lib', 'inner'), 'add', 'a/.env']);
+    await t.spoil('lib/inner');
+    const kept = ['lib/deep "é"/.env', 'lib/inner/a/.env', 'lib/inner/lib.js', 'lib/lib.js', 'lib/sample/.env', 'lib/sample/app.env', 'plain/.env'];
+    const names = async () => (await t.h.git(t.name, ['ls-tree', '-r', '-z', '--name-only', 'refs/heads/main'])).split('\0').filter((f) => f && !['compose.yaml', 'note'].includes(f));
+    await t.save('deploy');
+    assert.deepEqual(await names(), kept);
+    // The next version knows its files already.
+    await put('lib/late/.env');
+    await t.save('edit');
+    assert.deepEqual(await names(), kept);
+  });
+
+  it('has its .env files left out when nothing tells what it tracks', async () => {
+    const t = await tub();
+    for (const [at, how] of [['none', 'gone'], ['odd', 'unreadable'], ['moved', 'elsewhere']] as const) {
+      await t.repo(at, { sound: true });
+      const dir = path.join(t.dir, at);
+      await writeFile(path.join(dir, '.env'), 'KEY=x\n');
+      await run('git', ['-C', dir, 'add', '.env']);
+      if (how === 'gone') await rm(path.join(dir, '.git', 'index'));
+      if (how === 'unreadable') await writeFile(path.join(dir, '.git', 'index'), 'not an index');
+      if (how === 'elsewhere') {
+        await rename(path.join(dir, '.git'), path.join(root, `${t.name}-store`));
+        await writeFile(path.join(dir, '.git'), `gitdir: ../../${t.name}-store\n`);
+      }
+    }
+    await t.save('deploy');
+    // A .git file names the folder that tells.
+    assert.deepEqual(await t.files(), ['moved/.env', 'moved/lib.js', 'none/lib.js', 'odd/lib.js']);
+  });
 });
 
 describe('recording a tub\'s folder', () => {

@@ -1088,9 +1088,10 @@ from before 0.22.0 gets its current folder as a first version before its
 first change.
 
 A git repository inside the tub's folder, such as a vendored library, is
-recorded file by file like any other folder, without its `.git`. Only the
-settings of tubd's own repository apply. `History.stage()` is the only place
-git is given a tub's folder.
+recorded file by file like any other folder, without its `.git` and without
+the `.env` files it doesn't track itself. Only the settings of tubd's own
+repository apply. `History.stage()` is the only place git is given a tub's
+folder.
 
 **tubd's environment.** It stays with tubd. Every command gets a short, named
 list of its variables (`src/run.ts`: paths, Docker's own settings, proxies,
