@@ -204,6 +204,7 @@ Fleet is one page for everything that connects this instance to other machines a
 - Pressing an agent opens its popup: a row for every other machine with SSH and Sudo, then its permissions in Tubs and Revoke. The switches are nowhere else. Sudo and root are amber, and turning them on asks first; nothing else does.
 - Join two entries only when tubd matched them or when nothing else has that name. Otherwise show both.
 - Remote control has one switch, in Connect, beside what it allows. The owner can change it from any address of the dashboard.
+- Tubs picks each machine's role, the leader and whose private network it follows. Connect never mentions them and nothing asks. Show a row only when a person must act, such as two copies of the settings that disagree. Invitations for people without a Shebang account stay in the closed fold.
 - Network is the private network. Its row says where it runs and how many devices it has, with its switch and the map's four views, and the map fills the rest of the window. Without a map to show, the row is a card with its picture. On a phone the map keeps its full height and the page scrolls; a popup or panel that opens in it scrolls into view.
 - Call the computers Machines and what is on the private network Devices. Only Overview shows both together, as Your devices.
 - Don't add another drawing or list of machines. A new kind of connection goes on one of these tabs.
@@ -220,6 +221,7 @@ Fleet is one page for everything that connects this instance to other machines a
 ### Onboarding
 
 - Show one step at a time with no side menu, so nobody leaves by accident.
+- Remote control starts on in a new setup, in the browser and in Tubs Desktop, beside what it allows and the terms. It needs one approval from Shebang, so the button that leaves the step says so. Switched off, declined or out of reach, setup finishes without it. Never switch on a machine that was set up before.
 - Personalize comes first: the name, icon and color, with the result shown above the fields.
 - The button is a grey Skip until the step is done, then Next (`stepDone`).
 - Fold long choices, such as icons and house rules, as the ground rules say.

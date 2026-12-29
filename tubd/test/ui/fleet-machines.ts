@@ -32,7 +32,7 @@ try {
   assert.equal(await card('workshop').locator('.mc-open').count(), 1);
   assert.equal(await card('kitchen').locator('.mc-open').count(), 0, 'no agent was seen there');
   await card('office').getByText('2 tubs').waitFor();
-  assert.equal(await p.locator('.leader-controls').getByText('kitchen').count(), 0, 'no second list');
+  assert.equal(await p.locator('.connect-body').getByText('kitchen').count(), 0, 'no second list');
 
   // Out of the fleet: the machine only the fleet knew is gone.
   await card('kitchen').getByRole('button', { name: 'More for kitchen' }).click();

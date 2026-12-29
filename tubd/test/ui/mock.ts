@@ -669,7 +669,6 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
   };
   /** The mesh switch for every tub, per state, until the page is opened again. */
   const leftFleet = new Set<string>();
-  const fleetRoles = new Map<string, string>();
   const fleetLinks = new Map<string, { connected: boolean, enabled: boolean, agreed: boolean }>();
   const meshAll = new Map<string, boolean>();
   const heads = new Map<string, Record<string, unknown>>();
@@ -797,20 +796,18 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       if (p === '/v1/leader') {
         if (req.method === 'POST') {
           const input = await body();
-          if (input.action === 'role') fleetRoles.set(mode, String(input.role));
           if (input.action === 'remove') leftFleet.add(mode + input.id);
           if (input.action === 'invite') return json(200, { invitation: 'https://studio.example.com/#tub-leader=example' });
         }
-        const host = mode === 'fleet-host' || mode === 'fleet-capable' || mode === 'fleet-all';
+        const host = mode === 'fleet-host' || mode === 'fleet-all';
         const standby = mode === 'fleet-backup' || mode === 'fleet-conflict';
-        const joined = standby || mode === 'fleet-joined' || mode === 'fleet-proxy' || mode === 'fleet-use';
+        const joined = standby || mode === 'fleet-joined' || mode === 'fleet-proxy';
         const connected = ['connect-show', 'connect-manage', 'connect-starting', 'workspace-linked'].includes(mode);
         const source = joined ? 'direct' : connected ? 'connect' : 'local';
-        const role = fleetRoles.get(mode) ?? (host || standby ? 'leader' : joined || connected ? 'node' : undefined);
+        const role = host || standby || connected ? 'leader' : joined ? 'node' : undefined;
         return json(200, { role, source, online: true, active: source === 'local' ? undefined : 'studio',
           offered: { mesh: mode === 'fleet-host' || mode === 'fleet-all', proxy: mode === 'fleet-host' || mode === 'fleet-all' },
-          mesh: joined && mode !== 'fleet-use' ? 'studio' : undefined,
-          meshReady: mode === 'fleet-use' ? 'studio' : undefined, hostMesh: mode === 'fleet-capable' ? 'https://studio.example.com' : undefined,
+          mesh: joined ? 'studio' : undefined,
           proxy: mode === 'fleet-proxy' ? 'studio' : undefined,
           web: host ? { domain: 'studio.example.com', apps: [] } : mode === 'fleet-proxy' ? { apps: [
             { name: 'notes', enabled: true, available: true, url: 'https://fleet-notes-0123456789abcdef.example.com' },
@@ -823,7 +820,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       }
       if (p === '/v1/connect' || p === '/v1/connect/sign-in') {
         const link = fleetLinks.get(mode) ?? { connected: ['connect-show', 'connect-manage', 'connect-starting', 'workspace-linked'].includes(mode),
-          enabled: mode === 'connect-manage' || mode === 'connect-starting', agreed: mode !== 'connect-off' };
+          enabled: mode === 'connect-manage' || mode === 'connect-starting', agreed: mode !== 'connect-off' && !fresh(mode) };
         if (req.method === 'POST') {
           const input = await body();
           if (input.scope === 'hide' || input.scope === 'revoke') {
@@ -834,7 +831,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
             link.enabled = input.scope === 'manage';
           }
           fleetLinks.set(mode, link);
-          if (p === '/v1/connect/sign-in') return json(200, { url: '/?mock-connected=1#/fleet/connect' });
+          if (p === '/v1/connect/sign-in') return json(200, { url: '/?mock-connected=1' + (input.back ?? '#/fleet/connect') });
         }
         return json(200, { ...link, fullAvailable: true, online: link.enabled && mode !== 'connect-starting', retiring: mode === 'connect-retiring' });
       }
@@ -887,7 +884,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         const name = fresh(mode) ? 'sunny-tubs' : mode === 'project-profiles' ? 'tubs' : d.name;
         const profile = mode === 'instance-image' ? { iconUrl: '/favicon.svg' } : mode === 'agents-looks' ? { icon: 'anchor', color: '#22a7e3' } :
           mode === 'project-profiles' ? { iconUrl: '/brands/nightly.svg' } : undefined;
-        return json(200, { version: '0.67.0', uptimeSeconds:900000, leaderAvailable: /^(connect-|fleet-|workspace|fresh$|network-)/.test(mode), canManageFleet: mode === 'connect-older' ? false : /^(connect-|fleet-|workspace|fresh$|network-)/.test(mode) || undefined, role: fleetRoles.get(mode), connectAvailable: !mode.startsWith('relay-'),
+        return json(200, { version: '0.67.0', uptimeSeconds:900000, leaderAvailable: /^(connect-|fleet-|workspace|fresh$|network-)/.test(mode), canManageFleet: mode === 'connect-older' ? false : /^(connect-|fleet-|workspace|fresh$|network-)/.test(mode) || undefined, connectAvailable: !mode.startsWith('relay-'),
           directoryId: (fleetLinks.get(mode)?.connected ?? mode === 'connect-show') ? 'i_aaaaaaaaaaaaaaaaaaaa' : undefined, profile, name, named: !fresh(mode), dashboard: { ...d, name }, hostAddress: '192.168.1.5', portRange: [20000, 20999], networks: { used: 8, free: 1016, total: 1024, range: '10.123.0.0/16' }, onboarded: !fresh(mode), services: a === undefined ? {} : { agreed: a, ...(oldTerms(mode) ? { outdated: true } : {}) }, mesh: meshStatus(mode) });
       }
       const savedHead = heads.get(mode);

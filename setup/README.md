@@ -31,22 +31,24 @@ machine through Connect, use **Add machine → Installed from website**.
 Turn off **Connect → Nearby machines** to stop passive discovery.
 
 In **Personalize**, name the machine, choose an owner name and save the
-owner password. Pick **Tub leader** for a first server or **Node** to use
-a leader you already have. Roles travel in the verified setup exchange.
-They grant no remote control, SSH, sudo or automatic public address.
+owner password. Tubs picks the machine's fleet role by itself. The role
+travels in the verified setup exchange and grants no remote control, SSH,
+sudo or automatic public address.
 
-- **Keep this machine in Fleet** links the signed-in account when account
-  machines are visible. **Allow remote control** separately enables listing,
-  starting and stopping tubs. If the service is unavailable, finish
-  linking under **Fleet → Connect** in the dashboard.
-- **Use a direct leader invitation** takes a private, single-use link
-  created under **Fleet → Connect → Invite a device**. The leader's
+- **Allow remote control** is on by default when Desktop is signed in and
+  account machines are visible. It links the machine to that account and
+  lets anyone signed in to Desktop with it use the dashboard, files and
+  terminals. If the service is unavailable, finish linking under
+  **Fleet → Connect** in the dashboard.
+- **Use an invitation** takes a private, single-use link
+  created under **Fleet → Connect → Other ways to connect → Invite a
+  device**. Turn off **Allow remote control** to see it. The leader's
   HTTPS address must be reachable from the server. To keep a second copy,
-  the leader must permit a backup in the invitation. Choose the leader
-  role and save that server's own reachable **Backup address** in Connect.
-- Leave both off for a standalone installation. A browser-only setup
-  also offers the role under device setup. Existing owners can choose
-  or change their role in **Fleet → Connect**.
+  the leader must allow the device to take over in the invitation. Then
+  save that server's own reachable **Backup address** in Connect.
+- Leave both off for a standalone installation. A browser-only setup asks
+  the same in its first step: with **Allow remote control** on, it goes to
+  Shebang once for approval. That needs HTTPS or localhost.
 
 The direct fleet link lasts 30 minutes. The shorter installer invitation
 and the generic installer's eight-digit code only authorize owner setup.

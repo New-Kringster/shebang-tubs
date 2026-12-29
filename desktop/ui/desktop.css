@@ -1223,13 +1223,6 @@ body.desktop-setup .role-choice:is(:hover, :focus-visible) { background: #383b3e
 .welcome-note { gap: 14px; }
 .dependency { display: flex; align-items: center; gap: 16px; }
 .dependency > .icon { width: 24px; height: 24px; flex: none; filter: brightness(0) saturate(100%) invert(91%) sepia(10%) saturate(960%) hue-rotate(105deg); }
-.role-radio { display: flex; align-items: center; cursor: pointer; background: var(--well); padding: 18px 16px; }
-.role-radio:hover { background: #393c3f; }
-.role-radio:has(:checked) { box-shadow: 0 0 0 1.5px var(--mint) inset; background: #2b3c38; }
-.role-radio:has(:focus-visible) { outline: 2px solid white; outline-offset: 3px; }
-.role-radio small { display: block; font-weight: 440; }
-.role-radio em { font-weight: 540; display: inline-block; color: var(--mint); margin-left: 10px; font-style: normal; font-size: 13px; }
-.role-radio input { margin-left: auto; accent-color: var(--mint); min-height: 20px; height: 20px; width: 20px; flex: none; }
 #setup-create .choices { gap: 12px; }
 @media (orientation: portrait) and (min-height: 1100px) {
   .device-welcome .welcome-art { min-height: 330px; }
