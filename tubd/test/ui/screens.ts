@@ -1669,8 +1669,7 @@ export const SCREENS: Screen[] = [
     await p.locator('.setup-dialog input').first().waitFor();
   } },
   { name: 'settings-connect-leader', mode: 'fleet-host', hash: '#/fleet/connect', ready: '.leader-controls', then: async p => {
-    await p.locator('.leader-controls summary').click();
-    await p.locator('.leader-controls details .identity-card').first().waitFor();
+    await p.getByRole('button', { name: 'More for kitchen' }).waitFor();
   } },
   { name: 'settings-connect-invite', mode: 'fleet-host', hash: '#/fleet/connect', ready: '.leader-controls', screenOnly: true, then: async p => {
     await p.getByRole('button', { name: 'Invite a device' }).click();
@@ -1700,8 +1699,8 @@ export const SCREENS: Screen[] = [
     await p.locator('dialog').waitFor();
   } },
   { name: 'settings-connect-remove', mode: 'fleet-host', hash: '#/fleet/connect', ready: '.leader-controls', screenOnly: true, then: async p => {
-    await p.locator('.leader-controls summary').click();
-    await p.getByRole('button', { name: 'Disconnect kitchen' }).click();
+    await p.getByRole('button', { name: 'More for kitchen' }).click();
+    await p.getByRole('menuitem', { name: 'Disconnect' }).click();
     await p.locator('dialog').waitFor();
   } },
   { name: 'settings-connect-node', mode: 'fleet-joined', hash: '#/fleet/connect', ready: '.leader-controls' },
