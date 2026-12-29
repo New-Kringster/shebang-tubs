@@ -35,7 +35,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { clientAddress, createHandler, createUpgradeHandler } from './api.ts';
 import { Telemetry } from './telemetry.ts';
-import { TubAnalytics } from './analytics.ts';
+import { Visits } from './visits.ts';
 import { Auth } from './auth.ts';
 import { Downloads } from './downloads.ts';
 import { CloudflareConnect, DEFAULT_CLOUDFLARE_CLIENT, DEFAULT_OAUTH_RELAY } from './cloudflare-connect.ts';
@@ -120,7 +120,7 @@ const dashboardLabel = labelEnv === 'off' || !inDocker ? undefined : instanceSet
 // In Docker the hostname is the container id, which `docker network connect` takes.
 const dashboard = dashboardLabel ? { label: dashboardLabel, container: os.hostname(), port: 7070 } : undefined;
 // tubs.dev is a Shebang service: the connected account determines whether apps share one hostname.
-// Traffic analytics (src/traffic.ts) says whether tubd's Caddy goes in front of the addresses; it is read once analytics has loaded.
+// Traffic analytics (src/modules/analytics/) says whether tubd's Caddy goes in front of the addresses, through src/visits.ts.
 let trafficOn = (): boolean => true;
 // Small subnets for tub networks (and tubd's own new ones), so Docker's 31-network pools never fill up.
 const subnets = inDocker || process.env.TUBD_SUBNETS ? new Subnets({ stateDir: path.join(dir, '.tubd'), docker: (args) => run('docker', args), range: process.env.TUBD_SUBNETS?.trim() || undefined }) : undefined;
@@ -211,27 +211,21 @@ void checks.sweep();
 
 // The proxies whose CF-Connecting-IP names the visitor: the tunnels' connectors and Mobile connect's.
 const trustedProxy = async () => [...(await edge.connectorAddresses()), ...[await mobile.address()].filter((a): a is string => !!a)];
-// Web analytics: /_shebang/ on every tub address comes here (edge.ts), and is counted here.
-const analytics = new TubAnalytics({
-  stateDir: store.stateDir,
+// Visits: /_shebang/ on every tub address comes here (edge.ts).
+const visits = new Visits({
   tubs: () => store.publicHostnames(),
   clientAddress: (req) => clientAddress(req, trustedProxy),
-  trafficLog: edge.trafficLog,
-  onTraffic: () => store.syncRoutes(),
+  log: edge.trafficLog,
+  reroute: () => store.syncRoutes(),
 });
-await analytics.init();
+trafficOn = () => visits.fronted;
 const telemetry = new Telemetry(store.stateDir, {
   allowed: () => !!services && !['off', 'false', '0'].includes(process.env.TUBD_TELEMETRY?.trim().toLowerCase() ?? ''),
   ready: () => onboarding.done,
-  metrics: () => analytics.telemetry(),
+  metrics: () => visits.telemetry(),
 });
 // Telemetry used to follow the services agreement unless the owner chose otherwise.
 await telemetry.init(onboarding.done ? consent.agreed : undefined);
-if (services) telemetry.start();
-trafficOn = () => analytics.traffic;
-// Caddy's log, counted every 10 seconds.
-setInterval(() => void analytics.ingest().catch((e: Error) => console.error(`traffic analytics: ${e.message}`)), 10_000).unref();
-setInterval(() => void analytics.tidy().catch((e: Error) => console.error(`analytics: ${e.message}`)), 10 * 60_000).unref();
 
 const fleet = new Fleet(store.stateDir, instanceSettings.uuid);
 await fleet.init();
@@ -246,6 +240,7 @@ const modules = new ModuleHost({ stateDir: store.stateDir, registry, services: {
   'alert-desk': alerts,
   snapshots: store.shelf,
   agents: agents.roster,
+  visits,
   // This machine and the fleet's workers, to know them among the machines agents run on.
   'tubs-places': () => [{ id: 'here', host: hostAddress }, ...fleet.status().workers.map(({ id, url }) => ({ id, host: new URL(url).hostname.replace(/^\[|\]$/g, '') }))],
   'image-cleanup': { above: (percent: number) => instanceSettings.cleanAbove(percent) },
@@ -254,6 +249,9 @@ const modules = new ModuleHost({ stateDir: store.stateDir, registry, services: {
   'functions-image': () => ensureSitesImage(parts ?? process.env.TUBD_SITES_DIR ?? '/opt/sites'),
 } });
 await modules.init(builtIn);
+visits.ready();
+// Its first report counts what the features know.
+if (services) telemetry.start();
 // Never forward a sign-in token to a custom services endpoint or from a different issuer.
 const remoteEnabled = process.env.TUBD_REMOTE_DASHBOARD === '1';
 const instanceSubject = () => remoteEnabled ? auth.fleetSubject : auth.shebangSub;
@@ -327,7 +325,7 @@ const handler = createHandler({
   instance: { version, hostAddress, portRange: [lo, hi] },
   onboarding,
   trustedProxy,
-  analytics,
+  visits,
   telemetry,
   activity,
   shebang: new OwnerShebang(store.stateDir, { issuer: sherlockIssuer, embed: sherlockEmbed }),

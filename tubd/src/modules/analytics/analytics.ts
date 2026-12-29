@@ -1,6 +1,6 @@
 // Web analytics for tubs: who visits a tub's public address, live and over
 // time, its most popular pages, and events the app counts itself. What is
-// counted, and how visitors stay anonymous, is in analytics-core.ts.
+// counted, and how visitors stay anonymous, is in core.ts.
 //
 // Every public address of a tub sends /_shebang/ to tubd (edge.ts
 // SHEBANG_PATH), so a page needs one tag:
@@ -13,7 +13,7 @@
 // on its own page; the API can also turn the tag off for every tub (mode).
 // While off, the script only defines shebang.track, which does nothing.
 //
-// Beside the tag, traffic analytics (src/traffic.ts) counts every request
+// Beside the tag, traffic analytics (traffic.ts) counts every request
 // tubd's Caddy passes to a tub, from its access log: Coolify's way, which
 // needs nothing in the tub's pages. A tub's report is built on the tag where
 // its pages carry it (it has pageviews) and on the requests where they don't;
@@ -21,24 +21,19 @@
 // only the log sees. The owner can turn traffic analytics off; the tubs'
 // addresses then go to them straight, without Caddy (edge.ts).
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import path from 'node:path';
+import { readFile, rename, writeFile } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
-import { AnalyticsStore, BEACON_MAX, parseBeacon, RANGES, trackerScript, type Range } from './analytics-core.ts';
+import { AnalyticsStore, BEACON_MAX, parseBeacon, RANGES, trackerScript, type Range } from './core.ts';
 import { LogTail, parseAccessLine, TrafficStore, utcDay, type DayTotal, type Hit, type TrafficReport } from './traffic.ts';
-import { TubError } from './errors.ts';
+import { COLLECT_PATH, SCRIPT_MAX_AGE, SCRIPT_PATH, TubError, type VisitCounter, type VisitTotals } from 'tubd/module';
 
 export const MODES = ['local', 'off'] as const;
 export type AnalyticsMode = (typeof MODES)[number];
-export const SCRIPT_PATH = '/_shebang/analytics.js';
-export const COLLECT_PATH = '/_shebang/analytics/e';
 /** Most events this machine keeps for one tub in a day, and for how long. */
 const LOCAL_CAP = 200_000;
 const LOCAL_KEEP_DAYS = 90;
 /** How many of the last days come with the totals. */
 const TOTAL_DAYS = 30;
-/** Browsers keep the script this long, so a mode change reaches every visitor within it. */
-const SCRIPT_MAX_AGE = 300;
 const TUBS_TTL = 30_000;
 
 /** Everything this instance has served since it began counting, the tubs since deleted too. */
@@ -62,14 +57,15 @@ interface Saved {
 }
 
 export interface AnalyticsDeps {
-  stateDir: string;
+  /** Where each of its files is. */
+  path: (name: string) => string;
   /** Each tub, with the hostnames of its public addresses. */
   tubs: () => Promise<{ name: string; hostnames: string[] }[]>;
   /** The visitor's address: CF-Connecting-IP when the request came through a connector. */
   clientAddress: (req: IncomingMessage) => Promise<string>;
   /** A database in memory, for tests. */
   memory?: boolean;
-  /** Caddy's access log (src/traffic.ts); without one there are no traffic figures. */
+  /** Caddy's access log (traffic.ts); without one there are no traffic figures. */
   trafficLog?: string;
   /** Called after traffic analytics is turned on or off: the addresses change course. */
   onTraffic?: () => Promise<void>;
@@ -84,7 +80,7 @@ export interface AnalyticsSettings {
   tubs: { name: string; hostnames: string[]; off: boolean; visitors24h?: number; pageviews24h?: number; live?: number; requests24h?: number; trafficVisitors24h?: number }[];
 }
 
-export class TubAnalytics {
+export class TubAnalytics implements VisitCounter {
   private readonly deps: AnalyticsDeps;
   private readonly file: string;
   private saved: Saved = { mode: 'local', off: [], traffic: true };
@@ -93,25 +89,45 @@ export class TubAnalytics {
   private trafficDb?: DatabaseSync;
   private trafficCore?: TrafficStore;
   private reading = false;
+  /** Counting and adding up that is under way. */
+  private readonly work = new Set<Promise<unknown>>();
   private tubCache?: { at: number; byHost: Map<string, string>; list: { name: string; hostnames: string[] }[] };
 
   constructor(deps: AnalyticsDeps) {
     this.deps = deps;
-    this.file = path.join(deps.stateDir, 'analytics.json');
+    this.file = deps.path('analytics.json');
   }
 
   async init(): Promise<void> {
+    // Not guessed at: a tub the owner turned off must not be counted again.
+    const damaged = () => new TubError(500, 'The analytics settings can’t be read (.tubd/analytics.json).');
+    let text: string, s: Partial<Saved>;
     try {
-      const s = JSON.parse(await readFile(this.file, 'utf8')) as Partial<Saved>;
-      this.saved = {
-        // A file from when Shebang could count says so: those tubs are counted here now.
-        mode: s.mode === 'off' ? 'off' : 'local',
-        off: Array.isArray(s.off) ? s.off.filter((x) => typeof x === 'string') : [],
-        traffic: s.traffic !== false,
-      };
-    } catch {
+      text = await readFile(this.file, 'utf8');
+    } catch (err) {
       // Nothing saved yet: collect locally.
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw damaged();
     }
+    try { s = JSON.parse(text) as Partial<Saved>; } catch { throw damaged(); }
+    if (typeof s !== 'object' || s === null) throw damaged();
+    this.saved = {
+      // A file from when Shebang could count says so: those tubs are counted here now.
+      mode: s.mode === 'off' ? 'off' : 'local',
+      off: Array.isArray(s.off) ? s.off.filter((x) => typeof x === 'string') : [],
+      traffic: s.traffic !== false,
+    };
+  }
+
+  /** How many tubs with an address are counted, as last looked. */
+  get counted(): number {
+    if (this.mode === 'off' && !this.traffic) return 0;
+    return this.tubCache?.list.filter((t) => t.hostnames.length && !this.saved.off.includes(t.name)).length ?? 0;
+  }
+
+  /** Looks up the tubs and their addresses, for `counted`. */
+  async look(): Promise<void> {
+    await this.tubs(true);
   }
 
   get mode(): AnalyticsMode {
@@ -126,7 +142,7 @@ export class TubAnalytics {
   /** The local database, opened on first use. */
   private local(): AnalyticsStore {
     if (!this.core) {
-      this.db = new DatabaseSync(this.deps.memory ? ':memory:' : path.join(this.deps.stateDir, 'analytics.db'));
+      this.db = new DatabaseSync(this.deps.memory ? ':memory:' : this.deps.path('analytics.db'));
       this.db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
       this.core = new AnalyticsStore(this.db);
     }
@@ -136,7 +152,7 @@ export class TubAnalytics {
   /** The traffic database, opened on first use. */
   private trafficStore(): TrafficStore {
     if (!this.trafficCore) {
-      this.trafficDb = new DatabaseSync(this.deps.memory ? ':memory:' : path.join(this.deps.stateDir, 'traffic.db'));
+      this.trafficDb = new DatabaseSync(this.deps.memory ? ':memory:' : this.deps.path('traffic.db'));
       this.trafficDb.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;');
       this.trafficCore = new TrafficStore(this.trafficDb);
     }
@@ -144,7 +160,6 @@ export class TubAnalytics {
   }
 
   private async save(s: Saved): Promise<void> {
-    await mkdir(this.deps.stateDir, { recursive: true });
     const tmp = `${this.file}.tmp`;
     await writeFile(tmp, JSON.stringify(s, null, 2) + '\n', { mode: 0o600 });
     await rename(tmp, this.file);
@@ -163,7 +178,7 @@ export class TubAnalytics {
   // --- the owner -----------------------------------------------------------------------
 
   /** Use the same per-tub preference as the dashboard. Only totals leave this method. */
-  async telemetry() {
+  async telemetry(): Promise<VisitTotals> {
     const { list } = await this.tubs(true);
     const traffic = this.traffic && this.deps.trafficLog ? this.trafficStore() : undefined;
     const counts = new Map(traffic?.glance(Date.now(), true).map(row => [row.tub, row]));
@@ -272,7 +287,11 @@ export class TubAnalytics {
    * that is off, is skipped; with traffic analytics off every line is.
    * Returns how many requests were counted.
    */
-  async ingest(): Promise<number> {
+  ingest(): Promise<number> {
+    return this.busy(this.readLog());
+  }
+
+  private async readLog(): Promise<number> {
     if (!this.deps.trafficLog || this.reading) return 0;
     this.reading = true;
     try {
@@ -388,7 +407,11 @@ export class TubAnalytics {
   // --- every few minutes -------------------------------------------------------------------
 
   /** Adds up finished days, and forgets tubs that are gone and old events. */
-  async tidy(now = Date.now()): Promise<void> {
+  tidy(now = Date.now()): Promise<void> {
+    return this.busy(this.addUp(now));
+  }
+
+  private async addUp(now: number): Promise<void> {
     const { list } = await this.tubs(true);
     const names = new Set(list.map((t) => t.name));
     const tag = this.local(), traffic = this.trafficStore();
@@ -410,7 +433,16 @@ export class TubAnalytics {
     if (off.length !== this.saved.off.length) await this.save({ ...this.saved, off });
   }
 
-  close(): void {
+  private busy<T>(work: Promise<T>): Promise<T> {
+    this.work.add(work);
+    const done = () => void this.work.delete(work);
+    work.then(done, done);
+    return work;
+  }
+
+  /** Closes the databases once what is under way is through. */
+  async close(): Promise<void> {
+    await Promise.allSettled(this.work);
     this.db?.close();
     this.trafficDb?.close();
   }

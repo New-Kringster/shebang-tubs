@@ -730,25 +730,6 @@ export const tubActions: Action[] = [
     run: (i, _c, d) => d.store.setDisk(i.name, { disk: i.disk, maxBytes: i.maxBytes } as never),
   }),
   action({
-    id: 'tub.analytics', method: 'GET', path: '/v1/tubs/:name/analytics', group: 'read',
-    title: 'Show {name}\'s analytics',
-    doc: 'The tub\'s figures: the tag\'s (source local: visitors, pageviews, pages, referrers, events) at the top level, and traffic (every request through tubd\'s Caddy: requests, visitors, bandwidth, status codes, response times p50/p95/p99, paths, bots and AI agents). basis says which one the visitor figures come from: tag where the tub\'s pages carry it, else traffic.',
-    input: { name, range: s.opt(s.str('24h, 7d, 30d or 90d', { enum: ['24h', '7d', '30d', '90d'] as const })), tz: s.opt(s.str('minutes east of UTC')) },
-    run: (i, _c, d) => {
-      const q = new URLSearchParams();
-      if (i.range) q.set('range', i.range);
-      if (i.tz) q.set('tz', i.tz);
-      return need(d.analytics, 'analytics are not set up on this instance').report(i.name, q);
-    },
-  }),
-  action({
-    id: 'tub.analytics.set', method: 'PUT', path: '/v1/tubs/:name/analytics', group: 'apps',
-    title: '{off?Turn off:Turn on} {name}\'s analytics', done: '{off?Turned off:Turned on} {name}\'s analytics',
-    doc: 'off: true stops counting the tub\'s visits; what was counted stays.',
-    input: { name, off: s.bool('off or on') },
-    run: (i, _c, d) => need(d.analytics, 'analytics are not set up on this instance').setTubOff(i.name, i.off),
-  }),
-  action({
     id: 'tub.widgets', method: 'GET', path: '/v1/tubs/:name/widgets', group: 'read',
     title: 'Show {name}\'s widgets', doc: 'The widgets and pages the tub offers (tub.yaml).',
     input: { name },

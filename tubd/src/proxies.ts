@@ -251,7 +251,7 @@ export const FRONT_PORT = 8080;
 const PRIVATE = ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.0/8', 'fc00::/7', '::1/128'];
 
 /**
- * tubd's Caddy in front of every public address (src/traffic.ts):
+ * tubd's Caddy in front of every public address (src/modules/analytics/):
  *
  *   front   plain HTTP on :8080, on the edge network. The tunnels' and
  *           tubs.dev's connectors send every tub address here instead of to

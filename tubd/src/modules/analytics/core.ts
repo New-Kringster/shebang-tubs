@@ -16,6 +16,7 @@
 // minute pings keep a reader who stays on one page counted).
 import { createHash, randomBytes } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import { IDLE_SCRIPT } from 'tubd/module';
 
 export const LIVE_MS = 5 * 60_000;
 /** How often an open, visible page pings. */
@@ -401,9 +402,7 @@ export interface TrackerConfig {
  * || {q: []}; shebang.q.push(['signup', {plan: 'pro'}]).
  */
 export function trackerScript(cfg: TrackerConfig): string {
-  if (!cfg.endpoint) {
-    return `/* shebang analytics: off */(function(w){w.shebang={track:function(){},off:true};})(window);\n`;
-  }
+  if (!cfg.endpoint) return IDLE_SCRIPT;
   const c = JSON.stringify({ e: cfg.endpoint });
   return `/* shebang analytics: no cookies, nothing kept in the browser. */
 (function(w,d,n){

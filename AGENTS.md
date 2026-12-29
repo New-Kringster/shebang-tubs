@@ -11,6 +11,8 @@ From `tubd/`:
 - `npm test` and `npm run typecheck` after any change.
 - `node test/edge-docker.ts` and `node test/auth-docker.ts` after changing
   tunnels, addresses or sign-in (real Docker, fake Cloudflare and providers).
+- `node test/visits-docker.ts` after changing how addresses go through tubd's
+  Caddy (real Docker, about a minute): no visit may fail while they move.
 - `node test/ssh-docker.ts` after changing agents' SSH (real Docker: sshd, sudo
   and certificates between throwaway machines).
 - `node test/ui/agent-access.ts` after changing what agents may open.
