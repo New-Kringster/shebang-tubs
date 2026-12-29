@@ -14,7 +14,7 @@ try {
       await route.continue();
     });
     for(const [mode,action,expected] of [
-      ['relay-directory','Request access',{kind:'request',peer:'west',host:'home.example.com'}],
+      ['relay-directory','Ask to join',{kind:'request',peer:'west',host:'home.example.com'}],
       ['relay-host','Approve',{kind:'approve',peer:'r_f4hmks'}],
       ['relay-ready','Join',{kind:'accept',peer:'r_f4hmks',host:'relay.example.com'}],
     ] as const) {
@@ -23,9 +23,10 @@ try {
       if(mode==='relay-host')await p.click('[data-service=mqtt] .svc-name');
       await p.click(mode==='relay-host'?'.relay-dialog .service-setup':'[data-service=mqtt] .service-setup');
       if(mode==='relay-directory') {
+        await p.click('.places [data-kind=join]');
         await p.locator('.head-choice').last().click();
-        await p.getByText('Set up manually',{exact:true}).click();
-        await p.getByText(/Copy the head’s node export/).waitFor();
+        await p.getByText('Use SSH',{exact:true}).click();
+        await p.getByText(/Copy the host’s node export/).waitFor();
       }
       await p.locator('.relay-provider').getByRole('button',{name:action,exact:true}).click();
       assert.equal(writes.length,0);

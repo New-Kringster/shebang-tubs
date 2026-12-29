@@ -99,7 +99,7 @@ try {
     assert.equal(await page.locator('[data-section=relay] .switch').count(),0);
     assert.doesNotMatch(await page.locator('[data-section=relay] .svc-incs').innerText(),/Shebang|unavailable/);
     await page.locator('[data-service=turn] .service-setup').click();
-    assert.equal(await page.locator('.relay-options [data-kind=shebang]').count(),0);
+    assert.equal(await page.locator('.places [data-kind=shebang]').count(),0);
     await open('relay-directory');
     assert.equal(await page.locator('[data-section=sharing] .connect-card').count(),0);
     await page.getByRole('link',{name:'Open Shebang services'}).click();
@@ -128,7 +128,10 @@ try {
     await page.goto(mock.url+'/?mode=relay-connect#/settings/mesh');
     await page.click('[data-service=mqtt] .service-setup');
     assert.equal(await page.locator('[data-section=mesh] .connect-card').count(),0);
-    await page.waitForSelector('[data-kind=shebang] img');
+    await page.waitForSelector('.places [data-kind=shebang] .picture');
+    // Nothing is chosen for the owner, and choosing changes nothing by itself.
+    assert.equal(await page.locator('.places input:checked').count(),0);
+    await page.click('.places [data-kind=join]');
     await page.click('.head-choice');
     await page.locator('dialog').getByRole('button',{name:'Connect',exact:true}).click();
     await page.waitForSelector('.relay-dialog',{state:'detached'});
@@ -205,12 +208,12 @@ try {
     for(const service of ['broker','ports']){
       await open('relay-empty','mesh');
       await page.click('[data-service='+(service==='ports'?'ports':'mqtt')+'] .service-setup');
-      await page.click('.relay-options [data-kind=own]');
+      await page.click('.places [data-kind=own]');
       const prompt=await page.getByLabel('Local setup prompt').inputValue();
       assert.ok(prompt.includes('service '+service+'.'));
-      assert.equal(await page.locator('.relay-dialog input, .relay-dialog select').count(),0);
+      assert.equal(await page.locator('.relay-dialog input:not([type=radio]), .relay-dialog select').count(),0);
       assert.equal(await page.getByRole('button',{name:'Start relay'}).count(),0);
-      await page.getByRole('button',{name:'Copy',exact:true}).click();
+      await page.getByRole('button',{name:'Copy setup prompt',exact:true}).click();
       assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),prompt);
       await page.keyboard.press('Escape');
     }

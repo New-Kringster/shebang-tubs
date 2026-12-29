@@ -39,12 +39,12 @@ try {
     await p.waitForSelector('.service-setup');
     assert.deepEqual(await p.locator('[data-section=relay] .svc-copy > strong').allTextContents(),['MQTT','TURN','Port relay','Email']);
     await p.click('[data-service=ports] .service-setup');
-    await p.click('.relay-options [data-kind=shebang]');
-    await p.locator('dialog').getByRole('button',{name:'Set up Port relay',exact:true}).waitFor();
+    await p.click('.places [data-kind=shebang]');
+    await p.locator('dialog').getByRole('button',{name:'Use Shebang',exact:true}).waitFor();
     await p.context().addCookies([{name:'mock',value:'public',url:mock.url}]);
     await p.reload();
     await p.click('[data-service=mqtt] .service-setup');
-    assert.equal(await p.locator('.relay-options [data-kind=shebang]').count(),0);
+    assert.equal(await p.locator('.places [data-kind=shebang]').count(),0);
     assert.deepEqual(errors,[]);
     console.log('PASS',width,'GitHub, grid/list,',count,'template images, four app services and beta gating');
     await p.close();
