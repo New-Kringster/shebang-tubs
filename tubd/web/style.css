@@ -869,6 +869,7 @@ input.switch:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px;
 .approve-code { font-family: var(--font-mono); }
 .agent-bar { position: fixed; left: 50%; top: 14px; translate: -50% 0; z-index: var(--z-toasts); display: flex; align-items: center; gap: 10px; max-width: calc(100vw - 32px); padding: 9px 10px 9px 14px; border-radius: var(--r-pill); border: 1px solid color-mix(in oklab, var(--warn) 50%, transparent); background: var(--surface); color: var(--ink); font-size: 14px; text-decoration: none; box-shadow: 0 8px 30px oklch(0 0 0 / 0.45); }
 .agent-bar[hidden] { display: none; }
+.away-bar { position: fixed; inset: 14px auto auto 50%; translate: -50% 0; margin: 0; padding: 9px 16px; border-radius: var(--r-pill); border: 1px solid var(--edge-hi); background: var(--raised); color: var(--ink); font-size: 14px; box-shadow: 0 8px 30px oklch(0 0 0 / 0.45); }
 .agent-bar .icon { color: var(--warn); flex: none; }
 .agent-bar > span:not(.agent-bar-go) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-bar-go { flex: none; padding: 3px 10px; border-radius: var(--r-pill); background: var(--warn); color: oklch(0.2 0.02 82); font-weight: 650; font-size: 13px; }
@@ -1079,13 +1080,7 @@ input.switch:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px;
 .mesh-note { margin: 0; }
 .mesh-head { display: grid; gap: 14px; }
 .mesh-head p { margin: 0; }
-.mesh-setup .mesh-heads { margin-top: 18px; }
 .mesh-setup .mesh-head-form { max-width: none; }
-.mesh-setup .seg-opt { min-width: 0; padding-inline: 6px; }
-.mesh-setup .an-mode-words { margin: 16px 0; font-size: 14px; }
-@media (max-width: 560px) {
-  .mesh-setup .mesh-heads { flex-direction: column; border-radius: 18px; }
-  .mesh-setup .seg-opt { flex: none; }
 }
 
 /* ===========================================================================

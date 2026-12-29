@@ -79,6 +79,42 @@ class ApiError extends Error {
   }
 }
 
+/** A request nothing answered: the network, or tubd itself, was gone. */
+class Unreached extends Error {
+  /** @param {string} method */
+  constructor(method) {
+    super(method === 'GET' ? 'Can’t reach this instance. Check your connection, then try again.' : 'No response from this instance. Check whether your change went through before trying again.');
+  }
+}
+
+/** Counts the pages opened, so what an earlier page asked for can't draw over this one. */
+let visit = 0;
+/** While nothing answers: settles once tubd does. @type {Promise<void> | undefined} */
+let away;
+
+/** Whether tubd answered, rather than a proxy in front of it that could not reach it. @param {Response} res */
+const fromTubd = (res) => !([502, 503, 504, 521, 522, 523, 524, 530].includes(res.status) && !res.headers.get('content-type')?.includes('json'));
+
+/** Knocks until tubd answers. A moment's gap passes unsaid; a longer one shows. */
+async function comeBack() {
+  const bar = h('div', { class: 'away-bar', popover: 'manual' }, pending('Reconnecting'));
+  const say = window.setTimeout(() => {
+    document.body.append(bar);
+    bar.showPopover();
+  }, 800);
+  for (let wait = 250; ; wait = Math.min(wait * 2, 3000)) {
+    await new Promise((next) => {
+      const timer = window.setTimeout(next, wait);
+      window.addEventListener('online', () => (clearTimeout(timer), next(undefined)), { once: true });
+    });
+    const res = await fetch('/v1/session', { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(5000) }).catch(() => undefined);
+    if (res && fromTubd(res)) break;
+  }
+  clearTimeout(say);
+  bar.remove();
+  away = undefined;
+}
+
 /** The button pressed last (a click, or Enter or Space on it), for api() to show working. */
 /** @type {{ el: HTMLButtonElement | null, at: number }} */
 const pressed = { el: null, at: 0 };
@@ -113,15 +149,41 @@ async function api(method, path, body) {
   const focused = document.activeElement instanceof HTMLButtonElement ? document.activeElement : undefined;
   const trigger = pressed.el?.isConnected && performance.now() - pressed.at < 1500 ? pressed.el : method === 'GET' ? undefined : focused;
   trigger?.setAttribute('aria-busy', 'true');
+  const send = async () => {
+    try {
+      const res = await fetch(path, {
+        method,
+        headers,
+        credentials: 'same-origin',
+        body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
+      });
+      if (method === 'GET' && !fromTubd(res)) throw new Unreached(method);
+      const type = res.headers.get('content-type') ?? '';
+      return { res, data: type.includes('json') ? await res.json() : await res.text() };
+    } catch (err) {
+      throw err instanceof TypeError ? new Unreached(method) : err;
+    }
+  };
+  const from = visit;
   try {
-    const res = await fetch(path, {
-      method,
-      headers,
-      credentials: 'same-origin',
-      body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
-    });
-    const type = res.headers.get('content-type') ?? '';
-    const data = type.includes('json') ? await res.json() : await res.text();
+    /** @type {Awaited<ReturnType<typeof send>> | undefined} */
+    let got;
+    // Reading again is safe, so a read waits for the connection and goes on. A change may have
+    // gone through before the answer was lost: that one is the owner's to try again.
+    for (let tries = 1; !got; tries++) {
+      try {
+        got = await send();
+      } catch (err) {
+        if (method !== 'GET' || !(err instanceof Unreached) || tries > 3) throw err;
+        await (away ??= comeBack());
+        // The page that asked is gone, and so is what it would have done with the answer.
+        if (from && from !== visit) {
+          trigger?.removeAttribute('aria-busy');
+          return await new Promise(() => undefined);
+        }
+      }
+    }
+    const { res, data } = got;
     if (!res.ok) {
       if (res.status === 401 && path !== '/v1/session') {
         slip?.remove();
@@ -274,12 +336,16 @@ function seabed(plants = ['seagrass', 'coral-small', 'eelgrass', 'coral-fan', 's
 function atDoor(on) {
   if (document.body.classList.contains('at-door') === on) return;
   document.body.classList.toggle('at-door', on);
+  showSea();
   repaintSea();
 }
 const sea = /** @type {HTMLCanvasElement} */ (document.getElementById('sea'));
-/** Set to 'off' by the switch in Settings › General; the aquarium rests while it is hidden. */
+/** Set to 'on' by the switch in Settings › General. Off until then, except on the sign-in screens, which always have the aquarium. */
 const AQUARIUM = 'tubs.aquarium';
-sea.hidden = localStorage.getItem(AQUARIUM) === 'off';
+let swims = localStorage.getItem(AQUARIUM) === 'on';
+/** The aquarium rests while it is hidden. */
+const showSea = () => { sea.hidden = !swims && !document.body.classList.contains('at-door'); };
+showSea();
 const repaintSea = aquarium(sea);
 
 // ---- Icons --------------------------------------------------------------------
@@ -1503,7 +1569,7 @@ let overviewCleanup;
 function poll(fn) {
   if (pollTimer !== undefined) clearInterval(pollTimer);
   pollTimer = window.setInterval(() => {
-    if (!document.hidden && !document.querySelector('dialog[open]')) fn().catch(() => undefined);
+    if (!away && !document.hidden && !document.querySelector('dialog[open]')) fn().catch(() => undefined);
   }, POLL_MS);
 }
 function stopPolling() {
@@ -2440,8 +2506,8 @@ async function retag(t, change, refresh) {
         ? tags.includes(STAR) ? `${t.name} is starred` : `${t.name} is no longer starred`
         : tags.includes(CORE) ? `${t.name} is in tubs core` : tags.includes(HIDDEN) ? `${t.name} is hidden` : `${t.name} is in the list`,
     );
-  } catch {
-    // the receipt says why
+  } catch (err) {
+    toast(err instanceof Error ? err.message : `Could not change ${t.name}`, 'bad');
   }
   await refresh().catch(() => undefined);
 }
@@ -7783,7 +7849,7 @@ function generalPanel(name) {
       words: [tubCount(members.length)],
       more: menu(`Move ${name}`, [
         { icon: 'folder', label: 'Move to another folder', onclick: () => folderPicker(t, refresh) },
-        { icon: 'x', label: 'Take out of folder', onclick: () => putInFolder(name, null).then(refresh, () => undefined) },
+        { icon: 'x', label: 'Take out of folder', onclick: () => putInFolder(name, null).then(refresh, (err) => toast(err instanceof Error ? err.message : `Could not move ${name}`, 'bad')) },
       ]),
       color: pageOrder.colors?.[group],
     });
@@ -10233,16 +10299,46 @@ function deployLogDialog(name, id, act) {
   dlg.addEventListener('close', () => clearTimeout(timer));
 }
 
-/** @param {MeshHeadChoice['kind']} kind @param {number} size */
-function meshHeadIcon(kind, size) {
-  return kind === 'shebang' ? shebangMark(size) : icon(kind === 'own' ? 'server' : 'route', size);
+/**
+ * A choice with a picture behind its words. The chosen one is whole and the others are dots.
+ * @param {{ name: string, value: string, title: string, words: string, pic: ReturnType<typeof picture>, checked: boolean, tag?: string, change: () => void }} o
+ */
+function pictureChoice({ name, value, title, words, pic, checked, tag, change }) {
+  const text = h('span', { class: 'kind-text' }, h('span', { class: 'kind-title' }, title, tag ? h('small', { class: 'kind-tag' }, tag) : null), h('span', { class: 'kind-words' }, words));
+  pic.words(text);
+  return h('label', { class: 'kind pictured', dataset: { kind: value }, onpointerenter: () => pic.look(true), onpointerleave: () => pic.look(false) },
+    // Choosing saves nothing, so a popup may still close without asking.
+    h('input', { type: 'radio', name, value, checked, oninput: (/** @type {Event} */ e) => e.stopPropagation(), onchange: change }),
+    h('span', { class: 'kind-body' }, pic.el, text),
+    h('span', { class: 'release-on' }, icon('check', 16)));
 }
 
-const MESH_HEADS = /** @type {const} */ ([
-  ['shebang', 'Shebang MESH', 'Direct connections are uncapped. Check relay speed in Network center.'],
-  ['own', 'This machine', 'Invite devices from Network center.'],
-  ['join', 'Remote head', 'Use the head’s dashboard address and join code.'],
-]);
+/** Where a shared service can run. */
+const PLACES = {
+  shebang: { look: 'satellite', title: 'Shebang', words: 'Ready to use. Nothing to install.' },
+  own: { look: 'mast', title: 'This machine', words: 'Needs a public IP address.' },
+  join: { look: 'tug', title: 'Another Tubs', words: 'One of yours or a friend’s.' },
+};
+
+/**
+ * Where should this run? A picture for each answer. Until one is chosen they are all whole.
+ * @param {string} name @param {(keyof typeof PLACES)[]} kinds @param {string} picked @param {string | undefined} now the one in use
+ * @param {(kind: keyof typeof PLACES) => void} choose @param {Partial<Record<keyof typeof PLACES, Partial<(typeof PLACES)['own']>>>} [other] words of its own
+ */
+function placePicker(name, kinds, picked, now, choose, other = {}) {
+  const all = kinds.map((kind) => ({ kind, ...PLACES[kind], ...other[kind] })).map((p) => ({ ...p, pic: picture(p.look) }));
+  const show = (/** @type {string} */ kind) => { for (const p of all) p.pic.set(!kind || p.kind === kind); };
+  show(picked);
+  const el = h('fieldset', { class: 'kinds places' }, h('legend', {}, 'Where it runs'),
+    all.map(({ kind, title, words, pic }) => pictureChoice({ name, value: kind, title, words, pic, checked: kind === picked, tag: kind === now ? 'In use' : undefined,
+      change: () => {
+        show(kind);
+        choose(kind);
+        // On a phone what it needs starts under the pictures, off the screen.
+        el.nextElementSibling?.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+      } })));
+  return el;
+}
 
 /**
  * @typedef {{ kind: 'shebang', via: 'hub' | 'tubs mesh' } | { kind: 'own', host: string, port: number, publicUrl: string, maxDevices?: number, paused?: boolean } | { kind: 'join', server: string, headName?: string, automatic?: boolean }} MeshHeadChoice
@@ -10254,7 +10350,7 @@ const MESH_HEADS = /** @type {const} */ ([
 /** @typedef {{id:string,name:string,host:string,direct?:boolean,profile?:IconLook}} AvailableHead */
 /** @param {AvailableHead[]} heads @param {(head:AvailableHead)=>void} choose */
 function headPicker(heads,choose) {
-  const list=h('div',{class:'head-picker',role:'group','aria-label':'Hosted Heads'});
+  const list=h('div',{class:'head-picker',role:'group','aria-label':'Your machines'});
   for(const head of heads) {
     const button=h('button',{type:'button',class:'head-choice','aria-pressed':'false',onclick:()=>{
       for(const row of list.querySelectorAll('button')) row.setAttribute('aria-pressed',String(row===button));
@@ -10421,7 +10517,7 @@ function meshDirectory(address,field){
  * @typedef {{name:string,host:string,control?:number,routes:{type:string,remotePort:number,localPort:number}[]}} RelayMember
  * @typedef {{web?:{domain:string,labels?:string[],max?:number},ports?:{port:number,limit:number,protocol:string},mqtt?:number,turn?:number}} ShareRules
  * @typedef {{id:string,name?:string,avatar?:string,access:string,rules?:ShareRules,expires:number,online?:boolean,connected?:number}} ShareGrant
- * @typedef {{managed?:Record<string,{tub:string}>,usage?:Record<string,{web:number,ports:number,clients:number,published:number,issued:number,turn?:number}>,shareDomains?:string[],shareTargets?:{tub:string,port:number}[],forwards?:Record<string,{tub:string,port:number}>,kind?:string,privateKind?:string,hostedPorts?:boolean,configured?:string[],switches?:Record<string,boolean>,directory?:{unavailable?:boolean,connect?:boolean,shares?:ShareGrant[],shared?:{name:string,avatar?:string,access:string,rules?:ShareRules},heads?:AvailableHead[],meshHeads?:AvailableHead[],requests?:{id:string,node:string,name:string}[],pending?:{id:string,host:string,ready:boolean}},beta:boolean,tls:boolean,ip?:string,member?:RelayMember,members:RelayMember[],invitation?:RelayMember & {approval:string},relayName?:string,targets:string[]}} RelayView
+ * @typedef {{managed?:Record<string,{tub:string}>,usage?:Record<string,{web:number,ports:number,clients:number,published:number,issued:number,turn?:number}>,shareDomains?:string[],shareTargets?:{tub:string,port:number}[],forwards?:Record<string,{tub:string,port:number}>,kind?:string,privateKind?:string,hostedPorts?:boolean,configured?:string[],switches?:Record<string,boolean>,directory?:{unavailable?:boolean,connect?:boolean,shares?:ShareGrant[],shared?:{name:string,avatar?:string,access:string,rules?:ShareRules},heads?:AvailableHead[],meshHeads?:AvailableHead[],pending?:{id:string,host:string,ready:boolean,service?:string}},beta:boolean,tls:boolean,ip?:string,member?:RelayMember,members:RelayMember[],invitation?:RelayMember & {approval:string},relayName?:string,targets:string[]}} RelayView
  * What apps can use besides the web: each is one row, and pressing it opens its apps and where it runs.
  * @param {Instance} inst
  */
@@ -10431,29 +10527,45 @@ function relayCard(inst) {
   /** @type {HTMLDialogElement|undefined} */
   let modal;
   let editing='';
-  const dismiss=()=>{modal?.close();modal=undefined;editing='';};
+  // The answer being looked at, kept while the popup is drawn again.
+  let picked='';
+  const dismiss=()=>{modal?.close();modal=undefined;editing='';picked='';};
   const note = (/** @type {string} */ text) => h('p',{class:'muted small'},text);
   const field = (/** @type {string} */ title, /** @type {HTMLElement} */ input) => h('label',{class:'field'},h('span',{},title),input);
   const input = (/** @type {string} */ placeholder, value = '') => h('input',{type:'text',placeholder,value,autocomplete:'off',spellcheck:false});
   const routes = (/** @type {RelayMember} */ m) => m.routes.map(r => [r.type,r.remotePort,r.localPort].join(':')).join(' ');
   const error = h('div',{role:'alert'});
-  let saving = false, drawn = 0;
+  let saving = false, drawn = 0, watching = 0;
   /** @param {Record<string,unknown>} data @param {string} act @param {string | (Node | string)[]} words @param {Headline} [title] */
   async function save(data,act,words,title=act) {
     if (saving || (words && !await confirmDialog({title,words,act,danger:data.kind==='remove'}))) return;
     saving = true;
     root.inert = true;
-    error.replaceChildren(pending(data.kind==='pair'?'Connecting to '+data.host+'…':'Applying relay settings'));
+    error.replaceChildren(...(data.kind==='pair'?[]:[pending('Applying relay settings')]));
     try {
       const state = data.kind==='claim' ? await api('POST','/v1/relay/sharing',data) : await api('PUT','/v1/relay/settings',{...(editing?{service:editing}:{}),...data});
       if (state) {
         error.replaceChildren();
         dismiss();
         draw(state);
-        toast('Relay settings saved');
+        if (!state.directory?.pending) toast(data.kind==='pair'?'Connected to '+data.host:'Relay settings saved');
       }
     } catch (err) { error.replaceChildren(errorBox(err)); }
     finally { saving = false; root.inert = false; }
+  }
+  /** The other machine answers by itself, so look for it while someone is here. @param {{id:string,host:string}} request */
+  function watch(request) {
+    clearTimeout(watching);
+    watching=setTimeout(async()=>{
+      if(!root.isConnected) return;
+      const state=document.hidden||saving?undefined:await api('GET','/v1/relay/settings').catch(()=>undefined);
+      if(!state || saving || state.directory?.unavailable || state.directory?.pending?.id===request.id) return watch(request);
+      const open=!!modal;
+      dismiss();
+      draw(state);
+      if(state.privateKind==='join') toast('Connected to '+request.host);
+      else if(open) toast('Stopped connecting to '+request.host);
+    },6000);
   }
   /** @param {RelayView} s @param {string|null} [pick] */
   function draw(s,pick) {
@@ -10483,160 +10595,155 @@ function relayCard(inst) {
       };
       return sw;
     };
-    const choices = [['join','Hosted Heads'],['own','Set up here']];
-    if (s.beta) choices.push(['shebang','Shebang Services']);
-    const options = h('div',{class:'relay-options',role:'group','aria-label':'Relay provider'});
+    /** @type {(keyof typeof PLACES)[]} */
+    const choices = [...(s.beta ? /** @type {const} */ (['shebang']) : []), 'own', 'join'];
     const form = h('div',{class:'relay-form'});
-    const ports = h('div',{class:'relay-form'});
-    const display = (/** @type {string} */ pick) => {
-      error.replaceChildren();
-      options.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.kind===pick)));
-      form.replaceChildren();
-      ports.replaceChildren();
-      const active = s.kind === pick;
-      const action = (/** @type {string} */ label, /** @type {() => void} */ fn) => h('div',{class:'row'},btn('check',label,{class:'btn btn-primary btn-small',onclick:fn}));
-      if (pick === 'shebang') {
-        form.append(note(editing==='ports'?'Forward TCP or UDP through tubs.dev.':'Tubs switch to your beta account on their next deployment.'));
-        if (editing!=='ports' && (!active || !configured(editing))) form.append(action('Use Shebang relay',()=>save({kind:pick},'Use Shebang relay','Tubs switch to Shebang on redeploy. Private port mappings stay.')));
-        if (!s.relayName) {
-          ports.append(note('Connect a tubs.dev address first.'), h('a',{href:'#/settings/public'},'Open Web addresses'));
-          return;
-        }
-        if (editing==='ports' && !configured('ports')) {
-          ports.append(action('Set up Port relay',()=>save({kind:'shebang'},'Enable Port relay','Use your connected tubs.dev relay for port mappings?')));
-          return;
-        }
-        const list = h('div',{},pending('Checking ports'));
-        ports.append(list);
-        api('GET','/v1/relay/ports').then((/** @type {{name:string,protocol:string,address:string,service:string}[]} */ items)=>{
-          list.replaceChildren(...items.map(p=>h('div',{class:'row'},h('strong',{},p.name),p.protocol.toUpperCase()+' · '+p.address+' → '+p.service,
-            btn('x','Remove',{class:'btn btn-small',onclick:()=>save({kind:'unpublish',name:p.name,protocol:p.protocol},'Remove port','Forwarding stops.',['Remove port',p.address])}))));
-          if (!items.length) list.append(note('No public ports.'));
-          if (!flags.ports) return;
-          if (!s.targets.length) return void ports.append(note('Only public tubs without sign-in appear here.'));
-          const label = input('game');
-          const protocol = h('select',{},...['tcp','udp'].map(k=>h('option',{value:k},k.toUpperCase())));
-          const tub = h('select',{},...s.targets.map(k=>h('option',{value:k},k)));
-          const port = h('input',{type:'number',min:1,max:65535,placeholder:'25565'});
-          ports.append(h('div',{class:'grid-2'},field('Mapping name',label),field('Protocol',protocol),field('Tub',tub),field('Container port',port)),
-            action('Publish',()=>save({kind:'publish',name:label.value.trim(),protocol:protocol.value,tub:tub.value,port:Number(port.value)},'Publish port',
-              ['Anyone can reach it, ',notable('without web sign-in'),'.'],['Publish port',tub.value+' '+port.value+'/'+protocol.value.toUpperCase()])));
-        }).catch(err=>list.replaceChildren(errorBox(err)));
+    const guest = s.privateKind==='join' && /^guest-/.test(s.member?.name??'');
+    const link = (/** @type {string} */ href, /** @type {string} */ words) => h('div',{class:'row'},h('a',{class:'btn btn-small',href,onclick:dismiss},words));
+    const act = (/** @type {string} */ label, /** @type {() => void} */ fn) => h('div',{class:'row'},btn('check',label,{class:'btn btn-primary btn-small',onclick:fn}));
+    const again = () => btn('refresh','Check again',{class:'btn btn-small',onclick:load});
+    const entry = (/** @type {string} */ glyph, /** @type {string} */ name, /** @type {string} */ line, /** @type {Node[]} */ ...acts) => h('div',{class:'grant-row'},icon(glyph,22),
+      h('div',{class:'grant-info'},h('strong',{},name),h('small',{},line)),acts.length>1?h('div',{class:'grant-acts'},acts):acts);
+    const mapped = (/** @type {RelayMember} */ m) => m.routes.map(r=>r.type.toUpperCase()+' '+r.remotePort+' → '+r.localPort).join(' · ');
+
+    /** Shebang runs it. @param {string | undefined} now */
+    const onShebang = (now) => {
+      if (editing!=='ports') {
+        if (now==='shebang') return;
+        if (now) form.append(note('Apps switch to Shebang the next time you deploy them.'));
+        form.append(act('Use Shebang',()=>save({kind:'shebang'},'Use Shebang','')));
         return;
       }
-      if (s.privateKind && s.privateKind !== pick) {
-        form.append(note('Retire the private relay first to protect keys and active connections.'));
-        ports.append(note('No changes to the current port mappings.'));
-        return;
-      }
-      if (pick === 'own') {
-        const isPorts=editing==='ports';
-        const instructions=[
-          'Set up '+(isPorts?'Port relay':'MQTT and TURN')+' locally on the server running my Tubs dashboard at '+location.host+'.',
-          'Identify the correct Tubs instance and read /opt/tubd/guide/relay.md in its tubd container. Check existing services, public IPv4, DNS, NAT and port conflicts before making changes.',
-          'Reuse the existing private head if present. Otherwise confirm the DNS name, install a matching renewable TLS certificate in .tubd/relay and protect the private key.',
-          isPorts?'Use TCP 8443. Confirm each node, control port and TCP or UDP mapping with me before exposing it.':'Use TCP 8443 and 8883, TCP and UDP 3478 and UDP 49160–49259. Confirm firewall changes with me first.',
-          'Use relay.configure with kind own and service '+(isPorts?'ports':'broker')+'. Keep the dashboard private, preserve unrelated services and never paste secrets into chat.',
-          isPorts?'Test each approved mapping externally and report how to revoke it.':'Verify MQTT authentication and a real TURN allocation externally. Report endpoints and certificate renewal.'
-        ].join('\n');
-        const prompt=h('textarea',{class:'local-setup-prompt',readOnly:true,rows:12,'aria-label':'Local setup prompt'},instructions);
-        form.append(h('div',{class:'local-setup'},
-          h('div',{class:'relay-heading'},h('strong',{},'Agent setup'),
-            btn('copy','Copy',{class:'btn btn-small',onclick:async()=>{
-              try{await navigator.clipboard.writeText(instructions);toast('Prompt copied');}
-              catch{prompt.focus();prompt.select();toast('Select and copy the prompt.');}
-            }})),prompt));
-        if (!s.privateKind) return;
-        for (const r of directory?.requests || []) {
-          form.append(h('section',{class:'relay-box relay-request'},
-            h('strong',{},r.name+' wants to join'),note('Request '+r.id.slice(-6)+' · MQTT and TURN only'),
-            h('div',{class:'row'},
-              btn('check','Approve',{class:'btn btn-primary btn-small',onclick:()=>save({kind:'approve',peer:r.id},'Approve',
-                ['Check that request ',notable(r.id.slice(-6)),' matches. A broker restart may briefly interrupt connections. No ports open.'],['Approve',r.name])}),
-              btn('x','Decline',{class:'btn btn-small',onclick:()=>save({kind:'deny',peer:r.id},'Decline','They can ask again.',['Decline the request from',r.name])}))));
-        }
-        for (const m of s.members) ports.append(h('div',{class:'row'},h('strong',{},m.name),routes(m)||'No ports',
-          btn('x','Revoke',{class:'btn btn-small',onclick:()=>save({kind:'remove',name:m.name},'Revoke','Disconnects it and removes its grants.',['Revoke',m.name])})));
-      } else {
-        const invite = s.invitation;
-        const m = invite || s.member;
-        const selector=h('details',{class:'relay-details hosted-heads',open:!!heads.length},
-          h('summary',{},heads.length?'Choose a head':'No instances available'));
-        form.append(selector);
-        if (!s.privateKind) {
-          if (request) {
-            form.append(h('strong',{},request.host+' · '+request.id.slice(-6)),
-              note(request.ready?'Approved. No ports will open.':'Approve in App services on the head within 15 minutes, then refresh.'),
-              h('div',{class:'row'},request.ready
-                ? action('Join',()=>save({kind:'accept',peer:request.id,host:request.host},'Join','Use this private relay for the selected service?',['Join',request.host]))
-                : btn('refresh','Refresh',{class:'btn btn-small',onclick:load}),
-                btn('x','Cancel request',{class:'btn btn-small',onclick:()=>save({kind:'cancel'},'Cancel request','Discard this request?')})));
-          } else if (heads.length) {
-            let selected=heads[0];
-            const ask=btn('check',heads.every(head=>head.direct)?'Connect':'Request access',{class:'btn btn-primary btn-small',disabled:true,onclick:()=>{
-              if(selected.direct) return void save({kind:'pair',peer:selected.id,host:selected.host},'Use this head','');
-              void save({kind:'request',peer:selected.id,host:selected.host},'Request access',['Asks ',notable(selected.name),' for a private relay connection.'],['Request access to',selected.host]);
-            }});
-            selector.append(headPicker(heads,head=>{
-              selected=head;
-              ask.disabled=false;
-              const label=ask.querySelector('span');
-              if(label) label.textContent=head.direct?'Connect':'Request access';
-            }),h('div',{class:'row'},ask));
-          } else selector.append(note(directory?.unavailable?'Could not reach your instances. Refresh to retry.':'Only eligible heads on your Shebang account appear here.'));
-        } else selector.append(note('Disconnect the current private head before switching.'));
-        const code = h('input',{type:'password',autocomplete:'off',placeholder:'Enter a Connect code',maxlength:64,'aria-label':'Connect code'});
-        const redeem=btn('check','Connect',{class:'btn btn-small btn-primary',onclick:()=>{
-          if(!code.value.trim())return code.focus();
-          if(!directory?.connect) {
-            error.replaceChildren(note('Turn on Shebang Connect first.'),h('a',{href:'#/settings/services',onclick:dismiss},'Open Shebang services'));
-            return;
-          }
-          void save({kind:'claim',code:code.value.trim()},'Connect to shared head','Choose what to publish in Sharing.');
-        }});
-        form.append(h('div',{class:'connect-entry'},field('Connect code',code),redeem));
-        if(s.privateKind) {
-          code.disabled=redeem.disabled=true;
-          form.append(note('Disconnect the current private relay before using a code.'));
-        }
-        if (!s.privateKind || invite) form.append(h('details',{class:'relay-details',open:!!invite},
-          h('summary',{},'Set up manually'),note('Copy the head’s node export over SSH to .tubd/relay/pending.json with owner-only permissions, then refresh.')));
-        if (m) {
-          form.append(h('strong',{},m.host+' · '+m.name));
-          ports.append(note(routes(m)||'No public ports requested.'));
-          form.append(action(invite?'Join':'Use joined head',()=>save({kind:pick,approval:invite?.approval},'Use',
-            ['Public to local ports for ',m.name,': ',notable(routes(m)||'none'),'.'],['Use',m.host])));
-        } else ports.append(note('Account joins open no ports. Use a manual invitation for port mappings.'));
-      }
+      if (!s.relayName) return void form.append(note('Connect a tubs.dev address first to use Port relay.'),link('#/settings/public','Open Web addresses'));
+      if (now!=='shebang') return void form.append(act('Use Shebang',()=>save({kind:'shebang'},'Use Shebang','')));
+      const list = h('div',{class:'grant-list'},pending('Checking ports'));
+      form.append(list);
+      api('GET','/v1/relay/ports').then((/** @type {{name:string,protocol:string,address:string,service:string}[]} */ items)=>{
+        list.replaceChildren(...items.map(p=>entry('route',p.name,p.protocol.toUpperCase()+' · '+p.address+' → '+p.service,
+          btn('x','Remove',{class:'btn btn-small',onclick:()=>save({kind:'unpublish',name:p.name,protocol:p.protocol},'Remove port','Forwarding stops.',['Remove port',p.address])}))));
+        if (!items.length) list.replaceWith(note('No ports open yet.'));
+        if (!flags.ports) return void form.append(note('Turn on Port relay to open a port.'));
+        if (!s.targets.length) return void form.append(note('Only public tubs without sign-in can open ports. You have none yet.'));
+        const label = input('game');
+        const protocol = h('select',{},...['tcp','udp'].map(k=>h('option',{value:k},k.toUpperCase())));
+        const tub = h('select',{},...s.targets.map(k=>h('option',{value:k},k)));
+        const port = h('input',{type:'number',min:1,max:65535,placeholder:'25565'});
+        const add = [field('Name',label),field('Tub',tub),field('Container port',port),field('Protocol',protocol),
+          act('Open port',()=>save({kind:'publish',name:label.value.trim(),protocol:protocol.value,tub:tub.value,port:Number(port.value)},'Open port',
+            ['Anyone can reach it, ',notable('without web sign-in'),'.'],['Open port',tub.value+' '+port.value+'/'+protocol.value.toUpperCase()]))];
+        if (items.length) form.append(h('details',{class:'relay-details'},h('summary',{},'Open another port'),h('div',{class:'relay-form'},add)));
+        else form.append(...add);
+      }).catch(err=>list.replaceChildren(errorBox(err)));
     };
-    for (const [kind,label] of choices) {
-      const option=btn(kind==='own'?'server':'route',label,{class:'btn btn-small',dataset:{kind},onclick:()=>display(kind)});
-      if(kind==='shebang') option.firstElementChild?.replaceWith(shebangMark(18));
-      options.append(option);
-    }
+
+    /** This machine runs it. @param {string | undefined} now */
+    const onThis = (now) => {
+      if (s.privateKind==='join') {
+        form.append(note('This Tubs uses '+(s.member?.host??'another machine')+'. Disconnect from it before hosting here.'));
+        if (guest) form.append(link('#/settings/sharing','Open Sharing'));
+        return;
+      }
+      const isPorts=editing==='ports';
+      const instructions=[
+        'Set up '+(isPorts?'Port relay':'MQTT and TURN')+' locally on the server running my Tubs dashboard at '+location.host+'.',
+        'Identify the correct Tubs instance and read /opt/tubd/guide/relay.md in its tubd container. Check existing services, public IPv4, DNS, NAT and port conflicts before making changes.',
+        'Reuse the existing private head if present. Otherwise confirm the DNS name, install a matching renewable TLS certificate in .tubd/relay and protect the private key.',
+        isPorts?'Use TCP 8443. Confirm each node, control port and TCP or UDP mapping with me before exposing it.':'Use TCP 8443 and 8883, TCP and UDP 3478 and UDP 49160–49259. Confirm firewall changes with me first.',
+        'Use relay.configure with kind own and service '+(isPorts?'ports':'broker')+'. Keep the dashboard private, preserve unrelated services and never paste secrets into chat.',
+        isPorts?'Test each approved mapping externally and report how to revoke it.':'Verify MQTT authentication and a real TURN allocation externally. Report endpoints and certificate renewal.'
+      ].join('\n');
+      const prompt=h('textarea',{class:'local-setup-prompt',readOnly:true,rows:12,'aria-label':'Local setup prompt'},instructions);
+      const seen=h('details',{class:'relay-details'},h('summary',{},'See the prompt'),prompt);
+      const copy=async()=>{
+        try{await navigator.clipboard.writeText(instructions);toast('Copied. Paste it into your agent’s chat.');}
+        catch{seen.open=true;prompt.focus();prompt.select();toast('Select and copy the prompt.');}
+      };
+      if (!s.privateKind) return void form.append(note('Your agent sets this up. This machine needs a domain name, a public IP and open ports.'),act('Copy setup prompt',copy),seen);
+      form.append(h('div',{class:'grant-list'},
+        s.members.map(m=>entry('server',m.name,mapped(m)||'No ports',
+          btn('x','Revoke',{class:'btn btn-small',onclick:()=>save({kind:'remove',name:m.name},'Revoke','Disconnects it and removes its grants.',['Revoke',m.name])})))));
+      if (!s.members.length) form.replaceChildren(note('No other Tubs use this machine yet.'));
+      if (!isPorts && now!=='own') form.append(act('Use this machine',()=>save({kind:'own'},'Use this machine','Apps switch the next time you deploy them. Current connections may drop for a moment.')));
+      form.append(h('details',{class:'relay-details'},h('summary',{},'Change this setup'),
+        h('div',{class:'relay-form'},h('div',{class:'row'},btn('copy','Copy setup prompt',{class:'btn btn-small',onclick:copy}),again()),seen)));
+    };
+
+    /** Another Tubs runs it. @param {string | undefined} now */
+    const onAnother = (now) => {
+      const invite = s.invitation;
+      const m = invite || s.member;
+      if (s.privateKind==='own') return void form.append(note('This machine already hosts the service. Remove it before using another host.'));
+      if (m && (invite || s.privateKind)) {
+        const opens=mapped(m);
+        form.append(h('div',{class:'grant-list'},entry('server',m.host,(invite?'Joins as ':'Joined as ')+m.name+' · '+(opens||'No ports'))));
+        if (invite || (now!=='join' && (editing!=='ports' || opens))) form.append(act(invite?'Join':'Use this machine',()=>save({kind:'join',approval:invite?.approval},invite?'Join':'Use',
+          ['Public to local ports for ',m.name,': ',notable(routes(m)||'none'),'.'],[invite?'Join':'Use',m.host])));
+        else if (editing==='ports' && !opens) form.append(note('Its owner opens ports for you there.'));
+        if (guest) form.append(link('#/settings/sharing','Open Sharing'));
+        return;
+      }
+      if (request) {
+        return void form.append(h('div',{class:'place-wait'},h('strong',{},'Connecting to '+request.host),
+          note('This usually finishes within a minute. You can close this window.'),
+          request.ready?null:h('p',{class:'muted small'},'If ',notable(request.host),' runs an older Tubs version, approve request ',notable(request.id.slice(-6)),' in App services there.')),
+          h('div',{class:'row'},btn('x','Cancel connection',{class:'btn btn-small',onclick:()=>save({kind:'cancel'},'Cancel connection','')})));
+      }
+      const code = h('input',{type:'password',autocomplete:'off',maxlength:64,'aria-label':'Connect code'});
+      const byCode = directory?.connect
+        ? [field('Connect code',code),act('Connect',()=>{
+            if(!code.value.trim())return code.focus();
+            void save({kind:'claim',code:code.value.trim()},'Connect','');
+          }),note('Your traffic goes through their server. Only use a code from someone you trust.')]
+        : [note('Turn on Shebang Connect to use a code.'),link('#/settings/services','Open Shebang services')];
+      if (heads.length) {
+        let selected=heads[0];
+        const connect=btn('check','Connect',{class:'btn btn-primary btn-small',disabled:true,onclick:async()=>{
+          // It can take half a minute, so it shows where the person is looking.
+          list.inert=true;
+          row.replaceChildren(pending('Connecting to '+selected.name));
+          await save({kind:'pair',peer:selected.id,host:selected.host},'Connect','');
+          list.inert=false;
+          row.replaceChildren(connect);
+        }});
+        const row=h('div',{class:'row'},connect);
+        const list=headPicker(heads,head=>{selected=head;connect.disabled=false;});
+        form.append(list,row);
+        if (editing==='ports') form.append(note('Connecting won’t open any ports. Open them on the other machine.'));
+        form.append(h('details',{class:'relay-details'},h('summary',{},'Use a Connect code'),h('div',{class:'relay-form'},byCode)));
+      } else if (directory?.unavailable) form.append(note('Could not reach your other Tubs. Try again.'),h('div',{class:'row'},again()));
+      else form.append(note('None of your other Tubs can host this yet.'),...byCode);
+      form.append(h('details',{class:'relay-details'},h('summary',{},'Use SSH'),h('div',{class:'relay-form'},
+        note('Copy the host’s node export to .tubd/relay/pending.json (owner read only). Check again.'),h('div',{class:'row'},again()))));
+    };
     const configured=(/** @type {string} */ key)=>key==='broker' ? (s.configured?.some(k=>k==='mqtt'||k==='turn') ?? !!s.kind) : (s.configured?.includes(key) ?? !!s.kind);
     const hostedPorts=s.hostedPorts??(configured('ports') && !!s.relayName && !s.privateKind);
     const privateHost = s.kind !== 'shebang' && s.member?.host;
     /** @param {string} key @param {string} title */
     function configure(key,title){
       editing=key;
-      const mode=configured(key)?'Configure ':'Set up ';
-      modal=dialog(close=>[
-        h('h2',{},mode+title),
-        h('div',{class:'relay-provider'},options,form,...(key==='ports'||s.invitation?[ports]:[])),
-        note(key==='ports'?'Only approved port mappings are forwarded.':'MQTT and TURN share a host. Changes affect future deployments.'),
-        error,h('div',{class:'actions'},btn('refresh','Refresh',{class:'btn btn-quiet',onclick:load})),
+      const now=!configured(key)?undefined:key!=='ports'?s.kind:hostedPorts?'shebang':s.privateKind;
+      // Something waiting for an answer comes first, then what is in use.
+      const pick=picked || (s.invitation || (request && !s.privateKind) ? 'join' : now ?? '');
+      const display=(/** @type {string} */ kind)=>{
+        picked=kind;
+        error.replaceChildren();
+        form.replaceChildren();
+        if(kind) ({shebang:onShebang,own:onThis,join:onAnother})[/** @type {keyof typeof PLACES} */ (kind)](now);
+      };
+      modal=dialog(()=>[
+        headline([title,key==='ports'?'Where should this run?':'Where should these run?']),
+        h('div',{class:'relay-provider'},placePicker('relay-place',choices,pick,now,display),form),
+        error,
       ]);
-      modal.classList.add('relay-dialog');
+      modal.classList.add('relay-dialog','place-dialog');
       const opened=modal;
-      modal.addEventListener('close',()=>{if(opened===modal){modal=undefined;editing='';root.append(error);}});
-      display(request && !s.privateKind?'join':directory?.requests?.length?'own':key==='ports' && hostedPorts?'shebang':key==='ports' && s.privateKind?s.privateKind:
-        s.kind && choices.some(([k])=>k===s.kind)?s.kind:'join');
+      modal.addEventListener('close',()=>{if(opened===modal){modal=undefined;editing='';picked='';root.append(error);}});
+      display(pick);
     }
     const host=s.privateKind==='own'?inst.name||'This machine':s.member?.host||'Not set up';
     /** @param {'mqtt'|'turn'|'ports'} key @param {string} title @param {string} logo @param {string[]} endpoints */
     const service=(key,title,logo,endpoints)=>{
-      const group=key==='ports'?'ports':'broker', groupTitle=key==='ports'?'Port relay':'MQTT & TURN';
+      const group=key==='ports'?'ports':'broker', groupTitle=key==='ports'?'Port relay':'MQTT and TURN';
       const mark=h('img',{src:'/brands/'+logo+'.svg',width:32,height:32,alt:''});
       const line=key==='ports'&&configured('ports')&&!flags.ports?'Paused. Your ports are saved.':SERVICE_LINES[key];
       if(!configured(group)) return serviceRow(key,mark,title,line,
@@ -10664,12 +10771,10 @@ function relayCard(inst) {
     // Mail credentials and provider settings belong to the individual tub.
     const email=serviceRow('email',h('img',{src:'/brands/email.svg',width:32,height:32,alt:''}),'Email',SERVICE_LINES.email,null,
       ()=>void relayAppDialog('email','Email',undefined,undefined,false));
-    const asked=directory?.requests??[];
-    const review=()=>configure('broker','MQTT & TURN');
-    const waiting=request?[identityCard(null,request.ready?'Approved by '+request.host:'Waiting for '+request.host,'',
-        btn('route',request.ready?'Join':'Review',{class:'btn btn-small',onclick:review}))]:
-      asked.map(r=>identityCard(null,r.name+' wants to join','',btn('route','Review request',{class:'btn btn-small',onclick:review})));
-    f.status(asked.length&&!request?asked.length+(asked.length===1?' request':' requests'):'',asked.length&&!request?'warn':'off');
+    const waiting=request?[identityCard(null,'Connecting to '+request.host,'',
+        btn('route','View',{class:'btn btn-small',onclick:()=>request.service==='ports'?configure('ports','Port relay'):configure('broker','MQTT and TURN')}))]:[];
+    if (request) watch(request);
+    f.status('','off');
     root.replaceChildren(...waiting,h('div',{class:'svc-incs'},mqtt.el,turn.el,port.el,email.el),error);
     const seq=++drawn;
     void api('GET','/v1/relay/apps').then((/** @type {{hosted:boolean,provider?:string,services:string[]}[]} */ apps)=>{
@@ -10683,12 +10788,12 @@ function relayCard(inst) {
       port.reading(own,'port');
       if(s.relayName)void api('GET','/v1/relay/ports').then((/** @type {unknown[]} */ maps)=>{if(seq===drawn)port.reading(own+maps.length,'port');}).catch(()=>{});
     }
-    if(editing)configure(editing,editing==='ports'?'Port relay':'MQTT & TURN');
+    if(editing)configure(editing,editing==='ports'?'Port relay':'MQTT and TURN');
   }
   async function load() {
     try {
       const state=await api('GET','/v1/relay/settings');
-      if(modal){const key=editing;dismiss();editing=key;}
+      if(modal){const key=editing,kind=picked;dismiss();editing=key;picked=kind;}
       draw(state);
     }
     catch(err) { if(modal)error.replaceChildren(errorBox(err));else root.replaceChildren(errorBox(err),btn('refresh','Retry',{onclick:load})); }
@@ -11122,9 +11227,9 @@ function meshCard(inst,open) {
         Object.entries(sync.errors).map(([tub, why]) => h('li', {}, h('b', {}, tub), ' · ', why))));
     }
     const configure = () => dialog(close => [
-      h('h2', {}, active ? 'Configure Mesh' : 'Set up Mesh'),
+      headline(['Mesh', 'Where should this run?']),
       ...meshHeadChooser(v, inst, async () => { close(); await load(); }, canHost, active, close),
-    ]).classList.add('mesh-setup');
+    ]).classList.add('mesh-setup', 'place-dialog');
     const own = c.kind === 'own';
     if (!active && (unavailable || !inst.mesh?.configured && c.kind === 'shebang'))
       return void swap(head, serviceRow('mesh', h('img', { src: '/brands/mesh.svg', width: 32, height: 32, alt: '' }), 'No private network', 'Link your tubs and devices privately.',
@@ -11189,10 +11294,11 @@ function meshHeadChooser(v, inst, reload, canHost, active, close) {
   const fleet = v.defaults.fleet;
   const automatic = c.kind === 'join' && !!c.automatic;
   const legacy = active && !fleet && c.kind === 'shebang' && c.via === 'tubs mesh';
-  const heads = MESH_HEADS.filter(([k]) => canHost || k !== 'shebang');
+  /** @type {MeshHeadChoice['kind'][]} */
+  const heads = canHost ? ['shebang', 'own', 'join'] : ['own', 'join'];
   /** @type {MeshHeadChoice['kind']} */
-  let pick = automatic ? 'shebang' : heads.some(([k]) => k === c.kind) ? c.kind : 'own';
-  const words = h('p', { class: 'muted an-mode-words' });
+  let pick = automatic ? 'shebang' : heads.includes(c.kind) ? c.kind : 'own';
+  const words = h('p', { class: 'muted' });
   const fields = h('div', { class: 'mesh-head-fields' });
   const error = h('div');
   const input = (/** @type {Record<string, unknown>} */ props) => /** @type {HTMLInputElement} */ (h('input', { autocomplete: 'off', spellcheck: false, ...props }));
@@ -11213,7 +11319,7 @@ function meshHeadChooser(v, inst, reload, canHost, active, close) {
   const draw = () => {
     syncSave();
     const same = pick === (automatic ? 'shebang' : c.kind);
-    words.textContent = (MESH_HEADS.find(([k]) => k === pick) ?? MESH_HEADS[0])[2];
+    words.textContent = '';
     error.replaceChildren();
     if (pick === 'shebang') {
       if (legacy) words.textContent = 'Switching to Shebang MESH changes tub addresses and ends active sessions.';
@@ -11235,7 +11341,7 @@ function meshHeadChooser(v, inst, reload, canHost, active, close) {
     save.textContent = same ? 'Join again' : 'Join';
     fields.replaceChildren(
       meshDirectory(serverIn,field('Head address', serverIn, 'Use the head’s dashboard URL.')),
-      field('Join code', codeIn, same ? 'A new code from that head.' : 'Ask for one use per tub.'),
+      field('Join code', codeIn, same ? 'A new code from that head.' : 'Ask for a code with one use per tub.'),
       actions(),
     );
   };
@@ -11267,16 +11373,14 @@ function meshHeadChooser(v, inst, reload, canHost, active, close) {
           h('div', { class: 'actions' }, h('button', { class: 'btn btn-primary', type: 'button', onclick: () => (close(), void submit()) }, 'Move')),
         ])
       : void submit();
-  const seg = h(
-    'div',
-    { class: 'seg mesh-heads', role: 'radiogroup', 'aria-label': 'Where the mesh lives' },
-    ...heads.map(([k, label]) =>
-      h('label', { class: 'seg-opt' }, h('input', { type: 'radio', name: 'mesh-head', value: k, checked: k === pick, onchange: () => ((pick = k), draw()) }), fleet && k === 'shebang' ? icon('network', 16) : meshHeadIcon(k, 16), h('span', {}, fleet && k === 'shebang' ? 'Automatic' : label)),
-    ),
-  );
+  const places = placePicker('mesh-head', heads, pick, active ? (automatic ? 'shebang' : c.kind) : undefined, (kind) => ((pick = kind), draw()), {
+    own: { words: 'Needs an address others can use.' },
+    ...(fleet ? { shebang: { look: 'buoys', title: 'Automatic', words: 'Follows your fleet’s leader.' } } : {}),
+  });
+  places.classList.add('mesh-heads');
   draw();
   return [
-    seg,
+    places,
     words,
     h('form', { class: 'mesh-head-form', onsubmit: (/** @type {SubmitEvent} */ e) => (e.preventDefault(), !save.hidden&&go()) }, fields, error),
   ];
@@ -13908,9 +14012,10 @@ async function settingsSections(redraw, o = {}) {
   // This browser's own choice, so it stays out of the card an agent opens. Someone who
   // asked for less transparency or more contrast never sees the aquarium (style.css).
   if (!o.only && !matchMedia('(prefers-reduced-transparency: reduce), (prefers-contrast: more)').matches) {
-    const swim = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !sea.hidden, 'aria-label': 'Show aquarium', onchange: () => {
-      sea.hidden = !swim.checked;
-      try { localStorage.setItem(AQUARIUM, swim.checked ? 'on' : 'off'); } catch { /* until the page closes */ }
+    const swim = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: swims, 'aria-label': 'Show aquarium', onchange: () => {
+      swims = swim.checked;
+      showSea();
+      try { localStorage.setItem(AQUARIUM, swims ? 'on' : 'off'); } catch { /* until the page closes */ }
     } });
     profile.body.append(identityCard(null, 'Show aquarium', 'Animated background. Saved on this device only.', swim));
   }
@@ -17232,31 +17337,18 @@ function accessPanel(changed) {
     const error = h('div');
     /** @param {'full' | 'scoped'} value @param {string} title @param {string} words */
     const opt = (value, title, words) => {
-      const pic = pictures[value], text = h('span', { class: 'kind-text' }, h('span', { class: 'kind-title' }, title), h('span', { class: 'kind-words' }, words));
-      pic.words(text);
+      const pic = pictures[value];
       pic.set(a.mode === value);
-      return h(
-        'label',
-        { class: 'kind pictured', onpointerenter: () => pic.look(true), onpointerleave: () => pic.look(false) },
-        h('input', {
-          type: 'radio',
-          name: 'access-mode',
-          value,
-          checked: a.chosen && a.mode === value,
-          onchange: async () => {
-            error.replaceChildren();
-            try {
-              await api('PUT', '/v1/access', { mode: value });
-              await draw();
-              changed?.();
-            } catch (err) {
-              error.replaceChildren(errorBox(err));
-            }
-          },
-        }),
-        h('span', { class: 'kind-body' }, pic.el, text),
-        h('span', { class: 'release-on' }, icon('check', 16)),
-      );
+      return pictureChoice({ name: 'access-mode', value, title, words, pic, checked: a.chosen && a.mode === value, change: async () => {
+        error.replaceChildren();
+        try {
+          await api('PUT', '/v1/access', { mode: value });
+          await draw();
+          changed?.();
+        } catch (err) {
+          error.replaceChildren(errorBox(err));
+        }
+      } });
     };
     box.replaceChildren(
       h(
@@ -17747,6 +17839,7 @@ function route() {
     localStorage.setItem('tubd.overview.mode', hash === '#/standard' ? 'standard' : 'advanced');
   }
   const advanced = section === 'overview' && localStorage.getItem('tubd.overview.mode') === 'advanced';
+  const mine = ++visit;
   pageTitle(welcome ? 'Set up' : advanced ? 'Advanced overview' : PAGE_TITLES[section] ?? '');
   stopPolling();
   document.body.dataset.page = welcome ? 'welcome' : section;
@@ -17775,7 +17868,7 @@ function route() {
               : hash.startsWith('#/tubs')
                 ? showTubs()
                 : showOverview(advanced);
-    show.catch((err) => render(errorBox(err)));
+    show.catch((err) => mine === visit && render(errorBox(err)));
     main.focus({ preventScroll: true });
   };
   // Pages cross-fade, and a tub's name carries from the list into its page.
@@ -17807,9 +17900,12 @@ async function start() {
     const setup = await api('GET', '/v1/setup');
     if (setup.embed) sherlockOrigin = setup.embed;
     if (setup.needed) return showSetup(setup.shebang);
-    const me = await fetch('/v1/session', { credentials: 'same-origin' });
-    if (!me.ok) { updateOwner({}); return showSignIn(setup); }
-    updateOwner(await me.json());
+    const me = await api('GET', '/v1/session').catch((err) => {
+      if (err instanceof ApiError) return undefined;
+      throw err;
+    });
+    if (!me) { updateOwner({}); return showSignIn(setup); }
+    updateOwner(me);
     try {
       const started = Number(sessionStorage.getItem('connect-sign-in'));
       sessionStorage.removeItem('connect-sign-in');
@@ -17824,7 +17920,7 @@ async function start() {
       await pullPending();
       pullBusy();
       receiptTimer = window.setInterval(() => {
-        if (!document.hidden && !side.hidden) {
+        if (!away && !document.hidden && !side.hidden) {
           pullReceipts();
           pullPending();
           // Every other time: the list of tubs costs more than the activity feed.

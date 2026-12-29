@@ -132,6 +132,8 @@ export class RelaySettings {
     this.polling=true;
     try {
       await this.refreshForwards();
+      const head=await this.headHost();
+      if (Date.now()-this.checked>=(head?30_000:this.joining?10_000:Infinity)) await this.settle(head).catch(()=>{});
       const result=await this.directory?.nextPair();
       if (this.busy) return;
       await this.lease(result?.guests??[]);
@@ -165,8 +167,32 @@ export class RelaySettings {
     } finally { this.polling=false; }
   }
 
+  // Machines on one account join without anyone approving. With Connect on at both ends pollConnect
+  // does it at once. This does it for the rest, so nothing waits for a person at either end.
+  private joining=false;
+  private checked=0;
+  private tries=new Map<string,number>();
+  private async settle(host:string|undefined) {
+    this.checked=Date.now();
+    const list=await this.directory?.sync(host);
+    this.joining=!host && !!list?.pending;
+    if (this.busy) return;
+    const ready=list?.pending;
+    if (!host) {
+      if (ready?.ready) await this.once(ready.id,{kind:'accept',peer:ready.id,service:ready.service});
+    } else for (const id of list?.asked ?? []) await this.once(id,{kind:'auto',peer:id});
+  }
+  /** Adding a node can restart the broker, so one that keeps failing is left alone. */
+  private async once(id:string,change:Record<string,unknown>) {
+    const n=this.tries.get(id)??0;
+    if (n>=3) return;
+    if (this.tries.size>200) this.tries.clear();
+    this.tries.set(id,n+1);
+    await this.change(change).catch(()=>{});
+  }
+
   heartbeat() {
-    if (this.directory) void this.headHost().then(host=>this.directory?.sync(host)).catch(()=>{});
+    if (this.directory) void this.headHost().then(host=>this.settle(host)).catch(()=>{});
   }
 
   constructor(dir: string, edge: RelaySettings['edge'], hosted: RelaySettings['hosted'], command?: Cmd, directory?: RelaySettings["directory"], allowed: (id:string)=>boolean = () => true, images?: Images) {
@@ -418,9 +444,9 @@ export class RelaySettings {
           await apply().catch(()=>{});
           throw err;
         }
-      } else if (typeof kind==='string' && ['request','approve','deny','accept','cancel','connect','pair','auto','invite','access','revoke','claim','leave'].includes(kind)) {
+      } else if (typeof kind==='string' && ['accept','cancel','connect','pair','auto','invite','access','revoke','claim','leave'].includes(kind)) {
         if (!this.directory) throw new TubError(409,'Instance discovery is unavailable.');
-        if ((kind==='request' || kind==='claim' || kind==='pair' || kind==='accept') && state.privateKind) throw new TubError(409,'Retire the current relay first.');
+        if ((kind==='claim' || kind==='pair' || kind==='accept') && state.privateKind) throw new TubError(409,'Retire the current relay first.');
         if (kind==='invite'||kind==='access'||kind==='revoke') {
           if (state.privateKind!=='own') throw new TubError(409,'Set up a private relay head first.');
           const list=await this.directory.sync(state.member?.host);
@@ -461,6 +487,12 @@ export class RelaySettings {
           if (setup!=='ports') await rm(hosted,{force:true});
         });
         if(kind==='invite'||kind==='access') reset=undefined;
+        if(kind==='pair' && !await this.file('node.json')) {
+          await reset?.();
+          reset=undefined;
+          this.joining=true;
+          return await this.view();
+        }
         if(kind==='claim'){
           const rules=(await this.directory.sync())?.shared;
           const granted=rules?.rules;

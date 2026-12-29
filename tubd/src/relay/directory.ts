@@ -5,7 +5,7 @@ import { TubError } from '../errors.ts';
 import { peerProfile } from '../instance.ts';
 import { checkMember } from './setup.ts';
 
-type Request = { guest?:string; automatic?:boolean; id:string; node:string; name:string; publicKey:string };
+type Request = { guest?:string; automatic?:boolean; id:string; node:string; publicKey:string };
 type Peer={direct?:boolean;id:string;name:string;host:string;profile?:{icon?:string;color?:string;iconUrl?:string}};
 type Listing = {
   id:string;
@@ -18,7 +18,7 @@ type Listing = {
   requests:Request[];
   pending?: {guest?:string;automatic?:boolean;id:string;head:string;host:string;sealed?:string};
 };
-type Saved = {connect?:boolean;sub:string; key:string; privateKey?:string; publicKey?:string};
+type Saved = {connect?:boolean;service?:string;sub:string; key:string; privateKey?:string; publicKey?:string};
 type Member = Parameters<typeof checkMember>[0];
 const label = (id:string) => ({oaepHash:'sha256',oaepLabel:Buffer.from(id)});
 const nodeName = (id:string) => 'tubs-'+id.slice(2);
@@ -27,6 +27,8 @@ export class InstanceDirectory {
   private file:string;
   describe:()=>Promise<{mesh?:string;profile?:import('../instance.ts').InstanceSettings['profile']}> = async()=>({});
   private listening=false;
+  /** How long pressing Connect waits for a head without Shebang Connect. */
+  patience=45_000;
   private lastPicture='';
   // Reuse the normal directory heartbeat. Never start a remote sync on dashboard polls.
   private portraits?: { sub: string; until: number; peers: Pick<Peer, 'name' | 'profile'>[] };
@@ -155,9 +157,17 @@ export class InstanceDirectory {
       this.portraits = { sub: data.sub, until: Date.now() + 300_000,
         peers: [...peers.values()].map(({name, profile}) => ({name, profile})) };
       this.listening=!!(host && data.connect && list.connect);
-      return {shares:list.shares,shared:list.shared,connect:!!(data.connect && list.connect),heads:list.heads, meshHeads:list.meshHeads??[], requests:list.requests.filter(r=>!r.automatic).map(({id,node,name})=>({id,node,name})),
-        pending:list.pending && !list.pending.automatic ? {id:list.pending.id,head:list.pending.head,host:list.pending.host,ready:!!list.pending.sealed}:undefined};
+      return {shares:list.shares,shared:list.shared,connect:!!(data.connect && list.connect),heads:list.heads, meshHeads:list.meshHeads??[], asked:list.requests.filter(r=>!r.automatic && !r.guest).map(r=>r.id),
+        pending:list.pending && !list.pending.automatic ? {id:list.pending.id,host:list.pending.host,ready:!!list.pending.sealed,service:data.service}:undefined};
     });
+  }
+
+  /** Takes the key a head sealed for this machine. */
+  private async accept(id:string,data:Saved,call:(body:Record<string,unknown>)=>Promise<Listing>,join:(raw:string)=>Promise<void>) {
+    const list=await call({op:'sync'}), p=list.pending;
+    if (!p?.sealed || p.automatic || p.guest || p.id!==id || data.sub!==this.owner()) throw new TubError(409,'Refresh your heads.');
+    await this.install(nodeName(list.id),p.host,p.id,p.sealed,data,join);
+    await call({op:'cancel'}).catch(()=>{});
   }
 
   change(b:Record<string,unknown>, host:string|undefined, add:(name:string,guest?:string)=>Promise<Member>, join:(raw:string)=>Promise<void>) {
@@ -182,8 +192,12 @@ export class InstanceDirectory {
         const result=await call({op:b.kind,peer:b.peer,access:b.access,rules:b.rules});
         return result.code;
       }
-      if (b.kind==='request' || b.kind==='pair' || b.kind==='claim') {
-        if (b.kind!=='request' && !data.connect) throw new TubError(409,'Enable Shebang Connect first.');
+      if (b.kind==='pair' || b.kind==='claim') {
+        if (b.kind==='claim' && !data.connect) throw new TubError(409,'Enable Shebang Connect first.');
+        const head=b.kind==='pair' ? (await call({op:'sync'})).heads.find(h=>h.id===b.peer && h.host===b.host) : undefined;
+        if (b.kind==='pair' && (!head || host)) throw new TubError(409,'Refresh your heads.');
+        // The quick exchange needs Connect on both. Without it the head answers on its next check.
+        const op=head && !(head.direct && data.connect) ? 'request' : b.kind;
         if (!data.publicKey) {
           const keys=generateKeyPairSync('rsa',{modulusLength:2048});
           data.privateKey=keys.privateKey.export({type:'pkcs8',format:'pem'}).toString();
@@ -192,8 +206,21 @@ export class InstanceDirectory {
         }
         const code=typeof b.code==='string'?b.code.toLowerCase().replace(/[- ]/g,''):undefined;
         if (b.kind==='claim' && !/^[a-z2-7]{26}$/.test(code??'')) throw new TubError(400,'Enter a complete Connect code.');
-        const list=await call({op:b.kind,code,head:b.peer,expected:b.host,publicKey:data.publicKey});
-        if (b.kind==='request') return;
+        if (op==='request') {
+          data.service=typeof b.service==='string'?b.service:undefined;
+          await this.save(data);
+        }
+        const list=await call({op,code,head:b.peer,expected:b.host,publicKey:data.publicKey});
+        if (op==='request') {
+          const until=Date.now()+this.patience;
+          while (Date.now()<until) {
+            await new Promise(resolve=>setTimeout(resolve,Math.min(3000,this.patience)));
+            const p=(await call({op:'sync'}).catch(()=>undefined))?.pending;
+            if (p?.sealed) { await this.accept(p.id,data,call,join); return; }
+          }
+          // Still asked for: RelaySettings finishes it when the head answers.
+          return;
+        }
         const p=list.pending;
         if (!p?.automatic || host || (b.kind==='claim' ? !p.guest : p.guest || p.head!==b.peer || p.host!==b.host)) throw new TubError(409,'Refresh your heads.');
         try {
@@ -210,13 +237,14 @@ export class InstanceDirectory {
           }
           throw new TubError(409,'The head did not respond. Check Shebang Connect there and retry.');
         } finally { await call({op:'cancel'}).catch(()=>{}); }
-      } else if (b.kind==='cancel' || b.kind==='deny') {
+      } else if (b.kind==='cancel') {
         await call({op:b.kind,request:b.peer});
       } else {
-        const list=await call({op:'sync'});
-        if (b.kind==='approve' || b.kind==='auto') {
+        if (b.kind==='auto') {
+          const list=await call({op:'sync'});
           const r=list.requests.find(r=>r.id===b.peer);
-          if (!host || !r || !!r.automatic!==(b.kind==='auto') || (r.automatic && (!data.connect || !list.connect)) || !/^i_[a-z2-7]{20}$/.test(r.node)) throw new TubError(409,'Refresh the requests on this head.');
+          // Shebang only lists requests from this account, or from a guest holding a code. A guest needs Connect.
+          if (!host || !r || (r.guest && !r.automatic) || (r.automatic && (!data.connect || !list.connect)) || !/^i_[a-z2-7]{20}$/.test(r.node)) throw new TubError(409,'Refresh the requests on this head.');
           const member=await add(nodeName(r.node),r.guest);
           if (member.host!==host || member.routes.length || member.control) throw new TubError(409,'Only nodes without port grants can join automatically.');
           const sealed=publicEncrypt({key:createPublicKey({key:Buffer.from(r.publicKey,'base64'),format:'der',type:'spki'}),...label(r.id)},
@@ -224,10 +252,8 @@ export class InstanceDirectory {
           if (data.sub!==this.owner()) throw new TubError(409,'Account changed.');
           await call({op:'approve',request:r.id,sealed});
         } else {
-          const p=list.pending;
-          if (!p?.sealed || p.automatic || data.sub!==this.owner() || !data.privateKey || p.id!==b.peer || p.host!==b.host || host) throw new TubError(409,'Refresh and review the approved head.');
-          await this.install(nodeName(list.id),p.host,p.id,p.sealed,data,join);
-          await call({op:'cancel'}).catch(()=>{});
+          if (host) throw new TubError(409,'Refresh your heads.');
+          await this.accept(String(b.peer),data,call,join);
         }
       }
     });

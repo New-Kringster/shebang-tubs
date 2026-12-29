@@ -16,7 +16,7 @@ try {
     assert.equal(await p.locator('.svc-inc').getByRole('button',{name:/^Set up /}).count(),4);
     assert.equal(await p.locator(':is([data-section=mesh], [data-section=relay]) [role=switch]').count(),0);
     await p.click('.mesh-setup-open');
-    await p.locator('.mesh-heads .seg-opt').last().click();
+    await p.locator('.mesh-heads .kind').last().click();
     await p.locator('.head-choice').first().click();
     assert.equal(await p.locator('.mesh-head-fields details input').inputValue(),'https://studio.example.com');
     await p.keyboard.press('Escape');

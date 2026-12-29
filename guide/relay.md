@@ -217,8 +217,8 @@ stops discovery. Remove any existing grants separately on the head.
 
 In Settings → Your account → Shebang services, enable Shebang Connect on the head and
 the instance joining it. Each lists its name, picture and available
-heads on the same account. In App services, press Set up on MQTT or TURN → Hosted Heads,
-select the connected head and choose Use this head. Leave the head running.
+heads on the same account. In App services, press Set up on MQTT or TURN → Another Tubs,
+select the connected head and press Connect. Leave the head running.
 It checks for connections every five seconds, even with the dashboard closed,
 and encrypts the relay credentials for the joining instance. Adding a node
 can briefly reconnect the broker. No TCP or UDP port is granted.
@@ -260,8 +260,8 @@ after 15 minutes. Create another share for each additional friend.
   limits count peers. Allow the assigned port through the
   firewall. Web addresses need no additional public ports.
 
-On the receiving instance, enter the code in Sharing or under Hosted Heads
-in relay setup. For web or port forwarding, open Sharing, select an ungated
+On the receiving instance, enter the code in Sharing or under Another Tubs
+in the service's setup. For web or port forwarding, open Sharing, select an ungated
 public tub and publish it. For TCP or UDP also choose its container port.
 The dashboard must be able to reach the tub on the edge network.
 
@@ -269,19 +269,24 @@ The owner can edit or revoke each grant in Sharing. The head renews access
 through Connect and stops serving guests when its lease expires. Already
 issued TURN credentials can remain valid until they expire.
 
-### Heads without automatic pairing
+### Join another of your machines
 
-1. Open Settings → App services, press Set up on MQTT or TURN → Hosted Heads. Select a head and request access.
-2. On that head, open App services and refresh. Check the six-character
-   request code against the requesting instance before approving. Adding a
-   node can briefly interrupt the MQTT broker.
-3. On the requesting instance, check approval and choose Join head. The two
-   machines exchange the node credentials encrypted for that instance.
-   Deployments can now request MQTT and TURN. No TCP or UDP ports are granted.
+Open Settings → App services. Press Set up on MQTT or TURN, choose Another
+Tubs, select a head and press Connect.
 
-The directory hides instances after five minutes without a check-in.
-Requests last 15 minutes. For other accounts or private installations, choose
-Set up manually and follow the SSH invitation instructions above.
+Signing both machines in to the same Shebang account is the approval.
+Connecting takes seconds with Shebang Connect on at both ends, otherwise about
+30 seconds. On a head with an older Tubs version, approve the matching
+six-character request code in its App services within 15 minutes.
+
+Node credentials are encrypted for the joining machine. Adding a node can
+briefly interrupt the MQTT broker. No TCP or UDP ports are granted. Press
+Revoke on the head to remove a machine.
+
+The directory hides machines with Shebang Connect switched off and machines
+that have not checked in for five minutes. For other accounts, use a Connect
+code. For private installations, choose Use SSH and follow the SSH invitation
+instructions above.
 
 ## Service switches
 
@@ -294,9 +299,9 @@ mappings. Web addresses continue to use the hosted connector.
 
 ## Setup and connected apps
 
-Choose Setup on a service to host it here, select one of your account's
-available heads, or use Shebang Services when eligible. For a private
-installation, expand Set up manually under Hosted Heads. Mesh heads advertise
+Press Set up on a service and choose where it runs: Shebang when eligible,
+This machine, or Another Tubs for one of your account's available heads. For a
+private installation, open Use SSH under Another Tubs. Mesh heads advertise
 their HTTPS dashboard address and still require a join code. A head shares
 its instance name, picture and service address with the account directory.
 

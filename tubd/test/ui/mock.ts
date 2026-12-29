@@ -46,6 +46,7 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { TubError } from '../../src/errors.ts';
 import { listDir, readText, writeText } from '../../src/files.ts';
 import { suggestName } from '../../src/names.ts';
 import { HOUSE_RULES } from '../../src/house-rules.ts';
@@ -526,6 +527,8 @@ const layouts = new Map<string, unknown>();
  * wording tub uses all three).
  */
 export interface MockOptions {
+  /** Takes every change unchecked. The wording tub has only tubd's folder, and the checks read the rest of the repo. */
+  unchecked?: boolean;
   mode?: string;
   web?: string;
   host?: string;
@@ -576,6 +579,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
   const web = await WebAssets.load(opts.web ?? WEB);
   // The beta build's files (blue marks, the page tagged beta), for the beta screens.
   const webBeta = await WebAssets.load(opts.web ?? WEB, { beta: true });
+  const registry = opts.unchecked ? undefined : (await import('../../src/actions/catalog/index.ts')).registry;
   const files = await fixture();
   const all = tubs();
   const providers = {
@@ -651,13 +655,28 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' });
       res.end(JSON.stringify(body));
     };
+    let sent: string | undefined;
     const body = async () => {
-      let t = '';
-      for await (const c of req) t += c;
-      return t ? (JSON.parse(t) as Record<string, unknown>) : {};
+      if (sent === undefined) {
+        sent = '';
+        for await (const c of req) sent += c;
+      }
+      return sent ? (JSON.parse(sent) as Record<string, unknown>) : {};
     };
     const p = u.pathname.replace('/v1/mesh/hosted/', '/v1/mesh/head/');
     if (opts.extra && (await opts.extra(req, res, u))) return;
+    // A change is checked as tubd checks it, so the dashboard can't send here what tubd would refuse.
+    if (registry && req.method !== 'GET' && (!req.headers['content-type'] || req.headers['content-type'].includes('json'))) {
+      const hit = registry.match(req.method ?? '', u.pathname);
+      if (hit && hit !== 'method' && !hit.action.body) {
+        try {
+          registry.input(hit.action, req.method ?? '', { path: hit.path, query: u.searchParams, body: await body() });
+        } catch (err) {
+          if (err instanceof TubError) return json(err.status, { error: err.message });
+          throw err;
+        }
+      }
+    }
     // Preview the labels exposed by the Electron host. This test-only page
     // has no preload, local files, machine list or Desktop privileges.
     if (req.method === 'GET' && p === '/' && (mode === 'workspace' || mode === 'workspace-linked')) {
@@ -1053,8 +1072,8 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       if (p === '/v1/relay/settings') return json(200,{configured:mode==='relay-host'?['mqtt','turn','ports']:mode==='relay-beta'?['ports']:[],switches:{mqtt:mode==='relay-host',turn:mode==='relay-host',ports:mode==='relay-beta'||mode==='relay-host'||!mode},beta:mode!=='public',tls:false,members:[],targets:['notes'],relayName:'demo',
         ...(mode==='relay-connect'?{directory:{connect:true,instances:[{name:'Studio',host:'relay.example.com',profile:{iconUrl:'/brands/instance-hat.svg'}},{name:'Home',profile:{icon:'house',color:'#3eb9a6'}}],heads:[{id:'east',direct:true,name:'Studio',host:'relay.example.com',profile:{iconUrl:'/brands/instance-hat.svg'}}]}}:{}),
         ...(mode==='relay-directory'||mode==='mesh-off' ? {directory:{heads:[{id:'east',name:'Studio',host:'relay.example.com',profile:{iconUrl:'/brands/instance-hat.svg'}},{id:'west',name:'Home',host:'home.example.com',profile:{icon:'house',color:'#3eb9a6'}}],meshHeads:[{id:'studio',name:'Studio',host:'https://studio.example.com',profile:{iconUrl:'/brands/instance-hat.svg'}}]}} : {}),
-        ...(mode==='relay-wait' || mode==='relay-ready' ? {directory:{pending:{id:'r_f4hmks',host:'relay.example.com',ready:mode==='relay-ready'}}} : {}),
-        ...(mode==='relay-host' ? {directory:{requests:[{id:'r_f4hmks',name:'Workshop',node:'i_example'}]},kind:'own',privateKind:'own',member:{host:'relay.example.com',name:'head',routes:[]},ip:'203.0.113.12',members:[{name:'studio',routes:[{type:'tcp',remotePort:30001,localPort:20001}],control:7001}]} : {}),
+        ...(mode==='relay-wait' ? {directory:{pending:{id:'r_f4hmks',host:'relay.example.com',ready:false,service:'broker'}}} : {}),
+        ...(mode==='relay-host' ? {kind:'own',privateKind:'own',member:{host:'relay.example.com',name:'head',routes:[]},ip:'203.0.113.12',members:[{name:'studio',routes:[{type:'tcp',remotePort:30001,localPort:20001}],control:7001}]} : {}),
         ...(mode==='relay-join' ? {invitation:{name:'studio',host:'relay.example.com',approval:'example',routes:[{type:'udp',remotePort:30002,localPort:20002}]}} : {})});
       if (p === '/v1/relay/ports') return json(200,[]);
       if (p === '/v1/mesh/head' && req.method === 'PUT') {

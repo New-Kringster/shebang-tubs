@@ -86,6 +86,7 @@ async function readEdits(): Promise<unknown[]> {
 await mkdir(DATA, { recursive: true });
 const web = await webWithEditor();
 const mock = await startMock(PORT, {
+  unchecked: true,
   web,
   host: '0.0.0.0',
   extra: async (req, res, url) => {
