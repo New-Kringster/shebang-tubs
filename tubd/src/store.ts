@@ -224,6 +224,8 @@ interface StagedDeploy {
   askFirst?: boolean;
   /** Data that comes with it (a restore): checked with that .env, and put in place only once nothing can refuse the version. */
   data?: RestoredData;
+  /** Whoever asked for it raises the alert when it fails: there is more to say (settle). */
+  quiet?: boolean;
   /** The template it comes from: marked tested once it is up. */
   template?: string;
 }
@@ -2887,7 +2889,7 @@ export class TubStore {
       for (const i of err instanceof TubError ? (err.issues ?? []) : []) log.step(`${i.level === 'error' ? 'Error' : 'Warning'}${i.service ? ` (${i.service})` : ''}: ${i.message}`);
       await log.finish({ ok: false, error: (err as Error).message });
       const ev = opts.preview ? 'preview.failed' : 'deploy.failed';
-      void this.cfg.alerts?.emit(ev, {
+      if (!opts.quiet) void this.cfg.alerts?.emit(ev, {
         tub: opts.preview?.of ?? name,
         title: opts.preview ? `The preview of ${opts.preview.pr ? `#${opts.preview.pr}` : opts.preview.branch} for ${opts.preview.of} would not deploy` : `${name} would not deploy`,
         detail: `${(err as Error).message}\nIts log: GET /v1/tubs/${name}/deploys/${log.id}`,
@@ -3320,8 +3322,9 @@ export class TubStore {
   /**
    * After a deploy: with `wait`, waits until the tub is up or has failed; with
    * onFailure revert, a tub that fails goes back to the version before (its
-   * data stays as it is now). Each deploy can choose; the default is to keep
-   * the new version and not wait.
+   * data stays as it is now), or the alert says what is in place when that
+   * fails too. Each deploy can choose; the default is to keep the new version
+   * and not wait.
    */
   async settle<R extends DeployResult>(name: string, result: R, opts: { wait?: boolean; onFailure?: 'keep' | 'revert'; timeoutMs?: number; by?: string }): Promise<R & { health?: HealthWait; reverted?: DeployResult & { from: string } }> {
     if (!opts.wait && opts.onFailure !== 'revert') return result;
@@ -3330,7 +3333,21 @@ export class TubStore {
     if (health.state === 'healthy' || health.state === 'setup' || opts.onFailure !== 'revert' || result.created) return { ...result, health };
     const before = (await this.versions(name, 5)).versions.find((v) => v.sha !== result.version);
     if (!before) return { ...result, health };
-    const reverted = await this.revert(name, before.sha, opts.by);
+    const reverted = await this.revert(name, before.sha, opts.by, true).catch(async (failed: unknown) => {
+      const err = failed instanceof Error ? failed : new Error(String(failed));
+      const version = (await this.state.read()).tubs[name]?.version;
+      const left = version === result.version ? 'The version that failed is still in place' : `${before.short} is in place now, but its deploy failed`;
+      const title = `${name} failed after its deploy and could not go back to ${before.short}`;
+      const issues = (err instanceof TubError ? err.issues ?? [] : []).map((i) => `${i.service ? `${i.service}: ` : ''}${i.message}`);
+      void this.cfg.alerts?.emit('deploy.failed', {
+        tub: name,
+        title,
+        detail: `${health.reason ?? health.state}\nGoing back failed: ${[err.message, ...issues].join(': ')}\n${left}\nLogs: GET /v1/tubs/${name}/deploys`,
+        key: `deploy.failed:${name}`,
+      });
+      err.message = `${title}: ${err.message}. ${left}`;
+      throw err;
+    });
     void this.cfg.alerts?.emit('deploy.failed', {
       tub: name,
       title: `${name} failed after its deploy, so it went back to ${before.short}`,
@@ -3403,15 +3420,15 @@ export class TubStore {
    * data stays as it is (a snapshot of it is taken first), and the revert is
    * itself a new version, so it can be undone the same way.
    */
-  revert(name: string, ref: string, by?: string): Promise<DeployResult> {
+  revert(name: string, ref: string, by?: string, quiet?: boolean): Promise<DeployResult> {
     return this.busy(name, 'reverting', async () => {
       await this.known(name);
       const sha = await this.history.resolve(name, ref);
-      return this.deployVersion(name, sha, { by, reason: 'revert' });
+      return this.deployVersion(name, sha, { by, reason: 'revert', quiet });
     });
   }
 
-  private async deployVersion(name: string, sha: string, opts: { by?: string; reason?: SnapshotReason; data?: RestoredData; message?: string; fresh?: { noCache?: boolean } }): Promise<DeployResult> {
+  private async deployVersion(name: string, sha: string, opts: { by?: string; reason?: SnapshotReason; data?: RestoredData; quiet?: boolean; message?: string; fresh?: { noCache?: boolean } }): Promise<DeployResult> {
     const subject = (await this.history.git(name, ['log', '-1', '--format=%s', sha])).trim();
     const staging = this.stagingDir(name);
     await mkdir(staging, { recursive: true });
@@ -3431,6 +3448,7 @@ export class TubStore {
         by: opts.by,
         reason: opts.reason,
         data: opts.data,
+        quiet: opts.quiet,
         facts: await this.factsOf(name, sha, subject),
       });
     } finally {

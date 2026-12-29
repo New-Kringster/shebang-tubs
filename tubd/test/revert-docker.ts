@@ -62,6 +62,20 @@ try {
   await new Promise((res) => setTimeout(res, 200));
   const feed = await alerts.get();
   assert.match(feed.recent[0]!.title, /backy failed after its deploy, so it went back to/);
+
+  step('and says so when that version cannot start any more');
+  await writeFile(path.join(src, 'compose.yaml'), good.replace('v1', 'v3').replace('["sh", "-c"', '["${SHELL_NAME}", "-c"'));
+  await writeFile(path.join(src, '.env'), 'SHELL_NAME=sh\n');
+  const v3 = await store.settle('backy', await store.deploy('backy', await zipOf(), undefined, 'agent'), { wait: true, timeoutMs: 60_000 });
+  assert.equal(v3.health?.state, 'healthy', JSON.stringify(v3.health));
+  await writeFile(path.join(src, 'compose.yaml'), bad.replace('exit 4', 'exit 6'));
+  const worse = await store.deploy('backy', await zipOf(), undefined, 'agent');
+  await writeFile(path.join(root, 'tubs', 'backy', '.env'), 'SHELL_NAME=gone\n');
+  const short = v3.version!.slice(0, 7);
+  await assert.rejects(store.settle('backy', worse, { onFailure: 'revert', timeoutMs: 60_000, by: 'agent' }), new RegExp(`^Error: backy failed after its deploy and could not go back to ${short}: [^]*\\. ${short} is in place now, but its deploy failed$`));
+  await new Promise((res) => setTimeout(res, 200));
+  const open = (await alerts.get()).recent[0]!;
+  assert.equal(open.title, `backy failed after its deploy and could not go back to ${short}`);
   console.log('ok');
 } finally {
   await store.remove('backy').catch(() => undefined);

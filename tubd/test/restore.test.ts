@@ -7,7 +7,7 @@ import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { parse } from 'yaml';
 import type { TubError } from '../src/errors.ts';
-import { TubStore, type HealthWait } from '../src/store.ts';
+import { TubStore, type DeployResult, type HealthWait } from '../src/store.ts';
 
 const roots: string[] = [];
 after(() => Promise.all(roots.map((d) => rm(d, { recursive: true, force: true }))));
@@ -112,6 +112,42 @@ describe('a deploy', () => {
     err = await t.failed(t.deploy('four', { '.env.preview': { link: '../preview.env' } }, { preview: { of: 'app', branch: 'b' } }));
     assert.deepEqual(err.issues!.map((i) => i.message), [`.env.preview ${leaves}`]);
     assert.equal(await t.read('code'), 'three');
+  });
+});
+
+describe('a deploy that fails after its start', () => {
+  /** Deploys "three", which fails once it runs, set to go back by itself. */
+  async function fails(t: Awaited<ReturnType<typeof setup>>) {
+    const version = await t.deploy('three');
+    t.priv.waitHealthy = async () => ({ state: 'failed', service: 'web', reason: 'web keeps restarting', services: [], ms: 1 });
+    t.alerts.length = 0;
+    return () => t.store.settle('notes', { name: 'notes', created: false, version } as DeployResult, { onFailure: 'revert' });
+  }
+
+  it('is said to be still there when the version before is refused', async () => {
+    const t = await setup();
+    const sha = await t.recorded('linked', { 'compose.yaml': 'services: { web: { image: a, env_file: app.env } }\n', 'app.env': { link: '../app.env' } });
+    const settle = await fails(t);
+    const err = await t.failed(settle());
+    assert.equal(await t.read('code'), 'three');
+    const title = `notes failed after its deploy and could not go back to ${sha.slice(0, 7)}`;
+    const leaves = 'web: env_file app.env is a link out of the tub folder, so it would not travel with the tub';
+    assert.deepEqual(t.alerts.map((a) => [a.title, a.detail]), [[title, `web keeps restarting\nGoing back failed: the tub did not pass checks: ${leaves}\nThe version that failed is still in place\nLogs: GET /v1/tubs/notes/deploys`]]);
+    assert.equal(err.message, `${title}: the tub did not pass checks. The version that failed is still in place`);
+    assert.equal(err.status, 422);
+    assert.equal(err.issues!.length, 1);
+  });
+
+  it('is said to be gone when the version before took its place and failed too', async () => {
+    const t = await setup();
+    const settle = await fails(t);
+    t.now.broken.add('two');
+    const err = await t.failed(settle());
+    assert.equal(await t.read('code'), 'two');
+    const short = t.two.slice(0, 7);
+    assert.equal(err.message, `notes failed after its deploy and could not go back to ${short}: two does not start. ${short} is in place now, but its deploy failed`);
+    assert.equal(t.alerts.length, 1);
+    assert.match(t.alerts[0]!.detail!, new RegExp(`^${short} is in place now, but its deploy failed$`, 'm'));
   });
 });
 
