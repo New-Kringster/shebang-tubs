@@ -1,0 +1,219 @@
+// Git repositories inside a tub's folder: from an upload, a vendored library,
+// or made there by the app itself. Their files are part of the tub's versions
+// like any other. Each one here has settings no git can read, so a version
+// can only be made by leaving them alone.
+import assert from 'node:assert/strict';
+import { appendFile, chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { TubCompose } from '../src/compose.ts';
+import { History } from '../src/history.ts';
+import { run } from '../src/run.ts';
+
+const WHO = { GIT_AUTHOR_NAME: 'dev', GIT_AUTHOR_EMAIL: 'dev@example.com', GIT_COMMITTER_NAME: 'dev', GIT_COMMITTER_EMAIL: 'dev@example.com' };
+
+let root: string;
+let n = 0;
+before(async () => {
+  root = await mkdtemp(path.join(os.tmpdir(), 'tubd-nested-'));
+});
+after(() => rm(root, { recursive: true, force: true }));
+
+/** A tub's folder and its history. */
+async function tub() {
+  const name = `t${++n}`;
+  const dir = path.join(root, name);
+  await mkdir(dir);
+  await writeFile(path.join(dir, 'compose.yaml'), 'services: {}\n');
+  const h = new History(path.join(root, `state-${name}`));
+  const save = async (message: string) => {
+    await writeFile(path.join(dir, 'note'), message);
+    return (await h.commit(name, dir, message))!;
+  };
+  const files = async (sha = 'refs/heads/main') => (await h.git(name, ['ls-tree', '-r', '--name-only', sha])).trim().split('\n').filter((f) => !['compose.yaml', 'note'].includes(f));
+  const spoil = (at: string) => appendFile(path.join(dir, at, '.git', 'config'), '[broken\n');
+  /** Makes a folder of the tub a repository with a file in it. */
+  const repo = async (at: string, opts: { empty?: boolean; sound?: boolean } = {}) => {
+    const to = path.join(dir, at);
+    await mkdir(to, { recursive: true });
+    await writeFile(path.join(to, 'lib.js'), 'one\n');
+    await run('git', ['init', '-q', to]);
+    if (!opts.empty) {
+      await run('git', ['-C', to, 'add', 'lib.js']);
+      await run('git', ['-C', to, 'commit', '-q', '-m', 'lib'], { env: WHO });
+    }
+    if (!opts.sound) await spoil(at);
+  };
+  return { name, dir, h, save, files, repo, spoil };
+}
+
+describe('a repository inside a tub\'s folder', () => {
+  it('is recorded file by file, at any depth', async () => {
+    const t = await tub();
+    await t.repo('vendor/lib');
+    await t.repo('vendor/lib/deps/inner');
+    await t.save('deploy');
+    const all = ['vendor/lib/deps/inner/lib.js', 'vendor/lib/lib.js'];
+    assert.deepEqual(await t.files(), all);
+    await writeFile(path.join(t.dir, 'vendor', 'lib', 'lib.js'), 'two\n');
+    await writeFile(path.join(t.dir, 'vendor', 'lib', 'new.js'), 'new\n');
+    const second = await t.save('edit');
+    assert.deepEqual(await t.files(), [...all, 'vendor/lib/new.js']);
+    await rm(path.join(t.dir, 'vendor', 'lib', 'lib.js'));
+    await t.save('edit again');
+    assert.deepEqual(await t.files(), [all[0], 'vendor/lib/new.js']);
+    // Going back brings its files, without its .git.
+    const out = path.join(root, `${t.name}-out`);
+    await mkdir(out);
+    await t.h.extract(t.name, second, out);
+    assert.equal(await readFile(path.join(out, 'vendor', 'lib', 'lib.js'), 'utf8'), 'two\n');
+    assert.deepEqual((await readdir(path.join(out, 'vendor', 'lib'))).sort(), ['deps', 'lib.js', 'new.js']);
+  });
+
+  it('is found when it appears after the tub was deployed', async () => {
+    const t = await tub();
+    await mkdir(path.join(t.dir, 'config'));
+    await writeFile(path.join(t.dir, 'config', 'app.conf'), 'x\n');
+    await t.save('deploy');
+    await t.repo('config');
+    await t.repo('config/made/later');
+    // The tub's folder itself, too.
+    await t.repo('.');
+    await t.save('edit');
+    await t.save('edit again');
+    assert.deepEqual(await t.files(), ['config/app.conf', 'config/lib.js', 'config/made/later/lib.js', 'lib.js']);
+  });
+
+  it('may have no commit yet, or a name git writes in its own way', async () => {
+    const t = await tub();
+    await t.repo('fresh', { empty: true });
+    await t.repo('two\nlines "é"');
+    // A name that is not UTF-8, as an app can make one.
+    await t.repo('raw');
+    await run('sh', ['-c', 'mv raw "$(printf \'caf\\351\')"'], { cwd: t.dir });
+    await t.save('deploy');
+    await t.save('edit');
+    assert.deepEqual(await t.files(), ['"caf\\351/lib.js"', 'fresh/lib.js', '"two\\nlines \\"\\303\\251\\"/lib.js"']);
+  });
+
+  it('may keep its .git somewhere else: a file that names it, or a link', async () => {
+    const t = await tub();
+    for (const [at, how] of [['named', 'file'], ['linked', 'link']] as const) {
+      const dir = path.join(t.dir, at);
+      await t.repo(at);
+      const store = path.join(root, `${t.name}-${at}-store`);
+      await rename(path.join(dir, '.git'), store);
+      if (how === 'file') await writeFile(path.join(dir, '.git'), `gitdir: ${store}\n`);
+      else await symlink(store, path.join(dir, '.git'));
+    }
+    await t.save('deploy');
+    await t.save('edit');
+    await t.save('edit again');
+    assert.deepEqual(await t.files(), ['linked/lib.js', 'named/lib.js']);
+  });
+
+  it('is left out in any letter case, and does not keep the rest from being recorded', async () => {
+    const t = await tub();
+    for (const spelling of ['.GIT', '.Git']) {
+      const dir = path.join(t.dir, spelling.slice(1));
+      await t.repo(spelling.slice(1));
+      await rename(path.join(dir, '.git'), path.join(dir, spelling));
+    }
+    await t.repo('top');
+    await rename(path.join(t.dir, 'top', '.git'), path.join(t.dir, '.GIT'));
+    await t.save('deploy');
+    await t.save('edit');
+    assert.deepEqual(await t.files(), ['GIT/lib.js', 'Git/lib.js', 'top/lib.js']);
+  });
+
+  it('from before its files were recorded gets them in the next version', async () => {
+    const t = await tub();
+    const first = await t.save('deploy');
+    // As versions were made then: git records a link to the repository, not its files.
+    await t.repo('vendor/lib', { sound: true });
+    const gd = ['--git-dir', t.h.gitDir(t.name)];
+    await run('git', [...gd, '--work-tree', t.dir, 'add', '-A', '--', '.']);
+    const tree = (await run('git', [...gd, 'write-tree'])).trim();
+    const old = (await run('git', [...gd, 'commit-tree', tree, '-p', first, '-m', 'from before'], { env: WHO })).trim();
+    await run('git', [...gd, 'update-ref', 'refs/heads/main', old]);
+    assert.match(await t.h.git(t.name, ['ls-files', '-s']), /^160000 /m);
+    await t.spoil('vendor/lib');
+    // Fetching from GitHub reads the same index.
+    const remote = path.join(root, `${t.name}-remote.git`);
+    await run('git', ['init', '-q', '--bare', remote]);
+    await t.h.git(t.name, ['push', '-q', '--', remote, `${old}:refs/heads/main`]);
+    await t.h.git(t.name, ['fetch', '-q', '--', remote, '+refs/heads/main:refs/remotes/github/main']);
+
+    await t.save('edit');
+    assert.deepEqual(await t.files(), ['vendor/lib/lib.js']);
+    await t.save('edit again');
+    assert.doesNotMatch(await t.h.git(t.name, ['ls-files', '-s']), /^160000 /m);
+    assert.deepEqual((await t.h.list(t.name)).map((v) => v.message), ['edit again', 'edit', 'from before', 'deploy']);
+  });
+
+  it('keeps its own ignored files out, and the tub\'s ignored folders stay out whole', async () => {
+    const t = await tub();
+    await t.repo('vendor/lib');
+    await writeFile(path.join(t.dir, 'vendor', 'lib', '.gitignore'), 'secret.txt\n');
+    await writeFile(path.join(t.dir, 'vendor', 'lib', 'secret.txt'), 'x\n');
+    await t.repo('node_modules/dep');
+    await writeFile(path.join(t.dir, '.gitignore'), 'node_modules/\n');
+    await t.repo('data/work');
+    await t.save('deploy');
+    await t.save('edit');
+    assert.deepEqual(await t.files(), ['.gitignore', 'vendor/lib/.gitignore', 'vendor/lib/lib.js']);
+  });
+});
+
+describe('recording a tub\'s folder', () => {
+  it('stops at a folder made to nest repositories without end', async () => {
+    const t = await tub();
+    const deep = (levels: number) => Array.from({ length: levels }, () => 'a').join('/');
+    await t.repo(deep(30));
+    for (let i = 1; i < 30; i++) await writeFile(path.join(t.dir, deep(i), '.git'), `gitdir: ${path.join(t.dir, deep(30), '.git')}\n`);
+    await assert.rejects(t.save('deploy'), /too many git repositories inside each other/);
+    await rm(path.join(t.dir, 'a'), { recursive: true });
+    await t.save('edit');
+    assert.deepEqual(await t.files(), []);
+  });
+
+  it('doesn\'t depend on the git settings of whoever runs tubd', async () => {
+    const t = await tub();
+    const home = path.join(root, 'home');
+    await mkdir(home);
+    await writeFile(path.join(home, 'ignore'), '*.log\n');
+    await writeFile(path.join(home, '.gitconfig'), `[filter "x"]\n\tclean = tr a-z A-Z\n[core]\n\texcludesFile = ${home}/ignore\n`);
+    await writeFile(path.join(t.dir, '.gitattributes'), '* filter=x\n');
+    await writeFile(path.join(t.dir, 'app.log'), 'kept\n');
+    const was = process.env.HOME;
+    process.env.HOME = home;
+    try {
+      await t.save('deploy');
+      await t.save('edit');
+    } finally {
+      process.env.HOME = was;
+    }
+    assert.deepEqual(await t.files(), ['.gitattributes', 'app.log']);
+    assert.equal(await t.h.git(t.name, ['show', 'refs/heads/main:app.log']), 'kept\n');
+  });
+});
+
+describe('building a tub\'s images', () => {
+  it('takes the folder as it is, without git\'s view of it', async () => {
+    const t = await tub();
+    const bin = path.join(root, 'bin');
+    await mkdir(bin);
+    await writeFile(path.join(bin, 'docker'), '#!/bin/sh\necho "git info: $BUILDX_GIT_INFO, for $TUB_NAME"\n');
+    await chmod(path.join(bin, 'docker'), 0o755);
+    const was = process.env.PATH;
+    process.env.PATH = `${bin}:${was}`;
+    try {
+      const c = new TubCompose(t.name, t.dir, path.join(root, 'override.yaml'), { TUB_NAME: t.name });
+      assert.equal((await c.build(['app'])).trim(), `git info: 0, for ${t.name}`);
+      assert.equal((await c.runOnce('restore', 'app')).trim().split('\n').at(-1), `git info: 0, for ${t.name}`);
+    } finally {
+      process.env.PATH = was;
+    }
+  });
+});

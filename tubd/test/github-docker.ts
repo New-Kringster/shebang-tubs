@@ -6,7 +6,7 @@
 // the container and what a template export leaves out. Run: node test/github-docker.ts
 // (needs Docker, git, 7z and nginx:1.27-alpine; takes about a minute).
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { GitHub } from '../src/github.ts';
@@ -133,6 +133,25 @@ try {
   assert.equal(await remoteFile('README.md'), 'outside the tub', 'the rest of the repository stays');
   await poll();
   assert.equal(await page(first.port!), 'v3', 'tubd does not redeploy its own push');
+
+  step('a library that is a git repository deploys file by file');
+  const lib = path.join(src, 'site', 'vendor', 'lib');
+  await mkdir(lib, { recursive: true });
+  await writeFile(path.join(lib, 'lib.js'), 'one\n');
+  await run('git', ['init', '-q', lib]);
+  // Settings no git can read: only its files count.
+  await appendFile(path.join(lib, '.git', 'config'), '[broken\n');
+  const vendored = await store.deploy('ghsite', await zipOf(src), undefined, 'agent');
+  assert.deepEqual(vendored.warnings.filter((w) => /history|pushed/.test(w.message)), []);
+  assert.equal(await remoteFile('apps/site/site/vendor/lib/lib.js'), 'one');
+  await writeFile(path.join(lib, 'lib.js'), 'two\n');
+  await store.deploy('ghsite', await zipOf(src), undefined, 'agent');
+  assert.equal(await remoteFile('apps/site/site/vendor/lib/lib.js'), 'two');
+  await store.revert('ghsite', vendored.version!, 'owner');
+  assert.equal(await readFile(path.join(root, 'tubs', 'ghsite', 'site', 'vendor', 'lib', 'lib.js'), 'utf8'), 'one\n');
+  await rm(path.join(src, 'site', 'vendor'), { recursive: true });
+  await store.deploy('ghsite', await zipOf(src), undefined, 'agent');
+  assert.equal(await page(first.port!), 'v3');
 
   step('an upload never overwrites a push tubd has not deployed');
   await git('pull', '-q', '--rebase', 'origin', 'main');

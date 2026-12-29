@@ -67,7 +67,8 @@ export class TubCompose {
   unanswered: ReadonlySet<string> | undefined;
 
   private async exec(args: string[], input?: string, onOutput?: (chunk: string) => void): Promise<string> {
-    const env: Record<string, string> = { ...this.env };
+    // A tub is built as the folder of files it is: Docker's build tools don't look for a git repository around it.
+    const env: Record<string, string> = { ...this.env, BUILDX_GIT_INFO: '0' };
     for (;;) {
       try {
         return await run('docker', [...this.base(), ...args], { cwd: this.tubDir, env, input, ...(onOutput ? { onOutput } : {}) });

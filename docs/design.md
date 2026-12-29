@@ -1087,6 +1087,11 @@ upload (the data stays, `.env` merges), and is itself a new version. A tub
 from before 0.22.0 gets its current folder as a first version before its
 first change.
 
+A git repository inside the tub's folder, such as a vendored library, is
+recorded file by file like any other folder, without its `.git`. Only the
+settings of tubd's own repository apply. `History.stage()` is the only place
+git is given a tub's folder.
+
 **Deploys from a folder.** `deploy()` unpacks the zip and hands the folder
 to `deployStaged()`; a revert and a GitHub commit hand it a folder too. So
 every path runs the same checks, port allocation, sign-in sync and swap.

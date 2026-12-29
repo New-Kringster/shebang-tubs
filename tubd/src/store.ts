@@ -4105,14 +4105,12 @@ export class TubStore {
     if (src.dir) {
       const tmp = await tempDir('tubd-publish-');
       try {
+        // An index of its own, and no folder: this only puts one tree inside another.
         const env = { GIT_INDEX_FILE: path.join(tmp, 'index') };
-        const work = path.join(tmp, 'work');
-        await mkdir(work);
-        await this.history.git(name, parent ? ['read-tree', parent] : ['read-tree', '--empty'], { env, tubDir: work });
-        const inDir = await this.history.git(name, ['ls-files', '-z', '--', src.dir], { env, tubDir: work });
-        if (inDir) await this.history.git(name, ['update-index', '-z', '--force-remove', '--stdin'], { env, tubDir: work, input: inDir });
-        await this.history.git(name, ['read-tree', `--prefix=${src.dir}/`, tubTree], { env, tubDir: work });
-        tree = (await this.history.git(name, ['write-tree'], { env, tubDir: work })).trim();
+        await this.history.git(name, parent ? ['read-tree', parent] : ['read-tree', '--empty'], { env });
+        await this.history.forget(name, src.dir, env);
+        await this.history.git(name, ['read-tree', '-i', `--prefix=${src.dir}/`, tubTree], { env });
+        tree = (await this.history.git(name, ['write-tree'], { env })).trim();
       } finally {
         await rm(tmp, { recursive: true, force: true });
       }

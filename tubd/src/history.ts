@@ -9,15 +9,26 @@
 // history share objects and a publish needs no second copy.
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { TubError } from './errors.ts';
-import { run, RunError } from './run.ts';
+import { run } from './run.ts';
 
-/** Never committed, whatever the tub says. */
-export const NOT_COMMITTED = ['/data/', '/restore/', '/.env', '/images/', '/deployment.yaml', '.git'];
+/** Never committed, whatever the tub says. git refuses .git spelled in any letter case, so those are left out too. */
+export const NOT_COMMITTED = ['/data/', '/restore/', '/.env', '/images/', '/deployment.yaml', '.[gG][iI][tT]'];
 
 /** Who tubd says made its commits. Readers see the actor in the message's trailer. */
 const IDENTITY = { GIT_AUTHOR_NAME: 'tubd', GIT_AUTHOR_EMAIL: 'tubd@localhost', GIT_COMMITTER_NAME: 'tubd', GIT_COMMITTER_EMAIL: 'tubd@localhost' };
+
+/** For git when it is given a tub's folder: only the settings of tubd's own repository count. */
+const OWN_SETTINGS = { GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1' };
+
+/** The mode git records a repository inside a folder with: a link to its commit, without its files. */
+const LINK = /^160000 \S+ \d\t/;
+const NO_OBJECT = '0'.repeat(40);
+const EMPTY_FILE = 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391';
+/** Repositories inside each other in a tub's folder, at most. */
+const MAX_NESTED = 20;
 
 export interface Version {
   sha: string;
@@ -50,10 +61,65 @@ export class History {
     return existsSync(path.join(this.gitDir(name), 'HEAD'));
   }
 
-  /** Runs git on the tub's repository, with `tubDir` as the work tree when given. */
-  git(name: string, args: string[], opts: { tubDir?: string; env?: Record<string, string>; input?: string } = {}): Promise<string> {
-    const base = ['--git-dir', this.gitDir(name), ...(opts.tubDir ? ['--work-tree', opts.tubDir] : [])];
-    return run('git', [...base, ...args], { env: { ...IDENTITY, GIT_TERMINAL_PROMPT: '0', ...opts.env }, input: opts.input });
+  /** Runs git on the tub's repository. It never gets the tub's folder: only stage() reads that. */
+  git(name: string, args: string[], opts: { env?: Record<string, string>; input?: string } = {}): Promise<string> {
+    return run('git', ['--git-dir', this.gitDir(name), ...args], { env: { ...IDENTITY, GIT_TERMINAL_PROMPT: '0', ...opts.env }, input: opts.input });
+  }
+
+  /**
+   * Makes the index what the tub's folder holds now, file by file. A git
+   * repository in there (a vendored library, an upload, one the app made) is
+   * recorded as the folder of files it is, without its .git, and only the
+   * settings of tubd's own repository apply.
+   *
+   * git by itself keeps such a repository as a link, without its files. So no
+   * link is in the index when git gets the folder.
+   */
+  private async stage(name: string, tubDir: string): Promise<void> {
+    const inFolder = (args: string[]) => run('git', ['--git-dir', this.gitDir(name), '--work-tree', tubDir, '-c', 'core.quotePath=true', ...args], { env: OWN_SETTINGS });
+    for (let round = 0; round <= MAX_NESTED; round++) {
+      await this.dropLinks(name);
+      // Files not in the index yet, one a line. Only a repository is listed as a folder, and what is in it is not.
+      const found = (await inFolder(['ls-files', '--others', '--exclude-standard'])).split('\n').filter((line) => /\/"?$/.test(line));
+      if (!found.length) {
+        await inFolder(['add', '-A', '--', '.']);
+        // The app may have made one in the meantime.
+        if (!(await this.links(name)).length) return;
+        continue;
+      }
+      // git takes a folder with a file in the index for an ordinary one. This file doesn't exist, so `add` drops it again.
+      await this.editIndex(name, found.map((dir) => `100644 ${EMPTY_FILE} 0\t${dir.replace(/\/("?)$/, '/.tubd$1')}`));
+    }
+    await this.dropLinks(name);
+    throw new TubError(422, 'the tub\'s folder has too many git repositories inside each other');
+  }
+
+  /** The links to other repositories in the index. */
+  private async links(name: string): Promise<string[]> {
+    return (await this.entries(name)).filter((line) => LINK.test(line));
+  }
+
+  private async dropLinks(name: string): Promise<void> {
+    await this.dropEntries(name, await this.links(name));
+  }
+
+  /** Takes a folder out of an index (`env` says which). */
+  async forget(name: string, dir: string, env: Record<string, string>): Promise<void> {
+    await this.dropEntries(name, await this.entries(name, ['--', dir], env), env);
+  }
+
+  /** What an index holds, one `<mode> <object> <stage>\t<path>` a line. git quotes the paths, so any name stays exact on the way back. */
+  private async entries(name: string, only: string[] = [], env?: Record<string, string>): Promise<string[]> {
+    return (await this.git(name, ['-c', 'core.quotePath=true', 'ls-files', '-s', ...only], { env })).split('\n').filter(Boolean);
+  }
+
+  private async dropEntries(name: string, entries: string[], env?: Record<string, string>): Promise<void> {
+    if (entries.length) await this.editIndex(name, entries.map((line) => `0 ${NO_OBJECT}${line.slice(line.indexOf('\t'))}`), env);
+  }
+
+  /** Adds or removes (mode 0) entries by hand, without looking at any folder. */
+  private async editIndex(name: string, lines: string[], env?: Record<string, string>): Promise<void> {
+    await this.git(name, ['update-index', '--index-info'], { env, input: lines.join('\n') + '\n' });
   }
 
   /** Makes the tub's repository if it has none, and sets what is never committed. */
@@ -79,22 +145,21 @@ export class History {
    */
   async commit(name: string, tubDir: string, message: string, opts: { by?: string; exclude?: string[]; github?: string; /** Whether it is somebody else's code. */ outside?: boolean | 'unknown' } = {}): Promise<string | undefined> {
     await this.ensure(name, opts.exclude ?? []);
-    await this.git(name, ['add', '-A', '--', '.'], { tubDir });
+    await this.stage(name, tubDir);
+    // From here on it is the index that counts: git needs no folder to make the version.
+    const tree = (await this.git(name, ['write-tree'])).trim();
     const head = await this.head(name);
-    if (head) {
-      const changed = await this.git(name, ['diff', '--cached', '--quiet', 'HEAD'], { tubDir }).then(() => false, (e: unknown) => {
-        if (e instanceof RunError && e.code === 1) return true;
-        throw e;
-      });
-      if (!changed) {
-        if (typeof opts.outside !== 'boolean') return undefined;
-        const was = await this.outside(name, head);
-        if (was === opts.outside || (was === undefined && !opts.outside)) return undefined;
-      }
+    if (head && tree === (await this.git(name, ['rev-parse', `${head}^{tree}`])).trim()) {
+      if (typeof opts.outside !== 'boolean') return undefined;
+      const was = await this.outside(name, head);
+      if (was === opts.outside || (was === undefined && !opts.outside)) return undefined;
     }
     const trailers = [`Tubd-By: ${opts.by ?? 'tubd'}`, ...(opts.github ? [`Tubd-GitHub: ${opts.github}`] : []), ...(opts.outside !== undefined ? [`Tubd-Outside: ${opts.outside}`] : [])];
-    await this.git(name, ['commit', '-q', '--no-verify', '--allow-empty', '-F', '-'], { tubDir, input: `${message}\n\n${trailers.join('\n')}\n` });
-    return this.head(name);
+    const sha = (await this.git(name, ['commit-tree', tree, ...(head ? ['-p', head] : []), '-F', '-'], { input: `${message.trim()}\n\n${trailers.join('\n')}\n` })).trim();
+    await this.git(name, ['update-ref', 'refs/heads/main', sha, head ?? NO_OBJECT]);
+    // As `git commit` does: packs the repository in the background once enough has been added (gc.auto).
+    await this.git(name, ['gc', '--auto', '--quiet']).catch(() => undefined);
+    return sha;
   }
 
   /** Whether one of the tub's own versions was somebody else's code; undefined when it is from before that was kept. */
