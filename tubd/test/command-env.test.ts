@@ -1,18 +1,31 @@
 // What the commands tubd runs get of tubd's own environment: what Docker and
 // the other tools need, and never the rest.
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import { applyPack } from '../src/buildpacks.ts';
 import { TubCompose } from '../src/compose.ts';
+import { parseEnv } from '../src/env.ts';
+import { parseMeta } from '../src/meta.ts';
 import { run } from '../src/run.ts';
+import { missingKeys } from '../src/setup.ts';
+import { Templates } from '../src/templates.ts';
 
 /** tubd's, and none of a tub's business. */
 const PRIVATE = { GITHUB_TOKEN: 'a', DOCKER_PASSWORD: 'b', DOCKER_AUTH_CONFIG: 'c', COMPOSE_PROFILES: 'd', SSH_AUTH_SOCK: 'e', TUBD_DIR: 'f', NODE_VERSION: 'g', POSTGRES_PASSWORD: 'h', USER: 'i' };
 /** What Docker and the other tools read. */
 const NEEDED = { DOCKER_HOST: 'unix:///run/x.sock', DOCKER_CONFIG: '/x/docker', DOCKER_BUILDKIT: '1', BUILDX_CONFIG: '/x/buildx', HTTPS_PROXY: 'http://proxy:3128', no_proxy: 'localhost', SSL_CERT_FILE: '/x/ca.pem', LANG: 'C.UTF-8', LC_TIME: 'C', TZ: 'Asia/Singapore' };
+
+/** As Compose does: a ${KEY:?} in compose.yaml needs a value, from what Compose was started with or else from .env. */
+const INSISTS = `missing=$(awk '
+  BEGIN { while ((getline line < ".env") > 0) { i = index(line, "="); value = substr(line, i + 1); gsub(/""|[$][{]NOT_SET[}]/, "", value); own[substr(line, 1, i - 1)] = value } }
+  { while (match($0, /[$][{][A-Za-z0-9_]+:[?]/)) {
+      key = substr($0, RSTART + 2, RLENGTH - 4); $0 = substr($0, RSTART + RLENGTH)
+      if ((key in ENVIRON ? ENVIRON[key] : own[key]) == "") { print key; exit }
+  } }' "$5")
+[ -z "$missing" ] || { echo "error while interpolating services: required variable $missing is missing a value: x" >&2; exit 1; }`;
 
 const was = { ...process.env };
 let root: string;
@@ -31,8 +44,8 @@ function check(env: Record<string, string>): void {
 before(async () => {
   root = await mkdtemp(path.join(os.tmpdir(), 'tubd-command-env-'));
   // Stand-ins that say what they were started with.
-  for (const name of ['docker', 'railpack']) {
-    await writeFile(path.join(root, name), `#!/bin/sh\n${name === 'railpack' ? 'echo "{}" > railpack-plan.json\n' : ''}exec env\n`);
+  for (const [name, first] of [['docker', INSISTS], ['railpack', 'echo "{}" > railpack-plan.json']] as const) {
+    await writeFile(path.join(root, name), `#!/bin/sh\n${first}\nexec env\n`);
     await chmod(path.join(root, name), 0o755);
   }
   dir = path.join(root, 'tub');
@@ -75,6 +88,13 @@ describe('tubd\'s environment', () => {
     assert.equal(env.DOCKER_HOST, NEEDED.DOCKER_HOST, 'where Docker is, is not the tub\'s to say');
   });
 
+  it('counts when the tub leaves its time zone and language blank', async () => {
+    await writeFile(path.join(dir, '.env'), 'TZ=\nLANG=""\n');
+    const env = parse(await compose.pull(['web']));
+    assert.equal(env.TZ, NEEDED.TZ);
+    assert.equal(env.LANG, NEEDED.LANG);
+  });
+
   it('stays with tubd when a tub\'s init script or a build pack runs', async () => {
     // As deploys run it: tubd's own `run`, in the tub's folder.
     check(parse(await run('sh', ['-c', 'env'], { cwd: dir })));
@@ -86,5 +106,37 @@ describe('tubd\'s environment', () => {
     const env = parse(out);
     check(env);
     assert.equal(env.NO_COLOR, '1');
+  });
+});
+
+describe('a time zone the owner has yet to give', () => {
+  let tub: string;
+  const waiting = (how: Partial<Pick<TubCompose, 'held' | 'unanswered'>>) => Object.assign(new TubCompose('t', tub, path.join(root, 'override.yaml'), {}), how);
+  beforeEach(async () => {
+    delete process.env.TZ;
+    tub = await mkdtemp(path.join(root, 'waiting-'));
+    await writeFile(path.join(tub, 'compose.yaml'), 'services:\n  web:\n    image: a\n    environment: { TZ: "${TZ:?UTC}" }\n');
+  });
+  after(() => {
+    process.env.TZ = NEEDED.TZ;
+  });
+
+  // Blank, or made of a variable that is.
+  for (const line of ['TZ=', 'TZ=""', 'TZ=${NOT_SET}']) {
+    it(`gets a stand-in while the tub is only looked at (${line})`, async () => {
+      await writeFile(path.join(tub, '.env'), `${line}\n`);
+      assert.equal(parse(await waiting({ held: true }).pull([])).TZ, '1');
+      assert.equal(parse(await waiting({ unanswered: new Set(['TZ']) }).pull([])).TZ, '1');
+      await assert.rejects(waiting({}).pull([]), /required variable TZ/);
+    });
+  }
+
+  it('doesn\'t stop the palworld template, which insists on one', async () => {
+    const templates = new Templates(path.join(import.meta.dirname, '../templates/coolify.json'), root);
+    await templates.write('palworld', tub, 'palworld');
+    const env = parseEnv(await readFile(path.join(tub, '.env'), 'utf8'));
+    assert.equal(env.get('TZ'), '');
+    const unanswered = new Set(missingKeys(parseMeta(await readFile(path.join(tub, 'tub.yaml'), 'utf8')), env));
+    assert.equal(parse(await waiting({ unanswered }).pull([])).TZ, '1');
   });
 });

@@ -69,16 +69,17 @@ export class TubCompose {
 
   /** What Compose gets beside what every command does: the tub's TUB_* variables, and what keeps the tub's own choices the tub's. */
   private ownEnv(): Record<string, string | undefined> {
-    // A variable Compose was started with beats the one in the tub's .env. For the time zone and language the tub's wins.
+    // A variable Compose was started with beats the one in the tub's .env. For the time zone and language the tub's wins,
+    // unless it is left blank.
     let dotenv = '';
     try {
       dotenv = readFileSync(path.join(this.tubDir, '.env'), 'utf8');
     } catch {
       // No .env: nothing to give way to.
     }
-    const theirs = [...parseEnv(dotenv).keys()].filter((key) => LOCALE.test(key));
+    const theirs = [...parseEnv(dotenv)].filter(([key, value]) => value && LOCALE.test(key));
     return {
-      ...Object.fromEntries(theirs.map((key) => [key, undefined])),
+      ...Object.fromEntries(theirs.map(([key]) => [key, undefined])),
       ...this.env,
       // A tub is built as the folder of files it is: Docker's build tools don't look for a git repository around it.
       BUILDX_GIT_INFO: '0',
@@ -92,7 +93,7 @@ export class TubCompose {
         return await run('docker', [...this.base(), ...args], { cwd: this.tubDir, env, input, ...(onOutput ? { onOutput } : {}) });
       } catch (err) {
         const key = err instanceof RunError ? /required variable ([A-Za-z_][A-Za-z0-9_]*) is missing a value/.exec(err.stderr)?.[1] : undefined;
-        if (!key || key in env || !(this.held || this.unanswered?.has(key))) throw err;
+        if (!key || env[key] !== undefined || !(this.held || this.unanswered?.has(key))) throw err;
         env[key] = '1';
       }
     }
