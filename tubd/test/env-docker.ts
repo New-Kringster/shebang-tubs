@@ -1,7 +1,7 @@
 // Environment by key against real Docker: a deploy warns about a key tub.yaml
 // needs, setting it with apply reaches the running app, tubd's own environment
 // never does, a stopped tub stays stopped, and a compose file that starts a
-// program is refused. Run: node test/env-docker.ts (needs Docker, 7z and busybox:1.36).
+// program or reads files outside the tub is refused. Run: node test/env-docker.ts (needs Docker, 7z and busybox:1.36).
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -79,8 +79,19 @@ try {
   step('a program instead of a container is refused');
   const parts = { 'parts/base.yaml': 'services: { base: { provider: { type: helper } } }\n' };
   const says = 'uses provider, which starts a program on this machine instead of a container';
-  assert.deepEqual(await refusal({ 'compose.yaml': 'services: { helper: { provider: { type: helper } } }\n' }), [`helper ${says}`]);
-  assert.deepEqual(await refusal({ ...parts, 'compose.yaml': 'services: { web: { image: "busybox:1.36" }, helper: { profiles: [later], extends: { file: "${WHERE}/base.yaml", service: base } } }\n' }), [`helper ${says}`]);
+  assert.deepEqual(await refusal({ 'compose.yaml': 'services: { helper: { provider: { type: helper } } }\n' }), [`helper: ${says}`]);
+  assert.deepEqual(await refusal({ ...parts, 'compose.yaml': 'services: { web: { image: "busybox:1.36" }, helper: { profiles: [later], extends: { file: "${WHERE}/base.yaml", service: base } } }\n' }), [`helper: ${says}`]);
+
+  step('files outside the tub are refused, and those in it are not');
+  const outside = 'is outside the tub folder, so it would not travel with the tub';
+  assert.deepEqual(await refusal({ 'compose.yaml': 'services: { web: { image: "busybox:1.36", env_file: "${UP}/x.env" } }\n' }), [`web: env_file ../x.env ${outside}`]);
+  assert.deepEqual(await refusal({ 'compose.yaml': 'include: ["${UP}/compose.yaml"]\nservices: { web: { image: "busybox:1.36" } }\n' }), [`include ../compose.yaml ${outside}`]);
+  // Refused for something else only: the service that is off doesn't count.
+  const idle = 'off: { image: a, profiles: [later], env_file: ../y.env }';
+  await refusal({ 'parts/more.yaml': 'services: { more: { image: "busybox:1.36", env_file: more.env } }\n', 'parts/more.env': 'A=1\n', 'compose.yaml': 'include: ["${WHERE}/more.yaml"]\nservices: { web: { extends: { file: "${WHERE}/more.yaml", service: more }, env_file: [.env], volumes: ["../z:/z"] }, ' + idle + ' }\n' })
+    .then((said) => assert.match(said.join(), /^web: bind mount \S+\/z is outside the tub folder, so it would not travel with the tub$/));
+  // Compose can't read the tub for another reason: both are told.
+  assert.deepEqual(await refusal({ 'compose.yaml': `services: { web: {}, ${idle} }\n` }), [`off: env_file ../y.env ${outside}`, 'Compose can\'t read this tub either. Correct the above to see why']);
   console.log('ok');
 } finally {
   await store.remove('envy').catch(() => undefined);

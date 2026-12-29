@@ -2966,15 +2966,17 @@ export class TubStore {
       // Checked before its owner has answered: a value the compose file insists on may still be missing.
       const unanswered = new Set(missingKeys(meta, parseEnv(await readText(path.join(staging, '.env')))));
       const staged = () => Object.assign(this.compose(name, staging, { port, ...recPorts, domain, addresses }), { unanswered });
-      const checked = await lintFiles(staging, (values) => staged().fillIn(values));
-      const refused = () => new TubError(422, 'the tub did not pass checks', checked);
-      if (checked.some((i) => !i.service)) throw refused();
+      // Before Compose reads the tub: which files that would be.
+      const named = await lintFiles(staging, (values) => staged().fillIn(values));
+      if (named.always.length) throw new TubError(422, 'the tub did not pass checks', named.always);
       const config = await staged().config().catch((err: unknown) => {
-        throw checked.length ? refused() : err;
+        // What Compose says may be about such a file, and quote it.
+        if (named.whileOn.length) throw new TubError(422, 'the tub did not pass checks', [...named.whileOn, { level: 'error', message: 'Compose can\'t read this tub either. Correct the above to see why' }]);
+        throw err;
       });
       const raw = parse(await readFile(path.join(staging, 'compose.yaml'), 'utf8')) as unknown;
       const issues = lintTub({ tubDir: staging, config, meta, takenPorts: takenPorts(state, name), keptVolumes: new Set(namedVolumes(raw)) });
-      issues.push(...checked.filter((i) => i.service! in config.services));
+      issues.push(...named.whileOn.filter((i) => i.service! in config.services));
       if (packed?.pack === 'dockerfile' || packed?.pack === 'railpack') {
         issues.push({
           level: 'warning',

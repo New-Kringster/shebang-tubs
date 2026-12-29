@@ -22,7 +22,8 @@ async function check(files: Record<string, string | Buffer>, vars: Record<string
     await writeFile(path.join(dir, name), text);
   }
   const fill = async <T>(values: T): Promise<T> => JSON.parse(JSON.stringify(values).replace(/\$\{(\w+)\}/g, (_, k: string) => vars[k] ?? '')) as T;
-  return (await lintFiles(dir, fill)).map((i) => `${i.service ? `${i.service}: ` : ''}${i.message}`).sort();
+  const { always, whileOn } = await lintFiles(dir, fill);
+  return [...always.map((i) => [i, ''] as const), ...whileOn.map((i) => [i, 'while on, '] as const)].map(([i, when]) => `${when}${i.service ? `${i.service}: ` : ''}${i.message}`).sort();
 }
 const OUTSIDE = 'is outside the tub folder, so it would not travel with the tub';
 const PROVIDER = 'uses provider, which starts a program on this machine instead of a container';
@@ -47,7 +48,7 @@ describe('a tub\'s compose files', () => {
 
   it('may not start a program, wherever that is said', async () => {
     const provider = 'provider: { type: helper }';
-    const main = `web ${PROVIDER}`;
+    const main = `web: ${PROVIDER}`;
     assert.deepEqual(await check({ 'compose.yaml': `services: { web: { ${provider} } }` }), [main]);
     // Also while its profile is off: that is a setting in .env.
     assert.deepEqual(await check({ 'compose.yaml': `services: { web: { profiles: [x], ${provider} } }` }), [main]);
@@ -75,6 +76,37 @@ describe('a tub\'s compose files', () => {
     assert.deepEqual(await check({ 'compose.yaml': 'include: [a/b.yaml]', 'a/b.yaml': 'include: [../../x.yaml, ../c.yaml]', 'c.yaml': '' }), [`include ../../x.yaml ${OUTSIDE}`]);
     assert.deepEqual(await check({ 'compose.yaml': 'include: [{ path: a/b.yaml, project_directory: . }]', 'a/b.yaml': 'include: [../x.yaml]' }), [`include ../x.yaml ${OUTSIDE}`]);
     assert.deepEqual(await check({ 'compose.yaml': 'include: [{ path: a/b.yaml, project_directory: .. }]', 'a/b.yaml': '' }), [`include project_directory .. ${OUTSIDE}`]);
+  });
+
+  it('may only name env and label files in it', async () => {
+    const web = (keys: string) => ({ 'compose.yaml': `services: { web: { ${keys} } }` });
+    assert.deepEqual(await check(web('env_file: .env, label_file: [labels, ./more/labels]')), []);
+    assert.deepEqual(await check(web('env_file: [a.env, { path: b/c.env, required: false }]')), []);
+    assert.deepEqual(await check(web('env_file: ../x.env, label_file: /etc/labels')), [`web: env_file ../x.env ${OUTSIDE}`, `web: label_file /etc/labels ${OUTSIDE}`]);
+    assert.deepEqual(await check(web('env_file: [a.env, { path: ../x.env, required: false }], label_file: [a, ../b]')), [`web: env_file ../x.env ${OUTSIDE}`, `web: label_file ../b ${OUTSIDE}`]);
+    // Compose knows ~ here, though not in include and extends.
+    assert.deepEqual(await check(web('env_file: ~/x.env')), [`web: env_file ~/x.env ${OUTSIDE}`]);
+    assert.deepEqual(await check(web('env_file: "${UP}/x.env"'), { UP: '..' }), [`web: env_file ../x.env ${OUTSIDE}`]);
+    assert.deepEqual(await check(web(`env_file: !!binary ${Buffer.from('../x.env').toString('base64')}`)), [`web: env_file ../x.env ${OUTSIDE}`]);
+    // In the files it takes in, too, from where those are.
+    const parts = { 'a/b.yaml': 'services: { x: { image: a, env_file: [../c.env, ../../d.env] } }' };
+    assert.deepEqual(await check({ ...parts, ...web('extends: { file: a/b.yaml, service: x }') }), [`web: env_file ../../d.env ${OUTSIDE}`]);
+    assert.deepEqual(await check({ ...parts, 'compose.yaml': 'include: [a/b.yaml]' }), [`x: env_file ../../d.env ${OUTSIDE}`]);
+    assert.deepEqual(await check({ ...parts, 'compose.yaml': 'include: [{ path: a/b.yaml, project_directory: . }]' }), [`x: env_file ../../d.env ${OUTSIDE}`, `x: env_file ../c.env ${OUTSIDE}`]);
+    assert.deepEqual(await check({ 'compose.yaml': 'include: [{ path: a.yaml, env_file: [/dev/null, a.env, ../b.env] }]', 'a.yaml': '' }), [`include env_file ../b.env ${OUTSIDE}`]);
+  });
+
+  it('are read for a service that can be off only while it is on', async () => {
+    const off = (rest: string) => ({ 'compose.yaml': `services: { x: { profiles: [p], env_file: ../a }, ${rest} }`, 'b.yaml': 'services: { y: { profiles: [p], label_file: ../b } }' });
+    assert.deepEqual(await check(off('web: { image: a }')), [`while on, x: env_file ../a ${OUTSIDE}`]);
+    // Said in another file, or taken from another service.
+    assert.deepEqual(await check({ 'compose.yaml': 'services: { x: { env_file: ../a } }', 'compose.override.yaml': 'services: { x: { profiles: [p] } }' }), [`while on, x: env_file ../a ${OUTSIDE}`]);
+    assert.deepEqual(await check(off('web: { extends: { file: b.yaml, service: y } }')), [`while on, web: label_file ../b ${OUTSIDE}`, `while on, x: env_file ../a ${OUTSIDE}`]);
+    assert.deepEqual(await check(off('web: { extends: { service: x } }')), [`while on, web: env_file ../a ${OUTSIDE}`, `while on, x: env_file ../a ${OUTSIDE}`]);
+    // One from an included file can be on in another service while it is off itself.
+    assert.deepEqual(await check({ 'compose.yaml': 'include: [a.yaml]\nservices: { web: { profiles: [q], extends: x } }', 'a.yaml': 'services: { x: { profiles: [p], env_file: ../a } }' }), [`x: env_file ../a ${OUTSIDE}`]);
+    // Compose reads what a service extends either way.
+    assert.deepEqual(await check({ 'compose.yaml': 'services: { x: { profiles: [p], extends: { file: ../a.yaml, service: y } } }' }), [`x: extends ../a.yaml ${OUTSIDE}`]);
   });
 
   it('must be there to check', async () => {

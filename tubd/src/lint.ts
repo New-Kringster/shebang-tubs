@@ -7,11 +7,15 @@ import type { TubMeta } from './meta.ts';
 /** The parts of `docker compose config --format json` this module reads. */
 export interface ComposeConfig {
   services: Record<string, ComposeService>;
+  secrets?: Record<string, { file?: string; environment?: string }>;
+  configs?: Record<string, { file?: string; content?: string }>;
 }
 export interface ComposeService {
   image?: string;
-  build?: unknown;
+  build?: { context?: string; dockerfile?: string; additional_contexts?: Record<string, string>; ssh?: string[]; cache_from?: string[]; cache_to?: string[] };
   provider?: unknown;
+  security_opt?: string[];
+  use_api_socket?: boolean;
   ports?: { published?: string | number; target: number; protocol?: string }[];
   volumes?: { type: string; source?: string; target: string }[];
   privileged?: boolean;
@@ -32,6 +36,37 @@ export function outsideTub(tubDir: string, file: string): boolean {
 }
 /** What is said of a file that is not in the tub's folder. */
 export const staysBehind = (what: string): string => `${what} is outside the tub folder, so it would not travel with the tub`;
+
+/**
+ * The files Compose, or a build it starts, reads by itself for a service,
+ * beside its mounts: what to call each, and its path. `env_file` and
+ * `label_file` are not in the resolved config (see compose-files.ts).
+ */
+function filesOf(svc: ComposeService, tubDir: string): [what: string, file: string][] {
+  const out: [string, string][] = [];
+  for (const opt of svc.security_opt ?? []) {
+    const profile = /^seccomp[:=](.+)$/.exec(opt)?.[1];
+    if (profile && profile !== 'unconfined') out.push(['seccomp profile', profile]);
+  }
+  const { context = '', dockerfile, additional_contexts, ssh, cache_from, cache_to } = svc.build ?? {};
+  // Compose makes the paths of folders full. The rest is an address, an image or another service.
+  const local = path.isAbsolute(context);
+  if (local && outsideTub(tubDir, context)) out.push(['build context', context]);
+  else if (dockerfile && (local || path.isAbsolute(dockerfile))) out.push(['dockerfile', path.resolve(context, dockerfile)]);
+  for (const at of Object.values(additional_contexts ?? {})) {
+    const layout = /^oci-layout:\/\/(.*)$/.exec(at)?.[1];
+    if (layout !== undefined || path.isAbsolute(at)) out.push(['build context', layout ?? at]);
+  }
+  for (const key of ssh ?? []) if (key.includes('=')) for (const file of key.slice(key.indexOf('=') + 1).split(',')) out.push(['build ssh key', file]);
+  // As in type=local,src=folder. A field with a comma in it is quoted.
+  for (const cache of [...(cache_from ?? []), ...(cache_to ?? [])]) {
+    for (const [, quoted, field = quoted!.replaceAll('""', '"')] of cache.matchAll(/"((?:[^"]|"")*)"|([^,"]+)/g)) {
+      const folder = /^\s*(?:src|dest)\s*=(.*)$/i.exec(field)?.[1];
+      if (folder) out.push(['build cache', folder.trim()]);
+    }
+  }
+  return out;
+}
 
 export interface LintIssue {
   level: 'error' | 'warning';
@@ -63,10 +98,20 @@ export function lintTub({ tubDir, config, meta, takenPorts, keptVolumes = new Se
     if (w.from && !(w.from.service in services)) issues.push({ level: 'error', message: `tub.yaml widget ${w.id} takes its data from "${w.from.service}", which is not in compose.yaml` });
   }
 
+  for (const [what, all] of [['secret', config.secrets], ['config', config.configs]] as const) {
+    for (const [name, { file }] of Object.entries(all ?? {})) {
+      if (file && outsideTub(tubDir, file)) issues.push({ level: 'error', message: staysBehind(`${what} ${name}, from ${file},`) });
+    }
+  }
+
   for (const [name, svc] of Object.entries(services)) {
     // tubd's own mesh sidecar (added by its override, not the tub's): not the tub's to check.
     if (name === MESH_SERVICE) continue;
     if (svc.provider) issues.push({ level: 'error', service: name, message: PROVIDER });
+    if (svc.use_api_socket) issues.push({ level: 'error', service: name, message: 'mounts the Docker socket (use_api_socket), which would give the tub control of every tub on this machine' });
+    for (const [what, file] of filesOf(svc, tubDir)) {
+      if (outsideTub(tubDir, path.resolve(tubDir, file))) issues.push({ level: 'error', service: name, message: staysBehind(`${what} ${file}`) });
+    }
     for (const v of svc.volumes ?? []) {
       if (v.type === 'volume' && v.source && keptVolumes.has(v.source)) {
         // tubd binds it to data/volumes/<name>: it travels.

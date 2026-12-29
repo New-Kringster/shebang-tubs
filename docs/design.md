@@ -99,7 +99,9 @@ what breaks portability or collides with another tub:
 
 It also refuses a service with `provider`, which is a program on the machine
 and no container. Compose files brought in with `include` or `extends` are
-checked too (`compose-files.ts`), and have to be in the tub folder.
+checked too (`compose-files.ts`), and have to be in the tub folder. So do the
+other files Compose reads by itself: `env_file`, `label_file`, the files of
+`secrets` and `configs`, seccomp profiles, and what `build` takes in.
 
 Everything else is at most a warning.
 

@@ -1,7 +1,8 @@
-// The compose files a tub is made of. Compose's resolved config, which lint.ts
-// checks, shows what came of `include` and `extends`, but not which files they
-// named, nor a service whose profile is off. So those are looked up here, from
-// file to file as Compose does it, before Compose reads any of them.
+// The compose files a tub is made of, and the files with variables and labels
+// they name. Compose's resolved config, which lint.ts checks, shows what came
+// of `include`, `extends`, `env_file` and `label_file`, but not which files
+// they named, nor a service whose profile is off. So those are looked up here,
+// from file to file as Compose does it, before Compose reads any of them.
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { parseAllDocuments, visit } from 'yaml';
@@ -43,24 +44,26 @@ async function documentsIn(file: string): Promise<Values[] | undefined> {
 }
 
 /**
- * Checks the compose files of the tub in `tubDir`: each is in its folder, and
- * no service in them starts a program. `fill` fills in the variables of the
+ * Checks the compose files of the tub in `tubDir`: each is in its folder, with
+ * the files it names, and no service in them starts a program. `fill` fills in the variables of the
  * tub's own .env, as Compose does (TubCompose.fillIn).
  *
- * An issue with a service only counts while that service is on, as with what
- * lintTub checks. One without always counts.
+ * `whileOn` counts only for services that are on, as with what lintTub checks:
+ * Compose doesn't read the env and label files of one whose profile is off.
  */
-export async function lintFiles(tubDir: string, fill: <T>(values: T) => Promise<T>): Promise<LintIssue[]> {
-  const issues = new Map<string, LintIssue>();
+export async function lintFiles(tubDir: string, fill: <T>(values: T) => Promise<T>): Promise<{ always: LintIssue[]; whileOn: LintIssue[] }> {
+  const issues = new Map<string, { key: string; issue: LintIssue }>();
   const seen = new Set<string>();
-  /** Services another one starts from: what they say counts there, on or not. */
+  /** Services with a profile. */
+  const canBeOff = new Set<string>();
+  /** Services that another one, in another file, starts from. It may be on while they are off. */
   const bases = new Set<string>();
-  const tell = (message: string, service?: string) => void issues.set(`${service} ${message}`, { level: 'error', ...(service ? { service } : {}), message });
+  const tell = (key: string, message: string, service?: string) => void issues.set(`${service} ${message}`, { key, issue: { level: 'error', ...(service ? { service } : {}), message } });
 
   /** A value as text. Compose knows the variables of an included file, and this doesn't. */
   const plain = (key: string, value: unknown, from: Place, service?: string): string | undefined => {
     if (typeof value === 'string' && !(from.included && value.includes('$'))) return value;
-    tell(`${key} ${typeof value === 'string' ? value : JSON.stringify(value)} can't be checked: ${typeof value === 'string' ? 'it has a variable in it, in a file that is included itself' : 'it is no path'}`, service);
+    tell(key, `${key} ${typeof value === 'string' ? value : JSON.stringify(value)} can't be checked: ${typeof value === 'string' ? 'it has a variable in it, in a file that is included itself' : 'it is no path'}`, service);
     return undefined;
   };
   /** The full path of what a key names, if that is in the tub's folder. */
@@ -68,33 +71,35 @@ export async function lintFiles(tubDir: string, fill: <T>(values: T) => Promise<
     const text = plain(key, value, from, service);
     if (text === undefined) return undefined;
     const at = path.resolve(from.base, text);
-    if (!FETCHED.test(text) && !outsideTub(tubDir, at)) return at;
-    tell(staysBehind(`${key} ${text}`), service);
+    const elsewhere = /_file$/.test(key) ? /^~/.test(text) : FETCHED.test(text);
+    if (!elsewhere && !outsideTub(tubDir, at)) return at;
+    tell(key, staysBehind(`${key} ${text}`), service);
     return undefined;
   };
 
   /** What a compose file says of other files, a document at a time. */
   const read = async (key: string, { file, included }: Place, service?: string): Promise<{ include?: unknown; services: Record<string, Values> }[]> => {
     const docs = await documentsIn(file);
-    if (!docs) tell(`${key} ${path.relative(tubDir, file)} can't be checked: it is no compose file tubd can read`.trimStart(), service);
+    if (!docs) tell(key, `${key} ${path.relative(tubDir, file)} can't be checked: it is no compose file tubd can read`.trimStart(), service);
     const named = (docs ?? []).map((doc) => ({
       include: doc.include,
       services: Object.fromEntries(Object.entries(mapOf(doc.services)).map(([name, svc]) => {
-        const { provider, extends: from } = mapOf(svc);
-        return [name, { provider: !!provider, extends: from }];
+        const { provider, extends: from, env_file, label_file, profiles } = mapOf(svc);
+        return [name, { provider: !!provider, extends: from, env_file, label_file, profiles: !!profiles }];
       })),
     }));
     return !included && JSON.stringify(named).includes('$') ? fill(named) : named;
   };
 
   const checkService = async (svc: Values, from: Place, name: string): Promise<void> => {
-    if (svc.provider) tell(`${name} ${PROVIDER}`);
+    if (svc.profiles) canBeOff.add(name);
+    if (svc.provider) tell('provider', PROVIDER, name);
+    for (const f of listOf(svc.env_file)) within('env_file', mapOf(f).path ?? f, from, name);
+    for (const f of listOf(svc.label_file)) within('label_file', f, from, name);
     if (!svc.extends) return;
     const { file, service } = typeof svc.extends === 'string' ? { file: undefined, service: svc.extends } : mapOf(svc.extends);
     let there = from;
-    if (file === undefined || file === null) {
-      if (typeof service === 'string') bases.add(service);
-    } else {
+    if (file !== undefined && file !== null) {
       const at = within('extends', file, from, name);
       if (!at) return;
       there = { file: at, base: path.dirname(at), included: from.included };
@@ -103,7 +108,9 @@ export async function lintFiles(tubDir: string, fill: <T>(values: T) => Promise<
     const step = JSON.stringify([name, there.file, there.base, base]);
     if (base === undefined || seen.has(step)) return;
     seen.add(step);
-    for (const doc of await read('extends', there, name)) await checkService(mapOf(doc.services[base]), there, name);
+    const found = (await read('extends', there, name)).filter((doc) => Object.hasOwn(doc.services, base));
+    if (!found.length) bases.add(base);
+    for (const doc of found) await checkService(doc.services[base]!, there, name);
   };
 
   const checkFile = async (key: string, from: Place): Promise<void> => {
@@ -114,6 +121,8 @@ export async function lintFiles(tubDir: string, fill: <T>(values: T) => Promise<
       for (const entry of listOf(doc.include)) {
         const inc = typeof entry === 'string' ? { path: entry } : mapOf(entry);
         const files = listOf(inc.path).map((p) => within('include', p, from));
+        // Compose takes /dev/null for none.
+        for (const f of listOf(inc.env_file)) if (f !== '/dev/null') within('include env_file', f, from);
         const base = inc.project_directory ? within('include project_directory', inc.project_directory, from) : files[0] && path.dirname(files[0]);
         if (base) for (const file of files) if (file) await checkFile('include', { file, base, included: true });
       }
@@ -122,5 +131,11 @@ export async function lintFiles(tubDir: string, fill: <T>(values: T) => Promise<
   };
 
   for (const file of ['compose.yaml', 'compose.override.yaml']) await checkFile('', { file: path.join(tubDir, file), base: tubDir, included: false });
-  return [...issues.values()].map((i) => (i.service && bases.has(i.service) ? { level: i.level, message: `${i.service}: ${i.message}` } : i));
+  const always: LintIssue[] = [];
+  const whileOn: LintIssue[] = [];
+  for (const { key, issue } of issues.values()) {
+    const waits = (key === 'env_file' || key === 'label_file') && canBeOff.has(issue.service!) && !bases.has(issue.service!);
+    (waits ? whileOn : always).push(issue);
+  }
+  return { always, whileOn };
 }

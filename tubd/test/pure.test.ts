@@ -92,6 +92,32 @@ describe('lintTub', () => {
     assert.deepEqual(issues, [{ level: 'warning', service: 'app', message: 'anonymous volume at /app/node_modules is not kept with the tub; name it if its data matters' }]);
   });
 
+  it('blocks other files outside the tub that Compose or a build would read', () => {
+    const lint = (service: ComposeConfig['services'][string], rest: Partial<ComposeConfig> = {}) =>
+      lintTub({ tubDir: dir, meta, takenPorts: new Map(), config: { services: { app: service }, ...rest } }).map((i) => (i.service ? `${i.service}: ` : '') + i.message);
+    const outside = 'is outside the tub folder, so it would not travel with the tub';
+    // Inside, or not on this machine.
+    assert.deepEqual(lint({ build: { context: dir, dockerfile: 'docker/Dockerfile' } }), []);
+    assert.deepEqual(lint({
+      security_opt: ['no-new-privileges:true', 'seccomp=unconfined', 'seccomp:./chrome.json'],
+      build: {
+        context: `${dir}/app`, dockerfile: '../docker/Dockerfile', ssh: ['default', `key=${dir}/key`], cache_from: ['me/app:cache', 'type=registry,ref=me/app', 'type=local,src=cache'], cache_to: ['type=local,dest=./cache'],
+        additional_contexts: { a: `${dir}/a`, b: 'docker-image://alpine', c: 'https://example.com/c.git', d: 'service:base', e: 'oci-layout://images/e:1' },
+      },
+    }, { secrets: { s: { file: `${dir}/s` }, t: { environment: 'T' } }, configs: { c: { content: 'x' } } }), []);
+    assert.deepEqual(lint({ build: { context: 'https://example.com/a.git#main', dockerfile: '../Dockerfile' } }), []);
+    // Outside.
+    assert.deepEqual(lint({}, { secrets: { s: { file: '/srv/s' } }, configs: { c: { file: '/srv/tubs/notes-other/c' } } }), [`secret s, from /srv/s, ${outside}`, `config c, from /srv/tubs/notes-other/c, ${outside}`]);
+    assert.deepEqual(lint({ build: { context: '/srv/tubs' } }), [`app: build context /srv/tubs ${outside}`]);
+    assert.deepEqual(lint({ build: { context: `${dir}/app`, dockerfile: '../../Dockerfile' } }), [`app: dockerfile /srv/tubs/Dockerfile ${outside}`]);
+    assert.deepEqual(lint({ build: { context: 'https://example.com/a.git', dockerfile: '/srv/Dockerfile' } }), [`app: dockerfile /srv/Dockerfile ${outside}`]);
+    assert.deepEqual(lint({ build: { context: dir, additional_contexts: { a: '/srv/a', b: 'oci-layout://../b' } } }), [`app: build context /srv/a ${outside}`, `app: build context ../b ${outside}`]);
+    assert.deepEqual(lint({ build: { context: dir, ssh: [`key=${dir}/key,../key`] } }), [`app: build ssh key ../key ${outside}`]);
+    assert.deepEqual(lint({ build: { context: dir, cache_from: ['type=local,src=../a'], cache_to: ['type=local,"DEST=b,c/../../../d"'] } }), [`app: build cache ../a ${outside}`, `app: build cache b,c/../../../d ${outside}`]);
+    assert.deepEqual(lint({ security_opt: ['seccomp:../chrome.json'] }), [`app: seccomp profile ../chrome.json ${outside}`]);
+    assert.deepEqual(lint({ use_api_socket: true }), ['app: mounts the Docker socket (use_api_socket), which would give the tub control of every tub on this machine']);
+  });
+
   it('blocks a service that starts a program instead of a container', () => {
     const issues = lintTub({ tubDir: dir, meta, takenPorts: new Map(), config: config({ app: {}, db: { provider: { type: 'x' } } }) });
     assert.deepEqual(issues, [{ level: 'error', service: 'db', message: 'uses provider, which starts a program on this machine instead of a container' }]);

@@ -452,9 +452,9 @@ database or broker port) become the tub's public services. Named volumes stay
 in the tub folder, `compose.override.yaml` is read as `docker compose` reads
 it, and `/etc/localtime` mounts are fine. Refused, because they would not
 travel or would reach outside the tub: external volumes or ones with a
-driver, host paths and compose files (`include`, `extends`) outside the
-folder, the Docker socket, and services that are a program instead of a
-container (`provider`).
+driver, host paths and files compose.yaml names (`include`, `env_file`,
+`secrets`, a build's context) outside the folder, the Docker socket, and
+services that are a program instead of a container (`provider`).
 
 ## Console
 
