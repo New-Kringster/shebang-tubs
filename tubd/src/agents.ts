@@ -86,7 +86,25 @@ export interface ConnectCode {
   createdAt: string;
 }
 
+/** What a feature that has to do with agents may know of them. */
+export interface AgentRoster {
+  list(): { id: string; name: string }[];
+  /** The agent a key belongs to, while the key works. */
+  idOf(key: string): string | undefined;
+  /** Tells `fn` when an agent signs out or is revoked, and waits for it. The returned function ends that. */
+  onGone(fn: (id: string) => unknown): () => void;
+}
+
 export class AgentKeys {
+  private readonly watching = new Set<(id: string) => unknown>();
+  readonly roster: AgentRoster = {
+    list: () => this.list().map(({ id, name }) => ({ id, name })),
+    idOf: (key) => this.check(key)?.id,
+    onGone: (fn) => {
+      this.watching.add(fn);
+      return () => void this.watching.delete(fn);
+    },
+  };
   private readonly file: string;
   private readonly connectFile: string;
   private connect?: ConnectCode;
@@ -181,6 +199,7 @@ export class AgentKeys {
     if (!k) throw new TubError(404, `no agent key ${id}`);
     this.keys = this.keys.filter((x) => x !== k);
     await this.save();
+    for (const tell of this.watching) await tell(id);
     const { hash: _h, ...pub } = k;
     return pub;
   }

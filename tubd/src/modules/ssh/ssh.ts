@@ -15,8 +15,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { isIP } from 'node:net';
 import path from 'node:path';
-import { TubError } from './errors.ts';
-import { run } from './run.ts';
+import { TubError, run } from 'tubd/module';
 
 /** What a machine says about itself when an agent on it signs in. */
 export interface MachineFacts {
@@ -73,6 +72,7 @@ export const WITHOUT_SUDO = `exec /bin/sh -c '${[
   'exec "$@" "\${SHELL:-/bin/sh}" -l',
 ].join('; ')}'`;
 
+const unreadable = () => new TubError(500, 'The SSH permissions can’t be read (.tubd/ssh/access.json).');
 const stateOf = (a: Agent | undefined) => (!a ? 'unknown' as const : a.allowed ? 'on' as const : a.off ? 'off' as const : 'waiting' as const);
 
 /** The one name a certificate for a machine carries, and the only one that machine accepts. */
@@ -86,18 +86,40 @@ export class AgentSsh {
   private tail: Promise<unknown> = Promise.resolve();
   private authority?: Promise<string>;
 
-  constructor(stateDir: string, exec: typeof run = run) {
-    this.dir = path.join(stateDir, 'ssh');
+  /** @param dir its folder: who may go where, and the authority's key */
+  constructor(dir: string, exec: typeof run = run) {
+    this.dir = dir;
     this.file = path.join(this.dir, 'access.json');
     this.exec = exec;
   }
 
+  /** Reads who may go where. What can't be read is never taken for nobody. */
   async init(): Promise<void> {
+    let text: string;
     try {
-      this.state = JSON.parse(await readFile(this.file, 'utf8')) as State;
+      text = await readFile(this.file, 'utf8');
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw unreadable();
     }
+    try { this.state = JSON.parse(text) as State; } catch { throw unreadable(); }
+    if (!this.state?.machines || !this.state.agents || !this.state.rules) throw unreadable();
+  }
+
+  /** Until what was asked so far is on disk. */
+  async idle(): Promise<void> {
+    await this.tail;
+  }
+
+  /** The agents that can open some other machine now. */
+  get reaching(): number {
+    return Object.keys(this.state.agents).filter((a) => this.reach(a).machines.some((m) => m.ssh)).length;
+  }
+
+  /** Forgets every agent but these. */
+  async keep(agents: string[]): Promise<void> {
+    const gone = [...Object.keys(this.state.agents), ...Object.keys(this.state.rules)].filter((id) => !agents.includes(id));
+    for (const id of new Set(gone)) await this.forget(id);
   }
 
   /** One change at a time, kept only once it is on disk. */

@@ -53,7 +53,30 @@ try {
   await p.context().close();
   await video?.saveAs(`${out}/machines.webm`);
 
-  for (const mode of ['fleet-host', 'agents-new', 'agents-many']) {
+  // SSH for agents turned off: the machines and the agents are still here, an agent can be revoked, and it can be turned on.
+  const off = await open('ssh-off'), agents = off.getByRole('region', { name: 'Agents', exact: true });
+  await agents.getByText('SSH for agents is off').waitFor();
+  assert.equal(await agents.locator('.mc-open').count(), 4);
+  assert.equal(await off.locator('.form-error').count(), 0);
+  assert.equal(await off.locator('.mc-row').getByText('No agents').count(), 0, 'they are listed below');
+  await agents.getByRole('button', { name: 'Access for claude@braven-agents' }).click();
+  await off.locator('dialog[open]').getByRole('button', { name: 'Revoke' }).waitFor();
+  assert.equal(await off.locator('dialog[open] .switch').count(), 0);
+  await off.keyboard.press('Escape');
+  await off.goto(mock.url + '/#/fleet');
+  await off.locator('.fm-card').first().waitFor();
+  assert.equal(await off.locator('.form-error').count(), 0, 'the overview draws without it');
+  await off.goto(mock.url + '/#/fleet/machines');
+  await agents.getByRole('button', { name: 'Turn on' }).click();
+  await off.locator('.mc-row', { has: off.getByText('macbook', { exact: true }) }).locator('.mc-open').first().waitFor();
+  assert.equal(await agents.count(), 0);
+  await off.context().close();
+  const broken = await open('ssh-failed');
+  await broken.getByRole('region', { name: 'Agents', exact: true }).getByText('The SSH permissions can’t be read').waitFor();
+  await broken.getByRole('button', { name: 'Try again' }).waitFor();
+  await broken.context().close();
+
+  for (const mode of ['fleet-host', 'agents-new', 'agents-many', 'ssh-off']) {
     const q = await open(mode);
     for (const width of [1920, 1440, 1280, 1100, 900, 861, 820, 390, 320]) {
       await q.setViewportSize({ width, height: 900 });

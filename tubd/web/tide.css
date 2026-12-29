@@ -5287,6 +5287,7 @@ body .workspace.lone-card .set-page > .set-sec:not(.pictured):has(.set-act, .add
 .mc strong, .mc-access strong { font-size: 15px; font-weight: 650; letter-spacing: -.01em; overflow-wrap: anywhere; }
 .mc small, .mc-access small { display: block; color: var(--ink-2); font-size: 13px; line-height: 1.4; }
 .mc small.warn { color: var(--warn); }
+.mc small.bad { color: var(--bad); }
 .mc-ic { display: grid; flex: none; place-items: center; width: 38px; height: 38px; border-radius: 11px; background: #ffffff0f; color: var(--ink-2); }
 .mc-warn { display: inline-grid; flex: none; vertical-align: -2px; color: var(--warn); cursor: help; }
 .mc-agents { display: grid; gap: 6px; min-width: 0; }

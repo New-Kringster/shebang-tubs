@@ -68,7 +68,7 @@ try {
 
   // One with a switch of its own elsewhere is listed only while it isn't running.
   const names = (p: Awaited<ReturnType<typeof open>>) => p.locator('.features strong').allTextContents();
-  assert.deepEqual(await names(page), ['CDN & Functions', 'Alerts', 'Private registry access']);
+  assert.deepEqual(await names(page), ['CDN & Functions', 'Alerts', 'Private registry access', 'SSH for agents']);
   const away = await open('#/settings/features', 'offsite-off');
   const copies = away.locator('.features .switch[aria-label="Off-site copies"]');
   await copies.waitFor();

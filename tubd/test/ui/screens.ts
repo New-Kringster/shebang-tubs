@@ -477,6 +477,8 @@ export const SCREENS: Screen[] = [
   { name: 'fleet-overview-many', mode: 'agents-many', hash: '#/fleet', ready: '.fm-outside .fm-card' },
   { name: 'fleet-overview-empty', mode: 'fleet-none', hash: '#/fleet', ready: '.fm-outside .fm-none' },
   { name: 'fleet-machines', mode: 'connect-manage', hash: '#/fleet/machines', ready: '.mc-open' },
+  { name: 'fleet-machines-ssh-off', mode: 'ssh-off', hash: '#/fleet/machines', ready: '.mc-open' },
+  { name: 'fleet-machines-ssh-failed', mode: 'ssh-failed', hash: '#/fleet/machines', ready: '.mc-open' },
   { name: 'fleet-network', mode: 'mesh-own', hash: '#/fleet/network', ready: '.mesh-live .svc-reading', screenOnly: true, then: async p => {
     await p.frameLocator('iframe.mesh-editor').locator('.router').first().waitFor();
   } },

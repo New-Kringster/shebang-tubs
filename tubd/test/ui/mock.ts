@@ -704,10 +704,12 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
     { id: 'cdn', title: 'CDN & Functions', about: 'Public links for files, pages and small functions', losing: '6 links', without: 'will stop working, even in apps, but you’ll keep your files.' },
     { id: 'alerts', title: 'Alerts', about: 'Get notified when something goes wrong with your apps or server', losing: '2 channels', without: 'and your settings will stay saved, but you’ll stop getting alerts, even in the phone app.' },
     { id: 'registries', title: 'Private registry access', about: 'Use saved logins to download private images for your apps', losing: '2 logins', without: 'will stay saved, but apps that need to download private images won’t deploy or update.' },
+    { id: 'ssh', title: 'SSH for agents', about: 'Let agents use SSH on machines you approve', losing: '4 agents', without: 'won’t be able to open new SSH connections after about 5 minutes, but you’ll keep their permissions.' },
     { id: 'offsite', title: 'Off-site copies', about: 'Save a copy of every snapshot in your own S3 bucket', ownSwitch: true, losing: undefined, without: undefined },
   ].map(({ losing, without, ...f }) => {
     const on = featureOn.get(`${mode} ${f.id}`) ?? !mode.startsWith(f.id + '-off');
-    const reason = !on ? undefined : f.id === 'cdn' && mode === 'cdn-failed' ? 'Port 7072 is already in use.' : f.id === 'offsite' && mode === 'offsite-failed' ? 'The off-site settings can’t be read (.tubd/offsite.json).' : undefined;
+    const reason = !on ? undefined : f.id === 'cdn' && mode === 'cdn-failed' ? 'Port 7072 is already in use.' : f.id === 'offsite' && mode === 'offsite-failed' ? 'The off-site settings can’t be read (.tubd/offsite.json).'
+      : f.id === 'ssh' && mode === 'ssh-failed' ? 'The SSH permissions can’t be read (.tubd/ssh/access.json).' : undefined;
     return { ...f, on, state: reason ? 'failed' : on ? 'on' : 'off', ...(reason ? { reason } : {}), ...(on && !reason && losing && mode !== 'empty' ? { losing, without } : {}) };
   });
   /** What an agent asked the owner for, per ask-… state, until the page is opened again. */
@@ -1078,6 +1080,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
       }
       // SSH between the machines agents run on, kept until the page loads again.
       if (p === '/v1/ssh' || p.startsWith('/v1/ssh/')) {
+        if (features(mode).find((f) => f.id === 'ssh')!.state !== 'on') return json(409, { error: 'SSH for agents is off. Only the owner can turn it on, in Settings.' });
         const fleet = sshNow.get(mode) ?? sshFleet(mode);
         sshNow.set(mode, fleet);
         if (p === '/v1/ssh') return json(200, fleet);
