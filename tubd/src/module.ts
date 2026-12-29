@@ -42,6 +42,8 @@ export interface Module<T extends object = object> {
   older?: readonly string[];
   /** Does all its work here, none on import, and returns what its actions work with. */
   start(ctx: ModuleContext): Promise<T> | T;
+  /** Removes what outlives Tubs, such as a container. Run when Tubs starts and this is off. */
+  clear?(ctx: Pick<ModuleContext, 'use' | 'path' | 'log'>): Promise<void> | void;
   /** What stops working when it is turned off, such as "12 links". */
   losing?(self: T): string | undefined;
 }

@@ -759,7 +759,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
         return { ...registry.describe(x), allowed: !reason, ...(reason ? { reason } : {}) };
       }));
     }
-    if (a.method !== 'GET') ctx.receipt = { summary: fill(a.done ?? a.title, found.path), ...tubOf(a, found.path) };
+    if (a.method !== 'GET') ctx.receipt = { summary: fill(a.done ?? a.title, found.path), ...subject(a, found.path) };
     const gate = allowed(mode, caller, { group: a.group, sensitive: false }, grant);
     if (!gate.ok) {
       ctx.error = gate.reason;
@@ -769,7 +769,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
     const isJson = (header(req, 'content-type') ?? '').includes('json');
     const body = a.method === 'GET' || a.method === 'DELETE' ? {} : a.body === 'raw' && !(hasBodyFields && isJson) ? {} : await readJson(req, a.maxBody);
     const input = registry.input(a, method, { path: found.path, query: url.searchParams, body });
-    if (a.method !== 'GET') ctx.receipt = { summary: fill(a.done ?? a.title, input), ...tubOf(a, input) };
+    if (a.method !== 'GET') ctx.receipt = { summary: fill(a.done ?? a.title, input), ...subject(a, input) };
     // The dashboard noting how far the owner got is no change of its own.
     if (a.id === 'ui.request.answer') ctx.receipt = undefined;
     // An agent told to do it itself is between the two of them: the owner sees only what reached them.
@@ -813,8 +813,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
   }
 }
 
-/** The tub a receipt is about: the input's name, for actions on /v1/tubs/:name. */
-function tubOf(a: Action, input: Record<string, unknown>): { tub?: string } {
+/** What a receipt is about: the tub, for actions on /v1/tubs/:name, or the feature that was turned on or off. */
+export function subject(a: Action, input: Record<string, unknown>): { tub?: string; feature?: string } {
+  if (a.id === 'module.set' && typeof input.id === 'string') return { feature: input.id };
   return a.path.startsWith('/v1/tubs/:name') && typeof input.name === 'string' ? { tub: input.name } : {};
 }
 
@@ -891,7 +892,7 @@ export async function requestInfo(req: IncomingMessage, trustedProxy: HandlerDep
   };
 }
 
-type Ctx = { owner?: string; actor?: 'owner' | 'agent'; agent?: string; error?: string; receipt?: { summary: string; tub?: string } };
+type Ctx = { owner?: string; actor?: 'owner' | 'agent'; agent?: string; error?: string; receipt?: { summary: string; tub?: string; feature?: string } };
 
 /** What the dashboard's public address shows while the owner keeps the dashboard private. */
 const PRIVATE_PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Private</title>

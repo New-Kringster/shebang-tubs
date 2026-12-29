@@ -21,6 +21,9 @@ import { TubError } from '../src/errors.ts';
 import { InstanceSettings } from '../src/instance.ts';
 import { ModuleHost } from '../src/modules/host.ts';
 import { builtIn } from '../src/modules/index.ts';
+import { Cdn } from '../src/modules/cdn/cdn.ts';
+import { Functions } from '../src/modules/cdn/functions.ts';
+import { useDocker } from './docker-bin.ts';
 import { loadModule } from './load-module.ts';
 
 let dir: string, made = 0;
@@ -36,9 +39,9 @@ const freePort = async () => {
 };
 
 /** Tubs' side of the CDN, with an address that only notes what is asked of it. */
-async function tubs(opts: { drainMs?: number; publish?: () => Promise<void> } = {}) {
-  const state = path.join(dir, String(++made));
-  await mkdir(state);
+async function tubs(opts: { drainMs?: number; publish?: () => Promise<void>; state?: string; runtimeDir?: string } = {}) {
+  const state = opts.state ?? path.join(dir, String(++made));
+  await mkdir(state, { recursive: true });
   const port = await freePort();
   const edge = {
     cdnHost: 'cdn.example.org', online: false, held: false, asked: [] as string[],
@@ -52,7 +55,7 @@ async function tubs(opts: { drainMs?: number; publish?: () => Promise<void> } = 
     edge.online = edge.held = true;
   } });
   const modules = new ModuleHost({ stateDir: state, registry, drainMs: opts.drainMs, services: {
-    'cdn-address': address, 'cdn-place': { port, host: '127.0.0.1' }, 'functions-image': async () => 'unused',
+    'cdn-address': address, 'cdn-place': { port, host: '127.0.0.1', runtimeDir: opts.runtimeDir }, 'functions-image': async () => 'unused',
   } });
   await modules.init(builtIn);
   const deps = { modules } as HandlerDeps;
@@ -165,6 +168,68 @@ describe('the address stays out once it is off', () => {
   });
 });
 
+describe('its functions container', () => {
+  /** A machine where the container of an earlier run is still there. */
+  const machine = async () => {
+    const at = path.join(dir, `machine-${++made}`), runtimeDir = path.join(at, 'state');
+    await mkdir(runtimeDir, { recursive: true });
+    const { name } = new Functions(runtimeDir);
+    const docker = useDocker(at, { containers: { [name!]: { state: 'running', image: 'workerd', labels: { 'tubd.worker': name! } } }, networks: {} });
+    return { docker, runtimeDir, there: () => name! in docker.get().containers };
+  };
+
+  it('goes when Tubs starts with the CDN off', async () => {
+    const m = await machine();
+    try {
+      const state = path.join(dir, 'starts-off');
+      await mkdir(state);
+      await writeFile(path.join(state, 'modules.json'), '{"on":{"cdn":false}}');
+      const t = await tubs({ state, runtimeDir: m.runtimeDir });
+      assert.equal((await t.modules.set('cdn', false)).state, 'off');
+      assert.equal(m.there(), false);
+    } finally { m.docker.restore(); }
+  });
+
+  it('turning it off does not wait for an image still on its way', async () => {
+    const m = await machine();
+    try {
+      const functions = new Functions(m.runtimeDir, () => new Promise(() => {}));
+      const run = assert.rejects(functions.run('export default {}'), (e: TubError) => e.status === 503);
+      await delay(20);
+      const ended = await Promise.race([functions.end().then(() => 'ended'), delay(3000).then(() => 'waited')]);
+      assert.equal(ended, 'ended');
+      await run;
+      assert.equal(m.there(), false);
+      assert.ok(!m.docker.changes().some((c) => c.startsWith('run')), 'nothing is started after the end');
+    } finally { m.docker.restore(); }
+  });
+
+  it('a stop that failed halfway can be finished, and the CDN started again', async () => {
+    const m = await machine();
+    try {
+      const t = await tubs({ runtimeDir: m.runtimeDir });
+      await t.put('a.txt', 'a');
+      m.docker.change((w) => { w.fail = { '^rm': 'Docker is busy' }; });
+      await assert.rejects(t.modules.set('cdn', false), /Docker is busy/);
+      assert.equal((await t.modules.set('cdn', true)).state, 'on');
+      assert.equal((await t.get('a.txt')).status, 200);
+      m.docker.change((w) => { delete w.fail; });
+      assert.equal((await t.modules.set('cdn', false)).state, 'off');
+      assert.equal(m.there(), false);
+      assert.equal((await t.modules.set('cdn', false)).state, 'off');
+      await t.modules.close();
+    } finally { m.docker.restore(); }
+  });
+});
+
+it('closing it twice is fine', async () => {
+  const state = path.join(dir, 'twice');
+  await mkdir(state);
+  const cdn = new Cdn(path.join(state, 'cdn.sqlite'), () => '', async () => {});
+  await cdn.close();
+  await cdn.close();
+});
+
 it('a newer copy from another folder takes over while other actions answer', async () => {
   const t = await tubs();
   await t.put('a.txt', 'a');
@@ -206,10 +271,16 @@ it('the API and MCP say when it is off', async () => {
     const { access_token } = await (await req('POST', '/v1/agent-login/token', { device_code: dev.device_code })).json();
     const mcp = async (method: string, params = {}) => (await (await req('POST', '/mcp', { jsonrpc: '2.0', id: 1, method, params }, { authorization: `Bearer ${access_token}` })).json()).result;
     const tools = async () => (await mcp('tools/list')).tools.map((x: { name: string }) => x.name).filter((n: string) => n.startsWith('cdn_') || n.startsWith('module_'));
+    const receipts = async () => (await (await req('GET', '/v1/activity')).json()).filter((r: { feature?: string }) => r.feature).map((r: { feature: string; actor: string }) => [r.feature, r.actor]);
     const listed = async () => (await (await req('GET', '/v1/actions')).json()).find((a: { id: string }) => a.id === 'cdn.list');
 
     assert.ok((await tools()).includes('cdn_list'));
     assert.equal((await listed()).allowed, true);
+
+    // An agent without full access hears nothing of it.
+    await req('PUT', '/v1/access', { mode: 'scoped' });
+    assert.equal((await req('GET', '/v1/modules', undefined, { authorization: `Bearer ${access_token}` })).status, 403);
+    await req('PUT', '/v1/access', { mode: 'full' });
 
     const off = await req('PUT', '/v1/modules/cdn', { on: false });
     assert.deepEqual([off.status, await off.json()], [200, { id: 'cdn', title: 'CDN & Functions', on: false, state: 'off' }]);
@@ -225,6 +296,7 @@ it('the API and MCP say when it is off', async () => {
 
     await mcp('tools/call', { name: 'module_set', arguments: { id: 'cdn', on: true } });
     assert.equal((await req('GET', '/v1/cdn')).status, 200);
+    assert.deepEqual(await receipts(), [['cdn', 'agent'], ['cdn', 'owner']], 'an open dashboard sees which feature changed');
     assert.equal((await req('PUT', '/v1/modules/nope', { on: true })).status, 404);
   } finally {
     server.closeAllConnections();

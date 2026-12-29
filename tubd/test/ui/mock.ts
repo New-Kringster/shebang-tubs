@@ -645,7 +645,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
     ],
     usedBy: { clerk: ['flashdeck'], custom: ['notes'] },
   };
-  const activity = [
+  const activity: { id: number; at: string; actor: string; agent?: string; summary: string; tub?: string; feature?: string; ok: boolean; error?: string; ms: number }[] = [
     { id: 4, at: ago(60_000), actor: 'agent', agent: 'claude@braven-agents', summary: 'Exported notes', tub: 'notes', ok: true, ms: 2_210 },
     { id: 3, at: ago(120_000), actor: 'agent', summary: 'Deployed flashdeck', tub: 'flashdeck', ok: true, ms: 48_211 },
     { id: 2, at: ago(3_600_000), actor: 'owner', summary: 'Gave chiambucket-archive another address', tub: 'chiambucket-archive', ok: false, error: 'that address is taken', ms: 310 },
@@ -878,13 +878,18 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
         }
         return json(200, { ...dashAddr(mode), ...(typeof b.name === 'string' ? { name: b.name } : {}), ...(typeof b.dashboardPublic === 'boolean' ? { public: b.dashboardPublic } : {}) });
       }
-      if (p === '/v1/modules') return json(200, features(mode));
+      if (p === '/v1/modules') {
+        if (mode === 'cdn-off-late') await new Promise((r) => setTimeout(r, 1200));
+        return json(200, features(mode));
+      }
       if (p === '/v1/modules/cdn') {
         // Long enough to see it happen.
         if (mode === 'cdn-off-slow') await new Promise((r) => setTimeout(r, 20_000));
         const { on } = await body();
+        if (mode.endsWith('-unsaved')) return json(500, { error: 'No space left on the disk.' });
         if (on && mode === 'cdn-failed') return json(500, { error: 'CDN & Functions didn’t start. Port 7072 is already in use.' });
         cdnOn.set(mode, !!on);
+        if (mode === 'cdn-shared') activity.unshift({ id: activity[0]!.id + 1, at: new Date().toISOString(), actor: 'owner', summary: `Turned ${on ? 'on' : 'off'} cdn`, feature: 'cdn', ok: true, ms: 12 });
         return json(200, features(mode)[0]);
       }
       if (p === '/v1/cdn' && features(mode)[0]!.state !== 'on') return json(409, { error: 'CDN & Functions is off. Turn it on in Settings or with module.set.' });

@@ -33,7 +33,7 @@ const STEP_MS = 30_000;
 export function moduleActions(m: AnyModule): Action[] {
   return m.actions.map((a) => ({
     ...a, module: m.id,
-    run: (input, ctx, deps) => need(deps.modules, `${m.title} unavailable`).call(m.id, (self) => a.run(input, ctx, self)),
+    run: (input, ctx, deps) => need(deps.modules, `${m.title} unavailable`).call(m, (self) => a.run(input, ctx, self)),
   }));
 }
 
@@ -83,6 +83,12 @@ class Life {
     let timer: NodeJS.Timeout | undefined;
     await new Promise<void>((ok) => { this.idle = ok; timer = setTimeout(ok, ms); });
     clearTimeout(timer);
+  }
+
+  /** Takes over what an earlier run could not undo. It goes last at the stop. */
+  inherit(from: Life): void {
+    this.undos.unshift(...from.undos);
+    from.undos = [];
   }
 
   /** Undoes everything, last first. What fails stays, for another try, and its reasons are returned. */
@@ -143,6 +149,8 @@ export class ModuleHost {
       if (this.damaged) return this.fail(e, 'Tubs couldn’t read which features are on (.tubd/modules.json). Turn on the ones you use.');
       return e.on ? this.turn(e, () => this.start(e)).catch(() => undefined) : undefined;
     }));
+    // Not waited for: Tubs starts whether or not Docker answers.
+    for (const e of this.entries.values()) if (!e.on) void this.turn(e, () => this.clear(e));
   }
 
   list(): ModuleView[] {
@@ -178,11 +186,10 @@ export class ModuleHost {
         e.module = module;
         this.opts.registry.replace(id, moduleActions(module));
       };
-      if (wasOn) await this.stop(e);
-      use(next);
-      if (!e.on) return this.view(e);
       try {
-        await this.start(e);
+        if (wasOn) await this.stop(e);
+        use(next);
+        if (e.on) await this.start(e);
       } catch (err) {
         use(before);
         if (wasOn) await this.start(e);
@@ -207,9 +214,11 @@ export class ModuleHost {
   }
 
   /** Runs `fn` with a module that is on, and keeps it on until `fn` is through. */
-  async call<T>(id: string, fn: (self: never) => Promise<T> | T): Promise<T> {
-    const why = this.off(id), e = this.entries.get(id);
+  async call<T>(m: AnyModule, fn: (self: never) => Promise<T> | T): Promise<T> {
+    const why = this.off(m.id), e = this.entries.get(m.id);
     if (why || !e?.life) throw new TubError(409, why ?? 'This feature is off.');
+    // Another copy took over while the request was still coming in: this one's code doesn't know what that one started.
+    if (e.module !== m) throw new TubError(409, `${m.title} was just updated. Try again.`);
     const done = e.life.enter();
     try { return await fn(e.self as never); } finally { done(); }
   }
@@ -246,11 +255,14 @@ export class ModuleHost {
   }
 
   private async start(e: Entry): Promise<void> {
-    // What an earlier stop left behind goes first.
-    if (e.life) await this.stop(e);
     const life = new Life(), { module } = e;
-    e.life = life;
     e.state = 'starting';
+    if (e.life) {
+      // What an earlier stop left behind goes first. What still can't go waits for the next stop, and holds nothing up.
+      for (const why of await e.life.undo()) console.error(`${module.id}: still not undone: ${why}`);
+      life.inherit(e.life);
+    }
+    e.life = life;
     try {
       e.self = await within(STEP_MS, 'Starting', Promise.resolve().then(() => module.start(this.context(module, life))));
       e.state = 'on';
@@ -276,6 +288,18 @@ export class ModuleHost {
     }
     e.life = e.self = undefined;
     e.state = 'off';
+  }
+
+  /** Removes what a run that was cut short left behind, for a module that isn't started. Turning it off again retries. */
+  private async clear(e: Entry): Promise<void> {
+    const { module } = e, life = new Life();
+    if (!module.clear) return;
+    life.add(() => module.clear!(this.context(module, life)));
+    const left = (await life.undo()).join(' ');
+    if (!left) return;
+    console.error(`${module.id}: not cleared: ${left}`);
+    e.life = life;
+    if (e.state === 'off') this.fail(e, left);
   }
 
   private context(m: AnyModule, life: Life): ModuleContext {

@@ -12,7 +12,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { allowed, type Caller } from './access.ts';
-import { errorReply, type HandlerDeps } from './api.ts';
+import { errorReply, subject, type HandlerDeps } from './api.ts';
 import { tempDir } from './archive.ts';
 import { registry } from './actions/catalog/index.ts';
 import { fill, isReply, sensitiveFor, type Action, type CallCtx, type Reply } from './actions/registry.ts';
@@ -147,11 +147,11 @@ async function call(tool: string, args: Record<string, unknown>, ctx: McpContext
   if (!a) return fail(`no tool named ${tool}`);
   const began = Date.now();
   let input: Record<string, unknown> = {};
-  let receipt: { summary: string; tub?: string } | undefined;
+  let receipt: { summary: string; tub?: string; feature?: string } | undefined;
   let result: ToolResult;
   try {
     const gate = allowed(mode(ctx), ctx.caller, { group: a.group, sensitive: false }, ctx.caller.agent?.grant);
-    if (a.method !== 'GET') receipt = { summary: fill(a.done ?? a.title, args), ...(a.path.startsWith('/v1/tubs/:name') && typeof args.name === 'string' ? { tub: args.name } : {}) };
+    if (a.method !== 'GET') receipt = { summary: fill(a.done ?? a.title, args), ...subject(a, args) };
     if (!gate.ok) throw new TubError(403, gate.reason);
     input = readArgs(a.input, args);
     if (sensitiveFor(a, input)) {

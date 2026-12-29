@@ -482,10 +482,6 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 - `machine` (string, body): its name
 
-### `GET /v1/modules`
-
-`module.list`: Lists features you can turn on or off while the rest of Tubs keeps running. Returns [{id, title, on, state, reason?, losing?}]. on is the requested setting. state is off, starting, on, stopping or failed. reason explains a failure. losing describes what stops working if you turn the feature off.
-
 ## Apps (`apps`)
 
 Deploy, run, logs, addresses, files, snapshots, history, limits.
@@ -2123,6 +2119,10 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 - `id` (string, path): the request
 - `state` (open | done | closed, body): open, done or closed
 - `results` (any, body, optional): one entry for each step
+
+### `GET /v1/modules`
+
+`module.list`: Lists features you can turn on or off while the rest of Tubs keeps running. Returns [{id, title, on, state, reason?, losing?}]. on is the requested setting. state is off, starting, on, stopping or failed. reason explains a failure. losing describes what stops working if you turn the feature off.
 
 ### `PUT /v1/modules/:id`
 

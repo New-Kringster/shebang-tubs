@@ -2,7 +2,7 @@
 import { defineModule, TubError } from 'tubd/module';
 import { cdnActions } from './actions.ts';
 import { Cdn } from './cdn.ts';
-import type { RuntimeImage } from './functions.ts';
+import { Functions, type RuntimeImage } from './functions.ts';
 
 /** What the core does for the CDN's address (src/main.ts). */
 export interface CdnAddress {
@@ -40,6 +40,8 @@ export default defineModule<Cdn>({
     void (cdn.hasItems() ? address.publish() : address.release()).catch((err: Error) => ctx.log(`address unavailable: ${err.message}`));
     return cdn;
   },
+  // Its functions' container goes on when Tubs is killed, or when an older Tubs ran it meanwhile.
+  clear: (ctx) => new Functions(ctx.use<CdnPlace>('cdn-place').runtimeDir).end(),
   losing(cdn) {
     const { length } = cdn.list().items;
     return length ? `${length} ${length === 1 ? 'link' : 'links'}` : undefined;

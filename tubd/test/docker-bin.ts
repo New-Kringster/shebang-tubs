@@ -96,6 +96,10 @@ function main(dir: string, args: string[]): string {
   if (args[0] === 'image' || args[0] === 'build' || args[0] === 'tag') return 'sha256:x';
   if (args[0] === 'version') return '1.50';
   if (args[0] === 'ps' && args.includes('status=exited')) return Object.entries(w.containers).filter(([, c]) => c.state === 'exited').map(([n]) => n).join('\n');
+  if (args[0] === 'ps') {
+    const label = /label=([^= ]+)=(\S+)/.exec(all);
+    if (label) return Object.entries(w.containers).filter(([, c]) => c.labels?.[label[1]!] === label[2]).map(([n]) => n).join('\n');
+  }
   if (args[0] === 'inspect' && !flag('--format', '-f')) return JSON.stringify(args.slice(1).map((n) => [n, w.containers[n]!] as const).map(([Id, c]) => ({
     Id, Config: { Labels: { 'com.docker.compose.project': c.project, 'com.docker.compose.service': c.service } }, State: { Error: c.error ?? '' },
     HostConfig: { NetworkMode: c.shares ? `container:${c.shares}` : 'default', RestartPolicy: { Name: 'unless-stopped' } },

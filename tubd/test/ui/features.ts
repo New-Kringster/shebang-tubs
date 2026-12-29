@@ -67,6 +67,47 @@ try {
   await failed.locator('.cdn-off .btn:has-text("Try again")').click();
   await failed.locator('.cdn-off .form-error:has-text("didn’t start")').waitFor();
   assert.ok(await failed.locator('.cdn-off .btn').isEnabled());
+
+  // Turned off and on in another window: this one follows, on whichever page it is.
+  const [here, there, library] = await Promise.all([open('#/tubs', 'cdn-shared'), open('#/settings/features', 'cdn-shared'), open('#/cdn', 'cdn-shared')]);
+  await library.locator('.cdn-item').first().waitFor();
+  await here.locator('.rail [data-nav=cdn]').waitFor();
+  const elsewhere = (on: boolean) => there.evaluate((on) => fetch('/v1/modules/cdn', { method: 'PUT', headers: { 'content-type': 'application/json', 'x-tubd-csrf': '1' }, body: JSON.stringify({ on }) }).then((r) => r.status), on);
+  await there.locator('.features .switch').waitFor();
+  assert.equal(await elsewhere(false), 200);
+  await Promise.all([
+    here.locator('.rail [data-nav=cdn]').waitFor({ state: 'hidden' }),
+    there.waitForFunction(() => !document.querySelector<HTMLInputElement>('.features .switch')?.checked),
+    library.locator('.cdn-off h1:text("is off")').waitFor(),
+  ]);
+  await elsewhere(true);
+  await Promise.all([
+    here.locator('.rail [data-nav=cdn]').waitFor(),
+    there.waitForFunction(() => document.querySelector<HTMLInputElement>('.features .switch')?.checked),
+    library.locator('.cdn-item').first().waitFor(),
+  ]);
+
+  // An answer that comes late leaves the page the reader moved on to alone.
+  const late = await open('#/tubs', 'cdn-off-late');
+  await late.locator('.rail [data-nav=tubs]').waitFor();
+  const asked = late.waitForRequest((r) => r.url().endsWith('/v1/modules'));
+  await late.evaluate(() => { location.hash = '#/cdn'; });
+  await asked;
+  await late.evaluate(() => { location.hash = '#/settings/general'; });
+  await late.waitForTimeout(1600);
+  assert.equal(await late.locator('.cdn-off').count(), 0);
+
+  // A choice that can't be saved says so, and the switch goes back.
+  const full = await open('#/settings/features', 'cdn-unsaved');
+  await full.locator('.features .switch').click();
+  await full.locator('.confirm-dialog .btn-danger').click();
+  await full.locator('.confirm-dialog :text("No space left")').waitFor();
+  await full.keyboard.press('Escape');
+  assert.ok(await full.locator('.features .switch').isChecked());
+  const fullOff = await open('#/settings/features', 'cdn-off-unsaved');
+  await fullOff.locator('.features .switch').click();
+  await fullOff.locator('.toast:has-text("No space left")').waitFor();
+  assert.equal(await fullOff.locator('.features .switch').isChecked(), false);
   assert.deepEqual(errors, []);
   console.log('Features turn off and on, and their pages follow');
 } finally {

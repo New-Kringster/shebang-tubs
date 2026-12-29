@@ -1043,12 +1043,13 @@ export class Edge {
     const host = this.cdnHost;
     if (!host || this.cdnReady) return;
     if (routes.some(r => r.hostname === host)) throw new TubError(409, host + ' is already in use.');
-    await this.attachDashboard();
-    await this.addRecord('_cdn', host);
+    // Before Cloudflare is asked: a tub must not take the name while this fails and is tried again.
     if (this.heldCdn !== host) {
       await writeFile(this.cdnFile, host + '\n');
       this.heldCdn = host;
     }
+    await this.attachDashboard();
+    await this.addRecord('_cdn', host);
     this.publishedCdn = host;
     try { await this.setRoutes(routes); }
     catch (e) { this.publishedCdn = undefined; throw e; }

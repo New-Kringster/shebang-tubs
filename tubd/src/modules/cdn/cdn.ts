@@ -55,7 +55,11 @@ export class Cdn {
     this.db.exec('CREATE TABLE IF NOT EXISTS places(id TEXT PRIMARY KEY, folder TEXT NOT NULL); CREATE TABLE IF NOT EXISTS folders(path TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS folder_colors(path TEXT PRIMARY KEY, color TEXT NOT NULL)');
   }
   /** The database last: a function or an upload that is ending may still write to it. */
-  async close() { await this.functions.end(); this.db.close(); }
+  async close() {
+    await this.functions.end();
+    // Closed already when an earlier try was given up on and got here after all.
+    if (this.db.isOpen) this.db.close();
+  }
   sweep() {
     this.db.prepare('DELETE FROM resources WHERE expires <= ?').run(Date.now());
     this.db.exec('DELETE FROM places WHERE id NOT IN (SELECT id FROM resources)');

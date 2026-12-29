@@ -9,7 +9,7 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { actionsFor, defineModule, s, TubError, type ModuleContext } from '../src/module.ts';
-import { Registry } from '../src/actions/registry.ts';
+import { Registry, type Action } from '../src/actions/registry.ts';
 import { loadModule } from './load-module.ts';
 import { ModuleHost, moduleActions, type AnyModule } from '../src/modules/host.ts';
 
@@ -78,6 +78,23 @@ describe('starting and stopping', () => {
     assert.deepEqual(seen, ['fine', 'stuck']);
   });
 
+  it('starts again although something could not be undone, and undoes that at the next stop', async () => {
+    const seen: string[] = [];
+    let stuck = true, runs = 0;
+    const { h } = await host([plain('a', (ctx) => {
+      const run = ++runs;
+      ctx.onStop(() => { if (stuck) throw new Error('Cloudflare is down'); seen.push(`undid ${run}`); });
+    })]);
+    await assert.rejects(h.set('a', false), /Cloudflare is down/);
+    assert.equal((await h.set('a', true)).state, 'on');
+    stuck = false;
+    assert.equal((await h.set('a', false)).state, 'off');
+    assert.deepEqual(seen, ['undid 2', 'undid 1']);
+    await h.set('a', true);
+    await h.set('a', false);
+    assert.deepEqual(seen, ['undid 2', 'undid 1', 'undid 3'], 'each once');
+  });
+
   it('changes to one module run one after another', async () => {
     let running = 0, most = 0;
     const step = async () => { most = Math.max(most, ++running); await delay(10); running--; };
@@ -103,6 +120,43 @@ describe('starting and stopping', () => {
     const { h } = await host([plain('a', (ctx) => { got = ctx.use('clock'); }), plain('b', (ctx) => { ctx.use('nothing'); })], { services: { clock: 'tick' } });
     assert.equal(got, 'tick');
     assert.match(h.list()[1]!.reason!, /nothing/);
+  });
+});
+
+describe('what a run that was cut short left behind', () => {
+  const holds = (seen: string[], clear: () => void = () => { seen.push('cleared'); }): AnyModule => ({ ...plain('a', () => { seen.push('start'); }), clear });
+
+  it('is cleared when Tubs starts with the module off, and only then', async () => {
+    const seen: string[] = [], m = holds(seen);
+    const { h, state } = await host([m]);
+    assert.deepEqual(seen, ['start'], 'a module that starts sees to it itself');
+    await h.set('a', false);
+    const again = (await host([m], { state })).h;
+    assert.equal((await again.set('a', false)).state, 'off');
+    assert.deepEqual(seen, ['start', 'cleared']);
+  });
+
+  it('is said when it can not be cleared, and turning it off again tries again', async () => {
+    const seen: string[] = [];
+    let stuck = true;
+    const m = holds(seen, () => { if (stuck) throw new Error('Docker does not answer'); seen.push('cleared'); });
+    const { h, state } = await host([m]);
+    await h.set('a', false);
+    const again = (await host([m], { state })).h;
+    await assert.rejects(again.set('a', false), /Docker does not answer/);
+    assert.deepEqual([again.list()[0]!.on, again.list()[0]!.state], [false, 'failed']);
+    stuck = false;
+    assert.equal((await again.set('a', false)).state, 'off');
+    assert.deepEqual(seen, ['start', 'cleared']);
+  });
+
+  it('does not hold the start up', async () => {
+    const m = holds([], () => new Promise<void>(() => {}) as never);
+    const { h, state } = await host([m]);
+    await h.set('a', false);
+    const began = Date.now();
+    await host([m, plain('b', () => {})], { state });
+    assert.ok(Date.now() - began < 1000);
   });
 });
 
@@ -211,6 +265,27 @@ describe('replacing', () => {
     await assert.rejects(h.replace('echo', answers('two', () => { throw new Error('broken'); })), /broken/i);
     assert.equal(await say(registry, h), 'one');
     assert.equal(h.list()[0]!.state, 'on');
+  });
+
+  it('puts the old one back when it could not be stopped completely', async () => {
+    let stuck = true;
+    const old = answers('one'), start = old.start;
+    const { h, registry } = await host([{ ...old, start: (ctx) => { ctx.onStop(() => { if (stuck) throw new Error('Cloudflare is down'); }); return start(ctx); } }]);
+    await assert.rejects(h.replace('echo', answers('two')), /Cloudflare is down/);
+    assert.equal(await say(registry, h), 'one');
+    stuck = false;
+    await h.replace('echo', answers('two'));
+    assert.equal(await say(registry, h), 'two');
+  });
+
+  it('a request that came in for the old copy is still read, and asked to try again', async () => {
+    const { h, registry } = await host([answers('one')]);
+    const { action } = registry.match('GET', '/v1/echo') as { action: Action };
+    await h.replace('echo', answers('two'));
+    const input = registry.input(action, 'GET', { path: {}, query: new URLSearchParams('wait=1'), body: undefined } as never);
+    assert.deepEqual(input, { wait: 1 });
+    await assert.rejects(async () => action.run(input as never, {} as never, { modules: h } as never), (e: TubError) => e.status === 409 && /try again/i.test(e.message));
+    assert.equal(await say(registry, h), 'two');
   });
 
   it('never stops the old one for a copy whose actions clash', async () => {

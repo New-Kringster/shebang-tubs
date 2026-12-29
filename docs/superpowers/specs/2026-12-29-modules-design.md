@@ -34,7 +34,7 @@ Everything else here is a proposal.
 3. A container for every module. Right for code nobody has checked, so plugins people make use it. Too heavy for our own.
 
 ## The contract
-A module is a folder, `tubd/src/modules/<id>/`. Its `module.ts` exports one definition, made with `defineModule` from `tubd/module`: `id`, `title`, `actions`, `start(ctx)` and `losing(self)`.
+A module is a folder, `tubd/src/modules/<id>/`. Its `module.ts` exports one definition, made with `defineModule` from `tubd/module`: `id`, `title`, `actions`, `start(ctx)`, `losing(self)` and `clear(ctx)`.
 
 - **Nothing happens on import.** Work begins in `start`, which returns the module's own object.
 - **What it adds goes through `ctx`,** so it can be undone in reverse order: `ctx.listen(server options, handler)`, `ctx.every(ms, fn)` and `ctx.onStop(fn)`. If `start` fails halfway, what it had added is undone too. `listen` always names the host and sets a 15 second request timeout.
@@ -43,6 +43,7 @@ A module is a folder, `tubd/src/modules/<id>/`. Its `module.ts` exports one defi
 - **It imports** its own files, Node, and `tubd/module`, which holds what the core offers. A test fails on any other import. The core imports only the list of built-in modules.
 - **It keeps its files** in `.tubd/modules/<id>/`, through `ctx.path(name)`, and stopping never deletes them. Names a feature already used, such as `cdn.sqlite`, stay where they are.
 - **`losing(self)`** says what stops, such as "12 links", for the question before turning it off.
+- **`clear(ctx)`** removes what can outlive Tubs itself, such as a container. It runs when Tubs starts and the module is off: Tubs may have been killed, or an older version may have run the feature meanwhile. Tubs doesn't wait for it. If it fails, the module says `failed`, and turning it off again retries.
 
 `tubd/module` is an entry in `package.json`, so it works in the repo, the image and Desktop's copy. A copy outside the program gets a `node_modules/tubd` link beside it, which makes both share the core's own errors and types. Every copy needs a folder of its own, because Node never reads the same file twice. Both were tried on Node 22.23.2, which Tubs runs.
 
@@ -54,13 +55,13 @@ States are `off`, `starting`, `on`, `stopping` and `failed`, with the reason. Ch
 2. Work already running has five seconds to finish.
 3. Whatever is left is cut off, and everything is undone in reverse.
 
-If something can't be undone, such as a container that won't go, the module says `failed` with the reason and turning it off again retries only that.
+If something can't be undone, such as a container that won't go, the module says `failed` with the reason and turning it off again retries only that. It can also be turned back on: what still can't be undone, because Cloudflare is down for example, is tried again at the next stop and doesn't hold the start up.
 
-**Replacing** loads the new copy and checks its actions before stopping the old one, so a broken copy never causes a gap. If the new one doesn't start, the old one does.
+**Replacing** loads the new copy and checks its actions before stopping the old one, so a broken copy never causes a gap. If the old one can't be stopped or the new one doesn't start, the old one starts again. A request that was still coming in for the old copy gets a 409 that says to try again.
 
 **The choice** of on or off is kept in `.tubd/modules.json`. A module that isn't listed is on. If the file can't be read, no optional module starts and each says why, so a damaged file can't put something back online. A version of Tubs from before modules ignores the file, so going back to one turns the CDN on again.
 
-**The API** gains `GET /v1/modules` and `PUT /v1/modules/:id` with `{on}`, which answers once the change is done. Asking for the state a failed module should be in tries again. It is in the same access group as the CDN's actions, so agents need full access. While a module is off, `GET /v1/actions` lists its actions as not allowed, with the reason, and MCP leaves them out of its tools.
+**The API** gains `GET /v1/modules` and `PUT /v1/modules/:id` with `{on}`, which answers once the change is done. Asking for the state a failed module should be in tries again. It is in the same access group as the CDN's actions, so agents need full access. Turning one on or off leaves an entry in the activity feed that names the feature, so dashboards open elsewhere follow. While a module is off, `GET /v1/actions` lists its actions as not allowed, with the reason, and MCP leaves them out of its tools.
 
 Sign-in, tubs, addresses and the dashboard are the core. They can't be turned off.
 
@@ -98,7 +99,7 @@ Astra writes the final words.
 Each moves alone, in its own change, smallest ties first: registry logins, alerts, off-site snapshots, agent SSH, analytics, GitHub, the relay, the mesh. `store.ts` is split last, once the app store has merged.
 
 ## Checks
-- The host alone: undoing in reverse, a start that fails halfway, a stop that can't finish, two changes at once, a replacement that fails, and a damaged `modules.json`.
+- The host alone: undoing in reverse, a start that fails halfway, a stop that can't finish and a start after it, what an earlier run left behind, two changes at once, a replacement that fails, and a damaged `modules.json`.
 - A 32 MB download that is under way when the CDN is turned off arrives whole.
 - A file is served, then refused while off with the port closed, no runtime container and no route, then served again at the same link. A tub can't take the address meanwhile, also after a restart.
 - A newer copy of the CDN loaded from another folder replaces it while other actions keep answering.

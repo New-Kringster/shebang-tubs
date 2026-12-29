@@ -57,14 +57,17 @@ export class Functions {
   private idle?: NodeJS.Timeout;
   private active = 0;
   private ended = false;
+  private giveUp!: (why: Error) => void;
+  private readonly over = new Promise<never>((_, no) => { this.giveUp = no; });
   private readonly image?: RuntimeImage;
   /** With a folder for its socket, functions run in a container of `image`; without, in workerd itself (tests, local work). */
   constructor(stateDir?: string, image?: RuntimeImage) {
     this.stateDir = stateDir;
     this.image = image;
+    this.over.catch(() => undefined);
   }
 
-  private get name() {
+  get name() {
     return this.stateDir && 'tubd-workers-' + createHash('sha256').update(this.stateDir).digest('hex').slice(0, 16);
   }
 
@@ -73,7 +76,8 @@ export class Functions {
     let image = '';
     if (name) {
       if (!this.image) throw new TubError(501, 'This Tubs has no functions runtime.');
-      image = await this.image();
+      // Not waited for once functions have ended: it can take minutes.
+      image = await Promise.race([this.image(), this.over]);
       // A previous dashboard process may have been restarted while serving.
       const prior = await this.container(name);
       if (prior) await run('docker', ['rm', '-f', prior]);
@@ -130,6 +134,7 @@ export class Functions {
   /** Stops it for good, and fails when its container is still there. */
   async end() {
     this.ended = true;
+    this.giveUp(new TubError(503, 'Functions are off.'));
     await this.close();
     if (!this.name) return;
     const id = await this.container(this.name);

@@ -188,8 +188,9 @@ export class Registry {
     return this.sorted;
   }
 
+  /** From its own path: a request may still be coming in for an action that was replaced meanwhile. */
   paramsOf(a: Action): string[] {
-    return this.compiled.find((c) => c.action === a)!.params;
+    return compile(a).params;
   }
 
   /** Reads and checks an action's input from its path, query and body. */
@@ -199,6 +200,7 @@ export class Registry {
 
   /** The catalogue as GET /v1/actions publishes it. */
   describe(a: Action): ActionInfo {
+    const params = this.paramsOf(a);
     return {
       id: a.id,
       method: a.method,
@@ -208,7 +210,7 @@ export class Registry {
       ...(a.done ? { done: a.done } : {}),
       doc: a.doc,
       input: jsonSchema(a.input),
-      where: Object.fromEntries(Object.entries(a.input).map(([k, f]) => [k, f.in ?? (this.paramsOf(a).includes(k) ? 'path' : a.method === 'GET' || a.method === 'DELETE' ? 'query' : 'body')])),
+      where: Object.fromEntries(Object.entries(a.input).map(([k, f]) => [k, f.in ?? (params.includes(k) ? 'path' : a.method === 'GET' || a.method === 'DELETE' ? 'query' : 'body')])),
       ...(a.sensitive ? { sensitive: a.sensitive === true ? true : 'depends' } : {}),
       ...(a.destructive ? { destructive: true } : {}),
       ...(a.body ? { body: a.body } : {}),

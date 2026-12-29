@@ -119,9 +119,18 @@ describe('the CDN address', () => {
       await later.init();
       assert.equal(later.hostname('cdn'), 'cdn.example.com');
 
-      // Cloudflare out of reach: it says so, and asking again tries again.
+      // Cloudflare out of reach the first time: the name is kept all the same, so no tub takes it before the next try.
       down = false;
       await flaky.init();
+      down = true;
+      await assert.rejects(flaky.publishCdn([notes]), /Cloudflare/);
+      assert.throws(() => flaky.hostname('cdn'), /reserved for the CDN/);
+      const afterwards = make('cdn.example.com');
+      await afterwards.init();
+      assert.throws(() => afterwards.hostname('cdn'), /reserved for the CDN/, 'also after a restart');
+
+      // Out of reach later: it says so, and asking again tries again.
+      down = false;
       await flaky.publishCdn([notes]);
       down = true;
       await assert.rejects(flaky.withdrawCdn(), /Cloudflare/);

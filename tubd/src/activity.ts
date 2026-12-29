@@ -19,6 +19,8 @@ export interface Receipt {
   summary: string;
   /** The tub it was about, if any. */
   tub?: string;
+  /** The feature it turned on or off, so open dashboards look again. */
+  feature?: string;
   ok: boolean;
   /** Why it failed. */
   error?: string;

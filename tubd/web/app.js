@@ -54,7 +54,7 @@ import { summoner } from './summon.js';
  * @typedef {{ id: string, kind: 'tubd' | 'cloudflared' | 'frpc' | 'mesh' | 'other', label: string, image: string, state: string, status: string, createdAt?: string }} CoreContainer
  * @typedef {{ id: string, label: string, used?: number, limit?: number | null, note?: string, local?: boolean }} UsageItem
  * @typedef {{ tier?: string, unlimited: boolean, items: UsageItem[], source: 'services' | 'tubd' }} ServicesUsage
- * @typedef {{ id: number, at: string, actor: 'owner' | 'agent' | 'github' | 'tubd', agent?: string, summary: string, tub?: string, ok: boolean, error?: string, ms: number }} Receipt
+ * @typedef {{ id: number, at: string, actor: 'owner' | 'agent' | 'github' | 'tubd', agent?: string, summary: string, tub?: string, feature?: string, ok: boolean, error?: string, ms: number }} Receipt
  * @typedef {{ password: boolean, sherlock: boolean, desktop?: boolean }} Methods
  * @typedef {{ sha: string, short: string, at: string, message: string, by?: string, files: string[], moreFiles?: number, github?: string }} Version
  * @typedef {{ id: string, at: string, reason: string, by?: string, bytes: number, code?: string, note?: string, offsite?: string }} Snapshot
@@ -1439,6 +1439,7 @@ async function pullReceipts() {
   receipts = [...fresh, ...receipts].slice(0, 500);
   newestId = Math.max(newestId, ...fresh.map((r) => r.id));
   if (!first) {
+    if (fresh.some((r) => r.feature)) void pullFeatures();
     for (const r of [...fresh].reverse()) {
       if (r.actor !== 'agent') continue;
       printSlip(r.summary, { who: 'agent' }).done(r.ok, r.error, r.ms);
@@ -3361,10 +3362,13 @@ function folderDialog(o) {
 
 /** The CDN's page while it isn't running: why, and the button that starts it. @returns {Promise<void>} */
 async function showCdnOff() {
+  const mine = visit;
   /** @type {Feature | undefined} */
   const cdn = (await api('GET', '/v1/modules')).find((/** @type {Feature} */ m) => m.id === 'cdn');
   if (!cdn) throw new Error('This Tubs has no CDN.');
   noteFeature(cdn);
+  // Another page was opened meanwhile.
+  if (mine !== visit) return;
   if (cdn.state === 'on') return showCdn();
   const failed = cdn.state === 'failed' && cdn.on;
   const error = h('div', { role: 'alert' });
@@ -13412,6 +13416,25 @@ function noteFeature(f) {
   drawFeatures();
 }
 
+/** A feature was turned on or off, perhaps by an agent or in another window: the sidebar and the page here follow. */
+async function pullFeatures() {
+  /** @type {Feature[] | undefined} */
+  const list = await api('GET', '/v1/modules').catch(() => undefined);
+  if (!list) return;
+  const was = signedOwner.modules?.cdn;
+  list.forEach(noteFeature);
+  void redrawFeatures?.();
+  // Not under an open question or something half written.
+  if (was !== signedOwner.modules?.cdn && cdnRoute(location.hash) && !document.querySelector('dialog[open]') && !lostWork()) {
+    // The whole page changes, not a part of it.
+    sectionPage = undefined;
+    route();
+  }
+}
+
+/** Draws the rows in Settings again, while they are on screen. @type {(() => Promise<void>) | undefined} */
+let redrawFeatures;
+
 /** Turns a feature on or off, asking first when something stops working with it. Resolves false when the owner keeps it.
  * @param {Feature} f @param {boolean} on */
 async function setFeature(f, on) {
@@ -13438,11 +13461,15 @@ function featuresCard() {
       if (asks) sw.checked = true;
       else line.replaceChildren(pending(on ? 'Turning on…' : 'Turning off…'));
       sw.disabled = !asks;
-      try { await setFeature(m, on); } catch (err) { if (!(err instanceof ApiError)) toast(err instanceof Error ? err.message : String(err), 'bad'); }
-      await draw();
+      let why = '';
+      try { await setFeature(m, on); } catch (err) { why = err instanceof Error ? err.message : String(err); }
+      const now = (await draw()).find((x) => x.id === m.id);
+      // A feature that didn't start says why on its row.
+      if (why && now?.state !== 'failed') toast(why, 'bad');
     };
-    sw.addEventListener('change', () => void change(sw.checked));
-    return identityCard(null, m.title, line, ...(failed ? [btn('refresh', 'Try again', { class: 'btn btn-small', onclick: () => change(m.on) })] : []), sw);
+    const go = (/** @type {boolean} */ on) => void change(on).catch((err) => swap(body, errorBox(err)));
+    sw.addEventListener('change', () => go(sw.checked));
+    return identityCard(null, m.title, line, ...(failed ? [btn('refresh', 'Try again', { class: 'btn btn-small', onclick: () => go(m.on) })] : []), sw);
   };
   const draw = async () => {
     /** @type {Feature[]} */
@@ -13453,7 +13480,10 @@ function featuresCard() {
     swap(body, ...list.map(row));
     // Turned on or off somewhere else just now.
     if (list.some((m) => m.state === 'starting' || m.state === 'stopping')) setTimeout(() => { if (body.isConnected) draw().catch(() => undefined); }, 1000);
+    return list;
   };
+  // A row whose own change is under way, or asks first, is drawn when that is through.
+  redrawFeatures = async () => { if (body.isConnected && !body.querySelector('.switch:disabled') && !document.querySelector('dialog[open]')) await draw().catch(() => undefined); };
   draw().catch((err) => swap(body, errorBox(err)));
   return f.el;
 }
