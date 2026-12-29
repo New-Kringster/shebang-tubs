@@ -130,7 +130,7 @@ export function agentsMap(ui) {
     if (!m) return h('section', { class: 'am-card lost', 'aria-label': 'Agents without a machine' },
       h('header', {}, h('span', { class: 'am-ic' }, icon('bot', 20)), h('div', {}, h('strong', {}, 'No SSH yet'))),
       h('div', { class: 'am-agents' }, ...chips),
-      on.some((x) => x.state === 'unknown') ? h('small', {}, 'Joins the next time it’s used') : null);
+      on.some((x) => x.state === 'unknown') ? h('small', {}, 'Joins next time this agent uses Tubs') : null);
     return h('section', { class: `am-card${m.waiting ? ' waiting' : ''}${a?.machine === m.id ? ' from' : ''}`, 'aria-label': m.name },
       h('header', {}, h('span', { class: 'am-ic' }, icon(m.kind === 'laptop' ? 'laptop' : 'server', 20)),
         h('div', {}, h('strong', {}, m.name), h('small', { class: m.root ? 'root' : '' }, m.user)),

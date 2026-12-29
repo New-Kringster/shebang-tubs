@@ -533,7 +533,7 @@ async function setUpSsh(s, previous, port, auto) {
   const added = data.state !== 'off' && machines.trust(data.authority, data.principal);
   if (data.state !== 'off') machines.remember(s.url, data.authority);
   machines.toldNow(s.url, port);
-  if (auto) return added ? `Tubs added one line to ~/.ssh/authorized_keys for SSH between your owner's machines. Nothing can use it until the owner presses Allow in Settings › Agents. Undo it with: ${NPX} ssh off` : undefined;
+  if (auto) return added ? `Tubs added one line to ~/.ssh/authorized_keys for SSH between the owner's machines. It won't work until the owner presses Allow in Settings › Agents. To undo, run: ${NPX} ssh off` : undefined;
   return [
     data.state === 'on' ? `SSH: on as ${data.machine}. List machines with: ${NPX} ssh` : 'SSH is waiting for approval. Ask the owner to press Allow in Settings › Agents.',
     ...(added ? ["Added one line to ~/.ssh/authorized_keys, so the owner's allowed agents can connect to this account. Undo it with: " + `${NPX} ssh off`] : []),
@@ -595,7 +595,7 @@ async function ssh(argv) {
   if (machine === undefined) {
     const { data } = await bodyOf(await call(s, 'GET', '/v1/ssh/self'));
     if (flags.json) return json(data);
-    if (data.state === 'unknown') return out(`SSH is off here. Turn it on with: ${NPX} ssh setup`);
+    if (data.state === 'unknown') return out(`SSH is off here. To turn it on, run: ${NPX} ssh setup`);
     if (data.state === 'off') return out('The owner removed this machine. They can allow it again in Settings › Agents.');
     if (data.state === 'waiting') return out('Waiting for the owner. They press Allow on the Agents page in Settings.');
     if (!data.machines.length) return out('No other machines yet. One appears when an agent signs in there.');

@@ -17306,7 +17306,7 @@ function agentList() {
     copyFix: (m) => {
       const ask = m.os === 'macos' ? 'Turn on Remote Login on this Mac, or show me where to switch it on.' : 'Turn on the SSH server on this machine. If you have to install it, allow keys only, not passwords.';
       navigator.clipboard.writeText(`${ask} Then run \`${cliRun(agentUrl(inst), inst?.cli)} ssh setup\`.`)
-        .then(() => toast(`Copied. Paste it into the chat of an agent on ${m.name}.`), () => toast('Copy unavailable', 'bad'));
+        .then(() => toast(`Copied. Paste it into a chat with an agent on ${m.name}.`), () => toast('Copy unavailable', 'bad'));
     },
   });
   const none = h('p', { class: 'muted small agent-none', hidden: true }, 'No agents connected.');
