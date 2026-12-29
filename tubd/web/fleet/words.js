@@ -1,3 +1,9 @@
+// Whether a machine can be reached, before it has said more itself.
+/** @param {{ status: string, remoteStatus?: string }} m */
+export function reach({ status, remoteStatus }) {
+  if (status === 'Online' || status === 'Sign in' && remoteStatus === 'online') return { text: 'Online', tone: 'ok' };
+  return { Offline: { text: 'Offline', tone: 'off' }, 'Sign in': { text: 'Needs sign-in', tone: 'warn' }, Disabled: { text: 'Remote control off', tone: 'off' } }[status] ?? { text: 'Connecting…', tone: 'off' };
+}
 // Sizes and times in the words the dashboard uses for them.
 export function bytes(n) {
   if (!Number.isFinite(n)) return '';

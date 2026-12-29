@@ -17,6 +17,8 @@ From `tubd/`:
 - `node test/ui/fleet-overview.ts` after changing Fleet's Overview.
 - `node test/ui/fleet-machines.ts` after changing its list of machines.
 - `node test/ui/remote-setup.ts` after changing first-run setup or Connect.
+- `node test/ui/bar.ts` after changing the switcher or the bar over a machine's
+  page (`web/fleet/bar.js`).
 - `node test/github-docker.ts` after changing deploys, history, snapshots or
   GitHub (real Docker, fake GitHub).
 - `node test/console-docker.ts` after changing the console, the host tools

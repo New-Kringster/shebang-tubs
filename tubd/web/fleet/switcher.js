@@ -4,8 +4,9 @@ import { fleetMark, machineMark } from './marks.js';
 import { readable } from './readings.js';
 
 // The mark at the top left says which machine is on screen. The same mark
-// opens this menu to change it, or to look at every machine at once.
-export function switcher({ api, esc, icon, live, getState, viewing, embedded }) {
+// opens this menu to change it, or to look at every machine at once. `more` is
+// what an app adds at its end.
+export function switcher({ api, esc, icon, live, getState, viewing, embedded, more = () => '' }) {
   const menu = /** @type {HTMLElement} */ (document.querySelector('#switch-menu'));
   const still = /** @type {HTMLCanvasElement} */ (document.querySelector('#still'));
   let shown = false, dismissed = false, choosing = false, holding, held = false, turn = 0;
@@ -32,7 +33,7 @@ export function switcher({ api, esc, icon, live, getState, viewing, embedded }) 
       ${rows.map(r => item(r.m.id, machineMark(r.look), r.m.name, (r.m.here ? 'This computer · ' : '') + r.text, r.tone, percent(r.peak))).join('')}
       ${machines.length ? '<hr data-part="end">' : ''}
       <button type="button" role="menuitem" tabindex="-1" class="plain" data-key="add" data-part="add">${icon('plus')}<span>Add machine</span></button>
-      ${hints?.length && !pairing ? `<button type="button" role="menuitem" tabindex="-1" class="plain" data-key="nearby" data-part="nearby">${icon('radio')}<span>${hints.length} nearby</span></button>` : ''}`;
+      ${hints?.length && !pairing ? `<button type="button" role="menuitem" tabindex="-1" class="plain" data-key="nearby" data-part="nearby">${icon('radio')}<span>${hints.length} nearby</span></button>` : ''}${more()}`;
   }
 
   // The page of an open machine is a separate view that would cover a menu.
@@ -49,6 +50,7 @@ export function switcher({ api, esc, icon, live, getState, viewing, embedded }) 
   // Leaves no picture behind, also not in a canvas nobody sees.
   function wipe() {
     turn++;
+    if (!still) return;
     still.hidden = true;
     still.width = still.height = 0;
   }

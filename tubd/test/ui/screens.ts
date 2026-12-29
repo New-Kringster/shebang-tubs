@@ -27,6 +27,21 @@ export async function openMesh(p: Page): Promise<void> {
   await p.waitForSelector('dialog.mesh-dialog');
 }
 
+/** Puts the bar over the page that a machine has when it is one of several, as dash.tubs.dev does. What is chosen in it goes to `window.chosen`. */
+export async function showBar(p: Page, shown: { id: string; machines: object[]; minutes?: number }): Promise<void> {
+  await p.evaluate(async ({ minutes, ...shown }) => {
+    const w = window as any, link = document.createElement('link'), from = '/fleet/bar.js';
+    link.rel = 'stylesheet';
+    link.href = '/fleet/bar.css';
+    document.head.append(link);
+    await new Promise((resolve, reject) => { link.onload = resolve; link.onerror = () => reject(Error('No ' + link.href)); });
+    w.chosen = [];
+    w.bar = (await import(from)).machineBar({ go: (id: string) => w.chosen.push(id), end: async () => { w.chosen.push('end'); } });
+    w.bar.show({ ...shown, ...(minutes ? { until: Date.now() + minutes * 60_000 } : {}) });
+  }, shown);
+}
+const NEAR = [{ id: 'a', name: 'studio', status: 'Online', profile: { icon: 'monitor', color: '#4d9de0' } }, { id: 'b', name: 'nas', status: 'Online', profile: { icon: 'hard-drive', color: '#ff9f1c' } }, { id: 'c', name: 'attic', status: 'Offline' }];
+
 /** A tub's deploy graph, drawn. */
 async function openGraph(p: Page): Promise<void> {
   await openSection(p, 'deploys');
@@ -438,6 +453,15 @@ export const SCREENS: Screen[] = [
   { name: 'account-actions', mode: 'mesh-own', hash: '#/', ready: '.stress-word', screenOnly: true, then: async p => {
     await p.click('[data-nav=account]');
     await p.waitForSelector('#account-actions:popover-open');
+  } },
+  { name: 'bar-menu', mode: 'mesh-own', hash: '#/', ready: '.stress-word', screenOnly: true, then: async p => {
+    await showBar(p, { id: 'a', machines: NEAR, minutes: 58 });
+    await p.click('#machine-switcher');
+    await p.waitForSelector('#switch-menu:popover-open');
+  } },
+  { name: 'bar-ending', mode: 'mesh-own', hash: '#/tubs', ready: '.tile', screenOnly: true, then: async p => {
+    await showBar(p, { id: 'a', machines: NEAR, minutes: 4 });
+    await p.waitForSelector('.time-left:not([hidden])');
   } },
   { name:'network-tunnel', mode:'mesh-hosted', hash:'mesh/index.html', ready:'.tunnel-body', editorThen:async p=>{await p.getByRole('button',{name:'Tunnel',exact:true}).click();await p.getByRole('button',{name:'Studio link',exact:true}).click();await p.locator('dialog h3').last().waitFor();}},
   { name:'network-instructions', mode:'mesh-private', hash:'mesh/index.html', ready:'.tunnel-body', editorThen:async p=>{await p.getByRole('button',{name:'Tunnel',exact:true}).click();await p.getByRole('button',{name:'Studio link',exact:true}).click();await p.getByRole('button',{name:'View instructions'}).click();await p.waitForSelector('textarea');}},

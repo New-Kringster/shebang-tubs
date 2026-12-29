@@ -20,7 +20,8 @@ test('every module and picture the pages ask for comes with them', () => {
 });
 
 test('every icon the pages draw is among them', () => {
-  const missing = [...files.keys()].filter(name => /^fleet\/.*\.js$/.test(name)).flatMap(name =>
+  // bar.js stands in the dashboard, which has no such files, and draws its own.
+  const missing = [...files.keys()].filter(name => /^fleet\/.*\.js$/.test(name) && name !== 'fleet/bar.js').flatMap(name =>
     [...text(name).matchAll(/icon\('([a-z0-9-]+)'\)/g)].map(m => m[1] + '.svg')).filter(icon => !files.has(icon));
   assert.deepEqual([...new Set(missing)], []);
 });
@@ -50,4 +51,13 @@ test('tubs bring the dashboard’s own logos, tiles and switches', () => {
   assert(logos.length > 300 && logos.every((name: string) => files.has('template-icons/' + name + '.png')));
   // A stopped tub breaks up into the same dots as on the dashboard.
   assert.match(text('gone.svg'), /^<svg [^>]*viewBox="0 0 48 48"/);
+});
+
+test('every icon and color a machine can have is drawn, in the apps and over a machine’s own page', async () => {
+  const { deviceColors, deviceIcons, lookClass } = await import('../web/fleet/devices.js');
+  const css = text('fleet/bar.css');
+  for (const icon of Object.keys(deviceIcons)) for (const color of Object.keys(deviceColors)) {
+    const [look, tint] = lookClass({ icon, color }).split(' ');
+    assert(css.includes(`.${look} { --mark: url("devices/${icon}.svg"); }`) && css.includes(`.${tint} { --device-color: ${color}; }`), icon + ' ' + color);
+  }
 });

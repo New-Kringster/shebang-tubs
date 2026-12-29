@@ -13,7 +13,7 @@ const words = (name: string) => read(name).toString('utf8');
 // What the frame and the pages draw. An app adds the icons of its own pages.
 const ICONS = `arrow-down arrow-left arrow-right arrow-up-right boxes check chevron-down chevron-right chevron-up circle-alert circle-check circle-dashed
   cloud-off compass cpu crown ellipsis external-link globe hard-drive history info key-round layers layout-grid list lock-keyhole memory-stick plus power
-  play radio refresh-cw search server settings ship square x laptop monitor house code-xml rocket gamepad-2 coffee`.split(/\s+/);
+  play radio refresh-cw search server settings ship square x monitor`.split(/\s+/);
 
 function section(css: string, start: string, stop: string) {
   const from = css.indexOf(start), to = css.indexOf(stop, from);
@@ -25,6 +25,7 @@ function section(css: string, start: string, stop: string) {
 export function fleetUI(lucide = path.join(import.meta.dirname, '../node_modules/lucide-static')) {
   const files = new Map<string, string | Buffer>();
   for (const name of readdirSync(new URL('fleet/', web)).filter(f => /\.(js|css)$/.test(f)).sort()) files.set('fleet/' + name, read('fleet/' + name));
+  for (const name of readdirSync(new URL('fleet/devices/', web)).sort()) files.set('fleet/devices/' + name, read('fleet/devices/' + name));
   for (const name of ['pressure.js', 'tide.js', 'tubbie.js', 'tub-look.js', 'logos.js', 'rule-names.js']) files.set(name, read(name));
   for (const name of ['brands/sailor-hat.svg', 'brands/dots-12.svg', 'brands/dots-25.svg', 'brands/dots-50.svg', 'brands/dots-75.svg',
     'brands/sailor.png', 'ocean/kelp.svg', 'ocean/coral-fan.svg', 'ocean/bubbles.svg', 'fonts/Archivo-latin.woff2', 'fonts/OFL.txt']) files.set(path.basename(name), read(name));
