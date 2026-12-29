@@ -19,10 +19,10 @@ const REPO = fileURLToPath(new URL('..', import.meta.url));
 export async function checkUpdate(dir, version, asked, { repo = REPO, keys = KEYS, old, sh = run, now = Date.now(), say = console.log } = {}) {
   const list = checkList(JSON.parse(await readFile(path.join(dir, UNSIGNED), 'utf8')));
   const { channel, revision, expires } = list;
-  if (list.version !== version) throw Error(`this update is of ${list.version}, not of ${version}`);
+  if (list.version !== version) throw Error(`this update is ${list.version}. Expected ${version}`);
   const here = await committed(sh, repo);
-  if (revision !== here) throw Error(`this update was built from ${revision}, and this checkout is at ${here}`);
-  if (!(Date.parse(expires) > now && Date.parse(expires) <= now + LASTS[channel])) throw Error(`a ${channel} list made now can't be good until ${expires}`);
+  if (revision !== here) throw Error(`this update was built from ${revision}. The checkout is at ${here}`);
+  if (!(Date.parse(expires) > now && Date.parse(expires) <= now + LASTS[channel])) throw Error(`a ${channel} list created now can't remain valid until ${expires}`);
   const signed = await readFile(path.join(dir, PREVIOUS), 'utf8').catch((err) => { if (err.code !== 'ENOENT') throw err; });
   const previous = signed && checkList(openPublished(signed, channel, keys, old));
 
@@ -32,16 +32,16 @@ export async function checkUpdate(dir, version, asked, { repo = REPO, keys = KEY
     await checkout(sh, repo, revision, tree);
     const own = await describe(tree, { version, channel, revision, expires, previous, asked: asked?.split(',') });
     const brings = newParts(list).join(', ') || 'nothing', wanted = own.parts.join(', ') || 'nothing';
-    if (brings !== wanted) throw Error(`this update brings ${brings}, not ${wanted}`);
+    if (brings !== wanted) throw Error(`this update includes ${brings}. Expected ${wanted}`);
     for (const part of PARTS) {
       const [is, be] = [list, own.list].map(({ parts }) => (own.parts.includes(part) ? { ...parts[part], artifacts: undefined } : parts[part]));
       const wrong = Object.keys({ ...be, ...is }).filter((key) => !isDeepStrictEqual(is[key], be[key]));
-      if (wrong.length) throw Error(`${part} is not what this commit makes: ${wrong.join(', ')}`);
+      if (wrong.length) throw Error(`${part} differs from what this commit builds in these fields: ${wrong.join(', ')}`);
     }
   } finally {
     await rm(work, { recursive: true, force: true });
   }
-  say(`The list of ${version} is what ${revision} makes`);
+  say(`The list for ${version} matches what ${revision} builds`);
   return list;
 }
 

@@ -32,15 +32,15 @@ async function setup(t) {
 test('a list is what its commit makes, whatever the build says', async (t) => {
   const { check, changed, first } = await setup(t);
   assert.deepEqual(await check('first', '0.70.0'), first);
-  await assert.rejects(check('first', '0.70.1'), /is of 0\.70\.0, not of 0\.70\.1/);
+  await assert.rejects(check('first', '0.70.1'), /this update is 0\.70\.0\. Expected 0\.70\.1/);
   for (const [change, message] of [
-    [(l) => { l.parts.head.hash = 'c'.repeat(64); }, /head is not what this commit makes: hash/],
+    [(l) => { l.parts.head.hash = 'c'.repeat(64); }, /head differs from what this commit builds in these fields: hash/],
     [(l) => { l.parts.core.revision = 'c'.repeat(40); }, /core .*revision/],
     [(l) => { l.parts.gateway.needs = { core: '0.70.0' }; }, /gateway .*needs/],
     [(l) => { l.parts.addresses.images.caddy = 'evil/caddy:2'; }, /addresses .*images/],
     [(l) => { l.revision = 'c'.repeat(40); }, /was built from c{40}/],
-    [(l) => { l.expires = new Date(NOW + 91 * DAY).toISOString(); }, /good until/],
-    [(l) => { l.expires = new Date(NOW - 1).toISOString(); }, /good until/],
+    [(l) => { l.expires = new Date(NOW + 91 * DAY).toISOString(); }, /can't remain valid until/],
+    [(l) => { l.expires = new Date(NOW - 1).toISOString(); }, /can't remain valid until/],
   ]) {
     const back = await changed('first', change);
     await assert.rejects(check('first', '0.70.0'), message);
@@ -55,8 +55,8 @@ test('the parts are those that were asked for, and the others as they were publi
   await repo.commit();
   await make('second', '0.71.0', { previous: at('previous'), parts: ['dashboard'] });
   await check('second', '0.71.0', 'dashboard');
-  await assert.rejects(check('second', '0.71.0'), /brings dashboard, not dashboard, core, head/);
-  await assert.rejects(check('second', '0.71.0', 'head'), /brings dashboard, not head/);
+  await assert.rejects(check('second', '0.71.0'), /includes dashboard\. Expected dashboard, core, head/);
+  await assert.rejects(check('second', '0.71.0', 'head'), /includes dashboard\. Expected head/);
   const back = await changed('second', (l) => { l.parts.sites.hash = 'c'.repeat(64); });
   await assert.rejects(check('second', '0.71.0', 'dashboard'), /sites .*hash/);
   await back();

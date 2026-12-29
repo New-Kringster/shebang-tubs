@@ -10,10 +10,10 @@ import { PREVIOUS, UNSIGNED, checkList, filesOf, hashFiles } from './updates.mjs
 /** `ask` is for tests. */
 export async function draftUpdate(dir, { ask = gh, say = console.log } = {}) {
   const list = checkList(JSON.parse(await readFile(path.join(dir, UNSIGNED), 'utf8')));
-  if (list.channel !== 'stable') throw Error(`only a stable update waits as a draft, and this is ${list.version}`);
+  if (list.channel !== 'stable') throw Error(`only stable updates can wait as drafts. This update is ${list.version}`);
   await hashFiles(dir, list);
   await fillDraft(ask, list, await filesOf(dir, list, [UNSIGNED, ...(existsSync(path.join(dir, PREVIOUS)) ? [PREVIOUS] : [])]), say);
-  say(`${list.version} is a draft, and waits for its signature`);
+  say(`Draft ${list.version} is waiting for a signature`);
 }
 
 if (import.meta.main) await command(async ([dir, more]) => {

@@ -84,17 +84,20 @@ test('a nightly list that instances cannot get is put back, though nothing chang
   assert.equal(await readFile(path.join(it.out, 'previous.signed.json'), 'utf8'), text);
 });
 
+const missing = (version, commit) => ({ message: `published version ${version} came from commit ${commit}, which is missing from main's history. ` +
+  `If this run used an older main, start a new run on the latest main. If main was rewritten, merge ${commit} back into main` });
 test('a commit older than what is published is not built', async (t) => {
   for (const [channel, version, options] of [['nightly', yesterday, {}], ['stable', '0.70.0', { channel: 'stable', version: '0.71.0' }]]) {
     const it = await setup(t), before = await it.repo.git('rev-parse', 'HEAD');
     await it.repo.add('tubd/web/app.js');
-    await it.commit();
+    const newer = await it.commit();
     await it.publish(version);
     await it.repo.git('checkout', '-q', before);
     // Such as an old run that is started again: its time would make it the newest.
-    await assert.rejects(it.plan(options, { run: { ...MAIN, sha: before } }), /not in the history of this commit/, channel);
+    await assert.rejects(it.plan(options, { run: { ...MAIN, sha: before } }), missing(version, newer), channel);
+    // Or main was rewritten: the commit isn't there at all.
     await it.publish(version, { at: 'b'.repeat(40) });
-    await assert.rejects(it.plan(options, { run: { ...MAIN, sha: before } }), /not in the history of this commit/, channel);
+    await assert.rejects(it.plan(options, { run: { ...MAIN, sha: before } }), missing(version, 'b'.repeat(40)), channel);
   }
 });
 
@@ -105,9 +108,9 @@ test('stable takes the version that was typed, if it is a newer one', async (t) 
   await it.publish('0.70.0');
   // Somebody asked for it, so it isn't stopped: a list can need a later expiry.
   assert.deepEqual([(await stable(' 0.71.0 ')).version, (await stable('0.71.0')).previous], ['0.71.0', true]);
-  for (const version of ['0.70.0', '0.69.0']) await assert.rejects(stable(version), /not newer than 0\.70\.0/);
+  for (const version of ['0.70.0', '0.69.0']) await assert.rejects(stable(version), /not newer than the published version 0\.70\.0/);
   for (const version of ['', 'v0.71.0', '0.71', '0.71.0-nightly.20261201180000', '$(id)', '0.71.0\nbuild=true', '0.71.0; id']) await assert.rejects(stable(version), /version such as 0\.69\.0/, version);
-  await assert.rejects(it.plan({ version: '9.0.0' }), /nightly gets its version from tubd\/package\.json/);
+  await assert.rejects(it.plan({ version: '9.0.0' }), /leave the version blank.*tubd\/package\.json/);
 });
 
 test('only parts there are can be asked for', async (t) => {
@@ -134,7 +137,7 @@ test('it runs only on main of the one repository, and on the commit of the run',
   for (const run of [{ ref: 'refs/heads/other' }, { ref: 'refs/tags/main' }, { ref: undefined }, { repository: 'someone/shebang-tubs' }]) {
     await assert.rejects(it.plan({}, { run: { ...MAIN, sha, ...run } }), /only on main of New-Kringster\/shebang-tubs/);
   }
-  await assert.rejects(it.plan({}, { run: { ...MAIN, sha: 'b'.repeat(40) } }), /is not the commit of this run/);
+  await assert.rejects(it.plan({}, { run: { ...MAIN, sha: 'b'.repeat(40) } }), /This run uses a different commit/);
   assert.deepEqual(it.github.calls, []);
 });
 

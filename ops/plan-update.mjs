@@ -28,42 +28,43 @@ async function nextMinor(repo) {
 /** The Go image as it is now, by digest: its tag moves, also between two builds of one run. */
 async function pinGo(docker, repo) {
   const image = goImage(repo), { digest } = JSON.parse(await docker('docker', ['buildx', 'imagetools', 'inspect', image, '--format', '{{json .Manifest}}']));
-  if (!/^sha256:[0-9a-f]{64}$/.test(digest)) throw Error(`can't tell the digest of ${image}`);
+  if (!/^sha256:[0-9a-f]{64}$/.test(digest)) throw Error(`can't determine the digest of ${image}`);
   return `${image}@${digest}`;
 }
 
 /** `run` is what GitHub says of this run. Writes the list to build from into the folder `out`. What follows `run` is for tests. */
 export async function planUpdate({ channel, version: typed, parts: asked, out }, { run, repo = REPO, keys = KEYS, old, ask = gh, docker = sh, now = Date.now(), say = console.log }) {
-  if (run.ref !== 'refs/heads/main' || run.repository !== OURS) throw Error(`updates are built only on main of ${OURS}, and this is ${run.ref} of ${run.repository}`);
+  if (run.ref !== 'refs/heads/main' || run.repository !== OURS) throw Error(`you can build updates only on main of ${OURS}. This run uses ${run.ref} of ${run.repository}`);
   const head = await committed(sh, repo);
-  if (head !== run.sha) throw Error(`the checkout is at ${head}, which is not the commit of this run`);
+  if (head !== run.sha) throw Error(`the checkout is at ${head}. This run uses a different commit`);
   if (!Object.hasOwn(LASTS, channel)) throw Error('expected stable or nightly, not ' + channel);
-  if (!keys[channel]) throw Error(`tubd/src/parts/keys.ts has no ${channel} key yet, so no instance could open this update: nothing was built`);
+  if (!keys[channel]) throw Error(`tubd/src/parts/keys.ts has no ${channel} key yet. No instance could open this update, so nothing was built`);
   const stable = channel === 'stable', stamp = stable ? undefined : stampOf(now);
-  if (!stable && typed.trim()) throw Error('a nightly gets its version from tubd/package.json: leave the version empty');
+  if (!stable && typed.trim()) throw Error('leave the version blank. Nightly builds use the version in tubd/package.json');
   const base = stable ? typed.trim() : await nextMinor(repo), version = versionFor(channel, base, stamp, now);
   const chosen = asked.trim() ? asked.split(',').map((part) => part.trim()) : undefined;
 
   const published = await current(ask, channel, { keys, old }), list = published?.list;
-  if (list && !older(list.version, version)) throw Error(`${version} is not newer than ${list.version}, which is published`);
+  if (list && !older(list.version, version)) throw Error(`${version} is not newer than the published version ${list.version}`);
   // Nothing is kept from a list whose key leaked, and nothing it says of its commit counts.
   const previous = list && !list.leaked ? list : undefined;
   if (previous) {
     // The time of a nightly is that of its run, so an old commit that is run again would come out as the newest.
     await sh('git', ['-C', repo, 'merge-base', '--is-ancestor', previous.revision, head]).catch(() => {
-      throw Error(`${previous.version} is published and was built from ${previous.revision}, which is not in the history of this commit: start a new run on main as it is now`);
+      throw Error(`published version ${previous.version} came from commit ${previous.revision}, which is missing from main's history. ` +
+        `If this run used an older main, start a new run on the latest main. If main was rewritten, merge ${previous.revision} back into main`);
     });
   }
   const changed = await changedParts(repo, previous), parts = choose(changed, chosen, previous);
   if (!stable && !parts.length && published.feed && Date.parse(list.expires) - now >= RENEW) {
-    say(`Nothing changed since ${list.version}, and its list is good until ${list.expires}: there is nothing to publish`);
+    say(`Nothing changed since ${list.version}. Its list is valid until ${list.expires}. There's nothing to publish`);
     return { build: false };
   }
   if (previous) {
     await mkdir(out, { recursive: true });
     await writeFile(path.join(out, PREVIOUS), published.text);
   }
-  say(`${version}: ${parts.join(', ') || 'no new part, only a later expiry'}`);
+  say(parts.length ? `${version}: ${parts.join(', ')}` : `${version} has the same parts and a later expiry date`);
   return { build: true, channel, version, base, stamp: stamp ?? '', parts: chosen?.join(',') ?? '', previous: Boolean(previous), go: await pinGo(docker, repo) };
 }
 

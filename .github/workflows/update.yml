@@ -17,16 +17,16 @@ on:
   workflow_dispatch:
     inputs:
       channel:
-        description: nightly is published at once. stable stops at a draft that its owner signs.
+        description: nightly publishes immediately. stable creates a draft for its owner to sign.
         type: choice
         options: [nightly, stable]
         default: nightly
         required: true
       version:
-        description: For stable, such as 0.69.0. Leave it empty for nightly.
+        description: For stable, enter a version such as 0.69.0. Leave blank for nightly.
         type: string
       parts:
-        description: Only these parts, such as dashboard,core. Empty takes every part that changed.
+        description: List only the parts to build, such as dashboard,core. Leave blank to build every changed part.
         type: string
 
 permissions: {}

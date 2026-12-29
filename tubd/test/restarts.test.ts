@@ -1088,7 +1088,7 @@ test('an app whose owner has answered waits for a part that is on its way, and s
     await waits();
     // What its owner sees: nothing failed.
     assert.equal((await store.get('blog')).setup, undefined);
-    assert.deepEqual([(await store.waitHealthy('blog')).state, (await store.waitHealthy('blog')).reason], ['setup', 'blog is set up and starts shortly']);
+    assert.deepEqual([(await store.waitHealthy('blog')).state, (await store.waitHealthy('blog')).reason], ['setup', 'blog is set up and will start shortly']);
     assert.deepEqual([await store.deploys.list('blog'), alerts], [[], []]);
     // The next minutes don't try it again. Its owner can, and hears why not.
     await store.settleSetups();
@@ -1125,7 +1125,7 @@ test('an app stopped while its start waits for a part stays off until someone st
   assert.deepEqual([site(), launches], [undefined, ['blog']]);
   assert.equal((await store.get('blog')).setup, undefined, 'its page shows a stopped app');
   const { state: health, reason } = await store.waitHealthy('blog');
-  assert.deepEqual([health, reason], ['setup', 'blog is set up, but it was stopped']);
+  assert.deepEqual([health, reason], ['setup', 'blog is set up but was stopped']);
   await store.start('blog');
   assert.equal(site(), 'running');
   assert.equal((await tubsOf(state)).blog!.setup, undefined);

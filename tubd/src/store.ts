@@ -5368,7 +5368,7 @@ export class TubStore {
         const dir = this.tubDir(name);
         const rec = (await this.known(name)).tubs[name]!;
         if (rec.setup?.hold && rec.setup.failed) return { state: 'failed', reason: `${name} did not start after its setup: ${rec.setup.failed}`, services: [], ms: Date.now() - began };
-        if (rec.setup?.hold) return { state: 'setup', reason: rec.setup.go === 'start' ? `${name} is set up and starts shortly` : rec.setup.go ? `${name} is set up, but it was stopped` : `${name} starts once its owner has set it up`, services: [], ms: Date.now() - began };
+        if (rec.setup?.hold) return { state: 'setup', reason: rec.setup.go === 'start' ? `${name} is set up and will start shortly` : rec.setup.go ? `${name} is set up but was stopped` : `${name} starts once its owner has set it up`, services: [], ms: Date.now() - began };
         const meta = await readMeta(dir);
         listeners = new Map(meta.publics.map(p => [p.service, 'its published port']));
         if (!meta.public && (await this.known(name)).tubs[name]?.mesh) {

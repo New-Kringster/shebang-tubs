@@ -52,7 +52,7 @@ test('a public release is never touched, and a nightly gets no draft', async (t)
   await writeRun(at('two'), { version: '0.70.0', content: 'two' });
   await assert.rejects(draft('two'), /v0\.70\.0 is public already/);
   await writeRun(at('nightly'), { version: '0.71.0-nightly.20261201180000' });
-  await assert.rejects(draft('nightly'), /only a stable update/);
+  await assert.rejects(draft('nightly'), /only stable updates can wait as drafts/);
   await writeRun(at('three'), { version: '0.71.0' });
   await writeFile(path.join(at('three'), 'head-arm64.tar.gz'), 'x');
   await assert.rejects(draft('three'), /head-arm64\.tar\.gz is not the file/);

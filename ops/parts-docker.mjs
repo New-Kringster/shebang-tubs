@@ -109,10 +109,10 @@ async function removeDead() {
     for (const [id, of = ''] of await list()) {
       const ended = hasEnded(of);
       if (ended === undefined) {
-        throw Error(`the ${what} ${id} is another lab's, started where this one can't see whether it still runs. ` +
-          `If no lab runs, remove it: docker ${remove.join(' ')} ${id}`);
+        throw Error(`the ${what} ${id} belongs to another lab. This lab can't check the location where the other lab started ` +
+          `to see if it's still running. If no lab is running, remove it with docker ${remove.join(' ')} ${id}`);
       }
-      if (!ended) throw Error(`another lab runs on this machine, in the ${what} ${id}. There is room for one at a time`);
+      if (!ended) throw Error(`another lab is running on this machine in the ${what} ${id}. Only one lab can run at a time`);
       const gone = async () => !(await list()).some(([other]) => other === id);
       // It ends by itself, and another run may be removing it too.
       if (await until(`${id} is gone`, 15, gone, 1000).catch(() => false)) continue;
