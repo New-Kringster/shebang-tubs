@@ -25,6 +25,7 @@ Works on Linux and macOS. Sudo off has not been tested on macOS yet.
 - **One agent, one machine:** under **Fleet → Machines**, press the agent and switch SSH off.
 - **A machine:** its menu, then **Remove machine**. **Allow** on one of its agents brings it back. `shebang-tubs ssh off` on the machine removes the line too.
 - **An agent:** **Revoke**.
+- **All of it:** **Settings → Features → SSH for agents**. Everything you allowed is kept, and only you can turn it back on.
 
 New connections stop within five minutes. Sessions that are already open stay open until they close.
 
@@ -41,4 +42,4 @@ New connections stop within five minutes. Sessions that are already open stay op
 
 tubd is a small SSH certificate authority. The line in `authorized_keys` trusts it, for that machine's name only. When an agent opens a machine, tubd checks the switches and signs a certificate for that machine that lasts five minutes. With sudo off, the certificate runs the session with privilege gain blocked (`setpriv --no-new-privs`; `sandbox-exec` on macOS). The agent checks the machine's host key against the one recorded when it was added.
 
-The code is in `tubd/src/ssh.ts` and `cli/src/ssh.js`. From `tubd/`, `node test/ssh-docker.ts` tests it between real containers.
+The code is in `tubd/src/modules/ssh/` and `cli/src/ssh.js`. From `tubd/`, `node test/ssh-docker.ts` tests it between real containers.

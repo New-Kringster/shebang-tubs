@@ -14,8 +14,8 @@ export const moduleSwitches: Action[] = [
   action({
     id: 'module.set', method: 'PUT', path: '/v1/modules/:id', group: 'owner',
     title: '{on?Turn on {id}:Turn off {id}}', done: '{on?Turned on {id}:Turned off {id}}',
-    doc: 'Turns a feature on or off and waits for the change to finish. Turning it off keeps its files. If the change failed, request the same setting to retry.',
+    doc: 'Turns a feature on or off and waits for the change to finish. Turning it off keeps its files. If the change failed, request the same setting to retry. Only the signed-in owner can turn on SSH for agents.',
     input: { id: s.str('the feature, as module.list names it'), on: s.bool('whether it runs') },
-    run: (i, _c, d) => need(d.modules, NONE).set(i.id, i.on),
+    run: (i, c, d) => need(d.modules, NONE).set(i.id, i.on, { owner: c.caller.kind === 'owner' }),
   }),
 ];

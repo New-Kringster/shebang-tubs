@@ -13475,36 +13475,49 @@ function noteFeature(f) {
   if (was !== signedOwner.modules[f.id]) featureCards.get(f.id)?.();
 }
 
+/** Whether a feature runs, as last heard. A machine from before it could be turned off says nothing of it. @param {string} id */
+const featureRuns = (id) => (signedOwner.modules?.[id] ?? 'on') === 'on';
+
+/** A feature that isn't running, or nothing while it does. @param {string} id @returns {Promise<Feature & { failed: boolean, moving: boolean } | undefined>} */
+async function stoppedFeature(id) {
+  if (featureRuns(id)) return undefined;
+  /** @type {Feature | undefined} */
+  const f = (await api('GET', '/v1/modules')).find((/** @type {Feature} */ m) => m.id === id);
+  if (!f) return undefined;
+  noteFeature(f);
+  return f.state === 'on' ? undefined : { ...f, failed: f.on && f.state === 'failed', moving: f.state === 'starting' || f.state === 'stopping' };
+}
+
+/** The button that starts a feature that isn't running. `after` draws what it is on again. @param {Feature & { failed: boolean, moving: boolean }} f @param {() => Promise<void>} after */
+function startFeature(f, after) {
+  const start = btn(f.failed ? 'refresh' : 'power', f.failed ? 'Try again' : 'Turn on', { class: 'btn btn-small', disabled: f.moving, onclick: async () => {
+    start.disabled = true;
+    start.setAttribute('aria-busy', 'true');
+    // Its card is drawn below, once.
+    featureCards.delete(f.id);
+    let why = '';
+    try { await setFeature(f, true); } catch (err) { why = err instanceof Error ? err.message : String(err); }
+    void redrawFeatures?.();
+    await after();
+    // One that didn't start says why where this button is.
+    if (why && signedOwner.modules?.[f.id] !== 'failed') toast(why, 'bad');
+  } });
+  return start;
+}
+
 /**
  * Draws a feature's own card while the feature isn't running: why, and the button that starts it.
  * Resolves false while it runs, when the card has its own things to show.
  * @param {string} id @param {ReturnType<typeof fold>} s @param {{ set: (on: boolean) => void }} pic @param {() => Promise<void>} draw
  */
 async function drawStopped(id, s, pic, draw) {
-  featureCards.set(id, () => { if (s.el.isConnected) draw().catch((err) => s.body.replaceChildren(errorBox(err))); });
-  // A machine from before this feature could be turned off says nothing of it.
-  if ((signedOwner.modules?.[id] ?? 'on') === 'on') return false;
-  /** @type {Feature | undefined} */
-  const f = (await api('GET', '/v1/modules')).find((/** @type {Feature} */ m) => m.id === id);
+  const again = () => draw().catch((err) => s.body.replaceChildren(errorBox(err)));
+  featureCards.set(id, () => { if (s.el.isConnected) void again(); });
+  const f = await stoppedFeature(id);
   if (!f) return false;
-  noteFeature(f);
-  if (f.state === 'on') return false;
-  const failed = f.on && f.state === 'failed', moving = f.state === 'starting' || f.state === 'stopping';
   pic.set(false);
-  s.status(failed ? 'Failed' : moving ? '' : 'Off', failed ? 'bad' : 'off');
-  const start = btn(failed ? 'refresh' : 'power', failed ? 'Try again' : 'Turn on', { class: 'btn btn-small', disabled: moving, onclick: async () => {
-    start.disabled = true;
-    start.setAttribute('aria-busy', 'true');
-    // It is drawn below, once.
-    featureCards.delete(id);
-    let why = '';
-    try { await setFeature(f, true); } catch (err) { why = err instanceof Error ? err.message : String(err); }
-    void redrawFeatures?.();
-    await draw().catch((err) => s.body.replaceChildren(errorBox(err)));
-    // One that didn't start says why on its card.
-    if (why && signedOwner.modules?.[id] !== 'failed') toast(why, 'bad');
-  } });
-  s.body.replaceChildren(sectionAct(start), h('p', { class: 'muted small set-none' }, failed ? f.reason ?? '' : f.about ?? ''));
+  s.status(f.failed ? 'Failed' : f.moving ? '' : 'Off', f.failed ? 'bad' : 'off');
+  s.body.replaceChildren(sectionAct(startFeature(f, again)), h('p', { class: 'muted small set-none' }, f.failed ? f.reason ?? '' : f.about ?? ''));
   return true;
 }
 
@@ -17700,6 +17713,7 @@ const agentUrl = (inst) => (inst?.dashboard?.host && inst.dashboard.state === 'r
 
 /** Signing in changes who can open the machine, so the agent and whoever reads its instructions are told. */
 const SSH_NOTE = 'Signing in also adds a line to ~/.ssh/authorized_keys, so agents I allow can work on this machine over SSH. Add --no-ssh to skip that.';
+const sshNote = () => (featureRuns('ssh') ? [SSH_NOTE] : []);
 
 /**
  * The instructions an owner pastes into an agent, once: where this instance
@@ -17721,7 +17735,7 @@ function agentCard(o = {}) {
           `You can build and deploy apps on my shebang tubs instance at ${url}.`,
           'Sign in once with its command line tool. It keeps a key of its own on this machine; never print the key or this code:',
           `  ${cli()} login ${url} --connect ${code}`,
-          SSH_NOTE,
+          ...sshNote(),
           'Then read the guide. It starts with my house rules, and explains how a tub is built and every command:',
           `  ${cli()} guide`,
         ].join('\n')
@@ -17732,7 +17746,7 @@ function agentCard(o = {}) {
           'It prints a link and a code. Send me the link, then run the same command without --no-wait:',
           'it finishes once I approve, and the tool keeps the key for this instance on your machine.',
           'Never ask me for a key or print one.',
-          SSH_NOTE,
+          ...sshNote(),
           'Then read the guide. It starts with my house rules, and explains how a tub is built and every command:',
           `  ${cli()} guide`,
         ].join('\n');
@@ -17991,7 +18005,7 @@ function fleetOverview() {
       const late = Date.now() - slow > 30_000;
       if (late) slow = Date.now();
       await Promise.all([
-        read('inst', api('GET', '/v1/instance')), read('ssh', api('GET', '/v1/ssh')), read('tubs', api('GET', '/v1/tubs')),
+        read('inst', api('GET', '/v1/instance')), read('ssh', featureRuns('ssh') ? api('GET', '/v1/ssh') : Promise.resolve({ machines: [], agents: [] })), read('tubs', api('GET', '/v1/tubs')),
         ...(late ? [read('tunnel', api('GET', '/v1/tunnel')), read('net', network()), read('fleet', fleetWithLooks(5000)),
           read('leader', api('GET', '/v1/leader')), read('relay', api('GET', '/v1/relay/settings'))] : []),
       ]);
@@ -18041,6 +18055,12 @@ function agentList(link) {
     tip: (el, title, words) => { hint(el, noteBody(title, words)); return el; },
     look: machineLook,
     places, every: !!link, tubs: tubsLine,
+    // The agents are still listed while SSH is off: each has a key that can be taken back.
+    stopped: async () => {
+      const f = await stoppedFeature('ssh');
+      return f && { words: f.failed ? f.reason ?? '' : f.moving ? '' : `${f.title} is off`, tone: f.failed ? 'bad' : '', start: () => startFeature(f, draw),
+        agents: agents.map(({ id, name }) => ({ id, name, state: /** @type {const} */ ('unknown'), access: {} })) };
+    },
     marks: (id, name) => assistantMarks(agents.find((x) => x.id === id)?.tools, name),
     detail: (id) => {
       const k = agents.find((x) => x.id === id);

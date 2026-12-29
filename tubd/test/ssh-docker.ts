@@ -12,7 +12,10 @@ import { fileURLToPath } from 'node:url';
 import { AgentKeys } from '../src/agents.ts';
 import { createHandler, type HandlerDeps } from '../src/api.ts';
 import { run } from '../src/run.ts';
-import { AgentSsh } from '../src/ssh.ts';
+import { registry } from '../src/actions/catalog/index.ts';
+import { ModuleHost } from '../src/modules/host.ts';
+import type { SshFeature } from '../src/modules/ssh/actions.ts';
+import sshModule from '../src/modules/ssh/module.ts';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const root = await mkdtemp(path.join(os.tmpdir(), 'tubd-ssh-docker-'));
@@ -21,10 +24,12 @@ const step = (s: string) => console.log(`- ${s}`);
 const docker = (...args: string[]) => run('docker', args);
 
 const agents = new AgentKeys(root);
-const ssh = new AgentSsh(root);
 await agents.init();
-await ssh.init();
-const deps = { agents, ssh, store: {}, auth: { check: () => undefined, checkKey: () => false }, web: { serve: () => false }, instance: { version: 'test' }, onboarding: {}, downloads: {} } as unknown as HandlerDeps;
+const modules = new ModuleHost({ stateDir: root, registry, services: { agents: agents.roster, 'tubs-places': () => [] } });
+await modules.init([sshModule]);
+const running = () => modules.call(sshModule, (self: SshFeature) => self.ssh);
+let ssh = await running();
+const deps = { agents, modules, store: {}, auth: { check: () => undefined, checkKey: () => false }, web: { serve: () => false }, instance: { version: 'test' }, onboarding: {}, downloads: {} } as unknown as HandlerDeps;
 const server = http.createServer(createHandler(deps));
 const { code } = await agents.connectCode();
 
@@ -85,6 +90,14 @@ CMD ssh-keygen -A >/dev/null && head -c 16 /dev/urandom | od -An -tx1 | tr -d ' 
   assert.match(await tubs('desk', 'ssh tower whoami'), /has not given this agent SSH to tower[^]*exit 1/);
   await ssh.set(byName.desk!, machine('tower'), { ssh: true });
   assert.match(await tubs('desk', 'ssh tower whoami'), /^root\nexit 0/);
+
+  step('turned off, nothing new opens, and turned on it is as it was');
+  await modules.set('ssh', false);
+  await on('desk', 'braven', 'rm -f ~/.config/shebang-tubs/ssh/pass-*');
+  assert.match(await tubs('desk', 'ssh shelf whoami'), /SSH for agents is off\. Only the owner can turn it on[^]*exit 1/);
+  await modules.set('ssh', true);
+  ssh = await running();
+  assert.match(await tubs('desk', 'ssh shelf sudo -n id -u'), /^0\nexit 0/);
 
   step('a certificate for one machine opens no other');
   const stolen = `cd ~/.config/shebang-tubs/ssh; node -e 'const f=require("fs");for(const n of f.readdirSync("."))if(/^pass-/.test(n)){const p=JSON.parse(f.readFileSync(n));if(p.machine==="shelf")f.writeFileSync("/tmp/c.pub",p.certificate)}'; ssh -F /dev/null -i id_ed25519 -o CertificateFile=/tmp/c.pub -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=no root@tower whoami`;

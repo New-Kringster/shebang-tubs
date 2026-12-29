@@ -57,7 +57,6 @@ import { Providers, SHERLOCK_ISSUER } from './providers.ts';
 import { BETA_NEEDED, ShebangServices } from './shebang-services.ts';
 import { Activity } from './activity.ts';
 import { AgentKeys } from './agents.ts';
-import { AgentSsh } from './ssh.ts';
 import { Summons } from './summon.ts';
 import { DEFAULT_MOBILE_CLIENT, Devices, SherlockTokens } from './devices.ts';
 import { InstanceSettings } from './instance.ts';
@@ -149,8 +148,6 @@ const activity = new Activity(path.join(dir, '.tubd'));
 await activity.init();
 const agents = new AgentKeys(path.join(dir, '.tubd'));
 await agents.init();
-const ssh = new AgentSsh(path.join(dir, '.tubd'));
-await ssh.init();
 // Phones with the shebang tubs app, and the mobile API they call (src/mobile-api.ts).
 const devices = new Devices(path.join(dir, '.tubd'));
 await devices.init();
@@ -248,6 +245,9 @@ const modules = new ModuleHost({ stateDir: store.stateDir, registry, services: {
   'docker-login': { run: (args: string[], input: string) => run('docker', args, { input }), config: path.join(process.env.DOCKER_CONFIG ?? path.join(os.homedir(), '.docker'), 'config.json') },
   'alert-desk': alerts,
   snapshots: store.shelf,
+  agents: agents.roster,
+  // This machine and the fleet's workers, to know them among the machines agents run on.
+  'tubs-places': () => [{ id: 'here', host: hostAddress }, ...fleet.status().workers.map(({ id, url }) => ({ id, host: new URL(url).hostname.replace(/^\[|\]$/g, '') }))],
   'image-cleanup': { above: (percent: number) => instanceSettings.cleanAbove(percent) },
   'cdn-address': cdnPlace,
   'cdn-place': { port: cdnPort, host: inDocker ? '0.0.0.0' : '127.0.0.1', runtimeDir: inDocker ? store.stateDir : undefined },
@@ -335,7 +335,6 @@ const handler = createHandler({
   icons,
   github,
   agents,
-  ssh,
   summons: new Summons(),
   settings: instanceSettings,
   devices,

@@ -162,9 +162,10 @@ export class ModuleHost {
   }
 
   /** Turns a module on or off, and answers once it is. Asking for what a failed one should be tries again. */
-  async set(id: string, on: boolean): Promise<ModuleView> {
+  async set(id: string, on: boolean, by: { owner: boolean } = { owner: true }): Promise<ModuleView> {
     const e = this.entry(id);
     return this.turn(e, async () => {
+      if (on && !e.on && e.module.ownerOnly && !by.owner) throw new TubError(403, this.off(id) ?? `Only the owner can turn on ${e.module.title}.`);
       if (e.on !== on || this.damaged) {
         const was = e.on;
         e.on = on;
@@ -207,13 +208,13 @@ export class ModuleHost {
   off(id: string): string | undefined {
     const e = this.entries.get(id);
     if (!e) return 'This feature is not part of this Tubs.';
-    const { title } = e.module;
+    const { title, ownerOnly } = e.module;
     switch (e.state) {
       case 'on': return undefined;
       case 'starting': return `${title} is starting. Try again in a moment.`;
       case 'stopping': return `${title} is turning off.`;
       case 'failed': return `${title} isn’t running. ${sentence(e.reason)}`;
-      case 'off': return `${title} is off. Turn it on in Settings or with module.set.`;
+      case 'off': return `${title} is off. ${ownerOnly ? 'Only the owner can turn it on, in Settings.' : 'Turn it on in Settings or with module.set.'}`;
     }
   }
 

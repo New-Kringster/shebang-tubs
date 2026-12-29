@@ -443,6 +443,16 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 - `id` (string, path): the request
 
+### `GET /v1/alerts`
+
+`alerts.get`: Alert settings (events on or off, quietMinutes, diskPercent, channels without their secrets), every event with its meaning, and the recent alerts, newest first.
+
+- `limit` (integer, query, optional): recent alerts to show, default 50
+
+### `GET /v1/registries`
+
+`registries.list`: The private registries tubd signs in to before pulling images: each host and user, never the password.
+
 ### `GET /v1/ssh/self`
 
 `ssh.self`: For the calling agent: {state: on|waiting|off|unknown, machines: [{name, user, os, ssh, sudo}]}. `shebang-tubs ssh` shows it.
@@ -461,16 +471,6 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 `ssh.certificate`: Used by `shebang-tubs ssh <machine>`: a certificate for one machine that lasts five minutes, with its addresses and host keys.
 
 - `machine` (string, body): its name
-
-### `GET /v1/alerts`
-
-`alerts.get`: Alert settings (events on or off, quietMinutes, diskPercent, channels without their secrets), every event with its meaning, and the recent alerts, newest first.
-
-- `limit` (integer, query, optional): recent alerts to show, default 50
-
-### `GET /v1/registries`
-
-`registries.list`: The private registries tubd signs in to before pulling images: each host and user, never the password.
 
 ### `GET /v1/offsite`
 
@@ -2142,7 +2142,7 @@ Password, sign-in, the shebang account and its agreement, phones, access mode.
 
 ### `PUT /v1/modules/:id`
 
-`module.set`: Turns a feature on or off and waits for the change to finish. Turning it off keeps its files. If the change failed, request the same setting to retry.
+`module.set`: Turns a feature on or off and waits for the change to finish. Turning it off keeps its files. If the change failed, request the same setting to retry. Only the signed-in owner can turn on SSH for agents.
 
 - `id` (string, path): the feature, as module.list names it
 - `on` (boolean, body): whether it runs

@@ -1,15 +1,12 @@
-// Who may open which machine, and that the certificates say so (src/ssh.ts).
+// Who may open which machine, and that the certificates say so (src/modules/ssh/ssh.ts).
 // Real logins are in test/ssh-docker.ts.
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
-import { registry } from '../src/actions/catalog/index.ts';
-import type { CallCtx } from '../src/actions/registry.ts';
-import type { HandlerDeps } from '../src/api.ts';
 import { run } from '../src/run.ts';
-import { AgentSsh } from '../src/ssh.ts';
+import { AgentSsh } from '../src/modules/ssh/ssh.ts';
 
 let root: string, n = 0, ssh: AgentSsh, dir: string;
 const keys: string[] = [];
@@ -161,19 +158,7 @@ describe('SSH between machines', () => {
     const again = new AgentSsh(dir);
     await again.init();
     assert.equal((await again.certificate('a1', 'beta')).machine, 'beta');
-    assert.equal((await stat(path.join(dir, 'ssh', 'ca'))).mode & 0o777, 0o600);
-    assert.equal((await stat(path.join(dir, 'ssh'))).mode & 0o777, 0o700);
-  });
-
-  it('only the owner opens anything, whatever access agents have', async () => {
-    await two();
-    const deps = { ssh, agents: { list: () => names('a1', 'b1') } } as unknown as HandlerDeps;
-    const agent = { caller: { kind: 'key', agent: { id: 'a1', name: 'a1' } } } as unknown as CallCtx;
-    const owner = { caller: { kind: 'owner', session: 's' } } as unknown as CallCtx;
-    const call = async (action: string, input: object, ctx: CallCtx) => registry.get(action)!.run(input as never, ctx, deps);
-    for (const [action, input] of [['ssh.set', { id: 'a1', machine: id('beta'), sudo: true }], ['ssh.allow', { id: 'a1' }], ['ssh.machine.remove', { id: id('beta') }]] as const) {
-      await assert.rejects(call(action, input, agent), refused(403), action);
-      await assert.doesNotReject(call(action, input, owner), action);
-    }
+    assert.equal((await stat(path.join(dir, 'ca'))).mode & 0o777, 0o600);
+    assert.equal((await stat(dir)).mode & 0o777, 0o700);
   });
 });

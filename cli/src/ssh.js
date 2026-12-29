@@ -1,6 +1,6 @@
 // @ts-check
 // SSH from this machine to the owner's others. The instance signs a
-// certificate for one machine at a time (tubd/src/ssh.ts); this keeps the
+// certificate for one machine at a time (tubd/src/modules/ssh/ssh.ts); this keeps the
 // agent's key, tells the instance about this machine, and runs the system's
 // own ssh with the certificate, pinned to the host keys the instance knows.
 
