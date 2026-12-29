@@ -14,28 +14,35 @@ try {
       await route.continue();
     });
     for(const [mode,action,expected] of [
-      ['relay-directory','Ask to join',{kind:'request',peer:'west',host:'home.example.com'}],
-      ['relay-host','Approve',{kind:'approve',peer:'r_f4hmks'}],
-      ['relay-ready','Join',{kind:'accept',peer:'r_f4hmks',host:'relay.example.com'}],
+      ['relay-directory','Connect',{kind:'pair',peer:'west',host:'home.example.com'}],
+      ['relay-wait','Cancel connection',{kind:'cancel'}],
     ] as const) {
       await p.context().addCookies([{name:'mock',value:mode,url:mock.url}]);
       await p.goto(mock.url+'/?state='+mode+'#/settings/mesh');
-      if(mode==='relay-host')await p.click('[data-service=mqtt] .svc-name');
-      await p.click(mode==='relay-host'?'.relay-dialog .service-setup':'[data-service=mqtt] .service-setup');
+      await p.click('[data-service=mqtt] .service-setup');
       if(mode==='relay-directory') {
         await p.click('.places [data-kind=join]');
         await p.locator('.head-choice').last().click();
         await p.getByText('Use SSH',{exact:true}).click();
         await p.getByText(/Copy the host’s node export/).waitFor();
       }
-      await p.locator('.relay-provider').getByRole('button',{name:action,exact:true}).click();
       assert.equal(writes.length,0);
+      // One press: the owner is never asked to approve their own machine.
       const response=p.waitForResponse(r=>r.url().endsWith('/v1/relay/settings') && r.request().method()==='PUT');
-      await p.locator('.confirm-dialog .btn-primary').click();
+      await p.locator('.relay-provider').getByRole('button',{name:action,exact:true}).click();
       await response;
+      assert.equal(await p.locator('.confirm-dialog').count(),0);
       assert.deepEqual(writes.pop(),{...expected,service:"broker"});
     }
-    console.log('PASS',width,'select another head, manual setup, approve, join');
+    // A connection still being made finishes on screen without a press.
+    let done=false;
+    await p.route('**/v1/relay/settings',r=>done?r.fulfill({json:{configured:['mqtt','turn'],kind:'join',privateKind:'join',beta:true,switches:{mqtt:true,turn:true},member:{name:'tubs-a',host:'relay.example.com',routes:[]},members:[],targets:[],directory:{heads:[]}}}):r.fallback());
+    await p.goto(mock.url+'/?state=finish#/settings/mesh');
+    await p.getByText('Connecting to relay.example.com').waitFor();
+    done=true;
+    await p.getByText('Connected to relay.example.com').waitFor({timeout:12000});
+    await p.locator('[data-service=mqtt] [role=switch]').waitFor();
+    console.log('PASS',width,'select another head, manual setup, connect without approval, cancel');
     await p.close();
   }
 } finally {await browser.close();await mock.close();}

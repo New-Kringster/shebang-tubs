@@ -965,12 +965,12 @@ export const instanceActions: Action[] = [
   action({
     id: 'relay.configure', method: 'PUT', path: '/v1/relay/settings', group: 'owner',
     title: 'Configure relay services', done: 'Changed relay settings ({kind})', destructive: true,
-    doc: 'Use toggle with service and enabled for MQTT, TURN or ports. Choose own, join or shebang for MQTT and TURN. Use connect with enabled to list this instance in Shebang Connect. Use pair with peer and host to join a connected head on this account. Otherwise use request with peer and host, approve or deny on the head, then accept with peer and host on the node. Review settings before joining and explicitly approve every public mapping. Use member or remove on a private head and publish or unpublish for Shebang ports. See guide/relay.md.',
+    doc: 'Use toggle with service and enabled for MQTT, TURN or ports. Choose own, join or shebang for MQTT and TURN. Use connect with enabled to list this instance in Shebang Connect. Use pair with peer and host to join a head on this account: nobody has to approve it, and cancel stops one still connecting. Review settings before joining and explicitly approve every public mapping. Use member or remove on a private head and publish or unpublish for Shebang ports. See guide/relay.md.',
     input: {
-      kind: s.str('operation',{enum:['own','join','shebang','member','remove','publish','unpublish','request','approve','deny','accept','cancel','toggle','unmap','connect','pair']}),
+      kind: s.str('operation',{enum:['own','join','shebang','member','remove','publish','unpublish','cancel','toggle','unmap','connect','pair']}),
       service: s.opt(s.str('relay service',{enum:['mqtt','turn','ports','broker']})),
       enabled: s.opt(s.bool('turn this relay service on or off')),
-      peer: s.opt(s.str('directory head or request ID',{max:32})),
+      peer: s.opt(s.str('directory head ID',{max:32})),
       host: s.opt(s.str('head DNS name',{max:253})), ip: s.opt(s.str('public IPv4 address',{max:15})),
       approval: s.opt(s.str('digest of the approved pending invitation',{max:64})),
       name: s.opt(s.str('node or mapping name',{max:32})), control: s.opt(s.str('FRP control port',{max:5})),

@@ -10517,7 +10517,7 @@ function meshDirectory(address,field){
  * @typedef {{name:string,host:string,control?:number,routes:{type:string,remotePort:number,localPort:number}[]}} RelayMember
  * @typedef {{web?:{domain:string,labels?:string[],max?:number},ports?:{port:number,limit:number,protocol:string},mqtt?:number,turn?:number}} ShareRules
  * @typedef {{id:string,name?:string,avatar?:string,access:string,rules?:ShareRules,expires:number,online?:boolean,connected?:number}} ShareGrant
- * @typedef {{managed?:Record<string,{tub:string}>,usage?:Record<string,{web:number,ports:number,clients:number,published:number,issued:number,turn?:number}>,shareDomains?:string[],shareTargets?:{tub:string,port:number}[],forwards?:Record<string,{tub:string,port:number}>,kind?:string,privateKind?:string,hostedPorts?:boolean,configured?:string[],switches?:Record<string,boolean>,directory?:{unavailable?:boolean,connect?:boolean,shares?:ShareGrant[],shared?:{name:string,avatar?:string,access:string,rules?:ShareRules},heads?:AvailableHead[],meshHeads?:AvailableHead[],requests?:{id:string,node:string,name:string}[],pending?:{id:string,host:string,ready:boolean}},beta:boolean,tls:boolean,ip?:string,member?:RelayMember,members:RelayMember[],invitation?:RelayMember & {approval:string},relayName?:string,targets:string[]}} RelayView
+ * @typedef {{managed?:Record<string,{tub:string}>,usage?:Record<string,{web:number,ports:number,clients:number,published:number,issued:number,turn?:number}>,shareDomains?:string[],shareTargets?:{tub:string,port:number}[],forwards?:Record<string,{tub:string,port:number}>,kind?:string,privateKind?:string,hostedPorts?:boolean,configured?:string[],switches?:Record<string,boolean>,directory?:{unavailable?:boolean,connect?:boolean,shares?:ShareGrant[],shared?:{name:string,avatar?:string,access:string,rules?:ShareRules},heads?:AvailableHead[],meshHeads?:AvailableHead[],pending?:{id:string,host:string,ready:boolean,service?:string}},beta:boolean,tls:boolean,ip?:string,member?:RelayMember,members:RelayMember[],invitation?:RelayMember & {approval:string},relayName?:string,targets:string[]}} RelayView
  * What apps can use besides the web: each is one row, and pressing it opens its apps and where it runs.
  * @param {Instance} inst
  */
@@ -10535,23 +10535,37 @@ function relayCard(inst) {
   const input = (/** @type {string} */ placeholder, value = '') => h('input',{type:'text',placeholder,value,autocomplete:'off',spellcheck:false});
   const routes = (/** @type {RelayMember} */ m) => m.routes.map(r => [r.type,r.remotePort,r.localPort].join(':')).join(' ');
   const error = h('div',{role:'alert'});
-  let saving = false, drawn = 0;
+  let saving = false, drawn = 0, watching = 0;
   /** @param {Record<string,unknown>} data @param {string} act @param {string | (Node | string)[]} words @param {Headline} [title] */
   async function save(data,act,words,title=act) {
     if (saving || (words && !await confirmDialog({title,words,act,danger:data.kind==='remove'}))) return;
     saving = true;
     root.inert = true;
-    error.replaceChildren(pending(data.kind==='pair'?'Connecting to '+data.host+'…':'Applying relay settings'));
+    error.replaceChildren(...(data.kind==='pair'?[]:[pending('Applying relay settings')]));
     try {
       const state = data.kind==='claim' ? await api('POST','/v1/relay/sharing',data) : await api('PUT','/v1/relay/settings',{...(editing?{service:editing}:{}),...data});
       if (state) {
         error.replaceChildren();
         dismiss();
         draw(state);
-        toast('Relay settings saved');
+        if (!state.directory?.pending) toast(data.kind==='pair'?'Connected to '+data.host:'Relay settings saved');
       }
     } catch (err) { error.replaceChildren(errorBox(err)); }
     finally { saving = false; root.inert = false; }
+  }
+  /** The other machine answers by itself, so look for it while someone is here. @param {{id:string,host:string}} request */
+  function watch(request) {
+    clearTimeout(watching);
+    watching=setTimeout(async()=>{
+      if(!root.isConnected) return;
+      const state=document.hidden||saving?undefined:await api('GET','/v1/relay/settings').catch(()=>undefined);
+      if(!state || saving || state.directory?.unavailable || state.directory?.pending?.id===request.id) return watch(request);
+      const open=!!modal;
+      dismiss();
+      draw(state);
+      if(state.privateKind==='join') toast('Connected to '+request.host);
+      else if(open) toast('Stopped connecting to '+request.host);
+    },6000);
   }
   /** @param {RelayView} s @param {string|null} [pick] */
   function draw(s,pick) {
@@ -10645,16 +10659,10 @@ function relayCard(inst) {
         catch{seen.open=true;prompt.focus();prompt.select();toast('Select and copy the prompt.');}
       };
       if (!s.privateKind) return void form.append(note('Your agent sets this up. This machine needs a domain name, a public IP and open ports.'),act('Copy setup prompt',copy),seen);
-      // A request is for MQTT and TURN, so it is answered there.
-      const asked=isPorts?[]:directory?.requests||[];
       form.append(h('div',{class:'grant-list'},
-        asked.map(r=>entry('server',r.name+' wants to join','Request '+r.id.slice(-6),
-          btn('x','Decline',{class:'btn btn-small',onclick:()=>save({kind:'deny',peer:r.id},'Decline','They can ask again.',['Decline the request from',r.name])}),
-          btn('check','Approve',{class:'btn btn-primary btn-small',onclick:()=>save({kind:'approve',peer:r.id},'Approve',
-            ['Check that request ',notable(r.id.slice(-6)),' matches. A broker restart may briefly interrupt connections. No ports open.'],['Approve',r.name])}))),
         s.members.map(m=>entry('server',m.name,mapped(m)||'No ports',
           btn('x','Revoke',{class:'btn btn-small',onclick:()=>save({kind:'remove',name:m.name},'Revoke','Disconnects it and removes its grants.',['Revoke',m.name])})))));
-      if (!asked.length && !s.members.length) form.replaceChildren(note('No other Tubs use this machine yet.'));
+      if (!s.members.length) form.replaceChildren(note('No other Tubs use this machine yet.'));
       if (!isPorts && now!=='own') form.append(act('Use this machine',()=>save({kind:'own'},'Use this machine','Apps switch the next time you deploy them. Current connections may drop for a moment.')));
       form.append(h('details',{class:'relay-details'},h('summary',{},'Change this setup'),
         h('div',{class:'relay-form'},h('div',{class:'row'},btn('copy','Copy setup prompt',{class:'btn btn-small',onclick:copy}),again()),seen)));
@@ -10675,12 +10683,10 @@ function relayCard(inst) {
         return;
       }
       if (request) {
-        const code=request.id.slice(-6);
-        return void form.append(h('div',{class:'place-wait'},h('strong',{},request.ready?request.host+' approved this':'Waiting for '+request.host),
-          request.ready?note('Joining won’t open any ports.'):h('p',{class:'muted small'},'Open App services on ',notable(request.host),' and approve request ',notable(code),' within 15 minutes.')),
-          h('div',{class:'row'},
-            btn('x','Cancel request',{class:'btn btn-small',onclick:()=>save({kind:'cancel'},'Cancel request','You can ask again.')}),
-            request.ready?btn('check','Join',{class:'btn btn-small btn-primary',onclick:()=>save({kind:'accept',peer:request.id,host:request.host},'Join','Use this private relay for the selected service?',['Join',request.host])}):again()));
+        return void form.append(h('div',{class:'place-wait'},h('strong',{},'Connecting to '+request.host),
+          note('This usually finishes within a minute. You can close this window.'),
+          request.ready?null:h('p',{class:'muted small'},'If ',notable(request.host),' runs an older Tubs version, approve request ',notable(request.id.slice(-6)),' in App services there.')),
+          h('div',{class:'row'},btn('x','Cancel connection',{class:'btn btn-small',onclick:()=>save({kind:'cancel'},'Cancel connection','')})));
       }
       const code = h('input',{type:'password',autocomplete:'off',maxlength:64,'aria-label':'Connect code'});
       const byCode = directory?.connect
@@ -10691,17 +10697,18 @@ function relayCard(inst) {
         : [note('Turn on Shebang Connect to use a code.'),link('#/settings/services','Open Shebang services')];
       if (heads.length) {
         let selected=heads[0];
-        const ask=btn('check',heads.every(head=>head.direct)?'Connect':'Ask to join',{class:'btn btn-primary btn-small',disabled:true,onclick:()=>{
-          if(selected.direct) return void save({kind:'pair',peer:selected.id,host:selected.host},'Connect','');
-          void save({kind:'request',peer:selected.id,host:selected.host},'Ask to join',['Asks ',notable(selected.name),' for a private relay connection.'],['Ask to join',selected.host]);
+        const connect=btn('check','Connect',{class:'btn btn-primary btn-small',disabled:true,onclick:async()=>{
+          // It can take half a minute, so it shows where the person is looking.
+          list.inert=true;
+          row.replaceChildren(pending('Connecting to '+selected.name));
+          await save({kind:'pair',peer:selected.id,host:selected.host},'Connect','');
+          list.inert=false;
+          row.replaceChildren(connect);
         }});
-        form.append(headPicker(heads,head=>{
-          selected=head;
-          ask.disabled=false;
-          const label=ask.querySelector('span');
-          if(label) label.textContent=head.direct?'Connect':'Ask to join';
-        }),h('div',{class:'row'},ask));
-        if (editing==='ports') form.append(note('Connecting won’t open any ports. The other machine’s owner opens them.'));
+        const row=h('div',{class:'row'},connect);
+        const list=headPicker(heads,head=>{selected=head;connect.disabled=false;});
+        form.append(list,row);
+        if (editing==='ports') form.append(note('Connecting won’t open any ports. Open them on the other machine.'));
         form.append(h('details',{class:'relay-details'},h('summary',{},'Use a Connect code'),h('div',{class:'relay-form'},byCode)));
       } else if (directory?.unavailable) form.append(note('Could not reach your other Tubs. Try again.'),h('div',{class:'row'},again()));
       else form.append(note('None of your other Tubs can host this yet.'),...byCode);
@@ -10716,7 +10723,7 @@ function relayCard(inst) {
       editing=key;
       const now=!configured(key)?undefined:key!=='ports'?s.kind:hostedPorts?'shebang':s.privateKind;
       // Something waiting for an answer comes first, then what is in use.
-      const pick=picked || (s.invitation || (request && !s.privateKind) ? 'join' : key!=='ports' && directory?.requests?.length ? 'own' : now ?? '');
+      const pick=picked || (s.invitation || (request && !s.privateKind) ? 'join' : now ?? '');
       const display=(/** @type {string} */ kind)=>{
         picked=kind;
         error.replaceChildren();
@@ -10764,12 +10771,10 @@ function relayCard(inst) {
     // Mail credentials and provider settings belong to the individual tub.
     const email=serviceRow('email',h('img',{src:'/brands/email.svg',width:32,height:32,alt:''}),'Email',SERVICE_LINES.email,null,
       ()=>void relayAppDialog('email','Email',undefined,undefined,false));
-    const asked=directory?.requests??[];
-    const review=()=>configure('broker','MQTT and TURN');
-    const waiting=request?[identityCard(null,request.ready?'Approved by '+request.host:'Waiting for '+request.host,'',
-        btn('route',request.ready?'Join':'Review',{class:'btn btn-small',onclick:review}))]:
-      asked.map(r=>identityCard(null,r.name+' wants to join','',btn('route','Review request',{class:'btn btn-small',onclick:review})));
-    f.status(asked.length&&!request?asked.length+(asked.length===1?' request':' requests'):'',asked.length&&!request?'warn':'off');
+    const waiting=request?[identityCard(null,'Connecting to '+request.host,'',
+        btn('route','View',{class:'btn btn-small',onclick:()=>request.service==='ports'?configure('ports','Port relay'):configure('broker','MQTT and TURN')}))]:[];
+    if (request) watch(request);
+    f.status('','off');
     root.replaceChildren(...waiting,h('div',{class:'svc-incs'},mqtt.el,turn.el,port.el,email.el),error);
     const seq=++drawn;
     void api('GET','/v1/relay/apps').then((/** @type {{hosted:boolean,provider?:string,services:string[]}[]} */ apps)=>{
