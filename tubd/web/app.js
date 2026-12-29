@@ -96,12 +96,20 @@ let away;
 /** Whether tubd answered, rather than a proxy in front of it that could not reach it. @param {Response} res */
 const fromTubd = (res) => !([502, 503, 504, 521, 522, 523, 524, 530].includes(res.status) && !res.headers.get('content-type')?.includes('json'));
 
+/** Whether the middle of it can be seen now: not scrolled away, or under something else. @param {Element} el */
+const uncovered = (el) => {
+  const { left, top, width, height } = el.getBoundingClientRect();
+  return width > 0 && el.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+};
+
 /** Knocks until tubd answers. A moment's gap passes unsaid; a longer one shows. */
 async function comeBack() {
   const bar = h('div', { class: 'away-bar', popover: 'manual' }, pending('Reconnecting'));
+  const since = Date.now();
   const say = window.setInterval(() => {
-    // Restarts the owner started cut the connection, and their row says what goes on: once is enough.
-    if ([...document.querySelectorAll('.restarts .pending')].some((el) => el.checkVisibility())) return bar.remove();
+    // Restarts the owner started cut the connection, and their row says what goes on: once is enough, while that is in
+    // view. None of them takes this long without an answer: then tubd itself is gone.
+    if (Date.now() - since < 120_000 && [...document.querySelectorAll('.restarts .pending')].some(uncovered)) return bar.remove();
     if (bar.isConnected) return;
     document.body.append(bar);
     bar.showPopover();

@@ -340,6 +340,11 @@ try {
   await page.goto(mock.url + '/#/');
   await read(1);
   assert.equal(asks, 0);
+  // Fleet has the same frame, and none of this.
+  await page.goto(mock.url + '/#/fleet');
+  await page.locator('[data-section=agents]').waitFor();
+  await page.waitForTimeout(300);
+  assert.equal(asks, 0);
   await visit('account');
   await page.waitForTimeout(300);
   assert.equal(asks, 1);
@@ -459,7 +464,24 @@ try {
   await page.locator('.away-bar:popover-open').waitFor();
   await row.evaluate(el => { el.style.display = ''; });
   await page.locator('.away-bar').waitFor({ state: 'detached' });
+  // Nor does a row that is out of view say anything.
+  await page.evaluate(() => scrollTo(0, 0));
+  assert.ok((await row.boundingBox())!.y > 850);
+  await page.locator('.away-bar:popover-open').waitFor();
+  await row.scrollIntoViewIfNeeded();
+  await page.locator('.away-bar').waitFor({ state: 'detached' });
+  await page.waitForTimeout(1000);
+  assert.equal(await page.locator('.away-bar').count(), 0);
+  // No restart takes two minutes without an answer: tubd itself is gone, and both are said.
+  const later = (ms: number) => page.evaluate((by) => { const now = Date.now; Date.now = () => now() + by; }, ms);
+  await later(60_000);
+  await page.waitForTimeout(1000);
+  assert.equal(await page.locator('.away-bar').count(), 0);
+  await later(60_000);
+  await page.locator('.away-bar:popover-open').waitFor();
+  assert.equal(await row.innerText(), 'Restarting notes…');
   await page.unroute('**/v1/session');
+  await page.locator('.away-bar').waitFor({ state: 'detached' });
   assert.equal(await updates.getByRole('radiogroup', { name: 'Release channel' }).isVisible(), true);
   assert.notEqual(await page.locator('details[data-section=updates]').getAttribute('data-status'), 'Unavailable');
   // A read that never ends is given up on.
