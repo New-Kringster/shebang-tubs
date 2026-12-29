@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { readFile, writeFile, rename } from 'node:fs/promises';
 import path from 'node:path';
-import type { TubAnalytics } from './analytics.ts';
+import type { VisitTotals } from './visits.ts';
 
 const base = 'https://telemetry.shebang.pro/v1/tubs';
 type Feed = { latest: string | null; items: { id: string; published: number; title: string; body: string; version: string | null }[] };
@@ -11,7 +11,7 @@ type Options = {
   allowed: () => boolean;
   /** The owner has been through setup, where the choice is shown. Nothing is sent before. */
   ready: () => boolean;
-  metrics: () => ReturnType<TubAnalytics['telemetry']>;
+  metrics: () => Promise<VisitTotals>;
   fetch?: typeof fetch;
 };
 

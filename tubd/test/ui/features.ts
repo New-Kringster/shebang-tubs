@@ -68,7 +68,7 @@ try {
 
   // One with a switch of its own elsewhere is listed only while it isn't running.
   const names = (p: Awaited<ReturnType<typeof open>>) => p.locator('.features strong').allTextContents();
-  assert.deepEqual(await names(page), ['CDN & Functions', 'Alerts', 'Private registry access', 'SSH for agents']);
+  assert.deepEqual(await names(page), ['CDN & Functions', 'Visitor analytics', 'Alerts', 'Private registry access', 'SSH for agents']);
   const away = await open('#/settings/features', 'offsite-off');
   const copies = away.locator('.features .switch[aria-label="Off-site copies"]');
   await copies.waitFor();
@@ -92,6 +92,14 @@ try {
   await card(cut).getByRole('button', { name: 'Try again' }).click();
   await card(cut).locator(':text("The off-site settings can’t be read")').waitFor();
   await card(cut).getByRole('button', { name: 'Try again', disabled: false }).waitFor();
+
+  // Visitor analytics off: a tub's Usage says so and turns it on, and its Settings too.
+  const visits = await open('#/tub/flashdeck/usage', 'visits-off');
+  const people = visits.locator('.an-body');
+  await people.getByText('Visitor analytics is off').waitFor();
+  assert.equal(await visits.locator('.form-error').count(), 0);
+  await people.getByRole('button', { name: 'Turn on' }).click();
+  await people.locator('.an-figures').first().waitFor();
 
   // The rows take the space that was kept for them.
   const slow = await open('#/settings/features', 'features-late');

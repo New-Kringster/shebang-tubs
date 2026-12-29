@@ -1,6 +1,7 @@
 // Public addresses: the Cloudflare client and the Edge, against an in-memory
 // stand-in for the Cloudflare API and a recorded docker.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,6 +16,14 @@ import { buildOverride } from '../src/override.ts';
 import { Holds } from '../src/parts/hold.ts';
 import type { RelayApi, RelayRoute } from '../src/shebang-services.ts';
 import { fakeCloudflare, fakeDocker, fakeLoginStore, originCertPem } from './fakes.ts';
+
+const until = async (ok: () => boolean | Promise<boolean>, what: string) => {
+  for (let i = 0; i < 100; i++) {
+    if (await ok()) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.fail(`waited in vain: ${what}`);
+};
 
 const rejectsWith = (p: Promise<unknown>, status: number, match?: RegExp) =>
   assert.rejects(p, (e: unknown) => e instanceof TubError && e.status === status && (!match || match.test(e.message)));
@@ -985,6 +994,7 @@ describe('traffic analytics: tubd\'s Caddy in front of the tunnels', () => {
       dashboard: { label: 'tub', container: 'tubd-self', port: 7070 },
       shebangPaths: () => true,
       front: () => front,
+      leaveMs: 20,
     });
   before(async () => {
     dir = await mkdtemp(path.join(os.tmpdir(), 'tubd-front-'));
@@ -1048,9 +1058,56 @@ describe('traffic analytics: tubd\'s Caddy in front of the tunnels', () => {
     front = false;
     await edge.setRoutes([{ tub: 'notes', hostname: 'notes.example.com', port: 3000 }]);
     assert.equal(cf.s.ingress.get(id)?.[1]?.service, 'http://tub-notes:3000');
-    assert.equal(dk.containers.has(caddy), false, 'Caddy goes: nothing is left for it');
     assert.equal((await edge.status()).front, undefined);
+    await until(() => !dk.containers.has(caddy), 'Caddy goes: nothing is left for it');
     front = true;
+  });
+
+  it('keeps serving an address until the connectors send it to its tub straight, so visitors notice nothing', async () => {
+    front = true;
+    const edge = make();
+    await edge.init();
+    const caddy = `tubd-${edge.instanceId}-caddy`;
+    const [id] = [...cf.s.tunnels.keys()];
+    const served = async () => {
+      const conf = JSON.parse(await readFile(path.join(dir, 'caddy', 'etc', 'caddy.json'), 'utf8')) as { apps: { http: { servers: { front: { routes: { match?: { host: string[] }[] }[] } } } } };
+      return conf.apps.http.servers.front.routes.flatMap((r) => r.match?.[0]?.host ?? []).sort();
+    };
+    const notes = { tub: 'notes', hostname: 'notes.example.com', port: 3000 };
+    const blog = { tub: 'blog', hostname: 'blog.example.com', port: 80 };
+    const gate = { user: 'guest', hash: '$2a$14$' + 'x'.repeat(53) };
+    await edge.setRoutes([notes, blog]);
+    // What Caddy still served when Cloudflare was told of the new routes.
+    const seen: { up: boolean; hosts: string[] }[] = [];
+    const real = cf.s.ingress.set.bind(cf.s.ingress);
+    cf.s.ingress.set = (k, v) => {
+      seen.push({ up: dk.containers.has(caddy), hosts: JSON.parse(readFileSync(path.join(dir, 'caddy', 'etc', 'caddy.json'), 'utf8')).apps.http.servers.front.routes.flatMap((r: { match?: { host: string[] }[] }) => r.match?.[0]?.host ?? []).sort() });
+      return real(k, v);
+    };
+    try {
+      // One has a password, so Caddy stays for it: the other is served until it has moved.
+      front = false;
+      await edge.setRoutes([{ ...notes, rules: { gate } }, blog]);
+      assert.deepEqual(seen.at(-1), { up: true, hosts: ['blog.example.com', 'notes.example.com'] });
+      assert.ok(cf.s.ingress.get(id)!.some((r) => r.service === 'http://tub-blog:80'));
+      await until(async () => (await served()).join() === 'notes.example.com', 'the one that moved is let go');
+      // None needs it any more: it goes, but after they moved.
+      await edge.setRoutes([notes, blog]);
+      assert.deepEqual(seen.at(-1), { up: true, hosts: ['notes.example.com'] });
+      await until(() => !dk.containers.has(caddy), 'Caddy goes');
+      // Back in front before it went: it stays.
+      front = true;
+      await edge.setRoutes([notes, blog]);
+      front = false;
+      await edge.setRoutes([notes, blog]);
+      front = true;
+      await edge.setRoutes([notes, blog]);
+      await new Promise((r) => setTimeout(r, 60));
+      assert.equal(dk.containers.has(caddy), true);
+      assert.deepEqual(await served(), ['blog.example.com', 'notes.example.com']);
+    } finally {
+      cf.s.ingress.set = real;
+    }
   });
 
   it('with analytics off, puts Caddy in front of only the addresses with a password or a maintenance page, and never lets them past it', async () => {
@@ -1104,7 +1161,7 @@ describe('traffic analytics: tubd\'s Caddy in front of the tunnels', () => {
 
     // Rules gone: Caddy goes too.
     await edge.setRoutes([{ tub: 'notes', hostname: 'notes.example.com', port: 3000 }]);
-    assert.equal(dk.containers.has(caddy), false);
+    await until(() => !dk.containers.has(caddy), 'Caddy goes');
     front = true;
   });
 });

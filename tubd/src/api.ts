@@ -24,7 +24,7 @@
 // Outside the registry (sign-in plumbing, no caller yet, or the browser's own):
 //   GET    /health
 //   GET    /, /app.js, ...                dashboard files
-//   GET    /_shebang/*                    on a tub's public address: analytics (src/analytics.ts)
+//   GET    /_shebang/*                    on a tub's public address: analytics (src/visits.ts)
 //   /mobile/v1/*                          the phone's own API (src/mobile-api.ts)
 //   POST   /v1/agent-login/device|token   an agent signing in (device flow)
 //   POST   /v1/github/webhook             GitHub reporting a push (signed)
@@ -68,7 +68,7 @@ import type { IconLibrary } from './icons.ts';
 import type { Devices, SherlockTokens } from './devices.ts';
 import type { Widgets } from './widgets.ts';
 import type { Checks } from './check.ts';
-import type { TubAnalytics } from './analytics.ts';
+import type { Visits } from './visits.ts';
 import { MOBILE_PREFIX, mobileRoute } from './mobile-api.ts';
 import type { AlertDesk } from './alert-desk.ts';
 import { allowed, DEFAULT_GRANT, type Caller } from './access.ts';
@@ -153,9 +153,9 @@ export interface HandlerDeps {
   widgets?: Pick<Widgets, 'route'>;
   /** Browser checks of a tub's pages (src/check.ts). */
   checks?: Pick<Checks, 'run'>;
-  /** Web analytics: the /_shebang/ paths on tub addresses, and the owner's figures and settings. */
+  /** The /_shebang/ paths on tub addresses. */
   telemetry?: Pick<import('./telemetry.ts').Telemetry, 'status' | 'set'>;
-  analytics?: Pick<TubAnalytics, 'route' | 'settings' | 'setMode' | 'setTraffic' | 'setTubOff' | 'report' | 'fleetTraffic' | 'totals'>;
+  visits?: Pick<Visits, 'route'>;
   /** The recent alerts, for the phone app. */
   alerts?: Pick<AlertDesk, 'recent'>;
   /** This instance as its own mesh head: the machines' routes, and its hub for the owner's actions. */
@@ -296,7 +296,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
     // on a private dashboard too, as shebang services' are. False for any other path, or while the head is off.
     if (deps.meshHead && (await deps.meshHead.machines(req, res, url, method))) return;
     // Visitors of a tub's public address: its analytics script and beacons (edge.ts sends /_shebang/ here).
-    if (p.startsWith('/_shebang/') && deps.analytics && (await deps.analytics.route(req, res, p, method))) return;
+    if (p.startsWith('/_shebang/') && deps.visits && (await deps.visits.route(req, res, p, method))) return;
     // The dashboard's public address with public access off: only GitHub, agent sign-in and keys.
     // (Older test stand-ins have no dashboard.)
     const dash = typeof store.dashboardAddress === 'function' ? store.dashboardAddress() : { name: 'tub', public: true, state: 'unavailable' as const, host: undefined, also: undefined };

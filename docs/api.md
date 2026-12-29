@@ -113,18 +113,6 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 `snapshots.defaults`: The limits every tub keeps unless it sets its own.
 
-### `GET /v1/analytics`
-
-`analytics.get`: Web analytics: {mode: local|off (whether this machine counts the tag's pageviews and events), traffic (whether tubd's Caddy counts every request), tag, tubs: [{name, off, visitors24h?, pageviews24h?, requests24h?, trafficVisitors24h?}]}.
-
-### `GET /v1/analytics/traffic`
-
-`analytics.traffic`: The last 24 hours through tubd's Caddy: {traffic (on), series: requests and 5xx errors per hour, tubs: [{tub, requests, visitors, bytesOut, s5xx, bots}] busiest first}.
-
-### `GET /v1/analytics/totals`
-
-`analytics.totals`: Every tub together, deleted ones too, since this instance began counting: {since (first day, or null), bytesOut, visitors (null when nothing counts them), days: [{day, bytesOut, visitors}] for the last 30 days, UTC}. A visitor counts once a day for each tub.
-
 ### `GET /v1/stats`
 
 `stats.get`: The machine (CPU, memory, disk, load), each tub, and Docker's own disk use.
@@ -381,14 +369,6 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 - `name` (string, path): the tub
 
-### `GET /v1/tubs/:name/analytics`
-
-`tub.analytics`: The tub's figures: the tag's (source local: visitors, pageviews, pages, referrers, events) at the top level, and traffic (every request through tubd's Caddy: requests, visitors, bandwidth, status codes, response times p50/p95/p99, paths, bots and AI agents). basis says which one the visitor figures come from: tag where the tub's pages carry it, else traffic.
-
-- `name` (string, path): the tub
-- `range` (24h | 7d | 30d | 90d, query, optional): 24h, 7d, 30d or 90d
-- `tz` (string, query, optional): minutes east of UTC
-
 ### `GET /v1/tubs/:name/widgets`
 
 `tub.widgets`: The widgets and pages the tub offers (tub.yaml).
@@ -442,6 +422,26 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 `ui.request.cancel`: Takes back your own request; the popup closes.
 
 - `id` (string, path): the request
+
+### `GET /v1/analytics`
+
+`analytics.get`: Web analytics: {mode: local|off (whether this machine counts the tag's pageviews and events), traffic (whether tubd's Caddy counts every request), tag, tubs: [{name, off, visitors24h?, pageviews24h?, requests24h?, trafficVisitors24h?}]}.
+
+### `GET /v1/analytics/traffic`
+
+`analytics.traffic`: The last 24 hours through tubd's Caddy: {traffic (on), series: requests and 5xx errors per hour, tubs: [{tub, requests, visitors, bytesOut, s5xx, bots}] busiest first}.
+
+### `GET /v1/analytics/totals`
+
+`analytics.totals`: Every tub together, deleted ones too, since this instance began counting: {since (first day, or null), bytesOut, visitors (null when nothing counts them), days: [{day, bytesOut, visitors}] for the last 30 days, UTC}. A visitor counts once a day for each tub.
+
+### `GET /v1/tubs/:name/analytics`
+
+`tub.analytics`: The tub's figures: the tag's (source local: visitors, pageviews, pages, referrers, events) at the top level, and traffic (every request through tubd's Caddy: requests, visitors, bandwidth, status codes, response times p50/p95/p99, paths, bots and AI agents). basis says which one the visitor figures come from: tag where the tub's pages carry it, else traffic.
+
+- `name` (string, path): the tub
+- `range` (24h | 7d | 30d | 90d, query, optional): 24h, 7d, 30d or 90d
+- `tz` (string, query, optional): minutes east of UTC
 
 ### `GET /v1/alerts`
 
@@ -941,13 +941,6 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 - `disk` (boolean, body, optional): a disk of its own
 - `maxBytes` (any, body, optional): the new maximum, "200G" or bytes
 
-### `PUT /v1/tubs/:name/analytics`
-
-`tub.analytics.set`: off: true stops counting the tub's visits; what was counted stays.
-
-- `name` (string, path): the tub
-- `off` (boolean, body): off or on
-
 ### `POST /v1/tubs/:name/test-login`
 
 `tub.test-login` (sensitive): A link that signs a browser in to the tub as a test user (shebang account sign-in only), to check sign-in and the signed-in pages yourself: {url, linkExpiresAt, user, start}. Open it within five minutes in a headless browser, or with curl -sSL -c jar -b jar. It starts at start (tub.yaml auth.login, default /) and follows the app's own sign-in. The test user signs in to this app alone, has no email and expires in a day; the same one is used again unless fresh.
@@ -967,6 +960,13 @@ Deploy, run, logs, addresses, files, snapshots, history, limits.
 - `fresh` (boolean, body, optional): with signedIn: a new test user instead of the last one
 - `start` (string, body, optional): with signedIn: the path that starts sign-in (default tub.yaml auth.login or /)
 - `shots` (boolean, body, optional): add a screenshot of each page at both widths
+
+### `PUT /v1/tubs/:name/analytics`
+
+`tub.analytics.set`: off: true stops counting the tub's visits; what was counted stays.
+
+- `name` (string, path): the tub
+- `off` (boolean, body): off or on
 
 ### `POST /v1/tubs/:name/offsite/:id/pull`
 
@@ -1274,13 +1274,6 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 - `maxBytes` (number, body, optional): keep at most this many bytes
 - `everyHours` (number, body, optional): take one every so many hours; 0 never
 
-### `PUT /v1/analytics`
-
-`analytics.set`: For every tub at once. mode: whether this machine counts the tag's pageviews and events (local or off). traffic: true puts tubd's Caddy in front of every tunnel and tubs.dev address and counts each request (traffic analytics); false sends them to the tubs straight.
-
-- `mode` (any, body, optional): local or off
-- `traffic` (boolean, body, optional): count every request through tubd's Caddy
-
 ### `POST /v1/core/:id/restart`
 
 `core.restart`: Restarts a core container (not tubd itself).
@@ -1534,6 +1527,13 @@ Web addresses, Cloudflare, GitHub account, sign-in providers, tubs.dev, the API 
 `tub.clerk.claim`: Takes the tub's Clerk app into the owner's Clerk account: {claimed, claimUrl?}.
 
 - `name` (string, path): the tub
+
+### `PUT /v1/analytics`
+
+`analytics.set`: For every tub at once. mode: whether this machine counts the tag's pageviews and events (local or off). traffic: true puts tubd's Caddy in front of every tunnel and tubs.dev address and counts each request (traffic analytics); false sends them to the tubs straight.
+
+- `mode` (any, body, optional): local or off
+- `traffic` (boolean, body, optional): count every request through tubd's Caddy
 
 ### `PUT /v1/alerts`
 

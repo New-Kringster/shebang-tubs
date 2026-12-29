@@ -8046,7 +8046,7 @@ function generalPanel(name) {
 }
 
 // ---- Analytics ----------------------------------------------------------------
-// Who visits a tub's web addresses (src/analytics.ts): live, over a range,
+// Who visits a tub's web addresses (src/modules/analytics/): live, over a range,
 // its most popular pages, where people come from, and the events the app
 // counts itself. Each tub says in its own Settings whether it is counted, and by whom.
 
@@ -8121,7 +8121,7 @@ function visitorsCard(name, href) {
     el,
     async load() {
       /** @type {AnalyticsReport | null} */
-      const r = await api('GET', `/v1/tubs/${encodeURIComponent(name)}/analytics?range=7d&tz=${-new Date().getTimezoneOffset()}`).catch(() => null);
+      const r = featureRuns('analytics') ? await api('GET', `/v1/tubs/${encodeURIComponent(name)}/analytics?range=7d&tz=${-new Date().getTimezoneOffset()}`).catch(() => null) : null;
       const v = visitorsOf(r);
       el.hidden = !v;
       const key = JSON.stringify(v);
@@ -8334,6 +8334,14 @@ function analyticsPanel(name) {
     await load();
   };
 
+  /** Nobody is counted for any tub. @param {NonNullable<Awaited<ReturnType<typeof stoppedFeature>>>} feature */
+  const drawStoppedVisits = (feature) => {
+    const why = feature.failed ? feature.reason ?? '' : `${feature.title} is off`;
+    f.status(feature.failed ? 'Failed' : 'Off', feature.failed ? 'bad' : 'off');
+    counting.body.replaceChildren(identityCard(null, 'Count visits', why, startFeature(feature, load)));
+    swap(body, besidePicture('periscope', false, h('strong', {}, why), h('p', { class: 'muted' }, feature.about ?? ''), h('div', {}, startFeature(feature, load))));
+  };
+
   /** @param {AnalyticsReport} r */
   const draw = (r) => {
     const off = r.off || (r.mode === 'off' && !r.trafficOn);
@@ -8474,6 +8482,8 @@ function analyticsPanel(name) {
     loadedAt = Date.now();
     body.setAttribute('aria-busy', 'true');
     try {
+      const stopped = await stoppedFeature('analytics');
+      if (stopped) return drawStoppedVisits(stopped);
       // The request-only response can omit the range.
       const requested = range;
       /** @type {AnalyticsReport} */
@@ -14495,7 +14505,7 @@ function instanceScene(inst) {
       old ? api('GET', '/v1/metrics?range=7d').catch(() => null) : null,
       old ? api('GET', '/v1/tubs').catch(() => null) : null,
       recount ? api('GET', '/v1/activity/days?zone=' + encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)).catch(() => null) : null,
-      old ? api('GET', '/v1/analytics/totals').catch(() => null) : null,
+      old && featureRuns('analytics') ? api('GET', '/v1/analytics/totals').catch(() => null) : null,
     ]);
     if (changes) days = changes.days;
     if (sums) totals = sums;

@@ -814,6 +814,10 @@ export const SCREENS: Screen[] = [
     await openSection(p, 'analytics');
     await p.waitForSelector('.an-empty[data-picture=periscope]');
   } },
+  { name: 'tub-analytics-feature-off', mode: 'visits-off', hash: '#/tub/flashdeck', ready: '.sec-stage', then: async (p) => {
+    await openSection(p, 'analytics');
+    await p.waitForSelector('.an-body .btn');
+  } },
   { name: 'tub-analytics-instance-off', mode: 'analytics-off', hash: '#/tub/notes', ready: '.sec-stage', then: async (p) => {
     await openSection(p, 'analytics');
     await p.waitForSelector('.an-empty[data-picture=periscope]');

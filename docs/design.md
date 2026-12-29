@@ -299,14 +299,15 @@ tubd side (inbox variables, heartbeat, status-page switch) is not wired yet.
    of every tunnel and tubs.dev address (Braven picked "Caddy in front of
    all"), logs each request as JSON to `.tubd/caddy/logs/access.log`, and
    tubd counts the new lines every 10 seconds into `.tubd/traffic.db`
-   (src/traffic.ts): requests, pages served, visitors, data, status codes,
+   (src/modules/analytics/): requests, pages served, visitors, data, status codes,
    p50/p95/p99 response times, paths, referrers, countries (from
    CF-IPCountry), devices, and bots with AI agents marked. Hourly, kept 90
    days like the tag's events. A tub's report takes its visitor figures from
    the tag when the tag has pageviews in the range, else from the requests;
    the requests' own figures show either way. No addresses are kept: a
    visitor is a hash with the day's salt, as with the tag. The API can
-   turn traffic analytics off (the addresses then go to the tubs straight);
+   turn traffic analytics off (the addresses then go to the tubs straight,
+   and Caddy serves them for ten more seconds, until the connectors know);
    if Caddy can't start they do too. Direct addresses were already served by
    the same Caddy and are counted as well; addresses on the owner's own
    proxy (NPM, Caddy, Traefik) are not. Not done: Coolify's per-path p95,
@@ -2526,6 +2527,9 @@ tubs together.
   then Connect Cloudflare turns it back on by itself once the (stand-in)
   login hands over a certificate, and a tub published after that is
   reachable. 2026-11-16: PASS, and again for 0.5.0 and 0.6.0.
+- `node tubd/test/visits-docker.ts`: a visitor asks for a page again and again
+  while counting is turned off and on, going where the tunnel's routes say
+  and hearing of new ones a second late: no visit may fail.
 - `node tubd/test/auth-docker.ts`: sign-in against real Docker with the
   in-memory providers: deploys notes with `auth: sherlock` (credentials in
   `.env`, the tub's own secrets kept, a warning that compose.yaml ignores
