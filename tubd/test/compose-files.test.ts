@@ -152,8 +152,8 @@ describe('a tub\'s compose files', () => {
 
   it('and the others tubd reads by itself may not be links out of its folder', async () => {
     const own = async (files: Files) => lintOwnFiles(await tub(files)).map((i) => i.message);
-    assert.deepEqual(await own({ 'compose.yaml': '', 'tub.yaml': { link: 'conf/tub.yaml' }, '.env': { link: 'data/env' }, 'notes.md': { link: '../notes.md' } }), []);
-    for (const name of ['tub.yaml', 'compose.yaml', 'docker-compose.yml', 'compose.override.yaml', '.env', '.env.preview', 'deployment.yaml']) assert.deepEqual(await own({ [name]: { link: '../x' } }), [`${name} ${LINKED}`]);
+    assert.deepEqual(await own({ 'compose.yaml': '', 'tub.yaml': { link: 'conf/tub.yaml' }, '.env': { link: 'data/env' }, 'images/web.tar': '', 'images/b.tar': { link: 'web.tar' }, 'notes.md': { link: '../notes.md' } }), []);
+    for (const name of ['tub.yaml', 'compose.yaml', 'docker-compose.yml', 'compose.override.yaml', '.env', '.env.preview', 'deployment.yaml', 'images/web.tar']) assert.deepEqual(await own({ [name]: { link: '../../x' } }), [`${name} ${LINKED}`]);
   });
 
   it('may not take the name of the service tubd adds, which is not the tub\'s to define', async () => {

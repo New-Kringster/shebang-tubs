@@ -3,7 +3,7 @@
 // of `include`, `extends`, `env_file` and `label_file`, but not which files
 // they named, nor a service whose profile is off. So those are looked up here,
 // from file to file as Compose does it, before Compose reads any of them.
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { parseAllDocuments, visit } from 'yaml';
@@ -30,7 +30,9 @@ const OWN_FILES = [
 
 /** Checks that those are the tub's own: to do before any of them is opened. */
 export function lintOwnFiles(tubDir: string): LintIssue[] {
-  return OWN_FILES.flatMap((name) => {
+  const images = path.join(tubDir, 'images');
+  const saved = !leavesTub(tubDir, images) && existsSync(images) && statSync(images).isDirectory() ? readdirSync(images).map((f) => `images/${f}`) : [];
+  return [...OWN_FILES, ...saved].flatMap((name) => {
     const why = leavesTub(tubDir, path.join(tubDir, name));
     return why ? [{ level: 'error' as const, message: `${name} ${why}` }] : [];
   });

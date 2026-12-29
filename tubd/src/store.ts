@@ -24,7 +24,7 @@ import { runGuide } from './guide.ts';
 import { ICON_COLOR, ICON_MAX_BYTES, ICON_NAME, ICON_TYPES, isIconFile, UPLOADED_ICON, type IconLibrary } from './icons.ts';
 import { TubError } from './errors.ts';
 import { listDir, readText as readTubFile, writeText as writeTubFile, type FileListing, type FileText } from './files.ts';
-import { fixedHostPorts, lintTub, type LintIssue } from './lint.ts';
+import { fixedHostPorts, leavesTub, lintTub, type LintIssue } from './lint.ts';
 import { accountRequired, readMeta, TUB_NAME, type TubMeta } from './meta.ts';
 import { Organizer, type Arrangement, type PageOrder } from './organize.ts';
 import { BLOCK_BITS, overlaps, parseCidr, SubnetError, Subnets, planNetworks, type NetworkPlan } from './subnets.ts';
@@ -6107,11 +6107,12 @@ export class TubStore {
       if (isIconFile(old.icon)) {
         const from = path.join(live, old.icon);
         const to = path.join(staging, old.icon);
-        if (existsSync(from) && !existsSync(to)) {
+        const stays = !leavesTub(staging, to);
+        if (stays && existsSync(from) && !existsSync(to) && !leavesTub(live, from)) {
           await mkdir(path.dirname(to), { recursive: true });
           await copyFile(from, to);
         }
-        if (existsSync(to)) set.icon = old.icon;
+        if (stays && existsSync(to)) set.icon = old.icon;
       } else {
         set.icon = old.icon;
       }

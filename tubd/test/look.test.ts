@@ -83,6 +83,37 @@ describe('icon and pause on a store', () => {
     await assert.rejects(store.setLook('notes', { image: { data: Buffer.from('x'), type: 'image/gif' } }), /must be one of/);
   });
 
+  it('takes the icon along to a new version only from and to the tub\'s folder', async () => {
+    const { keepLook } = store as unknown as { keepLook(live: string, staging: string, meta: { icon?: string }): Promise<void> };
+    const at = async (name: string, art: string | { link: string }) => {
+      const to = path.join(dir, name);
+      await mkdir(to);
+      await writeFile(path.join(to, 'tub.yaml'), 'name: notes\nicon: art/logo.svg\n');
+      if (typeof art !== 'string') await symlink(art.link, path.join(to, 'art'));
+      else await mkdir(path.join(to, 'art')).then(() => writeFile(path.join(to, 'art', 'logo.svg'), art));
+      return to;
+    };
+    const elsewhere = path.join(dir, 'elsewhere');
+    await mkdir(elsewhere);
+    const keep = async (live: string, staging: string) => {
+      const meta: { icon?: string } = {};
+      await keepLook.call(store, live, staging, meta);
+      return meta.icon;
+    };
+    const live = await at('look-live', '<svg/>');
+    const next = path.join(dir, 'look-next');
+    await mkdir(next);
+    await writeFile(path.join(next, 'tub.yaml'), 'name: notes\n');
+    assert.equal(await keep(live, next), 'art/logo.svg');
+    assert.equal(await readFile(path.join(next, 'art', 'logo.svg'), 'utf8'), '<svg/>');
+    assert.equal(await keep(live, await at('look-linked', { link: '../elsewhere' })), undefined);
+    await assert.rejects(stat(path.join(elsewhere, 'logo.svg')));
+    await writeFile(path.join(elsewhere, 'logo.svg'), '<svg/>');
+    await rm(path.join(next, 'art'), { recursive: true });
+    assert.equal(await keep(path.join(dir, 'look-linked'), next), undefined);
+    await assert.rejects(stat(path.join(next, 'art')));
+  });
+
   it('clears back to the default', async () => {
     const info = await store.setLook('notes', { icon: null, color: null });
     assert.equal(info.icon ?? info.iconUrl ?? info.color, undefined);
