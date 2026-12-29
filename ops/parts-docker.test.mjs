@@ -1,11 +1,12 @@
 // The rules by which the parts lab excuses an answer that failed, and the key it builds with. The lab itself needs Docker:
 // parts-docker.mjs.
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { beforeEach, mock, test } from 'node:test';
+import { sh } from './parts-docker/run.mjs';
 import { withLabKey } from './parts-docker/updates.mjs';
 import { Outages, Visitors } from './parts-docker/visitors.mjs';
-import { KEYS } from './update-kit.mjs';
+import { KEYS, scratch } from './update-kit.mjs';
 
 beforeEach(() => {
   mock.timers.reset();
@@ -111,4 +112,24 @@ test('the lab builds with its own key alone, whatever keys the source has', asyn
     assert.deepEqual(await load(withLabKey(text, own)), { KEYS: { stable: '', nightly: own }, RELEASES }, keys);
   }
   assert.throws(() => withLabKey(source.replace('KEYS', 'OTHERS'), own), /keys.ts is not what the lab changes/);
+});
+
+test('a command whose tests fail says which, and why', async (t) => {
+  const file = `${await scratch(t)}/some.test.mjs`;
+  await writeFile(file, `import assert from 'node:assert/strict';
+    import { describe, it, test } from 'node:test';
+    test('one that passes', () => {});
+    test('lists: the tubs', () => assert.deepEqual(['notes'], ['blog']));
+    describe('a group', () => { it('inside it', () => { throw Error('the port is\\nalready taken'); }); });
+    console.error('as npm says it');
+  `);
+  // Without the variable this test runs with, node would skip the tests of another.
+  await assert.rejects(sh('env', ['-u', 'NODE_TEST_CONTEXT', process.execPath, '--test', file]), ({ message }) => {
+    assert.match(message, /FAILED lists: the tubs: Expected values to be strictly deep-equal:/);
+    assert.match(message, /\+ +'notes'\n +- +'blog'/);
+    assert.match(message, /FAILED inside it: the port is\n +already taken$/);
+    assert.doesNotMatch(message, /FAILED (a group|one that passes)/);
+    return true;
+  });
+  await assert.rejects(sh('sh', ['-c', 'echo not today >&2; exit 1']), { message: 'sh -c echo not today >&2; exit 1: not today' });
 });
