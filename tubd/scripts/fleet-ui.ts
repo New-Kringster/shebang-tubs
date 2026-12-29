@@ -11,8 +11,8 @@ const read = (name: string) => readFileSync(new URL(name, web));
 const words = (name: string) => read(name).toString('utf8');
 
 // What the frame and the pages draw. An app adds the icons of its own pages.
-const ICONS = `arrow-down arrow-left arrow-right arrow-up-right boxes check chevron-down chevron-right chevron-up circle-alert cloud-off
-  compass cpu ellipsis external-link globe hard-drive history info key-round layers layout-grid list lock-keyhole memory-stick plus power
+const ICONS = `arrow-down arrow-left arrow-right arrow-up-right boxes check chevron-down chevron-right chevron-up circle-alert circle-check circle-dashed
+  cloud-off compass cpu crown ellipsis external-link globe hard-drive history info key-round layers layout-grid list lock-keyhole memory-stick plus power
   play radio refresh-cw search server settings ship square x laptop monitor house code-xml rocket gamepad-2 coffee`.split(/\s+/);
 
 function section(css: string, start: string, stop: string) {
@@ -27,7 +27,7 @@ export function fleetUI(lucide = path.join(import.meta.dirname, '../node_modules
   for (const name of readdirSync(new URL('fleet/', web)).filter(f => /\.(js|css)$/.test(f)).sort()) files.set('fleet/' + name, read('fleet/' + name));
   for (const name of ['pressure.js', 'tide.js', 'tubbie.js', 'tub-look.js', 'logos.js', 'rule-names.js']) files.set(name, read(name));
   for (const name of ['brands/sailor-hat.svg', 'brands/dots-12.svg', 'brands/dots-25.svg', 'brands/dots-50.svg', 'brands/dots-75.svg',
-    'fonts/Archivo-latin.woff2', 'fonts/OFL.txt']) files.set(path.basename(name), read(name));
+    'brands/sailor.png', 'ocean/kelp.svg', 'ocean/coral-fan.svg', 'ocean/bubbles.svg', 'fonts/Archivo-latin.woff2', 'fonts/OFL.txt']) files.set(path.basename(name), read(name));
   for (const name of ICONS) files.set(name + '.svg', readFileSync(path.join(lucide, 'icons', name + '.svg')));
   files.set('lucide-LICENSE', readFileSync(path.join(lucide, 'LICENSE')));
 

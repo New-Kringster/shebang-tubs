@@ -19,10 +19,6 @@ for (const path of [
   '../tubd/web/services-terms.js',
   '../tubd/web/desktop-tools.js',
   '../tubd/web/brands/instance-hat.svg',
-  '../tubd/web/brands/sailor.png',
-  '../tubd/web/ocean/kelp.svg',
-  '../tubd/web/ocean/coral-fan.svg',
-  '../tubd/web/ocean/bubbles.svg',
 ]) {
   await copyFile(path, dir + path.split('/').pop());
 }

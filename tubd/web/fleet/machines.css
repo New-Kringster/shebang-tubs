@@ -1,0 +1,222 @@
+/* The Machines page. Loaded after frame.css and before the styles of the app
+   around it. First what stands there before a machine is added. */
+.hero {
+  display: flex;
+  align-items: center;
+  min-height: clamp(410px, calc(100dvh - 130px), 860px);
+  overflow: hidden;
+  position: relative;
+  isolation: isolate;
+  padding: clamp(26px, 5vw, 85px);
+  background: var(--surface);
+}
+.hero > div:first-child {
+  width: 54%;
+  padding-bottom: 8%;
+}
+.hero h2 {
+  font-size: clamp(32px, 4vw, 60px);
+  letter-spacing: -0.045em;
+  line-height: 1.04;
+  max-width: 12em;
+  margin: 26px 0 14px;
+}
+.hero p {
+  font-size: 17px;
+  max-width: 35ch;
+}
+.hero .actions {
+  margin-top: 24px;
+}
+.sea,
+.sea > div {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+}
+.sea {
+  height: 100%;
+  z-index: -1;
+  overflow: hidden;
+}
+.waves,
+.water {
+  width: 140%;
+  height: 32%;
+  background: #335860;
+  transform: rotate(-6deg);
+  transform-origin: top right;
+  border-radius: 45%;
+  margin-right: -13%;
+  bottom: -6% !important;
+}
+.water {
+  background: #284851ed;
+  transform: rotate(4deg);
+  height: 29%;
+  margin-right: -25%;
+  bottom: -12% !important;
+  border-top: 2px solid #78bdc46b;
+}
+.sea .sailor {
+  width: 38%;
+  height: 72%;
+  background: url(../sailor.png) center bottom / contain no-repeat;
+  right: 5% !important;
+  bottom: 10% !important;
+  mask-image: linear-gradient(#000 77%, transparent 98%);
+  transform: scaleX(-1);
+}
+.fan,
+.kelp,
+.bubbles {
+  background: #152f35;
+  width: 19%;
+  height: 20%;
+  mask: url(../coral-fan.svg) center bottom/contain no-repeat;
+  right: -2% !important;
+  bottom: -2% !important;
+}
+.kelp {
+  mask-image: url(../kelp.svg);
+  right: auto !important;
+  left: -4%;
+  height: 24%;
+  background: #244246;
+}
+.bubbles {
+  background: #a1e2cf88;
+  mask-image: url(../bubbles.svg);
+  right: 31% !important;
+  bottom: 7% !important;
+  height: 14%;
+}
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 30px;
+}
+.meta b {
+  display: block;
+  color: #eaeaec;
+  font-size: 14px;
+}
+@media (max-width: 850px) {
+  .hero > div:first-child {
+    width: 66%;
+  }
+  .hero h2 {
+    font-size: 36px;
+  }
+}
+@media (max-width: 760px) {
+  .hero {
+    align-items: start;
+    min-height: max(560px, calc(100dvh - 205px));
+  }
+  .hero > div:first-child {
+    width: 100%;
+  }
+  .hero .actions {
+    margin-top: 16px;
+  }
+  .hero h2 {
+    font-size: 32px;
+    margin-top: 18px;
+  }
+  .hero p {
+    font-size: 15px;
+  }
+  .sea .sailor {
+    height: 36%;
+    width: 65%;
+    right: 6% !important;
+    bottom: 6% !important;
+  }
+  .waves {
+    height: 26%;
+  }
+  .kelp {
+    height: 17%;
+  }
+  .bubbles {
+    right: 47% !important;
+  }
+}
+@media (max-width: 440px) {
+  .hero .actions button {
+    font-size: 14px;
+    padding: 8px 12px;
+  }
+  .hero {
+    padding: 18px;
+    min-height: max(605px, calc(100dvh - 190px));
+  }
+}
+
+/* One row per machine. Name, connection state and main action stay aligned
+   as the list grows. Workloads and less common actions open in place. */
+.machine {
+  padding: clamp(16px, 1.7vw, 24px);
+  gap: 14px;
+  container-type: inline-size;
+}
+.machine-top {
+  display: grid;
+  grid-template-columns: 29% minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+.machine-top .actions { justify-content: flex-end; }
+.machine-top .identity { gap: 13px; }
+.machine-top .health small { margin-top: 3px; }
+.machine-top .icon-box:not(.device-look) { background: #222426; }
+.machine-top .btn[aria-expanded=true] { background: var(--raised); }
+.machine-details { display: grid; gap: 16px; border-top: 1px solid var(--line); padding-top: 14px; }
+.machine-details .actions:empty { display: none; }
+.machine-details [data-key=remove] { margin-left: auto; }
+.machine-details [data-key=remove]:hover { color: #ffc3b8; }
+@container (max-width: 620px) {
+  .machine-top { grid-template-columns: minmax(0, 1fr) auto; }
+  .machine-top .health { text-align: right; max-width: 190px; }
+  .machine-top .actions { justify-content: flex-start; grid-column: 1/-1; }
+  .machine-top [data-key=terminal] { margin-left: auto; }
+  .machine-top:has([data-key=details]:only-child) .health { grid-area: 2/1/3/-1; max-width: none; text-align: left; }
+  .machine-top:has([data-key=details]:only-child) .actions { grid-area: 1/2; }
+}
+@container (max-width: 475px) {
+  .machine-top .icon-box { width: 36px; height: 36px; border-radius: 12px; }
+  .machine-top .icon-box .icon { width: 20px; height: 20px; }
+  .machine-top .identity { gap: 9px; }
+  .machine-top .health { max-width: 132px; }
+  .machine-top .status { font-size: 13px; gap: 5px; }
+  .machine-top .health small { font-size: 12px; }
+  .machine-top .actions { gap: 6px; }
+  .machine-top .btn:not(.btn-icon) { padding: 0 12px; gap: 6px; }
+  .meta { gap: 10px 16px; }
+}
+@container (max-width: 320px) {
+  .machine-top [data-key=dashboard] .icon { display: none; }
+  .machine-top .health { max-width: 100px; }
+  .machine-top .icon-box { width: 30px; height: 30px; }
+  .machine-top .btn:not(.btn-icon) { padding-inline: 10px; }
+}
+@media (max-width: 510px) {
+  .machine-details .btn { padding-inline: 10px; }
+}
+.dashboard-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--dim);
+  font-size: 14px;
+  line-height: 1.5;
+  margin-bottom: 18px;
+}
+.dashboard-status span { flex: 1; }
+.dashboard-status button { flex-shrink: 0; }
+.direct-peers, .direct-peers > span { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.direct-peers { padding: 8px 0; gap: 8px 20px; }
+.direct-peers > span { font-size: 14px; gap: 7px; overflow-wrap: anywhere; }
+.direct-peers .icon-box, .direct-peers .device-look { width: 28px; height: 28px; border-radius: 9px; }
+.direct-peers > span .icon { width: 16px; height: 16px; }

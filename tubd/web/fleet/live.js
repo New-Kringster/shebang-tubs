@@ -2,6 +2,7 @@ import { morph } from './morph.js';
 import { appMarks, machineMark, statusOf, whereOf } from './marks.js';
 import { looks as facesOf, readable, together } from './readings.js';
 import { overviewScreen } from './overview.js';
+import { ago, bytes, uptime } from './words.js';
 
 // The native screens: an overview and the tubs of the whole fleet or of one
 // machine, and a page per tub. The main process picks the route and sends
@@ -11,24 +12,6 @@ const spans = { '1h': 'the last hour', '24h': 'the last day', '7d': 'the last we
 const words = { running: 'Running', stopped: 'Stopped', partial: 'Partly running', problem: 'Needs attention', busy: 'Working' };
 const doing = { start: 'Starting…', stop: 'Stopping…', restart: 'Restarting…' };
 
-export function bytes(n) {
-  if (!Number.isFinite(n)) return '';
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  let i = 0;
-  for (; n >= 1000 && i < units.length - 1; i++) n /= 1024;
-  return (n >= 100 || i < 2 ? Math.round(n) : Math.round(n * 10) / 10) + ' ' + units[i];
-}
-export function ago(at, now = Date.now()) {
-  const minutes = Math.round((now - at) / 60000);
-  if (minutes < 1) return 'Just now';
-  if (minutes < 60) return minutes + ' min ago';
-  if (minutes < 1440) return Math.round(minutes / 60) + ' h ago';
-  return new Date(at).toLocaleDateString([], { day: 'numeric', month: 'short' });
-}
-export function uptime(seconds) {
-  const days = Math.floor(seconds / 86400), hours = Math.floor(seconds / 3600);
-  return days ? days + (days === 1 ? ' day' : ' days') : hours ? hours + ' h' : Math.max(1, Math.floor(seconds / 60)) + ' min';
-}
 // A round top for an axis, so the line has room and the label stays readable.
 export function ceiling(max, floor) {
   const top = Math.max(max, floor);
