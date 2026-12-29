@@ -1217,6 +1217,24 @@ to its next remaining one) and then its tunnel; disconnecting the last is
 turning public addresses off. The dashboard trusts CF-Connecting-IP from
 every connector's address.
 
+### Moving an address to another tub
+
+`POST /v1/tubs/:name/addresses/:label/move {to, service?}` makes an address
+open another tub, or another public service of the same one (`moveAddress` in
+`store.ts`). The other tub joins the edge network and learns its address first,
+then every route is written once, so visitors go from one app to the other and
+never find nothing. The DNS record stays the same record: only its comment,
+which says whose it is, changes in place (`Edge.handRecord`). The first tub
+learns last that the address is gone, and leaves the edge network if that was
+its only one.
+
+What belongs to the address moves with it: a pause does. What belongs to the
+tub stays: its password, its maintenance page, and a redirect between `@` and
+`www`, which ends when one of the two leaves. A stopped tub stays stopped and
+answers once it starts. When any step fails, both tubs, the routes, the record
+and the sign-in values are put back. A preview's address can't be moved, nor
+can one be moved to a preview or to a tub that is paused.
+
 ### Switching a tunnel off
 
 `PUT /v1/tunnel/pause {domain, paused}` removes a tunnel's connector and

@@ -19,7 +19,7 @@ import { desktopTools } from './desktop-tools.js';
 import { serviceTerms, termsUpdates, termsVersion } from './services-terms.js';
 import { machineList } from './machines.js';
 import { fleetMap } from './fleet-map.js';
-import { stops, tunnelMap, wayOut } from './tunnel-map.js';
+import { openers, stops, tunnelMap, wayOut, whatChanges } from './tunnel-map.js';
 import { machineMenu } from './nearby.js';
 import { FULL, LIGHT } from './logos.js';
 import { paleColor, tubColor } from './tub-look.js';
@@ -206,6 +206,8 @@ async function api(method, path, body) {
         slip?.remove();
         return void showSignIn();
       }
+      // The dashboard can be newer than the machine it shows: Tubs Desktop brings its own.
+      if (res.status === 404 && data?.error === 'not_found' && method !== 'GET') throw new ApiError(404, 'Update Tubs on this machine to use this feature.');
       throw new ApiError(res.status, (data && (data.message || data.error)) || `request failed (${res.status})`, data?.issues);
     }
     slip?.done(true);
@@ -230,6 +232,8 @@ function describe(method, path) {
   if (path === '/v1/instance/icon') return method === 'DELETE' ? 'Restore the sailor hat' : 'Change the instance icon';
   const pz = /^\/v1\/tubs\/([^/]+)\/addresses\/([^/]+)\/(pause|resume)$/.exec(path);
   if (pz) return `${pz[3] === 'pause' ? 'Pause' : 'Resume'} ${decodeURIComponent(pz[2])}`;
+  const mv = /^\/v1\/tubs\/[^/]+\/addresses\/([^/]+)\/move$/.exec(path);
+  if (mv) return `Change what opens at ${decodeURIComponent(mv[1])}`;
   const ic = /^\/v1\/tubs\/([^/]+)\/icon$/.exec(path);
   if (ic) return `Change ${decodeURIComponent(ic[1])}'s icon`;
   const fl = /^\/v1\/tubs\/([^/]+)\/file$/.exec(path.split('?')[0] ?? '');
@@ -12567,8 +12571,9 @@ const dateTime = (iso) => new Date(iso).toLocaleString(undefined, { dateStyle: '
  * and a button named for it. Resolves true when the owner goes ahead. With
  * `cancel` it also draws a Cancel. With `run` it stays open until that is
  * done, and says why if it fails. With `bin` the thing hangs over a dustbin,
- * and pulling it in is the same as the button.
- * @param {{ title: Headline, words?: string | (Node | string)[], act: string, danger?: boolean, icon?: string, preview?: HTMLElement, cancel?: boolean, run?: () => Promise<void>, bin?: Binned }} o
+ * and pulling it in is the same as the button. `body` is something to fill in
+ * first: `ready` gets what turns the button on.
+ * @param {{ title: Headline, words?: string | (Node | string)[], act: string, danger?: boolean, icon?: string, preview?: HTMLElement, body?: HTMLElement, ready?: (set: (yes: boolean) => void) => void, cancel?: boolean, run?: () => Promise<void>, bin?: Binned }} o
  * @returns {Promise<boolean>}
  */
 function confirmDialog(o) {
@@ -12602,10 +12607,12 @@ function confirmDialog(o) {
         close();
       } }, o.act);
       if (o.bin) bin = dustbin({ ...o.bin, onDrop: () => go.click() });
+      o.ready?.((yes) => { if (!go.hasAttribute('aria-busy')) go.disabled = !yes; });
       return [
         bin?.el ?? null,
         headline(o.title),
         o.preview ?? null,
+        o.body ?? null,
         o.words ? h('p', { class: 'lead' }, o.words) : null,
         o.run ? error : null,
         h('div', { class: 'actions' }, o.cancel ? h('button', { type: 'button', class: 'btn btn-quiet', onclick: close }, 'Cancel') : null, go),
@@ -14831,7 +14838,7 @@ function tunnelCard(open) {
   };
   let wasBusy = false;
   let shown = 0;
-  const map = open ? undefined : tunnelDrawing();
+  const map = open ? undefined : tunnelDrawing(() => draw());
   /** @type {number | undefined} */
   let again;
   const draw = async () => {
@@ -14839,9 +14846,10 @@ function tunnelCard(open) {
     const [t, tubs] = await Promise.all([api('GET', '/v1/tunnel'), map && api('GET', '/v1/tubs').catch(() => undefined)]);
     if (!t) return;
     // Drawn again, a switch or a row that had the focus keeps it.
-    const held = document.activeElement, key = held && s.body.contains(held) ? held.getAttribute('aria-label') : null;
+    const named = (/** @type {Element} */ x) => x.getAttribute('aria-label') ?? (x instanceof HTMLElement && x.matches('.address-row > summary') ? x.parentElement?.dataset.domain : null);
+    const held = document.activeElement, key = held && s.body.contains(held) ? named(held) : null;
     s.body.replaceChildren(...(map ? settingsAddresses(t, draw, map, tubs) : webAddresses(t, draw)).filter((x) => x !== null));
-    if (key) [...s.body.querySelectorAll('button, input, summary')].find((x) => x instanceof HTMLElement && x.getAttribute('aria-label') === key && (x.focus({ preventScroll: true }), true));
+    if (key) [...s.body.querySelectorAll(held?.localName ?? '')].find((x) => x instanceof HTMLElement && named(x) === key && (x.focus({ preventScroll: true }), true));
     refreshShares();
     stepDone(hasOwnDomain(t) || !!t.relay?.connected);
     // Connect Cloudflare finishes on its own once the owner authorizes: keep looking.
@@ -15390,26 +15398,82 @@ const comingUp = (t) => !t.paused && !carries(t) && Date.now() - (switchedOn.get
 /** How many addresses friends have on a domain of the owner's, as last heard. @type {Map<string, number>} */
 const lentAddresses = new Map();
 
-/** The drawing on Settings › Network, and what its switches need to know about what goes through each domain. */
-function tunnelDrawing() {
+/** The drawing on Settings › Network, and what its switches need to know about what goes through each domain. @param {() => Promise<void>} redraw */
+function tunnelDrawing(redraw) {
+  /** @type {Tub[]} */
+  let all = [];
   const map = tunnelMap({ h, icon, svg: svgEl, line: netLine, open: (host) => out(`https://${host}`, { class: 'net-name' }),
-    mark: (x, small) => { const tub = /** @type {Tub} */ (x); return small ? tubMark(tub, undefined, 'mini') : tubMark(tub, tubStatus(tub)); } });
-  let ports = 0;
-  let asked = false;
+    mark: (x, small) => { const tub = /** @type {Tub} */ (x); return small ? tubMark(tub, undefined, 'mini') : tubMark(tub, tubStatus(tub)); },
+    more: (label, items, face) => menu(label, items, '', /** @type {HTMLButtonElement} */ (face)),
+    change: (host, onto) => changeApp(host, all, onto, redraw) });
+  /** How many public ports go through tubs.dev. @type {number | undefined} */
+  let ports;
+  /** Asked again when it is needed and the last answer was none. One that can't be counted is taken to be there. */
+  const count = async () => ports ??= await api('GET', '/v1/relay/ports').then((/** @type {unknown[]} */ list) => list?.length ?? 0).catch(() => undefined);
   /** @param {Tunnel} t @param {Tub[] | undefined} tubs @param {Map<string, { head: HTMLElement, toggle?: HTMLElement, name?: string }>} heads */
   const show = (t, tubs, heads) => {
+    all = tubs ?? [];
     map.show({ tunnel: t, tubs, rising: new Set((t.tunnels ?? []).filter(comingUp).map((x) => x.domain)) }, heads);
-    if (asked || !t.tunnels?.some((x) => x.via === 'relay')) return;
-    asked = true;
-    void api('GET', '/v1/relay/ports').then((/** @type {unknown[]} */ all) => { ports = all?.length ?? 0; }).catch(() => undefined);
+    if (t.tunnels?.some((x) => x.via === 'relay')) void count();
   };
-  return { el: map.el, show, ports: () => ports };
+  return { el: map.el, show, ports: async () => await count() ?? 1 };
+}
+
+/**
+ * Settings: what an address opens. Dropped `onto` a tub it only asks; without
+ * one, or when that tub has more than one service, it first asks which.
+ * @param {string} host @param {Tub[]} tubs @param {string | undefined} onto @param {() => Promise<void>} redraw
+ * @returns {Promise<boolean>} whether it changed
+ */
+async function changeApp(host, tubs, onto, redraw) {
+  const every = openers(host, tubs), from = every.find((x) => x.now);
+  const offered = onto ? every.filter((x) => x.tub === onto) : every, others = offered.filter((x) => !x.now);
+  if (!from || !others.length) return false;
+  /** @type {import('./tunnel-map.js').Opener | undefined} */
+  let to = offered.length === 1 ? others[0] : undefined;
+  const words = h('span', { role: 'status' });
+  /** @type {(yes: boolean) => void} */
+  let ready = () => undefined;
+  const say = () => {
+    ready(!!to);
+    if (!to) return;
+    const also = whatChanges(host, to, tubs);
+    words.replaceChildren(...[
+      ['This address will open ', notable(to.name), ' instead of ', notable(from.name), '.'],
+      also.open ? [' Anyone with this address will reach ', notable(`${to.name}’s`), ' own page without entering a password.'] : [],
+      also.first ? [' ', notable(to.name), ' will be reachable from the internet for the first time.'] : [],
+      also.last ? [' ', notable(from.name), ' will no longer have a web address.'] : [],
+      also.paused ? [' This address will stay paused.'] : [],
+    ].flat());
+  };
+  const list = () => {
+    const rows = offered.map((x) => {
+      const tub = /** @type {Tub} */ (tubs.find((t) => t.name === x.tub));
+      return h('label', { class: 'app-pick', dataset: { name: x.name.toLowerCase() } }, h('input', { type: 'radio', name: 'opens', value: x.name, disabled: x.now, autofocus: offered.length <= 7 && x === others[0], oninput: (/** @type {Event} */ e) => e.stopPropagation(), onchange: () => { to = x; say(); } }),
+        tubMark(tub), h('span', { class: 'app-pick-name' }, x.name), x.now ? h('small', {}, 'Current') : icon('check', 16));
+    });
+    const none = h('p', { class: 'app-pick-none', hidden: true }, 'No apps match your search.');
+    const search = rows.length > 7 ? h('input', { type: 'search', placeholder: 'Search apps', 'aria-label': 'Search apps', autocomplete: 'off', spellcheck: 'false', autofocus: matchMedia('(pointer: fine)').matches, oninput: () => {
+      const q = search?.value.trim().toLowerCase() ?? '';
+      for (const row of rows) row.hidden = !row.dataset.name?.includes(q);
+      none.hidden = rows.some((row) => !row.hidden);
+    } }) : null;
+    return h('div', { class: 'app-picks' }, search, h('fieldset', {}, h('legend', { class: 'sr-only' }, 'Apps'), ...rows, none));
+  };
+  const picking = !to;
+  const changed = await confirmDialog({
+    title: ['Change what opens at', host], act: 'Change app', words: [words], ...picking ? { body: list() } : {},
+    ready: (set) => { ready = set; say(); },
+    run: async () => { if (to) await api('POST', `/v1/tubs/${encodeURIComponent(from.tub)}/addresses/${encodeURIComponent(host)}/move`, { to: to.tub, service: to.service }); },
+  });
+  if (changed) await redraw().catch((err) => void toast(err instanceof Error ? err.message : String(err), 'bad'));
+  return changed;
 }
 
 /**
  * Settings: a tunnel's switch. On works at once; off says first what stops
  * with it, and won't cut off the page that it is pressed on.
- * @param {TunnelOne} x @param {Tunnel} t @param {() => import('./tunnel-map.js').Known} known @param {() => Promise<void>} redraw
+ * @param {TunnelOne} x @param {Tunnel} t @param {(x: TunnelOne) => Promise<import('./tunnel-map.js').Known>} known @param {() => Promise<void>} redraw
  */
 function tunnelSwitch(x, t, known, redraw) {
   const name = domainName(x);
@@ -15441,7 +15505,9 @@ function tunnelSwitch(x, t, known, redraw) {
       ], `Can’t turn off ${name}`);
       return;
     }
-    const lost = stops(x.domain, known());
+    busy = true;
+    const lost = stops(x.domain, await known(x));
+    busy = false;
     const off = async () => {
       try {
         await set(true);
@@ -15489,7 +15555,7 @@ function settingsAddresses(t, redraw, map, tubs) {
     addDomainDialog(t, redraw);
   }
   const d = t.dashboardAddress;
-  const known = () => ({ tunnel: t, tubs, lent: lentAddresses, ports: map.ports() });
+  const known = async (/** @type {TunnelOne} */ x) => ({ tunnel: t, tubs, lent: lentAddresses, ports: x.via === 'relay' ? await map.ports() : 0 });
   /** @type {Map<string, { head: HTMLElement, toggle?: HTMLElement, name?: string }>} */
   const heads = new Map();
   for (const x of tunnels) heads.set(x.domain, { head: tunnelRow(x, several && x.domain === primary, redraw, t, true), toggle: tunnelSwitch(x, t, known, redraw), name: domainName(x) });

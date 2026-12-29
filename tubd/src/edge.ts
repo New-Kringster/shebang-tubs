@@ -1264,6 +1264,28 @@ export class Edge {
   }
 
   /**
+   * Makes the record at this hostname another tub's, in place: it points at
+   * the same tunnel, so visitors notice nothing. One that is gone is made
+   * again; one that isn't the first tub's is refused.
+   */
+  async handRecord(from: string, to: string, hostname: string): Promise<void> {
+    const record = this.friendRecords[hostname];
+    if (record) {
+      if (record.tub === to) return;
+      if (record.tub !== from) throw new TubError(409, 'Address belongs to another tub.');
+      await this.saveFriendRecords({ ...this.friendRecords, [hostname]: { ...record, tub: to } });
+      await this.friendProvider?.update();
+      return;
+    }
+    const cfg = this.owner(hostname);
+    if (!cfg || cfg.relay || this.proxyFor(hostname)) return; // on tubs.dev the route says whose it is
+    const cf = await this.client(cfg);
+    const mine = (await cf.records(cfg.zone.id, hostname)).find((r) => this.ours(cfg, from, r));
+    if (mine) await cf.commentRecord(cfg.zone.id, mine.id, recordComment(to));
+    else await this.addRecord(to, hostname);
+  }
+
+  /**
    * A Cloudflare client with a working credential for one tunnel. A sign-in's
    * access token is refreshed when it expires within a minute. Refresh tokens
    * rotate and Cloudflare treats a reused one as stolen, so one refresh (and

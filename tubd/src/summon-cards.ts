@@ -70,7 +70,7 @@ export const CARDS: Record<string, Card> = {
   disks: { title: 'Disks', about: 'space on the machine and old images', does: ['images.prune', 'instance.set'] },
   // --- one tub's settings
   'tub-general': { tub: true, title: 'General', about: 'a tub\'s icon and folder, export and delete', does: ['tub.icon.set', 'tub.organize', 'tub.export', 'tub.delete'] },
-  'tub-addresses': { tub: true, title: 'Addresses', about: 'where a tub answers', does: ['tub.address.add', 'tub.address.remove', 'tub.address.pause', 'tub.address.resume', 'tub.external.add', 'tub.external.remove', 'tub.mesh.set'] },
+  'tub-addresses': { tub: true, title: 'Addresses', about: 'where a tub answers', does: ['tub.address.add', 'tub.address.move', 'tub.address.remove', 'tub.address.pause', 'tub.address.resume', 'tub.external.add', 'tub.external.remove', 'tub.mesh.set'] },
   'tub-environment': {
     tub: true, title: 'Environment', about: 'a tub\'s settings and secrets', does: ['tub.env.set'], person: 'only the owner has the missing values',
     settled: async (d, tub) => !(await d.store.env(tub, {})).missing.length,
