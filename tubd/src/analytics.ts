@@ -25,7 +25,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { AnalyticsStore, BEACON_MAX, parseBeacon, RANGES, trackerScript, type Range } from './analytics-core.ts';
-import { LogTail, parseAccessLine, TrafficStore, type Hit, type TrafficReport } from './traffic.ts';
+import { LogTail, parseAccessLine, TrafficStore, utcDay, type DayTotal, type Hit, type TrafficReport } from './traffic.ts';
 import { TubError } from './errors.ts';
 
 export const MODES = ['local', 'off'] as const;
@@ -35,9 +35,22 @@ export const COLLECT_PATH = '/_shebang/analytics/e';
 /** Most events this machine keeps for one tub in a day, and for how long. */
 const LOCAL_CAP = 200_000;
 const LOCAL_KEEP_DAYS = 90;
+/** How many of the last days come with the totals. */
+const TOTAL_DAYS = 30;
 /** Browsers keep the script this long, so a mode change reaches every visitor within it. */
 const SCRIPT_MAX_AGE = 300;
 const TUBS_TTL = 30_000;
+
+/** Everything this instance has served since it began counting, the tubs since deleted too. */
+export interface Totals {
+  /** The first day with anything counted (UTC). */
+  since: string | null;
+  /** null: nothing counts it, and nothing ever did. */
+  bytesOut: number | null;
+  visitors: number | null;
+  /** The last 30 days, oldest first, without those that had nothing. */
+  days: DayTotal[];
+}
 
 interface Saved {
   /** Whether the tag counts on this machine, or not at all. */
@@ -291,6 +304,44 @@ export class TubAnalytics {
     return { traffic: this.traffic, series: store.fleetSeries(), tubs: store.glance().filter((g) => names.has(g.tub)) };
   }
 
+  /**
+   * Each tub's days after `through`, from the detail. A day's visitors come
+   * from the tag where the tub's pages carried it that day and from the
+   * requests where they didn't, as in its report.
+   */
+  private tubDays(through: string): (DayTotal & { tub: string })[] {
+    const days = new Map(this.trafficStore().tubDays(through).map((d) => [`${d.tub} ${d.day}`, d]));
+    for (const t of this.local().siteDays(through)) {
+      const k = `${t.site} ${t.day}`, d = days.get(k);
+      if (!d) days.set(k, { tub: t.site, day: t.day, bytesOut: 0, visitors: t.visitors });
+      else if (t.pageviews) d.visitors = t.visitors;
+    }
+    return [...days.values()];
+  }
+
+  /** What every tub served and how many came, since this instance began counting. */
+  async totals(now = Date.now()): Promise<Totals> {
+    const { through, days } = this.trafficStore().kept();
+    const byDay = new Map(days.map((d) => [d.day, { ...d }]));
+    for (const { day, bytesOut, visitors } of this.tubDays(through)) {
+      const d = byDay.get(day);
+      if (!d) byDay.set(day, { day, bytesOut, visitors });
+      else {
+        d.bytesOut += bytesOut;
+        d.visitors += visitors;
+      }
+    }
+    const all = [...byDay.values()].sort((a, b) => (a.day < b.day ? -1 : 1));
+    const bytesOut = all.reduce((n, d) => n + d.bytesOut, 0), visitors = all.reduce((n, d) => n + d.visitors, 0);
+    const traffic = this.traffic && !!this.deps.trafficLog, from = utcDay(now - (TOTAL_DAYS - 1) * 86400_000);
+    return {
+      since: all[0]?.day ?? null,
+      bytesOut: bytesOut || traffic ? bytesOut : null,
+      visitors: visitors || traffic || this.mode === 'local' ? visitors : null,
+      days: all.filter((d) => d.day >= from),
+    };
+  }
+
   // --- visitors (the /_shebang/ path on every tub address) -----------------------------------
 
   /** Answers /_shebang/... ; false when the path is not one of these. */
@@ -336,18 +387,25 @@ export class TubAnalytics {
 
   // --- every few minutes -------------------------------------------------------------------
 
-  /** Forgets tubs that are gone, and old events. */
-  async tidy(): Promise<void> {
+  /** Adds up finished days, and forgets tubs that are gone and old events. */
+  async tidy(now = Date.now()): Promise<void> {
     const { list } = await this.tubs(true);
     const names = new Set(list.map((t) => t.name));
-    if (this.core) {
-      for (const site of this.core.sites()) if (!names.has(site)) this.core.forget(site);
-      this.core.sweep(() => LOCAL_KEEP_DAYS);
+    const tag = this.local(), traffic = this.trafficStore();
+    // Yesterday stays open for lines of the log that come late.
+    const through = utcDay(now - 2 * 86400_000), before = traffic.kept().through;
+    if (through > before) traffic.keep(this.tubDays(before).filter((d) => d.day <= through), { through });
+    // A deleted tub's open days go into the totals before its detail goes.
+    const gone = new Set([...tag.sites(), ...traffic.tubs()].filter((n) => !names.has(n)));
+    if (gone.size) {
+      const open = this.tubDays(traffic.kept().through);
+      for (const tub of gone) {
+        traffic.keep(open.filter((d) => d.tub === tub), { forget: tub });
+        tag.forget(tub);
+      }
     }
-    if (this.trafficCore) {
-      for (const tub of this.trafficCore.tubs()) if (!names.has(tub)) this.trafficCore.forget(tub);
-      this.trafficCore.sweep(LOCAL_KEEP_DAYS);
-    }
+    tag.sweep(() => LOCAL_KEEP_DAYS, now);
+    traffic.sweep(LOCAL_KEEP_DAYS, now);
     const off = this.saved.off.filter((t) => names.has(t));
     if (off.length !== this.saved.off.length) await this.save({ ...this.saved, off });
   }

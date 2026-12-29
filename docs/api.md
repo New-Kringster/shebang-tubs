@@ -121,6 +121,10 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 `analytics.traffic`: The last 24 hours through tubd's Caddy: {traffic (on), series: requests and 5xx errors per hour, tubs: [{tub, requests, visitors, bytesOut, s5xx, bots}] busiest first}.
 
+### `GET /v1/analytics/totals`
+
+`analytics.totals`: Every tub together, deleted ones too, since this instance began counting: {since (first day, or null), bytesOut, visitors (null when nothing counts them), days: [{day, bytesOut, visitors}] for the last 30 days, UTC}. A visitor counts once a day for each tub.
+
 ### `GET /v1/stats`
 
 `stats.get`: The machine (CPU, memory, disk, load), each tub, and Docker's own disk use.

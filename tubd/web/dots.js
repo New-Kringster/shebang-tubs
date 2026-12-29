@@ -213,6 +213,24 @@ export function daySquares(g, x, y, pitch, days) {
   });
 }
 
+/** How far apart the days of a total stand and how many fit, at most 30. @param {number} w in dots */
+export function barGrid(w) {
+  const pitch = w >= 100 ? 4 : w >= 50 ? 3 : 2;
+  return { pitch, count: Math.max(1, Math.min(30, Math.floor((w + 1) / pitch))) };
+}
+/** One solid bar for each day, because so narrow a bar breaks up into noise. A day with nothing is a line, a missing one a dot. @param {Dots} g @param {number} x @param {number} y @param {number} h in dots @param {number} pitch @param {{ share: number | null }[]} days @param {number} c */
+export function dayColumns(g, x, y, h, pitch, days, c) {
+  days.forEach(({ share }, i) => {
+    const left = x + i * pitch, wide = pitch - 1;
+    if (!share) {
+      for (let k = 0; k < (share === null ? 1 : wide); k++) g.set(left + k, y + h - 1, share === null ? EMPTY : c, share === null ? 0.6 : 0.5);
+      return;
+    }
+    const tall = Math.max(2, Math.round(clamp(share) * h));
+    for (let j = 0; j < tall; j++) for (let k = 0; k < wide; k++) g.set(left + k, y + h - tall + j, c);
+  });
+}
+
 /** A history that is solid along its top and breaks up with depth. A missing reading leaves a gap. @param {Dots} g @param {(number | null)[]} data each 0-1, one for each column @param {number[]} steps @param {number} [top] */
 export function area(g, data, steps, top = 0) {
   const tall = g.h - top;

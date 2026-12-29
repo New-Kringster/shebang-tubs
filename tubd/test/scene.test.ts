@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { coresBusy, cpuLines } from '../src/store.ts';
 import { localMinutes, pull, saved } from '../web/dial.js';
-import { dayGrid, fallingStars } from '../web/dots.js';
-import { calendar, layout, scaleTop, weekLevels } from '../web/week.js';
+import { barGrid, dayGrid, fallingStars } from '../web/dots.js';
+import { calendar, dayBars, layout, scaleTop, weekLevels } from '../web/week.js';
 
 const HOUR = 3600_000, now = 1_800_000_000_000;
 
@@ -46,6 +46,26 @@ describe('The calendar of changes', () => {
     for (const dot of [1.6, 1.8, 2, 2.4]) for (const w of [100, 149, 175, 232]) {
       const wide = Math.round(w / dot), tall = Math.round(54 / dot), { pitch, weeks } = dayGrid(wide, tall);
       assert.ok(weeks * pitch - 1 <= wide && 7 * pitch - 1 <= tall && weeks >= 12, `${dot} ${w}`);
+    }
+  });
+});
+
+describe('The days under a total', () => {
+  const wednesday = new Date(Date.UTC(2026, 11, 30, 23, 30));
+  const days = [{ day: '2026-12-27', n: 10 }, { day: '2026-12-29', n: 40 }];
+  it('ends today, and a day before counting began is missing, not empty', () => {
+    const bars = dayBars(days, '2026-12-27', 6, wednesday);
+    assert.deepEqual(bars.map((b) => b.n), [null, null, 10, 0, 40, 0]);
+    assert.deepEqual(bars.map((b) => b.share), [null, null, 0.25, 0, 1, 0]);
+    assert.equal(bars.at(-1)!.date.toISOString().slice(0, 10), '2026-12-30');
+  });
+  it('has only missing days when nothing was ever counted', () => {
+    assert.ok(dayBars([], null, 30, wednesday).every((b) => b.n === null && b.share === null));
+  });
+  it('fits its place at any size of dot', () => {
+    for (const dot of [1.6, 1.8, 2, 2.4]) for (const w of [100, 149, 175, 232, 260]) {
+      const wide = Math.round(w / dot), { pitch, count } = barGrid(wide);
+      assert.ok(count * pitch - 1 <= wide && count >= 14 && count <= 30, `${dot} ${w}`);
     }
   });
 });

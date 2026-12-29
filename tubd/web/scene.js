@@ -3,16 +3,17 @@
 // sea follows the machine's CPU over the last seven days. It is a decoration:
 // nothing on the card says so, and Tubbie rides it.
 import {
-  aurora, clamp, color, colors, dayGrid, daySquares, Dots, fallingStars, FOAM, inStar, MINT, moon, NIGHT_SEA, play, ring, SEA, seeded, shade, stars, still, sun, threshold,
+  aurora, barGrid, clamp, color, colors, dayColumns, dayGrid, daySquares, Dots, fallingStars, FOAM, inStar, MINT, moon, NIGHT_SEA, play, SEA, seeded, shade, stars, still, sun, threshold,
 } from './dots.js';
 import { dreams, glitter, lidAt, plankton, TURN, wishes } from './night.js';
 import { floatMascot } from './tubbie.js';
-import { calendar, layout, scaleTop, weekLevels } from './week.js';
+import { calendar, dayBars, layout, scaleTop, weekLevels } from './week.js';
 
 /**
  * @typedef {{ name: string, version: string, uptime: string, nightly: boolean, cpu: number | null, days: Record<string, number> | null,
- *   memory: { share: number, of: string } | null, disk: { share: number, of: string } | null,
+ *   served: Total | null, visitors: Total | null,
  *   week: { at: number[], cpu: number[], step: number }, tubs: number | null, marks: HTMLElement[] }} Setup
+ * @typedef {{ text: string, since: string | null, days: { day: string, n: number }[], tip: (n: number) => string }} Total a sum since counting began, and its last days
  * @typedef {{ x: number, y: number, text: string, size: number, weight?: number, color?: string, spacing?: number, kind?: string }} Word
  */
 
@@ -43,6 +44,8 @@ class Sea {
     this.ride = 0;
     /** The calendar of changes: where it starts, how large its days are, and what each holds. In dots. */
     this.days = { x: 0, y: 0, pitch: 4, weeks: 1, ...calendar({}, 1) };
+    /** The days under each total: where they start, how far apart they are, and what each holds. In dots. @type {{ x: number, y: number, h: number, pitch: number, ink: number, tip: (n: number) => string, bars: ReturnType<typeof dayBars> }[]} */
+    this.totals = [];
     /** What a sleeper dreams. @type {((g: Dots) => void) | undefined} */
     this.zs = undefined;
     this.place(at);
@@ -61,6 +64,10 @@ class Sea {
     const { g, at } = this, columns = Math.floor(at.now / g.dot);
     const top = scaleTop(setup.week.cpu, setup.cpu), box = spots(at).days, grid = dayGrid(Math.round(box.w / g.dot), Math.round(box.h / g.dot));
     this.days = { x: Math.round(box.x / g.dot), y: Math.round(box.y / g.dot), ...grid, ...calendar(setup.days ?? {}, grid.weeks) };
+    this.totals = /** @type {const} */ ([['served', LILAC], ['visitors', ICE]]).map(([key, ink]) => {
+      const { x, y, w, h } = spots(at)[key], { pitch, count } = barGrid(Math.round(w / g.dot)), total = setup[key];
+      return { x: Math.round(x / g.dot), y: Math.round(y / g.dot), h: Math.round(h / g.dot), pitch, ink, tip: total?.tip ?? String, bars: dayBars(total?.days ?? [], total?.since ?? null, count) };
+    });
     const now = setup.cpu ?? (setup.week.cpu.at(-1) ?? 0) / 100;
     const level = weekLevels(setup.week, columns, Date.now(), top);
     soften(level, at.phone ? 12 : 40);
@@ -127,13 +134,8 @@ class Sea {
   }
   /** @param {Dots} g */
   readings(g) {
-    const { at, setup } = this;
-    if (!setup) return;
-    const to = (/** @type {number} */ v) => Math.round(v / g.dot);
-    const s = spots(at);
     daySquares(g, this.days.x, this.days.y, this.days.pitch, this.days.cells);
-    ring(g, to(s.memory.x), to(s.memory.y), to(s.ring), setup.memory?.share ?? null, LILAC);
-    ring(g, to(s.disk.x), to(s.disk.y), to(s.ring), setup.disk?.share ?? null, ICE);
+    for (const t of this.totals) dayColumns(g, t.x, t.y, t.h, t.pitch, t.bars, t.ink);
   }
   /** Draws the card, `dark` of the way from day to night. @param {number} time @param {number} dark */
   draw(time, dark) {
@@ -154,20 +156,18 @@ function spots(at) {
   if (wide) {
     const y = height - 160, col = (width - 2 * pad) / 4;
     return {
-      ring: 92, days: { x: pad, y: y + 60, w: col - 24, h: 68 }, memory: { x: pad + col, y: y + 18 }, disk: { x: pad + col * 2, y: y + 18 },
-      words: { days: { x: pad, y }, memory: { x: pad + col + 108, y: y + 28 }, disk: { x: pad + col * 2 + 108, y: y + 28 }, tubs: { x: pad + col * 3 + 10, y } },
+      days: { x: pad, y: y + 60, w: col - 24, h: 68 }, served: { x: pad + col, y: y + 60, w: col - 24, h: 68 }, visitors: { x: pad + col * 2, y: y + 60, w: col - 24, h: 68 },
+      words: { days: { x: pad, y }, served: { x: pad + col, y }, visitors: { x: pad + col * 2, y }, tubs: { x: pad + col * 3 + 10, y } },
       marks: { x: pad + col * 3 + 10, y: y + 62, size: 36, room: col - 10 },
     };
   }
-  const y = height - (phone ? 208 : 226), half = width / 2 + 6, r = phone ? 62 : 78;
+  const y = height - (phone ? 232 : 250), half = width / 2 + 6, w = half - pad - 20, low = y + 126, bars = low + (phone ? 48 : 54), h = phone ? 36 : 44;
   return {
-    ring: r, days: { x: pad, y: y + 54, w: half - pad - 20, h: 54 }, memory: { x: pad, y: y + 124 }, disk: { x: half, y: y + 124 },
-    words: { days: { x: pad, y }, memory: { x: pad + r + 12, y: y + 126 }, disk: { x: half + r + 12, y: y + 126 }, tubs: { x: half, y } },
+    days: { x: pad, y: y + 54, w, h: 54 }, served: { x: pad, y: bars, w, h }, visitors: { x: half, y: bars, w, h },
+    words: { days: { x: pad, y }, served: { x: pad, y: low }, visitors: { x: half, y: low }, tubs: { x: half, y } },
     marks: { x: half, y: y + 54, size: phone ? 32 : 36, room: width - half - pad },
   };
 }
-
-const percent = (/** @type {number | null | undefined} */ v) => (v === null || v === undefined ? '–' : Math.round(v * 100) + '%');
 
 /** Every word on the card. The page and the shared picture both set them from this. @param {Layout} at @param {Setup} setup @param {Sea} sea @returns {Word[]} */
 function words(at, setup, sea) {
@@ -182,14 +182,11 @@ function words(at, setup, sea) {
     { x: pad, y: top + (phone ? 38 : 44), text: setup.name, size: title, weight: 780, spacing: -0.045, kind: 'title' },
   ];
   if (setup.uptime) out.push({ x: pad, y: top + (phone ? 38 : 44) + title + (phone ? 10 : 16), text: setup.uptime, size: 15, weight: 600, color: '#d2d3d4' });
-  /** @param {{ x: number, y: number }} p @param {string} name @param {string} value @param {string} [sub] */
-  const reading = (p, name, value, sub) => {
-    out.push({ ...p, text: name, size: 13, weight: 550, color: soft }, { x: p.x, y: p.y + 18, text: value, size: big, weight: 760, spacing: -0.03 });
-    if (sub) out.push({ x: p.x, y: p.y + 22 + big, text: sub, size: 12.5, weight: 550, color: soft });
-  };
+  /** @param {{ x: number, y: number }} p @param {string} name @param {string} value */
+  const reading = (p, name, value) => out.push({ ...p, text: name, size: 13, weight: 550, color: soft }, { x: p.x, y: p.y + 18, text: value, size: big, weight: 760, spacing: -0.03 });
   reading(s.words.days, `Changes, ${s.days.w < 140 ? '' : 'last '}${days.weeks} weeks`, setup.days ? days.total.toLocaleString() : '–');
-  reading(s.words.memory, 'Memory', percent(setup.memory?.share), setup.memory?.of);
-  reading(s.words.disk, 'Disk', percent(setup.disk?.share), setup.disk?.of);
+  reading(s.words.served, 'Total traffic served', setup.served?.text ?? '–');
+  reading(s.words.visitors, 'Total visitors', setup.visitors?.text ?? '–');
   if (setup.tubs !== null) reading(s.words.tubs, setup.tubs === 1 ? 'Tub' : 'Tubs', String(setup.tubs));
   return out;
 }
@@ -292,17 +289,28 @@ export function setupScene(act, changes) {
   new ResizeObserver(resize).observe(el);
   play(el, draw);
 
-  // Point at a square to read its day.
+  /** The day of a total at a point, in dots. @param {number} x @param {number} y */
+  const barAt = (x, y) => {
+    for (const t of sea.totals) {
+      const i = Math.floor((x - t.x) / t.pitch), bar = y >= t.y && y < t.y + t.h ? t.bars[i] : undefined;
+      if (bar && bar.n !== null) return { text: `${t.tip(bar.n)} · ${bar.date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })}`, x: t.x + (i + 0.5) * t.pitch, y: t.y };
+    }
+    return undefined;
+  };
+  // Point at a square or a bar to read its day.
   el.addEventListener('pointermove', (e) => {
     if (!setup) return;
     const box = el.getBoundingClientRect(), x = e.clientX - box.left, y = e.clientY - box.top;
     const { days } = sea, dot = sea.g.dot, column = Math.floor((x / dot - days.x) / days.pitch), weekday = Math.floor((y / dot - days.y) / days.pitch);
     const day = column >= 0 && weekday >= 0 && weekday < 7 ? days.cells[column * 7 + weekday] : undefined;
-    tip.hidden = !day || !setup.days;
-    if (!day || tip.hidden) return;
-    tip.textContent = `${day.n.toLocaleString()} ${day.n === 1 ? 'change' : 'changes'} · ${day.date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}`;
-    tip.style.left = clamp((days.x + (column + 0.5) * days.pitch) * dot, 88, at.width - 88) + 'px';
-    tip.style.top = (days.y + weekday * days.pitch) * dot - 38 + 'px';
+    const read = day && setup.days
+      ? { text: `${day.n.toLocaleString()} ${day.n === 1 ? 'change' : 'changes'} · ${day.date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}`, x: days.x + (column + 0.5) * days.pitch, y: days.y + weekday * days.pitch }
+      : barAt(x / dot, y / dot);
+    tip.hidden = !read;
+    if (!read) return;
+    tip.textContent = read.text;
+    tip.style.left = clamp(read.x * dot, 88, at.width - 88) + 'px';
+    tip.style.top = read.y * dot - 38 + 'px';
   });
   el.addEventListener('pointerleave', () => (tip.hidden = true));
   return {
