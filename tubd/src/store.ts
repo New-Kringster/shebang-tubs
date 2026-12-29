@@ -264,6 +264,8 @@ interface Before {
   safety?: string;
   /** What of its data that one goes without (export.exclude): once swapped, there is no way back to it. */
   leftOut?: string[];
+  /** tubd began to restart it and was cut short (restartMark). It may be off by now, and still counts as running. */
+  cutShort?: boolean;
   ran?: boolean;
   /** How far the restore got. */
   stopped?: boolean;
@@ -4036,7 +4038,8 @@ export class TubStore {
       );
       const was: Before = { rec, deployment: this.deployments.get(name), images: await this.builtImages(name, dir), putOverrideBack: await keepFile(this.overrideFile(name), path.join(this.stateDir, 'staging')), code: this.stagingDir(name) };
       const put = async () => {
-        was.ran = (await compose.ps()).some((s) => ['running', 'restarting', 'paused'].includes(s.state));
+        was.cutShort = existsSync(this.restartMark(name, rec));
+        was.ran = (await compose.ps()).some((s) => ['running', 'restarting', 'paused'].includes(s.state)) || was.cutShort;
         if (Snapshots.hasData(dir)) {
           // Its export starts services of the tub, by the names of their images: those must not be the other version's yet.
           const built = await this.builtImages(name, dir);
@@ -4077,7 +4080,8 @@ export class TubStore {
       } else {
         try {
           safety = await put();
-          await compose.up();
+          await compose.up({ repair: was.cutShort });
+          await rm(this.restartMark(name, rec), { force: true });
         } catch (err) {
           throw await back(err, false);
         }
@@ -4112,7 +4116,8 @@ export class TubStore {
       if (!started) await compose.stop();
       if (was.dataGone && was.safety) await this.snapshots.restore(name, was.safety, dir, this.snapshotDisk(was.rec));
       if (was.ran) {
-        await compose.up({ repair: started });
+        await compose.up({ repair: started || was.cutShort });
+        await rm(this.restartMark(name, was.rec), { force: true });
         await this.reapplyLimits(name, was.rec).catch((e: Error) => console.error(`${name}: limits not applied: ${e.message}`));
       }
       if (hostnamesOf(was.rec).length) await this.requireEdge().setRoutes(await this.routes(state)).catch((e: Error) => console.error(`${name}: routes not set again: ${e.message}`));

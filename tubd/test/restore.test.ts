@@ -1,6 +1,7 @@
 // What a tub runs, and on which data, when a deploy or a restore is refused or
 // fails halfway. A real store, history and snapshots, with a stand-in for Compose.
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -60,7 +61,7 @@ async function setup() {
   await store.init();
   const live = path.join(store.tubsDir, 'notes');
   const read = (file: string) => readFile(path.join(live, file), 'utf8').catch(() => undefined);
-  const now = { calls: [] as string[], running: false, /** Versions that don't start. */ broken: new Set<string>(), /** Why it won't start now, if it won't. */ refuses: async (): Promise<string | false> => false, /** Runs while a new version is checked. */ meanwhile: async () => {} };
+  const now = { calls: [] as string[], running: false, /** Whether the last start also cleaned up after one that was cut short. */ repaired: false, /** Versions that don't start. */ broken: new Set<string>(), /** Why it won't start now, if it won't. */ refuses: async (): Promise<string | false> => false, /** Runs while a new version is checked. */ meanwhile: async () => {} };
   const priv = store as unknown as {
     compose: unknown;
     deployStaged(name: string, staging: string, opts: unknown): Promise<{ version?: string }>;
@@ -83,9 +84,10 @@ async function setup() {
       },
       runOnce: async (_profile: string, service: string) => { now.calls.push(`${service} on ${await image()}`); now.running = true; },
       stop: async () => { now.calls.push(`stop ${await read('code')}`); now.running = false; },
-      up: async () => {
+      up: async (opts: { repair?: boolean } = {}) => {
         const code = (await read('code'))!;
         now.calls.push(`up ${code}`);
+        now.repaired = !!opts.repair;
         const why = now.broken.has(code) ? `${code} does not start` : await now.refuses();
         if (why) throw new Error(why);
         now.running = true;
@@ -294,6 +296,37 @@ describe('restoring a snapshot with its code', () => {
     const safety = (await t.store.snapshots.list('notes')).find((s) => s.id !== id)!;
     assert.match(err.message, new RegExp(`^the restore failed: one does not start\\. Going back failed too: two does not start\\. Its data from before is in snapshot ${safety.id}$`));
     assert.deepEqual([await t.read('code'), await t.read('data/x')], ['two', 'today']);
+  });
+});
+
+describe('a restore during a restart that tubd began and was cut short', () => {
+  /** The tub is off, and only what tubd left behind says that it should run. */
+  async function cutShort() {
+    const t = await setup();
+    const mark = path.join(t.store.stateDir, 'overrides', 'notes.restart');
+    await writeFile(mark, '');
+    t.now.running = false;
+    return { ...t, finished: async () => ({ running: t.now.running, repaired: t.now.repaired, mark: existsSync(mark) }) };
+  }
+  const done = { running: true, repaired: true, mark: false };
+
+  it('finishes it with the data', async () => {
+    const t = await cutShort();
+    await t.store.restoreSnapshot('notes', await t.snapshot(t.two, 'old', 'A=old\n'));
+    assert.equal(await t.read('data/x'), 'old');
+    assert.deepEqual(await t.finished(), done);
+  });
+
+  it('finishes it when it goes back, from before its start and after', async () => {
+    let t = await cutShort();
+    await t.failed(t.store.restoreSnapshot('notes', await t.damage(await t.snapshot(t.two, 'old', 'A=old\n'))));
+    assert.equal(await t.read('data/x'), 'today');
+    assert.deepEqual(await t.finished(), done);
+    t = await cutShort();
+    t.now.broken.add('one');
+    await t.failed(t.store.restoreSnapshot('notes', await t.snapshot(t.one, 'old', 'A=old\n'), { code: true }));
+    assert.equal(await t.read('code'), 'two');
+    assert.deepEqual(await t.finished(), done);
   });
 });
 
