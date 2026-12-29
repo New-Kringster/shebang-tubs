@@ -2,7 +2,7 @@
 //   node test/ui/tunnels.ts [folder for pictures]     ONLY=<words> runs the checks with those in their name
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { chromium, type Page } from 'playwright-core';
+import { chromium, type Page, type Route } from 'playwright-core';
 import { startMock } from './mock.ts';
 
 const out = process.argv[2];
@@ -142,6 +142,35 @@ const names: [string, () => Promise<void>][] = [
       assert.deepEqual(sent, []);
     }
   }],
+  ['asks first about public ports that were added after the page was opened', async () => {
+    let ports: { name: string }[] = [];
+    const { page, sent } = await open('', undefined, (p) => p.route('**/v1/relay/ports', (r) => r.fulfill({ json: ports })));
+    await page.waitForTimeout(300);
+    ports = [{ name: 'game' }];
+    await toggle(page, 'tub.tubs.dev').click();
+    await popup(page).getByText('Your public ports will stop working').waitFor();
+    assert.deepEqual(sent, []);
+  }],
+  ['what a popup did shows, also when it was closed before that was done', async () => {
+    const { page } = await open();
+    const slow = async (r: Route) => { await new Promise((done) => setTimeout(done, 900)); await r.continue(); };
+    await page.route('**/move', slow);
+    await page.route('**/v1/tunnel/pause', slow);
+    await plug(page, 'flashdeck.ocrelo.com').click();
+    await popup(page).locator('.app-pick', { hasText: 'jellyfin' }).click();
+    await popup(page).getByRole('button', { name: 'Change app' }).click();
+    await page.keyboard.press('Escape');
+    await popup(page).waitFor({ state: 'detached' });
+    assert.equal(await leads(page, 'flashdeck.ocrelo.com'), 'flashdeck', 'not yet');
+    await page.waitForResponse('**/move');
+    await page.waitForTimeout(400);
+    assert.equal(await leads(page, 'flashdeck.ocrelo.com'), 'jellyfin');
+    await toggle(page, 'ocrelo.com').click();
+    await popup(page).getByRole('button', { name: 'Turn off' }).click();
+    await page.keyboard.press('Escape');
+    await popup(page).waitFor({ state: 'detached' });
+    await page.locator('.tn-box[data-domain="ocrelo.com"][data-state=off]').waitFor();
+  }],
   ['a row that has the focus keeps it when the page draws itself again', async () => {
     const { page } = await open('tunnel-off');
     await toggle(page, 'shebang.pro').click();
@@ -212,6 +241,7 @@ const names: [string, () => Promise<void>][] = [
     await page.locator('.tn-pull').waitFor({ state: 'detached' });
     assert.equal(await leads(page, 'flashdeck.ocrelo.com'), 'jellyfin');
     assert.equal(await box(page, 'ocrelo.com').locator('.tn-row .net-name').first().innerText(), 'flashdeck.ocrelo.com', 'the address stays where it was');
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Change app, flashdeck.ocrelo.com', 'and keeps the focus');
   }],
   ['let go anywhere else, or given up, a line goes back', async () => {
     const { page, sent } = await open();
@@ -225,6 +255,11 @@ const names: [string, () => Promise<void>][] = [
     await page.mouse.up();
     await back();
     assert.equal(await popup(page).count(), 0);
+    // The keyboard still works on it.
+    await plug(page, 'flashdeck.ocrelo.com').press('Enter');
+    await popup(page).waitFor();
+    await page.keyboard.press('Escape');
+    await popup(page).waitFor({ state: 'detached' });
     await pull(page, 'flashdeck.ocrelo.com', over);
     await page.keyboard.press('Escape');
     await back();

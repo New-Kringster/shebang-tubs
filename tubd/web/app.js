@@ -15406,17 +15406,14 @@ function tunnelDrawing(redraw) {
     mark: (x, small) => { const tub = /** @type {Tub} */ (x); return small ? tubMark(tub, undefined, 'mini') : tubMark(tub, tubStatus(tub)); },
     more: (label, items, face) => menu(label, items, '', /** @type {HTMLButtonElement} */ (face)),
     change: (host, onto) => changeApp(host, all, onto, redraw) });
-  /** How many public ports go through tubs.dev. @type {number | undefined} */
-  let ports;
-  /** Asked again when it is needed and the last answer was none. One that can't be counted is taken to be there. */
-  const count = async () => ports ??= await api('GET', '/v1/relay/ports').then((/** @type {unknown[]} */ list) => list?.length ?? 0).catch(() => undefined);
   /** @param {Tunnel} t @param {Tub[] | undefined} tubs @param {Map<string, { head: HTMLElement, toggle?: HTMLElement, name?: string }>} heads */
   const show = (t, tubs, heads) => {
     all = tubs ?? [];
     map.show({ tunnel: t, tubs, rising: new Set((t.tunnels ?? []).filter(comingUp).map((x) => x.domain)) }, heads);
-    if (t.tunnels?.some((x) => x.via === 'relay')) void count();
   };
-  return { el: map.el, show, ports: async () => await count() ?? 1 };
+  /** How many public ports go through tubs.dev now. When they can't be counted there may be some. @returns {Promise<number>} */
+  const ports = () => api('GET', '/v1/relay/ports').then((/** @type {unknown[]} */ list) => list?.length ?? 0, () => 1);
+  return { el: map.el, show, ports };
 }
 
 /**
@@ -15460,13 +15457,18 @@ async function changeApp(host, tubs, onto, redraw) {
     } }) : null;
     return h('div', { class: 'app-picks' }, search, h('fieldset', {}, h('legend', { class: 'sr-only' }, 'Apps'), ...rows, none));
   };
-  const picking = !to;
+  const picking = !to, drawn = () => redraw().catch((err) => void toast(err instanceof Error ? err.message : String(err), 'bad'));
+  let closed = false;
   const changed = await confirmDialog({
     title: ['Change what opens at', host], act: 'Change app', words: [words], ...picking ? { body: list() } : {},
     ready: (set) => { ready = set; say(); },
-    run: async () => { if (to) await api('POST', `/v1/tubs/${encodeURIComponent(from.tub)}/addresses/${encodeURIComponent(host)}/move`, { to: to.tub, service: to.service }); },
+    run: async () => {
+      if (to) await api('POST', `/v1/tubs/${encodeURIComponent(from.tub)}/addresses/${encodeURIComponent(host)}/move`, { to: to.tub, service: to.service });
+      if (closed) await drawn(); // before this was done
+    },
   });
-  if (changed) await redraw().catch((err) => void toast(err instanceof Error ? err.message : String(err), 'bad'));
+  closed = true;
+  if (changed) await drawn();
   return changed;
 }
 
@@ -15529,9 +15531,14 @@ function tunnelSwitch(x, t, known, redraw) {
       busy = false;
       return;
     }
-    if (!await confirmDialog({ title: ['Turn off', name], words, act: here ? 'Turn off and continue' : 'Turn off', run: off })) return;
-    if (here && to) return showOff(name, to);
-    await drawn();
+    const after = async () => { if (here && to) showOff(name, to); else await drawn(); };
+    let closed = false;
+    const gone = await confirmDialog({ title: ['Turn off', name], words, act: here ? 'Turn off and continue' : 'Turn off', run: async () => {
+      await off();
+      if (closed) await after(); // before this was done
+    } });
+    closed = true;
+    if (gone) await after();
   } });
   return sw;
 }

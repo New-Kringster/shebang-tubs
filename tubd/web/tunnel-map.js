@@ -222,7 +222,7 @@ export function tunnelMap(ui) {
    */
   function plug(host, can) {
     let pulled = false;
-    const btn = h('button', { type: 'button', class: 'tn-plug', 'aria-label': `Change app, ${host}`, 'data-tip': 'Change app', onclick: () => { if (!pulled) void ui.change(host); } });
+    const btn = h('button', { type: 'button', class: 'tn-plug', 'aria-label': `Change app, ${host}`, 'data-tip': 'Change app', onclick: (/** @type {MouseEvent} */ e) => { if (!pulled || !e.detail) void ui.change(host); } }); // no detail: the keyboard's
     btn.addEventListener('pointerdown', (/** @type {PointerEvent} */ e) => {
       pulled = false;
       if (e.button || !e.isPrimary || held) return;
@@ -273,7 +273,11 @@ export function tunnelMap(ui) {
       const settle = () => {
         const again = held?.again;
         held = undefined;
-        if (again) again(); else lay();
+        if (!again) return lay();
+        const on = document.activeElement, key = el.contains(on) ? on?.getAttribute('aria-label') : null;
+        again();
+        // What had the focus is drawn anew.
+        if (key) [...el.querySelectorAll(on?.localName ?? '')].find((x) => x instanceof HTMLElement && x.getAttribute('aria-label') === key && (x.focus({ preventScroll: true }), true));
       };
       const drop = async (/** @type {PointerEvent} */ ev) => {
         if (ev.pointerId !== e.pointerId) return;
