@@ -214,6 +214,31 @@ describe('a repository inside a tub\'s folder', () => {
 });
 
 describe('recording a tub\'s folder', () => {
+  it('records the rest when git can\'t take a file, and tells which', async () => {
+    const t = await tub();
+    await t.repo('lib');
+    // A link where git wants a file of its own.
+    await symlink('lib.js', path.join(t.dir, 'lib', '.gitmodules'));
+    const refused = ['lib/.gitmodules'];
+    // Root reads everything.
+    if (process.getuid!()) {
+      await writeFile(path.join(t.dir, 'lib', 'shut "é"'), 'x\n', { mode: 0 });
+      refused.push('lib/shut "é"');
+    }
+    const told: string[][] = [];
+    const sha = await t.h.commit(t.name, t.dir, 'deploy', { leftOut: (files) => told.push(files) });
+    assert.equal(sha, await t.h.head(t.name));
+    assert.deepEqual(await t.files(), ['lib/lib.js']);
+    assert.deepEqual(told.map((files) => files.sort()), [refused]);
+    // Nothing else changed, so there is no new version, but it is still told.
+    assert.equal(await t.h.commit(t.name, t.dir, 'again', { leftOut: (files) => told.push(files) }), undefined);
+    assert.equal(told.length, 2);
+    await rm(path.join(t.dir, 'lib', '.gitmodules'));
+    await rm(path.join(t.dir, 'lib', 'shut "é"'), { force: true });
+    await t.h.commit(t.name, t.dir, 'edit', { leftOut: (files) => told.push(files) });
+    assert.equal(told.length, 2);
+  });
+
   it('stops at a folder made to nest repositories without end', async () => {
     const t = await tub();
     const deep = (levels: number) => Array.from({ length: levels }, () => 'a').join('/');

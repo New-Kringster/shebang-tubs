@@ -12,7 +12,7 @@ import { lstat, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/pr
 import os from 'node:os';
 import path from 'node:path';
 import { TubError } from './errors.ts';
-import { run } from './run.ts';
+import { run, RunError } from './run.ts';
 
 /** Never committed, whatever the tub says. git refuses .git spelled in any letter case, so those are left out too. */
 export const NOT_COMMITTED = ['/data/', '/restore/', '/.env', '/images/', '/deployment.yaml', '.[gG][iI][tT]'];
@@ -89,18 +89,27 @@ export class History {
    *
    * git by itself keeps such a repository as a link, without its files. So no
    * link is in the index when git gets the folder.
+   *
+   * Returns the files git could not take, such as one it may not read. The
+   * rest is there without them.
    */
-  private async stage(name: string, tubDir: string): Promise<void> {
-    const inFolder = (args: string[]) => run('git', ['--git-dir', this.gitDir(name), '--work-tree', tubDir, '-c', 'core.quotePath=true', '-c', `core.excludesFile=${os.devNull}`, '-c', `core.attributesFile=${os.devNull}`, ...args], { env: OWN_SETTINGS });
+  private async stage(name: string, tubDir: string): Promise<string[]> {
+    const inFolder = (args: string[]) => run('git', ['--git-dir', this.gitDir(name), '--work-tree', tubDir, '-c', 'core.quotePath=true', '-c', `core.excludesFile=${os.devNull}`, '-c', `core.attributesFile=${os.devNull}`, ...args], { env: { ...OWN_SETTINGS, LC_ALL: 'C' } });
     for (let round = 0; round <= MAX_NESTED; round++) {
       await this.dropLinks(name);
       // Files not in the index yet, one a line. Only a repository is listed as a folder, and what is in it is not.
       const found = (await inFolder(['ls-files', '--others', '--exclude-standard'])).split('\n').filter((line) => /\/"?$/.test(line));
       if (!found.length) {
-        await inFolder(['add', '-A', '--', '.']);
+        const leftOut = await inFolder(['add', '-A', '--ignore-errors', '--', '.']).then(() => [], (err: unknown) => {
+          // Exit 1: all but the files it names.
+          const files = err instanceof RunError && err.code === 1 ? [...err.stderr.matchAll(/^error: unable to (?:add|index file) '(.*)'/gm)].map((m) => m[1]!) : [];
+          if (!files.length) throw err;
+          return files;
+        });
         // The app may have made one in the meantime.
         if ((await this.links(name)).length) continue;
-        return this.dropKeys(name, tubDir);
+        await this.dropKeys(name, tubDir);
+        return leftOut;
       }
       // git takes a folder with a file in the index for an ordinary one. This file doesn't exist, so `add` drops it again.
       await this.editIndex(name, found.map((dir) => `100644 ${EMPTY_FILE} 0\t${dir.replace(/\/("?)$/, '/.tubd$1')}`));
@@ -183,9 +192,10 @@ export class History {
    * undefined when nothing changed since the last one. The same files, now
    * somebody else's or no longer, are a version of their own.
    */
-  async commit(name: string, tubDir: string, message: string, opts: { by?: string; exclude?: string[]; github?: string; /** Whether it is somebody else's code. */ outside?: boolean | 'unknown' } = {}): Promise<string | undefined> {
+  async commit(name: string, tubDir: string, message: string, opts: { by?: string; exclude?: string[]; github?: string; /** Whether it is somebody else's code. */ outside?: boolean | 'unknown'; /** Told of files the version is made without. */ leftOut?: (files: string[]) => void } = {}): Promise<string | undefined> {
     await this.ensure(name, opts.exclude ?? []);
-    await this.stage(name, tubDir);
+    const leftOut = await this.stage(name, tubDir);
+    if (leftOut.length) opts.leftOut?.(leftOut);
     // From here on it is the index that counts: git needs no folder to make the version.
     const tree = (await this.git(name, ['write-tree'])).trim();
     const head = await this.head(name);

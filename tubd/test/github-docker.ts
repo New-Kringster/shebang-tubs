@@ -141,8 +141,10 @@ try {
   await run('git', ['init', '-q', lib]);
   // Settings no git can read: only its files count.
   await appendFile(path.join(lib, '.git', 'config'), '[broken\n');
+  // A name git refuses: the version is made without it, and says so.
+  await writeFile(path.join(lib, 'git~1'), 'x\n');
   const vendored = await store.deploy('ghsite', await zipOf(src), undefined, 'agent');
-  assert.deepEqual(vendored.warnings.filter((w) => /history|pushed/.test(w.message)), []);
+  assert.deepEqual(vendored.warnings.filter((w) => /history|pushed/.test(w.message)).map((w) => w.message), ['the tub\'s history has this version without site/vendor/lib/git~1, which could not be read or recorded']);
   assert.equal(await remoteFile('apps/site/site/vendor/lib/lib.js'), 'one');
   await writeFile(path.join(lib, 'lib.js'), 'two\n');
   await store.deploy('ghsite', await zipOf(src), undefined, 'agent');
