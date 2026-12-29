@@ -58,8 +58,7 @@ import { applyPack, usesFrontend, type BuildChoice } from './buildpacks.ts';
 import { siteResources, ensureSiteImages, isSiteImage, protectSiteFiles, repairSiteCompose, siteImagesIn, sitesImage, type SitesFrom } from './sites.ts';
 import type { HeldPart, Holds } from './parts/hold.ts';
 import { NotHere, type WantedPart } from './parts/wanted.ts';
-import { Restarts, unnamed, type Reach, type RestartsView, type WaitingRestart } from './parts/restarts.ts';
-export type { WaitingRestart };
+import { Restarts, unnamed, type Reach, type RestartsView } from './parts/restarts.ts';
 import { runsShared, SharedSites, SiteCompose, SITE_COMPOSE_MARK } from './shared-sites.ts';
 import { Builders } from './builder.ts';
 import type { Templates } from './templates.ts';
@@ -1856,12 +1855,7 @@ export class TubStore {
     for (const [root, { server, hub }] of gateways) await keepGateway(root, server, hub.head, { ...this.gatewayOptions, ...(image ? { image: async () => image } : {}) });
   }
 
-  /** The restarts a newer tubd needs, and the running tubs each affects. Writes nothing. */
-  async waitingRestarts(): Promise<WaitingRestart[]> {
-    return (await this.restarts?.waiting()) ?? [];
-  }
-
-  /** How finishing them goes, and `waitingRestarts` only if asked for: working that out runs Docker for each tub. */
+  /** How finishing the restarts a newer tubd needs goes. Only if asked for, also which wait and the running tubs each affects: working that out runs Docker for each tub. */
   async restartsView(o: { waiting?: boolean } = {}): Promise<RestartsView> {
     return (await this.restarts?.view(o.waiting)) ?? { ...(o.waiting ? { waiting: [] } : {}), restarts: { running: false } };
   }
@@ -5773,6 +5767,8 @@ export class TubStore {
       } catch (err) {
         if (before) rec.paused = before;
         else delete rec.paused;
+        // The edge applies the routes it was last given again by itself.
+        await edge.setRoutes(await this.routes(state)).catch(() => undefined);
         throw err;
       }
       await this.state.write(state);
@@ -5910,6 +5906,8 @@ export class TubStore {
       } catch (err) {
         if (before) rec.paused = before;
         else delete rec.paused;
+        // The edge applies the routes it was last given again by itself.
+        await edge.setRoutes(await this.routes(state)).catch(() => undefined);
         throw err;
       }
       await this.state.write(state);
@@ -6060,7 +6058,7 @@ export class TubStore {
         if (!open.length) finished = await this.finishSetup(name, rec);
         else if (opts.apply && rec.setup.hold && !open.some((x) => x.required)) finished = this.release(name, rec);
         await this.state.write(state);
-      } else if (opts.apply && changed.length && (rec.setup?.failed || (rec.setup?.go === 'rebuild' && (await this.isUp(name, rec))))) {
+      } else if (opts.apply && changed.length && (rec.setup?.go === 'rebuild' ? await this.isUp(name, rec) : rec.setup?.failed)) {
         finished = { ...this.release(name, rec), starts: true };
         await this.state.write(state);
       }

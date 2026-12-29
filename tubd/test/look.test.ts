@@ -114,6 +114,23 @@ describe('icon and pause on a store', () => {
     assert.equal(routes.length, 2);
   });
 
+  it('a pause the edge refuses is not applied later: the edge is given the routes from before again', async () => {
+    const both = ['n2.example.com', 'notes.example.com'], hosts = () => asked.map((r) => r.hostname).sort();
+    failRoutes = true;
+    await assert.rejects(store.pauseAddress('notes', 'n2', true), /tunnel down/);
+    assert.deepEqual(hosts(), both);
+    await assert.rejects(store.pauseTub('notes', true), /tunnel down/);
+    assert.deepEqual(hosts(), both);
+    failRoutes = false;
+    await store.pauseTub('notes', true);
+    failRoutes = true;
+    await assert.rejects(store.pauseTub('notes', false), /tunnel down/);
+    assert.deepEqual(hosts(), [], 'nor is a refused resume');
+    failRoutes = false;
+    await store.pauseTub('notes', false);
+    assert.equal(routes.length, 2);
+  });
+
   it('puts a password in front of every address, keeping only its hash, and makes one when none is given', async () => {
     const made = await store.setGate('notes');
     assert.match(made.password ?? '', /^[A-Za-z0-9_-]{16}$/, 'a made password is returned once');
