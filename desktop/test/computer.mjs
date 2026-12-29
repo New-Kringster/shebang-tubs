@@ -43,9 +43,9 @@ async function launch(env = {}) {
   app.context().on('weberror', error => errors.push(error.error().message));
 }
 async function dashboard() {
-  await page.waitForFunction(() => !!document.querySelector('body.direct #controls [data-instance]') ||
+  await page.waitForFunction(() => !!document.querySelector('body.direct:not(.turning) #controls [data-instance]') ||
     !!document.querySelector('[data-key=checkHere]'), null, { timeout: managed ? 900000 : 120000 });
-  assert(await page.locator('body.direct #controls [data-instance]').count(), await page.locator('main').innerText());
+  assert(await page.locator('body.direct:not(.turning) #controls [data-instance]').count(), await page.locator('main').innerText());
   const info = new LocalNode({ profile, context });
   for (let i = 0; i < 100; i++) {
     const dashboard = app.windows().find(w => w.url().startsWith(info.origin + '/'));
@@ -64,8 +64,7 @@ async function launchAgain() {
   if (managed) await managed.stop();
   await launch();
 }
-// Desktop's own page for this computer. The dashboard stays closed until
-// somebody asks for all settings.
+// Desktop's own page for this computer, only while its dashboard can't open.
 async function native() {
   await page.waitForFunction(() => !!document.querySelector('body.native .live h1') || !!document.querySelector('[data-key=checkHere]'),
     null, { timeout: managed ? 900000 : 120000 });
@@ -105,10 +104,9 @@ async function exerciseDeploy(node, request) {
   const compose = 'services:\n  gardener:\n    image: alpine:3\n    command: ["sleep", "600"]\n    stop_grace_period: 1s\n';
   const sent = await request('tubs/garden', 'PUT', zipSync({ 'compose.yaml': Buffer.from(compose) }), 'application/zip');
   assert(sent.ok, 'the test tub is deployed');
-  await click('go-overview');
-  await native();
-  await page.locator('.quick-tub[title=garden]').waitFor({ timeout: 30000 });
-  await shots('computer-native-garden');
+  await click('go-tubs');
+  await (await dashboard()).locator('a[href="#/tub/garden"]').first().waitFor({ timeout: 30000 });
+  await shots('computer-garden', true);
   await click('fleet');
   // Machines reads its app lists at most every 30 seconds.
   await page.locator('.app-chip').filter({ hasText: 'garden' }).waitFor({ timeout: 45000 });
@@ -144,8 +142,8 @@ async function shots(name, native = false) {
 try {
   await mkdir('.shots', { recursive: true });
   if (process.argv.includes('--quick')) {
-    // Two clicks from a new profile to the native page, with nothing else
-    // to answer. With --managed that includes installing Docker.
+    // Two clicks from a new profile to its dashboard, with nothing else to
+    // answer. With --managed that includes installing Docker.
     await launch();
     await choose('full');
     await click('start-local');
@@ -153,20 +151,16 @@ try {
       await page.getByRole('progressbar').waitFor({ timeout: 60000 });
       await shots('quick-download');
     }
-    await native();
-    await page.locator('.live[data-route=direct]').waitFor({ timeout: 30000 });
-    await page.getByText('No tubs yet.').waitFor();
-    await shots('quick-ready');
+    await (await dashboard()).locator('.stress-word').first().waitFor({ timeout: 30000 });
+    await shots('quick-ready', true);
     const saved = JSON.parse(await readFile(join(profile, 'fleet.json')));
     assert.equal(saved.desktopMode, 'full');
     assert.equal(saved.machines[0].role, 'leader');
     assert.equal(saved.machines[0].setupStep, undefined, 'no setup guide is left over');
-    assert.equal((await page.evaluate(() => window.desktop.read())).state.dashboard, undefined);
     await launchAgain();
-    await native();
-    await page.locator('.live[data-route=direct]').waitFor({ timeout: 60000 });
+    await (await dashboard()).locator('.stress-word').first().waitFor({ timeout: 60000 });
     assert.deepEqual(errors, []);
-    console.log('Two clicks set up this computer and a restart returned to its page');
+    console.log('Two clicks set up this computer and a restart returned to its dashboard');
   } else {
   await launch({ DOCKER_CONTEXT: '', DOCKER_HOST: 'unix://' + join(profile, 'no-engine.sock') });
   await choose('full');
@@ -279,8 +273,7 @@ try {
   await first.locator('.wizard-nav').getByRole('button', { name: 'Done', exact: true }).click();
   await first.locator('.stress-word').first().waitFor({ timeout: 18000 });
   assert.equal(JSON.parse(await readFile(join(profile, 'fleet.json'))).machines[0].setupStep, undefined);
-  await native();
-  await shots('computer-native');
+  assert.equal(await dashboard(), first, 'The dashboard stays when setup is done');
   assert.equal(await allSettings(), first);
   await shots('computer-home', true);
   if (process.platform === 'linux') {
@@ -338,10 +331,9 @@ try {
   assert.equal(await page.locator('.quick-tub').count(), 0);
   await shots('computer-native-signin');
   await click('resumeHere');
-  await page.locator('.live[data-route=direct]').waitFor();
+  await (await dashboard()).locator('.stress-word').first().waitFor({ timeout: 18000 });
   await get('resumeHere').waitFor({ state: 'detached' });
-  assert.equal((await page.evaluate(() => window.desktop.read())).state.dashboard, undefined);
-  console.log('Explicit sign out persisted through restart and required Sign in on the native page');
+  console.log('Explicit sign out persisted through restart and required Sign in');
   await click('fleet');
   await get('details').waitFor();
   await get('scope').waitFor();
@@ -379,7 +371,7 @@ try {
   await get('setup-resume').waitFor({ timeout: 20000 });
   await shots('computer-resume');
   await click('setup-resume');
-  await native();
+  await dashboard();
   assert.equal(new LocalNode({ profile, context }).record.key, node.record.key);
   console.log('Full → Remote control → restart → Full restored the same machine without rerunning setup');
   await click('fleet');
@@ -388,7 +380,7 @@ try {
   node.record.version = '0'.repeat(64);
   node.save();
   await launch();
-  await native();
+  await dashboard();
   assert.equal((await page.evaluate(() => window.desktop.read())).state.machines.length, 1);
   await click('fleet');
   await click('details');
@@ -407,7 +399,7 @@ try {
   await get('startHere').waitFor({ timeout: 28000 });
   await shots('computer-stopped');
   await click('startHere');
-  await native();
+  await dashboard();
   await click('fleet');
   const updated = new LocalNode({ profile, context });
   await updated.connect();

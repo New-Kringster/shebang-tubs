@@ -356,14 +356,14 @@ try {
   await page.fill('input[name=origin]', origin);
 
   await page.locator('#attach button').click();
-  // The setup response signs in, so Desktop parks the local dashboard
-  // and opens its native overview. Follow that document through resume.
-  await page.locator('.live.overview').waitFor({ timeout: 15000 });
+  // The setup response signs in, and the dashboard that opened stays. Follow
+  // that document through leaving and coming back.
+  await page.locator('body.direct:not(.busy, .turning)').waitFor({ timeout: 15000 });
   const dashboardView = await electron.evaluateHandle(({ BrowserWindow }, url) => {
     const [win] = BrowserWindow.getAllWindows();
     return win.contentView.children.find(view => view.webContents.getURL().startsWith(url));
   }, origin + '/');
-  assert.equal(await dashboardView.evaluate(view => view?.getVisible()), false);
+  assert.equal(await dashboardView.evaluate(view => view?.getVisible()), true);
   const dash = await dashboardView.evaluateHandle(view => view.webContents);
   assert.equal(await electron.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length), 1);
   assert.deepEqual(
@@ -381,8 +381,7 @@ try {
   assert.equal(await dashboardView.evaluate(view => view.getVisible()), false);
   await page.locator('.machine [data-key=details]').first().click();
   await page.locator('.machine [data-key=dashboard]').first().click();
-  await page.locator('body.direct:not(.busy)').waitFor();
-  await page.locator('main .opening').waitFor({ state: 'hidden' });
+  await page.locator('body.direct:not(.busy, .turning)').waitFor();
   assert(await dashboardView.evaluate(view => view.getVisible()), 'The same dashboard resumed');
   await click('fleet');
   await title('Machines');

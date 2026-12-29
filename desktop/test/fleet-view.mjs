@@ -39,7 +39,7 @@ async function until(test, label) {
 }
 // The page of the machine on screen, as its own document has it.
 const dash = () => Promise.race([delay(1500), win.evaluate(async w => {
-  const view = w.contentView.children[0], wc = view?.webContents;
+  const view = w.contentView.children.find(v => v.webContents?.getURL().startsWith('http')), wc = view?.webContents;
   if (!wc || !view.getVisible() || wc.isLoadingMainFrame()) return;
   return { url: wc.getURL(), text: await wc.executeJavaScript('document.querySelector("main")?.innerText') };
 })]);

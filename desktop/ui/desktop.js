@@ -1357,7 +1357,7 @@ async function act(key, id, form) {
     if (key === 'setup-fleet') return await settled();
     if (key === 'setup-later') return await enterRemote('fleet');
     if (key === 'setup-existing') {
-      if (await send('desktopSetup', { action: 'existing' })) render('dashboard');
+      if (await send('desktopSetup', { action: 'existing' })) onDashboard(state.dashboard.id);
       return;
     }
     if (key === 'retry-link') {
@@ -1627,9 +1627,8 @@ async function act(key, id, form) {
       const machine = await send('attach', { origin: form.origin.trim(), id: linking });
       const opened = await send('dashboard', machine);
       signingIn = machine;
-      if (opened) live.scope = machine;
       beforePair = undefined;
-      return render(opened ? 'dashboard' : 'fleet');
+      return opened ? onDashboard(machine) : render('fleet');
     }
     if (key === 'discard-defaults') {
       defaultsDraft = undefined;
@@ -1837,6 +1836,9 @@ function returned() {
   if (stuck.has(id) && stuck.get(id) === reported(id)) return false;
   return true;
 }
+for (const event of ['toggle', 'close']) document.addEventListener(event, () => {
+  if (returned()) void act('reopen', live.scope);
+}, true);
 function refreshNative(force) {
   if (!state.machines.length) return render('fleet');
   if (returned()) return void act('reopen', live.scope);

@@ -275,8 +275,6 @@ export async function run({
           details.statusCode >= 200 && details.statusCode < 300 && machine.setupStep) {
         delete machine.setupStep;
         persist();
-        // The guide is done. Show the apps on the machine's own page.
-        if (dashboard.state?.id === machine.id && !dashboard.parked && !win.isDestroyed()) win.webContents.send('choose', 'open', machine.id);
         return;
       }
       if (details.url !== machine.origin + '/v1/session' || details.statusCode >= 300) return;

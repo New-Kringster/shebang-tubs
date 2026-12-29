@@ -58,13 +58,15 @@ If a local Tubs installation is detected on port 7070, **Open existing Tubs** us
 
 ## Machine and app pages
 
-The icon at the top left says which machine you are looking at, in that machine's own icon and color. Select it to change to another machine or to **Fleet**, which shows every machine together. **Overview**, **Tubs** and **Settings** follow that choice.
+The icon at the top left shows the machine you are looking at in its own icon and color. Select it to change machines. Each machine opens its own dashboard, with **Overview**, **Tubs**, **Network** and **Settings**, and **CDN** where it has one.
 
-- **Overview** has the Stress-o-meter, resource cards, tubs and activity. For Fleet the score follows the busiest machine and names it. An average would hide a full disk. Totals add up the machines that answer now.
-- **Tubs** lists apps, grouped by machine for Fleet. Opening one changes the icon at the top left to the machine it runs on. **Back** returns to where you came from. An app’s page shows its address, usage and live logs. Use **Start**, **Stop** or **Restart** at the top. Choose **Files & settings** (**Files** in a small window) for files, backups and settings. Under **Services**, choose **Terminal** beside a running service.
-- **Settings** has alerts, house rules and a disk of its own for new tubs. A switch in the middle means the machines differ. Choose **Show differences** to expand the affected rows and jump to the first one. Each machine has its own switch there. The shared switch turns the setting on for every machine listed for it. Press it again to turn it off. Desktop names machines that refuse the change. Linked machines with remote control on use your existing sign-in. **Everything else on** a machine opens its own dashboard.
+Choose **Fleet** to see every machine together.
 
-Desktop draws these itself from typed readings. Nothing from the machine's web page is loaded. The last page opens again on relaunch. **⌘K** or **Ctrl+K** finds a machine, app or tool.
+- **Overview** has the Stress-o-meter, resource cards, tubs and activity. The score follows the busiest machine and names it. An average would hide a full disk. Totals add up the machines that answer now.
+- **Tubs** lists apps grouped by machine. Open a tub to go straight to it in its machine's dashboard. **Back to Fleet** at the top takes you back.
+- **Settings** has alerts, house rules and a disk of its own for new tubs. A switch in the middle means the machines differ. Choose **Show differences** to expand the affected rows and jump to the first one. Each machine has its own switch there. The shared switch turns the setting on for every machine listed for it. Press it again to turn it off. Desktop names machines that refuse the change. Linked machines with remote control on use your existing sign-in.
+
+Desktop draws Fleet itself from typed readings. Nothing from a machine's web page is loaded there. The last page opens again on relaunch, including the tub you were on. **⌘K** or **Ctrl+K** finds a machine, app or tool.
 
 ### How a machine is reached
 
@@ -78,21 +80,22 @@ Every machine on the account with remote control on is fully usable, with nothin
 
 A machine with an older tubd keeps names, start and stop, plus charts and logs where it allowed them. Its page suggests the update.
 
-`src/live.mjs` picks the route and polls, `src/machine-view.mjs` defines the only fields allowed through, `ui/readings.js` puts the machines together, `ui/overview.js` and `ui/live.js` draw the pages, `ui/switcher.js` is the menu at the top left and `ui/settings.js` with `src/shared-settings.mjs` handles shared settings. The same `machine-view.mjs` is used by tubd and the Connect service. Keep the three copies identical.
+`src/live.mjs` picks the route and polls, `src/machine-view.mjs` defines the only fields allowed through and `ui/readings.js` puts the machines together. `ui/overview.js` and `ui/live.js` draw Fleet and the readings shown when a machine's dashboard can't open. `ui/switcher.js` is the menu at the top left and `ui/settings.js` with `src/shared-settings.mjs` handles shared settings. The same `machine-view.mjs` is used by tubd and the Connect service. Keep the three copies identical.
 
 ## Use the full dashboard
 
-**Everything else on** a machine in Settings, or **Open dashboard** in its details under Machines, opens its own dashboard for files, backups, Mesh, CDN and the remaining settings. **Network** and **CDN** in the sidebar open there too.
+Choose a machine at the top left. The last page stays on screen, dimmed, while its dashboard opens. If the machine is off, unreachable or only shares readings through Connect, Desktop shows a small page of its own with whatever readings still arrive and tells you why. The dashboard opens by itself when Desktop can reach it again.
 
 Choose **Add machine → Add existing** to open a running instance. The address starts at `http://127.0.0.1:7070` for a local installation. You can enter a forwarded loopback port or an HTTPS origin. If it is unreachable, use the switcher, retry or go to Machines.
 
-Desktop renders the full dashboard and network map from its installed copy of `tubd/web`. Update Desktop to get new designs on every machine. The selected machine supplies API data, file transfers and live terminal streams. Features still depend on its API version. Sign-in can open the account provider. On a narrow window choose **More** along the bottom for the other tools. Enter, Space and Down also open the switcher. While its menu is open, a still picture of the page stands behind it.
+Desktop draws the dashboard and network map from its installed copy of `tubd/web`. Update Desktop to get new designs on every machine. The selected machine supplies API data, file transfers and live terminal streams. Features still depend on its API version. Sign-in can open the account provider. On a narrow window choose **More** along the bottom for the other tools. Enter, Space and Down also open the switcher. While its menu is open, a still picture of the page stands behind it.
 
 On a vertical monitor the full Desktop sidebar stays on the left. Overview puts Apps and Mesh next to one another below the main charts in both Standard and Advanced. This layout is applied by Desktop while viewing the dashboard, including on compatible older machines.
 
+- Open a tub to see its address, usage and live logs, manage files and backups or change its settings. Use **Start**, **Stop** or **Restart** at the top. Under **Services**, choose the terminal beside a running service.
 - Use **Search** or **Ctrl+K** (**⌘K** on Mac) for tubs, settings or Desktop tools. Desktop results appear when you type. Standalone browsers keep their own navigation.
-- Leave for another page and open the same machine's dashboard again to pick up where you left off, including an open dialog or service terminal. Looking at another machine in Overview, Tubs or Settings leaves it alone. A host SSH session still asks before disconnecting.
-- Opening another machine's own dashboard closes the old one. Tubs can prompt about unsaved changes or unfinished downloads. Each machine has separate persistent cookies and storage. Removing its direct connection clears that storage. Sign-in redirects stay in the same partition. Links to the browser require confirmation and downloads use the system save dialog.
+- Looking at Fleet leaves the dashboard running. Go back to the same machine to pick up where you left off, including an open dialog or service terminal. A host SSH session still asks before disconnecting.
+- Opening another machine closes the old dashboard. Tubs can prompt about unsaved changes or unfinished downloads. Each machine has separate persistent cookies and storage. Removing its direct connection clears that storage. Sign-in redirects stay in the same partition. Links to the browser require confirmation and downloads use the system save dialog.
 - The window owns navigation and the machine picker. The dashboard has no Desktop bridge. It can report the available sections and badge count. An isolated preload copies only small rendered icons and forwards user choices from search. The trusted window chooses the target machine and checks available actions.
 
 The asset build reuses the dashboard's frame, rail, control and wordmark rules from `tide.css` and `style.css`, plus the sailor hat, Tubbie and Archivo from the same checkout. It does not bundle a second dashboard implementation.
