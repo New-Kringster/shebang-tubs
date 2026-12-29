@@ -175,7 +175,7 @@ const sections = [
   ['overview', 'Overview', 'compass'],
   ['tubs', 'Tubs', 'layout-grid'],
   ['cdn', 'CDN', 'globe', 'CDN & Functions'],
-  ['mesh', 'Network', 'network', 'Network center'],
+  ['mesh', 'Fleet', 'ship'],
   ['settings', 'Settings', 'settings'],
 ];
 const primaryKeys = ['overview', 'tubs', 'fleet', 'settings'];
@@ -421,9 +421,9 @@ function machine(m) {
     : m.origin || m.remoteStatus === 'online' ? action('scope', 'View', 'arrow-right', 'primary')
     : local ? action('link', 'Sign in', 'key-round', 'primary') : '';
   const details = machineDetails.has(m.id);
-  const hint = m.status === 'Disabled' ? 'Turn it on in Settings → Connect on ' + m.name + '.'
+  const hint = m.status === 'Disabled' ? 'Turn it on in Fleet → Connect on ' + m.name + '.'
     : m.status === 'Offline' ? 'Check the machine’s connection.'
-    : m.expectLeader && m.direct && m.role !== 'leader' ? 'This machine isn’t a leader. Check Settings → Connect.'
+    : m.expectLeader && m.direct && m.role !== 'leader' ? 'This machine isn’t a leader. Check Fleet → Connect.'
     : m.access === 'basic' ? 'Update Tubs on this machine for full access.'
     : m.glance?.cpu !== undefined && reachable ? 'CPU ' + Math.round(m.glance.cpu) + '%' + (m.glance.memory ? ' · ' + bytes(m.glance.memory.used).replace(' ', '\u00a0') + '\u00a0RAM' : '') : '';
   return `<section class="panel machine"${current ? ' data-current' : ''} data-machine="${esc(m.id)}" aria-labelledby="name-${esc(m.id)}">
@@ -563,7 +563,7 @@ function pairScreen() {
       <div id="pair-control" hidden><label class="tick"><input type="checkbox" name="manage" checked>Allow remote control</label>
         <small>Anyone signed in to Tubs Desktop with this account can use the dashboard, files and terminals. Shebang Connect can read traffic it relays.</small></div></div>` : ''}
       <details class="optional" id="direct-pair"><summary>Use a direct leader invitation</summary>
-        <label>Private invitation<input name="invitation" type="password" autocomplete="off" spellcheck="false" maxlength="512" placeholder="Paste the link from Settings → Connect"></label>
+        <label>Private invitation<input name="invitation" type="password" autocomplete="off" spellcheck="false" maxlength="512" placeholder="Paste the link from Fleet → Connect"></label>
       </details>
       <div class="inset"><div class="row"><b>New owner password</b>${button('password', p.saved ? 'Copy again' : 'Copy password', 'copy')}</div>
       <small role="status">${p.saved ? 'Copied. The clipboard clears after one minute.' : 'Save it in a password manager. The clipboard clears after one minute.'}</small>
@@ -659,7 +659,7 @@ function readyScreen() {
   return wizard(
     'Ready',
     `<div class="row ok verified">${icon('circle-check')}${esc(m.name)} is set up.</div>
-    <p>${m.connectIncomplete ? 'Setup finished locally. Open Settings → Shebang Connect on the machine to finish linking it.' : 'Your server runs on its own. Sign in now or come back through Fleet.'}</p>
+    <p>${m.connectIncomplete ? 'Setup finished locally. Open Fleet → Connect on the machine to finish linking it.' : 'Your server runs on its own. Sign in now or come back through Fleet.'}</p>
     <div class="inset row"><span class="badge">${icon('key-round')}</span>
       <div><b>Use your saved owner password</b>
       <small>If the dashboard is private, the next screen helps you forward it with SSH.</small></div>
@@ -974,7 +974,7 @@ function roleField() {
 
 function accessScreen() {
   if (access?.ended) return wizard('Remote control is off', `
-    <p><b>${esc(access.name)}</b> is still in Fleet. Turning off remote control doesn’t stop its tubs. To turn remote control back on, open Settings → Connect on ${esc(access.name)} itself.</p>
+    <p><b>${esc(access.name)}</b> is still in Fleet. Turning off remote control doesn’t stop its tubs. To turn remote control back on, open Fleet → Connect on ${esc(access.name)} itself.</p>
     <div class="actions">${primary('fleet', 'View machines', 'server')}</div>`, 'fleet');
   const m = state.machines.find(m => m.id === accessId);
   const back = accessFrom === 'dashboard' && state.dashboard ? 'return-access' : accessFrom === 'account' ? 'account' : 'fleet';

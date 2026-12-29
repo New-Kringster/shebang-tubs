@@ -18,11 +18,13 @@ export const KEY = 'tubs_live_0123456789abcdefghijklmnopqrstuvwxyz';
  */
 
 /**
- * @param {{deploymentReplies?: Array<[number, any]>, tokenReplies?: Array<[number, any]>, device?: any, keys?: string[]}} [opts]
+ * @param {{deploymentReplies?: Array<[number, any]>, tokenReplies?: Array<[number, any]>, device?: any, keys?: string[], ssh?: any}} [opts] ssh: its answer about SSH; without it, an instance from before that
  */
 export async function fakeTubd(opts = {}) {
   /** @type {Seen[]} */
   const seen = [];
+  /** @type {any[]} what the tool said about its machine, by itself or when asked */
+  const machines = [];
   const keys = new Set(opts.keys ?? [KEY]);
   /** @type {Map<string, {value: string, about?: string}>} */
   const sharedKeys = new Map();
@@ -33,7 +35,9 @@ export async function fakeTubd(opts = {}) {
     for await (const c of req) chunks.push(c);
     const url = new URL(req.url ?? '/', 'http://x');
     const s = { method: req.method ?? 'GET', path: url.pathname, query: url.searchParams, headers: req.headers, body: Buffer.concat(chunks) };
-    seen.push(s);
+    const own = s.path === '/v1/ssh/self' && s.method === 'POST';
+    if (own) machines.push(JSON.parse(s.body.toString()));
+    else seen.push(s);
     const send = (status, body, type = 'application/json') => {
       res.writeHead(status, { 'content-type': type });
       res.end(type === 'application/json' ? JSON.stringify(body) : body);
@@ -83,6 +87,7 @@ export async function fakeTubd(opts = {}) {
     const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1];
     if (!bearer || !keys.has(bearer)) return send(401, { error: 'unauthorized' });
 
+    if (own) return opts.ssh ? send(200, opts.ssh) : send(404, { error: 'not found' });
     if (s.path === '/v1/session' && s.method === 'GET') return send(200, { kind: 'key', agent: { id: 'key_1', name: 'tester@box' } });
     if (s.path === '/v1/agents/self' && s.method === 'DELETE') {
       keys.delete(bearer);
@@ -152,7 +157,7 @@ export async function fakeTubd(opts = {}) {
   await new Promise((r) => server.listen(0, '127.0.0.1', () => r(undefined)));
   const addr = /** @type {import('node:net').AddressInfo} */ (server.address());
   const base = `http://127.0.0.1:${addr.port}`;
-  return { url: base, seen, keys, close: () => new Promise((r) => server.close(() => r(undefined))) };
+  return { url: base, seen, machines, keys, close: () => new Promise((r) => server.close(() => r(undefined))) };
 }
 
 /** A fresh config folder; remove it with the returned function. */
@@ -168,7 +173,8 @@ export function tempConfig() {
  * @returns {Promise<{code: number | null, stdout: string, stderr: string}>}
  */
 export function run(args, opts) {
-  const env = { ...process.env, XDG_CONFIG_HOME: opts.config, ...(opts.env ?? {}) };
+  // Its own home too: login writes to ~/.ssh/authorized_keys.
+  const env = { ...process.env, HOME: opts.config, XDG_CONFIG_HOME: opts.config, ...(opts.env ?? {}) };
   delete env.SHEBANG_TUBS_URL;
   delete env.SHEBANG_TUBS_KEY;
   Object.assign(env, opts.env ?? {});

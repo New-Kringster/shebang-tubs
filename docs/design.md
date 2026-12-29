@@ -398,7 +398,7 @@ tubd side (inbox variables, heartbeat, status-page switch) is not wired yet.
    instance their own tubs mesh head system ... let the users host their
    own"). The hub's code lives once, in `mesh/` at the repository's top
    level (control, agent, Go client); shebang services builds from a synced
-   copy of it, and tubd runs it in its own process. Settings › Mesh chooses
+   copy of it, and tubd runs it in its own process. Fleet › Network chooses
    where the mesh lives (`PUT /v1/mesh/head`): shebang's hub (as before, the
    default), **this instance**, or **another head**. The mesh stays off
    until the owner switches it on, as before.
@@ -417,19 +417,19 @@ tubd side (inbox variables, heartbeat, status-page switch) is not wired yet.
      clients for six systems are built into tubd's image and served at
      `/hub/dl`, so the tubs' sidecar image is built from them, not from
      services. The owner makes join codes (single use, or up to 1000 uses
-     for another instance; up to 30 days), networks and rules in Settings ›
-     Mesh, each one an action. Moving away from this head stops the agent
+     for another instance; up to 30 days), networks and rules in Fleet ›
+     Network, each one an action. Moving away from this head stops the agent
      once the tubs have moved; its state stays for coming back.
    - *Another head*: the owner gives its address and a join code with a
      use for each tub. Each tub's sidecar joins with it and keeps its own
      machine token; listing and leaving go through those tokens, since this
      instance has no account there.
 
-   **Network center.** The network icon beside Tubs opens the active
-   head's map in both Standard and Advanced views. Joined instances
-   see only their own machines in a read-only view. Overview and
-   Settings › Mesh also link to the editor when available.
-   Both local and Shebang MESH heads open `#/mesh` in the dashboard.
+   **The network map.** Fleet's Network tab (`#/fleet/network`) shows the
+   active head's map under the mesh's own row and switch. Joined instances
+   see only their own machines in a read-only view. Overview links there.
+   It used to be a page of its own, Network center, and `#/mesh` still
+   opens it.
    Local controls use `/v1/mesh/head/*`. Hosted controls use the same
    permission checks at `/v1/mesh/hosted/*`. Only tubd holds the account
    credential. Selecting Shebang MESH in setup requests the WireGuard hub
@@ -452,7 +452,7 @@ tubd side (inbox variables, heartbeat, status-page switch) is not wired yet.
    commands follow the published host through renames and domain changes.
    A custom URL stays fixed. Older settings matching the current dashboard
    are upgraded at startup. For an older installation with an already stale
-   address, save the current dashboard URL once in Settings › Mesh.
+   address, save the current dashboard URL once in Fleet › Network.
 
    The UI source lives in `shebang-services/web/mesh`. Update the local copy
    with `scripts/sync-network-center.sh /path/to/shebang-services`.
@@ -984,7 +984,7 @@ Braven, 2026-12-11: one setup when the instance is set up; after that an
 agent the owner told to build goes ahead, and "make it public" in the
 owner's request is the approval for that too.
 
-- **The connect code.** Onboarding's last step (and Settings > Connect an
+- **The connect code.** Onboarding's last step (and Fleet > Connect an
   agent) copies instructions that carry the instance's connect code
   (`tubc_`, 24 random bytes, in `.tubd/agent-connect.json`, 0600, so the
   dashboard can show it again). `shebang-tubs login <url> --connect <code>`
@@ -1004,7 +1004,7 @@ owner's request is the approval for that too.
   /v1/rules` (any agent) and `PUT /v1/rules` (group `owner`: an agent does
   not write the rules it works under). The guide's entry file starts with
   them (`{{rules}}`), so every agent reads them before anything else, and
-  `shebang-tubs rules` prints them. Settings > House rules changes them.
+  `shebang-tubs rules` prints them. Fleet > House rules changes them.
 - **Test sign-in** (0.42). An agent checks the signed-in pages itself instead
   of asking the owner to sign in: `shebang-tubs test-login <tub>` (`POST
   /v1/tubs/:name/test-login`, group `apps`) uses the tub's own sherlock
@@ -1188,7 +1188,7 @@ MQTT, TURN, the webhook inbox, status pages, the mesh over shebang, and
 what is coming), then the mesh pointer, the allowance, and MQTT and TURN.
 Outside the beta: Web addresses has no tubs.dev or Mobile connect (a
 tubs.dev address already connected keeps its row), onboarding without a
-domain is LAN only, Settings > Mesh offers this instance and another head
+domain is LAN only, Fleet > Network offers this instance and another head
 but not shebang's hub, and the overview's Shebang services panel names SbIS
 instead of the meters. The dashboard decides with one check, `inServicesBeta` (agreed,
 connected, access not `public`); tubd and shebang services still refuse
@@ -1413,10 +1413,22 @@ the rest smaller, and `moreRows` folds away history, prompts and setup used
 once.) On a phone `#/settings` is the menu alone
 and each page has a way back. A section keeps its own address
 (`#/settings/github`), which opens its page there, and the address follows the
-section being used: Desktop answers Connect's buttons only at
-`#/settings/connect`. Only the page showing keeps its sections open, so
+section being used. Only the page showing keeps its sections open, so
 nothing else polls. `settingsPages` in `web/app.js` holds this.
 Show the current connection, capacity or schedule first.
+
+**Fleet** (`#/fleet`) is what connects this instance to other machines and
+people, taken out of Settings and Network center so it is in one place. It has
+three tabs. Machines holds the map of machines and agents, Connect, House rules and the API
+key. The map joins what several lists know of a machine into one card
+(`oneEach` in `web/agents-map.js`): the machines agents run on, this instance,
+its workers, the members of its direct fleet and the account's instances. Network holds the mesh and its map. Sharing holds what friends use. It is
+built from the same sections as Settings (`settingsSections` with `fleet`),
+with tabs in place of the menu (`tabs` in `settingsPages`). The old addresses
+of its sections forward there (`FLEET_NAMES` in `route`). Desktop answers
+Connect's buttons only at `#/fleet/connect`. Web addresses and app services set
+up this instance alone, so they stay in Settings.
+
 Connect has one switch, "Control this machine remotely". It was
 two, visible in Fleet and remote control, which Braven saw as the same thing.
 On asks for the `manage` scope and off sends `hide`. The server and Tubs

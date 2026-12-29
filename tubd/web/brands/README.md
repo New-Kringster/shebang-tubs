@@ -1,9 +1,11 @@
 # Brand marks
 
 Cloudflare, Nginx Proxy Manager, Caddy, Traefik, Clerk, Google, GitHub, Apple,
-Discord, MQTT and WebRTC are from Simple
+Discord, MQTT, WebRTC, and the assistants agents run in (Claude, OpenAI, Gemini,
+Cursor, GitHub Copilot, OpenCode) are from Simple
 Icons (https://simpleicons.org), released under CC0 1.0. Each mark is the
-trademark of its owner and is shown only to name the service tubd connects to.
+trademark of its owner and is shown only to name the service tubd connects to,
+or the assistant that connects to it.
 shebang.svg (and sherlock.svg, the same mark) is shebang's own icon, redrawn as
 shapes from SheBang_Icon_Light.png. custom.svg is drawn for tubd, and so are the Shebang services marks:
 tubsdev.svg (the shebang mark with .dev over it), inbox.svg, status.svg,

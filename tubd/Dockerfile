@@ -33,8 +33,9 @@ RUN set -e; npm i --silent --no-save workerd@1.20261209.1 esbuild@0.28.2; mkdir 
 
 # tubd with everything but the site runtime and the mesh's clients: what `slim` and the whole image have in common.
 FROM node:22-alpine AS base
-# docker CLI + compose + buildx to drive the host's Docker; 7-Zip for tub zips and snapshots; git for history and GitHub.
-RUN apk add --no-cache docker-cli docker-cli-compose docker-cli-buildx 7zip git
+# docker CLI + compose + buildx to drive the host's Docker; 7-Zip for tub zips and snapshots; git for history and GitHub;
+# ssh-keygen to sign agents' SSH certificates (src/ssh.ts).
+RUN apk add --no-cache docker-cli docker-cli-compose docker-cli-buildx 7zip git openssh-keygen
 # Railpack plans apps that arrive without a Dockerfile or compose file (build packs).
 # Keep its version in step with RAILPACK_VERSION in src/buildpacks.ts.
 ARG TARGETARCH

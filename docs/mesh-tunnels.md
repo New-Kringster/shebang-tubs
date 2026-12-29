@@ -1,10 +1,10 @@
 # Sharing a Shebang MESH tunnel
 
-Both participants enable Shebang Connect in Settings → Sharing. Each can use a private head or the hosted Shebang MESH head. For a private head, enable Connect on the instance running that head. Existing devices keep their addresses and enrollment.
+Both participants enable Shebang Connect in Fleet → Sharing. Each can use a private head or the hosted Shebang MESH head. For a private head, enable Connect on the instance running that head. Existing devices keep their addresses and enrollment.
 
 Connect brokers the one-time invitation, exchanges WireGuard public keys and endpoints, and synchronizes the names of shared devices, rules and optional instructions. Private heads send traffic directly over WireGuard. Allow UDP on the head’s configured port and check public reachability. The broker uses the public IP observed on the Connect request. If both heads are behind restrictive NAT or firewalls, pairing can work while packets cannot get through. Connect does not relay those packets.
 
-1. Open Network center → Tunnel. Give the tunnel a name and create a code. Send the code privately. It expires after 15 minutes and works once.
+1. Open Fleet → Network → Tunnel. Give the tunnel a name and create a code. Send the code privately. It expires after 15 minutes and works once.
 2. Your friend chooses Tunnel → I have a code. Both sides can see the tunnel name and the other account’s profile photo.
 3. Drag a cable from a device or a VLAN to the tunnel and confirm. On a small screen, open Tunnel, choose the tunnel name and use the device selector. Sharing a VLAN includes future devices that join it. A device attachment follows that device when it moves between eligible VLANs.
 4. Open the tunnel to see shared device names and mesh IPs. Only the receiving owner can allow new connections to their side. Enter ports such as `443/tcp, 53/udp` or `icmp` and save. Leaving the list empty blocks incoming connections. Each direction is independent. Use the displayed mesh IP to reach a service.

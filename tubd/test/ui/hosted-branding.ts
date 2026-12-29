@@ -10,7 +10,7 @@ try {
     page.setDefaultTimeout(6000);
     page.on('pageerror',e=>console.error(e.message));
     await page.context().addCookies([{name:'mock',value:'relay-hosted',url:mock.url}]);
-    await page.goto(mock.url+'/#/settings/mesh');
+    await page.goto(mock.url+'/#/settings/relay');
     // What Shebang runs says so once, in the popup its row opens.
     for(const key of ['mqtt','turn','ports']){
       await page.click('[data-service='+key+'] .svc-name');

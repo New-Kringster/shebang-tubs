@@ -194,7 +194,7 @@ export function liveScreens({ api, esc, icon, button, primary, getState, act, co
     const seen = lastSeen.get(m.id);
     const last = latest(m.id) && seen ? 'Showing what it reported ' + ago(seen).toLowerCase() + '. ' : '';
     if (m.access === 'off' || status === 'private') return row('lock-keyhole', 'Remote control is off on ' + esc(m.name),
-      'To turn it back on, open Settings → Connect on ' + esc(m.name) + ' itself.');
+      'To turn it back on, open Fleet → Connect on ' + esc(m.name) + ' itself.');
     if (status === 'offline') return m.owned && ['stopped', 'error'].includes(state.computer?.stage)
       ? row('power', 'Tubs is stopped on this computer', 'Your apps may still be running.', primary(state.computer.stage === 'error' ? 'checkHere' : 'startHere', 'Start Tubs', 'play'))
       : row('cloud-off', 'Can’t reach ' + esc(m.name), last + 'Tubs keeps trying in the background.');

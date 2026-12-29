@@ -66,7 +66,7 @@ with `TUBD_DIR=$HOME/testtub`, `TUBD_PORT=7071`,
 
 ## Host a fleet relay
 
-In **Settings → Mesh**, copy the setup prompt for your agent. A Linux server
+In **Settings → App services**, copy the setup prompt for your agent. A Linux server
 with a public IPv4 address and a DNS name can run the same Tubs image as
 your nodes and provide a WireGuard mesh, MQTT, TURN and TCP or UDP port
 forwarding. Use `relay: [mqtt, turn]` in tub.yaml for apps that need these
@@ -354,7 +354,7 @@ and the rest under "Coming soon", so they stay on the list until they ship.
   average uptime. Visits are counted on the owner's machine, and each tub's
   own Settings turn that on or off. What Braven gets is in `docs/telemetry.md`.
 - **tubs mesh**: a private network across the owner's machines. Switch it
-  on in Settings > Mesh and every tub with a web app gets a
+  on in Fleet > Network and every tub with a web app gets a
   machine of its own on the network, new tubs too (a tub's Mesh panel keeps
   one off): it
   reaches the owner's other mesh tubs by name (`<tub>-<instance>.tubs.internal`,
@@ -362,9 +362,9 @@ and the rest under "Coming soon", so they stay on the list until they ship.
   sign-in: tubd asks shebang services for a one-time key with the owner's
   account. Direct connections between machines are unlimited; traffic that
   has to go through Shebang's relay is limited to 10 Mbit/s per machine (up to
-  100 machines per account). Settings > Mesh lists the machines and can
+  100 machines per account). Fleet > Network lists the machines and can
   remove one.
-  The mesh doesn't have to go through Shebang: in Settings > Mesh the owner
+  The mesh doesn't have to go through Shebang: in Fleet > Network the owner
   can make **this instance the head** (give the address and UDP port
   machines reach it at; forward that port on a home router for machines
   outside your network), then hand out join codes for laptops, servers or

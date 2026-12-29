@@ -1,9 +1,14 @@
 {
   "name": "shebang-tubs",
-  "version": "0.54.2",
+  "version": "0.57.1",
   "description": "Command-line tool for AI agents working with a shebang tubs instance (tubd): device-flow login, deploys, logs, exports.",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/New-Kringster/shebang-tubs.git",
+    "directory": "cli"
+  },
   "bin": {
     "shebang-tubs": "./src/cli.js",
     "tubs": "./src/cli.js"

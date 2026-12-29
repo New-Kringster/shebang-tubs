@@ -459,6 +459,25 @@ What an agent may run follows the access mode: full (everything) or scoped (its 
 
 - `id` (string, path): the request
 
+### `GET /v1/ssh/self`
+
+`ssh.self`: For the calling agent: {state: on|waiting|off|unknown, machines: [{name, user, os, ssh, sudo}]}. `shebang-tubs ssh` shows it.
+
+### `POST /v1/ssh/self`
+
+`ssh.enroll`: Used by the command line tool, which gathers what it needs when it signs in and keeps it current by itself. -> {authority, principal, machine, state}. A new agent waits until the owner allows it.
+
+- `publicKey` (string, body): the agent's ed25519 public key
+- `machine` (object, body): what the machine is
+- `previous` (string, body, optional): the agent key this sign-in replaces
+- `auto` (boolean, body, optional): the tool updating itself: never brings back a machine the owner removed
+
+### `POST /v1/ssh/self/certificate`
+
+`ssh.certificate`: Used by `shebang-tubs ssh <machine>`: a certificate for one machine that lasts five minutes, with its addresses and host keys.
+
+- `machine` (string, body): its name
+
 ## Apps (`apps`)
 
 Deploy, run, logs, addresses, files, snapshots, history, limits.
@@ -1673,6 +1692,31 @@ Approve, scope and revoke them.
 
 - `id` (string, path): the agent
 - `approve` (boolean, body): give it or not
+
+### `GET /v1/ssh`
+
+`ssh.list`: Machines agents run on, and each agent's access to the others: {machines: [{id, name, user, os, root, docker, sshd, waiting, instance?}], agents: [{id, name, machine?, state, access: {<machine id>: {ssh, sudo}}}]}. instance is here for the machine this instance runs on, or the id of the fleet worker there.
+
+### `POST /v1/ssh/agents/:id/allow`
+
+`ssh.allow`: Owner only. Adds the agent's machine, and turns on SSH both ways between it and the others. Sudo stays off.
+
+- `id` (string, path): the agent
+
+### `PUT /v1/ssh/agents/:id/machines/:machine`
+
+`ssh.set`: Owner only. ssh and sudo for one agent on one machine. Sudo needs SSH. On a machine whose account is root they are one switch.
+
+- `id` (string, path): the agent
+- `machine` (string, path): the machine's id
+- `ssh` (boolean, body, optional): may connect
+- `sudo` (boolean, body, optional): may use sudo there
+
+### `DELETE /v1/ssh/machines/:id`
+
+`ssh.machine.remove` (destructive): Owner only. No agent can open it any more, and agents on it open nothing until allowed again, which also brings it back.
+
+- `id` (string, path): the machine's id
 
 ## The owner's own account (`owner`)
 

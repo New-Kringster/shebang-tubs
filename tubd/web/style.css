@@ -832,31 +832,9 @@ input.switch:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px;
 .agent-main { display: grid; gap: 2px; flex: 1; min-width: 0; }
 .agent-main strong { overflow-wrap: anywhere; }
 .agent-none { margin: 0; }
-.agent-host { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-top: 14px; overflow-wrap: anywhere; }
-.agent-host .group-head, .agent-host p { margin: 0; }
 .wizard .agent-list:has(.agent-none), .agent-card > .row .muted:empty { display: none; }
-.agent-host .host-key { font-size: 14px; }
-.agent-host .host-key summary { cursor: pointer; }
-.agent-host .host-key[open] { border-radius: var(--r-md); background: var(--well); padding: 12px 14px; }
-.agent-host .host-key span { display: block; margin-block: 6px 2px; }
-.agent-host code { font-size: 13px; color: var(--ink-2); }
-.wizard .agent-host { border-top: 1px solid var(--edge); padding-top: 12px; gap: 8px; }
-.agent-host .host-choices { border: 1px solid var(--edge); border-radius: var(--r-md); padding-inline: 14px; }
-.agent-host .host-choices label { align-items: center; justify-content: space-between; padding-block: 12px; gap: 14px; font-size: 14px; font-weight: 550; }
-.host-choices label + label { border-top: 1px solid var(--edge); }
-.host-choices input:disabled { cursor: default; opacity: .65; }
-.agent-host label { display: flex; align-items: baseline; gap: 8px; cursor: pointer; }
-.agent-host label:has(:disabled) { color: var(--ink-3); cursor: default; }
-.agent-host input { margin: 0; flex: none; accent-color: var(--ok); }
-.agent-host [role=status]:empty, .agent-host .row:empty, .host-warning:empty { display: none; }
-.agent-host .host-warning:not(:empty) { display: grid; gap: 6px; padding: 12px 14px; border: 1px solid color-mix(in oklab, var(--warn) 45%, transparent); border-radius: var(--r-md); background: color-mix(in oklab, var(--warn) 6%, transparent); font-size: 14px; }
-.host-warning strong { color: var(--warn); }
-.host-warning label { margin-top: 3px; font-weight: 600; }
-.agent-host .btn { white-space: normal; }
 @media (max-width: 600px) {
   .wizard .agent-card .kind-body { padding: 9px 12px; gap: 2px; }
-  .agent-host .host-choices { padding-inline: 12px; }
-  .agent-host .host-choices label { padding-block: 10px; gap: 8px; font-size: 13px; text-wrap: balance; }
   .wizard .agent-row { flex-wrap: wrap; gap: 8px; }
   .wizard .agent-main { flex: 1 0 calc(100% - 54px); }
   .wizard .agent-row .btn:first-of-type { margin-left: auto; }
@@ -1320,8 +1298,13 @@ body dialog.popup.folder-dialog.dealing, .dealing > .folder-tiles { overflow: vi
 .sys-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .sys-grid-line { stroke: var(--edge); stroke-width: 1; }
 .sys-line { fill: none; stroke: var(--k); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-.sys-fill { fill: color-mix(in oklab, var(--k) 8%, transparent); stroke: none; }
 .sys-graph { margin-top: 6px; }
+/* Zooming to another range: where the shorter one sits in the longer one. It fades once the zoom is done. */
+.sys-part { position: absolute; top: 0; bottom: 0; right: 0; min-width: 2px; background: oklch(1 0 0 / 0.09); box-shadow: inset 1px 0 var(--ink-3); opacity: 0; transition: opacity 700ms var(--ease); pointer-events: none; }
+.sys-part.on { opacity: 1; transition-duration: 120ms; }
+/* A range that is slow to arrive dims the one on screen. */
+:is(.mx-grid, .history-plot) .sys-graph { transition: opacity 200ms; }
+:is(.mx-grid, .history-plot)[aria-busy="true"] .sys-graph { opacity: 0.4; transition-delay: 250ms; }
 .sys-cross { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--edge-hi); pointer-events: none; }
 .sys-dot { position: absolute; width: 10px; height: 10px; border-radius: 50%; background: var(--k); box-shadow: 0 0 0 2px var(--surface); translate: -50% -50%; pointer-events: none; }
 .sys-tip { position: absolute; top: 6px; margin-left: 12px; display: grid; gap: 3px; min-width: 110px; padding: 8px 10px; border-radius: var(--r-sm); background: var(--raised); border: 1px solid var(--edge-hi); font-size: 12px; pointer-events: none; z-index: 2; box-shadow: 0 10px 30px -12px oklch(0 0 0 / 0.8); }
@@ -1359,7 +1342,7 @@ body dialog.popup.folder-dialog.dealing, .dealing > .folder-tiles { overflow: vi
   .sys-body { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); align-items: start; column-gap: 28px; }
 }
 @media (prefers-reduced-motion: reduce) { .gauge-fill, .gauge-rest, .split-seg { transition: none; } }
-@media (forced-colors: active) { .sys-line, .gauge-fill { stroke: CanvasText; } .gauge-rest { stroke: GrayText; } .sys-fill { fill: none; } .seg-tubs, .key-tubs i { background: CanvasText; } .seg-system, .key-system i { background: GrayText; } }
+@media (forced-colors: active) { .sys-line, .gauge-fill { stroke: CanvasText; } .gauge-rest { stroke: GrayText; } .seg-tubs, .key-tubs i { background: CanvasText; } .seg-system, .key-system i { background: GrayText; } }
 
 /* The mesh switch in Settings: progress while tubs join, and what went wrong. */
 .mesh-sync { display: grid; gap: 8px; }

@@ -11,6 +11,9 @@ From `tubd/`:
 - `npm test` and `npm run typecheck` after any change.
 - `node test/edge-docker.ts` and `node test/auth-docker.ts` after changing
   tunnels, addresses or sign-in (real Docker, fake Cloudflare and providers).
+- `node test/ssh-docker.ts` after changing agents' SSH (real Docker: sshd, sudo
+  and certificates between throwaway machines).
+- `node test/ui/agents-map-flow.ts` after changing the Agents map.
 - `node test/github-docker.ts` after changing deploys, history, snapshots or
   GitHub (real Docker, fake GitHub).
 - `node test/console-docker.ts` after changing the console, the host tools

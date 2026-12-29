@@ -168,7 +168,7 @@ export function onboarding({ icon, esc, button, primary, submit, logo, scene, te
         <input type="${remote ? 'url' : 'password'}" required name="address" autocomplete="off" maxlength="1024" spellcheck="false"
           placeholder="${remote ? 'https://studio.example.com' : 'Paste the invitation link'}"></label>
       <small>${remote ? 'Sign in on the leader’s dashboard to open it here.' :
-        'On your leader, open Settings → Connect → Invite a device. The link works once.'}</small>
+        'On your leader, open Fleet → Connect → Invite a device. The link works once.'}</small>
       ${submit(remote ? 'Open leader' : 'Continue')}</form>`);
   }
 

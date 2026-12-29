@@ -141,6 +141,8 @@ export interface HandlerDeps {
   github?: Pick<GitHub, 'projectStar' | 'status' | 'check' | 'startDevice' | 'cancel' | 'useToken' | 'disconnect' | 'repos' | 'createRepo' | 'branches' | 'verifyHook'>;
   /** Agents that signed in with the command line tool, each with its own key. */
   agents?: Pick<AgentKeys, 'check' | 'start' | 'token' | 'pending' | 'approve' | 'deny' | 'list' | 'revoke'> & Partial<Pick<AgentKeys, 'setGrant' | 'ask' | 'answer' | 'setExpiry' | 'connectCode' | 'newConnectCode' | 'signIn'>>;
+  /** SSH between the machines agents run on. */
+  ssh?: import('./ssh.ts').AgentSsh;
   /** What agents asked to put in front of the owner (src/summon.ts). */
   summons?: import('./summon.ts').Summons;
   /** The instance's name, whether its dashboard opens from the internet, and what agents may do. */
@@ -637,7 +639,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
             });
           const register = () => done.register?.(token => deps.registerInstance?.(done.who.sub,token));
           mode = done.mode;
-          if (mode === 'fleet') return backTo(res, '/#/settings/connect');
+          if (mode === 'fleet') return backTo(res, '/#/fleet/connect');
           const started = Date.now();
           const account = shebangLabel(done.who);
           if (mode === 'link') {
@@ -655,7 +657,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: HandlerDe
           return backTo(res, '/#/');
         } catch (err) {
           if (!(err instanceof TubError || err instanceof AuthError)) console.error(err);
-          if ((mode as ShebangMode) === 'fleet') return backTo(res, '/#/settings/connect', 'Could not connect. Check the linked account and try again.');
+          if ((mode as ShebangMode) === 'fleet') return backTo(res, '/#/fleet/connect', 'Could not connect. Check the linked account and try again.');
           return backTo(res, mode === 'link' ? '/#/settings' : '/', (err as Error).message);
         }
       }
@@ -920,7 +922,7 @@ function identify(req: IncomingMessage, auth: Auth, agents?: Pick<AgentKeys, 'ch
   const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
   if (bearer) {
     if (auth.checkKey(bearer[1]!)) return { kind: 'key' };
-    const agent = agents?.check(bearer[1]!);
+    const agent = agents?.check(bearer[1]!, header(req, 'user-agent'));
     return agent ? { kind: 'key', agent } : 'bad-key';
   }
   const session = cookie(req, sessionName(req));

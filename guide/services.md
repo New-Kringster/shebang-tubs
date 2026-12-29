@@ -65,7 +65,7 @@ tubd can't give it to a tub yet: don't put `inbox` in `shebang:` until
 
 ## The mesh
 
-Set up a head in Settings > Mesh. On each participating instance, deploy the
+Set up a head in Fleet > Network. On each participating instance, deploy the
 tub, then run `mesh <tub> on` or use the switch in that tub’s settings.
 This opts in only that tub. A project name, a public port and pairing a
 worker with a controller all leave new tubs off the mesh.

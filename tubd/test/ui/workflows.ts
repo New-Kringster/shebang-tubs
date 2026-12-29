@@ -35,7 +35,7 @@ try {
       return img.naturalWidth>0;
     })));
     assert.equal(decoded.filter(Boolean).length,count);
-    await p.goto(mock.url+'/#/settings/mesh');
+    await p.goto(mock.url+'/#/settings/relay');
     await p.waitForSelector('.service-setup');
     assert.deepEqual(await p.locator('[data-section=relay] .svc-copy > strong').allTextContents(),['MQTT','TURN','Port relay','Email']);
     await p.click('[data-service=ports] .service-setup');

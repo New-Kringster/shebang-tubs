@@ -17,7 +17,7 @@ try {
         await route.fulfill({ json: { id: 't-studio' } });
       },
     );
-    await page.goto(mock.url + '/#/mesh');
+    await page.goto(mock.url + '/#/fleet/network');
     const frame = page.frameLocator('iframe.mesh-editor');
     await frame.locator('.tunnel-body').click();
     await frame.getByText('View instructions').click();

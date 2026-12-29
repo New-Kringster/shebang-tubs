@@ -292,8 +292,9 @@ export async function checkDashboard(dir, flags, binary) {
     await shoot('terminal');
     await run("document.querySelector('dialog[open]').close()");
     await run("document.cookie='mock=mesh-own; path=/'; location.reload()");
-    await ready('#network-center[href="#/mesh"]');
     await page.locator('nav [data-nav=mesh]').click();
+    await ready('.am-card');
+    await run("location.hash = '#/fleet/network'");
     await ready('iframe.mesh-editor');
     await wait(() => run("!!document.querySelector('iframe.mesh-editor').contentDocument?.querySelector('.router')"));
     await shoot('network');

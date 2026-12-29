@@ -17,10 +17,9 @@ try {
       }
       await route.fulfill({json:{configured:Object.keys(flags),switches:flags,members:[],targets:[],beta:true,tls:false}});
     });
-    await p.goto(mock.url+'/#/settings/mesh');
-    await p.waitForSelector('.mesh-current');
+    await p.goto(mock.url+'/#/settings/relay');
     await p.waitForSelector('[data-service=ports] [role=switch]');
-    assert.equal(await p.locator(':is([data-section=mesh], [data-section=relay]) .svc-inc [role=switch]').count(),4);
+    assert.equal(await p.locator('[data-section=relay] .svc-inc [role=switch]').count(),3);
     for (const service of ['mqtt','turn','ports','mqtt','ports','turn']) {
       const sw=p.locator('[data-service='+service+'] [role=switch]');
       const on=await sw.isChecked();
@@ -28,7 +27,7 @@ try {
       await p.waitForSelector('[data-service='+service+'] input'+(on?':not(:checked)':':checked'));
       for(const key of Object.keys(flags)) assert.equal(await p.locator('[data-service='+key+'] input').isChecked(),flags[key]);
     }
-    console.log('PASS',width,'Four service switches');
+    console.log('PASS',width,'Three service switches');
     await p.close();
   }
 } finally {await browser.close();await mock.close();}

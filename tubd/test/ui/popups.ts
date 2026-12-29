@@ -74,11 +74,14 @@ try {
     await gone();
 
     // The network editor's popups follow the same rules.
-    await page.goto(mock.url + '/#/mesh');
+    await page.goto(mock.url + '/#/fleet/network');
     const frame = page.frameLocator('iframe.mesh-editor');
     const inner = frame.locator('dialog.dialog');
-    const area = (await page.locator('iframe.mesh-editor').boundingBox())!;
-    const beside = () => page.mouse.click(area.x + area.width / 2, area.y + 8);
+    // Measured at each press: on a phone the page scrolls to show the popup whole.
+    const beside = async () => {
+      const area = (await page.locator('iframe.mesh-editor').boundingBox())!;
+      await page.mouse.click(area.x + area.width / 2, area.y + 8);
+    };
     await frame.getByRole('button', { name: 'New VLAN', exact: true }).click();
     await inner.getByLabel('Name').fill('lab');
     await beside();

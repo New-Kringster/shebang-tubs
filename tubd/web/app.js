@@ -5,6 +5,7 @@
 
 import { endpointPicker, rackColor, vlanInk } from './mesh/vlan.js';
 import { area as dotArea, color, colors, cores as coreSquares, days as dotDays, dissolve, Dots, play, ring, ripples, still, tank, TANK } from './dots.js';
+import { blend, ease, lineOf, read, within, zoom } from './zoom.js';
 import { nightfall } from './night.js';
 import { crossing, picture } from './pictures.js';
 import { hoursDial, localMinutes, timeOfDay } from './dial.js';
@@ -16,7 +17,7 @@ import { pressure, pressureBands } from './pressure.js';
 import { aquarium } from './aquarium.js';
 import { desktopTools } from './desktop-tools.js';
 import { serviceTerms, termsUpdates, termsVersion } from './services-terms.js';
-import { agentHostPanel } from './agent-host.js';
+import { agentsMap } from './agents-map.js';
 import { FULL, LIGHT } from './logos.js';
 import { drawGraph, longAgo, placeRows } from './deploy-graph.js';
 import { dustbin } from './bin.js';
@@ -41,7 +42,7 @@ import { summoner } from './summon.js';
  * @typedef {{ domain: string, name: string, connected: boolean, agreed: boolean, account: boolean, beta?: boolean, mobile?: boolean }} Relay
  * @typedef {{ name: string, host?: string, also?: string, public: boolean, state: 'reserved' | 'taken' | 'waiting' | 'unavailable', error?: string }} DashAddr
  * @typedef {{ groups: string[], secrets: boolean }} Grant
- * @typedef {{ id: string, name: string, prefix: string, createdAt: string, lastUsedAt?: string, grant?: Grant, asked?: Grant & { why?: string, at: string } }} AgentKey
+ * @typedef {{ id: string, name: string, prefix: string, createdAt: string, lastUsedAt?: string, tools?: Record<string, string>, grant?: Grant, asked?: Grant & { why?: string, at: string } }} AgentKey
  * @typedef {{ mode: 'full' | 'scoped', chosen: boolean, groups: { id: string, words: string }[], defaultGrant: Grant }} Access
  * @typedef {{ userCode: string, name: string, url: string, createdAt: string, expiresAt: string }} PendingLogin
  * @typedef {{ domain: string, via: 'login' | 'sign-in' | 'token' | 'relay', tunnelName: string, status?: string, connections?: number, edges?: { colo: string, since?: string }[], connector?: string, error?: string }} TunnelOne
@@ -403,6 +404,7 @@ const ICONS = {
   back: ['M19 12H5', 'M12 19l-7-7 7-7'],
   refresh: ['M21 12a9 9 0 1 1-3-6.7', 'M21 3v6h-6'],
   calendar: [['r', 3, 5, 18, 16, 2], 'M3 10h18', 'M8 3v4', 'M16 3v4'],
+  ship: ['M12 10.2V14', 'M12 2v3', 'M19 13V7a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2v6', 'M19.4 20A11.6 11.6 0 0 0 21 14l-8.2-3.6a2 2 0 0 0-1.6 0L3 14a11.6 11.6 0 0 0 2.8 7.8', 'M2 21c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1s1.2 1 2.5 1c2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1'],
   network: ['M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4M6 16v-4h12v4'],
   laptop: [['r', 4, 4, 16, 13, 2], 'M4 17l-2 3h20l-2-3'],
   monitor: [['r', 2, 3, 20, 14, 2], 'M12 17v4M8 21h8'],
@@ -896,18 +898,19 @@ function sectioned(secs, hrefOf, label) {
  * under the other, two that are short (`half`) beside each other. A section stays a fold, open while its page shows and
  * closed otherwise, since that is what loads it and stops its polling.
  * An address may name a page or a section (#/settings/network,
- * #/settings/mesh); a section's opens its page there. On a phone
+ * #/settings/relay); a section's opens its page there. On a phone
  * #/settings is the menu alone, and a page has a way back to it.
  * A tub's Settings are the same thing at the tub's address (`at`), and its
- * Usage one page of it with no menu (`alone`).
+ * Usage one page of it with no menu (`alone`). Fleet's are tabs across the top
+ * (`tabs`), on a phone too, so there is no menu to come back to.
  * @param {{ id: string, title: string, icon: string, about: string, apart?: boolean, secs: { id: string, el: HTMLDetailsElement, half?: boolean }[] }[]} pages apart: set off from the ones before it
  * @param {Record<string, string>} words what a section is for, where its name does not say it
- * @param {{ at?: string, home?: string, label?: string, alone?: boolean }} [opts] at: what an address starts with; home: the menu's own address
+ * @param {{ at?: string, home?: string, label?: string, alone?: boolean, tabs?: boolean }} [opts] at: what an address starts with; home: the menu's own address
  */
-function settingsPages(pages, words, { at = '#/settings/', home = '#/settings', label = 'Settings', alone = false } = {}) {
+function settingsPages(pages, words, { at = '#/settings/', home = '#/settings', label = 'Settings', alone = false, tabs = false } = {}) {
   const nav = h('nav', { class: 'set-nav', 'aria-label': label, hidden: alone });
   const stage = h('div', { class: 'sec-stage set-stage' });
-  const el = h('div', { class: alone ? 'settings-page alone' : 'settings-page' }, nav, stage);
+  const el = h('div', { class: `settings-page${alone ? ' alone' : tabs ? ' tabbed' : ''}` }, nav, stage);
   /** @type {(typeof pages)[number] | undefined} */
   let shown;
   const views = new Map(pages.map((page) => {
@@ -935,7 +938,8 @@ function settingsPages(pages, words, { at = '#/settings/', home = '#/settings', 
       sec.el.addEventListener('foldstatus', sync);
       // The address follows the section being used, so a reload or a copied link comes back to it.
       sec.el.addEventListener('focusin', () => {
-        if (shown !== page || !(location.hash + '/').startsWith(at)) return;
+        // A tab with one section keeps its own address, which may say more.
+        if (shown !== page || !(location.hash + '/').startsWith(at) || tabs && page.secs.length === 1) return;
         shownHash = at + sec.id;
         if (location.hash !== shownHash) history.replaceState(history.state, '', shownHash);
       });
@@ -951,7 +955,7 @@ function settingsPages(pages, words, { at = '#/settings/', home = '#/settings', 
     sync();
     nav.append(link);
     const view = h('section', { class: 'set-page', hidden: true, dataset: { page: page.id } },
-      alone ? null : h('header', { class: 'set-head' }, h('a', { class: 'set-back', href: home }, icon('chevron', 17), 'Settings'), heading),
+      alone || tabs ? null : h('header', { class: 'set-head' }, h('a', { class: 'set-back', href: home }, icon('chevron', 17), 'Settings'), heading),
       ...page.secs.map((x) => x.el));
     stage.append(view);
     return [page, { link, view, heading }];
@@ -978,7 +982,7 @@ function settingsPages(pages, words, { at = '#/settings/', home = '#/settings', 
     const page = pages.find((x) => x.id === id || x.secs.some((sec) => sec.id === id)) ?? pages[0];
     const view = views.get(page);
     if (!view) return;
-    el.classList.toggle('at-menu', !id && !alone);
+    el.classList.toggle('at-menu', !id && !alone && !tabs);
     if (shown !== page) {
       shown = page;
       for (const [other, v] of views) {
@@ -995,7 +999,7 @@ function settingsPages(pages, words, { at = '#/settings/', home = '#/settings', 
     settle++;
     if (target) hold(target);
     else if (focus) window.scrollTo({ top: 0 });
-    if (focus && !(alone && !target)) (target?.querySelector('summary') ?? (id ? view.heading : view.link)).focus({ preventScroll: true });
+    if (focus && !(alone && !target)) (target?.querySelector('summary') ?? (id && !tabs ? view.heading : view.link)).focus({ preventScroll: true });
   };
   /** Off the screen: nothing on it loads or polls. */
   const close = () => {
@@ -3843,7 +3847,7 @@ function projectHosts(project) {
 /** @type {IconLook | undefined} */
 let homeProfile;
 let homeName = '';
-/** @typedef {{name:string, profile?:IconLook, tubs?:{name:string,mesh?:string}[]}} ProfilePeer */
+/** @typedef {{id?:string, name:string, url?:string, online?:boolean, version?:string, profile?:IconLook, tubs?:{name:string,mesh?:string}[]}} ProfilePeer */
 /** @typedef {{instances?:ProfilePeer[], workers?:ProfilePeer[]}} ProjectFleet */
 
 /** Load portraits independently so an unreachable worker never holds up the page. */
@@ -3867,7 +3871,11 @@ function peerLook(host, fleet) {
   const workers = fleet.workers?.filter(w => w.name === host.name && w.profile && Array.isArray(w.tubs) && w.tubs.some(t =>
     t.mesh && host.parts.some(p => p.part === t.name && p.machine === t.mesh))) ?? [];
   const peers = workers.length ? workers : fleet.instances?.filter(i => i.name === host.name) ?? [];
-  const look = peers.length === 1 ? peers[0]?.profile : undefined;
+  return peers.length === 1 ? safeLook(peers[0]?.profile) : undefined;
+}
+
+/** @param {IconLook} [look] @returns {IconLook | undefined} */
+function safeLook(look) {
   // Remote profiles are data, never CSS declarations or URLs to fetch.
   const color = look?.color && /^#(?:[a-f\d]{3}|[a-f\d]{6})$/i.test(look.color) ? look.color : undefined;
   if (typeof look?.iconUrl === 'string' && look.iconUrl.length < 700000 && /^data:image\/(png|jpeg|webp|svg\+xml);base64,[A-Za-z0-9+/]+=*$/.test(look.iconUrl))
@@ -4077,10 +4085,15 @@ const TUB_SECTION_NAMES = /** @type {[string, string, string?][]} */ ([
 ]);
 /** Settings' sections, in words. */
 const SETTINGS_NAMES = /** @type {[string, string][]} */ ([
-  ['updates', 'Updates'], ['connect', 'Connect'],
+  ['updates', 'Updates'],
   ['public', 'Web addresses'], ['signin', 'Sign-in for your apps'], ['services', 'Shebang services'],
   ['account', 'Your account'], ['github', 'GitHub'], ['snapshots', 'Snapshots'], ['offsite', 'Off-site copies'],
-  ['rules', 'House rules'], ['keys', 'Shared keys'], ['mesh', 'Mesh'], ['relay', 'App services'], ['sharing','Sharing'], ['disks', 'Disks'], ['agents', 'Connected agents'], ['key', 'Instance API key'], ['about', 'About this instance'], ['profile', 'Name and icon'],
+  ['keys', 'Shared keys'], ['relay', 'App services'], ['disks', 'Disks'], ['about', 'About this instance'], ['profile', 'Name and icon'],
+]);
+
+/** What Fleet holds, for the search box and for links to where it was before. */
+const FLEET_NAMES = /** @type {[string, string][]} */ ([
+  ['agents', 'Machines and agents'], ['connect', 'Connect'], ['rules', 'House rules'], ['key', 'Instance API key'], ['mesh', 'Mesh'], ['sharing', 'Sharing'],
 ]);
 
 /** @typedef {{ label: string, sub?: string, ic: string, words: string, go: () => void, rank: number, tool?: string }} GoItem */
@@ -4136,11 +4149,13 @@ function openGoTo() {
     { label: 'Tubs', ic: 'grid', words: 'tubs apps all', go: to('#/tubs'), rank: 0 },
     { label: 'Metrics', sub: 'This machine\'s CPU, memory, load and disk over the last week', ic: 'chart', words: 'metrics usage monitoring cpu memory load disk graph over time', go: to('#/metrics'), rank: 0 },
     { label: 'Templates', sub: 'Ready-made apps to deploy', ic: 'box', words: 'templates apps ready-made catalogue install new', go: to('#/templates'), rank: 0 },
+    { label: 'Fleet', sub: 'Machines, agents, private network and sharing', ic: 'ship', words: 'fleet machines agents ssh sudo network center map vlan connect sharing', go: to('#/fleet'), rank: 0 },
     { label: 'Settings', ic: 'gear', words: 'settings', go: to('#/settings'), rank: 0 },
     { label: 'Deploy a tub zip or compose file', ic: 'upload', words: 'deploy upload new zip compose add', go: () => deployDialog(), rank: 1 },
     { label: 'Deploy from GitHub', ic: 'github', words: 'deploy github repository repo git new', go: () => sourceDialog(undefined, undefined), rank: 1 },
     { label: 'Activity', sub: 'Every change, by you or an agent', ic: 'clock', words: 'activity changes receipts history log', go: () => openReceipts(), rank: 1 },
     ...SETTINGS_NAMES.map(([id, w]) => ({ label: w, sub: 'Settings', ic: 'gear', words: `settings ${w} ${id} ${SETTINGS_WORDS[id] ?? ''}`, go: to(`#/settings/${id}`), rank: 2 })),
+    ...FLEET_NAMES.map(([id, w]) => ({ label: w, sub: 'Fleet', ic: 'ship', words: `fleet settings ${w} ${id} ${SETTINGS_WORDS[id] ?? ''}`, go: to(`#/fleet/${id}`), rank: 2 })),
     { label: 'Show aquarium', sub: 'Settings', ic: 'gear', words: 'settings show aquarium background fish animation moving seaweed', go: to('#/settings/profile'), rank: 2 },
   ]);
   // Only a matching Desktop host provides these destinations. Keep the
@@ -6255,27 +6270,11 @@ function meshAdminHub(head) {
  * @param {MeshHeadView | null} head @param {Instance} inst @param {ShebangServicesStatus | null} st */
 function networkCenterUrl(head, inst, st) {
   if (!inst.mesh?.on && !head?.own.on) return '';
-  if (head?.choice.kind === 'join' || (head?.choice.kind === 'own' && head.own.on)) return '#/mesh';
+  if (head?.choice.kind === 'join' || (head?.choice.kind === 'own' && head.own.on)) return '#/fleet/network';
   if (head?.choice.kind === 'shebang' && head.choice.via === 'hub' && st?.connected && inst.services?.agreed) {
-    return '#/mesh';
+    return '#/fleet/network';
   }
   return '';
-}
-
-/** Keep mesh setup reachable when this instance cannot administer the head.
- * @param {string} url */
-function setNetworkNav(url) {
-  const link = document.getElementById('network-center');
-  if (link instanceof HTMLAnchorElement) link.href = url || '#/settings/mesh';
-}
-
-/** @param {Instance} inst */
-async function loadNetworkNav(inst) {
-  /** @type {MeshHeadView | null} */
-  const head = await api('GET', '/v1/mesh/head').catch(() => null);
-  const st = head?.choice.kind === 'shebang' && head.choice.via === 'hub'
-    ? await api('GET', '/v1/services').catch(() => null) : null;
-  setNetworkNav(networkCenterUrl(head, inst, st));
 }
 
 /** @param {MeshHeadChoice} choice */
@@ -6286,10 +6285,9 @@ function meshHeadName(choice) {
 }
 
 function meshOverview() {
-  const center = h('a', { class: 'network-center-link', href: '#/settings/mesh' }, icon('route'), 'Mesh');
+  const center = h('a', { class: 'network-center-link', href: '#/fleet/network' }, icon('route'), 'Mesh');
   const body = h('div', { class: 'mesh-body' }, skelRows(2));
-  const el = h('section', { class: 'panel ov-mesh' }, h('div', { class: 'ov-head' }, h('h2', {}, center),
-    h('a', { class: 'ov-more', href: '#/settings/mesh', 'aria-label': 'Mesh settings', 'data-tip': 'Settings' }, icon('gear', 17))), body);
+  const el = h('section', { class: 'panel ov-mesh' }, h('div', { class: 'ov-head' }, h('h2', {}, center)), body);
   /** @type {Tub[] | null} */
   let tubs = null;
   /** @type {Instance | undefined} */
@@ -6323,15 +6321,13 @@ function meshOverview() {
     }
     swap(notices,
       sync?.running ? pending(`${inst.mesh?.on ? 'Joining' : 'Leaving'}: ${sync.done} of ${sync.total}`) : null,
-      sync && Object.keys(sync.errors).length ? h('a', { class: 'small tone', href: '#/settings/mesh', dataset: { tone: 'warn' } }, 'Review mesh errors') : null);
+      sync && Object.keys(sync.errors).length ? h('a', { class: 'small tone', href: '#/fleet/network', dataset: { tone: 'warn' } }, 'Review mesh errors') : null);
   }
   const refresh = async () => {
     try {
       /** @type {[Instance, MeshHeadView | null, ShebangServicesStatus | null]} */
       const [info, hv, st] = await Promise.all([api('GET', '/v1/instance'), api('GET', '/v1/mesh/head').catch(() => null), api('GET', '/v1/services').catch(() => null)]);
       const url = networkCenterUrl(hv, info, st);
-      setNetworkNav(url);
-      center.href = url || '#/settings/mesh';
       if ((hv?.choice.kind ?? 'shebang') === 'shebang' && !url && !inServicesBeta(info, st)) {
         inst = undefined;
         return swap(body, h('p', { class: 'muted small' }, 'A private network across your tubs and machines. ', MESH_PICK));
@@ -6393,7 +6389,7 @@ function stressGauge(peak) {
  * A reading over time, with a crosshair that reads it off at any moment.
  * Gaps (tubd was not running) stay gaps. One line, so its widget's title
  * names it: no legend. By default a share, 0-100%; with `fmt` and `auto` any
- * figure, scaled to its highest.
+ * figure, scaled to its highest. Going to another range zooms to it.
  * @param {string} name @param {string} cls
  * @param {{ fmt?: (v: number) => string, auto?: boolean, unit?: number }} [opts] unit: the scale rounds in these (1024 ** 2 for memory)
  */
@@ -6401,16 +6397,17 @@ function sysGraph(name, cls, opts = {}) {
   const fmt = opts.fmt ?? ((/** @type {number} */ v) => `${Math.round(v)}%`);
   const svg = svgEl('svg', { viewBox: '0 0 100 100', preserveAspectRatio: 'none', class: 'sys-svg', 'aria-hidden': 'true' });
   for (const y of [0, 50, 100]) svg.append(svgEl('line', { x1: '0', x2: '100', y1: String(y), y2: String(y), class: 'sys-grid-line', 'vector-effect': 'non-scaling-stroke' }));
-  const fillArea = svgEl('path', { class: `sys-fill sys-${cls}` });
   const line = svgEl('path', { class: `sys-line sys-${cls}`, 'vector-effect': 'non-scaling-stroke' });
-  svg.append(fillArea, line);
+  svg.append(line);
   const cross = h('span', { class: 'sys-cross', hidden: true });
   const dot = h('span', { class: `sys-dot sys-${cls}`, hidden: true });
   const tip = h('div', { class: 'sys-tip', hidden: true });
   const empty = h('p', { class: 'sys-wait muted small', hidden: true }, 'Collecting: this fills in over the next few minutes.');
   // Solid at the line, and dots below it.
   const dots = new Dots(1, 1);
-  const area = h('div', { class: 'sys-area' }, dots.canvas, svg, cross, dot, tip, empty);
+  // While zooming, where the shorter range sits in the longer one.
+  const part = h('span', { class: 'sys-part' });
+  const area = h('div', { class: 'sys-area' }, part, dots.canvas, svg, cross, dot, tip, empty);
   const yTop = h('span', { class: 'sys-y', style: 'top: 0%' }, fmt(100));
   const yMid = h('span', { class: 'sys-y', style: 'top: 50%' }, fmt(50));
   const plot = h('div', { class: 'sys-plot', role: 'img' }, yTop, yMid, h('span', { class: 'sys-y', style: 'top: 100%' }, fmt(0)), area);
@@ -6419,28 +6416,67 @@ function sysGraph(name, cls, opts = {}) {
   const axis = h('div', { class: 'sys-x muted' }, from, mid, h('span', {}, 'now'));
   /** @type {number[]} */ let at = [];
   /** @type {number[]} */ let vals = [];
-  let t0 = 0, t1 = 1, top = 100, gapMs = 90_000;
+  /** @type {import('./zoom.js').Line} */ let shown = { at, vals, cut: [] };
+  let t0 = 0, t1 = 1, top = 100, moving = 0;
+  /** @type {number[]} */ let palette = [];
+  let wide = 0, tall = 0;
   const drawDots = () => {
-    const { clientWidth: wide, clientHeight: tall } = area;
+    // Measuring makes the browser lay the page out, so not on every frame of a zoom.
+    if (!moving) ({ clientWidth: wide, clientHeight: tall } = area);
     if (!wide || !tall) return;
-    dots.resize(wide, tall);
-    if (at.length > 1) {
-      let i = 0;
-      const data = Array.from({ length: dots.w }, (_, x) => {
-        const t = t0 + ((x + 0.5) / dots.w) * (t1 - t0);
-        while (i < at.length - 2 && /** @type {number} */ (at[i + 1]) < t) i++;
-        const a = /** @type {number} */ (at[i]), b = /** @type {number} */ (at[i + 1]), from = /** @type {number} */ (vals[i]);
-        return b - a > gapMs ? null : Math.min(top, from + (/** @type {number} */ (vals[i + 1]) - from) * Math.max(0, Math.min(1, (t - a) / (b - a || 1)))) / top;
-      });
-      dotArea(dots, data, tints(getComputedStyle(line).stroke));
+    if (Math.ceil(wide / dots.dot) !== dots.w || Math.ceil(tall / dots.dot) !== dots.h) dots.resize(wide, tall);
+    dots.clear();
+    if (shown.at.length > 1) {
+      if (!moving || !palette.length) palette = tints(getComputedStyle(line).stroke);
+      dotArea(dots, Array.from({ length: dots.w }, (_, x) => {
+        const v = read(shown, t0 + ((x + 0.5) / dots.w) * (t1 - t0));
+        return typeof v === 'number' ? Math.min(top, v) / top : null;
+      }), palette);
     }
     dots.show();
   };
-  new ResizeObserver(drawDots).observe(area);
+  new ResizeObserver(() => {
+    ({ clientWidth: wide, clientHeight: tall } = area);
+    drawDots();
+  }).observe(area);
   const xOf = (/** @type {number} */ t) => ((t - t0) / (t1 - t0 || 1)) * 100;
   const yOf = (/** @type {number} */ v) => 100 - (Math.min(v, top) / top) * 100;
+  /** Draws a line over a span, up to a top. @param {import('./zoom.js').Line} next @param {import('./zoom.js').Span} span @param {number} high */
+  const draw = (next, span, high) => {
+    [shown, t0, t1, top] = [next, span.from, span.to, high];
+    line.setAttribute('d', next.at.map((t, i) => `${next.cut[i] ? 'M' : 'L'}${xOf(t).toFixed(2)},${yOf(/** @type {number} */ (next.vals[i])).toFixed(2)}`).join(''));
+    // Figures roll when a reading changes. On the way to another range they count.
+    const write = moving ? (/** @type {HTMLElement} */ el, /** @type {string} */ text) => { if (el.textContent !== text) el.textContent = text; } : setText;
+    if (opts.auto) {
+      write(yTop, fmt(top));
+      write(yMid, fmt(top / 2));
+    }
+    from.textContent = agoShort(t1 - t0);
+    mid.textContent = t1 - t0 >= 20 * 60_000 ? agoShort((t1 - t0) / 2) : '';
+    drawDots();
+  };
+  /** From what is on screen to another range. @param {import('./zoom.js').Line} next @param {import('./zoom.js').Span} span @param {number} high */
+  const zoomTo = (next, span, high) => {
+    const before = { from: t0, to: t1 }, low = top;
+    const lines = blend(shown, next), spans = zoom(before, span);
+    const shorter = before.from > span.from ? before : span;
+    const began = performance.now();
+    // Two ranges of a new machine can hold the same readings.
+    const ratio = (t1 - t0) / (span.to - span.from);
+    part.classList.toggle('on', ratio > 1.1 || ratio < 0.9);
+    const step = (/** @type {number} */ time) => {
+      const p = Math.min(1, Math.max(0, (time - began) / 850)), far = ease(p), s = spans(far);
+      const seen = p === 1 ? next : within(lines(far), s);
+      // A peak that comes into view early raises the scale rather than running into its top.
+      draw(seen, s, p === 1 ? high : Math.max(low * (high / low) ** far, ...seen.vals));
+      part.style.left = `${Math.max(0, xOf(shorter.from))}%`;
+      moving = p === 1 ? 0 : requestAnimationFrame(step);
+      if (!moving) part.classList.remove('on');
+    };
+    moving = requestAnimationFrame(step);
+  };
   const readAt = (/** @type {number} */ clientX) => {
-    if (at.length < 2) return;
+    if (at.length < 2 || moving) return;
     const r = area.getBoundingClientRect();
     const t = t0 + ((clientX - r.left) / r.width) * (t1 - t0);
     let i = 0;
@@ -6461,46 +6497,33 @@ function sysGraph(name, cls, opts = {}) {
   area.addEventListener('pointerleave', leave);
   return {
     el: h('div', { class: 'sys-graph' }, plot, axis),
-    /** @param {number[]} times @param {number[]} values @param {number} [step] the time between points, ms (30 s unless longer) */
-    set(times, values, step = 30_000) {
+    /**
+     * @param {number[]} times @param {number[]} values @param {number} [step] the time between points, ms (30 s unless longer)
+     * @param {boolean} [ranged] these are of another range than the last ones
+     */
+    set(times, values, step = 30_000, ranged = false) {
       at = times;
       vals = values;
       const n = at.length;
+      cancelAnimationFrame(moving);
+      moving = 0;
+      part.classList.remove('on');
+      leave();
       empty.hidden = n >= 2;
       if (n < 2) {
+        shown = { at: [], vals: [], cut: [] };
         line.setAttribute('d', '');
-        fillArea.setAttribute('d', '');
         from.textContent = mid.textContent = '';
-        return;
+        return drawDots();
       }
-      if (opts.auto) {
-        const unit = opts.unit ?? 1;
-        top = niceTop(Math.max(...vals) / unit) * unit;
-        setText(yTop, fmt(top));
-        setText(yMid, fmt(top / 2));
-      }
-      t0 = /** @type {number} */ (at[0]);
-      t1 = /** @type {number} */ (at[n - 1]);
+      const unit = opts.unit ?? 1;
+      const high = opts.auto ? niceTop(Math.max(...vals) / unit) * unit : 100;
+      const span = { from: /** @type {number} */ (at[0]), to: /** @type {number} */ (at[n - 1]) };
       // More than three points' time between two: tubd was not running, so no line across it.
-      gapMs = Math.max(90_000, step * 3);
-      let d = '', fillD = '', run = '';
-      let runStart = 0;
-      for (let i = 0; i < n; i++) {
-        const x = xOf(/** @type {number} */ (at[i])).toFixed(2), y = yOf(/** @type {number} */ (vals[i])).toFixed(2);
-        const gap = i === 0 || /** @type {number} */ (at[i]) - /** @type {number} */ (at[i - 1]) > gapMs;
-        if (gap && run) fillD += `M${runStart},100${run}L${xOf(/** @type {number} */ (at[i - 1])).toFixed(2)},100Z`;
-        if (gap) { run = ''; runStart = Number(x); }
-        d += `${gap ? 'M' : 'L'}${x},${y}`;
-        run += `L${x},${y}`;
-      }
-      fillD += `M${runStart},100${run}L${xOf(t1).toFixed(2)},100Z`;
-      line.setAttribute('d', d);
-      fillArea.setAttribute('d', fillD);
-      from.textContent = agoShort(t1 - t0);
-      mid.textContent = t1 - t0 >= 20 * 60_000 ? agoShort((t1 - t0) / 2) : '';
-      plot.setAttribute('aria-label', `${name} over the last ${agoShort(t1 - t0).replace(' ago', '')}: now ${fmt(/** @type {number} */ (vals[n - 1]))}, lowest ${fmt(Math.min(...vals))}, highest ${fmt(Math.max(...vals))}.`);
-      if (!tip.hidden) leave();
-      drawDots();
+      const next = lineOf(at, vals, Math.max(90_000, step * 3));
+      plot.setAttribute('aria-label', `${name} over the last ${agoShort(span.to - span.from).replace(' ago', '')}: now ${fmt(/** @type {number} */ (vals[n - 1]))}, lowest ${fmt(Math.min(...vals))}, highest ${fmt(Math.max(...vals))}.`);
+      if (ranged && shown.at.length > 1 && area.clientWidth && !calm()) zoomTo(next, span, high);
+      else draw(next, span, high);
     },
   };
 }
@@ -6594,11 +6617,11 @@ function usageView(name, onData) {
       name ? null : current, g.el);
     return {
       el, current,
-      /** @param {number[]} at @param {(number | null)[]} vals @param {number} step @param {(v: number) => string} f */
-      set(at, vals, step, f) {
+      /** @param {number[]} at @param {(number | null)[]} vals @param {number} step @param {(v: number) => string} f @param {boolean} ranged */
+      set(at, vals, step, f, ranged) {
         // A reading that is missing at some point (a tub with no limit then) leaves a gap.
         const keep = vals.map((v, i) => [at[i], v]).filter((x) => x[1] !== null && x[1] !== undefined);
-        g.set(keep.map((x) => /** @type {number} */ (x[0])), keep.map((x) => /** @type {number} */ (x[1])), step);
+        g.set(keep.map((x) => /** @type {number} */ (x[0])), keep.map((x) => /** @type {number} */ (x[1])), step, ranged);
         const last = keep.at(-1)?.[1];
         setText(now, last === undefined || last === null ? '–' : f(last));
       },
@@ -6626,9 +6649,11 @@ function usageView(name, onData) {
   const body = h('div', { class: 'mx-body' }, skelRows(3));
   const el = h('div', { class: 'mx' }, h('div', { class: 'mx-bar' }, ranges, liveRow), body);
 
+  let drawn = '';
   const load = async () => {
+    const asked = range;
     /** @type {Usage} */
-    const u = await api('GET', `${path}?range=${range}`);
+    const u = await api('GET', `${path}?range=${asked}`);
     if (!grid.isConnected || body.classList.contains('missing')) {
       body.classList.remove('missing');
       swap(body, grid, note);
@@ -6636,19 +6661,24 @@ function usageView(name, onData) {
     const c = charts;
     // The machine's reading is of all its cores already; a tub's is of one.
     if (name && !machineCpus) countCores((await api('GET', '/v1/stats?machine=1').catch(() => null))?.machine);
-    c.cpu?.set(u.at, name ? u.cpuPercent.map((v) => v / (machineCpus || 1)) : u.cpuPercent, u.step, name ? share : pct);
+    // Another range was picked while this one was on its way.
+    if (asked !== range) return;
+    const ranged = drawn !== '' && drawn !== asked;
+    drawn = asked;
+    grid.removeAttribute('aria-busy');
+    c.cpu?.set(u.at, name ? u.cpuPercent.map((v) => v / (machineCpus || 1)) : u.cpuPercent, u.step, name ? share : pct, ranged);
     if (name) {
-      c.memory?.set(u.at, u.memoryBytes, u.step, mem);
+      c.memory?.set(u.at, u.memoryBytes, u.step, mem, ranged);
       const limited = u.memoryPercent.some((v) => v !== null);
       if (c.pressure) c.pressure.el.hidden = !limited;
-      if (limited) c.pressure?.set(u.at, u.memoryPercent, u.step, pct);
-      c.rx?.set(u.at, u.rxPerSecond ?? [], u.step, rate);
-      c.tx?.set(u.at, u.txPerSecond ?? [], u.step, rate);
+      if (limited) c.pressure?.set(u.at, u.memoryPercent, u.step, pct, ranged);
+      c.rx?.set(u.at, u.rxPerSecond ?? [], u.step, rate, ranged);
+      c.tx?.set(u.at, u.txPerSecond ?? [], u.step, rate, ranged);
       setText(note, limited ? 'CPU shows the share of all cores in use. Memory limits come from Settings › Limits or the tub’s containers.' : 'CPU shows the share of all cores in use. Memory has no limit.');
     } else {
-      c.memory?.set(u.at, u.memoryPercent, u.step, pct);
-      c.load?.set(u.at, u.load ?? [], u.step, (v) => v.toFixed(1));
-      c.disk?.set(u.at, u.diskPercent ?? [], u.step, pct);
+      c.memory?.set(u.at, u.memoryPercent, u.step, pct, ranged);
+      c.load?.set(u.at, u.load ?? [], u.step, (v) => v.toFixed(1), ranged);
+      c.disk?.set(u.at, u.diskPercent ?? [], u.step, pct, ranged);
       setText(note, u.memoryTotalBytes ? `Memory: of ${mem(u.memoryTotalBytes)}. Load: processes waiting for a core, over a minute.` : '');
     }
     const step = u.step >= 3600_000 ? 'hour' : u.step >= 60_000 ? `${Math.round(u.step / 60_000)} minutes` : '30 seconds';
@@ -6662,6 +6692,7 @@ function usageView(name, onData) {
   const reload = () => load().then(follow, (err) => {
     // Current machine readings come from stats and can outlive a failed history request.
     body.classList.toggle('missing', !name);
+    grid.removeAttribute('aria-busy');
     swap(body, name ? null : grid, errorBox(err));
   });
   ranges.addEventListener('change', (ev) => {
@@ -6672,6 +6703,7 @@ function usageView(name, onData) {
     liveBox.disabled = !short;
     liveRow.hidden = !short;
     live = short && liveBox.checked;
+    grid.setAttribute('aria-busy', 'true');
     void reload();
   });
   liveBox.addEventListener('change', () => {
@@ -6803,6 +6835,9 @@ function usageHistory(initial, history) {
   let selected = initial, range = '2h', revision = 0;
   /** @type {Map<string, Usage>} */
   const cache = new Map();
+  /** The chart on screen. Another range zooms it; another resource gets its own. @type {{ of: number, graph: ReturnType<typeof sysGraph>, summary: HTMLElement, note: HTMLElement } | null} */
+  let open = null;
+  const instead = (/** @type {Node} */ el) => { open = null; plot.replaceChildren(el); };
   async function draw() {
     const request = ++revision;
     Array.from(tabs.children).forEach((tab, i) => tab.setAttribute('aria-pressed', String(selected === i)));
@@ -6810,16 +6845,22 @@ function usageHistory(initial, history) {
     const quick = range === '2h' && selected < 2 && history && history.at.length > 1;
     let data = cache.get(range);
     if (!quick && !data) {
-      plot.replaceChildren(skelRows(3));
+      const asked = range;
+      if (open?.of === selected) plot.setAttribute('aria-busy', 'true');
+      else instead(skelRows(3));
       try {
-        data = await api('GET', '/v1/metrics?range=' + range);
+        data = await api('GET', '/v1/metrics?range=' + asked);
+        if (data) cache.set(asked, data);
         if (request !== revision || !data) return;
-        cache.set(range, data);
       } catch (err) {
-        if (request === revision) plot.replaceChildren(errorBox(err));
+        if (request === revision) {
+          plot.removeAttribute('aria-busy');
+          instead(errorBox(err));
+        }
         return;
       }
     }
+    plot.removeAttribute('aria-busy');
     const series = quick ? history : data;
     const values = selected === 0 ? series?.cpuPercent : selected === 1 ? series?.memoryPercent : selected === 2 ? data?.diskPercent : data?.load;
     /** @type {number[]} */
@@ -6830,16 +6871,20 @@ function usageHistory(initial, history) {
       const v = values?.[i];
       if (v != null && Number.isFinite(v)) { times.push(t); readings.push(v); }
     });
-    if (readings.length < 2) return plot.replaceChildren(h('p', { class: 'muted' }, 'Waiting for two readings in this range.'));
-    const fmt = (/** @type {number} */ v) => selected === 3 ? v.toFixed(2) : Number(v.toFixed(1)) + '%';
-    const graph = sysGraph(metrics[selected] ?? '', ['cpu', 'mem', 'disk', 'cpu'][selected] ?? 'cpu', { fmt, auto: true });
-    graph.set(times, readings, quick ? 30_000 : data?.step);
+    if (readings.length < 2) return instead(h('p', { class: 'muted' }, 'Waiting for two readings in this range.'));
+    const load = selected === 3;
+    const fmt = (/** @type {number} */ v) => load ? v.toFixed(2) : Number(v.toFixed(1)) + '%';
     const high = Math.max(...readings);
-    const summary = (/** @type {string} */ title, /** @type {number} */ value) => h('span', {}, title, h('b', {}, fmt(value)));
-    plot.replaceChildren(h('div', { class: 'history-summary' },
-      summary('Latest', readings.at(-1) ?? 0), summary('Average', readings.reduce((sum, v) => sum + v, 0) / readings.length), summary('Peak', high)),
-      graph.el, h('p', { class: 'muted small' }, (selected === 3 ? 'One-minute load average' : metrics[selected]) +
-        ' · ' + readings.length + ' samples · Peak ' + new Date(times[readings.indexOf(high)] ?? 0).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })));
+    const figure = (/** @type {string} */ title, /** @type {number} */ value) => h('span', {}, title, h('b', {}, fmt(value)));
+    if (open?.of !== selected) {
+      const graph = sysGraph(metrics[selected] ?? '', ['cpu', 'mem', 'disk', 'cpu'][selected] ?? 'cpu', { fmt, auto: true });
+      open = { of: selected, graph, summary: h('div', { class: 'history-summary' }), note: h('p', { class: 'muted small' }) };
+      plot.replaceChildren(open.summary, graph.el, open.note);
+    }
+    open.summary.replaceChildren(figure('Latest', readings.at(-1) ?? 0), figure('Average', readings.reduce((sum, v) => sum + v, 0) / readings.length), figure('Peak', high));
+    setText(open.note, (load ? 'One-minute load average' : metrics[selected]) +
+      ' · ' + readings.length + ' samples · Peak ' + new Date(times[readings.indexOf(high)] ?? 0).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }));
+    open.graph.set(times, readings, quick ? 30_000 : data?.step, true);
   }
   metrics.forEach((title, i) => tabs.append(h('button', { onclick: () => { selected = i; void draw(); } }, title)));
   for (const r of ['30m', '2h', '12h', '24h', '7d']) ranges.append(h('button', { onclick: () => { range = r; void draw(); } }, r));
@@ -10643,7 +10688,7 @@ function relayCard(inst) {
     const onThis = (now) => {
       if (s.privateKind==='join') {
         form.append(note('This Tubs uses '+(s.member?.host??'another machine')+'. Disconnect from it before hosting here.'));
-        if (guest) form.append(link('#/settings/sharing','Open Sharing'));
+        if (guest) form.append(link('#/fleet/sharing','Open Sharing'));
         return;
       }
       const isPorts=editing==='ports';
@@ -10682,7 +10727,7 @@ function relayCard(inst) {
         if (invite || (now!=='join' && (editing!=='ports' || opens))) form.append(act(invite?'Join':'Use this machine',()=>save({kind:'join',approval:invite?.approval},invite?'Join':'Use',
           ['Public to local ports for ',m.name,': ',notable(routes(m)||'none'),'.'],[invite?'Join':'Use',m.host])));
         else if (editing==='ports' && !opens) form.append(note('Its owner opens ports for you there.'));
-        if (guest) form.append(link('#/settings/sharing','Open Sharing'));
+        if (guest) form.append(link('#/fleet/sharing','Open Sharing'));
         return;
       }
       if (request) {
@@ -11100,7 +11145,7 @@ function sharingCard(open) {
     }
     if(on){
       root.append(identityCard(null,'Devices and networks','Share devices or entire networks with a friend.',
-        h('a',{class:'btn btn-small',href:'#/mesh'},'Network center')));
+        h('a',{class:'btn btn-small',href:'#/fleet/network'},'Open network')));
     }
     const guest=s.privateKind==='join' && s.member?.name.match(/^guest-[a-z2-7]{20}$/);
     if(guest && s.member){
@@ -11186,15 +11231,16 @@ function sharingCard(open) {
   return f.el;
 }
 
-/** The private network: where it runs, and its switch. Topology lives in Network center.
- * @param {Instance} inst @param {boolean} [open] */
-function meshCard(inst,open) {
+/** The private network: where it runs, and its switch. In Fleet its map is under them.
+ * @param {Instance} inst @param {boolean} [open] @param {ReturnType<typeof meshViews>} [views] */
+function meshCard(inst, open, views) {
   const f = fold('route', 'Mesh', open);
   f.el.classList.add('mesh-settings');
   const pic = banner(f, 'buoys');
   const head = h('div', { class: 'svc-incs mesh-head' }, skelRows(2));
   const status = h('div', { class: 'mesh-sync' });
-  f.body.append(head, status);
+  f.body.append(head, status, ...(views ? [views.frame] : []));
+  f.el.addEventListener('mesh-lost', (e) => { e.preventDefault(); views?.set(''); void load(); });
   let timer = 0;
   const load = async () => {
     clearTimeout(timer);
@@ -11217,7 +11263,8 @@ function meshCard(inst,open) {
     const sync = inst.mesh?.sync;
     const busy = !!sync?.running;
     const url = active ? networkCenterUrl(v, inst, st) : '';
-    setNetworkNav(url);
+    views?.set(url, v);
+    f.el.classList.toggle('mesh-live', !!views && !!url);
     pic.set(active);
     f.status(active ? meshHeadName(c) : 'Off', active ? 'ok' : 'off');
     status.replaceChildren();
@@ -11274,10 +11321,10 @@ function meshCard(inst,open) {
         serviceHost(mark(), c.kind === 'shebang' ? 'Shebang' : name,
           btn('gear', 'Configure', { class: 'btn btn-small mesh-configure', disabled: busy, onclick: () => { d.close(); configure(); } })), facts));
     };
-    // A phone has it in the bar at the foot already.
     const row = serviceRow('mesh', mark(), name, line, h('div', { class: 'service-actions' },
-      url ? h('a', { class: 'btn btn-small mesh-center', href: url }, 'Network center') : null, sw), open);
+      views ? null : url ? h('a', { class: 'btn btn-small mesh-center', href: url }, 'Open network') : null, sw), open);
     row.el.classList.add('mesh-current');
+    if (views && url) row.el.querySelector('.svc-copy')?.after(views.nav);
     swap(head, row.el);
     if (active && !busy) void api('GET', '/v1/mesh').then((/** @type {{ nodes?: unknown[], limit?: number | null }} */ m) =>
       row.reading(m.nodes?.length ?? 0, 'device', own ? c.maxDevices ?? v.defaults.maxDevices : m.limit)).catch(() => {});
@@ -11570,7 +11617,7 @@ function meshLink(name) {
     let parts;
     membership.replaceChildren();
     if (!meshOn && !m.on) {
-      parts = [besidePicture('buoys', false, h('p', { class: 'muted' }, 'Off for this instance. Turn on the mesh in ', h('a', { href: '#/settings/mesh' }, 'Settings › Mesh'), '.'))];
+      parts = [besidePicture('buoys', false, h('p', { class: 'muted' }, 'Off for this instance. Turn on the mesh in ', h('a', { href: '#/fleet/network' }, 'Fleet › Network'), '.'))];
     } else if (noWeb && !m.on) {
       parts = [h('p', { class: 'muted small' }, 'This tub has no web page for other machines to open.')];
     } else {
@@ -13430,11 +13477,26 @@ function fleetRoles(current) {
  * meshReady?: string, hostMesh?: string,
  * web?: { domain?: string, apps: {name:string, enabled:boolean, available:boolean, url?:string}[] },
  * direct: {joined: boolean, pending: boolean, conflict: boolean, address?: string,
- * members: {id:string, name:string, role?:string}[]} }} Leadership */
+ * members: {id:string, name:string, role?:string, profile?:IconLook}[]} }} Leadership */
+
+/** What Connect knows of the fleet, for the map above it.
+ * @typedef {{ show?: (st: FleetConnection, leader: Leadership | undefined, refresh: () => void) => void }} FleetLink */
+
+/** Only the leader of a direct fleet takes devices out of it. @param {Leadership} status */
+const canDisconnect = ({ direct, role }) => !!direct.members.length && role === 'leader' && !direct.joined;
+
+/** @param {{ id: string, name: string }} member @param {() => void} after */
+async function disconnectMember(member, after) {
+  if (!await confirmDialog({ title: ['Disconnect', member.name],
+    preview: connectRoute('This leader', false, false, true, member.name), words: 'Its apps will keep running.',
+    act: 'Disconnect', danger: true })) return;
+  if (!await api('POST', '/v1/leader', { action: 'remove', id: member.id, confirm: true })) throw Error('Check your connection and try again.');
+  after();
+}
 
 /** @param {Leadership} status @param {FleetConnection} st @param {boolean} native
- * @param {() => void} refresh */
-function leadershipPanel(status, st, native, refresh) {
+ * @param {() => void} refresh @param {boolean} [mapped] the map shows the other devices */
+function leadershipPanel(status, st, native, refresh, mapped) {
   const { direct, role } = status;
   const group = h('div', { class: 'leader-controls' });
   const err = h('div');
@@ -13598,16 +13660,11 @@ function leadershipPanel(status, st, native, refresh) {
     }
     group.append(addresses);
   }
-  if (direct.members.length && lead && !direct.joined) {
+  if (!mapped && canDisconnect(status)) {
     group.append(h('details', { class: 'connect-manual' }, h('summary', {}, 'Direct devices · ' + direct.members.length),
       direct.members.map(member => identityCard(icon('server', 18), member.name,
         member.role === 'leader' ? 'Backup leader' : 'Node',
-        iconBtn('x', 'Disconnect ' + member.name, { onclick: async () => {
-          if (!await confirmDialog({ title: ['Disconnect', member.name],
-            preview: connectRoute('This leader', false, false, true, member.name), words: 'Its apps will keep running.',
-            act: 'Disconnect', danger: true })) return;
-          try { await change({ action: 'remove', id: member.id, confirm: true }); refresh(); } catch (e) { report(e); }
-        } })))));
+        iconBtn('x', 'Disconnect ' + member.name, { onclick: () => disconnectMember(member, refresh).catch(report) })))));
   }
   if (direct.joined) {
     if (lead) {
@@ -13638,8 +13695,8 @@ function leadershipPanel(status, st, native, refresh) {
 /** The owner's fleet choices: one switch, for being in Fleet and usable from it.
  * Machines linked without control before (or from Desktop) say so, and are never
  * widened without a press. Only device names and roles are shown.
- * @param {Instance} inst @param {boolean} computer */
-function connectCard(inst, computer) {
+ * @param {Instance} inst @param {boolean} computer @param {FleetLink} [link] */
+function connectCard(inst, computer, link) {
   const s = fold('cloud', inst.leaderAvailable ? 'Connect' : 'Shebang Connect');
   const name = inst.name || (computer ? 'This computer' : 'This machine');
   s.body.classList.add('connect-body');
@@ -13655,7 +13712,7 @@ function connectCard(inst, computer) {
     s.status('');
     const at = inst.privateDashboard;
     s.body.replaceChildren(identityCard(null, 'Remote access', at ? 'Open the private address to change this setting.' : 'Change this in Tubs Desktop or at localhost.',
-      ...(at ? [out(at + '/#/settings/connect', { class: 'btn btn-small' }, 'Open private address')] : [])));
+      ...(at ? [out(at + '/#/fleet/connect', { class: 'btn btn-small' }, 'Open private address')] : [])));
   };
   if (!(inst.canManageFleet ?? canCheckConnect)) {
     privateOnly();
@@ -13669,12 +13726,13 @@ function connectCard(inst, computer) {
   /** @type {Leadership | undefined} */
   let leader;
   const show = (/** @type {FleetConnection} */ st) => {
+    link?.show?.(st, leader, () => { previous = ''; void refresh(); });
     pic.set(!!(leader?.direct.joined ? leader.online : st.connected && st.enabled));
     s.status(st.retiring ? 'Disconnecting' : !st.connected ? '' : !st.enabled
       ? 'Visible only' : st.online ? '' : 'Connecting', st.connected ? 'ok' : 'off');
     const rows = h('div', { class: 'connect-rows' });
     const direct = leader?.direct.joined;
-    const controls = leader && leadershipPanel(leader, st, useDesktop, () => { previous = ''; void refresh(); });
+    const controls = leader && leadershipPanel(leader, st, useDesktop, () => { previous = ''; void refresh(); }, !!link?.show);
     if (direct || !inst.connectAvailable && controls) {
       s.body.replaceChildren(controls || '', error);
       s.status(leader?.online ? 'Direct' : 'Looking for leader', leader?.online ? 'ok' : 'off');
@@ -13792,11 +13850,11 @@ function connectCard(inst, computer) {
  * Every section of Settings, or only one of them: a card on its own can be
  * shown elsewhere, as when an agent brings it to the owner.
  * @param {(id: string) => Promise<void>} redraw draws it anew after a change, at this section
- * @param {{ only?: string, open?: string }} [o]
+ * @param {{ only?: string, open?: string, fleet?: ReturnType<typeof meshViews> }} [o] fleet: the sections Fleet shows instead
  */
 async function settingsSections(redraw, o = {}) {
   /** @param {string} id */
-  const want = (id) => !o.only || o.only === id;
+  const want = (id) => o.only ? o.only === id : FLEET_NAMES.some(([x]) => x === id) === !!o.fleet;
   /** @type {[DashboardOwner, Instance]} */
   const [me, inst] = await Promise.all([api('GET', '/v1/session'), api('GET', '/v1/instance')]);
   if (!me || !inst) return;
@@ -13964,11 +14022,11 @@ async function settingsSections(redraw, o = {}) {
   const sharedKeys = fold('lock', 'Shared keys');
   if (want('keys')) sharedKeys.body.append(keysCard(sharedKeys.status));
 
-  const agents = fold('bot', 'Connected agents');
+  /** @type {FleetLink} */
+  const link = {};
+  const agents = fold('bot', 'Machines and agents');
   agents.body.append(sectionAct(btn('plus', 'Connect an agent', { class: 'btn btn-small agent-setup', onclick: () =>
-      setupDialog('Connect an agent', () => agentCard({ renew: true })) })), want('agents') ? agentList() : '');
-  const machine = agentHostPanel(inst, h, api);
-  agents.body.append(machine.querySelector('.host-key') ? machine : moreRows('Machine access', 'Unavailable', machine));
+      setupDialog('Connect an agent', () => agentCard({ renew: true })) })), want('agents') ? agentList(o.fleet && link) : '');
 
   const about = fold('info', 'About this instance');
   about.status(`${inst.name ?? ''} · version ${inst.version}`);
@@ -14014,7 +14072,7 @@ async function settingsSections(redraw, o = {}) {
         inst.dashboard && renameDialog(inst.dashboard, inst.dashboard.host?.split('.').slice(1).join('.'), () => redraw('profile')) }) : null));
   // This browser's own choice, so it stays out of the card an agent opens. Someone who
   // asked for less transparency or more contrast never sees the aquarium (style.css).
-  if (!o.only && !matchMedia('(prefers-reduced-transparency: reduce), (prefers-contrast: more)').matches) {
+  if (!o.only && !o.fleet && !matchMedia('(prefers-reduced-transparency: reduce), (prefers-contrast: more)').matches) {
     const swim = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: swims, 'aria-label': 'Show aquarium', onchange: () => {
       swims = swim.checked;
       showSea();
@@ -14049,25 +14107,26 @@ async function settingsSections(redraw, o = {}) {
       ...sec('signin', () => asFold(providersCard(false))),
       ...sec('keys', () => sharedKeys.el),
     ] },
-    { id: 'network', title: 'Network', icon: 'globe', about: 'Web addresses, mesh, app services and sharing', secs: [
+    { id: 'network', title: 'Network', icon: 'globe', about: 'Web addresses and app services', secs: [
       ...sec('public', () => asFold(tunnelCard(false))),
-      ...sec('mesh', () => asFold(meshCard(inst, false))),
       ...sec('relay', () => asFold(relayCard(inst))),
-      ...(inst.leaderAvailable || inst.connectAvailable || o.open === 'connect' || o.only === 'connect' ? sec('connect', () => asFold(connectCard(inst, desktopOwner)), true) : []),
-      ...sec('sharing', () => asFold(sharingCard(false)), true),
-    ] },
-    { id: 'agents', title: 'Agents', icon: 'bot', about: 'Access, house rules and the API key', secs: [
-      ...sec('agents', () => agents.el),
-      ...sec('rules', () => rules.el),
-      ...sec('key', () => apiKey.el),
     ] },
     { id: 'storage', title: 'Storage', icon: 'drive', about: 'Snapshots, off-site copies and disks', secs: [
       ...sec('snapshots', () => asFold(snapshotsCard(false)), true),
       ...sec('offsite', () => asFold(offsiteCard(false)), true),
       ...sec('disks', () => asFold(disksCard(false))),
     ] },
+    // Fleet's: whatever reaches another machine or person.
+    { id: 'machines', title: 'Machines', icon: 'server', about: '', secs: [
+      ...sec('agents', () => agents.el),
+      ...(inst.leaderAvailable || inst.connectAvailable || o.open === 'connect' || o.only === 'connect' ? sec('connect', () => asFold(connectCard(inst, desktopOwner, link))) : []),
+      ...sec('rules', () => rules.el),
+      ...sec('key', () => apiKey.el),
+    ] },
+    { id: 'network', title: 'Network', icon: 'network', about: '', secs: sec('mesh', () => asFold(meshCard(inst, false, o.fleet))) },
+    { id: 'sharing', title: 'Sharing', icon: 'share', about: '', secs: sec('sharing', () => asFold(sharingCard(false))) },
   ];
-  return { pages, checkStar };
+  return { pages: pages.filter((x) => x.secs.length), checkStar };
 }
 
 /**
@@ -14145,7 +14204,7 @@ async function showSettings(open) {
   const parts = await settingsSections((id) => showSettings(id), { open });
   if (!parts) return;
   const page = settingsPages(parts.pages, { // Only where the name alone does not say it.
-    services: 'Optional services for your apps, run by Shebang.', rules: 'What every agent reads before it starts.',
+    services: 'Optional services for your apps, run by Shebang.',
     keys: 'Add a key once and every app that needs it gets it.', design: 'One look for every app built here.' });
   const head = h('div', { class: 'page-head settings-head' }, h('h1', {}, 'Settings'));
   render(head, page.el);
@@ -14159,6 +14218,25 @@ async function showSettings(open) {
   show(open);
   sectionPage = { key: 'settings', show, title: page.title };
   pageTitle(`${page.title()} · Settings`);
+}
+
+
+/** Everything that connects this instance to other machines and people. @param {string} [open] a tab, a section, or a view of the network map (network/devices) */
+async function showFleet(open = '') {
+  const views = meshViews();
+  const parts = await settingsSections((id) => showFleet(id), { open, fleet: views });
+  if (!parts) return;
+  const page = settingsPages(parts.pages, { rules: 'What every agent reads before it starts.' }, { at: '#/fleet/', home: '#/fleet', label: 'Fleet', tabs: true });
+  render(h('div', { class: 'page-head settings-head' }, h('h1', {}, 'Fleet')), page.el);
+  /** @param {string | undefined} id @param {boolean} [focus] */
+  const show = (id = '', focus) => {
+    const [tab, view = ''] = id.split('/');
+    views.show(view);
+    page.show(tab, focus && !view);
+  };
+  show(open);
+  sectionPage = { key: 'fleet', show, title: page.title };
+  pageTitle(`${page.title()} · Fleet`);
 }
 
 
@@ -16447,7 +16525,7 @@ async function servicesAgreement(o = {}) {
   };
   const reviewConnect = () => error.replaceChildren(identityCard(null, 'Shebang Connect is on',
     'Disconnect this machine from Fleet before turning off services.',
-    h('a', { class: 'btn btn-small review-connect', href: '#/settings/connect' }, 'Review Connect')));
+    h('a', { class: 'btn btn-small review-connect', href: '#/fleet/connect' }, 'Review Connect')));
   /** @param {boolean} on */
   const save = async (on) => {
     error.replaceChildren();
@@ -17232,6 +17310,15 @@ function rulesCard(opts = {}) {
   return box;
 }
 
+/** Runs the command line tool: the instance's own copy when it has one, so it always matches; else the npm package. @param {string} url @param {string | null | undefined} version */
+const cliRun = (url, version) => (version ? `npx -y ${url}/cli/${version}.tgz` : 'npx -y shebang-tubs@latest');
+
+/** The address agents use from anywhere: the dashboard's public one when it is reserved. @param {Instance | undefined} inst */
+const agentUrl = (inst) => (inst?.dashboard?.host && inst.dashboard.state === 'reserved' ? `https://${inst.dashboard.host}` : location.origin);
+
+/** Signing in changes who can open the machine, so the agent and whoever reads its instructions are told. */
+const SSH_NOTE = 'Signing in also adds a line to ~/.ssh/authorized_keys, so agents I allow can work on this machine over SSH. Add --no-ssh to skip that.';
+
 /**
  * The instructions an owner pastes into an agent, once: where this instance
  * is, and its connect code, so any agent signs in without an approval (no key:
@@ -17245,14 +17332,14 @@ function agentCard(o = {}) {
   let cliVersion = null;
   /** @type {string | null} the connect code, once read */
   let code = null;
-  // The instance's own copy of the tool when it has one, so it always matches; else the npm package.
-  const cli = () => (cliVersion ? `npx -y ${url}/cli/${cliVersion}.tgz` : 'npx -y shebang-tubs@latest');
+  const cli = () => cliRun(url, cliVersion);
   const text = () =>
     code
       ? [
           `You can build and deploy apps on my shebang tubs instance at ${url}.`,
           'Sign in once with its command line tool. It keeps a key of its own on this machine; never print the key or this code:',
           `  ${cli()} login ${url} --connect ${code}`,
+          SSH_NOTE,
           'Then read the guide. It starts with my house rules, and explains how a tub is built and every command:',
           `  ${cli()} guide`,
         ].join('\n')
@@ -17263,6 +17350,7 @@ function agentCard(o = {}) {
           'It prints a link and a code. Send me the link, then run the same command without --no-wait:',
           'it finishes once I approve, and the tool keeps the key for this instance on your machine.',
           'Never ask me for a key or print one.',
+          SSH_NOTE,
           'Then read the guide. It starts with my house rules, and explains how a tub is built and every command:',
           `  ${cli()} guide`,
         ].join('\n');
@@ -17276,11 +17364,9 @@ function agentCard(o = {}) {
   });
   // Agents reach the dashboard's public address from anywhere; use it when it is reserved.
   const note = h('span', { class: 'muted small' }, o.renew ? 'One key per agent.' : '');
-  const host = o.renew ? null : h('div');
   Promise.all([api('GET', '/v1/instance'), api('GET', '/v1/agents/connect').catch(() => null)])
     .then(([/** @type {Instance} */ inst, /** @type {{ code: string } | null} */ c]) => {
-      if (inst?.dashboard?.host && inst.dashboard.state === 'reserved') url = `https://${inst.dashboard.host}`;
-      if (inst) host?.append(agentHostPanel(inst, h, api));
+      url = agentUrl(inst);
       cliVersion = inst?.cli ?? null;
       code = c?.code ?? null;
       if (!code) note.textContent = 'Approve sign-in here.';
@@ -17327,7 +17413,6 @@ function agentCard(o = {}) {
     ),
     pre,
     o.renew ? null : agentList(),
-    host,
   );
 }
 
@@ -17448,55 +17533,128 @@ function grantDialog(k, after) {
   });
 }
 
-/** Agents waiting for approval, then the ones signed in, each revocable. Refreshes while shown. */
-function agentList() {
-  const box = h('div', { class: 'agent-list', role: 'group', 'aria-label': 'Agents', 'aria-live': 'polite' });
+/** Whose logo each assistant shows. @type {Record<string, [string, string]>} */
+const ASSISTANTS = { claude: ['claude', 'Claude'], codex: ['openai', 'OpenAI'], gemini: ['gemini', 'Gemini'], cursor: ['cursor', 'Cursor'], copilot: ['copilot', 'GitHub Copilot'], opencode: ['opencode', 'OpenCode'] };
+
+/**
+ * The logos of the assistants that used an agent's key this month, the latest first. An agent that has not said goes
+ * by its name, and one whose name says nothing is a robot.
+ * @param {Record<string, string> | undefined} tools @param {string} name
+ */
+function assistantMarks(tools, name) {
+  const month = Date.now() - 30 * 86_400_000;
+  const used = Object.entries(tools ?? {}).filter(([t, at]) => ASSISTANTS[t] && Date.parse(at) > month).sort((a, b) => b[1].localeCompare(a[1])).map(([t]) => t);
+  const said = Object.keys(ASSISTANTS).find((t) => name.split('@')[0]?.toLowerCase().includes(t));
+  const marks = (used.length ? used : said ? [said] : []).slice(0, 3).map((t) => ASSISTANTS[t]);
+  return marks.length ? marks.map((m) => h('img', { class: `am-mark ${m?.[0]}`, src: `/brands/${m?.[0]}.svg`, alt: m?.[1] ?? '', width: 17, height: 17 })) : [icon('bot', 17)];
+}
+
+/** Agents waiting for approval, then the map of the ones signed in: where they run, what they may open. Refreshes while shown.
+ * @param {FleetLink} [link] in Fleet: every machine Tubs is known to run on is on the map too */
+function agentList(link) {
+  /** @type {AgentKey[]} */
+  let agents = [];
+  /** @type {Instance | undefined} */
+  let inst;
+  /** @type {ProjectFleet} */
+  let fleet = {};
+  /** @type {FleetConnection | undefined} */
+  let connect;
+  /** @type {Leadership | undefined} */
+  let leader;
+  let reread = () => {};
+  let looked = 0;
+  api('GET', '/v1/instance').then((i) => { inst = i; return draw(); }).catch(() => undefined);
+  // An offline worker takes a while to give up on, so this is asked far less often than the rest.
+  const look = () => {
+    looked = Date.now();
+    return api('GET', '/v1/fleet?profiles=true').then((f) => { fleet = f; return draw(); }).catch(() => undefined);
+  };
+  void look();
+  if (link) link.show = (st, lead, again) => { connect = st; leader = lead; reread = again; void draw().catch(() => undefined); };
+  /** @returns {import('./agents-map.js').Place[]} */
+  const places = () => [
+    ...inst ? [{ kind: /** @type {const} */ ('here'), name: inst.name || 'tub', profile: inst.profile }] : [],
+    ...(fleet.workers ?? []).map((w) => ({ kind: /** @type {const} */ ('worker'), id: w.id, name: w.name || bare(w.url ?? '').split(/[:/]/)[0] || 'tub',
+      online: w.online, version: w.version, count: w.tubs?.length, profile: w.profile })),
+    ...(leader?.direct.members ?? []).map((m) => ({ kind: /** @type {const} */ ('member'), member: m.id, name: m.name, role: m.role, profile: m.profile })),
+    ...(fleet.instances ?? []).map((x) => ({ kind: /** @type {const} */ ('other'), name: x.name, profile: x.profile })),
+  ];
+  /** What a machine's card says of the Tubs there. @param {import('./agents-map.js').Place} p */
+  const tubsLine = (p) => {
+    const line = (/** @type {string} */ tone, /** @type {string} */ words, /** @type {Node | null} */ go = null) =>
+      h('div', { class: 'am-tubs' }, h('i', { class: tone }), h('span', {}, words), go);
+    if (p.kind === 'here') return { items: [], line: line('ok', 'Dashboard host', connect && !leader?.direct.joined
+      ? h('a', { class: 'am-remote', href: '#/fleet/connect', onclick: () => document.querySelector('[data-section=connect]')?.scrollIntoView({ block: 'nearest' }) },
+        !connect.connected || connect.retiring ? 'Remote control off' : !connect.enabled ? 'Visible only' : connect.online ? 'Remote control on' : 'Connecting…', icon('chevron', 13)) : null) };
+    const { member } = p;
+    return {
+      items: member && leader && canDisconnect(leader) ? [{ icon: 'x', label: 'Disconnect', danger: true, onclick: () =>
+        disconnectMember({ id: member, name: p.name }, reread).catch((err) => toast(err instanceof Error ? err.message : String(err), 'bad')) }] : [],
+      line: p.kind === 'worker' && !p.online ? line('warn', 'Tubs isn’t responding')
+        : p.role ? line('ok', p.role === 'leader' ? 'Tubs · Backup leader' : 'Tubs · Fleet node')
+        : p.kind === 'worker' ? line('ok', `Tubs${p.version ? ' ' + p.version : ''} · ${p.count ?? 0} ${p.count === 1 ? 'tub' : 'tubs'}`)
+        : line('off', 'Tubs installed'),
+    };
+  };
+  /** The picture chosen in Personalize where Tubs runs on this machine. @param {import('./agents-map.js').Shown} m */
+  const lookOf = (m) => m.tubs?.kind === 'here' ? m.tubs.profile : safeLook(m.tubs?.profile);
+  const asks = h('div', { class: 'agent-list', role: 'group', 'aria-label': 'Waiting for you', 'aria-live': 'polite' });
+  const map = agentsMap({
+    h, api, icon, menu, confirm: confirmDialog,
+    tip: (el, title, words) => { hint(el, noteBody(title, words)); return el; },
+    look: (m) => { const look = lookOf(m); return look?.icon || look?.iconUrl ? dashboardMark(look) : null; },
+    places, every: !!link, tubs: tubsLine,
+    marks: (id, name) => assistantMarks(agents.find((x) => x.id === id)?.tools, name),
+    detail: (id) => {
+      const k = agents.find((x) => x.id === id);
+      return k ? h('div', { class: 'agent-row' },
+        h('div', { class: 'agent-main' },
+          h('strong', {}, k.name),
+          h('span', { class: 'agent-access muted small' }, icon('shield', 15), grantWords(k.grant))),
+        h('span', { class: 'agent-used muted small' }, k.lastUsedAt ? `Used ${ago(k.lastUsedAt)}` : 'Never used'),
+        accessNow?.mode === 'full' ? null : h('button', { class: 'btn btn-small btn-quiet', type: 'button', onclick: () => grantDialog(k, draw) }, 'Change'),
+        h('button', { class: 'btn btn-small btn-quiet btn-danger', type: 'button', onclick: () => revokeAgent(k, draw) }, 'Revoke')) : null;
+    },
+    copyFix: (m) => {
+      const ask = m.os === 'macos' ? 'Turn on Remote Login on this Mac, or show me where to switch it on.' : 'Turn on the SSH server on this machine. If you have to install it, allow keys only, not passwords.';
+      navigator.clipboard.writeText(`${ask} Then run \`${cliRun(agentUrl(inst), inst?.cli)} ssh setup\`.`)
+        .then(() => toast(`Copied. Paste it into a chat with an agent on ${m.name}.`), () => toast('Copy unavailable', 'bad'));
+    },
+  });
+  const none = h('p', { class: 'muted small agent-none', hidden: true }, 'No agents connected.');
+  const box = h('div', { class: 'agents-box' }, asks, map.el, none);
+  let asked = '';
   const draw = async () => {
     /** @type {[PendingLogin[], AgentKey[], Access]} */
     const [waiting, keys, access] = await Promise.all([api('GET', '/v1/agent-login/pending'), api('GET', '/v1/agents'), api('GET', '/v1/access')]);
     accessNow = access;
-    box.replaceChildren(
-      ...(waiting ?? []).map((w) =>
-        h(
-          'div',
-          { class: 'agent-row waiting' },
+    agents = keys ?? [];
+    none.hidden = !!link || !!waiting?.length || !!agents.length;
+    const wanting = access.mode === 'full' ? [] : agents.filter((k) => k.asked);
+    const next = JSON.stringify([waiting, wanting]);
+    if (next !== asked) {
+      asked = next;
+      asks.replaceChildren(
+        ...(waiting ?? []).map((w) => h('div', { class: 'agent-row waiting' },
           disc('warn', 'key', 'tiny'),
           h('div', { class: 'agent-main' }, h('strong', {}, w.name), h('span', { class: 'muted small' }, `wants to sign in · code ${w.userCode}`)),
-          h('a', { class: 'btn btn-small btn-primary', href: `#/approve/${w.userCode}` }, 'Review'),
-        ),
-      ),
-      ...(keys ?? []).flatMap((k) => [
-        ...(k.asked && accessNow?.mode !== 'full'
-          ? [
-              h(
-                'div',
-                { class: 'agent-row waiting' },
-                disc('warn', 'shield', 'tiny'),
-                h('div', { class: 'agent-main' }, h('strong', {}, `${k.name} asks for more`), h('span', { class: 'muted small' }, `${[...k.asked.groups.map(groupName), ...(k.asked.secrets ? ['seeing secrets'] : [])].join(', ')}${k.asked.why ? ` · "${k.asked.why}"` : ''}`)),
-                h('button', { class: 'btn btn-small btn-quiet', type: 'button', onclick: () => answerRequest(k, false, draw) }, 'Refuse'),
-                h('button', { class: 'btn btn-small btn-primary', type: 'button', onclick: () => answerRequest(k, true, draw) }, 'Give it'),
-              ),
-            ]
-          : []),
-        h(
-          'div',
-          { class: 'agent-row' },
-          disc('ok', 'bot', 'tiny'),
-          h('div', { class: 'agent-main' },
-            h('strong', {}, k.name),
-            h('span', { class: 'agent-access muted small' }, icon('shield', 15), grantWords(k.grant))),
-          h('span', { class: 'agent-used muted small' }, k.lastUsedAt ? `Used ${ago(k.lastUsedAt)}` : 'Never used'),
-          accessNow?.mode === 'full' ? null : h('button', { class: 'btn btn-small btn-quiet', type: 'button', onclick: () => grantDialog(k, draw) }, 'Change'),
-          h('button', { class: 'btn btn-small btn-quiet btn-danger', type: 'button', onclick: () => revokeAgent(k, draw) }, 'Revoke'),
-        ),
-      ]),
-      ...(!waiting?.length && !keys?.length ? [h('p', { class: 'muted small agent-none' }, 'No agents connected.')] : []),
-    );
+          h('a', { class: 'btn btn-small btn-primary', href: `#/approve/${w.userCode}` }, 'Review'))),
+        ...wanting.map((k) => h('div', { class: 'agent-row waiting' },
+          disc('warn', 'shield', 'tiny'),
+          h('div', { class: 'agent-main' }, h('strong', {}, `${k.name} asks for more`), h('span', { class: 'muted small' }, `${[...(k.asked?.groups ?? []).map(groupName), ...(k.asked?.secrets ? ['seeing secrets'] : [])].join(', ')}${k.asked?.why ? ` · "${k.asked.why}"` : ''}`)),
+          h('button', { class: 'btn btn-small btn-quiet', type: 'button', onclick: () => answerRequest(k, false, draw) }, 'Refuse'),
+          h('button', { class: 'btn btn-small btn-primary', type: 'button', onclick: () => answerRequest(k, true, draw) }, 'Give it'))));
+    }
+    // The minute matters, not the second: the row under the map says when each was last used.
+    await map.refresh(JSON.stringify([access.mode, agents.map((k) => [k.id, k.name, k.grant, k.lastUsedAt && ago(k.lastUsedAt), k.tools]), connect, leader?.direct]));
   };
   draw().catch((err) => box.replaceChildren(errorBox(err)));
   const timer = setInterval(() => {
     if (!box.isConnected) return clearInterval(timer);
-    if (!document.hidden) draw().catch(() => undefined);
+    if (document.hidden) return;
+    if (Date.now() - looked > 30_000) void look();
+    else draw().catch(() => undefined);
   }, 4000);
   return box;
 }
@@ -17570,7 +17728,7 @@ async function showApprove(code) {
         if (yes) await api('POST', '/v1/agent-login/approve', { code: it.userCode, name: name.value.trim() || undefined, ...(pick ? pick.value() : {}) });
         else await api('POST', '/v1/agent-login/deny', { code: it.userCode });
         toast(yes ? `${name.value.trim() || it.name} can use this instance` : 'Sign-in refused');
-        location.hash = '#/settings/agents';
+        location.hash = '#/fleet/agents';
       } catch (err) {
         error.replaceChildren(errorBox(err));
         for (const b of card instanceof HTMLElement ? card.querySelectorAll('button') : []) /** @type {HTMLButtonElement} */ (b).disabled = false;
@@ -17584,7 +17742,7 @@ async function showApprove(code) {
       h('p', { class: 'muted' }, 'Check that this code matches the one your agent shows.'),
       h('div', { class: 'device-code approve-code', 'aria-label': `Code ${it.userCode.split('').join(' ')}` }, it.userCode),
       h('dl', { class: 'kv' }, h('dt', {}, 'Reached at'), h('dd', { class: 'mono' }, it.url), h('dt', {}, 'Asked'), h('dd', {}, ago(it.createdAt))),
-      h('label', { class: 'field' }, h('span', {}, 'Name'), name, h('span', { class: 'hint' }, 'How it shows in Settings and in Activity.')),
+      h('label', { class: 'field' }, h('span', {}, 'Name'), name, h('span', { class: 'hint' }, 'How it shows in Fleet and in Activity.')),
       pick ? pick.el : h('p', { class: 'muted small' }, 'Agents have full access: approved, it can do everything you can here, until you revoke it.'),
       error,
       h('div', { class: 'actions' }, h('button', { class: 'btn btn-quiet', type: 'button', onclick: () => decide(false) }, 'Deny'), h('button', { class: 'btn btn-primary', type: 'button', onclick: () => decide(true) }, 'Approve')),
@@ -17652,7 +17810,7 @@ async function pullPending() {
     const asking = keys?.filter((k) => k.asked) ?? [];
     agentBar.hidden = !asking.length || here || accessNow?.mode === 'full';
     if (!asking.length) return;
-    agentBar.href = '#/settings/agents';
+    agentBar.href = '#/fleet/agents';
     agentBar.replaceChildren(icon('shield', 16), h('span', {}, h('strong', {}, asking[0]?.name ?? 'An agent'), asking.length > 1 ? ` and ${asking.length - 1} more ask` : ' asks', ' for more access'), h('span', { class: 'agent-bar-go' }, 'Review'));
     return;
   }
@@ -17684,45 +17842,73 @@ async function finishCloudflare(q) {
 }
 
 // The dashboard owns navigation. The editor has its own styles and polling
-// lifecycle, and is discarded when the user leaves the network center.
-const meshTabs = [
-  ['', 'Map', 'network'], ['devices', 'Machines', 'server'],
-  ['rules', 'Rules', 'shuffle'], ['traffic', 'Traffic', 'gauge'],
-];
+// lifecycle, and is discarded when the user leaves the page.
+const meshTabs = [['', 'Map'], ['devices', 'Devices'], ['rules', 'Rules'], ['traffic', 'Traffic']];
 
-/** @param {string} [tab] @param {string} [project] */
-async function showNetworkCenter(tab = '', project = '') {
-  const current = location.hash;
-  const head = await api('GET', '/v1/mesh/head');
-  if (location.hash !== current || side.hidden) return;
-  const joined = head.choice.kind === 'join';
-  if (joined) tab = '';
-  const tabs = h('nav', { class: 'secnav', 'aria-label': 'Network center', hidden: joined },
-    meshTabs.map(([id, label, glyph]) => h('a', {
-      class: 'secnav-item', href: id ? '#/mesh/' + id : '#/mesh',
-      'aria-current': id === tab ? 'page' : undefined,
-    }, h('span', { class: 'secnav-icon' }, icon(glyph, 19)),
-    h('span', { class: 'secnav-text' }, h('span', { class: 'secnav-title' }, label)))));
-  const label = meshTabs.find(([id]) => id === tab)?.[1] ?? 'Map';
-  pageTitle(label + ' · Network center');
+/** @param {MeshHeadView} head @param {string} [project] */
+function meshEditor(head, project = '') {
   const url = new URL('/mesh/index.html', location.origin);
   if (head.choice.kind === 'shebang') url.searchParams.set('hosted', '1');
   if (project) url.searchParams.set('project', project);
-  url.hash = '/mesh/' + tab;
-  const frame = h('iframe', { class: 'mesh-editor', title: 'Network center · ' + label, src: url.href });
+  return url.href;
+}
+
+/** The network map in Fleet, and the links between its views. */
+function meshViews() {
+  const nav = h('nav', { class: 'mesh-views', 'aria-label': 'Network' }, meshTabs.map(([id, label]) =>
+    h('a', { href: '#/fleet/network' + (id && '/' + id), dataset: { view: id } }, label)));
+  const frame = h('div', { class: 'mesh-frame', hidden: true });
+  /** @type {HTMLIFrameElement | undefined} */
+  let editor;
+  let src = '', view = '';
+  const mark = () => {
+    for (const a of nav.querySelectorAll('a')) {
+      if (a.dataset.view === view) a.setAttribute('aria-current', 'page');
+      else a.removeAttribute('aria-current');
+    }
+    if (editor) editor.title = 'Network · ' + meshTabs.find(([id]) => id === view)?.[1];
+  };
+  mark();
+  return { nav, frame,
+    /** Where it runs, or nothing while there is no map to show. @param {string} url @param {MeshHeadView} [head] */
+    set(url, head) {
+      const next = url && head ? meshEditor(head) : '';
+      nav.hidden = head?.choice.kind === 'join';
+      frame.hidden = !next;
+      if (next === src) return;
+      src = next;
+      editor = next ? h('iframe', { class: 'mesh-editor', src: next + '#/mesh/' + view }) : undefined;
+      frame.replaceChildren(...(editor ? [editor] : []));
+      mark();
+    },
+    /** @param {string} id */
+    show(id) {
+      if (id === view || !meshTabs.some(([x]) => x === id)) return;
+      view = id;
+      mark();
+      // Replaced, so Back leaves the view in one press.
+      editor?.contentWindow?.location.replace(src + '#/mesh/' + view);
+    } };
+}
+
+/** The network map with one project's machines. @param {string} project */
+async function showProjectNetwork(project) {
+  const current = location.hash;
+  const head = await api('GET', '/v1/mesh/head');
+  if (location.hash !== current || side.hidden) return;
+  pageTitle('Network · ' + project);
+  const frame = h('iframe', { class: 'mesh-editor', title: 'Network · ' + project, src: meshEditor(head, project) + '#/mesh/' });
   render(h('div', { class: 'network-workspace' },
-    h('div', { class: 'page-head settings-head' }, h('h1', {}, 'Network center'),
-      project ? h('a', { class: 'btn btn-small project-return', href: projectPath(project), title: project },
-        icon('back', 16), h('span', {}, project)) :
-      h('a', { class: 'btn btn-small', href: '#/settings/mesh' }, icon('gear', 16), 'Mesh settings')),
-    h('div', { class: 'sectioned settings-page' }, joined ? null : tabs, frame)));
+    h('div', { class: 'page-head settings-head' }, h('h1', {}, 'Network'),
+      h('a', { class: 'btn btn-small project-return', href: projectPath(project), title: project }, icon('back', 16), h('span', {}, project))),
+    h('div', { class: 'sectioned settings-page' }, frame)));
 }
 
 // ---- Router -----------------------------------------------------------------
 
 /** The address of the page showing, to go back to if leaving it is cancelled. */
 let shownHash = location.hash || '#/';
-const PAGE_TITLES = /** @type {Record<string, string>} */ ({ overview: 'Dashboard', tubs: 'Tubs', cdn: 'CDN & Functions', settings: 'Settings', metrics: 'Monitoring', templates: 'Templates' });
+const PAGE_TITLES = /** @type {Record<string, string>} */ ({ overview: 'Dashboard', tubs: 'Tubs', cdn: 'CDN & Functions', fleet: 'Fleet', settings: 'Settings', metrics: 'Monitoring', templates: 'Templates' });
 let tabPage = '';
 let faviconKey = '';
 
@@ -17791,7 +17977,7 @@ function pageTitle(where) {
 function navKeyOf(hash) {
   if (cdnRoute(hash)) return 'cdn';
   const settings = /^#\/settings(?:\/([a-z]+))?/.exec(hash);
-  if (/^#\/mesh(?:\/|$)/.test(hash) || /^#\/project\/[^/]+\/mesh$/.test(hash)) return 'mesh';
+  if (/^#\/fleet(?:\/|$)/.test(hash) || /^#\/project\/[^/]+\/mesh$/.test(hash)) return 'fleet';
   if (hash === '#/settings/account') return 'account';
   if (settings) return 'settings';
   if (/^#\/(tubs?|core|project)\b/.test(hash)) return 'tubs';
@@ -17826,10 +18012,15 @@ function route() {
   const tub = /^#\/tub\/([^/]+)(?:\/([a-z][a-z0-9-]*))?$/.exec(hash);
   const moved = tub?.[2] && MOVED_SECTIONS[tub[2]];
   if (moved) return void location.replace(`#/tub/${tub[1]}/${moved}`);
+  // Network center and these sections of Settings were pages of their own before Fleet.
+  const center = /^#\/mesh(?:\/(devices|rules|traffic))?\/?$/.exec(hash);
+  if (center) return void location.replace('#/fleet/network' + (center[1] ? '/' + center[1] : ''));
+  const was = /^#\/settings\/([a-z]+)$/.exec(hash)?.[1];
+  if (FLEET_NAMES.some(([id]) => id === was)) return void location.replace('#/fleet/' + was);
   const core = /^#\/core\/([^/]+)$/.exec(hash);
   const project = /^#\/project\/([^/]+)(\/mesh)?$/.exec(hash);
-  const mesh = /^#\/mesh(?:\/(devices|rules|traffic))?\/?$/.exec(hash);
-  const section = cdnRoute(hash) ? 'cdn' : (mesh || project?.[2]) ? 'mesh' : hash.startsWith('#/settings') ? 'settings' : tub || core || project || hash.startsWith('#/tubs') ? 'tubs' : hash.startsWith('#/templates') ? 'templates' : hash.startsWith('#/metrics') ? 'metrics' : 'overview';
+  const fleet = /^#\/fleet(?:\/([a-z]+(?:\/[a-z]+)?))?\/?$/.exec(hash);
+  const section = cdnRoute(hash) ? 'cdn' : (fleet || project?.[2]) ? 'fleet' : hash.startsWith('#/settings') ? 'settings' : tub || core || project || hash.startsWith('#/tubs') ? 'tubs' : hash.startsWith('#/templates') ? 'templates' : hash.startsWith('#/metrics') ? 'metrics' : 'overview';
   markNav(hash);
   const welcome = /^#\/welcome(?:\/(\d))?$/.exec(hash);
   const settings = /^#\/settings(?:\/([a-z]+))?$/.exec(hash);
@@ -17837,10 +18028,10 @@ function route() {
   const approve = /^#\/approve(?:\/([A-Za-z0-9-]+))?$/.exec(hash);
   // Another section of the page already showing: switch to it in place.
   const settingsHere = /^#\/settings(?:\/([a-z]+))?$/.exec(hash);
-  const pageKey = tub ? `tub:${decodeURIComponent(tub[1])}` : settingsHere ? 'settings' : cdnRoute(hash) ? 'cdn' : '';
+  const pageKey = tub ? `tub:${decodeURIComponent(tub[1])}` : settingsHere ? 'settings' : fleet ? 'fleet' : cdnRoute(hash) ? 'cdn' : '';
   if (pageKey && sectionPage?.key === pageKey) {
-    sectionPage.show(tub ? tub[2] : settingsHere?.[1], true);
-    pageTitle([sectionPage.title(), tub ? decodeURIComponent(tub[1]) : settingsHere ? 'Settings' : PAGE_TITLES.cdn].filter(Boolean).join(' · '));
+    sectionPage.show(tub ? tub[2] : (fleet ?? settingsHere)?.[1], true);
+    pageTitle([sectionPage.title(), tub ? decodeURIComponent(tub[1]) : settingsHere ? 'Settings' : fleet ? 'Fleet' : PAGE_TITLES.cdn].filter(Boolean).join(' · '));
     shownHash = hash;
     return;
   }
@@ -17872,7 +18063,7 @@ function route() {
   // First-run setup has no side menu, so a stray click can't leave it; Open dashboard and Done are the ways out.
   document.body.classList.toggle('onboarding', !!welcome);
   const go = () => {
-    const show = mesh ? showNetworkCenter(mesh[1]) : connect
+    const show = fleet ? showFleet(fleet[1]) : connect
       ? finishCloudflare(new URLSearchParams(connect[1]))
       : approve
         ? showApprove(approve[1])
@@ -17883,7 +18074,7 @@ function route() {
           : core
             ? showCore(decodeURIComponent(core[1]))
           : project
-            ? (project[2] ? showNetworkCenter('', decodeURIComponent(project[1])) : showProject(decodeURIComponent(project[1])))
+            ? (project[2] ? showProjectNetwork(decodeURIComponent(project[1])) : showProject(decodeURIComponent(project[1])))
             : settings
               ? showSettings(settings[1])
               : hash.startsWith('#/metrics')
@@ -17958,7 +18149,6 @@ async function start() {
     const inst = await api('GET', '/v1/instance');
     if (inst) {
       updateHomeMark(inst);
-      void loadNetworkNav(inst);
     }
     if (inst && !inst.onboarded && !location.hash.startsWith('#/welcome') && !location.hash.startsWith('#/connect/') && !location.hash.startsWith('#/approve')) {
       location.hash = '#/welcome';

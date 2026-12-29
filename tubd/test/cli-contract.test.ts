@@ -46,7 +46,7 @@ describe('the shebang-tubs tool against tubd', () => {
 
   const cli = async (...args: string[]) => {
     try {
-      const r = await exec(process.execPath, [CLI, ...args], { cwd: dir, env: { ...process.env, XDG_CONFIG_HOME: path.join(dir, 'config'), SHEBANG_TUBS_URL: '', SHEBANG_TUBS_KEY: '' } });
+      const r = await exec(process.execPath, [CLI, ...args], { cwd: dir, env: { ...process.env, HOME: dir, XDG_CONFIG_HOME: path.join(dir, 'config'), SHEBANG_TUBS_URL: '', SHEBANG_TUBS_KEY: '' } });
       return { code: 0, out: r.stdout, err: r.stderr };
     } catch (e) {
       const x = e as { code: number; stdout: string; stderr: string };
@@ -150,7 +150,7 @@ describe('the shebang-tubs tool against tubd', () => {
       { jsonrpc: '2.0', method: 'notifications/initialized' },
       { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'tub_start', arguments: { name: 'notes' } } },
     ].map((l) => JSON.stringify(l)).join('\n') + '\n';
-    const child = execFile(process.execPath, [CLI, 'mcp'], { cwd: dir, env: { ...process.env, XDG_CONFIG_HOME: path.join(dir, 'config'), SHEBANG_TUBS_URL: '', SHEBANG_TUBS_KEY: '' } });
+    const child = execFile(process.execPath, [CLI, 'mcp'], { cwd: dir, env: { ...process.env, HOME: dir, XDG_CONFIG_HOME: path.join(dir, 'config'), SHEBANG_TUBS_URL: '', SHEBANG_TUBS_KEY: '' } });
     let outText = '';
     child.stdout!.on('data', (d) => (outText += d));
     child.stdin!.end(lines);
