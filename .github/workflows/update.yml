@@ -97,8 +97,10 @@ jobs:
           GO: ${{ needs.plan.outputs.go }}
         run: docker run --rm --volume "$PWD/mesh/client:/src:ro" --workdir /src "$GO" go test ./...
       - name: Install what the tests need
-        working-directory: tubd
-        run: npm ci
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends rclone
+          npm ci --prefix tubd
       - name: Test the commands that make an update
         run: node --test ops/*.test.mjs
       - name: Test the command line tool
