@@ -289,11 +289,11 @@ export function setupScene(act, changes) {
   new ResizeObserver(resize).observe(el);
   play(el, draw);
 
-  /** The day of a total at a point, in dots. @param {number} x @param {number} y */
+  /** The day of a total at a point, in dots. It reads below the bars, clear of the total above them. @param {number} x @param {number} y */
   const barAt = (x, y) => {
     for (const t of sea.totals) {
       const i = Math.floor((x - t.x) / t.pitch), bar = y >= t.y && y < t.y + t.h ? t.bars[i] : undefined;
-      if (bar && bar.n !== null) return { text: `${t.tip(bar.n)} · ${bar.date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })}`, x: t.x + (i + 0.5) * t.pitch, y: t.y };
+      if (bar && bar.n !== null) return { text: `${t.tip(bar.n)} · ${bar.date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })}`, x: t.x + (i + 0.5) * t.pitch, top: Math.min((t.y + t.h) * sea.g.dot + 2, at.height - 36) };
     }
     return undefined;
   };
@@ -304,13 +304,13 @@ export function setupScene(act, changes) {
     const { days } = sea, dot = sea.g.dot, column = Math.floor((x / dot - days.x) / days.pitch), weekday = Math.floor((y / dot - days.y) / days.pitch);
     const day = column >= 0 && weekday >= 0 && weekday < 7 ? days.cells[column * 7 + weekday] : undefined;
     const read = day && setup.days
-      ? { text: `${day.n.toLocaleString()} ${day.n === 1 ? 'change' : 'changes'} · ${day.date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}`, x: days.x + (column + 0.5) * days.pitch, y: days.y + weekday * days.pitch }
+      ? { text: `${day.n.toLocaleString()} ${day.n === 1 ? 'change' : 'changes'} · ${day.date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}`, x: days.x + (column + 0.5) * days.pitch, top: (days.y + weekday * days.pitch) * dot - 38 }
       : barAt(x / dot, y / dot);
     tip.hidden = !read;
     if (!read) return;
     tip.textContent = read.text;
     tip.style.left = clamp(read.x * dot, 88, at.width - 88) + 'px';
-    tip.style.top = read.y * dot - 38 + 'px';
+    tip.style.top = read.top + 'px';
   });
   el.addEventListener('pointerleave', () => (tip.hidden = true));
   return {
