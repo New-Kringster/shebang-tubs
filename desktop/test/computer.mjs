@@ -52,7 +52,7 @@ async function dashboard() {
     if (dashboard) {
       await dashboard.locator('[data-nav=tubs]').first().waitFor({ state: 'attached', timeout: 12000 });
       assert.equal(await dashboard.evaluate(() => typeof window.desktop), 'undefined');
-      assert(!await dashboard.locator('[data-nav=fleet], [data-nav=dev]').count());
+      assert(!await dashboard.locator('[data-nav=terminal], [data-nav=defaults]').count());
       return dashboard;
     }
     await delay(100);
@@ -105,11 +105,13 @@ async function exerciseDeploy(node, request) {
   const compose = 'services:\n  gardener:\n    image: alpine:3\n    command: ["sleep", "600"]\n    stop_grace_period: 1s\n';
   const sent = await request('tubs/garden', 'PUT', zipSync({ 'compose.yaml': Buffer.from(compose) }), 'application/zip');
   assert(sent.ok, 'the test tub is deployed');
+  await click('go-overview');
   await native();
   await page.locator('.quick-tub[title=garden]').waitFor({ timeout: 30000 });
   await shots('computer-native-garden');
   await click('fleet');
-  await page.locator('.app-chip').filter({ hasText: 'garden' }).waitFor();
+  // Machines reads its app lists at most every 30 seconds.
+  await page.locator('.app-chip').filter({ hasText: 'garden' }).waitFor({ timeout: 45000 });
   const project = 'desk-' + node.record.key.slice(0, 12) + '-garden';
   const cid = await node.run(['ps', '-q', '--filter', 'label=com.docker.compose.project=' + project]);
   assert.match(cid, /^[a-f0-9]{12}$/);
@@ -251,7 +253,7 @@ try {
   await welcome(3, 'Web addresses', 'web');
   await first.locator('.web-choice').first().waitFor();
   await first.locator('.web-choice').last().click();
-  await first.locator('.web-choice[aria-pressed=true]').filter({ hasText: /don't have a domain/ }).waitFor();
+  await first.locator('.web-choice[aria-pressed=true]').filter({ hasText: /don’t have a domain/ }).waitFor();
   await shots('computer-local', true);
   await click('fleet');
   assert.equal(await allSettings(), first, 'A visit to Fleet preserves the setup document');
@@ -263,7 +265,7 @@ try {
   await launch();
   first = await dashboard();
   await first.waitForURL('**/#/welcome/3', { timeout: 16000 });
-  await first.locator('.web-choice[aria-pressed=true]').filter({ hasText: /don't have a domain/ }).waitFor();
+  await first.locator('.web-choice[aria-pressed=true]').filter({ hasText: /don’t have a domain/ }).waitFor();
   assert.equal(new LocalNode({ profile, context }).record.key, node.record.key);
   console.log('Full Tubs kept the private machine, identity and Web addresses step after restart');
   await nextStep();
