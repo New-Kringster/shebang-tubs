@@ -1480,9 +1480,10 @@ export class Edge {
    * instance's tubs, and whether anything from elsewhere does. `direct`: they
    * include the Caddy of direct addresses, which a leader's nodes publish
    * through too, from whenever they connect. A container Docker gave no clear
-   * answer about is looked at again, and counts while that fails (`unclear`).
+   * answer about is looked at again, and counts while that fails (`unclear`:
+   * the images they should run).
    */
-  async heldTraffic(): Promise<{ tubs: string[]; elsewhere: boolean; direct: boolean; unclear?: true }> {
+  async heldTraffic(): Promise<{ tubs: string[]; elsewhere: boolean; direct: boolean; unclear?: string[] }> {
     const wanted = new Map(this.cfgs.map((c) => [this.container(c), c.relay ? this.frpcImage : this.image]));
     if (this.fronts() || this.proxies.some((p) => p.kind === 'direct')) wanted.set(this.caddyName, this.caddyImage);
     const unclear: string[] = [];
@@ -1516,7 +1517,7 @@ export class Edge {
         else elsewhere = true;
       }
     }
-    return { tubs: [...tubs], elsewhere, direct, ...(unclear.length && { unclear: true }) };
+    return { tubs: [...tubs], elsewhere, direct, ...(unclear.length && { unclear: unclear.map((name) => wanted.get(name)!) }) };
   }
 
   /** Moves the connectors and Caddy to their new images, once the owner agreed. Unlike init(), it says when that fails. */

@@ -13,11 +13,15 @@ export interface Reach {
   tubs: string[];
   /** Machines, guests or tubs elsewhere use it too, or it can't be told. */
   elsewhere?: boolean;
+  /** It can't be told which tubs it affects, here or elsewhere. */
+  unknown?: true;
   /** Those of `tubs` that couldn't be read. They are shown, but no approval covers them. */
   unread?: string[];
+  /** What it moves to, besides what the holds of its containers say. An approval is for these. */
+  to?: string[];
 }
 
-export interface WaitingRestart extends Omit<Reach, 'unread'> {
+export interface WaitingRestart extends Omit<Reach, 'unread' | 'to'> {
   part: HeldPart;
 }
 
@@ -118,7 +122,7 @@ export class Restarts {
           const reach = found.get(part);
           // Found only because it failed before: it keeps the tubs of that approval.
           if (!reach || reach === this.failed.get(part)) continue;
-          await this.holds.approve(part, reach.tubs.filter((tub) => !reach.unread?.includes(tub)));
+          await this.holds.approve(part, reach.tubs.filter((tub) => !reach.unread?.includes(tub)), reach.to);
         }
         for (const part of due) await this.replace(part, found.get(part));
       } catch (err) {
@@ -142,6 +146,10 @@ export class Restarts {
   /** At start: what was approved and cut short, and what affects nobody. */
   start(): Promise<void> {
     return this.once(async () => {
+      for (const part of ORDER.filter((p) => this.holds.isApproved(p))) {
+        // The owner agreed to another version than this tubd wants: it waits for them again.
+        if (!this.holds.covers(part, (await this.look(part))?.to)) await this.holds.done(part);
+      }
       if (ORDER.some((part) => this.holds.isApproved(part))) {
         this.active = true;
         // Before the first is replaced: after that, a look finds only the rest.
@@ -192,7 +200,7 @@ export class Restarts {
   private affecting(found: Map<HeldPart, Reach | undefined>): WaitingRestart[] {
     return [...found].flatMap(([part, reach]) => {
       if (!reach || !(reach.tubs.length || reach.elsewhere || this.failed.has(part))) return [];
-      const { unread: _, ...shown } = reach;
+      const { unread: _, to: _to, ...shown } = reach;
       return [{ part, ...shown }];
     });
   }
@@ -200,7 +208,7 @@ export class Restarts {
   private async look(part: HeldPart): Promise<Reach | undefined> {
     const reach = await this.parts[part].look().catch((err: Error): Reach => {
       console.error(`${part}: can't tell what a restart affects, so it waits: ${err.message}`);
-      return { tubs: [], elsewhere: true };
+      return { tubs: [], elsewhere: true, unknown: true };
     });
     return reach ?? this.failed.get(part);
   }

@@ -1907,7 +1907,7 @@ export class TubStore {
           // One that may be on an older image waits too: finishing looks at it again.
           if (!t || (!held('addresses') && !t.unclear)) return undefined;
           // A leader's nodes publish through its Caddy too, also those that haven't connected yet.
-          return reach(t.tubs, t.elsewhere || (t.direct && this.cfg.instance?.role === 'leader'));
+          return { ...await reach(t.tubs, t.elsewhere || (t.direct && this.cfg.instance?.role === 'leader')), to: t.unclear };
         },
         finish: async () => {
           if (this.cfg.edge) await this.exclusive(() => this.edge().finishHeld());
@@ -1923,13 +1923,14 @@ export class TubStore {
       },
       gateway: {
         look: async () => {
-          const { gateway, unread } = await this.outdatedTubs();
-          return gateway.length || held('gateway') ? { tubs: gateway, unread: [...unread.keys()] } : undefined;
+          const { gateway, unread, images } = await this.outdatedTubs();
+          return gateway.length || held('gateway') ? { tubs: gateway, unread: [...unread.keys()], to: [...new Set(images.values())] } : undefined;
         },
         finish: async (one, agreed) => {
           await this.keepGateways(await this.meshHere());
-          const { gateway, unread } = await this.outdatedTubs();
-          const covered = await begunOr(agreed, gateway);
+          const { gateway, unread, images } = await this.outdatedTubs();
+          const to = holds.allowed('gateway');
+          const covered = await begunOr(agreed.filter((name) => !images.has(name) || to.includes(images.get(name)!)), gateway);
           await this.refreshHubSidecars(covered, one);
           // Not restarted unread, so it isn't done.
           const [lost] = gateway.filter((name) => unread.has(name) && !covered.includes(name));
@@ -1975,16 +1976,19 @@ export class TubStore {
   }
 
   private outdatedRun?: ReturnType<TubStore['outdatedTubs']>;
-  /** The running tubs that need a restart to follow this tubd: for their mesh sidecar, or only for their networks. `unread`: why some couldn't be read. */
-  private outdatedTubs(): Promise<{ gateway: string[]; networks: string[]; unread: Map<string, Error> }> {
+  /**
+   * The running tubs that need a restart to follow this tubd: for their mesh sidecar, or only for their networks.
+   * `images`: what those sidecars move to. `unread`: why some couldn't be read.
+   */
+  private outdatedTubs(): Promise<{ gateway: string[]; networks: string[]; images: Map<string, string>; unread: Map<string, Error> }> {
     // Two parts ask for it at once.
     return (this.outdatedRun ??= (async () => {
       const { tubs } = await this.state.read();
       let listed: Promise<DockerNetworks> | undefined;
       const networks = () => (listed ??= this.cfg.subnets!.dockerNetworks());
-      const out = { gateway: [] as string[], networks: [] as string[], unread: new Map<string, Error>() };
+      const out = { gateway: [] as string[], networks: [] as string[], images: new Map<string, string>(), unread: new Map<string, Error>() };
       await Promise.all(Object.entries(tubs).map(async ([name, rec]) => {
-        const why = await this.outdated(name, rec, networks).catch((err: Error) => {
+        const why = await this.outdated(name, rec, networks, out.images).catch((err: Error) => {
           console.error(`${name}: can't tell whether it needs a restart: ${err.message}`);
           out.unread.set(name, err);
           // Its gateway must not be taken for one that nobody uses.
@@ -2000,7 +2004,7 @@ export class TubStore {
     }));
   }
 
-  private async outdated(name: string, rec: TubRecord, networks: () => Promise<DockerNetworks>): Promise<'gateway' | 'networks' | undefined> {
+  private async outdated(name: string, rec: TubRecord, networks: () => Promise<DockerNetworks>, images: Map<string, string>): Promise<'gateway' | 'networks' | undefined> {
     // Its owner starts it, and that start follows this tubd.
     if (rec.setup?.hold) return undefined;
     const dir = this.tubDir(name);
@@ -2027,9 +2031,15 @@ export class TubStore {
     });
     if (image) {
       const sidecar = (yaml: string) => (parse(yaml, { logLevel: 'silent' }) as { services?: Record<string, unknown> } | null)?.services?.[MESH_SERVICE];
-      if (!isDeepStrictEqual(sidecar(await readFile(this.overrideFile(name), 'utf8').catch(() => '')), sidecar(text))) return 'gateway';
-      const id = await compose.containerId(MESH_SERVICE);
-      if (!id || (await run('docker', ['inspect', '--format', '{{.Config.Image}}', id])).trim() !== image) return 'gateway';
+      const current = async () => {
+        if (!isDeepStrictEqual(sidecar(await readFile(this.overrideFile(name), 'utf8').catch(() => '')), sidecar(text))) return false;
+        const id = await compose.containerId(MESH_SERVICE);
+        return !!id && (await run('docker', ['inspect', '--format', '{{.Config.Image}}', id])).trim() === image;
+      };
+      if (!(await current())) {
+        images.set(name, image);
+        return 'gateway';
+      }
     }
     return moves ? 'networks' : undefined;
   }

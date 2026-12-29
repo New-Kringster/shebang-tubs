@@ -3,9 +3,11 @@
 // replacing them drops tubs' traffic. The difference waits here until the owner
 // agrees to it.
 //
-// Only approvals are saved (.tubd/holds.json), each with the tubs it was given
-// for, so an approved restart that is cut short finishes at the next start. What waits follows from what runs, and
-// is worked out again each time a container is looked at.
+// Only approvals are saved (.tubd/holds.json), each with what the owner was
+// shown then: the tubs, and the versions to move to. So an approved restart that
+// is cut short finishes at the next start, unless that tubd wants yet another
+// version. What waits follows from what runs, and is worked out again each time
+// a container is looked at.
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
@@ -16,17 +18,20 @@ export interface Held {
   container: string;
   /** The image it runs. */
   from: string;
-  /** The image this tubd wants it to run. */
+  /** What this tubd wants it to run: the image or, for a container compared by a hash, that hash. */
   to: string;
 }
+
+/** What the owner agreed to: the tubs found then, and what the part's containers were to move to. */
+interface Approval { tubs: readonly string[]; to: readonly string[] }
+const names = (value: unknown): value is string[] => Array.isArray(value) && value.every((name) => typeof name === 'string');
 
 /** An image's name without its tag or digest. A registry's port is part of the name. */
 const repository = (image: string) => image.replace(/@.*$/, '').replace(/:[^:/]*$/, '');
 
 export class Holds {
   private readonly file: string;
-  /** What the owner agreed to, and the tubs that were found then. */
-  private approved = new Map<HeldPart, readonly string[]>();
+  private approved = new Map<HeldPart, Approval>();
   private readonly held = new Map<string, Held>();
   /** Parts that may move now without an approval, while nobody uses them. */
   private readonly free = new Set<HeldPart>();
@@ -39,9 +44,9 @@ export class Holds {
 
   async init(): Promise<void> {
     try {
-      const { approved } = JSON.parse(await readFile(this.file, 'utf8')) as { approved: Record<HeldPart, string[]> };
-      const saved = Object.entries(approved) as [HeldPart, string[]][];
-      if (Array.isArray(approved) || !saved.every(([, tubs]) => Array.isArray(tubs) && tubs.every((tub) => typeof tub === 'string'))) throw new Error('it does not name tubs');
+      const { approved } = JSON.parse(await readFile(this.file, 'utf8')) as { approved: Record<HeldPart, Approval> };
+      const saved = Object.entries(approved) as [HeldPart, Approval][];
+      if (Array.isArray(approved) || !saved.every(([, a]) => names(a.tubs) && names(a.to))) throw new Error('it does not say what was agreed to');
       this.approved = new Map(saved);
     } catch (err) {
       // Without approvals nothing restarts and the owner is asked again, so tubd can start.
@@ -53,15 +58,18 @@ export class Holds {
    * The image `container` should run now: the one it runs, while that is an
    * older version the owner hasn't agreed to replace, else `wanted`. Leave
    * `found` out when the container is missing, or has to be replaced for
-   * another reason.
+   * another reason. With `hash`, that decides whether what runs is the wanted
+   * version, whatever the images are called.
    */
-  pick(part: HeldPart, container: string, found: { running: boolean; image: string } | undefined, wanted: string): string {
+  pick(part: HeldPart, container: string, found: { running: boolean; image: string; hash?: string } | undefined, wanted: string, hash?: string): string {
+    const to = hash ?? wanted;
+    const same = !!found?.running && (hash ? found.hash === hash : found.image === wanted);
     // Another repository is another program, which can't stand in for the wanted one.
-    if (!found?.running || found.image === wanted || repository(found.image) !== repository(wanted) || this.approved.has(part) || this.free.has(part)) {
+    if (same || !found?.running || repository(found.image) !== repository(wanted) || this.approved.get(part)?.to.includes(to) || this.free.has(part)) {
       this.held.delete(container);
-      return wanted;
+      return same ? found!.image : wanted;
     }
-    this.held.set(container, { part, container, from: found.image, to: wanted });
+    this.held.set(container, { part, container, from: found.image, to });
     return found.image;
   }
 
@@ -77,7 +85,22 @@ export class Holds {
 
   /** The tubs that approval covers: another one that needs a restart since waits for the next. */
   agreed(part: HeldPart): readonly string[] {
-    return this.approved.get(part) ?? [];
+    return this.approved.get(part)?.tubs ?? [];
+  }
+
+  /** Whether that approval was given for these versions, and for the ones the part's containers wait for. */
+  covers(part: HeldPart, to: readonly string[] = []): boolean {
+    const approved = this.approved.get(part);
+    return !!approved && [...this.waitsFor(part), ...to].every((x) => approved.to.includes(x));
+  }
+
+  /** What the part's containers may move to now. */
+  allowed(part: HeldPart): readonly string[] {
+    return this.free.has(part) ? this.waitsFor(part) : this.approved.get(part)?.to ?? [];
+  }
+
+  private waitsFor(part: HeldPart): string[] {
+    return this.list().filter((h) => h.part === part).map((h) => h.to);
   }
 
   /**
@@ -98,9 +121,14 @@ export class Holds {
     }
   }
 
-  /** Lets a part's containers move to their new images, and these tubs restart for it. Saved before anything restarts. */
-  approve(part: HeldPart, tubs: readonly string[]): Promise<void> {
-    return this.save((approved) => approved.set(part, tubs));
+  /**
+   * Lets a part's containers move to what they wait for now, and these tubs restart for it. Saved before anything
+   * restarts. `also`: other versions it is for, which no container was found to wait for. An earlier approval that isn't
+   * finished yet stays part of it: what it let move no longer waits.
+   */
+  approve(part: HeldPart, tubs: readonly string[], also: readonly string[] = []): Promise<void> {
+    const to = [...this.waitsFor(part), ...also];
+    return this.save((approved) => approved.set(part, { tubs, to: [...new Set([...approved.get(part)?.to ?? [], ...to])] }));
   }
 
   /** The part's containers are replaced: the next new image asks again. */
@@ -108,7 +136,7 @@ export class Holds {
     return this.save((approved) => approved.delete(part));
   }
 
-  private save(change: (approved: Map<HeldPart, readonly string[]>) => void): Promise<void> {
+  private save(change: (approved: Map<HeldPart, Approval>) => void): Promise<void> {
     const next = this.queue.then(async () => {
       const approved = new Map(this.approved);
       change(approved);

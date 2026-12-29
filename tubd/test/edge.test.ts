@@ -952,6 +952,16 @@ describe('a newer tubd with newer images', () => {
     assert.deepEqual(holds.list(), []);
   });
 
+  it('keeps what waits when the owner agreed to other images', async (t) => {
+    const { dk, holds, connector, caddy, edge } = await upgrade(t);
+    await holds.approve('addresses', [], ['cloudflared:new', 'caddy:between']);
+    await edge.init();
+    await edge.setRoutes([notes]);
+    assert.equal(dk.containers.get(connector), 'cloudflared:new');
+    assert.equal(dk.containers.get(caddy), 'caddy:old');
+    assert.deepEqual(holds.list().map((h) => h.container), [caddy]);
+  });
+
   it('gives Caddy the new image when the ports it publishes change', async (t) => {
     const { dk, holds, connector, caddy, edge } = await upgrade(t);
     await edge.init();
@@ -1184,7 +1194,7 @@ describe('a newer tubd with newer images', () => {
       assert.deepEqual(h.list().map((x) => x.container).sort(), [connector, second].sort());
     }
     const { h, edge } = await next(second);
-    assert.equal((await edge.heldTraffic()).unclear, true);
+    assert.deepEqual((await edge.heldTraffic()).unclear, ['cloudflared:new']);
     dk.unclear.clear();
     dk.containers.set(second, 'cloudflared:new');
     assert.deepEqual(await edge.heldTraffic(), { tubs: [], elsewhere: false, direct: false }, 'up to date after all');
@@ -1219,7 +1229,7 @@ describe('a newer tubd with newer images', () => {
     await edge.setRoutes([notes]);
     assert.equal(dk.containers.get(caddy), 'caddy:old');
     Object.assign(edge as unknown as { docker: typeof real }, { docker: real });
-    await holds.approve('addresses', []);
+    await holds.approve('addresses', [], ['caddy:new']);
     dk.failRun.add('caddy:new');
     dk.calls.length = 0;
     await assert.rejects(edge.finishHeld());
