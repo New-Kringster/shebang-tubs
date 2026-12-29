@@ -181,20 +181,26 @@ describe('recording a tub\'s folder', () => {
   it('doesn\'t depend on the git settings of whoever runs tubd', async () => {
     const t = await tub();
     const home = path.join(root, 'home');
-    await mkdir(home);
+    await mkdir(path.join(home, '.config', 'git'), { recursive: true });
     await writeFile(path.join(home, 'ignore'), '*.log\n');
+    // Where git looks without being told to.
+    await writeFile(path.join(home, '.config', 'git', 'ignore'), '*.txt\n');
+    await writeFile(path.join(home, '.config', 'git', 'attributes'), '*.txt text\n');
+    await writeFile(path.join(t.dir, 'app.txt'), 'kept\r\n');
     await writeFile(path.join(home, '.gitconfig'), `[filter "x"]\n\tclean = tr a-z A-Z\n[core]\n\texcludesFile = ${home}/ignore\n`);
     await writeFile(path.join(t.dir, '.gitattributes'), '* filter=x\n');
     await writeFile(path.join(t.dir, 'app.log'), 'kept\n');
-    const was = process.env.HOME;
+    const was = { HOME: process.env.HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME };
     process.env.HOME = home;
+    delete process.env.XDG_CONFIG_HOME;
     try {
       await t.save('deploy');
       await t.save('edit');
     } finally {
-      process.env.HOME = was;
+      for (const [k, v] of Object.entries(was)) if (v !== undefined) process.env[k] = v;
     }
-    assert.deepEqual(await t.files(), ['.gitattributes', 'app.log']);
+    assert.deepEqual(await t.files(), ['.gitattributes', 'app.log', 'app.txt']);
+    assert.equal(await t.h.git(t.name, ['show', 'refs/heads/main:app.txt']), 'kept\r\n');
     assert.equal(await t.h.git(t.name, ['show', 'refs/heads/main:app.log']), 'kept\n');
   });
 });

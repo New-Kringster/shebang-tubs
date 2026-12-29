@@ -76,7 +76,7 @@ export class History {
    * link is in the index when git gets the folder.
    */
   private async stage(name: string, tubDir: string): Promise<void> {
-    const inFolder = (args: string[]) => run('git', ['--git-dir', this.gitDir(name), '--work-tree', tubDir, '-c', 'core.quotePath=true', ...args], { env: OWN_SETTINGS });
+    const inFolder = (args: string[]) => run('git', ['--git-dir', this.gitDir(name), '--work-tree', tubDir, '-c', 'core.quotePath=true', '-c', `core.excludesFile=${os.devNull}`, '-c', `core.attributesFile=${os.devNull}`, ...args], { env: OWN_SETTINGS });
     for (let round = 0; round <= MAX_NESTED; round++) {
       await this.dropLinks(name);
       // Files not in the index yet, one a line. Only a repository is listed as a folder, and what is in it is not.
