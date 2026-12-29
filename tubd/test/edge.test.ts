@@ -871,6 +871,16 @@ describe('a tunnel switched off', () => {
     assert.equal(edge.hostname('x'), 'x.example.com');
   });
 
+  it('does not become the main domain while it is off: the dashboard would go off the internet with it', async (t) => {
+    const { edge } = await connected(t);
+    await edge.pause('example.org', true);
+    await assert.rejects(edge.setMain('example.org'), (e: unknown) => e instanceof TubError && e.status === 409 && /Turn example\.org on first/.test(e.message));
+    assert.deepEqual(edge.domains, ['example.com', 'example.org']);
+    await edge.pause('example.org', false);
+    await edge.setMain('example.org');
+    assert.deepEqual(edge.domains, ['example.org', 'example.com']);
+  });
+
   it('stays off over a restart, an update and a changed address, and learns of the change', async (t) => {
     const { cf, dk, make, edge, connector, routed } = await connected(t);
     await edge.pause('example.com', true);

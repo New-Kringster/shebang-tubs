@@ -19,6 +19,7 @@ import { desktopTools } from './desktop-tools.js';
 import { serviceTerms, termsUpdates, termsVersion } from './services-terms.js';
 import { machineList } from './machines.js';
 import { fleetMap } from './fleet-map.js';
+import { stops, tunnelMap, wayOut } from './tunnel-map.js';
 import { machineMenu } from './nearby.js';
 import { FULL, LIGHT } from './logos.js';
 import { paleColor, tubColor } from './tub-look.js';
@@ -42,14 +43,14 @@ import { summoner } from './summon.js';
  * @typedef {{ default: string, providers: Provider[], usedBy: Record<string, string[] | undefined> }} Providers
  * @typedef {{ connected: boolean, url: string, email?: string, avatar?: string, sameAccount?: boolean, tier?: string, access?: 'public' | 'beta', services: { id: 'mqtt' | 'turn' | 'email', env: string[], guide: string }[], appEnv: string[] }} ShebangServicesStatus
  * @typedef {{ domain: string, kind: 'direct' | 'npm' | 'caddy' | 'traefik', reach: 'network' | 'host', host?: string, container?: string, email?: string, url?: string, user?: string, password?: true, ssl?: boolean, server?: string, entryPoint?: string, certResolver?: string, manual?: boolean, appliedAt?: string, error?: string, connector?: string }} Proxy
- * @typedef {{ enabled: boolean, connect: boolean, sharedProxy?:{name:string,domain:string,avatar?:string,labels:string[],max:number}, proxies?: Proxy[], via?: 'login' | 'sign-in' | 'token', login?: { state: 'waiting' | 'setting-up' | 'failed', url?: string, error?: string }, zones?: string[], domain?: string, tunnelName?: string, status?: string, connections?: number, edges?: { colo: string, since?: string }[], connector?: string, error?: string, tunnels?: TunnelOne[], dashboard?: string, dashboardAddress?: DashAddr, relay?: Relay }} Tunnel
+ * @typedef {{ enabled: boolean, connect: boolean, sharedProxy?:{name:string,domain:string,avatar?:string,labels:string[],max:number}, proxies?: Proxy[], via?: 'login' | 'sign-in' | 'token', login?: { state: 'waiting' | 'setting-up' | 'failed', url?: string, error?: string }, zones?: string[], domain?: string, tunnelName?: string, status?: string, connections?: number, edges?: { colo: string, since?: string }[], connector?: string, error?: string, tunnels?: TunnelOne[], dashboard?: string, dashboardAddress?: DashAddr, relay?: Relay, through?: import('./tunnel-map.js').Through }} Tunnel
  * @typedef {{ domain: string, name: string, connected: boolean, agreed: boolean, account: boolean, beta?: boolean, mobile?: boolean }} Relay
  * @typedef {{ name: string, host?: string, also?: string, public: boolean, state: 'reserved' | 'taken' | 'waiting' | 'unavailable', error?: string }} DashAddr
  * @typedef {{ groups: string[], secrets: boolean }} Grant
  * @typedef {{ id: string, name: string, prefix: string, createdAt: string, lastUsedAt?: string, tools?: Record<string, string>, grant?: Grant, asked?: Grant & { why?: string, at: string } }} AgentKey
  * @typedef {{ mode: 'full' | 'scoped', chosen: boolean, groups: { id: string, words: string }[], defaultGrant: Grant }} Access
  * @typedef {{ userCode: string, name: string, url: string, createdAt: string, expiresAt: string }} PendingLogin
- * @typedef {{ domain: string, via: 'login' | 'sign-in' | 'token' | 'relay', tunnelName: string, status?: string, connections?: number, edges?: { colo: string, since?: string }[], connector?: string, error?: string }} TunnelOne
+ * @typedef {{ domain: string, via: 'login' | 'sign-in' | 'token' | 'relay', tunnelName: string, status?: string, connections?: number, edges?: { colo: string, since?: string }[], connector?: string, error?: string, paused?: boolean }} TunnelOne
  * @typedef {{ level: string, service?: string, message: string }} Issue
  * @typedef {{ running: boolean, done: number, total: number, current?: string, errors: Record<string, string>, error?: string }} MeshSync
  * @typedef {{ icon?: string, iconUrl?: string, color?: string, app?: string }} IconLook
@@ -1831,6 +1832,20 @@ function showMoved(host) {
         ]
       : [h('p', { class: 'lead' }, `${was} no longer opens this dashboard, and no other domain is connected to carry it. It opens on your network, and an agent with the instance API key still reaches it.`)]),
   );
+}
+
+/**
+ * The owner switched off the tunnel this page came through: say where the
+ * dashboard still opens, with a button to go there.
+ * @param {string} name @param {{ url: string, host: string }} to
+ */
+function showOff(name, to) {
+  stopPolling();
+  chrome(false);
+  const card = h('div', { class: 'auth-body moved' });
+  authPage(`${name} is off`, false, card, instanceMark(''));
+  card.append(h('p', { class: 'lead' }, `You can still open Tubs at ${to.host}.`),
+    h('div', { class: 'actions' }, h('a', { class: 'btn btn-primary', href: to.url }, `Go to ${to.host}`)));
 }
 
 /**
@@ -11082,6 +11097,8 @@ function sharedProxyRow(domain,name,avatar,used,max){
 function incomingProxyRows(){
   const root=h('div',{class:'shared-proxies'});
   root.addEventListener('refreshshares',()=>void api('GET','/v1/relay/settings').then((/** @type {RelayView} */ state)=>{
+    lentAddresses.clear();
+    for(const g of state.directory?.shares??[])if(g.connected&&g.rules?.web?.labels?.length)lentAddresses.set(g.rules.web.domain,(lentAddresses.get(g.rules.web.domain)??0)+g.rules.web.labels.length);
     root.replaceChildren(...(state.directory?.shares??[]).flatMap(g=>{
       const web=g.rules?.web;
       if(!g.connected||!web?.labels?.length)return [];
@@ -14814,26 +14831,35 @@ function tunnelCard(open) {
   };
   let wasBusy = false;
   let shown = 0;
+  const map = open ? undefined : tunnelDrawing();
+  /** @type {number | undefined} */
+  let again;
   const draw = async () => {
-    /** @type {Tunnel} */
-    const t = await api('GET', '/v1/tunnel');
+    /** @type {[Tunnel, Tub[] | undefined]} */
+    const [t, tubs] = await Promise.all([api('GET', '/v1/tunnel'), map && api('GET', '/v1/tubs').catch(() => undefined)]);
     if (!t) return;
-    s.body.replaceChildren(...webAddresses(t, draw, open).filter((x) => x !== null));
+    // Drawn again, a switch or a row that had the focus keeps it.
+    const held = document.activeElement, key = held && s.body.contains(held) ? held.getAttribute('aria-label') : null;
+    s.body.replaceChildren(...(map ? settingsAddresses(t, draw, map, tubs) : webAddresses(t, draw)).filter((x) => x !== null));
+    if (key) [...s.body.querySelectorAll('button, input, summary')].find((x) => x instanceof HTMLElement && x.getAttribute('aria-label') === key && (x.focus({ preventScroll: true }), true));
     refreshShares();
     stepDone(hasOwnDomain(t) || !!t.relay?.connected);
     // Connect Cloudflare finishes on its own once the owner authorizes: keep looking.
     const busy = t.login?.state === 'waiting' || t.login?.state === 'setting-up';
     const n = (t.tunnels?.length ?? 0) + (t.proxies?.length ?? 0) + Number(!!t.sharedProxy);
-    const sick = [...(t.tunnels ?? []).filter((x) => x.error || x.status !== 'healthy'), ...(t.proxies ?? []).filter((x) => x.error)].map((x) => x.domain);
+    const starting = (t.tunnels ?? []).some(comingUp), off = (t.tunnels ?? []).filter((x) => x.paused).map(domainName);
+    const sick = [...(t.tunnels ?? []).filter((x) => !x.paused && !comingUp(x) && (x.error || !carries(x))).map(domainName), ...(t.proxies ?? []).filter((x) => x.error).map((x) => x.domain)];
     if (busy) s.status('Connecting', 'warn');
     else if (t.zones) s.status('Pick a domain', 'warn');
     else if (sick.length) s.status(sick.length === 1 ? `${sick[0]} needs a look` : `${sick.length} domains need a look`, 'warn');
+    else if (off.length) s.status(off.length === 1 ? `${off[0]} is off` : `${off.length} domains are off`, 'off');
     else if (n) s.status(n === 1 ? (t.domain ?? 'On') : `${t.domain} and ${n - 1} more`, 'ok');
     else s.status('Off', 'off');
-    if (busy) {
-      setTimeout(() => {
+    clearTimeout(again);
+    if (busy || starting) {
+      again = window.setTimeout(() => {
         if (s.el.isConnected) draw().catch(fail);
-      }, 3000);
+      }, starting ? 2000 : 3000);
     } else if (!open && wasBusy && n > shown) {
       toast(`${t.tunnels?.at(-1)?.domain ?? 'The domain'} is connected`);
     }
@@ -15353,12 +15379,103 @@ function reachedRows(t, redraw) {
   );
 }
 
+/** What a domain is called. The free address goes by its whole name: "tubs.dev" alone would read as a domain of the owner's own. @param {TunnelOne} t */
+const domainName = (t) => (t.via === 'relay' ? `${t.tunnelName.replace(/^tubsdev-/, '')}.${t.domain}` : t.domain);
+/** Whether visitors get through. tubs.dev's relay (frp) also says idle: it is up, with no addresses on it yet. @param {TunnelOne} t */
+const carries = (t) => t.status === 'healthy' || t.status === 'idle';
+/** The tunnels that were just switched on, and when. @type {Map<string, number>} */
+const switchedOn = new Map();
+/** Just switched on and not up yet, for as long as that is normal. @param {TunnelOne} t */
+const comingUp = (t) => !t.paused && !carries(t) && Date.now() - (switchedOn.get(t.domain) ?? 0) < 30_000;
+/** How many addresses friends have on a domain of the owner's, as last heard. @type {Map<string, number>} */
+const lentAddresses = new Map();
+
+/** The drawing on Settings › Network, and what its switches need to know about what goes through each domain. */
+function tunnelDrawing() {
+  const map = tunnelMap({ h, icon, svg: svgEl, line: netLine, open: (host) => out(`https://${host}`, { class: 'net-name' }),
+    mark: (x, small) => { const tub = /** @type {Tub} */ (x); return small ? tubMark(tub, undefined, 'mini') : tubMark(tub, tubStatus(tub)); } });
+  let ports = 0;
+  let asked = false;
+  /** @param {Tunnel} t @param {Tub[] | undefined} tubs @param {Map<string, { head: HTMLElement, toggle?: HTMLElement, name?: string }>} heads */
+  const show = (t, tubs, heads) => {
+    map.show({ tunnel: t, tubs, rising: new Set((t.tunnels ?? []).filter(comingUp).map((x) => x.domain)) }, heads);
+    if (asked || !t.tunnels?.some((x) => x.via === 'relay')) return;
+    asked = true;
+    void api('GET', '/v1/relay/ports').then((/** @type {unknown[]} */ all) => { ports = all?.length ?? 0; }).catch(() => undefined);
+  };
+  return { el: map.el, show, ports: () => ports };
+}
+
 /**
- * Settings: every domain in one list however it comes in, with one button to
- * add another, then where the dashboard is.
- * @param {Tunnel} t @param {() => Promise<void>} redraw
+ * Settings: a tunnel's switch. On works at once; off says first what stops
+ * with it, and won't cut off the page that it is pressed on.
+ * @param {TunnelOne} x @param {Tunnel} t @param {() => import('./tunnel-map.js').Known} known @param {() => Promise<void>} redraw
  */
-function settingsAddresses(t, redraw) {
+function tunnelSwitch(x, t, known, redraw) {
+  const name = domainName(x);
+  const set = (/** @type {boolean} */ paused) => api('PUT', '/v1/tunnel/pause', { domain: x.domain, paused });
+  const say = (/** @type {unknown} */ err) => void toast(err instanceof Error ? err.message : String(err), 'bad');
+  const drawn = () => redraw().catch(say);
+  let busy = false;
+  const sw = h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !x.paused, 'aria-label': name, onchange: async () => {
+    const on = sw.checked;
+    // It shows how things are, so it turns once they have. Never disabled meanwhile: that would lose the focus.
+    sw.checked = !on;
+    if (busy) return;
+    if (on) {
+      busy = true;
+      try {
+        await set(false);
+        switchedOn.set(x.domain, Date.now());
+        await drawn();
+      } catch (err) { say(err); }
+      busy = false;
+      return;
+    }
+    const { here, to } = wayOut(x.domain, t.through);
+    if (here && !to) {
+      dialog((close) => [
+        headline(['Can’t turn off', name]),
+        h('p', { class: 'lead' }, 'You’re using this domain now and have no other way back in. Open Tubs on your home network or allow remote control first.'),
+        h('div', { class: 'actions' }, h('a', { class: 'btn btn-primary', href: '#/fleet/connect', onclick: close }, 'Allow remote control')),
+      ], `Can’t turn off ${name}`);
+      return;
+    }
+    const lost = stops(x.domain, known());
+    const off = async () => {
+      try {
+        await set(true);
+      } catch (err) {
+        // The tunnel that carries this page goes, and the answer often with it.
+        if (!here || !lostOnTheWay(err)) throw err;
+      }
+    };
+    const words = [
+      here && to ? [`You’re using this domain now. You can reopen Tubs at `, notable(to.host), '.'] : null,
+      lost.addresses ? [notable(lost.addresses === 1 ? '1 address' : `${lost.addresses} addresses`), ' will be unavailable from the internet until you turn it back on. Your tubs will still work at home.'] : null,
+      lost.dashboard && !here ? ['You won’t be able to open Tubs at ', notable(lost.dashboard), '.'] : null,
+      lost.ports ? [lost.addresses || lost.dashboard ? 'Your public ports will stop working too.' : 'Your public ports will stop working.'] : null,
+    ].filter((part) => part !== null).flatMap((part, i) => (i ? [' ', ...part] : part));
+    // With nothing on it, nothing stops.
+    if (!words.length) {
+      busy = true;
+      await off().then(drawn, say);
+      busy = false;
+      return;
+    }
+    if (!await confirmDialog({ title: ['Turn off', name], words, act: here ? 'Turn off and continue' : 'Turn off', run: off })) return;
+    if (here && to) return showOff(name, to);
+    await drawn();
+  } });
+  return sw;
+}
+
+/**
+ * Settings: every domain in one drawing however it comes in, with what it
+ * leads to and one button to add another, then where the dashboard is.
+ * @param {Tunnel} t @param {() => Promise<void>} redraw @param {ReturnType<typeof tunnelDrawing>} map @param {Tub[] | undefined} tubs
+ */
+function settingsAddresses(t, redraw, map, tubs) {
   const tunnels = t.tunnels ?? [];
   const proxies = t.proxies ?? [];
   const several = tunnels.length + proxies.length > 1;
@@ -15372,37 +15489,43 @@ function settingsAddresses(t, redraw) {
     addDomainDialog(t, redraw);
   }
   const d = t.dashboardAddress;
+  const known = () => ({ tunnel: t, tubs, lent: lentAddresses, ports: map.ports() });
+  /** @type {Map<string, { head: HTMLElement, toggle?: HTMLElement, name?: string }>} */
+  const heads = new Map();
+  for (const x of tunnels) heads.set(x.domain, { head: tunnelRow(x, several && x.domain === primary, redraw, t, true), toggle: tunnelSwitch(x, t, known, redraw), name: domainName(x) });
+  for (const p of proxies) heads.set(p.domain, { head: proxyRow(p, redraw, { primary: several && p.domain === primary }) });
+  map.show(t, tubs, heads);
   return [
     h('section', { class: 'addresses' },
       h('div', { class: 'addresses-head' }, h('h2', {}, 'Your domains'),
         adding ? null : btn('plus', 'Add domain', { class: 'btn btn-small add-domain', onclick: () => addDomainDialog(t, redraw) })),
+      heads.size ? map.el : null,
       h('div', { class: 'address-list' },
-        ...tunnels.map((x) => tunnelRow(x, several && x.domain === primary, redraw, t, true)),
-        ...proxies.map((p) => proxyRow(p, redraw, { primary: several && p.domain === primary })),
         adding ? tunnelSkeleton() : cloudflarePending(t, redraw),
         t.sharedProxy ? sharedProxyRow(t.sharedProxy.domain, t.sharedProxy.name, t.sharedProxy.avatar, t.sharedProxy.labels.length, t.sharedProxy.max) : null,
         incomingProxyRows()),
-      h('p', { class: 'address-none' }, 'No domains yet. Your apps open only on your network.')),
-    d && d.state !== 'unavailable' ? dashboardHome(d, tunnels[0]?.domain, redraw) : null,
+      heads.size ? null : h('p', { class: 'address-none' }, 'No domains yet. Your apps open only on your network.')),
+    d && d.state !== 'unavailable' ? dashboardHome(d, tunnels[0]?.domain, redraw, tunnels.find((x) => x.paused && d.host?.endsWith('.' + x.domain))) : null,
   ];
 }
 
 /**
  * Settings: the dashboard's address, and whether it opens from the internet.
  * @param {DashAddr} d @param {string | undefined} domain the primary domain @param {() => Promise<void>} redraw
+ * @param {TunnelOne} [off] the domain it is on, when its tunnel is switched off
  */
-function dashboardHome(d, domain, redraw) {
+function dashboardHome(d, domain, redraw, off) {
   const host = d.host;
   const rename = () => renameDialog(d, domain, redraw);
   const mark = h('span', { class: 'dash-mark' });
   const at = h('strong', { class: 'dash-host' });
-  const note = h('p', {}, 'Your dashboard opens only on your network. This address stays reserved for GitHub webhooks and agents with a key.');
+  const note = h('p', { class: 'dash-note' }, 'Your dashboard opens only on your network. This address stays reserved for GitHub webhooks and agents with a key.');
   const show = (/** @type {boolean} */ on) => {
     // A long address breaks after the dashboard's own name, never inside the domain.
     const dot = (host ?? '').indexOf('.') + 1;
     const words = host ? [host.slice(0, dot), h('wbr'), host.slice(dot)] : [d.name];
-    at.replaceChildren(...(host && d.state === 'reserved' && on ? [out(`https://${host}`, {}, ...words)] : words));
-    mark.replaceChildren(icon(host && on ? 'globe' : 'lock', 20));
+    at.replaceChildren(...(host && d.state === 'reserved' && on && !off ? [out(`https://${host}`, {}, ...words)] : words));
+    mark.replaceChildren(icon(host && on && !off ? 'globe' : 'lock', 20));
     note.hidden = on || !host;
   };
   const sw = dashboardSwitch(d, host ?? d.name, show);
@@ -15412,7 +15535,7 @@ function dashboardHome(d, domain, redraw) {
     h('h2', {}, 'Your dashboard'),
     h('div', { class: 'dash-box' },
       mark,
-      h('div', { class: 'dash-at' }, at, h('small', { 'aria-hidden': 'true' }, 'This dashboard'),
+      h('div', { class: 'dash-at' }, at, h('small', {}, h('span', { 'aria-hidden': 'true' }, 'This dashboard', off ? ' · ' : ''), off ? `${domainName(off)} is off` : null),
         host && d.state === 'reserved'
           ? iconBtn('copy', 'Copy address', { class: 'btn-small btn-quiet', onclick: () => navigator.clipboard.writeText(`https://${host}`).then(() => toast('Address copied'), () => toast('Copy is blocked here', 'bad')) })
           : null,
@@ -15548,10 +15671,9 @@ function addressRow(a, more) {
 /**
  * Onboarding (with a domain): Cloudflare Tunnels (one row per connected
  * domain), tubs.dev and reverse proxies. Settings has its own page.
- * @param {Tunnel} t @param {() => Promise<void>} redraw @param {boolean} [welcome]
+ * @param {Tunnel} t @param {() => Promise<void>} redraw
  */
-function webAddresses(t, redraw, welcome) {
-  if (!welcome) return settingsAddresses(t, redraw);
+function webAddresses(t, redraw) {
   const all = t.tunnels ?? [];
   const tunnels = all.filter((x) => x.via !== 'relay');
   const isMain = (/** @type {TunnelOne} */ x) => x === all[0] && all.length > 1;
@@ -16097,7 +16219,9 @@ function dashboardMove(whole, domain, to) {
   const d = whole?.dashboardAddress;
   const all = whole?.tunnels ?? [];
   if (!d?.host || all[0]?.domain !== domain) return undefined;
-  const next = to ?? all.find((x) => x.domain !== domain )?.domain;
+  const after = all.find((x) => x.domain !== domain);
+  // On a domain that is switched off, the dashboard opens nowhere.
+  const next = to ?? (after?.paused ? undefined : after?.domain);
   return { from: d.host, to: next ? `${d.name}.${next}` : undefined };
 }
 
@@ -16115,9 +16239,8 @@ const lostOnTheWay = (err) => !(err instanceof ApiError) || err.status >= 500;
  * @param {boolean} [listed] drawn as a row of Settings' list
  */
 function tunnelRow(t, main, redraw, whole, listed) {
-  // tubs.dev's relay (frp) also says idle: frpc is running, with no addresses on it yet.
-  const healthy = t.status === 'healthy' || t.status === 'idle';
-  const tone = t.error ? 'warn' : healthy ? 'ok' : t.status === 'degraded' || t.status === 'inactive' ? 'warn' : 'bad';
+  const healthy = carries(t);
+  const tone = t.paused ? 'off' : comingUp(t) ? 'warn' : t.error ? 'warn' : healthy ? 'ok' : t.status === 'degraded' || t.status === 'inactive' ? 'warn' : 'bad';
   const off = () =>
     dialog((close) => {
       const move = dashboardMove(whole, t.domain);
@@ -16175,7 +16298,7 @@ function tunnelRow(t, main, redraw, whole, listed) {
     });
   // Another domain of the owner's own can become the main one; tubs.dev is main only when it is alone.
   const current = whole?.tunnels?.[0];
-  const canLead = !!current && current.domain !== t.domain && t.via !== 'relay';
+  const canLead = !!current && current.domain !== t.domain && t.via !== 'relay' && !t.paused;
   const lead = () =>
     dialog((close) => {
       const move = current ? dashboardMove(whole, current.domain, t.domain) : undefined;
@@ -16212,7 +16335,7 @@ function tunnelRow(t, main, redraw, whole, listed) {
         h('div', { class: 'actions' }, go),
       ];
     });
-  const word = t.error ? 'Could not check' : t.status === 'idle' ? 'Ready' : healthy ? 'Online' : t.status === 'degraded' ? 'Degraded' : t.status === 'inactive' ? 'Not connected' : t.status === 'suspended' ? 'Suspended' : 'Offline';
+  const word = t.paused ? 'Off' : comingUp(t) ? 'Connecting' : t.error ? 'Could not check' : t.status === 'idle' ? 'Ready' : healthy ? 'Online' : t.status === 'degraded' ? 'Degraded' : t.status === 'inactive' ? 'Not connected' : t.status === 'suspended' ? 'Suspended' : 'Offline';
   const links = `${t.connections ?? 0} connection${t.connections === 1 ? '' : 's'}`;
   const linksNote = () =>
     noteBody(
@@ -16227,22 +16350,20 @@ function tunnelRow(t, main, redraw, whole, listed) {
     h('dd', { class: 'mono' }, t.tunnelName),
     h('dt', {}, 'Connected with'),
     h('dd', {}, t.via === 'relay' ? 'Shebang services' : t.via === 'login' ? 'Connect Cloudflare' : t.via === 'sign-in' ? 'Cloudflare sign-in' : 'API token'),
-    h('dt', {}, 'Connector'),
-    h('dd', {}, `${t.via === 'relay' ? 'frpc' : 'cloudflared'} ${t.connector ?? 'unknown'}`),
+    ...(t.paused ? [] : [h('dt', {}, 'Connector'), h('dd', {}, `${t.via === 'relay' ? 'frpc' : 'cloudflared'} ${t.connector ?? 'unknown'}`)]),
   );
   if (listed) {
     const logo = t.via === 'relay' ? 'tubsdev' : 'cloudflare';
-    // The free address goes by its whole name: "tubs.dev" alone would read as a domain of the owner's own.
-    const name = t.via === 'relay' ? `${t.tunnelName.replace(/^tubsdev-/, '')}.${t.domain}` : t.domain;
+    const name = domainName(t);
     return addressRow({ domain: t.domain, name, logo, via: TUNNEL_VIA[logo], primary: main, tone, word, problem: t.error }, [
       main ? h('p', { class: 'muted small' }, 'Your dashboard and new apps use this domain by default. Existing apps keep their addresses.') : null,
-      t.error ? null : t.via === 'relay'
+      t.error || t.paused ? null : t.via === 'relay'
         ? h('p', { class: 'muted small' }, 'Connected through Shebang\'s relay. Free accounts get up to 10 Mbit/s per address.')
         : h('p', { class: 'muted small' }, 'Connected through Cloudflare with ', hint(h('span', {}, `${t.connections ?? 0} link${t.connections === 1 ? '' : 's'}`), linksNote), '.'),
       facts,
       h('div', { class: 'row' },
         canLead ? btn('star', 'Make primary', { class: 'btn btn-small', onclick: lead }) : null,
-        btn('refresh', 'Check again', { class: 'btn btn-small', onclick: () => redraw().catch((e) => toast(e.message, 'bad')) }),
+        t.paused ? null : btn('refresh', 'Check again', { class: 'btn btn-small', onclick: () => redraw().catch((e) => toast(e.message, 'bad')) }),
         btn('x', 'Disconnect', { class: 'btn btn-small btn-danger', 'aria-label': `Disconnect ${t.domain}`, onclick: off })),
     ]);
   }

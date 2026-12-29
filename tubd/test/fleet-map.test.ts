@@ -12,6 +12,14 @@ const graph = (k: Partial<Known>) => fleetGraph({ here, places: [], machines: on
 const devices = (k: Partial<Known>) => graph(k).devices.map((d) => `${d.name} ${d.state}${d.leader ? ' leader' : ''}${d.how.length ? ' ' + d.how.join('+') : ''}`);
 const yes = { ssh: true, sudo: false }, no = { ssh: false, sudo: false };
 
+it('shows a way out as off once every domain on it is switched off', () => {
+  const one = (domain: string, paused?: boolean, via = 'login') => ({ domain, via, paused });
+  const out = (tunnels: object[]) => graph({ tunnel: { enabled: true, tunnels } }).outside.map((o) => [o.way, o.state, ...o.domains]);
+  assert.deepEqual(out([one('ocrelo.com', true), one('shebang.pro')]), [['cloudflare', 'on', 'ocrelo.com', 'shebang.pro']]);
+  assert.deepEqual(out([one('ocrelo.com', true), one('shebang.pro', true), one('tubs.dev', undefined, 'relay')]), [['relay', 'on'], ['cloudflare', 'off', 'ocrelo.com', 'shebang.pro']]);
+  assert.deepEqual(out([one('tubs.dev', true, 'relay')]), [['relay', 'off']]);
+});
+
 it('says how each device connects: SSH either way, or only Tubs', () => {
   assert.deepEqual(devices({ machines: two, agents: [agent('a', 'm', { h: yes })] }), ['studio on', 'macbook on ssh']);
   assert.deepEqual(devices({ machines: two, agents: [agent('a', 'h', { m: yes })] }), ['studio on', 'macbook on ssh']);

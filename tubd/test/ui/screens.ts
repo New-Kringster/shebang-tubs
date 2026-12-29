@@ -369,6 +369,24 @@ export const SCREENS: Screen[] = [
   { name:'settings-apps', hash:'#/settings/apps', ready:'.signin-row' },
   { name:'settings-network-public', mode:'network-public', hash:'#/fleet/network', ready:'.mesh-current .svc-reading' },
   { name:'settings-network', hash:'#/settings/network', ready:'.tunnel-row:not(.loading-row)' },
+  { name:'settings-network-off', mode:'tunnel-off', hash:'#/settings/network', ready:'.tn-box[data-state=off]' },
+  { name:'settings-network-turn-off', hash:'#/settings/network', ready:'.tn-row', screenOnly:true, then:async p => {
+    await p.getByRole('switch', { name:'ocrelo.com', exact:true }).click();
+    await p.waitForSelector('dialog.confirm-dialog');
+  } },
+  { name:'settings-network-here', mode:'tunnel-here', hash:'#/settings/network', ready:'.tn-row', screenOnly:true, then:async p => {
+    await p.getByRole('switch', { name:'ocrelo.com', exact:true }).click();
+    await p.waitForSelector('dialog.confirm-dialog');
+  } },
+  { name:'settings-network-stuck', mode:'tunnel-stuck', hash:'#/settings/network', ready:'.tn-row', screenOnly:true, then:async p => {
+    await p.getByRole('switch', { name:'ocrelo.com', exact:true }).click();
+    await p.waitForSelector('dialog[open] a[href="#/fleet/connect"]');
+  } },
+  { name:'settings-network-went', mode:'tunnel-here', hash:'#/settings/network', ready:'.tn-row', screenOnly:true, then:async p => {
+    await p.getByRole('switch', { name:'ocrelo.com', exact:true }).click();
+    await p.locator('dialog.confirm-dialog .btn-primary').click();
+    await p.waitForSelector('.auth-body.moved');
+  } },
   { name:'settings-storage', hash:'#/settings/storage', ready:'.snapshot-facts' },
   { name:'settings-reserved', hash:'#/settings/public', ready:'.dash-home .switch', then:async p => {
     if (await p.locator('.mobile-switch').count()) throw new Error('Mobile connect is still visible');

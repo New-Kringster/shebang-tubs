@@ -7,7 +7,7 @@ import { oneEach } from './machines.js';
  * @typedef {import('./machines.js').Shown} Shown
  * @typedef {import('./machines.js').Agent} Agent
  * @typedef {{ leaderUrl?: string, publics?: { addresses: string[] }[], external?: { url: string, via?: string }[] }} Tub
- * @typedef {{ domain?: string, via?: string }} Way
+ * @typedef {{ domain?: string, via?: string, paused?: boolean }} Way
  * @typedef {{ enabled?: boolean, domain?: string, via?: string, tunnels?: Way[], proxies?: { domain: string, kind: string }[], sharedProxy?: { domain: string, name: string, avatar?: string }, relay?: { domain: string } }} Tunnel
  * @typedef {{ id: string, name?: string, avatar?: string, online?: boolean, connected?: number }} Share
  * @typedef {{ directory?: { shares?: Share[], shared?: { name: string, avatar?: string } } }} Relay
@@ -90,7 +90,10 @@ export function fleetGraph(k) {
   const outside = new Map();
   /** @param {string} way @param {string} [domain] @param {string} [name] */
   const out = (way, domain, name) => {
-    const it = outside.get(way) ?? { id: `out-${way}`, way, name, domains: [], state: tunnel.enabled === false && (way === 'cloudflare' || way === 'relay') ? 'off' : 'on' };
+    // Every domain that comes in this way can be switched off.
+    const its = (tunnel.tunnels ?? []).filter((x) => (x.via === 'relay' ? 'relay' : 'cloudflare') === way);
+    const off = its.length ? its.every((x) => x.paused) : tunnel.enabled === false && (way === 'cloudflare' || way === 'relay');
+    const it = outside.get(way) ?? { id: `out-${way}`, way, name, domains: [], state: off ? 'off' : 'on' };
     if (domain && !it.domains.includes(domain)) it.domains.push(domain);
     outside.set(way, it);
   };

@@ -1047,6 +1047,7 @@ export class Edge {
     const cfg = this.byDomain(domain);
     if (cfg === this.cfgs[0]) return;
     if (cfg.relay) throw new TubError(409, `${RELAY_DOMAIN} is the main domain only while no domain of your own is connected`);
+    if (cfg.paused) throw new TubError(409, `Turn ${domain} on first: the dashboard moves to the main domain.`);
     const before = this.dashboardHost;
     if (before && this.dashboard) {
       const next = `${this.dashboard.label}.${domain}`;

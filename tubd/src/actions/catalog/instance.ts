@@ -556,7 +556,7 @@ export const instanceActions: Action[] = [
     input: { domain: s.str('a connected domain'), paused: s.bool('true turns it off, false on') },
     run: async (i, c, d) => {
       const through = i.paused ? await throughTunnel(await d.store.tunnelStatus(), c, d) : undefined;
-      if (through?.domain === i.domain && !through.ways.length) throw new TubError(409, `You are connected through ${i.domain}, and no other way in works right now. Open Tubs on its own network, or turn on remote control, then try again.`);
+      if (through?.domain === i.domain && !through.ways.length) throw new TubError(409, 'You’re connected through the domain you’re trying to turn off. Connect another way first.');
       return d.store.pauseTunnel(i.domain, i.paused);
     },
   }),
