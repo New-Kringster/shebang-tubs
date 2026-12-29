@@ -43,7 +43,6 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { registry } from '../../src/actions/catalog/index.ts';
 import { TubError } from '../../src/errors.ts';
 import { listDir, readText, writeText } from '../../src/files.ts';
 import { suggestName } from '../../src/names.ts';
@@ -513,6 +512,8 @@ const layouts = new Map<string, unknown>();
  * wording tub uses all three).
  */
 export interface MockOptions {
+  /** Takes every change unchecked. The wording tub has only tubd's folder, and the checks read the rest of the repo. */
+  unchecked?: boolean;
   mode?: string;
   web?: string;
   host?: string;
@@ -562,6 +563,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
   const web = await WebAssets.load(opts.web ?? WEB);
   // The beta build's files (blue marks, the page tagged beta), for the beta screens.
   const webBeta = await WebAssets.load(opts.web ?? WEB, { beta: true });
+  const registry = opts.unchecked ? undefined : (await import('../../src/actions/catalog/index.ts')).registry;
   const files = await fixture();
   const all = tubs();
   const providers = {
@@ -648,7 +650,7 @@ export async function startMock(port = 0, opts: MockOptions = {}): Promise<{ url
     const p = u.pathname.replace('/v1/mesh/hosted/', '/v1/mesh/head/');
     if (opts.extra && (await opts.extra(req, res, u))) return;
     // A change is checked as tubd checks it, so the dashboard can't send here what tubd would refuse.
-    if (req.method !== 'GET' && (!req.headers['content-type'] || req.headers['content-type'].includes('json'))) {
+    if (registry && req.method !== 'GET' && (!req.headers['content-type'] || req.headers['content-type'].includes('json'))) {
       const hit = registry.match(req.method ?? '', u.pathname);
       if (hit && hit !== 'method' && !hit.action.body) {
         try {
