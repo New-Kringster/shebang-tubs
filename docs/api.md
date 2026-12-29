@@ -1695,7 +1695,7 @@ Approve, scope and revoke them.
 
 ### `GET /v1/ssh`
 
-`ssh.list`: Machines agents run on, and each agent's access to the others: {machines: [{id, name, user, os, root, docker, sshd, waiting}], agents: [{id, name, machine?, state, access: {<machine id>: {ssh, sudo}}}]}.
+`ssh.list`: Machines agents run on, and each agent's access to the others: {machines: [{id, name, user, os, root, docker, sshd, waiting, instance?}], agents: [{id, name, machine?, state, access: {<machine id>: {ssh, sudo}}}]}. instance is here for the machine this instance runs on, or the id of the fleet worker there.
 
 ### `POST /v1/ssh/agents/:id/allow`
 

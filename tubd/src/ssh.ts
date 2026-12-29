@@ -13,6 +13,7 @@
 // already has nothing to hold back, so SSH to it is off until the owner says so.
 import { randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { isIP } from 'node:net';
 import path from 'node:path';
 import { TubError } from './errors.ts';
 import { run } from './run.ts';
@@ -223,7 +224,10 @@ export class AgentSsh {
   }
 
   /** Everything, for the owner's map. */
-  view(names: { id: string; name: string }[]) {
+  /** @param instances where Tubs runs, by address or name: 'here', or a fleet worker's id */
+  view(names: { id: string; name: string }[], instances: { id: string; host: string }[] = []) {
+    const on = (m: MachineFacts) => instances.find(({ host }) => m.addresses.includes(host) ||
+      !isIP(host) && host.split('.')[0]!.toLowerCase() === m.name.split('.')[0]!.toLowerCase())?.id;
     const s = this.state;
     const waiting = names.flatMap(({ id }) => {
       const a = s.agents[id];
@@ -231,7 +235,10 @@ export class AgentSsh {
     });
     const machines = [...Object.values(s.machines).map((m) => ({ ...m, waiting: false })), ...new Map(waiting.map((m) => [m.id, m])).values()];
     return {
-      machines: machines.map(({ id, name, user, os, kind, root, docker, sshd, seenAt, waiting }) => ({ id, name, user, os, kind, root, docker, sshd, seenAt, waiting })),
+      machines: machines.map((m) => {
+        const { id, name, user, os, kind, root, docker, sshd, seenAt, waiting } = m, instance = on(m);
+        return { id, name, user, os, kind, root, docker, sshd, seenAt, waiting, ...(instance ? { instance } : {}) };
+      }),
       agents: names.map(({ id, name }) => {
         const a = s.agents[id];
         return {

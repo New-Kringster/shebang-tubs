@@ -26,7 +26,7 @@ try {
 
   // Another agent: the map is about it now.
   await card('macbook').getByRole('button', { name: 'codex' }).click();
-  await card('macbook').getByText('Runs here').waitFor();
+  await card('macbook').getByText('This machine').waitFor();
   assert.equal(await sw('braven-agents', 'ssh').isChecked(), true, 'SSH starts on');
   assert.equal(await sw('braven-agents', 'sudo').isChecked(), false, 'sudo starts off');
   assert.equal(await sw('vault', 'ssh').isChecked(), false, 'a root account starts closed');
@@ -61,7 +61,7 @@ try {
   await ok().waitFor();
   await rest();
   await ok().click();
-  await card('thinkpad').getByText('Runs here').waitFor();
+  await card('thinkpad').getByText('This machine').waitFor();
   assert.equal(await sw('macbook', 'ssh').isChecked(), true, 'SSH is on once allowed');
   assert.equal(await sw('macbook', 'sudo').isChecked(), false, 'and sudo off');
   await rest(); await rest();

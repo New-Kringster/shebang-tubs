@@ -26,7 +26,21 @@ import * as machines from './ssh.js';
 import { ZipTooLarge } from './zip.js';
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
-const UA = `shebang-tubs/${VERSION}`;
+/**
+ * The assistant running this, for its logo on the owner's map: each marks the terminals it opens. Claude Code comes
+ * last, because an assistant it starts has its mark as well as their own.
+ */
+const ASSISTANT = (() => {
+  const e = process.env;
+  if (e.CODEX_THREAD_ID || e.CODEX_SANDBOX || e.CODEX_CI) return 'codex';
+  if (e.GEMINI_CLI) return 'gemini';
+  if (e.CURSOR_AGENT) return 'cursor';
+  if (e.OPENCODE || e.OPENCODE_CLIENT) return 'opencode';
+  if (e.COPILOT_CLI) return 'copilot';
+  if (e.CLAUDECODE) return 'claude';
+  return /claude|codex|gemini|cursor|copilot|opencode/i.exec(e.AI_AGENT ?? '')?.[0].toLowerCase();
+})();
+const UA = `shebang-tubs/${VERSION}${ASSISTANT ? ` (${ASSISTANT})` : ''}`;
 /**
  * How this copy was run, for the commands it suggests: `npx -y <address>` when npx installed it from an address
  * (an instance serves its own copy at /cli/<version>.tgz; npx records the address in its install folder), else the
